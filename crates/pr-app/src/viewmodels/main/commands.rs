@@ -133,7 +133,7 @@ impl MainViewModel {
     // ---- queued file commands ----
 
     /// C# `RunActionAsync(index)` (line 568): registers `QueuedKind::RunAction { index }` with the current epoch and submits it with
-    /// `submit_queued`. A rejected submission (an exclusive holder owns the gate) drops the command silently (C# task result false).
+    /// `submit_queued`. A rejected submission (an exclusive holder owns the gate) drops the command but shows the busy status (Rust-only; C# is silent).
     pub fn run_action(&mut self, index: i32) -> ChangeSet {
         self.submit_queued(QueuedKind::RunAction { index })
     }
@@ -165,7 +165,8 @@ impl MainViewModel {
         match gate.run_queued(move |turn| inbox.send(MainEvent::GateTurn { ticket, turn })) {
             QueuedOutcome::Rejected => {
                 self.queued_file_commands.remove(&ticket);
-                ChangeSet::default()
+                // Rust-only (UI finding 38): tell the user the key press was refused instead of dropping it silently.
+                self.show_operation_busy()
             }
             QueuedOutcome::StartedNow => self.drain_inbox(),
             QueuedOutcome::Queued => ChangeSet::default(),
@@ -343,7 +344,7 @@ impl MainViewModel {
     pub fn undo(&mut self) -> ChangeSet {
         let gate = self.file_action_gate.clone();
         let mut result = ChangeSet::default();
-        gate.run_exclusive(|turn| {
+        let started = gate.run_exclusive(|turn| {
             self.sink
                 .prepare_rename_keep(!self.presenter.is_compare_visible() && !self.presenter.is_present_in_flight());
             let current_folder = self.current_session.as_ref().map(|session| session.folder.clone());
@@ -362,7 +363,31 @@ impl MainViewModel {
             };
             result = self.handle_step(step);
         });
+        if !started {
+            // Rust-only (UI finding 38): an Undo refused by the busy gate says so.
+            return self.show_operation_busy();
+        }
         result
+    }
+
+    /// Rust-only (UI finding 40): the window close was deferred because a file action holds the gate; the status line says an operation
+    /// is still running, so the window does not look hung. The returned change set goes through the window's `apply_changes`.
+    pub fn show_close_deferred_status(&mut self) -> ChangeSet {
+        let text = self.with_ctx(crate::viewmodels::format::status::file_action_still_running);
+        self.set_status_text(&text)
+    }
+
+    /// Rust-only (UI finding 44): the launch path does not exist (deleted file, unplugged drive, typo); shows "Could not open the folder: PATH"
+    /// instead of leaving a blank window. The returned change set goes through the window's `apply_changes`.
+    pub fn show_launch_path_missing(&mut self, path: &str) -> ChangeSet {
+        let text = self.with_ctx(|ctx| crate::viewmodels::format::status::folder_open_failed(path, ctx));
+        self.set_status_text(&text)
+    }
+
+    /// Sets the "another operation is in progress" status line for a command the gate refused.
+    fn show_operation_busy(&mut self) -> ChangeSet {
+        let text = self.with_ctx(crate::viewmodels::format::status::operation_busy);
+        self.set_status_text(&text)
     }
 
     /// C# `UndoCoreAsync` lines 647 to 663, run when the controller reports `Done(Undone(result))`: when

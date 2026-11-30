@@ -155,3 +155,37 @@ fn parse_keeps_the_raw_argument_when_normalising_fails_and_logs_once() {
     let launch = parse(&["\0"], &FakeFileSystem::new(), &log);
     assert_eq!(launch.arguments, ["\0"]);
 }
+
+#[test]
+// UI finding 44 (Rust-only): the window names the path it could not open.
+fn first_missing_argument_is_the_first_argument_when_none_exists() {
+    let argument = "definitely-missing-photo-review-file.jpg";
+    let launch = parse(
+        &[argument, "other-missing.jpg"],
+        &FakeFileSystem::new(),
+        &RecordingLog::default(),
+    );
+    assert_eq!(launch.first_missing_argument(), Some(argument));
+    let none = parse(&[], &FakeFileSystem::new(), &RecordingLog::default());
+    assert_eq!(
+        none.first_missing_argument(),
+        None,
+        "no argument: nothing to complain about"
+    );
+    let smoke = parse(&["--smoke"], &FakeFileSystem::new(), &RecordingLog::default());
+    assert_eq!(smoke.first_missing_argument(), None, "--smoke is not a path");
+}
+
+#[test]
+// UI finding 44: a launch with one existing path opens it and reports nothing missing.
+fn first_missing_argument_is_none_when_one_argument_exists() {
+    let root = TempRoot::new("launch-missing-test");
+    let existing = root.path().to_string_lossy().into_owned();
+    let launch = parse(
+        &["definitely-missing.jpg", &existing],
+        &pr_core::io::physical::PhysicalFileSystem,
+        &RecordingLog::default(),
+    );
+    assert!(launch.initial_folder.is_some());
+    assert_eq!(launch.first_missing_argument(), None);
+}

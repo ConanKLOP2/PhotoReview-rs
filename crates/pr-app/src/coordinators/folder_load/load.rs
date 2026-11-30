@@ -88,6 +88,9 @@ pub(super) fn run_scan(input: ScanJobInput) -> Result<ScanOutput, ScanFailure> {
         load_generation,
     } = input;
 
+    if !file_system.directory_exists(Path::new(&folder)) {
+        return Err(ScanFailure::Failed(FolderLoadError::DirectoryNotFound { folder }));
+    }
     let mut skipped = Vec::new();
     let listed = {
         let include = |path: &Path| {
@@ -189,16 +192,17 @@ impl FolderLoadCoordinator {
     /// 1. `Disposed` / `BlankFolder` errors (no side effect).
     /// 2. cancel the previous load's token; new token and `load_id`; `clock.next_folder()`; release the previous pending-order
     ///    gate (`finish_load` of the superseded load is NOT run, its events are dropped by `load_id`).
-    /// 3. `perf "start"`; normalize the folder (`get_full_path` then `trim_ending_directory_separator`); `directory_exists`.
-    ///    A failure here calls `cx.sink.on_failed(folder, ..)` (folder as given for an invalid path, normalized for a
-    ///    missing one) and the load is finished.
+    /// 3. `perf "start"`; normalize the folder (`get_full_path` then `trim_ending_directory_separator`).
+    ///    A failure here calls `cx.sink.on_failed(folder, ..)` (folder as given for an invalid path) and the load is finished.
+    ///    A missing folder is NOT probed here (Rust-only, UI finding 46): the scan job probes it on its worker and reports
+    ///    `DirectoryNotFound` through `ScanFinished` -> `on_failed(normalized folder, ..)`.
     /// 4. snapshot of the settings (sort mode, RAW, RAW pair mode, WebP/HEIC), once.
     /// 5. Explorer: only when `uses_explorer_order(sort_mode)`: create the `ExplorerQueryHandle`, publish it to
     ///    `latest_explorer`, submit the query on `WorkerLane::Explorer` BEFORE the scan. Otherwise placeholder snapshot,
     ///    `latest_explorer.set(None)`, perf "explorerSkipped".
     /// 6. submit the scan + sort job on `WorkerLane::Scan`.
     ///
-    /// Returns `Ok(Pending)` while waiting for events, `Ok(Finished)` when the load ended synchronously (step 3 failure).
+    /// Returns `Ok(Pending)` while waiting for events, `Ok(Finished)` when the load ended synchronously (an invalid path).
     pub fn load(
         &mut self,
         cx: &mut FolderLoadCx<'_>,
@@ -236,11 +240,8 @@ impl FolderLoadCoordinator {
             }
         };
         let folder = trim_ending_directory_separator(&full).to_owned();
-        if !self.deps.file_system.directory_exists(Path::new(&folder)) {
-            let error = FolderLoadError::DirectoryNotFound { folder: folder.clone() };
-            cx.sink.on_failed(&folder, &error);
-            return Ok(finished);
-        }
+        // UI finding 46 (Rust-only; C# probes `DirectoryExists` before its first await): the existence probe is the first step of the
+        // scan job, not a call on the UI thread. On a dead share or a sleeping disk it used to freeze the window for the OS timeout.
 
         // Snapshot once per load: the scan runs on a worker while the catalog is filled on the UI thread later; reading the
         // live settings in both places lets a Settings change in between list RAW files but never pair them.

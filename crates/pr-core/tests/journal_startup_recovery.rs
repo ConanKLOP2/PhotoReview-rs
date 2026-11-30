@@ -1421,3 +1421,42 @@ fn run_async_failed_reconcile_skips_the_compaction() {
         "{entries:?}"
     );
 }
+
+#[test]
+fn run_with_cutoff_result_reports_an_unreadable_journal_as_a_reconcile_error() {
+    // UI finding 42 (Rust-only; C# returns [] and tells nobody): the caller gets the reason so it can warn the user.
+    let disk = Arc::new(FakeFileSystem::new());
+    let hooked = Arc::new(HookFileSystem::new(Arc::clone(&disk)));
+    let journal = journal_with(hooked.clone(), &paths_at(JOURNAL), at(0), None);
+    journal.append(&unconfirmed_move(&disk, "a")).expect("append");
+    let locked: PathHook = Arc::new(|_path: &Path| Some(io::Error::other("journal is locked")));
+    hooked.set_open_read_hook(Some(locked));
+
+    let result = startup_recovery::run_with_cutoff_result(
+        &journal,
+        pr_core::abstractions::Clock::utc_now(&startup_clock()),
+        None,
+    );
+
+    assert!(result.failed.is_empty());
+    let reason = result
+        .reconcile_error
+        .expect("the failure is reported, not only logged");
+    assert!(reason.contains("journal is locked"), "{reason}");
+}
+
+#[test]
+fn run_with_cutoff_result_has_no_error_when_the_reconcile_ran() {
+    // UI finding 42: a healthy reconcile (nothing pending) must not raise the notice.
+    let disk = Arc::new(FakeFileSystem::new());
+    let journal = journal_with(disk, &paths_at(JOURNAL), at(0), None);
+
+    let result = startup_recovery::run_with_cutoff_result(
+        &journal,
+        pr_core::abstractions::Clock::utc_now(&startup_clock()),
+        None,
+    );
+
+    assert!(result.failed.is_empty());
+    assert!(result.reconcile_error.is_none());
+}

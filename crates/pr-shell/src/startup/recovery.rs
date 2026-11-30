@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use pr_app::misc::app_log::AppLog;
 use pr_app::startup::crash::{UnhandledError, describe_payload};
-use pr_app::startup::recovery::prompt_for_failed_entries;
+use pr_app::startup::recovery::{notify_reconcile_failed, prompt_for_failed_entries};
 use pr_app::startup::ui_hop::{HopLost, ui_hop};
 use pr_core::file_actions::journal_line::JournalEntry;
 use pr_core::file_actions::startup_recovery;
@@ -40,9 +40,14 @@ impl StartupState {
         let custom = self.options.borrow_mut().journal_recovery.take();
         let weak_state = Rc::downgrade(self);
         let weak_slot = Rc::downgrade(&self.main);
-        let sender = ui_hop::<Vec<JournalEntry>>(self.ui.clone(), move |result| {
+        let sender = ui_hop::<(Vec<JournalEntry>, Option<String>)>(self.ui.clone(), move |result| {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let failed = result?;
+                let (failed, reconcile_error) = result?;
+                // UI finding 42 (Rust-only): a reconcile that could not run is told to the user (C# only logged it).
+                if let Some(reason) = reconcile_error {
+                    notify_reconcile_failed(&reason, &Localizer::current(), &*services.dialog_service);
+                    return Ok(());
+                }
                 if failed.is_empty() || weak_state.upgrade().is_none() {
                     return Ok(());
                 }
@@ -84,12 +89,15 @@ impl StartupState {
         let _waiter = std::thread::Builder::new()
             .name("PhotoReview.JournalRecoveryWait".into())
             .spawn(move || {
-                let failed = match (handle, custom) {
-                    (Some(handle), _) => handle.wait(),
-                    (None, Some(custom)) => custom(journal, clock, log),
-                    (None, None) => Vec::new(),
+                let outcome = match (handle, custom) {
+                    (Some(handle), _) => {
+                        let result = handle.wait_result();
+                        (result.failed, result.reconcile_error)
+                    }
+                    (None, Some(custom)) => (custom(journal, clock, log), None),
+                    (None, None) => (Vec::new(), None),
                 };
-                sender.send(failed);
+                sender.send(outcome);
             });
     }
 }
