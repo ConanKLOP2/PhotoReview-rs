@@ -71,6 +71,13 @@ impl LoopFaultCounter {
     }
 }
 
+/// Rust-only (P-XX, UI finding 41): the `{message}` of the `app.startupFailed` box shown when the UI loop gave up after `faults` faults, so
+/// the window does not just vanish. There is no catalog key for it (the language files are synced from C#), so the technical detail is
+/// plain English: how many faults, and where the forced log entries went.
+pub fn loop_gave_up_message(faults: u32, log_path: &str) -> String {
+    format!("the window loop failed {faults} times in a row. Details were written to the log: {log_path}")
+}
+
 /// `counter.record(MAX_LOOP_FAULTS)`.
 pub fn record_default(counter: &mut LoopFaultCounter) -> LoopVerdict {
     counter.record(crate::startup::options::MAX_LOOP_FAULTS)

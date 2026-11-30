@@ -287,6 +287,11 @@ impl DuplicateCleanupController {
         }
     }
 
+    /// True while a duplicate check is HASHING (the same slot `cancel_duplicate_check` cancels), without cancelling it.
+    pub fn is_hashing(&self) -> bool {
+        lock_gate(&self.hash_gate).is_some()
+    }
+
     fn status(&self, cx: &mut DuplicateCleanupCx<'_>, key: &str, args: &[LocArg]) {
         let text = self.deps.texts.format(key, args);
         cx.sink.set_status_text(&text);
