@@ -175,6 +175,9 @@ pub struct ViewerState {
     max_image_width: f64,
     max_image_height: f64,
     zoom_step: f64,
+    /// UI/UX finding #4: keyboard, `+`/`-` and wheel steps are relative (the default). `false` replays the C# additive step over 25 %..400 %
+    /// ([`calculate_step_zoom`]); only the oracle replays of the tests switch it off. Never persisted.
+    relative_zoom_steps: bool,
     fit_axis: FitAxis,
     fit_axis_viewport: f64,
     pending_fit_zoom_mode_changed: bool,
@@ -206,6 +209,24 @@ pub fn calculate_step_zoom(current: f64, step: f64) -> Option<f64> {
     }
 }
 
+/// UI/UX finding #4 (deliberate divergence from C#, whose step is additive and stops at 25 % / 400 %): the zoom one RELATIVE step away. A step of
+/// `s` multiplies the zoom by `1 + |s|` (up) or divides by it (down), so one wheel notch is the same visual change at 12 % and at 350 %, and
+/// up followed by down returns to the start. The range is the whole [`MIN_ZOOM`]..[`MAX_ZOOM`] (10 %..800 %), `None` at either end. Same
+/// shape as [`calculate_step_zoom`] (the C# function stays for its goldens): direction from the sign of `step`, NaN propagates.
+pub fn calculate_relative_step_zoom(current: f64, step: f64) -> Option<f64> {
+    if step > 0.0 {
+        if current >= MAX_ZOOM - STEP_EDGE_TOLERANCE {
+            return None;
+        }
+        Some(math_min(current * (1.0 + step), MAX_ZOOM))
+    } else {
+        if current <= MIN_ZOOM + STEP_EDGE_TOLERANCE {
+            return None;
+        }
+        Some(math_max(current / (1.0 - step), MIN_ZOOM))
+    }
+}
+
 impl Default for ViewerState {
     fn default() -> Self {
         Self::new()
@@ -228,6 +249,7 @@ impl ViewerState {
             max_image_width: f64::INFINITY,
             max_image_height: f64::INFINITY,
             zoom_step: DEFAULT_ZOOM_STEP,
+            relative_zoom_steps: true,
             fit_axis: FitAxis::None,
             fit_axis_viewport: 0.0,
             pending_fit_zoom_mode_changed: false,
@@ -436,6 +458,12 @@ impl ViewerState {
         }
         self.is_fullscreen = value;
         Self::of(&[ViewerProperty::IsFullscreen])
+    }
+
+    /// UI/UX finding #4: `true` (the default) steps by a relative factor over the whole zoom range; `false` is the C# additive step over 25 %..400 %,
+    /// for the oracle replays of the tests.
+    pub fn set_relative_zoom_steps(&mut self, relative: bool) {
+        self.relative_zoom_steps = relative;
     }
 
     /// C# `ZoomStep` setter (plain property, no notification, no clamp: negative values are accepted, trap T11).
@@ -735,7 +763,12 @@ impl ViewerState {
     }
 
     fn step_zoom(&mut self, step: f64) -> ViewerUpdate {
-        match calculate_step_zoom(self.step_base(), step) {
+        let next = if self.relative_zoom_steps {
+            calculate_relative_step_zoom(self.step_base(), step)
+        } else {
+            calculate_step_zoom(self.step_base(), step)
+        };
+        match next {
             Some(next) => self.set_zoom(next),
             None => ViewerUpdate::default(),
         }

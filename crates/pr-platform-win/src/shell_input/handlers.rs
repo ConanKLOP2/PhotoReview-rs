@@ -174,9 +174,9 @@ impl WindowMessageHandler for PointerMessageHandler {
                 } else {
                     PointerButton::XButton2
                 };
-                // C#: the answer is ignored, the window goes on.
-                self.input.handle_pointer_down(button, x, y);
-                None
+                // C# ignored the answer (no extra button was mapped). Now Back / Forward navigate (UI/UX finding #27): a handled press answers
+                // TRUE as `WM_XBUTTONDOWN` documents, so `DefWindowProc` does not turn it into a `WM_APPCOMMAND` browser back / forward as well.
+                self.input.handle_pointer_down(button, x, y).then_some(1)
             }
             WM_MOUSEMOVE => {
                 self.input
