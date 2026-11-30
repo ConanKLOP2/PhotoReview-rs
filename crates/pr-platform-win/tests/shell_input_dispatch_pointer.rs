@@ -23,6 +23,7 @@ use pr_platform_win::host::contracts::{ShellCursor, ShellWindowApi};
 use pr_platform_win::shell_input::native::MK_LBUTTON;
 use pr_platform_win::win32::messages::{
     WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_XBUTTONDBLCLK, WM_XBUTTONDOWN,
 };
 
 const MKL: usize = MK_LBUTTON as usize;
@@ -436,12 +437,52 @@ fn middle_click_repeated_within_double_click_time_runs_once() {
     assert_eq!(2, rig.host.commands_snapshot().len());
 }
 
+// ---- extra buttons ----
+
+// UI/UX finding #27 (deliberate divergence from C#, whose X buttons did nothing): Back = previous photo, Forward = next photo.
+#[test]
+fn x_buttons_step_to_the_previous_and_next_photo_and_are_swallowed() {
+    for msg in [WM_XBUTTONDOWN, WM_XBUTTONDBLCLK] {
+        let rig = Rig::new();
+        rig.fit();
+        assert_eq!((true, 1), rig.mouse(msg, 500, 300, 1 << 16), "msg {msg:#x} XBUTTON1");
+        assert_eq!((true, 1), rig.mouse(msg, 500, 300, 2 << 16), "msg {msg:#x} XBUTTON2");
+        assert_eq!(
+            vec![ReviewCommand::PREVIOUS, ReviewCommand::NEXT],
+            rig.host.commands_snapshot(),
+            "msg {msg:#x}"
+        );
+    }
+}
+
+// UI/UX finding #27: no images, over the overlay or a scroll bar, and the compare view run nothing and are not swallowed.
+#[test]
+fn x_buttons_do_nothing_without_images_over_the_overlay_a_scroll_bar_or_the_compare_view() {
+    let rig = Rig::new();
+    actual_size(&rig); // two scroll bars: viewport 990x590
+    assert!(!rig.mouse(WM_XBUTTONDOWN, 995, 300, 1 << 16).0); // vertical bar
+    assert!(!rig.mouse(WM_XBUTTONDOWN, 300, 595, 2 << 16).0); // horizontal bar
+    rig.input
+        .set_overlay_hit_test(Some(Rc::new(|p: PointD| p.x < 100.0 && p.y < 60.0)));
+    assert!(!rig.mouse(WM_XBUTTONDOWN, 50, 30, 1 << 16).0);
+    rig.host.is_compare_visible.set(true);
+    assert!(!rig.mouse(WM_XBUTTONDOWN, 500, 300, 1 << 16).0);
+    rig.host.is_compare_visible.set(false);
+    assert!(rig.host.commands_snapshot().is_empty());
+
+    rig.host.has_images.set(false);
+    assert!(rig.mouse(WM_XBUTTONDOWN, 500, 300, 1 << 16).0); // swallowed, but no images: no command
+    assert!(rig.host.commands_snapshot().is_empty());
+}
+
 // ---- wheel ----
 
 // C#: PointerInputTests.Wheel_ZoomsAtThePointer_KeepingThePointUnderTheCursor
 #[test]
 fn wheel_zooms_at_the_pointer_keeping_the_point_under_the_cursor() {
-    let rig = Rig::new();
+    // UI/UX finding #4: the step is relative. A 10 % step from Fit 0.3 (0.33) leaves the image smaller than the viewport on one axis, where no point can be
+    // kept; a 34 % step reaches 0.402, as the C# additive 0.1 did (0.4), so the pointer keeping works on both axes as in the C# test.
+    let rig = Rig::configured(|s| s.keyboard_zoom_step_percent = 34);
     rig.fit();
     let before = rig.viewport.to_image_element(PointD { x: 300.0, y: 200.0 });
     let fraction = (
@@ -453,7 +494,7 @@ fn wheel_zooms_at_the_pointer_keeping_the_point_under_the_cursor() {
     rig.drain();
 
     assert!(!rig.viewer.borrow().is_fit());
-    assert_close(0.4, rig.viewer.borrow().zoom(), 1e-9, "zoom"); // Fit 0.3 + a 10 % step
+    assert_close(0.3 * 1.34, rig.viewer.borrow().zoom(), 1e-9, "zoom"); // Fit 0.3 and a relative 34 % step
     let after = rig.viewport.to_image_element(PointD { x: 300.0, y: 200.0 });
     assert_close(
         fraction.0,

@@ -72,6 +72,10 @@ struct Bindings {
     fit_width: Option<KeyId>,
     fit_width2: Option<KeyId>,
     fit_height: Option<KeyId>,
+    /// UI/UX finding #26: the main-row `+` key, an alias of a numpad-`Add` zoom-in binding (see [`main_row_alias`]).
+    zoom_in_alias: Option<KeyId>,
+    /// The main-row `-` key, an alias of a numpad-`Subtract` zoom-out binding.
+    zoom_out_alias: Option<KeyId>,
     toggle_keep_zoom: Option<KeyId>,
     open_folder: Option<KeyId>,
     custom_zoom: Option<KeyId>,
@@ -135,7 +139,17 @@ impl ShortcutRouter {
             refresh: p(&shortcuts.refresh),
             open_in_default_editor: p(&shortcuts.open_in_default_editor),
             rename_file: p(&shortcuts.rename_file),
+            zoom_in_alias: None,
+            zoom_out_alias: None,
         };
+        self.bindings.zoom_in_alias =
+            main_row_alias(&self.bindings, self.bindings.zoom_in, KeyId::ADD, KeyId::OEM_PLUS);
+        self.bindings.zoom_out_alias = main_row_alias(
+            &self.bindings,
+            self.bindings.zoom_out,
+            KeyId::SUBTRACT,
+            KeyId::OEM_MINUS,
+        );
         // The index is the position in the FULL list: a skipped entry does not renumber the later ones.
         self.actions = actions
             .iter()
@@ -159,6 +173,15 @@ impl ShortcutRouter {
         let is = |binding: Option<KeyId>| binding == Some(key);
         let ctrl = modifiers.contains(KeyModifiers::CONTROL);
         let bare = modifiers == KeyModifiers::NONE;
+        // UI/UX finding #23 (deliberate divergence from C#, which ignored the modifiers of most bindings): Ctrl, Alt or the Windows key on a
+        // LETTER or DIGIT key is a chord of the system or of other programs (Ctrl+C is not "compare", Ctrl+W is not "fit width", Ctrl+R is not
+        // "refresh"), so the plain bindings on those keys skip it. Not affected: function, arrow, paging and other keys (Ctrl+Right still navigates,
+        // an F9 editor key still works with any modifier), the zoom keys (Ctrl+= and Ctrl+- are the usual zoom chords) and toggle fit (a C# test pins
+        // Ctrl+F); Shift stays free everywhere (it is how `+` is typed and it picks the folder dialog of move and copy).
+        let chord = (modifiers.contains(KeyModifiers::CONTROL)
+            || modifiers.contains(KeyModifiers::ALT)
+            || modifiers.contains(KeyModifiers::WINDOWS))
+            && is_letter_or_digit(key);
 
         if b.fullscreen == Some(pressed) {
             return Some(ReviewCommand::FULLSCREEN);
@@ -170,25 +193,25 @@ impl ShortcutRouter {
                 ReviewCommand::CLOSE
             });
         }
-        if is(b.next_folder) {
+        if !chord && is(b.next_folder) {
             return Some(ReviewCommand::NEXT_FOLDER);
         }
-        if is(b.previous_folder) {
+        if !chord && is(b.previous_folder) {
             return Some(ReviewCommand::PREVIOUS_FOLDER);
         }
-        if is(b.first_image) {
+        if !chord && is(b.first_image) {
             return state.has_image.then_some(ReviewCommand::FIRST_IMAGE);
         }
-        if is(b.last_image) {
+        if !chord && is(b.last_image) {
             return state.has_image.then_some(ReviewCommand::LAST_IMAGE);
         }
         if is(b.undo) && ctrl {
             return Some(ReviewCommand::UNDO);
         }
-        if is(b.toggle_info_overlay) {
+        if !chord && is(b.toggle_info_overlay) {
             return Some(ReviewCommand::TOGGLE_INFO_OVERLAY);
         }
-        if is(b.toggle_keep_zoom) {
+        if !chord && is(b.toggle_keep_zoom) {
             return Some(ReviewCommand::TOGGLE_KEEP_ZOOM);
         }
         if is(b.open_folder) && ctrl {
@@ -197,11 +220,11 @@ impl ShortcutRouter {
         if !state.has_image {
             return None;
         }
-        if is(b.compare) {
+        if !chord && is(b.compare) {
             let nothing_to_toggle = !state.is_compare_visible && !state.has_compare_pair;
             return (!nothing_to_toggle).then_some(ReviewCommand::TOGGLE_COMPARE);
         }
-        if is(b.toggle_capture_member) && state.has_capture_pair && !state.is_compare_visible {
+        if !chord && is(b.toggle_capture_member) && state.has_capture_pair && !state.is_compare_visible {
             return Some(ReviewCommand::TOGGLE_CAPTURE_MEMBER);
         }
         if bare {
@@ -232,9 +255,23 @@ impl ShortcutRouter {
             (b.next, ReviewCommand::NEXT),
             (b.previous, ReviewCommand::PREVIOUS),
         ];
+        // Zoom in and out and toggle fit keep every chord.
         for (binding, command) in simple.iter() {
-            if is(*binding) {
+            let exempt = matches!(
+                *command,
+                ReviewCommand::ZOOM_IN | ReviewCommand::ZOOM_OUT | ReviewCommand::TOGGLE_FIT
+            );
+            if is(*binding) && (!chord || exempt) {
                 return Some(*command);
+            }
+        }
+        // UI/UX finding #26: the main-row `+` / `-` zoom like the numpad keys, with Ctrl or Shift but not with Alt or the Windows key.
+        if !modifiers.contains(KeyModifiers::ALT) && !modifiers.contains(KeyModifiers::WINDOWS) {
+            if Some(key) == b.zoom_in_alias {
+                return Some(ReviewCommand::ZOOM_IN);
+            }
+            if Some(key) == b.zoom_out_alias {
+                return Some(ReviewCommand::ZOOM_OUT);
             }
         }
         if !ctrl {
@@ -247,6 +284,57 @@ impl ShortcutRouter {
             }
         }
         None
+    }
+}
+
+/// True for a letter (`A`..`Z`) or digit-row (`D0`..`D9`) key: the keys that make the standard Ctrl chords.
+fn is_letter_or_digit(key: KeyId) -> bool {
+    (KeyId::D0..=KeyId::D9).contains(&key) || (KeyId::A..=KeyId::Z).contains(&key)
+}
+
+/// UI/UX finding #26 (deliberate divergence from C#, whose zoom keys are the numpad `Add` / `Subtract` only, so a laptop without a numpad cannot zoom
+/// with the keyboard): when a zoom binding is the default numpad key `numpad`, the main-row key `alias` (`=`/`+`, `-`) zooms the same way. The alias is
+/// off when the user rebound zoom to something else, and when any other binding already claims the key (the user's own choice wins).
+fn main_row_alias(bindings: &Bindings, zoom: Option<KeyId>, numpad: KeyId, alias: KeyId) -> Option<KeyId> {
+    (zoom == Some(numpad) && !bindings.claims(alias)).then_some(alias)
+}
+
+impl Bindings {
+    /// True when `key` is the binding of any fixed command. A review action bound to the key wins anyway (its rule comes first in `try_resolve`).
+    fn claims(&self, key: KeyId) -> bool {
+        let k = Some(key);
+        [
+            self.fullscreen,
+            self.next_folder,
+            self.previous_folder,
+            self.first_image,
+            self.last_image,
+            self.toggle_info_overlay,
+            self.zoom_actual_size,
+            self.undo,
+            self.compare,
+            self.recycle,
+            self.skip,
+            self.toggle_fit,
+            self.zoom_in,
+            self.zoom_out,
+            self.next,
+            self.previous,
+            self.move_to_folder,
+            self.copy_to_folder,
+            self.click_zoom,
+            self.fit_width,
+            self.fit_width2,
+            self.fit_height,
+            self.toggle_keep_zoom,
+            self.open_folder,
+            self.custom_zoom,
+            self.toggle_capture_member,
+            self.refresh,
+            self.open_in_default_editor,
+            self.rename_file,
+        ]
+        .contains(&k)
     }
 }
 

@@ -186,11 +186,12 @@ fn wheel_zoom_zero_delta_steps_down() {
     let mut s = ViewerState::new();
     s.set_zoom(2.0);
     s.wheel_zoom(0);
-    assert_eq!(s.zoom(), 1.75);
+    // UI/UX finding #4: the step is relative now (2.0 / 1.25), no longer 2.0 - 0.25.
+    assert!((s.zoom() - 1.6).abs() < 1e-12, "{}", s.zoom());
     s.wheel_zoom(1);
-    assert_eq!(s.zoom(), 2.0);
+    assert!((s.zoom() - 2.0).abs() < 1e-12, "{}", s.zoom());
     s.wheel_zoom(-1);
-    assert_eq!(s.zoom(), 1.75);
+    assert!((s.zoom() - 1.6).abs() < 1e-12, "{}", s.zoom());
 }
 
 // The arrow step is `step_pixels * (dx + dy)`: with |dx + dy| > 1 a division gives another distance
@@ -263,7 +264,8 @@ fn zoom_in_from_fit_starts_at_the_fit_zoom() {
     s.reset_fit(1000.0, 800.0); // fit zoom = min(1000 / 4000, 800 / 3000) = 0.25
     assert_eq!(s.fit_zoom(), 0.25);
     s.zoom_in();
-    assert_eq!(s.zoom(), 0.5);
+    // UI/UX finding #4: 0.25 * 1.25 (C#: 0.25 + 0.25 = 0.5); a mutant that steps from the stale zoom 1.0 would give 1.25.
+    assert_eq!(s.zoom(), 0.3125);
 }
 
 // Repeated or backwards rendering time steps nothing; a NaN rendering time too (kills `||` -> `&&` at kinetic_pan.rs:489:39).

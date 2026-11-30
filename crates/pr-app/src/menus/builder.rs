@@ -301,7 +301,8 @@ fn zoom_children(
 }
 
 /// `Command(id, text, shortcut, automationName, isEnabled)`: a Command with the given text. The shortcut is `None` when
-/// it is absent, empty or whitespace only (`string.IsNullOrWhiteSpace`); a non-empty shortcut is kept byte for byte.
+/// it is absent, empty or whitespace only (`string.IsNullOrWhiteSpace`); a non-empty shortcut is shown through [`display_key_name`]
+/// (UI/UX finding #24: C# printed the raw WPF key name, so a menu said `D2` and `Add`).
 pub(super) fn command(
     id: &str,
     text: String,
@@ -314,7 +315,7 @@ pub(super) fn command(
             !s.chars()
                 .all(|c| c.is_whitespace() && !matches!(c, '\u{001c}'..='\u{001f}'))
         })
-        .map(str::to_owned);
+        .map(display_key_name);
     MenuItemModel {
         id: id.to_owned(),
         kind: MenuItemKind::Command,
@@ -338,5 +339,74 @@ pub(super) fn separator(id: String) -> MenuItemModel {
         is_checked: false,
         children: Vec::new(),
         automation_name: None,
+    }
+}
+
+/// UI/UX finding #24 (deliberate divergence from C#, which showed the WPF key name unchanged as the accelerator text): the text a person reads for the
+/// configured key name. The digit row `D0`..`D9` shows the digit, `NumPad5` shows `Num 5`, `Add` / `Subtract` / `OemPlus` / `OemMinus` show `+` / `-`,
+/// `Next` / `Prior` show `PgDn` / `PgUp`, and the other long names are shortened. Anything else (`F2`, `Space`, `Home`, a letter) and every
+/// unknown name stays as configured. The names are not localized: the catalogs hold no key names (`assets/languages` is synced from C#).
+pub fn display_key_name(key: &str) -> String {
+    let name = key.trim();
+    if let Some(digit) = name.strip_prefix('D')
+        && digit.len() == 1
+        && digit.chars().all(|c| c.is_ascii_digit())
+    {
+        return digit.to_owned();
+    }
+    if let Some(digit) = name.strip_prefix("NumPad")
+        && digit.len() == 1
+        && digit.chars().all(|c| c.is_ascii_digit())
+    {
+        return format!("Num {digit}");
+    }
+    let friendly = match name {
+        "Add" | "OemPlus" => "+",
+        "Subtract" | "OemMinus" => "-",
+        "Multiply" => "Num *",
+        "Divide" => "Num /",
+        "Decimal" => "Num .",
+        "Next" | "PageDown" => "PgDn",
+        "Prior" | "PageUp" => "PgUp",
+        "Return" => "Enter",
+        "Back" => "Backspace",
+        "OemComma" => ",",
+        "OemPeriod" => ".",
+        _ => return key.to_owned(),
+    };
+    friendly.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::display_key_name;
+
+    // UI/UX finding #24 (no C# test: C# showed the raw key name).
+    #[test]
+    fn display_key_name_shows_what_a_person_reads_on_the_key() {
+        for (configured, shown) in [
+            ("D2", "2"),
+            ("D0", "0"),
+            ("NumPad5", "Num 5"),
+            ("Add", "+"),
+            ("Subtract", "-"),
+            ("OemPlus", "+"),
+            ("OemMinus", "-"),
+            ("Next", "PgDn"),
+            ("PageDown", "PgDn"),
+            ("Prior", "PgUp"),
+            ("Return", "Enter"),
+        ] {
+            assert_eq!(display_key_name(configured), shown, "{configured}");
+        }
+    }
+
+    #[test]
+    fn display_key_name_keeps_everything_else_byte_for_byte() {
+        for kept in [
+            "F2", "Space", "Home", "Delete", "R", "D", "D12", "Dx", " Weird ", "NumPad", "Ctrl+Z",
+        ] {
+            assert_eq!(display_key_name(kept), kept, "{kept:?}");
+        }
     }
 }

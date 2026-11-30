@@ -1025,6 +1025,18 @@ impl InputCore {
                 // ImageScroll_PreviewMouseDown: e.Handled = true for every middle press inside the viewport.
                 true
             }
+            // UI/UX finding #27 (deliberate divergence from C#, which maps no extra button): the thumb Back / Forward buttons go to the
+            // previous / next photo like in other photo viewers. Every press steps (also the second of a fast pair), inside the viewport only.
+            PointerButton::XButton1 | PointerButton::XButton2 if self.is_inside_viewport(point) => {
+                if self.deps.host.has_images() {
+                    self.execute_guarded(if button == PointerButton::XButton1 {
+                        ReviewCommand::PREVIOUS
+                    } else {
+                        ReviewCommand::NEXT
+                    });
+                }
+                true
+            }
             _ => false,
         }
     }

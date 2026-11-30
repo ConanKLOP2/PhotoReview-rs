@@ -11,6 +11,7 @@
 //! logs and lets the menu draw its default (the C# `catch (Exception)` comment), see D-W8B4I-9.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
@@ -25,8 +26,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::shell_menus::owner_draw_style::{
-    ODS_CHECKED, ODS_DISABLED, ODS_GRAYED, background, color_ref, item_background, item_height, item_text, item_width,
-    left_gutter, right_pad, scale, separator, separator_height,
+    ODS_CHECKED, ODS_DISABLED, ODS_GRAYED, ODS_SELECTED, background, color_ref, item_background, item_height,
+    item_text, item_width, left_gutter, right_pad, scale, separator, separator_height,
 };
 use crate::win32::api::gdi32::get_stock_object;
 use crate::win32::comctl::common_controls::{def_subclass_proc, remove_window_subclass, set_window_subclass};
@@ -36,12 +37,19 @@ use crate::win32::dialog_native::gdi32::{
     create_font_indirect, create_solid_brush, delete_object, get_text_extent_point32, select_object, set_text_color,
 };
 use crate::win32::dialog_native::user32::{draw_text, get_dc, non_client_metrics_for_dpi, release_dc};
-use crate::win32::structs::{Hdc, Hgdi, Hwnd, Lparam, Lresult, Rect, Wparam};
+use crate::win32::messages::WM_MENUCHAR;
+use crate::win32::structs::{Hdc, Hgdi, Hmenu, Hwnd, Lparam, Lresult, Rect, Wparam};
 
 /// `WM_DRAWITEM`.
 pub const WM_DRAWITEM: u32 = 0x002B;
 /// `WM_MEASUREITEM`.
 pub const WM_MEASUREITEM: u32 = 0x002C;
+/// `MNC_EXECUTE`: run the item whose position is in the low word of the `WM_MENUCHAR` result.
+pub const MNC_EXECUTE: u32 = 2;
+/// `MNC_SELECT`: only select the item whose position is in the low word of the `WM_MENUCHAR` result.
+pub const MNC_SELECT: u32 = 3;
+/// `MF_SYSMENU` in the high word of the `WM_MENUCHAR` `wparam`: the window menu, not ours.
+const MF_SYSMENU_FLAG: usize = 0x2000;
 /// `ODT_MENU`: the `CtlType` of a menu item.
 pub const ODT_MENU: u32 = 1;
 /// The subclass id (C# `SubclassId` = `0x50524D4E`, "PRMN").
@@ -75,9 +83,74 @@ pub struct OwnerDrawItem {
     pub is_submenu: bool,
 }
 
+/// One item of a menu as the type-ahead (`WM_MENUCHAR`) sees it, in menu position order (a separator keeps its position and never matches).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TypeAheadEntry {
+    /// The `itemData` of the item (the 1-based index of [`OwnerDrawMenuSession::register`]); ties the entry to a `WM_DRAWITEM` selection.
+    pub data: isize,
+    /// The first letter of the item text, lower-cased; `None` for a separator or an empty text.
+    pub initial: Option<char>,
+    /// A grayed item is never picked.
+    pub enabled: bool,
+}
+
+impl TypeAheadEntry {
+    /// The entry of an item with `text` (`None` for a separator).
+    pub fn new(data: isize, text: Option<&str>, enabled: bool) -> Self {
+        let initial = text
+            .and_then(|t| t.chars().find(|c| !c.is_whitespace()))
+            .and_then(|c| c.to_lowercase().next());
+        Self { data, initial, enabled }
+    }
+}
+
+/// What `WM_MENUCHAR` answers for a typed character.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypeAhead {
+    /// No enabled item starts with the character: the system's default (a beep).
+    Ignore,
+    /// Exactly one enabled item starts with it: run it (position in the menu).
+    Execute(usize),
+    /// Several do: highlight the next one after the current selection, wrapping; the user types again to move on.
+    Select(usize),
+}
+
+/// First-letter type-ahead of one menu: `typed` is compared case-insensitively with [`TypeAheadEntry::initial`] of the enabled items; `selected` is the
+/// position of the highlighted item (several matches cycle from there). Pure.
+pub fn type_ahead(entries: &[TypeAheadEntry], typed: char, selected: Option<usize>) -> TypeAhead {
+    let Some(typed) = typed.to_lowercase().next() else {
+        return TypeAhead::Ignore;
+    };
+    let matches: Vec<usize> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.enabled && e.initial == Some(typed))
+        .map(|(i, _)| i)
+        .collect();
+    match matches.as_slice() {
+        [] => TypeAhead::Ignore,
+        [only] => TypeAhead::Execute(*only),
+        many => {
+            let next = selected
+                .and_then(|current| many.iter().copied().find(|&i| i > current))
+                .unwrap_or(many[0]);
+            TypeAhead::Select(next)
+        }
+    }
+}
+
+/// `MAKELRESULT(position, code)` of a `WM_MENUCHAR` answer: the position in the low word, `MNC_*` in the high word.
+pub fn menu_char_result(position: usize, code: u32) -> Lresult {
+    (((code & 0xFFFF) as isize) << 16) | (position & 0xFFFF) as isize
+}
+
 /// The state behind a session; shared with the subclass procedure through its `dwRefData`.
 struct SessionInner {
     items: RefCell<Vec<OwnerDrawItem>>,
+    /// The items of every menu of the tree by `HMENU`, for the type-ahead of `WM_MENUCHAR`.
+    menu_entries: RefCell<HashMap<Hmenu, Vec<TypeAheadEntry>>>,
+    /// The `itemData` of the item `WM_DRAWITEM` drew highlighted last (where a multi-match type-ahead continues from).
+    selected_data: Cell<Option<isize>>,
     owner: Hwnd,
     dpi: u32,
     font: Cell<Hgdi>,
@@ -103,6 +176,8 @@ impl OwnerDrawMenuSession {
         Self {
             inner: Rc::new(SessionInner {
                 items: RefCell::new(Vec::new()),
+                menu_entries: RefCell::new(HashMap::new()),
+                selected_data: Cell::new(None),
                 owner,
                 dpi,
                 font: Cell::new(font),
@@ -149,6 +224,23 @@ impl OwnerDrawMenuSession {
         let mut items = self.inner.items.borrow_mut();
         items.push(item);
         items.len() as isize
+    }
+
+    /// Records the item just appended to `menu` (in append order = menu position) for the first-letter type-ahead: `text` is `None` for a separator.
+    pub fn note_menu_item(&self, menu: Hmenu, item_data: isize, text: Option<&str>, enabled: bool) {
+        self.inner
+            .menu_entries
+            .borrow_mut()
+            .entry(menu)
+            .or_default()
+            .push(TypeAheadEntry::new(item_data, text, enabled));
+    }
+
+    /// `WM_MENUCHAR` for a menu of this session: `None` when the message is not for one of our menus (the default handling stays), else the
+    /// `MAKELRESULT` answer (`MNC_EXECUTE` for a unique first-letter match, `MNC_SELECT` for several, `MNC_IGNORE` = 0 for none). Public so tests drive
+    /// it without a native menu.
+    pub fn handle_menu_char(&self, wparam: Wparam, lparam: Lparam) -> Option<Lresult> {
+        self.inner.menu_char(wparam, lparam)
     }
 
     /// The measuring half of `WM_MEASUREITEM` for one item (C# `Measure` after the item lookup): `(width, height)` in pixels. A separator is
@@ -231,6 +323,18 @@ unsafe extern "system" fn subclass_proc(
     _id: usize,
     ref_data: usize,
 ) -> Lresult {
+    if message == WM_MENUCHAR && ref_data != 0 {
+        // SAFETY: as below, the registration keeps the `SessionInner` alive until `remove_window_subclass`.
+        let inner = unsafe { &*(ref_data as *const SessionInner) };
+        let mut answer = None;
+        run_guarded(&inner.log, || {
+            answer = inner.menu_char(wparam, lparam);
+            true
+        });
+        if let Some(result) = answer {
+            return result;
+        }
+    }
     if (message == WM_MEASUREITEM || message == WM_DRAWITEM) && ref_data != 0 {
         // SAFETY: the registration holds a strong count of this `SessionInner` (`Rc::into_raw` in `attach`) until `remove_window_subclass` in `dispose`,
         // and nothing else is ever stored with `SUBCLASS_ID`.
@@ -251,6 +355,26 @@ unsafe extern "system" fn subclass_proc(
 }
 
 impl SessionInner {
+    /// See [`OwnerDrawMenuSession::handle_menu_char`]. `wparam` low word = the typed character, high word = `MF_SYSMENU` for the window menu;
+    /// `lparam` = the `HMENU`.
+    fn menu_char(&self, wparam: Wparam, lparam: Lparam) -> Option<Lresult> {
+        if wparam & (MF_SYSMENU_FLAG << 16) != 0 {
+            return None;
+        }
+        let typed = char::from_u32((wparam & 0xFFFF) as u32)?;
+        let entries = self.menu_entries.borrow();
+        let list = entries.get(&(lparam as Hmenu))?;
+        let selected = self
+            .selected_data
+            .get()
+            .and_then(|data| list.iter().position(|e| e.data == data));
+        Some(match type_ahead(list, typed, selected) {
+            TypeAhead::Ignore => 0,
+            TypeAhead::Execute(position) => menu_char_result(position, MNC_EXECUTE),
+            TypeAhead::Select(position) => menu_char_result(position, MNC_SELECT),
+        })
+    }
+
     /// C# `Measure(lParam)`: fills `MEASUREITEMSTRUCT` (`itemWidth`, `itemHeight`) for a menu item; a separator gets `scale(48)` x `separator_height`;
     /// others `item_width(text, shortcut)` x `item_height(text height)` measured with the menu font on the owner's DC. False when it is not a menu item
     /// or the `itemData` is unknown.
@@ -291,6 +415,9 @@ impl SessionInner {
         let Some(item) = self.item_for(d.itemData) else {
             return false;
         };
+        if d.itemState.0 & ODS_SELECTED != 0 {
+            self.selected_data.set(isize::try_from(d.itemData).ok());
+        }
         self.draw_item(d.hDC.0 as Hdc, d.rcItem, d.itemState.0, &item);
         true
     }
@@ -560,5 +687,71 @@ mod tests {
         assert_eq!(s.inner.item_for(2).unwrap().text, "b");
         assert!(s.inner.item_for(0).is_none());
         assert!(s.inner.item_for(3).is_none());
+    }
+
+    fn entries(texts: &[Option<&str>]) -> Vec<TypeAheadEntry> {
+        texts
+            .iter()
+            .enumerate()
+            .map(|(i, t)| TypeAheadEntry::new(i as isize + 1, *t, true))
+            .collect()
+    }
+
+    // UI/UX finding #25 (no C# test: C# has no type-ahead).
+    #[test]
+    fn type_ahead_a_unique_first_letter_executes_that_item_case_insensitively() {
+        let e = entries(&[Some("Undo"), None, Some("Refresh"), Some("Zoom")]);
+        assert_eq!(type_ahead(&e, 'r', None), TypeAhead::Execute(2));
+        assert_eq!(type_ahead(&e, 'R', None), TypeAhead::Execute(2));
+        assert_eq!(type_ahead(&e, 'z', Some(0)), TypeAhead::Execute(3));
+        assert_eq!(type_ahead(&e, 'q', None), TypeAhead::Ignore);
+    }
+
+    #[test]
+    fn type_ahead_several_matches_select_and_cycle_from_the_highlighted_item() {
+        let e = entries(&[
+            Some("Copy file name"),
+            Some("Copy full path"),
+            None,
+            Some("Settings"),
+            Some("Copy more"),
+        ]);
+        assert_eq!(type_ahead(&e, 'c', None), TypeAhead::Select(0));
+        assert_eq!(type_ahead(&e, 'c', Some(0)), TypeAhead::Select(1));
+        assert_eq!(type_ahead(&e, 'c', Some(1)), TypeAhead::Select(4));
+        assert_eq!(type_ahead(&e, 'c', Some(4)), TypeAhead::Select(0));
+        // The highlighted item is not a match itself: continue with the next match after it.
+        assert_eq!(type_ahead(&e, 'c', Some(3)), TypeAhead::Select(4));
+    }
+
+    #[test]
+    fn type_ahead_skips_grayed_items_and_separators() {
+        let mut e = entries(&[Some("Rename"), None, Some("Refresh")]);
+        e[0].enabled = false;
+        assert_eq!(type_ahead(&e, 'r', None), TypeAhead::Execute(2));
+        e[2].enabled = false;
+        assert_eq!(type_ahead(&e, 'r', None), TypeAhead::Ignore);
+    }
+
+    #[test]
+    fn menu_char_result_packs_the_position_low_and_the_code_high() {
+        assert_eq!(menu_char_result(3, MNC_EXECUTE), 0x0002_0003);
+        assert_eq!(menu_char_result(0, MNC_SELECT), 0x0003_0000);
+    }
+
+    #[test]
+    fn handle_menu_char_answers_only_for_known_menus_and_never_for_the_system_menu() {
+        let s = OwnerDrawMenuSession::new(0, 96, None);
+        s.note_menu_item(0x77, 1, Some("Refresh"), true);
+        s.note_menu_item(0x77, 2, None, true);
+        s.note_menu_item(0x77, 3, Some("Settings"), true);
+        let typed = |c: char| c as usize;
+        assert_eq!(
+            s.handle_menu_char(typed('s'), 0x77),
+            Some(menu_char_result(2, MNC_EXECUTE))
+        );
+        assert_eq!(s.handle_menu_char(typed('x'), 0x77), Some(0));
+        assert_eq!(s.handle_menu_char(typed('s'), 0x99), None, "unknown menu");
+        assert_eq!(s.handle_menu_char(typed('s') | (MF_SYSMENU_FLAG << 16), 0x77), None);
     }
 }

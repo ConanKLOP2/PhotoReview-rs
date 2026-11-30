@@ -331,6 +331,9 @@ fn run(script: &Value) -> Result<Vec<Checkpoint>, String> {
         let viewer = rig.viewer.clone();
         *rig.content.before_read.borrow_mut() = Some(Rc::new(move || content.refresh(&viewer)));
     }
+    // UI/UX finding #4: the recorded scripts hold the C# additive zoom step over 25 %..400 %; the replay switches the deliberate relative step off so the
+    // oracle checkpoints stay comparable (the relative step is tested in `viewer_state.rs` and `shell_input_dispatch_pointer.rs`).
+    rig.viewer.borrow_mut().set_relative_zoom_steps(false);
     // The WP-10 recorder: the first image is shown with the DEFAULT settings at Fit, THEN SettingsOverridesJson is applied.
     rig.input.apply_initial_view();
     viewer_changed(&rig);

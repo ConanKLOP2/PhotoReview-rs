@@ -1233,6 +1233,46 @@ fn assert_command(expected: Option<&Value>, actual: Option<ReviewCommand>, label
     }
 }
 
+/// The two deliberate divergences of the UI/UX batch b2 from the C# oracle that the goldens must tolerate (nothing else is):
+/// - #23: a Ctrl, Alt or Windows chord on a letter or digit key resolves to NO command where C# resolved a plain binding (zoom in, zoom out and
+///   toggle fit keep their chords, as do Undo and Open folder, which need Ctrl);
+/// - #26: the main-row `+` / `-` keys (`OemPlus` / `OemMinus`) zoom in / out where C# bound nothing.
+///
+/// Anything else, and every case without those modifiers or keys, is compared exactly with the oracle.
+fn assert_command_allowing_ui_divergences(
+    expected: Option<&Value>,
+    actual: Option<ReviewCommand>,
+    key: KeyId,
+    modifiers: KeyModifiers,
+    label: &str,
+) {
+    let expected_type = expected.filter(|e| !e.is_null()).map(|e| golden::str_of(e, "type"));
+    let chord = modifiers.contains(KeyModifiers::CONTROL)
+        || modifiers.contains(KeyModifiers::ALT)
+        || modifiers.contains(KeyModifiers::WINDOWS);
+    let letter_or_digit = (KeyId::D0..=KeyId::D9).contains(&key) || (KeyId::A..=KeyId::Z).contains(&key);
+    let kept = ["ToggleFit", "ZoomIn", "ZoomOut", "Undo", "OpenFolder", "Fullscreen"];
+    if actual.is_none() && chord && letter_or_digit && expected_type.is_some_and(|t| !kept.contains(&t)) {
+        return; // #23
+    }
+    if expected_type.is_none()
+        && (key == KeyId::OEM_PLUS || key == KeyId::OEM_MINUS)
+        && !modifiers.contains(KeyModifiers::ALT)
+        && !modifiers.contains(KeyModifiers::WINDOWS)
+        && let Some(command) = actual
+    {
+        let want = if key == KeyId::OEM_PLUS {
+            ReviewCommandType::ZoomIn
+        } else {
+            ReviewCommandType::ZoomOut
+        };
+        // `has_image` false resolves to nothing for both, so a command here must be the zoom of that key.
+        assert_eq!(command.kind, want, "{label}: #26 alias");
+        return;
+    }
+    assert_command(expected, actual, label);
+}
+
 // new: golden_shortcut_router_resolve (oracle `W805dShortcutRouterCases`, kind `resolve`: 5 fixtures x 40 key pairs x 6
 // modifier masks x 8 states = 9 600 cases). Every resolve case is run; the count is asserted.
 #[test]
@@ -1267,7 +1307,7 @@ fn golden_shortcut_router_resolve() {
             golden::str_of(case, "system_key"),
             golden::i64_of(case, "modifiers"),
         );
-        assert_command(case.get("command"), actual, &label);
+        assert_command_allowing_ui_divergences(case.get("command"), actual, key, modifiers, &label);
         resolved += 1;
     }
     assert_eq!(resolved, 9_600, "the committed golden has 9 600 resolve cases");
@@ -1301,7 +1341,7 @@ fn golden_shortcut_router_sequence() {
                     );
                     let state = state_at(&inputs, golden::i64_of(step, "state"));
                     let actual = router.try_resolve(key, system_key, modifiers, state);
-                    assert_command(step.get("command"), actual, &label);
+                    assert_command_allowing_ui_divergences(step.get("command"), actual, key, modifiers, &label);
                 }
                 "rebuild" => {
                     let fixture = fixture_named(&inputs, golden::str_of(step, "fixture"));
@@ -1312,4 +1352,142 @@ fn golden_shortcut_router_sequence() {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// UI/UX batch b2 (deliberate divergences from C#, no C# test): #23 modifiers, #26 main-row zoom keys
+// ---------------------------------------------------------------------------------------------------------------------
+
+// UI/UX finding #23: a Ctrl or Alt chord of a binding on a letter or digit key is not that binding (Ctrl+C is not Compare, Ctrl+W is not Fit width).
+#[test]
+fn ctrl_or_alt_chords_do_not_fire_the_letter_and_digit_bindings() {
+    let router = default_router();
+    let state = image();
+    for key in [
+        KeyId::C,
+        KeyId::W,
+        KeyId::I,
+        KeyId::K,
+        KeyId::R,
+        KeyId::H,
+        KeyId::D1,
+        KeyId::D2,
+        KeyId::D3,
+        KeyId::D4,
+    ] {
+        assert!(route(&router, key, KeyModifiers::NONE, state).is_some(), "{key:?} bare");
+        assert!(
+            route(&router, key, KeyModifiers::SHIFT, state).is_some(),
+            "{key:?} with Shift"
+        );
+        for modifiers in [
+            KeyModifiers::CONTROL,
+            KeyModifiers::ALT,
+            KeyModifiers::WINDOWS,
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        ] {
+            assert_eq!(
+                None,
+                route(&router, key, modifiers, state),
+                "{key:?} with {modifiers:?}"
+            );
+        }
+    }
+    // The capture-member toggle follows the same rule.
+    let mut settings = AppSettings::default();
+    settings.shortcuts.toggle_capture_member = "T".into();
+    let router = router_for(&settings);
+    let capture = RouteState {
+        has_capture_pair: true,
+        ..state
+    };
+    assert!(route(&router, KeyId::T, KeyModifiers::NONE, capture).is_some());
+    assert_eq!(None, route(&router, KeyId::T, KeyModifiers::CONTROL, capture));
+}
+
+// UI/UX finding #23: what stays as in C#: non-letter keys keep every modifier, and the zoom keys and toggle fit keep Ctrl.
+#[test]
+fn chords_stay_for_function_arrow_paging_zoom_and_toggle_fit_keys() {
+    let router = default_router();
+    for (key, expected) in [
+        (KeyId::RIGHT, ReviewCommandType::Next),
+        (KeyId::PAGE_DOWN, ReviewCommandType::NextFolder),
+        (KeyId::HOME, ReviewCommandType::FirstImage),
+        (KeyId::F, ReviewCommandType::ToggleFit),
+        (KeyId::ADD, ReviewCommandType::ZoomIn),
+        (KeyId::SPACE, ReviewCommandType::Skip),
+    ] {
+        for modifiers in [KeyModifiers::CONTROL, KeyModifiers::CONTROL | KeyModifiers::SHIFT] {
+            assert_eq!(
+                Some(expected),
+                kind_of(route(&router, key, modifiers, image())),
+                "{key:?} {modifiers:?}"
+            );
+        }
+    }
+}
+
+// UI/UX finding #23: Shift is still free (it is how `+` is typed), and the Ctrl chords that belong to a command still work.
+#[test]
+fn shift_keeps_plain_bindings_and_the_ctrl_commands_keep_working() {
+    let router = default_router();
+    assert_eq!(
+        Some(ReviewCommandType::Next),
+        kind_of(route(&router, KeyId::RIGHT, KeyModifiers::SHIFT, image()))
+    );
+    assert_eq!(
+        Some(ReviewCommandType::Undo),
+        kind_of(route(&router, KeyId::Z, KeyModifiers::CONTROL, image()))
+    );
+    assert_eq!(
+        Some(ReviewCommandType::OpenFolder),
+        kind_of(route(&router, KeyId::O, KeyModifiers::CONTROL, image()))
+    );
+}
+
+// UI/UX finding #26: the main-row `+` and `-` zoom like the numpad keys, with or without Ctrl or Shift (Ctrl+= is the usual chord) but not with Alt.
+#[test]
+fn main_row_plus_and_minus_zoom_like_the_numpad_keys() {
+    let router = default_router();
+    for modifiers in [KeyModifiers::NONE, KeyModifiers::CONTROL, KeyModifiers::SHIFT] {
+        assert_eq!(
+            Some(ReviewCommandType::ZoomIn),
+            kind_of(route(&router, KeyId::OEM_PLUS, modifiers, image())),
+            "OemPlus {modifiers:?}"
+        );
+        assert_eq!(
+            Some(ReviewCommandType::ZoomOut),
+            kind_of(route(&router, KeyId::OEM_MINUS, modifiers, image())),
+            "OemMinus {modifiers:?}"
+        );
+        assert_eq!(
+            Some(ReviewCommandType::ZoomIn),
+            kind_of(route(&router, KeyId::ADD, modifiers, image())),
+            "Add {modifiers:?}"
+        );
+    }
+    assert_eq!(None, route(&router, KeyId::OEM_PLUS, KeyModifiers::ALT, image()));
+    assert_eq!(None, route(&router, KeyId::OEM_PLUS, KeyModifiers::NONE, no_image()));
+}
+
+// UI/UX finding #26: a user who rebound zoom, or who bound the main-row key to something else, keeps their choice.
+#[test]
+fn the_main_row_zoom_alias_yields_to_a_rebind_and_to_another_binding() {
+    let mut rebound = AppSettings::default();
+    rebound.shortcuts.zoom_in = "Z".into();
+    let router = router_for(&rebound);
+    assert_eq!(None, route(&router, KeyId::OEM_PLUS, KeyModifiers::NONE, image()));
+
+    let mut taken = AppSettings::default();
+    taken.shortcuts.refresh = "OemPlus".into();
+    let router = router_for(&taken);
+    assert_eq!(
+        Some(ReviewCommandType::Refresh),
+        kind_of(route(&router, KeyId::OEM_PLUS, KeyModifiers::NONE, image()))
+    );
+    // `-` is still free, so it still zooms out.
+    assert_eq!(
+        Some(ReviewCommandType::ZoomOut),
+        kind_of(route(&router, KeyId::OEM_MINUS, KeyModifiers::NONE, image()))
+    );
 }
