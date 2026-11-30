@@ -13,7 +13,9 @@ use pr_platform_win::dialogs::dialog_service::{
     Win32DialogService,
 };
 use pr_platform_win::dialogs::folder_dialog::{FolderPicker, ShellFolderDialog};
-use pr_platform_win::dialogs::task_dialog::{TaskDialogKind, TaskDialogPort, common_buttons, main_icon};
+use pr_platform_win::dialogs::task_dialog::{
+    TaskDialogKind, TaskDialogPort, common_buttons, default_button, failure_log_text, main_icon,
+};
 use pr_platform_win::dialogs::zoom_prompt_service::Win32ZoomPromptService;
 use pr_platform_win::win32::comctl::{TDCBF_NO_BUTTON, TDCBF_OK_BUTTON, TDCBF_YES_BUTTON};
 use pr_platform_win::win32::messages::{IDCANCEL, IDNO, IDYES};
@@ -429,7 +431,36 @@ fn common_buttons_and_main_icon_per_kind() {
     assert_eq!(common_buttons(TaskDialogKind::Error), TDCBF_OK_BUTTON);
     assert_eq!(main_icon(TaskDialogKind::Confirmation), 0);
     assert_eq!(main_icon(TaskDialogKind::Information), 0xFFFD);
-    assert_eq!(main_icon(TaskDialogKind::Error), 0xFFFF);
+    // P-XX (ui b3 #21): a failure has the error icon; the yellow triangle is the new `Warning` kind (it was `Error`).
+    assert_eq!(main_icon(TaskDialogKind::Error), 0xFFFE);
+    assert_eq!(main_icon(TaskDialogKind::Warning), 0xFFFF);
+    assert_eq!(common_buttons(TaskDialogKind::Warning), TDCBF_OK_BUTTON);
+}
+
+#[test]
+fn default_button_is_no_for_confirmations_only() {
+    // New test (ui b3 #14, P-XX): C# set no default button, so Enter answered "Yes" to a permanent-delete question.
+    assert_eq!(default_button(TaskDialogKind::Confirmation), IDNO);
+    for kind in [
+        TaskDialogKind::Information,
+        TaskDialogKind::Error,
+        TaskDialogKind::Warning,
+    ] {
+        assert_eq!(default_button(kind), 0);
+    }
+}
+
+#[test]
+fn failure_log_text_names_the_kind_the_reason_and_the_lost_message() {
+    // New test (ui b3 #22, P-XX): the text of a dialog that could not be shown reaches the log instead of vanishing.
+    let text = failure_log_text(
+        TaskDialogKind::Error,
+        "Move failed",
+        "File is locked",
+        "HRESULT 0x80070005",
+    );
+    assert!(text.contains("Error") && text.contains("Move failed"), "{text}");
+    assert!(text.contains("File is locked") && text.contains("0x80070005"), "{text}");
 }
 
 #[test]

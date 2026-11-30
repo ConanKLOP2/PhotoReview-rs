@@ -297,7 +297,8 @@ impl DialogContent for RecoveryContent {
     /// C# `OnCancel() => !_presenter.CanClose`: `true` (handled, stay open) while a retry runs. `presenter.try_borrow()`; when the presenter is borrowed (a
     /// re-entrant call from inside a presenter method) answer `true`: refusing to close is the safe default (R2-A-01), and a hook never panics.
     fn on_cancel(&self, _dialog: &NativeDialog) -> bool {
-        !self.presenter.try_borrow().map(|p| p.can_close()).unwrap_or(false)
+        let can_close = self.presenter.try_borrow().map(|p| p.can_close()).unwrap_or(false);
+        restore::feedback_if_close_refused(can_close, crate::win32::api::user32::message_beep)
     }
     /// `actions::on_command`.
     fn on_command(&self, dialog: &NativeDialog, id: i32, notification: i32) -> bool {
@@ -317,7 +318,9 @@ impl DialogContent for RecoveryContent {
     }
     /// C# `CanCloseByUser => _presenter.CanClose`. `try_borrow()`; a failed borrow answers `false` (do not close; see `on_cancel`).
     fn can_close_by_user(&self) -> bool {
-        self.presenter.try_borrow().map(|p| p.can_close()).unwrap_or(false)
+        let can_close = self.presenter.try_borrow().map(|p| p.can_close()).unwrap_or(false);
+        // The window title X and Alt+F4 come here (Esc and the Close button go through `on_cancel`): both cue a refusal.
+        !restore::feedback_if_close_refused(can_close, crate::win32::api::user32::message_beep)
     }
     /// C# `WaitCursor => _busy`.
     fn wait_cursor(&self) -> bool {

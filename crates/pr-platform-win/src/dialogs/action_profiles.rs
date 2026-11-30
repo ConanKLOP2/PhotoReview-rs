@@ -70,7 +70,7 @@ pub trait DialogWarningSink {
     fn show_warning(&self, owner: Hwnd, title: &str, message: &str);
 }
 
-/// C# `TaskDialogWarningSink`: `NativeTaskDialogPort::new().show(owner, title, message, TaskDialogKind::Error)` (warning icon, one OK button), like the WPF
+/// C# `TaskDialogWarningSink`: `NativeTaskDialogPort::new().show(owner, title, message, TaskDialogKind::Warning)` (warning icon, one OK button), like the WPF
 /// `MessageBox`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TaskDialogWarningSink;
@@ -84,7 +84,7 @@ impl TaskDialogWarningSink {
 
 impl DialogWarningSink for TaskDialogWarningSink {
     fn show_warning(&self, owner: Hwnd, title: &str, message: &str) {
-        NativeTaskDialogPort::new().show(owner, title, message, TaskDialogKind::Error);
+        NativeTaskDialogPort::new().show(owner, title, message, TaskDialogKind::Warning);
     }
 }
 
@@ -628,7 +628,7 @@ impl ActionProfilesContent {
             Ok(Some(path)) => path,
             Ok(None) => return,
             Err(error) => {
-                pr_app::misc::app_log::AppLog::global().error("File dialog failed", Some(&error));
+                self.report_file_dialog_failure(dialog, &tr::dialog_import_actions_failed_title(), &error);
                 return;
             }
         };
@@ -651,6 +651,18 @@ impl ActionProfilesContent {
         }
     }
 
+    /// P-XX (ui b3 #17): a file dialog that could not even open is logged (as before) AND shown with the failed-import / failed-export title and the
+    /// error text; C# only logged, so the click looked like it did nothing. A cancelled dialog is still silent.
+    fn report_file_dialog_failure(
+        &self,
+        dialog: &NativeDialog,
+        title: &str,
+        error: &(dyn std::error::Error + 'static),
+    ) {
+        pr_app::misc::app_log::AppLog::global().error("File dialog failed", Some(error));
+        self.warnings.show_warning(dialog.hwnd(), title, &error.to_string());
+    }
+
     /// C# `ExportActions()`: `save_current` FIRST (even without a file dialog); no file dialog -> nothing. `files.pick_save_file(hwnd, tr::action_profiles_export(),
     /// FileFilterText::parse(tr::dialog_file_filter_json()), Some("json"), Some("photoreview-actions.json"), None)`; cancel or `Err` -> nothing; `try_export(path,
     /// actions)` returning `Some(text)` -> `show_warning(hwnd, tr::dialog_export_actions_failed_title(), text)`.
@@ -670,7 +682,7 @@ impl ActionProfilesContent {
             Ok(Some(path)) => path,
             Ok(None) => return,
             Err(error) => {
-                pr_app::misc::app_log::AppLog::global().error("File dialog failed", Some(&error));
+                self.report_file_dialog_failure(dialog, &tr::dialog_export_actions_failed_title(), &error);
                 return;
             }
         };
@@ -780,16 +792,27 @@ impl DialogContent for ActionProfilesContent {
     /// tr::dialog_action_profiles_invalid_title(), result.message or "")` and `false` (stay open); accepted -> `true`.
     fn on_ok(&self, dialog: &NativeDialog) -> bool {
         self.save_current(dialog);
-        let result = self.presenter.try_borrow().ok().map(|p| p.apply(&Localizer::current()));
-        let Some(result) = result else {
+        let texts = Localizer::current();
+        let result = self
+            .presenter
+            .try_borrow()
+            .ok()
+            .map(|p| (p.apply(&texts), p.first_invalid_action(&texts)));
+        let Some((result, hint)) = result else {
             return false;
         };
         if !result.accepted {
-            self.warnings.show_warning(
-                dialog.hwnd(),
-                &tr::dialog_action_profiles_invalid_title(),
-                result.message.as_deref().unwrap_or(""),
-            );
+            // P-XX (ui b3 #16): name the first refused action and select its row after the box closes (C# showed the generic text only).
+            let message = hint
+                .as_ref()
+                .map_or_else(|| result.message.clone().unwrap_or_default(), |h| h.message.clone());
+            self.warnings
+                .show_warning(dialog.hwnd(), &tr::dialog_action_profiles_invalid_title(), &message);
+            if let Some(hint) = hint {
+                if let Ok(index) = i32::try_from(hint.index) {
+                    self.select_index(dialog, index);
+                }
+            }
             return false;
         }
         true

@@ -30,6 +30,8 @@ use std::rc::Rc;
 struct FakeFiles {
     open_result: Option<String>,
     save_result: Option<String>,
+    /// The picker itself fails (a COM error) instead of answering.
+    fail: Option<Hresult>,
     calls: RefCell<Vec<String>>,
     filters: RefCell<Vec<String>>,
 }
@@ -46,6 +48,9 @@ impl ShellFileDialog for FakeFiles {
         self.filters
             .borrow_mut()
             .extend(filters.iter().map(|f| format!("{}|{}", f.name, f.pattern)));
+        if let Some(failure) = self.fail {
+            return Err(failure);
+        }
         Ok(self.open_result.clone())
     }
 
@@ -66,6 +71,9 @@ impl ShellFileDialog for FakeFiles {
         self.filters
             .borrow_mut()
             .extend(filters.iter().map(|f| format!("{}|{}", f.name, f.pattern)));
+        if let Some(failure) = self.fail {
+            return Err(failure);
+        }
         Ok(self.save_result.clone())
     }
 }
@@ -218,6 +226,34 @@ fn import_of_an_invalid_file_warns_and_keeps_the_list() {
         assert_eq!(
             shown[0].1,
             pr_l10n::localizer::Localizer::current().get("dialog.importActions.invalid.message")
+        );
+    });
+}
+
+// New test (ui b3 #17, P-XX): a picker that fails to open used to be only logged; now the user gets the failed-import / failed-export box.
+#[test]
+#[ignore = "native: needs desktop"]
+fn a_failed_file_dialog_is_reported_not_silent() {
+    on_sta(|| {
+        let _styles = activate_visual_styles();
+        let files = Rc::new(FakeFiles {
+            fail: Some(Hresult(0x8000_4005_u32 as i32)),
+            ..FakeFiles::default()
+        });
+        let warnings = Rc::new(RecordingWarnings::default());
+        let dialog = ActionProfilesDialog::new(&sample(), Some(files.clone()), Some(warnings.clone()), None);
+        show_on_owner(dialog.native(), |d, _| {
+            command(d, IMPORT_ID, 0);
+            command(d, EXPORT_ID, 0);
+            assert_eq!(list_names(d), ["Keep", "Copy out", "Trash"]);
+            d.close();
+        })
+        .expect("show action profiles dialog");
+        let shown = warnings.0.borrow();
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        assert!(
+            shown.iter().all(|(_, message)| message.contains("0x80004005")),
+            "{shown:?}"
         );
     });
 }

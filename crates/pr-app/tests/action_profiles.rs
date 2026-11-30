@@ -142,6 +142,32 @@ fn next_free_shortcut_skips_aliases_and_falls_back_to_f6() {
 }
 
 #[test]
+fn first_invalid_action_names_the_problem_and_points_at_the_row() {
+    // New test (ui b3 #16, P-XX): `apply` keeps the generic text; the hint says which action and why.
+    let texts = english();
+    let hint = |list: &[ReviewAction]| ActionProfilesPresenter::new(list).first_invalid_action(&texts);
+
+    assert_eq!(hint(&[mv("A", "F6"), mv("B", "F7")]), None);
+    assert_eq!(hint(&[]), None);
+
+    let bad_key = hint(&[mv("A", "F6"), mv("B", "Ctrl+Foo")]).expect("bad key");
+    assert_eq!(bad_key.index, 1);
+    assert!(bad_key.message.contains("Ctrl+Foo"), "{}", bad_key.message);
+
+    let blank = hint(&[mv("A", "F6"), mv("  ", "F7")]).expect("blank name");
+    assert_eq!(blank.index, 1);
+    assert_eq!(blank.message, texts.get("core.settings.actionInvalid"));
+
+    let dup = hint(&[mv("A", "F6"), mv("B", "F8"), mv("C", "f8")]).expect("duplicate");
+    assert_eq!(dup.index, 1, "the first user of the key");
+    assert!(
+        dup.message.contains("F8") && dup.message.contains('B') && dup.message.contains('C'),
+        "{}",
+        dup.message
+    );
+}
+
+#[test]
 fn apply_checks_refuse_empty_blank_bad_key_and_aliases() {
     // C#: SecondaryDialogPresenterTests.ActionProfiles_ApplyChecks (7 cases; the undefined operation 99 is not
     // representable in Rust, T12)

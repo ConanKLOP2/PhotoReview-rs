@@ -189,6 +189,9 @@ pub enum SettingsFocusField {
     PreloadForward,
     PreloadBackward,
     InfoOverlayAutoHideDelay,
+    /// The box of one shortcut (a `ShortcutMappings` property name): the Shortcuts page opens and this box gets the focus.
+    /// Not in C#, which showed the generic text and stayed on the current page (P-XX).
+    Shortcut(&'static str),
 }
 
 /// One refused input: the localized message and the control to focus. C# `SettingsFieldError` (record).

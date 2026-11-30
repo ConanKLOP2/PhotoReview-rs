@@ -311,6 +311,49 @@ fn export_then_import_round_trips() {
 }
 
 #[test]
+fn export_form_writes_the_unapplied_edit_and_leaves_the_working_copy() {
+    // New test (ui b3 #11, P-XX): C# exported the last applied working copy, so an edit not yet applied was missing from the file.
+    let env = Env::new();
+    let root = TempRoot::new("ui-b3-export-form");
+    let path = root.join("settings.json");
+    let mut presenter = new_presenter(&default_settings(), None);
+    let mut state = presenter.load_fields();
+    state.keyboard_zoom_step_percent_text = "37".to_owned();
+
+    assert_eq!(presenter.export_form_to(&state, &path, &env.ctx()), None);
+
+    let mut target = new_presenter(&default_settings(), None);
+    assert_eq!(
+        target.import_settings_from(&path, &mut |_| Ok(()), &env.ctx()).error,
+        None
+    );
+    assert_eq!(target.settings().keyboard_zoom_step_percent, 37);
+    assert_ne!(
+        presenter.settings().keyboard_zoom_step_percent,
+        37,
+        "the working copy is untouched"
+    );
+}
+
+#[test]
+fn export_form_with_a_refused_field_writes_nothing_and_names_the_problem() {
+    // New test (ui b3 #11, P-XX).
+    let env = Env::new();
+    let root = TempRoot::new("ui-b3-export-form-invalid");
+    let path = root.join("settings.json");
+    let mut presenter = new_presenter(&default_settings(), None);
+    let mut state = presenter.load_fields();
+    state.keyboard_zoom_step_percent_text = "abc".to_owned();
+
+    let message = presenter
+        .export_form_to(&state, &path, &env.ctx())
+        .expect("a refused field");
+
+    assert!(message.contains("Keyboard zoom step"), "{message}");
+    assert!(!path.exists());
+}
+
+#[test]
 fn export_and_import_failures_are_reported() {
     // C#: SettingsPresenterTests.ExportAndImport_FailuresAreReported
     let env = Env::new();

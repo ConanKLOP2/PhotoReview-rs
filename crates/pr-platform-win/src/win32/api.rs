@@ -289,6 +289,17 @@ pub mod user32 {
             .map_err(|e| win32_error(&e))
     }
 
+    /// `MessageBeep(MB_OK)`: the system default sound, the cue of a refused action. A failure (no sound device) is ignored: it is only a cue.
+    pub fn message_beep() {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            // `windows` 0.62 puts `MessageBeep` behind the `Win32_System_Diagnostics_Debug` feature, which nothing else here needs: declared directly.
+            fn MessageBeep(utype: u32) -> i32;
+        }
+        // SAFETY: `MessageBeep` is exported by user32.dll with this signature; no pointer is passed and `0` (`MB_OK`) is a plain sound id.
+        let _ = unsafe { MessageBeep(0) };
+    }
+
     /// C# `SetCursor`: the previous cursor.
     pub fn set_cursor(cursor: Hcursor) -> Hcursor {
         // SAFETY: a handle value; the OS validates it.

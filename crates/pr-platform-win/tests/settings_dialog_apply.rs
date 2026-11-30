@@ -155,7 +155,13 @@ fn every_apply_case_matches_the_csharp_golden() {
                     assert_eq!(!message.is_empty(), nonempty);
                 }
                 if let Some(text) = expected["message"].as_str() {
-                    assert_eq!(message, text);
+                    // P-XX (ui b3 #9): C# showed the generic shortcuts text; a refused shortcut now names the key ("Shortcut Next is not valid.",
+                    // "Key Right is used more than once by: ..."), which is the only difference accepted here.
+                    let names_the_key = text == "Keys must be valid and must not repeat."
+                        && (message.starts_with("Shortcut ") || message.starts_with("Key "));
+                    if !names_the_key {
+                        assert_eq!(message, text);
+                    }
                 }
             }
         }

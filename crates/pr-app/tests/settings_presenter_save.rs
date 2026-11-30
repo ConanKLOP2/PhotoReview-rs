@@ -571,7 +571,11 @@ fn save_duplicate_mandatory_shortcut_is_refused() {
     let result = presenter.try_save(&state, &env.ctx());
 
     assert_eq!(result.outcome, SettingsSaveOutcome::Invalid);
-    assert_eq!(result.message, Some(env.get("dialog.settingsInvalid.shortcuts")));
+    // P-XX (ui b3 #9): the message names the keys and the focus goes to the first one (was the generic text, no focus).
+    let message = text_of(&result);
+    assert!(message.contains("Next") && message.contains("Previous"), "{message}");
+    assert_ne!(result.message, Some(env.get("dialog.settingsInvalid.shortcuts")));
+    assert_eq!(result.focus, SettingsFocusField::Shortcut("Next"));
 }
 
 #[test]
@@ -581,10 +585,10 @@ fn save_mandatory_needs_a_key_optional_may_be_empty() {
     let mut presenter = new_presenter(&default_settings());
     let mut state = presenter.load_fields();
     state.shortcut_texts.insert("Next".to_owned(), "NotAKey".to_owned());
-    assert_eq!(
-        presenter.try_save(&state, &env.ctx()).message,
-        Some(env.get("dialog.settingsInvalid.shortcuts"))
-    );
+    let refused = presenter.try_save(&state, &env.ctx());
+    // P-XX (ui b3 #9): names the key and focuses its box (was the generic text).
+    assert!(text_of(&refused).contains("Next"), "{}", text_of(&refused));
+    assert_eq!(refused.focus, SettingsFocusField::Shortcut("Next"));
 
     state.shortcut_texts.insert("Next".to_owned(), "Right".to_owned());
     state.shortcut_texts.insert("LastImage".to_owned(), String::new());
@@ -603,7 +607,9 @@ fn save_optional_shortcut_with_junk_is_refused() {
     let result = presenter.try_save(&state, &env.ctx());
 
     assert_eq!(result.outcome, SettingsSaveOutcome::Invalid);
-    assert_eq!(result.message, Some(env.get("dialog.settingsInvalid.shortcuts")));
+    // P-XX (ui b3 #9): names the key and focuses its box (was the generic text).
+    assert!(text_of(&result).contains("ClickZoom"), "{}", text_of(&result));
+    assert_eq!(result.focus, SettingsFocusField::Shortcut("ClickZoom"));
 }
 
 #[test]
