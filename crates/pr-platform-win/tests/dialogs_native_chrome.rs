@@ -544,3 +544,51 @@ mod native {
         assert!(events.borrow().contains(&Event::Header(header)));
     }
 }
+
+// new (P-XX, UI finding #35): in high-contrast mode every palette key resolves to a system colour; without it the dark palette is unchanged.
+#[test]
+fn from_key_uses_system_colours_in_high_contrast_and_the_dark_palette_otherwise() {
+    use pr_platform_win::dialogs::native::chrome::{
+        COLOR_BTNFACE, COLOR_HIGHLIGHT, COLOR_WINDOW, COLOR_WINDOWTEXT, system_color_index,
+    };
+    let fake_sys = |index: i32| 0x00AB_0000 | index as u32;
+    for (key, _) in pr_app::overlay::palette::TABLE {
+        assert_eq!(
+            DialogColors::from_key_with_system(key, Some(&fake_sys)),
+            Some(fake_sys(system_color_index(key))),
+            "{key}"
+        );
+    }
+    // Dark mode keeps the C# value (#171717 for Dark.Window).
+    assert_eq!(
+        DialogColors::from_key_with_system("Dark.Window", None),
+        Some(0x0017_1717)
+    );
+    assert_eq!(system_color_index("Dark.Window"), COLOR_WINDOW);
+    assert_eq!(system_color_index("Dark.Button"), COLOR_BTNFACE);
+    assert_eq!(system_color_index("Dark.AccentHover"), COLOR_HIGHLIGHT);
+    for text in [
+        "Dark.WindowText",
+        "Dark.TextSecondary",
+        "Dark.TextFaint",
+        "Dark.BorderSubtle",
+        "Dark.Warning",
+    ] {
+        assert_eq!(system_color_index(text), COLOR_WINDOWTEXT, "{text}");
+    }
+    assert_eq!(
+        DialogColors::from_key_with_system("Dark.NoSuchKey", Some(&fake_sys)),
+        None
+    );
+}
+
+// new (P-XX): the high-contrast query works on the real OS (no assertion on its value: it depends on the machine's theme).
+#[test]
+fn high_contrast_query_does_not_panic_and_system_colours_are_readable() {
+    let _ = pr_platform_win::win32::high_contrast::is_high_contrast();
+    // COLOR_WINDOW (5) and COLOR_WINDOWTEXT (8) are never the same colour in any Windows theme.
+    assert_ne!(
+        pr_platform_win::win32::high_contrast::sys_color(5),
+        pr_platform_win::win32::high_contrast::sys_color(8)
+    );
+}

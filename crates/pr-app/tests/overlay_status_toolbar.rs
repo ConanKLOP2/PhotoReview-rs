@@ -581,7 +581,7 @@ fn status_defaults_ids_and_style() {
     assert_eq!(status.status().base().margin, OverlayThickness::ZERO);
     assert_eq!(status.exif().base().id(), EXIF_TEXT_ID);
     assert_eq!(status.exif().trimming(), TextTrimming::CharacterEllipsis);
-    assert_eq!(status.exif().color, palette::text_secondary());
+    assert_eq!(status.exif().color, palette::text_bright()); // P-XX: was text_secondary (C#), low contrast over a bright photo
     assert_eq!(status.exif().base().margin, OverlayThickness::new(0.0, 2.0, 0.0, 0.0));
 
     let row = status.skipped_row();
@@ -924,4 +924,32 @@ fn zoom_find_returns_the_matching_element_by_id() {
     assert_eq!(zoom.find(ZOOM_PANEL_ID).map(|e| e.base().id()), Some(ZOOM_PANEL_ID));
     assert_eq!(zoom.find(ZOOM_TEXT_ID).map(|e| e.base().id()), Some(ZOOM_TEXT_ID));
     assert!(zoom.find("missing").is_none());
+}
+
+/// Relative luminance (WCAG 2.x) of an sRGB colour with channels 0..1.
+fn wcag_luminance(r: f32, g: f32, b: f32) -> f64 {
+    let lin = |c: f32| {
+        let c = f64::from(c);
+        if c <= 0.039_28 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+}
+
+#[test]
+fn exif_text_keeps_wcag_aa_contrast_over_a_white_photo() {
+    // new (P-XX, UI finding #37): the overlay is translucent, so over a white photo it composites to mid grey (about #606060). The EXIF line (11 DIP, small
+    // text) needs 4.5:1 there; C#'s TEXT_SECONDARY (#BBBBBB) only reaches 3.3:1.
+    let status = StatusPanel::new(&english());
+    let bg = palette::overlay();
+    let backdrop = 1.0_f32; // white photo
+    let composite = |c: f32| bg.a * c + (1.0 - bg.a) * backdrop;
+    let l_bg = wcag_luminance(composite(bg.r), composite(bg.g), composite(bg.b));
+    let fg = status.exif().color;
+    let l_fg = wcag_luminance(fg.r, fg.g, fg.b);
+    let ratio = (l_fg + 0.05) / (l_bg + 0.05);
+    assert!(ratio >= 4.5, "EXIF contrast {ratio:.2} < 4.5 over a white photo");
 }

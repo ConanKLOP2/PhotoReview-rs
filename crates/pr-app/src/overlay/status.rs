@@ -94,7 +94,9 @@ impl StatusPanel {
         let mut exif = text_element(EXIF_TEXT_ID);
         exif.set_trimming(TextTrimming::CharacterEllipsis);
         exif.base_mut().margin = OverlayThickness::new(0.0, 2.0, 0.0, 0.0);
-        exif.color = palette::text_secondary();
+        // Divergence from C# (P-XX, accessibility): `TEXT_BRIGHT` instead of `TEXT_SECONDARY`; over a white photo the translucent overlay is about #606060 and
+        // #BBBBBB falls to 3.3:1 (below the 4.5:1 WCAG minimum for small text), #EEEEEE keeps 5:1.
+        exif.color = palette::text_bright();
 
         let mut this = Self {
             panel,
