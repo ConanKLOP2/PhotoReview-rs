@@ -292,6 +292,7 @@ pub mod user32 {
     /// `MessageBeep(MB_OK)`: the system default sound, the cue of a refused action. A failure (no sound device) is ignored: it is only a cue.
     pub fn message_beep() {
         #[link(name = "user32")]
+        // SAFETY: declaration only; `MessageBeep` is exported by user32.dll as `BOOL MessageBeep(UINT)`, matching this signature.
         unsafe extern "system" {
             // `windows` 0.62 puts `MessageBeep` behind the `Win32_System_Diagnostics_Debug` feature, which nothing else here needs: declared directly.
             fn MessageBeep(utype: u32) -> i32;
