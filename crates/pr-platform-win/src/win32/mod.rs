@@ -9,6 +9,7 @@ pub mod comctl;
 pub mod control_constants;
 pub mod dialog_chrome;
 pub mod dialog_native;
+pub mod high_contrast;
 pub mod key_capture;
 pub mod messages;
 pub mod settings_native;
