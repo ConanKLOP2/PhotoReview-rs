@@ -22,6 +22,29 @@ use crate::viewport::render_geometry::ColorF;
 const ACCENT_HOVER_ARGB: u32 = 0xFF4A_8BE5;
 /// C# `DarkPalette.Get("Dark.TextMuted")` (`#9A9A9A`): the text colour of a disabled button. Not a named function of `overlay::palette`.
 const TEXT_MUTED_ARGB: u32 = 0xFF9A_9A9A;
+/// Intentional divergence from C# (P-XX, accessibility): the keyboard-focus ring is at least this many DIP thick (C#: the 1 DIP `border_thickness`),
+/// with an inner line in `TEXT_BRIGHT` so it reads on a dark button and over any photo.
+pub const FOCUS_RING_THICKNESS: f64 = 2.0;
+/// Thickness of the inner contrast line of the focus ring, DIP.
+pub const FOCUS_RING_INNER_THICKNESS: f64 = 1.0;
+
+/// Focus ring (divergence from C#, P-XX): an outer `ACCENT_HOVER` stroke of `max(border_thickness, FOCUS_RING_THICKNESS)` DIP just inside the bounds plus an
+/// inner `TEXT_BRIGHT` line of `FOCUS_RING_INNER_THICKNESS` DIP right inside it. Both stay within the padding, so the text is never covered.
+fn render_focus_ring(dc: &mut dyn DrawContext, bounds: RectD, border_thickness: f64) {
+    let outer = net_max(border_thickness, FOCUS_RING_THICKNESS);
+    let inset_rect = |inset: f64| RectD {
+        x: bounds.x + inset,
+        y: bounds.y + inset,
+        width: net_max(0.0, bounds.width - 2.0 * inset),
+        height: net_max(0.0, bounds.height - 2.0 * inset),
+    };
+    dc.draw_rectangle(inset_rect(outer / 2.0), palette::from_argb(ACCENT_HOVER_ARGB), outer);
+    dc.draw_rectangle(
+        inset_rect(outer + FOCUS_RING_INNER_THICKNESS / 2.0),
+        palette::text_bright(),
+        FOCUS_RING_INNER_THICKNESS,
+    );
+}
 
 /// `ButtonElement` (C# `public class ButtonElement : OverlayElement`).
 ///
@@ -233,7 +256,7 @@ impl ElementNode for ButtonElement {
     ///    else `background`. `corner_radius > 0` -> rounded fill, else plain fill.
     /// 2. border when `border_thickness > 0`: `half = border_thickness / 2`, stroke rect
     ///    `(x + half, y + half, max(0, w - border_thickness), max(0, h - border_thickness))`, colour `ACCENT_HOVER` when
-    ///    `is_focused` else `border_color`.
+    ///    `is_focused` else `border_color`. DIVERGENCE (P-XX): when focused, `render_focus_ring` draws a thicker two-line ring instead.
     /// 3. text: nothing when there is no layout or the content is empty. Otherwise the origin is centred in `bounds`,
     ///    clip to `bounds`, draw in `foreground` (enabled) or `TEXT_MUTED` (disabled), clip pop.
     fn render_core(&self, dc: &mut dyn DrawContext) {
@@ -254,7 +277,9 @@ impl ElementNode for ButtonElement {
             dc.fill_rectangle(bounds, background);
         }
 
-        if self.border_thickness > 0.0 {
+        if self.is_focused {
+            render_focus_ring(dc, bounds, self.border_thickness);
+        } else if self.border_thickness > 0.0 {
             let half = self.border_thickness / 2.0;
             let stroke = RectD {
                 x: bounds.x + half,
@@ -262,12 +287,7 @@ impl ElementNode for ButtonElement {
                 width: net_max(0.0, bounds.width - self.border_thickness),
                 height: net_max(0.0, bounds.height - self.border_thickness),
             };
-            let colour = if self.is_focused {
-                palette::from_argb(ACCENT_HOVER_ARGB)
-            } else {
-                self.border_color
-            };
-            dc.draw_rectangle(stroke, colour, self.border_thickness);
+            dc.draw_rectangle(stroke, self.border_color, self.border_thickness);
         }
 
         let Some(layout) = self.layout.as_deref() else {

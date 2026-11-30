@@ -55,10 +55,15 @@ impl SettingsPresenter {
     pub fn try_save(&mut self, state: &SettingsFormState, ctx: &FieldContext<'_>) -> SettingsSaveResult {
         let log = AppLog::global();
         log.info("Settings save requested");
-        let required_message = || SettingsSaveResult {
-            outcome: SettingsSaveOutcome::Invalid,
-            message: Some(ctx.texts.get("dialog.settingsInvalid.shortcuts")),
-            focus: SettingsFocusField::None,
+        // P-XX (ui b3 #9): a refused shortcut names the key (the same text as the live duplicate warning) and moves the focus to its box,
+        // which makes the dialog activate the Shortcuts page. C# showed only the generic text and left the user on the current page.
+        let required_message = |presenter: &mut Self| {
+            let (message, focus) = presenter.shortcut_refusal(state);
+            SettingsSaveResult {
+                outcome: SettingsSaveOutcome::Invalid,
+                message: Some(message.unwrap_or_else(|| ctx.texts.get("dialog.settingsInvalid.shortcuts"))),
+                focus,
+            }
         };
         let required: Vec<&str> = shortcut_properties()
             .iter()
@@ -70,7 +75,7 @@ impl SettingsPresenter {
             .map(|text| ignore_case_key(&canonicalize(Some(text))))
             .collect();
         if required.iter().any(|text| try_parse(Some(text)).is_none()) || canonical_keys.len() != required.len() {
-            return required_message();
+            return required_message(self);
         }
         // Optional shortcuts may be empty (= feature disabled); non-empty ones still have to be a real key name.
         let optional_junk = shortcut_properties()
@@ -79,7 +84,7 @@ impl SettingsPresenter {
             .map(|property| shortcut_text(state, property))
             .any(|text| !text.trim().is_empty() && try_parse(Some(text)).is_none());
         if optional_junk {
-            return required_message();
+            return required_message(self);
         }
 
         for binding in bindings() {
@@ -126,6 +131,39 @@ impl SettingsPresenter {
             }
         }
         SettingsSaveResult::saved()
+    }
+
+    /// The first refused shortcut of `state` in `ShortcutMappings::PROPERTY_NAMES` order (the order of the store validator, so the
+    /// named key and the focused box agree): `(message naming it, focus on its box)`. A blank optional one is skipped; a blank mandatory
+    /// or unparsable one is "invalid"; else the first key used twice. `(None, None)` when nothing is found (the caller shows the generic text).
+    fn shortcut_refusal(&mut self, state: &SettingsFormState) -> (Option<String>, SettingsFocusField) {
+        let mut seen: Vec<(&'static str, String)> = Vec::new();
+        let mut offender: Option<&'static str> = None;
+        for name in ShortcutMappings::PROPERTY_NAMES {
+            if name == "MoveToFolder2" {
+                continue;
+            }
+            let text = shortcut_text(state, name);
+            if text.trim().is_empty() && ShortcutMappings::is_optional(name) {
+                continue;
+            }
+            if try_parse(Some(text)).is_none() {
+                offender = Some(name);
+                break;
+            }
+            let key = ignore_case_key(&canonicalize(Some(text)));
+            if let Some((first, _)) = seen.iter().find(|(_, other)| *other == key) {
+                offender = Some(first);
+                break;
+            }
+            seen.push((name, key));
+        }
+        let Some(property) = offender else {
+            return (None, SettingsFocusField::None);
+        };
+        let mut probe = AppSettings::new(&*self.settings_texts);
+        probe.shortcuts = read_shortcuts(state);
+        (self.validate_shortcuts(&probe), SettingsFocusField::Shortcut(property))
     }
 
     /// C# private `Invalid(message, focus = None)`.

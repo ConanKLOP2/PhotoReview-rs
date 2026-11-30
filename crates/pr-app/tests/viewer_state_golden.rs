@@ -405,6 +405,9 @@ fn golden_viewer_state_trace() {
         assert_eq!(expected_steps.len(), input_steps.len(), "{name}: step count");
 
         let mut state = ViewerState::new();
+        // UI/UX finding #4: the oracle trace records the C# additive step over 25 %..400 %; the replay switches the deliberate relative step off
+        // (the relative step has its own tests in `viewer_state.rs`). Everything else in the trace is replayed as is.
+        state.set_relative_zoom_steps(false);
         for (index, (expected_step, input_step)) in expected_steps.iter().zip(input_steps).enumerate() {
             let op = str_of(input_step, "op");
             assert_eq!(str_of(expected_step, "op"), op, "{name}: step {index} op");

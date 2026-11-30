@@ -24,6 +24,8 @@ pub const VK_TAB: i32 = 0x09;
 pub const VK_RETURN: i32 = 0x0D;
 /// C# `OverlayNative.VkSpace`.
 pub const VK_SPACE: i32 = 0x20;
+/// `VK_ESCAPE` (new, P-XX: Escape returns the keyboard from the toolbar to the image; C# has no such key).
+pub const VK_ESCAPE: i32 = 0x1B;
 
 /// The three OS calls of the overlay message path. UI thread, `&self` (the handler is re-entered by nested `SendMessage`).
 pub trait OverlayOs {

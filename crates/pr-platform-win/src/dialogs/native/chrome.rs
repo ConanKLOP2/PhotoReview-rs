@@ -74,8 +74,23 @@ impl DialogColors {
     }
 
     /// C# `FromKey(key)` with the C# `KeyNotFoundException` turned into `None` (as `overlay::palette::get`): the colour of a `Dark.*` key as a `COLORREF`.
+    ///
+    /// Divergence from C# (P-XX, accessibility): while a Windows high-contrast theme is on, the answer is the user's system colour for the role of the key
+    /// (see [`system_color_index`]) instead of the fixed dark value. The key must still exist in the palette.
     pub fn from_key(key: &str) -> Option<u32> {
+        if crate::win32::high_contrast::is_high_contrast() {
+            return Self::from_key_with_system(key, Some(&crate::win32::high_contrast::sys_color));
+        }
+        Self::from_key_with_system(key, None)
+    }
+
+    /// [`from_key`](Self::from_key) with the system colours injected: `system = None` is the dark palette (the C# value), `Some(get_sys_color)` maps the key to
+    /// its `COLOR_*` role and returns `get_sys_color(index)`. `None` for a key that is not in the palette.
+    pub fn from_key_with_system(key: &str, system: Option<&dyn Fn(i32) -> u32>) -> Option<u32> {
         let color = pr_app::overlay::palette::get(key)?;
+        if let Some(get_sys_color) = system {
+            return Some(get_sys_color(system_color_index(key)));
+        }
         Some(Self::to_color_ref(color.r, color.g, color.b))
     }
 
@@ -86,6 +101,38 @@ impl DialogColors {
             ((value * 255.0_f32) as f64).round_ties_even() as u32
         }
         channel(r) | (channel(g) << 8) | (channel(b) << 16)
+    }
+}
+
+/// `COLOR_WINDOW`.
+pub const COLOR_WINDOW: i32 = 5;
+/// `COLOR_WINDOWTEXT`.
+pub const COLOR_WINDOWTEXT: i32 = 8;
+/// `COLOR_HIGHLIGHT`.
+pub const COLOR_HIGHLIGHT: i32 = 13;
+/// `COLOR_BTNFACE`.
+pub const COLOR_BTNFACE: i32 = 15;
+
+/// The system colour role (`COLOR_*` index) a `Dark.*` key plays in high-contrast mode: backgrounds and panels -> `COLOR_WINDOW`; buttons -> `COLOR_BTNFACE`;
+/// accent and selection -> `COLOR_HIGHLIGHT`; every border, grid line and all text (including the muted shades, which a high-contrast theme must not dim) ->
+/// `COLOR_WINDOWTEXT`, so text and lines always contrast with the backgrounds the theme chose.
+pub fn system_color_index(key: &str) -> i32 {
+    match key {
+        "Dark.Window"
+        | "Dark.Input"
+        | "Dark.Panel"
+        | "Dark.Surface"
+        | "Dark.Backdrop"
+        | "Dark.Canvas"
+        | "Dark.Tooltip"
+        | "Dark.RowAlt"
+        | "Dark.Overlay"
+        | "Dark.ScrollTrack"
+        | "Dark.SuccessBackground"
+        | "Dark.ErrorBackground" => COLOR_WINDOW,
+        "Dark.Button" | "Dark.ButtonHover" | "Dark.ButtonPressed" => COLOR_BTNFACE,
+        "Dark.Accent" | "Dark.AccentHover" | "Dark.Selection" => COLOR_HIGHLIGHT,
+        _ => COLOR_WINDOWTEXT,
     }
 }
 

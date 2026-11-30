@@ -537,6 +537,14 @@ impl MainWindowInner {
             args.cancel = true;
             if !self.close_when_file_action_done.get() {
                 self.close_when_file_action_done.set(true);
+                // UI finding 40 (Rust-only): the cancelled close shows why the window stays open. The borrow was released above.
+                let changes = match self.view_model.try_borrow_mut() {
+                    Ok(mut view_model) => Some(view_model.show_close_deferred_status()),
+                    Err(_) => None,
+                };
+                if let Some(changes) = changes {
+                    self.apply_changes(&changes);
+                }
                 let dispatcher = self.dispatcher.clone();
                 let id = self.id;
                 // The gate runs the waiter inline when it became free meanwhile, and that happens under the borrow below: the waiter therefore only POSTS the

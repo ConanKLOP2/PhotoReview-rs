@@ -35,6 +35,16 @@ impl ShellLaunch {
         self.initial_file.as_deref().or(self.initial_folder.as_deref())
     }
 
+    /// Rust-only (P-XX, UI finding 44): when path arguments were given but none of them exists (a deleted file, an unplugged drive, a typo),
+    /// the first of them, so the window can say what it could not open instead of showing a blank surface. `None` when something exists or no
+    /// argument was given.
+    pub fn first_missing_argument(&self) -> Option<&str> {
+        if self.initial_path().is_some() {
+            return None;
+        }
+        self.arguments.first().map(String::as_str)
+    }
+
     /// C# `ExistingPaths`: the FULL path of every argument that is an existing file or folder (what a second instance forwards).
     pub fn existing_paths(&self) -> &[String] {
         &self.existing_paths

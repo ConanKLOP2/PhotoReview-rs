@@ -519,8 +519,8 @@ fn model_drives_visibility_text_and_font_of_every_panel() {
 }
 
 #[test]
-fn the_info_layer_holds_the_four_panels_in_order_under_the_expected_id() {
-    // new: constructor wiring (C# `InfoLayer.Add(Status).Add(FolderInfo).Add(ZoomIndicator).Add(CapturePair)`, host order layer then toolbar).
+fn the_info_layer_holds_the_four_panels_in_order_then_the_rust_centre_message() {
+    // new: constructor wiring (C# `InfoLayer.Add(Status).Add(FolderInfo).Add(ZoomIndicator).Add(CapturePair)`, host order layer then toolbar). Rust adds the centre message panel last (UI findings #6/#8), so the C# indices 0 to 3 stay.
     let rig = rig();
     let ids: Vec<String> = rig.overlay.with_info_layer(|layer| {
         assert_eq!(layer.base().id(), "InfoOverlayHost");
@@ -532,7 +532,8 @@ fn the_info_layer_holds_the_four_panels_in_order_under_the_expected_id() {
             "StatusPanel",
             "FolderInfoPanel",
             "ZoomIndicatorPanel",
-            "CapturePairBadge"
+            "CapturePairBadge",
+            "CenterMessagePanel"
         ]
     );
     assert!(rig.overlay.with_toolbar(|t| t.base().is_visible));

@@ -137,7 +137,9 @@ impl NativePopupMenuHost {
                             is_separator: true,
                             is_submenu: false,
                         });
-                        append_menu_owner_draw(menu, MF_SEPARATOR | MF_OWNERDRAW, 0, data);
+                        if append_menu_owner_draw(menu, MF_SEPARATOR | MF_OWNERDRAW, 0, data) {
+                            session.note_menu_item(menu, data, None, false);
+                        }
                     }
                 }
                 continue;
@@ -237,7 +239,12 @@ fn append_item(
                 is_separator: false,
                 is_submenu: flags & MF_POPUP != 0,
             });
-            append_menu_owner_draw(menu, flags | MF_OWNERDRAW, id_or_submenu, data)
+            let appended = append_menu_owner_draw(menu, flags | MF_OWNERDRAW, id_or_submenu, data);
+            if appended {
+                // Menu position = append order: the first-letter type-ahead (`WM_MENUCHAR`) finds the item by it.
+                session.note_menu_item(menu, data, Some(&item.text), item.is_enabled);
+            }
+            appended
         }
     }
 }

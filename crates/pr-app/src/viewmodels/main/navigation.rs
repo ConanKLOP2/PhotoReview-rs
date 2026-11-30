@@ -143,7 +143,7 @@ impl MainViewModel {
             group.jpeg_path().to_owned()
         };
         self.clock.next_interaction();
-        self.status_text.clear();
+        self.clear_event_status_keep_duplicate_hint();
         let mut result = self.present_request(PresentRequest {
             index: self.catalog.current_index(),
             allow_compare: false,
@@ -304,6 +304,7 @@ impl MainViewModel {
         self.folder_load_epoch += 1;
         let epoch = self.folder_load_epoch;
         self.status_text.clear();
+        self.folder_open_error.clear(); // UI finding #45: the sticky failure ends when the next open starts
         // feat/image-crossfade: the new folder's first image must never fade in from whatever the previous folder left on screen.
         self.presenter.reset_file_identity();
         // The coordinator supersedes the active load inside `load`: no `Finished` ever arrives for it, so its open ends here.
@@ -561,9 +562,20 @@ impl MainViewModel {
         }
         self.clock.next_interaction();
         let target = step_target(command, self.catalog.current_index(), count);
-        self.status_text.clear();
+        self.clear_event_status_keep_duplicate_hint();
         // R05: no explicit `notify_navigation_state_changed()` -- the presenter drives it through the bridge.
         self.present_request(PresentRequest::new(target))
+    }
+
+    /// Rust-only (UI finding 39): navigation clears the event status line (C# `_statusText = string.Empty`), but while a duplicate check
+    /// is hashing the line is its "Checking for duplicates... press Esc to cancel." hint, the only sign that hashing continues and
+    /// that Esc cancels it, so the hint is kept instead of being replaced by the position text.
+    fn clear_event_status_keep_duplicate_hint(&mut self) {
+        if self.duplicate_controller.is_hashing() {
+            self.status_text = self.with_ctx(crate::viewmodels::format::status::duplicate_check_running);
+        } else {
+            self.status_text.clear();
+        }
     }
 
     /// C# `SkipAsync()` (line 538). Parks while the Explorer order is pending. No-op unless `0 <= current < count`.

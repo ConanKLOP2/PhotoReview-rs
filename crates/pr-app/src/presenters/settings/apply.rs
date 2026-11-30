@@ -33,7 +33,8 @@ use crate::localization::language_options::{self, LanguageOption};
 use crate::localization::translation_problems;
 use crate::misc::app_log::AppLog;
 use crate::presenters::action_list_json::{self, ActionListJsonError};
-use crate::presenters::settings_field_map::FieldContext;
+use crate::presenters::settings_field_map::{FieldContext, bindings};
+use crate::presenters::settings_form_state::SettingsFormState;
 
 /// `ctx.texts.format_with(key, {name: value})`, the shape of nearly every message of this file.
 fn text_with(ctx: &FieldContext<'_>, key: &str, name: &str, value: impl Into<String>) -> String {
@@ -178,6 +179,21 @@ impl SettingsPresenter {
             Ok(()) => None,
             Err(message) => Some(text_with(ctx, "dialog.exportSettings.failed", "message", message)),
         }
+    }
+
+    /// P-XX (ui b3 #11): exports what the form shows, not the last applied working copy. Every field binding of `try_save` is run on
+    /// the working copy (the first refused field gives its message and NOTHING is written), the file is written, and the working copy is
+    /// restored whatever happened (nothing is persisted, the language is not touched). C# exported the working copy, so an edit
+    /// made after the last Apply was silently missing from the file.
+    pub fn export_form_to(&mut self, state: &SettingsFormState, path: &Path, ctx: &FieldContext<'_>) -> Option<String> {
+        let applied = self.settings.clone();
+        let refused = bindings()
+            .iter()
+            .find_map(|binding| (binding.apply)(state, &mut self.settings, ctx))
+            .map(|error| error.message);
+        let result = refused.or_else(|| self.export_settings_to(path, ctx));
+        self.settings = applied;
+        result
     }
 
     /// C# `ImportSettingsFrom(path, refreshView)`: reads the file (`std::fs::read_to_string`; an `io::Error` gives

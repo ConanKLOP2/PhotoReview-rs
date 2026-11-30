@@ -3,6 +3,7 @@
 pub mod animator;
 pub mod button;
 pub mod capture_badge;
+pub mod center_message;
 pub mod contracts;
 pub mod element;
 pub mod folder_info;

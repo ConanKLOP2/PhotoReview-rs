@@ -142,7 +142,13 @@ impl SettingsContent {
         ) else {
             return;
         };
-        let error = with_field_context(|ctx| self.presenter.borrow().export_settings_to(Path::new(&path), ctx));
+        // P-XX (ui b3 #11): the file holds what the form shows now, not the last applied copy; a refused field is reported and nothing is written.
+        let state = self.collect_all();
+        let error = with_field_context(|ctx| {
+            self.presenter
+                .borrow_mut()
+                .export_form_to(&state, Path::new(&path), ctx)
+        });
         if let Some(error) = error {
             self.warn(dialog, &pr_l10n::tr::dialog_settings_invalid_title(), &error);
         }

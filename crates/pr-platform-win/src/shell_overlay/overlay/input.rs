@@ -16,7 +16,7 @@ use pr_app::overlay::tools_menu;
 
 use super::state::{OverlayButton, ShellOverlay};
 use crate::shell_overlay::messages::OverlayInput;
-use crate::shell_overlay::native::{VK_RETURN, VK_SPACE, VK_TAB};
+use crate::shell_overlay::native::{VK_ESCAPE, VK_RETURN, VK_SPACE, VK_TAB};
 
 /// The toolbar buttons in Tab order (`ToolbarPanel::buttons`).
 const TOOLBAR_ORDER: [OverlayButton; 4] = [
@@ -135,9 +135,9 @@ impl ShellOverlay {
         self.hit_test(point)
     }
 
-    /// C# `KeyDown(virtualKey, shift, isAutoRepeat)` (lines 393 to 425): `false` after dispose. `note_info_activity()` first (every key is activity). `VK_TAB`:
+    /// C# `KeyDown(virtualKey, shift, isAutoRepeat)` (lines 393 to 425): `false` after dispose. `note_info_activity()` first (every key is activity). `VK_ESCAPE` with the toolbar focused (P-XX, not in C#): clears the focus, `true`. `VK_TAB`:
     /// auto-repeat returns `toolbar.has_keyboard_focus()` without moving; otherwise `toolbar.move_focus(!shift)`, `apply_toolbar_visibility()`, `request_render`,
-    /// `true`. `VK_SPACE` or `VK_RETURN` with a focused toolbar button: click it unless auto-repeat, `true`. Anything else `false` (the image handles it).
+    /// then `true` only while a button still holds the focus (P-XX: C# always returned `true`). `VK_SPACE` or `VK_RETURN` with a focused toolbar button: click it unless auto-repeat, `true`. Anything else `false` (the image handles it).
     pub fn key_down(&self, virtual_key: i32, shift: bool, is_auto_repeat: bool) -> bool {
         if self.is_disposed() {
             return false;
@@ -147,15 +147,19 @@ impl ShellOverlay {
             if is_auto_repeat {
                 return self.has_keyboard_focus();
             }
-            {
+            // DIVERGENCE from C# (P-XX, accessibility; the C# quirk of contract Q4 swallowed this Tab): the Tab that moves the focus out of the toolbar
+            // is no longer swallowed, so the image (and Tab in the rest of the shell) gets it and the user is never stuck with an invisible focus.
+            let still_inside = {
                 let mut state = self.state.borrow_mut();
-                if let Some(toolbar) = state.toolbar_mut() {
-                    // The result is ignored: the focus may leave the toolbar, and Tab is swallowed all the same (C# quirk, contract Q4).
-                    toolbar.move_focus(!shift);
-                }
-            }
+                state.toolbar_mut().is_some_and(|toolbar| toolbar.move_focus(!shift))
+            };
             self.apply_toolbar_visibility();
             (self.request_render)();
+            return still_inside;
+        }
+        if virtual_key == VK_ESCAPE && self.has_keyboard_focus() {
+            // New (P-XX): Escape hands the keyboard back to the image (and un-focuses the toolbar), so Space/Enter/shortcuts work again.
+            self.clear_keyboard_focus();
             return true;
         }
         if virtual_key == VK_SPACE || virtual_key == VK_RETURN {

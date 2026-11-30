@@ -339,8 +339,39 @@ fn button_focus_border_uses_accent_hover() {
     let mut dc = RecordingDrawContext::new();
     button.render(&mut dc);
 
-    assert_eq!(dc.strokes.len(), 1);
+    // P-XX: the focus ring is two strokes (outer accent, inner bright); the outer one keeps the accent colour.
+    assert_eq!(dc.strokes.len(), 2);
     assert_eq!(dc.strokes[0].1, palette_color("Dark.AccentHover"));
+}
+
+#[test]
+fn button_focus_ring_is_thicker_than_one_dip_with_a_contrasting_inner_line() {
+    // new (P-XX, UI finding #36): a focused button draws an outer 2 DIP accent ring and an inner 1 DIP bright line, inside the bounds.
+    let fake = FakeTextRenderer::new();
+    let mut button = ButtonElement::new("B").expect("non-empty id");
+    button.set_content("OK");
+    button.set_style(style(10.0));
+    button.arrange(&context(&fake));
+    let bounds = button.base().bounds();
+
+    let mut plain = RecordingDrawContext::new();
+    button.render(&mut plain);
+    assert_eq!(plain.strokes.len(), 1);
+    assert_eq!(plain.strokes[0].2, 1.0);
+
+    button.is_focused = true;
+    let mut dc = RecordingDrawContext::new();
+    button.render(&mut dc);
+    assert!(dc.strokes[0].2 >= 2.0, "outer ring must be at least 2 DIP");
+    assert_eq!(dc.strokes[1].1, palette::text_bright());
+    assert_eq!(dc.strokes[1].2, 1.0);
+    // Both strokes lie inside the bounds (stroke edge = rect edge minus half the width).
+    for (rect, _, width) in &dc.strokes {
+        assert!(rect.x - width / 2.0 >= bounds.x - 1e-9);
+        assert!(rect.x + rect.width + width / 2.0 <= bounds.x + bounds.width + 1e-9);
+    }
+    // The inner line is inside the outer ring, not on top of it.
+    assert!(dc.strokes[1].0.x - 0.5 >= dc.strokes[0].0.x + dc.strokes[0].2 / 2.0 - 1e-9);
 }
 
 #[test]

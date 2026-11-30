@@ -22,7 +22,8 @@ pub struct OverlayModel {
     pub compare_visible: bool,
     /// C# `StatusPanelVisible` (`IsStatusPanelVisible`).
     pub status_panel_visible: bool,
-    /// C# `FileInfoVisible` (`InfoOverlay.IsFileInfoVisible`, the status line).
+    /// C# `FileInfoVisible` (`InfoOverlay.IsFileInfoVisible`, the status line). Rust: also true while the status line carries
+    /// a message that needs attention (UI finding #0).
     pub file_info_visible: bool,
     /// C# `StatusText`.
     pub status_text: String,
@@ -52,6 +53,9 @@ pub struct OverlayModel {
     pub capture_pair_text: String,
     /// C# `CapturePairToolTip` (`""` when there is no pair).
     pub capture_pair_tool_tip: String,
+    /// Rust only (UI findings #6, #8): the message centred in the image area (image error, no images, failed open, or the
+    /// "open a folder" hint); `""` hides it.
+    pub center_message_text: String,
 }
 
 impl Default for OverlayModel {
@@ -77,6 +81,7 @@ impl Default for OverlayModel {
             capture_pair_visible: false,
             capture_pair_text: String::new(),
             capture_pair_tool_tip: String::new(),
+            center_message_text: String::new(),
         }
     }
 }
@@ -104,5 +109,6 @@ impl PartialEq for OverlayModel {
             && self.capture_pair_visible == other.capture_pair_visible
             && self.capture_pair_text == other.capture_pair_text
             && self.capture_pair_tool_tip == other.capture_pair_tool_tip
+            && self.center_message_text == other.center_message_text
     }
 }

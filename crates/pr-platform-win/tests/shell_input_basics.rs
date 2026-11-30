@@ -709,9 +709,10 @@ fn mouse_move_decodes_coordinates_and_the_left_button_flag() {
     }
 }
 
-// C#: PointerInputTests.RightAndExtraButtons_AreNotHandled_ButStopAGlide (the handler half)
+// C#: PointerInputTests.RightAndExtraButtons_AreNotHandled_ButStopAGlide (the handler half). UI/UX finding #27 changes the answer: C# ignored it
+// (no extra button was mapped); now a handled press answers TRUE (1) so `DefWindowProc` sends no `WM_APPCOMMAND`, an unhandled one still falls through.
 #[test]
-fn x_buttons_pick_xbutton1_or_xbutton2_from_the_high_word_and_never_handle() {
+fn x_buttons_pick_xbutton1_or_xbutton2_from_the_high_word_and_answer_true_only_when_handled() {
     for msg in [WM_XBUTTONDOWN, WM_XBUTTONDBLCLK] {
         for (which, button) in [
             (1, PointerButton::XButton1),
@@ -719,16 +720,18 @@ fn x_buttons_pick_xbutton1_or_xbutton2_from_the_high_word_and_never_handle() {
             (0, PointerButton::XButton2),
             (3, PointerButton::XButton2),
         ] {
-            let (port, handler) = pointer_rig();
-            port.pointer_down_result.set(true); // even a "handled" answer is ignored (C# `return false`)
-            // The low word carries key flags that must not disturb the button.
-            let wparam = high_low_wparam(which, 0x0001);
-            assert_eq!(
-                None,
-                send(&handler, msg, wparam, point_lparam(30, -40)),
-                "msg {msg:#x} which {which}"
-            );
-            assert_eq!(vec![Call::PointerDown(button, 30, -40)], port.calls());
+            for (handled, expected) in [(true, Some(1)), (false, None)] {
+                let (port, handler) = pointer_rig();
+                port.pointer_down_result.set(handled);
+                // The low word carries key flags that must not disturb the button.
+                let wparam = high_low_wparam(which, 0x0001);
+                assert_eq!(
+                    expected,
+                    send(&handler, msg, wparam, point_lparam(30, -40)),
+                    "msg {msg:#x} which {which} handled {handled}"
+                );
+                assert_eq!(vec![Call::PointerDown(button, 30, -40)], port.calls());
+            }
         }
     }
     // XBUTTONUP is not decoded at all.

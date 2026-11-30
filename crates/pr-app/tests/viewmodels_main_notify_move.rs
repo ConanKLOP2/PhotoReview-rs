@@ -233,8 +233,9 @@ fn opening_another_folder_clears_the_skipped_files_warning_of_the_previous_one()
 }
 
 #[test]
-fn status_needs_attention_is_raised_by_skipped_entries() {
-    // C#: MainViewModelAdvancedTests.MutationGaps.StatusNeedsAttention_IsRaisedByEachReasonOnItsOwn (the skipped leg; the rest is W8-08a)
+fn status_needs_attention_is_not_raised_by_skipped_entries() {
+    // C#: MainViewModelAdvancedTests.MutationGaps.StatusNeedsAttention_IsRaisedByEachReasonOnItsOwn (the skipped leg). UI finding #1,
+    // intentional divergence: skipped entries no longer raise the flag (it would defeat info-overlay auto-hide for the whole folder).
     let mut env = MainEnv::new();
     album(&mut env, "attention", &["attention.jpg"]);
     assert!(
@@ -246,7 +247,8 @@ fn status_needs_attention_is_raised_by_skipped_entries() {
     env.vm
         .replay_sink_calls_for_tests(|sink| sink.on_files_skipped("folder", std::slice::from_ref(&entry)));
 
-    assert!(env.vm.status_needs_attention());
+    assert!(env.vm.has_skipped_entries());
+    assert!(!env.vm.status_needs_attention());
 }
 
 #[test]

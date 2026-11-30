@@ -197,6 +197,45 @@ impl ActionProfilesPresenter {
         }
     }
 
+    /// P-XX (ui b3 #16): which action [`has_invalid_actions`] refuses first, and why, so the editor can say it and select the row. [`Self::apply`] is
+    /// unchanged (C# showed only the generic text). `None` for a valid list or an empty one (nothing to point at: the generic text stands).
+    /// Same order as `has_invalid_actions`: per action a shortcut that does not parse (`core.settings.shortcutInvalid` with the typed text),
+    /// then a blank name (`core.settings.actionInvalid`), then a key an earlier action uses (`core.settings.shortcutDuplicate`, the row of the FIRST user).
+    pub fn first_invalid_action(&self, texts: &Localizer) -> Option<InvalidActionHint> {
+        let mut seen: Vec<(KeyId, usize)> = Vec::new();
+        for (index, action) in self.actions.iter().enumerate() {
+            let Some(key) = parse_shortcut(&action.shortcut) else {
+                let message = texts.format(
+                    "core.settings.shortcutInvalid",
+                    &[LocArg::new("name", action.shortcut.trim().to_owned())],
+                );
+                return Some(InvalidActionHint { index, message });
+            };
+            if action.name.trim().is_empty() {
+                return Some(InvalidActionHint {
+                    index,
+                    message: texts.get("core.settings.actionInvalid"),
+                });
+            }
+            if let Some(&(_, first)) = seen.iter().find(|(other, _)| *other == key) {
+                let label = |i: usize| match self.actions[i].name.trim() {
+                    "" => self.actions[i].shortcut.trim().to_owned(),
+                    name => name.to_owned(),
+                };
+                let message = texts.format(
+                    "core.settings.shortcutDuplicate",
+                    &[
+                        LocArg::new("key", self.actions[first].shortcut.trim().to_owned()),
+                        LocArg::new("names", format!("{}, {}", label(first), label(index))),
+                    ],
+                );
+                return Some(InvalidActionHint { index: first, message });
+            }
+            seen.push((key, index));
+        }
+        None
+    }
+
     fn allocate_row_id(&mut self) -> RowId {
         let id = RowId(self.next_row_id);
         self.next_row_id = self.next_row_id.saturating_add(1);
@@ -220,6 +259,13 @@ pub fn index_to_operation(index: i32) -> FileOperationType {
         2 => FileOperationType::Recycle,
         _ => FileOperationType::Move,
     }
+}
+
+/// The first action the Apply check refuses: its list index and a message that names the problem (P-XX, ui b3 #16).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidActionHint {
+    pub index: usize,
+    pub message: String,
 }
 
 /// C# `ShortcutKeyName.TryParse(shortcut, out key)` as an `Option`: the parsed key, or `None` when the text is not a
