@@ -304,6 +304,7 @@ impl MainViewModel {
         self.folder_load_epoch += 1;
         let epoch = self.folder_load_epoch;
         self.status_text.clear();
+        self.folder_open_error.clear(); // UI finding #45: the sticky failure ends when the next open starts
         // feat/image-crossfade: the new folder's first image must never fade in from whatever the previous folder left on screen.
         self.presenter.reset_file_identity();
         // The coordinator supersedes the active load inside `load`: no `Finished` ever arrives for it, so its open ends here.

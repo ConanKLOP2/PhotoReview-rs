@@ -135,3 +135,64 @@ fn settings_source_shares_the_override_with_the_view_model() {
     );
     assert!(Arc::ptr_eq(env.vm.settings_source().store(), source.store()));
 }
+
+#[test]
+fn overlay_model_shows_the_status_line_for_an_attention_message_even_with_file_info_off() {
+    // New test (UI finding #0, divergence from C#): the message must not be invisible because "file info" is off.
+    let mut env = MainEnv::with_options(EnvOptions {
+        settings: Box::new(|settings| settings.show_info_overlay = false),
+        ..EnvOptions::default()
+    });
+    let quiet = env.vm.overlay_model();
+    assert!(!quiet.file_info_visible && !quiet.status_panel_visible && !quiet.status_needs_attention);
+
+    env.vm.set_status_text("Could not open the folder");
+
+    let model = env.vm.overlay_model();
+    assert!(model.file_info_visible, "the status line carries the message");
+    assert!(model.status_panel_visible);
+    assert!(model.status_needs_attention);
+    assert_eq!(model.status_text, "Could not open the folder");
+
+    env.vm.set_status_text("");
+    let cleared = env.vm.overlay_model();
+    assert!(!cleared.file_info_visible && !cleared.status_panel_visible);
+}
+
+#[test]
+fn overlay_model_centres_the_open_folder_hint_when_no_folder_is_open() {
+    // New test (UI finding #8, Rust only): an empty window says how to start instead of staying a blank canvas.
+    let env = MainEnv::new();
+
+    let model = env.vm.overlay_model();
+
+    assert!(
+        !model.center_message_text.is_empty(),
+        "the hint is shown with no folder open"
+    );
+    assert!(!model.has_images);
+}
+
+#[test]
+fn overlay_model_centres_a_message_while_no_image_is_on_screen_and_hides_it_when_one_is() {
+    // New test (UI finding #6, Rust only): the message replaces the hint, and an image on screen hides it (the status line
+    // carries the message then).
+    let mut env = MainEnv::new();
+    let hint = env.vm.overlay_model().center_message_text;
+
+    env.vm.set_status_text("No supported images found.");
+    assert_eq!(env.vm.overlay_model().center_message_text, "No supported images found.");
+
+    env.vm.set_status_text("");
+    assert_eq!(env.vm.overlay_model().center_message_text, hint);
+
+    let (folder, _) = env.images("overlay_center_message", &["a.png"]);
+    env.open(&folder);
+    assert!(env.vm.current_image().is_some());
+    env.vm.set_status_text("something to read");
+    assert_eq!(
+        env.vm.overlay_model().center_message_text,
+        "",
+        "an image on screen hides the centred message"
+    );
+}

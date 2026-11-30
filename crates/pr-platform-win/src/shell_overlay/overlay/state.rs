@@ -21,6 +21,7 @@ use pr_app::input::primitives::{PointD, SizeD};
 use pr_app::overlay::animator::Animator;
 use pr_app::overlay::button::ButtonElement;
 use pr_app::overlay::capture_badge::CapturePairBadge;
+use pr_app::overlay::center_message::CenterMessagePanel;
 use pr_app::overlay::element::ElementNode;
 use pr_app::overlay::folder_info::FolderInfoPanel;
 use pr_app::overlay::frame_delay::FrameDelayTimer;
@@ -334,7 +335,8 @@ impl ShellOverlay {
             .add(Box::new(StatusPanel::new(&texts)))
             .add(Box::new(FolderInfoPanel::new(&texts)))
             .add(Box::new(ZoomIndicatorPanel::new(&texts)))
-            .add(Box::new(CapturePairBadge::new()));
+            .add(Box::new(CapturePairBadge::new()))
+            .add(Box::new(CenterMessagePanel::new()));
         let mut host = OverlayHost::new();
         // Fresh host, distinct constant ids: `add` cannot fail here.
         host.add(Box::new(info_layer))
@@ -609,6 +611,9 @@ impl ShellOverlay {
             panel.apply(model);
         }
         if let Some(panel) = layer.child_mut::<CapturePairBadge>(3) {
+            panel.apply(model);
+        }
+        if let Some(panel) = layer.child_mut::<CenterMessagePanel>(4) {
             panel.apply(model);
         }
     }
