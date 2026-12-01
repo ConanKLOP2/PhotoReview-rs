@@ -318,22 +318,13 @@ impl SessionStore {
         if folder.contains('\0') {
             return Err(SessionPathError::Invalid);
         }
-        // .NET `Path.GetFullPath` keeps an NT-namespace path (`\??\C:`) exactly as typed (no `..` resolution);
-        // `std::path::absolute` would root it on the current drive.
-        let full = if folder.starts_with(r"\??\") {
-            folder.to_owned()
-        } else {
-            std::path::absolute(folder)
-                .map_err(|e| {
-                    if e.raw_os_error() == Some(206) {
-                        SessionPathError::TooLong
-                    } else {
-                        SessionPathError::Invalid
-                    }
-                })?
-                .to_string_lossy()
-                .into_owned()
-        };
+        // .NET `Path.GetFullPath` keeps an NT-namespace path (`\??\C:`) exactly as typed (no `..` resolution) and expands an
+        // existing 8.3 short name (`C:\PHOTOA~1` -> `C:\Photo Albums`); `dotnet_path::get_full_path` does both, where
+        // `std::path::absolute` alone would root the NT path on the current drive and keep two keys for one folder.
+        let full = crate::text::dotnet_path::get_full_path(folder).map_err(|e| match e {
+            crate::text::dotnet_path::PathError::TooLong => SessionPathError::TooLong,
+            crate::text::dotnet_path::PathError::Argument => SessionPathError::Invalid,
+        })?;
         let root = get_path_root(&full).unwrap_or_default();
         if full.encode_utf16().count() > root.encode_utf16().count() {
             Ok(full.trim_end_matches(['\\', '/']).to_owned())
