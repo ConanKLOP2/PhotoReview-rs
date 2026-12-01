@@ -28,7 +28,7 @@ use crate::host::contracts::{ShellWindowApi, ShellWindowEvent, WindowMessage, Wi
 use crate::win32::api::{dwmapi, user32};
 use crate::win32::messages::{
     GWL_STYLE, MONITOR_DEFAULTTONEAREST, SW_SHOWMAXIMIZED, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER,
-    WM_DISPLAYCHANGE,
+    WM_DISPLAYCHANGE, WM_SETTINGCHANGE,
 };
 use crate::win32::startup;
 use crate::win32::structs::{Hwnd, Lresult, MonitorInfo, Rect, WindowPlacement};
@@ -82,11 +82,26 @@ pub fn apply_title_bar(hwnd: Hwnd, dwm: Option<&dyn DwmWindowAttributes>) -> boo
     }
     let real = Win32DwmWindowAttributes;
     let dwm: &dyn DwmWindowAttributes = dwm.unwrap_or(&real);
-    let dark = dwm.set(hwnd, dwmapi::DWMWA_USE_IMMERSIVE_DARK_MODE, 1)
-        || dwm.set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY, 1);
+    // Rust-only: the iOS light theme asks for the LIGHT title bar (attribute 0) and a caption in its window colour; every dark theme (the
+    // process default `ClassicDark` too) keeps the C# calls exactly.
+    let theme = pr_app::theme::active();
+    let immersive_dark = u32::from(!theme.is_light());
+    let dark = dwm.set(hwnd, dwmapi::DWMWA_USE_IMMERSIVE_DARK_MODE, immersive_dark)
+        || dwm.set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY, immersive_dark);
     // The caption colour is best effort (Windows 11 build 22000 and later): its result is ignored.
-    let _ = dwm.set(hwnd, dwmapi::DWMWA_CAPTION_COLOR, CAPTION_COLOR_BGR);
+    let _ = dwm.set(hwnd, dwmapi::DWMWA_CAPTION_COLOR, caption_color_bgr(theme));
     dark
+}
+
+/// Rust-only: the caption colour of `theme` as a `COLORREF` (`0x00BBGGRR`): its `Dark.Window` colour. For `ClassicDark` this is
+/// [`CAPTION_COLOR_BGR`] (the C# value).
+pub fn caption_color_bgr(theme: pr_app::theme::Theme) -> u32 {
+    match pr_app::theme::tables::argb(theme, "Dark.Window") {
+        Some(argb) if theme != pr_app::theme::Theme::ClassicDark => {
+            ((argb & 0xFF) << 16) | (argb & 0xFF00) | ((argb >> 16) & 0xFF)
+        }
+        _ => CAPTION_COLOR_BGR,
+    }
 }
 
 // ---- the real WindowOps, FullscreenNative and MonitorLayout ---------------------------------------------------------------------------------------
@@ -414,7 +429,7 @@ impl Default for WindowingState {
     }
 }
 
-/// C# `DisplayChangeHandler(owner)`: observes `WM_DISPLAYCHANGE` and ALWAYS returns `None` (default processing still runs). Holds a `Weak`.
+/// C# `DisplayChangeHandler(owner)`: observes `WM_DISPLAYCHANGE` (and, Rust-only, the "ImmersiveColorSet" `WM_SETTINGCHANGE`) and ALWAYS returns `None` (default processing still runs). Holds a `Weak`.
 pub struct DisplayChangeHandler {
     owner: std::rc::Weak<MainWindowInner>,
 }
@@ -431,6 +446,11 @@ impl WindowMessageHandler for DisplayChangeHandler {
         if message.msg == WM_DISPLAYCHANGE {
             if let Some(owner) = self.owner.upgrade() {
                 owner.on_display_changed();
+            }
+        } else if message.msg == WM_SETTINGCHANGE && message.wparam == 0 {
+            // Rust-only: Windows switched between light and dark ("ImmersiveColorSet"): the iOS-auto theme follows (still observed only: `None`).
+            if let Some(text) = crate::appearance::lparam_text(message.lparam) {
+                let _ = crate::appearance::on_system_setting_changed(&text);
             }
         }
         None

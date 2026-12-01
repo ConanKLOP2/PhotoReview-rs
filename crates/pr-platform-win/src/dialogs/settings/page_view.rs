@@ -86,6 +86,10 @@ pub trait SettingsPageView {
         false
     }
 
+    /// Rust-only: Save or Apply just succeeded (the form was validated and written). A page that applies something live (the appearance combo) makes it
+    /// permanent here. Default: nothing.
+    fn on_saved(&mut self) {}
+
     /// C# `OnClosed()`: the window closes. Default: nothing.
     fn on_closed(&mut self) {}
 

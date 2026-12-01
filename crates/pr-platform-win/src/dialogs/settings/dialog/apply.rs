@@ -94,6 +94,12 @@ impl SettingsContent {
         match super::validate::plan_for(&result) {
             super::validate::SavePlan::Saved => {
                 self.view.saved.set(true);
+                // Rust-only: a page that applied something live (the appearance combo) keeps it now; a page that is running is skipped.
+                for page in &self.pages {
+                    if let Ok(mut page) = page.try_borrow_mut() {
+                        page.on_saved();
+                    }
+                }
                 true
             }
             super::validate::SavePlan::Warn { title, message, focus } => {

@@ -58,49 +58,88 @@ pub const fn from_argb(argb: u32) -> ColorF {
     }
 }
 
-/// C# `Get(key)` with the C# exception turned into `None`: exact, ordinal, case-sensitive match on [`TABLE`]. No trimming, no
-/// case folding. C# throws `KeyNotFoundException` for an unknown key; the port returns `None` and the caller decides (the
+/// C# `Get(key)` with the C# exception turned into `None`: exact, ordinal, case-sensitive match on the table of the ACTIVE theme
+/// (`crate::theme::active()`; the process default `ClassicDark` is [`TABLE`] itself, so the result is the C# value). No trimming,
+/// no case folding. C# throws `KeyNotFoundException` for an unknown key; the port returns `None` and the caller decides (the
 /// callers in the overlay pass constant keys, so `None` is a programming error there).
 pub fn get(key: &str) -> Option<ColorF> {
-    TABLE
-        .iter()
-        .find(|(name, _)| *name == key)
-        .map(|(_, argb)| from_argb(*argb))
+    get_in(crate::theme::active(), key)
 }
 
-/// C# `Overlay` (`Dark.Overlay`, `#B0181818`).
+/// [`get`] for an explicit theme instead of the active one.
+pub fn get_in(theme: crate::theme::Theme, key: &str) -> Option<ColorF> {
+    crate::theme::tables::argb(theme, key).map(from_argb)
+}
+
+/// The colour of a key every table has (checked by the test `every_key_exists_in_every_theme_table`); a missing key would be a
+/// programming error and gives transparent black rather than a panic.
+fn named(key: &str) -> ColorF {
+    get(key).unwrap_or_else(|| from_argb(0))
+}
+
+/// C# `Overlay` (`Dark.Overlay`, classic `#B0181818`).
 pub fn overlay() -> ColorF {
-    from_argb(0xB018_1818)
+    named("Dark.Overlay")
 }
-/// C# `TextBright` (`Dark.TextBright`, `#EEEEEE`).
+/// C# `TextBright` (`Dark.TextBright`, classic `#EEEEEE`).
 pub fn text_bright() -> ColorF {
-    from_argb(0xFFEE_EEEE)
+    named("Dark.TextBright")
 }
-/// C# `TextSecondary` (`Dark.TextSecondary`, `#BBBBBB`).
+/// C# `TextSecondary` (`Dark.TextSecondary`, classic `#BBBBBB`).
 pub fn text_secondary() -> ColorF {
-    from_argb(0xFFBB_BBBB)
+    named("Dark.TextSecondary")
 }
-/// C# `Warning` (`Dark.Warning`, `#FFC857`).
+/// C# `Warning` (`Dark.Warning`, classic `#FFC857`).
 pub fn warning() -> ColorF {
-    from_argb(0xFFFF_C857)
+    named("Dark.Warning")
 }
-/// C# `Button` (`Dark.Button`, `#2D2D2D`).
+/// C# `Button` (`Dark.Button`, classic `#2D2D2D`).
 pub fn button() -> ColorF {
-    from_argb(0xFF2D_2D2D)
+    named("Dark.Button")
 }
-/// C# `ButtonHover` (`Dark.ButtonHover`, `#383838`).
+/// C# `ButtonHover` (`Dark.ButtonHover`, classic `#383838`).
 pub fn button_hover() -> ColorF {
-    from_argb(0xFF38_3838)
+    named("Dark.ButtonHover")
 }
-/// C# `ButtonPressed` (`Dark.ButtonPressed`, `#444444`).
+/// C# `ButtonPressed` (`Dark.ButtonPressed`, classic `#444444`).
 pub fn button_pressed() -> ColorF {
-    from_argb(0xFF44_4444)
+    named("Dark.ButtonPressed")
 }
-/// C# `Tooltip` (`Dark.Tooltip`, `#202020`).
+/// C# `Tooltip` (`Dark.Tooltip`, classic `#202020`).
 pub fn tooltip() -> ColorF {
-    from_argb(0xFF20_2020)
+    named("Dark.Tooltip")
 }
-/// C# `BorderStrong` (`Dark.BorderStrong`, `#5A5A5A`).
+/// C# `BorderStrong` (`Dark.BorderStrong`, classic `#5A5A5A`).
 pub fn border_strong() -> ColorF {
-    from_argb(0xFF5A_5A5A)
+    named("Dark.BorderStrong")
+}
+
+#[cfg(test)]
+mod theme_tests {
+    use super::*;
+    use crate::theme::Theme;
+
+    #[test]
+    fn every_key_exists_in_every_theme_table() {
+        for theme in Theme::ALL {
+            for (key, _) in TABLE {
+                assert!(get_in(theme, key).is_some(), "{theme:?} lacks {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn classic_get_in_equals_the_classic_table_bit_for_bit() {
+        for (key, argb) in TABLE {
+            assert_eq!(get_in(Theme::ClassicDark, key), Some(from_argb(*argb)), "{key}");
+        }
+    }
+
+    #[test]
+    fn get_in_differs_between_ios_themes_for_the_window_colour() {
+        let light = get_in(Theme::IosLight, "Dark.Window");
+        let dark = get_in(Theme::IosDark, "Dark.Window");
+        assert_ne!(light, dark);
+        assert_eq!(get_in(Theme::IosLight, "Dark.Nope"), None);
+    }
 }
