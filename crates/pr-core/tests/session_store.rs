@@ -716,6 +716,24 @@ fn sweep_never_removes_a_future_temp_file_or_a_json_file() {
     assert!(fs.file_exists(Path::new(&json)));
 }
 
+// Rust-only regression (Codex review pass 4): C# `Path.GetFullPath` expands an existing 8.3 short name, so the short and the long
+// spelling of one folder must give the same session key. `C:\PROGRA~1` exists on a volume with short names (skipped otherwise).
+#[cfg(windows)]
+#[test]
+fn canonical_folder_expands_an_existing_short_name_like_get_full_path() {
+    let Ok(long) = pr_core::text::dotnet_path::get_full_path(r"C:\PROGRA~1") else {
+        return;
+    };
+    if long.contains('~') {
+        return; // this volume has no 8.3 aliases
+    }
+    assert_eq!(
+        SessionStore::canonical_folder(r"C:\PROGRA~1"),
+        SessionStore::canonical_folder(&long)
+    );
+    assert!(!SessionStore::canonical_folder(r"C:\PROGRA~1").unwrap().contains('~'));
+}
+
 #[test]
 fn canonical_folder_trims_trailing_separators_except_on_a_drive_root() {
     // C#: SessionStoreMutationGapTests.CanonicalFolder_TrimsTrailingSeparatorsExceptOnADriveRoot (4 rows)
