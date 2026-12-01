@@ -186,11 +186,14 @@ pub fn on_command(content: &RecoveryContent, dialog: &NativeDialog, id: i32, not
         CommandAction::Retry => super::restore::retry(content, dialog),
         CommandAction::CopySource => super::path_panel::copy(content, &content.details.source_path.borrow()),
         CommandAction::ShowSource => {
-            super::path_panel::show_in_explorer(content, dialog, &content.details.source_path.borrow())
+            // A copy, so no `Ref` lives across the error dialog's modal loop (a worker result would then panic in `borrow_mut`).
+            let path = content.details.source_path.borrow().clone();
+            super::path_panel::show_in_explorer(content, dialog, &path)
         }
         CommandAction::CopyDestination => super::path_panel::copy(content, &content.details.destination_path.borrow()),
         CommandAction::ShowDestination => {
-            super::path_panel::show_in_explorer(content, dialog, &content.details.destination_path.borrow())
+            let path = content.details.destination_path.borrow().clone();
+            super::path_panel::show_in_explorer(content, dialog, &path)
         }
     }
     true
