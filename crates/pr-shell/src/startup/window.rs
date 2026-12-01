@@ -384,6 +384,7 @@ mod tests {
             warm_graphics: false,
             install_process_hooks: false,
             start_perf_listener: false,
+            apply_appearance: false,
             set_cloaked: Some(Arc::new(move |hwnd, cloaked| {
                 if cloaked {
                     assert!(!pr_platform_win::win32::api::user32::is_window_visible(hwnd));

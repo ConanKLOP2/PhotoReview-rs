@@ -200,6 +200,10 @@ pub trait DialogContent {
         None
     }
 
+    /// Rust-only: the active theme changed while the dialog is open (after the tooltip took the new colours, before the window tree is repainted). A
+    /// content that set colours by message (a list view grid: `LVM_SETBKCOLOR`) re-applies them here. Default: nothing.
+    fn on_theme_changed(&self, dialog: &NativeDialog) {}
+
     /// C# virtual `OnDialogKey(in Msg)`: a key message BEFORE `IsDialogMessage` sees it (Ctrl+Tab); `true` = handled. Default `false`.
     fn on_dialog_key(&self, dialog: &NativeDialog, message: &Msg) -> bool {
         false
@@ -296,6 +300,9 @@ impl NativeDialog {
                 draw: draw::DrawState {
                     window_brush: Cell::new(0),
                     input_brush: Cell::new(0),
+                    window_brush_color: Cell::new(0),
+                    input_brush_color: Cell::new(0),
+                    theme_subscription: RefCell::new(None),
                 },
             }),
         }
@@ -418,6 +425,10 @@ impl NativeDialog {
                 isize::from(self.handle_command(id, notification))
             }
             messages::WM_CLOSE => self.on_close_request(),
+            draw::WM_THEME_CHANGED => {
+                self.on_theme_changed();
+                0
+            }
             messages::WM_SETCURSOR => self.on_set_cursor(hwnd),
             crate::win32::control_constants::WM_NOTIFY => self.handle_notify(hwnd, lparam),
             crate::win32::control_constants::WM_DRAWITEM => isize::from(self.draw_owner_item(lparam)),

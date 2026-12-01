@@ -9,6 +9,7 @@ pub mod element;
 pub mod folder_info;
 pub mod frame_delay;
 pub mod layer;
+pub mod look;
 pub mod model;
 pub mod palette;
 pub mod panel;

@@ -7,6 +7,9 @@
 use super::controls::{draw_text, fill, frame, text_height, text_width, ui_state, window_text};
 use super::frame::border_thickness_of;
 use super::geometry::{color, keys, scaled};
+use super::look::{
+    Look, ios_check_box_draw, ios_combo_draw, ios_progress_draw, ios_trackbar_draw, paint_shape, stroke_polyline,
+};
 use crate::win32::api::user32::get_window_long_ptr;
 use crate::win32::comctl::gdi32::create_pen;
 use crate::win32::comctl::user32::draw_focus_rect;
@@ -284,7 +287,15 @@ pub(super) fn draw_check_or_radio(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32,
         hide_accel: ui.hide_accel,
     });
     let (left, top, size) = (layout.box_left, layout.box_top, layout.box_size);
-    if radio {
+    // Rust-only: in the iOS themes a check box is a rounded square with a white mark on the accent fill; radio buttons keep the classic circle.
+    let look = Look::active();
+    if look.is_ios() && !radio {
+        let ios = ios_check_box_draw(&look, &layout, scale);
+        paint_shape(hdc, &ios.shape);
+        if let Some(mark) = ios.mark {
+            stroke_polyline(hdc, mark.width, mark.color, &mark.points);
+        }
+    } else if radio {
         with_pen_and_brush(hdc, color(layout.border_key), color(layout.fill_key), || {
             ellipse(hdc, left, top, left + size, top + size);
         });
@@ -434,8 +445,15 @@ pub(super) fn draw_combo_box(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32, scal
         },
         scale,
     );
-    fill(hdc, 0, 0, width, height, color(keys::INPUT));
-    frame(hdc, 0, 0, width, height, color(layout.border_key), 1);
+    // Rust-only: the iOS themes paint a rounded input; the client was already filled with the window colour by `controls::draw`.
+    let look = Look::active();
+    let ios = look.is_ios();
+    if ios {
+        paint_shape(hdc, &ios_combo_draw(&look, &layout, width, height, scale));
+    } else {
+        fill(hdc, 0, 0, width, height, color(keys::INPUT));
+        frame(hdc, 0, 0, width, height, color(layout.border_key), 1);
+    }
     // SAFETY: as above.
     let index = unsafe { send_message(hwnd, CB_GETCURSEL, 0, 0) } as i32;
     if index >= 0 {
@@ -445,7 +463,8 @@ pub(super) fn draw_combo_box(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32, scal
     with_pen(hdc, layout.arrow_pen_width, color(layout.arrow_key), || {
         polyline(hdc, &layout.arrow_points);
     });
-    if let Some(focus) = layout.focus_rect {
+    // The iOS focus indicator is the accent outline of the shape.
+    if let Some(focus) = layout.focus_rect.filter(|_| !ios) {
         draw_focus_rect(hdc, &focus);
     }
 }
@@ -471,6 +490,11 @@ pub fn progress_fill_width(width: i32, inset: i32, low: i32, high: i32, position
 /// PBM_GETRANGE(wParam 0)`, `position = PBM_GETPOS`; when `progress_fill_width` is `Some(fill)`: `fill` the rectangle `(inset, inset, inset + fill, height -
 /// inset)` with `Dark.Accent`.
 pub(super) fn draw_progress(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32) {
+    let look = Look::active();
+    if look.is_ios() {
+        draw_progress_ios(&look, hwnd, hdc, width, height);
+        return;
+    }
     fill(hdc, 0, 0, width, height, color(keys::SURFACE));
     // The outer border of a bordered progress bar is painted at `WM_NCPAINT` (`frame::paint_border`).
     let framed = border_thickness_of(hwnd).0 > 0;
@@ -488,6 +512,26 @@ pub(super) fn draw_progress(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32) {
     };
     if let Some(filled) = progress_fill_width(width, inset, low, high, position) {
         fill(hdc, inset, inset, inset + filled, height - inset, color(keys::ACCENT));
+    }
+}
+
+/// Rust-only: the iOS progress bar (capsule track and accent capsule, no frame; the window-coloured client first, so the corners outside the capsule match the dialog).
+fn draw_progress_ios(look: &Look, hwnd: Hwnd, hdc: Hdc, width: i32, height: i32) {
+    let framed = border_thickness_of(hwnd).0 > 0;
+    let inset = i32::from(!framed);
+    // SAFETY: `PBM_GETRANGE` takes a flag in `wparam` and an optional (here null) range pointer; `PBM_GETPOS` takes no parameters.
+    let (low, high, position) = unsafe {
+        (
+            send_message(hwnd, PBM_GETRANGE, 1, 0) as i32,
+            send_message(hwnd, PBM_GETRANGE, 0, 0) as i32,
+            send_message(hwnd, PBM_GETPOS, 0, 0) as i32,
+        )
+    };
+    let filled = progress_fill_width(width, inset, low, high, position);
+    let ios = ios_progress_draw(look, width, height, inset, filled);
+    paint_shape(hdc, &ios.track);
+    if let Some(bar) = ios.bar {
+        paint_shape(hdc, &bar);
     }
 }
 
@@ -727,6 +771,29 @@ pub(super) fn draw_trackbar(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32, scale
         range_max,
         inner_ticks,
     });
+    // Rust-only: the iOS trackbar (capsule channel, accent capsule, round white thumb).
+    let look = Look::active();
+    if look.is_ios() {
+        let ios = ios_trackbar_draw(&look, &layout);
+        paint_shape(hdc, &ios.channel);
+        paint_shape(hdc, &ios.filled);
+        for tick in &ios.ticks {
+            fill(hdc, tick.left, tick.top, tick.right, tick.bottom, ios.tick_color);
+        }
+        paint_shape(hdc, &ios.thumb);
+        if get_focus() == hwnd && !ui_state(hwnd).hide_focus {
+            draw_focus_rect(
+                hdc,
+                &Rect {
+                    left: 0,
+                    top: 0,
+                    right: width,
+                    bottom: height,
+                },
+            );
+        }
+        return;
+    }
     let paint = |keyed: &KeyedRect| {
         fill(
             hdc,

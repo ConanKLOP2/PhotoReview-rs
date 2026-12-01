@@ -63,6 +63,9 @@ pub struct ShellStartupOptions {
     pub install_process_hooks: bool,
     /// C# `StartPerfListener`: the CSV perf listener of `PHOTOREVIEW_RS_PERF_TRACE`. Default `true`.
     pub start_perf_listener: bool,
+    /// Rust-only: load `appearance.json` and make the resolved theme active before the first window is created (`pr_platform_win::appearance::load_and_apply`).
+    /// Default `true`; in-process tests that must keep the classic palette turn it off.
+    pub apply_appearance: bool,
     /// C# `JournalRecovery`: replaces the journal reconcile; `None` = `pr_core::file_actions::startup_recovery::spawn`.
     pub journal_recovery: Option<JournalRecoveryFn>,
     /// C# `OnMainWindowReady`.
@@ -95,6 +98,7 @@ impl ShellStartupOptions {
             activate: true,
             install_process_hooks: true,
             start_perf_listener: true,
+            apply_appearance: true,
             smoke_timeout: pr_app::startup::options::DEFAULT_SMOKE_TIMEOUT,
             set_cloaked: None,
             windowing: None,

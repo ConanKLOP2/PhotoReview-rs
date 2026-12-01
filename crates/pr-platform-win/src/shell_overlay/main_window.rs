@@ -98,6 +98,8 @@ pub trait UiWake: Send + Sync {
 pub struct OverlayPending {
     /// A language change was signalled.
     pub language_changed: AtomicBool,
+    /// The active theme changed (`pr_app::theme::on_changed`).
+    pub theme_changed: AtomicBool,
     /// The latest settings of a `SettingsStore.Changed` (older ones are dropped: the overlay re-evaluates against the latest anyway).
     pub settings: Mutex<Option<Arc<AppSettings>>>,
 }
@@ -227,6 +229,8 @@ pub struct MainWindowOverlay {
     settings_subscription: Cell<Option<usize>>,
     /// Dropping it unsubscribes from `Localizer` (`pr_l10n::localizer::on_current_changed`).
     language_subscription: RefCell<Option<CurrentChangedSubscription>>,
+    /// Dropping it unsubscribes from `pr_app::theme::on_changed`.
+    theme_subscription: RefCell<Option<pr_app::theme::ChangeSubscription>>,
     /// The `Activated` and `Deactivated` subscriptions on the window.
     window_subscriptions: RefCell<Vec<EventHandlerId>>,
     /// C# `_overlayRefreshPosted`.
@@ -386,6 +390,15 @@ impl MainWindowOverlay {
                 })
             };
 
+            let theme_subscription = {
+                let pending = Arc::clone(&pending);
+                let wake = Arc::clone(&wake);
+                pr_app::theme::on_changed(move || {
+                    pending.theme_changed.store(true, Ordering::SeqCst);
+                    wake.wake();
+                })
+            };
+
             MainWindowOverlay {
                 overlay,
                 tooltips,
@@ -398,6 +411,7 @@ impl MainWindowOverlay {
                 settings_store,
                 settings_subscription: Cell::new(settings_subscription),
                 language_subscription: RefCell::new(Some(language_subscription)),
+                theme_subscription: RefCell::new(Some(theme_subscription)),
                 window_subscriptions: RefCell::new(vec![activated, deactivated]),
                 refresh_posted: Cell::new(false),
                 disposed: Cell::new(false),
@@ -478,6 +492,9 @@ impl MainWindowOverlay {
         if self.pending.language_changed.swap(false, Ordering::SeqCst) {
             self.on_language_changed();
         }
+        if self.pending.theme_changed.swap(false, Ordering::SeqCst) {
+            self.overlay.apply_theme();
+        }
     }
 
     /// C# `OnLanguageChangedOnUi()`: nothing when disposed; `view_model.refresh_localized_text()`, `overlay.apply_localization(&Localizer::current())`,
@@ -515,6 +532,7 @@ impl MainWindowOverlay {
             return;
         }
         drop(self.language_subscription.borrow_mut().take());
+        drop(self.theme_subscription.borrow_mut().take());
         if let (Some(store), Some(id)) = (&self.settings_store, self.settings_subscription.take()) {
             store.unsubscribe_changed(id);
         }

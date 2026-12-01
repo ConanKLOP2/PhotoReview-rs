@@ -300,6 +300,21 @@ impl fmt::Debug for ShellOverlay {
     }
 }
 
+/// The two roots of the overlay, built from the active theme's colours: the toolbar (visible, on top) and the info layer with its five panels.
+/// Shared by the constructor and [`ShellOverlay::apply_theme`] (the colours are baked into the elements when they are created).
+fn build_roots(texts: &Localizer) -> (ToolbarPanel, LayerElement) {
+    let mut toolbar_panel = ToolbarPanel::new(texts);
+    toolbar_panel.base_mut().is_visible = true;
+    let mut info_layer = LayerElement::new(INFO_LAYER_ID);
+    info_layer
+        .add(Box::new(StatusPanel::new(texts)))
+        .add(Box::new(FolderInfoPanel::new(texts)))
+        .add(Box::new(ZoomIndicatorPanel::new(texts)))
+        .add(Box::new(CapturePairBadge::new()))
+        .add(Box::new(CenterMessagePanel::new()));
+    (toolbar_panel, info_layer)
+}
+
 impl ShellOverlay {
     /// C# constructor (lines 88 to 119): builds the toolbar (visible), status, folder info, zoom indicator and capture badge from `options.texts`; the info
     /// layer `InfoOverlayHost` holds the four info panels in that order; the host gets the layer, then the toolbar (on top); `Animator::new` with
@@ -328,15 +343,7 @@ impl ShellOverlay {
         let ticks_per_second = ticks_per_second.unwrap_or_else(qpc_frequency);
         let animator_ticks_per_second = animator_ticks_per_second.unwrap_or_else(qpc_frequency);
 
-        let mut toolbar_panel = ToolbarPanel::new(&texts);
-        toolbar_panel.base_mut().is_visible = true;
-        let mut info_layer = LayerElement::new(INFO_LAYER_ID);
-        info_layer
-            .add(Box::new(StatusPanel::new(&texts)))
-            .add(Box::new(FolderInfoPanel::new(&texts)))
-            .add(Box::new(ZoomIndicatorPanel::new(&texts)))
-            .add(Box::new(CapturePairBadge::new()))
-            .add(Box::new(CenterMessagePanel::new()));
+        let (toolbar_panel, info_layer) = build_roots(&texts);
         let mut host = OverlayHost::new();
         // Fresh host, distinct constant ids: `add` cannot fail here.
         host.add(Box::new(info_layer))
@@ -571,6 +578,44 @@ impl ShellOverlay {
                 }
             }
         }
+        (self.request_render)();
+    }
+
+    /// Rust-only: the active theme changed (`pr_app::theme`). The elements bake their colours in when they are created, so the toolbar and the info
+    /// layer are built again from the new palette and put in the host in the same z order, keeping each root's opacity; the fade gates are reset (the new
+    /// elements are in a state the gates have not seen), then the model, the localized texts and both visibilities are applied again and a frame is
+    /// requested. Hover/pressed state, timers and the model are kept. Nothing after dispose.
+    pub fn apply_theme(&self) {
+        let texts = Localizer::current();
+        {
+            let mut state = self.state.borrow_mut();
+            if state.disposed {
+                return;
+            }
+            let toolbar_opacity = state.toolbar().map(|panel| panel.base().opacity());
+            let info_opacity = state.info_layer().map(|layer| layer.base().opacity());
+            let (mut toolbar_panel, mut info_layer) = build_roots(&texts);
+            if let Some(opacity) = toolbar_opacity {
+                toolbar_panel.base_mut().set_opacity(opacity);
+            }
+            if let Some(opacity) = info_opacity {
+                info_layer.base_mut().set_opacity(opacity);
+            }
+            // The old roots give back their cached text layouts before they are dropped.
+            for id in [INFO_LAYER_ID, toolbar::PANEL_ID] {
+                if let Some(mut old) = state.host.remove(id) {
+                    old.release_resources();
+                }
+            }
+            // The ids were just freed and are distinct: `add` can only fail after dispose, which was checked above.
+            let _ = state.host.add(Box::new(info_layer));
+            let _ = state.host.add(Box::new(toolbar_panel));
+            state.toolbar_gate = FadeTargetGate::new();
+            state.info_gate = FadeTargetGate::new();
+        }
+        self.apply_model();
+        self.apply_toolbar_visibility();
+        self.apply_info_overlay_visibility();
         (self.request_render)();
     }
 

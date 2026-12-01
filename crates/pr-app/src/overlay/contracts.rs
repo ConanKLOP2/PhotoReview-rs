@@ -104,9 +104,11 @@ pub trait OverlayAnimator {
     fn is_animating(&self) -> bool;
 }
 
-/// C# `Easing`. Discriminants match C# (`Linear = 0`, `QuadraticOut = 1`).
+/// C# `Easing`. Discriminants match C# (`Linear = 0`, `QuadraticOut = 1`). `IosOut` is Rust-only (the iOS themes' spring-like ease-out).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Easing {
     Linear = 0,
     QuadraticOut = 1,
+    /// Rust-only: a critically damped spring ([`crate::overlay::animator::ease_spring_out`]); used only when `theme::metrics().motion` is `Ios`.
+    IosOut = 2,
 }

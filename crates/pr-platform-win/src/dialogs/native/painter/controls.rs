@@ -11,6 +11,7 @@ use windows::Win32::UI::Controls::{NMCUSTOMDRAW_DRAW_STATE_FLAGS, NMLVCUSTOMDRAW
 use super::geometry::{
     ChromePaintKind, UiState, adjust_custom_draw, color, keys, paint_scale, scaled, ui_state_from_flags,
 };
+use super::look::{Look, ios_push_button_draw, paint_shape};
 use super::{PaintState, frame as frame_module, widgets};
 use crate::dialogs::native::chrome::DialogColors;
 use crate::win32::api::user32::{get_client_rect, get_dpi_for_window, get_window_long_ptr, is_window_visible};
@@ -452,22 +453,26 @@ pub(super) fn draw_push_button(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32, sc
         unsafe { send_message(hwnd, BM_GETCHECK, 0, 0) == BST_CHECKED as isize }
     };
     let ui = ui_state(hwnd);
-    let draw = push_button_draw(
-        PushButtonInput {
-            enabled,
-            pressed,
-            focused,
-            is_default,
-            latched,
-            hot,
-            multiline: style & BS_MULTILINE != 0,
-            hide_accel: ui.hide_accel,
-            hide_focus: ui.hide_focus,
-        },
-        width,
-        height,
-        scale,
-    );
+    let input = PushButtonInput {
+        enabled,
+        pressed,
+        focused,
+        is_default,
+        latched,
+        hot,
+        multiline: style & BS_MULTILINE != 0,
+        hide_accel: ui.hide_accel,
+        hide_focus: ui.hide_focus,
+    };
+    // Rust-only: the iOS themes draw a rounded (pill for the default button) filled shape; ClassicDark keeps the draw calls below as they were.
+    let look = Look::active();
+    if look.is_ios() {
+        let ios = ios_push_button_draw(&look, input, width, height, scale);
+        paint_shape(hdc, &ios.shape);
+        draw_text(hdc, &window_text(hwnd), ios.text_rect, ios.text_color, ios.text_flags);
+        return;
+    }
+    let draw = push_button_draw(input, width, height, scale);
     {
         let pen = Owned(create_pen(0, 1, color(draw.border_key)));
         let brush = Owned(create_solid_brush(color(draw.back_key)));

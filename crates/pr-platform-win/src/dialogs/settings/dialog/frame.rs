@@ -151,6 +151,9 @@ pub struct SettingsDialogOptions {
     pub show_action_profiles: Option<ShowActionProfilesFn>,
     /// Nested external editor manager; `None` reports unavailable through the page context.
     pub show_external_editors: Option<ShowExternalEditorsFn>,
+    /// Rust-only: `Some` adds the Appearance group to the General page (`pages::general_appearance`); `None` (the default, every test) leaves the pages
+    /// exactly as C# declares them, which the frame goldens check. The shell passes `Some(LiveAppearance)`.
+    pub appearance: Option<Rc<dyn crate::dialogs::settings::pages::general_appearance::AppearanceApplier>>,
 }
 
 impl std::fmt::Debug for SettingsDialogOptions {
@@ -397,6 +400,7 @@ impl SettingsContent {
             control_key_down,
             show_action_profiles,
             show_external_editors,
+            appearance,
         } = args.options;
         let warnings = warnings.unwrap_or_else(crate::dialogs::action_profiles::TaskDialogWarningSink::instance);
         let pages = pages.unwrap_or_else(crate::dialogs::settings::catalog::create_pages);
@@ -407,7 +411,19 @@ impl SettingsContent {
                 actual: pages.len(),
             });
         }
-        let pages: Vec<PageHandle> = pages.into_iter().map(|page| Rc::new(RefCell::new(page))).collect();
+        let pages: Vec<PageHandle> = pages
+            .into_iter()
+            .map(|page| match &appearance {
+                Some(applier) if page.key() == "General" => Rc::new(RefCell::new(Box::new(
+                    crate::dialogs::settings::pages::general_appearance::GeneralAppearancePage::wrap(
+                        page,
+                        Rc::clone(applier),
+                    ),
+                )
+                    as Box<dyn SettingsPageView>)),
+                _ => Rc::new(RefCell::new(page)),
+            })
+            .collect();
         let declaration = Self::build_items(&pages, version.as_deref());
         let page_views = vec![PageView::default(); pages.len()];
         let options = ContentOptions {

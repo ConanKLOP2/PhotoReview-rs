@@ -8,6 +8,7 @@ use crate::overlay::contracts::OverlayLayoutContext;
 use crate::overlay::element::{
     ElementBase, ElementNode, OverlayHorizontalAlignment, OverlayThickness, OverlayVerticalAlignment,
 };
+use crate::overlay::look::{self, PanelShape};
 use crate::overlay::model::OverlayModel;
 use crate::overlay::panel::{PanelElement, text_element};
 use crate::overlay::text::TextElement;
@@ -44,8 +45,9 @@ impl FolderInfoPanel {
             base.margin = OverlayThickness::uniform(8.0);
             base.max_width = MAX_WIDTH;
         }
-        panel.padding = OverlayThickness::symmetric(6.0, 4.0);
-        panel.corner_radius = 4.0;
+        let theme = crate::theme::active();
+        panel.padding = look::scale_padding(theme, OverlayThickness::symmetric(6.0, 4.0));
+        panel.corner_radius = look::panel_radius(theme, PanelShape::Card, 4.0);
         let mut text = text_element(TEXT_ID);
         text.set_trimming(TextTrimming::CharacterEllipsis);
         panel.add(Box::new(text));

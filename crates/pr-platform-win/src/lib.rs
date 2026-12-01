@@ -66,6 +66,10 @@ pub mod wic;
 #[cfg(windows)]
 pub mod dark_title_bar;
 
+// Rust-only: the appearance (theme) option on Windows (module docs inside).
+#[cfg(windows)]
+pub mod appearance;
+
 #[cfg(windows)]
 pub mod live_operation_registry;
 

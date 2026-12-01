@@ -218,6 +218,10 @@ impl SecondaryWindowDialogs for ProductionSecondaryWindowDialogs {
                 target,
                 version: self.host.version.clone(),
                 show_action_profiles: Some(Rc::new(move |owner, actions| Ok(opener(owner, actions)))),
+                // Rust-only: the Appearance combo on the General page, applied live.
+                appearance: Some(Rc::new(
+                    pr_platform_win::dialogs::settings::pages::general_appearance::LiveAppearance::new(),
+                )),
                 ..Default::default()
             },
             chrome: self.seams.chrome.clone(),
