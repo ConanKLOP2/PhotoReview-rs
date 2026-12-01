@@ -11,6 +11,7 @@ use crate::overlay::button::ButtonElement;
 use crate::overlay::element::{
     ElementBase, ElementNode, OverlayElement, OverlayLayoutContext, OverlayThickness, net_max,
 };
+use crate::overlay::look;
 use crate::overlay::palette;
 use crate::overlay::text::TextElement;
 use crate::services::render::surface::DrawContext;
@@ -134,9 +135,27 @@ pub fn arrange_stack(
 /// C# `PanelElement.RenderCore` over `children`: the background first (only when its alpha is `> 0` and the box has area; rounded
 /// when `corner_radius > 0`), then every child in order.
 pub fn render_stack(style: StackStyle, bounds: RectD, children: &[&dyn ElementNode], dc: &mut dyn DrawContext) {
+    render_stack_in(crate::theme::active(), style, bounds, children, dc);
+}
+
+/// [`render_stack`] for an explicit theme. `ClassicDark` draws exactly the C# ops; the iOS themes clamp the radius (pill = capsule)
+/// and put a soft shadow under the panel first.
+pub fn render_stack_in(
+    theme: crate::theme::Theme,
+    style: StackStyle,
+    bounds: RectD,
+    children: &[&dyn ElementNode],
+    dc: &mut dyn DrawContext,
+) {
     if style.background.a > 0.0 && bounds.width > 0.0 && bounds.height > 0.0 {
-        if style.corner_radius > 0.0 {
-            dc.fill_rounded_rectangle(bounds, style.corner_radius, style.background);
+        let radius = look::effective_radius(theme, style.corner_radius, bounds.width, bounds.height);
+        if radius > 0.0
+            && let Some((rect, shadow_radius, color)) = look::shadow(theme, bounds, radius)
+        {
+            dc.fill_rounded_rectangle(rect, shadow_radius, color);
+        }
+        if radius > 0.0 {
+            dc.fill_rounded_rectangle(bounds, radius, style.background);
         } else {
             dc.fill_rectangle(bounds, style.background);
         }
