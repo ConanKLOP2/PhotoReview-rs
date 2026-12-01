@@ -265,7 +265,8 @@ impl ShellOverlay {
                     target.element_id(),
                     target_opacity,
                     duration_ms * TICKS_PER_MS,
-                    Easing::Linear,
+                    // Rust-only: `Linear` (C#) in `ClassicDark`; the iOS themes ease out like a spring.
+                    pr_app::overlay::animator::easing_for_motion(pr_app::theme::metrics().motion, Easing::Linear),
                 )
                 .unwrap_or_default();
             if let Some(base) = state.root_base_mut(target) {

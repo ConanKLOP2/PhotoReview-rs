@@ -82,14 +82,36 @@ pub fn apply_title_bar(hwnd: Hwnd, dwm: Option<&dyn DwmWindowAttributes>) -> boo
     }
     let real = Win32DwmWindowAttributes;
     let dwm: &dyn DwmWindowAttributes = dwm.unwrap_or(&real);
-    // Rust-only: the iOS light theme asks for the LIGHT title bar (attribute 0) and a caption in its window colour; every dark theme (the
-    // process default `ClassicDark` too) keeps the C# calls exactly.
+    // `ClassicDark` (the process default) keeps the C# calls exactly and never needs the Windows build.
     let theme = pr_app::theme::active();
-    let immersive_dark = u32::from(!theme.is_light());
+    let build = if theme == pr_app::theme::Theme::ClassicDark {
+        0
+    } else {
+        crate::dark_title_bar::windows_build()
+    };
+    apply_window_chrome(hwnd, dwm, theme, build, crate::dark_title_bar::BackdropMaterial::None)
+}
+
+/// Rust-only: the frame of `hwnd` for `theme` on Windows `build`, as [`crate::dark_title_bar::chrome_plan`] decides: the dark or light bar first
+/// (attribute 20, else 19), then the best-effort items (caption colour, text colour, round corners, system backdrop; every result ignored).
+/// Called again for every open window when the theme changes (`appearance::repaint_all_windows`). `hwnd == 0` -> `false`, no call.
+pub fn apply_window_chrome(
+    hwnd: Hwnd,
+    dwm: &dyn DwmWindowAttributes,
+    theme: pr_app::theme::Theme,
+    build: u32,
+    backdrop: crate::dark_title_bar::BackdropMaterial,
+) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    let plan = crate::dark_title_bar::chrome_plan(theme, build, backdrop);
+    let immersive_dark = u32::from(plan.immersive_dark);
     let dark = dwm.set(hwnd, dwmapi::DWMWA_USE_IMMERSIVE_DARK_MODE, immersive_dark)
         || dwm.set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY, immersive_dark);
-    // The caption colour is best effort (Windows 11 build 22000 and later): its result is ignored.
-    let _ = dwm.set(hwnd, dwmapi::DWMWA_CAPTION_COLOR, caption_color_bgr(theme));
+    for (attribute, value) in plan.best_effort_calls() {
+        let _ = dwm.set(hwnd, attribute, value);
+    }
     dark
 }
 

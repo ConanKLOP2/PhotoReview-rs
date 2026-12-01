@@ -63,9 +63,16 @@ pub(super) const FALLBACK_VIEWPORT_HEIGHT: f64 = 1400.0;
 /// `ObjectName` of the `ObjectDisposedException` the C# window throws.
 const DISPOSED_OBJECT_NAME: &str = "PhotoReview.Shell.Win32.ShellMainWindow";
 
-/// C# `CanvasColor` = `Dark.Canvas` #101010 (`new ColorF(0x10 / 255f, 0x10 / 255f, 0x10 / 255f, 1f)`, f32 division).
+/// C# `CanvasColor` = `Dark.Canvas` #101010 (`new ColorF(0x10 / 255f, 0x10 / 255f, 0x10 / 255f, 1f)`, f32 division). Rust-only: read from the active
+/// theme's `Dark.Canvas` (near-black in every theme, #101010 for `ClassicDark`, the process default), opaque.
 pub fn canvas_color() -> ColorF {
-    color_from_rgb(0x10, 0x10, 0x10, 0xFF)
+    canvas_color_of(pr_app::theme::active())
+}
+
+/// [`canvas_color`] of `theme`; a theme without the key falls back to the C# #101010.
+pub fn canvas_color_of(theme: pr_app::theme::Theme) -> ColorF {
+    let argb = pr_app::theme::tables::argb(theme, "Dark.Canvas").unwrap_or(0xFF10_1010);
+    color_from_rgb((argb >> 16) as u8, (argb >> 8) as u8, argb as u8, 0xFF)
 }
 
 /// C# `Action<string> mark` (`PhotoReviewPerf.StartupMark`): records a startup phase by name.
@@ -1333,6 +1340,18 @@ impl Drop for MainWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Rust-only: the canvas is #101010 for ClassicDark (the C# colour) and near-black and opaque in every theme.
+    #[test]
+    fn canvas_color_of_is_the_csharp_colour_for_classic_and_near_black_in_every_theme() {
+        let classic = canvas_color_of(pr_app::theme::Theme::ClassicDark);
+        assert_eq!(classic, color_from_rgb(0x10, 0x10, 0x10, 0xFF));
+        for theme in pr_app::theme::Theme::ALL {
+            let c = canvas_color_of(theme);
+            assert_eq!(c.a, 1.0);
+            assert!(c.r < 0.2 && c.g < 0.2 && c.b < 0.2, "{theme:?} canvas is near-black");
+        }
+    }
 
     // The timer thread survives a panicking action: the next due action still runs.
     #[test]
