@@ -29,6 +29,9 @@ pub(super) struct DrawState {
     pub(super) window_brush: Cell<Hgdi>,
     /// C# `_inputBrush`: `DialogColors::input()`.
     pub(super) input_brush: Cell<Hgdi>,
+    /// Rust-only: the `COLORREF` each brush was made from; a theme change makes the next `WM_CTLCOLOR*` rebuild the brush (see `current_brush`).
+    pub(super) window_brush_color: Cell<u32>,
+    pub(super) input_brush_color: Cell<u32>,
 }
 
 impl DrawState {
@@ -38,8 +41,15 @@ impl DrawState {
         Self {
             window_brush: Cell::new(0),
             input_brush: Cell::new(0),
+            window_brush_color: Cell::new(0),
+            input_brush_color: Cell::new(0),
         }
     }
+}
+
+/// Rust-only: whether a brush made from `made_from` still fits the colour now wanted (pure; a brush that does not exist yet never fits).
+pub(super) fn brush_is_current(brush: Hgdi, made_from: u32, wanted: u32) -> bool {
+    brush != 0 && made_from == wanted
 }
 
 /// The colours and the brush a `WM_CTLCOLOR*` message asks for (pure decision of `HandleMessage` lines 275 to 302).
@@ -79,14 +89,31 @@ impl NativeDialog {
     /// Creates `window_brush` and `input_brush` (`create_solid_brush(DialogColors::window())` and `input()`), the two lines at the start of `InitializeDialog`
     /// (called by `initialize_dialog`, 18j, right after the icon).
     pub(super) fn create_brushes(&self) {
-        self.inner
-            .draw
-            .window_brush
-            .set(dialog_native::gdi32::create_solid_brush(DialogColors::window()));
-        self.inner
-            .draw
-            .input_brush
-            .set(dialog_native::gdi32::create_solid_brush(DialogColors::input()));
+        let draw = &self.inner.draw;
+        let window = DialogColors::window();
+        draw.window_brush.set(dialog_native::gdi32::create_solid_brush(window));
+        draw.window_brush_color.set(window);
+        let input = DialogColors::input();
+        draw.input_brush.set(dialog_native::gdi32::create_solid_brush(input));
+        draw.input_brush_color.set(input);
+    }
+
+    /// Rust-only: the brush for `wanted`, rebuilt first when the active theme (or a high-contrast switch) changed the colour since it was made. An
+    /// old brush is deleted only after the new one exists; a failed creation keeps the old brush (a wrong colour is better than none).
+    fn current_brush(brush: &Cell<Hgdi>, made_from: &Cell<u32>, wanted: u32) -> Hgdi {
+        if brush_is_current(brush.get(), made_from.get(), wanted) {
+            return brush.get();
+        }
+        let fresh = dialog_native::gdi32::create_solid_brush(wanted);
+        if fresh == 0 {
+            return brush.get();
+        }
+        let old = brush.replace(fresh);
+        made_from.set(wanted);
+        if old != 0 {
+            let _ = dialog_native::gdi32::delete_object(old);
+        }
+        fresh
     }
 
     /// C# `DrawOwnerItem(drawItem)` (lines 802 to 817), the `WM_DRAWITEM` case; `true` = handled (the router answers `1`). `lparam == 0` -> `false`. `lparam` is
@@ -139,8 +166,9 @@ impl NativeDialog {
         let is_edit = message == dialog_native::WM_CTLCOLORSTATIC && Self::is_edit(lparam as Hwnd);
         let kind = ctl_color_kind(message, is_edit)?;
         let dc = wparam as Hdc;
-        let window_brush = self.inner.draw.window_brush.get();
-        let input_brush = self.inner.draw.input_brush.get();
+        let draw = &self.inner.draw;
+        let window_brush = Self::current_brush(&draw.window_brush, &draw.window_brush_color, DialogColors::window());
+        let input_brush = Self::current_brush(&draw.input_brush, &draw.input_brush_color, DialogColors::input());
         let brush = match kind {
             CtlColor::DialogBackground => window_brush,
             CtlColor::Button => {
@@ -194,5 +222,13 @@ mod tests {
         let state = DrawState::new();
         assert_eq!(state.window_brush.get(), 0);
         assert_eq!(state.input_brush.get(), 0);
+    }
+
+    // Rust-only: a brush follows the colour it was made from.
+    #[test]
+    fn brush_is_current_only_when_it_exists_and_has_the_wanted_colour() {
+        assert!(super::brush_is_current(5, 0x11, 0x11));
+        assert!(!super::brush_is_current(5, 0x11, 0x22), "colour changed (theme switch)");
+        assert!(!super::brush_is_current(0, 0x11, 0x11), "no brush yet");
     }
 }

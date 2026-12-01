@@ -311,6 +311,7 @@ impl UiSmokeRun {
                         warm_graphics: false,
                         install_process_hooks: false,
                         start_perf_listener: false,
+                        apply_appearance: false,
                         journal_recovery: Some(Box::new(|_, _, _| Vec::new())),
                         ..Default::default()
                     };

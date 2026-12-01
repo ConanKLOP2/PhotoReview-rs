@@ -92,6 +92,11 @@ impl ShellStartup {
             drop(warm_graphics(Box::new(move |phase| warm_mark(phase))));
         }
 
+        // Rust-only: the saved appearance (default: iOS, following Windows) is active before the first window and the first overlay exist.
+        if options.apply_appearance {
+            let _ = pr_platform_win::appearance::load_and_apply(&pr_core::app_paths::AppPaths::from_environment());
+        }
+
         let dispatcher = match Win32UiDispatcher::new(log.clone()) {
             Ok(dispatcher) => dispatcher,
             Err(error) => {
