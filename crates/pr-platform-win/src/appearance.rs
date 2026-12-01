@@ -61,6 +61,8 @@ pub fn load_and_apply(paths: &AppPaths) -> Theme {
 /// when the write fails; the error is returned for the caller to log without a path.
 pub fn apply_and_save(paths: &AppPaths, choice: ThemeChoice) -> (Theme, io::Result<()>) {
     let theme = theme::apply_choice(choice, &RegistrySystemTheme);
+    // Every open window re-applies its frame (dark/light bar, colours, corners) for the new theme.
+    repaint_all_windows();
     let saved = appearance::save(&PhysicalFileSystem, &appearance::appearance_path(paths), choice);
     (theme, saved)
 }

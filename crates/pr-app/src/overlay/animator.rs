@@ -222,5 +222,27 @@ pub fn ease(easing: Easing, t: f64) -> f64 {
     match easing {
         Easing::Linear => t,
         Easing::QuadraticOut => 1.0 - ((1.0 - t) * (1.0 - t)),
+        Easing::IosOut => ease_spring_out(t),
+    }
+}
+
+/// Rust-only: the spring-like ease-out of the iOS themes, a critically damped spring `1 - (1 + k t) e^(-k t)` scaled so that it ends exactly at 1.
+/// Rises fast, lands softly, never overshoots (an opacity tween must stay within 0..=1) and is monotonic. `t` is clamped to 0..=1; NaN is 1.
+pub fn ease_spring_out(t: f64) -> f64 {
+    if t.is_nan() {
+        return 1.0;
+    }
+    const K: f64 = 8.0;
+    let t = t.clamp(0.0, 1.0);
+    let spring = |x: f64| 1.0 - (1.0 + K * x) * (-K * x).exp();
+    if t >= 1.0 { 1.0 } else { spring(t) / spring(1.0) }
+}
+
+/// Rust-only: the easing a fade uses in a theme: `classic` (what the C# code passes) for `MotionKind::Classic`, the spring-like one for
+/// `MotionKind::Ios`.
+pub fn easing_for_motion(motion: crate::theme::MotionKind, classic: Easing) -> Easing {
+    match motion {
+        crate::theme::MotionKind::Classic => classic,
+        crate::theme::MotionKind::Ios => Easing::IosOut,
     }
 }
