@@ -393,10 +393,11 @@ fn get_unregisters_the_flight_after_success() {
     });
 }
 
-// A cancelled flight stays registered (C# keeps it so a late joiner can see it was cancelled and replace it):
-// the worker must not unregister a flight whose token was cancelled.
+// A cancelled flight is unregistered when its worker ends, like a finished one: C# `ContinueWith(.. TryRemove ..)` runs on
+// every completion state (`FileHashService.cs` 66-72), so no entry is left behind per cancelled path. `ptr_eq` keeps a
+// newer flight for the same path registered.
 #[test]
-fn get_keeps_a_cancelled_flight_registered_after_the_worker_ends() {
+fn get_unregisters_a_cancelled_flight_after_the_worker_ends() {
     let d = disk();
     let (gate_tx, gate_rx) = mpsc::channel::<()>();
     let service = service_on(&d, Some(gate_rx));
@@ -411,16 +412,8 @@ fn get_keeps_a_cancelled_flight_registered_after_the_worker_ends() {
     token.cancel();
     let result = bounded("cancelled caller", move || caller.join().unwrap());
     assert!(matches!(result, Err(FileHashError::Canceled)), "{result:?}");
-    assert_eq!(service.in_flight_waiters_for_tests(&d.path), Some(0));
     drop(gate_tx); // release the blocked open: the worker now finishes as canceled
-    // The worker ends within microseconds of the release; observe 300 ms for any unregistration.
-    let until = Instant::now() + Duration::from_millis(300);
-    while Instant::now() < until {
-        assert_eq!(
-            service.in_flight_waiters_for_tests(&d.path),
-            Some(0),
-            "a cancelled flight must stay registered"
-        );
-        thread::sleep(Duration::from_millis(1));
-    }
+    wait_until("the cancelled flight to be unregistered", || {
+        service.in_flight_waiters_for_tests(&d.path).is_none()
+    });
 }

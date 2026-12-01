@@ -454,9 +454,9 @@ impl FileHasher for FileHashService {
                     worker_flight.done.notify_all();
                     drop(state);
                     let mut map = worker_map.lock().unwrap_or_else(|p| p.into_inner());
-                    if !worker_flight.cancel.is_canceled()
-                        && map.get(&worker_key).is_some_and(|f| Arc::ptr_eq(f, &worker_flight))
-                    {
+                    // Also for a cancelled flight (C# `TryRemove` runs on every completion): its entry would otherwise stay
+                    // until the same path is hashed again. `ptr_eq` never removes a newer flight for the same path.
+                    if map.get(&worker_key).is_some_and(|f| Arc::ptr_eq(f, &worker_flight)) {
                         map.remove(&worker_key);
                     }
                 }));
