@@ -106,6 +106,7 @@ impl NativeDialog {
 
         delete_and_clear(&self.inner.metrics.font);
         delete_and_clear(&self.inner.metrics.header_font);
+        self.unsubscribe_theme_changes();
         delete_and_clear(&self.inner.draw.window_brush);
         delete_and_clear(&self.inner.draw.input_brush);
         self.inner.controls.children.borrow_mut().clear();

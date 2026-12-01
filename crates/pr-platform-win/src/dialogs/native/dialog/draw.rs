@@ -4,7 +4,7 @@
 //!
 //! The dark look of the dialog itself: the background and the text of every control kind come from the `WM_CTLCOLOR*` answers (the controls lost their visual
 //! style, `chrome.rs`), owner-draw list boxes are painted by `ListBoxControl::draw_item`, and a busy dialog shows the wait cursor everywhere.
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use super::core::{ListItemText, NativeDialog};
 use crate::dialogs::native::chrome::DialogColors;
@@ -32,7 +32,12 @@ pub(super) struct DrawState {
     /// Rust-only: the `COLORREF` each brush was made from; a theme change makes the next `WM_CTLCOLOR*` rebuild the brush (see `current_brush`).
     pub(super) window_brush_color: Cell<u32>,
     pub(super) input_brush_color: Cell<u32>,
+    /// Rust-only: the registration with `pr_app::theme::on_changed` that posts [`WM_THEME_CHANGED`] to the dialog; dropped when the dialog is torn down.
+    pub(super) theme_subscription: RefCell<Option<pr_app::theme::ChangeSubscription>>,
 }
+
+/// Rust-only: `WM_APP + 0x57`, posted to a dialog when the active theme changed (from any thread); the dialog then repaints with the new palette.
+pub const WM_THEME_CHANGED: u32 = 0x8000 + 0x57;
 
 impl DrawState {
     /// Both `0`.
@@ -43,8 +48,25 @@ impl DrawState {
             input_brush: Cell::new(0),
             window_brush_color: Cell::new(0),
             input_brush_color: Cell::new(0),
+            theme_subscription: RefCell::new(None),
         }
     }
+}
+
+/// Rust-only: invalidates `hwnd`, its frame and every child (painted later by the message loop). A window that vanished is skipped.
+fn redraw_tree(hwnd: Hwnd) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Gdi::{RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RedrawWindow};
+    // SAFETY: a window handle value (the call fails harmlessly for a stale one); a null rectangle and region invalidate the whole window, which the message
+    // loop paints later, never re-entrantly from this handler.
+    let _ = unsafe {
+        RedrawWindow(
+            Some(HWND(hwnd as *mut core::ffi::c_void)),
+            None,
+            None,
+            RDW_ERASE | RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN,
+        )
+    };
 }
 
 /// Rust-only: whether a brush made from `made_from` still fits the colour now wanted (pure; a brush that does not exist yet never fits).
@@ -96,6 +118,40 @@ impl NativeDialog {
         let input = DialogColors::input();
         draw.input_brush.set(dialog_native::gdi32::create_solid_brush(input));
         draw.input_brush_color.set(input);
+        self.subscribe_theme_changes();
+    }
+
+    /// Rust-only: registers for theme changes; the handler only posts [`WM_THEME_CHANGED`] to this dialog (it may run on any thread). A dialog that is
+    /// already subscribed keeps its registration.
+    fn subscribe_theme_changes(&self) {
+        let hwnd = self.hwnd();
+        let mut slot = self.inner.draw.theme_subscription.borrow_mut();
+        if hwnd == 0 || slot.is_some() {
+            return;
+        }
+        *slot = Some(pr_app::theme::on_changed(move || {
+            // SAFETY: no pointer travels in the message (both parameters are 0); posting to a window that is gone fails harmlessly.
+            let _ = unsafe { user32::post_message(hwnd, WM_THEME_CHANGED, 0, 0) };
+        }));
+    }
+
+    /// Rust-only: `WM_THEME_CHANGED`: the tooltip takes the colours of the new theme, the content may re-apply the colours it set by message (list view
+    /// grids), the title bar follows the theme and the whole window tree is repainted (the hand painter and the `WM_CTLCOLOR*` answers read the palette at
+    /// paint time; the brushes are rebuilt by `current_brush`).
+    pub(super) fn on_theme_changed(&self) {
+        let hwnd = self.hwnd();
+        if hwnd == 0 {
+            return;
+        }
+        self.apply_tooltip_colors();
+        self.inner.content.on_theme_changed(self);
+        let _ = crate::host::main_window::windowing::apply_title_bar(hwnd, None);
+        redraw_tree(hwnd);
+    }
+
+    /// Rust-only: drops the theme subscription (teardown).
+    pub(super) fn unsubscribe_theme_changes(&self) {
+        drop(self.inner.draw.theme_subscription.borrow_mut().take());
     }
 
     /// Rust-only: the brush for `wanted`, rebuilt first when the active theme (or a high-contrast switch) changed the colour since it was made. An
@@ -222,6 +278,17 @@ mod tests {
         let state = DrawState::new();
         assert_eq!(state.window_brush.get(), 0);
         assert_eq!(state.input_brush.get(), 0);
+    }
+
+    // Rust-only: the theme-changed message must not collide with the WM_APP messages other dialogs use (settings 0x35/0x36, benchmark 0x42/0x43, recovery 1).
+    #[test]
+    fn theme_changed_message_is_a_private_wm_app_message_of_its_own() {
+        use crate::win32::messages::WM_APP;
+        assert_eq!(super::WM_THEME_CHANGED, WM_APP + 0x57);
+        for taken in [0x35, 0x36, 0x42, 0x43, 1] {
+            assert_ne!(super::WM_THEME_CHANGED, WM_APP + taken);
+        }
+        const { assert!(super::WM_THEME_CHANGED < 0xC000) }; // inside the WM_APP range
     }
 
     // Rust-only: a brush follows the colour it was made from.

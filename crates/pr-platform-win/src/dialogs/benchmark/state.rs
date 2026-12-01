@@ -551,6 +551,18 @@ impl DialogContent for BenchmarkContent {
     }
 
     /// `WM_BENCHMARK_WAKE` -> `self.drain_inbox(dialog)` (`run.rs`) and `Some(0)`; `WM_BENCHMARK_LANGUAGE` -> `on_language_changed` and `Some(0)`; anything else `None`.
+    /// Rust-only (theme change): the results grid took its colours by message at creation, so they are set again from the palette now in force.
+    fn on_theme_changed(&self, dialog: &NativeDialog) {
+        use super::layout::RESULTS_ID;
+        use crate::dialogs::native::controls::list_tree::ListViewControl;
+        ListViewControl::configure(
+            dialog.item(RESULTS_ID),
+            crate::dialogs::native::chrome::DialogColors::from_key("Dark.Window")
+                .unwrap_or_else(crate::dialogs::native::chrome::DialogColors::window),
+            crate::dialogs::native::chrome::DialogColors::text(),
+        );
+    }
+
     fn on_window_message(
         &self,
         dialog: &NativeDialog,

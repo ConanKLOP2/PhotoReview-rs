@@ -29,6 +29,7 @@ use windows::Win32::UI::Controls::{NMHDR, NMLVCUSTOMDRAW};
 pub mod controls;
 pub mod frame;
 pub mod geometry;
+pub mod look;
 pub mod widgets;
 
 pub use geometry::ChromePaintKind;
