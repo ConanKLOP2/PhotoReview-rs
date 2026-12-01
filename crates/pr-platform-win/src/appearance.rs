@@ -105,6 +105,8 @@ pub fn repaint_all_windows() {
     use windows::Win32::UI::WindowsAndMessaging::EnumThreadWindows;
     use windows::core::BOOL;
 
+    // SAFETY: an `EnumThreadWindows` callback with the `WNDENUMPROC` signature; it only uses the `hwnd` the OS hands it (the calls below validate it),
+    // ignores `lparam` and returns a plain `BOOL`.
     unsafe extern "system" fn visit(hwnd: HWND, _lparam: LPARAM) -> BOOL {
         let handle = hwnd.0 as isize;
         let _ = crate::host::main_window::windowing::apply_title_bar(handle, None);
