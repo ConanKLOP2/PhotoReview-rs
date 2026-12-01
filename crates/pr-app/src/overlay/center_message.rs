@@ -10,6 +10,7 @@ use crate::overlay::contracts::OverlayLayoutContext;
 use crate::overlay::element::{
     ElementBase, ElementNode, OverlayHorizontalAlignment, OverlayThickness, OverlayVerticalAlignment,
 };
+use crate::overlay::look::{self, PanelShape};
 use crate::overlay::model::OverlayModel;
 use crate::overlay::panel::{PanelElement, text_element};
 use crate::overlay::text::TextElement;
@@ -49,8 +50,9 @@ impl CenterMessagePanel {
             base.max_width = MAX_WIDTH;
             base.is_visible = false;
         }
-        panel.padding = OverlayThickness::symmetric(16.0, 10.0);
-        panel.corner_radius = 6.0;
+        let theme = crate::theme::active();
+        panel.padding = look::scale_padding(theme, OverlayThickness::symmetric(16.0, 10.0));
+        panel.corner_radius = look::panel_radius(theme, PanelShape::Card, 6.0);
         let mut text = text_element(TEXT_ID);
         text.set_trimming(TextTrimming::CharacterEllipsis);
         panel.add(Box::new(text));

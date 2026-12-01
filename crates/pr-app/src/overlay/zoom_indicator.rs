@@ -13,6 +13,7 @@ use crate::overlay::contracts::OverlayLayoutContext;
 use crate::overlay::element::{
     ElementBase, ElementNode, OverlayElement, OverlayHorizontalAlignment, OverlayThickness, OverlayVerticalAlignment,
 };
+use crate::overlay::look::{self, PanelShape};
 use crate::overlay::model::OverlayModel;
 use crate::overlay::panel::{
     PanelElement, arrange_stack, find_at_children, find_in_children, measure_stack, render_stack, text_element,
@@ -48,8 +49,9 @@ impl ZoomIndicatorPanel {
             base.vertical_alignment = OverlayVerticalAlignment::Top;
             base.margin = OverlayThickness::uniform(8.0);
         }
-        panel.padding = OverlayThickness::symmetric(6.0, 4.0);
-        panel.corner_radius = 4.0;
+        let theme = crate::theme::active();
+        panel.padding = look::scale_padding(theme, OverlayThickness::symmetric(6.0, 4.0));
+        panel.corner_radius = look::panel_radius(theme, PanelShape::Pill, 4.0);
         let mut this = Self {
             panel,
             text: text_element(TEXT_ID),

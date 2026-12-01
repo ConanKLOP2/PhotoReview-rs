@@ -21,6 +21,7 @@ use crate::overlay::contracts::OverlayLayoutContext;
 use crate::overlay::element::{
     ElementNode, OverlayElement, OverlayHorizontalAlignment, OverlayThickness, OverlayVerticalAlignment,
 };
+use crate::overlay::look::{self, PanelShape};
 use crate::overlay::model::OverlayModel;
 use crate::overlay::palette;
 use crate::overlay::panel::{
@@ -86,8 +87,9 @@ impl StatusPanel {
             base.vertical_alignment = OverlayVerticalAlignment::Bottom;
             base.margin = OverlayThickness::uniform(8.0);
         }
-        panel.padding = OverlayThickness::symmetric(6.0, 4.0);
-        panel.corner_radius = 4.0;
+        let theme = crate::theme::active();
+        panel.padding = look::scale_padding(theme, OverlayThickness::symmetric(6.0, 4.0));
+        panel.corner_radius = look::panel_radius(theme, PanelShape::Pill, 4.0);
 
         let mut status = text_element(STATUS_TEXT_ID);
         status.set_trimming(TextTrimming::CharacterEllipsis);
@@ -179,11 +181,13 @@ impl SkippedRow {
         warning.base_mut().vertical_alignment = OverlayVerticalAlignment::Center;
 
         let mut view_list = button_element(SKIPPED_VIEW_LIST_ID);
-        view_list.padding = OverlayThickness::symmetric(8.0, 2.0);
+        let theme = crate::theme::active();
+        view_list.padding = look::scale_padding(theme, OverlayThickness::symmetric(8.0, 2.0));
         view_list.base_mut().margin = OverlayThickness::new(8.0, 0.0, 0.0, 0.0);
-        view_list.background = dark_color("Dark.Input");
+        view_list.background = look::resting_button_background(theme, dark_color("Dark.Input"));
         view_list.border_color = dark_color("Dark.BorderToolbar");
-        view_list.corner_radius = 0.0;
+        view_list.border_thickness = look::button_border_thickness(theme, view_list.border_thickness);
+        view_list.corner_radius = look::button_radius(theme, 0.0);
         view_list.base_mut().vertical_alignment = OverlayVerticalAlignment::Center;
 
         Self {
