@@ -67,13 +67,19 @@ pub fn canonical_key(path: Option<&str>) -> String {
         return NO_FOLDER_CANONICAL_KEY.to_owned();
     };
     if path.contains('\0') {
-        return path.to_uppercase();
+        return upper_invariant(path);
     }
 
     match absolute_lexical_path(Path::new(path)) {
-        Some(full) => trim_ending_separator(full).to_uppercase(),
-        None => path.to_uppercase(),
+        Some(full) => upper_invariant(&trim_ending_separator(full)),
+        None => upper_invariant(path),
     }
+}
+
+/// C# `ToUpperInvariant()` of the key: one code point to one code point (`ß` stays `ß`), never Rust's `to_uppercase`
+/// (`ß` -> `SS`), which made `Straße` and `Strasse` share one instance lock and pipe.
+fn upper_invariant(text: &str) -> String {
+    pr_core::text::ignore_case_key(text)
 }
 
 fn absolute_lexical_path(path: &Path) -> Option<String> {
@@ -210,6 +216,14 @@ mod tests {
 
     fn folder_name(path: Option<&str>, prefix: &str) -> String {
         mutex_name_for(InstanceMode::PerFolder, path, prefix).expect("test prefix is valid")
+    }
+
+    // Rust-only regression (Codex review pass 3): C# `ToUpperInvariant` keeps `ß`, Rust `to_uppercase` made it `SS`.
+    #[test]
+    fn mutex_name_for_folders_differing_only_by_sharp_s_are_distinct() {
+        let a = folder_name(Some("C:\\Photos\\Stra\u{df}e"), "PhotoReviewTest");
+        let b = folder_name(Some("C:\\Photos\\Strasse"), "PhotoReviewTest");
+        assert_ne!(a, b);
     }
 
     #[test]
