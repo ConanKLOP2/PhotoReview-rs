@@ -5,6 +5,7 @@
 
 use super::controls::{draw_text, fill, frame, text_height, text_width, ui_state, window_text};
 use super::geometry::{ChromePaintKind, color, keys, scaled};
+use super::look::{Look, border_outer_key, ios_group_box_draw, paint_shape};
 use crate::dialogs::native::chrome::DialogColors;
 use crate::win32::api::user32::{
     get_client_rect, get_dpi_for_window, get_system_metrics_for_dpi, get_window_long_ptr, get_window_rect,
@@ -95,10 +96,12 @@ pub(super) fn paint_border(hwnd: Hwnd, hdc: Hdc, kind: ChromePaintKind) {
         ChromePaintKind::Progress => color(keys::SURFACE),
         _ => color(keys::INPUT),
     });
+    // Rust-only: the iOS themes draw the outer layer in the thin separator colour (`look::border_outer_key`); classic is `Dark.BorderStrong` as before.
+    let outer_key = border_outer_key(&Look::active(), kind);
     for layer in layers {
         let inset = layer.inset;
         let layer_color = if layer.outer {
-            color(keys::BORDER_STRONG)
+            color(outer_key)
         } else {
             back.unwrap_or_else(|| color(keys::INPUT))
         };
@@ -184,6 +187,24 @@ pub(super) fn draw_group_box(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32, scal
         !text.is_empty(),
         ui.hide_accel,
     );
+    // Rust-only: the iOS themes draw a rounded card outline and a secondary-label caption (`look::ios_group_box_draw`).
+    let look = Look::active();
+    if look.is_ios() {
+        let ios = ios_group_box_draw(&look, &layout, enabled, scale);
+        paint_shape(hdc, &ios.card);
+        if let (Some(label), Some(ios_label)) = (layout.label, ios.label) {
+            fill(
+                hdc,
+                ios_label.patch.left,
+                ios_label.patch.top,
+                ios_label.patch.right,
+                ios_label.patch.bottom,
+                ios_label.patch_color,
+            );
+            draw_text(hdc, &text, label.text_rect, ios_label.text_color, ios_label.text_flags);
+        }
+        return;
+    }
     let outline = layout.frame;
     frame(
         hdc,

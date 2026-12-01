@@ -26,12 +26,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::shell_menus::owner_draw_style::{
-    ODS_CHECKED, ODS_DISABLED, ODS_GRAYED, ODS_SELECTED, background, color_ref, item_background, item_height,
-    item_text, item_width, left_gutter, right_pad, scale, separator, separator_height,
+    ODS_CHECKED, ODS_DISABLED, ODS_GRAYED, ODS_SELECTED, active_theme, background, background_in, color_ref,
+    hover_fill_in, hover_shape, is_ios, item_background, item_height_in, item_text, item_width, left_gutter, right_pad,
+    scale, separator, separator_height, separator_margin_in,
 };
 use crate::win32::api::gdi32::get_stock_object;
 use crate::win32::comctl::common_controls::{def_subclass_proc, remove_window_subclass, set_window_subclass};
-use crate::win32::comctl::gdi32::{create_pen, set_bk_mode};
+use crate::win32::comctl::gdi32::{create_pen, round_rect, set_bk_mode};
 use crate::win32::comctl::user32::fill_rect;
 use crate::win32::dialog_native::gdi32::{
     create_font_indirect, create_solid_brush, delete_object, get_text_extent_point32, select_object, set_text_color,
@@ -441,26 +442,50 @@ impl SessionInner {
             _ => 0,
         };
         select_object(dc, old);
-        (item_width(text_w, shortcut_w, self.dpi), item_height(text_h, self.dpi))
+        (
+            item_width(text_w, shortcut_w, self.dpi),
+            item_height_in(active_theme(), text_h, self.dpi),
+        )
     }
 
     fn draw_item(&self, dc: Hdc, rc: Rect, state: u32, item: &OwnerDrawItem) {
         let dpi = self.dpi;
-        fill_solid(
-            dc,
-            &rc,
-            if item.is_separator {
-                background()
-            } else {
-                item_background(state)
-            },
-        );
+        let theme = active_theme();
+        if is_ios(theme) {
+            // Rust-only: the panel colour first, then the selected item as a rounded accent-tinted shape (the hover of an iOS menu).
+            fill_solid(dc, &rc, background_in(theme));
+            if !item.is_separator && state & ODS_SELECTED != 0 {
+                let (l, t, r, b, diameter) = hover_shape((rc.left, rc.top, rc.right, rc.bottom), dpi, theme);
+                fill_rounded(
+                    dc,
+                    Rect {
+                        left: l,
+                        top: t,
+                        right: r,
+                        bottom: b,
+                    },
+                    diameter,
+                    hover_fill_in(theme),
+                );
+            }
+        } else {
+            fill_solid(
+                dc,
+                &rc,
+                if item.is_separator {
+                    background()
+                } else {
+                    item_background(state)
+                },
+            );
+        }
         let mid_y = rc.top + (rc.bottom - rc.top) / 2;
         if item.is_separator {
+            let margin = separator_margin_in(theme, dpi);
             let line = Rect {
-                left: rc.left + scale(8, dpi),
+                left: rc.left + margin,
                 top: mid_y,
-                right: rc.right - scale(8, dpi),
+                right: rc.right - margin,
                 bottom: mid_y + 1,
             };
             fill_solid(dc, &line, separator());
@@ -557,6 +582,22 @@ impl Drop for DcRelease {
 fn fill_solid(dc: Hdc, rect: &Rect, color: u32) {
     let brush = create_solid_brush(color);
     fill_rect(dc, rect, brush);
+    delete_object(brush);
+}
+
+/// Rust-only: a rounded rectangle of `color` with a borderless outline (`RoundRect`, `diameter` = corner ellipse size); per-call pen and brush, deleted again.
+fn fill_rounded(dc: Hdc, rect: Rect, diameter: i32, color: u32) {
+    if rect.right <= rect.left || rect.bottom <= rect.top {
+        return;
+    }
+    let pen = create_pen(PS_SOLID, 1, color);
+    let brush = create_solid_brush(color);
+    let old_pen = select_object(dc, pen);
+    let old_brush = select_object(dc, brush);
+    round_rect(dc, rect.left, rect.top, rect.right, rect.bottom, diameter, diameter);
+    select_object(dc, old_pen);
+    select_object(dc, old_brush);
+    delete_object(pen);
     delete_object(brush);
 }
 

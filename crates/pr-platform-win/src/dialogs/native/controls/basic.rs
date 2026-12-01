@@ -349,7 +349,11 @@ impl ListBoxControl {
         let rect = draw.rcItem;
         let state = draw.itemState.0;
         let selected = state & cc::ODS_SELECTED != 0;
-        let back = if selected {
+        // Rust-only: in the iOS themes the selection is a rounded accent-tinted shape on the input colour (`painter::look::row_selection_shape`);
+        // ClassicDark fills the whole row with `Dark.Selection` as before.
+        let look = crate::dialogs::native::painter::look::Look::active();
+        let ios_selection = selected && look.is_ios() && (draw.itemID as i32) >= 0;
+        let back = if selected && !ios_selection {
             DialogColors::from_key("Dark.Selection").unwrap_or(0)
         } else {
             DialogColors::input()
@@ -357,6 +361,13 @@ impl ListBoxControl {
         let brush = gdi32::create_solid_brush(back);
         let _ = cc_user32::fill_rect(draw.hDC.0 as isize, &rect, brush);
         gdi32::delete_object(brush);
+        if ios_selection {
+            let scale = crate::dialogs::native::painter::geometry::paint_scale(
+                crate::win32::api::user32::get_dpi_for_window(draw.hwndItem.0 as isize),
+            );
+            let shape = crate::dialogs::native::painter::look::row_selection_shape(&look, rect, scale);
+            crate::dialogs::native::painter::look::paint_shape(draw.hDC.0 as isize, &shape);
+        }
         if (draw.itemID as i32) < 0 {
             if state & cc::ODS_FOCUS != 0 {
                 let _ = cc_user32::draw_focus_rect(draw.hDC.0 as isize, &rect);
