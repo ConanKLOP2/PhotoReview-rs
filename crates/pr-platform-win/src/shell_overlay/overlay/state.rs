@@ -261,6 +261,39 @@ impl OverlayState {
     }
 }
 
+/// Every [`OverlayButton`].
+const ALL_BUTTONS: [OverlayButton; 5] = [
+    OverlayButton::OpenFolder,
+    OverlayButton::Settings,
+    OverlayButton::Fit,
+    OverlayButton::Tools,
+    OverlayButton::ViewList,
+];
+
+/// The pointer state of one button, carried over to the element that replaces it on a theme change.
+#[derive(Debug, Clone, Copy)]
+struct ButtonInteraction {
+    hot: bool,
+    pressed: bool,
+    checked: bool,
+}
+
+impl ButtonInteraction {
+    fn of(button: &ButtonElement) -> Self {
+        Self {
+            hot: button.is_hot,
+            pressed: button.is_pressed,
+            checked: button.is_checked,
+        }
+    }
+
+    fn apply_to(self, button: &mut ButtonElement) {
+        button.is_hot = self.hot;
+        button.is_pressed = self.pressed;
+        button.is_checked = self.checked;
+    }
+}
+
 /// C# `ShellOverlay`. Created with [`ShellOverlay::new`] as an `Rc` (the frame handler holds a `Weak`). UI thread only.
 pub struct ShellOverlay {
     pub(super) state: RefCell<OverlayState>,
@@ -584,7 +617,7 @@ impl ShellOverlay {
     /// Rust-only: the active theme changed (`pr_app::theme`). The elements bake their colours in when they are created, so the toolbar and the info
     /// layer are built again from the new palette and put in the host in the same z order, keeping each root's opacity; the fade gates are reset (the new
     /// elements are in a state the gates have not seen), then the model, the localized texts and both visibilities are applied again and a frame is
-    /// requested. Hover/pressed state, timers and the model are kept. Nothing after dispose.
+    /// requested. Keyboard focus, hover/pressed/checked state, timers and the model are kept. Nothing after dispose.
     pub fn apply_theme(&self) {
         let texts = Localizer::current();
         {
@@ -592,6 +625,12 @@ impl ShellOverlay {
             if state.disposed {
                 return;
             }
+            // The interaction state of the elements dies with them: keep what the user is doing (keyboard focus, hover, press, checked).
+            let focused_index = state.toolbar().and_then(|panel| panel.focused_index());
+            let interaction: Vec<(OverlayButton, ButtonInteraction)> = ALL_BUTTONS
+                .into_iter()
+                .filter_map(|button| Some((button, ButtonInteraction::of(state.button_mut(button)?))))
+                .collect();
             let toolbar_opacity = state.toolbar().map(|panel| panel.base().opacity());
             let info_opacity = state.info_layer().map(|layer| layer.base().opacity());
             let (mut toolbar_panel, mut info_layer) = build_roots(&texts);
@@ -612,6 +651,14 @@ impl ShellOverlay {
             let _ = state.host.add(Box::new(toolbar_panel));
             state.toolbar_gate = FadeTargetGate::new();
             state.info_gate = FadeTargetGate::new();
+            if let Some(toolbar_panel) = state.toolbar_mut() {
+                toolbar_panel.restore_focus(focused_index);
+            }
+            for (button, saved) in interaction {
+                if let Some(element) = state.button_mut(button) {
+                    saved.apply_to(element);
+                }
+            }
         }
         self.apply_model();
         self.apply_toolbar_visibility();

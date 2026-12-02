@@ -82,9 +82,10 @@ pub fn apply_title_bar(hwnd: Hwnd, dwm: Option<&dyn DwmWindowAttributes>) -> boo
     }
     let real = Win32DwmWindowAttributes;
     let dwm: &dyn DwmWindowAttributes = dwm.unwrap_or(&real);
-    // `ClassicDark` (the process default) keeps the C# calls exactly and never needs the Windows build.
+    // `ClassicDark` (the process default) keeps the C# calls exactly and never needs the Windows build, unless an iOS plan ran before (then
+    // the reset of the text colour, corner and backdrop is build dependent).
     let theme = pr_app::theme::active();
-    let build = if theme == pr_app::theme::Theme::ClassicDark {
+    let build = if theme == pr_app::theme::Theme::ClassicDark && !crate::dark_title_bar::ios_chrome_applied() {
         0
     } else {
         crate::dark_title_bar::windows_build()
@@ -105,7 +106,9 @@ pub fn apply_window_chrome(
     if hwnd == 0 {
         return false;
     }
-    let plan = crate::dark_title_bar::chrome_plan(theme, build, backdrop);
+    let plan =
+        crate::dark_title_bar::chrome_plan_after(theme, build, backdrop, crate::dark_title_bar::ios_chrome_applied());
+    crate::dark_title_bar::note_chrome_applied(theme);
     let immersive_dark = u32::from(plan.immersive_dark);
     let dark = dwm.set(hwnd, dwmapi::DWMWA_USE_IMMERSIVE_DARK_MODE, immersive_dark)
         || dwm.set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY, immersive_dark);
@@ -471,7 +474,9 @@ impl WindowMessageHandler for DisplayChangeHandler {
             }
         } else if message.msg == WM_SETTINGCHANGE && message.wparam == 0 {
             // Rust-only: Windows switched between light and dark ("ImmersiveColorSet"): the iOS-auto theme follows (still observed only: `None`).
-            if let Some(text) = crate::appearance::lparam_text(message.lparam) {
+            // SAFETY: this is the handler of that very `WM_SETTINGCHANGE` with `wParam == 0`: the system broadcasts `lParam` as 0 or a pointer to a
+            // NUL-terminated UTF-16 setting name that stays valid until the message returns, and the handler returns only after the call below.
+            if let Some(text) = unsafe { crate::appearance::lparam_text(message.lparam) } {
                 let _ = crate::appearance::on_system_setting_changed(&text);
             }
         }

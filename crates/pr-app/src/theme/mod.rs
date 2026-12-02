@@ -110,11 +110,31 @@ pub fn active() -> Theme {
 /// Makes `theme` the active one. Bumps [`generation`] when it changed, so a cache of colours knows to rebuild.
 /// The change handlers run after the new theme is visible, outside every lock, on the calling thread.
 pub fn set_active(theme: Theme) {
-    let previous = ACTIVE.swap(theme.to_u8(), Ordering::AcqRel);
-    if previous != theme.to_u8() {
-        GENERATION.fetch_add(1, Ordering::AcqRel);
+    let changed = {
+        let _state = lock_state();
+        commit_active(theme)
+    };
+    if changed {
         notify_changed();
     }
+}
+
+/// Serializes every write of the theme state (`CHOICE`, `ACTIVE`, `GENERATION`) so a choice and its theme are committed together. Never held
+/// while a [`SystemThemeSource`] or a change handler runs.
+static STATE_LOCK: Mutex<()> = Mutex::new(());
+
+fn lock_state() -> std::sync::MutexGuard<'static, ()> {
+    STATE_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Stores `theme` as the active one (caller holds the state lock). True when it changed (the generation is bumped).
+fn commit_active(theme: Theme) -> bool {
+    let previous = ACTIVE.swap(theme.to_u8(), Ordering::AcqRel);
+    let changed = previous != theme.to_u8();
+    if changed {
+        GENERATION.fetch_add(1, Ordering::AcqRel);
+    }
+    changed
 }
 
 type Handler = Arc<dyn Fn() + Send + Sync>;
@@ -136,10 +156,16 @@ impl std::fmt::Debug for ChangeSubscription {
 
 impl Drop for ChangeSubscription {
     fn drop(&mut self) {
-        HANDLERS
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|(id, _)| *id != self.id);
+        // Take the entry out under the lock but drop it after the guard is gone: the handler's closure may own another subscription, whose
+        // own `drop` locks `HANDLERS` again.
+        let removed = {
+            let mut handlers = HANDLERS.lock().unwrap_or_else(PoisonError::into_inner);
+            handlers
+                .iter()
+                .position(|(id, _)| *id == self.id)
+                .map(|index| handlers.remove(index))
+        };
+        drop(removed);
     }
 }
 
@@ -198,22 +224,41 @@ fn choice_to_u8(choice: ThemeChoice) -> u8 {
 }
 
 /// Resolves `choice` against `source`, remembers it and makes the result active. Returns the theme now in force.
+/// The choice and the theme are committed together under the state lock; `source` is read before it and the change handlers run after it.
 pub fn apply_choice(choice: ThemeChoice, source: &dyn SystemThemeSource) -> Theme {
     let theme = resolve_with(choice, source);
-    CHOICE.store(choice_to_u8(choice), Ordering::Release);
-    set_active(theme);
+    let changed = {
+        let _state = lock_state();
+        CHOICE.store(choice_to_u8(choice), Ordering::Release);
+        commit_active(theme)
+    };
+    if changed {
+        notify_changed();
+    }
     theme
 }
 
 /// WM_SETTINGCHANGE "ImmersiveColorSet": re-resolves the remembered choice. Returns `Some(theme)` when the active theme changed
 /// (the caller repaints), `None` otherwise (only `IosAuto` can change).
+/// The system state is read outside the lock; the choice is checked again under it, so a fixed choice applied meanwhile is never overwritten.
 pub fn reresolve_for_system_change(source: &dyn SystemThemeSource) -> Option<Theme> {
     if current_choice() != ThemeChoice::IosAuto {
         return None;
     }
-    let before = active();
-    let after = apply_choice(ThemeChoice::IosAuto, source);
-    (before != after).then_some(after)
+    let theme = resolve_with(ThemeChoice::IosAuto, source);
+    let changed = {
+        let _state = lock_state();
+        if current_choice() != ThemeChoice::IosAuto {
+            return None;
+        }
+        commit_active(theme)
+    };
+    if changed {
+        notify_changed();
+        Some(theme)
+    } else {
+        None
+    }
 }
 
 /// The shape language of the active theme.

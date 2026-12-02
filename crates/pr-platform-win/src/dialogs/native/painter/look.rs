@@ -299,8 +299,12 @@ pub fn ios_push_button_draw(look: &Look, input: PushButtonInput, width: i32, hei
         };
         (look.color(key), look.color(keys::TEXT_STRONG))
     };
+    // A focused plain button gets an accent outline; the default button is accent filled already, so its focus ring is the contrasting text colour
+    // (dark on the light theme, light on the dark one), shown unless Windows hides keyboard cues (`hide_focus`).
     let outline = if input.enabled && input.focused && !input.is_default {
         accent
+    } else if input.enabled && input.focused && input.is_default && !input.hide_focus {
+        look.color(keys::TEXT_STRONG)
     } else {
         fill
     };
@@ -784,6 +788,25 @@ mod tests {
         assert_eq!(disabled.shape.fill, LIGHT.color(keys::BUTTON));
         assert_eq!(disabled.shape.outline, disabled.shape.fill);
         assert_eq!(disabled.text_color, LIGHT.color(keys::TEXT_MUTED));
+    }
+
+    #[test]
+    fn focused_default_button_draws_a_contrasting_ring_unless_focus_cues_are_hidden() {
+        for look in [LIGHT, DARK] {
+            let plain = ios_push_button_draw(&look, button(true, true, false, false, false), 100, 28, 1.0);
+            let mut input = button(true, true, false, false, true);
+            let focused = ios_push_button_draw(&look, input, 100, 28, 1.0);
+            assert_eq!(focused.shape.fill, plain.shape.fill, "the accent fill is unchanged");
+            assert_eq!(focused.shape.outline, look.color(keys::TEXT_STRONG));
+            assert_ne!(
+                focused.shape.outline, focused.shape.fill,
+                "the ring contrasts with the fill"
+            );
+            assert_ne!(focused, plain);
+            input.hide_focus = true;
+            let hidden = ios_push_button_draw(&look, input, 100, 28, 1.0);
+            assert_eq!(hidden.shape.outline, hidden.shape.fill, "no ring while cues are hidden");
+        }
     }
 
     // ---- check box ----
