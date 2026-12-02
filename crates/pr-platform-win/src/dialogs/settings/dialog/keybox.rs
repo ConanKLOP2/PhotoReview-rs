@@ -132,15 +132,33 @@ impl SettingsContent {
     pub(super) fn key_box_colors(&self, hdc: Hdc) -> Lresult {
         use crate::dialogs::native::chrome::DialogColors;
         use crate::win32::dialog_native::gdi32;
+        let input = DialogColors::input();
         gdi32::set_text_color(hdc, DialogColors::text_strong());
-        gdi32::set_bk_color(hdc, DialogColors::input());
-        if self.view.key_box_brush.get() == 0 {
-            self.view
-                .key_box_brush
-                .set(gdi32::create_solid_brush(DialogColors::input()));
+        gdi32::set_bk_color(hdc, input);
+        // Rust-only: the brush follows a live theme change (rebuilt when the colour it was made for is not the current one). The old brush was
+        // handed out by an earlier, finished `WM_CTLCOLORSTATIC`; a brush still selected into a DC is simply not deleted by the OS.
+        if key_box_brush_needs_rebuild(
+            self.view.key_box_brush.get(),
+            self.view.key_box_brush_color.get(),
+            input,
+        ) {
+            let old = self.view.key_box_brush.replace(gdi32::create_solid_brush(input));
+            self.view.key_box_brush_color.set(input);
+            if old != 0 {
+                gdi32::delete_object(old);
+            }
         }
         self.view.key_box_brush.get()
     }
+}
+
+/// Rust-only: whether the key box brush must be (re)created: there is none yet, or it was made for another colour than `wanted`.
+pub(super) const fn key_box_brush_needs_rebuild(
+    brush: crate::win32::structs::Hgdi,
+    made_for: u32,
+    wanted: u32,
+) -> bool {
+    brush == 0 || made_for != wanted
 }
 
 /// C# `KeyBoxProc` (`[UnmanagedCallersOnly]`): `WM_KEYDOWN` / `WM_SYSKEYDOWN` -> the content found by `from_subclass_key(ref_data)`; when `capture_key` answers `true` the message ends
@@ -184,4 +202,26 @@ pub(super) unsafe extern "system" fn key_box_proc(
     }
     // SAFETY: installed as a SUBCLASSPROC; unhandled messages and panic fallbacks retain the OS's unchanged message arguments.
     unsafe { crate::win32::comctl::common_controls::def_subclass_proc(hwnd, message, wparam, lparam) }
+}
+
+#[cfg(test)]
+mod brush_tests {
+    use super::key_box_brush_needs_rebuild;
+
+    #[test]
+    fn key_box_brush_is_rebuilt_only_when_missing_or_made_for_another_colour() {
+        assert!(key_box_brush_needs_rebuild(0, 0, 0), "no brush yet");
+        assert!(
+            key_box_brush_needs_rebuild(0, 0x00FF_FFFF, 0x00FF_FFFF),
+            "no brush yet, whatever colour is remembered"
+        );
+        assert!(
+            !key_box_brush_needs_rebuild(5, 0x00FF_FFFF, 0x00FF_FFFF),
+            "same colour: keep"
+        );
+        assert!(
+            key_box_brush_needs_rebuild(5, 0x00FF_FFFF, 0x0000_0000),
+            "theme changed the colour"
+        );
+    }
 }

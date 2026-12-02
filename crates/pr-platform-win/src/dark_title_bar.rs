@@ -1,6 +1,7 @@
 //! Port of `PhotoReview.Platform.Windows/WindowsDarkTitleBar.cs`; accepts a raw HWND and has no UI dependency.
 
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::Win32::Foundation::{ERROR_MOD_NOT_FOUND, FreeLibrary, HWND};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
@@ -87,6 +88,10 @@ pub const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
 pub const DWMWA_TEXT_COLOR: u32 = 36;
 /// `DWMWA_SYSTEMBACKDROP_TYPE` (Windows 11 build 22621 and later).
 pub const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
+/// `DWMWCP_DEFAULT`: the corner preference the system picks (what a window that never set one has).
+pub const DWMWCP_DEFAULT: u32 = 0;
+/// `DWMSBT_AUTO`: the system decides the backdrop (what a window that never set one has).
+pub const DWMSBT_AUTO: u32 = 0;
 /// `DWMWCP_ROUND`: rounded corners.
 pub const DWMWCP_ROUND: u32 = 2;
 /// `DWMSBT_MAINWINDOW`: Mica.
@@ -119,7 +124,7 @@ pub struct ChromePlan {
     pub immersive_dark: bool,
     /// `DWMWA_CAPTION_COLOR` as a `COLORREF`.
     pub caption_bgr: u32,
-    /// `DWMWA_TEXT_COLOR`; `None` = leave it (`ClassicDark`, and builds before Windows 11).
+    /// `DWMWA_TEXT_COLOR`; `None` = leave it (a fresh `ClassicDark`, and builds before Windows 11).
     pub text_bgr: Option<u32>,
     /// `DWMWA_WINDOW_CORNER_PREFERENCE`; `None` = leave it.
     pub corner: Option<u32>,
@@ -149,17 +154,40 @@ pub const fn argb_to_bgr(argb: u32) -> u32 {
     ((argb & 0xFF) << 16) | (argb & 0xFF00) | ((argb >> 16) & 0xFF)
 }
 
-/// The chrome of `theme` on Windows `build` (the build number, 0 when unknown). `ClassicDark` is exactly today's: dark bar and the C# caption
-/// colour on every build, nothing else. The iOS themes take caption and text colours from their `Dark.Window` and `Dark.Text` keys, round
-/// corners (Windows 11 and later) and, only when asked for, a system backdrop (build 22621 and later; the caption is then left to the system).
+/// The chrome of `theme` on Windows `build` (the build number, 0 when unknown) for a window no iOS plan was ever applied to. `ClassicDark` is
+/// exactly today's: dark bar and the C# caption colour on every build, nothing else. The iOS themes take caption and text colours from their
+/// `Dark.Window` and `Dark.Text` keys, round corners (Windows 11 and later) and, only when asked for, a system backdrop (build 22621 and later;
+/// the caption is then left to the system).
 pub fn chrome_plan(theme: Theme, build: u32, backdrop: BackdropMaterial) -> ChromePlan {
+    chrome_plan_after(theme, build, backdrop, false)
+}
+
+static IOS_CHROME_APPLIED: AtomicBool = AtomicBool::new(false);
+
+/// True once a non-`ClassicDark` plan was applied to any window of this process (so DWM may still hold its text colour, corner and backdrop).
+pub fn ios_chrome_applied() -> bool {
+    IOS_CHROME_APPLIED.load(Ordering::Acquire)
+}
+
+/// Records that `plan_theme` was applied; only a non-`ClassicDark` theme sets the flag (it is never cleared: the windows are not tracked).
+pub fn note_chrome_applied(plan_theme: Theme) {
+    if plan_theme != Theme::ClassicDark {
+        IOS_CHROME_APPLIED.store(true, Ordering::Release);
+    }
+}
+
+/// [`chrome_plan`] with the process history: `ios_applied` says an iOS plan was applied before. Then `ClassicDark` also hands the text colour,
+/// the corner preference (Windows 11) and the backdrop (22H2) back to the system, so a window that left an iOS theme looks like a fresh one.
+/// With `ios_applied == false` this is exactly [`chrome_plan`] (the C# calls).
+pub fn chrome_plan_after(theme: Theme, build: u32, backdrop: BackdropMaterial, ios_applied: bool) -> ChromePlan {
     if theme == Theme::ClassicDark {
+        let win11 = ios_applied && build >= BUILD_WINDOWS_11;
         return ChromePlan {
             immersive_dark: true,
             caption_bgr: CLASSIC_CAPTION_BGR,
-            text_bgr: None,
-            corner: None,
-            backdrop: None,
+            text_bgr: win11.then_some(DWMWA_COLOR_DEFAULT),
+            corner: win11.then_some(DWMWCP_DEFAULT),
+            backdrop: (ios_applied && build >= BUILD_SYSTEM_BACKDROP).then_some(DWMSBT_AUTO),
         };
     }
     let colour = |key: &str, fallback: u32| theme::tables::argb(theme, key).map_or(fallback, argb_to_bgr);
@@ -221,6 +249,39 @@ mod tests {
                 assert_eq!(plan.best_effort_calls(), vec![(35, 0x0017_1717)]);
             }
         }
+    }
+
+    #[test]
+    fn classic_dark_after_an_ios_plan_hands_text_corner_and_backdrop_back_to_the_system() {
+        // Windows 11 22H2+: all three are reset, after the caption colour.
+        let plan = chrome_plan_after(Theme::ClassicDark, 22631, BackdropMaterial::None, true);
+        assert_eq!(
+            plan.best_effort_calls(),
+            vec![(35, 0x0017_1717), (36, DWMWA_COLOR_DEFAULT), (33, 0), (38, 0)]
+        );
+        // 21H2: no backdrop attribute yet.
+        let plan = chrome_plan_after(Theme::ClassicDark, 22000, BackdropMaterial::None, true);
+        assert_eq!(
+            plan.best_effort_calls(),
+            vec![(35, 0x0017_1717), (36, DWMWA_COLOR_DEFAULT), (33, 0)]
+        );
+        // Windows 10 and unknown builds: nothing to reset.
+        for build in [0, 19045] {
+            let plan = chrome_plan_after(Theme::ClassicDark, build, BackdropMaterial::None, true);
+            assert_eq!(plan.best_effort_calls(), vec![(35, 0x0017_1717)]);
+        }
+        // A fresh window is unchanged on every build.
+        for build in [0, 19045, 22000, 22621, 26100] {
+            assert_eq!(
+                chrome_plan_after(Theme::ClassicDark, build, BackdropMaterial::None, false),
+                chrome_plan(Theme::ClassicDark, build, BackdropMaterial::None)
+            );
+        }
+        // The iOS plans do not depend on the history.
+        assert_eq!(
+            chrome_plan_after(Theme::IosDark, 22631, BackdropMaterial::None, true),
+            chrome_plan(Theme::IosDark, 22631, BackdropMaterial::None)
+        );
     }
 
     #[test]

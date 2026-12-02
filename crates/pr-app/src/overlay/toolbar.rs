@@ -203,6 +203,11 @@ impl ToolbarPanel {
         self.focused_index.is_some()
     }
 
+    /// Rust-only: puts the keyboard focus back on `index` (a rebuilt toolbar after a theme change); an index outside the buttons means "none".
+    pub fn restore_focus(&mut self, index: Option<usize>) {
+        self.set_focus(index.filter(|index| *index < BUTTON_COUNT));
+    }
+
     /// C# `ClearFocus()`: `set_focus(None)`.
     pub fn clear_focus(&mut self) {
         self.set_focus(None);

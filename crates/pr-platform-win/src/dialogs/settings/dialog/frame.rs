@@ -299,6 +299,8 @@ pub(super) struct ViewState {
     pub(super) actions_json: RefCell<Option<String>>,
     /// C# `_keyBoxBrush` (`0` = none yet).
     pub(super) key_box_brush: Cell<Hgdi>,
+    /// Rust-only: the `COLORREF` `key_box_brush` was made for; the brush is rebuilt when the theme changes it.
+    pub(super) key_box_brush_color: Cell<u32>,
 }
 
 #[cfg(test)]
@@ -471,6 +473,7 @@ impl SettingsContent {
                     page_combos: RefCell::new(HashSet::new()),
                     actions_json: RefCell::new(None),
                     key_box_brush: Cell::new(0),
+                    key_box_brush_color: Cell::new(0),
                 },
             }
         });

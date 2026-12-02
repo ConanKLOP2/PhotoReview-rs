@@ -69,5 +69,25 @@ fn caption_colour_is_the_csharp_one_for_classic_and_the_window_colour_for_ios_an
         vec![(7, 20, 1), (7, 35, 0), (7, 36, 0x00FF_FFFF), (7, 33, 2)]
     );
 
+    // IosDark (applied above) -> ClassicDark on the same window: the text colour, corner and backdrop the iOS plan set are handed back to the
+    // system, so the caption text is not left black on #171717.
+    dwm.calls.borrow_mut().clear();
     theme::apply_choice(ThemeChoice::ClassicDark, &FixedSystemTheme(None));
+    assert!(apply_window_chrome(
+        7,
+        &dwm,
+        theme::active(),
+        22631,
+        BackdropMaterial::None
+    ));
+    assert_eq!(
+        *dwm.calls.borrow(),
+        vec![
+            (7, 20, 1),
+            (7, 35, 0x0017_1717),
+            (7, 36, 0xFFFF_FFFF),
+            (7, 33, 0),
+            (7, 38, 0)
+        ]
+    );
 }
