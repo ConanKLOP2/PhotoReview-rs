@@ -8,7 +8,9 @@
 //! `net_max`/`net_min` (the `pr_app` ones are private).
 
 use pr_app::input::primitives::{PointD, RectD, SizeD};
+use pr_app::overlay::palette;
 use pr_app::services::render::{DrawContext, GpuImageCache, RenderError};
+use pr_app::theme::{self, Theme, ThemeMetrics};
 use pr_app::viewing::image_layer::try_draw;
 use pr_app::viewmodels::compare::CompareViewModel;
 use pr_app::viewport::render_geometry::{ColorF, ImageInterpolation, color_from_rgb};
@@ -61,19 +63,60 @@ impl CompareFrame<'_> {
     }
 }
 
-/// C# `CompareLayer.Canvas` = `#101010`, opaque.
+/// C# `CompareLayer.Canvas` = `#101010`, opaque (classic); the iOS themes read `Dark.CompareCanvas`.
 pub fn canvas() -> ColorF {
-    color_from_rgb(0x10, 0x10, 0x10, 0xFF)
+    canvas_in(theme::active())
 }
 
-/// C# `CompareLayer.Selected` = `Brushes.LimeGreen` `#32CD32`.
+/// [`canvas`] for an explicit theme.
+pub fn canvas_in(theme: Theme) -> ColorF {
+    palette::get_in(theme, "Dark.CompareCanvas").unwrap_or_else(|| color_from_rgb(0x10, 0x10, 0x10, 0xFF))
+}
+
+/// C# `CompareLayer.Selected` = `Brushes.LimeGreen` `#32CD32` (classic); the iOS themes read `Dark.CompareSelected` (the accent).
 pub fn selected_color() -> ColorF {
-    color_from_rgb(0x32, 0xCD, 0x32, 0xFF)
+    selected_color_in(theme::active())
 }
 
-/// C# `CompareLayer.Unselected` = `#555555`.
+/// [`selected_color`] for an explicit theme.
+pub fn selected_color_in(theme: Theme) -> ColorF {
+    palette::get_in(theme, "Dark.CompareSelected").unwrap_or_else(|| color_from_rgb(0x32, 0xCD, 0x32, 0xFF))
+}
+
+/// C# `CompareLayer.Unselected` = `#555555` (classic); the iOS themes read `Dark.CompareUnselected`.
 pub fn unselected_color() -> ColorF {
-    color_from_rgb(0x55, 0x55, 0x55, 0xFF)
+    unselected_color_in(theme::active())
+}
+
+/// [`unselected_color`] for an explicit theme.
+pub fn unselected_color_in(theme: Theme) -> ColorF {
+    palette::get_in(theme, "Dark.CompareUnselected").unwrap_or_else(|| color_from_rgb(0x55, 0x55, 0x55, 0xFF))
+}
+
+/// Corner radii `(outer, inner)` of a compare cell border of size `border` in `theme`, DIP. `None` for `ClassicDark` (square frame of four fills).
+/// iOS: the theme's `corner_radius` limited to a capsule of the cell; the inner radius is the outer one minus the border thickness.
+pub fn border_radii_in(theme: Theme, border: RectD) -> Option<(f64, f64)> {
+    if matches!(theme, Theme::ClassicDark) {
+        return None;
+    }
+    let outer = ThemeMetrics::clamp_radius(
+        theme::metrics::for_theme(theme).corner_radius,
+        border.width,
+        border.height,
+    );
+    Some((outer, (outer - layout::BORDER_THICKNESS).max(0.0)))
+}
+
+/// Corner radius of the compare panel fill in `theme`: `0` for `ClassicDark` (square), iOS the theme's `corner_radius` limited to the panel.
+pub fn panel_radius_in(theme: Theme, panel: RectD) -> f64 {
+    if matches!(theme, Theme::ClassicDark) {
+        return 0.0;
+    }
+    ThemeMetrics::clamp_radius(
+        theme::metrics::for_theme(theme).corner_radius,
+        panel.width,
+        panel.height,
+    )
 }
 
 /// C# `CompareLayout` (static class, pure): the XAML layout of `ComparePanel` in DIP.
@@ -182,7 +225,13 @@ pub fn draw(
     if !(panel.width > 0.0 && panel.height > 0.0) {
         return Ok(0);
     }
-    context.fill_rectangle(panel, canvas());
+    let theme = theme::active();
+    let panel_radius = panel_radius_in(theme, panel);
+    if panel_radius > 0.0 {
+        context.fill_rounded_rectangle(panel, panel_radius, canvas_in(theme));
+    } else {
+        context.fill_rectangle(panel, canvas_in(theme));
+    }
     let left = draw_cell(
         cache,
         context,
@@ -217,10 +266,16 @@ fn draw_cell(
     if !(border.width > 0.0 && border.height > 0.0) {
         return Ok(0);
     }
+    let theme = theme::active();
     draw_border(
         context,
         border,
-        if selected { selected_color() } else { unselected_color() },
+        if selected {
+            selected_color_in(theme)
+        } else {
+            unselected_color_in(theme)
+        },
+        theme,
     );
     let Some(pixels) = pixels.filter(|pixels| !pixels.is_disposed()) else {
         return Ok(0);
@@ -234,8 +289,23 @@ fn draw_cell(
     Ok(i32::from(drawn))
 }
 
-fn draw_border(context: &mut dyn DrawContext, border: RectD, color: ColorF) {
+fn draw_border(context: &mut dyn DrawContext, border: RectD, color: ColorF, theme: Theme) {
     let thickness = layout::BORDER_THICKNESS.min(border.width.min(border.height) / 2.0);
+    if let Some((outer, inner_radius)) = border_radii_in(theme, border) {
+        // iOS: a rounded ring (outer rounded fill in the border colour, the inner area back in the canvas colour). The image is clipped to the square
+        // `layout::content` afterwards, so the corner radius stays below the border inset visually only for small radii; layout and hit tests are unchanged.
+        context.fill_rounded_rectangle(border, outer, color);
+        let inner = RectD {
+            x: border.x + thickness,
+            y: border.y + thickness,
+            width: (border.width - 2.0 * thickness).max(0.0),
+            height: (border.height - 2.0 * thickness).max(0.0),
+        };
+        if inner.width > 0.0 && inner.height > 0.0 {
+            context.fill_rounded_rectangle(inner, inner_radius, canvas_in(theme));
+        }
+        return;
+    }
     context.fill_rectangle(
         RectD {
             x: border.x,
@@ -274,5 +344,69 @@ fn draw_border(context: &mut dyn DrawContext, border: RectD, color: ColorF) {
             },
             color,
         );
+    }
+}
+
+#[cfg(test)]
+mod theme_tests {
+    use super::*;
+
+    fn rect(w: f64, h: f64) -> RectD {
+        RectD {
+            x: 0.0,
+            y: 0.0,
+            width: w,
+            height: h,
+        }
+    }
+
+    #[test]
+    fn classic_compare_colours_are_the_csharp_literals() {
+        assert_eq!(canvas_in(Theme::ClassicDark), color_from_rgb(0x10, 0x10, 0x10, 0xFF));
+        assert_eq!(
+            selected_color_in(Theme::ClassicDark),
+            color_from_rgb(0x32, 0xCD, 0x32, 0xFF)
+        );
+        assert_eq!(
+            unselected_color_in(Theme::ClassicDark),
+            color_from_rgb(0x55, 0x55, 0x55, 0xFF)
+        );
+        // The unit-test binary runs under the process default theme.
+        assert_eq!(canvas(), canvas_in(Theme::ClassicDark));
+        assert_eq!(selected_color(), selected_color_in(Theme::ClassicDark));
+        assert_eq!(unselected_color(), unselected_color_in(Theme::ClassicDark));
+    }
+
+    #[test]
+    fn ios_compare_colours_come_from_the_ios_tables() {
+        for theme in [Theme::IosLight, Theme::IosDark] {
+            assert_eq!(canvas_in(theme), palette::get_in(theme, "Dark.CompareCanvas").unwrap());
+            assert_eq!(
+                selected_color_in(theme),
+                palette::get_in(theme, "Dark.CompareSelected").unwrap()
+            );
+            assert_eq!(
+                unselected_color_in(theme),
+                palette::get_in(theme, "Dark.CompareUnselected").unwrap()
+            );
+            assert_ne!(selected_color_in(theme), selected_color_in(Theme::ClassicDark));
+            assert_ne!(unselected_color_in(theme), unselected_color_in(Theme::ClassicDark));
+            assert_ne!(selected_color_in(theme), unselected_color_in(theme));
+        }
+    }
+
+    #[test]
+    fn classic_border_and_panel_stay_square_and_ios_round() {
+        assert_eq!(border_radii_in(Theme::ClassicDark, rect(300.0, 200.0)), None);
+        assert_eq!(panel_radius_in(Theme::ClassicDark, rect(300.0, 200.0)), 0.0);
+        let corner = theme::metrics::for_theme(Theme::IosLight).corner_radius;
+        let (outer, inner) = border_radii_in(Theme::IosLight, rect(300.0, 200.0)).unwrap();
+        assert_eq!((outer, inner), (corner, corner - layout::BORDER_THICKNESS));
+        assert_eq!(panel_radius_in(Theme::IosDark, rect(300.0, 200.0)), corner);
+        // A tiny cell is limited to a capsule and the inner radius never goes negative.
+        let (outer, inner) = border_radii_in(Theme::IosDark, rect(6.0, 6.0)).unwrap();
+        assert_eq!((outer, inner), (3.0, 1.0));
+        let (_, inner) = border_radii_in(Theme::IosDark, rect(2.0, 2.0)).unwrap();
+        assert_eq!(inner, 0.0);
     }
 }

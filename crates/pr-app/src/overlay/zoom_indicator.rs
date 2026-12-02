@@ -47,7 +47,7 @@ impl ZoomIndicatorPanel {
             let base = panel.base_mut();
             base.horizontal_alignment = OverlayHorizontalAlignment::Right;
             base.vertical_alignment = OverlayVerticalAlignment::Top;
-            base.margin = OverlayThickness::uniform(8.0);
+            base.margin = look::scale_margin(crate::theme::active(), OverlayThickness::uniform(8.0));
         }
         let theme = crate::theme::active();
         panel.padding = look::scale_padding(theme, OverlayThickness::symmetric(6.0, 4.0));

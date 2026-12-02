@@ -6,7 +6,8 @@
 //!
 //! The iOS themes use rounded pill panels and buttons (radius from [`ThemeMetrics`]), translucent material fills (the palette's
 //! `Dark.Overlay`), a soft two-line shadow instead of a heavy border, accent-tinted hover, pressed and checked states, and padding
-//! scaled by `padding_scale`. `DrawContext` has no rounded stroke, so a border is not drawn on rounded shapes (the buttons of the iOS
+//! scaled by `padding_scale`; tint alphas, shadow offset, pill height limit, focus-ring thickness and margin scale are `ThemeMetrics` fields.
+//! `DrawContext` has no rounded stroke, so a border is not drawn on rounded shapes (the buttons of the iOS
 //! themes have `border_thickness = 0`; the keyboard focus ring is inset so that it stays inside the rounded corners).
 
 use crate::input::primitives::RectD;
@@ -15,16 +16,8 @@ use crate::overlay::palette;
 use crate::theme::{Theme, metrics::ThemeMetrics};
 use crate::viewport::render_geometry::ColorF;
 
-/// A panel taller than this (DIP) is not drawn as a capsule (a multi-line status panel keeps the card radius).
-pub const PILL_MAX_HEIGHT: f64 = 48.0;
-/// Vertical offset of the soft shadow under a floating panel, DIP.
-pub const SHADOW_OFFSET_Y: f64 = 2.0;
-/// Alpha of the hover tint of a button (accent colour).
-pub const HOVER_TINT_ALPHA: f32 = 0.16;
-/// Alpha of the pressed tint of a button (accent colour).
-pub const PRESSED_TINT_ALPHA: f32 = 0.32;
-/// Alpha of the checked (toggle on) tint of a button (accent colour).
-pub const CHECKED_TINT_ALPHA: f32 = 0.22;
+/// The palette key of the iOS shadow colour (iOS tables only; `ClassicDark` has no shadow).
+const SHADOW_KEY: &str = "Dark.Shadow";
 
 /// The shape a panel takes in the iOS themes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,14 +74,14 @@ pub fn scale_padding(theme: Theme, padding: OverlayThickness) -> OverlayThicknes
 }
 
 /// The radius to draw a `width` x `height` shape with, when it was asked for `radius`. `ClassicDark`: `radius` untouched (today's
-/// code path). iOS: a pill request gives a capsule up to [`PILL_MAX_HEIGHT`] and the card radius above it; every radius is clamped
-/// to half the shorter side.
+/// code path). iOS: a pill request gives a capsule up to the metrics' `pill_max_height` and the card radius above it; every radius is
+/// clamped to half the shorter side.
 pub fn effective_radius(theme: Theme, radius: f64, width: f64, height: f64) -> f64 {
     if is_classic(theme) {
         return radius;
     }
     let m = metrics_of(theme);
-    let wanted = if radius >= m.pill_radius && height > PILL_MAX_HEIGHT {
+    let wanted = if radius >= m.pill_radius && height > m.pill_max_height {
         m.corner_radius
     } else {
         radius
@@ -97,7 +90,8 @@ pub fn effective_radius(theme: Theme, radius: f64, width: f64, height: f64) -> f
 }
 
 /// The soft shadow under a floating panel with `bounds` and the radius to draw it with: `None` in `ClassicDark` (no shadow today)
-/// and when the metrics' `shadow_alpha` is 0. Black, alpha `shadow_alpha * 0.6`, shifted down by [`SHADOW_OFFSET_Y`].
+/// and when the metrics' `shadow_alpha` is 0. The colour is the theme's `Dark.Shadow` (black when the key is missing), alpha
+/// `shadow_alpha * 0.6`, shifted down by the metrics' `shadow_offset_y`.
 pub fn shadow(theme: Theme, bounds: RectD, radius: f64) -> Option<(RectD, f64, ColorF)> {
     if is_classic(theme) {
         return None;
@@ -108,18 +102,22 @@ pub fn shadow(theme: Theme, bounds: RectD, radius: f64) -> Option<(RectD, f64, C
     }
     let rect = RectD {
         x: bounds.x,
-        y: bounds.y + SHADOW_OFFSET_Y,
+        y: bounds.y + m.shadow_offset_y,
         width: bounds.width,
         height: bounds.height,
     };
+    let base = palette::get_in(theme, SHADOW_KEY).unwrap_or(ColorF {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 1.0,
+    });
     Some((
         rect,
         radius,
         ColorF {
-            r: 0.0,
-            g: 0.0,
-            b: 0.0,
             a: m.shadow_alpha * 0.6,
+            ..base
         },
     ))
 }
@@ -138,6 +136,26 @@ fn accent_tint(theme: Theme, alpha: f32) -> ColorF {
     ColorF { a: alpha, ..accent }
 }
 
+/// The hover tint alpha of a button in `theme` (the metrics' `hover_tint_alpha`).
+pub fn hover_tint_alpha(theme: Theme) -> f32 {
+    metrics_of(theme).hover_tint_alpha
+}
+
+/// The pressed tint alpha of a button in `theme` (the metrics' `pressed_tint_alpha`).
+pub fn pressed_tint_alpha(theme: Theme) -> f32 {
+    metrics_of(theme).pressed_tint_alpha
+}
+
+/// The checked tint alpha of a button in `theme` (the metrics' `checked_tint_alpha`).
+pub fn checked_tint_alpha(theme: Theme) -> f32 {
+    metrics_of(theme).checked_tint_alpha
+}
+
+/// A panel taller than this (DIP) is not drawn as a capsule in `theme` (a multi-line status panel keeps the card radius).
+pub fn pill_max_height(theme: Theme) -> f64 {
+    metrics_of(theme).pill_max_height
+}
+
 /// The fill of a button in an iOS theme: `base` at rest and when disabled, an accent tint when hot, pressed or checked (pressed
 /// wins over checked, checked over hot). Not used in `ClassicDark` (the button keeps its own rule).
 pub fn ios_button_fill(
@@ -151,11 +169,11 @@ pub fn ios_button_fill(
     if !is_enabled {
         base
     } else if is_pressed {
-        accent_tint(theme, PRESSED_TINT_ALPHA)
+        accent_tint(theme, pressed_tint_alpha(theme))
     } else if is_checked {
-        accent_tint(theme, CHECKED_TINT_ALPHA)
+        accent_tint(theme, checked_tint_alpha(theme))
     } else if is_hot {
-        accent_tint(theme, HOVER_TINT_ALPHA)
+        accent_tint(theme, hover_tint_alpha(theme))
     } else {
         base
     }
@@ -169,6 +187,57 @@ pub fn resting_button_background(theme: Theme, classic: ColorF) -> ColorF {
 /// The border thickness of a toolbar-like button: `classic` in `ClassicDark`, 0 in iOS (fills and tints instead of a heavy border).
 pub fn button_border_thickness(theme: Theme, classic: f64) -> f64 {
     if is_classic(theme) { classic } else { 0.0 }
+}
+
+/// `color` with its alpha multiplied by the theme's `border_alpha` (identity in `ClassicDark`): the border of a button in an iOS theme is a
+/// hairline, not the heavy classic stroke.
+pub fn border_color(theme: Theme, color: ColorF) -> ColorF {
+    if is_classic(theme) {
+        return color;
+    }
+    ColorF {
+        a: color.a * metrics_of(theme).border_alpha,
+        ..color
+    }
+}
+
+/// `(outer, inner)` thickness of the keyboard focus ring: `(2, 1)` in `ClassicDark`, the metrics' values in iOS.
+pub fn focus_ring_thickness(theme: Theme) -> (f64, f64) {
+    let m = metrics_of(theme);
+    (m.focus_ring_outer, m.focus_ring_inner)
+}
+
+/// `margin` scaled by the theme's `margin_scale` (unchanged in `ClassicDark`): panel edge margins and button gaps.
+pub fn scale_margin(theme: Theme, margin: OverlayThickness) -> OverlayThickness {
+    if is_classic(theme) {
+        return margin;
+    }
+    let m = metrics_of(theme);
+    OverlayThickness::new(
+        m.margin(margin.left),
+        m.margin(margin.top),
+        m.margin(margin.right),
+        m.margin(margin.bottom),
+    )
+}
+
+/// A length (DIP, e.g. the Tools button size) scaled by the theme's `margin_scale` (unchanged in `ClassicDark`).
+pub fn scale_length(theme: Theme, value: f64) -> f64 {
+    if is_classic(theme) {
+        value
+    } else {
+        metrics_of(theme).margin(value)
+    }
+}
+
+/// Height of the toolbar panel: the Tools button (32, scaled) plus the panel's vertical padding (4 each side, scaled): 40 in `ClassicDark`.
+pub fn toolbar_height(theme: Theme) -> f64 {
+    scale_length(theme, 32.0) + 2.0 * scale_padding(theme, OverlayThickness::symmetric(0.0, 4.0)).top
+}
+
+/// The top margin of the capture-pair badge: just under the toolbar, `toolbar top margin + toolbar height - 4`; 44 in `ClassicDark`.
+pub fn capture_badge_top(theme: Theme) -> f64 {
+    scale_length(theme, 8.0) + toolbar_height(theme) - 4.0
 }
 
 /// The outer colour of the keyboard focus ring: the C# `Dark.AccentHover` in `ClassicDark`, the accent of the theme in iOS.
@@ -208,7 +277,21 @@ mod tests {
         assert!(shadow(t, RectD::default(), 4.0).is_none());
         assert_eq!(button_border_thickness(t, 1.0), 1.0);
         assert_eq!(focus_ring_extra_inset(t, 10.0), 0.0);
+        assert_eq!(focus_ring_thickness(t), (2.0, 1.0));
+        assert_eq!(
+            scale_margin(t, OverlayThickness::uniform(8.0)),
+            OverlayThickness::uniform(8.0)
+        );
+        assert_eq!(scale_length(t, 34.0), 34.0);
+        assert_eq!(toolbar_height(t), 40.0);
+        assert_eq!(capture_badge_top(t), 44.0);
+        assert_eq!(
+            (hover_tint_alpha(t), pressed_tint_alpha(t), checked_tint_alpha(t)),
+            (0.16, 0.32, 0.22)
+        );
+        assert_eq!(pill_max_height(t), 48.0);
         let c = palette::from_argb(0xFF4A_8BE5);
+        assert_eq!(border_color(t, c), c);
         assert_eq!(focus_ring_color(t, c), c);
         assert_eq!(resting_button_background(t, c), c);
     }
@@ -262,8 +345,42 @@ mod tests {
             (light.0.x, light.0.width, light.0.height, light.1),
             (10.0, 100.0, 30.0, 15.0)
         );
-        assert_eq!((light.2.r, light.2.g, light.2.b), (0.0, 0.0, 0.0));
+        assert_eq!(light.0.y, 20.0 + metrics_of(Theme::IosLight).shadow_offset_y);
+        assert_eq!(dark.0.y, 20.0 + metrics_of(Theme::IosDark).shadow_offset_y);
+        let key = |t| palette::get_in(t, SHADOW_KEY).expect("shadow key");
+        assert_eq!(
+            (light.2.r, light.2.g, light.2.b),
+            (key(Theme::IosLight).r, key(Theme::IosLight).g, key(Theme::IosLight).b)
+        );
+        assert_eq!((dark.2.r, dark.2.g, dark.2.b), (0.0, 0.0, 0.0));
         assert!(dark.2.a > light.2.a && light.2.a > 0.0);
+    }
+
+    #[test]
+    fn ios_border_alpha_focus_ring_and_margins_follow_the_metrics() {
+        for t in IOS {
+            let m = metrics_of(t);
+            let c = palette::from_argb(0xFF11_2233);
+            assert_eq!(border_color(t, c).a, m.border_alpha);
+            assert_eq!(
+                (border_color(t, c).r, border_color(t, c).g, border_color(t, c).b),
+                (c.r, c.g, c.b)
+            );
+            assert_eq!(focus_ring_thickness(t), (m.focus_ring_outer, m.focus_ring_inner));
+            assert!(focus_ring_thickness(t).0 > 2.0);
+            assert_eq!(
+                scale_margin(t, OverlayThickness::uniform(8.0)),
+                OverlayThickness::uniform(10.0)
+            );
+            assert_eq!(scale_length(t, 32.0), 40.0);
+            assert_eq!(toolbar_height(t), 50.0);
+            assert!(
+                toolbar_height(t) <= pill_max_height(t),
+                "the scaled toolbar stays a capsule"
+            );
+            assert_eq!(capture_badge_top(t), 10.0 + 50.0 - 4.0);
+        }
+        assert!(hover_tint_alpha(Theme::IosDark) > hover_tint_alpha(Theme::IosLight));
     }
 
     #[test]
@@ -276,21 +393,21 @@ mod tests {
             assert_eq!(
                 fill(true, false, false, true),
                 ColorF {
-                    a: HOVER_TINT_ALPHA,
+                    a: hover_tint_alpha(t),
                     ..accent
                 }
             );
             assert_eq!(
                 fill(true, false, true, true),
                 ColorF {
-                    a: CHECKED_TINT_ALPHA,
+                    a: checked_tint_alpha(t),
                     ..accent
                 }
             );
             assert_eq!(
                 fill(true, true, true, true),
                 ColorF {
-                    a: PRESSED_TINT_ALPHA,
+                    a: pressed_tint_alpha(t),
                     ..accent
                 }
             );

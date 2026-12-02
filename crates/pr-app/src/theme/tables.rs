@@ -1,4 +1,6 @@
-//! The colour tables of the themes: every `Dark.*` key of `overlay::palette::TABLE` (same names, same order) for each theme.
+//! The colour tables of the themes: every `Dark.*` key of `overlay::palette::TABLE` (same names, same order) for each theme, plus, in the iOS
+//! tables only, the keys of [`IOS_ONLY_KEYS`] after them (`palette::get_in` gives `None` for them in `ClassicDark`, so the caller passes today's
+//! classic literal as the fallback and the classic golden `overlay-palette.json` stays bit-identical).
 //! `ClassicDark` is `palette::TABLE` itself, untouched. The iOS tables map each key to a role of the iOS system palette:
 //!
 //! | role | IosLight | IosDark |
@@ -20,6 +22,18 @@ use crate::overlay::palette::TABLE as CLASSIC;
 
 /// A palette: `(key, #AARRGGBB)` rows.
 pub type Table = &'static [(&'static str, u32)];
+
+/// The keys only the iOS tables have (appended after the classic keys, in this order). `ClassicDark` has none of them: callers fall back to the
+/// classic literal they used before.
+pub const IOS_ONLY_KEYS: &[&str] = &[
+    "Dark.ScrollThumb",
+    "Dark.ScrollThumbHover",
+    "Dark.CompareSelected",
+    "Dark.CompareUnselected",
+    "Dark.CompareCanvas",
+    "Dark.MenuSeparator",
+    "Dark.Shadow",
+];
 
 /// The table of `theme`.
 pub const fn table(theme: Theme) -> Table {
@@ -72,6 +86,13 @@ pub const IOS_LIGHT: Table = &[
     ("Dark.BorderToolbar", 0xFFC6C6C8),
     ("Dark.GridLine", 0xFFE5E5EA),
     ("Dark.ScrollTrack", 0xFFF2F2F7),
+    ("Dark.ScrollThumb", 0xFFC7C7CC),
+    ("Dark.ScrollThumbHover", 0xFFAEAEB2),
+    ("Dark.CompareSelected", 0xFF007AFF),
+    ("Dark.CompareUnselected", 0xFFC6C6C8),
+    ("Dark.CompareCanvas", 0xFFF2F2F7),
+    ("Dark.MenuSeparator", 0xFFC6C6C8),
+    ("Dark.Shadow", 0xFF1C1C1E),
 ];
 
 /// iOS dark: true-black background, elevated grey groups, white labels, brighter systemBlue accent.
@@ -111,6 +132,13 @@ pub const IOS_DARK: Table = &[
     ("Dark.BorderToolbar", 0xFF48484A),
     ("Dark.GridLine", 0xFF2C2C2E),
     ("Dark.ScrollTrack", 0xFF0A0A0B),
+    ("Dark.ScrollThumb", 0xFF48484A),
+    ("Dark.ScrollThumbHover", 0xFF636366),
+    ("Dark.CompareSelected", 0xFF0A84FF),
+    ("Dark.CompareUnselected", 0xFF48484A),
+    ("Dark.CompareCanvas", 0xFF000000),
+    ("Dark.MenuSeparator", 0xFF38383A),
+    ("Dark.Shadow", 0xFF000000),
 ];
 
 #[cfg(test)]
@@ -122,10 +150,25 @@ mod tests {
         let classic: Vec<&str> = CLASSIC.iter().map(|(k, _)| *k).collect();
         for theme in Theme::ALL {
             let keys: Vec<&str> = table(theme).iter().map(|(k, _)| *k).collect();
-            assert_eq!(keys, classic, "{theme:?}");
+            assert_eq!(keys[..classic.len()], classic[..], "{theme:?}");
+            let extra: &[&str] = if theme == Theme::ClassicDark {
+                &[]
+            } else {
+                IOS_ONLY_KEYS
+            };
+            assert_eq!(keys[classic.len()..], *extra, "{theme:?} extra keys");
             for key in &classic {
                 assert!(argb(theme, key).is_some(), "{theme:?} lacks {key}");
             }
+        }
+    }
+
+    #[test]
+    fn ios_only_keys_exist_in_ios_tables_and_never_in_classic() {
+        for key in IOS_ONLY_KEYS {
+            assert_eq!(argb(Theme::ClassicDark, key), None, "{key}");
+            assert!(argb(Theme::IosLight, key).is_some(), "{key}");
+            assert!(argb(Theme::IosDark, key).is_some(), "{key}");
         }
     }
 

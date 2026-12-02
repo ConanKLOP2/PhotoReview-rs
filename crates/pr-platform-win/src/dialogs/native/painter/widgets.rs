@@ -8,7 +8,8 @@ use super::controls::{draw_text, fill, frame, text_height, text_width, ui_state,
 use super::frame::border_thickness_of;
 use super::geometry::{color, keys, scaled};
 use super::look::{
-    Look, ios_check_box_draw, ios_combo_draw, ios_progress_draw, ios_trackbar_draw, paint_shape, stroke_polyline,
+    Look, focus_ring, ios_check_box_draw, ios_combo_draw, ios_progress_draw, ios_radio_draw, ios_trackbar_draw,
+    paint_shape, stroke_polyline,
 };
 use crate::win32::api::user32::get_window_long_ptr;
 use crate::win32::comctl::gdi32::create_pen;
@@ -287,13 +288,33 @@ pub(super) fn draw_check_or_radio(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32,
         hide_accel: ui.hide_accel,
     });
     let (left, top, size) = (layout.box_left, layout.box_top, layout.box_size);
-    // Rust-only: in the iOS themes a check box is a rounded square with a white mark on the accent fill; radio buttons keep the classic circle.
+    // Rust-only: in the iOS themes a check box is a rounded square with a white mark on the accent fill and a radio button an accent circle with a white dot;
+    // a focused one gets the accent ring instead of the dotted rectangle.
     let look = Look::active();
+    let ios_focus = look.is_ios() && layout.focus_rect.is_some();
     if look.is_ios() && !radio {
         let ios = ios_check_box_draw(&look, &layout, scale);
-        paint_shape(hdc, &ios.shape);
+        if ios_focus {
+            for layer in focus_ring(&look, &ios.shape) {
+                paint_shape(hdc, &layer);
+            }
+        } else {
+            paint_shape(hdc, &ios.shape);
+        }
         if let Some(mark) = ios.mark {
             stroke_polyline(hdc, mark.width, mark.color, &mark.points);
+        }
+    } else if look.is_ios() {
+        let ios = ios_radio_draw(&look, &layout);
+        if ios_focus {
+            for layer in focus_ring(&look, &ios.circle) {
+                paint_shape(hdc, &layer);
+            }
+        } else {
+            paint_shape(hdc, &ios.circle);
+        }
+        if let Some(dot) = ios.dot {
+            paint_shape(hdc, &dot);
         }
     } else if radio {
         with_pen_and_brush(hdc, color(layout.border_key), color(layout.fill_key), || {
@@ -314,7 +335,7 @@ pub(super) fn draw_check_or_radio(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32,
         }
     }
     draw_text(hdc, &text, layout.text_rect, color(layout.text_key), layout.text_flags);
-    if let Some(focus) = layout.focus_rect {
+    if let Some(focus) = layout.focus_rect.filter(|_| !ios_focus) {
         draw_focus_rect(hdc, &focus);
     }
 }
@@ -780,17 +801,13 @@ pub(super) fn draw_trackbar(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32, scale
         for tick in &ios.ticks {
             fill(hdc, tick.left, tick.top, tick.right, tick.bottom, ios.tick_color);
         }
-        paint_shape(hdc, &ios.thumb);
         if get_focus() == hwnd && !ui_state(hwnd).hide_focus {
-            draw_focus_rect(
-                hdc,
-                &Rect {
-                    left: 0,
-                    top: 0,
-                    right: width,
-                    bottom: height,
-                },
-            );
+            // The accent ring around the thumb replaces the dotted rectangle over the whole control.
+            for layer in focus_ring(&look, &ios.thumb) {
+                paint_shape(hdc, &layer);
+            }
+        } else {
+            paint_shape(hdc, &ios.thumb);
         }
         return;
     }

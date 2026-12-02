@@ -1,6 +1,6 @@
 //! Shape language per theme: radii, border strength, padding, shadow and motion. `ClassicDark` reproduces today's geometry exactly
 //! (the overlay elements keep their own constants in that theme; these values are the ones those constants have today).
-//! The per-element use of these values belongs to the next phase.
+//! The per-element use of these values lives in `overlay::look`.
 
 use super::Theme;
 
@@ -29,6 +29,22 @@ pub struct ThemeMetrics {
     pub padding_scale: f64,
     /// Alpha of the soft shadow under floating panels (0.0 = none, as today).
     pub shadow_alpha: f32,
+    /// Vertical offset of the soft shadow under a floating panel, DIP (classic: 0, no shadow).
+    pub shadow_offset_y: f64,
+    /// A panel taller than this (DIP) is not drawn as a capsule but keeps the card radius (classic: 48, unused: no pill).
+    pub pill_max_height: f64,
+    /// Alpha of the accent hover tint of a button (classic: 0.16, unused: the classic fills are palette colours).
+    pub hover_tint_alpha: f32,
+    /// Alpha of the accent pressed tint of a button (classic: 0.32, unused).
+    pub pressed_tint_alpha: f32,
+    /// Alpha of the accent checked (toggle on) tint of a button (classic: 0.22, unused).
+    pub checked_tint_alpha: f32,
+    /// Thickness of the outer stroke of the keyboard focus ring, DIP (classic: 2).
+    pub focus_ring_outer: f64,
+    /// Thickness of the inner contrast line of the keyboard focus ring, DIP (classic: 1).
+    pub focus_ring_inner: f64,
+    /// Multiplier of panel edge margins, button gaps and the Tools button size (1.0 = as today).
+    pub margin_scale: f64,
     /// Easing family.
     pub motion: MotionKind,
     /// Font family names in order of preference.
@@ -48,6 +64,14 @@ pub const fn for_theme(theme: Theme) -> ThemeMetrics {
             border_alpha: 1.0,
             padding_scale: 1.0,
             shadow_alpha: 0.0,
+            shadow_offset_y: 0.0,
+            pill_max_height: 48.0,
+            hover_tint_alpha: 0.16,
+            pressed_tint_alpha: 0.32,
+            checked_tint_alpha: 0.22,
+            focus_ring_outer: 2.0,
+            focus_ring_inner: 1.0,
+            margin_scale: 1.0,
             motion: MotionKind::Classic,
             font_stack: &["Segoe UI"],
         },
@@ -58,6 +82,14 @@ pub const fn for_theme(theme: Theme) -> ThemeMetrics {
             border_alpha: 0.5,
             padding_scale: 1.25,
             shadow_alpha: 0.18,
+            shadow_offset_y: 2.0,
+            pill_max_height: 52.0,
+            hover_tint_alpha: 0.12,
+            pressed_tint_alpha: 0.24,
+            checked_tint_alpha: 0.16,
+            focus_ring_outer: 3.0,
+            focus_ring_inner: 1.0,
+            margin_scale: 1.25,
             motion: MotionKind::Ios,
             font_stack: IOS_FONT_STACK,
         },
@@ -68,6 +100,14 @@ pub const fn for_theme(theme: Theme) -> ThemeMetrics {
             border_alpha: 0.5,
             padding_scale: 1.25,
             shadow_alpha: 0.45,
+            shadow_offset_y: 3.0,
+            pill_max_height: 52.0,
+            hover_tint_alpha: 0.20,
+            pressed_tint_alpha: 0.36,
+            checked_tint_alpha: 0.28,
+            focus_ring_outer: 3.0,
+            focus_ring_inner: 1.0,
+            margin_scale: 1.25,
             motion: MotionKind::Ios,
             font_stack: IOS_FONT_STACK,
         },
@@ -85,6 +125,11 @@ impl ThemeMetrics {
     /// `value` scaled by [`Self::padding_scale`].
     pub fn pad(&self, value: f64) -> f64 {
         value * self.padding_scale
+    }
+
+    /// `value` scaled by [`Self::margin_scale`].
+    pub fn margin(&self, value: f64) -> f64 {
+        value * self.margin_scale
     }
 
     /// Eases `t` (0..1) as this theme's motion kind says. `Classic` is the identity here: the caller keeps using its own
@@ -122,6 +167,12 @@ mod tests {
         assert_eq!((m.border_alpha, m.padding_scale, m.shadow_alpha), (1.0, 1.0, 0.0));
         assert_eq!((m.motion, m.font_stack), (MotionKind::Classic, &["Segoe UI"][..]));
         assert_eq!(m.pad(8.0), 8.0);
+        assert_eq!((m.shadow_offset_y, m.pill_max_height, m.margin_scale), (0.0, 48.0, 1.0));
+        assert_eq!(
+            (m.hover_tint_alpha, m.pressed_tint_alpha, m.checked_tint_alpha),
+            (0.16, 0.32, 0.22)
+        );
+        assert_eq!((m.focus_ring_outer, m.focus_ring_inner), (2.0, 1.0));
     }
 
     #[test]
@@ -133,9 +184,23 @@ mod tests {
             assert!(m.button_radius > c.button_radius);
             assert!(m.pill_radius > m.corner_radius);
             assert!(m.border_alpha < 1.0 && m.padding_scale > 1.0 && m.shadow_alpha > 0.0);
+            assert!(m.margin_scale > 1.0 && m.shadow_offset_y > 0.0 && m.pill_max_height > c.pill_max_height);
+            assert!(m.focus_ring_outer > c.focus_ring_outer);
+            assert!(m.hover_tint_alpha < m.checked_tint_alpha && m.checked_tint_alpha < m.pressed_tint_alpha);
             assert_eq!(m.motion, MotionKind::Ios);
             assert_eq!(m.font_stack, ["Segoe UI Variable Text", "Segoe UI"]);
         }
+    }
+
+    #[test]
+    fn tint_alphas_are_stronger_on_the_dark_theme_and_margin_scales() {
+        let light = for_theme(Theme::IosLight);
+        let dark = for_theme(Theme::IosDark);
+        assert!(dark.hover_tint_alpha > light.hover_tint_alpha);
+        assert!(dark.pressed_tint_alpha > light.pressed_tint_alpha);
+        assert!(dark.checked_tint_alpha > light.checked_tint_alpha);
+        assert_eq!(for_theme(Theme::ClassicDark).margin(8.0), 8.0);
+        assert_eq!(light.margin(8.0), 10.0);
     }
 
     #[test]

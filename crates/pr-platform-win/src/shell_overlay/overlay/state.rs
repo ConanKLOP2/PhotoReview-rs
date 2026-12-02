@@ -651,6 +651,9 @@ impl ShellOverlay {
             let _ = state.host.add(Box::new(toolbar_panel));
             state.toolbar_gate = FadeTargetGate::new();
             state.info_gate = FadeTargetGate::new();
+            if let Some(tooltips) = &self.tooltips {
+                tooltips.apply_theme(pr_app::theme::active());
+            }
             if let Some(toolbar_panel) = state.toolbar_mut() {
                 toolbar_panel.restore_focus(focused_index);
             }
