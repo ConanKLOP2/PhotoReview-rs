@@ -146,17 +146,26 @@ pub fn is_supported_with(path: &str, raw_enabled: bool, webp_heic_enabled: bool)
 // CaptureGroup
 // ---------------------------------------------------------------------------------------------------------------
 
-/// A same-name JPEG+RAW capture and its optional XMP sidecar. Immutable once built.
+/// A same-name JPEG+RAW capture and its optional XMP sidecar. Immutable once built, so clones share the paths (a clone
+/// is a reference-count bump, like copying the C# object reference).
 ///
 /// Equality and hashing use ONLY the three paths, compared OrdinalIgnoreCase (`crate::text`): two groups whose paths
 /// differ only in case are equal and hash equally. `xmp_path` `None` equals only `None`.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct CaptureGroup {
-    jpeg_path: String,
-    raw_path: String,
-    xmp_path: Option<String>,
     /// `[jpeg, raw]` or `[jpeg, raw, xmp]` (C# `Paths`); the first two entries are `ImagePaths`.
-    paths: Vec<String>,
+    paths: Arc<[String]>,
+}
+
+impl fmt::Debug for CaptureGroup {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CaptureGroup")
+            .field("jpeg_path", &self.jpeg_path())
+            .field("raw_path", &self.raw_path())
+            .field("xmp_path", &self.xmp_path())
+            .field("paths", &self.paths())
+            .finish()
+    }
 }
 
 impl CaptureGroup {
@@ -181,43 +190,39 @@ impl CaptureGroup {
                 return Err(ArgumentError::BlankPath { param_name: "xmpPath" });
             }
         }
-        let mut paths = vec![jpeg_path.clone(), raw_path.clone()];
-        if let Some(xmp) = &xmp_path {
-            paths.push(xmp.clone());
-        }
-        Ok(Self {
-            jpeg_path,
-            raw_path,
-            xmp_path,
-            paths,
-        })
+        let paths: Arc<[String]> = match xmp_path {
+            Some(xmp) => Arc::new([jpeg_path, raw_path, xmp]),
+            None => Arc::new([jpeg_path, raw_path]),
+        };
+        Ok(Self { paths })
     }
 
     pub fn jpeg_path(&self) -> &str {
-        &self.jpeg_path
+        // `paths` always starts with the JPEG and RAW paths (built in `new`).
+        &self.paths[0]
     }
 
     pub fn raw_path(&self) -> &str {
-        &self.raw_path
+        &self.paths[1]
     }
 
     pub fn xmp_path(&self) -> Option<&str> {
-        self.xmp_path.as_deref()
+        self.paths.get(2).map(String::as_str)
     }
 
     /// `GetRepresentativePath`: `PreferJpeg` => JPEG path, `PreferRaw` => RAW path, `Separate` =>
     /// `Err(ArgumentError::OutOfRange { param_name: "mode" })` ("Separate mode does not create capture groups").
     pub fn get_representative_path(&self, mode: RawPairMode) -> Result<&str, ArgumentError> {
         match mode {
-            RawPairMode::PreferJpeg => Ok(&self.jpeg_path),
-            RawPairMode::PreferRaw => Ok(&self.raw_path),
+            RawPairMode::PreferJpeg => Ok(self.jpeg_path()),
+            RawPairMode::PreferRaw => Ok(self.raw_path()),
             RawPairMode::Separate => Err(ArgumentError::OutOfRange { param_name: "mode" }),
         }
     }
 
     /// `ImagePaths`: `[jpeg, raw]`.
     pub fn image_paths(&self) -> &[String] {
-        // `paths` always starts with the JPEG and RAW paths (checked in `new`), so the first two entries exist.
+        // `paths` always starts with the JPEG and RAW paths (built in `new`), so the first two entries exist.
         &self.paths[..2]
     }
 
@@ -230,13 +235,13 @@ impl CaptureGroup {
 impl PartialEq for CaptureGroup {
     /// Three paths, OrdinalIgnoreCase (`xmp_path` None == None only).
     fn eq(&self, other: &Self) -> bool {
-        let xmp_equal = match (&self.xmp_path, &other.xmp_path) {
+        let xmp_equal = match (self.xmp_path(), other.xmp_path()) {
             (None, None) => true,
             (Some(a), Some(b)) => eq_ignore_case(a, b),
             _ => false,
         };
-        eq_ignore_case(&self.jpeg_path, &other.jpeg_path)
-            && eq_ignore_case(&self.raw_path, &other.raw_path)
+        eq_ignore_case(self.jpeg_path(), other.jpeg_path())
+            && eq_ignore_case(self.raw_path(), other.raw_path())
             && xmp_equal
     }
 }
@@ -247,9 +252,9 @@ impl Hash for CaptureGroup {
     /// Must agree with `eq`: hash `crate::text::ignore_case_key` of the JPEG path, of the RAW path and of the sidecar
     /// (`Option` of the key, so `None` and `Some("")` hash differently).
     fn hash<H: Hasher>(&self, state: &mut H) {
-        ignore_case_key(&self.jpeg_path).hash(state);
-        ignore_case_key(&self.raw_path).hash(state);
-        self.xmp_path.as_deref().map(ignore_case_key).hash(state);
+        ignore_case_key(self.jpeg_path()).hash(state);
+        ignore_case_key(self.raw_path()).hash(state);
+        self.xmp_path().map(ignore_case_key).hash(state);
     }
 }
 
@@ -262,9 +267,12 @@ impl Hash for CaptureGroup {
 /// `path` is private so it can never become blank: it is validated by [`CatalogEntry::new`] and
 /// [`CatalogEntry::with_path`]. The other fields are plain data. Derived equality is the C# record equality (every
 /// field; `path` compared exactly, case-sensitive; `capture_group` by its own OrdinalIgnoreCase equality).
+///
+/// The strings are shared, so a clone allocates nothing: the preload feed copies the whole list on the UI thread after
+/// every structural change (C# copies only references).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogEntry {
-    path: String,
+    path: Arc<str>,
     /// File size in bytes, when known.
     pub length: Option<i64>,
     pub last_write_utc: Option<DateTimeUtc>,
@@ -323,7 +331,7 @@ impl CatalogEntry {
     ) -> CatalogEntry {
         let unchanged = self.length == Some(length) && self.last_write_utc == Some(last_write_utc);
         CatalogEntry {
-            path: self.path.clone(),
+            path: Arc::clone(&self.path),
             length: Some(length),
             last_write_utc: Some(last_write_utc),
             width: width.or(if unchanged { self.width } else { None }),
@@ -334,11 +342,11 @@ impl CatalogEntry {
 }
 
 /// C# `RequirePath`: a path that is empty or whitespace-only is an error; otherwise it is kept exactly as given.
-fn require_path(path: String) -> Result<String, ArgumentError> {
+fn require_path(path: String) -> Result<Arc<str>, ArgumentError> {
     if path.trim().is_empty() {
         Err(ArgumentError::BlankPath { param_name: "path" })
     } else {
-        Ok(path)
+        Ok(Arc::from(path))
     }
 }
 
@@ -407,5 +415,36 @@ impl LatestExplorerSnapshot {
         // Clone the handle out, release the lock, then read the cell.
         let handle = self.handle.lock().unwrap_or_else(PoisonError::into_inner).clone()?;
         handle.snapshot()
+    }
+}
+
+#[cfg(test)]
+mod shared_clone_tests {
+    use super::*;
+
+    #[test]
+    fn cloned_entry_shares_its_strings_with_the_original() {
+        let mut entry = CatalogEntry::new("C:/a/x.jpg").expect("path");
+        entry.capture_group = Some(CaptureGroup::new("C:/a/x.jpg", "C:/a/x.cr2", None).expect("group"));
+        for copy in [entry.clone(), entry.with_metadata(1, DateTimeUtc::MIN, None, None)] {
+            assert!(std::ptr::eq(copy.path(), entry.path()));
+            let (a, b) = (copy.capture_group.as_ref(), entry.capture_group.as_ref());
+            assert!(std::ptr::eq(a.expect("group").paths(), b.expect("group").paths()));
+        }
+    }
+
+    #[test]
+    fn capture_group_accessors_and_debug_keep_their_shape() {
+        let group = CaptureGroup::new("a.jpg", "a.cr2", Some("a.xmp".to_owned())).expect("group");
+        assert_eq!(
+            (group.jpeg_path(), group.raw_path(), group.xmp_path()),
+            ("a.jpg", "a.cr2", Some("a.xmp"))
+        );
+        assert_eq!(group.image_paths(), ["a.jpg", "a.cr2"]);
+        assert_eq!(group.paths(), ["a.jpg", "a.cr2", "a.xmp"]);
+        assert_eq!(
+            format!("{group:?}"),
+            r#"CaptureGroup { jpeg_path: "a.jpg", raw_path: "a.cr2", xmp_path: Some("a.xmp"), paths: ["a.jpg", "a.cr2", "a.xmp"] }"#
+        );
     }
 }
