@@ -9,13 +9,6 @@ using PhotoReview.Imaging.Metadata;
 
 // W4-12b golden package: FallbackImageDecoder (IsFallbackable whitelist, Decode/ReadInfo fallback flow, backend relabelling, log text,
 // metrics, source-bytes hand-over).
-// Copy to tools/oracle-cs/Commands/W4-12b.cs and add these dispatch lines to the `command switch` in tools/oracle-cs/Program.cs
-// (before the `_ =>` line):
-//     // W4-12b
-//     "fallback-is-fallbackable" => Commands.FallbackIsFallbackable(inputs),
-//     "fallback-decoder" => Commands.FallbackDecoderCases(inputs),
-// Needs a Reference to PhotoReview.Imaging.dll in tools/oracle-cs/OracleCs.csproj (same wiring as W4-01b / W4-01c).
-// Not run by the drafting step: the wiring step runs it and writes tests/golden/fallback-*.json.
 
 static partial class Commands
 {

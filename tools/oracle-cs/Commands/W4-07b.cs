@@ -1,12 +1,7 @@
 using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Decoding;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-07b
-//     "memory-headroom" => Commands.MemoryHeadroomCases(inputs),
-// Wiring notes (the wiring step does these, this file does not run anything):
-//   * MemoryHeadroom lives in PhotoReview.Imaging.dll (same build/reference step as W4-01a; do it once).
-//   * Needs no other oracle file. ReadGcMemoryInfo is deliberately NOT called (machine dependent).
+// ReadGcMemoryInfo is deliberately NOT called (machine dependent).
 
 // W4-07b: MemoryHeadroom.HasHeadroom / OutputHasHeadroom and the two public constants.
 static partial class Commands

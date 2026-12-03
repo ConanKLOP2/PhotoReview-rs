@@ -8,13 +8,9 @@ using PhotoReview.Core.FileActions;
 using PhotoReview.Core.Model;
 
 // W8-18v oracle (the F half of the unit): the Clear (Dismiss) flow of RecoveryDialog up to the point where it needs a window: which questions and notices are shown, with
-// which title, text and kind, which entries reach the dismiss delegate, and which rows are left. NOT compiled or run by the writer (the lead does).
+// which title, text and kind, which entries reach the dismiss delegate, and which rows are left.
 //
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-18v
-//     "recovery-dialog-dismiss" => Commands.W818vRecoveryDialogDismissCases(inputs),
-//
-// Wiring (the lead does this; nothing new if W8-18t / W8-18u are wired): same references. The Retry flow is NOT reachable window-less (RetryAsync starts from the selected
+// The Retry flow is NOT reachable window-less (RetryAsync starts from the selected
 // list row, and the list window does not exist), so Retry has no golden: its order is covered by hand-written Rust tests taken from RecoveryDialogTests.
 //
 // ITaskDialogPort (the message-box seam) is an `internal` interface of PhotoReview.dll. It is implemented with System.Reflection.DispatchProxy, which emits its proxy type

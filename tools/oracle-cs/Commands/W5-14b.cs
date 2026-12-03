@@ -11,20 +11,7 @@ using PhotoReview.Imaging.Pixels;
 using PhotoReview.Imaging.TurboJpeg;
 using PhotoReview.Imaging.TurboJpeg.Native;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-14b
-//     "turbojpeg-fixtures" => Commands.TurboJpegFixtures(inputs, inputPath),
-//     "turbojpeg-pure" => Commands.TurboJpegPure(inputs),
-//     "turbojpeg-decode" => Commands.TurboJpegDecode(inputs, inputPath),
-//     "turbojpeg-read-info" => Commands.TurboJpegReadInfo(inputs, inputPath),
-//
-// WIRING (the wiring step does this; the contract writer did NOT run it):
 //   * Needs W4-11c.cs in the same partial class (W411cGradient, W411cJpeg, W411cJpegMeta are reused for the fixtures).
-//   * tools/oracle.ps1 must also build src/PhotoReview.Imaging.TurboJpeg (Release) into the core folder, and OracleCs.csproj must
-//     reference PhotoReview.Imaging.TurboJpeg.dll. turbojpeg.dll (libjpeg-turbo 3.x, the C# pin native/turbojpeg.sha256) must sit
-//     next to oracle-cs.exe: run the archive's tools/fetch-native.ps1 (it only writes native/x64 inside the ARCHIVE copy, never the
-//     C# repo) and copy native/x64/turbojpeg.dll into the oracle output folder. The C# assembly has
-//     DefaultDllImportSearchPaths(AssemblyDirectory): the DLL must be in the folder of PhotoReview.Imaging.TurboJpeg.dll.
 //   * Run order: `turbojpeg-fixtures` FIRST (writes tests/fixtures/turbojpeg/*, returns the manifest that becomes
 //     tests/golden/turbojpeg-fixtures.json; commit the files: the WPF encoder is not bit-stable across Windows builds). Then
 //     the three others. Run everything twice and compare byte for byte (D40).

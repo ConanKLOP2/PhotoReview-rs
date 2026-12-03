@@ -1,5 +1,5 @@
-//! Reads `tests/golden/<name>.json` written by `tools/oracle.ps1` (docs/MULTI-AGENT-PLAN.md §4). Porters never edit
-//! golden files; a test that disagrees with one has found a behaviour difference from C#.
+//! Reads `tests/golden/<name>.json` written by `tools/oracle.ps1` (docs/MULTI-AGENT-PLAN.md §4). Golden files are
+//! never hand-edited; a test that disagrees with one has found a behaviour difference from C#.
 
 use std::path::PathBuf;
 

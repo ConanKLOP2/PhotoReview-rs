@@ -7,10 +7,6 @@ using PhotoReview.Core.FileActions;
 using PhotoReview.Core.Model;
 
 // W3-05 golden package: UndoService (C# d92d6aae, src/PhotoReview.Core/FileActions/UndoService.cs).
-// Copy to tools/oracle-cs/Commands/W3-05.cs and add this dispatch line to the `command switch` in tools/oracle-cs/Program.cs
-// (before the `_ =>` line):
-//     // W3-05
-//     "undo-scenarios" => Commands.UndoScenarios(inputs),
 // Inputs: tests/golden-inputs/undo-scenarios.json (regenerate with contracts/drafts-w3/W3-05/tools/gen_golden_inputs.py).
 // Self-contained (no W2Util). Runs the REAL UndoService + OperationJournal (+ FileActionService only as the shared gate) over an
 // in-memory IFileSystem and a scripted fake IRecycleBin. NEVER touches the real file system or the real Recycle Bin.

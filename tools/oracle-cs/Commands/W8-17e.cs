@@ -4,14 +4,11 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 using PhotoReview.Core.Localization;
 
-// W8-17e oracle (the F half of the unit): the English texts of the start-up boxes (W-11) and the rule of ShellStartup.CloseSecondaryWindowsUnlessCancelled. NOT compiled or run by the writer
-// (the lead does). The disposal ORDER, the crash handling and the window creation need a window, a message loop and a real service graph: their expectations are hand-written from
+// W8-17e oracle (the F half of the unit): the English texts of the start-up boxes (W-11) and the rule of ShellStartup.CloseSecondaryWindowsUnlessCancelled.
+// The disposal ORDER, the crash handling and the window creation need a window, a message loop and a real service graph: their expectations are hand-written from
 // ShellStartupTests (see contracts/W8-17e.md).
 //
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-17e
-//     "shell-startup-texts" => Commands.W817eStartupTextsCases(inputs),
-// Wiring (the lead does this): none for the csproj. OracleCs.csproj already references PhotoReview.dll (assembly "PhotoReview" = PhotoReview.Shell.Win32) and PhotoReview.Core. `ShellStartup` is
+// `ShellStartup` is
 // `internal`; its `CloseSecondaryWindowsUnlessCancelled` is `internal static` and reached by reflection. `Tr` is public (PhotoReview.Core.Localization), English by default.
 //
 // Inputs (tests/golden-inputs/shell-startup-texts.json):

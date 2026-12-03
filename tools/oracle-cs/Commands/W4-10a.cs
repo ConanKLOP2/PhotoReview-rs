@@ -3,10 +3,6 @@ using PhotoReview.Core.Abstractions;
 using PhotoReview.Core.Localization;
 using PhotoReview.Imaging.Caching;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-10a
-//     "source-bytes-scenarios" => Commands.SourceBytesScenarios(inputs),
-// WIRING: SourceBytesCache lives in PhotoReview.Imaging.dll (same reference W4-05a adds to tools/oracle-cs/OracleCs.csproj).
 // Determinism (D19/D27): every case runs in its own fresh temp folder that is deleted afterwards; the output holds no path,
 // no time and no exception message (only the exception type, ParamName and UserFacingError.IsLocalized). File times are
 // only ever moved RELATIVE to the time the file got when it was written. Capacities are tiny (<= 1 MiB), so the

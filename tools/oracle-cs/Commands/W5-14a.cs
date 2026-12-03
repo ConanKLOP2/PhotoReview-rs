@@ -2,13 +2,8 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Pixels;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-14a
-//     "pixel-area-resample" => Commands.PixelAreaResample(inputs),
-// Wiring needs (the wiring step, not this draft): OracleCs.csproj gets a <Reference Include="PhotoReview.Imaging.TurboJpeg"> to the
-// baseline PhotoReview.Imaging.TurboJpeg.dll (HintPath $(CSharpCoreDir)\PhotoReview.Imaging.TurboJpeg.dll), copied next to the other
-// baseline DLLs by oracle.ps1. PixelAreaResampler is `internal` (InternalsVisibleTo covers only PhotoReview.Imaging.Tests), so it is
-// reached by reflection below; PixelBuffer/PixelLayout are public (PhotoReview.Imaging, already referenced since W4-02a).
+// PixelAreaResampler is `internal` (InternalsVisibleTo covers only PhotoReview.Imaging.Tests), so it is
+// reached by reflection below; PixelBuffer/PixelLayout are public.
 // The class is pure managed code: loading the assembly does NOT need libturbojpeg.
 
 // W5-14a: PixelAreaResampler.Resize. One command; one case per entry:

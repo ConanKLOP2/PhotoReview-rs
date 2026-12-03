@@ -4,17 +4,8 @@ using System.Text.Json.Nodes;
 using PhotoReview.App.Input;
 
 // W8-05b: KeyId (PhotoReview.App.Shared/Input/KeyId.cs, 219 lines), the WPF-free mirror of System.Windows.Input.Key.
-// Command "key-id": reads contracts/W8-05b.md golden-inputs/key-id.json (copied to tests/golden-inputs/key-id.json)
-// and writes tests/golden/key-id.json.
+// Command "key-id": reads tests/golden-inputs/key-id.json and writes tests/golden/key-id.json.
 //
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W8-05b
-//     "key-id" => Commands.KeyIdCases(inputs),
-// Wiring (the lead does this; the writer did not run the oracle), as in W8-01b:
-//   * tools/oracle-cs/OracleCs.csproj: reference PhotoReview.App.Shared.dll (HintPath $(CSharpCoreDir)\PhotoReview.App.Shared.dll,
-//     or a ProjectReference to src\PhotoReview.App.Shared). App.Shared targets net10.0-windows, the oracle is net10.0-windows too.
-//   * tools/oracle.ps1: add 'PhotoReview.App.Shared.dll' to $requiredDlls and build src\PhotoReview.App.Shared\PhotoReview.App.Shared.csproj
-//     -c Release -o $coreDir.
 // KeyId is a public enum: no reflection on internals, no InternalsVisibleTo. No clock, no cwd, no file system.
 //
 // Output cases (each has "kind"; the Rust test partitions them by kind):

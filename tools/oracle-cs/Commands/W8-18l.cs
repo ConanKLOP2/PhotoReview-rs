@@ -4,15 +4,10 @@ using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 
 // W8-18l oracle (the G half of the painter): the classification of controls, the predicates, the scale helper, the colour keys and the list view custom-draw
-// correction of NativeDialogChromePainter. NOT compiled or run by the writer (the lead does).
+// correction of NativeDialogChromePainter.
 //
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-18l
-//     "painter-kinds" => Commands.W818lPainterKindsCases(inputs),
-//
-// Wiring (the lead does this; nothing new if W8-15b / W8-18d are wired): OracleCs.csproj already references PhotoReview.dll (assembly "PhotoReview" =
-// PhotoReview.Shell.Win32). Every type used here is `internal` or private and is reached by reflection, so no InternalsVisibleTo and no change to the C# repo is
-// needed. AllowUnsafeBlocks is already on.
+// Every type used here is `internal` or private and is reached by reflection, so no InternalsVisibleTo and no change to the C# repo is
+// needed.
 //
 // What is NOT covered here and why: the drawing (pixels) is the native tests of W8-18m/18n; BorderThickness and the geometry of the widgets depend on the DPI of the
 // process and are hand-written pure tests of the Rust side.

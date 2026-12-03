@@ -2,9 +2,6 @@ using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using PhotoReview.Core.IO;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W2-15
-//     "navigation-stat-worker" => Commands.NavigationStatWorkerCases(inputs),
 // Needs W2-00.cs (class W2Util).
 
 // W2-15: NavigationStatWorker.RunAsync. Only deterministic observables are reported (no thread ids, no timings):

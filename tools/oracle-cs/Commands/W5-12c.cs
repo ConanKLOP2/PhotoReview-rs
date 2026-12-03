@@ -3,15 +3,7 @@ using PhotoReview.Core.Localization;
 using PhotoReview.Imaging.Decoding;
 using PhotoReview.Imaging.Raw;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-12c
-//     "raw-routing" => Commands.RawRouting(inputs),
-// Wiring notes (the wiring step does these, this file does not run anything):
-//   * Needs PhotoReview.Imaging.Raw.dll AND PhotoReview.Imaging.dll referenced by OracleCs.csproj (same step as W5-01a / W4-01a).
-//   * No other oracle file is needed (own tiny helpers, prefix W512c).
-//   * `describe` goes through Tr/Localizer. Run the oracle with the English language active (or the default fallback);
-//     if Localizer needs initialisation in a console host, the wiring step does it once in Program.cs (same as W4-12c).
-//     The Rust test compares `describe` against the en.json template `image.error.rawDisabled` with {fileName} replaced.
+// `describe` goes through Tr/Localizer (English default). The Rust test compares `describe` against the en.json template `image.error.rawDisabled` with {fileName} replaced.
 
 // W5-12c: FormatRoutingDecoder.Decode / ReadInfo over two recording decoders and a setting-read counter.
 static partial class Commands

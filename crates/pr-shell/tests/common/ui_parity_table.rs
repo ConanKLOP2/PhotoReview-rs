@@ -1,6 +1,6 @@
 //! The PARITY row to test map of unit W8-20b (`contracts/W8-20b.md`, "PARITY map"): every `K-*` (section 1), `C-*` (section 2) and `W-*` (section 4) row of `docs/PARITY.md`, plus the
-//! status row `K-43`, with the Rust test files that prove it. DATA, not a stub: the porter of 20b only CORRECTS a proof name that does not exist (the guard test
-//! `ui_parity_map::every_named_proof_file_exists` says which) and never deletes a row.
+//! status row `K-43`, with the Rust test files that prove it. The guard test
+//! `ui_parity_map::every_named_proof_file_exists` names any proof that does not exist; fix the name, never delete the row.
 //!
 //! `proofs` entries are `"<crate>:<test file stem>"` (the file `crates/<crate>/tests/<stem>.rs`, or `crates/<crate>/tests/<stem>/mod.rs`); `smoke` entries are
 //! `"<ui_smoke file stem>::<test fn>"` (a `fn` of that name in `crates/pr-shell/tests/<stem>.rs`). The proofs of a row are the pure/unit proofs of the unit that owns the behaviour; the

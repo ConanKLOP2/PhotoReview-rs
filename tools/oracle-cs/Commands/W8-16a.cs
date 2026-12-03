@@ -7,24 +7,7 @@ using PhotoReview.Shell.Win32.Viewing;
 
 // W8-16a: ScalingPolicy, FrameStats, FramePacer, FrameLog (the pure parts of Shell.Win32/Viewing). ImageLayer is NOT here
 // (it draws through D2D types; its tests are fakes, see contracts/W8-16a.md).
-// Destination: tools/oracle-cs/Commands/W8-16a.cs (this draft is moved there by the lead).
-//
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W8-16a
-//     "scaling-policy" => Commands.W816aScalingPolicyCases(inputs),
-//     "frame-stats" => Commands.W816aFrameStatsCases(inputs),
-//     "frame-pacer" => Commands.W816aFramePacerCases(inputs),
-//     "frame-log" => Commands.W816aFrameLogCases(inputs),
-//
-// Wiring (the lead does this, the writer did not run it):
-//   * tools/oracle-cs/OracleCs.csproj: add a Reference to PhotoReview.Shell.Rendering.dll (HintPath $(CSharpCoreDir)) for the
-//     ImageInterpolation enum, and compile the four pure C# files of the baseline into the oracle assembly so that the internal
-//     types are reached directly (no reflection, no InternalsVisibleTo, the C# repo is not edited):
-//         <Compile Include="$(CSharpRepo)\src\PhotoReview.Shell.Win32\Viewing\ScalingPolicy.cs" />
-//         <Compile Include="$(CSharpRepo)\src\PhotoReview.Shell.Win32\Viewing\FrameStats.cs" />
-//         <Compile Include="$(CSharpRepo)\src\PhotoReview.Shell.Win32\Viewing\FramePacer.cs" />
-//         <Compile Include="$(CSharpRepo)\src\PhotoReview.Shell.Win32\Viewing\FrameLog.cs" />
-//   * tools/oracle.ps1: build PhotoReview.Shell.Rendering into $coreDir (it has no WPF dependency).
+// The pure Viewing files (ScalingPolicy, FrameStats, FramePacer, FrameLog) are compiled into the oracle, so the internal types are reached directly.
 //
 // Determinism: frame times are converted with the machine's Stopwatch.Frequency, and every frame-stats and frame-log output
 // records that frequency as "ticks_per_second"; the Rust test converts with the same frequency. The FrameLog file is a temp

@@ -4,17 +4,6 @@ using System.Text.Json.Nodes;
 using PhotoReview.Core.Abstractions;
 using PhotoReview.Core.Model;
 
-// Destination: tools/oracle-cs/Commands/W8-05f.cs (this draft is moved there by the lead). NOT compiled or run by the writer.
-//
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W8-05f
-//     "kinetic-velocity" => Commands.W805fVelocityCases(inputs),
-//     "kinetic-scroller" => Commands.W805fScrollerCases(inputs),
-//     "keyboard-pan" => Commands.W805fKeyboardCases(inputs),
-//     "glide-clock" => Commands.W805fGlideCases(inputs),
-//
-// Wiring (the lead does this, as for W8-01a, open question O6 of that contract):
-//   * PhotoReview.App.Shared is built into $coreDir and its package DLLs sit next to oracle-cs.exe.
 //   * PanVelocityTracker, ScrollBounds, KineticScroller, KeyboardPanResult, KeyboardPan and GlideFrameClock are `internal`:
 //     they are reached by reflection on the PhotoReview.App.Shared assembly (the C# repo is not touched).
 //   * DisplayTiming and KineticGlideSmoothing are public and used directly.

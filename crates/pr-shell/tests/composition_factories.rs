@@ -38,9 +38,7 @@ use pr_shell::composition::factories::{
 use pr_test_support::{FakeClock, FakeFileSystem, FakeRecycleBin, RecordingLog, TempRoot};
 use pr_turbojpeg::decoder::{EnglishTurboJpegTexts, FineScaleError};
 
-// ---------------------------------------------------------------------------------------------------------------
 // Recovery retry: the live permanent-delete setting (Q-R8)
-// ---------------------------------------------------------------------------------------------------------------
 
 const STAMP_TICKS: i64 = 639_253_296_000_000_000; // 2026-09-18T12:00:00Z
 const JPG: &str = r"C:\photos\a.jpg";
@@ -198,9 +196,7 @@ fn recovery_retry_honours_the_setting_changed_after_construction() {
     assert_eq!(rig.bin.inner.permanently_deleted(), [PathBuf::from(RAW)]);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // RAW wiring
-// ---------------------------------------------------------------------------------------------------------------
 
 struct StubDecoder;
 
@@ -307,9 +303,7 @@ fn create_raw_decoder_lib_raw_missing_wires_neither_and_never_creates_them() {
     assert_eq!(probes.load(Ordering::SeqCst), 1);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Source prefetch (Q-FMT-WEBP-HEIC)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// C# `CountingSourceReader`: serves four bytes and records every opened path.
 #[derive(Default)]
@@ -454,9 +448,7 @@ fn source_prefetch_maps_a_missing_file_to_a_decode_error() {
     assert!(reader.opened().is_empty());
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // WebP/HEIC decoder chain
-// ---------------------------------------------------------------------------------------------------------------
 
 struct UnreachableLibRaw;
 

@@ -1,11 +1,7 @@
 using System.Text.Json.Nodes;
 
 // W8-19h oracle (the F half of the unit): MouseSettingsPage (the declaration, including the one-tick-box-per-menu-item group built from SettingsPresenter.ContextMenuRows()).
-// Uses the shared driver `W819pDeclare` of W8-19d.cs. NOT compiled or run by the writer.
-//
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-19h
-//     "settings-page-mouse" => Commands.W819hSettingsPageMouseCases(inputs),
+// Uses the shared driver `W819pDeclare` of W8-19d.cs.
 //
 // Run against the C# BASELINE d92d6aae (see W8-19d.cs): the HEAD page calls ContextMenuRows(includeShellOnly: true), which the Rust presenter does not have.
 // Inputs (tests/golden-inputs/settings-page-mouse.json), kinds:

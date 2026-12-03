@@ -11,17 +11,6 @@ using PhotoReview.Imaging.Decoding.Wic;
 using PhotoReview.Imaging.Metadata;
 using PhotoReview.Imaging.Pixels;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-11c
-//     "wic-direct-internals" => Commands.WicDirectInternals(inputs),
-//     "wic-direct-fixtures" => Commands.WicDirectFixtures(inputs, inputPath),
-//     "wic-direct-decode" => Commands.WicDirectDecode(inputs, inputPath),
-//     "wic-direct-read-info" => Commands.WicDirectReadInfo(inputs, inputPath),
-//
-// WIRING (the wiring step does this; the contract writer did NOT run it):
-//   * Same project changes as W4-02b (do them once): `<UseWPF>true</UseWPF>` in OracleCs.csproj (fixture generation uses the
-//     WPF encoders exactly like tests/PhotoReview.Imaging.Tests/Fixtures/FixtureGenerator.cs) and a reference to the baseline
-//     PhotoReview.Imaging.dll (tools/oracle.ps1 copies it next to PhotoReview.Core.dll).
 //   * Run order: `wic-direct-fixtures` FIRST. It writes tests/fixtures/wic-direct/* (inputs.output_dir, relative to the input
 //     file) and returns a manifest {file, length, sha256, what} that becomes tests/golden/wic-direct-fixtures.json. Commit the
 //     files: the WPF JPEG encoder is not bit-stable across Windows builds, so decode/read-info goldens are pinned to the bytes.

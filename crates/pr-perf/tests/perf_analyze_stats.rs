@@ -10,9 +10,7 @@ use pr_perf::stats::{GroupKey, GroupSummary, RunFileMeta, nearest_rank, phase_ge
 use pr_test_support::{TempRoot, golden};
 use serde_json::Value;
 
-// ---------------------------------------------------------------------------------------------------------------
 // helpers
-// ---------------------------------------------------------------------------------------------------------------
 
 /// C# `Assert.Equal(expected, actual, 6)`: equal after rounding both to 6 decimal places.
 fn assert_close6(actual: f64, expected: f64) {
@@ -185,9 +183,7 @@ fn navs_of(v: &Value) -> Vec<NavRecord> {
         .unwrap_or_default()
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // nearest rank
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: PerfAnalyzeTests.NearestRankPercentileMatchesHandComputedExpectations
 #[test]
@@ -329,9 +325,7 @@ fn nearest_rank_huge_values_are_returned_verbatim() {
     assert_eq!(nearest_rank(&sorted, 0.0), -f64::MAX);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // phase shares, group summary
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: PerfAnalyzeTests.SlowestDecilePhaseShareMatchesHandComputedRatiosForOneNav
 #[test]
@@ -432,9 +426,7 @@ fn low_sample_warning_counts_only_complete_navs() {
     assert!(!summary.low_sample_warning());
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // RunFileMeta
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: PlatformErrorHandlingReviewTests.RunFileMeta_Load_NonObjectSessionJson
 #[test]
@@ -454,9 +446,7 @@ fn run_file_meta_load_non_object_session_json() {
     assert_eq!(meta.gc_time_percent, None);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // golden `perf-stats` (every case of tests/golden/perf-stats.json)
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn check_nearest_rank(case: &Value) -> Result<(), String> {
     let sorted = sorted_of(&case["sorted"]);
@@ -692,9 +682,7 @@ fn golden_perf_stats_all_cases() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // W1-17 round-2 additions: mutant killers, JSON depth limit, accepted divergences
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn load_side_files(session: Option<&[u8]>, process: Option<&[u8]>) -> RunFileMeta {
     let root = TempRoot::new("side-files");

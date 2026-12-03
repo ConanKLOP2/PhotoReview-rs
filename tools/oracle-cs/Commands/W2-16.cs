@@ -1,11 +1,4 @@
 // W2-16 golden package: FileLog (C# d92d6aae).
-// Copy to tools/oracle-cs/Commands/W2-16.cs and add these dispatch lines to the `command switch` in tools/oracle-cs/Program.cs
-// (before the `_ =>` line):
-//     // W2-16
-//     "file-log-format" => Commands.FileLogFormatCases(inputs),
-//     "file-log-backup-name" => Commands.FileLogBackupNameCases(inputs),
-//     "file-log-bytes" => Commands.FileLogBytesCases(inputs),
-// Inputs: tests/golden-inputs/{file-log-format,file-log-backup-name,file-log-bytes}.json.
 using System.Globalization;
 using System.Reflection;
 using System.Text;

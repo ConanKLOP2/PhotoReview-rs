@@ -2,18 +2,11 @@ using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Raw;
 using PhotoReview.Imaging.Raw.Tiff;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-04
-//     "nef-container" => Commands.NefContainer(inputs),
-// Wiring needed once for ALL Wave 5 reader oracles (do it in the first W5 oracle that lands):
-//   * tools/oracle-cs/OracleCs.csproj: <Reference Include="PhotoReview.Imaging.Raw"><HintPath>$(CSharpCoreDir)\PhotoReview.Imaging.Raw.dll</HintPath></Reference>
-//   * tools/oracle.ps1: also `dotnet build src\PhotoReview.Imaging.Raw\PhotoReview.Imaging.Raw.csproj -c Release -o $coreDir`
-//     and add PhotoReview.Imaging.Raw.dll to the "rebuild if missing" test. Raw references Core and Imaging only.
 // Everything used here is public (NefContainerReader, RawContainerInfo, EmbeddedPreview, ExifBlock, SourceRawHeaderSource), so no
 // InternalsVisibleTo is needed. The header source is the PRODUCTION SourceRawHeaderSource over a MemoryStream / FileStream, so the
 // 64 KiB block charging and the 8 MiB budget are the real ones and "bytes_read" is its TotalBytesRead.
-// Corpus files (op "read-corpus") live in <tests/fixtures>/<corpus_dir> (default tests/fixtures/raw-corpus, gitignored, fetched by the
-// lead's tools/fetch-raw-samples.ps1 port); env PHOTOREVIEW_RS_RAW_CORPUS overrides the directory. A missing file fails the run unless
+// Corpus files (op "read-corpus") live in <tests/fixtures>/<corpus_dir> (default tests/fixtures/raw-corpus, gitignored;
+// env PHOTOREVIEW_RS_RAW_CORPUS overrides the directory. A missing file fails the run unless
 // the case says "optional": true, in which case the golden holds { present: false } and the Rust test skips it.
 
 // W5-04: NefContainerReader. One command, one case per entry. Case = { name, op, ... }:

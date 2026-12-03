@@ -1,8 +1,5 @@
 // W9-E6: external-editor-menu  (App.Shared/Menus/ContextMenuModelBuilder.cs, ExternalEditorItem, baseline 7eaee2a2)
 //
-// Dispatch line in tools/oracle-cs/Program.cs (inside the `command switch`, W9 block):
-//     "external-editor-menu" => Commands.W9E6ExternalEditorMenuCases(inputs),
-//
 // Inputs: tests/golden-inputs/external-editor-menu.json  { "cases": [ { name, editors, default_id, legacy_path, shortcut, hidden, has_image } ] }
 //   editors      [ { id, name, path } ]  (the list is set as given: NO Reconcile, so an unknown default id or a blank name reaches the builder)
 //   default_id   string|null            AppSettings.DefaultExternalEditorId

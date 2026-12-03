@@ -2,9 +2,9 @@
 //! `d92d6aae`). Unit W8-17d. Contract: `contracts/W8-17d.md`.
 //!
 //! Rust has no DI container (plan section 09). The shared graph (settings store, journal, view model, preview service...) is built by W8-09b (`composition::registry` +
-//! `composition::main_view_model`, batch B6, contracted separately); its type names were not fixed when this contract was written. The seam is a plain struct with ONE field per
+//! `composition::main_view_model`). The seam is a plain struct with ONE field per
 //! `GetRequiredService<T>()` the start-up makes ([`StartupGraph`], the same decision as `DialogServices`, D-W8B6-10) and a builder closure ([`GraphBuilder`], the C#
-//! `ShellCompositionRoot.Build(host, hub, overrides)` step): the 09b porter fills the body of [`production_graph_builder`] and nothing else here changes.
+//! `ShellCompositionRoot.Build(host, hub, overrides)` step); [`production_graph_builder`] is the production one.
 
 use std::error::Error;
 use std::path::PathBuf;

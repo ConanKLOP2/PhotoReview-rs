@@ -1,10 +1,7 @@
 //! Process-level checks: the `pr-bench` binary (`src/main.rs`) run as a child process, comparing stdout, stderr and the exit code.
 //!
 //! The contract's `cli-process` golden (`oracle/W7-03d.cs`, runs the BASELINE `PhotoReview.Benchmark.Cli.exe`) is NOT in
-//! `tests/golden/` yet (the oracle has not been run for W7-03d), so its golden-driven test is not written here: the lead adds it
-//! when the golden exists. The two tests below run now (usage text) or once the engine is wired (list profiles).
-//!
-//! Red stage: `main` calls `cli::run`, whose `classify` is `todo!()`, so the process panics (exit 101) until implemented.
+//! `tests/golden/` (the oracle has not been run for W7-03d), so there is no golden-driven test here.
 
 use std::process::{Command, Output};
 
@@ -49,7 +46,7 @@ fn no_arguments_prints_usage_and_exits_2() {
     assert_eq!(String::from_utf8_lossy(&output.stderr), USAGE);
 }
 
-// C#: Program.cs `--benchmark-list-profiles` (needs the real catalog, so it runs with the engine wired: lead step).
+// C#: Program.cs `--benchmark-list-profiles` (needs the real catalog).
 #[test]
 fn list_profiles_prints_eight_tab_separated_fields_per_line() {
     let output = run_pr_bench(&["--benchmark-list-profiles"]);

@@ -1,7 +1,7 @@
-//! Wave 8 batch B6 composition and start-up of the shell binary (lead-owned index, contract writer of 17a..17c).
+//! Wave 8 batch B6 composition and start-up of the shell binary.
 //!
 //! `composition_root` and `secondary_dialogs` are W8-17c (`contracts/W8-17c.md`, with the production `SecondaryWindowDialogs` of P-43). They live in this crate
-//! because they name both `pr-app` and `pr-platform-win` types (D-W8B1-1, D-W8B6-1). W8-17d/17e append their modules here (re-read this file before editing it).
+//! because they name both `pr-app` and `pr-platform-win` types (D-W8B1-1, D-W8B6-1).
 
 pub mod composition_root;
 pub mod secondary_dialogs;

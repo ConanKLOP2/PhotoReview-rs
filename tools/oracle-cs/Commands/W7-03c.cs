@@ -2,15 +2,7 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 using PhotoReview.Benchmarking;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W7-03c
-//     "bench-random" => Commands.BenchRandom(inputs),
-//     "bench-select-indices" => Commands.BenchSelectIndices(inputs),
-//     "bench-images-per-sample" => Commands.BenchImagesPerSample(inputs),
-//     "bench-prepare-edge" => Commands.BenchPrepareEdge(inputs),
-// Needs W2-00.cs (class W2Util: Capture, Str). Wiring must also (1) add a Reference to PhotoReview.Benchmarking.dll in
-// tools/oracle-cs/OracleCs.csproj and have tools/oracle.ps1 copy it next to PhotoReview.Core.dll, and (2) NOT add
-// InternalsVisibleTo: the internal/private members (SelectParallelIndices, StableHash) are reached by reflection below.
+// Needs W2-00.cs (class W2Util: Capture, Str). The internal/private members (SelectParallelIndices, StableHash) are reached by reflection below.
 // Nothing here touches the disk, the clock or the Recycle Bin: PrepareIterationAsync is only called with an EMPTY file
 // list and null executor/bin, so every path ends before any I/O (the not-implemented guard or an index/range error).
 

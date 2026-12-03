@@ -5,7 +5,7 @@
 //! (oracle `oracle/W7-03c.cs`).
 //!
 //! Port of `PhotoReview.Benchmarking/BenchmarkWorkloadRunner.cs` (C# baseline d92d6aae). Unit W7-03c, contract
-//! `contracts/W7-03c.md`. Red stage: every stub body is `todo!()`, so each test here fails until the porter implements it.
+//! `contracts/W7-03c.md`.
 //!
 //! Documented skips (not ported here, C# names kept in the report):
 //! - `BenchmarkStatisticsEdgeTests`: `EffectiveImagesPerSample_IsAtLeastOne`, the ranking and phase-result tests (W7-01).
@@ -47,9 +47,7 @@ use serde_json::Value;
 
 use preview_service::{Failure, FakeDecoder, FakePayloadCodec, PixelsCodec, Script};
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Helpers
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// Physical RAM handed to the executor (32 GiB, the same fixed value the W4-14 service tests use).
 const PHYSICAL_MEMORY_BYTES: i64 = 32 * 1024 * 1024 * 1024;
@@ -283,9 +281,7 @@ fn first_samples(mut random: DotNetRandom, count: usize) -> Vec<i32> {
     (0..count).map(|_| random.next()).collect()
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // BenchmarkSelectionGoldenTests
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// Golden values: `new Random(seed)` with the 17/31 string hash of the profile id (recomputed on .NET Framework).
 const GOLDEN_PREVIEW_BALANCED: [i32; 12] = [93, 922, 763, 917, 322, 591, 596, 88, 118, 911, 927, 640];
@@ -320,9 +316,7 @@ fn random_workload_selects_golden_file_indices() {
     assert_eq!(selected, expected);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // BenchmarkStatisticsEdgeTests (ImagesPerSample only)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// C# `ProfileWith(workers, workload)`: the first registry profile of that workload, `Workers` replaced.
 fn profile_with(workers: i32, workload: BenchmarkWorkload) -> BenchmarkProfile {
@@ -384,9 +378,7 @@ fn images_per_sample_agrees_with_selected_indices() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // BenchmarkTrustTests (RunProfile stamping only)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: BenchmarkTrustTests.RunProfileAsync_StampsImagesPerSample
 #[test]
@@ -414,9 +406,7 @@ fn run_profile_with_stamps_images_per_sample() {
     assert_eq!(images_per_sample(&profile, BenchmarkWorkload::FirstFrame, 3), 1);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // BenchmarkEngineTimingTests (setup time excluded)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: BenchmarkEngineTimingTests.RunProfileAsync_SamplesExcludeSetupTime
 #[test]
@@ -467,9 +457,7 @@ fn run_profile_with_samples_exclude_setup_time() {
     assert_eq!(prepared_count.load(Ordering::SeqCst), 3);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // BenchmarkWorkloadRunnerTests (file actions use a real executor, the fake decoder and a recording bin)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: BenchmarkWorkloadRunnerTests.FileActionProfilePerformsItsOwnOperation (action-move)
 #[test]
@@ -835,9 +823,7 @@ fn file_action_native_scratch_race_reports_per_operation_counts() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden-driven tests (tests/golden/*.json)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // Golden: bench-random (oracle `bench-random`, 35 cases: 12 seeds, 23 profile-id texts, 24 draws each).
 #[test]
@@ -1013,9 +999,7 @@ fn golden_bench_prepare_edge_refuses_or_fails_at_prepare() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // New tests (no C# twin)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // New: the not-implemented refusal text is byte-exact for both refused profiles (AGENTS.md: CLI, logs and report use it).
 #[test]
@@ -1200,10 +1184,8 @@ fn file_action_op_maps_ids_and_interleaving() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // W7 repair: verification of BenchmarkWorkloadRunner.PrepareIterationAsync branches that no C# test pins (written from
 // the C# source, no C# twin)
-// ---------------------------------------------------------------------------------------------------------------------
 
 struct Rig {
     // Field order: the executor is disposed before the temp folder goes away.

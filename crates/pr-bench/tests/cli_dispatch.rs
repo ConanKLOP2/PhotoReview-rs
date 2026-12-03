@@ -2,7 +2,7 @@
 //! modes are case sensitive; contract note 1), the usage text, `--benchmark-list-profiles` and the unknown-mode exit code.
 //!
 //! No C# unit tests exist for Program.cs (contract, "Program.cs has no C# unit tests"): every test here is written from the
-//! C# source. Red stage: `classify`, `run`, `write_usage` and `write_profile_list` are `todo!()` in the stub.
+//! C# source.
 
 use pr_bench::cli::backend::{
     BenchmarkBackend, DatasetManifest, PhaseSummary, ProfileCatalog, ProfileInfo, ProfileRun, ProgressLine, ToolError,

@@ -7,8 +7,8 @@
 //! Seams that the C# file reaches through other classes (so this module stays free of cycles):
 //! * `BenchmarkProfiles.Find` + `BenchmarkWorkloadRunner.ImagesPerSample` (W7-01b / W7-03) are reached through the
 //!   [`ImagesPerSampleLookup`] callback that every function needing the derived image count takes.
-//! * `BenchmarkStatistics.Percentile` is `pr_core::diagnostics::bench_stats::percentile` (W1-15, merged).
-//! * The `ReviewMetricsSnapshot` JSON is the `serde::Serialize` impl of W2-17 (merged).
+//! * `BenchmarkStatistics.Percentile` is `pr_core::diagnostics::bench_stats::percentile` (W1-15).
+//! * The `ReviewMetricsSnapshot` JSON is the `serde::Serialize` impl of W2-17.
 
 use std::cmp::Ordering;
 use std::fmt::{self, Write as _};

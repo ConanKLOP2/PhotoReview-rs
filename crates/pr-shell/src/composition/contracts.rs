@@ -36,8 +36,8 @@ impl fmt::Debug for SharedServiceOptions {
     }
 }
 
-// Moved to `pr_app::coordinators::sink_callbacks` (reconciliation D-W8B4X-13, amendment A11) so `pr-platform-win` can implement the
-// factory; re-exported so the 09a/09b names stay valid.
+// Defined in `pr_app::coordinators::sink_callbacks` (D-W8B4X-13, amendment A11) so `pr-platform-win` can implement the
+// factory; re-exported here under the 09a/09b names.
 pub use pr_app::coordinators::sink_callbacks::{
     MainViewModelSinkCallbacks, PresentationSinkFactory, SetCurrentImageCallback,
 };

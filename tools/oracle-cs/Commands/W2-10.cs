@@ -3,9 +3,6 @@ using System.Text.Json.Nodes;
 using PhotoReview.Core.Catalog;
 using PhotoReview.Core.Model;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W2-10
-//     "review-catalog" => Commands.ReviewCatalogTrace(inputs),
 // Needs W2-00.cs (class W2Util).
 
 // W2-10: ReviewCatalog scripted traces (like lru-trace): after EVERY operation the full observable state is recorded.

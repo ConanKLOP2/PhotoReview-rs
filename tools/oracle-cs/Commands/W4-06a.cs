@@ -3,11 +3,6 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Preload;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-06a
-//     "navigation-pace" => Commands.NavigationPaceScript(inputs),
-// WIRING: NavigationPace lives in PhotoReview.Imaging.dll, which tools/oracle-cs/OracleCs.csproj does not reference yet: add
-// <Reference Include="PhotoReview.Imaging"><HintPath>$(CSharpCoreDir)\PhotoReview.Imaging.dll</HintPath></Reference> (same wiring as W4-05a).
 // The clock is a fake tick counter, so the output is deterministic (D19/D27). The output reports Stopwatch.Frequency: the Rust port
 // assumes 10_000_000 and its test asserts the golden's value equals pr_imaging::navigation_pace::TICKS_PER_SECOND.
 

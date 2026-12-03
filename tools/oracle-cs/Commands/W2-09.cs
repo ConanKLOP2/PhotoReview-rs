@@ -2,9 +2,6 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using PhotoReview.Core.Catalog;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W2-09
-//     "snapshot-validator" => Commands.SnapshotValidator(inputs),
 // Needs W2-00.cs (class W2Util).
 
 // W2-09: ExplorerSnapshotValidator.TryValidate / NormalizePath / CanonicalizeFolder / SamePath

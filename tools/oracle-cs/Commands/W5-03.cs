@@ -4,16 +4,6 @@ using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Raw;
 using PhotoReview.Imaging.Raw.Tiff;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-03
-//     "cr2-container" => Commands.Cr2Container(inputs),
-//     "cr2-container-corpus" => Commands.Cr2ContainerCorpus(inputs),
-// Wiring needed (the contract writer did NOT run or wire any of it):
-//   * OracleCs.csproj: a <Reference Include="PhotoReview.Imaging.Raw"> with HintPath $(CSharpCoreDir)\PhotoReview.Imaging.Raw.dll (next to the
-//     Core / Imaging references). Cr2ContainerReader, IRawHeaderSource, SourceRawHeaderSource, RawContainerInfo are public: no InternalsVisibleTo.
-//   * tools/oracle.ps1: build src\PhotoReview.Imaging.Raw\PhotoReview.Imaging.Raw.csproj (references Core + Imaging, embeds AdobeCompat-v2.icc)
-//     into $coreDir like the Imaging project, and add PhotoReview.Imaging.Raw.dll to the "rebuild if missing" check.
-//   * Shared with the other W5 reader oracles: the case builder below (W503Build / W503Jpeg) may be hoisted into a W5 helper file.
 //   * cr2-container-corpus reads PHOTOREVIEW_RAW_CORPUS_DIR (or "corpus_dir" of its input); no directory => zero cases and a note on stderr.
 
 // W5-03: Cr2ContainerReader.CanRead / Read. Every read case runs through the PRODUCTION header source

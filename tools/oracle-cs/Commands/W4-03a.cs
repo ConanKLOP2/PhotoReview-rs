@@ -1,12 +1,7 @@
 using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Metadata;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-03a
-//     "tiff-structure" => Commands.TiffStructureCases(inputs),
-// Needs W2-00.cs (class W2Util). OracleCs.csproj needs a second <Reference Include="PhotoReview.Imaging"> (HintPath
-// $(CSharpCoreDir)\PhotoReview.Imaging.dll): TiffStructure and ExifRational are in PhotoReview.Imaging, not Core;
-// tools/oracle.ps1 must copy that dll next to PhotoReview.Core.dll. Both types are public, no InternalsVisibleTo needed.
+// Needs W2-00.cs (class W2Util).
 
 // W4-03a: TiffStructure. One command, one case per entry. Case = { name, op, ... }; "data" nodes are
 //   { "hex": "49492a00" }                                       exact bytes, or

@@ -3,11 +3,7 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 
 // W8-19g oracle (the F half of the unit): GeneralSettingsPage (the declaration and the static tables; the language picker, the update check and the shell status need a
-// presenter and a window and are covered by fakes in Rust). Uses the shared driver `W819pDeclare` of W8-19d.cs. NOT compiled or run by the writer.
-//
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-19g
-//     "settings-page-general" => Commands.W819gSettingsPageGeneralCases(inputs),
+// presenter and a window and are covered by fakes in Rust). Uses the shared driver `W819pDeclare` of W8-19d.cs.
 //
 // Run against the C# BASELINE d92d6aae (see W8-19d.cs). Inputs (tests/golden-inputs/settings-page-general.json), kinds:
 //   declare   -> see W8-19d.cs ("page": "General").

@@ -1,11 +1,7 @@
 using System.Reflection;
 using System.Text.Json.Nodes;
 
-// W8-19f oracle (the F half of the unit): FilesSettingsPage. Uses the shared driver `W819pDeclare` of W8-19d.cs (same partial class). NOT compiled or run by the writer.
-//
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-19f
-//     "settings-page-files" => Commands.W819fSettingsPageFilesCases(inputs),
+// W8-19f oracle (the F half of the unit): FilesSettingsPage. Uses the shared driver `W819pDeclare` of W8-19d.cs (same partial class).
 //
 // Run against the C# BASELINE d92d6aae (see W8-19d.cs): the HEAD page has the external editors controls that the Rust port does not have yet.
 // Inputs (tests/golden-inputs/settings-page-files.json), kinds:

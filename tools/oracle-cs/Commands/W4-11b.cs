@@ -4,10 +4,6 @@ using System.Text.Json.Nodes;
 using PhotoReview.Core.Catalog;
 using PhotoReview.Imaging.Decoding.Wic;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-11b
-//     "wic-codec-probe" => Commands.WicCodecProbeCases(inputs),
-// Wiring notes (the wiring step does these, this file does not run anything):
 //   * WicCodecAvailability and WicCodecSupport are public; `Probe` and `DecoderEntry` are internal and are reached by
 //     reflection / expression trees below, so no InternalsVisibleTo is needed. Needs no other oracle file.
 //   * Only the pure `Probe` is differential. EnumerateDecoders / HasMediaFoundationDecoder are machine dependent and are

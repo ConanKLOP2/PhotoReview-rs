@@ -3,19 +3,11 @@ using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 using System.Text.Json.Nodes;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-11a
-//     "wic-interop-constants" => Commands.WicInteropConstants(inputs),
-//     "wic-hresult-exception" => Commands.WicHresultException(inputs),
-//     "wic-managed-istream" => Commands.WicManagedIStream(inputs),
-// Wiring needs (the wiring step, not this draft): OracleCs.csproj gets a <Reference Include="PhotoReview.Imaging"> to the
-// baseline PhotoReview.Imaging.dll (same as W4-02a). Everything in WicInterop.cs is `internal`: reached by reflection
+// Everything in WicInterop.cs is `internal`: reached by reflection
 // (Assembly.GetType), so no InternalsVisibleTo is needed. No WIC object is created: the three commands need only the
 // .NET runtime (Marshal, ComWrappers), so the goldens are machine-independent.
 // The IStream calls go through the REAL COM vtable of the ManagedIStream CCW ([GeneratedComClass] via
 // StrategyBasedComWrappers), so the golden records the HRESULT WIC would see, not a managed exception.
-// If GetDelegateForFunctionPointer refuses the CCW entry points on the wiring machine, switch W411aCall to
-// `delegate* unmanaged<...>` and add <AllowUnsafeBlocks>true</AllowUnsafeBlocks> (same results expected).
 
 // W4-11a: WicInterop constants, HRESULT -> .NET exception type, ManagedIStream through its COM vtable.
 static partial class Commands

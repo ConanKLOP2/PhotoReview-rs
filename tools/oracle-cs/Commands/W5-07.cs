@@ -5,18 +5,8 @@ using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Raw;
 using PhotoReview.Imaging.Raw.Tiff;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-07
-//     "raw-arw-reader" => Commands.RawArwReader(inputs, inputPath),
-//
-// WIRING (the wiring step does this; the contract writer did NOT run the oracle):
-//   * tools/oracle.ps1 must also build `src/PhotoReview.Imaging.Raw` from the baseline archive and copy
-//     PhotoReview.Imaging.Raw.dll next to PhotoReview.Core.dll; tools/oracle-cs/OracleCs.csproj gets
-//     `<Reference Include="PhotoReview.Imaging.Raw"><HintPath>$(CSharpCoreDir)\PhotoReview.Imaging.Raw.dll</HintPath></Reference>`.
-//     Every type used below (ArwContainerReader, IRawContainerReader, IRawHeaderSource, RawContainerInfo, EmbeddedPreview,
-//     ExifBlock, RawContainerLimits) is PUBLIC: no reflection. The same wiring serves W5-03..W5-09 (their oracles share it).
 //   * Corpus cases ("kind": "corpus") read real camera files from the gitignored corpus directory: env PHOTOREVIEW_RS_RAW_CORPUS,
-//     else <repo>/tests/fixtures/raw-corpus (the wiring step runs the port of C# tools/fetch-raw-samples.ps1 first; the three ARW
+//     else <repo>/tests/fixtures/raw-corpus (the three ARW
 //     files are pinned by SHA-256 in C# tools/raw-samples.txt). A missing file or a hash mismatch THROWS (fail closed), unless the
 //     case says "optional": true, in which case the golden records {"skipped": true} (D19: then the Rust test has nothing to compare).
 //   * Synthetic cases use the spec builder W507Tiff below, a line port of the test helpers tests/PhotoReview.Imaging.Tests/Raw/Tiff/

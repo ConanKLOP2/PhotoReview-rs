@@ -18,4 +18,3 @@ pr-core.workspace = true
 
 [dev-dependencies]
 pr-test-support.workspace = true
-serde_json.workspace = true

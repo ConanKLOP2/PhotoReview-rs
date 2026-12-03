@@ -1,11 +1,6 @@
 // W2-03: settings-parse-text, settings-store  (SettingsStore.cs)
 //
-// Dispatch lines to add to tools/oracle-cs/Program.cs (inside the `command switch`):
-//     "settings-parse-text" => Commands.SettingsParseText(inputs),
-//     "settings-store" => Commands.SettingsStoreScenarios(inputs),
-//
-// Copy this file to tools/oracle-cs/Commands/W2-03.cs and the inputs to tests/golden-inputs/<command>.json.
-// Output: tests/golden/<command>.json (run tools/oracle.ps1 -Command <command>). Texts are the built-in ENGLISH catalog.
+// Texts are the built-in ENGLISH catalog.
 // settings-store runs the real SettingsStore on a throw-away folder with PhysicalFileSystem (files are created and deleted by the command).
 
 using System.Text;
