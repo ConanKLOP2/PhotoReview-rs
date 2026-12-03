@@ -69,8 +69,8 @@ Packing compares zip file entries to the verified stage and writes SHA256SUMS fo
 exe, DLLs, source archive and zip. The source archive inside the zip is a durable source
 asset; release notes identify its exact upstream name/hash.
 
-Run `tools/dev/test/release-selftest.ps1` and `tools/dev/test/release-workflow-selftest.ps1`
-through the same PowerShell command. Packaging selftests use owned temporary packages
+Run `tools/dev/test/release-selftest.ps1`, `tools/dev/test/release-workflow-selftest.ps1` and
+`tools/dev/test/ci-workflow-selftest.ps1` through the same PowerShell command. Packaging selftests use owned temporary packages
 and substitute PE metadata only; linked PE checks live in `exe_resources`. This does not
 prove native loading or a GUI smoke on a release runner. Selftests contain no real photo
 or Recycle Bin operations. PowerShell smoke and local verification commands must be run
@@ -83,6 +83,19 @@ Create an independently governed Rust release tag only after its commit's latest
 `run_smoke=true`. No tag push triggers publication. API errors, absent checks, a newer
 failed/pending check and an existing release are all fatal. The tagged checkout must
 equal the checked peeled SHA. All action references are pinned.
+
+The workflow has two jobs. `build` (`contents: read`, `checks: read`) validates, checks out
+with `persist-credentials: false`, builds, tests, smokes, packs, and uploads the zip,
+`SHA256SUMS` and the release-notes head as an artifact. `publish` alone has
+`contents: write`; it has no checkout and runs no repository script: it downloads the
+artifact, checks again that the tag still points at the built commit and that no release
+exists, and creates the release. A draft release is visible only to a writing token, so a
+draft with this tag is caught by `publish`, not by `build`.
+
+Known limit (noted in PR #779, not changed): the nightly scheduled CI run reports
+`build-test` as a skipped check run on master's HEAD. The preflight takes the latest
+`build-test` check run, so a commit that has since seen a nightly run is rejected until CI
+is rerun on it.
 
 If the hosted runner cannot create a Direct2D window, run the same staged exe's `--smoke`
 on a maintainer desktop with an isolated data root and paste the command, version/hash,

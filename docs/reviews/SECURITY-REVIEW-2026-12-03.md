@@ -1,6 +1,26 @@
 # Security assessment 2026-12-03
 
-Read-only review of master plus the iOS polish branch (#773). Four finder agents (untrusted media, IPC and network, file safety, unsafe code and supply chain), each followed by a skeptic who tried to refute every finding. Nothing was run or exploited; claims about behaviour inside native DLLs or of other users on the machine are inferences from code. Severity is the verifier's. The text of each finding is kept as the agents wrote it (partly Vietnamese). Nothing here is fixed by this document; owner decisions: P-483 to P-486.
+Read-only review of master plus the iOS polish branch (#773). Four finder agents (untrusted media, IPC and network, file safety, unsafe code and supply chain), each followed by a skeptic who tried to refute every finding. Nothing was run or exploited; claims about behaviour inside native DLLs or of other users on the machine are inferences from code. Severity is the verifier's. The text of each finding is kept as the agents wrote it (partly Vietnamese). Nothing here is fixed by this document; owner decisions: P-483 to P-486. What was fixed afterwards: [Status](#status-after-the-fixes-2026-12-03).
+
+## Status after the fixes (2026-12-03)
+
+Added after the assessment; the finding texts below are unchanged. Behaviour differences from C#: [ADR](../adr/ADR-D-2026-12-03-security-hardening.md).
+
+| id | status | PR | remaining / note |
+|---|---|---|---|
+| unsafe-supply-1, ipc-net-2 | Fixed | #780 | `mfplat.dll` from System32 only; not tried on a Windows N machine |
+| media-1 | Fixed for TurboJPEG | #783 | coefficient memory admission (an estimate); WIC path unchanged |
+| media-2 | Not fixed | none | LibRaw still runs in process |
+| media-3 | Partly fixed | #783 | 96 MiB admission before the thumbnail unpack; no `FullDecodeGate` watchdog |
+| ipc-net-1 | Fixed | #781 | `FILE_FLAG_FIRST_PIPE_INSTANCE`; a squatter can still deny forwarding. Correction: "same as C#" in the table below is wrong, .NET already refuses an existing pipe here (local probe reported in #781) |
+| files-1, files-2 | Fixed (consent) | #782 | question before import; network paths judged by their text |
+| files-3 | Fixed | #780 | full path to `explorer.exe` |
+| files-4 | Fixed | #782 | retry repeats the reparse-point check |
+| unsafe-supply-2 | Partly fixed | #780 | current directory removed; planting in the application folder remains |
+| unsafe-supply-3 | Fixed | #779 | nightly `repo-checks` runs the audit |
+| unsafe-supply-4 | Fixed | #779 | read-only `build` job, separate `publish` job; release workflow not dispatched |
+| unsafe-supply-5 | Not changed | none | known, P-54 |
+| media-4 (refuted) | Comment only | #779 | note in `tools/fetch-release-native.ps1` |
 
 ## Confirmed
 
