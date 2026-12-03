@@ -81,7 +81,9 @@ with bounds; the workflow has job and smoke timeouts.
 Create an independently governed Rust release tag only after its commit's latest
 `build-test` passes. Dispatch **Release PhotoReviewRs** with that existing tag and
 `run_smoke=true`. No tag push triggers publication. API errors, absent checks, a newer
-failed/pending check and an existing release are all fatal. The tagged checkout must
+failed/pending check and an existing release are all fatal. A completed `skipped`
+`build-test` (left by the nightly schedule, which runs only the audit) is ignored: the
+newest other run decides, and a commit with only skipped runs is refused. The tagged checkout must
 equal the checked peeled SHA. All action references are pinned.
 
 If the hosted runner cannot create a Direct2D window, run the same staged exe's `--smoke`
