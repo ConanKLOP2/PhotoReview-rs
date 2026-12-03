@@ -7,12 +7,7 @@ using PhotoReview.Core.FileActions;
 using PhotoReview.Core.Model;
 
 // W3-02 golden package: JournalCompactionPlan.Build and OperationJournal.TryParseTailCommittedMove (C# d92d6aae).
-// Copy to tools/oracle-cs/Commands/W3-02.cs and add these dispatch lines to the `command switch` in tools/oracle-cs/Program.cs
-// (before the `_ =>` line):
-//     // W3-02
-//     "journal-compaction-plan" => Commands.JournalCompactionPlanCases(inputs),
-//     "journal-tail-committed-move" => Commands.JournalTailCommittedMoveCases(inputs),
-// Inputs: tests/golden-inputs/{journal-compaction-plan,journal-tail-committed-move}.json. Pure: no file system, no clock
+// Pure: no file system, no clock
 // (D19: every timestamp is built from a fixed base; the generators use a seeded System.Random, deterministic across runs).
 //
 // Both C# members are internal. TryParseTailCommittedMove returns a public type, so a delegate over its MethodInfo is

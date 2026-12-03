@@ -1,14 +1,9 @@
 using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Pixels;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-16a
-//     "pixel-buffer" => Commands.PixelBufferCases(inputs),
-//     "pixel-ops" => Commands.PixelOpsCases(inputs),
-// Wiring notes (the wiring step does these, this file does not run anything):
-//   * PixelBuffer / PixelOps live in PhotoReview.Imaging.dll (same reference W4-01a and W4-02a need). Only public API is
+//   * PixelBuffer / PixelOps live in PhotoReview.Imaging.dll. Only public API is
 //     used (GetRow, TryGetSpan, Address), so no AllowUnsafeBlocks and no InternalsVisibleTo are needed.
-//   * Needs no other oracle file. The existing W4-02a golden `orientation-pixels` already proves the pixel PLACEMENT
+//   * The existing W4-02a golden `orientation-pixels` already proves the pixel PLACEMENT
 //     (source ids) for 3x2 .. odd sizes; this file adds layouts, tile-crossing sizes, byte hashes and the buffer/alpha rules.
 
 // W4-16a: PixelBuffer.Allocate / GetRow / TryGetSpan / Dispose, PixelOps.ApplyOrientation / IsFullyOpaque / HasAlpha.

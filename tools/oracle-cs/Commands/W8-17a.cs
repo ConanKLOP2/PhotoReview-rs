@@ -5,21 +5,11 @@ using System.Text.RegularExpressions;
 using PhotoReview.Shell.Win32.Startup;
 
 // W8-17a oracle (the F half of the unit): ShellLaunch.Parse (+ ShellInstanceNames.Prefix) and ShellErrorLog (Format, Append, Configure/Report/CurrentPath, constants) of the
-// baseline. NOT compiled or run by the writer (the lead does). DpiAwarenessBootstrap and ForwardedOpenHandler cannot be reached from the oracle (their seams
+// baseline. DpiAwarenessBootstrap and ForwardedOpenHandler cannot be reached from the oracle (their seams
 // IDpiAwarenessNative / IForwardedOpenTarget are `internal` interfaces of the Shell.Win32 assembly, which the oracle can neither implement nor proxy): their expectations
 // are hand-written from DpiAwarenessBootstrapTests / ForwardedOpenHandlerTests (see contracts/W8-17a.md).
 //
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-17a
-//     "shell-launch" => Commands.W817aShellLaunchCases(inputs),
-//     "shell-error-log" => Commands.W817aShellErrorLogCases(inputs),
-// Wiring (the lead does this, the writer does not run the oracle): OracleCs.csproj, inside the existing `<ItemGroup Condition="'$(CSharpSrcDir)' != ''">` (the W7-03d / W8-18b
-// pattern), add three baseline files compiled into the oracle as they are (nothing copied by hand):
-//     <Compile Include="$(CSharpSrcDir)\src\PhotoReview.App.Shared\LaunchArguments.cs" Link="cs-baseline\LaunchArguments.cs" />
-//     <Compile Include="$(CSharpSrcDir)\src\PhotoReview.Shell.Win32\Startup\ShellLaunch.cs" Link="cs-baseline\ShellLaunch.cs" />
-//     <Compile Include="$(CSharpSrcDir)\src\PhotoReview.Shell.Win32\Startup\ShellErrorLog.cs" Link="cs-baseline\ShellErrorLog.cs" />
-// LaunchArguments is `internal static` in App.Shared and ShellLaunch/ShellErrorLog are `internal` in Shell.Win32: compiled here they are visible to the oracle assembly.
-// ShellLaunch.cs uses only System.IO and `LaunchArguments`; ShellErrorLog.cs only System.IO/Text/Globalization.
+// LaunchArguments, ShellLaunch and ShellErrorLog are `internal`: their baseline files are compiled into the oracle (OracleCs.csproj).
 //
 // Determinism: CurrentCulture is Invariant. The tokens "$ROOT" (a fresh temp root with the folder "photos", the folder "photos\sub", the files "a.jpg" and "photos\b.jpg"),
 // "$DRIVE" (the root's drive designator, for example "C:") and "$DRIVEROOT" (for example "C:\") in an input are replaced by the oracle; outputs never contain them expanded

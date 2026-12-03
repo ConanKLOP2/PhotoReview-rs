@@ -3,7 +3,6 @@
 //! over `tests/golden/cli-tool-path-guard.json` (inputs in `tests/golden-inputs/cli-tool-path-guard.json`; oracle `oracle/W7-03d.cs`).
 //!
 //! Port of `tools/PhotoReview.Benchmark.Cli/ToolPathGuard.cs` (C# baseline d92d6aae). Unit W7-03d, contract `contracts/W7-03d.md`.
-//! Red stage: every stub body is `todo!()`, so each test here fails until the porter implements it.
 //!
 //! Porting notes: the C# tests call `PerfSession.ValidatePaths`; here the same trees are checked against
 //! `ensure_cache_directory` with the photo folder, the output directory and both app data folders as the protected set.

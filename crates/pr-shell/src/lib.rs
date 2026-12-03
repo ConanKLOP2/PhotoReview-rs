@@ -4,7 +4,7 @@
 
 pub mod composition;
 
-/// Wave 8 batch B6 composition root and production dialog adapter (W8-17c; 17d/17e append theirs): see `startup/mod.rs`.
+/// Wave 8 batch B6 composition root, production dialog adapter and start-up (W8-17c..17e): see `startup/mod.rs`.
 #[cfg(windows)]
 pub mod startup;
 

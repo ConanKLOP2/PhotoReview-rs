@@ -4,11 +4,7 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 
 // W8-19l oracle (the F half of the unit): which page and control own each refused field, what Save (TrySaveAll) shows for a valid and for a refused form, and what Export and
-// Import ask of the file dialog and show to the user. NOT compiled or run by the writer (the lead does).
-//
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-19l
-//     "settings-dialog-apply" => Commands.W819lSettingsDialogApplyCases(inputs),
+// Import ask of the file dialog and show to the user.
 //
 // Needs W8-19j.cs (the window-less dialog driver and the two DispatchProxy recorders) and W8-10b.cs (`SettingsFrom`). Build and run against the C# BASELINE d92d6aae. The
 // recorders implement the `internal` interfaces IDialogWarningSink and IShellFileDialog through System.Reflection.DispatchProxy (see W8-18v.cs for the fallback if the runtime

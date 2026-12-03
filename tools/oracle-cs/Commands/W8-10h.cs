@@ -3,17 +3,6 @@
 // BenchmarkProfileItem (Name, Description), BenchmarkResultRow (CellTexts, StatusText) and the private
 // BenchmarkResultRow.MillisecondsText (reached by reflection, like the W8-01a oracle; no C# repo edit).
 //
-// Destination: tools/oracle-cs/Commands/W8-10h.cs (this draft is moved there by the lead).
-//
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     "benchmark-presentation" => Commands.W810hBenchmarkPresentationCases(inputs),
-//
-// Wiring (the lead does this, the writer does not run the oracle):
-//   * tools/oracle-cs/OracleCs.csproj: Reference to PhotoReview.App.Shared.dll (HintPath $(CSharpCoreDir)), as for W8-01a.
-//   * tools/oracle.ps1: App.Shared is built into $coreDir (same edit as W8-01a).
-//   * Inputs: contracts/W8-10h.md golden-inputs/benchmark-presentation.json -> tests/golden-inputs/.
-//     Output: tests/golden/benchmark-presentation.json (run tools/oracle.ps1 -Command benchmark-presentation).
-//
 // Conventions (shared with W8-01a.cs): every case object is the input case with an "expected" field added; a number may be
 // the strings "NaN", "Infinity", "-Infinity"; culture is pinned to Invariant; texts are the built-in ENGLISH catalog (the
 // oracle never switches the ambient Localizer). No clock, no cwd, no temp paths.

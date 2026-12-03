@@ -4,15 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Raw;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-11c
-//     "raw-exif" => Commands.RawExifCases(inputs),
-//     "raw-exif-corpus" => Commands.RawExifCorpus(inputs),
-// Needs W4-03b.cs (the private-static helper `ExifSummaryNode` of the same partial class). OracleCs.csproj needs the
-// <Reference Include="PhotoReview.Imaging.Raw"> that W5-02a adds (HintPath $(CSharpCoreDir)\PhotoReview.Imaging.Raw.dll) next to the
-// PhotoReview.Imaging reference of W4-03b. Every type used here is public (RawExif, RawContainerInfo, RawFormat, ExifBlock,
-// IRawHeaderSource, RawContainerLimits, EmbeddedPreview): no InternalsVisibleTo, no reflection.
-// Output goes to tests/golden/raw-exif.json; inputs are golden-inputs/raw-exif.json.
+// Needs W4-03b.cs (the private-static helper `ExifSummaryNode` of the same partial class).
 
 // W5-11c: RawExif.TryReadExif. Command raw-exif: (block selection, clamping, merge rules, `complete`).
 //   Case = { name, format, source:{length, parts:[{at, hex}]}, blocks:[{offset, length, is_tiff, ifd_is_exif}], fail_reads?:[int] }

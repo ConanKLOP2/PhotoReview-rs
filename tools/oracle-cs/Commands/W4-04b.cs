@@ -2,11 +2,7 @@ using System.Globalization;
 using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Metadata;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-04b
-//     "exif-query" => Commands.ExifQuery(inputs),
-// Needs a <Reference Include="PhotoReview.Imaging"> in tools/oracle-cs/OracleCs.csproj (and tools/oracle.ps1 copying
-// PhotoReview.Imaging.dll next to PhotoReview.Core.dll). Uses only public API (ExifQueryInterpreter.Read, ExifSummary).
+// Uses only public API (ExifQueryInterpreter.Read, ExifSummary).
 
 // W4-04b: ExifQueryInterpreter.Read
 static partial class Commands

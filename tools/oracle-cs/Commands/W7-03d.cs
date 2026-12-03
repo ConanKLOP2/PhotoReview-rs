@@ -9,23 +9,9 @@ using PhotoReview.Benchmarking;
 using PhotoReview.Core.Catalog;
 using PhotoReview.Core.Model;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W7-03d
-//     "cli-arguments" => Commands.CliArguments(inputs),
-//     "cli-tool-path-guard" => Commands.CliToolPathGuard(inputs),
-//     "cli-dataset-plan" => Commands.CliDatasetPlan(inputs),
-//     "cli-process" => Commands.CliProcess(inputs),
 // Needs W2-00.cs (class W2Util).
 //
-// Wiring (lead, once; this file does not change the C# repo):
-//  1. tools/oracle-cs/OracleCs.csproj: add `<Reference Include="PhotoReview.Benchmarking"><HintPath>$(CSharpCoreDir)\PhotoReview.Benchmarking.dll</HintPath></Reference>`
-//     and compile the two INTERNAL classes of the CLI project into the oracle (they only need Core + Benchmarking):
-//       <Compile Include="$(CSharpSrcDir)\tools\PhotoReview.Benchmark.Cli\BenchmarkCliArguments.cs" Link="cs-baseline\BenchmarkCliArguments.cs" />
-//       <Compile Include="$(CSharpSrcDir)\tools\PhotoReview.Benchmark.Cli\ToolPathGuard.cs" Link="cs-baseline\ToolPathGuard.cs" />
-//     (tools/oracle.ps1 already extracts the baseline into $work\src; add `src\PhotoReview.Benchmarking` to its `dotnet build` list and pass
-//     -p:CSharpSrcDir=<$work\src>). Nothing is copied by hand: the oracle runs the baseline source.
-//  2. `cli-process` runs the real baseline executable: tools/oracle.ps1 builds `tools\PhotoReview.Benchmark.Cli` (Release, WPF app graph, slow)
-//     into $work\cli and sets PHOTOREVIEW_ORACLE_BENCH_CLI to its PhotoReview.Benchmark.Cli.exe. Without the variable the command throws.
+// `cli-process` runs the real baseline executable named by PHOTOREVIEW_ORACLE_BENCH_CLI; without the variable the command throws.
 //
 // W7-03d: BenchmarkCliArguments, ToolPathGuard, the dataset step of RunCliBenchmarksAsync (Program.cs) and the process level behaviour of Program.cs.
 static partial class Commands

@@ -4,13 +4,9 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 
 // W8-19a oracle (the F half of the unit): SettingsPageCatalog (ImplementedKeys, PendingKeys, IsComplete, CreatePages) and SettingsPresenter.PageTitle / .Pages, plus the
-// PendingSettingsPage placeholder. Nothing here opens a window or touches the OS. NOT compiled or run by the writer (the lead does).
+// PendingSettingsPage placeholder. Nothing here opens a window or touches the OS.
 //
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-19a
-//     "settings-catalog" => Commands.W819aSettingsCatalogCases(inputs),
-//
-// Wiring: none beyond the line above. OracleCs.csproj already references PhotoReview.dll (Shell.Win32, assembly name "PhotoReview") and PhotoReview.App.Shared.dll; every
+// Every
 // type used here is `internal` and is reached by reflection (as W8-18d), so no InternalsVisibleTo and no change to the C# repo. CurrentCulture = Invariant; the default
 // localizer is English (as W8-18b).
 //

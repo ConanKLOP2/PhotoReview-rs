@@ -4,9 +4,6 @@ using System.Text.Json.Nodes;
 using PhotoReview.Core.Abstractions;
 using PhotoReview.Core.FileActions;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W2-08
-//     "destination-policy" => Commands.DestinationPolicy(inputs),
 // Needs W2-00.cs (class W2Util).
 
 // W2-08: ActionDestinationPolicy.Validate / ValidatePickedFolder / ValidateNoEscapeViaReparsePoint

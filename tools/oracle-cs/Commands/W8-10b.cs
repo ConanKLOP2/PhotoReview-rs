@@ -6,19 +6,8 @@ using PhotoReview.Core.Model;
 using PhotoReview.Core.Settings;
 
 // W8-10b golden generator (contract: contracts/W8-10b.md, "Golden package").
-// NOT RUN by the writer; the lead wires and runs it.
-//
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W8-10b (presenters, App.Shared)
-//     "settings-field-map" => Commands.SettingsFieldMapCases(inputs),
-//
-// Link lines for tools/oracle-cs/OracleCs.csproj (CSharpSrcDir set by tools/oracle.ps1). The three App.Shared files are compiled
-// as they are, so the `internal` members are called directly:
-//     <Compile Include="$(CSharpSrcDir)\src\PhotoReview.App.Shared\Presenters\SettingsFieldMap.cs" Link="cs-baseline\SettingsFieldMap.cs" />
-//     <Compile Include="$(CSharpSrcDir)\src\PhotoReview.App.Shared\Presenters\SettingsFormState.cs" Link="cs-baseline\SettingsFormState.cs" />
-//     <Compile Include="$(CSharpSrcDir)\src\PhotoReview.App.Shared\Presenters\ActionListJson.cs" Link="cs-baseline\ActionListJson.cs" />
-// Their closure (LanguageOption from Localization, ShortcutKeyName from Services, and the ReviewAction/Tr sources) is linked the same
-// way, one file per compile error; never copy code. Core (ContextMenuItems, ShortcutKeyCanonical, PerformanceOptions) is referenced.
+// SettingsFieldMap, SettingsFormState, ActionListJson and their closure are compiled into the oracle as they are (OracleCs.csproj),
+// so the `internal` members are called directly.
 //
 // Semantics (deterministic, machine-independent):
 //  * Settings are built from `new AppSettings()` and then every key of the case is set by reflection (enums by member name, flags

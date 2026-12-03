@@ -1,5 +1,5 @@
 //! Port of the FIELDS of `PhotoReview.Shell.Win32/Startup/ShellStartup.cs` lines 108-135 (baseline `7eaee2a2`): the state that the C# `ShellStartup` object carries through the start-up and the
-//! shutdown. Unit W8-17d owns this file and declares EVERY field of both units (17e must not need to add one; if it does it appends to this file, after 17d is merged). Contract:
+//! shutdown. Units W8-17d and W8-17e. Contract:
 //! `contracts/W8-17d.md`.
 //!
 //! One `Rc<StartupState>` lives on the UI thread for the whole run. The C# object had `lock`-free fields touched from the UI thread plus a few `Interlocked.Exchange` ones (`_main`,
@@ -38,7 +38,7 @@ pub type EarlyDecodeSlot = Arc<Mutex<Option<StartupTask<Option<EarlyDecodePlan>>
 
 /// C# `ShellStartup` instance fields. See the module doc.
 pub struct StartupState {
-    // ---- given by `run` (17e) ----------------------------------------------------------------------------------------------------------------------------------------
+    // given by `run` (17e)
     /// C# `_args`.
     pub(super) args: Vec<String>,
     /// C# `_launch`.
@@ -61,7 +61,7 @@ pub struct StartupState {
     pub(super) router: Rc<ForwardedOpenRouter>,
     /// C# `_placementStore = new()`: `JsonWindowPlacementStore::new(Arc::new(PhysicalFileSystem), Arc::new(Win32MonitorLayout))`.
     pub(super) placement_store: Arc<JsonWindowPlacementStore>,
-    // ---- phase one (17d) ----------------------------------------------------------------------------------------------------------------------------------------------
+    // phase one (17d)
     /// C# `_services` (the host half): `None` before `servicesBuilt` and after the shutdown.
     pub(super) services: RefCell<Option<Rc<ShellServices>>>,
     /// C# `_services` (the shared graph half).
@@ -78,7 +78,7 @@ pub struct StartupState {
     pub(super) early_decode: EarlyDecodeSlot,
     /// Shared single-use placement handle: the worker takes it for prediction, otherwise the context takes it.
     pub(super) placement_load: Arc<Mutex<Option<pr_app::windowing::contracts::PrefetchHandle>>>,
-    // ---- phase two, run and shutdown (17e) --------------------------------------------------------------------------------------------------------------------------
+    // phase two, run and shutdown (17e)
     /// C# `_main`. A SHARED slot of an `Rc<MainWindow>`: the owner closures of the dialogs, the forwarded-open target and the overlay view model hold a `Weak` of the SLOT, read "no window"
     /// as `0` / "closing", and CLONE the `Rc<MainWindow>` out of it (a short borrow) before they call the window, because a call may open a modal dialog and the window may be closed and the slot
     /// emptied while it runs (D-W8B6-28). The shutdown calls `MainWindow::dispose()` (idempotent) and then drops the slot's `Rc`.

@@ -10,10 +10,6 @@ using PhotoReview.Core.Model;
 // W3-04 golden package: FileActionService.ExecuteAsync / ExecuteGroupAsync (C# d92d6aae,
 // src/PhotoReview.Core/FileActions/FileActionService.cs) end to end: result records, the journal lines it writes (byte text),
 // the disk afterwards, the Recycle Bin calls and the order of every mutating call.
-// Copy to tools/oracle-cs/Commands/W3-04.cs and add this dispatch line to the `command switch` in tools/oracle-cs/Program.cs
-// (before the `_ =>` line):
-//     // W3-04
-//     "file-action-scenarios" => Commands.FileActionScenarios(inputs),
 // Inputs: tests/golden-inputs/file-action-scenarios.json (regenerate with contracts/drafts-w3/W3-04/tools/gen_golden_inputs.py).
 // Self-contained (no W2Util). Runs on an in-memory disk and an in-memory bin: it never touches a real file, folder or the
 // real Recycle Bin. Deterministic (D19): fixed clock, no cwd-dependent output, GUIDs replaced by <id1>, <id2>, ... in order of

@@ -6,22 +6,7 @@ using PhotoReview.App.Input;
 using PhotoReview.App.Viewport;
 using PhotoReview.App.ViewModels;
 
-// Destination: tools/oracle-cs/Commands/W8-01a.cs (this draft is moved there by the lead).
-//
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W8-01a
-//     "viewport-state" => Commands.W801aViewportStateCases(inputs),
-//     "arrow-pan" => Commands.W801aArrowPanCases(inputs),
-//     "viewport-snapshot-text" => Commands.W801aSnapshotTextCases(inputs),
-//     "viewport-values" => Commands.W801aViewportValuesCases(inputs),
-//
-// Wiring (the lead does this, the writer does not run the oracle):
-//   * tools/oracle-cs/OracleCs.csproj: add a Reference to PhotoReview.App.Shared.dll (HintPath $(CSharpCoreDir)).
-//     App.Shared targets net10.0-windows and has PackageReferences (CommunityToolkit.Mvvm, Microsoft.Extensions.DependencyInjection):
-//     their DLLs must also sit next to oracle-cs.exe (see the open questions of the contract).
-//   * tools/oracle.ps1: add 'PhotoReview.App.Shared.dll' to $requiredDlls and, after the Imaging builds, build
-//         src\PhotoReview.App.Shared\PhotoReview.App.Shared.csproj -c Release -o $coreDir
-//     (ViewportState and ArrowPanRule are `internal`: they are reached by reflection, the C# repo is not touched).
+// ViewportState and ArrowPanRule are `internal`: they are reached by reflection (the C# repo is not touched).
 //
 // Conventions (shared with Perf.cs and W1-15.cs):
 //   * Inputs: a double is a JSON number, or one of the strings "NaN", "Infinity", "-Infinity", "-0".

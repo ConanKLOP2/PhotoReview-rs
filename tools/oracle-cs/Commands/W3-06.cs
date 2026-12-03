@@ -3,9 +3,6 @@ using PhotoReview.Core.Abstractions;
 using PhotoReview.Core.FileActions;
 using PhotoReview.Core.Model;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W3-06
-//     "recovery-retry" => Commands.RecoveryRetry(inputs),
 // Standalone: does not use W2Util. Never touches the real Recycle Bin or the real disk: everything runs on the scripted
 // in-memory W306Fs / W306Bin below. Deterministic (D19): two fixed clocks, no real time, no temp folder.
 

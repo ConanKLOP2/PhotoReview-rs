@@ -8,18 +8,8 @@ using PhotoReview.Core.Model;
 using PhotoReview.Core.Settings;
 
 // W8-10a golden generator (contract: contracts/W8-10a.md, "Golden package").
-// NOT RUN by the writer; the lead wires and runs it.
-//
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W8-10a (Presenters: Action Profiles and the action list JSON)
-//     "action-list-json" => Commands.ActionListJsonCases(inputs),
-//     "action-profiles" => Commands.ActionProfilesCases(inputs),
-//     "action-profiles-io" => Commands.ActionProfilesIoCases(inputs),
-//
 // "vi" reads the languages folder through Commands.FormatInputsDir, which W8-02b sets in Program.cs (same folder, same rule).
-// Build: tools/oracle.ps1 builds PhotoReview.App.Shared from the archive (the same way it builds Imaging.Raw, D55) and
-// copies it next to oracle-cs.exe; OracleCs.csproj references it. The presenter and ActionListJson are `internal`, so they
-// are reached by reflection (public static or public instance members of internal types). The C# repo is not touched.
+// The presenter and ActionListJson are `internal`, so they are reached by reflection (the C# repo is not touched).
 //
 // Golden semantics (deterministic, machine-independent):
 //  * Language: "en" = BuiltInCatalog.EnglishLocalizer; "vi" = LanguageLoader over assets/languages (vi.json, English

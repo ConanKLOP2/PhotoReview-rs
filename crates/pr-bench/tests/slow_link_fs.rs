@@ -1,5 +1,5 @@
-//! Red tests for W7-02a: `pr_bench::slow_link_fs` (port of `PhotoReview.Benchmarking/SlowLinkFileSystem.cs`, C# baseline
-//! d92d6aae). Every test fails through `todo!()` until the implementation lands. No test sleeps for real: time goes
+//! W7-02a: `pr_bench::slow_link_fs` (port of `PhotoReview.Benchmarking/SlowLinkFileSystem.cs`, C# baseline
+//! d92d6aae). No test sleeps for real: time goes
 //! through [`FakeTime`] or [`ParkingTime`], except the golden `limiter-consume-immediate` cases, which use the real clock
 //! and never sleep (they only check that nothing waits).
 
@@ -625,9 +625,7 @@ fn two_entries() -> Vec<(PathBuf, Option<FileStat>)> {
     ]
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // 1. Limiter, fake clock, exact sleeps (NEW)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn limiter_rejects_non_positive_rate() {
@@ -793,9 +791,7 @@ fn limiter_is_shared_between_streams() {
     assert_eq!(time.total(), ms(20), "20 bytes at 1000 B/s");
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // 2. Throttled stream (NEW)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn throttled_read_returns_inner_bytes_and_meters_them() {
@@ -882,9 +878,7 @@ fn dropping_the_stream_drops_the_inner_stream() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // 3. Decorator, fake clock and RecordingFs (C# SlowLinkFileSystemTests + NEW)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn enumerate_readable_applies_latency_per_entry() {
@@ -1195,9 +1189,7 @@ fn open_read_shared_wraps_only_with_a_limiter() {
     assert!(time.slept().is_empty(), "an open error charges nothing");
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // 4. Golden `slow-link-fs` (NEW, required; 29 cases, see tests/golden-inputs/slow-link-fs.json)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn golden_limiter_ctor() {

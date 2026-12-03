@@ -5,14 +5,8 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 
 // W8-18s oracle (BenchmarkDialog: the row colours of the result grid, the profile list text and badge, the static text colours; the F half of the unit).
-// NOT compiled against the baseline or run by the writer (the lead does).
 //
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-18s
-//     "dialog-benchmark-results" => Commands.W818sBenchmarkResultsCases(inputs),
-//
-// Wiring (the lead does this; nothing new if W8-18r is wired): the same assembly references as W8-18r (PhotoReview, PhotoReview.App.Shared, PhotoReview.Benchmarking,
-// PhotoReview.Core). Everything is reached by reflection; no InternalsVisibleTo and no change to the C# repo.
+// Everything is reached by reflection; no InternalsVisibleTo and no change to the C# repo.
 //
 // How the dialog is obtained: BenchmarkDialog is built with its real constructor (as in W8-18r: ImmediateUiScheduler, a session factory that returns null, every other
 // argument null); no window is created. The result rows are added to `Presenter.Rows` (an ObservableCollection nobody listens to before OnInitialized). The private

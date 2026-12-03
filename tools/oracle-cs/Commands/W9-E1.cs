@@ -1,8 +1,5 @@
 // W9-E1: external-editor-rules  (Core/Settings/ExternalEditor.cs: ExternalEditor + ExternalEditors, baseline 7eaee2a2)
 //
-// Dispatch line in tools/oracle-cs/Program.cs (inside the `command switch`, W9 block):
-//     "external-editor-rules" => Commands.W9E1ExternalEditorRulesCases(inputs),
-//
 // Inputs: tests/golden-inputs/external-editor-rules.json  { "cases": [ ... ] }. Output: tests/golden/external-editor-rules.json.
 // Every case has "kind" and "name"; the output copies both and adds the result fields.
 //   kind "constants"                                          -> max_editors, default_arguments, legacy_editor_id

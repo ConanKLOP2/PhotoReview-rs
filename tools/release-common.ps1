@@ -45,21 +45,3 @@ function Remove-ReleaseScratch([string]$Path, [string]$Parent) {
     if (-not $resolved.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe scratch cleanup path' }
     if (Test-Path -LiteralPath $resolved) { Remove-Item -LiteralPath $resolved -Recurse -Force }
 }
-function Invoke-ReleaseProcess([string]$FilePath, [string[]]$Arguments, [int]$TimeoutSeconds = 120) {
-    $scratch = Join-Path ([IO.Path]::GetTempPath()) ('pr-release-process-' + [guid]::NewGuid().ToString('N'))
-    [void][IO.Directory]::CreateDirectory($scratch)
-    try {
-        $stdout = Join-Path $scratch 'stdout'; $stderr = Join-Path $scratch 'stderr'
-        $process = Start-Process -FilePath $FilePath -ArgumentList $Arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-        $handle = $process.Handle
-        if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
-            # Only this invocation's child is owned here.
-            $process.Kill(); $process.WaitForExit()
-            throw "Process exceeded $TimeoutSeconds seconds: $FilePath"
-        }
-        $process.WaitForExit()
-        Get-Content -LiteralPath $stdout
-        Get-Content -LiteralPath $stderr
-        if ($process.ExitCode -ne 0) { throw "Process exited $($process.ExitCode): $FilePath" }
-    } finally { Remove-ReleaseScratch $scratch ([IO.Path]::GetTempPath()) }
-}

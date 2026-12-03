@@ -10,13 +10,6 @@ using PhotoReview.Imaging.Decoding;
 using PhotoReview.Imaging.Metadata;
 using PhotoReview.Imaging.Raw;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-12b
-//     "raw-decoder-core" => Commands.RawDecoderCore(inputs),
-//     "raw-decoder-fallback" => Commands.RawDecoderFallback(inputs),
-// Needs a Reference to PhotoReview.Imaging.Raw.dll in OracleCs.csproj (the wiring step adds it; same note as W5-01b/W5-11a).
-// Everything used here is public API of PhotoReview.Imaging(.Raw) and PhotoReview.Core: no reflection.
-//
 // W5-12b: RawDecoder driven by scripted fakes (container reader, inner decoder, thumbnail fallback, full decoder, source
 // reader) over synthetic files. One engine, two commands: raw-decoder-core (W5-12b1: identity, cache, ReadInfo, Decode
 // composition, preview range read) and raw-decoder-fallback (W5-12b2: next-best preview, ORF thumbnail, no-preview path,

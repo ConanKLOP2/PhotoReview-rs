@@ -6,11 +6,7 @@ using System.Text.Json.Nodes;
 
 // W8-19j oracle (the pure half of the unit; the plan says N, the contract adds this table test): the frame of SettingsDialog without a window: the template items, the ids
 // and the page id arithmetic, the constants, the page order and the Ctrl+Tab decision. Also holds the SHARED driver of W8-19k, W8-19l and W8-19m (`W819jNewDialog`, `W819jGet`,
-// `W819jCall`, the two DispatchProxy classes): they are `partial class Commands`, keep this file when the others are present. NOT compiled or run by the writer (the lead does).
-//
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-19j
-//     "settings-dialog-frame" => Commands.W819jSettingsDialogFrameCases(inputs),
+// `W819jCall`, the two DispatchProxy classes): they are `partial class Commands`, keep this file when the others are present.
 //
 // IMPORTANT: build and run the oracle against the C# BASELINE d92d6aae (a worktree of the C# repo at that sha): the C# HEAD has more controls on the Files page and more
 // Shortcuts rows. W8-10b.cs (`SettingsFrom`, the private `new AppSettings()` + overrides helper of the same partial class) must be present.

@@ -5,13 +5,9 @@ using Microsoft.Extensions.DependencyInjection;
 
 // W8-17c oracle (the F half of the unit): WHICH services the baseline shell composition root registers, in which order and with which lifetime. The Rust root has no DI
 // container, so the golden is the checklist that `pr_shell::startup::composition_root::ShellServices` is mapped against (a test compares the list of host-provided
-// registrations with a hand-written map `csharp type -> Rust field`). NOT compiled or run by the writer (the lead does).
+// registrations with a hand-written map `csharp type -> Rust field`).
 //
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-17c
-//     "shell-composition-registrations" => Commands.W817cRegistrationsCases(inputs),
-// Wiring (the lead does this): none for the csproj. OracleCs.csproj already references PhotoReview.dll (assembly "PhotoReview" = PhotoReview.Shell.Win32) and
-// Microsoft.Extensions.DependencyInjection (W8-18o). `ShellCompositionRoot`, `ShellHostServices`, `ShellPresentationHub` and `Win32UiDispatcher` are `internal` and reached by
+// `ShellCompositionRoot`, `ShellHostServices`, `ShellPresentationHub` and `Win32UiDispatcher` are `internal` and reached by
 // reflection (no InternalsVisibleTo, no change to the C# repo). The `Win32UiDispatcher` creates its hidden message window on the calling thread (the C# test does the same
 // in its constructor); the service provider is NEVER built, so no service is resolved and no dialog, window or GPU object is created.
 //

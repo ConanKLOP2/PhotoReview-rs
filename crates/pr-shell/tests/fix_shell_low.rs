@@ -1,4 +1,4 @@
-//! Review fixes L4 and L8 of `ST-SHELL-REVIEW-2026-10-31` (lane fix-shell-low). New tests, no C# twin.
+//! Review fixes L4 and L8 of `ST-SHELL-REVIEW-2026-10-31`. New tests, no C# twin.
 #![cfg(windows)]
 use std::ffi::OsString;
 use std::path::PathBuf;

@@ -3,11 +3,6 @@ using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Decoding;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-01c
-//     "decoder-exceptions" => Commands.DecoderExceptions(inputs),
-// Needs a Reference to PhotoReview.Imaging.dll in OracleCs.csproj (the wiring step adds it; today only Core is referenced).
-
 // W4-01c: the three decoder exception types (default messages, ctor forms, base-type facts).
 static partial class Commands
 {

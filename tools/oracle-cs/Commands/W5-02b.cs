@@ -2,12 +2,6 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Raw;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-02b
-//     "jpeg-marker-probe" => Commands.JpegMarkerProbeCases(inputs),
-// Wiring: tools/oracle-cs/OracleCs.csproj needs one more reference next to PhotoReview.Imaging:
-//     <Reference Include="PhotoReview.Imaging.Raw"><HintPath>$(CSharpCoreDir)\PhotoReview.Imaging.Raw.dll</HintPath></Reference>
-// and tools/oracle.ps1 must copy PhotoReview.Imaging.Raw.dll into the baseline build folder (the same step that copies the others).
 // JpegMarkerProbe is `internal` (InternalsVisibleTo only lists test projects), so it is called by reflection.
 
 // W5-02b: JpegMarkerProbe.TryReadLossyFrame over synthetic byte ranges.

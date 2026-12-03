@@ -9,14 +9,6 @@ using PhotoReview.Imaging.Caching;
 using PhotoReview.Imaging.Decoding;
 using PhotoReview.Imaging.Pixels;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-10b
-//     "thumbnail-cache-key" => Commands.ThumbnailCacheKey(inputs),
-//     "thumbnail-disk-decode" => Commands.ThumbnailDiskDecode(inputs),
-//
-// WIRING (the wiring step does this; the contract writer did NOT run it):
-//   * tools/oracle-cs/OracleCs.csproj: `<Reference Include="PhotoReview.Imaging"><HintPath>$(CSharpCoreDir)\PhotoReview.Imaging.dll</HintPath></Reference>`
-//     (same line W4-02b needs; tools/oracle.ps1 copies the baseline PhotoReview.Imaging.dll next to PhotoReview.Core.dll).
 //   * `thumbnail-cache-key` is pure (no file, no clock, no cwd: every input path is absolute, D19).
 //   * `thumbnail-disk-decode` runs the real WIC (ThumbnailCache.DecodeDiskThumbnail with PixelBufferImageCodec, the Win32 build's
 //     codec). It writes each case's bytes to a fresh temp file, decodes, deletes the file. Generate twice and diff (D27):

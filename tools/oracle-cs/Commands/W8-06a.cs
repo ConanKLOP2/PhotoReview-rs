@@ -8,17 +8,6 @@ using System.Text.Json.Nodes;
 using PhotoReview.App.ViewModels;
 using PhotoReview.Core.Model;
 
-// Destination: tools/oracle-cs/Commands/W8-06a.cs (this draft is moved there by the lead).
-//
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W8-06a
-//     "viewer-state-trace" => Commands.W806aViewerStateTraceCases(inputs),
-//     "viewer-step-zoom" => Commands.W806aStepZoomCases(inputs),
-//     "viewer-display-size" => Commands.W806aDisplaySizeCases(inputs),
-//
-// Wiring (the lead does this, the writer does not run the oracle):
-//   * Same as W8-01a: PhotoReview.App.Shared.dll must be referenced and built into $coreDir (ViewerState is in App.Shared
-//     and needs CommunityToolkit.Mvvm next to oracle-cs.exe). The C# repo is not touched.
 //   * ViewerState and its public members are reached directly. ViewerState.CalculateStepZoom is `internal static` and is
 //     reached by reflection (NonPublic | Static).
 //

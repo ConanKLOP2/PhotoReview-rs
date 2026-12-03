@@ -7,16 +7,7 @@ using PhotoReview.Imaging;
 using PhotoReview.Imaging.Decoding;
 using PhotoReview.Imaging.Preload;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W7-03b
-//     "bench-profile-scope" => Commands.BenchProfileScope(inputs),
-//     "bench-windowed-target" => Commands.BenchWindowedTarget(inputs),
-// WIRING (done by the lead, not by a porter; this file does not run before that):
-//   * tools/oracle-cs/OracleCs.csproj: add a Reference to PhotoReview.Benchmarking.dll (HintPath $(CSharpCoreDir)\PhotoReview.Benchmarking.dll);
-//     tools/oracle.ps1: build src/PhotoReview.Benchmarking from the baseline archive and copy PhotoReview.Benchmarking.dll next to the other
-//     assemblies (it references PhotoReview.Core/Imaging/Platform.Windows; only the static BenchmarkProfileScope and the internal
-//     WindowedPreloadTarget are touched here, so Platform.Windows only has to be loadable, not used).
-//   * The C# repo is never edited: WindowedPreloadTarget is `internal` (InternalsVisibleTo is only granted to PhotoReview.Integration.Tests), so
+// The C# repo is never edited: WindowedPreloadTarget is `internal` (InternalsVisibleTo is only granted to PhotoReview.Integration.Tests), so
 //     it is built and driven by REFLECTION, like the internals of W4-15b.
 // Determinism: only absolute virtual paths (never touched on disk: the cache keys come from the entries' own length/write time), no clock, no
 // temp path. Relative paths are forbidden in the inputs (Path.GetFullPath would read the process directory).

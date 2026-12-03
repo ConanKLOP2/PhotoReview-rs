@@ -4,16 +4,6 @@ using PhotoReview.Benchmarking;
 using PhotoReview.Core.Diagnostics;
 using PhotoReview.Core.Model;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W7-01b
-//     "benchmark-profiles" => Commands.BenchmarkProfilesCases(inputs),
-//     "benchmark-metrics-since" => Commands.BenchmarkMetricsSinceCases(inputs),
-// Wiring (the lead does this, the writer does not run the oracle):
-//   * tools/oracle-cs/OracleCs.csproj: add
-//         <Reference Include="PhotoReview.Benchmarking"><HintPath>$(CSharpCoreDir)\PhotoReview.Benchmarking.dll</HintPath></Reference>
-//   * tools/oracle.ps1: add 'PhotoReview.Benchmarking.dll' to $requiredDlls and, after the Imaging build, build
-//         src\PhotoReview.Benchmarking\PhotoReview.Benchmarking.csproj -c Release -o $coreDir
-//     (it references Core, Imaging, Platform.Windows and PerfAnalysis; all land in $coreDir).
 // No ambient state: nothing reads the clock, the cwd or the file system.
 
 // W7-01b: BenchmarkProfiles (All / Runnable / Find / IsNotImplemented) and BenchmarkMetrics.Since

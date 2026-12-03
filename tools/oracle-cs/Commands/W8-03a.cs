@@ -2,25 +2,7 @@ using System.Drawing;
 using System.Text.Json.Nodes;
 using PhotoReview.App.Windowing;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W8-03a
-//     "window-placement-rules" => Commands.WindowPlacementRulesCases(inputs),
-//     "window-placement-visibility" => Commands.WindowPlacementVisibilityCases(inputs),
-//     "window-placement-json" => Commands.WindowPlacementJsonCases(inputs),
-//
-// Wiring (the lead does this, the writer did not run the oracle):
-//  1. tools/oracle-cs/OracleCs.csproj, inside the existing `<ItemGroup Condition="'$(CSharpSrcDir)' != ''">` (the W7-03d pattern: the five
-//     baseline files are compiled into the oracle UNMODIFIED, so the internal types ScreenRect / IMonitorLayout / WindowPlacementVisibility
-//     and the internal statics Serialize / Deserialize are used directly, no reflection, no InternalsVisibleTo, nothing copied by hand):
-//       <Compile Include="$(CSharpSrcDir)\src\PhotoReview.App.Shared\Windowing\WindowingContracts.cs" Link="cs-baseline\WindowingContracts.cs" />
-//       <Compile Include="$(CSharpSrcDir)\src\PhotoReview.App.Shared\Windowing\MonitorLayout.cs" Link="cs-baseline\MonitorLayout.cs" />
-//       <Compile Include="$(CSharpSrcDir)\src\PhotoReview.App.Shared\Windowing\WindowPlacementVisibility.cs" Link="cs-baseline\WindowPlacementVisibility.cs" />
-//       <Compile Include="$(CSharpSrcDir)\src\PhotoReview.App.Shared\Windowing\WindowPlacementJsonContext.cs" Link="cs-baseline\WindowPlacementJsonContext.cs" />
-//       <Compile Include="$(CSharpSrcDir)\src\PhotoReview.App.Shared\Windowing\JsonWindowPlacementStore.cs" Link="cs-baseline\JsonWindowPlacementStore.cs" />
-//     FullscreenController.cs (W8-03b) is NOT needed. The oracle project already has AllowUnsafeBlocks (MonitorLayout.cs uses LibraryImport
-//     and a function pointer) and the SDK's System.Text.Json source generator (WindowPlacementJsonContext).
-//     tools/oracle.ps1 needs no new build step: $work\src is already extracted and passed as -p:CSharpSrcDir.
-//  2. Compile-checked by the writer in a scratch project against %TEMP%\pr-oracle\<sha>\src (the same five files + this file); not run.
+// The baseline Windowing files are compiled into the oracle UNMODIFIED (OracleCs.csproj), so the internal types are used directly.
 // No ambient state in the OUTPUT: no clock, cwd or temp path is written. `read_raw_*` cases create and delete a private temp file or folder.
 // Exceptions appear as `"threw": "<type name>"`; messages are not compared.
 //

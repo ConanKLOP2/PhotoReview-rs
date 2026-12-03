@@ -5,9 +5,6 @@ using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 
 // W9-E2 oracle (ExternalEditorsDialog; baseline PhotoReview commit 7eaee2a2).
-// Dispatch line in tools/oracle-cs/Program.cs (inside the command switch, after W9-E7):
-//     // Commands\Commands\W9-E2
-//     "dialog-external-editors" => Commands.W9E2ExternalEditorsDialogCases(inputs),
 // The internal dialog is reached by reflection; ExternalEditor is a public Core type reached by reflection too.
 // Its real constructor builds items but creates no window. The bare instance for layout arithmetic has _avgCharWidth,
 // _lineHeight and _childHosts initialized like W8-18q; no window is created.

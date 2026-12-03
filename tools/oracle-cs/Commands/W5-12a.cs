@@ -2,11 +2,7 @@ using System.Text.Json.Nodes;
 using PhotoReview.Core.Abstractions;
 using PhotoReview.Imaging.Raw;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-12a
-//     "raw-header-source-io" => Commands.RawHeaderSourceIo(inputs),
-// Needs the <Reference Include="PhotoReview.Imaging.Raw"> that W5-02a / W5-01b add to OracleCs.csproj. Every type used here is public
-// (SourceRawHeaderSource, IRawHeaderSource is not needed, ISourceReader, SourceReadPriority). Self-contained: no other oracle file.
+// Self-contained: no other oracle file.
 // The block/budget arithmetic over a healthy MemoryStream is NOT repeated here: that is W5-01b's `raw-header-budget`, which the
 // file-backed Rust source must pass too. This command covers what that one cannot: constructor behaviour, a stream that returns
 // short chunks, ends before its declared length or throws, and Dispose.

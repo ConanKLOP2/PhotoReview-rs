@@ -1,6 +1,6 @@
 //! W1-21: the `--perf-analyze` pipeline (`PerfAnalyze.cs`, `NaNAsNullDoubleConverter.cs`).
 //!
-//! The end-to-end tests drive `pr_perf::analyze::run` (units W1-16..W1-20 are merged; all tests run).
+//! The end-to-end tests drive `pr_perf::analyze::run`.
 
 use std::fs;
 use std::path::Path;

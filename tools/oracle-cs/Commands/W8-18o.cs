@@ -3,15 +3,9 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 
-// W8-18o oracle (the F half of the secondary window port): which windows the Win32 port and the router claim to run. NOT compiled or run by the writer (the lead
-// does).
+// W8-18o oracle (the F half of the secondary window port): which windows the Win32 port and the router claim to run.
 //
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-18o
-//     "secondary-window-supports" => Commands.W818oSupportsCases(inputs),
-//
-// Wiring (the lead does this): OracleCs.csproj already references PhotoReview.dll (assembly "PhotoReview" = PhotoReview.Shell.Win32) and
-// Microsoft.Extensions.DependencyInjection (the PackageReference added for App.Shared). The port, the router and the enum are `internal` and reached by
+// The port, the router and the enum are `internal` and reached by
 // reflection: no InternalsVisibleTo and no change to the C# repo.
 //
 // Nothing here creates a window or shows a dialog: the port is constructed with an empty service provider and only `Supports`, `OpenCount`, `IsBenchmarkOpen` and

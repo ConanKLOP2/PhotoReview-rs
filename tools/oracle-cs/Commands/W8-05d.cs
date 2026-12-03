@@ -6,17 +6,7 @@ using System.Text.Json.Nodes;
 using PhotoReview.App.Input;
 using PhotoReview.Core.Model;
 
-// Destination: tools/oracle-cs/Commands/W8-05d.cs (this draft is moved there by the lead).
-//
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     "shortcut-router" => Commands.W805dShortcutRouterCases(inputs),
-//
-// Wiring (the lead does this, the writer does not run the oracle):
-//   * tools/oracle-cs/OracleCs.csproj references PhotoReview.App.Shared.dll, as for W8-01a. ShortcutRouter, KeyId,
-//     KeyModifiers and ReviewCommand are public in App.Shared; AppSettings, ShortcutMappings, ReviewAction and
-//     FileOperationType are public in PhotoReview.Core. ShortcutMappings' setters are reached by reflection, so the
-//     property names of the input file are the C# names.
-//   * Inputs: tests/golden-inputs/shortcut-router.json. Output: tests/golden/shortcut-router.json.
+// ShortcutMappings' setters are reached by reflection, so the property names of the input file are the C# names.
 //
 // Output (deterministic, no clock, cwd or file reads):
 //   * kind "resolve": one case per (fixture, key pair, modifier mask, state). The count is

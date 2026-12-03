@@ -4,7 +4,7 @@
 //! `tests/golden/cli-arguments.json` (inputs in `tests/golden-inputs/cli-arguments.json`; oracle `oracle/W7-03d.cs`).
 //!
 //! Port of `tools/PhotoReview.Benchmark.Cli/BenchmarkCliArguments.cs` (C# baseline d92d6aae). Unit W7-03d, contract
-//! `contracts/W7-03d.md`. Red stage: every stub body is `todo!()`, so each test here fails until the porter implements it.
+//! `contracts/W7-03d.md`.
 //!
 //! Documented skips (not ported here): `RawDecoderBenchmark_IterationsValid/Invalid` (RawDecoderBenchmark) and
 //! `PerfSession_SourceBytesCache_*` (PerfSession): other tools of the C# project (contract, "NOT here").

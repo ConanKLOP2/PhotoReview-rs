@@ -5,11 +5,7 @@ using PhotoReview.Core.Catalog;
 using PhotoReview.Imaging;
 using PhotoReview.Imaging.Preload;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-07a
-//     "ram-budget-scalar" => Commands.RamBudgetScalar(inputs),
-//     "ram-budget-estimate" => Commands.RamBudgetEstimate(inputs),
-// WIRING: RamBudgetPolicy lives in PhotoReview.Imaging.dll (reference as in oracle/W4-05a.cs). Pure and deterministic (D19/D27);
+// Pure and deterministic (D19/D27);
 // GetPhysicalMemoryBytes and the internal FolderEstimateCache are NOT exercised (OS value / internal type: Rust unit tests only).
 
 // W4-07a: RamBudgetPolicy

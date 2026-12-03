@@ -7,10 +7,7 @@ using PhotoReview.Core.Diagnostics;
 using PhotoReview.Imaging;
 using PhotoReview.Imaging.Preload;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-15a
-//     "preload-policy" => Commands.PreloadPolicy(inputs),
-// WIRING: needs the PhotoReview.Imaging.dll reference (see the W4-05a header). PreloadScheduler's pure members are
+// PreloadScheduler's pure members are
 // `internal static` (ParseDiagWorkers, InPreloadWindow, ResumeCheckDelay) or `private` (IsStillWanted, CurrentShape,
 // EvaluateResume, the consts); the C# repo is never edited, so this file reaches them by REFLECTION
 // (BindingFlags.NonPublic). The four `*-log`/`f0`/`fill-limit` sections evaluate the C# interpolated strings and the

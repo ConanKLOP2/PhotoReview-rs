@@ -1,11 +1,4 @@
 // W2-12 golden package: SessionStore / SessionJsonContext (C# d92d6aae).
-// Copy to tools/oracle-cs/Commands/W2-12.cs and add these dispatch lines to the `command switch` in tools/oracle-cs/Program.cs
-// (before the `_ =>` line):
-//     // W2-12
-//     "session-key" => Commands.SessionKeyCases(inputs),
-//     "session-json-write" => Commands.SessionJsonWriteCases(inputs),
-//     "session-json-read" => Commands.SessionJsonReadCases(inputs),
-// Inputs: tests/golden-inputs/{session-key,session-json-write,session-json-read}.json (ready to copy from golden-inputs/).
 using System.Globalization;
 using System.Reflection;
 using System.Text;

@@ -2,17 +2,6 @@ using System.Globalization;
 using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Metadata;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-03b
-//     "exif-parser" => Commands.ExifParserCases(inputs),
-//
-// Wiring needs (do these in the wiring step, not here):
-//   * OracleCs.csproj: add <Reference Include="PhotoReview.Imaging"> with a HintPath to the baseline build of
-//     PhotoReview.Imaging.dll (tools/oracle.ps1 must copy it next to PhotoReview.Core.dll). Only PUBLIC members are
-//     used below (TryParseJpeg, TryParseTiffBlock x2, TryReadOrientationFromJpeg, TryReadOrientation), so no
-//     InternalsVisibleTo is needed. PhotoReview.Imaging targets net10.0-windows (WPF-free for Metadata), same as the oracle.
-//   * Output goes to tests/golden/exif-parser.json; inputs are golden-inputs/exif-parser.json.
-
 // W4-03b: ExifParser (JPEG marker walk, TIFF IFD0 + Exif IFD reader, orientation reader)
 static partial class Commands
 {

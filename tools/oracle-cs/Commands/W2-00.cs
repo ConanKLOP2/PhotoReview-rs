@@ -8,9 +8,7 @@ using PhotoReview.Core.FileActions;
 using PhotoReview.Core.Localization;
 using PhotoReview.Core.Model;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W2-00 (shared .NET Path helpers) -- this file is ALSO required by every other W2-*.cs oracle file (helpers W2Util)
-//     "dotnet-path" => Commands.DotnetPath(inputs),
+// W2-00 (shared .NET Path helpers): also required by every other W2-*.cs oracle file (helpers W2Util).
 
 // W2-00: dotnet-path. System.IO.Path (Windows) behaviours the Wave 2 catalog/file-action units depend on.
 static class W2Util

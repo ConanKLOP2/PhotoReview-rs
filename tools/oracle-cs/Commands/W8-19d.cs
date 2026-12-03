@@ -4,16 +4,12 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 
 // W8-19d oracle (the F half of the unit): DiagnosticsSettingsPage and PerformanceSettingsPage, plus the SHARED page driver `W819pDeclare` that the oracle files of
-// W8-19e..19i also use (they are all `partial class Commands`; keep this file when the others are present). NOT compiled or run by the writer (the lead does).
-//
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-19d
-//     "settings-pages-diag-perf" => Commands.W819dSettingsPagesCases(inputs),
+// W8-19e..19i also use (they are all `partial class Commands`; keep this file when the others are present).
 //
 // IMPORTANT: build and run the oracle against the C# BASELINE d92d6aae (a worktree of the C# repo at that sha). The C# HEAD has more controls on the Files page
 // (external editors), two more Shortcuts rows and a different Mouse menu list; the Rust port is at the baseline.
 //
-// Wiring: none beyond the line above. The pages and the builder are `internal` and are reached by reflection (PhotoReview.dll is referenced), as W8-19c. The default
+// The pages and the builder are `internal` and are reached by reflection (PhotoReview.dll is referenced), as W8-19c. The default
 // localizer is English. `W819cDump` and `W819cType` of W8-19c.cs (same partial class, `private`) are reused.
 //
 // Inputs (tests/golden-inputs/settings-pages-diag-perf.json), "cases": [ { "name", "kind", ... } ], kinds:

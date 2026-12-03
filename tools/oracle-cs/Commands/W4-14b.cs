@@ -6,11 +6,7 @@ using PhotoReview.Imaging;
 using PhotoReview.Imaging.Caching;
 using PhotoReview.Imaging.Decoding;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-14b
-//     "preview-service-sequence" => Commands.PreviewServiceSequence(inputs),
-// Wiring notes (the wiring step does these, this file does not run anything):
-//   * Needs PhotoReview.Imaging.dll referenced by OracleCs.csproj (same step as W4-01a) and W4-01a.cs (W401Describe).
+//   * Needs W4-01a.cs (W401Describe).
 //   * Real temp files (created, given fixed last-write times, deleted at the end); a scripted fake decoder; the disk
 //     cache is DISABLED (the disk path is W4-14c's, tested there with a fake payload codec). Every operation is awaited
 //     before the next one: no concurrency, so the counters are deterministic. Decode milliseconds and the EWMA are

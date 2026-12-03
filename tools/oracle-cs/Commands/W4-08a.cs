@@ -2,13 +2,7 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-08a
-//     "atomic-cache-file" => Commands.AtomicCacheFileCases(inputs),
-// Wiring notes (the wiring step does these, this file does not run anything):
-//   * AtomicCacheFile is `internal static` in PhotoReview.Imaging.dll (see also the W4-01a note: oracle.ps1 must build Imaging
-//     and OracleCs.csproj must reference it). It is reached by reflection below, so no InternalsVisibleTo is needed.
-//   * Needs no other oracle file.
+// AtomicCacheFile is `internal static` in PhotoReview.Imaging.dll; it is reached by reflection below.
 
 // W4-08a: AtomicCacheFile.WriteAsync (5-argument overload with the temp-path seam) on a real temp tree.
 static partial class Commands

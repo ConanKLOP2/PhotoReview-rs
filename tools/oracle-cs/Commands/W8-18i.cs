@@ -4,14 +4,9 @@ using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 
 // W8-18i oracle (the F half of the unit; kinds "style" and "constants" are also read by W8-18h and W8-18j): the dialog-unit arithmetic, the button row width and the
-// window style words of the NativeDialog base class. NOT compiled or run by the writer (the lead does).
+// window style words of the NativeDialog base class.
 //
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-18i
-//     "dialog-layout" => Commands.W818iDialogLayoutCases(inputs),
-//
-// Wiring (the lead does this; nothing new if W8-15b / W8-18d are wired): OracleCs.csproj already references PhotoReview.dll (assembly "PhotoReview" =
-// PhotoReview.Shell.Win32). Every type used here is `internal` and is reached by reflection, so no InternalsVisibleTo and no change to the C# repo is needed.
+// Every type used here is `internal` and is reached by reflection, so no InternalsVisibleTo and no change to the C# repo is needed.
 //
 // How a window-less NativeDialog is obtained: RuntimeHelpers.GetUninitializedObject(typeof(ListDialog)) allocates the object WITHOUT running any constructor or
 // field initializer, then the private fields the arithmetic reads are set by reflection: _avgCharWidth, _lineHeight and (so that Item(id) can loop over it) an empty

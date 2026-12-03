@@ -9,11 +9,6 @@ using PhotoReview.Core.FileActions;
 
 // W3-03 golden package: OperationJournal.ReconcilePendingOperations (incl. the ADR 0003 "older builds" downgrade guard) and
 // JournalStartupRecovery.RunAsync (C# d92d6aae).
-// Copy to tools/oracle-cs/Commands/W3-03.cs and add these dispatch lines to the `command switch` in tools/oracle-cs/Program.cs
-// (before the `_ =>` line):
-//     // W3-03
-//     "journal-reconcile" => Commands.JournalReconcile(inputs),
-//     "journal-startup-recovery" => Commands.JournalStartupRecoveryCases(inputs),
 // Inputs: tests/golden-inputs/{journal-reconcile,journal-startup-recovery}.json (regenerate with
 // contracts/drafts-w3/W3-03/tools/gen_golden_inputs.py). Self-contained (no W2Util). Touches no real file: the journal and the
 // photos live in an in-memory IFileSystem (DispatchProxy), so the output depends only on the inputs (D19).

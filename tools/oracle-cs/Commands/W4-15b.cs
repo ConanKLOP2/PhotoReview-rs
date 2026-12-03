@@ -9,10 +9,7 @@ using PhotoReview.Imaging;
 using PhotoReview.Imaging.Decoding;
 using PhotoReview.Imaging.Preload;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-15b
-//     "preload-scheduler-script" => Commands.PreloadSchedulerScript(inputs),
-// WIRING: needs the PhotoReview.Imaging.dll reference (see the W4-05a header). The test seams of PreloadScheduler are
+// The test seams of PreloadScheduler are
 // `internal` (ResumedRunForTests, ResumesForTests, PreloadedKeyCountForTests, TrackedLifetimeCounts); the C# repo is
 // never edited, so they are read by REFLECTION.
 //

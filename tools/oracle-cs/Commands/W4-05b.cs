@@ -3,15 +3,7 @@ using PhotoReview.Core.Settings;
 using PhotoReview.Imaging;
 using PhotoReview.Imaging.Preload;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-05b
-//     "preload-order" => Commands.PreloadOrder(inputs),
-//     "preload-window" => Commands.PreloadWindowCases(inputs),
-//     "preload-options" => Commands.PreloadOptionsDefaults(inputs),
-// WIRING: PreloadWindow / PreloadOrderService / PreloadOptions live in PhotoReview.Imaging.dll, which tools/oracle-cs/OracleCs.csproj
-// does not reference yet (same wiring as W4-05a: <Reference Include="PhotoReview.Imaging"> + tools/oracle.ps1 copies the baseline
-// build output). AppSettings comes from PhotoReview.Core.dll (already referenced). All three commands are pure and deterministic
-// (D19/D27). Do NOT run the oracle in the contract step.
+// AppSettings comes from PhotoReview.Core.dll. All three commands are pure and deterministic (D19/D27).
 
 // W4-05b: PreloadOrderService.Build, PreloadWindow, PreloadOptions defaults
 static partial class Commands
