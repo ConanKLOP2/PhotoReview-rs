@@ -129,15 +129,21 @@ pub fn adobe_rgb_profile() -> &'static [u8] {
 /// already tagged (`has_embedded_icc` is false for such input) => message `"Adobe RGB preview is not a valid JPEG stream."`.
 /// Order of checks: tagged => return; then the SOI check; then the profile length check.
 pub fn ensure_adobe_rgb_profile(jpeg: Vec<u8>) -> Result<Vec<u8>, RawHeaderError> {
-    if has_embedded_icc(&jpeg) {
-        return Ok(jpeg);
+    Ok(insert_missing_adobe_rgb_profile(&jpeg)?.unwrap_or(jpeg))
+}
+
+/// [`ensure_adobe_rgb_profile`] on a borrowed input (same checks, same order, same errors): `None` when `jpeg` already
+/// carries an ICC profile (nothing is allocated, the caller keeps its buffer), else the new buffer with the profile.
+pub(crate) fn insert_missing_adobe_rgb_profile(jpeg: &[u8]) -> Result<Option<Vec<u8>>, RawHeaderError> {
+    if has_embedded_icc(jpeg) {
+        return Ok(None);
     }
     if jpeg.len() < 2 || jpeg.first() != Some(&0xFF) || jpeg.get(1) != Some(&0xD8) {
         return Err(RawHeaderError::invalid_data(
             "Adobe RGB preview is not a valid JPEG stream.",
         ));
     }
-    insert_icc_app2(&jpeg, adobe_rgb_profile())
+    insert_icc_app2(jpeg, adobe_rgb_profile()).map(Some)
 }
 
 /// The injection step of [`ensure_adobe_rgb_profile`] with an explicit profile (C# has it inline; split so the unreachable
