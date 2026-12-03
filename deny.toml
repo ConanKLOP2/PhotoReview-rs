@@ -15,6 +15,11 @@ confidence-threshold = 0.93
 allow = ["MIT", "Apache-2.0", "Unlicense", "Unicode-3.0"]
 exceptions = []
 
+# The workspace crates are proprietary (root LICENSE) and unpublished (publish = false), so
+# only third-party licences are checked against the allow list.
+[licenses.private]
+ignore = true
+
 [bans]
 # Cargo.lock currently contains syn 2.0.119 and 3.0.9; denying duplicates fails this graph before review.
 multiple-versions = "warn"
