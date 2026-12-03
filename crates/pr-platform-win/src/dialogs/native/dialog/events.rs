@@ -187,7 +187,6 @@ impl NativeDialog {
     }
 
     /// C# `IsEdit(hwnd)` (private static): class name is `Edit`. `0` -> `false`. Reads at most 8 UTF-16 units.
-    #[allow(dead_code)] // W8-18k's WM_CTLCOLORSTATIC handler calls this after its stub is ported.
     pub(super) fn is_edit(hwnd: Hwnd) -> bool {
         hwnd != 0 && crate::win32::comctl::user32::get_class_name(hwnd).is_some_and(|name| class_name_is(&name, "Edit"))
     }

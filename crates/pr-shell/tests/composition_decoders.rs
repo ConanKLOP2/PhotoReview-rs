@@ -341,7 +341,7 @@ fn is_libraw_needed_is_not_called_when_libraw_is_available() {
 }
 
 fn fallback() -> LibRawPreviewFallback {
-    LibRawPreviewFallback::new(Arc::new(UnreachableLibRaw))
+    LibRawPreviewFallback::new(Arc::new(UnreachableLibRaw), deps().memory_info)
 }
 
 // C#: LibRawPreviewFallbackTests.ReadJpegThumbnail_NonOrfFormat_ThrowsNotSupportedWithoutOpeningTheFile
@@ -400,7 +400,7 @@ fn read_jpeg_thumbnail_orf_corpus_file_returns_complete_jpeg() {
     let Some(path) = std::env::var_os("PHOTOREVIEW_RS_RAW_CORPUS_ORF") else {
         return; // corpus absent
     };
-    let fallback = LibRawPreviewFallback::new(Arc::new(pr_libraw::decoder::NativeLibRaw));
+    let fallback = LibRawPreviewFallback::new(Arc::new(pr_libraw::decoder::NativeLibRaw), deps().memory_info);
 
     let thumbnail = fallback
         .read_jpeg_thumbnail(&path.to_string_lossy(), RawFormat::Orf)
@@ -418,11 +418,102 @@ fn read_jpeg_thumbnail_orf_corpus_file_returns_complete_jpeg() {
 fn read_jpeg_thumbnail_missing_orf_file_throws_invalid_data_from_lib_raw() {
     let temp = pr_test_support::TempRoot::new("libraw-fallback-missing");
     let missing = temp.join("absent.orf");
-    let fallback = LibRawPreviewFallback::new(Arc::new(pr_libraw::decoder::NativeLibRaw));
+    let fallback = LibRawPreviewFallback::new(Arc::new(pr_libraw::decoder::NativeLibRaw), deps().memory_info);
 
     let error = fallback
         .read_jpeg_thumbnail(&missing.to_string_lossy(), RawFormat::Orf)
         .expect_err("the file does not exist");
 
     assert!(matches!(error, DecodeError::InvalidData { .. }), "{error:?}");
+}
+
+/// A handle that opens anything and must be refused before `unpack_thumb` (every other call panics).
+struct RefusedThumbnailLibRaw;
+
+impl LibRawApi for RefusedThumbnailLibRaw {
+    fn init(&self) -> Result<Box<dyn LibRawSession>, DecodeError> {
+        Ok(Box::new(OpenOnlySession))
+    }
+
+    fn format_error(&self, error_code: i32) -> String {
+        format!("LibRaw error {error_code}")
+    }
+}
+
+struct OpenOnlySession;
+
+impl LibRawSession for OpenOnlySession {
+    fn set_progress_handler(&mut self, _: pr_core::sync::CancelToken) {}
+    fn open_wfile(&mut self, _: &std::ffi::OsStr) -> i32 {
+        0
+    }
+    fn set_output_color(&mut self, _: i32) {
+        unreachable!()
+    }
+    fn set_output_bps(&mut self, _: i32) {
+        unreachable!()
+    }
+    fn set_no_auto_bright(&mut self, _: i32) {
+        unreachable!()
+    }
+    fn try_set_use_camera_wb(&mut self, _: i32, _: i32, _: i32) -> bool {
+        unreachable!()
+    }
+    fn open_buffer(&mut self, _: pr_imaging::decode_types::SourceBytes) -> i32 {
+        unreachable!()
+    }
+    fn unpack(&mut self) -> i32 {
+        unreachable!()
+    }
+    fn unpack_thumb(&mut self) -> i32 {
+        panic!("the thumbnail must not be unpacked without headroom")
+    }
+    fn dcraw_process(&mut self) -> i32 {
+        unreachable!()
+    }
+    fn adjust_sizes_info_only(&mut self) -> i32 {
+        unreachable!()
+    }
+    fn iwidth(&self) -> i32 {
+        unreachable!()
+    }
+    fn iheight(&self) -> i32 {
+        unreachable!()
+    }
+    fn raw_width(&self) -> i32 {
+        unreachable!()
+    }
+    fn raw_height(&self) -> i32 {
+        unreachable!()
+    }
+    fn decoder_name(&self) -> Option<String> {
+        unreachable!()
+    }
+    fn raw_structure(&self) -> Option<pr_libraw::memory_guard::RawStructure> {
+        unreachable!()
+    }
+    fn make_mem_image(&mut self) -> Result<Box<dyn pr_libraw::decoder::ProcessedImage>, i32> {
+        unreachable!()
+    }
+    fn make_mem_thumb(&mut self) -> Result<Box<dyn pr_libraw::decoder::ProcessedImage>, i32> {
+        unreachable!()
+    }
+}
+
+// New (SECURITY-REVIEW-2026-12-03 media-3): the composed fallback admits memory before the thumbnail is unpacked.
+#[test]
+fn read_jpeg_thumbnail_orf_without_headroom_is_refused_before_unpacking() {
+    let fallback = LibRawPreviewFallback::new(
+        Arc::new(RefusedThumbnailLibRaw),
+        Arc::new(|| MemoryInfo {
+            total_available: 1,
+            load: 0,
+        }),
+    );
+
+    let error = fallback
+        .read_jpeg_thumbnail(r"Z:\x.orf", RawFormat::Orf)
+        .expect_err("no headroom");
+
+    assert!(matches!(error, DecodeError::InvalidOperation { .. }), "{error:?}");
 }

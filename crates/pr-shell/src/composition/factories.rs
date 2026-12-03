@@ -118,6 +118,7 @@ pub fn create_raw_decoder(
     deps: &DecoderDeps,
 ) -> RawDecoder {
     let fallback_api = Arc::clone(&deps.libraw_api);
+    let fallback_memory = Arc::clone(&deps.memory_info);
     let decoder_codec = Arc::clone(&deps.codec);
     let decoder_api = Arc::clone(&deps.libraw_api);
     let decoder_memory = Arc::clone(&deps.memory_info);
@@ -126,7 +127,12 @@ pub fn create_raw_decoder(
         Arc::clone(&deps.source_reader),
         source_bytes_cache,
         &super::decoders::libraw_probe(),
-        &move || -> Arc<dyn RawPreviewFallback> { Arc::new(LibRawPreviewFallback::new(Arc::clone(&fallback_api))) },
+        &move || -> Arc<dyn RawPreviewFallback> {
+            Arc::new(LibRawPreviewFallback::new(
+                Arc::clone(&fallback_api),
+                Arc::clone(&fallback_memory),
+            ))
+        },
         &move || -> Arc<dyn ImageDecoder> {
             Arc::new(
                 LibRawDecoder::new(

@@ -19,7 +19,6 @@ use crate::win32::{api::user32, dialog_native, messages, startup};
 
 /// Lifecycle state (C# `_used`, `_owner`, `_ownerDisabled`, `_done`, `_modeless`, `_cleanedUp`, `_result`, `_hwnd`, `_laidOut`, `_loop`, `_filter`,
 /// `_closedCallback`, and the `GCHandle _self` as `self_cookie`).
-#[allow(dead_code)] // W8-18i and W8-18k consume laid_out and cleaned_up after their stubs are ported.
 pub(super) struct ModalState {
     /// C# `_hwnd`.
     pub(super) hwnd: Cell<Hwnd>,

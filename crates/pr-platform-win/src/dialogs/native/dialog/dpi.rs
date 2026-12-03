@@ -174,7 +174,6 @@ impl NativeDialog {
     }
 
     /// C# `DpiFor(hwnd)`: `effective_dpi(hwnd != 0 ? get_dpi_for_window(hwnd) : 0, get_dpi_for_system())`.
-    #[allow(dead_code)] // Dialog creation in the later 18j slice obtains its initial DPI here.
     pub(super) fn dpi_for(hwnd: Hwnd) -> u32 {
         effective_dpi(
             if hwnd == 0 { 0 } else { user32::get_dpi_for_window(hwnd) },
