@@ -18,6 +18,7 @@ Every tool has a docs file and, where marked, a Claude Code skill in `.claude/sk
 | `unsafe-audit.sh` (+ `.py`, `.baseline`) `unsafe` hygiene scan | [docs/unsafe-audit.md](docs/unsafe-audit.md) | `/unsafe-audit` |
 | `doc-links.py` markdown link and path checker | (header of the script) | `/doc-links` |
 | Release helpers: `fetch-release-native.ps1`, `verify-release-native.ps1`, `stage-release.ps1`, `pack-release.ps1`, `check-release-workflow.ps1` under `tools/` | [release runbook](../../docs/RELEASING.md); selftests [release-selftest.ps1](test/release-selftest.ps1), [release-workflow-selftest.ps1](test/release-workflow-selftest.ps1) | none |
+| Nightly schedule of `ci.yml`: static check that it runs the dependency advisory audit and nothing else | selftest [ci-workflow-selftest.ps1](test/ci-workflow-selftest.ps1) | none |
 | Checklist skills without a script: after a merge, Codex quota | `.claude/skills/*/SKILL.md` | `/post-merge`, `/codex-quota` |
 | `agents-check.sh` validate `.claude/agents/*.md` and the `.agents/skills` copies | [docs/agents-check.md](docs/agents-check.md) | none |
 | `pre-pr.sh` checks before a PR (markers, BOM, fmt/clippy per changed crate, audits, NOT-RUN list) | [docs/pre-pr.md](docs/pre-pr.md) | `/pre-pr` |

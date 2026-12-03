@@ -17,18 +17,23 @@ on:
         required: false
         type: string
 
+# Read-only by default. Only the publish job may write, and it runs no repository code, build script or built binary.
 permissions:
-  contents: write
-  checks: read
+  contents: read
 
 concurrency:
   group: release-${{ inputs.tag }}
   cancel-in-progress: false
 
 jobs:
-  release:
+  build:
     runs-on: windows-latest
     timeout-minutes: 40
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      sha: ${{ steps.validate.outputs.sha }}
     steps:
       - name: Validate tag, CI, and absence of release
         id: validate
@@ -71,6 +76,8 @@ jobs:
         with:
           ref: refs/tags/${{ inputs.tag }}
           fetch-depth: 0
+          # Build scripts, tests and the smoke run must not find a token in the git config.
+          persist-credentials: false
 
       - name: Check release workflow
         shell: powershell
@@ -139,16 +146,60 @@ jobs:
         run: |
           ./tools/pack-release.ps1 -Tag $env:TAG
 
-      - name: Create GitHub release
+      - name: Write release notes head
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
           RUN_SMOKE: ${{ inputs.run_smoke }}
           SMOKE_RESULT: ${{ inputs.smoke_result }}
         run: |
           $ErrorActionPreference = 'Stop'
+          $sourceHash = (Get-Content -LiteralPath 'native/libraw.package.sha256' -Raw).Trim()
+          $notice = 'Unsigned Windows x64 release. Installer-less zip; no file association changes. Automatic/manual update discovery is disabled pending the Rust feed decision. PhotoReviewRs is a separate app. Finish pending undo/recovery in the app that started it. LibRaw is dynamically linked; its licence, notice and corresponding-source archive are in the zip.'
+          $notice += " LibRaw-SOURCE.zip is the unmodified LibRaw-0.22.2-Win64.zip, SHA-256 $sourceHash, included in this release zip as a durable corresponding-source asset."
+          $smoke = if ($env:RUN_SMOKE -eq 'true') { 'Runner smoke: PhotoReviewRs.exe --smoke exited 0.' } else { "Maintainer smoke: $($env:SMOKE_RESULT)" }
+          [IO.File]::WriteAllText((Join-Path (Get-Location) 'release-notes-head.md'), "$notice`n`n$smoke", [Text.UTF8Encoding]::new($false))
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets
+          path: |
+            PhotoReviewRs-${{ inputs.tag }}-win-x64.zip
+            SHA256SUMS
+            release-notes-head.md
+          if-no-files-found: error
+          retention-days: 5
+          overwrite: true
+
+  # Holds the write token, so it only downloads what `build` produced and talks to the GitHub API: no checkout, no repository script.
+  publish:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+
+      - name: Create GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          EXPECTED_SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
           $repo = $env:GITHUB_REPOSITORY
+          $sha = gh api "repos/$repo/commits/$($env:TAG)" --jq .sha
+          if ($LASTEXITCODE -ne 0 -or $sha -cne $env:EXPECTED_SHA) { throw 'Tag no longer points at the built commit' }
+          # Draft releases are only listed to a token that can write, so the build job's check cannot see them.
+          $releaseTags = gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[].tag_name'
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot list existing releases' }
+          if (@($releaseTags) -ccontains $env:TAG) { throw 'Release already exists' }
           $thisVersion = [version]$env:TAG.Substring(1)
           $tags = gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name'
           if ($LASTEXITCODE -ne 0) { throw 'Cannot list prior releases' }
@@ -160,11 +211,8 @@ jobs:
             $changes = gh api "repos/$repo/releases/generate-notes" -f tag_name=$env:TAG -f previous_tag_name=$previous --jq .body
             if ($LASTEXITCODE -ne 0) { throw 'Cannot generate release notes' }
           }
-          $sourceHash = (Get-Content -LiteralPath 'native/libraw.package.sha256' -Raw).Trim()
-          $notice = 'Unsigned Windows x64 release. Installer-less zip; no file association changes. Automatic/manual update discovery is disabled pending the Rust feed decision. PhotoReviewRs is a separate app. Finish pending undo/recovery in the app that started it. LibRaw is dynamically linked; its licence, notice and corresponding-source archive are in the zip.'
-          $notice += " LibRaw-SOURCE.zip is the unmodified LibRaw-0.22.2-Win64.zip, SHA-256 $sourceHash, included in this release zip as a durable corresponding-source asset."
-          $smoke = if ($env:RUN_SMOKE -eq 'true') { 'Runner smoke: PhotoReviewRs.exe --smoke exited 0.' } else { "Maintainer smoke: $($env:SMOKE_RESULT)" }
-          [IO.File]::WriteAllText((Join-Path (Get-Location) 'release-notes.md'), "$notice`n`n$smoke`n`n$changes", [Text.UTF8Encoding]::new($false))
+          $head = [IO.File]::ReadAllText((Join-Path (Get-Location) 'release-notes-head.md'))
+          [IO.File]::WriteAllText((Join-Path (Get-Location) 'release-notes.md'), "$head`n`n$changes", [Text.UTF8Encoding]::new($false))
           $zip = "PhotoReviewRs-$env:TAG-win-x64.zip"
           gh release create $env:TAG $zip SHA256SUMS --repo $repo --verify-tag --title "PhotoReviewRs $($env:TAG.Substring(1))" --notes-file release-notes.md
           if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
