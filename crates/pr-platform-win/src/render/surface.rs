@@ -1005,6 +1005,10 @@ mod tests {
         }
     }
 
+    // Equivalent/unobservable: `present` times a real swap-chain Present with `Instant::elapsed`; there is no clock seam, and
+    // elapsed can legitimately be `Duration::ZERO` at clock resolution, so a `last_present` getter replaced with ZERO cannot be
+    // distinguished by a deterministic native test.
+
     // C#: D2DWindowSurfaceTests.WindowSurface_DeviceRemovedOnPresent_RecreatesSwapChainAndRaisesEvent
     #[test]
     #[ignore = "native: needs desktop"]

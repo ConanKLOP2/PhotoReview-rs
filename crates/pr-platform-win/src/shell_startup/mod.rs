@@ -1,4 +1,4 @@
-//! Wave 8 batch B6 native start-up parts : DPI awareness (W8-17a), the placement before the first show and the DWM
+//! Wave 8 batch B6 native start-up parts: DPI awareness (W8-17a), the placement before the first show and the DWM
 //! start-up cloak (W8-17b), the start-up warm-ups and the user-locale services of the dialogs (W8-17c). Port of `PhotoReview.Shell.Win32/Startup/*` (baseline `d92d6aae`).
 //!
 //! The window-free logic (`ShellLaunch`, `ForwardedOpenHandler`, `ShellErrorLog`) is `pr_app::startup`; the composition root and the production dialog adapter are

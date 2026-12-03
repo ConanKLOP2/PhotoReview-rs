@@ -203,8 +203,9 @@ pub type ViewportFactory = Box<dyn FnOnce(ViewportCallbacks) -> Rc<ViewportContr
 /// A hub image handler: the new image (`None` = empty folder or compare) and C# `isFileChange`. The type is 16i's `ImageChangedHandler` (D-W8B4X-2).
 pub type HubImageHandler = ImageChangedHandler;
 
-/// `ShellPresentationHub` (W8-16i, `shell_viewing::presentation_sink`), the members the window calls. The hub calls `ImageChanged` handlers INSIDE the view model's sink replay, i.e. while
-/// the view model is borrowed: the window's handler therefore only QUEUES the image and `apply_changes` handles it after the borrow is gone (D-W8B4M-7).
+/// `ShellPresentationHub` (W8-16i, `shell_viewing::presentation_sink`), the members the window calls. The hub calls `ImageChanged` handlers INSIDE
+/// the view model's sink replay, i.e. while the view model is borrowed: the window's handler therefore only QUEUES the image and
+/// `apply_changes` handles it after the borrow is gone (D-W8B4M-7).
 pub trait PresentationHubPort {
     /// C# `CurrentImage`.
     fn current_image(&self) -> Option<PlatformImage>;

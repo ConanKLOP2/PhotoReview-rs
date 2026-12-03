@@ -193,6 +193,8 @@ pub mod native {
         }
     }
 
+    // Mutation waiver: skipping `CoUninitialize` here, or leaking/freeing the `MFTEnumEx` array differently, is a pure
+    // resource-balance change that no test can observe; they are non-equivalent but untestable.
     impl Drop for ComApartment {
         fn drop(&mut self) {
             if self.paired {
