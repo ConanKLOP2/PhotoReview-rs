@@ -11,8 +11,6 @@
 //!   error) and `RestoreThenThrow`. It never touches the real Recycle Bin.
 //! * [`TestGate`]: [`FileActionGate`] over a `GateFlag` (stands in for `FileActionService`, which is W3-04's).
 //! * [`Fixture`] wires the journal (`C:\data\operations.jsonl`, like the oracle), the clock, and the fakes together.
-//!
-//! The helpers here compile against the W3-05 stub; the bodies they call (`UndoService`, the journal) are the ones under test.
 #![allow(dead_code)] // shared fixture: each test binary uses only part of this module
 
 use std::collections::HashMap;
@@ -31,9 +29,7 @@ use pr_core::text::ignore_case_key;
 use pr_core::time::{DateTimeUtc, TICKS_PER_SECOND};
 use pr_test_support::{FakeClock, FakeFileSystem};
 
-// ---------------------------------------------------------------------------------------------------------------
 // Paths and time
-// ---------------------------------------------------------------------------------------------------------------
 
 /// The journal file of the fixture: `C:\data\operations.jsonl` (the oracle's `W305JournalPath`).
 pub const JOURNAL: &str = r"C:\data\operations.jsonl";
@@ -101,9 +97,7 @@ pub fn round_to_fat(t: DateTimeUtc) -> DateTimeUtc {
     DateTimeUtc::from_ticks(t.ticks() - t.ticks() % two_seconds).expect("fixture stamp is in range")
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Journal entries and results (C# object initialisers, by hand)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// A journal line with `timestamp == last_write == stamp`; use struct update syntax for `undo`, `group_*`, `error`, ...
 pub fn entry(
@@ -204,9 +198,7 @@ pub fn group_result(
     )
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // ScriptedFs
-// ---------------------------------------------------------------------------------------------------------------
 
 /// C# `MoveHook` / `Func<string,string,Task>`: returns the error the move fails with, before anything moves.
 pub type MoveHook = Arc<dyn Fn(&Path, &Path) -> Option<io::Error> + Send + Sync>;
@@ -346,11 +338,6 @@ impl ScriptedFs {
     /// Sources of the successful moves of the step, in order (C# `Events` of kind "move").
     pub fn moved_sources(&self) -> Vec<String> {
         self.hooks().moved_sources.clone()
-    }
-
-    /// Number of `open_append` calls of the step.
-    pub fn append_calls(&self) -> usize {
-        self.hooks().appends
     }
 
     /// While `value` is set, every `file_exists` call panics with "simulated probe failure".
@@ -521,9 +508,7 @@ impl FileSystem for ScriptedFs {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // ScriptedBin
-// ---------------------------------------------------------------------------------------------------------------
 
 /// What a scripted bin does on `try_restore` (the oracle's modes, plus two error modes for the test-only throws).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -672,9 +657,7 @@ impl RecycleBin for ScriptedBin {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // TestGate
-// ---------------------------------------------------------------------------------------------------------------
 
 /// The shared file-action gate of the tests (C# `FileActionService`'s `TryBegin`/`End`/`IsBusy`, over a `GateFlag`).
 #[derive(Default)]
@@ -702,9 +685,7 @@ impl FileActionGate for TestGate {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Fixture
-// ---------------------------------------------------------------------------------------------------------------
 
 /// The C# `UndoServiceTests` fixture: an in-memory disk, a [`ScriptedFs`] and [`ScriptedBin`] over it, a journal at
 /// [`JOURNAL`] with the clock at `now` (default `2026-09-19T10:00:00Z`), and the English texts.
@@ -821,9 +802,7 @@ impl Default for Fixture {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Journal readers (C# `OperationJournalTestExtensions`)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// C# `ReadPendingOperations`: the Prepared lines of the journal.
 pub fn read_pending_operations(journal: &OperationJournal) -> Vec<JournalEntry> {

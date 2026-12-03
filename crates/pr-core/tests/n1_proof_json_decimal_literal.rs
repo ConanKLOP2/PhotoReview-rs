@@ -1,4 +1,4 @@
-//! N1 run-proof (mutation close-out 2026-11-05) for the `settings/app_settings.rs:1487:9` survivor
+//! Run-proof for the `settings/app_settings.rs:1487:9` survivor
 //! `json::is_decimal_literal -> bool` replaced with `true`. `to_f64` of a string value only reaches `str::parse::<f64>` (then
 //! `is_finite`) after the grammar check, so the replacement changes nothing exactly when every string that Rust parses to a
 //! FINITE `f64` already matches the grammar `[+-]?(digits[.digits*]|.digits)([eE][+-]?digits)?`. This file runs that claim

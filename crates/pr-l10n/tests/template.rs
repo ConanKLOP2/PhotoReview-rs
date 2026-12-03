@@ -26,10 +26,6 @@ use pr_l10n::template::{
 use pr_test_support::golden::{bool_of, load, str_of};
 use serde_json::Value;
 
-// ---------------------------------------------------------------------------------------------------------------
-// helpers
-// ---------------------------------------------------------------------------------------------------------------
-
 fn parse(text: &str) -> LocTemplate {
     match LocTemplate::try_parse(text) {
         Some(t) => t,
@@ -98,9 +94,7 @@ fn names_of(case: &Value) -> Vec<String> {
         .collect()
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // LocTemplateTests (LocalizerTests.cs)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: LocTemplateTests.Render_LiteralText_ReturnsTextUnchanged
 #[test]
@@ -242,9 +236,7 @@ fn is_valid_placeholder_name_follows_the_ascii_rule() {
     assert!(!is_valid_placeholder_name("ñ"));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Golden-driven tests
-// ---------------------------------------------------------------------------------------------------------------
 
 // Golden `loc-template`: every parse and literal case (TryParse, PlaceholderNames, TransformLiterals identity,
 // AppendLiteral, Render with and without arguments, Literal).
@@ -472,9 +464,7 @@ fn golden_loc_pseudo_every_case() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // LocalizationFuzzTests.cs
-// ---------------------------------------------------------------------------------------------------------------
 
 /// The `Pieces` list of `LocalizationFuzzTests`.
 const PIECES: &[&str] = &[
@@ -786,9 +776,7 @@ fn pseudo_keeps_exotic_text() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // LocalizationHardeningTests.cs (UserFacingError part) and UserFacingError semantics
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: LocalizationHardeningTests.Describe_ThrowingFactory_FallsBackToMessage
 #[test]
@@ -896,9 +884,7 @@ fn is_localized_does_not_walk_the_source_chain() {
     assert!(!is_localized(&wrapped), "source() must not be searched");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // TranslatorModesTests.cs and MutationGapLocalizationTests.cs
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: TranslatorModesTests.CreatePseudo_PlainText_IsAccentedBracketedAndLonger (on the template "Sample")
 #[test]

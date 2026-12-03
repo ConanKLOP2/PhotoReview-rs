@@ -2,8 +2,7 @@
 //!
 //! Port of `PhotoReview.Core/Model/TitleBarFields.cs` and `ExifInfoFields.cs` (baseline e441d67a), with the enum-level
 //! asserts of `TitleBarFieldsSettingsTests` and `ExifInfoSettingsTests`. The serde twins use test-local structs that
-//! stand in for `AppSettings`; tests marked "needs W1-02" call `serde_ext::{serialize_flags, deserialize_flags}`,
-//! which W1-02 has implemented and merged.
+//! stand in for `AppSettings`.
 
 use pr_core::model::serde_ext::FlagEnum;
 use pr_core::model::{ExifInfoFields, TitleBarFields};
@@ -203,7 +202,6 @@ struct ExifInfoCfg {
 }
 
 // C#: TitleBarFieldsSettingsTests.Load_LenientFieldValues (serde twin; the rows are the C# InlineData rows).
-// needs W1-02 (deserialize_flags)
 #[test]
 fn title_bar_lenient_field_values() {
     let rows: [(&str, TitleBarFields); 6] = [
@@ -229,7 +227,6 @@ fn title_bar_lenient_field_values() {
 }
 
 // C#: TitleBarFieldsSettingsTests.Load_OldConfigWithoutTheSetting_UsesDefault (serde twin with a test-local struct).
-// needs W1-02 (deserialize_flags)
 #[test]
 fn title_bar_missing_property_uses_default() {
     let text = r#"{ "ConfigVersion": 3, "CompareHashEnabled": false }"#;
@@ -238,7 +235,6 @@ fn title_bar_missing_property_uses_default() {
 }
 
 // C#: TitleBarFieldsSettingsTests.SaveThenLoad_RoundTrips (serde twin; the rows are the C# InlineData rows).
-// needs W1-02 (serialize_flags, deserialize_flags)
 #[test]
 fn title_bar_save_then_load_round_trips() {
     let rows = [
@@ -260,7 +256,6 @@ fn title_bar_save_then_load_round_trips() {
 }
 
 // C#: TitleBarFieldsSettingsTests.Save_WritesReadableFieldNames (serde twin).
-// needs W1-02 (serialize_flags)
 #[test]
 fn title_bar_save_writes_readable_names() {
     let cfg = TitleBarCfg {
@@ -272,7 +267,6 @@ fn title_bar_save_writes_readable_names() {
 }
 
 // C#: ExifInfoSettingsTests.Load_LenientFieldValues (serde twin; the rows are the C# InlineData rows).
-// needs W1-02 (deserialize_flags)
 #[test]
 fn exif_lenient_field_values() {
     let rows: [(&str, ExifInfoFields); 10] = [
@@ -302,7 +296,6 @@ fn exif_lenient_field_values() {
 }
 
 // C#: ExifInfoSettingsTests.Load_OldConfigWithoutTheSettings_UsesDefaults (serde twin with a test-local struct).
-// needs W1-02 (deserialize_flags)
 #[test]
 fn exif_missing_property_uses_default() {
     let text = r#"{ "ConfigVersion": 3, "CompareHashEnabled": false }"#;
@@ -311,7 +304,6 @@ fn exif_missing_property_uses_default() {
 }
 
 // C#: ExifInfoSettingsTests.SaveThenLoad_RoundTrips (serde twin; the field rows are the C# InlineData rows).
-// needs W1-02 (serialize_flags, deserialize_flags)
 #[test]
 fn exif_save_then_load_round_trips() {
     let rows = [
@@ -334,7 +326,6 @@ fn exif_save_then_load_round_trips() {
 }
 
 // C#: ExifInfoSettingsTests.Save_WritesReadableFieldNames (serde twin).
-// needs W1-02 (serialize_flags)
 #[test]
 fn exif_save_writes_readable_names() {
     let cfg = ExifInfoCfg {

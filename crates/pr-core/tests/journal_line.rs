@@ -9,10 +9,6 @@ use pr_core::model::{FileOperationType, JournalState};
 use pr_test_support::golden::{self, str_of};
 use serde_json::{Value, json};
 
-// ---------------------------------------------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------------------------------------------
-
 /// C# `Stamp` of the group tests: `new DateTime(2026, 9, 29, 0, 0, 0, DateTimeKind.Utc)`.
 fn stamp() -> JournalDateTime {
     JournalDateTime::parse_json("2026-09-29T00:00:00Z").expect("stamp text parses")
@@ -223,9 +219,7 @@ impl Rng {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Golden: every case of tests/golden/journal-lines.json
-// ---------------------------------------------------------------------------------------------------------------
 
 /// Checks one parse case: accept/reject, the parsed entry as the C# oracle wrote it, and the C# re-serialization.
 fn check_parse_case(case: &Value, parsed: Option<&JournalEntry>, index: usize) {
@@ -282,9 +276,7 @@ fn journal_lines_match_golden() {
     assert_eq!(writer_cases, 24, "golden writer cases");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // JournalLineParserTests
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: JournalLineParserTests.TryParse_InvalidUtf8Bytes_ReturnsNull
 #[test]
@@ -425,14 +417,12 @@ fn try_parse_seeded_fuzz_overloads_agree_and_never_panic() {
 }
 
 // C#: JournalLineParserTests.ReadPendingOperations_BadLineBesideGoodLine_OnlyGoodLineReturned
-// Needs OperationJournal (Wave 3): the per-line part is covered by the golden cases; the journal read is not ported here.
+// The per-line part is covered by the golden cases; the journal read is ported in file_actions_journal.rs.
 
 // C#: JournalLineParserTests.TryParse_HandWrittenCorpus_MatchesLegacy
 // The 58 corpus rows are the golden cases of tests/golden/journal-lines.json (see journal_lines_match_golden).
 
-// ---------------------------------------------------------------------------------------------------------------
 // JournalBlankPathTests
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: JournalBlankPathTests.TryParse_BlankOrNulSource_IsRejected
 #[test]
@@ -463,9 +453,7 @@ fn try_parse_valid_line_is_accepted() {
     assert_eq!(try_parse_utf8(line.as_bytes()), Some(entry));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // JournalGroupEvidenceAndNulMemberTests
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: JournalGroupEvidenceAndNulMemberTests.TryParse_NulInMemberPath_IsRejected (W2-FA-07)
 #[test]
@@ -495,9 +483,7 @@ fn try_parse_group_line_with_null_member_is_rejected() {
     assert!(try_parse_utf8(null_member.as_bytes()).is_none(), "{null_member}");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // JournalGroupSchemaTests
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: JournalGroupSchemaTests.SingleFileEntry_KeepsLegacyJsonShapeAndParsesWithoutGroupMetadata
 #[test]
@@ -573,9 +559,7 @@ fn group_entry_round_trips_all_member_fingerprints_and_destinations() {
     assert_eq!(read, members);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // JournalSmallGapsTests / JournalTailCommittedMoveTests
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: JournalSmallGapsTests.TryParse_MalformedJson_ReturnsNullForBothOverloads
 #[test]
@@ -590,9 +574,7 @@ fn try_parse_malformed_json_returns_none_for_both_overloads() {
 // The `JournalLineParser` half: the `Tail*` rows are golden cases (journal-lines.json). The tail-reader half belongs
 // to the journal unit.
 
-// ---------------------------------------------------------------------------------------------------------------
 // Depth limit (the spec of this unit, not a port of a single C# test)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// `{"Id":..., "Extra": [[[...]]]}` with `containers` nested containers including the top-level object.
 fn line_with_depth(containers: usize) -> String {
@@ -625,9 +607,7 @@ fn nesting_depth_64_is_accepted_and_65_is_rejected() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Writer
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn writer_is_compact_and_keeps_null_destination_and_error() {

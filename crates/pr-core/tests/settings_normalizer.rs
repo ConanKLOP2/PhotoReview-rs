@@ -50,7 +50,7 @@ fn action(name: &str, shortcut: &str) -> ReviewAction {
     a
 }
 
-// ---- validators used by the goldens and tests ----
+// validators used by the goldens and tests
 
 struct NonBlank;
 impl KeyNameValidator for NonBlank {
@@ -117,7 +117,7 @@ fn make_validator(spec: &Value) -> Arc<dyn KeyNameValidator> {
     }
 }
 
-// ---- golden: settings-normalize ----
+// golden: settings-normalize
 
 /// Splits a written document into `(property name, segment)` pairs the way the oracle's `W202Segments` does.
 fn segments(text: &str) -> BTreeMap<String, String> {
@@ -188,7 +188,7 @@ fn golden_settings_normalize() {
     }
 }
 
-// ---- golden: settings-validate ----
+// golden: settings-validate
 
 #[test]
 fn golden_settings_validate() {
@@ -204,7 +204,7 @@ fn golden_settings_validate() {
     }
 }
 
-// ---- golden: settings-repair-text ----
+// golden: settings-repair-text
 
 #[test]
 fn golden_settings_repair_text() {
@@ -219,7 +219,7 @@ fn golden_settings_repair_text() {
     }
 }
 
-// ---- SettingsNormalizerMutationGapTests ----
+// SettingsNormalizerMutationGapTests
 
 #[test]
 fn normalize_default_settings_reports_nothing() {
@@ -400,7 +400,7 @@ fn canonicalize_all_no_actions_list_still_canonicalises_the_shortcuts() {
     assert_eq!(s.shortcuts.next, canonicalize(Some("Return")));
 }
 
-// ---- SettingsNormalizerMandatoryShortcutConflictTests ----
+// SettingsNormalizerMandatoryShortcutConflictTests
 
 #[test]
 fn mandatory_shortcut_set_is_the_thirteen_validated_bindings() {
@@ -439,7 +439,7 @@ fn optional_shortcut_sharing_a_mandatory_key_is_disabled_and_settings_stay_valid
     assert_eq!(pairs, 13 * 16);
 }
 
-// ---- SettingsValidatorTests ----
+// SettingsValidatorTests
 
 #[test]
 fn default_settings_are_valid() {
@@ -491,7 +491,7 @@ fn action_and_shortcut_conflict_returns_conflict_message() {
     assert!(error.contains("Action: DuplicateAction"));
 }
 
-// ---- SettingsValidatorRobustnessTests ----
+// SettingsValidatorRobustnessTests
 
 fn letters_validator() -> SettingsValidator {
     validator(Arc::new(LettersDigits))
@@ -618,7 +618,7 @@ fn fuzz_conflict_oracle() {
     }
 }
 
-// ---- hand-written: SettingsParseResult.Repairs ----
+// hand-written: SettingsParseResult.Repairs
 
 #[test]
 fn parse_result_repairs_lists_resets_then_prefixed_disabled_shortcuts() {
@@ -642,7 +642,7 @@ fn parse_result_repairs_lists_resets_then_prefixed_disabled_shortcuts() {
     );
 }
 
-// ---- repair round 1: mutation-killing probes ----
+// mutation-killing probes
 
 #[test]
 fn validate_passes_the_trimmed_shortcut_text_to_the_key_validator() {

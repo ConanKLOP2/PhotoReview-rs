@@ -1,8 +1,8 @@
 //! Port of `PhotoReview.Core/Instance/FolderOwnership.cs` (C# baseline d92d6aae, 29 lines): what a window does with a
 //! folder-open request once the instance ownership has been checked (Q-R18). The implementation
-//! (`InstanceScope`: mutex + forward pipe per folder) is Wave 6 (`pr-platform-win`); this unit is the contract.
+//! (`InstanceScope`: mutex + forward pipe per folder) is in `pr-platform-win`; this unit is the contract.
 //!
-//! Unit W2-19. Complete (data and trait only). Contract: `contracts/W2-19.md`.
+//! Contract: `contracts/W2-19.md`.
 
 use crate::sync::{CancelToken, Canceled};
 

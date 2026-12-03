@@ -1,7 +1,7 @@
 //! Tests for `pr_core::file_actions::transaction::JournalTransaction` (F-12, F-15; port of
 //! `PhotoReview.Core/FileActions/JournalTransaction.cs` and the C# tests `FileActions/JournalTransactionTests.cs`,
-//! `FileActions/JournalSmallGapsTests.cs` (the three live-marker tests) and the `journal-transaction` golden). Red until the
-//! W3-01 bodies land. Nothing here touches the Recycle Bin or a real disk: every journal is on a [`FakeFileSystem`].
+//! `FileActions/JournalSmallGapsTests.cs` (the three live-marker tests) and the `journal-transaction` golden).
+//! Nothing here touches the Recycle Bin or a real disk: every journal is on a [`FakeFileSystem`].
 
 use std::error::Error;
 use std::io;
@@ -20,10 +20,6 @@ use pr_core::time::{DateTimeUtc, TICKS_PER_SECOND};
 use pr_test_support::golden::{self, str_of};
 use pr_test_support::{FakeClock, FakeFileSystem, FsOp, HookFileSystem};
 use serde_json::{Value, json};
-
-// ---------------------------------------------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------------------------------------------
 
 /// C# `Stamp` of these tests: `2026-09-29T00:00:00Z` (here the golden base, `2026-09-25T00:00:00Z`).
 fn base() -> DateTimeUtc {
@@ -140,9 +136,7 @@ fn hex_upper(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02X}")).collect()
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // JournalTransactionTests
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: JournalTransactionTests.Fail_RetrySupersededByAnotherWriter_ReturnsNullAndAppendsNothing
 #[test]
@@ -384,10 +378,8 @@ fn read_latest_entry_non_reconcile_failed_after_committed_still_wins() {
     assert_eq!(journal.read_latest_entry("op").expect("read latest"), Some(failed));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // JournalSmallGapsTests: the live marker is released as soon as the outcome line is written (the Build_*, RunAsync_* and
 // JournalCodedException_* / TryParse_* members of that file belong to W3-02, W3-03 and the done W1-13/W1-14 units).
-// ---------------------------------------------------------------------------------------------------------------
 
 /// A journal sharing one live-operation registry, so the test can look at the marker the transaction holds.
 fn journal_with_registry(clock: &Arc<FakeClock>) -> (OperationJournal, Arc<dyn LiveOperationRegistry>) {
@@ -469,9 +461,7 @@ fn dismiss_rolled_back_releases_the_live_marker_before_dispose() {
 // DIVERGENCE: not portable. `Clock::utc_now` cannot fail in Rust (trap T20), so there is no throwing-clock path to test; the
 // C# `catch` around the stamp has no counterpart. `ExecuteAsync_ClockThrows...` (W3-04) has the same divergence.
 
-// ---------------------------------------------------------------------------------------------------------------
 // Golden: journal-transaction (a JournalTransaction driven step by step; the flags and the appended lines after each step).
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn golden_journal_transaction() {
@@ -661,9 +651,7 @@ fn replay_transaction_case(case: &Value) {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // verify_destination / verify_moved (the FileSystem-taking overloads; INV-6: a wrong verdict would journal Committed)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// The code and message of a coded error returned by a verify call, `None` for any other error.
 fn coded_parts(err: &io::Error) -> Option<(String, String)> {

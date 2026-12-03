@@ -8,10 +8,10 @@
 //!
 //! Serialization: [`ReviewMetricsSnapshot`] serializes with `serde` to the same JSON `System.Text.Json` writes for the
 //! C# record (property names, order, `DecoderFallbacks` as an object keyed by the backend name, the computed
-//! `DecoderFallbackCount`); the benchmark report (Wave 7) embeds it. DIVERGENCE: `serde_json` does not escape `<`, `>`
+//! `DecoderFallbackCount`); the benchmark report embeds it. DIVERGENCE: `serde_json` does not escape `<`, `>`
 //! and non-ASCII characters the way System.Text.Json's default encoder does; readers parse JSON and are unaffected.
 //!
-//! Unit W2-17. Contract: `contracts/W2-17.md`.
+//! Contract: `contracts/W2-17.md`.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};

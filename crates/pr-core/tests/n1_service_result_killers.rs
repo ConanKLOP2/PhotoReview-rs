@@ -1,4 +1,4 @@
-//! N1 killers (mutation close-out 2026-11-05) for survivors of the F-21 service side in `file_actions/service.rs`
+//! Mutation killers for survivors of the F-21 service side in `file_actions/service.rs`
 //! (`execute_rename`, `single_failure`, `group_failure`, `inspect_group_member`): result fields that no earlier test read, and
 //! the rename Dismissed/Failed rule. Each test names the mutants it kills. Hand-written, no golden file, no sleep; everything
 //! runs on the in-memory disk of the shared fixture (nothing touches the real Recycle Bin).

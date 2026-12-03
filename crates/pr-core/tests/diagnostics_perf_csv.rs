@@ -27,8 +27,6 @@ fn global_state() -> MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-// ---- sinks ----------------------------------------------------------------------------------------------------
-
 /// A one-shot gate: `wait` blocks (bounded) until `open` was called.
 #[derive(Default)]
 struct Gate {
@@ -181,8 +179,6 @@ impl Write for Probe {
     }
 }
 
-// ---- helpers --------------------------------------------------------------------------------------------------
-
 fn no_diag(_: &str) -> Option<String> {
     None
 }
@@ -289,7 +285,7 @@ fn fixed_local_now() -> LocalTimeParts {
     }
 }
 
-// ---- PerfCsvEscapeTests ----------------------------------------------------------------------------------------
+// PerfCsvEscapeTests
 
 // C#: PerfCsvEscapeTests.CsvEscape_FlattensLineBreaks (5 cases)
 #[test]
@@ -325,7 +321,7 @@ fn golden_perf_csv_escape_matches_csharp() {
     }
 }
 
-// ---- PerfCsvListenerMappingTests -------------------------------------------------------------------------------
+// PerfCsvListenerMappingTests
 
 // C#: PerfCsvListenerMappingTests.BuildRow_MapsNamedAndPositionalPayload
 #[test]
@@ -557,7 +553,7 @@ fn golden_perf_csv_row_matches_csharp() {
     }
 }
 
-// ---- enqueue / dispose / flush cadence ------------------------------------------------------------------------
+// enqueue / dispose / flush cadence
 
 // C#: PerfCsvListenerMappingTests.Enqueue_BuilderThrows_IsCountedAsDropped
 #[test]
@@ -681,7 +677,7 @@ fn diag_header_names_map_to_the_rust_variable_names() {
     assert_eq!(mapped, [PRE_READ_VAR, PRELOAD_WORKERS_VAR, DISABLE_DISK_CACHE_VAR]);
 }
 
-// ---- PerfCsvListenerRobustnessTests ----------------------------------------------------------------------------
+// PerfCsvListenerRobustnessTests
 
 // C#: PerfCsvListenerRobustnessTests.CsvEscape_RoundTrips (seeds 1-3, deterministic xorshift RNG)
 #[test]
@@ -836,7 +832,7 @@ fn try_start_bad_paths_return_none_and_leave_nothing_behind() {
     assert_eq!(names, ["not-a-dir"]);
 }
 
-// ---- PerfCsvListenerDropTests ----------------------------------------------------------------------------------
+// PerfCsvListenerDropTests
 
 // C#: PerfCsvListenerDropTests.DroppedRowsAreCountedAndReported
 #[test]
@@ -864,7 +860,7 @@ fn dropped_rows_are_counted_and_reported() {
     assert!(dropped >= EMITTED - 500, "trailer={dropped}");
 }
 
-// ---- PerfCsvListenerFaultTests ---------------------------------------------------------------------------------
+// PerfCsvListenerFaultTests
 
 // C#: PerfCsvListenerFaultTests.IdleWriter_FlushesTheTailOfABurst
 #[test]
@@ -948,7 +944,7 @@ fn dispose_timeout_defers_the_trailer_until_the_writer_task_ends() {
     );
 }
 
-// ---- PerfCsvListenerStartupAndFaultCoverageTests ---------------------------------------------------------------
+// PerfCsvListenerStartupAndFaultCoverageTests
 
 // C#: PerfCsvListenerStartupAndFaultCoverageTests.TryStartFromEnvironment_ValidDirectory_WritesAWellFormedTraceFile
 #[test]
@@ -1099,7 +1095,7 @@ fn never_started_listener_ignores_enqueue_and_disposes() {
     listener.dispose();
 }
 
-// ---- Golden perf-csv-file --------------------------------------------------------------------------------------
+// Golden perf-csv-file
 
 fn arg_i64(args: &[Value], i: usize) -> i64 {
     args[i]
@@ -1249,8 +1245,6 @@ fn golden_perf_csv_file_matches_csharp() {
     }
 }
 
-// ---- repair round 2 ---------------------------------------------------------------------------------------------
-
 struct PanickingSink;
 
 impl Write for PanickingSink {
@@ -1333,7 +1327,7 @@ fn one_second_rule_flushes_while_rows_keep_arriving() {
     assert!(seen >= 1, "no flush during a 1.6 s busy stream (flushes={seen})");
 }
 
-// ---- W2-17 repair: C# path semantics of the trace directory, constants and timers -------------------------------
+// C# path semantics of the trace directory, constants and timers
 
 /// Every `perf-*.csv` below `dir`, as paths relative to it with `/` separators (read through the extended form so
 /// names with a trailing space or dot are listed as they are).

@@ -1,8 +1,7 @@
 //! Tests for `pr_core::file_actions::types` (W1-09). Port of `PhotoReview.Core/FileActions/{FileFingerprint,
 //! FileActionRequest,FileActionResult,CaptureGroupActionResult,UndoResult,JournalGroupMember}.cs` (C# baseline e441d67a).
 //!
-//! `CaptureGroupActionRequest::new` is not covered here: it takes a `CaptureGroup`, whose constructor belongs to W1-07
-//! and is still a stub on this branch. Add its `record_*` test once W1-07 is merged.
+//! `CaptureGroupActionRequest::new` has no `record_*` test here.
 
 use pr_core::abstractions::FileStat;
 use pr_core::file_actions::journal_line::JournalDateTime;
@@ -36,9 +35,7 @@ fn sample_member_result(source: &str) -> CaptureGroupMemberResult {
     CaptureGroupMemberResult::new(member, true, false)
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FileFingerprint.MatchesMovedDestination
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: FileActionsSmallMutationGapTests.MatchesMovedDestination_WriteTimeAtTheToleranceBoundary_IsAcceptedOnlyUpToTheTolerance
 #[test]
@@ -105,9 +102,7 @@ fn matches_moved_destination_length_above_i64_max_never_matches() {
     assert!(!matches_moved_destination(&stat, -1, stamp()));
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Record defaults (C# records: `new` takes the parameters with no default; the rest get the C# default)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: n/a (record defaults)
 #[test]
@@ -216,9 +211,7 @@ fn record_undo_result_new_sets_documented_defaults() {
     assert_eq!(nothing.operation, None);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Record equality and clone
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: n/a (record equality)
 #[test]

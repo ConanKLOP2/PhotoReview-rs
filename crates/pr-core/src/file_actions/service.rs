@@ -50,9 +50,7 @@ use crate::text::dotnet_path::{
 use crate::text::{eq_ignore_case, ignore_case_key};
 use crate::time::DateTimeUtc;
 
-// ---------------------------------------------------------------------------------------------------------------
 // .NET exception messages that reach the user (`ex.Message`)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// `OperationCanceledException.Message` (.NET `SR.OperationCanceled`): what C# `ThrowIfCancellationRequested()` raises,
 /// i.e. a cancellation noticed at the top of a group loop iteration (preflight or member loop). Also the message of a
@@ -64,10 +62,6 @@ pub const OPERATION_CANCELED_MESSAGE: &str = "The operation was canceled.";
 /// Pinned by the golden cases `single-*-pre-cancelled`. In a group the loop's own check comes first, so a group shows it only
 /// through a race.
 pub const TASK_CANCELED_MESSAGE: &str = "A task was canceled.";
-
-// ---------------------------------------------------------------------------------------------------------------
-// Seams
-// ---------------------------------------------------------------------------------------------------------------
 
 /// The localized texts this unit needs: C# `Tr.*` (generated from `en.json`; key in each doc line). pr-core cannot see
 /// pr-l10n (D13), so the App composition root passes an implementation over the real catalogs;
@@ -105,8 +99,8 @@ pub trait FileActionTexts: Send + Sync {
     fn core_group_action_rollback_failed(&self, message: &str, count: usize) -> String;
 }
 
-/// The built-in English catalog (`assets/languages/en.json` at d92d6aae). Complete: no porter work. A test compares every
-/// text with the asset (see the contract, "Done when").
+/// The built-in English catalog (`assets/languages/en.json` at d92d6aae). A test compares every text with the asset
+/// (see the contract, "Done when").
 #[derive(Debug, Default, Clone, Copy)]
 pub struct EnglishFileActionTexts;
 
@@ -157,10 +151,6 @@ impl FileActionTexts for EnglishFileActionTexts {
         )
     }
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// FileActionService
-// ---------------------------------------------------------------------------------------------------------------
 
 /// P-393 test seam type: see [`FileActionService::with_after_mutation_fault`].
 pub type AfterMutationFault = Arc<dyn Fn() -> io::Result<()> + Send + Sync>;
@@ -357,9 +347,7 @@ impl FileActionService {
         self.execute_group(&request, cancel)
     }
 
-    // -----------------------------------------------------------------------------------------------------------
     // Single action (C# `ExecuteAsync` [482-732])
-    // -----------------------------------------------------------------------------------------------------------
 
     /// The C# `try` block of `ExecuteAsync`: S3-S5. Every `Err` goes to [`Self::single_failure`].
     fn run_single<'a>(
@@ -718,9 +706,7 @@ impl FileActionService {
         }
     }
 
-    // -----------------------------------------------------------------------------------------------------------
     // Capture group (C# `ExecuteGroupAsync` [61-283])
-    // -----------------------------------------------------------------------------------------------------------
 
     /// The C# `try` block of `ExecuteGroupAsync`: G2-G7. Every `Err` goes to [`Self::group_failure`].
     fn run_group<'a>(
@@ -1087,10 +1073,6 @@ impl FileActionService {
             )
         }
     }
-
-    // -----------------------------------------------------------------------------------------------------------
-    // Private helpers (C# private methods)
-    // -----------------------------------------------------------------------------------------------------------
 
     /// The Prepared line of a single action (S4/S5). TimestampUtc from the SERVICE clock (trap T11).
     #[allow(clippy::too_many_arguments)] // one argument per JournalEntry field the single action sets
@@ -1620,9 +1602,7 @@ fn path_error_to_io(err: PathError, path: &str) -> io::Error {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// The one INV-4 gate, as the other Wave 3 services see it (complete: they only forward to the inherent methods)
-// ---------------------------------------------------------------------------------------------------------------
+// The one INV-4 gate, as the other file-action services see it (forwards to the inherent methods)
 
 impl FileActionGate for FileActionService {
     fn try_begin(&self) -> Option<GateToken> {

@@ -1,13 +1,13 @@
-//! Red tests of W3-03 (`file_actions::startup_recovery`): the startup step (reconcile, then compaction, then the summary
+//! Tests of W3-03 (`file_actions::startup_recovery`): the startup step (reconcile, then compaction, then the summary
 //! log), ported from `tests/PhotoReview.Core.Tests/FileActions/JournalStartupRecoveryTests.cs`, `JournalSmallGapsTests.cs`,
 //! `JournalCompactionTests.cs` (the `RunAsync_*` ones), `JournalGroupEvidenceAndNulMemberTests.cs` (the W2-FA-04 startup
 //! test) and the golden `tests/golden/journal-startup-recovery.json` (baseline d92d6aae). Every test names the C# test it
-//! mirrors (`// C#: Class.Method`). They compile against the stubs and FAIL until the bodies land (`todo!()` panics).
+//! mirrors (`// C#: Class.Method`).
 //! Contract: `contracts/W3-03.md`.
 //!
 //! Each compaction test exists twice: an in-memory twin over `FakeFileSystem` (the default run) and a native twin on the
-//! real disk (`#[ignore = "native: ..."]`, needs W3-02 `PhysicalJournalCompactionFiles`). The UndoService half of the two
-//! P03 tests needs W3-05 and is added at integration (`TODO(W3-05 integration)`). No sleeps: blocking uses channels.
+//! real disk (`#[ignore = "native: ..."]`, with `PhysicalJournalCompactionFiles`). The UndoService half of the two
+//! C# P03 tests is not asserted here. No sleeps: blocking uses channels.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -29,10 +29,6 @@ use pr_core::time::{DateTimeUtc, TICKS_PER_SECOND};
 use pr_test_support::golden::{self, i64_of, str_of};
 use pr_test_support::{FakeClock, FakeFileSystem, FsOp, HookFileSystem, LogLevel, PathHook, RecordingLog, TempRoot};
 use serde_json::Value;
-
-// ---------------------------------------------------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// The C# `BaseTime` / `Stamp` of these tests: `2026-09-29T00:00:00Z` plus `secs`.
 fn at(secs: i64) -> DateTimeUtc {
@@ -128,9 +124,7 @@ fn put(disk: &FakeFileSystem, path: &str, size: usize, stamp: DateTimeUtc) {
     disk.add_file_at(path, &vec![b'x'; size], stamp);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // The compaction primitives of the in-memory twins (C# `InMemoryCompactionFiles` plus the hooks of the decorator)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// The in-memory replacement primitives over the fake disk (C# `InMemoryCompactionFiles`).
 struct MemCompaction {
@@ -261,9 +255,7 @@ impl JournalCompactionFiles for ThrowingCompaction {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Journal content for the compaction tests (C# `BuildCompactibleJournal` / `PreparedEntry`)
-// ---------------------------------------------------------------------------------------------------------------------
 
 const COMPACTIBLE_COUNT: i64 = 9000;
 
@@ -316,14 +308,12 @@ fn errors(log: &RecordingLog) -> Vec<String> {
     messages(log, LogLevel::Error)
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // JournalStartupRecoveryTests
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn run_async_completed_pending_move_committed_but_not_undoable() {
     // C#: JournalStartupRecoveryTests.RunAsync_CompletedPendingMove_CommittedButNotUndoable
-    // TODO(W3-05 integration): the UndoService half (`MoveHistory` empty) is added by the lead once W3-05 lands.
+    // The C# test's UndoService half (`MoveHistory` empty) is not asserted here.
     let disk = Arc::new(FakeFileSystem::new());
     put(&disk, r"C:\photos\sel\a.jpg", 5, at(-86_400));
     let paths = paths_at(JOURNAL);
@@ -357,8 +347,8 @@ fn run_async_completed_pending_move_committed_but_not_undoable() {
 #[test]
 fn run_async_journal_has_committed_moves_undo_stack_empty_until_session_registers_a_move() {
     // C#: JournalStartupRecoveryTests.RunAsync_JournalHasCommittedMoves_UndoStackEmptyUntilSessionRegistersAMove
-    // TODO(W3-05 integration): the `UndoService` half (the undo stack stays empty, an in-session Move is undoable) is added
-    // by the lead once W3-05 lands. The journal half is ported here.
+    // Only the journal half is ported here, not the C# `UndoService` half (the undo stack stays empty, an in-session Move
+    // is undoable).
     let disk = Arc::new(FakeFileSystem::new());
     put(&disk, r"C:\photos\sel\old.jpg", 5, at(-86_400));
     let paths = paths_at(JOURNAL);
@@ -510,9 +500,7 @@ fn run_async_journal_read_fails_returns_empty() {
     assert!(failed.is_empty());
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // JournalSmallGapsTests (the startup summary log)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn run_async_nothing_to_reconcile_logs_no_summary_warning() {
@@ -584,9 +572,7 @@ fn run_async_one_pending_operation_reconciled_as_committed_logs_zero_failed() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // JournalCompactionTests, the RunAsync_* tests: in-memory twins, then native twins
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn run_async_big_journal_with_compaction_files_compacts_and_returns_failed() {
@@ -955,9 +941,7 @@ fn run_async_compaction_changed_logs_skipped_info_native() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // JournalGroupEvidenceAndNulMemberTests: the W2-FA-04 startup test (a repair append fails, compaction keeps the evidence)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn startup_repair_append_fails_compaction_keeps_evidence_next_start_surfaces_failed_group() {
@@ -1056,9 +1040,7 @@ fn startup_repair_append_fails_compaction_keeps_evidence_next_start_surfaces_fai
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden: tests/golden/journal-startup-recovery.json (11 cases, oracle `journal-startup-recovery`)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// The `log` entries of a golden case, compared with what `RecordingLog` captured (`Error` entries carry `": {error}"`).
 fn assert_log_matches(name: &str, expected: &[Value], actual: &[(LogLevel, String)]) {
@@ -1185,9 +1167,7 @@ fn golden_journal_startup_recovery_cases_match_csharp() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // spawn(): the worker thread and the spawn-time cutoff (C# RunAsync captures the start on the caller thread)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn spawn_reads_the_clock_on_the_calling_thread_and_names_the_worker() {
@@ -1202,10 +1182,8 @@ fn spawn_reads_the_clock_on_the_calling_thread_and_names_the_worker() {
     assert!(handle.wait().is_empty());
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// Parity guards (W3-03 verifier, repair round 1): C# RunAsync's try covers the summary warning, compaction runs after a
+// Parity guards: C# RunAsync's try covers the summary warning, compaction runs after a
 // successful reconcile only, and the spawned handle reports its result and completion.
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// A `Log` whose `warn` panics (C#: an `ILog` whose `Warn` throws); `error` records the message.
 #[derive(Default)]

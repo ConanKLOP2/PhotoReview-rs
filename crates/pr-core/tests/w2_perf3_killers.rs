@@ -1,4 +1,4 @@
-//! Fail-fast killers for the CX-PERF2 timeout mutants in `diagnostics/perf_csv.rs` (lane st-perfkill).
+//! Fail-fast killers for the CX-PERF2 timeout mutants in `diagnostics/perf_csv.rs`.
 //!
 //! Every wait here is a bounded condvar wait (`wait_finished(BOUND)`); nothing sleeps, polls or reads a clock, so a
 //! mutant that removes the finish signal, the queueing or the panic guard fails an assertion instead of hanging.

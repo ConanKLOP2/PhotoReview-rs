@@ -92,9 +92,7 @@ fn text(path: &Path) -> String {
     std::fs::read_to_string(path).expect("read file")
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FileActionConcurrencyTests.cs: the physical harness (native: real files)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: FileActionConcurrencyTests.MoveSucceedsWhileReadIsOpen
 #[test]
@@ -184,9 +182,7 @@ fn interleaved_sequence_leaves_deterministic_state() {
     assert!(!c.exists());
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // SymlinkDestinationEscapeNativeTests.cs: a real junction (`mklink /J`), the bin is DeletingTempBin
-// ---------------------------------------------------------------------------------------------------------------
 
 fn make_junction(link: &Path, target: &Path) {
     std::fs::create_dir_all(target).expect("junction target");
@@ -254,9 +250,7 @@ fn execute_async_ordinary_destination_unaffected() {
     assert!(native.root.join("photos/sel/a.jpg").exists());
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // CaptureGroupActionNativeTests.cs and CaptureGroupActionSlowTests.cs: group move + undo on real files
-// ---------------------------------------------------------------------------------------------------------------
 
 /// Group move of a JPEG + RAW pair on real files, then undo; the pair is restored. The C# fixture uses a copied RAW from
 /// the corpus, which the Rust port does not ship: a synthetic RAW of the same shape stands in.
@@ -309,9 +303,7 @@ fn group_move_and_undo_uses_real_filesystem_and_keeps_both_members_recoverable()
     assert_eq!(std::fs::metadata(&jpeg).expect("jpeg back").len(), 4096);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // JournalDurabilityLatencyManualTests.cs (manual) and the Services interleaved and benchmark scenarios (native)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: JournalDurabilityLatencyManualTests.MoveLatency
 #[test]

@@ -1,4 +1,4 @@
-//! N1 run-proof (mutation close-out 2026-11-05) for the `checker.rs:357:20` survivor `era * 146_097` -> `era / 146_097` in
+//! Run-proof for the `checker.rs:357:20` survivor `era * 146_097` -> `era / 146_097` in
 //! `weekday_of` (M5: argued equivalent by reading only). `weekday_of` is private; it decides whether the weekday NAME of a
 //! `Retry-After` HTTP-date matches the date, which `UpdateChecker::is_rate_limited` (403 + `Retry-After`) exposes as a
 //! yes/no. The run covers the whole domain the parser can hand to `weekday_of`: every valid calendar date of the years

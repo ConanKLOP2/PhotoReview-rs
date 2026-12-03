@@ -7,7 +7,7 @@
 //! `submit` never runs or waits for the open callback on the caller's thread (RV-P01): the pipe loop calls it and must
 //! not be held up by the UI thread. The window runs on a worker thread (`std::thread`, R0003; no async runtime).
 //!
-//! Unit W2-19. Contract: `contracts/W2-19.md`.
+//! Contract: `contracts/W2-19.md`.
 
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -66,10 +66,6 @@ impl WindowCancel {
         let (flag, cv) = &*self.state;
         *lock(flag) = true;
         cv.notify_all();
-    }
-
-    pub fn is_canceled(&self) -> bool {
-        *lock(&self.state.0)
     }
 
     /// Blocks until canceled.

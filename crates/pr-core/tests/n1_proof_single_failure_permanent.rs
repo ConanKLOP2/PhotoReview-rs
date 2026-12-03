@@ -1,4 +1,4 @@
-//! N1 run-proof (mutation close-out 2026-11-05) for the `file_actions/service.rs:683:13` survivor in `single_failure`:
+//! Run-proof for the `file_actions/service.rs:683:13` survivor in `single_failure`:
 //! `delete field permanently_deleted` (the field is `run.permanent && mutation_completed`; its default is `false`).
 //!
 //! `mutation_completed` is set by `mark_mutation_completed()` as the LAST step before `commit()`, and `commit()` cannot

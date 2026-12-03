@@ -14,8 +14,6 @@ use pr_core::diagnostics::diag_options::{
 use pr_test_support::golden::{self, bool_of, str_of};
 use serde_json::Value;
 
-// ---- helpers ----------------------------------------------------------------------------------------------------
-
 /// A lookup over a fixed set of variables; every other name is unset.
 fn lookup(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
     let map: HashMap<String, String> = vars.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
@@ -74,7 +72,7 @@ impl Prng {
     }
 }
 
-// ---- BenchmarkStatistics.Percentile ------------------------------------------------------------------------------
+// BenchmarkStatistics.Percentile
 
 // C#: BenchmarkStatisticsTests.PercentileEmptyCollectionReturnsZero
 #[test]
@@ -212,7 +210,7 @@ fn percentile_matches_dotnet_golden() {
     }
 }
 
-// ---- DiagOptions: tests/PhotoReview.Core.Tests/Diagnostics/DiagOptionsTests.cs -----------------------------------
+// DiagOptions: tests/PhotoReview.Core.Tests/Diagnostics/DiagOptionsTests.cs
 
 // C#: DiagOptionsTests.Defaults_AreAllDisabled
 #[test]
@@ -353,7 +351,7 @@ fn snapshot_is_stable_until_reset() {
     assert_eq!(loads.get(), 2);
 }
 
-// ---- DiagOptions: tests/PhotoReview.App.Tests/DiagOptionsTests.cs -----------------------------------------------
+// DiagOptions: tests/PhotoReview.App.Tests/DiagOptionsTests.cs
 
 // C#: DiagOptionsTests.NoEnvironmentVariablesMeansDisabled
 #[test]
@@ -542,7 +540,7 @@ fn diag_options_matches_dotnet_golden() {
     }
 }
 
-// ---- mutation-killing tests (NaN placement, trailing NUL) ---------------------------------------------------------
+// mutation-killing tests (NaN placement, trailing NUL)
 
 // C#: BenchmarkStatistics.Percentile (NaN sorts before every number, double.CompareTo)
 #[test]

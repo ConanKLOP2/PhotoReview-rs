@@ -1,7 +1,7 @@
 //! Port of `PhotoReview.Core/Instance/InstanceForwarding.cs` (C# baseline d92d6aae, 21 lines): the client half of the
-//! Q-R10 forwarding channel. The named-pipe implementation (`PhotoReviewRs` pipe names, R0002) is Wave 6.
+//! Q-R10 forwarding channel. The named-pipe implementation (`PhotoReviewRs` pipe names, R0002) is in `pr-platform-win`.
 //!
-//! Unit W2-19. Complete (data and trait only). Contract: `contracts/W2-19.md`.
+//! Contract: `contracts/W2-19.md`.
 
 use std::fmt;
 use std::time::Duration;

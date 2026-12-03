@@ -1,5 +1,5 @@
 //! Port of PhotoReview.Core/IO/PhysicalFileSystem.cs: killers for the survivors of the complete `io/physical.rs` mutation
-//! run that no earlier killer reached (CL-PHYS6). Pure functions through `#[doc(hidden)]` seams, plus a few native tests
+//! run that no earlier killer reached. Pure functions through `#[doc(hidden)]` seams, plus a few native tests
 //! that touch only a private `TempRoot` (the single exception creates nothing: see the `create_directory` test).
 #![cfg(windows)]
 

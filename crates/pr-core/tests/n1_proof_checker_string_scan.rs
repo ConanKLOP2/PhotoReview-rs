@@ -1,4 +1,4 @@
-//! N1 run-proof (mutation close-out 2026-11-05) for the `checker.rs:711:41` survivor `self.pos + 4` -> `self.pos * 4` in
+//! Run-proof for the `checker.rs:711:41` survivor `self.pos + 4` -> `self.pos * 4` in
 //! `Scanner::string` (`let end = (self.pos + 4).min(len)`; Q8: "equivalent by reading"). The two expressions differ only for
 //! `pos` 0 or 1 (for `pos >= 2`, `pos * 4 >= pos + 4`, and the extra bytes are cut by `valid_up_to`, the first scalar is
 //! complete in both). `string` is entered only after a consumed opening quote that follows the root `{`, so `pos >= 2`.

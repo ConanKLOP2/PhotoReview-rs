@@ -1,4 +1,4 @@
-//! N1 run-proof (mutation close-out 2026-11-05) for the three `settings/app_settings.rs` survivors in `json::parse_int_digits`
+//! Run-proof for the three `settings/app_settings.rs` survivors in `json::parse_int_digits`
 //! (`1453:18` `>` -> `==` and `>` -> `>=`, `1454:42` `+` -> `-` in `v = u64::MAX + 1`). The clamp only changes WHICH huge
 //! value an out-of-range integer is saturated to; the only readers of `parse_int_digits` are `to_i32` and `to_i64`, which
 //! accept nothing above `i64::MAX` (or below `i64::MIN`), and every clamp value (`u64::MAX - 1`, `u64::MAX`, `2^64`,

@@ -1,4 +1,4 @@
-//! Journal gate and constant guards (CL-JRNL4): fail fast, never hang.
+//! Journal gate and constant guards: fail fast, never hang.
 //! Oracle: src/PhotoReview.Core/FileActions/OperationJournal.cs at C# 7eaee2a2 (`lock (_gate)`, `ReverseReadInitialWindow`).
 //!
 //! The reentrant gate is private, so it is observed through the public API on worker threads. The test thread waits
@@ -111,11 +111,9 @@ fn gate_is_released_when_the_guard_drops_so_another_thread_can_enter() {
     assert!(read_back);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Reverse tail reader (journal.rs 914:48, 924:60, 938:11, 940:73) and reconcile delegation (530:9).
 // The reverse reader and the committed-move parser loop; a mutated loop may never end, so the work runs on a worker
 // thread and the test thread waits with a deadline (a hang becomes a failure, never a stuck run).
-// ---------------------------------------------------------------------------------------------------------------
 
 fn journal_path() -> std::path::PathBuf {
     AppPaths::new(Path::new(r"C:\Users\test\AppData\Local"), None, false).journal_file

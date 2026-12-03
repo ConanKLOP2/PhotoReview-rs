@@ -1,4 +1,4 @@
-//! N1 run-proofs (mutation close-out 2026-11-05) for the five `journal_line.rs` survivors that M5 classified as equivalent
+//! Run-proofs for the five `journal_line.rs` survivors that M5 classified as equivalent
 //! by reading only. Each section is an exhaustive run over a finite input domain and is meant to PASS with the original
 //! code and with the hand-applied mutant (the N1 evidence file lists the commands):
 //!

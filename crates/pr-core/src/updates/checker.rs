@@ -5,7 +5,7 @@
 //! [`HttpTransport`] (R0003: blocking, no async runtime); tests use a fake transport. The result types
 //! (`UpdateCheckResult`, `UpdateFailure`), `AppVersion` and `validate_update_url` are W1-10 (`updates::version`).
 //!
-//! Unit W2-18. Contract: `contracts/W2-18.md`.
+//! Contract: `contracts/W2-18.md`.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -298,7 +298,7 @@ impl UpdateCheck for UpdateChecker {
     }
 }
 
-// ---- Retry-After ------------------------------------------------------------------------------------------------
+// Retry-After
 
 /// `RetryConditionHeaderValue` parse as .NET does it (verified by a differential run against .NET 10): the value is
 /// trimmed of SP/HT only; a value starting with an ASCII digit must be ONLY digits (at most 10 characters, at most
@@ -576,7 +576,7 @@ fn is_http_date(v: &str) -> bool {
     DATE_FORMATS.iter().any(|fmt| match_format(&chars[start..], fmt))
 }
 
-// ---- JSON reader (System.Text.Json `JsonDocument.Parse` rules) ---------------------------------------------------
+// JSON reader (System.Text.Json `JsonDocument.Parse` rules)
 
 /// `JsonReaderOptions.MaxDepth` default.
 const MAX_JSON_DEPTH: usize = 64;

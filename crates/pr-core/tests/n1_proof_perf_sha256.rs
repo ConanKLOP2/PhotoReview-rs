@@ -1,4 +1,4 @@
-//! N1 run-proof (mutation close-out 2026-11-05) for the three `diagnostics/perf.rs` `sha256` survivors that M5 classified as
+//! Run-proof for the three `diagnostics/perf.rs` `sha256` survivors that M5 classified as
 //! equivalent by reading only: `152:30` (`ch = (e & f) ^ (!e & g)`, `^` -> `|`), `159:31` and `159:41` (the two `^` of
 //! `maj = (a & b) ^ (a & c) ^ (b & c)`, each -> `|`).
 //!

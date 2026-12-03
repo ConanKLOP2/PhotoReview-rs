@@ -1,4 +1,4 @@
-//! Journal mutation guards (CL-JRNL3), pure values, no storage and no clock.
+//! Journal mutation guards, pure values, no storage and no clock.
 //! Oracle: src/PhotoReview.Core/FileActions/OperationJournal.cs at C# 7eaee2a2.
 
 use pr_core::file_actions::journal::JournalCompactionOutcome;

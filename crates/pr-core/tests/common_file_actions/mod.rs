@@ -1,4 +1,4 @@
-//! Shared fixture for the W3-04 `FileActionService` red tests (`file_actions_service*.rs`).
+//! Shared fixture for the W3-04 `FileActionService` tests (`file_actions_service*.rs`).
 //!
 //! Port of the C# test fakes used by `tests/PhotoReview.Core.Tests/FileActions/` (baseline d92d6aae):
 //!
@@ -10,7 +10,7 @@
 //!   and [`pr_test_support::FakeClock`] (only the parts the four `FileActionFaultInjectionGapTests` use).
 //!
 //! Layout matches the C# fixture: journal at `C:\data\operations.jsonl`, clock at 2026-10-01T00:00:00Z, source files
-//! stamped 2026-09-19T09:00:00Z. Helpers here compile against the stubs; the bodies they call are the ones under test.
+//! stamped 2026-09-19T09:00:00Z.
 
 #![allow(dead_code)] // shared helpers: each test binary uses only part of this module
 
@@ -35,8 +35,6 @@ use pr_core::sync::{CancelToken, Canceled};
 use pr_core::time::{DateTimeUtc, TICKS_PER_SECOND};
 use pr_test_support::{BinHook, FakeClock, FakeFileSystem, HookFileSystem};
 
-/// The C# fixture's photo folder.
-pub const PHOTOS: &str = r"C:\photos";
 /// `2026-09-19T09:00:00Z` in .NET ticks: the last write of every source file the scenarios create.
 pub const LAST_WRITE_TICKS: i64 = 639_254_052_000_000_000;
 /// `2026-10-01T00:00:00Z` in .NET ticks: the fixed service clock (golden `CLOCK`).
@@ -94,9 +92,7 @@ fn under_root(path: &str, root: &str) -> bool {
     p.starts_with(&r)
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // ScenarioBin: a RecycleBin that never touches the real bin
-// ---------------------------------------------------------------------------------------------------------------
 
 #[derive(Default)]
 struct BinState {
@@ -251,9 +247,7 @@ impl RecycleBin for ScenarioBin {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FaultableFs: the C# `FaultableFileSystem` of the mutation-gap tests
-// ---------------------------------------------------------------------------------------------------------------
 
 /// C# `FileExistsHook`: `Some(answer)` overrides `file_exists`. C# throws from `FileExists`; the Rust `file_exists` cannot
 /// fail, so a test that makes it throw answers `true` instead ("cannot confirm the file is gone" = still counted there).
@@ -381,9 +375,7 @@ impl FileSystem for FaultableFs {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Fixture
-// ---------------------------------------------------------------------------------------------------------------
 
 /// One test's world: disk, hooks, clock, bin, journal and the service under test (C# test constructor).
 pub struct Fixture {

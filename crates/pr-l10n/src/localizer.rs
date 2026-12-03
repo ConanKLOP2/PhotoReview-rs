@@ -9,7 +9,7 @@
 //! language). Rust keeps that ambient value in [`number_culture`] / [`set_number_culture`]; `format_with` and
 //! `format_plural_with` take the culture explicitly (tests use them).
 //!
-//! Unit W2-04. Contract: `contracts/W2-04.md`.
+//! Contract: `contracts/W2-04.md`.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};

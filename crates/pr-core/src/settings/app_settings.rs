@@ -3,7 +3,7 @@
 //! Port of `PhotoReview.Core/Settings/AppSettings.cs` and `AppSettingsJsonContext.cs` (baseline d92d6aae).
 //! Contract: `contracts/W2-01/contract.md`. Owner of: `AppSettings`, its constants, the `SettingsTexts` seam that
 //! replaces the ambient `Tr.*` lookups of the settings code, `ReviewAction` deserialization and
-//! `ShortcutKeyCanonical.CanonicalizeAll(AppSettings)` (lead decision D10).
+//! `ShortcutKeyCanonical.CanonicalizeAll(AppSettings)` (decision D10).
 //!
 //! # Why a hand-written reader and writer (not `#[derive(Serialize, Deserialize)]`)
 //!
@@ -44,9 +44,7 @@ use crate::settings::external_editors::ExternalEditor;
 use crate::settings::perf_options as perf;
 use crate::settings::shortcuts::{ReviewAction, ShortcutMappings, canonicalize_all};
 
-// ---------------------------------------------------------------------------------------------------------------
 // Constants (C# `public const` of AppSettings; C# `MinClickZoomPercent` is `MIN_CLICK_ZOOM_PERCENT`).
-// ---------------------------------------------------------------------------------------------------------------
 
 /// `AppSettings.CurrentConfigVersion`.
 pub const CURRENT_CONFIG_VERSION: i32 = 4;
@@ -159,9 +157,7 @@ pub const JSON_KEYS: [&str; 73] = [
     "TouchpadSwipeDistancePerImage",
 ];
 
-// ---------------------------------------------------------------------------------------------------------------
 // Localized texts (replaces the ambient `Tr.*` of the C# settings code)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// The localized strings the settings code needs. C# reads them from the ambient `Localizer.Current` (`Tr.*`);
 /// `pr-core` cannot see `pr-l10n`, so callers pass an implementation (W2-04 provides one over the real catalogs).
@@ -187,7 +183,7 @@ pub trait SettingsTexts: Send + Sync {
     fn settings_load_shortcut_disabled(&self, name: &str) -> String;
 }
 
-/// The built-in English catalog (`en.json` at d92d6aae). Complete: no porter work.
+/// The built-in English catalog (`en.json` at d92d6aae).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct EnglishSettingsTexts;
 
@@ -223,10 +219,6 @@ impl SettingsTexts for EnglishSettingsTexts {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------------------------------------------
-
 /// Stands for every `System.Text.Json.JsonException` the C# settings code can see (syntax error, depth, a value
 /// that cannot be converted to the property type, a root that is not an object) and, for the writer, for the
 /// `ArgumentException` System.Text.Json throws when a double is NaN or infinite. Only the fact of the error matters
@@ -251,10 +243,6 @@ impl fmt::Display for SettingsJsonError {
 }
 
 impl Error for SettingsJsonError {}
-
-// ---------------------------------------------------------------------------------------------------------------
-// AppSettings
-// ---------------------------------------------------------------------------------------------------------------
 
 /// Facts the JSON reader saw that an `AppSettings` value cannot show. Transient: never written, cleared by
 /// normalization/reconciliation, ignored by `Default` (all zero).
@@ -896,7 +884,7 @@ impl AppSettings {
     }
 
     /// `AppSettings.Clone(source)`: a deep copy. C# round-trips through JSON (so it also drops nothing and fixes
-    /// nothing); `Clone` gives the same value for every state Rust can hold. Complete: no porter work.
+    /// nothing); `Clone` gives the same value for every state Rust can hold.
     pub fn deep_clone(&self) -> AppSettings {
         self.clone()
     }
@@ -909,9 +897,7 @@ impl Default for AppSettings {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Per-property conversions (private helpers of `apply_json_property`)
-// ---------------------------------------------------------------------------------------------------------------
 
 fn conversion_error(name: &str, expected: &str) -> SettingsJsonError {
     SettingsJsonError::new(format!("the value of {name} cannot be converted to {expected}"))
@@ -1081,9 +1067,7 @@ fn read_shortcuts(value: &json::JsonValue) -> Result<ShortcutMappings, SettingsJ
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // JSON: a System.Text.Json-compatible DOM, reader and writer helpers
-// ---------------------------------------------------------------------------------------------------------------
 
 /// The lenient JSON reader and the writer helpers behind [`AppSettings`] (and `SettingsStore`'s `MarkUnversionedAsLegacy`
 /// / `UiLanguageDeclared`, which peek at the raw document).

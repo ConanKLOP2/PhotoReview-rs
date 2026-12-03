@@ -42,9 +42,7 @@ use pr_core::time::DateTimeUtc;
 use pr_test_support::{FakeClock, FakeFileSystem};
 use undo_support::*;
 
-// ---------------------------------------------------------------------------------------------------------------
 // Shared constants and helpers (C# fields of the test classes)
-// ---------------------------------------------------------------------------------------------------------------
 
 const JPEG: &str = r"C:\photos\a.jpg";
 const RAW: &str = r"C:\photos\a.cr2";
@@ -214,9 +212,7 @@ fn move_to_fat(f: &Fixture, undo: &mut UndoService) -> FileActionResult {
     moved
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // UndoServiceTests.cs (27 facts)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: UndoServiceTests.UndoMoveAsync_Success
 #[test]
@@ -981,9 +977,7 @@ fn undo_move_async_source_folder_deleted_after_move_recreates_folder_and_restore
     assert!(!f.exists(destination));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // UndoServiceGroupTests.cs (35 facts)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: UndoServiceGroupTests.UndoLastAsync_GroupRecycle_RestoresOffTheCallerThreadInOrder
 // R0003: blocking API. The thread-id asserts are dropped; the restore order is kept.
@@ -1894,9 +1888,7 @@ fn undo_group_move_async_fat_destination_stamp_moved_by_3_seconds_refuses() {
     assert!(!f.exists(RAW));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // UndoServiceMutationGapTests.cs (23 facts, incl. the Theory with rows None / "")
-// ---------------------------------------------------------------------------------------------------------------
 
 const ENTRY_SOURCE: &str = r"C:\photos\entry.jpg";
 const ENTRY_DESTINATION: &str = r"C:\photos\selected\entry.jpg";
@@ -2440,9 +2432,7 @@ fn undo_last_async_failed_group_delete_where_nothing_can_be_restored_reports_no_
     assert_eq!(members_of(&delete[0]), vec![jpeg, raw]);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // UndoServiceSafetyTests.cs (5 facts)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: UndoServiceSafetyTests.UndoLast_Recycle_BinThrows_FailsTruthfullyAndStaysRetryable
 // The bin's shell error is an io::Error (RecycleBin::try_restore returns io::Result<bool>, P-13): the C# throw ports as Err.
@@ -2548,9 +2538,7 @@ fn undo_move_verify_throws_after_file_returned_drops_entry() {
     assert_eq!(second.error_message, Some(texts().core_undo_no_move_to_undo()));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FileActionMutationAuditBTests.cs: the undo tests of the file (5 facts)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: FileActionMutationAuditBTests.UndoMove_Group_SecondFileReplacedAfterPreflight_NothingIsRestored (M21b)
 #[test]
@@ -2700,9 +2688,7 @@ fn undo_recycle_group_bin_puts_back_same_size_file_with_other_write_time_is_not_
     assert!(undo.has_last_undo_action());
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // RecoveryIdentityTests.cs: the R18 undo tests (4 facts; the Theories loop over their rows)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: RecoveryIdentityTests.UndoMove_DestinationReplacedAfterThePreflight_IsRefusedAndTheReplacementIsNotRestored
 #[test]
@@ -2836,9 +2822,7 @@ fn undo_group_recycle_bin_reports_restore_but_a_wrong_size_file_sits_at_the_memb
     assert_eq!(result.restored_paths, None);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FileActionSafetyEdgeTests.cs (1 undo fact)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: FileActionSafetyEdgeTests.UndoRecycle_FileSystemThrows_GateIsReleased
 // C# `FileExists` throws IOException; the Rust `file_exists` cannot fail, so the fake panics instead (`set_probe_panics`).
@@ -2868,9 +2852,7 @@ fn undo_recycle_file_system_throws_gate_is_released() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // JournalErrorCodeTests.cs / en.json (2 facts)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: JournalErrorCodeTests.UndoMessages_English
 #[test]
@@ -2944,9 +2926,7 @@ fn english_undo_texts_match_en_json() {
     assert_eq!(t.core_recovery_already_handled(), key("core.recovery.alreadyHandled"));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // LiveOperationMarkerTests.cs (1 undo fact, Theory: move fails true/false)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// A live-operation registry that also records every id it was asked to mark (C# `SnapshotRegistry`).
 struct RecordingRegistry {
@@ -3061,9 +3041,7 @@ fn undo_move_marker_covers_prepared_to_outcome() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // PermanentDeleteTests.cs (2 undo facts)
-// ---------------------------------------------------------------------------------------------------------------
 
 const PHOTO: &str = r"E:\usb\a.jpg";
 
@@ -3103,7 +3081,7 @@ fn undo_after_normal_recycle_still_restores() {
     assert_eq!(f.bin.restore_calls(), 1);
 }
 
-// ---- W3-05 repair round 1: tests that kill mutants surviving the first verification ----
+// Tests that kill surviving mutants
 
 /// Kills M26 (resolve_partial_undo appends Committed unconditionally): C# `AppendIfUnchangedSince(failed, [], committed)`
 /// must SKIP when another writer already put a newer line on the Failed undo line's Id (e.g. Recovery dismissed it).
@@ -3394,7 +3372,7 @@ fn repair_group_move_undo_recreates_the_removed_original_folder() {
     assert!(f.exists(r"C:\gone\a.jpg"));
 }
 
-// ---- W3-05 repair round 2: post-move check order and settle replacement fields ----
+// Post-move check order and settle replacement fields
 
 /// A file system over the fixture's scripted fs that records every `file_exists` / `get_file_stat` /
 /// `try_get_file_stat` call made after the first `move_file` (the reverse move of the undo).
@@ -3680,7 +3658,7 @@ fn repair_succeeded_group_recycle_never_settles_its_entry_line() {
     assert_eq!(failed_with_id(&f.journal, "delete-group").len(), 1);
 }
 
-// Rust-only (repair round 3): the `Debug` impl reports the undo state (kills the `fmt -> Ok(..)` mutant).
+// Rust-only: the `Debug` impl reports the undo state (kills the `fmt -> Ok(..)` mutant).
 #[test]
 fn undo_service_debug_reports_the_undo_state() {
     let f = Fixture::new();
@@ -3707,7 +3685,7 @@ fn undo_service_debug_reports_the_undo_state() {
     assert!(filled.contains("move_fingerprints: 1"), "{filled}");
 }
 
-// Rust-only (repair round 3): a succeeded group whose entry lists NO members, or has no entry, registers nothing.
+// Rust-only: a succeeded group whose entry lists NO members, or has no entry, registers nothing.
 #[test]
 fn register_group_with_empty_or_missing_members_registers_nothing() {
     let f = Fixture::new();

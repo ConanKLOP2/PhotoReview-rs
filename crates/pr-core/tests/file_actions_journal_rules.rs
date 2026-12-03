@@ -3,8 +3,7 @@
 //! `JournalGroupSchemaTests.CommittedGroupMove_TailReaderKeepsEveryMemberOnTheReturnedEntry`, and the golden check against
 //! `tests/golden/journal-tail-committed-move.json` (24 cases).
 //!
-//! Port of `PhotoReview.Core/FileActions/OperationJournal.cs` lines 115, 384-402 and 429-438 (`file_actions::journal_rules`,
-//! complete in the stub: these tests pass against it and guard it against regressions).
+//! Port of `PhotoReview.Core/FileActions/OperationJournal.cs` lines 115, 384-402 and 429-438 (`file_actions::journal_rules`).
 
 use pr_core::file_actions::journal_line::{JournalDateTime, JournalEntry, JournalGroupMember, try_parse};
 use pr_core::file_actions::journal_rules::try_parse_tail_committed_move;
@@ -130,9 +129,7 @@ fn committed_group_move_tail_reader_keeps_every_member_on_the_returned_entry() {
     assert_eq!(parsed.group_members.as_ref().map(Vec::len), Some(2));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Golden check: tests/golden/journal-tail-committed-move.json.
-// ---------------------------------------------------------------------------------------------------------------
 
 fn decode_hex(text: &str) -> Vec<u8> {
     assert!(text.len() % 2 == 0, "hex text has an odd length");

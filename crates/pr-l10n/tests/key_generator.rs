@@ -327,7 +327,7 @@ fn placeholders_follow_the_runtime_grammar() {
 
 #[test]
 fn rust_naming_rules() {
-    // Contract §25 (decided in the stub; the golden is keyed by the C# identifiers).
+    // Contract §25 (the golden is keyed by the C# identifiers).
     assert_eq!(keygen::to_identifier("status.batchDone"), "StatusBatchDone");
     assert_eq!(keygen::to_identifier("a.2b"), "A2b");
     assert_eq!(keygen::const_name("StatusBatchDone"), "STATUS_BATCH_DONE");
@@ -490,7 +490,7 @@ fn m39_extra_catalog_order_is_utf16_ordinal() {
 
 #[test]
 fn plural_group_params_follow_one_placeholder_order_when_one_adds_several() {
-    // Mutation gap (verifier M14): `.one` introduces two placeholders that `.other` lacks; they join the
+    // Mutation gap: `.one` introduces two placeholders that `.other` lacks; they join the
     // parameter chain in `.one` order (a, b), after the `.other` placeholders.
     let result = run(&catalog(&[r#""x.one": "{a} {b}""#, r#""x.other": "{c} many""#]));
 

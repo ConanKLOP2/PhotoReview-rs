@@ -5,7 +5,7 @@
 //!
 //! This file has NO dependencies besides `std` because it is compiled twice: by `build.rs` (`mod keygen;` through
 //! `#[path]`) and by `tests/key_generator.rs` (`#[path = "../build/keygen.rs"] mod keygen;`). Keep it free of `crate::`
-//! paths. Unit W2-04. Contract: `contracts/W2-04.md`.
+//! paths. Contract: `contracts/W2-04.md`.
 
 use std::collections::{HashMap, HashSet};
 

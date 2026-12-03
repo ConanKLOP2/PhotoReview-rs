@@ -19,9 +19,7 @@ use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
-// ---------------------------------------------------------------------------------------------------------------
 // Culture
-// ---------------------------------------------------------------------------------------------------------------
 
 /// The parts of a .NET `NumberFormatInfo` that `ToString(null, culture)` of an integer or a floating-point number
 /// uses (general "G" format). Built by the caller (production: from the Windows user locale; tests: from the facts
@@ -62,9 +60,7 @@ impl Default for NumberCulture {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Arguments
-// ---------------------------------------------------------------------------------------------------------------
 
 /// Formatter closure of [`LocValue::Lazy`]: gets the culture, returns the text or `None` when it "threw".
 pub type LazyFormatter = Arc<dyn Fn(&NumberCulture) -> Option<String> + Send + Sync>;
@@ -330,14 +326,9 @@ fn general_format(
     out
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// LocTemplate
-// ---------------------------------------------------------------------------------------------------------------
-
 /// A translation string parsed once. Invariant: `literals.len() == names.len() + 1`.
 ///
-/// Fields are private; the porter chooses the representation (suggested: exactly the C# fields `text`, `literals`,
-/// `names`). Equality compares all three.
+/// The fields mirror the C# ones (`text`, `literals`, `names`). Equality compares all three.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocTemplate {
     text: String,
@@ -497,10 +488,6 @@ pub fn is_valid_placeholder_name(name: &str) -> bool {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// UserFacingError
-// ---------------------------------------------------------------------------------------------------------------
-
 /// The localized sentence attached to an error (C# `Func<string>` stored in `Exception.Data`). Evaluated every time
 /// the error is displayed, so it follows the language current at display time.
 pub type LocalizedText = Arc<dyn Fn() -> String + Send + Sync>;
@@ -652,10 +639,6 @@ fn strip_os_suffix(message: String, code: i32) -> String {
         None => message,
     }
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// TranslatorModes
-// ---------------------------------------------------------------------------------------------------------------
 
 /// C# `TranslatorModes.PseudoCode`.
 pub const PSEUDO_CODE: &str = "qps-ploc";

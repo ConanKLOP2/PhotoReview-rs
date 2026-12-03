@@ -2,8 +2,7 @@
 //! baseline d92d6aae; RV-C03 / COPY-PARTIAL-01; PARITY F-21 / R01), plus the golden trace `tests/golden/partial-cleanup.json`
 //! (inputs in `tests/golden-inputs/partial-cleanup.json`) and Rust-only twins that pin the mutants of the W3-08 contract.
 //!
-//! Red on purpose (D21, test-first): the stub bodies are `todo!()`, so every test here panics until the porter writes the
-//! implementation. Fakes only, except the two `native` tests, which work inside a `TempRoot` and never touch the Recycle Bin.
+//! Fakes only, except the two `native` tests, which work inside a `TempRoot` and never touch the Recycle Bin.
 
 use std::collections::HashMap;
 use std::fs;
@@ -41,7 +40,7 @@ fn destination() -> &'static Path {
     Path::new(DESTINATION)
 }
 
-// ---- C# twins (FileActionMutationAuditBTests, M23) ----
+// C# twins (FileActionMutationAuditBTests, M23)
 
 // C#: FileActionMutationAuditBTests.RemoveIfPartial_DestinationAsLongAsTheSource_IsKeptForRecoveryToJudge
 #[test]
@@ -70,7 +69,7 @@ fn remove_if_partial_destination_shorter_than_the_source_is_deleted() {
     assert!(!fs.file_exists(destination()));
 }
 
-// ---- Rust-only twins: each pins one mutant of the W3-08 contract ----
+// Rust-only twins: each pins one mutant of the W3-08 contract
 
 /// Pins `<` -> `<=` on the length guard.
 #[test]
@@ -214,7 +213,7 @@ fn is_same_file_requires_both_length_and_write_time() {
     assert!(!is_same_file(&stat(6, STAMP_TICKS + 1), &created), "both differ");
 }
 
-// ---- Golden `partial-cleanup` (26 cases: 17 cleanup, 9 same-file) ----
+// Golden `partial-cleanup` (26 cases: 17 cleanup, 9 same-file)
 
 /// Input of one golden case, from `tests/golden-inputs/partial-cleanup.json`, keyed by case name.
 fn golden_inputs() -> HashMap<String, Value> {
@@ -306,7 +305,7 @@ fn golden_partial_cleanup_same_file_cases() {
     assert_eq!(checked, 9, "the golden has 9 same-file cases");
 }
 
-// ---- Optional native twins (real disk, inside a TempRoot; never the Recycle Bin) ----
+// Optional native twins (real disk, inside a TempRoot; never the Recycle Bin)
 
 // C#: none (Rust-only: the C# suite has no real-disk test for this unit)
 #[test]

@@ -1,4 +1,4 @@
-//! Physical-filesystem mutation killers (lane CL-PHYS3). Pure error classification; no disk, no sleeps.
+//! Physical-filesystem mutation killers. Pure error classification; no disk, no sleeps.
 //! Port of PhotoReview.Core/IO/PhysicalFileSystem.cs stat-failure classification (P-12).
 
 use std::io;

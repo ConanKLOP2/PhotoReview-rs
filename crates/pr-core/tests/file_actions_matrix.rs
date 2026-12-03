@@ -46,9 +46,7 @@ use pr_test_support::{FakeClock, FakeFileSystem, FaultInjectionFileSystem, Fault
 
 use FileOperationType::{Copy, Move, Recycle};
 
-// ---------------------------------------------------------------------------------------------------------------
 // Shared basics
-// ---------------------------------------------------------------------------------------------------------------
 
 const TICKS_PER_DAY: i64 = 86_400 * TICKS_PER_SECOND;
 
@@ -127,9 +125,7 @@ fn assert_no_violations(name: &str, violations: &[String], runs: usize, what: &s
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FaultInjectionRig.cs: StepClock, FaultBin, FaultRig
-// ---------------------------------------------------------------------------------------------------------------
 
 /// C# `StepClock`: every read is one second later than the previous one (2026-10-01T00:00:01Z first), so the journal
 /// lines of one run are totally ordered.
@@ -498,10 +494,8 @@ fn capture(xmp: bool) -> CaptureGroup {
     .expect("valid capture group")
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Scenario steps (the C# `Do`, `DoGroup`, `Undo`, `Retry`, ... helpers). `Err` = something escaped the code under
 // test (C#: an exception left the service).
-// ---------------------------------------------------------------------------------------------------------------
 
 type Create = dyn Fn() -> Rig;
 type Act = dyn Fn(&mut Rig) -> Result<(), String>;
@@ -758,9 +752,7 @@ fn permanent_group(rig: &mut Rig, cancellable: bool) -> Result<(), String> {
     )
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FaultInvariants.cs
-// ---------------------------------------------------------------------------------------------------------------
 
 /// A non-Copy operation (a later Delete/Move of the same file, "Copy then Delete") legitimately removed the source.
 fn source_left_by_later_op(lines: &[JournalEntry], source: &str) -> bool {
@@ -1089,9 +1081,7 @@ fn follow_ups(rig: &mut Rig, ctx: &str, v: &mut Vec<String>) {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FaultInjectionMatrix.cs
-// ---------------------------------------------------------------------------------------------------------------
 
 /// C# `FaultInjectionMatrix.Kinds`: every kind except `CancelAfter`.
 const DEFAULT_KINDS: [FaultKind; 7] = [
@@ -1334,9 +1324,7 @@ fn assert_reconcile_interrupted(name: &str, create: &Create, act: &Act) {
     assert_no_violations(name, &violations, runs, "interrupted reconciles");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FaultInjectionSecondOrder.cs
-// ---------------------------------------------------------------------------------------------------------------
 
 /// The process dies at the numbered call.
 const CRASH_KINDS: [FaultKind; 4] = [
@@ -1483,9 +1471,7 @@ fn assert_double_fault(name: &str, create: &Create, first: &Act, second: &Act) {
     assert_no_violations(name, &violations, runs, "double-fault runs");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FileActionFaultInjectionTests.cs
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: FileActionFaultInjectionTests.Move_Matrix ("Move: every fault point keeps the photo and tells the truth")
 #[test]
@@ -1541,9 +1527,7 @@ fn group_recycle_matrix() {
     matrix("GroupRecycle", &group_rig, &group_recycle);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FileActionFaultInjectionRecoveryTests.cs
-// ---------------------------------------------------------------------------------------------------------------
 
 /// C# `CheckUndoRetryable` (INV-6): after a transient failure of an undo the in-memory stack is truthful and the undo
 /// retryable: a single Move stays on the stack exactly while its file is still at the destination, and a second Ctrl+Z
@@ -1694,11 +1678,9 @@ fn reconcile_interrupted_group_recycle() {
     assert_reconcile_interrupted("ReconcileGroupRecycle", &group_rig, &group_recycle);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FileActionFaultInjectionGapTests.cs
-// ---------------------------------------------------------------------------------------------------------------
 
-// ---- 1. The Recovery retry is itself interrupted after a REAL crash ----
+// 1. The Recovery retry is itself interrupted after a REAL crash
 
 // C#: FileActionFaultInjectionGapTests.RetryInterrupted_Move
 #[test]
@@ -1742,7 +1724,7 @@ fn retry_interrupted_undo_group_move() {
     assert_retry_interrupted("UndoGroupMove>retry", &|| after_action(true, Move), &undo_last);
 }
 
-// ---- 1b. The startup reconcile is interrupted ----
+// 1b. The startup reconcile is interrupted
 
 // C#: FileActionFaultInjectionGapTests.ReconcileInterrupted_GroupCopy
 #[test]
@@ -1780,7 +1762,7 @@ fn reconcile_interrupted_undo_group_recycle() {
     assert_reconcile_interrupted("ReconcileUndoGroupRecycle", &|| after_action(true, Recycle), &undo_last);
 }
 
-// ---- 2. Two faulted starts in a row ----
+// 2. Two faulted starts in a row
 
 // C#: FileActionFaultInjectionGapTests.DoubleFault_SameMoveAgain
 #[test]
@@ -1820,7 +1802,7 @@ fn double_fault_group_move_then_group_recycle() {
     assert_double_fault("GroupMove>GroupRecycle", &group_rig, &group_move, &group_recycle);
 }
 
-// ---- 3. Cancellation as a fault (the process lives; the token is cancelled right after each numbered call) ----
+// 3. Cancellation as a fault (the process lives; the token is cancelled right after each numbered call)
 
 fn cancel_matrix(name: &str, create: &Create, act: &Act, extra: Option<&Extra>) {
     assert_all_fault_points(name, create, act, extra, &CANCEL_ONLY, 2);
@@ -2048,7 +2030,7 @@ fn cancel_permanent_delete_group() {
     );
 }
 
-// ---- 4. Dismiss of a Recovery item (an append of its own) ----
+// 4. Dismiss of a Recovery item (an append of its own)
 
 /// C# `DismissIsTruthful`: an acknowledged dismiss is on the disk as the item's LATEST verdict; an unacknowledged one
 /// leaves the item Failed.
@@ -2105,7 +2087,7 @@ fn dismiss_half_moved_group() {
     );
 }
 
-// ---- 5. Permanent delete on a volume without a Recycle Bin (the one intended loss) ----
+// 5. Permanent delete on a volume without a Recycle Bin (the one intended loss)
 
 // C#: FileActionFaultInjectionGapTests.PermanentDelete_Single
 #[test]
@@ -2166,7 +2148,7 @@ fn permanent_delete_not_opted_in_is_refused_without_any_mutation() {
     assert!(group.journal_lines().is_empty());
 }
 
-// ---- 6. The destination folder an action creates ----
+// 6. The destination folder an action creates
 
 fn with_existing_empty_destination() -> Rig {
     let rig = group_rig();
@@ -2296,9 +2278,7 @@ fn folder_created_is_removed_group_copy() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // CrashMatrixTests.cs (+ Fakes/CrashPointFileSystem.cs)
-// ---------------------------------------------------------------------------------------------------------------
 
 const CM_SOURCE: &str = r"C:\photos\a.jpg";
 const CM_DESTINATION: &str = r"C:\photos\sel\a.jpg";

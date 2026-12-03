@@ -15,10 +15,6 @@ use crate::time::DateTimeUtc;
 
 use super::explorer_types::ExplorerViewSnapshot;
 
-// ---------------------------------------------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------------------------------------------
-
 /// A constructor or method argument was rejected (C# `ArgumentException` family).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArgumentError {
@@ -38,10 +34,6 @@ impl fmt::Display for ArgumentError {
 }
 
 impl std::error::Error for ArgumentError {}
-
-// ---------------------------------------------------------------------------------------------------------------
-// ImageFileTypes
-// ---------------------------------------------------------------------------------------------------------------
 
 /// `ImageFileTypes.SupportedExtensions` (compared OrdinalIgnoreCase). Order is not significant.
 pub const SUPPORTED_EXTENSIONS: &[&str] = &[".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff"];
@@ -141,10 +133,6 @@ pub fn is_supported_with(path: &str, raw_enabled: bool, webp_heic_enabled: bool)
     }
     webp_heic_enabled && extension_in(WEBP_HEIC_EXTENSIONS, ext)
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// CaptureGroup
-// ---------------------------------------------------------------------------------------------------------------
 
 /// A same-name JPEG+RAW capture and its optional XMP sidecar. Immutable once built, so clones share the paths (a clone
 /// is a reference-count bump, like copying the C# object reference).
@@ -258,10 +246,6 @@ impl Hash for CaptureGroup {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// CatalogEntry
-// ---------------------------------------------------------------------------------------------------------------
-
 /// A single image item in a review catalog (C# record `CatalogEntry`).
 ///
 /// `path` is private so it can never become blank: it is validated by [`CatalogEntry::new`] and
@@ -349,10 +333,6 @@ fn require_path(path: String) -> Result<Arc<str>, ArgumentError> {
         Ok(Arc::from(path))
     }
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// LatestExplorerSnapshot
-// ---------------------------------------------------------------------------------------------------------------
 
 /// Stand-in for C# `Task<ExplorerViewSnapshot>`: a shared, write-once completion cell (R0003: no async runtime).
 /// The producer (Explorer query thread) calls [`complete`](Self::complete) or [`fail`](Self::fail) at most once;

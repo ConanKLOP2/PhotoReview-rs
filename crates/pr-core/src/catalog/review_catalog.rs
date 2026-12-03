@@ -31,7 +31,7 @@ pub const MAX_REMOVED_BEFORE_REBUILD: usize = 64;
 /// `remove`, `restore*`'s `index` parameter, which is clamped into `[0, count]` and may be negative); counts are `usize`.
 #[derive(Debug)]
 pub struct ReviewCatalog {
-    // Shared with the sibling W9-R4 rename implementation; catalog mutation remains internal.
+    // Shared with the sibling `catalog::rename` implementation; catalog mutation remains internal.
     pub(super) entries: Vec<CatalogEntry>,
     raw_pair_mode: RawPairMode,
     /// `None` = unbound (no owner check). C# `_ownerThreadId == 0`.

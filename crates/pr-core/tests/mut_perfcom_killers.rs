@@ -1,4 +1,4 @@
-//! Fail-fast killers for `session/writer.rs` hang-style mutants (lane cl-mut-perfcom).
+//! Fail-fast killers for `session/writer.rs` hang-style mutants.
 //!
 //! Every wait is a bounded `recv_timeout`; nothing sleeps or reads a clock, so a mutant that makes `Completion::wait`
 //! block forever fails an assertion instead of hanging the test binary.

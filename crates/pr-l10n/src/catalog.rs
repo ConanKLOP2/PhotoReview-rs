@@ -5,8 +5,6 @@
 //! The JSON layer is hand-written here (NOT `serde_json`): `System.Text.Json` with `CommentHandling.Skip` and
 //! `AllowTrailingCommas`, maximum depth 64, duplicate names kept in order, strings materialised lazily (a lone
 //! surrogate escape is only an error when the text is actually read). Contract: `contracts/W2-04.md`.
-//!
-//! Unit W2-04.
 
 use std::collections::HashMap;
 
@@ -204,9 +202,7 @@ fn clean_display_name(value: &str) -> Option<String> {
     if cleaned.trim().is_empty() { None } else { Some(cleaned) }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // JSON layer (System.Text.Json: CommentHandling.Skip, AllowTrailingCommas, MaxDepth 64)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// Maximum nesting depth; the root object is depth 1.
 const MAX_JSON_DEPTH: usize = 64;
@@ -538,9 +534,7 @@ impl Parser<'_> {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Catalog layer
-// ---------------------------------------------------------------------------------------------------------------
 
 #[derive(Default)]
 struct MetaState {

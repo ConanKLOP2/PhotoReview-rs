@@ -9,7 +9,7 @@
 //! [`DiagOptions::current`] is the process-wide, parse-once snapshot (C# `DiagOptions.PreRead` etc.).
 //! [`DiagOptionsCache`] is the snapshot machinery (C# `Lazy` + `ResetForTests`) made testable.
 //!
-//! Names use the Rust prefix (`PHOTOREVIEW_RS_DIAG_*`, docs/adr/R0002, lead decision in contracts/README.md): these
+//! Names use the Rust prefix (`PHOTOREVIEW_RS_DIAG_*`, docs/adr/R0002, decision in contracts/README.md): these
 //! variables change behaviour (disk cache off, worker count), so a value set to diagnose the C# app must not leak into
 //! this one. C# name `PHOTOREVIEW_DIAG_X` = Rust name `PHOTOREVIEW_RS_DIAG_X`; golden inputs use the C# names and the
 //! test maps them.

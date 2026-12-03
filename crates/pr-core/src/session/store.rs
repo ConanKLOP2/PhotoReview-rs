@@ -411,10 +411,6 @@ impl SessionStore {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Private helpers
-// ---------------------------------------------------------------------------------------------------------------
-
 /// The sweep of [`SessionStore::sweep_stale_temp_files`]; never fails.
 fn sweep(file_system: &dyn FileSystem, sessions_dir: &Path, utc_now: DateTimeUtc) -> usize {
     // A missing sessions folder is the normal first run.
@@ -544,9 +540,7 @@ fn decode_datetime(raw: &str) -> Option<JournalDateTime> {
     JournalDateTime::parse_json(&text)
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // SHA-256 (FIPS 180-4). Hand written because `pr-core` has no hashing dependency yet (contract Q1 alternative).
-// ---------------------------------------------------------------------------------------------------------------
 
 const SHA256_K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98,

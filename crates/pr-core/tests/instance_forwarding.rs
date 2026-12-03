@@ -61,7 +61,6 @@ fn numbered(count: usize) -> Vec<String> {
     (0..count).map(|i| format!(r"C:\p{i}")).collect()
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // ForwardedPathProtocolLimitTests
 
 #[test]
@@ -254,7 +253,6 @@ fn try_decode_path_that_does_not_exist_is_rejected() {
     assert_eq!(try_decode(&bytes, |_| false), None);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // ForwardingCoreTests: protocol
 
 fn photo_exists(p: &str) -> bool {
@@ -385,7 +383,6 @@ fn encode_checks_too_many_paths_before_looking_at_any_path() {
     assert_eq!(encode(&paths), Err(EncodeError::PathNotAcceptable("bad".to_owned())));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Coalescer helpers
 
 /// One-shot gate a window delay can block on (never `sleep`).
@@ -432,7 +429,6 @@ fn coalescer(open: OpenCallback, log: Option<Arc<dyn Log>>, delay: DelayFn) -> F
     ForwardedOpenCoalescer::new(open, Duration::from_secs(1), log, Some(delay), None)
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // ForwardingCoreTests: coalescer
 
 #[test]
@@ -618,7 +614,6 @@ fn coalescer_default_delay_and_spawner_open_after_the_window() {
     assert_eq!(rx.recv_timeout(TEN_SECONDS).unwrap(), Some(PHOTO.to_owned()));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // ForwardingCoreTests: handoff
 
 type SendFn = Box<dyn Fn(&[String]) -> Result<ForwardOutcome, ForwardError> + Send + Sync>;
@@ -711,7 +706,6 @@ fn handoff_canceled_propagates_and_logs_nothing() {
     assert!(log.entries().is_empty());
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // InstanceAndWorkerMutationGapTests (instance half)
 
 #[test]
@@ -915,7 +909,6 @@ fn coalescer_submit_after_dispose_does_not_even_start_a_window() {
     assert_eq!(delayed.load(Ordering::SeqCst), 0);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Golden: forwarded-path.json
 
 fn golden_path(value: &serde_json::Value) -> String {

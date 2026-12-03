@@ -1,7 +1,7 @@
 //! Port of `PhotoReview.Core/Instance/SecondInstanceHandoff.cs` (C# baseline d92d6aae, 31 lines): the second launch
 //! asks the running instance to take over its request and, when it did (or very likely did), simply exits.
 //!
-//! Unit W2-19. Contract: `contracts/W2-19.md`.
+//! Contract: `contracts/W2-19.md`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Duration;

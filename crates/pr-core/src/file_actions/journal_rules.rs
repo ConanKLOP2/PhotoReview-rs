@@ -3,9 +3,6 @@
 //! `IsReconcileCode`, `IsStaleReconcileAfterCommitted`. ONE copy shared by the journal readers (`file_actions::journal`,
 //! W3-01) and the compaction plan (`file_actions::compaction`, W3-02): the plan must apply exactly the rules the readers
 //! apply (C# keeps them in `OperationJournal` and the plan calls them there). Contract: `contracts/W3-02.md`.
-//!
-//! COMPLETE in the stub (no `todo!()`): they only use the merged W1-13 / W1-14 / W1-01 items, so W3-01 and W3-02 can
-//! both be ported against them in parallel.
 
 use crate::file_actions::errors;
 use crate::file_actions::journal_line::{self, JournalEntry};

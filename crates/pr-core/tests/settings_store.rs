@@ -156,10 +156,6 @@ fn load_version3_null_editor_slot_is_consumed_by_silent_migration() {
     assert!(store.last_load_repairs().is_empty());
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------------------------------------------
-
 const LOCAL_APP_DATA: &str = r"C:\Users\test\AppData\Local";
 
 fn english() -> Arc<dyn SettingsTexts> {
@@ -519,9 +515,7 @@ fn fixture_text(name: &str) -> String {
     text.strip_prefix('\u{feff}').map(str::to_owned).unwrap_or(text)
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // SettingsStoreTests
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: SettingsStoreTests.Load_WhenFileDoesNotExist_CreatesAndSavesDefault
 #[test]
@@ -976,9 +970,7 @@ fn parse_v2_fixture_parses_correctly() {
     assert_eq!(settings.actions[0].operation, FileOperationType::Recycle);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // SettingsStoreFailureTests
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: SettingsStoreFailureTests.Save_WriteFails_KeepsPreviousFileAndState (IOException and UnauthorizedAccessException)
 #[test]
@@ -1275,9 +1267,7 @@ fn load_unparsable_enum_is_persisted_as_name() {
     assert!(second.last_load_repairs().is_empty());
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // SettingsStoreLegacyAndWriteFailureTests
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: SettingsStoreLegacyAndWriteFailureTests.Load_FirstRun_DefaultWriteFails_ReturnsInMemoryDefaults (IO, Unauthorized)
 #[test]
@@ -1356,9 +1346,7 @@ fn parse_v1_fixture_ui_language_is_vietnamese() {
     assert_eq!(settings.ui_language, "vi");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // SettingsStoreLoadRepairPersistenceTests
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: SettingsStoreLoadRepairPersistenceTests.Load_DisabledShortcutConflict_IsPersistedSoTheSecondLoadReportsNothing
 #[test]
@@ -1626,9 +1614,7 @@ fn load_repair_backup_name_is_distinct_from_config() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // SettingsStoreMutationGapTests
-// ---------------------------------------------------------------------------------------------------------------
 
 #[derive(Debug)]
 struct RejectAllKeyNames;
@@ -1823,9 +1809,7 @@ fn load_corrupt_config_with_first_backup_name_taken_uses_the_second_name() {
     assert!(first.to_string_lossy().ends_with("-2"), "{}", first.display());
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // SettingsStoreSaveAfterNewerVersionLoadTests
-// ---------------------------------------------------------------------------------------------------------------
 
 fn load_and_save(r: &Rig, file_text: &str) {
     r.put(file_text);
@@ -2042,7 +2026,7 @@ fn save_always_stamps_current_config_version() {
     assert!(r.read().contains("\"ConfigVersion\": 4"));
 }
 
-// ---- newer-backup prune paths the C# tests only reach through the proxy (contract note 8) ----
+// newer-backup prune paths the C# tests only reach through the proxy (contract note 8)
 
 // C#: (contract note 8) a copy failure prunes nothing; a delete failure warns; a listing failure warns
 #[test]
@@ -2080,9 +2064,7 @@ fn newer_backup_prune_failures_are_logged_and_never_block_the_save() {
     assert_eq!(r.read(), NEWER);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // SessionWritePolicyTests.SettingsSave_UsesDurableAtomicWrite
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: SessionWritePolicyTests.SettingsSave_UsesDurableAtomicWrite
 #[test]
@@ -2106,9 +2088,7 @@ fn settings_save_uses_durable_atomic_write() {
     assert!(bytes_to_text(&bytes).contains("\r\n"), "CRLF line endings");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Store-level behaviours that the goldens do not pin
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn startup_error_goes_to_log_error_without_a_callback() {
@@ -2215,9 +2195,7 @@ fn migrate_treats_auto_ignoring_ascii_case_as_not_chosen() {
     assert_eq!(s.config_version, 4); // a newer version is never lowered
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // R0002: first-run import of the C# config.json (Rust-only, no C# twin)
-// ---------------------------------------------------------------------------------------------------------------
 
 fn csharp_cfg() -> PathBuf {
     csharp_config_path(Path::new(LOCAL_APP_DATA))
@@ -2375,9 +2353,7 @@ fn import_with_repairs_sets_last_load_repairs_and_write_failure_keeps_the_import
     assert!(!r.fs.file_exists(&r.cfg()));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Golden: settings-parse-text
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn golden_settings_parse_text() {
@@ -2460,9 +2436,7 @@ fn check_parse_text_case(case: &Value) {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Golden: settings-store (real PhysicalFileSystem over a TempRoot: the three encoding scenarios need it)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// Replaces every run of exactly 14 digits that follows a `-` with `<STAMP>`.
 fn replace_stamps(text: &str) -> String {
@@ -2717,7 +2691,7 @@ fn replace_stamps_only_touches_fourteen_digit_runs() {
     assert_eq!(b64_decode("TWFu"), b"Man");
 }
 
-// ---- repair round 1: salvage enum fallback, counter wrap, flag-guard mutations ----
+// salvage enum fallback, counter wrap, flag-guard mutations
 
 // C#: TrySalvage deserialises with the property type (type-level LenientEnumConverter): an unparsable value of one of
 // the eight SettingsEnumConverter properties becomes default(T) and is NOT reported as unusable.
@@ -2813,10 +2787,6 @@ fn import_after_locked_default_load_resets_keep_flag() {
     assert!(r.read().contains("\"ClickZoomPercent\": 250"));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Repair round 2 guards
-// ---------------------------------------------------------------------------------------------------------------
-
 #[test]
 fn import_of_json_null_is_not_an_import() {
     let r = Rig::new();
@@ -2876,9 +2846,7 @@ fn newer_backup_prune_treats_signed_counter_as_unparseable() {
     assert!(!left.iter().any(|n| n.ends_with("-21")), "{left:?}");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Repair W2-03: guards for surviving mutants (INV-11 and the newer-backup / import / in-memory-defaults branches)
-// ---------------------------------------------------------------------------------------------------------------
+// Guards for surviving mutants (INV-11 and the newer-backup / import / in-memory-defaults branches)
 
 // INV-11: a failed salvage backup sets keep_corrupt_file on its own. The repaired-backup copy that follows
 // succeeds here (the fault fires once), so only the flag set by the salvage branch keeps the file untouched.

@@ -1,4 +1,4 @@
-//! Focused physical-filesystem pattern/path mutation guards (CL-PHYS4). Pure functions, no disk, no sleeps, no clock.
+//! Focused physical-filesystem pattern/path mutation guards. Pure functions, no disk, no sleeps, no clock.
 //! Port of PhotoReview.Core/IO/PhysicalFileSystem.cs (`FileSystemName.MatchesWin32Expression` semantics).
 
 use pr_core::abstractions::FileSystem;

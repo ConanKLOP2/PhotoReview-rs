@@ -7,11 +7,10 @@
 //! `PermanentDeleteTests.cs` (group part), `RecycleBinCapacityPermanentMemberTests.cs`,
 //! `FileActionFaultInjectionGapTests.cs` (group cancel), `JournalConcurrencyTests.cs`, `JournalDurabilityTests.cs`.
 //!
-//! Baseline d92d6aae. Red until the W3-04 bodies land (every test that reaches the service panics with `todo!()`).
-//! Each test carries a `// C#:` comment naming the C# test it ports. Nothing touches the real Recycle Bin ([`ScenarioBin`]).
+//! Baseline d92d6aae. Each test carries a `// C#:` comment naming the C# test it ports. Nothing touches the real Recycle Bin ([`ScenarioBin`]).
 //!
 //! Open items:
-//! * `TODO(W3-07)`: the C# `RecoveryFileCheck` assertions are replaced by disk-state assertions until W3-07 merges.
+//! * the C# `RecoveryFileCheck` assertions are replaced by disk-state assertions.
 //! * `DIVERGENCE:` marks the C# behaviour the Rust port reproduces differently by construction (no thread hop, no
 //!   `catch (Exception)` arm for a panic; see each test).
 
@@ -76,9 +75,7 @@ fn rollback_failed_text(message: &str, stuck: usize) -> String {
     english_texts().core_group_action_rollback_failed(message, stuck)
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FileActionServiceGroupMutationGapTests.cs
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: FileActionServiceGroupMutationGapTests.ExecuteGroupAsync_MoveOrCopyOnDriveWithoutRecycleBin_SucceedsAndNothingIsPermanent (Theory: Move, Copy)
 #[test]
@@ -801,9 +798,7 @@ fn execute_group_inspecting_a_member_fails_marks_only_that_member_unknown_and_st
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // CaptureGroupActionRollbackTests.cs
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: CaptureGroupActionRollbackTests.ExecuteGroupAsync_MoveSecondMemberFails_RollsFirstMemberBackAndJournalsFailure
 #[test]
@@ -1175,7 +1170,7 @@ fn execute_group_copy_cancelled_mid_way_removes_only_the_copies_this_operation_m
 }
 
 // C#: CaptureGroupActionRollbackTests.ExecuteGroupAsync_CopyLeavesPartialFile_PartialFileIsKeptAndRecoveryShowsConflict
-// TODO(W3-07): the RecoveryFileCheck assertion is replaced by the disk state until W3-07 merges.
+// The C# RecoveryFileCheck assertion is replaced by the disk state.
 #[test]
 fn execute_group_copy_leaves_partial_file_partial_file_is_kept_and_recovery_shows_conflict() {
     let fx = Fixture::new();
@@ -1278,9 +1273,7 @@ fn execute_group_only_sidecar_left_is_refused_as_source_missing() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // CaptureGroupActionGapTests.cs and RecycleBinCapacityPermanentMemberTests.cs
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: CaptureGroupActionGapTests.ExecuteGroupAsync_RecycleBinFitsEachVolumeButNotTheSumAcrossVolumes_Succeeds
 #[test]
@@ -1438,9 +1431,7 @@ fn execute_group_permanent_member_larger_than_the_bin_does_not_count_against_the
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // CaptureGroupActionServiceTests.cs (the three tests this unit owns)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: CaptureGroupActionServiceTests.ExecuteGroupAsync_PreflightsEverySourceBeforeJournalOrMutation
 #[test]
@@ -1494,9 +1485,7 @@ fn execute_group_prepares_manifest_before_moving_and_rolls_back_first_member_on_
     assert!(fx.file_exists(JPEG), "the first member was rolled back");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // CaptureGroupSidecarAndGateTests.cs
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: CaptureGroupSidecarAndGateTests.ExecuteGroupAsync_MoveWithXmpSidecar_MovesAllThreeAndJournalsThreeMembers
 #[test]
@@ -1634,9 +1623,7 @@ fn undo_last_async_while_another_action_runs_is_rejected_and_keeps_the_undo_acti
     assert!(undo.has_last_undo_action(), "the undo action is kept");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // CopyForeignDestinationTests.cs (group part), CopyRollbackIdentityTests.cs (group part)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: CopyForeignDestinationTests.GroupCopy_SourceVanishesAndForeignDestinationArrives_ForeignFileSurvives
 #[test]
@@ -1728,9 +1715,7 @@ fn group_copy_foreign_file_replaces_in_flight_member_before_rollback_foreign_fil
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FileActionDestinationFolderCleanupTests.cs (group part)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: FileActionDestinationFolderCleanupTests.Group_JournalFailsAtBegin_DestinationFolderCreatedByThisCall_IsRemoved
 #[test]
@@ -1848,9 +1833,7 @@ fn cancel_after_prepared_group_move_is_observed_and_rolled_back() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // JournalConcurrencyTests.cs (ManySimultaneousActions_ExactlyOneRuns), JournalDurabilityTests.cs
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: JournalConcurrencyTests.ManySimultaneousActions_ExactlyOneRuns
 // 8 threads start together (Barrier); the one move that gets the gate blocks until the 7 others were rejected.

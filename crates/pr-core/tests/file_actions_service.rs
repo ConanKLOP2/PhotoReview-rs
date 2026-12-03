@@ -5,13 +5,12 @@
 //! `DestinationEscapeTests.cs`, `PermanentDeleteTests.cs` (Recycle part), `FileActionFaultInjectionGapTests.cs` (the four
 //! single/permission tests), `LiveOperationMarkerTests.cs` (single part) and `JournalErrorCodeTests.cs`.
 //!
-//! Baseline d92d6aae. Red until the W3-04 bodies land: every test that reaches `execute`, `try_begin`,
-//! `execute_group` or any other unimplemented method panics with `todo!()`. Each test carries a `// C#:` comment naming the
+//! Baseline d92d6aae. Each test carries a `// C#:` comment naming the
 //! C# test it ports; a Theory is one Rust test that loops over its rows. Nothing here touches the real Recycle Bin: the
 //! bin is [`ScenarioBin`] over the in-memory disk.
 //!
 //! Open items:
-//! * `TODO(W3-07)`: four C# tests assert with `RecoveryFileCheck`; until W3-07 merges they assert the disk state instead.
+//! * four C# tests assert with `RecoveryFileCheck`; their ports assert the disk state instead.
 //! * `DIVERGENCE:` lines mark the C# behaviour the Rust port cannot reproduce by construction (see each test).
 
 mod common_file_actions;
@@ -51,9 +50,7 @@ fn states(fx: &Fixture) -> Vec<JournalState> {
     fx.journal_entries().into_iter().map(|e| e.state).collect()
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Pre-checks (steps S3.1-S3.10): nothing is created or journaled before them
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: FileActionServiceTests.ExecuteAsync_MissingSource_DoesNotCreateDestinationFolder (Theory: Move, Copy)
 #[test]
@@ -234,9 +231,7 @@ fn execute_async_absolute_destination_outside_source_stays_allowed() {
     assert!(fx.file_exists(r"D:\out\a.jpg"));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Successful actions (S4, S5)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: FileActionServiceTests.ExecuteAsync_Move_Success
 #[test]
@@ -294,9 +289,7 @@ fn execute_async_recycle_success() {
     assert_eq!(states(&fx), vec![JournalState::Prepared, JournalState::Committed]);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Failure paths (S7) and the source fact (INV-3, F3)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: FileActionServiceTests.ExecuteAsync_MoveLeavesSource_FailsWithDistinctCodeAndKeepsBoth
 #[test]
@@ -533,7 +526,7 @@ fn execute_async_copy_cancelled_after_complete_copy_keeps_failed_entry() {
 }
 
 // C#: FileActionServiceTests.ExecuteAsync_CopyFailsMidway_KeepsUnclaimedPartialDestinationAndRecoveryShowsConflict
-// TODO(W3-07): the C# test asserts `RecoveryFileCheck` here; until W3-07 merges only the disk state is asserted.
+// The C# test asserts `RecoveryFileCheck` here; only the disk state is asserted.
 #[test]
 fn execute_async_copy_fails_midway_keeps_unclaimed_partial_destination_and_recovery_shows_conflict() {
     let fx = Fixture::new();
@@ -653,9 +646,7 @@ fn execute_async_move_fails_after_source_gone_keeps_the_destination() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FileActionServiceSingleMutationGapTests.cs
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: FileActionServiceSingleMutationGapTests.ExecuteAsync_RecycleCommitAppendFails_ReportsSuccessWithJournalNotPersisted
 #[test]
@@ -807,9 +798,7 @@ fn execute_async_move_fails_and_the_source_cannot_be_checked_does_not_throw_and_
     assert!(fx.file_exists(SOURCE));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // JournalCommitClockFailureTests.cs, FileActionMutationAuditBTests.cs, FileActionSafetyEdgeTests.cs
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: JournalCommitClockFailureTests.ExecuteAsync_ClockThrowsStampingCommitted_SucceedsWithJournalErrorAndNoFailedLine
 // NO behavioural twin: the clock is infallible. Twin: a Committed append failure => succeeded, journal_persisted == false,
@@ -872,9 +861,7 @@ fn execute_async_recycle_bin_refusal_message_is_the_catalog_text() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // PermanentDeleteTests.cs (single parts) and FileActionFaultInjectionGapTests.cs (four tests)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: PermanentDeleteTests.Recycle_NoRecycleBinNotAllowed_RefusesAndKeepsFile
 #[test]
@@ -1145,9 +1132,7 @@ fn move_across_drives_copied_but_source_not_deleted_leaves_both_files_and_prepar
         "a dead process cannot close the entry"
     );
 }
-// ---------------------------------------------------------------------------------------------------------------
 // Texts and the journal's coded messages (JournalErrorCodeTests, EnglishFileActionTexts)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: JournalErrorCodeTests.FileAction_SizeChangedAfterMove_JournalsCode_ResultShowsUiLanguage
 // A journal whose `localized` returns "VI:<key>": the result shows the localized text, the journal keeps the code and
@@ -1250,9 +1235,7 @@ fn file_action_prepared_append_fails_marker_released() {
     assert!(!fx.journal.live_operations().is_live("anything"));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // ActionDestinationRootTests.cs and DestinationEscapeTests.cs (single parts)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: ActionDestinationRootTests.ExecuteAsync_PhotoAtRootWithRelativeDestination_LandsInsideTheRoot
 #[test]
@@ -1329,9 +1312,7 @@ fn hostile_relative_destination_never_leaves_photo_folder() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FileActionFaultInjectionGapTests / CopyForeignDestinationTests (single parts)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: CopyForeignDestinationTests.SingleCopy_SourceVanishesAndForeignDestinationArrives_ForeignFileSurvives
 #[test]
@@ -1360,7 +1341,7 @@ fn single_copy_fails_after_writing_partial_destination_partial_file_is_kept_for_
     })));
     let result = fx.run(&single(SOURCE, Copy, Some("sel")));
     assert!(!result.succeeded);
-    // TODO(W3-07): the recovery check of the kept partial file is asserted by W3-07; here only the disk state.
+    // Only the disk state is asserted here, not the recovery check of the kept partial file.
     assert!(fx.file_exists(r"C:\photos\sel\a.jpg"));
 }
 
@@ -1480,9 +1461,7 @@ fn single_journal_fails_at_begin_cleanup_that_throws_does_not_hide_the_original_
     assert_eq!(result.error.as_deref(), Some("journal unavailable"));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Journal append failures and the Prepared line (golden-derived, with the journal's own numbering)
-// ---------------------------------------------------------------------------------------------------------------
 
 // Extra (golden `single-move-prepared-append-fails-*`): a failing Prepared append writes nothing and moves nothing.
 #[test]
@@ -1530,12 +1509,9 @@ fn execute_async_move_failed_append_fails_reports_journal_error() {
     assert!(!result.journal_persisted);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Catalog parity: every English text of the unit equals its en.json entry (sample arguments substituted)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: Tr.* of `en.json` for core.fileAction.* / core.recycle.* / core.groupAction.* (the catalog this unit reads).
-// The English texts are complete in the stub, so this test passes without the service body; it pins the catalog.
 #[test]
 fn english_file_action_texts_match_en_json_catalog() {
     let path = pr_test_support::golden::repo_root()

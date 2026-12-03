@@ -18,7 +18,7 @@
 //! The kept bytes are the ORIGINAL bytes of each kept line including its own terminator (`\r\n`, `\n`, or none for a
 //! final partial line): the on-disk format is never re-serialized (AGENTS.md: journal format byte-identical to C#).
 //!
-//! The line predicates are `file_actions::journal_rules` (this unit's file, complete in the stub), ONE copy shared with
+//! The line predicates are `file_actions::journal_rules`, ONE copy shared with
 //! the journal readers (`file_actions::journal`, W3-01): the plan must apply exactly the rules the readers apply.
 
 use std::collections::{HashMap, HashSet};

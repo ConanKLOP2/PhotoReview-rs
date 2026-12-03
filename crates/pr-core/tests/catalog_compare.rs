@@ -327,8 +327,6 @@ fn find_reports_invalid_path() {
     assert_eq!(build_index(&files), Err(PathError::Argument));
 }
 
-// ---- goldens ----
-
 fn pair_of(v: &Value) -> Result<Option<Pair>, String> {
     if v.is_null() {
         return Ok(None);

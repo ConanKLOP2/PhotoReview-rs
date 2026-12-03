@@ -18,9 +18,7 @@ use crate::time::{DateTimeUtc, TICKS_PER_SECOND};
 // Defined by W1-14 (journal line format); re-exported here because C# kept it next to these records.
 pub use super::journal_line::{JournalEntry, JournalGroupMember};
 
-// ---------------------------------------------------------------------------------------------------------------
 // FileFingerprint (C# `internal static class`)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// `FileFingerprint.Tolerance` in ticks: the coarsest rounding of a Windows volume (FAT/FAT32 2 s); exFAT (10 ms)
 /// and NTFS fall well inside.
@@ -38,10 +36,6 @@ pub fn matches_moved_destination(stat: &FileStat, size: i64, recorded_utc: DateT
     let tolerance = FINGERPRINT_TOLERANCE_TICKS.unsigned_abs();
     same_length && stat.last_write_utc.ticks().abs_diff(recorded_utc.ticks()) <= tolerance
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// FileActionRequest / FileActionResult
-// ---------------------------------------------------------------------------------------------------------------
 
 /// A Move, Copy or Recycle of one file. `allow_permanent_delete` (Q-R8) is true only after the user enabled the
 /// setting and confirmed: it lets Recycle delete permanently on a drive without a Recycle Bin (default false =
@@ -121,10 +115,6 @@ impl FileActionResult {
         }
     }
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// CaptureGroupActionRequest / CaptureGroupActionResult / CaptureGroupMemberResult
-// ---------------------------------------------------------------------------------------------------------------
 
 /// A Move, Copy or Recycle to apply to every member of one capture group.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -226,10 +216,6 @@ impl CaptureGroupActionResult {
         }
     }
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// UndoResult
-// ---------------------------------------------------------------------------------------------------------------
 
 /// Result of undoing a file action (Move or Recycle).
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,6 +1,6 @@
 //! P-331 (owner decision 2026-11-03): the startup reconcile of a single Recycle whose source is gone confirms the item in
-//! the Recycle Bin before it writes Committed. Equal to C# since #540; #542 skips the bin for a permanent entry. (Was: until the C#
-//! branch `feat/reconcile-recycle-bin-check` merged.) The C# twin tests are `OperationJournalTests.ReconcileRecycle*Bin*`.
+//! the Recycle Bin before it writes Committed. C# does the same since #540 and, since #542, skips the bin for a
+//! permanent entry. The C# twin tests are `OperationJournalTests.ReconcileRecycle*Bin*`.
 //! The bin is `FakeRecycleBin` (never the real one, AGENTS.md).
 
 use std::io;

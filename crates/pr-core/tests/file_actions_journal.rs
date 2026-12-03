@@ -1,5 +1,5 @@
 //! Tests for `pr_core::file_actions::journal` (port of `PhotoReview.Core/FileActions/OperationJournal.cs`, C# baseline
-//! d92d6aae). Red until the W3-01 bodies land: every test that reaches an unimplemented method panics with `todo!()`.
+//! d92d6aae).
 //!
 //! Layout: C# test file -> sections below, one `// C#: <Class>.<Method>` comment above every test. Native tests run real
 //! files under a [`TempRoot`] and are `#[ignore]`d: run them with `cargo test -- --include-ignored` on Windows. Nothing here
@@ -33,10 +33,6 @@ use pr_core::time::{DateTimeUtc, TICKS_PER_SECOND};
 use pr_test_support::golden::{self, i64_of, str_of};
 use pr_test_support::{FakeClock, FakeFileSystem, FsOp, TempRoot};
 use serde_json::Value;
-
-// ---------------------------------------------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------------------------------------------
 
 /// C# `Stamp` of the in-memory tests (`2026-10-01T08:00:00Z` and `2026-09-25T00:00:00Z` both occur; this is the base).
 fn base() -> DateTimeUtc {
@@ -600,9 +596,7 @@ impl XorShift {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // OperationJournalTests: native, the real data root under a TempRoot.
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: OperationJournalTests.JournalCommittedMove
 #[test]
@@ -800,9 +794,7 @@ fn legacy_operations_fixture_deserializes_to_enums() {
 // C#: OperationJournalUnitTests.Constructor_NullValidation (not portable: no null references in Rust; the constructor
 // takes references and Arcs, so there is nothing to refuse at run time)
 
-// ---------------------------------------------------------------------------------------------------------------
 // OperationJournalUnitTests: in memory.
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: OperationJournalUnitTests.Append_CreatesDirectoryAndWritesReadableEntries
 #[test]
@@ -1297,9 +1289,7 @@ fn read_pending_and_failed_operations_parses_journal_once() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // JournalAppendRobustnessTests
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: JournalAppendRobustnessTests.FailedFirstAppend_NextAppendStillRepairsPartialTail
 #[test]
@@ -1558,9 +1548,7 @@ fn append_path_with_valid_surrogate_pair_round_trips() {
     assert_eq!(read_pending(&journal)[0].source, source);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // JournalDurabilityTests (journal half). The AppSettings half is W2-01's and already ported.
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: JournalDurabilityTests.DefaultsToFast_WhenNoProviderGiven
 #[test]
@@ -1670,9 +1658,7 @@ fn read_pending_skips_lines_without_id_or_source_and_keeps_valid_ones() {
     assert_eq!(pending[0].id, "ok");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // OperationJournalDurableFlushTests: the flush-to-disk seam (decision P-11 / contract open question 1).
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: OperationJournalDurableFlushTests.Append_PowerLossSafeOnARealFile_FlushesToDiskOncePerAppendAfterTheBytesWereWritten
 #[test]
@@ -1791,9 +1777,7 @@ fn append_power_loss_safe_on_a_stream_that_is_not_a_file_stream_falls_back_to_a_
     assert_eq!(fake_lines(&fs, &fake_journal_path()).len(), 1);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // OperationJournalGapTests
-// ---------------------------------------------------------------------------------------------------------------
 
 /// `count` committed Moves `m000000..`, each about 300 bytes, ~1.3 MiB in total with `pad` bytes of error text.
 fn small_move_lines(count: usize) -> String {
@@ -1939,9 +1923,7 @@ fn dismiss_prepared_snapshot_marked_live_by_another_process_is_dismissed_and_the
     assert!(read_pending(&recovery).is_empty());
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // OperationJournalMutationTests (the non-reconcile half: value equality, Dismiss, the guards, flush, the tail reader).
-// ---------------------------------------------------------------------------------------------------------------
 
 const JPG: &str = r"C:\photos\a.jpg";
 const OUT_JPG: &str = r"C:\photos\out\a.jpg";
@@ -2279,9 +2261,7 @@ fn read_committed_moves_last_line_longer_than_the_first_window_and_without_a_tra
 
 // C#: OperationJournalMutationTests.Reconcile_* (11 tests): W3-03 (file_actions::reconcile), not here.
 
-// ---------------------------------------------------------------------------------------------------------------
 // JournalGroupReconcileTests (non-reconcile half). The six Reconcile_* tests are W3-03; TryParse_* is W1-14.
-// ---------------------------------------------------------------------------------------------------------------
 
 fn group_prepared(members: Vec<JournalGroupMember>) -> JournalEntry {
     let first = members[0].clone();
@@ -2380,9 +2360,7 @@ fn journal_entry_group_entries_with_equal_members_are_value_equal() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // JournalErrorCodeTests, JournalStartupRecoveryTests, JournalLineParserTests (journal-level twins)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: JournalErrorCodeTests.EntryWithoutError_KeepsPreviousJsonShape
 #[test]
@@ -2525,9 +2503,7 @@ fn read_pending_operations_bad_line_beside_good_line_only_good_line_returned() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // JournalConcurrencyTests
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: JournalConcurrencyTests.ManyWritersOneFile_NoTornOrLostAcknowledgedRecords (native, six journals on one file)
 #[test]
@@ -2597,9 +2573,7 @@ fn many_writers_one_file_no_torn_or_lost_acknowledged_records() {
 // C#: JournalConcurrencyTests.ReconcileWhileOtherProcessCommits_LatestStateStaysCommitted: W3-03 (reconcile), not here.
 // C#: JournalConcurrencyTests.ManySimultaneousActions_ExactlyOneRuns: W3-04 (FileActionService), not here.
 
-// ---------------------------------------------------------------------------------------------------------------
-// JournalModelTests: a seeded random history against a reference model. Red until W3-03 (reconcile is in the history).
-// ---------------------------------------------------------------------------------------------------------------
+// JournalModelTests: a seeded random history against a reference model.
 
 /// The reference model: the latest record per Id, the committed Moves in order, and the first-insertion order of Ids.
 #[derive(Default)]
@@ -2863,9 +2837,7 @@ fn random_history_matches_reference_model_padded_seed_100() {
     random_history(100, 3500);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // JournalRecordRoundTripPropertyTests: a deterministic generator (no proptest crate).
-// ---------------------------------------------------------------------------------------------------------------
 
 const PROPERTY_CHARS: &[char] = &[
     'a',
@@ -3013,9 +2985,7 @@ fn serialized_entry_reads_back_equal() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Json/JsonFormatCompatTests: the three journal tests (the session and config tests are W2-12).
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: JsonFormatCompatTests.JournalLine_Bytes_MatchPreviousBuild
 #[test]
@@ -3090,9 +3060,7 @@ fn journal_line_append_then_parse_round_trips() {
     assert_eq!(journal_line::try_parse(line), Some(written));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Goldens: journal-stream-lines, journal-ops, journal-committed-moves (the W3-01 oracle, tests/golden/*.json).
-// ---------------------------------------------------------------------------------------------------------------
 
 // Golden: journal-stream-lines (the StreamReader line rules of ReadEntries, UTF-16 code units per line)
 #[test]
@@ -3321,9 +3289,7 @@ fn check_committed_moves(case: &Value, journal: &OperationJournal, bytes: &[u8])
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // The per-instance gate (C# `lock (_gate)`): two threads on ONE journal. Kill tests for the reentrant monitor.
-// ---------------------------------------------------------------------------------------------------------------
 
 /// How long the gate holder waits for an intruder before it decides the gate kept it out.
 const GATE_PROBE_WAIT: Duration = Duration::from_millis(300);
@@ -3433,9 +3399,7 @@ fn gate_is_released_for_another_thread_after_each_call() {
     assert_eq!(read_pending(&journal).len(), 2);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // append_if (W3-03's compare-and-append primitive) and the ReconcileJournal delegations
-// ---------------------------------------------------------------------------------------------------------------
 
 // `append_if`: `decide` sees the raw lines of the Id (ordinal, file order, FA-01 NOT applied); `Some` appends it.
 #[test]

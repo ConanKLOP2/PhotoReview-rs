@@ -1,4 +1,4 @@
-//! Killers of lane cl-sec01 (SEC-01 / F-05 audit, 2026-10-30): the `MAX_FOLLOWED_LINKS` cap of the manual link walk
+//! Mutation killers (SEC-01 / F-05): the `MAX_FOLLOWED_LINKS` cap of the manual link walk
 //! (`GetFinalLinkTargetSlow`) in `PhysicalFileSystem`. No disk is touched: the walk runs over an in-memory link table
 //! through the `follow_link_chain_for_tests` seam, because the OS refuses a chain of more than 63 reparse points (1921)
 //! before the manual walk is reached, so no junction chain can exercise the cap.
