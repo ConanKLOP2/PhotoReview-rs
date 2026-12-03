@@ -100,7 +100,9 @@ jobs:
           $env:CARGO_INCREMENTAL = '0'
           cargo build --release --locked -p pr-shell
           if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
-          cargo test -p pr-shell --locked --test exe_resources --test build_version_info --test build_res_writer
+          # The PE checks read the release exe that is shipped, not the debug exe cargo test links.
+          $env:PHOTOREVIEW_RS_RESOURCE_EXE = Join-Path (Get-Location) 'target/release/PhotoReviewRs.exe'
+          cargo test -p pr-shell --locked --test exe_resources --test exe_dll_imports --test build_version_info --test build_res_writer
           if ($LASTEXITCODE -ne 0) { throw 'Exe resource checks failed' }
           $exe = 'target/release/PhotoReviewRs.exe'
           if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Missing PhotoReviewRs.exe' }

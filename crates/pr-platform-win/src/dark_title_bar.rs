@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::Win32::Foundation::{ERROR_MOD_NOT_FOUND, FreeLibrary, HWND};
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 use windows::core::w;
 
 use pr_app::theme::{self, Theme};
@@ -20,7 +20,7 @@ static DWM_SET_WINDOW_ATTRIBUTE: OnceLock<Option<DwmSetWindowAttributeFn>> = Onc
 fn dwm_set_window_attribute() -> Option<DwmSetWindowAttributeFn> {
     *DWM_SET_WINDOW_ATTRIBUTE.get_or_init(|| {
         // SAFETY: the DLL name is a static NUL-terminated UTF-16 string.
-        let module = match unsafe { LoadLibraryW(w!("dwmapi.dll")) } {
+        let module = match unsafe { LoadLibraryExW(w!("dwmapi.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) } {
             Ok(module) => module,
             Err(error) if win32_error_code(&error) == ERROR_MOD_NOT_FOUND.0 => return None,
             Err(error) => panic!("loading dwmapi.dll failed: {error}"),

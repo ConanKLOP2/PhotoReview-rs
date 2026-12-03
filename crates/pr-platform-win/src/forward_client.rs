@@ -188,7 +188,7 @@ mod native {
         CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OVERLAPPED, FILE_SHARE_NONE, OPEN_EXISTING, ReadFile, WriteFile,
     };
     use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
-    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
     use windows::Win32::System::Pipes::{GetNamedPipeServerProcessId, WaitNamedPipeW};
     use windows::Win32::System::Threading::{
         CreateEventW, GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -444,12 +444,12 @@ mod native {
             }
             let library = Self::wide("user32.dll");
             // SAFETY: `library` is a live NUL-terminated UTF-16 string.
-            let module = unsafe { LoadLibraryW(PCWSTR(library.as_ptr())) }
+            let module = unsafe { LoadLibraryExW(PCWSTR(library.as_ptr()), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }
                 .map_err(|_| ForegroundPermissionError::LibraryUnavailable)?;
             // SAFETY: module is a live user32 module and the byte string is NUL-terminated.
             let Some(procedure) = (unsafe { GetProcAddress(module, windows::core::s!("AllowSetForegroundWindow")) })
             else {
-                // SAFETY: `module` is the owned reference returned by LoadLibraryW and is released on lookup failure.
+                // SAFETY: `module` is the owned reference returned by LoadLibraryExW and is released on lookup failure.
                 let _ = unsafe { FreeLibrary(module) };
                 return Err(ForegroundPermissionError::EntryPointUnavailable);
             };
@@ -459,7 +459,7 @@ mod native {
                 unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, AllowForeground>(procedure) };
             // SAFETY: calling the documented API with the server PID is valid; a false result is best-effort denial.
             let allowed = unsafe { allow(pid) };
-            // SAFETY: this call owns the reference returned by LoadLibraryW and frees it once.
+            // SAFETY: this call owns the reference returned by LoadLibraryExW and frees it once.
             let _ = unsafe { FreeLibrary(module) };
             if allowed.as_bool() {
                 Ok(())

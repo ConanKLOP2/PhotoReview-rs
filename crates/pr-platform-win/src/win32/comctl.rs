@@ -203,7 +203,7 @@ pub mod task_dialog {
     use super::*;
     use crate::win32::structs::{Hresult, to_utf16z};
     use std::sync::OnceLock;
-    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
     use windows::core::{BOOL, HRESULT, PCWSTR, s};
 
     /// `E_NOINTERFACE` (0x80004002) as the signed `HRESULT` value: what `task_dialog_indirect` returns when comctl32 v6 is not active.
@@ -223,7 +223,7 @@ pub mod task_dialog {
         }
         let name = to_utf16z("comctl32.dll");
         // SAFETY: `name` is a NUL-terminated UTF-16 buffer in a local that lives past the call.
-        let module = unsafe { LoadLibraryW(PCWSTR(name.as_ptr())) }.ok()?;
+        let module = unsafe { LoadLibraryExW(PCWSTR(name.as_ptr()), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }.ok()?;
         // SAFETY: `module` is the handle just returned; the export name is a NUL-terminated ASCII literal.
         let address = unsafe { GetProcAddress(module, s!("TaskDialogIndirect")) }?;
         // SAFETY: the export has exactly this documented signature in comctl32 v6.
@@ -232,7 +232,7 @@ pub mod task_dialog {
         Some(*RESOLVED.get_or_init(|| function))
     }
 
-    /// `true` when `TaskDialogIndirect` can be resolved now, that is when comctl32 v6 is the one `LoadLibraryW("comctl32.dll")` returns for the current thread
+    /// `true` when `TaskDialogIndirect` can be resolved now, that is when comctl32 v6 is the one `LoadLibraryExW("comctl32.dll", .., LOAD_LIBRARY_SEARCH_SYSTEM32)` returns for the current thread (the side-by-side redirection of the activation context applies before the search flags)
     /// (the exe manifest, or an `ActivationScope` on this thread). Only successful lookups are cached: a failure outside an activation scope must not stop a later
     /// call inside one. New in Rust (D-W8B3-8): C# finds out by an exception.
     pub fn is_available() -> bool {

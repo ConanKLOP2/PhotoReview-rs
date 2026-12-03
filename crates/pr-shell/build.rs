@@ -10,6 +10,10 @@
 //! 5. `println!("cargo:rustc-link-arg-bin=PhotoReviewRs={}", res_path)`. Cargo passes the file to the linker as an input; `link.exe` converts it with `cvtres`. Do NOT use
 //!    `cargo:rustc-link-arg` (that also reaches the test executables and `r0001-spike`).
 //!
+//! 6. `cargo:rustc-link-arg-bin=PhotoReviewRs=/DEPENDENTLOADFLAG:0x800` (Rust-only, SECURITY-REVIEW-2026-12-03 unsafe-supply-2): the loader
+//!    resolves the static imports of the exe from System32 only, so a DLL planted in the application folder cannot satisfy them. Every new
+//!    import must be a Windows component (`tests/exe_dll_imports.rs`). `libraw.dll` / `turbojpeg.dll` are loaded by absolute path at run time.
+//!
 //! W10-R2 adds RT_VERSION id 1 only when PHOTOREVIEW_RS_RELEASE=1; the exact
 //! PHOTOREVIEW_RS_VERSION must be canonical X.Y.Z with u16 components. Ordinary builds
 //! retain the W8 no-version policy; see docs/adr/ADR-W10-release.md (P-54/P-55).
@@ -63,4 +67,6 @@ fn main() {
     let res_path = out_dir.join("photoreview.res");
     std::fs::write(&res_path, res).unwrap_or_else(|e| panic!("cannot write {}: {e}", res_path.display()));
     println!("cargo:rustc-link-arg-bin=PhotoReviewRs={}", res_path.display());
+    // 0x800 = LOAD_LIBRARY_SEARCH_SYSTEM32, written into the load configuration directory (Windows 10 1607+; older loaders ignore it).
+    println!("cargo:rustc-link-arg-bin=PhotoReviewRs=/DEPENDENTLOADFLAG:0x800");
 }
