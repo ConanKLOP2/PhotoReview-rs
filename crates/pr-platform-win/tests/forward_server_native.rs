@@ -544,8 +544,10 @@ fn server_handles_fragmented_frame_and_incomplete_closed_frame() {
 mod native {
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use crate::forward_server::InstanceForwardServer;
-    use windows::Win32::System::Pipes::WaitNamedPipeW;
+    use crate::forward_server::{ForwardPipeError, InstanceForwardServer, native_factory_for_tests};
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+    use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+    use windows::Win32::System::Pipes::{CreateNamedPipeW, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, WaitNamedPipeW};
     use windows::core::HSTRING;
 
     static NEXT_PIPE: AtomicU64 = AtomicU64::new(1);
@@ -581,6 +583,86 @@ mod native {
         let still_there = unsafe { WaitNamedPipeW(&full_name, 100) }.as_bool();
         assert!(!still_there, "pipe name must be freed by dispose");
         assert!(server.start().is_err(), "disposed listener must reject restart");
+    }
+
+    fn unique_name(tag: &str) -> String {
+        format!(
+            "PhotoReview.Test.{}.{tag}.{}",
+            std::process::id(),
+            NEXT_PIPE.fetch_add(1, Ordering::Relaxed)
+        )
+    }
+
+    fn open_client(name: &str) -> std::fs::File {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(format!(r"\\.\pipe\{name}"))
+            .expect("connect to the listening pipe instance")
+    }
+
+    struct SquatterPipe(HANDLE);
+
+    impl Drop for SquatterPipe {
+        fn drop(&mut self) {
+            // SAFETY: this wrapper owns the handle returned by CreateNamedPipeW and closes it once.
+            let _ = unsafe { CloseHandle(self.0) };
+        }
+    }
+
+    /// A pipe somebody else created first, willing to accept further instances. Default security lets this user add one,
+    /// which stands in for another user's DACL that grants the victim `FILE_CREATE_PIPE_INSTANCE`.
+    fn squat(name: &str) -> SquatterPipe {
+        let full_name = HSTRING::from(format!(r"\\.\pipe\{name}"));
+        // SAFETY: the name is live for the synchronous call; null security attributes; the handle is owned by the wrapper.
+        let handle = unsafe {
+            CreateNamedPipeW(
+                &full_name,
+                PIPE_ACCESS_DUPLEX,
+                PIPE_TYPE_BYTE,
+                PIPE_UNLIMITED_INSTANCES,
+                0,
+                0,
+                0,
+                None,
+            )
+        };
+        assert_ne!(handle, INVALID_HANDLE_VALUE, "CreateNamedPipeW failed");
+        SquatterPipe(handle)
+    }
+
+    #[test]
+    #[ignore = "native: creates uniquely named test pipes"]
+    fn server_refuses_to_add_an_instance_to_a_pipe_created_by_someone_else() {
+        let name = unique_name("squatted");
+        let squatter = squat(&name);
+        let factory = native_factory_for_tests().expect("native factory");
+        let refused = factory.clone().create(&name);
+        assert!(
+            matches!(refused, Err(ForwardPipeError::Failed(_))),
+            "the server must not join a pipe it did not create"
+        );
+        drop(refused);
+        // Once the name is free again the listener's next retry succeeds.
+        drop(squatter);
+        assert!(factory.create(&name).is_ok(), "a freed name must be claimable");
+    }
+
+    #[test]
+    #[ignore = "native: creates uniquely named test pipes"]
+    fn server_recreates_its_pipe_while_the_previous_client_still_holds_its_handle() {
+        // The risk FIX-WIN32-LOW L3 named for the first-instance flag: a lingering client must not block the next accept.
+        let name = unique_name("lingering");
+        let factory = native_factory_for_tests().expect("native factory");
+        let mut first = factory.clone().create(&name).expect("first instance");
+        let lingering = open_client(&name);
+        first.accept().expect("accept the connected client");
+        drop(first);
+        let second = factory
+            .create(&name)
+            .expect("next instance while the old client is still open");
+        let next = open_client(&name);
+        drop((next, second, lingering));
     }
 }
 

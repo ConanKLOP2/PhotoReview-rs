@@ -315,7 +315,10 @@ mod native_pipe {
         CloseHandle, ERROR_IO_PENDING, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
     };
     use windows::Win32::Security::SECURITY_ATTRIBUTES;
-    use windows::Win32::Storage::FileSystem::{FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX, ReadFile, WriteFile};
+    use windows::Win32::Storage::FileSystem::{
+        FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FILE_FLAGS_AND_ATTRIBUTES, PIPE_ACCESS_DUPLEX, ReadFile,
+        WriteFile,
+    };
     use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
     use windows::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, NAMED_PIPE_MODE, PIPE_REJECT_REMOTE_CLIENTS,
@@ -330,14 +333,27 @@ mod native_pipe {
         PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS
     }
 
+    /// `FILE_FLAG_FIRST_PIPE_INSTANCE`: creation fails when anyone already holds the name. Without it a pipe pre-created by
+    /// another user would simply gain our instance, and that user's DACL (not ours) would decide who may connect to it.
+    /// .NET adds the same flag for the C# server's `maxNumberOfServerInstances: 1`. The listener closes each instance
+    /// before creating the next, and `nMaxInstances = 1` already forbids two of our own, so this refuses only foreign ones.
+    fn server_open_mode() -> FILE_FLAGS_AND_ATTRIBUTES {
+        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE
+    }
+
     #[cfg(test)]
-    #[allow(clippy::items_after_test_module)] // Native factory below shares this private module with the mode helper.
+    #[allow(clippy::items_after_test_module)] // Native factory below shares this private module with the mode helpers.
     mod tests {
         use super::*;
 
         #[test]
         fn server_pipe_mode_rejects_remote_clients() {
             assert_ne!(server_pipe_mode().0 & PIPE_REJECT_REMOTE_CLIENTS.0, 0);
+        }
+
+        #[test]
+        fn server_open_mode_refuses_to_join_an_existing_pipe() {
+            assert_ne!(server_open_mode().0 & FILE_FLAG_FIRST_PIPE_INSTANCE.0, 0);
         }
     }
 
@@ -458,7 +474,7 @@ mod native_pipe {
             let handle = unsafe {
                 CreateNamedPipeW(
                     &name,
-                    PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                    server_open_mode(),
                     server_pipe_mode(),
                     1,
                     0,
