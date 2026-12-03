@@ -64,7 +64,9 @@ jobs:
               [pscustomobject]@{ Id = [int64]$f[0]; Status = $f[2]; Conclusion = $f[3] }
             }
           })
-          $latest = $runs | Sort-Object Id -Descending | Select-Object -First 1
+          # The nightly schedule of ci.yml leaves a completed/skipped build-test on the commit: it ran nothing, so it is neither a pass nor a
+          # failure. Drop exactly those; the newest remaining run must still be a completed success, and a commit with only skipped runs is refused.
+          $latest = $runs | Where-Object { -not ($_.Status -ceq 'completed' -and $_.Conclusion -ceq 'skipped') } | Sort-Object Id -Descending | Select-Object -First 1
           if (-not $latest -or $latest.Status -ne 'completed' -or $latest.Conclusion -ne 'success') { throw "build-test is not green on $sha" }
           $releaseTags = gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[].tag_name'
           if ($LASTEXITCODE -ne 0) { throw 'Cannot list existing releases' }
