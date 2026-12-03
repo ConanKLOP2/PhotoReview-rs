@@ -48,3 +48,11 @@ Why one file: all items answer findings of one review, [SECURITY-REVIEW-2026-12-
 
 - Forward pipe `FILE_FLAG_FIRST_PIPE_INSTANCE` (#781, `P-485`): this matches C#. According to a local .NET 10 probe reported in #781, `NamedPipeServerStreamAcl.Create` with one server instance already refuses an existing pipe, so the review's "same as C#" mark for `ipc-net-1` was inaccurate.
 - CI audit and release job split (#779, `P-484`): workflows only.
+
+## SH-6 RAW full-decode gate: waiters give up on a hung holder
+
+- PARITY row: `X-sec-raw-gate-watchdog`. Item `media-3` of the review; supersedes the "`FullDecodeGate` has no watchdog" line of SH-5.
+- Context: C# `FullDecodeGate.cs` has no time limit: a LibRaw call that never returns keeps the only slot, and every later full decode waits until the app is restarted. A hung native call cannot be killed safely.
+- Decision: when the current holder has held the slot for more than 300 s (monotonic clock), a queued waiter, and every later one, gets the existing `Busy` error with the preload-queue text, and one warning per holder is written to the log. The holder is not touched; when it releases, the gate works as before. At or below the limit nothing changes.
+- Consequence: a viewer decode, which C# never refuses, can now fail with `Busy` (its text says "background decode"). A real decode longer than 300 s would make waiters give up while it still completes. Time the machine spends suspended may count toward the limit.
+- Not covered: the hung thread and its memory stay until restart, and the file it decodes is not retried by requests that joined its load. A hung zoom (original) decode also keeps the one-slot original-decode gate of `PreviewImageService`, which has no time limit, so later zoom decodes still wait.

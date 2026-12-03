@@ -21,7 +21,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
-use pr_core::abstractions::FileSystem;
+use pr_core::abstractions::{FileSystem, Log};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::model::enums::DecoderBackend;
 use pr_core::sync::CancelToken;
@@ -330,6 +330,12 @@ impl LibRawDecoder {
     /// C# `FullDecodeQueuedWaiters` (static): `queued_viewers() + queued_preloads()` of the process-wide gate.
     pub fn full_decode_queued_waiters() -> i32 {
         FULL_DECODE_GATE.queued_viewers() + FULL_DECODE_GATE.queued_preloads()
+    }
+
+    /// Rust only: where the process-wide gate logs a decode that holds the slot too long
+    /// ([`crate::full_decode_gate::HOLDER_HANG_LIMIT`]). The first call wins.
+    pub fn set_full_decode_log(log: Arc<dyn Log>) {
+        FULL_DECODE_GATE.set_log(log);
     }
 
     /// The gate this decoder uses (test helper; the process-wide one unless [`Self::with_gate`]).
