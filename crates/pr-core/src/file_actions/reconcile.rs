@@ -16,7 +16,8 @@
 //!   latest, W3-02 `journal_rules::is_stale_reconcile_after_committed`).
 //! * A latest `Prepared` entry stamped before `prepared_before_utc` and without a live marker is judged from the files:
 //!   Move = source gone AND destination is the recorded file; Copy = destination is the recorded file; Recycle = source
-//!   gone AND (P-331, when a bin is wired) the file is in the Recycle Bin; a group = every member completed. The verdict
+//!   gone AND (P-331, when a bin is wired and the entry is not a permanent delete, C# #542) the file is in the Recycle
+//!   Bin; a group = every member completed. The verdict
 //!   is appended only when the Id's raw last line is STILL
 //!   `Prepared` and the Id is still not live (re-read under the journal gate).
 //! * Downgrade guard (ADR 0003, "older builds"): an Id whose latest line has no members although an earlier line had
@@ -335,10 +336,16 @@ fn reconcile_one(
                         SOURCE_STILL_EXISTS_AFTER_RECOVERY,
                     )
                 } else {
-                    // P-331 (deviates from C# R15 until the C# branch feat/reconcile-recycle-bin-check merges): the
-                    // source being gone is not proof of a recycle (it can be deleted for good or moved away), so the
-                    // bin is asked too. Only an answer is a verdict; an error leaves the entry Prepared (INV-5).
-                    match recycled_item_in_bin(journal, pending) {
+                    // P-331 (C# #540): the source being gone is not proof of a recycle (it can be deleted for good or
+                    // moved away), so the bin is asked too. Only an answer is a verdict; an error leaves the entry
+                    // Prepared (INV-5). C# #542: a Permanent entry (Q-R8: drive without a Recycle Bin) was deleted
+                    // for good on purpose and is never in the bin, so "source gone" is its completed outcome.
+                    let answer = if pending.permanent == Some(true) {
+                        Ok(None)
+                    } else {
+                        recycled_item_in_bin(journal, pending)
+                    };
+                    match answer {
                         Ok(Some(true)) | Ok(None) => with_outcome(
                             journal,
                             pending,
