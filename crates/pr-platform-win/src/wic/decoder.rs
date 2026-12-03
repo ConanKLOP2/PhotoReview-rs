@@ -28,7 +28,7 @@ use pr_core::catalog::explorer_types::Guid as DotnetGuid;
 use pr_core::model::enums::DecoderBackend;
 use pr_imaging::decode_types::{DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder, PlatformImageCodec};
-use pr_imaging::jpeg_coefficients::{FrameLayout, coefficients_have_headroom, read_frame_layout};
+use pr_imaging::jpeg_coefficients::{HeaderScan, coefficients_have_headroom, scan_jpeg_slice, scan_jpeg_source};
 use pr_imaging::memory_headroom::{GUARD_THRESHOLD_BYTES, MemoryInfoSource, output_has_headroom};
 use pr_imaging::orientation::is_transposed;
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
@@ -140,7 +140,7 @@ impl WicDirectDecoder {
     fn decode_from_stream(
         &self,
         stream: &ComStream,
-        frame_layout: Option<&FrameLayout>,
+        headers: &HeaderScan,
         request: &DecodeRequest,
     ) -> Result<DecodedImage, DecodeError> {
         // Semantics 3: factory (A6: puts this thread in the MTA), decoder, frame 0, stored size.
@@ -262,7 +262,7 @@ impl WicDirectDecoder {
             width,
             height,
             output_byte_length(width, height),
-            frame_layout.map_or(0, |layout| layout.coefficient_bytes(orig_w_i32, orig_h_i32)),
+            headers.coefficient_bytes(orig_w_i32, orig_h_i32),
             self.memory_info.as_ref(),
         )?;
         let overflow = || DecodeError::Overflow {
@@ -356,14 +356,12 @@ impl ImageDecoder for WicDirectDecoder {
     /// propagate unchanged via `From<io::Error>`); then `Self::decode_from_stream` whose `InvalidArgument` errors become
     /// `InvalidData` ([`relabel_invalid_argument`]). The source is closed before returning, success or failure (INV-8).
     fn decode(&self, request: &DecodeRequest) -> Result<Arc<dyn DecodedImageView>, DecodeError> {
-        // The JPEG headers are walked before WIC gets the source (media-1): over the caller's bytes, or through the
-        // backend's read window, which then serves WIC's own first read.
-        let (stream, frame_layout) = match &request.bytes {
+        // The JPEG headers are walked before WIC gets the source (media-1): over all of the caller's bytes, or through
+        // the backend's read window, which then serves WIC's own first read; that walk is bounded and assumes the worst
+        // case at its limit.
+        let (stream, headers) = match &request.bytes {
             // No copy and no file-system access: the path is only a label.
-            Some(bytes) => (
-                ComStream::from_bytes(Arc::clone(bytes)),
-                read_frame_layout(io::Cursor::new(&bytes[..])),
-            ),
+            Some(bytes) => (ComStream::from_bytes(Arc::clone(bytes)), scan_jpeg_slice(bytes)),
             None => {
                 if is_blank_path(&request.path) {
                     return Err(blank_argument("request.Path"));
@@ -372,12 +370,12 @@ impl ImageDecoder for WicDirectDecoder {
                     self.source_reader
                         .open_source(&request.path, request.priority, DECODE_SOURCE_BUFFER_SIZE)?;
                 let mut backend = SourceStreamBackend::with_buffer_size(source, DECODE_SOURCE_BUFFER_SIZE);
-                let frame_layout = backend.peek_frame_layout()?;
-                (ComStream::new(Box::new(backend)), frame_layout)
+                let headers = backend.peek_headers()?;
+                (ComStream::new(Box::new(backend)), headers)
             }
         };
         let result = self
-            .decode_from_stream(&stream, frame_layout.as_ref(), request)
+            .decode_from_stream(&stream, &headers, request)
             .map_err(|e| relabel_invalid_argument(e, DECODER_LABEL));
         // INV-8: every WIC object is already released; dropping the stream closes the file handle now.
         drop(stream);
@@ -466,15 +464,15 @@ impl SourceStreamBackend {
         }
     }
 
-    /// The JPEG frame layout of the source (`None` for anything else), walked from the start through the read window.
-    /// The logical position is the start again afterwards.
+    /// The JPEG headers of the source ([`HeaderScan::NoFrame`] for anything else), walked from the start through the
+    /// read window with the limit of [`scan_jpeg_source`]. The logical position is the start again afterwards.
     ///
     /// # Errors
     /// Only a failure of the rewind; read failures end the walk and are met again by the decoder.
-    fn peek_frame_layout(&mut self) -> io::Result<Option<FrameLayout>> {
-        let layout = read_frame_layout(WindowReader(self));
+    fn peek_headers(&mut self) -> io::Result<HeaderScan> {
+        let headers = scan_jpeg_source(WindowReader(self));
         StreamBackend::seek(self, SeekFrom::Start(0))?;
-        Ok(layout)
+        Ok(headers)
     }
 
     /// The logical position (the source's own position the first time).

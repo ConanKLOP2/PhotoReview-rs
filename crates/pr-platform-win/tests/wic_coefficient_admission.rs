@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use pr_core::abstractions::{PhysicalSourceReader, ReadSeek, SourceReadPriority, SourceReader};
 use pr_imaging::decode_types::DecodeRequest;
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
+use pr_imaging::jpeg_coefficients::HEADER_SCAN_LIMIT;
 use pr_imaging::memory_headroom::{MemoryInfo, MemoryInfoSource};
 use pr_imaging::pixel_memory::PixelBufferImageCodec;
 use pr_platform_win::wic::decoder::{WicDirectDecoder, ensure_coefficients_fit};
@@ -159,5 +160,56 @@ fn decode_from_a_source_reader_refuses_progressive_and_reads_the_file_once() {
             "{}",
             read.load(Ordering::SeqCst)
         );
+    }
+}
+
+/// `jpeg` with more than the source walk's limit of valid COM segments right after `SOI`.
+fn pad_past_the_walk_limit(jpeg: &[u8]) -> Vec<u8> {
+    let comment = segment(0xFE, &[0; 65_533]);
+    let count = usize::try_from(HEADER_SCAN_LIMIT).expect("fits") / comment.len() + 1;
+    let mut out = jpeg[..2].to_vec();
+    for _ in 0..count {
+        out.extend_from_slice(&comment);
+    }
+    out.extend_from_slice(&jpeg[2..]);
+    out
+}
+
+// Bytes in memory are walked to the end: padding hides neither a progressive frame nor a baseline one.
+#[test]
+#[ignore = "native: needs WIC"]
+fn decode_from_bytes_sees_the_frame_behind_padding_segments() {
+    for (progressive, accepted) in [(true, false), (false, true)] {
+        let bytes: Arc<[u8]> = pad_past_the_walk_limit(&flat_jpeg(progressive)).into();
+        let result = decoder(Arc::new(PhysicalSourceReader), 100_000_000)
+            .decode(&DecodeRequest::new("p.jpg", BOX).with_bytes(bytes));
+        assert_eq!(result.is_ok(), accepted, "progressive: {progressive}");
+        if let Err(error) = result {
+            assert!(matches!(error.kind(), DecodeError::MemoryAdmission { .. }), "{error:?}");
+        }
+    }
+}
+
+// A source walk that reaches its limit assumes progressive 4:4:4: refused only when that would not fit. The baseline
+// file shows that the assumption, not the real frame, decides.
+#[test]
+#[ignore = "native: needs WIC"]
+fn decode_from_a_source_reader_past_the_walk_limit_assumes_the_worst_case() {
+    for progressive in [true, false] {
+        let data = pad_past_the_walk_limit(&flat_jpeg(progressive));
+        for (free, accepted) in [(100_000_000, false), (8 * GIB, true)] {
+            let reader = Arc::new(CountingReader {
+                data: data.clone(),
+                read: Arc::default(),
+            });
+            let result = decoder(reader, free).decode(&DecodeRequest::new("p.jpg", BOX));
+            match result {
+                Ok(_) => assert!(accepted, "progressive: {progressive}"),
+                Err(error) => {
+                    assert!(!accepted, "progressive: {progressive}: {error:?}");
+                    assert!(matches!(error.kind(), DecodeError::MemoryAdmission { .. }), "{error:?}");
+                }
+            }
+        }
     }
 }

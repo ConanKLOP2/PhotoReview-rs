@@ -4,13 +4,15 @@
 //! a scaled decode). PARITY: X-sec-turbojpeg-coefficient-admission, X-sec-wic-coefficient-admission.
 //!
 //! Pure and safe: a marker walk over any `Read + Seek` that reads only the headers in front of the first scan (segment
-//! payloads other than the frame header are skipped by seeking).
+//! payloads other than the frame header are skipped by seeking). A slice already in memory is walked to its end
+//! ([`scan_jpeg_slice`]); a source that still has to be read is walked for at most [`HEADER_SCAN_LIMIT`] bytes
+//! ([`scan_jpeg_source`]), and a walk that ends there assumes the worst case instead of "no frame".
 
 use std::io::{self, BufReader, Cursor, Read, Seek};
 
 use crate::memory_headroom::{GUARD_THRESHOLD_BYTES, MemoryInfoSource, OUTPUT_PEAK_FACTOR, has_headroom};
 
-/// Most of a source the walk goes through while looking for the first scan header (64 MiB).
+/// Most of a source that is not in memory the walk goes through while looking for the first scan header (64 MiB).
 pub const HEADER_SCAN_LIMIT: u64 = 64 * 1024 * 1024;
 
 /// Read buffer of the walk.
@@ -54,9 +56,41 @@ impl FrameLayout {
     }
 }
 
-/// [`FrameLayout::coefficient_bytes`] of an in-memory JPEG; `0` when no frame header is found.
+/// How a header walk ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HeaderScan {
+    /// Not a JPEG, or its data ends (or reaches `EOI`) without a usable frame header.
+    NoFrame,
+    /// The frame header, with the first scan header when the data holds one.
+    Frame(FrameLayout),
+    /// [`HEADER_SCAN_LIMIT`] was reached before the first scan header: the layout to assume. A frame header already
+    /// seen keeps its components and counts as multi-scan; without one it is a progressive 4:4:4 frame.
+    LimitReached(FrameLayout),
+}
+
+impl HeaderScan {
+    /// [`FrameLayout::coefficient_bytes`] of the found or assumed layout; `0` for [`HeaderScan::NoFrame`].
+    pub fn coefficient_bytes(&self, width: i32, height: i32) -> i64 {
+        match self {
+            Self::NoFrame => 0,
+            Self::Frame(layout) | Self::LimitReached(layout) => layout.coefficient_bytes(width, height),
+        }
+    }
+}
+
+/// The layout assumed for a walk that reached its limit, from the frame header seen so far (if any).
+fn assumed_layout(seen: Option<FrameLayout>) -> FrameLayout {
+    let sampling = seen.map_or_else(|| vec![(1, 1); 3], |frame| frame.sampling);
+    FrameLayout {
+        progressive: true,
+        sampling,
+        scan_components: None,
+    }
+}
+
+/// [`HeaderScan::coefficient_bytes`] of an in-memory JPEG, walked to its end; `0` when no frame header is found.
 pub fn coefficient_buffer_bytes(jpeg: &[u8], width: i32, height: i32) -> i64 {
-    read_frame_layout(Cursor::new(jpeg)).map_or(0, |layout| layout.coefficient_bytes(width, height))
+    scan_jpeg_slice(jpeg).coefficient_bytes(width, height)
 }
 
 /// Admission of a decode that holds `coefficient_bytes` (> 0) next to an output of `buffer_length` bytes: both together
@@ -75,40 +109,65 @@ pub fn coefficients_have_headroom(
     has_headroom(peak, info.total_available, info.load)
 }
 
-/// The frame and first scan headers of the JPEG that `source` holds from its current position. `None` when it is not a
-/// JPEG, no frame header is reached or the frame header is truncated. Read errors end the walk like the end of the data
-/// (the decoder meets them itself).
-///
-/// Markers are found the way libjpeg's marker reader finds them: bytes that are no marker are skipped, so neither they
-/// nor a segment with a length below 2 can hide the frame from the estimate. The walk stops at the first scan header,
-/// at `EOI`, or after [`HEADER_SCAN_LIMIT`] bytes.
-pub fn read_frame_layout<R: Read + Seek>(source: R) -> Option<FrameLayout> {
+/// The headers of a JPEG already in memory, walked without a limit (there is nothing left to read). Never
+/// [`HeaderScan::LimitReached`].
+pub fn scan_jpeg_slice(jpeg: &[u8]) -> HeaderScan {
+    scan(Cursor::new(jpeg), u64::MAX)
+}
+
+/// The headers of the JPEG that `source` holds from its current position, walked for at most [`HEADER_SCAN_LIMIT`]
+/// bytes (skipped segments included). Read errors end the walk like the end of the data (the decoder meets them
+/// itself).
+pub fn scan_jpeg_source<R: Read + Seek>(source: R) -> HeaderScan {
+    scan(source, HEADER_SCAN_LIMIT)
+}
+
+fn scan<R: Read + Seek>(source: R, limit: u64) -> HeaderScan {
     let mut walk = Walk {
         reader: BufReader::with_capacity(WALK_BUFFER_SIZE, source),
         walked: 0,
+        limit,
+        limit_reached: false,
     };
+    let mut frame: Option<FrameLayout> = None;
+    let complete = walk_headers(&mut walk, &mut frame);
+    // Checked first: whatever the walk could not read past the limit is unknown, not absent.
+    if walk.limit_reached {
+        HeaderScan::LimitReached(assumed_layout(frame))
+    } else if complete.is_some() {
+        frame.map_or(HeaderScan::NoFrame, HeaderScan::Frame)
+    } else {
+        HeaderScan::NoFrame
+    }
+}
+
+/// Fills `frame` with the frame and first scan headers. `None` when it is not a JPEG or the frame header is truncated.
+///
+/// Markers are found the way libjpeg's marker reader finds them: bytes that are no marker are skipped, so neither they
+/// nor a segment with a length below 2 can hide the frame from the estimate. The walk stops at the first scan header,
+/// at `EOI`, at the end of the data or at the walk's limit.
+fn walk_headers<R: Read + Seek>(walk: &mut Walk<R>, frame: &mut Option<FrameLayout>) -> Option<()> {
     if walk.byte().ok()? != 0xFF || walk.byte().ok()? != 0xD8 {
         return None;
     }
-    let mut frame: Option<FrameLayout> = None;
     loop {
         let Ok(marker) = walk.next_marker() else {
-            return frame;
+            return Some(());
         };
         if marker == 0x01 || (0xD0..=0xD8).contains(&marker) {
             continue;
         }
         if marker == 0xD9 {
-            return frame;
+            return Some(());
         }
         let Ok(length) = walk.be16() else {
-            return frame;
+            return Some(());
         };
         let payload_length = length.saturating_sub(2);
         if marker == 0xDA {
-            let mut layout = frame?;
+            let layout = frame.as_mut()?;
             layout.scan_components = walk.byte().ok().map(usize::from);
-            return Some(layout);
+            return Some(());
         }
         // SOF0..SOF15 without DHT (C4), JPG (C8) and DAC (CC).
         if frame.is_none() && (0xC0..=0xCF).contains(&marker) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
@@ -120,13 +179,13 @@ pub fn read_frame_layout<R: Read + Seek>(source: R) -> Option<FrameLayout> {
                     Some((i64::from(factors >> 4).clamp(1, 4), i64::from(factors & 15).clamp(1, 4)))
                 })
                 .collect::<Option<Vec<_>>>()?;
-            frame = Some(FrameLayout {
+            *frame = Some(FrameLayout {
                 progressive: matches!(marker, 0xC2 | 0xC6 | 0xCA | 0xCE),
                 sampling,
                 scan_components: None,
             });
         } else if walk.skip(payload_length).is_err() {
-            return frame;
+            return Some(());
         }
     }
 }
@@ -135,12 +194,17 @@ struct Walk<R: Read> {
     reader: BufReader<R>,
     /// Bytes passed so far, skipped segments included.
     walked: u64,
+    /// Most bytes the walk may pass.
+    limit: u64,
+    /// Set once the walk needed a byte beyond `limit`.
+    limit_reached: bool,
 }
 
 impl<R: Read + Seek> Walk<R> {
     fn advance(&mut self, count: usize) -> io::Result<()> {
         self.walked = self.walked.saturating_add(count as u64);
-        if self.walked > HEADER_SCAN_LIMIT {
+        if self.walked > self.limit {
+            self.limit_reached = true;
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
         Ok(())
