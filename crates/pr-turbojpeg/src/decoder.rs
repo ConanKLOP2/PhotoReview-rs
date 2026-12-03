@@ -30,9 +30,10 @@ use pr_imaging::decoder_traits::{DecodeError, ImageDecoder, PlatformImageCodec};
 use pr_imaging::exif_parser;
 use pr_imaging::exif_summary::ExifSummary;
 use pr_imaging::fallback::FallbackImageDecoder;
-use pr_imaging::memory_headroom::{
-    GUARD_THRESHOLD_BYTES, MemoryInfoSource, OUTPUT_PEAK_FACTOR, has_headroom, output_has_headroom,
-};
+/// The estimate of the full-size coefficient buffers (shared with the WIC decoder).
+pub use pr_imaging::jpeg_coefficients::coefficient_buffer_bytes;
+use pr_imaging::jpeg_coefficients::coefficients_have_headroom;
+use pr_imaging::memory_headroom::{GUARD_THRESHOLD_BYTES, MemoryInfoSource, has_headroom, output_has_headroom};
 use pr_imaging::orientation;
 use pr_imaging::pixels::{ApplyOrientationError, PixelBuffer, PixelBufferError, PixelLayout, apply_orientation};
 
@@ -434,97 +435,6 @@ pub fn source_fits(length: i64, memory_info: &dyn MemoryInfoSource) -> bool {
     has_headroom(length, info.total_available, info.load)
 }
 
-/// Bytes of one 8x8 block of DCT coefficients in libjpeg-turbo (64 `JCOEF`s of 2 bytes).
-const COEFFICIENT_BLOCK_BYTES: i64 = 128;
-
-/// Estimate of the full-size coefficient buffers libjpeg-turbo holds while it decodes a progressive or multi-scan
-/// JPEG, whatever the DCT scaling factor of the output (Rust-only hardening, SECURITY-REVIEW-2026-12-03 media-1; the C#
-/// guard only counts the scaled output). `width`/`height` are the header's; sampling factors come from the frame header.
-/// `0` for a single-scan JPEG (a sequential frame whose first scan carries every component), and when no frame header is
-/// found. Saturating, never panics.
-pub fn coefficient_buffer_bytes(jpeg: &[u8], width: i32, height: i32) -> i64 {
-    let Some(FrameLayout {
-        progressive,
-        sampling,
-        scan_components,
-    }) = frame_layout(jpeg)
-    else {
-        return 0;
-    };
-    let multi_scan = progressive || scan_components.is_some_and(|count| count < sampling.len());
-    if !multi_scan {
-        return 0;
-    }
-    let max_h = sampling.iter().map(|&(h, _)| h).max().unwrap_or(1);
-    let max_v = sampling.iter().map(|&(_, v)| v).max().unwrap_or(1);
-    // Blocks along one axis of a component: its subsampled size, padded to a whole number of MCUs.
-    let blocks = |size: i32, factor: i64, max: i64| -> i64 {
-        let samples = (i64::from(size.max(0)) * factor + max - 1) / max;
-        let blocks = (samples + 7) / 8;
-        (blocks + factor - 1) / factor * factor
-    };
-    sampling.iter().fold(0i64, |total, &(h, v)| {
-        let bytes = blocks(width, h, max_h)
-            .saturating_mul(blocks(height, v, max_v))
-            .saturating_mul(COEFFICIENT_BLOCK_BYTES);
-        total.saturating_add(bytes)
-    })
-}
-
-/// What [`coefficient_buffer_bytes`] needs from the headers.
-struct FrameLayout {
-    progressive: bool,
-    /// `(h, v)` sampling factors, one per component.
-    sampling: Vec<(i64, i64)>,
-    /// Component count of the first scan header, `None` when none was reached.
-    scan_components: Option<usize>,
-}
-
-/// [`FrameLayout`] of the frame and first scan headers. Unlike [`try_read_segment`] it steps over a segment whose length is below 2 the way libjpeg-turbo's marker
-/// skipper does, so such a segment cannot hide the frame from the estimate.
-fn frame_layout(jpeg: &[u8]) -> Option<FrameLayout> {
-    if !starts_with_soi(jpeg) {
-        return None;
-    }
-    let mut frame: Option<FrameLayout> = None;
-    let mut offset = 2;
-    while offset < jpeg.len() && byte_at(jpeg, offset) == 0xFF {
-        skip_marker_fill_bytes(jpeg, &mut offset);
-        let marker = byte_at(jpeg, offset + 1);
-        if marker == 0x01 || (0xD0..=0xD8).contains(&marker) {
-            offset += 2;
-            continue;
-        }
-        if marker == 0x00 || marker == 0xD9 || offset + 4 > jpeg.len() {
-            break;
-        }
-        let length = be16(jpeg, offset + 2).max(2);
-        if marker == 0xDA {
-            let mut layout = frame?;
-            layout.scan_components = jpeg.get(offset + 4).map(|&count| usize::from(count));
-            return Some(layout);
-        }
-        // SOF0..SOF15 without DHT (C4), JPG (C8) and DAC (CC).
-        if frame.is_none() && (0xC0..=0xCF).contains(&marker) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
-            let payload = jpeg.get(offset + 4..offset + 2 + length)?;
-            let components = usize::from(*payload.get(5)?);
-            let sampling = (0..components)
-                .map(|index| {
-                    let factors = *payload.get(7 + 3 * index)?;
-                    Some((i64::from(factors >> 4).clamp(1, 4), i64::from(factors & 15).clamp(1, 4)))
-                })
-                .collect::<Option<Vec<_>>>()?;
-            frame = Some(FrameLayout {
-                progressive: matches!(marker, 0xC2 | 0xC6 | 0xCA | 0xCE),
-                sampling,
-                scan_components: None,
-            });
-        }
-        offset += 2 + length;
-    }
-    frame
-}
-
 /// The decode admission: [`output_fits`] when libjpeg-turbo keeps no full-size coefficient buffers
 /// (`coefficient_bytes <= 0`). Otherwise coefficients plus output below [`GUARD_THRESHOLD_BYTES`] fit without reading
 /// `memory_info`; else ONE read and `has_headroom(coefficients + OUTPUT_PEAK_FACTOR x buffer_length, total, load)`.
@@ -532,13 +442,7 @@ pub fn decode_fits(buffer_length: i32, coefficient_bytes: i64, memory_info: &dyn
     if coefficient_bytes <= 0 {
         return output_fits(buffer_length, memory_info);
     }
-    let output = i64::from(buffer_length);
-    if coefficient_bytes.saturating_add(output) < GUARD_THRESHOLD_BYTES {
-        return true;
-    }
-    let peak = coefficient_bytes.saturating_add(output.saturating_mul(OUTPUT_PEAK_FACTOR));
-    let info = memory_info.read();
-    has_headroom(peak, info.total_available, info.load)
+    coefficients_have_headroom(i64::from(buffer_length), coefficient_bytes, memory_info)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
