@@ -324,7 +324,6 @@ impl NativeDialog {
     /// C# `PlaceInitially(clientWidth, clientHeight)`: sizes the window for the client size, centres it on the owner (or the work area), clamps it to the work
     /// area of the monitor of the owner (`monitor_from_window(owner, MONITOR_DEFAULTTOPRIMARY)`, `get_monitor_info`; failure -> `work_area(None, ..)` with
     /// `get_system_metrics(SM_CXSCREEN / SM_CYSCREEN)`), and `set_window_pos(hwnd, 0, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE)` using `initial_frame`.
-    #[allow(dead_code)] // Initial dialog setup in 18j will call this helper.
     pub(super) fn place_initially(&self, client_width: i32, client_height: i32) {
         let hwnd = self.hwnd();
         let owner = self.inner.modal.owner.get();

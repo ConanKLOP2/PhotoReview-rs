@@ -134,12 +134,18 @@ pub mod native {
     // `kernel32` is on every Windows; `mfplat.dll` is NOT (Windows N editions without the Media Feature Pack), so it is
     // loaded lazily like C# `[LibraryImport("mfplat.dll")]` (a missing DLL is a `DllNotFoundException` at the first call,
     // which `probe` turns into "probe failed", never a process that cannot start).
+    // SAFETY: the declarations match libloaderapi.h / errhandlingapi.h.
     #[link(name = "kernel32", kind = "raw-dylib")]
     unsafe extern "system" {
-        fn LoadLibraryW(file_name: *const u16) -> *mut c_void;
+        fn LoadLibraryExW(file_name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
         fn GetProcAddress(module: *mut c_void, proc_name: *const u8) -> *mut c_void;
         fn GetLastError() -> u32;
     }
+
+    /// `LOAD_LIBRARY_SEARCH_SYSTEM32`: a bare name resolves in System32 only. On an edition without `mfplat.dll` the
+    /// default search order would go on to the working directory (often the photo folder) and `PATH` (DLL planting,
+    /// SECURITY-REVIEW-2026-12-03 unsafe-supply-1 / ipc-net-2).
+    const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
 
     /// `MFTEnumEx` (mfapi.h).
     type MftEnumExFn = unsafe extern "system" fn(
@@ -151,12 +157,12 @@ pub mod native {
         count: *mut u32,
     ) -> HRESULT;
 
-    /// Loads `dll` and resolves `MFTEnumEx`; a missing library or entry point is an `Err` (C# `DllNotFoundException` /
+    /// Loads `dll` (a bare name: from System32 only) and resolves `MFTEnumEx`; a missing library or entry point is an `Err` (C# `DllNotFoundException` /
     /// `EntryPointNotFoundException`).
     fn load_mft_enum_ex(dll: &str) -> io::Result<MftEnumExFn> {
         let wide: Vec<u16> = dll.encode_utf16().chain(std::iter::once(0)).collect();
-        // SAFETY: `wide` is a NUL-terminated UTF-16 string that outlives the call.
-        let module = unsafe { LoadLibraryW(wide.as_ptr()) };
+        // SAFETY: `wide` is a NUL-terminated UTF-16 string that outlives the call; the reserved handle is null.
+        let module = unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
         if module.is_null() {
             // SAFETY: plain FFI call without arguments.
             let code = unsafe { GetLastError() };
@@ -365,6 +371,28 @@ pub mod native {
         fn library_without_the_entry_point_is_an_err() {
             let e = load_mft_enum_ex("kernel32.dll").expect_err("must fail");
             assert!(e.to_string().contains("MFTEnumEx"));
+        }
+
+        /// A DLL planted where the default search order would find it (the application folder stands in for every
+        /// non-System32 location) must not be loaded by its bare name.
+        #[test]
+        fn planted_library_outside_system32_is_not_loaded() {
+            struct Planted(std::path::PathBuf);
+            impl Drop for Planted {
+                fn drop(&mut self) {
+                    let _ = std::fs::remove_file(&self.0);
+                }
+            }
+            let system_root = std::env::var_os("SystemRoot").expect("SystemRoot");
+            let source = std::path::Path::new(&system_root).join("System32").join("version.dll");
+            let exe = std::env::current_exe().expect("test exe");
+            let name = format!("pr_planted_mfplat_{}.dll", std::process::id());
+            let planted = Planted(exe.parent().expect("exe folder").join(&name));
+            std::fs::copy(source, &planted.0).expect("plant");
+
+            let e = load_mft_enum_ex(&name).expect_err("must fail");
+            // "entry point" instead of "load" here would mean the planted DLL was mapped and its `DllMain` ran.
+            assert!(e.to_string().starts_with("Unable to load DLL"), "{e}");
         }
 
         #[test]

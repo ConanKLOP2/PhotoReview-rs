@@ -728,8 +728,6 @@ impl StripeScheduler for DispatcherStripeScheduler {
 /// All state of the main window (C# `ShellMainWindow` fields of every partial). `Rc`-shared with the closures of the window events; the closures hold a
 /// `Weak` (same rule as `ShellWindowInner`, D-W8B3H-18). Fields are `pub(super)` for the feature files of this module; other units use the accessors of
 /// `impl MainWindow` / `impl MainWindowInner` below.
-// The fields `poster`, `frame_clock`, `frame`, `scroll_bars` and `viewing` are read by the units 13i/13j/13k, whose stubs are not ported yet.
-#[allow(dead_code)]
 pub struct MainWindowInner {
     pub(super) id: MainWindowId,
     pub(super) weak_self: Weak<MainWindowInner>,
@@ -802,8 +800,6 @@ impl fmt::Debug for MainWindowInner {
     }
 }
 
-// The `pub(crate)` accessors are the plug-in surface of the units 14c, 14f, 15j, 16d and 13i..13k, which are not merged yet.
-#[allow(dead_code)]
 impl MainWindowInner {
     /// C# constructor body (lines 84-123), in this order: copy the collaborators; build the viewport through `viewport_factory` (callbacks hold a `Weak`);
     /// install the size accessor on `size_source` (reads `published_viewport`) and publish the initial size; `viewer.set_dpi_scale(window.dpi_scale())`;
@@ -1061,6 +1057,7 @@ impl MainWindowInner {
     }
 
     /// Accessor: the poster for non-`Send` UI-thread closures (see [`UiLocalPoster`]).
+    #[allow(dead_code)] // No caller yet; kept as the poster accessor next to the other plug-in accessors.
     pub(crate) fn poster(&self) -> &UiLocalPoster {
         &self.poster
     }

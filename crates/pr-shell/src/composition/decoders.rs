@@ -283,6 +283,7 @@ pub fn create_decoder_providers_with(
 #[derive(Clone)]
 pub struct LibRawPreviewFallback {
     api: Arc<dyn LibRawApi>,
+    memory_info: Arc<dyn MemoryInfoSource>,
 }
 
 impl fmt::Debug for LibRawPreviewFallback {
@@ -292,8 +293,8 @@ impl fmt::Debug for LibRawPreviewFallback {
 }
 
 impl LibRawPreviewFallback {
-    pub fn new(api: Arc<dyn LibRawApi>) -> Self {
-        Self { api }
+    pub fn new(api: Arc<dyn LibRawApi>, memory_info: Arc<dyn MemoryInfoSource>) -> Self {
+        Self { api, memory_info }
     }
 }
 
@@ -301,8 +302,9 @@ impl RawPreviewFallback for LibRawPreviewFallback {
     /// `format != Orf` => `DecodeError::NotSupported { message: "LibRaw thumbnail fallback is not enabled for {format:?}.",
     /// user_text: None, inner_hresult: None }` BEFORE the path is looked at or opened (the message carries the C# enum name:
     /// `Cr2`, `Unknown`, ...; `RawFormat`'s derived `Debug` prints exactly these). `Orf` =>
-    /// `pr_libraw::decoder::read_jpeg_thumbnail(&*self.api, path, &CancelToken::none())` unchanged (a blank path is its
-    /// `InvalidArgument`, a missing file its LibRaw `InvalidData`).
+    /// `pr_libraw::decoder::read_jpeg_thumbnail_admitted(&*self.api, path, &CancelToken::none(), &*self.memory_info)`
+    /// unchanged (a blank path is its `InvalidArgument`, a missing file its LibRaw `InvalidData`, no headroom for the
+    /// thumbnail its `InvalidOperation`). The trait carries no cancel token (the RAW decoder is not cancellable, as in C#).
     fn read_jpeg_thumbnail(&self, path: &str, format: RawFormat) -> Result<Vec<u8>, DecodeError> {
         if format != RawFormat::Orf {
             return Err(DecodeError::NotSupported {
@@ -311,6 +313,6 @@ impl RawPreviewFallback for LibRawPreviewFallback {
                 inner_hresult: None,
             });
         }
-        pr_libraw::decoder::read_jpeg_thumbnail(&*self.api, path, &CancelToken::none())
+        pr_libraw::decoder::read_jpeg_thumbnail_admitted(&*self.api, path, &CancelToken::none(), &*self.memory_info)
     }
 }
