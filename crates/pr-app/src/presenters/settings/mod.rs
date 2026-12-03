@@ -10,7 +10,7 @@ pub mod shortcuts;
 pub mod validate;
 
 pub use apply::{
-    ContextMenuRow, SettingsExplorerRequest, SettingsImportResult, ShellIntegrationStatus, TranslationReloadResult,
-    UpdateCheckCompleted, UpdateCheckDisplay, UpdateCheckJob, UpdateCheckOutcome,
+    ContextMenuRow, PendingSettingsImport, SettingsExplorerRequest, SettingsImportResult, ShellIntegrationStatus,
+    TranslationReloadResult, UpdateCheckCompleted, UpdateCheckDisplay, UpdateCheckJob, UpdateCheckOutcome,
 };
 pub use load::{SettingsPageInfo, SettingsPresenter, SettingsPresenterOptions, SharedLocalization};

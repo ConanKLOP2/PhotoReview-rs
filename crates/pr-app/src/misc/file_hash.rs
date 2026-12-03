@@ -134,6 +134,43 @@ impl FileHashError {
     }
 }
 
+/// One incremental SHA-256 computation, started by a [`Sha256Provider`]. It stays on the thread that created it.
+pub trait Sha256Stream {
+    /// Appends `data` to the message. Chunk boundaries do not change the digest.
+    fn update(&mut self, data: &[u8]) -> io::Result<()>;
+    /// The digest of everything appended.
+    fn finish(self: Box<Self>) -> io::Result<[u8; 32]>;
+}
+
+/// The SHA-256 implementation used for file contents. The shell injects the operating system one
+/// (`pr_platform_win::cng_sha256::CngSha256Provider`, Windows CNG as in C# `SHA256`); the default is the portable
+/// [`PortableSha256Provider`]. Every implementation must produce the same digests.
+pub trait Sha256Provider: Send + Sync {
+    /// Starts a new, empty computation.
+    fn start(&self) -> io::Result<Box<dyn Sha256Stream>>;
+}
+
+/// [`Sha256Provider`] over `pr_core::session::store::Sha256` (no OS calls, never fails).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PortableSha256Provider;
+
+impl Sha256Provider for PortableSha256Provider {
+    fn start(&self) -> io::Result<Box<dyn Sha256Stream>> {
+        Ok(Box::new(pr_core::session::store::Sha256::new()))
+    }
+}
+
+impl Sha256Stream for pr_core::session::store::Sha256 {
+    fn update(&mut self, data: &[u8]) -> io::Result<()> {
+        pr_core::session::store::Sha256::update(self, data);
+        Ok(())
+    }
+
+    fn finish(self: Box<Self>) -> io::Result<[u8; 32]> {
+        Ok((*self).finalize())
+    }
+}
+
 /// C# `FileHashService.HashEntry` (`private sealed record`): what the cache keeps for one path. `path` is the full path the
 /// entry was computed for (C# `Path`); the key of the cache is `ignore_case_key(path)`.
 #[derive(Debug, Clone)]
@@ -168,6 +205,8 @@ pub struct FileHashService {
     reader: Arc<dyn SourceReader>,
     source_bytes: Option<Arc<SourceBytesCache>>,
     texts: Arc<dyn FileHashTexts>,
+    /// Computes the content digests (see [`FileHashService::with_sha256`]).
+    sha256: Arc<dyn Sha256Provider>,
     /// Keyed by `ignore_case_key(full path)` (C# `StringComparer.OrdinalIgnoreCase`); weight = UTF-16 length * 2 + 64 (C# `Length`).
     cache: Arc<BoundedLruCache<String, HashEntry>>,
     /// Keyed by `ignore_case_key(full path)`. An entry is removed by identity (`Arc::ptr_eq`) when its computation finishes.
@@ -218,6 +257,7 @@ impl FileHashService {
             reader,
             source_bytes,
             texts,
+            sha256: Arc::new(PortableSha256Provider),
             cache: Arc::new(BoundedLruCache::new(HASH_CACHE_CAPACITY_BYTES, |e: &HashEntry| {
                 (e.path.encode_utf16().count() as i64)
                     .saturating_mul(2)
@@ -227,6 +267,14 @@ impl FileHashService {
             generation: Arc::new(Mutex::new(0)),
             spawner: Arc::new(spawn_os_thread),
         })
+    }
+
+    /// Replaces the SHA-256 implementation (default: [`PortableSha256Provider`]). A provider error is a failed hash
+    /// ([`FileHashError::Io`]).
+    #[must_use]
+    pub fn with_sha256(mut self, provider: Arc<dyn Sha256Provider>) -> Self {
+        self.sha256 = provider;
+        self
     }
 
     /// Test seam: replaces the worker thread start (a failing spawner simulates thread exhaustion).
@@ -286,6 +334,7 @@ impl FileHashService {
                 reader: self.reader.as_ref(),
                 source_bytes: self.source_bytes.as_deref(),
                 texts: self.texts.clone(),
+                sha256: self.sha256.as_ref(),
                 cache: self.cache.as_ref(),
                 generation_counter: self.generation.as_ref(),
             },
@@ -299,8 +348,12 @@ impl FileHashService {
 
     /// Streams `reader` through the incremental SHA-256 in [`HASH_STREAM_BUFFER_BYTES`] chunks and returns the upper-case hex digest.
     /// `cancel` is checked before every chunk (C# `SHA256.HashDataAsync(stream, token)`).
-    fn hash_stream(reader: &mut dyn io::Read, cancel: &CancelToken) -> Result<String, FileHashError> {
-        let mut hasher = pr_core::session::store::Sha256::new();
+    fn hash_stream(
+        provider: &dyn Sha256Provider,
+        reader: &mut dyn io::Read,
+        cancel: &CancelToken,
+    ) -> Result<String, FileHashError> {
+        let mut hasher = provider.start().map_err(hash_io)?;
         let mut buf = vec![0; HASH_STREAM_BUFFER_BYTES];
         loop {
             if cancel.is_canceled() {
@@ -310,17 +363,23 @@ impl FileHashService {
             if n == 0 {
                 break;
             }
-            hasher.update(&buf[..n]);
+            hasher.update(&buf[..n]).map_err(hash_io)?;
         }
         if cancel.is_canceled() {
             return Err(FileHashError::Canceled);
         }
-        Ok(hex_upper(&hasher.finalize()))
+        Ok(hex_upper(&hasher.finish().map_err(hash_io)?))
     }
 }
 
-fn sha256_hex(data: &[u8]) -> String {
-    hex_upper(&pr_core::session::store::sha256(data))
+fn sha256_hex(provider: &dyn Sha256Provider, data: &[u8]) -> Result<String, FileHashError> {
+    let mut hasher = provider.start().map_err(hash_io)?;
+    hasher.update(data).map_err(hash_io)?;
+    Ok(hex_upper(&hasher.finish().map_err(hash_io)?))
+}
+
+fn hash_io(error: io::Error) -> FileHashError {
+    FileHashError::Io(Arc::new(error))
 }
 
 fn hex_upper(digest: &[u8; 32]) -> String {
@@ -395,6 +454,7 @@ impl FileHasher for FileHashService {
                 let reader = self.reader.clone();
                 let source_bytes = self.source_bytes.clone();
                 let texts = self.texts.clone();
+                let sha256 = self.sha256.clone();
                 let cache = self.cache.clone();
                 let generation_counter = self.generation.clone();
                 let worker_key = key.clone();
@@ -420,6 +480,7 @@ impl FileHasher for FileHashService {
                                 reader: reader.as_ref(),
                                 source_bytes: source_bytes.as_deref(),
                                 texts: texts.clone(),
+                                sha256: sha256.as_ref(),
                                 cache: cache.as_ref(),
                                 generation_counter: generation_counter.as_ref(),
                             },
@@ -454,9 +515,9 @@ impl FileHasher for FileHashService {
                     worker_flight.done.notify_all();
                     drop(state);
                     let mut map = worker_map.lock().unwrap_or_else(|p| p.into_inner());
-                    if !worker_flight.cancel.is_canceled()
-                        && map.get(&worker_key).is_some_and(|f| Arc::ptr_eq(f, &worker_flight))
-                    {
+                    // Also for a cancelled flight (C# `TryRemove` runs on every completion): its entry would otherwise stay
+                    // until the same path is hashed again. `ptr_eq` never removes a newer flight for the same path.
+                    if map.get(&worker_key).is_some_and(|f| Arc::ptr_eq(f, &worker_flight)) {
                         map.remove(&worker_key);
                     }
                 }));
@@ -505,6 +566,7 @@ struct ComputeContext<'a> {
     reader: &'a dyn SourceReader,
     source_bytes: Option<&'a SourceBytesCache>,
     texts: Arc<dyn FileHashTexts>,
+    sha256: &'a dyn Sha256Provider,
     cache: &'a BoundedLruCache<String, HashEntry>,
     generation_counter: &'a Mutex<u64>,
 }
@@ -522,6 +584,7 @@ fn compute_and_cache_parts(
         reader,
         source_bytes,
         texts,
+        sha256,
         cache,
         generation_counter,
     } = context;
@@ -531,18 +594,21 @@ fn compute_and_cache_parts(
     let path_obj = Path::new(path);
     let hash = if let Some(bytes_cache) = source_bytes {
         if length <= i64::MAX as u64 && !is_raw_path(path) && bytes_cache.can_cache(length as i64) {
-            sha256_hex(&bytes_cache.get_or_read(path_obj).map_err(FileHashError::Source)?)
+            sha256_hex(
+                sha256,
+                &bytes_cache.get_or_read(path_obj).map_err(FileHashError::Source)?,
+            )?
         } else {
             let mut stream = reader
                 .open_source(path_obj, SourceReadPriority::Viewer, HASH_STREAM_BUFFER_BYTES)
                 .map_err(|e| FileHashError::Io(Arc::new(e)))?;
-            FileHashService::hash_stream(&mut *stream, cancel)?
+            FileHashService::hash_stream(sha256, &mut *stream, cancel)?
         }
     } else {
         let mut stream = reader
             .open_source(path_obj, SourceReadPriority::Viewer, HASH_STREAM_BUFFER_BYTES)
             .map_err(|e| FileHashError::Io(Arc::new(e)))?;
-        FileHashService::hash_stream(&mut *stream, cancel)?
+        FileHashService::hash_stream(sha256, &mut *stream, cancel)?
     };
     let stat = fs
         .try_get_file_stat(path_obj)

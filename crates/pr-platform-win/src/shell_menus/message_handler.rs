@@ -19,12 +19,32 @@ use crate::win32::structs::Lresult;
 pub struct ContextMenuMessageHandler {
     window: Rc<dyn ShellWindowApi>,
     controller: Rc<ContextMenuController>,
+    /// UI/UX finding #30: the pointer position in screen pixels (`None` when unreadable). The Menu key and Shift+F10 open the menu there when it is
+    /// inside the client area, instead of at the client centre (which is over the photo).
+    keyboard_anchor: Option<Box<dyn Fn() -> Option<PointD>>>,
 }
 
 impl ContextMenuMessageHandler {
     /// C# primary constructor.
     pub fn new(window: Rc<dyn ShellWindowApi>, controller: Rc<ContextMenuController>) -> Self {
-        Self { window, controller }
+        Self {
+            window,
+            controller,
+            keyboard_anchor: None,
+        }
+    }
+
+    /// Sets the pointer reader of the keyboard-invoked menu (finding #30); without it the menu opens at the client centre like C#.
+    pub fn with_keyboard_anchor(mut self, anchor: Box<dyn Fn() -> Option<PointD>>) -> Self {
+        self.keyboard_anchor = Some(anchor);
+        self
+    }
+
+    /// True when `screen_pixel` is inside the client area (top-left inclusive, bottom-right exclusive).
+    fn is_inside_client(&self, screen_pixel: PointD) -> bool {
+        let client = self.window.screen_to_client_dip(screen_pixel);
+        let size = self.window.client_size_dip();
+        !(client.x < 0.0 || client.y < 0.0 || client.x >= size.width || client.y >= size.height)
     }
 
     /// C# `ClientCenterScreenPixel()`: the centre of the client area in screen pixels, derived from `screen_to_client_dip((0, 0))` (= minus the client
@@ -66,15 +86,18 @@ impl WindowMessageHandler for ContextMenuMessageHandler {
         let x = signed_low_word(message.lparam);
         let y = signed_high_word(message.lparam);
         let screen_pixel = if x == -1 && y == -1 {
-            self.client_center_screen_pixel()
+            // Keyboard: at the pointer when it is over the client, else the client centre (C#).
+            self.keyboard_anchor
+                .as_ref()
+                .and_then(|anchor| anchor())
+                .filter(|pointer| self.is_inside_client(*pointer))
+                .unwrap_or_else(|| self.client_center_screen_pixel())
         } else {
             let screen_pixel = PointD {
                 x: f64::from(x),
                 y: f64::from(y),
             };
-            let client = self.window.screen_to_client_dip(screen_pixel);
-            let size = self.window.client_size_dip();
-            if client.x < 0.0 || client.y < 0.0 || client.x >= size.width || client.y >= size.height {
+            if !self.is_inside_client(screen_pixel) {
                 return None; // non-client area: the system menu of the window
             }
             screen_pixel

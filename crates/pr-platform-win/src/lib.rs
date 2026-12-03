@@ -66,6 +66,14 @@ pub mod wic;
 #[cfg(windows)]
 pub mod dark_title_bar;
 
+// Rust-only: DLL search hardening applied by the exe at start-up.
+#[cfg(windows)]
+pub mod dll_search;
+
+// Rust-only: the appearance (theme) option on Windows (module docs inside).
+#[cfg(windows)]
+pub mod appearance;
+
 #[cfg(windows)]
 pub mod live_operation_registry;
 
@@ -77,6 +85,8 @@ pub mod file_mode;
 
 /// W8-09b slice S2 (`contracts/W8-09b.md`, D-W8B6-151): production adapters the shared service graph needs and no merged unit implements.
 #[cfg(windows)]
+pub mod cng_sha256;
+#[cfg(windows)]
 pub mod culture;
 #[cfg(windows)]
 pub mod explorer_order_provider;
@@ -84,6 +94,9 @@ pub mod explorer_order_provider;
 pub mod physical_memory;
 #[cfg(windows)]
 pub mod shell_integration;
+/// Above-normal priority for the viewer / original decode threads and the navigation stat thread (C# `ThreadPriority.AboveNormal`).
+#[cfg(windows)]
+pub mod thread_priority;
 
 #[cfg(windows)]
 pub mod natural_comparer;

@@ -7,6 +7,7 @@
 use std::ffi::OsString;
 
 use pr_app::misc::app_log::AppLog;
+use pr_platform_win::dll_search::remove_current_directory_from_dll_search;
 use pr_platform_win::shell_startup::apartment::StaApartment;
 
 use crate::startup::options::ShellStartupOptions;
@@ -44,12 +45,17 @@ pub fn production_run(args: &[String]) -> i32 {
 
 /// What `main` does, in this order, and never returns:
 ///
+/// 0. The current directory leaves the DLL search order (`pr_platform_win::dll_search`, Rust-only hardening), before
+///    anything can load a library. An `Err` is logged `error_forced("DLL search path", ..)` and the start continues.
 /// 1. `StaApartment::enter()` (C# `[STAThread]`). An `Err` is logged `AppLog::global().error_forced("COM apartment", ..)` and the start continues without the guard (drag and drop will not
 ///    register; everything else works).
 /// 2. `code = run_main(std::env::args_os(), production_run)`.
 /// 3. The guard is dropped (`CoUninitialize`) AFTER `run` returned, i.e. after the window, the dispatcher and the services are gone.
 /// 4. `std::process::exit(code)`: the code is an `i32` (a forced smoke code may exceed `u8`, so `ExitCode` is not used).
 pub fn main_entry() -> ! {
+    if let Err(error) = remove_current_directory_from_dll_search() {
+        AppLog::global().error_forced("DLL search path", &error);
+    }
     let apartment = enter_apartment_or_log(StaApartment::enter, |error| {
         AppLog::global().error_forced(APARTMENT_LOG_MESSAGE, error);
     });

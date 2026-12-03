@@ -48,3 +48,11 @@ fn unhandled_error_displays_its_text() {
     let dynamic: &dyn std::error::Error = &error;
     assert_eq!(dynamic.to_string(), "boom");
 }
+
+#[test]
+fn loop_gave_up_message_names_the_fault_count_and_the_log() {
+    // UI finding 41 (Rust-only): the box shown when the loop gives up must say how often it failed and where the log is.
+    let message = loop_gave_up_message(MAX_LOOP_FAULTS, "some/where/app.log");
+    assert!(message.contains(&MAX_LOOP_FAULTS.to_string()));
+    assert!(message.contains("some/where/app.log"));
+}

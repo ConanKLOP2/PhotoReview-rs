@@ -9,7 +9,6 @@
 //! [`SettingsPresenter::finish_update_check`] (UI thread). No future, no runtime.
 
 use std::fmt;
-use std::os::windows::process::CommandExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
@@ -32,8 +31,11 @@ use super::load::SettingsPresenter;
 use crate::localization::language_options::{self, LanguageOption};
 use crate::localization::translation_problems;
 use crate::misc::app_log::AppLog;
+use crate::misc::explorer::explorer_command;
 use crate::presenters::action_list_json::{self, ActionListJsonError};
-use crate::presenters::settings_field_map::FieldContext;
+use crate::presenters::import_warnings::{self, ImportConfirmation};
+use crate::presenters::settings_field_map::{FieldContext, bindings};
+use crate::presenters::settings_form_state::SettingsFormState;
 
 /// `ctx.texts.format_with(key, {name: value})`, the shape of nearly every message of this file.
 fn text_with(ctx: &FieldContext<'_>, key: &str, name: &str, value: impl Into<String>) -> String {
@@ -85,6 +87,20 @@ pub struct TranslationReloadResult {
 pub struct SettingsImportResult {
     pub error: Option<String>,
     pub repairs_notice: Option<String>,
+}
+
+/// A settings file that was read and not yet applied. The text is read ONCE, so what the question lists is what gets applied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingSettingsImport {
+    json: String,
+    confirmation: Option<ImportConfirmation>,
+}
+
+impl PendingSettingsImport {
+    /// The question that must be answered "yes" before the file is applied; `None` = nothing to ask.
+    pub fn confirmation(&self) -> Option<&ImportConfirmation> {
+        self.confirmation.as_ref()
+    }
 }
 
 /// C# `ContextMenuRow(Id, Label, AutomationName, IsChild, Locked, LockedTooltip)`: one tick-box row of the right-click menu page.
@@ -180,31 +196,81 @@ impl SettingsPresenter {
         }
     }
 
-    /// C# `ImportSettingsFrom(path, refreshView)`: reads the file (`std::fs::read_to_string`; an `io::Error` gives
-    /// `SettingsImportResult { error: Some(dialog.importSettings.failed {message}), repairs_notice: None }` and `refresh_view` is NOT
-    /// called), then [`Self::try_apply_imported_json`]: `Ok(notice)` => `{ error: None, repairs_notice: notice }`, `Err(message)` =>
-    /// `{ error: Some(message), repairs_notice: None }`.
+    /// P-XX (ui b3 #11): exports what the form shows, not the last applied working copy. Every field binding of `try_save` is run on
+    /// the working copy (the first refused field gives its message and NOTHING is written), the file is written, and the working copy is
+    /// restored whatever happened (nothing is persisted, the language is not touched). C# exported the working copy, so an edit
+    /// made after the last Apply was silently missing from the file.
+    pub fn export_form_to(&mut self, state: &SettingsFormState, path: &Path, ctx: &FieldContext<'_>) -> Option<String> {
+        let applied = self.settings.clone();
+        let refused = bindings()
+            .iter()
+            .find_map(|binding| (binding.apply)(state, &mut self.settings, ctx))
+            .map(|error| error.message);
+        let result = refused.or_else(|| self.export_settings_to(path, ctx));
+        self.settings = applied;
+        result
+    }
+
+    /// C# `ImportSettingsFrom(path, refreshView)` for a caller that cannot ask the user: [`Self::begin_settings_import`] then
+    /// [`Self::finish_settings_import`] with the answer "no", so a file that needs consent (new or changed external editors,
+    /// new network destinations) is NOT applied. The dialog calls the two steps itself.
     pub fn import_settings_from(
         &mut self,
         path: &Path,
         refresh_view: RefreshView<'_>,
         ctx: &FieldContext<'_>,
     ) -> SettingsImportResult {
-        let json = match std::fs::read_to_string(path) {
-            Ok(json) => json,
-            Err(error) => {
-                return SettingsImportResult {
-                    error: Some(text_with(
-                        ctx,
-                        "dialog.importSettings.failed",
-                        "message",
-                        error.to_string(),
-                    )),
-                    repairs_notice: None,
-                };
-            }
-        };
-        match self.try_apply_imported_json(&json, refresh_view, ctx) {
+        match self.begin_settings_import(path, ctx) {
+            Ok(pending) => self.finish_settings_import(pending, false, refresh_view, ctx),
+            Err(refused) => refused,
+        }
+    }
+
+    /// First step of an import: reads the file (`std::fs::read_to_string`; an `io::Error` is `Err` with
+    /// `SettingsImportResult { error: Some(dialog.importSettings.failed {message}), repairs_notice: None }`) and works out what
+    /// needs consent compared with the working copy (`import_warnings::settings_risks`). Changes nothing. A file that cannot be
+    /// parsed has no question: the second step refuses it with the usual message.
+    pub fn begin_settings_import(
+        &self,
+        path: &Path,
+        ctx: &FieldContext<'_>,
+    ) -> Result<PendingSettingsImport, SettingsImportResult> {
+        let json = std::fs::read_to_string(path).map_err(|error| SettingsImportResult {
+            error: Some(text_with(
+                ctx,
+                "dialog.importSettings.failed",
+                "message",
+                error.to_string(),
+            )),
+            repairs_notice: None,
+        })?;
+        let confirmation = SettingsStore::parse_text(&json, &*self.settings_texts)
+            .ok()
+            .filter(|parsed| !parsed.is_json_null)
+            .and_then(|parsed| {
+                let risks = import_warnings::settings_risks(&self.settings, &parsed.settings);
+                import_warnings::confirmation(ctx.texts.code(), &risks)
+            });
+        Ok(PendingSettingsImport { json, confirmation })
+    }
+
+    /// Second step. A pending import with a question and `accepted == false` is dropped: the working copy and the view stay as
+    /// they are and the result is empty. Otherwise [`Self::try_apply_imported_json`]: `Ok(notice)` => `{ error: None,
+    /// repairs_notice: notice }`, `Err(message)` => `{ error: Some(message), repairs_notice: None }`.
+    pub fn finish_settings_import(
+        &mut self,
+        pending: PendingSettingsImport,
+        accepted: bool,
+        refresh_view: RefreshView<'_>,
+        ctx: &FieldContext<'_>,
+    ) -> SettingsImportResult {
+        if pending.confirmation.is_some() && !accepted {
+            return SettingsImportResult {
+                error: None,
+                repairs_notice: None,
+            };
+        }
+        match self.try_apply_imported_json(&pending.json, refresh_view, ctx) {
             Ok(notice) => SettingsImportResult {
                 error: None,
                 repairs_notice: notice,
@@ -227,6 +293,9 @@ impl SettingsPresenter {
     ///    `repairs` is non-empty;
     /// 4. failure arm (any error of steps 2 and 3, including `refresh_view` returning `Err`): log, `self.settings = previous`, call
     ///    `refresh_view` AGAIN (an `Err` there is only logged), and return `Err(dialog.importSettings.failed {message})`.
+    ///
+    /// It does NOT ask for consent: a file the user picked goes through [`Self::begin_settings_import`] and
+    /// [`Self::finish_settings_import`].
     pub fn try_apply_imported_json(
         &mut self,
         json: &str,
@@ -460,10 +529,10 @@ impl SettingsPresenter {
         }
     }
 
-    /// C# static `TryStartExplorer(arguments)`: starts `explorer.exe` with the arguments passed RAW (Explorer parses its own quotes).
+    /// C# static `TryStartExplorer(arguments)`: starts `explorer.exe` (full path, [`explorer_command`]) with the arguments passed RAW.
     /// `None` on success, else the error text. No test starts a process (C# has none either).
     pub fn try_start_explorer(arguments: &str) -> Option<String> {
-        match std::process::Command::new("explorer.exe").raw_arg(arguments).spawn() {
+        match explorer_command(arguments).spawn() {
             // The child is Explorer itself; there is nothing to wait for.
             Ok(child) => {
                 drop(child);

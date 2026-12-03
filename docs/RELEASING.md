@@ -52,7 +52,8 @@ for the scripts. Set `CARGO_TARGET_DIR` to this worktree's target directory,
 
 ```powershell
 cargo build --release --locked -p pr-shell
-cargo test -p pr-shell --locked --test build_version_info --test build_res_writer --test exe_resources
+$env:PHOTOREVIEW_RS_RESOURCE_EXE = Join-Path $env:CARGO_TARGET_DIR 'release/PhotoReviewRs.exe'
+cargo test -p pr-shell --locked --test build_version_info --test build_res_writer --test exe_resources --test exe_dll_imports
 ./tools/fetch-release-native.ps1
 ./tools/fetch-release-native.ps1 -Verify
 ./tools/stage-release.ps1 -Version X.Y.Z
@@ -69,8 +70,8 @@ Packing compares zip file entries to the verified stage and writes SHA256SUMS fo
 exe, DLLs, source archive and zip. The source archive inside the zip is a durable source
 asset; release notes identify its exact upstream name/hash.
 
-Run `tools/dev/test/release-selftest.ps1` and `tools/dev/test/release-workflow-selftest.ps1`
-through the same PowerShell command. Packaging selftests use owned temporary packages
+Run `tools/dev/test/release-selftest.ps1`, `tools/dev/test/release-workflow-selftest.ps1` and
+`tools/dev/test/ci-workflow-selftest.ps1` through the same PowerShell command. Packaging selftests use owned temporary packages
 and substitute PE metadata only; linked PE checks live in `exe_resources`. This does not
 prove native loading or a GUI smoke on a release runner. Selftests contain no real photo
 or Recycle Bin operations. PowerShell smoke and local verification commands must be run
@@ -81,8 +82,18 @@ with bounds; the workflow has job and smoke timeouts.
 Create an independently governed Rust release tag only after its commit's latest
 `build-test` passes. Dispatch **Release PhotoReviewRs** with that existing tag and
 `run_smoke=true`. No tag push triggers publication. API errors, absent checks, a newer
-failed/pending check and an existing release are all fatal. The tagged checkout must
+failed/pending check and an existing release are all fatal. A completed `skipped`
+`build-test` (left by the nightly schedule, which runs only the audit) is ignored: the
+newest other run decides, and a commit with only skipped runs is refused. The tagged checkout must
 equal the checked peeled SHA. All action references are pinned.
+
+The workflow has two jobs. `build` (`contents: read`, `checks: read`) validates, checks out
+with `persist-credentials: false`, builds, tests, smokes, packs, and uploads the zip,
+`SHA256SUMS` and the release-notes head as an artifact. `publish` alone has
+`contents: write`; it has no checkout and runs no repository script: it downloads the
+artifact, checks again that the tag still points at the built commit and that no release
+exists, and creates the release. A draft release is visible only to a writing token, so a
+draft with this tag is caught by `publish`, not by `build`.
 
 If the hosted runner cannot create a Direct2D window, run the same staged exe's `--smoke`
 on a maintainer desktop with an isolated data root and paste the command, version/hash,

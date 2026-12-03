@@ -8,6 +8,7 @@ use crate::overlay::contracts::OverlayLayoutContext;
 use crate::overlay::element::{
     ElementBase, ElementNode, OverlayHorizontalAlignment, OverlayThickness, OverlayVerticalAlignment,
 };
+use crate::overlay::look::{self, PanelShape};
 use crate::overlay::model::OverlayModel;
 use crate::overlay::panel::{PanelElement, text_element};
 use crate::overlay::text::TextElement;
@@ -42,10 +43,17 @@ impl CapturePairBadge {
             let base = panel.base_mut();
             base.horizontal_alignment = OverlayHorizontalAlignment::Center;
             base.vertical_alignment = OverlayVerticalAlignment::Top;
-            base.margin = OverlayThickness::new(8.0, 44.0, 8.0, 8.0);
+            let theme = crate::theme::active();
+            base.margin = OverlayThickness::new(
+                look::scale_length(theme, 8.0),
+                look::capture_badge_top(theme),
+                look::scale_length(theme, 8.0),
+                look::scale_length(theme, 8.0),
+            );
         }
-        panel.padding = OverlayThickness::symmetric(6.0, 4.0);
-        panel.corner_radius = 4.0;
+        let theme = crate::theme::active();
+        panel.padding = look::scale_padding(theme, OverlayThickness::symmetric(6.0, 4.0));
+        panel.corner_radius = look::panel_radius(theme, PanelShape::Pill, 4.0);
         panel.add(Box::new(text_element(TEXT_ID)));
         Self {
             panel,

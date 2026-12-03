@@ -5,7 +5,8 @@
 //! Contract: `contracts/W4-11c.md`.
 //!
 //! Layering. Every decision C# makes between two COM calls is a pure `pub fn` here and is tested without WIC:
-//! [`to_int_size`], [`output_byte_length`], [`ensure_output_fits`], [`copy_pixels_guarded`], [`allocate_and_fill`],
+//! [`to_int_size`], [`output_byte_length`], [`ensure_output_fits`], [`ensure_coefficients_fit`] (Rust-only),
+//! [`copy_pixels_guarded`], [`allocate_and_fill`],
 //! [`is_opaque_format`], [`native_reduction_is_useful`], [`select_source_color_context`], [`map_to_transform_options`],
 //! and the exception mapping ([`decode_error_from_wic`], [`relabel_invalid_argument`], [`is_color_metadata_fault`],
 //! [`color_chain_failure`]). The COM half uses the W4-11a wrappers (`super::interop`: every created object is a
@@ -27,6 +28,7 @@ use pr_core::catalog::explorer_types::Guid as DotnetGuid;
 use pr_core::model::enums::DecoderBackend;
 use pr_imaging::decode_types::{DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder, PlatformImageCodec};
+use pr_imaging::jpeg_coefficients::{HeaderScan, coefficients_have_headroom, scan_jpeg_slice, scan_jpeg_source};
 use pr_imaging::memory_headroom::{GUARD_THRESHOLD_BYTES, MemoryInfoSource, output_has_headroom};
 use pr_imaging::orientation::is_transposed;
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
@@ -135,7 +137,12 @@ impl WicDirectDecoder {
     /// C# `DecodeFromStream`: the whole pipeline over an opened source (contract semantics 3..12). The stream outlives
     /// every WIC object of the call (they are locals of this function; WIC reads lazily up to `CopyPixels`). Errors are
     /// NOT relabelled here: [`ImageDecoder::decode`] applies [`relabel_invalid_argument`] to whatever comes out.
-    fn decode_from_stream(&self, stream: &ComStream, request: &DecodeRequest) -> Result<DecodedImage, DecodeError> {
+    fn decode_from_stream(
+        &self,
+        stream: &ComStream,
+        headers: &HeaderScan,
+        request: &DecodeRequest,
+    ) -> Result<DecodedImage, DecodeError> {
         // Semantics 3: factory (A6: puts this thread in the MTA), decoder, frame 0, stored size.
         let factory = create_factory().map_err(|e| decode_error_from_wic(&e))?;
         let decoder = create_decoder_from_stream(&factory, &stream.istream(), WICDecodeMetadataCacheOnDemand)
@@ -249,6 +256,15 @@ impl WicDirectDecoder {
             output_byte_length(width, height),
             self.memory_info.as_ref(),
         )?;
+        // Rust-only (media-1): a progressive or multi-scan JPEG makes WIC hold the coefficients of the STORED size,
+        // also for a scaled decode. Nothing has read pixels yet.
+        ensure_coefficients_fit(
+            width,
+            height,
+            output_byte_length(width, height),
+            headers.coefficient_bytes(orig_w_i32, orig_h_i32),
+            self.memory_info.as_ref(),
+        )?;
         let overflow = || DecodeError::Overflow {
             message: CHECKED_OVERFLOW_MESSAGE.to_owned(),
         };
@@ -340,9 +356,12 @@ impl ImageDecoder for WicDirectDecoder {
     /// propagate unchanged via `From<io::Error>`); then `Self::decode_from_stream` whose `InvalidArgument` errors become
     /// `InvalidData` ([`relabel_invalid_argument`]). The source is closed before returning, success or failure (INV-8).
     fn decode(&self, request: &DecodeRequest) -> Result<Arc<dyn DecodedImageView>, DecodeError> {
-        let stream = match &request.bytes {
+        // The JPEG headers are walked before WIC gets the source (media-1): over all of the caller's bytes, or through
+        // the backend's read window, which then serves WIC's own first read; that walk is bounded and assumes the worst
+        // case at its limit.
+        let (stream, headers) = match &request.bytes {
             // No copy and no file-system access: the path is only a label.
-            Some(bytes) => ComStream::from_bytes(Arc::clone(bytes)),
+            Some(bytes) => (ComStream::from_bytes(Arc::clone(bytes)), scan_jpeg_slice(bytes)),
             None => {
                 if is_blank_path(&request.path) {
                     return Err(blank_argument("request.Path"));
@@ -350,14 +369,13 @@ impl ImageDecoder for WicDirectDecoder {
                 let source =
                     self.source_reader
                         .open_source(&request.path, request.priority, DECODE_SOURCE_BUFFER_SIZE)?;
-                ComStream::new(Box::new(SourceStreamBackend::with_buffer_size(
-                    source,
-                    DECODE_SOURCE_BUFFER_SIZE,
-                )))
+                let mut backend = SourceStreamBackend::with_buffer_size(source, DECODE_SOURCE_BUFFER_SIZE);
+                let headers = backend.peek_headers()?;
+                (ComStream::new(Box::new(backend)), headers)
             }
         };
         let result = self
-            .decode_from_stream(&stream, request)
+            .decode_from_stream(&stream, &headers, request)
             .map_err(|e| relabel_invalid_argument(e, DECODER_LABEL));
         // INV-8: every WIC object is already released; dropping the stream closes the file handle now.
         drop(stream);
@@ -446,6 +464,17 @@ impl SourceStreamBackend {
         }
     }
 
+    /// The JPEG headers of the source ([`HeaderScan::NoFrame`] for anything else), walked from the start through the
+    /// read window with the limit of [`scan_jpeg_source`]. The logical position is the start again afterwards.
+    ///
+    /// # Errors
+    /// Only a failure of the rewind; read failures end the walk and are met again by the decoder.
+    fn peek_headers(&mut self) -> io::Result<HeaderScan> {
+        let headers = scan_jpeg_source(WindowReader(self));
+        StreamBackend::seek(self, SeekFrom::Start(0))?;
+        Ok(headers)
+    }
+
     /// The logical position (the source's own position the first time).
     fn position(&mut self) -> io::Result<u64> {
         if let Some(position) = self.position {
@@ -522,6 +551,21 @@ impl SourceStreamBackend {
         let copied = read.min(out.len());
         out[..copied].copy_from_slice(&self.window[..copied]);
         Ok(copied)
+    }
+}
+
+/// `std::io` view of the backend for the header walk.
+struct WindowReader<'a>(&'a mut SourceStreamBackend);
+
+impl Read for WindowReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        StreamBackend::read(self.0, buf)
+    }
+}
+
+impl Seek for WindowReader<'_> {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        StreamBackend::seek(self.0, pos)
     }
 }
 
@@ -677,6 +721,25 @@ pub fn ensure_output_fits(
     }
     let info = memory_info.read();
     if output_has_headroom(buffer_length, info.total_available, info.load) {
+        Ok(())
+    } else {
+        Err(output_too_large(width, height, buffer_length))
+    }
+}
+
+/// Rust-only (SECURITY-REVIEW-2026-12-03 media-1): `coefficient_bytes <= 0` (single-scan JPEG or no JPEG) -> `Ok(())`
+/// without reading `memory_info`; else [`coefficients_have_headroom`] decides.
+///
+/// # Errors
+/// [`output_too_large`] (`DecodeError::MemoryAdmission`, never fallbackable, INV-12).
+pub fn ensure_coefficients_fit(
+    width: i32,
+    height: i32,
+    buffer_length: i64,
+    coefficient_bytes: i64,
+    memory_info: &dyn MemoryInfoSource,
+) -> Result<(), DecodeError> {
+    if coefficient_bytes <= 0 || coefficients_have_headroom(buffer_length, coefficient_bytes, memory_info) {
         Ok(())
     } else {
         Err(output_too_large(width, height, buffer_length))

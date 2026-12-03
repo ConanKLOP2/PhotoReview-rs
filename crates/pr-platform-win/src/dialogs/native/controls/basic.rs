@@ -349,7 +349,12 @@ impl ListBoxControl {
         let rect = draw.rcItem;
         let state = draw.itemState.0;
         let selected = state & cc::ODS_SELECTED != 0;
-        let back = if selected {
+        // Rust-only: in the iOS themes the selection is a rounded accent-tinted shape on the input colour (`painter::look::row_selection_shape`);
+        // ClassicDark fills the whole row with `Dark.Selection` as before.
+        let look = crate::dialogs::native::painter::look::Look::active();
+        let ios_selection = selected && look.is_ios() && (draw.itemID as i32) >= 0;
+        let focused = state & cc::ODS_FOCUS != 0;
+        let back = if selected && !ios_selection {
             DialogColors::from_key("Dark.Selection").unwrap_or(0)
         } else {
             DialogColors::input()
@@ -357,8 +362,19 @@ impl ListBoxControl {
         let brush = gdi32::create_solid_brush(back);
         let _ = cc_user32::fill_rect(draw.hDC.0 as isize, &rect, brush);
         gdi32::delete_object(brush);
+        // Rust-only: in the iOS themes the focused row gets the accent outline of the same rounded shape instead of the dotted XOR rectangle.
+        if look.is_ios() && (draw.itemID as i32) >= 0 {
+            let scale = crate::dialogs::native::painter::geometry::paint_scale(
+                crate::win32::api::user32::get_dpi_for_window(draw.hwndItem.0 as isize),
+            );
+            if let Some(shape) =
+                crate::dialogs::native::painter::look::ios_row_state_shape(&look, rect, scale, selected, focused)
+            {
+                crate::dialogs::native::painter::look::paint_shape(draw.hDC.0 as isize, &shape);
+            }
+        }
         if (draw.itemID as i32) < 0 {
-            if state & cc::ODS_FOCUS != 0 {
+            if focused && !look.is_ios() {
                 let _ = cc_user32::draw_focus_rect(draw.hDC.0 as isize, &rect);
             }
             return;
@@ -378,30 +394,41 @@ impl ListBoxControl {
         let layout = row_layout(rect, badge_extent, pad_x, subtitle.is_some_and(|s| !s.is_empty()));
         if let (Some(value), Some(badge_rect)) = (nonempty_badge, layout.badge) {
             let color = badge_color.unwrap_or_else(|| DialogColors::from_key("Dark.BorderStrong").unwrap_or(0));
-            let pen = cc_gdi32::create_pen(0, 1, color);
-            let fill = gdi32::create_solid_brush(
-                DialogColors::from_key(if badge_color.is_some() {
-                    "Dark.Panel"
-                } else {
-                    "Dark.Surface"
-                })
-                .unwrap_or(0),
-            );
-            let old_pen = gdi32::select_object(draw.hDC.0 as isize, pen);
-            let old_brush = gdi32::select_object(draw.hDC.0 as isize, fill);
-            let _ = cc_gdi32::round_rect(
-                draw.hDC.0 as isize,
-                badge_rect.left,
-                badge_rect.top,
-                badge_rect.right,
-                badge_rect.bottom,
-                badge_rect.bottom - badge_rect.top,
-                badge_rect.bottom - badge_rect.top,
-            );
-            let _ = gdi32::select_object(draw.hDC.0 as isize, old_pen);
-            let _ = gdi32::select_object(draw.hDC.0 as isize, old_brush);
-            gdi32::delete_object(pen);
-            gdi32::delete_object(fill);
+            if look.is_ios() {
+                // Rust-only: a fully rounded, tinted pill with a soft (border-alpha) outline.
+                let scale = crate::dialogs::native::painter::geometry::paint_scale(
+                    crate::win32::api::user32::get_dpi_for_window(draw.hwndItem.0 as isize),
+                );
+                let shape =
+                    crate::dialogs::native::painter::look::ios_badge_shape(&look, badge_rect, badge_color, scale);
+                crate::dialogs::native::painter::look::paint_shape(draw.hDC.0 as isize, &shape);
+            }
+            if !look.is_ios() {
+                let pen = cc_gdi32::create_pen(0, 1, color);
+                let fill = gdi32::create_solid_brush(
+                    DialogColors::from_key(if badge_color.is_some() {
+                        "Dark.Panel"
+                    } else {
+                        "Dark.Surface"
+                    })
+                    .unwrap_or(0),
+                );
+                let old_pen = gdi32::select_object(draw.hDC.0 as isize, pen);
+                let old_brush = gdi32::select_object(draw.hDC.0 as isize, fill);
+                let _ = cc_gdi32::round_rect(
+                    draw.hDC.0 as isize,
+                    badge_rect.left,
+                    badge_rect.top,
+                    badge_rect.right,
+                    badge_rect.bottom,
+                    badge_rect.bottom - badge_rect.top,
+                    badge_rect.bottom - badge_rect.top,
+                );
+                let _ = gdi32::select_object(draw.hDC.0 as isize, old_pen);
+                let _ = gdi32::select_object(draw.hDC.0 as isize, old_brush);
+                gdi32::delete_object(pen);
+                gdi32::delete_object(fill);
+            }
             let _ = gdi32::set_text_color(
                 draw.hDC.0 as isize,
                 badge_color.unwrap_or_else(DialogColors::text_secondary),
@@ -436,7 +463,7 @@ impl ListBoxControl {
         if let Some(old) = old_font {
             let _ = gdi32::select_object(draw.hDC.0 as isize, old);
         }
-        if state & cc::ODS_FOCUS != 0 {
+        if focused && !look.is_ios() {
             let _ = cc_user32::draw_focus_rect(draw.hDC.0 as isize, &rect);
         }
     }

@@ -119,3 +119,14 @@ fn recovery_prompt_texts_use_the_singular_and_plural_forms() {
     assert!(one.starts_with("1 file operation was interrupted"), "{one}");
     assert!(many.starts_with("5 file operations were interrupted"), "{many}");
 }
+
+#[test]
+fn notify_reconcile_failed_shows_one_error_box_with_the_reason() {
+    // UI finding 42 (Rust-only): a reconcile that could not run is no longer silent. The box is an error, not the open-Recovery question.
+    let dialogs = Dialogs::new(true);
+
+    notify_reconcile_failed("journal is locked", &built_in_english_localizer(), &dialogs);
+
+    assert_eq!(dialogs.errors.get(), 1);
+    assert!(dialogs.asked.borrow().is_empty(), "no confirmation question");
+}

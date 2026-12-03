@@ -11,6 +11,7 @@ use windows::Win32::UI::Controls::{NMCUSTOMDRAW_DRAW_STATE_FLAGS, NMLVCUSTOMDRAW
 use super::geometry::{
     ChromePaintKind, UiState, adjust_custom_draw, color, keys, paint_scale, scaled, ui_state_from_flags,
 };
+use super::look::{Look, ios_push_button_draw, paint_shape, row_selection_shape};
 use super::{PaintState, frame as frame_module, widgets};
 use crate::dialogs::native::chrome::DialogColors;
 use crate::win32::api::user32::{get_client_rect, get_dpi_for_window, get_window_long_ptr, is_window_visible};
@@ -99,6 +100,9 @@ impl Drop for DcGuard {
     }
 }
 
+/// `CLR_NONE`: a list view text background colour that means "do not fill".
+const LIST_VIEW_CLR_NONE: u32 = 0xFFFF_FFFF;
+
 /// C# `AdjustListViewCustomDraw(customDraw, result)` (lines 340-366) on the typed structure (D-W8B5-406): reads `dwDrawStage`, `dwItemSpec` (the row),
 /// `hdr.hwndFrom` (the list view), writes `uItemState` (clears `CDIS_SELECTED`), `clrText` and `clrTextBk`; the decision is
 /// `geometry::adjust_custom_draw(stage, result, selected)` with `selected` = `(send_message(list, LVM_GETITEMSTATE, row, LVIS_SELECTED) as u32 & LVIS_SELECTED)
@@ -123,7 +127,17 @@ pub fn adjust_list_view_custom_draw(custom_draw: &mut NMLVCUSTOMDRAW, result: is
         custom_draw.clrText = COLORREF(text);
     }
     if let Some(back) = adjustment.back_color {
-        custom_draw.clrTextBk = COLORREF(back);
+        // Rust-only: in the iOS themes the selected row is the rounded `row_selection_shape` painted here, before the control draws the row; the text
+        // background is `CLR_NONE` (transparent), so the control's own square fill does not cover the shape. Classic fills with `Dark.Selection`.
+        let look = Look::active();
+        if look.is_ios() && custom_draw.nmcd.hdc.0 as isize != 0 {
+            let scale = paint_scale(get_dpi_for_window(list));
+            let shape = row_selection_shape(&look, custom_draw.nmcd.rc, scale);
+            paint_shape(custom_draw.nmcd.hdc.0 as isize, &shape);
+            custom_draw.clrTextBk = COLORREF(LIST_VIEW_CLR_NONE);
+        } else {
+            custom_draw.clrTextBk = COLORREF(back);
+        }
     }
     adjustment.result
 }
@@ -452,22 +466,26 @@ pub(super) fn draw_push_button(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32, sc
         unsafe { send_message(hwnd, BM_GETCHECK, 0, 0) == BST_CHECKED as isize }
     };
     let ui = ui_state(hwnd);
-    let draw = push_button_draw(
-        PushButtonInput {
-            enabled,
-            pressed,
-            focused,
-            is_default,
-            latched,
-            hot,
-            multiline: style & BS_MULTILINE != 0,
-            hide_accel: ui.hide_accel,
-            hide_focus: ui.hide_focus,
-        },
-        width,
-        height,
-        scale,
-    );
+    let input = PushButtonInput {
+        enabled,
+        pressed,
+        focused,
+        is_default,
+        latched,
+        hot,
+        multiline: style & BS_MULTILINE != 0,
+        hide_accel: ui.hide_accel,
+        hide_focus: ui.hide_focus,
+    };
+    // Rust-only: the iOS themes draw a rounded (pill for the default button) filled shape; ClassicDark keeps the draw calls below as they were.
+    let look = Look::active();
+    if look.is_ios() {
+        let ios = ios_push_button_draw(&look, input, width, height, scale);
+        paint_shape(hdc, &ios.shape);
+        draw_text(hdc, &window_text(hwnd), ios.text_rect, ios.text_color, ios.text_flags);
+        return;
+    }
+    let draw = push_button_draw(input, width, height, scale);
     {
         let pen = Owned(create_pen(0, 1, color(draw.border_key)));
         let brush = Owned(create_solid_brush(color(draw.back_key)));

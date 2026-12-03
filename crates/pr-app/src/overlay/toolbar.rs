@@ -24,6 +24,7 @@ use crate::overlay::contracts::OverlayLayoutContext;
 use crate::overlay::element::{
     ElementBase, ElementNode, OverlayElement, OverlayHorizontalAlignment, OverlayThickness, OverlayVerticalAlignment,
 };
+use crate::overlay::look::{self, PanelShape};
 use crate::overlay::panel::{
     OverlayOrientation, PanelElement, arrange_stack, button_element, dark_color, find_at_children, find_in_children,
     measure_stack, render_stack,
@@ -81,13 +82,14 @@ impl ToolbarPanel {
             let base = panel.base_mut();
             base.horizontal_alignment = OverlayHorizontalAlignment::Left;
             base.vertical_alignment = OverlayVerticalAlignment::Top;
-            base.margin = OverlayThickness::uniform(8.0);
+            base.margin = look::scale_margin(crate::theme::active(), OverlayThickness::uniform(8.0));
         }
-        panel.padding = OverlayThickness::symmetric(6.0, 4.0);
-        panel.corner_radius = 4.0;
+        let theme = crate::theme::active();
+        panel.padding = look::scale_padding(theme, OverlayThickness::symmetric(6.0, 4.0));
+        panel.corner_radius = look::panel_radius(theme, PanelShape::Pill, 4.0);
         panel.orientation = OverlayOrientation::Horizontal;
 
-        let gap = OverlayThickness::new(5.0, 0.0, 0.0, 0.0);
+        let gap = look::scale_margin(theme, OverlayThickness::new(5.0, 0.0, 0.0, 0.0));
         let open_folder = create_button(
             OPEN_FOLDER_ID,
             OPEN_FOLDER_GLYPH,
@@ -104,8 +106,8 @@ impl ToolbarPanel {
         );
         let fit = create_button(FIT_ID, "", 12.0, OverlayThickness::symmetric(8.0, 4.0), gap);
         let mut tools = create_button(TOOLS_ID, TOOLS_GLYPH, 18.0, OverlayThickness::ZERO, gap);
-        tools.fixed_width = 34.0;
-        tools.fixed_height = 32.0;
+        tools.fixed_width = look::scale_length(theme, 34.0);
+        tools.fixed_height = look::scale_length(theme, 32.0);
         let mut this = Self {
             panel,
             open_folder,
@@ -199,6 +201,11 @@ impl ToolbarPanel {
         };
         self.set_focus(next.filter(|index| *index < BUTTON_COUNT));
         self.focused_index.is_some()
+    }
+
+    /// Rust-only: puts the keyboard focus back on `index` (a rebuilt toolbar after a theme change); an index outside the buttons means "none".
+    pub fn restore_focus(&mut self, index: Option<usize>) {
+        self.set_focus(index.filter(|index| *index < BUTTON_COUNT));
     }
 
     /// C# `ClearFocus()`: `set_focus(None)`.
@@ -314,10 +321,12 @@ fn create_button(
     let mut button = button_element(id);
     button.set_content(content);
     button.set_style(segoe_ui(size_dip));
-    button.padding = padding;
+    let theme = crate::theme::active();
+    button.padding = look::scale_padding(theme, padding);
     button.base_mut().margin = margin;
-    button.background = dark_color("Dark.Input");
+    button.background = look::resting_button_background(theme, dark_color("Dark.Input"));
     button.border_color = dark_color("Dark.BorderToolbar");
-    button.corner_radius = 0.0;
+    button.border_thickness = look::button_border_thickness(theme, button.border_thickness);
+    button.corner_radius = look::button_radius(theme, 0.0);
     button
 }

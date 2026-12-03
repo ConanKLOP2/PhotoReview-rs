@@ -11,6 +11,7 @@ use std::fmt;
 use std::rc::Rc;
 
 use pr_app::presenters::action_profiles::ActionProfilesPresenter;
+use pr_app::presenters::import_warnings;
 use pr_core::settings::shortcuts::ReviewAction;
 use pr_l10n::localizer::Localizer;
 use pr_l10n::tr;
@@ -23,6 +24,7 @@ use super::native::dialog::{DialogContent, ID_CANCEL, ID_OK, ListItemText, Nativ
 use super::native::template::DialogItem;
 use super::task_dialog::{NativeTaskDialogPort, TaskDialogKind, TaskDialogPort};
 use super::zoom_prompt::{ButtonRowPlan, DialogMeasure, Placement, apply_button_row, apply_placements};
+use crate::win32::messages::IDYES;
 use crate::win32::structs::Hwnd;
 
 /// C# `ListHeaderId`.
@@ -68,9 +70,14 @@ pub const APPLY_ID: i32 = ID_OK;
 pub trait DialogWarningSink {
     /// C# `ShowWarning(owner, title, message)`: shows a modal warning over `owner` and blocks until the user closes it.
     fn show_warning(&self, owner: Hwnd, title: &str, message: &str);
+
+    /// Rust-only: a modal Yes / No question over `owner`; `true` only for "yes". The default answers "no", so a sink that cannot ask never consents.
+    fn confirm(&self, _owner: Hwnd, _title: &str, _message: &str) -> bool {
+        false
+    }
 }
 
-/// C# `TaskDialogWarningSink`: `NativeTaskDialogPort::new().show(owner, title, message, TaskDialogKind::Error)` (warning icon, one OK button), like the WPF
+/// C# `TaskDialogWarningSink`: `NativeTaskDialogPort::new().show(owner, title, message, TaskDialogKind::Warning)` (warning icon, one OK button), like the WPF
 /// `MessageBox`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TaskDialogWarningSink;
@@ -84,7 +91,12 @@ impl TaskDialogWarningSink {
 
 impl DialogWarningSink for TaskDialogWarningSink {
     fn show_warning(&self, owner: Hwnd, title: &str, message: &str) {
-        NativeTaskDialogPort::new().show(owner, title, message, TaskDialogKind::Error);
+        NativeTaskDialogPort::new().show(owner, title, message, TaskDialogKind::Warning);
+    }
+
+    /// Yes / No with "No" as the default button; closing the box is "no".
+    fn confirm(&self, owner: Hwnd, title: &str, message: &str) -> bool {
+        NativeTaskDialogPort::new().show(owner, title, message, TaskDialogKind::Confirmation) == IDYES
     }
 }
 
@@ -614,7 +626,8 @@ impl ActionProfilesContent {
     /// C# `ImportActions()`: no file dialog -> nothing. `files.pick_open_file(dialog.hwnd(), tr::action_profiles_import(),
     /// FileFilterText::parse(tr::dialog_file_filter_json_or_all()), None)`: `Ok(None)` or `Err(hr)` (logged with `AppLog`, then treated as a cancel,
     /// D-W8B5-2) -> nothing; `Ok(Some(path))` -> `try_import(path)`: `Err(text)` -> `warnings.show_warning(hwnd, tr::dialog_import_actions_failed_title(), text)`;
-    /// `Ok(list)` -> `presenter.replace_all(&list)`, `fill_list`, `select_index(0)`.
+    /// `Ok(list)` -> when it brings a new network Move / Copy destination, `warnings.confirm` first (anything but "yes" keeps the current list; C# never
+    /// asked); then `presenter.replace_all(&list)`, `fill_list`, `select_index(0)`.
     fn import_actions(&self, dialog: &NativeDialog) {
         let Some(files) = &self.files else {
             return;
@@ -628,7 +641,7 @@ impl ActionProfilesContent {
             Ok(Some(path)) => path,
             Ok(None) => return,
             Err(error) => {
-                pr_app::misc::app_log::AppLog::global().error("File dialog failed", Some(&error));
+                self.report_file_dialog_failure(dialog, &tr::dialog_import_actions_failed_title(), &error);
                 return;
             }
         };
@@ -640,6 +653,13 @@ impl ActionProfilesContent {
                     .show_warning(dialog.hwnd(), &tr::dialog_import_actions_failed_title(), &message)
             }
             Ok(actions) => {
+                // The borrow ends with `actions()`: the question is modal and never runs under it.
+                let risks = import_warnings::action_risks(&self.actions(), &actions);
+                if let Some(question) = import_warnings::confirmation(Localizer::current().code(), &risks)
+                    && !self.warnings.confirm(dialog.hwnd(), &question.title, &question.message)
+                {
+                    return;
+                }
                 if let Ok(mut presenter) = self.presenter.try_borrow_mut() {
                     presenter.replace_all(&actions);
                 } else {
@@ -649,6 +669,18 @@ impl ActionProfilesContent {
                 self.select_index(dialog, 0);
             }
         }
+    }
+
+    /// P-XX (ui b3 #17): a file dialog that could not even open is logged (as before) AND shown with the failed-import / failed-export title and the
+    /// error text; C# only logged, so the click looked like it did nothing. A cancelled dialog is still silent.
+    fn report_file_dialog_failure(
+        &self,
+        dialog: &NativeDialog,
+        title: &str,
+        error: &(dyn std::error::Error + 'static),
+    ) {
+        pr_app::misc::app_log::AppLog::global().error("File dialog failed", Some(error));
+        self.warnings.show_warning(dialog.hwnd(), title, &error.to_string());
     }
 
     /// C# `ExportActions()`: `save_current` FIRST (even without a file dialog); no file dialog -> nothing. `files.pick_save_file(hwnd, tr::action_profiles_export(),
@@ -670,7 +702,7 @@ impl ActionProfilesContent {
             Ok(Some(path)) => path,
             Ok(None) => return,
             Err(error) => {
-                pr_app::misc::app_log::AppLog::global().error("File dialog failed", Some(&error));
+                self.report_file_dialog_failure(dialog, &tr::dialog_export_actions_failed_title(), &error);
                 return;
             }
         };
@@ -780,16 +812,27 @@ impl DialogContent for ActionProfilesContent {
     /// tr::dialog_action_profiles_invalid_title(), result.message or "")` and `false` (stay open); accepted -> `true`.
     fn on_ok(&self, dialog: &NativeDialog) -> bool {
         self.save_current(dialog);
-        let result = self.presenter.try_borrow().ok().map(|p| p.apply(&Localizer::current()));
-        let Some(result) = result else {
+        let texts = Localizer::current();
+        let result = self
+            .presenter
+            .try_borrow()
+            .ok()
+            .map(|p| (p.apply(&texts), p.first_invalid_action(&texts)));
+        let Some((result, hint)) = result else {
             return false;
         };
         if !result.accepted {
-            self.warnings.show_warning(
-                dialog.hwnd(),
-                &tr::dialog_action_profiles_invalid_title(),
-                result.message.as_deref().unwrap_or(""),
-            );
+            // P-XX (ui b3 #16): name the first refused action and select its row after the box closes (C# showed the generic text only).
+            let message = hint
+                .as_ref()
+                .map_or_else(|| result.message.clone().unwrap_or_default(), |h| h.message.clone());
+            self.warnings
+                .show_warning(dialog.hwnd(), &tr::dialog_action_profiles_invalid_title(), &message);
+            if let Some(hint) = hint {
+                if let Ok(index) = i32::try_from(hint.index) {
+                    self.select_index(dialog, index);
+                }
+            }
             return false;
         }
         true

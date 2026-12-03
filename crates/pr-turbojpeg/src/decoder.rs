@@ -10,7 +10,8 @@
 //! Contract: `contracts/W5-14b.md` (draft `contracts/drafts-w5/W5-14b/contract.md`).
 //!
 //! Layering. Every decision between two native calls is a pure `pub fn` here and is tested without `turbojpeg.dll`:
-//! [`select_scaling_factor`], [`calculate_output_buffer`], [`output_fits`], [`source_fits`], the marker walk
+//! [`select_scaling_factor`], [`calculate_output_buffer`], [`output_fits`], [`decode_fits`], [`coefficient_buffer_bytes`],
+//! [`source_fits`], the marker walk
 //! ([`try_read_segment`], [`header_needs_more_data`], [`scan_header`], [`read_exif_orientation`]), the bounded readers
 //! ([`read_all_bytes`], [`grow_header_area`], [`read_header_area`], [`extend_header_area`]) and the finishing step
 //! ([`finish_with_codec`]). The native calls go through the [`Decompressor`] seam; its real implementation
@@ -29,6 +30,9 @@ use pr_imaging::decoder_traits::{DecodeError, ImageDecoder, PlatformImageCodec};
 use pr_imaging::exif_parser;
 use pr_imaging::exif_summary::ExifSummary;
 use pr_imaging::fallback::FallbackImageDecoder;
+/// The estimate of the full-size coefficient buffers (shared with the WIC decoder).
+pub use pr_imaging::jpeg_coefficients::coefficient_buffer_bytes;
+use pr_imaging::jpeg_coefficients::coefficients_have_headroom;
 use pr_imaging::memory_headroom::{GUARD_THRESHOLD_BYTES, MemoryInfoSource, has_headroom, output_has_headroom};
 use pr_imaging::orientation;
 use pr_imaging::pixels::{ApplyOrientationError, PixelBuffer, PixelBufferError, PixelLayout, apply_orientation};
@@ -429,6 +433,16 @@ pub fn source_fits(length: i64, memory_info: &dyn MemoryInfoSource) -> bool {
     }
     let info = memory_info.read();
     has_headroom(length, info.total_available, info.load)
+}
+
+/// The decode admission: [`output_fits`] when libjpeg-turbo keeps no full-size coefficient buffers
+/// (`coefficient_bytes <= 0`). Otherwise coefficients plus output below [`GUARD_THRESHOLD_BYTES`] fit without reading
+/// `memory_info`; else ONE read and `has_headroom(coefficients + OUTPUT_PEAK_FACTOR x buffer_length, total, load)`.
+pub fn decode_fits(buffer_length: i32, coefficient_bytes: i64, memory_info: &dyn MemoryInfoSource) -> bool {
+    if coefficient_bytes <= 0 {
+        return output_fits(buffer_length, memory_info);
+    }
+    coefficients_have_headroom(i64::from(buffer_length), coefficient_bytes, memory_info)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1191,7 +1205,9 @@ impl TurboJpegDecoder {
             original_height: geometry.original_height,
             exif,
         };
-        if !output_fits(buffer_length, self.memory_info.as_ref()) {
+        // Progressive and multi-scan files also need libjpeg-turbo's full-size coefficient buffers (media-1).
+        let coefficient_bytes = coefficient_buffer_bytes(bytes, orig_width, orig_height);
+        if !decode_fits(buffer_length, coefficient_bytes, self.memory_info.as_ref()) {
             return Err(output_too_large_admission(&self.texts, &plan));
         }
 

@@ -1232,6 +1232,42 @@ fn keyboard_invocation_opens_at_the_centre_of_the_client() {
     }
 }
 
+// UI/UX finding #30 (deliberate divergence from C#): the Menu key / Shift+F10 open the menu at the pointer when it is over the client.
+#[test]
+fn keyboard_invocation_opens_at_the_pointer_when_it_is_over_the_client() {
+    for dpi in [1.0, 1.5] {
+        let mut h = handler_env(dpi, (100.0, 50.0));
+        h.handler = ContextMenuMessageHandler::new(
+            Rc::clone(&h.window) as Rc<dyn ShellWindowApi>,
+            Rc::clone(&h.env.controller),
+        )
+        .with_keyboard_anchor(Box::new(|| Some(PointD { x: 400.0, y: 300.0 })));
+
+        assert_eq!(h.dispatch(WM_CONTEXTMENU, pack(-1, -1)), Some(0));
+
+        assert_close(h.last_point().x, 400.0 / dpi, "x");
+        assert_close(h.last_point().y, 300.0 / dpi, "y");
+    }
+}
+
+// UI/UX finding #30: a pointer outside the client (or unreadable) keeps the C# centre placement.
+#[test]
+fn keyboard_invocation_falls_back_to_the_centre_when_the_pointer_is_outside_or_unknown() {
+    for anchor in [Some(PointD { x: 5.0, y: 5.0 }), None] {
+        let mut h = handler_env(1.0, (100.0, 50.0));
+        h.handler = ContextMenuMessageHandler::new(
+            Rc::clone(&h.window) as Rc<dyn ShellWindowApi>,
+            Rc::clone(&h.env.controller),
+        )
+        .with_keyboard_anchor(Box::new(move || anchor));
+
+        assert_eq!(h.dispatch(WM_CONTEXTMENU, pack(-1, -1)), Some(0));
+
+        assert_close(h.last_point().x, 100.0 + 500.0, "x");
+        assert_close(h.last_point().y, 50.0 + 300.0, "y");
+    }
+}
+
 // new: only the pair (-1, -1) is the keyboard case
 #[test]
 fn only_minus_one_minus_one_is_the_keyboard_case() {
@@ -1327,6 +1363,29 @@ fn kind_name(kind: MenuItemKind) -> &'static str {
         MenuItemKind::Toggle => "Toggle",
         MenuItemKind::Submenu => "Submenu",
         MenuItemKind::Separator => "Separator",
+    }
+}
+
+/// UI/UX finding #24: the oracle tree holds the raw WPF key names as accelerator text; the Rust menu shows `display_key_name` of them (the ONLY
+/// divergence of the golden, so only the `shortcut` fields are rewritten, recursively).
+fn friendly_shortcuts(tree: &Value) -> Value {
+    match tree {
+        Value::Array(items) => Value::Array(items.iter().map(friendly_shortcuts).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, value)| {
+                    let value = match (key.as_str(), value) {
+                        ("shortcut", Value::String(raw)) => {
+                            Value::String(pr_app::menus::builder::display_key_name(raw))
+                        }
+                        ("children", children) => friendly_shortcuts(children),
+                        _ => value.clone(),
+                    };
+                    (key.clone(), value)
+                })
+                .collect(),
+        ),
+        other => other.clone(),
     }
 }
 
@@ -1435,7 +1494,7 @@ fn golden_menu_model_every_case_matches_through_the_controller() {
             render(&items),
             "{name}: render"
         );
-        assert_eq!(case["tree"], tree_json(&items), "{name}: tree");
+        assert_eq!(friendly_shortcuts(&case["tree"]), tree_json(&items), "{name}: tree");
         assert!(env.actions.log().is_empty(), "{name}: nothing chosen, nothing run");
         names.push(name.to_owned());
         replayed += 1;

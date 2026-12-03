@@ -413,7 +413,7 @@ fn settings_override_updates_the_view_model_and_the_visibility() {
 }
 
 #[test]
-fn skipped_warning_alone_keeps_attention_and_status_panel_visible() {
+fn skipped_warning_alone_keeps_status_panel_visible_but_not_attention() {
     // New test: kills MainViewModel::skipped_entries empty/nonempty replacements, has_skipped_entries true/false/delete !, skipped_warning_text replacements, status_needs_attention || -> &&, and is_status_panel_visible || -> &&.
     let mut env = MainEnv::with_options(EnvOptions {
         settings: Box::new(|settings| settings.show_info_overlay = false),
@@ -440,7 +440,10 @@ fn skipped_warning_alone_keeps_attention_and_status_panel_visible() {
     assert_eq!(env.vm.skipped_entries(), &[skipped]);
     assert!(env.vm.has_skipped_entries());
     assert!(env.vm.is_status_panel_visible());
-    assert!(env.vm.status_needs_attention());
+    // UI finding #1 (divergence from C#): the skipped leg of StatusNeedsAttention is gone, so it no longer defeats auto-hide.
+    assert!(!env.vm.status_needs_attention());
+    assert!(!env.vm.overlay_model().status_needs_attention);
+    assert!(env.vm.overlay_model().has_skipped_entries);
     let fixture = FormatFixture::new();
     let ctx = fixture.ctx();
     assert_eq!(
@@ -1066,4 +1069,34 @@ fn skip_persists_the_new_session_state_after_an_initial_flush() {
     let saved = env.sessions.load(&folder).expect("saved session");
     assert_eq!(saved.skipped, vec![files[0].clone()]);
     env.settle();
+}
+
+#[test]
+fn failed_folder_open_message_survives_navigation_until_the_next_open() {
+    // New test (UI finding #45, divergence from C# `IFolderLoadSink.OnFailed`, which sets an event text the first
+    // navigation key clears): the failure stays until the next folder open starts.
+    let mut env = MainEnv::new();
+    let (folder, _) = env.images("open_failed_sticky", &["1.png", "2.png", "3.png"]);
+    env.open(&folder);
+    let error = std::io::Error::other("access denied");
+    let changes = env
+        .vm
+        .replay_sink_calls_for_tests(|sink| sink.on_failed("missing", &error));
+    assert!(changes.main.contains(MainProperty::StatusText));
+    let shown = env.vm.status_text();
+    assert!(shown.contains("access denied"), "{shown}");
+    assert!(env.vm.status_needs_attention());
+
+    env.vm.next();
+    env.settle();
+    assert_eq!(env.vm.current_index(), 1);
+    assert_eq!(env.vm.status_text(), shown, "navigation must not clear the failure");
+    assert!(env.vm.overlay_model().status_needs_attention);
+
+    let (other, _) = env.images("open_failed_sticky_other", &["a.png"]);
+    env.open(&other);
+    assert!(
+        !env.vm.status_text().contains("access denied"),
+        "the next open clears the failure"
+    );
 }

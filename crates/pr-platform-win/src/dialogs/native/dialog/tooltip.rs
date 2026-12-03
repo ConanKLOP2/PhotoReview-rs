@@ -138,7 +138,22 @@ impl NativeDialog {
         }
         self.inner.tips.tooltip.set(tip);
         let _ = dialog_native::uxtheme::set_window_theme(tip, Some(""), Some(""));
-        // SAFETY: these tooltip messages carry only integer colours or dimensions, no pointers.
+        self.apply_tooltip_colors();
+        // SAFETY: this tooltip message carries only an integer dimension, no pointer.
+        unsafe {
+            dialog_native::user32::send_message(tip, cc::TTM_SETMAXTIPWIDTH, 0, self.dx(240) as isize);
+        }
+        tip
+    }
+
+    /// Rust-only: `TTM_SETTIPBKCOLOR` = `Dark.Tooltip` and `TTM_SETTIPTEXTCOLOR` = `text_strong()` of the palette in force (also called when the theme
+    /// changes, so an open dialog's tooltip follows). Nothing while the dialog has no tooltip yet.
+    pub(super) fn apply_tooltip_colors(&self) {
+        let tip = self.inner.tips.tooltip.get();
+        if tip == 0 {
+            return;
+        }
+        // SAFETY: these tooltip messages carry only integer colours, no pointers.
         unsafe {
             dialog_native::user32::send_message(
                 tip,
@@ -147,9 +162,7 @@ impl NativeDialog {
                 0,
             );
             dialog_native::user32::send_message(tip, cc::TTM_SETTIPTEXTCOLOR, DialogColors::text_strong() as usize, 0);
-            dialog_native::user32::send_message(tip, cc::TTM_SETMAXTIPWIDTH, 0, self.dx(240) as isize);
         }
-        tip
     }
 
     /// C# `AddTool(control, text)` (lines 881 to 891): `TTM_ADDTOOL` with a zeroed `TTTOOLINFOW` of `cbSize = 64`, `uFlags = TTF_IDISHWND | TTF_SUBCLASS`,

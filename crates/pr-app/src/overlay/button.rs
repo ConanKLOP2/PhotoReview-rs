@@ -11,6 +11,7 @@ use crate::overlay::contracts::OverlayElement;
 use crate::overlay::element::{
     ElementBase, ElementError, ElementNode, OverlayLayoutContext, OverlayThickness, net_max,
 };
+use crate::overlay::look;
 use crate::overlay::palette;
 use crate::overlay::text::style_same;
 use crate::services::render::error::RenderError;
@@ -22,6 +23,37 @@ use crate::viewport::render_geometry::ColorF;
 const ACCENT_HOVER_ARGB: u32 = 0xFF4A_8BE5;
 /// C# `DarkPalette.Get("Dark.TextMuted")` (`#9A9A9A`): the text colour of a disabled button. Not a named function of `overlay::palette`.
 const TEXT_MUTED_ARGB: u32 = 0xFF9A_9A9A;
+/// The palette key of the disabled text colour (the active theme's value; `ClassicDark` is `TEXT_MUTED_ARGB`).
+const TEXT_MUTED_KEY: &str = "Dark.TextMuted";
+
+/// Focus ring (divergence from C#, P-XX, accessibility): an outer `ACCENT_HOVER` stroke of `max(border_thickness, ring.0)` DIP just inside the bounds plus an
+/// inner `TEXT_BRIGHT` line of `ring.1` DIP right inside it, so it reads on a dark button and over any photo. Both stay within the padding, so the text is
+/// never covered. `ring` is `look::focus_ring_thickness` (classic: `(2, 1)`; C# had the 1 DIP `border_thickness`).
+///
+/// `extra_inset` (0 in `ClassicDark`) moves both lines further inside so that they stay within rounded corners (`look::focus_ring_extra_inset`);
+/// `ring_color` is the outer colour (`look::focus_ring_color`).
+fn render_focus_ring(
+    dc: &mut dyn DrawContext,
+    bounds: RectD,
+    border_thickness: f64,
+    extra_inset: f64,
+    ring_color: ColorF,
+    ring: (f64, f64),
+) {
+    let (ring_outer, ring_inner) = ring;
+    let outer = net_max(border_thickness, ring_outer);
+    let inset_rect = |inset: f64| {
+        let inset = inset + extra_inset;
+        RectD {
+            x: bounds.x + inset,
+            y: bounds.y + inset,
+            width: net_max(0.0, bounds.width - 2.0 * inset),
+            height: net_max(0.0, bounds.height - 2.0 * inset),
+        }
+    };
+    dc.draw_rectangle(inset_rect(outer / 2.0), ring_color, outer);
+    dc.draw_rectangle(inset_rect(outer + ring_inner / 2.0), palette::text_bright(), ring_inner);
+}
 
 /// `ButtonElement` (C# `public class ButtonElement : OverlayElement`).
 ///
@@ -233,13 +265,23 @@ impl ElementNode for ButtonElement {
     ///    else `background`. `corner_radius > 0` -> rounded fill, else plain fill.
     /// 2. border when `border_thickness > 0`: `half = border_thickness / 2`, stroke rect
     ///    `(x + half, y + half, max(0, w - border_thickness), max(0, h - border_thickness))`, colour `ACCENT_HOVER` when
-    ///    `is_focused` else `border_color`.
+    ///    `is_focused` else `border_color`. DIVERGENCE (P-XX): when focused, `render_focus_ring` draws a thicker two-line ring instead.
     /// 3. text: nothing when there is no layout or the content is empty. Otherwise the origin is centred in `bounds`,
     ///    clip to `bounds`, draw in `foreground` (enabled) or `TEXT_MUTED` (disabled), clip pop.
     fn render_core(&self, dc: &mut dyn DrawContext) {
         let bounds = self.base.bounds();
+        let theme = crate::theme::active();
 
-        let background = if !self.is_enabled {
+        let background = if !look::is_classic(theme) {
+            look::ios_button_fill(
+                theme,
+                self.is_enabled,
+                self.is_pressed,
+                self.is_checked,
+                self.is_hot,
+                self.background,
+            )
+        } else if !self.is_enabled {
             self.background
         } else if self.is_pressed || self.is_checked {
             palette::button_pressed()
@@ -248,13 +290,23 @@ impl ElementNode for ButtonElement {
         } else {
             self.background
         };
-        if self.corner_radius > 0.0 {
-            dc.fill_rounded_rectangle(bounds, self.corner_radius, background);
+        let radius = look::effective_radius(theme, self.corner_radius, bounds.width, bounds.height);
+        if radius > 0.0 {
+            dc.fill_rounded_rectangle(bounds, radius, background);
         } else {
             dc.fill_rectangle(bounds, background);
         }
 
-        if self.border_thickness > 0.0 {
+        if self.is_focused {
+            render_focus_ring(
+                dc,
+                bounds,
+                self.border_thickness,
+                look::focus_ring_extra_inset(theme, radius),
+                look::focus_ring_color(theme, palette::from_argb(ACCENT_HOVER_ARGB)),
+                look::focus_ring_thickness(theme),
+            );
+        } else if self.border_thickness > 0.0 {
             let half = self.border_thickness / 2.0;
             let stroke = RectD {
                 x: bounds.x + half,
@@ -262,12 +314,11 @@ impl ElementNode for ButtonElement {
                 width: net_max(0.0, bounds.width - self.border_thickness),
                 height: net_max(0.0, bounds.height - self.border_thickness),
             };
-            let colour = if self.is_focused {
-                palette::from_argb(ACCENT_HOVER_ARGB)
-            } else {
-                self.border_color
-            };
-            dc.draw_rectangle(stroke, colour, self.border_thickness);
+            dc.draw_rectangle(
+                stroke,
+                look::border_color(theme, self.border_color),
+                self.border_thickness,
+            );
         }
 
         let Some(layout) = self.layout.as_deref() else {
@@ -284,7 +335,7 @@ impl ElementNode for ButtonElement {
         let colour = if self.is_enabled {
             self.foreground
         } else {
-            palette::from_argb(TEXT_MUTED_ARGB)
+            palette::get(TEXT_MUTED_KEY).unwrap_or_else(|| palette::from_argb(TEXT_MUTED_ARGB))
         };
         dc.push_clip(bounds);
         let _ = dc.draw_text(layout, origin, colour);

@@ -2,6 +2,11 @@
 //! original request, the shared in-flight load cell (C# `Lazy<Task<IDecodedImage>>`) and the cancellable counting gate
 //! (C# "channel pre-filled with tokens" `_viewerSlots` / `_originalDecodeGate`). Contract: `contracts/W4-14b.md`.
 //!
+//! DIVERGENCE (security hardening, review item `media-3`; C# waits forever): once the holder of the one-slot original
+//! gate has held it for more than [`ORIGINAL_HOLDER_HANG_LIMIT`], waiting (and later) original decodes give up with
+//! `DecodeError::Busy` and one warning per holder is logged. The holder is not touched (a hung decode cannot be killed
+//! safely): the slot stays taken until it ends, after which the gate works as before. The viewer slots have no limit.
+//!
 //! Target path: `crates/pr-imaging/src/service/handle.rs`.
 
 use std::fmt;
@@ -18,6 +23,26 @@ use super::{PreviewError, PreviewResult, ServiceInner, lock};
 /// `CancelToken` has no wake-up registration (R0003), so cancellation is noticed within this slice; a slot release wakes
 /// the waiter at once (condvar). See the contract, open question 2 (a waitable token would remove the slice).
 pub const CANCEL_POLL_SLICE: Duration = Duration::from_millis(10);
+
+/// How long one original decode may keep the only original slot before waiters give up (Rust only). Far above a real
+/// full-resolution decode, including the read of a large file from a slow share, which happens under the slot.
+pub const ORIGINAL_HOLDER_HANG_LIMIT: Duration = Duration::from_secs(300);
+
+/// The warning logged once for a holder that exceeded [`ORIGINAL_HOLDER_HANG_LIMIT`].
+pub const ORIGINAL_HOLDER_HANG_LOG_MESSAGE: &str = "A full-resolution decode has held the only original decode slot for more than 300 seconds; waiting full-resolution decodes are skipped until it ends or the app is restarted.";
+
+/// The `Busy` message of a waiter that gave up on such a holder.
+pub const ORIGINAL_GATE_BUSY_MESSAGE: &str = "The full-resolution decode queue is busy; this decode was skipped.";
+
+/// Monotonic time since an arbitrary fixed origin; injectable so tests need no real waiting. It is called under the gate
+/// lock, so it must not call back into the service.
+pub type GateClock = Arc<dyn Fn() -> Duration + Send + Sync>;
+
+/// The default [`GateClock`]: `Instant` elapsed since this call.
+pub(crate) fn monotonic_clock() -> GateClock {
+    let origin = Instant::now();
+    Arc::new(move || origin.elapsed())
+}
 
 /// One shared load: written once by the worker, read by every waiter (C# `Lazy<Task<IDecodedImage>>` with
 /// `ExecutionAndPublication`; the task's outcome is replayed to each awaiter).
@@ -164,6 +189,92 @@ impl Drop for SlotPermit<'_> {
     fn drop(&mut self) {
         *lock(&self.gate.available) += 1;
         // Every waiter re-checks: one woken waiter may be cancelled and leave the token to another.
+        self.gate.released.notify_all();
+    }
+}
+
+/// The one-slot gate of the original decodes (C# `_originalDecodeGate`): [`SlotGate`] with one token, plus the
+/// Rust-only limit on how long waiters put up with one holder (see the module doc).
+pub(crate) struct HolderGate {
+    holder: Mutex<Holder>,
+    released: Condvar,
+    clock: GateClock,
+}
+
+/// The state of a [`HolderGate`].
+#[derive(Default)]
+struct Holder {
+    /// Clock reading when the current holder took the slot; `None` = the slot is free.
+    since: Option<Duration>,
+    /// Whether a waiter already reported the current holder as hung.
+    hang_reported: bool,
+}
+
+/// Why [`HolderGate::acquire`] gave no slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HolderWait {
+    /// The caller's token is cancelled.
+    Canceled,
+    /// The holder exceeded [`ORIGINAL_HOLDER_HANG_LIMIT`]; `first` is true for exactly one caller per holder (it logs).
+    Hung { first: bool },
+}
+
+impl fmt::Debug for HolderGate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HolderGate").finish_non_exhaustive()
+    }
+}
+
+impl HolderGate {
+    pub(crate) fn new(clock: GateClock) -> Self {
+        Self {
+            holder: Mutex::new(Holder::default()),
+            released: Condvar::new(),
+            clock,
+        }
+    }
+
+    /// As [`SlotGate::acquire`] (the token is checked before every take), but a caller that finds the slot held for more
+    /// than [`ORIGINAL_HOLDER_HANG_LIMIT`] gives up. The holder keeps the slot.
+    pub(crate) fn acquire(&self, token: &CancelToken) -> Result<HolderPermit<'_>, HolderWait> {
+        let mut holder = lock(&self.holder);
+        loop {
+            token.check().map_err(|_| HolderWait::Canceled)?;
+            let Some(since) = holder.since else {
+                *holder = Holder {
+                    since: Some((self.clock)()),
+                    hang_reported: false,
+                };
+                return Ok(HolderPermit { gate: self });
+            };
+            if (self.clock)().saturating_sub(since) > ORIGINAL_HOLDER_HANG_LIMIT {
+                let first = !std::mem::replace(&mut holder.hang_reported, true);
+                return Err(HolderWait::Hung { first });
+            }
+            holder = self
+                .released
+                .wait_timeout(holder, CANCEL_POLL_SLICE)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+}
+
+/// The taken original slot; dropping it frees the slot.
+pub(crate) struct HolderPermit<'a> {
+    gate: &'a HolderGate,
+}
+
+impl fmt::Debug for HolderPermit<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HolderPermit").finish_non_exhaustive()
+    }
+}
+
+impl Drop for HolderPermit<'_> {
+    fn drop(&mut self) {
+        lock(&self.gate.holder).since = None;
+        // Every waiter re-checks: one woken waiter may be cancelled and leave the slot to another.
         self.gate.released.notify_all();
     }
 }

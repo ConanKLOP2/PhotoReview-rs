@@ -210,8 +210,11 @@ fn queued_command_is_rejected_silently_while_undo_holds_the_gate() {
     in_flight(&mut env);
     assert!(env.vm.is_file_action_in_progress());
     let rejected = env.vm.run_action(0); // no-op: gate held by undo
-    let second_undo = env.vm.undo(); // second undo: no-op
-    assert!(rejected.is_empty() && second_undo.is_empty());
+    // UI finding 38 (Rust-only): the refused key press says so (C# was silent, so this used to assert empty change sets).
+    assert!(rejected.main.contains(MainProperty::StatusText));
+    assert_eq!(env.vm.status_text(), env.text("core.undo.busy"));
+    let second_undo = env.vm.undo(); // second undo: no-op, but not silent
+    assert!(second_undo.is_empty(), "same text as before: nothing changed");
     assert_eq!(env.vm.total_files(), total);
     assert_eq!(env.runner.count_of("FileAction"), 1, "only the first undo is in flight");
 
@@ -239,7 +242,9 @@ fn undo_during_a_file_action_is_a_no_op_and_the_gate_is_released_after() {
     in_flight(&mut env);
     assert!(env.vm.is_file_action_in_progress());
     let ignored = env.vm.undo(); // must be a no-op while the action holds the gate
-    assert!(ignored.is_empty());
+    // UI finding 38 (Rust-only): the refused undo is not silent any more; it only sets the busy status (this used to assert an empty change set).
+    assert!(ignored.main.contains(MainProperty::StatusText));
+    assert_eq!(env.vm.status_text(), env.text("core.undo.busy"));
     assert_eq!(undo_len(&env), 1);
 
     env.settle();
@@ -1048,10 +1053,13 @@ fn undo_holds_the_gate_until_the_reopen_finished() {
         env.vm.is_file_action_in_progress(),
         "the reopen of the undo's folder is still loading"
     );
+    let refused = env.vm.run_action(0);
+    // UI finding 38 (Rust-only): refused, and now says so (this used to assert an empty change set).
     assert!(
-        env.vm.run_action(0).is_empty(),
+        refused.main.contains(MainProperty::StatusText),
         "no file action may start while the undo's reopen runs"
     );
+    assert_eq!(env.vm.status_text(), env.text("core.undo.busy"));
     env.settle();
     assert!(!env.vm.is_file_action_in_progress());
     assert_eq!(
@@ -2586,6 +2594,46 @@ fn cancel_duplicate_check_while_hashing_recycles_nothing() {
     assert!(exists(&paths[1]));
     assert!(!env.vm.is_file_action_in_progress());
     assert!(!env.vm.cancel_duplicate_check());
+}
+
+#[test]
+fn navigating_while_a_duplicate_check_hashes_keeps_the_checking_hint() {
+    // UI finding 39 (Rust-only; C# NextAsync clears the status): the hint is the only sign that hashing runs and Esc cancels it.
+    let mut env = MainEnv::new();
+    duplicate_album(&mut env, "dup_nav_hint", &["photo.png", "photo (1).png"]);
+    env.vm.remove_duplicates(true);
+    assert_eq!(env.runner.count_of("Hashing"), 1, "the check is hashing");
+    assert_eq!(env.vm.status_text(), env.text("status.duplicateCheckRunning"));
+
+    env.vm.next();
+
+    assert_eq!(env.vm.status_text(), env.text("status.duplicateCheckRunning"));
+    assert!(env.vm.cancel_duplicate_check());
+    env.settle();
+    assert!(!env.vm.is_file_action_in_progress());
+}
+
+#[test]
+fn show_close_deferred_status_tells_the_user_an_operation_is_still_running() {
+    // UI finding 40 (Rust-only): the window glue calls this when a close is deferred; the status line must change and be reported.
+    let mut env = MainEnv::new();
+    duplicate_album(&mut env, "dup_close_status", &["photo.png", "photo (1).png"]);
+    let changes = env.vm.show_close_deferred_status();
+    assert!(changes.main.contains(MainProperty::StatusText));
+    assert_eq!(env.vm.status_text(), env.text("core.fileAction.busy"));
+}
+
+#[test]
+fn show_launch_path_missing_says_which_path_could_not_be_opened() {
+    // UI finding 44 (Rust-only): a launch with an unreachable path no longer leaves a blank window with no message.
+    let mut env = MainEnv::new();
+    let changes = env.vm.show_launch_path_missing(r"Z:\gone\photos");
+    assert!(changes.main.contains(MainProperty::StatusText));
+    let fixture = FormatFixture::new();
+    assert_eq!(
+        env.vm.status_text(),
+        status::folder_open_failed(r"Z:\gone\photos", &fixture.ctx())
+    );
 }
 
 #[test]

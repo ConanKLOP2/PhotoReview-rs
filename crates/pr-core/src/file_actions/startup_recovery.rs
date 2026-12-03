@@ -44,6 +44,25 @@ pub fn run_with_cutoff(
     started_utc: DateTimeUtc,
     log: Option<&dyn Log>,
 ) -> Vec<JournalEntry> {
+    run_with_cutoff_result(journal, started_utc, log).failed
+}
+
+/// What the startup reconcile produced: the entries it marked Failed, and (Rust-only, UI finding 42) the reason the reconcile itself
+/// could not run (journal locked or unreadable, or a panic), so the caller can tell the user instead of staying silent as C# does.
+#[derive(Debug, Clone, Default)]
+pub struct StartupRecoveryResult {
+    /// The entries reconcile marked Failed (what [`run_with_cutoff`] returns).
+    pub failed: Vec<JournalEntry>,
+    /// `Some(reason)` when the reconcile itself failed (then `failed` is empty and nothing was reconciled or compacted).
+    pub reconcile_error: Option<String>,
+}
+
+/// [`run_with_cutoff`] that also reports whether the reconcile itself failed (same logging, same empty `failed` on failure).
+pub fn run_with_cutoff_result(
+    journal: &OperationJournal,
+    started_utc: DateTimeUtc,
+    log: Option<&dyn Log>,
+) -> StartupRecoveryResult {
     // Everything C# `RunAsync` has inside its `try`, the summary warning included: a `Log` whose `warn` panics is
     // caught here like C#'s `catch (Exception)` (logged as a reconcile failure, empty result), never escaping.
     let attempt = catch_unwind(AssertUnwindSafe(|| {
@@ -53,20 +72,29 @@ pub fn run_with_cutoff(
         Ok::<_, std::io::Error>(summarize(reconciled, log))
     }));
     match attempt {
-        Ok(Ok(failed)) => failed,
+        Ok(Ok(failed)) => StartupRecoveryResult {
+            failed,
+            reconcile_error: None,
+        },
         Ok(Err(err)) => {
             // A locked/unreadable journal must not take the viewer down; the Recovery window can still be opened.
             if let Some(log) = log {
                 log.error("Startup journal reconcile failed", Some(&err));
             }
-            Vec::new()
+            StartupRecoveryResult {
+                failed: Vec::new(),
+                reconcile_error: Some(err.to_string()),
+            }
         }
         Err(payload) => {
+            let err = PanicError(panic_message(payload.as_ref()));
             if let Some(log) = log {
-                let err = PanicError(panic_message(payload.as_ref()));
                 log.error("Startup journal reconcile failed", Some(&err));
             }
-            Vec::new()
+            StartupRecoveryResult {
+                failed: Vec::new(),
+                reconcile_error: Some(err.to_string()),
+            }
         }
     }
 }
@@ -100,14 +128,20 @@ pub fn spawn(journal: Arc<OperationJournal>, clock: &dyn Clock, log: Option<Arc<
     let worker_log = log.clone();
     let spawned = std::thread::Builder::new()
         .name(RECOVERY_THREAD_NAME.to_owned())
-        .spawn(move || run_with_cutoff(&journal, started_utc, worker_log.as_deref()));
+        .spawn(move || run_with_cutoff_result(&journal, started_utc, worker_log.as_deref()));
     match spawned {
-        Ok(thread) => StartupRecoveryHandle { thread: Some(thread) },
+        Ok(thread) => StartupRecoveryHandle {
+            thread: Some(thread),
+            spawn_error: None,
+        },
         Err(err) => {
             if let Some(log) = log.as_deref() {
                 log.error("Startup journal reconcile failed", Some(&err));
             }
-            StartupRecoveryHandle { thread: None }
+            StartupRecoveryHandle {
+                thread: None,
+                spawn_error: Some(err.to_string()),
+            }
         }
     }
 }
@@ -176,7 +210,9 @@ impl std::error::Error for PanicError {}
 #[derive(Debug)]
 pub struct StartupRecoveryHandle {
     /// `None`: the thread could not be spawned (the result is empty).
-    thread: Option<JoinHandle<Vec<JournalEntry>>>,
+    thread: Option<JoinHandle<StartupRecoveryResult>>,
+    /// Why the thread could not be spawned (reported by [`wait_result`](Self::wait_result)).
+    spawn_error: Option<String>,
 }
 
 impl StartupRecoveryHandle {
@@ -188,8 +224,21 @@ impl StartupRecoveryHandle {
     /// Waits for the result (C# `await`): the entries reconcile marked Failed. Never call it on the UI thread. A panic
     /// that escaped the worker (impossible by construction: [`run_with_cutoff`] catches them) yields an empty list.
     pub fn wait(self) -> Vec<JournalEntry> {
-        self.thread
-            .map(|thread| thread.join().unwrap_or_default())
-            .unwrap_or_default()
+        self.wait_result().failed
+    }
+
+    /// As [`wait`](Self::wait), plus the reason when the reconcile could not run (a worker that could not be started counts).
+    pub fn wait_result(self) -> StartupRecoveryResult {
+        let spawn_error = self.spawn_error;
+        match self.thread {
+            Some(thread) => thread.join().unwrap_or_else(|_| StartupRecoveryResult {
+                failed: Vec::new(),
+                reconcile_error: Some("the recovery worker ended abnormally".to_owned()),
+            }),
+            None => StartupRecoveryResult {
+                failed: Vec::new(),
+                reconcile_error: spawn_error,
+            },
+        }
     }
 }

@@ -783,6 +783,9 @@ pub struct MainViewModel {
     pub(super) explorer_order_applied: bool,
     /// C# `_statusText` (event text; empty = "show the presenter's line").
     pub(super) status_text: String,
+    /// Sticky "could not open the folder" message (UI finding #45, divergence from C#): unlike `status_text` it survives
+    /// navigation and is cleared only when the next folder open starts.
+    pub(super) folder_open_error: String,
     pub(super) current_session: Option<SessionState>,
     pub(super) is_closed: bool,
     pub(super) skipped_entries: Vec<SkippedEntry>,
@@ -823,6 +826,7 @@ impl fmt::Debug for MainViewModel {
         f.debug_struct("MainViewModel")
             .field("folder_title", &self.folder_title)
             .field("status_text", &self.status_text)
+            .field("folder_open_error", &self.folder_open_error)
             .field("is_closed", &self.is_closed)
             .finish_non_exhaustive()
     }
@@ -882,6 +886,7 @@ impl MainViewModel {
             folder_text_count: 0,
             explorer_order_applied: false,
             status_text: String::new(),
+            folder_open_error: String::new(),
             current_session: None,
             is_closed: false,
             skipped_entries: Vec::new(),
@@ -996,10 +1001,33 @@ impl MainViewModel {
 
     /// C# `IsStatusPanelVisible` = `InfoOverlay.IsFileInfoVisible || IsExifLineVisible || HasSkippedEntries`
     /// (`is_exif_line_visible` is W8-08e).
+    ///
+    /// Intentional divergence from C# (UI finding #0): a message that needs attention (image error, "no supported
+    /// images", folder open failed, "decoding RAW") also shows the panel, so it is never invisible just because the
+    /// "file info" setting is off.
     pub fn is_status_panel_visible(&self) -> bool {
         self.has_skipped_entries()
-            || InfoOverlayViewModel::<MainFolderInfoLabels>::is_file_info_visible(&self.settings.current())
+            || self.is_status_line_visible(&self.settings.current())
             || self.is_exif_line_visible()
+    }
+
+    /// The status line is shown when "file info" is on, or when it carries a message that needs attention (UI finding #0,
+    /// divergence from C# `StatusText.Visibility = IsFileInfoVisible`).
+    pub fn is_status_line_visible(&self, settings: &AppSettings) -> bool {
+        InfoOverlayViewModel::<MainFolderInfoLabels>::is_file_info_visible(settings) || self.has_attention_message()
+    }
+
+    /// True when the status line carries a message that needs attention and has text to show. Skipped entries are not a
+    /// message of the status line (they have their own row).
+    fn has_attention_message(&self) -> bool {
+        self.status_needs_attention_message() && !self.status_text().is_empty()
+    }
+
+    fn status_needs_attention_message(&self) -> bool {
+        self.presenter.zoom_detail().is_raw_decode_indicator_visible()
+            || !self.status_text.is_empty()
+            || !self.folder_open_error.is_empty()
+            || self.presenter.status_needs_attention()
     }
 
     /// C# `FolderTitle`.
@@ -1024,6 +1052,9 @@ impl MainViewModel {
         if !self.status_text.is_empty() {
             return self.status_text.clone();
         }
+        if !self.folder_open_error.is_empty() && !self.presenter.status_needs_attention() {
+            return self.folder_open_error.clone();
+        }
         if self.presenter.zoom_detail().is_raw_decode_indicator_visible() && !self.presenter.status_needs_attention() {
             return self.with_ctx(crate::viewmodels::format::status::decoding_raw);
         }
@@ -1040,13 +1071,13 @@ impl MainViewModel {
         ChangeSet::of(MainProperty::StatusText)
     }
 
-    /// C# `StatusNeedsAttention` (Q-R34): RAW indicator visible, or non-empty event text, or the presenter needs attention, or
-    /// skipped entries exist.
+    /// C# `StatusNeedsAttention` (Q-R34): RAW indicator visible, or non-empty event text, or the presenter needs attention.
+    ///
+    /// Intentional divergence from C# (UI finding #1): skipped entries no longer count, because this flag keeps the info
+    /// overlay from auto-hiding and a folder with one skipped file would defeat auto-hide for the whole folder. The skipped
+    /// row still shows through `is_status_panel_visible` whenever the overlay is shown.
     pub fn status_needs_attention(&self) -> bool {
-        self.presenter.zoom_detail().is_raw_decode_indicator_visible()
-            || !self.status_text.is_empty()
-            || self.presenter.status_needs_attention()
-            || self.has_skipped_entries()
+        self.status_needs_attention_message()
     }
 
     // ---- skipped entries (IO05) ----
@@ -1402,7 +1433,7 @@ impl MainViewModel {
             status_needs_attention: self.status_needs_attention(),
             compare_visible: self.presenter.compare().is_visible(),
             status_panel_visible: self.is_status_panel_visible(),
-            file_info_visible: InfoOverlayViewModel::<MainFolderInfoLabels>::is_file_info_visible(&settings),
+            file_info_visible: self.is_status_line_visible(&settings),
             status_text: self.status_text(),
             font_size: InfoOverlayViewModel::<MainFolderInfoLabels>::font_size(&settings),
             exif_font_size: InfoOverlayViewModel::<MainFolderInfoLabels>::exif_font_size(&settings),
@@ -1427,7 +1458,28 @@ impl MainViewModel {
             } else {
                 String::new()
             },
+            center_message_text: self.center_message_text(),
         }
+    }
+
+    /// The message centred in the image area (Rust only, UI findings #6 and #8): while the canvas is empty it says why.
+    /// Priority: an attention message (image error after the previous image was cleared, "no supported images", failed
+    /// folder open) when there is no image on screen and no compare view; else, with no folder open at all, the localized
+    /// "Open image folder" label as a hint (only existing catalog text: `main.toolbar.openFolder.toolTip`); else empty.
+    fn center_message_text(&self) -> String {
+        if self.presenter.compare().is_visible() || self.current_image().is_some() {
+            return String::new();
+        }
+        let has_event_message = !self.status_text.is_empty()
+            || !self.folder_open_error.is_empty()
+            || self.presenter.status_needs_attention();
+        if has_event_message {
+            return self.status_text();
+        }
+        if !self.has_images() && self.current_session.is_none() && self.folder_text_folder.is_none() {
+            return self.with_ctx(|ctx| ctx.texts.get(pr_l10n::keys::MAIN_TOOLBAR_OPEN_FOLDER_TOOL_TIP));
+        }
+        String::new()
     }
 
     /// `InfoOverlay.Refresh()` with the current settings and inputs, applied.

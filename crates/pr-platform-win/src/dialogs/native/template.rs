@@ -139,8 +139,10 @@ fn put_u16(out: &mut Vec<u8>, value: u16) {
 fn put_u32(out: &mut Vec<u8>, value: u32) {
     out.extend_from_slice(&value.to_le_bytes());
 }
+/// Writes `value` as a NUL-terminated UTF-16 string, cut at its first NUL: the Windows reader of a `DLGTEMPLATE` stops there too,
+/// so a NUL inside a caption would otherwise shift every following field (writer and reader would disagree on the layout).
 fn put_string(out: &mut Vec<u8>, value: &str) {
-    for unit in value.encode_utf16() {
+    for unit in value.encode_utf16().take_while(|&unit| unit != 0) {
         put_u16(out, unit);
     }
     put_u16(out, 0);
@@ -171,5 +173,21 @@ pub fn window_class_name(class: DialogControlClass) -> &'static str {
         DialogControlClass::ListView => "SysListView32",
         DialogControlClass::Progress => "msctls_progress32",
         DialogControlClass::Trackbar => "msctls_trackbar32",
+    }
+}
+
+#[cfg(test)]
+mod put_string_tests {
+    use super::put_string;
+
+    // Rust-only regression (Codex review pass 3).
+    #[test]
+    fn put_string_stops_at_an_embedded_nul() {
+        let mut with_nul = Vec::new();
+        put_string(&mut with_nul, "X\0Y");
+        let mut plain = Vec::new();
+        put_string(&mut plain, "X");
+        assert_eq!(with_nul, plain);
+        assert_eq!(plain, [b'X', 0, 0, 0]);
     }
 }

@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use pr_core::abstractions::NaturalComparer;
 use pr_core::catalog::natural_cmp::ManagedNaturalComparer;
 use windows::Win32::Foundation::{ERROR_MOD_NOT_FOUND, FreeLibrary};
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 use windows::core::{PCWSTR, w};
 
 type StrCmpLogicalWFn = unsafe extern "system" fn(PCWSTR, PCWSTR) -> i32;
@@ -17,7 +17,7 @@ static STR_CMP_LOGICAL_W: OnceLock<Option<StrCmpLogicalWFn>> = OnceLock::new();
 fn native_compare(left: &str, right: &str) -> Option<Ordering> {
     let function = STR_CMP_LOGICAL_W.get_or_init(|| {
         // SAFETY: the DLL name is a static NUL-terminated UTF-16 string.
-        let module = match unsafe { LoadLibraryW(w!("shlwapi.dll")) } {
+        let module = match unsafe { LoadLibraryExW(w!("shlwapi.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) } {
             Ok(module) => module,
             Err(error) => {
                 fallback_for_load_error(&error);

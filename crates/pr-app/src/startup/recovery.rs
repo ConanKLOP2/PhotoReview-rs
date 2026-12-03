@@ -54,3 +54,13 @@ pub fn prompt_for_failed_entries(
         RecoveryPromptOutcome::Declined
     }
 }
+
+/// Rust-only (P-XX, UI finding 42; C# stays silent): the startup reconcile itself failed (journal locked or unreadable), so no entry
+/// could be inspected. Shows ONE error box with the existing texts `dialog.startupRecoveryFailed.title` and `recovery.readFailed`
+/// (`{reason}`: "The Recovery list could not be read from the operation journal: ..."). The journal entries stay Prepared, so the next
+/// start (or the Recovery window, which reads the journal itself) tries again; nothing is replayed or deleted here. UI thread.
+pub fn notify_reconcile_failed(reason: &str, localizer: &Localizer, dialogs: &dyn DialogService) {
+    let title = localizer.get("dialog.startupRecoveryFailed.title");
+    let message = localizer.format("recovery.readFailed", &[LocArg::new("reason", reason)]);
+    dialogs.show_error(&title, &message);
+}

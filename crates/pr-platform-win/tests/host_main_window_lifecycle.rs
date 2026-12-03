@@ -560,6 +560,11 @@ fn close_while_a_file_action_holds_the_gate_keeps_the_window_until_the_action_is
         assert!(b.window.view_model().borrow().is_file_action_in_progress());
         TURN.with(|cell| *cell.borrow_mut() = turn.borrow_mut().take());
         b.shell.close(); // WM_CLOSE equivalent: Closing is raised, the handler cancels
+        // UI finding 40: the deferred close is visible in the status line (it was silent before).
+        assert!(
+            !b.window.view_model().borrow().status_text().is_empty(),
+            "a deferred close tells the user an operation is still running"
+        );
         let first = (
             !b.shell.is_destroyed(),
             b.window.is_closing_or_closed(),

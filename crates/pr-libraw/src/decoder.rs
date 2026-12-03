@@ -21,7 +21,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
-use pr_core::abstractions::FileSystem;
+use pr_core::abstractions::{FileSystem, Log};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::model::enums::DecoderBackend;
 use pr_core::sync::CancelToken;
@@ -46,6 +46,9 @@ pub use crate::native::ProcessedImageHeader;
 
 /// C# `MaxThumbnailBytes` (`32 << 20`): largest embedded thumbnail accepted from `libraw_dcraw_make_mem_thumb`.
 pub const MAX_THUMBNAIL_BYTES: u32 = 32 << 20;
+/// Memory admitted before an embedded thumbnail is unpacked ([`read_jpeg_thumbnail_admitted`]): the largest accepted one
+/// three times over (LibRaw's unpacked buffer, the `make_mem_thumb` block and the returned copy).
+pub const THUMBNAIL_PEAK_BYTES: i64 = 3 * MAX_THUMBNAIL_BYTES as i64;
 /// C# `MaxQueuedPreloadDecodes`: at most this many preload decodes wait for the slot; extra ones fail fast with `Busy`.
 pub const MAX_QUEUED_PRELOAD_DECODES: i32 = 2;
 /// C# `LongPathThreshold`: paths of at least this many UTF-16 code units are retried in extended-length form when
@@ -329,6 +332,12 @@ impl LibRawDecoder {
         FULL_DECODE_GATE.queued_viewers() + FULL_DECODE_GATE.queued_preloads()
     }
 
+    /// Rust only: where the process-wide gate logs a decode that holds the slot too long
+    /// ([`crate::full_decode_gate::HOLDER_HANG_LIMIT`]). The first call wins.
+    pub fn set_full_decode_log(log: Arc<dyn Log>) {
+        FULL_DECODE_GATE.set_log(log);
+    }
+
     /// The gate this decoder uses (test helper; the process-wide one unless [`Self::with_gate`]).
     pub fn gate(&self) -> &FullDecodeGate {
         &self.gate
@@ -573,9 +582,10 @@ impl LibRawDecoder {
         Ok(Arc::new(image))
     }
 
-    /// C# `ReadJpegThumbnail(path, ct)` over this decoder's library: [`read_jpeg_thumbnail`]`(&*self.api, path, cancel)`.
+    /// C# `ReadJpegThumbnail(path, ct)` over this decoder's library and memory probe:
+    /// [`read_jpeg_thumbnail_admitted`]`(&*self.api, path, cancel, &*self.memory_info)`.
     pub fn read_jpeg_thumbnail(&self, path: &str, cancel: &CancelToken) -> Result<Vec<u8>, DecodeError> {
-        read_jpeg_thumbnail(&*self.api, path, cancel)
+        read_jpeg_thumbnail_admitted(&*self.api, path, cancel, self.memory_info.as_ref())
     }
 
     /// Reports `stage` to the observer, if any (`Err` = the observer "threw").
@@ -647,6 +657,28 @@ impl CancellableImageDecoder for LibRawDecoder {
 /// (`Err(code)` => `cancel.check()` then [`create_thumbnail_failure`]); [`validate_thumbnail_header`]; copy `data_size` bytes;
 /// [`trim_to_end_of_image`]; `cancel.check()`.
 pub fn read_jpeg_thumbnail(api: &dyn LibRawApi, path: &str, cancel: &CancelToken) -> Result<Vec<u8>, DecodeError> {
+    extract_jpeg_thumbnail(api, path, cancel, None)
+}
+
+/// [`read_jpeg_thumbnail`] with a memory admission between the open and `unpack_thumb`, the first call that allocates the
+/// thumbnail (Rust-only hardening, SECURITY-REVIEW-2026-12-03 media-3; production uses this one). LibRaw's C API does not
+/// report the thumbnail's declared length before unpacking, so the estimate is [`THUMBNAIL_PEAK_BYTES`], the peak of the
+/// largest thumbnail that is accepted. A refusal is `InvalidOperation` [`NOT_ENOUGH_MEMORY_MESSAGE`], like the full decode.
+pub fn read_jpeg_thumbnail_admitted(
+    api: &dyn LibRawApi,
+    path: &str,
+    cancel: &CancelToken,
+    memory_info: &dyn MemoryInfoSource,
+) -> Result<Vec<u8>, DecodeError> {
+    extract_jpeg_thumbnail(api, path, cancel, Some(memory_info))
+}
+
+fn extract_jpeg_thumbnail(
+    api: &dyn LibRawApi,
+    path: &str,
+    cancel: &CancelToken,
+    memory_info: Option<&dyn MemoryInfoSource>,
+) -> Result<Vec<u8>, DecodeError> {
     if is_blank_path(OsStr::new(path)) {
         return Err(blank_argument_error("path"));
     }
@@ -660,6 +692,11 @@ pub fn read_jpeg_thumbnail(api: &dyn LibRawApi, path: &str, cancel: &CancelToken
         cancel,
         &format_error,
     )?;
+    if let Some(memory_info) = memory_info {
+        if !memory_headroom::has_headroom_from(memory_info, THUMBNAIL_PEAK_BYTES) {
+            return Err(not_enough_memory());
+        }
+    }
     check_result(
         session.unpack_thumb(),
         "unpack embedded thumbnail",

@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use pr_app::presenters::settings::SettingsPresenter;
 use pr_app::presenters::settings_field_map::{shortcut_get, shortcut_properties};
-use pr_app::presenters::settings_form_state::SettingsFormState;
+use pr_app::presenters::settings_form_state::{SettingsFocusField, SettingsFormState};
 use pr_app::services::shortcut_key_name::try_parse;
 use pr_core::settings::app_settings::SettingsTexts;
 use pr_core::settings::shortcuts::{ShortcutMappings, canonicalize};
@@ -392,6 +392,14 @@ impl SettingsPageView for ShortcutsSettingsPage {
             return true;
         }
         false
+    }
+
+    /// `SettingsFocusField::Shortcut(property)`: the key box of that shortcut (the dialog then activates this page). P-XX (ui b3 #9).
+    fn focus_target(&self, field: SettingsFocusField) -> Option<i32> {
+        match field {
+            SettingsFocusField::Shortcut(property) => self.cell(property).map(|cell| cell.box_id),
+            _ => None,
+        }
     }
 
     fn on_language_changed(&mut self) {

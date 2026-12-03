@@ -14,12 +14,13 @@ use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use pr_app::misc::app_log::AppLog;
-use pr_app::startup::crash::{LoopFaultCounter, LoopVerdict, UnhandledError, describe_payload};
+use pr_app::startup::crash::{LoopFaultCounter, LoopVerdict, UnhandledError, describe_payload, loop_gave_up_message};
 use pr_app::startup::early_decode::{self, MarkFn};
 use pr_app::startup::forwarded_open::ForwardedOpenRouter;
 use pr_app::startup::launch::ShellLaunch;
 use pr_app::startup::options::{EXIT_STARTUP_FAILED, MAX_LOOP_FAULTS};
 use pr_app::startup::settings_load::{LocalizerSettingsTexts, repair_notice};
+use pr_app::startup::shutdown::FailureSteps;
 use pr_app::startup::ui_hop::ui_hop;
 use pr_core::abstractions::{DialogService, Log};
 use pr_core::diagnostics::perf::startup_mark;
@@ -91,6 +92,11 @@ impl ShellStartup {
             drop(warm_graphics(Box::new(move |phase| warm_mark(phase))));
         }
 
+        // Rust-only: the saved appearance (default: iOS, following Windows) is active before the first window and the first overlay exist.
+        if options.apply_appearance {
+            let _ = pr_platform_win::appearance::load_and_apply(&pr_core::app_paths::AppPaths::from_environment());
+        }
+
         let dispatcher = match Win32UiDispatcher::new(log.clone()) {
             Ok(dispatcher) => dispatcher,
             Err(error) => {
@@ -148,6 +154,13 @@ impl ShellStartup {
                     log_unhandled_forced("UI loop exception", payload.as_ref());
                     if counter.record(MAX_LOOP_FAULTS) == LoopVerdict::GiveUp {
                         exit_code = EXIT_STARTUP_FAILED;
+                        // UI finding 41 (Rust-only): the process is about to leave; say why instead of vanishing. A box that cannot
+                        // be shown must not block the exit (as in `run_fail_startup`).
+                        let message =
+                            loop_gave_up_message(counter.faults(), &AppLog::global().file_path().display().to_string());
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            StateSteps::new(state.clone()).show_failure_box(&message);
+                        }));
                         break;
                     }
                 }
@@ -298,6 +311,11 @@ impl StartupState {
 
         // 3. The first path.
         main.open_initial(self.launch.initial_path(), self.launch.initial_file.is_some());
+        // UI finding 44 (Rust-only): arguments were given but none exists; say so instead of a blank window.
+        if let Some(missing) = self.launch.first_missing_argument() {
+            let changes = main.view_model().borrow_mut().show_launch_path_missing(missing);
+            main.apply_changes(&changes);
+        }
 
         // 4. A forwarded request that arrived while starting.
         if let Some(path) = self.router.take_pending() {

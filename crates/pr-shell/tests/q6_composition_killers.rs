@@ -132,5 +132,11 @@ fn composition_debug_impls_name_their_types() {
     // New: the three `Debug` impls of decoders.rs (mutants: `Ok(Default::default())` prints nothing).
     assert!(format!("{:?}", DecoderProbes::production()).contains("DecoderProbes"));
     assert!(format!("{:?}", deps()).contains("DecoderDeps"));
-    assert!(format!("{:?}", LibRawPreviewFallback::new(Arc::new(UnreachableLibRaw))).contains("LibRawPreviewFallback"));
+    assert!(
+        format!(
+            "{:?}",
+            LibRawPreviewFallback::new(Arc::new(UnreachableLibRaw), deps().memory_info)
+        )
+        .contains("LibRawPreviewFallback")
+    );
 }

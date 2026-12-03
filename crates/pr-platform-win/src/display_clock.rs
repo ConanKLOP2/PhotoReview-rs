@@ -10,7 +10,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc, Condvar, Mutex, MutexGuard, OnceLock,
-        atomic::{AtomicBool, AtomicI64, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering},
     },
     thread::{self, JoinHandle},
 };
@@ -38,6 +38,8 @@ struct Published {
 struct State {
     monitor: isize,
     worker: Option<JoinHandle<()>>,
+    /// Identity of the registered worker (`0` = none): a worker retires only the registration that is its own.
+    worker_id: u64,
     retired_workers: Vec<JoinHandle<()>>,
     published: Option<Published>,
     failed_monitor: isize,
@@ -49,6 +51,7 @@ struct Shared {
     state_changed: Condvar,
     last_use: AtomicI64,
     stopping: AtomicBool,
+    next_worker_id: AtomicU64,
     driver: Arc<dyn IVBlankDriver>,
     timestamp: Arc<dyn Fn() -> i64 + Send + Sync>,
     log: Arc<dyn Log>,
@@ -97,6 +100,7 @@ impl WindowsDisplayClock {
                 state_changed: Condvar::new(),
                 last_use: AtomicI64::new(0),
                 stopping: AtomicBool::new(false),
+                next_worker_id: AtomicU64::new(1),
                 driver,
                 timestamp,
                 log: log.unwrap_or_else(|| Arc::new(NullLog)),
@@ -198,11 +202,15 @@ impl DisplayClock for WindowsDisplayClock {
         state.monitor = monitor;
         if state.worker.is_none() && !self.shared.stopping.load(Ordering::Acquire) {
             let shared = Arc::clone(&self.shared);
+            let id = shared.next_worker_id.fetch_add(1, Ordering::Relaxed);
             match thread::Builder::new()
                 .name(CLOCK_THREAD_NAME.to_owned())
-                .spawn(move || worker_main(shared))
+                .spawn(move || worker_main(shared, id))
             {
-                Ok(worker) => state.worker = Some(worker),
+                Ok(worker) => {
+                    state.worker = Some(worker);
+                    state.worker_id = id;
+                }
                 Err(error) => {
                     self.shared
                         .log
@@ -221,7 +229,7 @@ impl DisplayClock for WindowsDisplayClock {
     }
 }
 
-fn worker_main(shared: Arc<Shared>) {
+fn worker_main(shared: Arc<Shared>, id: u64) {
     if let Err(error) = set_clock_worker_priority() {
         shared.log.warn(&format!(
             "Could not set vblank clock thread priority to Highest: {error}"
@@ -240,7 +248,7 @@ fn worker_main(shared: Arc<Shared>) {
                     / qpc_frequency() as f64;
                 if idle > IDLE_STOP_MS as f64 || shared.stopping.load(Ordering::Acquire) {
                     state.published = None;
-                    retire_active_worker(&mut state);
+                    retire_active_worker(&mut state, id);
                     return;
                 }
                 target = state.monitor;
@@ -257,13 +265,14 @@ fn worker_main(shared: Arc<Shared>) {
                     Ok(None) => {
                         mark_failed(
                             &shared,
+                            id,
                             wanted,
                             "opening the adapter failed (GetMonitorInfo, CreateDC or D3DKMTOpenAdapterFromHdc)",
                         );
                         return;
                     }
                     Err(error) => {
-                        mark_failed(&shared, wanted, &native_import_message(&error));
+                        mark_failed(&shared, id, wanted, &native_import_message(&error));
                         return;
                     }
                 };
@@ -272,6 +281,7 @@ fn worker_main(shared: Arc<Shared>) {
             let Some((adapter_id, source_id)) = adapter else {
                 mark_failed(
                     &shared,
+                    id,
                     target,
                     "opening the adapter failed (driver returned no adapter)",
                 );
@@ -281,7 +291,7 @@ fn worker_main(shared: Arc<Shared>) {
                 Ok(status) => status,
                 Err(error) => {
                     if !shared.stopping.load(Ordering::Acquire) {
-                        mark_failed(&shared, opened, &native_import_message(&error));
+                        mark_failed(&shared, id, opened, &native_import_message(&error));
                     }
                     return;
                 }
@@ -292,6 +302,7 @@ fn worker_main(shared: Arc<Shared>) {
             if wait_status != 0 {
                 mark_failed(
                     &shared,
+                    id,
                     opened,
                     &format!("D3DKMTWaitForVerticalBlankEvent returned 0x{wait_status:08X}"),
                 );
@@ -315,13 +326,13 @@ fn worker_main(shared: Arc<Shared>) {
             .error("Vblank clock thread failed; falling back to DWM timing", Some(&error));
         let failing = if opened != 0 { opened } else { target };
         if failing != 0 {
-            mark_failed(&shared, failing, &format!("thread failed with {message}"));
+            mark_failed(&shared, id, failing, &format!("thread failed with {message}"));
         } else {
-            retire_worker(&shared);
+            retire_worker(&shared, id);
         }
     }
     close_adapter(&shared, &mut adapter);
-    retire_worker(&shared);
+    retire_worker(&shared, id);
 }
 
 #[cfg(windows)]
@@ -339,7 +350,7 @@ fn set_clock_worker_priority() -> std::io::Result<()> {
     Ok(())
 }
 
-fn mark_failed(shared: &Shared, monitor: isize, step: &str) {
+fn mark_failed(shared: &Shared, id: u64, monitor: isize, step: &str) {
     shared.log.warn(&format!(
         "Vblank clock unavailable for monitor 0x{:X}, falling back to DWM timing (primary display only) for {} ms: {step}",
         monitor as u64, RETRY_FAILED_AFTER_MS
@@ -347,7 +358,7 @@ fn mark_failed(shared: &Shared, monitor: isize, step: &str) {
     let mut state = lock(&shared.state);
     state.failed_monitor = monitor;
     state.failed_at = (shared.timestamp)();
-    retire_active_worker(&mut state);
+    retire_active_worker(&mut state, id);
     shared.state_changed.notify_all();
 }
 
@@ -361,14 +372,44 @@ fn close_adapter(shared: &Shared, adapter: &mut Option<(u32, u32)>) {
     }
 }
 
-fn retire_worker(shared: &Shared) {
+fn retire_worker(shared: &Shared, id: u64) {
     let mut state = lock(&shared.state);
-    retire_active_worker(&mut state);
+    retire_active_worker(&mut state, id);
 }
 
-fn retire_active_worker(state: &mut State) {
+/// Moves the registered worker to the retired list, but only when worker `id` is the registered one: a worker that already
+/// retired itself (idle stop) must not take the handle of the replacement started in the meantime.
+fn retire_active_worker(state: &mut State, id: u64) {
+    if state.worker_id != id {
+        return;
+    }
+    state.worker_id = 0;
     if let Some(worker) = state.worker.take() {
         state.retired_workers.push(worker);
+    }
+}
+
+#[cfg(test)]
+mod worker_identity_tests {
+    use super::*;
+
+    // Rust-only regression (Codex review pass 3): the final `retire_worker` of an exiting worker used to take whatever handle
+    // was registered, i.e. the replacement worker started after the exiting one had already retired itself.
+    #[test]
+    fn a_retired_worker_does_not_retire_its_replacement() {
+        let mut state = State {
+            worker: Some(thread::spawn(|| {})),
+            worker_id: 2, // the replacement
+            ..State::default()
+        };
+        retire_active_worker(&mut state, 1); // the old worker's final cleanup
+        assert!(state.worker.is_some(), "the replacement must stay registered");
+        assert_eq!(state.worker_id, 2);
+        assert!(state.retired_workers.is_empty());
+        retire_active_worker(&mut state, 2);
+        assert!(state.worker.is_none());
+        assert_eq!(state.worker_id, 0);
+        assert_eq!(state.retired_workers.len(), 1);
     }
 }
 

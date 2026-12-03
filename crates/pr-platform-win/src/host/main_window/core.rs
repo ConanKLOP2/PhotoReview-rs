@@ -63,9 +63,16 @@ pub(super) const FALLBACK_VIEWPORT_HEIGHT: f64 = 1400.0;
 /// `ObjectName` of the `ObjectDisposedException` the C# window throws.
 const DISPOSED_OBJECT_NAME: &str = "PhotoReview.Shell.Win32.ShellMainWindow";
 
-/// C# `CanvasColor` = `Dark.Canvas` #101010 (`new ColorF(0x10 / 255f, 0x10 / 255f, 0x10 / 255f, 1f)`, f32 division).
+/// C# `CanvasColor` = `Dark.Canvas` #101010 (`new ColorF(0x10 / 255f, 0x10 / 255f, 0x10 / 255f, 1f)`, f32 division). Rust-only: read from the active
+/// theme's `Dark.Canvas` (near-black in every theme, #101010 for `ClassicDark`, the process default), opaque.
 pub fn canvas_color() -> ColorF {
-    color_from_rgb(0x10, 0x10, 0x10, 0xFF)
+    canvas_color_of(pr_app::theme::active())
+}
+
+/// [`canvas_color`] of `theme`; a theme without the key falls back to the C# #101010.
+pub fn canvas_color_of(theme: pr_app::theme::Theme) -> ColorF {
+    let argb = pr_app::theme::tables::argb(theme, "Dark.Canvas").unwrap_or(0xFF10_1010);
+    color_from_rgb((argb >> 16) as u8, (argb >> 8) as u8, argb as u8, 0xFF)
 }
 
 /// C# `Action<string> mark` (`PhotoReviewPerf.StartupMark`): records a startup phase by name.
@@ -721,8 +728,6 @@ impl StripeScheduler for DispatcherStripeScheduler {
 /// All state of the main window (C# `ShellMainWindow` fields of every partial). `Rc`-shared with the closures of the window events; the closures hold a
 /// `Weak` (same rule as `ShellWindowInner`, D-W8B3H-18). Fields are `pub(super)` for the feature files of this module; other units use the accessors of
 /// `impl MainWindow` / `impl MainWindowInner` below.
-// The fields `poster`, `frame_clock`, `frame`, `scroll_bars` and `viewing` are read by the units 13i/13j/13k, whose stubs are not ported yet.
-#[allow(dead_code)]
 pub struct MainWindowInner {
     pub(super) id: MainWindowId,
     pub(super) weak_self: Weak<MainWindowInner>,
@@ -795,8 +800,6 @@ impl fmt::Debug for MainWindowInner {
     }
 }
 
-// The `pub(crate)` accessors are the plug-in surface of the units 14c, 14f, 15j, 16d and 13i..13k, which are not merged yet.
-#[allow(dead_code)]
 impl MainWindowInner {
     /// C# constructor body (lines 84-123), in this order: copy the collaborators; build the viewport through `viewport_factory` (callbacks hold a `Weak`);
     /// install the size accessor on `size_source` (reads `published_viewport`) and publish the initial size; `viewer.set_dpi_scale(window.dpi_scale())`;
@@ -1054,6 +1057,7 @@ impl MainWindowInner {
     }
 
     /// Accessor: the poster for non-`Send` UI-thread closures (see [`UiLocalPoster`]).
+    #[allow(dead_code)] // No caller yet; kept as the poster accessor next to the other plug-in accessors.
     pub(crate) fn poster(&self) -> &UiLocalPoster {
         &self.poster
     }
@@ -1333,6 +1337,18 @@ impl Drop for MainWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Rust-only: the canvas is #101010 for ClassicDark (the C# colour) and near-black and opaque in every theme.
+    #[test]
+    fn canvas_color_of_is_the_csharp_colour_for_classic_and_near_black_in_every_theme() {
+        let classic = canvas_color_of(pr_app::theme::Theme::ClassicDark);
+        assert_eq!(classic, color_from_rgb(0x10, 0x10, 0x10, 0xFF));
+        for theme in pr_app::theme::Theme::ALL {
+            let c = canvas_color_of(theme);
+            assert_eq!(c.a, 1.0);
+            assert!(c.r < 0.2 && c.g < 0.2 && c.b < 0.2, "{theme:?} canvas is near-black");
+        }
+    }
 
     // The timer thread survives a panicking action: the next due action still runs.
     #[test]

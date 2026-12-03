@@ -216,6 +216,18 @@ pub fn duplicate_check_canceled_folder_changed(ctx: &FormatContext<'_>) -> Strin
     render(ctx, "status.duplicateCheckCanceledFolderChanged", &[])
 }
 
+/// Rust-only (P-XX, UI finding 38): the line shown when a mutating command is refused because an exclusive operation holds the
+/// file-action gate. Reuses the catalog key `core.undo.busy` ("Another operation is in progress.").
+pub fn operation_busy(ctx: &FormatContext<'_>) -> String {
+    render(ctx, "core.undo.busy", &[])
+}
+
+/// Rust-only (P-XX, UI finding 40): shown when the window close is deferred because a file action still runs. Reuses the catalog key
+/// `core.fileAction.busy` ("A previous operation is still running.").
+pub fn file_action_still_running(ctx: &FormatContext<'_>) -> String {
+    render(ctx, "core.fileAction.busy", &[])
+}
+
 /// `StatusFormatter.DuplicateCheckRunning()`: key `status.duplicateCheckRunning`.
 pub fn duplicate_check_running(ctx: &FormatContext<'_>) -> String {
     render(ctx, "status.duplicateCheckRunning", &[])

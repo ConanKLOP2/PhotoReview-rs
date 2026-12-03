@@ -2,6 +2,7 @@
 
 pub mod app_log;
 pub mod build_info;
+pub mod explorer;
 pub mod file_hash;
 pub mod launch_args;
 pub mod task_logging;

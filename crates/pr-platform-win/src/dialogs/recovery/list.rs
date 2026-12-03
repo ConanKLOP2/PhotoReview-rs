@@ -57,7 +57,13 @@ pub struct RowView {
 /// C# `ToColorRef(tone)`: `let (r, g, b) = recovery_presentation::rgb(tone); r | (g << 8) | (b << 16)` as a `COLORREF`. `rgb` returns `u8` channels: widen each to
 /// `u32` BEFORE shifting (`u8 << 8` overflows).
 pub fn to_color_ref(tone: RecoveryTone) -> u32 {
-    let (r, g, b) = pr_app::presenters::recovery_presentation::rgb(tone);
+    to_color_ref_in(crate::dialogs::native::painter::look::Look::active().theme(), tone)
+}
+
+/// Rust-only: [`to_color_ref`] for `theme`. `ClassicDark` (and a Windows high-contrast theme, via `Look::active`) is the C# value; the iOS themes use the iOS
+/// system colours of `recovery_presentation::rgb_in`.
+pub fn to_color_ref_in(theme: pr_app::theme::Theme, tone: RecoveryTone) -> u32 {
+    let (r, g, b) = pr_app::presenters::recovery_presentation::rgb_in(theme, tone);
     u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16)
 }
 

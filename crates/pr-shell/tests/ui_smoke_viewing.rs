@@ -4,7 +4,7 @@
 //! Native (`#[ignore = "native: needs desktop"]`); the manual one is `#[ignore = "manual: perf report"]`. Remaining unported cases retain explicit pending/blocked ignore reasons.
 #![cfg(windows)]
 use pr_app::viewing::scrollbar_geometry::{self, ScrollBarBox, ScrollBarMetrics};
-use pr_app::viewmodels::viewer_state::calculate_step_zoom;
+use pr_app::viewmodels::viewer_state::calculate_relative_step_zoom;
 use pr_core::abstractions::NullLog;
 use pr_core::model::enums::DecoderBackend;
 use pr_imaging::decode_types::{DecodeRequest, DecodedImageView, ImageInfo};
@@ -505,7 +505,7 @@ fn zoomed_run() -> UiSmokeRun {
     .unwrap();
     run.wait_first_image().unwrap();
     // C# `ZoomToActualSize` makes a 4000x3000 image bigger than every window. The 640x480 fixture is smaller than the window at 100 %, so zoom in by keyboard steps instead and wait for the
-    // zoom the steps must reach (a step adds `zoom_step` and starts from Fit), so both bars exist at every desktop DPI/client size and the layout is settled before the test reads it.
+    // zoom the steps must reach (a step multiplies by `1 + zoom_step` and starts from Fit), so both bars exist at every desktop DPI/client size and the layout is settled before the test reads it.
     let (fit, step) = run
         .on_ui(|p| {
             let viewer = p.view_model.borrow().viewer().clone();
@@ -516,7 +516,7 @@ fn zoomed_run() -> UiSmokeRun {
     let mut target = fit;
     for _ in 0..12 {
         run.key(vk::ADD).unwrap();
-        target = calculate_step_zoom(target, step).unwrap_or(target);
+        target = calculate_relative_step_zoom(target, step).unwrap_or(target);
     }
     run.wait_until("zoomed image", move |s| {
         !s.is_fit && (s.zoom_percent - target * 100.0).abs() < 0.01

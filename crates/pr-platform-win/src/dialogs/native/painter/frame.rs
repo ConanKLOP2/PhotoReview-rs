@@ -5,6 +5,7 @@
 
 use super::controls::{draw_text, fill, frame, text_height, text_width, ui_state, window_text};
 use super::geometry::{ChromePaintKind, color, keys, scaled};
+use super::look::{Look, border_outer_key, ios_group_box_draw, ios_hairline, ios_header_style, paint_shape};
 use crate::dialogs::native::chrome::DialogColors;
 use crate::win32::api::user32::{
     get_client_rect, get_dpi_for_window, get_system_metrics_for_dpi, get_window_long_ptr, get_window_rect,
@@ -95,10 +96,18 @@ pub(super) fn paint_border(hwnd: Hwnd, hdc: Hdc, kind: ChromePaintKind) {
         ChromePaintKind::Progress => color(keys::SURFACE),
         _ => color(keys::INPUT),
     });
+    // Rust-only: the iOS themes draw the outer layer in the thin separator colour (`look::border_outer_key`); classic is `Dark.BorderStrong` as before.
+    // The iOS border is a hairline: the separator colour at `border_alpha` over the window colour (a progress bar's is the window colour itself).
+    let look = Look::active();
+    let outer_key = border_outer_key(&look, kind);
     for layer in layers {
         let inset = layer.inset;
         let layer_color = if layer.outer {
-            color(keys::BORDER_STRONG)
+            if look.is_ios() && kind != ChromePaintKind::Progress {
+                ios_hairline(&look, outer_key)
+            } else {
+                color(outer_key)
+            }
         } else {
             back.unwrap_or_else(|| color(keys::INPUT))
         };
@@ -184,6 +193,24 @@ pub(super) fn draw_group_box(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32, scal
         !text.is_empty(),
         ui.hide_accel,
     );
+    // Rust-only: the iOS themes draw a rounded card outline and a secondary-label caption (`look::ios_group_box_draw`).
+    let look = Look::active();
+    if look.is_ios() {
+        let ios = ios_group_box_draw(&look, &layout, enabled, scale);
+        paint_shape(hdc, &ios.card);
+        if let (Some(label), Some(ios_label)) = (layout.label, ios.label) {
+            fill(
+                hdc,
+                ios_label.patch.left,
+                ios_label.patch.top,
+                ios_label.patch.right,
+                ios_label.patch.bottom,
+                ios_label.patch_color,
+            );
+            draw_text(hdc, &text, label.text_rect, ios_label.text_color, ios_label.text_flags);
+        }
+        return;
+    }
     let outline = layout.frame;
     frame(
         hdc,
@@ -248,7 +275,13 @@ pub fn etched_shape(style_type: u32, width: i32, height: i32) -> EtchedShape {
 /// C# `DrawEtched(hwnd, hdc, width, height)`.
 pub(super) fn draw_etched(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32) {
     let style_type = (get_window_long_ptr(hwnd, GWL_STYLE) as u32) & SS_TYPEMASK;
-    let line = color(keys::BORDER);
+    // Rust-only: the iOS themes draw the separator at `border_alpha` over the window colour.
+    let look = Look::active();
+    let line = if look.is_ios() {
+        ios_hairline(&look, keys::BORDER)
+    } else {
+        color(keys::BORDER)
+    };
     match etched_shape(style_type, width, height) {
         EtchedShape::Line(rect) => fill(hdc, rect.left, rect.top, rect.right, rect.bottom, line),
         EtchedShape::Frame(rect) => frame(hdc, rect.left, rect.top, rect.right, rect.bottom, line, 1),
@@ -299,21 +332,22 @@ pub(super) fn paint_header_filler(header: Hwnd, hdc: Hdc) {
         return;
     }
     if let Some([surface, line]) = header_filler_rects(client, last) {
+        // Rust-only: the iOS header (grouped panel colour, hairline, no column separators) must match `draw_header_item`, or a seam shows.
+        let look = Look::active();
+        let (surface_color, line_color) = if look.is_ios() {
+            let style = ios_header_style(&look);
+            (style.fill, style.bottom_line)
+        } else {
+            (color(keys::SURFACE), color(keys::BORDER_SUBTLE))
+        };
         fill(
             hdc,
             surface.left,
             surface.top,
             surface.right,
             surface.bottom,
-            color(keys::SURFACE),
+            surface_color,
         );
-        fill(
-            hdc,
-            line.left,
-            line.top,
-            line.right,
-            line.bottom,
-            color(keys::BORDER_SUBTLE),
-        );
+        fill(hdc, line.left, line.top, line.right, line.bottom, line_color);
     }
 }

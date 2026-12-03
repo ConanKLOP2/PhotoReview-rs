@@ -231,10 +231,16 @@ fn directory_not_found_calls_on_failed() {
 
     let update = env.open("C:\\non_existent_folder", None);
 
+    // UI finding 46 (Rust-only): the existence probe runs inside the scan job, so `load` returns at once and nothing is reported
+    // until the worker's result is delivered (this test used to assert the synchronous failure and no submitted job).
+    assert_eq!(update.step, FolderLoadStep::Pending);
+    assert!(env.sink.failures().is_empty(), "the UI thread did not probe the folder");
+    assert!(env.port.submitted().contains(&WorkerLane::Scan));
+
+    env.pump();
+
     assert_eq!(env.sink.failures(), vec![("C:\\non_existent_folder".to_owned(), true)]);
-    assert_eq!(update.step, FolderLoadStep::Finished);
     assert_eq!(env.coordinator.phase(), LoadPhase::Idle);
-    assert_eq!(env.port.submitted(), Vec::<WorkerLane>::new());
 }
 
 // C#: FolderLoadCoordinatorTests.LoadAsync_DirectFileOpen_KeepsTheFileAtItsSortedPosition

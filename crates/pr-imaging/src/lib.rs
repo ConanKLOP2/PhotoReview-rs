@@ -11,6 +11,7 @@ pub mod exif_query;
 pub mod exif_summary;
 pub mod factory;
 pub mod fallback;
+pub mod jpeg_coefficients;
 pub mod memory_headroom;
 pub mod navigation_pace;
 pub mod orientation;

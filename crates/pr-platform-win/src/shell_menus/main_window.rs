@@ -87,10 +87,10 @@ impl MainWindowMenus {
         let actions = Rc::new(MainWindowMenuActions::new(Rc::clone(&services), input));
         let controller = Rc::new(ContextMenuController::new(actions, Rc::new(host), Some(services.log())));
         let window = services.window();
-        window.add_message_handler(Rc::new(ContextMenuMessageHandler::new(
-            Rc::clone(&window),
-            Rc::clone(&controller),
-        )));
+        window.add_message_handler(Rc::new(
+            ContextMenuMessageHandler::new(Rc::clone(&window), Rc::clone(&controller))
+                .with_keyboard_anchor(Box::new(crate::shell_input::native::cursor_screen_pixel)),
+        ));
         MainWindowMenus { services, controller }
     }
 

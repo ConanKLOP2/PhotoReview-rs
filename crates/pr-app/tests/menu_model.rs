@@ -557,7 +557,8 @@ fn build_text_shortcut_and_automation_name_are_read_from_settings_and_tr() {
         zoom_to.automation_name.as_deref(),
         Some(tr::main_menu_zoom_to_level_automation_name(150).as_str())
     );
-    assert_eq!(zoom_to.shortcut_text.as_deref(), Some("D3"));
+    // UI/UX finding #24: the accelerator text is what a person reads on the key ("D3" is the WPF name of the digit 3).
+    assert_eq!(zoom_to.shortcut_text.as_deref(), Some("3"));
     assert_eq!(find(&items, "Refresh").shortcut_text, None);
     assert_eq!(
         find(&items, "MoveToRecycleBin").shortcut_text.as_deref(),
@@ -569,12 +570,9 @@ fn build_text_shortcut_and_automation_name_are_read_from_settings_and_tr() {
     );
     assert_eq!(
         find(&items, "NextFolder").shortcut_text.as_deref(),
-        Some(settings.shortcuts.next_folder.as_str())
+        Some("PgDn") // UI/UX finding #24: the configured key name is "PageDown"
     );
-    assert_eq!(
-        find(&items, "PreviousFolder").shortcut_text.as_deref(),
-        Some(settings.shortcuts.previous_folder.as_str())
-    );
+    assert_eq!(find(&items, "PreviousFolder").shortcut_text.as_deref(), Some("PgUp"));
     assert_eq!(find(&items, "Undo").shortcut_text, None);
     assert_eq!(find(&items, "Undo").text, tr::main_menu_undo());
     assert_eq!(
@@ -615,7 +613,7 @@ fn build_zoom_submenu_checks_the_click_level_preset_and_reflects_also_set_toggle
     assert!(!find(&zoom.children, "Zoom.AlsoSetClickLevel").is_checked);
     assert_eq!(
         find(&zoom.children, "ZoomFitWidth2").shortcut_text.as_deref(),
-        Some("D4")
+        Some("4") // UI/UX finding #24: "D4" is the WPF name of the digit 4
     );
     assert_eq!(
         find(&zoom.children, "Zoom.Custom").text,
@@ -804,6 +802,29 @@ fn tree_json(items: &[MenuItemModel]) -> Value {
     )
 }
 
+/// UI/UX finding #24: the oracle tree holds the raw WPF key names as accelerator text; the Rust menu shows `display_key_name` of them (the ONLY
+/// divergence of the golden, so only the `shortcut` fields are rewritten, recursively).
+fn friendly_shortcuts(tree: &Value) -> Value {
+    match tree {
+        Value::Array(items) => Value::Array(items.iter().map(friendly_shortcuts).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, value)| {
+                    let value = match (key.as_str(), value) {
+                        ("shortcut", Value::String(raw)) => {
+                            Value::String(pr_app::menus::builder::display_key_name(raw))
+                        }
+                        ("children", children) => friendly_shortcuts(children),
+                        _ => value.clone(),
+                    };
+                    (key.clone(), value)
+                })
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
 fn render(items: &[MenuItemModel]) -> String {
     items
         .iter()
@@ -863,7 +884,7 @@ fn assert_case(case: &Value, items: &[MenuItemModel], label: &str) {
         render(items),
         "{label}: render"
     );
-    assert_eq!(case["tree"], tree_json(items), "{label}: tree");
+    assert_eq!(friendly_shortcuts(&case["tree"]), tree_json(items), "{label}: tree");
 }
 
 // new: golden `menu-model`, every case (build, mask, submenu_mask, tools) compares render and the full tree with the oracle.

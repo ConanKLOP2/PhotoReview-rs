@@ -468,8 +468,11 @@ impl MainViewModel {
                 result.merge(self.apply_unreadable_removed(&removed_paths, current_removed));
             }
             SinkAction::Failed { message, .. } => {
+                // UI finding #45 (divergence from C#): keep the failure until the next open instead of an event text that the
+                // first navigation key clears.
                 let text = self.with_ctx(|ctx| status::folder_open_failed(&message, ctx));
-                result.merge(self.set_status_text(&text));
+                self.folder_open_error = text;
+                result.merge(ChangeSet::of(MainProperty::StatusText));
                 result.merge(self.notify_navigation_state_changed());
             }
             SinkAction::SetStatus(text) => {

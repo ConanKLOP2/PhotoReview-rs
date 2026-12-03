@@ -21,6 +21,7 @@ use pr_app::input::primitives::{PointD, SizeD};
 use pr_app::overlay::animator::Animator;
 use pr_app::overlay::button::ButtonElement;
 use pr_app::overlay::capture_badge::CapturePairBadge;
+use pr_app::overlay::center_message::CenterMessagePanel;
 use pr_app::overlay::element::ElementNode;
 use pr_app::overlay::folder_info::FolderInfoPanel;
 use pr_app::overlay::frame_delay::FrameDelayTimer;
@@ -260,6 +261,39 @@ impl OverlayState {
     }
 }
 
+/// Every [`OverlayButton`].
+const ALL_BUTTONS: [OverlayButton; 5] = [
+    OverlayButton::OpenFolder,
+    OverlayButton::Settings,
+    OverlayButton::Fit,
+    OverlayButton::Tools,
+    OverlayButton::ViewList,
+];
+
+/// The pointer state of one button, carried over to the element that replaces it on a theme change.
+#[derive(Debug, Clone, Copy)]
+struct ButtonInteraction {
+    hot: bool,
+    pressed: bool,
+    checked: bool,
+}
+
+impl ButtonInteraction {
+    fn of(button: &ButtonElement) -> Self {
+        Self {
+            hot: button.is_hot,
+            pressed: button.is_pressed,
+            checked: button.is_checked,
+        }
+    }
+
+    fn apply_to(self, button: &mut ButtonElement) {
+        button.is_hot = self.hot;
+        button.is_pressed = self.pressed;
+        button.is_checked = self.checked;
+    }
+}
+
 /// C# `ShellOverlay`. Created with [`ShellOverlay::new`] as an `Rc` (the frame handler holds a `Weak`). UI thread only.
 pub struct ShellOverlay {
     pub(super) state: RefCell<OverlayState>,
@@ -299,6 +333,21 @@ impl fmt::Debug for ShellOverlay {
     }
 }
 
+/// The two roots of the overlay, built from the active theme's colours: the toolbar (visible, on top) and the info layer with its five panels.
+/// Shared by the constructor and [`ShellOverlay::apply_theme`] (the colours are baked into the elements when they are created).
+fn build_roots(texts: &Localizer) -> (ToolbarPanel, LayerElement) {
+    let mut toolbar_panel = ToolbarPanel::new(texts);
+    toolbar_panel.base_mut().is_visible = true;
+    let mut info_layer = LayerElement::new(INFO_LAYER_ID);
+    info_layer
+        .add(Box::new(StatusPanel::new(texts)))
+        .add(Box::new(FolderInfoPanel::new(texts)))
+        .add(Box::new(ZoomIndicatorPanel::new(texts)))
+        .add(Box::new(CapturePairBadge::new()))
+        .add(Box::new(CenterMessagePanel::new()));
+    (toolbar_panel, info_layer)
+}
+
 impl ShellOverlay {
     /// C# constructor (lines 88 to 119): builds the toolbar (visible), status, folder info, zoom indicator and capture badge from `options.texts`; the info
     /// layer `InfoOverlayHost` holds the four info panels in that order; the host gets the layer, then the toolbar (on top); `Animator::new` with
@@ -327,14 +376,7 @@ impl ShellOverlay {
         let ticks_per_second = ticks_per_second.unwrap_or_else(qpc_frequency);
         let animator_ticks_per_second = animator_ticks_per_second.unwrap_or_else(qpc_frequency);
 
-        let mut toolbar_panel = ToolbarPanel::new(&texts);
-        toolbar_panel.base_mut().is_visible = true;
-        let mut info_layer = LayerElement::new(INFO_LAYER_ID);
-        info_layer
-            .add(Box::new(StatusPanel::new(&texts)))
-            .add(Box::new(FolderInfoPanel::new(&texts)))
-            .add(Box::new(ZoomIndicatorPanel::new(&texts)))
-            .add(Box::new(CapturePairBadge::new()));
+        let (toolbar_panel, info_layer) = build_roots(&texts);
         let mut host = OverlayHost::new();
         // Fresh host, distinct constant ids: `add` cannot fail here.
         host.add(Box::new(info_layer))
@@ -572,6 +614,61 @@ impl ShellOverlay {
         (self.request_render)();
     }
 
+    /// Rust-only: the active theme changed (`pr_app::theme`). The elements bake their colours in when they are created, so the toolbar and the info
+    /// layer are built again from the new palette and put in the host in the same z order, keeping each root's opacity; the fade gates are reset (the new
+    /// elements are in a state the gates have not seen), then the model, the localized texts and both visibilities are applied again and a frame is
+    /// requested. Keyboard focus, hover/pressed/checked state, timers and the model are kept. Nothing after dispose.
+    pub fn apply_theme(&self) {
+        let texts = Localizer::current();
+        {
+            let mut state = self.state.borrow_mut();
+            if state.disposed {
+                return;
+            }
+            // The interaction state of the elements dies with them: keep what the user is doing (keyboard focus, hover, press, checked).
+            let focused_index = state.toolbar().and_then(|panel| panel.focused_index());
+            let interaction: Vec<(OverlayButton, ButtonInteraction)> = ALL_BUTTONS
+                .into_iter()
+                .filter_map(|button| Some((button, ButtonInteraction::of(state.button_mut(button)?))))
+                .collect();
+            let toolbar_opacity = state.toolbar().map(|panel| panel.base().opacity());
+            let info_opacity = state.info_layer().map(|layer| layer.base().opacity());
+            let (mut toolbar_panel, mut info_layer) = build_roots(&texts);
+            if let Some(opacity) = toolbar_opacity {
+                toolbar_panel.base_mut().set_opacity(opacity);
+            }
+            if let Some(opacity) = info_opacity {
+                info_layer.base_mut().set_opacity(opacity);
+            }
+            // The old roots give back their cached text layouts before they are dropped.
+            for id in [INFO_LAYER_ID, toolbar::PANEL_ID] {
+                if let Some(mut old) = state.host.remove(id) {
+                    old.release_resources();
+                }
+            }
+            // The ids were just freed and are distinct: `add` can only fail after dispose, which was checked above.
+            let _ = state.host.add(Box::new(info_layer));
+            let _ = state.host.add(Box::new(toolbar_panel));
+            state.toolbar_gate = FadeTargetGate::new();
+            state.info_gate = FadeTargetGate::new();
+            if let Some(tooltips) = &self.tooltips {
+                tooltips.apply_theme(pr_app::theme::active());
+            }
+            if let Some(toolbar_panel) = state.toolbar_mut() {
+                toolbar_panel.restore_focus(focused_index);
+            }
+            for (button, saved) in interaction {
+                if let Some(element) = state.button_mut(button) {
+                    saved.apply_to(element);
+                }
+            }
+        }
+        self.apply_model();
+        self.apply_toolbar_visibility();
+        self.apply_info_overlay_visibility();
+        (self.request_render)();
+    }
+
     /// C# `NoteActivity()` (lines 211 to 217): non-mouse user activity (image change, scroll, key).
     pub fn note_activity(&self) {
         if !self.is_disposed() {
@@ -609,6 +706,9 @@ impl ShellOverlay {
             panel.apply(model);
         }
         if let Some(panel) = layer.child_mut::<CapturePairBadge>(3) {
+            panel.apply(model);
+        }
+        if let Some(panel) = layer.child_mut::<CenterMessagePanel>(4) {
             panel.apply(model);
         }
     }

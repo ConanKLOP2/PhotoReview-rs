@@ -5,6 +5,7 @@ pub mod diagnostics;
 pub mod display;
 pub mod files;
 pub mod general;
+pub mod general_appearance;
 pub mod mouse;
 pub mod performance;
 pub mod shortcuts;

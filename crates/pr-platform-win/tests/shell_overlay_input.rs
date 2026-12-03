@@ -16,7 +16,7 @@ use overlay_main_window_fixture::{FAR_AWAY, InputRig, MenuAnswer};
 use pr_app::input::primitives::PointD;
 use pr_app::overlay::tools_menu::TOOLS_IDS;
 use pr_platform_win::shell_overlay::messages::OverlayInput;
-use pr_platform_win::shell_overlay::native::{VK_RETURN, VK_SPACE, VK_TAB};
+use pr_platform_win::shell_overlay::native::{VK_ESCAPE, VK_RETURN, VK_SPACE, VK_TAB};
 use pr_platform_win::shell_overlay::overlay::state::OverlayButton;
 
 const VK_A: i32 = 0x41;
@@ -253,15 +253,15 @@ fn keyboard_tab_walks_the_buttons_and_leaves_after_the_last() {
     assert!(!rig.overlay.has_keyboard_focus());
 }
 
-// new: tab_always_swallows_unless_repeating
+// new (P-XX, UI finding #3): was tab_always_swallows_unless_repeating (C# quirk, contract Q4); now the Tab that leaves the toolbar goes to the image.
 #[test]
-fn tab_always_swallows_unless_repeating() {
+fn tab_is_swallowed_only_while_the_focus_stays_in_the_toolbar() {
     let rig = rig();
     for _ in 0..4 {
         assert!(rig.overlay.key_down(VK_TAB, false, false));
     }
-    // The fifth Tab moves the focus out of the toolbar and is still swallowed (C# quirk, contract Q4).
-    assert!(rig.overlay.key_down(VK_TAB, false, false));
+    // The fifth Tab moves the focus out of the toolbar and is NOT swallowed any more.
+    assert!(!rig.overlay.key_down(VK_TAB, false, false));
     assert!(!rig.overlay.has_keyboard_focus());
     // Auto-repeat without focus is left to the image.
     assert!(!rig.overlay.key_down(VK_TAB, false, true));
@@ -645,4 +645,17 @@ fn pointer_down_on_a_disabled_button_is_swallowed_without_pressing_it() {
     rig.overlay.set_button_enabled_for_tests(OverlayButton::Fit, true);
     assert!(rig.overlay.pointer_down(point));
     assert_eq!(rig.overlay.pressed_button(), Some(OverlayButton::Fit));
+}
+
+// new (P-XX, UI finding #3): Escape gives the keyboard back to the image, so Space/Enter are not trapped by a focused toolbar button.
+#[test]
+fn escape_releases_the_toolbar_focus_and_space_then_reaches_the_image() {
+    let rig = rig();
+    assert!(!rig.overlay.key_down(VK_ESCAPE, false, false)); // no focus: the image gets Escape
+    rig.overlay.key_down(VK_TAB, false, false);
+    assert!(rig.overlay.has_keyboard_focus());
+    assert!(rig.overlay.key_down(VK_ESCAPE, false, false));
+    assert!(!rig.overlay.has_keyboard_focus());
+    assert!(!rig.overlay.key_down(VK_SPACE, false, false));
+    assert!(rig.log().is_empty(), "no toolbar button may run");
 }

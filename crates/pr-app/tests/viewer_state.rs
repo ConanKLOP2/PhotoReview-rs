@@ -13,7 +13,7 @@
 
 use pr_app::viewmodels::viewer_state::{
     ACTUAL_SIZE_ZOOM, MAX_STEP_ZOOM, MIN_STEP_ZOOM, ViewerChanges, ViewerProperty, ViewerState, ViewerUpdate,
-    calculate_display_size, calculate_step_zoom,
+    calculate_display_size, calculate_relative_step_zoom, calculate_step_zoom,
 };
 use pr_app::viewport::fit::FitViewer;
 use pr_app::viewport::types::ViewerStretchMode;
@@ -154,9 +154,10 @@ fn calculate_step_zoom_never_moves_against_the_step_direction() {
     }
 }
 
-// C#: ViewerStateTests.ZoomIn_AboveStepRange_KeepsClickZoom
+// C#: ViewerStateTests.ZoomIn_AboveStepRange_KeepsClickZoom. UI/UX finding #4: the step range is now the whole zoom range (C# stopped at 400 %), so
+// 800 % is the end (zoom in does nothing) and one step down is a relative step (800 % / 1.25), no longer the jump to 400 %.
 #[test]
-fn zoom_in_above_step_range_keeps_click_zoom() {
+fn zoom_in_at_the_top_of_the_range_keeps_click_zoom() {
     let mut state = ViewerState::new();
     state.set_zoom(8.0);
 
@@ -164,10 +165,10 @@ fn zoom_in_above_step_range_keeps_click_zoom() {
     assert_eq!(state.zoom(), 8.0);
 
     state.zoom_out();
-    assert_eq!(state.zoom(), 4.0);
+    assert_close(state.zoom(), 6.4, "one relative step down from 800 %");
 }
 
-// C#: ViewerStateTests.ZoomIn_And_ZoomOut_StepCorrectly
+// C#: ViewerStateTests.ZoomIn_And_ZoomOut_StepCorrectly. UI/UX finding #4: the clamps are the whole zoom range, 10 % and 800 % (C#: 25 % and 400 %).
 #[test]
 fn zoom_in_and_zoom_out_step_correctly() {
     let mut state = ViewerState::new();
@@ -178,20 +179,59 @@ fn zoom_in_and_zoom_out_step_correctly() {
     state.zoom_out();
     assert_eq!(state.zoom(), 1.0);
 
-    // zooming out repeatedly clamps at 0.25
-    for _ in 0..10 {
+    // zooming out repeatedly clamps at 0.10
+    for _ in 0..20 {
         state.zoom_out();
     }
-    assert_eq!(state.zoom(), 0.25);
+    assert_eq!(state.zoom(), 0.10);
 
-    // zooming in repeatedly clamps at 4.0
-    for _ in 0..20 {
+    // zooming in repeatedly clamps at 8.0
+    for _ in 0..40 {
         state.zoom_in();
     }
-    assert_eq!(state.zoom(), 4.0);
+    assert_eq!(state.zoom(), 8.0);
 }
 
-// C#: ViewerStateTests.WheelZoom_PositiveAndNegative_StepsCorrectly
+// UI/UX finding #4 (no C# test): a step is relative, so one notch is the same visual change at 12 % and at 350 %, and in then out comes back.
+#[test]
+fn relative_step_zoom_is_the_same_ratio_at_every_zoom_and_reversible() {
+    for current in [0.2, 1.0, 3.5] {
+        assert_close(
+            calculate_relative_step_zoom(current, 0.25).unwrap(),
+            current * 1.25,
+            "up",
+        );
+        assert_close(
+            calculate_relative_step_zoom(current, -0.25).unwrap(),
+            current / 1.25,
+            "down",
+        );
+        let up = calculate_relative_step_zoom(current, 0.10).unwrap();
+        assert_close(calculate_relative_step_zoom(up, -0.10).unwrap(), current, "in then out");
+    }
+    // the 40 MP photo that fits at 12 %: the first notch is 13 %, no longer the jump to 37 %
+    assert_close(
+        calculate_relative_step_zoom(0.12, 0.10).unwrap(),
+        0.132,
+        "first notch from 12 %",
+    );
+}
+
+// UI/UX finding #4: the range reaches MIN_ZOOM and MAX_ZOOM, lands on them exactly, and does nothing past them or against the direction.
+#[test]
+fn relative_step_zoom_reaches_the_whole_range_and_stops_at_its_ends() {
+    assert_eq!(calculate_relative_step_zoom(7.0, 0.25), Some(8.0));
+    assert_eq!(calculate_relative_step_zoom(0.11, -0.25), Some(0.10));
+    assert_eq!(calculate_relative_step_zoom(8.0, 0.25), None);
+    assert_eq!(calculate_relative_step_zoom(0.10, -0.25), None);
+    // a zoom below the floor (cannot be set, but a stale value must not be enlarged by a zoom-out)
+    assert_eq!(calculate_relative_step_zoom(0.05, -0.25), None);
+    // 25 % was the old floor: the wheel now continues below it
+    assert!(calculate_relative_step_zoom(0.25, -0.25).unwrap() < 0.25);
+    assert!(calculate_relative_step_zoom(f64::NAN, 0.25).unwrap().is_nan());
+}
+
+// C#: ViewerStateTests.WheelZoom_PositiveAndNegative_StepsCorrectly (1.25 = 1.0 * (1 + 0.25) holds for the relative step too)
 #[test]
 fn wheel_zoom_positive_and_negative_steps_correctly() {
     let mut state = ViewerState::new();

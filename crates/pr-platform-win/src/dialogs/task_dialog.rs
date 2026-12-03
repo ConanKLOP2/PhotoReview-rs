@@ -9,9 +9,11 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Controls::{TASKDIALOG_COMMON_BUTTON_FLAGS, TASKDIALOG_FLAGS, TASKDIALOG_NOTIFICATIONS};
 use windows::core::{HRESULT, PCWSTR};
 
+use pr_app::misc::app_log::AppLog;
+
 use crate::host::pending_panic;
 use crate::win32::comctl::{self, TDF_ALLOW_DIALOG_CANCELLATION};
-use crate::win32::messages::IDCANCEL;
+use crate::win32::messages::{IDCANCEL, IDNO};
 use crate::win32::structs::{Hwnd, new_task_dialog_config, to_utf16z};
 
 /// C# `TaskDialogKind`: decides the buttons and the icon (the same as `WpfDialogService`).
@@ -21,8 +23,11 @@ pub enum TaskDialogKind {
     Confirmation,
     /// OK and the information icon.
     Information,
-    /// OK and the WARNING icon (the WPF `ShowError` used `MessageBoxImage.Warning`).
+    /// OK and the ERROR icon (red cross): a failure, something did not happen. C# (and the WPF `ShowError`) used the warning icon here, so a
+    /// failed move looked like a notice (P-XX, ui b3 #21).
     Error,
+    /// OK and the WARNING icon (yellow triangle): a notice such as a refused input. What `Error` showed before P-XX (ui b3 #21).
+    Warning,
 }
 
 /// C# `TdnCreated`: the `TDN_CREATED` notification (the dialog exists, is not shown yet).
@@ -32,18 +37,36 @@ pub const TDN_CREATED: u32 = 0;
 pub fn common_buttons(kind: TaskDialogKind) -> u32 {
     match kind {
         TaskDialogKind::Confirmation => comctl::TDCBF_YES_BUTTON | comctl::TDCBF_NO_BUTTON,
-        TaskDialogKind::Information | TaskDialogKind::Error => comctl::TDCBF_OK_BUTTON,
+        TaskDialogKind::Information | TaskDialogKind::Error | TaskDialogKind::Warning => comctl::TDCBF_OK_BUTTON,
     }
 }
 
-/// The main icon of a kind as the 16-bit `MAKEINTRESOURCE` value: `Information` -> `TD_INFORMATION_ICON` (`0xFFFD`), `Error` -> `TD_WARNING_ICON` (`0xFFFF`),
+/// The main icon of a kind as the 16-bit `MAKEINTRESOURCE` value: `Information` -> `TD_INFORMATION_ICON` (`0xFFFD`), `Error` -> `TD_ERROR_ICON` (`0xFFFE`),
+/// `Warning` -> `TD_WARNING_ICON` (`0xFFFF`),
 /// `Confirmation` -> `0` (no icon). The C# `nint` constants `-3` / `-1` are NOT passed as they are (D-W8B3-2: see `win32::comctl::task_dialog::task_dialog_indirect`).
 pub fn main_icon(kind: TaskDialogKind) -> u16 {
     match kind {
         TaskDialogKind::Confirmation => 0,
         TaskDialogKind::Information => 0xFFFD,
-        TaskDialogKind::Error => 0xFFFF,
+        TaskDialogKind::Error => 0xFFFE,
+        TaskDialogKind::Warning => 0xFFFF,
     }
+}
+
+/// The `nDefaultButton` of a kind: `Confirmation` -> `IDNO`, so a reflexive Enter or Space (or a key repeat) answers "No" to a question that
+/// deletes, clears or retries something; the others `0` (the dialog's own default, the only OK button). C# set no default, which made "Yes" (the
+/// first button) the Enter target (P-XX, ui b3 #14).
+pub fn default_button(kind: TaskDialogKind) -> i32 {
+    match kind {
+        TaskDialogKind::Confirmation => IDNO,
+        TaskDialogKind::Information | TaskDialogKind::Error | TaskDialogKind::Warning => 0,
+    }
+}
+
+/// The log line of a `show` that could not show a dialog (P-XX, ui b3 #22: C# kept the reason in `last_failure` and nobody read it, so the
+/// message the user should have seen vanished without a trace). Pure, so it is tested.
+pub fn failure_log_text(kind: TaskDialogKind, title: &str, message: &str, reason: &str) -> String {
+    format!("Task dialog ({kind:?}) could not be shown: {reason}. Title: \"{title}\". Message: \"{message}\"")
 }
 
 /// C# `ITaskDialogPort`: `Show` returns the id of the pressed button (`IDYES`, `IDNO`, `IDOK`, `IDCANCEL`); closing with X, Esc or Alt+F4 returns `IDCANCEL`.
@@ -90,7 +113,9 @@ impl TaskDialogPort for NativeTaskDialogPort {
     fn show(&self, owner: Hwnd, title: &str, message: &str, kind: TaskDialogKind) -> i32 {
         *self.last_failure.borrow_mut() = None;
         if !comctl::task_dialog::is_available() {
-            *self.last_failure.borrow_mut() = Some("TaskDialogIndirect is missing (comctl32 v5)".to_owned());
+            let reason = "TaskDialogIndirect is missing (comctl32 v5)";
+            *self.last_failure.borrow_mut() = Some(reason.to_owned());
+            AppLog::global().error(&failure_log_text(kind, title, message, reason), None);
             return IDCANCEL;
         }
 
@@ -100,6 +125,7 @@ impl TaskDialogPort for NativeTaskDialogPort {
         config.hwndParent = HWND(owner as *mut c_void);
         config.dwFlags = TASKDIALOG_FLAGS(TDF_ALLOW_DIALOG_CANCELLATION as i32);
         config.dwCommonButtons = TASKDIALOG_COMMON_BUTTON_FLAGS(common_buttons(kind) as i32);
+        config.nDefaultButton = default_button(kind);
         config.pszWindowTitle = PCWSTR(title_buffer.as_ptr());
         config.pszContent = PCWSTR(message_buffer.as_ptr());
         config.Anonymous1.pszMainIcon = PCWSTR(main_icon(kind) as usize as *const u16);
@@ -112,7 +138,9 @@ impl TaskDialogPort for NativeTaskDialogPort {
         match result {
             Ok(result) => result.button,
             Err(error) => {
-                *self.last_failure.borrow_mut() = Some(error.to_string());
+                let reason = error.to_string();
+                *self.last_failure.borrow_mut() = Some(reason.clone());
+                AppLog::global().error(&failure_log_text(kind, title, message, &reason), None);
                 IDCANCEL
             }
         }

@@ -461,6 +461,44 @@ fn the_view_list_button_gets_hover_too() {
     assert!(!rig.overlay.with_status(|status| status.view_list().is_hot));
 }
 
+#[test]
+fn apply_theme_keeps_keyboard_focus_hover_and_pressed_state_of_the_buttons() {
+    // Rust-only: the theme change rebuilds the toolbar; the focus, the hover and the press must survive it.
+    let rig = rig();
+    rig.move_to(button_center(&rig, OverlayButton::Fit));
+    assert_eq!(hot(&rig), [false, false, true, false]);
+    // A press clears the keyboard focus, so the focus is set afterwards.
+    rig.overlay.pointer_down(button_center(&rig, OverlayButton::Fit));
+    assert!(rig.overlay.key_down(0x09, false, false), "Tab focuses the first button");
+    assert!(
+        rig.overlay.key_down(0x09, false, false),
+        "Tab focuses the second button"
+    );
+
+    rig.overlay.apply_theme();
+
+    rig.overlay.with_toolbar(|toolbar| {
+        assert_eq!(toolbar.focused_index(), Some(1));
+        let [open_folder, settings, fit, tools] = toolbar.buttons();
+        assert_eq!(
+            [
+                open_folder.is_focused,
+                settings.is_focused,
+                fit.is_focused,
+                tools.is_focused
+            ],
+            [false, true, false, false]
+        );
+        assert_eq!(
+            [open_folder.is_hot, settings.is_hot, fit.is_hot, tools.is_hot],
+            [false, false, true, false]
+        );
+        assert!(fit.is_pressed);
+    });
+    // Enter still clicks the focused button.
+    assert!(rig.overlay.key_down(0x0D, false, false));
+}
+
 // Model ----------------------------------------------------------------------------------------------------------------
 
 // C#: ShellOverlayBehaviorTests.Model_DrivesVisibilityTextAndFontOfEveryPanel
@@ -519,8 +557,8 @@ fn model_drives_visibility_text_and_font_of_every_panel() {
 }
 
 #[test]
-fn the_info_layer_holds_the_four_panels_in_order_under_the_expected_id() {
-    // new: constructor wiring (C# `InfoLayer.Add(Status).Add(FolderInfo).Add(ZoomIndicator).Add(CapturePair)`, host order layer then toolbar).
+fn the_info_layer_holds_the_four_panels_in_order_then_the_rust_centre_message() {
+    // new: constructor wiring (C# `InfoLayer.Add(Status).Add(FolderInfo).Add(ZoomIndicator).Add(CapturePair)`, host order layer then toolbar). Rust adds the centre message panel last (UI findings #6/#8), so the C# indices 0 to 3 stay.
     let rig = rig();
     let ids: Vec<String> = rig.overlay.with_info_layer(|layer| {
         assert_eq!(layer.base().id(), "InfoOverlayHost");
@@ -532,7 +570,8 @@ fn the_info_layer_holds_the_four_panels_in_order_under_the_expected_id() {
             "StatusPanel",
             "FolderInfoPanel",
             "ZoomIndicatorPanel",
-            "CapturePairBadge"
+            "CapturePairBadge",
+            "CenterMessagePanel"
         ]
     );
     assert!(rig.overlay.with_toolbar(|t| t.base().is_visible));

@@ -9,4 +9,4 @@ pub mod layout;
 pub mod paint;
 pub mod state;
 
-pub use state::{ScrollBarColors, ScrollBarOptions, ShellScrollBars};
+pub use state::{ScrollBarColors, ScrollBarOptions, ScrollBarPalette, ShellScrollBars, thumb_shape_for};

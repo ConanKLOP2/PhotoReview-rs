@@ -80,6 +80,16 @@ pub fn is_busy(content: &RecoveryContent) -> bool {
     content.restore.busy.get()
 }
 
+/// P-XX (ui b3 #15): the cue of a refused close while a retry runs (X, Esc, Alt+F4 or Close). C# refused silently, so the user clicked again and may have
+/// taken the dialog for frozen. Returns `true` when the close is refused; `beep` is called then and only then (the system sound in the dialog, a recorder in
+/// the test).
+pub fn feedback_if_close_refused(can_close: bool, beep: impl FnOnce()) -> bool {
+    if !can_close {
+        beep();
+    }
+    !can_close
+}
+
 /// C# `SetBusy(busy)` (lines 769-780), called AFTER the presenter call returned (never inside its callback, D-W8B5-603): `busy` flag; nothing more when the
 /// window is `0`; `actions::update_buttons`; `win32::api::set_cursor(load_system_cursor(cursor_id(busy)))` (an `Err` of the load is ignored, nothing to free) so the cursor changes at once, not at the next `WM_SETCURSOR`.
 pub fn apply_busy(content: &RecoveryContent, dialog: &NativeDialog, busy: bool) {
@@ -256,5 +266,27 @@ pub fn on_retry_finished(
         AfterNotice::Close => dialog.close(),
         AfterNotice::Recheck => super::actions::start_checks(content, dialog),
         AfterNotice::Nothing => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::feedback_if_close_refused;
+
+    #[test]
+    fn refused_close_while_a_retry_runs_gives_feedback_once() {
+        // New test (ui b3 #15, P-XX): C# refused the close silently.
+        let beeps = Cell::new(0);
+        assert!(feedback_if_close_refused(false, || beeps.set(beeps.get() + 1)));
+        assert_eq!(beeps.get(), 1);
+    }
+
+    #[test]
+    fn allowed_close_gives_no_feedback() {
+        let beeps = Cell::new(0);
+        assert!(!feedback_if_close_refused(true, || beeps.set(beeps.get() + 1)));
+        assert_eq!(beeps.get(), 0);
     }
 }
