@@ -106,6 +106,8 @@ struct WorkerState {
     wake: Condvar,
     /// Set once the thread was started (under the queue lock).
     started: Mutex<bool>,
+    /// Runs on the worker thread before its first item (the platform raises the priority there).
+    thread_start: Option<fn()>,
 }
 
 /// See the module docs. `Clone` shares the same queue and thread.
@@ -134,7 +136,19 @@ impl NavigationStatWorker {
         }
     }
 
-    /// C# `NavigationStatWorker.Shared`: the process-wide worker used by the image presenter.
+    /// A worker like [`new`](Self::new) whose thread runs `thread_start` before its first item. C# raises its thread to
+    /// `AboveNormal` there; `pr-core` makes no such OS call, so the platform crate supplies the function. It must not panic.
+    pub fn with_thread_start(thread_start: fn()) -> Self {
+        Self {
+            state: Arc::new(WorkerState {
+                thread_start: Some(thread_start),
+                ..WorkerState::default()
+            }),
+        }
+    }
+
+    /// C# `NavigationStatWorker.Shared`: the default worker of the image presenter, at normal priority (the application
+    /// composition passes `pr_platform_win::thread_priority::navigation_stat_worker` instead).
     pub fn shared() -> &'static NavigationStatWorker {
         static SHARED: OnceLock<NavigationStatWorker> = OnceLock::new();
         SHARED.get_or_init(NavigationStatWorker::new)
@@ -186,8 +200,13 @@ impl NavigationStatWorker {
             let state = Arc::clone(&self.state);
             let spawned = std::thread::Builder::new()
                 .name("PhotoReview navigation stat".to_owned())
-                // C# runs this thread at AboveNormal; the App layer may raise it.
-                .spawn(move || worker_loop(&state));
+                .spawn(move || {
+                    // C# runs this thread at AboveNormal: see `with_thread_start`.
+                    if let Some(thread_start) = state.thread_start {
+                        thread_start();
+                    }
+                    worker_loop(&state);
+                });
             if spawned.is_err() {
                 // Could not start a thread: allow a later `run` to retry; the queued item stays queued.
                 *lock(&self.state.started) = false;
