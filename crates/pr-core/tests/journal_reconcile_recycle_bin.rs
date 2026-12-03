@@ -1,6 +1,6 @@
 //! P-331 (owner decision 2026-11-03): the startup reconcile of a single Recycle whose source is gone confirms the item in
-//! the Recycle Bin before it writes Committed. Different from C# `ReconcileOne` (R15 trusts "source gone") until the C#
-//! branch `feat/reconcile-recycle-bin-check` merges; the C# twin tests are `OperationJournalTests.ReconcileRecycle*Bin*`.
+//! the Recycle Bin before it writes Committed. Equal to C# since #540; #542 skips the bin for a permanent entry. (Was: until the C#
+//! branch `feat/reconcile-recycle-bin-check` merged.) The C# twin tests are `OperationJournalTests.ReconcileRecycle*Bin*`.
 //! The bin is `FakeRecycleBin` (never the real one, AGENTS.md).
 
 use std::io;
@@ -257,4 +257,46 @@ fn reconcile_recycle_without_wired_bin_trusts_source_gone_as_before() {
 
     assert_eq!(reconciled.len(), 1);
     assert_eq!(reconciled[0].state, JournalState::Committed);
+}
+
+#[test]
+fn reconcile_recycle_permanent_and_source_gone_is_committed_without_asking_the_bin() {
+    // C#: OperationJournalTests.ReconcileRecycle_PermanentAndSourceGone_IsCommittedWithoutAskingTheBin (#542)
+    let w = World::new(true);
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&asked);
+    w.bin.set_contains_hook(Some(Arc::new(move |_| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Some(io::Error::other("the bin must not be asked"))
+    })));
+    let mut entry = prepared_recycle("perm", PHOTO, 5, at(0));
+    entry.permanent = Some(true);
+    w.journal.append(&entry).expect("append");
+
+    let reconciled = w.reconcile();
+
+    assert_eq!(reconciled.len(), 1);
+    assert_eq!(reconciled[0].state, JournalState::Committed);
+    assert_eq!(reconciled[0].error, None);
+    assert_eq!(reconciled[0].permanent, Some(true));
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn reconcile_recycle_permanent_with_source_still_present_is_failed() {
+    // A permanent delete that did not happen is never confirmed (C# checks `FileExists(source)` first).
+    let w = World::new(true);
+    w.disk.add_file_at(PHOTO, b"12345", at(0));
+    let mut entry = prepared_recycle("perm", PHOTO, 5, at(0));
+    entry.permanent = Some(true);
+    w.journal.append(&entry).expect("append");
+
+    let reconciled = w.reconcile();
+
+    assert_eq!(reconciled.len(), 1);
+    assert_eq!(reconciled[0].state, JournalState::Failed);
+    assert_eq!(
+        reconciled[0].error_code.as_deref(),
+        Some(SOURCE_STILL_EXISTS_AFTER_RECOVERY)
+    );
 }
