@@ -639,7 +639,7 @@ fn check_phase_names(case: &Value) -> Result<(), String> {
     }
 }
 
-/// Replays every `perf-stats` golden case. A panic in one case (for example a `todo!()` in a function of another unit)
+/// Replays every `perf-stats` golden case. A panic in one case
 /// is recorded as that case's failure, so the report lists every case that disagrees.
 // C#: PerfAnalyzeTests (NearestRank/Decile/GroupSummary), BenchmarkStatisticsEdgeTests, PerfAnalyzeHardeningTests
 #[test]

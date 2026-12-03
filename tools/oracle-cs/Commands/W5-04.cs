@@ -5,7 +5,7 @@ using PhotoReview.Imaging.Raw.Tiff;
 // Everything used here is public (NefContainerReader, RawContainerInfo, EmbeddedPreview, ExifBlock, SourceRawHeaderSource), so no
 // InternalsVisibleTo is needed. The header source is the PRODUCTION SourceRawHeaderSource over a MemoryStream / FileStream, so the
 // 64 KiB block charging and the 8 MiB budget are the real ones and "bytes_read" is its TotalBytesRead.
-// Corpus files (op "read-corpus") live in <tests/fixtures>/<corpus_dir> (default tests/fixtures/raw-corpus, gitignored;
+// Corpus files (op "read-corpus") live in <tests/fixtures>/<corpus_dir> (default tests/fixtures/raw-corpus, gitignored);
 // env PHOTOREVIEW_RS_RAW_CORPUS overrides the directory. A missing file fails the run unless
 // the case says "optional": true, in which case the golden holds { present: false } and the Rust test skips it.
 
