@@ -9,7 +9,6 @@
 //! [`SettingsPresenter::finish_update_check`] (UI thread). No future, no runtime.
 
 use std::fmt;
-use std::os::windows::process::CommandExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
@@ -32,6 +31,7 @@ use super::load::SettingsPresenter;
 use crate::localization::language_options::{self, LanguageOption};
 use crate::localization::translation_problems;
 use crate::misc::app_log::AppLog;
+use crate::misc::explorer::explorer_command;
 use crate::presenters::action_list_json::{self, ActionListJsonError};
 use crate::presenters::settings_field_map::{FieldContext, bindings};
 use crate::presenters::settings_form_state::SettingsFormState;
@@ -476,10 +476,10 @@ impl SettingsPresenter {
         }
     }
 
-    /// C# static `TryStartExplorer(arguments)`: starts `explorer.exe` with the arguments passed RAW (Explorer parses its own quotes).
+    /// C# static `TryStartExplorer(arguments)`: starts `explorer.exe` (full path, [`explorer_command`]) with the arguments passed RAW.
     /// `None` on success, else the error text. No test starts a process (C# has none either).
     pub fn try_start_explorer(arguments: &str) -> Option<String> {
-        match std::process::Command::new("explorer.exe").raw_arg(arguments).spawn() {
+        match explorer_command(arguments).spawn() {
             // The child is Explorer itself; there is nothing to wait for.
             Ok(child) => {
                 drop(child);

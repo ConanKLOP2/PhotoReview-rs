@@ -66,6 +66,10 @@ pub mod wic;
 #[cfg(windows)]
 pub mod dark_title_bar;
 
+// Rust-only: DLL search hardening applied by the exe at start-up.
+#[cfg(windows)]
+pub mod dll_search;
+
 // Rust-only: the appearance (theme) option on Windows (module docs inside).
 #[cfg(windows)]
 pub mod appearance;

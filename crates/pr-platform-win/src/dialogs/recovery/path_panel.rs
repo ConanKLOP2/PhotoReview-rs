@@ -3,8 +3,8 @@
 //! Unit W8-18u. Contract: `contracts/W8-18u.md`.
 //! Read-only: the only OS effects are the clipboard seam and Explorer (`/select,"file"` or `"nearest existing folder"`); nothing here writes a file.
 use std::cell::{Cell, RefCell};
-use std::process::Command;
 
+use pr_app::misc::explorer::explorer_command;
 use pr_app::presenters::recovery_filter::RecoveryTone;
 use pr_app::presenters::recovery_presentation::RecoveryPathView;
 use pr_app::presenters::recovery_window::RecoveryDetails;
@@ -424,13 +424,8 @@ pub fn show_in_explorer(content: &RecoveryContent, dialog: &NativeDialog, path: 
     }
 }
 
-/// C# `StartExplorer(arguments)`: `explorer.exe` with the argument string passed VERBATIM (`std::os::windows::process::CommandExt::raw_arg`: the quotes of
+/// C# `StartExplorer(arguments)`: `explorer.exe` (full path, `pr_app::misc::explorer`) with the argument string passed VERBATIM (`raw_arg`: the quotes of
 /// `/select,"C:\a b\x.jpg"` must reach Explorer unchanged); the child is not waited for. A failed spawn is `Err(e.to_string())`.
 pub fn start_explorer(arguments: &str) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-    Command::new("explorer.exe")
-        .raw_arg(arguments)
-        .spawn()
-        .map(drop)
-        .map_err(|e| e.to_string())
+    explorer_command(arguments).spawn().map(drop).map_err(|e| e.to_string())
 }
