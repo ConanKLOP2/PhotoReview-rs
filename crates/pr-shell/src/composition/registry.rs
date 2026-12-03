@@ -692,7 +692,7 @@ impl SharedServices {
     /// Some(decoder_factory()?), current_backend, log: Some(log()), source_bytes_cache: source_bytes_policy()?.cache().cloned(), cache_ram_percent: Some(s.image_cache_ram_percent),
     /// preload_window: Some(PreloadWindow::from_settings(&s)), source_reader: Some(source_reader()), raw_full_decoder: libraw available ? Some(LibRawDecoder::new(codec, libraw_api,
     /// memory_info)) : None, is_raw_full_decode_enabled: raw_support_enabled && raw_full_decode == OnZoom (live), physical_memory_bytes: physical_memory_bytes(), file_system:
-    /// Some(file_system()), clock: Some(clock()), ..PreviewServiceConfig::new(..) })` with `s = settings_store().current()` read ONCE (the capacity, percent and window apply after a restart,
+    /// Some(file_system()), clock: Some(clock()), spawner: Some(PriorityThreadSpawner), ..PreviewServiceConfig::new(..) })` with `s = settings_store().current()` read ONCE (the capacity, percent and window apply after a restart,
     /// Q-AR6/Q-R19). Resolving it reads the settings: call it only after they are loaded.
     pub fn preview_service(&self) -> Result<Arc<PreviewImageService>, RegistryError> {
         self.inner.preview_service.get_or_try_init(|| {
@@ -736,6 +736,8 @@ impl SharedServices {
             config.physical_memory_bytes = self.physical_memory_bytes();
             config.file_system = Some(self.file_system());
             config.clock = Some(self.clock());
+            // C# raises the viewer and original decode threads to AboveNormal.
+            config.spawner = Some(Arc::new(pr_platform_win::thread_priority::PriorityThreadSpawner));
             let raw_enabled_store = self.settings_store();
             if pr_libraw::availability::probe().available {
                 config.raw_full_decoder = Some(Arc::new(

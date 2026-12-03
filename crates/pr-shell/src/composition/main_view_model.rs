@@ -204,7 +204,7 @@ impl IPreloadController for FeedPreloadController {
 ///    apply_initial_view_mode: bridge.apply_initial_view(viewport_size_source().viewport_size(), &settings_store().current()), on_presented: host.observer.on_presented(path),
 ///    take_viewer_zoom_change: bridge.take_viewer_zoom_change })` (the C# `ApplyInitialView` static is `PresentationBridge::apply_initial_view`, already ported by 08a).
 /// 4. `ImagePresenter::new(ImagePresenterDeps { clock, preview_service, thumbnail_cache, preload, hasher: file_hash_service, metrics, session_store: Some(..), session_writer: Some(..),
-///    sink, file_system: Some(..), on_presented_hook: None, ui_scheduler: Some(host.ui_scheduler), busy_retry_delay: None, runner: Some(host.runner), stat_worker: None, wake,
+///    sink, file_system: Some(..), on_presented_hook: None, ui_scheduler: Some(host.ui_scheduler), busy_retry_delay: None, runner: Some(host.runner), stat_worker: Some(thread_priority::navigation_stat_worker()), wake,
 ///    indicator_delay: None }, CompareViewModel::new(&format_context))`.
 /// 5. `FolderLoadCoordinator::new(FolderLoadDeps { clock, explorer_order, file_system, session_store, settings_store, session_writer: Some(..), latest_explorer:
 ///    Some(explorer_snapshot()), worker: Arc::new(MainWorkerPort::new(runner, inbox.clone(), MainEvent::FolderLoad)), log, perf: None })`.
@@ -306,7 +306,7 @@ pub fn create_main_view_model(
             ui_scheduler: Some(host.ui_scheduler.clone()),
             busy_retry_delay: None,
             runner: Some(host.runner.clone()),
-            stat_worker: None,
+            stat_worker: Some(pr_platform_win::thread_priority::navigation_stat_worker().clone()),
             wake: host.wake,
             indicator_delay: None,
         },

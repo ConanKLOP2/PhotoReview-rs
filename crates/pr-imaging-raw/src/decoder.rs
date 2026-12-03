@@ -575,21 +575,18 @@ impl RawDecoder {
             }
         } else {
             (
-                Arc::<[u8]>::from(self.read_preview_range(
-                    &path,
-                    preview.offset,
-                    count,
-                    key.length,
-                    request.priority,
-                )?),
+                self.read_preview_range(&path, preview.offset, count, key.length, request.priority)?,
                 i64::from(count),
             )
         };
+        // An already tagged preview keeps its buffer (possibly the range cache's own entry); only an insertion allocates.
         let bytes: Arc<[u8]> = if preview.color_space == crate::PreviewColorSpace::AdobeRgb {
-            Arc::from(
-                crate::registry::ensure_adobe_rgb_profile(bytes.to_vec())
-                    .map_err(|e| self.localize_corrupt(header_error_to_decode_error(e)))?,
-            )
+            match crate::registry::insert_missing_adobe_rgb_profile(&bytes)
+                .map_err(|e| self.localize_corrupt(header_error_to_decode_error(e)))?
+            {
+                Some(tagged) => Arc::from(tagged),
+                None => bytes,
+            }
         } else {
             bytes
         };
@@ -617,7 +614,7 @@ impl RawDecoder {
         count: i32,
         expected_length: i64,
         priority: SourceReadPriority,
-    ) -> Result<Vec<u8>, DecodeError> {
+    ) -> Result<Arc<[u8]>, DecodeError> {
         let mut stream = self
             .source_reader
             .open_source(std::path::Path::new(path), priority, 1024 * 1024)
@@ -639,10 +636,12 @@ impl RawDecoder {
         stream
             .seek(std::io::SeekFrom::Start(offset as u64))
             .map_err(DecodeError::Io)?;
-        let mut bytes = vec![0; size];
+        // Read straight into the shared buffer the inner decoder receives (one allocation, no `Vec` -> `Arc` copy).
+        let mut bytes: Arc<[u8]> = std::iter::repeat_n(0u8, size).collect();
+        let buffer = Arc::get_mut(&mut bytes).expect("a freshly collected Arc has one owner");
         let mut at = 0;
         while at < size {
-            match std::io::Read::read(&mut stream, &mut bytes[at..]) {
+            match std::io::Read::read(&mut stream, &mut buffer[at..]) {
                 Ok(0) => break,
                 Ok(n) => at += n,
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
@@ -790,7 +789,8 @@ mod tests {
     use std::sync::Mutex;
 
     use pr_core::abstractions::{ReadSeek, SourceReadPriority, SourceReader};
-    use pr_imaging::decode_types::{DecodeRequest, DecodedImageView, ImageInfo};
+    use pr_imaging::cache::source_bytes::SourceBytesCache;
+    use pr_imaging::decode_types::{DecodeBox, DecodeRequest, DecodedImageView, ImageInfo};
     use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 
     use super::{CachedRaw, EnglishRawDecoderTexts, RawDecoder, RawDecoderOptions, RawInfoKey, file_identity_changed};
@@ -966,7 +966,7 @@ mod tests {
             .read_preview_range("memory.dng", 0, 7, 7, SourceReadPriority::Viewer)
             .expect("the in-memory preview range should be read");
 
-        assert_eq!(bytes, b"preview");
+        assert_eq!(&*bytes, b"preview");
         assert_eq!(
             *reader.requested_buffer_size.lock().expect("buffer mutex"),
             Some(1024 * 1024)
@@ -981,7 +981,7 @@ mod tests {
             .read_preview_range("memory.dng", 0, 13, 13, SourceReadPriority::Viewer)
             .expect("the full-file range is within bounds");
 
-        assert_eq!(bytes, b"entire source");
+        assert_eq!(&*bytes, b"entire source");
     }
 
     #[test]
@@ -992,7 +992,7 @@ mod tests {
             .read_preview_range("memory.dng", 0, 7, 7, SourceReadPriority::Viewer)
             .expect("Interrupted should be retried until the range is complete");
 
-        assert_eq!(bytes, b"preview");
+        assert_eq!(&*bytes, b"preview");
     }
 
     #[test]
@@ -1004,5 +1004,109 @@ mod tests {
             .expect_err("PermissionDenied must be propagated");
 
         assert!(matches!(error, DecodeError::Io(ref io_error) if io_error.kind() == io::ErrorKind::PermissionDenied));
+    }
+
+    /// Records the `bytes` of the request, then fails (the test only inspects the hand-off).
+    #[derive(Default)]
+    struct CapturingDecoder {
+        bytes: Mutex<Option<Arc<[u8]>>>,
+    }
+
+    impl ImageDecoder for CapturingDecoder {
+        fn decode(&self, request: &DecodeRequest) -> Result<Arc<dyn DecodedImageView>, DecodeError> {
+            *self.bytes.lock().expect("bytes mutex") = request.bytes.clone();
+            Err(DecodeError::Canceled)
+        }
+
+        fn read_info(&self, _: &str) -> Result<ImageInfo, DecodeError> {
+            unreachable!("decode_preview does not read image info")
+        }
+    }
+
+    /// (cached range, bytes the inner decoder received, cache entry after the decode).
+    type HandOff = (Arc<[u8]>, Arc<[u8]>, Arc<[u8]>);
+
+    /// Runs `decode_preview` for an Adobe RGB preview that is the whole file, with the range cache primed. Returns the
+    /// cached range, the bytes the inner decoder received and the cache entry afterwards.
+    fn adobe_rgb_hand_off(name: &str, jpeg: &[u8]) -> HandOff {
+        let path = std::env::temp_dir().join(format!("pr-raw-adobe-{name}-{}.dng", std::process::id()));
+        std::fs::write(&path, jpeg).expect("write the test file");
+        let (length, ticks) = super::stat_file(path.to_str().expect("utf-8 temp path")).expect("stat the test file");
+        let count = i32::try_from(jpeg.len()).expect("small test file");
+        let cache = Arc::new(SourceBytesCache::new(1024 * 1024, 0, None).expect("positive capacity"));
+        let cached = cache
+            .get_or_read_range(&path, length, ticks, 0, count, SourceReadPriority::Viewer)
+            .expect("prime the range cache");
+        let inner = Arc::new(CapturingDecoder::default());
+        let decoder = RawDecoder::with_options(
+            inner.clone(),
+            RawDecoderOptions {
+                source_bytes_cache: Some(cache.clone()),
+                ..RawDecoderOptions::default()
+            },
+        );
+        let preview = EmbeddedPreview::new(
+            0,
+            0,
+            i64::from(count),
+            EmbeddedPreviewKind::Jpeg,
+            1,
+            1,
+            PreviewColorSpace::AdobeRgb,
+        );
+        let info = RawContainerInfo {
+            format: RawFormat::Dng,
+            sensor_width: 1,
+            sensor_height: 1,
+            orientation: 1,
+            previews: vec![preview.clone()],
+            exif_blocks: Vec::<ExifBlock>::new(),
+        };
+        let key = RawInfoKey {
+            path: path.to_string_lossy().into_owned(),
+            length,
+            last_write_utc_ticks: ticks,
+        };
+        let request = DecodeRequest::with_box(&path, DecodeBox::UNBOUNDED);
+        let result = decoder.decode_preview(&request, &info, &key, &preview);
+        let after = cache
+            .try_get_range(&path, length, ticks, 0, count)
+            .expect("valid range")
+            .expect("the range stays cached");
+        std::fs::remove_file(&path).expect("remove the test file");
+        assert!(matches!(result, Err(DecodeError::Canceled)));
+        let received = inner.bytes.lock().expect("bytes mutex").take().expect("inner bytes");
+        (cached, received, after)
+    }
+
+    #[test]
+    fn adobe_rgb_preview_with_icc_profile_is_handed_over_without_a_copy() {
+        // C# RawJpegIccProfile.EnsureAdobeRgbProfile returns the same array for an already tagged JPEG.
+        let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE2, 0x00, 0x0E];
+        jpeg.extend_from_slice(&crate::registry::ICC_IDENTIFIER);
+        jpeg.extend_from_slice(&[0xFF, 0xD9]);
+
+        let (cached, received, after) = adobe_rgb_hand_off("tagged", &jpeg);
+
+        assert!(Arc::ptr_eq(&cached, &received));
+        assert!(Arc::ptr_eq(&cached, &after));
+        assert_eq!(&*received, jpeg.as_slice());
+    }
+
+    #[test]
+    fn adobe_rgb_preview_without_icc_profile_gets_one_and_leaves_the_cache_untouched() {
+        let jpeg = [0xFF, 0xD8, 0xFF, 0xD9];
+
+        let (cached, received, after) = adobe_rgb_hand_off("untagged", &jpeg);
+
+        // FF D8 | FF E2 | 01 86 (16 + 374) | identifier | 01 01 | profile | rest of the input.
+        let mut expected = vec![0xFF, 0xD8, 0xFF, 0xE2, 0x01, 0x86];
+        expected.extend_from_slice(&crate::registry::ICC_IDENTIFIER);
+        expected.extend_from_slice(&[1, 1]);
+        expected.extend_from_slice(crate::registry::adobe_rgb_profile());
+        expected.extend_from_slice(&[0xFF, 0xD9]);
+        assert_eq!(&*received, expected.as_slice());
+        assert!(Arc::ptr_eq(&cached, &after));
+        assert_eq!(&*after, jpeg.as_slice());
     }
 }

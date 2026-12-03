@@ -90,6 +90,9 @@ pub mod explorer_order_provider;
 pub mod physical_memory;
 #[cfg(windows)]
 pub mod shell_integration;
+/// Above-normal priority for the viewer / original decode threads and the navigation stat thread (C# `ThreadPriority.AboveNormal`).
+#[cfg(windows)]
+pub mod thread_priority;
 
 #[cfg(windows)]
 pub mod natural_comparer;
