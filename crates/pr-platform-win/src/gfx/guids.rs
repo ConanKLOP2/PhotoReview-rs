@@ -80,8 +80,7 @@ mod tests {
     };
     use windows::core::{GUID, Interface};
 
-    // C#: D2DSmokeTests (every IID in GraphicsGuids is exercised; a wrong character turns a test red). Written with the contract,
-    // so the table is proven; the W8-11f porter keeps it and adds the rest of the test plan.
+    // C#: D2DSmokeTests (every IID in GraphicsGuids is exercised; a wrong character turns a test red).
     #[test]
     fn all_table_equals_the_windows_rs_interface_ids() {
         let expected: [(&str, GUID); 27] = [

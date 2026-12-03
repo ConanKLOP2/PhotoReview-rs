@@ -17,8 +17,7 @@
 //! | `draw` | 18k | `DrawOwnerItem`, the `WM_CTLCOLOR*` answers (brushes), `WM_SETCURSOR` |
 //! | `result` | 18k | `Cleanup`, `WM_CLOSE`, `DeleteObject` |
 //!
-//! Lead-owned index (this file is final: it declares the submodules and re-exports the public surface only). Do NOT write `core::` paths in this file: `core` is
-//! also the name of the first submodule (use `std::`).
+//! Do NOT write `core::` paths in this file: `core` is also the name of the first submodule (use `std::`).
 
 pub mod core;
 pub mod dpi;

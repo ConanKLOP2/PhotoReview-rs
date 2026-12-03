@@ -565,9 +565,4 @@ impl Built {
     pub fn title(&self) -> String {
         crate::shell_window_fixture::window_text(self.shell.hwnd())
     }
-
-    /// The root folder of the view model's files (for tests that need a real path).
-    pub fn root_path(&self) -> &Path {
-        self.root.path()
-    }
 }

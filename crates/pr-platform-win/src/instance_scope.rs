@@ -1355,7 +1355,6 @@ mod tests {
         assert!(attempts.get(name).copied().unwrap_or_default() >= expected && !result.timed_out());
     }
 
-    // Mutation lane I killers (docs/reviews/PLATFORM-NATIVE-I-MUT-2026-11-21.md).
     #[test]
     fn blank_prefix_error_displays_its_message() {
         // C# twin: InstanceScopeGapTests.Constructor_BlankPrefixOrNullHandler_Throws (message text).

@@ -521,7 +521,6 @@ fn while_the_track_is_held_a_thumb_that_arrives_under_the_cursor_is_not_hovered_
     let thumb = rig.layout().vertical.thumb;
     assert!(500.0 >= thumb.y && 500.0 < thumb.bottom());
 
-    // Kills the `dragging || paging` guard mutants of `hovered_thumb_axis` (paging half).
     assert_eq!(rig.bars().hovered_thumb_axis(), None);
     assert_eq!(color_of_vertical(&rig.draw()), ScrollBarColors::THUMB);
     rig.up(995.0, 500.0);

@@ -4,7 +4,7 @@
 //! client corner) and [`draw`] paints the canvas panel, the two cell borders (lime green when selected, `#555555` otherwise) and the two uniform images
 //! (C# `CompareLayer.Draw`). Images go through `pr_app::viewing::image_layer::try_draw` and the GPU cache, keyed by `PixelBuffer::id()` (INV-1).
 //!
-//! UI thread only. Every C# `Math.Max`/`Math.Min` keeps its .NET NaN semantics (a NaN operand wins), so the porter writes the two private helpers
+//! UI thread only. Every C# `Math.Max`/`Math.Min` keeps its .NET NaN semantics (a NaN operand wins): see the private helpers
 //! `net_max`/`net_min` (the `pr_app` ones are private).
 
 use pr_app::input::primitives::{PointD, RectD, SizeD};

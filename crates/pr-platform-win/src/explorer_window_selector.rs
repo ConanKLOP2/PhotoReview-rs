@@ -20,6 +20,7 @@ pub(crate) enum LocationReadError {
     /// A window closed or does not expose the browser interface: skip without logging.
     Unavailable,
     /// An unexpected error: log and continue.
+    #[allow(dead_code)] // only the test crates construct it
     Other(Box<dyn Error + Send + Sync>),
 }
 

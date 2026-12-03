@@ -15,8 +15,6 @@
 //! | `actions` | 18u | `UpdateButtons`, `Enable`, `IsEnabled`, `OnCommand`, `StartChecks`, `IRecoveryCheckView`, the completion pump (new), `Confirm`, `Notify` |
 //! | `restore` | 18v | `RetryAsync`, `SetBusy`, `OnRowsChangedByPresenter`, `Alive` |
 //! | `dismiss` | 18v | `Dismiss` |
-//!
-//! Lead-owned: the submodule declarations below are final. The slice files own their own `*State` structs.
 
 pub mod actions;
 pub mod dismiss;

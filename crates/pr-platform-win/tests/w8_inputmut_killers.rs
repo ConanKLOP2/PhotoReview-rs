@@ -7,8 +7,6 @@ use pr_platform_win::shell_input::native::{
     is_extended_key, is_key_repeat, low_word, signed_high_word, signed_low_word,
 };
 
-// Mutants: shell_input/native.rs:125:33 and :130:41 (& -> | / ^),
-// :130:34 (>> -> <<), :125/:130/:135 (constant return), :135:23 (& -> | / ^).
 #[test]
 fn signed_words_preserve_each_boundary_independently_of_the_other_word_and_upper_bits() {
     let words = [

@@ -31,7 +31,7 @@ pub(super) struct MetricsState {
 
 impl MetricsState {
     /// `dpi = 96`, fonts `0`, `avg_char_width = 6`, `line_height = 15`.
-    #[allow(dead_code)] // The 18h constructor still initializes fields inline; a later slice will use this constructor.
+    #[allow(dead_code)] // no caller: `NativeDialog::with_chrome` initialises the fields inline
     pub(super) fn new() -> Self {
         Self {
             dpi: Cell::new(96),

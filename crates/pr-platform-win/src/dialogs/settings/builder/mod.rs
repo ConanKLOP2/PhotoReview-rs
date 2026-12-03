@@ -7,8 +7,6 @@
 //!
 //! WP-35 GD3: a page DECLARES its controls with the builder in reading order (= Tab order) and gets their ids back; the frame creates the dialog template from
 //! `items()`, measures and places the controls with the layout elements in dialog units, so long Vietnamese strings wrap instead of being cut.
-//!
-//! Lead-owned index (this file is final: it declares the four submodules only).
 
 pub mod groups;
 pub mod inputs;

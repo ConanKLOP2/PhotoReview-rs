@@ -152,24 +152,22 @@ pub fn main_window_icons_of_process(pid: u32) -> Option<(bool, bool)> {
 }
 
 /// `WM_MOUSEMOVE` at the client point with the left button reported as held (`wParam = MK_LBUTTON` when `left_down`): a thumb drag between a `post_left_button(down)` and a `post_left_button(up)`.
-/// Slice S3 of W8-20b.
 pub fn post_mouse_move_with_buttons(hwnd: Hwnd, client_x: i32, client_y: i32, left_down: bool) -> bool {
     post(hwnd, WM_MOUSEMOVE, usize::from(left_down), point(client_x, client_y))
 }
 
-/// `WM_COMMAND` with `wParam = command_id` (`IDOK` 1, `IDCANCEL` 2, a control id) and `lParam = 0` posted to a dialog. Slice S5 of W8-20b.
+/// `WM_COMMAND` with `wParam = command_id` (`IDOK` 1, `IDCANCEL` 2, a control id) and `lParam = 0` posted to a dialog.
 pub fn post_command(dialog: Hwnd, command_id: u16) -> bool {
     post(dialog, WM_COMMAND, usize::from(command_id), LPARAM(0))
 }
 
 /// `TDM_CLICK_BUTTON` (`WM_USER + 102`) with `wParam = button_id` posted to a `TaskDialogIndirect` window: the documented way to press one of its common buttons (`IDYES` 6, `IDNO` 7, `IDOK` 1...).
-/// A plain `WM_COMMAND` closes only the default button of such a dialog. Unit W8-17e (native fixes).
+/// A plain `WM_COMMAND` closes only the default button of such a dialog.
 pub fn post_task_dialog_button(dialog: Hwnd, button_id: u16) -> bool {
     post(dialog, WM_USER + 102, usize::from(button_id), LPARAM(0))
 }
 
 /// The first VISIBLE window of the thread that owns `owner` whose `GetWindow(GW_OWNER)` is `owner` (`EnumThreadWindows` of the thread from `GetWindowThreadProcessId(owner)`); `None` when there is none.
-/// Slice S5 of W8-20b.
 pub fn first_window_owned_by(owner: Hwnd) -> Option<Hwnd> {
     // SAFETY: Only queries the owner thread; no output pointer is needed.
     let thread = unsafe { GetWindowThreadProcessId(native(owner), None) };
@@ -186,13 +184,13 @@ pub fn first_window_owned_by(owner: Hwnd) -> Option<Hwnd> {
     (search.found != 0).then_some(search.found)
 }
 
-/// `IsWindowEnabled` (a modal dialog disables its owner). Slice S5 of W8-20b.
+/// `IsWindowEnabled` (a modal dialog disables its owner).
 pub fn is_window_enabled(hwnd: Hwnd) -> bool {
     // SAFETY: Query only; Windows validates the handle.
     unsafe { IsWindowEnabled(native(hwnd)).as_bool() }
 }
 
-/// `SetDlgItemTextW(dialog, item_id, text)`; `false` when the OS refused. Slice S5 of W8-20b.
+/// `SetDlgItemTextW(dialog, item_id, text)`; `false` when the OS refused.
 pub fn set_dialog_item_text(dialog: Hwnd, item_id: i32, text: &str) -> bool {
     if text.contains('\0') {
         return false;
@@ -202,7 +200,7 @@ pub fn set_dialog_item_text(dialog: Hwnd, item_id: i32, text: &str) -> bool {
     unsafe { SetDlgItemTextW(native(dialog), item_id, PCWSTR(wide.as_ptr())).is_ok() }
 }
 
-/// `IsWindowEnabled(GetDlgItem(dialog, item_id))`; `false` when the control does not exist (the Benchmark "Cancel run" button is enabled while a run is in flight). Unit W8-20b S5.
+/// `IsWindowEnabled(GetDlgItem(dialog, item_id))`; `false` when the control does not exist (the Benchmark "Cancel run" button is enabled while a run is in flight).
 pub fn is_dialog_item_enabled(dialog: Hwnd, item_id: i32) -> bool {
     // SAFETY: Query only; Windows validates both handles.
     unsafe {
@@ -229,7 +227,7 @@ unsafe extern "system" fn count_owned(hwnd: HWND, param: LPARAM) -> BOOL {
     BOOL(1)
 }
 
-/// How many visible windows of the thread of `owner` have `owner` as their `GW_OWNER` (the C# `OwnedWindows(uiThread, main).Count`). Unit W8-20b S5.
+/// How many visible windows of the thread of `owner` have `owner` as their `GW_OWNER` (the C# `OwnedWindows(uiThread, main).Count`).
 pub fn count_windows_owned_by(owner: Hwnd) -> usize {
     // SAFETY: Only queries the owner thread.
     let thread = unsafe { GetWindowThreadProcessId(native(owner), None) };

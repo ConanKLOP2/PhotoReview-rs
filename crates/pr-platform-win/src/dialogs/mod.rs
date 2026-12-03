@@ -1,7 +1,4 @@
 //! Native dialogs and the settings UI (Wave 8 B5; port of `PhotoReview.Shell.Win32/Dialogs` and `Native`).
-//!
-//! Lead-owned list of submodules so the unit groups of B5 never edit this file in parallel; each group replaces
-//! only the placeholder files it owns.
 
 pub mod action_profiles;
 pub mod benchmark;

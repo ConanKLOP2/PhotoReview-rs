@@ -9,8 +9,6 @@
 //! constructor, `OnInitialized`, columns, `OnClosed`, language change, the grid rebuild and sort, and ALL of the layout (`layout.rs`, `state.rs`); 18s = the notifications
 //! and row colours of the grid, the profile list text, the commands, the run driver and the `IBenchmarkView` implementation (`results.rs`, `run.rs`). `state.rs` holds the
 //! one `impl DialogContent`; its hooks delegate to inherent methods that `results.rs` and `run.rs` add to `BenchmarkContent`.
-//!
-//! Lead-owned index (this file is final: it declares the submodules and re-exports the public surface only).
 
 pub mod layout;
 pub mod results;

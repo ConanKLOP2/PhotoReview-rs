@@ -99,9 +99,7 @@ const BLANK_ARGUMENT_MESSAGE: &str = "The value cannot be an empty string or com
 /// .NET `OverflowException` message of a failing `checked` operation.
 const CHECKED_OVERFLOW_MESSAGE: &str = "Arithmetic operation resulted in an overflow.";
 
-// ---------------------------------------------------------------------------------------------------------------
 // The decoder
-// ---------------------------------------------------------------------------------------------------------------
 
 /// `WicDirectDecoder`: decodes through WIC COM directly. Stateless apart from its three seams, so one instance is shared
 /// by every thread (`Send + Sync`, like every `ImageDecoder`); each call builds and releases its own WIC objects.
@@ -416,9 +414,7 @@ fn blank_argument(parameter: &str) -> DecodeError {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Source stream adapter (SourceReader -> W4-11a ComStream)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// The opened source as a W4-11a [`StreamBackend`] (C# hands the `Stream` from `ISourceReader.OpenSource` to
 /// `ManagedIStream`). Read-only: `write_all` / `set_len` fail with `ErrorKind::Unsupported` (C# `NotSupportedException`
@@ -654,9 +650,7 @@ impl StreamBackend for SourceStreamBackend {
 /// `ERROR_INVALID_PARAMETER`: what .NET `FileStream.Seek` reports for a target before 0.
 const ERROR_INVALID_PARAMETER: i32 = 87;
 
-// ---------------------------------------------------------------------------------------------------------------
 // Pure decisions (all `pub` so the integration tests can reach them; C# `internal` + InternalsVisibleTo)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// C# `ToIntSize(uint, uint)`: both sides `<= i32::MAX` -> `Ok((w, h))`; else `Err(InvalidData)` with message
 /// `"WIC reported image dimensions beyond the supported range: {width}x{height}"` (localized key
@@ -955,9 +949,7 @@ pub fn color_chain_failure(error: DecodeError) -> DecodeError {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // COM steps (private; built on super::interop helpers, which count and release every reference)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// A failed `windows` crate call as the C# exception (`WicError::from_windows`: code 0 becomes `E_FAIL`).
 fn com_error(error: &windows::core::Error) -> DecodeError {
@@ -1227,9 +1219,7 @@ impl fmt::Debug for ColorTransformChain {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // W4-11d seams over the WIC objects of this call (borrowed views; the reader is a counted `Com`)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// The frame as `exif_reader::FrameMetadata` (C# `WicExifReader.ReadFrameMetadata(frame, ..)`).
 struct FrameView<'a>(&'a IWICBitmapFrameDecode);

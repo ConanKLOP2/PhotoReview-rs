@@ -218,10 +218,8 @@ pub struct BenchmarkContent {
     /// C# `_initialFolder`.
     pub(super) initial_folder: String,
     /// C# `_pickFolder`.
-    // The folder picker is consumed by the sibling run unit when its command handlers are implemented.
     pub(super) pick_folder: PickFolderFn,
     /// C# `_openInExplorer`.
-    // The explorer callback is consumed by the sibling run unit when its presenter view is implemented.
     pub(super) open_in_explorer: OpenInExplorerFn,
     /// C# `_textsApplied`: `OnInitialized` ran to its end.
     pub(super) texts_applied: Cell<bool>,

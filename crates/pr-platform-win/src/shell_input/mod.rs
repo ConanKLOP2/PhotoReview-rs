@@ -1,5 +1,5 @@
-//! `pr_platform_win::shell_input`: the Win32 input layer of `PhotoReview.Shell.Win32/Input` (Wave 8 unit 14, batch B4: W8-14a to W8-14d). Lead-owned
-//! index (D-W8B1-4). Baseline `d92d6aae`.
+//! `pr_platform_win::shell_input`: the Win32 input layer of `PhotoReview.Shell.Win32/Input` (Wave 8 unit 14, batch B4: W8-14a to W8-14d).
+//! Baseline `d92d6aae` (D-W8B1-4).
 //!
 //! | file | unit | C# |
 //! |---|---|---|

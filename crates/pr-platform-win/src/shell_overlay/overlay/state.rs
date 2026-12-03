@@ -310,8 +310,6 @@ pub struct ShellOverlay {
     pub(super) on_command_failed: Option<CommandFailedHandler>,
     pub(super) on_menu_failed: Option<MenuFailedHandler>,
     pub(super) timestamp: Box<dyn Fn() -> i64>,
-    #[allow(dead_code)] // kept for symmetry with the timers' own copy; the C# options carried it
-    pub(super) ticks_per_second: i64,
     /// `Rc::new_cyclic` handle for the frame handler.
     pub(super) weak_self: Weak<ShellOverlay>,
     /// Re-entrancy guard of `dispose` (C# `_disposed` is checked first in every entry point; this one makes `dispose` and `Drop` idempotent).
@@ -425,7 +423,6 @@ impl ShellOverlay {
             on_command_failed,
             on_menu_failed,
             timestamp: timestamp.unwrap_or_else(|| Box::new(qpc_now)),
-            ticks_per_second,
             weak_self: weak.clone(),
             disposing: Cell::new(false),
         });

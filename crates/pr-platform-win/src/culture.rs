@@ -9,8 +9,7 @@
 //! `"vi"`, `"fil"` for Filipino is the three-letter code .NET reports as is).
 //!
 //! The same file holds the two services `MainViewModel` formats dates with (`FormatContextSource::to_local_time` and `FormatContext::dates`): `utc_to_local` and
-//! `WindowsDateText`. `shell_startup::locale` (W8-17c) has the same Win32 calls inside `WindowsRecoveryTimeFormatter`, but private and shaped for another trait; the porter reuses its
-//! helpers if 17c made them `pub`, else repeats the few calls (open question O4). No `unsafe` outside the small safe wrappers, each with a `// SAFETY:` comment (a live `u16`
+//! `WindowsDateText`. `shell_startup::locale` (W8-17c) has the same Win32 calls inside `WindowsRecoveryTimeFormatter`, but private and shaped for another trait, so this file repeats the few calls. No `unsafe` outside the small safe wrappers, each with a `// SAFETY:` comment (a live `u16`
 //! buffer of `LOCALE_NAME_MAX_LENGTH` and the returned length bounding the read). An API failure gives `UiCulture::invariant()` / `None`.
 use pr_app::localization::service::CultureLookup;
 use pr_app::viewmodels::format::context::DateText;

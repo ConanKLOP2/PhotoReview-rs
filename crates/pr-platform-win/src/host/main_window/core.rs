@@ -86,8 +86,6 @@ pub type SharedViewModel = Rc<RefCell<MainViewModel>>;
 /// Identifies one live main window in the UI-thread registry (D-W8B4M-6). Posted `Send` actions carry the id, never an `Rc`.
 pub type MainWindowId = u64;
 
-// ---- options -------------------------------------------------------------------------------------------------------------------------------------
-
 /// Typed bag for the option records that other units own (`SettingsStore`, `IZoomPromptService`, `ShellInputEnvironment` of 14c; `KeepWarmOptions`,
 /// `KeepWarmWork`, `FrameLogPath`, `KeepWarmTimestamp` of 16d). C# had one record with all of them; the owning unit inserts ONE value of its own type and
 /// reads it back in its `register_*` (D-W8B4M-5). At most one value per type.
@@ -172,8 +170,7 @@ impl Default for MainWindowOptions {
 
 // ---- seams to other units' types ---------------------------------------------------------------------------------------------------------------
 
-/// `ViewportContent` is owned by 16h (`shell_viewing::viewport_controller`); the window only re-exports it (D-W8B4X-2). The interim twin and the
-/// `MainViewport` trait of the first 13g draft are gone: 16h is ported BEFORE this unit, so the window holds the concrete `Rc<ViewportController>`.
+/// `ViewportContent` is owned by 16h (`shell_viewing::viewport_controller`); the window only re-exports it (D-W8B4X-2).
 pub use crate::shell_viewing::viewport_controller::ViewportContent;
 
 /// What the composition root's factory gets to build the `ViewportController`: the window collaborators it needs and the two window-owned callbacks of the C#
@@ -206,8 +203,7 @@ pub type ViewportFactory = Box<dyn FnOnce(ViewportCallbacks) -> Rc<ViewportContr
 /// A hub image handler: the new image (`None` = empty folder or compare) and C# `isFileChange`. The type is 16i's `ImageChangedHandler` (D-W8B4X-2).
 pub type HubImageHandler = ImageChangedHandler;
 
-/// `ShellPresentationHub` (W8-16i, `shell_viewing::presentation_sink`), the members the window calls. INTERIM trait (16i implements it for the hub, or the lead
-/// replaces `Rc<dyn PresentationHubPort>` by `Rc<ShellPresentationHub>`). The hub calls `ImageChanged` handlers INSIDE the view model's sink replay, i.e. while
+/// `ShellPresentationHub` (W8-16i, `shell_viewing::presentation_sink`), the members the window calls. The hub calls `ImageChanged` handlers INSIDE the view model's sink replay, i.e. while
 /// the view model is borrowed: the window's handler therefore only QUEUES the image and `apply_changes` handles it after the borrow is gone (D-W8B4M-7).
 pub trait PresentationHubPort {
     /// C# `CurrentImage`.
@@ -273,8 +269,6 @@ pub trait RenderSurfaceFactoryHook {
 /// The GPU image cache of the window: the budgeted policy cache over the Direct2D backend (W8-12f/12g).
 pub type WindowImageCache = D2dGpuImageCache<ResourcesBitmapDevice>;
 
-// ---- errors -----------------------------------------------------------------------------------------------------------------------------------------
-
 /// What the window's own calls can fail with (C# `ObjectDisposedException`, `InvalidOperationException`, and the surface creation errors).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MainWindowError {
@@ -325,8 +319,6 @@ impl From<HostError> for MainWindowError {
         Self::Host(error)
     }
 }
-
-// ---- construction arguments --------------------------------------------------------------------------------------------------------------------
 
 /// The collaborators of the C# constructor `ShellMainWindow(window, dispatcher, frameClock, viewModel, sizeSource, hub, cloak, placementStore,
 /// placementNative, displayClock, log, mark, options)` (13 positional parameters; `displayClock`, `placementStore` and `placementNative` moved into the
@@ -723,8 +715,6 @@ impl StripeScheduler for DispatcherStripeScheduler {
     }
 }
 
-// ---- the window ---------------------------------------------------------------------------------------------------------------------------------------
-
 /// All state of the main window (C# `ShellMainWindow` fields of every partial). `Rc`-shared with the closures of the window events; the closures hold a
 /// `Weak` (same rule as `ShellWindowInner`, D-W8B3H-18). Fields are `pub(super)` for the feature files of this module; other units use the accessors of
 /// `impl MainWindow` / `impl MainWindowInner` below.
@@ -891,7 +881,7 @@ impl MainWindowInner {
 
     /// C# `RegisterFeatures()` (lines 130-137). ORDER IS BEHAVIOUR: scroll bars BEFORE input (the bars' mouse handler must see the press before the
     /// image does), then input, windowing, context menu, keep-warm. Each unit adds exactly ONE line at the end; on a merge conflict keep all lines
-    /// (the C# rule). Lines of units that are not on master are comments until they merge.
+    /// (the C# rule).
     pub(super) fn register_features(&self) {
         self.register_scroll_bars(); // 13i: BEFORE input (the bars' mouse handler must see the press first)
         self.register_input(); // 14c

@@ -21,8 +21,6 @@
 //! | `page_layout` | 19m | `OnScroll`, `LayoutPage`, `UpdateScrollBar`, `SetScroll`, `ScrollByBar`, `ScrollByWheel`, `EnsureVisible` (780-793, 1281-1410) |
 //! | `surface` | 19m | `StaticTextColor`, `PageSurface` (1412-1416, 1424-1512) |
 //! | `close` | 19m | `OnClosed` (440-462) |
-//!
-//! Lead-owned index (this file is final: it declares the submodules and re-exports the public surface only).
 
 pub mod apply;
 pub mod close;

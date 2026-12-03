@@ -1,5 +1,5 @@
 //! `pr_platform_win::host`: the window host of `PhotoReview.Shell.Win32/Hosting` (Wave 8 unit 13, batch B3: W8-13a to W8-13f; the main window
-//! W8-13g to 13k is batch B4). Lead-owned index (D-W8B1-4). Baseline `d92d6aae`.
+//! W8-13g to 13k is batch B4). Baseline `d92d6aae` (D-W8B1-4).
 //!
 //! Frame clocks (`frame_clock`, `swap_chain_clock`), the shell window contracts and icons (`contracts`, `icons`, `native`), the message loop
 //! (`message_loop`, `pending_panic`), the UI dispatcher (`ui_dispatcher`) and the window procedure plus the shell window (`wndproc`, `shell_window`).

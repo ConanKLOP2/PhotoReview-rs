@@ -1,9 +1,6 @@
 //! Port of `PhotoReview.Imaging/Caching/WicImageEncoder.cs` and `Caching/WicCacheImageReader.cs` (C# baseline d92d6aae):
 //! WIC JPEG/PNG encoding of a [`PixelBuffer`] for the disk cache, and decoding of an in-memory cache payload straight
-//! into a new [`PixelBuffer`] (Q-CACHE-IO, WP-04). PARITY: see contracts/drafts-w4/W4-11e.
-//!
-//! Target path: `crates/pr-platform-win/src/wic/cache_image.rs` (lead adds `pub mod cache_image;` and `pub mod scaler;` to
-//! `crates/pr-platform-win/src/wic/mod.rs`, `pub mod wic;` to `lib.rs`, and `pr-imaging` to `pr-platform-win/Cargo.toml`).
+//! into a new [`PixelBuffer`] (Q-CACHE-IO, WP-04). PARITY: see contracts/W4-11e.md.
 //!
 //! Layout of this file: constants and pure decisions first (no `unsafe`, unit-testable without WIC), the public API
 //! second (thin: validation, then the native seam), the `native` module last (the only `unsafe`, one `// SAFETY:` per
@@ -19,10 +16,7 @@ use pr_core::catalog::explorer_types::Guid;
 pub use pr_imaging::decode_types::DecodeBox;
 pub use pr_imaging::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Constants (byte-identical to C#; GUIDs are in .NET `Guid.ToByteArray()` order, like every `Guid` of pr-core).
-// If W4-11a (`wic::interop`) already exports these GUIDs, import them from there and delete the duplicates (D28).
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// `GUID_ContainerFormatJpeg` `19e4a5aa-5662-4fc5-a0c0-1758028e1057`.
 pub const CONTAINER_FORMAT_JPEG: Guid = Guid([
@@ -118,9 +112,7 @@ pub const PROPBAG2_TYPE_DATA: u32 = 1;
 /// The JPEG option name WIC reads.
 pub const IMAGE_QUALITY_PROPERTY: &str = "ImageQuality";
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Pure decisions (no WIC, no unsafe)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// C# `WicImageEncoder.SourceFormat(layout)`: `Pbgra32` => 32bppPBGRA, everything else => 32bppBGR.
 pub fn source_format(layout: PixelLayout) -> Guid {
@@ -378,9 +370,7 @@ pub fn bgrx32_to_bgr24(source: &[u8], destination: &mut [u8]) -> Result<(), Dest
     Ok(())
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Public API (thin: validate, then the native seam)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// Errors of [`encode_jpeg`] / [`encode_png`].
 #[derive(Debug)]
@@ -517,9 +507,7 @@ pub fn decode(
     native::decode_payload(encoded, layout, decode_box, expected_width, expected_height)
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Native seam: the only `unsafe` of this file (W4-11a wrappers; one `// SAFETY:` per block)
-// ---------------------------------------------------------------------------------------------------------------------
 
 pub(crate) mod native {
     use super::{

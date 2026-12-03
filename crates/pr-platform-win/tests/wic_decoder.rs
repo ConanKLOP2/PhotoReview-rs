@@ -1,9 +1,8 @@
 #![cfg(windows)]
-//! Red ports of the WIC-free half of `WicDirectDecoder` (C# baseline d92d6aae, `PhotoReview.Imaging/Decoding/Wic/WicDirectDecoder.cs`).
+//! Ports of the WIC-free half of `WicDirectDecoder` (C# baseline d92d6aae, `PhotoReview.Imaging/Decoding/Wic/WicDirectDecoder.cs`).
 //!
 //! Every test here calls a pure `pub fn` of `pr_platform_win::wic::decoder` (or only reads committed files), so the file runs on any
-//! Windows machine without WIC. Until the porter fills the bodies, the stub's `todo!()` makes the calling tests fail: that is the
-//! red state of W4-11c. Tests that need real WIC decodes live in `wic_decoder_native.rs` and `wic_decoder_buffers.rs`.
+//! Windows machine without WIC (W4-11c). Tests that need real WIC decodes live in `wic_decoder_native.rs` and `wic_decoder_buffers.rs`.
 //!
 //! Golden inputs: `tests/golden/wic-direct-internals.json` (pure, not ignored) and `tests/golden/wic-direct-fixtures.json`
 //! (manifest: every committed fixture's SHA-256 must match; this one passes in the normal run).

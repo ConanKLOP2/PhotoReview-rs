@@ -1,4 +1,4 @@
-//! Red tests (W8-16a, test porter) for `pr_platform_win::shell_viewing::frame_log`: the port of
+//! Tests (W8-16a) for `pr_platform_win::shell_viewing::frame_log`: the port of
 //! `PhotoReview.Shell.Win32/Viewing/FrameLog.cs` (baseline `d92d6aae`, WP21-STALL).
 //!
 //! Ported from `tests/PhotoReview.Shell.Tests/Viewing/FrameLogTests.cs` (8 tests, same names in snake_case, each with a
@@ -8,8 +8,6 @@
 //!
 //! Every temp file is unique (`temp_dir` + pid + nanos) and removed by [`TempFile`], which runs after the log is dropped.
 //! The unopenable-path tests use a directory that does not exist; no test asserts on the temp prefix.
-//!
-//! Every test here fails through `todo!()` until the bodies land.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};

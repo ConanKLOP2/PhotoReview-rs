@@ -1,5 +1,5 @@
-//! `pr_platform_win::shell_menus`: the Win32 menus of `PhotoReview.Shell.Win32/Menus` (Wave 8 unit 14, batch B4: W8-14e to W8-14g). Lead-owned index
-//! (D-W8B1-4). Baseline `d92d6aae`.
+//! `pr_platform_win::shell_menus`: the Win32 menus of `PhotoReview.Shell.Win32/Menus` (Wave 8 unit 14, batch B4: W8-14e to W8-14g).
+//! Baseline `d92d6aae` (D-W8B1-4).
 //!
 //! | file | unit | C# |
 //! |---|---|---|

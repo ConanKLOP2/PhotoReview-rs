@@ -1,9 +1,9 @@
-//! Red tests for W4-11e: `wic::scaler` (C# `Pixels/WicPixelScaler.cs`, baseline d92d6aae). Port of the `WicPixelScalerTests` class
+//! Tests for W4-11e: `wic::scaler` (C# `Pixels/WicPixelScaler.cs`, baseline d92d6aae). Port of the `WicPixelScalerTests` class
 //! of `tests/PhotoReview.Imaging.Tests/Pixels/Wp06BridgeSplitTests.cs` (7 tests; `Resize_EqualsWpfScaleTransform` has no Rust
 //! twin: WPF `TransformedBitmap` is dropped, and the golden `fnv` column of `wic-scale-resize` replaces it) plus the golden
 //! tests over `tests/golden/wic-scale-resize.json` (15 cases; inputs in `tests/golden-inputs/wic-scale-resize.json`).
 //!
-//! Every test fails through `todo!()` until the porter implements the bodies. Native tests (they call WIC) are
+//! Native tests (they call WIC) are
 //! `#[ignore = "native: needs WIC"]`; run them with `-- --ignored` on Windows. Pure tests run in the normal suite.
 #![cfg(windows)]
 

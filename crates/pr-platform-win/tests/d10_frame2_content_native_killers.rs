@@ -139,7 +139,6 @@ fn on_dialog_key_consumes_ctrl_tab_and_leaves_plain_tab() {
     );
 }
 
-// Kills 778:9 `Debug::fmt -> Ok(Default::default())`: the output names the type.
 #[test]
 fn debug_names_the_dialog_type() {
     let dialog = fixture::dialog();
@@ -234,7 +233,6 @@ fn cycle_page_moves_forward_and_wraps_backward() {
     });
 }
 
-// Kills 941:9 `is_key_box -> false`, 946:9 `is_key_box_id -> true`/`-> false`, 951:9 `capture_key -> true`/`-> false`.
 #[test]
 #[ignore = "native: needs desktop"]
 fn key_box_queries_and_capture() {

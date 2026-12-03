@@ -16,8 +16,6 @@
 //! | `controls` | 18m | `AdjustListViewCustomDraw` (memory part), `RepaintNow`, `PaintWindow`, `PaintTo`, `Draw`, `Fill`, `Frame`, `WindowText`, `DrawText`, `TextWidth`, `TextHeight`, `UiState`, `DrawPushButton` |
 //! | `widgets` | 18n | `DrawCheckOrRadio`, `DrawComboBox`, `DrawProgress`, `DrawTrackbar` |
 //! | `frame` | 18n | `DrawGroupBox`, `DrawEtched`, `PaintHeaderFiller`, `BorderThickness`, `PaintBorder` |
-//!
-//! Lead-owned index: this file declares the submodules (the porter of 18l fills the bodies below it; 18m and 18n never edit it).
 
 use std::cell::Cell;
 use std::panic::AssertUnwindSafe;

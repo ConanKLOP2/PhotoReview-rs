@@ -23,7 +23,7 @@ pub(super) struct ControlsState {
 
 impl ControlsState {
     /// Both lists empty.
-    #[allow(dead_code)] // The 18h constructor still initializes fields inline; a later slice will use this constructor.
+    #[allow(dead_code)] // no caller: `NativeDialog::with_chrome` initialises the fields inline
     pub(super) fn new() -> Self {
         Self {
             children: RefCell::new(Vec::new()),

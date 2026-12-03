@@ -46,8 +46,6 @@ pub type Lresult = isize;
 /// `INT_PTR` result) of `CreateDialogIndirectParam`. Callers define `unsafe extern "system" fn` items; a panic must never unwind out of one.
 pub type WndProc = unsafe extern "system" fn(hwnd: Hwnd, message: u32, wparam: Wparam, lparam: Lparam) -> Lresult;
 
-// ---- errors ----
-
 /// A Win32 error code: the value of `GetLastError()` read straight after a failed call (C# `Marshal.GetLastPInvokeError()` after a `SetLastError = true`
 /// P/Invoke). `Display`: `Win32 error {code} (0x{code:08X})`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

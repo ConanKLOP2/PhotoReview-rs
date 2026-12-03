@@ -107,8 +107,6 @@ pub fn page_id_base(page_index: i32) -> i32 {
     PAGE_ID_STRIDE.wrapping_mul(page_index.wrapping_add(1))
 }
 
-// ---- options and arguments ---------------------------------------------------------------------------------------------------------------------------
-
 /// The page-owned list of a created window: a page is shared between the frame and its own callbacks (D-W8B5-706).
 pub type PageHandle = Rc<RefCell<Box<dyn SettingsPageView>>>;
 
@@ -209,8 +207,6 @@ impl fmt::Display for SettingsDialogError {
 }
 
 impl std::error::Error for SettingsDialogError {}
-
-// ---- state ---------------------------------------------------------------------------------------------------------------------------------------------
 
 /// The `SettingsDialogOptions` members the content keeps (everything but `pages` and `warnings`, which have their own fields).
 pub(super) struct ContentOptions {
@@ -791,8 +787,6 @@ impl DialogContent for SettingsContent {
         self.on_closed(dialog)
     }
 }
-
-// ---- the handle -----------------------------------------------------------------------------------------------------------------------------------------
 
 /// The Settings window (C# `SettingsDialog`). Cheap to clone; every clone is the same window. Not `Send`. Show it once (`show_modal`).
 #[derive(Clone)]

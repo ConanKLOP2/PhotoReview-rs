@@ -42,11 +42,6 @@ impl FakeTextRenderer {
         self.requests.borrow().clone()
     }
 
-    /// Number of `create_layout` calls so far (C# `Requests.Count`).
-    pub fn request_count(&self) -> usize {
-        self.requests.borrow().len()
-    }
-
     /// Layouts handed out and not yet dropped (C# `Live`).
     pub fn live(&self) -> i64 {
         self.live.get()
