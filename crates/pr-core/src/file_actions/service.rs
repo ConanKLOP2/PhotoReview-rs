@@ -1505,7 +1505,7 @@ fn full_path(path: &str) -> io::Result<String> {
 
 /// `destination_folder.StartsWith(source_folder.TrimEnd('\\') + "\\", OrdinalIgnoreCase)` (`TrimEnd` trims ALL trailing
 /// backslashes; trap T4: no `to_lowercase`).
-fn is_inside_folder(destination_folder: &str, source_folder: &str) -> bool {
+pub(crate) fn is_inside_folder(destination_folder: &str, source_folder: &str) -> bool {
     let prefix = format!("{}\\", source_folder.trim_end_matches('\\'));
     ignore_case_key(destination_folder).starts_with(&ignore_case_key(&prefix))
 }

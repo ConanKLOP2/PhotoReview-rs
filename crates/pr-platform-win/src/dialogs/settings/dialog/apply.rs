@@ -178,15 +178,33 @@ impl SettingsContent {
         }
     }
 
-    /// C# `ImportSettingsFrom(path)` (lines 894 to 905): the presenter's `import_settings_from(path, refresh, ctx)` where `refresh` only RECORDS `p.load_fields()` and returns
+    /// C# `ImportSettingsFrom(path)` (lines 894 to 905): the presenter reads the file once (`begin_settings_import`); when it adds or changes external editors or
+    /// network destinations the user is asked first (`warnings.confirm`, no borrow held; anything but "yes" cancels the import and leaves dialog and values
+    /// untouched; C# never asked). Then `finish_settings_import(pending, true, refresh, ctx)` where `refresh` only RECORDS `p.load_fields()` and returns
     /// `Ok(())` (D-W8B5-906: the pages call `context.presenter().borrow()` while loading, which would panic inside the presenter's `&mut self` call); AFTER the call, the
     /// last recorded state (if any) goes through `load_all` (the failure arm of the presenter refreshes twice; only the last state matters). Then `result.error` ->
     /// `warn(tr::dialog_settings_invalid_title(), error)`; else `result.repairs_notice` -> `warn(tr::dialog_import_settings_title(), notice)`.
     pub fn import_settings_from(&self, dialog: &NativeDialog, path: &Path) {
+        let pending = with_field_context(|ctx| self.presenter.borrow().begin_settings_import(path, ctx));
+        let pending = match pending {
+            Ok(pending) => pending,
+            Err(refused) => {
+                if let Some(error) = refused.error {
+                    self.warn(dialog, &pr_l10n::tr::dialog_settings_invalid_title(), &error);
+                }
+                return;
+            }
+        };
+        if let Some(question) = pending.confirmation()
+            && !self.warnings.confirm(dialog.hwnd(), &question.title, &question.message)
+        {
+            return;
+        }
         let mut refresh = None;
         let result = with_field_context(|ctx| {
-            self.presenter.borrow_mut().import_settings_from(
-                path,
+            self.presenter.borrow_mut().finish_settings_import(
+                pending,
+                true,
                 &mut |presenter| {
                     refresh = Some(presenter.load_fields());
                     Ok(())
