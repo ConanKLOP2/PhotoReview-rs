@@ -1,4 +1,4 @@
-//! Red tests (W8-16a, test porter) for `pr_app::viewing::scaling_policy`: the port of
+//! Tests (W8-16a) for `pr_app::viewing::scaling_policy`: the port of
 //! `PhotoReview.Shell.Win32/Viewing/ScalingPolicy.cs` (baseline `d92d6aae`).
 //!
 //! Ported from `tests/PhotoReview.Shell.Tests/Viewing/ScalingPolicyTests.cs` (6 tests, names in snake_case, each with a
@@ -8,8 +8,6 @@
 //! Golden: `golden_scaling_policy` drives every case of `tests/golden/scaling-policy.json` (17 cases, 12 `choose`, 5
 //! `is_heavy`). The inputs are in `tests/golden-inputs/scaling-policy.json`, joined by case name. Non-finite destination
 //! sizes are the strings "NaN" / "Infinity".
-//!
-//! Every test here fails through `todo!()` until the bodies land.
 
 use std::collections::HashMap;
 
@@ -93,9 +91,7 @@ fn choose_never_panics_on_zero_and_negative_sizes() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden driver: tests/golden/scaling-policy.json
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// `tests/golden-inputs/scaling-policy.json`, keyed by case name.
 fn inputs() -> HashMap<String, Value> {

@@ -9,7 +9,6 @@
 use crate::viewport::types::ViewportSnapshot;
 
 /// C# `ZoomDetailRefreshResult` (ZoomDetailLoader.cs:294). Discriminants equal the C# enum values.
-/// W8-07g (`coordinators::zoom_detail`) re-exports this type instead of defining its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ZoomDetailRefreshResult {
     /// The shown bitmap is already full resolution (or there is no image): nothing to load.

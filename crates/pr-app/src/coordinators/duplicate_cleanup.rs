@@ -1,5 +1,5 @@
 //! Port of `PhotoReview.App.Shared/Coordinators/DuplicateCleanupController.cs` (305 lines): duplicate check, review dialog,
-//! batch recycle, reload, and "Clear cache" (contract `contracts/W8-07f.md`). Target: `coordinators::duplicate_cleanup`.
+//! batch recycle, reload, and "Clear cache" (contract `contracts/W8-07f.md`).
 //!
 //! D-W8-2: the C# `async` methods become event-driven steps. Hashing (`DuplicateFinder::find`), each recycle and the disk-cache
 //! clear run on a [`WorkerPort`]; their results return as [`DuplicateCleanupEvent`]s to `handle_event` on the UI thread. The C#

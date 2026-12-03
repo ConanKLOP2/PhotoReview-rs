@@ -1,7 +1,7 @@
 //! Port tests for W8-04b: `TranslationExport` (I18N L08 "Export strings to translate"), C# `PhotoReview.App/Localization/
 //! TranslationExport.cs` at baseline d92d6aae. C# twins are marked `// C#: TranslationExportTests.<Method>`, the tests with
 //! no C# twin are marked `// new:`. The golden-driven test replays `tests/golden/translation-export.json` (written by the
-//! oracle, never edited here). Red tests: the port panics via `todo!()` until the bodies are implemented.
+//! oracle, never edited here).
 //!
 //! `free_backup_path` and `read_catalogs` are `pub(crate)`, so the backup numbering and the catalog file rules are
 //! checked through [`export`], which is their only caller.
@@ -22,9 +22,7 @@ use pr_l10n::localizer::{Localizer, built_in_english, built_in_english_localizer
 use pr_test_support::{TempRoot, golden};
 use serde_json::Value;
 
-// ---------------------------------------------------------------------------------------------------------------------
 // helpers
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// `TranslationExportTests.Catalog(json)`: `LanguageCatalog.TryParse` must succeed.
 fn parse_catalog(json: &str) -> LanguageCatalog {
@@ -147,9 +145,7 @@ fn write_files(dir: &Path, files: &Value) {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // build_json (C# TranslationExportTests, BuildJson_*)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 // C#: TranslationExportTests.BuildJson_ListsEveryKey_MissingFirstInEnglish_ThenCurrentTranslations_MetaAndNotes
@@ -287,9 +283,7 @@ fn build_json_output_is_a_valid_catalog_for_the_same_language() {
     assert_eq!(catalog.entries().len(), english_count());
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // export (C# TranslationExportTests, Export_*)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 // C#: TranslationExportTests.Export_MergesShippedAndUserFiles_WritesTodoFileTheLoaderIgnores
@@ -424,9 +418,7 @@ fn export_rejects_invalid_code() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // new tests (no C# twin)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 // new: the file is UTF-8 without BOM, LF only, exactly one trailing newline (rule T12).
@@ -626,9 +618,7 @@ fn export_identical_rewrite_creates_no_backup() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // golden: tests/golden/translation-export.json (39 cases: 14 build, 7 export, 12 read_notes, 6 invalid_code)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 // new: golden. Every case of the oracle run is replayed byte for byte.

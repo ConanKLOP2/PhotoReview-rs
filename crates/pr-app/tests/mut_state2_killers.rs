@@ -1,4 +1,4 @@
-//! Mutation killers for `coordinators/presenter/state.rs` (lane cl-mut-state2, from the CL-MUT-MISC survivor list of the X-w9r6-rename-view-retarget row).
+//! Mutation killers for `coordinators/presenter/state.rs`.
 //! Fakes only (kind F), no oracle, no golden, no fixed sleep: every hang guard is a thread plus `mpsc::recv_timeout`, every wait is bounded.
 
 mod support {
@@ -200,7 +200,7 @@ fn wait_for_event_wakes_on_a_worker_completion_and_keeps_reporting_it_until_pump
         let fs = ScriptedFs::new();
         let mut f = fixture_with_fs(&["a.jpg"], &fs);
         // Fast mode runs the preview worker only: in Preview mode the thumbnail worker races it, and its late completion lands in the inbox
-        // after the present ended (is_idle already true), which made the final "consumed by the pump" check flaky (CI, PR #548).
+        // after the present ended (is_idle already true), which made the final "consumed by the pump" check flaky (seen in CI).
         f.settings.loading_mode = Some(LoadingMode::Fast);
         let a = f.path("a.jpg");
         fs.hold(&a);

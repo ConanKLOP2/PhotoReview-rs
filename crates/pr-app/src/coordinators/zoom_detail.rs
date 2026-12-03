@@ -1,6 +1,6 @@
 //! Port of `PhotoReview.App.Shared/Coordinators/ZoomDetailLoader.cs` (310 lines, baseline d92d6aae): the on-demand
 //! full-resolution decode of the CURRENT image while the viewer is zoomed (feat(zoom), ADR 0008). Contract:
-//! `contracts/W8-07g.md`. Target: `crates/pr-app/src/coordinators/zoom_detail.rs` (`coordinators::zoom_detail`).
+//! `contracts/W8-07g.md`.
 //!
 //! Conventions (D-W8-1, D-W8-2, R0003):
 //! - UI-thread only. No `async`, no futures, no runtime. The decode runs on a worker (`BackgroundRunner`) that waits on the
@@ -335,7 +335,7 @@ impl fmt::Debug for ZoomDetailLoader {
 }
 
 impl ZoomDetailLoader {
-    /// FEAT-RENAME (C# `RetargetPath(long newToken, string newPath)`, W9-R6 stub): the file behind the current target was
+    /// FEAT-RENAME (C# `RetargetPath(long newToken, string newPath)`, W9-R6): the file behind the current target was
     /// renamed (same pixels). Cancels the not-yet-started decode, re-arms the target under `new_path` and the navigation
     /// `new_token` with a NEW target `id` (a decode already running for the old path must see another target and drop its
     /// pixels), keeps a held original and the shown state, moves a latched failure to the new token, and restarts the

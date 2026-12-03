@@ -323,7 +323,7 @@ fn default_busy_retry_delay_reports_cancellation_and_elapsed() {
     );
 }
 
-// New test: a presenter built WITHOUT a busy-retry delay uses the default one (it used to be a stub that panicked).
+// New test: a presenter built WITHOUT a busy-retry delay uses the default one.
 #[test]
 fn a_presenter_without_a_busy_retry_delay_presents_a_compare_pair() {
     use pr_app::coordinators::presenter::state::{ImagePresenter, ImagePresenterDeps};

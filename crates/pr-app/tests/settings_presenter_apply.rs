@@ -28,9 +28,7 @@ const PHYSICAL_MEMORY: i64 = 32 * 1024 * 1024 * 1024;
 const RELEASE_URL: &str = "https://github.com/ConanKLOP2/PhotoReview-rs/releases/tag/v2.0.94";
 const HANG_GUARD: Duration = Duration::from_secs(10);
 
-// ---------------------------------------------------------------------------------------------------------------
 // Fixture
-// ---------------------------------------------------------------------------------------------------------------
 
 struct Env {
     texts: Arc<Localizer>,
@@ -207,9 +205,7 @@ fn counting_refresh(count: &mut i32) -> impl FnMut(&SettingsPresenter) -> Result
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Import / export
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn import_half_valid_file_keeps_valid_part() {
@@ -411,9 +407,7 @@ fn settings_file_dialog_directory_is_the_executable_folder() {
     assert!(directory.is_dir(), "{}", directory.display());
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Actions hand-off
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn actions_for_editor_null_gives_defaults() {
@@ -436,9 +430,7 @@ fn actions_to_text_keeps_non_ascii_readable() {
     assert!(text.contains("Giữ lại"), "{text}");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Context menu rows
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn context_menu_rows_match_the_item_list() {
@@ -459,9 +451,7 @@ fn context_menu_rows_match_the_item_list() {
     assert_eq!(rows.iter().filter(|row| row.locked).count(), 1);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Update check
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn update_check_up_to_date() {
@@ -672,9 +662,7 @@ fn update_check_without_a_checker_is_a_bad_response() {
     assert_eq!(display.status_text, env.text("update.status.failed.badResponse"));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Explorer integration
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn shell_status_maps_states() {
@@ -771,9 +759,7 @@ fn shell_change_registers_removes_and_reports_failure() {
     assert!(!failed.remove_enabled);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Language picker and log location
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn language_without_service_has_no_group() {

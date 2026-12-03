@@ -1,4 +1,4 @@
-//! Killer tests for surviving input mutants (lane B). Comments in English.
+//! Killer tests for surviving input mutants.
 use pr_app::input::key_mapping::{precheck_rejects, try_parse};
 use pr_app::input::touchpad_gestures::{WheelInput, pan_offset_delta, pan_offset_delta_scaled};
 

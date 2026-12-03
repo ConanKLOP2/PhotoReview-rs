@@ -2,8 +2,8 @@
 //! and `ExifFormatterEdgeTests.cs` (C# baseline d92d6aae), plus the golden checks over `tests/golden/format-exif.json`
 //! (inputs echoed per case; oracle `oracle/W8-02b.cs`, command `format-exif`).
 //!
-//! Unit W8-02b, contract `contracts/W8-02b.md`. Red stage: every stub body is `todo!()`, so each test here fails until the
-//! porter implements the formatter. `TestLocalization.Use(...)` becomes an explicit `Localizer` argument; C# `DateTime.ToString("g")`
+//! Unit W8-02b, contract `contracts/W8-02b.md`.
+//! `TestLocalization.Use(...)` becomes an explicit `Localizer` argument; C# `DateTime.ToString("g")`
 //! becomes a recorded `DateText` (contract Q3); the C# all-cultures loop is not portable (see the fake-culture test below).
 //!
 //! Documented skip: `EveryCulture_FormatsEveryPlausibleDate_WithoutThrowing` loops over every .NET culture (needs the Windows
@@ -323,7 +323,7 @@ fn format_exif_numbers_use_display_culture() {
 #[test]
 fn exif_info_fields_modified_date_off_by_default() {
     // C#: ExifFormatterTests.ModifiedDate_OffByDefault
-    // Note: this checks pr-core constants only, so it passes before the port (documented in the unit report).
+    // Note: this checks pr-core constants only.
     assert!(!ExifInfoFields::DEFAULT.contains(ExifInfoFields::MODIFIED_DATE));
     assert!(ExifInfoFields::ALL.contains(ExifInfoFields::MODIFIED_DATE));
 }

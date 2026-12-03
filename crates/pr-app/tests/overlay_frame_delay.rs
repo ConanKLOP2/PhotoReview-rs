@@ -1,8 +1,7 @@
-//! Red tests (W8-15b, test porter) for `pr_app::overlay::frame_delay`: a one-shot delay counted in frames.
+//! Tests (W8-15b) for `pr_app::overlay::frame_delay`: a one-shot delay counted in frames.
 //!
 //! Port of `PhotoReview.Shell.Tests/Overlay/OverlayPartsTests.cs`, class `FrameDelayTimerTests` (5 facts, lines 9 to 104),
-//! plus the golden `tests/golden/overlay-frame-delay.json` (10 `script` cases). Every test here fails through `todo!()`
-//! until the porter fills the bodies of `overlay::frame_delay`.
+//! plus the golden `tests/golden/overlay-frame-delay.json` (10 `script` cases).
 //!
 //! Time convention: the C# fake clock ticks in milliseconds (`ticks_per_second = 1000`). `TimeSpan` delays are .NET tick
 //! counts (100 ns), so 1 ms is `10_000` ticks.
@@ -161,9 +160,7 @@ fn start_returns_newly_running_only_on_the_first_start() {
     assert!(third.newly_running, "stopped, so starting again subscribes again");
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden: tests/golden/overlay-frame-delay.json (`oracle-cs overlay-frame-delay`, C# d92d6aae).
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn run_script_case(case: &Value) {
     let name = str_of(case, "name");

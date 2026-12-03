@@ -1,5 +1,5 @@
 //! INV-1 ("an OLD preview never overwrites the NEW one") at the sink level, third and last part of the port of
-//! `PhotoReview.App.Tests/Coordinators/StalePreviewOverwriteTests.cs` (baseline 7eaee2a2; lane g20-stale), next to `g19_stale_preview.rs` and
+//! `PhotoReview.App.Tests/Coordinators/StalePreviewOverwriteTests.cs` (baseline 7eaee2a2), next to `g19_stale_preview.rs` and
 //! `g19_stale_preview2.rs`: the five C# tests those two files left out (12 of 17 were ported):
 //! `Burst_TwoFiles_EveryThumbnailAndPreviewOrder_...`, `Burst_ThreeFilesWithThumbnails_SeededSampleOfOrders_...`,
 //! `JoinedPreloadDecodes_FinishingInReverseOrder_...`, `PostPresentStat_OfASupersededNavigation_FinishingLate_...` and

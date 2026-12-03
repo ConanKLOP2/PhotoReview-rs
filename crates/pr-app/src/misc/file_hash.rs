@@ -225,8 +225,7 @@ fn spawn_os_thread(job: Box<dyn FnOnce() + Send>) -> io::Result<()> {
 }
 
 impl fmt::Debug for FileHashService {
-    /// Required by the workspace lint `missing_debug_implementations`. The porter writes
-    /// `f.debug_struct("FileHashService").finish_non_exhaustive()` (the trait objects have no Debug).
+    /// Required by the workspace lint `missing_debug_implementations` (the trait objects have no `Debug`).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FileHashService").finish_non_exhaustive()
     }

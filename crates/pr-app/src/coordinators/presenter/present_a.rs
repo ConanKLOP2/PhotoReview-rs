@@ -1,7 +1,6 @@
 //! Port of `PhotoReview.App.Shared/Coordinators/ImagePresenter.cs` lines 222 to 511 (baseline d92d6aae): `PresentAsync` and the first
 //! half of `PresentCoreAsync` (steps 1 to 5: new navigation generation, initial stat, key refresh, RAM lookup, thumbnail-vs-preview
-//! race, present the preview, preload kick). This is the INV-1 choke point. Contract: `contracts/W8-07i.md`. Target:
-//! `crates/pr-app/src/coordinators/presenter/present_a.rs` (`coordinators::presenter::present_a`).
+//! race, present the preview, preload kick). This is the INV-1 choke point. Contract: `contracts/W8-07i.md`.
 //!
 //! `PresentCoreAsync` is a chain of awaits; the Rust form keeps ONE `Navigation` record per present and resumes it from
 //! `ImagePresenter::pump` when a worker completion arrives (D-W8-2). The phases of this half:

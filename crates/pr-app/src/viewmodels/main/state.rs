@@ -1,7 +1,6 @@
 //! Port of `PhotoReview.App.Shared/ViewModels/MainViewModel.cs` lines 1 to 326 (fields, constructor, `NotifyCurrentImageChanged`,
 //! properties, status, skipped entries, capture-pair badge; baseline `d92d6aae`) plus the Rust-only pieces that the split needs:
 //! the shared change set, the event inbox, `pump`, and the helpers every other slice calls (contract `contracts/W8-08a.md`).
-//! Target: `crates/pr-app/src/viewmodels/main/state.rs` (`viewmodels::main::state`).
 //!
 //! `MainViewModel` is defined HERE; W8-08b..08e add `impl MainViewModel { .. }` blocks in `navigation`, `commands`, `session` and
 //! `notify_move` (fields are `pub(super)`).

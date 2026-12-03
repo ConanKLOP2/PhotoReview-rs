@@ -1,5 +1,5 @@
-//! Red tests for the import/export part of `pr_app::presenters::action_profiles` (W8-10a, contract
-//! `contracts/W8-10a.md`): the bodies are `todo!()`. Golden `action-profiles-io` (13 cases). Temp folders come from
+//! Tests for the import/export part of `pr_app::presenters::action_profiles` (W8-10a, contract
+//! `contracts/W8-10a.md`). Golden `action-profiles-io` (13 cases). Temp folders come from
 //! `presenters_support::TempDir` and delete themselves; the OS message text is never compared, only its kind.
 
 mod presenters_support;

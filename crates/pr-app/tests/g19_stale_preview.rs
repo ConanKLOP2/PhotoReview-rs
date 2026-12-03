@@ -1,5 +1,5 @@
 //! INV-1 ("an OLD preview never overwrites the NEW one") at the sink level, port of the missing part of
-//! `PhotoReview.App.Tests/Coordinators/StalePreviewOverwriteTests.cs` (baseline 7eaee2a2; lane cx-testgaps-g19):
+//! `PhotoReview.App.Tests/Coordinators/StalePreviewOverwriteTests.cs` (baseline 7eaee2a2):
 //! `Burst_ThreeFiles_EveryPreviewCompletionOrder_...`, `Burst_RevisitingTheFirstFile_...` and `LateThumbnailOfAnOlderNavigation_...`.
 //!
 //! Every decode and thumbnail read is a gate the test opens; waits are bounded and gate-driven (no sleeps). The decode-completion order is driven by the order

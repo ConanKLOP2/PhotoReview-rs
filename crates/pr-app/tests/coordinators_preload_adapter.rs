@@ -5,7 +5,6 @@
 //! Ported: 7 of the 8 C# tests. N/A, type system: `Constructor_NullFactory_Throws` (the C# null check has no Rust form, a
 //! closure is always present), so no test is written for it.
 //!
-//! Red tests (W8-06d): they compile against the stub and fail through `todo!()` until the adapter is implemented.
 //! The harness is test-local (contract "Test plan"): a `RecordingTarget` (C# `RecordingTarget`, a `PreloadTarget` fake
 //! with an optional blocking `preload`), a `FakeMemoryProbe` (always headroom), and a real `PreloadScheduler`.
 //! No sleeps: the blocking test is released by a latch, and every wait is bounded by `GUARD` (a hang guard only).

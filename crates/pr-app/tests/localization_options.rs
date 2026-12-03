@@ -1,6 +1,6 @@
 //! Port of `tests/PhotoReview.App.Tests/Localization/LanguageOptionsTests.cs` (C# baseline d92d6aae, I18N L08).
-//! Each test names its C# twin in a comment. Red tests (W8-04a): every call into `language_options` panics via
-//! `todo!()` until the porter implements the bodies. Labels come from an explicit `Localizer` (no ambient state),
+//! Each test names its C# twin in a comment (W8-04a).
+//! Labels come from an explicit `Localizer` (no ambient state),
 //! so these tests need no global lock.
 
 use std::path::{Path, PathBuf};

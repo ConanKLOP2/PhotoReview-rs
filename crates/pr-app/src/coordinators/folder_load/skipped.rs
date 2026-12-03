@@ -1,6 +1,5 @@
 //! Port of `PhotoReview.App.Shared/Coordinators/FolderLoadCoordinator.cs` lines 347 to 468: `ReadabilityProbe`,
 //! `StartReadabilityProbe`, `ApplyReadabilityProbeAsync` (AR16, IO05; contract `contracts/W8-07b.md`).
-//! Target: `coordinators::folder_load::skipped`.
 //!
 //! `SkippedEntry` is NOT redefined here: the one in `pr_core::abstractions` is used (path `PathBuf`, reason text, kind).
 

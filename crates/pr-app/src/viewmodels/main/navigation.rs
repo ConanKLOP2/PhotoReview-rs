@@ -1,7 +1,6 @@
 //! Port of `PhotoReview.App.Shared/ViewModels/MainViewModel.cs` lines 327 to 564 (baseline `d92d6aae`): `ToggleCaptureGroupMemberAsync`,
 //! `ToggleCompare`, `OpenFolderAsync` / `OpenFolderCoreAsync`, `FolderOwnership`, `OnFolderShown`, `OpenPathAsync`, `NextAsync`,
 //! `PreviousAsync`, `FirstAsync`, `LastAsync`, `SkipAsync`, `NavigateSiblingFolderAsync` (contract `contracts/W8-08b.md`).
-//! Target: `crates/pr-app/src/viewmodels/main/navigation.rs` (`viewmodels::main::navigation`).
 //!
 //! D-W8-2: every C# `async Task` here becomes a synchronous method that returns the [`ChangeSet`] of its synchronous part. What C#
 //! `await`ed comes back as a [`MainEvent`] applied by [`MainViewModel::pump`](super::state::MainViewModel::pump):

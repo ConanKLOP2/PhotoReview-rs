@@ -546,9 +546,7 @@ fn copy_to_writes_the_copied_to_folder_status_without_waiting() {
     assert!(env.remembered.lock().unwrap().is_empty());
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Pure helpers
-// ---------------------------------------------------------------------------------------------------------------
 
 fn undo(ok: bool, op: Option<FileOperationType>, source: &str, restored: Option<Vec<String>>) -> UndoResult {
     let mut r = UndoResult::new(ok, op, source, None, None);

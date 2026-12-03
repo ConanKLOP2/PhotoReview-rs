@@ -1,4 +1,4 @@
-//! Coordinator seams and small coordinators (lead-owned index).
+//! Coordinator seams and small coordinators.
 
 pub mod autohide;
 pub mod duplicate_cleanup;

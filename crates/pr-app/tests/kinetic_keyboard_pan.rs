@@ -1,9 +1,8 @@
-//! Red tests (W8-05f) for the arrow-key pan step: `pr_app::input::kinetic_pan::keyboard_pan_*`.
+//! Tests (W8-05f) for the arrow-key pan step: `pr_app::input::kinetic_pan::keyboard_pan_*`.
 //!
 //! Port of `KineticPanTests.cs` (`ConsumesKey_*`, `IsZoomed_*`, `StepPixels_*`, `Step_*`) and
 //! `KineticPanMutationGapTests.cs` (`KeyboardPanStep_*`). C# `KeyboardPan.Step` takes an optional `stepFraction`
-//! (default `0.1`), so the Rust calls pass `KEYBOARD_STEP_FRACTION` where C# omits it. The bodies are `todo!()`,
-//! so every test fails until the port lands.
+//! (default `0.1`), so the Rust calls pass `KEYBOARD_STEP_FRACTION` where C# omits it.
 
 use pr_app::input::kinetic_pan::{
     KEYBOARD_STEP_FRACTION, KeyboardPanResult, ScrollBounds, keyboard_pan_consumes_key, keyboard_pan_impulse_velocity,

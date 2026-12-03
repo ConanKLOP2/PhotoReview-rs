@@ -1,4 +1,4 @@
-//! Render contracts (lead-owned index).
+//! Render contracts.
 
 pub mod error;
 pub mod gpu_image;

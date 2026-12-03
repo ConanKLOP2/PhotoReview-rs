@@ -1,4 +1,4 @@
-//! Misc helpers: logging, build info, launch args, hashing (lead-owned index).
+//! Misc helpers: logging, build info, launch args, hashing.
 
 pub mod app_log;
 pub mod build_info;

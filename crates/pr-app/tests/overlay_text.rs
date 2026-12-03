@@ -1,4 +1,4 @@
-//! Red tests (W8-15c, test porter) for `pr_app::overlay::text::TextElement`.
+//! Tests (W8-15c) for `pr_app::overlay::text::TextElement`.
 //!
 //! Port of the text part of `PhotoReview.Shell.Tests/Overlay/OverlayLayoutTests.cs` (baseline `d92d6aae`, the C# repo at
 //! `C:/MyProjects/PhotoReview`) plus F tests (`// new:`) for the traps T2, T4, T5, T6 of `contracts/W8-15c.md`.
@@ -8,8 +8,6 @@
 //! The C# text-reuse test drives the element through a `PanelElement` (W8-15d). The Rust port calls `measure` directly with
 //! the same offered widths in the same order, so the request and live counts are the same. `layout()` is `pub(crate)`, so
 //! the lease is observed through the fake's live count only.
-//!
-//! Every test calls a body that still ends in `todo!()`, so the tests fail until the porter fills `overlay::text`.
 
 #[path = "overlay_fakes.rs"]
 mod overlay_fakes;

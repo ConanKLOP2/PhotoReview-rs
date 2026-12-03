@@ -5,7 +5,6 @@
 //! are collected and reported together. Doubles are compared bit for bit (`to_bits`), so `-0` must be `-0` and NaN
 //! must be NaN (the golden writes `"-0"`, `"NaN"`, `"Infinity"`, `"-Infinity"` as strings).
 //! C#: KineticPanTests / KineticPanMutationGapTests / KineticScrollerGapTests / GlideFrameClockTests (golden twin).
-//! The bodies are `todo!()`, so every test fails until the port lands.
 
 use std::collections::HashMap;
 

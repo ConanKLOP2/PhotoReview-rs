@@ -1,7 +1,7 @@
-//! Red tests (W8-05f) for `pr_app::input::kinetic_pan::PanVelocityTracker`.
+//! Tests (W8-05f) for `pr_app::input::kinetic_pan::PanVelocityTracker`.
 //!
 //! Port of `tests/PhotoReview.App.Tests/Input/KineticPanTests.cs` (`Velocity_*`) and
-//! `KineticPanMutationGapTests.cs` (`GetVelocity_*`). The bodies are `todo!()`, so every test fails until the port lands.
+//! `KineticPanMutationGapTests.cs` (`GetVelocity_*`).
 
 use pr_app::input::kinetic_pan::{PAN_MIN_SPAN_MS, PAN_TRACKER_CAPACITY, PanVelocityTracker};
 

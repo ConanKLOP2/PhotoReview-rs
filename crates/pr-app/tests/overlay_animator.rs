@@ -1,8 +1,7 @@
-//! Red tests (W8-15b, test porter) for `pr_app::overlay::animator`: opacity tweens driven by a host-owned frame clock.
+//! Tests (W8-15b) for `pr_app::overlay::animator`: opacity tweens driven by a host-owned frame clock.
 //!
 //! Port of `PhotoReview.Shell.Tests/Overlay/AnimatorTests.cs` (baseline `d92d6aae`, 22 cases) plus the golden
-//! `tests/golden/overlay-animator.json` (27 cases: 25 scripts, 2 ease tables). Every test in this file fails through
-//! `todo!()` until the porter fills the bodies of `overlay::animator`.
+//! `tests/golden/overlay-animator.json` (27 cases: 25 scripts, 2 ease tables).
 //!
 //! Time convention: the C# fake clock ticks in milliseconds (`ticks_per_second = 1000`); durations are .NET `TimeSpan`
 //! tick counts (100 ns), so 1 ms is `10_000` ticks. The Stopwatch half of the C# constructor test is not ported (contract O6).
@@ -563,9 +562,7 @@ fn cancel_keeps_opacity_and_emits_no_change() {
     assert!(!effect.changed);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden: tests/golden/overlay-animator.json (`oracle-cs overlay-animator`, C# d92d6aae).
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// A golden number: a JSON number, or one of the oracle strings "NaN", "Infinity", "-Infinity", "-0", or decimal text.
 fn num(value: &Value) -> f64 {

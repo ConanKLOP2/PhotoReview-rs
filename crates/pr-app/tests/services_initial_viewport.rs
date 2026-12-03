@@ -304,7 +304,7 @@ fn pixel_rect_width_wraps_without_panic() {
     assert_eq!(wide.width(), i32::MAX.wrapping_sub(i32::MIN));
 }
 
-// Added by the porter (mutation check M1, R-IV-4): a zero width with a positive height is not a prediction, in both forms.
+// R-IV-4: a zero width with a positive height is not a prediction, in both forms.
 #[test]
 fn predict_client_size_zero_width_with_height_returns_none() {
     let normal = predict_client_size(false, rect(0, 0, 16, 100), rect(0, 0, 1920, 1032), INSETS_96);
@@ -313,7 +313,7 @@ fn predict_client_size_zero_width_with_height_returns_none() {
     assert_eq!(maximized, None, "maximized: work area width is zero");
 }
 
-// Added by the porter (mutation check M2, T-4): 1280.5 rounds to 1280 (half to even), not 1281. The quantum of 128 makes the two
+// T-4: 1280.5 rounds to 1280 (half to even), not 1281. The quantum of 128 makes the two
 // results differ (1280 stays 1280, 1281 quantises to 1408), so the rounding rule is observable in the decode box.
 #[test]
 fn predict_decode_box_default_size_ties_to_even_is_observable() {
@@ -327,7 +327,7 @@ fn predict_decode_box_default_size_ties_to_even_is_observable() {
     assert_eq!(result, Some(DecodeBox::new(1280, 896)));
 }
 
-// Added in repair round 1 (kills the surviving mutants on the R-IV-6 bounds choice and the dip/pixel scaling): every case
+// R-IV-6 bounds choice and dip/pixel scaling: every case
 // below runs at 144 dpi or with a saved Normal placement on screen, where the default-size and saved-bounds paths differ.
 #[test]
 fn predict_decode_box_default_size_at_144_dpi_uses_default_dip_times_scale() {

@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! W9-rename-undo-parity (PINNED behaviour): a PARTIAL failed undo of a renamed capture group followed by a successful
 //! retry. The re-armed undo keeps its identity (Rust `Arc::ptr_eq`, C# `ReferenceEquals`), so the retry IS handled as a
 //! rename undo in both ports; the files come back on disk. But the sidecar re-key map is `{pic.xmp -> shot.xmp}` and
@@ -179,15 +178,10 @@ struct RenameEnv {
     root: TempRoot,
     fs: Arc<FakeFileSystem>,
     catalog: ReviewCatalog,
-    clock: Arc<GenerationClock>,
     fake_clock: Arc<FakeClock>,
     sink: Sink,
-    preload: Arc<RenamePreload>,
     worker: Arc<ManualPort>,
     controller: FileActionController,
-    undo: Arc<Mutex<UndoService>>,
-    move_observations: Arc<Mutex<Vec<(i64, i64, usize)>>>,
-    tweaks: Arc<Tweaks>,
     undo_fail_at: Arc<std::sync::atomic::AtomicUsize>,
 }
 
@@ -283,19 +277,14 @@ impl RenameEnv {
             root,
             fs,
             catalog: ReviewCatalog::new(),
-            clock,
             fake_clock,
             sink: Sink {
                 keep: true,
                 action_log,
                 ..Sink::default()
             },
-            preload,
             worker,
             controller,
-            undo,
-            move_observations,
-            tweaks,
             undo_fail_at,
         }
     }
@@ -312,28 +301,6 @@ impl RenameEnv {
 
     fn exists(&self, name: &str) -> bool {
         self.fs.file_exists(Path::new(name))
-    }
-
-    fn load(&mut self, names: &[&str], current: usize) -> Vec<String> {
-        let paths: Vec<_> = names.iter().map(|name| self.make(name)).collect();
-        let entries = paths
-            .iter()
-            .enumerate()
-            .map(|(index, path)| {
-                let ordinal = i64::try_from(index + 1).expect("small fixture");
-                let stamp = pr_core::time::DateTimeUtc::from_ticks(637_135_310_450_000_000 + ordinal * 864_000_000_000)
-                    .expect("stamp");
-                CatalogEntry::new(path.clone()).expect("valid temp path").with_metadata(
-                    1111 * ordinal,
-                    stamp,
-                    Some(10 + 20 * index as i32),
-                    Some(20 + 20 * index as i32),
-                )
-            })
-            .collect();
-        self.catalog.reset(entries, RawPairMode::PreferJpeg, None);
-        self.catalog.set_current(i32::try_from(current).expect("small index"));
-        paths
     }
 
     fn rename(&mut self, source: &str, name: &str) -> FileActionStep {
@@ -377,14 +344,6 @@ impl RenameEnv {
         assert_eq!(start, FileActionStep::Pending);
         self.deliver_worker()
     }
-
-    fn finish_present(&mut self) -> FileActionStep {
-        let mut cx = FileActionCx {
-            catalog: &mut self.catalog,
-            sink: &mut self.sink,
-        };
-        self.controller.on_present_finished(&mut cx, false)
-    }
 }
 
 fn done_rename(step: FileActionStep) -> (FileRenameStatus, Option<String>) {
@@ -392,30 +351,6 @@ fn done_rename(step: FileActionStep) -> (FileRenameStatus, Option<String>) {
         FileActionStep::Done(FileActionDone::Renamed(result)) => (result.status, result.new_path),
         other => panic!("expected completed rename, got {other:?}"),
     }
-}
-
-fn scripted_single(source: &str, succeeded: bool, destination: Option<String>) -> FileActionResult {
-    FileActionResult::new(
-        succeeded,
-        FileOperationType::Move,
-        source,
-        destination,
-        0,
-        pr_core::time::DateTimeUtc::MIN,
-        None,
-    )
-}
-
-fn arm_single(env: &RenameEnv, build: impl Fn(&str) -> FileActionResult + Send + 'static) {
-    *env.tweaks.single.lock().expect("tweak") = Some(Box::new(build));
-}
-
-fn identity_registered(env: &RenameEnv) -> bool {
-    env.undo
-        .lock()
-        .expect("undo lock")
-        .last_undo_action_identity()
-        .is_some()
 }
 
 fn load_capture_group(env: &mut RenameEnv) -> (String, String, String, String) {

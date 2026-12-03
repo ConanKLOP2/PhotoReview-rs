@@ -3,8 +3,7 @@
 //! No C# test exists for this counter, so every test here is new (`// new:`). The wrap-around test lives in the
 //! owned file `crates/pr-app/src/input/operation_version.rs` because it reads the private field.
 //!
-//! Code under test: `input::operation_version` (stub). `new`, `current` and `next_version` are `todo!()`, so these fail
-//! until the porter implements them.
+//! Code under test: `input::operation_version`.
 
 use pr_app::input::operation_version::ViewportOperationVersion;
 

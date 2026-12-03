@@ -9,8 +9,7 @@
 //! (`-1` is a legal value where C# produces `-1`, for example `LanguageOptions::IndexOf`). Text boxes are carried as
 //! the typed text, because Save validates what the user typed, not a parsed number.
 //!
-//! Contract: `contracts/W8-10c.md`. Stub: `todo!()` bodies only (decision D11 in
-//! `contracts/README.md`: the stub-level `allow` below is removed by the porter with the last `todo!()`).
+//! Contract: `contracts/W8-10c.md`.
 
 use std::collections::{BTreeMap, BTreeSet};
 

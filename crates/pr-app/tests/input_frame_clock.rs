@@ -2,8 +2,7 @@
 //!
 //! No C# test ported here: every test is new (`// new:`). The raising rules of the Win32 clock are W8-13a.
 //!
-//! Code under test: `input::frame_clock`. `FrameTick`'s manual `PartialEq` is `todo!()` in the stub, so the two equality
-//! tests fail until the porter implements it. The fake-clock test only exercises the test's own fake and passes on the stub.
+//! Code under test: `input::frame_clock`. The fake-clock test only exercises the test's own fake.
 
 use std::cell::Cell;
 use std::rc::Rc;

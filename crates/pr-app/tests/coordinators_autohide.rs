@@ -4,8 +4,6 @@
 //!
 //! Theory rows are looped inside one test per C# method, and each row's failure message names the row. The golden
 //! `info-overlay-autohide` and `toolbar-autohide` cases are in `golden_info_overlay.rs`.
-//!
-//! Every test here fails through `todo!()` until the bodies land.
 
 use pr_app::coordinators::autohide::{InfoOverlayAutoHidePolicy, ToolbarAutoHidePolicy};
 use pr_core::settings::app_settings::AppSettings;

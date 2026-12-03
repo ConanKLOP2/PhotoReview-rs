@@ -1,4 +1,4 @@
-//! Repair round 1 (W8-06a): tests that kill the mutants the verifier found alive in `viewer_state.rs`.
+//! Tests (W8-06a) that pin behaviour of `viewer_state.rs` against surviving mutants.
 //! Expected values derived by hand from C# `ViewerState.cs` at d92d6aae.
 
 use pr_app::viewmodels::viewer_state::{ViewerChanges, ViewerState, calculate_step_zoom};

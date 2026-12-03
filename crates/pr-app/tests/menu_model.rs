@@ -1,8 +1,6 @@
-//! Red tests (W8-02a, test porter) for `pr_app::menus::{model, builder}` (C# `Menus/ContextMenuModelBuilder.cs`,
+//! Tests (W8-02a) for `pr_app::menus::{model, builder}` (C# `Menus/ContextMenuModelBuilder.cs`,
 //! baseline `d92d6aae`). Ported from `ContextMenuModelBuilderTests.cs`; the two `CalculateClickLevel...` cases live in
 //! `menus_zoom_rules.rs` (W8-01d). Tests marked "new" have no C# twin (contract section "C# tests to port").
-//!
-//! Every test fails through the `todo!()` of the builder stub until the port lands.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -20,9 +18,7 @@ use serde_json::{Value, json};
 
 use ContextMenuItemId as Id;
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Helpers
-// ---------------------------------------------------------------------------------------------------------------------
 
 static GLOBAL: Mutex<()> = Mutex::new(());
 
@@ -340,9 +336,7 @@ fn assert_no_empty_submenu(items: &[MenuItemModel]) {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Ported C# tests
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: ContextMenuModelBuilderTests.Build_DefaultSettings_MatchesDefaultWpfMenu
 #[test]
@@ -729,9 +723,7 @@ fn build_all_ids_are_unique_across_the_whole_tree() {
     assert_eq!(ids.len(), distinct.len());
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // New tests
-// ---------------------------------------------------------------------------------------------------------------------
 
 // new: a NaN effective zoom is "Fit" through zoom_rules, so Zoom.SetCurrentAsClickLevel is disabled
 // (builder-level twin of W8-01d's NaN case; NaN cannot come from JSON, so no golden case).
@@ -744,7 +736,7 @@ fn build_non_finite_zoom_disables_set_current() {
 }
 
 // new: a list of hidden ids written with apply_hidden reads back the same set through effective_hidden. The set is
-// then used by the builder, so the round trip is exercised end to end (the build call is what fails on the stub).
+// then used by the builder, so the round trip is exercised end to end.
 #[test]
 fn build_test_settings_round_trip_through_apply_hidden() {
     let _en = english();
@@ -761,9 +753,7 @@ fn build_test_settings_round_trip_through_apply_hidden() {
     assert!(!ids(zoom_children(&items)).contains(&"ZoomFitHeight".to_owned()));
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden `menu-model`
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn id_by_name(name: &str) -> Id {
     Id::ALL

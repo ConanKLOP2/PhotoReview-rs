@@ -1,4 +1,4 @@
-//! Red tests for `pr_app::misc::app_log` (contract W8-04d). Port of `PhotoReview.App.Shared/AppLog.cs` (C# baseline
+//! Tests for `pr_app::misc::app_log` (contract W8-04d). Port of `PhotoReview.App.Shared/AppLog.cs` (C# baseline
 //! d92d6aae) and the facade parts of `PhotoReview.App.Tests/AppLogTests.cs` and `AppLogDisposeBranchTests.cs`.
 //!
 //! Every test uses a `FileLog` under a [`TempRoot`]; none reaches `AppLog::global()` or `DefaultFileLog` (trap 5).

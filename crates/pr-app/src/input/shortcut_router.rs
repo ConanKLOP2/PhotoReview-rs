@@ -4,8 +4,6 @@
 //! match in the precedence order of contract W8-05d, section "Precedence". Key names go through
 //! `services::shortcut_key_name::try_parse` (W8-04c, port of `Services/ShortcutKeyName.cs`).
 //! W9-E7 ports the default-editor binding and step 12f from baseline `7eaee2a2`.
-//!
-//! Lead-owned file `input/mod.rs` gets `pub mod shortcut_router;` when this unit merges (contract W8-05d, "Owned files").
 
 use pr_core::settings::shortcuts::{ReviewAction, ShortcutMappings};
 

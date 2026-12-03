@@ -1,6 +1,6 @@
 //! Port of `PhotoReview.App.Shared/Input/KeyIdMapping.cs` (C-06, 419 lines) at baseline `d92d6aae`, and of the name table
-//! that `Enum.TryParse` reads from `KeyId.cs` (202 field names, aliases included). Target: `pr_app::input::key_mapping`
-//! (W8-05c, docs/WAVE-8-PLAN.md). Pure: no `windows` crate, no `unsafe`, no clock, no I/O (AGENTS.md, WAVE-8-PLAN layering).
+//! that `Enum.TryParse` reads from `KeyId.cs` (202 field names, aliases included).
+//! W8-05c (docs/WAVE-8-PLAN.md). Pure: no `windows` crate, no `unsafe`, no clock, no I/O (AGENTS.md, WAVE-8-PLAN layering).
 //!
 //! The three tables are data generated from the C# source at `d92d6aae` (one row per C# entry, C# order, with the C# name in a
 //! trailing comment). They are not edited by hand (a wrong row is fixed by regenerating from the C# file; see
@@ -12,7 +12,7 @@ use pr_core::settings::shortcuts::canonicalize;
 
 /// `KeyIdMapping.VirtualKeyToKey` (C# lines 63-234): `(virtual-key code, KeyId value)`, C# order, 172 rows.
 /// Codes `0x10`, `0x11`, `0x12` (generic Shift, Control, Menu) map to the LEFT keys; `0xA0`..`0xA5` map to LEFT and RIGHT keys.
-/// A code without a row here maps to `KeyId::None` (the porter checks the exact set with the golden, not by hand).
+/// A code without a row here maps to `KeyId::None` (the golden checks the exact set).
 pub(crate) const VIRTUAL_KEY_TO_KEY: &[(i32, i32)] = &[
     (0x03, 1),   // Cancel
     (0x08, 2),   // Back

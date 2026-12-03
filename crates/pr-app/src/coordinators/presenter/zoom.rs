@@ -1,7 +1,7 @@
 //! Port of `PhotoReview.App.Shared/Coordinators/ImagePresenter.cs` lines 120 to 159 and 194 to 201 (baseline d92d6aae):
 //! `ShowZoomDetailImage` / `ShowZoomDetailImageCore` (the swap of the displayed bitmap by the zoom-detail loader) and
 //! `SetViewerZoom`, plus the glue the Rust design needs between the loader's effects and the presenter. Contract:
-//! `contracts/W8-07h.md`. Target: `crates/pr-app/src/coordinators/presenter/zoom.rs` (`coordinators::presenter::zoom`).
+//! `contracts/W8-07h.md`.
 //!
 //! The C# loader calls back into the presenter (`_show`); here the loader RETURNS `ZoomDetailEffect`s and the presenter applies them
 //! with `ImagePresenter::apply_zoom_effects`, in order.

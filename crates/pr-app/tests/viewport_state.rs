@@ -1,8 +1,8 @@
-//! Red tests (W8-01a, test porter) for `pr_app::viewport::state::ViewportState`: delayed layout, the remembered scroll
+//! Tests (W8-01a) for `pr_app::viewport::state::ViewportState`: delayed layout, the remembered scroll
 //! request, and the engine call counts. They use a hand-written `FakeEngine`, so they do not depend on W8-01b.
 //! The scripted golden `viewport-state` is in `viewport_golden.rs`.
 //!
-//! Port of `PhotoReview.App.Shared/Viewport/ViewportState.cs` (baseline `d92d6aae`). Every test here fails through `todo!()`.
+//! Port of `PhotoReview.App.Shared/Viewport/ViewportState.cs` (baseline `d92d6aae`).
 
 use std::cell::Cell;
 

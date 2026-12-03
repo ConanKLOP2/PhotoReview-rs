@@ -2,10 +2,6 @@
 //! `KeyNameGoldenTests`), the golden checks over `tests/golden/key-id.json` (oracle `oracle/W8-05b.cs`, command `key-id`)
 //! and the WPF fixture `tests/fixtures/golden/key-names.v1.json`. Unit W8-05b, contract `contracts/W8-05b.md`.
 //!
-//! Red stage: `KeyId::from_value`, `name`, `from_name` and `from_name_ignore_case` are `todo!()` in the stub, so the golden
-//! `canonical`/`from_value`/`from_name` cases and the hand-written lookup tests fail until the porter implements them.
-//! `declared` and the fixture-order and mirror tests read the already-generated `KEY_ID_NAMES` table and pass on the stub.
-//!
 //! Not ported here: `ContractMirrorTests` rows for `PointerButton` and `KeyModifiers` (other units),
 //! `KeyNameGoldenTests.RecordKeyNames_WritesTheGoldenFromTheWpfBuild` (Manual, writes the fixture), and the
 //! `ShortcutKeyName`, `KeyIdMapping` and `ShortcutRouter` tests of W8-04c, W8-05c and W8-05d.

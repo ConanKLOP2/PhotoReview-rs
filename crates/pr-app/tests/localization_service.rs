@@ -1,7 +1,6 @@
 //! Port of `tests/PhotoReview.App.Tests/Localization/LocalizationServiceModeTests.cs` and of the service parts of
 //! `LocalizationServiceTests.cs` (C# baseline d92d6aae; I18N L09 translator modes, the reload path, `Apply`).
-//! Each test names its C# twin in a comment. Red tests (W8-04a): every call into `service` or `source` panics via
-//! `todo!()` until the porter implements the bodies.
+//! Each test names its C# twin in a comment (W8-04a).
 //!
 //! Tests that publish the ambient localizer or the ambient UI culture take the process-wide `SERIAL` lock and
 //! restore both on drop (the C# `[Collection("GlobalState")]` and `Dispose` pattern).
@@ -112,9 +111,7 @@ fn warnings_of(log: &RecordingLog) -> Vec<String> {
         .collect()
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Translator modes (LocalizationServiceModeTests)
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn parse_mode_reads_the_translator_switches_from_the_command_line() {
@@ -161,7 +158,7 @@ fn load_in_keys_mode_shows_each_texts_catalog_key() {
 
 #[test]
 fn mode_getter_returns_what_set_mode_stored() {
-    // Repair round 1 (kills the `mode() -> Default::default()` mutant). No direct C# twin: `Mode` get/set property.
+    // No direct C# twin: `Mode` get/set property.
     let disk = fake_disk();
     let mut service = service(&disk, Arc::new(RecordingLog::new()));
     assert_eq!(service.mode(), TranslatorMode::None);
@@ -173,7 +170,7 @@ fn mode_getter_returns_what_set_mode_stored() {
 
 #[test]
 fn debug_output_names_the_service_and_its_mode() {
-    // Repair round 1 (kills the `Debug::fmt -> Ok(())` mutant): diagnostic output must not be empty.
+    // Diagnostic output must not be empty.
     let disk = fake_disk();
     let mut service = service(&disk, Arc::new(RecordingLog::new()));
     service.set_mode(TranslatorMode::Keys);
@@ -305,9 +302,7 @@ fn resolve_code_follows_the_setting_and_falls_back_to_english_for_unknown_codes(
     assert_eq!(service.resolve_code(Some("zz-not-shipped")), "en");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Service (LocalizationServiceTests)
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn switch_to_english_publishes_localizer_and_ui_culture() {
@@ -456,9 +451,7 @@ fn discover_languages_lists_english_first_and_shipped_vietnamese() {
     assert!(languages.iter().any(|l| l.code == "vi" && !l.is_user_provided));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Rust-only contract tests (W8-04a test plan)
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn apply_keeps_same_arc() {

@@ -5,8 +5,6 @@
 //!
 //! Labels: the English fallbacks of `main.folderInfo.*` (`"📁 {folder}"`, `"…"`, `"◀ {key}: {folder}"`, `"{key}: {folder} ▶"`).
 //! The golden `info-overlay-view-model` (scripts, every step) is in `golden_info_overlay.rs`.
-//!
-//! Every test here fails through `todo!()` until the bodies land.
 
 use pr_app::viewmodels::info_overlay::{
     FolderInfoLabels, InfoOverlayChanges, InfoOverlayProperty, InfoOverlayViewModel, PART_SEPARATOR, SearchOutcome,

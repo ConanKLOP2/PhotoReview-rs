@@ -1,9 +1,9 @@
-//! Red tests (W8-01b, test porter) for `pr_app::viewport::layout`: the 33 facts of the C# `ViewportLayoutEngineTests`
+//! Tests (W8-01b) for `pr_app::viewport::layout`: the 33 facts of the C# `ViewportLayoutEngineTests`
 //! (`tests/PhotoReview.Shell.Tests/Viewport/ViewportLayoutEngineTests.cs` at baseline `d92d6aae`) plus the golden test over
 //! `tests/golden/viewport-layout-engine.json` (361 cases, exact IEEE bits). Property tests live in
 //! `viewport_layout_props.rs`.
 //!
-//! Every test fails through `todo!()` until the bodies land. Each test names the C# test it ports in a comment.
+//! Each test names the C# test it ports in a comment.
 //! Assertions use an absolute tolerance of 1e-9 where the C# test uses `Assert.Equal(expected, actual, 9)`.
 //! The golden test compares `f64::to_bits`, so the sign of zero and the last bit both count (trap 11).
 

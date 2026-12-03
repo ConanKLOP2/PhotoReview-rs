@@ -1,4 +1,4 @@
-//! Window placement and fullscreen (lead-owned index).
+//! Window placement and fullscreen.
 
 pub mod contracts;
 pub mod fullscreen;

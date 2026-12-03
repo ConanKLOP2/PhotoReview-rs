@@ -1,6 +1,6 @@
 //! Port of `tests/PhotoReview.App.Tests/Input/InputPrimitivesTests.cs` (unit W8-05a, contract `contracts/W8-05a.md`).
 //!
-//! The code under test is `input::primitives` (W8-01a) and is already implemented, so these tests pass on the stub.
+//! The code under test is `input::primitives` (W8-01a).
 //! `Contains` expectations are written by hand from the closed-interval rule (contract Semantics 1), not read from WPF.
 //!
 //! Not ported: `WpfInputAdapters_AreLossless` (the WPF adapters are retired; the `KeyId` part belongs to W8-05b/05c).

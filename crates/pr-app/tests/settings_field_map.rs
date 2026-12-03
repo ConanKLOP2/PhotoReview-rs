@@ -1,9 +1,6 @@
-//! Red tests (W8-10b, test porter) for `pr_app::presenters::settings_field_map` (C# `Presenters/SettingsFieldMap.cs`,
+//! Tests (W8-10b) for `pr_app::presenters::settings_field_map` (C# `Presenters/SettingsFieldMap.cs`,
 //! baseline `d92d6aae`). Ported from `tests/PhotoReview.App.Tests/Presenters/SettingsFieldMapTests.cs` (the pure halves; the
 //! presenter halves move to W8-10d) plus the golden `settings-field-map` (13 kinds, 617 cases).
-//!
-//! Every test fails through the `todo!()` of the stub until the port lands (the golden replays call `bindings()` or one of
-//! the other stubs before they compare anything).
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -26,9 +23,7 @@ use pr_test_support::golden;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Helpers
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// Owns what `FieldContext` borrows: the English localizer and the invariant number culture.
 struct Env {
@@ -77,9 +72,7 @@ fn id_by_name(name: &str) -> ContextMenuItemId {
         .unwrap_or_else(|| panic!("unknown context menu id {name}"))
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Form <-> JSON (the golden's camelCase keys)
-// ---------------------------------------------------------------------------------------------------------------------
 
 macro_rules! scalar_codec {
     (
@@ -256,9 +249,7 @@ fn form_from(source: &AppSettings, overrides: Option<&Value>) -> SettingsFormSta
     form_from_json(&merged)
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Settings <-> JSON (C# property names)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// `new AppSettings()` with the case's keys set (`ActionsText` is the action list JSON text, `Shortcuts` an object).
 fn settings_from(values: Option<&Value>) -> AppSettings {
@@ -393,9 +384,7 @@ fn refusal_json(refusal: &Option<SettingsFieldError>) -> Value {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden access and comparison
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// One golden case: its input (from `tests/golden-inputs`) and the oracle's `result`.
 struct Case {
@@ -523,9 +512,7 @@ fn view_mode_named(name: &str) -> InitialViewMode {
         .unwrap_or_else(|| panic!("view mode {name}"))
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Ported C# tests
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: SettingsFieldMapTests.EveryProperty_IsMappedOrExplicitlyNotEditable
 // Golden `tables.settable` (the reflected settable properties) = covered union not-edited, each once.
@@ -800,9 +787,7 @@ fn flags_roundtrip_through_load_and_apply_rows() {
     assert_eq!(source.title_bar_fields, TitleBarFields::NONE);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // New tests: hand-written boundary cases
-// ---------------------------------------------------------------------------------------------------------------------
 
 // new: try_int boundaries (T3, T21).
 #[test]
@@ -967,9 +952,7 @@ fn apply_all_stops_at_first_refusal_and_keeps_earlier_rows() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // New tests: one per golden kind
-// ---------------------------------------------------------------------------------------------------------------------
 
 // new: golden `tables`.
 #[test]

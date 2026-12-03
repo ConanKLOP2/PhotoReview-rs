@@ -1,7 +1,7 @@
-//! Red tests (W8-05e, test porter) for `pr_app::input::touchpad_gestures`. Port of
+//! Tests (W8-05e) for `pr_app::input::touchpad_gestures`. Port of
 //! `tests/PhotoReview.App.Tests/Input/TouchpadGesturesTests.cs` at baseline `d92d6aae` (feature Q-TOUCHPAD-REFRESH):
-//! classifier (6 tests), navigator (11), routing (1) and pan direction (1). Every `#[test]` fails through `todo!()` until the
-//! bodies land. Theories are one `#[test]` with a loop over the C# rows, and each test carries a `// C#:` comment.
+//! classifier (6 tests), navigator (11), routing (1) and pan direction (1).
+//! Theories are one `#[test]` with a loop over the C# rows, and each test carries a `// C#:` comment.
 //!
 //! Documented skips (not ported here):
 //! - `TouchpadGesturesTests.WheelMessageSource_DecodesTheSignedDeltaAndTheScreenPoint`: W8-05a (`input::wheel_message`).

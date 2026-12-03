@@ -1,7 +1,6 @@
 //! Port of `PhotoReview.App.Shared/ViewModels/MainViewModel.cs` lines 855 to 1085 (baseline `d92d6aae`): `ShowSettings` and its
 //! reload / re-present flows, `CloseSession`, `InstanceLabel`, `UpdateFolderTitle`, `BuildTitleBarContent`, `SetFolderText`,
-//! `RefreshLocalizedText` (contract `contracts/W8-08d.md`). Target: `crates/pr-app/src/viewmodels/main/session.rs`
-//! (`viewmodels::main::session`).
+//! `RefreshLocalizedText` (contract `contracts/W8-08d.md`).
 //!
 //! `PersistSession` (line 976) and `PresentedPathOfCurrentEntry` (line 944) live in `state.rs` (hoisted: 08a, 08b and 08e call them).
 //! D-W8-2: `ReloadFolderAfterSettingsAsync` waits for the file-action gate with `FileActionGate::when_released` (the waiter posts

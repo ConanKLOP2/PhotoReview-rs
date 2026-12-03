@@ -1,8 +1,7 @@
 //! Port of the wheel-decoding test in `tests/PhotoReview.App.Tests/Input/TouchpadGesturesTests.cs` (unit W8-05a,
 //! contract `contracts/W8-05a.md`). The test lives here, not with W8-05e, because it tests `WheelMessageSource`.
 //!
-//! Code under test: `input::wheel_message` (stub). `delta` and `screen_point` are `todo!()`, so these tests fail until the
-//! porter implements them. `Current()` (Win32 `GetCurrentInputMessageSource`) is not ported here (W8-14a).
+//! Code under test: `input::wheel_message`. `Current()` (Win32 `GetCurrentInputMessageSource`) is not ported here (W8-14a).
 
 use pr_app::input::wheel_message::{WM_MOUSE_HWHEEL, delta, screen_point};
 

@@ -1,8 +1,6 @@
 //! Port of `tests/PhotoReview.App.Tests/Input/ReviewCommandAutoRepeatTests.cs` (unit W8-05a, contract `contracts/W8-05a.md`).
 //!
-//! Code under test: `input::review_command` (stub). Red stage: `ignores_auto_repeat`, `ReviewCommand::action`,
-//! `move_to_folder` and `copy_to_folder` are `todo!()`, so the tests that call them fail until the porter fills them in.
-//! `discriminants_follow_csharp_declaration_order` and the `FULLSCREEN` constant read stub data that is already final.
+//! Code under test: `input::review_command`.
 
 use pr_app::input::review_command::{ReviewCommand, ReviewCommandType};
 

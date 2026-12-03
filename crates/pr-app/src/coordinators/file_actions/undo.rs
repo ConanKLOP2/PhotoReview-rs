@@ -1,6 +1,5 @@
 //! Port of `PhotoReview.App.Shared/Coordinators/FileActionController.cs` lines 529 to 590 (remembered Move positions,
 //! `InsertRestoredMove`, `SortedInsertIndex`) and 619 to 721 (`UndoLastAsync`) (contract `contracts/W8-07d.md`).
-//! Target: `coordinators::file_actions::undo`.
 //!
 //! `UndoService::undo_last` blocks (file moves), so it runs on `WorkerLane::FileAction`; the result handling and the three
 //! `await _sink.PresentAsync(..)` sites of the C# method run on the UI thread, the awaits become parked continuations

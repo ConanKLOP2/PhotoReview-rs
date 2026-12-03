@@ -9,7 +9,6 @@
 //! - Parsing of user text (trimming rules are the caller's, numbers, comma lists, reserved keys) is not here:
 //!   `ShortcutKeyName` (W8-04c) and `KeyIdMapping.TryParse` (W8-05c) own it. This module answers name and value lookups only.
 //! - No `unsafe`, no `windows` crate. Only `pr_core::text` (OrdinalIgnoreCase) is used.
-//!
 
 /// Every declared name with its raw value, in C# declaration order (aliases included).
 /// The golden `declared` cases pin this order and these values; `ContractMirrorTests` pins them against WPF `Key`.
@@ -646,7 +645,7 @@ impl KeyId {
     }
 
     /// The canonical name of this value (C# `Enum.GetName`). Exactly one name per value. Which alias the baseline runtime
-    /// returns is pinned by the golden `canonical` cases; the porter fills the table from those answers, not from declaration order.
+    /// returns is pinned by the golden `canonical` cases; the table follows those answers, not declaration order.
     pub fn name(self) -> &'static str {
         CANONICAL_NAMES.get(usize::from(self.0)).copied().unwrap_or("None")
     }

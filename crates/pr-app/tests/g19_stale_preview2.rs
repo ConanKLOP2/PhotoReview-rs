@@ -1,5 +1,5 @@
 //! INV-1 ("an OLD preview never overwrites the NEW one") at the sink level, second half of the port of
-//! `PhotoReview.App.Tests/Coordinators/StalePreviewOverwriteTests.cs` (baseline 7eaee2a2; lane cx-testgaps-stale2), next to `g19_stale_preview.rs`:
+//! `PhotoReview.App.Tests/Coordinators/StalePreviewOverwriteTests.cs` (baseline 7eaee2a2), next to `g19_stale_preview.rs`:
 //! ClearCache during decodes, a superseded running decode that is cached, a late decode failure, the zoom original finishing late / of the current image /
 //! released at navigation start, and the compare cases (partner of a superseded pair, partner failing late, pair A overwritten by pair B).
 //!

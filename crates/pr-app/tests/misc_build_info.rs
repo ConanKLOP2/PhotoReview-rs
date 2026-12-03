@@ -1,4 +1,4 @@
-//! Red tests for `pr_app::misc::build_info` (contract W8-04d). Port of `PhotoReview.App.Shared/BuildInfo.cs` (C# baseline
+//! Tests for `pr_app::misc::build_info` (contract W8-04d). Port of `PhotoReview.App.Shared/BuildInfo.cs` (C# baseline
 //! d92d6aae) and `PhotoReview.App.Tests/BuildInfoTests.cs` and `BuildInfoAssemblyGapTests.cs` (the pure tests only).
 //!
 //! The Localizer is the shipped catalog (`assets/languages/vi.json`, `en.json`) loaded through `LanguageLoader` on the
@@ -125,7 +125,7 @@ fn local_minute_uses_the_offset_at_the_instant_not_the_written_one() {
 #[test]
 fn build_time_parse_is_strict() {
     // Rule 11 (new): exact shape, real calendar dates, signed hh:mm offset within .NET bounds (trap 13).
-    // dotnet check of the zzz bounds (open question 8): NOT run in this red-test step; see the PR body.
+    // The zzz bounds were not checked against dotnet (open question 8).
     let valid = [
         "2026-09-24 07:15:30 +07:00",
         "2026-09-24 07:15:30 -00:00",
@@ -194,7 +194,7 @@ fn format_local_minute_handles_pre_1970_instants() {
 #[test]
 fn format_local_minute_handles_leap_day() {
     // Rule 12 (new): 2028-02-29T12:00Z is unix 1835438400 (21243 days after 1970-01-01, plus 12 hours).
-    // Lesson of Wave 2: leap-year mutants survive without this test.
+    // Without this test leap-year mutants survive.
     assert_eq!(format_local_minute(1_835_438_400, 0), "29/02/2028 12:00");
 }
 

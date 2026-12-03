@@ -1,8 +1,7 @@
-//! Red tests (W8-05f) for `pr_app::input::kinetic_pan::KineticScroller` and the `ImpulseVelocity` helper.
+//! Tests (W8-05f) for `pr_app::input::kinetic_pan::KineticScroller` and the `ImpulseVelocity` helper.
 //!
 //! Port of `KineticPanTests.cs` (`Start_*`, glide `Step_*`, `Stop_*`, `AddImpulse_*`, `ImpulseVelocity_*`),
 //! `KineticPanMutationGapTests.cs` (`Start_*`, `Step_*` mutation gaps) and `KineticScrollerGapTests.cs`.
-//! The bodies are `todo!()`, so every test fails until the port lands.
 
 use pr_app::input::kinetic_pan::{
     KINETIC_MAX_FRAME_MS, KINETIC_MAX_VELOCITY, KINETIC_POINTER_RELEASE_SPEED_FACTOR, KINETIC_START_VELOCITY,

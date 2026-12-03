@@ -1,6 +1,6 @@
 //! Port of `PhotoReview.App.Shared/Coordinators/FileActionController.cs` lines 68 to 116 (`RunActionAsync`, the action
 //! profiles) and 289 to 527 plus 592 to 617 (the second half of `ExecuteFileActionCoreAsync` and `ReportLateCompletion`)
-//! (contract `contracts/W8-07d.md`). Target: `coordinators::file_actions::actions`.
+//! (contract `contracts/W8-07d.md`).
 //!
 //! The C# core is one `async` method with six `await` points. Here it is cut at those points: `execute_core` runs up to the
 //! executor call (INV-3: the next photo is requested BEFORE the I/O), the worker runs the executor, `handle_event` runs the

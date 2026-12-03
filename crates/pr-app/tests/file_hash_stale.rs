@@ -1,8 +1,6 @@
-//! Red tests for the cache validity of `pr_app::misc::file_hash` (contract W8-04e, section "tests/file_hash_stale.rs").
+//! Tests for the cache validity of `pr_app::misc::file_hash` (contract W8-04e, section "tests/file_hash_stale.rs").
 //! Port of `tests/PhotoReview.App.Tests/Services/FileHashServiceStaleGapTests.cs` (C# baseline d92d6aae), the cache-validity
 //! pin found by Stryker. Real files under a [`TempRoot`]; no sleep (the modified time is set explicitly).
-//!
-//! Every test calls the stub, so each one fails through `todo!()` until the porter fills the bodies.
 
 use std::fs::{self, File};
 use std::time::{Duration, UNIX_EPOCH};

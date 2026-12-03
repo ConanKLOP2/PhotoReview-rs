@@ -5,9 +5,6 @@
 //! default members have no C# test of their own, so every test here is `// new:` (derived from the C# default bodies), except
 //! the forwarder tests, which are `// new:` too (the C# `FileActionServiceExecutor` and `IMoveOverride` have no unit test here).
 //!
-//! Red status: the default-member tests are green on the stub (the defaults are real code). The executor and move-override
-//! tests are red on `todo!()` until the forwarders are implemented.
-//!
 //! Harness is test-local: a `RecordingSink` per sink trait (the call trace as a `Vec<String>`), a `FakeMoveOverride` that
 //! records both paths and returns a scripted `io::Result`, and a real `FileActionService` on fakes (`pr_test_support`).
 

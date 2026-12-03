@@ -1,6 +1,5 @@
 //! Port of the placement rules of `PhotoReview.App.Shared/Windowing/WindowingContracts.cs` (baseline d92d6aae) and of the
 //! C# tests that pin them, plus golden `window-placement-rules` (oracle-cs, 66 cases). Contract: `contracts/W8-03a.md`.
-//! Red tests: the rule bodies are `todo!()` until the port lands.
 
 use pr_app::windowing::contracts::{
     WindowShowState, normalize_show_command, plan_state_before_show, resolve_show_command,

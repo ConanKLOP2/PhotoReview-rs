@@ -1,4 +1,4 @@
-//! Golden-driven red tests (W8-06b, test porter) for the five goldens of the info overlay contract:
+//! Golden-driven tests (W8-06b) for the five goldens of the info overlay contract:
 //! `info-overlay-autohide` (107 cases), `toolbar-autohide` (91), `fade-target-gate` (8), `image-transition` (108) and
 //! `info-overlay-view-model` (23 scripts, every step checked). Oracle: `tools/oracle-cs` (`W8-06b.cs`) at baseline `d92d6aae`.
 //! Every case of every file is run; no case is skipped. The case counts are asserted, so a short golden fails loudly.
@@ -6,8 +6,6 @@
 //! Number convention (`oracle/W8-06b.cs`): a JSON number, or the strings "NaN", "Infinity", "-Infinity" and "-0". Other
 //! strings are decimal text (for example "0.30000000000000004"). Doubles are compared bit for bit: NaN matches nothing in
 //! `==`, so the hot-zone and fade-gate cases check that NaN really takes the "false" and "always starts" paths (traps T1, T4).
-//!
-//! Every test here fails through `todo!()` until the bodies land.
 
 use pr_app::coordinators::autohide::{InfoOverlayAutoHidePolicy, ToolbarAutoHidePolicy};
 use pr_app::coordinators::fade_gate::FadeTargetGate;
@@ -20,9 +18,7 @@ use pr_core::settings::app_settings::AppSettings;
 use pr_test_support::golden::{self, bool_of, i64_of, str_of};
 use serde_json::Value;
 
-// ---------------------------------------------------------------------------------------------------------------------
 // JSON readers
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// A golden number: a JSON number, one of the four oracle strings, or other decimal text.
 fn num(value: &Value) -> f64 {
@@ -68,9 +64,7 @@ fn assert_bits(actual: f64, expected: f64, message: &str) {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // info-overlay-autohide: InfoOverlayAutoHidePolicy (must_stay, evaluate, delay)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn info_overlay_autohide_golden_every_case() {
@@ -131,9 +125,7 @@ fn info_overlay_autohide_golden_every_case() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // toolbar-autohide: ToolbarAutoHidePolicy (must_stay, is_shown, delay, target_opacity, hot_zone)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn toolbar_autohide_golden_every_case() {
@@ -195,9 +187,7 @@ fn toolbar_autohide_golden_every_case() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // fade-target-gate: FadeTargetGate (sequences of targets, IEEE == on the stored target)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn fade_target_gate_golden_every_case() {
@@ -233,9 +223,7 @@ fn fade_target_gate_golden_every_case() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // image-transition: ImageTransitionDecision::should_transition (previous x new x compare)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn image_transition_golden_every_case() {
@@ -254,9 +242,7 @@ fn image_transition_golden_every_case() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // info-overlay-view-model: scripts over InfoOverlayViewModel (every step: raised names in order, searches, live state)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// English fallbacks of the folder-info catalog keys (what the C# golden sees).
 #[derive(Debug)]

@@ -1,4 +1,4 @@
-//! Golden runner (W8-05e, test porter) for the two gesture goldens written by the oracle at baseline `d92d6aae`:
+//! Golden runner (W8-05e) for the two gesture goldens written by the oracle at baseline `d92d6aae`:
 //! `tests/golden/mouse-gestures.json` (235 cases) and `tests/golden/touchpad-gestures.json` (158 cases). Every case of both
 //! files is run; no case is skipped. The per-kind case counts are asserted, so a short golden fails loudly.
 //!
@@ -9,7 +9,7 @@
 //! `name` (`horizontal=True` / `horizontal=False`); the runner reads it from there and panics when the name has neither.
 //! Unknown `kind` values panic with the case name, so a missing kind cannot be skipped silently.
 //!
-//! Every test here fails through `todo!()` until the bodies land. A failure message names the case.
+//! A failure message names the case.
 
 use std::panic::{self, AssertUnwindSafe};
 
@@ -26,9 +26,7 @@ use pr_core::model::enums::{KeyboardZoomAnchor, MiddleClickAction, MouseWheelAct
 use pr_test_support::golden::{self, bool_of, i64_of, str_of};
 use serde_json::Value;
 
-// ---------------------------------------------------------------------------------------------------------------------
 // JSON readers
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// A golden number: a JSON number, one of the four oracle strings, or other decimal text.
 fn num(value: &Value) -> f64 {
@@ -100,9 +98,7 @@ fn assert_same_double(actual: f64, expected: f64, what: &str) {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // C# names of the Rust enums (the golden compares by name)
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn outcome_name(kind: WheelOutcomeKind) -> &'static str {
     match kind {
@@ -137,9 +133,7 @@ fn touchpad_action_name(action: TouchpadWheelAction) -> &'static str {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden name -> Rust input
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn mouse_wheel_mode(name: &str) -> MouseWheelAction {
     match name {
@@ -182,9 +176,7 @@ fn hint_of(step: &Value) -> WheelDeviceHint {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // mouse-gestures.json
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn check_mouse_case(case: &Value) {
     match str_of(case, "kind") {
@@ -251,9 +243,7 @@ fn check_mouse_case(case: &Value) {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // touchpad-gestures.json
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn check_touchpad_case(case: &Value) {
     match str_of(case, "kind") {
@@ -352,9 +342,7 @@ fn check_touchpad_case(case: &Value) {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Runner: every case, each failure names the case
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
     payload

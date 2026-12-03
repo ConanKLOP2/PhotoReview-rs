@@ -2,8 +2,8 @@
 //! (C# baseline d92d6aae), plus the golden checks over `tests/golden/format-title-bar.json` (oracle `oracle/W8-02b.cs`,
 //! command `format-title-bar`).
 //!
-//! Unit W8-02b, contract `contracts/W8-02b.md`. Red stage: every stub body is `todo!()`, so each test here fails until the
-//! porter implements the formatter. `TestLocalization.Use(English)` becomes an explicit English `Localizer`; C#
+//! Unit W8-02b, contract `contracts/W8-02b.md`.
+//! `TestLocalization.Use(English)` becomes an explicit English `Localizer`; C#
 //! `ToLocalTime().ToString("g")` becomes the recorded local wall clock (contract Semantics 9).
 
 mod format_support;

@@ -1,8 +1,6 @@
-//! Red tests for `pr_app::misc::viewport_convergence` (contract W8-04e, `contracts/W8-04e.md` section "tests/viewport_convergence.rs").
+//! Tests for `pr_app::misc::viewport_convergence` (contract W8-04e, `contracts/W8-04e.md` section "tests/viewport_convergence.rs").
 //! Port of `PhotoReview.App.Shared/MainWindowConvergence.cs` (C# baseline d92d6aae), with the cases of
 //! `tests/PhotoReview.App.Tests/ViewportConvergenceTests.cs` and `MainWindowSupportTests.cs`.
-//!
-//! Every test calls the stub, so each one fails through `todo!()` until the porter fills the bodies.
 
 use pr_app::misc::viewport_convergence::{EPSILON, ValidationResult, is_stable_viewport, validate_measurements};
 use pr_app::viewport::types::{ViewerStretchMode, ViewportSnapshot};

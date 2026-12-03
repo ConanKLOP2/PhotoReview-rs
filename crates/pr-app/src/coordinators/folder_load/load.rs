@@ -1,6 +1,6 @@
 //! Port of `PhotoReview.App.Shared/Coordinators/FolderLoadCoordinator.cs` lines 59 to 270 (`LoadAsync` up to the Explorer
 //! `orderSettled` return): the synchronous prefix, the scan job, and the continuation that applies the scan to the catalog
-//! (contract `contracts/W8-07a.md`). Target: `coordinators::folder_load::load`.
+//! (contract `contracts/W8-07a.md`).
 //!
 //! The C# method is cut at its first Explorer branch: everything after the first image request (late Explorer order, the
 //! `finally` block) is `reload.rs` (W8-07b), the readability probe is `skipped.rs` (W8-07b).

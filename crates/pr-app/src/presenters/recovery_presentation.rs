@@ -4,7 +4,7 @@
 //! Texts: `pr_l10n::keys::*` constants through `Localizer::format` (D-W8-4; never `tr::` accessors, which read a
 //! global localizer). Time: `RecoveryTimeFormatter`, implemented by `pr_platform_win` (contract D-10f-3).
 //! Digit grouping of `N0`: `RecoveryTexts::group_separator` (contract D-10f-4).
-//! Contract: `contracts/W8-10f.md`. Lead-owned `presenters/mod.rs` declares this module.
+//! Contract: `contracts/W8-10f.md`.
 use pr_core::file_actions::errors::CANCELLED_BY_USER;
 use pr_core::file_actions::journal_line::{JournalEntry, JournalGroupMember};
 use pr_core::file_actions::recovery_check::{

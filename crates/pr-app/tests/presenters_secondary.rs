@@ -1,4 +1,4 @@
-//! Red tests (W8-10c) for `presenters::secondary`: the click zoom prompt, diagnostics, batch review and skipped files.
+//! Tests (W8-10c) for `presenters::secondary`: the click zoom prompt, diagnostics, batch review and skipped files.
 //!
 //! Port of `PhotoReview.App.Tests/Presenters/SecondaryDialogPresenterTests.cs`, the presenter parts of
 //! `Localization/DiagnosticsUnitsLeftoversTests.cs` and `MainWindowSupportTests.ExplorerStatusText_*` (baseline `d92d6aae`).
@@ -6,7 +6,7 @@
 //!
 //! English expectations are the catalog texts of `assets/languages/en.json`; Vietnamese expectations are the texts of
 //! `assets/languages/vi.json`, loaded at test time with `LanguageCatalog::try_parse` (decision OQ-2). Number formatting
-//! uses the hand-written en-US [`EnUs`] (decision D-W8-10c-2). Every test calls a stub that is still `todo!()`.
+//! uses the hand-written en-US [`EnUs`] (decision D-W8-10c-2).
 //!
 //! DIVERGENCE: the C# `StatusText((ExplorerOrderStatus)42)` and `DiagnosticsPresenter.StatusText` of an unknown status
 //! (C# `"99"`) have no Rust form: `ExplorerOrderStatus` is a closed enum with seven variants (contracts/README.md D5,

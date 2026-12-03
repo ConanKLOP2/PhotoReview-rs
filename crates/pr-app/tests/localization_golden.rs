@@ -1,6 +1,6 @@
 //! Golden-driven tests for W8-04a (oracle commands `language-options`, `translation-problems`, `localization-service`,
 //! C# baseline d92d6aae). Each case of `tests/golden/<name>.json` is replayed against the Rust port; the golden files
-//! are written by the oracle and never edited here. Red tests: the port panics via `todo!()` until implemented.
+//! are written by the oracle and never edited here.
 //!
 //! Setup mirrors the oracle run that produced the goldens (see `tests/golden-inputs/*.json`): the shipped folder
 //! holds no catalog (so `vi` resolves to English in these goldens), the user folder is `<ROOT>\Languages`, and
@@ -145,9 +145,7 @@ fn finish(name: &str, failures: &[String], cases: usize) {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // language-options (I18N L08)
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn golden_language_options() {
@@ -220,9 +218,7 @@ fn golden_language_options() {
     finish("language-options", &failures, golden.cases.len());
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // translation-problems (I18N, "Reload translations")
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn golden_translation_problems() {
@@ -259,9 +255,7 @@ fn golden_translation_problems() {
     finish("translation-problems", &failures, golden.cases.len());
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // localization-service (I18N L09, Apply, Reload, ResolveCode, source)
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn translator_mode(name: &str) -> TranslatorMode {
     match name {

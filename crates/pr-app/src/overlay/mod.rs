@@ -1,4 +1,4 @@
-//! Overlay element tree (lead-owned index).
+//! Overlay element tree.
 
 pub mod animator;
 pub mod button;

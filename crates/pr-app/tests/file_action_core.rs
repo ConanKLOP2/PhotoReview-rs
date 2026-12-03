@@ -27,9 +27,7 @@ use FileOperationType::{Copy, Move, Recycle};
 const DONE_TRUE: FileActionStep = FileActionStep::Done(FileActionDone::Finished { succeeded: true });
 const DONE_FALSE: FileActionStep = FileActionStep::Done(FileActionDone::Finished { succeeded: false });
 
-// ---------------------------------------------------------------------------------------------------------------
 // builders
-// ---------------------------------------------------------------------------------------------------------------
 
 fn move_env(names: &[&str]) -> Env {
     let mut env = Env::new(AppSettings::default());
@@ -90,9 +88,7 @@ fn has_undo_action(env: &Env) -> bool {
         .is_some_and(|u| u.lock().unwrap().has_last_undo_action())
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FileActionControllerConfirmGapTests (RunAction_*)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: FileActionControllerConfirmGapTests.RunAction_MoveWithCompareSelectionDifferentFromCurrent_MovesTheCompareSelectionOnly
 #[test]
@@ -331,9 +327,7 @@ fn move_profile_with_blank_destination_reports_no_destination_and_keeps_the_file
     assert_eq!(env.port.queued(), 0);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FileActionControllerGroupTests (profile prompts)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: FileActionControllerGroupTests.GroupMove_FromCompareSelection_AsksAndNamesBothFiles_DeclinedMovesNothing
 #[test]
@@ -478,9 +472,7 @@ fn recycle_action_with_confirm_on_a_group_permanent_delete_prompt_stays_separate
     assert!(groups(&env)[0].allow_permanent_delete);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FileActionControllerOutcomeGapTests / ordering
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: FileActionControllerOutcomeGapTests.RunAction_MoveAfterMovingTheFirstOfTwo_SessionPathIsTheNewCurrentPhoto
 #[test]
@@ -931,9 +923,7 @@ fn unverified_move_folder_switched_during_io_announced_late() {
     assert_eq!(env.catalog_paths(), vec![p("b.jpg")]);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FileActionControllerLateCompletionTests
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: FileActionControllerLateCompletionTests.Move_FinishingAfterFolderSwitch_IsRegistered_AndLeavesNewFolderUntouched
 #[test]
@@ -1135,9 +1125,7 @@ fn two_late_moves_are_both_registered() {
     assert_eq!(history[1].0, p("b.jpg"));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Ordering and group results
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: FileActionControllerOrderingTests.Copy_DoesNotStopReadsOrCancelPreload
 #[test]

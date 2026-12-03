@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! W9-RENAME-MUTATION-3 killers for cargo-mutants survivors in `coordinators/file_actions/undo.rs`,
 //! `file_actions/actions.rs` (non-rename part) and `coordinators/presenter/rename.rs`.
 //! Each test names the mutant it kills. Everything runs on fakes (FakeFileSystem, FakeRecycleBin, InertBin, TempRoot paths);
@@ -178,16 +177,10 @@ struct RenameEnv {
     root: TempRoot,
     fs: Arc<FakeFileSystem>,
     catalog: ReviewCatalog,
-    clock: Arc<GenerationClock>,
     fake_clock: Arc<FakeClock>,
     sink: Sink,
-    preload: Arc<RenamePreload>,
     worker: Arc<ManualPort>,
     controller: FileActionController,
-    undo: Arc<Mutex<UndoService>>,
-    move_observations: Arc<Mutex<Vec<(i64, i64, usize)>>>,
-    tweaks: Arc<Tweaks>,
-    undo_fail_at: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl RenameEnv {
@@ -282,20 +275,14 @@ impl RenameEnv {
             root,
             fs,
             catalog: ReviewCatalog::new(),
-            clock,
             fake_clock,
             sink: Sink {
                 keep: true,
                 action_log,
                 ..Sink::default()
             },
-            preload,
             worker,
             controller,
-            undo,
-            move_observations,
-            tweaks,
-            undo_fail_at,
         }
     }
 
@@ -307,10 +294,6 @@ impl RenameEnv {
         let path = self.path(name);
         self.fs.add_file_at(&path, b"rename fixture", self.fake_clock.utc_now());
         path
-    }
-
-    fn exists(&self, name: &str) -> bool {
-        self.fs.file_exists(Path::new(name))
     }
 
     fn load(&mut self, names: &[&str], current: usize) -> Vec<String> {
@@ -365,18 +348,6 @@ impl RenameEnv {
         result
     }
 
-    fn undo(&mut self, folder: &str) -> FileActionStep {
-        let start = {
-            let mut cx = FileActionCx {
-                catalog: &mut self.catalog,
-                sink: &mut self.sink,
-            };
-            self.controller.undo_last(&mut cx, Some(folder))
-        };
-        assert_eq!(start, FileActionStep::Pending);
-        self.deliver_worker()
-    }
-
     fn finish_present(&mut self) -> FileActionStep {
         let mut cx = FileActionCx {
             catalog: &mut self.catalog,
@@ -391,47 +362,6 @@ fn done_rename(step: FileActionStep) -> (FileRenameStatus, Option<String>) {
         FileActionStep::Done(FileActionDone::Renamed(result)) => (result.status, result.new_path),
         other => panic!("expected completed rename, got {other:?}"),
     }
-}
-
-fn scripted_single(source: &str, succeeded: bool, destination: Option<String>) -> FileActionResult {
-    FileActionResult::new(
-        succeeded,
-        FileOperationType::Move,
-        source,
-        destination,
-        0,
-        pr_core::time::DateTimeUtc::MIN,
-        None,
-    )
-}
-
-fn arm_single(env: &RenameEnv, build: impl Fn(&str) -> FileActionResult + Send + 'static) {
-    *env.tweaks.single.lock().expect("tweak") = Some(Box::new(build));
-}
-
-fn identity_registered(env: &RenameEnv) -> bool {
-    env.undo
-        .lock()
-        .expect("undo lock")
-        .last_undo_action_identity()
-        .is_some()
-}
-
-fn load_capture_group(env: &mut RenameEnv) -> (String, String, String, String) {
-    let before = env.make("zbefore.jpg");
-    let jpeg = env.make("shot.jpg");
-    let raw = env.make("shot.cr2");
-    let xmp = env.make("shot.xmp");
-    let after = env.make("aafter.jpg");
-    let entries = [&before, &jpeg, &raw, &after]
-        .iter()
-        .map(|p| CatalogEntry::new((*p).clone()).expect("entry"))
-        .collect();
-    env.catalog
-        .reset(entries, RawPairMode::PreferJpeg, Some(std::slice::from_ref(&xmp)));
-    let index = env.catalog.index_of(&jpeg);
-    env.catalog.set_current(index);
-    (before, jpeg, raw, xmp)
 }
 
 impl RenameEnv {
@@ -564,9 +494,7 @@ fn rename_undo_parked_status_shows_a_non_empty_note_and_ignores_an_empty_one() {
     assert_eq!(env.sink.status.last(), Some(&rename_undone_text("b.jpg")));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Non-rename undo paths (file_action_fakes::Env)
-// ---------------------------------------------------------------------------------------------------------------
 
 const FOLDER: &str = "photos";
 
@@ -779,9 +707,7 @@ fn remembered_move_positions_survive_below_the_bound() {
     assert_eq!(env.catalog_paths(), vec![p("c.jpg"), p("a.jpg")]);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // File action core (actions.rs, non-rename part)
-// ---------------------------------------------------------------------------------------------------------------
 
 const DONE_FALSE: FileActionStep = FileActionStep::Done(FileActionDone::Finished { succeeded: false });
 const DONE_TRUE: FileActionStep = FileActionStep::Done(FileActionDone::Finished { succeeded: true });

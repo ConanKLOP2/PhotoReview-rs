@@ -13,8 +13,7 @@ use pr_core::settings::app_settings::AppSettings;
 pub const PART_SEPARATOR: &str = "     ";
 
 /// C# `readonly record struct SiblingImageFolders(string? Previous, string? Next)`, declared in
-/// `Coordinators/SiblingFolderNavigator.cs` (unit W8-06f). Defined HERE for this unit (open question O1 in the
-/// contract): W8-06f must import it from this module and must not define a second copy.
+/// `Coordinators/SiblingFolderNavigator.cs`. Defined only here; `coordinators::sibling_navigator` imports it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SiblingImageFolders {
     /// Folder the PreviousFolder key opens, if any.
@@ -69,8 +68,6 @@ const ALL_PROPERTIES: [InfoOverlayProperty; 7] = [
 ];
 
 /// Bit set of [`InfoOverlayProperty`] values (D-W8-1 `ChangeSet` shape). `iter` yields them in enum order.
-/// Open question O2: the shared `ChangeSet` type is decided by the 08a contract; this local bit set is replaced
-/// by it at merge without changing the semantics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct InfoOverlayChanges(u8);
 

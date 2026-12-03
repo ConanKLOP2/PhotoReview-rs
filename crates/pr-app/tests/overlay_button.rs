@@ -1,12 +1,11 @@
-//! Red tests (W8-15c, test porter) for `pr_app::overlay::button::ButtonElement`.
+//! Tests (W8-15c) for `pr_app::overlay::button::ButtonElement`.
 //!
 //! Port of the button part of `PhotoReview.Shell.Tests/Overlay/OverlayLayoutTests.cs` and `OverlayPartsTests.cs` (baseline
 //! `d92d6aae`, the C# repo at `C:/MyProjects/PhotoReview`), plus F tests (`// new:`) for the traps T2 to T14 of
 //! `contracts/W8-15c.md`. The fakes are in `overlay_fakes.rs` (`FakeTextRenderer`: width = characters x size / 2, height =
 //! size x 1.5; `RecordingDrawContext`).
 //!
-//! Every test calls a body that still ends in `todo!()` (directly or through `measure`, `arrange`, `render`, `click`), so the
-//! tests fail until the porter fills `overlay::button`. They compile against the stub's public API; `layout()` is not used
+//! `layout()` is not used
 //! (it is `pub(crate)` on `TextElement` only, and the button has no accessor), so the lease is observed through the fake's
 //! live count.
 

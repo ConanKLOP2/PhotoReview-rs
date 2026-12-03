@@ -1,4 +1,4 @@
-//! Golden-driven red tests (W8-06a, test porter) for `pr_app::viewmodels::viewer_state`, section D of `contracts/W8-06a.md`.
+//! Golden-driven tests (W8-06a) for `pr_app::viewmodels::viewer_state`, section D of `contracts/W8-06a.md`.
 //! Oracle: `tools/oracle-cs` (`W8-06a.cs`) at baseline `d92d6aae`. Every case is run; no case is skipped.
 //!
 //! - `golden_viewer_state_trace`: `tests/golden/viewer-state-trace.json`, 31 scripts. The golden stores, per step, the expected
@@ -11,8 +11,6 @@
 //! Number convention (`oracle/W8-06a.cs`): a JSON number, or the strings "NaN", "Infinity", "-Infinity" and "-0"; `null` is
 //! `None` (`effective_zoom`, an expected step result of "no change"). Doubles are compared with `==`, NaN equal to NaN, no
 //! tolerance: the port performs the same IEEE operations in the same order.
-//!
-//! Every test here fails through `todo!()` until the bodies land.
 
 use pr_app::viewmodels::viewer_state::{
     ViewerChanges, ViewerState, ViewerUpdate, calculate_display_size, calculate_step_zoom,
@@ -22,9 +20,7 @@ use pr_core::model::enums::{InitialViewMode, ScalingQuality};
 use pr_test_support::golden;
 use serde_json::Value;
 
-// ---------------------------------------------------------------------------------------------------------------------
 // JSON readers
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// A golden number: a JSON number, or one of the four strings of the oracle convention.
 fn num(value: &Value) -> f64 {
@@ -92,9 +88,7 @@ fn assert_same_opt(actual: Option<f64>, expected: &Value, context: &str) {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Enum readers (C# names, as the goldens write them)
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn stretch_of(name: &str) -> ViewerStretchMode {
     match name {
@@ -125,9 +119,7 @@ fn mode_of(name: &str) -> InitialViewMode {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // golden-viewer-state-trace
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// `tests/golden-inputs/viewer-state-trace.json` `cases` (the step inputs; the golden echoes only `op` and `expect`).
 fn trace_input_cases() -> Vec<Value> {
@@ -419,9 +411,7 @@ fn golden_viewer_state_trace() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // golden-viewer-step-zoom
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: ViewerState.CalculateStepZoom (internal static), 33 cases; `expected` null means "no change" (None).
 #[test]
@@ -443,9 +433,7 @@ fn golden_viewer_step_zoom() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // golden-viewer-display-size
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: ViewerState.CalculateDisplaySize (public static), 17 cases.
 #[test]

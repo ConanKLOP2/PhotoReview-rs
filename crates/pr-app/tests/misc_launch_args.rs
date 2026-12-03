@@ -1,4 +1,4 @@
-//! Red tests for `pr_app::misc::launch_args` (contract W8-04d). Port of `PhotoReview.App.Shared/LaunchArguments.cs` (C#
+//! Tests for `pr_app::misc::launch_args` (contract W8-04d). Port of `PhotoReview.App.Shared/LaunchArguments.cs` (C#
 //! baseline d92d6aae) and `PhotoReview.App.Tests/LaunchArgumentsTests.cs` (all six tests).
 //!
 //! Folders are real temp folders ([`TempRoot`]) on the [`PhysicalFileSystem`]. Expected paths come from
@@ -166,8 +166,8 @@ fn all_trailing_separators_are_removed_after_an_nt_prefix() {
 #[test]
 fn unc_root_is_trimmed_to_the_root_that_get_path_root_gives() {
     // Trap 17 (new), corrected against the .NET oracle: GetFullPath(@"\\server\share\") is `\\server\share\`, but
-    // GetPathRoot of that is `\\server\share` (no trailing separator; verified with the .NET 8+ SDK, probe in the PR
-    // body). C# then sees full.Length (15) > root.Length (14) and TrimEnd's the separator. The root length comes from
+    // GetPathRoot of that is `\\server\share` (no trailing separator; verified with the .NET 8+ SDK).
+    // C# then sees full.Length (15) > root.Length (14) and TrimEnd's the separator. The root length comes from
     // get_path_root, not from counting separators, so the result is `\\server\share`.
     let fake = FakeFileSystem::new();
     fake.add_dir("\\\\server\\share\\");

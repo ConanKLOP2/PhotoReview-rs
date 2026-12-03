@@ -1,8 +1,7 @@
-//! Red tests (W8-10c) for `presenters::settings_form_state`: the Settings form data and the save result.
+//! Tests (W8-10c) for `presenters::settings_form_state`: the Settings form data and the save result.
 //!
 //! Port of the contract `contracts/W8-10c.md` (test kind F). No C# test exists for these types; the tests are written from
-//! the doc comments of `SettingsFormState.cs` (baseline `d92d6aae`) and the stub. Every test here calls a stub that is
-//! still `todo!()`, so each one fails until the porter implements the bodies.
+//! the doc comments of `SettingsFormState.cs` (baseline `d92d6aae`).
 
 use std::collections::BTreeSet;
 
@@ -119,7 +118,7 @@ fn settings_field_error_new_keeps_message_and_focus() {
 #[test]
 fn settings_focus_field_default_is_none_variant() {
     // new: T15 (`SettingsFocusField::None` is written out in every focus position, never `Option::None`).
-    // The derived `Default` alone would already pass, so the check also needs the stub: a saved result has focus None.
+    // The derived `Default` alone would already pass, so the check also covers a saved result: its focus is None.
     assert_eq!(SettingsFocusField::default(), SettingsFocusField::None);
     assert_eq!(SettingsSaveResult::saved().focus, SettingsFocusField::None);
 

@@ -1,6 +1,6 @@
-//! Red tests (W8-05e, test porter) for `pr_app::input::mouse_gestures`. Port of the C# tests at baseline `d92d6aae`:
+//! Tests (W8-05e) for `pr_app::input::mouse_gestures`. Port of the C# tests at baseline `d92d6aae`:
 //! `tests/PhotoReview.App.Tests/Input/MouseGesturesTests.cs` (18 tests), `MouseGesturesMutationGapTests.cs` (2) and
-//! `MiddleClickResolverTests.cs` (4 of 5 names, see the skips). Every `#[test]` here fails through `todo!()` until the bodies land.
+//! `MiddleClickResolverTests.cs` (4 of 5 names, see the skips).
 //! Theories are one `#[test]` with a loop over the C# rows. Each test carries a `// C#:` comment naming the C# test.
 //!
 //! Documented skips (not ported here):

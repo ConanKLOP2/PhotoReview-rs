@@ -419,7 +419,7 @@ impl SettingsPresenter {
 
     /// C# `ApplyDefaults()`: resets the listed properties of the working copy to their built-in values (everything not listed
     /// keeps its value: language, actions, window and other settings the dialog has no "default" for) and returns `load_fields()`.
-    /// The porter reproduces the 65 assignments `s.X = ...` of C# lines 293 to 326 one by one, in order (counted with grep; `s.Shortcuts` is `ShortcutMappings::default()`). "new AppSettings().X" is
+    /// Reproduces the 65 assignments `s.X = ...` of C# lines 293 to 326 one by one, in order (counted with grep; `s.Shortcuts` is `ShortcutMappings::default()`). "new AppSettings().X" is
     /// `AppSettings::new(&*self.settings_texts).x`; constants come from `pr_core::settings::{perf_options, app_settings}`;
     /// `HiddenContextMenuItems = null` is `None`.
     pub fn apply_defaults(&mut self) -> SettingsFormState {

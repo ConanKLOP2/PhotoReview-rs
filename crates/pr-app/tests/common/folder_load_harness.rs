@@ -35,9 +35,7 @@ pub use pr_core::text::path_eq_ignore_case;
 pub use pr_core::time::DateTimeUtc;
 pub use pr_test_support::{FakeFileSystem, FsOp, LogLevel, RecordingLog, TempRoot};
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Fakes
-// ---------------------------------------------------------------------------------------------------------------------
 
 pub type Job = Box<dyn FnOnce() -> FolderLoadEvent + Send>;
 
@@ -547,9 +545,7 @@ impl IFolderLoadSink for RecordingSink {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Harness
-// ---------------------------------------------------------------------------------------------------------------------
 
 pub fn update_settings(store: &SettingsStore, change: impl FnOnce(&mut AppSettings)) {
     let mut settings = (*store.current()).clone();

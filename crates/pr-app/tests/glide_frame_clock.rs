@@ -1,9 +1,8 @@
-//! Red tests (W8-05f) for `pr_app::input::kinetic_pan::GlideFrameClock`.
+//! Tests (W8-05f) for `pr_app::input::kinetic_pan::GlideFrameClock`.
 //!
 //! Port of `GlideFrameClockTests.cs` and the `GlideFrameClock` tests in `KineticPanMutationGapTests.cs`.
 //! Time base: 10 000 ticks per ms (a 10 MHz QPC), so a 75 Hz refresh is 133 333 ticks. The C# helpers `Period`
 //! and `At` use `Math.Round` (ties-to-even, trap 2), so the port uses `f64::round_ties_even`.
-//! The bodies are `todo!()`, so every test fails until the port lands.
 
 use pr_app::input::kinetic_pan::{GLIDE_PRESENT_LEAD_MS, GlideFrameClock};
 use pr_core::abstractions::DisplayTiming;

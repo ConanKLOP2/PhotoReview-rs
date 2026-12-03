@@ -1,7 +1,6 @@
 //! Port of `PhotoReview.App.Shared/Coordinators/ImagePresenter.cs` lines 1 to 232 (baseline d92d6aae) plus `UpdateCurrentImage`,
 //! `UpdateStatus`, `ResetFileIdentity` and the properties of lines 800 to 832 and 932 (they are needed by `ShowZoomDetailImage` and
-//! `ClearPresentation`, so they live with the state, see the contract). Contract: `contracts/W8-07h.md`. Target:
-//! `crates/pr-app/src/coordinators/presenter/state.rs` (`coordinators::presenter::state`).
+//! `ClearPresentation`, so they live with the state, see the contract). Contract: `contracts/W8-07h.md`.
 //!
 //! `ImagePresenter` is defined HERE; W8-07i..k add `impl ImagePresenter { .. }` blocks in their own files (fields are `pub(super)`).
 //!

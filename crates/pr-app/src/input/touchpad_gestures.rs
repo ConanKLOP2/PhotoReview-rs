@@ -8,8 +8,6 @@
 //! Depends on `mouse_gestures` for `WheelOutcomeKind` and `NOTCH_DELTA` (C# `WheelGestureInterpreter.NotchDelta`).
 //! NOT here: `WheelMessageSource.Delta/ScreenPoint` (W8-05a `input::wheel_message`) and the OS source query `GetCurrentInputMessageSource`
 //! (`pr_platform_win`, W8-14a, which maps it to `WheelDeviceHint`).
-//!
-//! Lead-owned: `input/mod.rs` gets `pub mod touchpad_gestures;` (W8-05e merge).
 
 use crate::input::mouse_gestures::{NOTCH_DELTA, WheelOutcomeKind};
 
