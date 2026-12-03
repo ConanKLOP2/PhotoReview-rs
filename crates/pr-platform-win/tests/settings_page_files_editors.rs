@@ -255,7 +255,7 @@ fn manage_editors_cancel_changes_nothing_and_shows_no_warning() {
 }
 
 #[test]
-// C# EditExternalEditors with ShowExternalEditors == null: one warning, the page keeps its state (no todo!() panic any more).
+// C# EditExternalEditors with ShowExternalEditors == null: one warning, the page keeps its state.
 fn manage_editors_unwired_host_warns_once_and_keeps_the_state() {
     let (mut page, host) = attached(None);
     let loaded = state_with_editors();

@@ -239,7 +239,7 @@ fn last_pointer_position_is_the_last_move_in_dips() {
     assert_eq!((150.0, 50.0), (position.x, position.y));
 }
 
-// new: `ShellInput` is `Debug` (the stub contract); the handle prints its type name.
+// new: `ShellInput` is `Debug`; the handle prints its type name.
 #[test]
 fn the_input_handle_has_a_debug_form() {
     let rig = Rig::new();

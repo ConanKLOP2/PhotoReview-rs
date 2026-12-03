@@ -72,7 +72,7 @@ pub trait SettingsPageHost {
         actions: &[ReviewAction],
     ) -> Result<Option<Vec<ReviewAction>>, ActionProfilesUnavailable>;
     /// W9-E4, C# `Options.ShowExternalEditors(owner, editors, defaultId)`: `Ok(Some(edit))` = the edit after Apply, `Ok(None)` = cancelled, `Err` = not wired or could not
-    /// open. Default (so the merged implementors keep compiling): `Err(ActionProfilesUnavailable)` (= `ShowExternalEditors == null`).
+    /// open. Default: `Err(ActionProfilesUnavailable)` (= `ShowExternalEditors == null`).
     fn show_external_editors(
         &self,
         _owner: Hwnd,

@@ -5,8 +5,6 @@
 //!
 //! WP-35 GD2: each type wraps the messages of ONE standard window class. The dialog manager still handles Tab, accelerators, IME and UI Automation; the dark
 //! colours come from `chrome::DarkDialogChrome` (uxtheme off + hand painter) and from the `draw_item` / `custom_draw` helpers here.
-//!
-//! Lead-owned index (this file is final: it declares the three submodules only).
 
 pub mod basic;
 pub mod custom;

@@ -238,7 +238,7 @@ mod tests {
         inner
     }
 
-    // messages.rs 88:13 (P-397): the default `WM_DPICHANGED => 0` arm answers 0 itself; without the arm the message would go to the default window
+    // P-397: the default `WM_DPICHANGED => 0` arm answers 0 itself; without the arm the message would go to the default window
     // procedure (here the counting stand-in answers SENTINEL).
     #[test]
     fn default_wm_dpichanged_answers_zero_without_the_default_window_procedure() {

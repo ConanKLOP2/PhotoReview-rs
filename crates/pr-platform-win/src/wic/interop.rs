@@ -136,16 +136,14 @@ pub mod guids {
     ];
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // HRESULT -> .NET exception type
-// ---------------------------------------------------------------------------------------------------------------
 
 /// The .NET exception type `Marshal.GetExceptionForHR(hr, (IntPtr)(-1))` creates for a failing HRESULT (the stale
 /// thread `IErrorInfo` is ignored, as C# asks with `-1`). Only the TYPE matters for parity: messages come from the
 /// OS (`FormatMessage`) and are never compared.
 ///
-/// `#[non_exhaustive]`: the porter MAY add a variant when the `wic-hresult-exception` golden names a type that is
-/// not listed here (and only then); [`DotnetExceptionKind::type_name`] must return the exact .NET full name.
+/// `#[non_exhaustive]`: add a variant only when the `wic-hresult-exception` golden names a type that is
+/// not listed here; [`DotnetExceptionKind::type_name`] must return the exact .NET full name.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DotnetExceptionKind {
@@ -432,9 +430,9 @@ pub fn exception_kind_for_hresult(hr: i32) -> Option<DotnetExceptionKind> {
     if hr >= 0 {
         return None;
     }
-    // Every failing code that .NET maps to a specific type: the golden rows plus a full sweep of 19 (round 2: 37) facilities x
+    // Every failing code that .NET maps to a specific type: the golden rows plus a full sweep of 37 facilities x
     // 65 536 codes (FACILITY_NULL/RPC/DISPATCH/STORAGE/ITF/WIN32/CONTROL/URT/WINCODEC/D2D/NTSTATUS/SECURITY/SSPI/...)
-    // through `Marshal.GetExceptionForHR(hr, -1)` on .NET 10, repair round 1 of W4-11a. Every other failing code is
+    // through `Marshal.GetExceptionForHR(hr, -1)` on .NET 10 (W4-11a). Every other failing code is
     // a COMException (CoreCLR's default), e.g. all WINCODEC_ERR_*, STG_E_FILENOTFOUND, E_FAIL, E_UNEXPECTED.
     Some(match hr as u32 {
         0x8000_4001 => K::NotImplemented,
@@ -448,7 +446,7 @@ pub fn exception_kind_for_hresult(hr: i32) -> Option<DotnetExceptionKind> {
         0x8007_0002 | 0x8007_0015 | 0x8007_0035 | 0x8007_0043 | 0x8007_007B | 0x8007_007E | 0x8007_0485
         | 0x8007_0574 | 0x800A_0035 => K::FileNotFound,
         // INET_E_* (FACILITY_INTERNET 0x0C): CoreCLR maps these "resource not found / cannot connect" codes to
-        // FileNotFoundException too (repair round 2: 2.67M-code oracle sweep, 37 facilities).
+        // FileNotFoundException too (oracle sweep).
         0x800C_0004..=0x800C_0008 | 0x800C_000B | 0x800C_000D => K::FileNotFound,
         0x8003_0003 | 0x8007_0003 | 0x800A_004C => K::DirectoryNotFound,
         0x8007_000B | 0x8007_00B6 | 0x8007_00C0 | 0x8007_00C1 | 0x8007_03E6 | 0x8007_0482 | 0x8007_0570
@@ -519,9 +517,7 @@ pub fn exception_kind_for_hresult(hr: i32) -> Option<DotnetExceptionKind> {
     })
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Errors
-// ---------------------------------------------------------------------------------------------------------------
 
 /// A failed WIC/COM step. W4-11c..e convert it into `pr_imaging::decoder_traits::DecodeError` with
 /// [`WicError::exception_kind`] (the conversion lives in W4-11c, the crate that depends on both).
@@ -594,9 +590,7 @@ impl From<windows_core::Error> for WicError {
 /// Result of a WIC step.
 pub type WicResult<T> = Result<T, WicError>;
 
-// ---------------------------------------------------------------------------------------------------------------
 // Com<T>: WicCom.Wrap / WrapOrNull / Release / OutstandingOnThisThread
-// ---------------------------------------------------------------------------------------------------------------
 
 thread_local! {
     /// `WicCom.t_outstanding` ([ThreadStatic]): wrappers created minus wrappers released on this thread.
@@ -747,9 +741,7 @@ pub unsafe fn release_raw(raw: *mut c_void) -> u32 {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Factory
-// ---------------------------------------------------------------------------------------------------------------
 
 /// The per-thread `CoInitializeEx` record: `CoUninitialize` at thread exit when this module initialised COM.
 struct ApartmentGuard {
@@ -841,9 +833,7 @@ pub fn check_factory_result(hr: i32, factory_created: bool) -> WicResult<()> {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // WicComExtensions: out-object helpers (null -> E_FAIL, optional thumbnail -> None, every result counted)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// `IWICImagingFactory::CreateDecoderFromStream(stream, vendor = NULL, options)`.
 pub fn create_decoder_from_stream(
@@ -911,9 +901,7 @@ pub fn get_thumbnail(frame: &IWICBitmapFrameDecode) -> WicResult<Option<Com<IWIC
     Com::adopt_optional(unsafe { frame.GetThumbnail() })
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // ComStream: C# ManagedIStream
-// ---------------------------------------------------------------------------------------------------------------
 
 /// The stream a [`ComStream`] reads/writes (C# `System.IO.Stream`). One call per COM call: no retry loops
 /// (C# calls `Stream.Read` once per `IStream::Read`).

@@ -1,4 +1,4 @@
-//! Windows Imaging Component (COM) layer of `PhotoReview.Imaging/Decoding/Wic` (W4-11a..e). Lead-owned module file.
+//! Windows Imaging Component (COM) layer of `PhotoReview.Imaging/Decoding/Wic` (W4-11a..e).
 
 pub mod availability;
 pub mod cache_adapters;

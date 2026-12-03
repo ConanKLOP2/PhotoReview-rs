@@ -2072,8 +2072,6 @@ mod tests {
         assert_eq!(dc.pop_clip().unwrap_err(), invalid("PopClip without PushClip."));
     }
 
-    // ---------------------------------------------------------------- lane H killers
-
     // `Debug for D2dDrawContext` names the type and the `active` flag.
     #[test]
     #[ignore = "native: needs desktop"]

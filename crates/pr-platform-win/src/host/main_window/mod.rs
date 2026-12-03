@@ -1,5 +1,5 @@
 //! `pr_platform_win::host::main_window`: the main window of the Win32 shell, `PhotoReview.Shell.Win32/ShellMainWindow*.cs` and `Windowing/*`
-//! (Wave 8 batch B4, units W8-13g to W8-13k; baseline `d92d6aae`). Lead-owned index.
+//! (Wave 8 batch B4, units W8-13g to W8-13k; baseline `d92d6aae`).
 //!
 //! The C# `ShellMainWindow` is one `partial class` spread over many files. The Rust twin is one type pair, [`MainWindow`] (the owner handle,
 //! `Drop` = C# `Dispose`) over `MainWindowInner` (all state, `Rc`-shared with the closures that the window events and the dispatcher call), and one

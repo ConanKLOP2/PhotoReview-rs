@@ -261,8 +261,6 @@ pub fn layout_plan(m: &dyn DialogMeasure, client_width: i32, error_visible: bool
     }
 }
 
-// ---- the dialog -----------------------------------------------------------------------------------------------------------------------------
-
 /// The `DialogContent` of the zoom prompt (C# `ZoomPromptDialog` without the base class). State in `Cell`/`RefCell`; no borrow is held across an OS call or a
 /// hook (D-W8B4I-1). The presenter is borrowed only for `try_accept`.
 pub struct ZoomPromptContent {

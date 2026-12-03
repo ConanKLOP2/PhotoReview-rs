@@ -95,11 +95,10 @@ pub trait SecondaryWindowDialogs {
     /// C# `new ZoomPromptDialog(currentPercent, chrome)`; `finish(ID_OK)` is `Some(value)`, any other id `None`.
     fn custom_zoom(&self, current_percent: i32) -> Option<PreparedDialog<Option<i32>>>;
 
-    // ---- W9-E8 (FEAT-EXTERNAL-EDITORS): additive members with default bodies, so the W8-18o fakes and the merged adapters keep compiling ----
+    // ---- W9-E8 (FEAT-EXTERNAL-EDITORS): members with default bodies ----
 
     /// W9-E8: the Settings window with BOTH nested openers (C# `options with { Target, ShowActionProfiles, ShowExternalEditors }`). Default: `settings(target,
-    /// show_action_profiles)`, i.e. the Files page reports "could not open the editor". The porter may fold this into `settings` once no fake depends on the old
-    /// signature.
+    /// show_action_profiles)`, i.e. the Files page reports "could not open the editor".
     fn settings_with_editors(
         &self,
         target: SettingsTarget,

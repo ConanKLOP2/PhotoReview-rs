@@ -2,8 +2,8 @@
 //! (155 to 175), `TouchGpu` (205 to 218), `Synchronize` (220 to 233), `CreateTarget` / `ReleaseTarget` (351 to 395) and
 //! `InterpolationModes` (446 to 456), baseline `d92d6aae`. Contract: `contracts/W8-12c.md`.
 //!
-//! The plan row calls this unit "brushes, caches, text factories"; the C# file has none of those (the brush is created in `CreateDevice`,
-//! W8-12b; the caches are W8-12f/12g, the text factories W8-12i). D-W8B3R-2 records the cut.
+//! D-W8B3R-2: brushes, caches and text factories are not here (the brush is created in `CreateDevice`, W8-12b; the caches are W8-12f/12g,
+//! the text factories W8-12i).
 
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_POINT_2U, D2D_RECT_U, D2D1_ALPHA_MODE, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F,
@@ -19,7 +19,7 @@ use super::{DeviceResources, RenderFault, object_disposed};
 use crate::gfx::com::{GfxError, ResultExt, check};
 use crate::gfx::{d2d, d3d11, dxgi};
 
-/// `ImageInterpolation` of `pr_app` (layering PR landed, D-W8B3R-1): the interim twin is gone. Its discriminants are the C#
+/// `ImageInterpolation` of `pr_app` (D-W8B3R-1). Its discriminants are the C#
 /// `ImageInterpolation` values (`HighQualityCubic == 2`), NOT the Direct2D constants (see [`to_d2d_interpolation`]).
 pub use pr_app::viewport::render_geometry::ImageInterpolation;
 

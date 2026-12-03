@@ -3,7 +3,7 @@
 //! Raw shell interfaces are called through explicit SDK vtable slots. This avoids runtime-generated dispatch and keeps
 //! reference ownership visible at every boundary. The old `ComEnumeration` abstraction is intentionally not present.
 
-// Justification: W6-01d consumes the remaining slots after this independently owned unit is integrated.
+// Some wrappers are reached only by the unit tests and by the test crates that include this file with `#[path]`.
 #![allow(dead_code)]
 
 use std::ffi::c_void;
@@ -486,30 +486,6 @@ impl ExplorerNativeVtable {
         Ok(count)
     }
 
-    pub(crate) fn items(pointer: NonNull<c_void>, flags: u32, iid: &GUID) -> ShellResult<NonNull<c_void>> {
-        let mut result = std::ptr::null_mut();
-        // SAFETY: IFolderView::Items is slot 8 and receives a valid IID and result pointer.
-        let hr = unsafe {
-            let function: unsafe extern "system" fn(*mut c_void, u32, *const GUID, *mut *mut c_void) -> i32 =
-                std::mem::transmute(Self::slot(pointer, 8));
-            function(pointer.as_ptr(), flags, iid, &mut result)
-        };
-        ShellCom::check(hr)?;
-        NonNull::new(result).ok_or(ShellComError(E_FAIL))
-    }
-
-    pub(crate) fn enum_next(pointer: NonNull<c_void>, count: u32, items: &mut [*mut c_void]) -> ShellResult<u32> {
-        let mut fetched = 0;
-        // SAFETY: IEnumIDList::Next is slot 3; the array has at least `count` writable entries.
-        let hr = unsafe {
-            let function: unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void, *mut u32) -> i32 =
-                std::mem::transmute(Self::slot(pointer, 3));
-            function(pointer.as_ptr(), count, items.as_mut_ptr(), &mut fetched)
-        };
-        ShellCom::check(hr)?;
-        Ok(fetched)
-    }
-
     pub(crate) fn get_group_by(pointer: NonNull<c_void>) -> ShellResult<(PropertyKey, bool)> {
         let mut key = PropertyKey::default();
         let mut ascending = 0;
@@ -550,46 +526,11 @@ impl ExplorerNativeVtable {
         unsafe { Self::slot(pointer, 29) }
     }
 
-    pub(crate) fn get_item(
-        function: *const c_void,
-        pointer: NonNull<c_void>,
-        index: i32,
-        iid: &GUID,
-    ) -> ShellResult<NonNull<c_void>> {
-        let mut item = std::ptr::null_mut();
-        // SAFETY: `function` came from this view's GetItem slot and all arguments match IFolderView::GetItem ABI.
-        let hr = unsafe {
-            let function: unsafe extern "system" fn(*mut c_void, i32, *const GUID, *mut *mut c_void) -> i32 =
-                std::mem::transmute(function);
-            function(pointer.as_ptr(), index, iid, &mut item)
-        };
-        ShellCom::check(hr)?;
-        NonNull::new(item).ok_or(ShellComError(E_FAIL))
-    }
-
     pub(crate) fn resolve_get_display_name(pointer: NonNull<c_void>) -> *const c_void {
         // SAFETY: IShellItem::GetDisplayName is slot 5; caller invokes it only with this item pointer.
         unsafe { Self::slot(pointer, 5) }
     }
-
-    pub(crate) fn get_display_name(
-        function: *const c_void,
-        pointer: NonNull<c_void>,
-        kind: u32,
-    ) -> ShellResult<NonNull<u16>> {
-        let mut name = std::ptr::null_mut();
-        // SAFETY: `function` came from this item's GetDisplayName slot and output is a valid writable pointer.
-        let hr = unsafe {
-            let function: unsafe extern "system" fn(*mut c_void, u32, *mut *mut u16) -> i32 =
-                std::mem::transmute(function);
-            function(pointer.as_ptr(), kind, &mut name)
-        };
-        ShellCom::check(hr)?;
-        NonNull::new(name).ok_or(ShellComError(E_FAIL))
-    }
 }
-
-// ABI-compatible sort column array item.
 
 #[cfg(test)]
 mod tests {

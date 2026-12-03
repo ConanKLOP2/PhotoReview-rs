@@ -18,7 +18,7 @@ use super::RecoveryContent;
 use crate::dialogs::native::dialog::NativeDialog;
 use crate::win32::structs::{Lparam, Lresult, Wparam};
 
-// The completions cross threads through the inbox (`CompletionInbox<T>` needs `T: Send`); the compiler checks it here, not at the first `send` of a porter.
+// The completions cross threads through the inbox (`CompletionInbox<T>` needs `T: Send`); the compiler checks it here.
 const _: fn() = || {
     fn assert_send<T: Send>() {}
     assert_send::<RecoveryCompletion>();

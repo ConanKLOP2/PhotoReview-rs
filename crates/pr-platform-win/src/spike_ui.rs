@@ -482,12 +482,6 @@ impl Ctx<'_> {
         // SAFETY: valid HWND of this thread; WM_CLOSE leads to DestroyWindow and PostQuitMessage in the window proc.
         let _ = unsafe { PostMessageW(Some(self.gfx.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
     }
-
-    /// Whether [`Self::quit`] was requested.
-    #[must_use]
-    pub fn quitting(&self) -> bool {
-        self.gfx.quit
-    }
 }
 
 impl Canvas<'_> {

@@ -3,10 +3,6 @@
 //! golden `wic-codec-probe` (`tests/golden/wic-codec-probe.json`; its inputs in `tests/golden-inputs/wic-codec-probe.json`).
 //!
 //! Port of `PhotoReview.Imaging/Decoding/Wic/WicCodecAvailability.cs` (C# baseline d92d6aae).
-//!
-//! Red tests (W4-11b): they compile against the stub and fail through `todo!()` until the bodies are implemented.
-//! Tests that only touch already-written pure data (`supports_non_optional_format_is_always_true`,
-//! `container_guids_match_wincodec_h`, `golden_wic_codec_probe_constants_match_textual_guids`) pass against the stub on purpose.
 
 #![cfg(windows)]
 

@@ -1005,9 +1005,9 @@ mod tests {
         }
     }
 
-    // Equivalent/unobservable: source lines 291-294 time a real swap-chain Present with Instant::elapsed;
-    // there is no clock seam, and elapsed can legitimately be Duration::ZERO at clock resolution, so
-    // replacing the getter with ZERO cannot be distinguished by a deterministic native test.
+    // Equivalent/unobservable: `present` times a real swap-chain Present with `Instant::elapsed`; there is no clock seam, and
+    // elapsed can legitimately be `Duration::ZERO` at clock resolution, so a `last_present` getter replaced with ZERO cannot be
+    // distinguished by a deterministic native test.
 
     // C#: D2DWindowSurfaceTests.WindowSurface_DeviceRemovedOnPresent_RecreatesSwapChainAndRaisesEvent
     #[test]
@@ -1186,7 +1186,7 @@ mod tests {
         assert_eq!(count.get(), 0);
     }
 
-    // ---------------------------------------------------------------- lane H killers (P-440)
+    // ---------------------------------------------------------------- P-440
 
     // `finish_resize` (resize guard `com::is_device_lost`): a device-loss `ResizeBuffers` result rebuilds the device, any other
     // failure is a `Device` error and rebuilds nothing.

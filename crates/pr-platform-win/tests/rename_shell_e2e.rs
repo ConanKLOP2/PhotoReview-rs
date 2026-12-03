@@ -2,7 +2,7 @@
 //! `Win32SecondaryWindowPort`), plus the painted context-menu entry. Ports of `ShellRenameEndToEndTests.cs` (1 test) and of
 //! `RenamePromptDialogTests.ContextMenu_RenameEntry_IsPaintedAndTakesARow` (4 rows), C# `7eaee2a2`. Contract: `contracts/W9-R11.md`.
 //!
-//! Differences from the C# harness (`ShellRun` starts the real process through `ShellStartup`; `pr-shell`'s own `UiSmokeRun` is still a stub): the window is the
+//! Differences from the C# harness (`ShellRun` starts the real process through `ShellStartup`): the window is the
 //! `main_window_fixture` window (no `ShellStartup`), the user is a scripted `ready` hook of the port that runs INSIDE the modal loop of the box (the hook plays the
 //! user with `SetWindowText` and `WM_COMMAND`, exactly the messages of the C# test), and F2 / the menu id are sent to the window. The file on disk is a real file of the
 //! test's own `TempRoot`; nothing touches the real Recycle Bin or any user data. Nothing is shown or activated; every wait is bounded, no sleeps.

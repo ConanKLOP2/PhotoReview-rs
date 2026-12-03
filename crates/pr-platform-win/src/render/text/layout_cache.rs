@@ -10,8 +10,7 @@
 //! needed here. UI thread only: `Rc`/`RefCell`/`Cell`, no lock (the C# `lock` only protected a lease disposed from another thread; a Rust
 //! lease is `!Send`).
 //!
-//! [`TextTrimming`] is the `pr_app::services::render::TextTrimming` type itself (the contract's placeholder was removed with the layering
-//! follow-up, D-W8B3S-4).
+//! [`TextTrimming`] is the `pr_app::services::render::TextTrimming` type itself (D-W8B3S-4).
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};

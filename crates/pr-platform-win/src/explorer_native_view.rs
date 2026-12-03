@@ -220,6 +220,7 @@ pub(crate) fn read_native_view_with(
     })
 }
 
+#[allow(dead_code)] // only `tests/explorer_native_view.rs` calls it
 pub(crate) fn read_batched(
     folder_view: NonNull<c_void>,
     folder: &str,

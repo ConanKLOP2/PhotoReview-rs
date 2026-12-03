@@ -112,7 +112,6 @@ mod native {
     #[test]
     #[ignore = "native: creates a uniquely named private test pipe"]
     fn transport_debug_names_the_type() {
-        // Mutant forward_client.rs:207 `Debug::fmt -> Ok(Default::default())`.
         assert_eq!(
             format!("{:?}", WindowsForwardTransport::default()),
             "WindowsForwardTransport"
@@ -254,7 +253,6 @@ mod native {
     #[test]
     #[ignore = "native: creates a uniquely named private test pipe"]
     fn dropping_a_connected_transport_closes_its_client_end() {
-        // Mutant forward_client.rs:528 `Drop for WindowsForwardTransport -> ()`.
         let (server, transport) = connected("drop_hangup");
         drop(transport);
         assert!(server_sees_hangup(&server));

@@ -172,7 +172,6 @@ fn set_control_checked_changes_the_real_check_box() {
     });
 }
 
-// Kills 1041:9 `set_combo_selected_index -> ()`.
 #[test]
 #[ignore = "native: needs desktop"]
 fn set_combo_selected_index_changes_the_real_selection() {

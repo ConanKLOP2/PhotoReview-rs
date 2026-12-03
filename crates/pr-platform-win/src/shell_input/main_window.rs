@@ -432,7 +432,7 @@ impl MainWindowInput {
     /// C# `PointerInputController` constructor `ViewerState.SourceSizeSwapping += OnSourceSizeSwapping` (ADR 0008 amendment R4): after a RAW preview is replaced by the
     /// full decode of another size the image point at the viewport centre is re-anchored. The hook runs inside `PresentationBridge::on_set_current_image` while the
     /// viewer is borrowed mutably (the `before` argument is the viewer state) and possibly while the view model is borrowed, so it touches neither: it only needs the
-    /// input's own state, and a busy input (`try_borrow_mut` inside) skips the re-anchor instead of panicking (PRs #318, #332, #333). The hook holds a `Weak`, so it
+    /// input's own state, and a busy input (`try_borrow_mut` inside) skips the re-anchor instead of panicking. The hook holds a `Weak`, so it
     /// neither keeps the input alive nor outlives it.
     fn install_source_size_swapping(self: &Rc<Self>) {
         let Some(bridge) = self.services.presentation_bridge() else {

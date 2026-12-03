@@ -41,7 +41,7 @@ pub const WM_THEME_CHANGED: u32 = 0x8000 + 0x57;
 
 impl DrawState {
     /// Both `0`.
-    #[allow(dead_code)] // The 18h constructor still initializes these cells inline; the unit test verifies this constructor's contract.
+    #[cfg_attr(not(test), allow(dead_code))] // `NativeDialog::with_chrome` initialises the cells inline
     pub(super) fn new() -> Self {
         Self {
             window_brush: Cell::new(0),

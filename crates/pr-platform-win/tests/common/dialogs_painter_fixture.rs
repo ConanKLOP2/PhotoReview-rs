@@ -1,11 +1,10 @@
 //! Fixture of the W8-18l / 18m / 18n native tests (contract `contracts/W8-18l.md`, section "Fixture"): an STA thread runner, an owner window (plain, hidden or
 //! "dark", i.e. answering `WM_CTLCOLOR*` like a `NativeDialog` does), control creation, pixel capture with `PrintWindow`, and the C# "dark and readable" rule
-//! (`DarkAndReadableFindings`). Read-only for 18m and 18n.
+//! (`DarkAndReadableFindings`).
 //!
 //! Differences from the contract text, on purpose:
-//! - `child` initialises the common controls with `init_common_controls_ex` directly instead of `CommonControlsInit::ensure()` (W8-18f is ported in parallel and its
-//!   body may still be a stub when these tests run); the call is idempotent, so the result is the same.
-//! - `OwnerWindow::dark()` implements the `WM_CTLCOLOR*` decision itself (the contract names `dialog::draw::ctl_color_kind` of W8-18h, not merged yet): dialog and button
+//! - `child` initialises the common controls with `init_common_controls_ex` directly instead of `CommonControlsInit::ensure()`; the call is idempotent, so the result is the same.
+//! - `OwnerWindow::dark()` implements the `WM_CTLCOLOR*` decision itself (the contract names `dialog::draw::ctl_color_kind` of W8-18h): dialog and button
 //!   colours use the window brush, a static label the window brush with `Dark.Text`, an edit box and a list box the input brush with `Dark.TextStrong`.
 //! - `PrintWindow` returns black for a window that is not shown, so `new()` and `dark()` show the owner WITHOUT activation far outside every monitor
 //!   (-20000, -20000): the pixels are real and nothing flashes on the user's desktop. `hidden()` is never shown (the attach tests need no pixels).
@@ -536,10 +535,4 @@ pub fn dark_and_readable_findings(dialog: Hwnd) -> Vec<Finding> {
         }
     }
     findings
-}
-
-/// Used by the unused-import lints of test crates that include this file but not every helper.
-pub fn send_for_tests(hwnd: Hwnd, message: u32, wparam: usize, lparam: isize) -> isize {
-    // SAFETY: the callers pass integer parameters only (or pointers to live locals that match the message).
-    unsafe { pr_platform_win::win32::dialog_native::user32::send_message(hwnd, message, wparam, lparam) }
 }
