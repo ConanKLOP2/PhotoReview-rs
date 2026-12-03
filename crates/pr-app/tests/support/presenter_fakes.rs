@@ -252,12 +252,11 @@ impl IPreloadController for RecordingPreload {
 
 // ---- hasher ---------------------------------------------------------------------------------------------------------
 
-/// Answers a fixed hash per file NAME (`default_hash` for the others) and counts the calls.
+/// Answers a fixed hash per file NAME (`default_hash` for the others).
 #[derive(Debug)]
 pub struct FakeHasher {
     default_hash: String,
     by_name: Mutex<Vec<(String, String)>>,
-    calls: AtomicUsize,
 }
 
 impl FakeHasher {
@@ -265,22 +264,16 @@ impl FakeHasher {
         Arc::new(Self {
             default_hash: default_hash.to_owned(),
             by_name: Mutex::new(Vec::new()),
-            calls: AtomicUsize::new(0),
         })
     }
 
     pub fn set(&self, file_name: &str, hash: &str) {
         lock(&self.by_name).push((file_name.to_owned(), hash.to_owned()));
     }
-
-    pub fn calls(&self) -> usize {
-        self.calls.load(Ordering::SeqCst)
-    }
 }
 
 impl FileHasher for FakeHasher {
     fn get(&self, path: &Path, cancel: &CancelToken) -> Result<String, FileHashError> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
         if cancel.is_canceled() {
             return Err(FileHashError::Canceled);
         }
@@ -687,26 +680,6 @@ impl PresenterFixture {
             self.pump();
         }
     }
-}
-
-/// `pump_until_idle` for a bare presenter (tests that build their own environment).
-pub fn pump_until_idle(
-    presenter: &mut ImagePresenter,
-    catalog: &mut ReviewCatalog,
-    settings: &AppSettings,
-    format: &FormatFixture,
-) -> PresenterChanges {
-    let deadline = Instant::now() + TIMEOUT;
-    let mut changes = PresenterChanges::NONE;
-    while !presenter.is_idle() {
-        assert!(
-            Instant::now() < deadline,
-            "the presenter did not become idle in {TIMEOUT:?}"
-        );
-        presenter.wait_for_event(Duration::from_millis(50));
-        changes |= presenter.pump(&mut env(catalog, settings, format));
-    }
-    changes
 }
 
 // ---- RAW-like fixtures ----------------------------------------------------------------------------------------------

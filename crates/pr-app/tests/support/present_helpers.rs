@@ -2,7 +2,7 @@
 //! `presenter_fakes.rs` and `preview_fakes.rs`. Included with `mod support { pub mod present_helpers; pub mod presenter_fakes; pub mod preview_fakes; }`.
 //!
 //! Decoders that a test gates, records or makes fail ([`GatedDecoder`], [`PerPathGatedDecoder`], [`RecordingDecoder`], [`RewritingDecoder`],
-//! [`FaultingGatedDecoder`], [`OnDecodeDecoder`], [`ThrowingInfoDecoder`]), a stat file system a test holds, scripts or watches ([`ScriptedFs`]), and the
+//! [`FaultingGatedDecoder`], [`ThrowingInfoDecoder`]), a stat file system a test holds, scripts or watches ([`ScriptedFs`]), and the
 //! capture of the process-wide `AppLog` ([`captured_log`]). Every wait is bounded by [`TIMEOUT`]; there is no fixed sleep.
 
 // Each test binary uses a different subset of these helpers.
@@ -155,13 +155,6 @@ impl GatedDecoder {
     /// Lets one blocked (or future) decode finish.
     pub fn release(&self) {
         self.permits.release();
-    }
-
-    /// Lets `count` decodes finish (test teardown).
-    pub fn release_many(&self, count: usize) {
-        for _ in 0..count {
-            self.permits.release();
-        }
     }
 
     /// Waits until `count` decodes entered the decoder; `false` when [`TIMEOUT`] passes first.
@@ -403,44 +396,6 @@ impl ImageDecoder for FaultingGatedDecoder {
     }
 }
 
-/// C# `OnDecodeDecoder`: runs `on_decode` (on the decode thread) when the decode of `watched` starts, then answers `image`.
-pub struct OnDecodeDecoder {
-    watched: String,
-    on_decode: Box<dyn Fn() + Send + Sync>,
-    image: PreviewImage,
-}
-
-impl std::fmt::Debug for OnDecodeDecoder {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OnDecodeDecoder")
-            .field("watched", &self.watched)
-            .finish()
-    }
-}
-
-impl OnDecodeDecoder {
-    pub fn new(watched: &str, image: PreviewImage, on_decode: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
-        Arc::new(Self {
-            watched: key_of(watched),
-            on_decode: Box::new(on_decode),
-            image,
-        })
-    }
-}
-
-impl ImageDecoder for OnDecodeDecoder {
-    fn decode(&self, request: &DecodeRequest) -> Result<Arc<dyn DecodedImageView>, DecodeError> {
-        if file_name_key(&request.path) == self.watched {
-            (self.on_decode)();
-        }
-        Ok(Arc::clone(&self.image))
-    }
-
-    fn read_info(&self, _path: &str) -> Result<ImageInfo, DecodeError> {
-        Ok(ImageInfo::new(self.image.pixel_width(), self.image.pixel_height()))
-    }
-}
-
 /// C# `ThrowingInfoDecoder`: decodes like `image`, but `read_info` (the original-dimension lookup) fails with `failure()`.
 pub struct ThrowingInfoDecoder {
     image: PreviewImage,
@@ -653,11 +608,6 @@ pub struct CapturedLog {
 }
 
 impl CapturedLog {
-    /// Every captured line.
-    pub fn lines(&self) -> Vec<String> {
-        lock(&self.lines).clone()
-    }
-
     /// The captured lines that contain `needle`.
     pub fn lines_with(&self, needle: &str) -> Vec<String> {
         lock(&self.lines)
@@ -906,11 +856,6 @@ impl NamedScriptDecoder {
             script: Box::new(script),
         })
     }
-
-    /// How many decodes of the file named `name` (lower case) entered the decoder.
-    pub fn calls_of(&self, name: &str) -> usize {
-        lock(&self.calls).get(name).copied().unwrap_or(0)
-    }
 }
 
 impl ImageDecoder for NamedScriptDecoder {
@@ -995,10 +940,9 @@ impl BackgroundRunner for HoldRunner {
     }
 }
 
-/// A decoder whose header read (`read_info`, the original-dimension lookup) signals `wait_info_started` and then blocks until `release_info`.
+/// A decoder whose header read (`read_info`, the original-dimension lookup) sets `info_started` and then blocks until `release_info`.
 pub struct GatedInfoDecoder {
     image: PreviewImage,
-    started: Arc<Gate>,
     started_flag: std::sync::atomic::AtomicBool,
     release: Arc<Gate>,
 }
@@ -1013,14 +957,9 @@ impl GatedInfoDecoder {
     pub fn new(image: PreviewImage) -> Arc<Self> {
         Arc::new(Self {
             image,
-            started: Gate::new(),
             started_flag: std::sync::atomic::AtomicBool::new(false),
             release: Gate::new(),
         })
-    }
-
-    pub fn wait_info_started(&self) -> bool {
-        self.started.wait()
     }
 
     /// True once a header read entered the decoder (non-blocking).
@@ -1040,7 +979,6 @@ impl ImageDecoder for GatedInfoDecoder {
 
     fn read_info(&self, _path: &str) -> Result<ImageInfo, DecodeError> {
         self.started_flag.store(true, Ordering::SeqCst);
-        self.started.open();
         self.release.wait();
         Ok(ImageInfo::new(self.image.pixel_width(), self.image.pixel_height()))
     }
