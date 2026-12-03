@@ -8,6 +8,11 @@
 //! queued preload waiters is bounded (extra preload requests fail fast with [`GateError::Busy`]), and a queued waiter is
 //! cancellable without disturbing the slot. Every acquisition returns a lease that releases exactly once.
 //!
+//! DIVERGENCE (security hardening, review item `media-3`; C# waits forever): once the current holder has held the slot for
+//! more than [`HOLDER_HANG_LIMIT`], a queued waiter (and every later one) gives up with [`GateError::Busy`] and the gate
+//! logs one warning per holder. The holder is not touched (a hung native call cannot be killed safely): the slot stays
+//! taken until it releases, after which the gate works as before.
+//!
 //! Thread model (docs/adr/R0003): blocking, no async. One `Mutex<GateState>` replaces the C# `lock (_sync)`; one `Condvar`
 //! replaces the per-waiter `SemaphoreSlim`. [`CancelToken`] is only a flag (contracts/README.md A7/A10 not applicable yet:
 //! `CancelToken::wait_timeout` does not exist in `pr-core`), so a queued waiter re-checks it every [`CANCEL_POLL_INTERVAL`].
@@ -21,10 +26,10 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
-use pr_core::abstractions::SourceReadPriority;
+use pr_core::abstractions::{Log, SourceReadPriority};
 use pr_core::sync::{CancelToken, Canceled};
 use pr_imaging::decoder_traits::DecodeError;
 
@@ -40,6 +45,22 @@ pub const PRELOAD_QUEUE_BUSY_MESSAGE: &str = "The RAW full-decode queue is busy;
 /// a flag cannot wake a condvar). A grant always wakes the waiter immediately through the condvar.
 pub const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
+/// How long one holder may keep the slot before queued waiters give up (Rust only). Far above a real decode, including
+/// the read of a large RAW from a slow share, which happens under the lease.
+pub const HOLDER_HANG_LIMIT: Duration = Duration::from_secs(300);
+
+/// The warning logged once for a holder that exceeded [`HOLDER_HANG_LIMIT`].
+pub const HOLDER_HANG_LOG_MESSAGE: &str = "A RAW full decode has held the only decode slot for more than 300 seconds; waiting RAW full decodes are skipped until it ends or the app is restarted.";
+
+/// Monotonic time since an arbitrary fixed origin; injectable so tests need no real waiting. It is called under the gate
+/// lock, so it must not call back into the gate.
+pub type GateClock = Arc<dyn Fn() -> Duration + Send + Sync>;
+
+fn monotonic_clock() -> GateClock {
+    let origin = Instant::now();
+    Arc::new(move || origin.elapsed())
+}
+
 /// C# `Action<SourceReadPriority>? waiterQueued`: test seam invoked once per QUEUED waiter (never for an immediate grant,
 /// never for a refused preload), after the waiter is in its lane and outside the gate lock. `Err(message)` is the C#
 /// "seam throws": the waiter leaves the queue (or passes on a racing grant) exactly like a cancellation and
@@ -54,7 +75,8 @@ pub enum GateError {
     /// or was canceled while queued.
     Canceled,
     /// C# `DecoderBusyException(PRELOAD_QUEUE_BUSY_MESSAGE)`: a preload found the slot taken and
-    /// `queued_preloads >= max_queued_preloads`. Viewers are never refused.
+    /// `queued_preloads >= max_queued_preloads`. Viewers are never refused for that reason. Rust only: also any queued
+    /// waiter, viewer or preload, whose slot holder exceeded [`HOLDER_HANG_LIMIT`].
     Busy { message: String },
     /// The [`WaiterQueuedHook`] returned `Err(message)` (C#: the seam's exception is rethrown unchanged).
     WaiterHook { message: String },
@@ -106,6 +128,10 @@ struct GateInner {
     max_queued_preloads: i32,
     /// C# `_waiterQueued`.
     waiter_queued: Option<WaiterQueuedHook>,
+    /// Times the current holder (Rust only).
+    clock: GateClock,
+    /// Where the hung-holder warning goes; unset => not logged. Set at most once.
+    log: OnceLock<Arc<dyn Log>>,
 }
 
 /// Everything C# guards with `lock (_sync)`.
@@ -127,6 +153,10 @@ struct GateState {
     /// At most one: a grant happens only when the single owner releases, and nobody else can release before the grantee
     /// takes over. While `Some`, `busy` stays true.
     pending_grant: Option<u64>,
+    /// Clock reading when the current owner got the slot (meaningful while `busy`).
+    held_since: Duration,
+    /// Whether the hung-holder warning was already logged for the current owner.
+    hang_logged: bool,
 }
 
 /// C# `private sealed class Waiter` without the semaphore (the condvar + `pending_grant` replace it) and without the
@@ -160,21 +190,34 @@ impl fmt::Debug for FullDecodeGate {
 impl FullDecodeGate {
     /// C# `new FullDecodeGate(maxQueuedPreloads)`.
     pub fn new(max_queued_preloads: i32) -> Self {
-        Self::build(max_queued_preloads, None)
+        Self::build(max_queued_preloads, None, monotonic_clock())
     }
 
     /// C# `new FullDecodeGate(maxQueuedPreloads, waiterQueued)` (test seam).
     pub fn with_waiter_queued(max_queued_preloads: i32, waiter_queued: WaiterQueuedHook) -> Self {
-        Self::build(max_queued_preloads, Some(waiter_queued))
+        Self::build(max_queued_preloads, Some(waiter_queued), monotonic_clock())
     }
 
-    fn build(max_queued_preloads: i32, waiter_queued: Option<WaiterQueuedHook>) -> Self {
+    /// Test seam (no C# twin): [`Self::with_waiter_queued`] with the clock that times the slot holder.
+    pub fn with_clock(max_queued_preloads: i32, waiter_queued: WaiterQueuedHook, clock: GateClock) -> Self {
+        Self::build(max_queued_preloads, Some(waiter_queued), clock)
+    }
+
+    /// Sets where the hung-holder warning goes (no C# twin). The first call wins; clones share it.
+    pub fn set_log(&self, log: Arc<dyn Log>) {
+        // A second call keeps the first log, which is the documented behaviour.
+        let _ = self.inner.log.set(log);
+    }
+
+    fn build(max_queued_preloads: i32, waiter_queued: Option<WaiterQueuedHook>, clock: GateClock) -> Self {
         Self {
             inner: Arc::new(GateInner {
                 state: Mutex::new(GateState::default()),
                 granted: Condvar::new(),
                 max_queued_preloads,
                 waiter_queued,
+                clock,
+                log: OnceLock::new(),
             }),
         }
     }
@@ -201,13 +244,15 @@ impl FullDecodeGate {
     /// with `Busy`; otherwise the waiter is appended to its lane stamped with `completions`. Then, outside the lock, the hook
     /// runs and the waiter waits for its grant, re-checking `cancel` every [`CANCEL_POLL_INTERVAL`]. On a hook error/panic or
     /// a cancellation: if the slot was already granted to this waiter it is passed on (`release_locked`), otherwise the
-    /// waiter is removed from its lane at once (so it no longer counts toward the preload bound).
+    /// waiter is removed from its lane at once (so it no longer counts toward the preload bound). A waiter whose slot
+    /// owner has held it for more than [`HOLDER_HANG_LIMIT`] is removed the same way and gets `Busy`.
     pub fn enter(&self, priority: SourceReadPriority, cancel: &CancelToken) -> Result<FullDecodeLease, GateError> {
         cancel.check()?;
         let id = {
             let mut state = self.inner.lock();
             if !state.busy {
                 state.busy = true;
+                state.start_holding((self.inner.clock)());
                 return Ok(self.lease());
             }
 
@@ -270,7 +315,7 @@ impl GateInner {
             if worked {
                 state.completions += 1;
             }
-            state.release_locked()
+            state.release_locked((self.clock)())
         };
         if granted {
             self.granted.notify_all();
@@ -280,21 +325,34 @@ impl GateInner {
     /// Blocks the calling waiter until `pending_grant == Some(id)` (takes it: `pending_grant = None`, returns `Ok`) or
     /// `cancel` is seen canceled (`Err(Canceled)`, after the cleanup described on [`FullDecodeGate::enter`]). Each iteration
     /// checks `cancel` BEFORE the grant (C# `SemaphoreSlim.Wait(token)` throws on an already-canceled token even when the
-    /// count is available); a grant made to a canceled waiter is passed on, never lost.
-    fn wait_for_grant(&self, id: u64, priority: SourceReadPriority, cancel: &CancelToken) -> Result<(), Canceled> {
+    /// count is available); a grant made to a canceled waiter is passed on, never lost. A waiter that was not granted and
+    /// finds the owner past [`HOLDER_HANG_LIMIT`] leaves its lane and returns `Err(Busy)`.
+    fn wait_for_grant(&self, id: u64, priority: SourceReadPriority, cancel: &CancelToken) -> Result<(), GateError> {
         let mut state = self.lock();
         loop {
             if cancel.is_canceled() {
-                let granted = Self::abandon_locked(&mut state, id, priority);
+                let granted = self.abandon_locked(&mut state, id, priority);
                 drop(state);
                 if granted {
                     self.granted.notify_all();
                 }
-                return Err(Canceled);
+                return Err(GateError::Canceled);
             }
             if state.pending_grant == Some(id) {
                 state.pending_grant = None;
                 return Ok(());
+            }
+            if (self.clock)().saturating_sub(state.held_since) > HOLDER_HANG_LIMIT {
+                // Not granted (checked above), so this only leaves the lane; the owner keeps the slot.
+                self.abandon_locked(&mut state, id, priority);
+                let first = !std::mem::replace(&mut state.hang_logged, true);
+                drop(state);
+                if first && let Some(log) = self.log.get() {
+                    log.warn(HOLDER_HANG_LOG_MESSAGE);
+                }
+                return Err(GateError::Busy {
+                    message: PRELOAD_QUEUE_BUSY_MESSAGE.to_owned(),
+                });
             }
             state = self
                 .granted
@@ -308,20 +366,20 @@ impl GateInner {
     fn abandon(&self, id: u64, priority: SourceReadPriority) {
         let granted = {
             let mut state = self.lock();
-            Self::abandon_locked(&mut state, id, priority)
+            self.abandon_locked(&mut state, id, priority)
         };
         if granted {
             self.granted.notify_all();
         }
     }
 
-    /// Cleanup of a queued waiter that gives up (cancellation or hook failure), under the lock: pass on a racing grant,
+    /// Cleanup of a queued waiter that gives up (cancellation, hook failure or hung owner), under the lock: pass on a racing grant,
     /// else remove `id` from the lane of `priority`. Returns whether a new grant was made (caller notifies).
-    fn abandon_locked(state: &mut GateState, id: u64, priority: SourceReadPriority) -> bool {
+    fn abandon_locked(&self, state: &mut GateState, id: u64, priority: SourceReadPriority) -> bool {
         if state.pending_grant == Some(id) {
             // The slot was handed to this waiter in the same instant as the failure: pass it on so it is not lost.
             state.pending_grant = None;
-            return state.release_locked();
+            return state.release_locked((self.clock)());
         }
         let lane = state.lane_mut(priority);
         if let Some(index) = lane.iter().position(|waiter| waiter.id == id) {
@@ -335,8 +393,9 @@ impl GateState {
     /// C# `ReleaseLocked`. `overdue = front of preload_queue exists && completions - max(front.enqueued_at_completion,
     /// last_promotion_completion) >= MAX_PRELOAD_AGE_COMPLETIONS`; when overdue, `last_promotion_completion = completions`
     /// and the preload front is granted; otherwise the viewer front, else the preload front. Nobody waiting =>
-    /// `busy = false`. A grant keeps `busy == true` and sets `pending_grant`. Returns whether a grant was made.
-    fn release_locked(&mut self) -> bool {
+    /// `busy = false`. A grant keeps `busy == true`, sets `pending_grant` and restarts the holder timer at `now`. Returns
+    /// whether a grant was made.
+    fn release_locked(&mut self, now: Duration) -> bool {
         let overdue = self.preload_queue.front().is_some_and(|oldest| {
             self.completions - oldest.enqueued_at_completion.max(self.last_promotion_completion)
                 >= MAX_PRELOAD_AGE_COMPLETIONS
@@ -355,9 +414,16 @@ impl GateState {
             Some(waiter) => {
                 // The slot stays busy: ownership moves straight to the waiter.
                 self.pending_grant = Some(waiter.id);
+                self.start_holding(now);
                 true
             }
         }
+    }
+
+    /// A new owner has the slot: its hang timer and its one warning start over.
+    fn start_holding(&mut self, now: Duration) {
+        self.held_since = now;
+        self.hang_logged = false;
     }
 
     /// The lane a priority queues in (C#: `priority == Preload ? _preloadQueue : _viewerQueue`).
