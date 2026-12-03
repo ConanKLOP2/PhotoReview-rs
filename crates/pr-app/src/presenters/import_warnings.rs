@@ -43,7 +43,8 @@ pub struct ImportConfirmation {
 }
 
 /// Whether `path` names a network location by its text: `\\server\share` (either slash), `\\?\UNC\...`, `\\.\UNC\...`. A device
-/// path of a drive letter (`\\?\C:\x`) is local; every other device path (`GLOBALROOT`, volume names, ...) counts as network,
+/// path of a drive letter (`\\?\C:\x`) is local only when no segment starts with `..`, because Win32 normalisation turns
+/// `\\.\C:\..\UNC\server\share` into the share. Every other device path (`GLOBALROOT`, volume names, ...) counts as network,
 /// because it cannot be told apart safely.
 pub fn is_network_path(path: &str) -> bool {
     let normalized = path.replace('/', "\\");
@@ -53,8 +54,10 @@ pub fn is_network_path(path: &str) -> bool {
     match device {
         Some(rest) => {
             let mut chars = rest.chars();
-            let drive = chars.next().is_some_and(|c| c.is_ascii_alphabetic()) && chars.next() == Some(':');
-            !drive
+            let drive = chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+                && chars.next() == Some(':')
+                && matches!(chars.next(), None | Some('\\'));
+            !drive || rest.split('\\').any(|segment| segment.starts_with(".."))
         }
         None => normalized.starts_with(r"\\"),
     }

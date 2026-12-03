@@ -53,6 +53,12 @@ fn network_paths_are_recognised_by_text() {
         r"\\.\unc\server\share",
         r"\??\UNC\server\share",
         r"\\?\GLOBALROOT\Device\Mup\server\share",
+        r"\\.\C:\..\UNC\server\share",
+        r"//./C:/../UNC/server/share",
+        r"//?/C:/../UNC/server/share",
+        r"\\.\C:\x\..\..\UNC\server\share",
+        r"\\.\C:\.. \UNC\server\share",
+        r"\\.\C:..\UNC\server\share",
     ] {
         assert!(is_network_path(path), "{path}");
     }
