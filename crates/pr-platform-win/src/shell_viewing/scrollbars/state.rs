@@ -215,7 +215,7 @@ fn mix(from: ColorF, to: ColorF, t: f32) -> ColorF {
 const IOS_THUMB_WIDTH: f64 = 5.0;
 
 /// The thumb rectangle and corner radius to draw in `theme`. `ClassicDark`: the layout's thumb and `classic_radius` unchanged. iOS: the thumb slimmed
-/// across the bar to [`IOS_THUMB_WIDTH`] (centred, never wider than the layout's), with a full capsule radius (half of the shorter side).
+/// across the bar to `IOS_THUMB_WIDTH` (centred, never wider than the layout's), with a full capsule radius (half of the shorter side).
 pub fn thumb_shape_for(theme: Theme, axis: ScrollAxis, thumb: RectD, classic_radius: f64) -> (RectD, f64) {
     if matches!(theme, Theme::ClassicDark) {
         return (thumb, classic_radius);
