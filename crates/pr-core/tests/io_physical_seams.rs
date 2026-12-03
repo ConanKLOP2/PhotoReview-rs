@@ -1,4 +1,4 @@
-//! Lead seams of Wave 3 on `PhysicalFileSystem` (docs/PROPOSED-DECISIONS.md P-11, P-12; contracts/README.md D26).
+//! Wave 3 seams on `PhysicalFileSystem` (docs/PROPOSED-DECISIONS.md P-11, P-12; contracts/README.md D26).
 //!
 //! Every test touches the real disk in a private `TempRoot` and is `#[ignore = "native: real disk"]`; run with
 //! `cargo test -p pr-core --test io_physical_seams -- --ignored` on Windows.

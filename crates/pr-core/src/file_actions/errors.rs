@@ -20,10 +20,6 @@ use crate::abstractions::RecycleBin;
 use crate::sync::Canceled;
 use crate::text::ignore_case_key;
 
-// ---------------------------------------------------------------------------------------------------------------
-// Journal error codes
-// ---------------------------------------------------------------------------------------------------------------
-
 /// A pending Recycle Bin operation found its source still present during startup reconcile.
 pub const SOURCE_STILL_EXISTS_AFTER_RECOVERY: &str = "SourceStillExistsAfterRecovery";
 /// A pending Move/Copy could not be confirmed during startup reconcile; it is not replayed.
@@ -221,10 +217,6 @@ fn english_text_of(code: &str, english: &dyn Fn(&str) -> String) -> String {
     catalog_key(code).map(english).unwrap_or_default()
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// FileSystemErrors
-// ---------------------------------------------------------------------------------------------------------------
-
 /// Win32 `ERROR_FILE_EXISTS`.
 pub const ERROR_FILE_EXISTS: i32 = 80;
 /// Win32 `ERROR_ALREADY_EXISTS`.
@@ -251,9 +243,7 @@ pub fn hresult_is_destination_exists(hresult: i32) -> bool {
     matches!(h & 0xFFFF, 80 | 183) && (h & 0x7FFF_0000) == 0x0007_0000
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // RecycleBinCapacity (C# `internal static class`)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// .NET `Path.GetPathRoot(path)` on Windows; `None` where .NET returns null (empty string or only spaces).
 /// The result is a new string because .NET normalizes the root's separators. Rules (pinned by golden `path-root`,

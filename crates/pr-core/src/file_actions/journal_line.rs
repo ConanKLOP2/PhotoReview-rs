@@ -6,9 +6,6 @@
 //! shape the parser tolerates) and writes it back byte for byte ([`JournalEntry::to_line`]). The writer appends
 //! `Environment.NewLine` (CRLF) itself; that terminator, the file handling and the journal logic are NOT in this unit.
 //!
-//! Dependencies the lead adds to `pr-core`: `serde` (derive) and `serde_json` with the `raw_value` feature as REGULAR
-//! dependencies. `crate::model::{FileOperationType, JournalState}` come from W1-01.
-//!
 //! Deliberate differences from C# (no golden, see contract.md): a timestamp text with a UTC offset
 //! (`2026-01-01T07:00:00+07:00`) is converted to UTC instead of becoming a machine-dependent `DateTimeKind.Local`;
 //! invalid UTF-8 inside a property NAME rejects the line (C# tolerates it in an unknown name).
@@ -293,10 +290,8 @@ pub fn try_parse_utf8(line: &[u8]) -> Option<JournalEntry> {
     acc.finish()
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Reader internals. Every leaf value is read as raw JSON text and decoded here (see "Why RawValue" in the contract):
 // serde's derive would accept `-0`/`1.0` differently and could not express per-occurrence validation.
-// ---------------------------------------------------------------------------------------------------------------
 
 /// Maximum nesting of containers in a line (an object plus 63 nested arrays is the deepest accepted line).
 const MAX_NESTING: usize = 64;

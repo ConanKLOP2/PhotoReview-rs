@@ -1,4 +1,4 @@
-//! W9-R3 ports the FEAT-RENAME stored-spelling delta from the C# source named below at 7eaee2a2.
+//! The FEAT-RENAME stored-spelling delta is ported from the C# source named below at 7eaee2a2.
 //! Port of the startup-reconcile half of `PhotoReview.Core/FileActions/OperationJournal.cs` (C# baseline d92d6aae):
 //! `ReconcilePendingOperations` (lines 457-488), `ReconcileOne` (490-520), the ADR 0003 "older builds" downgrade guard
 //! `RepairGroupLinesSettledByOlderBuild` + `SettledByOlderBuildText` (522-578), `TryReconcileAppend` (583-594),
@@ -44,8 +44,6 @@ use crate::time::DateTimeUtc;
 /// settled as Committed although not every member is in place (ADR 0003 downgrade guard). Deliberately written WITHOUT an
 /// `ErrorCode`: a reconcile code after a Committed line is ignored by every reader (FA-01), and this verdict follows
 /// exactly such a line. Persisted text: never change it (the journal format is byte-identical to C#).
-///
-/// ONE definition, here (W3-01's draft stub has none; if W3-01 needs the name it re-exports this one).
 pub const SETTLED_BY_OLDER_BUILD_TEXT: &str = "This capture group was settled by an older PhotoReview build that only tracks its first file; not every file was found in its expected place.";
 
 /// What the reconcile needs from the journal. Implemented by `OperationJournal` (W3-01, in `journal.rs`: it needs the
@@ -138,10 +136,6 @@ pub fn reconcile_pending_operations(
     }
     Ok(reconciled)
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// Private helpers (names and shapes are a suggestion; only the public items above are the contract).
-// ---------------------------------------------------------------------------------------------------------------
 
 /// The `(GroupId, GroupMembers)` of the LAST line of an Id that carried a non-empty member list.
 type GroupHistory = (Option<String>, Vec<JournalGroupMember>);
@@ -446,7 +440,6 @@ fn append_if_still_pending(journal: &dyn ReconcileJournal, outcome: &JournalEntr
 
 /// The effective latest line of ONE Id's lines (file order) under FA-01: the same fold as [`compute_latest_entries`]
 /// and C# `AppendIfLatestIs` (`current` advances unless the line is a stale reconcile verdict after `current`).
-/// Complete in the stub.
 fn effective_latest(lines: &[JournalEntry]) -> Option<&JournalEntry> {
     lines.iter().fold(None, |current, entry| {
         if is_stale_reconcile_after_committed(entry, current) {

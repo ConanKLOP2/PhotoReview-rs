@@ -1,12 +1,11 @@
-//! Red tests of W3-03 (`file_actions::reconcile`): the startup reconcile rules of `OperationJournal`, ported from the C#
+//! Tests of W3-03 (`file_actions::reconcile`): the startup reconcile rules of `OperationJournal`, ported from the C#
 //! tests of `tests/PhotoReview.Core.Tests/FileActions` and `OperationJournalTests.cs` (baseline d92d6aae). Every test
-//! names the C# test it mirrors (`// C#: Class.Method`). They compile against the stubs and FAIL until the bodies land
-//! (`todo!()` panics). Contract: `contracts/W3-03.md`.
+//! names the C# test it mirrors (`// C#: Class.Method`). Contract: `contracts/W3-03.md`.
 //!
 //! The journal is the REAL `OperationJournal` (W3-01) over `FakeFileSystem`; `#[ignore = "native: ..."]` twins run on the
 //! real disk (`cargo test -- --ignored`). No sleeps: blocking is done with channels and `Barrier`.
 //!
-//! Test-local decorators (`CheckFs`, `HookedRegistry`): the stub's `pr-test-support` has no `file_exists` hook yet
+//! Test-local decorators (`CheckFs`, `HookedRegistry`): `pr-test-support` has no `file_exists` hook
 //! (contract open question 3), so the C# `InterceptingFs` and `ArgumentException` fakes are written here, over the
 //! real fake.
 
@@ -33,10 +32,6 @@ use pr_core::time::{DateTimeUtc, TICKS_PER_SECOND};
 use pr_test_support::golden::{self, i64_of, str_of};
 use pr_test_support::{FakeClock, FakeFileSystem, FsOp, HookFileSystem, PathHook, RecordingLog, TempRoot};
 use serde_json::Value;
-
-// ---------------------------------------------------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// The C# `Stamp` of these tests: `2026-09-29T00:00:00Z` plus `secs` (C# `Stamp.AddSeconds`).
 fn at(secs: i64) -> DateTimeUtc {
@@ -177,8 +172,8 @@ impl World {
     }
 }
 
-/// C# `InterceptingFs`-style decorator over the fake disk. It adds two test seams the stub's `pr-test-support` does not
-/// have yet: a one-shot action on the first `file_exists` of one path (run BEFORE the check, with no lock held, so it may
+/// C# `InterceptingFs`-style decorator over the fake disk. It adds two test seams `pr-test-support` does not
+/// have: a one-shot action on the first `file_exists` of one path (run BEFORE the check, with no lock held, so it may
 /// append through another journal), and file checks that panic for some paths (C# `ArgumentException` from a throwing
 /// file check, the golden `stat_throws` key).
 /// The one-shot action of [`CheckFs::with_first_exists`]: the path it waits for, and what to run.
@@ -359,9 +354,7 @@ fn fixture(name: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // JournalGroupEvidenceAndNulMemberTests (W2-FA-07 part; the W2-FA-04 startup test is in journal_startup_recovery.rs)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// The members of the evidence / NUL tests: `photos\a.jpg -> selected\a.jpg` (10 bytes) and `photos\a.cr2 -> selected\a.cr2`.
 fn evidence_members(stamp: DateTimeUtc) -> [JournalGroupMember; 2] {
@@ -494,9 +487,7 @@ fn reconcile_repair_of_one_group_throws_other_group_still_repaired() {
     assert_eq!(only.state, JournalState::Failed);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // JournalGroupDowngradeTests (ADR 0003 downgrade guard)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// `C:\photos\a.jpg -> C:\selected\a.jpg` (10) and `a.cr2 -> a.cr2` (100), all written at `Stamp`.
 fn downgrade_members() -> [JournalGroupMember; 2] {
@@ -688,9 +679,7 @@ fn reconcile_single_file_committed_move_is_not_touched_by_the_guard() {
     assert_eq!(w.journal_bytes(), before);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // JournalGroupOlderBuildFixtureTests (authentic older-build lines in tests/fixtures/journal-older-build)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// The fixture members: `C:\prfixture\photos\a.jpg -> selected\a.jpg` (10) and `a.cr2` (100).
 fn fixture_members() -> [JournalGroupMember; 2] {
@@ -850,9 +839,7 @@ fn older_build_dismissed_line_is_left_alone() {
     assert!(journal.read_pending_and_failed_operations().expect("read").is_empty());
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // JournalGroupReconcileTests (group verdicts, undo manifests, quarantine of a blank member)
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn move_group_members() -> [JournalGroupMember; 2] {
     [
@@ -1019,9 +1006,7 @@ fn reconcile_group_line_with_blank_member_source_is_quarantined_and_later_pendin
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // JournalReconcileRaceTests (FA-01: another process committed meanwhile)
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn race(type_: FileOperationType) {
     let w = World::new();
@@ -1071,9 +1056,7 @@ fn reconcile_concurrent_commit_not_overwritten_by_failed_copy() {
     race(FileOperationType::Copy);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // ReconcileDestinationIdentityTests (R01c: the recorded destination file, 2 s FAT tolerance)
-// ---------------------------------------------------------------------------------------------------------------------
 
 const DEST_SOURCE: &str = r"C:\photos\a.jpg";
 const DEST_TARGET: &str = r"C:\selected\a.jpg";
@@ -1160,9 +1143,7 @@ fn reconcile_group_entry_commits_only_when_every_destination_is_the_recorded_fil
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // RecoveryIdentityTests (R15: group Recycle undo identity)
-// ---------------------------------------------------------------------------------------------------------------------
 
 const JPEG: &str = r"C:\photos\a.jpg";
 const RAW: &str = r"C:\photos\a.cr2";
@@ -1218,9 +1199,7 @@ fn reconcile_group_recycle_undo_with_every_member_back_with_its_identity_commits
     assert_eq!(outcome.state, JournalState::Committed);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // LiveOperationMarkerTests (Q-R27: live markers are skipped, and a retry becoming live is not appended over)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn reconcile_live_marker_skipped_until_released() {
@@ -1347,9 +1326,7 @@ fn reconcile_retry_becomes_live_during_judgement_not_appended() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // OperationJournalMutationTests (reconcile part: group delete / undo, empty member lists, older-build repair)
-// ---------------------------------------------------------------------------------------------------------------------
 
 const MJPG: &str = r"C:\photos\a.jpg";
 const MRAW: &str = r"C:\photos\a.cr2";
@@ -1642,9 +1619,7 @@ fn reconcile_repair_finds_the_id_gone_from_the_journal_meanwhile_does_not_throw_
     assert!(w.disk.file_content(&w.paths.journal_file).is_none());
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // OperationJournalTests (the reconcile half; the fixture journal was the real %LOCALAPPDATA% in C#, here fakes)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn pending_move_is_committed_only_when_source_absent_and_fingerprint_matches() {
@@ -1873,9 +1848,7 @@ fn reconcile_copy_committed_even_if_source_still_exists() {
     assert_eq!(state_of("copy-fail"), JournalState::Failed);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // JournalAppendRobustnessTests, JournalBlankPathTests, JournalErrorCodeTests, JournalConcurrencyTests
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// C# `Entry(id)` of JournalAppendRobustnessTests.
 fn robust_entry(id: &str) -> JournalEntry {
@@ -1893,7 +1866,7 @@ fn robust_entry(id: &str) -> JournalEntry {
 #[test]
 fn reconcile_append_fails_for_one_entry_returns_the_others() {
     // C#: JournalAppendRobustnessTests.Reconcile_AppendFailsForOneEntry_ReturnsTheOthers
-    // The second outcome append hits a full disk: the open-append hook counts the calls (the stub's `fail_times` cannot
+    // The second outcome append hits a full disk: the open-append hook counts the calls (`fail_times` cannot
     // pick the 2nd call).
     let w = World::new();
     let hooked = Arc::new(HookFileSystem::new(Arc::clone(&w.disk)));
@@ -2173,9 +2146,7 @@ fn reconcile_while_other_process_commits_latest_state_stays_committed() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden: tests/golden/journal-reconcile.json (71 cases, oracle `journal-reconcile`, 1 or 2 runs per case)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// Joins the golden journal lines: `newline` (default CRLF) between lines, a trailing `newline` unless `trailing` is false.
 fn golden_journal_bytes(lines: &[Value], newline: &str, trailing: bool) -> Vec<u8> {
@@ -2278,9 +2249,7 @@ fn golden_journal_reconcile_cases_match_csharp() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// Parity guards (W3-03 verifier, repair round 1): the C# rules the existing cases left unpinned.
-// ---------------------------------------------------------------------------------------------------------------------
+// Parity guards: the C# rules the existing cases left unpinned.
 
 /// A journal over `world` whose diagnostics go to `diagnostics` (C# `FileLog` warnings of `TryReconcileAppend` & co).
 fn journal_logging_to(

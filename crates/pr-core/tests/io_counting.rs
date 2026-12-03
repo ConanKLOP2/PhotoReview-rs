@@ -178,9 +178,7 @@ fn try_copy_new_with_proof_is_forwarded_to_the_inner_overload() {
     assert!(proof.destination_created());
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Forwarding recorder
-// ---------------------------------------------------------------------------------------------------------------
 
 /// Records every `FileSystem` method invoked on it. It overrides EVERY trait method, the defaulted ones too, so a
 /// decorator that leaves a method on its trait default shows up as a different call (e.g. `try_copy_new` left default

@@ -31,8 +31,6 @@ use pr_core::diagnostics::file_log::{
 use pr_test_support::TempRoot;
 use pr_test_support::golden::{self, bool_of, i64_of, str_of};
 
-// ---- helpers ----------------------------------------------------------------------------------------------------
-
 /// A manual-reset event (C# `ManualResetEventSlim`).
 #[derive(Debug, Default)]
 struct Event {
@@ -265,7 +263,7 @@ fn log_path(root: &TempRoot) -> PathBuf {
     root.join("logs").join("test.log")
 }
 
-// ---- FileLogTests -----------------------------------------------------------------------------------------------
+// FileLogTests
 
 #[test]
 fn queue_is_bounded_when_log_file_cannot_be_written() {
@@ -569,7 +567,7 @@ fn drain_keeps_unwritten_entries_when_the_producer_trims_during_the_write() {
     log.dispose();
 }
 
-// ---- FileLogLifecycleTests --------------------------------------------------------------------------------------
+// FileLogLifecycleTests
 
 #[test]
 fn use_after_dispose_never_throws() {
@@ -744,7 +742,7 @@ fn timestamp_is_culture_independent() {
     assert!((now - 1..=now + 1).contains(&year), "year {year} vs {now}");
 }
 
-// ---- FileLogRotationFailureTests --------------------------------------------------------------------------------
+// FileLogRotationFailureTests
 
 /// Clears the read-only attribute so the temp folder can be removed.
 struct ReadOnlyGuard(PathBuf);
@@ -861,7 +859,7 @@ fn unwritable_log_entries_are_kept_for_the_next_drain() {
     assert_eq!(count(&content, "written-while-locked"), 1);
 }
 
-// ---- FileLogTimingAndHandleTests --------------------------------------------------------------------------------
+// FileLogTimingAndHandleTests
 
 #[test]
 fn shutdown_stuck_writer_uses_one_shared_budget() {
@@ -1021,7 +1019,7 @@ fn log_at_exact_limit_is_rotated() {
     assert!(fs::metadata(&path).expect("log").len() < 1024);
 }
 
-// ---- unit tests of the Rust surface -----------------------------------------------------------------------------
+// unit tests of the Rust surface
 
 #[test]
 fn new_rejects_blank_path() {
@@ -1126,8 +1124,6 @@ fn injected_time_source_is_used_on_the_producer_side() {
     assert!(text.starts_with("2026-10-14 09:05:03.007 [INFO] [T"), "{text:?}");
 }
 
-// ---- goldens ----------------------------------------------------------------------------------------------------
-
 #[test]
 fn golden_file_log_format() {
     let g = golden::load("file-log-format");
@@ -1136,7 +1132,7 @@ fn golden_file_log_format() {
         let ticks: i64 = str_of(case, "ticks").parse().expect("ticks");
         let ts = timestamp_from_ticks(ticks);
         let thread_id = i64_of(case, "threadId");
-        // DIVERGENCE: the stub pins `thread_number: u32` (Rust numbers threads from 1, never negative); the golden's
+        // DIVERGENCE: the API pins `thread_number: u32` (Rust numbers threads from 1, never negative); the golden's
         // negative id case documents C# `int` formatting and cannot be represented, so it is skipped.
         let Ok(thread) = u32::try_from(thread_id) else {
             skipped += 1;
@@ -1227,7 +1223,7 @@ fn golden_file_log_bytes() {
     }
 }
 
-// ---- Repair round 1: pins for behaviours the first verifier found unpinned ----
+// Extra pins
 
 #[test]
 fn v_trailing_separator_creates_directory_like_csharp() {
@@ -1357,8 +1353,6 @@ fn v_error_source_chain_uses_arrow_separator() {
     log.dispose();
     assert!(text.contains("outer-text\n ---> inner-text"), "{text}");
 }
-
-// ---- repair round 2 ---------------------------------------------------------------------------------------------
 
 /// A time source that parks the producer between the `drained` reset and the enqueue (C# has no such test; it kills the
 /// mutant that drops the 1 ms back-off in `flush`).

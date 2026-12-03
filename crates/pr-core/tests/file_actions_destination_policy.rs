@@ -256,7 +256,7 @@ fn validate_no_escape_blank_arguments_are_errors() {
     );
 }
 
-// Mutation repair (M8): the containment prefix comparison is OrdinalIgnoreCase.
+// The containment prefix comparison is OrdinalIgnoreCase.
 #[test]
 fn validate_no_escape_prefix_comparison_is_case_insensitive() {
     for (s, d) in [(r"C:\Photos", r"c:\photos\sub"), (r"C:\", r"c:\x")] {
@@ -268,7 +268,7 @@ fn validate_no_escape_prefix_comparison_is_case_insensitive() {
     }
 }
 
-// Mutation repair (M11): the whole four-char `\\?\` prefix is required to strip.
+// The whole four-char `\\?\` prefix is required to strip.
 #[test]
 fn validate_incomplete_extended_prefix_is_invalid_chars() {
     for d in [r"\\?x", r"\\?"] {
@@ -276,7 +276,7 @@ fn validate_incomplete_extended_prefix_is_invalid_chars() {
     }
 }
 
-// Mutation repair (M20): a whitespace-only destination is a BlankPath error.
+// A whitespace-only destination is a BlankPath error.
 #[test]
 fn validate_no_escape_whitespace_destination_is_error() {
     assert_eq!(
@@ -428,7 +428,7 @@ fn golden_destination_policy() {
     }
 }
 
-// Mutation repair (round 2): a resolved real path keeping a trailing separator is trimmed
+// A resolved real path keeping a trailing separator is trimmed
 // before comparison, on the source side and on the destination side.
 #[test]
 fn validate_no_escape_resolved_path_with_trailing_separator_is_trimmed() {

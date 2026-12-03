@@ -160,7 +160,7 @@ fn out_of_order_entries() -> Vec<CatalogEntry> {
     ]
 }
 
-// ---------------------------------------------------------------- ImageSortServiceTests
+// ImageSortServiceTests
 
 #[test]
 fn natural_filename_sort_orders_numeric_suffixes() {
@@ -291,7 +291,7 @@ fn name_descending_is_exact_reverse_of_ascending_including_ties() {
     assert!(sort_entries(&[], ImageSortMode::NameDescending, None).is_empty());
 }
 
-// ---------------------------------------------------------------- NaturalSortPropertyTests
+// NaturalSortPropertyTests
 
 #[test]
 fn sort_is_shuffle_invariant() {
@@ -406,7 +406,7 @@ fn sort_entries_size_modes_consistent() {
     );
 }
 
-// ---------------------------------------------------------------- SortAndPairMutationGapTests
+// SortAndPairMutationGapTests
 
 #[test]
 fn sort_entries_injected_comparer_is_used_for_name_order() {
@@ -493,7 +493,7 @@ fn parse_sort_mode_follows_to_upper_invariant() {
     assert_eq!(parse_sort_mode(Some("nameDescending")), ImageSortMode::NameDescending);
 }
 
-// ---------------------------------------------------------------- goldens: ImageSortService
+// goldens: ImageSortService
 
 fn mode_from_name(name: &str) -> ImageSortMode {
     match name {
@@ -610,7 +610,7 @@ fn golden_image_sort_paths() {
     }
 }
 
-// ---------------------------------------------------------------- SiblingFolderService
+// SiblingFolderService
 
 fn sibling_names(paths: &[String]) -> Vec<String> {
     names_of(paths)
@@ -756,7 +756,7 @@ fn sibling_folders_of_a_drive_root_are_empty() {
     assert!(log.entries().is_empty());
 }
 
-// ---------------------------------------------------------------- golden: SiblingFolderService
+// golden: SiblingFolderService
 
 fn golden_folders(case: &Value) -> Vec<(String, Option<String>)> {
     case["folders"]

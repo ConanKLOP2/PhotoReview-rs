@@ -624,8 +624,6 @@ impl SettingsStore {
         Ok(current)
     }
 
-    // ---- private helpers ----
-
     /// `ReadAllTextWithRetry`: up to 4 retries (pauses [`SettingsStore::READ_RETRY_DELAYS_MS`]) on any `io::Error`;
     /// before each retry `log.info("config.json read failed (<IOException|UnauthorizedAccessException>), retrying: <message>")`.
     fn read_all_text_with_retry(&self, file_path: &Path) -> io::Result<String> {

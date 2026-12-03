@@ -2,7 +2,7 @@
 //! `tools/oracle-cs/Commands/W3-06.cs`). Each case runs `RecoveryRetryService::retry_move_or_copy` over the scripted
 //! disk, bin and gate of `recovery_retry_support`, then compares every observable with the golden row: the result (or
 //! the thrown exception), the journal text byte for byte, the files and bin items after, the logged calls (`ops`), the
-//! gate state and the live marker. Porters never edit golden files: a disagreement is a behaviour difference from C#.
+//! gate state and the live marker. Golden files are never edited: a disagreement is a behaviour difference from C#.
 //!
 //! Option A of the stat seam (contract open question 3): the six `needs_stat_seam` cases run; nothing is skipped.
 
@@ -412,8 +412,8 @@ fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_default()
 }
 
-/// Every golden case replays exactly: all 106 rows, every compared field. A case that panics (the stubs panic with
-/// `todo!()`) is one mismatch; the other cases still run and are reported together.
+/// Every golden case replays exactly: all 106 rows, every compared field. A case that panics
+/// is one mismatch; the other cases still run and are reported together.
 #[test]
 fn recovery_retry_golden_replays_every_case() {
     let golden_file = golden::load(GOLDEN);
@@ -467,7 +467,7 @@ fn replay_named(name: &str) {
     }
 }
 
-/// Harness self-check (passes against the stubs, no service call): the seed lines the replay writes are the first
+/// Harness self-check (no service call): the seed lines the replay writes are the first
 /// lines of every golden `journal_text`, so the scripted disk, the journal format and the journal clock agree with C#.
 #[test]
 fn recovery_retry_golden_seed_lines_match_the_journal_prefix() {

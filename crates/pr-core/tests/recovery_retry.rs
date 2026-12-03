@@ -1,11 +1,9 @@
-//! Red tests for W3-06 `RecoveryRetryService` (`crates/pr-core/src/file_actions/recovery_retry.rs`).
+//! Tests for W3-06 `RecoveryRetryService` (`crates/pr-core/src/file_actions/recovery_retry.rs`).
 //!
 //! Ports of the C# tests listed in `contracts/W3-06.md` (baseline d92d6aae, `tests/PhotoReview.Core.Tests/FileActions/`).
 //! Every test carries `// C#: <Class>.<Method>`. C# asserts on the Vietnamese `Tr` text; these tests assert the English
 //! catalog of the same key (`EnglishRecoveryRetryTexts`, `EnglishJournalTexts`). The scripted disk, bin and gate live
 //! in `recovery_retry_support` (fakes only: the real Recycle Bin is never touched).
-//!
-//! Against the stubs every test that reaches the service panics with `todo!()`; that is the red state.
 //!
 //! NOT PORTED (documented, see the comment at each one):
 //! * `Constructor_NullValidation`: the parameters are not optional in Rust (`Arc` / typed values cannot be null).
@@ -68,9 +66,7 @@ const SOURCE: &str = r"C:\photos\a.jpg";
 const DEST: &str = r"C:\photos\sub\a.jpg";
 const SEED_TIMESTAMP: i64 = CSHARP_CLOCK_TICKS;
 
-// ---------------------------------------------------------------------------------------------------------------
 // RecoveryRetryServiceTests.cs
-// ---------------------------------------------------------------------------------------------------------------
 
 /// Seeds `text` at `path` and returns its fingerprint (the snapshot's size and last write), as the C# tests read it.
 fn seed(rig: &Rig, path: &str, text: &str) -> (i64, DateTimeUtc) {
@@ -689,9 +685,7 @@ fn retry_move_fails_because_foreign_file_appeared_at_destination_never_deletes_t
     assert_eq!(rig.fs.text(DEST), "foreign");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // RecoveryRetryServiceMutationTests.cs (mutation gaps of the group retry)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// 2026-10-01T08:00:00Z in .NET ticks (the C# `Stamp`).
 const STAMP: i64 = 639_264_384_000_000_000;
@@ -1369,9 +1363,7 @@ fn retry_move_or_copy_move_group_recheck_throws_not_supported_fails_with_its_mes
     recheck_throws_before_journaling(io::ErrorKind::Unsupported);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // RecoveryRetryRaceTests.cs (P02: two processes over one journal file)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// A clock that reads a distinct instant on every read, as with real clocks in two processes (C# `SteppingClock`).
 struct SteppingClock {
@@ -1736,9 +1728,7 @@ fn retry_current_snapshot_genuine_failure_still_journals_failed() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // RecoveryRetryCancelledTests.cs
-// ---------------------------------------------------------------------------------------------------------------
 
 const CANCEL_JPG: &str = r"C:\photos\a.jpg";
 const CANCEL_RAW: &str = r"C:\photos\a.cr2";
@@ -1850,9 +1840,7 @@ fn retry_move_or_copy_non_cancelled_failure_does_not_need_confirmation() {
     assert!(result.succeeded, "{}", result.message);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // RecoveryRetryGroupGapTests.cs
-// ---------------------------------------------------------------------------------------------------------------
 
 /// C# `FailedGroup(type, errorCode)`: group `grp`, Move/Copy of `a.jpg` and `a.cr2`, error "earlier failure".
 fn failed_group(op_type: FileOperationType, error_code: Option<&str>) -> JournalEntry {
@@ -1951,9 +1939,7 @@ fn retry_move_or_copy_group_copy_with_one_destination_already_complete_copies_on
     assert!(rig.failed().is_empty());
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // RecoveryRetryFileCheckFaultTests.cs
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: RecoveryRetryFileCheckFaultTests.RetrySingle_FileCheckThrows_ReturnsFailedResult
 // C3: the C# source check throws ArgumentException. The Rust `file_exists` cannot fail: the file exists and the stat
@@ -1992,10 +1978,8 @@ fn retry_single_file_check_throws_returns_failed_result() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // CopyOwnershipFollowupsTests.cs (W2-FA-05: the group retry refusal texts per verdict). The DuplicateFinder
 // cancellation test of that file is not a retry test and is not ported here (owned by the duplicate-finder unit).
-// ---------------------------------------------------------------------------------------------------------------
 
 const OWN_OUT_JPG: &str = r"C:\photos\out\a.jpg";
 const OWN_OUT_RAW: &str = r"C:\photos\out\a.cr2";
@@ -2087,10 +2071,8 @@ fn retry_move_or_copy_group_with_changed_source_still_reports_source_changed_tex
     assert_eq!(result.message, english().core_recovery_source_changed());
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // RecoveryIdentityTests.cs: the three cases owned by the retry (R15 group Recycle undo, R17 single Move/Copy). The
 // Reconcile and Undo cases of that file belong to W3-03 and W3-05.
-// ---------------------------------------------------------------------------------------------------------------
 
 const IDENT_JPEG: &str = r"C:\photos\a.jpg";
 const IDENT_RAW: &str = r"C:\photos\a.cr2";
@@ -2215,10 +2197,8 @@ fn retry_move_or_copy_source_replaced_after_the_pre_check_is_refused_and_nothing
 /// C# `OtherStamp` of that file: `Stamp` plus three hours.
 const STAMP_OTHER: i64 = STAMP + 3 * 3600 * TICKS_PER_SECOND_RR;
 
-// ---------------------------------------------------------------------------------------------------------------
 // RecoveryRecycleGroupTests.cs (the retry part: a capture-group Delete that failed part-way). The Check_* tests of
 // that file are the recovery check's (W3-07) and are not ported here.
-// ---------------------------------------------------------------------------------------------------------------
 
 const DEL_JPG: &str = r"C:\photos\a.jpg";
 const DEL_RAW: &str = r"C:\photos\a.cr2";
@@ -2560,9 +2540,7 @@ fn retry_without_recycle_bin_service_is_refused_and_nothing_changes() {
     assert!(rig.fs.has_file(DEL_RAW));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // CaptureGroupActionServiceTests.cs (the RecoveryRetry_* tests; the ExecuteGroupAsync_* ones are W3-04's)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// C# `Stamp.AddSeconds(-1)`: the older copy of a journal line written just before the real one.
 fn one_second_earlier(e: &JournalEntry) -> JournalEntry {
@@ -2778,10 +2756,8 @@ fn recovery_retry_group_rejects_stale_failed_snapshot_before_mutation() {
     assert!(!rig.fs.has_file(r"C:\photos\selected\a.jpg"));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FileActionMutationAuditBTests.cs, FileActionSafetyEdgeTests.cs, CopyForeignDestinationTests.cs,
 // CopyRollbackIdentityTests.cs, LiveOperationMarkerTests.cs, JournalErrorCodeTests.cs (the retry cases only)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// C# `Start` of `LiveOperationMarkerTests` / `Stamp` of `FileActionSafetyEdgeTests` (2026-09-26T08:00Z).
 const MARKER_START: i64 = 639_260_064_000_000_000;
@@ -3070,9 +3046,7 @@ fn core_messages_english_retry_of_a_recycle_entry_is_only_move_copy() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // The English catalog against assets/languages/en.json (the key of each text is in its trait doc line)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// Every `EnglishRecoveryRetryTexts` string equals the `en.json` entry of its key (`{name}` placeholders filled alike).
 #[test]
@@ -3139,7 +3113,7 @@ fn english_recovery_retry_texts_match_en_json() {
     assert!(mismatches.is_empty(), "catalog mismatches:\n{}", mismatches.join("\n"));
 }
 
-// Rust-only (mutation repair, W3-06 round 1). C# `RetryCoreAsync` builds
+// Rust-only. C# `RetryCoreAsync` builds
 // `prepared = failed with { LastWriteUtc = sourceStat.LastWriteUtc, ... }`: the value comes from
 // `FileInfo.LastWriteTimeUtc` (Kind Utc), so a snapshot read from a zone-less (Unspecified) journal line is
 // re-journaled WITH a `Z` on the Prepared and Committed lines. Keeping the snapshot's `JournalDateTime` would drop it.

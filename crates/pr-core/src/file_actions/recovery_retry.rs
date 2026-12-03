@@ -155,8 +155,8 @@ pub trait RecoveryRetryTexts: Send + Sync {
     fn core_undo_recycle_restore_failed(&self, file_name: &str) -> String;
 }
 
-/// The built-in English catalog (`assets/languages/en.json` at d92d6aae, checked by the lead). Complete: no porter
-/// work; the test porter adds one test that compares every text with the asset (key in each trait doc line).
+/// The built-in English catalog (`assets/languages/en.json` at d92d6aae). A test compares every text with the asset
+/// (key in each trait doc line).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct EnglishRecoveryRetryTexts;
 
@@ -627,7 +627,7 @@ impl RecoveryRetryService {
                         return Err(Self::plain_error(texts.core_undo_recycle_restore_failed(name)));
                     }
                 } else {
-                    // D1 (C# #534; first fixed here as H1/G25 + ST-INVMAP, now also in C#): the pre-check ran before the
+                    // D1 (C# #534; H1/G25, ST-INVMAP): the pre-check ran before the
                     // Prepared line, so re-stat right before the mutation (like the Move/Copy branch); a file replaced
                     // or gone since is never recycled or deleted for good under the old fingerprint.
                     let unchanged = self

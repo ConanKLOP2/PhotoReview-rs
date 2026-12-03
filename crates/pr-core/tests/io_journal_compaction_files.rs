@@ -69,9 +69,7 @@ impl Drop for ReadOnlyGuard {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // PhysicalJournalCompactionFilesTests
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: PhysicalJournalCompactionFilesTests.ReplaceAtomically_TargetOpenByCompatibleReader_SucceedsAndReaderSeesOldContent
 #[test]
@@ -218,9 +216,7 @@ fn open_read_deny_writers_blocks_append_opens_allows_compatible_readers() {
     assert_eq!(bytes, b"content");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // PhysicalIoMutationGapTests: the two compaction facts.
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: PhysicalIoMutationGapTests.CreateStagedReplacement_FileAlreadyExists_ThrowsIOExceptionWithFileExistsAndKeepsTheFile
 #[test]
@@ -263,10 +259,8 @@ fn staged_replacement_dispose_leftover_temp_that_cannot_be_deleted_does_not_thro
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Rust-only parity tests (no C# twin): the root-path error mapping, the flush before the rename, and paths of 260 UTF-16
 // units or more (the `\\?\` form .NET adds itself). Same rules as above: own `TempRoot`, never the Recycle Bin.
-// ---------------------------------------------------------------------------------------------------------------
 
 /// `ERROR_ACCESS_DENIED`: what .NET's `FileStream` reports (`UnauthorizedAccessException`, 0x80070005) for a bare root.
 const ERROR_ACCESS_DENIED: i32 = 5;

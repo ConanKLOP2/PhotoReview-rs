@@ -1,4 +1,4 @@
-//! Port target: `PhotoReview.Core/Catalog`. Modules are declared by the lead in each wave's contract PR.
+//! Port target: `PhotoReview.Core/Catalog`.
 
 pub mod capture_groups;
 pub mod compare;

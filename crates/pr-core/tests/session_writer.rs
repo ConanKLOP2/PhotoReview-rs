@@ -34,9 +34,7 @@ use serde_json::Value;
 /// Hang guard for every wait on another thread.
 const HANG: Duration = Duration::from_secs(20);
 
-// ---------------------------------------------------------------------------------------------------------------
 // Test doubles
-// ---------------------------------------------------------------------------------------------------------------
 
 type Waiter = Arc<(Mutex<Option<TimerOutcome>>, Condvar)>;
 
@@ -384,9 +382,7 @@ fn update(writer: &SessionWriter, folder: &str, current: &str) {
         .unwrap_or_else(|_| panic!("update {folder:?}"));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // SessionWriterTests.cs
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: SessionWriterTests.ManyUpdatesCoalesceIntoOneWrite
 #[test]
@@ -661,9 +657,7 @@ fn flush_writer_busy_returns_after_bounded_wait_and_requeues() {
     assert!(f.has_error("Session write skipped: writer busy"));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // SessionWriterShutdownAndVersionTests.cs
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: SessionWriterShutdownAndVersionTests.Update_CustomDebounce_IsPassedToTheTimer
 #[test]
@@ -1075,9 +1069,7 @@ fn broken_timer_does_not_fault_or_wedge_the_writer() {
     assert_eq!(f.current(r"C:\photos").as_deref(), Some("second"));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Own tests (Rust-only pieces)
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn completion_new_is_pending_and_completed_is_done() {
@@ -1177,9 +1169,7 @@ fn production_thread_timer_writes_after_the_debounce() {
     assert_eq!(f.writes(), 1);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Golden: tests/golden/session-writer-sequence.json (inputs: tests/golden-inputs/session-writer-sequence.json)
-// ---------------------------------------------------------------------------------------------------------------
 
 fn golden_inputs() -> Vec<Value> {
     let path = golden::repo_root()
@@ -1327,7 +1317,7 @@ fn golden_session_writer_sequence() {
     }
 }
 
-// ===================== Verifier regressions (repair round 1) =====================
+// Regression tests
 
 impl ManualTimer {
     /// Fires only the `index`-th registered timer (0 = first `start`).

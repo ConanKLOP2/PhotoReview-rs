@@ -1,7 +1,7 @@
 //! Tests for `OperationJournal::try_compact` (F-16, D-14; port of `PhotoReview.Core/FileActions/OperationJournal.cs` TryCompact
 //! and the C# tests `FileActions/JournalCompactionTests.cs`, `OperationJournalCompactionBoundaryTests.cs`,
 //! `JournalCompactionFaultInjectionTests.cs`, `JournalGroupDowngradeTests.cs` (the round trip only) and the `journal-compact`
-//! golden). Red until the W3-01 bodies land. Native tests use real files under a [`TempRoot`] with
+//! golden). Native tests use real files under a [`TempRoot`] with
 //! `PhysicalJournalCompactionFiles` and are `#[ignore]`d: run them with `cargo test -- --include-ignored` on Windows.
 //! Nothing here touches the Recycle Bin.
 
@@ -25,10 +25,6 @@ use pr_core::time::{DateTimeUtc, TICKS_PER_SECOND};
 use pr_test_support::golden::{self, i64_of, str_of};
 use pr_test_support::{FakeClock, FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan, FsOp, TempRoot};
 use serde_json::Value;
-
-// ---------------------------------------------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------------------------------------------
 
 /// C# `BaseTime` of the compaction tests: `2026-09-25T00:00:00Z`.
 fn base() -> DateTimeUtc {
@@ -452,9 +448,7 @@ fn journal_bytes(fs: &FakeFileSystem) -> Vec<u8> {
     fs.file_content(fake_paths().journal_file).unwrap_or_default()
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // JournalCompactionTests (native, PhysicalFileSystem + PhysicalJournalCompactionFiles + the hooking decorator).
-// ---------------------------------------------------------------------------------------------------------------
 
 const COMPACTIBLE: usize = 9000;
 const UNCOMPACTIBLE: usize = 6000;
@@ -959,9 +953,7 @@ fn journal_line_parse(line: &str) -> JournalEntry {
         .unwrap_or_else(|| panic!("not an accepted journal line: {line}"))
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // OperationJournalCompactionBoundaryTests (in memory, the test-local MemoryCompactionFiles over the fake).
-// ---------------------------------------------------------------------------------------------------------------
 
 fn boundary_journal(fs: &Arc<FakeFileSystem>, clock: &Arc<FakeClock>, hooks: Hooks) -> OperationJournal {
     let files: Arc<dyn JournalCompactionFiles> =
@@ -1198,10 +1190,8 @@ fn try_compact_journal_folder_does_not_exist_reports_below_threshold_not_failure
     assert_eq!(result.outcome, JournalCompactionOutcome::BelowThreshold);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // JournalCompactionFaultInjectionTests: the compaction interrupted at every file operation (pr-test-support's
 // FaultInjectionFileSystem; the contract's open question 3 is answered: the injector exists, so this is not ignored).
-// ---------------------------------------------------------------------------------------------------------------
 
 /// C# `FaultCompactionFiles`: staging, the fsync and the atomic rename are numbered mutations of the injector.
 struct FaultCompactionFiles {
@@ -1475,9 +1465,7 @@ fn compaction_fault_at_every_step_keeps_every_verdict() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // JournalGroupDowngradeTests: the round trip only (the seven Reconcile_* tests are W3-03).
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: JournalGroupDowngradeTests.GroupLineWrittenByThisBuild_SurvivesCompactionAndTailReaderUnchanged
 #[test]
@@ -1553,9 +1541,7 @@ fn group_line_written_by_this_build_survives_compaction_and_tail_reader_unchange
     assert!(moves_of(&fresh_journal(&paths, physical(), system_clock())).contains(&committed_group));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Golden: journal-compact (outcome, byte counts, the final file, leftovers, the moves a fresh journal reads).
-// ---------------------------------------------------------------------------------------------------------------
 
 // Golden: journal-compact (fake file system: the in-memory compaction primitives)
 #[test]
@@ -1734,9 +1720,7 @@ fn compare_compact_result(case: &Value, result: &JournalCompactionResult, paths:
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Kill tests: the deny-writers open error split (Busy vs Failed) and the `.compact.tmp` suffix filter of the sweep.
-// ---------------------------------------------------------------------------------------------------------------
 
 /// [`MemoryCompactionFiles`] whose `open_read_deny_writers` always fails with the raw OS error `code`.
 struct DenyWritersFails {

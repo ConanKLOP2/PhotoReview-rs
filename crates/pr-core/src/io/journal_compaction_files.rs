@@ -167,8 +167,8 @@ impl Drop for PhysicalStagedReplacement {
     /// C# `Dispose`: flush and close the file, IGNORING a flush error (`catch (IOException)`); then, unless replaced,
     /// delete `path` ignoring every error (a missing file, still open elsewhere, access denied: "the next compaction
     /// removes stale replacement files"). The handle MUST be closed before the delete (it shares Read only). Never panics.
-    /// Delete like .NET `File.Delete` = `DeleteFileW` on the full path (`io::physical`'s `win32::delete_file(&wide(..))`,
-    /// made `pub(crate)` by the lead, contract open question 1), NOT `std::fs::remove_file`: std removes READ-ONLY files on
+    /// Delete like .NET `File.Delete` = `DeleteFileW` on the full path (this file's `delete_file`, a copy of
+    /// `io::physical`'s `win32::delete_file`), NOT `std::fs::remove_file`: std removes READ-ONLY files on
     /// Windows (see the `io::physical` module doc), while `DeleteFileW` fails with access denied and the C# test
     /// `StagedReplacementDispose_LeftoverTempThatCannotBeDeleted_DoesNotThrow` requires the read-only file to be LEFT.
     fn drop(&mut self) {
@@ -253,12 +253,9 @@ impl PhysicalStagedReplacement {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // .NET path handling. The same quirks as the private helpers of `io::physical` (`is_blank`, `blank_path_error`,
-// `full_path`, `open_like_file_stream`, `win32::{wide, delete_file}`). Contract open question 1 recommended making those
-// `pub(crate)`; `io/physical.rs` (not a W3-02 file) does not expose them yet, so this file carries the small copies the
-// contract names as the alternative. Same behaviour: switch to the shared helpers once they are visible.
-// ---------------------------------------------------------------------------------------------------------------
+// `full_path`, `open_like_file_stream`, `win32::{wide, delete_file}`); `io::physical` does not expose them, so this
+// file carries small copies with the same behaviour (contract open question 1).
 
 /// `ArgumentException.ThrowIfNullOrWhiteSpace`.
 fn is_blank(path: &Path) -> bool {
@@ -475,8 +472,8 @@ mod win32 {
 mod tests {
     use super::*;
 
-    // Equivalence proof for the mutants `|` -> `^` at 329:37, 360:36 and 387:52 (COMPACTION-FILES-MUT-2026-11-20): on operands with no
-    // common bit `a | b == a ^ b`, so those mutants cannot change behaviour. The compile-time asserts check the operand pairs.
+    // Equivalence proof for the `|` -> `^` mutants of these flag pairs: on operands with no common bit
+    // `a | b == a ^ b`, so those mutants cannot change behaviour. The compile-time asserts check the operand pairs.
     #[cfg(windows)]
     #[test]
     fn or_ed_flag_pairs_share_no_bit_so_or_and_xor_agree() {

@@ -24,9 +24,7 @@ use undo_support::*;
 /// Number of scenarios in the golden file (contract: "100 scripted scenarios").
 const CASE_COUNT: usize = 100;
 
-// ---------------------------------------------------------------------------------------------------------------
 // JSON -> model
-// ---------------------------------------------------------------------------------------------------------------
 
 /// `ticks` (a .NET tick count) as a [`DateTimeUtc`].
 fn stamp(ticks: &Value) -> DateTimeUtc {
@@ -219,9 +217,7 @@ fn apply_bin_spec(bin: &ScriptedBin, spec: &Value) {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Output
-// ---------------------------------------------------------------------------------------------------------------
 
 /// Replaces every 32-lowercase-hex run by `<guid1>`, `<guid2>`, ... in order of first appearance (C#
 /// `W305NormalizeGuids`, `Regex "[0-9a-f]{32}"`: leftmost, non-overlapping).
@@ -277,9 +273,7 @@ fn final_files(f: &Fixture) -> Value {
     )
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // The runner
-// ---------------------------------------------------------------------------------------------------------------
 
 /// Builds the case's fixture and runs its steps. Returns `(steps_out, final)` as the oracle records them.
 fn run_case(case: &Value) -> (Value, Value) {

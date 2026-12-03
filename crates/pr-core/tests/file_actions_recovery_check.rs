@@ -1,4 +1,4 @@
-//! Port of the C# recovery-check tests (W3-07, red phase: the stub bodies of `file_actions::recovery_check` are `todo!()`).
+//! Port of the C# recovery-check tests (W3-07, `file_actions::recovery_check`).
 //!
 //! C# sources at baseline d92d6aae, `tests/PhotoReview.Core.Tests/FileActions/`:
 //! * `RecoveryFileCheckTests.cs`: every method; the theory rows are separate tests (`// C#:` names the method and row),
@@ -171,9 +171,7 @@ fn io_kind_of(exception: &str) -> std::io::ErrorKind {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden JSON helpers (`tests/golden-inputs/*.json` inputs, `tests/golden/*.json` expected outputs).
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// `tests/golden-inputs/<name>.json`, keyed by case name.
 fn input_cases(name: &str) -> HashMap<String, Value> {
@@ -364,9 +362,7 @@ fn differences(result: &RecoveryCheckResult, entry: &JournalEntry, expected: &Va
     .collect()
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // RecoveryFileCheckTests
-// ---------------------------------------------------------------------------------------------------------------------
 
 mod file_check {
     use super::*;
@@ -790,9 +786,7 @@ mod file_check {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // RecoveryFileCheckMutationTests
-// ---------------------------------------------------------------------------------------------------------------------
 
 mod mutation {
     use super::*;
@@ -1026,9 +1020,7 @@ mod mutation {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // RecoveryRecycleGroupTests (the Check_* facts only)
-// ---------------------------------------------------------------------------------------------------------------------
 
 mod recycle_group {
     use super::*;
@@ -1139,9 +1131,7 @@ mod recycle_group {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // PermanentDeleteTests: Recovery_PermanentRecycle_VerdictReflectsPermanence only
-// ---------------------------------------------------------------------------------------------------------------------
 
 mod permanent_delete {
     use super::*;
@@ -1202,9 +1192,7 @@ mod permanent_delete {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Goldens (tests/golden/recovery-decide.json, tests/golden/recovery-check.json)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// `recovery-decide`: the 720-row table of `RecoveryFileCheck.Decide` (3 types x 4 states x 3 permanent x 4 S x 5 D).
 #[test]
@@ -1462,7 +1450,7 @@ fn current_user_sid() -> String {
     sid
 }
 
-// C# oracle (verifier probe on the d92d6aae PhotoReview.Core.dll, same setup): a file whose folder listing (RD) and own
+// C# oracle (probe on the d92d6aae PhotoReview.Core.dll, same setup): a file whose folder listing (RD) and own
 // read-attributes (RA) rights are denied has PhysicalFileSystem.GetFileStat == null (`FileInfo.Exists` swallows the
 // error), so RecoveryFileCheck reports the source Missing (folder true) and the verdict Lost, not Unreadable/Unknown.
 // Touches only its own TempRoot; the deny ACEs are removed before the folder is deleted.

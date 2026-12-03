@@ -14,7 +14,7 @@
 //! # dropped=<n>\r\n
 //! ```
 //!
-//! Unit W2-17. Contract: `contracts/W2-17.md`.
+//! Contract: `contracts/W2-17.md`.
 //!
 //! DIVERGENCES from C#: `qpcTicks` are a monotonic 100 ns counter, not `QueryPerformanceCounter`; the thread column is
 //! a small per-thread number, not the managed thread id; the queue capacity is clamped to at least 1.

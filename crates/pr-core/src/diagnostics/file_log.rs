@@ -75,7 +75,7 @@ pub trait LocalTimeSource: Send + Sync {
     fn now(&self) -> LogTimestamp;
 }
 
-/// Default source. `std` has no local time and lead decision D16 keeps platform code out of `pr-core`, so this reads
+/// Default source. `std` has no local time and decision D16 keeps platform code out of `pr-core`, so this reads
 /// UTC; the application injects a real local-time source through [`FileLog::with_time_source`].
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SystemLocalTime;

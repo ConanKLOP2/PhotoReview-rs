@@ -1,4 +1,4 @@
-//! Killers for the `session/writer.rs` mutants CL-MUT-PERFCOM never ran (lane cl-mut-writer2).
+//! Mutation killers for `session/writer.rs`.
 //!
 //! Every wait on another thread is a bounded `recv_timeout`, so a mutant that makes the writer hang (lock never
 //! released, completion never completed, `when_idle` blocked) fails an assertion instead of hanging the binary.
@@ -37,9 +37,7 @@ fn bounded<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'sta
     bounded_for(BOUND, what, work)
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Test doubles (small copies of the ones in tests/session_writer.rs)
-// ---------------------------------------------------------------------------------------------------------------
 
 type Waiter = Arc<(Mutex<bool>, Condvar)>;
 
@@ -297,9 +295,7 @@ impl Fixture {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Killers
-// ---------------------------------------------------------------------------------------------------------------
 
 // writer.rs:441:9 `run_timer -> ()`, 457:16 `delete !`, 457:73 `== -> !=` (the timer thread must write when its own id
 // is current), 197:9 `CompleteOnDrop::drop -> ()` (the timer thread's completion, so `when_idle` returns).

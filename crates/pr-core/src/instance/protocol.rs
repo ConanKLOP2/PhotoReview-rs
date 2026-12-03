@@ -6,9 +6,9 @@
 //! any path is used. [`encode`] applies the exact same acceptability contract as [`try_decode`], so a message that
 //! `encode` produces can never be rejected by the owner (SEC-02).
 //!
-//! The pipe itself (named pipe, ACL, `PhotoReviewRs` names per docs/adr/R0002) is Wave 6 (`pr-platform-win`).
+//! The pipe itself (named pipe, ACL, `PhotoReviewRs` names per docs/adr/R0002) is in `pr-platform-win`.
 //!
-//! Unit W2-19. Contract: `contracts/W2-19.md`.
+//! Contract: `contracts/W2-19.md`.
 
 use std::fmt;
 

@@ -1,4 +1,4 @@
-//! N1 (mutation close-out 2026-11-05): the string-scanner cursor loops of `settings/app_settings.rs` `json::Parser::parse_string`
+//! The string-scanner cursor loops of `settings/app_settings.rs` `json::Parser::parse_string`
 //! (`1291:34` and `1295:34` `+= 1` -> `-= 1`, `1339:34` `+= c.len_utf8()` -> `*= ...`) never advance, so cargo-mutants can
 //! only report TIMEOUT when a test binary that is not bounded runs first. Each input below reaches one of them and is parsed
 //! on its own worker thread, awaited with `recv_timeout` (pattern of `w3_stj_timeout_killers`): a stuck loop fails the test

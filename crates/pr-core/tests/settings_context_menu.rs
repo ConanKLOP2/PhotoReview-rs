@@ -334,8 +334,6 @@ fn apply_hidden_stores_names_in_menu_order_and_mirrors_the_legacy_flags() {
     assert!(!settings.show_recycle_menu_item);
 }
 
-// ---- golden ----
-
 #[test]
 fn golden_items() {
     let cases = kind_cases("items");
@@ -562,7 +560,7 @@ fn golden_layout_queries() {
     assert_eq!(expected, separators);
 }
 
-// Verifier diff: .NET 10 char.IsWhiteSpace is false for U+001C..U+001F, so Enum.TryParse rejects them.
+// .NET 10 char.IsWhiteSpace is false for U+001C..U+001F, so Enum.TryParse rejects them.
 #[test]
 fn c0_controls_1c_to_1f_are_not_whitespace() {
     use pr_core::settings::context_menu::parse_hidden;
@@ -572,7 +570,7 @@ fn c0_controls_1c_to_1f_are_not_whitespace() {
     }
 }
 
-// Verifier diff (repair 2): Enum.TryParse TrimStart()s only; Int32.TryParse allows trailing ASCII ws, then NULs.
+// Enum.TryParse TrimStart()s only; Int32.TryParse allows trailing ASCII ws, then NULs.
 #[test]
 fn numeric_path_trailing_whitespace_rules() {
     use pr_core::settings::context_menu::parse_hidden;

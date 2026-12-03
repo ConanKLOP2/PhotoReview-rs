@@ -64,7 +64,7 @@ fn pair_catalog(mode: RawPairMode) -> ReviewCatalog {
 
 #[test]
 fn restore_members_group_with_non_restorable_missing_member_does_not_reform() {
-    // Repair round 1: kills the mutant dropping `is_restorable_image(member, true)` in try_reform_group
+    // Kills the mutant dropping `is_restorable_image(member, true)` in try_reform_group
     // (C# TryReformGroup requires a missing listed member to be a restorable image).
     let mut c = ReviewCatalog::new();
     reset_entries(&mut c, &["C:\\photos\\p.cr2"], RawPairMode::PreferJpeg);
@@ -78,7 +78,7 @@ fn restore_members_group_with_non_restorable_missing_member_does_not_reform() {
 
 #[test]
 fn restore_members_explicit_group_not_added_still_pairs_the_rest_of_the_members() {
-    // Repair round 2: kills the mutant filtering `rest` by `!group.image_paths().is_empty()` instead of
+    // Kills the mutant filtering `rest` by `!group.image_paths().is_empty()` instead of
     // "explicit group was actually added" (C# RestoreMembers pairs `unique` when the explicit group was not added).
     let mut c = ReviewCatalog::new();
     reset_entries(&mut c, &[], RawPairMode::PreferJpeg);
@@ -96,9 +96,7 @@ fn no_groups(c: &ReviewCatalog) -> bool {
     c.entries_snapshot().iter().all(|e| e.capture_group.is_none())
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // ReviewCatalogTests
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn restore_members_separate_mode_reinserts_only_unique_paths_as_independent_entries() {
@@ -684,9 +682,7 @@ fn restore_members_reform_keeps_current_index_on_the_photo_after_the_group() {
     assert_eq!(c.current().unwrap().path(), "C:\\photos\\after.jpg");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // ReviewCatalogMutationGapTests
-// ---------------------------------------------------------------------------------------------------------------
 
 fn pp(name: &str) -> String {
     format!("C:\\p\\{name}")
@@ -849,9 +845,7 @@ fn remove_paths_unrelated_entry_removed_leaves_an_untouched_capture_group_intact
     assert!(c.entries_snapshot()[0].capture_group.is_some());
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Deterministic RNG (no `rand` crate)
-// ---------------------------------------------------------------------------------------------------------------
 
 struct XorShift(u64);
 
@@ -892,9 +886,7 @@ impl XorShift {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // ReviewCatalogRemoveIndexTests
-// ---------------------------------------------------------------------------------------------------------------
 
 fn img(i: usize) -> String {
     format!("C:\\photos\\img{i:05}.jpg")
@@ -989,9 +981,7 @@ fn remove_past_threshold_still_correct() {
     assert_matches_model(&c, &model);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // ReviewCatalogRobustnessTests
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn reset_skips_null_and_blank() {
@@ -1217,9 +1207,7 @@ fn random_operations_match_reference_model() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // ReviewCatalogThreadGuardTests
-// ---------------------------------------------------------------------------------------------------------------
 
 const GUARD_PATHS: [&str; 3] = ["C:\\p\\a.jpg", "C:\\p\\b.jpg", "C:\\p\\c.jpg"];
 
@@ -1319,9 +1307,7 @@ fn bound_read_from_other_thread_does_not_throw() {
     assert_eq!(snapshot, (3, 1));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // CaptureGroupBuilderTests (the three catalog-using tests)
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn group_entries_uses_selected_representative_and_keeps_both_members_addressable() {
@@ -1379,9 +1365,7 @@ fn reset_default_mode_keeps_pair_members_separate() {
     assert!(no_groups(&c));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Golden `review-catalog`
-// ---------------------------------------------------------------------------------------------------------------
 
 fn golden_group(v: &Value) -> Option<CaptureGroup> {
     if !v.is_object() {

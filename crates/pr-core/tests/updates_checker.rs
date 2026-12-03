@@ -493,7 +493,7 @@ fn default_timeout_is_used_when_none() {
     assert_eq!(DEFAULT_TIMEOUT, Duration::from_secs(10));
 }
 
-// ---- differential-derived cases (repair round 1) ------------------------------------------------------------
+// differential-derived cases
 //
 // Expected values below were produced by running the C# `UpdateChecker` pieces (.NET 10, baseline d92d6aae) on
 // the same inputs: `HttpResponseMessage.Headers.RetryAfter` and `JsonDocument.Parse` + `TryGetProperty`.
@@ -660,8 +660,6 @@ fn retry_after_grammar_matches_dotnet() {
         );
     }
 }
-
-// ---- golden ---------------------------------------------------------------------------------------------------
 
 /// DIVERGENCE (DV-22, P-61): the goldens come from the C# oracle, which follows `ConanKLOP2/PhotoReview`; this build
 /// follows `ConanKLOP2/PhotoReview-rs`. Rewrites the C# project path (ASCII case-insensitive) in a golden input or
@@ -916,7 +914,7 @@ fn golden_update_checker_cases() {
     }
 }
 
-// ---- W2-18 repair: mutation-killing tests for is_rate_limited / is_leap -------------------------------------------
+// mutation-killing tests for is_rate_limited / is_leap
 
 fn limited(status: u16, headers: &[(&str, &str)]) -> bool {
     let headers = headers.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();

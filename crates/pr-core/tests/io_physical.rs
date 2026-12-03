@@ -32,10 +32,6 @@ const SHARE_WRITE: u32 = 2;
 const SHARE_DELETE: u32 = 4;
 const SHARE_ALL: u32 = SHARE_READ | SHARE_WRITE | SHARE_DELETE;
 
-// ---------------------------------------------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------------------------------------------
-
 fn phys() -> PhysicalFileSystem {
     PhysicalFileSystem
 }
@@ -166,9 +162,7 @@ fn file_names(dir: &Path) -> Vec<String> {
     names
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // replace_with_retry (C# ReplaceWithRetryTests)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: ReplaceWithRetryTests.SharingViolation_RetriedThenSucceeds
 #[test]
@@ -267,9 +261,7 @@ fn non_transient_surfaces_immediately() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // is_swallowed_as_destination_exists (C# PhysicalFileSystemTryCopyNewTests, theory rows built from raw OS codes)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: PhysicalFileSystemTryCopyNewTests.IsSwallowedAsDestinationExists_DestinationExistsHResults_AreSwallowed
 // (HResult rows are covered by W1-13 `hresult_is_destination_exists`: an io::Error carries no HResult.)
@@ -301,9 +293,7 @@ fn is_swallowed_as_destination_exists_every_other_failure_is_rethrown() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Pattern matching and text decoding (pure goldens)
-// ---------------------------------------------------------------------------------------------------------------
 
 fn expected_names(case: &Value) -> Vec<String> {
     case["matched"]
@@ -464,9 +454,7 @@ fn new_guid_n_low_half_never_repeats_within_the_process() {
     assert_eq!(lows.len(), 10_000);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Listing interrupted (C# PhysicalFileSystemListingInterruptedTests): injected listing, no OS trick
-// ---------------------------------------------------------------------------------------------------------------
 
 /// Yields the entries, then the error; sets `dropped` when dropped (C# `ThrowingListing.Disposed`).
 struct ThrowingListing {
@@ -624,10 +612,8 @@ fn enumerate_files_with_stat_interruption_after_excluded_entries_is_reported() {
     assert_eq!(skipped.len(), 1);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FileSystem contract (C# FileSystemContractTests / FileSystemCollisionContractTests): one body per theory, run for the
 // physical file system (native) and for FakeFileSystem.
-// ---------------------------------------------------------------------------------------------------------------
 
 /// A file system under test plus its root folder.
 struct Harness {
@@ -989,7 +975,7 @@ const CONTRACT_ROWS: &[ContractRow] = &[
     ),
 ];
 
-/// Rows FakeFileSystem (pr-test-support, lead-owned) does not honour yet; reported to the lead, skipped for the fake only:
+/// Rows FakeFileSystem (pr-test-support) does not honour; skipped for the fake only:
 /// - `get_file_stat`: the fake stamps files with its FakeClock time, not "now" (C# InMemoryFileSystem uses the real clock);
 /// - `write_read_round_trip`: the fake's `write_all_text_atomic` does not create missing parent folders;
 /// - `try_probe_readable`: the fake reports a missing file as readable (only `set_unreadable` paths fail).
@@ -1020,9 +1006,7 @@ fn file_system_contract_fake() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Physical-only facts (native)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: FileSystemCollisionContractTests.LongPath_FullLifecycle
 #[test]
@@ -1498,9 +1482,7 @@ fn fast_listing_does_not_probe_locked_file_is_listed_and_the_probe_reports_it() 
     assert!(!phys().try_probe_readable(&locked).unwrap_err().trim().is_empty());
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Junctions (C# PhysicalIoJunctionNativeTests, PhysicalFileSystemReparseTests)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: PhysicalIoJunctionNativeTests.ResolveRealPath_JunctionInsideThePath_ResolvesToTheRealTarget
 #[test]
@@ -1585,7 +1567,7 @@ fn resolve_real_path_regular_folder_and_file_beside_a_junction_are_not_rewritten
 }
 
 // C#: PhysicalFileSystemReparseTests.ValidateNoEscapeViaReparsePoint_ReparseLoop_FailsClosed and
-// ...OrdinaryDestinationBesideLoop_StaysOk (RV-S06). They call W2-08's ActionDestinationPolicy, not merged yet: this ports
+// ...OrdinaryDestinationBesideLoop_StaysOk (RV-S06). They call ActionDestinationPolicy; this ports
 // the fact they rest on. A junction loop a -> b -> a makes resolve_real_path return Err (no panic, no hang), and a path
 // beside the loop resolves unchanged.
 #[test]
@@ -1609,9 +1591,7 @@ fn resolve_real_path_reparse_loop_fails_and_a_path_beside_it_resolves() {
     assert!(eq_ignore_case(&phys().resolve_real_path(&beside).unwrap(), &beside));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Golden physical-fs-resolve (pure path math, Windows roots)
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 #[ignore = "native"]
@@ -1636,9 +1616,7 @@ fn golden_physical_fs_resolve() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Golden physical-fs-pattern over real files
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 #[ignore = "native"]
@@ -1665,9 +1643,7 @@ fn golden_physical_fs_pattern_on_disk() {
     });
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Golden physical-fs-ops: scenario interpreter over a real folder per case
-// ---------------------------------------------------------------------------------------------------------------
 
 /// One golden case run in its own folder. Holders and junctions are released before the folder is removed (C#
 /// `PhysFsCleanup`).
@@ -2045,9 +2021,7 @@ fn golden_physical_fs_ops_cases() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// .NET path normalisation and Directory.CreateDirectory (verifier differences, checked against .NET 10)
-// ---------------------------------------------------------------------------------------------------------------
+// .NET path normalisation and Directory.CreateDirectory (checked against .NET 10)
 
 /// `<root>\sub\c.txt` and `<root>\a.txt`.
 fn spelled_root(label: &str) -> TempRoot {

@@ -1,5 +1,5 @@
-//! Fail-closed killers of the SEC-01 manual link walk (`GetFinalLinkTargetSlow`) in `PhysicalFileSystem`, lane
-//! st-http-sec-killers (2026-10-31). No disk is touched: the walk runs over an in-memory link table through the
+//! Fail-closed killers of the SEC-01 manual link walk (`GetFinalLinkTargetSlow`) in `PhysicalFileSystem`.
+//! No disk is touched: the walk runs over an in-memory link table through the
 //! `follow_link_chain_for_tests` seam. The resolver must never answer `Ok` with a path it did not prove: an empty
 //! chain, a cycle or an over-long chain is an error (the caller then refuses the destination).
 //!

@@ -1,4 +1,4 @@
-//! Lane `st-invmap` (2026-10-31): repro of docs/reviews/ST-INVMAP-2026-10-31.md finding H1 (BACKLOG G25).
+//! Repro of docs/reviews/ST-INVMAP-2026-10-31.md finding H1 (BACKLOG G25).
 //!
 //! `RecoveryRetryService` group retry of a *permanent* Recycle member re-checks the file fingerprint only BEFORE the
 //! Prepared line is appended (`precheck_group_members`). `run_group_members` (recovery_retry.rs, Recycle branch) then

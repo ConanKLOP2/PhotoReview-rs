@@ -19,9 +19,7 @@ fn same_ticks_are_equal_regardless_of_kind() {
     assert_eq!(dt("2026-09-29T00:00:00Z"), dt("2026-09-29T00:00:00Z"));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // `nests_too_deep` survivors (lines 315, 320, 327): depth is counted outside strings only, and closers lower it.
-// ---------------------------------------------------------------------------------------------------------------
 
 use pr_core::file_actions::journal_line::{try_parse, try_parse_utf8};
 

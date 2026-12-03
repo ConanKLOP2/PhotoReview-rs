@@ -1,4 +1,4 @@
-//! N1 run-proof (mutation close-out 2026-11-05) for the survivor `transaction.rs:315:9` `impl Drop for JournalTransaction`
+//! Run-proof for the survivor `transaction.rs:315:9` `impl Drop for JournalTransaction`
 //! `drop` -> `()` (M5: argued equivalent by reading only). This file turns the argument into a run: it enumerates every
 //! lifecycle state a `JournalTransaction` can be dropped in (never begun, begun, outcome written by commit / fail /
 //! dismiss, begun twice, dropped while a panic unwinds) and asserts the observable contract of `drop`: by the time the

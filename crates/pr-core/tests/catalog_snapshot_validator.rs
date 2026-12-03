@@ -511,7 +511,7 @@ fn normalize_path_strips_the_extended_prefix_only_from_drive_letter_paths() {
 // ..._NullScannedFiles_IsAnIncompleteSnapshotNotACrash: no Rust twin (`&ExplorerViewSnapshot` and `&[String]` are
 // non-optional); the contract documents this as a non-port.
 
-// ---- C# tests/PhotoReview.App.Tests/CacheExplorerRegressionTests.cs ----
+// C# tests/PhotoReview.App.Tests/CacheExplorerRegressionTests.cs
 
 fn cache_snapshot(ordered: &[&str]) -> ExplorerViewSnapshot {
     snap(r"C:\root\folder", ordered)
@@ -559,7 +559,7 @@ fn explorer_validator_falls_back_on_malformed_native_paths() {
     assert!(try_validate(&cache_snapshot(&["not-a-path"]), &owned(&[CA, CB, CC])).is_err());
 }
 
-// ---- C# ExplorerSnapshotValidatorReference (verbatim pre-optimisation algorithm) ----
+// C# ExplorerSnapshotValidatorReference (verbatim pre-optimisation algorithm)
 
 fn ref_normalize(path: &str) -> Result<String, PathError> {
     let full = get_full_path(path)?;
@@ -711,7 +711,7 @@ fn matches_original_on_mutated_snapshots() {
     }
 }
 
-// ---- golden `snapshot-validator` ----
+// golden `snapshot-validator`
 
 fn status_of(name: &str) -> ExplorerOrderStatus {
     match name {

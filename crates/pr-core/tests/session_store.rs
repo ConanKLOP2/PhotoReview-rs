@@ -35,10 +35,6 @@ const SESSIONS_DIR: &str = r"C:\data\Sessions";
 const FOLDER: &str = r"C:\photos\shoot";
 const DAY_TICKS: i64 = 864_000_000_000;
 
-// ---------------------------------------------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------------------------------------------
-
 fn paths() -> AppPaths {
     AppPaths::new(Path::new(r"C:\Users\test\AppData\Local"), Some(r"C:\data"), false)
 }
@@ -165,9 +161,7 @@ impl FileSystem for Decorator {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // SessionStoreTests
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn save_and_load_round_trips() {
@@ -435,9 +429,7 @@ fn save_unexpected_file_system_failure_does_not_throw() {
     assert_eq!(store.load(folder).expect("load").current_path, None);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // SessionStoreAccessDeniedTests
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn load_read_fails_returns_an_empty_session_for_the_folder() {
@@ -504,9 +496,7 @@ fn sweep_delete_denied_for_one_file_others_still_removed() {
     assert!(!fs.file_exists(Path::new(&b)));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // SessionStoreEnvironmentRootTests
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 #[ignore = "native: real disk under the temp folder"]
@@ -561,9 +551,7 @@ fn from_environment_constructs_and_names_a_session_file() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // SessionStoreLogTests
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn save_write_fails_does_not_throw_and_warns_with_folder_and_reason() {
@@ -609,9 +597,7 @@ fn load_corrupt_file_returns_empty_session_and_warns_with_the_path() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // SessionStoreMetricsTests
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn save_is_counted_load_is_not() {
@@ -668,9 +654,7 @@ fn save_without_metrics_still_works() {
     assert_eq!(store.load(r"C:\photos").expect("load").folder, r"C:\photos");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // SessionStoreMutationGapTests
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn sweep_stale_temp_files_temp_exactly_one_day_old_is_kept_and_older_one_is_removed() {
@@ -773,9 +757,7 @@ fn to_upper_invariant_differs_from_ordinal_upper_only_for_the_long_s() {
     assert_eq!(SessionStore::to_upper_invariant(r"c:\photos"), r"C:\PHOTOS");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // SessionStoreSweepPerfTests (correctness half only)
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 #[ignore = "native: real disk, 3000 files"]
@@ -810,9 +792,7 @@ fn constructor_with_many_stale_real_temp_files_leaves_only_fresh_ones() {
     assert!(root.join("real-session.json").exists());
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // SessionWritePolicyTests / JsonFormatCompatTests (session part)
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn session_save_uses_non_durable_atomic_write() {
@@ -912,9 +892,7 @@ fn session_file_missing_optional_keys_loads_with_defaults() {
     assert!(loaded.skipped.is_empty());
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Golden-driven tests
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn golden_session_key_cases() {
@@ -1115,9 +1093,7 @@ fn depth_guard_ignores_brackets_after_an_escaped_quote_inside_a_string() {
     assert!(SessionStore::deserialize_state(&ok).is_ok());
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Repair round 1: .NET quirks and mutation gaps
-// ---------------------------------------------------------------------------------------------------------------
+// .NET quirks and mutation gaps
 
 #[test]
 fn nt_namespace_prefix_is_kept() {

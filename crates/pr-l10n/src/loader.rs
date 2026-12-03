@@ -3,7 +3,7 @@
 //! (`%LOCALAPPDATA%\PhotoReviewRs\Languages`, docs/adr/R0002; the C# app uses `...\PhotoReview\Languages`).
 //! Files are untrusted: a broken or oversized file is skipped with a warning, never a panic.
 //!
-//! Unit W2-04. Contract: `contracts/W2-04.md`.
+//! Contract: `contracts/W2-04.md`.
 
 use std::cmp::Ordering;
 use std::collections::HashSet;

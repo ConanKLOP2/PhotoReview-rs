@@ -46,10 +46,6 @@ fn sample_snapshot(folder: &str) -> ExplorerViewSnapshot {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// ImageFileTypes
-// ---------------------------------------------------------------------------------------------------------------
-
 // C#: ImageFileTypesTests.RawExtensions_AreExactlyTheEightApprovedFormats
 #[test]
 fn raw_extensions_are_exactly_the_eight_approved_formats() {
@@ -141,10 +137,6 @@ fn extensions_compare_ordinal_ignore_case_only() {
     assert!(!is_supported("a.??mg"));
     assert!(!is_supported("x.??pg"));
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// CaptureGroup
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: CaptureGroupTests.Equals_SamePathsIgnoringCase_AreEqualWithSameHashCode
 #[test]
@@ -289,10 +281,6 @@ fn capture_group_representative_path_follows_the_mode() {
         Err(ArgumentError::OutOfRange { param_name: "mode" })
     );
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// CatalogEntry
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: CatalogEntryTests.Path_RejectsBlank_ViaConstructorAndWith
 #[test]
@@ -451,9 +439,7 @@ fn catalog_entry_equality_is_case_sensitive_on_path_but_not_on_capture_group() {
     assert_eq!(x, y);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // ExplorerReason
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: ExplorerReasonTests.Format_WithoutDetails_IsTheBareCode
 #[test]
@@ -549,9 +535,7 @@ fn format_replaces_a_pipe_in_the_code_too() {
     assert_eq!(explorer_reason::format("x", &["", "y"]), "x||y");
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // LatestExplorerSnapshot and ExplorerQueryHandle
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: FolderLoadCoordinatorTests.LatestExplorer.Current_QueryStillRunning_IsNull
 #[test]
@@ -658,9 +642,7 @@ fn completed_snapshot_is_shared_not_copied() {
     assert!(Arc::ptr_eq(&a, &b));
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden: tests/golden/image-file-types.json (oracle-cs image-file-types)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn image_file_types_golden_matches_dotnet() {

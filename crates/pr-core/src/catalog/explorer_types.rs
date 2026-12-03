@@ -1,6 +1,4 @@
-//! Port of `Catalog/ExplorerOrderTypes.cs` (moved into Wave 0: the [`ExplorerOrderProvider`] trait needs it).
-//!
-//! [`ExplorerOrderProvider`]: crate::abstractions::ExplorerOrderProvider
+//! Port of `Catalog/ExplorerOrderTypes.cs`.
 
 use crate::time::DateTimeUtc;
 

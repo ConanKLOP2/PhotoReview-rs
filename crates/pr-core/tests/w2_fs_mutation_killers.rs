@@ -18,9 +18,7 @@ use pr_test_support::{FakeFileSystem, HookFileSystem, RecordingLog};
 /// Hang guard for every wait on another thread.
 const HANG: Duration = Duration::from_secs(20);
 
-// ---------------------------------------------------------------------------------------------------------------
 // Session writer doubles (a trimmed copy of the ones in `session_writer.rs`)
-// ---------------------------------------------------------------------------------------------------------------
 
 type Waiter = Arc<(Mutex<Option<TimerOutcome>>, Condvar)>;
 
@@ -201,9 +199,7 @@ fn path_id_agrees_with_the_dotnet_full_path_on_windows_path_quirks() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // P-09 (W2-18): the Retry-After HTTP-date calendar, through `UpdateChecker::is_rate_limited` (status 403)
-// ---------------------------------------------------------------------------------------------------------------
 
 struct NoBody;
 
@@ -350,9 +346,7 @@ fn session_writer_debug_output_shows_the_debounce() {
     assert_eq!(format!("{writer:?}"), "SessionWriter { debounce: 500ms, .. }");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // X-perf-diagnostics: PerfCsvListener
-// ---------------------------------------------------------------------------------------------------------------
 
 /// A sink that records the length of every `write` call it receives.
 struct ChunkSink(Arc<Mutex<Vec<usize>>>);
@@ -453,9 +447,7 @@ fn idle_writer_delivers_the_row_itself_before_dispose() {
     listener.dispose();
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // X-perf-diagnostics: clocks, process start, subscription bookkeeping, path ids of rejected paths
-// ---------------------------------------------------------------------------------------------------------------
 
 /// Spins (no sleep) until `done()` holds or the hang guard passes; `false` on timeout.
 fn spin_until(done: impl Fn() -> bool) -> bool {

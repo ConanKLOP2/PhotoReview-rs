@@ -205,9 +205,7 @@ fn build_two_base_named_xmp_case_variants_claim_no_sidecar_even_with_a_single_fi
     assert_eq!(groups[0].paths().len(), 2);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Golden: tests/golden/capture-groups.json (oracle-cs capture-groups)
-// ---------------------------------------------------------------------------------------------------------------
 
 fn strings(v: &serde_json::Value) -> Vec<String> {
     v.as_array()

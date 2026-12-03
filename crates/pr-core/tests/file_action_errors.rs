@@ -104,9 +104,7 @@ impl RecycleBin for PerVolumeBin {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // JournalErrorCatalogTests
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: JournalErrorCatalogTests.AllCodes_IsNotEmpty
 #[test]
@@ -252,9 +250,7 @@ fn text_of_unknown_code_is_an_error_naming_the_code() {
     assert!(text("cancelledbyuser", &english).is_err());
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // JournalErrorCodeTests: Describe semantics only
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: JournalErrorCodeTests.OldRecordWithoutCode_Loads_AndDescribeShowsStoredText
 #[test]
@@ -280,9 +276,7 @@ fn describe_known_code_shows_the_localized_text() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // PhysicalFileSystemTryCopyNewTests: IsDestinationExists
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: PhysicalFileSystemTryCopyNewTests.IsDestinationExists_OnlyWin32FileExistsAndAlreadyExists_AreRecognized
 #[test]
@@ -332,9 +326,7 @@ fn is_destination_exists_rejects_other_kind_without_os_code() {
     assert!(!is_destination_exists(&io::Error::from(ErrorKind::Other)));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // get_path_root: golden `path-root`
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn golden_path_root_matches_every_case() {
@@ -352,9 +344,7 @@ fn golden_path_root_matches_every_case() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Golden `journal-error-text`
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn golden_journal_error_text_matches_every_case() {
@@ -395,9 +385,7 @@ fn golden_journal_error_text_matches_every_case() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // get_path_root: own cases
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn get_path_root_empty_or_blank_is_none_and_relative_is_empty_root() {
@@ -406,9 +394,7 @@ fn get_path_root_empty_or_blank_is_none_and_relative_is_empty_root() {
     assert_eq!(get_path_root("a\\b"), Some(String::new()));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // RecycleBinCapacity.FirstOverflow: C# CaptureGroupActionGapTests.ExecuteGroupAsync_RecycleBin* scenarios
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: CaptureGroupActionGapTests.ExecuteGroupAsync_RecycleBinFitsEachVolumeButNotTheSumAcrossVolumes_Succeeds
 #[test]

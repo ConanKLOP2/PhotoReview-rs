@@ -1,4 +1,4 @@
-//! Killers for survivors of the cl-mut-misc rerun (updates/checker.rs `Scanner::value`).
+//! Mutation killers for updates/checker.rs `Scanner::value`.
 use pr_core::updates::checker::UpdateChecker;
 use pr_core::updates::version::{AppVersion, UpdateCheckStatus, UpdateFailure};
 

@@ -19,8 +19,6 @@ use pr_test_support::golden::{self, str_of};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-// ---------------------------------------------------------------- helpers
-
 fn read<T: for<'de> Deserialize<'de>>(json: &str) -> T {
     serde_json::from_str(json).unwrap_or_else(|e| panic!("{json}: {e}"))
 }
@@ -133,7 +131,7 @@ const ENUM_NAMES: [&str; 17] = [
     "MiddleClickAction",
 ];
 
-// ---------------------------------------------------------------- LenientEnumConverterTests
+// LenientEnumConverterTests
 
 // C#: LenientEnumConverterTests.ReadLoadingModeMatchesStandardNamesCaseInsensitive
 #[test]
@@ -357,7 +355,7 @@ fn review_metrics_snapshot_with_decoder_fallbacks_serializes() {
     assert!(json.contains("\"WicDirect\":1"), "{json}");
 }
 
-// ---------------------------------------------------------------- LenientEnumNumericStringTests
+// LenientEnumNumericStringTests
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Shade {
@@ -416,7 +414,7 @@ fn read_as_property_name_numeric_key_resolves_defined_value() {
     assert_eq!(map.get(&Shade::Mid), Some(&7));
 }
 
-// ---------------------------------------------------------------- LenientEnumRobustnessTests
+// LenientEnumRobustnessTests
 
 const TOKENS: &[&str] = &[
     "null",
@@ -570,7 +568,7 @@ fn title_bar_fields_robust() {
     );
 }
 
-// ---------------------------------------------------------------- FlagEnumJsonTests
+// FlagEnumJsonTests
 
 // C#: FlagEnumJsonTests.Exif_Default_WritesExplicitNames
 #[test]
@@ -641,7 +639,7 @@ fn negative_numbers_are_unreadable() {
     }
 }
 
-// ---------------------------------------------------------------- direct tests
+// direct tests
 
 struct SettingsOut(Option<LoadingMode>);
 
@@ -894,8 +892,6 @@ fn lookup_table_corners_follow_the_csharp_dictionary() {
     assert_eq!(read_settings::<Odd>("-2147483649").expect("read"), None);
     assert_eq!(read_settings::<Odd>("\"-2147483648\"").expect("read"), Some(Odd::First));
 }
-
-// ---------------------------------------------------------------- golden
 
 fn golden_read<E>(case: &Value)
 where

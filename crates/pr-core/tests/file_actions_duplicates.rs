@@ -470,8 +470,6 @@ fn find_groups_has_no_entry_for_a_group_with_nothing_to_remove() {
     assert!(groups.is_empty());
 }
 
-// ---- golden ----
-
 #[test]
 fn duplicates_golden() {
     let g = golden::load("duplicates");

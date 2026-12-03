@@ -1,4 +1,4 @@
-//! Physical-filesystem mutation guards (CL-PHYS5). TempRoot / pure functions, no sleeps, no clock.
+//! Physical-filesystem mutation guards. TempRoot / pure functions, no sleeps, no clock.
 //! Port of PhotoReview.Core/IO/PhysicalFileSystem.cs (`FileSystemName.MatchesWin32Expression` semantics).
 
 use pr_core::abstractions::FileSystem;

@@ -47,9 +47,7 @@ use crate::model::{FileOperationType, JournalDurability, JournalState};
 use crate::text::dotnet_path;
 use crate::time::{DateTimeUtc, TICKS_PER_SECOND};
 
-// ---------------------------------------------------------------------------------------------------------------
 // Constants (C# `private const` / `internal const`; public here so the integration tests can pin them)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// C# `FullScanThresholdBytes` (`1 * 1024 * 1024`): a journal whose length is AT LEAST this many bytes (`>=`) is read by
 /// the reverse tail reader in [`OperationJournal::read_committed_moves`]; a shorter one by the full reader.
@@ -78,10 +76,6 @@ pub const STALE_COMPACTION_FILE_AGE_TICKS: i64 = 3600 * TICKS_PER_SECOND;
 /// C# `CompactionFileSuffix`: replacement files are `<journal path>.<guid N>.compact.tmp` next to the journal.
 pub const COMPACTION_FILE_SUFFIX: &str = ".compact.tmp";
 
-// ---------------------------------------------------------------------------------------------------------------
-// Results
-// ---------------------------------------------------------------------------------------------------------------
-
 /// C# `DismissOutcome`: `dismissed` are the entries actually appended as Dismissed (the NEW lines: state Dismissed,
 /// timestamp = the clock, `error` and `error_code` cleared, every other field as the caller's snapshot); `skipped` are the
 /// caller's snapshots, unchanged and in input order, whose current latest line no longer equals the snapshot (R09).
@@ -92,7 +86,7 @@ pub struct DismissOutcome {
 }
 
 /// C# `JournalCompactionOutcome`. Every outcome but [`Compacted`](Self::Compacted) left the journal untouched.
-/// ONE definition, here: W3-03 (`startup_recovery`) imports it from this module (no twin, no re-export needed).
+/// ONE definition, here: `startup_recovery` imports it from this module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum JournalCompactionOutcome {
     /// The journal was replaced by its compacted copy (plus every line appended meanwhile).
@@ -158,9 +152,7 @@ impl JournalCompactionResult {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Texts (C# `JournalErrors.EnglishText` / `LocalizedText`; pr-core cannot depend on pr-l10n, D13 pattern)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// The two catalogs the journal and its transactions need. `english(key)` is the invariant text STORED in the journal next
 /// to a code (C# `BuiltInCatalog.EnglishLocalizer`); `localized(key)` is the UI text used as the message of a
@@ -223,10 +215,6 @@ impl JournalTexts for EnglishJournalTexts {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Construction
-// ---------------------------------------------------------------------------------------------------------------
-
 /// C# `Func<JournalDurability>`: re-read before EVERY append (a Settings change applies to the next write).
 pub type DurabilityProvider = Arc<dyn Fn() -> JournalDurability + Send + Sync>;
 /// C# `Action<TimeSpan> appendRetryDelay`: the wait between append attempts (default `std::thread::sleep`).
@@ -276,9 +264,7 @@ impl fmt::Debug for OperationJournalOptions {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// The per-instance gate (C# `lock (_gate)`, a REENTRANT monitor). Complete in the stub (lead-provided).
-// ---------------------------------------------------------------------------------------------------------------
+// The per-instance gate (C# `lock (_gate)`, a REENTRANT monitor).
 
 /// C# `lock` is reentrant and the C# code relies on it: `Dismiss` holds the gate and calls `ComputeLatestEntries` and
 /// `AppendLines`, which lock again; the compare-and-append guards hold it across `ReadEntries` + `Append`; a test's file
@@ -336,10 +322,6 @@ impl Drop for GateGuard<'_> {
         }
     }
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// OperationJournal
-// ---------------------------------------------------------------------------------------------------------------
 
 /// C# `OperationJournal`. Thread-safe; share it as `Arc<OperationJournal>`.
 pub struct OperationJournal {
@@ -625,10 +607,6 @@ impl OperationJournal {
         }
     }
 
-    // -----------------------------------------------------------------------------------------------------------
-    // Private helpers
-    // -----------------------------------------------------------------------------------------------------------
-
     /// The journal path as text (C# `_path`; the app's paths are always valid Unicode).
     fn path_text(&self) -> String {
         self.path.to_string_lossy().into_owned()
@@ -863,10 +841,6 @@ impl ReconcileJournal for OperationJournal {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Private free helpers
-// ---------------------------------------------------------------------------------------------------------------
-
 /// C# `Dictionary<string, JournalEntry>` without removals: insertion-ordered, a re-assigned key keeps its position,
 /// ordinal keys.
 #[derive(Debug, Default)]
@@ -982,10 +956,6 @@ fn has_compaction_suffix(file: &Path) -> bool {
         .and_then(|at| text.get(at..))
         .is_some_and(|tail| crate::text::eq_ignore_case(tail, COMPACTION_FILE_SUFFIX))
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// Free functions
-// ---------------------------------------------------------------------------------------------------------------
 
 /// The lines C# `ReadEntries` hands to the parser: `new StreamReader(stream, Encoding.UTF8,
 /// detectEncodingFromByteOrderMarks: true)` + `ReadLine()` until null, over the whole file `bytes`.

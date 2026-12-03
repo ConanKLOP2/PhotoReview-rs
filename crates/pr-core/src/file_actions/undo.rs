@@ -43,10 +43,6 @@ use crate::text::dotnet_path::{get_directory_name, get_file_name};
 use crate::text::{eq_ignore_case, ignore_case_key};
 use crate::time::DateTimeUtc;
 
-// ---------------------------------------------------------------------------------------------------------------
-// Seams
-// ---------------------------------------------------------------------------------------------------------------
-
 /// The one file-action gate (INV-4) that `FileActionService` (W3-04) owns. C# passes the whole `FileActionService?`
 /// and calls only `TryBegin`/`End`/`IsBusy` on it; Rust takes only that part so this unit does not depend on W3-04.
 /// W3-04 implements it for `FileActionService`: `try_begin` = compare-exchange free -> held (SeqCst), `is_busy` =
@@ -167,7 +163,7 @@ pub trait UndoTexts: Send + Sync {
     fn core_recovery_already_handled(&self) -> String;
 }
 
-/// The built-in English catalog (`en.json` at d92d6aae). Complete: no porter work. A test compares every text with
+/// The built-in English catalog (`en.json` at d92d6aae). A test compares every text with
 /// `assets/languages/en.json` (see the contract, "C# tests to port").
 #[derive(Debug, Default, Clone, Copy)]
 pub struct EnglishUndoTexts;
@@ -215,10 +211,6 @@ impl UndoTexts for EnglishUndoTexts {
             .to_owned()
     }
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// Private state records (complete; no porter changes needed)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// C# `(long Size, DateTime LastWriteUtc)` value of `_moveFingerprints`: the identity the Move committed for its
 /// destination. Compared with [`super::types::matches_moved_destination`]; `size` is journaled as the undo's `Size`.
@@ -284,10 +276,6 @@ struct PartialGroupUndo {
     action: Arc<UndoActionRecord>,
     failed_entries: Vec<JournalEntry>,
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// UndoService
-// ---------------------------------------------------------------------------------------------------------------
 
 /// C# `UndoService`. See the module docs.
 pub struct UndoService {
@@ -594,8 +582,6 @@ impl UndoService {
             ),
         }
     }
-
-    // ---- private helpers ----
 
     /// Takes the gate and returns its RAII release, or `None` when it is held (C# `if (!TryBegin()) return ...`).
     fn begin_hold(&self) -> Option<GateToken> {

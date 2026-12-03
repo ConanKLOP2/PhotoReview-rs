@@ -1,4 +1,4 @@
-//! Shared fixture for the W3-06 `RecoveryRetryService` red tests (`recovery_retry.rs`, `recovery_retry_golden.rs`).
+//! Shared fixture for the W3-06 `RecoveryRetryService` tests (`recovery_retry.rs`, `recovery_retry_golden.rs`).
 //!
 //! Port of the C# test doubles of `tests/PhotoReview.Core.Tests/FileActions/` (baseline d92d6aae) and of the scripted
 //! world of the golden oracle `tools/oracle-cs/Commands/W3-06.cs` (`W306Fs`, `W306Bin`, `W306World`):
@@ -55,9 +55,7 @@ pub const JOURNAL_FILE: &str = r"C:\data\operations.jsonl";
 /// `2026-09-18T12:00:00Z` in .NET ticks: the C# test clock (`FakeClock(new DateTime(2026, 9, 18, 12, 0, 0))`).
 pub const CSHARP_CLOCK_TICKS: i64 = 639_253_296_000_000_000;
 
-// ---------------------------------------------------------------------------------------------------------------
 // Small builders
-// ---------------------------------------------------------------------------------------------------------------
 
 /// A `DateTimeUtc` from .NET ticks (the fixtures are all in range).
 pub fn ts(ticks: i64) -> DateTimeUtc {
@@ -170,9 +168,7 @@ fn parent_of(path: &str) -> Option<String> {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // The scripted world
-// ---------------------------------------------------------------------------------------------------------------
 
 #[derive(Clone)]
 struct FileRec {
@@ -381,11 +377,6 @@ impl ScriptedFs {
     /// Whether a file exists, without logging (C# `_fs.FileExists`).
     pub fn has_file(&self, path: &str) -> bool {
         self.inner.world().files.contains_key(&key(path))
-    }
-
-    /// Whether a folder exists, without logging.
-    pub fn has_dir(&self, path: &str) -> bool {
-        self.inner.world().dirs.contains(&key(path))
     }
 
     /// Stat of a file, without logging or hooks (C# `_fs.GetFileStat`).
@@ -744,9 +735,7 @@ impl Write for Appender {
 
 impl AppendStream for Appender {}
 
-// ---------------------------------------------------------------------------------------------------------------
 // The scripted Recycle Bin
-// ---------------------------------------------------------------------------------------------------------------
 
 /// What `try_restore` does (golden `bin.restore`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -901,9 +890,7 @@ impl RecycleBin for ScriptedBin {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // The gate
-// ---------------------------------------------------------------------------------------------------------------
 
 /// The `FileActionGate` double: `try_begin` hands out a release token (C# `TryBegin/End/IsBusy`, P-71 option C).
 #[derive(Default)]
@@ -921,9 +908,7 @@ impl FileActionGate for TestGate {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // The rig: journal + disk + clocks, as the C# test constructor builds them
-// ---------------------------------------------------------------------------------------------------------------
 
 /// One test's world: the scripted disk, the journal over it, the two fixed clocks and the cancellation token.
 pub struct Rig {

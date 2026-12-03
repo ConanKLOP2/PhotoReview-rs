@@ -1,4 +1,4 @@
-//! N1 run-proof (mutation close-out 2026-11-05) for the `settings/app_settings.rs:1687:34` survivor `exponent < 0` ->
+//! Run-proof for the `settings/app_settings.rs:1687:34` survivor `exponent < 0` ->
 //! `exponent <= 0` in `json::format_f64` (the sign character of the exponential form). The exponential form is only used when
 //! the decimal exponent is `<= -5` or `>= 17`, so `exponent == 0` never reaches that line and `<` and `<=` pick the same
 //! sign. This file runs the claim over every decimal exponent a finite `f64` has (-324 to 308), with several mantissas, both

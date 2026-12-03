@@ -424,9 +424,7 @@ fn now_nanos() -> u128 {
         .unwrap_or(0)
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Win32 constants and small helpers
-// ---------------------------------------------------------------------------------------------------------------
 
 const ERROR_FILE_NOT_FOUND: i32 = 2;
 const ERROR_PATH_NOT_FOUND: i32 = 3;
@@ -756,9 +754,7 @@ fn move_impl(source: &Path, destination: &Path, overwrite: bool) -> io::Result<(
     win32::move_file(&win32::wide(&source_full), &win32::wide(&destination_full), overwrite)
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Win32 FFI (kernel32 is linked by std already; no new crate)
-// ---------------------------------------------------------------------------------------------------------------
 
 #[cfg(windows)]
 mod win32 {
@@ -868,9 +864,7 @@ mod win32 {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Directory listings
-// ---------------------------------------------------------------------------------------------------------------
 
 /// The folder a .NET `FileSystemEnumerator` actually lists: `TrimEndingDirectorySeparator(GetFullPath(directory))`
 /// (so `<dir>\sub ` and `<dir>\sub\ ` list `<dir>\sub`), checked the way its `CreateDirectoryHandle` opens it.
@@ -957,9 +951,7 @@ fn open_physical_listing(directory: &Path) -> io::Result<Box<dyn Iterator<Item =
     })))
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Reparse points (SEC-01)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// `ResolveIfReparsePoint`: the final target of `candidate` when it exists (by the entry itself) and is a symlink or
 /// junction; otherwise `candidate` unchanged.
@@ -1181,9 +1173,7 @@ pub fn is_stat_missing(err: &io::Error) -> bool {
 /// ERROR_NETWORK_ACCESS_DENIED: in .NET's "unreachable" list, but for a stat it is a denial, not an absence.
 const ERROR_NETWORK_ACCESS_DENIED: i32 = 65;
 
-// ---------------------------------------------------------------------------------------------------------------
 // FileSystem
-// ---------------------------------------------------------------------------------------------------------------
 
 /// The points of [`PhysicalFileSystem::write_all_text_atomic_observed`] at which the temp-file handle is handed out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

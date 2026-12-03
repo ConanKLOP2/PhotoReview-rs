@@ -1,4 +1,4 @@
-//! M5 killer (mutation close-out 2026-11-04) for `checker.rs::skip_ws` (`+=` -> `*=` at 437:11). With `p *= 1` the cursor
+//! Mutation killer for `checker.rs::skip_ws` (`+=` -> `*=` at 437:11). With `p *= 1` the cursor
 //! never leaves the first whitespace character, so the HTTP-date match loops forever and cargo-mutants can only report a
 //! TIMEOUT (never a kill). The check runs on a worker thread and is awaited with `recv_timeout`: a stuck loop fails the test
 //! instead of hanging the run. No sleep, no production hook.

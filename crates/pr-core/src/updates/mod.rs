@@ -1,4 +1,4 @@
-//! Port target: `PhotoReview.Core/Updates` (W1-10; UpdateChecker in Wave 2).
+//! Port target: `PhotoReview.Core/Updates` (W1-10).
 
 /// The ONE place that names the GitHub repository the update check follows (`owner/repo`), as a macro so it can be
 /// spliced into `concat!` in constants. DIVERGENCE from C# (DV-22, P-61): C# follows `ConanKLOP2/PhotoReview`; this
