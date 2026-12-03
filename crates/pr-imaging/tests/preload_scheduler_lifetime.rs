@@ -2,8 +2,6 @@
 //! `PreloadLifetimeTrackingTests.cs` (46 lines) (C# baseline d92d6aae), Q-R26 / RV-I13: a navigation that lands during an
 //! all-cached pass is served by the same scheduler, and many navigations keep the lifetime bookkeeping bounded.
 //!
-//! Red tests (W4-15b): they compile against the stub and fail through `todo!()` until the implementation lands.
-//!
 //! Test notes: the C# re-entrant `PreloadAroundAsync` from `OnCheck` runs inside the target's cache lookup; the scheduler
 //! reference is held through a `Weak` so the target does not keep the scheduler alive.
 

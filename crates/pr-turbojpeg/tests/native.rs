@@ -1,4 +1,4 @@
-//! Red tests for W5-13a (`contracts/W5-13a.md`): the TurboJPEG native layer `pr_turbojpeg::native`.
+//! Tests for W5-13a (`contracts/W5-13a.md`): the TurboJPEG native layer `pr_turbojpeg::native`.
 //!
 //! Ports of `PhotoReview.Imaging.Tests/Decoding/TurboJpegNativeSeamTests.cs` (handle and wrap half),
 //! `TurboJpegAvailabilityProbeTests.cs` (the two handle tests; the `Probe_*` ones belong to W5-13b) and
@@ -209,7 +209,7 @@ fn dispose_real_decompressor_handle_is_valid_until_disposed_and_dispose_twice_is
 // ---- guard mutation tests (C# TurboJpegGuardMutationTests, native-layer subset) ----
 
 // C#: TurboJpegGuardMutationTests.TjScalingFactor_Equality_NeedsBothNumeratorAndDenominator
-// (derived PartialEq/Hash: this passes on the stub; the contract says equality is derived)
+// (the contract says equality is derived: `PartialEq`/`Hash`)
 #[test]
 fn tj_scaling_factor_equality_needs_both_numerator_and_denominator() {
     let rows = [
@@ -260,7 +260,7 @@ fn safe_turbojpeg_handle_real_handle_is_valid_and_closes_on_dispose() {
 // ---- Rust-only: pure values and guards (no DLL) ----
 
 // Rust-only: `tj3SetScalingFactor` takes `tjscalingfactor` by value; the layout must be two C ints, num first.
-// (layout is declared in the stub; passes on the stub, guards a later field reorder)
+// (guards a field reorder)
 #[test]
 fn tj_scaling_factor_is_two_c_ints_by_value() {
     assert_eq!(std::mem::size_of::<TjScalingFactor>(), 8);
@@ -766,7 +766,7 @@ fn compressor_init_message_is_distinct_from_the_decompressor_message() {
     assert!(COMPRESSOR_INIT_FAILED_MESSAGE.contains("compressor"));
 }
 
-// ---- Rust-only: repair round 1 (verifier findings) ----
+// ---- Rust-only ----
 
 /// A lossless (`TJPARAM_LOSSLESS = 1`) BGRA JPEG of `width` x `height` from the pinned DLL.
 fn lossless_jpeg(library: &Arc<TurboJpegLibrary>, width: i32, height: i32) -> Vec<u8> {

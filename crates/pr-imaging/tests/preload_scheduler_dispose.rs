@@ -2,8 +2,6 @@
 //! `PreloadLateDisposalTests.cs` (96 lines): dispose past `DisposeDrainTimeout` returns with a warning; the late
 //! disposal completes only after the uncancellable worker has finished.
 //!
-//! Red tests (W4-15b): they compile against the stub and fail through `todo!()` until the implementation lands.
-//!
 //! Documented skips:
 //! - `Dispose_WorkerOutlivesDrainTimeout_WarnsAndWorkerFinishesCleanly` checks that no `ObjectDisposedException` escapes
 //!   the worker through a first-chance hook (`AppDomain.FirstChanceException`). Rust has no such hook and the slots are

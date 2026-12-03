@@ -4,8 +4,7 @@
 //!
 //! Port of `PhotoReview.Imaging/ImageCacheKey.cs` (C# baseline d92d6aae).
 //!
-//! Red phase (W4-01a): every body in `crates/pr-imaging/src/cache_key.rs` is `todo!()`, so these tests compile against
-//! the stub and FAIL until the porter implements the unit. Native twins are `#[ignore = "native: real file system"]`
+//! Native twins are `#[ignore = "native: real file system"]`
 //! and run over `PhysicalFileSystem` and a `TempRoot` (removed on drop).
 //!
 //! Documented skips and substitutions:
@@ -337,9 +336,7 @@ fn original_keys_ignore_the_box() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Golden checks (tests/golden/image-cache-key.json)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// The `<ROOT>` token of the golden file stands for the fixture root: upper-cased inside a key path, as typed in a
 /// file name (`file_name`).

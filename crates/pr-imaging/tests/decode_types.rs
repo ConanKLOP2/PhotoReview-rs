@@ -4,8 +4,6 @@
 //!
 //! The golden files `tests/golden/decode-box.json` and `tests/golden/decode-types.json` hold the C# results; their inputs are in
 //! `tests/golden-inputs/` and are matched to the outputs by case name (same order, checked per case).
-//!
-//! Red phase (W4-01b): every test here fails through `todo!()` in the stub until the implementation lands.
 
 use std::sync::Arc;
 
@@ -20,9 +18,7 @@ use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_test_support::golden::{self, bool_of, i64_of, str_of};
 use serde_json::Value;
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Helpers
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// Deterministic xorshift64 RNG (no `rand` crate). The C# property tests use `System.Random` with a seed; the exact values are
 /// not reproduced, only determinism and the same size/side bucket distributions.
@@ -200,9 +196,7 @@ impl DecodedImageView for BareImage {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // DecodeBoxTests
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: DecodeBoxTests.Fit_LandscapePortraitPanorama_FitsInsideBox (4 inline cases)
 #[test]
@@ -274,9 +268,7 @@ fn fit_degenerate_source_returns_source() {
     assert_eq!(DecodeBox::new(100, 100).fit(0, 10), (0, 10));
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // DecodeBoxPropertyTests
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: DecodeBoxPropertyTests.Fit_SatisfiesGeometricInvariants (200 000 iterations, seed 2026; the decimal reference is i128
 // floor division with the constraining side decided by cross-multiplication, which is exact for positive operands)
@@ -368,9 +360,7 @@ fn fit_stored_is_fit_on_the_displayed_size() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // PixelBufferImageCodecTests: the DecodedImage and PixelLease part (the codec tests are W4-16b)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: PixelBufferImageCodecTests.DecodedImage_CarriesEveryArgument
 #[test]
@@ -543,9 +533,7 @@ fn lease_default_is_empty() {
     drop(empty);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // DecodingHelpersMutationTests: HasKnownOriginal
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: DecodingHelpersMutationTests.HasKnownOriginal_FullDecodeOrOriginalLargerThanThePixels_IsTrue (11 inline cases)
 #[test]
@@ -624,9 +612,7 @@ fn unknown_original_is_not_reported_as_known() {
     assert!(has_known_original(&full));
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // DecodeSizeDecisionMutationTests: IsDownscaleRequested
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: DecodeSizeDecisionMutationTests.IsDownscaleRequested_EitherAxisPositive_IsTrue (9 inline cases)
 #[test]
@@ -652,9 +638,7 @@ fn is_downscale_requested_either_axis_positive_is_true() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // OrientationTests: ImageInfo dimension swap
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: OrientationTests.ImageInfoDimensionSwap (2 inline cases; orientations 0..9 and 255 are in the golden test below)
 #[test]
@@ -672,9 +656,7 @@ fn image_info_dimension_swap() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden-driven tests
-// ---------------------------------------------------------------------------------------------------------------------
 
 // Golden: tests/golden/decode-box.json (oracle command `decode-box`, 152 cases). Inputs: tests/golden-inputs/decode-box.json.
 #[test]

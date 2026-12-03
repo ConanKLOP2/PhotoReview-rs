@@ -1,9 +1,9 @@
-//! Red tests for W5-02b `JpegMarkerProbe` (`jpeg_probe.rs`, C# baseline d92d6aae).
+//! Tests for W5-02b `JpegMarkerProbe` (`jpeg_probe.rs`, C# baseline d92d6aae).
 //!
 //! Ports every method of `tests/PhotoReview.Imaging.Tests/Raw/Tiff/JpegMarkerProbeMutationGapTests.cs` (22 methods: 15 facts
 //! and 7 theories with 22 rows), the `TryReadLossyFrame_JpegExhaustingHeaderBudget_*` case of `TiffPreviewHardeningTests.cs`,
 //! the JPEG half of `Robustness/BinaryReaderFuzzTests.cs` (`Fuzz_JpegMarkerWalkers_FailOnlyCleanly`), and golden
-//! `jpeg-marker-probe` (86 cases). Stub bodies are `todo!()`, so every test that reaches the probe fails until it is filled in.
+//! `jpeg-marker-probe` (86 cases).
 
 use pr_imaging_raw::jpeg_probe::{LossyFrame, try_read_lossy_frame};
 use pr_imaging_raw::{InMemoryRawHeaderSource, RawHeaderError, RawHeaderSource};

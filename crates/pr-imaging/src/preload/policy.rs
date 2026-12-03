@@ -1,9 +1,7 @@
 //! Pure rules of `PhotoReview.Imaging/Preload/PreloadScheduler.cs` (C# baseline d92d6aae): constants, the diagnostic
 //! worker override parser, the preload-window test, the "still wanted" test, the worker limit while the viewer
 //! decodes, the memory re-check back-off, the cached headroom probe, the resume verdict, the outcome of one preload
-//! and the exact log texts. Contract: `contracts/W4-15a.md` (draft `contracts/drafts-w4/W4-15a/contract.md`). PARITY I-11.
-//!
-//! Target path: `crates/pr-imaging/src/preload/policy.rs`.
+//! and the exact log texts. Contract: `contracts/W4-15a.md`. PARITY I-11.
 //!
 //! No threads, no clock, no globals: every input is a parameter, so the run loop (`queue.rs`) and the scheduler shell
 //! (W4-15b) share one definition and the golden `preload-policy` pins it against .NET.
@@ -12,8 +10,8 @@ use std::time::Duration;
 
 use pr_core::abstractions::{MemoryProbe, MemorySnapshot};
 
-use crate::decode_types::DecodeBox; // W4-01b
-use crate::preload_order::{PreloadOptions, PreloadWindow}; // W4-05b
+use crate::decode_types::DecodeBox;
+use crate::preload_order::{PreloadOptions, PreloadWindow};
 
 use super::target::PreloadTarget;
 
@@ -140,7 +138,6 @@ pub fn is_still_wanted(index: i32, center: i32, shape: Shape) -> bool {
     if ahead == 0 {
         return false;
     }
-    // `ahead > 0` and `ahead >= 0` agree here (`ahead == 0` returned above): equivalent mutant, accepted.
     shape.lead == 0 || ahead > 0
 }
 
@@ -175,7 +172,6 @@ pub fn resume_check_delay(check: i32) -> Duration {
     // is `Math.Pow(2, min(check, 16))`, exact for every integer exponent (0 for very negative ones).
     let ticks = (base_ticks * 2_f64.powi(check.min(16))).round_ties_even();
     let max_ticks = (RESUME_CHECK_MAX_DELAY.as_nanos() / u128::from(NANOS_PER_TICK)) as f64;
-    // `<` vs `<=` is unobservable: at `ticks == max_ticks` both arms give 30 s (and 2 s * 2^k is never exactly 30 s).
     if ticks < max_ticks {
         // 0 <= ticks < 300_000_000: the conversion is exact.
         Duration::from_nanos(ticks as u64 * NANOS_PER_TICK)
@@ -271,7 +267,6 @@ pub fn format_f0_invariant(value: f64) -> String {
     if value.is_nan() {
         "NaN".to_owned()
     } else if value.is_infinite() {
-        // `> 0.0` vs `>= 0.0` is unobservable for an infinite value (equivalent mutant, accepted).
         if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
     } else {
         format!("{value:.0}")

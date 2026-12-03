@@ -1,4 +1,4 @@
-//! Red tests for W5-02a (`tiff_nav.rs`): `TiffHeaderNavigator` (C# baseline d92d6aae).
+//! Tests for W5-02a (`tiff_nav.rs`): `TiffHeaderNavigator` (C# baseline d92d6aae).
 //!
 //! Ported from `tests/PhotoReview.Imaging.Tests/Raw/Tiff/TiffHeaderNavigatorMutationGapTests.cs` (every row),
 //! the TIFF section of `Raw/Tiff/TiffReaderRegressionTests.cs`, `Raw/RawErrorHandlingReviewTests.cs` (2 rows),
@@ -6,8 +6,7 @@
 //! `Robustness/BinaryReaderFuzzTests.cs` and the golden `tests/golden/tiff-navigator.json` (inputs in
 //! `tests/golden-inputs/tiff-navigator.json`). Shared byte builders: `pr_test_support::raw` (D48).
 //!
-//! Stub bodies are `todo!()`: every test that reaches the navigator fails until the porter fills it in. The round-trip
-//! test only uses builders and the already-implemented `pr_imaging::tiff::try_read_header`, so it is green by design.
+//! The round-trip test only uses builders and `pr_imaging::tiff::try_read_header`.
 
 use std::io;
 use std::panic::AssertUnwindSafe;

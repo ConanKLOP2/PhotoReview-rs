@@ -9,8 +9,6 @@
 //!
 //! Threading (C# IMG-09): every read is synchronous on the calling thread. Never call the read methods from the UI
 //! thread.
-//!
-//! Target path: `crates/pr-imaging/src/cache/source_bytes.rs` (`pr_imaging::cache::source_bytes`).
 
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
@@ -484,7 +482,7 @@ impl SourceBytesCache {
         *lock(&self.last_read_thread_id)
     }
 
-    // ---- private (C# private methods; signatures are a suggestion, the porter may reshape them) ----
+    // ---- private (C# private methods) ----
 
     /// C# `GetOrRead(RangeKey key, SourceReadPriority priority)`: cache hit, else the shared in-flight read.
     fn get_or_read_key(&self, key: RangeKey, priority: SourceReadPriority) -> Result<SourceBytes, SourceBytesError> {

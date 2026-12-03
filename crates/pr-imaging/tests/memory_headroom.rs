@@ -1,5 +1,5 @@
-//! Red tests for `pr_imaging::memory_headroom` (W4-07b). Port of `PhotoReview.Imaging/Decoding/MemoryHeadroom.cs`
-//! (C# baseline d92d6aae). Every test is expected to FAIL through `todo!()` until the porter fills the bodies.
+//! Tests for `pr_imaging::memory_headroom` (W4-07b). Port of `PhotoReview.Imaging/Decoding/MemoryHeadroom.cs`
+//! (C# baseline d92d6aae).
 //!
 //! Each test names the C# test it ports in a `// C#:` comment. Tests that exercise the decoders' guards
 //! (`TurboJpegGuardMutationTests`, `WicDirectInternalsMutationTests.EnsureOutputFits_*`, ...) and the production
@@ -16,9 +16,7 @@ use pr_test_support::golden::{self, bool_of, i64_of, str_of};
 /// `Gb` of the C# theory (1024^3 bytes).
 const GB: i64 = 1024 * 1024 * 1024;
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Constants (published values; the golden `constants` row checks them too)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn guard_threshold_bytes_is_128_mib() {
@@ -32,9 +30,7 @@ fn output_peak_factor_is_two() {
     assert_eq!(OUTPUT_PEAK_FACTOR, 2);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // TurboJpegHardeningTests.OutputHasHeadroom_FollowsTheRamBudget (theory, 4 rows)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn output_has_headroom_follows_the_ram_budget() {
@@ -58,9 +54,7 @@ fn output_has_headroom_follows_the_ram_budget() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // WicDirectInternalsMutationTests.OutputHasHeadroom_BufferWhosePeakOverflows_IsRefused
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn output_has_headroom_buffer_whose_peak_overflows_is_refused() {
@@ -68,11 +62,9 @@ fn output_has_headroom_buffer_whose_peak_overflows_is_refused() {
     assert!(!output_has_headroom(i64::MAX, 64 * GB, 0));
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // LibRawDecodeMemoryTests.HasHeadroom_BayerHundredMegapixel_IsRefusedWithTwelveHundredMegabytesAndAllowedWithFifteenHundred
 // Only the two HasHeadroom asserts are ported here. The estimate is the literal the full test computes through
 // DecodeMemoryGuard.EstimatePeakBytes (Wave 5), which is 1_300_000_000 for the 11600x8700 Bayer case.
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn has_headroom_bayer_hundred_megapixel_is_refused_with_twelve_hundred_megabytes_and_allowed_with_fifteen_hundred() {
@@ -82,9 +74,7 @@ fn has_headroom_bayer_hundred_megapixel_is_refused_with_twelve_hundred_megabytes
     assert!(has_headroom(ESTIMATE, 1_500_000_000, 0));
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Rust-only extras (cheap, kept per contracts/README and W4-07b "Rust-only extras")
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn closure_implements_memory_info_source() {
@@ -146,9 +136,7 @@ fn output_has_headroom_from_reads_the_source_exactly_once() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden: tests/golden/memory-headroom.json (constants row + 58 has/output cases)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn golden_memory_headroom_matches_csharp() {
@@ -184,12 +172,9 @@ fn golden_memory_headroom_matches_csharp() {
     assert_eq!(checked, golden.cases.len());
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Skip notes (not ported here, see contracts/W4-07b.md)
-// ---------------------------------------------------------------------------------------------------------------------
 // - ReadGcMemoryInfo_ReportsThePhysicalBudgetAndANonNegativeLoad (DecodingHelpersMutationTests): tests the PRODUCTION
 //   reader. Its Rust twin belongs to `pr-platform-win` next to `WindowsMemoryProbe`, `#[ignore = "native: GlobalMemoryStatusEx"]`.
-//   Not in this unit's files; the lead assigns it.
 // - TurboJpegGuardMutationTests, ErrorHandlingReviewDecodingTests, TurboJpegHardeningTests.HugeDeclaredSize_* (Wave 5),
 //   WicDirectInternalsMutationTests.EnsureOutputFits_* (W4-11c): they exercise decoder guards, not MemoryHeadroom itself.
 // - LibRawDecodeMemoryTests (full test): needs DecodeMemoryGuard.EstimatePeakBytes (Wave 5); the LibRaw unit keeps it.

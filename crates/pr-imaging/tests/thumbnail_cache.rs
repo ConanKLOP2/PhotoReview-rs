@@ -1,4 +1,4 @@
-//! Red tests for W4-10b: `pr_imaging::cache::thumbnails` (port of C# `ThumbnailCache`, baseline d92d6aae), plus the golden
+//! Tests for W4-10b: `pr_imaging::cache::thumbnails` (port of C# `ThumbnailCache`, baseline d92d6aae), plus the golden
 //! packages `thumbnail-cache-key` (pure, not ignored) and `thumbnail-disk-decode` (native, ignored).
 //!
 //! Native twins live in pr-platform-win/tests/wic_imaging_twins_thumbnail.rs (dependency direction).

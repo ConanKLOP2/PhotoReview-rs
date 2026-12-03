@@ -3,7 +3,6 @@
 //! `check-result` 5 rows). Inputs are read from `tests/golden-inputs/<same file>.json` by case name; each trim input is checked
 //! against the golden `input_length` / `input_sha256` first, so a drifted recipe fails loudly.
 //!
-//! Red tests: the stub bodies are `todo!()`, so every test here fails until the W5-16c porter fills them in.
 //! The fake-backed guard rows (`decode-guard`, `read-info-guard`, `thumbnail-guard`) run over `support::FakeApi`, never over
 //! `libraw.dll`.
 

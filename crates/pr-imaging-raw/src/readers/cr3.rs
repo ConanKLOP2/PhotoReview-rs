@@ -15,11 +15,6 @@
 //! Errors: only what the source raises (`RawHeaderError::InvalidData`, budget/short/IO), the reader's own
 //! `InvalidData("File too short for CR3 container.")` and `RawHeaderError::Canceled`. Malformed boxes are skipped silently.
 //! Pure: no file system access of its own, no `unsafe`.
-//!
-//! Written against the W5 sibling stubs (D28: when they differ, THEY win and only names/`Result` plumbing change here):
-//! W5-01b `crate::{RawContainerReader, RawHeaderSource, RawHeaderError, EmbeddedPreview, ExifBlock, ..}`, W5-01a
-//! `crate::{RawContainerInfo, RawFormat}`, W5-10a `crate::bmff`, W5-02a `crate::tiff_nav`, W5-02b `crate::jpeg_probe`, and
-//! `pr_imaging::tiff` (W4-03a, merged).
 
 use pr_core::sync::CancelToken;
 use pr_imaging::tiff as tiff_structure;

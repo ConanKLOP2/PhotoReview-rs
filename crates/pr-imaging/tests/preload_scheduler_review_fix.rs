@@ -1,8 +1,6 @@
 //! Port of `tests/PhotoReview.Imaging.Tests/PreloadSchedulerReviewFixTests.cs` (C# baseline d92d6aae, 224 lines): the
 //! review fixes RV-I12 (exit race), RV-I13 (snapshot change without Cancel), I6 (throwing callbacks), RV-I14 (foreign
 //! cancellation) and RV-I15 (box change drops the old warmed keys).
-//!
-//! Red tests (W4-15b): they compile against the stub and fail through `todo!()` until the implementation lands.
 
 mod common;
 

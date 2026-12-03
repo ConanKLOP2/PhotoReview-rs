@@ -3,8 +3,6 @@
 //! `tests/golden/adaptive-preview-quantize.json` (24 cases), generated from .NET by `tools/oracle-cs`.
 //!
 //! Port of `PhotoReview.Imaging/AdaptivePreviewPolicy.cs` (C# baseline d92d6aae).
-//!
-//! Red tests (W4-05a): they compile against the stub and fail through `todo!()` until the bodies are implemented.
 
 use std::fs;
 

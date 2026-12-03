@@ -1,4 +1,4 @@
-//! W4-08b repair-round tests: quality 95, cancellation, error classification, i32 payload bound, CRLF message.
+//! W4-08b tests: quality 95, cancellation, error classification, i32 payload bound, CRLF message.
 use std::io::Write;
 use std::sync::Mutex;
 

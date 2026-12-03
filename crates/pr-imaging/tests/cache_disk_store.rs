@@ -1,6 +1,5 @@
-//! Red tests of W4-09 `cache::disk_store` (port of `PhotoReview.Imaging/Caching/DiskCacheStore.cs`, C# baseline
-//! d92d6aae). Every test names the C# test it ports in a `// C#:` comment. Until the porter lands the bodies, each
-//! test panics at the stub's `todo!()` (D21, test-first).
+//! Tests of W4-09 `cache::disk_store` (port of `PhotoReview.Imaging/Caching/DiskCacheStore.cs`, C# baseline
+//! d92d6aae). Every test names the C# test it ports in a `// C#:` comment.
 //!
 //! Conventions: real temp folders ([`TempRoot`]) and real file times. Tests that lock a file (share none), set a
 //! Read-only attribute or set a creation time are `#[cfg(windows)]` (CI is `windows-latest`); they are not ignored.
@@ -1457,7 +1456,7 @@ fn new_rejects_blank_directory_and_pattern() {
     );
 }
 
-// ---- FILETIMEs past DateTime.MaxValue (repair round 1; oracle: .NET 10 PhotoReview.Imaging.dll at d92d6aae) ---------
+// ---- FILETIMEs past DateTime.MaxValue (oracle: .NET 10 PhotoReview.Imaging.dll at d92d6aae) ---------
 
 /// FILETIME of `DateTime.MaxValue` (9999-12-31T23:59:59.9999999Z): one more is past it, and .NET
 /// `DateTime.FromFileTimeUtc` throws `ArgumentOutOfRangeException("Not a valid Win32 FileTime.")`.
@@ -1644,7 +1643,7 @@ fn run_prune_pass_creation_time_past_datetime_max_fails_and_the_loop_logs_it() {
     assert_eq!(survivors(&dir), vec!["a.png", "b.png"]);
 }
 
-// ---- A single matching file with a bad time (repair round 2; oracle: LINQ never computes keys for one element) ------
+// ---- A single matching file with a bad time (oracle: LINQ never computes keys for one element) ------
 
 #[cfg(windows)]
 #[test]

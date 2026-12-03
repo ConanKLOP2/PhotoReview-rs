@@ -44,9 +44,7 @@ const GOLDEN_BYTES_LEN_CONTRADICTS_CSHARP: &[&str] = &[
     "fallback-request-keeps-box-orientation-and-source-orientation",
 ];
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Fixtures: stub images, scripted decoders, error construction.
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// C# `static readonly SomeExif`: every stub reports this one object, so `exif()` identity is checkable.
 fn shared_exif() -> &'static ExifSummary {
@@ -397,9 +395,7 @@ fn assert_same_apart_from_backend(expected: &dyn DecodedImageView, actual: &dyn 
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden-driven tests.
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn load_inputs(name: &str) -> Vec<Value> {
     let path = repo_root()
@@ -803,9 +799,7 @@ fn golden_fallback_is_fallbackable() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // FallbackBackendLabelTests.
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: FallbackBackendLabelTests.Decode_PrimaryReportsAnotherBackend_IsRelabelledAndKeepsEveryProperty
 #[test]
@@ -906,9 +900,7 @@ fn fallback_decoder_is_not_cancellable_like_the_csharp_wrapper() {
     assert!(h.decoder.as_cancellable().is_none());
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // FactoryTests (the decoder-level half; the factory itself is W4-12a).
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: FactoryTests.PrimarySucceedsReturnsPrimaryBackend
 #[test]
@@ -994,9 +986,7 @@ fn read_info_falls_back() {
     assert_eq!(h.metrics.snapshot().decoder_fallback_count(), 1);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // DecoderBusyFallbackTests (INV-12: a busy decoder never falls back and is never counted).
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: DecoderBusyFallbackTests.Decode_PrimaryThrowsDecoderBusy_PropagatesWithoutUsingTheFallbackOrCountingAFallback
 #[test]
@@ -1038,9 +1028,7 @@ fn is_fallbackable_decoder_busy_is_false() {
     )));
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // DecoderAdmissionFallbackTests (the admission refusal never falls back; the corrupt-image fallback still does).
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: DecoderAdmissionFallbackTests.IsFallbackable_AdmissionRefusal_IsFalse
 #[test]
@@ -1083,9 +1071,7 @@ fn decode_memory_admission_refusal_propagates_without_fallback_or_metric() {
     assert_eq!(h.metrics.snapshot().decoder_fallback_count(), 0);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // DecoderContractRegressionTests.
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: DecoderContractRegressionTests.TurboHeaderFailureAttemptsWpfFallbackExactlyOnceAndPreservesFinalException
 // (`Assert.Same` becomes message + variant equality: `DecodeError` is not `Clone`.)
@@ -1146,9 +1132,7 @@ fn non_fallbackable_failures_are_not_retried() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // DecodingHelpersMutationTests: FallbackDecoder identity and logging (lines 400-485).
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: DecodingHelpersMutationTests.FallbackDecoder_FallbackImageAlreadyOnTheFallbackBackend_IsReturnedAsIs
 #[test]
@@ -1214,9 +1198,7 @@ fn fallback_decoder_warns_through_the_injected_log_when_it_falls_back() {
     assert_eq!(h.log.entries().len(), 1, "no other log entry");
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Wp06WpfFreeExceptionMappingTests: the two `IsFallbackable` lines only (the cache-entry half is W4-10).
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: Wp06WpfFreeExceptionMappingTests.FormatException_IsFallbackable_AndACacheEntryFailure (IsFallbackable part)
 #[test]
@@ -1230,9 +1212,7 @@ fn format_exception_is_fallbackable() {
     )));
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // FallbackExceptionCoverageTests (the scripted fallback replaces the real WPF decoder and the generated ICC JPEG).
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: FallbackExceptionCoverageTests.FallbackableTypes_UseTheFallback (3 cases, decode and read_info)
 #[test]
@@ -1286,10 +1266,8 @@ fn non_fallbackable_types_propagate() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // FallbackSourceBytesTests (`fallbackable_failure_bytes_are_handed_to_the_fallback` is the scripted twin of the C#
 // `IccJpeg_FallbackDecodesFromBytesTurboJpegAlreadyRead`; the real TurboJpeg part is W5).
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: FallbackSourceBytesTests.CallerBytes_ReachFallbackUnchanged
 #[test]
@@ -1395,9 +1373,7 @@ fn source_bytes_are_not_used_for_non_fallbackable_failures() {
     assert_eq!(fallback.decode_calls(), 0);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Relabel forwarding of boolean properties with BOTH values (kills "always true" wrapper mutants).
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// Image whose `downscaled` / `is_degraded_fallback` are configurable, so a wrapper that hard-codes `true` is caught.
 struct FlagImage {

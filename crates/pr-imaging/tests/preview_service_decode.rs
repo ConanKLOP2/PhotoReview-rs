@@ -5,8 +5,8 @@
 //! Port of `PhotoReview.Imaging/Caching/PreviewImageService.cs` lines 401-662, 749-787, 800-875, 919-923.
 //!
 //! Every C# `await task.WaitAsync(Timeout)` is `wait_timeout(TIMEOUT)` (a hang guard); C# `TaskCompletionSource` gates
-//! are the decoder gates below; no test sleeps. The tests named `*_disk` are the disk halves of their C# twins: they need
-//! the W4-14c persist path (`disk.rs`) and stay red until W4-14c merges.
+//! are the decoder gates below; no test sleeps. The tests named `*_disk` are the disk halves of their C# twins: they go
+//! through the persist path (`disk.rs`).
 
 mod support {
     pub mod preview_service;
@@ -780,8 +780,7 @@ fn clear_cache_during_inflight_decode_result_returned_but_not_cached() {
     clear_cache_during_inflight_decode(false);
 }
 
-// C#: PreviewImageServiceGapTests.ClearCache_DuringInflightDecode_ResultReturnedButNotCachedOrPersisted (disk half,
-// red until W4-14c merges)
+// C#: PreviewImageServiceGapTests.ClearCache_DuringInflightDecode_ResultReturnedButNotCachedOrPersisted (disk half)
 #[test]
 fn clear_cache_during_inflight_decode_result_returned_but_not_cached_or_persisted_disk() {
     clear_cache_during_inflight_decode(true);
@@ -865,7 +864,7 @@ fn get_preview_degraded_fallback_is_returned_but_not_cached_in_ram() {
 }
 
 // C#: PreviewImageServiceDegradedFallbackTests.GetPreviewAsync_DegradedFallback_IsReturnedButNotCachedInRamOrOnDisk
-// (disk half, red until W4-14c merges)
+// (disk half)
 #[test]
 fn get_preview_degraded_fallback_is_returned_but_not_cached_in_ram_or_on_disk_disk() {
     degraded_fallback_is_returned_but_not_cached(true);
@@ -916,8 +915,7 @@ fn get_preview_normal_decode_is_cached_in_ram() {
     normal_decode_is_cached(false);
 }
 
-// C#: PreviewImageServiceDegradedFallbackTests.GetPreviewAsync_NormalDecode_IsCachedInRamAndPersistedToDisk (disk half,
-// red until W4-14c merges)
+// C#: PreviewImageServiceDegradedFallbackTests.GetPreviewAsync_NormalDecode_IsCachedInRamAndPersistedToDisk (disk half)
 #[test]
 fn get_preview_normal_decode_is_cached_in_ram_and_persisted_to_disk_disk() {
     normal_decode_is_cached(true);
@@ -1005,8 +1003,7 @@ fn readers_racing_clears_all_get_images() {
     readers_racing_clears(false);
 }
 
-// C#: PreviewImageServiceFaultTests.ReadersRacingClears_AllGetImages (with ClearDisk and the disk cache on; red until
-// W4-14c merges)
+// C#: PreviewImageServiceFaultTests.ReadersRacingClears_AllGetImages (with ClearDisk and the disk cache on)
 #[test]
 fn readers_racing_clears_all_get_images_disk() {
     readers_racing_clears(true);
@@ -1141,7 +1138,7 @@ fn source_replaced_during_decode_is_never_cached() {
     source_replaced_during_decode(false);
 }
 
-// C#: PreviewImageServiceFaultTests.SourceReplacedDuringDecode_IsNeverCachedOrPersisted (disk half, red until W4-14c)
+// C#: PreviewImageServiceFaultTests.SourceReplacedDuringDecode_IsNeverCachedOrPersisted (disk half)
 #[test]
 fn source_replaced_during_decode_is_never_cached_or_persisted_disk() {
     source_replaced_during_decode(true);

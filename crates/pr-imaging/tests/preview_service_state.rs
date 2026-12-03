@@ -5,9 +5,7 @@
 //! Port of `PhotoReview.Imaging/Caching/PreviewImageService.cs` (lines 1-63, 85-225, 370-399, 421-431, 664-723, 747,
 //! 789-798, 916-923): `contracts/W4-14a.md`.
 //!
-//! Red tests (W4-14a): they compile against the stub and fail through `todo!()` until the bodies are implemented.
-//! Tests that need the decode path (`get_preview_path`, `get_preview`, `get_original_dimensions`) stay red until W4-14b
-//! merges. The disk-cache tests of the C# class are W4-14c's; the `PreloadScheduler` tests are the W4-14d step.
+//! The disk-cache tests of the C# class are W4-14c's; the `PreloadScheduler` tests are the W4-14d step.
 
 mod support {
     pub mod preview_service;
@@ -1020,7 +1018,7 @@ fn current_cache_key_for_entry_matches_every_preview_current_key_golden_case() {
     );
 }
 
-// ---- repair 2: public behaviour pinned (constants, texts, spawner, RAW full-decode switch) ---------------------------
+// ---- public behaviour pinned (constants, texts, spawner, RAW full-decode switch) ---------------------------
 
 // C# constructor defaults: `capacityBytes = 16L * 1024 * 1024 * 1024`, `diskCacheCapacityBytes = 4L * 1024 * 1024 * 1024`.
 #[test]
@@ -1238,7 +1236,7 @@ fn active_viewer_decodes_is_zero_on_a_fresh_service() {
     assert_eq!(service.active_viewer_decodes(), 0);
 }
 
-// ---- repair 3: mutation killers (open verdict of the first pass: surviving mutants and the Drop persist-queue case) ----
+// ---- mutation killers and the Drop persist-queue case ----
 
 /// The `disable_disk_cache` value the service resolved, read from its `Debug` output (the field is private).
 fn disk_cache_disabled(service: &PreviewImageService) -> bool {

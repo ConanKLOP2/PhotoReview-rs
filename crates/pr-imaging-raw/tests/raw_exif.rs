@@ -1,10 +1,9 @@
-//! Red tests for W5-11c (`raw_exif.rs`): `RawExif.TryReadExif`, the EXIF summary merged from the EXIF blocks a RAW container
+//! Tests for W5-11c (`raw_exif.rs`): `RawExif.TryReadExif`, the EXIF summary merged from the EXIF blocks a RAW container
 //! reader found (C# baseline d92d6aae, `src/PhotoReview.Imaging.Raw/RawExif.cs`). Ports `RawExifTests`, `Cr3ExifMergeTests`,
 //! `RawExifMergeGapTests`, `OrfExifMagicTests` and the `RawExif` section of `RawHeaderHostileInputTests`, plus the golden
 //! drivers over `tests/golden/raw-exif.json` (82 cases) and `tests/golden/raw-exif-corpus.json`.
 //!
-//! Every ported test has a `// C#: <Class>.<Method>` comment naming the C# test. Stub bodies are `todo!()`, so every test
-//! that reaches `try_read_exif` fails until the implementation lands.
+//! Every ported test has a `// C#: <Class>.<Method>` comment naming the C# test.
 //!
 //! Documented skips (contract W5-11c):
 //! - `Cr3ExifMergeTests.TryParseTiffBlock_IfdIsExif_ReadsExposureFromIfd0` (W4-03b `ExifParser`), and
@@ -1323,8 +1322,8 @@ fn never_panics_on_random_blocks() {
 
 // ---------------------------------------------------------------- mutation checks (documented, not run in CI)
 //
-// AGENTS.md "Tests": the porter must show the golden fails when the guarded code is broken. The checks, run by hand once
-// the implementation lands, each change one line of `raw_exif.rs` and must make `golden_raw_exif` fail:
+// AGENTS.md "Tests": the golden must fail when the guarded code is broken. The checks, run by hand, each change one
+// line of `raw_exif.rs` and must make `golden_raw_exif` fail:
 // (a) `prefer_later_date` ignores `date_from_exif_ifd` (exif-block-without-date-then-plain-date-then-exif-date-exif-date-replaces
 //     and exif-date-first-then-plain-date-keeps-exif-date must change);
 // (b) `merge` uses `later.or(first)` (every field-first-wins case must change);

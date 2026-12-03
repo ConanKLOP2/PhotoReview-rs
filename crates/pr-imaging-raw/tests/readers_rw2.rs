@@ -1,4 +1,4 @@
-//! Red tests for W5-08 (`readers/rw2.rs`): `Rw2ContainerReader` (C# baseline d92d6aae, `Tiff/Rw2ContainerReader.cs`).
+//! Tests for W5-08 (`readers/rw2.rs`): `Rw2ContainerReader` (C# baseline d92d6aae, `Tiff/Rw2ContainerReader.cs`).
 //!
 //! Ported from `Raw/Tiff/TiffFamilyReaderTests.cs` (`Rw2Reader_Synthetic_CanReadPreview`), `Raw/Tiff/TiffReaderRegressionTests.cs`
 //! (the RW2 section and the `.rw2` row of `Readers_ArrayEntryCountAboveInt32Max_DoNotThrowUnexpectedExceptions`),
@@ -7,10 +7,9 @@
 //! (`Fuzz_Rw2ContainerReader_Robust`), `Robustness/BinaryReaderFuzzTests.cs` (RW2 target of `Fuzz_RawContainerReaders_FailOnlyCleanly`,
 //! reader part only), and the goldens `tests/golden/rw2-container.json` (235 cases) and `tests/golden/rw2-corpus.json` (3 cases).
 //!
-//! Every test that reaches the reader fails with `todo!()` until the porter fills `readers/rw2.rs`. Corpus tests skip when
-//! `tests/fixtures/raw-corpus` is absent (strict switch `PHOTOREVIEW_RS_RAW_CORPUS_STRICT=1` makes that a failure).
+//! Corpus tests skip when `tests/fixtures/raw-corpus` is absent (strict switch `PHOTOREVIEW_RS_RAW_CORPUS_STRICT=1` makes that a failure).
 //! The C# `OrientedJpeg` (WPF encoder) is replaced by a hand-built EXIF APP1 (the reader only needs the EXIF).
-//! Helper copies live in the `support` and `fuzz` modules below (no cross-unit visibility, Wave 4 lesson 15).
+//! Helper copies live in the `support` and `fuzz` modules below.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // test code: a failed precondition should panic with its message.
 
 #[path = "common/corpus_skip.rs"]

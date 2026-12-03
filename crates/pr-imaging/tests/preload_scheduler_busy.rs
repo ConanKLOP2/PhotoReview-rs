@@ -2,8 +2,6 @@
 //! refusing background work because its queue is full is a transient skip: no error, and the path is retried by a later
 //! pass (cooldown of `COOLDOWN_PASSES` passes, at most `MAX_RETRIES` retries).
 //!
-//! Red tests (W4-15b): they compile against the stub and fail through `todo!()` until the implementation lands.
-//!
 //! Test notes: "order passes" are counted through the marker image (its `get_current_cache_key(entry)` runs once per
 //! examined candidate and order pass, as in C#; cached from the start, see `BusyTarget::new`); `BusyNoted` is the
 //! `set_busy_noted_for_tests` seam.

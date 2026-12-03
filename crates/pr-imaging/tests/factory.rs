@@ -1,5 +1,5 @@
 //! Port tests for `pr_imaging::factory` (C# baseline d92d6aae, `PhotoReview.Imaging/Decoding/ImageDecoderFactory.cs`),
-//! contract `contracts/W4-12a.md`. RED: every test fails through the stub's `todo!()` until the porter implements the bodies.
+//! contract `contracts/W4-12a.md`.
 //!
 //! Fakes replace the WPF/WIC/TurboJPEG decoders (no WIC in these tests). A [`Marker`] is a named decoder: `decode` and
 //! `read_info` succeed with a 64 x 48 image whose platform image carries the marker name (golden `served_by`), or fail with

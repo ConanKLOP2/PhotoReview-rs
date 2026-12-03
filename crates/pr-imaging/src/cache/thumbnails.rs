@@ -15,9 +15,6 @@
 //! Layering (P-22): pure. The WIC PNG decode of a disk entry (`WicCacheImageReader.Decode`) is the
 //! [`CacheImageReader`] seam (implemented in `pr_platform_win::wic::cache_image`, W4-11e); the embedded thumbnail
 //! backend is W4-02b's [`EmbeddedThumbnailBackend`] (implemented by W4-11c).
-//!
-//! Target path: `crates/pr-imaging/src/cache/thumbnails.rs` (lead adds `pub mod cache;` to `lib.rs` and
-//! `pub mod thumbnails;` to `cache/mod.rs`).
 
 use std::any::Any;
 use std::collections::HashMap;

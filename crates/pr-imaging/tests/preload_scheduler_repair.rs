@@ -1,4 +1,4 @@
-//! Scheduler-shell behaviour pinned after the W4-15b verification (repair round 1): rules W3 and W4 of the contract
+//! Scheduler-shell behaviour pinned after the W4-15b verification: rules W3 and W4 of the contract
 //! against C# `PreloadOneAsync` (baseline d92d6aae, `Preload/PreloadScheduler.cs`), lifetime pruning, the convenience
 //! constructor's options, `Drop`, `RunHandle::wait`, and runs that must end without hanging the caller.
 //!

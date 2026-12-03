@@ -1,4 +1,4 @@
-//! Red tests for W5-12a (`header_source.rs`): `SourceRawHeaderSource`, the file-backed 64 KiB block header source with a hard
+//! Tests for W5-12a (`header_source.rs`): `SourceRawHeaderSource`, the file-backed 64 KiB block header source with a hard
 //! read budget (C# baseline d92d6aae, `src/PhotoReview.Imaging.Raw/SourceRawHeaderSource.cs`). Ports `RawContractsAndHeaderSourceTests`,
 //! `SourceRawHeaderSourceMutationGapTests`, `RawHeaderSourceIoTests`, the `SourceRawHeaderSource` section of
 //! `RawJpegFrameAndHeaderSourceGapTests`, the file-backed tests of `RawHeaderHostileInputTests` and the production half of
@@ -12,8 +12,6 @@
 //! `Decode_HeaderIoFailure_SurfacesTheRealIoErrorNotACorruptRawError` (W5-12b `RawDecoder`). The `ObjectDisposedException` row of
 //! `Read_StreamIoFailure_...` has no twin of its own: it runs a second time with a closed-stream `io::ErrorKind`.
 //! `GC.GetAllocatedBytesForCurrentThread` has no twin: `ZeroStream` counts the calls it receives instead.
-//!
-//! Stub bodies are `todo!()`, so every test that reaches the source fails until the implementation lands.
 
 use std::error::Error as _;
 use std::io::{self, Cursor, ErrorKind, Read, Seek, SeekFrom};

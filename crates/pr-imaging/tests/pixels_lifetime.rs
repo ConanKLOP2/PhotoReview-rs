@@ -1,11 +1,9 @@
-//! Red tests for W4-16a: the native block lifetime of `PixelBuffer` (C# `PixelBufferLifetimeTests`, `[Collection("GlobalState")]`),
+//! Tests for W4-16a: the native block lifetime of `PixelBuffer` (C# `PixelBufferLifetimeTests`, `[Collection("GlobalState")]`),
 //! observed through `NativePixelMemory::live_count`. The counter is process-wide, so this is its own integration test
 //! binary (its own process) and every test takes `SERIAL` before it reads the counter.
 //!
 //! Also holds the "source is disposed" half of `PixelOpsOrientationTests.ApplyOrientation_NonIdentity_ReturnsNewBuffer_AndDisposesSource`
 //! and the `source_disposed` field of the golden `pixel-ops` orient cases, which need the same counter.
-//!
-//! Each test compiles against the stub and fails through `todo!()` until the porter fills the bodies.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};

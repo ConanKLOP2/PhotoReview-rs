@@ -4,8 +4,6 @@
 //! Golden-driven: `tests/golden/webp-heic-routing.json` (oracle-cs `webp-heic-routing`), inputs in
 //! `tests/golden-inputs/webp-heic-routing.json`.
 //!
-//! Red by design: the router bodies are `todo!()`, so every test here fails until the porter lands W4-12c.
-//!
 //! Documented skips (not ported here, owned by the units named):
 //! - `WebpHeicNativeTests.cs` (real WIC codecs, `[Trait("Category","Native")]`): W4-11b/c. Its line 163 composes the router
 //!   over real decoders, which is the W4-11c composition.
