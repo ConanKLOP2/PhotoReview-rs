@@ -1,7 +1,5 @@
 //! Port of `tests/PhotoReview.Imaging.Tests/PreloadRequeueTests.cs` (C# baseline d92d6aae, 109 lines): an evicted preview is
 //! requeued within the same lifetime; a failed preload is not retried within it.
-//!
-//! Red tests (W4-15b): they compile against the stub and fail through `todo!()` until the implementation lands.
 
 mod common;
 

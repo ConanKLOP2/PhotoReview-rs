@@ -1,7 +1,6 @@
 //! Port of `PhotoReview.Benchmarking/BenchmarkMetrics.cs` (C# baseline d92d6aae): `BenchmarkMetrics.Since`. Unit W7-01b,
 //! contract `contracts/W7-01b.md`. There is no C# test for `Since`: the golden cases come from `tests/golden/benchmark-metrics-since.json`
 //! (oracle `tools/oracle-cs/Commands/W7-01b.cs`, which reaches the internal class by reflection), the `// new:` tests are hand-written.
-//! Red stage: the stub body is `todo!()`, so every test here fails until the porter implements `since`.
 
 use pr_bench::metrics::{BenchmarkMetricsError, since};
 use pr_core::diagnostics::metrics::{
@@ -257,8 +256,7 @@ fn since_uses_every_field_once() {
     assert_eq!(scalars(&delta), PRIMES, "current - baseline = baseline for every field");
 }
 
-// new: the error text names the repeated key (the contract's `ToDictionary` message stand-in). Reached through `since`
-// so that the test is red until the porter implements it.
+// new: the error text names the repeated key (the contract's `ToDictionary` message stand-in).
 #[test]
 fn error_display_names_the_duplicate_key() {
     let baseline = ReviewMetricsSnapshot {

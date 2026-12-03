@@ -5,11 +5,6 @@ using System.Text.Json.Nodes;
 
 // W8-19m oracle (the pure half of the unit; the plan says N, the contract adds this arithmetic test): the dialog-unit metrics, the preferred and minimum client sizes, the
 // viewport size that LayoutControls computes, and the scroll offset book-keeping (SetScroll clamp, line/page/top/bottom bar codes, mouse wheel) of SettingsDialog without a window.
-// NOT compiled or run by the writer (the lead does).
-//
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-19m
-//     "settings-dialog-layout" => Commands.W819mSettingsDialogLayoutCases(inputs),
 //
 // Needs W8-19j.cs (the window-less dialog driver) and W8-10b.cs. Build and run against the C# BASELINE d92d6aae.
 //

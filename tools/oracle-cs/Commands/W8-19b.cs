@@ -4,13 +4,9 @@ using System.Text.Json.Nodes;
 
 // W8-19b oracle (the F half of the unit): the layout elements of SettingsPageBuilder.cs lines 1-307 (SettingsGroupElement, SettingsCheckElement, SettingsRowElement,
 // SettingsSliderElement, SettingsTextElement, SettingsButtonsElement, SettingsRadioElement, SettingsCheckFlowElement) and the key grid of lines 309-365 (W8-19c uses
-// the same file and the same golden), run against a deterministic fake ISettingsLayoutSurface. Nothing here opens a window. NOT compiled or run by the writer.
+// the same file and the same golden), run against a deterministic fake ISettingsLayoutSurface. Nothing here opens a window.
 //
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-19b
-//     "settings-layout" => Commands.W819bSettingsLayoutCases(inputs),
-//
-// Wiring: none beyond the line above. OracleCs.csproj already references PhotoReview.dll (Shell.Win32, assembly name "PhotoReview"). ISettingsLayoutSurface and every
+// ISettingsLayoutSurface and every
 // element are `internal`; the surface is implemented with System.Reflection.DispatchProxy (the proxy generator grants itself access to the internal interface),
 // the elements are built by reflection (as W8-18d), so there is no InternalsVisibleTo and no change to the C# repo.
 //

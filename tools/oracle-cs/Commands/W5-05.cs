@@ -2,14 +2,6 @@ using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Raw;
 using PhotoReview.Imaging.Raw.Tiff;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-05
-//     "orf-container" => Commands.OrfContainerCases(inputs),
-// Wiring needed (the lead does it with the other W5 oracles):
-//   * OracleCs.csproj: a third <Reference Include="PhotoReview.Imaging.Raw"> (HintPath $(CSharpCoreDir)\PhotoReview.Imaging.Raw.dll).
-//     OrfContainerReader, SourceRawHeaderSource, RawContainerInfo, EmbeddedPreview, ExifBlock are all public: no InternalsVisibleTo.
-//   * tools/oracle.ps1: also `dotnet build src\PhotoReview.Imaging.Raw\PhotoReview.Imaging.Raw.csproj -c Release -o $coreDir` and add
-//     PhotoReview.Imaging.Raw.dll to the "rebuild if missing" check.
 // Needs nothing from other oracle files. The corpus is read from tests/fixtures/raw-corpus (PerfCommands.FixturesDir + "raw-corpus").
 
 // W5-05: OrfContainerReader. One command, one case per entry. Case = { name, op, ... }; "data" nodes are

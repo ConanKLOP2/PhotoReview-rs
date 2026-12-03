@@ -1,4 +1,4 @@
-//! Red tests for W5-14b (`contracts/W5-14b.md`): the native half of `pr_turbojpeg::decoder`, against the real
+//! Tests for W5-14b (`contracts/W5-14b.md`): the native half of `pr_turbojpeg::decoder`, against the real
 //! `native/x64/turbojpeg.dll` (loaded by absolute path, `tools/fetch-native.ps1`). Every test is
 //! `#[ignore = "native: needs turbojpeg.dll"]`; a machine without the DLL prints the reason and returns early.
 //!
@@ -465,7 +465,7 @@ fn check_decode_row(case: &Value, exact: bool) -> Option<String> {
     if let Some(orientation) = case.get("source_orientation").and_then(Value::as_i64) {
         request = request.with_source_orientation(orientation as i32);
     }
-    // GOLDEN DEFECT (reported to the lead): the oracle harness passes `bytes is null ? null : new ReadOnlyMemory<byte>(bytes)`,
+    // GOLDEN DEFECT: the oracle harness passes `bytes is null ? null : new ReadOnlyMemory<byte>(bytes)`,
     // which C# types as a non-nullable `ReadOnlyMemory<byte>`: a null array becomes an EMPTY caller buffer. So every row
     // without bytes (all `from: file` rows, `none`) was recorded as "not a valid JPEG: <path>". To compare with the golden
     // exactly as recorded, the request carries the same (empty) buffer; the real file reads are checked separately by
@@ -626,9 +626,7 @@ fn turbojpeg_read_info_golden_rows_match_csharp() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Guards and header (`TurboJpegGuardMutationTests`, native rows)
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 #[ignore = "native: needs turbojpeg.dll"]
@@ -862,9 +860,7 @@ fn read_info_first_read_ends_inside_the_sos_header_reads_on_and_returns_the_size
     assert_eq!((info.pixel_width, info.pixel_height), (64, 48));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Hardening and header area (`TurboJpegHardeningTests`, `TurboJpegSharingAndHeaderGrowthGapTests`, native rows)
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 #[ignore = "native: needs turbojpeg.dll"]
@@ -997,9 +993,7 @@ fn read_info_endless_header_segments_without_a_frame_fails_instead_of_reporting_
     assert!(error.to_string().starts_with(messages::INFO_FAILED_PREFIX), "{error}");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Orientation, box and output format (`TurboJpegTests`, `DecodeBoxDecoderTests`, `DecoderOutputFormatTests`, ...)
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 #[ignore = "native: needs turbojpeg.dll"]

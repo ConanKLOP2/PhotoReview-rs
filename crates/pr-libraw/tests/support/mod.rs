@@ -357,11 +357,6 @@ impl FakeApi {
     pub fn arc(script: Script, log: &Log) -> Arc<dyn LibRawApi> {
         Arc::new(Self::new(script, log))
     }
-
-    /// Edits the script of a live fake (used to change a code between two calls).
-    pub fn edit(&self, change: impl FnOnce(&mut Script)) {
-        change(&mut self.script.lock().unwrap_or_else(PoisonError::into_inner));
-    }
 }
 
 impl LibRawApi for FakeApi {
@@ -691,11 +686,6 @@ pub fn priority_of(name: Option<&str>) -> SourceReadPriority {
     }
 }
 
-/// C# `Pixels/LibRawPixelBufferHandOffTests` helper: the `PixelBuffer` size pair as a `(w, h)` tuple for assertions.
-pub fn pixel_size(buffer: &PixelBuffer) -> (i32, i32) {
-    (buffer.width(), buffer.height())
-}
-
 /// Shorthand: the empty path check input used by the guard tests.
 pub fn os(path: &str) -> &OsStr {
     OsStr::new(path)
@@ -740,9 +730,4 @@ pub fn select_corpus_files(files: &[PathBuf], strict: bool) -> Vec<PathBuf> {
 /// Bytes of the golden `trim-*` input (`hex` or fill+patches), used by the decoder logic tests too.
 pub fn trim_case_bytes(name: &str) -> Vec<u8> {
     trim_input_bytes(&golden_input("libraw-decoder", name))
-}
-
-/// The `Vec` allocation identity check of C# `ReferenceEquals` on the trimmed array.
-pub fn same_allocation(before: *const u8, after: &[u8]) -> bool {
-    std::ptr::eq(before, after.as_ptr())
 }

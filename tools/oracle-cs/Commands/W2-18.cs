@@ -8,9 +8,6 @@ using PhotoReview.Core.Updates;
 
 // W2-18 oracle: UpdateChecker.CheckAsync against a fake HttpMessageHandler.
 //
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `command switch`):
-//     "update-checker" => Commands.UpdateCheckerCases(inputs),
-//
 // The oracle appends one extra case per System.Net.Http.HttpRequestError value (id "http-request-error:<Name>") so the
 // classification table is complete even for values added by a newer .NET; it reports the enum names it saw in
 // "http_request_error_names" on every such case.

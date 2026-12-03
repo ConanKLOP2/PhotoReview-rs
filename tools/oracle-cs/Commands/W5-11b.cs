@@ -4,17 +4,8 @@ using System.Text.Json.Nodes;
 using PhotoReview.Imaging;
 using PhotoReview.Imaging.Raw;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-11b
-//     "preview-selector-select" => Commands.PreviewSelectorSelectCases(inputs),
-//     "preview-selector-jpeg-frame" => Commands.PreviewSelectorJpegFrameCases(inputs),
-//     "adobe-rgb-exif" => Commands.AdobeRgbExifCases(inputs),
-// Wiring: tools/oracle-cs/OracleCs.csproj needs the reference next to PhotoReview.Imaging (the same one W5-01b / W5-02b ask for):
-//     <Reference Include="PhotoReview.Imaging.Raw"><HintPath>$(CSharpCoreDir)\PhotoReview.Imaging.Raw.dll</HintPath></Reference>
-// and tools/oracle.ps1 must copy PhotoReview.Imaging.Raw.dll into the baseline build folder.
 // PreviewSelector.SelectPreview / TryReadJpegFrame are public. IsAdobeRgbExif is `internal` (InternalsVisibleTo lists only test
 // projects), so it is bound by reflection to a delegate whose parameter is a ReadOnlySpan<byte> (MethodInfo.Invoke cannot box a span).
-// NOT RUN by the contract writer: the wiring step runs it and commits tests/golden/{preview-selector-select,preview-selector-jpeg-frame,adobe-rgb-exif}.json.
 
 // W5-11b: PreviewSelector over synthetic byte ranges.
 static partial class Commands

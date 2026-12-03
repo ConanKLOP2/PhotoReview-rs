@@ -5,13 +5,9 @@ using System.Text.Json.Nodes;
 
 // W8-19c oracle (the F half of the unit): SettingsPageBuilder (SettingsPageBuilder.cs lines 367-645): the items it creates (class, id, text, style, extended style), the
 // text providers, the note/key box/warning/combo/slider registrations, the layout element tree, the WS_GROUP/WS_TABSTOP bookkeeping of radio groups and the errors
-// it throws. The layout elements themselves are W8-19b (command settings-layout). Nothing here opens a window. NOT compiled or run by the writer.
+// it throws. The layout elements themselves are W8-19b (command settings-layout). Nothing here opens a window.
 //
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-19c
-//     "settings-builder" => Commands.W819cSettingsBuilderCases(inputs),
-//
-// Wiring: none beyond the line above (PhotoReview.dll is referenced; the builder and the elements are `internal` and are reached by reflection, as W8-18d). The Group
+// The builder and the elements are `internal` and are reached by reflection, as W8-18d. The Group
 // callback (an Action<SettingsPageBuilder>) is built with System.Linq.Expressions because the builder type is internal.
 //
 // Case input: { "name", "kind": "builder", "id_base": int, "ops": [op], "dump": "full" | "counts" (default "full") }

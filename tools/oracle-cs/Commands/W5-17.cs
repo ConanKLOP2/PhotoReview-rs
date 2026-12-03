@@ -4,13 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Nodes;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-17
-//     "rgb-bgra-resample" => Commands.RgbBgraResample(inputs),
-//     "rgb-bgra-validate" => Commands.RgbBgraValidate(inputs),
-// Needs <Reference Include="PhotoReview.Imaging.LibRaw"><HintPath>$(CSharpCoreDir)\PhotoReview.Imaging.LibRaw.dll</HintPath></Reference> in
-// OracleCs.csproj (add it unless another W5 unit already did; tools/oracle.ps1 must copy that DLL into CSharpCoreDir). libraw.dll is NOT
-// needed: RgbBgraResampler is managed code. Self-contained: no other oracle file.
+// libraw.dll is NOT needed: RgbBgraResampler is managed code. Self-contained: no other oracle file.
 //
 // RgbBgraResampler is `internal` and Resize / ResizeToBuffer take ReadOnlySpan<byte> / Span<byte> (ref structs cannot go through
 // MethodInfo.Invoke), so two DynamicMethod shims (skipVisibility) convert byte[] -> span with the implicit operators and call the real

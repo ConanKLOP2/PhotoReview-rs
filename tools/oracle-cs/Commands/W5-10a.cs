@@ -3,13 +3,6 @@ using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Raw;
 using PhotoReview.Imaging.Raw.Bmff;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-10a
-//     "bmff-navigator" => Commands.BmffNavigatorCases(inputs),
-// Needs nothing else from the other oracle files. OracleCs.csproj needs the <Reference Include="PhotoReview.Imaging.Raw"> that W5-02a adds
-// (HintPath $(CSharpCoreDir)\PhotoReview.Imaging.Raw.dll). Every type used here is public (BmffBoxNavigator, its nested BmffBox,
-// IRawHeaderSource, RawContainerLimits): no InternalsVisibleTo.
-
 // W5-10a: BmffBoxNavigator. One command, one case per entry. Case = { name, op, data, ... } with data = { "hex": "..." } (the whole file).
 //   Common optional fields: "fail": "io" | "data" with "fail_after" (int, default 0): the first fail_after Read calls succeed, every later one
 //   throws InvalidDataException (with an IOException inner for "io"); "short_at" (long): the Read at exactly that offset returns one byte

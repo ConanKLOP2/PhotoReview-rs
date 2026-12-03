@@ -1,9 +1,7 @@
 //! Port of `PhotoReview.Imaging/ImageCacheKey.cs` (C# baseline d92d6aae): [`ImageCacheKey`] (identity of a decoded
 //! bitmap: normalized full path, source length and write time, decode mode and box, orientation, backend, source kind)
-//! and [`ImageSourceKind`] (named values of `SourceKind`). PARITY: see contracts/drafts-w4/W4-01a.
+//! and [`ImageSourceKind`] (named values of `SourceKind`). Contract: `contracts/W4-01a.md`.
 //! W9-R4 ports the `ImageCacheKey.WithPath` delta from the same C# source at baseline `7eaee2a2`.
-//!
-//! Target path: `crates/pr-imaging/src/cache_key.rs` (lead adds `pub mod cache_key;` to `lib.rs`).
 //!
 //! The key is a value type used as a map key (RAM cache, source-bytes cache, preload set) and its FIELDS feed the
 //! persisted disk-cache file name (`PreviewImageService.GetDiskCachePath`, unit W4-14c): the field values, the
@@ -55,8 +53,7 @@ impl Default for KeyOptions {
     }
 }
 
-/// Why a key could not be built (C# throws). W4-01b turns imaging exceptions into one error enum: the lead may fold
-/// this into it, the variants stay.
+/// Why a key could not be built (C# throws).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CacheKeyError {
     /// C# `FileNotFoundException("Image source no longer exists", fullName)` wrapped by `UserFacingError.Localized`

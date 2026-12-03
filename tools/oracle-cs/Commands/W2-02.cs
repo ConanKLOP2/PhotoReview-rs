@@ -1,14 +1,7 @@
 // W2-02: settings-normalize, settings-validate, settings-repair-text
 // (SettingsNormalizer.cs, SettingsValidator.cs, SettingsLoadRepairText.cs, SettingsParseResult.cs)
 //
-// Dispatch lines to add to tools/oracle-cs/Program.cs (inside the `command switch`):
-//     "settings-normalize" => Commands.SettingsNormalize(inputs),
-//     "settings-validate" => Commands.SettingsValidate(inputs),
-//     "settings-repair-text" => Commands.SettingsRepairText(inputs),
-//
-// Copy this file to tools/oracle-cs/Commands/W2-02.cs and the inputs to tests/golden-inputs/<command>.json.
-// Output: tests/golden/<command>.json (run tools/oracle.ps1 -Command <command>). All texts are the built-in ENGLISH catalog
-// (the oracle process never switches the ambient Localizer).
+// All texts are the built-in ENGLISH catalog (the oracle process never switches the ambient Localizer).
 
 using System.Text.Json;
 using System.Text.Json.Nodes;

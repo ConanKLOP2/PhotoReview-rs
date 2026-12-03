@@ -25,14 +25,12 @@ fn box_average_8x8_to_2x2_averages_each_own_block() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // `convert` loop (resampler.rs 97:17 `<` -> `<=` / `==`, 98:40 `+` -> `*`, 99:33 `*` -> `/`).
 //
 // With these mutants the block loop never ends (the cursor does not advance, or it spins at `first == pixel_count`), so cargo-mutants
 // can only report a TIMEOUT. The conversion runs on a worker thread; a watchdog cancels the token when the loop is stuck (the loop
 // calls `cancel.check()` once per block), which turns the hang into `Err(Canceled)` and fails the assertion. The watchdog waits on a
 // channel and is released the moment the conversion returns: no sleep and no fixed delay on the passing path.
-// ---------------------------------------------------------------------------------------------------------------
 
 use std::sync::mpsc;
 use std::time::Duration;
@@ -115,10 +113,8 @@ fn convert_empty_source_finishes_without_writing() {
     assert_eq!(bgra, vec![7u8; 16]);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Dimension guards (resampler.rs 336:48 and 336:69 `||` -> `&&` in `resize`, 392:26 in `resize_to_buffer`): ONE non-positive
 // size, all others valid, must give exactly the guard's message (and not whichever error a later stage would raise).
-// ---------------------------------------------------------------------------------------------------------------
 
 fn guard_message(sw: i32, sh: i32, tw: i32, th: i32) -> String {
     format!("Invalid RAW resize dimensions {sw}x{sh} -> {tw}x{th}.")

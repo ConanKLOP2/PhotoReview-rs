@@ -3,7 +3,7 @@
 //! The byte layouts are rebuilt here from the case language documented in `tools/oracle-cs/Commands/W5-06.cs`, with the
 //! oracle's builder (header, ifds, u32, u16, jpegs, puts, in that order; later writes win). Every reported field is
 //! compared: `can_read`, `file_length`, `info` (format, sensor, orientation, each preview, each EXIF block) or `throws`
-//! with `reader_message` when it is not null. Red until the porter fills `readers/dng.rs`.
+//! with `reader_message` when it is not null.
 
 use pr_core::sync::CancelToken;
 use pr_imaging_raw::readers::dng::DngContainerReader;

@@ -1,9 +1,8 @@
-//! Red tests for W4-16a (`pr_imaging::pixels`): port of `PhotoReview.Imaging/Pixels/PixelBuffer.cs` and `PixelOps.cs`
+//! Tests for W4-16a (`pr_imaging::pixels`): port of `PhotoReview.Imaging/Pixels/PixelBuffer.cs` and `PixelOps.cs`
 //! (C# baseline d92d6aae), tests from `tests/PhotoReview.Imaging.Tests/Pixels/` (`PixelBufferTests`, `PixelOpsAlphaTests`,
 //! `PixelOpsOrientationTests`), plus the golden-driven tests over `tests/golden/{pixel-buffer,pixel-ops,orientation-pixels}.json`
 //! (inputs in `tests/golden-inputs/`).
 //!
-//! Every test here compiles against the stub and fails through `todo!()` until the porter fills the bodies.
 //! The lifetime tests (`NativePixelMemory::live_count`, a process-wide counter) live in `pixels_lifetime.rs`, a separate
 //! process, so they never race with the allocating tests of this file.
 //!
@@ -23,9 +22,7 @@ use pr_imaging::pixels::{
 use pr_test_support::golden::{self, bool_of, i64_of, str_of};
 use serde_json::Value;
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Local helpers (twins of C# `PixelAssert`, `tests/PhotoReview.TestSupport.Windows/PixelAssert.cs`)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// Golden pattern: byte `i` (row-major, no padding) is `(i * 131 + seed * 17 + i / 251) mod 256`, 64-bit arithmetic.
 fn pattern_byte(index: u64, seed: u64) -> u8 {
@@ -157,9 +154,7 @@ fn check_all(label: &str, failures: &[String]) {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // PixelBufferTests (C# `PhotoReview.Imaging.Tests/Pixels/PixelBufferTests.cs`)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: PixelBufferTests.Allocate_ReportsGeometryAndLayout
 #[test]
@@ -359,9 +354,7 @@ fn use_after_dispose_throws_object_disposed() {
     assert_eq!(buffer.try_get_span_mut().err(), Some(PixelBufferError::Disposed));
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // PixelOpsAlphaTests (C# `PhotoReview.Imaging.Tests/Pixels/PixelOpsAlphaTests.cs`)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: PixelOpsAlphaTests.AlphaChecks_MatchPreviewCacheFile
 // Replaced (no WPF): the C# `legacyOpaque` is the closed expectation `!with_transparent_pixel`, and the six source format
@@ -467,9 +460,7 @@ fn null_or_disposed_throws() {
     assert_eq!(has_alpha(&disposed), Err(PixelBufferError::Disposed));
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // PixelOpsOrientationTests (C# `PhotoReview.Imaging.Tests/Pixels/PixelOpsOrientationTests.cs`)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: PixelOpsOrientationTests.ApplyOrientation_MatchesWpfTransformedBitmap_ByteForByte
 // The WPF reference (`WpfExifOrientation.Apply`) has no Rust twin: the reference is built pixel by pixel from the
@@ -665,9 +656,7 @@ fn apply_orientation_composes_like_the_dihedral_group_property() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden-driven tests
-// ---------------------------------------------------------------------------------------------------------------------
 
 // Golden `pixel-buffer` (21 cases, inputs in `golden-inputs/pixel-buffer.json`): geometry, rows, span, dispose.
 #[test]
@@ -1017,9 +1006,7 @@ fn golden_orientation_pixels_placement_through_apply_orientation() {
     check_all("orientation-pixels", &failures);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// Repair round 1: validation order, ids, mutable span, unallocated-block accessors, error texts
-// ---------------------------------------------------------------------------------------------------------------------
+// Validation order, ids, mutable span, unallocated-block accessors, error texts
 
 #[test]
 fn allocate_validation_order_matches_csharp() {

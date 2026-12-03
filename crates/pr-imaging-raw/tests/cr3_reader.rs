@@ -1,10 +1,10 @@
-//! Red tests for W5-10b (`readers/cr3.rs`): `Cr3ContainerReader` (Canon CR3 container: CMT1/CMT2/CMT3/CMT4 EXIF blocks, PRVW and THMB
+//! Tests for W5-10b (`readers/cr3.rs`): `Cr3ContainerReader` (Canon CR3 container: CMT1/CMT2/CMT3/CMT4 EXIF blocks, PRVW and THMB
 //! previews, the track-1 JPEG; C# baseline d92d6aae, `src/PhotoReview.Imaging.Raw/Bmff/Cr3ContainerReader.cs`).
 //!
 //! Every C# test of the contract's list is ported with `// C#: <Class>.<Method>`, plus the golden `raw-cr3-reader`
 //! (321 rows, `golden_raw_cr3_reader`), the two CR3 fuzz families (`Fuzz_Cr3ContainerReader_Robust`,
 //! `Fuzz_Cr3RealLayout_StrictSource_FailsOnlyCleanlyAndConsumersNeverThrow`, the CR3 row of `Fuzz_RawContainerReaders_FailOnlyCleanly`)
-//! and the Rust-only tests the contract asks for. Stub bodies are `todo!()`, so every test that reaches the reader fails until it is filled.
+//! and the Rust-only tests the contract asks for.
 //!
 //! Documented skips and deviations:
 //! - The `Read`-side `Cr3AndRafReaderTests` checks use `can_read` on the first 64 bytes plus `read`; the `RawContainerReaderRegistry`

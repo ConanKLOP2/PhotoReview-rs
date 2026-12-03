@@ -5,17 +5,6 @@ using PhotoReview.App.Input;
 using PhotoReview.Shell.Rendering;
 using PhotoReview.Shell.Win32.Overlay;
 
-// Destination: tools/oracle-cs/Commands/W8-15b.cs (this draft is moved there by the lead). NOT compiled or run by the writer.
-//
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W8-15b
-//     "overlay-animator" => Commands.W815bAnimatorCases(inputs),
-//     "overlay-frame-delay" => Commands.W815bFrameDelayCases(inputs),
-//     "overlay-palette" => Commands.W815bPaletteCases(inputs),
-//
-// Wiring (the lead does this, as for W7-01b):
-//   * OracleCs.csproj gets a reference to PhotoReview.Shell.Win32 (it pulls PhotoReview.Shell.Rendering and App.Shared).
-//   * oracle.ps1 builds PhotoReview.Shell.Win32 into $coreDir next to oracle-cs.exe, as it does for App.Shared.
 //   * Animator, DarkPalette, IOpacityTarget and Easing are public. FrameDelayTimer is `internal sealed`: it is reached by
 //     reflection (public constructor and methods of an internal class), so no InternalsVisibleTo is needed.
 //     Animator.Ease is `internal static`: reached by reflection too. DarkPalette.Table is private: read by reflection.

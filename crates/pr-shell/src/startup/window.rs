@@ -447,7 +447,7 @@ mod tests {
         let snapshot = marks.lock().unwrap().clone();
         body(&main, &snapshot);
         state.main.borrow_mut().take();
-        // The remaining shutdown implementation is part B. Expire its weak callbacks first.
+        // Expire the state's weak callbacks before the window is disposed.
         drop(state);
         main.dispose();
         drop(main);

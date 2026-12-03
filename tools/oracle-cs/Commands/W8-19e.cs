@@ -2,11 +2,7 @@ using System.Collections;
 using System.Reflection;
 using System.Text.Json.Nodes;
 
-// W8-19e oracle (the F half of the unit): DisplaySettingsPage. Uses the shared driver `W819pDeclare` of W8-19d.cs (same partial class). NOT compiled or run by the writer.
-//
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-19e
-//     "settings-page-display" => Commands.W819eSettingsPageDisplayCases(inputs),
+// W8-19e oracle (the F half of the unit): DisplaySettingsPage. Uses the shared driver `W819pDeclare` of W8-19d.cs (same partial class).
 //
 // Run against the C# BASELINE d92d6aae (see W8-19d.cs). Inputs (tests/golden-inputs/settings-page-display.json), kinds:
 //   declare -> see W8-19d.cs ("page": "Display", "lists": ["ExifChecks", "TitleChecks"]); output list_ids.exif_checks / title_checks.

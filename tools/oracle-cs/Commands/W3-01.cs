@@ -9,15 +9,8 @@ using PhotoReview.Core.IO;
 using PhotoReview.Core.Model;
 
 // W3-01 golden package: OperationJournal (append, reads, Dismiss, AppendIfUnchangedSince, ReadLatestEntry, TryCompact) and
-// JournalTransaction (C# d92d6aae). Copy to tools/oracle-cs/Commands/W3-01.cs and add these dispatch lines to the
-// `command switch` in tools/oracle-cs/Program.cs (before the `_ =>` line):
-//     // W3-01
-//     "journal-stream-lines" => Commands.JournalStreamLines(inputs),
-//     "journal-ops" => Commands.JournalOps(inputs),
-//     "journal-committed-moves" => Commands.JournalCommittedMoves(inputs),
-//     "journal-compact" => Commands.JournalCompact(inputs),
-//     "journal-transaction" => Commands.JournalTransactionCases(inputs),
-// Needs W2-00.cs (class W2Util). Inputs: tests/golden-inputs/<command>.json.
+// JournalTransaction (C# d92d6aae).
+// Needs W2-00.cs (class W2Util).
 //
 // Determinism (D19): every clock is a settable fake starting at 2026-09-25T00:00:00Z; nothing reported depends on the temp
 // path, the process directory or file times. Journals live in a fresh temp folder per case (real PhysicalFileSystem, real

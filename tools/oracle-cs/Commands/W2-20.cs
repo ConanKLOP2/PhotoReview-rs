@@ -1,10 +1,4 @@
 // W2-20: context-menu  (ContextMenuLayout.cs: ContextMenuItemId, ContextMenuItems, ContextMenuLayout)
-//
-// Dispatch line to add to tools/oracle-cs/Program.cs (inside the `command switch`):
-//     "context-menu" => Commands.ContextMenuCases(inputs),
-//
-// Copy this file to tools/oracle-cs/Commands/W2-20.cs and the input to tests/golden-inputs/context-menu.json.
-// Output: tests/golden/context-menu.json (run tools/oracle.ps1 -Command context-menu).
 
 using System.Text.Json.Nodes;
 using PhotoReview.Core.Settings;

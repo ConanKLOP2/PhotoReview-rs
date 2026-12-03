@@ -2,13 +2,6 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using PhotoReview.Imaging;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-05a
-//     "adaptive-preview-box" => Commands.AdaptivePreviewBox(inputs),
-//     "adaptive-preview-quantize" => Commands.AdaptivePreviewQuantize(inputs),
-// WIRING: AdaptivePreviewPolicy and DecodeBox live in PhotoReview.Imaging.dll, which tools/oracle-cs/OracleCs.csproj does not
-// reference yet: add <Reference Include="PhotoReview.Imaging"><HintPath>$(CSharpCoreDir)\PhotoReview.Imaging.dll</HintPath></Reference>
-// (tools/oracle.ps1 must copy the baseline build output of that project next to PhotoReview.Core.dll).
 // The class is pure (no I/O, clock or culture), so the output is deterministic (D19/D27).
 
 // W4-05a: AdaptivePreviewPolicy.CalculateTargetDecodeBox / Quantize

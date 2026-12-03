@@ -1,4 +1,4 @@
-//! Red tests for W5-03 (`readers/cr2.rs`): `Cr2ContainerReader` (C# baseline d92d6aae, `Cr2ContainerReader.cs`).
+//! Tests for W5-03 (`readers/cr2.rs`): `Cr2ContainerReader` (C# baseline d92d6aae, `Cr2ContainerReader.cs`).
 //!
 //! Ported (CR2 rows only, the other readers' rows belong to their own units):
 //! - `tests/PhotoReview.Imaging.Tests/Raw/Tiff/Cr2ArwRafMutationGapTests.cs` (CR2 tests; the ARW half is W5-07)
@@ -12,8 +12,6 @@
 //! - `Robustness/BinaryReaderFuzzTests.cs` (the CR2 target of `Fuzz_RawContainerReaders_FailOnlyCleanly`)
 //! - `Raw/Tiff/TiffCorpusTests.cs` (`cr2` rows; corpus absent here, so these skip by early return)
 //! - Golden: `tests/golden/cr2-container.json` (153 cases) and `tests/golden/cr2-container-corpus.json` (0 cases).
-//!
-//! Stub bodies are `todo!()`: every test that reaches `can_read` or `read` fails until the porter fills it in.
 //!
 //! The golden spec interpreter (`file` objects of the golden, port of `W503Build` in `tools/oracle-cs/Commands/W5-03.cs`)
 //! lives in this file. Shared byte builders come from `pr_test_support::raw` (D48).
@@ -1020,8 +1018,7 @@ fn golden_cr2_container_corpus_matches_csharp() {
     let cases = doc["cases"].as_array().expect("cases array");
 
     if cases.is_empty() {
-        // No corpus means no cases (D49 / P-30). Corpus cases are compared once the corpus is fetched, with the schema of
-        // the corpus cases (`can_read`, `info`, `bytes_read`, `previews_start_with_soi`) checked by the porter then.
+        // No corpus means no cases (D49 / P-30).
         return;
     }
     panic!(

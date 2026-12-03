@@ -5,14 +5,6 @@ using PhotoReview.Benchmarking;
 using PhotoReview.Core.Diagnostics;
 using PhotoReview.Core.Model;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W7-01a
-//     "bench-profile" => Commands.BenchProfile(inputs),
-//     "bench-phase" => Commands.BenchPhase(inputs),
-//     "bench-rank" => Commands.BenchRank(inputs),
-//     "bench-json" => Commands.BenchJson(inputs),
-// Wiring must also add to tools/oracle-cs/OracleCs.csproj (and have tools/oracle.ps1 copy it into $(CSharpCoreDir)):
-//     <Reference Include="PhotoReview.Benchmarking"><HintPath>$(CSharpCoreDir)\PhotoReview.Benchmarking.dll</HintPath></Reference>
 // Needs W2-00.cs (class W2Util). Every double is reported as a string ("R" format, invariant) so NaN/-0 survive JSON.
 
 // W7-01a: BenchmarkModels.cs (profile validation + TargetWidth, phase statistics, ranking, report/batch JSON)

@@ -2,14 +2,6 @@ using System.Globalization;
 using System.Reflection;
 using System.Text.Json.Nodes;
 
-// Destination: tools/oracle-cs/Commands/W8-18d.cs (this draft is moved there by the lead). NOT compiled or run by the writer.
-//
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-18d
-//     "dialog-template" => Commands.W818dDialogTemplateCases(inputs),
-//
-// Wiring (the lead does this, as for W8-15b; nothing new if W8-15b is already wired):
-//   * OracleCs.csproj already references PhotoReview.dll (PhotoReview.Shell.Win32, assembly name "PhotoReview") and oracle.ps1 builds it into $coreDir.
 //   * Every type used here is `internal` (DialogTemplate, DialogItem, DialogControlClass, DialogColors, DarkDialogChrome) and is reached by reflection, so no
 //     InternalsVisibleTo and no change to the C# repo is needed. DialogColors.FromKey and DarkPalette are only called, never copied.
 //

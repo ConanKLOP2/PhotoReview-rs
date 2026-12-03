@@ -6,8 +6,6 @@
 //! `LibRawGateAndGuardMutationGapTests` (the non-native rows), `LibRawManagedLogicTests`,
 //! `LibRawThumbnailTrimMutationGapTests`, `LibRawOpenOrderTests` / `LibRawGateSlotNativeTests` (fake twins),
 //! `Pixels/LibRawPixelBufferHandOffTests`, and the Rust-only property tests of contract trap T11.
-//!
-//! Red tests: the stub bodies are `todo!()`, so every test here fails until the W5-16c porter fills them in.
 
 mod support;
 
@@ -981,7 +979,7 @@ fn trim_eoi_at_the_start_of_the_last_64kb_window_is_found() {
 }
 
 // C#: LibRawCorpusSelectionTests.SelectCorpusFiles_DefaultIsRepresentative_AndStrictIncludesEveryRawFile (test-support helper
-// `select_corpus_files`, not ported yet: red until it lands)
+// `select_corpus_files`)
 #[test]
 fn select_corpus_files_default_is_representative_and_strict_includes_every_raw_file() {
     let files: Vec<PathBuf> = ["a.cr2", "b.nef", "c.orf", "d.txt", "e.dng", "f.rw2"]

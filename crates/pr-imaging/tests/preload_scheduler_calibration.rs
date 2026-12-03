@@ -1,7 +1,6 @@
 //! Port of `tests/PhotoReview.Imaging.Tests/PreloadEstimateCalibrationTests.cs` (C# baseline d92d6aae, 156 lines), Q-R17:
 //! whole-folder estimate from the decode box, then from measured preview sizes.
 //!
-//! Red tests (W4-15b): they compile against the stub and fail through `todo!()` until the implementation lands.
 //! `Sampler_NeedsMinimumSamples_AndRestartsOnBoxChange` is W4-06b (`PreviewSizeSampler`), not here.
 
 mod common;

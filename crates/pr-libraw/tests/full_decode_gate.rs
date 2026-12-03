@@ -1026,7 +1026,7 @@ fn golden_full_decode_gate() {
     }
 }
 
-// Repair round 1: kill M21 (grant taken before cancel) and M15 (aging looks at the back preload).
+// Kills M21 (grant taken before cancel) and M15 (aging looks at the back preload).
 /// Kills M21 (grant checked before cancel): C# `SemaphoreSlim.Wait(token)` throws on an already-cancelled token even when
 /// the grant is already there, and the catch passes the slot on. Hook drops the holder (grant to this waiter) and cancels
 /// this waiter's token; `enter` must return `Canceled` and the slot must end free.
@@ -1049,7 +1049,7 @@ fn granted_and_cancelled_before_wait_returns_canceled_and_frees_slot() {
     assert_eq!(gate.slots_available(), 1);
 }
 
-// Repair round 2: kill M17 (a racing grant on a failing waiter frees the slot instead of passing it to the next waiter).
+// Kills M17 (a racing grant on a failing waiter frees the slot instead of passing it to the next waiter).
 /// Shared setup for the two M17 killers: a holder viewer lease; a preload queues behind it (hook `Ok`); a viewer then
 /// enters and its hook drops the holder (the slot is granted to that viewer, the viewer lane is preferred) and then fails
 /// via `fail`. C# `Enter` catch: `if (waiter.Granted) ReleaseLocked();` hands the slot to the queued preload, which must be

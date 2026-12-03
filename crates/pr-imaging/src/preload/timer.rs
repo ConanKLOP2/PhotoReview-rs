@@ -1,12 +1,9 @@
 //! One-shot timer seam of the preload memory re-check (C# `TimeProvider.CreateTimer(callback, null, due,
 //! Timeout.InfiniteTimeSpan)` + `ITimer.Dispose`, used by `PreloadScheduler.ArmResumeCheckLocked`, C# baseline d92d6aae).
-//! Contract: `contracts/W4-15b.md` (draft `contracts/drafts-w4/W4-15b/contract.md`).
-//!
-//! Target path: `crates/pr-imaging/src/preload/timer.rs`.
+//! Contract: `contracts/W4-15b.md`.
 //!
 //! Tests inject a manual factory whose timers record their due time and fire only when the test says so (the C#
-//! `ManualTime`/`ManualTimer` fakes); production uses [`ThreadTimerFactory`]. See contract open question 2 about
-//! hoisting this seam into `pr_core` if W4-14 needs one too.
+//! `ManualTime`/`ManualTimer` fakes); production uses [`ThreadTimerFactory`].
 
 use std::fmt;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};

@@ -2,8 +2,6 @@
 //! whole folder cached, a navigation's preload kick examines only the window on the caller's (UI) thread; the rest of the
 //! folder is checked on the run thread.
 //!
-//! Red tests (W4-15b): they compile against the stub and fail through `todo!()` until the implementation lands.
-//!
 //! Test notes: "examined on the caller" is read from the fake's per-path key thread (`key_thread`), recorded by every
 //! `get_current_cache_key(entry)` call; the window is examined once per path, so the count is exact.
 

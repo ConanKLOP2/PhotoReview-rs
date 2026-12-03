@@ -7,12 +7,6 @@ using PhotoReview.Imaging;
 using PhotoReview.Imaging.Caching;
 using PhotoReview.Imaging.Decoding;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-14a
-//     "preview-budget-line" => Commands.PreviewBudgetLine(inputs),
-//     "preview-current-key" => Commands.PreviewCurrentKey(inputs),
-// Wiring notes (the wiring step does these, this file does not run anything):
-//   * Needs PhotoReview.Imaging.dll referenced by OracleCs.csproj (same step as W4-01a).
 //   * PreviewImageService.ResolveCapacity is `internal static`: called through reflection (no InternalsVisibleTo needed).
 //   * preview-budget-line: pure arithmetic + text: no file system, no clock, no machine RAM (physical bytes come from the case).
 //   * preview-current-key: needs W4-01a.cs (W401Entry, W401Describe, W401Capture). Every entry has Length AND LastWriteUtc,

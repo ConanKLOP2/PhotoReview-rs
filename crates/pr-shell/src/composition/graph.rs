@@ -2,10 +2,8 @@
 //! host services of W8-17c. Unit W8-09b. Contract: `contracts/W8-09b.md`. C# counterparts: `ShellCompositionRoot.Build(host, hub, overrides)` (the graph half, section 2) and
 //! `AppHost.BuildServices(overrides)` (`PhotoReview.App/Composition/AppHost.cs`, folded in), baseline `7eaee2a2`.
 //!
-//! Why this file is in `composition` and not in `startup/graph.rs`: `graph.rs` belongs to W8-17d (its stub declares `StartupGraph`, `GraphInputs`, `GraphBuilder`). This unit adds ONE
-//! cross-unit edit there at port time, listed in the contract: `production_graph_builder()` becomes `production_graph_builder_with(GraphOverrides::default())` and `graph.rs` gains
-//! `pub use crate::composition::graph::{GraphOverrides, production_graph_builder_with};`, so the public paths are `pr_shell::startup::graph::{GraphOverrides,
-//! production_graph_builder_with}` as D-W8B6-47 (W8-20b) requires.
+//! `startup/graph.rs` (W8-17d, which declares `StartupGraph`, `GraphInputs`, `GraphBuilder`) re-exports `GraphOverrides` and `production_graph_builder_with`, so the public paths are
+//! `pr_shell::startup::graph::{GraphOverrides, production_graph_builder_with}` as D-W8B6-47 (W8-20b) requires.
 
 use std::rc::Rc;
 use std::sync::Arc;

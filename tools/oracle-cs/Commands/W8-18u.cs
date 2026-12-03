@@ -7,14 +7,9 @@ using PhotoReview.App;
 using PhotoReview.Core.Localization;
 
 // W8-18u oracle (the F half of the unit): RecoveryDialog.BuildDetailsText (the scrollable details text), StaticTextColor (through TextColorOf), the Explorer
-// arguments of ShowInExplorer and the Copy seam. NOT compiled or run by the writer (the lead does).
+// arguments of ShowInExplorer and the Copy seam.
 //
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-18u
-//     "recovery-dialog-details" => Commands.W818uRecoveryDialogDetailsCases(inputs),
-//
-// Wiring (the lead does this; nothing new if W8-18t / W8-18i are wired): the same references as W8-18t (PhotoReview.dll, PhotoReview.Core.dll for Tr,
-// PhotoReview.App.Shared.dll). RecoveryDetails, RecoveryPathView and RecoveryGroupMemberView are `internal sealed record`s of namespace PhotoReview.App.Presenters and
+// RecoveryDetails, RecoveryPathView and RecoveryGroupMemberView are `internal sealed record`s of namespace PhotoReview.App.Presenters and
 // are built with Activator.CreateInstance (non-public constructors); RecoveryTone is public. No InternalsVisibleTo, no change to the C# repo.
 //
 // A window-less dialog is RuntimeHelpers.GetUninitializedObject(typeof(RecoveryDialog)) (no constructor, no chrome, no window); the private readonly fields the code under

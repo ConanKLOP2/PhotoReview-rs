@@ -1,7 +1,6 @@
-//! Red tests for W5-10a (`bmff.rs`): `BmffBoxNavigator` (C# baseline d92d6aae, `src/PhotoReview.Imaging.Raw/Bmff/BmffBoxNavigator.cs`).
+//! Tests for W5-10a (`bmff.rs`): `BmffBoxNavigator` (C# baseline d92d6aae, `src/PhotoReview.Imaging.Raw/Bmff/BmffBoxNavigator.cs`).
 //! Each ported test carries `// C#: <Class>.<Method>` naming its C# twin. Golden: `tests/golden/bmff-navigator.json` (127 cases,
 //! inputs in `tests/golden-inputs/bmff-navigator.json`), plus a deterministic fuzz of the walker over the two synthetic seeds.
-//! Stub bodies are `todo!()`, so every test that reaches the navigator fails until the porter fills it in.
 //!
 //! Documented skips: none. Test-only helpers: `KnobSource` is the Rust twin of the C# `ShortReadSource` plus the golden
 //! `fail` / `fail_after` / `short_at` knobs (C# `InMemoryRawHeaderSource` cannot fail on demand).

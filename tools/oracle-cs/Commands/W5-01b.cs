@@ -2,13 +2,6 @@ using System.IO;
 using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Raw;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-01b
-//     "raw-contract-records" => Commands.RawContractRecords(inputs),
-//     "raw-header-budget" => Commands.RawHeaderBudget(inputs),
-// Needs a Reference to PhotoReview.Imaging.Raw.dll in OracleCs.csproj (the wiring step adds it, and copies the dll next to
-// PhotoReview.Imaging.dll in tools/oracle.ps1; today only Core/Imaging are referenced).
-
 // W5-01b: EmbeddedPreview / ExifBlock record facts and the header-source read/budget contract.
 static partial class Commands
 {

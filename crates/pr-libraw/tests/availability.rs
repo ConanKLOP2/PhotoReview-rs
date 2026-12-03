@@ -255,7 +255,7 @@ fn guard_probe_memory_exhaustion_propagates() {
         guard_probe(DLL, || -> Result<ProbeOutcome, NativeError> { panic!("out of memory") })
     }));
 
-    // The payload must be the core's own panic, not a `todo!()` of the stub.
+    // The payload must be the core's own panic.
     let payload = caught.expect_err("the memory-exhaustion panic must propagate");
     assert_eq!(payload.downcast_ref::<&str>().copied(), Some("out of memory"));
 }

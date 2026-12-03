@@ -1,4 +1,4 @@
-//! Red tests for W4-03b `pr_imaging::exif_parser` (port of `PhotoReview.Imaging/Metadata/ExifParser.cs`, C# baseline d92d6aae).
+//! Tests for W4-03b `pr_imaging::exif_parser` (port of `PhotoReview.Imaging/Metadata/ExifParser.cs`, C# baseline d92d6aae).
 //!
 //! Every ported test's first comment line is `// C#: <Class>.<Method>`. Theory rows become separate `#[test]` functions.
 //! The golden test replays `tests/golden/exif-parser.json` (146 cases, oracle `exif-parser`).

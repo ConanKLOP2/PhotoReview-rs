@@ -3,16 +3,6 @@ using PhotoReview.Core.Catalog;
 using PhotoReview.Core.Model;
 using PhotoReview.Imaging;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-01a
-//     "image-cache-key" => Commands.ImageCacheKeyCases(inputs),
-// Wiring notes (the wiring step does these, this file does not run anything):
-//   * ImageCacheKey lives in PhotoReview.Imaging.dll, which tools/oracle.ps1 does not build yet: add
-//     `dotnet build src\PhotoReview.Imaging\PhotoReview.Imaging.csproj -c Release -o $coreDir` next to the Core build and a
-//     `<Reference Include="PhotoReview.Imaging"><HintPath>$(CSharpCoreDir)\PhotoReview.Imaging.dll</HintPath></Reference>` in
-//     tools/oracle-cs/OracleCs.csproj (Imaging only references Core; WPF files live in PhotoReview.Imaging.Wpf, not built here).
-//   * Needs no other oracle file.
-
 // W4-01a: ImageCacheKey.Create (4 overloads), CreateOriginal (2 overloads), MatchesCurrentSource, record-struct equality.
 static partial class Commands
 {

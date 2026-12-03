@@ -5,8 +5,7 @@
 //! `TiffSubIfdTypeTests.cs`, `TiffFamilyReaderTests.cs`, `TiffStripPreviewTests.cs`, `TiffPreviewHardeningTests.cs` and
 //! `TiffExifBlockPlacementTests.cs` (the DNG rows only), plus the DNG rows of `Robustness/RawContainerFuzzTests.cs` and
 //! `Robustness/BinaryReaderFuzzTests.cs`. Each test names its C# twin in a comment; `// Rust-only:` marks new tests.
-//! The corpus twins are in `dng_reader_corpus.rs` (not written: `pr_test_support::RawCorpus` is missing) and the golden
-//! in `dng_reader_golden.rs`.
+//! The golden is in `dng_reader_golden.rs`.
 //!
 //! Reader behavior is implemented. Corpus-only cases requiring the external RAW corpus remain explicitly gated.
 

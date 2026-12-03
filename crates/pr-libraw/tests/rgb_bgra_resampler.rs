@@ -1,12 +1,8 @@
-//! Red tests for `pr_libraw::resampler` (W5-17, contract `contracts/W5-17.md`). Ports of the C# `RgbBgraResampler` tests of
+//! Tests for `pr_libraw::resampler` (W5-17, contract `contracts/W5-17.md`). Ports of the C# `RgbBgraResampler` tests of
 //! `RgbBgraResamplerTests` and `RgbBgraResamplerEdgeShapeTests`, the resampler parts of `LibRawManagedLogicTests`,
 //! `RgbBgraResamplerMutationGapTests`, `LibRawDecodeMemoryTests`, `LibRawPixelBufferHandOffTests` and `RawErrorHandlingReviewTests`
 //! (C# baseline d92d6aae), plus the golden-driven tests over `tests/golden/rgb-bgra-resample.json` and
 //! `tests/golden/rgb-bgra-validate.json` (inputs in `tests/golden-inputs/`).
-//!
-//! Every test fails through the stub's `todo!()` until the porter writes the bodies. Exceptions, which pass on the stub
-//! because the stub already has the body: `is_supported_channel_count_only_gray_and_rgb`, the `source_bytes` / `fnv1a64_hex`
-//! unit tests (test helpers, not the unit under test), `max_array_length_is_dotnet_array_max`, and the `BgraBuffer` accessors.
 //!
 //! Documented skips (non-portable): `LibRawCorruptFileHandleTests` (native, W5-16); the managed allocation budget of
 //! `ResizeToBuffer_FourMegapixelFullSize_DoesNotAllocateAManagedBgraCopy` (no managed GC in Rust, only the functional half is

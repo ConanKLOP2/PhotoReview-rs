@@ -3,16 +3,11 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 using PhotoReview.Core.Abstractions;
 
-// W8-17b oracle (the F half of the unit): the state machine of StartupCloak and the table of ShellPlacement.ShowCommandFor of the baseline. NOT compiled or run by the writer
-// (the lead does). ShellPlacement.ApplyBeforeShow / Save take the `internal` interface IWindowPlacementNative, which the oracle cannot implement or proxy: their expectations
+// W8-17b oracle (the F half of the unit): the state machine of StartupCloak and the table of ShellPlacement.ShowCommandFor of the baseline.
+// ShellPlacement.ApplyBeforeShow / Save take the `internal` interface IWindowPlacementNative, which the oracle cannot implement or proxy: their expectations
 // are hand-written from ShellPlacementTests (see contracts/W8-17b.md).
 //
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-17b
-//     "startup-cloak" => Commands.W817bStartupCloakCases(inputs),
-//     "shell-show-command" => Commands.W817bShowCommandCases(inputs),
-// Wiring (the lead does this): none for the csproj. OracleCs.csproj already references PhotoReview.dll (assembly "PhotoReview" = PhotoReview.Shell.Win32), PhotoReview.Core and
-// PhotoReview.App.Shared. `StartupCloak` and `ShellPlacement` are `internal`, so they are reached by reflection (as W8-18o does): the constructor and `Hide`, `Reveal`,
+// `StartupCloak` and `ShellPlacement` are `internal`, so they are reached by reflection (as W8-18o does): the constructor and `Hide`, `Reveal`,
 // `NoteFirstPresent`, `Stop`, `Dispose`, `IsHidden`, `IsRevealed` are public members of the internal class. The seams are public types: `IUiDispatcher` (Core),
 // `Action`, `Func<nint,bool,bool>`, `Func<TimeSpan,Action,IDisposable>`. Nothing here creates a window, a DWM call or a real timer.
 //

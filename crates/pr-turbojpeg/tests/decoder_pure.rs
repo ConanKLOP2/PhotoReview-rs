@@ -36,9 +36,7 @@ use pr_turbojpeg::native::TjScalingFactor;
 use serde_json::Value;
 use support::*;
 
-// ---------------------------------------------------------------------------------------------------------------
 // Helpers local to this file
-// ---------------------------------------------------------------------------------------------------------------
 
 /// `FF D8`, the given segments, an SOS with an empty header, `FF D9`: a JPEG shell for the marker walk.
 fn jpeg_shell(segments: &[Vec<u8>]) -> Vec<u8> {
@@ -164,9 +162,7 @@ fn ok_fake() -> FakeDecompressor {
     FakeDecompressor::default()
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Golden: turbojpeg-pure (846 cases + constants row), run in the default test run
-// ---------------------------------------------------------------------------------------------------------------
 
 fn flatten(value: &Value) -> String {
     value.to_string()
@@ -422,9 +418,7 @@ fn sha256_helper_matches_known_digests() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Scaling and output sizes (`ScalingFactorPropertyTests`, `DecoderOutputFormatTests`, Rust-only sweeps)
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn select_scaling_factor_is_smallest_covering_factor() {
@@ -525,9 +519,7 @@ fn source_fits_reads_memory_once_and_never_below_the_threshold() {
     assert_eq!(at.reads.load(Ordering::SeqCst), 1);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Marker walk and header scan (`CombinedHeaderScanTests`, `JpegSegmentWalkerEquivalenceTests`, `TurboJpegGuardMutationTests`)
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn scan_header_finds_icc_and_exif_agrees_with_standalone_methods() {
@@ -917,9 +909,7 @@ fn all_walkers_agree_with_reference_oracle_on_random_headers() {
     assert!(more_hits > 0, "needs-more-data positives: {more_hits}");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Bounded reads (`TurboJpegHardeningTests`, `TurboJpegHeaderAreaCapTests`, `TurboJpegSharingAndHeaderGrowthGapTests`)
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn read_all_bytes_length_one_above_the_limit_is_refused_before_reading() {
@@ -1064,9 +1054,7 @@ fn file_sharing_open_handles_do_not_block_the_decode_read() {
     assert!(result.is_ok(), "{result:?}");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Decode, pure paths (`TurboJpegGuardMutationTests`, `TurboJpegTests`, `DecoderAdmissionFallbackTests`, ...)
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn decode_without_the_jpeg_signature_is_not_supported() {
@@ -1202,9 +1190,7 @@ fn out_of_range_orientation_value_is_treated_as_normal_in_pure_reads() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Decode with fakes: strict mode, native error arms, factory errors, scale path, admission, threads
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn turbo_success_reports_actual_backend_and_orientation() {
@@ -1678,9 +1664,7 @@ fn read_info_header_size_rows_use_the_first_chunk_only_for_orientation() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // REPAIR round 1: tests that pin the boundaries the mutation run found unpinned (Rust-only; no C# twin)
-// ---------------------------------------------------------------------------------------------------------------
 
 mod repair {
     use super::*;

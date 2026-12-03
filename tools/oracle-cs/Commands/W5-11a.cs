@@ -3,11 +3,6 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Raw;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-11a
-//     "raw-registry-find" => Commands.RawRegistryFind(inputs),
-//     "raw-icc-ensure" => Commands.RawIccEnsure(inputs),
-// Needs a Reference to PhotoReview.Imaging.Raw.dll in OracleCs.csproj (the wiring step adds it; same note as W5-01b).
 // RawJpegIccProfile is internal and the registry list is private: both are reached through reflection, so the oracle needs no
 // InternalsVisibleTo entry in the C# repo (which must not be edited).
 

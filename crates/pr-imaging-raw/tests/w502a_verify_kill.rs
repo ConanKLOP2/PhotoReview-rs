@@ -1,4 +1,4 @@
-//! Verification-only mutant-killing tests for W5-02a (NOT part of the commit).
+//! Mutant-killing tests for W5-02a.
 use pr_imaging_raw::tiff_nav::{
     TiffEntry, compute_exif_block, has_square_default_scale, read_ifd_entries, read_tag_unsigned_array,
     try_read_exif_pixel_dimensions,

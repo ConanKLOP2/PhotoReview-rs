@@ -1,9 +1,5 @@
 // W2-13 golden package: SessionWriter deterministic sequences (C# d92d6aae).
-// Copy to tools/oracle-cs/Commands/W2-13.cs and add this dispatch line to the `command switch` in tools/oracle-cs/Program.cs
-// (before the `_ =>` line):
-//     // W2-13
-//     "session-writer-sequence" => Commands.SessionWriterSequenceCases(inputs),
-// Input: tests/golden-inputs/session-writer-sequence.json (ready to copy from golden-inputs/). Needs W2-00.cs (class W2Util).
+// Needs W2-00.cs (class W2Util).
 // Only the timing-free parts are pinned: constructor validation, the spans handed to the timer, coalescing by folder key,
 // what lands on disk after fire/flush/dispose. Races and bounded waits stay with the ported C# tests.
 using System.Text.Json.Nodes;

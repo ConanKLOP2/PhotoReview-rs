@@ -1,4 +1,4 @@
-//! Shared fakes of the W4-14 preview service tests (W4-14a owns this file; W4-14b and W4-14c tests include it too).
+//! Shared fakes of the W4-14 preview service tests.
 //! Included from each test crate with `mod support { pub mod preview_service; }`.
 //!
 //! Never WIC and never a real decoder: [`FakeDecoder`] scripts every answer per file name, [`PixelsCodec`] is the

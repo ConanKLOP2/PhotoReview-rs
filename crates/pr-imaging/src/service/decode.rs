@@ -3,8 +3,6 @@
 //! dedicated thread), `DecodeAndCache` (disk hit via W4-14c, source decode, INV-1 verify, epoch-checked publish,
 //! original-dimension seeding, persist hand-off), the full-resolution original decode (1-slot gate, never cached) and
 //! the original-dimension read. Contract: `contracts/W4-14b.md`.
-//!
-//! Target path: `crates/pr-imaging/src/service/decode.rs`.
 
 use std::any::Any;
 use std::collections::hash_map::Entry;
@@ -544,7 +542,7 @@ impl ServiceInner {
             // C# `fileStream.Length`.
             let length = stream.seek(SeekFrom::End(0)).map_err(io_error)?;
             stream.seek(SeekFrom::Start(0)).map_err(io_error)?;
-            // Open question 3: C# `new byte[length]` fails above the .NET array limit; refuse before allocating.
+            // C# `new byte[length]` fails above the .NET array limit; refuse before allocating.
             let too_large = || {
                 io_error(io::Error::new(
                     io::ErrorKind::InvalidData,

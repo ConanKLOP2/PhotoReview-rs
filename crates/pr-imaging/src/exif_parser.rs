@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.Imaging/Metadata/ExifParser.cs` (C# baseline d92d6aae). Target: `crates/pr-imaging/src/exif_parser.rs`.
+//! Port of `PhotoReview.Imaging/Metadata/ExifParser.cs` (C# baseline d92d6aae).
 //!
 //! Small bounded EXIF reader over JPEG bytes a decoder already holds. Walks the marker segments up to SOS, takes the
 //! first APP1 `Exif\0\0` block and reads IFD0 plus the Exif sub-IFD only (one level, no recursion). Fuzz-safe by

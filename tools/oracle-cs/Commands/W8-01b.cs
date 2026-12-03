@@ -6,14 +6,6 @@ using PhotoReview.App.ViewModels;
 using PhotoReview.App.Viewport;
 
 // W8-01b: ViewportLayoutEngine.Compute and ViewportLayoutEngine.ClampOffset (PhotoReview.App.Shared/Viewport/ViewportLayoutEngine.cs)
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W8-01b
-//     "viewport-layout-engine" => Commands.ViewportLayoutEngineCases(inputs),
-// Wiring (the lead does this; the writer did not run the oracle):
-//   * tools/oracle-cs/OracleCs.csproj: reference PhotoReview.App.Shared.dll (HintPath $(CSharpCoreDir)\PhotoReview.App.Shared.dll,
-//     or a ProjectReference to src\PhotoReview.App.Shared). App.Shared targets net10.0-windows: check the oracle TargetFramework.
-//   * tools/oracle.ps1: add 'PhotoReview.App.Shared.dll' to $requiredDlls and, after the other builds, build
-//         src\PhotoReview.App.Shared\PhotoReview.App.Shared.csproj -c Release -o $coreDir
 // Both entry points are public (`public static partial`), so no reflection and no InternalsVisibleTo is needed.
 // No ambient state: no clock, no cwd, no file system. Output is exact IEEE bits plus the invariant "R" text.
 //

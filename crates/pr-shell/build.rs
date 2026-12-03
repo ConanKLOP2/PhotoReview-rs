@@ -17,7 +17,6 @@
 //! W10-R2 adds RT_VERSION id 1 only when PHOTOREVIEW_RS_RELEASE=1; the exact
 //! PHOTOREVIEW_RS_VERSION must be canonical X.Y.Z with u16 components. Ordinary builds
 //! retain the W8 no-version policy; see docs/adr/ADR-W10-release.md (P-54/P-55).
-#![allow(dead_code)] // `res_writer` is shared with tests through `#[path]`; the build script uses only `build_res`
 
 #[path = "build_support/res_writer.rs"]
 mod res_writer;

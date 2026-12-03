@@ -5,11 +5,6 @@ using System.Text.RegularExpressions;
 using PhotoReview.Core.Catalog;
 using PhotoReview.Core.FileActions;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W2-07
-//     "compare-pair" => Commands.ComparePair(inputs),
-//     "numbered-pattern" => Commands.NumberedPattern(inputs),
-//     "duplicates" => Commands.Duplicates(inputs),
 // Needs W2-00.cs (class W2Util).
 
 // W2-07: ComparePairService.Find / BuildIndex, the two numbering regexes, DuplicateFinder.FindAsync

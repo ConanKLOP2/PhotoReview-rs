@@ -2,8 +2,8 @@
 //!
 //! The C# `Program.cs` calls `BenchmarkProfiles`, `BenchmarkImageExecutor`, `BenchmarkProfileScope`,
 //! `BenchmarkWorkloadRunner.RunProfileAsync` and the `BenchmarkReport`/`BenchmarkBatchSummary` JSON writers directly.
-//! In Rust those live in W7-01, W7-02 and W7-03a..c; this seam keeps the CLI compiling and testable before them
-//! (tests use a fake backend) and makes the wiring a single adapter (`EngineBackend`, written by the lead).
+//! In Rust those live in W7-01, W7-02 and W7-03a..c; this seam keeps the CLI testable without them (tests use a fake
+//! backend) and makes the wiring a single adapter (`EngineBackend`).
 
 use std::fmt;
 use std::io::Write;
@@ -208,7 +208,7 @@ pub trait BenchmarkBackend: ProfileCatalog {
     }
 }
 
-/// Placeholder backend of the stub `main.rs`; the lead replaces it by the engine-backed one.
+/// Backend with no profiles whose every run fails; `main.rs` uses `EngineBackend` instead.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct UnwiredBackend;
 

@@ -8,25 +8,9 @@ using PhotoReview.Core.Model;
 using PhotoReview.Imaging.Metadata;
 
 // W8-02b golden generator (contract: contracts/W8-02b.md, "Golden package").
-// NOT RUN by the writer; the lead wires and runs it.
-//
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W8-02b (ViewModels formatters, App.Shared)
-//     "format-exif" => Commands.FormatExif(inputs),
-//     "format-status" => Commands.FormatStatus(inputs),
-//     "format-title-bar" => Commands.FormatTitleBar(inputs),
-//     "settings-reload-path" => Commands.SettingsReloadPathCases(inputs),
-// Program.cs also sets `Commands.FormatInputsDir = Path.GetDirectoryName(Path.GetFullPath(inputPath))!;` next to the
-// PerfCommands.FixturesDir line: "languages_dir" is resolved against it (../../assets/languages, the synced catalog).
-//
-// Link lines for tools/oracle-cs/OracleCs.csproj (CSharpSrcDir is set by tools/oracle.ps1, as for W7-03d). The four C#
-// files are compiled into the oracle as they are, so the `internal` members (CameraText, ShutterText, FormatDateTime,
-// SettingsReloadPath.Choose) are called directly and nothing is copied by hand:
-//     <Compile Include="$(CSharpSrcDir)\src\PhotoReview.App.Shared\ViewModels\ExifFormatter.cs" Link="cs-baseline\ExifFormatter.cs" />
-//     <Compile Include="$(CSharpSrcDir)\src\PhotoReview.App.Shared\ViewModels\StatusFormatter.cs" Link="cs-baseline\StatusFormatter.cs" />
-//     <Compile Include="$(CSharpSrcDir)\src\PhotoReview.App.Shared\ViewModels\TitleBarFormatter.cs" Link="cs-baseline\TitleBarFormatter.cs" />
-//     <Compile Include="$(CSharpSrcDir)\src\PhotoReview.App.Shared\ViewModels\SettingsReloadPath.cs" Link="cs-baseline\SettingsReloadPath.cs" />
-// Needs only PhotoReview.Core and PhotoReview.Imaging (already referenced). The `Tr` accessors are generated into Core.
+// "languages_dir" is resolved against Commands.FormatInputsDir (set in Program.cs): ../../assets/languages, the synced catalog.
+// ExifFormatter, StatusFormatter, TitleBarFormatter and SettingsReloadPath are compiled into the oracle as they are (OracleCs.csproj),
+// so the `internal` members (CameraText, ShutterText, FormatDateTime, SettingsReloadPath.Choose) are called directly.
 
 // Golden semantics (deterministic, machine-independent):
 //  * Localizer: "en" = BuiltInCatalog.EnglishLocalizer; "vi" = LanguageLoader over assets/languages (vi.json, English fallback).

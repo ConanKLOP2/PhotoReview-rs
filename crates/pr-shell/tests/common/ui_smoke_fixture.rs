@@ -203,9 +203,8 @@ pub struct UiProbe {
     pub view_model: SharedViewModel,
     /// The viewport controller (scroll offsets, extents, layout).
     pub viewport: Rc<ViewportController>,
-    /// The main window itself (`Rc<MainWindow>`): S2 needs `with_surface` (fault hooks), `render_now`, `image_cache`, `has_surface` and `window().insert_message_handler_first(..)`. REQUIRES a change of
-    /// `ShellStartupOptions::on_main_window_ready` from `FnOnce(&MainWindow)` to `FnOnce(&Rc<MainWindow>)` (a lead decision on the 17d/17e stub, see the contract "Requirements on other units", R2): a
-    /// `&MainWindow` cannot be kept after the hook returns and `MainWindow` is not `Clone`.
+    /// The main window itself (`Rc<MainWindow>`): S2 needs `with_surface` (fault hooks), `render_now`, `image_cache`, `has_surface` and `window().insert_message_handler_first(..)`. It is why
+    /// `ShellStartupOptions::on_main_window_ready` takes `&Rc<MainWindow>`: a `&MainWindow` cannot be kept after the hook returns and `MainWindow` is not `Clone`.
     pub main_window: Rc<pr_platform_win::host::main_window::core::MainWindow>,
     /// `MainWindow::composer()` read when the window was ready (`None` if the surface was not attached yet; the S2/S3 tests wait for the first image first). Slice S3 reads `pending()`,
     /// `current()` and `last_drawn()` from it, as the C# helper `IsSettled` does.

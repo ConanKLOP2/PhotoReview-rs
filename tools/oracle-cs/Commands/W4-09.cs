@@ -7,21 +7,10 @@ using PhotoReview.Imaging;
 using PhotoReview.Imaging.Caching;
 using PhotoReview.Imaging.Decoding;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-09
-//     "disk-cache-prune" => Commands.DiskCachePrune(inputs),
-//     "disk-cache-passes" => Commands.DiskCachePasses(inputs),
-//     "disk-cache-note-accessed" => Commands.DiskCacheNoteAccessed(inputs),
-//     "disk-cache-stale-temp" => Commands.DiskCacheStaleTemp(inputs),
-//     "disk-cache-delete" => Commands.DiskCacheDelete(inputs),
-//     "cache-entry-failure" => Commands.CacheEntryFailure(inputs),
-// Wiring notes (the wiring step does these; this file runs nothing by itself):
-//   * DiskCacheStore lives in PhotoReview.Imaging.dll: same build/reference addition as W4-01a (Imaging only references Core).
 //   * Internal/private members are reached by reflection (FullScanCount, RunPrunePass, IsCacheEntryFailure), exactly like the C#
 //     DiskCacheStoreMutationTests do; no InternalsVisibleTo is needed.
 //   * Every case runs in its own fresh folder under %TEMP%; all times are absolute (set explicitly), never "now", so the output does
 //     not depend on the clock (D19). Paths in log messages are reported with the case folder replaced by "<ROOT>".
-//   * Uses W2Util.Str from W2-00.cs (already wired).
 
 // W4-09: DiskCacheStore (PruneDirectory, RunPrunePass accounting, NoteAccessed throttle, DeleteStaleTempFiles, TryDelete/ClearDirectory,
 // IsCacheEntryFailure).

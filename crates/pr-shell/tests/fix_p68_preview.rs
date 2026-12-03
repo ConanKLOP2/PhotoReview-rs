@@ -1,4 +1,4 @@
-//! P-68 (lane fix-p68-preview): `LazyPrewarmPreviews::start_viewer_preview` must not panic when the preview service cannot be built.
+//! P-68: `LazyPrewarmPreviews::start_viewer_preview` must not panic when the preview service cannot be built.
 //! New tests, no C# twin. The seam is `AppPaths::preview_cache_dir` = blank, which makes `PreviewImageService::new` fail.
 #![cfg(windows)]
 

@@ -4,15 +4,7 @@ using PhotoReview.Core.Localization;
 using PhotoReview.Imaging.Decoding;
 using PhotoReview.Imaging.Decoding.Wic;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-12c
-//     "webp-heic-routing" => Commands.WebpHeicRouting(inputs),
-// Wiring notes (the wiring step does these, this file does not run anything):
-//   * Needs PhotoReview.Imaging.dll referenced by OracleCs.csproj (same step as W4-01a/W4-01c).
-//   * No other oracle file is needed (no W2Util: this file has its own tiny helpers).
-//   * `describe` goes through Tr/Localizer. Run the oracle with the English language active (or the default fallback);
-//     if Localizer needs initialisation in a console host, the wiring step does it once in Program.cs. The Rust test
-//     compares `describe` against the en.json templates with {fileName} replaced.
+// `describe` goes through Tr/Localizer (English default). The Rust test compares `describe` against the en.json templates with {fileName} replaced.
 
 // W4-12c: WebpHeicRoutingDecoder.Decode / ReadInfo / WillRefuse over recording decoders and a probe counter.
 static partial class Commands

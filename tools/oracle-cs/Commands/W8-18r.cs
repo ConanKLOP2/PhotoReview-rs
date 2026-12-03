@@ -5,15 +5,9 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 
-// W8-18r oracle (BenchmarkDialog: constants, items, column headers, row comparison, sort state and the dialog-unit arithmetic of the layout; the F unit). NOT compiled
-// against the baseline or run by the writer (the lead does).
+// W8-18r oracle (BenchmarkDialog: constants, items, column headers, row comparison, sort state and the dialog-unit arithmetic of the layout; the F unit).
 //
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-18r
-//     "dialog-benchmark-layout" => Commands.W818rBenchmarkLayoutCases(inputs),
-//
-// Wiring (the lead does this; nothing new if W8-15b / W8-18d / W8-18i are wired): OracleCs.csproj already references PhotoReview.dll (assembly "PhotoReview" =
-// PhotoReview.Shell.Win32), PhotoReview.App.Shared.dll, PhotoReview.Benchmarking.dll and PhotoReview.Core.dll. The dialog and presenter types used here are `internal`
+// The dialog and presenter types used here are `internal`
 // and are reached by reflection, so no InternalsVisibleTo and no change to the C# repo is needed.
 //
 // How the dialog is obtained: BenchmarkDialog is built with its real constructor. Its arguments: initialFolder = the case's value or null, ui = ImmediateUiScheduler.Instance

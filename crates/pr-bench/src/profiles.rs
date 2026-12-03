@@ -385,8 +385,7 @@ fn build_all() -> Vec<BenchmarkProfile> {
             W::FileAction,
         ),
         // Row 30 uses the full constructor in C# (`new(..., Reserve, false, true, Correctness, 0, 3, true)`): no warm-up,
-        // 3 iterations, correctness-only, and detailed logging ON (the contract's table said false; the C# source and the
-        // golden say true, and C# decides).
+        // 3 iterations, correctness-only, and detailed logging ON (as the C# source and the golden say).
         BenchmarkProfile {
             id: "original-correctness".to_owned(),
             name: "Original Correctness".to_owned(),

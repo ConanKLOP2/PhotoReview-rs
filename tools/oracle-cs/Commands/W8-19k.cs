@@ -4,11 +4,7 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 
 // W8-19k oracle (the F half of the unit): the key capture table (virtual key -> shortcut text), the shared action JSON of the working copy, the visibility book-keeping of the
-// control accessors and the key box ids of SettingsDialog. NOT compiled or run by the writer (the lead does).
-//
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-19k
-//     "settings-dialog-state" => Commands.W819kSettingsDialogStateCases(inputs),
+// control accessors and the key box ids of SettingsDialog.
 //
 // Needs W8-19j.cs (the window-less dialog driver `W819jNewDialog`, `W819jGet`, `W819jCall`, `W819jSetField`, same partial class) and W8-10b.cs (`SettingsFrom`). Build and run
 // against the C# BASELINE d92d6aae. No window is created: see the header of W8-19j.cs.

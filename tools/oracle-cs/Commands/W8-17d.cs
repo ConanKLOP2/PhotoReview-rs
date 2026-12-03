@@ -4,13 +4,9 @@ using System.Text.Json.Nodes;
 using PhotoReview.Core.Localization;
 
 // W8-17d oracle (the F half of the unit): the environment-driven defaults of ShellStartupOptions, the constants of ShellStartup and the English texts of the second-instance boxes.
-// NOT compiled or run by the writer (the lead does). ShellStartup.RunLoop / StartupCoreAsync need a window, a message loop and a real service graph: their expectations are hand-written
+// ShellStartup.RunLoop / StartupCoreAsync need a window, a message loop and a real service graph: their expectations are hand-written
 // from ShellStartupTests (see contracts/W8-17d.md).
 //
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-17d
-//     "shell-startup-options" => Commands.W817dStartupOptionsCases(inputs),
-// Wiring (the lead does this): none for the csproj. OracleCs.csproj already references PhotoReview.dll (assembly "PhotoReview" = PhotoReview.Shell.Win32) and PhotoReview.Core.
 // `ShellStartupOptions`, `ShellStartup` and `ShellInstanceNames` are `internal` and reached by reflection (no InternalsVisibleTo, no change to the C# repo). Nothing here creates a window.
 //
 // Inputs (tests/golden-inputs/shell-startup-options.json):

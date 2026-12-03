@@ -7,7 +7,7 @@
 //!
 //! PARITY: I-02 (decoder backends), Q-DEC-TURBOJPEG, I-12 (output/source memory guards), I-18 (EXIF on the decode),
 //! INV-8 (file handle closed right after the read), INV-12 (admission refusals are never fallbackable).
-//! Contract: `contracts/W5-14b.md` (draft `contracts/drafts-w5/W5-14b/contract.md`).
+//! Contract: `contracts/W5-14b.md`.
 //!
 //! Layering. Every decision between two native calls is a pure `pub fn` here and is tested without `turbojpeg.dll`:
 //! [`select_scaling_factor`], [`calculate_output_buffer`], [`output_fits`], [`decode_fits`], [`coefficient_buffer_bytes`],
@@ -39,9 +39,7 @@ use pr_imaging::pixels::{ApplyOrientationError, PixelBuffer, PixelBufferError, P
 
 use crate::native::{TjParam, TjPixelFormat, TjScalingFactor, TurboJpegHandle, TurboJpegLibrary};
 
-// ---------------------------------------------------------------------------------------------------------------
 // Constants (C# values; the golden row "constants" pins them)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// C# `SupportedScalingFactors`, smallest first. All eighths on purpose (measured faster than power-of-two only).
 pub const SUPPORTED_SCALING_FACTORS: [TjScalingFactor; 8] = [
@@ -109,9 +107,7 @@ pub mod messages {
         "The value cannot be an empty string or composed entirely of whitespace. (Parameter 'path')";
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Seams
-// ---------------------------------------------------------------------------------------------------------------
 
 /// One TurboJPEG decompressor instance (C# `SafeTurboJpegHandle` + the `TurboJpegNative.tj3*` calls the decoder makes).
 /// `Ok(code)` is the raw libjpeg-turbo return (`0` = success, anything else = failure); the decoder interprets it.
@@ -327,9 +323,7 @@ impl TurboJpegTexts for EnglishTurboJpegTexts {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Pure size decisions
-// ---------------------------------------------------------------------------------------------------------------
 
 /// `ceil(size * num / denom)` in `i64` (the libjpeg-turbo `TJSCALED` rounding; never overflows for `i32` sides).
 pub fn scaled_size(size: i32, factor: TjScalingFactor) -> i64 {
@@ -445,9 +439,7 @@ pub fn decode_fits(buffer_length: i32, coefficient_bytes: i64, memory_info: &dyn
     coefficients_have_headroom(i64::from(buffer_length), coefficient_bytes, memory_info)
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Marker walk (IMG-07: one walk for ICC + EXIF + "header complete")
-// ---------------------------------------------------------------------------------------------------------------
 
 /// One step of [`try_read_segment`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -604,9 +596,7 @@ pub fn read_exif_orientation(jpeg: &[u8]) -> i32 {
     parse_tiff_orientation(scan_header(jpeg, false, true).exif_tiff)
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Bounded source reads
-// ---------------------------------------------------------------------------------------------------------------
 
 /// Failures of the bounded readers, mapped by the decoder (semantics 3, 11).
 #[derive(Debug)]
@@ -830,9 +820,7 @@ pub fn file_exists(path: &Path) -> bool {
     std::fs::metadata(path).map(|m| m.is_file()).unwrap_or(false)
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Finishing (fine scale, orientation, codec)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// C# `FinishPlan`: what happens to the DCT-scaled pixels after the native decode.
 #[derive(Debug, Clone, PartialEq)]
@@ -1013,9 +1001,7 @@ fn map_read_error(texts: &Arc<dyn TurboJpegTexts>, error: SourceReadError) -> De
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // The decoder
-// ---------------------------------------------------------------------------------------------------------------
 
 /// Outcome of the header-only parse of `read_info` (C# `TryReadDimensions` bool + out values).
 #[derive(Debug, Clone, PartialEq, Eq)]

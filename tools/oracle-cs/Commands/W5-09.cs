@@ -5,14 +5,6 @@ using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Raw;
 using PhotoReview.Imaging.Raw.Raf;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-09
-//     "raf-container" => Commands.RafContainerCases(inputs),
-//     "raf-can-read" => Commands.RafCanReadCases(inputs),
-//     "raf-corpus" => Commands.RafCorpusCases(inputs),
-// Wiring: tools/oracle-cs/OracleCs.csproj needs the reference (shared with the other W5 oracles):
-//     <Reference Include="PhotoReview.Imaging.Raw"><HintPath>$(CSharpCoreDir)\PhotoReview.Imaging.Raw.dll</HintPath></Reference>
-// and tools/oracle.ps1 must build/copy PhotoReview.Imaging.Raw.dll next to the other baseline DLLs.
 // Everything used here is public (RafContainerReader, SourceRawHeaderSource, RawContainerInfo, EmbeddedPreview, ExifBlock).
 // raf-corpus additionally needs the environment variable PHOTOREVIEW_RAW_CORPUS = folder holding the three RAF samples
 // (fetched with the C# tools/fetch-raw-samples.ps1 -TargetDir <folder> -FormatFilter RAF; the oracle never fetches).

@@ -1,6 +1,6 @@
 //! Pure byte builders for the RAW tests (D48 of `contracts/README.md`): port of
 //! `tests/PhotoReview.Imaging.Tests/Raw/Tiff/TiffBytes.cs`, `Raw/SyntheticRawBuilder.cs` (TIFF, ISO-BMFF and RAF parts) and
-//! `Robustness/BinaryFuzz.cs` (`Mutants`). Owned by W5-02a (first TIFF porter); later RAW units only consume them.
+//! `Robustness/BinaryFuzz.cs` (`Mutants`).
 //! Nothing here is production code and nothing touches the file system.
 //!
 //! The fuzz corpus is NOT byte-identical to C# (C# `System.Random` has no Rust twin): every family is the same, the random
@@ -8,7 +8,7 @@
 
 use serde_json::Value;
 
-// ---------------------------------------------------------------- TiffBytes
+// TiffBytes
 
 /// One 12-byte IFD entry (C# `TiffBytes.Entry`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,7 +130,7 @@ impl TiffBytes {
     }
 }
 
-// ---------------------------------------------------------------- SyntheticRawBuilder
+// SyntheticRawBuilder
 
 /// A minimal valid baseline JPEG (SOI, APP0 JFIF, DQT, SOF0, DHT, SOS, six data bytes, EOI). C# `CreateMinimalJpeg`.
 ///
@@ -250,7 +250,7 @@ pub fn build_raf(jpeg: Option<&[u8]>) -> Vec<u8> {
     out
 }
 
-// ---------------------------------------------------------------- golden spec nodes
+// golden spec nodes
 
 /// Decodes a golden input byte node: `{"hex": "..."}` or `{"len": n, "patches": [{"at": i, "hex": "..."}]}` (zero filled).
 /// Port of the W4-03a `data` node decoder (`pr-imaging` tiff tests), shared from here by the RAW goldens.
@@ -285,7 +285,7 @@ pub fn from_hex(text: &str) -> Vec<u8> {
         .collect()
 }
 
-// ---------------------------------------------------------------- BinaryFuzz.Mutants
+// BinaryFuzz.Mutants
 
 /// Deterministic xorshift64 generator (no `rand` crate, AGENTS.md dependency rules).
 #[derive(Debug, Clone)]

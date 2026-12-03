@@ -1,8 +1,6 @@
-//! Red tests for W5-14a (`pr_turbojpeg::area_resampler`): port of `PhotoReview.Imaging.TurboJpeg/PixelAreaResampler.cs`
+//! Tests for W5-14a (`pr_turbojpeg::area_resampler`): port of `PhotoReview.Imaging.TurboJpeg/PixelAreaResampler.cs`
 //! (C# baseline d92d6aae), tests from `tests/PhotoReview.Imaging.Tests/Pixels/PixelAreaResamplerTests.cs`, plus the
 //! golden-driven test over `tests/golden/pixel-area-resample.json` (inputs in `tests/golden-inputs/`).
-//!
-//! Every test here compiles against the stub and fails through `todo!()` until the porter fills the bodies.
 //!
 //! Documented skips (not portable to Rust, see the contract W5-14a): the null half of
 //! `Resize_RejectsBadArguments_AndDoesNotLeak` (`ArgumentNullException` has no Rust twin: `src` is a reference), and the
@@ -16,9 +14,7 @@ use pr_test_support::golden::{self, bool_of, i64_of, str_of};
 use pr_turbojpeg::area_resampler::{AreaWeights, ResizeError, build_area_weights, resize};
 use serde_json::Value;
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Local helpers (twins of C# `PixelAreaResamplerTests.Fill`, `Reference`, `PixelAssert`)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// Byte offset of output pixel `x`, channel `channel` (0 = B, 1 = G, 2 = R, 3 = fourth byte) in a Bgr32 row.
 fn at(x: i32, channel: usize) -> usize {
@@ -292,9 +288,7 @@ fn check_golden_case(name: &str, input: &Value, expected: &Value, failures: &mut
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Ported C# tests (PixelAreaResamplerTests.cs)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: PixelAreaResamplerTests.Resize_MatchesBruteForceAreaAverage (theory, 9 InlineData tuples (sw, sh, tw, th))
 #[test]
@@ -421,9 +415,7 @@ fn resize_rejects_bad_arguments_and_does_not_leak() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden-driven test (tests/golden/pixel-area-resample.json, 78 cases)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // Golden `pixel-area-resample` (78 cases, inputs in `golden-inputs/pixel-area-resample.json`). Skips the `slow` case
 // (see `golden_pixel_area_resample_slow_12m_pixel_case`) and `rust: false` (the null source has no Rust twin).
@@ -461,9 +453,7 @@ fn golden_pixel_area_resample_slow_12m_pixel_case() {
     check_all("golden pixel-area-resample (slow)", &failures);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // New tests that pin what the C# only implies (not in the C# suite; see the contract W5-14a, section 4)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// Deterministic per-column table invariants: every column's overlaps sum to `sw`, `first` and `offset` are monotone,
 /// every overlap is in `1..=tw`.

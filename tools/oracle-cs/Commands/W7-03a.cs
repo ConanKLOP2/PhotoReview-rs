@@ -4,12 +4,6 @@ using PhotoReview.Benchmarking;
 using PhotoReview.Core.Abstractions;
 using PhotoReview.Core.Diagnostics;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W7-03a
-//     "bench-engine-run" => Commands.BenchEngineRun(inputs),
-//     "bench-engine-format-ms" => Commands.BenchEngineFormatMs(inputs),
-// Wiring (lead): OracleCs.csproj needs `<Reference Include="PhotoReview.Benchmarking">` with the same HintPath pattern
-// as PhotoReview.Core, and tools/oracle.ps1 must copy PhotoReview.Benchmarking.dll into $(CSharpCoreDir).
 // Needs W2-00.cs (class W2Util).
 
 // W7-03a: BenchmarkEngine.RunPreparedAsync with a scripted executor and a hand-driven TimeProvider.

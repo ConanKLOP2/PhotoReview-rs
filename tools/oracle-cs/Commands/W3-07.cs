@@ -6,11 +6,6 @@ using PhotoReview.Core.IO;
 using PhotoReview.Core.Model;
 
 // W3-07 golden package: RecoveryFileCheck (C# d92d6aae, src/PhotoReview.Core/FileActions/RecoveryFileCheck.cs).
-// Copy to tools/oracle-cs/Commands/W3-07.cs and add these dispatch lines to the `command switch` in tools/oracle-cs/Program.cs
-// (before the `_ =>` line):
-//     // W3-07
-//     "recovery-decide" => Commands.RecoveryDecide(inputs),
-//     "recovery-check" => Commands.RecoveryCheck(inputs),
 // Inputs: tests/golden-inputs/{recovery-decide,recovery-check}.json (regenerate with tools/gen_golden_inputs.py).
 // Self-contained (no W2Util). Never touches the Recycle Bin: RecoveryFileCheck only stats.
 

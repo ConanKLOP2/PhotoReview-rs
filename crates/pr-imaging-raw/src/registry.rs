@@ -5,7 +5,7 @@
 //! * [`ensure_adobe_rgb_profile`] gives a RAW preview that `PreviewSelector` tagged `AdobeRgb` (EXIF interoperability index
 //!   "R03") but that carries no ICC profile the bundled CC0 Adobe-compatible profile, as one APP2 segment right after SOI.
 //!
-//! Both live in one file (target path fixed by the roster). Everything here is total on hostile input: the JPEG walk is
+//! Everything here is total on hostile input: the JPEG walk is
 //! bounds checked and never indexes past the end; the only errors are the two `InvalidData` cases the C# throws.
 
 use std::fmt;
@@ -111,8 +111,8 @@ impl RawContainerReaderRegistry {
 pub const ICC_IDENTIFIER: [u8; 12] = *b"ICC_PROFILE\0";
 
 /// The bundled CC0 Adobe-compatible ICC profile (`AdobeCompat-v2.icc`, 374 bytes; C# `s_adobeRgbProfile`). Rust twin of the
-/// C# embedded resource: `include_bytes!("../assets/AdobeCompat-v2.icc")` (the lead copies the file, byte for byte, from
-/// `contracts/drafts-w5/W5-11a/assets/AdobeCompat-v2.icc`; golden case `bundled-profile-identity` pins length and FNV-1a 64).
+/// C# embedded resource: `include_bytes!("../assets/AdobeCompat-v2.icc")` (golden case `bundled-profile-identity`
+/// pins length and FNV-1a 64).
 /// There is no lazy load and no "resource is missing" error: a missing file is a compile error.
 pub fn adobe_rgb_profile() -> &'static [u8] {
     include_bytes!("../assets/AdobeCompat-v2.icc")

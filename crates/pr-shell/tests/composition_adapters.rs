@@ -3,9 +3,7 @@
 //! The adapters have no C# twin (the C# container needed none), so every test is `new:`. The one exception is the Rust twin of the C# test
 //! `WpfPresentationSinkFactory_BuildsAWpfSinkThatForwardsTheCallbacks_AndKeepsTheMetrics`, which the contract names `win32_sink_factory_adapter_forwards_every_callback_and_the_zoom_pull`.
 //!
-//! Not here (they need `SharedServices`, whose accessors are `todo!()` until slice S3 lands, and the `PlatformServices` fixture S3 owns):
-//! `lazy_prewarm_previews_builds_nothing_until_the_first_call`, `lazy_prewarm_previews_logs_and_answers_an_error_key_when_the_service_cannot_be_built`,
-//! `lazy_decoder_factory_builds_nothing_until_the_first_call`, and the `to_local_time` half of `LocalizedFormat` (needs `culture::utc_to_local`, slice S2).
+//! `LazyPrewarmPreviews` forwarding, `LazyDecoderFactory` laziness and `LocalizedFormat::to_local_time` are in `composition_texts_adapters.rs` and `w8_texts_killers.rs`.
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};

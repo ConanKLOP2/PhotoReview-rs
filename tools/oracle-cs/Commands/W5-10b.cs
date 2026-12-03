@@ -5,23 +5,12 @@ using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Raw;
 using PhotoReview.Imaging.Raw.Bmff;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-10b
-//     "raw-cr3-reader" => Commands.RawCr3Reader(inputs, inputPath),
-//
-// WIRING (the wiring step does this; the contract writer did NOT run the oracle):
-//   * tools/oracle.ps1 must also build `src/PhotoReview.Imaging.Raw` from the baseline archive and copy PhotoReview.Imaging.Raw.dll next
-//     to PhotoReview.Core.dll; tools/oracle-cs/OracleCs.csproj gets
-//     `<Reference Include="PhotoReview.Imaging.Raw"><HintPath>$(CSharpCoreDir)\PhotoReview.Imaging.Raw.dll</HintPath></Reference>`.
-//     Every type used below (Cr3ContainerReader, IRawContainerReader, IRawHeaderSource, RawContainerInfo, EmbeddedPreview, ExifBlock,
-//     RawContainerLimits) is PUBLIC: no reflection. The same wiring serves W5-03..W5-10a (their oracles share it).
 //   * Corpus cases ("kind": "corpus") read real camera files from the gitignored corpus directory: env PHOTOREVIEW_RS_RAW_CORPUS, else
-//     <repo>/tests/fixtures/raw-corpus (the wiring step runs the port of C# tools/fetch-raw-samples.ps1 first; the two CR3 files are pinned by
+//     <repo>/tests/fixtures/raw-corpus (the two CR3 files are pinned by
 //     SHA-256 in C# tools/raw-samples.txt). A missing file or a hash mismatch THROWS (fail closed), unless the case says "optional": true, in
 //     which case the golden records {"skipped": true} (D19: then the Rust test has nothing to compare).
 //   * Synthetic cases are described by a tiny box language (see W510bEmit below and contract.md "Golden package"); the Rust test builds the
 //     SAME bytes from the SAME spec, and every output row carries file_length + file_fnv1a64 so a builder drift is caught before the reader runs.
-//     This file compiled against the baseline sources of Imaging.Raw in a scratch project (see contract.md); it was NOT run.
 //
 // W5-10b: Cr3ContainerReader.CanRead / Read over a header source with the exact budget semantics of InMemoryRawHeaderSource (64 KiB blocks
 // charged once each against RawContainerLimits.MaxHeaderBytes), so `bytes_charged` pins how much, and which blocks, the reader reads.

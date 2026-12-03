@@ -3,9 +3,6 @@ using System.Text.Json.Nodes;
 using PhotoReview.Core.Catalog;
 using PhotoReview.Core.Model;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W2-06
-//     "capture-groups" => Commands.CaptureGroups(inputs),
 // Needs W2-00.cs (class W2Util).
 
 // W2-06: CaptureGroupBuilder.Build / GroupEntries

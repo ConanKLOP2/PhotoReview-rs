@@ -2,8 +2,6 @@
 //! memory-pause auto-resume. A run that paused for memory headroom is re-armed by a low-frequency re-check once the load
 //! is below the pause limit minus `RESUME_LOAD_MARGIN`. The re-check timer is a manual fake (fired by the test, never by
 //! time) and the load is a fake probe: no sleeps.
-//!
-//! Red tests (W4-15b): they compile against the stub and fail through `todo!()` until the implementation lands.
 
 mod common;
 

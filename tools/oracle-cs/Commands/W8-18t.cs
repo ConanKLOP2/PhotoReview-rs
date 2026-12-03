@@ -5,15 +5,9 @@ using System.Text.Json.Nodes;
 using PhotoReview.App;
 
 // W8-18t oracle (the F half of the unit): the control ids, the template of the Recovery dialog (BuildItems), the colour of a tone and the size rules of
-// RecoveryDialog (Margin, FieldHeight, ButtonHeight, PreferredClientSize, MinimumClientSize) as functions of the dialog-unit metrics. NOT compiled or run by the
-// writer (the lead does).
+// RecoveryDialog (Margin, FieldHeight, ButtonHeight, PreferredClientSize, MinimumClientSize) as functions of the dialog-unit metrics.
 //
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-18t
-//     "recovery-dialog-layout" => Commands.W818tRecoveryDialogLayoutCases(inputs),
-//
-// Wiring (the lead does this; nothing new if W8-18i is wired): OracleCs.csproj already references PhotoReview.dll (assembly "PhotoReview" = PhotoReview.Shell.Win32),
-// PhotoReview.Core.dll (Tr) and PhotoReview.App.Shared.dll (the public enum RecoveryTone of namespace PhotoReview.App). Every other type is `internal` and is reached by
+// Every other type is `internal` and is reached by
 // reflection: no InternalsVisibleTo, no change to the C# repo.
 //
 // A window-less dialog: RuntimeHelpers.GetUninitializedObject(typeof(RecoveryDialog)) allocates the object without running a constructor, then the private fields of the

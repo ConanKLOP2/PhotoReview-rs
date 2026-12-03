@@ -1,9 +1,6 @@
 //! Port of `PhotoReview.Imaging/Caching/AtomicCacheFile.cs` (C# baseline d92d6aae): the shared "temp file, write,
 //! atomic rename" primitive behind the disk cache (`DiskCacheStore`, W4-09) and the preview cache file
-//! (`PreviewCacheFile`, W4-08b). PARITY: see contracts/drafts-w4/W4-08a.
-//!
-//! Target path: `crates/pr-imaging/src/cache/atomic_file.rs` (lead adds `pub mod atomic_file;` to
-//! `crates/pr-imaging/src/cache/mod.rs`, and `pub mod cache;` to `lib.rs`).
+//! (`PreviewCacheFile`, W4-08b). Contract: `contracts/W4-08a.md`.
 //!
 //! This is a disposable cache write, not a durability-critical journal: NO write-through, NO fsync. The only
 //! guarantee is that a crash (or a cancelled/failed write) never leaves a half-written file at the cache path.

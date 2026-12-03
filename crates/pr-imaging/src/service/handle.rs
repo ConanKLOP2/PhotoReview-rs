@@ -6,8 +6,6 @@
 //! gate has held it for more than [`ORIGINAL_HOLDER_HANG_LIMIT`], waiting (and later) original decodes give up with
 //! `DecodeError::Busy` and one warning per holder is logged. The holder is not touched (a hung decode cannot be killed
 //! safely): the slot stays taken until it ends, after which the gate works as before. The viewer slots have no limit.
-//!
-//! Target path: `crates/pr-imaging/src/service/handle.rs`.
 
 use std::fmt;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};

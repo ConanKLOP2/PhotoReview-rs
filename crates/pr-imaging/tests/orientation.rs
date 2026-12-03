@@ -3,7 +3,7 @@
 //! `tools/oracle-cs`). Port of `PhotoReview.Imaging/Decoding/ExifOrientation.cs` and the transform table of
 //! `PhotoReview.Imaging.Wpf/WpfExifOrientation.cs`.
 //!
-//! Written red in the W4-02a test pass and green once the bodies landed. Do not weaken an assertion to make one pass;
+//! Do not weaken an assertion to make one pass;
 //! a golden that disagrees is a behaviour difference.
 //!
 //! Documented skips (no Rust twin, not ported here):

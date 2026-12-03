@@ -1,13 +1,8 @@
 using System.Reflection;
 using System.Text.Json.Nodes;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-16b
-//     "libraw-memory-guard" => Commands.LibRawMemoryGuard(inputs),
-// OracleCs.csproj needs one more <Reference Include="PhotoReview.Imaging.LibRaw"> (HintPath $(CSharpCoreDir)\PhotoReview.Imaging.LibRaw.dll) and
-// tools/oracle.ps1 must build that project next to PhotoReview.Imaging. DecodeMemoryGuard, its RawBufferFamily and RawStructure are INTERNAL and
-// the oracle assembly is not in InternalsVisibleTo (the C# repo is never edited), so everything is reached by reflection. Loading the assembly
-// does not load libraw.dll (DecodeMemoryGuard calls no P/Invoke). The oracle needs no native library.
+// DecodeMemoryGuard, its RawBufferFamily and RawStructure are INTERNAL (the C# repo is never edited), so everything is reached by
+// reflection. Loading the assembly does not load libraw.dll (DecodeMemoryGuard calls no P/Invoke).
 
 // W5-16b: DecodeMemoryGuard. One command, one case per entry. Case = { name, op, ... }.
 //   op "constants"                                                       -> { values: { WorkingImageBytesPerPixel, RgbOutputBytesPerPixel,
