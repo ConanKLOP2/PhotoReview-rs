@@ -919,7 +919,7 @@ golden_test!(
     "exif-block-ifds-inside-default-window-keep-default"
 );
 
-// C#: TiffExifBlockPlacementTests.TryReadExif_IfdsAfter128KiB_StillYieldsSummary (nef row; the RawExif half is the test above, RED until W5-11)
+// C#: TiffExifBlockPlacementTests.TryReadExif_IfdsAfter128KiB_StillYieldsSummary (nef row; the RawExif half is the test above)
 golden_test!(
     try_read_exif_ifds_after_128_kib_still_yields_summary,
     "exif-block-ifds-after-128kib-grow-the-block"

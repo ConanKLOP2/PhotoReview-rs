@@ -381,6 +381,16 @@ impl DecodeThreadSpawner for RecordingSpawner {
 
 // ---- images ---------------------------------------------------------------------------------------------------------
 
+/// A fully opaque `w x h` image over pixel data (`Bgr32`, every byte 255).
+pub fn opaque_image(width: i32, height: i32) -> PreviewImage {
+    image_with_layout(width, height, PixelLayout::Bgr32, 255)
+}
+
+/// A `w x h` image with alpha 0 everywhere (`Pbgra32`, all bytes 0).
+pub fn transparent_image(width: i32, height: i32) -> PreviewImage {
+    image_with_layout(width, height, PixelLayout::Pbgra32, 0)
+}
+
 fn image_with_layout(width: i32, height: i32, layout: PixelLayout, fill: u8) -> PreviewImage {
     let mut pixels = PixelBuffer::allocate(width, height, layout).expect("test image buffer");
     pixels.bytes_mut().expect("test image bytes").fill(fill);

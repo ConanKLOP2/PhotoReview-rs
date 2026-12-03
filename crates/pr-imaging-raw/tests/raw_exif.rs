@@ -1322,7 +1322,8 @@ fn never_panics_on_random_blocks() {
 
 // ---------------------------------------------------------------- mutation checks (documented, not run in CI)
 //
-// AGENTS.md "Tests": the golden must fail when the guarded code is broken. The checks, run by hand, each change one line of `raw_exif.rs` and must make `golden_raw_exif` fail:
+// AGENTS.md "Tests": the golden must fail when the guarded code is broken. The checks, run by hand, each change one
+// line of `raw_exif.rs` and must make `golden_raw_exif` fail:
 // (a) `prefer_later_date` ignores `date_from_exif_ifd` (exif-block-without-date-then-plain-date-then-exif-date-exif-date-replaces
 //     and exif-date-first-then-plain-date-keeps-exif-date must change);
 // (b) `merge` uses `later.or(first)` (every field-first-wins case must change);

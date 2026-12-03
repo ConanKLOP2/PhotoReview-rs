@@ -549,7 +549,7 @@ fn atomic_write_error_display_and_source() {
     assert_eq!(io_error.source().unwrap().to_string(), "boom");
 }
 
-// Repair round 3: long paths (C# `Path.GetFullPath` makes any path long-path capable; `MoveFileExW` alone is not)
+// Long paths (C# `Path.GetFullPath` makes any path long-path capable; `MoveFileExW` alone is not)
 
 fn tmp_count_in(dir: &Path) -> usize {
     tmp_files(dir)
