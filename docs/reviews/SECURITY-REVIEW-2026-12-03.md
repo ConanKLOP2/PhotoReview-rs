@@ -16,7 +16,7 @@ Added after the assessment; the finding texts below are unchanged. Behaviour dif
 | files-1, files-2 | Fixed (consent) | #782 | question before import; network paths judged by their text |
 | files-3 | Fixed | #780 | full path to `explorer.exe` |
 | files-4 | Fixed | #782 | retry repeats the reparse-point check |
-| unsafe-supply-2 | Partly fixed | #780 | current directory removed; planting in the application folder remains |
+| unsafe-supply-2 | Partly fixed | #780, `/DEPENDENTLOADFLAG` follow-up | current directory removed; static imports of the exe from System32 only; `libraw.dll` dependencies and run-time loads by other modules still search the application folder |
 | unsafe-supply-3 | Fixed | #779 | nightly `repo-checks` runs the audit |
 | unsafe-supply-4 | Fixed | #779 | read-only `build` job, separate `publish` job; release workflow not dispatched |
 | unsafe-supply-5 | Not changed | none | known, P-54 |

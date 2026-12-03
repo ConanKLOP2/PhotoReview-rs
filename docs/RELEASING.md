@@ -52,7 +52,8 @@ for the scripts. Set `CARGO_TARGET_DIR` to this worktree's target directory,
 
 ```powershell
 cargo build --release --locked -p pr-shell
-cargo test -p pr-shell --locked --test build_version_info --test build_res_writer --test exe_resources
+$env:PHOTOREVIEW_RS_RESOURCE_EXE = Join-Path $env:CARGO_TARGET_DIR 'release/PhotoReviewRs.exe'
+cargo test -p pr-shell --locked --test build_version_info --test build_res_writer --test exe_resources --test exe_dll_imports
 ./tools/fetch-release-native.ps1
 ./tools/fetch-release-native.ps1 -Verify
 ./tools/stage-release.ps1 -Version X.Y.Z

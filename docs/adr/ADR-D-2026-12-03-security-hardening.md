@@ -48,3 +48,11 @@ Why one file: all items answer findings of one review, [SECURITY-REVIEW-2026-12-
 
 - Forward pipe `FILE_FLAG_FIRST_PIPE_INSTANCE` (#781, `P-485`): this matches C#. According to a local .NET 10 probe reported in #781, `NamedPipeServerStreamAcl.Create` with one server instance already refuses an existing pipe, so the review's "same as C#" mark for `ipc-net-1` was inaccurate.
 - CI audit and release job split (#779, `P-484`): workflows only.
+
+## SH-6 Static imports from System32 only
+
+- PARITY row: `X-sec-dependent-load-flag`. Completes the "Not covered" line of SH-1 for the static imports of the exe (`unsafe-supply-2`, `P-483`).
+- Context: C# sets no such restriction. A release build of the Rust exe imported DLLs that are not KnownDLLs (for example `version.dll`, `winhttp.dll`, `uxtheme.dll`, `d2d1.dll`, `VCRUNTIME140.dll`), which the loader searched for in the application folder first.
+- Decision: `pr-shell/build.rs` links `PhotoReviewRs.exe` (every profile, MSVC) with `/DEPENDENTLOADFLAG:0x800` (`LOAD_LIBRARY_SEARCH_SYSTEM32`). The remaining bare-name run-time loads of `dwmapi.dll`, `shlwapi.dll`, `user32.dll` and `comctl32.dll` use `LoadLibraryExW` with the same flag; the `comctl32` version 6 redirection of the activation context still applies. `libraw.dll` and `turbojpeg.dll` are still loaded by absolute path with their own flags. `tests/exe_dll_imports.rs` fails when the flag is missing, when a static import outside the reviewed list appears, or when a delay load appears; the release workflow runs it on the shipped exe.
+- Consequence: a copy of a system DLL or of `vcruntime140.dll` placed beside the exe is no longer used. The release zip ships none, so the Visual C++ runtime must be installed in System32, as an installation of the zip already needed unless the user added a copy by hand.
+- Not covered: the dependencies of `libraw.dll` (`MSVCP140.dll`, `VCRUNTIME140_1.dll`; modules already loaded are reused) and bare-name loads made at run time by other modules (codecs, shell extensions, system DLLs) still search the application folder. `SetDefaultDllDirectories` is still not used. Windows versions older than 10 1607 ignore the flag.
