@@ -3,12 +3,7 @@
 //! Q-FMT-WEBP-HEIC router: a WebP/HEIC/HEIF path goes to the WIC decoder chain whatever backend the user picked, every
 //! other path to the inner decoder unchanged. Before any disk read it refuses (a) these formats while the
 //! `WebpHeicSupportEnabled` switch is off and (b) a format whose Windows codec is missing (logged ONCE per format per
-//! process). PARITY: see contracts/drafts-w4/W4-12c/contract.md.
-//!
-//! Target path: `crates/pr-imaging/src/webp_heic.rs` (lead adds `pub mod webp_heic;` to `lib.rs`).
-//!
-//! REQUIRES the W4-01c amendment A1 (see contract, Open questions 1): `DecodeError::not_supported_localized` and
-//! `DecodeError::missing_codec_localized` (a `UserText` closure riding on the `NotSupported` / `MissingCodec` variants).
+//! process). Contract: `contracts/W4-12c.md`.
 
 use std::fmt;
 use std::sync::Arc;
@@ -21,9 +16,8 @@ use pr_core::text::dotnet_path::get_file_name;
 use crate::decode_types::{DecodeRequest, DecodedImageView, ImageInfo};
 use crate::decoder_traits::{DecodeError, ImageDecoder, UserText};
 
-/// C# `WicCodecSupport` (lives in `Decoding/Wic/WicCodecAvailability.cs`, which is W4-11b). It is plain data and the
-/// router needs it, so the pure crate owns the type; W4-11b (`pr_platform_win::wic::availability`) produces it and must
-/// `use pr_imaging::webp_heic::WicCodecSupport` instead of defining its own (Open questions 2).
+/// C# `WicCodecSupport` (`Decoding/Wic/WicCodecAvailability.cs`). It is plain data and the router needs it, so the
+/// pure crate owns the type; `pr_platform_win::wic::availability` produces it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WicCodecSupport {
     /// A WIC decoder for the WebP container is registered.

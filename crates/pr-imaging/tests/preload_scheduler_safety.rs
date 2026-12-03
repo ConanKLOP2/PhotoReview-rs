@@ -2,8 +2,6 @@
 //! every decode start, cancellation drains the active workers before dispose returns, and a restart never reuses a
 //! cancelled lifetime.
 //!
-//! Red tests (W4-15b): they compile against the stub and fail through `todo!()` until the implementation lands.
-//!
 //! Test notes: C# `Task.Delay(10)` decodes become instant decodes (the assertions do not depend on the delay); the
 //! C# `Task.Delay(Infinite, ct)` decode becomes a gate that only the token releases (see `blocks_until_cancelled`).
 

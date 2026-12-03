@@ -12,8 +12,6 @@
 //! Hostile-input safe: the IFD chain is capped at [`MAX_IFD_COUNT`] and cycle-checked, and every failure is a
 //! [`RawHeaderError`] (`InvalidData`, or `Canceled`), never a panic. Pure parser: no file system, no clock, no `unsafe`.
 //! Header bytes come only through [`RawHeaderSource`], so the 8 MiB header budget of the source is honoured.
-//!
-//! Depends on W5-01 (types, traits, limits), W5-02 (`TiffHeaderNavigator`) and `pr_imaging::tiff` (W4-03a).
 
 use std::collections::HashSet;
 

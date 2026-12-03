@@ -5,16 +5,13 @@
 //! `preload-policy`, inputs in `tests/golden-inputs/preload-policy.json`).
 //!
 //! Port of `PhotoReview.Imaging/Preload/PreloadScheduler.cs` (policy half) and `Preload/IPreloadTarget.cs`.
-//! Red tests (W4-15a): `crates/pr-imaging/src/preload/{policy,target}.rs` are `todo!()`, so these tests compile against
-//! the stub and FAIL until the porter implements them.
 //!
 //! Documented skips and substitutions:
 //! - `PreloadSchedulerGapTests.DiagWorkerEnvironmentVariable_OverridesTheOption` reads the environment and builds a
 //!   scheduler: constructor concern, W4-15b.
 //! - The end-to-end `ViewerDecodeActive_*` start counts and `NoViewerDecode_StartsEveryWorker` count starts of a live
 //!   scheduler: W4-15b. Only the worker-limit rule itself is pinned here.
-//! - The golden `constants` section is checked inside the golden test, not in its own test, so that it cannot pass on
-//!   the stub by itself.
+//! - The golden `constants` section is checked inside the golden test, not in its own test.
 //! - JSON has no negative zero: golden case `f0/negative-zero` stores `0`; this test takes the sign from the case name.
 
 use std::cell::Cell;
@@ -637,8 +634,6 @@ fn delegate_probe_snapshot_is_the_constant_fifty_percent_and_sixteen_gib() {
     assert_eq!(snapshot.load_percent, 50);
     assert_eq!(snapshot.available_bytes, 16 * 1024 * 1024 * 1024);
 }
-
-// ---- repair round 1 -------------------------------------------------------------------------------------------------
 
 // .NET invariant "F0" of the non-finite doubles: `NaN`, `Infinity`, `-Infinity` (the sign is kept).
 #[test]

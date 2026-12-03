@@ -1,7 +1,7 @@
-//! Golden tests of W4-09 `cache::disk_store` (red, D21). Each case of `tests/golden/disk-cache-*.json` and
+//! Golden tests of W4-09 `cache::disk_store`. Each case of `tests/golden/disk-cache-*.json` and
 //! `cache-entry-failure.json` (C# oracle output at d92d6aae) is replayed against the Rust store. The file-system
 //! goldens run on a real temp folder per case (`#[cfg(windows)]`: locks, Read-only and creation times are Windows
-//! behaviour), are NOT ignored, and panic at the stub's `todo!()` until the porter lands the bodies.
+//! behaviour) and are NOT ignored.
 //!
 //! Comparison rules (contract "Rust golden test notes"): `<ROOT>` in logged messages stands for the case folder;
 //! a golden exception class maps to an `io::ErrorKind` class (`IOException` = any `io::Error` but

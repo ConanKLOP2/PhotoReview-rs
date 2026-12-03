@@ -1,4 +1,4 @@
-//! W5-02b adversarial verification tests (kept out of the commit).
+//! W5-02b adversarial verification tests.
 use pr_imaging_raw::jpeg_probe::{LossyFrame, try_read_lossy_frame};
 use pr_imaging_raw::{InMemoryRawHeaderSource, RawHeaderError, RawHeaderSource};
 

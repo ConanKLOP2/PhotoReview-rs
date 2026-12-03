@@ -5,7 +5,7 @@
 //! `tests/golden-inputs/navigation-pace.json`. The scheduler-level tests (`BurstPreloadSchedulerTests`,
 //! `PreloadSchedulerMutationTests`) and the order tests (`PreloadOrderDirectionTests`) belong to other units.
 //!
-//! Red pass (W4-06a): every test fails through the stub's `todo!()` bodies. The fake clock is an `Arc<AtomicI64>`
+//! The fake clock is an `Arc<AtomicI64>`
 //! shared with the pace, so a test advances time after the pace was built.
 
 use std::sync::Arc;
@@ -76,9 +76,7 @@ fn steps_with_gaps(gaps_ms: &[f64]) -> (NavigationPace, FakeClock) {
     (pace, clock)
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // NavigationPaceTests (BurstPreloadTests.cs)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: NavigationPaceTests.Direction_FollowsLastMove
 #[test]
@@ -185,9 +183,7 @@ fn viewer_start_delay() {
     assert_eq!(slow.get_viewer_start_delay(350.0), Duration::from_millis(100));
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // NavigationPaceMutationTests.cs (HotPath category; the same fake clock, rounded)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: NavigationPaceMutationTests.Record_StepAtExactlyMaxInterval_IsStillABurst
 #[test]
@@ -286,9 +282,7 @@ fn record_jump_or_pause_restarts_the_estimate() {
     assert_eq!(pace.get_lead(300.0), 3); // a fresh burst from the new position
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Rust-only
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// `NavigationPace::new()` (and `Default`) uses the monotonic `Instant` clock: a fresh pace moves forward and is calm.
 #[test]
@@ -302,9 +296,7 @@ fn default_pace_starts_forward_and_calm() {
     assert_eq!(via_default.direction(), 1);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden: tests/golden/navigation-pace.json (outputs) replayed from tests/golden-inputs/navigation-pace.json (ops)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// One result in the golden's shape: `direction` / `lead` carry an integer, `delay` carries milliseconds and ticks.
 #[derive(Debug, Clone, Copy, PartialEq)]

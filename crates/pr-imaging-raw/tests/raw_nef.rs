@@ -623,8 +623,7 @@ fn read_maker_note_exactly_eighteen_bytes_before_eof_reads_its_header() {
     );
 }
 
-/// `RawExif` is W5-11: the EXIF block of this reader is checked through `raw_exif::try_read_exif` (RED until W5-11 is
-/// merged; the `exif_blocks` assertions of the same golden cases are checked meanwhile).
+/// `RawExif` is W5-11: the EXIF block of this reader is checked through `raw_exif::try_read_exif`.
 #[test]
 fn read_ifds_after_128_kib_still_yields_exif_summary_via_raw_exif() {
     let case = golden_case("exif-block-ifds-after-128kib-grow-the-block");

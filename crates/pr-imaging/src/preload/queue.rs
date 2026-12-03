@@ -1,9 +1,7 @@
 //! The queue/priority half of C# `PreloadScheduler.RunPreloadSchedulerAsync` (C# baseline d92d6aae, lines 475-688):
 //! the order pass (rebuilt when the navigation, the direction/lead or the size calibration changed) and the per-candidate
 //! decision (window on the caller's thread, memory headroom, whole-folder fill limit, already queued, key lookup,
-//! already cached, busy back-off). Contract: `contracts/W4-15a.md` (draft `contracts/drafts-w4/W4-15a/contract.md`).
-//!
-//! Target path: `crates/pr-imaging/src/preload/queue.rs`.
+//! already cached, busy back-off). Contract: `contracts/W4-15a.md`.
 //!
 //! [`RunQueue`] is one run's state. It is single-threaded (`&mut self`) and `Send`: the run loop of W4-15b drives it,
 //! first on the caller's thread and then on the run's own thread. It never waits, never starts a worker and never
@@ -20,11 +18,11 @@ use pr_core::diagnostics::perf::PhotoReviewPerf;
 use pr_core::sync::CancelToken;
 use pr_core::text::ignore_case_key;
 
-use crate::cache_key::ImageCacheKey; // W4-01a
-use crate::decode_types::DecodeBox; // W4-01b
-use crate::preload_backoff::{PreloadBusyBackoff, PreviewSizeSampler}; // W4-06b
-use crate::preload_order::{PreloadOptions, build_preload_order}; // W4-05b
-use crate::ram_budget::{FolderEstimateCache, should_preload_whole_folder_estimate}; // W4-07a (pub(crate))
+use crate::cache_key::ImageCacheKey;
+use crate::decode_types::DecodeBox;
+use crate::preload_backoff::{PreloadBusyBackoff, PreviewSizeSampler};
+use crate::preload_order::{PreloadOptions, build_preload_order};
+use crate::ram_budget::{FolderEstimateCache, should_preload_whole_folder_estimate};
 
 use super::policy::{
     HeadroomProbeState, PreloadOutcome, Shape, fill_limit_reached, forget_unless_failed, format_paused_log,

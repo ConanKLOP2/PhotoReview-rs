@@ -1,7 +1,5 @@
 //! Port of `tests/PhotoReview.Imaging.Tests/PreloadSlowLinkViewerPriorityTests.cs` (C# baseline d92d6aae, 123 lines): while a
 //! viewer decode is in flight, a slow link (decode EWMA above 200 ms) allows one preload decode, a fast link the wider limit.
-//!
-//! Red tests (W4-15b): they compile against the stub and fail through `todo!()` until the implementation lands.
 
 mod common;
 

@@ -15,9 +15,9 @@ use std::ptr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicPtr, Ordering};
 
-use crate::decode_types::{PixelLease, PlatformImage, SourceBytes}; // W4-01b
-use crate::decoder_traits::{DecodeError, PlatformImageCodec}; // W4-01c
-use crate::pixels::PixelBuffer; // W4-16a: needs `is_disposed(&self) -> bool`
+use crate::decode_types::{PixelLease, PlatformImage, SourceBytes};
+use crate::decoder_traits::{DecodeError, PlatformImageCodec};
+use crate::pixels::PixelBuffer;
 
 /// `NativePixelMemory.Alignment`: 64 bytes (one cache line; enough for AVX-512 and for WIC/D2D).
 pub const ALIGNMENT: usize = 64;

@@ -7,8 +7,6 @@
 //! The entry FORMAT is W4-08b (`cache::preview_file`); quota prune, access touch and the temp sweep are W4-09
 //! (`cache::disk_store`). Like the C# class, this file uses the real file system (`std::fs` / W4-09 helpers) for the
 //! cache directory; sources go through the injected `FileSystem` / `SourceReader`.
-//!
-//! Target path: `crates/pr-imaging/src/service/disk.rs`.
 
 use std::collections::{HashMap, VecDeque};
 use std::error::Error;
@@ -444,8 +442,8 @@ impl ServiceInner {
         self.metrics.record_disk_cache_hit();
         self.disk_store.note_accessed(cache_path);
         if perf_on {
-            // DIVERGENCE (reported to the lead): C# passes `PathId(source path)`; this signature only has the cache path,
-            // so the event carries the id of the entry path until W4-14b hands the source path in.
+            // DIVERGENCE: C# passes `PathId(source path)`; this signature only has the cache path,
+            // so the event carries the id of the entry path.
             let path_id = perf::path_id(&cache_path.to_string_lossy());
             perf_log.disk_cache_read(PhotoReviewPerf::nav_context(), &path_id, perf::ms(started), file_bytes);
         }

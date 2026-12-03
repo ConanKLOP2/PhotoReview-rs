@@ -4,7 +4,6 @@
 //! `tests/golden-inputs/`, generated from .NET by `tools/oracle-cs`).
 //!
 //! Port of `PhotoReview.Imaging/PreloadWindow.cs`, `PreloadOrderService.cs` and `Preload/PreloadOptions.cs`.
-//! Red tests (W4-05b): they compile against the stub and fail through `todo!()` until the implementation lands.
 //!
 //! Documented skips:
 //! - `PreloadWindowTests.FromSettings_NullSettings_Throws`: a `&AppSettings` cannot be null (see the comment at the end).

@@ -13,9 +13,7 @@ use pr_imaging_raw::preview_selector::{is_adobe_rgb_exif, try_find_entry};
 use pr_imaging_raw::tiff_nav::{TiffEntry, read_tag_unsigned_array};
 use pr_imaging_raw::{RawHeaderError, RawHeaderSource};
 
-// ---------------------------------------------------------------------------------------------------------------------
 // tiff_nav: reference = the code before the refactor.
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug)]
 enum Answer {
@@ -270,9 +268,7 @@ fn asking_for_nothing_never_touches_the_source() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // preview_selector: reference = the C# text before the refactor.
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn u16_at(data: &[u8], offset: i64, little: bool) -> u16 {
     read_u16(data, i32::try_from(offset).unwrap_or(i32::MAX), little)

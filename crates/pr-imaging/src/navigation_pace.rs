@@ -10,7 +10,6 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 /// Ticks per second of the timestamp source (C# `Stopwatch.Frequency`, 10 000 000 on Windows).
-/// When merged this is `pr_core::time::TICKS_PER_SECOND`; kept local so the stub compiles alone.
 pub const TICKS_PER_SECOND: i64 = 10_000_000;
 
 /// Weight of the newest inter-key interval in the EWMA.
@@ -142,7 +141,7 @@ impl NavigationPace {
             return Duration::ZERO;
         }
         let ms = MAX_VIEWER_START_DELAY_MS.min(interval * 1.5);
-        // Open question 1 (contract): the golden keeps sub-millisecond ticks (49.5 ms = 495 000 ticks), so no
+        // The golden keeps sub-millisecond ticks (49.5 ms = 495 000 ticks), so no
         // round-to-ms. Truncate toward zero to a 100 ns tick, as .NET 10 `TimeSpan.FromMilliseconds(double)` does.
         let ticks = (ms * 10_000.0) as u64;
         Duration::from_nanos(ticks * 100)

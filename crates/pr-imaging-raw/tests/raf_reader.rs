@@ -1,4 +1,4 @@
-//! Red tests for W5-09 (`readers/raf.rs`): `RafContainerReader`, the Fujifilm RAF container reader (C# baseline d92d6aae,
+//! Tests for W5-09 (`readers/raf.rs`): `RafContainerReader`, the Fujifilm RAF container reader (C# baseline d92d6aae,
 //! `src/PhotoReview.Imaging.Raw/Raf/RafContainerReader.cs`). Ports the RAF parts of `Raw/RafSensorSizeTests`,
 //! `Raw/RafPreviewRangeTests`, `Raw/Tiff/Cr2ArwRafMutationGapTests`, `Raw/Cr3AndRafReaderTests`, `Raw/RawOrientationTests`,
 //! `Raw/Cr3AndRafCorpusTests`, the RAF row of `Robustness/RawContainerFuzzTests` and of `Robustness/BinaryReaderFuzzTests`.
@@ -10,8 +10,6 @@
 //! The C# `SyntheticRawBuilder` and `FixtureGenerator` are not ported as a whole: the layouts below are the ones pinned by the
 //! golden file (`raf-container`, layout `synthetic-default-1024x768`) and by `tests/golden-inputs` of `gen-inputs.js`
 //! (`jpegWithExif`), so the test bytes match the bytes the golden was produced from.
-//!
-//! Stub bodies are `todo!()`, so every test that reaches the reader fails until the implementation lands.
 
 use std::fs::File;
 use std::io;
@@ -29,9 +27,7 @@ use pr_imaging_raw::{
 use pr_test_support::golden::{self, bool_of, i64_of, repo_root, str_of};
 use serde_json::Value;
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Byte builders (port of the C# builders; layouts pinned by the goldens)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// `hex` -> bytes (the golden `hex` parts; ASCII hex, even length).
 fn hex(text: &str) -> Vec<u8> {
@@ -202,9 +198,7 @@ fn header_only() -> Vec<u8> {
     raf_header(0, 0, 0, 0)
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Reader helpers
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// Reads `bytes` through the in-memory header source with a fresh token.
 fn read_bytes(bytes: &[u8]) -> Result<RawContainerInfo, RawHeaderError> {
@@ -290,9 +284,7 @@ impl XorShift64 {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Corpus helpers (native tests). The folder is `PHOTOREVIEW_RAW_CORPUS`, else `<repo>/tests/fixtures/raw-corpus`.
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn corpus_dir() -> PathBuf {
     match std::env::var_os("PHOTOREVIEW_RAW_CORPUS") {
@@ -344,9 +336,7 @@ fn open_corpus(path: &Path) -> SourceRawHeaderSource {
     SourceRawHeaderSource::from_stream(Box::new(file)).unwrap_or_else(|e| panic!("source {}: {e}", path.display()))
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden helpers
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn i32_of(value: &Value, key: &str) -> i32 {
     i32::try_from(i64_of(value, key)).unwrap_or_else(|_| panic!("{key} does not fit i32: {value}"))
@@ -493,9 +483,7 @@ fn assert_previews_match(info: &RawContainerInfo, case: &Value, context: &str) {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Goldens
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// `raf-container`: every case is built from its parts, read through `InMemoryRawHeaderSource`, and compared field by field.
 #[test]
@@ -611,9 +599,7 @@ fn golden_raf_corpus() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Ported: RafSensorSizeTests (C#: Raw/RafSensorSizeTests.cs)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: RafSensorSizeTests.Read_CroppedAndFullRecords_PrefersCroppedSize
 #[test]
@@ -709,9 +695,7 @@ fn check_corpus_raf_size(camera: &str, width: i32, height: i32) {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Ported: RafPreviewRangeTests (C#: Raw/RafPreviewRangeTests.cs)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// `Full` of `RafPreviewRangeTests`: the full readout record (tag 0x0100, height 4032, width 6160).
 const FULL: (u16, u16, u16) = (0x0100, 4032, 6160);
@@ -792,9 +776,7 @@ fn read_raw_image_size_width_4284_is_widened_to_4287_like_libraw() {
     assert_eq!(size_of(&info), (4287, 2856));
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Ported: Cr2ArwRafMutationGapTests, RAF section (C#: Raw/Tiff/Cr2ArwRafMutationGapTests.cs)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: Cr2ArwRafMutationGapTests.RafCanRead_ExactlySixteenByteMagic_IsAcceptedAndFifteenIsNot
 #[test]
@@ -936,9 +918,7 @@ fn read_raf_cropped_size_is_used_only_when_it_fits_inside_the_full_readout() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Ported: Cr3AndRafReaderTests, RAF half (C#: Raw/Cr3AndRafReaderTests.cs)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: Cr3AndRafReaderTests.RafReader_Synthetic_CanReadPreview (the registry half goes to W5-11: here `can_read` directly)
 #[test]
@@ -956,9 +936,7 @@ fn raf_reader_synthetic_can_read_preview() {
     assert_eq!(info.previews[0].length, i64::try_from(jpeg.len()).expect("fits"));
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Ported: RawOrientationTests, RAF half (C#: Raw/RawOrientationTests.cs)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: RawOrientationTests.RafReader_EmbeddedJpegExifOrientation_IsReported (theory rows 3, 6, 8; the JPEG is built in the test)
 #[test]
@@ -1108,9 +1086,7 @@ fn raf_and_rw2_corpus_file_rewritten_orientation_is_reported_by_container_reader
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Ported: Cr3AndRafCorpusTests, RAF half (C#: Raw/Cr3AndRafCorpusTests.cs)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: Cr3AndRafCorpusTests.AllCorpusCr3AndRafSamples_CanBeParsed (RAF half; the CR3 half is W5-10)
 #[test]
@@ -1138,11 +1114,9 @@ fn all_corpus_raf_samples_can_be_parsed() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Ported: RawContainerFuzzTests.Fuzz_RafContainerReader_Robust and the RAF row of
 // BinaryReaderFuzzTests.Fuzz_RawContainerReaders_FailOnlyCleanly (C#: Robustness/*.cs). A self-contained twin of the shared
 // fuzz harness: deterministic, no `rand`, bounded.
-// ---------------------------------------------------------------------------------------------------------------------
 
 const FUZZ_ITERATIONS: usize = 20_000;
 const HEADER_BUDGET_BYTES: i64 = 8 * 1024 * 1024;
@@ -1284,9 +1258,7 @@ fn fuzz_raf_container_reader_fails_only_cleanly_on_every_truncation() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // New tests that pin what C# only implies (contract W5-09, "Tests to write" item 4)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: (implied by the C# reader never observing its CancellationToken) read_ignores_a_cancelled_token
 #[test]

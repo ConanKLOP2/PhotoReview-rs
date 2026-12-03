@@ -1,5 +1,5 @@
 //! Port of `PhotoReview.Imaging/Decoding/ImageDecoderFactory.cs` (C# baseline d92d6aae, 99 lines). Contract:
-//! `contracts/W4-12a.md`. Target path: `crates/pr-imaging/src/factory.rs` (lead adds `pub mod factory;` to `lib.rs`).
+//! `contracts/W4-12a.md`.
 //!
 //! INV-12: a non-Wpf backend is wrapped in the WPF fallback; the `Wpf` slot is always served; an unregistered backend
 //! still decodes (warning + Wpf slot). Each backend's decoder is built ONCE (providers and decorator run once, even under
@@ -18,7 +18,7 @@ use pr_core::model::enums::DecoderBackend;
 use pr_core::model::serde_ext::LenientEnum;
 
 use crate::decoder_traits::{ImageDecoder, ImageDecoderFactory};
-use crate::fallback::FallbackImageDecoder; // W4-12b
+use crate::fallback::FallbackImageDecoder;
 
 /// A decoder provider (C# `Func<IImageDecoder>`). The Wpf provider is called once per non-Wpf backend built, as in C#
 /// (see the contract). Must be cheap and must not call back into the factory.

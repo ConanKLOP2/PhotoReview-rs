@@ -1,7 +1,7 @@
-//! Red tests for `pr_imaging::pixel_memory` (W4-16b). Ports of C# `PixelBufferLifetimeTests` (live count and finalizer),
+//! Tests for `pr_imaging::pixel_memory` (W4-16b). Ports of C# `PixelBufferLifetimeTests` (live count and finalizer),
 //! the alignment line of `PixelBufferTests.Allocate_ReportsGeometryAndLayout`, the `PixelBufferImageCodecTests` codec
 //! part, and the goldens `native-memory`, `readonly-memory-stream` and `pixel-codec` (C# baseline d92d6aae).
-//! Contract: `contracts/W4-16b.md`. Every test fails through the stub's `todo!()` until the porter writes the bodies.
+//! Contract: `contracts/W4-16b.md`.
 //!
 //! The live count is process-wide and the test harness runs tests on several threads: every test that allocates holds
 //! [`guard`], so counts read as deltas are exact. Helpers never take the guard (no re-entrant locking).

@@ -2,8 +2,6 @@
 //! limits while the viewer decodes, constructor wiring, Cancel/IsIdle/NotifyNavigation, lifetime bookkeeping, the
 //! caller-thread window, the whole-folder fill limit, the headroom cache and the failure paths of one candidate.
 //!
-//! Red tests (W4-15b): they compile against the stub and fail through `todo!()` until the implementation lands.
-//!
 //! Test notes: the C# synchronous prefix (`Started.Count` right after `PreloadAroundAsync`) becomes a guarded wait for
 //! the number of starts the test expects (`wait_started_count`); the C# `ArgumentNullException` for a null probe has no
 //! Rust twin (the type forbids it, see the constructor doc); `StartedCount`/`KeyThread`/`PreloadThread` read the fake.

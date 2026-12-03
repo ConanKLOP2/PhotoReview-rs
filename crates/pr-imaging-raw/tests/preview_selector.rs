@@ -1,4 +1,4 @@
-//! Red tests for W5-11b `PreviewSelector` (`preview_selector.rs`, C# baseline d92d6aae `src/PhotoReview.Imaging.Raw/PreviewSelector.cs`).
+//! Tests for W5-11b `PreviewSelector` (`preview_selector.rs`, C# baseline d92d6aae `src/PhotoReview.Imaging.Raw/PreviewSelector.cs`).
 //!
 //! Ports every test named in `contracts/W5-11b.md`:
 //! * `Raw/PreviewSelectorMutationGapTests.cs` (all), `Raw/PreviewSelectorUnknownSizeTests.cs` (all 7),
@@ -13,13 +13,10 @@
 //!   and `adobe-rgb-exif.json` (61). The golden files carry their inputs; the bytes are rebuilt from `parts`.
 //!
 //! Documented skips (not ported here): `SelectPreview_NoJpegPreviewKind_FallsBackToTheFirstPreview` (the Rust
-//! `EmbeddedPreviewKind` has one variant, contract deviation (c)); the three `Corpus_*` tests, which go to
-//! `tests/preview_selector_corpus.rs` (contract Open question 1: the lead hands them to the last of W5-11a / W5-12 to merge);
+//! `EmbeddedPreviewKind` has one variant, contract deviation (c)); the three `Corpus_*` tests (contract Open question 1);
 //! `RawDecoder_ReadInfoOnRafWithSofPastSixtyFourKiB_ReturnsTheJpegDimensions` (W5-12).
 //!
 //! Rust-only tests (no C# twin, contract "New Rust tests") are marked as such.
-//!
-//! Stub bodies are `todo!()`, so every test that reaches the selector fails until the porter fills them in.
 
 use std::io;
 

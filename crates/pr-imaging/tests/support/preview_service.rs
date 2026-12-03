@@ -1,4 +1,4 @@
-//! Shared fakes of the W4-14 preview service tests (W4-14a owns this file; W4-14b and W4-14c tests include it too).
+//! Shared fakes of the W4-14 preview service tests.
 //! Included from each test crate with `mod support { pub mod preview_service; }`.
 //!
 //! Never WIC and never a real decoder: [`FakeDecoder`] scripts every answer per file name, [`PixelsCodec`] is the
@@ -380,16 +380,6 @@ impl DecodeThreadSpawner for RecordingSpawner {
 }
 
 // ---- images ---------------------------------------------------------------------------------------------------------
-
-/// A fully opaque `w x h` image over pixel data (`Bgr32`, every byte 255).
-pub fn opaque_image(width: i32, height: i32) -> PreviewImage {
-    image_with_layout(width, height, PixelLayout::Bgr32, 255)
-}
-
-/// A `w x h` image with alpha 0 everywhere (`Pbgra32`, all bytes 0).
-pub fn transparent_image(width: i32, height: i32) -> PreviewImage {
-    image_with_layout(width, height, PixelLayout::Pbgra32, 0)
-}
 
 fn image_with_layout(width: i32, height: i32, layout: PixelLayout, fill: u8) -> PreviewImage {
     let mut pixels = PixelBuffer::allocate(width, height, layout).expect("test image buffer");

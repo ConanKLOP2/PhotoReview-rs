@@ -1,8 +1,6 @@
 //! Port of `PhotoReview.Imaging/Preload/IPreloadTarget.cs` (C# baseline d92d6aae, 38 lines) and of the public
 //! `DelegateMemoryProbe` class at the end of `Preload/PreloadScheduler.cs` (lines 960-966). Contract:
-//! `contracts/W4-15a.md` (draft: `contracts/drafts-w4/W4-15a/contract.md`). PARITY I-11.
-//!
-//! Target path: `crates/pr-imaging/src/preload/target.rs`.
+//! `contracts/W4-15a.md`. PARITY I-11.
 //!
 //! [`PreloadTarget`] is the seam between the preload scheduler (W4-15b) and the preview cache that it warms
 //! (`PreviewImageService`, W4-14, implements it; tests use fakes). Every method is BLOCKING (R0003: no async runtime);
@@ -19,8 +17,8 @@ use pr_core::catalog::types::CatalogEntry;
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::PathError;
 
-use crate::cache_key::{CacheKeyError, ImageCacheKey}; // W4-01a
-use crate::decoder_traits::DecodeError; // W4-01c
+use crate::cache_key::{CacheKeyError, ImageCacheKey};
+use crate::decoder_traits::DecodeError;
 
 /// Why the target could not build a cache key (the exceptions C# `GetCurrentCacheKey` can throw).
 ///

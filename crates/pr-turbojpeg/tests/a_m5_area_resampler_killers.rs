@@ -89,12 +89,10 @@ fn display_of_a_buffer_error_is_the_buffer_errors_own_text() {
     assert_eq!(ResizeError::Buffer(inner).to_string(), expected);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // `resize` against an independent, naive reference (exact rational area averaging with `i128`, O(source x target)): every output
 // channel is `(sum(value * overlap_x * overlap_y) + total / 2) / total`, `total = sw * sh`, alpha 0xFF. The reference shares no
 // code with the table / streaming accumulators of `resize_core`. The call runs on a worker thread awaited with `recv_timeout`
 // (the mutants of `resize_core`'s row loops otherwise spin until the harness times out).
-// ---------------------------------------------------------------------------------------------------------------
 
 fn source_pixels(sw: usize, sh: usize, seed: u32) -> Vec<u8> {
     let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(12_345);

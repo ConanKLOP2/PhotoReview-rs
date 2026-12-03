@@ -1,12 +1,11 @@
-//! Port of `PhotoReview.Imaging.Raw/RawExif.cs` (C# baseline d92d6aae). Target: `crates/pr-imaging-raw/src/raw_exif.rs`.
+//! Port of `PhotoReview.Imaging.Raw/RawExif.cs` (C# baseline d92d6aae).
 //!
 //! Builds one [`ExifSummary`] from the EXIF blocks a container reader found ([`RawContainerInfo::exif_blocks`]), reading the
 //! block bytes through the bounded [`RawHeaderSource`] (no whole-file read, RAW-15). Never panics and never returns an error:
 //! a block that cannot be read only clears the `complete` flag, so the caller does not remember a `None` summary as
 //! "this file has no EXIF".
 //!
-//! Depends on W5-01a (`RawContainerInfo`, `limits`), W5-01b (`ExifBlock`, `RawHeaderSource`) and the merged W4-03b/W4-04a
-//! (`pr_imaging::exif_parser`, `pr_imaging::exif_summary`). Pinned by `tests/golden/raw-exif.json`.
+//! Pinned by `tests/golden/raw-exif.json`.
 
 use pr_imaging::exif_parser::{try_parse_jpeg, try_parse_tiff_block_with};
 use pr_imaging::exif_summary::ExifSummary;

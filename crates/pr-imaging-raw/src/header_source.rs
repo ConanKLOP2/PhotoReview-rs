@@ -13,7 +13,6 @@ use std::path::Path;
 
 use pr_core::abstractions::{ReadSeek, SourceReadPriority, SourceReader};
 
-// Defined by W5-01b (`crate::contracts`, re-exported at the crate root by the lead).
 use crate::formats::limits::MAX_HEADER_BYTES;
 use crate::{RAW_HEADER_BLOCK_SIZE, RawHeaderError, RawHeaderSource};
 

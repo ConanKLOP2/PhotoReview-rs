@@ -2,8 +2,6 @@
 //! that need the scheduler shell: the diagnostic worker environment variable and the pause log. (`InPreloadWindow_Boundaries`
 //! is the pure rule of W4-15a, `policy::in_preload_window`.)
 //!
-//! Red tests (W4-15b): they compile against the stub and fail through `todo!()` until the implementation lands.
-//!
 //! Test notes: the C# reflection read of `_workerCount` becomes [`PreloadScheduler::worker_count`]; the process
 //! environment is never mutated: the variable is injected through `PreloadSchedulerDeps::env_lookup` (`Setup::env`).
 

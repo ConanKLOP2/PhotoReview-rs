@@ -109,9 +109,7 @@ fn construct(case: &Value) -> DecodeError {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Golden: tests/golden/decoder-exceptions.json (oracle-cs decoder-exceptions, 15 cases)
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn decoder_exceptions_golden_matches_dotnet() {
@@ -163,9 +161,7 @@ fn decoder_exceptions_golden_matches_dotnet() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Rust-only tests for the mapping and message rules (contracts/W4-01c.md semantics notes 4, 5, 6).
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn default_messages_are_the_three_csharp_constants() {
@@ -235,9 +231,7 @@ fn decode_error_is_a_std_error_whose_source_is_the_io_cause_only() {
     assert!(std::error::Error::source(&DecodeError::busy()).is_none());
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Compile-time seam checks: the traits are object safe and Send + Sync (semantics note 9).
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn decoder_seams_are_object_safe_and_send_sync() {
@@ -249,11 +243,9 @@ fn decoder_seams_are_object_safe_and_send_sync() {
     assert_send_sync::<DecodeError>();
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Amendment A1 (localized sentence, UI text at display time) and the WithSourceBytes wrapper of A2. Rust-only.
 // The source-bytes round trip (`attach_source_bytes` -> `source_bytes`) needs the W4-01b bodies of
 // `DecodeFailureSourceBytes::attach/try_get` and is tested with W4-01b / W4-12b, not here.
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn localized_not_supported_describes_with_the_closure_and_keeps_the_english_message() {

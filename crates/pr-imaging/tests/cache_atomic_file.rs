@@ -6,9 +6,7 @@
 //!
 //! Port of `PhotoReview.Imaging/Caching/AtomicCacheFile.cs` (C# baseline d92d6aae).
 //!
-//! Red phase (W4-08a): the bodies in `crates/pr-imaging/src/cache/atomic_file.rs` are `todo!()`, so these tests compile
-//! against the stub and FAIL until the porter implements the unit. They use real files inside a `TempRoot` (removed on
-//! drop), so none is `#[ignore]`d.
+//! The tests use real files inside a `TempRoot` (removed on drop), so none is `#[ignore]`d.
 //!
 //! Documented mappings (contract W4-08a, "Type mapping"):
 //! - C# `OperationCanceledException` is `AtomicWriteError::Canceled`.
@@ -34,9 +32,7 @@ use serde_json::Value;
 
 const GOLDEN: &str = "atomic-cache-file";
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Helpers
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// Lower-case hex of `bytes` (the golden tree format).
 fn to_hex(bytes: &[u8]) -> String {
@@ -206,9 +202,7 @@ fn run_step(root: &TempRoot, golden_step: &Value, input_step: &Value, case: &str
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Ports of the C# tests
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: CacheTempFileAndDiskProbeTests.AtomicCacheFileWriteAsync_PreExistingTempPath_FailsAndLeavesNoCacheEntry
 #[test]
@@ -328,9 +322,7 @@ fn write_atomic_cancelled_during_payload_publishes_nothing() {
     assert!(!cache.exists(), "nothing published");
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden-driven tests (tests/golden/atomic-cache-file.json)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn golden_atomic_cache_file_every_case_matches_csharp() {
@@ -365,9 +357,7 @@ fn golden_atomic_cache_file_every_case_matches_csharp() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Extra tests (contract W4-08a, "Done when")
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn temporary_path_for_appends_guid_and_tmp_suffix() {
@@ -457,10 +447,6 @@ fn write_atomic_temp_override_in_a_missing_folder_fails_not_found() {
         "the override's folder must not be created"
     );
 }
-
-// ---------------------------------------------------------------------------------------------------------------------
-// Repair round 1 (verifier findings)
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn tmp_files(dir: &Path) -> usize {
     fs::read_dir(dir)
@@ -563,9 +549,7 @@ fn atomic_write_error_display_and_source() {
     assert_eq!(io_error.source().unwrap().to_string(), "boom");
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Repair round 3: long paths (C# `Path.GetFullPath` makes any path long-path capable; `MoveFileExW` alone is not)
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn tmp_count_in(dir: &Path) -> usize {
     tmp_files(dir)
