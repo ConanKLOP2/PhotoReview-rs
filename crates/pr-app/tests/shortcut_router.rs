@@ -5,7 +5,7 @@
 //! golden tests over `tests/golden/shortcut-router.json` (9 600 resolve cases, 4 sequences) and its input
 //! `tests/golden-inputs/shortcut-router.json`. Expected values come from the oracle only; this file never copies them into code.
 //!
-//! Every test fails through `todo!()` until the bodies land. A Theory is one test here: its rows run in a loop, and the
+//! A Theory is one test here: its rows run in a loop, and the
 //! assertion message names the row.
 //!
 //! Adaptation (documented): `ReviewCommand::action_index` is `i32` with `-1` for "none" (the merged W8-05a shape), so the
@@ -111,9 +111,7 @@ fn golden_open_in_default_editor_shortcut_scenarios_and_auto_repeat_table() {
     assert_eq!(actual, cases[13]);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Helpers
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// C# `new ShortcutRouter(settings)`.
 fn router_for(settings: &AppSettings) -> ShortcutRouter {
@@ -222,9 +220,7 @@ fn shortcut_at(settings: &AppSettings, index: i32) -> &str {
     &settings.actions[position].shortcut
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // ShortcutRouterTests.cs (41 methods)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: ShortcutRouterTests.Fullscreen_ResolvesToFullscreen (Theory, 2 rows: plain F11; System with SystemKey F11 + Alt)
 #[test]
@@ -840,9 +836,7 @@ fn compare_nothing_to_toggle_does_not_fall_through_to_a_lower_priority_command_o
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // MoveCopyShortcutRouterTests.cs (7 methods)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// C# `MoveCopyShortcutRouterTests.Resolve(router, key, modifiers, hasImage)`.
 fn resolve_move_copy(
@@ -987,9 +981,7 @@ fn default_bindings_keep_resolving_to_their_own_commands() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // RefreshShortcutRouterTests.cs (4 methods)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: RefreshShortcutRouterTests.Refresh_DefaultKeyR_ResolvesOnlyWithAnImage
 #[test]
@@ -1039,9 +1031,7 @@ fn refresh_ignores_auto_repeat() {
     assert!(ReviewCommandType::Refresh.ignores_auto_repeat());
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Rust-only tests (`// new:`)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // new: an empty router (C# `new ShortcutRouter()`) still closes the window on Escape, and binds nothing else.
 #[test]
@@ -1121,9 +1111,7 @@ fn rebuild_drops_every_stale_binding_and_action() {
     assert_eq!(cmd.action_index, 0);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden tests (`tests/golden/shortcut-router.json`, inputs in `tests/golden-inputs/shortcut-router.json`)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// The golden input file (fixtures, states, key pairs, sequences). Read-only.
 fn golden_inputs() -> Value {
@@ -1354,9 +1342,7 @@ fn golden_shortcut_router_sequence() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // UI/UX batch b2 (deliberate divergences from C#, no C# test): #23 modifiers, #26 main-row zoom keys
-// ---------------------------------------------------------------------------------------------------------------------
 
 // UI/UX finding #23: a Ctrl or Alt chord of a binding on a letter or digit key is not that binding (Ctrl+C is not Compare, Ctrl+W is not Fit width).
 #[test]

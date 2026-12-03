@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! W9-RENAME-MUTATION-2 killers: tests added for cargo-mutants survivors of the rename coordinator path
 //! (`file_actions/actions.rs` rename functions, `viewmodels/main/rename.rs`, `presenters/rename_prompt.rs`).
 //! Each test names the mutant it kills. Everything runs on fakes (FakeFileSystem, FakeRecycleBin, TempRoot paths).
@@ -187,7 +186,6 @@ struct RenameEnv {
     worker: Arc<ManualPort>,
     controller: FileActionController,
     undo: Arc<Mutex<UndoService>>,
-    move_observations: Arc<Mutex<Vec<(i64, i64, usize)>>>,
     tweaks: Arc<Tweaks>,
     undo_fail_at: Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -295,7 +293,6 @@ impl RenameEnv {
             worker,
             controller,
             undo,
-            move_observations,
             tweaks,
             undo_fail_at,
         }
@@ -309,10 +306,6 @@ impl RenameEnv {
         let path = self.path(name);
         self.fs.add_file_at(&path, b"rename fixture", self.fake_clock.utc_now());
         path
-    }
-
-    fn exists(&self, name: &str) -> bool {
-        self.fs.file_exists(Path::new(name))
     }
 
     fn load(&mut self, names: &[&str], current: usize) -> Vec<String> {
@@ -377,14 +370,6 @@ impl RenameEnv {
         };
         assert_eq!(start, FileActionStep::Pending);
         self.deliver_worker()
-    }
-
-    fn finish_present(&mut self) -> FileActionStep {
-        let mut cx = FileActionCx {
-            catalog: &mut self.catalog,
-            sink: &mut self.sink,
-        };
-        self.controller.on_present_finished(&mut cx, false)
     }
 }
 

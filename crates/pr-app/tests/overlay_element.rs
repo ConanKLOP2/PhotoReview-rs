@@ -1,14 +1,10 @@
-//! Red tests (W8-15a, test porter) for `pr_app::overlay::element` and the host surface in `pr_app::overlay::contracts`:
+//! Tests (W8-15a) for `pr_app::overlay::element` and the host surface in `pr_app::overlay::contracts`:
 //! `ElementBase`, the `ElementNode` template (`measure`, `arrange_in`), the blanket `OpacityTarget` / `OverlayElement`
 //! impls, `OverlayThickness`, the alignments, and the `OverlayLayoutContext` / `Easing` value types.
 //!
 //! Port of `PhotoReview.Shell.Tests/Overlay/OverlayLayoutTests.cs` (two collapse tests, leaf form; baseline `d92d6aae`,
 //! the C# repo at `C:/MyProjects/PhotoReview`) plus F tests written from the doc comments of `OverlayElement.cs` (no C# twin,
 //! marked "New test"). Contract: `contracts/W8-15a.md`, traps T1 to T5.
-//!
-//! Every test calls a stub that still ends in `todo!()` (directly or through the template), so the tests fail until the
-//! porter fills the bodies of `overlay::element` and `overlay::contracts`. Two value-only tests (`layout_context_debug...`,
-//! `easing_discriminants...`) reach real code only at the edge and still need the stub's `Debug`/`todo!()` to pass.
 //!
 //! `FixedBox` is the test leaf: it implements `ElementNode` only. Its content size is fixed, or its width echoes the
 //! `available` width when built with `echo`. `RecordingDraw` records opacity pushes and fills (with the opacity in effect).

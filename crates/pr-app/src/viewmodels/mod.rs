@@ -1,4 +1,4 @@
-//! View models (lead-owned index).
+//! View models.
 
 pub mod compare;
 pub mod format;

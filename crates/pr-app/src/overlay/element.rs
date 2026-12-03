@@ -49,7 +49,7 @@ pub(crate) fn net_max(a: f64, b: f64) -> f64 {
     }
 }
 
-/// Construction failure of an element (lead decision D-W8B1-2: W8-15c takes `Result`, W8-15a proposed a panic).
+/// Construction failure of an element (decision D-W8B1-2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ElementError {
     /// C# `ArgumentException` for an empty element id.
@@ -234,7 +234,7 @@ impl ElementBase {
 ///
 /// `Debug` is a supertrait so that `Box<dyn ElementNode>` (children of `LayerElement`) is `Debug`.
 pub trait ElementNode: Debug {
-    /// Downcast support for typed child access (lead decision D-W8B1-2: required by W8-15d `PanelElement::child`).
+    /// Downcast support for typed child access (decision D-W8B1-2: required by `PanelElement::child`).
     fn as_any(&self) -> &dyn std::any::Any;
 
     /// Mutable twin of [`ElementNode::as_any`].

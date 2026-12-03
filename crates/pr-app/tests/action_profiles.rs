@@ -1,4 +1,4 @@
-//! Red tests for `pr_app::presenters::action_profiles` (W8-10a, contract `contracts/W8-10a.md`): the bodies are `todo!()`.
+//! Tests for `pr_app::presenters::action_profiles` (W8-10a, contract `contracts/W8-10a.md`).
 //! Presenter and static checks; the import/export part is in `action_profiles_io.rs`. Golden `action-profiles` (38 cases).
 
 mod presenters_support;

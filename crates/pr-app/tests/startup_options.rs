@@ -51,8 +51,7 @@ fn process_env_reads_an_unset_variable_as_none() {
     assert_eq!(ProcessEnv.var("PHOTOREVIEW_RS_TEST_UNSET_W8_17D_6E99431B"), None);
 }
 
-// Lane D killers (options.rs:41 `ProcessEnv::var` -> None, options.rs:72 `from_process` -> Default::default()).
-// Read-only: `PATH` is set on every machine that can run cargo, and the process environment is never changed.
+// `ProcessEnv::var` and `from_process` read the real environment. Read-only: `PATH` is set on every machine that can run cargo, and the process environment is never changed.
 #[test]
 fn process_env_reads_a_set_variable() {
     let expected = std::env::var_os("PATH").map(|v| v.to_string_lossy().into_owned());

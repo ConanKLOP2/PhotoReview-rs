@@ -1,6 +1,6 @@
 //! Port of `PhotoReview.App.Shared/Coordinators/FolderLoadCoordinator.cs` lines 270 to 345 and 470 to 544: the late Explorer
 //! order (second half of `LoadAsync`), the `catch`/`finally` blocks, `PendingOrder` and `Dispose`
-//! (contract `contracts/W8-07b.md`). Target: `coordinators::folder_load::reload`.
+//! (contract `contracts/W8-07b.md`).
 //!
 //! The plan names this unit "reload", but the baseline has no reload method: a reload is another `load` call
 //! (`IDuplicateCleanupSink::reload_folder` forwards to `open_folder`). Nothing here starts a load.

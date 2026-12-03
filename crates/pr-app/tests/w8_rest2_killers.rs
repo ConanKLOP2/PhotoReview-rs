@@ -1,4 +1,4 @@
-//! Mutation killers for lane cl-rest2 (report `docs/reviews/CL-REST2-2026-10-30.md`). Fakes and `TempRoot` only; no real Recycle Bin, no GUI.
+//! Mutation killers (report `docs/reviews/CL-REST2-2026-10-30.md`). Fakes and `TempRoot` only; no real Recycle Bin, no GUI.
 //! The wait is a bounded `yield_now` poll (no sleeps) because `dispose` deletes the scratch directory on a background thread.
 
 mod support {

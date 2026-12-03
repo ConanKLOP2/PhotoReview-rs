@@ -1,4 +1,4 @@
-//! Red tests for W8-08a. Each assertion describes the C# behavior or a contract decision.
+//! Tests for W8-08a. Each assertion describes the C# behavior or a contract decision.
 
 mod file_action_fakes;
 #[path = "support/main_vm.rs"]

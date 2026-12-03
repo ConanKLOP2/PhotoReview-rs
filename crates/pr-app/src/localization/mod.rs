@@ -1,4 +1,4 @@
-//! Localization service and export (lead-owned index).
+//! Localization service and export.
 
 pub mod export;
 pub mod language_options;

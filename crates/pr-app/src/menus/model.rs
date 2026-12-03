@@ -2,8 +2,8 @@
 //! and the build context of the right-click menu. Pure data: no window, no `windows` crate. The Win32 host that shows
 //! the model is `pr_platform_win::shell_menus` (W8-14e/W8-14f).
 //!
-//! Unit W8-02a. Contract: `contracts/W8-02a.md`. Complete in the stub (types only, no `todo!()`); the porter may add
-//! derives or doc text but must keep names, field order and types, because the golden and the builder depend on them.
+//! Unit W8-02a. Contract: `contracts/W8-02a.md`. Names, field order and types must match the contract: the golden and
+//! the builder depend on them.
 
 use pr_core::settings::app_settings::AppSettings;
 

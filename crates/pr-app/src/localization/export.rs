@@ -3,7 +3,7 @@
 //! (English keys still untranslated), `_notes` (translator context from `en.notes.json`), then every English key once
 //! (untranslated first, English text; then translated, current text).
 //!
-//! Unit W8-04b. Contract: `contracts/W8-04b.md` (after merge: `contracts/W8-04b.md`).
+//! Unit W8-04b. Contract: `contracts/W8-04b.md`.
 //! Files are written under `%LOCALAPPDATA%\PhotoReviewRs\Languages` (R0002), never into the C# app's folders.
 //! No `unsafe`, no `windows` crate (pure module of `pr_app`).
 
@@ -330,9 +330,7 @@ pub(crate) fn read_catalogs(dir: &Path, code: &str) -> io::Result<Vec<LanguageCa
     Ok(found)
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // helpers
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// True for an English key `X.one` whose `X.other` English also has (C# `IsUnusedOneForm`).
 fn is_unused_one_form(key: &str, english: &LanguageCatalog) -> bool {
@@ -401,9 +399,7 @@ fn decode_utf32(bytes: &[u8], unit: fn([u8; 4]) -> u32) -> String {
         .collect()
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // writer (T3: the order of members is written by hand, `serde_json::Map` sorts keys)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// The shapes the export writes: a string, an array of strings, or an object (members in order).
 enum Json {
@@ -859,10 +855,8 @@ const ESCAPED_BMP_RANGES: &[(u32, u32)] = &[
     (0xFFFE, 0xFFFF),
 ];
 
-// ---------------------------------------------------------------------------------------------------------------------
 // lenient reader for en.notes.json (T4, open question 1: comments and trailing commas as `JsonDocument.Parse` with
 // `CommentHandling.Skip` and `AllowTrailingCommas`)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// `JsonDocumentOptions.MaxDepth` default.
 const MAX_NOTES_DEPTH: usize = 64;

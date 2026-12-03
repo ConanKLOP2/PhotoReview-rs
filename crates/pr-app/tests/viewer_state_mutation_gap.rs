@@ -1,4 +1,4 @@
-//! Red tests (W8-06a, test porter) for `pr_app::viewmodels::viewer_state`: sections B and C of `contracts/W8-06a.md`.
+//! Tests (W8-06a) for `pr_app::viewmodels::viewer_state`: sections B and C of `contracts/W8-06a.md`.
 //!
 //! Section B: all of `tests/PhotoReview.App.Tests/ViewModels/ViewerStateMutationGapTests.cs` (Stryker boundary and guard pins:
 //! zero and unknown sizes, viewport readings at or below 1 DIP or non-finite, the DPI plausibility range, and which readings
@@ -7,8 +7,6 @@
 //!
 //! The C# `Fitted(...)` helper is `fitted` here: `set_source_size` then `update_viewport`. Setter properties (`state.MaxImageWidth =
 //! x`) are the raw setters `set_max_image_width` and friends, which do not clamp or touch the Fit axis (contract D-06a-3).
-//!
-//! Every test fails through `todo!()` until the bodies land.
 
 use pr_app::viewmodels::viewer_state::{
     MAX_STEP_ZOOM, MIN_STEP_ZOOM, ViewerProperty, ViewerState, calculate_display_size, calculate_step_zoom,

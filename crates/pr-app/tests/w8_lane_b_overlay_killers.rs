@@ -1,4 +1,4 @@
-//! Killer tests for surviving mutants in the overlay Display impls (lane B).
+//! Killer tests for surviving mutants in the overlay Display impls.
 
 use pr_app::overlay::animator::AnimatorError;
 use pr_app::overlay::frame_delay::FrameDelayError;

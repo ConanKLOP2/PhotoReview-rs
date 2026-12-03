@@ -1,4 +1,4 @@
-//! Input layer (Wave 8 batch B1 stubs; lead-owned index).
+//! Input layer.
 
 pub mod frame_clock;
 pub mod key_id;

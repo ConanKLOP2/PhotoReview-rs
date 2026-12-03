@@ -3,7 +3,7 @@
 //! W2-20), so the rule is not copied here. Zoom presets and the set-current rule come from `menus::zoom_rules` (W8-01d).
 //!
 //! Unit W8-02a. Contract: `contracts/W8-02a.md`. Texts come from `pr_l10n::tr` only (D-W8-4); no English literal in
-//! production code. Stub: signatures are final, bodies are `todo!()`; the porter removes the `allow` line with the last `todo!()`.
+//! production code.
 
 use std::collections::HashSet;
 use std::fmt;

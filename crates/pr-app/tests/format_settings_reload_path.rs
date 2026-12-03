@@ -2,8 +2,8 @@
 //! (C# baseline d92d6aae), plus the golden checks over `tests/golden/settings-reload-path.json` (216 cases, the full product of
 //! the presented, group, entry, RAW and pair-mode values; oracle `oracle/W8-02b.cs`, command `settings-reload-path`).
 //!
-//! Unit W8-02b, contract `contracts/W8-02b.md`. Red stage: every stub body is `todo!()`, so each test here fails until the
-//! porter implements the rule. `pairMode` does not change the result (C# `_ = pairMode`); the test rows still cover all modes.
+//! Unit W8-02b, contract `contracts/W8-02b.md`.
+//! `pairMode` does not change the result (C# `_ = pairMode`); the test rows still cover all modes.
 
 mod format_support;
 

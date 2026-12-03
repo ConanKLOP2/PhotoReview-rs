@@ -1,6 +1,5 @@
 //! Port of `PhotoReview.App.Shared/Coordinators/FileActionController.cs` lines 723 to 858: `MoveOrCopyToFolderAsync`,
 //! `RestoresOutsideFolder`, `ReloadPathAfterUndo`, `IsInFolder` (contract `contracts/W8-07e.md`).
-//! Target: `coordinators::file_actions::move_copy`.
 use std::path::Path;
 
 use pr_core::catalog::types::is_supported_with;

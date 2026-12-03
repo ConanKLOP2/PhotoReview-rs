@@ -1,12 +1,9 @@
-//! Red tests (W8-15a, test porter) for `pr_app::overlay::layer::LayerElement`: a one-cell grid whose children overlap.
+//! Tests (W8-15a) for `pr_app::overlay::layer::LayerElement`: a one-cell grid whose children overlap.
 //!
 //! Port of `PhotoReview.Shell.Tests/Overlay/OverlayPartsTests.cs` (baseline `d92d6aae`, the C# repo at
 //! `C:/MyProjects/PhotoReview`): the three `Layer_*` tests in leaf form (`FixedBox` instead of `PanelElement`/`TextElement`,
 //! same margins, alignments and sizes, so the expected rectangles are the C# ones). The `PanelElement` originals are W8-15d.
 //! Plus F tests written from contract semantics 8 and traps T6, T7 (no C# twin of the find and measure rules, marked "New test").
-//!
-//! Every test calls a stub that still ends in `todo!()` (directly or through the template), so the tests fail until the
-//! porter fills the bodies of `overlay::layer`.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -372,7 +369,7 @@ fn layer_arrange_gives_every_child_the_layer_bounds() {
     assert_eq!(layer.children()[1].base().bounds(), rect(0.0, 0.0, 400.0, 300.0));
 }
 
-// New test: C# `ArgumentException` for an empty id. `expected = "empty"` keeps the stub's `todo!()` panic from passing.
+// New test: C# `ArgumentException` for an empty id. `expected = "empty"` rejects any other panic.
 #[test]
 #[should_panic(expected = "empty")]
 fn layer_new_empty_id_panics() {

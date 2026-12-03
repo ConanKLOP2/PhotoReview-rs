@@ -1,6 +1,6 @@
 //! Port of `PhotoReview.App.Shared/Viewport/ViewportLayoutEngine.cs` (226 lines) at baseline `d92d6aae`, including the
-//! private `ViewportLayoutMath`, `ImageElement` and `MeasuredSize` it uses. Target: `pr_app::viewport::layout` (W8-01b,
-//! docs/WAVE-8-PLAN.md). Pure: no clock, no I/O, no `windows` types, no allocation (AGENTS.md, WAVE-8-PLAN "Crates and layering").
+//! private `ViewportLayoutMath`, `ImageElement` and `MeasuredSize` it uses.
+//! W8-01b (docs/WAVE-8-PLAN.md). Pure: no clock, no I/O, no `windows` types, no allocation (AGENTS.md, WAVE-8-PLAN "Crates and layering").
 //!
 //! .NET `Math.Max`/`Math.Min` are NOT `f64::max`/`f64::min` (NaN propagation, `+0` above `-0`): every C# `Math.Max`/`Math.Min`
 //! here is `net_max`/`net_min`. Operation order follows the C# source exactly so the results match bit for bit (golden test).

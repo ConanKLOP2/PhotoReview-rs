@@ -23,9 +23,7 @@ fn rect_same(a: RectD, b: RectD) -> bool {
     same(a.x, b.x) && same(a.y, b.y) && same(a.width, b.width) && same(a.height, b.height)
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // math_max 344:19 and math_min 361:10 through intersect
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[derive(Default)]
 struct Hits {
@@ -165,9 +163,7 @@ fn intersect_helpers_math_max_nan_guard_and_math_min_equal_operands_are_unobserv
     assert!(le_hits.min_le_bits_differ > 10_000, "{}", le_hits.min_le_bits_differ);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // is_unit 430:31 through try_snap_pixel_exact
-// ---------------------------------------------------------------------------------------------------------------------
 
 const EPS: f64 = 1e-6;
 
@@ -256,9 +252,7 @@ fn is_unit_boundary_sweep_over_every_f64_neighbour_of_one_plus_minus_epsilon() {
     assert!(true_count > 1000 && false_count > 1000, "{true_count} {false_count}");
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // try_snap_pixel_exact 479:18: det.abs() == 1e-6 exactly
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// Matrix found by a search (all four entries are f32, widened to f64 before the multiply, as the production code does):
 /// `m11 * m22 - m12 * m21` is exactly the f64 `1e-6` (every product of two f32 is exact in f64; the difference rounds onto

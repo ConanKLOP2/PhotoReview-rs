@@ -1,7 +1,7 @@
-//! Red tests (W8-01c, test porter) for `viewport::render_geometry`: the pure draw geometry of `RenderGeometry.cs`
+//! Tests (W8-01c) for `viewport::render_geometry`: the pure draw geometry of `RenderGeometry.cs`
 //! (baseline `d92d6aae`). Contract: `contracts/W8-01c.md`.
 //!
-//! Every test calls a stub that still ends in `todo!()`, so every test fails until the bodies land. No GPU, no files
+//! No GPU, no files
 //! other than the golden read through `pr_test_support::golden`. Test names mirror the C# test methods; each ported
 //! test carries a `// C#: RenderGeometryTests.<Method>` comment. Extra tests are marked `// new:`.
 //!
@@ -20,8 +20,7 @@
 //! - The `out RectD snapped` parameter is the `PixelSnap` return value (D-W8c-5).
 //! - `Assert.Equal(double, double, precision)` is `assert_close` with an absolute tolerance of half a unit in the
 //!   given decimal place (the C# rounding rule, expressed as a tolerance).
-//! - `TileLayoutError` `Display` text is not asserted: the porter adds `Display` in the implementation change, and the
-//!   stub has none. Variant identity is asserted instead (`tile_layout_error_variants_match_c_param_names`).
+//! - `TileLayoutError` `Display` text is not asserted. Variant identity is asserted instead (`tile_layout_error_variants_match_c_param_names`).
 
 use pr_app::input::primitives::RectD;
 use pr_app::viewport::render_geometry::{
@@ -33,9 +32,7 @@ use pr_core::model::enums::ScalingQuality;
 use pr_test_support::golden;
 use serde_json::Value;
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Helpers
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// `Assert.Equal(expected, actual, precision)` of xUnit: equal once rounded to `decimals` places.
 /// Expressed as an absolute tolerance of half a unit in that place.
@@ -133,9 +130,7 @@ fn kind_name(case: &Value) -> &str {
         .unwrap_or_else(|| panic!("case has no kind: {case}"))
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Tile layout
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn tile_layout_cores_partition_image_textures_within_limit_and_gutter() {
@@ -232,7 +227,7 @@ fn tile_layout_rejects_invalid_sizes() {
 #[test]
 fn tile_layout_error_variants_match_c_param_names() {
     // new: each invalid parameter maps to the variant named after the C# ParamName (width, height, maxTextureSize,
-    // gutter). Checked through the variant itself, so it compiles without the `Display` the porter adds later.
+    // gutter).
     assert!(matches!(compute_tiles(0, 1, 16384, 64), Err(TileLayoutError::Width(0))));
     assert!(matches!(
         compute_tiles(1, 0, 16384, 64),
@@ -267,9 +262,7 @@ fn split_axis_clamps_gutter_before_splitting() {
     assert!(tiles.iter().all(|t| t.texture.width <= 256 && t.texture.height <= 256));
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Draw geometry: rect helpers
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn map_to_destination_scales_and_offsets_part() {
@@ -309,9 +302,7 @@ fn pixel_rect_helpers_match_integer_rules() {
     assert_eq!(rect(3.0, 4.0, 5.0, 6.0), pixel_rect_to_rect_d(p));
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Draw geometry: pixel snap
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn try_snap_pixel_exact_one_to_one_snaps_corner_to_device_pixel() {
@@ -407,9 +398,7 @@ fn snap_negative_destination_is_not_exact() {
     assert_eq!(rect(10.0, 4.0, -100.0, 50.0), snap.snapped);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Colours, interpolation, EXIF orientation
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn render_colors_dark_canvas_is_101010() {
@@ -519,9 +508,7 @@ fn transform_point_matches_row_vector_convention() {
     assert_eq!((36.0, 52.0), m.transform_point(7.0, 8.0));
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden: tests/golden/render-geometry.json (133 cases, all kinds)
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn parse_quality(text: &str) -> ScalingQuality {
     match text {

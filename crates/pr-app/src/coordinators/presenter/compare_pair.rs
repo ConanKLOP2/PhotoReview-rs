@@ -1,7 +1,6 @@
 //! Port of `PhotoReview.App.Shared/Coordinators/ImagePresenter.cs` lines 772 to 791 (`HasComparePair`, `GetComparePair` with its
 //! versioned index cache) and 865 to 884 (`LoadComparePreviewAsync`, blocking form), baseline d92d6aae. Contract:
-//! `contracts/W8-07k.md`. Target: `crates/pr-app/src/coordinators/presenter/compare_pair.rs`
-//! (`coordinators::presenter::compare_pair`).
+//! `contracts/W8-07k.md`.
 //!
 //! The pair rules themselves (numbered pairs, tie order) are `pr_core::catalog::compare` (W2-06); this file only caches the index
 //! against `ReviewCatalog::structural_version` and picks the capture-group pair. The C# `lock (_compareIndexGate)` is not needed:
@@ -169,7 +168,6 @@ fn decoded_image_of(view: &dyn DecodedImageView) -> Result<Arc<DecodedImage>, Pr
 /// thread): `fi.Exists ? fi.Length : null` through `pr_core::io::physical::PhysicalFileSystem` (NOT the presenter's injected file system: C# uses
 /// `FileInfo` directly). Expected failures (`ErrorKind::PermissionDenied`, `Unsupported`, `InvalidInput`, other I/O) are logged with
 /// `AppLog` (`Compare file size unavailable path=..`) and give `None`; the size suffix is cosmetic. Blocking: runs on a worker.
-/// W8-06c may expose the same function; keep one of them (open question O1 of the W8-07j contract).
 pub(super) fn compare_file_size(path: &str) -> Option<i64> {
     try_get_file_size(path, &PhysicalFileSystem, AppLog::global())
 }

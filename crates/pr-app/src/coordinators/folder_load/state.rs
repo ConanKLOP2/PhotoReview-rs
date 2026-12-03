@@ -1,5 +1,5 @@
 //! Port of `PhotoReview.App.Shared/Coordinators/FolderLoadCoordinator.cs` (544 lines): lines 1 to 59 (fields, constructor) and
-//! the shared types of the sync form (contract `contracts/W8-07a.md`). Target: `coordinators::folder_load::state`.
+//! the shared types of the sync form (contract `contracts/W8-07a.md`).
 //!
 //! D-W8-2: the C# `async Task LoadAsync` becomes a state machine on the UI thread. `load` (07a) does the synchronous prefix and
 //! submits the scan and the Explorer query to a [`WorkerPort`]; each completion comes back as a [`FolderLoadEvent`] that the

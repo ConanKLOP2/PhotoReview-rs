@@ -1,5 +1,5 @@
-//! Red golden test for `pr_app::presenters::recovery_presentation` / `recovery_filter` (W8-10f, contract
-//! `contracts/W8-10f.md`): the bodies are `todo!()`.
+//! Golden test for `pr_app::presenters::recovery_presentation` / `recovery_filter` (W8-10f, contract
+//! `contracts/W8-10f.md`).
 //!
 //! Reads `tests/golden/recovery-presentation.json` (oracle `recovery-presentation`, baseline `d92d6aae`, 48 cases) and runs
 //! every case; mismatches are collected and reported together, each named by the case `name`. The golden carries its inputs.

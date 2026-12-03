@@ -1,7 +1,6 @@
 //! Port of `PhotoReview.App.Shared/Coordinators/ImagePresenter.cs` lines 714 to 770 (baseline d92d6aae):
 //! `RemoveOrDegrade` (719 to 730, belongs to the plan's 07j window but is only used here) and
-//! `RemoveMissingCatalogItemAsync` (735 to 770). Contract: `contracts/W8-07k.md`. Target:
-//! `crates/pr-app/src/coordinators/presenter/missing.rs` (`coordinators::presenter::missing`).
+//! `RemoveMissingCatalogItemAsync` (735 to 770). Contract: `contracts/W8-07k.md`.
 //!
 //! The C# method is one `while (true)` loop with an `await` (the stat of the NEXT photo) per round. The Rust form is one
 //! `MissingRun` (the loop variables) and a step function: `missing_step` does a round up to the stat request, `on_missing_next_stat`

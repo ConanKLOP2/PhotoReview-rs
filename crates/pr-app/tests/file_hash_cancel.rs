@@ -1,12 +1,10 @@
-//! Red tests for the cancellation of `pr_app::misc::file_hash` (contract W8-04e, section "tests/file_hash_cancel.rs").
+//! Tests for the cancellation of `pr_app::misc::file_hash` (contract W8-04e, section "tests/file_hash_cancel.rs").
 //! Port of `tests/PhotoReview.App.Tests/Services/FileHashServiceCancelTests.cs` (C# baseline d92d6aae). Requirement Q-R25:
 //! cancelling one caller stops only that caller; the last caller stops the read.
 //!
 //! Fakes only: a [`FakeFileSystem`] holds the file and a [`GateReader`] counts the opens and can hold the first open at a gate
 //! (a Rust reader cannot throw from a hook, so the gate replaces C#'s blocking `ContinueWith` window; contract section
 //! "Test plan notes"). The gate is released by dropping its sender, and every wait is bounded by 30 s.
-//!
-//! Every test calls the stub, so each one fails through `todo!()` until the porter fills the bodies.
 
 use std::io;
 use std::path::{Path, PathBuf};

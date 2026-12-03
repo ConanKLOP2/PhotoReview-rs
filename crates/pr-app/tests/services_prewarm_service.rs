@@ -1,6 +1,5 @@
 //! Tests of `pr_app::services::prewarm` against the real `PreviewImageService` with a counting decoder (contract `contracts/W8-04c.md`,
-//! Test plan, "Needs the real PreviewImageService"). RED until W4-14 merges: the service's `current_cache_key` and
-//! `get_viewer_preview` are stubs, so the prewarm thread panics and `wait` reports it.
+//! Test plan, "Needs the real PreviewImageService").
 //!
 //! Port of the three C# service tests of `InitialImagePrewarmTests.cs`. The fakes (`FakeDecoder`, `PixelsCodec`, the payload codec)
 //! come from the W4-14a support file, included by path so the decoder fake is not copied (the contract allows a local fake instead).

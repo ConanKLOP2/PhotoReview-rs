@@ -1,4 +1,4 @@
-//! F tests for `pr_app::presenters::benchmark_presentation` (W8-10h, red: the bodies are `todo!()`).
+//! F tests for `pr_app::presenters::benchmark_presentation` (W8-10h).
 //!
 //! Port of `tests/PhotoReview.App.Tests/Localization/BenchmarkRowTextTests.cs`, `BenchmarkTextTests.cs` and the
 //! benchmark part of `DiagnosticsUnitsLeftoversTests.cs` (baseline `d92d6aae`). Each test names its C# twin in a
@@ -77,9 +77,7 @@ fn default_phase(profile_id: &str, status: BenchmarkResultStatus, message: Optio
     )
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // BenchmarkRowTextTests.cs
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn loading_mode_text_maps_every_mode_to_its_own_text() {
@@ -352,9 +350,7 @@ fn profile_item_shows_catalog_texts() {
     assert_eq!(item.description(&en), profile_description(&profile, &en));
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // BenchmarkTextTests.cs
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn profile_key_camel_cases_the_id() {
@@ -455,9 +451,7 @@ fn describe_maps_library_problems_to_catalog_text_in_both_languages() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // New F tests (no C# twin; written from the contract semantics)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn cell_texts_are_ten_cells_in_column_order() {
@@ -528,8 +522,8 @@ fn profile_key_case_mapping_matches_the_golden() {
     assert_eq!(profile_key("a-ÿ", "name"), "benchmark.profile.aŸ.name");
     assert_eq!(profile_key("a-été", "name"), "benchmark.profile.aÉté.name");
     assert_eq!(profile_key("a-ſ", "name"), "benchmark.profile.aS.name");
-    // The golden keeps the dotless i (`key-dotless-i`), which Rust `char::to_uppercase` would turn into `I`:
-    // the porter must add an exception (contract open question 1).
+    // The golden keeps the dotless i (`key-dotless-i`), which Rust `char::to_uppercase` would turn into `I`
+    // (contract open question 1).
     assert_eq!(profile_key("a-ı", "name"), "benchmark.profile.aı.name");
     assert_eq!(
         profile_key("a-\u{1F600}x", "name"),

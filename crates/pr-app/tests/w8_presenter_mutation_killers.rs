@@ -102,9 +102,7 @@ fn service_in(root: &TempRoot) -> LocalizationService {
     )
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // settings/apply.rs
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn update_check_job_debug_names_the_type_and_the_version() {
@@ -174,9 +172,7 @@ fn set_update_url_stores_the_url_that_open_update_page_validates_and_opens() {
     assert_eq!(opened, vec![url.to_owned()]);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // settings/load.rs
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn settings_presenter_and_options_debug_name_the_type_and_fields() {
@@ -216,9 +212,7 @@ fn ram_cache_hint_rounds_a_value_between_one_and_ten_hundredths_of_a_gib_half_up
     assert!(!hint.contains("0.0 "), "{hint}");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // recovery_window.rs
-// ---------------------------------------------------------------------------------------------------------------
 
 struct FakeTime;
 
@@ -335,9 +329,7 @@ fn can_start_retry_refuses_an_index_equal_to_the_row_count() {
     assert!(!presenter.can_start_retry(None));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // coordinators/zoom_detail.rs
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn completion_inbox_reports_emptiness_and_has_a_named_debug() {
@@ -387,9 +379,7 @@ fn zoom_detail_loader_debug_names_the_type_and_state() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // benchmark.rs
-// ---------------------------------------------------------------------------------------------------------------
 
 struct BenchView;
 

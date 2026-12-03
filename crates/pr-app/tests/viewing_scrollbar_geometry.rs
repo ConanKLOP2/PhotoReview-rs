@@ -1,4 +1,4 @@
-//! Red tests (W8-16e, test porter) for `pr_app::viewing::scrollbar_geometry`: the port of
+//! Tests (W8-16e) for `pr_app::viewing::scrollbar_geometry`: the port of
 //! `PhotoReview.Shell.Win32/Viewing/ScrollBarGeometry.cs` (baseline `d92d6aae`).
 //!
 //! Three kinds of test live here:
@@ -12,8 +12,6 @@
 //!
 //! Number convention: a JSON number, or the strings "NaN", "Infinity", "-Infinity" and "-0". Doubles are compared bit for bit
 //! (`same`): NaN matches NaN and the sign of zero counts. `assert_close` mirrors xunit `Assert.Equal(expected, actual, digits)`.
-//!
-//! Every test here fails through `todo!()` until the bodies land (the `ScrollBarMetrics::default()` and `compute` calls panic).
 
 use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::viewing::scrollbar_geometry::{
@@ -24,9 +22,7 @@ use pr_app::viewport::types::ViewportLayout;
 use pr_test_support::golden::{self, bool_of, str_of};
 use serde_json::Value;
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Literal layouts (contract table "Literal layouts"): the engine output for the C# `LayoutFor` cases
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// The layouts of the contract table, by id. Fields the geometry never reads stay zero / false / `RectD::default()`.
 fn layout(id: &str) -> ViewportLayout {
@@ -80,9 +76,7 @@ fn rect(x: f64, y: f64, width: f64, height: f64) -> RectD {
     RectD { x, y, width, height }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Assertions
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// Bit-exact double equality: NaN matches NaN, and `0.0` differs from `-0.0` (contract traps T1 and T3).
 fn same(a: f64, b: f64) -> bool {
@@ -97,9 +91,7 @@ fn assert_close(actual: f64, expected: f64, digits: i32) {
     assert!(a == e, "actual {actual} != expected {expected} at {digits} digits");
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden readers (the number convention of `tests/golden`)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// A golden number: a JSON number, or one of the four strings of the oracle convention.
 fn num(value: &Value) -> f64 {
@@ -254,9 +246,7 @@ fn case_by_id<'a>(cases: &'a [Value], id: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no golden case with id {id:?}"))
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden comparisons (every double bit for bit)
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn check_num(actual: f64, expected: &Value, ctx: &str) {
     let want = num(expected);
@@ -317,9 +307,7 @@ fn check_layout(actual: &ScrollBarLayout, expected: &Value, ctx: &str) {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // F tests of the C# file (ScrollBarGeometryTests)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: ScrollBarGeometryTests.Defaults_AreTheValuesOfDarkScrollBarsXaml
 #[test]
@@ -562,9 +550,7 @@ fn non_finite_or_negative_inputs_do_not_produce_nan_boxes() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Extra F tests (new): one per trap of the contract
-// ---------------------------------------------------------------------------------------------------------------------
 
 // new: T1 `cs_min`/`cs_max` propagate NaN (a `f64::max` would return the other operand)
 #[test]
@@ -803,9 +789,7 @@ fn literal_layouts_equal_the_engine_layouts_in_the_golden() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden driver: tests/golden/scrollbar-geometry.json
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn check_defaults(case: &Value, ctx: &str) {
     let metrics = ScrollBarMetrics::default();

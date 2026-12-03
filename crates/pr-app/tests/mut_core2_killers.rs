@@ -1,4 +1,4 @@
-//! cl-mut-core2 (2026-10-31): killers for `zoom_detail.rs` mutants that survived the CL-MUT-CORE2 rerun.
+//! Tests that kill surviving `zoom_detail.rs` mutants.
 
 #[path = "support/preview_fakes.rs"]
 mod preview_fakes;

@@ -3,7 +3,7 @@
 //!
 //! Baseline `d92d6aae`. Owned by W8-15a. Decisions are in `contracts/W8-15a.md`.
 //! - `IOverlayElement` -> trait [`OverlayElement`] (object-safe host surface; implemented by a blanket impl over `ElementNode`).
-//! - `IAnimator` -> trait [`OverlayAnimator`] (W8-15b implements it as `animator::Animator`; the name avoids that struct).
+//! - `IAnimator` -> trait [`OverlayAnimator`] (the name avoids the struct `animator::Animator`).
 //! - `IOpacityTarget` -> trait [`OpacityTarget`], supertrait of `OverlayElement` (the C# `IOverlayElement.Opacity`).
 //! - `OverlayLayoutContext` (C# `readonly record struct`) and `Easing`.
 
@@ -94,7 +94,7 @@ pub trait OverlayElement: OpacityTarget {
     fn hit_test(&self, point: PointD) -> bool;
 }
 
-/// C# `IAnimator`: tweens an element's opacity by element id. Implemented by W8-15b (`animator::Animator`, clock injected).
+/// C# `IAnimator`: tweens an element's opacity by element id.
 pub trait OverlayAnimator {
     /// C# `FadeTo(elementId, target, duration, easing)`. Same target as the running tween: keep it. Other target: cancel it
     /// and start from the current opacity.

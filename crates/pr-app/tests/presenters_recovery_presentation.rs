@@ -1,5 +1,5 @@
-//! Red F tests for `pr_app::presenters::recovery_presentation` (W8-10f, contract `contracts/W8-10f.md`): the bodies are
-//! `todo!()`. The time-dependent members use a fake `RecoveryTimeFormatter` (D-10f-2/3); the real English catalog is the
+//! F tests for `pr_app::presenters::recovery_presentation` (W8-10f, contract `contracts/W8-10f.md`).
+//! The time-dependent members use a fake `RecoveryTimeFormatter` (D-10f-2/3); the real English catalog is the
 //! `Localizer`. Golden-covered cases are in `presenters_recovery_golden.rs`.
 
 use pr_app::presenters::recovery_filter::{RecoveryFilter, RecoveryTone};

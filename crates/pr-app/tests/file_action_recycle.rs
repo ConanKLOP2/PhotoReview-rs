@@ -74,9 +74,7 @@ fn assert_nothing_changed(env: &Env, before: &[String], folder_before: i64) {
     assert!(env.sink.removed.is_empty(), "no catalog change may be announced");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FileActionControllerConfirmDeleteTests
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: FileActionControllerConfirmDeleteTests.ConfirmBeforeDelete_Off_RecyclesWithoutPrompt
 #[test]
@@ -178,9 +176,7 @@ fn confirm_before_delete_group_with_permanent_members_asks_once_and_counts_perma
     assert_eq!(calls[0].group.paths(), [p("pair.jpg"), p("pair.cr2")]);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FileActionControllerConfirmGapTests (the Recycle_* ones)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: FileActionControllerConfirmGapTests.Recycle_ConfirmBeforeDeleteWithCompareSelectionOnDriveWithoutBin_AsksOnlyThePermanentDeletePrompt
 #[test]
@@ -308,9 +304,7 @@ fn recycle_group_prompt_then_another_action_became_busy_returns_silently() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FileActionControllerRecycleSafetyGapTests
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: FileActionControllerRecycleSafetyGapTests.GroupRecycle_RaceAfterTheUpFrontCheckWithSettingOff_NeverAsksPermanentDeleteNorDeletes
 #[test]
@@ -404,9 +398,7 @@ fn group_recycle_only_a_non_selected_member_lacks_a_bin_refuses_up_front_naming_
     assert_nothing_changed(&env, &before, 0);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FileActionControllerGroupTests (prompt and refusal rules through RecycleAsync)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: FileActionControllerGroupTests.GroupRecycle_FromCompareSelection_AlwaysAsksAndNamesBothFiles_EvenWithConfirmBeforeDeleteOff
 #[test]
@@ -556,9 +548,7 @@ fn group_recycle_permanent_delete_setting_on_prompts_permanently_and_deletes_all
     assert_eq!(calls[0].group.paths(), [p("pair.jpg"), p("pair.cr2"), p("pair.xmp")]);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // New tests
-// ---------------------------------------------------------------------------------------------------------------
 
 // New test: every refusal leaves the catalog, the clock and the sink alone (INV-3 precondition, nothing leaves the catalog)
 #[test]

@@ -1,11 +1,8 @@
-//! Red tests (W8-01d, test porter) for `pr_app::menus::zoom_rules` (C# `Menus/ZoomMenuRules.cs`, baseline `d92d6aae`).
+//! Tests (W8-01d) for `pr_app::menus::zoom_rules` (C# `Menus/ZoomMenuRules.cs`, baseline `d92d6aae`).
 //!
 //! Ported from `tests/PhotoReview.Shell.Tests/Menus/ContextMenuModelBuilderTests.cs` (the theory and the NaN case) and
 //! `tests/PhotoReview.App.Tests/ViewModels/ViewerStateTests.cs` (the four click-level tests, which reach the same rule through
 //! `MainWindowHelpers`). The rule is ported once. Tests marked "new" have no C# twin (contract "Test plan").
-//!
-//! Every test fails through `todo!()` on the stub. The zoom rule needs only `pr-core`, so these tests turn green as soon as
-//! the port lands (no W8-04e or W8-01a dependency).
 
 use pr_app::menus::zoom_rules::{PRESET_PERCENTS, calculate_click_level_from_effective_zoom as click_level};
 use pr_core::settings::app_settings::{MAX_CLICK_ZOOM_PERCENT, MIN_CLICK_ZOOM_PERCENT};

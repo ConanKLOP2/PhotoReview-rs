@@ -1,4 +1,4 @@
-//! Red tests (W8-16a, test porter) for `pr_app::viewing::image_layer::try_draw`: the port of
+//! Tests (W8-16a) for `pr_app::viewing::image_layer::try_draw`: the port of
 //! `PhotoReview.Shell.Win32/Viewing/ImageLayer.cs` (baseline `d92d6aae`).
 //!
 //! ImageLayer has no C# unit test (it draws through Direct2D types). These are F tests (contract D-16a-6), written from the C#
@@ -8,8 +8,6 @@
 //!
 //! The Direct2D orientation test (`PresentationRenderingTests.Orientation_RawBufferDrawsLikeApplyOrientation`) is not here:
 //! it belongs to the native twin of W8-12e (`#[ignore = "native: needs desktop"]`).
-//!
-//! Every test here fails through `todo!()` until the body lands.
 
 use std::any::Any;
 use std::cell::Cell;
@@ -25,9 +23,7 @@ use pr_app::viewing::image_layer::try_draw;
 use pr_app::viewport::render_geometry::{ColorF, ImageInterpolation};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Fakes
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// A cached image: only its buffer id matters to the test.
 #[derive(Debug)]
@@ -233,9 +229,7 @@ impl OrientedDrawContext for FakeDraw {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Helpers
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn buffer() -> PixelBuffer {
     PixelBuffer::allocate(4, 4, PixelLayout::Pbgra32).expect("allocate test buffer")
@@ -250,9 +244,7 @@ fn destination() -> RectD {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Tests
-// ---------------------------------------------------------------------------------------------------------------------
 
 // new (F, from the C# doc comment): a disposed buffer draws nothing and the cache is never asked.
 #[test]

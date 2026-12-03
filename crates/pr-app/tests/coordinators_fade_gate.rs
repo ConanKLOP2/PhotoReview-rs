@@ -2,7 +2,6 @@
 //! `FadeTargetGateTests`. Port of `PhotoReview.App.Shared/Coordinators/FadeTargetGate.cs` (18 lines).
 //!
 //! The NaN, `-0` and infinity rules (traps T1) are covered by the golden `fade-target-gate` in `golden_info_overlay.rs`.
-//! Every test here fails through `todo!()` until the body lands.
 
 use pr_app::coordinators::fade_gate::FadeTargetGate;
 

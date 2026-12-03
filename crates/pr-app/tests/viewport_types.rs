@@ -1,8 +1,8 @@
-//! Red tests (W8-01a, test porter) for `pr_app::viewport::types`: `ViewportSnapshot` text, the .NET `F` format rule,
+//! Tests (W8-01a) for `pr_app::viewport::types`: `ViewportSnapshot` text, the .NET `F` format rule,
 //! and the NaN-aware and `-0`-aware equality of the viewport structs (contract traps T1 and T5).
 //!
 //! Port of `PhotoReview.App.Shared/Viewport/ViewportSnapshot.cs`, `Viewport/ViewportContracts.cs` and
-//! `ViewModels/ViewerStretchMode.cs` (baseline `d92d6aae`). Every test here fails through `todo!()` until the bodies land.
+//! `ViewModels/ViewerStretchMode.cs` (baseline `d92d6aae`).
 
 use pr_app::input::primitives::RectD;
 use pr_app::viewport::types::{
@@ -150,7 +150,7 @@ fn viewport_layout_equality_is_nan_aware() {
 }
 
 // New test: `default(ViewportInput)` in C# is all zeros, `ScrollBarPolicy.Auto` and `ViewerStretchMode.None`
-// (contract semantics note 8). The assertion goes through `PartialEq`, so it fails on the stub until that body lands.
+// (contract semantics note 8).
 #[test]
 fn default_input_matches_csharp_default_struct() {
     let expected = ViewportInput {

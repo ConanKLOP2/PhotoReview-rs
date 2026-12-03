@@ -1,8 +1,7 @@
-//! Wave 8 batch B6 start-up logic that needs no window and no `windows` crate (lead-owned index, contract writer of 17a..17c).
+//! Start-up logic that needs no window and no `windows` crate.
 //!
 //! `launch`, `forwarded_open`, `error_log` and `context` are W8-17a (`contracts/W8-17a.md`). The native parts of the start-up are in
-//! `pr_platform_win::shell_startup`, the composition in `pr_shell::startup` (D-W8B6-1). W8-17d/17e append their pure modules here (re-read this
-//! file before editing it).
+//! `pr_platform_win::shell_startup`, the composition in `pr_shell::startup` (D-W8B6-1).
 
 pub mod context;
 pub mod error_log;

@@ -2,10 +2,6 @@
 //! `tests/golden/key-id-mapping.json` (oracle `oracle/W8-05c.cs`, command `key-id-mapping`). Unit W8-05c, contract
 //! `contracts/W8-05c.md`.
 //!
-//! Red stage: `from_virtual_key`, `to_virtual_key` and `try_parse` are `todo!()` in the stub, so every test that calls them
-//! fails until the porter lands the bodies. `golden_enum_fields_match_the_key_names_table` reads the already-generated
-//! `KEY_NAMES` table and passes on the stub (data only, no logic), like the W8-05b `declared` test.
-//!
 //! Documented skips (not ported as assertions):
 //! - C# `ToVirtualKey_MatchesKeyInterop_ForEveryKey` and `FromVirtualKey_MatchesKeyInterop_ForEveryCode` compare with WPF
 //!   `KeyInterop`, which the Rust port cannot run. The golden `from-vk` and `to-vk` rows pin the same tables
@@ -13,9 +9,8 @@
 //! - Out-of-range KEY values (`-2`, `-1`, `173..=177`, `1000`, `i32::MAX`, `i32::MIN`) cannot be built as `KeyId`: the type is a
 //!   `u8` newtype over 0..=172 (W8-05b, `KeyId::from_value` is `None` for them). The golden `to-vk` rows for those 10 values
 //!   are counted and skipped in `golden_to_vk_matches_the_oracle`; the expected answer (`0`) is still checked through
-//!   `KeyId::from_value` returning `None`. Open question for the lead (see the report): does `to_virtual_key` need an
-//!   `i32` input to keep trap 5 testable?
-//! - C# `TryParse_AgreesWithShortcutKeyName_ForEveryKeyName` is deferred (contract open question 5): it needs
+//!   `KeyId::from_value` returning `None`.
+//! - C# `TryParse_AgreesWithShortcutKeyName_ForEveryKeyName` is not ported (contract open question 5): it needs
 //!   `services::shortcut_key_name` (W8-04c).
 
 use pr_app::input::key_id::{KEY_ID_NAMES, KeyId};
@@ -188,8 +183,8 @@ fn try_parse_numbers_lists_unknown_wrong_case_and_blanks_are_rejected() {
     }
 }
 
-// C#: KeyIdMappingTests.TryParse_AgreesWithShortcutKeyName_ForEveryKeyName is DEFERRED (contract open question 5): it needs
-// `services::shortcut_key_name` (W8-04c). Port it in that unit's test file once both are merged.
+// C#: KeyIdMappingTests.TryParse_AgreesWithShortcutKeyName_ForEveryKeyName is not ported here (contract open question 5): it needs
+// `services::shortcut_key_name` (W8-04c).
 
 // ---- Golden (tests/golden/key-id-mapping.json, no C# method) --------------------------------------------------------
 

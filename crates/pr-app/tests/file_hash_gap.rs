@@ -1,17 +1,15 @@
-//! Red tests for the in-flight hand-over and the post-hash validation of `pr_app::misc::file_hash` (contract W8-04e, section
+//! Tests for the in-flight hand-over and the post-hash validation of `pr_app::misc::file_hash` (contract W8-04e, section
 //! "tests/file_hash_gap.rs"). Port of `tests/PhotoReview.App.Tests/Services/FileHashServiceGapTests.cs` (C# baseline d92d6aae),
 //! RV-T29.
 //!
-//! The C# windows are reached through byte-cache test hooks (`BeforePublishForTests`, `AfterReadForTests`) that the Rust stub
-//! does not expose. Each window is reached here through a seam the stub does have:
+//! The C# windows are reached through byte-cache test hooks (`BeforePublishForTests`, `AfterReadForTests`) that the Rust port
+//! does not expose. Each window is reached here through a seam the port does have:
 //! - "changed before publish" and "clear while in flight": a [`HookFileSystem`] stat hook. The SECOND stat of a call is the
 //!   post-hash check (C# `CompleteIfUnchanged`), so the hook changes the file, or clears the service, just before it runs.
 //! - "second caller joins a cancelled entry": a [`GateReader`] holds the first open until the test releases it, since a Rust
 //!   hook cannot throw `OperationCanceledException` (contract section "Port" and decision D-04e-2).
 //!
 //! Fakes and a temp root only. Every wait is bounded by 30 s, and nothing sleeps.
-//!
-//! Every test calls the stub, so each one fails through `todo!()` until the porter fills the bodies.
 
 use std::io;
 use std::path::{Path, PathBuf};

@@ -114,9 +114,7 @@ fn pair_paths() -> Vec<String> {
     vec![p("pair.jpg"), p("pair.cr2")]
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Move positions
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: FileActionControllerOrderingTests.UndoMove_RestoresReviewOrderPosition_NotNameOrder
 #[test]
@@ -211,9 +209,7 @@ fn taking_a_capture_position_forgets_every_member_path() {
     assert_eq!(env.catalog.index_of(&p("pair.cr2")), 0);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Group undo
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: FileActionControllerGroupTests.UndoGroupMove_RestoresOneGroupedEntryAtItsFormerPosition_AndNeverListsTheSidecar (theory)
 #[test]
@@ -583,9 +579,7 @@ fn undo_last_partial_capture_undo_while_another_photo_is_current_session_path_st
     assert!(env.catalog.index_of(&p("p.jpg")) >= 0);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // FileActionControllerLateCompletionTests (undo)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// Folder A with `a.jpg` (moved late) and `b.jpg`; the move finishes after the user opened folder B (`other/x.jpg`).
 fn late_move_env() -> (Env, String) {
@@ -806,9 +800,7 @@ fn copy_finishing_after_folder_switch_has_no_undo_and_leaves_new_folder_untouche
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // New tests
-// ---------------------------------------------------------------------------------------------------------------
 
 // New test: no undo service
 #[test]

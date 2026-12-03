@@ -2,8 +2,6 @@
 //! `ImageTransitionDecisionTests` (`Trait HotPath`). Port of `PhotoReview.App.Shared/Coordinators/ImageTransitionDecision.cs`
 //! (29 lines, feat/image-crossfade). Case-folding pairs and `null` / `""` rows are in the golden `image-transition`
 //! (`golden_info_overlay.rs`).
-//!
-//! Every test here fails through `todo!()` until the body lands.
 
 use pr_app::coordinators::transition::ImageTransitionDecision;
 

@@ -9,8 +9,6 @@
 //! | `missing` | W8-07k | 714 to 770: `RemoveOrDegrade`, `RemoveMissingCatalogItemAsync` |
 //! | `compare_pair` | W8-07k | 772 to 791, 865 to 884: the pair cache, the compare preview load |
 //! | `photo_info` | W8-07k | 833 to 863, 886 to 949: stat, original dimensions, `PhotoInfo` |
-//!
-//! Lead-owned wiring: `coordinators/mod.rs` gets `pub mod presenter;` and `pub mod zoom_detail;`.
 
 pub mod compare_pair;
 pub mod missing;

@@ -2,7 +2,7 @@
 //! `NotifyNavigationStateChanged`, the four sink implementations (`IFolderLoadSink`, `IFileActionSink`, `ISiblingNavigatorSink`,
 //! `IDuplicateCleanupSink`), `MoveToFolderAsync` / `CopyToFolderAsync`, `RememberMoveCopyFolder`, `ExifText`, `IsExifLineVisible`,
 //! `ExifAutomationName`, `NotifyExifLineChanged` and `ImageChangingEventArgs` (that type is defined in `state.rs`)
-//! (contract `contracts/W8-08e.md`). Target: `crates/pr-app/src/viewmodels/main/notify_move.rs` (`viewmodels::main::notify_move`).
+//! (contract `contracts/W8-08e.md`).
 //!
 //! DECISION D-08e-1 (the sinks are recorders). The coordinators receive the catalog AND the sink in one call (`FolderLoadCx`,
 //! `FileActionCx`, `DuplicateCleanupCx`), so the sink cannot be the view model (it needs the catalog, which the coordinator holds

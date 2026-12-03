@@ -1,4 +1,4 @@
-//! Red tests (W8-01d, test porter) for `pr_app::viewport::fit` (C# `Coordinators/FitViewController.cs`, baseline `d92d6aae`).
+//! Tests (W8-01d) for `pr_app::viewport::fit` (C# `Coordinators/FitViewController.cs`, baseline `d92d6aae`).
 //!
 //! Ported from `tests/PhotoReview.App.Tests/Coordinators/FitViewControllerTests.cs` and
 //! `FitViewControllerMutationGapTests.cs`. Each test names its C# test in a comment. Tests marked "new" have no C# twin
@@ -8,8 +8,6 @@
 //! the harness resumes it, logging `Yield` first, which is the C# trace. Two C# checks belong to the ViewerState twin
 //! (W8-06a) and are not asserted here: `IsFit` and `MaxImageWidth`/`MaxImageHeight` of `ResetsTheViewerToFit...`.
 //! The stability rule is the real `misc::viewport_convergence::is_stable_viewport` (W8-04e, test-only dependency, D-01d-4).
-//!
-//! Every test fails through `todo!()` on the stub.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

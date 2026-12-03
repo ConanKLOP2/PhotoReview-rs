@@ -1,9 +1,8 @@
-//! Red tests (W8-12a, test porter) for the render contracts `services::render::{error, gpu_image, surface, text, tiled}`.
+//! Tests (W8-12a) for the render contracts `services::render::{error, gpu_image, surface, text, tiled}`.
 //! Contract: `contracts/W8-12a.md`. Baseline `d92d6aae`: `Shell.Rendering/Contracts/*.cs` and `TiledGpuImage.cs`.
 //!
-//! Every test calls a stub that still ends in `todo!()` (or reaches one through the object under test), so the tests fail
-//! until the bodies land. Test names mirror the C# test methods; a ported test carries a `// C#: <Class>.<Method>` comment.
-//! Tests the contract adds are marked `// new:`. The fakes below are test-local (W8-15/W8-16 copy them, contract Q3).
+//! Test names mirror the C# test methods; a ported test carries a `// C#: <Class>.<Method>` comment.
+//! Tests the contract adds are marked `// new:`. The fakes below are test-local (contract Q3).
 //!
 //! Documented skips (not ported here):
 //! - `tests/PhotoReview.Architecture.Tests/ContractSurfaceTests.cs` `Contracts_MatchApprovedSurface` (reflection over .NET
@@ -13,8 +12,6 @@
 //! - Throw-behaviour tests of the implementations (`D2DRenderSurfaceTests`, `D2DWindowSurfaceTests`, `GpuImageCacheTests`
 //!   lines 161/306/316, `DWriteTextRendererTests`) belong to W8-12d/12e/12f/12i, which implement these traits.
 //! - Real-GPU tests (`GpuImageCacheNativeTests`, `D2DRenderSurfaceTests` on hardware) are native and out of this unit.
-//! - Accessor-only methods (`GpuTile` bitmap accessors, `TiledGpuImage` setters) are real code in the stub, so tests that
-//!   use only them pass on the stub. Every other test here reaches a `todo!()`.
 
 use std::any::Any;
 use std::cell::Cell;
@@ -46,9 +43,7 @@ fn rect(x: f64, y: f64, width: f64, height: f64) -> RectD {
     RectD { x, y, width, height }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------------
 // TiledGpuImage / GpuTile (tiled.rs)
-// ---------------------------------------------------------------------------------------------------------------------------
 
 // C#: GpuImageCacheTests.TiledGpuImage_IsDrawable_OnlyForItsOwnDeviceGenerationAndWhenCompleteAndNotReleased
 #[test]
@@ -226,9 +221,7 @@ fn gpu_tile_bitmap_can_be_set_taken_and_read() {
     assert_eq!(tile.spec(), tile_spec);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------------
 // RenderSurfaceOptions / constants (surface.rs)
-// ---------------------------------------------------------------------------------------------------------------------------
 
 // new: RenderSurfaceOptions() is (false, false, 1); the derived Default would give latency 0 (trap T4)
 #[test]
@@ -268,9 +261,7 @@ fn present_result_and_text_trimming_values_match_csharp() {
     assert_eq!(TextTrimming::CharacterEllipsis as i32, 1);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------------
 // TextStyle (text.rs)
-// ---------------------------------------------------------------------------------------------------------------------------
 
 // new: TextStyle() is "Segoe UI", 12 DIP, not bold; the family is never empty (trap T5)
 #[test]
@@ -298,9 +289,7 @@ fn text_style_equality_is_record_equality() {
     assert_ne!(style("Segoe UI", 12.0, false), style("Segoe UI", 12.0, true));
 }
 
-// ---------------------------------------------------------------------------------------------------------------------------
 // RenderError (error.rs)
-// ---------------------------------------------------------------------------------------------------------------------------
 
 // new: the display texts are the C# messages verbatim (contract "Error texts"); a negative HRESULT prints as u32 hex
 #[test]
@@ -360,9 +349,7 @@ fn render_error_is_a_std_error_and_clone_eq() {
     assert!(!boxed.to_string().is_empty());
 }
 
-// ---------------------------------------------------------------------------------------------------------------------------
 // Object safety and signatures (the Rust twin of the Architecture test)
-// ---------------------------------------------------------------------------------------------------------------------------
 
 /// Shared body of the two fake draw contexts: records the clip depth so that `pop_clip` is balanced, draws nothing.
 macro_rules! fake_draw_body {
@@ -721,7 +708,7 @@ fn contract_traits_are_object_safe_and_their_signatures_hold() {
     cache.retain(&[]).expect("retain");
     cache.clear();
 
-    // the text renderer and a layout (Box<dyn TextLayout>); the default style comes from the stub
+    // the text renderer and a layout (Box<dyn TextLayout>)
     let text: &dyn TextRenderer = &FakeText;
     let layout: Box<dyn TextLayout> = text
         .create_layout("hi", &TextStyle::default(), 100.0, TextTrimming::CharacterEllipsis)

@@ -1,4 +1,4 @@
-//! Menu model and builders (lead-owned index).
+//! Menu model and builders.
 
 pub mod builder;
 pub mod model;

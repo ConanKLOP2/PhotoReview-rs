@@ -1,4 +1,4 @@
-//! Mutation killers for `pr_app::misc::file_hash` (lane A, part 1).
+//! Mutation killers for `pr_app::misc::file_hash`.
 //!
 //! The `a_` prefix is deliberate: `cargo test` runs test binaries in name order and stops at the first failing one. The
 //! wait-loop mutants of `get` hang the unbounded tests in `file_hash.rs`, so this bounded file must run (and fail) first.

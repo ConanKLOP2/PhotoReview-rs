@@ -1,7 +1,6 @@
 //! Port of `PhotoReview.App.Shared/Coordinators/ImagePresenter.cs` lines 839 to 863, 895 to 925 and 927 to 949
 //! (baseline d92d6aae): `StatOutcome`, `StatResult`, `StatNow`, `TryGetOriginalDimensionsAsync` (blocking form) and the
-//! `PhotoInfo` record with `PhotoInfo.From`. Contract: `contracts/W8-07k.md`. Target:
-//! `crates/pr-app/src/coordinators/presenter/photo_info.rs` (`coordinators::presenter::photo_info`).
+//! `PhotoInfo` record with `PhotoInfo.From`. Contract: `contracts/W8-07k.md`.
 //!
 //! Pure module: no `unsafe`, no `windows` crate. Everything here is a plain function or value; the presenter calls the two
 //! blocking functions from worker jobs (never on the UI thread, Q-R29 option C).

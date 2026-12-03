@@ -10,9 +10,7 @@
 mod harness;
 
 use harness::*;
-// ---------------------------------------------------------------------------------------------------------------------
 // FolderLoadCoordinatorTests.cs
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: FolderLoadCoordinatorTests.LoadAsync_NormalFolder_PopulatesCatalogAndPresentsFirstImage
 #[test]
@@ -456,9 +454,7 @@ fn default_sort_first_frame_never_waits_on_explorer() {
     assert_eq!(updates.first().map(|u| u.step), Some(FolderLoadStep::Finished));
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // FolderLoadCoordinatorTests.GapCases.cs
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: FolderLoadCoordinatorTests.LoadAsync_InitialPathNotInFolder_KeepsTheScanOrderAndPresentsIndexZero
 #[test]
@@ -541,9 +537,7 @@ fn empty_folder_whose_subfolder_listing_fails_reports_plain_empty_not_a_failure(
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // FolderLoadCoordinatorTests.LatestExplorer.cs
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: FolderLoadCoordinatorTests.LoadAsync_ExplorerSort_PublishesSnapshotToLatestExplorerSnapshot
 #[test]
@@ -579,9 +573,7 @@ fn app_decided_sort_clears_latest_explorer_snapshot() {
     assert!(env.latest.current().is_none());
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // FolderLoadCoordinatorTests.MutationGaps.cs
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: FolderLoadCoordinatorTests.LoadAsync_ScanSkippedAnEntry_StillLoadsTheImagesAndReportsTheSkippedEntryOnce
 #[test]
@@ -669,9 +661,7 @@ fn a_panic_in_the_scan_job_fails_the_load_instead_of_leaving_it_scanning() {
     assert_eq!(env.coordinator.phase(), LoadPhase::Idle);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // FolderLoadCoordinatorTests.PerfMarks.cs
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: FolderLoadCoordinatorTests.LoadAsync_WithRawSupportOff_TheListingNeverAcceptsSidecarFiles
 #[test]
@@ -753,9 +743,7 @@ fn a_failed_explorer_query_is_traced_as_a_failure() {
     assert!(env.latest.current().is_none());
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // FolderLoadCoordinatorTests.SlowStorage.cs
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// Builds an independent environment of `file_count` files, loads it, and returns the per-file counters at the first present
 /// and the probe count after the probe ran.
@@ -794,9 +782,7 @@ fn per_file_calls_before_first_frame_do_not_grow_with_folder_size() {
     assert_eq!(large_probes, 500);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // FolderLoadCoordinatorTests.WebpHeic.cs
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: FolderLoadCoordinatorTests.LoadAsync_WebpHeicSwitch_DecidesWhetherWebpAndHeicFilesAreListed
 #[test]
@@ -854,9 +840,7 @@ fn webp_heic_switch_changed_while_scanning_uses_the_snapshot_taken_at_load_start
     assert_eq!(env.catalog.count(), 2);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // FolderLoadCoordinatorTests.Races.cs
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: FolderLoadCoordinatorTests.LoadAsync_SecondFolderWhileFirstScanBlocked_FirstLoadIsDroppedSilently
 #[test]
@@ -978,9 +962,7 @@ fn blank_folder_is_rejected_before_any_side_effect() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // FolderLoadCoordinatorTests.Superseded.cs
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: FolderLoadCoordinatorTests.LoadAsync_CancelledDuringScan_StopsEnumerating
 // D-07a-3: the Rust listing cannot be aborted, so a canceled scan accepts no further entry and returns `Canceled`.
@@ -1012,9 +994,7 @@ fn canceled_during_scan_accepts_no_entry_and_applies_nothing() {
     assert_eq!(env.paths(), strings(&["C:\\other\\x.jpg"]));
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // New tests (no C# twin)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // New test
 #[test]
@@ -1136,9 +1116,7 @@ fn a_superseding_load_releases_the_pending_order_gate() {
     assert!(!env.coordinator.pending_order());
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // FolderLoadSkippedFilesTests.cs (real file system in a temp folder)
-// ---------------------------------------------------------------------------------------------------------------------
 
 struct Physical {
     _root: TempRoot,

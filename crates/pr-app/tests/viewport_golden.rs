@@ -1,4 +1,4 @@
-//! Golden-driven red tests (W8-01a, test porter) for the four goldens of the viewport contracts:
+//! Golden-driven tests (W8-01a) for the four goldens of the viewport contracts:
 //! `viewport-state` (scripted layout engine, every step checked), `arrow-pan`, `viewport-snapshot-text` and
 //! `viewport-values`. Oracle: `tools/oracle-cs` (`W8-01a.cs`) at baseline `d92d6aae`. Every case is run; no case is skipped.
 //!
@@ -8,8 +8,6 @@
 //! Input note: the `arrow-pan` golden stores its OUTPUT in the `horizontal` and `vertical` keys of each `step` case (the
 //! input offsets are only in `tests/golden-inputs/arrow-pan.json`), so the `step` cases read their inputs from that file.
 //! The other three goldens echo their inputs, so they are read from `tests/golden` alone.
-//!
-//! Every test here fails through `todo!()` until the bodies land.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -22,9 +20,7 @@ use pr_app::viewport::types::{ScrollBarPolicy, ViewerStretchMode, ViewportInput,
 use pr_test_support::golden::{self, bool_of, i64_of, str_of};
 use serde_json::Value;
 
-// ---------------------------------------------------------------------------------------------------------------------
 // JSON readers
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// A golden number: a JSON number, or one of the four strings of the oracle convention.
 fn num(value: &Value) -> f64 {
@@ -134,9 +130,7 @@ fn golden_inputs(name: &str) -> Vec<Value> {
         .clone()
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Assertions (bit-exact doubles: NaN equals NaN, the sign of zero matters)
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn check_f64(actual: f64, expected: f64, context: &str) {
     let same = if expected.is_nan() {
@@ -254,9 +248,7 @@ fn check_state<E: LayoutEngine>(state: &ViewportState<E>, expected: &Value, cont
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Scripted engine: the layouts and clamps come from the golden, in call order
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[derive(Debug, Default)]
 struct Script {
@@ -295,9 +287,7 @@ fn engine_calls(script: &Rc<RefCell<Script>>) -> (usize, usize) {
     (script.compute_calls, script.clamp_calls)
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden tests
-// ---------------------------------------------------------------------------------------------------------------------
 
 // Golden `viewport-state`: 11 scripts over `ViewportState` (oracle: `ViewportState` by reflection, D38 rule).
 // Each `update_layout` expects `returned`, `compute_called`, `clamp_called`, `compute`, `clamp`; each step expects `state`;

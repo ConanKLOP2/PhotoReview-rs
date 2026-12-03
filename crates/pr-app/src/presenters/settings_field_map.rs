@@ -4,8 +4,6 @@
 //! (`bindings()`), the shortcut boxes, and the index <-> value tables of the combo boxes. The order of `bindings()` is the
 //! order Save applies and validates in. Contract: `contracts/W8-10b.md` (semantics notes 1 to 14 and
 //! traps T1 to T16 are cited by number below).
-//!
-//! The field table and pure conversions used by the Settings presenter.
 
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
@@ -44,7 +42,7 @@ pub struct SettingsFieldBinding {
     pub apply: ApplyFn,
 }
 
-/// All rows, in the order Save applies them (47 rows, 59 properties). The porter builds it once (`OnceLock`) from
+/// All rows, in the order Save applies them (47 rows, 59 properties). Built once (`OnceLock`) from
 /// non-capturing closures and private fns; the row order and the property lists are in the contract, section "Table".
 pub fn bindings() -> &'static [SettingsFieldBinding] {
     static ROWS: OnceLock<Vec<SettingsFieldBinding>> = OnceLock::new();

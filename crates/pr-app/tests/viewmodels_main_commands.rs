@@ -2130,7 +2130,7 @@ fn pick_and_open_folder_opens_the_selected_folder() {
 #[cfg(windows)]
 #[test]
 fn pick_and_open_folder_refuses_a_folder_whose_name_cannot_be_represented() {
-    // No C# twin: DV-5 (PR #455 FIX-PATHLOSSY, PARITY F-13). C# refuses at action time (`ThrowIfUnrepresentable`); Rust keeps `String`
+    // No C# twin: DV-5 (PARITY F-13). C# refuses at action time (`ThrowIfUnrepresentable`); Rust keeps `String`
     // catalog paths, so the picked folder is refused before any load. A real folder named with U+FFFD sits next to the lossy
     // spelling: opening the lossy name would open that decoy, so "nothing opened" proves the refusal.
     use std::ffi::OsString;

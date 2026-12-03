@@ -1,4 +1,4 @@
-//! Red tests for `pr_app::misc::task_logging` (contract W8-04d). Port of `PhotoReview.App.Shared/TaskLogging.cs` (C#
+//! Tests for `pr_app::misc::task_logging` (contract W8-04d). Port of `PhotoReview.App.Shared/TaskLogging.cs` (C#
 //! baseline d92d6aae) and `PhotoReview.App.Tests/TaskLoggingTests.cs` (all four tests) plus the cancelled-not-logged part
 //! of `AppLogAndServiceGapTests.FireAndLog_CancelledTask_IsNotLoggedButAFaultIs`.
 //!

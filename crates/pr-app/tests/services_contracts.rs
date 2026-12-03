@@ -41,7 +41,7 @@ impl ZoomPromptService for FakeZoomPrompt {
 }
 
 // Contract test (R-CT-4): a cancelled prompt gives `None`, through the trait object only.
-// NOTE: this test has no stub body to hit; it checks the trait shape and passes by construction (documented in the report).
+// NOTE: this test checks the trait shape and passes by construction.
 #[test]
 fn zoom_prompt_trait_object_returns_none_on_cancel() {
     let prompt = FakeZoomPrompt {

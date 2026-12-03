@@ -1,5 +1,3 @@
-// Each integration binary uses a different subset of the shared fixture.
-#[allow(dead_code)]
 #[path = "common/pointer_fixture.rs"]
 mod pointer_fixture;
 

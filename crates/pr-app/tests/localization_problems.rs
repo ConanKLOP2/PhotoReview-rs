@@ -1,6 +1,5 @@
 //! Port of the message tests in `tests/PhotoReview.App.Tests/Localization/LocalizationServiceTests.cs` (C# baseline
 //! d92d6aae, `TranslationProblems`, I18N "Reload translations") plus the Rust-only contract tests of W8-04a.
-//! Red tests: every call into `translation_problems` panics via `todo!()` until the porter implements the bodies.
 //! The localizer is passed explicitly, so these tests need no global lock.
 
 use std::path::{Path, PathBuf};

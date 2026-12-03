@@ -1,7 +1,7 @@
 //! Port of `PhotoReview.App.Shared/Coordinators/`: `IDuplicateCleanupSink.cs` (31 lines), `IFileActionExecutor.cs` (32),
 //! `IFileActionSink.cs` (39), `IFolderLoadSink.cs` (56), `IFolderPicker.cs` (14), `IMoveOverride.cs` (14),
 //! `IPreloadController.cs` (44), `IPresentationSink.cs` (27), `ISiblingNavigatorSink.cs` (14) and
-//! `PreloadControllerAdapter.cs` (32). Total 303 C# lines. Target: `crates/pr-app/src/coordinators/traits.rs` (`coordinators::traits`).
+//! `PreloadControllerAdapter.cs` (32). Total 303 C# lines.
 //!
 //! Conventions (contract `contracts/W8-06d.md`, decisions D-06d-1 to D-06d-5):
 //! - Sinks are implemented by the shell or a view model on the UI thread. They take `&mut self` and return `()`: the shell

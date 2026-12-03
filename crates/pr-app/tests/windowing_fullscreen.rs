@@ -1,10 +1,10 @@
-//! Red tests for `windowing::fullscreen` (W8-03b).
+//! Tests for `windowing::fullscreen` (W8-03b).
 //!
 //! Port of the C# facts in `tests/PhotoReview.App.Tests/Coordinators/FullscreenWindowPlacerResolveExitTests.cs` (11 tests) and
 //! of the three review-added tests in `tests/PhotoReview.App.Tests/Windowing/JsonWindowPlacementStoreRoundTripTests.cs`, plus
 //! new fake-based controller tests (marked `// new:`) for the handle-based `enter`/`exit` sequence that no C# unit test covers.
 //! Source under test: `PhotoReview.App.Shared/Windowing/FullscreenController.cs` (baseline d92d6aae).
-//! Contract: `contracts/W8-03b.md`. Until the bodies land every test fails through `todo!("W8-03b")`.
+//! Contract: `contracts/W8-03b.md`.
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -194,9 +194,7 @@ fn baseline_enter_ops() -> Vec<Op> {
     vec![Op::SetStyle(STYLE_FULLSCREEN), Op::SetPos(MONITOR, MOVE)]
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Ported: FullscreenWindowPlacerResolveExitTests (pure policy `ResolveNormalExitRect`)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: FullscreenWindowPlacerResolveExitTests.Resolve_RectFullyInsideAWorkArea_IsReturnedExactly
 #[test]
@@ -297,9 +295,7 @@ fn resolve_no_monitor_information_leaves_the_rect_alone() {
     assert_eq!(resolve_normal_exit_rect(saved, &[]), saved);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Ported: JsonWindowPlacementStoreRoundTripTests (the three tests the review added for FullscreenController)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: JsonWindowPlacementStoreRoundTripTests.Controller_WithoutHwnd_DelegatesToTheFramework
 #[test]
@@ -348,9 +344,7 @@ fn resolve_normal_exit_rect_caption_band_boundaries() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // New: enter (fake-based; the handle-based sequence has no C# unit test)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // new: the style loses its chrome bits BEFORE the single move onto the whole monitor; no state change through show_*.
 #[test]
@@ -506,9 +500,7 @@ fn enter_twice_without_exit_saves_the_fullscreen_state_again() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // New: exit (fake-based)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // new: same work area: style back first, then the exact saved rect in one move; no work_areas query.
 #[test]
@@ -766,9 +758,7 @@ fn exit_clears_the_saved_bounds_only_after_a_real_restore() {
     assert_eq!(controller.normal_bounds(), None);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // New: resolve_normal_exit_rect (pure)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // new: the caption band keeps a rect at exactly 120 px wide and moves one at 119 px wide.
 #[test]

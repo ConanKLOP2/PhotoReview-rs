@@ -1,4 +1,4 @@
-//! Red tests for `pr_app::presenters::action_list_json` (W8-10a, contract `contracts/W8-10a.md`): the bodies are `todo!()`.
+//! Tests for `pr_app::presenters::action_list_json` (W8-10a, contract `contracts/W8-10a.md`).
 //! Golden `action-list-json` (26 cases) plus hand-written tests for the rules and traps T8 to T12.
 //! There is no C# test of `ActionListJson` by name; every test here is `// new:`.
 

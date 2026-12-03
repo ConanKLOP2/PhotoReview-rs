@@ -17,7 +17,7 @@ impl MainViewModel {
         self.apply_files_renamed(renames).1
     }
 
-    /// Synchronous part of the C# sink callback. The lead's sink replay uses the returned keep decision before replaying
+    /// Synchronous part of the C# sink callback. The sink replay uses the returned keep decision before replaying
     /// its recorded side effects, because the file-action controller decides whether it must present again.
     pub(super) fn apply_files_renamed(&mut self, renames: &PathKeyMap) -> (bool, ChangeSet) {
         let mut result = ChangeSet::default();

@@ -1,7 +1,6 @@
 //! Port of `PhotoReview.App.Shared/Coordinators/ImagePresenter.cs` lines 500 to 712 (baseline d92d6aae): the second half of
 //! `PresentCoreAsync` (end of the preload kick, step 6 compare or single-image branch, step 7 session and metrics, the three
-//! `catch` clauses). Contract: `contracts/W8-07j.md`. Target: `crates/pr-app/src/coordinators/presenter/present_b.rs`
-//! (`coordinators::presenter::present_b`).
+//! `catch` clauses). Contract: `contracts/W8-07j.md`.
 //!
 //! The C# method is a chain of `await`s; each `await` is a `Phase` of the `Navigation` record and each continuation a handler here:
 //!

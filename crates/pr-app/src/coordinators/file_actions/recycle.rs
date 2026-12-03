@@ -1,6 +1,6 @@
 //! Port of `PhotoReview.App.Shared/Coordinators/FileActionController.cs` lines 1 to 290: fields, constructor, `RecycleAsync`,
 //! the no-recycle-bin refusal, the permanent-delete and group prompts, and the pre-I/O half of `ExecuteFileActionCoreAsync`
-//! (contract `contracts/W8-07c.md`). Target: `coordinators::file_actions::recycle`.
+//! (contract `contracts/W8-07c.md`).
 //!
 //! D-W8-2: every C# `async Task` entry point returns a [`FileActionStep`]: `Done` when it ended synchronously, `Pending` while
 //! the file operation runs on `WorkerLane::FileAction`; the worker result comes back as a [`FileActionEvent`] to

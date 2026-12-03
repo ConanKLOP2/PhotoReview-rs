@@ -1,4 +1,4 @@
-//! Display text formatting (lead-owned index).
+//! Display text formatting.
 
 pub mod context;
 pub mod exif;

@@ -106,9 +106,7 @@ fn scroll_bounds_difference_nan_and_zero_cases_from_two_operands() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // GlideFrameClock::advance 470:38
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// A model of the C# / production `GlideFrameClock` with the `>` at 470:38 switchable to `>=`.
 #[derive(Clone, Copy)]

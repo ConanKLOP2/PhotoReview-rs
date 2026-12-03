@@ -1,12 +1,10 @@
-//! Red tests for `pr_app::misc::window_helpers` (contract W8-04e, section "tests/window_helpers.rs"). Port of the pure math of
+//! Tests for `pr_app::misc::window_helpers` (contract W8-04e, section "tests/window_helpers.rs"). Port of the pure math of
 //! `PhotoReview.App.Shared/MainWindowHelpers.cs` (C# baseline d92d6aae), helper-level only: the gesture tests stay with
 //! their owners (contract "Tests NOT ported here").
 //!
 //! Sources: `tests/PhotoReview.App.Tests/Input/MouseGesturesTests.cs` (ZoomToPoint), `ViewModels/ViewerMathPropertyTests.cs`
 //! (seeded property tests) and `ViewModels/ViewerStateTests.cs` (helper tests). The property tests use the deterministic
 //! generator below, so the values differ from C#; the properties are what is tested.
-//!
-//! Every test calls the stub, so each one fails through `todo!()` until the porter fills the bodies.
 
 use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::misc::window_helpers::{

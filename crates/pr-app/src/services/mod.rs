@@ -1,4 +1,4 @@
-//! App services (lead-owned index).
+//! App services.
 
 pub mod contracts;
 pub mod initial_viewport;

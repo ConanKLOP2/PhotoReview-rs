@@ -111,10 +111,6 @@ impl ManualRunner {
         lock(&self.jobs).iter().filter(|(t, _)| t == tag).count()
     }
 
-    pub fn tags(&self) -> Vec<String> {
-        lock(&self.jobs).iter().map(|(t, _)| t.clone()).collect()
-    }
-
     /// Runs the OLDEST queued job with this tag on the calling thread; false when there is none.
     pub fn run_tagged(&self, tag: &str) -> bool {
         let job = {
@@ -589,11 +585,10 @@ impl DebounceTimer for NeverFiringTimer {
 // ---- preload controller -----------------------------------------------------------------------------------------------------
 
 /// The preload seam with an ORDERED event log (`cancel`, `preload:<i>`, `clear`, `evict:<path>`): the tests assert that `cancel` comes
-/// before `preload_around` (R2-F-01). `notify_navigation` goes to its own list (the presenter calls it on every navigation).
+/// before `preload_around` (R2-F-01). `notify_navigation` is not recorded.
 #[derive(Default)]
 pub struct EventPreload {
     events: Mutex<Vec<String>>,
-    notified: Mutex<Vec<i32>>,
 }
 
 impl std::fmt::Debug for EventPreload {
@@ -613,10 +608,6 @@ impl EventPreload {
 
     pub fn clear_events(&self) {
         lock(&self.events).clear();
-    }
-
-    pub fn notified(&self) -> Vec<i32> {
-        lock(&self.notified).clone()
     }
 
     pub fn count_of(&self, event: &str) -> usize {
@@ -653,9 +644,7 @@ impl IPreloadController for EventPreload {
         lock(&self.events).push("clear".to_owned());
     }
 
-    fn notify_navigation(&self, index: i32) {
-        lock(&self.notified).push(index);
-    }
+    fn notify_navigation(&self, _index: i32) {}
 }
 
 // ---- recycle bin ------------------------------------------------------------------------------------------------------------
@@ -897,7 +886,6 @@ pub struct MainEnv {
     pub viewer: ViewerHandle,
     pub format: Arc<TestFormat>,
     pub bridge: PresentationBridge,
-    pub resets: Arc<AtomicUsize>,
     pub picker: TestPicker,
     pub metrics: Arc<ReviewMetrics>,
     pub undo: Arc<Mutex<UndoService>>,
@@ -1198,8 +1186,6 @@ impl MainEnv {
         ));
 
         let gate = FileActionGate::new(scheduler.clone());
-        let resets = Arc::new(AtomicUsize::new(0));
-        let reset_counter = Arc::clone(&resets);
         let mut user_reset = options.reset_caches;
         let picker = options.picker.unwrap_or_default();
 
@@ -1225,7 +1211,6 @@ impl MainEnv {
             preview_service: Arc::clone(&preview_service),
             preload_controller: Some(Arc::clone(&preload_dyn)),
             reset_caches_action: Some(Box::new(move || {
-                reset_counter.fetch_add(1, Ordering::SeqCst);
                 if let Some(action) = user_reset.as_mut() {
                     action();
                 }
@@ -1268,7 +1253,6 @@ impl MainEnv {
             viewer,
             format: test_format,
             bridge,
-            resets,
             picker,
             metrics,
             undo,

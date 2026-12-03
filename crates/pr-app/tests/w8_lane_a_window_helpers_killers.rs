@@ -1,4 +1,4 @@
-//! Mutation killers for `pr_app::misc::window_helpers` (lane A, W8-04e). Expected values are derived by hand from the C#
+//! Mutation killers for `pr_app::misc::window_helpers` (W8-04e). Expected values are derived by hand from the C#
 //! `MainWindowHelpers` (`CalculateUniformImagePoint`, `NormalizeImagePoint`) and the record-struct equality contract.
 //!
 //! Equivalent (no test): `normalize_image_point` closure `v > 0.0` -> `v >= 0.0` (window_helpers.rs:79:31). A zero size makes

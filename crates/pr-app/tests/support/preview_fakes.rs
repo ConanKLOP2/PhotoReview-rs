@@ -366,11 +366,6 @@ impl IndicatorGates {
             .unwrap_or_else(PoisonError::into_inner);
         guard.get(index).and_then(|call| call.returned)
     }
-
-    /// Number of delays started so far.
-    pub fn call_count(&self) -> usize {
-        lock(&self.calls).len()
-    }
 }
 
 // ---- codecs ---------------------------------------------------------------------------------------------------------

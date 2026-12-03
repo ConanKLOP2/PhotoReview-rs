@@ -1217,7 +1217,7 @@ fn refresh_with_nan_or_non_positive_zoom_reports_preview_sufficient() {
 
 // ---- seams ----------------------------------------------------------------------------------------------------------
 
-// New test: the shared seam (the stub implements CompletionInbox fully; the tests pin it).
+// New test: the shared seam (`CompletionInbox`).
 #[test]
 fn completion_inbox_delivers_in_arrival_order_and_calls_wake_once_per_send() {
     let wakes = Arc::new(AtomicUsize::new(0));

@@ -50,9 +50,7 @@ fn layouts_same(a: &ViewportLayout, b: &ViewportLayout) -> bool {
         && same(a.max_vertical_offset, b.max_vertical_offset)
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Model of the original pipeline with the six mutation sites switchable
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Cmp {
@@ -424,9 +422,7 @@ fn model_compute(v: &Variant, h: &mut Hits, input: &ViewportInput) -> ViewportLa
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Input generation
-// ---------------------------------------------------------------------------------------------------------------------
 
 struct Rng(u64);
 
@@ -793,9 +789,7 @@ fn layout_round_off_witnesses_drive_slot_below_unclipped_on_both_axes() {
     assert!(below > 2000, "slot < unclipped reached {below} times");
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // wpf_double::greater_than 77:16 (public)
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn reference_greater_than(a: f64, b: f64) -> bool {
     a > b && !close(a, b)
@@ -846,9 +840,7 @@ fn wpf_greater_than_equals_the_reference_on_every_f64_neighbour_lattice() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // format_fixed 207:23
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// Exact oracle for the non-negative dyadic value `n / 256` at `decimals` places, rounded half to even.
 fn dyadic_oracle(n: u64, decimals: u32) -> (String, u8, bool) {

@@ -1,4 +1,4 @@
-//! Viewport state, layout and fit (Wave 8 batch B1 stubs; lead-owned index).
+//! Viewport state, layout and fit.
 
 pub mod arrow_pan;
 pub mod fit;

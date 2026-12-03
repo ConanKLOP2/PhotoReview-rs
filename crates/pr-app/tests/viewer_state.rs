@@ -1,4 +1,4 @@
-//! Red tests (W8-06a, test porter) for `pr_app::viewmodels::viewer_state` (C# `ViewModels/ViewerState.cs`, baseline `d92d6aae`).
+//! Tests (W8-06a) for `pr_app::viewmodels::viewer_state` (C# `ViewModels/ViewerState.cs`, baseline `d92d6aae`).
 //!
 //! Section A of `contracts/W8-06a.md`: the `ViewerState` part of `tests/PhotoReview.App.Tests/ViewModels/ViewerStateTests.cs`,
 //! plus the rule tests marked `// new:` in "Tests (porter)". Each test names its C# twin in a `// C#:` comment. Assertions on
@@ -8,8 +8,6 @@
 //! Not here (other units, contract "NOT here"): the AppSettings round trip (W2-01); the `MainWindowHelpers` tests and the
 //! `FitWidthAnchor` tests (W8-04e); the click-level rule (`menus::zoom_rules`, W8-01d, already ported); `FitViewControllerTests`
 //! (W8-01d). The C# "ClickLevelFromEffectiveZoom" tests are twins of `menus_zoom_rules.rs` and are not repeated here.
-//!
-//! Every test fails through `todo!()` until the bodies land.
 
 use pr_app::viewmodels::viewer_state::{
     ACTUAL_SIZE_ZOOM, MAX_STEP_ZOOM, MIN_STEP_ZOOM, ViewerChanges, ViewerProperty, ViewerState, ViewerUpdate,
@@ -586,7 +584,7 @@ fn fullscreen_toggle_and_exit() {
     assert!(!state.is_fullscreen());
 }
 
-// ---- rule tests of "Tests (porter)" (new, no C# twin of their own) ----
+// ---- rule tests (new, no C# twin of their own) ----
 
 // new: change_set_names_are_csharp_names_in_all_order (contract D-06a-1, `ViewerChanges::names` order)
 #[test]

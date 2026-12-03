@@ -2,8 +2,8 @@
 //! (C# baseline d92d6aae), the number-format extras (contract traps T1, T18, T21, T22), and the golden checks over
 //! `tests/golden/format-status.json` (oracle `oracle/W8-02b.cs`, command `format-status`).
 //!
-//! Unit W8-02b, contract `contracts/W8-02b.md`. Red stage: every stub body is `todo!()`, so each test here fails until the
-//! porter implements the formatter. The C# `StatusFormatterTests` run in the default (Vietnamese) catalog, so these tests
+//! Unit W8-02b, contract `contracts/W8-02b.md`.
+//! The C# `StatusFormatterTests` run in the default (Vietnamese) catalog, so these tests
 //! use the Vietnamese localizer; `CultureInfo.CurrentCulture` is replaced by the explicit `NumberCulture`.
 
 mod format_support;

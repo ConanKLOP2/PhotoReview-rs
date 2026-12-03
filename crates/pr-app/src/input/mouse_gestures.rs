@@ -6,8 +6,6 @@
 //!
 //! NOT here: `MainWindowHelpers.CalculateZoomToPointOffsets` (the 4 `ZoomToPoint_*` tests in `MouseGesturesTests.cs`) lives in
 //! `misc::window_helpers` (W8-04e). The `WheelMessageSource` decoding test lives in W8-05a. Units W8-05g/05h consume this module.
-//!
-//! Lead-owned: `input/mod.rs` gets `pub mod mouse_gestures;` (W8-05e merge).
 
 use pr_core::model::enums::{KeyboardZoomAnchor, MiddleClickAction, MouseWheelAction};
 use pr_core::settings::app_settings::{MAX_CLICK_ZOOM_PERCENT, MIN_CLICK_ZOOM_PERCENT};

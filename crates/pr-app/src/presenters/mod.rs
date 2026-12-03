@@ -1,4 +1,4 @@
-//! Presenters (lead-owned index).
+//! Presenters.
 
 pub mod action_list_json;
 pub mod action_profiles;

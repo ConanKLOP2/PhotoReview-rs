@@ -1,8 +1,8 @@
-//! Red tests (W8-01a, test porter) for `pr_app::viewport::arrow_pan` (C# `Viewport/ArrowPanRule.cs`, baseline `d92d6aae`).
+//! Tests (W8-01a) for `pr_app::viewport::arrow_pan` (C# `Viewport/ArrowPanRule.cs`, baseline `d92d6aae`).
 //! The golden file `arrow-pan` is checked in `viewport_golden.rs`; these tests pin the same rules by hand.
 //!
 //! No C# test exists for `ArrowPanRule` (contract "C# tests to port": none). Every test below is NEW (F), written from the
-//! doc comments and the contract semantics (notes 7 and 8, traps T2, T5, T7, T8). Every test fails through `todo!()`.
+//! doc comments and the contract semantics (notes 7 and 8, traps T2, T5, T7, T8).
 
 use pr_app::input::primitives::RectD;
 use pr_app::viewport::arrow_pan::{ArrowPanOutcome, DEFAULT_STEP_FRACTION, step, step_length};

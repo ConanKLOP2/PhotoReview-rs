@@ -1,10 +1,8 @@
-//! Red tests for `pr_app::misc::file_hash` on the real file system (contract W8-04e, section "tests/file_hash.rs").
+//! Tests for `pr_app::misc::file_hash` on the real file system (contract W8-04e, section "tests/file_hash.rs").
 //! Port of `tests/PhotoReview.App.Tests/Services/FileHashServiceTests.cs` (C# baseline d92d6aae).
 //!
 //! Real files live under a [`TempRoot`] and are removed with it. The 24 MiB case is a real file, as in C#: the whole-file
 //! byte cache must refuse it, and the streamed read must produce the same SHA-256 as a whole-file hash.
-//!
-//! Every test calls the stub, so each one fails through `todo!()` until the porter fills the bodies.
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};

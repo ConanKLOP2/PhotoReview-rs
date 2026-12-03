@@ -3,7 +3,6 @@
 //! fullscreen / info-overlay commands, `RefreshView`, the external editor, the clipboard copies, `PickAndOpenFolderAsync`, the
 //! duplicate commands, `ClearCacheAsync` and the dialog shortcuts (contract `contracts/W8-08c.md`).
 //! External editor members port MainViewModel.cs lines774-880 at7eaee2a2 (W9-E5).
-//! Target: `crates/pr-app/src/viewmodels/main/commands.rs` (`viewmodels::main::commands`).
 //!
 //! The file-action gate is held by the view model, not by the controllers (contracts W8-07c, W8-07f). D-W8-2 shape:
 //! - A queued command (`RunActionAsync`, `RecycleAsync`, move/copy-to) is registered under a ticket and handed to
