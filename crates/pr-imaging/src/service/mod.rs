@@ -376,6 +376,10 @@ pub struct PreviewServiceConfig {
     /// Observes an attempted disk-entry read before opening the file. Unset in normal composition.
     #[doc(hidden)]
     pub before_disk_read_for_tests: Option<TestHook>,
+    /// Test seam (no C# twin): the clock that times the holder of the original decode slot
+    /// ([`handle::ORIGINAL_HOLDER_HANG_LIMIT`]). `None` = monotonic time; unset in normal composition.
+    #[doc(hidden)]
+    pub original_gate_clock: Option<handle::GateClock>,
 }
 
 impl fmt::Debug for PreviewServiceConfig {
@@ -424,6 +428,7 @@ impl PreviewServiceConfig {
             clock: None,
             spawner: None,
             before_disk_read_for_tests: None,
+            original_gate_clock: None,
         }
     }
 
@@ -485,8 +490,8 @@ pub(crate) struct ServiceInner {
     pub(crate) viewer_slots: handle::SlotGate,
     /// C# `_activeViewerDecodes`.
     pub(crate) active_viewer_decodes: AtomicI32,
-    /// C# `_originalDecodeGate` (1 token, R2-F-13).
-    pub(crate) original_gate: handle::SlotGate,
+    /// C# `_originalDecodeGate` (1 token, R2-F-13); Rust: waiters give up on a hung holder.
+    pub(crate) original_gate: handle::HolderGate,
     // ---- disk cache (W4-14c) ----
     pub(crate) disk_directory: PathBuf,
     /// C# `_disableDiskCache` (resolved once, see the contract semantics 3).
@@ -569,6 +574,7 @@ impl PreviewImageService {
             clock,
             spawner,
             before_disk_read_for_tests,
+            original_gate_clock,
         } = config;
 
         // C# order: codec, reader, raw decoder, metrics, sources (required ones are non-`Option` fields).
@@ -643,7 +649,7 @@ impl PreviewImageService {
             in_flight: Mutex::new(HashMap::new()),
             viewer_slots: handle::SlotGate::new(VIEWER_DECODE_SLOTS),
             active_viewer_decodes: AtomicI32::new(0),
-            original_gate: handle::SlotGate::new(1),
+            original_gate: handle::HolderGate::new(original_gate_clock.unwrap_or_else(handle::monotonic_clock)),
             disk_directory,
             disable_disk_cache,
             disk_store,

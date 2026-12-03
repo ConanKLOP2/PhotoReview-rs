@@ -25,9 +25,13 @@ use pr_core::sync::CancelToken;
 use crate::cache::source_bytes::ARRAY_MAX_LENGTH;
 
 use super::deps::{
-    DecodeBox, DecodeRequest, ImageCacheKey, ImageDecoder, ImageSourceKind, SourceBytes, has_known_original, try_delete,
+    DecodeBox, DecodeError, DecodeRequest, ImageCacheKey, ImageDecoder, ImageSourceKind, SourceBytes,
+    has_known_original, try_delete,
 };
-use super::handle::{LoadCell, PreviewHandle, RetryContext, wait_cancellable};
+use super::handle::{
+    HolderPermit, HolderWait, LoadCell, ORIGINAL_GATE_BUSY_MESSAGE, ORIGINAL_HOLDER_HANG_LOG_MESSAGE, PreviewHandle,
+    RetryContext, wait_cancellable,
+};
 use super::{
     DecodeThreadKind, LoadKey, PreviewError, PreviewImage, PreviewImageService, PreviewResult, ServiceInner,
     SourceChangePhase, lock,
@@ -86,6 +90,8 @@ impl PreviewImageService {
     /// thread waits for the 1-slot original gate (cancellable), re-checks the token, decodes (W4-14b semantics 8),
     /// verifies the source (INV-1), seeds the original dimensions under `key`, records the source read
     /// (`include_in_decode_ewma = kind != RAW_FULL_DECODE`) and returns the slot. Not de-duplicated, never retried.
+    /// Rust only: a request that waits for a holder past `handle::ORIGINAL_HOLDER_HANG_LIMIT` fails with
+    /// `Decode(DecodeError::Busy)` instead of waiting forever.
     pub fn decode_original(&self, path: &str, source_key: &ImageCacheKey, token: &CancelToken) -> PreviewHandle {
         if token.is_canceled() {
             return PreviewHandle::ready(Err(PreviewError::Canceled));
@@ -117,10 +123,7 @@ impl PreviewImageService {
             PhotoReviewPerf::set_nav_context(perf_nav);
             let result = run_catching(|| {
                 // R2-F-13: one full-resolution decode at a time; a superseded request waits here and is dropped.
-                let _permit = inner
-                    .original_gate
-                    .acquire(&token)
-                    .map_err(|_| PreviewError::Canceled)?;
+                let _permit = inner.acquire_original_slot(&token)?;
                 // Last point where a superseded request can be dropped.
                 token.check().map_err(|_| PreviewError::Canceled)?;
                 inner.run_original_decode(&path, &key, decoder_override, &token)
@@ -593,6 +596,21 @@ impl ServiceInner {
         }
         let created = factory.create(backend);
         Arc::clone(lock(&self.decoders_by_backend).entry(backend).or_insert(created))
+    }
+
+    /// Waits for the original slot; logs once per holder that waiters had to give up on.
+    fn acquire_original_slot(&self, token: &CancelToken) -> Result<HolderPermit<'_>, PreviewError> {
+        self.original_gate.acquire(token).map_err(|wait| match wait {
+            HolderWait::Canceled => PreviewError::Canceled,
+            HolderWait::Hung { first } => {
+                if first {
+                    self.log.warn(ORIGINAL_HOLDER_HANG_LOG_MESSAGE);
+                }
+                PreviewError::Decode(Arc::new(DecodeError::Busy {
+                    message: ORIGINAL_GATE_BUSY_MESSAGE.to_owned(),
+                }))
+            }
+        })
     }
 
     /// The work of the original thread (after the gate): see [`PreviewImageService::decode_original`].
