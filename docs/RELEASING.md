@@ -94,11 +94,6 @@ artifact, checks again that the tag still points at the built commit and that no
 exists, and creates the release. A draft release is visible only to a writing token, so a
 draft with this tag is caught by `publish`, not by `build`.
 
-Known limit (noted in PR #779, not changed): the nightly scheduled CI run reports
-`build-test` as a skipped check run on master's HEAD. The preflight takes the latest
-`build-test` check run, so a commit that has since seen a nightly run is rejected until CI
-is rerun on it.
-
 If the hosted runner cannot create a Direct2D window, run the same staged exe's `--smoke`
 on a maintainer desktop with an isolated data root and paste the command, version/hash,
 machine and successful exit into `smoke_result` while selecting `run_smoke=false`.
