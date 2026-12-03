@@ -13,6 +13,23 @@ if ($text -match '(?m)^\s{2}(pull_request|push|schedule|pull_request_target):' -
 foreach ($required in @('checks: read','contents: write','--verify-tag','build-test','continue-on-error: false','PHOTOREVIEW_RS_ISOLATE_CONFIG','fetch-release-native.ps1','verify-release-native.ps1','PHOTOREVIEW_RS_RELEASE','SHA256SUMS')) {
     if (-not $text.Contains($required)) { throw "Missing release gate: $required" }
 }
+# Least privilege: the write token lives only in `publish`, which runs no repository code; `build` leaves no token in the checkout.
+$lf = $text.Replace("`r`n", "`n")
+$jobsAt = $lf.IndexOf("`njobs:`n")
+$buildAt = $lf.IndexOf("`n  build:`n")
+$publishAt = $lf.IndexOf("`n  publish:`n")
+if ($jobsAt -lt 0 -or $buildAt -lt $jobsAt -or $publishAt -lt $buildAt) { throw 'Release needs a build job followed by a publish job' }
+$buildJob = $lf.Substring($buildAt, $publishAt - $buildAt)
+$publishJob = $lf.Substring($publishAt)
+if ([regex]::Matches($lf, '(?m)^\s*[a-z-]+:\s*write\s*$').Count -ne 1 -or $publishJob -notmatch '(?m)^      contents: write$' -or $lf -match 'write-all') {
+    throw 'Only the publish job may hold contents: write'
+}
+$checkouts = [regex]::Matches($lf, 'uses:\s*actions/checkout@').Count
+if ([regex]::Matches($buildJob, '(?m)^          persist-credentials: false$').Count -ne $checkouts) { throw 'Every checkout needs persist-credentials: false in the build job' }
+if ($publishJob -notmatch '(?m)^    needs: build$' -or $publishJob -notmatch 'actions/download-artifact@' -or
+    $publishJob -match 'actions/checkout@|\./tools/|\bcargo\b|Start-Process') {
+    throw 'Publish job must only download the build artifact and create the release'
+}
 if (Get-Command python -ErrorAction SilentlyContinue) {
     $savedPreference = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'

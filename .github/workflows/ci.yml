@@ -13,7 +13,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.ref }}
+  # The nightly audit has its own group: it runs on master's ref, and a queued run of the same group would replace a pending master push run.
+  group: ${{ github.event_name == 'schedule' && 'ci-schedule' || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 env:
@@ -58,8 +59,8 @@ jobs:
 
   # Required by the master-ci ruleset together with build-test: it must always run and succeed. It also carries the dependency audit
   # (W10-R3, formerly the separate `deny` job): both are short Windows jobs, so one runner saves a second job's setup and a slot.
+  # It is the only job of the nightly schedule (a new advisory can appear without any push), where just the audit steps run.
   repo-checks:
-    if: github.event_name != 'schedule'
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -69,16 +70,19 @@ jobs:
           fetch-depth: 0
       # Synced assets (language catalogs, fixtures) are owned by the C# repo; edits must come from a re-sync.
       - name: Check synced assets
+        if: github.event_name != 'schedule'
         shell: powershell
         run: ./tools/sync-from-csharp.ps1 -Check
       - name: Release tooling selftests (no publication)
+        if: github.event_name != 'schedule'
         timeout-minutes: 3
         shell: powershell
         run: |
           ./tools/dev/test/release-selftest.ps1
           ./tools/dev/test/release-workflow-selftest.ps1
+          ./tools/dev/test/ci-workflow-selftest.ps1
       # W10-R3: Cargo-scope PR audit and nightly advisory refresh; the audit itself runs only when Cargo files, deny.toml or this
-      # workflow changed (and on every push or manual run).
+      # workflow changed (and on every push, manual or scheduled run).
       - name: Toolchain
         run: rustup show
       - name: Detect Cargo changes

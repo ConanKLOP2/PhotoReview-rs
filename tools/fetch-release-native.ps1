@@ -7,6 +7,8 @@ $root = Split-Path $PSScriptRoot
 if (-not $PackageDirectory) { $PackageDirectory = Join-Path $root 'target\release-inputs' }
 $specs = @(
     @{ Name='libraw'; Package='LibRaw-0.22.2-Win64.zip'; Url='https://www.libraw.org/data/LibRaw-0.22.2-Win64.zip'; Dll='LibRaw-0.22.2/bin/libraw.dll' },
+    # cargo-deny only audits crates: nothing tracks advisories for these native DLLs. Review the libjpeg-turbo (and LibRaw) security
+    # notes before a release and move the pin with its hashes if needed (SECURITY-REVIEW-2026-12-03, media-4).
     @{ Name='turbojpeg'; Package='libjpeg-turbo-native-windows.3.0.0.nupkg'; Url='https://www.nuget.org/api/v2/package/libjpeg-turbo-native-windows/3.0.0'; Dll='lib/net6.0/Turbojpeg.dll' }
 )
 # Validate every pin BEFORE network, extraction or staging. A missing TurboJPEG package pin blocks release.
