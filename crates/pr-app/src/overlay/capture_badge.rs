@@ -43,7 +43,13 @@ impl CapturePairBadge {
             let base = panel.base_mut();
             base.horizontal_alignment = OverlayHorizontalAlignment::Center;
             base.vertical_alignment = OverlayVerticalAlignment::Top;
-            base.margin = OverlayThickness::new(8.0, 44.0, 8.0, 8.0);
+            let theme = crate::theme::active();
+            base.margin = OverlayThickness::new(
+                look::scale_length(theme, 8.0),
+                look::capture_badge_top(theme),
+                look::scale_length(theme, 8.0),
+                look::scale_length(theme, 8.0),
+            );
         }
         let theme = crate::theme::active();
         panel.padding = look::scale_padding(theme, OverlayThickness::symmetric(6.0, 4.0));

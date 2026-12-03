@@ -208,7 +208,11 @@ impl NativeDialog {
             &item.text,
             item.badge.as_deref(),
             font,
-            self.dx(4),
+            // Rust-only: the iOS themes pad the rows by `padding_scale`; classic stays `dx(4)`.
+            crate::dialogs::native::painter::look::row_pad_x(
+                &crate::dialogs::native::painter::look::Look::active(),
+                self.dx(4),
+            ),
             subtitle.as_deref(),
             badge_color,
         );

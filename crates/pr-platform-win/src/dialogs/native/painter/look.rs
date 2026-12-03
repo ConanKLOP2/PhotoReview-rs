@@ -570,6 +570,154 @@ pub fn row_selection_shape(look: &Look, row: Rect, scale: f64) -> RoundedFill {
     )
 }
 
+// ---- list rows, badges, focus ring, radio, header, border alpha --------------------------------------------------------------------------------------------
+
+/// How much of the tone colour tints the fill of an iOS list badge.
+pub const BADGE_TINT: f64 = 0.12;
+
+/// The pill of a list row's badge in the iOS look: a full capsule (`pill_radius`, scaled, clamped to half the height), filled with the grouped panel colour
+/// tinted by the tone (`BADGE_TINT`) and outlined in the separator colour moved `border_alpha` of the way to the tone. Without a tone (`None`) the fill is
+/// `Dark.Surface` and the outline `Dark.Border`. Classic keeps its own `RoundRect` call in `ListBoxControl::draw_item`.
+pub fn ios_badge_shape(look: &Look, rect: Rect, tone: Option<u32>, scale: f64) -> RoundedFill {
+    let width = rect.right.saturating_sub(rect.left);
+    let height = rect.bottom.saturating_sub(rect.top);
+    let alpha = f64::from(look.metrics().border_alpha);
+    let (fill, outline) = match tone {
+        Some(tone) => (
+            mix(look.color("Dark.Panel"), tone, BADGE_TINT),
+            mix(look.color(keys::BORDER), tone, alpha),
+        ),
+        None => (look.color(keys::SURFACE), look.color(keys::BORDER)),
+    };
+    RoundedFill::round(
+        rect,
+        round_diameter(look.metrics().pill_radius, scale, width, height),
+        fill,
+        outline,
+    )
+}
+
+/// The iOS focus ring of a rounded or elliptic `shape`: two accent-outlined layers (the shape itself, then the shape inset by 1 px with the same fill), which
+/// reads as a 2 px ring and replaces the dotted XOR rectangle of the classic look. Paint both in order instead of the shape (the inner layer keeps the fill).
+pub fn focus_ring(look: &Look, shape: &RoundedFill) -> [RoundedFill; 2] {
+    let accent = look.color(keys::ACCENT);
+    let outer = RoundedFill {
+        outline: accent,
+        ..*shape
+    };
+    let inner = RoundedFill {
+        rect: inset_rect(shape.rect, 1, 1),
+        diameter: (shape.diameter - 2).max(0),
+        outline: accent,
+        ..*shape
+    };
+    [outer, inner]
+}
+
+/// The row shape of an owner-drawn list in the iOS look when it is selected and/or focused: [`row_selection_shape`] (inset, rounded) filled with
+/// `Dark.Selection` when selected and `Dark.Input` otherwise; a focused row has the accent outline instead of the dotted rectangle. `None` when the row is
+/// neither selected nor focused.
+pub fn ios_row_state_shape(look: &Look, row: Rect, scale: f64, selected: bool, focused: bool) -> Option<RoundedFill> {
+    if !selected && !focused {
+        return None;
+    }
+    let mut shape = row_selection_shape(look, row, scale);
+    if !selected {
+        shape.fill = look.color(keys::INPUT);
+        shape.outline = shape.fill;
+    }
+    if focused {
+        shape.outline = look.color(keys::ACCENT);
+    }
+    Some(shape)
+}
+
+/// What an iOS radio button paints: the circle and, when checked, the dot.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct IosRadioDraw {
+    pub circle: RoundedFill,
+    pub dot: Option<RoundedFill>,
+}
+
+/// The iOS radio button from the classic `layout` (same circle and dot inset): off, an input-coloured circle with the thin separator outline (hot and disabled
+/// keep their classic outline key); on and enabled, an accent circle with a white dot (like the check box mark); on and disabled, the faint dot on the input fill.
+pub fn ios_radio_draw(look: &Look, layout: &CheckLayout) -> IosRadioDraw {
+    let rect = Rect {
+        left: layout.box_left,
+        top: layout.box_top,
+        right: layout.box_left + layout.box_size,
+        bottom: layout.box_top + layout.box_size,
+    };
+    let on_accent = layout.dot.is_some_and(|(key, _)| key == keys::ACCENT);
+    let outline_key = if layout.border_key == keys::BORDER_STRONG {
+        keys::BORDER
+    } else {
+        layout.border_key
+    };
+    let circle = RoundedFill {
+        kind: ShapeKind::Ellipse,
+        rect,
+        diameter: 0,
+        fill: look.color(if on_accent { keys::ACCENT } else { layout.fill_key }),
+        outline: look.color(outline_key),
+    };
+    let dot = layout.dot.map(|(key, inset)| {
+        let color = if on_accent { look.on_accent() } else { look.color(key) };
+        RoundedFill {
+            kind: ShapeKind::Ellipse,
+            rect: inset_rect(rect, inset, inset),
+            diameter: 0,
+            fill: color,
+            outline: color,
+        }
+    });
+    IosRadioDraw { circle, dot }
+}
+
+/// The colours of a list view header cell and of the free area after the last cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeaderStyle {
+    pub fill: u32,
+    /// The 1 px line under the cell.
+    pub bottom_line: u32,
+    /// The 1 px line at the right edge of a cell (`None`: no column separators).
+    pub right_line: Option<u32>,
+}
+
+/// The iOS header: the grouped panel colour, a hairline under it (`Dark.BorderSubtle` blended `border_alpha` over the panel colour) and no vertical column
+/// separators. Classic (`Dark.Surface`, full `Dark.BorderSubtle` lines at the right and bottom) stays in the callers.
+pub fn ios_header_style(look: &Look) -> HeaderStyle {
+    let fill = look.color("Dark.Panel");
+    HeaderStyle {
+        fill,
+        bottom_line: mix(
+            fill,
+            look.color(keys::BORDER_SUBTLE),
+            f64::from(look.metrics().border_alpha),
+        ),
+        right_line: None,
+    }
+}
+
+/// The colour of a 1 px border or separator line in the iOS look: `key` blended `border_alpha` over the window colour (a GDI hairline has no alpha, so the
+/// alpha is mixed into the colour).
+pub fn ios_hairline(look: &Look, key: &str) -> u32 {
+    mix(
+        look.color(keys::WINDOW),
+        look.color(key),
+        f64::from(look.metrics().border_alpha),
+    )
+}
+
+/// The horizontal padding of a list row in `look`: classic `base`, iOS `base` times `padding_scale`, rounded.
+pub fn row_pad_x(look: &Look, base: i32) -> i32 {
+    if look.is_ios() {
+        look.metrics().pad(f64::from(base)).round() as i32
+    } else {
+        base
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -716,6 +864,168 @@ mod tests {
         let sq = centered_square(tall);
         assert_eq!((sq.right - sq.left, sq.bottom - sq.top), (10, 10));
         assert_eq!(sq.top, 7);
+    }
+
+    // ---- list badge, focus ring, radio, header, hairline, padding ----
+
+    fn check_input(radio: bool, enabled: bool, checked: bool) -> CheckInput {
+        CheckInput {
+            width: 100,
+            height: 20,
+            scale: 1.0,
+            radio,
+            enabled,
+            hot: false,
+            checked,
+            focused: false,
+            multiline: false,
+            left_text: false,
+            text_height: 14,
+            text_width: 40,
+            hide_focus: false,
+            hide_accel: false,
+        }
+    }
+
+    #[test]
+    fn tone_colours_are_readable_on_the_panel_and_window_in_every_ios_theme_and_classic_is_unchanged() {
+        use crate::dialogs::recovery::list::to_color_ref_in;
+        use pr_app::presenters::recovery_filter::RecoveryTone;
+        let tones = [
+            RecoveryTone::Good,
+            RecoveryTone::Info,
+            RecoveryTone::Warn,
+            RecoveryTone::Bad,
+            RecoveryTone::Neutral,
+        ];
+        for look in [LIGHT, DARK] {
+            for tone in tones {
+                let text = to_color_ref_in(look.theme(), tone);
+                for key in [keys::WINDOW, "Dark.Panel"] {
+                    let ratio = contrast_ratio(text, look.color(key));
+                    assert!(
+                        ratio >= 3.0,
+                        "{:?} {tone:?} on {key}: {text:06X} is {ratio:.2}",
+                        look.theme()
+                    );
+                }
+            }
+        }
+        // C# ToColorRef: Good 6CCB7A -> 0x007ACB6C.
+        assert_eq!(to_color_ref_in(Theme::ClassicDark, RecoveryTone::Good), 0x007A_CB6C);
+        assert_ne!(to_color_ref_in(Theme::IosLight, RecoveryTone::Good), 0x007A_CB6C);
+    }
+
+    #[test]
+    fn ios_badge_is_a_capsule_tinted_by_the_tone_with_a_half_alpha_outline() {
+        let rect = Rect {
+            left: 10,
+            top: 4,
+            right: 70,
+            bottom: 22,
+        };
+        let tone = 0x0000_00FF;
+        let badge = ios_badge_shape(&LIGHT, rect, Some(tone), 1.0);
+        assert_eq!(badge.diameter, 18, "fully rounded: the height");
+        assert_eq!(badge.fill, mix(LIGHT.color("Dark.Panel"), tone, BADGE_TINT));
+        assert_eq!(badge.outline, mix(LIGHT.color(keys::BORDER), tone, 0.5));
+        assert_ne!(badge.outline, tone, "not the full-strength tone of the classic pen");
+        let plain = ios_badge_shape(&DARK, rect, None, 2.0);
+        assert_eq!(
+            (plain.fill, plain.outline),
+            (DARK.color(keys::SURFACE), DARK.color(keys::BORDER))
+        );
+        assert_eq!(plain.diameter, 18);
+    }
+
+    #[test]
+    fn focus_ring_is_two_accent_layers_and_keeps_the_fill() {
+        let base = ios_check_box_draw(&LIGHT, &check_layout(check_input(false, true, false)), 1.0).shape;
+        let [outer, inner] = focus_ring(&LIGHT, &base);
+        let accent = LIGHT.color(keys::ACCENT);
+        assert_eq!((outer.outline, inner.outline), (accent, accent));
+        assert_eq!((outer.fill, inner.fill), (base.fill, base.fill));
+        assert_eq!(outer.rect, base.rect);
+        assert_eq!(inner.rect, inset_rect(base.rect, 1, 1));
+        assert_eq!(inner.diameter, (base.diameter - 2).max(0));
+    }
+
+    #[test]
+    fn row_state_shape_is_rounded_for_selected_rows_and_outlined_in_the_accent_when_focused() {
+        let row = Rect {
+            left: 0,
+            top: 0,
+            right: 200,
+            bottom: 30,
+        };
+        assert_eq!(ios_row_state_shape(&LIGHT, row, 1.0, false, false), None);
+        let selected = ios_row_state_shape(&LIGHT, row, 1.0, true, false).unwrap();
+        assert_eq!(selected, row_selection_shape(&LIGHT, row, 1.0));
+        let focused_only = ios_row_state_shape(&LIGHT, row, 1.0, false, true).unwrap();
+        assert_eq!(focused_only.fill, LIGHT.color(keys::INPUT));
+        assert_eq!(focused_only.outline, LIGHT.color(keys::ACCENT));
+        let both = ios_row_state_shape(&DARK, row, 1.0, true, true).unwrap();
+        assert_eq!(
+            (both.fill, both.outline),
+            (DARK.color(keys::SELECTION), DARK.color(keys::ACCENT))
+        );
+        assert!(both.diameter > 0);
+    }
+
+    #[test]
+    fn ios_radio_is_an_accent_circle_with_a_white_dot_when_checked_and_a_plain_circle_when_off() {
+        let layout = |checked: bool, enabled: bool| check_layout(check_input(true, enabled, checked));
+        let on = ios_radio_draw(&LIGHT, &layout(true, true));
+        assert_eq!(on.circle.kind, ShapeKind::Ellipse);
+        assert_eq!(on.circle.fill, LIGHT.color(keys::ACCENT));
+        assert_eq!(on.dot.unwrap().fill, WHITE);
+        assert!(contrast_ratio(WHITE, on.circle.fill) >= 3.0);
+        let off = ios_radio_draw(&LIGHT, &layout(false, true));
+        assert_eq!(off.circle.fill, LIGHT.color(keys::INPUT));
+        assert_eq!(
+            off.circle.outline,
+            LIGHT.color(keys::BORDER),
+            "the thin separator, not BorderStrong"
+        );
+        assert_eq!(off.dot, None);
+        let disabled = ios_radio_draw(&DARK, &layout(true, false));
+        assert_eq!(disabled.circle.fill, DARK.color(keys::INPUT));
+        assert_eq!(disabled.dot.unwrap().fill, DARK.color(keys::TEXT_FAINT));
+        // Same box as the classic layout.
+        let classic = layout(true, true);
+        assert_eq!(on.circle.rect.right - on.circle.rect.left, classic.box_size);
+    }
+
+    #[test]
+    fn ios_header_has_no_column_separators_and_a_blended_hairline_unlike_classic() {
+        for look in [LIGHT, DARK] {
+            let style = ios_header_style(&look);
+            assert_eq!(style.right_line, None);
+            assert_eq!(style.fill, look.color("Dark.Panel"));
+            assert_eq!(
+                style.bottom_line,
+                mix(style.fill, look.color(keys::BORDER_SUBTLE), 0.5),
+                "alpha blended into the colour"
+            );
+            assert_ne!(style.bottom_line, look.color(keys::BORDER_SUBTLE));
+        }
+    }
+
+    #[test]
+    fn hairline_blends_border_alpha_over_the_window_colour() {
+        for look in [LIGHT, DARK] {
+            let line = ios_hairline(&look, keys::BORDER);
+            assert_eq!(line, mix(look.color(keys::WINDOW), look.color(keys::BORDER), 0.5));
+            assert_ne!(line, look.color(keys::BORDER));
+        }
+    }
+
+    #[test]
+    fn row_padding_scales_in_ios_and_is_the_base_in_classic() {
+        assert_eq!(row_pad_x(&Look::CLASSIC, 4), 4);
+        assert_eq!(row_pad_x(&Look::CLASSIC, 6), 6);
+        assert_eq!(row_pad_x(&LIGHT, 4), 5, "4 * 1.25");
+        assert_eq!(row_pad_x(&DARK, 8), 10);
     }
 
     // ---- push button ----

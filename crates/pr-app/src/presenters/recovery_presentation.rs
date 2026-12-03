@@ -18,6 +18,7 @@ use pr_l10n::localizer::Localizer;
 use pr_l10n::template::LocArg;
 
 use super::recovery_filter::{RecoveryFilter, RecoveryTone};
+use crate::theme::Theme;
 
 /// C# `RecoveryPathView`: what the details panel shows for one path (source or destination).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -347,6 +348,28 @@ pub fn rgb(tone: RecoveryTone) -> (u8, u8, u8) {
         RecoveryTone::Warn => (0xf0, 0xb0, 0x40),
         RecoveryTone::Bad => (0xff, 0x6b, 0x6b),
         RecoveryTone::Neutral => (0xb0, 0xb0, 0xb0),
+    }
+}
+
+/// Rust-only (no C# counterpart): the tone colour for `theme`. `ClassicDark` is exactly [`rgb`] (the C# values). The iOS themes use the iOS system colours
+/// (green, blue, orange, red, grey): light uses the darker "accessible" variants so the text reads on white and on the grouped panel, dark the bright ones.
+pub fn rgb_in(theme: Theme, tone: RecoveryTone) -> (u8, u8, u8) {
+    match theme {
+        Theme::ClassicDark => rgb(tone),
+        Theme::IosLight => match tone {
+            RecoveryTone::Good => (0x24, 0x8a, 0x3d),
+            RecoveryTone::Info => (0x00, 0x62, 0xcc),
+            RecoveryTone::Warn => (0xb2, 0x50, 0x00),
+            RecoveryTone::Bad => (0xd7, 0x00, 0x15),
+            RecoveryTone::Neutral => (0x6c, 0x6c, 0x70),
+        },
+        Theme::IosDark => match tone {
+            RecoveryTone::Good => (0x30, 0xd1, 0x58),
+            RecoveryTone::Info => (0x0a, 0x84, 0xff),
+            RecoveryTone::Warn => (0xff, 0x9f, 0x0a),
+            RecoveryTone::Bad => (0xff, 0x45, 0x3a),
+            RecoveryTone::Neutral => (0x98, 0x98, 0x9d),
+        },
     }
 }
 

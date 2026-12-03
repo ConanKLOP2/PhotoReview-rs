@@ -46,7 +46,7 @@ impl CenterMessagePanel {
             let base = panel.base_mut();
             base.horizontal_alignment = OverlayHorizontalAlignment::Center;
             base.vertical_alignment = OverlayVerticalAlignment::Center;
-            base.margin = OverlayThickness::uniform(24.0);
+            base.margin = look::scale_margin(crate::theme::active(), OverlayThickness::uniform(24.0));
             base.max_width = MAX_WIDTH;
             base.is_visible = false;
         }

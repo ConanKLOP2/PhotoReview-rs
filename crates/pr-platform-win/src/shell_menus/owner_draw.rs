@@ -26,9 +26,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::shell_menus::owner_draw_style::{
-    ODS_CHECKED, ODS_DISABLED, ODS_GRAYED, ODS_SELECTED, active_theme, background, background_in, color_ref,
-    hover_fill_in, hover_shape, is_ios, item_background, item_height_in, item_text, item_width, left_gutter, right_pad,
-    scale, separator, separator_height, separator_margin_in,
+    ODS_CHECKED, ODS_DISABLED, ODS_GRAYED, ODS_SELECTED, active_theme, background, background_in, check_center_x_in,
+    chevron_half_in, chevron_room_in, chevron_tip_inset_in, color_ref, glyph_stroke_in, hover_fill_in, hover_shape,
+    is_ios, item_background, item_height_in, item_text, item_width_in, left_gutter_in, right_pad_in, scale,
+    separator_height, separator_in, separator_margin_in,
 };
 use crate::win32::api::gdi32::get_stock_object;
 use crate::win32::comctl::common_controls::{def_subclass_proc, remove_window_subclass, set_window_subclass};
@@ -443,7 +444,7 @@ impl SessionInner {
         };
         select_object(dc, old);
         (
-            item_width(text_w, shortcut_w, self.dpi),
+            item_width_in(active_theme(), text_w, shortcut_w, self.dpi),
             item_height_in(active_theme(), text_h, self.dpi),
         )
     }
@@ -488,7 +489,7 @@ impl SessionInner {
                 right: rc.right - margin,
                 bottom: mid_y + 1,
             };
-            fill_solid(dc, &line, separator());
+            fill_solid(dc, &line, separator_in(theme));
             return;
         }
 
@@ -499,12 +500,17 @@ impl SessionInner {
         set_text_color(dc, color);
 
         let mut text_rect = Rect {
-            left: rc.left + left_gutter(dpi),
+            left: rc.left + left_gutter_in(theme, dpi),
             top: rc.top,
-            right: rc.right - right_pad(dpi),
+            right: rc.right - right_pad_in(theme, dpi),
             bottom: rc.bottom,
         };
-        let shortcut_right = text_rect.right - if item.is_submenu { scale(16, dpi) } else { 0 };
+        let shortcut_right = text_rect.right
+            - if item.is_submenu {
+                chevron_room_in(theme, dpi)
+            } else {
+                0
+            };
         if let Some(shortcut) = item.shortcut.as_deref().filter(|s| !s.is_empty()) {
             let mut shortcut_rect = text_rect;
             shortcut_rect.right = shortcut_right;
@@ -533,10 +539,11 @@ impl SessionInner {
         select_object(dc, old);
 
         if state & ODS_CHECKED != 0 {
-            let cx = rc.left + scale(14, dpi);
+            let cx = rc.left + check_center_x_in(theme, dpi);
             self.stroke_lines(
                 dc,
                 color,
+                glyph_stroke_in(theme, dpi),
                 [
                     (cx - scale(4, dpi), mid_y),
                     (cx - scale(1, dpi), mid_y + scale(3, dpi)),
@@ -545,16 +552,21 @@ impl SessionInner {
             );
         }
         if item.is_submenu {
-            let ax = rc.right - scale(12, dpi);
-            let h = scale(4, dpi);
+            let ax = rc.right - chevron_tip_inset_in(theme, dpi);
+            let h = chevron_half_in(theme, dpi);
             // The system still draws its own black arrow after WM_DRAWITEM (cannot be disabled): black on dark, almost invisible.
-            self.stroke_lines(dc, color, [(ax - h, mid_y - h), (ax, mid_y), (ax - h, mid_y + h)]);
+            self.stroke_lines(
+                dc,
+                color,
+                glyph_stroke_in(theme, dpi),
+                [(ax - h, mid_y - h), (ax, mid_y), (ax - h, mid_y + h)],
+            );
         }
     }
 
-    /// Two segments a-b-c with a GDI pen as thick as `scale(1)`.
-    fn stroke_lines(&self, dc: Hdc, color: u32, points: [(i32, i32); 3]) {
-        let pen = create_pen(PS_SOLID, scale(1, self.dpi).max(1), color);
+    /// Two segments a-b-c with a GDI pen `width` pixels thick (classic `scale(1)`, iOS about 1.5 dip).
+    fn stroke_lines(&self, dc: Hdc, color: u32, width: i32, points: [(i32, i32); 3]) {
+        let pen = create_pen(PS_SOLID, width.max(1), color);
         let old = select_object(dc, pen);
         move_to_ex(dc, points[0].0, points[0].1);
         line_to(dc, points[1].0, points[1].1);

@@ -82,14 +82,14 @@ impl ToolbarPanel {
             let base = panel.base_mut();
             base.horizontal_alignment = OverlayHorizontalAlignment::Left;
             base.vertical_alignment = OverlayVerticalAlignment::Top;
-            base.margin = OverlayThickness::uniform(8.0);
+            base.margin = look::scale_margin(crate::theme::active(), OverlayThickness::uniform(8.0));
         }
         let theme = crate::theme::active();
         panel.padding = look::scale_padding(theme, OverlayThickness::symmetric(6.0, 4.0));
         panel.corner_radius = look::panel_radius(theme, PanelShape::Pill, 4.0);
         panel.orientation = OverlayOrientation::Horizontal;
 
-        let gap = OverlayThickness::new(5.0, 0.0, 0.0, 0.0);
+        let gap = look::scale_margin(theme, OverlayThickness::new(5.0, 0.0, 0.0, 0.0));
         let open_folder = create_button(
             OPEN_FOLDER_ID,
             OPEN_FOLDER_GLYPH,
@@ -106,8 +106,8 @@ impl ToolbarPanel {
         );
         let fit = create_button(FIT_ID, "", 12.0, OverlayThickness::symmetric(8.0, 4.0), gap);
         let mut tools = create_button(TOOLS_ID, TOOLS_GLYPH, 18.0, OverlayThickness::ZERO, gap);
-        tools.fixed_width = 34.0;
-        tools.fixed_height = 32.0;
+        tools.fixed_width = look::scale_length(theme, 34.0);
+        tools.fixed_height = look::scale_length(theme, 32.0);
         let mut this = Self {
             panel,
             open_folder,

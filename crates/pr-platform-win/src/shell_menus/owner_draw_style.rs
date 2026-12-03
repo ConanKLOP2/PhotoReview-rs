@@ -179,6 +179,78 @@ pub fn item_height_in(theme: Theme, text_height: i32, dpi: u32) -> i32 {
     (text_height + padding).max(floor)
 }
 
+/// The colour of a separator line: classic `Dark.Border` (as [`separator`]), iOS the hairline `Dark.MenuSeparator` of the iOS tables.
+pub fn separator_in(theme: Theme) -> u32 {
+    if is_ios(theme) {
+        color_ref_in(theme, "Dark.MenuSeparator")
+    } else {
+        color_ref_in(theme, "Dark.Border")
+    }
+}
+
+/// `dip` scaled by the theme's padding scale (rounded to a whole dip), then to pixels at `dpi`. Classic: [`scale`] unchanged.
+fn padded_scale(theme: Theme, dip: i32, dpi: u32) -> i32 {
+    if !is_ios(theme) {
+        return scale(dip, dpi);
+    }
+    let metrics = theme::metrics::for_theme(theme);
+    scale(metrics.pad(f64::from(dip)).round_ties_even() as i32, dpi)
+}
+
+/// [`left_gutter`] for an explicit theme: classic `32` dip, iOS `32 * padding_scale` = `40` dip.
+pub fn left_gutter_in(theme: Theme, dpi: u32) -> i32 {
+    padded_scale(theme, 32, dpi)
+}
+
+/// [`right_pad`] for an explicit theme: classic `16` dip, iOS `20` dip.
+pub fn right_pad_in(theme: Theme, dpi: u32) -> i32 {
+    padded_scale(theme, 16, dpi)
+}
+
+/// The room the submenu chevron takes at the right of a shortcut: classic `16` dip, iOS `20` dip.
+pub fn chevron_room_in(theme: Theme, dpi: u32) -> i32 {
+    padded_scale(theme, 16, dpi)
+}
+
+/// [`item_width`] for an explicit theme (gutters and the shortcut gap use the theme's padding scale; classic unchanged).
+pub fn item_width_in(theme: Theme, text_width: i32, shortcut_width: i32, dpi: u32) -> i32 {
+    if !is_ios(theme) {
+        return item_width(text_width, shortcut_width, dpi);
+    }
+    let shortcut = if shortcut_width > 0 {
+        left_gutter_in(theme, dpi) + shortcut_width
+    } else {
+        0
+    };
+    left_gutter_in(theme, dpi) + text_width + shortcut + left_gutter_in(theme, dpi)
+}
+
+/// Horizontal centre of the check mark from the item's left edge: classic `14` dip, iOS `14 * padding_scale` (rounded) dip.
+pub fn check_center_x_in(theme: Theme, dpi: u32) -> i32 {
+    padded_scale(theme, 14, dpi)
+}
+
+/// Distance of the chevron tip from the item's right edge: classic `12` dip, iOS `15` dip.
+pub fn chevron_tip_inset_in(theme: Theme, dpi: u32) -> i32 {
+    padded_scale(theme, 12, dpi)
+}
+
+/// Half-height of the chevron: classic `4` dip, iOS `5` dip.
+pub fn chevron_half_in(theme: Theme, dpi: u32) -> i32 {
+    if is_ios(theme) { scale(5, dpi) } else { scale(4, dpi) }
+}
+
+/// Pen width of the check mark and the chevron in pixels: classic `scale(1)`, iOS about `1.5` dip (at least the classic width).
+pub fn glyph_stroke_in(theme: Theme, dpi: u32) -> i32 {
+    let classic = scale(1, dpi);
+    if is_ios(theme) {
+        let dip_scale = if dpi == 0 { 1.0 } else { f64::from(dpi) / 96.0 };
+        ((1.5 * dip_scale).round_ties_even() as i32).max(classic)
+    } else {
+        classic
+    }
+}
+
 #[cfg(test)]
 mod ios_tests {
     use super::*;
@@ -271,5 +343,41 @@ mod ios_tests {
         assert!(item_height_in(Theme::IosDark, 17, 96) > item_height(17, 96));
         assert_eq!(separator_margin_in(Theme::IosLight, 96), 16);
         assert_eq!(separator_margin_in(Theme::IosDark, 192), 32);
+    }
+
+    #[test]
+    fn classic_menu_geometry_helpers_equal_the_original_functions() {
+        for dpi in [0, 96, 120, 144, 192] {
+            let c = Theme::ClassicDark;
+            assert_eq!(left_gutter_in(c, dpi), left_gutter(dpi));
+            assert_eq!(right_pad_in(c, dpi), right_pad(dpi));
+            assert_eq!(chevron_room_in(c, dpi), scale(16, dpi));
+            assert_eq!(item_width_in(c, 100, 40, dpi), item_width(100, 40, dpi));
+            assert_eq!(item_width_in(c, 100, 0, dpi), item_width(100, 0, dpi));
+            assert_eq!(check_center_x_in(c, dpi), scale(14, dpi));
+            assert_eq!(chevron_tip_inset_in(c, dpi), scale(12, dpi));
+            assert_eq!(chevron_half_in(c, dpi), scale(4, dpi));
+            assert_eq!(glyph_stroke_in(c, dpi), scale(1, dpi));
+        }
+        assert_eq!(separator_in(Theme::ClassicDark), separator());
+    }
+
+    #[test]
+    fn ios_menu_geometry_is_roomier_and_the_separator_comes_from_the_ios_tables() {
+        for theme in [Theme::IosLight, Theme::IosDark] {
+            assert_eq!(left_gutter_in(theme, 96), 40);
+            assert_eq!(right_pad_in(theme, 96), 20);
+            assert_eq!(left_gutter_in(theme, 192), 80);
+            assert_eq!(item_width_in(theme, 100, 0, 96), 40 + 100 + 40);
+            assert_eq!(item_width_in(theme, 100, 30, 96), 40 + 100 + 40 + 30 + 40);
+            assert!(chevron_half_in(theme, 96) > chevron_half_in(Theme::ClassicDark, 96));
+            assert!(chevron_tip_inset_in(theme, 96) > chevron_tip_inset_in(Theme::ClassicDark, 96));
+            assert!(check_center_x_in(theme, 96) > check_center_x_in(Theme::ClassicDark, 96));
+            assert_eq!(glyph_stroke_in(theme, 96), 2);
+            assert_eq!(glyph_stroke_in(theme, 192), 3);
+            assert_eq!(separator_in(theme), color_ref_in(theme, "Dark.MenuSeparator"));
+            assert_ne!(separator_in(theme), 0);
+        }
+        assert_ne!(separator_in(Theme::IosLight), separator());
     }
 }

@@ -42,7 +42,7 @@ impl FolderInfoPanel {
             let base = panel.base_mut();
             base.horizontal_alignment = OverlayHorizontalAlignment::Right;
             base.vertical_alignment = OverlayVerticalAlignment::Bottom;
-            base.margin = OverlayThickness::uniform(8.0);
+            base.margin = look::scale_margin(crate::theme::active(), OverlayThickness::uniform(8.0));
             base.max_width = MAX_WIDTH;
         }
         let theme = crate::theme::active();

@@ -17,6 +17,7 @@ use std::marker::PhantomData;
 use std::rc::{Rc, Weak};
 
 use pr_app::input::primitives::RectD;
+use pr_app::theme::Theme;
 use pr_core::abstractions::UiPriority;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::UI::Controls::{TOOLTIP_FLAGS, TTTOOLINFOW};
@@ -26,9 +27,10 @@ use crate::host::error::HostError;
 use crate::win32::api::{kernel32, user32};
 use crate::win32::comctl::common_controls;
 use crate::win32::control_constants::{
-    ICC_BAR_CLASSES, TTM_ADDTOOL, TTM_GETTOOLCOUNT, TTM_SETDELAYTIME, TTM_SETMAXTIPWIDTH, TTS_ALWAYSTIP, TTS_NOPREFIX,
+    ICC_BAR_CLASSES, TTM_ADDTOOL, TTM_GETTOOLCOUNT, TTM_SETDELAYTIME, TTM_SETMAXTIPWIDTH, TTM_SETTIPBKCOLOR,
+    TTM_SETTIPTEXTCOLOR, TTS_ALWAYSTIP, TTS_NOPREFIX,
 };
-use crate::win32::dialog_native::user32 as dialog_user32;
+use crate::win32::dialog_native::{user32 as dialog_user32, uxtheme};
 use crate::win32::messages::{WS_EX_TOPMOST, WS_POPUP};
 use crate::win32::structs::{Hwnd, Lparam, Msg, Win32Error, Wparam, to_utf16z, utf16_to_string};
 
@@ -67,8 +69,39 @@ pub trait OverlayTooltips {
     /// C# `RelayMouse(message, wParam, lParam)`: hands one mouse message of the owner window to the control (`TTM_RELAYEVENT`).
     fn relay_mouse(&self, message: u32, wparam: Wparam, lparam: Lparam);
 
+    /// Rust-only: the active theme changed (or is known for the first time). The iOS themes colour the tooltip with `Dark.Tooltip` and `Dark.TextStrong`;
+    /// `ClassicDark` keeps the system tooltip look. Default: nothing (a recording fake or a host without a control ignores it).
+    fn apply_theme(&self, _theme: Theme) {}
+
     /// C# `Dispose()`: destroys the control; idempotent; afterwards `sync` and `relay_mouse` do nothing.
     fn dispose(&self);
+}
+
+/// How the tooltip control is drawn in a theme (Rust-only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TooltipLook {
+    /// The system look (`ClassicDark`, today's behaviour).
+    System,
+    /// No visual style, drawn with these `COLORREF`s (`0x00BBGGRR`): background and text.
+    Colored { background: u32, text: u32 },
+}
+
+/// `COLORREF` (`0x00BBGGRR`) of a palette colour: each channel `round(c * 255)`.
+fn colorref(color: pr_app::viewport::render_geometry::ColorF) -> u32 {
+    let channel = |c: f32| (c * 255.0).round().clamp(0.0, 255.0) as u32;
+    channel(color.r) | (channel(color.g) << 8) | (channel(color.b) << 16)
+}
+
+/// The tooltip look of `theme`: `System` in `ClassicDark`, else the theme's `Dark.Tooltip` background and `Dark.TextStrong` text. Pure.
+pub fn tooltip_look(theme: Theme) -> TooltipLook {
+    if theme == Theme::ClassicDark {
+        return TooltipLook::System;
+    }
+    let get = |key: &str| pr_app::overlay::palette::get_in(theme, key).map_or(0, colorref);
+    TooltipLook::Colored {
+        background: get("Dark.Tooltip"),
+        text: get("Dark.TextStrong"),
+    }
 }
 
 /// C# `NativeTooltipHost`. UI thread only (`!Send`, `PhantomData<*const ()>`).
@@ -81,6 +114,8 @@ pub struct NativeTooltipHost {
     tools: RefCell<Vec<OverlayTooltip>>,
     /// C# `_dpi` (`NaN` = never synced, so the first sync always rebuilds and sets the maximum width).
     dpi: Cell<f64>,
+    /// Rust-only: whether the control currently has the coloured (unthemed) look, so `ClassicDark` only resets what an iOS theme changed.
+    colored: Cell<bool>,
     _not_send: PhantomData<*const ()>,
 }
 
@@ -131,13 +166,16 @@ impl NativeTooltipHost {
             )
         }
         .map_err(failed)?;
-        Ok(Self {
+        let host = Self {
             owner,
             tip: Cell::new(tip),
             tools: RefCell::new(Vec::new()),
             dpi: Cell::new(f64::NAN),
+            colored: Cell::new(false),
             _not_send: PhantomData,
-        })
+        };
+        host.apply_theme(pr_app::theme::active());
+        Ok(host)
     }
 
     /// C# `Handle`.
@@ -281,6 +319,33 @@ impl OverlayTooltips for NativeTooltipHost {
         let _relayed = unsafe { dialog_user32::send_message(tip, TTM_RELAYEVENT, 0, &mut msg as *mut Msg as Lparam) };
     }
 
+    /// Rust-only: `tooltip_look(theme)`. `Colored`: `SetWindowTheme("", "")` (the colour messages are ignored under a visual style), `TTM_SETTIPBKCOLOR`
+    /// and `TTM_SETTIPTEXTCOLOR`. `System`: when an iOS theme coloured the control before, `SetWindowTheme(NULL, NULL)` gives back the system look.
+    /// Nothing after `dispose`.
+    fn apply_theme(&self, theme: Theme) {
+        let tip = self.tip.get();
+        if tip == 0 {
+            return;
+        }
+        match tooltip_look(theme) {
+            TooltipLook::System => {
+                if self.colored.replace(false) {
+                    // A failure keeps the colours; there is nothing to recover.
+                    let _ = uxtheme::set_window_theme(tip, None, None);
+                }
+            }
+            TooltipLook::Colored { background, text } => {
+                self.colored.set(true);
+                let _ = uxtheme::set_window_theme(tip, Some(""), Some(""));
+                // SAFETY: TTM_SETTIPBKCOLOR and TTM_SETTIPTEXTCOLOR take a COLORREF in wParam (an integer, no pointer) and 0 in lParam.
+                unsafe {
+                    dialog_user32::send_message(tip, TTM_SETTIPBKCOLOR, background as usize, 0);
+                    dialog_user32::send_message(tip, TTM_SETTIPTEXTCOLOR, text as usize, 0);
+                }
+            }
+        }
+    }
+
     /// C# `Dispose`: `DestroyWindow(tip)` once, clears the tools.
     fn dispose(&self) {
         let tip = self.tip.replace(0);
@@ -341,6 +406,8 @@ struct DeferredState {
     pending: RefCell<Vec<OverlayTooltip>>,
     /// C# `_pendingDpi` (initial `1`).
     pending_dpi: Cell<f64>,
+    /// Rust-only: the theme given before the control existed (applied by `create_now`).
+    pending_theme: Cell<Option<Theme>>,
 }
 
 /// C# `DeferredTooltips`.
@@ -368,6 +435,7 @@ impl DeferredTooltips {
             disposed: Cell::new(false),
             pending: RefCell::new(Vec::new()),
             pending_dpi: Cell::new(1.0),
+            pending_theme: Cell::new(None),
         });
         let weak = Rc::downgrade(&state);
         poster.post(UiPriority::Background, Box::new(move || Self::create_now(&weak)));
@@ -397,6 +465,9 @@ impl DeferredTooltips {
                 *state.inner.borrow_mut() = Some(Rc::clone(&created));
                 let pending = std::mem::take(&mut *state.pending.borrow_mut());
                 created.sync(&pending, state.pending_dpi.get());
+                if let Some(theme) = state.pending_theme.take() {
+                    created.apply_theme(theme);
+                }
             }
             Err(_) => state.failed.set(true), // no tooltips rather than a crashed frame
         }
@@ -426,6 +497,18 @@ impl OverlayTooltips for DeferredTooltips {
         }
     }
 
+    /// Rust-only: forwards to the control when it exists, else remembers the theme for `create_now`. Nothing when disposed.
+    fn apply_theme(&self, theme: Theme) {
+        if self.state.disposed.get() {
+            return;
+        }
+        let inner = self.state.inner.borrow().clone();
+        match inner {
+            Some(inner) => inner.apply_theme(theme),
+            None => self.state.pending_theme.set(Some(theme)),
+        }
+    }
+
     /// C# `Dispose`: idempotent; disposes the control if it exists and drops it.
     fn dispose(&self) {
         if self.state.disposed.replace(true) {
@@ -435,5 +518,36 @@ impl OverlayTooltips for DeferredTooltips {
         if let Some(inner) = inner {
             inner.dispose();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classic_keeps_the_system_tooltip() {
+        assert_eq!(tooltip_look(Theme::ClassicDark), TooltipLook::System);
+    }
+
+    #[test]
+    fn ios_themes_colour_the_tooltip_with_the_tooltip_and_text_keys() {
+        for theme in [Theme::IosLight, Theme::IosDark] {
+            let TooltipLook::Colored { background, text } = tooltip_look(theme) else {
+                panic!("{theme:?} must colour the tooltip");
+            };
+            let bk = pr_app::overlay::palette::get_in(theme, "Dark.Tooltip").expect("tooltip key");
+            assert_eq!(background, colorref(bk));
+            assert_ne!(background, text);
+        }
+        // IosDark Dark.Tooltip is #2C2C2E: a COLORREF is BGR.
+        assert_eq!(
+            tooltip_look(Theme::IosDark),
+            TooltipLook::Colored {
+                background: 0x002E_2C2C,
+                text: 0x00FF_FFFF
+            }
+        );
+        assert_ne!(tooltip_look(Theme::IosLight), tooltip_look(Theme::IosDark));
     }
 }

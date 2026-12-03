@@ -103,15 +103,6 @@ fn model() -> OverlayModel {
     }
 }
 
-fn black(alpha: f32) -> ColorF {
-    ColorF {
-        r: 0.0,
-        g: 0.0,
-        b: 0.0,
-        a: alpha,
-    }
-}
-
 fn inset(rect: RectD, by: f64) -> RectD {
     RectD {
         x: rect.x + by,
@@ -123,15 +114,19 @@ fn inset(rect: RectD, by: f64) -> RectD {
 
 /// The expected iOS ops of a panel with `bounds` and `background`: the shadow, then the fill, both with `radius`.
 fn ios_panel_ops(theme: Theme, bounds: RectD, radius: f64, background: ColorF) -> Vec<Op> {
-    let shadow_alpha = theme::metrics::for_theme(theme).shadow_alpha * 0.6;
+    let metrics = theme::metrics::for_theme(theme);
+    let shadow = ColorF {
+        a: metrics.shadow_alpha * 0.6,
+        ..colour(theme, "Dark.Shadow")
+    };
     vec![
         Op::Rounded(
             RectD {
-                y: bounds.y + 2.0,
+                y: bounds.y + metrics.shadow_offset_y,
                 ..bounds
             },
             radius,
-            black(shadow_alpha),
+            shadow,
         ),
         Op::Rounded(bounds, radius, background),
     ]
@@ -193,7 +188,7 @@ fn every_overlay_element_draws_the_ops_of_its_theme_and_classic_equals_the_old_o
                 expected.push(Op::Stroke(inset(b, 0.5), palette::from_argb(0xFF45_4545), 1.0));
             }
         } else {
-            assert!(tb.height <= look::PILL_MAX_HEIGHT, "the toolbar is a capsule");
+            assert!(tb.height <= look::pill_max_height(t), "the toolbar is a capsule");
             expected.extend(ios_panel_ops(t, tb, tb.height / 2.0, overlay));
             for button in toolbar.buttons() {
                 let b = button.base().bounds();
@@ -210,7 +205,7 @@ fn every_overlay_element_draws_the_ops_of_its_theme_and_classic_equals_the_old_o
             let expected = if classic {
                 vec![Op::Rounded(bounds, 4.0, classic_overlay())]
             } else {
-                assert!(bounds.height <= look::PILL_MAX_HEIGHT);
+                assert!(bounds.height <= look::pill_max_height(t));
                 ios_panel_ops(t, bounds, bounds.height / 2.0, overlay)
             };
             assert_eq!(ops_of(element), expected, "{t:?} {name}");
@@ -239,7 +234,7 @@ fn every_overlay_element_draws_the_ops_of_its_theme_and_classic_equals_the_old_o
         let expected = if classic {
             vec![Op::Rounded(sb, 4.0, classic_overlay())]
         } else {
-            let radius = if sb.height > look::PILL_MAX_HEIGHT {
+            let radius = if sb.height > look::pill_max_height(t) {
                 12.0
             } else {
                 sb.height / 2.0
@@ -270,21 +265,21 @@ fn every_overlay_element_draws_the_ops_of_its_theme_and_classic_equals_the_old_o
             assert_eq!(
                 hot.colour(),
                 ColorF {
-                    a: look::HOVER_TINT_ALPHA,
+                    a: look::hover_tint_alpha(t),
                     ..accent
                 }
             );
             assert_eq!(
                 pressed.colour(),
                 ColorF {
-                    a: look::PRESSED_TINT_ALPHA,
+                    a: look::pressed_tint_alpha(t),
                     ..accent
                 }
             );
             assert_eq!(
                 checked.colour(),
                 ColorF {
-                    a: look::CHECKED_TINT_ALPHA,
+                    a: look::checked_tint_alpha(t),
                     ..accent
                 }
             );
@@ -303,7 +298,7 @@ fn every_overlay_element_draws_the_ops_of_its_theme_and_classic_equals_the_old_o
             );
         } else {
             let extra = look::focus_ring_extra_inset(t, 10.0_f64.min(b.width.min(b.height) / 2.0));
-            assert_eq!(strokes[0], &Op::Stroke(inset(b, 1.0 + extra), accent, 2.0));
+            assert_eq!(strokes[0], &Op::Stroke(inset(b, 1.5 + extra), accent, 3.0));
         }
         toolbar.clear_focus();
     }

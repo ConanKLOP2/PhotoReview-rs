@@ -85,7 +85,7 @@ impl StatusPanel {
             let base = panel.base_mut();
             base.horizontal_alignment = OverlayHorizontalAlignment::Left;
             base.vertical_alignment = OverlayVerticalAlignment::Bottom;
-            base.margin = OverlayThickness::uniform(8.0);
+            base.margin = look::scale_margin(crate::theme::active(), OverlayThickness::uniform(8.0));
         }
         let theme = crate::theme::active();
         panel.padding = look::scale_padding(theme, OverlayThickness::symmetric(6.0, 4.0));
@@ -183,7 +183,7 @@ impl SkippedRow {
         let mut view_list = button_element(SKIPPED_VIEW_LIST_ID);
         let theme = crate::theme::active();
         view_list.padding = look::scale_padding(theme, OverlayThickness::symmetric(8.0, 2.0));
-        view_list.base_mut().margin = OverlayThickness::new(8.0, 0.0, 0.0, 0.0);
+        view_list.base_mut().margin = look::scale_margin(theme, OverlayThickness::new(8.0, 0.0, 0.0, 0.0));
         view_list.background = look::resting_button_background(theme, dark_color("Dark.Input"));
         view_list.border_color = dark_color("Dark.BorderToolbar");
         view_list.border_thickness = look::button_border_thickness(theme, view_list.border_thickness);

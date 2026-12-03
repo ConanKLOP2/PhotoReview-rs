@@ -299,8 +299,17 @@ impl ListViewControl {
         };
         let rect = custom_draw.rc;
         use crate::dialogs::native::chrome::DialogColors;
-        let surface = DialogColors::from_key("Dark.Surface").unwrap_or(0);
-        let border = DialogColors::from_key("Dark.BorderSubtle").unwrap_or(0);
+        // Rust-only: the iOS header is the grouped panel colour with a hairline under it and no column separators (`look::ios_header_style`); classic keeps
+        // `Dark.Surface` with `Dark.BorderSubtle` lines at the right and bottom.
+        let look = crate::dialogs::native::painter::look::Look::active();
+        let ios_style = look
+            .is_ios()
+            .then(|| crate::dialogs::native::painter::look::ios_header_style(&look));
+        let surface = ios_style.map_or_else(|| DialogColors::from_key("Dark.Surface").unwrap_or(0), |s| s.fill);
+        let border = ios_style.map_or_else(
+            || DialogColors::from_key("Dark.BorderSubtle").unwrap_or(0),
+            |s| s.bottom_line,
+        );
         let brush = crate::win32::dialog_native::gdi32::create_solid_brush(surface);
         let _ = crate::win32::comctl::user32::fill_rect(custom_draw.hdc.0 as isize, &rect, brush);
         let edge_brush = crate::win32::dialog_native::gdi32::create_solid_brush(border);
@@ -316,7 +325,9 @@ impl ListViewControl {
             right: rect.right,
             bottom: rect.bottom,
         };
-        let _ = crate::win32::comctl::user32::fill_rect(custom_draw.hdc.0 as isize, &right, edge_brush);
+        if ios_style.is_none_or(|s| s.right_line.is_some()) {
+            let _ = crate::win32::comctl::user32::fill_rect(custom_draw.hdc.0 as isize, &right, edge_brush);
+        }
         let _ = crate::win32::comctl::user32::fill_rect(custom_draw.hdc.0 as isize, &bottom, edge_brush);
         let _ = crate::win32::dialog_native::gdi32::delete_object(brush);
         let _ = crate::win32::dialog_native::gdi32::delete_object(edge_brush);

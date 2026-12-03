@@ -7,9 +7,10 @@
 
 use pr_app::input::primitives::RectD;
 use pr_app::services::render::{DrawContext, RenderError};
+use pr_app::theme;
 use pr_app::viewing::scrollbar_geometry::{ScrollAxis, ScrollBarBox, ScrollBarLayout};
 
-use super::state::{ScrollBarColors, ShellScrollBars};
+use super::state::{ScrollBarPalette, ShellScrollBars, thumb_shape_for};
 use crate::shell_viewing::compare;
 
 impl ShellScrollBars {
@@ -65,7 +66,7 @@ impl ShellScrollBars {
         self.draw_box(context, &layout.vertical, hovered);
         self.draw_box(context, &layout.horizontal, hovered);
         if layout.has_corner {
-            context.fill_rectangle(layout.corner, ScrollBarColors::TRACK);
+            context.fill_rectangle(layout.corner, ScrollBarPalette::active().track);
         }
     }
 
@@ -76,19 +77,21 @@ impl ShellScrollBars {
         if !bar.visible {
             return;
         }
-        context.fill_rectangle(bar.bar, ScrollBarColors::TRACK);
+        let colors = ScrollBarPalette::active();
+        context.fill_rectangle(bar.bar, colors.track);
         if !bar.thumb_visible {
             return;
         }
         let pressed = self.dragging.get() && self.drag_axis.get() == bar.axis;
         let color = if pressed {
-            ScrollBarColors::THUMB_PRESSED
+            colors.thumb_pressed
         } else if hovered == Some(bar.axis) {
-            ScrollBarColors::THUMB_HOVER
+            colors.thumb_hover
         } else {
-            ScrollBarColors::THUMB
+            colors.thumb
         };
-        context.fill_rounded_rectangle(bar.thumb, self.options.metrics.thumb_radius, color);
+        let (thumb, radius) = thumb_shape_for(theme::active(), bar.axis, bar.thumb, self.options.metrics.thumb_radius);
+        context.fill_rounded_rectangle(thumb, radius, color);
     }
 
     /// C# `Dispose()`: idempotent; clears drag and paging and unhooks the frame (does not release the capture, the window is closing). `Drop` calls it.

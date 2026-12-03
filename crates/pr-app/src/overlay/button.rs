@@ -25,14 +25,10 @@ const ACCENT_HOVER_ARGB: u32 = 0xFF4A_8BE5;
 const TEXT_MUTED_ARGB: u32 = 0xFF9A_9A9A;
 /// The palette key of the disabled text colour (the active theme's value; `ClassicDark` is `TEXT_MUTED_ARGB`).
 const TEXT_MUTED_KEY: &str = "Dark.TextMuted";
-/// Intentional divergence from C# (P-XX, accessibility): the keyboard-focus ring is at least this many DIP thick (C#: the 1 DIP `border_thickness`),
-/// with an inner line in `TEXT_BRIGHT` so it reads on a dark button and over any photo.
-pub const FOCUS_RING_THICKNESS: f64 = 2.0;
-/// Thickness of the inner contrast line of the focus ring, DIP.
-pub const FOCUS_RING_INNER_THICKNESS: f64 = 1.0;
 
-/// Focus ring (divergence from C#, P-XX): an outer `ACCENT_HOVER` stroke of `max(border_thickness, FOCUS_RING_THICKNESS)` DIP just inside the bounds plus an
-/// inner `TEXT_BRIGHT` line of `FOCUS_RING_INNER_THICKNESS` DIP right inside it. Both stay within the padding, so the text is never covered.
+/// Focus ring (divergence from C#, P-XX, accessibility): an outer `ACCENT_HOVER` stroke of `max(border_thickness, ring.0)` DIP just inside the bounds plus an
+/// inner `TEXT_BRIGHT` line of `ring.1` DIP right inside it, so it reads on a dark button and over any photo. Both stay within the padding, so the text is
+/// never covered. `ring` is `look::focus_ring_thickness` (classic: `(2, 1)`; C# had the 1 DIP `border_thickness`).
 ///
 /// `extra_inset` (0 in `ClassicDark`) moves both lines further inside so that they stay within rounded corners (`look::focus_ring_extra_inset`);
 /// `ring_color` is the outer colour (`look::focus_ring_color`).
@@ -42,8 +38,10 @@ fn render_focus_ring(
     border_thickness: f64,
     extra_inset: f64,
     ring_color: ColorF,
+    ring: (f64, f64),
 ) {
-    let outer = net_max(border_thickness, FOCUS_RING_THICKNESS);
+    let (ring_outer, ring_inner) = ring;
+    let outer = net_max(border_thickness, ring_outer);
     let inset_rect = |inset: f64| {
         let inset = inset + extra_inset;
         RectD {
@@ -54,11 +52,7 @@ fn render_focus_ring(
         }
     };
     dc.draw_rectangle(inset_rect(outer / 2.0), ring_color, outer);
-    dc.draw_rectangle(
-        inset_rect(outer + FOCUS_RING_INNER_THICKNESS / 2.0),
-        palette::text_bright(),
-        FOCUS_RING_INNER_THICKNESS,
-    );
+    dc.draw_rectangle(inset_rect(outer + ring_inner / 2.0), palette::text_bright(), ring_inner);
 }
 
 /// `ButtonElement` (C# `public class ButtonElement : OverlayElement`).
@@ -310,6 +304,7 @@ impl ElementNode for ButtonElement {
                 self.border_thickness,
                 look::focus_ring_extra_inset(theme, radius),
                 look::focus_ring_color(theme, palette::from_argb(ACCENT_HOVER_ARGB)),
+                look::focus_ring_thickness(theme),
             );
         } else if self.border_thickness > 0.0 {
             let half = self.border_thickness / 2.0;
@@ -319,7 +314,11 @@ impl ElementNode for ButtonElement {
                 width: net_max(0.0, bounds.width - self.border_thickness),
                 height: net_max(0.0, bounds.height - self.border_thickness),
             };
-            dc.draw_rectangle(stroke, self.border_color, self.border_thickness);
+            dc.draw_rectangle(
+                stroke,
+                look::border_color(theme, self.border_color),
+                self.border_thickness,
+            );
         }
 
         let Some(layout) = self.layout.as_deref() else {

@@ -12,9 +12,10 @@
 use std::cell::Cell;
 use std::rc::{Rc, Weak};
 
-use pr_app::input::primitives::PointD;
+use pr_app::input::primitives::{PointD, RectD};
 use pr_app::input::surface::RenderHookId;
 use pr_app::overlay::palette;
+use pr_app::theme::{self, Theme, ThemeMetrics};
 use pr_app::viewing::scrollbar_geometry::{ScrollAxis, ScrollBarMetrics};
 use pr_app::viewport::render_geometry::ColorF;
 
@@ -159,5 +160,143 @@ impl ShellScrollBars {
     /// C# `DrawnFrames`: frames in which at least one bar was drawn (diagnostics, tests).
     pub fn drawn_frames(&self) -> i64 {
         self.drawn_frames.get()
+    }
+}
+
+/// The colours of a scroll bar in one theme: track, thumb at rest, hovered and pressed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScrollBarPalette {
+    pub track: ColorF,
+    pub thumb: ColorF,
+    pub thumb_hover: ColorF,
+    pub thumb_pressed: ColorF,
+}
+
+impl ScrollBarPalette {
+    /// The palette of `theme`. `ClassicDark` is exactly the [`ScrollBarColors`] constants (the iOS-only keys are `None` there, so the constants are
+    /// the fallback); the iOS themes read `Dark.ScrollTrack`, `Dark.ScrollThumb` and `Dark.ScrollThumbHover`, and derive the pressed colour by
+    /// moving the hover colour a quarter of the way towards `Dark.Text` (the tables have no pressed key).
+    pub fn for_theme(theme: Theme) -> Self {
+        let track = palette::get_in(theme, "Dark.ScrollTrack").unwrap_or(ScrollBarColors::TRACK);
+        let thumb = palette::get_in(theme, "Dark.ScrollThumb").unwrap_or(ScrollBarColors::THUMB);
+        let thumb_hover = palette::get_in(theme, "Dark.ScrollThumbHover").unwrap_or(ScrollBarColors::THUMB_HOVER);
+        let thumb_pressed = match (
+            palette::get_in(theme, "Dark.ScrollThumbHover"),
+            palette::get_in(theme, "Dark.Text"),
+        ) {
+            (Some(hover), Some(text)) => mix(hover, text, 0.25),
+            _ => ScrollBarColors::THUMB_PRESSED,
+        };
+        Self {
+            track,
+            thumb,
+            thumb_hover,
+            thumb_pressed,
+        }
+    }
+
+    /// The palette of the active theme (read at every draw, so a theme change shows on the next frame).
+    pub fn active() -> Self {
+        Self::for_theme(theme::active())
+    }
+}
+
+fn mix(from: ColorF, to: ColorF, t: f32) -> ColorF {
+    let lerp = |a: f32, b: f32| a + (b - a) * t;
+    ColorF {
+        r: lerp(from.r, to.r),
+        g: lerp(from.g, to.g),
+        b: lerp(from.b, to.b),
+        a: from.a,
+    }
+}
+
+/// Across-axis width of an iOS thumb in DIP (a slim indicator inside the 10 DIP bar).
+const IOS_THUMB_WIDTH: f64 = 5.0;
+
+/// The thumb rectangle and corner radius to draw in `theme`. `ClassicDark`: the layout's thumb and `classic_radius` unchanged. iOS: the thumb slimmed
+/// across the bar to `IOS_THUMB_WIDTH` (centred, never wider than the layout's), with a full capsule radius (half of the shorter side).
+pub fn thumb_shape_for(theme: Theme, axis: ScrollAxis, thumb: RectD, classic_radius: f64) -> (RectD, f64) {
+    if matches!(theme, Theme::ClassicDark) {
+        return (thumb, classic_radius);
+    }
+    let mut rect = thumb;
+    match axis {
+        ScrollAxis::Vertical => {
+            let width = rect.width.min(IOS_THUMB_WIDTH);
+            rect.x += (rect.width - width) / 2.0;
+            rect.width = width;
+        }
+        ScrollAxis::Horizontal => {
+            let height = rect.height.min(IOS_THUMB_WIDTH);
+            rect.y += (rect.height - height) / 2.0;
+            rect.height = height;
+        }
+    }
+    let radius = ThemeMetrics::clamp_radius(f64::MAX / 4.0, rect.width, rect.height);
+    (rect, radius)
+}
+
+#[cfg(test)]
+mod theme_tests {
+    use super::*;
+
+    #[test]
+    fn classic_palette_is_the_original_constants() {
+        let p = ScrollBarPalette::for_theme(Theme::ClassicDark);
+        assert_eq!(p.track, ScrollBarColors::TRACK);
+        assert_eq!(p.thumb, ScrollBarColors::THUMB);
+        assert_eq!(p.thumb_hover, ScrollBarColors::THUMB_HOVER);
+        assert_eq!(p.thumb_pressed, ScrollBarColors::THUMB_PRESSED);
+        assert_eq!(ScrollBarPalette::active(), p);
+    }
+
+    #[test]
+    fn ios_palette_differs_from_classic_and_comes_from_the_tables() {
+        let classic = ScrollBarPalette::for_theme(Theme::ClassicDark);
+        for theme in [Theme::IosLight, Theme::IosDark] {
+            let p = ScrollBarPalette::for_theme(theme);
+            assert_ne!(p.track, classic.track, "{theme:?}");
+            assert_ne!(p.thumb, classic.thumb, "{theme:?}");
+            assert_eq!(p.track, palette::get_in(theme, "Dark.ScrollTrack").unwrap());
+            assert_eq!(p.thumb, palette::get_in(theme, "Dark.ScrollThumb").unwrap());
+            assert_eq!(p.thumb_hover, palette::get_in(theme, "Dark.ScrollThumbHover").unwrap());
+            assert_ne!(p.thumb_pressed, p.thumb_hover);
+        }
+    }
+
+    #[test]
+    fn classic_thumb_is_unchanged_and_ios_thumb_is_a_slim_capsule() {
+        let thumb = RectD {
+            x: 991.0,
+            y: 20.0,
+            width: 8.0,
+            height: 120.0,
+        };
+        assert_eq!(
+            thumb_shape_for(Theme::ClassicDark, ScrollAxis::Vertical, thumb, 4.0),
+            (thumb, 4.0)
+        );
+        let (rect, radius) = thumb_shape_for(Theme::IosLight, ScrollAxis::Vertical, thumb, 4.0);
+        assert_eq!((rect.x, rect.width, rect.y, rect.height), (992.5, 5.0, 20.0, 120.0));
+        assert_eq!(radius, 2.5);
+        let h = RectD {
+            x: 20.0,
+            y: 591.0,
+            width: 120.0,
+            height: 8.0,
+        };
+        let (rect, radius) = thumb_shape_for(Theme::IosDark, ScrollAxis::Horizontal, h, 4.0);
+        assert_eq!((rect.y, rect.height, rect.x, rect.width), (592.5, 5.0, 20.0, 120.0));
+        assert_eq!(radius, 2.5);
+        // A thumb already thinner than the iOS width is not widened; a very short one stays a capsule.
+        let tiny = RectD {
+            x: 0.0,
+            y: 0.0,
+            width: 3.0,
+            height: 2.0,
+        };
+        let (rect, radius) = thumb_shape_for(Theme::IosLight, ScrollAxis::Vertical, tiny, 4.0);
+        assert_eq!((rect.width, radius), (3.0, 1.0));
     }
 }
