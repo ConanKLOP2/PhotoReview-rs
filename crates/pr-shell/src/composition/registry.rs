@@ -740,6 +740,7 @@ impl SharedServices {
             config.spawner = Some(Arc::new(pr_platform_win::thread_priority::PriorityThreadSpawner));
             let raw_enabled_store = self.settings_store();
             if pr_libraw::availability::probe().available {
+                pr_libraw::decoder::LibRawDecoder::set_full_decode_log(self.log());
                 config.raw_full_decoder = Some(Arc::new(
                     pr_libraw::decoder::LibRawDecoder::new(
                         Arc::clone(&self.inner.inputs.options.codec),

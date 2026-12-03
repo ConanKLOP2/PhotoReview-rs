@@ -1,4 +1,4 @@
-//! Rust-only DLL planting guard (SECURITY-REVIEW-2026-12-03, unsafe-supply-2; ADR-D-2026-12-03-security-hardening SH-6).
+//! Rust-only DLL planting guard (SECURITY-REVIEW-2026-12-03, unsafe-supply-2; ADR-D-2026-12-03-security-hardening SH-7).
 //! Reads the linked `PhotoReviewRs.exe` as data (never loads it): `/DEPENDENTLOADFLAG:0x800` makes the loader resolve
 //! every static import from System32 only, so the flag must be present and every import must be a Windows component.
 //! `PHOTOREVIEW_RS_RESOURCE_EXE` selects another exe (the release workflow points it at the shipped one).
