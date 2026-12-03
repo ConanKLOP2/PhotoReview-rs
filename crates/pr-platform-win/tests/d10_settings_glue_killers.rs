@@ -72,7 +72,6 @@ fn open_url_info_sets_every_shell_execute_field() {
     assert!(info.hwnd.is_invalid() && info.hProcess.is_invalid());
 }
 
-// ---- inputs.rs killers (builder/inputs.rs) ----
 use pr_platform_win::dialogs::settings::builder::inputs::{MAX_CONTROLS, SettingsBuilderError, SettingsPageBuilder};
 use pr_platform_win::dialogs::settings::builder::layout::SettingsKeyCellSpec;
 use pr_platform_win::dialogs::settings::page_view::TextFn;
@@ -85,7 +84,6 @@ fn style_of(builder: &SettingsPageBuilder, id: i32) -> u32 {
     builder.items().iter().find(|item| item.id == id).expect("item").style
 }
 
-// Kills inputs.rs:46:9 `Display::fmt -> Ok(Default::default())`.
 #[test]
 fn settings_builder_error_display_texts_are_exact() {
     assert_eq!(
@@ -102,7 +100,6 @@ fn settings_builder_error_display_texts_are_exact() {
     );
 }
 
-// Kills inputs.rs:75:9 `Debug::fmt -> Ok(Default::default())`.
 #[test]
 fn settings_page_builder_debug_names_type_id_base_and_item_count() {
     let mut builder = SettingsPageBuilder::new(4321);
@@ -238,12 +235,10 @@ fn style_operand_sets_used_by_the_builder_are_pairwise_disjoint() {
     }
 }
 
-// ---- context.rs / builder layout killers ----
 use pr_platform_win::dialogs::settings::builder::groups::CheckFlowElement;
 use pr_platform_win::dialogs::settings::builder::rows::{ButtonsElement, SettingsLayoutElement, SettingsLayoutSurface};
 use pr_platform_win::dialogs::settings::context::SettingsPageContext;
 
-// Kills context.rs:140:9 `Debug::fmt -> Ok(Default::default())` (writes nothing).
 #[test]
 fn settings_page_context_debug_names_the_type() {
     let text = format!("{:?}", SettingsPageContext::detached());

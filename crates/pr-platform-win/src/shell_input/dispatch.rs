@@ -577,7 +577,7 @@ impl ShellInput {
     pub fn on_source_size_swapping(&self, before: &ViewerState) {
         let core = &self.core;
         let continuation = {
-            // The production hook fires from the presenter, possibly inside another input call: a busy input skips the re-anchor (no RefCell panic, #318/#332/#333).
+            // The production hook fires from the presenter, possibly inside another input call: a busy input skips the re-anchor (no RefCell panic).
             let (Ok(mut guard), Ok(surface)) = (core.state.try_borrow_mut(), core.deps.surface.try_borrow()) else {
                 return;
             };

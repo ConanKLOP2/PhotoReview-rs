@@ -1,4 +1,4 @@
-//! Red tests for W5-13b (`contracts/W5-13b.md`): the TurboJPEG availability probe `pr_turbojpeg::availability`.
+//! Tests for W5-13b (`contracts/W5-13b.md`): the TurboJPEG availability probe `pr_turbojpeg::availability`.
 //!
 //! Ports of `PhotoReview.Imaging.Tests/Decoding/TurboJpegNativeSeamTests.cs` (the five `RunProbe_*` tests; the handle and
 //! wrap half belongs to W5-13a), `TurboJpegAvailabilityProbeTests.cs` (the `Probe_*` native test),

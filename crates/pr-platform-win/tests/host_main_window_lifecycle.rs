@@ -2,8 +2,7 @@
 //! `ShellStartupTests` / `ShellWindowingTests` (baseline `d92d6aae`) plus the new tests of the contract. The fan-out order is pinned without a window through
 //! `fan_out_changes` (pure); everything else runs a real `MainWindow` on a real UI thread with a hidden (never shown, never activated) shell window.
 //!
-//! The native tests are `#[ignore = "native: needs desktop"]`. They build a whole `MainWindow`, whose constructor also runs the stubs of 13i, 13j and 13k:
-//! they run as soon as those units are merged. Every wait is bounded; no sleeps.
+//! The native tests are `#[ignore = "native: needs desktop"]`. Every wait is bounded; no sleeps.
 #![cfg(windows)]
 
 #[path = "../../pr-app/tests/file_action_fakes/mod.rs"]

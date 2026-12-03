@@ -3,11 +3,6 @@ using PhotoReview.Core.Abstractions;
 using PhotoReview.Core.Model;
 using PhotoReview.Imaging.Decoding;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-12a
-//     "decoder-factory" => Commands.DecoderFactory(inputs),
-// Needs a Reference to PhotoReview.Imaging.dll in OracleCs.csproj (the wiring step adds it; see W4-01c.cs).
-
 // W4-12a: ImageDecoderFactory construction rules, slot mapping, fallback wrapping (observed by decoding), build-once, decorator.
 static partial class Commands
 {

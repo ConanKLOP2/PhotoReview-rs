@@ -1,5 +1,5 @@
 //! `pr_platform_win::shell_overlay`: the Win32 parts of the overlay HUD of `PhotoReview.Shell.Win32/Overlay` (Wave 8 unit 15, batch B4: W8-15f to W8-15j;
-//! the pure element tree 15a to 15e is `pr_app::overlay`). Lead-owned index (D-W8B1-4). Baseline `d92d6aae`.
+//! the pure element tree 15a to 15e is `pr_app::overlay`). Baseline `d92d6aae` (D-W8B1-4).
 //!
 //! - `native` and `host` and `messages` (W8-15f): `OverlayNative`, `OverlayHost` (z-ordered roots), `OverlayMessageHandler` (window messages into the overlay).
 //! - `tooltips` (W8-15g): `NativeTooltipHost` (`tooltips_class32`), `DeferredTooltips`, the `OverlayTooltips` seam.

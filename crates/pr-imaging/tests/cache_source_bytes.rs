@@ -1,6 +1,5 @@
 //! Port tests for `pr_imaging::cache::source_bytes` (C# `PhotoReview.Imaging/Caching/SourceBytesCache.cs` and
-//! `SourceBytesCachePolicy.cs`, baseline d92d6aae). Red tests: every body of the unit is `todo!()` until the porter
-//! fills it in.
+//! `SourceBytesCachePolicy.cs`, baseline d92d6aae).
 //!
 //! Ported C# classes (`tests/PhotoReview.Imaging.Tests/`), one `mod` per class:
 //! - `Caching/SourceBytesCacheTests.cs`, `Caching/SourceBytesCacheGapTests.cs`, `Caching/SourceBytesCacheMutationTests.cs`,
@@ -1973,7 +1972,7 @@ mod golden_source_bytes_scenarios {
     }
 }
 
-// ---- verifier probes (W4-10a repair round 1): Rust-only tests that kill the surviving mutants ----
+// ---- Rust-only probes (W4-10a) that kill surviving mutants ----
 
 mod verifier_probes {
     use super::*;
@@ -2256,7 +2255,7 @@ mod verifier_probes {
     }
 }
 
-/// Repair round 2: path shapes checked against the .NET oracle on d92d6aae (`SourceBytesCache` probe): lone UTF-16
+/// Path shapes checked against the .NET oracle on d92d6aae (`SourceBytesCache` probe): lone UTF-16
 /// surrogates in file names, invalid-name characters on the whole-file API, trailing separator / dot, `CON`.
 #[cfg(windows)]
 mod path_shapes {

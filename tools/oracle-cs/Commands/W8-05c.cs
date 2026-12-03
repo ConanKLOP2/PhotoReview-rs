@@ -3,11 +3,7 @@ using System.Text.Json.Nodes;
 using PhotoReview.App.Input;
 
 // W8-05c: KeyIdMapping.FromVirtualKey, KeyIdMapping.ToVirtualKey and KeyIdMapping.TryParse (PhotoReview.App.Shared/Input/KeyIdMapping.cs).
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W8-05c
-//     "key-id-mapping" => Commands.KeyIdMappingCases(inputs),
-// Wiring (the lead does this; the writer did not run the oracle): as W8-01b. App.Shared is net10.0-windows; the three entry points are
-// `public static`, so no reflection beyond the one field-name check below and no InternalsVisibleTo.
+// The three entry points are `public static`, so no reflection beyond the one field-name check below and no InternalsVisibleTo.
 // No ambient state: no clock, no cwd, no WPF. The WPF cross-check of App.Tests (KeyInterop) is NOT replayed here: the table itself is the spec.
 //
 // Input: golden-inputs/key-id-mapping.json = { "virtual_keys": [int], "key_values": [int], "names": [string] (KeyId field names in

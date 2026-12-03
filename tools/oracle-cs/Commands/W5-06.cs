@@ -3,18 +3,6 @@ using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Raw;
 using PhotoReview.Imaging.Raw.Tiff;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-06
-//     "raw-dng-synthetic" => Commands.RawDngSynthetic(inputs),
-//     "raw-dng-corpus" => Commands.RawDngCorpus(inputs),
-//
-// Wiring needs (do these in the wiring step, not here):
-//   * OracleCs.csproj: add <Reference Include="PhotoReview.Imaging.Raw"> with a HintPath to the baseline build of
-//     PhotoReview.Imaging.Raw.dll (tools/oracle.ps1 must build src\PhotoReview.Imaging.Raw next to PhotoReview.Core.dll).
-//     Only PUBLIC members are used (DngContainerReader, SourceRawHeaderSource(Stream), RawContainerInfo, EmbeddedPreview,
-//     ExifBlock), so no InternalsVisibleTo is needed. The oracle files of the other W5 readers share the same reference;
-//     the helpers below carry the W506 prefix so the files do not collide.
-//   * Outputs: tests/golden/raw-dng-synthetic.json, tests/golden/raw-dng-corpus.json. Inputs: golden-inputs/ of this package.
 //   * raw-dng-corpus reads the real-camera corpus from the directory in the environment variable PHOTOREVIEW_RAW_CORPUS
 //     (the C# repo's tests/Fixtures/raw-corpus after tools/fetch-raw-samples.ps1). Without it the golden holds one
 //     "corpus_present": false case and the Rust corpus twin only checks the C# literals; regenerate with the corpus.

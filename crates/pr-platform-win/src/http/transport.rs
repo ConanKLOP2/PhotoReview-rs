@@ -619,7 +619,6 @@ mod tests {
     #[test]
     fn no_proxy_leading_dot_entry_requires_a_longer_host() {
         // C#: default HttpClient proxy grammar seam; no direct C# unit-test twin.
-        // Mutant http/transport.rs:231:28: replace > with >= in bypass_environment_proxy.
         assert!(!bypass_environment_proxy(".example.com", ".example.com"));
     }
 
@@ -721,7 +720,7 @@ mod tests {
 
     #[test]
     fn wide_appends_one_nul_terminator_and_encodes_utf16() {
-        // New: adapter seam, no C# twin. Mutants: wide -> Ok(vec![]) / Ok(vec![0]), dropping the chain(Some(0)).
+        // New: adapter seam, no C# twin.
         assert_eq!(wide("").unwrap(), vec![0u16]);
         assert_eq!(wide("ab").unwrap(), vec![b'a' as u16, b'b' as u16, 0]);
         // A supplementary-plane char is a surrogate pair in UTF-16, not one unit.
@@ -742,7 +741,7 @@ mod tests {
 
     #[test]
     fn os_error_maps_only_the_winhttp_timeout_code_to_timeout() {
-        // New: ERROR_WINHTTP_TIMEOUT = 12002. Mutants: `==` -> `!=`, the Timeout arm swapped with the Request arm.
+        // New: ERROR_WINHTTP_TIMEOUT = 12002.
         assert_eq!(os_error(12002), HttpError::Timeout);
         assert_eq!(
             os_error(12007),
@@ -767,7 +766,7 @@ mod tests {
 
     #[test]
     fn header_block_size_check_fires_exactly_above_twice_the_cap_plus_two() {
-        // P-393 (kills 443:18 and 443:35 mutants of the old inline check): a small injected cap makes the boundary reachable.
+        // P-393: a small injected cap makes the boundary reachable.
         // Whole domain of the small caps 0..=16 and sizes 0..=64, against an independent wide-integer statement of the rule.
         for cap in 0u32..=16 {
             for bytes in 0u32..=64 {
@@ -782,7 +781,7 @@ mod tests {
 
     #[test]
     fn read_completion_accepts_at_most_the_requested_count_and_only_a_read_event() {
-        // P-393 (kills 501:39 `<=` -> `true` of the old inline guard): a completion with MORE bytes than asked for is refused.
+        // P-393: a completion with MORE bytes than asked for is refused.
         for count in 0usize..=8 {
             for len in 0usize..=12 {
                 let result = read_completion(Event::Read(vec![7; len]), count);

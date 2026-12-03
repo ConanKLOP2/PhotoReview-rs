@@ -37,6 +37,7 @@ impl RecycleCandidate {
 }
 
 /// Per-item failures that C# skips while continuing to inspect other Recycle Bin entries.
+#[allow(dead_code)] // C# parity surface, used by the test crates only
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecycleItemFailureKind {
     Com,
@@ -46,6 +47,7 @@ pub enum RecycleItemFailureKind {
 }
 
 /// C# `RecycleItemFailure.IsPerItem`: unrelated failures abort enumeration.
+#[allow(dead_code)] // C# parity surface, used by the test crates only
 pub const fn is_per_item_failure(kind: RecycleItemFailureKind) -> bool {
     matches!(
         kind,

@@ -5,20 +5,6 @@ using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using PhotoReview.Imaging.TurboJpeg.Native;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-13a
-//     "turbojpeg-native-types" => Commands.TurboJpegNativeTypes(inputs),
-//     "turbojpeg-native-handle" => Commands.TurboJpegNativeHandle(inputs),
-//     "turbojpeg-native-decode" => Commands.TurboJpegNativeDecode(inputs, inputPath),
-//
-// Wiring (once for Wave 5, shared with W5-13b/W5-14b):
-//   * tools/oracle.ps1 also builds src/PhotoReview.Imaging.TurboJpeg/PhotoReview.Imaging.TurboJpeg.csproj into $coreDir.
-//     That csproj runs tools/fetch-native.ps1 of the ARCHIVED C# tree when native/x64/turbojpeg.dll is missing (curl from
-//     nuget.org, SHA-256 pinned in native/turbojpeg.sha256); the archive has no DLL, so the first build downloads it.
-//   * OracleCs.csproj: <Reference Include="PhotoReview.Imaging.TurboJpeg"><HintPath>$(CSharpCoreDir)\PhotoReview.Imaging.TurboJpeg.dll</HintPath></Reference>
-//     and copy $(CSharpCoreDir)\turbojpeg.dll next to oracle-cs.exe (a <None Include=... CopyToOutputDirectory> item, or a
-//     Copy-Item in oracle.ps1). TurboJpegNative uses DllImportSearchPath.AssemblyDirectory: the DLL must sit beside
-//     PhotoReview.Imaging.TurboJpeg.dll in the oracle output folder.
 //   * turbojpeg-native-types and turbojpeg-native-handle never load turbojpeg.dll (fakes only); turbojpeg-native-decode does
 //     and throws a clear error when it is missing.
 // TurboJpegNative and the SafeTurboJpegHandle seam constructor are `internal` (InternalsVisibleTo names only the test
@@ -59,7 +45,7 @@ static partial class Commands
         return new TjScalingFactor(a[0]!.GetValue<int>(), a[1]!.GetValue<int>());
     }
 
-    /// <summary>libjpeg-turbo tjPixelSize[] (the Rust stub's `bytes_per_pixel`; C# has no twin, the decoder only uses Bgrx).</summary>
+    /// <summary>libjpeg-turbo tjPixelSize[] (the Rust port's `bytes_per_pixel`; C# has no twin, the decoder only uses Bgrx).</summary>
     private static int W513aPixelSize(TjPixelFormat format) => format switch
     {
         TjPixelFormat.Rgb or TjPixelFormat.Bgr => 3,

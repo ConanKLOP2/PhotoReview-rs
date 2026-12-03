@@ -1,4 +1,4 @@
-﻿//! Red tests for W4-11d `WicExifReader` (`crates/pr-platform-win/src/wic/exif_reader.rs`).
+﻿//! Tests for W4-11d `WicExifReader` (`crates/pr-platform-win/src/wic/exif_reader.rs`).
 //!
 //! Port of the C# tests at baseline d92d6aae:
 //! * `tests/PhotoReview.Imaging.Tests/Decoding/WicMetadataIndependenceTests.cs`
@@ -7,7 +7,7 @@
 //! * `tests/PhotoReview.Imaging.Tests/Decoding/WicDirectFaultInjectionTests.cs` (ReadFrameMetadata / ExifIfdRootOf)
 //!
 //! Golden-driven: `tests/golden/wic-exif-values.json` and `tests/golden/wic-exif-variant.json`, inputs in
-//! `tests/golden-inputs/`. Every test fails via `todo!()` until the bodies are implemented. Native tests need WIC:
+//! `tests/golden-inputs/`. Native tests need WIC:
 //! run them with `-- --ignored`.
 //!
 //! C# tests not ported (documented skip): `ReadFrameMetadata_OutOfMemory_IsNotSwallowed` (type system: Rust aborts on

@@ -1,4 +1,4 @@
-//! Golden drivers (W8-16a, test porter) for the three `pr_platform_win::shell_viewing` units with no UI dependency:
+//! Golden drivers (W8-16a) for the three `pr_platform_win::shell_viewing` units with no UI dependency:
 //! `tests/golden/frame-stats.json` (12 cases), `tests/golden/frame-pacer.json` (13 cases) and `tests/golden/frame-log.json`
 //! (10 cases). The `scaling-policy` golden is driven from `pr-app/tests/shell_viewing_scaling.rs` (ScalingPolicy lives there).
 //!
@@ -9,7 +9,7 @@
 //! for bit, the oracle writes the shortest round-trip form). Frame times are converted to ticks with the case's
 //! `ticks_per_second` and `(ms * freq as f64 / 1000.0) as i64`, the same arithmetic as the oracle's `W816aTicks`.
 //!
-//! Every test here fails through `todo!()` until the bodies land. A failure message names the case.
+//! A failure message names the case.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

@@ -16,8 +16,8 @@ use pr_core::diagnostics::metrics::ReviewMetrics;
 use pr_core::model::enums::DecoderBackend;
 use pr_core::model::serde_ext::LenientEnum;
 
-use crate::decode_types::{DecodeRequest, DecodedImageView, ImageInfo, PlatformImage, SourceBytes}; // W4-01b
-use crate::decoder_traits::{DecodeError, ImageDecoder}; // W4-01c
+use crate::decode_types::{DecodeRequest, DecodedImageView, ImageInfo, PlatformImage, SourceBytes};
+use crate::decoder_traits::{DecodeError, ImageDecoder};
 
 /// The fallback is always WPF (the only caller, the decoder factory, never used another backend). C# `FallbackBackend`.
 pub const FALLBACK_BACKEND: DecoderBackend = DecoderBackend::Wpf;
@@ -156,7 +156,7 @@ impl ImageDecoder for FallbackImageDecoder {
     }
 
     // `as_cancellable` is NOT overridden: C# `FallbackImageDecoder` does not implement `ICancellableImageDecoder`
-    // (default `None`). See contract open question 1.
+    // (default `None`).
 }
 
 /// Returns `image` itself (same `Arc`) when it already reports `backend`, else a relabelled wrapper.

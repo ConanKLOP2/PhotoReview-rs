@@ -131,7 +131,6 @@ fn files_is_the_option_object() {
     });
 }
 
-// Kills 131:9 decoder_factory -> None.
 #[test]
 #[ignore = "native: needs desktop"]
 fn decoder_factory_is_the_dialog_factory() {
@@ -148,7 +147,6 @@ fn decoder_factory_is_the_dialog_factory() {
     );
 }
 
-// Kills 136:9 version -> None.
 #[test]
 #[ignore = "native: needs desktop"]
 fn version_is_the_option_text() {
@@ -198,7 +196,6 @@ fn show_external_editors_forwards_arguments_and_result() {
     });
 }
 
-// Kills 220:9 set_combo_items -> ().
 #[test]
 #[ignore = "native: needs desktop"]
 fn set_combo_items_replaces_the_list_and_selects() {
@@ -214,7 +211,6 @@ fn set_combo_items_replaces_the_list_and_selects() {
     });
 }
 
-// Kills 235:9 set_slider_range -> ().
 #[test]
 #[ignore = "native: needs desktop"]
 fn set_slider_range_reconfigures_the_trackbar() {
@@ -232,7 +228,6 @@ fn set_slider_range_reconfigures_the_trackbar() {
     });
 }
 
-// Kills 240:9 set_control_tooltip -> ().
 #[test]
 #[ignore = "native: needs desktop"]
 fn set_control_tooltip_registers_the_text_provider() {
@@ -277,7 +272,6 @@ fn enable_state_round_trips_on_the_real_window() {
     });
 }
 
-// Kills 260:9 set_control_visible -> ().
 #[test]
 #[ignore = "native: needs desktop"]
 fn set_control_visible_hides_and_shows_the_control() {
@@ -295,7 +289,6 @@ fn set_control_visible_hides_and_shows_the_control() {
     });
 }
 
-// Kills 265:9 focus_control -> ().
 #[test]
 #[ignore = "native: needs desktop"]
 fn focus_control_moves_the_thread_focus() {
@@ -310,7 +303,6 @@ fn focus_control_moves_the_thread_focus() {
     });
 }
 
-// Kills 270:9 relayout_active_page -> ().
 #[test]
 #[ignore = "native: needs desktop"]
 fn relayout_active_page_restores_the_layout() {
@@ -326,7 +318,6 @@ fn relayout_active_page_restores_the_layout() {
     });
 }
 
-// Kills 275:9 warn -> ().
 #[test]
 #[ignore = "native: needs desktop"]
 fn warn_reaches_the_warning_sink_with_title_and_message() {

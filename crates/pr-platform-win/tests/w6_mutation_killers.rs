@@ -93,7 +93,6 @@ fn rooted_file_url_without_a_drive_keeps_its_leading_separator() {
     assert_eq!(try_canonicalize_location("file:///foo/bar"), expected);
 }
 
-// Mutants: forward_pipe.rs:21 `replace current_pipe_name -> String with String::new() / "xyzzy".into()`.
 #[test]
 fn current_pipe_name_is_the_recipe_over_the_cached_process_identity() {
     let name = forward_pipe::current_pipe_name("mutex-a", "PhotoReviewRs");
@@ -178,7 +177,6 @@ mod eligibility {
         assert!(!can_recycle(""), "a blank path is refused");
     }
 
-    // Mutants: recycle_eligibility.rs:38 `replace is_permanent_delete_allowed -> bool with true / false`.
     #[test]
     fn is_permanent_delete_allowed_uses_the_real_volume_queries() {
         assert!(
@@ -424,7 +422,6 @@ mod keys {
         assert_eq!(current_user_sid(), expected);
     }
 
-    // Mutants: instance_keys.rs:29/177/190 (`current_session_id`, `read_session_id` -> 0 / 1).
     #[test]
     fn current_session_id_is_this_process_session() {
         use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;

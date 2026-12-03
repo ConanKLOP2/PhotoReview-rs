@@ -33,9 +33,9 @@ use pr_core::text::path_key;
 use pr_core::time::DateTimeUtc;
 
 use crate::cache::atomic_file::{AtomicWriteError, write_atomic};
-use crate::decode_types::DecodedImageView; // W4-01b (`IDecodedImage`)
-use crate::decoder_traits::{DecodeError, PlatformImageCodec}; // W4-01c
-use crate::pixels::PixelBuffer; // W4-16a
+use crate::decode_types::DecodedImageView;
+use crate::decoder_traits::{DecodeError, PlatformImageCodec};
+use crate::pixels::PixelBuffer;
 
 /// C# `AccessTouchInterval` (10 minutes): a cache hit stamps the entry's last-access time at most this often.
 pub const ACCESS_TOUCH_INTERVAL: Duration = Duration::from_secs(10 * 60);

@@ -1,6 +1,5 @@
 //! Test helpers shared across crates (port of `tests/PhotoReview.TestSupport` plus the fakes C# tests built inline).
-//! Never a production dependency. Owned by the lead: porters use these, they do not edit them; a missing helper is
-//! reported as BLOCKED (docs/MULTI-AGENT-PLAN.md §5.2).
+//! Never a production dependency.
 
 mod fake_clock;
 mod fake_file_system;

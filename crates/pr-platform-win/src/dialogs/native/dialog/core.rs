@@ -29,7 +29,7 @@ pub const ID_OK: i32 = 1;
 /// C# `IdCancel`: `IDCANCEL` of the dialog manager (Esc, the Cancel / Close button, the X button).
 pub const ID_CANCEL: i32 = 2;
 /// C# `SizeMinimized` = `SIZE_MINIMIZED`: the `wParam` of a `WM_SIZE` that must not trigger a layout.
-#[allow(dead_code)] // W8-18i's WM_SIZE handler consumes this constant after its stub is ported.
+#[cfg_attr(not(test), allow(dead_code))] // only the golden test reads it; `on_size` compares with the literal
 pub(super) const SIZE_MINIMIZED: u32 = 1;
 /// C# `WsDefaultDialog` = `WS_POPUP | WS_CAPTION | WS_SYSMENU` (`0x80C80000`).
 pub const WS_DEFAULT_DIALOG: u32 = 0x8000_0000 | 0x00C0_0000 | 0x0008_0000;

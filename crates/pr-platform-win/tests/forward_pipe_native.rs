@@ -1,6 +1,6 @@
 #[path = "../src/instance_keys.rs"]
 mod instance_keys;
-// Crate module wiring is lead-owned; include only the owned source files to keep this lane independent.
+// The source files are path-included, so only they are compiled here.
 #[allow(dead_code)]
 #[path = "../src/forward_pipe.rs"]
 mod forward_pipe;

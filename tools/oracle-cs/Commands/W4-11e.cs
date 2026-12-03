@@ -5,17 +5,9 @@ using System.Text.Json.Nodes;
 using PhotoReview.Imaging;
 using PhotoReview.Imaging.Pixels;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-11e
-//     "wic-bgrx-to-bgr" => Commands.WicBgrxToBgrCases(inputs),
-//     "wic-cache-classify" => Commands.WicCacheClassifyCases(inputs),
-//     "wic-scale-resize" => Commands.WicScaleResizeCases(inputs),
-//     "wic-cache-codec" => Commands.WicCacheCodecCases(inputs),
-// Wiring notes (the wiring step does these, this file does not run anything):
 //   * WicPixelScaler / WicImageEncoder / WicCacheImageReader are `internal static`; they are reached by reflection and by
 //     DynamicMethod (the span-taking methods cannot go through MethodInfo.Invoke: ReadOnlySpan<byte> is a ref struct), so no
-//     InternalsVisibleTo is needed. PixelBuffer, PixelLayout and DecodeBox are public (PhotoReview.Imaging.dll, the same
-//     reference W4-16a needs). Needs no other oracle file.
+//     InternalsVisibleTo is needed.
 //   * wic-bgrx-to-bgr and wic-cache-classify are pure. wic-scale-resize and wic-cache-codec call the real WIC of the machine
 //     that runs the oracle: deterministic for one Windows version (D19), so the Rust twins are `#[ignore = "native: needs WIC"]`
 //     tests that run on windows-latest. If the runner's WIC differs from the golden machine, compare sizes, layouts and the

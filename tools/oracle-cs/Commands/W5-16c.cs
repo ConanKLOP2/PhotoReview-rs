@@ -9,15 +9,7 @@ using PhotoReview.Imaging.Decoding;
 using PhotoReview.Imaging.LibRaw;
 using PhotoReview.Imaging.Pixels;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-16c
-//     "libraw-decoder" => Commands.LibRawDecoderCases(inputs),
-//     "libraw-decoder-native" => Commands.LibRawDecoderNativeCases(inputs),
-//
-// Wiring (NOT done by the contract writer; the oracle was neither compiled nor run):
-//   * OracleCs.csproj: <Reference Include="PhotoReview.Imaging.LibRaw"> (HintPath $(CSharpCoreDir)\PhotoReview.Imaging.LibRaw.dll), the same
-//     reference W5-15b adds. LibRawDecoder is public; every helper this file calls is internal (InternalsVisibleTo names only
-//     PhotoReview.Imaging.Tests), so they are reached by reflection (D38 precedent).
+// LibRawDecoder is public; every helper this file calls is internal, so they are reached by reflection (D38 precedent).
 //   * libraw-decoder needs NO libraw.dll: none of its ops reaches a native call (the decode body is replaced by CoreOverride, guards throw
 //     before CreateHandle). libraw-decoder-native needs the pinned libraw.dll (0.22.2) next to PhotoReview.Imaging.LibRaw.dll (the C# build
 //     copies native\x64\libraw.dll, fetched by tools/fetch-libraw.ps1 of the C# repo). Without it every native case is written as

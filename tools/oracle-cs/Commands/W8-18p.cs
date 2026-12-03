@@ -3,14 +3,9 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 
-// W8-18p oracle (ZoomPromptDialog and DiagnosticsDialog; the F half of the unit). NOT compiled against the baseline or run by the writer (the lead does).
+// W8-18p oracle (ZoomPromptDialog and DiagnosticsDialog; the F half of the unit).
 //
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-18p
-//     "dialog-zoom-diagnostics" => Commands.W818pZoomDiagnosticsCases(inputs),
-//
-// Wiring (the lead does this; nothing new if W8-15b / W8-18d / W8-18i are wired): OracleCs.csproj already references PhotoReview.dll (assembly "PhotoReview" =
-// PhotoReview.Shell.Win32) and PhotoReview.App.Shared.dll. Every type used here is `internal` and is reached by reflection, so no InternalsVisibleTo and no change to
+// Every type used here is `internal` and is reached by reflection, so no InternalsVisibleTo and no change to
 // the C# repo is needed.
 //
 // How the dialogs are obtained: ZoomPromptDialog is built with its real constructor (it only creates the presenter and stores the chrome, no window).

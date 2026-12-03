@@ -7,10 +7,6 @@ using System.Text.Json.Nodes;
 // W8-11a: the constants and struct layouts of PhotoReview.Shell.Interop (Win32/*.cs and Shell/*.cs, baseline d92d6aae).
 // Command "win32-constants": reads tests/golden-inputs/win32-constants.json and writes tests/golden/win32-constants.json.
 //
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-11a
-//     "win32-constants" => Commands.W811aWin32ConstantsCases(inputs),
-// Wiring: none. OracleCs.csproj already references PhotoReview.Shell.Interop.dll and tools/oracle.ps1 already builds it.
 // Every type here is `internal`: reached by reflection over the assembly (no InternalsVisibleTo, no edit of the C# repo).
 //
 // Inputs: "const_classes" (full type names; every public const/static-readonly field is dumped, in declaration order),

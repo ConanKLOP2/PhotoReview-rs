@@ -1,4 +1,4 @@
-#[allow(dead_code)] // The integration test includes W6-03b's source because module wiring belongs to the lead.
+#[allow(dead_code)] // The test path-includes the source and uses only part of it.
 #[path = "../src/forward_pipe.rs"]
 mod forward_pipe;
 // The Windows production entrypoint and native backend are not exercised by the fake-only default test cases.

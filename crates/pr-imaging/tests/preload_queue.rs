@@ -7,9 +7,6 @@
 //! `PreloadDecoderBusyTests.cs` (cooldown), `PreloadRequeueTests.cs`. Each twin is named `<csharp_name>_queue` and carries
 //! a `// C#:` comment. Port of `PhotoReview.Imaging/Preload/PreloadScheduler.cs` lines 475-688 (the queue half).
 //!
-//! Red tests (W4-15a): `crates/pr-imaging/src/preload/queue.rs` is `todo!()`, so these tests compile against the stub and
-//! FAIL until the porter implements the queue.
-//!
 //! Documented skips and substitutions:
 //! - The C# end-to-end tests (`PreloadScheduler` with threads, workers, `PreloadAroundAsync`) are W4-15b. Here the caller
 //!   thread is the `on_caller_thread` argument of `next`; `LeaveCallerThread` plays the role of the C# yield.
@@ -1109,7 +1106,7 @@ fn pending_caller_candidate_is_dropped_when_the_order_is_rebuilt_queue() {
     assert_eq!(next_candidate(&harness, &mut queue).index, 6);
 }
 
-// ---- repair round 1: observable state the shell reads (batch yield, paused flag, queued count, entries) ---------------
+// ---- observable state the shell reads (batch yield, paused flag, queued count, entries) ---------------
 
 /// Dispatches every candidate of one fresh pass around image 0 (window forward 8 of 10 images, unlimited headroom,
 /// nothing finished) and returns the `batch_yield` flags in order.
@@ -1253,7 +1250,7 @@ fn queue_error_displays_and_sources_the_escaping_error() {
     assert_eq!(source.to_string(), "malformed path");
 }
 
-// ---- repair round 2: the pause perf event and the Debug impls ---------------------------------------------------------
+// ---- the pause perf event and the Debug impls ---------------------------------------------------------
 
 /// Records the `PreloadPaused` payloads delivered while subscribed (process-wide listener: other tests of this binary
 /// may emit too, so the assertions look for the distinctive values of their own scenario).

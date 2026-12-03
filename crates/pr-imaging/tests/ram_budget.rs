@@ -7,8 +7,8 @@
 //! xorshift RNG instead of `Random`/FsCheck), `MemoryBudgetClampTests` (policy-only halves), plus the golden tests over
 //! `tests/golden/ram-budget-{scalar,estimate}.json` with inputs from `tests/golden-inputs/`.
 //!
-//! Not ported here (they call `PreviewImageService`, `SourceBytesCache`, `PreloadWindow.FromSettings` or the physical
-//! RAM query): see the skip list in the PR body (W4-14, W4-10a, W4-05b, Windows probe).
+//! Not ported here: the tests that call `PreviewImageService`, `SourceBytesCache`, `PreloadWindow.FromSettings` or the
+//! physical RAM query (W4-14, W4-10a, W4-05b, Windows probe).
 
 use std::panic::{self, AssertUnwindSafe};
 
@@ -544,7 +544,6 @@ fn measured_mean_still_overrides_the_geometry_estimate_for_raw() {
 // C#: RamCachePercentTests.MinimumPreviewWindowBytes_Is41UhdPreviewsAt4BytesPerPixel
 #[test]
 fn minimum_preview_window_bytes_is_41_uhd_previews_at_4_bytes_per_pixel() {
-    // PreloadWindow::image_count is the W4-05b stub; compute the same sum from the public fields.
     assert_eq!(41, PreloadWindow::DEFAULT.forward + PreloadWindow::DEFAULT.backward + 1);
     assert_eq!(
         41 * UHD_PREVIEW_BYTES,

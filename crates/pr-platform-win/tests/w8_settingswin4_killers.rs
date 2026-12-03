@@ -348,10 +348,6 @@ fn english(key: &str) -> String {
     Localizer::current().get(key)
 }
 
-// ------------------------------------------------------------------------------------------------------------------
-// Killers
-// ------------------------------------------------------------------------------------------------------------------
-
 #[test]
 fn debug_output_names_the_page_and_its_ids() {
     // general.rs:74 replace Debug::fmt with Ok(Default::default()) (writes nothing).

@@ -1,6 +1,6 @@
 //! Shared helpers for the W5-14b decoder tests (`contracts/W5-14b.md`, "Native tests" and "Golden package").
 //!
-//! Contents: hex and xorshift, a test-local SHA-256 (the workspace has no digest crate and `Cargo.toml` is lead-owned),
+//! Contents: hex and xorshift, a test-local SHA-256 (the workspace has no digest crate),
 //! `ProgressiveGray` (port of the C# helper of `TurboJpegHardeningTests.cs`), the byte transforms of the golden package
 //! (`source.transforms`, applied in order), fakes for the seams (memory, codec, fine scaler, decompressor factory), and
 //! the native decoder builder that loads `native/x64/turbojpeg.dll` by absolute path.
@@ -13,7 +13,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use pr_imaging::decode_types::ImageInfo;
 use pr_imaging::decode_types::{PixelLease, PlatformImage};
 use pr_imaging::decoder_traits::{DecodeError, PlatformImageCodec};
 use pr_imaging::memory_headroom::{MemoryInfo, MemoryInfoSource};
@@ -203,13 +202,7 @@ pub fn progressive_gray(refine_levels: i32) -> Vec<u8> {
     output
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Golden byte transforms (`source.transforms`, applied in order)
-// ---------------------------------------------------------------------------------------------------------------
-
-fn read_u16_be(bytes: &[u8], at: usize) -> u16 {
-    u16::from_be_bytes([bytes[at], bytes[at + 1]])
-}
 
 fn write_u16_be(bytes: &mut [u8], at: usize, value: u16) {
     bytes[at..at + 2].copy_from_slice(&value.to_be_bytes());
@@ -341,9 +334,7 @@ pub fn apply_transforms(mut bytes: Vec<u8>, transforms: &[Value]) -> Vec<u8> {
     bytes
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Fakes for the seams
-// ---------------------------------------------------------------------------------------------------------------
 
 /// `MemoryInfoSource` that counts its reads (golden field `consulted`, and every "does not consult" test).
 #[derive(Debug)]
@@ -606,15 +597,4 @@ pub fn layout_name(layout: PixelLayout) -> &'static str {
         PixelLayout::Bgr32 => "Bgr32",
         PixelLayout::Pbgra32 => "Pbgra32",
     }
-}
-
-/// `ImageInfo` fields the golden compares.
-pub fn info_fields(info: &ImageInfo) -> (i32, i32, i32, i32, i32) {
-    (
-        info.pixel_width,
-        info.pixel_height,
-        info.orientation,
-        info.width(),
-        info.height(),
-    )
 }

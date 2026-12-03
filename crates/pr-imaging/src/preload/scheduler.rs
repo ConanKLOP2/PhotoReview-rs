@@ -2,10 +2,8 @@
 //! shell. It owns the cancellation lifetimes, the run threads, the worker slots, the wake-up on navigation, the
 //! memory-pause auto-resume, the warmed-key set and disposal. WHAT to preload next is decided by
 //! [`super::queue::RunQueue`] (W4-15a); the pure rules and log texts are in [`super::policy`] (W4-15a). Contract:
-//! `contracts/W4-15b.md` (draft `contracts/drafts-w4/W4-15b/contract.md`). PARITY I-11, P-16, INV-1 (fresh key after
+//! `contracts/W4-15b.md`. PARITY I-11, P-16, INV-1 (fresh key after
 //! decode), C-05/C-20 (cleared keys).
-//!
-//! Target path: `crates/pr-imaging/src/preload/scheduler.rs`.
 //!
 //! Threads (R0003, no async runtime): `preload_around` runs the run's first steps on the CALLER's thread (C# the
 //! synchronous prefix of `RunPreloadSchedulerAsync`: order build, window candidates, first `workers` dispatches) and
@@ -33,12 +31,12 @@ use pr_core::diagnostics::metrics::ReviewMetrics;
 use pr_core::diagnostics::perf::{self, PhotoReviewPerf};
 use pr_core::sync::CancelToken;
 
-use crate::cache_key::ImageCacheKey; // W4-01a
-use crate::decode_types::DecodeBox; // W4-01b
-use crate::decoder_traits::DecodeError; // W4-01c
-use crate::navigation_pace::NavigationPace; // W4-06a
-use crate::preload_backoff::{PreloadBusyBackoff, PreviewSizeSampler}; // W4-06b
-use crate::preload_order::{PreloadOptions, PreloadWindow}; // W4-05b
+use crate::cache_key::ImageCacheKey;
+use crate::decode_types::DecodeBox;
+use crate::decoder_traits::DecodeError;
+use crate::navigation_pace::NavigationPace;
+use crate::preload_backoff::{PreloadBusyBackoff, PreviewSizeSampler};
+use crate::preload_order::{PreloadOptions, PreloadWindow};
 
 use super::policy::{
     self, DEFAULT_DISPOSE_DRAIN_TIMEOUT, MAX_RESUME_CHECKS, MSG_DRAIN_TIMEOUT, MSG_KICK_FAILED, MSG_RECHECK_FAILED,

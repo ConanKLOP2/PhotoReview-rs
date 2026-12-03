@@ -3,7 +3,6 @@
 //! `tests/golden-inputs/cli-dataset-plan.json`; oracle `oracle/W7-03d.cs`, the file-selection expressions of Program.cs).
 //!
 //! Port of `tools/PhotoReview.Benchmark.Cli/Program.cs` (C# baseline d92d6aae). Unit W7-03d, contract `contracts/W7-03d.md`.
-//! Red stage: every stub body is `todo!()`, so each test here fails until the porter implements it.
 //!
 //! The `batch_*` tests have no C# twin (Program.cs has no unit tests); they are written from the C# source as the contract lists.
 //! Every test uses a fake backend and temp folders it removes. The default report folder (`%TEMP%`) is cleaned up by the test

@@ -6,10 +6,7 @@
 //! errors of the RAW decoder propagate as they are: the router never falls back to the standard chain for RAW.
 //! PARITY: I-13, I-02/I-03/INV-12 (routing). See `contracts/W5-12c.md`.
 //!
-//! Target path: `crates/pr-imaging-raw/src/routing.rs`.
-//!
-//! No unsafe, no I/O, no Windows dependency. Depends on W5-01a (`crate::formats::is_raw_extension`) and on the Wave 4
-//! seams `pr_imaging::{decode_types, decoder_traits}` (amendment A1: `DecodeError::not_supported_localized`).
+//! No unsafe, no I/O, no Windows dependency.
 use std::fmt;
 use std::sync::Arc;
 

@@ -1,4 +1,4 @@
-// These source modules are path-loaded so tests can exercise them before lead-owned lib.rs wiring lands.
+// These source modules are path-included, so the tests compile them in isolation.
 #[allow(dead_code)]
 #[path = "../src/recycle_bin.rs"]
 mod recycle_bin;

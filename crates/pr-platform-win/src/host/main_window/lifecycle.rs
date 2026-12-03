@@ -319,8 +319,6 @@ impl MainWindow {
     }
 }
 
-// ---- the inner state ------------------------------------------------------------------------------------------------------------------------------
-
 impl MainWindowInner {
     /// The features as they are now, in registration order; a copy, so that a hook may register features or call back into the window.
     pub(super) fn feature_snapshot(&self) -> Vec<Rc<dyn MainWindowFeature>> {

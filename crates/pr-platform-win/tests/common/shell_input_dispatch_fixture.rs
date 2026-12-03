@@ -402,12 +402,6 @@ impl QueueDispatcher {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner).len()
     }
 
-    /// Drops every waiting job without running it.
-    pub fn clear(&self) {
-        self.queue.lock().unwrap_or_else(PoisonError::into_inner).clear();
-        LOCAL_JOBS.with(|jobs| jobs.borrow_mut().clear());
-    }
-
     fn push(&self, priority: UiPriority, entry: Entry) {
         let seq = self.seq.fetch_add(1, Ordering::SeqCst);
         self.queue

@@ -5,22 +5,7 @@ using PhotoReview.App.ViewModels;
 using PhotoReview.App.Viewport;
 using PhotoReview.Shell.Win32.Viewing;
 
-// Destination: tools/oracle-cs/Commands/W8-16e.cs (this draft is moved there by the lead).
-//
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W8-16e
-//     "scrollbar-geometry" => Commands.W816eScrollBarGeometryCases(inputs),
-//     "scrollbar-repeat-timing" => Commands.W816eRepeatTimingCases(inputs),
-//
-// Wiring (the lead does this, the writer does not run the oracle):
-//   * tools/oracle-cs/OracleCs.csproj: add, inside the existing `<ItemGroup Condition="'$(CSharpSrcDir)' != ''">` (the W7-03d pattern),
-//         <Compile Include="$(CSharpSrcDir)\src\PhotoReview.Shell.Win32\Viewing\ScrollBarGeometry.cs" Link="cs-baseline\ScrollBarGeometry.cs" />
-//         <Compile Include="$(CSharpSrcDir)\src\PhotoReview.Shell.Win32\Viewing\ScrollBarNative.cs" Link="cs-baseline\ScrollBarNative.cs" />
-//     The two files are compiled into the oracle exactly as they are at the baseline (nothing copied by hand, the C# repo is not
-//     touched). They are `internal`, which is fine inside the oracle assembly. ScrollBarNative.cs uses `[LibraryImport]`: the oracle
-//     already has AllowUnsafeBlocks. They need only PUBLIC types of PhotoReview.App.Shared (PointD, SizeD, RectD, ViewportLayout,
-//     ViewportInput, ScrollBarPolicy, ViewerStretchMode, ViewportLayoutEngine), so the App.Shared reference/build that W8-01a adds
-//     (OracleCs.csproj Reference + oracle.ps1 build of PhotoReview.App.Shared into $coreDir) is the only other prerequisite.
+// ScrollBarGeometry.cs and ScrollBarNative.cs of the baseline are compiled into the oracle as they are (OracleCs.csproj); their types are `internal`.
 //
 // Conventions (shared with W8-01a, Perf.cs and W1-15.cs):
 //   * Inputs: a double is a JSON number, or one of the strings "NaN", "Infinity", "-Infinity", "-0".

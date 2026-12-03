@@ -48,7 +48,7 @@ use pr_imaging::service::{
 
 pub use crate::models::BenchmarkProfile;
 
-// ---- constants ----------------------------------------------------------------------------------------------------
+// constants
 
 /// Directory (under the system temp dir) that holds the per-executor scratch directories. NOT the C# name
 /// (`PhotoReview-Benchmark-Cache`): a Rust run never shares a scratch parent with a C# run (R0002, proposal P-W7-03b-1).
@@ -60,7 +60,7 @@ pub const PRUNE_WAIT_TIMEOUT: Duration = Duration::from_secs(120);
 /// C# `hasHeadroom` parameter: answers "is memory load below this maximum (0..1)?".
 pub type HasHeadroomFn = Arc<dyn Fn(f64) -> bool + Send + Sync>;
 
-// ---- errors -------------------------------------------------------------------------------------------------------
+// errors
 
 /// Why [`BenchmarkImageExecutor::new`] failed (the exceptions the C# constructor can throw).
 #[derive(Debug)]
@@ -94,7 +94,7 @@ impl From<PreviewServiceBuildError> for ExecutorError {
     }
 }
 
-// ---- construction options -----------------------------------------------------------------------------------------
+// construction options
 
 /// The optional / Rust-only constructor inputs. `Default` = the C# defaults.
 pub struct BenchmarkExecutorOptions {
@@ -143,7 +143,7 @@ impl fmt::Debug for BenchmarkExecutorOptions {
     }
 }
 
-// ---- teardown handle ----------------------------------------------------------------------------------------------
+// teardown handle
 
 /// Completion of the background scratch-directory teardown (C# `Task TeardownBackgroundTask`). Clones share the state.
 /// Never fails: a teardown problem is logged and the handle still completes (the C# task observes its own failures).
@@ -209,7 +209,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-// ---- BenchmarkProfileScope ----------------------------------------------------------------------------------------
+// BenchmarkProfileScope
 
 /// Applies a profile's per-run process state (detailed logging) around a benchmark run (C# static class
 /// `BenchmarkProfileScope`).
@@ -274,7 +274,7 @@ impl Drop for LoggingScope<'_> {
     }
 }
 
-// ---- WindowedPreloadTarget ----------------------------------------------------------------------------------------
+// WindowedPreloadTarget
 
 /// Restricts preload to the profile's window around the navigation centre by reporting out-of-window paths as already
 /// cached, so the scheduler never queues them (C# internal `WindowedPreloadTarget`). `full_folder` profiles are not
@@ -390,7 +390,7 @@ impl PreloadTarget for WindowedPreloadTarget {
     }
 }
 
-// ---- BenchmarkImageExecutor ---------------------------------------------------------------------------------------
+// BenchmarkImageExecutor
 
 /// Production-compatible image executor for benchmark runs (C# `BenchmarkImageExecutor : IAsyncDisposable`).
 ///
@@ -426,7 +426,7 @@ const _: fn() = || {
 };
 
 /// A fresh 32-character lowercase hexadecimal name (C# `Guid.NewGuid().ToString("N")`). Unique per call within and
-/// across processes (process id + clock + counter + `RandomState`); no new crate (`uuid`/`getrandom` are lead-only).
+/// across processes (process id + clock + counter + `RandomState`), without a `uuid`/`getrandom` dependency.
 pub fn new_scratch_directory_name() -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let nanos = SystemTime::now()

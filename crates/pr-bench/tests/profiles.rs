@@ -2,7 +2,6 @@
 //! d92d6aae) plus golden checks against `tests/golden/benchmark-profiles.json` (oracle `tools/oracle-cs/Commands/W7-01b.cs`).
 //!
 //! Port of `PhotoReview.Benchmarking/BenchmarkProfiles.cs` (C# baseline d92d6aae). Unit W7-01b, contract `contracts/W7-01b.md`.
-//! Red stage: the stub bodies are `todo!()`, so every test here fails until the porter implements them.
 //!
 //! Documented skip: `BenchmarkProfileTests.SpeedRankingExcludesCorrectnessOnlyProfile` also calls `BenchmarkRanking.Rank`
 //! (needs `BenchmarkPhaseResult`, W7-01a / W7-03). Only its registry half is ported here (`speed_profiles_exclude_correctness_only`).
@@ -156,7 +155,6 @@ fn runnable_is_all_minus_three_in_order() {
 }
 
 // new: the checks W7-01a's `validate` performs, so a table typo cannot produce a profile that refuses to run.
-// `validate` is not called here (not yet merged).
 #[test]
 fn every_profile_passes_validation_shape() {
     for p in all() {

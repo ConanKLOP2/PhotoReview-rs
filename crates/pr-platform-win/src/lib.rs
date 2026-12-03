@@ -6,11 +6,9 @@
 pub(crate) mod explorer_com_interop;
 
 #[cfg(windows)]
-#[allow(dead_code)] // W6-01d consumes the native query helpers once lead-owned wiring lands.
 pub(crate) mod explorer_native_view;
 
 #[cfg(windows)]
-#[allow(dead_code)] // W6-01d consumes the selector policy in the native query path.
 pub(crate) mod explorer_window_selector;
 
 #[cfg(windows)]
@@ -35,7 +33,6 @@ pub mod instance_scope;
 pub mod recycle_bin;
 
 #[cfg(windows)]
-#[allow(dead_code)] // Failure-kind policy is consumed by the Recycle Bin shell adapter wiring.
 mod recycle_candidate;
 
 #[cfg(windows)]
@@ -57,7 +54,6 @@ pub mod recycle_bin_capacity;
 pub mod recycle_eligibility;
 
 #[cfg(windows)]
-#[allow(dead_code)] // The crate-private provider awaits registration by the application composition root.
 pub(crate) mod explorer_order_service;
 
 #[cfg(windows)]
@@ -70,7 +66,7 @@ pub mod dark_title_bar;
 #[cfg(windows)]
 pub mod dll_search;
 
-// Rust-only: the appearance (theme) option on Windows (module docs inside).
+// Rust-only: the appearance (theme) option on Windows.
 #[cfg(windows)]
 pub mod appearance;
 
@@ -83,7 +79,7 @@ pub mod memory_probe;
 #[cfg(windows)]
 pub mod file_mode;
 
-/// W8-09b slice S2 (`contracts/W8-09b.md`, D-W8B6-151): production adapters the shared service graph needs and no merged unit implements.
+/// W8-09b slice S2 (`contracts/W8-09b.md`, D-W8B6-151): production adapters the shared service graph needs.
 #[cfg(windows)]
 pub mod cng_sha256;
 #[cfg(windows)]
@@ -107,7 +103,7 @@ pub(crate) mod vblank_driver;
 #[cfg(windows)]
 pub mod display_clock;
 
-/// Wave 8 graphics interop helpers over `windows-rs` (D3D11, DXGI, Direct2D, DirectWrite; W8-11f..11h stubs).
+/// Wave 8 graphics interop helpers over `windows-rs` (D3D11, DXGI, Direct2D, DirectWrite; W8-11f..11h).
 #[cfg(windows)]
 pub mod gfx;
 
@@ -122,10 +118,10 @@ pub mod spike_ui;
 #[cfg(all(windows, feature = "test-support"))]
 pub mod test_support;
 
-/// Wave 8 viewing adapters that need no `pr-app` type (W8-16a/16e stubs; `pr-app` depends on this crate).
+/// Wave 8 viewing adapters (W8-16a/16e).
 pub mod shell_viewing;
 
-/// Wave 8 Win32 foundation (W8-11a to W8-11e stubs): constants, struct layouts and thin wrappers that replace `PhotoReview.Shell.Interop`.
+/// Wave 8 Win32 foundation (W8-11a to W8-11e): constants, struct layouts and thin wrappers that replace `PhotoReview.Shell.Interop`.
 #[cfg(windows)]
 pub mod win32;
 
@@ -141,7 +137,7 @@ pub mod dialogs;
 #[cfg(windows)]
 pub mod shell_menus;
 
-/// Wave 8 batch B4 overlay Win32 parts (W8-15f to 15j stubs): host, message handler, tooltips, `ShellOverlay` (layout, hit test, input, paint), main window glue.
+/// Wave 8 batch B4 overlay Win32 parts (W8-15f to 15j): host, message handler, tooltips, `ShellOverlay` (layout, hit test, input, paint), main window glue.
 #[cfg(windows)]
 pub mod shell_overlay;
 
@@ -149,7 +145,7 @@ pub mod shell_overlay;
 #[cfg(windows)]
 pub mod shell_startup;
 
-/// Wave 8 batch B6 test drivers (W8-20a/20b stubs): a reader of the resources of a built exe and a poster of input messages to a window of the SAME machine. Only
+/// Wave 8 batch B6 test drivers (W8-20a/20b): a reader of the resources of a built exe and a poster of input messages to a window of the SAME machine. Only
 /// `pr-shell`'s integration tests use them (`features = ["test-support"]` in its dev-dependencies); the unsafe code stays in this crate (AGENTS.md).
 #[cfg(all(windows, feature = "test-support"))]
 pub mod exe_resources;

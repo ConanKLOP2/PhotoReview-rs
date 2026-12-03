@@ -1,6 +1,5 @@
-﻿//! Port of `PhotoReview.Benchmarking/BenchmarkModels.cs` (C# baseline d92d6aae). Unit W7-01a, RED tests: every
-//! assertion goes through a function that is still `todo!()` in `pr_bench::models`, so each test fails until the port
-//! lands. Contract: `contracts/W7-01a.md`.
+﻿//! Port of `PhotoReview.Benchmarking/BenchmarkModels.cs` (C# baseline d92d6aae). Unit W7-01a,
+//! contract `contracts/W7-01a.md`.
 //!
 //! C# tests ported (each Rust test carries a `// C#:` comment): `tests/PhotoReview.Integration.Tests/
 //! BenchmarkStatisticsEdgeTests.cs` and `BenchmarkTrustTests.cs`. The four golden tests compare every case of

@@ -4,18 +4,7 @@ using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Decoding;
 using PhotoReview.Imaging.Pixels;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-02b
-//     "embedded-thumbnail-size" => Commands.EmbeddedThumbnailSize(inputs),
-//     "embedded-thumbnail-fixtures" => Commands.EmbeddedThumbnailFixtures(inputs, inputPath),
-//     "embedded-thumbnail-read" => Commands.EmbeddedThumbnailRead(inputs, inputPath),
-//
-// WIRING (the wiring step does this; the contract writer did NOT run it):
-//   * tools/oracle-cs/OracleCs.csproj: add `<UseWPF>true</UseWPF>` (fixture generation uses System.Windows.Media.Imaging, exactly
-//     like tests/PhotoReview.TestSupport.Windows/Fixtures/EmbeddedThumbnailJpegFixture.cs) and
-//     `<Reference Include="PhotoReview.Imaging"><HintPath>$(CSharpCoreDir)\PhotoReview.Imaging.dll</HintPath></Reference>`
-//     (tools/oracle.ps1 must copy the baseline PhotoReview.Imaging.dll next to PhotoReview.Core.dll).
-//   * Run order: `embedded-thumbnail-fixtures` FIRST (writes tests/fixtures/embedded-thumbnail/*.jpg|png and a manifest golden),
+// Run order: `embedded-thumbnail-fixtures` FIRST (writes tests/fixtures/embedded-thumbnail/*.jpg|png and a manifest golden),
 //     commit those files, then `embedded-thumbnail-read` reads them. The JPEG encoder output is not bit-stable across Windows
 //     builds, which is why the files are committed and the golden is pinned to their bytes (manifest has sha256).
 //

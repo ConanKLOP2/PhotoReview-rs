@@ -4,18 +4,6 @@ using System.Text.Json.Nodes;
 using PhotoReview.App.Input;
 using PhotoReview.Core.Model;
 
-// Destination: tools/oracle-cs/Commands/W8-05e.cs (this draft is moved there by the lead).
-//
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W8-05e
-//     "mouse-gestures" => Commands.W805eMouseGestures(inputs),
-//     "touchpad-gestures" => Commands.W805eTouchpadGestures(inputs),
-//
-// The command names are the golden input file names: the runner reads tests/golden-inputs/<command>.json and writes
-// tests/golden/<command>.json (the golden-inputs of this draft are copied there by the lead).
-//
-// Wiring (the lead does this, the writer does not run the oracle):
-//   * tools/oracle-cs/OracleCs.csproj: Reference to PhotoReview.App.Shared.dll (see W8-01a for the same wiring).
 //   * The internal classes are reached by reflection (WheelGestureInterpreter, PointerGestures, MiddleClickResolver,
 //     TouchpadWheelClassifier, TouchpadSwipeNavigator, TouchpadGestureRules, WheelDeviceHint, WheelInput). The public enums
 //     and PointD are referenced directly. The C# repo is not touched.

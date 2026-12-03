@@ -9,14 +9,9 @@ using PhotoReview.Core.Model;
 
 // W8-10f: PhotoReview.App.Shared/Presenters/RecoveryFilter.cs (RecoveryFilter, RecoveryTone) and
 // Presenters/RecoveryPresentation.cs (pure mapping; time-dependent members are NOT in this oracle, see contract D-10f-2).
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W8-10f
-//     "recovery-presentation" => Commands.RecoveryPresentationCases(inputs),
-// Wiring (the lead does this; the writer did not run the oracle):
 //   * RecoveryPresentation is `internal static` and its records are `internal sealed`: reached by reflection on
 //     PhotoReview.App.Shared.dll (the same assembly as RecoveryFilter, which is public). No InternalsVisibleTo, no C# edits.
 //   * Culture: CurrentCulture = InvariantCulture (N0 gives "1,234"); CurrentUICulture = the English catalog (as in W2-01).
-//   * tools/oracle.ps1: PhotoReview.App.Shared.dll is already built for W8-01b.
 // No ambient state: no clock, no time zone, no file system (the directory predicate is a fixed set).
 // Input: { "cases": [ { "name", "fn", "input"? } ] }. Output: [ { "name", "fn", "input", "output"? , "threw"? } ].
 // "output" shapes: string (text, tone name), bool, null, [r,g,b] for rgb, or for the *_all / *_matrix functions an array of

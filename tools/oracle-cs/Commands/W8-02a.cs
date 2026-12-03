@@ -1,15 +1,5 @@
 // W8-02a: ContextMenuModelBuilder.cs + MenuContracts.cs (C-12): the right-click menu model and the Tools menu.
 //
-// Dispatch line to add to tools/oracle-cs/Program.cs (inside the `command switch`):
-//     "menu-model" => Commands.MenuModelCases(inputs),
-//
-// Copy this file to tools/oracle-cs/Commands/W8-02a.cs and the input to tests/golden-inputs/menu-model.json.
-// Output: tests/golden/menu-model.json (run tools/oracle.ps1 -Command menu-model).
-//
-// Wiring the lead must add (not done by the writer, the oracle is not run here):
-//   - tools/oracle.ps1 builds PhotoReview.App.Shared from the baseline archive into $(CSharpCoreDir) (its project references
-//     Core, Benchmarking, Imaging, Imaging.Raw, Imaging.LibRaw, Imaging.TurboJpeg and Platform.Windows, all built there already).
-//   - tools/oracle-cs/OracleCs.csproj: <Reference Include="PhotoReview.App.Shared"> with HintPath $(CSharpCoreDir)\PhotoReview.App.Shared.dll.
 // The `Tr` class is source-generated into App.Shared from en.json, so the English texts come with that build.
 // The oracle pins the ambient localizer to English first (as GeneratedTrTests does), so a Vietnamese machine still writes English.
 

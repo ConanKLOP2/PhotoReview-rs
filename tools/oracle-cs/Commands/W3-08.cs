@@ -3,9 +3,6 @@ using System.Text.Json.Nodes;
 using PhotoReview.Core.Abstractions;
 using PhotoReview.Core.IO;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W3-08
-//     "partial-cleanup" => Commands.PartialCleanup(inputs),
 // Standalone: does not use W2Util.
 
 // W3-08: PartialDestinationCleanup.RemoveIfPartial / IsSameFile (internal static class: called through reflection).

@@ -13,8 +13,8 @@ use std::sync::Arc;
 use pr_core::abstractions::SourceReadPriority;
 use pr_core::model::enums::DecoderBackend;
 
-use crate::exif_summary::ExifSummary; // W4-04a
-use crate::pixels::PixelBuffer; // W4-16a: needs `width() -> i32`, `height() -> i32`
+use crate::exif_summary::ExifSummary;
+use crate::pixels::PixelBuffer;
 
 /// Whole source file bytes handed around instead of re-reading the file (C# `ReadOnlyMemory<byte>`; always the whole file).
 pub type SourceBytes = Arc<[u8]>;

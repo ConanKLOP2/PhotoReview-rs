@@ -9,13 +9,6 @@ using PhotoReview.Core.Model;
 
 // W2-17 oracle: PerfCsvListener row mapping / escaping / file format, PhotoReviewPerf.PathId, ReviewMetrics.
 //
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `command switch`):
-//     "perf-csv-escape" => Commands.PerfCsvEscapeCases(inputs),
-//     "perf-csv-row" => Commands.PerfCsvRowCases(inputs),
-//     "perf-csv-file" => Commands.PerfCsvFileCases(inputs),
-//     "perf-path-id" => Commands.PerfPathIdCases(inputs),
-//     "review-metrics" => Commands.ReviewMetricsCases(inputs),
-//
 // Needs: PhotoReview.Core only (internal members are reached by reflection; the oracle has no InternalsVisibleTo).
 static partial class Commands
 {

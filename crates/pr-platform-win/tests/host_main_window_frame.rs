@@ -4,8 +4,6 @@
 //! The pure tests need no window. The native tests are `#[ignore = "native: needs desktop"]`: a real UI thread with a `Win32UiDispatcher` and a hidden
 //! (never shown, never activated) shell window with a WARP surface (an offscreen one, or a swap chain on the hidden window for the present seam).
 //! Every wait is bounded; no sleeps.
-//!
-//! NOTE for the lead: a `MainWindow` is built with 13j's `ViewingState` (composer, pacer, stats), so the native tests run once 13j is merged.
 #![cfg(windows)]
 
 #[path = "../../pr-app/tests/file_action_fakes/mod.rs"]

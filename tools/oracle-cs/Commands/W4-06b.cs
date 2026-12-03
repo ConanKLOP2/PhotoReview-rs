@@ -5,11 +5,7 @@ using PhotoReview.Core.Catalog;
 using PhotoReview.Imaging;
 using PhotoReview.Imaging.Preload;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-06b
-//     "preload-backoff-script" => Commands.PreloadBackoffScript(inputs),
-//     "preview-size-sampler-script" => Commands.PreviewSizeSamplerScript(inputs),
-// WIRING: needs the PhotoReview.Imaging.dll reference (see the W4-05a header). PreloadBusyBackoff is `internal` (ctor and
+// PreloadBusyBackoff is `internal` (ctor and
 // methods too) and the C# repo is never edited, so this file reaches it by REFLECTION (BindingFlags.NonPublic); no
 // InternalsVisibleTo is needed. PreviewSizeSampler is public. Both are pure (no I/O, clock or culture): deterministic (D19/D27).
 

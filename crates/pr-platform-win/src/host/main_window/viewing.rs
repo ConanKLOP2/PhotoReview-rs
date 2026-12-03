@@ -41,10 +41,8 @@ use crate::shell_viewing::prefetcher::{
 /// current one (about 4 MP, 6 ms of synchronous upload); a smaller one replaces at once.
 pub const DEFER_UPLOAD_BYTES: i64 = 16 * 1024 * 1024;
 
-// D-W8B4X-2: `PresentationComposer` (16c) and `PresentationPrefetcher` (16d) are ported BEFORE this unit, so the window uses the concrete types. The interim
-// `ComposerPort`, `PrefetcherPort`, `PresentationInputs`, `CompareFrameOwned`, `ComposedFrameSummary`, `LookupRequest`, `RetryRequest` and `PrefetchHost` of the first
-// 13j draft are gone; the owners' types (`composer::{PresentationInputs, ComposedFrame, ComposerError}`, `prefetcher::{LookupRequest, RetryRequest, PrefetchHost}`)
-// are imported above. Tests inject fakes through the owners' seams (`PrefetchStatus` cache, `HostFrameClock`, `PrefetchCache`, `PrefetchHost`).
+// D-W8B4X-2: the window uses the concrete `PresentationComposer` (16c) and `PresentationPrefetcher` (16d) types. Tests inject fakes through the owners' seams
+// (`PrefetchStatus` cache, `HostFrameClock`, `PrefetchCache`, `PrefetchHost`).
 
 /// C# `OnImageChanging`: the crossfade length for the settings, or `None` when the transition is off (`ImageTransition.None`). The setting is clamped to
 /// `MIN_IMAGE_TRANSITION_MS..=MAX_IMAGE_TRANSITION_MS`.

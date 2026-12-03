@@ -3,15 +3,6 @@ using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Raw;
 using PhotoReview.Imaging.Raw.Tiff;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-08
-//     "rw2-container" => Commands.Rw2Container(inputs),
-//     "rw2-corpus" => Commands.Rw2Corpus(inputs),
-// Needs: OracleCs.csproj gets a third <Reference Include="PhotoReview.Imaging.Raw"> (HintPath $(CSharpCoreDir)\PhotoReview.Imaging.Raw.dll) and
-// tools/oracle.ps1 must build src\PhotoReview.Imaging.Raw\PhotoReview.Imaging.Raw.csproj into the same folder (it references Core and
-// Imaging only). Rw2ContainerReader, IRawHeaderSource, RawContainerInfo, EmbeddedPreview, ExifBlock and RawContainerLimits are public, so no
-// InternalsVisibleTo is needed. Does not need W2-00.cs.
-
 // W5-08: Rw2ContainerReader.CanRead / Read.
 //
 // rw2-container: one case per entry. Case = { name, op, data, ... }; "data" is { "len": N, "patches": [ { "at": offset, "hex": ".." } ] }
@@ -25,8 +16,8 @@ using PhotoReview.Imaging.Raw.Tiff;
 //                 blocks the reader touches. budget defaults to RawContainerLimits.MaxHeaderBytes.
 //
 // rw2-corpus: one case per RW2 file of the RAW corpus: { name, file, sha256 } -> { present, sha256_ok, length, ok, error, info, bytes_read }.
-// The corpus directory is <fixtures>/raw-corpus (fixtures = tests/fixtures, set from the input path like the W4-10b fixtures; gitignored,
-// fetched by the lead). A missing file is { present: false } and never an error, so oracle.ps1 stays green on a machine without the corpus.
+// The corpus directory is <fixtures>/raw-corpus (fixtures = tests/fixtures, set from the input path like the W4-10b fixtures; gitignored).
+// A missing file is { present: false } and never an error, so oracle.ps1 stays green on a machine without the corpus.
 static partial class Commands
 {
     private const int W508BlockSize = 64 * 1024; // SourceRawHeaderSource.BlockSize (public const; the oracle repeats it to stay independent)

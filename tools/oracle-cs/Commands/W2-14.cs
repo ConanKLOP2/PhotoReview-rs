@@ -1,12 +1,4 @@
 // W2-14 golden package: PhysicalFileSystem / CountingFileSystem (C# d92d6aae).
-// Copy to tools/oracle-cs/Commands/W2-14.cs and add these dispatch lines to the `command switch` in tools/oracle-cs/Program.cs
-// (before the `_ =>` line):
-//     // W2-14
-//     "physical-fs-ops" => Commands.PhysFsOpsCases(inputs),
-//     "physical-fs-pattern" => Commands.PhysFsPatternCases(inputs),
-//     "physical-fs-read-text" => Commands.PhysFsReadTextCases(inputs),
-//     "physical-fs-resolve" => Commands.PhysFsResolveCases(inputs),
-// Inputs: tests/golden-inputs/{physical-fs-ops,physical-fs-pattern,physical-fs-read-text,physical-fs-resolve}.json.
 // The ops command creates a private temp folder per case (real disk, removed afterwards; junctions via `cmd /c mklink /J`).
 using System.Diagnostics;
 using System.Globalization;

@@ -2,7 +2,7 @@
 //! MissingImageCodecException, ICancellableImageDecoder, IImageDecoder, IImageDecoderFactory, IPlatformImageCodec}.cs`
 //! (C# baseline d92d6aae).
 //!
-//! Seams only: Wave 4 tier B/C and Wave 5 implement them. The C# exception hierarchy becomes ONE error enum,
+//! Seams only. The C# exception hierarchy becomes ONE error enum,
 //! [`DecodeError`]. `FallbackImageDecoder.IsFallbackable` (W4-12b) matches on its variants; the three
 //! decoder-specific refusals (`Busy`, `MemoryAdmission`, plus `Canceled`/`OutOfMemory`/not-found) are NOT
 //! fallbackable (INV-12).

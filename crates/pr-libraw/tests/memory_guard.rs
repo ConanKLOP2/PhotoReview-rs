@@ -4,7 +4,6 @@
 //! `LibRawGateAndGuardMutationGapTests.cs` (the 4 `DecodeMemoryGuard` tests of the latter), plus the golden twin over
 //! `tests/golden/libraw-memory-guard.json` (inputs: `tests/golden-inputs/libraw-memory-guard.json`).
 //!
-//! Red tests: the stub bodies are `todo!()`, so every test here fails until the W5-16b porter fills them in.
 //! Not here (other owners): `HasHeadroom_ComparesTheEstimateWithTotalMinusLoad` (W4-07b), `TryReadRawStructure_*` and
 //! `LibRawRawStructureNativeTests` (W5-16a), `AdmitDecode_*` and the `FullDecodeGate` rows (W5-16a / W5-16c).
 

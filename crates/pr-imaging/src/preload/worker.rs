@@ -1,9 +1,6 @@
 //! Worker slots and run events of the preload scheduler: the Rust twin of C# `SemaphoreSlim _preloadSlots`, the
 //! `Task<PreloadOutcome>` set a run waits on (`Task.WhenAny(running.Keys.Append(wake))`) and the `_wake`
-//! `TaskCompletionSource` (C# baseline d92d6aae, `Preload/PreloadScheduler.cs`). Contract: `contracts/W4-15b.md`
-//! (draft `contracts/drafts-w4/W4-15b/contract.md`).
-//!
-//! Target path: `crates/pr-imaging/src/preload/worker.rs` (private module: `mod worker;` in `preload/mod.rs`).
+//! `TaskCompletionSource` (C# baseline d92d6aae, `Preload/PreloadScheduler.cs`). Contract: `contracts/W4-15b.md`.
 //!
 //! Rules W1..W8 of the contract hold here: one slot per running item shared by every lifetime (W1), FIFO waiters (W2),
 //! waiting items of a cancelled lifetime end at once without a slot (W3), and every item reports exactly once (W7: a

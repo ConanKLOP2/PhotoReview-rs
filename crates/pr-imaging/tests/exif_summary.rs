@@ -2,8 +2,7 @@
 //! `tests/PhotoReview.Imaging.Tests/Metadata/{ExifSummaryCodecTests, ExifSummaryCodecGapTests,
 //! ExifSummaryMutationGapTests}.cs`, plus golden replays of `tests/golden/exif-summary-*.json`.
 //!
-//! Red tests (W4-04a): every test here fails through `todo!()` in `pr_imaging::exif_summary` (and `ExifRational::value`
-//! in `pr_imaging::tiff`) until the bodies are written. Each ported test names its C# twin in a comment.
+//! Each ported test names its C# twin in a comment.
 //!
 //! Golden inputs come from `tests/golden-inputs/exif-summary-*.json`, paired by position with the expected values in
 //! `tests/golden/exif-summary-*.json` (names are checked). The generator's shorthand is expanded here: a text field
@@ -22,9 +21,7 @@ use serde_json::Value;
 const TICKS_PER_SECOND: i64 = 10_000_000;
 const TICKS_PER_DAY: i64 = 864_000_000_000;
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Helpers (independent of the code under test; self-checked by `test_helpers_match_csharp_known_ticks`)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// Ticks of a .NET `DateTime(year, month, day, hour, minute, second)`, proleptic Gregorian (days-from-civil).
 fn ticks_of(year: i64, month: u32, day: u32, hour: u32, minute: u32, second: u32) -> i64 {
@@ -297,9 +294,7 @@ fn date_block(ticks: i64) -> Vec<u8> {
     bytes
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Helper self-check (passes now: it guards the expected values used by the ported tests below)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn test_helpers_match_csharp_known_ticks() {
@@ -315,9 +310,7 @@ fn test_helpers_match_csharp_known_ticks() {
     assert_eq!(date_text(at(630_874_224_000_000_000)), "2000-02-29T12:00:00.0000000");
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // ExifSummaryCodecTests (C# [Trait HotPath])
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn full_round_trips() {
@@ -378,9 +371,7 @@ fn malformed_decodes_to_null() {
     assert_eq!(codec::decode(&other_version), None, "version 99");
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // ExifSummaryCodecGapTests (C# [Trait HotPath], RV-T53 codec part)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn encode_text_whose_utf8_is_longer_than_255_bytes_cuts_mid_sequence_and_still_decodes_to_the_sanitised_text() {
@@ -414,9 +405,7 @@ fn decode_only_a_zero_length_text_present_is_null() {
     assert_eq!(codec::decode(&[1, 2, 0]), None);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // ExifSummaryMutationGapTests (exact boundaries)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn exif_rational_value_is_numerator_over_denominator_or_zero() {
@@ -506,9 +495,7 @@ fn decode_date_outside_the_date_time_range_is_null() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Extra boundary tests (no C# twin): one per mutation class of `clean_text`
-// ---------------------------------------------------------------------------------------------------------------------
 
 fn clean(text: &str) -> Option<String> {
     ExifSummary::clean_text(Some(text))
@@ -578,9 +565,7 @@ fn parse_date_accepts_the_last_day_of_every_month_and_rejects_the_day_after() {
     assert_eq!(ExifSummary::parse_date(Some("2024:01:00 00:00:00")), None);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Extra robustness and round-trip tests (no C# twin)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn decode_never_panics_for_every_prefix_and_single_byte_mutation_of_the_full_block() {
@@ -614,9 +599,7 @@ fn encode_then_decode_round_trips_every_create_golden_output() {
     assert_no_failures(&failures);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden replays (tests/golden/exif-summary-*.json)
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn golden_create_matches_csharp() {

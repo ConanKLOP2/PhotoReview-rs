@@ -103,7 +103,6 @@ fn current_user_sid_is_the_process_sid() {
 
 #[test]
 fn current_user_sid_closes_its_token_handle() {
-    // Kills `impl Drop for OwnedHandle::drop -> ()`.
     let _warm = current_user_sid_for_tests();
     let before = handle_count();
     for _ in 0..400 {

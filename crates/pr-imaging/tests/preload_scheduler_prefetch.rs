@@ -1,7 +1,5 @@
 //! Port of `tests/PhotoReview.Imaging.Tests/PreloadPrefetchTests.cs` (C# baseline d92d6aae, 86 lines): the source-bytes
 //! prefetch runs only for images without a disk-cached preview, and never for RAW sources.
-//!
-//! Red tests (W4-15b): they compile against the stub and fail through `todo!()` until the implementation lands.
 
 mod common;
 

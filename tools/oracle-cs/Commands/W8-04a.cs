@@ -8,17 +8,6 @@ using PhotoReview.Core.IO;
 using PhotoReview.Core.Localization;
 
 // W8-04a oracle (I18N L08 picker, L09 translator modes and service, reload-problems text, LocalizationSource lookup).
-// Draft written by the contract writer; NOT run. The lead wires it (see the wiring block below).
-//
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `command switch`):
-//     "language-options" => Commands.W804aLanguageOptionsCases(inputs),
-//     "translation-problems" => Commands.W804aTranslationProblemsCases(inputs),
-//     "localization-service" => Commands.W804aLocalizationServiceCases(inputs),
-//
-// tools/oracle-cs/OracleCs.csproj: a Reference to PhotoReview.App.Shared.dll (HintPath $(CSharpAppSharedDir)\...),
-// built by tools/oracle.ps1 from the baseline src/PhotoReview.App.Shared project. App.Shared already references Core,
-// so PhotoReview.Core.dll and its Languages folder (copied to output by Core's csproj) are in the same build output.
-//
 // Shipped catalogs: LocalizationService's public constructor reads AppContext.BaseDirectory\Languages (not injectable),
 // so the service is built through its INTERNAL constructor (LanguageLoader, IAppPaths, ILog) by reflection. The
 // loader gets the shipped folder of the build output (`<output>\Languages`, the same bytes as assets/languages).

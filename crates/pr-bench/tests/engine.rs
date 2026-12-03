@@ -2,7 +2,6 @@
 //! `tests/PhotoReview.Integration.Tests/BenchmarkEngineTimingTests.cs` plus golden-driven checks over
 //! `tests/golden/bench-engine-run.json` (oracle `bench-engine-run`, inputs `tests/golden-inputs/bench-engine-run.json`) and
 //! `tests/golden/bench-engine-format-ms.json` (oracle `bench-engine-format-ms`). Unit W7-03a, contract `contracts/W7-03a.md`.
-//! Red stage: the stub bodies are `todo!()`, so every test here fails until the porter implements `run_prepared` and friends.
 //!
 //! Documented skips (not portable here): `BenchmarkEngineTimingTests.RunProfileAsync_SamplesExcludeSetupTime` (the runner,
 //! W7-03c); the `BenchmarkPresentation`/`BenchmarkPresenter` tests that use `ProgressOk`/`ResultCorrectnessFailed` (App wave W8).
@@ -40,9 +39,7 @@ const TICKS_PER_SECOND: i64 = 10_000_000;
 /// Measure-step length when a golden step does not give `measure_ticks` (oracle default).
 const DEFAULT_MEASURE_TICKS: i64 = 10_000;
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Test doubles
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// C# `ManualTimeProvider`: a hand-driven counter, frequency = `TimeSpan.TicksPerSecond`.
 #[derive(Debug, Default)]
@@ -270,9 +267,7 @@ fn metrics_json(m: &ReviewMetricsSnapshot) -> Value {
     })
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Ported C# tests (BenchmarkEngineTimingTests)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: BenchmarkEngineTimingTests.RunPreparedAsync_SamplesExcludePrepareTime
 #[test]
@@ -455,9 +450,7 @@ fn run_prepared_async_log_uses_invariant_decimals() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden-driven tests
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// Fields the oracle writes that depend on the machine, the clock or the temp path: checked only by the production
 /// smoke test (the golden loop pins the run id, the machine and the folder by normalisation).
@@ -647,9 +640,7 @@ fn golden_bench_engine_format_ms_matches_csharp() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Rust-only tests (hand-written: no C# counterpart)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // new: `Ms` ties go to even on the exact binary value (verified on .NET 10: 0.25 -> 0.2, 0.75 -> 0.8, 0.05 -> 0.1).
 #[test]

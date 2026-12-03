@@ -80,7 +80,7 @@ impl WindowsDisplayClock {
     }
 
     /// Process singleton matching C# `WindowsDisplayClock.Instance`.
-    #[allow(dead_code)] // Public production entry point; the test module includes this source before lead-owned lib wiring.
+    #[allow(dead_code)] // Public production entry point; unused where a test path-includes this source.
     pub fn instance() -> &'static Self {
         static INSTANCE: OnceLock<WindowsDisplayClock> = OnceLock::new();
         INSTANCE.get_or_init(Self::new)
@@ -393,7 +393,7 @@ fn retire_active_worker(state: &mut State, id: u64) {
 mod worker_identity_tests {
     use super::*;
 
-    // Rust-only regression (Codex review pass 3): the final `retire_worker` of an exiting worker used to take whatever handle
+    // Rust-only regression: the final `retire_worker` of an exiting worker used to take whatever handle
     // was registered, i.e. the replacement worker started after the exiting one had already retired itself.
     #[test]
     fn a_retired_worker_does_not_retire_its_replacement() {

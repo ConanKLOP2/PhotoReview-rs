@@ -1,4 +1,4 @@
-//! `EngineBackend` (ST-GAPMAP2 section 6, item 1): the engine-backed `BenchmarkBackend` that replaces `UnwiredBackend`.
+//! `EngineBackend` (ST-GAPMAP2 section 6, item 1): the engine-backed `BenchmarkBackend`.
 //!
 //! No real codec, no WIC, no real Recycle Bin and no timing claim: the host is a fake over the `pr-imaging` fake decoder, the
 //! files are tiny placeholders in a `TempRoot`, and the "recycle bin" is the benchmark's temp-copy deleter. What these tests

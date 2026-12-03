@@ -2,9 +2,6 @@
 //! `PreloadSchedulerTests` (`tests/PhotoReview.Imaging.Tests/PreviewImageServiceTests.cs`, C# baseline d92d6aae, lines
 //! 216-426). The scheduler is driven through the trait object `Arc<dyn PreloadTarget>`, so the adapter is on the path.
 //!
-//! Red by design: `PreviewServiceConfig::new` and the scheduler bodies are `todo!()`, so every test here fails until the
-//! W4-14a / W4-14b / W4-14c / W4-15b porters land. The adapter bodies in `service/mod.rs` are `todo!()` too.
-//!
 //! Adaptations (C# -> Rust, no behaviour change intended):
 //! - The C# tests decode a real PNG (`TestImages.PreviewPng`) through WPF. Here the decoder is `FakeDecoder` (a 64 x 48
 //!   opaque `Bgr32` buffer) and the platform codec is `PixelBufferImageCodec`; the files on disk only need to exist (the key

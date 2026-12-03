@@ -2,13 +2,7 @@ using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Raw;
 using PhotoReview.Imaging.Raw.Tiff;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-02a
-//     "tiff-navigator" => Commands.TiffNavigatorCases(inputs),
 // Needs W4-03a.cs (static W403Data: { "hex" } | { "len", "patches" } byte nodes).
-// OracleCs.csproj needs one more <Reference Include="PhotoReview.Imaging.Raw"> (HintPath $(CSharpCoreDir)\PhotoReview.Imaging.Raw.dll) and
-// tools/oracle.ps1 must build that project next to PhotoReview.Imaging (it references Imaging only). Every type used here is public
-// (TiffHeaderNavigator, its nested TiffEntry, IRawHeaderSource, RawContainerLimits, ExifBlock): no InternalsVisibleTo.
 
 // W5-02a: TiffHeaderNavigator. One command, one case per entry. Case = { name, op, ... }.
 //   Common optional fields: "little" (bool, default true); "fail": "io" | "data" with "fail_after" (int, default 0): the first

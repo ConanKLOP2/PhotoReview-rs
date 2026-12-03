@@ -95,7 +95,6 @@ dependencies = [
  "pr-core",
  "pr-imaging",
  "pr-libraw",
- "pr-platform-win",
  "pr-test-support",
  "serde_json",
 ]

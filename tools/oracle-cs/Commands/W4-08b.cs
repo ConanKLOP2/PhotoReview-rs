@@ -3,11 +3,7 @@ using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Metadata;
 using PhotoReview.Imaging.Pixels;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-08b
-//     "preview-entry-read" => Commands.PreviewEntryRead(inputs, inputPath),
-//     "preview-entry-write" => Commands.PreviewEntryWrite(inputs),
-// WIRING: needs the PhotoReview.Imaging.dll reference (same as W4-04a/W4-06b). PreviewCacheFile.Read / WriteAtomicallyAsync are
+// PreviewCacheFile.Read / WriteAtomicallyAsync are
 // `internal`, so they are reached by REFLECTION (the C# repo is never edited). Real WIC is used (Windows only), exactly like the
 // C# tests. Deterministic (D19): temp files live in a fresh GUID folder that is deleted afterwards; no clock, no culture.
 // Fixtures: <dir of inputs>/../fixtures/PreviewCache/ (= tests/fixtures/PreviewCache, read-only, already committed).

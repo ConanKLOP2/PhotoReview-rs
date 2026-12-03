@@ -435,8 +435,6 @@ pub fn apply_layout(dialog: &NativeDialog, plan: &ActionProfilesLayoutPlan) {
     }
 }
 
-// ---- the dialog -----------------------------------------------------------------------------------------------------------------------------
-
 /// The `DialogContent` of the action profiles dialog. The presenter is in a `RefCell` borrowed ONLY for one presenter call; every control read happens BEFORE
 /// `borrow_mut` and every control write AFTER it (D-W8B4I-1, D-W8B5-504), and a modal warning or file dialog never runs under a borrow.
 pub struct ActionProfilesContent {

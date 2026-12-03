@@ -218,7 +218,7 @@ mod tests {
         mutex_name_for(InstanceMode::PerFolder, path, prefix).expect("test prefix is valid")
     }
 
-    // Rust-only regression (Codex review pass 3): C# `ToUpperInvariant` keeps `ß`, Rust `to_uppercase` made it `SS`.
+    // Rust-only regression: C# `ToUpperInvariant` keeps `ß`, Rust `to_uppercase` made it `SS`.
     #[test]
     fn mutex_name_for_folders_differing_only_by_sharp_s_are_distinct() {
         let a = folder_name(Some("C:\\Photos\\Stra\u{df}e"), "PhotoReviewTest");

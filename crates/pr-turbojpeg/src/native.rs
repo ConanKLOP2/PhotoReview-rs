@@ -1002,7 +1002,6 @@ impl TurboJpegHandle {
 }
 
 impl Drop for TurboJpegHandle {
-    /// `let _ = self.close();`
     fn drop(&mut self) {
         let _ = self.close();
     }

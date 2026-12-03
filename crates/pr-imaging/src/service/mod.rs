@@ -13,13 +13,11 @@
 //!
 //! The service is a handle over shared state (`ServiceInner`): worker threads hold an `Arc` of it. Dropping the
 //! [`PreviewImageService`] completes the persist queue (the workers drain it and exit) without waiting.
-//!
-//! Target path: `crates/pr-imaging/src/service/mod.rs` (lead adds `pub mod service;` to `lib.rs`).
 
-pub mod decode; // W4-14b
-pub mod deps; // wiring stand-in, see its header
-pub mod disk; // W4-14c
-pub mod handle; // W4-14b
+pub mod decode;
+pub mod deps;
+pub mod disk;
+pub mod handle;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -922,8 +920,6 @@ pub fn resolve_capacity(
         None => ", source-bytes cache off".to_owned(),
         Some(_) => format!(", source-bytes cache {} MiB", source / MIB),
     };
-    // Mutation note: `physical_bytes >= 0` is an equivalent mutant (0 bytes makes `preview_bytes_for_percent` fail,
-    // which falls through to the byte branch below, the same result as C#).
     if let Some(requested_percent) = ram_percent
         && physical_bytes > 0
     {
@@ -968,7 +964,7 @@ pub fn resolve_capacity(
     (clamped, line)
 }
 
-/// White-box red tests (W4-14a): the epoch (INV-2) and the in-flight table are `pub(crate)`, so integration tests cannot
+/// White-box tests (W4-14a): the epoch (INV-2) and the in-flight table are `pub(crate)`, so integration tests cannot
 /// reach them. The public-API twins live in `tests/preview_service_state.rs`.
 #[cfg(test)]
 mod white_box_tests {
@@ -1074,8 +1070,8 @@ mod white_box_tests {
         Arc::new(image)
     }
 
-    // Source-derived CI239 regression: an earlier decode publishes/removes its registration after this caller's
-    // optimistic RAM miss but before it acquires the in-flight lock. Original sixteen-thread test stays unchanged.
+    // Regression (CI239): an earlier decode publishes/removes its registration after this caller's
+    // optimistic RAM miss but before it acquires the in-flight lock.
     #[test]
     fn completed_preview_between_ram_miss_and_registration_is_reused() {
         let root = TempRoot::new("preview-registration-published");
@@ -1158,7 +1154,7 @@ mod white_box_tests {
         assert!(!service.has_inflight_preview(&key));
     }
 
-    // ---- repair 2: the cache seeded white-box with a local `DecodedImageView` (no W4-01b / W4-14b body needed) ----
+    // ---- the cache seeded white-box with a local `DecodedImageView` ----
 
     /// A cached preview whose `estimated_bytes` is chosen by the test.
     struct FakeImage {

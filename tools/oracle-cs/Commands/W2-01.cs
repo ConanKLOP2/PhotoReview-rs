@@ -1,10 +1,4 @@
 // W2-01: settings-json  (AppSettings.cs + AppSettingsJsonContext.cs)
-//
-// Dispatch line to add to tools/oracle-cs/Program.cs (inside the `command switch`):
-//     "settings-json" => Commands.SettingsJson(inputs),
-//
-// Copy this file to tools/oracle-cs/Commands/W2-01.cs and the input to tests/golden-inputs/settings-json.json.
-// Output: tests/golden/settings-json.json (run tools/oracle.ps1 -Command settings-json).
 
 using System.Reflection;
 using System.Text;

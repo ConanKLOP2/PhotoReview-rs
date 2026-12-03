@@ -8,9 +8,6 @@
 //!
 //! Pure apart from the reads on the source: no clock, no file system, no `unsafe`.
 
-// W5-01 names (W5-01a `formats::limits`, W5-01b `contracts`, both re-exported at the crate root by their mod-lines). Adjust ONLY these
-// `use` lines if the lead merges them elsewhere; `RawHeaderError::is_io_failure(&self)` is the W5-01b method (W5-01a also has a free
-// function `is_io_failure(&RawHeaderError)`: the lead keeps ONE, see contract.md "Assumed W5-01 API").
 use crate::formats::limits::{DEFAULT_EXIF_BLOCK_BYTES, MAX_ENTRIES_PER_IFD, MAX_EXIF_BLOCK_BYTES};
 use crate::{ExifBlock, RawHeaderError, RawHeaderSource};
 use pr_imaging::tiff::{read_u16, read_u32, read_unsigned, type_size};

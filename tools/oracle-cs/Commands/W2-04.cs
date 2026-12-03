@@ -15,20 +15,6 @@ using PhotoReview.Localization.Generator;
 // W2-04 oracle: LanguageCatalog.TryParse, Localizer.Create/Get/Format/FormatPlural/Transform (+ TranslatorModes),
 // LanguageLoader (real files in a temp folder), the Roslyn TrGenerator (key table + diagnostics) and the FlatJsonReader.
 //
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `command switch`):
-//     "l10n-catalog" => Commands.L10nCatalogCases(inputs),
-//     "l10n-localizer" => Commands.L10nLocalizerCases(inputs),
-//     "l10n-loader" => Commands.L10nLoaderCases(inputs),
-//     "l10n-generator" => Commands.L10nGeneratorCases(inputs),
-//     "l10n-flat-json" => Commands.L10nFlatJsonCases(inputs),
-//
-// tools/oracle-cs/OracleCs.csproj additions needed by this file (the generator and Roslyn):
-//     <ItemGroup>
-//       <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
-//       <Reference Include="PhotoReview.Localization.Generator"><HintPath>$(CSharpCoreDir)\PhotoReview.Localization.Generator.dll</HintPath></Reference>
-//     </ItemGroup>
-// (tools/oracle.ps1 already builds PhotoReview.Core, whose build also produces PhotoReview.Localization.Generator.dll in the same folder.)
-//
 // Every command runs with CultureInfo.CurrentCulture = Invariant (numbers in Format are culture dependent in C#).
 static partial class Commands
 {

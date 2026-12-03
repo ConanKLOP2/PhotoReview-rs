@@ -1,8 +1,8 @@
 #![cfg(windows)]
 
-//! Row `X-composition-texts-adapters` (lane `st-texts-adapters`): gaps left by `composition_adapters.rs` and `w8_texts_killers.rs`.
+//! Row `X-composition-texts-adapters`: gaps left by `composition_adapters.rs` and `w8_texts_killers.rs`.
 //! New Rust tests (the C# container had no adapter twin): `LocalizedFormat::to_local_time` properties, successful `LazyPrewarmPreviews` image
-//! forwarding, and `LazyDecoderFactory` laziness plus forwarding. The registry-`Err` branches are NOT reachable here (see the lane report).
+//! forwarding, and `LazyDecoderFactory` laziness plus forwarding. The registry-`Err` branches are NOT reachable here.
 
 // This existing fixture exports seams for several registry test binaries.
 #[allow(dead_code)]

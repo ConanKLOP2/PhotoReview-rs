@@ -3,11 +3,6 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 
 // W8-19i oracle (the F half of the unit): ShortcutsSettingsPage (the declaration, the row tables and FindProblems). Uses the shared driver `W819pDeclare` of W8-19d.cs.
-// NOT compiled or run by the writer.
-//
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-19i
-//     "settings-page-shortcuts" => Commands.W819iSettingsPageShortcutsCases(inputs),
 //
 // Run against the C# BASELINE d92d6aae (see W8-19d.cs): the HEAD page has two more Action rows (OpenInDefaultEditor, RenameFile).
 // Inputs (tests/golden-inputs/settings-page-shortcuts.json), kinds:

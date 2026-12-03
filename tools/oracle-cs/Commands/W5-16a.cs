@@ -3,12 +3,7 @@ using System.Text.Json.Nodes;
 using PhotoReview.Core.Abstractions;
 using PhotoReview.Imaging.Decoding;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-16a
-//     "full-decode-gate" => Commands.FullDecodeGateScenarios(inputs),
-// Needs <Reference Include="PhotoReview.Imaging.LibRaw"><HintPath>$(CSharpCoreDir)\PhotoReview.Imaging.LibRaw.dll</HintPath></Reference> in
-// OracleCs.csproj (add it unless another W5 unit already did; tools/oracle.ps1 must copy that DLL into CSharpCoreDir). libraw.dll is NOT
-// needed: FullDecodeGate is managed code. FullDecodeGate is `internal` (InternalsVisibleTo covers only the test project), so it is driven
+// libraw.dll is NOT needed: FullDecodeGate is managed code. It is `internal` (InternalsVisibleTo covers only the test project), so it is driven
 // through reflection; TargetInvocationException is unwrapped. Self-contained: no other oracle file.
 //
 // W5-16a: deterministic FullDecodeGate scenarios. Every waiter is queued (or refused/cancelled) while the holder owns the slot; then the

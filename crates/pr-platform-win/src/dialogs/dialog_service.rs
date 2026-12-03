@@ -43,7 +43,7 @@ pub enum SecondaryWindowKind {
 /// Every method runs on the UI thread of the owner window. `owner` is the shell window's `HWND` (0 when it is gone).
 ///
 /// W9-E8 adds `show_external_editors`, `prompt_add_external_editor` and `prompt_default_external_editor` (FEAT-EXTERNAL-EDITORS, defaults `None`, C# default interface
-/// members). `PromptRename` is FEAT-RENAME (not part of lane W9-E).
+/// members). `PromptRename` is FEAT-RENAME.
 pub trait SecondaryWindowPort {
     /// `true` when the user saved changes.
     fn show_settings(&self, owner: Hwnd, target: SettingsTarget) -> bool;

@@ -4,17 +4,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Metadata;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-04a
-//     "exif-summary-create" => Commands.ExifSummaryCreate(inputs),
-//     "exif-summary-text" => Commands.ExifSummaryText(inputs),
-//     "exif-summary-date" => Commands.ExifSummaryDate(inputs),
-//     "exif-summary-encode" => Commands.ExifSummaryEncode(inputs),
-//     "exif-summary-decode" => Commands.ExifSummaryDecode(inputs),
 // Needs W2-00.cs (class W2Util).
-// Wiring: tools/oracle-cs/oracle-cs.csproj must also reference the baseline build of PhotoReview.Imaging.dll (and
-// whatever it needs to load); tools/oracle.ps1 copies it next to PhotoReview.Core.dll. ExifSummaryCodec, ParseDate and
-// CleanText are internal, so they are reached through reflection (a ref-struct parameter needs a custom delegate).
+// ExifSummaryCodec, ParseDate and CleanText are internal, so they are reached through reflection (a ref-struct parameter needs a custom delegate).
 
 // W4-04a: ExifSummary.Create / ParseDate / CleanText and ExifSummaryCodec.Encode / Decode
 static partial class Commands

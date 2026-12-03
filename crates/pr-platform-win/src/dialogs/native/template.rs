@@ -180,7 +180,7 @@ pub fn window_class_name(class: DialogControlClass) -> &'static str {
 mod put_string_tests {
     use super::put_string;
 
-    // Rust-only regression (Codex review pass 3).
+    // Rust-only regression.
     #[test]
     fn put_string_stops_at_an_embedded_nul() {
         let mut with_nul = Vec::new();

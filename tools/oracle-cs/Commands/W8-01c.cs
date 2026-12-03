@@ -9,12 +9,6 @@ using PhotoReview.Shell.Rendering;
 
 // W8-01c (from contract oracle-commands.cs)
 // Command `render-geometry`: the pure part of PhotoReview.Shell.Rendering/RenderGeometry.cs at d92d6aae.
-// The writer did not run this; the lead wires and runs it (see the contract, "Golden package").
-//
-// Paste into `static class Commands` in tools/oracle-cs/Program.cs (this file is the body of `static partial class Commands`).
-// switch case:  "render-geometry" => Commands.RenderGeometry(inputs),
-// csproj: the oracle must reference PhotoReview.Shell.Rendering (and App.Shared, Shell.Interop) built into $coreDir.
-//
 // Output conventions (both sides of the golden):
 //   - a double is written as its 16 hex digits of IEEE bits (BitConverter.DoubleToInt64Bits, "X16"),
 //   - a float is written as its 8 hex digits (BitConverter.SingleToInt32Bits, "X8"),

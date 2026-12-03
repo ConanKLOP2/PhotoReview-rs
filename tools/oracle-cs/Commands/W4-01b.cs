@@ -7,14 +7,7 @@ using PhotoReview.Imaging.Decoding;
 using PhotoReview.Imaging.Pixels;
 
 // W4-01b golden package: DecodeBox, DecodeRequest, ImageInfo, DecodedImage, DecodedImageSize, PixelLease, DecodeFailureSourceBytes.
-// Copy to tools/oracle-cs/Commands/W4-01b.cs and add these dispatch lines to the `command switch` in tools/oracle-cs/Program.cs
-// (before the `_ =>` line):
-//     // W4-01b
-//     "decode-box" => Commands.DecodeBoxCases(inputs),
-//     "decode-types" => Commands.DecodeTypesCases(inputs),
-// Needs: W2-00.cs (class W2Util) and a Reference to PhotoReview.Imaging.dll in tools/oracle-cs/OracleCs.csproj (the baseline build of
-// src/PhotoReview.Imaging, plus its dependencies in the same folder; tools/oracle.ps1 must copy them next to PhotoReview.Core.dll).
-// `DecodedImageSize` is internal, so it is reached by reflection.
+// Needs W2-00.cs (class W2Util). `DecodedImageSize` is internal, so it is reached by reflection.
 
 static partial class Commands
 {

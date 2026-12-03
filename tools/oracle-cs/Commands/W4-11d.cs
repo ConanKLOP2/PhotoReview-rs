@@ -5,12 +5,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Metadata;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-11d
-//     "wic-exif-values" => Commands.WicExifValues(inputs),
-//     "wic-exif-variant" => Commands.WicExifVariant(inputs),
-// Wiring notes (the wiring step does these, this file does not run anything):
-//   * Needs W4-04b.cs (helpers W404bValue / W404bRational) and the same <Reference Include="PhotoReview.Imaging"> as W4-04b.
+//   * Needs W4-04b.cs (helpers W404bValue / W404bRational).
 //   * WicExifReader and WicGuids are `internal`: reached by reflection below (no InternalsVisibleTo). The oracle runs only
 //     on Windows (WicExifReader.ReadVariant uses Marshal on real unmanaged memory; no WIC call is made: no COM, no codec).
 //   * The native half (IWICMetadataQueryReader, PropVariantClear, GetContainerFormat) is NOT differential; it is covered

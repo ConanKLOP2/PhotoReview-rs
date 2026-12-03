@@ -32,8 +32,7 @@ pub fn qpc_frequency() -> i64 {
     crate::display_clock::qpc_frequency()
 }
 
-/// `Stopwatch.GetTimestamp()`: delegates to `crate::display_clock::qpc_timestamp()`; the 13a porter changes that private `fn` to `pub(crate)` (one word, the
-/// only edit outside the owned files).
+/// `Stopwatch.GetTimestamp()`: delegates to `crate::display_clock::qpc_timestamp()`.
 pub fn qpc_now() -> i64 {
     crate::display_clock::qpc_timestamp()
 }

@@ -4,9 +4,7 @@
 //!
 //! Unit W8-11a. Every value is copied from the C# file and checked against `tests/golden/win32-constants.json` (class `WindowMessages`,
 //! 163 constants; oracle command `win32-constants`) and, where the `windows` crate has the same name, against that crate. The names are
-//! the Windows SDK names (D-W8B3-2), the types are the C# types (`u32`, `i32`, `isize` for the `HWND_*` pseudo handles). The stub already
-//! holds the values (they are the API, there is no body to fill in); the porter's job is the tests and fixing any value the golden
-//! disagrees with.
+//! the Windows SDK names (D-W8B3-2), the types are the C# types (`u32`, `i32`, `isize` for the `HWND_*` pseudo handles).
 pub const WM_NULL: u32 = 0; // WmNull
 pub const WM_CREATE: u32 = 1; // WmCreate
 pub const WM_DESTROY: u32 = 2; // WmDestroy

@@ -12,7 +12,7 @@
 //! Every native call goes through the [`LibRawApi`] / [`LibRawSession`] / [`ProcessedImage`] seams. The production
 //! implementation of the seams is the safe adapter [`NativeLibRaw`] at the end of this file, over W5-15a's `native` module
 //! (`LibRawHandle<'static>`, `LibRawImage`, `format_error`), which holds every `unsafe` of the LibRaw path INCLUDING the progress
-//! callback (`LibRawHandle::set_cancel_token`; review decision: one callback, one owner). This file has NO `unsafe`; the decoder
+//! callback (`LibRawHandle::set_cancel_token`; one callback, one owner). This file has NO `unsafe`; the decoder
 //! logic is safe Rust and every unit test runs it over fakes.
 
 use std::ffi::OsStr;
@@ -38,8 +38,8 @@ use crate::memory_guard::{self, RawStructure};
 use crate::native;
 use crate::resampler::{self, BgraBuffer, ResampleError};
 
-/// `libraw_processed_image_t` header: owned by W5-15a (FFI layout, `repr(C)`, `DATA_OFFSET = 16`), re-exported here so the
-/// seams and tests can name it `decoder::ProcessedImageHeader` (review decision: no second definition).
+/// `libraw_processed_image_t` header, defined in `native` (FFI layout, `repr(C)`, `DATA_OFFSET = 16`) and re-exported
+/// here so the seams and tests can name it `decoder::ProcessedImageHeader`.
 pub use crate::native::ProcessedImageHeader;
 
 // ------------------------------------------------------------------------------------------------ constants
@@ -217,8 +217,8 @@ impl LibRawProbe for SessionProbe<'_> {
     }
 }
 
-/// The resampled BGRA staging buffer handed to [`LibRawDecoder::hand_off`] (C# `RgbBgraResampler.BgraBuffer`, W5-17). The porter
-/// adds `impl StagedPixels for crate::<W5-17 module>::BgraBuffer` here once W5-17 is merged; tests use a fake.
+/// The resampled BGRA staging buffer handed to [`LibRawDecoder::hand_off`] (C# `RgbBgraResampler.BgraBuffer`, W5-17);
+/// tests use a fake.
 pub trait StagedPixels {
     /// C# `TakePixels()`: moves the `PixelBuffer` out exactly once (no copy); a second call is `Err(DecodeError::Disposed { .. })`.
     fn take_pixels(&mut self) -> Result<PixelBuffer, DecodeError>;

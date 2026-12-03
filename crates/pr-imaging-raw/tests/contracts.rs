@@ -298,7 +298,7 @@ fn golden_raw_contract_records_preview_and_block_cases() {
 }
 
 // New Rust test (no C# twin): the record constructors fill the two C# default parameters (`HeaderResolved = false`,
-// `IfdIsExif = false`), and a resolved copy differs from the default. Complete in the stub: passes already.
+// `IfdIsExif = false`), and a resolved copy differs from the default.
 #[test]
 fn embedded_preview_new_defaults_header_resolved_to_false() {
     let preview = EmbeddedPreview::new(
@@ -318,7 +318,7 @@ fn embedded_preview_new_defaults_header_resolved_to_false() {
     assert_ne!(resolved, preview);
 }
 
-// New Rust test (no C# twin): `ExifBlock::new` has `ifd_is_exif == false`. Complete in the stub: passes already.
+// New Rust test (no C# twin): `ExifBlock::new` has `ifd_is_exif == false`.
 #[test]
 fn exif_block_new_defaults_ifd_is_exif_to_false() {
     let block = ExifBlock::new(0, 131072, true);
@@ -365,7 +365,7 @@ fn container_reader_double_is_object_safe_and_reads_through_a_dyn_header_source(
 }
 
 // New Rust test (no C# twin): the reader and the fallback are `Send + Sync` (the registry and `RawDecoder` share them
-// across threads). Compile-time check; passes once the stub compiles.
+// across threads). Compile-time check.
 #[test]
 fn reader_and_fallback_traits_are_send_and_sync() {
     fn assert_send_sync<T: Send + Sync + ?Sized>() {}

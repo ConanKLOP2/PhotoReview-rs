@@ -1,4 +1,4 @@
-//! Red tests for W5-07 (`readers/arw.rs`): `ArwContainerReader` (Sony ARW, C# baseline d92d6aae).
+//! Tests for W5-07 (`readers/arw.rs`): `ArwContainerReader` (Sony ARW, C# baseline d92d6aae).
 //!
 //! Ported from `tests/PhotoReview.Imaging.Tests/Raw/Tiff/Cr2ArwRafMutationGapTests.cs` (ARW rows), `Raw/Tiff/TiffFamilyReaderTests.cs`
 //! (ARW row), `Raw/Tiff/TiffReaderRegressionTests.cs` (ARW rows), `Raw/Tiff/TiffSensorSizeTests.cs` (ARW rows),
@@ -16,7 +16,6 @@
 //! absent, unless `PHOTOREVIEW_RAW_CORPUS_STRICT` is `1`/`true` (then they panic naming the variable), D49 of
 //! `contracts/README.md`. They are NOT `#[ignore]`d: they are data-gated, like C#.
 //!
-//! Stub bodies are `todo!()`: every test that reaches the reader fails until the porter fills it in.
 //! No timing asserts (AGENTS.md): the C# p95 budget of `Fuzz_ArwContainerReader_Robust` is dropped (D54), the cargo job timeout
 //! is the hang guard.
 

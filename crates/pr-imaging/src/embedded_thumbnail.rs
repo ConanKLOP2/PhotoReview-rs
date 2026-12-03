@@ -8,8 +8,6 @@
 //! 32bppPBGRA format converter, the frame metadata query reader) live in `pr_platform_win::wic` behind the three
 //! traits below ([`EmbeddedThumbnailBackend`] -> [`EmbeddedThumbnailFrame`] -> [`EmbeddedThumbnailBitmap`]), implemented
 //! by W4-11c/W4-11d. Tests of this file use a fake backend; the real-WIC differential tests are `#[ignore = "native"]`.
-//!
-//! Target path: `crates/pr-imaging/src/embedded_thumbnail.rs` (lead adds `pub mod embedded_thumbnail;`).
 
 use std::fmt;
 use std::path::Path;

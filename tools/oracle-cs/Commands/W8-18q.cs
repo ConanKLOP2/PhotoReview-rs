@@ -4,14 +4,9 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 
-// W8-18q oracle (ActionProfilesDialog and its helper FileFilterText; the F half of the unit). NOT compiled against the baseline or run by the writer (the lead does).
+// W8-18q oracle (ActionProfilesDialog and its helper FileFilterText; the F half of the unit).
 //
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-18q
-//     "dialog-action-profiles" => Commands.W818qActionProfilesCases(inputs),
-//
-// Wiring (the lead does this; nothing new if W8-15b / W8-18d / W8-18i are wired): OracleCs.csproj already references PhotoReview.dll (assembly "PhotoReview" =
-// PhotoReview.Shell.Win32) and PhotoReview.Core.dll. Every dialog type used here is `internal` and is reached by reflection, so no InternalsVisibleTo and no change to the
+// Every dialog type used here is `internal` and is reached by reflection, so no InternalsVisibleTo and no change to the
 // C# repo is needed. ReviewAction and FileOperationType (public, Core) are also reached by reflection so this file compiles without the Core reference.
 //
 // How the dialog is obtained: ActionProfilesDialog is built with its real constructor (it only creates the presenter and the item list, no window). For the layout

@@ -35,8 +35,6 @@ use pr_imaging::decode_types::{DecodeRequest, DecodedImageView, ImageInfo, Platf
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder, UserText};
 use pr_imaging::exif_summary::ExifSummary;
 
-// W5-01a / W5-01b (crate-root re-exports, see mod-lines.txt), W5-11a (registry), W5-11b (`preview_selector`),
-// W5-11c (`raw_exif`), W5-12a (`header_source`).
 use crate::header_source::SourceRawHeaderSource;
 use crate::registry::RawContainerReaderRegistry;
 use crate::{EmbeddedPreview, RawContainerInfo, RawHeaderError, RawPreviewFallback};

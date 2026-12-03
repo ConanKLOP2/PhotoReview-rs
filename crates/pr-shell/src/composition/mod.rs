@@ -1,4 +1,4 @@
-//! Composition (Wave 8 batch B2; this index is owned by W8-09a). No DI container: explicit builders and plain functions.
+//! Composition (Wave 8 batch B2, W8-09a). No DI container: explicit builders and plain functions.
 //! W8-09b (batch B6, `contracts/W8-09b.md`) added the modules below the first block.
 
 pub mod contracts;

@@ -1,7 +1,7 @@
-//! Red golden tests for W5-13a (`contracts/W5-13a.md`, "Golden package"): `turbojpeg-native-types` (pure) and
+//! Golden tests for W5-13a (`contracts/W5-13a.md`, "Golden package"): `turbojpeg-native-types` (pure) and
 //! `turbojpeg-native-handle` (pure, no DLL) run in the default test run; `turbojpeg-native-decode` (146 rows) needs the
 //! pinned `native/x64/turbojpeg.dll` and is `#[ignore = "native"]`. Goldens are written by `tools/oracle.ps1`
-//! (oracle-cs at d92d6aae); porters never edit them. A failing row is a behaviour difference from C#.
+//! (oracle-cs at d92d6aae); never hand-edit them. A failing row is a behaviour difference from C#.
 //!
 //! Known gaps, deliberate: the `stride` and `buffer_length` fields of `output-buffer` are the decoder's arithmetic
 //! (`calculate_output_buffer`, W5-14b), not this unit's; they are not asserted here.

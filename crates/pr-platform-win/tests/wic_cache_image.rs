@@ -1,15 +1,15 @@
-//! Red tests for W4-11e: `wic::cache_image` (C# `Caching/WicImageEncoder.cs` and `Caching/WicCacheImageReader.cs`, baseline
+//! Tests for W4-11e: `wic::cache_image` (C# `Caching/WicImageEncoder.cs` and `Caching/WicCacheImageReader.cs`, baseline
 //! d92d6aae). Port of `tests/PhotoReview.Imaging.Tests/Caching/WicCacheImageIoTests.cs` (12 of its 15 methods; the rest belong to
 //! W4-08a `AtomicCacheFile` and W4-10b `ThumbnailCache`) plus the golden-driven tests over `tests/golden/wic-bgrx-to-bgr.json`,
 //! `wic-cache-classify.json` and `wic-cache-codec.json`, plus the pure tests the contract lists as new.
 //!
-//! Every test here fails through `todo!()` until the porter implements the bodies. Native tests (they call WIC) are
+//! Native tests (they call WIC) are
 //! `#[ignore = "native: needs WIC"]`; run them with `-- --ignored` on Windows.
 //!
 //! Documented skips (not portable here):
 //! * `Encode_BadArguments_Throw`, the `null` stream half: a `&mut dyn Write` cannot be null (contract note 1).
 //! * Adapter mapping tables of contract note 11 (`WicCacheCodec` as `PngEncoder` / `PreviewPayloadCodec` /
-//!   `CacheImageReader`): the traits are not in the tree yet; added with the wiring step.
+//!   `CacheImageReader`): not covered here.
 //! * `WicCacheImageIoTests.DiskThumbnail_*` (W4-10b), `AtomicWrite_*` (W4-08a).
 //! * `Wp06BridgeSplitTests` `Resize_EqualsWpfScaleTransform`: WPF `TransformedBitmap` has no Rust twin; the golden `fnv` column of
 //!   `wic-scale-resize` replaces it (see `wic_scaler.rs`).

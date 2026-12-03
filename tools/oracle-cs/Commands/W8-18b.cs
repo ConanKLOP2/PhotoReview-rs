@@ -7,15 +7,7 @@ using PhotoReview.Shell.Win32.Dialogs;
 // Tr.DialogPickFolderTitle. The rest of Win32DialogService / Win32ZoomPromptService / TaskDialogs.cs is delegation over seams and needs the internal
 // Shell.Interop types, which the oracle cannot reach; those are hand-written expectations from Win32DialogServiceTests (see contracts/W8-18b.md).
 //
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // Commands\W8-18b
-//     "folder-picker-policy" => Commands.W818bFolderPickerPolicyCases(inputs),
-// Wiring (the lead does this, the writer does not run the oracle):
-//   * tools/oracle-cs/OracleCs.csproj: add, inside the existing `<ItemGroup Condition="'$(CSharpSrcDir)' != ''">` (the W7-03d / W8-16e pattern),
-//         <Compile Include="$(CSharpSrcDir)\src\PhotoReview.Shell.Win32\Dialogs\FolderPicker.cs" Link="cs-baseline\FolderPicker.cs" />
-//     FolderPicker.cs is compiled into the oracle as it is at the baseline (nothing copied by hand). It is `internal` (fine inside the oracle assembly) and uses only
-//     System.IO, so no other prerequisite. The `using PhotoReview.Shell.Win32.Dialogs;` above names its namespace (the files compiled from the baseline keep it).
-//     `Tr` is the generated class of PhotoReview.Core (already referenced).
+// FolderPicker.cs of the baseline is compiled into the oracle as it is (OracleCs.csproj); it is `internal` and uses only System.IO.
 //
 // Determinism: CurrentCulture is Invariant. The "$ROOT" token in an input path is replaced by a fresh temp root created by the oracle (with the folder "photos",
 // the folder "photos\sub" and the file "a.jpg") and deleted afterwards; outputs never contain that root (it is turned back into "$ROOT").

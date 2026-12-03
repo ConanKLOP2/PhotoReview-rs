@@ -1,4 +1,4 @@
-//! Red tests (W8-16a, test porter) for `pr_platform_win::shell_viewing::frame_stats`: the port of
+//! Tests (W8-16a) for `pr_platform_win::shell_viewing::frame_stats`: the port of
 //! `PhotoReview.Shell.Win32/Viewing/FrameStats.cs` (baseline `d92d6aae`).
 //!
 //! Ported from `tests/PhotoReview.Shell.Tests/Viewing/FrameStatsTests.cs` (6 tests, same names in snake_case, each with a
@@ -7,8 +7,6 @@
 //!
 //! The C# tests convert with `Stopwatch.Frequency`; the Rust tests use the fixed frequency `TPS` (the same value the golden
 //! records as `ticks_per_second`), so the expectations do not depend on the machine.
-//!
-//! Every test here fails through `todo!()` until the bodies land.
 
 use pr_platform_win::shell_viewing::frame_stats::{BLOCKED_THRESHOLD_MS, CAPACITY, FrameStats, SLOW_CAPACITY};
 

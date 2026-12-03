@@ -1,5 +1,5 @@
-//! Red tests of W4-11a: `pr_platform_win::wic::interop` (C# `WicInterop.cs` at d92d6aae, plus the factory and
-//! HRESULT-to-exception rules it hosts). They compile against the stub and fail through `todo!()` until the port.
+//! Tests of W4-11a: `pr_platform_win::wic::interop` (C# `WicInterop.cs` at d92d6aae, plus the factory and
+//! HRESULT-to-exception rules it hosts).
 //!
 //! Ported C# tests (`tests/PhotoReview.Imaging.Tests/Decoding/`), each with `// C#: <Class>.<Method>`:
 //! - `ManagedIStreamTests` (7 methods; most run both through the safe methods and through the COM vtable, see the `_via_vtable`

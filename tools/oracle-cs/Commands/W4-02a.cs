@@ -4,13 +4,6 @@ using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Decoding;
 using PhotoReview.Imaging.Pixels;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-02a
-//     "orientation-values" => Commands.OrientationValues(inputs),
-//     "orientation-read-wic" => Commands.OrientationReadWic(inputs),
-//     "orientation-pixels" => Commands.OrientationPixels(inputs),
-// Wiring needs (the wiring step, not this draft): OracleCs.csproj gets a <Reference Include="PhotoReview.Imaging"> to the
-// baseline PhotoReview.Imaging.dll, copied next to PhotoReview.Core.dll by oracle.ps1.
 // ExifOrientation.ReadFromWic and the two query constants are `internal`: reached by reflection below, so no
 // InternalsVisibleTo is needed. The WPF half (WpfExifOrientation.CreateTransform) is NOT callable (it needs PresentationCore);
 // the transform table is covered through PixelOps.ApplyOrientation, which the C# tests prove byte-equal to the WPF transform.

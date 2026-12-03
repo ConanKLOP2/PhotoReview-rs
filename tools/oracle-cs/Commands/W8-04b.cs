@@ -7,15 +7,6 @@ using PhotoReview.Core.Localization;
 // W8-04b oracle: TranslationExport.BuildJson, TranslationExport.Export (real files in a temp folder) and
 // TranslationExport.ReadNotes, plus the ArgumentException checks of Export (the "invalid_code" kind).
 //
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W8-04b
-//     "translation-export" => Commands.TranslationExportCases(inputs),
-// Wiring (the lead does this, the writer does not run the oracle):
-//   * tools/oracle-cs/OracleCs.csproj: add
-//         <Reference Include="PhotoReview.App.Shared"><HintPath>$(CSharpCoreDir)\PhotoReview.App.Shared.dll</HintPath></Reference>
-//     (TranslationExport lives in PhotoReview.App.Shared; its HelpText reads the generated Tr class of the same assembly.)
-//   * tools/oracle.ps1: build src\PhotoReview.App.Shared\PhotoReview.App.Shared.csproj -c Release -o $coreDir, after
-//     the projects it references (Core, Imaging, Platform.Windows if App.Shared references it; check the csproj).
 // Determinism: CurrentCulture is Invariant; every export runs in a fresh temp root that is deleted afterwards; outputs
 // hold only relative names and file texts, never temp paths. The English help text is whatever Tr.ExportHelp returns
 // under the default (English) Localizer; the Rust golden test passes that same text to build_json_with_help.

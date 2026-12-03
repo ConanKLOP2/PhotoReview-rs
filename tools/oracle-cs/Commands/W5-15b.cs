@@ -1,11 +1,6 @@
 using System.Reflection;
 using System.Text.Json.Nodes;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-15b
-//     "libraw-version" => Commands.LibRawVersionCases(inputs),
-// OracleCs.csproj needs one more <Reference Include="PhotoReview.Imaging.LibRaw"> (HintPath $(CSharpCoreDir)\PhotoReview.Imaging.LibRaw.dll,
-// Private=true so it is copied next to oracle-cs.exe) and tools/oracle.ps1 must build that project next to PhotoReview.Imaging.
 // LibRawAvailability is `public static` but every member this unit tests is `internal` (InternalsVisibleTo only names
 // PhotoReview.Imaging.Tests), so the oracle calls them by reflection. libraw.dll is NEVER loaded: no op touches Probe/RunProbeCore or
 // IsExactPinnedVersion (their results depend on the host). The static initializers used (RequiredExports) only read a string array.

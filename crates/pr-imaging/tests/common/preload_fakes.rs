@@ -353,17 +353,6 @@ impl ManualTimers {
     pub fn is_disposed(&self, index: usize) -> bool {
         lock(&self.created)[index].disposed.load(Ordering::SeqCst)
     }
-
-    /// Fires the newest live timer; panics when none is live (a test bug).
-    pub fn fire_latest_live(&self) {
-        let callback = lock(&self.created)
-            .iter()
-            .rev()
-            .find(|t| !t.disposed.load(Ordering::SeqCst))
-            .map(|t| t.callback.clone())
-            .expect("a live timer");
-        callback();
-    }
 }
 
 // ---- target (C# private Target : IPreloadTarget) ----------------------------------------------------------------------

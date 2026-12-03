@@ -9,21 +9,6 @@ using PhotoReview.App.Coordinators;
 using PhotoReview.App.ViewModels;
 using PhotoReview.Core.Settings;
 
-// Destination: tools/oracle-cs/Commands/W8-06b.cs (this draft is moved there by the lead).
-//
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W8-06b
-//     "info-overlay-autohide" => Commands.W806bInfoOverlayAutoHideCases(inputs),
-//     "toolbar-autohide" => Commands.W806bToolbarAutoHideCases(inputs),
-//     "fade-target-gate" => Commands.W806bFadeTargetGateCases(inputs),
-//     "image-transition" => Commands.W806bImageTransitionCases(inputs),
-//     "info-overlay-view-model" => Commands.W806bInfoOverlayViewModelCases(inputs),
-//
-// Wiring (the lead does this, the writer does not run the oracle):
-//   * tools/oracle-cs/OracleCs.csproj: Reference to PhotoReview.App.Shared.dll (see W8-01a O6: App.Shared targets
-//     net10.0-windows and needs CommunityToolkit.Mvvm next to oracle-cs.exe).
-//   * tools/oracle.ps1: add 'PhotoReview.App.Shared.dll' to $requiredDlls (same step as W8-01a).
-//
 // Conventions (shared with W8-01a and Perf.cs):
 //   * Inputs: a double is a JSON number, or one of the strings "NaN", "Infinity", "-Infinity", "-0".
 //   * Outputs: the same strings for non-finite values and for negative zero, JSON numbers otherwise.

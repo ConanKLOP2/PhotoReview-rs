@@ -1,5 +1,5 @@
 //! Frame clocks of the window host (W8-13a): the shared base (`base`, C# `FrameClockBase`) and the waitable-timer clock (`timer`,
-//! C# `TimerFrameClock`). The swap-chain clock is `host::swap_chain_clock` (W8-13b). Lead-owned index.
+//! C# `TimerFrameClock`). The swap-chain clock is `host::swap_chain_clock` (W8-13b).
 
 pub mod base;
 pub mod timer;

@@ -1,10 +1,7 @@
 //! Port of `PhotoReview.Imaging/Pixels/WicPixelScaler.cs` (C# baseline d92d6aae): the final shrink of an already decoded
 //! [`PixelBuffer`] by WIC's Fant scaler (`IWICBitmapScaler`, `WICBitmapInterpolationModeFant`), the fine-scale step of the
 //! TurboJPEG pixel path (its only C# caller, `TurboJpegDecoder.FinishWithCodec`; WIC Direct and the cache reader build their own
-//! scalers inside their pipelines). PARITY: see contracts/drafts-w4/W4-11e.
-//!
-//! Target path: `crates/pr-platform-win/src/wic/scaler.rs` (lead adds `pub mod scaler;` to
-//! `crates/pr-platform-win/src/wic/mod.rs`).
+//! scalers inside their pipelines). PARITY: see contracts/W4-11e.md.
 //!
 //! The argument checks and the same-size copy are pure; only `native::scale` is `unsafe` (W4-11a wrappers, one
 //! `// SAFETY:` per block, every COM pointer released by guards on every path).

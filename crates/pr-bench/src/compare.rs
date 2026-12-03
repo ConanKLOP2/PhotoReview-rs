@@ -4,7 +4,7 @@
 //! parser so `pr-bench` gets no new dependency); [`compare`] / [`compare_repeats`] apply the proposal D-W10BENCH-1:
 //! median of the repeat-level statistics, `allowed = max(ratio * |B|, floor)`, strict-majority rule for Regression.
 //! C# has no such gate: `PerfComparer` (5 percent, 1 ms, 3 samples) only supplies the default vocabulary.
-//! Production timings are NOT produced here: they need the attended measurement (W10-B2) and the engine-backed backend.
+//! Production timings are NOT produced here: they need the attended measurement (W10-B2).
 
 use std::fmt;
 
@@ -555,7 +555,7 @@ fn diagnostics_of(id: &str, c: &PhaseRow, r: &PhaseRow) -> Vec<DiagnosticDelta> 
         .collect()
 }
 
-// ---- summary parsing (own tiny JSON reader; BOM and CRLF tolerant) -------------------------------------------------
+// Summary parsing (own tiny JSON reader; BOM and CRLF tolerant).
 
 #[derive(Debug, Clone, PartialEq)]
 enum Value {

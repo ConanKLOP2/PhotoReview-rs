@@ -94,9 +94,7 @@ fn decode_failure(error: PreviewError) -> BenchmarkError {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // System.Random(int seed) replica
-// ---------------------------------------------------------------------------------------------------------------
 
 /// Bit-exact replica of `new System.Random(seed)` on .NET 6+ (the legacy Knuth subtractive generator, `CompatPrng`):
 /// only `next` and `next_max` are needed. The benchmark reports pin which files a profile touches, so the sequence
@@ -205,9 +203,7 @@ pub(crate) fn stable_hash(value: &str) -> i32 {
         .fold(17_i32, |hash, unit| hash.wrapping_mul(31).wrapping_add(i32::from(unit)))
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Pure selection helpers
-// ---------------------------------------------------------------------------------------------------------------
 
 /// Images decoded by one timed sample: 1 for FirstFrame, Preload, WarmNext and FileAction; otherwise
 /// `min(max(1, profile.workers), max(1, file_count))`. `file_count` and `workers` may be zero or negative.
@@ -280,9 +276,7 @@ pub(crate) fn select_index(
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // File-action mapping (pure part) and scratch files
-// ---------------------------------------------------------------------------------------------------------------
 
 /// The mutation a file-action iteration performs while its decode is in flight.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -415,9 +409,7 @@ impl<I: FileActionIo> Drop for ActionScratchGuard<I> {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Runner
-// ---------------------------------------------------------------------------------------------------------------
 
 /// `RunProfileAsync(folder, profile, executor, files, random, recycleBin, progress, ct)`: runs one profile end to end
 /// with the setup/measure split (R2-F-14). Calls [`run_profile_with`] with a prepare step that forwards to
@@ -859,7 +851,7 @@ mod unit_tests {
         }
     }
 
-    // workload_runner.rs:164 `r -= 1` (-> `+=` overflows, `/=` keeps MAX) in internal_sample: a difference of exactly
+    // `r -= 1` in internal_sample (`+=` would overflow, `/=` keep MAX): a difference of exactly
     // i32::MAX is pulled down to MAX - 1 (never returns int.MaxValue, like .NET).
     #[test]
     fn internal_sample_never_returns_int_max() {
@@ -868,7 +860,7 @@ mod unit_tests {
         assert_eq!(random.seed_array[1], i32::MAX - 1);
     }
 
-    // workload_runner.rs:166 `r < 0` -> `<=`: a zero difference stays zero (only negative values get int.MaxValue added).
+    // `r < 0` (not `<=`): a zero difference stays zero (only negative values get int.MaxValue added).
     #[test]
     fn internal_sample_keeps_a_zero_difference() {
         let mut random = state_with(7, 7);
@@ -877,7 +869,7 @@ mod unit_tests {
         assert_eq!(negative.next(), i32::MAX - 1);
     }
 
-    // workload_runner.rs:388/397/400 NativeFileActionIo read/copy/remove (`-> Ok(..)`): real files in a TempRoot.
+    // NativeFileActionIo read/copy/remove must really act: real files in a TempRoot.
     #[test]
     fn native_file_action_io_reads_copies_and_removes_real_files() {
         let root = pr_test_support::TempRoot::new("native-file-action-io");

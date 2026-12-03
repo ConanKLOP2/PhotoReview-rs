@@ -1,4 +1,4 @@
-//! cl-mainwin: in-crate killers for the crate-private UI-thread registry of `core.rs` (D-W8B4M-6).
+//! In-crate tests of the crate-private UI-thread registry of `core.rs` (D-W8B4M-6).
 //! A real `MainWindowInner` needs a window, so these tests drive the `LIVE` list with dead `Weak`s and read it back directly; the
 //! live-window cases of `with_current_window` stay a native gap (no seam builds a `MainWindowInner` without Win32).
 
@@ -16,7 +16,6 @@ fn push_dead(id: MainWindowId) {
     LIVE.with(|live| live.borrow_mut().push((id, Weak::new())));
 }
 
-// core.rs `register_window` push: the id lands in the registry (kills `register_window -> ()`).
 #[test]
 fn register_window_adds_the_entry() {
     reset();
@@ -25,8 +24,7 @@ fn register_window_adds_the_entry() {
     reset();
 }
 
-// core.rs `register_window` `retain(|..| strong_count() > 0)`: a dead entry is dropped when the next window registers
-// (kills `> -> ==`, `> -> >=`, `> -> <` and `retain -> keep all`); dead entries never survive, so only the new id remains.
+// A dead entry is dropped when the next window registers, so only the new id remains.
 #[test]
 fn register_window_drops_dead_entries_on_the_way() {
     reset();
@@ -37,7 +35,6 @@ fn register_window_drops_dead_entries_on_the_way() {
     reset();
 }
 
-// core.rs `unregister_window` `retain(|(known, _)| *known != id)`: only the named id leaves (kills `!= -> ==`, `-> ()`).
 #[test]
 fn unregister_window_removes_only_that_id() {
     reset();
@@ -51,7 +48,6 @@ fn unregister_window_removes_only_that_id() {
     reset();
 }
 
-// core.rs `with_window` / `with_current_window` with no live window: `None` and the closure never runs.
 #[test]
 fn lookups_without_a_live_window_return_none() {
     reset();
@@ -61,8 +57,7 @@ fn lookups_without_a_live_window_return_none() {
     reset();
 }
 
-// cl-mut-core3: `TimerEntry::eq` (core.rs:430) is never called by the heap (it orders with `cmp`), so only a direct `==` pins it.
-// Kills `eq -> true`, `eq -> false`, `&& -> ||`, and both `== -> !=` (due, seq).
+// `TimerEntry::eq` is never called by the heap (it orders with `cmp`), so only a direct `==` pins it.
 #[test]
 fn timer_entries_are_equal_only_when_due_and_arrival_both_match() {
     let now = Instant::now();
@@ -86,7 +81,6 @@ fn timer_entries_are_equal_only_when_due_and_arrival_both_match() {
     );
 }
 
-// cl-mut-core3: core.rs:671 `Debug for DispatcherStripeScheduler -> Ok(Default::default())` (writes nothing): the text names the type and the window id.
 #[test]
 fn dispatcher_stripe_scheduler_debug_names_the_type_and_the_window() {
     let dispatcher = Win32UiDispatcher::new(Arc::new(pr_core::abstractions::NullLog)).expect("dispatcher");

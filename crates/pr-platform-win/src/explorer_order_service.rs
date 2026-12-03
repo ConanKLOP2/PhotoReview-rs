@@ -66,6 +66,7 @@ impl QueryError {
         }
     }
 
+    #[allow(dead_code)] // only the integration tests that include this file use it
     pub(crate) fn canceled(message: impl Into<String>) -> Self {
         Self {
             type_name: "OperationCanceledException".into(),
@@ -129,6 +130,7 @@ impl CleanupSignal {
         self.1.notify_all();
     }
     #[cfg(test)]
+    #[allow(dead_code)] // only the integration tests that include this file use it
     fn wait(&self, timeout: Duration) -> bool {
         let Ok(guard) = self.0.lock() else { return false };
         if *guard {
@@ -365,6 +367,7 @@ struct PrefetchedQuery {
     token: CancelToken,
     timeout_expired: Arc<AtomicBool>,
     started: Duration,
+    #[allow(dead_code)] // read only by the test-only `wait_prefetch_cleanup`
     cleanup: Arc<CleanupSignal>,
 }
 
@@ -432,6 +435,7 @@ impl ExplorerOrderService {
     }
 
     #[cfg(test)]
+    #[allow(dead_code)] // only the integration tests that include this file use it
     pub(crate) fn set_before_prefetch_store_hook(&self, hook: Option<Arc<dyn Fn() + Send + Sync>>) {
         *self
             .before_prefetch_store
@@ -440,6 +444,7 @@ impl ExplorerOrderService {
     }
 
     #[cfg(test)]
+    #[allow(dead_code)] // only the integration tests that include this file use it
     pub(crate) fn wait_prefetch_cleanup(&self, timeout: Duration) -> bool {
         self.prefetch
             .lock()

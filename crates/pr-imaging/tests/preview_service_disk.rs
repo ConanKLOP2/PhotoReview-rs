@@ -6,11 +6,9 @@
 //!
 //! Layout:
 //! - the top level holds the tests that need only W4-14a + W4-14c (keys, constants, startup cleanup, Clear Disk, the
-//!   probe, the worker lifecycle, the golden): green now;
-//! - `decode_path` holds the C# twins that go through `GetPreviewAsync` (`get_preview_path` / `get_preview`, W4-14b):
-//!   they are RED (they panic in the W4-14b `todo!()` stubs) until W4-14b merges (MULTI-AGENT-PLAN lesson: blocked
-//!   units leave red tests, no `#[ignore]` that would hide them afterwards). Their persist-side halves also run green
-//!   now as white-box tests in `src/service/disk.rs` (`queue_persist` hand-off).
+//!   probe, the worker lifecycle, the golden);
+//! - `decode_path` holds the C# twins that go through `GetPreviewAsync` (`get_preview_path` / `get_preview`, W4-14b).
+//!   Their persist-side halves are also white-box tests in `src/service/disk.rs` (`queue_persist` hand-off).
 //!
 //! The C# tests decode real PNG/JPEG files through WPF/WIC; here the decoder is fake and transparency comes from the
 //! pixel buffer. C# polling helpers (`WaitForCacheFilesAsync`) become `shutdown_persist_workers_timeout` (every queued
@@ -47,9 +45,7 @@ use serde_json::Value;
 
 use support::preview_service::{FakeDecoder, NeverDecoder, TIMEOUT, config, lock};
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Helpers
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// A service over `dir` with the disk cache ON (C# `disableDiskCacheOverride: false` or a positive capacity).
 fn disk_service(dir: &Path, log: Option<Arc<RecordingLog>>) -> PreviewImageService {
@@ -121,9 +117,7 @@ fn errors(log: &RecordingLog) -> Vec<String> {
         .collect()
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Constants
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: PreviewImagePersistQueueBoundTests.PersistQueueBound_IsPinnedAt18
 #[test]
@@ -143,9 +137,7 @@ fn disk_cache_constants_are_the_csharp_literals() {
     assert_eq!(LEGACY_PATTERNS, ["*.png", "*.png.meta"]);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Identity, file name, path (D-06) and the golden
-// ---------------------------------------------------------------------------------------------------------------------
 
 // Rust-only: the exact identity text of a standard and of a RAW-preview key (contract example strings).
 #[test]
@@ -259,9 +251,7 @@ fn golden_preview_disk_cache_path_matches_csharp() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Startup cleanup and Clear Disk (no decode needed)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: CacheTempFileAndDiskProbeTests.PreviewStartup_DeletesStaleTempFiles_KeepsFreshAndEntries
 #[test]
@@ -506,9 +496,7 @@ fn clear_disk_unlistable_directory_logs_and_does_not_throw() {
     retire(&service);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Probe and on/off switch (no decode needed: the entry file is placed at the key's path)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // C#: PreviewImageServiceMutationTests.Ctor_NonPositiveDiskCapacity_DisablesDiskCache (theory 0, -1). The C# seeds the
 // entry through a decode; `HasDiskCachedPreview` only probes the key's path, so the entry is placed there directly
@@ -555,9 +543,7 @@ fn has_disk_cached_preview_is_a_file_check() {
     retire(&service);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Worker lifecycle (no decode needed)
-// ---------------------------------------------------------------------------------------------------------------------
 
 // Rust-only: shutdown twice is harmless and returns at once the second time.
 #[test]
@@ -708,9 +694,7 @@ fn disabled_disk_cache_starts_the_workers_but_no_cleanup() {
     assert!(tracker.wait_finished(DecodeThreadKind::PersistWorker, PERSIST_WORKER_COUNT));
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// Decode-path twins (RED until W4-14b merges: they go through `get_preview_path` / `get_preview`)
-// ---------------------------------------------------------------------------------------------------------------------
+// Decode-path twins (they go through `get_preview_path` / `get_preview`)
 
 mod decode_path {
     use super::*;

@@ -2,14 +2,7 @@ using System.Text.Json.Nodes;
 using PhotoReview.Benchmarking;
 using PhotoReview.Core.Abstractions;
 
-// Dispatch lines for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W7-02b
-//     "slow-link-source-reader" => Commands.SlowLinkSourceReaderCases(inputs),
-//     "bench-recycle-bin" => Commands.BenchRecycleBinCases(inputs),
-// Needs W2-00.cs (class W2Util) and a reference to PhotoReview.Benchmarking.dll: add to tools/oracle-cs/OracleCs.csproj
-//     <Reference Include="PhotoReview.Benchmarking"><HintPath>$(CSharpCoreDir)\PhotoReview.Benchmarking.dll</HintPath></Reference>
-// and make tools/oracle.ps1 build src\PhotoReview.Benchmarking\PhotoReview.Benchmarking.csproj into $coreDir and list the DLL in
-// $requiredDlls (the same wiring step W7-02a needs; do it once). ThrottledReadStream is internal, so it is only observed through behaviour.
+// Needs W2-00.cs (class W2Util). ThrottledReadStream is internal, so it is only observed through behaviour.
 // Deterministic: no clock, no temp path or GUID reaches the output.
 
 // W7-02b: SlowLinkSourceReader (pass-through of path/priority/bufferSize, byte and seek fidelity, inner failure) and

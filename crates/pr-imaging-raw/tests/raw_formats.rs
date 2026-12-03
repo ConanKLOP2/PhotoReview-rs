@@ -1,7 +1,7 @@
-//! Red tests for W5-01a (`formats.rs`): the RAW vocabulary of `PhotoReview.Imaging.Raw` (C# baseline d92d6aae):
+//! Tests for W5-01a (`formats.rs`): the RAW vocabulary of `PhotoReview.Imaging.Raw` (C# baseline d92d6aae):
 //! `RawFileTypes`, `RawContainerLimits`, `RawFormat`, `RawHeaderErrors.IsIoFailure` (through
 //! `RawHeaderError::is_io_failure`, D45) and the golden `raw-formats` (kinds `extension`, `enum`, `limit`, `probe`,
-//! `io-failure`). The stub bodies are `todo!()`, so the tests that call them fail until the porter fills them in.
+//! `io-failure`).
 
 use std::io;
 
@@ -23,7 +23,7 @@ fn raw_file_types_contains_expected_extensions() {
     assert!(!is_raw_extension(Some("test.pef")));
 }
 
-// C#: RawFileTypes (the `s_extensions` set, lower case with dot). Complete in the stub: passes already.
+// C#: RawFileTypes (the `s_extensions` set, lower case with dot).
 #[test]
 fn raw_extensions_constant_lists_the_eight_extensions() {
     assert_eq!(
@@ -41,7 +41,7 @@ fn initial_probe_length_stays_bounded_for_large_sources() {
     assert_eq!(limits::initial_probe_length(0), 0);
 }
 
-// C#: RawContainerLimits_HasSpecifiedConstants. Complete in the stub: passes already.
+// C#: RawContainerLimits_HasSpecifiedConstants.
 #[test]
 fn raw_container_limits_has_specified_constants() {
     assert_eq!(limits::MAX_IFD_COUNT, 64);
@@ -257,7 +257,7 @@ fn is_raw_extension_never_panics() {
 }
 
 // Golden cross-check (W5-01a test 6): `ImageFileTypes.IsRaw` (W1-07 golden) and `RawFileTypes` list the same 8
-// extensions. A disagreeing case is an open question for the lead, not something to special-case here.
+// extensions. Do not special-case a disagreeing case here.
 #[test]
 fn raw_extensions_agree_with_image_file_types_golden() {
     let g = golden::load("image-file-types");

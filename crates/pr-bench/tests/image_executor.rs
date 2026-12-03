@@ -1,8 +1,7 @@
 //! Port of `PhotoReview.Integration.Tests/BenchmarkImageExecutorTeardownTests.cs`, the five executor / profile-scope tests of
 //! `BenchmarkTrustTests.cs`, and `BenchmarkWorkloadRunnerTests.WarmNextWorkloadRecordsPreloadHitAfterWarming` (C# baseline
 //! d92d6aae), plus the golden twins of `BenchmarkProfileScope.ApplyLogging` and `WindowedPreloadTarget` and the Rust-only gap
-//! tests named in `contracts/W7-03b.md`. Unit W7-03b, red stage: the stub bodies are `todo!()`, so every test here fails
-//! until the porter implements them.
+//! tests named in `contracts/W7-03b.md`. Unit W7-03b.
 //!
 //! The C# tests decode real PNGs through WPF; these use the FAKE decoder and codecs of `pr-imaging`'s `support/preview_service.rs`
 //! over tiny files in a `TempRoot`, never WIC. Every executor is disposed by a guard, and every wait has a timeout (hang guard).

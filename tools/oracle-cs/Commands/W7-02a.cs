@@ -4,11 +4,7 @@ using PhotoReview.Benchmarking;
 using PhotoReview.Core.Abstractions;
 using PhotoReview.Core.IO;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W7-02a
-//     "slow-link-fs" => Commands.SlowLinkFs(inputs),
-// Needs W2-00.cs (class W2Util) and a <Reference Include="PhotoReview.Benchmarking"> in OracleCs.csproj (tools/oracle.ps1 must
-// copy PhotoReview.Benchmarking.dll next to PhotoReview.Core.dll). Wiring does that; this file is not run by the contract writer.
+// Needs W2-00.cs (class W2Util).
 //
 // W7-02a: SlowLinkFileSystem / SharedBandwidthLimiter / ThrottledReadStream.
 // Deterministic output only: timing is reported as a boolean LOWER bound ("lower_bound_met"), never as a measured number.

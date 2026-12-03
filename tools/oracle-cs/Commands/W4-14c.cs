@@ -5,11 +5,7 @@ using PhotoReview.Imaging;
 using PhotoReview.Imaging.Caching;
 using PhotoReview.Imaging.Decoding;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W4-14c
-//     "preview-disk-cache-path" => Commands.PreviewDiskCachePath(inputs),
-// Wiring notes (the wiring step does these, this file does not run anything):
-//   * Needs PhotoReview.Imaging.dll referenced by OracleCs.csproj (same step as W4-01a) and W4-01a.cs (W401FromEntrySpec,
+//   * Needs W4-01a.cs (W401FromEntrySpec,
 //     W401Describe): every key spec has length AND ticks, so no file system access (virtual paths).
 //   * GetDiskCachePath is a private instance method: called through reflection on a service whose disk cache is DISABLED
 //     (no startup cleanup task, nothing created on disk; GetDiskCachePath itself does not look at the switch). The

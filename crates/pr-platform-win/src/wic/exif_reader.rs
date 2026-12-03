@@ -332,9 +332,7 @@ where
     MetadataRead { orientation, exif }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Native seams (implemented by the W4-11a wrappers; the three functions below are the only entry points that touch COM)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// `IWICMetadataQueryReader` as far as this file needs it.
 pub trait MetadataQueryReader {

@@ -4,8 +4,8 @@
 //! fills by hand (`*_SIZE`).
 //!
 //! Unit W8-11c. 181 constants (class `ControlConstants` of `tests/golden/win32-constants.json`). SDK names (D-W8B3-2); the ones the SDK has no name for are
-//! `COMBOBOXINFO_SIZE`-style `<STRUCT>_SIZE` names and are cross-checked against `size_of::<windows type>()` by the porter's tests (they are the x64 sizes).
-//! Three constants repeat `messages` values (`WM_NCDESTROY`, `WM_MOUSEMOVE`, `WM_USER`) and are re-exported. The stub already holds the values (see `messages.rs`).
+//! `COMBOBOXINFO_SIZE`-style `<STRUCT>_SIZE` names and are cross-checked against `size_of::<windows type>()` by the tests (they are the x64 sizes).
+//! Three constants repeat `messages` values (`WM_NCDESTROY`, `WM_MOUSEMOVE`, `WM_USER`) and are re-exported.
 
 // Repeated in the C# class, same value as `messages`: re-exported, not redefined.
 pub use super::messages::{WM_MOUSEMOVE, WM_NCDESTROY, WM_USER};

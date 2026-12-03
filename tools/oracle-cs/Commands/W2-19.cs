@@ -4,9 +4,6 @@ using PhotoReview.Core.Instance;
 
 // W2-19 oracle: ForwardedPathProtocol.Encode / TryDecode / IsComplete (including the private IsAcceptablePath, reached through them).
 //
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `command switch`):
-//     "forwarded-path" => Commands.ForwardedPathCases(inputs),
-//
 // Case shapes ("op" selects):
 //   {"op":"encode","paths":[<string | {"prefix":"C:\\","fill":"a","length":N}>]}
 //        -> {"ok":true,"hex":"..."}  |  {"ok":false,"exception":"ArgumentException","param":"paths"}

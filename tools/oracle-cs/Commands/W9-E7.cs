@@ -1,8 +1,5 @@
 // W9-E7: open-in-default-editor-shortcut  (App.Shared/Input/ShortcutRouter.cs step 12f + ReviewCommand.cs, baseline 7eaee2a2)
 //
-// Dispatch line in tools/oracle-cs/Program.cs (inside the `command switch`, W9 block):
-//     "open-in-default-editor-shortcut" => Commands.W9E7OpenInDefaultEditorCases(inputs),
-//
 // Reuses the fixture, state and command helpers of W8-05d (`W805dBuildRouter`, `W805dState`, `W805dCommand`): a fixture is { "name", "shortcuts": { ShortcutMappings
 // property name: text }, "actions": [..] } exactly as in shortcut-router.json (the property names are the C# names, `OpenInDefaultEditor` included).
 //

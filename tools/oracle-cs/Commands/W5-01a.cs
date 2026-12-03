@@ -2,13 +2,6 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 using PhotoReview.Imaging.Raw;
 
-// Dispatch line for tools/oracle-cs/Program.cs (inside the `JsonArray cases = command switch { ... }`):
-//     // W5-01a
-//     "raw-formats" => Commands.RawFormats(inputs),
-// Wiring (the lead does it, NOT this draft):
-//   * tools/oracle.ps1 must also build src/PhotoReview.Imaging.Raw/PhotoReview.Imaging.Raw.csproj into $coreDir
-//     (it references Core + Imaging only; add it to the "any DLL missing" check too);
-//   * tools/oracle-cs/OracleCs.csproj needs  <Reference Include="PhotoReview.Imaging.Raw"><HintPath>$(CSharpCoreDir)\PhotoReview.Imaging.Raw.dll</HintPath></Reference>.
 // The internal members (RawContainerLimits.MaxJpeg*, InitialProbeLength, RawHeaderErrors.IsIoFailure) are reached through
 // reflection, so no InternalsVisibleTo is needed.
 

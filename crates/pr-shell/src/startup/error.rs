@@ -75,7 +75,7 @@ impl From<MainWindowError> for StartupError {
 /// already printed the message where the panic started, so nothing is logged here. Used by every UI-thread start-up step and continuation (17d `phase_one`, 17e `run`).
 pub fn catch_step<R>(step: impl FnOnce() -> Result<R, StartupError>) -> Result<R, StartupError> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(step)).unwrap_or_else(|payload| {
-        // Same payload mapping as 17e's crash::describe_payload; independent of that unported module.
+        // Same payload mapping as `pr_app::startup::crash::describe_payload`.
         let message = payload
             .downcast_ref::<&str>()
             .map(|s| (*s).to_owned())

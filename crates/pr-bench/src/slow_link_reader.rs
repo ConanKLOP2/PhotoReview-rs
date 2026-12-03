@@ -3,9 +3,6 @@
 //! Q-R29 option C-2 measurement harness, NOT a production default: a decorator over a [`SourceReader`] that meters
 //! every byte read through a [`SharedBandwidthLimiter`] shared by all readers of one simulated link. `priority` is
 //! passed through to the inner reader and otherwise ignored (the decorator is priority-blind, like the C# one).
-//!
-//! Depends on W7-02a (`crate::slow_link_fs::{SharedBandwidthLimiter, ThrottledReadStream}`), which must be merged
-//! (or at least stubbed at that path) before this file compiles.
 
 use std::fmt;
 use std::io;

@@ -6,8 +6,7 @@
 //!
 //! Port of `PhotoReview.Imaging/Caching/PreviewCacheFile.cs` (C# baseline d92d6aae).
 //!
-//! Red phase (W4-08b): every body in `crates/pr-imaging/src/cache/preview_file.rs` is `todo!()`, so these tests compile
-//! against the stub and FAIL until the porter implements the unit. Each test names the C# test it ports in a
+//! Each test names the C# test it ports in a
 //! `// C#:` comment. Native tests are `#[ignore = "native: needs WIC"]` and live with the W4-11e WIC crate tests.
 //!
 //! The JPEG codec is a deterministic fake ([`FakePayloadCodec`]): its "JPEG" is a frame of `FF D8`, width, height,

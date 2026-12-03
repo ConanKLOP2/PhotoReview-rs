@@ -1,5 +1,5 @@
 #![cfg(windows)]
-//! Red tests (W8-16e, test porter) for `pr_platform_win::shell_viewing::scrollbar_native`: the port of
+//! Tests (W8-16e) for `pr_platform_win::shell_viewing::scrollbar_native`: the port of
 //! `PhotoReview.Shell.Win32/Viewing/ScrollBarNative.cs` (baseline `d92d6aae`).
 //!
 //! - `repeat_timing_follows_wpf_repeat_button_formulas` ports the theory `RepeatTiming_FollowsWpfRepeatButtonFormulas`
@@ -7,8 +7,6 @@
 //! - `golden_scrollbar_repeat_timing` drives every case of `tests/golden/scrollbar-repeat-timing.json` (145 cases).
 //! - Native tests (`#[ignore]`, run on a desktop with `--include-ignored`) call the OS. They replace the WPF-only
 //!   `RepeatTiming_IsTheDefaultOfAWpfRepeatButton_OnThisMachine` and the mouse-leave call.
-//!
-//! Every test here fails through `todo!()` until the bodies land.
 
 use pr_platform_win::shell_viewing::scrollbar_native::{
     WM_CANCEL_MODE, WM_MOUSE_LEAVE, repeat_timing, repeat_timing_for, track_mouse_leave,
