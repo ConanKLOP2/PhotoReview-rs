@@ -11,7 +11,7 @@ Added after the assessment; the finding texts below are unchanged. Behaviour dif
 | unsafe-supply-1, ipc-net-2 | Fixed | #780 | `mfplat.dll` from System32 only; not tried on a Windows N machine |
 | media-1 | Fixed | #783, `security/wic-progressive-admission` | coefficient memory admission (an estimate) for TurboJPEG and WicDirect (ADR SH-4, SH-8) |
 | media-2 | Not fixed | none | LibRaw still runs in process |
-| media-3 | Partly fixed | #783, `security/raw-gate-watchdog` | 96 MiB admission before the thumbnail unpack; `FullDecodeGate` waiters give up after 300 s (ADR SH-6). The hung thread stays and the zoom original-decode gate has no limit |
+| media-3 | Partly fixed | #783, `security/raw-gate-watchdog` | 96 MiB admission before the thumbnail unpack; `FullDecodeGate` waiters give up after 300 s (ADR SH-6). The zoom original-decode gate has the same limit (`security/original-gate-watchdog`, ADR SH-9). The hung thread stays |
 | ipc-net-1 | Fixed | #781 | `FILE_FLAG_FIRST_PIPE_INSTANCE`; a squatter can still deny forwarding. Correction: "same as C#" in the table below is wrong, .NET already refuses an existing pipe here (local probe reported in #781) |
 | files-1, files-2 | Fixed (consent) | #782 | question before import; network paths judged by their text |
 | files-3 | Fixed | #780 | full path to `explorer.exe` |
