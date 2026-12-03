@@ -1,0 +1,277 @@
+//! SECURITY-REVIEW-2026-12-03 `files-1` / `files-2` (Rust only, C# applies an imported file without asking): which entries of an
+//! imported settings / actions file need consent, and that a refused or unanswered import changes nothing.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use pr_app::presenters::import_warnings::{ImportRisk, action_risks, confirmation, is_network_path, settings_risks};
+use pr_app::presenters::settings::{SettingsPresenter, SettingsPresenterOptions};
+use pr_app::presenters::settings_field_map::FieldContext;
+use pr_core::abstractions::{ShellIntegration, ShellMenuState};
+use pr_core::model::FileOperationType;
+use pr_core::settings::app_settings::{AppSettings, EnglishSettingsTexts};
+use pr_core::settings::external_editors::ExternalEditor;
+use pr_core::settings::shortcuts::ReviewAction;
+use pr_l10n::localizer::built_in_english_localizer;
+use pr_l10n::template::NumberCulture;
+use pr_test_support::TempRoot;
+
+const EDITOR: &str = r"C:\Tools\editor.exe";
+
+fn editor(path: &str, arguments: &str) -> ExternalEditor {
+    ExternalEditor {
+        id: "one".to_owned(),
+        name: "Editor".to_owned(),
+        path: path.to_owned(),
+        arguments: arguments.to_owned(),
+    }
+}
+
+fn action(operation: FileOperationType, destination: &str) -> ReviewAction {
+    ReviewAction {
+        operation,
+        destination: destination.to_owned(),
+        ..ReviewAction::new("Keep")
+    }
+}
+
+fn base() -> AppSettings {
+    let mut settings = AppSettings::new(&EnglishSettingsTexts);
+    settings.external_editors = vec![editor(EDITOR, ExternalEditor::DEFAULT_ARGUMENTS)];
+    settings.default_external_editor_id = "one".to_owned();
+    settings.external_editor_path = EDITOR.to_owned();
+    settings
+}
+
+#[test]
+fn network_paths_are_recognised_by_text() {
+    for path in [
+        r"\\server\share",
+        r"//server/share/x",
+        r"\/server\share",
+        r"\\?\UNC\server\share",
+        r"\\.\unc\server\share",
+        r"\??\UNC\server\share",
+        r"\\?\GLOBALROOT\Device\Mup\server\share",
+    ] {
+        assert!(is_network_path(path), "{path}");
+    }
+    for path in [r"C:\photos", "Group-2", r"sub\\x", r"\\?\C:\photos", r"\\.\D:\x", ""] {
+        assert!(!is_network_path(path), "{path}");
+    }
+}
+
+#[test]
+fn unchanged_or_harmless_settings_have_no_risk() {
+    let current = base();
+    assert_eq!(settings_risks(&current, &current.clone()), []);
+
+    let mut imported = current.clone();
+    imported.external_editors[0].name = "Renamed".to_owned();
+    imported.external_editors[0].path = EDITOR.to_uppercase();
+    imported.actions = vec![
+        action(FileOperationType::Move, r"D:\Backup"),
+        action(FileOperationType::Copy, "Best"),
+        action(FileOperationType::Recycle, r"\\server\ignored"),
+    ];
+    imported.last_move_to_folder = Some(r"E:\picked".to_owned());
+    assert_eq!(settings_risks(&current, &imported), []);
+
+    // Removing editors adds nothing.
+    imported.external_editors.clear();
+    imported.external_editor_path.clear();
+    assert_eq!(settings_risks(&current, &imported), []);
+}
+
+#[test]
+fn new_or_changed_editors_are_listed() {
+    let current = base();
+    for (path, arguments) in [
+        (r"C:\Windows\System32\cmd.exe", ExternalEditor::DEFAULT_ARGUMENTS),
+        (EDITOR, "/c calc \"{file}\""),
+        (r"\\server\share\x.exe", ExternalEditor::DEFAULT_ARGUMENTS),
+    ] {
+        let mut imported = current.clone();
+        imported.external_editors.push(ExternalEditor {
+            id: "two".to_owned(),
+            ..editor(path, arguments)
+        });
+        assert_eq!(
+            settings_risks(&current, &imported),
+            [ImportRisk::Editor {
+                name: "Editor".to_owned(),
+                path: path.to_owned(),
+                arguments: arguments.to_owned(),
+            }]
+        );
+    }
+    // The legacy single path counts too.
+    let empty = AppSettings::new(&EnglishSettingsTexts);
+    let mut legacy = empty.clone();
+    legacy.external_editor_path = EDITOR.to_owned();
+    assert_eq!(settings_risks(&empty, &legacy).len(), 1);
+}
+
+#[test]
+fn new_network_destinations_are_listed_once_per_entry() {
+    let share = r"\\server\share";
+    let current = vec![action(FileOperationType::Copy, share)];
+    let imported = vec![
+        action(FileOperationType::Copy, &share.to_uppercase()),
+        action(FileOperationType::Move, share),
+        action(FileOperationType::Copy, r"\\other\share"),
+    ];
+    let destinations: Vec<_> = action_risks(&current, &imported)
+        .into_iter()
+        .map(|risk| match risk {
+            ImportRisk::Action {
+                operation, destination, ..
+            } => (operation, destination),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        destinations,
+        [
+            (FileOperationType::Move, share.to_owned()),
+            (FileOperationType::Copy, r"\\other\share".to_owned())
+        ]
+    );
+
+    let before = base();
+    let mut after = before.clone();
+    after.last_move_to_folder = Some(share.to_owned());
+    after.last_copy_to_folder = Some(r"\\other\share".to_owned());
+    assert_eq!(
+        settings_risks(&before, &after),
+        [
+            ImportRisk::LastFolder {
+                operation: FileOperationType::Move,
+                destination: share.to_owned()
+            },
+            ImportRisk::LastFolder {
+                operation: FileOperationType::Copy,
+                destination: r"\\other\share".to_owned()
+            },
+        ]
+    );
+    assert_eq!(settings_risks(&after, &after.clone()), []);
+}
+
+#[test]
+fn the_question_lists_the_entries_in_the_ui_language() {
+    assert_eq!(confirmation("en", &[]), None);
+    let risks = [ImportRisk::Editor {
+        name: "Photo\nshop".to_owned(),
+        path: EDITOR.to_owned(),
+        arguments: "-x \u{202E}{file}".to_owned(),
+    }];
+    let english = confirmation("de", &risks).expect("a question");
+    assert_eq!(english.title, "Confirm import");
+    assert!(
+        english
+            .message
+            .contains("- External editor \"Photo shop\": C:\\Tools\\editor.exe (arguments: -x  {file})"),
+        "{}",
+        english.message
+    );
+    assert_eq!(
+        confirmation("vi-VN", &risks).expect("a question").title,
+        "Xác nhận nhập"
+    );
+}
+
+#[derive(Debug)]
+struct InertShell;
+impl ShellIntegration for InertShell {
+    fn get_state(&self, _: &str) -> ShellMenuState {
+        ShellMenuState::NotRegistered
+    }
+    fn register(&self, _: &str) -> std::io::Result<()> {
+        panic!("unexpected registration")
+    }
+    fn unregister(&self) -> std::io::Result<()> {
+        panic!("unexpected unregistration")
+    }
+}
+
+fn presenter() -> SettingsPresenter {
+    SettingsPresenter::new(
+        &base(),
+        SettingsPresenterOptions::new(16 << 30, Arc::new(EnglishSettingsTexts), Arc::new(InertShell)),
+    )
+}
+
+fn write(path: &Path, settings: &AppSettings) {
+    std::fs::write(path, settings.to_json().expect("serializable")).expect("write");
+}
+
+#[test]
+fn a_risky_settings_file_is_applied_only_after_yes() {
+    let texts = built_in_english_localizer();
+    let numbers = NumberCulture::invariant();
+    let ctx = FieldContext {
+        texts: &texts,
+        numbers: &numbers,
+    };
+    let root = TempRoot::new("import-consent");
+    let path = root.join("settings.json");
+    let mut risky = base();
+    risky.click_zoom_percent = 333;
+    risky.external_editors[0].path = r"\\server\share\x.exe".to_owned();
+    write(&path, &risky);
+
+    let mut target = presenter();
+    let before = target.settings().clone();
+    let mut refreshed = 0;
+    let mut refresh = |_: &SettingsPresenter| {
+        refreshed += 1;
+        Ok(())
+    };
+    // A caller that cannot ask does not apply it.
+    let result = target.import_settings_from(&path, &mut refresh, &ctx);
+    assert_eq!((result.error, result.repairs_notice), (None, None));
+    assert_eq!(target.settings(), &before);
+
+    let pending = target.begin_settings_import(&path, &ctx).expect("readable");
+    let question = pending.confirmation().expect("a question");
+    assert!(
+        question.message.contains(r"\\server\share\x.exe"),
+        "{}",
+        question.message
+    );
+    // What was asked about is what gets applied, even if the file changes meanwhile.
+    std::fs::write(&path, "not json").expect("write");
+    let result = target.finish_settings_import(pending, true, &mut refresh, &ctx);
+    assert_eq!(result.error, None);
+    assert_eq!(target.settings().click_zoom_percent, 333);
+    assert_eq!(target.settings().external_editors[0].path, r"\\server\share\x.exe");
+    assert_eq!(refreshed, 1);
+}
+
+#[test]
+fn a_harmless_settings_file_imports_without_a_question() {
+    let texts = built_in_english_localizer();
+    let numbers = NumberCulture::invariant();
+    let ctx = FieldContext {
+        texts: &texts,
+        numbers: &numbers,
+    };
+    let root = TempRoot::new("import-no-question");
+    let path = root.join("settings.json");
+    let mut harmless = base();
+    harmless.click_zoom_percent = 333;
+    write(&path, &harmless);
+
+    let mut target = presenter();
+    assert_eq!(
+        target
+            .begin_settings_import(&path, &ctx)
+            .expect("readable")
+            .confirmation(),
+        None
+    );
+    let result = target.import_settings_from(&path, &mut |_| Ok(()), &ctx);
+    assert_eq!(result.error, None);
+    assert_eq!(target.settings().click_zoom_percent, 333);
+}

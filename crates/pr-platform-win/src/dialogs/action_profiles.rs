@@ -11,6 +11,7 @@ use std::fmt;
 use std::rc::Rc;
 
 use pr_app::presenters::action_profiles::ActionProfilesPresenter;
+use pr_app::presenters::import_warnings;
 use pr_core::settings::shortcuts::ReviewAction;
 use pr_l10n::localizer::Localizer;
 use pr_l10n::tr;
@@ -23,6 +24,7 @@ use super::native::dialog::{DialogContent, ID_CANCEL, ID_OK, ListItemText, Nativ
 use super::native::template::DialogItem;
 use super::task_dialog::{NativeTaskDialogPort, TaskDialogKind, TaskDialogPort};
 use super::zoom_prompt::{ButtonRowPlan, DialogMeasure, Placement, apply_button_row, apply_placements};
+use crate::win32::messages::IDYES;
 use crate::win32::structs::Hwnd;
 
 /// C# `ListHeaderId`.
@@ -68,6 +70,11 @@ pub const APPLY_ID: i32 = ID_OK;
 pub trait DialogWarningSink {
     /// C# `ShowWarning(owner, title, message)`: shows a modal warning over `owner` and blocks until the user closes it.
     fn show_warning(&self, owner: Hwnd, title: &str, message: &str);
+
+    /// Rust-only: a modal Yes / No question over `owner`; `true` only for "yes". The default answers "no", so a sink that cannot ask never consents.
+    fn confirm(&self, _owner: Hwnd, _title: &str, _message: &str) -> bool {
+        false
+    }
 }
 
 /// C# `TaskDialogWarningSink`: `NativeTaskDialogPort::new().show(owner, title, message, TaskDialogKind::Warning)` (warning icon, one OK button), like the WPF
@@ -85,6 +92,11 @@ impl TaskDialogWarningSink {
 impl DialogWarningSink for TaskDialogWarningSink {
     fn show_warning(&self, owner: Hwnd, title: &str, message: &str) {
         NativeTaskDialogPort::new().show(owner, title, message, TaskDialogKind::Warning);
+    }
+
+    /// Yes / No with "No" as the default button; closing the box is "no".
+    fn confirm(&self, owner: Hwnd, title: &str, message: &str) -> bool {
+        NativeTaskDialogPort::new().show(owner, title, message, TaskDialogKind::Confirmation) == IDYES
     }
 }
 
@@ -614,7 +626,8 @@ impl ActionProfilesContent {
     /// C# `ImportActions()`: no file dialog -> nothing. `files.pick_open_file(dialog.hwnd(), tr::action_profiles_import(),
     /// FileFilterText::parse(tr::dialog_file_filter_json_or_all()), None)`: `Ok(None)` or `Err(hr)` (logged with `AppLog`, then treated as a cancel,
     /// D-W8B5-2) -> nothing; `Ok(Some(path))` -> `try_import(path)`: `Err(text)` -> `warnings.show_warning(hwnd, tr::dialog_import_actions_failed_title(), text)`;
-    /// `Ok(list)` -> `presenter.replace_all(&list)`, `fill_list`, `select_index(0)`.
+    /// `Ok(list)` -> when it brings a new network Move / Copy destination, `warnings.confirm` first (anything but "yes" keeps the current list; C# never
+    /// asked); then `presenter.replace_all(&list)`, `fill_list`, `select_index(0)`.
     fn import_actions(&self, dialog: &NativeDialog) {
         let Some(files) = &self.files else {
             return;
@@ -640,6 +653,13 @@ impl ActionProfilesContent {
                     .show_warning(dialog.hwnd(), &tr::dialog_import_actions_failed_title(), &message)
             }
             Ok(actions) => {
+                // The borrow ends with `actions()`: the question is modal and never runs under it.
+                let risks = import_warnings::action_risks(&self.actions(), &actions);
+                if let Some(question) = import_warnings::confirmation(Localizer::current().code(), &risks)
+                    && !self.warnings.confirm(dialog.hwnd(), &question.title, &question.message)
+                {
+                    return;
+                }
                 if let Ok(mut presenter) = self.presenter.try_borrow_mut() {
                     presenter.replace_all(&actions);
                 } else {

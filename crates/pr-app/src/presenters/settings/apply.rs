@@ -33,6 +33,7 @@ use crate::localization::language_options::{self, LanguageOption};
 use crate::localization::translation_problems;
 use crate::misc::app_log::AppLog;
 use crate::presenters::action_list_json::{self, ActionListJsonError};
+use crate::presenters::import_warnings::{self, ImportConfirmation};
 use crate::presenters::settings_field_map::{FieldContext, bindings};
 use crate::presenters::settings_form_state::SettingsFormState;
 
@@ -86,6 +87,20 @@ pub struct TranslationReloadResult {
 pub struct SettingsImportResult {
     pub error: Option<String>,
     pub repairs_notice: Option<String>,
+}
+
+/// A settings file that was read and not yet applied. The text is read ONCE, so what the question lists is what gets applied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingSettingsImport {
+    json: String,
+    confirmation: Option<ImportConfirmation>,
+}
+
+impl PendingSettingsImport {
+    /// The question that must be answered "yes" before the file is applied; `None` = nothing to ask.
+    pub fn confirmation(&self) -> Option<&ImportConfirmation> {
+        self.confirmation.as_ref()
+    }
 }
 
 /// C# `ContextMenuRow(Id, Label, AutomationName, IsChild, Locked, LockedTooltip)`: one tick-box row of the right-click menu page.
@@ -196,31 +211,66 @@ impl SettingsPresenter {
         result
     }
 
-    /// C# `ImportSettingsFrom(path, refreshView)`: reads the file (`std::fs::read_to_string`; an `io::Error` gives
-    /// `SettingsImportResult { error: Some(dialog.importSettings.failed {message}), repairs_notice: None }` and `refresh_view` is NOT
-    /// called), then [`Self::try_apply_imported_json`]: `Ok(notice)` => `{ error: None, repairs_notice: notice }`, `Err(message)` =>
-    /// `{ error: Some(message), repairs_notice: None }`.
+    /// C# `ImportSettingsFrom(path, refreshView)` for a caller that cannot ask the user: [`Self::begin_settings_import`] then
+    /// [`Self::finish_settings_import`] with the answer "no", so a file that needs consent (new or changed external editors,
+    /// new network destinations) is NOT applied. The dialog calls the two steps itself.
     pub fn import_settings_from(
         &mut self,
         path: &Path,
         refresh_view: RefreshView<'_>,
         ctx: &FieldContext<'_>,
     ) -> SettingsImportResult {
-        let json = match std::fs::read_to_string(path) {
-            Ok(json) => json,
-            Err(error) => {
-                return SettingsImportResult {
-                    error: Some(text_with(
-                        ctx,
-                        "dialog.importSettings.failed",
-                        "message",
-                        error.to_string(),
-                    )),
-                    repairs_notice: None,
-                };
-            }
-        };
-        match self.try_apply_imported_json(&json, refresh_view, ctx) {
+        match self.begin_settings_import(path, ctx) {
+            Ok(pending) => self.finish_settings_import(pending, false, refresh_view, ctx),
+            Err(refused) => refused,
+        }
+    }
+
+    /// First step of an import: reads the file (`std::fs::read_to_string`; an `io::Error` is `Err` with
+    /// `SettingsImportResult { error: Some(dialog.importSettings.failed {message}), repairs_notice: None }`) and works out what
+    /// needs consent compared with the working copy (`import_warnings::settings_risks`). Changes nothing. A file that cannot be
+    /// parsed has no question: the second step refuses it with the usual message.
+    pub fn begin_settings_import(
+        &self,
+        path: &Path,
+        ctx: &FieldContext<'_>,
+    ) -> Result<PendingSettingsImport, SettingsImportResult> {
+        let json = std::fs::read_to_string(path).map_err(|error| SettingsImportResult {
+            error: Some(text_with(
+                ctx,
+                "dialog.importSettings.failed",
+                "message",
+                error.to_string(),
+            )),
+            repairs_notice: None,
+        })?;
+        let confirmation = SettingsStore::parse_text(&json, &*self.settings_texts)
+            .ok()
+            .filter(|parsed| !parsed.is_json_null)
+            .and_then(|parsed| {
+                let risks = import_warnings::settings_risks(&self.settings, &parsed.settings);
+                import_warnings::confirmation(ctx.texts.code(), &risks)
+            });
+        Ok(PendingSettingsImport { json, confirmation })
+    }
+
+    /// Second step. A pending import with a question and `accepted == false` is dropped: the working copy and the view stay as
+    /// they are and the result is empty. Otherwise [`Self::try_apply_imported_json`]: `Ok(notice)` => `{ error: None,
+    /// repairs_notice: notice }`, `Err(message)` => `{ error: Some(message), repairs_notice: None }`.
+    pub fn finish_settings_import(
+        &mut self,
+        pending: PendingSettingsImport,
+        accepted: bool,
+        refresh_view: RefreshView<'_>,
+        ctx: &FieldContext<'_>,
+    ) -> SettingsImportResult {
+        if pending.confirmation.is_some() && !accepted {
+            return SettingsImportResult {
+                error: None,
+                repairs_notice: None,
+            };
+        }
+        match self.try_apply_imported_json(&pending.json, refresh_view, ctx) {
             Ok(notice) => SettingsImportResult {
                 error: None,
                 repairs_notice: notice,
@@ -243,6 +293,9 @@ impl SettingsPresenter {
     ///    `repairs` is non-empty;
     /// 4. failure arm (any error of steps 2 and 3, including `refresh_view` returning `Err`): log, `self.settings = previous`, call
     ///    `refresh_view` AGAIN (an `Err` there is only logged), and return `Err(dialog.importSettings.failed {message})`.
+    ///
+    /// It does NOT ask for consent: a file the user picked goes through [`Self::begin_settings_import`] and
+    /// [`Self::finish_settings_import`].
     pub fn try_apply_imported_json(
         &mut self,
         json: &str,

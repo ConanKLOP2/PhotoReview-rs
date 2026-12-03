@@ -32,17 +32,19 @@ use std::sync::Arc;
 
 use crate::abstractions::{Clock, FileStat, FileSystem, RecycleBin};
 use crate::file_actions::case_only_rename::CaseOnlyRename;
+use crate::file_actions::destination_policy::{self, ActionDestinationCheck};
 use crate::file_actions::errors;
 use crate::file_actions::journal::OperationJournal;
 use crate::file_actions::journal_line::{JournalDateTime, JournalEntry, JournalGroupMember};
 use crate::file_actions::recovery_check::{
     RecoveryFileCheck, RecoveryGroupMemberCheck, RecoveryPathStatus, RecoveryVerdict,
 };
+use crate::file_actions::service::is_inside_folder;
 use crate::file_actions::transaction::JournalTransaction;
 use crate::file_actions::undo::FileActionGate;
 use crate::model::{FileOperationType, JournalState};
 use crate::sync::{CancelToken, Canceled};
-use crate::text::dotnet_path::{get_directory_name, get_file_name};
+use crate::text::dotnet_path::{get_directory_name, get_file_name, get_full_path};
 
 fn is_move_or_copy(op_type: FileOperationType) -> bool {
     matches!(op_type, FileOperationType::Move | FileOperationType::Copy)
@@ -665,6 +667,7 @@ impl RecoveryRetryService {
                     }
                     _ => return Err(Self::plain_error(texts.core_recovery_destination_exists())),
                 };
+                self.refuse_escape_via_reparse_point(&member.source, destination)?;
                 // IsNullOrWhiteSpace here (IsNullOrEmpty on the single path).
                 if let Some(folder) = get_directory_name(destination) {
                     if !is_null_or_white_space(Some(&folder)) {
@@ -746,6 +749,7 @@ impl RecoveryRetryService {
         if !unchanged {
             return Err(Self::plain_error(self.texts.core_recovery_source_changed()));
         }
+        self.refuse_escape_via_reparse_point(source, destination)?;
         // IsNullOrEmpty here: a whitespace folder IS created.
         if let Some(folder) = get_directory_name(destination) {
             if !folder.is_empty() {
@@ -760,6 +764,27 @@ impl RecoveryRetryService {
             tx.verify_moved(fs, source, destination, errors::RETRY_VERIFY_FAILED)?;
         }
         Ok(true)
+    }
+
+    /// SEC-01 again at retry time (SECURITY-REVIEW-2026-12-03 `files-4`; C# does not repeat it): a subfolder of the photo
+    /// folder may have been swapped for a junction / symlink since the first run. The journal holds only the joined path, so
+    /// "relative destination" is read off it: a destination whose folder is textually inside the source's folder must still
+    /// resolve inside it, else the same coded error as the normal action (`DestinationOutsideSource`). Any other destination
+    /// (an absolute folder elsewhere, a rename, an undo back to the parent) is not checked.
+    fn refuse_escape_via_reparse_point(&self, source: &str, destination: &str) -> io::Result<()> {
+        let full_folder = |path: &str| get_full_path(&get_directory_name(path).unwrap_or_default()).ok();
+        // A path without a full folder cannot have been joined from a relative destination: left to the mutation itself.
+        let (Some(source_folder), Some(destination_folder)) = (full_folder(source), full_folder(destination)) else {
+            return Ok(());
+        };
+        if !is_inside_folder(&destination_folder, &source_folder) {
+            return Ok(());
+        }
+        match destination_policy::validate_no_escape_via_reparse_point(&source_folder, destination, &*self.file_system)
+        {
+            Ok(ActionDestinationCheck::Ok) => Ok(()),
+            _ => Err(self.coded_error(errors::DESTINATION_OUTSIDE_SOURCE)),
+        }
     }
 
     /// C# `CopyNewOrKeepLeftover` (RV-C03, R01a): `try_copy_new` returning `false` => an `io::Error` whose message is
