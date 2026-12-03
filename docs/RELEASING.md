@@ -17,9 +17,9 @@ The workflow is deliberately fail closed until a maintainer completes these inpu
 2. Replace the incomplete native TurboJPEG notice with reviewed complete 3.0.0 licence
    texts, including IJG/zlib, and review the LibRaw source offer. The synced third-party
    notices are adapted from read-only C# baseline `7eaee2a2` for Rust paths/exe name;
-   they do not purport to cover all Cargo crates. Supply the missing root LICENSE with
-   maintainer-approved copyright text. Cargo metadata declares MIT, but does not identify
-   a copyright owner. CompanyName/LegalCopyright resource fields remain omitted.
+   they do not purport to cover all Cargo crates. The application licence is the root
+   `LICENSE` (All Rights Reserved, owner-confirmed 2026-12-03); Cargo metadata declares
+   `LicenseRef-AllRightsReserved`. CompanyName/LegalCopyright resource fields remain omitted.
 3. Validate English and Vietnamese selection in the built release. Set each boolean in
    `native/release-review.json` to true only after its named review actually passes.
 4. Measure the first Rust release exe and record reviewed plausible min/max bounds and
