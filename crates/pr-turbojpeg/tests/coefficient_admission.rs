@@ -64,6 +64,19 @@ fn coefficient_bytes_a_short_length_segment_does_not_hide_the_frame() {
     assert_eq!(coefficient_buffer_bytes(&hostile, 800, 800), 3_840_000);
 }
 
+// More than 64 MiB of valid COM segments in front of the frame: the bytes are in memory, so the walk reaches it.
+#[test]
+fn coefficient_bytes_padding_segments_do_not_hide_the_frame() {
+    let comment = segment(0xFE, &[0; 65_533]);
+    let mut hostile = vec![0xFF, 0xD8];
+    for _ in 0..1030 {
+        hostile.extend_from_slice(&comment);
+    }
+    hostile.extend_from_slice(&jpeg(0xC2, 800, 800, &S444, 3)[2..]);
+    assert!(hostile.len() > 64 << 20);
+    assert_eq!(coefficient_buffer_bytes(&hostile, 800, 800), 3_840_000);
+}
+
 #[test]
 fn coefficient_bytes_never_panics_on_truncated_headers() {
     let full = jpeg(0xC2, 800, 800, &S420, 3);
