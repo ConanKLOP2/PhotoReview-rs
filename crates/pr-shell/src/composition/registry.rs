@@ -443,7 +443,7 @@ impl SharedServices {
         }))
     }
 
-    /// Registration 23 `FileHashService`: `FileHashService::with_seams(source_bytes_policy()?.cache().cloned(), file_system(), source_reader(), Arc::new(LocalizedTexts))`;
+    /// Registration 23 `FileHashService`: `FileHashService::with_seams(source_bytes_policy()?.cache().cloned(), file_system(), source_reader(), Arc::new(LocalizedTexts))` `.with_sha256(CngSha256Provider)`;
     /// `Err` for `InvalidCapacity` (impossible) and for a `source_bytes_policy` error.
     pub fn file_hash_service(&self) -> Result<Arc<FileHashService>, RegistryError> {
         self.inner.file_hash_service.get_or_try_init(|| {
@@ -453,7 +453,10 @@ impl SharedServices {
                 self.source_reader(),
                 Arc::new(super::texts::LocalizedTexts),
             )
-            .map(Arc::new)
+            .map(|service| {
+                // Windows CNG, the implementation behind C# `SHA256`.
+                Arc::new(service.with_sha256(Arc::new(pr_platform_win::cng_sha256::CngSha256Provider)))
+            })
             .map_err(|error| RegistryError {
                 service: "file_hash_service",
                 message: error.to_string(),
