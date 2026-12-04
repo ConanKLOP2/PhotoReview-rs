@@ -76,6 +76,11 @@ impl Hresult {
     pub fn succeeded(self) -> bool {
         self.0 >= 0
     }
+
+    /// The system description of the code (the text a warning shows for a failed file picker).
+    pub fn message(self) -> String {
+        windows::core::Error::from_hresult(windows::core::HRESULT(self.0)).message()
+    }
 }
 
 impl fmt::Display for Hresult {

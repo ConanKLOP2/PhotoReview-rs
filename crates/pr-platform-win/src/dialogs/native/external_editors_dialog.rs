@@ -502,9 +502,11 @@ impl ExternalEditorsContent {
         ) {
             Ok(path) => path,
             Err(error) => {
-                let message = windows::core::Error::from_hresult(windows::core::HRESULT(error.0)).message();
-                self.warnings
-                    .show_warning(dialog.hwnd(), &tr::dialog_settings_open_failed_title(), &message);
+                self.warnings.show_warning(
+                    dialog.hwnd(),
+                    &tr::dialog_settings_open_failed_title(),
+                    &error.message(),
+                );
                 None
             }
         }

@@ -135,7 +135,10 @@ jobs:
               'startup_early_decode_native',
               # Added 2026-12-04 (UI coverage gap): the whole shell on WARP; each test runs in a child process with its own data root
               # and instance prefix, and a temp-folder Recycle Bin.
-              'ui_smoke_overlay', 'ui_smoke_viewing')
+              'ui_smoke_overlay', 'ui_smoke_viewing',
+              # Added 2026-12-05 (P-488), green on a local desktop, unconfirmed on a runner until one night: the production external editor
+              # windows (test-owned modal dialogs on the runner's desktop, fake file picker, TempRoot settings, no program is started).
+              'startup_external_editors')
           }
           $failed = @()
           foreach ($crate in $plan.Keys) {

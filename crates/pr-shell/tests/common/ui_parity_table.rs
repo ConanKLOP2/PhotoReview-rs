@@ -130,7 +130,7 @@ pub const PARITY_ROWS: &[ParityRow] = &[
     row("C-11", "Context menu: Zoom submenu", &["pr-app:menus_zoom_rules", "pr-platform-win:shell_menus_e2e", "pr-platform-win:shell_menus_owner_draw"], &[], Gate::Native),
     row("C-12", "Preset or Custom selection", &["pr-app:menus_zoom_rules", "pr-platform-win:shell_menus_e2e"], &[], Gate::Native),
     row("C-13", "Context menu: Open folder / Next folder / Previous folder", &["pr-platform-win:shell_menus_controller", "pr-core:settings_context_menu", "pr-platform-win:shell_menus_e2e"], &[], Gate::Native),
-    row("C-14", "Context menu: Open in external editor", &["pr-platform-win:shell_menus_controller", "pr-app:viewmodels_main_commands"], &[], Gate::Pending("P-44: the external-editor settings and dialog are the unit group W8-18x; the menu item is proven by 14e")),
+    row("C-14", "Context menu: Open in external editor", &["pr-platform-win:shell_menus_controller", "pr-app:viewmodels_main_commands", "pr-shell:startup_external_editors"], &[], Gate::Native),
     row("C-15", "Context menu: Settings", &["pr-platform-win:shell_menus_controller", "pr-platform-win:shell_menus_e2e"], &[], Gate::Native),
     row("C-16", "Context menu separator rules", &["pr-platform-win:shell_menus_controller", "pr-core:settings_context_menu"], &[], Gate::Pure),
     row("C-17", "Status panel: View list (skipped files)", &["pr-app:overlay_status_toolbar", "pr-platform-win:dialogs_secondary_window_port", "pr-platform-win:dialogs_native_list_dialog"], &[SECONDARY], Gate::Native),
