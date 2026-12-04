@@ -322,7 +322,7 @@ impl MainWindowInner {
             }
         }
         if matches!(result, PresentResult::DeviceRecreated | PresentResult::Failed) {
-            // Device lost: the cache cleared itself; the next tick redraws (the image uploads again from its PixelBuffer).
+            // Device lost: the cache cleared itself (subscribed in `attach_renderer`); the next tick redraws (the image uploads again from its PixelBuffer).
             self.window.invalidate();
             if result == PresentResult::Failed {
                 return;

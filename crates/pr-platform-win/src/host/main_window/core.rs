@@ -1226,8 +1226,9 @@ impl MainWindow {
     /// C# `AttachRenderer(factory)`: once, after the window has an HWND. Order: not disposed (else `Disposed`), not attached (else
     /// `RendererAlreadyAttached`); `RenderSurfaceOptions { prefer_warp }`; surface from the hook or `D2dRenderSurface::create_window_surface(hwnd, ..)`;
     /// marks `d3dDeviceReady` and `swapChainReady` (both, once); if the client size is positive and differs from the surface, `surface.resize(w, h,
-    /// dpi_scale)`; store the surface; `cache = D2dGpuImageCache::new(ResourcesBitmapDevice::new(surface.resources()), DispatcherStripeScheduler, surface
-    /// pixel size)`; `attach_viewing()`; `window.set_surface_ready(true)`.
+    /// dpi_scale)`; `cache = D2dGpuImageCache::new(ResourcesBitmapDevice::new(surface.resources()), DispatcherStripeScheduler, surface pixel size)`; the
+    /// cache's device adapter subscribes to the surface (`attach_to_surface`, the C# `GpuImageCache` ctor `surface.DeviceRecreated += OnDeviceRecreated`),
+    /// so every device recreation clears the cache; store the surface and the cache; `attach_viewing()`; `window.set_surface_ready(true)`.
     pub fn attach_renderer(&self, factory: Option<&dyn RenderSurfaceFactoryHook>) -> Result<(), MainWindowError> {
         let inner = &*self.inner;
         if inner.disposed.get() {
@@ -1261,16 +1262,22 @@ impl MainWindow {
             dispatcher: inner.dispatcher.clone(),
             window: inner.id,
         });
-        let cache = D2dGpuImageCache::new(device, scheduler, surface.pixel_width(), surface.pixel_height()).map_err(
-            |error| {
-                inner
-                    .log
-                    .error("The GPU image cache could not be created", Some(&error));
-                MainWindowError::Render(RenderFault::InvalidOperation {
-                    message: "The GPU image cache could not be created.",
-                })
-            },
-        )?;
+        let cache = D2dGpuImageCache::new(
+            Rc::clone(&device),
+            scheduler,
+            surface.pixel_width(),
+            surface.pixel_height(),
+        )
+        .map_err(|error| {
+            inner
+                .log
+                .error("The GPU image cache could not be created", Some(&error));
+            MainWindowError::Render(RenderFault::InvalidOperation {
+                message: "The GPU image cache could not be created.",
+            })
+        })?;
+        // C# `GpuImageCache` ctor: `surface.DeviceRecreated += OnDeviceRecreated`. No unsubscribe: the surface holds only a `Weak` to the adapter.
+        device.attach_to_surface(&mut surface);
         *inner.surface.borrow_mut() = Some(surface);
         *inner.cache.borrow_mut() = Some(Rc::new(cache));
         inner.attach_viewing();
