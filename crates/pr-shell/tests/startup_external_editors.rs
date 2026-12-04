@@ -20,8 +20,11 @@ use pr_platform_win::dialogs::action_profiles::{DialogWarningSink, FileFilterTex
 use pr_platform_win::dialogs::dialog_service::SecondaryWindowPort;
 use pr_platform_win::dialogs::file_dialog::{FileDialogFilter, ShellFileDialog};
 use pr_platform_win::dialogs::folder_dialog::NativeShellFolderDialog;
+use pr_platform_win::dialogs::native::controls::basic::ListBoxControl;
 use pr_platform_win::dialogs::native::dialog::{ID_CANCEL, ID_OK, NativeDialog};
-use pr_platform_win::dialogs::native::external_editors_dialog::{ExternalEditorsEdit, LIST_HEADER_ID};
+use pr_platform_win::dialogs::native::external_editors_dialog::{
+    ExternalEditorsEdit, LIST_HEADER_ID, LIST_ID, REMOVE_ID,
+};
 use pr_platform_win::dialogs::native::list_dialog::ListDialogContent;
 use pr_platform_win::dialogs::secondary_window_port::{
     PortOptions, ReadyHook, SecondaryWindowDialogs, Win32SecondaryWindowPort,
@@ -335,6 +338,9 @@ fn rig(picker: Rc<Picker>) -> Rig {
         s.set(s.get() + 1);
         if a.get() == ID_OK {
             assert!(ui_driver::post_command(dialog.hwnd(), 1));
+            // Hang guard: a refused OK (blank name, lost selection) keeps the window open, so cancel is queued behind it and the test fails instead of
+            // waiting forever. After an accepted OK the window is gone and the first result stands.
+            assert!(ui_driver::post_command(dialog.hwnd(), 2));
         } else {
             dialog.end_modal(ID_CANCEL);
         }
@@ -457,7 +463,19 @@ fn settings_store(root: &Path) -> Arc<SettingsStore> {
     store
 }
 
-// C#: Win32SecondaryWindowPort.ShowSettings (`ShowExternalEditors`): "Manage editors..." in the production Settings window opens the manager on top of it.
+/// What the nested manager showed when it opened.
+#[derive(Debug, PartialEq, Eq)]
+struct ShownManager {
+    owned_by_settings: bool,
+    settings_disabled: bool,
+    header: String,
+    /// (row text, badge) of every list row.
+    rows: Vec<(String, Option<String>)>,
+    selected: i32,
+}
+
+// C#: Win32SecondaryWindowPort.ShowSettings (`ShowExternalEditors`): "Manage editors..." in the production Settings window opens the manager on top of it,
+// and what Apply answers there reaches the Files page and is saved by Settings.
 #[test]
 #[ignore = "native: creates test-owned modal windows"]
 fn production_settings_manage_editors_opens_the_manager_over_settings() {
@@ -472,23 +490,34 @@ fn production_settings_manage_editors_opens_the_manager_over_settings() {
     let warnings = Rc::new(Warnings::default());
     let dispatcher = Win32UiDispatcher::new(Arc::new(NullLog)).unwrap();
     let settings_window = Rc::new(Cell::new(0));
-    // (is the window owned by Settings, is Settings disabled, the list header text)
-    let child = Rc::new(RefCell::new(Vec::<(bool, bool, String)>::new()));
+    let child = Rc::new(RefCell::new(Vec::<ShownManager>::new()));
     let (parent, seen) = (settings_window.clone(), child.clone());
     let ready: ReadyHook = Rc::new(move |dialog: &NativeDialog| {
         if parent.get() == 0 {
             parent.set(dialog.hwnd());
-            // Handled in order by the Settings loop. Before the wiring the manage command only warns and the cancel closes Settings (no hang). With the
-            // wiring the manage command runs the nested manager, whose hook ends it at once, and the cancel is handled after it returned.
+            // Handled in order by the Settings loop: manage, Save, cancel. The manage command runs the nested manager, whose hook finishes it before its loop
+            // starts, so Save runs after it returned. The cancel only matters when Save is refused (no hang).
             assert!(ui_driver::post_command(dialog.hwnd(), manage));
+            assert!(ui_driver::post_command(dialog.hwnd(), 1));
             assert!(ui_driver::post_command(dialog.hwnd(), 2));
         } else {
-            seen.borrow_mut().push((
-                ui_driver::first_window_owned_by(parent.get()) == Some(dialog.hwnd()),
-                !ui_driver::is_window_enabled(parent.get()),
-                dialog.get_item_text(LIST_HEADER_ID),
-            ));
-            dialog.end_modal(ID_CANCEL);
+            let list = dialog.item(LIST_ID);
+            seen.borrow_mut().push(ShownManager {
+                owned_by_settings: ui_driver::first_window_owned_by(parent.get()) == Some(dialog.hwnd()),
+                settings_disabled: !ui_driver::is_window_enabled(parent.get()),
+                header: dialog.get_item_text(LIST_HEADER_ID),
+                rows: (0..ListBoxControl::count(list))
+                    .map(|index| {
+                        let row = dialog.content().list_item_text(dialog, LIST_ID, index);
+                        (row.text, row.badge)
+                    })
+                    .collect(),
+                selected: ListBoxControl::selected_index(list),
+            });
+            // Remove the selected default editor, then Apply: both the list and the default change.
+            assert!(dialog.content().on_command(dialog, REMOVE_ID, 0));
+            let applied = dialog.content().on_ok(dialog);
+            dialog.end_modal(if applied { ID_OK } else { ID_CANCEL });
         }
     });
     let port = Win32SecondaryWindowPort::new(
@@ -505,11 +534,30 @@ fn production_settings_manage_editors_opens_the_manager_over_settings() {
         },
     );
 
-    assert!(!port.show_settings(dispatcher.message_window(), SettingsTarget::ExternalEditor));
+    assert!(
+        port.show_settings(dispatcher.message_window(), SettingsTarget::ExternalEditor),
+        "Settings saved"
+    );
 
     assert_ne!(settings_window.get(), 0, "Settings was shown");
     assert!(warnings.0.borrow().is_empty(), "{:?}", warnings.0.borrow());
-    assert_eq!(*child.borrow(), [(true, true, tr::external_editors_list_header())]);
+    let list = two_editors();
+    assert_eq!(
+        *child.borrow(),
+        [ShownManager {
+            owned_by_settings: true,
+            settings_disabled: true,
+            header: tr::external_editors_list_header(),
+            rows: vec![
+                (list[0].display_name(), None),
+                (list[1].display_name(), Some(tr::external_editors_default_badge())),
+            ],
+            selected: 1,
+        }]
+    );
     assert_eq!(port.open_count(), 0);
-    assert_eq!(store.current().external_editors, two_editors());
+    let saved = store.current();
+    assert_eq!(saved.external_editors, list[..1]);
+    assert_eq!(saved.default_external_editor_id, "a");
+    assert_eq!(saved.external_editor_path, list[0].path);
 }
