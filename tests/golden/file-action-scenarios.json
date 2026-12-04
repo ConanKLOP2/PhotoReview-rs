@@ -1,6 +1,6 @@
 {
   "generator": "oracle-cs file-action-scenarios",
-  "csharp_commit": "7eaee2a2b071c7ca05291c86fb78a347f9e6a15f",
+  "csharp_commit": "3bc96faee267df7bf014c4b016b376502e17b59d",
   "cases": [
     {
       "name": "single-move-ok",
@@ -6758,7 +6758,7 @@
               "permanent": false,
               "completed": false,
               "conflict": false,
-              "error": "Could not find file 'C:\\photos\\IMG_0001.JPG'.",
+              "error": "The source does not exist: C:\\photos\\IMG_0001.JPG",
               "source_exists": true,
               "destination_exists": false,
               "state_known": true
@@ -6771,13 +6771,13 @@
               "permanent": false,
               "completed": false,
               "conflict": false,
-              "error": "Could not find file 'C:\\photos\\IMG_0001.JPG'.",
+              "error": "The source does not exist: C:\\photos\\IMG_0001.JPG",
               "source_exists": true,
               "destination_exists": false,
               "state_known": true
             }
           ],
-          "error": "Could not find file 'C:\\photos\\IMG_0001.JPG'.",
+          "error": "The source does not exist: C:\\photos\\IMG_0001.JPG",
           "journal_persisted": true,
           "journal_error": null,
           "permanently_deleted": false,
@@ -6802,7 +6802,6 @@
         "trace": [
           "mkdir:C:\\photos\\sel",
           "append",
-          "move:C:\\photos\\IMG_0001.JPG",
           "move:C:\\photos\\IMG_0001.JPG",
           "move:C:\\photos\\sel\\IMG_0001.JPG",
           "append"

@@ -363,6 +363,7 @@ static partial class Commands
             var undo = new UndoService(journal, fs, bin, gate, moveOverride, undoClock);
 
             var stepsOut = new JsonArray();
+            InProgressGate.Lease? held = null; // gate_begin .. gate_end
             foreach (var stepNode in c["steps"]!.AsArray())
             {
                 var step = stepNode!.AsObject();
@@ -387,8 +388,12 @@ static partial class Commands
                     case "undo_last": stepResult = W305Result(undo.UndoLastAsync().GetAwaiter().GetResult()); break;
                     case "undo_move": stepResult = W305Result(undo.UndoMoveAsync().GetAwaiter().GetResult()); break;
                     case "push_history": undo.MoveHistory.Push((step["source"]!.GetValue<string>(), step["destination"]!.GetValue<string>())); break;
-                    case "gate_begin": stepResult = new JsonObject { ["began"] = gate?.TryBegin() ?? undo.TryBegin() }; break;
-                    case "gate_end": if (gate is not null) gate.End(); else undo.End(); break;
+                    case "gate_begin":
+                        var lease = gate is not null ? gate.TryBegin() : undo.TryBegin(); // C# #544: a lease, null = busy
+                        if (lease is not null) held = lease;
+                        stepResult = new JsonObject { ["began"] = lease is not null };
+                        break;
+                    case "gate_end": held?.Dispose(); held = null; break;
                     case "fs": Run(step["actions"]!.AsArray()); break;
                     case "set_bin": SetBin(step["bin"]); break;
                     default: throw new ArgumentException("unknown op " + step["op"]);

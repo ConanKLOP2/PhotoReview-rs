@@ -396,7 +396,7 @@ static partial class Commands
             var gateMode = c["gate"]?.GetValue<string>() ?? "none";
             FileActionService? gate = gateMode == "none" ? null
                 : new FileActionService(journal, fs, serviceClock, bin ?? new W306Bin(world, new JsonObject()));
-            if (gateMode == "held" && !gate!.TryBegin()) throw new InvalidOperationException("gate");
+            if (gateMode == "held" && gate!.TryBegin() is null) throw new InvalidOperationException("gate");
             var service = new RecoveryRetryService(journal, fs, serviceClock, bin, allow, gate);
 
             world.Ops.Clear();

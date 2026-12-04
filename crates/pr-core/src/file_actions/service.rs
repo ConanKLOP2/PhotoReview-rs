@@ -482,6 +482,9 @@ impl FileActionService {
                     .insert(JournalTransaction::new(&self.journal, &*self.clock, prepared, None));
                 tx.begin()?;
 
+                // C# #545 (RP-MUTATE-RESTAT-01): re-check the preflight fingerprint right before the mutation.
+                self.verify_source_unchanged(source, Some(&destination_path), run.source_size, run.source_last_write)?;
+
                 let source_path = Path::new(source);
                 let target = Path::new(&destination_path);
                 if request.operation == FileOperationType::Copy {
@@ -907,6 +910,16 @@ impl FileActionService {
         // G7: members in manifest order.
         for member in &run.manifest {
             cancel.check()?;
+            // C# #545 (RP-MUTATE-RESTAT-01): the manifest holds the preflight fingerprint; a member replaced or removed
+            // since then is not moved or copied. Checked before it counts as in flight.
+            if matches!(operation, FileOperationType::Move | FileOperationType::Copy) {
+                self.verify_source_unchanged(
+                    &member.source,
+                    member.destination.as_deref(),
+                    member.size,
+                    member.last_write_utc.value,
+                )?;
+            }
             run.in_flight = Some(member.clone());
             run.proof = CopyCreationProof::new();
             let source = Path::new(&member.source);
@@ -1241,6 +1254,24 @@ impl FileActionService {
             }
         }
         stuck
+    }
+
+    /// C# `VerifySourceUnchanged` (#545): the source is still exactly the file the preflight saw (size and write time,
+    /// same volume, so an exact compare). Missing is the usual source-missing error, a different file the coded
+    /// `VERIFY_SIZE_CHANGED`. Fails before anything is mutated.
+    fn verify_source_unchanged(
+        &self,
+        source: &str,
+        destination: Option<&str>,
+        size: i64,
+        last_write_utc: DateTimeUtc,
+    ) -> io::Result<()> {
+        let stat =
+            CaseOnlyRename::stat_as(&*self.fs, source, destination)?.ok_or_else(|| self.source_missing(source))?;
+        if !length_is(&stat, size) || stat.last_write_utc != last_write_utc {
+            return Err(self.coded_error(errors::VERIFY_SIZE_CHANGED));
+        }
+        Ok(())
     }
 
     /// C# `VerifyGroupDestination` (lines 435-439): `destination` is `None` or its length differs from `member.size`
