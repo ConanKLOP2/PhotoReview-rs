@@ -256,11 +256,13 @@ fn dpi_change_of_a_resizable_dialog_takes_the_suggested_rectangle() {
         c.resizable.set(true);
         let d = NativeDialog::new(c);
         show_on_owner(&d, |d, _| {
+            // 700 px high: Windows caps a window at about the screen height (788 px on the nightly runner), and a
+            // taller suggestion comes back clipped.
             let mut suggested = Rect {
                 left: 200,
                 top: 200,
                 right: 1200,
-                bottom: 1000,
+                bottom: 900,
             };
             send(
                 d.hwnd(),
