@@ -1,6 +1,6 @@
 # Sync ledger (C# → Rust)
 
-**Current spec baseline:** C# `master` at `6b14662f` (full `6b14662f7ee46d495cededcf186929a25b8e5e8b`, after #551), version line 2.0.N.
+**Current spec baseline:** C# `master` at `506dbeb0` (full `506dbeb0e4cc3cec7181dfde791c0e5c326b058b`, after #541), version line 2.0.N.
 Assets synced from that commit: see `assets/SYNC-MANIFEST.txt`. Goldens: see "Oracle diff, 5e5a9ce5 to 6b14662f"; a golden keeps its old `csharp_commit` when its cases are unchanged.
 
 ## How to advance the baseline
@@ -50,6 +50,8 @@ Assets synced from that commit: see `assets/SYNC-MANIFEST.txt`. Goldens: see "Or
 | `d6899e69` (#549) | Release ships the Native AOT exe with a framework-dependent fallback | Packaging (C#) | N/A | — |
 | `3bc96fae` (#550) | CI and release builds no longer stamped `.dirty` | No (C# build) | N/A | — |
 | `6b14662f` (#551) | Dead code and redundant comments removed (among others `ArrowPanRule`, `PixelAreaResampler`, `Shcore`, unused interop types, `SettingsDialog.IsControlVisible`); nine unused catalog keys `settings.show{Folder,Zoom,Recycle}MenuItem*` removed | No | Catalogs and manifest synced (no Rust reference to the keys); Rust code kept. Oracle drivers `W5-14a`, `W8-19k` adapted | this PR |
+| `ff7e03aa` (#552) | Tests only: `FileActionDataSafetyMutationTests` (data-safety gaps found by mutation testing of FileActions) | No (C# tests) | Tests ported (`file_actions_data_safety_mutation`, 19 tests); all pass on unchanged Rust production code | this PR |
+| `506dbeb0` (#541) | CI: `actions/setup-dotnet` bumped in the workflows | No (C# CI) | N/A. `tools/sync-from-csharp.ps1 -Commit 506dbeb0` changes only the commit line of `assets/SYNC-MANIFEST.txt` (the script's emptying of the Rust-generated fixtures under `tests/fixtures/` was undone); the range `6b14662f..506dbeb0` touches no C# production or oracle code, so the oracle was not run | this PR |
 
 ## G-INPUT input-scripts (note, 2026-10-29)
 
