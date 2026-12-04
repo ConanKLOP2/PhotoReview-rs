@@ -1,6 +1,6 @@
 {
   "generator": "oracle-cs l10n-generator",
-  "csharp_commit": "5e5a9ce5881a8afdf5f71895ba1c257e83d4a211",
+  "csharp_commit": "6b14662f7ee46d495cededcf186929a25b8e5e8b",
   "cases": [
     {
       "id": "shipped-en-json-assets-languages",
@@ -3174,18 +3174,6 @@
           "key": "settings.group.contextMenu"
         },
         {
-          "ident": "SettingsShowFolderMenuItemsLabel",
-          "key": "settings.showFolderMenuItems.label"
-        },
-        {
-          "ident": "SettingsShowFolderMenuItemsAutomationName",
-          "key": "settings.showFolderMenuItems.automationName"
-        },
-        {
-          "ident": "SettingsShowFolderMenuItemsHint",
-          "key": "settings.showFolderMenuItems.hint"
-        },
-        {
           "ident": "SettingsKeyboardZoomStepPercentLabel",
           "key": "settings.keyboardZoomStepPercent.label"
         },
@@ -3272,30 +3260,6 @@
         {
           "ident": "SettingsImportSettings",
           "key": "settings.importSettings"
-        },
-        {
-          "ident": "SettingsShowZoomMenuItemsLabel",
-          "key": "settings.showZoomMenuItems.label"
-        },
-        {
-          "ident": "SettingsShowZoomMenuItemsAutomationName",
-          "key": "settings.showZoomMenuItems.automationName"
-        },
-        {
-          "ident": "SettingsShowZoomMenuItemsHint",
-          "key": "settings.showZoomMenuItems.hint"
-        },
-        {
-          "ident": "SettingsShowRecycleMenuItemLabel",
-          "key": "settings.showRecycleMenuItem.label"
-        },
-        {
-          "ident": "SettingsShowRecycleMenuItemAutomationName",
-          "key": "settings.showRecycleMenuItem.automationName"
-        },
-        {
-          "ident": "SettingsShowRecycleMenuItemHint",
-          "key": "settings.showRecycleMenuItem.hint"
         },
         {
           "ident": "CoreRecoveryAlreadyHandled",
@@ -9202,24 +9166,6 @@
           "params": []
         },
         {
-          "ident": "SettingsShowFolderMenuItemsLabel",
-          "kind": "simple",
-          "key": "settings.showFolderMenuItems.label",
-          "params": []
-        },
-        {
-          "ident": "SettingsShowFolderMenuItemsAutomationName",
-          "kind": "simple",
-          "key": "settings.showFolderMenuItems.automationName",
-          "params": []
-        },
-        {
-          "ident": "SettingsShowFolderMenuItemsHint",
-          "kind": "simple",
-          "key": "settings.showFolderMenuItems.hint",
-          "params": []
-        },
-        {
           "ident": "SettingsKeyboardZoomStepPercentLabel",
           "kind": "simple",
           "key": "settings.keyboardZoomStepPercent.label",
@@ -9346,42 +9292,6 @@
           "ident": "SettingsImportSettings",
           "kind": "simple",
           "key": "settings.importSettings",
-          "params": []
-        },
-        {
-          "ident": "SettingsShowZoomMenuItemsLabel",
-          "kind": "simple",
-          "key": "settings.showZoomMenuItems.label",
-          "params": []
-        },
-        {
-          "ident": "SettingsShowZoomMenuItemsAutomationName",
-          "kind": "simple",
-          "key": "settings.showZoomMenuItems.automationName",
-          "params": []
-        },
-        {
-          "ident": "SettingsShowZoomMenuItemsHint",
-          "kind": "simple",
-          "key": "settings.showZoomMenuItems.hint",
-          "params": []
-        },
-        {
-          "ident": "SettingsShowRecycleMenuItemLabel",
-          "kind": "simple",
-          "key": "settings.showRecycleMenuItem.label",
-          "params": []
-        },
-        {
-          "ident": "SettingsShowRecycleMenuItemAutomationName",
-          "kind": "simple",
-          "key": "settings.showRecycleMenuItem.automationName",
-          "params": []
-        },
-        {
-          "ident": "SettingsShowRecycleMenuItemHint",
-          "kind": "simple",
-          "key": "settings.showRecycleMenuItem.hint",
           "params": []
         },
         {

@@ -22,6 +22,15 @@ using System.Text.Json.Nodes;
 
 static partial class Commands
 {
+    // `SettingsDialog.IsControlVisible`, removed in C# #551 (only tests used it): same rule, read from the same fields.
+    private static bool W819kIsVisible(object dialog, int id)
+    {
+        var groups = (IDictionary)W819jGet(dialog, "_groupsById")!;
+        return groups.Contains(id)
+            ? (bool)W819jGet(groups[id]!, "Visible")!
+            : !((HashSet<int>)W819jGet(dialog, "_hidden")!).Contains(id);
+    }
+
     public static JsonArray W819kSettingsDialogStateCases(JsonObject inputs)
     {
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
@@ -96,10 +105,10 @@ static partial class Commands
                                 W819jCall(d, "SetControlVisible", groupIds[op["group"]!.GetValue<int>()], op["visible"]!.GetValue<bool>());
                                 break;
                             case "is":
-                                values.Add((bool)W819jCall(d, "IsControlVisible", op["id"]!.GetValue<int>())!);
+                                values.Add(W819kIsVisible(d, op["id"]!.GetValue<int>()));
                                 break;
                             case "is_group":
-                                values.Add((bool)W819jCall(d, "IsControlVisible", groupIds[op["group"]!.GetValue<int>()])!);
+                                values.Add(W819kIsVisible(d, groupIds[op["group"]!.GetValue<int>()]));
                                 break;
                             default:
                                 throw new InvalidOperationException("unknown visibility op");

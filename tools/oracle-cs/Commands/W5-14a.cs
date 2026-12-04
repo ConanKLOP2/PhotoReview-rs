@@ -22,7 +22,7 @@ using PhotoReview.Imaging.Pixels;
 // A failed case reports only name/ok/error (no output fields).
 static partial class Commands
 {
-    private static readonly MethodInfo W514aResize = Type
+    private static MethodInfo W514aResize => Type // lazy: the class was removed in C# #551
         .GetType("PhotoReview.Imaging.TurboJpeg.PixelAreaResampler, PhotoReview.Imaging.TurboJpeg", throwOnError: true)!
         .GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Static)!;
 
