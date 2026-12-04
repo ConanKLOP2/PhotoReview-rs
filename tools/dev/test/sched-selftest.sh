@@ -7,8 +7,8 @@ fails=0
 check() { if [ "$1" = "$2" ]; then echo "PASS: $3"; else echo "FAIL: $3 expected=$2 actual=$1"; fails=$((fails+1)); fi; }
 trap 'rm -rf "$T"' EXIT
 export SCHED_STATE_DIR="$T/slots" USAGE_SCRIPT="$T/usage" CODEX_RUN="$T/run"
-export CALLS="$T/calls" USAGE_STATE="$T/usage-state" ACTIVE="$T/active"
-export QUOTA_SLEEP_OVERRIDE=1 SLOT_SLEEP_OVERRIDE=1 CALL_TIMEOUT=10
+export T CALLS="$T/calls" USAGE_STATE="$T/usage-state" ACTIVE="$T/active"
+export QUOTA_SLEEP_OVERRIDE=1 SLOT_SLEEP_OVERRIDE=1 CALL_TIMEOUT=60
 cat > "$USAGE_SCRIPT" <<'EOF'
 #!/usr/bin/env bash
 if [ "${WEEK:-0}" -ge 95 ]; then
@@ -42,10 +42,15 @@ case "${MODE:-ok}" in
  serial)
   if ! (set -o noclobber; : > "$ACTIVE") 2>/dev/null; then echo overlap >> "$CALLS"; exit 44; fi
   echo start >> "$CALLS"
-  sleep 1
+  # Keep the slot until the other lane has reported that it waits (bounded).
+  i=0; while ! grep -qs 'waiting for a lane slot' "$T/o1.log" "$T/o2.log" && [ "$i" -lt 150 ]; do sleep 0.1; i=$((i+1)); done
   echo end >> "$CALLS"; rm -f "$ACTIVE";;
  hold)
-  sleep 3;;
+  sleep 30;;
+ term)
+  # Records, when told to stop, whether the lane still holds its slot.
+  trap 'if [ -f "$SCHED_STATE_DIR/slot-1.lock" ]; then echo held; else echo released; fi > "$T/at-term"; kill "$s" 2>/dev/null; exit 1' TERM
+  sleep 30 & s=$!; : > "$T/ready"; wait "$s";;
  steal)
   printf '%s\n' "$FOREIGN" other 0 > "$SCHED_STATE_DIR/slot-1.lock";;
  failure) echo 'sandbox failure' >&2; exit 7;;
@@ -56,10 +61,11 @@ echo '{"type":"turn.completed","usage":{}}'
 printf 'done\n' > "$3"
 EOF
 printf prompt > "$T/prompt"
-run() { timeout 25 bash "$SCHED" run "$T/wt" "$T/prompt" "$T/$1" > "$T/$1.log" 2>&1; }
+# The timeout only guards against a hang; it is wide because a loaded Windows machine is slow.
+run() { timeout 120 bash "$SCHED" run "$T/wt" "$T/prompt" "$T/$1" > "$T/$1.log" 2>&1; }
 : > "$CALLS"
-MODE=serial MAX_LANES=1 run o1 & p1=$!
-MODE=serial MAX_LANES=1 run o2 & p2=$!
+MODE=serial MAX_LANES=1 CALL_TIMEOUT=60 run o1 & p1=$!
+MODE=serial MAX_LANES=1 CALL_TIMEOUT=60 run o2 & p2=$!
 wait "$p1"; check "$?" 0 'lane one exits ok'
 wait "$p2"; check "$?" 0 'lane two exits ok'
 events=$(grep -E '^(start|end|overlap)$' "$CALLS" | tr '\n' ' ')
@@ -90,8 +96,11 @@ check "$(wc -l < "$CALLS")" 0 'weekly quota never calls Codex'
 echo 99999999 > "$SCHED_STATE_DIR/slot-1.lock"
 MAX_LANES=1 MODE=ok run o7; check "$?" 0 'dead-pid slot reclaimed by acquire'
 check "$(find "$SCHED_STATE_DIR" -name 'slot-*' | wc -l)" 0 'completed call releases reclaimed slot'
+# Waits (bounded) until a command succeeds.
+until_ok() { i=0; while ! "$@" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i+1)); done; "$@" 2>/dev/null; }
 # env resets SIGINT disposition before bash, unlike a bare asynchronous bash.
-MODE=hold HEARTBEAT_SECONDS=0.1 timeout --preserve-status -s INT 2 env --default-signal=INT bash "$SCHED" run "$T/wt" "$T/prompt" "$T/o8" > "$T/o8.log" 2>&1
+MODE=hold HEARTBEAT_SECONDS=0.1 CALL_TIMEOUT=60 env --default-signal=INT bash "$SCHED" run "$T/wt" "$T/prompt" "$T/o8" > "$T/o8.log" 2>&1 & lane=$!
+until_ok grep -q heartbeat "$T/o8.log"; kill -INT "$lane"; wait "$lane"
 check "$?" 130 'actual SIGINT exits 130'
 check "$(find "$SCHED_STATE_DIR" -name 'slot-*' | wc -l)" 0 'SIGINT releases slot'
 grep -q heartbeat "$T/o8.log"; check "$?" 0 'heartbeat emitted during active call'
@@ -103,6 +112,12 @@ MODE=failure run o11; check "$?" 1 'ordinary CLI error fails'
 grep -q 'SCHED: failed rc=7' "$T/o11.log"; check "$?" 0 'non-quota error never reported ok'
 check "$(cat "$T/o11.err")" 'sandbox failure' 'stderr captured separately'
 MODE=stderr run o12; check "$?" 0 'quota errors on stderr also resume'
+MODE=term CALL_TIMEOUT=60 bash "$SCHED" run "$T/wt" "$T/prompt" "$T/o13" > "$T/o13.log" 2>&1 & lane=$!
+until_ok test -f "$T/ready"; kill -TERM "$lane"; wait "$lane"
+check "$?" 143 'SIGTERM exits 143'
+check "$(cat "$T/at-term")" held 'slot stays held until the call is told to stop'
+check "$(find "$SCHED_STATE_DIR" -name 'slot-*' | wc -l)" 0 'SIGTERM releases slot'
+
 # --- slot lock ---
 S="$SCHED_STATE_DIR"; L="$S/slot-1.lock"
 slots() { find "$S" -name 'slot-*' | wc -l; }
@@ -149,6 +164,54 @@ grep -q "^slot 2: pid=$$ alive=yes .*worktree=wt-live" "$T/status.log"; check "$
 grep -q "^slot 3: pid=? alive=yes" "$T/status.log"; check "$?" 0 'status counts a fresh empty slot as held'
 bash "$SCHED" clean > "$T/clean.log" 2>&1; check "$?" 0 'clean exits ok'
 check "$(cd "$S" && ls | tr '\n' ' ')" 'slot-2.lock slot-3.lock ' 'clean keeps only held slots'
+
+
+# The slot changes hands between the first look and the reap guard: the re-check keeps it.
+rm -f "$S"/*; mkdir -p "$T/shim-date" "$T/shim-find" "$T/shim-rm"
+REAL_DATE=$(command -v date); REAL_FIND=$(command -v find); REAL_RM=$(command -v rm)
+export LIVE=$$
+cat > "$T/shim-date/date" <<EOF
+#!/usr/bin/env bash
+[ -f "\$SCHED_STATE_DIR/clean.lock" ] && printf '%s\n' "\$LIVE" new 0 > "\$SCHED_STATE_DIR/slot-1.lock"
+exec "$REAL_DATE" "\$@"
+EOF
+# A guard changes hands while it is being judged: it is read again before the verdict.
+cat > "$T/shim-find/find" <<EOF
+#!/usr/bin/env bash
+out=\$("$REAL_FIND" "\$@")
+case "\$1" in *.reap) printf '%s\n' "\$LIVE" > "\$1";; esac
+printf '%s\n' "\$out"
+EOF
+# TERM arrives while the reap guard is held.
+cat > "$T/shim-rm/rm" <<EOF
+#!/usr/bin/env bash
+"$REAL_RM" "\$@"
+case "\${!#}" in */slot-1.lock) kill -TERM "\$PPID";; esac
+EOF
+chmod +x "$T"/shim-*/*
+
+echo 99999999 > "$L"
+PATH="$T/shim-date:$PATH" bash "$SCHED" clean > "$T/clean2.log" 2>&1
+check "$(head -n 1 "$L")" "$$" 'reap re-checks the slot under the guard'
+rm -f "$S"/*
+
+: > "$L.reap"; touch -d '5 minutes ago' "$L.reap"
+PATH="$T/shim-find:$PATH" bash "$SCHED" clean > "$T/clean3.log" 2>&1
+check "$(head -n 1 "$L.reap")" "$$" 'a guard that changed hands is kept'
+rm -f "$S"/*
+
+echo 99999999 > "$L"
+PATH="$T/shim-rm:$PATH" bash "$SCHED" clean > "$T/clean4.log" 2>&1
+check "$?" 143 'TERM during a reap exits 143'
+check "$(ls "$S")" '' 'TERM during a reap leaves no guard or clean lock'
+
+echo "$$" > "$S/clean.lock"; echo 99999999 > "$L"
+bash "$SCHED" clean > "$T/clean5.log" 2>&1; check "$?" 1 'a second clean refuses to run'
+[ -f "$L" ] && [ -f "$S/clean.lock" ]; check "$?" 0 'a refused clean changes nothing'
+rm -f "$S"/*
+
+printf '\n' > "$L"; touch -d '5 minutes ago' "$L"
+MAX_LANES=1 MODE=ok run l6; check "$?" 0 'old slot without a readable pid reclaimed'
 
 if [ "$fails" -eq 0 ]; then echo 'selftest PASSED'; else echo "selftest $fails FAILED"; fi
 exit "$fails"
