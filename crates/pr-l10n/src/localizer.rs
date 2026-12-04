@@ -7,8 +7,8 @@
 //!
 //! Number formatting: C# formats numbers with the ambient `CurrentCulture` (Windows regional settings, not the UI
 //! language). Rust keeps that ambient value in [`number_culture`] / [`set_number_culture`]; `format_with` and
-//! `format_plural_with` take the culture explicitly. No production code calls [`set_number_culture`] yet, so the
-//! ambient value is currently always invariant.
+//! `format_plural_with` take the culture explicitly. The shell sets it once at start-up from the Windows user locale
+//! (`ShellStartup::run`, P-489); other programs of the workspace keep it invariant.
 //!
 //! Contract: `contracts/W2-04.md`.
 
@@ -318,8 +318,9 @@ pub fn on_current_changed(handler: impl Fn() + Send + Sync + 'static) -> Current
 static NUMBER_CULTURE: RwLock<Option<Arc<NumberCulture>>> = RwLock::new(None);
 
 /// The ambient number format (stands for C# `CultureInfo.CurrentCulture`, the user's regional settings); default
-/// invariant. Only [`set_number_culture`] changes it, and the app does not yet call that at startup or when the Windows
-/// regional settings change.
+/// invariant. Only [`set_number_culture`] changes it: the shell calls it once at start-up (`ShellStartup::run`, P-489),
+/// and a later change of the Windows regional settings takes effect at the next start. For display only, never for
+/// files.
 pub fn number_culture() -> Arc<NumberCulture> {
     match NUMBER_CULTURE.read().unwrap_or_else(PoisonError::into_inner).as_ref() {
         Some(culture) => Arc::clone(culture),

@@ -3,7 +3,7 @@
 //! Contract: `contracts/W8-17e.md`.
 //!
 //! [`ShellStartup::run`] is what the Rust `main` (W8-20a) calls: it replaces `App.StartupCoreAsync` with a Win32 message loop and no WPF `Application`. Sequence (perf marks keep the names of the
-//! WPF build): `appStartup`; DPI PerMonitorV2; warm the settings parser and the graphics on workers; `ShellLaunch`; dispatcher + `MessageLoop` of the UI thread; everything after that runs as a chain
+//! WPF build): `appStartup`; DPI PerMonitorV2; the ambient number culture (P-489); warm the settings parser and the graphics on workers; `ShellLaunch`; dispatcher + `MessageLoop` of the UI thread; everything after that runs as a chain
 //! of UI-thread steps (no async): services (`servicesBuilt`), Explorer prefetch, placement prefetch, settings + language on a worker (`settingsFileLoaded`, `languageLoaded`, `settingsLoaded`),
 //! instance lock + hand-off (`instanceLock`) [W8-17d, `phase_one.rs`]; early decode only AFTER the lock (`earlyDecodeStarted`), hidden window + cloak + placement before `ShowWindow`
 //! (`placementRestoredBeforeShow`, `windowShown`), view model + Direct2D surface (`mainWindowConstructed`), first frame (`firstPresent`, `windowRevealed`), first image; journal reconcile (INV-6) AFTER the
@@ -26,11 +26,12 @@ use pr_core::abstractions::{DialogService, Log};
 use pr_core::diagnostics::perf::startup_mark;
 use pr_core::diagnostics::perf_csv::PerfCsvListener;
 use pr_core::io::physical::PhysicalFileSystem;
-use pr_l10n::localizer::{Localizer, built_in_english_localizer};
+use pr_l10n::localizer::{Localizer, built_in_english_localizer, set_number_culture};
 use pr_platform_win::host::message_loop::MessageLoop;
 use pr_platform_win::host::ui_dispatcher::Win32UiDispatcher;
 use pr_platform_win::shell_startup::dpi::ensure_per_monitor_v2;
 use pr_platform_win::shell_startup::local_time::local_time_parts;
+use pr_platform_win::shell_startup::locale::user_number_culture;
 use pr_platform_win::shell_startup::warmup::{warm_graphics, warm_settings_parser};
 use pr_platform_win::shell_viewing::presentation_sink::ShellPresentationHub;
 
@@ -53,7 +54,8 @@ impl ShellStartup {
     /// 1. `ShellLaunch::parse(args, &PhysicalFileSystem, &*global_log())` (C# `Run`, before the object exists); `options` as given (`ShellStartupOptions::default()` is the real run).
     /// 2. `process_start = Instant::now()` (the entry of `RunLoop`, C# `Stopwatch.GetTimestamp()`); perf listener: `options.start_perf_listener` -> `PerfCsvListener::try_start_from_environment(Some(version),
     ///    &|| local_time_parts())` (`shell_startup::local_time`), stored in the state; `mark("appStartup")` (mark = `options.mark` or `startup_mark`).
-    /// 3. `ensure_per_monitor_v2(None)`; `warm_settings_parser(Arc<LocalizerSettingsTexts of the built-in English localizer>, mark)`; `warm_graphics(mark)` only when `options.warm_graphics`. The join
+    /// 3. `ensure_per_monitor_v2(None)`; `set_number_culture(options.number_culture` or `user_number_culture())` before any thread that formats a text exists (C# `CultureInfo.CurrentCulture`; read
+    ///    once, a later change of the Windows regional settings needs a restart, P-489); `warm_settings_parser(Arc<LocalizerSettingsTexts of the built-in English localizer>, mark)`; `warm_graphics(mark)` only when `options.warm_graphics`. The join
     ///    handles are dropped (fire and forget, C# `_ =`).
     /// 4. `Win32UiDispatcher::new(global_log())` and `MessageLoop::new(Rc::new(dispatcher.clone()))`: an `Err(HostError)` BEFORE the loop exists is logged `AppLog::error_forced("Startup failed", ..)` and the
     ///    run returns `EXIT_STARTUP_FAILED` (no box: nothing can show one yet; the C# `Main` crashed).
@@ -82,6 +84,8 @@ impl ShellStartup {
         if options.install_process_hooks {
             install_process_hooks(log.clone());
         }
+        // C# `CultureInfo.CurrentCulture` (P-489): published before any worker, window or dialog formats a number. Display only: files are written invariant.
+        set_number_culture(options.number_culture.take().unwrap_or_else(user_number_culture));
         let warm_mark = mark.clone();
         drop(warm_settings_parser(
             Arc::new(LocalizerSettingsTexts::new(built_in_english_localizer())),

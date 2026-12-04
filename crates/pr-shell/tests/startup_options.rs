@@ -24,6 +24,9 @@ fn shell_startup_options_use_environment_and_leave_every_optional_seam_empty() {
     assert!(!options.warm_graphics);
     assert!(options.activate && options.install_process_hooks && options.start_perf_listener);
     assert_eq!(options.smoke_timeout.as_secs(), 30);
+    // P-489: the real run reads the number culture from Windows.
+    assert!(options.number_culture.is_none());
+    assert!(ShellStartupOptions::default().number_culture.is_none());
     assert!(options.graph_builder.is_none() && options.mark.is_none() && options.journal_recovery.is_none());
     assert!(options.on_main_window_ready.is_none() && options.set_cloaked.is_none());
     assert!(options.windowing.is_none() && options.keep_warm.is_none() && options.frame_log_path.is_none());
