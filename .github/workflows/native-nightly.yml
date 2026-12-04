@@ -12,11 +12,13 @@ name: Native nightly
 #    and fetching real DLLs is blocked by decision P-55). (pr-imaging cache_disk_store, cache_key, preview_service_disk and
 #    thumbnail_cache only need the file system and icacls: verified green on a machine without staged DLLs on 2026-10-31, so they run
 #    below.)
-#  - (the window binaries named in the pr-platform-win list below ran green on the 2026-11-03 nightly, run 41557791599: all 46 listed binaries, 1002 tests; see docs/reviews/G17-IGNORED-TESTS-2026-11-03.md section 7)
 #  - pr-libraw raw_share_delete (4 native tests, 2026-10-31): needs libraw.dll (stage-native, blocked by P-55) and python for the synthetic DNG; no staging mechanism exists in this workflow, so it is NOT listed.
-#  - the window, DWM, GPU and input-desktop families of pr-platform-win (dialogs_*, host_*, shell_*, gfx_*, render_*, win32_*, wic_* except the five WIC trial binaries listed below,
-#    w8_*) and pr-shell (ui_smoke*, startup_*; except the two pr-shell binaries added 2026-10-31 below): they need a real desktop and the NativeDialog tooltip tests move the real cursor.
+#  - the window, DWM, GPU and input-desktop families of pr-platform-win (dialogs_*, host_*, shell_*, gfx_*, render_*, win32_*, wic_*,
+#    w8_*) and pr-shell (ui_smoke*, startup_*), except the binaries listed in the plan below: they need a real desktop and the NativeDialog tooltip tests move the real cursor.
 #  - pr-bench (runs the benchmark tool) and anything that touches the real Recycle Bin: nothing here may.
+#
+# Evidence: the window binaries named in the pr-platform-win list below ran green on the 2026-11-03 nightly, run 41557791599 (all 46 listed
+# binaries, 1002 tests; see docs/reviews/G17-IGNORED-TESTS-2026-11-03.md section 7).
 on:
   schedule:
     - cron: '30 18 * * *'

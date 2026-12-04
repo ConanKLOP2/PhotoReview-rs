@@ -118,17 +118,6 @@ pub fn apply_window_chrome(
     dark
 }
 
-/// Rust-only: the caption colour of `theme` as a `COLORREF` (`0x00BBGGRR`): its `Dark.Window` colour. For `ClassicDark` this is
-/// [`CAPTION_COLOR_BGR`] (the C# value).
-pub fn caption_color_bgr(theme: pr_app::theme::Theme) -> u32 {
-    match pr_app::theme::tables::argb(theme, "Dark.Window") {
-        Some(argb) if theme != pr_app::theme::Theme::ClassicDark => {
-            ((argb & 0xFF) << 16) | (argb & 0xFF00) | ((argb >> 16) & 0xFF)
-        }
-        _ => CAPTION_COLOR_BGR,
-    }
-}
-
 // ---- the real WindowOps, FullscreenNative and MonitorLayout ---------------------------------------------------------------------------------------
 
 /// The user32 calls of `FullscreenController` (C# `LibraryImport` block), on the `windows` crate through `win32::api` / `win32::startup`.

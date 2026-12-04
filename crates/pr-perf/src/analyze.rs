@@ -6,7 +6,7 @@
 //! R0003: C# `Task<AnalysisResult> RunAsync(...)` is the blocking [`run`]; the CLI (W7, pr-bench) calls it on its
 //! own thread. `PerfAnalyze.IsBurstScenario` is [`is_burst_scenario`].
 //!
-//! Unit W1-21. Contract: contracts/W1-21/contract.md. Depends on every other `pr-perf` module.
+//! Unit W1-21. Contract: contracts/W1-21.md. Depends on every other `pr-perf` module.
 
 use std::cmp::Ordering;
 use std::fs;

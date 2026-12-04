@@ -6,8 +6,7 @@ use std::cell::RefCell;
 use pr_app::theme::{self, FixedSystemTheme, Theme, ThemeChoice};
 use pr_platform_win::dark_title_bar::BackdropMaterial;
 use pr_platform_win::host::main_window::windowing::{
-    CAPTION_COLOR_BGR, DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY, DwmWindowAttributes, apply_title_bar, apply_window_chrome,
-    caption_color_bgr,
+    DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY, DwmWindowAttributes, apply_title_bar, apply_window_chrome,
 };
 use pr_platform_win::win32::structs::Hwnd;
 
@@ -25,10 +24,6 @@ impl DwmWindowAttributes for Recorder {
 #[test]
 fn caption_colour_is_the_csharp_one_for_classic_and_the_window_colour_for_ios_and_the_light_theme_asks_for_a_light_bar()
 {
-    assert_eq!(caption_color_bgr(Theme::ClassicDark), CAPTION_COLOR_BGR);
-    // Dark.Window #FFFFFF (light) and #000000 (dark), as COLORREF.
-    assert_eq!(caption_color_bgr(Theme::IosLight), 0x00FF_FFFF);
-    assert_eq!(caption_color_bgr(Theme::IosDark), 0x0000_0000);
     let _ = DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY;
 
     let dwm = Recorder {

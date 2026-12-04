@@ -1,7 +1,7 @@
 //! Port of `PhotoReview.Shell.Win32/Overlay/OverlayContracts.cs` (overlay part of C-11, WP-17) and of the interface
 //! `IOpacityTarget` declared in `Overlay/Animator.cs` (moved here: elements implement it, the animator uses it).
 //!
-//! Baseline `d92d6aae`. Owned by W8-15a. Decisions are in `contracts/W8-15a.md`.
+//! Baseline `d92d6aae`. Decisions are in `contracts/W8-15a.md`.
 //! - `IOverlayElement` -> trait [`OverlayElement`] (object-safe host surface; implemented by a blanket impl over `ElementNode`).
 //! - `IAnimator` -> trait [`OverlayAnimator`] (the name avoids the struct `animator::Animator`).
 //! - `IOpacityTarget` -> trait [`OpacityTarget`], supertrait of `OverlayElement` (the C# `IOverlayElement.Opacity`).

@@ -14,8 +14,7 @@ use crate::menus::model::{ContextMenuBuildContext, MenuItemKind, MenuItemModel};
 use crate::menus::zoom_rules;
 
 /// Errors of the builder. C# throws `InvalidOperationException` for the two cases; `compute` never returns them for the
-/// level it is asked for (checked by the in-module test `top_level_item_rejects_a_submenu_child`), so a caller maps them
-/// to a failed menu, never to a panic.
+/// level it is asked for, so a caller maps them to a failed menu, never to a panic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuBuildError {
     /// An id with no top-level row (`"Context menu item {id} is not a top-level item."`).

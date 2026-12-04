@@ -174,8 +174,8 @@ impl<'a> JournalTransaction<'a> {
     /// [`JournalCodedError`]`::new(error_code, localized text)` converted with
     /// `into_io_error()` (message = `errors::text(error_code, &|k| journal.texts().localized(k))`). An unknown code is a
     /// caller bug (callers pass `errors::*` constants only): C# throws `ArgumentException` while building the exception;
-    /// Rust uses the code itself as the message (`// DIVERGENCE:` comment, no test, no golden case). Otherwise `mutation_completed = true`. The write time is NOT
-    /// compared here.
+    /// Rust uses the code itself as the message (DIVERGENCE from C#; no golden case). Otherwise
+    /// `mutation_completed = true`. The write time is NOT compared here.
     pub fn verify_destination_stat(&mut self, stat: Option<FileStat>, error_code: &str) -> io::Result<()> {
         let size_matches =
             stat.is_some_and(|s| i64::try_from(s.length).is_ok_and(|length| length == self.prepared.size));

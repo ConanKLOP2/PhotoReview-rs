@@ -5,7 +5,7 @@
 //! [`build`] and [`classify_kind`]. Plan references in the C# comments ("plan muc 3", "D11 spec item 2") point at
 //! removed docs; the C# code is the spec.
 //!
-//! Unit W1-19. Contract: contracts/W1-19/contract.md. Depends on `crate::csv` only.
+//! Unit W1-19. Contract: contracts/W1-19.md. Depends on `crate::csv` only.
 
 use indexmap::IndexMap;
 

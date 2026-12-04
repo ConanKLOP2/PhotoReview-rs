@@ -1,7 +1,7 @@
 //! Port of `PhotoReview.Shell.Win32/Overlay/CapturePairBadge.cs` (38 lines, baseline d92d6aae, WP-23): the JPEG/RAW capture-pair
 //! badge, centred at the top, 44 DIP down (under the toolbar). Its tooltip text tells the user which key switches to the other
 //! member. C# `CapturePairBadge : PanelElement` is a composition here: the badge wraps a `PanelElement` and delegates the
-//! `OverlayElement` hooks to it (contract.md, decision D-15d-1).
+//! `OverlayElement` hooks to it (`contracts/W8-15d.md`, decision D-15d-1).
 
 use crate::input::primitives::{PointD, SizeD};
 use crate::overlay::contracts::OverlayLayoutContext;
@@ -67,7 +67,7 @@ impl CapturePairBadge {
     }
 
     /// C# `ToolTip`: the tooltip copied from the model by the last `apply`. The C# XML doc says "empty while hidden", but the code
-    /// does not clear it: the model supplies an empty tooltip when the badge is hidden (contract.md, trap T6).
+    /// does not clear it: the model supplies an empty tooltip when the badge is hidden (`contracts/W8-15d.md`, trap T6).
     pub fn tool_tip(&self) -> &str {
         &self.tool_tip
     }

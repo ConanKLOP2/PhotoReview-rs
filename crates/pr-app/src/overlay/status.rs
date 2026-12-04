@@ -1,6 +1,6 @@
 //! Port of `PhotoReview.Shell.Win32/Overlay/StatusPanel.cs` (WP-23, C-11 area): the bottom-left status panel.
 //!
-//! Baseline `d92d6aae`, 92 lines. Owned by W8-15e (contract `contracts/W8-15e.md`).
+//! Baseline `d92d6aae`, 92 lines. Contract: `contracts/W8-15e.md`.
 //! Test kind F: hand-written expectations from `OverlayPartsTests` (see the contract), no golden.
 //!
 //! C# `StatusPanel : PanelElement` is composition in Rust (D-W8-6, contract section "Tree shape"): the struct owns

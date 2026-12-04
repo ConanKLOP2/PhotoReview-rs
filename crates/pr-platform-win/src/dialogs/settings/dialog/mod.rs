@@ -1,9 +1,9 @@
 //! The Settings window (Wave 8 B5, units W8-19j .. W8-19m; port of `PhotoReview.Shell.Win32/Dialogs/SettingsUi/SettingsDialog.cs`, 1512 lines, baseline `d92d6aae`).
-//! Contracts: `contracts/W8-19j.md` .. `contracts/W8-19m.md`; decisions D-W8B5-901 .. D-W8B5-9xx (`contracts/drafts-b5/G9-decisions.md`).
+//! Contracts: `contracts/W8-19j.md` .. `contracts/W8-19m.md`; decisions D-W8B5-901 .. D-W8B5-9xx (`contracts/README.md`).
 //!
 //! The C# class `SettingsDialog : NativeDialog` is ONE `SettingsContent` (this directory; it implements `DialogContent` and, through the weak adapter
 //! `host::PageHost`, `SettingsPageHost`) wrapped by the handle `SettingsDialog` (`frame.rs`: the `NativeDialog` plus the content). The 1512 C# lines are cut at METHOD
-//! boundaries, not at the plan's line numbers (D-W8B5-902). One `impl SettingsContent` block per file; the unit that owns a file is the only one that edits it.
+//! boundaries, not at the plan's line numbers (D-W8B5-902). One `impl SettingsContent` block per file.
 //!
 //! | file | unit | C# members (baseline lines) |
 //! |---|---|---|

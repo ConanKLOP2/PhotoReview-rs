@@ -1,7 +1,7 @@
 //! Lenient JSON handling of the persisted enums.
 //!
 //! Port of `PhotoReview.Core/Model/LenientEnumConverter.cs`, `FlagEnumJson.cs`, `SettingsEnumConverter.cs` and
-//! `JsonAliasAttribute.cs` (baseline e441d67a). Contract: `contracts/W1-02/contract.md`.
+//! `JsonAliasAttribute.cs` (baseline e441d67a). Contract: `contracts/W1-02.md`.
 //!
 //! C# registers a `System.Text.Json` converter per enum type. Rust has no attribute-driven converters, so:
 //!

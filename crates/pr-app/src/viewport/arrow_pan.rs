@@ -1,9 +1,8 @@
 //! Port of `PhotoReview.App.Shared/Viewport/ArrowPanRule.cs` (WP-16, `internal static class` in C#).
 //!
-//! The step rule for an arrow key while zoomed. The C# file states the NEW rule (requested by the project owner, 2026-10-10):
-//! step = `step_fraction` x `min(viewport_width, viewport_height)` in DIP, the same on both axes. The baseline app still runs
-//! the OLD per-axis rule (`KeyboardPan.Step` in `App/Input/KineticPan.cs`, unit W8-05f). This port follows the NEW rule
-//! (decision D-W8-01a-3); PARITY K-27 is `Different` until an ADR confirms it.
+//! The step rule for an arrow key while zoomed: step = `step_fraction` x `min(viewport_width, viewport_height)` in DIP, the
+//! same on both axes (decision D-W8-01a-3). This equal-step rule matches the baseline `d92d6aae` (`contracts/README.md`,
+//! D-W8B1-8). Production arrow pan uses [`crate::input::kinetic_pan::keyboard_pan_step`], which applies the same rule.
 //! Baseline `d92d6aae`. Threshold 0.5 DIP for "not scrollable" and "at edge", as in `KeyboardPan`.
 
 use crate::viewport::types::ViewportLayout;

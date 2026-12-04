@@ -3,7 +3,8 @@
 //!
 //! Two entry points that must agree: [`find`] (one query, O(n log n) per call) and [`build_index`] (all queries at once,
 //! used on every navigation by the presenter). The agreement is not perfect in C# (the extension of a path with trailing
-//! dots/spaces differs between the two, see contracts/W2-07.md quirks); port both exactly as written.
+//! dots/spaces differs between the two, see contracts/W2-07.md quirks); the two functions keep that difference on
+//! purpose, as in C#.
 //!
 //! The two C# `[GeneratedRegex]` patterns are hand-written matchers here (no `regex` crate, no new dependency):
 //! [`numbered_stem_base`] (`^(.*) \(\d+\)$`) and [`numbered_suffix`] (`\((\d+)\)$` + `int.TryParse`).

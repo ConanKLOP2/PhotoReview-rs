@@ -5,8 +5,7 @@
 //! tooltip control is never activated by a pump (the tests run no message loop), so it never pops, and the tests that relay the mouse send
 //! `TTM_ACTIVATE(false)` afterwards and assert the control is not visible. The real cursor is never touched.
 //!
-//! The fakes `FakeTooltips` and `FakeLocalPoster` live in this file: the shared `tests/common/overlay_fakes.rs` of 15f does not exist in this branch (the
-//! contract says 15g appends to it; a private copy avoids a merge conflict on a file another agent creates).
+//! The fakes `FakeTooltips` and `FakeLocalPoster` are private to this file; the shared `tests/common/overlay_fakes.rs` does not define them.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

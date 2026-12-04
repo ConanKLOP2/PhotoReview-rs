@@ -22,7 +22,7 @@ const UNC_PREFIX: &str = r"\\?\UNC\";
 /// `reason` is non-null). Steps, in this order:
 /// 1. `snapshot.status != Available` => `Err(snapshot.reason.clone().unwrap_or(status_name(status)))`. An empty-string
 ///    reason is kept as is (only `None` falls back). Names: `NoMatchingWindow`, `NativeViewUnavailable`, `InvalidSnapshot`,
-///    `TimedOut`, `Canceled`, `Failed` (C# `Status.ToString()`; write a private `status_name`).
+///    `TimedOut`, `Canceled`, `Failed` (C# `Status.ToString()`).
 ///    (C# `snapshot is null`, `scannedFiles is null` and `OrderedPaths is null` all end as `IncompleteSnapshot`; none of them
 ///    can occur in Rust where those are non-optional.)
 /// 2. `folder = canonicalize_folder(&snapshot.folder)`. `expected` = map `normalize_path(scanned)` (OrdinalIgnoreCase key)

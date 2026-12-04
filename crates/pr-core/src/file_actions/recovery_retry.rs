@@ -840,7 +840,8 @@ impl RecoveryRetryService {
 
     /// `new JournalCodedException(code)`: `errors::JournalCodedError::new(code, errors::text(code, ui))` turned into an
     /// `io::Error` (`into_io_error`), where `ui` = `|key| self.journal.texts().localized(key)`. `code` is always one of
-    /// the `errors` constants here, so `text` cannot fail (map the impossible `Err` to the code itself, no panic).
+    /// the `errors` constants here, so `text` cannot fail; an impossible `Err`
+    /// falls back to the code itself, without a panic.
     fn coded_error(&self, code: &'static str) -> io::Error {
         let journal_texts = self.journal.texts();
         let message = errors::text(code, &|key| journal_texts.localized(key)).unwrap_or_else(|_| code.to_owned());

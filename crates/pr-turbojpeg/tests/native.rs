@@ -6,7 +6,7 @@
 //! Rust-only guard tests are marked `// Rust-only:`. Golden-driven tests live in `native_golden.rs`.
 //!
 //! Native tests are `#[ignore = "native: ..."]` and load `native/x64/turbojpeg.dll` by absolute path
-//! (`tools/fetch-native.ps1`); the loader tests use temp files or `version.dll` and need no `turbojpeg.dll`.
+//! (`tools/dev/stage-native.ps1`); the loader tests use temp files or `version.dll` and need no `turbojpeg.dll`.
 
 use std::collections::hash_map::DefaultHasher;
 use std::fmt::Debug;
@@ -36,7 +36,7 @@ fn load_native_library() -> Arc<TurboJpegLibrary> {
     let path = native_dll_path();
     assert!(
         path.is_file(),
-        "missing {}: run tools/fetch-native.ps1 first",
+        "missing {}: run tools/dev/stage-native.ps1 first",
         path.display()
     );
     TurboJpegLibrary::load(&path).unwrap_or_else(|e| panic!("load {}: {e}", path.display()))
@@ -907,7 +907,7 @@ fn dropping_the_last_library_reference_unloads_the_module() {
     let source = native_dll_path();
     assert!(
         source.is_file(),
-        "missing {}: run tools/fetch-native.ps1 first",
+        "missing {}: run tools/dev/stage-native.ps1 first",
         source.display()
     );
     let root = TempRoot::new("turbo-native-unload");

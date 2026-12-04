@@ -1,7 +1,7 @@
 //! The persisted application settings (`config.json`) and their System.Text.Json-compatible reader and writer.
 //!
 //! Port of `PhotoReview.Core/Settings/AppSettings.cs` and `AppSettingsJsonContext.cs` (baseline d92d6aae).
-//! Contract: `contracts/W2-01/contract.md`. Owner of: `AppSettings`, its constants, the `SettingsTexts` seam that
+//! Contract: `contracts/W2-01.md`. Owner of: `AppSettings`, its constants, the `SettingsTexts` seam that
 //! replaces the ambient `Tr.*` lookups of the settings code, `ReviewAction` deserialization and
 //! `ShortcutKeyCanonical.CanonicalizeAll(AppSettings)` (decision D10).
 //!

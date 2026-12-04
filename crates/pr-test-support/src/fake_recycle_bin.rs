@@ -25,7 +25,6 @@ struct State {
     permanently_deleted: Vec<PathBuf>,
     restore_calls: Vec<PathBuf>,
     can_recycle: bool,
-    fits: bool,
     send_hook: Option<BinHook>,
     delete_permanently_hook: Option<BinHook>,
     restore_hook: Option<BinHook>,
@@ -52,7 +51,6 @@ impl FakeRecycleBin {
             fs,
             state: Mutex::new(State {
                 can_recycle: true,
-                fits: true,
                 ..State::default()
             }),
         }
@@ -61,11 +59,6 @@ impl FakeRecycleBin {
     /// Makes `can_recycle` answer `value` for every path.
     pub fn set_can_recycle(&self, value: bool) {
         self.lock().can_recycle = value;
-    }
-
-    /// Makes `fits_in_recycle_bin` answer `value` for every path.
-    pub fn set_fits(&self, value: bool) {
-        self.lock().fits = value;
     }
 
     /// C# `SendHook`: runs at the start of every `send_to_recycle_bin`.
@@ -164,7 +157,7 @@ impl RecycleBin for FakeRecycleBin {
     }
 
     fn fits_in_recycle_bin(&self, _path: &Path, _file_size: u64) -> bool {
-        self.lock().fits
+        true
     }
 
     /// True when a binned file matches path (case-insensitive), size and last write time; the contains hook's error otherwise.

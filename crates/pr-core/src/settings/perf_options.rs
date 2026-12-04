@@ -1,7 +1,7 @@
 //! Shared performance defaults used by the app, the benchmark and the preload options.
 //!
 //! Port of `PhotoReview.Core/Settings/PerformanceOptions.cs` (baseline e441d67a; a static class of constants).
-//! Contract: `contracts/W1-05/contract.md`.
+//! Contract: `contracts/W1-05.md`.
 //!
 //! C# type to Rust type: `long` is `i64`, `int` is `i32`, `double` is `f64`, `bool` is `bool`. Keep these types: the
 //! settings normalizer compares them against `AppSettings` properties of the same C# types.

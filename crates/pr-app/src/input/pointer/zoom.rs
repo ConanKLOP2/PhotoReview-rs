@@ -3,10 +3,8 @@
 //! (`ZoomActualSizeAsync`, `ZoomInAsync`, `ZoomOutAsync`, anchor resolution), Fit width / Fit height / initial view with the
 //! side-scrollbar correction, and the bitmap-swap re-anchor. Contract: `contracts/W8-05g.md`.
 //!
-//! The cut between W8-05g and W8-05h is moved from "line 300" to the method boundary that keeps the dependency direction
-//! (05h depends on 05g): `FitWidthAsync` starts at line 290 but needs `CorrectForSideScrollbarAsync`, `ApplyFitWidth` and
-//! `CaptureZoomAnchor` (lines 334 to 381), so all of that lives here, and `can_pan`, `cancel_pan`, `stop_kinetic` (used by
-//! 05g's wheel and zoom entry points, lines 542 to 553 and 630 to 640) live in `wheel.rs`.
+//! `FitWidthAsync` and the helpers it needs (`CorrectForSideScrollbarAsync`, `ApplyFitWidth`, `CaptureZoomAnchor`) live here;
+//! `can_pan`, `cancel_pan` and `stop_kinetic`, which the wheel and zoom entry points share, live in `wheel.rs`.
 //!
 //! D-W8-2: each C# `await _surface.YieldToRenderAsync()` becomes a return of [`PointerStep::AwaitRender`]. The shell posts
 //! [`PointerInputController::resume`] at Render priority and passes the continuation back. The surface's own

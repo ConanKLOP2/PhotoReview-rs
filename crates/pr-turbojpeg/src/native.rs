@@ -1063,7 +1063,7 @@ mod tests {
         let path = native_dll_path();
         assert!(
             path.is_file(),
-            "missing {}: run tools/fetch-native.ps1 first",
+            "missing {}: run tools/dev/stage-native.ps1 first",
             path.display()
         );
         let library = TurboJpegLibrary::load(&path).expect("load turbojpeg.dll");

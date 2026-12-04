@@ -153,8 +153,7 @@ pub fn sort_paths(
 /// `""`, `"Name"`, `"bogus"`) => `ImageSortMode::Name`. No trimming. QUIRK (verified with .NET 10): `ToUpperInvariant`
 /// maps U+017F LATIN SMALL LETTER LONG S to `S` (`"\u{17F}ize"` is `SIZE`) but leaves U+0131 DOTLESS I alone
 /// (`"s\u{131}ze"` is NOT `SIZE`, it falls to the default arm), and no other non-ASCII char uppercases to ASCII. Rust's
-/// `str::to_uppercase` would turn `ı` into `I` (wrong): upper-case with
-/// `chars().map(|c| if c == '\u{17F}' { 'S' } else { c.to_ascii_uppercase() })` and compare with the ASCII names.
+/// `str::to_uppercase` would turn `ı` into `I` (wrong), so only U+017F and ASCII letters are upper-cased.
 pub fn parse_sort_mode(mode: Option<&str>) -> ImageSortMode {
     // `ToUpperInvariant` quirk: U+017F maps to `S`, U+0131 stays; nothing else becomes ASCII.
     let upper: String = mode
@@ -206,8 +205,6 @@ pub fn sort_sibling_folders(full_current: &str, listed: Vec<String>) -> Vec<Stri
 /// opening the listing or from reading an entry is returned (`IgnoreInaccessible = false` in C#).
 /// Intentional difference (ST-PATHLOSSY): a directory whose name holds an unpaired UTF-16 surrogate cannot be a `String`
 /// path, so it is left out instead of being returned as the lossy name of another folder.
-/// Implementation: `std::fs::read_dir`, then per entry `entry.metadata()?.file_attributes()` under `#[cfg(windows)]`
-/// (`std::os::windows::fs::MetadataExt`; pr-core already has `cfg(windows)` code in `abstractions/source_reader.rs`).
 pub fn list_visible_directories(parent: &Path) -> io::Result<Vec<String>> {
     let mut result = Vec::new();
     for entry in std::fs::read_dir(parent)? {

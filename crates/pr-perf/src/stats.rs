@@ -5,7 +5,7 @@
 //! In C# `PerfStats` is a static class; its members are the free functions [`nearest_rank`],
 //! [`slowest_decile_phase_share`] and [`phase_getters`].
 //!
-//! Unit W1-17. Contract: contracts/W1-17/contract.md. Depends on `crate::csv` and `crate::nav`.
+//! Unit W1-17. Contract: contracts/W1-17.md. Depends on `crate::csv` and `crate::nav`.
 
 use std::cmp::Ordering;
 use std::fmt;

@@ -116,7 +116,7 @@ fn settings_without_a_store_is_none() {
 }
 
 #[test]
-#[ignore = "blocked: W8-18q: ActionProfilesDialog::new is still todo!() on master"]
+#[ignore = "blocked: ActionProfilesDialog (W8-18q) is implemented now (old todo!() reason is stale); not re-run since, verify with --ignored before removing"]
 fn action_profiles_finish_returns_list_only_for_ok() {
     let prepared = factory().action_profiles(&[]).expect("builder always returns a dialog");
     assert_eq!((prepared.finish)(1), Some(vec![]));
@@ -124,7 +124,7 @@ fn action_profiles_finish_returns_list_only_for_ok() {
     assert_eq!((prepared.finish)(2), None);
 }
 #[test]
-#[ignore = "blocked: W8-18e/18h..18k: NativeDialog core and ListDialog are still todo!() on master"]
+#[ignore = "blocked: NativeDialog core and ListDialog (W8-18e/18h..18k) are implemented now (old todo!() reason is stale); not re-run since, verify with --ignored before removing"]
 fn batch_review_finish_is_true_only_for_ok() {
     let prepared = factory().batch_review(&[]).unwrap();
     assert!((prepared.finish)(1));
@@ -132,7 +132,7 @@ fn batch_review_finish_is_true_only_for_ok() {
     assert!(!(prepared.finish)(2));
 }
 #[test]
-#[ignore = "blocked: W8-18p: ZoomPromptDialog::new is still todo!() on master"]
+#[ignore = "blocked: ZoomPromptDialog (W8-18p) is implemented now (old todo!() reason is stale); not re-run since, verify with --ignored before removing"]
 fn custom_zoom_finish_returns_value_only_for_ok() {
     let prepared = factory().custom_zoom(125).unwrap();
     assert_eq!((prepared.finish)(1), None);
@@ -140,7 +140,7 @@ fn custom_zoom_finish_returns_value_only_for_ok() {
     assert_eq!((prepared.finish)(2), None);
 }
 #[test]
-#[ignore = "blocked: W8-18e/18h..18k/18r: NativeDialog core and DiagnosticsDialog are still todo!() on master"]
+#[ignore = "blocked: NativeDialog core and DiagnosticsDialog (W8-18e/18h..18k/18r) are implemented now (old todo!() reason is stale); not re-run since, verify with --ignored before removing"]
 fn skipped_files_and_diagnostics_finish_return_unit() {
     let prepared = factory().skipped_files(&[]).unwrap();
     assert_eq!((prepared.finish)(2), ());

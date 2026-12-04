@@ -8,12 +8,12 @@
 use pr_core::abstractions::KeyNameValidator;
 use pr_core::settings::shortcuts::canonicalize;
 
-use crate::input::key_id::KeyId; // W8-05b: needs `KeyId::ALL` (every variant, aliases included) and `KeyId::name(self) -> &'static str`
+use crate::input::key_id::KeyId;
 
 /// C# `ShortcutKeyName.TryParse(string? name, out KeyId key)`. `Some(key)` = usable as a shortcut; `None` = refused (C# `false`).
 ///
 /// Order (R-SK-1): trim; canonicalise through `pr_core::settings::shortcuts::canonicalize` (only when the trimmed text is not empty);
-/// refuse empty, a comma, a leading digit, a leading `-` or `+`; look the name up case-insensitively among `KeyId::ALL`; refuse
+/// refuse empty, a comma, a leading digit, a leading `-` or `+`; look the name up case-insensitively among the declared `KeyId` names (aliases included); refuse
 /// reserved keys ([`is_reserved`]).
 pub fn try_parse(name: Option<&str>) -> Option<KeyId> {
     // (1) trim, (2) canonicalise a non-empty text (aliases and casing), (3) structural refusals.

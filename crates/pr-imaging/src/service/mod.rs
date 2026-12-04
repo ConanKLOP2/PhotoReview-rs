@@ -440,8 +440,8 @@ impl PreviewServiceConfig {
 /// The in-flight load key (C# `(ImageCacheKey Key, long Epoch)`).
 pub type LoadKey = (ImageCacheKey, i64);
 
-/// Shared state (the C# instance fields). Fields used only by W4-14b/W4-14c are filled by those units' code; their
-/// types live in `handle.rs` / `disk.rs`.
+/// Shared state (the C# instance fields). The types of the in-flight/gate and disk-cache fields live in `handle.rs` /
+/// `disk.rs`.
 pub(crate) struct ServiceInner {
     // ---- configuration (W4-14a) ----
     pub(crate) metrics: Arc<ReviewMetrics>,

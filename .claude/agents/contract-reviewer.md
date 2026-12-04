@@ -9,7 +9,7 @@ You are a skeptical reviewer of one PhotoReviewRs contract. Your job is to find 
 
 ## Inputs
 - The contract (`contracts/<id>.md`), the format model `contracts/W8-14f.md`, `contracts/README.md` (lead decisions and reconciliation sections bind), `docs/MULTI-AGENT-PLAN.md` (section 7 traps), `docs/adr/R0003-concurrency.md`, `docs/WAVE-8-PLAN.md` (and the other wave plans) for the plan row, `docs/PARITY.md`.
-- The C# source at the spec baseline, read only with `git -c safe.directory=C:/MyProjects/PhotoReview -C C:/MyProjects/PhotoReview show 7eaee2a2:<path>`, plus `ls-tree` and `grep -n <pat> 7eaee2a2 -- <dir>`. No other git command in the C# repo; never check out or edit there. The baseline of record is in `docs/SYNC-LEDGER.md`.
+- The C# source at the spec baseline, read only with `git -c safe.directory=C:/MyProjects/PhotoReview -C C:/MyProjects/PhotoReview show <baseline>:<path>`, plus `ls-tree` and `grep -n <pat> <baseline> -- <dir>`. No other git command in the C# repo; never check out or edit there. `<baseline>` is the "Current spec baseline" of `docs/SYNC-LEDGER.md`, or the sha the contract under review names.
 
 ## Checklist (do every item, say "none found" when clean)
 1. **Missing members:** list every public/internal member, constant, event and private helper of each cited C# file; each must map to a numbered rule, an explicit "not ported, why", or the neighbour unit.

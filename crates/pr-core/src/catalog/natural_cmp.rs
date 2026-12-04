@@ -15,7 +15,7 @@
 //! and are copied into the key as they are (they only count towards the run length). A digit outside the BMP (a
 //! surrogate pair in C#) is not a digit at all.
 //!
-//! Pinned by `tests/golden/natural-cmp.json` and `tests/golden/natural-key.json` (see contracts/W1-06/golden.md).
+//! Pinned by `tests/golden/natural-cmp.json` and `tests/golden/natural-key.json` (see contracts/W1-06.md).
 use std::cmp::Ordering;
 
 use crate::abstractions::NaturalComparer;

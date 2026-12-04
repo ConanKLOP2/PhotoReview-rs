@@ -881,8 +881,7 @@ impl MainWindowInner {
     }
 
     /// C# `RegisterFeatures()` (lines 130-137). ORDER IS BEHAVIOUR: scroll bars BEFORE input (the bars' mouse handler must see the press before the
-    /// image does), then input, windowing, context menu, keep-warm. Each unit adds exactly ONE line at the end; on a merge conflict keep all lines
-    /// (the C# rule).
+    /// image does), then input, windowing, context menu, keep-warm.
     pub(super) fn register_features(&self) {
         self.register_scroll_bars(); // 13i: BEFORE input (the bars' mouse handler must see the press first)
         self.register_input(); // 14c
