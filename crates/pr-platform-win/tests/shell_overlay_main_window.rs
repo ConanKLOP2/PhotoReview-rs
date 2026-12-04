@@ -6,7 +6,7 @@
 //!
 //! The four C# tests about commands that THROW (`ToolsMenu_WhenACommandThrowsSynchronously_...`, `FailedAsyncCommand_...`, `SynchronouslyThrowingCommand_...`)
 //! have no Rust twin: the command methods are infallible (contract W8-15j item 7, "none caught here"); the failure channel that remains is the Tools menu
-//! (`menu_error_reaches_report_action_failed_as_toolsmenu`) and `on_command_failed`.
+//! (`menu_error_reaches_report_menu_failed_as_toolsmenu`) and `on_command_failed`.
 #![cfg(windows)]
 
 #[path = "common/overlay_fakes.rs"]
@@ -624,20 +624,44 @@ fn fit_command_runs_the_injected_closure() {
     );
 }
 
-// new: ToolsMenu_WhenTheHostThrows_ReportsTheFailure (the menu error reaches the view model as "ToolsMenu")
+// new: ToolsMenu_WhenTheHostThrows_ReportsTheFailure (C# `OnMenuFailed = ex => ReportMenuFailed("ToolsMenu", ex)`, P-491)
 #[test]
-fn menu_error_reaches_report_action_failed_as_toolsmenu() {
+fn menu_error_reaches_report_menu_failed_as_toolsmenu() {
     let rig = Rig::new();
     rig.draw();
     *rig.menus.fail_with.borrow_mut() = Some("menu boom");
     rig.click(OverlayButton::Tools);
     assert_eq!(
-        rig.vm.failures.borrow().as_slice(),
+        rig.vm.menu_failures.borrow().as_slice(),
         [("ToolsMenu".to_owned(), "menu boom".to_owned())]
     );
+    assert!(rig.vm.failures.borrow().is_empty(), "not the action-failed path");
     *rig.menus.fail_with.borrow_mut() = None;
     rig.click(OverlayButton::Tools);
-    assert_eq!(rig.vm.failures.borrow().len(), 1, "a dismissed menu is not a failure");
+    assert_eq!(
+        rig.vm.menu_failures.borrow().len(),
+        1,
+        "a dismissed menu is not a failure"
+    );
+}
+
+// new: (C# `ReportMenuFailed` has no disposed check before `ShellErrorLog.Report`: a window closed inside the modal menu loop keeps its log entry)
+#[test]
+fn menu_error_after_a_dispose_inside_the_menu_loop_is_still_reported() {
+    let rig = Rig::new();
+    rig.draw();
+    *rig.menus.fail_with.borrow_mut() = Some("late boom");
+    let overlay = Rc::downgrade(&rig.ov());
+    *rig.menus.on_show.borrow_mut() = Some(Box::new(move || {
+        if let Some(overlay) = overlay.upgrade() {
+            overlay.dispose();
+        }
+    }));
+    rig.click(OverlayButton::Tools);
+    assert_eq!(
+        rig.vm.menu_failures.borrow().as_slice(),
+        [("ToolsMenu".to_owned(), "late boom".to_owned())]
+    );
 }
 
 // new: FailedAsyncCommand_IsReportedWithItsName (the reporting half)

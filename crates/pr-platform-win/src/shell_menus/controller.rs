@@ -89,7 +89,7 @@ pub trait ContextMenuActions {
     /// C# `ReportActionFailed(actionName, exception)`.
     fn report_action_failed(&self, action_name: &str, error: &dyn Error);
     /// C# `ReportMenuFailed(exception)`: `shell-errors.log` + the "Menu error" status line. C# default: `ReportActionFailed("Menu", exception)`.
-    fn report_menu_failed(&self, error: &dyn Error) {
+    fn report_menu_failed(&self, error: &(dyn Error + 'static)) {
         self.report_action_failed("Menu", error);
     }
     /// C# `Tr.MainMenuZoom` (the localized "Zoom", the name of the zoom commands in a failure report).

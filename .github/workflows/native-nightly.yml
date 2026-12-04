@@ -144,7 +144,10 @@ jobs:
               'ui_smoke_number_culture',
               # Added 2026-12-05 (P-490), green on a local desktop, unconfirmed on a runner until one night: the first-run import of the C#
               # config.json through the real exe (temp LOCALAPPDATA) and the whole shell's consent box (temp paths).
-              'startup_first_run_import_native')
+              'startup_first_run_import_native',
+              # Added 2026-12-05 (P-491), green on a local desktop, unconfirmed on a runner until one night: the whole shell writes shell-errors.log
+              # when the context menu host fails (fake host, child processes, own data root, temp-folder bin).
+              'ui_smoke_startup')
           }
           $failed = @()
           foreach ($crate in $plan.Keys) {

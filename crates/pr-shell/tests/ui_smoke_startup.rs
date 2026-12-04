@@ -3,9 +3,13 @@
 //!
 //! Native (`#[ignore = "native: needs desktop"]`), WARP, one isolated `UiSmokeRun` each.
 #![cfg(windows)]
+use pr_app::input::primitives::PointD;
+use pr_app::menus::model::MenuItemModel;
 use pr_core::abstractions::{UiDispatcher, UiPriority};
 use pr_platform_win::gfx::com::DXGI_ERROR_DEVICE_REMOVED_HRESULT;
 use pr_platform_win::host::contracts::{ShellWindowApi, ShellWindowEvent, WindowMessage, WindowMessageHandler};
+use pr_platform_win::shell_menus::controller::PopupMenuHost;
+use pr_platform_win::shell_menus::main_window::MainWindowMenuFeature;
 use pr_platform_win::win32::messages::WM_PAINT;
 use pr_shell::startup::graph::{GraphOverrides, production_graph_builder_with};
 use std::cell::Cell;
@@ -210,5 +214,58 @@ struct SwallowPaint;
 impl WindowMessageHandler for SwallowPaint {
     fn try_handle(&self, message: &WindowMessage) -> Option<isize> {
         (message.msg == WM_PAINT).then_some(0)
+    }
+}
+
+/// C# `ShellMainWindowTests.ContextMenu_WhenShowingThrows_WritesShellErrorsLogAndShowsAMenuErrorStatus` (P-491): the whole production start-up (phase one configures
+/// `shell-errors.log`, the composition root inserts the sink); a context menu host that fails leaves the entry next to the config file and the "Menu error" status.
+#[test]
+#[ignore = "native: needs desktop"]
+fn context_menu_that_fails_to_show_writes_shell_errors_log_and_a_menu_error_status() {
+    let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    isolated_test(
+        "context_menu_that_fails_to_show_writes_shell_errors_log_and_a_menu_error_status",
+        || {
+            let run = UiSmokeRun::start(SmokeConfig::default()).unwrap();
+            run.wait_first_image().unwrap();
+            let (status, expected, path) = run
+                .on_ui(|p| {
+                    let controller = p
+                        .main_window
+                        .with_feature::<MainWindowMenuFeature, _>(|f| f.menus().context_menu().clone())
+                        .expect("the context menu feature");
+                    controller.set_menu_host(Rc::new(FailingMenuHost));
+                    controller.show(PointD { x: 10.0, y: 10.0 });
+                    // Read in the same UI turn, so that no later status line can replace it.
+                    (
+                        p.view_model.borrow().status_text().to_owned(),
+                        pr_l10n::tr::status_menu_failed("context menu boom".to_owned()),
+                        pr_app::startup::error_log::current_path(),
+                    )
+                })
+                .unwrap();
+            let path = path.expect("phase one configured shell-errors.log");
+            assert!(
+                path.starts_with(run.root()),
+                "{} is not under the temp root",
+                path.display()
+            );
+            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            assert!(
+                text.contains("[ContextMenu] std::io::Error 0x80004005: context menu boom"),
+                "{text}"
+            );
+            assert_eq!(status, expected, "{}", run.diagnostics());
+            assert_eq!(run.close_and_wait(), Ok(0));
+        },
+    );
+}
+
+/// A popup menu host whose `show` fails.
+struct FailingMenuHost;
+
+impl PopupMenuHost for FailingMenuHost {
+    fn show(&self, _: &[MenuItemModel], _: PointD) -> Result<Option<String>, Box<dyn std::error::Error>> {
+        Err(Box::new(std::io::Error::other("context menu boom")))
     }
 }

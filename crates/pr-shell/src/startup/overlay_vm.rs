@@ -7,14 +7,17 @@
 //! way the context menu (14f) and the input (14c) run theirs.
 
 use std::cell::RefCell;
+use std::error::Error;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use pr_app::overlay::model::OverlayModel;
+use pr_app::startup::error_log;
 use pr_core::abstractions::Log;
 use pr_core::settings::app_settings::AppSettings;
 use pr_platform_win::host::main_window::MainWindow;
 use pr_platform_win::host::main_window::core::SharedViewModel;
+use pr_platform_win::shell_menus::main_window::MainWindowMenuFeature;
 use pr_platform_win::shell_overlay::main_window::OverlayViewModel;
 
 /// The slot that holds the main window (`StartupState::main`): the view model holds a `Weak` of it so the window can be closed and dropped while a command is running.
@@ -157,6 +160,25 @@ impl OverlayViewModel for MainWindowOverlayViewModel {
             window.update_view_model(|vm| {
                 vm.set_status_text(&pr_l10n::tr::status_action_failed(action_name, message.to_owned()))
             });
+        }
+    }
+
+    /// The one path of C# `ReportMenuFailed`: the menu wiring of the window (`shell-errors.log`, the general log, the "Menu error" status). Without that
+    /// wiring (no window, or the context menu was not registered) the file entry is still written first; then the general log, and with a window the
+    /// action-failed status.
+    fn report_menu_failed(&self, context: &str, error: &(dyn Error + 'static)) {
+        let window = self.window();
+        let reported = window.as_ref().and_then(|window| {
+            window
+                .with_feature::<MainWindowMenuFeature, _>(|feature| feature.menus().report_menu_failed(context, error))
+        });
+        if reported.is_some() {
+            return;
+        }
+        error_log::report(context, error);
+        match window {
+            Some(_) => self.report_action_failed(context, &error.to_string()),
+            None => self.log.error(&format!("{context} failed"), Some(error)),
         }
     }
 

@@ -541,4 +541,42 @@ mod tests {
             })
         });
     }
+
+    /// P-491, C# `OnMenuFailed = ex => ReportMenuFailed("ToolsMenu", ex)`: the production overlay view model on a real window writes `shell-errors.log` and
+    /// sets the "Menu error" status; with the window gone the file entry is still written. `error_log::configure` is process-wide: this is the only test of this
+    /// binary that may configure it.
+    #[test]
+    #[ignore = "native: needs desktop and WARP; Tools menu failure on a real window"]
+    fn tools_menu_failure_on_a_real_window_writes_shell_errors_log_and_a_menu_error_status() {
+        use pr_app::startup::error_log;
+        use pr_platform_win::shell_overlay::main_window::OverlayViewModel;
+        on_ui(|| {
+            let root = TempRoot::new("p491-tools-menu");
+            let file = root.path().join(error_log::FILE_NAME);
+            error_log::configure(Some(file.clone()));
+            let read = file.clone();
+            with_startup(None, move |main, _| {
+                let slot = Rc::new(std::cell::RefCell::new(Some(main.clone())));
+                let vm = MainWindowOverlayViewModel::new(main.view_model().clone(), &slot, Arc::new(NullLog));
+                vm.report_menu_failed("ToolsMenu", &std::io::Error::other("tools boom"));
+                assert_eq!(
+                    main.view_model().borrow().status_text(),
+                    pr_l10n::tr::status_menu_failed("tools boom".to_owned())
+                );
+                let text = std::fs::read_to_string(&read).expect("shell-errors.log was written");
+                assert!(
+                    text.contains("[ToolsMenu] std::io::Error 0x80004005: tools boom"),
+                    "{text}"
+                );
+                slot.borrow_mut().take();
+                vm.report_menu_failed("ToolsMenu", &std::io::Error::other("no window boom"));
+                let text = std::fs::read_to_string(&read).unwrap();
+                assert!(
+                    text.contains("[ToolsMenu] std::io::Error 0x80004005: no window boom"),
+                    "{text}"
+                );
+            });
+            error_log::configure(None);
+        });
+    }
 }

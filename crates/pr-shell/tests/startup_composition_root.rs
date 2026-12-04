@@ -103,6 +103,30 @@ fn window_service_extensions_carry_the_dialog_service_and_the_zoom_prompt() {
     assert!(extensions.get::<ZoomPromptOption>().is_some());
 }
 
+// P-491, C# `ShellStartup.cs:264` + `ShellMainWindow.ReportMenuFailed`: the window options carry the sink of `shell-errors.log` and it writes the configured
+// file. `error_log::configure` is process-wide: this is the only test of this binary that may configure it.
+#[test]
+fn window_service_extensions_carry_the_shell_error_sink_that_writes_shell_errors_log() {
+    use pr_app::startup::error_log;
+    use pr_platform_win::shell_menus::main_window::ShellErrorSinkOption;
+    let root = pr_test_support::TempRoot::new("p491-sink");
+    let file = root.path().join(error_log::FILE_NAME);
+    let s = build(Rc::new(|| 0), Arc::new(NullLog), Default::default());
+    let extensions = s.window_service_extensions();
+    error_log::configure(Some(file.clone()));
+    let sink = extensions.get::<ShellErrorSinkOption>().map(|option| option.0.clone());
+    if let Some(sink) = &sink {
+        sink("ContextMenu", &std::io::Error::other("sink boom"));
+    }
+    error_log::configure(None);
+    assert!(sink.is_some(), "ShellErrorSinkOption is present");
+    let text = std::fs::read_to_string(&file).expect("shell-errors.log was written");
+    assert!(
+        text.contains("[ContextMenu] std::io::Error 0x80004005: sink boom"),
+        "{text}"
+    );
+}
+
 // C#: ShellCompositionRootTests.LaterFeatureRegistrations_OverrideTheDefaults
 #[test]
 fn later_registrations_override_the_defaults() {

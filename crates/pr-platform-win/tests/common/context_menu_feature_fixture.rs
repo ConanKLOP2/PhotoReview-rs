@@ -69,7 +69,7 @@ impl MainWindowMenuServices for MenuServices {
         let mut env = self.rig.env.borrow_mut();
         let _ = f(&mut env.vm);
     }
-    fn report_shell_error(&self, context: &str, error: &dyn Error) {
+    fn report_shell_error(&self, context: &str, error: &(dyn Error + 'static)) {
         self.shell_errors
             .borrow_mut()
             .push((context.to_owned(), error.to_string()));

@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use pr_app::coordinators::traits::IFolderPicker;
 use pr_app::services::contracts::ClipboardService;
+use pr_app::startup::error_log;
 use pr_core::abstractions::{Log, UiDispatcher, UiScheduler};
 use pr_platform_win::dialogs::clipboard::Win32ClipboardService;
 use pr_platform_win::dialogs::dialog_service::{
@@ -27,6 +28,7 @@ use pr_platform_win::host::main_window::core::FeatureOptions;
 use pr_platform_win::host::message_loop::MessageLoop;
 use pr_platform_win::host::ui_dispatcher::Win32UiDispatcher;
 use pr_platform_win::shell_input::main_window::{DialogServiceOption, ZoomPromptOption};
+use pr_platform_win::shell_menus::main_window::ShellErrorSinkOption;
 use pr_platform_win::shell_viewing::presentation_sink::{ShellPresentationHub, Win32PresentationSinkFactory};
 use pr_platform_win::win32::structs::Hwnd;
 
@@ -268,11 +270,15 @@ impl ShellServices {
     }
 
     /// The service entries of `MainWindowOptions::extensions` (C# `ShellMainWindowOptions.ZoomPrompt` and the dialog service): the zoom prompt and, for W9-R8, the
-    /// dialog service that shows the rename box (F2 / "Rename..."; without `DialogServiceOption` both do nothing).
+    /// dialog service that shows the rename box (F2 / "Rename..."; without `DialogServiceOption` both do nothing). P-491: also the sink of `shell-errors.log`
+    /// (C# `ShellErrorLog.Report`), which writes to the file that phase one configured.
     pub fn window_service_extensions(&self) -> FeatureOptions {
         let mut extensions = FeatureOptions::default();
         extensions.insert(ZoomPromptOption(self.zoom_prompt.clone()));
         extensions.insert(DialogServiceOption(self.dialog_service.clone()));
+        extensions.insert(ShellErrorSinkOption(Rc::new(|context, error| {
+            error_log::report(context, error);
+        })));
         extensions
     }
 

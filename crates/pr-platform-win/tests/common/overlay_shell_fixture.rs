@@ -264,6 +264,8 @@ pub struct ShellVm {
     pub set_settings_calls: RefCell<Vec<Arc<AppSettings>>>,
     pub commands: RefCell<Vec<String>>,
     pub failures: RefCell<Vec<(String, String)>>,
+    /// `(context, error text)` of every `report_menu_failed`.
+    pub menu_failures: RefCell<Vec<(String, String)>>,
     /// Runs inside every `overlay_model` (re-entrancy tests).
     pub on_model: RefCell<Option<Rc<dyn Fn()>>>,
 }
@@ -290,6 +292,7 @@ impl ShellVm {
             set_settings_calls: RefCell::new(Vec::new()),
             commands: RefCell::new(Vec::new()),
             failures: RefCell::new(Vec::new()),
+            menu_failures: RefCell::new(Vec::new()),
             on_model: RefCell::new(None),
         })
     }
@@ -330,6 +333,12 @@ impl OverlayViewModel for ShellVm {
         self.failures
             .borrow_mut()
             .push((action_name.to_owned(), message.to_owned()));
+    }
+    fn report_menu_failed(&self, context: &str, error: &(dyn Error + 'static)) {
+        self.note("vm.report_menu_failed");
+        self.menu_failures
+            .borrow_mut()
+            .push((context.to_owned(), error.to_string()));
     }
     fn pick_and_open_folder(&self) {
         self.command("pick_and_open_folder");
@@ -457,11 +466,16 @@ impl OverlayTooltips for ShellTips {
 pub struct ShellMenus {
     pub anchors: RefCell<Vec<PointD>>,
     pub fail_with: RefCell<Option<&'static str>>,
+    /// Runs inside `show`, as a message processed by the modal loop of the menu would.
+    pub on_show: RefCell<Option<Box<dyn Fn()>>>,
 }
 
 impl OverlayMenuHost for ShellMenus {
     fn show(&self, _items: &[MenuItemModel], screen_point_dip: PointD) -> Result<Option<String>, Box<dyn Error>> {
         self.anchors.borrow_mut().push(screen_point_dip);
+        if let Some(hook) = self.on_show.borrow().as_ref() {
+            hook();
+        }
         match *self.fail_with.borrow() {
             Some(text) => Err(text.into()),
             None => Ok(None),

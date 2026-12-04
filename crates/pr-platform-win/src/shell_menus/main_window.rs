@@ -36,33 +36,20 @@ pub trait MainWindowMenuServices {
     fn settings(&self) -> SettingsSource;
     /// Runs `f` with the view model, then applies the returned `ChangeSet` (see `MainWindowInputServices::with_view_model`).
     fn with_view_model(&self, f: &mut dyn FnMut(&mut MainViewModel) -> ChangeSet);
-    /// C# `ShellErrorLog.Report(context, exception)` (`shell-errors.log`, also when the general log is off). Seam for W8-17a.
-    fn report_shell_error(&self, context: &str, error: &dyn Error);
+    /// C# `ShellErrorLog.Report(context, exception)` (`shell-errors.log`, also when the general log is off). Production: the [`ShellErrorSinkOption`] of the
+    /// composition root. `'static`: `error_log::report` reads the concrete type (HRESULT of an `io::Error`).
+    fn report_shell_error(&self, context: &str, error: &(dyn Error + 'static));
     /// C# `_viewModel.StatusText = Tr.StatusMenuFailed(UserFacingError.Describe(exception))` (a status line that does not block).
     fn show_menu_failed_status(&self, error: &dyn Error);
     /// C# `Tr.MainMenuZoom`.
     fn zoom_action_name(&self) -> String;
 }
 
-/// An error reduced to its text, so that it can go to `Log::error` (which wants `'static`) from a `&dyn Error` of any lifetime.
-#[derive(Debug)]
-struct LoggedError(String);
-
-impl fmt::Display for LoggedError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl Error for LoggedError {}
-
 /// C# `ReportMenuFailed(context, exception)`: the `shell-errors.log` entry, the general log `"{context} failed"`, then the status line. Each of the
 /// three is one call on the services, so no view-model borrow outlives a call (it is used from inside the modal loop).
-fn report_menu_failed(services: &dyn MainWindowMenuServices, context: &str, error: &dyn Error) {
+fn report_menu_failed(services: &dyn MainWindowMenuServices, context: &str, error: &(dyn Error + 'static)) {
     services.report_shell_error(context, error);
-    services
-        .log()
-        .error(&format!("{context} failed"), Some(&LoggedError(error.to_string())));
+    services.log().error(&format!("{context} failed"), Some(error));
     services.show_menu_failed_status(error);
 }
 
@@ -101,7 +88,7 @@ impl MainWindowMenus {
 
     /// C# `ReportMenuFailed(context, exception)`: `shell-errors.log` entry, the general log `"{context} failed"`, then the status line. Callable while a
     /// menu is modal; touches the view model only on the UI thread.
-    pub fn report_menu_failed(&self, context: &str, error: &dyn Error) {
+    pub fn report_menu_failed(&self, context: &str, error: &(dyn Error + 'static)) {
         report_menu_failed(self.services.as_ref(), context, error);
     }
 }
@@ -264,7 +251,7 @@ impl ContextMenuActions for MainWindowMenuActions {
     fn report_action_failed(&self, action_name: &str, error: &dyn Error) {
         self.input.input_host().report_action_failed(action_name, error);
     }
-    fn report_menu_failed(&self, error: &dyn Error) {
+    fn report_menu_failed(&self, error: &(dyn Error + 'static)) {
         report_menu_failed(self.services.as_ref(), "ContextMenu", error);
     }
     fn zoom_action_name(&self) -> String {
@@ -275,10 +262,11 @@ impl ContextMenuActions for MainWindowMenuActions {
 // ---- production ----------------------------------------------------------------------------------------------------------------------------------
 
 /// `ShellErrorLog.Report(context, error)`.
-pub type ShellErrorSink = Rc<dyn Fn(&str, &dyn Error)>;
+pub type ShellErrorSink = Rc<dyn Fn(&str, &(dyn Error + 'static))>;
 
-/// The sink of `shell-errors.log` (C# `ShellErrorLog.Report(context, exception)`), as a typed `FeatureOptions` entry. The composition root inserts it once
-/// W8-17a exists (contract open question 3); without it `report_shell_error` writes nothing (the general log line of `report_menu_failed` remains).
+/// The sink of `shell-errors.log` (C# `ShellErrorLog.Report(context, exception)`), as a typed `FeatureOptions` entry. The composition root inserts it
+/// (`ShellServices::window_service_extensions`, P-491); without it `report_shell_error` writes nothing (the general log line of `report_menu_failed`
+/// remains).
 #[derive(Clone)]
 pub struct ShellErrorSinkOption(pub ShellErrorSink);
 
@@ -348,7 +336,7 @@ impl MainWindowMenuServices for MainWindowMenuAdapter {
             inner.after_view_model_call();
         });
     }
-    fn report_shell_error(&self, context: &str, error: &dyn Error) {
+    fn report_shell_error(&self, context: &str, error: &(dyn Error + 'static)) {
         if let Some(sink) = &self.shell_errors {
             sink(context, error);
         }
