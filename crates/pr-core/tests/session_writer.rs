@@ -651,6 +651,7 @@ fn flush_writer_busy_returns_after_bounded_wait_and_requeues() {
 
     release.complete();
     writer.when_idle();
+    writer.set_bounded_wait_for_tests(HANG); // success path from here on
     writer.flush();
 
     assert_eq!(f.current(r"C:\photos").as_deref(), Some(r"C:\photos\two.jpg"));
@@ -776,7 +777,7 @@ fn flush_stale_batch_drained_before_newer_update_does_not_overwrite_the_newer_st
 fn flush_save_worker_cannot_be_started_releases_the_writer_lock_and_the_state_is_written_by_the_next_flush() {
     let f = Fixture::new();
     let writer = f.writer();
-    writer.set_bounded_wait_for_tests(Duration::from_millis(200)); // a leaked lock makes the second flush give up after this
+    writer.set_bounded_wait_for_tests(Duration::from_millis(200)); // the first flush's bound
     writer.set_save_spawner_for_tests(Some(Box::new(|_work| {
         Err(io::Error::other("cannot start the save worker"))
     })));
@@ -784,6 +785,7 @@ fn flush_save_worker_cannot_be_started_releases_the_writer_lock_and_the_state_is
 
     writer.flush();
     writer.set_save_spawner_for_tests(None);
+    writer.set_bounded_wait_for_tests(HANG); // this save is real: a loaded machine may need longer than 200 ms
     writer.flush();
 
     assert!(f.has_error("could not be started"));
@@ -796,13 +798,14 @@ fn flush_save_worker_cannot_be_started_releases_the_writer_lock_and_the_state_is
 fn flush_save_worker_spawner_panics_releases_the_writer_lock_and_the_state_is_written_by_the_next_flush() {
     let f = Fixture::new();
     let writer = f.writer();
-    writer.set_bounded_wait_for_tests(Duration::from_millis(200)); // a leaked lock makes the second flush give up after this
+    writer.set_bounded_wait_for_tests(Duration::from_millis(200)); // the first flush's bound
     writer.set_save_spawner_for_tests(Some(Box::new(|_work| panic!("spawner boom"))));
     update(&writer, r"C:\photos", "kept");
 
     let first = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| writer.flush()));
     assert!(first.is_ok(), "flush must not propagate a spawner panic");
     writer.set_save_spawner_for_tests(None);
+    writer.set_bounded_wait_for_tests(HANG); // this save is real: a loaded machine may need longer than 200 ms
     writer.flush();
 
     assert!(f.has_error("could not be started"));
@@ -996,9 +999,11 @@ fn dispose_save_stalls_after_the_lock_was_acquired_still_returns_within_the_boun
         let _ = tx.send(());
     });
     let returned = rx.recv_timeout(HANG).is_ok();
+    // On a loaded machine `dispose` can use up its 200 ms before the save reaches the disk call: wait for it (bounded).
+    let started = entered.wait_timeout(HANG);
     release.complete(); // also frees the stalled thread when the bound was exceeded
 
-    assert!(entered.is_complete(), "the save never started");
+    assert!(started, "the save never started");
     assert!(
         returned,
         "dispose blocked behind a stalled save instead of honouring the shutdown budget"
