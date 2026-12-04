@@ -159,11 +159,10 @@ jobs:
   # Selftests of the shell tools, the unsafe-audit gate among them. ubuntu: forking is cheap there (Git Bash on Windows takes
   # minutes per script). A pull request that only touches tools/ skips the Rust jobs, so this always runs. The globs pick up
   # new selftests without a workflow edit.
-  # Pinned to 24.04: on 26.04 (uutils coreutils) sched-selftest saw two lanes get past the mkdir lock at once.
   # pipeline-selftest is skipped: it needs Windows (cygpath) and runs real cargo-mutants; run it by hand there.
   tools-selftest:
     if: github.event_name != 'schedule'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Checkout

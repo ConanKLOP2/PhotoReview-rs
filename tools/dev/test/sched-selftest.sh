@@ -40,12 +40,14 @@ case "${MODE:-ok}" in
     exit 1
   fi;;
  serial)
-  if ! mkdir "$ACTIVE" 2>/dev/null; then echo overlap >> "$CALLS"; exit 44; fi
+  if ! (set -o noclobber; : > "$ACTIVE") 2>/dev/null; then echo overlap >> "$CALLS"; exit 44; fi
   echo start >> "$CALLS"
   sleep 1
-  echo end >> "$CALLS"; rmdir "$ACTIVE";;
+  echo end >> "$CALLS"; rm -f "$ACTIVE";;
  hold)
   sleep 3;;
+ steal)
+  printf '%s\n' "$FOREIGN" other 0 > "$SCHED_STATE_DIR/slot-1.lock";;
  failure) echo 'sandbox failure' >&2; exit 7;;
  missing) echo '{"type":"turn.completed","usage":{}}'; exit 0;;
 esac
@@ -85,7 +87,7 @@ grep -q 'SCHED: quota week.*stop' "$T/o6.log"; check "$?" 0 'weekly stop explain
 grep -q 'SCHED: quota rc=1' "$T/o6.log"; check "$?" 0 'weekly final state quota'
 grep -q sleeping "$T/o6.log"; check "$?" 1 'weekly quota never sleeps'
 check "$(wc -l < "$CALLS")" 0 'weekly quota never calls Codex'
-mkdir -p "$SCHED_STATE_DIR/slot-1"; echo 99999999 > "$SCHED_STATE_DIR/slot-1/pid"
+echo 99999999 > "$SCHED_STATE_DIR/slot-1.lock"
 MAX_LANES=1 MODE=ok run o7; check "$?" 0 'dead-pid slot reclaimed by acquire'
 check "$(find "$SCHED_STATE_DIR" -name 'slot-*' | wc -l)" 0 'completed call releases reclaimed slot'
 # env resets SIGINT disposition before bash, unlike a bare asynchronous bash.
@@ -101,5 +103,52 @@ MODE=failure run o11; check "$?" 1 'ordinary CLI error fails'
 grep -q 'SCHED: failed rc=7' "$T/o11.log"; check "$?" 0 'non-quota error never reported ok'
 check "$(cat "$T/o11.err")" 'sandbox failure' 'stderr captured separately'
 MODE=stderr run o12; check "$?" 0 'quota errors on stderr also resume'
+# --- slot lock ---
+S="$SCHED_STATE_DIR"; L="$S/slot-1.lock"
+slots() { find "$S" -name 'slot-*' | wc -l; }
+# Runs a lane against a prepared state, in the background, until it reports that it waits.
+start_waiting() {
+  MAX_LANES=1 MODE=ok run "$1" & lane=$!
+  i=0
+  while ! grep -q 'waiting for a lane slot' "$T/$1.log" 2>/dev/null && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i+1)); done
+  grep -q 'waiting for a lane slot' "$T/$1.log"; check "$?" 0 "$2: lane waits"
+}
+finish() { wait "$lane"; check "$?" 0 "$1: lane runs once the slot is free"; check "$(slots)" 0 "$1: nothing left behind"; }
+
+# An mkdir that never refuses an existing directory (uutils/coreutils#13970).
+mkdir -p "$T/bin"; REAL_MKDIR=$(command -v mkdir)
+printf '#!/usr/bin/env bash\nexec "%s" -p "$@"\n' "$REAL_MKDIR" > "$T/bin/mkdir"; chmod +x "$T/bin/mkdir"
+printf '%s\n' "$$" held 0 > "$L"
+PATH="$T/bin:$PATH" start_waiting l1 'non-exclusive mkdir'
+check "$(owner_line=; IFS= read -r owner_line < "$L"; echo "$owner_line")" "$$" 'non-exclusive mkdir: live slot kept'
+rm -f "$L"; finish 'non-exclusive mkdir'
+
+: > "$L"
+start_waiting l2 'claim without pid yet'
+[ -f "$L" ] && [ ! -s "$L" ]; check "$?" 0 'claim without pid yet: not stolen'
+rm -f "$L"; finish 'claim without pid yet'
+
+echo 99999999 > "$L"; echo "$$" > "$L.reap"
+start_waiting l3 'reap guard held'
+check "$(cat "$L")" 99999999 'reap guard held: dead slot left to the guard holder'
+rm -f "$L.reap"; finish 'reap guard held'
+
+: > "$L"; touch -d '5 minutes ago' "$L"
+MAX_LANES=1 MODE=ok run l4; check "$?" 0 'old empty slot reclaimed'
+
+FOREIGN=$$ MAX_LANES=1 MODE=steal run l5; check "$?" 0 'call with a replaced slot exits ok'
+check "$(head -n 1 "$L")" "$$" 'release leaves a slot owned by another pid'
+rm -f "$L"
+
+echo 99999999 > "$S/slot-1.lock"; printf '%s\n' "$$" wt-live 0 > "$S/slot-2.lock"; : > "$S/slot-3.lock"
+: > "$S/slot-4.lock"; touch -d '5 minutes ago' "$S/slot-4.lock"
+echo 99999999 > "$S/slot-5.lock"; echo 99999999 > "$S/slot-5.lock.reap"
+bash "$SCHED" status > "$T/status.log" 2>&1
+grep -q "^slot 1: pid=99999999 alive=no" "$T/status.log"; check "$?" 0 'status shows a dead slot'
+grep -q "^slot 2: pid=$$ alive=yes .*worktree=wt-live" "$T/status.log"; check "$?" 0 'status shows a live slot'
+grep -q "^slot 3: pid=? alive=yes" "$T/status.log"; check "$?" 0 'status counts a fresh empty slot as held'
+bash "$SCHED" clean > "$T/clean.log" 2>&1; check "$?" 0 'clean exits ok'
+check "$(cd "$S" && ls | tr '\n' ' ')" 'slot-2.lock slot-3.lock ' 'clean keeps only held slots'
+
 if [ "$fails" -eq 0 ]; then echo 'selftest PASSED'; else echo "selftest $fails FAILED"; fi
 exit "$fails"
