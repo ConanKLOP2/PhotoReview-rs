@@ -19,25 +19,45 @@ kill_tree() {
   return 0
 }
 
-# lock_stale <dir>: 0 when the lock directory is stale: its recorded pid is dead, or it has no pid file for over a minute (the holder
-# died between `mkdir` and the pid write). A fresh lock without a pid is NOT stale (the holder is probably about to write it).
+# A lock is one file holding the owner's pid, created with noclobber (an exclusive create inside bash). External `mkdir` is not used
+# as a lock: uutils mkdir before 0.11 lets two concurrent callers both succeed (uutils/coreutils#13970). A lock DIRECTORY with a
+# `pid` file, as older revisions of these scripts wrote it, is still understood so that it blocks while its owner lives.
+lock_claim() { (set -o noclobber; printf '%s\n' "$2" > "$1") 2>/dev/null; }   # lock_claim <lock> <pid>
+lock_owner() {   # lock_owner <lock>: prints the recorded pid, or nothing
+  local f="$1" p=""
+  [ -d "$f" ] && f="$f/pid"
+  { IFS= read -r p < "$f"; } 2>/dev/null
+  printf '%s' "$p"
+}
+lock_release() { [ "$(lock_owner "$1")" = "$2" ] && rm -rf -- "$1"; }          # lock_release <lock> <pid>: only the owner's own lock
+
+# lock_stale <lock>: 0 when the lock is stale: its recorded pid is dead, or it names no pid and is over a minute old (the holder died
+# between the create and the pid write). A fresh lock without a pid is NOT stale (the holder is probably about to write it). The pid
+# is read again at the end: the lock may have changed hands while it was being judged.
 lock_stale() {
   local l="$1" op
-  [ -d "$l" ] || return 1
-  op="$(cat "$l/pid" 2>/dev/null)"
-  if [ -n "$op" ]; then kill -0 "$op" 2>/dev/null && return 1; return 0; fi
-  [ -n "$(find "$l" -maxdepth 0 -mmin +"${LOCK_GRACE_MIN:-1}" 2>/dev/null)" ]
+  [ -e "$l" ] || return 1
+  op="$(lock_owner "$l")"
+  case "$op" in
+    ''|*[!0-9]*) [ -n "$(find "$l" -maxdepth 0 -mmin +"${LOCK_GRACE_MIN:-1}" 2>/dev/null)" ] || return 1;;
+    *) kill -0 "$op" 2>/dev/null && return 1;;
+  esac
+  [ -e "$l" ] && [ "$(lock_owner "$l")" = "$op" ]
 }
 
-# lock_reclaim <dir>: removes a stale lock. The directory is first RENAMED (only one of several reclaimers can win the rename) and
-# re-checked after the move; a lock that turned out to be live is put back. Returns 0 when the caller may retry `mkdir`.
+# lock_reclaim <lock>: removes a stale lock. Only the holder of the guard <lock>.reap may remove another process's lock, and it judges
+# the lock again under that guard, so a lock claimed in the meantime is never removed or moved. Returns 0 when the caller may retry
+# lock_claim. A guard left by a killed reclaimer is never removed automatically (that would reopen the race); it is reported.
 lock_reclaim() {
-  local l="$1" tmp="$1.stale.$$"
+  local l="$1" g="$1.reap" rc=1
   lock_stale "$l" || return 1
-  mv "$l" "$tmp" 2>/dev/null || return 1
-  if lock_stale "$tmp"; then rm -rf "$tmp"; return 0; fi
-  if [ ! -e "$l" ]; then mv "$tmp" "$l" 2>/dev/null; else :; fi
-  return 1
+  if ! lock_claim "$g" "$BASHPID"; then
+    lock_stale "$g" && echo "lock guard $g was left by a dead process; delete it by hand" >&2
+    return 1
+  fi
+  if lock_stale "$l"; then rm -rf -- "$l" && rc=0; fi
+  lock_release "$g" "$BASHPID"
+  return "$rc"
 }
 
 # Paths the owned-files check ignores: Codex's own scratch files in the repo root and cargo target dirs (review autopilot L7: a root

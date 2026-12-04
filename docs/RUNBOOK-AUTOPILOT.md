@@ -73,7 +73,7 @@ The scripts keep local files in `tools/autopilot/state/` (git-ignored and not co
 | `<tag>.json` | `units` map and `meta` object; a missing file reads as empty state. Each unit has `status` (`done`, `partial`, `failed`, or `skipped`) and `note`. `survivors` counts currently reported missed mutants. |
 | Unit telemetry in `<tag>.json` | `tier`; `pack_bytes`; `rounds` (Codex calls); `tin`, `tcached`, `tout` (JSONL token totals); `secs` (elapsed unit seconds on completion); `pct` (nonnegative five-hour percentage change); `killed` and `budgeted` (mutation counts). `lib/codex-lib.py table` renders these fields. A partial mutation run is not a full verdict. |
 | `machine` | Local machine name fallback for `claim.sh` when `PR_MACHINE` is unset. |
-| `pipeline.lock/`, `merge-<tag>.lock/`, `<tag>.json.lock` | Driver, integration merge, and short JSON update locks. Do not remove a live lock. |
+| `pipeline.lock`, `merge-<tag>.lock`, `<tag>.json.lock` | Driver, integration merge, and short JSON update locks. The first two are files holding the owner pid. Do not remove a live lock. A `<lock>.reap` guard left by a killed reclaimer is reported and must be deleted by hand. |
 | `usage.cache` | Cached quota JSON and timestamp, normally reused only within `USAGE_CACHE_TTL`. |
 | `logs/pipeline-<tag>.log`, `logs/<unit>.log` | Driver events and the unit's Codex JSONL / Git command output. Other `logs/<unit>.*` files hold sent prompts, gate errors, red output, mutant diff/output/survivors, and `logs/pr-body-<tag>.md`. |
 | `logs/workspace-gate-<tag>.log`, `logs/claims.log` | Workspace command output and claim command output. |
