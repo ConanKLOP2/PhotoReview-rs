@@ -119,7 +119,10 @@ jobs:
               # Added 2026-12-04 (UI coverage gap: geometry and clipping tests that no workflow ran). Hidden owner windows on the runner's
               # desktop, fake services, no C# DLL, no Recycle Bin.
               'dialogs_native_controls_gallery', 'dialogs_native_list_dialog_e2e', 'dialogs_native_dialog_layout_native',
-              'settings_dialog_layout_e2e', 'settings_dialog_frame_e2e', 'rename_prompt_dialog')
+              'settings_dialog_layout_e2e', 'settings_dialog_frame_e2e', 'rename_prompt_dialog',
+              # Added 2026-12-04 (P-487), green on a local desktop, unconfirmed on a runner until one night: the only proof that attach_renderer
+              # subscribes the GPU image cache to the surface's DeviceRecreated (hidden MainWindow, offscreen WARP, desktop session, no Recycle Bin).
+              'host_main_window_device_loss')
             # Added 2026-10-31 (fix-test-hygiene): green locally with --include-ignored --test-threads=1, no DLL staged. The ACL tests use icacls
             # /deny; a run killed midway can leave an undeletable folder under %TEMP%\pr-rs-tests (hygiene review F12).
             'pr-imaging' = @('cache_disk_store', 'cache_key', 'preview_service_disk', 'thumbnail_cache')
