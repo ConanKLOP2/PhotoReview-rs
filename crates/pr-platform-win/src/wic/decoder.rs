@@ -1454,3 +1454,56 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod peek_headers_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Counting {
+        inner: io::Cursor<Vec<u8>>,
+        read: Arc<AtomicUsize>,
+    }
+
+    impl Read for Counting {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let count = Read::read(&mut self.inner, buf)?;
+            self.read.fetch_add(count, Ordering::SeqCst);
+            Ok(count)
+        }
+    }
+
+    impl Seek for Counting {
+        fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+            Seek::seek(&mut self.inner, pos)
+        }
+    }
+
+    // media-1: the walk goes through the read window and rewinds, so WIC starts at the first byte and a file below the
+    // window is read from the source once. No WIC.
+    #[test]
+    fn peek_headers_rewinds_and_the_window_serves_the_next_read() {
+        // 800x800 4:4:4 progressive.
+        let mut jpeg = vec![
+            0xFF, 0xD8, 0xFF, 0xC2, 0, 17, 8, 3, 32, 3, 32, 3, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0,
+        ];
+        jpeg.extend_from_slice(&[0xFF, 0xDA, 0, 12, 3, 1, 0, 2, 0, 3, 0, 0, 0, 0]);
+        jpeg.resize(10_000, 0x55);
+        let read = Arc::new(AtomicUsize::new(0));
+        let mut backend = SourceStreamBackend::new(Box::new(Counting {
+            inner: io::Cursor::new(jpeg.clone()),
+            read: Arc::clone(&read),
+        }));
+        let headers = backend.peek_headers().expect("rewinds");
+        assert_eq!(headers.coefficient_bytes(800, 800), 3_840_000);
+        let mut all = vec![0; jpeg.len()];
+        let mut filled = 0;
+        while filled < all.len() {
+            let count = StreamBackend::read(&mut backend, &mut all[filled..]).expect("read");
+            assert_ne!(count, 0);
+            filled += count;
+        }
+        assert_eq!(all, jpeg);
+        assert_eq!(read.load(Ordering::SeqCst), jpeg.len());
+    }
+}

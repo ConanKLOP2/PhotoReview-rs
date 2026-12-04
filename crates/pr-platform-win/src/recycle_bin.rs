@@ -548,13 +548,18 @@ mod shell {
         CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
     };
     use windows::Win32::UI::Shell::{
-        FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR, FOF_SILENT, FOFX_RECYCLEONDELETE, FileOperation,
-        IFileOperation, IShellItem, SHCreateItemFromParsingName,
+        FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR, FOF_SILENT, FOFX_RECYCLEONDELETE,
+        FileOperation, IFileOperation, IShellItem, SHCreateItemFromParsingName,
     };
     use windows::core::PCWSTR;
 
     const HR_CANCELLED: i32 = 0x8007_04c7u32 as i32;
     const HR_ABORT: i32 = 0x8000_4004u32 as i32;
+
+    /// Flags of the one Shell delete: undoable and sent to the Recycle Bin, with no UI of its own.
+    const RECYCLE_FLAGS: FILEOPERATION_FLAGS = FILEOPERATION_FLAGS(
+        FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0 | FOF_NOCONFIRMMKDIR.0 | FOF_SILENT.0 | FOFX_RECYCLEONDELETE.0,
+    );
 
     struct ComApartment;
 
@@ -601,9 +606,8 @@ mod shell {
         // SAFETY: CLSID_FileOperation is registered and the requested interface is IFileOperation.
         let operation: IFileOperation = unsafe { CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER) }
             .map_err(|error| map_shell_error(error.code().0, path))?;
-        let flags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR | FOF_SILENT | FOFX_RECYCLEONDELETE;
         // SAFETY: the operation and shell item are live COM interfaces used only on their creating STA thread.
-        check_shell_call(unsafe { operation.SetOperationFlags(flags) }, path)?;
+        check_shell_call(unsafe { operation.SetOperationFlags(RECYCLE_FLAGS) }, path)?;
         let (sink, slot) = super::delete_sink::new_sink();
         // SAFETY: the operation and sink are live COM interfaces on this STA thread; the cookie is released below.
         let cookie = unsafe { operation.Advise(&sink) }.ok();
@@ -645,5 +649,61 @@ mod shell {
             kind,
             format!("IFileOperation failed ({code:#010x}): {}", display_name(path)),
         )
+    }
+
+    /// The pure part of the Shell delete: flags and error mapping. Nothing here creates a COM object or touches a file
+    /// or the Recycle Bin.
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use windows::core::{Error, HRESULT};
+
+        fn failed(code: u32) -> windows::core::Result<()> {
+            Err(Error::from(HRESULT(code as i32)))
+        }
+
+        // Without ALLOWUNDO and RECYCLEONDELETE the Shell deletes for good; the facade can only report that afterwards.
+        #[test]
+        fn recycle_flags_send_to_the_bin_without_any_shell_ui() {
+            // The documented values of `shellapi.h` / `shobjidl_core.h`.
+            const SILENT: u32 = 0x0004;
+            const NOCONFIRMATION: u32 = 0x0010;
+            const ALLOWUNDO: u32 = 0x0040;
+            const NOCONFIRMMKDIR: u32 = 0x0200;
+            const RECYCLEONDELETE: u32 = 0x0008_0000;
+            assert_eq!(
+                RECYCLE_FLAGS.0,
+                SILENT | NOCONFIRMATION | ALLOWUNDO | NOCONFIRMMKDIR | RECYCLEONDELETE
+            );
+        }
+
+        #[test]
+        fn a_cancelled_or_aborted_shell_call_is_left_to_the_source_exists_guard() {
+            let path = Path::new(r"C:\photos\a.jpg");
+            assert!(check_shell_call(Ok(()), path).is_ok());
+            for code in [0x8007_04c7, 0x8000_4004] {
+                assert!(check_shell_call(failed(code), path).is_ok(), "{code:#010x}");
+            }
+        }
+
+        #[test]
+        fn a_failed_shell_call_maps_the_hresult_to_an_io_kind_and_names_only_the_file() {
+            let path = Path::new(r"C:\private\a.jpg");
+            for (code, kind) in [
+                (0x8007_0002, io::ErrorKind::NotFound),
+                (0x8007_0003, io::ErrorKind::NotFound),
+                (0x8007_0005, io::ErrorKind::PermissionDenied),
+                (0x8007_00ce, io::ErrorKind::InvalidInput),
+                (0x8000_4005, io::ErrorKind::Other),
+                (0x8007_0020, io::ErrorKind::Other),
+            ] {
+                let error = check_shell_call(failed(code), path).expect_err("a failure");
+                assert_eq!(error.kind(), kind, "{code:#010x}");
+                assert_eq!(
+                    error.to_string(),
+                    format!("IFileOperation failed ({code:#010x}): a.jpg")
+                );
+            }
+        }
     }
 }

@@ -75,3 +75,17 @@ fn check(status: NTSTATUS, call: &str) -> io::Result<()> {
         Err(io::Error::other(format!("{call} failed: NTSTATUS {:#010X}", status.0)))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A CNG failure must not be swallowed: the digest would be of whatever the buffer holds.
+    #[test]
+    fn a_failed_ntstatus_is_an_error_that_names_the_call() {
+        assert!(check(NTSTATUS(0), "BCryptHashData").is_ok());
+        // STATUS_INVALID_PARAMETER.
+        let error = check(NTSTATUS(0xC000_000Du32 as i32), "BCryptHashData").expect_err("a failure");
+        assert_eq!(error.to_string(), "BCryptHashData failed: NTSTATUS 0xC000000D");
+    }
+}
