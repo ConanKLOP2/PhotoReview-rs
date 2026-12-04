@@ -143,7 +143,7 @@ pub struct SmokeConfig {
     /// The graph.
     pub graph: GraphChoice,
     /// A last-moment edit of the options (a fake `journal_recovery`, a shorter `smoke_timeout`...). The rig has ALREADY set: `instance_name_prefix` = `PhotoReviewRsTest` + 10 hex digits of a GUID,
-    /// `prefer_warp = true`, `activate = false`, `warm_graphics = false`, `install_process_hooks = false`, `start_perf_listener = false`, and wrapped `mark` and `on_main_window_ready`
+    /// `prefer_warp = true`, `activate = false`, `warm_graphics = false`, `install_process_hooks = false`, `start_perf_listener = false`, `number_culture` = invariant, and wrapped `mark` and `on_main_window_ready`
     /// (the rig's wrappers call the closure's, so the edit may add its own).
     pub configure: Option<ConfigureFn>,
     /// `true` activates the comctl32 v6 manifest on the shell thread (the real exe embeds it, a test exe does not), so `TaskDialogIndirect` exists and the dialogs of the shell (failure box, recovery question) really show.
@@ -311,6 +311,8 @@ impl UiSmokeRun {
                         install_process_hooks: false,
                         start_perf_listener: false,
                         apply_appearance: false,
+                        // The texts of the smoke tests do not depend on the locale of the machine; a test overrides it through `SmokeConfig::configure`.
+                        number_culture: Some(pr_l10n::template::NumberCulture::invariant()),
                         journal_recovery: Some(Box::new(|_, _, _| Vec::new())),
                         ..Default::default()
                     };

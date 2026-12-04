@@ -7,6 +7,7 @@
 use pr_app::presenters::recovery_presentation::RecoveryTimeFormatter;
 use pr_app::presenters::secondary::NumberFormatting;
 use pr_core::time::DateTimeUtc;
+use pr_l10n::template::NumberCulture;
 use windows::Win32::Foundation::SYSTEMTIME;
 use windows::Win32::Globalization::*;
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
@@ -84,6 +85,32 @@ fn format_number_of(locale: &[u16; LOCALE_CAPACITY], value: &str, digits: u32) -
         String::from_utf16_lossy(&out[..(n - 1) as usize])
     } else {
         value.to_owned()
+    }
+}
+
+/// C# `CultureInfo.CurrentCulture.NumberFormat` of the user locale: what `ShellStartup::run` publishes with `pr_l10n::localizer::set_number_culture` (P-489). The values the
+/// user changed in the Windows regional settings are honoured, as .NET does.
+pub fn user_number_culture() -> NumberCulture {
+    number_culture_of(&locale_name(), 0)
+}
+
+/// The number format of the locale `name` (BCP-47, e.g. `"de-DE"`) without the user's overrides (`LOCALE_NOUSEROVERRIDE`), so the answer does not depend on the machine
+/// settings. A name Windows refuses gives the invariant culture.
+pub fn number_culture_for_locale(name: &str) -> NumberCulture {
+    number_culture_of(&locale_of(name), LOCALE_NOUSEROVERRIDE)
+}
+
+/// A field the OS does not answer, or answers empty (`LOCALE_SPOSITIVESIGN` in most locales), keeps its invariant value.
+fn number_culture_of(locale: &[u16; LOCALE_CAPACITY], flags: u32) -> NumberCulture {
+    let invariant = NumberCulture::invariant();
+    let value = |kind: u32, fallback: String| query_locale_of(locale, kind | flags).unwrap_or(fallback);
+    NumberCulture {
+        negative_sign: value(LOCALE_SNEGATIVESIGN, invariant.negative_sign),
+        positive_sign: value(LOCALE_SPOSITIVESIGN, invariant.positive_sign),
+        decimal_separator: value(LOCALE_SDECIMAL, invariant.decimal_separator),
+        nan_symbol: value(LOCALE_SNAN, invariant.nan_symbol),
+        positive_infinity_symbol: value(LOCALE_SPOSINFINITY, invariant.positive_infinity_symbol),
+        negative_infinity_symbol: value(LOCALE_SNEGINFINITY, invariant.negative_infinity_symbol),
     }
 }
 

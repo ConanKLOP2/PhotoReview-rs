@@ -18,6 +18,7 @@ Keep this file under about 10 KB. When it grows, move old sections verbatim to `
 - `tools/autopilot/test/pipeline-selftest.sh` (Windows only, not in CI): 127 ok, 2 FAIL (`W8-90j` red-test fixup scenario) on `master` f2260ea9, 2026-12-04. Not diagnosed.
 - Second dead-code and comment sweep (this PR); wiring gaps it found are P-487..P-491 (#815), fixes follow. Pre-existing flaky test: `pr-core` `mut_writer2_killers` (timing; 4 of 8 runs failed on unmodified `f2260ea9`), not fixed yet.
 - P-488 (external editor windows wired in the exe; branch `fix/p488-external-editors`, stacked on P-487, not pushed): desktop run 2026-12-05 of `cargo test -p pr-shell --locked --test startup_external_editors --test ui_parity_map -- --include-ignored --test-threads=1`: 9/9 (4 of them native, C-14) and 6/6; `cargo clippy -p pr-shell --all-targets --locked -- -D warnings` clean. Workspace tests and clippy not run.
+- P-489 (Windows number culture published at start-up; branch `fix/p489-number-culture`, stacked on P-488, not pushed): 2026-12-05 `ui_smoke_number_culture` 2/2 (red before the wiring), clippy of `pr-platform-win`, `pr-shell`, `pr-l10n` clean. Workspace tests and clippy not run.
 - After a merge: `bash tools/dev/post-merge.sh <PR>` (dry-run, then `--apply`) verifies the content and removes that PR's worktree and branches.
 - Native nightly runs eight more UI geometry and smoke binaries (#814; trial run on its head green). CI skips the Rust jobs on `master` pushes and agent/workflow-only changes that no Rust job reads (`tools/dev/ci-changes.sh`, #818).
 

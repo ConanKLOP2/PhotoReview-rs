@@ -3,9 +3,58 @@
 use pr_app::presenters::recovery_presentation::RecoveryTimeFormatter;
 use pr_app::presenters::secondary::NumberFormatting;
 use pr_core::time::DateTimeUtc;
+use pr_l10n::template::NumberCulture;
 use pr_platform_win::shell_startup::locale::{
     WindowsNumberFormatting, WindowsRecoveryTimeFormatter, group_separator, local_long_time_text,
+    number_culture_for_locale, user_number_culture,
 };
+
+// New (P-489): C# `CultureInfo.GetCultureInfo(name).NumberFormat`; comma-decimal locales answer a comma whatever the machine is set to.
+#[test]
+fn number_culture_for_locale_reads_the_comma_decimal_of_de_de_and_vi_vn() {
+    for name in ["de-DE", "vi-VN"] {
+        assert_eq!(number_culture_for_locale(name).decimal_separator, ",", "{name}");
+    }
+}
+
+// New (P-489): en-US keeps the point and the plain signs (NLS answers an empty positive sign, .NET says "+").
+#[test]
+fn number_culture_for_locale_of_en_us_has_a_point_and_plain_signs() {
+    let culture = number_culture_for_locale("en-US");
+    assert_eq!(culture.decimal_separator, ".");
+    assert_eq!(culture.negative_sign, "-");
+    assert_eq!(culture.positive_sign, "+");
+    for field in [
+        &culture.nan_symbol,
+        &culture.positive_infinity_symbol,
+        &culture.negative_infinity_symbol,
+    ] {
+        assert!(!field.is_empty(), "{culture:?}");
+    }
+}
+
+// New (P-489): a name that is not a locale name (an unknown but well-formed one may get generic data from Windows) gives the invariant culture.
+#[test]
+fn number_culture_for_locale_with_a_malformed_name_is_invariant() {
+    for name in ["", "!!!"] {
+        assert_eq!(number_culture_for_locale(name), NumberCulture::invariant(), "{name:?}");
+    }
+}
+
+// New (P-489): the user culture comes from the same locale as the group separator, so the two never use the same character.
+#[test]
+fn user_number_culture_has_a_decimal_separator_that_differs_from_the_group_separator() {
+    let culture = user_number_culture();
+    assert!(!culture.decimal_separator.is_empty());
+    assert!(
+        !culture.positive_sign.is_empty() && !culture.negative_sign.is_empty(),
+        "{culture:?}"
+    );
+    let group = group_separator();
+    if !group.is_empty() {
+        assert_ne!(culture.decimal_separator, group);
+    }
+}
 
 // New pure: the locale group separator is a single short character or empty.
 #[test]
