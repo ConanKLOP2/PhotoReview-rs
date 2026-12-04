@@ -736,3 +736,15 @@ fn every_raw_extension_is_supported_only_when_raw_is_enabled() {
         assert!(is_raw_path(&name), "{name} is a RAW path");
     }
 }
+
+#[test]
+fn argument_error_text_names_the_rejected_parameter() {
+    assert_eq!(
+        ArgumentError::BlankPath { param_name: "jpegPath" }.to_string(),
+        "jpegPath cannot be null or whitespace."
+    );
+    assert_eq!(
+        ArgumentError::OutOfRange { param_name: "mode" }.to_string(),
+        "mode is out of range."
+    );
+}
