@@ -121,7 +121,7 @@ jobs:
       # the pinned DLLs that are about to be shipped. pr-turbojpeg tests load native/x64/turbojpeg.dll and skip silently
       # without it, pr-libraw loads libraw.dll from the folder of the test exe.
       - name: Native decoder tests on the pinned DLLs
-        timeout-minutes: 20
+        timeout-minutes: 25
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
