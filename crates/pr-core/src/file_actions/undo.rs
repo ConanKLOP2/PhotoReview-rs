@@ -241,6 +241,9 @@ struct UndoActionRecord {
     /// C# `CurrentFailedEntry { get; set; } = FailedEntry`: the latest Failed line this action put in the journal for
     /// its Id; replaced by every successful settle append.
     current_failed_entry: Mutex<Option<JournalEntry>>,
+    /// C# `UndoJournalId` / `UndoJournalGroupId` (#547): the journal Ids of a failed single-Recycle undo, reused by
+    /// its retry so the later line supersedes the Failed one.
+    undo_journal_ids: Option<(String, String)>,
 }
 
 impl UndoActionRecord {
@@ -818,6 +821,48 @@ impl UndoService {
                 Some(self.texts.core_undo_recycle_target_exists(&file_name)),
             );
         }
+        // C# #546 (RP-UNDO-RECYCLE-JOURNAL-01): the restore is journaled Prepared -> Committed/Failed first, as a
+        // one-member undo group (the shape Reconcile and Recovery settle for an undo of a Recycle). A journal that
+        // cannot be written refuses the undo before the bin is touched. #547: a retry reuses the journal Ids.
+        let (undo_id, undo_group_id) = action
+            .undo_journal_ids
+            .clone()
+            .unwrap_or_else(|| (new_guid_n(), new_guid_n()));
+        let journal = Arc::clone(&self.journal);
+        let clock = Arc::clone(&self.clock);
+        let last_write_utc = JournalDateTime::utc(action.last_write_utc);
+        let prepared = JournalEntry {
+            id: undo_id.clone(),
+            op_type: FileOperationType::Recycle,
+            state: JournalState::Prepared,
+            source: action.source.clone(),
+            destination: None,
+            size: action.size,
+            last_write_utc,
+            timestamp_utc: JournalDateTime::utc(clock.utc_now()),
+            error: None,
+            error_code: None,
+            permanent: None,
+            undo: Some(true),
+            group_id: Some(undo_group_id.clone()),
+            group_members: Some(vec![JournalGroupMember {
+                source: action.source.clone(),
+                destination: None,
+                size: action.size,
+                last_write_utc,
+                permanent: false,
+            }]),
+        };
+        let mut tx = JournalTransaction::new(&journal, &*clock, prepared, None);
+        if let Err(fault) = tx.begin() {
+            return UndoResult::new(
+                false,
+                Some(FileOperationType::Recycle),
+                action.source.clone(),
+                None,
+                Some(self.texts.core_undo_failed(&fault.to_string())),
+            );
+        }
         // A bin that fails is not trusted either way: the proof below decides (P-13: `Err` is the C# throw).
         let restore_fault = self
             .recycle_bin
@@ -845,10 +890,26 @@ impl UndoService {
             i64::try_from(back.length) == Ok(action.size) && back.last_write_utc == action.last_write_utc
         });
         if !restored {
-            let message = match restore_fault {
-                None => self.texts.core_undo_recycle_restore_failed(&file_name),
-                Some(fault) => self.texts.core_undo_failed(&fault.to_string()),
+            let (message, failure) = match restore_fault {
+                None => {
+                    let message = self.texts.core_undo_recycle_restore_failed(&file_name);
+                    (message.clone(), io::Error::other(message))
+                }
+                Some(fault) => (self.texts.core_undo_failed(&fault.to_string()), fault),
             };
+            let _ = tx.fail(&failure);
+            let mut retry = UndoActionRecord::new(
+                FileOperationType::Recycle,
+                action.source.clone(),
+                None,
+                action.size,
+                action.last_write_utc,
+                action.permanent,
+                None,
+                None,
+            );
+            retry.undo_journal_ids = Some((undo_id, undo_group_id));
+            self.last_undo_action = Some(Arc::new(retry));
             return UndoResult::new(
                 false,
                 Some(FileOperationType::Recycle),
@@ -857,6 +918,9 @@ impl UndoService {
                 Some(message),
             );
         }
+        tx.mark_mutation_completed();
+        // A failed Committed append does not undo the completed restore (same contract as the group undo).
+        let _ = tx.commit();
         self.last_undo_action = None;
         UndoResult::new(
             true,
@@ -1417,6 +1481,7 @@ impl UndoActionRecord {
             group_members,
             current_failed_entry: Mutex::new(failed_entry.clone()),
             failed_entry,
+            undo_journal_ids: None,
         }
     }
 }
