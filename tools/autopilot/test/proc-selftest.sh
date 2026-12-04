@@ -18,23 +18,51 @@ check "kill_tree stops the subshell" '! kill -0 "$SUB" 2>/dev/null'
 check "kill_tree stops the subshell's msys child" '[ -z "$(ps -e | awk "NR>1 && \$2==$SUB{print \$1}")" ]'
 kill_tree ""; check "kill_tree with an empty pid is a no-op" '[ $? -eq 0 ]'
 
-echo "== M5 lock_stale / lock_reclaim"
-L="$T/lock"; mkdir "$L"
-check "fresh lock without pid file is NOT stale (holder about to write it)" '! lock_stale "$L"'
-check "lock_reclaim leaves a fresh pid-less lock alone" '! lock_reclaim "$L" && [ -d "$L" ]'
+echo "== M5 lock_claim / lock_stale / lock_reclaim"
+L="$T/lock"
+check "claim creates the lock with the owner pid" 'lock_claim "$L" $$ && [ -f "$L" ] && [ "$(lock_owner "$L")" = $$ ]'
+check "a second claim is refused and leaves the owner" '! lock_claim "$L" 999999 && [ "$(lock_owner "$L")" = $$ ]'
+check "lock owned by a live pid is not stale and not reclaimed" '! lock_stale "$L" && ! lock_reclaim "$L" && [ -f "$L" ]'
+check "release by another pid keeps the lock" '! lock_release "$L" 999999 && [ -f "$L" ]'
+check "release by the owner removes it" 'lock_release "$L" $$ && [ ! -e "$L" ]'
+# the claim must not depend on mkdir: uutils mkdir before 0.11 reports success to two concurrent callers
+mkdir() { command mkdir -p "$@"; }
+check "claim stays exclusive with a non-exclusive mkdir" 'lock_claim "$L" $$ && ! lock_claim "$L" $$'
+unset -f mkdir; rm -f "$L"
+: > "$L"
+check "fresh lock without pid is NOT stale (holder about to write it)" '! lock_stale "$L"'
+check "lock_reclaim leaves a fresh pid-less lock alone" '! lock_reclaim "$L" && [ -f "$L" ]'
 touch -d '5 minutes ago' "$L"
 check "pid-less lock older than the grace period is stale" 'lock_stale "$L"'
-check "lock_reclaim removes the stale pid-less lock atomically" 'lock_reclaim "$L" && [ ! -e "$L" ] && [ -z "$(ls "$T" | grep "lock.stale")" ]'
-mkdir "$L"; echo 999999 > "$L/pid"
+check "lock_reclaim removes the stale pid-less lock and its guard" 'lock_reclaim "$L" && [ ! -e "$L" ] && [ ! -e "$L.reap" ]'
+echo 999999 > "$L"
 check "lock with a dead pid is stale" 'lock_stale "$L"'
-lock_reclaim "$L"; check "dead-pid lock is reclaimed" '[ ! -e "$L" ]'
-mkdir "$L"; echo "$$" > "$L/pid"
-check "lock owned by a live pid is not stale and not reclaimed" '! lock_stale "$L" && ! lock_reclaim "$L" && [ -d "$L" ]'
-rm -rf "$L"
-# two reclaimers on one stale lock: exactly one wins the rename
-mkdir "$L"; touch -d '5 minutes ago' "$L"
+echo $$ > "$L.reap"
+check "a held guard blocks the reclaim" '! lock_reclaim "$L" && [ -f "$L" ] && [ -f "$L.reap" ]'
+echo 999999 > "$L.reap"
+check "a guard left by a dead process is reported and kept" 'lock_reclaim "$L" 2>"$T/g.err"; [ $? = 1 ] && [ -f "$L" ] && [ -f "$L.reap" ] && grep -q "delete it by hand" "$T/g.err"'
+rm -f "$L.reap"
+check "dead-pid lock is reclaimed" 'lock_reclaim "$L" && [ ! -e "$L" ]'
+# a lock claimed again between the first judgement and the guard must survive
+echo 999999 > "$L"
+eval "real_$(declare -f lock_claim)"
+lock_claim() { case "$1" in *.reap) echo $$ > "$L";; esac; real_lock_claim "$@"; }
+check "a lock re-claimed during a reclaim is not removed" '! lock_reclaim "$L" && [ "$(lock_owner "$L")" = $$ ] && [ ! -e "$L.reap" ]'
+eval "$(declare -f real_lock_claim | sed 1s/real_//)"; unset -f real_lock_claim
+rm -f "$L"
+# a directory lock written by an older revision still counts
+mkdir "$L"; echo $$ > "$L/pid"
+check "legacy directory lock with a live owner blocks" '! lock_claim "$L" $$ && ! lock_reclaim "$L" && [ -d "$L" ]'
+echo 999999 > "$L/pid"
+check "legacy directory lock with a dead owner is reclaimed" 'lock_reclaim "$L" && [ ! -e "$L" ]'
+# two reclaimers on one stale lock: at most one removes it
+echo 999999 > "$L"
 ( lock_reclaim "$L"; echo $? > "$T/r1" ) & ( lock_reclaim "$L"; echo $? > "$T/r2" ) & wait
-check "two concurrent reclaimers: the lock is gone and no stale leftovers remain" '[ ! -e "$L" ] && [ -z "$(ls "$T" | grep "lock.stale")" ]'
+check "two concurrent reclaimers: exactly one wins and nothing is left" '[ ! -e "$L" ] && [ ! -e "$L.reap" ] && [ "$(cat "$T/r1" "$T/r2" | grep -c "^0$")" = 1 ]'
+# many concurrent claimers: exactly one wins
+for i in 1 2 3 4 5 6 7 8; do ( lock_claim "$L" "$i" && echo won >> "$T/wins" ) & done; wait
+check "eight concurrent claimers: exactly one wins" '[ "$(grep -c won "$T/wins")" = 1 ]'
+rm -f "$L"
 
 echo "== L7 gate ignore regex"
 check "root .codex-* scratch file is ignored" 'printf ".codex-last-message.txt\n" | grep -v -E "$GATE_IGNORE_RE" | wc -l | grep -qx 0'

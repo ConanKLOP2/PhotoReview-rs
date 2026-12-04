@@ -232,7 +232,7 @@ CODEX_BIN="$T/nope" $P --only W8-90a > "$T/pf2.out" 2>&1; rc=$?
 check "missing codex binary aborts early" '[ $rc = 4 ] && grep -q "codex binary not found" "$T/pf2.out"'
 MIN_DISK_GB=99999999 $P --only W8-90a > "$T/pf3.out" 2>&1; rc=$?
 check "low disk space aborts early" '[ $rc = 4 ] && grep -q "free on the repo drive" "$T/pf3.out"'
-check "preflight failures started nothing" '[ ! -d .claude/worktrees ] && [ ! -d tools/autopilot/state/pipeline.lock ]'
+check "preflight failures started nothing" '[ ! -d .claude/worktrees ] && [ ! -e tools/autopilot/state/pipeline.lock ]'
 
 echo "== format check (per crate, never the whole workspace on one command line)"
 bash tools/autopilot/lib/fmtcheck.sh --all > "$T/fmt1.out" 2>&1; rc=$?
@@ -357,7 +357,7 @@ check "unit started after the quota recovered and was merged" '[ "$(python $LIBP
 check "average cost estimate helper" '[ "$(python $LIBPY avgpct tools/autopilot/state/test-b8.json)" != "" ]'
 
 echo "== lock"
-sleep 30 & SP=$!; mkdir tools/autopilot/state/pipeline.lock; echo $SP > tools/autopilot/state/pipeline.lock/pid
+sleep 30 & SP=$!; echo $SP > tools/autopilot/state/pipeline.lock
 $P > "$T/lock.out" 2>&1; rc=$?; kill $SP 2>/dev/null; rm -rf tools/autopilot/state/pipeline.lock
 check "second pipeline refused (exit 3)" '[ $rc = 3 ]'
 

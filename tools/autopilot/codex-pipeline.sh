@@ -14,7 +14,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export PYTHONUTF8=1
 LIB=(python "$SELF/lib/codex-lib.py")   # array: the path may contain spaces (G16 L8)
-. "$SELF/lib/proc.sh"   # kill_tree, lock_stale, lock_reclaim (review autopilot M5, M6)
+. "$SELF/lib/proc.sh"   # kill_tree, lock_claim/owner/release/reclaim (review autopilot M5, M6)
 TAG=""; DRY=0; ONLY=""; JOBS=2; SMOKE=0; REDO=""; CLI_PLAN=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -61,8 +61,8 @@ env_checks() { # $1 = skip-lock-check; prints every problem, returns non-zero wh
   if [ "${PIPELINE_NO_PR:-0}" != 1 ]; then command -v gh >/dev/null 2>&1 || e "gh CLI not found (needed to open the PR) or set PIPELINE_NO_PR=1"; fi
   gb="$(df -Pk "$REPO" 2>/dev/null | awk 'NR==2{print int($4/1048576)}')"
   if [ -n "$gb" ] && [ "$gb" -lt "${MIN_DISK_GB:-20}" ]; then e "only ${gb} GB free on the repo drive (need ${MIN_DISK_GB:-20} GB)"; fi
-  if [ -z "${1:-}" ] && [ -d "$STATE_DIR/pipeline.lock" ]; then
-    local op; op="$(cat "$STATE_DIR/pipeline.lock/pid" 2>/dev/null)"
+  if [ -z "${1:-}" ] && [ -e "$STATE_DIR/pipeline.lock" ]; then
+    local op; op="$(lock_owner "$STATE_DIR/pipeline.lock")"
     [ -n "$op" ] && kill -0 "$op" 2>/dev/null && e "another pipeline is running (pid $op)"
   fi
   [ -n "${CARGO_BUILD_JOBS:-}" ] || echo "note: CARGO_BUILD_JOBS is not set; on a weak machine set it (e.g. 4) to avoid memory pressure" >&2
@@ -121,14 +121,13 @@ fi
 
 # ---------------------------------------------------------------- lock + cleanup
 mkdir -p "$STATE_DIR" "$LOGDIR" "$NEEDS"; LOCK="$STATE_DIR/pipeline.lock"
-if ! mkdir "$LOCK" 2>/dev/null; then
-  op="$(cat "$LOCK/pid" 2>/dev/null)"
+if ! lock_claim "$LOCK" "$$"; then
+  op="$(lock_owner "$LOCK")"
   if [ -n "$op" ] && kill -0 "$op" 2>/dev/null; then echo "another pipeline is running (pid $op)" >&2; exit 3; fi
-  # review autopilot M5: a lock without a pid file is only stale after a grace period, and it is reclaimed by an atomic rename
+  # review autopilot M5: a lock without a pid is only stale after a grace period, and it is reclaimed under a guard
   lock_reclaim "$LOCK" || { echo "another pipeline is starting (lock $LOCK has no live owner yet)" >&2; exit 3; }
-  mkdir "$LOCK" 2>/dev/null || exit 3
+  lock_claim "$LOCK" "$$" || exit 3
 fi
-echo $$ > "$LOCK/pid"
 MAINPID=$$
 cleanup_targets() { # target dirs of THIS pipeline only (explicit names), at the very end
   local d
@@ -137,7 +136,7 @@ cleanup_targets() { # target dirs of THIS pipeline only (explicit names), at the
 on_exit() { # review autopilot M6: stop the unit subshells (and their msys children) BEFORE the targets and the lock are removed
   [ "$BASHPID" = "$MAINPID" ] || return 0
   local p; for p in "${SLOTPID[@]:-}"; do [ -n "$p" ] && kill_tree "$p"; done
-  cleanup_targets; rm -rf "$LOCK"
+  cleanup_targets; lock_release "$LOCK" "$$"
 }
 trap on_exit EXIT; trap 'say "interrupted"; exit 130' INT TERM
 
@@ -297,14 +296,13 @@ fail_unit() {
 }
 
 with_merge_lock() { # one lock per integration branch
-  local l="$STATE_DIR/merge-$TAG.lock" op
-  while ! mkdir "$l" 2>/dev/null; do
-    op="$(cat "$l/pid" 2>/dev/null)"
-    # stale = recorded pid is dead, or no pid file for over a minute (holder died between mkdir and the pid write; review autopilot M5)
+  local l="$STATE_DIR/merge-$TAG.lock"
+  while ! lock_claim "$l" "$BASHPID"; do
+    # stale = recorded pid is dead, or no pid for over a minute (holder died between the create and the pid write; review autopilot M5)
     lock_reclaim "$l" && continue
     sleep 2
   done
-  echo "$BASHPID" > "$l/pid"; "$@"; local rc=$?; rm -rf "$l"; return $rc
+  local me="$BASHPID"; "$@"; local rc=$?; lock_release "$l" "$me"; return $rc
 }
 
 # ---------------------------------------------------------------- per-slot target dirs, rerun cleanup, red-test gate
