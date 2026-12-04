@@ -12,6 +12,7 @@ Keep this file under about 10 KB. When it grows, move old sections verbatim to `
 
 ## Current state (2026-11-11)
 
+- P-467 item (2) 2026-12-04 (branch fix/p467-unc-link-target): a link with a UNC target resolves to `\\server\share\...` (was cwd-relative); `Different` from C#, which appears to share the bug (ADR-D-2026-12-04-unc-link-target); test `p467_unc_link_target`. Item (1) stays OPEN.
 - C# sync 2026-12-04: baseline moved to `6b14662f` (#542..#551; ports #795, #797..#800; rows in `docs/SYNC-LEDGER.md`).
 - P-396 2026-11-10: closed by #698 (dead `wait_timeout_ms` try_from fallback removed, no timeout change).
 - Snapshot 2026-10-28 (Not done, Blocked, open debts): verbatim in the archive, section "Moved 2026-10-31 (tp-compact5, verbatim)". Re-check `git log origin/master` first.
