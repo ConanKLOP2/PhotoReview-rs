@@ -57,6 +57,8 @@ pub struct StartupGraph {
     pub log: Arc<dyn Log>,
     /// `GetRequiredService<IAppPaths>().ConfigFile`: where `shell-errors.log` goes (next to it).
     pub config_file: PathBuf,
+    /// Rust-only (R0002, P-490): the C# `config.json` a first run imports, read-only; `None` = no import.
+    pub csharp_config: Option<PathBuf>,
     /// `GetRequiredService<IAppPaths>().WindowPlacementFile`.
     pub window_placement_file: PathBuf,
     /// `GetRequiredService<IExplorerOrderProvider>()`.

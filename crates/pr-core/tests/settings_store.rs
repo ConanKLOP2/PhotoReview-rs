@@ -2252,6 +2252,36 @@ fn import_first_run_with_csharp_config_imports_it_read_only() {
 }
 
 #[test]
+fn import_review_changes_what_becomes_current_and_what_is_written() {
+    // Rust-only (P-490): the application holds back entries that need consent before they reach `current()` or the disk.
+    let r = Rig::new();
+    let original = r#"{"ConfigVersion":3,"ClickZoomPercent":250}"#;
+    r.fs.add_file(csharp_cfg(), original.as_bytes());
+    let store = r.store();
+
+    let mut calls = 0;
+    let loaded = store
+        .load_first_run_with_reviewed_import(&csharp_cfg(), &mut |s| {
+            calls += 1;
+            assert_eq!(s.click_zoom_percent, 250);
+            s.click_zoom_percent = 175;
+        })
+        .expect("import");
+
+    assert_eq!(calls, 1);
+    assert_eq!(loaded.click_zoom_percent, 175);
+    assert!(r.read().contains("\"ClickZoomPercent\": 175"));
+    assert_eq!(r.text_of(&csharp_cfg()), original);
+    assert_no_writes_under_csharp_folder(&r);
+
+    // The own file now exists: a second start is a plain load and the review does not run.
+    let again = store
+        .load_first_run_with_reviewed_import(&csharp_cfg(), &mut |_| panic!("nothing is imported"))
+        .expect("load");
+    assert_eq!(again.click_zoom_percent, 175);
+}
+
+#[test]
 fn import_when_own_config_exists_is_exactly_load() {
     let r = Rig::new();
     r.put(r#"{"ConfigVersion":3,"ClickZoomPercent":175}"#);

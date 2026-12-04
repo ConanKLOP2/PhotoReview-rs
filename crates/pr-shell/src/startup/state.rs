@@ -12,6 +12,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use pr_app::presenters::import_warnings::HeldBackImport;
 use pr_app::startup::context::{ShellStartupContext, StartupTask};
 use pr_app::startup::early_decode::{EarlyDecodePlan, MarkFn};
 use pr_app::startup::forwarded_open::ForwardedOpenRouter;
@@ -68,6 +69,8 @@ pub struct StartupState {
     pub(super) graph: RefCell<Option<StartupGraph>>,
     /// The settings the load produced (C# `appSettings`).
     pub(super) settings: RefCell<Option<Arc<AppSettings>>>,
+    /// Rust-only (P-490): what a first-run import left out until the user agrees; phase two takes it.
+    pub(super) held_back_import: RefCell<Option<Arc<HeldBackImport>>>,
     /// C# `Context` (C-16), built when the settings arrived.
     pub(super) context: RefCell<Option<ShellStartupContext>>,
     /// C# `_instanceScope`: `None` in smoke mode and after the shutdown.
@@ -138,6 +141,7 @@ impl StartupState {
             services: RefCell::new(None),
             graph: RefCell::new(None),
             settings: RefCell::new(None),
+            held_back_import: RefCell::new(None),
             context: RefCell::new(None),
             instance: RefCell::new(None),
             coalescer: RefCell::new(None),

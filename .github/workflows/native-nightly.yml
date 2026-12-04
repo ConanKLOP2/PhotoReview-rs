@@ -141,7 +141,10 @@ jobs:
               'startup_external_editors',
               # Added 2026-12-05 (P-489), green on a local desktop, unconfirmed on a runner until one night: the whole shell publishes the
               # Windows number culture and a comma-decimal one reaches the status line (child processes, own data root, temp-folder bin).
-              'ui_smoke_number_culture')
+              'ui_smoke_number_culture',
+              # Added 2026-12-05 (P-490), green on a local desktop, unconfirmed on a runner until one night: the first-run import of the C#
+              # config.json through the real exe (temp LOCALAPPDATA) and the whole shell's consent box (temp paths).
+              'startup_first_run_import_native')
           }
           $failed = @()
           foreach ($crate in $plan.Keys) {

@@ -4,7 +4,9 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use pr_app::presenters::import_warnings::{ImportRisk, action_risks, confirmation, is_network_path, settings_risks};
+use pr_app::presenters::import_warnings::{
+    ImportRisk, action_risks, confirmation, hold_back, is_network_path, settings_risks,
+};
 use pr_app::presenters::settings::{SettingsPresenter, SettingsPresenterOptions};
 use pr_app::presenters::settings_field_map::FieldContext;
 use pr_core::abstractions::{ShellIntegration, ShellMenuState};
@@ -359,4 +361,77 @@ fn a_harmless_settings_file_imports_without_a_question() {
     let result = target.import_settings_from(&path, &mut |_| Ok(()), &ctx);
     assert_eq!(result.error, None);
     assert_eq!(target.settings().click_zoom_percent, 333);
+}
+
+// P-490 (Rust-only): the first-run import of the C# settings has nobody to ask on the settings worker, so what the guard would
+// ask about is held back and offered later.
+fn risky() -> AppSettings {
+    let mut settings = base();
+    settings.default_external_editor_id = "one".to_owned();
+    settings.external_editor_path = EDITOR.to_owned();
+    settings.click_zoom_percent = 250;
+    settings.actions = vec![
+        action(FileOperationType::Move, r"\\server\share\keep"),
+        action(FileOperationType::Copy, r"D:\local"),
+    ];
+    settings.last_move_to_folder = Some(r"\\server\share\last".to_owned());
+    settings.last_copy_to_folder = Some(r"D:\last".to_owned());
+    settings
+}
+
+#[test]
+fn hold_back_removes_every_entry_the_guard_asks_about_and_keeps_the_rest() {
+    let mut imported = risky();
+    let held = hold_back(&mut imported).expect("risks");
+    assert_eq!(held.risks().len(), 3, "{:?}", held.risks());
+    assert!(imported.external_editors.is_empty());
+    assert!(imported.external_editor_path.is_empty());
+    assert!(imported.default_external_editor_id.is_empty());
+    assert_eq!(imported.actions, vec![action(FileOperationType::Copy, r"D:\local")]);
+    assert_eq!(imported.last_move_to_folder, None);
+    assert_eq!(imported.last_copy_to_folder.as_deref(), Some(r"D:\last"));
+    assert_eq!(imported.click_zoom_percent, 250);
+    assert!(settings_risks(&AppSettings::new(&EnglishSettingsTexts), &imported).is_empty());
+}
+
+#[test]
+fn hold_back_holds_the_legacy_single_editor_path() {
+    let mut imported = AppSettings::new(&EnglishSettingsTexts);
+    imported.external_editor_path = EDITOR.to_owned();
+    let held = hold_back(&mut imported).expect("the legacy path is an editor");
+    assert!(imported.external_editor_path.is_empty());
+    let mut target = imported.clone();
+    held.restore(&mut target);
+    assert_eq!(target.external_editor_path, EDITOR);
+}
+
+#[test]
+fn hold_back_of_safe_settings_changes_nothing() {
+    let mut imported = AppSettings::new(&EnglishSettingsTexts);
+    imported.last_move_to_folder = Some(r"D:\local".to_owned());
+    let before = imported.clone();
+    assert!(hold_back(&mut imported).is_none());
+    assert_eq!(imported, before);
+}
+
+#[test]
+fn held_back_restore_brings_back_exactly_what_was_removed() {
+    let full = risky();
+    let mut imported = full.clone();
+    let held = hold_back(&mut imported).expect("risks");
+    held.restore(&mut imported);
+    assert_eq!(imported, full);
+}
+
+#[test]
+fn held_back_question_lists_the_entries_in_the_ui_language() {
+    let held = hold_back(&mut risky()).expect("risks");
+    for (code, word) in [("en", "left out"), ("vi", "chưa được thêm")] {
+        let question = held.question(code);
+        assert!(question.message.contains(word), "{}", question.message);
+        assert!(question.message.contains(EDITOR), "{}", question.message);
+        assert!(question.message.contains(r"\\server\share\keep"));
+        assert!(question.message.contains(r"\\server\share\last"));
+        assert!(question.message.contains("\"No\""));
+    }
 }

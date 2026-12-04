@@ -56,15 +56,43 @@ impl AppPaths {
         }
     }
 
-    /// The only place that reads [`DATA_ROOT_ENV`] / [`ISOLATE_CONFIG_ENV`].
+    /// The paths of this process (`LOCALAPPDATA`, [`DATA_ROOT_ENV`], [`ISOLATE_CONFIG_ENV`]).
     pub fn from_environment() -> Self {
-        let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-        // `var_os`: a value that is not valid Unicode (a lone surrogate, which .NET strings keep) must still redirect
-        // the data, never silently fall back to the real `%LOCALAPPDATA%` data (test isolation).
-        let data_root = std::env::var_os(DATA_ROOT_ENV).and_then(|value| resolve_override_os(&value));
-        let isolate = std::env::var(ISOLATE_CONFIG_ENV).ok();
-        Self::from_override_root(&resolve_local_app_data(local), data_root, is_truthy(isolate.as_deref()))
+        let (local, data_root, isolate) = environment();
+        let data_root = data_root.and_then(|value| resolve_override_os(&value));
+        Self::from_override_root(&resolve_local_app_data(local), data_root, isolate)
     }
+}
+
+/// Rust-only (R0002, P-490): the C# `config.json` a first run may import read-only, or `None` when it must not be looked at:
+/// no usable `LOCALAPPDATA` (never the temp fallback), or a configuration redirected away from
+/// `<local_app_data>\PhotoReviewRs\config.json` ([`DATA_ROOT_ENV`] with [`ISOLATE_CONFIG_ENV`]), so a test or a debug run never
+/// reads the user's real C# settings.
+pub fn csharp_import_source(
+    local_app_data: Option<PathBuf>,
+    data_root: Option<&std::ffi::OsStr>,
+    isolate_config: bool,
+) -> Option<PathBuf> {
+    let local = local_app_data.filter(|p| !p.to_string_lossy().trim().is_empty())?;
+    let paths = AppPaths::from_override_root(&local, data_root.and_then(resolve_override_os), isolate_config);
+    (paths.config_file == local.join(APP_DIR_NAME).join("config.json"))
+        .then(|| crate::settings::store::csharp_config_path(&local))
+}
+
+/// [`csharp_import_source`] over the process environment.
+pub fn csharp_import_source_from_environment() -> Option<PathBuf> {
+    let (local, data_root, isolate) = environment();
+    csharp_import_source(local, data_root.as_deref(), isolate)
+}
+
+/// The only place that reads [`DATA_ROOT_ENV`] / [`ISOLATE_CONFIG_ENV`]: `(LOCALAPPDATA, data root, isolate)`.
+fn environment() -> (Option<PathBuf>, Option<std::ffi::OsString>, bool) {
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    // `var_os`: a value that is not valid Unicode (a lone surrogate, which .NET strings keep) must still redirect
+    // the data, never silently fall back to the real `%LOCALAPPDATA%` data (test isolation).
+    let data_root = std::env::var_os(DATA_ROOT_ENV);
+    let isolate = std::env::var(ISOLATE_CONFIG_ENV).ok();
+    (local, data_root, is_truthy(isolate.as_deref()))
 }
 
 /// A profile without `LOCALAPPDATA` (service accounts, stripped profiles) falls back to the temp folder instead of
@@ -205,6 +233,43 @@ mod tests {
         assert_eq!(resolve_local_app_data(None), std::env::temp_dir());
         assert_eq!(resolve_local_app_data(Some(PathBuf::from("  "))), std::env::temp_dir());
         assert_eq!(resolve_local_app_data(Some(local())), local());
+    }
+
+    #[test]
+    fn csharp_import_source_default_is_the_csharp_config() {
+        let expected = local().join("PhotoReview").join("config.json");
+        assert_eq!(csharp_import_source(Some(local()), None, false), Some(expected.clone()));
+        // A data root without isolation keeps the real config, so a first run may still import.
+        let root = std::ffi::OsStr::new(r"D:\data");
+        assert_eq!(
+            csharp_import_source(Some(local()), Some(root), false),
+            Some(expected.clone())
+        );
+        // Isolation without a (usable) data root redirects nothing.
+        assert_eq!(csharp_import_source(Some(local()), None, true), Some(expected.clone()));
+        let blank = std::ffi::OsStr::new("  ");
+        assert_eq!(csharp_import_source(Some(local()), Some(blank), true), Some(expected));
+    }
+
+    #[test]
+    fn csharp_import_source_is_none_for_an_isolated_config() {
+        let root = std::ffi::OsStr::new(r"D:\data");
+        assert_eq!(csharp_import_source(Some(local()), Some(root), true), None);
+    }
+
+    #[test]
+    fn csharp_import_source_never_uses_the_temp_fallback() {
+        assert_eq!(csharp_import_source(None, None, false), None);
+        assert_eq!(csharp_import_source(Some(PathBuf::from("  ")), None, false), None);
+        assert_eq!(csharp_import_source(Some(PathBuf::new()), None, false), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn csharp_import_source_is_none_for_a_non_unicode_isolated_root() {
+        use std::os::windows::ffi::OsStringExt;
+        let root = std::ffi::OsString::from_wide(&[0x43, 0x3A, 0x5C, 0xD800, 0x61]);
+        assert_eq!(csharp_import_source(Some(local()), Some(&root), true), None);
     }
 
     #[test]
