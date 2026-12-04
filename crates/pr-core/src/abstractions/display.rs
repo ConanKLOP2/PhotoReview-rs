@@ -1,5 +1,5 @@
-//! Port of the `IDisplayClock` part of `IDisplayClock.cs`. `VBlankEstimator` (pure math in the same C# file) is a
-//! separate work unit (contracts/W1-22).
+//! Port of the `IDisplayClock` part of `IDisplayClock.cs`. `VBlankEstimator` (pure math in the same C# file) is
+//! [`crate::display::vblank_estimator`] (contracts/W1-22.md).
 
 /// Refresh timing of a display in QPC ticks: the latest vertical blank and the refresh period. Later vblanks are
 /// `last_vblank + n * refresh_period`.

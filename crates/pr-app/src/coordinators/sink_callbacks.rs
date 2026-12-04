@@ -1,7 +1,7 @@
 //! Port of the sink part of `PhotoReview.App.Shared/Composition/SharedServiceContracts.cs` (C# baseline `d92d6aae`):
-//! `MainViewModelSinkCallbacks` and `IPresentationSinkFactory`. Moved here from `pr_shell::composition::contracts` (reconciliation
-//! decision D-W8B4X-13, amendment A11) so that `pr-platform-win` (W8-16i) can implement the factory: `pr-shell` depends on
-//! `pr-platform-win`, not the other way round. `pr_shell::composition::contracts` re-exports these names.
+//! `MainViewModelSinkCallbacks` and `IPresentationSinkFactory`. They live in this crate so that `pr-platform-win` (W8-16i)
+//! can implement the factory: `pr-shell` depends on `pr-platform-win`, not the other way round.
+//! `pr_shell::composition::contracts` re-exports these names.
 //!
 //! Threading: the callbacks and the sink run on the UI thread only (no `Send`/`Sync` bounds), like every sink of
 //! `coordinators::traits`.

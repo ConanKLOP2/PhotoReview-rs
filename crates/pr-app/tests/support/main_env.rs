@@ -1293,11 +1293,12 @@ impl MainEnv {
     }
 
     /// Like [`settle`](Self::settle) but also returns as soon as `done` holds (for states that are never idle, e.g. a command parked
-    /// behind the Explorer order). The queued jobs of `skip_tags` stay queued (a held-back lane).
+    /// behind the Explorer order).
     pub fn settle_until(&mut self, what: &str, done: impl FnMut(&mut MainEnv) -> bool) -> ChangeSet {
         self.settle_holding(what, &[], done)
     }
 
+    /// Like [`settle_until`](Self::settle_until), but the queued jobs whose tag is in `hold` stay queued (a held-back lane).
     pub fn settle_holding(
         &mut self,
         what: &str,

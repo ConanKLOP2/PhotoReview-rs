@@ -10,7 +10,7 @@
 //! This module also owns the pieces every other `pr-perf` module shares: [`PerfError`] (the C# exceptions the
 //! analyzer throws), the .NET-compatible number parsers and [`DiagFlags`].
 //!
-//! Unit W1-16. Contract: contracts/W1-16/contract.md. R0003: blocking `fn`, `Result` instead of exceptions.
+//! Unit W1-16. Contract: contracts/W1-16.md. R0003: blocking `fn`, `Result` instead of exceptions.
 
 use std::fmt;
 use std::path::{Path, PathBuf};

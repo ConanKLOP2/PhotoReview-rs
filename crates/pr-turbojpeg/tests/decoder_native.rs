@@ -1,5 +1,5 @@
 //! Tests for W5-14b (`contracts/W5-14b.md`): the native half of `pr_turbojpeg::decoder`, against the real
-//! `native/x64/turbojpeg.dll` (loaded by absolute path, `tools/fetch-native.ps1`). Every test is
+//! `native/x64/turbojpeg.dll` (loaded by absolute path, `tools/dev/stage-native.ps1`). Every test is
 //! `#[ignore = "native: needs turbojpeg.dll"]`; a machine without the DLL prints the reason and returns early.
 //!
 //! Golden-driven: `turbojpeg-decode` (183 rows + environment) and `turbojpeg-read-info` (42 rows + environment). A row

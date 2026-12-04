@@ -1,7 +1,7 @@
-//! Port of `PhotoReview.App.Shared/Input/PointerInputController.cs` (672 lines, baseline `d92d6aae`), part 1 of 2 units:
-//! W8-05g owns `wheel.rs` (this file: the struct, the seams, wheel and touchpad routing, the shared pan / glide stop helpers)
-//! and `zoom.rs` (zoom at a point, keyboard zoom, Fit width / Fit height, the render-pass continuation). W8-05h adds
-//! `click_zoom.rs` and `pan.rs`. Contract: `contracts/W8-05g.md` (and `W8-05h.md`).
+//! Port of `PhotoReview.App.Shared/Input/PointerInputController.cs` (672 lines, baseline `d92d6aae`). This file holds the
+//! struct, the seams, wheel and touchpad routing and the shared pan / glide stop helpers; `zoom.rs` holds zoom at a point,
+//! keyboard zoom, Fit width / Fit height and the render-pass continuation; `click_zoom.rs` and `pan.rs` add the rest.
+//! Contracts: `contracts/W8-05g.md` and `contracts/W8-05h.md`.
 //!
 //! The C# class holds `IImageSurface`, `ViewerState`, `Func<AppSettings>`, `ViewportOperationVersion` and `PointerCommands`
 //! for its whole life, and awaits `YieldToRenderAsync` inside zoom and Fit. The Rust form (D-W8-1, D-W8-2):

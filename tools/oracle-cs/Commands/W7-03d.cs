@@ -11,7 +11,8 @@ using PhotoReview.Core.Model;
 
 // Needs W2-00.cs (class W2Util).
 //
-// `cli-process` runs the real baseline executable named by PHOTOREVIEW_ORACLE_BENCH_CLI; without the variable the command throws.
+// `cli-process` is NOT dispatched in Program.cs (contracts/README.md D70, P-37). To run it, dispatch it, build the baseline PhotoReview.Benchmark.Cli by
+// hand and set PHOTOREVIEW_ORACLE_BENCH_CLI to that executable (tools/oracle.ps1 does neither); without the variable the command throws.
 //
 // W7-03d: BenchmarkCliArguments, ToolPathGuard, the dataset step of RunCliBenchmarksAsync (Program.cs) and the process level behaviour of Program.cs.
 static partial class Commands
@@ -366,11 +367,12 @@ static partial class Commands
     /// Runs the BASELINE Benchmark.Cli executable (PHOTOREVIEW_ORACLE_BENCH_CLI) with {name, tree, args} ("{root}" in an argument = the temp root) and reports
     /// stdout / stderr exactly as bytes decoded as UTF-8 (CRLF kept), the exit code and the tree afterwards ("/" directory, "@" reparse point). Only invocations
     /// that finish BEFORE any image is measured are allowed: list, usage, argument errors, missing folder, guard refusals, folder without supported images.
+    /// Not dispatched (D70, P-37): tools/oracle.ps1 neither builds the Cli nor sets the variable.
     /// </summary>
     public static JsonArray CliProcess(JsonObject inputs)
     {
         var exe = Environment.GetEnvironmentVariable("PHOTOREVIEW_ORACLE_BENCH_CLI")
-                  ?? throw new InvalidOperationException("PHOTOREVIEW_ORACLE_BENCH_CLI is not set (tools/oracle.ps1 builds PhotoReview.Benchmark.Cli and sets it)");
+                  ?? throw new InvalidOperationException("PHOTOREVIEW_ORACLE_BENCH_CLI is not set (cli-process is not dispatched, D70/P-37: build the baseline PhotoReview.Benchmark.Cli by hand and set the variable to its exe)");
         var result = new JsonArray();
         foreach (var node in inputs["cases"]!.AsArray())
         {

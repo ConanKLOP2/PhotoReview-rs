@@ -1408,7 +1408,8 @@ impl FileActionService {
 
     /// `new JournalCodedException(code)`: `errors::JournalCodedError::new(code, message).into_io_error()` with
     /// `message = errors::text(code, &|key| self.journal.texts().localized(key))` (UI language; `code` is always one of
-    /// the `errors` constants, so `text` cannot fail: fall back to the code itself, never `unwrap`).
+    /// the `errors` constants, so `text` cannot fail; an impossible `Err`
+    /// falls back to the code itself, without a panic).
     /// `JournalTransaction::fail` later recognizes it (`errors::for_journal`) and stores the code + ENGLISH text.
     fn coded_error(&self, code: &'static str) -> io::Error {
         let texts = self.journal.texts();

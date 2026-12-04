@@ -6,8 +6,8 @@
 //! - A signal that arrives within half a period of the previous tick (frame latency > 1, first frames) is deferred to the end of the period.
 //! - A handler that does not present (nothing to draw) makes the object stop signalling: a fallback deadline of two periods keeps the clock running.
 //!
-//! Dependency on W8-12d (contract `W8-12d`, branch `wave8/b3-contracts-render-a`): only the native smoke test needs a real surface; the clock takes
-//! the handle as an `isize` and every other test uses a semaphore handle or none (D-W8B3H-5).
+//! Only the native smoke test needs a real surface: the clock takes the handle as an `isize` and every other test uses a semaphore handle or
+//! none (D-W8B3H-5).
 
 use std::sync::Arc;
 

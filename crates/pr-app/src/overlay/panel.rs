@@ -231,7 +231,7 @@ impl PanelElement {
     }
 
     /// C# `Remove(child)`: removes the FIRST child whose `id()` equals `child_id` (ordinal) and returns true; false when none.
-    /// C# removes by reference; Rust removes by id (open question 2 in contract.md).
+    /// C# removes by reference; Rust removes by id (`contracts/W8-15d.md`, open question 2).
     pub fn remove(&mut self, child_id: &str) -> bool {
         match self.children.iter().position(|child| child.base().id() == child_id) {
             Some(index) => {

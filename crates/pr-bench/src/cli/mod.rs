@@ -17,7 +17,7 @@ use pr_core::abstractions::FileSystem;
 
 pub use backend::{
     BenchmarkBackend, DatasetManifest, PhaseStatus, PhaseSummary, ProfileCatalog, ProfileInfo, ProfileRun,
-    ProgressLine, ToolError, UnwiredBackend,
+    ProgressLine, ToolError,
 };
 pub use engine_backend::{EngineBackend, EngineHost, ExecutorParts, UnwiredEngineHost};
 

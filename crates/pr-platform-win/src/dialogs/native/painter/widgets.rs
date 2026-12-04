@@ -858,7 +858,7 @@ pub(super) fn draw_trackbar(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32, scale
 }
 
 /// The text of item `index` of a combo box: the same as `ComboBoxControl::text_at` (W8-18f) — `CB_GETLBTEXTLEN` (`<= 0` gives `""`), then `CB_GETLBTEXT` into a
-/// buffer of `length + 1` units and the first `length` units. Kept local so this unit does not depend on the merge order of W8-18f.
+/// buffer of `length + 1` units and the first `length` units.
 fn combo_item_text(combo: Hwnd, index: i32) -> String {
     let Ok(item) = usize::try_from(index) else {
         return String::new();

@@ -5,7 +5,7 @@
 //! The three tables are data generated from the C# source at `d92d6aae` (one row per C# entry, C# order, with the C# name in a
 //! trailing comment). They are not edited by hand (a wrong row is fixed by regenerating from the C# file; see
 //! contracts/W8-05c.md "Golden package").
-//! `KeyId` comes from W8-05b (`input::key_id`); see contract.md "Depends on" and open question 1.
+//! `KeyId` comes from W8-05b (`input::key_id`); see `contracts/W8-05c.md` "Depends on" and open question 1.
 
 use crate::input::key_id::KeyId;
 use pr_core::settings::shortcuts::canonicalize;

@@ -1,6 +1,6 @@
 //! Port of `PhotoReview.Shell.Win32/Overlay/Animator.cs` (C-11, WP-17): opacity tweens driven by a frame clock.
 //! Also the `IOpacityTarget` seam (C# `Func<string, IOpacityTarget?>` resolver + `Opacity` property) as [`OpacityStore`].
-//! Baseline `d92d6aae`. Owned by W8-15b; pure (no clock, no `windows` crate, no `unsafe`).
+//! Baseline `d92d6aae`. Contract: `contracts/W8-15b.md`. Pure (no clock, no `windows` crate, no `unsafe`).
 //!
 //! Design (D-W8-1 / D-W8-2, no observers): the animator does not subscribe to the clock itself. The host (`ShellOverlay`,
 //! W8-15h, or `CrossfadeLayer`, W8-16) owns ONE frame subscription and forwards each `FrameTick` to [`Animator::on_frame`].

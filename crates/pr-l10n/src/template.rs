@@ -65,7 +65,7 @@ impl Default for NumberCulture {
 /// Formatter closure of [`LocValue::Lazy`]: gets the culture, returns the text or `None` when it "threw".
 pub type LazyFormatter = Arc<dyn Fn(&NumberCulture) -> Option<String> + Send + Sync>;
 
-/// A value for a placeholder (the closed set of C# `object?` values the app passes; see contract.md for the
+/// A value for a placeholder (the closed set of C# `object?` values the app passes; see contracts/W1-11.md for the
 /// mapping). Anything else (dates, enums, `decimal`) is pre-formatted by the caller into [`LocValue::Str`].
 #[derive(Clone)]
 pub enum LocValue {
@@ -205,7 +205,7 @@ pub fn format_value(value: &LocValue, culture: &NumberCulture) -> Option<String>
     })
 }
 
-/// .NET `double.ToString(null, culture)` (general format, shortest round-trip digits). See contract.md for the
+/// .NET `double.ToString(null, culture)` (general format, shortest round-trip digits). See contracts/W1-11.md for the
 /// exact layout rules (scientific from decimal exponent >= 17 or <= -5, `E+17` / `E-05`, `-0`, NaN, infinities).
 pub fn format_f64(value: f64, culture: &NumberCulture) -> String {
     if value.is_nan() {
@@ -643,8 +643,8 @@ fn strip_os_suffix(message: String, code: i32) -> String {
 /// C# `TranslatorModes.PseudoCode`.
 pub const PSEUDO_CODE: &str = "qps-ploc";
 
-/// C# `TranslatorModes.Accent`: maps each ASCII letter to its accented look-alike (table in contract.md), everything
-/// else unchanged. One output char per input char.
+/// C# `TranslatorModes.Accent`: maps each ASCII letter to its accented look-alike (table in contracts/W1-11.md),
+/// everything else unchanged. One output char per input char.
 pub fn accent(text: &str) -> String {
     text.chars()
         .map(|c| match ascii_letter_index(c) {

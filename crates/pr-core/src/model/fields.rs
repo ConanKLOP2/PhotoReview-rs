@@ -2,7 +2,7 @@
 //!
 //! Port of `PhotoReview.Core/Model/TitleBarFields.cs` and `ExifInfoFields.cs` (baseline e441d67a), including their
 //! `TitleBarFieldsJsonConverter` / `ExifInfoFieldsJsonConverter` (which only forward to `FlagEnumJson`, W1-02).
-//! Contract: `contracts/W1-03/contract.md`.
+//! Contract: `contracts/W1-03.md`.
 //!
 //! Each type is a newtype over the C# `int` bit values. The numeric values are persisted (config.json accepts numbers),
 //! so they are fixed. JSON reading/writing is lenient and lives in `model::serde_ext` (`deserialize_flags`,

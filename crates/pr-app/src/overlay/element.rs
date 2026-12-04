@@ -1,6 +1,6 @@
 //! Port of `PhotoReview.Shell.Win32/Overlay/OverlayElement.cs` (WP-17, C-11): the overlay element base class.
 //!
-//! Baseline `d92d6aae`. Owned by W8-15a. C# `OverlayElement` is an abstract class that implements `IOverlayElement` and
+//! Baseline `d92d6aae`. Contract: `contracts/W8-15a.md`. C# `OverlayElement` is an abstract class that implements `IOverlayElement` and
 //! `IOpacityTarget`. Rust splits it into three parts:
 //! - [`ElementBase`]: the state every element has (id, visibility, opacity, margin, alignments, `MaxWidth`, hit-test flag,
 //!   `Bounds`, `DesiredSize`). Plain struct, no trait.
