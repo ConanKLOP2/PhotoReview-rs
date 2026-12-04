@@ -81,6 +81,16 @@ jobs:
           ./tools/dev/test/release-selftest.ps1
           ./tools/dev/test/release-workflow-selftest.ps1
           ./tools/dev/test/ci-workflow-selftest.ps1
+      # The other PowerShell selftests (fixtures only: no C# checkout, no downloads). ci-workflow-selftest requires every
+      # tools/dev/test/*.ps1 to be named in this file.
+      - name: Tools selftests (PowerShell)
+        if: github.event_name != 'schedule'
+        timeout-minutes: 6
+        shell: powershell
+        run: |
+          ./tools/dev/test/w10-release-killers.ps1
+          ./tools/dev/test/stage-native-selftest.ps1
+          ./tools/dev/test/bench-compare-selftest.ps1
       # W10-R3: Cargo-scope PR audit and nightly advisory refresh; the audit itself runs only when Cargo files, deny.toml or this
       # workflow changed (and on every push, manual or scheduled run).
       - name: Toolchain
@@ -145,6 +155,33 @@ jobs:
       - name: Lint workflows
         continue-on-error: true
         run: '"$(go env GOPATH)"/bin/actionlint -color'
+
+  # Selftests of the shell tools, the unsafe-audit gate among them. ubuntu: forking is cheap there (Git Bash on Windows takes
+  # minutes per script). A pull request that only touches tools/ skips the Rust jobs, so this always runs. The globs pick up
+  # new selftests without a workflow edit.
+  # Pinned to 24.04: on 26.04 (uutils coreutils) sched-selftest saw two lanes get past the mkdir lock at once.
+  # pipeline-selftest is skipped: it needs Windows (cygpath) and runs real cargo-mutants; run it by hand there.
+  tools-selftest:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Selftests
+        timeout-minutes: 12
+        shell: bash
+        env:
+          PY_BIN: python3
+        run: |
+          failed=()
+          for script in tools/dev/test/*-selftest.sh tools/dev/hooks/selftest.sh tools/autopilot/test/*-selftest.sh; do
+            if [ "$script" = tools/autopilot/test/pipeline-selftest.sh ]; then echo "SKIP (Windows only): $script"; continue; fi
+            echo "::group::$script"
+            timeout 300 bash "$script" || failed+=("$script rc=$?")
+            echo "::endgroup::"
+          done
+          if [ ${#failed[@]} -gt 0 ]; then printf 'FAILED: %s\n' "${failed[@]}"; exit 1; fi
 
   # Runner time is the budget, not the number of jobs: every Windows job pays about 30 s of setup (checkout, toolchain, cache) and
   # GitHub runs a limited number of Windows jobs at once, so two overlapping runs (a pull request and the master run of the previous
@@ -295,7 +332,7 @@ jobs:
   build-test:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [changes, lint, release-build, test, unsafe-audit, repo-checks]
+    needs: [changes, lint, release-build, test, unsafe-audit, repo-checks, tools-selftest]
     if: ${{ always() && github.event_name != 'schedule' }}
     steps:
       - name: Require the checks that apply
@@ -303,6 +340,8 @@ jobs:
           test "${{ needs.repo-checks.result }}" = "success" || exit 1
           echo "unsafe-audit=${{ needs.unsafe-audit.result }}"
           test "${{ needs.unsafe-audit.result }}" = "success" || exit 1
+          echo "tools-selftest=${{ needs.tools-selftest.result }}"
+          test "${{ needs.tools-selftest.result }}" = "success" || exit 1
           echo "changes=${{ needs.changes.result }} rust=${{ needs.changes.outputs.rust }} lint=${{ needs.lint.result }} release-build=${{ needs.release-build.result }} test=${{ needs.test.result }}"
           test "${{ needs.changes.result }}" = "success" || exit 1
           if [ "${{ needs.changes.outputs.rust }}" = "true" ]; then

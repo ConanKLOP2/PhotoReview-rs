@@ -32,9 +32,34 @@ function Get-ScheduleProblem([string]$Text) {
     return ''
 }
 
+# Every tool selftest runs in CI, and a red one blocks the merge.
+function Get-SelftestProblem([string]$Text) {
+    foreach ($file in Get-ChildItem (Join-Path $repo 'tools/dev/test') -Filter *.ps1 -File) {
+        if (-not $Text.Contains("./tools/dev/test/$($file.Name)")) { return "ci.yml does not run $($file.Name)" }
+    }
+    foreach ($glob in @('tools/dev/test/*-selftest.sh', 'tools/dev/hooks/selftest.sh', 'tools/autopilot/test/*-selftest.sh')) {
+        if (-not $Text.Contains($glob)) { return "ci.yml does not run $glob" }
+    }
+    if ($Text -notmatch '(?m)^    needs: \[[^\]]*\btools-selftest\b') { return 'build-test does not need tools-selftest' }
+    if (-not $Text.Contains('test "${{ needs.tools-selftest.result }}" = "success" || exit 1')) { return 'build-test ignores the tools-selftest result' }
+    return ''
+}
+
 $problem = Get-ScheduleProblem $workflow
 if ($problem) { throw "FAIL ci.yml: $problem" }
 Write-Output 'ok nightly schedule runs the advisory audit only'
+$problem = Get-SelftestProblem $workflow
+if ($problem) { throw "FAIL ci.yml: $problem" }
+Write-Output 'ok every tool selftest runs in CI and gates build-test'
+foreach ($case in @(
+    @{ Name='dropped ps1 selftest'; Text=$workflow.Replace('./tools/dev/test/w10-release-killers.ps1', ''); Error='does not run w10-release-killers' },
+    @{ Name='dropped sh selftests'; Text=$workflow.Replace('tools/dev/test/*-selftest.sh', ''); Error='does not run tools/dev/test' },
+    @{ Name='ignored result'; Text=$workflow.Replace('test "${{ needs.tools-selftest.result }}" = "success" || exit 1', ''); Error='ignores the tools-selftest' }
+)) {
+    $problem = Get-SelftestProblem $case.Text
+    if ($problem -notmatch $case.Error) { throw "FAIL $($case.Name): $problem" }
+    Write-Output "ok rejects $($case.Name)"
+}
 foreach ($case in @(
     @{ Name='skipped job'; Text=$workflow.Replace("  repo-checks:`n", "  repo-checks:`n    if: github.event_name != 'schedule'`n"); Error='repo-checks is skipped' },
     @{ Name='no audit'; Text=$workflow.Replace('check --config deny.toml advisories', 'check --config deny.toml'); Error='advisory audit step' },
@@ -44,5 +69,5 @@ foreach ($case in @(
     if ($problem -notmatch $case.Error) { throw "FAIL $($case.Name): $problem" }
     Write-Output "ok rejects $($case.Name)"
 }
-Write-Output 'ci workflow selftest PASSED (real workflow + 3 rejection cases)'
+Write-Output 'ci workflow selftest PASSED (real workflow + 6 rejection cases)'
 exit 0
