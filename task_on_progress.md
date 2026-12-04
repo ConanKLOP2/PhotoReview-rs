@@ -13,9 +13,10 @@ Keep this file under about 10 KB. When it grows, move old sections verbatim to `
 ## Current state (2026-12-04)
 
 - C# spec baseline: see the first line of [`docs/SYNC-LEDGER.md`](docs/SYNC-LEDGER.md). Last merged work: C# sync #795, #797..#801; tests and CI #802..#807; P-467 item 2 #808; `codex-sched.sh` locks #809.
-- Autopilot pipeline and merge locks are noclobber files now: PR #810, open when this was written.
-- C# #541/#552 (baseline `506dbeb0`, 19 ported tests): PR #811, open when this was written. `cargo test -p pr-core --locked --no-fail-fast` on it: 2432 passed, 1 failed (`golden_session_key_cases`, Windows 10 `CON` path drift; no `src` change).
+- Autopilot pipeline and merge locks are noclobber files now: PR #810 (merged).
+- C# #541/#552 (baseline `506dbeb0`, 19 ported tests): PR #811 (merged). `cargo test -p pr-core --locked --no-fail-fast` on it: 2432 passed, 1 failed (`golden_session_key_cases`, Windows 10 `CON` path drift; no `src` change).
 - `tools/autopilot/test/pipeline-selftest.sh` (Windows only, not in CI): 127 ok, 2 FAIL (`W8-90j` red-test fixup scenario) on `master` f2260ea9, 2026-12-04. Not diagnosed.
+- After a merge: `bash tools/dev/post-merge.sh <PR>` (dry-run, then `--apply`) verifies the content and removes that PR's worktree and branches.
 
 ## Open (details in the PR bodies, `docs/reviews/` and the archive)
 
