@@ -15,7 +15,7 @@ name: Native nightly
 #  - (the window binaries named in the pr-platform-win list below ran green on the 2026-11-03 nightly, run 41557791599: all 46 listed binaries, 1002 tests; see docs/reviews/G17-IGNORED-TESTS-2026-11-03.md section 7)
 #  - pr-libraw raw_share_delete (4 native tests, 2026-10-31): needs libraw.dll (stage-native, blocked by P-55) and python for the synthetic DNG; no staging mechanism exists in this workflow, so it is NOT listed.
 #  - the window, DWM, GPU and input-desktop families of pr-platform-win (dialogs_*, host_*, shell_*, gfx_*, render_*, win32_*, wic_* except the five WIC trial binaries listed below,
-#    w8_*) and pr-shell (ui_smoke*, startup_*; except the two pr-shell binaries added 2026-10-31 below): they need a real desktop and the NativeDialog tooltip tests move the real cursor.
+#    w8_*) and pr-shell (ui_smoke*, startup_*), EXCEPT the binaries listed in the plan below: the rest need a real desktop and the NativeDialog tooltip tests move the real cursor.
 #  - pr-bench (runs the benchmark tool) and anything that touches the real Recycle Bin: nothing here may.
 on:
   schedule:
@@ -113,7 +113,11 @@ jobs:
               # (squatting, DACL, server identity); uniquely named test pipes, no desktop. dialogs_recovery_*: Retry / Dismiss with the
               # real journal and Move/Copy service inside TempRoot (hidden dialogs, desktop session, no Recycle Bin).
               'wic_coefficient_admission', 'forward_pipe_native', 'forward_server_native', 'forward_client_native',
-              'forward_native_j_killers', 'dialogs_recovery_data_safety', 'dialogs_recovery_flow_e2e', 'dialogs_recovery_window_e2e')
+              'forward_native_j_killers', 'dialogs_recovery_data_safety', 'dialogs_recovery_flow_e2e', 'dialogs_recovery_window_e2e',
+              # Added 2026-12-04 (UI coverage gap: geometry and clipping tests that no workflow ran). Hidden owner windows on the runner's
+              # desktop, fake services, no C# DLL, no Recycle Bin.
+              'dialogs_native_controls_gallery', 'dialogs_native_list_dialog_e2e', 'dialogs_native_dialog_layout_native',
+              'settings_dialog_layout_e2e', 'settings_dialog_frame_e2e', 'rename_prompt_dialog')
             # Added 2026-10-31 (fix-test-hygiene): green locally with --include-ignored --test-threads=1, no DLL staged. The ACL tests use icacls
             # /deny; a run killed midway can leave an undeletable folder under %TEMP%\pr-rs-tests (hygiene review F12).
             'pr-imaging' = @('cache_disk_store', 'cache_key', 'preview_service_disk', 'thumbnail_cache')
@@ -123,7 +127,10 @@ jobs:
             # composition_graph (2 native tests incl. dispose_graph_flushes_the_session_writer_...).
             'pr-shell' = @('startup_overlay_vm', 'composition_graph',
               # Added 2026-10-31 (st-early-stj): green locally (1 test, 0.4 s, hidden WARP window); the process scenario of X-startup-early-decode.
-              'startup_early_decode_native')
+              'startup_early_decode_native',
+              # Added 2026-12-04 (UI coverage gap): the whole shell on WARP; each test runs in a child process with its own data root
+              # and instance prefix, and a temp-folder Recycle Bin.
+              'ui_smoke_overlay', 'ui_smoke_viewing')
           }
           $failed = @()
           foreach ($crate in $plan.Keys) {
