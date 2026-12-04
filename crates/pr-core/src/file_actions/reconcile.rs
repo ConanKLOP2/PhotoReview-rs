@@ -261,7 +261,8 @@ fn repair_one(
     }
     let mut outcome = restored.clone();
     let completed = if restored.state == JournalState::Committed {
-        match all_group_members_completed(journal, &restored, members) {
+        // Repair of a line an older build committed never asks the bin: the user may have emptied it since.
+        match all_group_members_completed(journal, &restored, members, false) {
             Ok(completed) => completed,
             Err(error) => {
                 diagnostics.warn(&format!("Journal reconcile: skipped group repair of {id}: {error}"));
@@ -305,14 +306,18 @@ fn reconcile_one(
     let fs = journal.file_system();
     let outcome = match pending.group_members.as_deref() {
         Some(members) if !members.is_empty() => {
-            let all_completed = match all_group_members_completed(journal, pending, members) {
+            // C# #546: a Prepared group Recycle is judged like a single one (P-331), so the bin is asked.
+            let all_completed = match all_group_members_completed(journal, pending, members, true) {
                 Ok(completed) => completed,
                 Err(error) => {
                     diagnostics.warn(&format!("Journal reconcile: skipped {}: {error}", pending.id));
                     return None;
                 }
             };
-            let code = if pending.op_type == FileOperationType::Recycle {
+            // A Recycle group that failed only because a member is gone but not in the bin is "unconfirmed".
+            let recycle_source_remains = pending.op_type == FileOperationType::Recycle
+                && (pending.undo == Some(true) || members.iter().any(|m| fs.file_exists(Path::new(&m.source))));
+            let code = if recycle_source_remains {
                 SOURCE_STILL_EXISTS_AFTER_RECOVERY
             } else {
                 PENDING_UNCONFIRMED
@@ -337,7 +342,7 @@ fn reconcile_one(
                     let answer = if pending.permanent == Some(true) {
                         Ok(None)
                     } else {
-                        recycled_item_in_bin(journal, pending)
+                        recycled_item_in_bin(journal, &pending.source, pending.size, pending.last_write_utc.value)
                     };
                     match answer {
                         Ok(Some(true)) | Ok(None) => with_outcome(
@@ -388,16 +393,21 @@ fn reconcile_one(
     try_reconcile_append(|| append_if_still_pending(journal, &outcome), &outcome.id, diagnostics).then_some(outcome)
 }
 
-/// P-331: asks the wired Recycle Bin whether the file `pending` recorded is in it. `Ok(None)` = no bin is wired (the
+/// P-331: asks the wired Recycle Bin whether the recorded file is in it. `Ok(None)` = no bin is wired (the
 /// caller trusts "source gone", C# R15 as is); `Ok(Some(found))` = the bin answered; `Err` = it could not be asked.
-fn recycled_item_in_bin(journal: &dyn ReconcileJournal, pending: &JournalEntry) -> io::Result<Option<bool>> {
+fn recycled_item_in_bin(
+    journal: &dyn ReconcileJournal,
+    source: &str,
+    size: i64,
+    last_write_utc: DateTimeUtc,
+) -> io::Result<Option<bool>> {
     let Some(bin) = journal.recycle_bin() else {
         return Ok(None);
     };
-    let Ok(size) = u64::try_from(pending.size) else {
+    let Ok(size) = u64::try_from(size) else {
         return Ok(Some(false)); // a negative size matches no bin item
     };
-    bin.contains_recycled_item(Path::new(&pending.source), size, pending.last_write_utc.value)
+    bin.contains_recycled_item(Path::new(source), size, last_write_utc)
         .map(Some)
 }
 
@@ -468,7 +478,8 @@ fn is_recorded_destination(destination: Option<FileStat>, size: i64, last_write_
     destination.is_some_and(|stat| matches_moved_destination(&stat, size, last_write_utc))
 }
 
-/// C# `IsGroupMemberCompleted`. Recycle: not undo (`group.undo != Some(true)`) -> `!file_exists(member.source)`; undo ->
+/// C# `IsGroupMemberCompleted`. Recycle: not undo (`group.undo != Some(true)`) -> `!file_exists(member.source)` and,
+/// when `ask_recycle_bin` (#546) and neither the member nor the group is permanent, the wired bin holds it; undo ->
 /// `get_file_stat(member.source)` has EXACTLY `member.size` and `member.last_write_utc` ticks (no tolerance, R15).
 /// Move/Copy: destination stat only when `member.destination` is not null/empty/whitespace (C# `IsNullOrWhiteSpace`),
 /// THEN `file_exists(member.source)`; Move = `!source_exists && recorded`, Copy = `recorded`.
@@ -476,9 +487,10 @@ fn all_group_members_completed(
     journal: &dyn ReconcileJournal,
     group: &JournalEntry,
     members: &[JournalGroupMember],
+    ask_recycle_bin: bool,
 ) -> io::Result<bool> {
     for member in members {
-        if !is_group_member_completed(journal, group, member)? {
+        if !is_group_member_completed(journal, group, member, ask_recycle_bin)? {
             return Ok(false);
         }
     }
@@ -489,12 +501,20 @@ fn is_group_member_completed(
     journal: &dyn ReconcileJournal,
     group: &JournalEntry,
     member: &JournalGroupMember,
+    ask_recycle_bin: bool,
 ) -> io::Result<bool> {
     let fs = journal.file_system();
     let source = Path::new(&member.source);
     if group.op_type == FileOperationType::Recycle {
         if group.undo != Some(true) {
-            return Ok(!fs.file_exists(source));
+            if fs.file_exists(source) {
+                return Ok(false);
+            }
+            if !ask_recycle_bin || member.permanent || group.permanent == Some(true) {
+                return Ok(true);
+            }
+            let found = recycled_item_in_bin(journal, &member.source, member.size, member.last_write_utc.value)?;
+            return Ok(found.unwrap_or(true));
         }
         // R15: the recycled file ITSELF is back (exact size and write time), not merely some file at that path.
         return Ok(fs.get_file_stat(source).is_some_and(|back| {
