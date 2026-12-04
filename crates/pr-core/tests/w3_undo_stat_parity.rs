@@ -140,10 +140,14 @@ fn run_stat_failure(group: bool, post_restore: bool, bin_fault: bool, kind: io::
     } else {
         assert_eq!(f.bin.restore_calls(), usize::from(!group));
         assert!(result.restored_paths.is_none());
-        assert!(
-            lines.is_empty(),
-            "pre-check faults and single Recycle never journal an undo"
-        );
+        if group {
+            assert!(lines.is_empty(), "a pre-check fault never journals an undo");
+        } else {
+            // C# #546: the Prepared undo line is left for the startup reconcile to judge.
+            assert_eq!(lines.len(), 1);
+            assert_eq!(lines[0].state, JournalState::Prepared);
+            assert_eq!(lines[0].undo, Some(true));
+        }
     }
     // A subsequent call proves gate release and preserves safe retry behaviour.
     fs.enabled.store(false, Ordering::SeqCst);

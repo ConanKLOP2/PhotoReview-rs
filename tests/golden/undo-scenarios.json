@@ -1,6 +1,6 @@
 {
   "generator": "oracle-cs undo-scenarios",
-  "csharp_commit": "7eaee2a2b071c7ca05291c86fb78a347f9e6a15f",
+  "csharp_commit": "3bc96faee267df7bf014c4b016b376502e17b59d",
   "cases": [
     {
       "name": "move-undo-move-success",
@@ -2684,7 +2684,7 @@
             "ticks": 639262656000000000
           }
         ],
-        "journal": "{\"Id\":\"<guid1>\",\"Type\":\"Move\",\"State\":\"Prepared\",\"Source\":\"C:\\\\photos\\\\selected\\\\a.jpg\",\"Destination\":\"C:\\\\photos\\\\a.jpg\",\"Size\":4,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"TimestampUtc\":\"2026-09-29T12:00:00Z\",\"Error\":null,\"Undo\":true}\r\n{\"Id\":\"<guid1>\",\"Type\":\"Move\",\"State\":\"Committed\",\"Source\":\"C:\\\\photos\\\\selected\\\\a.jpg\",\"Destination\":\"C:\\\\photos\\\\a.jpg\",\"Size\":4,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"TimestampUtc\":\"2026-09-29T12:00:00Z\",\"Error\":null,\"Undo\":true}\r\n"
+        "journal": "{\"Id\":\"<guid1>\",\"Type\":\"Move\",\"State\":\"Prepared\",\"Source\":\"C:\\\\photos\\\\selected\\\\a.jpg\",\"Destination\":\"C:\\\\photos\\\\a.jpg\",\"Size\":4,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"TimestampUtc\":\"2026-09-29T12:00:00Z\",\"Error\":null,\"Undo\":true}\r\n{\"Id\":\"<guid1>\",\"Type\":\"Move\",\"State\":\"Committed\",\"Source\":\"C:\\\\photos\\\\selected\\\\a.jpg\",\"Destination\":\"C:\\\\photos\\\\a.jpg\",\"Size\":4,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"TimestampUtc\":\"2026-09-29T12:00:00Z\",\"Error\":null,\"Undo\":true}\r\n{\"Id\":\"<guid2>\",\"Type\":\"Recycle\",\"State\":\"Prepared\",\"Source\":\"C:\\\\photos\\\\b.jpg\",\"Destination\":null,\"Size\":4,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"TimestampUtc\":\"2026-09-29T12:00:00Z\",\"Error\":null,\"Undo\":true,\"GroupId\":\"<guid3>\",\"GroupMembers\":[{\"Source\":\"C:\\\\photos\\\\b.jpg\",\"Destination\":null,\"Size\":4,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"Permanent\":false}]}\r\n{\"Id\":\"<guid2>\",\"Type\":\"Recycle\",\"State\":\"Committed\",\"Source\":\"C:\\\\photos\\\\b.jpg\",\"Destination\":null,\"Size\":4,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"TimestampUtc\":\"2026-09-29T12:00:00Z\",\"Error\":null,\"Undo\":true,\"GroupId\":\"<guid3>\",\"GroupMembers\":[{\"Source\":\"C:\\\\photos\\\\b.jpg\",\"Destination\":null,\"Size\":4,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"Permanent\":false}]}\r\n"
       }
     },
     {
@@ -4224,7 +4224,7 @@
             "ticks": 639262656000000000
           }
         ],
-        "journal": ""
+        "journal": "{\"Id\":\"<guid1>\",\"Type\":\"Recycle\",\"State\":\"Prepared\",\"Source\":\"C:\\\\photos\\\\a.jpg\",\"Destination\":null,\"Size\":4,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"TimestampUtc\":\"2026-09-29T12:00:00Z\",\"Error\":null,\"Undo\":true,\"GroupId\":\"<guid2>\",\"GroupMembers\":[{\"Source\":\"C:\\\\photos\\\\a.jpg\",\"Destination\":null,\"Size\":4,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"Permanent\":false}]}\r\n{\"Id\":\"<guid1>\",\"Type\":\"Recycle\",\"State\":\"Committed\",\"Source\":\"C:\\\\photos\\\\a.jpg\",\"Destination\":null,\"Size\":4,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"TimestampUtc\":\"2026-09-29T12:00:00Z\",\"Error\":null,\"Undo\":true,\"GroupId\":\"<guid2>\",\"GroupMembers\":[{\"Source\":\"C:\\\\photos\\\\a.jpg\",\"Destination\":null,\"Size\":4,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"Permanent\":false}]}\r\n"
       }
     },
     {
@@ -4850,7 +4850,7 @@
             "ticks": 639262656000000000
           }
         ],
-        "journal": ""
+        "journal": "{\"Id\":\"<guid1>\",\"Type\":\"Recycle\",\"State\":\"Prepared\",\"Source\":\"C:\\\\photos\\\\a.jpg\",\"Destination\":null,\"Size\":4,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"TimestampUtc\":\"2026-09-29T12:00:00Z\",\"Error\":null,\"Undo\":true,\"GroupId\":\"<guid2>\",\"GroupMembers\":[{\"Source\":\"C:\\\\photos\\\\a.jpg\",\"Destination\":null,\"Size\":4,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"Permanent\":false}]}\r\n{\"Id\":\"<guid1>\",\"Type\":\"Recycle\",\"State\":\"Committed\",\"Source\":\"C:\\\\photos\\\\a.jpg\",\"Destination\":null,\"Size\":4,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"TimestampUtc\":\"2026-09-29T12:00:00Z\",\"Error\":null,\"Undo\":true,\"GroupId\":\"<guid2>\",\"GroupMembers\":[{\"Source\":\"C:\\\\photos\\\\a.jpg\",\"Destination\":null,\"Size\":4,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"Permanent\":false}]}\r\n"
       }
     },
     {
@@ -5143,7 +5143,7 @@
             "ticks": 639262656000000000
           }
         ],
-        "journal": ""
+        "journal": "{\"Id\":\"<guid1>\",\"Type\":\"Recycle\",\"State\":\"Prepared\",\"Source\":\"C:\\\\photos\\\\deleted.jpg\",\"Destination\":null,\"Size\":100,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"TimestampUtc\":\"2026-09-29T12:00:00Z\",\"Error\":null,\"Undo\":true,\"GroupId\":\"<guid2>\",\"GroupMembers\":[{\"Source\":\"C:\\\\photos\\\\deleted.jpg\",\"Destination\":null,\"Size\":100,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"Permanent\":false}]}\r\n{\"Id\":\"<guid1>\",\"Type\":\"Recycle\",\"State\":\"Committed\",\"Source\":\"C:\\\\photos\\\\deleted.jpg\",\"Destination\":null,\"Size\":100,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"TimestampUtc\":\"2026-09-29T12:00:00Z\",\"Error\":null,\"Undo\":true,\"GroupId\":\"<guid2>\",\"GroupMembers\":[{\"Source\":\"C:\\\\photos\\\\deleted.jpg\",\"Destination\":null,\"Size\":100,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"Permanent\":false}]}\r\n"
       }
     },
     {
@@ -5262,7 +5262,7 @@
             "ticks": 639262656000000000
           }
         ],
-        "journal": ""
+        "journal": "{\"Id\":\"<guid1>\",\"Type\":\"Recycle\",\"State\":\"Prepared\",\"Source\":\"C:\\\\photos\\\\deleted.jpg\",\"Destination\":null,\"Size\":100,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"TimestampUtc\":\"2026-09-29T12:00:00Z\",\"Error\":null,\"Undo\":true,\"GroupId\":\"<guid2>\",\"GroupMembers\":[{\"Source\":\"C:\\\\photos\\\\deleted.jpg\",\"Destination\":null,\"Size\":100,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"Permanent\":false}]}\r\n{\"Id\":\"<guid1>\",\"Type\":\"Recycle\",\"State\":\"Failed\",\"Source\":\"C:\\\\photos\\\\deleted.jpg\",\"Destination\":null,\"Size\":100,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"TimestampUtc\":\"2026-09-29T12:00:00Z\",\"Error\":\"Could not restore from the Recycle Bin: deleted.jpg\",\"Undo\":true,\"GroupId\":\"<guid2>\",\"GroupMembers\":[{\"Source\":\"C:\\\\photos\\\\deleted.jpg\",\"Destination\":null,\"Size\":100,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"Permanent\":false}]}\r\n{\"Id\":\"<guid1>\",\"Type\":\"Recycle\",\"State\":\"Prepared\",\"Source\":\"C:\\\\photos\\\\deleted.jpg\",\"Destination\":null,\"Size\":100,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"TimestampUtc\":\"2026-09-29T12:00:00Z\",\"Error\":null,\"Undo\":true,\"GroupId\":\"<guid2>\",\"GroupMembers\":[{\"Source\":\"C:\\\\photos\\\\deleted.jpg\",\"Destination\":null,\"Size\":100,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"Permanent\":false}]}\r\n{\"Id\":\"<guid1>\",\"Type\":\"Recycle\",\"State\":\"Committed\",\"Source\":\"C:\\\\photos\\\\deleted.jpg\",\"Destination\":null,\"Size\":100,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"TimestampUtc\":\"2026-09-29T12:00:00Z\",\"Error\":null,\"Undo\":true,\"GroupId\":\"<guid2>\",\"GroupMembers\":[{\"Source\":\"C:\\\\photos\\\\deleted.jpg\",\"Destination\":null,\"Size\":100,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"Permanent\":false}]}\r\n"
       }
     },
     {
@@ -5339,7 +5339,7 @@
             "ticks": 639262656000000000
           }
         ],
-        "journal": ""
+        "journal": "{\"Id\":\"<guid1>\",\"Type\":\"Recycle\",\"State\":\"Prepared\",\"Source\":\"C:\\\\photos\\\\deleted.jpg\",\"Destination\":null,\"Size\":100,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"TimestampUtc\":\"2026-09-29T12:00:00Z\",\"Error\":null,\"Undo\":true,\"GroupId\":\"<guid2>\",\"GroupMembers\":[{\"Source\":\"C:\\\\photos\\\\deleted.jpg\",\"Destination\":null,\"Size\":100,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"Permanent\":false}]}\r\n{\"Id\":\"<guid1>\",\"Type\":\"Recycle\",\"State\":\"Committed\",\"Source\":\"C:\\\\photos\\\\deleted.jpg\",\"Destination\":null,\"Size\":100,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"TimestampUtc\":\"2026-09-29T12:00:00Z\",\"Error\":null,\"Undo\":true,\"GroupId\":\"<guid2>\",\"GroupMembers\":[{\"Source\":\"C:\\\\photos\\\\deleted.jpg\",\"Destination\":null,\"Size\":100,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"Permanent\":false}]}\r\n"
       }
     },
     {
@@ -5410,7 +5410,7 @@
       ],
       "final": {
         "files": [],
-        "journal": ""
+        "journal": "{\"Id\":\"<guid1>\",\"Type\":\"Recycle\",\"State\":\"Prepared\",\"Source\":\"C:\\\\photos\\\\deleted.jpg\",\"Destination\":null,\"Size\":10,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"TimestampUtc\":\"2026-09-29T12:00:00Z\",\"Error\":null,\"Undo\":true,\"GroupId\":\"<guid2>\",\"GroupMembers\":[{\"Source\":\"C:\\\\photos\\\\deleted.jpg\",\"Destination\":null,\"Size\":10,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"Permanent\":false}]}\r\n{\"Id\":\"<guid1>\",\"Type\":\"Recycle\",\"State\":\"Failed\",\"Source\":\"C:\\\\photos\\\\deleted.jpg\",\"Destination\":null,\"Size\":10,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"TimestampUtc\":\"2026-09-29T12:00:00Z\",\"Error\":\"Could not restore from the Recycle Bin: deleted.jpg\",\"Undo\":true,\"GroupId\":\"<guid2>\",\"GroupMembers\":[{\"Source\":\"C:\\\\photos\\\\deleted.jpg\",\"Destination\":null,\"Size\":10,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"Permanent\":false}]}\r\n"
       }
     },
     {
@@ -5487,7 +5487,7 @@
             "ticks": 639262692000000000
           }
         ],
-        "journal": ""
+        "journal": "{\"Id\":\"<guid1>\",\"Type\":\"Recycle\",\"State\":\"Prepared\",\"Source\":\"C:\\\\photos\\\\a.jpg\",\"Destination\":null,\"Size\":4,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"TimestampUtc\":\"2026-09-29T12:00:00Z\",\"Error\":null,\"Undo\":true,\"GroupId\":\"<guid2>\",\"GroupMembers\":[{\"Source\":\"C:\\\\photos\\\\a.jpg\",\"Destination\":null,\"Size\":4,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"Permanent\":false}]}\r\n{\"Id\":\"<guid1>\",\"Type\":\"Recycle\",\"State\":\"Failed\",\"Source\":\"C:\\\\photos\\\\a.jpg\",\"Destination\":null,\"Size\":4,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"TimestampUtc\":\"2026-09-29T12:00:00Z\",\"Error\":\"Could not restore from the Recycle Bin: a.jpg\",\"Undo\":true,\"GroupId\":\"<guid2>\",\"GroupMembers\":[{\"Source\":\"C:\\\\photos\\\\a.jpg\",\"Destination\":null,\"Size\":4,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"Permanent\":false}]}\r\n"
       }
     },
     {
@@ -5564,7 +5564,7 @@
             "ticks": 639262656000000000
           }
         ],
-        "journal": ""
+        "journal": "{\"Id\":\"<guid1>\",\"Type\":\"Recycle\",\"State\":\"Prepared\",\"Source\":\"C:\\\\photos\\\\a.jpg\",\"Destination\":null,\"Size\":10,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"TimestampUtc\":\"2026-09-29T12:00:00Z\",\"Error\":null,\"Undo\":true,\"GroupId\":\"<guid2>\",\"GroupMembers\":[{\"Source\":\"C:\\\\photos\\\\a.jpg\",\"Destination\":null,\"Size\":10,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"Permanent\":false}]}\r\n{\"Id\":\"<guid1>\",\"Type\":\"Recycle\",\"State\":\"Failed\",\"Source\":\"C:\\\\photos\\\\a.jpg\",\"Destination\":null,\"Size\":10,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"TimestampUtc\":\"2026-09-29T12:00:00Z\",\"Error\":\"Could not restore from the Recycle Bin: a.jpg\",\"Undo\":true,\"GroupId\":\"<guid2>\",\"GroupMembers\":[{\"Source\":\"C:\\\\photos\\\\a.jpg\",\"Destination\":null,\"Size\":10,\"LastWriteUtc\":\"2026-09-29T08:00:00Z\",\"Permanent\":false}]}\r\n"
       }
     },
     {
