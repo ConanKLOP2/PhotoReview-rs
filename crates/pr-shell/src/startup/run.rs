@@ -19,7 +19,7 @@ use pr_app::startup::early_decode::{self, MarkFn};
 use pr_app::startup::forwarded_open::ForwardedOpenRouter;
 use pr_app::startup::launch::ShellLaunch;
 use pr_app::startup::options::{EXIT_STARTUP_FAILED, MAX_LOOP_FAULTS};
-use pr_app::startup::settings_load::{LocalizerSettingsTexts, repair_notice};
+use pr_app::startup::settings_load::{self, LocalizerSettingsTexts, repair_notice};
 use pr_app::startup::shutdown::FailureSteps;
 use pr_app::startup::ui_hop::ui_hop;
 use pr_core::abstractions::{DialogService, Log};
@@ -278,6 +278,8 @@ impl StartupState {
     /// 5. **Journal** (383-386): `start_journal_recovery()` unless smoke.
     /// 6. **Repair notice** (388-391): `settings_load::repair_notice(&store, &LocalizerSettingsTexts::new(Localizer::current()))` -> `services.dialog_service.show_message(app_title, text)` (modal
     ///    information box, once; a valid config shows nothing).
+    /// 7. **First-run import consent** (Rust-only, P-490; not for `--smoke`): when the import held entries back, `settings_load::offer_held_back_import` asks the
+    ///    import question (Yes/No, default No) over the main window and saves them on Yes.
     pub(super) fn phase_two(self: &Rc<Self>) -> Result<(), StartupError> {
         // 1. Early decode, only after the instance lock.
         let task = self
@@ -344,6 +346,11 @@ impl StartupState {
             let localizer = Localizer::current();
             if let Some(text) = repair_notice(&store, &LocalizerSettingsTexts::new(localizer.clone())) {
                 dialogs.show_message(&localizer.get("app.title"), &text);
+            }
+            // 7. What the first-run import held back (nobody can answer a smoke run; it stays held back).
+            let held_back = self.held_back_import.borrow_mut().take();
+            if let Some(held_back) = held_back.filter(|_| !self.launch.smoke) {
+                settings_load::offer_held_back_import(&store, &*dialogs, localizer.code(), &held_back, &*global_log());
             }
         }
         Ok(())

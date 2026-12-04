@@ -67,7 +67,7 @@ A `Done` row can still contain a `Different` qualification or note about unrun e
 | D-02 | Partial (W2-03) | W2-03 | see row | `pr_core::settings::store::SettingsStore::unique_backup_path` |
 | D-10 | Partial for the store part (W2-03) | W2-03 | see row | `pr_core::settings::store::SettingsStore::parse_text` |
 | C-28 | Partial for the repair list (W2-03) | W2-03 | see row | `SettingsStore::last_load_repairs`, `parse_text(..).repairs()` |
-| X-config-import | Partial (W2-03; Rust-only, R0002) | W2-03 | see row | `pr_core::settings::store::SettingsStore::load_first_run_with_import`, `csharp_config_path` |
+| X-config-import | Done (W2-03; wired into the production start-up by P-490; Rust-only, R0002) | W2-03, P-490 | see row | `pr_core::settings::store::SettingsStore::{load_first_run_with_import, load_first_run_with_reviewed_import}`, `csharp_config_path` |
 | D-05 | Partial (W2-14, physical part) | W2-14 | see row | `PhysicalFileSystem::write_all_text_atomic` |
 | RV-C05 | Partial (W2-14) | W2-14 | see row | `PhysicalFileSystem::write_all_text_atomic` |
 | AR16 | Partial (W2-14) | W2-14 | see row | `PhysicalFileSystem::enumerate_files_with_stat` |

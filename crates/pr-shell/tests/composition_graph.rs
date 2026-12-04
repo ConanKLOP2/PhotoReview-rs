@@ -148,6 +148,7 @@ fn production_graph_defers_the_view_model_until_loaded_settings_are_available() 
                     recorded.fetch_add(1, Ordering::SeqCst);
                     factory
                 })),
+                csharp_config: None,
             });
             let graph = builder(GraphInputs {
                 services,
@@ -163,6 +164,8 @@ fn production_graph_defers_the_view_model_until_loaded_settings_are_available() 
                 0,
                 "graph must not eagerly resolve the decoder"
             );
+            // P-490: replaced paths never reach the real C# config.
+            assert_eq!(graph.csharp_config, None);
             let mut settings = (*graph.settings_store.current()).clone();
             settings.image_cache_capacity_bytes = 8_i64 << 30;
             graph.settings_store.save(settings).unwrap();
@@ -220,6 +223,7 @@ fn dispose_graph_flushes_the_session_writer_while_another_arc_of_it_is_alive() {
                 log.clone(),
                 ShellServicesOptions::default(),
             ));
+            let fake_csharp = root.path().join("csharp-config.json");
             let builder = production_graph_builder_with(GraphOverrides {
                 paths: Some(paths),
                 log: Some(log.clone()),
@@ -227,6 +231,7 @@ fn dispose_graph_flushes_the_session_writer_while_another_arc_of_it_is_alive() {
                 explorer_order: Some(fake_services.explorer_order()),
                 clock: Some(fake_services.clock()),
                 decoder_wrapper: None,
+                csharp_config: Some(fake_csharp.clone()),
             });
             let graph = builder(GraphInputs {
                 services,
@@ -237,6 +242,11 @@ fn dispose_graph_flushes_the_session_writer_while_another_arc_of_it_is_alive() {
                 mark: Arc::new(|_| {}),
             })
             .unwrap();
+            assert_eq!(
+                graph.csharp_config.as_ref(),
+                Some(&fake_csharp),
+                "an explicit source is kept"
+            );
             let extra = graph
                 .session_writer
                 .clone()

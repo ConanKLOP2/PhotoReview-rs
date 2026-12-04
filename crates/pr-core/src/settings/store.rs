@@ -573,6 +573,17 @@ impl SettingsStore {
     ///   contains. If it cannot be read or is not a JSON object, log a warning and continue as `load(None)`
     ///   (defaults are written).
     pub fn load_first_run_with_import(&self, csharp_config: &Path) -> io::Result<Arc<AppSettings>> {
+        self.load_first_run_with_reviewed_import(csharp_config, &mut |_| {})
+    }
+
+    /// [`SettingsStore::load_first_run_with_import`] with a `review` step: it runs only when the C# file is imported, on the parsed
+    /// settings, BEFORE they become current or reach the disk. The application removes there what needs the user's consent
+    /// (`pr_app::presenters::import_warnings`, P-490).
+    pub fn load_first_run_with_reviewed_import(
+        &self,
+        csharp_config: &Path,
+        review: &mut dyn FnMut(&mut AppSettings),
+    ) -> io::Result<Arc<AppSettings>> {
         if self.own_config_may_exist() || !self.file_system.file_exists(csharp_config) {
             return self.load(None);
         }
@@ -602,7 +613,9 @@ impl SettingsStore {
             }
         };
         let repairs = parsed.repairs();
-        let imported = Arc::new(parsed.settings);
+        let mut settings = parsed.settings;
+        review(&mut settings);
+        let imported = Arc::new(settings);
         {
             let mut st = lock(&self.state);
             st.current = Arc::clone(&imported);

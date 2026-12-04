@@ -200,4 +200,4 @@ Unsafe code is permitted in `pr-platform-win` and FFI crates `pr-libraw` and `pr
 
 ## Coexistence with the C# application
 
-The Rust application stores its state under `%LOCALAPPDATA%\PhotoReviewRs` and uses a separate instance prefix, executable identity and environment variables. File formats remain compatible with C#; the first-run import may read C# `config.json` only. It never shares or writes the C# app's journal, sessions, cache or logs. See [R0002](adr/R0002-coexistence-with-csharp-app.md) and [AGENTS.md](../AGENTS.md).
+The Rust application stores its state under `%LOCALAPPDATA%\PhotoReviewRs` and uses a separate instance prefix, executable identity and environment variables. File formats remain compatible with C#; the first-run import may read C# `config.json` only (entries that need consent are held back and asked about). It never shares or writes the C# app's journal, sessions, cache or logs. See [R0002](adr/R0002-coexistence-with-csharp-app.md) and [AGENTS.md](../AGENTS.md).

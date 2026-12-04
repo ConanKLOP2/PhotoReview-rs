@@ -112,6 +112,7 @@ fn graph_inputs_and_startup_graph_debug_name_their_types() {
             explorer_order: Some(fake_services.explorer_order()),
             clock: Some(fake_services.clock()),
             decoder_wrapper: None,
+            csharp_config: None,
         });
         let inputs = GraphInputs {
             services,

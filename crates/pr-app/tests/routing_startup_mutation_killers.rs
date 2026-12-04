@@ -272,6 +272,7 @@ fn startup_load_debug_impls_name_their_types() {
     let loaded = LoadedSettings {
         settings: Arc::new(AppSettings::new(&EnglishSettingsTexts)),
         localizer: localizer.clone(),
+        held_back: None,
     };
     assert!(format!("{loaded:?}").starts_with("LoadedSettings"));
     assert!(format!("{:?}", LocalizerSettingsTexts::new(localizer)).starts_with("LocalizerSettingsTexts"));

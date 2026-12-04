@@ -1,22 +1,28 @@
 //! Port of `PhotoReview.Shell.Win32/Startup/ShellStartup.cs` lines 262-328 and 388-391 (baseline `7eaee2a2`): the settings and language load, what is done with the result,
 //! the "settings repaired" notice (C-28) and the `ShellStartupContext` of C-16 (lines 300-303 and 520-523). Unit W8-17d. Contract: `contracts/W8-17d.md`.
 //!
+//! Rust-only (R0002, P-490): on a first run the load imports the C# `config.json` read-only when the composition names it; entries
+//! that need consent (`presenters::import_warnings`) are held back and offered on the UI thread by [`offer_held_back_import`].
+//!
 //! The C# runs `store.Load()` and `localization.Load(..)` in ONE pool task, then continues on the UI thread: `localization.Apply`, mark `settingsLoaded`, the log switch.
 //! Rust: [`load_settings_and_language`] is the worker body (`Send`-safe pieces only), [`apply_loaded_settings`] is the UI-thread part; the hop between them is
 //! `startup::ui_hop`. Nothing here touches a window.
 
 use std::fmt;
 use std::io;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::PoisonError;
 use std::time::Instant;
 
+use pr_core::abstractions::{DialogService, Log};
 use pr_core::diagnostics::diag_options::DiagOptions;
 use pr_core::settings::app_settings::{AppSettings, SettingsTexts};
 use pr_core::settings::store::SettingsStore;
 use pr_l10n::localizer::Localizer;
 use pr_l10n::template::LocArg;
 
+use crate::presenters::import_warnings::{self, HeldBackImport};
 use crate::presenters::settings::load::SharedLocalization;
 use crate::startup::context::ShellStartupContext;
 use crate::startup::launch::ShellLaunch;
@@ -29,6 +35,8 @@ pub struct LoadedSettings {
     pub settings: Arc<AppSettings>,
     /// `localization.Load(settings.UiLanguage)`.
     pub localizer: Arc<Localizer>,
+    /// Rust-only (P-490): what a first-run import left out until the user agrees.
+    pub held_back: Option<Arc<HeldBackImport>>,
 }
 
 impl fmt::Debug for LoadedSettings {
@@ -58,16 +66,26 @@ impl fmt::Display for StartupLoadError {
 
 impl std::error::Error for StartupLoadError {}
 
-/// The worker body (C# lines 285-299). In this order: `store.load(None)` (`Err` -> `Settings`); `mark("settingsFileLoaded")`; `after_file_loaded(&settings)` (the shell starts the
+/// The worker body (C# lines 285-299). In this order: the load (`Err` -> `Settings`): `csharp_config` `None` = `store.load(None)` (what C# does),
+/// `Some(path)` = `store.load_first_run_with_reviewed_import(path, import_warnings::hold_back)` (Rust-only, R0002: imports only when the
+/// own config is certainly absent, otherwise it is `load(None)`); `mark("settingsFileLoaded")`; `after_file_loaded(&settings)` (the shell starts the
 /// early-decode preparation there when the launch has an initial FILE, C# lines 291-294: it must return at once); `localization.lock().load(Some(&settings.ui_language))`
 /// (a poisoned mutex is recovered with `PoisonError::into_inner`; the guard is held for the load only); `mark("languageLoaded")`; `Ok(LoadedSettings)`.
 pub fn load_settings_and_language(
     store: &SettingsStore,
+    csharp_config: Option<&Path>,
     localization: &SharedLocalization,
     mark: &dyn Fn(&str),
     after_file_loaded: &dyn Fn(&Arc<AppSettings>),
 ) -> Result<LoadedSettings, StartupLoadError> {
-    let settings = store.load(None).map_err(StartupLoadError::Settings)?;
+    let mut held_back = None;
+    let settings = match csharp_config {
+        Some(path) => store.load_first_run_with_reviewed_import(path, &mut |imported| {
+            held_back = import_warnings::hold_back(imported).map(Arc::new);
+        }),
+        None => store.load(None),
+    }
+    .map_err(StartupLoadError::Settings)?;
     mark("settingsFileLoaded");
     after_file_loaded(&settings);
     let localizer = Arc::new(
@@ -77,7 +95,38 @@ pub fn load_settings_and_language(
             .load(Some(&settings.ui_language)),
     );
     mark("languageLoaded");
-    Ok(LoadedSettings { settings, localizer })
+    Ok(LoadedSettings {
+        settings,
+        localizer,
+        held_back,
+    })
+}
+
+/// UI thread (Rust-only, P-490): asks the existing import consent question (a Yes/No box, default No) about what the first-run import
+/// left out; on Yes adds it to the current settings and saves. Returns whether it was added. A failed save is logged; the entries can
+/// still be added through Settings > Import.
+pub fn offer_held_back_import(
+    store: &SettingsStore,
+    dialogs: &dyn DialogService,
+    language_code: &str,
+    held_back: &HeldBackImport,
+    log: &dyn Log,
+) -> bool {
+    let question = held_back.question(language_code);
+    if !dialogs.show_confirmation(&question.title, &question.message) {
+        return false;
+    }
+    let mut settings = (*store.current()).clone();
+    held_back.restore(&mut settings);
+    match store.save(settings) {
+        Ok(_) => true,
+        Err(error) => {
+            log.warn(&format!(
+                "Could not save the entries added after the first-run import: {error}"
+            ));
+            false
+        }
+    }
 }
 
 /// The UI-thread part (C# lines 304-306): `localization.lock().apply(Some(&settings.ui_language), localizer.clone())` (publishes the localizer and the UI culture), then

@@ -21,6 +21,7 @@ Why one file: all items answer findings of one review, [SECURITY-REVIEW-2026-12-
 - Decision: a Yes/No question (default No) lists external editors whose path or arguments are new or changed, and new Move / Copy destinations or remembered "Move to" / "Copy to" folders on a network location. "No" cancels the whole import. The settings file is read once. A drive-letter device path with `..` segments, and any other non-drive device path, counts as a network location. `SettingsPresenter::import_settings_from`, which cannot ask, refuses such a file. Texts come from a Rust-side EN/VI table; no catalog key was added.
 - Consequence: one extra step for files that carry such entries; others import as before.
 - Not covered: the test is textual, so a mapped network drive or a junction to a share is not recognised.
+- Also applied to the first-run import of the C# `config.json` (P-490): see [R0002](R0002-coexistence-with-csharp-app.md).
 
 ## SH-3 Recovery retry repeats the reparse-point check (#782)
 

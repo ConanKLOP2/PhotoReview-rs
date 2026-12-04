@@ -57,7 +57,7 @@ impl StartupState {
     /// 5. **Log switch** (281): `store.subscribe_changed(Box::new(move |s| { AppLog::global().set_enabled(logging_enabled(s, &diag)); Ok(()) }))` (`diag` = `graph::diag_options()`).
     /// 6. **Localization mode** (282-283): `localization.lock().set_mode(LocalizationService::parse_mode(&args))` (a poisoned mutex is recovered).
     /// 7. **Settings worker** (284-299, `Task.Run`): `ui_hop(ui, continuation)` gives the sender; a named thread (`PhotoReview.SettingsLoad`) runs `settings_load::load_settings_and_language(store,
-    ///    localization, mark, after_file_loaded)` under `catch_unwind` and sends the `Result<LoadedSettings, StartupLoadError>`. `after_file_loaded` (C# 291-294) starts the early-decode
+    ///    graph.csharp_config, localization, mark, after_file_loaded)` (Rust-only, R0002 / P-490: with a source, a first run imports the C# `config.json` read-only; a `--smoke` run too) under `catch_unwind` and sends the `Result<LoadedSettings, StartupLoadError>`. `after_file_loaded` (C# 291-294) starts the early-decode
     ///    preparation when `launch.initial_file` is `Some`: it takes the placement handle (smoke: none) and spawns `StartupTask::spawn("PhotoReview.EarlyDecodePlan", ..)` that joins the handle and calls
     ///    `early_decode::prepare_early_decode(placement.as_ref(), previews, &Win32MonitorProbe, DEFAULT_WIDTH_DIP, DEFAULT_HEIGHT_DIP, PREVIEW_QUALITY_MULTIPLIER, &*log)`, and stores the task in
     ///    `self.early_decode` (the SLOT, so the UI thread finds it after the hop). The placement handle NOT consumed (no initial file) goes to the context: it lives in an `Arc<Mutex<Option<PrefetchHandle>>>` created in step 7, captured by `after_file_loaded` (an `Fn`, it `take()`s) and by the hop continuation (which `take()`s what is left for `build_startup_context`). Every continuation of this half captures a `Weak<StartupState>` (upgrade failure = the run is over: do nothing). `start_phase_one` is `pub` because the integration tests of `crates/pr-shell/tests/` (separate crate) call it; the other steps stay `pub(super)`.
@@ -104,6 +104,7 @@ impl StartupState {
             let previews = graph.previews.clone();
             let log = graph.log.clone();
             let config_file = graph.config_file.clone();
+            let csharp_config = graph.csharp_config.clone();
             let placement_file = graph.window_placement_file.clone();
             let explorer = graph.explorer_order.clone();
             *self.graph.borrow_mut() = Some(graph);
@@ -130,9 +131,9 @@ impl StartupState {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .set_mode(LocalizationService::parse_mode(&self.args));
-            Ok((store, localization, previews, log))
+            Ok((store, csharp_config, localization, previews, log))
         });
-        let (store, localization, previews, log) = match prepared {
+        let (store, csharp_config, localization, previews, log) = match prepared {
             Ok(parts) => parts,
             Err(error) => {
                 done(Err(error));
@@ -154,26 +155,32 @@ impl StartupState {
             .name("PhotoReview.SettingsLoad".into())
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    settings_load::load_settings_and_language(&store, &localization, &*mark, &|_| {
-                        if initial {
-                            let handle = placement.lock().unwrap_or_else(PoisonError::into_inner).take();
-                            let previews = previews.clone();
-                            let log = log.clone();
-                            let task = StartupTask::spawn("PhotoReview.EarlyDecodePlan", move || {
-                                let placement = handle.and_then(|h| h.join());
-                                early_decode::prepare_early_decode(
-                                    placement.as_ref(),
-                                    previews,
-                                    &Win32MonitorProbe,
-                                    DEFAULT_WIDTH_DIP,
-                                    DEFAULT_HEIGHT_DIP,
-                                    PREVIEW_QUALITY_MULTIPLIER,
-                                    &*log,
-                                )
-                            });
-                            *early.lock().unwrap_or_else(PoisonError::into_inner) = Some(task);
-                        }
-                    })
+                    settings_load::load_settings_and_language(
+                        &store,
+                        csharp_config.as_deref(),
+                        &localization,
+                        &*mark,
+                        &|_| {
+                            if initial {
+                                let handle = placement.lock().unwrap_or_else(PoisonError::into_inner).take();
+                                let previews = previews.clone();
+                                let log = log.clone();
+                                let task = StartupTask::spawn("PhotoReview.EarlyDecodePlan", move || {
+                                    let placement = handle.and_then(|h| h.join());
+                                    early_decode::prepare_early_decode(
+                                        placement.as_ref(),
+                                        previews,
+                                        &Win32MonitorProbe,
+                                        DEFAULT_WIDTH_DIP,
+                                        DEFAULT_HEIGHT_DIP,
+                                        PREVIEW_QUALITY_MULTIPLIER,
+                                        &*log,
+                                    )
+                                });
+                                *early.lock().unwrap_or_else(PoisonError::into_inner) = Some(task);
+                            }
+                        },
+                    )
                 }))
                 .unwrap_or_else(|payload| {
                     Err(settings_load::StartupLoadError::Worker(
@@ -186,7 +193,7 @@ impl StartupState {
 
     /// C# lines 300-359 after `await settingsLoad`. `Err(HopLost)` (the worker panicked or could not start) is `StartupError::Worker`, `Ok(Err(e))` is `StartupError::Settings(e)`. Then, in order:
     ///
-    /// 1. `settings_load::apply_loaded_settings` (localization published, mark `settingsLoaded`); keep `loaded.settings` in `self.settings`.
+    /// 1. `settings_load::apply_loaded_settings` (localization published, mark `settingsLoaded`); keep `loaded.settings` in `self.settings` and `loaded.held_back` (P-490) for the question of phase two.
     /// 2. **Context** (C-16, 300-303): `self.context = Some(build_startup_context(&launch, &settings, unconsumed_placement_handle, process_start))`.
     /// 3. **Logging** (307-316): `AppLog::global().set_enabled(logging_enabled(..))`; `startup_log_lines(&args, &diag)`: the first line through `AppLog::info` when enabled; the DIAG line, when present,
     ///    through `AppLog::global().write_forced(|| AppLog::global().error(line, None))`.
@@ -216,6 +223,7 @@ impl StartupState {
             };
             settings_load::apply_loaded_settings(&localization, &loaded, &*self.mark);
             *self.settings.borrow_mut() = Some(loaded.settings.clone());
+            *self.held_back_import.borrow_mut() = loaded.held_back.clone();
             let placement = self
                 .placement_load
                 .lock()

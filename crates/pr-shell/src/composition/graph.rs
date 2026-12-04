@@ -5,6 +5,7 @@
 //! `startup/graph.rs` (W8-17d, which declares `StartupGraph`, `GraphInputs`, `GraphBuilder`) re-exports `GraphOverrides` and `production_graph_builder_with`, so the public paths are
 //! `pr_shell::startup::graph::{GraphOverrides, production_graph_builder_with}` as D-W8B6-47 (W8-20b) requires.
 
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -17,7 +18,8 @@ use crate::startup::graph::{GraphBuilder, GraphInputs};
 use crate::startup::secondary_dialogs::DialogServices;
 
 /// The Rust twin of C# `ShellStartupOptions.ServiceOverrides` (`Action<IServiceCollection>`: `services.AddSingleton<IAppPaths>(..)`, `ILog`, `IRecycleBin`, ...), restricted to the six
-/// overrides the integration tests use (D-W8B6-47). `None` = the production service. Shape fixed by the W8-20b contract.
+/// overrides the integration tests use (D-W8B6-47). `None` = the production service. Shape fixed by the W8-20b contract; P-490 added a seventh,
+/// `csharp_config`, because the first-run import source must be replaceable (a test with its own paths must never reach the real C# file).
 #[derive(Default)]
 pub struct GraphOverrides {
     /// Replaces `AppPaths::from_environment()` (a test points every file under a temp root; R0002).
@@ -32,6 +34,8 @@ pub struct GraphOverrides {
     pub clock: Option<Arc<dyn Clock>>,
     /// Wraps the registry's decoder factory (`ShellStalePreviewTests` decorates `IImageDecoderFactory`).
     pub decoder_wrapper: Option<DecoderFactoryWrapper>,
+    /// The C# `config.json` a first run imports (Rust-only, R0002). `None` = the environment's source, or NO source when `paths` is replaced.
+    pub csharp_config: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for GraphOverrides {
@@ -43,18 +47,34 @@ impl std::fmt::Debug for GraphOverrides {
             .field("explorer_order", &self.explorer_order.is_some())
             .field("clock", &self.clock.is_some())
             .field("decoder_wrapper", &self.decoder_wrapper.is_some())
+            .field("csharp_config", &self.csharp_config.is_some())
             .finish()
+    }
+}
+
+/// The first-run import source of the graph (P-490): `explicit` wins; otherwise replaced paths (a test) mean none, and `environment` is not
+/// even asked; otherwise `environment` (`app_paths::csharp_import_source_from_environment`).
+pub fn select_import_source(
+    paths_overridden: bool,
+    explicit: Option<PathBuf>,
+    environment: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    match explicit {
+        Some(path) => Some(path),
+        None if paths_overridden => None,
+        None => environment(),
     }
 }
 
 /// The production builder with `overrides` applied (C# `ShellCompositionRoot.Build(host, hub, overrides)` + `AppHost.BuildServices`). The returned closure runs on the UI thread, once:
 ///
-/// 1. `log = overrides.log.unwrap_or(inputs.log)`; `paths = overrides.paths.unwrap_or_else(AppPaths::from_environment)`; `clock = overrides.clock.unwrap_or(SystemClock)`.
+/// 1. `log = overrides.log.unwrap_or(inputs.log)`; `csharp_config = select_import_source(overrides.paths.is_some(), overrides.csharp_config, ..)`;
+///    `paths = overrides.paths.unwrap_or_else(AppPaths::from_environment)`; `clock = overrides.clock.unwrap_or(SystemClock)`.
 /// 2. `platform = PlatformServices::production(log, PlatformOverrides { recycle_bin: overrides.recycle_bin, explorer_order: overrides.explorer_order })?` (an overridden adapter is NOT
 ///    created: no Explorer pump thread, no real Recycle Bin facade).
 /// 3. `services = SharedServices::build(SharedServiceInputs { options: SharedServiceOptions { codec: PixelBufferImageCodec::shared(), wpf_fallback_decoder: None, thumbnail_decoder:
 ///    WicDirectDecoder provider }, paths, log, clock, source_reader: PhysicalSourceReader, platform, decoder_wrapper: overrides.decoder_wrapper, move_override: None })`.
-/// 4. `StartupGraph { log, config_file: paths.config_file, window_placement_file: paths.window_placement_file, explorer_order, settings_store, localization, previews:
+/// 4. `StartupGraph { log, csharp_config, config_file: paths.config_file, window_placement_file: paths.window_placement_file, explorer_order, settings_store, localization, previews:
 ///    Arc::new(LazyPrewarmPreviews::new(services.clone())), size_source: viewport_size_source(), display_clock, view_model: build_shared_view_model(..)?, journal, clock,
 ///    dialog_services: dialog_services_of(&services) }`. D-W8B6-160 makes `view_model` a factory the window step calls after loaded settings have been applied.
 ///
@@ -70,6 +90,11 @@ pub fn production_graph_builder_with(overrides: GraphOverrides) -> GraphBuilder 
         use pr_imaging::pixel_memory::PixelBufferImageCodec;
 
         let log = overrides.log.unwrap_or_else(|| inputs.log.clone());
+        let csharp_config = select_import_source(
+            overrides.paths.is_some(),
+            overrides.csharp_config,
+            pr_core::app_paths::csharp_import_source_from_environment,
+        );
         let paths = overrides.paths.unwrap_or_else(AppPaths::from_environment);
         let clock = overrides.clock.unwrap_or_else(|| Arc::new(SystemClock));
         let platform = PlatformServices::production(
@@ -106,6 +131,7 @@ pub fn production_graph_builder_with(overrides: GraphOverrides) -> GraphBuilder 
         Ok(StartupGraph {
             log,
             config_file: paths.config_file,
+            csharp_config,
             window_placement_file: paths.window_placement_file,
             explorer_order: services.explorer_order(),
             settings_store: services.settings_store(),

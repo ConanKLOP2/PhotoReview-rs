@@ -101,6 +101,7 @@ fn loaded_settings_debug_names_the_result_without_dumping_user_settings() {
             &pr_core::settings::app_settings::EnglishSettingsTexts,
         )),
         localizer: pr_l10n::localizer::built_in_english_localizer(),
+        held_back: None,
     };
     assert_eq!(format!("{loaded:?}"), "LoadedSettings { .. }");
 }
