@@ -217,7 +217,7 @@ impl WindowMessageHandler for SwallowPaint {
     }
 }
 
-/// C# `ShellMainWindowTests.ContextMenu_WhenShowingThrows_WritesShellErrorsLogAndShowsAMenuErrorStatus` (P-491): the whole production start-up (phase one configures
+/// C# `ShellMenuRenderingTests.ContextMenu_WhenShowingThrows_WritesShellErrorsLogAndShowsAMenuErrorStatus` (P-491): the whole production start-up (phase one configures
 /// `shell-errors.log`, the composition root inserts the sink); a context menu host that fails leaves the entry next to the config file and the "Menu error" status.
 #[test]
 #[ignore = "native: needs desktop"]
