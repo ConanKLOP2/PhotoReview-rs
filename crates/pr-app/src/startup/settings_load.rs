@@ -103,8 +103,8 @@ pub fn load_settings_and_language(
 }
 
 /// UI thread (Rust-only, P-490): asks the existing import consent question (a Yes/No box, default No) about what the first-run import
-/// left out; on Yes adds it to the current settings and saves. Returns whether it was added. A failed save is logged; the entries can
-/// still be added through Settings > Import.
+/// left out; on Yes adds it to the current settings and saves. Returns whether it was added. A failed save is logged and shown in an
+/// error box (the question is not asked again; the box says the entries can still be added through Settings > Import).
 pub fn offer_held_back_import(
     store: &SettingsStore,
     dialogs: &dyn DialogService,
@@ -124,6 +124,8 @@ pub fn offer_held_back_import(
             log.warn(&format!(
                 "Could not save the entries added after the first-run import: {error}"
             ));
+            let notice = held_back.save_failure(language_code, &error.to_string());
+            dialogs.show_error(&notice.title, &notice.message);
             false
         }
     }

@@ -7,7 +7,7 @@ use pr_core::diagnostics::diag_options::DiagOptions;
 use pr_core::settings::app_settings::{AppSettings, EnglishSettingsTexts};
 use pr_core::settings::store::SettingsStore;
 use pr_l10n::loader::UiCulture;
-use pr_test_support::{FakeClock, FakeFileSystem, TempRoot};
+use pr_test_support::{FakeClock, FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan, TempRoot};
 use std::sync::{Arc, Mutex};
 
 struct Cultures;
@@ -300,6 +300,7 @@ fn startup_with_an_own_config_ignores_the_import_source() {
 struct Asked {
     answer: bool,
     questions: Mutex<Vec<(String, String)>>,
+    errors: Mutex<Vec<(String, String)>>,
 }
 impl DialogService for Asked {
     fn show_confirmation(&self, title: &str, message: &str) -> bool {
@@ -309,8 +310,8 @@ impl DialogService for Asked {
     fn show_message(&self, _: &str, _: &str) {
         panic!("only the question")
     }
-    fn show_error(&self, _: &str, _: &str) {
-        panic!("only the question")
+    fn show_error(&self, title: &str, message: &str) {
+        self.errors.lock().unwrap().push((title.into(), message.into()));
     }
     fn pick_folder(&self, _: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
         None
@@ -335,9 +336,11 @@ fn startup_held_back_entries_are_added_only_when_the_user_says_yes() {
         let dialogs = Asked {
             answer,
             questions: Mutex::new(Vec::new()),
+            errors: Mutex::new(Vec::new()),
         };
         let added = offer_held_back_import(&store, &dialogs, "en", loaded.held_back.as_ref().unwrap(), &NullLog);
         assert_eq!(added, answer);
+        assert!(dialogs.errors.lock().unwrap().is_empty());
         let questions = dialogs.questions.lock().unwrap();
         assert_eq!(questions.len(), 1);
         assert_eq!(questions[0].0, "Confirm import");
@@ -346,6 +349,41 @@ fn startup_held_back_entries_are_added_only_when_the_user_says_yes() {
         assert_eq!(own.contains("editor.exe"), answer, "{own}");
         assert_eq!(own.contains("server.invalid"), answer, "{own}");
         assert_eq!(store.current().external_editors.len(), usize::from(answer));
+        assert_eq!(fs.read_all_text(&csharp).unwrap(), CSHARP);
+    }
+}
+
+#[test]
+fn startup_held_back_entries_that_cannot_be_saved_are_reported_in_an_error_box() {
+    for (language, title) in [("en", "Settings not saved"), ("vi", "Chưa lưu được cài đặt")] {
+        let (root, fs, _store, localization, csharp) = csharp_fixture();
+        let faults = Arc::new(FaultInjectionFileSystem::new(fs.clone()));
+        let store = SettingsStore::new(
+            AppPaths::new(root.path(), Some(&root.path().to_string_lossy()), true),
+            faults.clone(),
+            Arc::new(NullLog),
+            Arc::new(FakeClock::new()),
+            Arc::new(EnglishSettingsTexts),
+        );
+        let loaded = load_settings_and_language(&store, Some(&csharp), &localization, &|_| {}, &|_| {}).unwrap();
+        let own = fs.read_all_text(&root.join("config.json")).unwrap();
+        faults.arm(Some(FaultPlan {
+            at: 1,
+            kind: FaultKind::FailOnce,
+        }));
+        let dialogs = Asked {
+            answer: true,
+            questions: Mutex::new(Vec::new()),
+            errors: Mutex::new(Vec::new()),
+        };
+        let added = offer_held_back_import(&store, &dialogs, language, loaded.held_back.as_ref().unwrap(), &NullLog);
+        assert!(!added);
+        let errors = dialogs.errors.lock().unwrap();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].0, title);
+        assert!(errors[0].1.contains("config.json"), "{}", errors[0].1);
+        assert!(store.current().external_editors.is_empty());
+        assert_eq!(fs.read_all_text(&root.join("config.json")).unwrap(), own);
         assert_eq!(fs.read_all_text(&csharp).unwrap(), CSHARP);
     }
 }

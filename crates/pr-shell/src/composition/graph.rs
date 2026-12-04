@@ -237,3 +237,37 @@ pub fn dialog_services_of(services: &SharedServices) -> Rc<DialogServices> {
         }),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    //! Rust-only (R0002, P-490): the guard that keeps a graph with replaced paths away from the real C# config.
+    use super::select_import_source;
+    use std::path::PathBuf;
+
+    fn not_asked() -> Option<PathBuf> {
+        panic!("the environment must not be asked")
+    }
+
+    #[test]
+    fn select_import_source_explicit_wins_without_asking_the_environment() {
+        for paths_overridden in [false, true] {
+            let explicit = Some(PathBuf::from("explicit.json"));
+            assert_eq!(
+                select_import_source(paths_overridden, explicit.clone(), not_asked),
+                explicit
+            );
+        }
+    }
+
+    #[test]
+    fn select_import_source_replaced_paths_have_no_source_and_never_ask_the_environment() {
+        assert_eq!(select_import_source(true, None, not_asked), None);
+    }
+
+    #[test]
+    fn select_import_source_default_paths_take_the_environment_source() {
+        let found = Some(PathBuf::from("environment.json"));
+        assert_eq!(select_import_source(false, None, || found.clone()), found);
+        assert_eq!(select_import_source(false, None, || None), None);
+    }
+}

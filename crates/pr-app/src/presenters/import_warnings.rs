@@ -55,6 +55,20 @@ impl HeldBackImport {
         question_of(texts, texts.first_run_intro, texts.first_run_question, &self.risks)
     }
 
+    /// Title and text of the error box when the user agreed but the entries could not be saved (nobody asks again).
+    pub fn save_failure(&self, language_code: &str, error: &str) -> ImportConfirmation {
+        let texts = texts_for(language_code);
+        ImportConfirmation {
+            title: texts.save_failed_title.to_owned(),
+            message: format!(
+                "{}\n\n{}\n\n{}",
+                texts.save_failed_intro,
+                shown(error),
+                texts.save_failed_hint
+            ),
+        }
+    }
+
     /// The user agreed: puts the left-out entries into `target` (only the groups that had a risk are replaced).
     pub fn restore(&self, target: &mut AppSettings) {
         let full = &*self.full;
@@ -203,6 +217,9 @@ struct Texts {
     question: &'static str,
     first_run_intro: &'static str,
     first_run_question: &'static str,
+    save_failed_title: &'static str,
+    save_failed_intro: &'static str,
+    save_failed_hint: &'static str,
 }
 
 const ENGLISH: Texts = Texts {
@@ -217,6 +234,9 @@ const ENGLISH: Texts = Texts {
     question: "Import it? \"No\" cancels the import and keeps your current values.",
     first_run_intro: "The settings of the C# PhotoReview were imported, but these programs or network destinations were left out. Add them only if you trust them:",
     first_run_question: "Add them? \"No\" leaves them out; you can add them later with Settings > Import of the C# config.json.",
+    save_failed_title: "Settings not saved",
+    save_failed_intro: "The programs or network destinations could not be saved, so they were not added:",
+    save_failed_hint: "This question is not asked again. You can add them with Settings > Import of the C# config.json.",
 };
 
 const VIETNAMESE: Texts = Texts {
@@ -231,6 +251,9 @@ const VIETNAMESE: Texts = Texts {
     question: "Nhập tệp này? Chọn \"No\" để hủy việc nhập và giữ các giá trị hiện tại.",
     first_run_intro: "Đã nhập cài đặt của PhotoReview bản C#, nhưng các chương trình hay thư mục đích trên mạng sau đây chưa được thêm. Chỉ thêm nếu bạn tin chúng:",
     first_run_question: "Thêm chúng? Chọn \"No\" để bỏ qua; sau này vẫn thêm được bằng Cài đặt > Nhập với tệp config.json của bản C#.",
+    save_failed_title: "Chưa lưu được cài đặt",
+    save_failed_intro: "Không lưu được các chương trình hay thư mục đích trên mạng, nên chúng chưa được thêm:",
+    save_failed_hint: "Câu hỏi này sẽ không hiện lại. Bạn có thể thêm chúng bằng Cài đặt > Nhập với tệp config.json của bản C#.",
 };
 
 fn texts_for(language_code: &str) -> &'static Texts {
