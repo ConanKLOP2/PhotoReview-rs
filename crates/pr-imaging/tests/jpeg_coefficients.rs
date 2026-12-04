@@ -244,3 +244,67 @@ fn admission_peak_is_coefficients_plus_twice_the_output() {
     ));
     assert!(!coefficients_have_headroom(i64::MAX, i64::MAX, &memory(GIB)));
 }
+
+#[test]
+fn header_scan_limit_is_64_mib() {
+    assert_eq!(HEADER_SCAN_LIMIT, 67_108_864);
+}
+
+/// SOI, a frame header with marker `sof` and one `(h << 4) | v` byte per component, and a scan header of `scan` components.
+fn sampled(sof: u8, width: u16, height: u16, factors: &[u8], scan: u8) -> Vec<u8> {
+    let mut payload = vec![8];
+    payload.extend_from_slice(&height.to_be_bytes());
+    payload.extend_from_slice(&width.to_be_bytes());
+    payload.push(factors.len() as u8);
+    for (index, &factor) in factors.iter().enumerate() {
+        payload.extend_from_slice(&[index as u8 + 1, factor, 0]);
+    }
+    let mut out = vec![0xFF, 0xD8];
+    out.extend(segment(sof, &payload));
+    out.extend(scan_header(scan));
+    out
+}
+
+// Expected values are counted by hand: blocks per axis = ceil(ceil(size * factor / max) / 8), padded to a multiple of the
+// factor; 128 bytes per block, summed over the components.
+#[test]
+fn subsampled_components_are_counted_at_their_own_size_padded_to_whole_mcus() {
+    for (factors, width, height, blocks) in [
+        // 4:2:0: Y 3x3 padded to 4x4, each chroma 2x2.
+        (&[0x22, 0x11, 0x11][..], 17, 17, 16 + 4 + 4),
+        // 4:2:2: Y 5x2 padded to 6x2, each chroma 3x2.
+        (&[0x21, 0x11, 0x11][..], 33, 9, 12 + 6 + 6),
+        // 4:4:0: the same turned by 90 degrees.
+        (&[0x12, 0x11, 0x11][..], 9, 33, 12 + 6 + 6),
+        // 4:1:1: Y 5x1 padded to 8x1, each chroma 2x1.
+        (&[0x41, 0x11, 0x11][..], 40, 8, 8 + 2 + 2),
+    ] {
+        let bytes = sampled(0xC2, width, height, factors, 3);
+        assert_eq!(
+            coefficient_buffer_bytes(&bytes, i32::from(width), i32::from(height)),
+            blocks * 128,
+            "{factors:02X?} {width}x{height}"
+        );
+    }
+}
+
+#[test]
+fn sequential_frame_is_counted_only_when_its_first_scan_lacks_components() {
+    for sof in [0xC0, 0xC1] {
+        let full = |scan| coefficient_buffer_bytes(&sampled(sof, 800, 800, &[0x11; 3], scan), 800, 800);
+        assert_eq!(full(1), EXPECTED, "{sof:02X}");
+        assert_eq!(full(2), EXPECTED, "{sof:02X}");
+        assert_eq!(full(3), 0, "{sof:02X}");
+    }
+}
+
+#[test]
+fn data_with_one_wrong_start_of_image_byte_is_not_a_jpeg() {
+    let valid = jpeg(&[]);
+    assert!(matches!(scan_jpeg_slice(&valid), HeaderScan::Frame(_)));
+    for index in [0, 1] {
+        let mut wrong = valid.clone();
+        wrong[index] = 0x00;
+        assert_eq!(scan_jpeg_slice(&wrong), HeaderScan::NoFrame, "byte {index}");
+    }
+}
