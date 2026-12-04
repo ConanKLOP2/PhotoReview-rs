@@ -4,6 +4,8 @@
 //! `ShowRecovery` 123-160, `TryReadRecoveryEntries` 163-175, `ShowBenchmark` 181-228, `ShowActionProfiles` 234-239, `ShowDiagnostics` 241-252, `ShowSkippedFiles`
 //! 254-258, `ShowBatchReview` 260-264, `PromptCustomZoom` 266-270) and the `BenchmarkDialogSeams` record (21-27). The routing, the open list, the nested modal run and
 //! `dispose` are `pr_platform_win::dialogs::secondary_window_port` (W8-18o); this type only builds each dialog from the services and says how to read its result.
+//! The external editor windows (P-488) are the bodies of the same C# file at baseline `6b14662f`: `ShowSettings` (`ShowExternalEditors`), `ShowExternalEditors`,
+//! `PromptAddExternalEditor` (file picker, then `TextPromptDialog`) and `PromptDefaultExternalEditor` (`ListDialog` over a choice list).
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -25,19 +27,26 @@ use pr_core::file_actions::journal_line::JournalEntry;
 use pr_core::file_actions::recovery_check::RecoveryFileCheck;
 use pr_core::file_actions::recovery_retry::RecoveryRetryService;
 use pr_core::settings::app_settings::SettingsTexts;
+use pr_core::settings::external_editors::ExternalEditor;
 use pr_core::settings::shortcuts::ReviewAction;
 use pr_core::settings::store::SettingsStore;
 use pr_core::updates::checker::UpdateCheck;
 use pr_imaging::decoder_traits::ImageDecoderFactory;
 use pr_l10n::localizer::Localizer;
-use pr_platform_win::dialogs::action_profiles::DialogWarningSink;
+use pr_l10n::tr;
+use pr_platform_win::dialogs::action_profiles::{DialogWarningSink, FileFilterText, TaskDialogWarningSink};
 use pr_platform_win::dialogs::benchmark::state::{OpenInExplorerFn, PickFolderFn};
 use pr_platform_win::dialogs::file_dialog::ShellFileDialog;
 use pr_platform_win::dialogs::folder_dialog::FolderPicker;
 use pr_platform_win::dialogs::folder_dialog::ShellFolderDialog;
 use pr_platform_win::dialogs::native::chrome::NativeDialogChrome;
+use pr_platform_win::dialogs::native::external_editor_product_name;
+use pr_platform_win::dialogs::native::external_editors_dialog::{ExternalEditorsDialog, ExternalEditorsEdit};
+use pr_platform_win::dialogs::native::text_prompt_dialog::TextPromptDialog;
 use pr_platform_win::dialogs::secondary_window_port::try_read_recovery_entries;
-use pr_platform_win::dialogs::secondary_window_port::{ActionProfilesOpener, PreparedDialog, SecondaryWindowDialogs};
+use pr_platform_win::dialogs::secondary_window_port::{
+    ActionProfilesOpener, ExternalEditorsOpener, PreparedDialog, SecondaryWindowDialogs,
+};
 use pr_platform_win::dialogs::task_dialog::TaskDialogPort;
 use pr_platform_win::dialogs::{
     action_profiles::ActionProfilesDialog,
@@ -48,7 +57,7 @@ use pr_platform_win::dialogs::{
         list_dialog::{ListDialog, ListDialogContent},
     },
     recovery::{RecoveryDialog, RecoveryDialogSeams, RecoveryDialogServices, RecoveryTextSource},
-    settings::dialog::frame::{SettingsDialog, SettingsDialogArgs, SettingsDialogOptions},
+    settings::dialog::frame::{SettingsDialog, SettingsDialogArgs, SettingsDialogOptions, ShowExternalEditorsFn},
     zoom_prompt::ZoomPromptDialog,
 };
 use pr_platform_win::win32::structs::Hwnd;
@@ -188,15 +197,16 @@ impl ProductionSecondaryWindowDialogs {
     }
 }
 
-impl SecondaryWindowDialogs for ProductionSecondaryWindowDialogs {
+impl ProductionSecondaryWindowDialogs {
     /// C# `ShowSettings` 97-115 up to the
     /// C# SettingsDialog constructor: absent store returns None; constructs `SettingsDialogArgs` from the shared services.
     /// SettingsPresenterOptions { store, localization, update_checker, shell_integration, executable_path, .. }, decoder_factory, options: SettingsDialogOptions {
-    /// files, warnings, target, show_action_profiles, version, .. }, chrome }`; `finish(_)` = `dialog.saved()`.
-    fn settings(
+    /// files, warnings, target, show_action_profiles, show_external_editors, version, .. }, chrome }`; `finish(_)` = `dialog.saved()`.
+    fn prepare_settings(
         &self,
         target: SettingsTarget,
         show_action_profiles: ActionProfilesOpener,
+        show_external_editors: Option<ExternalEditorsOpener>,
     ) -> Option<PreparedDialog<bool>> {
         let store = self.services.settings_store.as_ref()?;
         let mut presenter = SettingsPresenterOptions::new(
@@ -208,6 +218,9 @@ impl SecondaryWindowDialogs for ProductionSecondaryWindowDialogs {
         presenter.localization = self.services.localization.clone();
         presenter.update_checker = self.services.update_checker.clone();
         let opener = show_action_profiles.clone();
+        let editors = show_external_editors.map(|open| -> ShowExternalEditorsFn {
+            Rc::new(move |owner, list, default| Ok(open(owner, list, default)))
+        });
         let args = SettingsDialogArgs {
             current: (*store.current()).clone(),
             presenter,
@@ -218,6 +231,7 @@ impl SecondaryWindowDialogs for ProductionSecondaryWindowDialogs {
                 target,
                 version: self.host.version.clone(),
                 show_action_profiles: Some(Rc::new(move |owner, actions| Ok(opener(owner, actions)))),
+                show_external_editors: editors,
                 // Rust-only: the Appearance combo on the General page, applied live.
                 appearance: Some(Rc::new(
                     pr_platform_win::dialogs::settings::pages::general_appearance::LiveAppearance::new(),
@@ -238,6 +252,97 @@ impl SecondaryWindowDialogs for ProductionSecondaryWindowDialogs {
                 None
             }
         }
+    }
+}
+
+impl SecondaryWindowDialogs for ProductionSecondaryWindowDialogs {
+    /// `prepare_settings` without the external editors manager.
+    fn settings(
+        &self,
+        target: SettingsTarget,
+        show_action_profiles: ActionProfilesOpener,
+    ) -> Option<PreparedDialog<bool>> {
+        self.prepare_settings(target, show_action_profiles, None)
+    }
+
+    /// C# `ShowSettings` with `ShowExternalEditors`: "Manage editors..." opens the manager through the port.
+    fn settings_with_editors(
+        &self,
+        target: SettingsTarget,
+        show_action_profiles: ActionProfilesOpener,
+        show_external_editors: ExternalEditorsOpener,
+    ) -> Option<PreparedDialog<bool>> {
+        self.prepare_settings(target, show_action_profiles, Some(show_external_editors))
+    }
+
+    /// C# `ShowExternalEditors`: `new ExternalEditorsDialog(editors, defaultId, files, warnings, ExternalEditorProductName.Suggest, chrome)`.
+    fn external_editors(
+        &self,
+        editors: &[ExternalEditor],
+        default_id: Option<&str>,
+    ) -> Option<PreparedDialog<Option<ExternalEditorsEdit>>> {
+        let dialog = ExternalEditorsDialog::new(
+            editors,
+            default_id,
+            Some(self.host.file_dialog.clone()),
+            self.seams.warnings.clone(),
+            Some(Rc::new(external_editor_product_name::suggest)),
+            self.seams.chrome.clone(),
+        );
+        let native = dialog.native().clone();
+        Some(PreparedDialog::new(
+            native,
+            Box::new(move |id| (id == ID_OK).then(|| dialog.outcome())),
+        ))
+    }
+
+    /// The picker half of C# `PromptAddExternalEditor`. A picker failure is logged and shown like the Browse button of the manager (the C# exception reached
+    /// the guard of the menu command; this seam cannot pass it on).
+    fn pick_executable(&self, owner: Hwnd, initial_folder: Option<&str>) -> Option<String> {
+        match self.host.file_dialog.pick_open_file(
+            owner,
+            &tr::dialog_external_editor_add_title(),
+            &FileFilterText::parse(&tr::dialog_file_filter_executable()),
+            initial_folder,
+        ) {
+            Ok(path) => path.filter(|path| !path.trim().is_empty()),
+            Err(error) => {
+                self.host
+                    .log
+                    .error(&format!("File dialog failed (0x{:08X})", error.0 as u32), None);
+                // Production gives no warning sink (`None` = the real task dialog).
+                self.seams
+                    .warnings
+                    .clone()
+                    .unwrap_or_else(TaskDialogWarningSink::instance)
+                    .show_warning(owner, &tr::dialog_settings_open_failed_title(), &error.message());
+                None
+            }
+        }
+    }
+
+    /// The name half of C# `PromptAddExternalEditor`: `new TextPromptDialog(title, label, initial, chrome)`.
+    fn text_prompt(&self, title: &str, label: &str, initial: &str) -> Option<PreparedDialog<Option<String>>> {
+        let dialog = TextPromptDialog::new(title, label, initial, self.seams.chrome.clone());
+        let native = dialog.native().clone();
+        Some(PreparedDialog::new(
+            native,
+            Box::new(move |id| if id == ID_OK { dialog.value() } else { None }),
+        ))
+    }
+
+    /// C# `PromptDefaultExternalEditor`: `new ListDialog(content, chrome)`; OK answers the selected row (the port checks it against the list).
+    fn choice_list(&self, content: ListDialogContent) -> Option<PreparedDialog<Option<usize>>> {
+        let list = Rc::new(ListDialog::new(content));
+        let dialog = NativeDialog::with_chrome(list.clone(), self.seams.chrome.clone());
+        Some(PreparedDialog::new(
+            dialog,
+            Box::new(move |id| {
+                (id == ID_OK)
+                    .then(|| usize::try_from(list.selected_index()).ok())
+                    .flatten()
+            }),
+        ))
     }
 
     /// C# `ShowRecovery` 131-158 up to the
