@@ -187,6 +187,85 @@ fn the_question_lists_the_entries_in_the_ui_language() {
     );
 }
 
+// The question names the operation of every folder entry: a Copy must never be announced as a Move, in either language.
+#[test]
+fn the_question_names_each_operation_and_destination() {
+    let action_risk = |name: &str, operation, destination: &str| ImportRisk::Action {
+        name: name.to_owned(),
+        operation,
+        destination: destination.to_owned(),
+    };
+    let folder_risk = |operation, destination: &str| ImportRisk::LastFolder {
+        operation,
+        destination: destination.to_owned(),
+    };
+    let risks = [
+        action_risk("Best", FileOperationType::Copy, r"\server\copy"),
+        action_risk("Drop", FileOperationType::Move, r"\server\move"),
+        folder_risk(FileOperationType::Copy, r"\other\copy"),
+        folder_risk(FileOperationType::Move, r"\other\move"),
+    ];
+    let lines = |language: &str| -> Vec<String> {
+        confirmation(language, &risks)
+            .expect("a question")
+            .message
+            .lines()
+            .filter(|line| line.starts_with("- "))
+            .map(str::to_owned)
+            .collect()
+    };
+    assert_eq!(
+        lines("en"),
+        [
+            r#"- Action "Best" (Copy): \server\copy"#,
+            r#"- Action "Drop" (Move): \server\move"#,
+            r"- Remembered folder (Copy): \other\copy",
+            r"- Remembered folder (Move): \other\move",
+        ]
+    );
+    assert_eq!(
+        lines("vi"),
+        [
+            r#"- Thao tác "Best" (Sao chép): \server\copy"#,
+            r#"- Thao tác "Drop" (Di chuyển): \server\move"#,
+            r"- Thư mục đã nhớ (Sao chép): \other\copy",
+            r"- Thư mục đã nhớ (Di chuyển): \other\move",
+        ]
+    );
+}
+
+// Text from the file cannot forge or reorder lines: control characters, line/paragraph separators and bidirectional marks,
+// overrides and isolates all become spaces, in every kind of entry.
+#[test]
+fn line_breaks_and_bidirectional_controls_in_the_file_become_spaces() {
+    let hostile = [
+        '\n', '\r', '\t', '\u{0085}', '\u{2028}', '\u{2029}', '\u{200E}', '\u{200F}', '\u{202A}', '\u{202B}',
+        '\u{202C}', '\u{202D}', '\u{202E}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+    ];
+    for c in hostile {
+        let value = format!("a{c}b");
+        let risks = [
+            ImportRisk::Editor {
+                name: value.clone(),
+                path: value.clone(),
+                arguments: value.clone(),
+            },
+            ImportRisk::Action {
+                name: value.clone(),
+                operation: FileOperationType::Move,
+                destination: value.clone(),
+            },
+            ImportRisk::LastFolder {
+                operation: FileOperationType::Copy,
+                destination: value.clone(),
+            },
+        ];
+        let message = confirmation("en", &risks).expect("a question").message;
+        assert_eq!(message.matches("a b").count(), 6, "U+{:04X}: {message}", u32::from(c));
+        assert!(!message.contains(&value), "U+{:04X}: {message}", u32::from(c));
+    }
+}
+
 #[derive(Debug)]
 struct InertShell;
 impl ShellIntegration for InertShell {

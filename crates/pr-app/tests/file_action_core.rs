@@ -1596,17 +1596,7 @@ fn group_executor_throws_after_some_members_are_gone_only_the_existing_ones_come
     env.disk.remove(&p("pair.jpg"));
     env.disk.remove(&p("pair.cr2"));
     env.run_worker();
-    assert_eq!(
-        env.catalog_paths(),
-        vec![p("zbefore.jpg"), p("aafter.jpg")]
-            .into_iter()
-            .collect::<Vec<_>>()
-            .len()
-            .min(2)
-            .eq(&2)
-            .then(|| env.catalog_paths())
-            .unwrap()
-    );
+    assert_eq!(env.catalog_paths(), vec![p("zbefore.jpg"), p("aafter.jpg")]);
 }
 
 // Not a C# port: ST-INVMAP M3 follow-up (T4/G5). An executor panic never registers Undo (C# `catch` has no `WithUndo`), also when
