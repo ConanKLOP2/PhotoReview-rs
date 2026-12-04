@@ -256,7 +256,7 @@ impl ProductionSecondaryWindowDialogs {
 }
 
 impl SecondaryWindowDialogs for ProductionSecondaryWindowDialogs {
-    /// [`ProductionSecondaryWindowDialogs::prepare_settings`] without the external editors manager.
+    /// `prepare_settings` without the external editors manager.
     fn settings(
         &self,
         target: SettingsTarget,
