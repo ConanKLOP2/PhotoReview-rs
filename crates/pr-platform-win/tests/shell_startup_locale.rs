@@ -24,13 +24,15 @@ fn number_culture_for_locale_of_en_us_has_a_point_and_plain_signs() {
     assert_eq!(culture.decimal_separator, ".");
     assert_eq!(culture.negative_sign, "-");
     assert_eq!(culture.positive_sign, "+");
-    for field in [
-        &culture.nan_symbol,
-        &culture.positive_infinity_symbol,
-        &culture.negative_infinity_symbol,
-    ] {
-        assert!(!field.is_empty(), "{culture:?}");
-    }
+    assert_eq!(culture.nan_symbol, "NaN");
+    assert_eq!(culture.positive_infinity_symbol, "\u{221e}");
+    assert_eq!(culture.negative_infinity_symbol, "-\u{221e}");
+}
+
+// New (P-489): the NaN symbol is read from the locale; en-US, de-DE and vi-VN answer "NaN", which the invariant fallback also gives, so lv-LV ("NS") pins the query.
+#[test]
+fn number_culture_for_locale_reads_the_nan_symbol_of_lv_lv() {
+    assert_eq!(number_culture_for_locale("lv-LV").nan_symbol, "NS");
 }
 
 // New (P-489): a name that is not a locale name (an unknown but well-formed one may get generic data from Windows) gives the invariant culture.
