@@ -20,6 +20,7 @@ Every tool has a docs file and, where marked, a Claude Code skill in `.claude/sk
 | Release helpers: `fetch-release-native.ps1`, `verify-release-native.ps1`, `stage-release.ps1`, `pack-release.ps1`, `check-release-workflow.ps1` under `tools/` | [release runbook](../../docs/RELEASING.md); selftests [release-selftest.ps1](test/release-selftest.ps1), [release-workflow-selftest.ps1](test/release-workflow-selftest.ps1) | none |
 | Nightly schedule of `ci.yml`: static check that it runs the dependency advisory audit and nothing else | selftest [ci-workflow-selftest.ps1](test/ci-workflow-selftest.ps1) | none |
 | `post-merge.sh` verify one merged PR is in `master`, then remove its worktree and branches (dry-run; `--apply`) | [docs/post-merge.md](docs/post-merge.md) | `/post-merge` |
+| `ci-changes.sh` used by `ci.yml`: are the Rust jobs needed for this pull request or `master` push | header of the script; selftest [test/ci-changes-selftest.sh](test/ci-changes-selftest.sh) | none |
 | Checklist skill without a script: Codex quota | `.claude/skills/codex-quota/SKILL.md` | `/codex-quota` |
 | `agents-check.sh` validate `.claude/agents/*.md` and the `.agents/skills` copies | [docs/agents-check.md](docs/agents-check.md) | none |
 | `pre-pr.sh` checks before a PR (markers, BOM, fmt/clippy per changed crate, audits, NOT-RUN list) | [docs/pre-pr.md](docs/pre-pr.md) | `/pre-pr` |

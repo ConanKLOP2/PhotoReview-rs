@@ -24,13 +24,18 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
-  # Decides whether the Rust jobs are needed. A pull request that only touches documentation, markdown contracts or the tools/ scripts
-  # skips lint and tests (about 8 minutes of Windows runners for nothing); pushes to master, manual runs and any change of the workflow,
-  # Cargo files, crates, test fixtures or the toolchain always run everything.
+  # Decides whether the Rust jobs are needed (tools/dev/ci-changes.sh). A pull request, or a push to master, that only touches
+  # documentation, markdown, agent files, the tools/ scripts or the other workflows skips lint, release build and tests (7 Windows
+  # jobs, about 21 runner-minutes). A push is compared with the last successful master run, not with the previous commit, so code
+  # of a red, cancelled or replaced run is still checked. Manual runs and every doubt run everything.
   changes:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      # Read-only: the last successful master run of this workflow.
+      actions: read
     outputs:
       rust: ${{ steps.diff.outputs.rust }}
     steps:
@@ -41,21 +46,13 @@ jobs:
       - name: Changed files
         id: diff
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
-          if [ "${{ github.event_name }}" != "pull_request" ]; then echo "rust=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          git fetch --no-tags origin "${{ github.base_ref }}"
-          files="$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")"
-          echo "$files"
-          # Not Rust relevant: docs/, tools/ (scripts, oracle sources, autopilot) and markdown anywhere.
-          other="$(echo "$files" | grep -vE '^(docs/|tools/)|\.md$' || true)"
-          if [ -n "$other" ]; then
-            echo "rust=true" >> "$GITHUB_OUTPUT"
-            echo "Rust jobs needed because of:"
-            echo "$other"
-          else
-            echo "rust=false" >> "$GITHUB_OUTPUT"
-            echo "Only docs/tools changed: Rust jobs skipped"
-          fi
+          bash tools/dev/ci-changes.sh "$EVENT" "$BASE_REF" | tee changes.log
+          tail -n 1 changes.log >> "$GITHUB_OUTPUT"
 
   # Required by the master-ci ruleset together with build-test: it must always run and succeed. It also carries the dependency audit
   # (W10-R3, formerly the separate `deny` job): both are short Windows jobs, so one runner saves a second job's setup and a slot.
@@ -93,8 +90,6 @@ jobs:
           ./tools/dev/test/bench-compare-selftest.ps1
       # W10-R3: Cargo-scope PR audit and nightly advisory refresh; the audit itself runs only when Cargo files, deny.toml or this
       # workflow changed (and on every push, manual or scheduled run).
-      - name: Toolchain
-        run: rustup show
       - name: Detect Cargo changes
         id: scope
         shell: pwsh
@@ -110,6 +105,10 @@ jobs:
             $runAudit = @($changed | Where-Object { $_ -match '(^|/)(Cargo\.toml|Cargo\.lock)$|^deny\.toml$|^\.github/workflows/ci\.yml$' }).Count -gt 0
           }
           "audit=$($runAudit.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+      # Only the audit needs Rust here (about 11 s saved on every other pull request).
+      - name: Toolchain
+        if: steps.scope.outputs.audit == 'true'
+        run: rustup show
       # Compiling cargo-deny from source took about 200 s and was the longest job of every pull request that changes Cargo files or this
       # workflow. rust-cache (already pinned for the jobs below) also restores what `cargo install` put into ~/.cargo/bin, so with a
       # saved cache the install below finds the pinned version and does nothing. Only master saves it (the audit always runs there);
@@ -327,7 +326,7 @@ jobs:
           }
 
   # Gate with the name the master-ci ruleset requires. `if: always()` is needed: a skipped job would otherwise count as passing when
-  # an upstream job fails. lint, release-build and test are skipped on purpose (and only then) when `changes` found nothing but docs and tools.
+  # an upstream job fails. lint, release-build and test are skipped on purpose (and only then) when `changes` found nothing a Rust job reads.
   build-test:
     runs-on: ubuntu-latest
     timeout-minutes: 5
