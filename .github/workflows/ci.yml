@@ -178,8 +178,7 @@ jobs:
             timeout 300 bash "$script" || failed+=("$script rc=$?")
             echo "::endgroup::"
           done
-          if [ ${#failed[@]} -gt 0 ]; then printf 'FAILED: %s
-' "${failed[@]}"; exit 1; fi
+          if [ ${#failed[@]} -gt 0 ]; then printf 'FAILED: %s\n' "${failed[@]}"; exit 1; fi
 
   # Runner time is the budget, not the number of jobs: every Windows job pays about 30 s of setup (checkout, toolchain, cache) and
   # GitHub runs a limited number of Windows jobs at once, so two overlapping runs (a pull request and the master run of the previous
