@@ -5,7 +5,7 @@
 //! commands), the drop target registration, and the zoom-menu helpers (`ApplyZoomMenuSelectionAsync`, `ApplyClickZoomLevelAsync`,
 //! `OpenClickZoomCustomDialogAsync`, `RefreshView`, `ToggleKeepZoomAcrossImages`).
 //!
-//! The main window itself is `host::main_window` (W8-13g..13k, written concurrently), so this unit takes what it needs from it as the trait
+//! The main window itself is `host::main_window` (W8-13g..13k), so this unit takes what it needs from it as the trait
 //! [`MainWindowInputServices`] (D-W8B4I-6): 13h implements it for its window, tests implement it with a fake. A partial class cannot be ported
 //! as such; the Rust unit is a struct, [`MainWindowInput`], that the window creates in its own `register_features` and owns.
 use std::cell::{Cell, RefCell};

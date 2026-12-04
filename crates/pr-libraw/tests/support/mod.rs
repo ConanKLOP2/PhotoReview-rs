@@ -686,11 +686,6 @@ pub fn priority_of(name: Option<&str>) -> SourceReadPriority {
     }
 }
 
-/// Shorthand: the empty path check input used by the guard tests.
-pub fn os(path: &str) -> &OsStr {
-    OsStr::new(path)
-}
-
 /// Canceled token: `cancel()` already called.
 pub fn canceled_token() -> CancelToken {
     let token = CancelToken::new();

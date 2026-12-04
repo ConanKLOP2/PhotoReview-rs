@@ -3,7 +3,7 @@
 //! Port of `PhotoReview.Core/Model/{ImageSortMode,InitialViewMode,LoadingMode,DecoderBackend,RawPairMode,
 //! RawFullDecode,MouseWheelAction,ScalingQuality,ImageTransition,InstanceMode,JournalState,FileOperationType,
 //! JournalDurability,FitWidthAnchor,KeyboardZoomAnchor,KineticGlideSmoothing,MiddleClickAction}.cs` (baseline d92d6aae), including
-//! `SortModePolicy` from `ImageSortMode.cs`. Contract: `contracts/W1-01/contract.md`.
+//! `SortModePolicy` from `ImageSortMode.cs`. Contract: `contracts/W1-01.md`.
 //!
 //! Every enum here carries `[JsonConverter(typeof(LenientEnumConverter<T>))]` in C#. The `model_enum!` macro below gives
 //! each one the same three things: the [`LenientEnum`] impl (names, numeric values, `[JsonAlias]` aliases, written

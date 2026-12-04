@@ -7,9 +7,9 @@ use super::Theme;
 /// How animations ease.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MotionKind {
-    /// Today's easing (`overlay::animator::ease`).
+    /// The easing the C# code passes to `overlay::animator::ease`.
     Classic,
-    /// Ease-out with a slight spring overshoot ([`ios_ease_out`]).
+    /// Spring-like ease-out without overshoot (`overlay::animator::ease_spring_out`).
     Ios,
 }
 
@@ -131,29 +131,6 @@ impl ThemeMetrics {
     pub fn margin(&self, value: f64) -> f64 {
         value * self.margin_scale
     }
-
-    /// Eases `t` (0..1) as this theme's motion kind says. `Classic` is the identity here: the caller keeps using its own
-    /// `overlay::animator::ease` with its `Easing` in that theme.
-    pub fn ease(&self, t: f64) -> f64 {
-        match self.motion {
-            MotionKind::Classic => t.clamp(0.0, 1.0),
-            MotionKind::Ios => ios_ease_out(t),
-        }
-    }
-}
-
-/// Ease-out back with a small overshoot (about 2%): fast start, soft landing, like a critically damped spring.
-/// `t` is clamped to 0..1; the result is 0 at 0 and exactly 1 at 1.
-pub fn ios_ease_out(t: f64) -> f64 {
-    if !t.is_finite() {
-        return 1.0;
-    }
-    let t = t.clamp(0.0, 1.0);
-    // Overshoot strength (easeOutBack default is 1.70158; 0.7 stays near 2%).
-    const C1: f64 = 0.7;
-    const C3: f64 = C1 + 1.0;
-    let u = t - 1.0;
-    1.0 + C3 * u * u * u + C1 * u * u
 }
 
 #[cfg(test)]
@@ -209,32 +186,5 @@ mod tests {
         assert_eq!(ThemeMetrics::clamp_radius(12.0, 200.0, 100.0), 12.0);
         assert_eq!(ThemeMetrics::clamp_radius(-3.0, 10.0, 10.0), 0.0);
         assert_eq!(ThemeMetrics::clamp_radius(5.0, 0.0, 10.0), 0.0);
-    }
-
-    #[test]
-    fn ios_ease_out_hits_both_ends_overshoots_a_little_and_is_monotone_early() {
-        assert_eq!(ios_ease_out(0.0), 0.0);
-        assert!((ios_ease_out(1.0) - 1.0).abs() < 1e-12);
-        assert_eq!(ios_ease_out(-5.0), 0.0);
-        assert!((ios_ease_out(5.0) - 1.0).abs() < 1e-12);
-        assert_eq!(ios_ease_out(f64::NAN), 1.0);
-        let max = (0..=100)
-            .map(|i| ios_ease_out(f64::from(i) / 100.0))
-            .fold(0.0, f64::max);
-        assert!(max > 1.0 && max < 1.05, "overshoot {max}");
-        let mut last = 0.0;
-        for i in 0..=40 {
-            let v = ios_ease_out(f64::from(i) / 100.0);
-            assert!(v >= last, "rising until the overshoot");
-            last = v;
-        }
-        // Faster than linear at the start (ease-out).
-        assert!(ios_ease_out(0.2) > 0.2);
-    }
-
-    #[test]
-    fn ease_uses_the_motion_kind() {
-        assert_eq!(for_theme(Theme::ClassicDark).ease(0.3), 0.3);
-        assert_eq!(for_theme(Theme::IosDark).ease(0.3), ios_ease_out(0.3));
     }
 }

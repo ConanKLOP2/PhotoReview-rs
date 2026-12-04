@@ -3,8 +3,8 @@
 //! Port of `ShortcutKeyNameTests.cs` and `ShortcutKeyCanonicalTableTests.cs`, plus the golden fixture test over
 //! `tests/fixtures/golden/key-names.v1.json` (no oracle run; the fixture is synced from C#).
 //!
-//! Adaptation (documented): the contract assumed `KeyId::ALL` and `KeyId::wpf_value()`. The merged W8-05b shape is a `u8` newtype
-//! with `KeyId::from_name`, `KeyId::from_name_ignore_case`, `KeyId::value()` and `KEY_ID_NAMES`; these tests use that shape.
+//! `KeyId` is a `u8` newtype; these tests use `KeyId::from_name`, `KeyId::from_name_ignore_case`, `KeyId::value()` and
+//! `KEY_ID_NAMES`.
 //! `AliasTable_CoversAllEnumAliases` is owned by W8-05c and is not ported here.
 
 use pr_app::input::key_id::KeyId;

@@ -1,5 +1,5 @@
 //! Port of `PhotoReview.Shell.Win32/Overlay/FrameDelayTimer.cs` (WP-23): a one-shot delay counted in frames, replacing the
-//! `DispatcherTimer` of the auto-hide timers. Baseline `d92d6aae`. Owned by W8-15b; pure (no clock, no `windows`, no `unsafe`).
+//! `DispatcherTimer` of the auto-hide timers. Baseline `d92d6aae`. Contract: `contracts/W8-15b.md`. Pure (no clock, no `windows`, no `unsafe`).
 //!
 //! Same host contract as [`crate::overlay::animator::Animator`]: the host owns the single frame subscription, forwards each
 //! `FrameTick` to [`FrameDelayTimer::on_frame`], subscribes when [`FrameDelayTimer::start`] reports `newly_running`, unsubscribes

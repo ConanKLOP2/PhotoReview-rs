@@ -1,6 +1,6 @@
 //! Port of `PhotoReview.Shell.Win32/Overlay/ZoomIndicatorPanel.cs` (WP-23): the top-right zoom percentage.
 //!
-//! Baseline `d92d6aae`, 38 lines. Owned by W8-15e (contract `contracts/W8-15e.md`). Test kind F.
+//! Baseline `d92d6aae`, 38 lines. Contract: `contracts/W8-15e.md`. Test kind F.
 //!
 //! Traps (contract section "Traps"): T1 the text is never trimmed (C# sets no trimming, unlike the status line);
 //! T2 `automation_name` is read by the host for the accessibility tree and set only by `apply_localization`.

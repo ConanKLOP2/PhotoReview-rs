@@ -1,7 +1,7 @@
 //! Port of `PhotoReview.Shell.Win32/Overlay/LayerElement.cs` (WP-23): a one-cell `Grid` without background. Children stack on
 //! top of each other, each aligned by itself inside the whole cell.
 //!
-//! Baseline `d92d6aae`. Owned by W8-15a. Layer opacity and `IsHitTestVisible` apply to every child (the info overlay's
+//! Baseline `d92d6aae`. Contract: `contracts/W8-15a.md`. Layer opacity and `IsHitTestVisible` apply to every child (the info overlay's
 //! auto-hide touches only these two properties of the layer, Q-R34); a child's `Visibility` is never changed.
 //!
 //! Traps (contract section "Traps"): T6 measure is the max over ALL children (collapsed ones give zero), T7 `find_at`

@@ -1,7 +1,7 @@
 //! Port of the data part of `PhotoReview.Shell.Win32/Overlay/OverlayModel.cs` (WP-23): an immutable snapshot of what the
 //! overlay needs from the view models. Panels never see a view model; tests build this record directly.
 //!
-//! Baseline `d92d6aae`. Owned by W8-15a. The C# `static From(MainViewModel)` is not here: it reads the view models and lives
+//! Baseline `d92d6aae`. Contract: `contracts/W8-15a.md`. The C# `static From(MainViewModel)` is not here: it reads the view models and lives
 //! with them (`MainViewModel::overlay_model` in `viewmodels::main::state`).
 //!
 //! Traps (contract section "Traps"): T1 the record equality is NaN-aware on the two font sizes (manual `PartialEq`);

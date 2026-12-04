@@ -1,7 +1,7 @@
 //! Loading, repairing, backing up and saving `config.json`.
 //!
 //! Port of `PhotoReview.Core/Settings/SettingsStore.cs` (baseline d92d6aae) plus ONE Rust-only function, the
-//! first-run import of the C# app's `config.json` (docs/adr/R0002). Contract: `contracts/W2-03/contract.md`.
+//! first-run import of the C# app's `config.json` (docs/adr/R0002). Contract: `contracts/W2-03.md`.
 //!
 //! The Rust app reads and writes ITS OWN `config.json` under `%LOCALAPPDATA%\PhotoReviewRs` (`AppPaths`); it never
 //! writes anything into the C# app's folder, not even a backup of a broken C# file.

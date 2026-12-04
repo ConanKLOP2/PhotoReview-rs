@@ -365,10 +365,10 @@ fn open_create_new(path: &Path) -> io::Result<fs::File> {
     OpenOptions::new().write(true).create_new(true).open(path)
 }
 
-/// C# `DiskCacheStore.TryDelete(path, log)` as used by the cleanup: `false` when the file does not exist; deletes it
-/// and returns `!exists` afterwards; an I/O or permission error is logged as `"Delete failed: {path}"` with the error
-/// (`log.error`) and (nothing is returned). W4-09 owns the public twin; if it lands first this private copy is replaced by
-/// a call to it (no behaviour change).
+/// C# `DiskCacheStore.TryDelete(path, log)` as used by the cleanup: does nothing when the file does not exist, else
+/// deletes it; an I/O or permission error is logged as `"Delete failed: {path}"` with the error (`log.error`). Returns
+/// nothing. Not interchangeable with the public `disk_store::try_delete`: this copy uses `std::fs::remove_file`, that
+/// one uses `PhysicalFileSystem::delete` (does not delete a read-only file) and returns `bool`.
 fn try_delete(path: &Path, log: Option<&dyn Log>) {
     if !path.exists() {
         return;

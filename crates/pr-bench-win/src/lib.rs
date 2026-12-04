@@ -1,4 +1,4 @@
-//! The Windows [`EngineHost`] of the benchmark CLI (ST-BENCH-HOST; follows ST-BENCH-BACKEND, PR #466).
+//! The Windows [`EngineHost`] of the benchmark CLI.
 //!
 //! C# counterpart: the composition done by `tools/PhotoReview.Benchmark.Cli/Program.cs` (WIC Direct decoder over
 //! `WpfBitmapSourceCodec`, `WindowsMemoryProbe`, `WindowsRecycleBin.Instance` behind `BenchmarkRecycleBin`, `FileLog.Default`).

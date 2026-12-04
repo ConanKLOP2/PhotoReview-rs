@@ -1,6 +1,6 @@
 //! Port of `PhotoReview.Benchmarking/BenchmarkImageExecutor.cs` (C# baseline d92d6aae, 239 lines / 14 064 bytes): the
 //! production-compatible image executor of a benchmark run, `BenchmarkProfileScope` and the internal
-//! `WindowedPreloadTarget`. Contract: `contracts/W7-03b.md` (draft: `contracts/drafts-w7/W7-03b/contract.md`).
+//! `WindowedPreloadTarget`. Contract: `contracts/W7-03b.md`.
 //! PARITY: W-06 (BenchmarkWindow runs profiles through this executor), X-benchmark (new rows, see the contract).
 //!
 //! Every decode goes through a REAL `PreviewImageService` / `PreloadScheduler` pair (same RAM cache, disk-cache

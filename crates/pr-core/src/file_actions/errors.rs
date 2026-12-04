@@ -7,7 +7,7 @@
 //! * Classification of "the destination already exists" file-system failures.
 //! * The Recycle Bin capacity rule for group Recycle (F-WIN-2).
 //!
-//! Localization: `pr-l10n` does not exist yet, so every function that needs text takes a lookup closure
+//! Localization: so that `pr-core` does not depend on `pr-l10n`, every function that needs text takes a lookup closure
 //! `&dyn Fn(&str) -> String` mapping a catalog key (see [`CODE_KEYS`]) to text in the language the caller wants
 //! (English catalog for the journal, the current UI language for display).
 use std::collections::HashMap;
@@ -352,8 +352,7 @@ pub fn get_path_root(path: &str) -> Option<String> {
 ///
 /// 1. Skip members with `permanent == true`.
 /// 2. Group the rest by volume = `get_path_root(&member.source).unwrap_or_default()`, compared OrdinalIgnoreCase
-///    (`crate::text::ignore_case_key` as the map key). Groups are visited in order of FIRST appearance (use a `Vec`
-///    of groups plus an index map, not a plain `HashMap` iteration).
+///    (`crate::text::ignore_case_key` as the map key). Groups are visited in order of FIRST appearance.
 /// 3. For each group, in that order: `first` = the first member of the group; `total` = sum of the group's `size`s
 ///    (`saturating_add`; C# would throw on overflow, which cannot happen for real file sizes); ask
 ///    `recycle_bin.fits_in_recycle_bin(Path::new(&first.source), total)` with `total` converted to `u64`

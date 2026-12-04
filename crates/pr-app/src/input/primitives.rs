@@ -1,7 +1,5 @@
 //! Port of `PhotoReview.App.Shared/Input/InputPrimitives.cs` (C-06). Coordinates are DIP unless a name says `Pixel`.
 //!
-//! Owned by W8-01a (decision D-W8-01a-1): the whole C# file lands here, because `viewport` needs `PointD`/`RectD` and
-//! `W8-05a` depends on W8-01a. W8-05a adds tests only, no code in this file.
 //! Baseline `d92d6aae`. `f64` equality follows C# `double.Equals` (NaN equals NaN, `0.0 == -0.0`): see `f64_same`.
 
 /// C# `double.Equals` for one field: `NaN` equals `NaN`; `0.0` equals `-0.0`. Used by every manual `PartialEq` of this crate.

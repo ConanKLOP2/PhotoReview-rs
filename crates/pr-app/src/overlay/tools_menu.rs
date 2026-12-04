@@ -1,7 +1,7 @@
 //! Port of `PhotoReview.Shell.Win32/Overlay/ToolsMenu.cs` (WP-23): the `IOverlayCommands` seam the toolbar calls, and the
 //! Tools menu (`⋮` button) model and dispatch.
 //!
-//! Baseline `d92d6aae`, 74 lines. Owned by W8-15e (contract `contracts/W8-15e.md`). Test kind F
+//! Baseline `d92d6aae`, 74 lines. Contract: `contracts/W8-15e.md`. Test kind F
 //! (the C# tests use a recording fake of `IOverlayCommands`; the Rust tests use the same kind of fake).
 //!
 //! Pure: no window, no `windows` crate. The Win32 host that shows the menu (`IPopupMenuHost`, anchor from the `⋮`

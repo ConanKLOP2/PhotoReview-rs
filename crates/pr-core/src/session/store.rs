@@ -553,7 +553,8 @@ const SHA256_K: [u32; 64] = [
     0xc67178f2,
 ];
 
-/// SHA-256 of `data` (D33: the one shared helper; W4-10b and W4-14c import it from here).
+/// SHA-256 of `data` (D33: the shared public helper; W4-10b and W4-14c import it from here). `diagnostics::perf` still
+/// has its own private copy.
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(data);

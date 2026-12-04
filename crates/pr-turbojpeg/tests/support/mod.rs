@@ -527,7 +527,7 @@ pub fn pure_decoder(factory: Arc<dyn DecompressorFactory>, memory: Arc<dyn Memor
     )
 }
 
-/// The W5-13a DLL path, by absolute path (`tools/fetch-native.ps1` puts it there).
+/// The W5-13a DLL path, by absolute path (`tools/dev/stage-native.ps1` puts it there).
 pub fn native_dll_path() -> PathBuf {
     golden::repo_root().join("native").join("x64").join("turbojpeg.dll")
 }

@@ -7,7 +7,8 @@
 //!
 //! Number formatting: C# formats numbers with the ambient `CurrentCulture` (Windows regional settings, not the UI
 //! language). Rust keeps that ambient value in [`number_culture`] / [`set_number_culture`]; `format_with` and
-//! `format_plural_with` take the culture explicitly (tests use them).
+//! `format_plural_with` take the culture explicitly. No production code calls [`set_number_culture`] yet, so the
+//! ambient value is currently always invariant.
 //!
 //! Contract: `contracts/W2-04.md`.
 
@@ -93,8 +94,8 @@ impl Localizer {
         let mut native_name = english.native_name().to_owned();
         let mut plural = english.plural();
         for overlay in overlays {
-            // A partial override of the same language (docs/TRANSLATING.md) must not reset the shipped nativeName /
-            // plural rule to defaults; a different language starts from its own values.
+            // A partial override of the same language (docs/TRANSLATING.md of the C# repository) must not reset the
+            // shipped nativeName / plural rule to defaults; a different language starts from its own values.
             let same_language = overlay.code() == code;
             code = overlay.code().to_owned();
             if overlay.native_name_declared() || !same_language {
@@ -316,8 +317,9 @@ pub fn on_current_changed(handler: impl Fn() + Send + Sync + 'static) -> Current
 
 static NUMBER_CULTURE: RwLock<Option<Arc<NumberCulture>>> = RwLock::new(None);
 
-/// The number format of the user's regional settings (C# `CultureInfo.CurrentCulture`); default invariant. The app
-/// sets it at startup and whenever the Windows regional settings change.
+/// The ambient number format (stands for C# `CultureInfo.CurrentCulture`, the user's regional settings); default
+/// invariant. Only [`set_number_culture`] changes it, and the app does not yet call that at startup or when the Windows
+/// regional settings change.
 pub fn number_culture() -> Arc<NumberCulture> {
     match NUMBER_CULTURE.read().unwrap_or_else(PoisonError::into_inner).as_ref() {
         Some(culture) => Arc::clone(culture),

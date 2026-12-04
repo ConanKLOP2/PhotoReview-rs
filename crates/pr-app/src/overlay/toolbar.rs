@@ -1,7 +1,7 @@
 //! Port of `PhotoReview.Shell.Win32/Overlay/ToolbarPanel.cs` (WP-23): the top-left toolbar (open folder, settings,
 //! fit, tools).
 //!
-//! Baseline `d92d6aae`, 117 lines. Owned by W8-15e (contract `contracts/W8-15e.md`). Test kind F.
+//! Baseline `d92d6aae`, 117 lines. Contract: `contracts/W8-15e.md`. Test kind F.
 //!
 //! Composition, not inheritance (contract section "Tree shape"): the struct owns the four buttons as typed fields and
 //! implements `ElementNode`; the `PanelElement` (W8-15d) carries the box style only. `buttons()` is the Tab order.

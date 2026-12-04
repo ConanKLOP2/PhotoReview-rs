@@ -117,7 +117,7 @@ fn existing_full_path(path: &str, want_dir: bool, file_system: &dyn FileSystem) 
 ///    Result `Image`, `folder_path = Some(folder)`, `initial_image_path = Some(initial)`.
 ///
 /// A path for which `get_full_path` fails (impossible with a real file system, possible with a fake) is treated as "does
-/// not exist" (DIVERGENCE from C#, where the exception would escape); record it as a comment in the test.
+/// not exist" (DIVERGENCE from C#, where the exception would escape).
 pub fn parse(
     paths: Option<&[String]>,
     raw_enabled: bool,

@@ -194,7 +194,7 @@ impl StartupState {
     /// 5. **Instance lock** (331-354): smoke -> none. Else `instance::create_scope(settings.instance_mode, coalescer, log, &options.instance_name_prefix)` stored in `self.instance` (Q-R18: the mode comes
     ///    from the settings just read, BEFORE any lock), `ScopeGate::new(scope, log)`, `try_take_lock(&gate, launch.launch_folder.as_deref())`: `Ok(true)` -> step 6; `Ok(false)` -> the HAND-OFF: a hop
     ///    and a worker (`PhotoReview.Handoff`) that run `gate.forward_to_owner(folder, launch.existing_paths())` (blocks up to 1.5 s) and send the `Result<bool, InstanceStartError>`; its
-    ///    continuation (`on_handoff_done`) maps `Err` to `StartupError::Instance`, `Ok(forwarded)` to `handoff_decision(forwarded, gate.mode())`: `ExitSilently` -> no box; `ExitWithMessage(kind)` ->
+    ///    continuation maps `Err` to `StartupError::Instance`, `Ok(forwarded)` to `handoff_decision(forwarded, gate.mode())`: `ExitSilently` -> no box; `ExitWithMessage(kind)` ->
     ///    `services.dialog_service.show_message(startup_box_title(..), instance_message_text(kind, &Localizer::current()))`; then `done(Ok(SecondInstanceExit))`. The scope stays in the state
     ///    (the shutdown disposes it).
     /// 6. `if instance.is_some() { mark("instanceLock") }`, then `done(Ok(Proceed))`.

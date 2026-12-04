@@ -1,7 +1,7 @@
 # Autopilot kit (run the port end to end with Claude Code)
 
-What was used for Waves 2-4 of the PhotoReview-rs port, kept here so the next run starts from files instead of from
-memory. Rules that the agents follow are in `AGENTS.md` ("Pull requests", per-worktree Cargo target cleanup) and
+The loop prompt, workflow scripts (Waves 2-4, 7 and 8 batch B1) and Codex pipeline of the PhotoReview-rs port, kept here
+so the next run starts from files instead of from memory. Rules that the agents follow are in `AGENTS.md` ("Pull requests", per-worktree Cargo target cleanup) and
 `docs/MULTI-AGENT-PLAN.md`; unconfirmed decisions live in `docs/PROPOSED-DECISIONS.md`.
 
 ## Files
@@ -9,7 +9,7 @@ memory. Rules that the agents follow are in `AGENTS.md` ("Pull requests", per-wo
 |---|---|
 | `loop-prompt.md` | The prompt of the 15-minute overnight loop (one tick = PR hygiene, drive the next step of the plan; see AGENTS.md for build artifact cleanup after verdict/merge) |
 | `workflows/waveN-contracts.js` | Contract Writer workflow: writers (Sonnet/Opus) per unit, reviewer, wiring (stubs, oracle goldens, PR). Wave 3 and 4 versions; Wave 2 was `wave2-missing-contracts.js` |
-| `workflows/waveN-port.js` | Port workflow: red tests (Haiku), implement, adversarial verify (mutation), repair, integrate per tier, finish. Wave 2/3/4 versions |
+| `workflows/waveN-port.js` | Port workflow: red tests (Haiku), implement, adversarial verify (mutation), repair, integrate per tier, finish. Wave 2/3/4/7 versions; Wave 8 batch B1 is `wave8-port-b1.js` |
 | `workflows/wave4-finish.js`, `wave2-repair.js` | Follow-ups: merge units that were "blocked" by tier stubs, repair FAIL verdicts, gate |
 
 The scripts are plain JavaScript for the `Workflow` tool (`export const meta`, `agent()`, `pipeline()`); they hard-code
@@ -25,14 +25,10 @@ unit lists and paths of the wave they were written for. Copy the closest one and
 4. Every PR: bind it (`ccd_pr bind_pr`), Auto-fix on, `set_auto_merge` squash. After merge remove the worktrees,
    branches and `target-wave-*` dirs.
 
-## Settings that save time (user action; an agent cannot grant itself permissions)
-Create `.claude/settings.local.json` (git-ignored) so the classifier does not stop PR and cleanup commands:
-
-```json
-{"permissions":{"allow":["Bash(gh pr merge:*)","Bash(gh pr create:*)","Bash(gh pr checks:*)","Bash(gh pr comment:*)","Bash(gh run view:*)","Bash(git branch -D:*)","Bash(git worktree add:*)","Bash(git worktree remove:*)","Bash(git worktree prune:*)","Bash(git push origin --delete:*)","Bash(git push -u origin:*)","Bash(git merge:*)","Bash(rm -rf target-*)","Bash(cargo:*)","Bash(powershell -NoProfile -ExecutionPolicy Bypass -File tools/*)"]}}
-```
-
-Without them the finish agents of a workflow refuse to push or open the PR; the lead (the main session) does it.
+## Settings that save time
+The tracked `.claude/settings.json` holds the allow list for the PR, cleanup, `cargo` and `tools/*.ps1`
+commands, so that the classifier does not stop them. Changing permissions is a user action; an agent cannot grant itself any.
+When a finish agent of a workflow is still refused the push or the PR, the lead (the main session) does it.
 
 ## Claude-free pipeline (Codex only, zero Claude tokens)
 After a unit lands on an integration branch, `unit-pr.sh` opens its own small PR against `master`.
@@ -41,17 +37,18 @@ It checks same-batch dependencies on `origin/master`, then copies owned source f
 Failing `not yet implemented` tests may pull in completed source modules for up to four test rounds.
 Cargo output goes to `tools/autopilot/state/logs/<unit>.pr.log`; the worktree keeps its own target directory.
 `--dry-run` runs the checks without staging, committing, pushing, or opening a PR.
+
+Ports the units of one Wave 8 batch (or Wave 9 lane, see below) with Codex CLI (gpt-6.1-sol, effort medium) driven by plain bash. Optimised for Codex quota and
+Claude tokens, not for wall-clock time. Files: `codex-pipeline.sh` (driver), `codex-pack.sh` (context pack), `codex-gate.sh` (machine
+checks), `codex-run.sh` (one Codex call, `--json`, `resume`), `CODEX-RULES.md`, `lib/codex-lib.py` (plan/contract/state/lint/telemetry
+helpers), `test/pipeline-selftest.sh` (fake-Codex control-flow test, also covers every gate and helper).
+
 ### Wave 9
 
 Use lane tags such as `wave9-e`; the integration branch is `integration/wave9-e`. The pipeline finds the unique
 `docs/WAVE-9-PLAN-*.md` containing rows for that lane, or accepts `--plan docs/WAVE-9-PLAN-edt.md` to choose explicitly.
 `PLAN_REL` takes precedence over automatic lookup. A W8 dependency is ready when its id appears in `origin/master` history or
 any `tools/autopilot/state/*.json` records it as `done` or `partial`.
-
-Ports the units of one Wave 8 batch (or Wave 9 lane, see below) with Codex CLI (gpt-6.1-sol, effort medium) driven by plain bash. Optimised for Codex quota and
-Claude tokens, not for wall-clock time. Files: `codex-pipeline.sh` (driver), `codex-pack.sh` (context pack), `codex-gate.sh` (machine
-checks), `codex-run.sh` (one Codex call, `--json`, `resume`), `CODEX-RULES.md`, `lib/codex-lib.py` (plan/contract/state/lint/telemetry
-helpers), `test/pipeline-selftest.sh` (fake-Codex control-flow test, also covers every gate and helper).
 
 ## Routing
 Codex is an optional lane (see [AGENTS.md](../../AGENTS.md#codex-lanes-optional-no-routing-rule)); when it is used, `codex-pipeline.sh` runs units, `codex-run.sh` runs one-off tasks, and `claim.sh` handles coordination. Claude may also implement a unit directly.
@@ -102,7 +99,7 @@ Resume: run the same command again. `tools/autopilot/state/<tag>.json` (gitignor
 merged units are skipped, failed and skipped ones are retried. `CODEX_BIN`, `CODEX_MODEL`, `CODEX_EFFORT`, `CODEX_TIMEOUT`, `SKIP_MUTANTS=1`,
 `PIPELINE_NO_PR=1` override defaults (see the header of `codex-pipeline.sh`); `CODEX_MODEL` defaults to `gpt-6.1-sol` and `CODEX_EFFORT` to `medium`.
 
-luna/low is cheaper but gave wrong reports and stopped early; sol/medium (the default) costs more quota per call, so size the number of Codex lanes running at the same time for the machine and the quota (AGENTS.md "Sizing parallel agents"; two is only the default), through `tools/dev/codex-sched.sh` (see `tools/dev/SCHED.md`; it exists on master).
+luna/low is cheaper but gave wrong reports and stopped early; sol/medium (the default) costs more quota per call, so size the number of Codex lanes running at the same time for the machine and the quota (AGENTS.md "Sizing parallel agents"; two is only the default), through `tools/dev/codex-sched.sh` (see `tools/dev/SCHED.md`).
 
 What Claude (or you) must still do: write the contracts, stubs and goldens (Codex low cannot design); fix units marked `failed` or `skipped`
 (read `state/needs-claude/<id>.md` first; the worktree is kept); read the final PR diff (Codex output is data, not authority); decide on

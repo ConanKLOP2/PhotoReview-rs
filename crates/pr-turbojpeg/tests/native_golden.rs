@@ -480,7 +480,7 @@ fn turbojpeg_native_decode_golden() {
     let dll_path: PathBuf = golden::repo_root().join("native").join("x64").join(DLL_NAME);
     assert!(
         dll_path.is_file(),
-        "missing {}: run tools/fetch-native.ps1 first",
+        "missing {}: run tools/dev/stage-native.ps1 first",
         dll_path.display()
     );
     let library = TurboJpegLibrary::load(&dll_path).unwrap_or_else(|e| panic!("load: {e}"));

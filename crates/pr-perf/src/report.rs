@@ -6,7 +6,7 @@
 //! `System.Text.Json` with `WriteIndented = true` and the default encoder (CRLF newlines, two-space indent,
 //! `\u00XX`-style escapes for non-ASCII and HTML-sensitive characters, .NET number text). See the contract.
 //!
-//! Unit W1-20. Contract: contracts/W1-20/contract.md. Depends on `crate::analyze` (AnalysisResult), `crate::stats`
+//! Unit W1-20. Contract: contracts/W1-20.md. Depends on `crate::analyze` (AnalysisResult), `crate::stats`
 //! (GroupSummary).
 
 use std::cmp::Ordering;

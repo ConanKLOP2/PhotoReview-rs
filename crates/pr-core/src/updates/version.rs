@@ -26,7 +26,7 @@ pub struct AppVersion {
 
 impl AppVersion {
     /// C# `AppVersion.TryParse(string?, out AppVersion)`. `None` is the `false` result (C# leaves `default`).
-    /// Accepts an optional leading `v`/`V`, optional `+build` and `-prerelease` suffixes; see contract.md.
+    /// Accepts an optional leading `v`/`V`, optional `+build` and `-prerelease` suffixes; see contracts/W1-10.md.
     pub fn try_parse(text: Option<&str>) -> Option<AppVersion> {
         let text = text?;
         if text.chars().all(char::is_whitespace) {

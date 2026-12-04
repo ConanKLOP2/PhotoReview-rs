@@ -1,7 +1,7 @@
 //! Keyboard shortcut settings: the mappings, their canonical key spelling, and the review actions.
 //!
 //! Port of `PhotoReview.Core/Settings/ShortcutMappings.cs`, `ShortcutKeyCanonical.cs` and `ReviewAction.cs`
-//! (baseline d92d6aae). Contract: `contracts/W1-04/contract.md`.
+//! (baseline d92d6aae). Contract: `contracts/W1-04.md`.
 //!
 //! Core knows shortcuts only as strings (WPF `Key` names). Core never validates that a name is a real key (the App
 //! layer does that through `IKeyNameValidator`).
@@ -322,9 +322,9 @@ pub fn canonicalize(name: Option<&str>) -> String {
     text.to_owned()
 }
 
-/// `ShortcutKeyCanonical.CanonicalizeAll` for the parts of `AppSettings` that exist in this unit: canonicalises every
-/// one of the 28 shortcut strings of `shortcuts` and the `shortcut` of every action, in place. (The `AppSettings`
-/// wrapper that also handles a missing `Shortcuts`/`Actions` is owned by the settings unit.)
+/// `ShortcutKeyCanonical.CanonicalizeAll` for the shortcut parts of `AppSettings`: canonicalises every one of the 28
+/// shortcut strings of `shortcuts` and the `shortcut` of every action, in place. The `AppSettings` wrapper is
+/// [`AppSettings::canonicalize_all`](crate::settings::app_settings::AppSettings::canonicalize_all).
 pub fn canonicalize_all(shortcuts: &mut ShortcutMappings, actions: &mut [ReviewAction]) {
     for name in ShortcutMappings::PROPERTY_NAMES {
         if let Some(value) = shortcuts.get_mut(name) {
@@ -339,8 +339,8 @@ pub fn canonicalize_all(shortcuts: &mut ShortcutMappings, actions: &mut [ReviewA
 /// One user-defined review action: a key that moves, copies or recycles the current photo (`ReviewAction`).
 ///
 /// JSON: `{ "Name", "Shortcut", "Operation", "Destination", "Confirm" }` (PascalCase, this order). Only `Serialize` is
-/// derived here: reading needs the localized default `Name`, so the settings unit decides how to deserialize it
-/// (see `contract.md`, open questions).
+/// derived here: reading needs the localized default `Name`, so deserialization is done by
+/// [`crate::settings::app_settings`] (contracts/W2-01.md).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct ReviewAction {

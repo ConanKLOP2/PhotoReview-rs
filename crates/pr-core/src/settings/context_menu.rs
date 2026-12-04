@@ -2,7 +2,7 @@
 //!
 //! Port of `PhotoReview.Core/Settings/ContextMenuLayout.cs` (new in baseline d92d6aae: `ContextMenuItemId`,
 //! `ContextMenuItemInfo`, `ContextMenuContext`, `ContextMenuEntry`, `ContextMenuLayout`, static `ContextMenuItems`).
-//! Contract: `contracts/W2-20/contract.md`.
+//! Contract: `contracts/W2-20.md`.
 //!
 //! The enum member NAMES are written to `config.json` (`AppSettings.HiddenContextMenuItems`), so they and their
 //! numeric values (declaration order, 0..=18) never change; new members go at the end.

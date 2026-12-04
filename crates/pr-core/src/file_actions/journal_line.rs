@@ -6,7 +6,7 @@
 //! shape the parser tolerates) and writes it back byte for byte ([`JournalEntry::to_line`]). The writer appends
 //! `Environment.NewLine` (CRLF) itself; that terminator, the file handling and the journal logic are NOT in this unit.
 //!
-//! Deliberate differences from C# (no golden, see contract.md): a timestamp text with a UTC offset
+//! Deliberate differences from C# (no golden, see contracts/W1-14.md): a timestamp text with a UTC offset
 //! (`2026-01-01T07:00:00+07:00`) is converted to UTC instead of becoming a machine-dependent `DateTimeKind.Local`;
 //! invalid UTF-8 inside a property NAME rejects the line (C# tolerates it in an unknown name).
 
@@ -194,8 +194,8 @@ fn serialize_state<S: Serializer>(value: &JournalState, serializer: S) -> Result
 
 impl JournalEntry {
     /// C# `JsonSerializer.Serialize(entry)`: the compact JSON line WITHOUT a line terminator, byte-identical to C#
-    /// (string escaping of the default `JavaScriptEncoder`, see [`DotNetJsonFormatter`]). Implement with
-    /// `serde_json::Serializer::with_formatter(Vec<u8>, DotNetJsonFormatter)`; serializing into a `Vec` cannot fail.
+    /// (string escaping of the default `JavaScriptEncoder`, see [`DotNetJsonFormatter`]). Serializing into a `Vec`
+    /// cannot fail.
     pub fn to_line(&self) -> String {
         let mut out = Vec::new();
         let written = {
@@ -219,11 +219,11 @@ fn push_unit(out: &mut String, unit: u16) {
 }
 
 /// `serde_json` formatter that reproduces the string escaping of `System.Text.Json`'s default encoder:
-/// * `"` -> `"`, `\` -> `\\`, backspace/form feed/newline/CR/tab -> `\b \f \n \r \t`, every other control char
+/// * `"` -> `\u0022`, `\` -> `\\`, backspace/form feed/newline/CR/tab -> `\b \f \n \r \t`, every other control char
 ///   `0x00..=0x1F` -> `\u00XX` (UPPERCASE hex);
 /// * `& ' + < > `` ` `` and DEL (0x7F) -> `\u00XX` (uppercase hex);
 /// * every non-ASCII char -> `\uXXXX` (uppercase hex) per UTF-16 unit (an astral char becomes a surrogate pair
-///   `Ã°Å¸Ëœâ‚¬`);
+///   U+1F600 is written `\uD83D\uDE00`);
 /// * everything else (including `/`) is written as is. Numbers, `null`, braces, commas stay compact (default trait
 ///   methods).
 #[derive(Debug, Clone, Copy, Default)]

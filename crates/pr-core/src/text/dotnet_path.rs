@@ -1,5 +1,5 @@
-//! .NET `System.IO.Path` on Windows, as the C# catalog and file-action code uses it (shared helper, proposed unit
-//! W2-00; contracts/W2-00.md). C# baseline d92d6aae calls these in `ImageSortService`, `SiblingFolderService`,
+//! .NET `System.IO.Path` on Windows, as the C# catalog and file-action code uses it (shared helper;
+//! contracts/W2-00.md). C# baseline d92d6aae calls these in `ImageSortService`, `SiblingFolderService`,
 //! `CaptureGroupBuilder`, `ComparePairService`, `DuplicateFinder`, `ActionDestinationPolicy`,
 //! `ExplorerSnapshotValidator`, `DragDropInputService` and `ReviewCatalog`.
 //!

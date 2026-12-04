@@ -21,7 +21,7 @@ pub const COMMON_CONTROL_CLASSES: u32 =
     ICC_LISTVIEW_CLASSES | ICC_BAR_CLASSES | ICC_PROGRESS_CLASS | ICC_WIN95_CLASSES | ICC_STANDARD_CLASSES;
 
 /// A message whose `wParam` and `lParam` are plain values (no pointer): the helper of every integer-only call in `controls::*`. Shared with `list_tree` and
-/// `custom` (W8-18g uses it after W8-18f merges, plan edge 18g -> 18f).
+/// `custom`.
 ///
 /// SAFETY of the helper (written once in the body): callers in this module tree pass only messages of the standard classes whose parameters are values.
 pub(super) fn send_int(hwnd: Hwnd, message: u32, wparam: Wparam, lparam: Lparam) -> Lresult {

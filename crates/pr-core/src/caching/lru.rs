@@ -138,7 +138,7 @@ impl<K: Eq + Hash + Clone, V: Clone> BoundedLruCache<K, V> {
     ///    new one is too large to cache).
     /// 3. If `size > capacity`: stop; the value is NOT stored (the old entry is already gone).
     /// 4. While `current_size + size > capacity` and an entry exists: remove the least recently used entry.
-    ///    (Use `saturating_add` for the sum so `capacity` near `i64::MAX` cannot overflow.)
+    ///    (The sum saturates, so a `capacity` near `i64::MAX` cannot overflow.)
     /// 5. Insert as the most recently used and add `size`.
     pub fn set(&self, key: K, value: V) {
         let size = (self.size_of)(&value).max(1);
