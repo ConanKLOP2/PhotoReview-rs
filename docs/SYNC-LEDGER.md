@@ -1,7 +1,7 @@
 # Sync ledger (C# → Rust)
 
-**Current spec baseline:** C# `master` at `5e5a9ce5` (full `5e5a9ce5881a8afdf5f71895ba1c257e83d4a211`, after #539 and #540), version line 2.0.N.
-Assets synced from that commit: see `assets/SYNC-MANIFEST.txt`. Goldens: see "Oracle diff, e7c2fcd8 to 5e5a9ce5" (only `l10n-generator`, `l10n-localizer` and `translation-export` were regenerated; every other golden keeps its old `csharp_commit`, its cases are unchanged) and the earlier "Oracle diff, b6847767 to e7c2fcd8" (`recovery-retry` was regenerated in the D1 port PR, see the row for #534).
+**Current spec baseline:** C# `master` at `6b14662f` (full `6b14662f7ee46d495cededcf186929a25b8e5e8b`, after #551), version line 2.0.N.
+Assets synced from that commit: see `assets/SYNC-MANIFEST.txt`. Goldens: see "Oracle diff, 5e5a9ce5 to 6b14662f"; a golden keeps its old `csharp_commit` when its cases are unchanged.
 
 ## How to advance the baseline
 
@@ -39,6 +39,17 @@ Assets synced from that commit: see `assets/SYNC-MANIFEST.txt`. Goldens: see "Or
 | `e7c2fcd8` (#538) | `FileActionController`: a late SINGLE result whose journal line was not saved calls `_undoService?.Register(singleResult)` before showing `status.actionJournalNotSaved` (it skipped Undo before). New C# test `SingleMove_JournalNotPersistedAfterFolderSwitch_IsStillRegisteredForUndoAndTheNoticeIsShown` | Yes (Ctrl+Z after a folder switch) | Ported in this PR (`file_action_journal_notice`, 10 fake tests); the Rust port of #537 had mirrored the old skip (PR #592), now removed | this PR |
 | `f57061ef` (#540) | P-331: `OperationJournal` takes an optional `IRecycleBin`; startup reconcile of a single Recycle whose source is gone asks the bin (`IRecycleBin.ContainsRecycledItem`, default `NotSupportedException`; new `RecycleBinRestorer.Contains`, `WindowsRecycleBin.ContainsRecycledItem`, wired in `SharedServiceRegistration`). In bin = Committed, not in bin = Failed `PendingUnconfirmed`, bin cannot be asked = stays Prepared | Yes (reconcile after a crash) | Already ported in PR #630 (P-331); compared with the merged C# in this PR, no mismatch; the `Different` wording becomes Equal. Remaining non-behaviour differences: Rust bounds the shell query at 20 s, log text after `skipped {id}:` differs | #630 and this PR |
 | `5e5a9ce5` (#539) | P-330: when an executor throws and the source file (or any group image member) is gone, `FileActionController` shows `status.actionOutcomeUnknown` (new key, `actionName`, `fileName`, `message`) instead of `status.actionFailed`; two C# tests | Yes (status text) | Ported in this PR (`executor_threw`, 3 tests in `file_action_core.rs`); assets and 3 goldens re-synced | this PR |
+| `5427d6e8` (#542) | Startup reconcile of a PERMANENT single Recycle whose source is gone is Committed without asking the Recycle Bin (follow-up of P-331) | Yes (reconcile after a crash) | Ported (`reconcile.rs`, tests `reconcile_recycle_permanent_*`) | #795 |
+| `e2f17de5` | Licence changed to All Rights Reserved | No | N/A: the Rust repo changed its licence on its own | #765 |
+| `80ff4375` (#543, RP-SETTINGS-BACKUP-01) | Settings Save is refused when the backup of a newer-build `config.json` fails | Yes (Save refused) | Rust already refused (P-66); the warning text is now the C# one | #799 |
+| `44ed07b7` (#544, RP-GATE-END-01) | INV-4 gate hands out a disposable lease; public `End()` removed | No (internal) | Rust already had the RAII `GateToken` (P-71 option C); the `D-file-action-gate-token` difference is gone. Oracle drivers `W3-05`, `W3-06` adapted to the lease | #797 (drivers), this PR (docs) |
+| `0917aae6` (#545, RP-MUTATE-RESTAT-01) | Single and group Move/Copy re-check the source size and write time right before the mutation | Yes (a changed or missing source is refused) | Ported (`verify_source_unchanged`, `file_actions_mutation_restat`; golden `file-action-scenarios` regenerated at `3bc96fae`). The Rust-only group Recycle re-stat of P-462 stays | #797 |
+| `18b37e27` (#546, P-464..P-467) | Single-Recycle undo is journaled; startup reconcile of a Prepared group Recycle asks the bin per member; settings prune never deletes the backup just made and persist is serialized; RP-LOW-ITEMS-01 | Yes (journal lines, reconcile, config backups) | Ported: group reconcile #798, settings #799, undo journal #800 (golden `undo-scenarios` regenerated at `3bc96fae`). RP-LOW-ITEMS-01 option A changes nothing; its UNC link-target item concerns only Rust and stays open (P-467) | #798, #799, #800 |
+| `21a5e041` (#547) | A retried single-Recycle undo reuses the journal Id and group Id, so the earlier Failed line is superseded | Yes (journal) | Ported with the #546 undo journal (`file_actions_undo_recycle_journal`) | #800 |
+| `29a45857` (#548) | Build requires .NET SDK 10.0.404 (vulnerable ILCompiler) | No (C# toolchain) | N/A | — |
+| `d6899e69` (#549) | Release ships the Native AOT exe with a framework-dependent fallback | Packaging (C#) | N/A | — |
+| `3bc96fae` (#550) | CI and release builds no longer stamped `.dirty` | No (C# build) | N/A | — |
+| `6b14662f` (#551) | Dead code and redundant comments removed (among others `ArrowPanRule`, `PixelAreaResampler`, `Shcore`, unused interop types, `SettingsDialog.IsControlVisible`); nine unused catalog keys `settings.show{Folder,Zoom,Recycle}MenuItem*` removed | No | Catalogs and manifest synced (no Rust reference to the keys); Rust code kept. Oracle drivers `W5-14a`, `W8-19k` adapted | this PR |
 
 ## G-INPUT input-scripts (note, 2026-10-29)
 
@@ -84,6 +95,18 @@ External editor list reconciliation/migration is W9-E1; dialogs and the remainin
 ## W9-E8 supports replay extension (2026-10-25, machine A)
 
 At unchanged spec baseline7eaee2a2, added six ExternalEditors supports/router cases for settings_enabled true/false/default and regenerated `secondary-window-supports` with `tools/oracle.ps1 -Command secondary-window-supports -Commit 7eaee2a2`. Output50cases; all44previous case objects remain exactly equal. Existing enum row already lists10kinds. No assets or C# checkout changed. RenamePrompt support cases await W9-R8. Cached C# binaries were verified complete before generation; build0errors/89existing duplicate-type warnings.
+
+## Oracle diff, 5e5a9ce5 to 6b14662f
+
+`tools/sync-from-csharp.ps1 -Commit 6b14662f` changes only `assets/SYNC-MANIFEST.txt`, `en.json` and `vi.json` (the script's emptying of the Rust-generated fixtures under `tests/fixtures/` was undone). Every oracle command was run once at `6b14662f`.
+
+| Golden | Semantic change | Rust status |
+|---|---|---|
+| `file-action-scenarios`, `undo-scenarios` | #545, #546 and #547. | Already regenerated at `3bc96fae` in #797 and #800; at `6b14662f` only `csharp_commit` differs. |
+| `l10n-generator`, `l10n-localizer`, `translation-export` | The nine removed catalog keys (#551). | Regenerated and committed; `localization_export` pins `6b14662f`. |
+| `arrow-pan`, `pixel-area-resample`, `win32-constants` | The command cannot run: #551 deleted C# types it reads (`ArrowPanRule`, `PixelAreaResampler`, `Shcore` and other unused interop types). | Frozen at their old `csharp_commit`; the committed cases stay the specification of the Rust code, which is unchanged. |
+| `percent-one-decimal`, `turbojpeg-decode`, `turbojpeg-read-info`, `wic-direct-decode`, `wic-direct-read-info` | Differences come from this machine (culture data, native codec versions); the range does not touch that code. | Not committed. |
+| every other golden | Only `csharp_commit` differs. | Not committed (cases unchanged). `cli-tool-path-guard`, `embedded-thumbnail-*`, `recovery-dialog-details`, `session-key` showed no case difference in this run either. |
 
 ## Oracle diff, e7c2fcd8 to 5e5a9ce5
 

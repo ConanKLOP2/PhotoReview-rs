@@ -193,7 +193,9 @@ fn superseded_running_decode_finishing_late_is_cached_for_a_later_visit_and_neve
     let shown = images_shown(&f);
 
     decoder.open(THREE[0]); // the superseded decode finishes after the new image is on screen
-    f.pump_until(|_| decoder.finished_count(THREE[0]) == 1);
+    // `finished_count` moves inside `decode`, before the worker publishes the result, and the presenter does not wait for a
+    // superseded decode: wait for the publication itself.
+    f.pump_until(|f| decoder.finished_count(THREE[0]) == 1 && f.service.try_get_cached_preview_path(&a).is_some());
     f.pump_until_idle();
 
     assert_eq!(images_shown(&f), shown, "nothing of a reached the sink");

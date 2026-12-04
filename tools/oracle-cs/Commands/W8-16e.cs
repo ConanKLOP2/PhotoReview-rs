@@ -206,7 +206,7 @@ static partial class Commands
                 case "defaults":
                     item["metrics"] = W816eMetricsOut(new ScrollBarMetrics());
                     item["default_min_thumb_length"] = W816eOut(ScrollBarMetrics.DefaultMinThumbLength);
-                    item["none"] = W816eLayoutOut(ScrollBarLayout.None);
+                    item["none"] = W816eLayoutOut(new ScrollBarLayout(ScrollBarBox.Hidden(ScrollAxis.Vertical), ScrollBarBox.Hidden(ScrollAxis.Horizontal), default, false)); // the `None` value, removed in C# #551
                     item["hidden_vertical"] = W816eBoxOut(ScrollBarBox.Hidden(ScrollAxis.Vertical));
                     item["hidden_horizontal"] = W816eBoxOut(ScrollBarBox.Hidden(ScrollAxis.Horizontal));
                     break;

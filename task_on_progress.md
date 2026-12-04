@@ -12,6 +12,7 @@ Keep this file under about 10 KB. When it grows, move old sections verbatim to `
 
 ## Current state (2026-11-11)
 
+- C# sync 2026-12-04: baseline moved to `6b14662f` (#542..#551; ports #795, #797..#800; rows in `docs/SYNC-LEDGER.md`).
 - P-396 2026-11-10: closed by #698 (dead `wait_timeout_ms` try_from fallback removed, no timeout change).
 - Snapshot 2026-10-28 (Not done, Blocked, open debts): verbatim in the archive, section "Moved 2026-10-31 (tp-compact5, verbatim)". Re-check `git log origin/master` first.
 - ST-LOOP12 2026-11-10 (docs only, branch docs/owner-decisions-1110, #708): owner decisions recorded as P-398..P-403. P-402 (679:13/680:13 stay open, reason recorded) and P-403 (wic/interop.rs and recycle_bin*.rs excluded from the mutation gate, native tests instead; ADR-D-2026-11-10-mutation-gate-exclusions, AGENTS.md note) are not to be reopened. MERGED since: P-398 (tool_path_guard replace refusal gated to Windows, twin removed, #709, [P393-GUARD](docs/reviews/P393-GUARD-2026-11-10.md)), P-400 (redundant guards removed in arrow_pan/layout/viewer_state, #710 and #711), P-401 (Settings glue mutation PARTIAL run, 79 of 846 identities, flaky GUI-count test fixed, #712, [D10-SETTINGS-GLUE](docs/reviews/D10-SETTINGS-GLUE-2026-11-10.md)), P-399 (LibRaw version-gate seam closes try_set_use_camera_wb without a second DLL, #713, [P399-MUT](docs/reviews/P399-MUT-2026-11-11.md)). Worktrees d10-settings and p399 were merged and removed by janitor on 2026-11-11.
