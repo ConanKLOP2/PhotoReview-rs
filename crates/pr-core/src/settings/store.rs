@@ -28,6 +28,7 @@ use crate::settings::context_menu;
 use crate::settings::normalizer::{
     SettingsParseResult, SettingsValidator, disable_conflicting_optional_shortcuts, normalize,
 };
+use crate::text::eq_ignore_case;
 use crate::time::DateTimeUtc;
 
 /// `Action<string, Exception>? onStartupError`: called instead of `ILog.Error` for the start-up problems.
@@ -105,6 +106,9 @@ pub struct SettingsStore {
     validator: SettingsValidator,
     sleeper: RetrySleeper,
     state: Mutex<State>,
+    /// C# `_persistGate` (#546): one write at a time, so `current()` always matches the file. `Changed` is raised
+    /// outside it.
+    persist_gate: Mutex<()>,
     handlers: Mutex<Vec<(usize, Arc<ChangedHandler>)>>,
     next_handler_id: AtomicUsize,
 }
@@ -203,6 +207,7 @@ impl SettingsStore {
                 keep_corrupt_file: false,
                 last_load_repairs: Vec::new(),
             }),
+            persist_gate: Mutex::new(()),
             handlers: Mutex::new(Vec::new()),
             next_handler_id: AtomicUsize::new(1),
         }
@@ -647,6 +652,7 @@ impl SettingsStore {
 
     /// `Persist`: see `save`; also the keep-corrupt-file guard and the newer-file backup.
     fn persist(&self, settings: AppSettings) -> Result<(), SettingsSaveError> {
+        let _gate = self.persist_gate.lock().unwrap_or_else(PoisonError::into_inner);
         let mut settings = settings;
         let keep = lock(&self.state).keep_corrupt_file;
         if keep {
@@ -662,7 +668,7 @@ impl SettingsStore {
         }
         let newer = lock(&self.state).newer_file_on_disk;
         if newer {
-            // P-66: a failed backup aborts the save (the flag stays set, the newer file stays untouched).
+            // P-66 (C# #543): a failed backup aborts the save (the flag stays set, the newer file stays untouched).
             self.backup_newer_config(&file_path).map_err(SettingsSaveError::Io)?;
         }
         settings.canonicalize_all();
@@ -692,12 +698,13 @@ impl SettingsStore {
         }
     }
 
-    /// `BackupNewerConfig`. Unlike C# (best effort), a failed copy is returned so the caller refuses to overwrite
-    /// the newer-build file and drop its unknown fields (P-66); pruning failures stay warnings.
+    /// `BackupNewerConfig`. A failed copy is returned so the caller refuses to overwrite the newer-build file and drop
+    /// its unknown fields (P-66, C# #543); pruning failures stay warnings. The backup just made is never pruned, even
+    /// when the clock moved back and its stamp sorts below older ones (C# #546).
     fn backup_newer_config(&self, file_path: &Path) -> io::Result<()> {
-        let copied: io::Result<bool> = (|| {
+        let copied: io::Result<Option<PathBuf>> = (|| {
             if !self.file_system.file_exists(file_path) {
-                return Ok(false);
+                return Ok(None);
             }
             let backup = self.newer_backup_path(file_path)?;
             self.file_system.copy_file(file_path, &backup)?;
@@ -705,18 +712,18 @@ impl SettingsStore {
                 "config.json from a newer build backed up before being overwritten: {}",
                 backup.display()
             ));
-            Ok(true)
+            Ok(Some(backup))
         })();
-        match copied {
-            Ok(false) => return Ok(()),
-            Ok(true) => {}
+        let made = match copied {
+            Ok(None) => return Ok(()),
+            Ok(Some(backup)) => backup,
             Err(e) => {
                 self.log.warn(&format!(
-                    "Could not back up the newer-build config.json before overwriting it: {e}"
+                    "Could not back up the newer-build config.json; the Save is refused and config.json is left untouched: {e}"
                 ));
                 return Err(e);
             }
-        }
+        };
         let Some(dir) = non_empty_parent(file_path) else {
             return Ok(());
         };
@@ -732,6 +739,7 @@ impl SettingsStore {
         };
         let mut keyed: Vec<(String, i32, PathBuf)> = files
             .into_iter()
+            .filter(|f| !eq_ignore_case(&f.to_string_lossy(), &made.to_string_lossy()))
             .filter_map(|f| {
                 let file = file_name_string(&f);
                 let suffix = file.strip_prefix(&prefix)?;
@@ -741,7 +749,7 @@ impl SettingsStore {
             .collect();
         // Newest first: stamp descending (ordinal, UTF-16 code units), then counter descending. Stable like LINQ.
         keyed.sort_by(|a, b| b.0.encode_utf16().cmp(a.0.encode_utf16()).then_with(|| b.1.cmp(&a.1)));
-        for (_, _, old) in keyed.into_iter().skip(Self::MAX_NEWER_BACKUPS) {
+        for (_, _, old) in keyed.into_iter().skip(Self::MAX_NEWER_BACKUPS - 1) {
             if let Err(e) = self.file_system.delete(&old) {
                 self.log
                     .warn(&format!("Could not delete an old newer-build config backup: {e}"));

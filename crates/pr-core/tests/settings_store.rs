@@ -1946,7 +1946,7 @@ fn save_when_newer_backup_fails_refuses_to_overwrite_and_reports_the_error() {
     assert!(r.newer_backups().is_empty());
     assert!(r.has(
         Lv::Warn,
-        "Could not back up the newer-build config.json before overwriting it: "
+        "Could not back up the newer-build config.json; the Save is refused and config.json is left untouched: "
     ));
 }
 
@@ -2059,7 +2059,7 @@ fn newer_backup_prune_failures_are_logged_and_never_block_the_save() {
 
     assert!(r.has(
         Lv::Warn,
-        "Could not back up the newer-build config.json before overwriting it: "
+        "Could not back up the newer-build config.json; the Save is refused and config.json is left untouched: "
     ));
     assert_eq!(r.read(), NEWER);
 }
@@ -3119,4 +3119,52 @@ fn salvage_startup_error_joins_the_unreadable_names_with_comma_space() {
         "{:?}",
         r.startup_messages()
     );
+}
+
+// C#: SettingsStoreSaveAfterNewerVersionLoadTests.Save_WhenOlderBackupsHaveFutureStamps_KeepsTheNewBackupAndTheTwoNewestOlderOnes
+#[test]
+fn save_when_older_backups_have_future_stamps_keeps_the_new_backup_and_the_two_newest_older_ones() {
+    let r = Rig::new();
+    for stamp in ["29990101000000", "29990101000001", "29990101000002", "29990101000003"] {
+        let old = PathBuf::from(format!("{}.newer-{stamp}", r.cfg().display()));
+        r.fs.add_file(&old, format!("old {stamp}").as_bytes());
+    }
+    let original = NEWER.replace("123", "777");
+
+    load_and_save(&r, &original);
+
+    let backups = r.newer_backups();
+    let names: Vec<String> = backups.iter().map(|f| name_of(f)).collect();
+    assert_eq!(names.len(), 3, "{names:?}");
+    assert!(names.iter().any(|n| n.ends_with(".newer-29990101000003")), "{names:?}");
+    assert!(names.iter().any(|n| n.ends_with(".newer-29990101000002")), "{names:?}");
+    let fresh: Vec<&PathBuf> = backups.iter().filter(|f| !name_of(f).contains("2999")).collect();
+    assert_eq!(fresh.len(), 1);
+    assert_eq!(r.text_of(fresh[0]), original);
+}
+
+// C#: SettingsStoreSaveAfterNewerVersionLoadTests.Save_Concurrently_CurrentMatchesTheFileOnDisk (a race check: it
+// cannot prove the lock by itself, the outcome depends on scheduling)
+#[test]
+fn save_concurrently_current_matches_the_file_on_disk() {
+    let r = Rig::new();
+    r.put("{}");
+    let store = r.store();
+    store.load(None).expect("load");
+    for round in 0..20 {
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for i in 0..8 {
+                let (store, start) = (&store, &start);
+                scope.spawn(move || {
+                    let mut settings = (*store.current()).clone();
+                    settings.click_zoom_percent = 200 + round * 5 + i;
+                    start.wait();
+                    store.save(settings).expect("save");
+                });
+            }
+        });
+        let expected = format!("\"ClickZoomPercent\": {}", store.current().click_zoom_percent);
+        assert!(r.read().contains(&expected), "round {round}");
+    }
 }
