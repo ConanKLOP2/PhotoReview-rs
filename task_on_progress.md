@@ -12,6 +12,7 @@ Keep this file under about 10 KB. When it grows, move old sections verbatim to `
 
 ## Current state (2026-11-11)
 
+- C# sync 2026-12-04 (branch sync/csharp-552): baseline `506dbeb0` (#541 CI only, #552 tests only); 19 tests in `file_actions_data_safety_mutation` pass, 14 hand mutations caught. `cargo test -p pr-core` here: 1 failure, `golden_session_key_cases` (Windows 10 `CON` path drift, no production change).
 - Sched lock 2026-12-04 (branch fix/sched-mkdir-lock): `codex-sched.sh` slots are noclobber files (uutils `mkdir` lets two callers win, uutils#13970); empty-pid and stale-reclaim races closed; `tools-selftest` back on `ubuntu-latest`. Open: the `mkdir` locks of `codex-pipeline.sh` and the reclaim race in `lib/proc.sh` (Windows-only runs today).
 - P-467 item (2) 2026-12-04 (branch fix/p467-unc-link-target): a link with a UNC target resolves to `\\server\share\...` (was cwd-relative); `Different` from C#, which appears to share the bug (ADR-D-2026-12-04-unc-link-target); test `p467_unc_link_target`. Item (1) stays OPEN.
 - C# sync 2026-12-04: baseline moved to `6b14662f` (#542..#551; ports #795, #797..#800; rows in `docs/SYNC-LEDGER.md`).
