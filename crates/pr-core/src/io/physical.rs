@@ -1016,13 +1016,14 @@ fn final_link_target_with(
         Ok(final_path) => {
             let text = final_path.to_string_lossy().into_owned();
             // .NET trims the `\\?\` of GetFinalPathNameByHandle unless the link path itself was extended, then makes a
-            // FileInfo of it (FullName).
+            // FileInfo of it (FullName). It cuts four characters even from `\\?\UNC\s\x`, leaving the cwd-relative
+            // `UNC\s\x`; Rust intentionally returns `\\s\x` (ADR-D-2026-12-04-unc-link-target).
             let trimmed = if is_extended(link) {
-                text.as_str()
+                text
             } else {
-                text.get(4..).unwrap_or(&text)
+                strip_nt_prefix(&text)
             };
-            dotnet_path::get_full_path(trimmed).map_err(path_error)
+            dotnet_path::get_full_path(&trimmed).map_err(path_error)
         }
         Err(err) if is_path_unreachable(&err) => follow_link_chain(link, step),
         // A loop (`a -> b -> a`, ERROR_CANT_RESOLVE_FILENAME) and every other failure: the caller fails closed (RV-S06).
