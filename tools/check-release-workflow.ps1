@@ -10,7 +10,7 @@ foreach ($line in $text -split "`n") {
     }
 }
 if ($text -match '(?m)^\s{2}(pull_request|push|schedule|pull_request_target):' -or $text -notmatch '(?m)^  workflow_dispatch:') { throw 'Release must be manual dispatch only' }
-foreach ($required in @('checks: read','contents: write','--verify-tag','build-test','continue-on-error: false','PHOTOREVIEW_RS_ISOLATE_CONFIG','fetch-release-native.ps1','verify-release-native.ps1','PHOTOREVIEW_RS_RELEASE','SHA256SUMS')) {
+foreach ($required in @('checks: read','contents: write','--verify-tag','build-test','continue-on-error: false','PHOTOREVIEW_RS_ISOLATE_CONFIG','fetch-release-native.ps1','verify-release-native.ps1','PHOTOREVIEW_RS_RELEASE','SHA256SUMS','cargo test -p pr-libraw -p pr-turbojpeg --locked -- --include-ignored')) {
     if (-not $text.Contains($required)) { throw "Missing release gate: $required" }
 }
 # Least privilege: the write token lives only in `publish`, which runs no repository code; `build` leaves no token in the checkout.

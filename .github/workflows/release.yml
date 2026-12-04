@@ -28,7 +28,7 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     permissions:
       contents: read
       checks: read
@@ -116,6 +116,26 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native fetch failed' }
           ./tools/fetch-release-native.ps1 -Verify
           if ($LASTEXITCODE -ne 0) { throw 'Native input verification failed' }
+
+      # The only automatic run of the real libraw.dll / turbojpeg.dll decode tests (ci.yml and the nightly have no DLLs, P-55):
+      # the pinned DLLs that are about to be shipped. pr-turbojpeg tests load native/x64/turbojpeg.dll and skip silently
+      # without it, pr-libraw loads libraw.dll from the folder of the test exe.
+      - name: Native decoder tests on the pinned DLLs
+        timeout-minutes: 20
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:CARGO_PROFILE_DEV_DEBUG = '0'
+          $env:CARGO_INCREMENTAL = '0'
+          $env:PHOTOREVIEW_RS_DATA_ROOT = Join-Path $env:RUNNER_TEMP 'photoreview-rs-release-decoders'
+          $env:PHOTOREVIEW_RS_ISOLATE_CONFIG = '1'
+          New-Item -ItemType Directory -Force $env:PHOTOREVIEW_RS_DATA_ROOT, 'target/debug/deps' | Out-Null
+          foreach ($name in 'libraw', 'turbojpeg') {
+            if (-not (Test-Path -LiteralPath "native/x64/$name.dll" -PathType Leaf)) { throw "Missing pinned $name.dll" }
+          }
+          Copy-Item -Path 'native/x64/*.dll' -Destination 'target/debug/deps'
+          cargo test -p pr-libraw -p pr-turbojpeg --locked -- --include-ignored --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw 'Native decoder tests failed' }
 
       - name: Stage and verify release folder
         shell: pwsh

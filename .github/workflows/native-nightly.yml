@@ -6,7 +6,7 @@ name: Native nightly
 # master-ci ruleset and nothing in ci.yml lists it in `needs`, so a red night never blocks a pull request.
 #
 # Deliberately NOT run here (they need something the runner does not have; this workflow downloads nothing):
-#  - pr-libraw and pr-turbojpeg native binaries, pr-imaging-raw/raf_reader, pr-imaging cache_preview_file/memory_headroom and the
+#  - pr-libraw and pr-turbojpeg native binaries (release.yml runs them on the pinned DLLs it ships), pr-imaging-raw/raf_reader, pr-imaging cache_preview_file/memory_headroom and the
 #    pr-platform-win binaries wic_imaging_twins_preview and wic_preview_service_broken_entry: they load the pinned libraw.dll /
 #    turbojpeg.dll or need WIC, which tools/dev/stage-native.ps1 copies from the local C# checkout (the C# repo is not cloned in CI
 #    and fetching real DLLs is blocked by decision P-55). (pr-imaging cache_disk_store, cache_key, preview_service_disk and
@@ -39,7 +39,7 @@ jobs:
   native:
     name: native tests (file system, journal)
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,7 +51,7 @@ jobs:
           shared-key: native-nightly
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Native tests
-        timeout-minutes: 50
+        timeout-minutes: 65
         shell: pwsh
         run: |
           # Config and user data go to a throw-away folder, never to %LOCALAPPDATA%\PhotoReview. The tests make their own temp
@@ -71,7 +71,11 @@ jobs:
               'w2_physrest_killers',
               # Added 2026-10-31 (st-parity-sync8), green on the 2026-11-03 nightly: w2_physrest2_killers (CX-PHYSREST2, PR #525; native tests on private
               # TempRoot only, no Recycle Bin, no C# DLL).
-              'w2_physrest2_killers')
+              'w2_physrest2_killers',
+              # Added 2026-12-04 (test-gap audit): the remaining ignored binaries of pr-core (native: private TempRoot; slow: wall clock
+              # or long proofs).
+              'w2_phys6_killers', 'q3_physical_mkdir_killers', 'q4_perf_killers', 'file_actions_compaction', 'session_writer',
+              'diagnostics_perf_csv', 'n1_proof_checker_weekday')
             'pr-platform-win' = @('w2_fs_flush_killers', 'w4_mutation_killers2', 'w6_platform_native', 'physical_memory',
               # Composer twins draw on a WARP device (no window, no input desktop). Added 2026-10-31; the 2026-11-03 nightly confirmed
               # that windows-latest has WARP.
@@ -103,7 +107,13 @@ jobs:
               # compared only when PHOTOREVIEW_RS_WIC_VERSION matches the runner's windowscodecs.dll; tolerance 3 applies otherwise.
               # wic_decoder_native (70 native tests: WicDirectDecoder and the goldens), wic_cache_image (14), wic_scaler (6), wic_exif_reader (3),
               # wic_availability (4). The other needs-WIC binaries and the ones needing staged DLLs (P-55) stay hand-run.
-              'wic_decoder_native', 'wic_cache_image', 'wic_scaler', 'wic_exif_reader', 'wic_availability')
+              'wic_decoder_native', 'wic_cache_image', 'wic_scaler', 'wic_exif_reader', 'wic_availability',
+              # Added 2026-12-04 (test-gap audit). wic_coefficient_admission: the only proof that the WIC decoder really calls the
+              # progressive-JPEG memory admission (synthetic JPEG, fake memory). forward_*: the named-pipe security behaviour
+              # (squatting, DACL, server identity); uniquely named test pipes, no desktop. dialogs_recovery_*: Retry / Dismiss with the
+              # real journal and Move/Copy service inside TempRoot (hidden dialogs, desktop session, no Recycle Bin).
+              'wic_coefficient_admission', 'forward_pipe_native', 'forward_server_native', 'forward_client_native',
+              'forward_native_j_killers', 'dialogs_recovery_data_safety', 'dialogs_recovery_flow_e2e', 'dialogs_recovery_window_e2e')
             # Added 2026-10-31 (fix-test-hygiene): green locally with --include-ignored --test-threads=1, no DLL staged. The ACL tests use icacls
             # /deny; a run killed midway can leave an undeletable folder under %TEMP%\pr-rs-tests (hygiene review F12).
             'pr-imaging' = @('cache_disk_store', 'cache_key', 'preview_service_disk', 'thumbnail_cache')
