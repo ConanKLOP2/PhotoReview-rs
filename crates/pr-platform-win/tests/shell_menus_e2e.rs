@@ -98,7 +98,7 @@ mod editor_command_wiring {
         fn with_view_model(&self, f: &mut dyn FnMut(&mut MainViewModel) -> ChangeSet) {
             MainWindowInputServices::with_view_model(self.0.as_ref(), f);
         }
-        fn report_shell_error(&self, _: &str, _: &dyn Error) {}
+        fn report_shell_error(&self, _: &str, _: &(dyn Error + 'static)) {}
         fn show_menu_failed_status(&self, _: &dyn Error) {}
         fn zoom_action_name(&self) -> String {
             "Zoom".into()

@@ -14,6 +14,7 @@
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
+use std::error::Error;
 use std::fmt;
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -68,6 +69,10 @@ pub trait OverlayViewModel {
     fn refresh_localized_text(&self);
     /// C# `OnOverlayCommandFailed` body: `_log.Error($"{actionName} failed", exception)` and `StatusText = StatusFormatter.ActionFailed(actionName, describe(error))`.
     fn report_action_failed(&self, action_name: &str, message: &str);
+    /// C# `ReportMenuFailed(context, exception)`: the `shell-errors.log` entry (also when the general log is off), the general log `"{context} failed"` and
+    /// the "Menu error" status line. The overlay calls it with `"ToolsMenu"` when the Tools menu cannot be shown, also after a dispose (the file entry
+    /// must not be lost when the window closes inside the modal loop).
+    fn report_menu_failed(&self, context: &str, error: &(dyn Error + 'static));
     /// C# `PickAndOpenFolderAsync()`.
     fn pick_and_open_folder(&self);
     /// C# `ShowSettings()`.
@@ -252,7 +257,7 @@ impl MainWindowOverlay {
     /// C# `AttachOverlay` (lines 52 to 108), in C# order: the deferred tooltips (factory posted at `Background`); `ShellOverlay::new` with the options built from
     /// `deps` (settings = the view model's, `request_render` = `window.invalidate()`, `is_window_active` = `window.is_active()`,
     /// `client_origin_on_screen_dip` = [`MainWindowOverlay::client_origin_on_screen_dip`], `on_command_failed` = [`MainWindowOverlay::on_command_failed`],
-    /// `on_menu_failed` = report as `"ToolsMenu"`, commands = [`ViewModelOverlayCommands`]); `overlay.update(view_model.overlay_model())`; the
+    /// `on_menu_failed` = [`OverlayViewModel::report_menu_failed`] as `"ToolsMenu"`, commands = [`ViewModelOverlayCommands`]); `overlay.update(view_model.overlay_model())`; the
     /// [`OverlayMessageHandler`] is inserted FIRST in the window's chain; subscribe `Activated`/`Deactivated` of the window; subscribe the settings store (its
     /// handler records the settings in [`OverlayPending`] and calls `wake`); subscribe the localizer (records the flag and calls `wake`). The C#
     /// `InvalidOperationException("The overlay is already attached.")` is the owner's `Option` field (a second `attach` is a programming error of the owner).
@@ -320,13 +325,10 @@ impl MainWindowOverlay {
                         }
                     }))
                 },
+                // The view model is held directly, with no disposed check: see `OverlayViewModel::report_menu_failed`.
                 on_menu_failed: {
-                    let weak = weak.clone();
-                    Some(Box::new(move |error| {
-                        if let Some(this) = weak.upgrade() {
-                            this.on_command_failed("ToolsMenu", &error.to_string());
-                        }
-                    }))
+                    let view_model = Rc::clone(&view_model);
+                    Some(Box::new(move |error| view_model.report_menu_failed("ToolsMenu", error)))
                 },
                 timestamp: None,
                 ticks_per_second: None,

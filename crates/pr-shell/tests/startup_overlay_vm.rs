@@ -25,6 +25,8 @@ use support::main_env::MainEnv;
 fn no_window_commands(vm: &MainWindowOverlayViewModel) {
     vm.refresh_localized_text();
     vm.report_action_failed("Open", "failed");
+    // `error_log` is not configured in this binary: no file is written.
+    vm.report_menu_failed("ToolsMenu", &std::io::Error::other("no window"));
     vm.pick_and_open_folder();
     vm.show_settings();
     vm.show_skipped_files();
