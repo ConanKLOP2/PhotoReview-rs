@@ -283,6 +283,7 @@ struct Hooks {
     before_shutdown_wait: Option<Arc<dyn Fn() + Send + Sync>>,
     save_spawner: Option<SharedSaveSpawner>,
     bounded_wait: Option<Duration>,
+    shutdown_wait: Option<Duration>,
 }
 
 /// Everything guarded by the gate (C# `lock (_gate)`).
@@ -606,9 +607,10 @@ impl Shared {
             }
             gate.disposed = true;
         }
+        let budget = self.hooks().shutdown_wait.unwrap_or(SHUTDOWN_WAIT);
         let started = Instant::now();
         self.flush();
-        self.wait_for_in_flight(SHUTDOWN_WAIT.saturating_sub(started.elapsed()));
+        self.wait_for_in_flight(budget.saturating_sub(started.elapsed()));
     }
 
     /// C# `WaitForInFlightWrites`: the timer thread may have drained the pending states and not written them yet, so
@@ -734,6 +736,13 @@ impl SessionWriter {
     #[doc(hidden)]
     pub fn set_save_spawner_for_tests(&self, spawner: Option<SaveSpawner>) {
         self.shared.hooks().save_spawner = spawner.map(|s| -> SharedSaveSpawner { Arc::from(s) });
+    }
+
+    /// Test seam without a C# counterpart: replaces the total time budget of [`dispose`](Self::dispose) (flush plus the
+    /// wait for an in-flight write). Default [`SHUTDOWN_WAIT`].
+    #[doc(hidden)]
+    pub fn set_shutdown_wait_for_tests(&self, wait: Duration) {
+        self.shared.hooks().shutdown_wait = Some(wait);
     }
 }
 
