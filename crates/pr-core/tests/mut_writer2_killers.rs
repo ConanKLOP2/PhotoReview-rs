@@ -2,7 +2,11 @@
 //!
 //! Every wait on another thread is a bounded `recv_timeout`, so a mutant that makes the writer hang (lock never
 //! released, completion never completed, `when_idle` blocked) fails an assertion instead of hanging the binary.
-//! No fixed sleeps, no clock, no golden files; the file system is the in-memory fake.
+//! No fixed sleeps, no golden files; the file system is the in-memory fake.
+//!
+//! No success path may depend on how fast the OS schedules a thread: a bounded flush starts a new save thread, and on a
+//! loaded machine that took more than a second. So every fixture replaces the writer's bounded wait with [`BUDGET`],
+//! which a correct writer never uses up (a mutant that loses a completion or the lock uses it up and then fails).
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
@@ -15,26 +19,25 @@ use pr_core::abstractions::{AppendStream, FileStat, FileSystem, Log, ReadSeek};
 use pr_core::app_paths::AppPaths;
 use pr_core::session::store::{SessionState, SessionStore};
 use pr_core::session::writer::{
-    Completion, DebounceTimer, RunningTimer, SaveSpawner, SessionWriter, TimerError, TimerOutcome,
+    Completion, DebounceTimer, RunningTimer, SHUTDOWN_WAIT, SaveSpawner, SessionWriter, TimerError, TimerOutcome,
 };
 use pr_core::sync::CancelToken;
 use pr_test_support::{FakeFileSystem, LogLevel, RecordingLog};
 
 /// Hang guard for every wait on another thread.
-const BOUND: Duration = Duration::from_secs(5);
+const BOUND: Duration = Duration::from_secs(60);
+
+/// The writer's bounded wait in these tests (below [`BOUND`], so a mutant that uses it up fails on an assertion).
+const BUDGET: Duration = Duration::from_secs(30);
 
 /// Runs `work` on its own thread; fails the test when it does not return within `limit`.
-fn bounded_for<T: Send + 'static>(limit: Duration, what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
+fn bounded<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         let _ = tx.send(work());
     });
-    rx.recv_timeout(limit)
-        .unwrap_or_else(|e| panic!("{what} did not return within {limit:?}: {e}"))
-}
-
-fn bounded<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
-    bounded_for(BOUND, what, work)
+    rx.recv_timeout(BOUND)
+        .unwrap_or_else(|e| panic!("{what} did not return within {BOUND:?}: {e}"))
 }
 
 // Test doubles (small copies of the ones in tests/session_writer.rs)
@@ -227,6 +230,7 @@ impl Fixture {
             Some(Arc::clone(&timer) as Arc<dyn DebounceTimer>),
         )
         .unwrap_or_else(|e| panic!("writer: {e}"));
+        writer.set_bounded_wait_for_tests(BUDGET);
         Self {
             fs,
             timer,
@@ -313,7 +317,6 @@ fn timer_thread_writes_when_it_is_the_current_timer_and_completes_when_idle() {
 #[test]
 fn bounded_flush_with_a_free_lock_writes_and_reports_no_error() {
     let f = Fixture::new();
-    f.writer.set_bounded_wait_for_tests(Duration::from_millis(300));
     f.update("a");
     f.flush();
     assert_eq!(f.current().as_deref(), Some("a"));
@@ -321,10 +324,53 @@ fn bounded_flush_with_a_free_lock_writes_and_reports_no_error() {
 }
 
 // writer.rs:234:9 `acquire -> ()` and 243:9 `acquire_timeout -> true` (a lock held by a timer-thread write must make a
-// bounded flush give up and requeue), 716:9 `set_bounded_wait_for_tests -> ()` (the 50 ms override must apply: the
-// default would wait 2 s, the flush is allowed 1 s).
+// bounded flush give up and requeue). The wait is zero, so giving up needs no time to pass.
 #[test]
-fn bounded_flush_behind_a_held_lock_gives_up_within_the_override_and_requeues() {
+fn bounded_flush_behind_a_held_lock_gives_up_and_requeues() {
+    let f = Fixture::new();
+    let (entered, release) = (Completion::new(), Completion::new());
+    f.block_writes(&entered, &release);
+    f.update("a");
+    f.timer.fire_all();
+    assert!(entered.wait_timeout(BOUND), "the timer write never started");
+
+    f.writer.set_bounded_wait_for_tests(Duration::ZERO);
+    f.update("b");
+    f.fs.set_hook(None);
+    f.flush();
+
+    assert!(f.has_error("Session write skipped: writer busy"), "{:?}", f.errors());
+    assert_eq!(f.current(), None, "nothing may land while the lock is held");
+
+    // What is on "disk" when the requeued write starts: the write of "a" must have landed by then.
+    let before_b = Arc::new(Mutex::new(None));
+    let (seen, store) = (Arc::clone(&before_b), Arc::clone(&f.store));
+    f.fs.set_hook(Some(Arc::new(move |_: &Path| {
+        let current = store.load(FOLDER).unwrap_or_else(|_| panic!("load")).current_path;
+        *seen.lock().unwrap_or_else(PoisonError::into_inner) = Some(current);
+    })));
+    f.writer.set_bounded_wait_for_tests(BUDGET);
+    release.complete();
+    // Waits for the writer lock, which the timer thread holds until its write of "a" is done.
+    f.flush();
+
+    assert_eq!(
+        *before_b.lock().unwrap_or_else(PoisonError::into_inner),
+        Some(Some("a".to_owned())),
+        "the blocked write of a lands before the requeued write starts"
+    );
+    assert_eq!(
+        f.current().as_deref(),
+        Some("b"),
+        "the skipped state is requeued and written"
+    );
+}
+
+// writer.rs:716:9 `set_bounded_wait_for_tests -> ()`: an override LONGER than the 2 s default must apply, so the flush
+// is still waiting for the held lock after the default has passed. The only wait on time is this negative one (a duration
+// cannot be observed otherwise): a loaded machine can only make the correct writer return later, never earlier.
+#[test]
+fn the_bounded_wait_override_replaces_the_default_wait() {
     let f = Fixture::new();
     let (entered, release) = (Completion::new(), Completion::new());
     f.block_writes(&entered, &release);
@@ -333,33 +379,28 @@ fn bounded_flush_behind_a_held_lock_gives_up_within_the_override_and_requeues() 
     assert!(entered.wait_timeout(BOUND), "the timer write never started");
     f.fs.set_hook(None);
 
-    f.writer.set_bounded_wait_for_tests(Duration::from_millis(50));
+    let drained = Completion::new();
+    let signal = drained.clone();
+    f.writer
+        .set_after_drain_for_tests(Some(Box::new(move || signal.complete())));
     f.update("b");
+    let (tx, rx) = mpsc::channel();
     let writer = Arc::clone(&f.writer);
-    bounded_for(Duration::from_secs(1), "flush behind a held lock", move || {
-        writer.flush()
+    thread::spawn(move || {
+        writer.flush();
+        let _ = tx.send(());
     });
-
-    assert!(f.has_error("Session write skipped: writer busy"), "{:?}", f.errors());
-    assert_eq!(f.current(), None, "nothing may land while the lock is held");
+    assert!(drained.wait_timeout(BOUND), "the flush never drained its batch");
+    assert!(
+        rx.recv_timeout(SHUTDOWN_WAIT + Duration::from_secs(1)).is_err(),
+        "the flush gave up after the default wait: {:?}",
+        f.errors()
+    );
 
     release.complete();
-    // The update of "b" scheduled a new timer, so `when_idle` does not cover the blocked write of "a": wait for it.
-    let deadline = std::time::Instant::now() + BOUND;
-    while f.current().is_none() && std::time::Instant::now() < deadline {
-        thread::yield_now();
-    }
-    assert_eq!(
-        f.current().as_deref(),
-        Some("a"),
-        "the blocked write of a lands once released"
-    );
-    f.flush();
-    assert_eq!(
-        f.current().as_deref(),
-        Some("b"),
-        "the skipped state is requeued and written"
-    );
+    assert!(rx.recv_timeout(BOUND).is_ok(), "the flush never returned");
+    assert_eq!(f.current().as_deref(), Some("b"));
+    assert!(f.errors().is_empty(), "unexpected errors: {:?}", f.errors());
 }
 
 // writer.rs:262:9 `WriteLock::release -> ()` and 272:9 `ReleaseOnDrop::drop -> ()`: after one timer write and one
@@ -367,7 +408,6 @@ fn bounded_flush_behind_a_held_lock_gives_up_within_the_override_and_requeues() 
 #[test]
 fn the_lock_is_free_again_after_a_timer_write_and_after_a_flush() {
     let f = Fixture::new();
-    f.writer.set_bounded_wait_for_tests(Duration::from_millis(100));
     f.timer_write("a");
 
     f.update("b");
@@ -501,11 +541,15 @@ fn when_idle_blocks_until_the_timer_write_finished() {
     assert!(entered.wait_timeout(BOUND), "the timer write never started");
 
     let (tx, rx) = mpsc::channel();
-    let writer = Arc::clone(&f.writer);
+    let calling = Completion::new();
+    let (writer, signal) = (Arc::clone(&f.writer), calling.clone());
     thread::spawn(move || {
+        signal.complete();
         writer.when_idle();
         let _ = tx.send(());
     });
+    // The negative window starts only once the waiter thread runs (starting it can take long on a loaded machine).
+    assert!(calling.wait_timeout(BOUND), "the waiter thread never started");
     assert!(
         rx.recv_timeout(Duration::from_millis(200)).is_err(),
         "when_idle returned while the write was still blocked"
