@@ -352,10 +352,13 @@ impl SecondaryWindowDialogs for ProductionSecondaryWindowDialogs {
         let entries = try_read_recovery_entries(
             || journal.read_pending_and_failed_operations(),
             &*self.host.log,
+            // C# `_warnings ?? TaskDialogWarningSink.Instance` (P-492): production gives no sink and the user is still told.
             &|title, message| {
-                if let Some(w) = &self.seams.warnings {
-                    w.show_warning(owner, title, message);
-                }
+                self.seams
+                    .warnings
+                    .clone()
+                    .unwrap_or_else(TaskDialogWarningSink::instance)
+                    .show_warning(owner, title, message);
             },
         )?;
         let options = recovery_window_options(&self.services, &journal, self.host.current_time_text.clone());
