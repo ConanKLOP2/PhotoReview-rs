@@ -53,6 +53,21 @@ the C# code at the baseline in [`docs/SYNC-LEDGER.md`](docs/SYNC-LEDGER.md) deci
 - **Recycle Bin:** never run code that deletes from, sweeps or empties the user's real Recycle Bin, including mutation
   checks of such code (C# 2026-09-24 incident). Use fakes; native bin tests only remove their own items.
 
+## UI changes and UI review
+
+Applies to every change of a window, dialog, overlay or menu, and to every UI review report.
+
+1. **Every display mode has a test scene.** Single view, Compare, full screen, each dialog, and each Appearance choice (iOS (follow Windows), iOS light, iOS dark, Classic dark). A mode with its own draw path needs its own scene.
+2. **Several sizes and scales.** Check the minimum size (main window: 320x240 DIP of client area), a middle size and a large one, at 100 %, 150 % and 200 %. A window rectangle a test requests must be less than 768 px high: the CI runner's screen caps it (about 788 px of window).
+3. **Check geometry, not presence.** A control in the tree is not a visible control: assert that it lies inside the client area or viewport, is not under a scroll bar or another control, and that its text fits. `client_rect`, `child_rect` (children of a `NativeDialog`) and `needed_text_height` in `crates/pr-platform-win/tests/common/dialogs_dialog_fixture.rs` help; the last measures wrapped height only, and none checks overlap, so compare widths and rectangles in the test.
+4. **Hostile test data.** Very long file names and paths, hundreds of rows, large numbers, and both shipped languages (`en`, `vi`). Measure text with real fonts: the fake `text_width` / `measure_text_width` of the layout goldens cannot find clipping.
+5. **Render and look.** Before a visual change is reported as done, someone opens an image or the live window. If nobody could, write "not visually verified" in the PR body and `task_on_progress.md`.
+6. **Say what was not checked.** A UI PR body or review report lists the scenes, sizes, scales, modes and languages that were not checked.
+
+Native window tests are `#[ignore]`d and `ci.yml` does not run them; `.github/workflows/native-nightly.yml` runs the binaries it lists (not a required check). Add a new UI test binary to that list; if the runner cannot run it (see the exclusions in the workflow header), say why in the PR body.
+
+Not met on 2026-12-05 (do not claim otherwise): no shared size x scale x language matrix over all dialogs and overlays (the per-surface language x scale loops stop at 150 %); no test of the main window or toolbar at 320x240; Compare and full screen have only hidden-window or offscreen tests, no whole-shell or shown-window smoke test; no test writes screenshots; many native UI test binaries are not in the nightly.
+
 ## Git
 
 - `master` is the only source of truth; work in `git worktree add .claude/worktrees/<name> -b <branch> origin/master`;
@@ -103,7 +118,7 @@ the state of `tools/autopilot/state/` local.
   and the `target-*` dirs it used (check by diff, AGENTS.md "Git" above), update `task_on_progress.md`.
 - Before opening the PR: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`,
   `cargo test --workspace --locked` on the final head; say in the PR body which of these were NOT run.
-- CI (`.github/workflows/ci.yml`): jobs `changes`, `repo-checks` (also the cargo-deny audit), `unsafe-audit` (also the advisory actionlint), `lint`, `release build`, `test (core | crates-shell | crates-rest | win | app)` and the required gate `build-test`; a PR that touches only `docs/`, `tools/` or `*.md` skips `lint`, `release build` and `test` (`changes` sets `rust=false`), `repo-checks` and `build-test` still run. Details: `docs/DEVELOPING.md`.
+- CI (`.github/workflows/ci.yml`): jobs `changes`, `repo-checks` (also the cargo-deny audit), `unsafe-audit` (also the advisory actionlint), `tools-selftest`, `lint`, `release build`, `test (core | crates-shell | crates-rest | win | app)` and the required gate `build-test`; a PR (diffed against its base) or a `master` push (diffed against the last successful `master` push run) that changes only `docs/`, `tools/`, `.claude/`, `.agents/`, `*.md` or the `native-nightly.yml` / `release.yml` workflows skips `lint`, `release build` and `test` (`changes` sets `rust=false`). A change of `tools/dev/ci-changes.sh` (on a `master` push also of `docs/PARITY.md` or `tools/dev/make-synthetic-raw.py`, which Rust tests read), a manual run or any doubt runs them. `repo-checks`, `unsafe-audit`, `tools-selftest` and `build-test` still run on every PR and push. Details: `docs/DEVELOPING.md`.
 - CI runs on `windows-latest`: temp paths can be 8.3 short names (`RUNNER~1`); never compare a path string built from
   `TempRoot` with one the code under test printed, compare a stable tail.
 - Toolchain: Rust is pinned in `rust-toolchain.toml`; `cargo` lives in `%USERPROFILE%\.cargo\bin` and may not be on
