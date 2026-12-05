@@ -23,6 +23,7 @@ Keep this file under about 10 KB. When it grows, move old sections verbatim to `
 - P-491 (`shell-errors.log` wired, Tools menu failures take `ReportMenuFailed`; branch `fix/p491-shell-errors-log`, stacked on P-490, not pushed): 2026-12-05 new tests red then green; `pr-shell` lib 11/11, `startup_composition_root` 15/15, `startup_overlay_vm` 6/6, `ui_smoke_startup` 5/5, `shell_menus_e2e` 22/22, `shell_overlay_main_window` 33/33 (all with ignored); workspace clippy and rustdoc clean. Full workspace tests not run.
 - After a merge: `bash tools/dev/post-merge.sh <PR>` (dry-run, then `--apply`) verifies the content and removes that PR's worktree and branches.
 - Native nightly runs eight more UI geometry and smoke binaries (#814; trial run on its head green). CI skips the Rust jobs on `master` pushes and agent/workflow-only changes that no Rust job reads (`tools/dev/ci-changes.sh`, #818).
+- `AGENTS.md` "UI changes and UI review": six rules for UI work and what the tests do not meet yet.
 
 ## Open (details in the PR bodies, `docs/reviews/` and the archive)
 
