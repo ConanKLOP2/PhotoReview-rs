@@ -11,7 +11,8 @@ use pr_platform_win::{ui_driver, win32::dialog_native::user32::get_window_text};
 use rig::{BOUND, SmokeConfig, UiSmokeRun, isolated_test};
 use std::os::windows::fs::OpenOptionsExt;
 
-// C#: RecoveryDialogDataSafetyTests covers `TryReadRecoveryEntries`; the production fallback of the port has no C# test.
+// C#: RecoveryDialogDataSafetyTests.Port_ShowRecovery_WithAnUnreadableJournal_TellsTheUser_AndOpensNothing (that test injects a fake sink and also
+// checks the message; this one runs the production sink and checks the task dialog title only).
 #[test]
 #[ignore = "native: needs desktop and the journal warning task dialog"]
 fn shell_recovery_over_an_unreadable_journal_shows_the_warning_box_and_no_recovery_window() {
