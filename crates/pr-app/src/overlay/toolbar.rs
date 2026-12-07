@@ -47,6 +47,10 @@ pub const TOOLS_ID: &str = "ToolsButton";
 pub const OPEN_FOLDER_GLYPH: &str = "\u{1F4C2}";
 /// Glyph of the settings button: C# `"⚙"` (U+2699, no variation selector).
 pub const SETTINGS_GLYPH: &str = "\u{2699}";
+/// Rust-only: the open-folder glyph of the iOS themes, `FolderOpen` of `look::icon_font_family`.
+pub const IOS_OPEN_FOLDER_GLYPH: &str = "\u{E838}";
+/// Rust-only: the settings glyph of the iOS themes, `Settings` of `look::icon_font_family`.
+pub const IOS_SETTINGS_GLYPH: &str = "\u{E713}";
 /// Glyph of the tools button: C# `"⋮"` (U+22EE, vertical ellipsis).
 pub const TOOLS_GLYPH: &str = "\u{22EE}";
 
@@ -56,10 +60,10 @@ pub const TOOLS_GLYPH: &str = "\u{22EE}";
 pub struct ToolbarPanel {
     /// Box style and base state. Holds no children (the four buttons below are the children).
     panel: PanelElement,
-    /// C# `OpenFolder`: content `📂` (glyph above), size 16, padding `(8, 2)`, margin zero. Localised tooltip and
+    /// C# `OpenFolder`: content `📂` (glyph above; the iOS themes: `IOS_OPEN_FOLDER_GLYPH`), size 16, padding `(8, 2)`, margin zero. Localised tooltip and
     /// automation name (`MAIN_TOOLBAR_OPEN_FOLDER_*`).
     open_folder: ButtonElement,
-    /// C# `Settings`: content `⚙`, size 12, padding `(8, 4)`, margin `(5, 0, 0, 0)` (the iOS themes: `look::settings_icon_metrics`). Localised tooltip and
+    /// C# `Settings`: content `⚙` (the iOS themes: `IOS_SETTINGS_GLYPH`), size 12, padding `(8, 4)`, margin `(5, 0, 0, 0)` (the iOS themes: `look::settings_icon_metrics`). Localised tooltip and
     /// automation name (`MAIN_TOOLBAR_SETTINGS_*`).
     settings: ButtonElement,
     /// C# `Fit`: content from `MAIN_TOOLBAR_FIT` (set by `apply_localization`, empty before), size 12, padding `(8, 4)`,
@@ -90,9 +94,15 @@ impl ToolbarPanel {
         panel.orientation = OverlayOrientation::Horizontal;
 
         let gap = look::scale_margin(theme, OverlayThickness::new(5.0, 0.0, 0.0, 0.0));
+        // Rust-only: the iOS themes draw the two icons from the Windows icon font (`look::icon_font_family`).
+        let (folder_glyph, settings_glyph) = if look::is_classic(theme) {
+            (OPEN_FOLDER_GLYPH, SETTINGS_GLYPH)
+        } else {
+            (IOS_OPEN_FOLDER_GLYPH, IOS_SETTINGS_GLYPH)
+        };
         let mut open_folder = create_button(
             OPEN_FOLDER_ID,
-            OPEN_FOLDER_GLYPH,
+            folder_glyph,
             16.0,
             OverlayThickness::symmetric(8.0, 2.0),
             OverlayThickness::ZERO,
@@ -100,12 +110,11 @@ impl ToolbarPanel {
         let (settings_size, settings_pad_y) = look::settings_icon_metrics(theme);
         let mut settings = create_button(
             SETTINGS_ID,
-            SETTINGS_GLYPH,
+            settings_glyph,
             settings_size,
             OverlayThickness::symmetric(8.0, settings_pad_y),
             gap,
         );
-        // Rust-only: the two icon glyphs use a monochrome symbol font in the iOS themes (`look::icon_font_family`).
         let icons = look::icon_font_family(theme);
         for (button, size) in [(&mut open_folder, 16.0), (&mut settings, settings_size)] {
             button.set_style(TextStyle {

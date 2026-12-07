@@ -286,8 +286,20 @@ fn every_overlay_element_draws_the_ops_of_its_theme_and_classic_equals_the_old_o
             );
         }
 
-        // Icon glyphs: the colour emoji of "Segoe UI" in classic (as C#), a monochrome symbol font in iOS so they take the text colour.
-        let icon_family = if classic { "Segoe UI" } else { "Segoe UI Symbol" };
+        // Icon glyphs: the colour emoji of "Segoe UI" in classic (as C#), the Windows icon font and its code points in iOS so they take the text colour.
+        let icon_family = if classic { "Segoe UI" } else { "Segoe MDL2 Assets" };
+        let (folder_glyph, gear_glyph) = if classic {
+            ("\u{1F4C2}", "\u{2699}")
+        } else {
+            ("\u{E838}", "\u{E713}")
+        };
+        assert_eq!(toolbar.open_folder().content(), folder_glyph, "{t:?} folder glyph");
+        assert_eq!(toolbar.settings().content(), gear_glyph, "{t:?} gear glyph");
+        // The accessible name and tooltip are localised texts, never the glyph.
+        for button in [toolbar.open_folder(), toolbar.settings()] {
+            assert!(!button.automation_name.is_empty(), "{t:?} automation name");
+            assert!(!button.tool_tip.is_empty(), "{t:?} tooltip");
+        }
         assert_eq!(look::icon_font_family(t), icon_family);
         assert_eq!(
             toolbar.open_folder().style().font_family,

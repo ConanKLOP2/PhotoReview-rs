@@ -22,8 +22,10 @@ Rust-only, iOS themes (no C# counterpart; `ClassicDark` palette and draw ops unc
 - a badge on a selected row is a `Dark.Input` pill;
 - a disabled check box, radio button or combo label is `Dark.TextDisabled`, like a disabled button (an iOS group box caption keeps its fainter
   `Dark.TextFaint` as before);
-- the toolbar's settings gear is 16 DIP with padding `(8, 2)` (classic and C#: 12 and `(8, 4)`), because the monochrome glyph is tiny at 12;
-- the toolbar's folder and settings glyphs use `Segoe UI Symbol`, so they take the text colour (classic keeps the colour emoji, as C#).
+- the toolbar's folder and settings icons come from the Windows icon font `Segoe MDL2 Assets` (Windows 10 and 11), `FolderOpen` U+E838 and
+  `Settings` U+E713, so they take the text colour (classic keeps the colour emoji, as C#). `Segoe UI Symbol` was tried first and dropped: its U+2699
+  looks like a crosshair, not a gear. Tooltips and accessibility names are separate localised texts and do not change;
+- both icons are 16 DIP with padding `(8, 2)` (classic and C#: the gear is 12 and `(8, 4)`).
 
 Not changed: disabled `EDIT` text in dark (drawn by Windows; WCAG exempts inactive controls) and square edit box corners (the border is a 1-2 px non-client frame around a
 rectangular client). The bright Settings scroll bar belongs to the scroll bar work, not to this record.
