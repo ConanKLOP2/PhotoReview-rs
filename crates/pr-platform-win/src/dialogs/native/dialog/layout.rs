@@ -107,6 +107,18 @@ pub fn initial_frame(
     (x, y, width, height)
 }
 
+/// [`work_area`] of the monitor of `hwnd`; `fallback` is the `MonitorFromWindow` flag.
+fn monitor_work_area(hwnd: Hwnd, fallback: u32) -> Rect {
+    let monitor = user32::monitor_from_window(hwnd, fallback);
+    let mut info = MonitorInfo::default();
+    let monitor_work = user32::get_monitor_info(monitor, &mut info).ok().map(|()| info.rcWork);
+    work_area(
+        monitor_work,
+        user32::get_system_metrics(0),
+        user32::get_system_metrics(1),
+    )
+}
+
 impl NativeDialog {
     /// C# `AddChildHost(host)`: remember a scrolling container whose children `item` must find.
     pub fn add_child_host(&self, host: Hwnd) {
@@ -340,17 +352,17 @@ impl NativeDialog {
         } else {
             user32::get_window_rect(owner).ok()
         };
-        let monitor = user32::monitor_from_window(owner, 1);
-        let mut info = MonitorInfo::default();
-        let monitor_work = user32::get_monitor_info(monitor, &mut info).ok().map(|()| info.rcWork);
-        let work = work_area(
-            monitor_work,
-            user32::get_system_metrics(0),
-            user32::get_system_metrics(1),
-        );
+        let work = monitor_work_area(owner, 1);
         let (w, h) = self.window_size_for_client(client_width, client_height);
         let (x, y, w, h) = initial_frame(w, h, owner_rect, work, self.inner.content.resizable());
         let _ = user32::set_window_pos(hwnd, 0, x, y, w, h, 0x0004 | 0x0010);
+    }
+
+    /// The widest client area a window of this dialog can have inside the work area of its monitor (`MONITOR_DEFAULTTONEAREST`).
+    pub fn work_area_client_width(&self) -> i32 {
+        let work = monitor_work_area(self.hwnd(), 2);
+        let frame = self.window_size_for_client(0, 0).0;
+        work.right.saturating_sub(work.left).saturating_sub(frame)
     }
 
     /// The `WM_SIZE` case: `laid_out && (wparam as u32) != SIZE_MINIMIZED` -> `run_layout()`.

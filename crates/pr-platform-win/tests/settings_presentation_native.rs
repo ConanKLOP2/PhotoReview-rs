@@ -189,15 +189,36 @@ fn a_very_long_version_is_cut_under_the_page_list() {
     });
 }
 
-fn at_minimum_size_nothing_is_cut(language: &'static str) {
+/// A synthetic `WM_DPICHANGED` keeping the window where it is.
+fn set_dpi(d: &SettingsDialog, dpi: u32) {
+    let suggested = window(d.hwnd());
+    // SAFETY: WM_DPICHANGED reads the RECT during this synchronous send to this test's own dialog; the packed DPI is the same nonzero X and Y.
+    unsafe {
+        dialog_native::user32::send_message(
+            d.hwnd(),
+            0x02e0,
+            ((dpi << 16) | dpi) as usize,
+            std::ptr::from_ref(&suggested) as isize,
+        );
+    }
+    assert_eq!(d.native().dpi(), dpi);
+}
+
+fn at_minimum_size_nothing_is_cut(language: &'static str, dpi: u32) {
     run(language, fixture::args, move |d| {
         let n = d.native();
+        if dpi != 96 {
+            set_dpi(d, dpi);
+        }
+        if n.work_area_client_width() < n.dx(460) {
+            eprintln!("skipped: the monitor is too narrow for the minimum width at {dpi} DPI");
+            return;
+        }
         let min = DialogContent::minimum_client_size(d.content().as_ref(), n);
-        assert!(min.0 >= n.dx(450), "{min:?}");
-        let outer = n.window_size_for_client(min.0, min.1);
-        // SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE.
-        api::user32::set_window_pos(d.hwnd(), 0, 0, 0, outer.0, outer.1, 0x0004 | 0x0010 | 0x0002).expect("resize");
-        assert_eq!(n.current_client_size(), min);
+        assert!(min.0 >= n.dx(460), "{min:?}");
+        // Lay out for exactly the minimum client size (after a synthetic DPI change the frame keeps the system's non-client sizes, so a resized window
+        // would be a few pixels wider than on a real monitor).
+        DialogContent::layout_controls(d.content().as_ref(), n, min.0, min.1);
 
         let page = show(d, "Performance");
         let value = window(n.item(performance_ids(page).ram_value));
@@ -215,7 +236,7 @@ fn at_minimum_size_nothing_is_cut(language: &'static str) {
                 .map(|text| n.measure_text_width(&text(), 0))
                 .max()
                 .expect("items")
-                + 26;
+                + 26 * dpi as i32 / 96;
             assert!(
                 combo.right - combo.left >= needed,
                 "{language} combo {id}: {} < {needed}",
@@ -228,11 +249,18 @@ fn at_minimum_size_nothing_is_cut(language: &'static str) {
 #[test]
 #[ignore = "native: needs desktop"]
 fn at_the_minimum_size_the_ram_value_and_raw_combos_fit_in_english() {
-    at_minimum_size_nothing_is_cut("en");
+    at_minimum_size_nothing_is_cut("en", 96);
 }
 
 #[test]
 #[ignore = "native: needs desktop"]
 fn at_the_minimum_size_the_ram_value_and_raw_combos_fit_in_vietnamese() {
-    at_minimum_size_nothing_is_cut("vi");
+    at_minimum_size_nothing_is_cut("vi", 96);
+}
+
+// Dialog units do not grow with the text exactly: 450 units fitted at 96 DPI and cut this combo box at 192 DPI.
+#[test]
+#[ignore = "native: needs desktop"]
+fn at_the_minimum_size_the_raw_combos_fit_in_vietnamese_at_200_percent() {
+    at_minimum_size_nothing_is_cut("vi", 192);
 }

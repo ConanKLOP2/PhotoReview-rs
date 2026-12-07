@@ -31,6 +31,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 
+use pr_app::localization::service::{CultureLookup, LocalizationPaths, LocalizationService};
 use pr_app::presenters::recovery_presentation::RecoveryTimeFormatter;
 use pr_app::presenters::recovery_window::{RecoveryChecker, RecoveryWindowOptions};
 use pr_app::presenters::rename_prompt::{RenameCheck, RenamePromptPresenter};
@@ -48,6 +49,7 @@ use pr_core::settings::external_editors::ExternalEditor;
 use pr_core::settings::shortcuts::ReviewAction;
 use pr_core::time::DateTimeUtc;
 use pr_l10n::catalog::LanguageCatalog;
+use pr_l10n::loader::UiCulture;
 use pr_l10n::localizer::Localizer;
 use pr_platform_win::dialogs::action_profiles::ActionProfilesDialog;
 use pr_platform_win::dialogs::benchmark::layout as benchmark_layout;
@@ -65,6 +67,7 @@ use pr_platform_win::dialogs::settings::pages::general_appearance::AppearanceApp
 use pr_platform_win::dialogs::zoom_prompt::{self as zoom_prompt, ZoomPromptDialog};
 use pr_platform_win::win32::structs::{Hgdi, Hwnd, Point, Rect};
 use pr_platform_win::win32::{api, comctl, dialog_native, messages};
+use pr_test_support::{FakeFileSystem, RecordingLog};
 use windows::Win32::Foundation::{LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -833,7 +836,12 @@ fn run_combo(out: &Path, surface: &str, combo: &Combo, build: &dyn Fn(&Combo) ->
             // The refused zoom value is a second state, and its border must be seen at every scale.
             let zoom_error = surface.starts_with("zoom-prompt") && variant == "error" && !combo.hostile;
             if combo.png
-                && (base || primary || zoom_error || surface.starts_with("settings") && combo.size == Size::Default)
+                && (base
+                    || primary
+                    || zoom_error
+                    || surface.starts_with("settings")
+                        && (combo.size == Size::Default
+                            || combo.size == Size::Min && variant.starts_with("page5-files")))
             {
                 let file = out.join(format!("{key}.png"));
                 write_png(&file, &shot);
@@ -1009,6 +1017,30 @@ fn slug(text: &str) -> String {
         .collect()
 }
 
+struct KnownCultures;
+impl CultureLookup for KnownCultures {
+    fn lookup(&self, name: &str) -> Option<UiCulture> {
+        matches!(name, "en" | "vi").then(|| UiCulture::from_name(name))
+    }
+}
+
+/// A localization service over an empty in-memory disk: only the built-in choices are listed.
+fn localization() -> Arc<Mutex<LocalizationService>> {
+    let shipped = PathBuf::from(r"C:\App\Languages");
+    let disk = FakeFileSystem::new();
+    disk.add_dir(&shipped);
+    Arc::new(Mutex::new(LocalizationService::new(
+        Arc::new(disk),
+        LocalizationPaths {
+            shipped_dir: shipped,
+            user_languages_dir: PathBuf::from(r"C:\App\UserLanguages"),
+        },
+        UiCulture::from_name("en"),
+        Arc::new(KnownCultures),
+        Arc::new(RecordingLog::new()),
+    )))
+}
+
 fn settings_scene(combo: &Combo, follow_windows: bool) -> Scene {
     let mut settings = AppSettings::new(&EnglishSettingsTexts);
     if combo.hostile {
@@ -1035,6 +1067,8 @@ fn settings_scene(combo: &Combo, follow_windows: bool) -> Scene {
             .collect();
     }
     let mut args = settings_fx::args();
+    // With a localization service, as in the app, the General page starts with the Language group.
+    args.presenter.localization = Some(localization());
     args.current = settings;
     args.options.version = Some(if combo.hostile {
         "9999.9999.9999.99999-hostile-build-with-a-very-long-version-label".to_owned()

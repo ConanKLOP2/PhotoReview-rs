@@ -303,6 +303,7 @@ fn summary_cuts_a_very_long_default_editor_name() {
     let summary = host.inner.text(page.editor_ids().summary);
     assert!(summary.contains(&format!("{}\u{2026}", "N".repeat(39))), "{summary}");
     assert!(!summary.contains(&"N".repeat(40)), "{summary}");
+    assert!(summary.ends_with('\u{2026}'), "no full stop after the cut: {summary}");
     let mut out = SettingsFormState::default();
     page.collect(&mut out);
     assert_eq!(out.external_editors[1].name, name, "the stored name is untouched");

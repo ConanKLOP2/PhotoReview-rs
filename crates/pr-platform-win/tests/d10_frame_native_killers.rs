@@ -238,9 +238,9 @@ fn minimum_client_size_is_derived_from_the_button_rows() {
         let row = |ids: &[i32]| ids.iter().map(|&id| button(id)).sum::<i32>() + (ids.len() as i32 - 1) * dlu_x(d, 6);
         let left = row(&[DEFAULTS_ID, RESET_PAGE_ID, EXPORT_ID, IMPORT_ID]);
         let right = row(&[CANCEL_ID, APPLY_ID, SAVE_ID]);
-        // The live window is never narrower than dx(450) (ADR-D-2026-12-07-settings-ui-divergences).
+        // The live window is never narrower than dx(460) (ADR-D-2026-12-07-settings-ui-divergences).
         let want = (
-            dlu_x(d, 360).max(left.max(right) + 2 * dlu_x(d, 10)).max(dlu_x(d, 450)),
+            dlu_x(d, 360).max(left.max(right) + 2 * dlu_x(d, 10)).max(dlu_x(d, 460)),
             dlu_y(d, 230),
         );
         let got = DialogContent::minimum_client_size(d.content().as_ref(), n);

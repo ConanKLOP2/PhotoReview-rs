@@ -4,8 +4,11 @@ use pr_platform_win::dialogs::settings::builder::groups::{CheckElement, CheckFlo
 use pr_platform_win::dialogs::settings::builder::rows::{
     LayoutElement, RowElement, RowKind, SettingsLayoutElement, SettingsLayoutSurface,
 };
+use pr_platform_win::dialogs::settings::dialog::footer::floored_minimum_width;
 use pr_platform_win::dialogs::settings::dialog::surface::slider_rect;
-use pr_platform_win::dialogs::settings::presentation::{compact_warning, elide, shown_text};
+use pr_platform_win::dialogs::settings::presentation::{
+    compact_warning, elide, shown_text, without_stop_after_ellipsis,
+};
 use std::collections::HashMap;
 
 /// 1 dialog unit = 1 px, a character is 7 px wide, `untitled`/`uniform`/`combo` are the Rust-only answers.
@@ -113,13 +116,47 @@ fn a_long_warning_has_no_long_word_and_a_bounded_length() {
     let out = compact_warning(&format!("Duplicate key F9: {names}"));
     assert!(out.chars().count() <= 301, "{}", out.chars().count());
     assert!(out.ends_with('\u{2026}'));
-    assert!(out.split_whitespace().all(|word| word.chars().count() <= 40), "{out}");
+    assert!(
+        out.split_whitespace()
+            .all(|word| word.trim_end_matches(',').chars().count() <= 40),
+        "{out}"
+    );
     let spaced = "word ".repeat(200);
     assert_eq!(
         compact_warning(&spaced).chars().count(),
         301,
         "no list separator: cut at the limit"
     );
+}
+
+#[test]
+fn a_cut_name_keeps_its_comma_and_the_list_is_cut_after_a_whole_name() {
+    let names: Vec<String> = (0..20).map(|i| format!("{i:02}{}", "A".repeat(60))).collect();
+    let cut_names: Vec<String> = names.iter().map(|name| elide(name, 40)).collect();
+    let short = compact_warning(&format!("Key F9: {}.", names[..2].join(", ")));
+    assert_eq!(short, format!("Key F9: {}.", cut_names[..2].join(", ")));
+    // 8 + 40 + 2 + 40 + ... : six whole names fit below 300 characters.
+    let long = compact_warning(&format!("Key F9: {}.", names.join(", ")));
+    assert_eq!(long, format!("Key F9: {}, \u{2026}", cut_names[..6].join(", ")));
+}
+
+#[test]
+fn no_full_stop_follows_an_ellipsis() {
+    assert_eq!(
+        without_stop_after_ellipsis("Default: ab\u{2026}.".to_owned()),
+        "Default: ab\u{2026}"
+    );
+    assert_eq!(
+        without_stop_after_ellipsis("Default: Beta.".to_owned()),
+        "Default: Beta."
+    );
+}
+
+#[test]
+fn the_minimum_width_floor_stops_at_the_work_area() {
+    assert_eq!(floored_minimum_width(630, 805, 1904), 805, "room: the floor");
+    assert_eq!(floored_minimum_width(630, 805, 700), 700, "small screen: what fits");
+    assert_eq!(floored_minimum_width(630, 805, 500), 630, "never below the C# minimum");
 }
 
 #[test]
