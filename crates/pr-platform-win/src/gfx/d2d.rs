@@ -256,6 +256,32 @@ pub fn read_pixels(
     pixel_width: u32,
     pixel_height: u32,
 ) -> Result<Vec<u8>, GfxError> {
+    read_pixels_as(
+        context,
+        source,
+        pixel_width,
+        pixel_height,
+        D2D1_ALPHA_MODE_PREMULTIPLIED,
+    )
+}
+
+/// [`read_pixels`] of a swap chain back buffer, whose alpha mode is `IGNORE` (`CopyFromBitmap` refuses a copy into a bitmap of another alpha mode).
+pub fn read_back_buffer_pixels(
+    context: &ID2D1DeviceContext,
+    source: &ID2D1Bitmap1,
+    pixel_width: u32,
+    pixel_height: u32,
+) -> Result<Vec<u8>, GfxError> {
+    read_pixels_as(context, source, pixel_width, pixel_height, D2D1_ALPHA_MODE_IGNORE)
+}
+
+fn read_pixels_as(
+    context: &ID2D1DeviceContext,
+    source: &ID2D1Bitmap1,
+    pixel_width: u32,
+    pixel_height: u32,
+    alpha_mode: D2D1_ALPHA_MODE,
+) -> Result<Vec<u8>, GfxError> {
     let invalid = GfxError::new("ID2D1Bitmap1::Map", E_INVALIDARG.0);
     let row_len = usize::try_from(u64::from(pixel_width) * 4).map_err(|_| invalid)?;
     let rows = usize::try_from(pixel_height).map_err(|_| invalid)?;
@@ -267,7 +293,7 @@ pub fn read_pixels(
         context,
         pixel_width,
         pixel_height,
-        D2D1_ALPHA_MODE_PREMULTIPLIED,
+        alpha_mode,
         D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
     )?;
     // SAFETY: `cpu` and `source` are live owned interfaces; destination point and source rectangle are None (whole bitmap, origin).

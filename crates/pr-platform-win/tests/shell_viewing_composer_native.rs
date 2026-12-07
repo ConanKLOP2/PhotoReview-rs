@@ -174,7 +174,7 @@ fn compare_hides_the_main_image_beneath_its_panel() {
     let bytes = frame(&mut rig, &frame_inputs);
 
     assert_eq!(
-        at(&bytes, 32, 32),
+        at(&bytes, 32, 16),
         [0x10, 0x10, 0x10, 255],
         "the opaque canvas panel covers the main image"
     );
@@ -209,7 +209,7 @@ fn crossfade_under_a_compare_frame_is_hidden_by_the_panel_and_still_blends_in_th
 
     let bytes = frame(&mut rig, &frame_inputs);
 
-    assert_eq!(at(&bytes, 32, 32), [0x10, 0x10, 0x10, 255]);
+    assert_eq!(at(&bytes, 32, 16), [0x10, 0x10, 0x10, 255]);
     let margin = at(&bytes, 2, 2);
     assert!((i32::from(margin[0]) - 191).abs() <= 2, "blue channel {margin:?}");
     assert!((i32::from(margin[2]) - 64).abs() <= 2, "red channel {margin:?}");

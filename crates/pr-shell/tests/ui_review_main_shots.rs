@@ -1,22 +1,23 @@
 //! UI review capture of the MAIN WINDOW of the whole shell (AGENTS.md "UI changes and UI review"): screenshots plus a geometry audit.
 //!
-//! The test is `#[ignore = "native: needs desktop"]` and returns at once unless `UI_REVIEW_OUT` names a folder. It never fails on a visual defect: a defect is written to
+//! The `ui_review_main_*` tests are `#[ignore = "native: needs desktop"]` and return at once unless `UI_REVIEW_OUT` names a folder. They never fail on a visual defect: a defect is written to
 //! `<out>/main/violations.json` as `[{shot, rule, detail}]` and what could not be done to `<out>/main/manifest.json` (`notPossible`). Pictures go to `<out>/main/<surface>__<theme>__<lang>__<scale>__<size>.png`.
 //!
 //! How: the real shell on the rig of `ui_smoke_fixture` (temp data root, isolated config, WARP, no activation). The window is shown without activation by the shell, parked far outside
-//! every monitor, resized to a client size in DIP with `ui_driver::set_window_client_size_for_dpi`, and photographed with `ui_driver::capture_window_bgra` (`PrintWindow`). Themes go through
+//! every monitor, resized to a client size in DIP with `ui_driver::set_window_client_size_for_dpi`, and photographed by reading back the frame the window's own render surface drew
+//! (`D2dRenderSurface::arm_frame_capture`, test support). The picture is the client area only (no title bar or frame). Themes go through
 //! `pr_platform_win::appearance::apply_and_save` (the Settings combo path), languages through `Localizer::set_current`, scales 150 / 200 % through a synthetic `WM_DPICHANGED`
 //! (`ui_driver::send_dpi_changed`: the shell lays out and renders at the new scale while the OS keeps 96 dpi). Geometry is read from the overlay (`MainWindowOverlay`): every visible element must
 //! lie inside the client area.
-//! KNOWN LIMIT: `PrintWindow` of the parked (never composed) window can answer an OLDER frame, so a picture may show the previous theme, language or size
-//! of the matrix, or a stretched one. Judge a picture by what it shows, not by its file name (a `DwmFlush` or a frame redraw per frame did not help).
+//! Why not `PrintWindow`: DWM does not compose a parked window, so it answered an OLDER frame (or a blank one) and a picture lagged behind its file name. `capture_shows_the_current_scene`
+//! (runs without `UI_REVIEW_OUT`, in `native-nightly.yml`) checks the pixels of alternating themes and sizes.
 //! Run: `UI_REVIEW_OUT=<dir> cargo test -p pr-shell --locked --test ui_review_main_shots -- --include-ignored --test-threads=1`.
 #![cfg(windows)]
 #![allow(clippy::too_many_lines, clippy::type_complexity)]
 
 use pr_app::overlay::center_message::CenterMessagePanel;
 use pr_app::overlay::element::{ElementBase, ElementNode};
-use pr_app::theme::ThemeChoice;
+use pr_app::theme::{Theme, ThemeChoice};
 use pr_l10n::catalog::LanguageCatalog;
 use pr_l10n::localizer::Localizer;
 use pr_platform_win::host::contracts::ShellWindowApi;
@@ -86,6 +87,78 @@ fn ui_review_main_d_empty_and_failed() {
 #[ignore = "native: needs desktop"]
 fn ui_review_main_e_warning_and_disabled() {
     part("ui_review_main_e_warning_and_disabled", part_warning_and_disabled);
+}
+
+/// The capture shows the scene that was just set up: alternating themes and sizes, the canvas corner and the toolbar pill have exactly the colours of the current theme and the picture
+/// exactly the current client size. A capture that lags one scene behind (the `PrintWindow` defect) fails on the first switch.
+#[test]
+#[ignore = "native: needs desktop"]
+fn capture_shows_the_current_scene() {
+    let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    isolated_test("capture_shows_the_current_scene", || {
+        let run = UiSmokeRun::start(SmokeConfig {
+            photo_count: 0,
+            open: OpenTarget::Nothing,
+            ..Default::default()
+        })
+        .expect("start the shell");
+        run.wait_until("window drawn", |s| s.frames >= 1).expect("first frame");
+        let hwnd = run.on_ui(|p| p.hwnd).expect("hwnd");
+        ui_driver::move_window_to(hwnd, PARK.0, PARK.1);
+        let previous_language = Localizer::current();
+        let scenes = [
+            (ThemeChoice::ClassicDark, Theme::ClassicDark, (800, 600)),
+            (ThemeChoice::IosLight, Theme::IosLight, (640, 480)),
+            (ThemeChoice::ClassicDark, Theme::ClassicDark, (640, 480)),
+            (ThemeChoice::IosLight, Theme::IosLight, (800, 600)),
+        ];
+        for (choice, theme, size) in scenes {
+            let combo = Combo {
+                choice,
+                theme: "check",
+                lang: "en",
+            };
+            look(&run, combo);
+            place(&run, size, 100);
+            let (width, height, bgra) = capture_frame(&run).expect("a captured frame");
+            let (client, toolbar, scale) = run
+                .on_ui(|p| {
+                    let overlay = overlay(p);
+                    let toolbar = overlay.with_toolbar(|t| t.base().bounds());
+                    (p.main_window.window().client_size_pixels(), toolbar, overlay.last_dpi())
+                })
+                .expect("geometry");
+            assert_eq!(
+                (width as i32, height as i32),
+                client,
+                "{theme:?} {size:?}: picture size"
+            );
+            let pixel = |x: u32, y: u32| {
+                let i = (y as usize * width as usize + x as usize) * 4;
+                [bgra[i + 2], bgra[i + 1], bgra[i]]
+            };
+            let argb = |key: &str| pr_app::theme::tables::argb(theme, key).expect(key);
+            let channels = |v: u32| [(v >> 16) as u8, (v >> 8) as u8, v as u8];
+            assert_eq!(pixel(2, 2), channels(argb("Dark.Canvas")), "{theme:?} {size:?}: canvas");
+            // A point of the toolbar pill left of its first button: the translucent panel colour over the canvas.
+            let probe = pixel(
+                ((toolbar.x + 3.0) * scale).round() as u32,
+                ((toolbar.y + toolbar.height / 2.0) * scale).round() as u32,
+            );
+            let panel = argb("Dark.Overlay");
+            let alpha = f64::from(panel >> 24) / 255.0;
+            let (top, bottom) = (channels(panel), channels(argb("Dark.Canvas")));
+            for c in 0..3 {
+                let want = f64::from(top[c]) * alpha + f64::from(bottom[c]) * (1.0 - alpha);
+                assert!(
+                    (f64::from(probe[c]) - want).abs() <= 3.0,
+                    "{theme:?} {size:?}: toolbar pixel {probe:?}, channel {c} wants {want:.0}"
+                );
+            }
+        }
+        Localizer::set_current(previous_language);
+        let _ = run.close_and_wait();
+    });
 }
 
 // ---- the matrix -----------------------------------------------------------------------------------------------------------------------------------------
@@ -238,7 +311,48 @@ fn part_single_view(rec: &mut Rec) {
             );
         }
     }
+
+    // 5. Error states: a folder that cannot be opened while a photo stays on screen (the status panel), then a damaged photo (the centred message).
+    let missing = run
+        .root()
+        .join("a-folder-that-does-not-exist-and-has-a-rather-long-name-to-wrap-the-line");
+    let missing = missing.to_string_lossy().into_owned();
+    let _ = run.on_ui(move |p| {
+        p.main_window.update_view_model(|vm| {
+            let mut changes = vm.set_status_text("");
+            changes.merge(vm.show_launch_path_missing(&missing));
+            changes
+        });
+    });
+    error_shots(rec, &run, "status-error", "a failure line over a photo");
+    let first = run.photos()[0].clone();
+    let damaged = first.with_file_name("zz-damaged.jpg");
+    std::fs::write(&damaged, b"this is not a JPEG").expect("write the damaged photo");
+    let (folder, current) = (
+        first.parent().expect("folder").to_string_lossy().into_owned(),
+        damaged.to_string_lossy().into_owned(),
+    );
+    let _ = run.on_ui(move |p| {
+        p.main_window
+            .update_view_model(|vm| vm.open_folder(&folder, Some(&current)).unwrap_or_default());
+    });
+    if wait_for(&run, 20, |p| p.view_model.borrow().overlay_model().status_is_error) {
+        error_shots(rec, &run, "decode-error", "a damaged photo");
+    } else {
+        rec.not_possible("the damaged photo did not give an image error within the bound");
+    }
     let _ = run.close_and_wait();
+}
+
+/// Two themes, every size.
+fn error_shots(rec: &mut Rec, run: &UiSmokeRun, surface: &str, note: &str) {
+    for combo in two_theme_combos() {
+        look(run, combo);
+        for size in SIZES {
+            place(run, size, 100);
+            shoot(rec, run, surface, combo, 100, size, note);
+        }
+    }
 }
 
 /// Toolbar hover and pressed, then the scales 150 % and 200 %.
@@ -642,6 +756,24 @@ fn settle(run: &UiSmokeRun) {
     let _ = run.wait_until("a last frame", move |s| s.frames > before);
 }
 
+/// The next frame the window draws, read back from its render surface: `(width, height, bgra)` of the client area. A render tick that the pacer defers draws nothing, so each
+/// round asks for a frame and waits for the render count (a `Condvar`) until one kept a picture; the deadline is only the hang guard.
+fn capture_frame(run: &UiSmokeRun) -> Option<(u32, u32, Vec<u8>)> {
+    run.on_ui(|p| p.main_window.with_surface(|s| s.arm_frame_capture()))
+        .ok()??;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while std::time::Instant::now() < deadline {
+        let before = run.snapshot().frames;
+        run.on_ui(|p| p.main_window.window().invalidate()).ok()?;
+        run.wait_until("the captured frame", move |s| s.frames > before).ok()?;
+        let kept = run.on_ui(|p| p.main_window.with_surface(|s| s.take_captured_frame()));
+        if let Some(frame) = kept.ok()?? {
+            return Some(frame);
+        }
+    }
+    None
+}
+
 struct Geometry {
     client: (f64, f64),
     scale: f64,
@@ -734,11 +866,8 @@ fn shoot(rec: &mut Rec, run: &UiSmokeRun, surface: &str, combo: Combo, scale: i3
             );
         }
     }
-    let Ok(hwnd) = run.on_ui(|p| p.hwnd) else {
-        return;
-    };
-    let Some((width, height, bgra)) = ui_driver::capture_window_bgra(hwnd) else {
-        rec.not_possible(&format!("{file_name}: PrintWindow returned nothing"));
+    let Some((width, height, bgra)) = capture_frame(run) else {
+        rec.not_possible(&format!("{file_name}: no frame could be captured"));
         return;
     };
     let colours: std::collections::HashSet<[u8; 3]> =
@@ -769,11 +898,11 @@ fn shoot(rec: &mut Rec, run: &UiSmokeRun, surface: &str, combo: Combo, scale: i3
         language: combo.lang.to_owned(),
         scale,
         size: if size == (0, 0) {
-            format!("fullscreen {width}x{height} px window")
+            format!("fullscreen {width}x{height} px client")
         } else {
             format!(
-                "{}x{} client DIP ({}x{} px client, {width}x{height} px window)",
-                size.0, size.1, geo.client_px.0, geo.client_px.1
+                "{}x{} client DIP ({width}x{height} px picture of the client area)",
+                size.0, size.1
             )
         },
         note: note.to_owned(),

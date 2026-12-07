@@ -11,7 +11,10 @@ mod support {
 
 use std::sync::Arc;
 
+use pr_app::coordinators::traits::IFolderLoadSink;
 use pr_core::model::RawPairMode;
+use pr_imaging::decode_types::{DecodeRequest, DecodedImageView, ImageInfo};
+use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use support::main_env::{EnvOptions, MainEnv};
 
 #[test]
@@ -195,4 +198,66 @@ fn overlay_model_centres_a_message_while_no_image_is_on_screen_and_hides_it_when
         "",
         "an image on screen hides the centred message"
     );
+}
+
+/// A decoder that rejects every file.
+#[derive(Debug)]
+struct BrokenDecoder;
+
+impl ImageDecoder for BrokenDecoder {
+    fn decode(&self, _request: &DecodeRequest) -> Result<Arc<dyn DecodedImageView>, DecodeError> {
+        Err(DecodeError::InvalidData {
+            message: "the file is damaged".to_owned(),
+        })
+    }
+
+    fn read_info(&self, _path: &str) -> Result<ImageInfo, DecodeError> {
+        Ok(ImageInfo::new(10, 10))
+    }
+}
+
+#[test]
+fn overlay_model_flags_a_decode_error_and_a_failed_folder_open_as_errors_that_wrap() {
+    // New test (P-493, Rust only): the overlay tints failures; an event text only wraps (it mixes successes and failures).
+    let mut broken = MainEnv::with_options(EnvOptions {
+        decoder: Arc::new(BrokenDecoder),
+        ..EnvOptions::default()
+    });
+    let (folder, _) = broken.images("overlay_decode_error", &["a.png"]);
+    broken.open(&folder);
+    let model = broken.vm.overlay_model();
+    assert!(model.status_text.contains("a.png"), "{}", model.status_text);
+    assert!(model.status_is_error && model.status_wraps, "{model:?}");
+    assert_eq!(model.center_message_text, model.status_text, "the canvas is empty");
+
+    let mut env = MainEnv::new();
+    let (folder, _) = env.images("overlay_error_flags", &["a.png"]);
+    env.open(&folder);
+    let quiet = env.vm.overlay_model();
+    assert!(!quiet.status_is_error && !quiet.status_wraps, "{quiet:?}");
+
+    env.vm.set_status_text("Moved 1 file");
+    let event = env.vm.overlay_model();
+    assert!(!event.status_is_error && event.status_wraps, "{event:?}");
+    env.vm.set_status_text("");
+
+    let error = std::io::Error::other("access denied");
+    env.vm
+        .replay_sink_calls_for_tests(|sink| sink.on_failed("missing", &error));
+    let failed = env.vm.overlay_model();
+    assert!(failed.status_is_error && failed.status_wraps, "{failed:?}");
+
+    env.vm.set_status_text("Moved 1 file");
+    let covered = env.vm.overlay_model();
+    assert!(
+        !covered.status_is_error,
+        "the event text is on the line, not the failure"
+    );
+
+    // A launch path that does not exist is the same failure as a folder that cannot be opened.
+    let mut launch = MainEnv::new();
+    launch.vm.show_launch_path_missing(r"Z:\gone\photos");
+    let missing = launch.vm.overlay_model();
+    assert!(missing.status_is_error && missing.status_wraps, "{missing:?}");
+    assert_eq!(missing.center_message_text, missing.status_text);
 }

@@ -164,13 +164,13 @@ fn with_the_compare_panel_visible_only_the_strips_outside_its_margin_show_the_ba
     let thumb = layout.vertical.thumb;
 
     let pixels = render(&rig, |context| {
-        // The compare panel (margin 8) has already covered everything inside it.
+        // The compare panel (margin 8, 40 below) has already covered everything inside it.
         context.fill_rectangle(
             RectD {
                 x: 8.0,
                 y: 8.0,
                 width: 184.0,
-                height: 104.0,
+                height: 72.0,
             },
             ColorF {
                 r: 1.0,

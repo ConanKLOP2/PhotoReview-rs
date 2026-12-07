@@ -102,13 +102,14 @@ fn compare_panel_covers_the_bars_except_the_strips_outside_its_margin() {
 
     assert_eq!(bars.hit_test(pt(991.0, 300.0)), ScrollBarPart::None); // under the panel (it reaches x = 992)
     assert_eq!(bars.hit_test(pt(994.0, 300.0)), ScrollBarPart::TrackAfter);
-    assert_eq!(bars.hit_test(pt(500.0, 591.0)), ScrollBarPart::None); // the panel reaches y = 592
+    assert_eq!(bars.hit_test(pt(991.0, 559.0)), ScrollBarPart::None); // the panel reaches y = 560 (40 DIP free below, P-493)
+    assert_eq!(bars.hit_test(pt(500.0, 591.0)), ScrollBarPart::TrackAfter); // the whole horizontal bar lies below the panel
     assert_eq!(bars.hit_test(pt(500.0, 595.0)), ScrollBarPart::TrackAfter);
     // The half-open edge: x = 992 is OUTSIDE the panel (a closed `RectD::contains` would hide it), x = 991.999 is inside.
     assert_eq!(bars.hit_test(pt(992.0, 300.0)), ScrollBarPart::TrackAfter);
     assert_eq!(bars.hit_test(pt(991.999, 300.0)), ScrollBarPart::None);
-    assert_eq!(bars.hit_test(pt(500.0, 592.0)), ScrollBarPart::TrackAfter);
-    assert_eq!(bars.hit_test(pt(500.0, 591.999)), ScrollBarPart::None);
+    assert_eq!(bars.hit_test(pt(991.0, 560.0)), ScrollBarPart::TrackAfter);
+    assert_eq!(bars.hit_test(pt(991.0, 559.999)), ScrollBarPart::None);
 }
 
 // C#: ShellScrollBarsTests.Resize_ReflowsTheBars_AndRepositionsTheThumb
@@ -224,7 +225,7 @@ fn hit_test_with_compare_hides_only_inside_the_panel() {
             ScrollBarPart::None,
             ScrollBarPart::None,
             ScrollBarPart::Corner, // outside the panel on both axes
-            ScrollBarPart::Thumb,  // y = 595 is below the panel (it ends at 592)
+            ScrollBarPart::Thumb,  // y = 595 is below the panel (it ends at 560)
             ScrollBarPart::None
         ]
     );

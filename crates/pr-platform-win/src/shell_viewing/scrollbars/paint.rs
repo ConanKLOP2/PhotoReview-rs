@@ -2,7 +2,7 @@
 //! `Dispose`). Baseline `d92d6aae`.
 //!
 //! Drawn after the image and before the overlay: track background `Dark.ScrollTrack`, rounded thumb (radius 4 DIP; colour by hover / drag state), the
-//! corner square when both bars show. While the compare panel is visible it covers everything but the 8 DIP strips right of and below it, so the bars are
+//! corner square when both bars show. While the compare panel is visible it covers everything but the 8 DIP strip right of it and the 40 DIP strip below it, so the bars are
 //! drawn only inside those two clip strips.
 
 use pr_app::input::primitives::RectD;

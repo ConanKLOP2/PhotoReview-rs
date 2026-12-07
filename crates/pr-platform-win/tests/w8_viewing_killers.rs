@@ -95,12 +95,12 @@ fn border_fills(border: RectD, t: f64, color: ColorF) -> Vec<Call> {
 #[test]
 fn compare_panel_clamps_negative_sizes_and_propagates_a_single_nan() {
     assert_eq!(layout::panel(size(10.0, 12.0)), r(8.0, 8.0, 0.0, 0.0));
-    assert_eq!(layout::panel(size(16.0, 17.0)), r(8.0, 8.0, 0.0, 1.0));
-    assert_eq!(layout::panel(size(1000.0, 600.0)), r(8.0, 8.0, 984.0, 584.0));
+    assert_eq!(layout::panel(size(16.0, 49.0)), r(8.0, 8.0, 0.0, 1.0));
+    assert_eq!(layout::panel(size(1000.0, 600.0)), r(8.0, 8.0, 984.0, 552.0));
     // Only the width is NaN: `a.is_nan() || b.is_nan()` must give NaN (a `&&` would give max(0, NaN) = 0).
     let nan_width = layout::panel(size(f64::NAN, 100.0));
     assert!(nan_width.width.is_nan());
-    assert_eq!(nan_width.height, 84.0);
+    assert_eq!(nan_width.height, 52.0);
     let nan_height = layout::panel(size(100.0, f64::NAN));
     assert_eq!(nan_height.width, 84.0);
     assert!(nan_height.height.is_nan());
@@ -109,26 +109,26 @@ fn compare_panel_clamps_negative_sizes_and_propagates_a_single_nan() {
 // compare.rs:114-126 `border` (`/ 2.0`, `+ column`, `== Right`, `2.0 * CELL_MARGIN`, clamps) at an odd client size.
 #[test]
 fn compare_border_exact_values_on_an_odd_client_and_both_clamps() {
-    // panel 984 x 584 -> column 492 -> cell inset 4 on every side.
+    // panel 984 x 552 -> column 492 -> cell inset 4 on every side.
     assert_eq!(
         layout::border(size(1000.0, 600.0), CompareSide::Left),
-        r(12.0, 12.0, 484.0, 576.0)
+        r(12.0, 12.0, 484.0, 544.0)
     );
     assert_eq!(
         layout::border(size(1000.0, 600.0), CompareSide::Right),
-        r(504.0, 12.0, 484.0, 576.0)
+        r(504.0, 12.0, 484.0, 544.0)
     );
     // Width clamp: column 11 -> 3 wide; column 6 -> 0 (not -2). Height clamp: panel height 5 -> 0 (not -3).
     assert_eq!(
         layout::border(size(38.0, 100.0), CompareSide::Left),
-        r(12.0, 12.0, 3.0, 76.0)
+        r(12.0, 12.0, 3.0, 44.0)
     );
     assert_eq!(
         layout::border(size(28.0, 100.0), CompareSide::Right),
-        r(18.0, 12.0, 0.0, 76.0)
+        r(18.0, 12.0, 0.0, 44.0)
     );
     assert_eq!(
-        layout::border(size(100.0, 21.0), CompareSide::Left),
+        layout::border(size(100.0, 53.0), CompareSide::Left),
         r(12.0, 12.0, 34.0, 0.0)
     );
 }
@@ -138,20 +138,20 @@ fn compare_border_exact_values_on_an_odd_client_and_both_clamps() {
 fn compare_content_exact_values_and_clamps() {
     assert_eq!(
         layout::content(size(1000.0, 600.0), CompareSide::Left),
-        r(14.0, 14.0, 480.0, 572.0)
+        r(14.0, 14.0, 480.0, 540.0)
     );
     assert_eq!(
         layout::content(size(1000.0, 600.0), CompareSide::Right),
-        r(506.0, 14.0, 480.0, 572.0)
+        r(506.0, 14.0, 480.0, 540.0)
     );
-    // Border 3 x 76 -> content width clamped to 0 (3 - 4 = -1).
+    // Border 3 x 44 -> content width clamped to 0 (3 - 4 = -1).
     assert_eq!(
         layout::content(size(38.0, 100.0), CompareSide::Left),
-        r(14.0, 14.0, 0.0, 72.0)
+        r(14.0, 14.0, 0.0, 40.0)
     );
     // Border 34 x 3 -> content height clamped to 0.
     assert_eq!(
-        layout::content(size(100.0, 27.0), CompareSide::Left),
+        layout::content(size(100.0, 59.0), CompareSide::Left),
         r(14.0, 14.0, 30.0, 0.0)
     );
 }
@@ -177,7 +177,7 @@ fn compare_image_empty_cases_return_the_content_origin_with_zero_size() {
     );
     // Content height exactly 0 (border 4 high), width positive.
     assert_eq!(
-        layout::image(size(100.0, 28.0), CompareSide::Left, 10, 10),
+        layout::image(size(100.0, 60.0), CompareSide::Left, 10, 10),
         r(14.0, 14.0, 0.0, 0.0)
     );
 }
@@ -185,37 +185,37 @@ fn compare_image_empty_cases_return_the_content_origin_with_zero_size() {
 // compare.rs:146-165 `image`: square image in a wide cell, centred by `(content - size) / 2` in x; and a Right-side image (x offset of the column).
 #[test]
 fn compare_image_centres_in_both_axes_and_on_the_right_column() {
-    // Content 480 x 572 (Left of 1000 x 600): 8 x 8 -> scale 60 -> 480 x 480, y = 14 + (572 - 480) / 2 = 60.
+    // Content 480 x 540 (Left of 1000 x 600): 8 x 8 -> scale 60 -> 480 x 480, y = 14 + (540 - 480) / 2 = 44.
     assert_eq!(
         layout::image(size(1000.0, 600.0), CompareSide::Left, 8, 8),
-        r(14.0, 60.0, 480.0, 480.0)
+        r(14.0, 44.0, 480.0, 480.0)
     );
     assert_eq!(
         layout::image(size(1000.0, 600.0), CompareSide::Right, 8, 8),
-        r(506.0, 60.0, 480.0, 480.0)
+        r(506.0, 44.0, 480.0, 480.0)
     );
-    // 8 x 4 (wide): scale 60 -> 480 x 240, y = 14 + (572 - 240) / 2 = 180.
+    // 8 x 4 (wide): scale 60 -> 480 x 240, y = 14 + (540 - 240) / 2 = 164.
     assert_eq!(
         layout::image(size(1000.0, 600.0), CompareSide::Left, 8, 4),
-        r(14.0, 180.0, 480.0, 240.0)
+        r(14.0, 164.0, 480.0, 240.0)
     );
-    // 4 x 8 (tall) in a 480 x 572 cell: scale = min(120, 71.5) = 71.5 -> 286 x 572, x = 14 + (480 - 286) / 2 = 111.
+    // 4 x 8 (tall) in a 480 x 540 cell: scale = min(120, 67.5) = 67.5 -> 270 x 540, x = 14 + (480 - 270) / 2 = 119.
     assert_eq!(
         layout::image(size(1000.0, 600.0), CompareSide::Left, 4, 8),
-        r(111.0, 14.0, 286.0, 572.0)
+        r(119.0, 14.0, 270.0, 540.0)
     );
 }
 
 // compare.rs:170-178 `hit_test` (`&&` -> `||`, `>` -> `>=` on a zero-width border: the point on its edge must not hit).
 #[test]
 fn compare_hit_test_ignores_zero_width_and_zero_height_borders() {
-    // Border widths 0 (column 8), height 76.
+    // Border widths 0 (column 8), height 44.
     let client = size(32.0, 100.0);
     assert_eq!(layout::border(client, CompareSide::Left).width, 0.0);
     assert_eq!(layout::hit_test(client, PointD { x: 12.0, y: 50.0 }), None);
     assert_eq!(layout::hit_test(client, PointD { x: 20.0, y: 50.0 }), None);
     // Border heights 0 (panel height 8), width positive.
-    let flat = size(200.0, 24.0);
+    let flat = size(200.0, 56.0);
     assert_eq!(layout::border(flat, CompareSide::Left).height, 0.0);
     assert_eq!(layout::hit_test(flat, PointD { x: 50.0, y: 12.0 }), None);
     assert_eq!(layout::hit_test(flat, PointD { x: 150.0, y: 12.0 }), None);
@@ -249,10 +249,10 @@ fn compare_hit_test_picks_the_side_of_the_point() {
         Some(CompareSide::Left)
     );
     assert_eq!(
-        layout::hit_test(client, PointD { x: 100.0, y: 588.0 }),
+        layout::hit_test(client, PointD { x: 100.0, y: 556.0 }),
         Some(CompareSide::Left)
     );
-    assert_eq!(layout::hit_test(client, PointD { x: 100.0, y: 589.0 }), None);
+    assert_eq!(layout::hit_test(client, PointD { x: 100.0, y: 557.0 }), None);
 }
 
 // ---------- compare.rs: draw ----------
@@ -271,22 +271,22 @@ fn compare_draw_exact_call_sequence_left_selected() {
     let client = size(1000.0, 600.0);
     let (drawn, calls) = draw_frame(client, &frame);
     assert_eq!(drawn, 2);
-    let mut expected = vec![Call::Fill(r(8.0, 8.0, 984.0, 584.0), compare::canvas())];
+    let mut expected = vec![Call::Fill(r(8.0, 8.0, 984.0, 552.0), compare::canvas())];
     expected.extend(border_fills(
-        r(12.0, 12.0, 484.0, 576.0),
+        r(12.0, 12.0, 484.0, 544.0),
         2.0,
         compare::selected_color(),
     ));
-    expected.push(Call::Push(r(14.0, 14.0, 480.0, 572.0)));
-    expected.push(Call::Image(r(14.0, 60.0, 480.0, 480.0), 1.0));
+    expected.push(Call::Push(r(14.0, 14.0, 480.0, 540.0)));
+    expected.push(Call::Image(r(14.0, 44.0, 480.0, 480.0), 1.0));
     expected.push(Call::Pop);
     expected.extend(border_fills(
-        r(504.0, 12.0, 484.0, 576.0),
+        r(504.0, 12.0, 484.0, 544.0),
         2.0,
         compare::unselected_color(),
     ));
-    expected.push(Call::Push(r(506.0, 14.0, 480.0, 572.0)));
-    expected.push(Call::Image(r(506.0, 60.0, 480.0, 480.0), 1.0));
+    expected.push(Call::Push(r(506.0, 14.0, 480.0, 540.0)));
+    expected.push(Call::Image(r(506.0, 44.0, 480.0, 480.0), 1.0));
     expected.push(Call::Pop);
     assert_eq!(calls, expected);
 }
@@ -304,19 +304,19 @@ fn compare_draw_right_selected_and_single_images_count_one() {
     };
     let (drawn, calls) = draw_frame(client, &right_only);
     assert_eq!(drawn, 1);
-    let mut expected = vec![Call::Fill(r(8.0, 8.0, 984.0, 584.0), compare::canvas())];
+    let mut expected = vec![Call::Fill(r(8.0, 8.0, 984.0, 552.0), compare::canvas())];
     expected.extend(border_fills(
-        r(12.0, 12.0, 484.0, 576.0),
+        r(12.0, 12.0, 484.0, 544.0),
         2.0,
         compare::unselected_color(),
     ));
     expected.extend(border_fills(
-        r(504.0, 12.0, 484.0, 576.0),
+        r(504.0, 12.0, 484.0, 544.0),
         2.0,
         compare::selected_color(),
     ));
-    expected.push(Call::Push(r(506.0, 14.0, 480.0, 572.0)));
-    expected.push(Call::Image(r(506.0, 60.0, 480.0, 480.0), 1.0));
+    expected.push(Call::Push(r(506.0, 14.0, 480.0, 540.0)));
+    expected.push(Call::Image(r(506.0, 44.0, 480.0, 480.0), 1.0));
     expected.push(Call::Pop);
     assert_eq!(calls, expected);
 
@@ -334,7 +334,7 @@ fn compare_draw_right_selected_and_single_images_count_one() {
 fn compare_draw_panel_with_a_single_zero_side_draws_nothing() {
     let empty = CompareFrame::empty();
     assert_eq!(draw_frame(size(16.0, 100.0), &empty), (0, vec![]));
-    assert_eq!(draw_frame(size(100.0, 16.0), &empty), (0, vec![]));
+    assert_eq!(draw_frame(size(100.0, 48.0), &empty), (0, vec![]));
     assert_eq!(draw_frame(size(10.0, 10.0), &empty), (0, vec![]));
 }
 
@@ -352,9 +352,9 @@ fn compare_draw_cells_with_an_empty_border_draw_only_the_panel() {
     // Border width 0 (panel 16 wide), height positive.
     let (drawn, calls) = draw_frame(size(32.0, 100.0), &frame);
     assert_eq!(drawn, 0);
-    assert_eq!(calls, vec![Call::Fill(r(8.0, 8.0, 16.0, 84.0), compare::canvas())]);
+    assert_eq!(calls, vec![Call::Fill(r(8.0, 8.0, 16.0, 52.0), compare::canvas())]);
     // Border height 0 (panel 8 high), width positive.
-    let (drawn, calls) = draw_frame(size(200.0, 24.0), &frame);
+    let (drawn, calls) = draw_frame(size(200.0, 56.0), &frame);
     assert_eq!(drawn, 0);
     assert_eq!(calls, vec![Call::Fill(r(8.0, 8.0, 184.0, 8.0), compare::canvas())]);
 }
@@ -364,8 +364,8 @@ fn compare_draw_cells_with_an_empty_border_draw_only_the_panel() {
 fn compare_draw_border_tiny_cells_have_exact_bars() {
     let frame = CompareFrame::empty();
     // Border 14 x 3: thickness 1.5, inner = 0 exactly -> only the top and bottom bars (a `>=` would add two zero-height bars).
-    let (_, calls) = draw_frame(size(60.0, 27.0), &frame);
-    let border = layout::border(size(60.0, 27.0), CompareSide::Left);
+    let (_, calls) = draw_frame(size(60.0, 59.0), &frame);
+    let border = layout::border(size(60.0, 59.0), CompareSide::Left);
     assert_eq!(border, r(12.0, 12.0, 14.0, 3.0));
     assert_eq!(calls[0], Call::Fill(r(8.0, 8.0, 44.0, 11.0), compare::canvas()));
     assert_eq!(
@@ -382,9 +382,9 @@ fn compare_draw_border_tiny_cells_have_exact_bars() {
     assert_eq!(calls.len(), 1 + 2 + 2);
 
     // Border 4 x 20: thickness min(2, 2) = 2; inner = 16.
-    let (_, calls) = draw_frame(size(40.0, 44.0), &frame);
+    let (_, calls) = draw_frame(size(40.0, 76.0), &frame);
     assert_eq!(
-        layout::border(size(40.0, 44.0), CompareSide::Left),
+        layout::border(size(40.0, 76.0), CompareSide::Left),
         r(12.0, 12.0, 4.0, 20.0)
     );
     assert_eq!(
@@ -393,7 +393,7 @@ fn compare_draw_border_tiny_cells_have_exact_bars() {
     );
 
     // Border 1.5 x 3 -> thickness 0.75, inner 1.5 (positive): all four bars, exact.
-    let (_, calls) = draw_frame(size(35.0, 27.0), &frame);
+    let (_, calls) = draw_frame(size(35.0, 59.0), &frame);
     assert_eq!(
         calls[1..5],
         border_fills(r(12.0, 12.0, 1.5, 3.0), 0.75, compare::unselected_color())[..]

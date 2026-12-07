@@ -12,16 +12,17 @@ use crate::overlay::element::{
 };
 use crate::overlay::look::{self, PanelShape};
 use crate::overlay::model::OverlayModel;
-use crate::overlay::panel::{PanelElement, text_element};
+use crate::overlay::palette;
+use crate::overlay::panel::{PanelElement, dark_color, text_element};
 use crate::overlay::text::TextElement;
 use crate::services::render::surface::DrawContext;
-use crate::services::render::text::{TextStyle, TextTrimming};
+use crate::services::render::text::TextStyle;
 
 /// Panel id.
 pub const PANEL_ID: &str = "CenterMessagePanel";
 /// Text id.
 pub const TEXT_ID: &str = "CenterMessageText";
-/// Widest the message gets (DIP); longer text ends with an ellipsis.
+/// Widest the message gets (DIP); longer text wraps.
 pub const MAX_WIDTH: f64 = 640.0;
 /// The message is a bit larger than the info font so it reads as the main content of an empty view.
 pub const FONT_SIZE_EXTRA: f64 = 4.0;
@@ -53,9 +54,8 @@ impl CenterMessagePanel {
         let theme = crate::theme::active();
         panel.padding = look::scale_padding(theme, OverlayThickness::symmetric(16.0, 10.0));
         panel.corner_radius = look::panel_radius(theme, PanelShape::Card, 6.0);
-        let mut text = text_element(TEXT_ID);
-        text.set_trimming(TextTrimming::CharacterEllipsis);
-        panel.add(Box::new(text));
+        // No trimming: the text wraps, so a long path or reason stays readable.
+        panel.add(Box::new(text_element(TEXT_ID)));
         Self { panel }
     }
 
@@ -64,9 +64,15 @@ impl CenterMessagePanel {
         self.panel.child::<TextElement>(0)
     }
 
-    /// `IsVisible = !center_message_text.is_empty()`; the text and its style (Segoe UI, `font_size + 4`).
+    /// `IsVisible = !center_message_text.is_empty()`; the background (error or overlay); the text and its style (Segoe UI,
+    /// `font_size + 4`).
     pub fn apply(&mut self, model: &OverlayModel) {
         self.panel.base_mut().is_visible = !model.center_message_text.is_empty();
+        self.panel.background = if model.status_is_error {
+            dark_color("Dark.ErrorBackground")
+        } else {
+            palette::overlay()
+        };
         if let Some(text) = self.panel.child_mut::<TextElement>(0) {
             text.set_text(&model.center_message_text);
             text.set_style(TextStyle {

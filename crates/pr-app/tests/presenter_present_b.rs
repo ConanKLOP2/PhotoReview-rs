@@ -853,6 +853,7 @@ fn present_compare_partner_missing_keeps_current_image_and_clears_compare() {
     assert!(f.presenter.compare().left_path().is_none());
     assert!(f.presenter.status_text().contains("photo (1).png"));
     assert!(f.presenter.status_needs_attention());
+    assert!(f.presenter.status_is_error());
     assert!(f.presenter.current_photo_info().is_some());
     assert_eq!(
         f.metrics.snapshot().presented_images,
@@ -1240,6 +1241,7 @@ fn present_when_source_changes_during_decode_shows_localized_image_error() {
     let expected = status::image_error("racing.png", &sentence, &ctx);
     assert_eq!(f.presenter.status_text(), expected);
     assert!(f.presenter.status_needs_attention());
+    assert!(f.presenter.status_is_error());
     assert!(!f.presenter.status_text().contains("changed during decode"));
     assert!(!f.presenter.status_text().contains("changed while"));
 }
@@ -1392,6 +1394,7 @@ fn present_stale_not_found_persisted_failure_clears_the_previous_image_and_keeps
     assert!(lock(&f.sink_log).images.last().is_some_and(|call| call.image.is_none()));
     assert!(f.presenter.current_photo_info().is_none());
     assert!(f.presenter.status_needs_attention());
+    assert!(f.presenter.status_is_error());
     assert!(f.presenter.status_text().contains("restored.png"));
     assert_eq!(&*f.catalog.paths(), &[first, restored][..]);
 }

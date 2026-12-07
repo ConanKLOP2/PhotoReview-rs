@@ -493,6 +493,8 @@ pub struct ImagePresenter {
     pub(super) is_same_source_swap: bool,
     pub(super) status_text: String,
     pub(super) status_needs_attention: bool,
+    /// Rust only: the status line reports a failed image (the overlay tints it).
+    pub(super) status_is_error: bool,
     pub(super) last_present_started_from_ram: bool,
     pub(super) defer_next_preload_kick: bool,
     pub(super) current_photo_info: Option<PhotoInfo>,
@@ -579,6 +581,7 @@ impl ImagePresenter {
             is_same_source_swap: false,
             status_text: String::new(),
             status_needs_attention: false,
+            status_is_error: false,
             last_present_started_from_ram: false,
             defer_next_preload_kick: false,
             current_photo_info: None,
@@ -641,6 +644,11 @@ impl ImagePresenter {
     /// C# `StatusNeedsAttention` (Q-R34).
     pub fn status_needs_attention(&self) -> bool {
         self.status_needs_attention
+    }
+
+    /// Rust only (P-493, no C# counterpart): the current status line reports an image that failed to decode.
+    pub fn status_is_error(&self) -> bool {
+        self.status_is_error
     }
 
     /// C# `LastPresentStartedFromRam`.
@@ -930,8 +938,15 @@ impl ImagePresenter {
     pub(super) fn update_status(&mut self, status: String, needs_attention: bool) {
         self.status_text = status;
         self.status_needs_attention = needs_attention;
+        self.status_is_error = false;
         self.changes |= PresenterChanges::STATUS;
         self.sink.set_status_text(&self.status_text);
+    }
+
+    /// [`Self::update_status`] with attention for an image error (`status::image_error`), flagged so the overlay can tint it.
+    pub(super) fn update_error_status(&mut self, status: String) {
+        self.update_status(status, true);
+        self.status_is_error = true;
     }
 }
 

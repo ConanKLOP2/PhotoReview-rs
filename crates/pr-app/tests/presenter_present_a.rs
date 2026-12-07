@@ -399,6 +399,11 @@ fn present_stat_io_error_keeps_photo_in_catalog_and_reports_error() {
     assert!(last.contains("share hiccup"), "{last}");
     assert!(f.presenter.status_needs_attention());
     assert!(last.contains("flaky.png"), "{last}");
+    assert!(f.presenter.status_is_error(), "an image error is flagged (P-493)");
+
+    // The next status line is not an error any more.
+    present(&mut f, 1);
+    assert!(!f.presenter.status_is_error(), "the next status clears the flag");
 }
 
 // C#: ImagePresenterTests.StatErrors.PresentAsync_WhenStatFailsWithIoError_ClearsThePreviouslyShownImage
@@ -533,6 +538,7 @@ fn present_cold_start_shows_the_loading_status_with_attention() {
     assert_eq!(statuses(&f), vec![expected.clone()]);
     assert_eq!(f.presenter.status_text(), expected);
     assert!(f.presenter.status_needs_attention());
+    assert!(!f.presenter.status_is_error(), "loading is not an error");
     assert!(!f.presenter.last_present_started_from_ram());
     assert!(f.presenter.current_photo_info().is_none());
     assert_eq!(f.metrics.snapshot().preload_hits, 0);

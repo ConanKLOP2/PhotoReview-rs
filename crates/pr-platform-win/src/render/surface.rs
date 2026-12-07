@@ -58,8 +58,22 @@ pub struct D2dRenderSurface {
     next_handler_id: DeviceRecreatedHandlerId,
     last_end_draw: Duration,
     last_present: Duration,
+    #[cfg(feature = "test-support")]
+    capture: FrameCapture,
     _not_send: PhantomData<*const ()>,
 }
+
+/// Test support only: one-shot copy of a drawn frame (see [`D2dRenderSurface::arm_frame_capture`]).
+#[cfg(feature = "test-support")]
+#[derive(Default)]
+struct FrameCapture {
+    armed: bool,
+    frame: Option<CapturedFrame>,
+}
+
+/// Test support only: a drawn frame as `(pixel_width, pixel_height, tight top-down BGRA bytes)`.
+#[cfg(feature = "test-support")]
+pub type CapturedFrame = (u32, u32, Vec<u8>);
 
 impl fmt::Debug for D2dRenderSurface {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -89,6 +103,8 @@ impl D2dRenderSurface {
             next_handler_id: 1,
             last_end_draw: Duration::ZERO,
             last_present: Duration::ZERO,
+            #[cfg(feature = "test-support")]
+            capture: FrameCapture::default(),
             _not_send: PhantomData,
         }
     }
@@ -274,7 +290,11 @@ impl D2dRenderSurface {
                 PresentResult::DeviceRecreated
             }
             FrameEnd::Failed => PresentResult::Failed,
-            FrameEnd::Continue => self.present()?,
+            FrameEnd::Continue => {
+                #[cfg(feature = "test-support")]
+                self.capture_drawn_frame();
+                self.present()?
+            }
         };
         if !balanced {
             return Err(RenderFault::InvalidOperation {
@@ -282,6 +302,42 @@ impl D2dRenderSurface {
             });
         }
         Ok(result)
+    }
+
+    /// Test support only (UI review captures): the next frame that reaches `Present` keeps a CPU copy of exactly what was drawn. It is read
+    /// from the back buffer after `EndDraw` and before `Present` (the content of a flip-model buffer is undefined afterwards), so the
+    /// picture cannot be an older frame, unlike `PrintWindow` of a window that DWM does not compose.
+    #[cfg(feature = "test-support")]
+    pub fn arm_frame_capture(&mut self) {
+        self.capture = FrameCapture {
+            armed: true,
+            frame: None,
+        };
+    }
+
+    /// Test support only: the frame kept since [`Self::arm_frame_capture`]; `None` while no frame was presented since (or the read failed).
+    #[cfg(feature = "test-support")]
+    pub fn take_captured_frame(&mut self) -> Option<CapturedFrame> {
+        self.capture.frame.take()
+    }
+
+    #[cfg(feature = "test-support")]
+    fn capture_drawn_frame(&mut self) {
+        if !self.capture.armed {
+            return;
+        }
+        let (Ok(width), Ok(height)) = (u32::try_from(self.pixel_width()), u32::try_from(self.pixel_height())) else {
+            return;
+        };
+        let (Ok(context), Ok(target)) = (self.resources.context(), self.resources.target()) else {
+            return;
+        };
+        if let Ok(pixels) = crate::gfx::d2d::read_back_buffer_pixels(&context, &target, width, height) {
+            self.capture = FrameCapture {
+                armed: false,
+                frame: Some((width, height, pixels)),
+            };
+        }
     }
 
     /// C# `Present` (private): no swap chain gives `Presented` (and `last_present` zero); sync interval is 0 when `allow_tearing` or
