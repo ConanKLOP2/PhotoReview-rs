@@ -226,3 +226,25 @@ fn editors_dialog_paints_list_and_details() {
         assert_eq!(measured.get(), 20);
     });
 }
+
+// Rust-only (PARITY D-ui-external-editor-row-tip): a row cut by the ellipsis is readable from its tooltip.
+#[test]
+#[ignore = "native: needs desktop"]
+fn every_editor_row_offers_its_full_name_as_a_tooltip() {
+    on_sta(|| {
+        let mut editors = sample();
+        editors[0].name = "A very long editor name that the list can only show cut off with an ellipsis".repeat(2);
+        let dialog = ed::ExternalEditorsDialog::new(&editors, Some("lr"), None, None, None, None);
+        show_on_owner(dialog.native(), |d, _| {
+            for (row, editor) in editors.iter().enumerate() {
+                assert_eq!(
+                    d.item_tooltip_text(ed::LIST_ID, row as i32).as_deref(),
+                    Some(editor.name.as_str()),
+                    "row {row}"
+                );
+            }
+            command(d, ID_CANCEL, 0);
+        })
+        .unwrap();
+    });
+}

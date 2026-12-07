@@ -16,6 +16,17 @@ use pr_l10n::template::LocArg;
 /// C# `BenchmarkResultRow.BestSymbol` (trophy marker; also the language-neutral column header).
 pub const BEST_SYMBOL: &str = "🏆";
 
+/// Rust-only (PARITY `D-ui-benchmark-empty-state`): the status line of a benchmark window that has no results yet. A small table like `theme::texts`
+/// (the catalogs are synced from C# and have no key): Vietnamese for a `vi` language code, English otherwise.
+pub fn empty_results_hint(language_code: &str) -> &'static str {
+    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
+    if primary.eq_ignore_ascii_case("vi") {
+        "Chưa có kết quả. Bấm \"Chạy benchmark\" hoặc \"Kiểm tra nhanh\" để xem kết quả tại đây."
+    } else {
+        "No results yet. Choose Run benchmark or Quick check to see results here."
+    }
+}
+
 /// Prefix of the catalog keys of profile texts: `benchmark.profile.<camelCaseId>.name|description`.
 pub const PROFILE_KEY_PREFIX: &str = "benchmark.profile.";
 

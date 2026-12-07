@@ -412,3 +412,23 @@ fn repeated_open_and_close_of_list_dialogs_leaks_no_gdi_or_user_objects() {
         assert!(settles_at_or_below(user_objects, user), "USER objects leaked");
     });
 }
+
+// Rust-only (PARITY D-ui-batch-review-columns): the live list gets the extent of its columns, again after a DPI change.
+#[test]
+#[ignore = "native: needs desktop"]
+fn batch_review_list_takes_the_extent_of_its_columns() {
+    use pr_platform_win::dialogs::native::list_dialog::column_stops;
+    on_sta(|| {
+        let content = batch_content();
+        let lines = content.lines.clone();
+        let dialog = NativeDialog::new(Rc::new(ListDialog::new(content)));
+        show_on_owner(&dialog, |d, _| {
+            // SAFETY: LB_GETHORIZONTALEXTENT has no arguments.
+            let extent = unsafe { dialog_native::user32::send_message(item(d, LIST_ID), 0x0193, 0, 0) };
+            let expected = column_stops(&lines, &|units| d.dx(units), &|text| d.measure_text_width(text, 0));
+            assert_eq!(extent as i32, expected.extent);
+            d.close();
+        })
+        .unwrap();
+    });
+}

@@ -241,6 +241,11 @@ fn run_selected_profile_lists_result_and_opens_its_saved_report() {
             CANCEL_RUN_ID
         )));
         assert_eq!(dialog.presenter().borrow().last_report_path(), Some(summary.as_str()));
+        // Rust-only (PARITY D-ui-benchmark-empty-state): the button comes back with the saved report.
+        assert!(dialog_native::user32::is_window_enabled(item(
+            dialog.native(),
+            OPEN_REPORT_ID
+        )));
         command(dialog.native(), OPEN_REPORT_ID, 0);
         command(dialog.native(), OPEN_FOLDER_ID, 0);
         assert_eq!(
@@ -378,7 +383,10 @@ fn run_with_nothing_selected_says_so_and_starts_nothing() {
         command(dialog.native(), SELECT_NONE_ID, 0);
         command(dialog.native(), RUN_ID, 0);
         assert!(!dialog.presenter().borrow().is_running());
-        assert!(!text_of(item(dialog.native(), STATUS_ID)).is_empty());
+        assert_eq!(
+            text_of(item(dialog.native(), STATUS_ID)),
+            Localizer::current().get("benchmark.status.noProfileSelected")
+        );
         dialog.native().close();
         destroy_owner(owner);
     });
@@ -412,6 +420,40 @@ fn every_profile_has_badge_with_its_loading_mode() {
             assert_eq!(dialog.profile_badge(index as i32), Some(expected));
         }
         assert_eq!(dialog.profile_badge(-1), None);
+        dialog.native().close();
+        destroy_owner(owner);
+    });
+}
+
+// Rust-only (PARITY D-ui-benchmark-empty-state): before a run the status line says there is nothing yet and "Open latest report" is disabled.
+#[test]
+#[ignore = "native: needs desktop"]
+fn before_a_run_the_hint_shows_and_open_latest_report_is_disabled() {
+    on_sta(|| {
+        let _styles = activate_visual_styles();
+        let owner = create_owner();
+        let dialog = BenchmarkDialog::new(
+            None,
+            factory(),
+            BenchmarkOptions {
+                pictures_folder: Some("pictures-fixture".to_owned()),
+                ..Default::default()
+            },
+        );
+        dialog
+            .native()
+            .show_modeless(owner, None, None, None)
+            .expect("show benchmark");
+        let status = item(dialog.native(), STATUS_ID);
+        assert!(
+            text_of(status).contains("Run benchmark") || text_of(status).contains("Chạy benchmark"),
+            "status: {:?}",
+            text_of(status)
+        );
+        assert!(fixture::height(fixture::child_rect(dialog.native(), STATUS_ID)) > 0);
+        let enabled = |id| dialog_native::user32::is_window_enabled(item(dialog.native(), id));
+        assert!(!enabled(OPEN_REPORT_ID), "there is no report yet");
+        assert!(enabled(OPEN_FOLDER_ID), "the results folder exists before a run");
         dialog.native().close();
         destroy_owner(owner);
     });

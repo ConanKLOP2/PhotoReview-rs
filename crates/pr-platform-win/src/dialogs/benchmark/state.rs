@@ -17,7 +17,7 @@ use pr_app::coordinators::zoom_detail::BackgroundRunner;
 use pr_app::presenters::benchmark::{
     BenchmarkFileScan, BenchmarkPresenter, BenchmarkSessionFactory, BenchmarkSummarySave,
 };
-use pr_app::presenters::benchmark_presentation::BenchmarkResultRow;
+use pr_app::presenters::benchmark_presentation::{BenchmarkResultRow, empty_results_hint};
 use pr_app::presenters::settings_field_map::FieldContext;
 use pr_l10n::localizer::{CurrentChangedSubscription, Localizer};
 
@@ -223,6 +223,8 @@ pub struct BenchmarkContent {
     pub(super) open_in_explorer: OpenInExplorerFn,
     /// C# `_textsApplied`: `OnInitialized` ran to its end.
     pub(super) texts_applied: Cell<bool>,
+    /// Rust-only: the status line shows the "no results yet" hint (cleared by the first status of the presenter).
+    pub(super) hint_shown: Cell<bool>,
     /// C# `_sortColumn` / `_sortDirection`: `(-1, 0)` = the presenter's order.
     pub(super) sort: Cell<(i32, i32)>,
     /// C# `_languageHandler` subscription: dropping it unsubscribes.
@@ -265,6 +267,7 @@ impl BenchmarkContent {
             pick_folder,
             open_in_explorer,
             texts_applied: Cell::new(false),
+            hint_shown: Cell::new(false),
             sort: Cell::new((-1, 0)),
             language: RefCell::new(None),
             layout: LayoutState::default(),
@@ -338,6 +341,19 @@ impl BenchmarkContent {
         if self.run.rows_dirty.replace(false) {
             self.sync_rows(dialog);
         }
+        self.update_report_button(dialog);
+    }
+
+    /// Rust-only (PARITY `D-ui-benchmark-empty-state`; the C# button is always enabled and does nothing without a report): "Open latest report" is enabled
+    /// only while there is a report. "Open results folder" stays enabled (the folder exists before a run).
+    fn update_report_button(&self, dialog: &NativeDialog) {
+        let button = dialog.item(super::layout::OPEN_REPORT_ID);
+        if button == 0 {
+            return;
+        }
+        if let Ok(presenter) = self.presenter.try_borrow() {
+            crate::win32::dialog_native::user32::enable_window(button, presenter.last_report_path().is_some());
+        }
     }
 
     /// C# `SortBy(column)`: `sort = next_sort(sort, column)`; `dialog.set_list_view_sort(RESULTS_ID, column, direction)`; `sync_rows`.
@@ -385,6 +401,9 @@ impl BenchmarkContent {
             presenter.notify_language_changed(&mut view);
         }
         self.flush_view_effects(dialog);
+        if self.hint_shown.get() {
+            dialog.set_item_text(STATUS_ID, empty_results_hint(Localizer::current().code()));
+        }
         let _ = crate::win32::dialog_native::user32::invalidate_rect(dialog.item(PROFILES_ID), None, true);
         dialog.run_layout();
     }
@@ -510,6 +529,10 @@ impl DialogContent for BenchmarkContent {
         });
         *self.language.borrow_mut() = Some(subscription);
         self.texts_applied.set(true);
+        // Rust-only: the empty state (the first layout measures the line).
+        dialog.set_item_text(STATUS_ID, empty_results_hint(texts.code()));
+        self.hint_shown.set(true);
+        self.update_report_button(dialog);
     }
 
     /// C# `OnClosed()`: drop the language subscription; `run.hwnd.store(0)`; `presenter.try_borrow_mut()` then `close()` (cancels a run in flight; never a Fail row).

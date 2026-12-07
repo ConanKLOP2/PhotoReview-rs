@@ -281,7 +281,10 @@ impl DialogContent for RenamePromptContent {
     }
 
     /// C# `OnInitialized()`: the stem in the box, all of it selected, then a first validation.
+    /// Rust-only (PARITY `D-ui-prompt-text-start`): the controls are laid out first, so the stem is not set into a 0x0 box (which leaves it scrolled to its end).
     fn on_initialized(&self, dialog: &NativeDialog) {
+        let (width, height) = preferred_client_size(dialog, false);
+        self.layout_controls(dialog, width, height);
         dialog.set_item_text(EDIT_ID, &self.request.initial_name);
         let edit = dialog.item(EDIT_ID);
         if edit != 0 {

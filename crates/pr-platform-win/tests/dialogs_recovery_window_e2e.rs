@@ -251,3 +251,50 @@ fn the_details_box_shows_its_scroll_bar_only_while_the_text_overflows() {
         dialog.close();
     });
 }
+
+// Rust-only (PARITY D-ui-recovery-path-box; C# measures the path with plain word wrap, which cannot break a path, and gives the box one line).
+#[test]
+#[ignore = "native: needs desktop"]
+fn a_long_path_is_shown_whole_in_its_box() {
+    use pr_platform_win::win32::{api::user32, dialog_native};
+
+    desktop::on_sta(|| {
+        let _styles = desktop::activate_visual_styles();
+        let mut entry = fixture::entry("e1");
+        entry.source = r"C:\Users\Photographer\Pictures\Wedding_2026_Session_0_Final_Selects_Retouched\IMG_0042_edit_final_v3_export_for_print_and_web.JPG".to_owned();
+        entry.destination = Some(entry.source.replace("Pictures", "Archive"));
+        let dialog = RecoveryDialog::new(
+            vec![entry.clone()],
+            fixture::options(),
+            fixture::services(),
+            RecoveryDialogSeams {
+                messages: Some(fixture::FakeMessages::yes()),
+                auto_check: false,
+                ..Default::default()
+            },
+            None,
+        );
+        dialog.show_modeless(0, None, None).unwrap();
+        dialog.select_rows(&[0]);
+        let native = dialog.native();
+        for (id, path) in [
+            (SOURCE_PATH_ID, entry.source.clone()),
+            (DESTINATION_PATH_ID, entry.destination.clone().unwrap()),
+        ] {
+            let edit = native.item(id);
+            assert_eq!(desktop::text_of(edit), path);
+            let last = path.encode_utf16().count() - 1;
+            // SAFETY: EM_POSFROMCHAR takes a scalar character index and returns the packed client position.
+            let position = unsafe { dialog_native::user32::send_message(edit, 0x00d6, last, 0) };
+            let y = i32::from((position as u32 >> 16) as u16 as i16);
+            let client = user32::get_client_rect(edit).unwrap();
+            assert!(
+                y >= 0 && y + native.line_height() <= client.bottom,
+                "control {id}: the last character is at y {y}, line {} in a box {} high",
+                native.line_height(),
+                client.bottom
+            );
+        }
+        dialog.close();
+    });
+}

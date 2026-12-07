@@ -360,11 +360,28 @@ pub fn layout_details(
         base.place(ERROR_ID, x, y, width, eh);
         y = y.wrapping_add(eh).wrapping_add(base.dy(6));
     }
+    // Rust-only: what the path boxes may take, so that a grown box never pushes the details box (at least `dy(30)`) under the buttons.
+    let max_path_height = {
+        let groups = i32::from(details.source_visible) + i32::from(details.destination_visible);
+        let no_destination = if details.no_destination_visible {
+            base.measure_item_height(NO_DESTINATION_ID, width)
+                .wrapping_add(base.dy(6))
+        } else {
+            0
+        };
+        let overhead = lh.wrapping_add(base.dy(3)).wrapping_add(base.dy(8));
+        let free = bottom
+            .wrapping_sub(y)
+            .wrapping_sub(no_destination)
+            .wrapping_sub(base.dy(30))
+            .wrapping_sub(overhead.wrapping_mul(groups));
+        free / groups.max(1)
+    };
     if details.source_visible {
-        y = place_path_group(base, x, y, width, SOURCE_GROUP);
+        y = place_path_group_within(base, x, y, width, SOURCE_GROUP, max_path_height);
     }
     if details.destination_visible {
-        y = place_path_group(base, x, y, width, DESTINATION_GROUP);
+        y = place_path_group_within(base, x, y, width, DESTINATION_GROUP, max_path_height);
     }
     if details.no_destination_visible {
         let nh = base.measure_item_height(NO_DESTINATION_ID, width);
@@ -377,6 +394,19 @@ pub fn layout_details(
 /// C# `PlacePathGroup(x, y, width, ...)` (lines 967-985): returns the next `y`. The path box height is `min(max(wrapped + Dy(4), FieldHeight), 6 * LineHeight
 /// + Dy(4))` (NOT `i32::clamp`: it panics when `min > max`, R0003; C# `Math.Clamp` would throw too, but the bounds can not cross by construction).
 pub fn place_path_group(base: &dyn RecoveryLayoutBase, x: i32, y: i32, width: i32, ids: PathGroupIds) -> i32 {
+    place_path_group_within(base, x, y, width, ids, i32::MAX)
+}
+
+/// [`place_path_group`] with a limit for the path box (`max_height`, never below one field). Rust-only (PARITY `D-ui-recovery-path-box`): `wrapped` is the
+/// height of the lines the EDIT itself makes; the C# measure cannot break a path, so its box is one line high and the rest of the path is cut off.
+fn place_path_group_within(
+    base: &dyn RecoveryLayoutBase,
+    x: i32,
+    y: i32,
+    width: i32,
+    ids: PathGroupIds,
+    max_height: i32,
+) -> i32 {
     let title_width = base.measure_text_width(&base.get_item_text(ids.title));
     let gap = base.dx(4);
     let title_h = base.line_height();
@@ -397,9 +427,11 @@ pub fn place_path_group(base: &dyn RecoveryLayoutBase, x: i32, y: i32, width: i3
             .wrapping_sub(buttons_w.wrapping_mul(2))
             .wrapping_sub(gap.wrapping_mul(2)),
     );
-    let wrapped = base.measure_text_height(&base.get_item_text(ids.path), path_w.wrapping_sub(base.dx(6)).max(1));
-    let path_h = (wrapped.wrapping_add(base.dy(4)).max(super::layout::field_height(base)))
-        .min(base.line_height().wrapping_mul(6).wrapping_add(base.dy(4)));
+    let wrapped = base.edit_text_height(ids.path, path_w);
+    let field = super::layout::field_height(base);
+    let path_h = (wrapped.wrapping_add(base.dy(4)).max(field))
+        .min(base.line_height().wrapping_mul(6).wrapping_add(base.dy(4)))
+        .min(max_height.max(field));
     base.place(ids.path, x, py, path_w, path_h);
     base.place(
         ids.copy,

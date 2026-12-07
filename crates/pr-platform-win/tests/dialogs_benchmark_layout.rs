@@ -47,7 +47,7 @@ fn layout_plan_matches_the_worked_example() {
     assert_eq!(p.status_height, 0);
     assert_eq!(p.button_row, ButtonRowPlan { client_width: 780, right_margin: 15, top: 578, height: 26, ids: vec![OPEN_REPORT_ID, OPEN_FOLDER_ID, CLOSE_ID] });
     assert_eq!(p.placements.last().map(|x| (x.id, x.x, x.y, x.width, x.height)), Some((RESULTS_ID, 15, 390, 750, 173)));
-    assert_eq!(p.column_widths, [24, 178, 81, 93, 48, 54, 54, 54, 54, 89]);
+    assert_eq!(p.column_widths, [24, 170, 81, 93, 60, 54, 54, 54, 54, 85]);
 }
 
 #[test]
@@ -281,4 +281,13 @@ fn every_benchmark_layout_case_matches_the_csharp_golden() {
             kind => panic!("unhandled golden case: {kind}"),
         }
     }
+}
+
+// Rust-only (PARITY D-ui-benchmark-columns): the list of the minimum window (380 units) takes the compact columns, so nothing overflows.
+#[test]
+fn a_narrow_grid_uses_compact_columns_that_fit_beside_the_scroll_bar() {
+    let m = Measure { status: String::new() };
+    let widths = column_widths(&m, m.dx(380));
+    assert_eq!(widths, [21, 93, 78, 69, 60, 42, 42, 42, 42, 60]);
+    assert!(widths.iter().sum::<i32>() <= m.dx(380) - m.dx(14));
 }

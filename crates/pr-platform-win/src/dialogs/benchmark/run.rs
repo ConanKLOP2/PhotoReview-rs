@@ -195,6 +195,7 @@ impl BenchmarkView for DialogView<'_> {
         if self.dialog.hwnd() == 0 {
             return;
         }
+        self.content.hint_shown.set(false);
         self.dialog.set_item_text(super::layout::STATUS_ID, text);
         let width = self.dialog.current_client_size().0;
         let height = status_line_height(self.dialog, text, width, super::layout::margin(self.dialog));

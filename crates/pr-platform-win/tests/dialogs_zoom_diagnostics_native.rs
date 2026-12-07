@@ -59,3 +59,27 @@ fn diagnostics_close_returns_cancel() {
         assert_eq!(dialog.native().hwnd(), 0);
     });
 }
+
+// Rust-only (PARITY D-ui-zoom-error-border): a refused value marks the box; typing removes the mark.
+#[test]
+#[ignore = "native: needs desktop"]
+fn a_refused_value_marks_the_box_until_it_is_edited() {
+    use pr_platform_win::win32::dialog_chrome::get_prop;
+    on_sta(|| {
+        let _styles = activate_visual_styles();
+        let dialog = ZoomPromptDialog::new(150, None);
+        show_on_owner(dialog.native(), |d, _| {
+            let edit = d.item(EDIT_ID);
+            let marked = || get_prop(edit, "PhotoReviewRs.ErrorBorder") != 0;
+            assert!(!marked(), "no mark before Apply");
+            set_text(d, EDIT_ID, "99999999999");
+            command(d, APPLY_ID, 0);
+            assert!(!d.is_closed());
+            assert!(marked(), "the refused value marks the box");
+            set_text(d, EDIT_ID, "200");
+            assert!(!marked(), "an edit removes the mark");
+            command(d, ID_CANCEL, 0);
+        })
+        .expect("show zoom prompt");
+    });
+}

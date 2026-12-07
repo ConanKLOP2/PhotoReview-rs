@@ -42,6 +42,9 @@ pub struct ListDialogContent {
     pub initial_height_dlu: i32,
     /// W9-E3, C# `InitialSelectedIndex` (default `-1`): the line selected when the dialog opens; `>= 0` also makes Confirm require a selection (a choice list).
     pub initial_selected_index: i32,
+    /// Rust-only (PARITY `D-ui-batch-review-columns`): the lines are tab-separated columns (batch review only). Not detected from the text: a skipped-file
+    /// reason or an editor name that holds a tab must not change its list.
+    pub tabbed_columns: bool,
 }
 
 impl ListDialogContent {
@@ -60,11 +63,12 @@ impl ListDialogContent {
             initial_width_dlu: 470,
             initial_height_dlu: 205,
             initial_selected_index: -1,
+            tabbed_columns: false,
         }
     }
 
     /// C# `ForBatchReview(items)`: title and heading `batchReview.title`, intro `BatchReviewPresenter::summary(items.len())` in `Dark.TextSecondary`, lines
-    /// `BatchReviewPresenter::build_lines`, confirm `batchReview.confirm`, cancel `common.cancel`, 470 x 280 dialog units (WPF `BatchReviewWindow`, 720 x 560).
+    /// `BatchReviewPresenter::build_column_line` (Rust-only: tab-separated columns), confirm `batchReview.confirm`, cancel `common.cancel`, 470 x 280 dialog units (WPF `BatchReviewWindow`, 720 x 560).
     pub fn for_batch_review(items: &[BatchReviewItem], localizer: &Localizer, numbers: &dyn NumberFormatting) -> Self {
         let title = localizer.get(BATCH_REVIEW_TITLE);
         Self {
@@ -72,12 +76,16 @@ impl ListDialogContent {
             heading: Some(title),
             intro: Some(BatchReviewPresenter::summary(items.len() as i64, localizer)),
             intro_color_key: "Dark.TextSecondary",
-            lines: BatchReviewPresenter::build_lines(items, localizer, numbers),
+            lines: items
+                .iter()
+                .map(|item| BatchReviewPresenter::build_column_line(item, localizer, numbers))
+                .collect(),
             confirm_text: Some(localizer.get(BATCH_REVIEW_CONFIRM)),
             cancel_text: localizer.get(COMMON_CANCEL),
             initial_width_dlu: 470,
             initial_height_dlu: 280,
             initial_selected_index: -1,
+            tabbed_columns: true,
         }
     }
 
@@ -95,7 +103,42 @@ impl ListDialogContent {
             initial_width_dlu: 260,
             initial_height_dlu: 150,
             initial_selected_index: selected,
+            tabbed_columns: false,
         }
+    }
+}
+
+/// `LBS_USETABSTOPS`: the list box expands tabs.
+pub const LBS_USETABSTOPS: u32 = 0x0080;
+
+/// Where the columns of a tab-separated list start and how wide its widest line is (Rust-only, PARITY `D-ui-batch-review-columns`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ColumnStops {
+    /// The two tab stops for `LB_SETTABSTOPS`, in the list's dialog units.
+    pub units: [i32; 2],
+    /// The horizontal extent in pixels.
+    pub extent: i32,
+}
+
+/// The stops of `lines` (`name<TAB>size<TAB>path`): each column starts after the widest text before it plus `dx(8)`; `units = ceil(px * 400 / dx(400))`
+/// (400 dialog units are 100 average characters, so the conversion loses nothing). The extent is the second column's start plus the widest rest plus `dx(8)`.
+pub fn column_stops(lines: &[String], dx: &dyn Fn(i32) -> i32, measure: &dyn Fn(&str) -> i32) -> ColumnStops {
+    let mut widest = [0i32; 3];
+    for line in lines {
+        for (column, text) in line.splitn(3, '\t').enumerate() {
+            widest[column] = widest[column].max(measure(text));
+        }
+    }
+    let gap = dx(8);
+    let per_400 = i64::from(dx(400).max(1));
+    let to_units = |px: i32| i32::try_from((i64::from(px) * 400 + per_400 - 1) / per_400).unwrap_or(i32::MAX);
+    let first = to_units(widest[0].saturating_add(gap));
+    let second = first.saturating_add(to_units(widest[1].saturating_add(gap)));
+    // The pixel position Windows gives a stop, rounded up.
+    let second_px = i32::try_from((i64::from(second) * per_400 + 399) / 400).unwrap_or(i32::MAX);
+    ColumnStops {
+        units: [first, second],
+        extent: second_px.saturating_add(widest[2]).saturating_add(gap),
     }
 }
 
@@ -139,6 +182,8 @@ pub struct ListDialog {
     content: ListDialogContent,
     items: Vec<DialogItem>,
     selected_index: Cell<i32>,
+    /// `dx(400)` the tab stops were computed with (`0` = never): recomputed only when the font scale changes.
+    stops_scale: Cell<i32>,
 }
 
 impl ListDialog {
@@ -149,6 +194,7 @@ impl ListDialog {
             content,
             items,
             selected_index: Cell::new(-1),
+            stops_scale: Cell::new(0),
         }
     }
 
@@ -189,12 +235,13 @@ impl ListDialog {
                 DIALOG_STYLE_CHILD | SS_NOPREFIX,
             ));
         }
+        let tabs = if content.tabbed_columns { LBS_USETABSTOPS } else { 0 };
         items.push(
             DialogItem::new(
                 DialogControlClass::ListBox,
                 LIST_ID,
                 "",
-                DIALOG_STYLE_CHILD | WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
+                DIALOG_STYLE_CHILD | WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | tabs,
             )
             .with_ex_style(WS_EX_CLIENTEDGE),
         );
@@ -301,6 +348,7 @@ impl ListDialog {
                 0,
             )
         };
+        self.apply_column_stops(base);
         let selected = self.content.initial_selected_index;
         if selected >= 0 && (selected as usize) < count {
             // SAFETY: LB_SETCURSEL takes a validated scalar list index and no pointers.
@@ -313,6 +361,27 @@ impl ListDialog {
                 );
             }
         }
+    }
+
+    /// Rust-only: the tab stops and the horizontal extent of a column list, from `on_initialized` and again from `layout_controls` after a DPI change.
+    fn apply_column_stops(&self, base: &dyn ListDialogBase) {
+        use crate::win32::dialog_native::user32::{invalidate_rect, send_message};
+        const LB_SETTABSTOPS: u32 = 0x0192;
+        const LB_SETHORIZONTALEXTENT: u32 = 0x0194;
+        let list = base.item(LIST_ID);
+        let scale = base.dx(400);
+        if !self.content.tabbed_columns || list == 0 || self.stops_scale.get() == scale {
+            return;
+        }
+        self.stops_scale.set(scale);
+        let stops = column_stops(&self.content.lines, &|units| base.dx(units), &|text| {
+            base.measure_text_width(text)
+        });
+        // SAFETY: LB_SETTABSTOPS reads two `i32` from the live local array during this synchronous call.
+        let _ = unsafe { send_message(list, LB_SETTABSTOPS, 2, stops.units.as_ptr() as isize) };
+        // SAFETY: LB_SETHORIZONTALEXTENT carries a scalar pixel width.
+        let _ = unsafe { send_message(list, LB_SETHORIZONTALEXTENT, stops.extent.max(0) as usize, 0) };
+        let _ = invalidate_rect(list, None, true);
     }
 
     /// C# `PreferredClientSize()`: `(dx(initial_width_dlu), dy(initial_height_dlu))`.
@@ -363,6 +432,7 @@ impl ListDialog {
         let button_top = client_height.saturating_sub(margin_y).saturating_sub(button_height);
         let list_height = base.dy(20).max(button_top.saturating_sub(base.dy(6)).saturating_sub(y));
         base.place(LIST_ID, margin_x, y, width, list_height);
+        self.apply_column_stops(base);
         if self.content.confirm_text.is_some() {
             base.place_button_row(
                 client_width,

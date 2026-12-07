@@ -16,6 +16,7 @@ use pr_app::presenters::secondary::ClickZoomCustomPresenter;
 
 use super::native::chrome::NativeDialogChrome;
 use super::native::dialog::{DialogContent, ID_CANCEL, ID_OK, NativeDialog};
+use super::native::painter::frame::ERROR_BORDER_PROP;
 use super::native::template::DialogItem;
 
 /// C# `DialogStyles.Child` (`WS_CHILD | WS_VISIBLE`), declared in `ZoomPromptDialog.cs`; it lives in `native::template` (D-W8B5-203) and is re-exported here under
@@ -362,6 +363,26 @@ impl DialogContent for ZoomPromptContent {
         }
     }
 
+    /// Rust-only: the first edit after a refusal removes the mark of the box (the error line stays, as in C#). Handled `EN_CHANGE` only.
+    fn on_command(&self, dialog: &NativeDialog, id: i32, notification: i32) -> bool {
+        if id != EDIT_ID || notification != crate::win32::dialog_native::EN_CHANGE {
+            return false;
+        }
+        let hwnd = dialog.item(EDIT_ID);
+        if hwnd != 0 && crate::win32::dialog_chrome::remove_prop(hwnd, ERROR_BORDER_PROP) != 0 {
+            super::native::edit_centering::refresh(hwnd);
+        }
+        true
+    }
+
+    /// A window property must be removed before its window goes.
+    fn on_closed(&self, dialog: &NativeDialog) {
+        let hwnd = dialog.item(EDIT_ID);
+        if hwnd != 0 {
+            let _ = crate::win32::dialog_chrome::remove_prop(hwnd, ERROR_BORDER_PROP);
+        }
+    }
+
     /// C# `OnOk()`: `text = dialog.get_item_text(EDIT_ID)`; `presenter.try_accept(&Localizer::current(), Some(&text))`. `Err(message)`: remember it as the error
     /// message, `error_visible = true`, `set_item_text(ERROR_ID, message)`, `show_item(ERROR_ID, true)`, `(w, h) = preferred_client_size(dialog)`,
     /// `resize_client(w, h)`, `run_layout()`, then focus the box (`set_focus`) and select its text again; return `false` (stay open). `Ok`: `value =
@@ -389,6 +410,9 @@ impl DialogContent for ZoomPromptContent {
                 dialog.run_layout();
                 let hwnd = dialog.item(EDIT_ID);
                 if hwnd != 0 {
+                    // Rust-only: mark the box itself, not only the line under it.
+                    crate::win32::dialog_chrome::set_prop(hwnd, ERROR_BORDER_PROP, 1);
+                    super::native::edit_centering::refresh(hwnd);
                     // SAFETY: EM_SETSEL takes integer indices and does not dereference lParam.
                     unsafe {
                         crate::win32::dialog_native::user32::set_focus(hwnd);
