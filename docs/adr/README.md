@@ -45,3 +45,4 @@ Each file states its status in its first lines. "PROPOSED-DECISIONS" is `docs/PR
 | [`ADR-D-2026-12-05-external-editor-picker-failure.md`](ADR-D-2026-12-05-external-editor-picker-failure.md) | Proposed, acted on (2026-12-05, no user confirmation yet) | P-488; PARITY row `D-external-editor-picker-failure` |
 | [`ADR-D-2026-12-05-number-culture-nls.md`](ADR-D-2026-12-05-number-culture-nls.md) | Proposed, acted on (2026-12-05, no user confirmation yet) | P-489; PARITY row `D-number-culture-nls` |
 | [`ADR-D-2026-12-07-ui-review-contrast.md`](ADR-D-2026-12-07-ui-review-contrast.md) | Proposed, acted on (2026-12-07, no user confirmation of the values yet) | P-493, P-494; PARITY rows `D-ui-list-row-readability`, `X-ios-theme-contrast` |
+| [`ADR-D-2026-12-07-dialog-scroll-bar-theme.md`](ADR-D-2026-12-07-dialog-scroll-bar-theme.md) | Proposed, acted on (2026-12-07, no user confirmation yet) | P-493, P-494; PARITY row `X-dialogs-scrollbar-theme` |

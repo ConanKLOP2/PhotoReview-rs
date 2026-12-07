@@ -391,7 +391,10 @@ fn painter_is_attached_to_every_control_class_it_draws_and_not_to_static_labels(
             !Painter::is_attached(label),
             "a static label is coloured by WM_CTLCOLORSTATIC, not painted"
         );
-        assert!(!Painter::is_attached(scroll), "scroll bars keep the classic look");
+        assert!(
+            !Painter::is_attached(scroll),
+            "scroll bars have no hand painter; the scroll theme of the chrome draws them"
+        );
         // SAFETY: LVM_GETHEADER takes no parameters.
         let header = unsafe { send_message(list_view, 0x101F, 0, 0) };
         assert!(

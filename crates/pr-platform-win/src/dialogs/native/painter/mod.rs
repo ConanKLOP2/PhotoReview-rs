@@ -5,7 +5,8 @@
 //! palette through a window subclass (`SetWindowSubclass`): buttons, check boxes, radio buttons, group boxes, the closed part of a combo box, progress bars,
 //! trackbars and etched lines are painted whole on `WM_PAINT` (double buffered), edit boxes, list boxes and list views only get a flat border
 //! (`WM_NCPAINT`, `WM_PRINT`), the header of a list view gets its right-hand filler repainted, and a subclass of the DIALOG corrects the selected-row colours
-//! of the list views (`NM_CUSTOMDRAW`). Nothing here depends on the system theme, nor on an undocumented uxtheme ordinal.
+//! of the list views (`NM_CUSTOMDRAW`). Nothing here depends on the system theme, nor on an undocumented uxtheme ordinal; the one exception to "no theme" is the
+//! scroll bar theme that `DarkDialogChrome` applies (`chrome::scroll_theme_for`, Rust-only).
 //!
 //! The C# class is one static class; the Rust twin is split by C# line ranges (D-W8B5-401, D-W8B5-402):
 //!

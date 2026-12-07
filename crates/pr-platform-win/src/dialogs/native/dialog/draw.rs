@@ -32,6 +32,9 @@ pub(super) struct DrawState {
     /// Rust-only: the `COLORREF` each brush was made from; a theme change makes the next `WM_CTLCOLOR*` rebuild the brush (see `current_brush`).
     pub(super) window_brush_color: Cell<u32>,
     pub(super) input_brush_color: Cell<u32>,
+    /// Rust-only: the brush behind a themed scroll bar control (`NativeDialogChrome::scroll_track_color`) and its colour; made on first use.
+    pub(super) scroll_brush: Cell<Hgdi>,
+    pub(super) scroll_brush_color: Cell<u32>,
     /// Rust-only: the registration with `pr_app::theme::on_changed` that posts [`WM_THEME_CHANGED`] to the dialog; dropped when the dialog is torn down.
     pub(super) theme_subscription: RefCell<Option<pr_app::theme::ChangeSubscription>>,
 }
@@ -48,6 +51,8 @@ impl DrawState {
             input_brush: Cell::new(0),
             window_brush_color: Cell::new(0),
             input_brush_color: Cell::new(0),
+            scroll_brush: Cell::new(0),
+            scroll_brush_color: Cell::new(0),
             theme_subscription: RefCell::new(None),
         }
     }
@@ -135,7 +140,7 @@ impl NativeDialog {
         }));
     }
 
-    /// Rust-only: `WM_THEME_CHANGED`: the tooltip takes the colours of the new theme, the content may re-apply the colours it set by message (list view
+    /// Rust-only: `WM_THEME_CHANGED`: the tooltip takes the colours of the new theme, the scroll bars take its theme, the content may re-apply the colours it set by message (list view
     /// grids), the title bar follows the theme and the whole window tree is repainted (the hand painter and the `WM_CTLCOLOR*` answers read the palette at
     /// paint time; the brushes are rebuilt by `current_brush`).
     pub(super) fn on_theme_changed(&self) {
@@ -144,6 +149,9 @@ impl NativeDialog {
             return;
         }
         self.apply_tooltip_colors();
+        // A copy: `SetWindowTheme` sends messages, so no borrow may be held across it.
+        let controls = self.inner.controls.chrome_controls.borrow().clone();
+        self.inner.chrome.retheme_scroll_bars(&controls);
         self.inner.content.on_theme_changed(self);
         let _ = crate::host::main_window::windowing::apply_title_bar(hwnd, None);
         redraw_tree(hwnd);
@@ -227,6 +235,12 @@ impl NativeDialog {
         let kind = ctl_color_kind(message, is_edit)?;
         let dc = wparam as Hdc;
         let draw = &self.inner.draw;
+        if message == dialog_native::WM_CTLCOLORSCROLLBAR
+            && let Some(track) = self.inner.chrome.scroll_track_color()
+        {
+            dialog_native::gdi32::set_bk_color(dc, track);
+            return Some(Self::current_brush(&draw.scroll_brush, &draw.scroll_brush_color, track) as Lresult);
+        }
         let window_brush = Self::current_brush(&draw.window_brush, &draw.window_brush_color, DialogColors::window());
         let input_brush = Self::current_brush(&draw.input_brush, &draw.input_brush_color, DialogColors::input());
         let brush = match kind {

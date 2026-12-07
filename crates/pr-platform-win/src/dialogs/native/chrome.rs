@@ -5,6 +5,12 @@
 //! the `Dark.*` palette by the chrome painter (W8-18l..18n). The dialog background, static text and edit boxes are coloured by the `WM_CTLCOLOR*` answers of the
 //! dialog itself (W8-18h..18k). Never fails: a missing function leaves the classic look.
 //!
+//! Rust-only difference (PARITY `X-dialogs-scrollbar-theme`, ADR-D-2026-12-07-dialog-scroll-bar-theme): the controls that own a scroll bar (and the drop-down list
+//! of a combo box) are NOT left classic: they get the documented-name theme of [`scroll_theme_for`] (`DarkMode_Explorer` for the dark themes, `Explorer` for iOS
+//! light) so the scroll bar matches the dialog. The control body is still coloured by `WM_CTLCOLOR*`, owner draw or `LVM_SETBKCOLOR` (a list view is guarded so that only its scroll bars take the theme,
+//! [`ChromeOs::keep_list_view_body`]). In high-contrast mode, and
+//! with a `ChromeOs` whose `scroll_theme` is `None`, every call is the C# one.
+//!
 //! Three C# items: `INativeDialogChrome` (trait `NativeDialogChrome`), `DialogColors` (COLORREFs of the dark palette) and `DarkDialogChrome`.
 //!
 //! Seams (D-W8B5-202): the C# `DarkDialogChrome` calls the static `NativeDialogChromePainter` and three OS helpers. Rust cannot name the painter (W8-18l, a later
@@ -14,6 +20,7 @@ use std::fmt;
 use std::rc::Rc;
 
 use super::template::DialogControlClass;
+use crate::win32::comctl::common_controls::{def_subclass_proc, remove_window_subclass, set_window_subclass};
 use crate::win32::structs::Hwnd;
 
 /// A child control that was created (C# `DialogChromeControl(Hwnd, Class)`).
@@ -35,6 +42,17 @@ pub trait NativeDialogChrome {
     /// control theme and painter, never the title bar. The default calls `apply` (what the test recorder wants).
     fn apply_controls(&self, dialog: Hwnd, controls: &[DialogChromeControl]) {
         self.apply(dialog, controls)
+    }
+
+    /// Rust-only: the theme changed while the dialog is open: re-apply the scroll-bar theme of `controls` (never a painter, never the title bar). The default
+    /// does nothing.
+    fn retheme_scroll_bars(&self, controls: &[DialogChromeControl]) {
+        let _ = controls;
+    }
+
+    /// Rust-only: the `COLORREF` of the track of a themed scroll bar control now, for the `WM_CTLCOLORSCROLLBAR` brush; `None` = the C# window brush.
+    fn scroll_track_color(&self) -> Option<u32> {
+        None
     }
 }
 
@@ -160,6 +178,23 @@ pub trait ChromeOs {
 
     /// C# `User32.SendMessage(listView, LVM_GETHEADER, 0, 0)`: the header window of a list view, `0` when none.
     fn list_view_header(&self, list_view: Hwnd) -> Hwnd;
+
+    /// Rust-only: the `GWL_STYLE` of a control (`0` when unknown), for [`wants_scroll_theme`].
+    fn window_style(&self, hwnd: Hwnd) -> u32 {
+        let _ = hwnd;
+        0
+    }
+
+    /// Rust-only: the theme name for the scroll bars now, `None` = leave them classic (the C# behaviour, also the default of this trait).
+    fn scroll_theme(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Rust-only: makes a list view ignore later `WM_THEMECHANGED`, so a scroll theme set afterwards draws only its scroll bars and the body stays classic.
+    /// Called after the classic call and before the scroll theme. The default does nothing.
+    fn keep_list_view_body(&self, list_view: Hwnd) {
+        let _ = list_view;
+    }
 }
 
 /// The real `ChromeOs`: `host::main_window::windowing::apply_title_bar(dialog, None)`, `chrome::combo_list_window`, and `LVM_GETHEADER` through
@@ -176,6 +211,21 @@ impl ChromeOs for Win32ChromeOs {
         combo_list_window(combo)
     }
 
+    fn window_style(&self, hwnd: Hwnd) -> u32 {
+        crate::win32::api::user32::get_window_long_ptr(hwnd, crate::win32::messages::GWL_STYLE) as u32
+    }
+
+    fn scroll_theme(&self) -> Option<&'static str> {
+        scroll_theme_for(pr_app::theme::active(), crate::win32::high_contrast::is_high_contrast())
+    }
+
+    fn keep_list_view_body(&self, list_view: Hwnd) {
+        if list_view != 0 {
+            // SAFETY: `keep_body_proc` is a `'static` SUBCLASSPROC that uses no reference data and removes itself at `WM_NCDESTROY`.
+            let _ = unsafe { set_window_subclass(list_view, keep_body_proc, KEEP_BODY_SUBCLASS_ID, 0) };
+        }
+    }
+
     fn list_view_header(&self, list_view: Hwnd) -> Hwnd {
         if list_view == 0 {
             return 0;
@@ -190,6 +240,35 @@ impl ChromeOs for Win32ChromeOs {
             ) as Hwnd
         }
     }
+}
+
+/// The subclass id of [`keep_body_proc`] ("PRLV").
+const KEEP_BODY_SUBCLASS_ID: usize = 0x5052_4C56;
+
+/// Swallows `WM_THEMECHANGED` of a list view. `SetWindowTheme(DarkMode_Explorer / Explorer)` on a list view would otherwise restyle its whole body (column
+/// divider lines over the empty area, its own selection box instead of the `Dark.Selection` fill of the custom draw); the scroll bars are non-client and take
+/// the new theme anyway. The list view keeps the "no theme" state of the classic call made before.
+///
+/// # Safety
+/// Only the OS calls it, as the subclass procedure installed by `Win32ChromeOs::keep_list_view_body`.
+unsafe extern "system" fn keep_body_proc(
+    hwnd: Hwnd,
+    message: u32,
+    wparam: usize,
+    lparam: isize,
+    id: usize,
+    _ref_data: usize,
+) -> isize {
+    const WM_THEMECHANGED: u32 = 0x031A;
+    const WM_NCDESTROY: u32 = 0x0082;
+    if message == WM_THEMECHANGED {
+        return 0;
+    }
+    if message == WM_NCDESTROY {
+        remove_window_subclass(hwnd, keep_body_proc, id);
+    }
+    // SAFETY: called from a subclass procedure with its own message parameters.
+    unsafe { def_subclass_proc(hwnd, message, wparam, lparam) }
 }
 
 /// The drop-down list window of a combo box (`GetComboBoxInfo`, field `hwndList`), `0` for `combo == 0` or when the call fails. The single implementation:
@@ -218,6 +297,42 @@ pub fn theme_for(class: DialogControlClass) -> Option<&'static str> {
 pub fn theme_for_control(hwnd: Hwnd, class: DialogControlClass) -> Option<&'static str> {
     let _ = hwnd;
     theme_for(class)
+}
+
+/// Rust-only: the theme that draws the scroll bars of a dialog: `None` in high contrast (the system look must win), `DarkMode_Explorer` for the dark themes,
+/// `Explorer` for iOS light. Only documented `SetWindowTheme` is used with these names (no uxtheme ordinal); a Windows without `DarkMode_Explorer` keeps a
+/// light bar.
+pub fn scroll_theme_for(theme: pr_app::theme::Theme, high_contrast: bool) -> Option<&'static str> {
+    if high_contrast {
+        None
+    } else if theme.is_light() {
+        Some("Explorer")
+    } else {
+        Some("DarkMode_Explorer")
+    }
+}
+
+/// Rust-only: the track colour of the scroll bar that [`scroll_theme_for`] names (grey, so `COLORREF` and RGB agree). The themed `SCROLLBAR` control fills
+/// part of its track with the `WM_CTLCOLORSCROLLBAR` brush, so that brush must have this colour or the bar looks broken into pieces.
+pub fn scroll_track_color_for(theme_name: &str) -> u32 {
+    if theme_name == "Explorer" {
+        0x00F0_F0F0
+    } else {
+        0x0017_1717
+    }
+}
+
+/// Rust-only: whether a control owns a scroll bar that the theme of [`scroll_theme_for`] should draw. `ScrollBar`, `ListView` and `ListBox` always: a list box
+/// without `LBS_DISABLENOSCROLL` loses `WS_VSCROLL` at creation and gets it back only when the rows overflow, long after the chrome ran. An `Edit` when its
+/// style has `WS_VSCROLL` / `WS_HSCROLL`, or is multi-line with `ES_AUTOVSCROLL` (its bar may be hidden for now). Everything else: no.
+pub fn wants_scroll_theme(class: DialogControlClass, style: u32) -> bool {
+    const SCROLL_STYLES: u32 = 0x0020_0000 | 0x0010_0000; // WS_VSCROLL | WS_HSCROLL
+    const SCROLLING_EDIT: u32 = 0x0004 | 0x0040; // ES_MULTILINE | ES_AUTOVSCROLL
+    match class {
+        DialogControlClass::ScrollBar | DialogControlClass::ListView | DialogControlClass::ListBox => true,
+        DialogControlClass::Edit => style & SCROLL_STYLES != 0 || style & SCROLLING_EDIT == SCROLLING_EDIT,
+        _ => false,
+    }
 }
 
 /// C# `Action<nint, string, string?>`: `(control, sub_app_name, sub_id_list)` for `SetWindowTheme`. The default (`DarkDialogChrome::new`) is
@@ -255,6 +370,14 @@ impl fmt::Debug for DarkDialogChrome {
     }
 }
 
+impl DarkDialogChrome {
+    /// The scroll theme name when this control should get it, `None` = the classic (C#) call.
+    fn scroll_theme_of(&self, control: &DialogChromeControl) -> Option<&'static str> {
+        let name = self.os.scroll_theme()?;
+        wants_scroll_theme(control.class, self.os.window_style(control.hwnd)).then_some(name)
+    }
+}
+
 impl NativeDialogChrome for DarkDialogChrome {
     /// C# `Apply`: `os.apply_title_bar(dialog)`; `painter.attach_dialog(dialog)`; then the same as `apply_controls`.
     fn apply(&self, dialog: Hwnd, controls: &[DialogChromeControl]) {
@@ -269,15 +392,29 @@ impl NativeDialogChrome for DarkDialogChrome {
     fn apply_controls(&self, dialog: Hwnd, controls: &[DialogChromeControl]) {
         let _ = dialog;
         for control in controls {
-            if let Some(theme) = theme_for_control(control.hwnd, control.class) {
+            let scroll = self.scroll_theme_of(control);
+            // A list view gets the classic call first (it drops the theme data it opened at creation) and only then the guarded scroll theme.
+            let list_view = control.class == DialogControlClass::ListView;
+            if (scroll.is_none() || list_view)
+                && let Some(theme) = theme_for_control(control.hwnd, control.class)
+            {
                 (self.set_theme)(control.hwnd, theme, Some(theme));
+            }
+            if let Some(name) = scroll {
+                if list_view {
+                    self.os.keep_list_view_body(control.hwnd);
+                }
+                (self.set_theme)(control.hwnd, name, None);
             }
             let _ = self.painter.attach_control(control.hwnd, control.class);
             match control.class {
                 DialogControlClass::ComboBox => {
                     let list = self.os.combo_list_window(control.hwnd);
                     if list != 0 {
-                        (self.set_theme)(list, CLASSIC_THEME, Some(CLASSIC_THEME));
+                        match self.os.scroll_theme() {
+                            Some(name) => (self.set_theme)(list, name, None),
+                            None => (self.set_theme)(list, CLASSIC_THEME, Some(CLASSIC_THEME)),
+                        }
                     }
                 }
                 DialogControlClass::ListView => {
@@ -288,6 +425,34 @@ impl NativeDialogChrome for DarkDialogChrome {
                     }
                 }
                 _ => {}
+            }
+        }
+    }
+
+    fn scroll_track_color(&self) -> Option<u32> {
+        self.os.scroll_theme().map(scroll_track_color_for)
+    }
+
+    /// Per control that [`wants_scroll_theme`], and per combo drop-down list: the theme of `os.scroll_theme()`, or back to classic when it is now `None`.
+    /// Headers, buttons and the other controls are not touched.
+    fn retheme_scroll_bars(&self, controls: &[DialogChromeControl]) {
+        let name = self.os.scroll_theme();
+        let apply = |hwnd: Hwnd| match name {
+            Some(name) => (self.set_theme)(hwnd, name, None),
+            None => (self.set_theme)(hwnd, CLASSIC_THEME, Some(CLASSIC_THEME)),
+        };
+        for control in controls {
+            if control.class == DialogControlClass::ComboBox {
+                let list = self.os.combo_list_window(control.hwnd);
+                if list != 0 {
+                    apply(list);
+                }
+            } else if wants_scroll_theme(control.class, self.os.window_style(control.hwnd)) {
+                // Also for a list view that had no scroll theme yet (high contrast was on when the dialog opened).
+                if control.class == DialogControlClass::ListView && name.is_some() {
+                    self.os.keep_list_view_body(control.hwnd);
+                }
+                apply(control.hwnd);
             }
         }
     }

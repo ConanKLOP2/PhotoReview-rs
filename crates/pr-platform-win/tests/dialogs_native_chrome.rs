@@ -441,10 +441,38 @@ mod native {
         Window(hwnd)
     }
 
+    /// The real OS helpers without the Rust-only scroll theme: the C# call set.
+    struct CSharpOs;
+    impl ChromeOs for CSharpOs {
+        fn apply_title_bar(&self, dialog: Hwnd) -> bool {
+            Win32ChromeOs.apply_title_bar(dialog)
+        }
+        fn combo_list_window(&self, combo: Hwnd) -> Hwnd {
+            Win32ChromeOs.combo_list_window(combo)
+        }
+        fn list_view_header(&self, list_view: Hwnd) -> Hwnd {
+            Win32ChromeOs.list_view_header(list_view)
+        }
+    }
+
     #[test]
     #[ignore = "native: needs desktop"]
-    fn real_chrome_clears_the_theme_of_each_control_including_the_combo_drop_down_and_the_list_view_header_and_never_uses_dark_mode_themes()
-     {
+    fn without_the_scroll_theme_real_chrome_clears_the_theme_of_each_control_and_never_uses_dark_mode_themes() {
+        check_real_chrome(Rc::new(CSharpOs), None);
+    }
+
+    // Rust-only (PARITY X-dialogs-scrollbar-theme): the real OS helpers (ClassicDark): only the list view and the combo drop-down list get the dark scroll theme.
+    #[test]
+    #[ignore = "native: needs desktop"]
+    fn real_chrome_gives_the_scroll_theme_to_the_list_view_and_the_combo_drop_down_only() {
+        if pr_platform_win::win32::high_contrast::is_high_contrast() {
+            eprintln!("skipped: high contrast is on");
+            return;
+        }
+        check_real_chrome(Rc::new(Win32ChromeOs), Some("DarkMode_Explorer"));
+    }
+
+    fn check_real_chrome(os: Rc<dyn ChromeOs>, scroll: Option<&str>) {
         // C#: NativeControlsTests.RealChrome_ClearsTheThemeOfEachControlIncludingTheComboDropDownAndTheListViewHeader_AndNeverUsesDarkModeThemes
         // (a hidden owner with real children replaces the gallery dialog; the recorder replaces SetWindowTheme, the OS helpers are the real ones).
         // ICC_STANDARD_CLASSES needs a comctl32 v6 manifest, which a test exe has not: the three common classes are enough.
@@ -496,11 +524,8 @@ mod native {
             },
         ];
         let events = new_events();
-        let chrome = DarkDialogChrome::with_seams(
-            Rc::new(RecordingPainter(events.clone())),
-            theme_recorder(&events),
-            Rc::new(Win32ChromeOs),
-        );
+        let chrome =
+            DarkDialogChrome::with_seams(Rc::new(RecordingPainter(events.clone())), theme_recorder(&events), os);
         chrome.apply(owner.0, &controls);
         let themes: Vec<(Hwnd, String, Option<String>)> = events
             .borrow()
@@ -527,19 +552,19 @@ mod native {
             ("edit", edit.0),
         ] {
             let last = themes.iter().rev().find(|(h, _, _)| *h == hwnd);
-            assert_eq!(
-                last,
-                Some(&(hwnd, String::new(), Some(String::new()))),
-                "{name}: the last theme call clears the theme"
+            let expected = match scroll {
+                Some(theme) if name == "combo list" || name == "list view" => (hwnd, theme.to_owned(), None),
+                _ => (hwnd, String::new(), Some(String::new())),
+            };
+            assert_eq!(last, Some(&expected), "{name}: the last theme call");
+        }
+        if scroll.is_none() {
+            assert!(
+                themes.iter().all(|(_, app, ids)| !app.starts_with("DarkMode_")
+                    && !ids.as_deref().unwrap_or("").starts_with("DarkMode_")),
+                "{themes:?}"
             );
         }
-        assert!(
-            themes
-                .iter()
-                .all(|(_, app, ids)| !app.starts_with("DarkMode_")
-                    && !ids.as_deref().unwrap_or("").starts_with("DarkMode_")),
-            "{themes:?}"
-        );
         assert!(events.borrow().contains(&Event::Dialog(owner.0)));
         assert!(events.borrow().contains(&Event::Header(header)));
     }
@@ -591,4 +616,139 @@ fn high_contrast_query_does_not_panic_and_system_colours_are_readable() {
         pr_platform_win::win32::high_contrast::sys_color(5),
         pr_platform_win::win32::high_contrast::sys_color(8)
     );
+}
+
+// Rust-only (PARITY X-dialogs-scrollbar-theme): the scroll bar theme decisions.
+#[test]
+fn scroll_theme_follows_the_theme_and_high_contrast_turns_it_off() {
+    use pr_app::theme::Theme;
+    use pr_platform_win::dialogs::native::chrome::scroll_theme_for;
+    assert_eq!(scroll_theme_for(Theme::ClassicDark, false), Some("DarkMode_Explorer"));
+    assert_eq!(scroll_theme_for(Theme::IosDark, false), Some("DarkMode_Explorer"));
+    assert_eq!(scroll_theme_for(Theme::IosLight, false), Some("Explorer"));
+    for theme in Theme::ALL {
+        assert_eq!(scroll_theme_for(theme, true), None, "{theme:?}");
+    }
+}
+
+#[test]
+fn only_controls_with_a_scroll_bar_want_the_scroll_theme() {
+    use pr_platform_win::dialogs::native::chrome::wants_scroll_theme;
+    // A list box is created without WS_VSCROLL (the OS clears it until the rows overflow): the style must not decide.
+    for class in [C::ListBox, C::ListView, C::ScrollBar] {
+        assert!(wants_scroll_theme(class, 0), "{class:?}");
+    }
+    assert!(wants_scroll_theme(C::Edit, 0x0020_0000), "WS_VSCROLL");
+    assert!(wants_scroll_theme(C::Edit, 0x0010_0000), "WS_HSCROLL");
+    assert!(
+        wants_scroll_theme(C::Edit, 0x4 | 0x40),
+        "multi-line auto-scroll, bar hidden for now"
+    );
+    assert!(
+        !wants_scroll_theme(C::Edit, 0x4 | 0x800),
+        "multi-line read-only without auto-scroll"
+    );
+    assert!(!wants_scroll_theme(C::Edit, 0x40), "single line");
+    assert!(!wants_scroll_theme(C::Edit, 0x80), "single line");
+    for class in [C::Button, C::Static, C::Progress, C::Trackbar, C::ComboBox] {
+        assert!(!wants_scroll_theme(class, 0x0030_0044), "{class:?}");
+    }
+}
+
+/// `RecordingOs` plus a switchable scroll theme; every control reports style 0.
+struct ScrollOs {
+    inner: RecordingOs,
+    name: Rc<std::cell::Cell<Option<&'static str>>>,
+    kept: Rc<std::cell::RefCell<Vec<Hwnd>>>,
+}
+impl pr_platform_win::dialogs::native::chrome::ChromeOs for ScrollOs {
+    fn apply_title_bar(&self, hwnd: Hwnd) -> bool {
+        self.inner.apply_title_bar(hwnd)
+    }
+    fn combo_list_window(&self, hwnd: Hwnd) -> Hwnd {
+        self.inner.combo_list_window(hwnd)
+    }
+    fn list_view_header(&self, hwnd: Hwnd) -> Hwnd {
+        self.inner.list_view_header(hwnd)
+    }
+    fn scroll_theme(&self) -> Option<&'static str> {
+        self.name.get()
+    }
+    fn keep_list_view_body(&self, list_view: Hwnd) {
+        self.kept.borrow_mut().push(list_view);
+    }
+}
+
+#[test]
+fn apply_and_retheme_give_the_scroll_theme_to_the_scrolling_controls_only() {
+    let events = new_events();
+    let name = Rc::new(std::cell::Cell::new(Some("DarkMode_Explorer")));
+    let kept = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let chrome = DarkDialogChrome::with_seams(
+        Rc::new(RecordingPainter(events.clone())),
+        theme_recorder(&events),
+        Rc::new(ScrollOs {
+            inner: RecordingOs {
+                events: events.clone(),
+                combo_list: 77,
+                list_header: 88,
+            },
+            name: name.clone(),
+            kept: kept.clone(),
+        }),
+    );
+    let controls = [
+        (11, C::ListBox),
+        (12, C::ScrollBar),
+        (13, C::ListView),
+        (14, C::ComboBox),
+        (15, C::Button),
+    ]
+    .map(|(hwnd, class)| DialogChromeControl { hwnd, class });
+    let themes = || -> Vec<Event> {
+        let all = events
+            .borrow()
+            .iter()
+            .filter(|e| matches!(e, Event::Theme(..)))
+            .cloned()
+            .collect();
+        events.borrow_mut().clear();
+        all
+    };
+    let scrolled = |hwnd| Event::Theme(hwnd, "DarkMode_Explorer".to_owned(), None);
+    chrome.apply_controls(1, &controls);
+    assert_eq!(
+        themes(),
+        [
+            scrolled(11),
+            scrolled(12),
+            theme(13), // the list view drops its theme data first, then is guarded, then gets the scroll theme
+            scrolled(13),
+            theme(88),
+            theme(14),
+            scrolled(77),
+            theme(15)
+        ]
+    );
+
+    assert_eq!(*kept.borrow(), [13], "only the list view body is guarded");
+    assert_eq!(chrome.scroll_track_color(), Some(0x0017_1717));
+
+    name.set(Some("Explorer"));
+    assert_eq!(chrome.scroll_track_color(), Some(0x00F0_F0F0));
+    chrome.retheme_scroll_bars(&controls);
+    assert!(
+        !events
+            .borrow()
+            .iter()
+            .any(|e| matches!(e, Event::Control(..) | Event::Title(_) | Event::Header(_))),
+        "a retheme attaches no painter"
+    );
+    let light = |hwnd| Event::Theme(hwnd, "Explorer".to_owned(), None);
+    assert_eq!(themes(), [light(11), light(12), light(13), light(77)]);
+
+    name.set(None);
+    assert_eq!(chrome.scroll_track_color(), None, "classic: the window brush");
+    chrome.retheme_scroll_bars(&controls);
+    assert_eq!(themes(), [theme(11), theme(12), theme(13), theme(77)]);
 }

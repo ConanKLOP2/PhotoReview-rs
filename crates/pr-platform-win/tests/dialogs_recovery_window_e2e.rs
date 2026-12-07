@@ -3,6 +3,8 @@
 mod desktop;
 #[path = "common/dialogs_recovery_fixture.rs"]
 mod fixture;
+#[path = "common/dialogs_painter_fixture.rs"]
+mod painter;
 use pr_app::presenters::recovery_window::RecoveryChecker;
 use pr_core::file_actions::journal::DismissOutcome;
 use pr_core::file_actions::journal_line::JournalEntry;
@@ -178,5 +180,74 @@ fn removing_selected_entry_does_not_select_its_neighbour_and_refreshes_buttons()
         assert!(desktop::is_visible(dialog.native(), DETAILS_EMPTY_ID));
         dialog.close();
         desktop::destroy_owner(owner);
+    });
+}
+
+// Rust-only (PARITY X-dialogs-scrollbar-theme): the details box shows its scroll bar only when the text overflows (the C# box always shows it, disabled).
+#[test]
+#[ignore = "native: needs desktop"]
+fn the_details_box_shows_its_scroll_bar_only_while_the_text_overflows() {
+    use pr_platform_win::dialogs::native::dialog::draw::WM_THEME_CHANGED;
+    use pr_platform_win::win32::{api::user32, dialog_native};
+
+    desktop::on_sta(|| {
+        let _styles = desktop::activate_visual_styles();
+        let dialog = RecoveryDialog::new(
+            vec![fixture::entry("e1")],
+            fixture::options(),
+            fixture::services(),
+            RecoveryDialogSeams {
+                messages: Some(fixture::FakeMessages::yes()),
+                auto_check: false,
+                ..Default::default()
+            },
+            None,
+        );
+        // No owner: the pixel capture prints the top-level window, which must be the dialog itself.
+        dialog.show_modeless(0, None, None).unwrap();
+        dialog.select_rows(&[0]);
+        let native = dialog.native();
+        let edit = native.item(DETAILS_ID);
+        let has_bar = || user32::get_window_long_ptr(edit, -16) as u32 & 0x0020_0000 != 0;
+        let lay_out = |text: &str| {
+            native.set_item_text(DETAILS_ID, text);
+            native.run_layout();
+        };
+
+        lay_out("one line");
+        assert!(!has_bar(), "a short text needs no scroll bar");
+        // The theme is re-applied while the bar is hidden.
+        // SAFETY: the message carries no pointer; the window is live during the synchronous call.
+        unsafe { dialog_native::user32::send_message(native.hwnd(), WM_THEME_CHANGED, 0, 0) };
+
+        lay_out(&"line\r\n".repeat(300));
+        assert!(has_bar(), "300 lines overflow");
+        // SAFETY: no arguments.
+        if unsafe { windows::Win32::UI::Controls::IsAppThemed() }.as_bool() {
+            // The bar that was hidden during the theme change comes back with the dark theme.
+            painter::drain(native.hwnd());
+            let shot = painter::Shot::capture(native.hwnd());
+            let client = painter::client_on_screen(edit);
+            let track = shot.at(client.right + 4, client.top + (client.bottom - client.top) * 3 / 4);
+            assert!(painter::luminance(track) <= 0.12, "track #{track:06X}");
+        }
+        lay_out("one line");
+        assert!(!has_bar(), "hidden again");
+
+        // The same text on a tall and on a short window.
+        let frame = desktop::window_rect(native.hwnd());
+        let resize = |height: i32| {
+            user32::set_window_pos(native.hwnd(), 0, 0, 0, desktop::width(frame), height, 0x0016).unwrap();
+        };
+        let line = native.line_height();
+        let lines = desktop::height(desktop::window_rect(edit)) / line + 4;
+        lay_out(&"line\r\n".repeat(lines as usize));
+        assert!(has_bar(), "{lines} lines overflow the preferred size");
+        resize(desktop::height(frame) + 8 * line);
+        assert!(!has_bar(), "a taller window fits them");
+        resize(desktop::height(frame));
+        assert!(has_bar(), "and the old height overflows again");
+
+        dialog.close();
     });
 }

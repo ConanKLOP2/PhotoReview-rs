@@ -286,6 +286,7 @@ impl NativeDialog {
                 controls: layout::ControlsState {
                     children: RefCell::new(Vec::new()),
                     child_hosts: RefCell::new(Vec::new()),
+                    chrome_controls: RefCell::new(Vec::new()),
                 },
                 events: events::EventsState {
                     list_views: RefCell::new(Vec::new()),
@@ -302,6 +303,8 @@ impl NativeDialog {
                     input_brush: Cell::new(0),
                     window_brush_color: Cell::new(0),
                     input_brush_color: Cell::new(0),
+                    scroll_brush: Cell::new(0),
+                    scroll_brush_color: Cell::new(0),
                     theme_subscription: RefCell::new(None),
                 },
             }),
