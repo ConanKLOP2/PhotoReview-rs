@@ -288,6 +288,6 @@ fn every_benchmark_layout_case_matches_the_csharp_golden() {
 fn a_narrow_grid_uses_compact_columns_that_fit_beside_the_scroll_bar() {
     let m = Measure { status: String::new() };
     let widths = column_widths(&m, m.dx(380));
-    assert_eq!(widths, [21, 93, 78, 69, 60, 42, 42, 42, 42, 60]);
-    assert!(widths.iter().sum::<i32>() <= m.dx(380) - m.dx(14));
+    assert_eq!(widths, [21, 80, 81, 59, 51, 50, 50, 50, 50, 60]);
+    assert!(widths.iter().sum::<i32>() <= m.dx(380) - m.dx(12));
 }

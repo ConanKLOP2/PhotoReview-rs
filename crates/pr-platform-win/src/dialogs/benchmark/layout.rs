@@ -56,8 +56,10 @@ pub const COLUMN_COUNT: usize = 10;
 pub const FIXED_COLUMN_UNITS: [i32; COLUMN_COUNT] = [16, 0, 54, 62, 40, 36, 36, 36, 36, 0];
 
 /// Rust-only (PARITY `D-ui-benchmark-columns`): the fixed columns of a grid too narrow for [`FIXED_COLUMN_UNITS`] (the minimum window size). With the floors
-/// of `column_widths` (profile 60, status 40) and the scroll bar allowance they add up to 378 units; the list at the minimum width is 380.
-pub const COMPACT_COLUMN_UNITS: [i32; COLUMN_COUNT] = [14, 0, 52, 46, 40, 28, 28, 28, 28, 0];
+/// of `column_widths` (profile 53, status 40) and its scroll bar allowance (12: the bar and the border at 100 %) they add up to 378 units; the list at the
+/// minimum width is 380. They show "0000 ms" and every header at 100, 150 and 200 %; the longest workload ("Correctness") ends in an ellipsis (proof:
+/// `compact_columns_show_their_texts_with_the_real_font`).
+pub const COMPACT_COLUMN_UNITS: [i32; COLUMN_COUNT] = [14, 0, 54, 39, 34, 33, 33, 33, 33, 0];
 
 /// C# `BuildItems()` (static), pure: the 19 controls in Tab order. `child = DIALOG_STYLE_CHILD`, `tab = WS_TABSTOP`, `text = child | SS_NOPREFIX`, `edit = child | tab |
 /// ES_AUTOHSCROLL`: Static `HEADER_ID` (`tr::benchmark_header()`, `text`); Static `DESCRIPTION_ID` (`benchmark_description`, `text`); Edit `FOLDER_ID` (`""`, `edit`, ex
@@ -195,24 +197,24 @@ pub fn minimum_client_size(m: &dyn DialogMeasure) -> (i32, i32) {
 }
 
 /// C# `FitColumns(listWidth)` arithmetic, pure: `fixed_px = sum(dx(u) for u in units)` (each unit converted separately); `flex = max(0, list_width -
-/// fixed_px - dx(14))` (the vertical scroll bar); `profile = max(profile_floor, min(flex * 2 / 3, flex - status_floor))`; `status = max(status_floor, flex -
+/// fixed_px - dx(14))` (the vertical scroll bar; `dx(12)` in the compact set); `profile = max(profile_floor, min(flex * 2 / 3, flex - status_floor))`; `status = max(status_floor, flex -
 /// profile)`; column `i` is `profile` for 1, `status` for 9, else `dx(units[i])`.
 ///
 /// Rust-only (PARITY `D-ui-benchmark-columns`): `units` is [`FIXED_COLUMN_UNITS`] (floors 70 / 50) when the flexible columns get both floors, else
-/// [`COMPACT_COLUMN_UNITS`] (floors 60 / 40), so the status column stays visible at the minimum window size; the C# grid always overflows there.
+/// [`COMPACT_COLUMN_UNITS`] (floors 53 / 40), so the status column stays visible at the minimum window size; the C# grid always overflows there.
 pub fn column_widths(m: &dyn DialogMeasure, list_width: i32) -> [i32; COLUMN_COUNT] {
-    let flex_of = |units: &[i32; COLUMN_COUNT]| {
+    let flex_of = |units: &[i32; COLUMN_COUNT], scroll_bar: i32| {
         let fixed = units.iter().fold(0i32, |sum, u| sum.wrapping_add(m.dx(*u)));
-        list_width.wrapping_sub(fixed).wrapping_sub(m.dx(14)).max(0)
+        list_width.wrapping_sub(fixed).wrapping_sub(m.dx(scroll_bar)).max(0)
     };
-    let normal = flex_of(&FIXED_COLUMN_UNITS);
+    let normal = flex_of(&FIXED_COLUMN_UNITS, 14);
     let (units, flex, profile_floor, status_floor) = if normal >= m.dx(70).wrapping_add(m.dx(50)) {
         (&FIXED_COLUMN_UNITS, normal, m.dx(70), m.dx(50))
     } else {
         (
             &COMPACT_COLUMN_UNITS,
-            flex_of(&COMPACT_COLUMN_UNITS),
-            m.dx(60),
+            flex_of(&COMPACT_COLUMN_UNITS, 12),
+            m.dx(53),
             m.dx(40),
         )
     };

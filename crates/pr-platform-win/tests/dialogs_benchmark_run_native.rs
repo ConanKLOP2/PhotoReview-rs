@@ -458,3 +458,132 @@ fn before_a_run_the_hint_shows_and_open_latest_report_is_disabled() {
         destroy_owner(owner);
     });
 }
+
+// Rust-only (PARITY D-ui-benchmark-columns): the compact columns of the minimum window show the numbers, the workloads and the headers with the real font.
+#[test]
+#[ignore = "native: needs desktop"]
+fn compact_columns_show_their_texts_with_the_real_font() {
+    use pr_app::presenters::benchmark_presentation::workload_text;
+    use pr_bench::models::BenchmarkWorkload;
+    use pr_platform_win::dialogs::benchmark::layout::column_widths;
+    use pr_platform_win::dialogs::benchmark::state::column_headers;
+    use pr_platform_win::win32::messages::WM_DPICHANGED;
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, MINMAXINFO, SM_CXVSCROLL};
+
+    let localizer = |vietnamese: bool| {
+        let mut warnings = Vec::new();
+        let parse = |text, name, warnings: &mut Vec<_>| {
+            pr_l10n::catalog::LanguageCatalog::try_parse(text, name, warnings).expect(name)
+        };
+        let english = parse(
+            include_str!("../../../assets/languages/en.json"),
+            "en.json",
+            &mut warnings,
+        );
+        let overlays = if vietnamese {
+            vec![parse(
+                include_str!("../../../assets/languages/vi.json"),
+                "vi.json",
+                &mut warnings,
+            )]
+        } else {
+            Vec::new()
+        };
+        Localizer::create(&english, &overlays, &warnings)
+    };
+    let languages = [localizer(false), localizer(true)];
+    on_sta(move || {
+        let _styles = activate_visual_styles();
+        let owner = create_owner();
+        let dialog = BenchmarkDialog::new(
+            Some("fake-folder"),
+            factory(),
+            BenchmarkOptions {
+                pictures_folder: Some("fake-pictures".to_owned()),
+                ..Default::default()
+            },
+        );
+        dialog
+            .native()
+            .show_modeless(owner, None, None, None)
+            .expect("show benchmark");
+        let native = dialog.native();
+        // At 100 % the real grid of the minimum window holds the columns beside its vertical scroll bar, so no horizontal bar takes a row away.
+        let mut info = MINMAXINFO::default();
+        // SAFETY: WM_GETMINMAXINFO fills the live MINMAXINFO during this synchronous send.
+        unsafe {
+            dialog_native::user32::send_message(native.hwnd(), 0x0024, 0, std::ptr::from_mut(&mut info) as isize)
+        };
+        let min = info.ptMinTrackSize;
+        pr_platform_win::win32::api::user32::set_window_pos(native.hwnd(), 0, 0, 0, min.x, min.y, 0x0016)
+            .expect("resize");
+        let results = item(native, RESULTS_ID);
+        let client = pr_platform_win::win32::api::user32::get_client_rect(results).expect("client");
+        let columns: isize = (0..10)
+            .map(|i| {
+                // SAFETY: LVM_GETCOLUMNWIDTH takes a scalar column index.
+                unsafe { dialog_native::user32::send_message(results, 0x101D, i, 0) }
+            })
+            .sum();
+        // SAFETY: a metric index only.
+        let bar = unsafe { GetSystemMetrics(SM_CXVSCROLL) };
+        assert!(
+            columns > 0 && columns <= (client.right - bar) as isize,
+            "columns {columns}, grid {} with a bar of {bar}",
+            client.right
+        );
+        // The padding comctl32 puts around the text of a report cell.
+        const CELL: i32 = 12;
+        for dpi in [96u32, 144, 192] {
+            let suggested = RECT {
+                left: 0,
+                top: 0,
+                right: 600,
+                bottom: 500,
+            };
+            // SAFETY: WM_DPICHANGED synchronously reads the live suggested RECT.
+            unsafe {
+                dialog_native::user32::send_message(
+                    native.hwnd(),
+                    WM_DPICHANGED,
+                    ((dpi << 16) | dpi) as usize,
+                    std::ptr::from_ref(&suggested) as isize,
+                )
+            };
+            assert_eq!(native.dpi(), dpi);
+            let list_width = native.dx(400) - 2 * native.dx(10); // the grid of the minimum window
+            let widths = column_widths(native, list_width);
+            assert!(
+                widths.iter().sum::<i32>() <= list_width - native.dx(12),
+                "{dpi}: {widths:?}"
+            );
+            let width_of = |text: &str| native.measure_text_width(text, 0);
+            for column in 5..=8 {
+                assert!(
+                    width_of("0000 ms") + CELL <= widths[column],
+                    "{dpi}: column {column} {widths:?}"
+                );
+            }
+            for texts in &languages {
+                for (column, header) in column_headers(texts).iter().enumerate().skip(1) {
+                    // `draw_header_item` pads each side with `dx(3)`.
+                    assert!(
+                        width_of(header) + 2 * native.dx(3) <= widths[column],
+                        "{dpi}: header {header} in {widths:?}"
+                    );
+                }
+                // "Correctness", the longest, is cut by a few pixels (the cell has a label tooltip).
+                for workload in BenchmarkWorkload::ALL
+                    .into_iter()
+                    .filter(|w| *w != BenchmarkWorkload::Correctness)
+                {
+                    let text = workload_text(workload, texts);
+                    assert!(width_of(&text) + CELL <= widths[3], "{dpi}: {text} in {widths:?}");
+                }
+            }
+        }
+        native.close();
+        destroy_owner(owner);
+    });
+}

@@ -214,12 +214,21 @@ pub fn details_needs_scroll(line_count: i32, text_height: i32, line_height: i32)
 /// Rust-only (PARITY `X-dialogs-scrollbar-theme`; the C# box always shows its disabled bar): the details box shows its vertical scroll bar only when the text
 /// overflows. Order matters: hide the bar, so the text wraps at the full width; measure (`EM_GETLINECOUNT` against the `EM_GETRECT` height); show it again
 /// only on overflow. Windows never re-shows a bar hidden this way by itself, so this runs after every layout. A box that now fits is scrolled back to the top.
+/// The two path boxes follow the same rule (PARITY `D-ui-recovery-path-box`): a path cut by the six-line or window limit can be scrolled to its file name.
 pub fn update_details_scroll_bar(dialog: &NativeDialog) {
+    use super::layout::{DESTINATION_PATH_ID, DETAILS_ID, SOURCE_PATH_ID};
+    for id in [SOURCE_PATH_ID, DESTINATION_PATH_ID, DETAILS_ID] {
+        update_scroll_bar(dialog, id);
+    }
+}
+
+/// [`update_details_scroll_bar`] for one multiline box.
+fn update_scroll_bar(dialog: &NativeDialog, id: i32) {
     use crate::win32::dialog_native::{EM_GETRECT, user32};
     const EM_LINESCROLL: u32 = 0x00B6;
     const EM_GETLINECOUNT: u32 = 0x00BA;
     const EM_GETFIRSTVISIBLELINE: u32 = 0x00CE;
-    let edit = dialog.item(super::layout::DETAILS_ID);
+    let edit = dialog.item(id);
     if edit == 0 {
         return;
     }
@@ -360,28 +369,43 @@ pub fn layout_details(
         base.place(ERROR_ID, x, y, width, eh);
         y = y.wrapping_add(eh).wrapping_add(base.dy(6));
     }
-    // Rust-only: what the path boxes may take, so that a grown box never pushes the details box (at least `dy(30)`) under the buttons.
-    let max_path_height = {
-        let groups = i32::from(details.source_visible) + i32::from(details.destination_visible);
-        let no_destination = if details.no_destination_visible {
-            base.measure_item_height(NO_DESTINATION_ID, width)
-                .wrapping_add(base.dy(6))
-        } else {
-            0
-        };
-        let overhead = lh.wrapping_add(base.dy(3)).wrapping_add(base.dy(8));
-        let free = bottom
-            .wrapping_sub(y)
-            .wrapping_sub(no_destination)
-            .wrapping_sub(base.dy(30))
-            .wrapping_sub(overhead.wrapping_mul(groups));
-        free / groups.max(1)
+    // Rust-only: the path boxes share what is left, so that a grown box never pushes the details box (at least `dy(30)`) under the buttons. A box that needs
+    // less than half leaves the rest to the other one; when both needs do not fit, the gap below each group shrinks from `dy(8)` to `dy(4)` first.
+    let groups: Vec<PathGroupIds> = [
+        details.source_visible.then_some(SOURCE_GROUP),
+        details.destination_visible.then_some(DESTINATION_GROUP),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let needs: Vec<i32> = groups.iter().map(|ids| path_box_need(base, width, *ids)).collect();
+    let count = i32::try_from(groups.len()).unwrap_or(0);
+    let no_destination = if details.no_destination_visible {
+        base.measure_item_height(NO_DESTINATION_ID, width)
+            .wrapping_add(base.dy(6))
+    } else {
+        0
     };
-    if details.source_visible {
-        y = place_path_group_within(base, x, y, width, SOURCE_GROUP, max_path_height);
+    let overhead = lh.wrapping_add(base.dy(3)).wrapping_add(base.dy(8));
+    let mut free = bottom
+        .wrapping_sub(y)
+        .wrapping_sub(no_destination)
+        .wrapping_sub(base.dy(30))
+        .wrapping_sub(overhead.wrapping_mul(count));
+    let mut below = base.dy(8);
+    if needs.iter().sum::<i32>() > free {
+        free = free.wrapping_add(base.dy(8).wrapping_sub(base.dy(4)).wrapping_mul(count));
+        below = base.dy(4);
     }
-    if details.destination_visible {
-        y = place_path_group_within(base, x, y, width, DESTINATION_GROUP, max_path_height);
+    for (i, ids) in groups.iter().enumerate() {
+        let rest = needs.get(i + 1).copied();
+        let share = match rest {
+            Some(other) => free.wrapping_sub(other).max(free / 2),
+            None => free,
+        };
+        let height = fit_path_box(base, needs[i], share);
+        free = free.wrapping_sub(height);
+        y = place_path_group_at(base, x, y, width, *ids, height, below);
     }
     if details.no_destination_visible {
         let nh = base.measure_item_height(NO_DESTINATION_ID, width);
@@ -394,18 +418,48 @@ pub fn layout_details(
 /// C# `PlacePathGroup(x, y, width, ...)` (lines 967-985): returns the next `y`. The path box height is `min(max(wrapped + Dy(4), FieldHeight), 6 * LineHeight
 /// + Dy(4))` (NOT `i32::clamp`: it panics when `min > max`, R0003; C# `Math.Clamp` would throw too, but the bounds can not cross by construction).
 pub fn place_path_group(base: &dyn RecoveryLayoutBase, x: i32, y: i32, width: i32, ids: PathGroupIds) -> i32 {
-    place_path_group_within(base, x, y, width, ids, i32::MAX)
+    let height = path_box_need(base, width, ids);
+    place_path_group_at(base, x, y, width, ids, height, base.dy(8))
 }
 
-/// [`place_path_group`] with a limit for the path box (`max_height`, never below one field). Rust-only (PARITY `D-ui-recovery-path-box`): `wrapped` is the
-/// height of the lines the EDIT itself makes; the C# measure cannot break a path, so its box is one line high and the rest of the path is cut off.
-fn place_path_group_within(
+/// The width of a path box: the pane without the two buttons and their gaps, at least `dx(60)`.
+fn path_box_width(base: &dyn RecoveryLayoutBase, width: i32, ids: PathGroupIds) -> i32 {
+    base.dx(60).max(
+        width
+            .wrapping_sub(base.button_width(&[ids.copy, ids.show]).wrapping_mul(2))
+            .wrapping_sub(base.dx(4).wrapping_mul(2)),
+    )
+}
+
+/// The height the path box wants. Rust-only (PARITY `D-ui-recovery-path-box`): `wrapped` is the height of the lines the EDIT itself makes; the C# measure
+/// cannot break a path, so its box is one line high and the rest of the path is cut off.
+fn path_box_need(base: &dyn RecoveryLayoutBase, width: i32, ids: PathGroupIds) -> i32 {
+    let wrapped = base.edit_text_height(ids.path, path_box_width(base, width, ids));
+    (wrapped.wrapping_add(base.dy(4)).max(super::layout::field_height(base)))
+        .min(base.line_height().wrapping_mul(6).wrapping_add(base.dy(4)))
+}
+
+/// Rust-only: `need` when it fits in `share`, else the lines that fit whole plus `dy(4)` for the border, never below one field.
+fn fit_path_box(base: &dyn RecoveryLayoutBase, need: i32, share: i32) -> i32 {
+    if need <= share {
+        return need;
+    }
+    let line = base.line_height().max(1);
+    (share.wrapping_sub(base.dy(4)) / line)
+        .wrapping_mul(line)
+        .wrapping_add(base.dy(4))
+        .max(super::layout::field_height(base))
+}
+
+/// Places one path group with a box `path_h` high and `below` pixels under it; returns the next `y`.
+fn place_path_group_at(
     base: &dyn RecoveryLayoutBase,
     x: i32,
     y: i32,
     width: i32,
     ids: PathGroupIds,
-    max_height: i32,
+    path_h: i32,
+    below: i32,
 ) -> i32 {
     let title_width = base.measure_text_width(&base.get_item_text(ids.title));
     let gap = base.dx(4);
@@ -422,16 +476,7 @@ fn place_path_group_within(
     );
     let py = y.wrapping_add(base.line_height()).wrapping_add(base.dy(3));
     let buttons_w = base.button_width(&[ids.copy, ids.show]);
-    let path_w = base.dx(60).max(
-        width
-            .wrapping_sub(buttons_w.wrapping_mul(2))
-            .wrapping_sub(gap.wrapping_mul(2)),
-    );
-    let wrapped = base.edit_text_height(ids.path, path_w);
-    let field = super::layout::field_height(base);
-    let path_h = (wrapped.wrapping_add(base.dy(4)).max(field))
-        .min(base.line_height().wrapping_mul(6).wrapping_add(base.dy(4)))
-        .min(max_height.max(field));
+    let path_w = path_box_width(base, width, ids);
     base.place(ids.path, x, py, path_w, path_h);
     base.place(
         ids.copy,
@@ -450,7 +495,7 @@ fn place_path_group_within(
         buttons_w,
         super::layout::button_height(base),
     );
-    py.wrapping_add(path_h).wrapping_add(base.dy(8))
+    py.wrapping_add(path_h).wrapping_add(below)
 }
 
 /// C# `Copy(path)`: a non-empty path goes to the `copy` seam; the result is ignored (a busy clipboard still lets the user select the text and press Ctrl+C).

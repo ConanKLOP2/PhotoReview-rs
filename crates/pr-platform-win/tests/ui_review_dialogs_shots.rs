@@ -153,7 +153,10 @@ fn matrix() -> Vec<Combo> {
             all.push(base(Theme::IosLight, "en", scale, size, false, true));
         }
     }
-    all.push(base(Theme::ClassicDark, "vi", 100, Size::Min, false, true));
+    // The minimum size with Vietnamese texts at every scale (column headers and wrapped paths are the tightest there).
+    for scale in [100, 150, 200] {
+        all.push(base(Theme::ClassicDark, "vi", scale, Size::Min, false, true));
+    }
     all.push(base(Theme::ClassicDark, "en", 100, Size::Large, true, true));
     all
 }
@@ -827,7 +830,11 @@ fn run_combo(out: &Path, surface: &str, combo: &Combo, build: &dyn Fn(&Combo) ->
             let primary = std::mem::replace(&mut first, false);
             // Disk policy (PNGs are stored uncompressed): every state at the base matrix, the first state elsewhere.
             let base = combo.scale == 100 && combo.size == Size::Default && !combo.hostile;
-            if combo.png && (base || primary || surface.starts_with("settings") && combo.size == Size::Default) {
+            // The refused zoom value is a second state, and its border must be seen at every scale.
+            let zoom_error = surface.starts_with("zoom-prompt") && variant == "error" && !combo.hostile;
+            if combo.png
+                && (base || primary || zoom_error || surface.starts_with("settings") && combo.size == Size::Default)
+            {
                 let file = out.join(format!("{key}.png"));
                 write_png(&file, &shot);
                 let note = format!(

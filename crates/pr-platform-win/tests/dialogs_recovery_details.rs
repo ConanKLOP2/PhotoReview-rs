@@ -383,3 +383,67 @@ fn the_path_boxes_take_the_edit_height_and_leave_room_for_the_details_box() {
     assert!((21..49).contains(&source), "{source}");
     assert_eq!(details.2 + details.4, 176);
 }
+
+// Rust-only (PARITY D-ui-recovery-path-box): in a short pane a one-line box leaves its unused half to the long one.
+#[test]
+fn a_short_path_box_leaves_its_unused_height_to_the_long_one() {
+    struct PerBox(EditMeasure);
+    impl RecoveryLayoutBase for PerBox {
+        fn dx(&self, value: i32) -> i32 {
+            value
+        }
+        fn dy(&self, value: i32) -> i32 {
+            value
+        }
+        fn line_height(&self) -> i32 {
+            15
+        }
+        fn measure_item_height(&self, id: i32, width: i32) -> i32 {
+            self.0.measure_item_height(id, width)
+        }
+        fn measure_text_width(&self, text: &str) -> i32 {
+            self.0.measure_text_width(text)
+        }
+        fn measure_text_height(&self, text: &str, width: i32) -> i32 {
+            self.0.measure_text_height(text, width)
+        }
+        fn edit_text_height(&self, id: i32, _: i32) -> i32 {
+            if id == LONG.get() { 60 } else { 15 }
+        }
+        fn get_item_text(&self, id: i32) -> String {
+            self.0.get_item_text(id)
+        }
+        fn place(&self, id: i32, x: i32, y: i32, width: i32, height: i32) {
+            self.0.place(id, x, y, width, height);
+        }
+        fn place_button_row(&self, _: i32, _: i32, _: i32, _: i32, _: &[i32]) -> i32 {
+            0
+        }
+        fn button_row_width(&self, _: &[i32]) -> i32 {
+            0
+        }
+        fn button_width(&self, _: &[i32]) -> i32 {
+            10
+        }
+        fn set_list_item_height(&self, _: i32, _: i32) {}
+    }
+    thread_local!(static LONG: std::cell::Cell<i32> = const { std::cell::Cell::new(0) });
+    let both = DetailsLayout {
+        has_details: true,
+        source_visible: true,
+        destination_visible: true,
+        ..DetailsLayout::default()
+    };
+    for (long, short) in [
+        (SOURCE_PATH_ID, DESTINATION_PATH_ID),
+        (DESTINATION_PATH_ID, SOURCE_PATH_ID),
+    ] {
+        LONG.set(long);
+        let layout = PerBox(EditMeasure(Layout::default()));
+        // 21 above the groups, 2 x 26 of titles and gaps, 30 for the details box: 85 are left, the long box needs 64 and the short one 21.
+        layout_details(&layout, both, 0, 0, 200, 188);
+        let placed = layout.0.0.0.borrow();
+        let height = |id| placed.iter().find(|p| p.0 == id).expect("placed").4;
+        assert_eq!((height(long), height(short)), (64, 21), "long box {long}");
+    }
+}

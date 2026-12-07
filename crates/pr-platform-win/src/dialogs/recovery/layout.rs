@@ -322,6 +322,8 @@ impl RecoveryLayoutBase for NativeDialog {
         if edit == 0 {
             return 0;
         }
+        // A bar left by the previous layout would narrow the text: measure without it (`update_details_scroll_bar` shows it again).
+        let _ = crate::win32::dialog_native::user32::show_vertical_scroll_bar(edit, false);
         // The control wraps at its width: give it the final width first (the caller places it right after).
         let line = NativeDialog::line_height(self);
         let _ =

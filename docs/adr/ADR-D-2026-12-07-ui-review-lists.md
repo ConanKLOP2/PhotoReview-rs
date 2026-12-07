@@ -24,14 +24,18 @@ Differences from C#, one PARITY row each:
    stays enabled (validated on submit, as in C#).
 6. `D-ui-external-editor-row-tip`: each row of the external editors list has its full name as a tooltip.
 7. `D-ui-recovery-path-box`: the Recovery source and destination boxes are as high as the lines the EDIT control makes (at most six, and less when the window is
-   short, so that the details box keeps its minimum). C# measures with `DT_WORDBREAK`, which cannot break a path, and shows one line and a half.
+   short, so that the details box keeps its minimum). A box that needs less than half of the free height leaves the rest to the other; when both do not fit, the
+   gap under each group shrinks from 8 to 4 units; a box that is still too low is sized to the lines that fit and gets a vertical scroll bar. C# measures with
+   `DT_WORDBREAK`, which cannot break a path, and shows one line and a half.
 
 ## Consequences
 
 A very long file name in the batch review pushes the other columns to the right (the list has a horizontal scroll bar). In the compact benchmark grid long profile
-or workload texts end in an ellipsis (the grid has label tooltips). At a short Recovery window a long path can still be cut; "Copy path" gives the whole value.
+names and the "Correctness" workload end in an ellipsis (the grid has label tooltips). A path past the six lines or the window height is scrolled to reach its file name; "Copy path" gives
+the whole value.
 Under high contrast the zoom box has no coloured border (no chrome painter), the text still reports the error. The row tooltip also appears over short names.
-Proof: the tests named in the PARITY rows. The evidence is off-screen window prints; nobody looked at the live app.
+Proof: the tests named in the PARITY rows. The evidence is off-screen window prints; nobody looked at the live app. The row tooltip is a separate popup that a
+window print does not include: it is proven by its native test only.
 
 ## Undo
 

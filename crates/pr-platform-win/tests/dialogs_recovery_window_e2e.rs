@@ -298,3 +298,75 @@ fn a_long_path_is_shown_whole_in_its_box() {
         dialog.close();
     });
 }
+
+// Rust-only (PARITY D-ui-recovery-path-box): at the minimum window both two-line paths are whole (a cut second line turned "IMG_0005" into "IMG 0005"), and a
+// path past the limit gets a scroll bar that reaches its file name.
+#[test]
+#[ignore = "native: needs desktop"]
+fn at_the_minimum_window_two_line_paths_are_whole_and_a_longer_path_scrolls() {
+    use pr_platform_win::win32::{api::user32, dialog_native};
+    use windows::Win32::UI::WindowsAndMessaging::MINMAXINFO;
+
+    let long = format!(
+        r"C:\Users\Photographer\Pictures{}\IMG_0042_edit_final_v3_export_for_print_and_web.JPG",
+        r"\Wedding_2026_Session_0_Final_Selects_Retouched".repeat(10)
+    );
+    for (source, overflows) in [(r"C:\Photos\Trip\IMG_0005.JPG".to_owned(), false), (long, true)] {
+        desktop::on_sta(move || {
+            let _styles = desktop::activate_visual_styles();
+            let mut entry = fixture::entry("e1");
+            entry.source = source.clone();
+            entry.destination = Some(r"D:\Selects\Trip\IMG_0005.JPG".to_owned());
+            entry.error = Some("Access to the path is denied.".to_owned());
+            let dialog = RecoveryDialog::new(
+                vec![entry.clone()],
+                fixture::options(),
+                fixture::services(),
+                RecoveryDialogSeams {
+                    messages: Some(fixture::FakeMessages::yes()),
+                    auto_check: false,
+                    ..Default::default()
+                },
+                None,
+            );
+            dialog.show_modeless(0, None, None).unwrap();
+            dialog.select_rows(&[0]);
+            let native = dialog.native();
+            let mut info = MINMAXINFO::default();
+            // SAFETY: WM_GETMINMAXINFO fills the live MINMAXINFO during this synchronous send.
+            unsafe {
+                dialog_native::user32::send_message(native.hwnd(), 0x0024, 0, std::ptr::from_mut(&mut info) as isize)
+            };
+            let min = info.ptMinTrackSize;
+            user32::set_window_pos(native.hwnd(), 0, 0, 0, min.x, min.y, 0x0016).unwrap();
+            for (id, path) in [
+                (SOURCE_PATH_ID, source.clone()),
+                (DESTINATION_PATH_ID, entry.destination.clone().unwrap()),
+            ] {
+                let edit = native.item(id);
+                let last = path.encode_utf16().count() - 1;
+                let last_y = || {
+                    // SAFETY: EM_POSFROMCHAR takes a scalar character index and returns the packed client position.
+                    let position = unsafe { dialog_native::user32::send_message(edit, 0x00d6, last, 0) };
+                    i32::from((position as u32 >> 16) as u16 as i16)
+                };
+                let has_bar = user32::get_window_long_ptr(edit, -16) as u32 & 0x0020_0000 != 0;
+                let expected_bar = overflows && id == SOURCE_PATH_ID;
+                assert_eq!(has_bar, expected_bar, "control {id}");
+                if expected_bar {
+                    // SAFETY: WM_VSCROLL with SB_BOTTOM carries integers only.
+                    unsafe { dialog_native::user32::send_message(edit, 0x0115, 7, 0) };
+                }
+                let client = user32::get_client_rect(edit).unwrap();
+                assert!(
+                    last_y() >= 0 && last_y() + native.line_height() <= client.bottom,
+                    "control {id}: the last line is at y {}, line {} in a box {} high",
+                    last_y(),
+                    native.line_height(),
+                    client.bottom
+                );
+            }
+            dialog.close();
+        });
+    }
+}
