@@ -684,3 +684,38 @@ fn unc_and_extended_roots_have_empty_file_name() {
     assert_eq!(file_name("\\\\server\\share\\a.jpg"), "a.jpg");
     assert_eq!(file_name("\\\\?\\C:\\a\\b.jpg"), "b.jpg");
 }
+
+// Rust-only (PARITY D-ui-batch-review-columns): the four spaces of the catalog become tabs; spaces inside a value stay.
+#[test]
+fn batch_review_column_lines_are_tab_separated() {
+    let localizer = built_in_english_localizer();
+    let sized = BatchReviewItem {
+        path: PathBuf::from(r"C:\a    b\one    two.jpg"),
+        length: Some(1234),
+    };
+    let gone = BatchReviewItem {
+        path: PathBuf::from(r"C:\a\gone.jpg"),
+        length: None,
+    };
+    assert_eq!(
+        BatchReviewPresenter::build_column_line(&sized, &localizer, &EnUs),
+        "one    two.jpg\t(1,234 bytes)\tC:\\a    b\\one    two.jpg"
+    );
+    assert_eq!(
+        BatchReviewPresenter::build_column_line(&gone, &localizer, &EnUs),
+        "gone.jpg\t(no longer exists)\tC:\\a\\gone.jpg"
+    );
+}
+
+// Rust-only (PARITY D-ui-benchmark-empty-state): the hint of an empty benchmark window, English and Vietnamese.
+#[test]
+fn empty_results_hint_is_vietnamese_for_a_vi_code_and_english_otherwise() {
+    use pr_app::presenters::benchmark_presentation::empty_results_hint;
+    let english = empty_results_hint("en");
+    let vietnamese = empty_results_hint("vi");
+    assert!(english.starts_with("No results yet."));
+    assert!(vietnamese.starts_with("Chưa có kết quả."));
+    assert_eq!(empty_results_hint("vi-VN"), vietnamese);
+    assert_eq!(empty_results_hint("VI"), vietnamese);
+    assert_eq!(empty_results_hint("de"), english);
+}

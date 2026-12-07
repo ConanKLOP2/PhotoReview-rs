@@ -14,8 +14,8 @@ use common::dialogs_painter_fixture::{
 use pr_platform_win::dialogs::native::chrome::{DarkDialogChrome, DialogChromeControl, NativeDialogChrome};
 use pr_platform_win::dialogs::native::painter::NativeDialogChromePainter as Painter;
 use pr_platform_win::dialogs::native::painter::frame::{
-    BorderLayer, EtchedShape, GroupBoxLabel, GroupBoxLayout, border_layers, border_thickness, etched_shape,
-    group_box_layout, header_filler_rects,
+    BorderLayer, EtchedShape, GroupBoxLabel, GroupBoxLayout, border_layers, border_thickness, error_border_color,
+    etched_shape, group_box_layout, header_filler_rects,
 };
 use pr_platform_win::dialogs::native::painter::geometry::{ChromePaintKind as K, keys};
 use pr_platform_win::dialogs::native::painter::production_painter;
@@ -533,4 +533,18 @@ fn look_does_not_change_whatever_the_preferred_app_mode_is_v5_classic() {
 fn look_does_not_change_whatever_the_preferred_app_mode_is_v6_manifest() {
     // C#: NativeDialogChromeTests.Look_DoesNotChange_WhateverThePreferredAppModeIs_EvenWhenItFlipsWhileOpen (with comctl32 v6)
     run(true, look_does_not_change_whatever_the_preferred_app_mode_is);
+}
+
+// Rust-only (PARITY D-ui-zoom-error-border): only a marked box changes, and only its two outermost layers.
+#[test]
+fn error_border_color_marks_the_two_outer_layers_of_a_marked_box_only() {
+    let layers = border_layers(100, 30, 3, true);
+    let colors = |marked| -> Vec<u32> {
+        layers
+            .iter()
+            .map(|layer| error_border_color(marked, *layer, 1, 2))
+            .collect()
+    };
+    assert_eq!(colors(true), [2, 2, 1]);
+    assert_eq!(colors(false), [1, 1, 1]);
 }

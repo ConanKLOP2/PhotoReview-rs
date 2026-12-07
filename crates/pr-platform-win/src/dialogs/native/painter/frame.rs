@@ -14,7 +14,7 @@ use crate::win32::api::user32::{
 };
 use crate::win32::dialog_chrome::{
     DT_HIDEPREFIX, HDM_GETITEMCOUNT, HDM_GETITEMRECT, LVM_GETBKCOLOR, SM_CXBORDER, SM_CXEDGE, SS_ETCHEDHORZ,
-    SS_ETCHEDVERT, SS_TYPEMASK, WS_BORDER, WS_DLGFRAME, WS_EX_CLIENTEDGE, WS_EX_STATICEDGE,
+    SS_ETCHEDVERT, SS_TYPEMASK, WS_BORDER, WS_DLGFRAME, WS_EX_CLIENTEDGE, WS_EX_STATICEDGE, get_prop,
 };
 use crate::win32::dialog_native::user32::{is_window_enabled, send_message};
 use crate::win32::dialog_native::{DT_END_ELLIPSIS, DT_SINGLELINE};
@@ -74,6 +74,14 @@ pub fn border_layers(width: i32, height: i32, edge: i32, client_edge: bool) -> V
     layers
 }
 
+/// Rust-only (PARITY `D-ui-zoom-error-border`): the window property that marks an edit box whose value was refused.
+pub const ERROR_BORDER_PROP: &str = "PhotoReviewRs.ErrorBorder";
+
+/// The colour of border layer `layer` (pure): a marked edit box paints its two outermost layers with `warning`; every other case keeps `normal`.
+pub fn error_border_color(marked: bool, layer: BorderLayer, normal: u32, warning: u32) -> u32 {
+    if marked && layer.inset <= 1 { warning } else { normal }
+}
+
 /// C# `PaintBorder(hwnd, hdc, kind)`: `border_thickness_of`; `edge <= 0` -> nothing; `get_window_rect` fails -> nothing; layers over `border_layers(width, height,
 /// ..)`; outer layer `Dark.BorderStrong`; inner layers `back` = `LVM_GETBKCOLOR` of the control (a `COLORREF`) for `ListViewBorder`, `Dark.Surface` for `Progress`,
 /// `Dark.Input` otherwise. `frame` with thickness 1 per layer.
@@ -102,6 +110,7 @@ pub(super) fn paint_border(hwnd: Hwnd, hdc: Hdc, kind: ChromePaintKind) {
     // An iOS list border is a hairline (the separator colour at `border_alpha` over the window colour); an edit box border and a progress bar's are not blended.
     let look = Look::active();
     let outer_key = border_outer_key(&look, kind);
+    let marked = kind == ChromePaintKind::EditBorder && get_prop(hwnd, ERROR_BORDER_PROP) != 0;
     for layer in layers {
         let inset = layer.inset;
         let layer_color = if layer.outer {
@@ -113,6 +122,7 @@ pub(super) fn paint_border(hwnd: Hwnd, hdc: Hdc, kind: ChromePaintKind) {
         } else {
             back.unwrap_or_else(|| color(keys::INPUT))
         };
+        let layer_color = error_border_color(marked, layer, layer_color, DialogColors::warning());
         frame(hdc, inset, inset, width - inset, height - inset, layer_color, 1);
     }
 }

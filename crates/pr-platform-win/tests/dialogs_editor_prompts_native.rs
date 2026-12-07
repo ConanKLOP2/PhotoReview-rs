@@ -137,3 +137,30 @@ fn product_name_missing_blank_non_pe_are_none_and_notepad_has_a_name() {
         .join("notepad.exe");
     assert!(suggest(&notepad.to_string_lossy()).is_some_and(|name| !name.trim().is_empty()));
 }
+
+// Rust-only (PARITY D-ui-prompt-text-start; C# TextPromptDialog sets the text while the box is still 0x0 and opens scrolled to the end).
+#[test]
+#[ignore = "native: needs desktop"]
+fn text_prompt_opens_with_the_start_of_the_text_in_view() {
+    on_sta(|| {
+        let _styles = fixture::activate_visual_styles();
+        let prompt = TextPromptDialog::new("Editor name", "Name shown in the menu:", "Lightroom Classic", None);
+        show_on_owner(prompt.native(), |dialog, _| {
+            let edit = item(dialog, EDIT_ID);
+            // SAFETY: EM_GETFIRSTVISIBLELINE takes no arguments (single-line edit: the first visible character).
+            let first = unsafe { dialog_native::user32::send_message(edit, 0x00ce, 0, 0) };
+            // SAFETY: EM_POSFROMCHAR takes a scalar character index and returns the packed client position.
+            let position = unsafe { dialog_native::user32::send_message(edit, 0x00d6, 0, 0) };
+            let x = position as u32 as u16 as i16;
+            assert!(
+                first == 0 && x >= 0,
+                "first visible character {first}, x of character 0: {x}"
+            );
+            // SAFETY: EM_GETSEL with null output pointers returns packed scalar selection indices.
+            let selection = unsafe { dialog_native::user32::send_message(edit, 0x00b0, 0, 0) };
+            assert_eq!(selection as u32, 17 << 16, "all initial text is selected");
+            command(dialog, ID_CANCEL, 0);
+        })
+        .unwrap();
+    });
+}

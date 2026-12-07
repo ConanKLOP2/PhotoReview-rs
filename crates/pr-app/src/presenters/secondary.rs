@@ -385,6 +385,42 @@ impl BatchReviewPresenter {
         }
     }
 
+    /// Rust-only (PARITY `D-ui-batch-review-columns`): [`Self::build_item`] with every run of four spaces OF THE CATALOG TEXT turned into a tab, so the list can
+    /// show name, size and path as columns. The values are put in after the replacement, so spaces inside a name or a path stay. A catalog text without four
+    /// spaces stays as it is.
+    pub fn build_column_line(item: &BatchReviewItem, localizer: &Localizer, numbers: &dyn NumberFormatting) -> String {
+        // Control characters cannot occur in a Windows file name or in a formatted number: safe place holders.
+        const FILE: &str = "\u{1}";
+        const SIZE: &str = "\u{2}";
+        const PATH: &str = "\u{3}";
+        let path = item.path.to_string_lossy().into_owned();
+        let file = file_name(&path).to_string();
+        let (text, size) = match item.length {
+            Some(length) => (
+                localizer.format(
+                    keys::BATCH_REVIEW_ITEM,
+                    &[
+                        LocArg::new("fileName", FILE),
+                        LocArg::new("size", SIZE),
+                        LocArg::new("path", PATH),
+                    ],
+                ),
+                numbers.grouped_i64(i64::try_from(length).unwrap_or(i64::MAX)),
+            ),
+            None => (
+                localizer.format(
+                    keys::BATCH_REVIEW_ITEM_MISSING,
+                    &[LocArg::new("fileName", FILE), LocArg::new("path", PATH)],
+                ),
+                String::new(),
+            ),
+        };
+        text.replace("    ", "\t")
+            .replace(SIZE, &size)
+            .replace(FILE, &file)
+            .replace(PATH, &path)
+    }
+
     /// The heading under the title, `batchReview.summary` (plural by `count`, C# `Summary(int)`).
     pub fn summary(count: i64, localizer: &Localizer) -> String {
         localizer.format_plural(BATCH_REVIEW_SUMMARY, count, &[LocArg::new("count", count.to_string())])

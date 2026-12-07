@@ -412,3 +412,80 @@ fn repeated_open_and_close_of_list_dialogs_leaks_no_gdi_or_user_objects() {
         assert!(settles_at_or_below(user_objects, user), "USER objects leaked");
     });
 }
+
+/// The tab stops each `LB_SETTABSTOPS` sent to a subclassed list carried.
+static TAB_STOPS: std::sync::Mutex<Vec<Vec<i32>>> = std::sync::Mutex::new(Vec::new());
+
+/// Records `LB_SETTABSTOPS` (the list box has no message that reads its stops back) and passes every message on.
+// SAFETY: a window procedure of this signature, only installed by `SetWindowSubclass` on a live list and removed before it closes.
+unsafe extern "system" fn record_tab_stops(
+    hwnd: windows::Win32::Foundation::HWND,
+    message: u32,
+    wparam: windows::Win32::Foundation::WPARAM,
+    lparam: windows::Win32::Foundation::LPARAM,
+    _: usize,
+    _: usize,
+) -> windows::Win32::Foundation::LRESULT {
+    if message == 0x0192 {
+        // SAFETY: LB_SETTABSTOPS carries a pointer to `wparam` live `i32` values for the duration of the send.
+        let stops = unsafe { std::slice::from_raw_parts(lparam.0 as *const i32, wparam.0) };
+        TAB_STOPS.lock().unwrap().push(stops.to_vec());
+    }
+    // SAFETY: forwards the unchanged message of this subclass.
+    unsafe { windows::Win32::UI::Shell::DefSubclassProc(hwnd, message, wparam, lparam) }
+}
+
+// Rust-only (PARITY D-ui-batch-review-columns): the live list gets the stops and the extent of its columns, again after a DPI change.
+#[test]
+#[ignore = "native: needs desktop"]
+fn batch_review_list_takes_the_stops_and_extent_of_its_columns() {
+    use pr_platform_win::dialogs::native::list_dialog::column_stops;
+    use windows::Win32::Foundation::{HWND, RECT};
+    on_sta(|| {
+        let content = batch_content();
+        let lines = content.lines.clone();
+        let dialog = NativeDialog::new(Rc::new(ListDialog::new(content)));
+        show_on_owner(&dialog, |d, _| {
+            let list = item(d, LIST_ID);
+            let expected = || column_stops(&lines, &|units| d.dx(units), &|text| d.measure_text_width(text, 0));
+            let extent = || {
+                // SAFETY: LB_GETHORIZONTALEXTENT has no arguments.
+                unsafe { dialog_native::user32::send_message(list, 0x0193, 0, 0) as i32 }
+            };
+            let opened = expected();
+            assert_eq!(extent(), opened.extent);
+
+            // SAFETY: the list is a live window of this thread; the procedure is a plain function that outlives it.
+            let subclassed = unsafe {
+                windows::Win32::UI::Shell::SetWindowSubclass(HWND(list as *mut _), Some(record_tab_stops), 1, 0)
+            };
+            assert!(subclassed.as_bool());
+            TAB_STOPS.lock().unwrap().clear();
+            let suggested = RECT {
+                left: 0,
+                top: 0,
+                right: 1200,
+                bottom: 800,
+            };
+            // SAFETY: WM_DPICHANGED synchronously reads the live suggested RECT.
+            unsafe {
+                dialog_native::user32::send_message(
+                    d.hwnd(),
+                    messages::WM_DPICHANGED,
+                    ((192 << 16) | 192) as usize,
+                    std::ptr::from_ref(&suggested) as isize,
+                )
+            };
+            let scaled = expected();
+            assert_ne!(scaled.extent, opened.extent, "the scale changes the columns");
+            assert_eq!(extent(), scaled.extent);
+            assert_eq!(TAB_STOPS.lock().unwrap().last(), Some(&scaled.units.to_vec()));
+            // SAFETY: removes the subclass installed above from the same live window.
+            let _ = unsafe {
+                windows::Win32::UI::Shell::RemoveWindowSubclass(HWND(list as *mut _), Some(record_tab_stops), 1)
+            };
+            d.close();
+        })
+        .unwrap();
+    });
+}

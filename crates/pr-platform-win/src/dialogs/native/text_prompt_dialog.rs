@@ -157,7 +157,11 @@ impl DialogContent for TextPromptContent {
         crate::dialogs::zoom_prompt::apply_button_row(dialog, &plan.button_row);
     }
     /// C# `OnInitialized()`: the box text is `initial`, whole text selected (`EM_SETSEL(0, -1)`).
+    /// Rust-only (PARITY `D-ui-prompt-text-start`): the controls are laid out first; every template control is created 0x0, and a text set at that size stays
+    /// scrolled to its end after the box gets its width (the C# prompt opens that way).
     fn on_initialized(&self, dialog: &NativeDialog) {
+        let (width, height) = preferred_client_size(dialog);
+        self.layout_controls(dialog, width, height);
         dialog.set_item_text(EDIT_ID, &self.initial);
         let hwnd = dialog.item(EDIT_ID);
         if hwnd != 0 {

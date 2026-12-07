@@ -324,13 +324,15 @@ pub fn scroll_track_color_for(theme_name: &str) -> u32 {
 
 /// Rust-only: whether a control owns a scroll bar that the theme of [`scroll_theme_for`] should draw. `ScrollBar`, `ListView` and `ListBox` always: a list box
 /// without `LBS_DISABLENOSCROLL` loses `WS_VSCROLL` at creation and gets it back only when the rows overflow, long after the chrome ran. An `Edit` when its
-/// style has `WS_VSCROLL` / `WS_HSCROLL`, or is multi-line with `ES_AUTOVSCROLL` (its bar may be hidden for now). Everything else: no.
+/// style has `WS_VSCROLL` / `WS_HSCROLL`, or is multi-line with `ES_AUTOVSCROLL` or `ES_READONLY` (its bar may be hidden for now, or shown later: the Recovery
+/// path boxes). Everything else: no.
 pub fn wants_scroll_theme(class: DialogControlClass, style: u32) -> bool {
     const SCROLL_STYLES: u32 = 0x0020_0000 | 0x0010_0000; // WS_VSCROLL | WS_HSCROLL
-    const SCROLLING_EDIT: u32 = 0x0004 | 0x0040; // ES_MULTILINE | ES_AUTOVSCROLL
+    const MULTILINE: u32 = 0x0004; // ES_MULTILINE
+    const MAY_SCROLL: u32 = 0x0040 | 0x0800; // ES_AUTOVSCROLL | ES_READONLY
     match class {
         DialogControlClass::ScrollBar | DialogControlClass::ListView | DialogControlClass::ListBox => true,
-        DialogControlClass::Edit => style & SCROLL_STYLES != 0 || style & SCROLLING_EDIT == SCROLLING_EDIT,
+        DialogControlClass::Edit => style & SCROLL_STYLES != 0 || (style & MULTILINE != 0 && style & MAY_SCROLL != 0),
         _ => false,
     }
 }

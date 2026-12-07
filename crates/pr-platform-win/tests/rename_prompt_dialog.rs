@@ -407,3 +407,33 @@ fn dialog_paints_the_box_the_extension_the_error_and_the_buttons() {
         assert_eq!(measured.get(), 20);
     });
 }
+
+// Rust-only (PARITY D-ui-prompt-text-start; C# RenamePromptDialog sets the stem while the box is still 0x0 and can open scrolled to its end).
+#[test]
+#[ignore = "native: needs desktop"]
+fn opens_with_the_start_of_a_longer_name_in_view() {
+    on_sta(|| {
+        let _styles = fixture::activate_visual_styles();
+        #[allow(clippy::arc_with_non_send_sync)] // the request type is Arc-based; the tests use it on one STA thread
+        let validate: pr_core::abstractions::RenameValidateFn = Arc::new(|_, _| None);
+        let request = RenamePromptRequest {
+            initial_name: "Lightroom Classic".to_owned(),
+            extension: ".JPG".to_owned(),
+            validate,
+        };
+        show(request, |prompt, d| {
+            let edit = item(d, RenamePromptDialog::EDIT_ID);
+            // SAFETY: EM_GETFIRSTVISIBLELINE takes no arguments (single-line edit: the first visible character).
+            let first = unsafe { dialog_native::user32::send_message(edit, 0x00ce, 0, 0) };
+            // SAFETY: EM_POSFROMCHAR takes a scalar character index and returns the packed client position.
+            let position = unsafe { dialog_native::user32::send_message(edit, 0x00d6, 0, 0) };
+            let x = position as u32 as u16 as i16;
+            assert!(
+                first == 0 && x >= 0,
+                "first visible character {first}, x of character 0: {x}"
+            );
+            assert_eq!(prompt.selection(), (0, 17), "the whole name part is selected");
+            command(d, ID_CANCEL, 0);
+        });
+    });
+}

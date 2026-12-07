@@ -552,6 +552,12 @@ impl DialogContent for ExternalEditorsContent {
     }
     /// C# `OnInitialized()`: `fill_list`; with at least one editor `select_index(index of the default, or 0 when none)`.
     fn on_initialized(&self, dialog: &NativeDialog) {
+        // Rust-only (PARITY `D-ui-external-editor-row-tip`): a row cut by the ellipsis is readable from its tooltip (the rows are the display names).
+        let list = dialog.item(LIST_ID);
+        dialog.set_item_tooltips(
+            LIST_ID,
+            Rc::new(move |index| Some(ListBoxControl::text_at(list, index)).filter(|text| !text.is_empty())),
+        );
         self.fill_list(dialog);
         let default = self.effective_default_id();
         let index = self.editors.borrow().iter().position(|editor| editor.id == default);

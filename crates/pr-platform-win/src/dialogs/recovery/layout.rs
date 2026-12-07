@@ -275,6 +275,11 @@ pub trait RecoveryLayoutBase {
     fn measure_text_width(&self, text: &str) -> i32;
     /// C# `MeasureTextHeight(text, widthPx, BodyFont)`.
     fn measure_text_height(&self, text: &str, width_px: i32) -> i32;
+    /// Rust-only: the height the text of the multiline EDIT `id` takes when the control is `width_px` wide. The default measures with plain word wrap (the
+    /// fakes); the real dialog asks the control, which also breaks a path (it has no break opportunity for word wrap).
+    fn edit_text_height(&self, id: i32, width_px: i32) -> i32 {
+        self.measure_text_height(&self.get_item_text(id), width_px.wrapping_sub(self.dx(6)).max(1))
+    }
     /// C# `GetItemText(id)`.
     fn get_item_text(&self, id: i32) -> String;
     /// C# `Place(id, x, y, width, height)`.
@@ -307,6 +312,25 @@ impl RecoveryLayoutBase for NativeDialog {
     }
     fn measure_text_height(&self, text: &str, width_px: i32) -> i32 {
         NativeDialog::measure_text_height(self, text, width_px, self.body_font())
+    }
+    fn edit_text_height(&self, id: i32, width_px: i32) -> i32 {
+        use crate::win32::dialog_native::user32::send_message;
+        const EM_GETLINECOUNT: u32 = 0x00BA;
+        // SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE
+        const SIZE_ONLY: u32 = 0x0002 | 0x0004 | 0x0010;
+        let edit = NativeDialog::item(self, id);
+        if edit == 0 {
+            return 0;
+        }
+        // A bar left by the previous layout would narrow the text: measure without it (`update_details_scroll_bar` shows it again).
+        let _ = crate::win32::dialog_native::user32::show_vertical_scroll_bar(edit, false);
+        // The control wraps at its width: give it the final width first (the caller places it right after).
+        let line = NativeDialog::line_height(self);
+        let _ =
+            crate::win32::api::user32::set_window_pos(edit, 0, 0, 0, width_px.max(0), line.wrapping_mul(2), SIZE_ONLY);
+        // SAFETY: EM_GETLINECOUNT takes no arguments.
+        let lines = unsafe { send_message(edit, EM_GETLINECOUNT, 0, 0) };
+        i32::try_from(lines).unwrap_or(1).wrapping_mul(line)
     }
     fn get_item_text(&self, id: i32) -> String {
         NativeDialog::get_item_text(self, id)

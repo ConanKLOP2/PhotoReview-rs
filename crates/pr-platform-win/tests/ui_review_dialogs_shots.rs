@@ -50,6 +50,7 @@ use pr_core::time::DateTimeUtc;
 use pr_l10n::catalog::LanguageCatalog;
 use pr_l10n::localizer::Localizer;
 use pr_platform_win::dialogs::action_profiles::ActionProfilesDialog;
+use pr_platform_win::dialogs::benchmark::layout as benchmark_layout;
 use pr_platform_win::dialogs::benchmark::{BenchmarkDialog, BenchmarkOptions};
 use pr_platform_win::dialogs::diagnostics::DiagnosticsDialog;
 use pr_platform_win::dialogs::native::dialog::core::NativeDialog;
@@ -152,7 +153,10 @@ fn matrix() -> Vec<Combo> {
             all.push(base(Theme::IosLight, "en", scale, size, false, true));
         }
     }
-    all.push(base(Theme::ClassicDark, "vi", 100, Size::Min, false, true));
+    // The minimum size with Vietnamese texts at every scale (column headers and wrapped paths are the tightest there).
+    for scale in [100, 150, 200] {
+        all.push(base(Theme::ClassicDark, "vi", scale, Size::Min, false, true));
+    }
     all.push(base(Theme::ClassicDark, "en", 100, Size::Large, true, true));
     all
 }
@@ -826,7 +830,11 @@ fn run_combo(out: &Path, surface: &str, combo: &Combo, build: &dyn Fn(&Combo) ->
             let primary = std::mem::replace(&mut first, false);
             // Disk policy (PNGs are stored uncompressed): every state at the base matrix, the first state elsewhere.
             let base = combo.scale == 100 && combo.size == Size::Default && !combo.hostile;
-            if combo.png && (base || primary || surface.starts_with("settings") && combo.size == Size::Default) {
+            // The refused zoom value is a second state, and its border must be seen at every scale.
+            let zoom_error = surface.starts_with("zoom-prompt") && variant == "error" && !combo.hostile;
+            if combo.png
+                && (base || primary || zoom_error || surface.starts_with("settings") && combo.size == Size::Default)
+            {
                 let file = out.join(format!("{key}.png"));
                 write_png(&file, &shot);
                 let note = format!(
@@ -1314,6 +1322,36 @@ fn review_rename_zoom_action_profiles_diagnostics_benchmark() {
             );
             simple(dialog.native().clone(), vec![Box::new(dialog)])
         });
+        // The benchmark after a run (a fake session: nothing is decoded), so the result columns can be judged.
+        run_surface(&out, "benchmark-results", |_| true, &|_| {
+            let factory: pr_app::presenters::benchmark::BenchmarkSessionFactory =
+                Arc::new(|profile, _| Ok(Box::new(FakeSession(profile.clone()))));
+            let dialog = BenchmarkDialog::new(
+                Some(r"C:\Users\Photographer\Pictures\Bench"),
+                factory,
+                BenchmarkOptions {
+                    pictures_folder: Some(r"C:\Users\Photographer\Pictures".to_owned()),
+                    scan: Some(Arc::new(|_, _, _| Ok(vec!["fake.jpg".to_owned()]))),
+                    save: Some(Arc::new(|_| Ok(r"C:\Temp\summary.json".to_owned()))),
+                    runner: Some(Arc::new(InlineRunner)),
+                    ..Default::default()
+                },
+            );
+            let native = dialog.native().clone();
+            let handle = Rc::new(dialog);
+            let drive = Rc::clone(&handle);
+            Scene {
+                native,
+                _keep: vec![Box::new(handle)],
+                drive: Box::new(move |snap| {
+                    fixture::command(drive.native(), benchmark_layout::SELECT_ALL_ID, 0);
+                    fixture::command(drive.native(), benchmark_layout::RUN_ID, 0);
+                    // The jobs run inline: every completion is already posted, one drain applies them in order.
+                    painter::drain(0);
+                    snap("results");
+                }),
+            }
+        });
         not_possible(
             "About: the app has no About dialog (no native dialog or string for it exists in pr-platform-win or pr-shell)",
         );
@@ -1327,6 +1365,42 @@ fn review_rename_zoom_action_profiles_diagnostics_benchmark() {
             "the process is DPI unaware like every other native test binary: the synthetic WM_DPICHANGED scales fonts and units, but PrintWindow bitmaps are those of an unaware window",
         );
     });
+}
+
+struct InlineRunner;
+impl pr_app::coordinators::zoom_detail::BackgroundRunner for InlineRunner {
+    fn run(&self, _: &'static str, job: pr_app::coordinators::zoom_detail::BackgroundJob) {
+        job();
+    }
+}
+
+struct FakeSession(pr_bench::models::BenchmarkProfile);
+impl pr_app::presenters::benchmark::BenchmarkProfileSession for FakeSession {
+    fn run(
+        &mut self,
+        folder: &str,
+        _: &dyn pr_bench::engine::BenchmarkProgressSink,
+        _: &pr_core::sync::CancelToken,
+    ) -> Result<pr_bench::models::BenchmarkReport, pr_bench::engine::BenchmarkError> {
+        use pr_bench::models::{BenchmarkPhaseResult, BenchmarkReport, BenchmarkResultStatus, BenchmarkTimestamp};
+        Ok(BenchmarkReport {
+            run_id: "capture".to_owned(),
+            started_utc: BenchmarkTimestamp::unix_epoch(),
+            folder: folder.to_owned(),
+            phases: vec![BenchmarkPhaseResult::new(
+                self.0.id.clone(),
+                self.0.workload,
+                vec![42.4, 185.6, 412.8],
+                BenchmarkResultStatus::Pass,
+                None,
+                None,
+            )],
+            metrics: None,
+            machine: None,
+        })
+    }
+
+    fn dispose(&mut self) {}
 }
 
 // ---- Recovery ---------------------------------------------------------------------------------------------------------------------------------------------
