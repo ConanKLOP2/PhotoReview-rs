@@ -5,7 +5,9 @@
 
 use super::controls::{draw_text, fill, frame, text_height, text_width, ui_state, window_text};
 use super::geometry::{ChromePaintKind, color, keys, scaled};
-use super::look::{Look, border_outer_key, ios_group_box_draw, ios_hairline, ios_header_style, paint_shape};
+use super::look::{
+    Look, border_is_hairline, border_outer_key, ios_group_box_draw, ios_hairline, ios_header_style, paint_shape,
+};
 use crate::dialogs::native::chrome::DialogColors;
 use crate::win32::api::user32::{
     get_client_rect, get_dpi_for_window, get_system_metrics_for_dpi, get_window_long_ptr, get_window_rect,
@@ -96,14 +98,14 @@ pub(super) fn paint_border(hwnd: Hwnd, hdc: Hdc, kind: ChromePaintKind) {
         ChromePaintKind::Progress => color(keys::SURFACE),
         _ => color(keys::INPUT),
     });
-    // Rust-only: the iOS themes draw the outer layer in the thin separator colour (`look::border_outer_key`); classic is `Dark.BorderStrong` as before.
-    // The iOS border is a hairline: the separator colour at `border_alpha` over the window colour (a progress bar's is the window colour itself).
+    // Rust-only: the iOS themes pick the outer colour by kind (`look::border_outer_key`); classic is `Dark.BorderStrong` as before.
+    // An iOS list border is a hairline (the separator colour at `border_alpha` over the window colour); an edit box border and a progress bar's are not blended.
     let look = Look::active();
     let outer_key = border_outer_key(&look, kind);
     for layer in layers {
         let inset = layer.inset;
         let layer_color = if layer.outer {
-            if look.is_ios() && kind != ChromePaintKind::Progress {
+            if border_is_hairline(&look, kind) {
                 ios_hairline(&look, outer_key)
             } else {
                 color(outer_key)

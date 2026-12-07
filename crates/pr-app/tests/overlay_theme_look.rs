@@ -47,7 +47,7 @@ impl Op {
 }
 
 #[derive(Default)]
-struct Ops(Vec<Op>);
+struct Ops(Vec<Op>, Vec<ColorF>);
 
 impl DrawContext for Ops {
     fn clear(&mut self, _color: ColorF) {}
@@ -61,7 +61,8 @@ impl DrawContext for Ops {
     fn draw_rectangle(&mut self, rect: RectD, color: ColorF, stroke_width: f64) {
         self.0.push(Op::Stroke(rect, color, stroke_width));
     }
-    fn draw_text(&mut self, _l: &dyn TextLayout, _o: PointD, _c: ColorF) -> Result<(), RenderError> {
+    fn draw_text(&mut self, _l: &dyn TextLayout, _o: PointD, c: ColorF) -> Result<(), RenderError> {
+        self.1.push(c);
         Ok(())
     }
     fn push_clip(&mut self, _r: RectD) {}
@@ -284,6 +285,27 @@ fn every_overlay_element_draws_the_ops_of_its_theme_and_classic_equals_the_old_o
                 }
             );
         }
+
+        // Icon glyphs: the colour emoji of "Segoe UI" in classic (as C#), a monochrome symbol font in iOS so they take the text colour.
+        let icon_family = if classic { "Segoe UI" } else { "Segoe UI Symbol" };
+        assert_eq!(look::icon_font_family(t), icon_family);
+        assert_eq!(
+            toolbar.open_folder().style().font_family,
+            icon_family,
+            "{t:?} open folder"
+        );
+        assert_eq!(toolbar.settings().style().font_family, icon_family, "{t:?} settings");
+        assert_eq!(toolbar.fit().style().font_family, "Segoe UI", "{t:?} fit");
+        assert_eq!(toolbar.open_folder().style().font_size_dip, 16.0);
+        assert_eq!(toolbar.settings().style().font_size_dip, 12.0);
+
+        // Disabled button text: `Dark.TextDisabled` in iOS (lighter than the help text), `Dark.TextMuted` in classic.
+        toolbar.buttons_mut()[2].is_enabled = false;
+        let mut dc = Ops::default();
+        toolbar.fit().render(&mut dc);
+        let disabled_key = if classic { "Dark.TextMuted" } else { "Dark.TextDisabled" };
+        assert_eq!(dc.1, vec![colour(t, disabled_key)], "{t:?} disabled text");
+        toolbar.buttons_mut()[2].is_enabled = true;
 
         // Keyboard focus: two ring strokes, outer accent (iOS) / AccentHover (classic).
         assert!(toolbar.move_focus(true));

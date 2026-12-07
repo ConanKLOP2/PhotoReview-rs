@@ -90,20 +90,28 @@ impl ToolbarPanel {
         panel.orientation = OverlayOrientation::Horizontal;
 
         let gap = look::scale_margin(theme, OverlayThickness::new(5.0, 0.0, 0.0, 0.0));
-        let open_folder = create_button(
+        let mut open_folder = create_button(
             OPEN_FOLDER_ID,
             OPEN_FOLDER_GLYPH,
             16.0,
             OverlayThickness::symmetric(8.0, 2.0),
             OverlayThickness::ZERO,
         );
-        let settings = create_button(
+        let mut settings = create_button(
             SETTINGS_ID,
             SETTINGS_GLYPH,
             12.0,
             OverlayThickness::symmetric(8.0, 4.0),
             gap,
         );
+        // Rust-only: the two icon glyphs use a monochrome symbol font in the iOS themes (`look::icon_font_family`).
+        let icons = look::icon_font_family(theme);
+        for (button, size) in [(&mut open_folder, 16.0), (&mut settings, 12.0)] {
+            button.set_style(TextStyle {
+                font_family: icons.to_owned(),
+                ..segoe_ui(size)
+            });
+        }
         let fit = create_button(FIT_ID, "", 12.0, OverlayThickness::symmetric(8.0, 4.0), gap);
         let mut tools = create_button(TOOLS_ID, TOOLS_GLYPH, 18.0, OverlayThickness::ZERO, gap);
         tools.fixed_width = look::scale_length(theme, 34.0);

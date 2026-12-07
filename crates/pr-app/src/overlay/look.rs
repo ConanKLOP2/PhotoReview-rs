@@ -28,6 +28,16 @@ pub enum PanelShape {
     Card,
 }
 
+/// The font of the toolbar's icon glyphs (open folder, settings). `ClassicDark`: `Segoe UI` as C#, which falls back to the colour emoji font. iOS:
+/// `Segoe UI Symbol`, whose glyphs are monochrome, so they take the button's text colour instead of the emoji's own pale colours (P-494).
+pub const fn icon_font_family(theme: Theme) -> &'static str {
+    if is_classic(theme) {
+        "Segoe UI"
+    } else {
+        "Segoe UI Symbol"
+    }
+}
+
 /// Whether `theme` is the original look (no restyling at all).
 pub const fn is_classic(theme: Theme) -> bool {
     matches!(theme, Theme::ClassicDark)
