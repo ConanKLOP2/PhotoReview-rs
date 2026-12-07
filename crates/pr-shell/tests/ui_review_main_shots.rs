@@ -1,0 +1,853 @@
+//! UI review capture of the MAIN WINDOW of the whole shell (AGENTS.md "UI changes and UI review"): screenshots plus a geometry audit.
+//!
+//! The test is `#[ignore = "native: needs desktop"]` and returns at once unless `UI_REVIEW_OUT` names a folder. It never fails on a visual defect: a defect is written to
+//! `<out>/main/violations.json` as `[{shot, rule, detail}]` and what could not be done to `<out>/main/manifest.json` (`notPossible`). Pictures go to `<out>/main/<surface>__<theme>__<lang>__<scale>__<size>.png`.
+//!
+//! How: the real shell on the rig of `ui_smoke_fixture` (temp data root, isolated config, WARP, no activation). The window is shown without activation by the shell, parked far outside
+//! every monitor, resized to a client size in DIP with `ui_driver::set_window_client_size_for_dpi`, and photographed with `ui_driver::capture_window_bgra` (`PrintWindow`). Themes go through
+//! `pr_platform_win::appearance::apply_and_save` (the Settings combo path), languages through `Localizer::set_current`, scales 150 / 200 % through a synthetic `WM_DPICHANGED`
+//! (`ui_driver::send_dpi_changed`: the shell lays out and renders at the new scale while the OS keeps 96 dpi). Geometry is read from the overlay (`MainWindowOverlay`): every visible element must
+//! lie inside the client area.
+//! Run: `UI_REVIEW_OUT=<dir> cargo test -p pr-shell --locked --test ui_review_main_shots -- --include-ignored --test-threads=1`.
+#![cfg(windows)]
+#![allow(clippy::too_many_lines, clippy::type_complexity)]
+
+use pr_app::overlay::center_message::CenterMessagePanel;
+use pr_app::overlay::element::{ElementBase, ElementNode};
+use pr_app::theme::ThemeChoice;
+use pr_l10n::catalog::LanguageCatalog;
+use pr_l10n::localizer::Localizer;
+use pr_platform_win::host::contracts::ShellWindowApi;
+use pr_platform_win::shell_overlay::main_window::MainWindowOverlay;
+use pr_platform_win::ui_driver;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+
+#[path = "../../pr-platform-win/tests/common/mut3_png.rs"]
+mod png;
+#[path = "common/ui_smoke_fixture.rs"]
+mod ui_smoke_fixture;
+
+use ui_smoke_fixture::{OpenTarget, SmokeConfig, UiProbe, UiSmokeRun, isolated_test, vk};
+
+static SERIAL: Mutex<()> = Mutex::new(());
+
+/// A file-name prefix of more than 90 characters (hostile data): the photos are `<prefix>00.jpg`, `<prefix>01.jpg`, ...
+const LONG_PREFIX: &str =
+    "a-very-long-photo-file-name-prefix-that-keeps-going-and-going-to-stress-the-status-line-and-the-title-bar-";
+/// A long status message that needs attention (hostile data).
+const LONG_STATUS: &str = "Could not decode IMG_20261207_0042_with_a_really_long_name_that_does_not_fit_in_the_status_line_of_a_small_window.CR3: the file is damaged or truncated";
+/// Where the window is parked: far outside every monitor, so nothing flashes on the user's desktop and nothing takes the focus.
+const PARK: (i32, i32) = (-20000, -20000);
+
+/// One part of the review. `isolated_test` kills a child that runs longer than 300 s, so the matrix is split into parts that each stay far below it; every part appends its
+/// pictures, violations and gaps to `<out>/main/_parts/*.ndjson` and rebuilds `manifest.json` and `violations.json` from all parts written so far. The first part (alphabetically)
+/// clears `_parts`, so run the whole binary (`--include-ignored`), not a single part, to get a consistent manifest.
+fn part(name: &'static str, run_part: fn(&mut Rec)) {
+    let Some(out) = std::env::var_os("UI_REVIEW_OUT")
+        .filter(|v| !v.is_empty())
+        .map(|v| PathBuf::from(v).join("main"))
+    else {
+        return;
+    };
+    let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    isolated_test(name, move || body(&out, name, run_part));
+}
+
+#[test]
+#[ignore = "native: needs desktop"]
+fn ui_review_main_a_single_view() {
+    part("ui_review_main_a_single_view", part_single_view);
+}
+
+#[test]
+#[ignore = "native: needs desktop"]
+fn ui_review_main_b_toolbar_and_scales() {
+    part("ui_review_main_b_toolbar_and_scales", part_toolbar_and_scales);
+}
+
+#[test]
+#[ignore = "native: needs desktop"]
+fn ui_review_main_c_compare_and_fullscreen() {
+    part("ui_review_main_c_compare_and_fullscreen", part_compare_and_fullscreen);
+}
+
+#[test]
+#[ignore = "native: needs desktop"]
+fn ui_review_main_d_empty_and_failed() {
+    part("ui_review_main_d_empty_and_failed", empty_runs);
+}
+
+// ---- the matrix -----------------------------------------------------------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy)]
+struct Combo {
+    choice: ThemeChoice,
+    theme: &'static str,
+    lang: &'static str,
+}
+
+const THEMES: [(ThemeChoice, &str); 4] = [
+    (ThemeChoice::IosAuto, "iosAuto"),
+    (ThemeChoice::IosLight, "iosLight"),
+    (ThemeChoice::IosDark, "iosDark"),
+    (ThemeChoice::ClassicDark, "classicDark"),
+];
+const LANGS: [&str; 2] = ["en", "vi"];
+/// The two themes of the size / mode sweeps: the light iOS look and the original dark palette.
+const TWO_THEMES: [(ThemeChoice, &str); 2] = [
+    (ThemeChoice::IosLight, "iosLight"),
+    (ThemeChoice::ClassicDark, "classicDark"),
+];
+const MIN: (i32, i32) = (320, 240);
+const MIDDLE: (i32, i32) = (800, 600);
+const LARGE: (i32, i32) = (1400, 740);
+const SCALED: (i32, i32) = (640, 480);
+const SIZES: [(i32, i32); 3] = [MIN, MIDDLE, LARGE];
+
+fn all_combos() -> Vec<Combo> {
+    THEMES
+        .iter()
+        .flat_map(|&(choice, theme)| LANGS.iter().map(move |&lang| Combo { choice, theme, lang }))
+        .collect()
+}
+fn two_theme_combos() -> Vec<Combo> {
+    TWO_THEMES
+        .iter()
+        .flat_map(|&(choice, theme)| LANGS.iter().map(move |&lang| Combo { choice, theme, lang }))
+        .collect()
+}
+
+fn body(out: &Path, name: &str, run_part: fn(&mut Rec)) {
+    std::fs::create_dir_all(out.join("_parts")).expect("create the output folder");
+    if name.starts_with("ui_review_main_a_") {
+        let _ = std::fs::remove_dir_all(out.join("_parts"));
+        let _ = std::fs::create_dir_all(out.join("_parts"));
+        for entry in std::fs::read_dir(out).into_iter().flatten().flatten() {
+            if entry.path().extension().is_some_and(|e| e == "png") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    let mut rec = Rec::new(out);
+    let previous_language = Localizer::current();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_part(&mut rec)));
+    Localizer::set_current(previous_language);
+    if let Err(payload) = &result {
+        rec.not_possible(&format!(
+            "{name} stopped early: {}",
+            pr_core::abstractions::panic_message(&**payload)
+        ));
+    }
+    rec.flush(name);
+    println!(
+        "ui review main {name}: {} pictures, {} violations",
+        rec.shots.len(),
+        rec.violations.len()
+    );
+}
+
+/// Starts the shell on three photos of 100+ character names and parks its window.
+fn start_photos() -> (UiSmokeRun, isize) {
+    let run = UiSmokeRun::start(SmokeConfig {
+        photo_count: 3,
+        name_prefix: LONG_PREFIX,
+        fixture: "parity-640x480.jpg",
+        ..Default::default()
+    })
+    .expect("start the shell");
+    run.wait_first_image().expect("first image");
+    let hwnd = run.on_ui(|p| p.hwnd).expect("hwnd");
+    ui_driver::move_window_to(hwnd, PARK.0, PARK.1);
+    (run, hwnd)
+}
+
+/// Single view, Fit and 100 %, and the status message.
+fn part_single_view(rec: &mut Rec) {
+    let (run, _) = start_photos();
+    // 1. Single view, Fit: every theme x both languages at the middle size.
+    for combo in all_combos() {
+        look(&run, combo);
+        place(&run, MIDDLE, 100);
+        shoot(
+            rec,
+            &run,
+            "single-fit",
+            combo,
+            100,
+            MIDDLE,
+            "Fit, file names of 100+ characters",
+        );
+    }
+    // 2. Single view, Fit, minimum and large size with two themes.
+    for combo in two_theme_combos() {
+        look(&run, combo);
+        for size in [MIN, LARGE] {
+            place(&run, size, 100);
+            shoot(
+                rec,
+                &run,
+                "single-fit",
+                combo,
+                100,
+                size,
+                "Fit, file names of 100+ characters",
+            );
+        }
+    }
+    // 3. Single view at 100 % zoom.
+    run.key(vk::D1).expect("zoom 100 %");
+    run.wait_until("zoom 100 %", |s| !s.is_fit).expect("100 % zoom reached");
+    for combo in two_theme_combos() {
+        look(&run, combo);
+        for size in SIZES {
+            place(&run, size, 100);
+            shoot(rec, &run, "single-zoom100", combo, 100, size, "100 % zoom (key 1)");
+        }
+    }
+    run.key(vk::F).expect("fit");
+    run.wait_until("fit", |s| s.is_fit).expect("fit reached");
+
+    // 4. Status message that needs attention (long text).
+    run.on_ui(|p| {
+        p.main_window.update_view_model(|vm| vm.set_status_text(LONG_STATUS));
+    })
+    .expect("status text");
+    for combo in two_theme_combos() {
+        look(&run, combo);
+        for size in SIZES {
+            place(&run, size, 100);
+            shoot(
+                rec,
+                &run,
+                "status-attention",
+                combo,
+                100,
+                size,
+                "event status text of 150 characters",
+            );
+        }
+    }
+    let _ = run.close_and_wait();
+}
+
+/// Toolbar hover and pressed, then the scales 150 % and 200 %.
+fn part_toolbar_and_scales(rec: &mut Rec) {
+    let (run, _) = start_photos();
+    for combo in two_theme_combos() {
+        look(&run, combo);
+        place(&run, MIDDLE, 100);
+        toolbar_states(rec, &run, combo);
+    }
+    // A synthetic WM_DPICHANGED. 640x480 DIP is the largest size that still fits the 1080 px high monitor at 200 %.
+    for scale in [150, 200] {
+        for combo in two_theme_combos() {
+            look(&run, combo);
+            place(&run, SCALED, scale);
+            shoot(
+                rec,
+                &run,
+                "single-fit",
+                combo,
+                scale,
+                SCALED,
+                "synthetic WM_DPICHANGED, OS dpi stays 96",
+            );
+        }
+        let combo = Combo {
+            choice: ThemeChoice::IosLight,
+            theme: "iosLight",
+            lang: "vi",
+        };
+        look(&run, combo);
+        place(&run, MIN, scale);
+        shoot(
+            rec,
+            &run,
+            "single-fit",
+            combo,
+            scale,
+            MIN,
+            "minimum size, synthetic WM_DPICHANGED",
+        );
+    }
+    place(&run, MIDDLE, 100);
+    let _ = run.close_and_wait();
+}
+
+/// Compare and full screen.
+fn part_compare_and_fullscreen(rec: &mut Rec) {
+    let (run, _) = start_photos();
+    place(&run, MIDDLE, 100);
+    // Compare needs a numbered pair `X.jpg` + `X (1).jpg` (or a JPEG + RAW capture group): add the second member and reopen the folder.
+    let first = run.photos()[0].clone();
+    let second = first.with_file_name(format!(
+        "{} (1).jpg",
+        first.file_stem().expect("stem").to_string_lossy()
+    ));
+    std::fs::copy(&first, &second).expect("copy the pair member");
+    let (folder, current) = (
+        first.parent().expect("folder").to_string_lossy().into_owned(),
+        first.to_string_lossy().into_owned(),
+    );
+    let _ = run.on_ui(move |p| {
+        p.main_window
+            .update_view_model(|vm| vm.open_folder(&folder, Some(&current)).unwrap_or_default());
+    });
+    let _ = run.wait_until("the folder with the pair", |s| {
+        s.total_files == 4 && s.first_image_presented
+    });
+    run.key(0x43).expect("Compare key");
+    let compare_ready = |p: &UiProbe| {
+        let vm = p.view_model.borrow();
+        vm.compare().is_visible() && vm.compare().left_image().is_some() && vm.compare().right_image().is_some()
+    };
+    let mut ready = wait_for(&run, 6, compare_ready);
+    if !ready {
+        // The key did not toggle it (see the note below): the same command the key runs, through the view model.
+        let visible = run
+            .on_ui(|p| p.view_model.borrow().compare().is_visible())
+            .unwrap_or(false);
+        if !visible {
+            rec.not_possible("Compare: the key C posted to the window did not toggle Compare; the picture uses the view-model command `toggle_compare` instead");
+            let _ = run.on_ui(|p| p.main_window.update_view_model(|vm| vm.toggle_compare()));
+        }
+        ready = wait_for(&run, 20, compare_ready);
+    }
+    if ready {
+        for combo in two_theme_combos() {
+            look(&run, combo);
+            for size in SIZES {
+                place(&run, size, 100);
+                shoot(
+                    rec,
+                    &run,
+                    "compare",
+                    combo,
+                    100,
+                    size,
+                    "Compare of the first two photos",
+                );
+            }
+        }
+        let _ = run.on_ui(|p| p.main_window.update_view_model(|vm| vm.toggle_compare()));
+        wait_for(&run, 10, |p| !p.view_model.borrow().compare().is_visible());
+    } else {
+        let state = run
+            .on_ui(|p| {
+                let vm = p.view_model.borrow();
+                let c = vm.compare();
+                format!(
+                    "visible={} left={:?} right={:?} left_image={} right_image={} index={} total={}",
+                    c.is_visible(),
+                    c.left_path(),
+                    c.right_path(),
+                    c.left_image().is_some(),
+                    c.right_image().is_some(),
+                    vm.current_index(),
+                    vm.total_files()
+                )
+            })
+            .unwrap_or_default();
+        rec.not_possible(&format!("Compare never showed two images within the bound ({state})"));
+    }
+    place(&run, MIDDLE, 100);
+    for combo in two_theme_combos() {
+        look(&run, combo);
+        run.key(0x7A).expect("F11");
+        let entered = wait_for(&run, 10, |p| {
+            p.view_model.borrow().viewer().borrow().is_fullscreen()
+                && p.main_window.fullscreen().is_some_and(|f| f.is_active())
+        });
+        if entered {
+            shoot(
+                rec,
+                &run,
+                "fullscreen",
+                combo,
+                100,
+                (0, 0),
+                "F11 full screen on the monitor of the parked window",
+            );
+        } else {
+            rec.not_possible("full screen could not be entered with F11");
+        }
+        run.key(0x7A).expect("F11 off");
+        wait_for(&run, 10, |p| !p.view_model.borrow().viewer().borrow().is_fullscreen());
+        settle(&run);
+    }
+    rec.not_possible("context menu and Tools menu: native TrackPopupMenu windows are separate top-level windows that PrintWindow of the main window never contains; no seam exposes them");
+    let _ = run.close_and_wait();
+}
+
+/// The empty window (no argument), an existing folder without photos and a folder that does not exist.
+fn empty_runs(rec: &mut Rec) {
+    let empty_dir = std::env::temp_dir().join(format!("ui-review-empty-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&empty_dir);
+    let missing = std::env::temp_dir().join(format!(
+        "ui-review-missing-{}-folder-with-a-rather-long-name",
+        std::process::id()
+    ));
+    for (surface, open, note) in [
+        ("empty-no-argument", OpenTarget::Nothing, "no command line argument"),
+        (
+            "empty-folder-no-photos",
+            OpenTarget::Arguments(vec![empty_dir.to_string_lossy().into_owned()]),
+            "an existing folder with no photos",
+        ),
+        (
+            "failed-folder-missing",
+            OpenTarget::Arguments(vec![missing.to_string_lossy().into_owned()]),
+            "a folder that does not exist",
+        ),
+    ] {
+        let run = match UiSmokeRun::start(SmokeConfig {
+            photo_count: 0,
+            open,
+            ..Default::default()
+        }) {
+            Ok(run) => run,
+            Err(error) => {
+                rec.not_possible(&format!("{surface}: could not start: {error}"));
+                continue;
+            }
+        };
+        if let Err(error) = run.wait_until("window drawn", |s| s.frames >= 1) {
+            rec.not_possible(&format!("{surface}: no frames: {error}"));
+            continue;
+        }
+        let Ok(hwnd) = run.on_ui(|p| p.hwnd) else {
+            rec.not_possible(&format!("{surface}: no window"));
+            continue;
+        };
+        ui_driver::move_window_to(hwnd, PARK.0, PARK.1);
+        if ui_driver::first_window_owned_by(hwnd).is_some() {
+            rec.not_possible(&format!(
+                "{surface}: a modal box opened over the main window; its picture is not taken"
+            ));
+        }
+        for combo in two_theme_combos() {
+            look(&run, combo);
+            for size in SIZES {
+                place(&run, size, 100);
+                shoot(rec, &run, surface, combo, 100, size, note);
+            }
+        }
+        let _ = run.close_and_wait();
+    }
+    let _ = std::fs::remove_dir_all(&empty_dir);
+}
+
+/// Hover and pressed state of the Fit button (the pressed button is released outside it, so no command runs).
+fn toolbar_states(rec: &mut Rec, run: &UiSmokeRun, combo: Combo) {
+    let Ok((cx, cy)) = run.on_ui(|p| {
+        let overlay = overlay(p);
+        let scale = overlay.last_dpi();
+        overlay.with_toolbar(|t| {
+            let b = t.fit().base().bounds();
+            (
+                ((b.x + b.width / 2.0) * scale).round() as i32,
+                ((b.y + b.height / 2.0) * scale).round() as i32,
+            )
+        })
+    }) else {
+        rec.not_possible("toolbar button position unavailable");
+        return;
+    };
+    let (far_x, far_y) = run
+        .on_ui(|p| {
+            let (w, h) = p.main_window.window().client_size_pixels();
+            (w / 2, h - 20)
+        })
+        .unwrap_or((400, 500));
+    run.mouse_move(cx, cy).expect("hover");
+    settle(run);
+    shoot(
+        rec,
+        run,
+        "toolbar-hover",
+        combo,
+        100,
+        MIDDLE,
+        "mouse over the Fit button",
+    );
+    run.mouse_move(far_x, far_y).expect("leave");
+    run.mouse_move(cx, cy).expect("hover again");
+    assert!(ui_driver::post_left_button(
+        run.on_ui(|p| p.hwnd).expect("hwnd"),
+        cx,
+        cy,
+        true
+    ));
+    settle(run);
+    shoot(
+        rec,
+        run,
+        "toolbar-pressed",
+        combo,
+        100,
+        MIDDLE,
+        "left button held down on the Fit button",
+    );
+    run.mouse_move(far_x, far_y).expect("drag away");
+    let hwnd = run.on_ui(|p| p.hwnd).expect("hwnd");
+    ui_driver::post_left_button(hwnd, far_x, far_y, false);
+    settle(run);
+}
+
+// ---- helpers --------------------------------------------------------------------------------------------------------------------------------------------
+
+fn overlay(p: &UiProbe) -> Rc<pr_platform_win::shell_overlay::overlay::state::ShellOverlay> {
+    p.main_window
+        .with_feature::<MainWindowOverlay, _>(|o| o.overlay().clone())
+        .expect("production overlay")
+}
+
+fn localizer(lang: &str) -> Arc<Localizer> {
+    let mut warnings = Vec::new();
+    let english = LanguageCatalog::try_parse(
+        include_str!("../../../assets/languages/en.json"),
+        "en.json",
+        &mut warnings,
+    )
+    .expect("en catalog");
+    let overlays = if lang == "vi" {
+        vec![
+            LanguageCatalog::try_parse(
+                include_str!("../../../assets/languages/vi.json"),
+                "vi.json",
+                &mut warnings,
+            )
+            .expect("vi catalog"),
+        ]
+    } else {
+        Vec::new()
+    };
+    Arc::new(Localizer::create(&english, &overlays, &warnings))
+}
+
+/// Theme (the Settings combo path) and language of the running shell.
+fn look(run: &UiSmokeRun, combo: Combo) {
+    let choice = combo.choice;
+    let lang = combo.lang;
+    run.on_ui(move |_| {
+        let paths = pr_core::app_paths::AppPaths::from_environment();
+        let (_theme, _saved) = pr_platform_win::appearance::apply_and_save(&paths, choice);
+        Localizer::set_current(localizer(lang));
+    })
+    .expect("theme and language");
+    settle(run);
+}
+
+/// Client size in DIP at a scale in percent. A change of scale first sends the synthetic `WM_DPICHANGED`.
+fn place(run: &UiSmokeRun, (width, height): (i32, i32), scale: i32) {
+    run.on_ui(move |p| {
+        let target_dpi = (96 * scale / 100) as u32;
+        let current_dpi = (p.main_window.window().dpi_scale() * 96.0).round() as u32;
+        if current_dpi != target_dpi {
+            ui_driver::send_dpi_changed(p.hwnd, current_dpi, target_dpi);
+        }
+        // The frame is the one of the real (96) dpi, so ask with `GetDpiForWindow`: the client area then has exactly the requested size.
+        ui_driver::set_window_client_size(p.hwnd, width * scale / 100, height * scale / 100);
+    })
+    .expect("place the window");
+    settle(run);
+}
+
+/// Polls `condition` on the UI thread for up to `seconds` seconds (a frame is requested between the polls so that frame-driven state moves on).
+fn wait_for(run: &UiSmokeRun, seconds: u64, condition: impl Fn(&UiProbe) -> bool + Clone + Send + 'static) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    loop {
+        if run.on_ui(condition.clone()).unwrap_or(false) {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        let before = run.snapshot().frames;
+        let _ = run.on_ui(|p| p.main_window.window().invalidate());
+        let _ = run.wait_until("a frame", move |s| s.frames > before);
+        run.wait_tick(deadline);
+    }
+}
+
+/// A few rendered frames and no running fade: the picture is the state, not a transition.
+fn settle(run: &UiSmokeRun) {
+    // One invalidate renders one frame (a burst is one frame), so each round asks for its own frame.
+    for _ in 0..3 {
+        let before = run.snapshot().frames;
+        let _ = run.on_ui(|p| p.main_window.window().invalidate());
+        let _ = run.wait_until("a frame after a change", move |s| s.frames > before);
+    }
+    let _ = run.wait_ui_condition("overlay idle", |p| !overlay(p).is_animating());
+    let before = run.snapshot().frames;
+    let _ = run.on_ui(|p| p.main_window.window().invalidate());
+    let _ = run.wait_until("a last frame", move |s| s.frames > before);
+}
+
+struct Geometry {
+    client: (f64, f64),
+    scale: f64,
+    client_px: (i32, i32),
+    elements: Vec<(String, [f64; 4])>,
+}
+
+fn geometry(p: &UiProbe) -> Geometry {
+    let overlay = overlay(p);
+    let mut elements: Vec<(String, [f64; 4])> = Vec::new();
+    let mut add = |name: &str, base: &ElementBase| {
+        let r = base.bounds();
+        if base.is_visible && base.opacity() > 0.01 && r.width > 0.0 && r.height > 0.0 {
+            elements.push((name.to_owned(), [r.x, r.y, r.width, r.height]));
+        }
+    };
+    overlay.with_toolbar(|t| {
+        add("toolbar", t.base());
+        for button in t.buttons() {
+            add(&format!("toolbar/{}", button.base().id()), button.base());
+        }
+    });
+    overlay.with_status(|s| {
+        add("status-panel", s.base());
+        add("status-text", s.status().base());
+        add("exif-text", s.exif().base());
+        add("view-list-button", s.view_list().base());
+    });
+    overlay.with_folder_info(|f| {
+        add("folder-info", f.base());
+        if let Some(text) = f.text() {
+            add("folder-info-text", text.base());
+        }
+    });
+    overlay.with_zoom_indicator(|z| add("zoom-indicator", z.base()));
+    overlay.with_capture_pair(|c| add("capture-pair", c.base()));
+    overlay.with_info_layer(|l| {
+        if let Some(center) = l.child::<CenterMessagePanel>(4) {
+            add("center-message", center.base());
+            if let Some(text) = center.text() {
+                add("center-message-text", text.base());
+            }
+        }
+    });
+    let client = overlay.last_client();
+    Geometry {
+        client: (client.width, client.height),
+        scale: overlay.last_dpi(),
+        client_px: p.main_window.window().client_size_pixels(),
+        elements,
+    }
+}
+
+/// Settles, checks the geometry, takes the picture and records both.
+fn shoot(rec: &mut Rec, run: &UiSmokeRun, surface: &str, combo: Combo, scale: i32, size: (i32, i32), note: &str) {
+    settle(run);
+    let size_label = if size == (0, 0) {
+        "fullscreen".to_owned()
+    } else {
+        format!("{}x{}", size.0, size.1)
+    };
+    let file_name = format!("{surface}__{}__{}__{scale}__{size_label}.png", combo.theme, combo.lang);
+    let Ok(geo) = run.on_ui(geometry) else {
+        rec.not_possible(&format!("{file_name}: geometry unavailable"));
+        return;
+    };
+    let eps = 0.75;
+    for (name, [x, y, w, h]) in &geo.elements {
+        if *x < -eps || *y < -eps || x + w > geo.client.0 + eps || y + h > geo.client.1 + eps {
+            rec.violation(
+                &file_name,
+                "element-outside-client",
+                format!(
+                    "{name} at ({x:.1},{y:.1}) size {w:.1}x{h:.1} DIP leaves the client area {:.1}x{:.1} DIP (scale {:.2})",
+                    geo.client.0, geo.client.1, geo.scale
+                ),
+            );
+        }
+    }
+    if size != (0, 0) {
+        let want = (size.0 * scale / 100, size.1 * scale / 100);
+        if geo.client_px != want {
+            rec.violation(
+                &file_name,
+                "client-size-differs-from-request",
+                format!(
+                    "asked {}x{} px, the window has {}x{} px (minimum track size or the monitor limit)",
+                    want.0, want.1, geo.client_px.0, geo.client_px.1
+                ),
+            );
+        }
+    }
+    let Ok(hwnd) = run.on_ui(|p| p.hwnd) else {
+        return;
+    };
+    let Some((width, height, bgra)) = ui_driver::capture_window_bgra(hwnd) else {
+        rec.not_possible(&format!("{file_name}: PrintWindow returned nothing"));
+        return;
+    };
+    let colours: std::collections::HashSet<[u8; 3]> =
+        bgra.chunks_exact(4).step_by(7).map(|p| [p[0], p[1], p[2]]).collect();
+    if colours.len() < 4 {
+        rec.violation(
+            &file_name,
+            "capture-flat",
+            format!(
+                "the picture has only {} distinct colours: the surface may not have been printed",
+                colours.len()
+            ),
+        );
+    }
+    let bytes = png::png(width, height, false, |x, y| {
+        let i = (y as usize * width as usize + x as usize) * 4;
+        [bgra[i + 2], bgra[i + 1], bgra[i], 255]
+    });
+    let path = rec.dir.join(&file_name);
+    if let Err(error) = std::fs::write(&path, bytes) {
+        rec.not_possible(&format!("{file_name}: cannot write: {error}"));
+        return;
+    }
+    rec.shots.push(ShotRecord {
+        file: path.to_string_lossy().replace('\\', "/"),
+        surface: surface.to_owned(),
+        theme: combo.theme.to_owned(),
+        language: combo.lang.to_owned(),
+        scale,
+        size: if size == (0, 0) {
+            format!("fullscreen {width}x{height} px window")
+        } else {
+            format!(
+                "{}x{} client DIP ({}x{} px client, {width}x{height} px window)",
+                size.0, size.1, geo.client_px.0, geo.client_px.1
+            )
+        },
+        note: note.to_owned(),
+    });
+}
+
+// ---- the record -----------------------------------------------------------------------------------------------------------------------------------------
+
+struct ShotRecord {
+    file: String,
+    surface: String,
+    theme: String,
+    language: String,
+    scale: i32,
+    size: String,
+    note: String,
+}
+
+struct Rec {
+    dir: PathBuf,
+    shots: Vec<ShotRecord>,
+    violations: Vec<(String, String, String)>,
+    not_possible: Vec<String>,
+}
+
+impl Rec {
+    fn new(dir: &Path) -> Self {
+        Self {
+            dir: dir.to_path_buf(),
+            shots: Vec::new(),
+            violations: Vec::new(),
+            not_possible: Vec::new(),
+        }
+    }
+    fn violation(&mut self, shot: &str, rule: &str, detail: String) {
+        let entry = (shot.to_owned(), rule.to_owned(), detail);
+        if !self.violations.contains(&entry) {
+            self.violations.push(entry);
+        }
+    }
+    fn not_possible(&mut self, text: &str) {
+        if !self.not_possible.iter().any(|t| t == text) {
+            self.not_possible.push(text.to_owned());
+        }
+    }
+    /// Appends this part to `_parts/*.ndjson` and rebuilds the two JSON files from all parts.
+    fn flush(&self, name: &str) {
+        let parts = self.dir.join("_parts");
+        let line_of = |s: &ShotRecord| {
+            format!(
+                "{{\"file\": {}, \"surface\": {}, \"theme\": {}, \"language\": {}, \"scale\": {}, \"size\": {}, \"note\": {}}}",
+                json(&s.file),
+                json(&s.surface),
+                json(&s.theme),
+                json(&s.language),
+                s.scale,
+                json(&s.size),
+                json(&s.note)
+            )
+        };
+        let shots: Vec<String> = self.shots.iter().map(line_of).collect();
+        let violations: Vec<String> = self
+            .violations
+            .iter()
+            .map(|(shot, rule, detail)| {
+                format!(
+                    "{{\"shot\": {}, \"rule\": {}, \"detail\": {}}}",
+                    json(shot),
+                    json(rule),
+                    json(detail)
+                )
+            })
+            .collect();
+        let gaps: Vec<String> = self.not_possible.iter().map(|t| json(t)).collect();
+        let _ = std::fs::write(parts.join(format!("{name}.shots.ndjson")), shots.join("\n"));
+        let _ = std::fs::write(parts.join(format!("{name}.violations.ndjson")), violations.join("\n"));
+        let _ = std::fs::write(parts.join(format!("{name}.gaps.ndjson")), gaps.join("\n"));
+        let gather = |suffix: &str| -> Vec<String> {
+            let mut names: Vec<PathBuf> = std::fs::read_dir(&parts)
+                .map(|d| d.flatten().map(|e| e.path()).collect())
+                .unwrap_or_default();
+            names.sort();
+            names
+                .iter()
+                .filter(|p| p.to_string_lossy().ends_with(suffix))
+                .flat_map(|p| {
+                    std::fs::read_to_string(p)
+                        .unwrap_or_default()
+                        .lines()
+                        .filter(|l| !l.trim().is_empty())
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+        let indent = |lines: Vec<String>, pad: &str| {
+            lines
+                .into_iter()
+                .map(|l| format!("{pad}{l}"))
+                .collect::<Vec<_>>()
+                .join(",\n")
+        };
+        let _ = std::fs::write(
+            self.dir.join("violations.json"),
+            format!("[\n{}\n]\n", indent(gather(".violations.ndjson"), "  ")),
+        );
+        let _ = std::fs::write(
+            self.dir.join("manifest.json"),
+            format!(
+                "{{\n  \"shots\": [\n{}\n  ],\n  \"notPossible\": [\n{}\n  ]\n}}\n",
+                indent(gather(".shots.ndjson"), "    "),
+                indent(gather(".gaps.ndjson"), "    ")
+            ),
+        );
+    }
+}
+
+fn json(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
