@@ -14,7 +14,7 @@ use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::overlay::capture_badge::CapturePairBadge;
 use pr_app::overlay::center_message::CenterMessagePanel;
 use pr_app::overlay::contracts::{OverlayElement, OverlayLayoutContext};
-use pr_app::overlay::element::ElementNode;
+use pr_app::overlay::element::{ElementNode, OverlayThickness};
 use pr_app::overlay::folder_info::FolderInfoPanel;
 use pr_app::overlay::look::{self, TRANSPARENT};
 use pr_app::overlay::model::OverlayModel;
@@ -297,7 +297,13 @@ fn every_overlay_element_draws_the_ops_of_its_theme_and_classic_equals_the_old_o
         assert_eq!(toolbar.settings().style().font_family, icon_family, "{t:?} settings");
         assert_eq!(toolbar.fit().style().font_family, "Segoe UI", "{t:?} fit");
         assert_eq!(toolbar.open_folder().style().font_size_dip, 16.0);
-        assert_eq!(toolbar.settings().style().font_size_dip, 12.0);
+        let (gear_size, gear_pad_y) = if classic { (12.0, 4.0) } else { (16.0, 2.0) };
+        assert_eq!(toolbar.settings().style().font_size_dip, gear_size, "{t:?} gear size");
+        assert_eq!(
+            toolbar.settings().padding,
+            look::scale_padding(t, OverlayThickness::symmetric(8.0, gear_pad_y)),
+            "{t:?} gear padding"
+        );
 
         // Disabled button text: `Dark.TextDisabled` in iOS (lighter than the help text), `Dark.TextMuted` in classic.
         toolbar.buttons_mut()[2].is_enabled = false;

@@ -74,7 +74,7 @@ fn row_layout_without_badge_or_subtitle() {
 }
 
 // Differs from C# (`NativeControls.cs` DrawItem: text width plus ONE `padX`): the pill keeps `pad_x` on EACH side of the text
-// (UI review 2026-12-07, P-494).
+// (UI review 2026-12-07, P-493).
 #[test]
 fn row_layout_with_badge() {
     let layout = row_layout(

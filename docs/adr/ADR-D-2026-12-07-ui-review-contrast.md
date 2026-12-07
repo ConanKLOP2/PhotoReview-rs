@@ -20,6 +20,9 @@ Rust-only, iOS themes (no C# counterpart; `ClassicDark` palette and draw ops unc
 - light secondary text `#636366`, warning text `#9A4600`, error text `#D70015`, overlay panel `#E6F2F2F7`, light "good" tone `#1E7B34`;
 - new iOS-only keys `Dark.TextDisabled` and `Dark.FieldBorder` (edit boxes and idle combo boxes, not blended into a hairline);
 - a badge on a selected row is a `Dark.Input` pill;
+- a disabled check box, radio button or combo label is `Dark.TextDisabled`, like a disabled button (an iOS group box caption keeps its fainter
+  `Dark.TextFaint` as before);
+- the toolbar's settings gear is 16 DIP with padding `(8, 2)` (classic and C#: 12 and `(8, 4)`), because the monochrome glyph is tiny at 12;
 - the toolbar's folder and settings glyphs use `Segoe UI Symbol`, so they take the text colour (classic keeps the colour emoji, as C#).
 
 Not changed: disabled `EDIT` text in dark (drawn by Windows; WCAG exempts inactive controls) and square edit box corners (the border is a 1-2 px non-client frame around a
@@ -28,7 +31,7 @@ rectangular client). The bright Settings scroll bar belongs to the scroll bar wo
 ## Consequences
 
 A row with a badge gives the title `pad_x` pixels less (it already ellipsizes). Light iOS secondary text is darker than Apple's system grey. Proof: the contrast tests in
-`dialogs::native::painter::look`, `dialogs_native_controls_basic::row_layout_with_badge`, `overlay_theme_look`.
+`dialogs::native::painter::look`, `dialogs_native_controls_basic::row_layout_with_badge`, `overlay_theme_look`, and the native pixel tests `dialogs_native_contrast_paint`.
 
 ## Undo
 

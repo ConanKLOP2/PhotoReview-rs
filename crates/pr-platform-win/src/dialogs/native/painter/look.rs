@@ -388,6 +388,16 @@ pub fn ios_check_box_draw(look: &Look, layout: &CheckLayout, scale: f64) -> IosC
     }
 }
 
+/// The palette key of a check box, radio button or combo label, from the classic `text_key`: the iOS themes draw a disabled one (`Dark.TextMuted` in the
+/// classic layout, which in iOS light is the colour of the enabled help text) in `Dark.TextDisabled`, like a disabled button. Classic keeps its key.
+pub fn label_text_key(look: &Look, classic_key: &'static str) -> &'static str {
+    if look.is_ios() && classic_key == keys::TEXT_MUTED {
+        TEXT_DISABLED
+    } else {
+        classic_key
+    }
+}
+
 // ---- combo box -------------------------------------------------------------------------------------------------------------------------------------------------------
 
 /// The iOS closed combo box: an input-coloured rounded rectangle; the idle outline is the field border (`Dark.FieldBorder`, like the edit boxes), a focused
@@ -1470,6 +1480,15 @@ mod tests {
             assert!(!border_is_hairline(&look, ChromePaintKind::Progress));
         }
         assert!(!border_is_hairline(&Look::CLASSIC, ChromePaintKind::EditBorder));
+    }
+
+    #[test]
+    fn a_disabled_label_uses_the_disabled_colour_in_ios_and_keeps_its_key_in_classic() {
+        for look in [LIGHT, DARK] {
+            assert_eq!(label_text_key(&look, keys::TEXT_MUTED), "Dark.TextDisabled");
+            assert_eq!(label_text_key(&look, keys::TEXT_STRONG), keys::TEXT_STRONG);
+        }
+        assert_eq!(label_text_key(&Look::CLASSIC, keys::TEXT_MUTED), keys::TEXT_MUTED);
     }
 
     // ---- native paint (real GDI) ----

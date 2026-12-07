@@ -38,6 +38,12 @@ pub const fn icon_font_family(theme: Theme) -> &'static str {
     }
 }
 
+/// `(font size, vertical padding)` in DIP of the toolbar's settings button. `ClassicDark`: 12 and 4 as C# (the colour emoji is large at that size). iOS: the
+/// monochrome gear of [`icon_font_family`] is tiny at 12, so it takes the box of the open-folder button, 16 and 2 (P-494).
+pub const fn settings_icon_metrics(theme: Theme) -> (f64, f64) {
+    if is_classic(theme) { (12.0, 4.0) } else { (16.0, 2.0) }
+}
+
 /// Whether `theme` is the original look (no restyling at all).
 pub const fn is_classic(theme: Theme) -> bool {
     matches!(theme, Theme::ClassicDark)

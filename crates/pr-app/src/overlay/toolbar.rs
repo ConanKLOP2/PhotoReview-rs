@@ -59,8 +59,8 @@ pub struct ToolbarPanel {
     /// C# `OpenFolder`: content `📂` (glyph above), size 16, padding `(8, 2)`, margin zero. Localised tooltip and
     /// automation name (`MAIN_TOOLBAR_OPEN_FOLDER_*`).
     open_folder: ButtonElement,
-    /// C# `Settings`: content `⚙`, size 12, padding `(8, 4)`, margin `(5, 0, 0, 0)`. Localised tooltip and automation
-    /// name (`MAIN_TOOLBAR_SETTINGS_*`).
+    /// C# `Settings`: content `⚙`, size 12, padding `(8, 4)`, margin `(5, 0, 0, 0)` (the iOS themes: `look::settings_icon_metrics`). Localised tooltip and
+    /// automation name (`MAIN_TOOLBAR_SETTINGS_*`).
     settings: ButtonElement,
     /// C# `Fit`: content from `MAIN_TOOLBAR_FIT` (set by `apply_localization`, empty before), size 12, padding `(8, 4)`,
     /// margin `(5, 0, 0, 0)`. Localised content, tooltip and automation name (`MAIN_TOOLBAR_FIT*`).
@@ -97,16 +97,17 @@ impl ToolbarPanel {
             OverlayThickness::symmetric(8.0, 2.0),
             OverlayThickness::ZERO,
         );
+        let (settings_size, settings_pad_y) = look::settings_icon_metrics(theme);
         let mut settings = create_button(
             SETTINGS_ID,
             SETTINGS_GLYPH,
-            12.0,
-            OverlayThickness::symmetric(8.0, 4.0),
+            settings_size,
+            OverlayThickness::symmetric(8.0, settings_pad_y),
             gap,
         );
         // Rust-only: the two icon glyphs use a monochrome symbol font in the iOS themes (`look::icon_font_family`).
         let icons = look::icon_font_family(theme);
-        for (button, size) in [(&mut open_folder, 16.0), (&mut settings, 12.0)] {
+        for (button, size) in [(&mut open_folder, 16.0), (&mut settings, settings_size)] {
             button.set_style(TextStyle {
                 font_family: icons.to_owned(),
                 ..segoe_ui(size)
