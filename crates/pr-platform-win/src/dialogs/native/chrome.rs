@@ -5,6 +5,11 @@
 //! the `Dark.*` palette by the chrome painter (W8-18l..18n). The dialog background, static text and edit boxes are coloured by the `WM_CTLCOLOR*` answers of the
 //! dialog itself (W8-18h..18k). Never fails: a missing function leaves the classic look.
 //!
+//! Rust-only difference (PARITY `X-dialogs-scrollbar-theme`, ADR-D-2026-12-07-dialog-scroll-bar-theme): the controls that own a scroll bar (and the drop-down list
+//! of a combo box) are NOT left classic: they get the documented-name theme of [`scroll_theme_for`] (`DarkMode_Explorer` for the dark themes, `Explorer` for iOS
+//! light) so the scroll bar matches the dialog. The control body is still coloured by `WM_CTLCOLOR*`, owner draw or `LVM_SETBKCOLOR`. In high-contrast mode, and
+//! with a `ChromeOs` whose `scroll_theme` is `None`, every call is the C# one.
+//!
 //! Three C# items: `INativeDialogChrome` (trait `NativeDialogChrome`), `DialogColors` (COLORREFs of the dark palette) and `DarkDialogChrome`.
 //!
 //! Seams (D-W8B5-202): the C# `DarkDialogChrome` calls the static `NativeDialogChromePainter` and three OS helpers. Rust cannot name the painter (W8-18l, a later
@@ -35,6 +40,12 @@ pub trait NativeDialogChrome {
     /// control theme and painter, never the title bar. The default calls `apply` (what the test recorder wants).
     fn apply_controls(&self, dialog: Hwnd, controls: &[DialogChromeControl]) {
         self.apply(dialog, controls)
+    }
+
+    /// Rust-only: the theme changed while the dialog is open: re-apply the scroll-bar theme of `controls` (never a painter, never the title bar). The default
+    /// does nothing.
+    fn retheme_scroll_bars(&self, controls: &[DialogChromeControl]) {
+        let _ = controls;
     }
 }
 
@@ -160,6 +171,17 @@ pub trait ChromeOs {
 
     /// C# `User32.SendMessage(listView, LVM_GETHEADER, 0, 0)`: the header window of a list view, `0` when none.
     fn list_view_header(&self, list_view: Hwnd) -> Hwnd;
+
+    /// Rust-only: the `GWL_STYLE` of a control (`0` when unknown), for [`wants_scroll_theme`].
+    fn window_style(&self, hwnd: Hwnd) -> u32 {
+        let _ = hwnd;
+        0
+    }
+
+    /// Rust-only: the theme name for the scroll bars now, `None` = leave them classic (the C# behaviour, also the default of this trait).
+    fn scroll_theme(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 /// The real `ChromeOs`: `host::main_window::windowing::apply_title_bar(dialog, None)`, `chrome::combo_list_window`, and `LVM_GETHEADER` through
@@ -174,6 +196,14 @@ impl ChromeOs for Win32ChromeOs {
 
     fn combo_list_window(&self, combo: Hwnd) -> Hwnd {
         combo_list_window(combo)
+    }
+
+    fn window_style(&self, hwnd: Hwnd) -> u32 {
+        crate::win32::api::user32::get_window_long_ptr(hwnd, crate::win32::messages::GWL_STYLE) as u32
+    }
+
+    fn scroll_theme(&self) -> Option<&'static str> {
+        scroll_theme_for(pr_app::theme::active(), crate::win32::high_contrast::is_high_contrast())
     }
 
     fn list_view_header(&self, list_view: Hwnd) -> Hwnd {
@@ -220,6 +250,32 @@ pub fn theme_for_control(hwnd: Hwnd, class: DialogControlClass) -> Option<&'stat
     theme_for(class)
 }
 
+/// Rust-only: the theme that draws the scroll bars of a dialog: `None` in high contrast (the system look must win), `DarkMode_Explorer` for the dark themes,
+/// `Explorer` for iOS light. Only documented `SetWindowTheme` is used with these names (no uxtheme ordinal); a Windows without `DarkMode_Explorer` keeps a
+/// light bar.
+pub fn scroll_theme_for(theme: pr_app::theme::Theme, high_contrast: bool) -> Option<&'static str> {
+    if high_contrast {
+        None
+    } else if theme.is_light() {
+        Some("Explorer")
+    } else {
+        Some("DarkMode_Explorer")
+    }
+}
+
+/// Rust-only: whether a control owns a scroll bar that the theme of [`scroll_theme_for`] should draw. `ScrollBar`, `ListView` and `ListBox` always: a list box
+/// without `LBS_DISABLENOSCROLL` loses `WS_VSCROLL` at creation and gets it back only when the rows overflow, long after the chrome ran. An `Edit` when its
+/// style has `WS_VSCROLL` / `WS_HSCROLL`, or is multi-line with `ES_AUTOVSCROLL` (its bar may be hidden for now). Everything else: no.
+pub fn wants_scroll_theme(class: DialogControlClass, style: u32) -> bool {
+    const SCROLL_STYLES: u32 = 0x0020_0000 | 0x0010_0000; // WS_VSCROLL | WS_HSCROLL
+    const SCROLLING_EDIT: u32 = 0x0004 | 0x0040; // ES_MULTILINE | ES_AUTOVSCROLL
+    match class {
+        DialogControlClass::ScrollBar | DialogControlClass::ListView | DialogControlClass::ListBox => true,
+        DialogControlClass::Edit => style & SCROLL_STYLES != 0 || style & SCROLLING_EDIT == SCROLLING_EDIT,
+        _ => false,
+    }
+}
+
 /// C# `Action<nint, string, string?>`: `(control, sub_app_name, sub_id_list)` for `SetWindowTheme`. The default (`DarkDialogChrome::new`) is
 /// `win32::dialog_native::uxtheme::set_window_theme(hwnd, Some(app), ids)` with the `Err` ignored; tests pass a recorder.
 pub type SetThemeFn = Box<dyn Fn(Hwnd, &str, Option<&str>)>;
@@ -255,6 +311,14 @@ impl fmt::Debug for DarkDialogChrome {
     }
 }
 
+impl DarkDialogChrome {
+    /// The scroll theme name when this control should get it, `None` = the classic (C#) call.
+    fn scroll_theme_of(&self, control: &DialogChromeControl) -> Option<&'static str> {
+        let name = self.os.scroll_theme()?;
+        wants_scroll_theme(control.class, self.os.window_style(control.hwnd)).then_some(name)
+    }
+}
+
 impl NativeDialogChrome for DarkDialogChrome {
     /// C# `Apply`: `os.apply_title_bar(dialog)`; `painter.attach_dialog(dialog)`; then the same as `apply_controls`.
     fn apply(&self, dialog: Hwnd, controls: &[DialogChromeControl]) {
@@ -269,7 +333,9 @@ impl NativeDialogChrome for DarkDialogChrome {
     fn apply_controls(&self, dialog: Hwnd, controls: &[DialogChromeControl]) {
         let _ = dialog;
         for control in controls {
-            if let Some(theme) = theme_for_control(control.hwnd, control.class) {
+            if let Some(name) = self.scroll_theme_of(control) {
+                (self.set_theme)(control.hwnd, name, None);
+            } else if let Some(theme) = theme_for_control(control.hwnd, control.class) {
                 (self.set_theme)(control.hwnd, theme, Some(theme));
             }
             let _ = self.painter.attach_control(control.hwnd, control.class);
@@ -277,7 +343,10 @@ impl NativeDialogChrome for DarkDialogChrome {
                 DialogControlClass::ComboBox => {
                     let list = self.os.combo_list_window(control.hwnd);
                     if list != 0 {
-                        (self.set_theme)(list, CLASSIC_THEME, Some(CLASSIC_THEME));
+                        match self.os.scroll_theme() {
+                            Some(name) => (self.set_theme)(list, name, None),
+                            None => (self.set_theme)(list, CLASSIC_THEME, Some(CLASSIC_THEME)),
+                        }
                     }
                 }
                 DialogControlClass::ListView => {
@@ -288,6 +357,26 @@ impl NativeDialogChrome for DarkDialogChrome {
                     }
                 }
                 _ => {}
+            }
+        }
+    }
+
+    /// Per control that [`wants_scroll_theme`], and per combo drop-down list: the theme of `os.scroll_theme()`, or back to classic when it is now `None`.
+    /// Headers, buttons and the other controls are not touched.
+    fn retheme_scroll_bars(&self, controls: &[DialogChromeControl]) {
+        let name = self.os.scroll_theme();
+        let apply = |hwnd: Hwnd| match name {
+            Some(name) => (self.set_theme)(hwnd, name, None),
+            None => (self.set_theme)(hwnd, CLASSIC_THEME, Some(CLASSIC_THEME)),
+        };
+        for control in controls {
+            if control.class == DialogControlClass::ComboBox {
+                let list = self.os.combo_list_window(control.hwnd);
+                if list != 0 {
+                    apply(list);
+                }
+            } else if wants_scroll_theme(control.class, self.os.window_style(control.hwnd)) {
+                apply(control.hwnd);
             }
         }
     }

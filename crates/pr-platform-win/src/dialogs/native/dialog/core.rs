@@ -286,6 +286,7 @@ impl NativeDialog {
                 controls: layout::ControlsState {
                     children: RefCell::new(Vec::new()),
                     child_hosts: RefCell::new(Vec::new()),
+                    chrome_controls: RefCell::new(Vec::new()),
                 },
                 events: events::EventsState {
                     list_views: RefCell::new(Vec::new()),

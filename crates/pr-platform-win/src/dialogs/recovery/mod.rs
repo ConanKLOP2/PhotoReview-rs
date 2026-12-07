@@ -234,9 +234,10 @@ impl DialogContent for RecoveryContent {
     fn minimum_client_size(&self, dialog: &NativeDialog) -> (i32, i32) {
         layout::minimum_client_size(dialog)
     }
-    /// `layout::layout_controls(dialog, self.details.layout(), w, h)`.
+    /// `layout::layout_controls(dialog, self.details.layout(), w, h)`, then (Rust-only) `path_panel::update_details_scroll_bar`.
     fn layout_controls(&self, dialog: &NativeDialog, client_width: i32, client_height: i32) {
-        layout::layout_controls(dialog, self.details.layout(), client_width, client_height)
+        layout::layout_controls(dialog, self.details.layout(), client_width, client_height);
+        path_panel::update_details_scroll_bar(dialog);
     }
     /// C# `OnInitialized` (lines 183-218): see the contract 18t, rule 3.
     fn on_initialized(&self, dialog: &NativeDialog) {

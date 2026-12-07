@@ -110,6 +110,7 @@ impl NativeDialog {
         delete_and_clear(&self.inner.draw.window_brush);
         delete_and_clear(&self.inner.draw.input_brush);
         self.inner.controls.children.borrow_mut().clear();
+        self.inner.controls.chrome_controls.borrow_mut().clear();
         self.inner.tips.tooltip.set(0);
         let tip_buffer = std::mem::take(&mut *self.inner.tips.tip_buffer.borrow_mut());
         drop(tip_buffer);

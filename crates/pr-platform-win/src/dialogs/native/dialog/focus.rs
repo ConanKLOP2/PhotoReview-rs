@@ -61,6 +61,11 @@ impl NativeDialog {
             });
         }
         self.apply_fonts();
+        self.inner
+            .controls
+            .chrome_controls
+            .borrow_mut()
+            .extend_from_slice(&chrome);
         self.inner.chrome.apply(hwnd, &chrome);
         self.center_single_line_edits(hwnd, &items);
         // SAFETY: DM_SETDEFID carries only an integer control ID and no pointers.

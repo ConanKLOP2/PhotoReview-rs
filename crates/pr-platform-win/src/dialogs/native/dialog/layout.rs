@@ -19,6 +19,8 @@ pub(super) struct ControlsState {
     pub(super) children: RefCell<Vec<Hwnd>>,
     /// C# `_childHosts`: scrolling container windows that the template controls were re-parented into (the Settings pages); `item` searches them.
     pub(super) child_hosts: RefCell<Vec<Hwnd>>,
+    /// Rust-only: the controls given to the chrome (template and later ones), for `retheme_scroll_bars` on a theme change.
+    pub(super) chrome_controls: RefCell<Vec<DialogChromeControl>>,
 }
 
 impl ControlsState {
@@ -28,6 +30,7 @@ impl ControlsState {
         Self {
             children: RefCell::new(Vec::new()),
             child_hosts: RefCell::new(Vec::new()),
+            chrome_controls: RefCell::new(Vec::new()),
         }
     }
 }
@@ -125,6 +128,11 @@ impl NativeDialog {
 
     /// C# `ApplyChrome(controls)`: the dark look for controls created later: `chrome.apply_controls(hwnd, controls)` (never the title bar).
     pub fn apply_chrome(&self, controls: &[DialogChromeControl]) {
+        self.inner
+            .controls
+            .chrome_controls
+            .borrow_mut()
+            .extend_from_slice(controls);
         self.inner.chrome.apply_controls(self.hwnd(), controls);
     }
 

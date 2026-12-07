@@ -300,3 +300,19 @@ fn every_recovery_details_case_matches_the_csharp_golden() {
         }
     }
 }
+
+// Rust-only (PARITY X-dialogs-scrollbar-theme): the overflow decision of the details box.
+#[test]
+fn the_details_box_needs_a_scroll_bar_only_past_the_visible_lines() {
+    use pr_platform_win::dialogs::recovery::path_panel::details_needs_scroll;
+    assert!(!details_needs_scroll(10, 150, 15), "exactly the visible lines");
+    assert!(details_needs_scroll(11, 150, 15), "one more");
+    assert!(
+        !details_needs_scroll(10, 164, 15),
+        "a partial line does not count against a text that fits"
+    );
+    assert!(details_needs_scroll(1, 14, 15), "no whole line fits");
+    assert!(details_needs_scroll(1, -5, 15), "a negative height is no room");
+    assert!(!details_needs_scroll(99, 150, 0), "no line height, no bar");
+    assert!(!details_needs_scroll(99, 150, -1));
+}

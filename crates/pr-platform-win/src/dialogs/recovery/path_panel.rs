@@ -206,6 +206,46 @@ pub fn update_details(content: &RecoveryContent, dialog: &NativeDialog) {
     relayout(content, dialog);
 }
 
+/// Rust-only (pure): whether `line_count` lines of `line_height` px overflow a text area `text_height` px high. A line height of `0` or less never does.
+pub fn details_needs_scroll(line_count: i32, text_height: i32, line_height: i32) -> bool {
+    line_height > 0 && line_count > text_height.max(0) / line_height
+}
+
+/// Rust-only (PARITY `X-dialogs-scrollbar-theme`; the C# box always shows its disabled bar): the details box shows its vertical scroll bar only when the text
+/// overflows. Order matters: hide the bar, so the text wraps at the full width; measure (`EM_GETLINECOUNT` against the `EM_GETRECT` height); show it again
+/// only on overflow. Windows never re-shows a bar hidden this way by itself, so this runs after every layout. A box that now fits is scrolled back to the top.
+pub fn update_details_scroll_bar(dialog: &NativeDialog) {
+    use crate::win32::dialog_native::{EM_GETRECT, user32};
+    const EM_LINESCROLL: u32 = 0x00B6;
+    const EM_GETLINECOUNT: u32 = 0x00BA;
+    const EM_GETFIRSTVISIBLELINE: u32 = 0x00CE;
+    let edit = dialog.item(super::layout::DETAILS_ID);
+    if edit == 0 {
+        return;
+    }
+    user32::show_vertical_scroll_bar(edit, false);
+    let mut rect = crate::win32::structs::Rect::default();
+    // SAFETY: EM_GETRECT writes one RECT into the live local `rect` during this synchronous call.
+    unsafe { user32::send_message(edit, EM_GETRECT, 0, std::ptr::from_mut(&mut rect) as isize) };
+    // SAFETY: EM_GETLINECOUNT takes no arguments.
+    let lines = unsafe { user32::send_message(edit, EM_GETLINECOUNT, 0, 0) };
+    let text_height = rect.bottom.wrapping_sub(rect.top);
+    if details_needs_scroll(
+        i32::try_from(lines).unwrap_or(i32::MAX),
+        text_height,
+        dialog.line_height(),
+    ) {
+        user32::show_vertical_scroll_bar(edit, true);
+        return;
+    }
+    // SAFETY: EM_GETFIRSTVISIBLELINE takes no arguments.
+    let first = unsafe { user32::send_message(edit, EM_GETFIRSTVISIBLELINE, 0, 0) };
+    if first > 0 {
+        // SAFETY: EM_LINESCROLL carries two integers (columns, lines).
+        unsafe { user32::send_message(edit, EM_LINESCROLL, 0, -first) };
+    }
+}
+
 /// C# `Relayout()`: `dialog.run_layout()` when the dialog is initialised (`ListState::initialized`).
 pub fn relayout(content: &RecoveryContent, dialog: &NativeDialog) {
     if content.list.initialized.get() {

@@ -135,7 +135,7 @@ impl NativeDialog {
         }));
     }
 
-    /// Rust-only: `WM_THEME_CHANGED`: the tooltip takes the colours of the new theme, the content may re-apply the colours it set by message (list view
+    /// Rust-only: `WM_THEME_CHANGED`: the tooltip takes the colours of the new theme, the scroll bars take its theme, the content may re-apply the colours it set by message (list view
     /// grids), the title bar follows the theme and the whole window tree is repainted (the hand painter and the `WM_CTLCOLOR*` answers read the palette at
     /// paint time; the brushes are rebuilt by `current_brush`).
     pub(super) fn on_theme_changed(&self) {
@@ -144,6 +144,9 @@ impl NativeDialog {
             return;
         }
         self.apply_tooltip_colors();
+        // A copy: `SetWindowTheme` sends messages, so no borrow may be held across it.
+        let controls = self.inner.controls.chrome_controls.borrow().clone();
+        self.inner.chrome.retheme_scroll_bars(&controls);
         self.inner.content.on_theme_changed(self);
         let _ = crate::host::main_window::windowing::apply_title_bar(hwnd, None);
         redraw_tree(hwnd);
