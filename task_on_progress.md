@@ -30,6 +30,7 @@ Keep this file under about 10 KB. When it grows, move old sections verbatim to `
 - UI lists and prompts (P-493; branch `fix/ui-lists`, not pushed): 2026-12-08, [ADR](docs/adr/ADR-D-2026-12-07-ui-review-lists.md); cargo test pr-app 3383/0 (one earlier run had 3 reds in misc_app_log, green on rerun, code not touched), pr-platform-win 2960/0; native binaries of the touched surfaces green with --include-ignored; clippy, doc, unsafe-audit, doc-links clean; off-screen captures only, live app not looked at.
 - Native nightly runs eight more UI geometry and smoke binaries (#814; trial run on its head green). CI skips the Rust jobs on `master` pushes and agent/workflow-only changes that no Rust job reads (`tools/dev/ci-changes.sh`, #818).
 - `AGENTS.md` "UI changes and UI review": six rules for UI work and what the tests do not meet yet.
+- Four red tests fixed (branch `fix/red-tests`, not pushed), 2026-12-08: `misc_app_log` used the 2 s `FileLog::flush` (C# parity) as a barrier (now `FileLog::wait_drained`, test only); two native tests were stale after P-67 (#539) and P-470 (#766) and their binaries joined the nightly; `w8_hostx_killers` waited on a recycled handle value. No product behaviour change. `pr-app` 3383 passed, 0 failed; workspace clippy, rustdoc and `unsafe-audit.sh` clean.
 
 ## Open (details in the PR bodies, `docs/reviews/` and the archive)
 

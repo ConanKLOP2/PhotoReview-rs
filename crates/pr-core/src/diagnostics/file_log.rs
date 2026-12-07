@@ -627,6 +627,16 @@ impl FileLog {
         }
     }
 
+    /// Test barrier (no C# twin): [`flush`](Self::flush) with the caller's bound; `true` only when nothing is queued or
+    /// being written. `flush` is bounded at 2 s so the UI thread never stalls, and returns the same way whether or not
+    /// the entries reached the disk: a test that reads the file afterwards needs this instead.
+    #[doc(hidden)]
+    pub fn wait_drained(&self, timeout: Duration) -> bool {
+        let inner = &self.inner;
+        inner.flush_within(i64::try_from(timeout.as_millis()).unwrap_or(i64::MAX));
+        inner.queue_is_empty() && !inner.writing.load(Ordering::SeqCst)
+    }
+
     /// C# `PendingCount` (internal): entries currently queued.
     #[doc(hidden)]
     pub fn pending_count(&self) -> usize {
