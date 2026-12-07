@@ -357,7 +357,7 @@ pub fn rgb_in(theme: Theme, tone: RecoveryTone) -> (u8, u8, u8) {
     match theme {
         Theme::ClassicDark => rgb(tone),
         Theme::IosLight => match tone {
-            RecoveryTone::Good => (0x24, 0x8a, 0x3d),
+            RecoveryTone::Good => (0x1e, 0x7b, 0x34),
             RecoveryTone::Info => (0x00, 0x62, 0xcc),
             RecoveryTone::Warn => (0xb2, 0x50, 0x00),
             RecoveryTone::Bad => (0xd7, 0x00, 0x15),

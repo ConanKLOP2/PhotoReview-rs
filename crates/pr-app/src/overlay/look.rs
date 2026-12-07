@@ -28,6 +28,23 @@ pub enum PanelShape {
     Card,
 }
 
+/// The font of the toolbar's icon glyphs (open folder, settings). `ClassicDark`: `Segoe UI` as C#, which falls back to the colour emoji font. iOS:
+/// the Windows icon font `Segoe MDL2 Assets` (Windows 10 and 11) with its own code points (`toolbar::IOS_OPEN_FOLDER_GLYPH`,
+/// `toolbar::IOS_SETTINGS_GLYPH`); the glyphs are monochrome, so they take the button's text colour (P-494).
+pub const fn icon_font_family(theme: Theme) -> &'static str {
+    if is_classic(theme) {
+        "Segoe UI"
+    } else {
+        "Segoe MDL2 Assets"
+    }
+}
+
+/// `(font size, vertical padding)` in DIP of the toolbar's settings button. `ClassicDark`: 12 and 4 as C# (the colour emoji is large at that size). iOS: the
+/// icon of [`icon_font_family`] takes the size and box of the open-folder button, 16 and 2 (16 DIP is the usual Windows toolbar icon, P-494).
+pub const fn settings_icon_metrics(theme: Theme) -> (f64, f64) {
+    if is_classic(theme) { (12.0, 4.0) } else { (16.0, 2.0) }
+}
+
 /// Whether `theme` is the original look (no restyling at all).
 pub const fn is_classic(theme: Theme) -> bool {
     matches!(theme, Theme::ClassicDark)

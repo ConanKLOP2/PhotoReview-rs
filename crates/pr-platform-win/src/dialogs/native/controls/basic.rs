@@ -160,7 +160,8 @@ pub struct RowLayout {
 
 /// The pure geometry of `ListBoxControl::draw_item`. `badge_extent` is `Some(extent of the badge text)` when a non-empty badge is drawn (a failed measure
 /// is `(0, 0)`, as C# whose result is ignored). Arithmetic as C#: `right = rect.right - pad_x`; with a badge: `height = rect.bottom - rect.top`,
-/// `badge_height = min(height - 4, extent.y + 2)`, `badge_width = extent.x + pad_x`, `badge_left = right - badge_width`, `badge_top = rect.top + (height -
+/// `badge_height = min(height - 4, extent.y + 2)`, `badge_width = extent.x + 2 * pad_x` (differs from C#, which adds ONE `pad_x` and leaves half of it on
+/// each side of the text), `badge_left = right - badge_width`, `badge_top = rect.top + (height -
 /// badge_height) / 2`, badge rect `(badge_left, badge_top, right, badge_top + badge_height)`, then `right = badge_left - pad_x`. Text rect: `(rect.left +
 /// pad_x, rect.top, max(rect.left + pad_x, right), rect.bottom)`. With a subtitle: `middle = rect.top + (rect.bottom - rect.top) / 2`, subtitle rect `(text.left,
 /// middle, text.right, rect.bottom)` and `text.bottom = middle`.
@@ -169,7 +170,7 @@ pub fn row_layout(rect: Rect, badge_extent: Option<Point>, pad_x: i32, has_subti
     let badge = badge_extent.map(|extent| {
         let height = rect.bottom.saturating_sub(rect.top);
         let badge_height = height.saturating_sub(4).min(extent.y.saturating_add(2));
-        let badge_width = extent.x.saturating_add(pad_x);
+        let badge_width = extent.x.saturating_add(pad_x.saturating_mul(2));
         let left = right.saturating_sub(badge_width);
         let top = rect.top.saturating_add(height.saturating_sub(badge_height) / 2);
         let bottom = top.saturating_add(badge_height);
@@ -202,6 +203,12 @@ pub fn row_layout(rect: Rect, badge_extent: Option<Point>, pad_x: i32, has_subti
         None
     };
     RowLayout { badge, text, subtitle }
+}
+
+/// The palette key of a list row's subtitle: C# `Dark.TextMuted`; on a selected row `Dark.TextSoft` in every theme (differs from C#: the muted grey is 2.5:1
+/// on the classic selection). Both keys map to the same system colour in a high-contrast theme.
+pub fn subtitle_color_key(selected: bool) -> &'static str {
+    if selected { "Dark.TextSoft" } else { "Dark.TextMuted" }
 }
 
 /// C# `ListBoxControl`: a list box (single or multiple selection), optionally owner-drawn with a badge on the right.
@@ -328,7 +335,7 @@ impl ListBoxControl {
     /// return. Else: select `font` when non-zero, `SetBkMode(TRANSPARENT)`; a non-empty `badge`: measure it (`GetTextExtentPoint32`, a failure is `(0, 0)`), pen
     /// `PS_SOLID` 1 px of `badge_color` or `Dark.BorderStrong`, fill brush `Dark.Panel` when `badge_color` is given else `Dark.Surface`, `RoundRect` with the
     /// ellipse size = badge height, restore and delete pen and brush, text colour `badge_color` or `DialogColors::text_secondary()`, `DrawText` centred
-    /// (`DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX`); the subtitle (colour `Dark.TextMuted`, `DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX |
+    /// (`DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX`); the subtitle (colour `subtitle_color_key(selected)`, `DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX |
     /// DT_END_ELLIPSIS`) before the title; the title (colour `DialogColors::text_strong()`, same flags); restore the font; the focus rectangle when `ODS_FOCUS`.
     #[allow(clippy::too_many_arguments)] // mirrors the C# signature
     pub fn draw_item(
@@ -399,8 +406,13 @@ impl ListBoxControl {
                 let scale = crate::dialogs::native::painter::geometry::paint_scale(
                     crate::win32::api::user32::get_dpi_for_window(draw.hwndItem.0 as isize),
                 );
-                let shape =
-                    crate::dialogs::native::painter::look::ios_badge_shape(&look, badge_rect, badge_color, scale);
+                let shape = crate::dialogs::native::painter::look::ios_badge_shape(
+                    &look,
+                    badge_rect,
+                    badge_color,
+                    selected,
+                    scale,
+                );
                 crate::dialogs::native::painter::look::paint_shape(draw.hDC.0 as isize, &shape);
             }
             if !look.is_ios() {
@@ -445,7 +457,7 @@ impl ListBoxControl {
             if let Some(sub_rect) = layout.subtitle {
                 let _ = gdi32::set_text_color(
                     draw.hDC.0 as isize,
-                    DialogColors::from_key("Dark.TextMuted").unwrap_or(0),
+                    DialogColors::from_key(subtitle_color_key(selected)).unwrap_or(0),
                 );
                 let mut sub_rect = sub_rect;
                 let _ = crate::win32::dialog_native::user32::draw_text(

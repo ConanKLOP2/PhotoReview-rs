@@ -9,10 +9,15 @@
 //! | secondary / grouped background | #F2F2F7 | #1C1C1E |
 //! | tertiary fill | #E5E5EA | #2C2C2E |
 //! | label | #000000 | #FFFFFF |
-//! | secondaryLabel (opaque equivalent) | #8A8A8E | #98989F |
+//! | secondaryLabel (darkened in light for 4.5:1) | #636366 | #98989F |
+//! | disabled label | #8A8A8E | #98989F |
 //! | separator | #C6C6C8 | #38383A |
+//! | field border (3:1 on the window) | #8E8E93 | #636366 |
 //! | accent (systemBlue) | #007AFF | #0A84FF |
 //! | destructive / success / warning | #FF3B30 / #34C759 / #FF9500 | #FF453A / #30D158 / #FF9F0A |
+//! | error text / warning text (`Dark.ErrorText`, `Dark.Warning`) | #D70015 / #9A4600 | #FF6961 / #FF9F0A |
+//!
+//! The light text colours are darker than Apple's system values on purpose (WCAG 1.4.3, UI review 2026-12-07, P-494).
 //!
 //! The image canvas (`Dark.Canvas`) stays near-black in every theme: photos are judged on dark. `Dark.Overlay` is the translucent
 //! material of the panels that float over the photo.
@@ -33,6 +38,8 @@ pub const IOS_ONLY_KEYS: &[&str] = &[
     "Dark.CompareCanvas",
     "Dark.MenuSeparator",
     "Dark.Shadow",
+    "Dark.TextDisabled",
+    "Dark.FieldBorder",
 ];
 
 /// The table of `theme`.
@@ -53,7 +60,7 @@ pub fn argb(theme: Theme, key: &str) -> Option<u32> {
 pub const IOS_LIGHT: Table = &[
     ("Dark.Text", 0xFF000000),
     ("Dark.TextStrong", 0xFF000000),
-    ("Dark.TextMuted", 0xFF8A8A8E),
+    ("Dark.TextMuted", 0xFF636366),
     ("Dark.Input", 0xFFFFFFFF),
     ("Dark.Panel", 0xFFF2F2F7),
     ("Dark.Border", 0xFFC6C6C8),
@@ -69,19 +76,19 @@ pub const IOS_LIGHT: Table = &[
     ("Dark.Tooltip", 0xFFF2F2F7),
     ("Dark.Surface", 0xFFE5E5EA),
     ("Dark.RowAlt", 0xFFF7F7FA),
-    ("Dark.Overlay", 0xCCF2F2F7),
+    ("Dark.Overlay", 0xE6F2F2F7),
     ("Dark.Selection", 0xFFCCE4FF),
     ("Dark.SuccessBackground", 0xFFE3F7E8),
     ("Dark.ErrorBackground", 0xFFFFE5E3),
     ("Dark.WindowText", 0xFF000000),
     ("Dark.TextBright", 0xFF000000),
     ("Dark.TextSoft", 0xFF3C3C43),
-    ("Dark.TextSecondary", 0xFF8A8A8E),
-    ("Dark.TextSubtle", 0xFF8E8E93),
+    ("Dark.TextSecondary", 0xFF636366),
+    ("Dark.TextSubtle", 0xFF636366),
     ("Dark.TextFaint", 0xFFAEAEB2),
-    ("Dark.Warning", 0xFFFF9500),
+    ("Dark.Warning", 0xFF9A4600),
     ("Dark.Caution", 0xFFE68A00),
-    ("Dark.ErrorText", 0xFFFF3B30),
+    ("Dark.ErrorText", 0xFFD70015),
     ("Dark.BorderSubtle", 0xFFD1D1D6),
     ("Dark.BorderToolbar", 0xFFC6C6C8),
     ("Dark.GridLine", 0xFFE5E5EA),
@@ -93,6 +100,8 @@ pub const IOS_LIGHT: Table = &[
     ("Dark.CompareCanvas", 0xFFF2F2F7),
     ("Dark.MenuSeparator", 0xFFC6C6C8),
     ("Dark.Shadow", 0xFF1C1C1E),
+    ("Dark.TextDisabled", 0xFF8A8A8E),
+    ("Dark.FieldBorder", 0xFF8E8E93),
 ];
 
 /// iOS dark: true-black background, elevated grey groups, white labels, brighter systemBlue accent.
@@ -139,6 +148,8 @@ pub const IOS_DARK: Table = &[
     ("Dark.CompareCanvas", 0xFF000000),
     ("Dark.MenuSeparator", 0xFF38383A),
     ("Dark.Shadow", 0xFF000000),
+    ("Dark.TextDisabled", 0xFF98989F),
+    ("Dark.FieldBorder", 0xFF636366),
 ];
 
 #[cfg(test)]

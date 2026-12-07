@@ -876,10 +876,20 @@ fn run_combo(out: &Path, surface: &str, combo: &Combo, build: &dyn Fn(&Combo) ->
     }
 }
 
+/// `UI_REVIEW_ONLY` (comma separated substrings of `<surface>__<combo tag>`) re-runs part of the matrix, e.g. after a run that ran out of memory.
+fn selected(scene: &str) -> bool {
+    std::env::var("UI_REVIEW_ONLY")
+        .ok()
+        .is_none_or(|only| only.split(',').any(|part| !part.is_empty() && scene.contains(part)))
+}
+
 /// Runs the whole matrix of one surface.
 fn run_surface(out: &Path, surface: &str, only: impl Fn(&Combo) -> bool, build: &dyn Fn(&Combo) -> Scene) {
     let mut skipped_sizes = false;
-    for combo in matrix().iter().filter(|c| only(c)) {
+    for combo in matrix()
+        .iter()
+        .filter(|c| only(c) && selected(&format!("{surface}__{}", c.tag())))
+    {
         if !run_combo(out, surface, combo, build) {
             skipped_sizes = true;
         }

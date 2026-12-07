@@ -29,6 +29,10 @@ use crate::win32::structs::{Hdc, Hgdi, Point, Rect};
 /// The `COLORREF` of white: text and marks on the accent fill.
 pub const WHITE: u32 = 0x00FF_FFFF;
 
+/// iOS-only palette keys (`theme::tables::IOS_ONLY_KEYS`): only ever asked of an iOS look, so they are not in `geometry::keys::ALL`.
+const TEXT_DISABLED: &str = "Dark.TextDisabled";
+const FIELD_BORDER: &str = "Dark.FieldBorder";
+
 /// The shape language and palette a drawing uses: one theme, decided once per paint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Look {
@@ -272,14 +276,14 @@ pub fn default_hover_fill(look: &Look) -> u32 {
 
 /// The iOS push button. Default button: accent fill, white text, pill (`pill_radius`); hover `Dark.AccentHover`, pressed or latched the accent mixed 20 % to
 /// black. Other buttons: tertiary fill (`Dark.Button` / `Hover` / `Pressed`), `Dark.TextStrong`, `button_radius`; a focused one gets an accent outline,
-/// otherwise the outline is the fill (borderless). A disabled button is the plain tertiary fill with `Dark.TextMuted` text. Text rectangle and flags are the
+/// otherwise the outline is the fill (borderless). A disabled button is the plain tertiary fill with `Dark.TextDisabled` text. Text rectangle and flags are the
 /// classic ones (`push_button_draw`).
 pub fn ios_push_button_draw(look: &Look, input: PushButtonInput, width: i32, height: i32, scale: f64) -> IosButtonDraw {
     let base: PushButtonDraw = push_button_draw(input, width, height, scale);
     let metrics = look.metrics();
     let accent = look.color(keys::ACCENT);
     let (fill, text_color) = if !input.enabled {
-        (look.color(keys::BUTTON), look.color(keys::TEXT_MUTED))
+        (look.color(keys::BUTTON), look.color(TEXT_DISABLED))
     } else if input.is_default {
         let fill = if input.pressed || input.latched {
             mix(accent, 0x0000_0000, 0.2)
@@ -384,13 +388,23 @@ pub fn ios_check_box_draw(look: &Look, layout: &CheckLayout, scale: f64) -> IosC
     }
 }
 
+/// The palette key of a check box, radio button or combo label, from the classic `text_key`: the iOS themes draw a disabled one (`Dark.TextMuted` in the
+/// classic layout, which in iOS light is the colour of the enabled help text) in `Dark.TextDisabled`, like a disabled button. Classic keeps its key.
+pub fn label_text_key(look: &Look, classic_key: &'static str) -> &'static str {
+    if look.is_ios() && classic_key == keys::TEXT_MUTED {
+        TEXT_DISABLED
+    } else {
+        classic_key
+    }
+}
+
 // ---- combo box -------------------------------------------------------------------------------------------------------------------------------------------------------
 
-/// The iOS closed combo box: an input-coloured rounded rectangle; the idle outline is the thin separator colour (`Dark.Border`), a focused or dropped one
-/// the accent, a hot one the classic hot colour, a disabled one `Dark.Border`.
+/// The iOS closed combo box: an input-coloured rounded rectangle; the idle outline is the field border (`Dark.FieldBorder`, like the edit boxes), a focused
+/// or dropped one the accent, a hot one the classic hot colour, a disabled one `Dark.Border`.
 pub fn ios_combo_draw(look: &Look, layout: &ComboLayout, width: i32, height: i32, scale: f64) -> RoundedFill {
     let outline_key = if layout.border_key == keys::BORDER_STRONG {
-        keys::BORDER
+        FIELD_BORDER
     } else {
         layout.border_key
     };
@@ -542,15 +556,24 @@ pub fn ios_group_box_draw(look: &Look, layout: &GroupBoxLayout, enabled: bool, s
 }
 
 /// The colour of the OUTER layer of the flat border painted over edit boxes, list boxes, list views and progress bars at `WM_NCPAINT`: classic
-/// `Dark.BorderStrong`; iOS the thin separator `Dark.Border` (a progress bar has no border: the window colour).
+/// `Dark.BorderStrong`; iOS `Dark.FieldBorder` for an edit box (a field must be visible: 3:1 on the window) and the thin separator `Dark.Border` for lists
+/// (a progress bar has no border: the window colour).
 pub fn border_outer_key(look: &Look, kind: ChromePaintKind) -> &'static str {
     if !look.is_ios() {
         keys::BORDER_STRONG
     } else if kind == ChromePaintKind::Progress {
         keys::WINDOW
+    } else if kind == ChromePaintKind::EditBorder {
+        FIELD_BORDER
     } else {
         keys::BORDER
     }
+}
+
+/// Whether the outer layer of the flat border of `kind` is blended into a hairline (`ios_hairline`) instead of painted in the full colour of
+/// [`border_outer_key`].
+pub fn border_is_hairline(look: &Look, kind: ChromePaintKind) -> bool {
+    look.is_ios() && !matches!(kind, ChromePaintKind::Progress | ChromePaintKind::EditBorder)
 }
 
 // ---- list row selection ---------------------------------------------------------------------------------------------------------------------------------------
@@ -577,12 +600,17 @@ pub const BADGE_TINT: f64 = 0.12;
 
 /// The pill of a list row's badge in the iOS look: a full capsule (`pill_radius`, scaled, clamped to half the height), filled with the grouped panel colour
 /// tinted by the tone (`BADGE_TINT`) and outlined in the separator colour moved `border_alpha` of the way to the tone. Without a tone (`None`) the fill is
-/// `Dark.Surface` and the outline `Dark.Border`. Classic keeps its own `RoundRect` call in `ListBoxControl::draw_item`.
-pub fn ios_badge_shape(look: &Look, rect: Rect, tone: Option<u32>, scale: f64) -> RoundedFill {
+/// `Dark.Surface` and the outline `Dark.Border`. On a `selected` row the pill is `Dark.Input` (a tint disappears into the selection colour), outlined in the
+/// full tone, or `Dark.FieldBorder` without one. Classic keeps its own `RoundRect` call in `ListBoxControl::draw_item`.
+pub fn ios_badge_shape(look: &Look, rect: Rect, tone: Option<u32>, selected: bool, scale: f64) -> RoundedFill {
     let width = rect.right.saturating_sub(rect.left);
     let height = rect.bottom.saturating_sub(rect.top);
     let alpha = f64::from(look.metrics().border_alpha);
     let (fill, outline) = match tone {
+        _ if selected => (
+            look.color(keys::INPUT),
+            tone.unwrap_or_else(|| look.color(FIELD_BORDER)),
+        ),
         Some(tone) => (
             mix(look.color("Dark.Panel"), tone, BADGE_TINT),
             mix(look.color(keys::BORDER), tone, alpha),
@@ -925,12 +953,12 @@ mod tests {
             bottom: 22,
         };
         let tone = 0x0000_00FF;
-        let badge = ios_badge_shape(&LIGHT, rect, Some(tone), 1.0);
+        let badge = ios_badge_shape(&LIGHT, rect, Some(tone), false, 1.0);
         assert_eq!(badge.diameter, 18, "fully rounded: the height");
         assert_eq!(badge.fill, mix(LIGHT.color("Dark.Panel"), tone, BADGE_TINT));
         assert_eq!(badge.outline, mix(LIGHT.color(keys::BORDER), tone, 0.5));
         assert_ne!(badge.outline, tone, "not the full-strength tone of the classic pen");
-        let plain = ios_badge_shape(&DARK, rect, None, 2.0);
+        let plain = ios_badge_shape(&DARK, rect, None, false, 2.0);
         assert_eq!(
             (plain.fill, plain.outline),
             (DARK.color(keys::SURFACE), DARK.color(keys::BORDER))
@@ -1097,7 +1125,12 @@ mod tests {
         let disabled = ios_push_button_draw(&LIGHT, button(false, true, true, true, true), 100, 30, 1.0);
         assert_eq!(disabled.shape.fill, LIGHT.color(keys::BUTTON));
         assert_eq!(disabled.shape.outline, disabled.shape.fill);
-        assert_eq!(disabled.text_color, LIGHT.color(keys::TEXT_MUTED));
+        assert_eq!(disabled.text_color, LIGHT.color("Dark.TextDisabled"));
+        assert_ne!(
+            disabled.text_color,
+            LIGHT.color(keys::TEXT_MUTED),
+            "lighter than the help text"
+        );
     }
 
     #[test]
@@ -1186,7 +1219,7 @@ mod tests {
     fn combo_is_a_rounded_input_with_a_thin_idle_outline_and_an_accent_focus_outline() {
         let idle = ios_combo_draw(&LIGHT, &combo(false, false, true), 160, 24, 1.0);
         assert_eq!(idle.fill, LIGHT.color(keys::INPUT));
-        assert_eq!(idle.outline, LIGHT.color(keys::BORDER));
+        assert_eq!(idle.outline, LIGHT.color("Dark.FieldBorder"));
         assert_eq!(idle.diameter, 20, "button_radius 10 dip");
         let focused = ios_combo_draw(&LIGHT, &combo(true, false, true), 160, 24, 1.0);
         assert_eq!(focused.outline, LIGHT.color(keys::ACCENT));
@@ -1312,7 +1345,7 @@ mod tests {
         ] {
             assert_eq!(border_outer_key(&Look::CLASSIC, kind), keys::BORDER_STRONG, "{kind:?}");
         }
-        assert_eq!(border_outer_key(&DARK, ChromePaintKind::EditBorder), keys::BORDER);
+        assert_eq!(border_outer_key(&DARK, ChromePaintKind::EditBorder), "Dark.FieldBorder");
         assert_eq!(border_outer_key(&LIGHT, ChromePaintKind::ListViewBorder), keys::BORDER);
         assert_eq!(border_outer_key(&LIGHT, ChromePaintKind::Progress), keys::WINDOW);
     }
@@ -1342,6 +1375,120 @@ mod tests {
         let hi = row_selection_shape(&DARK, row, 2.0);
         assert_eq!(hi.rect.left, 8);
         assert_eq!(hi.fill, DARK.color(keys::SELECTION));
+    }
+
+    // ---- contrast of the iOS light theme and of the selected list row (UI review 2026-12-07) ----
+
+    fn assert_contrast(look: &Look, text: u32, back: u32, floor: f64, what: &str) {
+        let ratio = contrast_ratio(text, back);
+        assert!(
+            ratio >= floor,
+            "{:?} {what}: {text:06X} on {back:06X} is {ratio:.2}",
+            look.theme()
+        );
+    }
+
+    #[test]
+    fn light_secondary_text_keys_reach_4_5_on_every_light_surface() {
+        for text in [keys::TEXT_MUTED, keys::TEXT_SECONDARY, "Dark.TextSubtle"] {
+            for back in [keys::WINDOW, "Dark.Panel", keys::SURFACE, keys::SELECTION] {
+                assert_contrast(
+                    &LIGHT,
+                    LIGHT.color(text),
+                    LIGHT.color(back),
+                    4.5,
+                    &format!("{text} on {back}"),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn light_warning_and_error_text_reach_4_5_also_on_the_overlay_over_the_canvas() {
+        let warning = LIGHT.color("Dark.Warning");
+        for back in [keys::WINDOW, "Dark.Panel", keys::SURFACE] {
+            assert_contrast(&LIGHT, warning, LIGHT.color(back), 4.5, back);
+        }
+        for back in [keys::WINDOW, "Dark.Panel"] {
+            assert_contrast(&LIGHT, LIGHT.color("Dark.ErrorText"), LIGHT.color(back), 4.5, back);
+        }
+        // The translucent overlay panel over the near-black photo canvas (`Look::color` drops the alpha).
+        let overlay = palette::get_in(Theme::IosLight, "Dark.Overlay").expect("overlay");
+        let panel = mix(
+            LIGHT.color("Dark.Canvas"),
+            LIGHT.color("Dark.Overlay"),
+            f64::from(overlay.a),
+        );
+        assert_contrast(&LIGHT, warning, panel, 4.5, "Dark.Overlay over Dark.Canvas");
+    }
+
+    #[test]
+    fn badge_on_a_selected_row_is_an_input_coloured_pill_with_readable_text() {
+        use crate::dialogs::recovery::list::to_color_ref_in;
+        use pr_app::presenters::recovery_filter::RecoveryTone;
+        let rect = Rect {
+            left: 0,
+            top: 0,
+            right: 60,
+            bottom: 18,
+        };
+        for look in [LIGHT, DARK] {
+            let input = look.color(keys::INPUT);
+            let plain = ios_badge_shape(&look, rect, None, true, 1.0);
+            assert_eq!((plain.fill, plain.outline), (input, look.color("Dark.FieldBorder")));
+            assert_contrast(
+                &look,
+                look.color(keys::TEXT_SECONDARY),
+                plain.fill,
+                4.5,
+                "untoned badge",
+            );
+            for tone in [
+                RecoveryTone::Good,
+                RecoveryTone::Info,
+                RecoveryTone::Warn,
+                RecoveryTone::Bad,
+                RecoveryTone::Neutral,
+            ] {
+                let color = to_color_ref_in(look.theme(), tone);
+                let badge = ios_badge_shape(&look, rect, Some(color), true, 1.0);
+                assert_eq!((badge.fill, badge.outline), (input, color), "{tone:?}");
+                assert_contrast(&look, color, badge.fill, 4.5, &format!("{tone:?} badge"));
+            }
+        }
+    }
+
+    #[test]
+    fn subtitle_of_a_selected_row_reaches_4_5_on_the_selection_in_every_theme() {
+        use crate::dialogs::native::controls::basic::subtitle_color_key;
+        assert_eq!(subtitle_color_key(false), keys::TEXT_MUTED);
+        for look in [Look::CLASSIC, LIGHT, DARK] {
+            let text = look.color(subtitle_color_key(true));
+            assert_contrast(&look, text, look.color(keys::SELECTION), 4.5, "selected subtitle");
+        }
+    }
+
+    #[test]
+    fn ios_field_borders_reach_3_to_1_on_the_window_and_are_not_blended() {
+        for look in [LIGHT, DARK] {
+            let key = border_outer_key(&look, ChromePaintKind::EditBorder);
+            assert_eq!(key, "Dark.FieldBorder");
+            assert_contrast(&look, look.color(key), look.color(keys::WINDOW), 3.0, "field border");
+            assert!(!border_is_hairline(&look, ChromePaintKind::EditBorder), "full colour");
+            assert!(border_is_hairline(&look, ChromePaintKind::ListViewBorder));
+            assert!(border_is_hairline(&look, ChromePaintKind::ListBoxBorder));
+            assert!(!border_is_hairline(&look, ChromePaintKind::Progress));
+        }
+        assert!(!border_is_hairline(&Look::CLASSIC, ChromePaintKind::EditBorder));
+    }
+
+    #[test]
+    fn a_disabled_label_uses_the_disabled_colour_in_ios_and_keeps_its_key_in_classic() {
+        for look in [LIGHT, DARK] {
+            assert_eq!(label_text_key(&look, keys::TEXT_MUTED), "Dark.TextDisabled");
+            assert_eq!(label_text_key(&look, keys::TEXT_STRONG), keys::TEXT_STRONG);
+        }
+        assert_eq!(label_text_key(&Look::CLASSIC, keys::TEXT_MUTED), keys::TEXT_MUTED);
     }
 
     // ---- native paint (real GDI) ----

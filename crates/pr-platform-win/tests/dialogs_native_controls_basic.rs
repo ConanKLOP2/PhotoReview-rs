@@ -73,6 +73,8 @@ fn row_layout_without_badge_or_subtitle() {
     assert_eq!(layout.subtitle, None);
 }
 
+// Differs from C# (`NativeControls.cs` DrawItem: text width plus ONE `padX`): the pill keeps `pad_x` on EACH side of the text
+// (UI review 2026-12-07, P-493).
 #[test]
 fn row_layout_with_badge() {
     let layout = row_layout(
@@ -89,13 +91,13 @@ fn row_layout_with_badge() {
     assert_eq!(
         layout.badge,
         Some(Rect {
-            left: 248,
+            left: 242,
             top: 4,
             right: 294,
             bottom: 20
         })
     );
-    assert_eq!(layout.text.right, 242);
+    assert_eq!(layout.text.right, 236);
 }
 
 #[test]

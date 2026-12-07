@@ -9,7 +9,7 @@ use super::frame::border_thickness_of;
 use super::geometry::{color, keys, scaled};
 use super::look::{
     Look, focus_ring, ios_check_box_draw, ios_combo_draw, ios_progress_draw, ios_radio_draw, ios_trackbar_draw,
-    paint_shape, stroke_polyline,
+    label_text_key, paint_shape, stroke_polyline,
 };
 use crate::win32::api::user32::get_window_long_ptr;
 use crate::win32::comctl::gdi32::create_pen;
@@ -334,7 +334,8 @@ pub(super) fn draw_check_or_radio(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32,
             });
         }
     }
-    draw_text(hdc, &text, layout.text_rect, color(layout.text_key), layout.text_flags);
+    let text_key = label_text_key(&look, layout.text_key);
+    draw_text(hdc, &text, layout.text_rect, color(text_key), layout.text_flags);
     if let Some(focus) = layout.focus_rect.filter(|_| !ios_focus) {
         draw_focus_rect(hdc, &focus);
     }
@@ -479,7 +480,8 @@ pub(super) fn draw_combo_box(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32, scal
     let index = unsafe { send_message(hwnd, CB_GETCURSEL, 0, 0) } as i32;
     if index >= 0 {
         let text = combo_item_text(hwnd, index);
-        draw_text(hdc, &text, layout.text_rect, color(layout.text_key), layout.text_flags);
+        let text_key = label_text_key(&look, layout.text_key);
+        draw_text(hdc, &text, layout.text_rect, color(text_key), layout.text_flags);
     }
     with_pen(hdc, layout.arrow_pen_width, color(layout.arrow_key), || {
         polyline(hdc, &layout.arrow_points);

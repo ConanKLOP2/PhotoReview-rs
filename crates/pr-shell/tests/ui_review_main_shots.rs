@@ -8,6 +8,8 @@
 //! `pr_platform_win::appearance::apply_and_save` (the Settings combo path), languages through `Localizer::set_current`, scales 150 / 200 % through a synthetic `WM_DPICHANGED`
 //! (`ui_driver::send_dpi_changed`: the shell lays out and renders at the new scale while the OS keeps 96 dpi). Geometry is read from the overlay (`MainWindowOverlay`): every visible element must
 //! lie inside the client area.
+//! KNOWN LIMIT: `PrintWindow` of the parked (never composed) window can answer an OLDER frame, so a picture may show the previous theme, language or size
+//! of the matrix, or a stretched one. Judge a picture by what it shows, not by its file name (a `DwmFlush` or a frame redraw per frame did not help).
 //! Run: `UI_REVIEW_OUT=<dir> cargo test -p pr-shell --locked --test ui_review_main_shots -- --include-ignored --test-threads=1`.
 #![cfg(windows)]
 #![allow(clippy::too_many_lines, clippy::type_complexity)]
@@ -19,6 +21,7 @@ use pr_l10n::catalog::LanguageCatalog;
 use pr_l10n::localizer::Localizer;
 use pr_platform_win::host::contracts::ShellWindowApi;
 use pr_platform_win::shell_overlay::main_window::MainWindowOverlay;
+use pr_platform_win::shell_overlay::overlay::state::OverlayButton;
 use pr_platform_win::ui_driver;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -77,6 +80,12 @@ fn ui_review_main_c_compare_and_fullscreen() {
 #[ignore = "native: needs desktop"]
 fn ui_review_main_d_empty_and_failed() {
     part("ui_review_main_d_empty_and_failed", empty_runs);
+}
+
+#[test]
+#[ignore = "native: needs desktop"]
+fn ui_review_main_e_warning_and_disabled() {
+    part("ui_review_main_e_warning_and_disabled", part_warning_and_disabled);
 }
 
 // ---- the matrix -----------------------------------------------------------------------------------------------------------------------------------------
@@ -273,6 +282,53 @@ fn part_toolbar_and_scales(rec: &mut Rec) {
         );
     }
     place(&run, MIDDLE, 100);
+    let _ = run.close_and_wait();
+}
+
+/// The skipped-files warning of the status panel and a disabled toolbar button. The warning is real: one photo is held open without sharing while the
+/// folder is scanned. The overlay never disables a button itself, so the disabled state comes from its test seam.
+fn part_warning_and_disabled(rec: &mut Rec) {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (run, _) = start_photos();
+    place(&run, MIDDLE, 100);
+    let first = run.photos()[0].clone();
+    let blocked = first.with_file_name("zz-held-open-by-another-program.jpg");
+    std::fs::copy(&first, &blocked).expect("copy the blocked photo");
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&blocked)
+        .expect("hold the copy open");
+    let (folder, current) = (
+        first.parent().expect("folder").to_string_lossy().into_owned(),
+        first.to_string_lossy().into_owned(),
+    );
+    let _ = run.on_ui(move |p| {
+        p.main_window
+            .update_view_model(|vm| vm.open_folder(&folder, Some(&current)).unwrap_or_default());
+    });
+    if wait_for(&run, 20, |p| p.view_model.borrow().has_skipped_entries()) {
+        for combo in two_theme_combos() {
+            look(&run, combo);
+            for size in SIZES {
+                place(&run, size, 100);
+                // After `look`: a theme change rebuilds the toolbar with every button enabled.
+                let _ = run.on_ui(|p| overlay(p).set_button_enabled_for_tests(OverlayButton::Fit, false));
+                shoot(
+                    rec,
+                    &run,
+                    "warning-and-disabled",
+                    combo,
+                    100,
+                    size,
+                    "one skipped file; the Fit button disabled through the test seam",
+                );
+            }
+        }
+    } else {
+        rec.not_possible("the skipped-files warning did not appear for a photo held open without sharing");
+    }
+    drop(held);
     let _ = run.close_and_wait();
 }
 

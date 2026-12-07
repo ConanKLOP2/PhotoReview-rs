@@ -25,6 +25,8 @@ const ACCENT_HOVER_ARGB: u32 = 0xFF4A_8BE5;
 const TEXT_MUTED_ARGB: u32 = 0xFF9A_9A9A;
 /// The palette key of the disabled text colour (the active theme's value; `ClassicDark` is `TEXT_MUTED_ARGB`).
 const TEXT_MUTED_KEY: &str = "Dark.TextMuted";
+/// Rust-only: the iOS tables have their own disabled colour; `ClassicDark` has none and keeps `TEXT_MUTED_KEY`.
+const TEXT_DISABLED_KEY: &str = "Dark.TextDisabled";
 
 /// Focus ring (divergence from C#, P-XX, accessibility): an outer `ACCENT_HOVER` stroke of `max(border_thickness, ring.0)` DIP just inside the bounds plus an
 /// inner `TEXT_BRIGHT` line of `ring.1` DIP right inside it, so it reads on a dark button and over any photo. Both stay within the padding, so the text is
@@ -335,7 +337,9 @@ impl ElementNode for ButtonElement {
         let colour = if self.is_enabled {
             self.foreground
         } else {
-            palette::get(TEXT_MUTED_KEY).unwrap_or_else(|| palette::from_argb(TEXT_MUTED_ARGB))
+            palette::get(TEXT_DISABLED_KEY)
+                .or_else(|| palette::get(TEXT_MUTED_KEY))
+                .unwrap_or_else(|| palette::from_argb(TEXT_MUTED_ARGB))
         };
         dc.push_clip(bounds);
         let _ = dc.draw_text(layout, origin, colour);
