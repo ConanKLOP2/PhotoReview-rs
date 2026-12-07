@@ -12,7 +12,8 @@ use std::rc::Rc;
 
 use painter::{OwnerWindow, Shot, child_ex, client_on_screen, drain, luminance, rgb, window_rect};
 use pr_platform_win::dialogs::native::chrome::{
-    ChromeOs, DarkDialogChrome, DialogChromeControl, NativeDialogChrome, Win32ChromeOs,
+    ChromeOs, DarkDialogChrome, DialogChromeControl, DialogColors, NativeDialogChrome, Win32ChromeOs,
+    scroll_track_color_for,
 };
 use pr_platform_win::dialogs::native::controls::list_tree::ListViewControl;
 use pr_platform_win::dialogs::native::dialog::core::{DialogContent, NativeDialog};
@@ -51,6 +52,9 @@ impl ChromeOs for FixedOs {
     fn window_style(&self, hwnd: Hwnd) -> u32 {
         Win32ChromeOs.window_style(hwnd)
     }
+    fn keep_list_view_body(&self, list_view: Hwnd) {
+        Win32ChromeOs.keep_list_view_body(list_view)
+    }
     fn scroll_theme(&self) -> Option<&'static str> {
         self.0
     }
@@ -61,6 +65,17 @@ fn send(hwnd: Hwnd, message: u32, wparam: usize, lparam: isize) {
     unsafe {
         dialog_native::user32::send_message(hwnd, message, wparam, lparam);
     }
+}
+
+/// The production painter and `SetWindowTheme`, with a fixed scroll theme.
+fn real_chrome(scroll_theme: Option<&'static str>) -> DarkDialogChrome {
+    DarkDialogChrome::with_seams(
+        production_painter(),
+        Box::new(|hwnd, app, ids| {
+            let _ = dialog_native::uxtheme::set_window_theme(hwnd, Some(app), ids);
+        }),
+        Rc::new(FixedOs(scroll_theme)),
+    )
 }
 
 struct Controls {
@@ -94,13 +109,7 @@ fn build(scroll_theme: Option<&'static str>) -> Controls {
         200,
     );
     let view = child_ex(&owner, C::ListView, LVS_REPORT, 0, "", 240, 200);
-    let chrome = DarkDialogChrome::with_seams(
-        production_painter(),
-        Box::new(|hwnd, app, ids| {
-            let _ = dialog_native::uxtheme::set_window_theme(hwnd, Some(app), ids);
-        }),
-        Rc::new(FixedOs(scroll_theme)),
-    );
+    let chrome = real_chrome(scroll_theme);
     let controls = [
         (list, C::ListBox),
         (bar, C::ScrollBar),
@@ -286,5 +295,166 @@ fn a_theme_change_rethemes_the_template_and_late_controls_before_the_content_hoo
             d.close();
         })
         .unwrap();
+    });
+}
+
+/// A list view like the Benchmark results (three columns, three rows, row 1 selected, empty space below) after the real chrome and a retheme; returns the pixels
+/// of its client area below the header.
+fn list_view_body(first: Option<&'static str>, second: Option<&'static str>) -> (Vec<u32>, Rect, Shot) {
+    let owner = OwnerWindow::dark();
+    let view = child_ex(&owner, C::ListView, ListViewControl::DEFAULT_STYLE, 0, "", 400, 200);
+    let controls = [DialogChromeControl {
+        hwnd: view,
+        class: C::ListView,
+    }];
+    real_chrome(first).apply(owner.hwnd, &controls);
+    ListViewControl::configure(view, DialogColors::input(), DialogColors::text_strong());
+    for column in 0..3 {
+        ListViewControl::add_column(view, column, "c", 100, false);
+    }
+    for i in 0..3 {
+        ListViewControl::add_row(view, &["row".to_owned()], i);
+    }
+    ListViewControl::select_row(view, 1);
+    drain(owner.hwnd);
+    if second != first {
+        real_chrome(second).retheme_scroll_bars(&controls);
+        drain(owner.hwnd);
+    }
+    let shot = Shot::capture(owner.hwnd);
+    let client = client_on_screen(view);
+    let header = window_rect(api_header(view));
+    let body = Rect {
+        top: header.bottom,
+        ..client
+    };
+    (pixels(&shot, body), body, shot)
+}
+
+fn api_header(view: Hwnd) -> Hwnd {
+    Win32ChromeOs.list_view_header(view)
+}
+
+#[test]
+#[ignore = "native: needs desktop"]
+fn the_scroll_theme_leaves_the_body_of_a_list_view_classic() {
+    desktop::on_sta(|| {
+        let _styles = desktop::activate_visual_styles();
+        let (classic, body, shot) = list_view_body(None, None);
+        let selected = classic.iter().filter(|&&p| p == rgb("Dark.Selection")).count();
+        assert!(
+            selected > 1000,
+            "the selected row is filled with Dark.Selection ({selected} px)"
+        );
+        // The column boundaries in the empty area under the rows: plain background, no divider lines.
+        let empty_y = (body.top + body.bottom) * 3 / 4;
+        let background = shot.at(body.left + 50, empty_y);
+        for x in body.left + 2..body.left + 320 {
+            assert_eq!(shot.at(x, empty_y), background, "x = {}", x - body.left);
+        }
+        for (first, second) in [
+            (Some("DarkMode_Explorer"), Some("DarkMode_Explorer")),
+            (Some("Explorer"), Some("Explorer")),
+            (Some("DarkMode_Explorer"), Some("Explorer")),
+            (None, Some("DarkMode_Explorer")),
+        ] {
+            let (themed, ..) = list_view_body(first, second);
+            let different = classic.iter().zip(&themed).filter(|(a, b)| a != b).count();
+            assert_eq!(
+                different, 0,
+                "{first:?} then {second:?}: {different} body pixels changed"
+            );
+        }
+    });
+}
+
+struct BarContent;
+impl DialogContent for BarContent {
+    fn title(&self) -> String {
+        "bar".to_owned()
+    }
+    fn items(&self) -> Vec<DialogItem> {
+        vec![DialogItem::new(C::ScrollBar, 101, "", 0x5000_0001)]
+    }
+    fn preferred_client_size(&self, _: &NativeDialog) -> (i32, i32) {
+        (100, 320)
+    }
+    fn layout_controls(&self, dialog: &NativeDialog, _: i32, _: i32) {
+        let _ = api::user32::set_window_pos(dialog.item(101), 0, 40, 10, 17, 300, 0x0014);
+    }
+}
+
+/// The themed `SCROLLBAR` control paints part of its track with the `WM_CTLCOLORSCROLLBAR` brush of the dialog: both sides of the thumb must have one colour.
+#[test]
+#[ignore = "native: needs desktop"]
+fn both_sides_of_the_thumb_of_a_scroll_bar_control_have_the_track_colour() {
+    desktop::on_sta(|| {
+        let _styles = desktop::activate_visual_styles();
+        if !themed() {
+            eprintln!("skipped: visual styles are off on this desktop");
+            return;
+        }
+        for theme in ["Explorer", "DarkMode_Explorer"] {
+            // No owner: the pixel capture prints the top-level window, which must be the dialog itself.
+            let dialog = NativeDialog::with_chrome(Rc::new(BarContent), Some(Rc::new(real_chrome(Some(theme)))));
+            dialog.show_modeless(0, None, None, None).unwrap();
+            let bar = dialog.item(101);
+            settings_native::set_scroll_info(
+                bar,
+                SB_CTL,
+                &pr_platform_win::win32::structs::ScrollInfo {
+                    fMask: windows::Win32::UI::WindowsAndMessaging::SCROLLINFO_MASK(0x17), // SIF_ALL
+                    nMax: 100,
+                    nPage: 10,
+                    nPos: 45,
+                    ..Default::default()
+                },
+                true,
+            );
+            drain(dialog.hwnd());
+            let shot = Shot::capture(bar);
+            let rect = window_rect(bar);
+            let at = |percent: i32| shot.at(rect.left + 3, rect.top + (rect.bottom - rect.top) * percent / 100);
+            let (above, below) = (at(20), at(80));
+            dialog.close();
+            assert_eq!(
+                above, below,
+                "{theme}: #{above:06X} above, #{below:06X} below the thumb"
+            );
+            assert_eq!(above, scroll_track_color_for(theme), "{theme}: #{above:06X}");
+        }
+    });
+}
+
+/// The drop-down list of a combo box with more rows than fit.
+#[test]
+#[ignore = "native: needs desktop"]
+fn the_drop_down_list_of_a_combo_box_gets_a_dark_scroll_bar() {
+    desktop::on_sta(|| {
+        let _styles = desktop::activate_visual_styles();
+        if !themed() {
+            eprintln!("skipped: visual styles are off on this desktop");
+            return;
+        }
+        let owner = OwnerWindow::dark();
+        let combo = child_ex(&owner, C::ComboBox, 0x0003 | WS_VSCROLL, 0, "", 200, 200);
+        real_chrome(Some("DarkMode_Explorer")).apply(
+            owner.hwnd,
+            &[DialogChromeControl {
+                hwnd: combo,
+                class: C::ComboBox,
+            }],
+        );
+        let row: Vec<u16> = "row\0".encode_utf16().collect();
+        for _ in 0..80 {
+            send(combo, 0x0143, 0, row.as_ptr() as isize); // CB_ADDSTRING
+        }
+        send(combo, 0x014F, 1, 0); // CB_SHOWDROPDOWN
+        let list = Win32ChromeOs.combo_list_window(combo);
+        drain(owner.hwnd);
+        let shot = Shot::capture_window(list);
+        let track = track_pixel(&shot, bar_rect(list, false));
+        send(combo, 0x014F, 0, 0);
+        assert!(luminance(track) <= 0.12, "track #{track:06X}");
     });
 }

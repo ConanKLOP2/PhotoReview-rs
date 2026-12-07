@@ -659,6 +659,7 @@ fn only_controls_with_a_scroll_bar_want_the_scroll_theme() {
 struct ScrollOs {
     inner: RecordingOs,
     name: Rc<std::cell::Cell<Option<&'static str>>>,
+    kept: Rc<std::cell::RefCell<Vec<Hwnd>>>,
 }
 impl pr_platform_win::dialogs::native::chrome::ChromeOs for ScrollOs {
     fn apply_title_bar(&self, hwnd: Hwnd) -> bool {
@@ -673,12 +674,16 @@ impl pr_platform_win::dialogs::native::chrome::ChromeOs for ScrollOs {
     fn scroll_theme(&self) -> Option<&'static str> {
         self.name.get()
     }
+    fn keep_list_view_body(&self, list_view: Hwnd) {
+        self.kept.borrow_mut().push(list_view);
+    }
 }
 
 #[test]
 fn apply_and_retheme_give_the_scroll_theme_to_the_scrolling_controls_only() {
     let events = new_events();
     let name = Rc::new(std::cell::Cell::new(Some("DarkMode_Explorer")));
+    let kept = Rc::new(std::cell::RefCell::new(Vec::new()));
     let chrome = DarkDialogChrome::with_seams(
         Rc::new(RecordingPainter(events.clone())),
         theme_recorder(&events),
@@ -689,6 +694,7 @@ fn apply_and_retheme_give_the_scroll_theme_to_the_scrolling_controls_only() {
                 list_header: 88,
             },
             name: name.clone(),
+            kept: kept.clone(),
         }),
     );
     let controls = [
@@ -716,6 +722,7 @@ fn apply_and_retheme_give_the_scroll_theme_to_the_scrolling_controls_only() {
         [
             scrolled(11),
             scrolled(12),
+            theme(13), // the list view drops its theme data first, then is guarded, then gets the scroll theme
             scrolled(13),
             theme(88),
             theme(14),
@@ -724,7 +731,11 @@ fn apply_and_retheme_give_the_scroll_theme_to_the_scrolling_controls_only() {
         ]
     );
 
+    assert_eq!(*kept.borrow(), [13], "only the list view body is guarded");
+    assert_eq!(chrome.scroll_track_color(), Some(0x0017_1717));
+
     name.set(Some("Explorer"));
+    assert_eq!(chrome.scroll_track_color(), Some(0x00F0_F0F0));
     chrome.retheme_scroll_bars(&controls);
     assert!(
         !events
@@ -737,6 +748,7 @@ fn apply_and_retheme_give_the_scroll_theme_to_the_scrolling_controls_only() {
     assert_eq!(themes(), [light(11), light(12), light(13), light(77)]);
 
     name.set(None);
+    assert_eq!(chrome.scroll_track_color(), None, "classic: the window brush");
     chrome.retheme_scroll_bars(&controls);
     assert_eq!(themes(), [theme(11), theme(12), theme(13), theme(77)]);
 }

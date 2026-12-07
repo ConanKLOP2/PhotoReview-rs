@@ -40,7 +40,7 @@ impl NativeDialog {
     /// 6. `owner_disabled && is_window(owner)` -> `enable_window(owner, true)`; `owner_disabled = false`.
     /// 7. `hwnd != 0`: when `is_window(hwnd)`: `SetWindowLongPtr(hwnd, DWLP_USER, 0)` (later messages find no dialog) then `destroy_window(hwnd)` (error ignored);
     ///    `hwnd = 0`.
-    /// 8. `delete_and_clear` for `font`, `header_font`, `window_brush`, `input_brush`; `controls.children` cleared; `tips.tooltip = 0`; `tip_buffer` emptied and its
+    /// 8. `delete_and_clear` for `font`, `header_font`, `window_brush`, `input_brush`, `scroll_brush`; `controls.children` cleared; `tips.tooltip = 0`; `tip_buffer` emptied and its
     ///    allocation released.
     /// 9. the cookie is freed (`free_cookie(self_cookie)`, then `self_cookie = 0`): safe even from inside the dialog procedure, which holds its own `Rc`.
     /// 10. `closed_callback.take()` runs under `pending_panic::guarded` (`run_closed_callback`).
@@ -109,6 +109,7 @@ impl NativeDialog {
         self.unsubscribe_theme_changes();
         delete_and_clear(&self.inner.draw.window_brush);
         delete_and_clear(&self.inner.draw.input_brush);
+        delete_and_clear(&self.inner.draw.scroll_brush);
         self.inner.controls.children.borrow_mut().clear();
         self.inner.controls.chrome_controls.borrow_mut().clear();
         self.inner.tips.tooltip.set(0);

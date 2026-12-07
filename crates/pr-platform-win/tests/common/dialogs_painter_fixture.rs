@@ -328,6 +328,11 @@ impl Shot {
             }
             hwnd = parent;
         }
+        Self::capture_window(hwnd)
+    }
+
+    /// `PrintWindow` of exactly `hwnd` (a popup like the drop-down list of a combo box, whose "parent" is the desktop).
+    pub fn capture_window(hwnd: Hwnd) -> Shot {
         let rect = window_rect(hwnd);
         let width = (rect.right - rect.left).max(1);
         let height = (rect.bottom - rect.top).max(1);

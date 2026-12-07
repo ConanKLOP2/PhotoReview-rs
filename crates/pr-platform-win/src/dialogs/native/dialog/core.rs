@@ -303,6 +303,8 @@ impl NativeDialog {
                     input_brush: Cell::new(0),
                     window_brush_color: Cell::new(0),
                     input_brush_color: Cell::new(0),
+                    scroll_brush: Cell::new(0),
+                    scroll_brush_color: Cell::new(0),
                     theme_subscription: RefCell::new(None),
                 },
             }),

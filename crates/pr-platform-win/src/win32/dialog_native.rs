@@ -367,7 +367,6 @@ pub mod user32 {
         unsafe { GetDlgCtrlID(to_hwnd(hwnd)) }
     }
 
-    /// C# `InvalidateRect(hwnd, Rect*, erase)`; `None` invalidates the whole client area.
     /// `ShowScrollBar(hwnd, SB_VERT, show)`: shows or hides the vertical scroll bar of a window (it toggles `WS_VSCROLL`); `true` on success.
     pub fn show_vertical_scroll_bar(hwnd: Hwnd, show: bool) -> bool {
         use windows::Win32::UI::Controls::ShowScrollBar;
@@ -376,6 +375,7 @@ pub mod user32 {
         unsafe { ShowScrollBar(to_hwnd(hwnd), SB_VERT, show) }.is_ok()
     }
 
+    /// C# `InvalidateRect(hwnd, Rect*, erase)`; `None` invalidates the whole client area.
     pub fn invalidate_rect(hwnd: Hwnd, rect: Option<&Rect>, erase: bool) -> bool {
         let rect_ptr = rect.map(|r| r as *const Rect);
         // SAFETY: `rect_ptr` is None or a live `&RECT` that the OS only reads.

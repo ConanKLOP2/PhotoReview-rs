@@ -145,6 +145,8 @@ fn matrix() -> Vec<Combo> {
         }
     }
     all.push(base(Theme::IosLight, "en", 200, Size::Default, true, true));
+    // Overflowing lists (scroll bars) in iOS dark too.
+    all.push(base(Theme::IosDark, "en", 100, Size::Default, true, true));
     for scale in [100, 150, 200] {
         for size in [Size::Min, Size::Large] {
             all.push(base(Theme::IosLight, "en", scale, size, false, true));
@@ -1385,7 +1387,7 @@ fn review_recovery() {
     let Some((out, _restore)) = setup() else { return };
     run_sta(move || {
         let _styles = fixture::activate_visual_styles();
-        run_surface(&out, "recovery", |_| true, &|c| {
+        let build = |c: &Combo, details_only: bool| -> Scene {
             let count = if c.hostile { 230 } else { 8 };
             let entries: Vec<JournalEntry> = (0..count)
                 .map(|i| {
@@ -1454,6 +1456,15 @@ fn review_recovery() {
                 _keep: vec![Box::new(handle)],
                 drive: Box::new(move |snap| {
                     let d = &drive_handle;
+                    if details_only {
+                        d.start_checks();
+                        runner.run_all();
+                        d.pump_completions();
+                        d.select_rows(&[5]);
+                        painter::drain(0);
+                        snap("single-selected-details");
+                        return;
+                    }
                     snap("before-checks");
                     d.start_checks();
                     runner.run_all();
@@ -1468,6 +1479,11 @@ fn review_recovery() {
                     snap("single-selected-details");
                 }),
             }
+        };
+        run_surface(&out, "recovery", |_| true, &|c| build(c, false));
+        // The details box with more text than fits (long paths, or the minimum window): its scroll bar must show.
+        run_surface(&out, "recovery-overflow", |c| c.hostile || c.size == Size::Min, &|c| {
+            build(c, true)
         });
     });
 }
