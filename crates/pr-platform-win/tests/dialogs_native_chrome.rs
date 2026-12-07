@@ -645,9 +645,11 @@ fn only_controls_with_a_scroll_bar_want_the_scroll_theme() {
         "multi-line auto-scroll, bar hidden for now"
     );
     assert!(
-        !wants_scroll_theme(C::Edit, 0x4 | 0x800),
-        "multi-line read-only without auto-scroll"
+        wants_scroll_theme(C::Edit, 0x4 | 0x800),
+        "multi-line read-only: the Recovery path boxes get a bar when cut"
     );
+    assert!(!wants_scroll_theme(C::Edit, 0x4), "multi-line that cannot scroll");
+    assert!(!wants_scroll_theme(C::Edit, 0x800), "single line read-only");
     assert!(!wants_scroll_theme(C::Edit, 0x40), "single line");
     assert!(!wants_scroll_theme(C::Edit, 0x80), "single line");
     for class in [C::Button, C::Static, C::Progress, C::Trackbar, C::ComboBox] {
