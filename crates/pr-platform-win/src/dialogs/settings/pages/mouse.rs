@@ -1,6 +1,7 @@
 //! Port of `PhotoReview.Shell.Win32/Dialogs/SettingsUi/Pages/MouseSettingsPage.cs` (268 lines, baseline `d92d6aae`).
 //! Unit W8-19h: the mouse, zoom, and context-menu settings page.
 
+use pr_app::menus::builder::display_key_name;
 use pr_app::presenters::settings::SettingsPresenter;
 use pr_app::presenters::settings_form_state::{SettingsFocusField, SettingsFormState};
 use pr_core::settings::context_menu::ContextMenuItemId;
@@ -99,8 +100,13 @@ impl MouseSettingsPage {
 
     fn set_summary(&self, shortcut_texts: &std::collections::BTreeMap<String, String>) {
         let context = self.context.context();
+        // The names printed on the keys, as the menus show them (C# prints the stored enum names; ADR-D-2026-12-07 settings).
+        let shown = shortcut_texts
+            .iter()
+            .map(|(property, key)| (property.clone(), display_key_name(key)))
+            .collect();
         let summary =
-            with_field_context(|field_context| SettingsPresenter::zoom_shortcut_summary(shortcut_texts, field_context));
+            with_field_context(|field_context| SettingsPresenter::zoom_shortcut_summary(&shown, field_context));
         if context.text(self.ids.zoom_shortcuts_summary) != summary {
             context.set_text(self.ids.zoom_shortcuts_summary, &summary);
         }

@@ -288,12 +288,25 @@ impl SettingsContent {
     }
 
     /// C# `ApplyTextsToControls()`: for every builder, for every `(id, provider)` of `texts()`: `set_item_text(id, provider())` (the providers are cloned out of the builder first).
+    /// The text goes through `presentation::shown_text`, like at creation.
     pub(super) fn apply_texts_to_controls(&self, dialog: &NativeDialog) {
+        use crate::dialogs::native::template::DialogControlClass;
         for builder in &self.builders {
-            let texts = builder.try_borrow().ok().map(|builder| builder.texts().clone());
-            if let Some(texts) = texts {
+            let declared = builder.try_borrow().ok().map(|builder| {
+                let group_boxes: std::collections::HashSet<i32> = builder
+                    .items()
+                    .iter()
+                    .filter(|item| {
+                        item.class == DialogControlClass::Button && super::create::is_group_box_style(item.style)
+                    })
+                    .map(|item| item.id)
+                    .collect();
+                (builder.texts().clone(), group_boxes)
+            });
+            if let Some((texts, group_boxes)) = declared {
                 for (id, text) in texts {
-                    dialog.set_item_text(id, &text());
+                    let shown = crate::dialogs::settings::presentation::shown_text(group_boxes.contains(&id), &text());
+                    dialog.set_item_text(id, &shown);
                 }
             }
         }

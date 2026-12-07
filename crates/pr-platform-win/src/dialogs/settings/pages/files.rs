@@ -17,6 +17,7 @@ use crate::dialogs::settings::builder::inputs::SettingsPageBuilder;
 use crate::dialogs::settings::context::SettingsPageContext;
 use crate::dialogs::settings::context::with_field_context;
 use crate::dialogs::settings::page_view::{PageContextSlot, SettingsPageView, text_fn};
+use crate::dialogs::settings::presentation::{elide, without_stop_after_ellipsis};
 use crate::win32::dialog_native::BN_CLICKED;
 
 /// C# `Func<WicCodecSupport>` constructor parameter: where the codec status comes from (tests pass a fake).
@@ -330,10 +331,10 @@ impl FilesSettingsPage {
         let text = if self.editors.is_empty() {
             tr::settings_external_editors_summary_none()
         } else {
-            tr::settings_external_editors_summary(
+            without_stop_after_ellipsis(tr::settings_external_editors_summary(
                 self.editors.len() as i64,
-                current.map(ExternalEditor::display_name).unwrap_or_default(),
-            )
+                elide(&current.map(ExternalEditor::display_name).unwrap_or_default(), 40),
+            ))
         };
         let context = self.context.context();
         context.set_text(self.editor_ids.summary, &text);

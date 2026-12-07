@@ -64,6 +64,12 @@ pub fn minimum_client_size(m: &dyn DialogMeasure) -> (i32, i32) {
     )
 }
 
+/// The C# minimum `width` raised to `floor`, but never raised past `available` (the widest client area the monitor's work area holds): on a small screen at a high
+/// scale the floor must not push the buttons off the screen. Rust only.
+pub fn floored_minimum_width(width: i32, floor: i32, available: i32) -> i32 {
+    width.max(floor.min(available))
+}
+
 /// What `LayoutControls` decided.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SettingsLayoutPlan {
@@ -205,9 +211,15 @@ impl SettingsContent {
         preferred_client_size(dialog)
     }
 
-    /// `MinimumClientSize` on the live dialog.
+    /// `MinimumClientSize` on the live dialog, not narrower than `dx(460)` where the monitor has room ([`floored_minimum_width`]): below that the RAM percentage text
+    /// reaches under the scroll bar and the RAW combo boxes of the Files page are cut (Rust only; ADR-D-2026-12-07 settings). The pure [`minimum_client_size`] keeps
+    /// the C# answer.
     pub(super) fn minimum_size(&self, dialog: &NativeDialog) -> (i32, i32) {
-        minimum_client_size(dialog)
+        let (width, height) = minimum_client_size(dialog);
+        (
+            floored_minimum_width(width, dialog.dx(460), dialog.work_area_client_width()),
+            height,
+        )
     }
 
     /// `LayoutControls`: `plan = layout_plan(dialog, w, h, page_count)`; every placement through `dialog.place(..)`, with `dialog.set_list_item_height(NAV_ID, plan.nav_item_height)` right

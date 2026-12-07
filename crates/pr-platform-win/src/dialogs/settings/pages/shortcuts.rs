@@ -24,6 +24,7 @@ use crate::dialogs::settings::builder::layout::SettingsKeyCell;
 use crate::dialogs::settings::builder::layout::SettingsKeyCellSpec;
 use crate::dialogs::settings::context::SettingsPageContext;
 use crate::dialogs::settings::page_view::{PageContextSlot, SettingsPageView, text_fn};
+use crate::dialogs::settings::presentation::compact_warning;
 
 /// C# `Marker`: the prefix of the label of a box with a problem (U+26A0 and a space). A symbol, not language text.
 pub const MARKER: &str = "\u{26A0} ";
@@ -455,6 +456,8 @@ impl ShortcutsSettingsPage {
             .borrow_mut()
             .duplicate_shortcut_warning(&texts, &actions_json)
             .unwrap_or_default();
+        // The line only wraps at spaces and has a fixed room: long names and long lists are cut (ADR-D-2026-12-07 settings).
+        let message = compact_warning(&message);
         if message != self.warning_text {
             self.warning_text = message.clone();
             context.set_text(self.warning, &message);

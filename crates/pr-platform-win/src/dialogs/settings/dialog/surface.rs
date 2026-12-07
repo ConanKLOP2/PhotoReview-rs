@@ -43,6 +43,17 @@ pub fn combo_drop_height(item_count: i32, item_height: i32, line_height: i32, dy
         .saturating_add(dy4)
 }
 
+/// Where a trackbar goes so that its thumb sits in the middle of the row slot `(y, height)`: the control draws its channel near its own top, so the window is moved
+/// down by half of the free room below the thumb and shortened by the same amount. `thumb_top`/`thumb_bottom` are client coordinates of the thumb. A thumb that is
+/// already centred or low, or an empty thumb rectangle, changes nothing. Pure.
+pub fn slider_rect(y: i32, height: i32, thumb_top: i32, thumb_bottom: i32) -> (i32, i32) {
+    if thumb_bottom <= thumb_top {
+        return (y, height);
+    }
+    let shift = (height.saturating_sub(thumb_top.saturating_add(thumb_bottom)) / 2).max(0);
+    (y.saturating_add(shift), height.saturating_sub(shift))
+}
+
 /// C# `Place` cache decision: `Some(rect)` is the new rectangle `(x, y, max(0, width), max(0, height))` to apply, `None` when it equals the last one (nothing to do). Pure.
 pub fn placement_change(
     last: Option<(i32, i32, i32, i32)>,
@@ -154,6 +165,50 @@ impl SettingsLayoutSurface for PageSurface<'_> {
             self.dy(2),
             self.dy(4),
         )
+    }
+
+    /// The group box shows an empty caption.
+    fn is_untitled_group(&self, title_id: i32) -> bool {
+        self.dialog.get_item_text(title_id).is_empty()
+    }
+
+    /// The window height of the closed combo box; `field_height` when it cannot be read.
+    fn combo_field_height(&self, id: i32) -> i32 {
+        let combo = self.dialog.item(id);
+        crate::win32::api::user32::get_window_rect(combo)
+            .ok()
+            .map(|rect| rect.bottom - rect.top)
+            .filter(|height| *height > 0)
+            .unwrap_or_else(|| self.field_height())
+    }
+
+    fn uniform_check_columns(&self) -> bool {
+        true
+    }
+
+    /// A trackbar not yet placed is sized first (without being shown), then its thumb rectangle gives the offset of [`slider_rect`].
+    fn place_slider(&mut self, id: i32, x: i32, y: i32, width: i32, height: i32) {
+        let control = self.dialog.item(id);
+        if control == 0 || self.is_hidden(id) {
+            self.place(id, x, y, width, height);
+            return;
+        }
+        if !self.content.view.placed.borrow().contains_key(&control) {
+            // SWP_NOZORDER | SWP_NOACTIVATE.
+            let _ = crate::win32::api::user32::set_window_pos(control, 0, x, y, width, height, 0x0004 | 0x0010);
+        }
+        let mut thumb = crate::win32::structs::Rect::default();
+        // SAFETY: TBM_GETTHUMBRECT writes one RECT into `thumb`, which outlives this synchronous send to a control of this dialog.
+        unsafe {
+            crate::win32::dialog_native::user32::send_message(
+                control,
+                crate::win32::dialog_chrome::TBM_GETTHUMBRECT,
+                0,
+                std::ptr::from_mut(&mut thumb) as isize,
+            );
+        }
+        let (y, height) = slider_rect(y, height, thumb.top, thumb.bottom);
+        self.place(id, x, y, width, height);
     }
 
     /// C# `Place(id, x, y, width, height)`: control absent -> nothing; id hidden -> `hide(id)` and stop; `placement_change(placed[control], ..)`: `None` -> nothing; `Some(r)` ->

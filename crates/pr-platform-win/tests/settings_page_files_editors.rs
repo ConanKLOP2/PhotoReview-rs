@@ -291,3 +291,20 @@ fn manage_button_ignores_other_notifications() {
     assert!(!page.on_command(page.editor_ids().manage, BN_CLICKED + 1));
     assert!(host.seen.borrow().is_empty());
 }
+
+// UI review 2026-12-07 (Rust only): a name without spaces cannot wrap, so the summary shows at most 40 characters of it.
+#[test]
+fn summary_cuts_a_very_long_default_editor_name() {
+    let (mut page, host) = attached(None);
+    let name = "N".repeat(200);
+    let mut state = state_with_editors();
+    state.external_editors[1].name = name.clone();
+    page.load(&state);
+    let summary = host.inner.text(page.editor_ids().summary);
+    assert!(summary.contains(&format!("{}\u{2026}", "N".repeat(39))), "{summary}");
+    assert!(!summary.contains(&"N".repeat(40)), "{summary}");
+    assert!(summary.ends_with('\u{2026}'), "no full stop after the cut: {summary}");
+    let mut out = SettingsFormState::default();
+    page.collect(&mut out);
+    assert_eq!(out.external_editors[1].name, name, "the stored name is untouched");
+}

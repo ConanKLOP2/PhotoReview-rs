@@ -11,6 +11,7 @@ use crate::dialogs::native::{
     chrome::DialogChromeControl,
     template::{DialogControlClass, window_class_name},
 };
+use crate::dialogs::settings::presentation::shown_text;
 use crate::win32::api::{kernel32, user32};
 
 impl SettingsContent {
@@ -58,9 +59,13 @@ impl SettingsContent {
         let mut controls = Vec::new();
         let mut group_boxes = Vec::new();
         for item in items {
-            let text = texts
-                .get(&item.id)
-                .map_or_else(|| item.text.clone(), |provider| provider());
+            let is_group_box = item.class == DialogControlClass::Button && is_group_box_style(item.style);
+            let text = shown_text(
+                is_group_box,
+                &texts
+                    .get(&item.id)
+                    .map_or_else(|| item.text.clone(), |provider| provider()),
+            );
             // SAFETY: class/text are borrowed strings kept alive through the call; integer styles/ids and OS-validated handles, with no creation parameter.
             let control = unsafe {
                 user32::create_window_ex(
@@ -82,7 +87,7 @@ impl SettingsContent {
                 continue;
             };
             dialog.register_child(control);
-            if item.class == DialogControlClass::Button && is_group_box_style(item.style) {
+            if is_group_box {
                 group_boxes.push(control);
             }
             controls.push(DialogChromeControl {
