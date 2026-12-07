@@ -141,15 +141,15 @@ impl StatusPanel {
     /// `Text = skipped_warning_text`. The warning and button style are never written (trap T2, T3).
     ///
     /// Intentional divergences from C# (P-493): the status line is hidden while the centre message shows the same sentence; the
-    /// panel is hidden when it would have no content (no empty pill); an error takes `Dark.ErrorBackground`; an error or event
-    /// message wraps instead of being cut.
+    /// panel is hidden when it would have no content (no empty pill); the panel takes `Dark.ErrorBackground` only while it shows
+    /// the error line; an error or event message wraps instead of being cut.
     pub fn apply(&mut self, model: &OverlayModel) {
         let duplicate = !model.center_message_text.is_empty() && model.status_text == model.center_message_text;
         let line_has_content = model.file_info_visible && !model.status_text.is_empty() && !duplicate;
         let exif_has_content = model.exif_visible && !model.exif_text.is_empty();
         self.panel.base_mut().is_visible =
             model.status_panel_visible && (line_has_content || exif_has_content || model.has_skipped_entries);
-        self.panel.background = if model.status_is_error {
+        self.panel.background = if model.status_is_error && line_has_content {
             dark_color("Dark.ErrorBackground")
         } else {
             palette::overlay()

@@ -89,6 +89,18 @@ fn ui_review_main_e_warning_and_disabled() {
     part("ui_review_main_e_warning_and_disabled", part_warning_and_disabled);
 }
 
+#[test]
+#[ignore = "native: needs desktop"]
+fn ui_review_main_f_errors() {
+    part("ui_review_main_f_errors", part_errors);
+}
+
+#[test]
+#[ignore = "native: needs desktop"]
+fn ui_review_main_g_compare_skipped() {
+    part("ui_review_main_g_compare_skipped", part_compare_skipped);
+}
+
 /// The capture shows the scene that was just set up: alternating themes and sizes, the canvas corner and the toolbar pill have exactly the colours of the current theme and the picture
 /// exactly the current client size. A capture that lags one scene behind (the `PrintWindow` defect) fails on the first switch.
 #[test]
@@ -188,6 +200,10 @@ const LARGE: (i32, i32) = (1400, 740);
 const SCALED: (i32, i32) = (640, 480);
 const SIZES: [(i32, i32); 3] = [MIN, MIDDLE, LARGE];
 
+/// The three palettes of the error states, both languages.
+fn error_combos() -> Vec<Combo> {
+    all_combos().into_iter().filter(|c| c.theme != "iosAuto").collect()
+}
 fn all_combos() -> Vec<Combo> {
     THEMES
         .iter()
@@ -312,46 +328,114 @@ fn part_single_view(rec: &mut Rec) {
         }
     }
 
-    // 5. Error states: a folder that cannot be opened while a photo stays on screen (the status panel), then a damaged photo (the centred message).
-    let missing = run
-        .root()
-        .join("a-folder-that-does-not-exist-and-has-a-rather-long-name-to-wrap-the-line");
-    let missing = missing.to_string_lossy().into_owned();
-    let _ = run.on_ui(move |p| {
-        p.main_window.update_view_model(|vm| {
-            let mut changes = vm.set_status_text("");
-            changes.merge(vm.show_launch_path_missing(&missing));
-            changes
-        });
-    });
-    error_shots(rec, &run, "status-error", "a failure line over a photo");
+    let _ = run.close_and_wait();
+}
+
+/// Error states, with and without the skipped-files row: a folder that cannot be opened while a photo stays on screen (the status panel), and a damaged photo
+/// (the centred message). The error sentence is built when the failure happens, so each theme and language creates its failure AFTER `look`.
+fn part_errors(rec: &mut Rec) {
+    let (run, _) = start_photos();
+    place(&run, MIDDLE, 100);
     let first = run.photos()[0].clone();
     let damaged = first.with_file_name("zz-damaged.jpg");
     std::fs::write(&damaged, b"this is not a JPEG").expect("write the damaged photo");
+    error_states(rec, &run, &first, &damaged, "");
+    // The same with one skipped file: it is held open without sharing while the folder is scanned.
+    let blocked = first.with_file_name("zz-held-open-by-another-program.jpg");
+    std::fs::copy(&first, &blocked).expect("copy the blocked photo");
+    let held = hold(&blocked);
+    error_states(rec, &run, &first, &damaged, "-skipped");
+    drop(held);
+    let _ = run.close_and_wait();
+}
+
+/// `status-error<suffix>` and `decode-error<suffix>` in three themes, both languages, every size.
+fn error_states(rec: &mut Rec, run: &UiSmokeRun, good: &Path, damaged: &Path, suffix: &str) {
+    let missing = run
+        .root()
+        .join("a-folder-that-does-not-exist-and-has-a-rather-long-name-to-wrap-the-line")
+        .to_string_lossy()
+        .into_owned();
+    for combo in error_combos() {
+        look(run, combo);
+        let name = format!("status-error{suffix}");
+        if !show_photo(run, good) {
+            rec.not_possible(&format!("{name}: the good photo did not come back within the bound"));
+            continue;
+        }
+        let path = missing.clone();
+        let _ = run.on_ui(move |p| {
+            p.main_window.update_view_model(|vm| {
+                let mut changes = vm.set_status_text("");
+                changes.merge(vm.show_launch_path_missing(&path));
+                changes
+            });
+        });
+        shoot_sizes(rec, run, &name, combo, "a failure line over a photo");
+
+        let name = format!("decode-error{suffix}");
+        open_at(run, damaged);
+        // The error of THIS photo: the failure line of the scene before also sets `status_is_error` until the open finishes.
+        let bad = file_name(damaged);
+        if wait_for(run, 20, move |p| {
+            let model = p.view_model.borrow().overlay_model();
+            model.status_is_error && model.status_text.contains(&bad)
+        }) {
+            shoot_sizes(rec, run, &name, combo, "a damaged photo");
+        } else {
+            rec.not_possible(&format!(
+                "{name}: the damaged photo did not give an image error within the bound"
+            ));
+        }
+    }
+}
+
+/// Opens the folder of `photo` at `photo`.
+fn open_at(run: &UiSmokeRun, photo: &Path) {
     let (folder, current) = (
-        first.parent().expect("folder").to_string_lossy().into_owned(),
-        damaged.to_string_lossy().into_owned(),
+        photo.parent().expect("folder").to_string_lossy().into_owned(),
+        photo.to_string_lossy().into_owned(),
     );
     let _ = run.on_ui(move |p| {
         p.main_window
             .update_view_model(|vm| vm.open_folder(&folder, Some(&current)).unwrap_or_default());
     });
-    if wait_for(&run, 20, |p| p.view_model.borrow().overlay_model().status_is_error) {
-        error_shots(rec, &run, "decode-error", "a damaged photo");
-    } else {
-        rec.not_possible("the damaged photo did not give an image error within the bound");
-    }
-    let _ = run.close_and_wait();
 }
 
-/// Two themes, every size.
-fn error_shots(rec: &mut Rec, run: &UiSmokeRun, surface: &str, note: &str) {
-    for combo in two_theme_combos() {
-        look(run, combo);
-        for size in SIZES {
-            place(run, size, 100);
-            shoot(rec, run, surface, combo, 100, size, note);
-        }
+/// Opens `photo` and waits until it is on screen with its own status line: while the folder is still loading, a failure shown now would be overwritten.
+/// A photo already shown is not opened again: the open is asynchronous, so the old state would satisfy the wait and the reload would then clear the scene.
+fn show_photo(run: &UiSmokeRun, photo: &Path) -> bool {
+    let name = file_name(photo);
+    let shown = move |p: &UiProbe| {
+        let vm = p.view_model.borrow();
+        let model = vm.overlay_model();
+        vm.current_image().is_some() && !model.status_is_error && model.status_text.contains(&name)
+    };
+    if run.on_ui(shown.clone()).unwrap_or(false) {
+        return true;
+    }
+    open_at(run, photo);
+    wait_for(run, 20, shown)
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().expect("file name").to_string_lossy().into_owned()
+}
+
+/// Holds `path` open without sharing, so a folder scan reports it as skipped.
+fn hold(path: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(path)
+        .expect("hold the copy open")
+}
+
+fn shoot_sizes(rec: &mut Rec, run: &UiSmokeRun, surface: &str, combo: Combo, note: &str) {
+    for size in SIZES {
+        place(run, size, 100);
+        shoot(rec, run, surface, combo, 100, size, note);
     }
 }
 
@@ -402,25 +486,13 @@ fn part_toolbar_and_scales(rec: &mut Rec) {
 /// The skipped-files warning of the status panel and a disabled toolbar button. The warning is real: one photo is held open without sharing while the
 /// folder is scanned. The overlay never disables a button itself, so the disabled state comes from its test seam.
 fn part_warning_and_disabled(rec: &mut Rec) {
-    use std::os::windows::fs::OpenOptionsExt;
     let (run, _) = start_photos();
     place(&run, MIDDLE, 100);
     let first = run.photos()[0].clone();
     let blocked = first.with_file_name("zz-held-open-by-another-program.jpg");
     std::fs::copy(&first, &blocked).expect("copy the blocked photo");
-    let held = std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(0)
-        .open(&blocked)
-        .expect("hold the copy open");
-    let (folder, current) = (
-        first.parent().expect("folder").to_string_lossy().into_owned(),
-        first.to_string_lossy().into_owned(),
-    );
-    let _ = run.on_ui(move |p| {
-        p.main_window
-            .update_view_model(|vm| vm.open_folder(&folder, Some(&current)).unwrap_or_default());
-    });
+    let held = hold(&blocked);
+    open_at(&run, &first);
     if wait_for(&run, 20, |p| p.view_model.borrow().has_skipped_entries()) {
         for combo in two_theme_combos() {
             look(&run, combo);
@@ -551,6 +623,72 @@ fn part_compare_and_fullscreen(rec: &mut Rec) {
     let _ = run.close_and_wait();
 }
 
+/// Compare with a status panel of two rows (the skipped warning), at every size and at 150 / 200 %.
+fn part_compare_skipped(rec: &mut Rec) {
+    let (run, _) = start_photos();
+    place(&run, MIDDLE, 100);
+    let first = run.photos()[0].clone();
+    let second = first.with_file_name(format!(
+        "{} (1).jpg",
+        first.file_stem().expect("stem").to_string_lossy()
+    ));
+    std::fs::copy(&first, &second).expect("copy the pair member");
+    let blocked = first.with_file_name("zz-held-open-by-another-program.jpg");
+    std::fs::copy(&first, &blocked).expect("copy the blocked photo");
+    let held = hold(&blocked);
+    open_at(&run, &first);
+    // The folder opens at a numbered pair, so Compare may already be on (then no single image): toggle only when it is not.
+    let opened = wait_for(&run, 20, |p| {
+        let vm = p.view_model.borrow();
+        vm.has_skipped_entries() && (vm.compare().is_visible() || vm.current_image().is_some())
+    });
+    if !run
+        .on_ui(|p| p.view_model.borrow().compare().is_visible())
+        .unwrap_or(false)
+    {
+        let _ = run.on_ui(|p| p.main_window.update_view_model(|vm| vm.toggle_compare()));
+    }
+    let ready = wait_for(&run, 20, |p| {
+        let vm = p.view_model.borrow();
+        vm.compare().is_visible() && vm.compare().left_image().is_some() && vm.compare().right_image().is_some()
+    });
+    if opened && ready {
+        for combo in two_theme_combos() {
+            look(&run, combo);
+            shoot_sizes(rec, &run, "compare-skipped", combo, "Compare with one skipped file");
+        }
+        for scale in [150, 200] {
+            for combo in two_theme_combos() {
+                look(&run, combo);
+                place(&run, SCALED, scale);
+                shoot(
+                    rec,
+                    &run,
+                    "compare-skipped",
+                    combo,
+                    scale,
+                    SCALED,
+                    "Compare with one skipped file, synthetic WM_DPICHANGED",
+                );
+            }
+        }
+        place(&run, MIDDLE, 100);
+    } else {
+        rec.not_possible(&format!(
+            "Compare with a skipped file did not show within the bound (opened={opened} ready={ready})"
+        ));
+    }
+    drop(held);
+    let _ = run.close_and_wait();
+}
+
+/// What an `empty_runs` window shows.
+enum EmptyState {
+    NoArgument,
+    Folder(String),
+    Missing(String),
+}
+
 /// The empty window (no argument), an existing folder without photos and a folder that does not exist.
 fn empty_runs(rec: &mut Rec) {
     let empty_dir = std::env::temp_dir().join(format!("ui-review-empty-{}", std::process::id()));
@@ -559,22 +697,24 @@ fn empty_runs(rec: &mut Rec) {
         "ui-review-missing-{}-folder-with-a-rather-long-name",
         std::process::id()
     ));
-    for (surface, open, note) in [
-        ("empty-no-argument", OpenTarget::Nothing, "no command line argument"),
+    // The messages are built when the folder is opened, so each theme and language triggers its own AFTER `look` (a command line argument would build it once,
+    // in the start-up language).
+    for (surface, state, note) in [
+        ("empty-no-argument", EmptyState::NoArgument, "no command line argument"),
         (
             "empty-folder-no-photos",
-            OpenTarget::Arguments(vec![empty_dir.to_string_lossy().into_owned()]),
+            EmptyState::Folder(empty_dir.to_string_lossy().into_owned()),
             "an existing folder with no photos",
         ),
         (
             "failed-folder-missing",
-            OpenTarget::Arguments(vec![missing.to_string_lossy().into_owned()]),
-            "a folder that does not exist",
+            EmptyState::Missing(missing.to_string_lossy().into_owned()),
+            "a folder that does not exist (the launch-path failure)",
         ),
     ] {
         let run = match UiSmokeRun::start(SmokeConfig {
             photo_count: 0,
-            open,
+            open: OpenTarget::Nothing,
             ..Default::default()
         }) {
             Ok(run) => run,
@@ -597,12 +737,33 @@ fn empty_runs(rec: &mut Rec) {
                 "{surface}: a modal box opened over the main window; its picture is not taken"
             ));
         }
-        for combo in two_theme_combos() {
+        let combos = if matches!(state, EmptyState::Missing(_)) {
+            error_combos()
+        } else {
+            two_theme_combos()
+        };
+        for combo in combos {
             look(&run, combo);
-            for size in SIZES {
-                place(&run, size, 100);
-                shoot(rec, &run, surface, combo, 100, size, note);
+            match &state {
+                EmptyState::NoArgument => {}
+                EmptyState::Folder(folder) => {
+                    let folder = folder.clone();
+                    let _ = run.on_ui(move |p| {
+                        p.main_window
+                            .update_view_model(|vm| vm.open_folder(&folder, None).unwrap_or_default());
+                    });
+                    if !wait_for(&run, 20, |p| p.view_model.borrow().status_needs_attention()) {
+                        rec.not_possible(&format!("{surface}: no message within the bound"));
+                    }
+                }
+                EmptyState::Missing(path) => {
+                    let path = path.clone();
+                    let _ = run.on_ui(move |p| {
+                        p.main_window.update_view_model(|vm| vm.show_launch_path_missing(&path));
+                    });
+                }
             }
+            shoot_sizes(rec, &run, surface, combo, note);
         }
         let _ = run.close_and_wait();
     }
@@ -798,9 +959,14 @@ fn geometry(p: &UiProbe) -> Geometry {
     });
     overlay.with_status(|s| {
         add("status-panel", s.base());
-        add("status-text", s.status().base());
-        add("exif-text", s.exif().base());
-        add("view-list-button", s.view_list().base());
+        // Like the centred message: what a hidden parent holds keeps old bounds.
+        if s.base().is_visible {
+            add("status-text", s.status().base());
+            add("exif-text", s.exif().base());
+            if s.skipped_row().base().is_visible {
+                add("view-list-button", s.view_list().base());
+            }
+        }
     });
     overlay.with_folder_info(|f| {
         add("folder-info", f.base());
@@ -813,7 +979,8 @@ fn geometry(p: &UiProbe) -> Geometry {
     overlay.with_info_layer(|l| {
         if let Some(center) = l.child::<CenterMessagePanel>(4) {
             add("center-message", center.base());
-            if let Some(text) = center.text() {
+            // A hidden panel is not laid out again: its text keeps the bounds of an earlier size.
+            if let Some(text) = center.text().filter(|_| center.base().is_visible) {
                 add("center-message-text", text.base());
             }
         }

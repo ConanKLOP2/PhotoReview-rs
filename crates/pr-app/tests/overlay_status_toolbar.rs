@@ -1066,6 +1066,44 @@ fn status_error_takes_the_error_background_and_a_message_to_read_wraps() {
 }
 
 #[test]
+fn status_error_shown_only_in_the_centre_does_not_tint_the_skipped_row() {
+    // new (P-493): the tint belongs to the error line; a panel that holds only the skipped row (the sentence is in the centre,
+    // or "file info" is off) must not be a red box without an error text.
+    let mut status = StatusPanel::new(&english());
+    let fake = FakeTextRenderer::new();
+    let text = "Image error: a.jpg".to_owned();
+    let repeated = OverlayModel {
+        status_panel_visible: true,
+        file_info_visible: true,
+        status_text: text.clone(),
+        center_message_text: text.clone(),
+        has_skipped_entries: true,
+        status_is_error: true,
+        status_wraps: true,
+        ..OverlayModel::default()
+    };
+    for model in [
+        repeated.clone(),
+        OverlayModel {
+            file_info_visible: false,
+            center_message_text: String::new(),
+            ..repeated
+        },
+    ] {
+        status.apply(&model);
+        status.arrange(&context(&fake));
+        assert!(status.base().is_visible, "the skipped row still shows");
+        let mut dc = RecordingDrawContext::new();
+        status.render(&mut dc);
+        assert_eq!(
+            dc.fills.first().map(|fill| fill.color),
+            Some(palette::overlay()),
+            "{model:?}"
+        );
+    }
+}
+
+#[test]
 fn center_message_wraps_and_takes_the_error_background() {
     // new (P-493, UI findings #82, #86, #74)
     let mut centre = CenterMessagePanel::new();
