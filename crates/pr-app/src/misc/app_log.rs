@@ -316,12 +316,24 @@ mod tests {
         Log::info(&log, "fwd-info");
         Log::warn(&log, "fwd-warn");
         Log::error(&log, "fwd-error", None);
-        AppLogTarget::flush(&log);
-        assert_eq!(target.pending_count(), 0);
+        // `flush` gives up after 2 s on a slow disk: wait for the writer itself before reading the file.
+        assert!(target.wait_drained(Duration::from_secs(60)));
         let text = std::fs::read_to_string(&path).unwrap_or_default();
         assert!(text.contains("fwd-info"), "{text}");
         assert!(text.contains("fwd-warn"), "{text}");
         assert!(text.contains("fwd-error"), "{text}");
+
+        // `flush` is forwarded: with the writer held in its drain hook it can only return after its whole budget.
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let gate = Mutex::new(gate);
+        target.set_drain_hook(Some(Arc::new(move || {
+            let _ = gate.lock().unwrap_or_else(PoisonError::into_inner).recv();
+        })));
+        Log::info(&log, "fwd-held");
+        let started = std::time::Instant::now();
+        AppLogTarget::flush(&log);
+        assert!(started.elapsed() >= Duration::from_millis(1_500));
+        drop(release);
 
         AppLogTarget::set_enabled(&log, false);
         assert!(!Log::enabled(&log));

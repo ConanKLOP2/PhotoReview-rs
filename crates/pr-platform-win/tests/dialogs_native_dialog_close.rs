@@ -2,6 +2,8 @@
 
 #[path = "common/dialogs_dialog_fixture.rs"]
 mod fixture;
+#[path = "common/ui_thread.rs"]
+mod ui_thread;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -11,6 +13,8 @@ use pr_platform_win::dialogs::native::chrome::DialogColors;
 use pr_platform_win::dialogs::native::dialog::core::{ID_CANCEL, NativeDialog};
 use pr_platform_win::dialogs::native::dialog::draw::{CtlColor, IDC_WAIT, ctl_color_kind};
 use pr_platform_win::dialogs::native::template::{DialogControlClass, DialogItem};
+use pr_platform_win::host::message_loop::MessageLoop;
+use pr_platform_win::host::pending_panic;
 use pr_platform_win::win32::{control_constants, dialog_native, messages};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetPixel, HDC, HGDIOBJ, SelectObject,
@@ -668,6 +672,8 @@ fn on_closed_runs_once_before_the_window_is_destroyed() {
 }
 
 // C#: NativeDialog.Cleanup invokes the modeless closed callback once, with its panic rethrown.
+// Different from C# (P-67 a, owner-confirmed): `close()` does not throw. `cleanup` also runs while unwinding, where a
+// panic would abort the process, so the payload is held and the message loop resumes it after its next dispatch.
 #[test]
 #[ignore = "native: needs desktop"]
 fn a_panic_in_the_closed_callback_of_a_modeless_dialog_is_resumed_by_the_loop_owner() {
@@ -676,11 +682,27 @@ fn a_panic_in_the_closed_callback_of_a_modeless_dialog_is_resumed_by_the_loop_ow
         dialog
             .show_modeless(0, None, None, Some(Box::new(|| panic!("closed callback payload"))))
             .unwrap();
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| dialog.close()));
-        let payload = outcome.expect_err("callback panic must reach the owning call");
-        let message = payload.downcast_ref::<&str>().copied().unwrap_or("");
-        assert_eq!(message, "closed callback payload");
+        dialog.close();
         assert_eq!(dialog.hwnd(), 0);
+        assert!(pending_panic::has_pending());
+
+        let message_loop = MessageLoop::new(Rc::new(ui_thread::TestDispatcher::new())).unwrap();
+        let owner = create_owner();
+        // SAFETY: WM_NULL carries no pointers and the owner window is live.
+        unsafe { pr_platform_win::win32::api::user32::post_message(owner, messages::WM_NULL, 0, 0) }.unwrap();
+        // One pass at most: a loop that does not resume the panic ends instead of blocking.
+        let mut passes = 0;
+        let mut is_done = || {
+            passes += 1;
+            passes > 1
+        };
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            message_loop.run_nested(&mut is_done, None)
+        }));
+        let payload = outcome.expect_err("the loop must resume the callback's panic");
+        assert_eq!(payload.downcast_ref::<&str>(), Some(&"closed callback payload"));
+        assert!(!pending_panic::has_pending());
+        destroy_owner(owner);
     });
 }
 

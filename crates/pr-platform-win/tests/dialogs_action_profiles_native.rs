@@ -7,6 +7,7 @@ mod dialogs_dialog_fixture;
 use dialogs_dialog_fixture::{activate_visual_styles, command, item, on_sta, set_text, show_on_owner, text_of};
 use pr_core::model::enums::FileOperationType;
 use pr_core::settings::shortcuts::ReviewAction;
+use pr_l10n::localizer::Localizer;
 use pr_platform_win::dialogs::action_profiles::DialogWarningSink;
 use pr_platform_win::dialogs::action_profiles::{
     ADD_ID, APPLY_ID, ActionProfilesDialog, CONFIRM_ID, DESTINATION_ID, LIST_ID, NAME_ID, OPERATION_ID, REMOVE_ID,
@@ -234,6 +235,8 @@ fn apply_valid_list_closes_with_ok_and_keeps_edits() {
 }
 
 // C#: ActionProfilesDialogTests.Apply_WithABlankName_WarnsAndKeepsTheDialogOpen
+// Different from C# (P-470, UI b3 #16): the warning names the first refused action instead of the generic
+// `dialog_action_profiles_invalid_message`, and its row is selected after the box closes.
 #[test]
 #[ignore = "native: needs desktop"]
 fn apply_blank_name_warns_and_keeps_the_dialog_open() {
@@ -243,13 +246,17 @@ fn apply_blank_name_warns_and_keeps_the_dialog_open() {
         let dialog = ActionProfilesDialog::new(&sample(), None, Some(warnings.clone()), None);
         let result = show_on_owner(dialog.native(), |d, _| {
             set_text(d, NAME_ID, "   ");
+            ListBoxControl::select_single(item(d, LIST_ID), 1);
+            command(d, LIST_ID, 1);
             command(d, APPLY_ID, 0);
             assert!(!d.is_closed());
+            assert_eq!(ListBoxControl::selected_index(item(d, LIST_ID)), 0, "the refused row");
+            assert_eq!(text_of(item(d, SHORTCUT_ID)), "F6");
             let shown = warnings.0.borrow();
             assert_eq!(shown.len(), 1);
             assert_eq!(shown[0].0, d.hwnd());
             assert_eq!(shown[0].1, pr_l10n::tr::dialog_action_profiles_invalid_title());
-            assert_eq!(shown[0].2, pr_l10n::tr::dialog_action_profiles_invalid_message());
+            assert_eq!(shown[0].2, Localizer::current().get("core.settings.actionInvalid"));
             d.close();
         })
         .expect("show action profiles dialog");

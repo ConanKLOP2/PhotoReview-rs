@@ -4,7 +4,9 @@
 use pr_platform_win::host::message_loop::{LoopOs, WaitOutcome, Win32LoopOs};
 use pr_platform_win::win32::structs::Msg;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, LPARAM, WPARAM};
-use windows::Win32::System::Threading::{CreateSemaphoreW, GetCurrentThreadId, ReleaseSemaphore};
+use windows::Win32::System::Threading::{
+    CreateSemaphoreExW, CreateSemaphoreW, GetCurrentThreadId, ReleaseSemaphore, SEMAPHORE_MODIFY_STATE,
+};
 use windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW;
 
 const PROBE: u32 = 0x8000 + 0x4F1; // WM_APP + 0x4F1: a thread message nobody dispatches.
@@ -115,15 +117,17 @@ fn win32_loop_os_wait_decodes_handle_messages_timeout_and_failure() {
         );
         let mut drained = Msg::default();
         assert!(Win32LoopOs.peek_message(&mut drained, true));
-        // A stale handle value fails the wait and carries the OS error read straight after the call.
-        let stale = semaphore(0);
-        let stale_raw = raw(stale);
-        // SAFETY: handle created above; closed so the value is stale.
-        unsafe { CloseHandle(stale).unwrap() };
-        match Win32LoopOs.wait(&[stale_raw], 0) {
-            WaitOutcome::Failed(error) => assert_ne!(error.0, 0),
+        // A handle without SYNCHRONIZE fails the wait and carries the OS error read straight after the call. Not a closed
+        // handle: the process hands a closed value to the next object at once, so a test running in parallel could turn it
+        // into a live semaphore or thread and the wait would report Timeout.
+        // SAFETY: anonymous semaphore with SEMAPHORE_MODIFY_STATE access only, closed below.
+        let unwaitable = unsafe { CreateSemaphoreExW(None, 0, 4, None, None, SEMAPHORE_MODIFY_STATE.0) }.unwrap();
+        match Win32LoopOs.wait(&[raw(unwaitable)], 0) {
+            WaitOutcome::Failed(error) => assert_eq!(error.0, 5, "ERROR_ACCESS_DENIED"),
             other => panic!("expected Failed, got {other:?}"),
         }
+        // SAFETY: handle created above.
+        unsafe { CloseHandle(unwaitable).unwrap() };
         // SAFETY: handles created above.
         unsafe {
             CloseHandle(first).unwrap();

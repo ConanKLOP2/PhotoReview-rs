@@ -127,7 +127,11 @@ jobs:
               'dialogs_native_contrast_paint',
               # Added 2026-12-07 (P-494): scroll bar theme pixels on real controls (hidden/offscreen windows, desktop session; skips without visual
               # styles); unconfirmed on a runner until one night.
-              'dialogs_scrollbar_theme_native')
+              'dialogs_scrollbar_theme_native',
+              # Added 2026-12-08: each had a test that stayed red unnoticed because no workflow ran it (action_profiles_native since #766,
+              # dialog_close since #539). Hidden owner windows on the runner's desktop, fake warning sink, no C# DLL, no Recycle Bin;
+              # green on a local desktop, unconfirmed on a runner until one night.
+              'dialogs_action_profiles_native', 'dialogs_native_dialog_close')
             # Added 2026-10-31 (fix-test-hygiene): green locally with --include-ignored --test-threads=1, no DLL staged. The ACL tests use icacls
             # /deny; a run killed midway can leave an undeletable folder under %TEMP%\pr-rs-tests (hygiene review F12).
             'pr-imaging' = @('cache_disk_store', 'cache_key', 'preview_service_disk', 'thumbnail_cache')
