@@ -75,7 +75,12 @@ impl SettingsLayoutElement for GroupElement {
     }
     fn place_visible(&self, surface: &mut dyn SettingsLayoutSurface, x: i32, y: i32, width: i32) -> i32 {
         let pad = surface.dx(8);
-        let top = add(surface.line_height(), surface.dy(5));
+        // Without a caption the frame still starts half a line below the top (`painter::frame::group_box_layout`).
+        let top = if surface.is_untitled_group(self.title_id) {
+            add(surface.line_height() / 2, surface.dy(7))
+        } else {
+            add(surface.line_height(), surface.dy(5))
+        };
         let ix = add(x, pad);
         let iw = sub(width, mul(2, pad)).max(surface.dx(40));
         let mut cursor = add(y, top);
@@ -229,6 +234,24 @@ impl SettingsLayoutElement for CheckFlowElement {
         let h = add(surface.line_height(), surface.dy(2));
         let mut cx = left;
         let mut cy = y;
+        if surface.uniform_check_columns() {
+            let available = sub(right, left);
+            let cell = self
+                .ids
+                .iter()
+                .map(|id| surface.text_width(&surface.text_of(*id)).saturating_add(surface.dx(16)))
+                .max()
+                .unwrap_or(0)
+                .min(available);
+            let columns = (add(available, gap) / add(cell, gap).max(1)).max(1) as usize;
+            for (index, id) in self.ids.iter().enumerate() {
+                let column = (index % columns) as i32;
+                let row = (index / columns) as i32;
+                cy = add(y, mul(row, add(h, surface.dy(4))));
+                surface.place(*id, add(left, mul(column, add(cell, gap))), cy, cell, h);
+            }
+            return add(add(sub(cy, y), h), surface.dy(5));
+        }
         for id in &self.ids {
             let iw = surface.text_width(&surface.text_of(*id)).saturating_add(surface.dx(16));
             if cx > left && add(cx, iw) > right {

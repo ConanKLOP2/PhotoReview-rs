@@ -38,6 +38,7 @@ use crate::dialogs::settings::context::{
     ActionProfilesUnavailable, ContextUiAction, SettingsPageContext, SettingsUiPost, SharedSettingsPresenter,
 };
 use crate::dialogs::settings::page_view::{SettingsPageView, TextFn};
+use crate::dialogs::settings::presentation::elide;
 use crate::host::message_loop::MessageLoop;
 use crate::win32::structs::{Hgdi, Hwnd, Lparam, Lresult, Msg, Wparam};
 
@@ -495,7 +496,7 @@ impl SettingsContent {
                 DIALOG_STYLE_CHILD | TAB | 1 | 0x100 | 0x10 | 0x40,
             )
             .with_ex_style(0x200),
-            DialogItem::new(Class::Static, VERSION_ID, version.unwrap_or_default(), TEXT),
+            DialogItem::new(Class::Static, VERSION_ID, elide(version.unwrap_or_default(), 24), TEXT),
             DialogItem::new(Class::Static, PAGE_TITLE_ID, "", TEXT),
             DialogItem::new(Class::ScrollBar, SCROLL_ID, "", DIALOG_STYLE_CHILD | 1),
         ];

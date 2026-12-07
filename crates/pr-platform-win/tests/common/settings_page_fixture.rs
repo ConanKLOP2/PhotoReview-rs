@@ -88,6 +88,7 @@ pub struct PageHost {
     sliders: RefCell<BTreeMap<i32, i32>>,
     ranges: RefCell<BTreeMap<i32, (i32, i32)>>,
     visible: RefCell<BTreeMap<i32, bool>>,
+    enabled: RefCell<BTreeMap<i32, bool>>,
     calls: RefCell<Vec<String>>,
     items: RefCell<BTreeMap<i32, usize>>,
     warnings: RefCell<Vec<(String, String)>>,
@@ -136,6 +137,9 @@ impl PageHost {
     }
     pub fn is_visible(&self, i: i32) -> bool {
         *self.visible.borrow().get(&i).unwrap_or(&true)
+    }
+    pub fn is_enabled(&self, i: i32) -> bool {
+        *self.enabled.borrow().get(&i).unwrap_or(&true)
     }
     pub fn calls(&self) -> Vec<String> {
         self.calls.borrow().clone()
@@ -269,9 +273,11 @@ impl SettingsPageHost for PageHost {
     fn current_shortcut_texts(&self) -> BTreeMap<String, String> {
         BTreeMap::new()
     }
-    fn set_control_enabled(&self, _: i32, _: bool) {}
-    fn is_control_enabled(&self, _: i32) -> bool {
-        true
+    fn set_control_enabled(&self, i: i32, v: bool) {
+        self.enabled.borrow_mut().insert(i, v);
+    }
+    fn is_control_enabled(&self, i: i32) -> bool {
+        self.is_enabled(i)
     }
     fn set_control_visible(&self, i: i32, v: bool) {
         self.visible.borrow_mut().insert(i, v);

@@ -426,3 +426,18 @@ fn edit_action_command_reports_unusable_action_json_and_handles_the_click() {
     assert_eq!(host.warnings().len(), 1);
     assert!(!page.on_command(page.ids().edit_actions, EN_CHANGE));
 }
+
+// UI review 2026-12-07 (Rust only): a duplicate warning that lists every action is cut instead of growing without bound.
+#[test]
+fn a_duplicate_warning_naming_every_row_is_cut() {
+    let (mut page, host, _) = attached_page();
+    for property in shortcut_properties() {
+        let cell = page.cell(property).expect("field-map shortcut has a cell");
+        host.put_text(cell.box_id, "F9");
+    }
+    let first = page.cell(shortcut_properties()[0]).expect("first cell");
+    assert!(page.on_command(first.box_id, EN_CHANGE));
+    let warning = host.text(page.ids().warning);
+    assert!(warning.ends_with('\u{2026}'), "{warning}");
+    assert!(warning.chars().count() <= 301, "{}", warning.chars().count());
+}

@@ -212,6 +212,8 @@ impl PerformanceSettingsPage {
             .borrow()
             .ram_cache_range(Some(&forward), Some(&backward));
         context.set_slider_range(self.ram_slider, min, max);
+        // A range of one value (90 % to 90 %) leaves nothing to choose.
+        context.set_enabled(self.ram_slider, min < max);
     }
 
     fn update_ram_texts(&self) {

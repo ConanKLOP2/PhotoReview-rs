@@ -205,9 +205,11 @@ impl SettingsContent {
         preferred_client_size(dialog)
     }
 
-    /// `MinimumClientSize` on the live dialog.
+    /// `MinimumClientSize` on the live dialog, never narrower than `dx(450)`: below that the RAM percentage text reaches under the scroll bar and the RAW combo boxes
+    /// of the Files page are cut (Rust only; ADR-D-2026-12-07 settings). The pure [`minimum_client_size`] keeps the C# answer.
     pub(super) fn minimum_size(&self, dialog: &NativeDialog) -> (i32, i32) {
-        minimum_client_size(dialog)
+        let (width, height) = minimum_client_size(dialog);
+        (width.max(dialog.dx(450)), height)
     }
 
     /// `LayoutControls`: `plan = layout_plan(dialog, w, h, page_count)`; every placement through `dialog.place(..)`, with `dialog.set_list_item_height(NAV_ID, plan.nav_item_height)` right

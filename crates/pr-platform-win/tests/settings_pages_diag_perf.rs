@@ -94,3 +94,21 @@ fn focus_target_maps_the_two_preload_fields() {
         assert_eq!(p.focus_target(other), None, "{other:?} belongs to another page");
     }
 }
+
+// UI review 2026-12-07 (Rust only): when the allowed RAM range is one value (90 % to 90 %) the slider is disabled.
+#[test]
+fn a_ram_range_of_one_value_disables_the_slider() {
+    for (memory, enabled) in [(16 * settings_page_fixture::GIB, true), (1 << 20, false)] {
+        let host = PageHost::with_presenter(settings_page_fixture::presenter(|o| o.physical_memory_bytes = memory));
+        let mut p = PerformanceSettingsPage::new();
+        let mut b = SettingsPageBuilder::new(4000);
+        p.declare(&mut b);
+        host.configure_from(&b);
+        p.attach(host.context());
+        p.load(&SettingsFormState::default());
+        let slider = p.ids().ram_slider;
+        let (min, max) = host.slider_range(slider);
+        assert_eq!(min < max, enabled, "range {min}..{max}");
+        assert_eq!(host.is_enabled(slider), enabled, "range {min}..{max}");
+    }
+}

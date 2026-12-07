@@ -55,6 +55,22 @@ pub trait SettingsLayoutSurface {
     fn is_hidden(&self, id: i32) -> bool;
     /// The extra height of the drop-down list of a combo box (counted in the combo's window height).
     fn combo_drop_height(&self, id: i32) -> i32;
+    /// The group box `title_id` shows no caption, so its content starts higher (Rust only, see `presentation::shown_text`).
+    fn is_untitled_group(&self, _title_id: i32) -> bool {
+        false
+    }
+    /// The height a closed combo box really has (it is not the field height: a drop-down list follows its font).
+    fn combo_field_height(&self, _id: i32) -> i32 {
+        self.field_height()
+    }
+    /// Check boxes of a flow stand in equal columns (Rust only; `false` = the C# `WrapPanel`).
+    fn uniform_check_columns(&self) -> bool {
+        false
+    }
+    /// Places a trackbar in the row slot (`x`, `y`, `width`, `height`) so that its thumb is in the middle of the slot.
+    fn place_slider(&mut self, id: i32, x: i32, y: i32, width: i32, height: i32) {
+        self.place(id, x, y, width, height);
+    }
     /// Moves/sizes the control `id`.
     fn place(&mut self, id: i32, x: i32, y: i32, width: i32, height: i32);
     /// Hides the control `id`.
@@ -174,7 +190,12 @@ impl SettingsLayoutElement for RowElement {
         } else {
             ch
         };
-        surface.place(self.control_id, cx, add(y, sub(rh, ch) / 2), cw, wh);
+        let shown_height = if self.kind == RowKind::Combo {
+            surface.combo_field_height(self.control_id)
+        } else {
+            ch
+        };
+        surface.place(self.control_id, cx, add(y, sub(rh, shown_height) / 2), cw, wh);
         add(rh, surface.dy(5))
     }
 }
@@ -227,7 +248,7 @@ impl SettingsLayoutElement for SliderElement {
         let lh = surface.text_height(self.label_id, lw);
         let rh = sh.max(lh);
         surface.place(self.label_id, x, add(y, sub(rh, lh) / 2), lw, lh);
-        surface.place(self.slider_id, sx, add(y, sub(rh, sh) / 2), sw, sh);
+        surface.place_slider(self.slider_id, sx, add(y, sub(rh, sh) / 2), sw, sh);
         let vh = surface.text_height(self.value_id, vw);
         surface.place(self.value_id, add(add(sx, sw), gap), add(y, sub(rh, vh) / 2), vw, vh);
         add(rh, surface.dy(5))

@@ -1066,11 +1066,19 @@ fn settings_scene(combo: &Combo, follow_windows: bool) -> Scene {
                 let key = slug(&d.page_key(index).unwrap_or_else(|| format!("page{index}")));
                 snap(&format!("page{index}-{key}"));
                 if d.content_height(index) > d.viewport_height() {
-                    if let Some(last) = d.page_items(index).last() {
-                        d.ensure_visible(last.id);
-                        painter::drain(0);
-                        snap(&format!("page{index}-{key}-bottom"));
+                    // To the very end (a wheel delta of -32760 is far more than any page): `ensure_visible` of the last control stops above the bottom
+                    // edge of its group box.
+                    // SAFETY: integer-only wheel message sent synchronously to the test-owned dialog.
+                    unsafe {
+                        dialog_native::user32::send_message(
+                            d.hwnd(),
+                            0x020a,
+                            usize::from((-32_760_i16) as u16) << 16,
+                            0,
+                        );
                     }
+                    painter::drain(0);
+                    snap(&format!("page{index}-{key}-bottom"));
                 }
             }
         }),
