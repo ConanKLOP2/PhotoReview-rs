@@ -253,11 +253,12 @@ impl MainViewModel {
     /// already loaded. An older load never supersedes a later request. Every other purpose keeps the C# epoch rule (R09): any load
     /// since the request supersedes it, and its own load never supersedes a user's request (in C# the user's open has already
     /// loaded when the program issues its own).
-    /// A refusal / forward status is also remembered (`open_notice`): a load of an EARLIER request that answers afterwards writes
-    /// it again when it finishes, as in C# where that load ran first.
+    /// A refusal / forward status is also remembered (`open_notice`): a load of an EARLIER request writes it again when it
+    /// finishes, as in C# where that load ran first. Not when that load left its own message, and not after the user navigated.
     /// - `is_closed`, or (superseded and `Proceed`): when `Proceed`, `ownership.after_open(folder, shown_folder)` (the AfterOpen
-    ///   contract of a granted open); the open completes with `None`, except that a superseded `DuplicateReload` reports
-    ///   `still_current = false` (the batch result is shown late, never as the new folder's own status);
+    ///   contract of a granted open); the open completes with `None`, except that a superseded `DuplicateReload` is dropped
+    ///   (`on_duplicate_reload_dropped`: the batch result is shown late, never as the new folder's own status, and failed files are
+    ///   still listed in the error dialog);
     /// - not `Proceed`: when superseded complete with `None` (the newer open owns the status line); else the event status becomes
     ///   `status.folderOpenedInOtherWindow` (`ForwardedToOtherInstance`) or `status.folderOpenInOtherWindowNoResponse` (`OwnedByOtherInstance`)
     ///   with `{folder}` = the folder's last path segment, `notify_navigation_state_changed()`, complete with `None`;
@@ -297,7 +298,7 @@ impl MainViewModel {
                 self.after_open(&folder);
             }
             if !self.is_closed && purpose == OpenPurpose::DuplicateReload {
-                return self.on_duplicate_reload_finished(false);
+                return self.on_duplicate_reload_dropped();
             }
             return self.complete_without_load(&folder, purpose);
         }
@@ -424,7 +425,8 @@ impl MainViewModel {
     }
 
     /// C# `finally { ownership?.AfterOpen(folder, _shownFolder) }`, then `NotifyNavigationStateChanged()`, then (for the load that
-    /// is still the current one) the `open_notice` of a later request is written again, then the `purpose`
+    /// is still the current one) the `open_notice` of a later request is written again, once and only when there is neither an event
+    /// text nor a `folder_open_error` (empty folder, failed load), then the `purpose`
     /// follow-up: `User` and `Automatic` nothing; `UndoReopen`: `epoch == Some(folder_load_epoch)` and a non-empty `error_message` -> the event status is
     /// set to it; `DuplicateReload`: `duplicate_controller.on_reload_finished(cx, epoch.is_none() || epoch == Some(folder_load_epoch))`.
     /// `epoch` is `None` when nothing was loaded (closed window, forwarded, refused, superseded while negotiating): then neither the
@@ -436,8 +438,9 @@ impl MainViewModel {
             result.merge(self.notify_navigation_state_changed());
         }
         if epoch == Some(self.folder_load_epoch)
-            && let Some((number, notice)) = self.open_notice.clone()
-            && number > open.number
+            && let Some((_, notice)) = self.open_notice.take_if(|(number, _)| *number > open.number)
+            && self.event_status.text.is_empty()
+            && self.folder_open_error.is_empty()
         {
             result.merge(if notice.failed {
                 self.set_failure_status(&notice.text)
@@ -636,6 +639,7 @@ impl MainViewModel {
     fn clear_event_status_keep_duplicate_hint(&mut self) {
         // UI finding 101: the user's own navigation is what dismisses the "journal not saved" warning.
         self.journal_warning = false;
+        self.open_notice = None; // and a forward / refusal message: a load that is still running does not bring it back
         if self.duplicate_controller.is_hashing() {
             self.event_status =
                 EventStatus::info(self.with_ctx(crate::viewmodels::format::status::duplicate_check_running));

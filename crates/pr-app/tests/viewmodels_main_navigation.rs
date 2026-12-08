@@ -1301,6 +1301,71 @@ fn a_forward_message_is_not_written_again_by_an_open_requested_after_it() {
 }
 
 #[test]
+fn the_older_loads_own_message_is_not_replaced_by_the_later_forward() {
+    // New test (an empty or unreadable folder says so; the forward message must not hide it)
+    for remove_b in [false, true] {
+        let mut env = MainEnv::new();
+        let b = env.folder("own_message_b");
+        let (c, _) = env.images("own_message_c", &["c1.jpg"]);
+        let ownership = RecordingOwnership::new();
+        ownership.decide(&c, FolderOpenDecision::ForwardedToOtherInstance);
+        env.vm.set_folder_ownership(Some(ownership));
+        for folder in [&b, &c] {
+            env.vm
+                .open_folder(folder, None)
+                .unwrap_or_else(|error| panic!("open: {error}"));
+        }
+        if remove_b {
+            std::fs::remove_dir(&b).unwrap_or_else(|error| panic!("remove: {error}"));
+        }
+
+        answer(&mut env, 1);
+        answer(&mut env, 0);
+        env.settle();
+
+        let forwarded = env.text_with(
+            "status.folderOpenedInOtherWindow",
+            &[LocArg::new("folder", "own_message_c")],
+        );
+        assert_ne!(env.vm.status_text(), forwarded, "removed: {remove_b}");
+        assert!(!env.vm.status_text().is_empty(), "removed: {remove_b}");
+        assert_eq!(env.vm.overlay_model().status_is_error, remove_b);
+    }
+}
+
+#[test]
+fn a_forward_message_the_user_navigated_away_from_is_not_written_again() {
+    // New test (the user's own navigation dismisses the message)
+    let mut env = MainEnv::new();
+    let (a, _) = env.images("dismiss_a", &["a1.jpg", "a2.jpg"]);
+    let (b, _) = env.images("dismiss_b", &["b1.jpg"]);
+    let (c, _) = env.images("dismiss_c", &["c1.jpg"]);
+    env.open(&a);
+    let ownership = RecordingOwnership::new();
+    ownership.decide(&c, FolderOpenDecision::ForwardedToOtherInstance);
+    env.vm.set_folder_ownership(Some(ownership));
+    for folder in [&b, &c] {
+        env.vm
+            .open_folder(folder, None)
+            .unwrap_or_else(|error| panic!("open: {error}"));
+    }
+    answer(&mut env, 1);
+
+    env.vm.next();
+    answer(&mut env, 0);
+    env.settle();
+
+    assert_eq!(env.names(), vec!["b1.jpg"]);
+    assert_ne!(
+        env.vm.status_text(),
+        env.text_with(
+            "status.folderOpenedInOtherWindow",
+            &[LocArg::new("folder", "dismiss_c")]
+        )
+    );
+}
+
+#[test]
 fn sibling_result_never_beats_a_user_open_that_is_still_negotiating() {
     // New test (C#: the user's open loaded synchronously, so the sibling search result is stale)
     for sibling_first in [false, true] {

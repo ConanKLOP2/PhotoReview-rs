@@ -2447,6 +2447,43 @@ fn duplicate_reload_never_beats_a_user_open_and_reports_the_batch_late() {
 }
 
 #[test]
+fn a_dropped_duplicate_reload_still_lists_the_files_that_were_not_recycled() {
+    // New test (C#: `ReloadFolderAsync` is true when the reload never started to load, so the failure list is shown)
+    let mut env = MainEnv::new();
+    let paths = duplicate_album(
+        &mut env,
+        "dup_dropped",
+        &["photo.png", "photo (1).png", "photo (2).png"],
+    );
+    let (folder_c, files_c) = env.images("dup_dropped_c", &["x.jpg"]);
+    env.bin.fail_for(&paths[2]);
+    env.vm.set_folder_ownership(Some(RecordingOwnership::new()));
+    env.vm.remove_duplicates(true);
+    env.settle_holding("the batch to be in flight", &["FileAction"], |env| {
+        env.runner.count_of("FileAction") > 0
+    });
+    env.vm
+        .open_folder(&folder_c, None)
+        .unwrap_or_else(|error| panic!("open: {error}"));
+    env.settle_holding("the reload to be requested", &["folder-ownership"], |env| {
+        env.runner.count_of("folder-ownership") == 2
+    });
+
+    // C is granted and still scanning when the album's reload is answered.
+    for _ in 0..2 {
+        assert!(env.runner.run_tagged("folder-ownership"));
+        env.pump();
+    }
+    env.settle();
+
+    assert_eq!(env.vm.catalog().paths().to_vec(), files_c);
+    let errors = lock(&env.dialog.errors).clone();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].1.starts_with("photo (2).png: "), "{errors:?}");
+    assert!(!env.vm.is_file_action_in_progress());
+}
+
+#[test]
 fn remove_duplicates_holds_the_gate_while_the_review_is_open() {
     // C#: AdvancedTests.RemoveDuplicatesAsync_HoldsFileActionGate_WhileReviewIsOpen (R2-F-20; the hook cannot call the view model, so it
     // asks the gate itself: a second cleanup / a recycle during the review hit the same gate and are refused)

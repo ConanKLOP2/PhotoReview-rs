@@ -455,6 +455,19 @@ impl MainViewModel {
         self.handle_duplicate_step(step, true)
     }
 
+    /// A `DuplicateReload` dropped as superseded while it negotiated: `duplicate_controller.on_reload_dropped(cx)`, then as
+    /// [`Self::on_duplicate_reload_finished`].
+    pub(super) fn on_duplicate_reload_dropped(&mut self) -> ChangeSet {
+        let step = {
+            let mut cx = DuplicateCleanupCx {
+                catalog: &mut self.catalog,
+                sink: &mut self.sink,
+            };
+            self.duplicate_controller.on_reload_dropped(&mut cx)
+        };
+        self.handle_duplicate_step(step, true)
+    }
+
     // ---- viewer commands ----
 
     /// C# `ToggleFit()` (line 666): `viewer.reset_fit(0.0, 0.0)` (C# defaults), then `apply_viewer_update`.

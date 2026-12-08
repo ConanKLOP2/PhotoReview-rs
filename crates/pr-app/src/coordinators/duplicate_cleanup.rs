@@ -479,6 +479,29 @@ impl DuplicateCleanupController {
         }
     }
 
+    /// The reload was dropped before it loaded anything, because another folder load started while it negotiated ownership (Rust
+    /// only; C# `ReloadFolderAsync` is true there, so it lists the failures). The batch status is late as in
+    /// [`Self::on_reload_finished`]`(false)`, and the failure list is still shown: the new folder's load clears the status line.
+    pub fn on_reload_dropped(&mut self, cx: &mut DuplicateCleanupCx<'_>) -> DuplicateCleanupStep {
+        if self.batch.as_ref().is_some_and(|b| b.awaiting_reload) {
+            self.show_failures();
+        }
+        self.on_reload_finished(cx, false)
+    }
+
+    /// The failure list of the batch in one error dialog (nothing without failures or a dialog service).
+    fn show_failures(&self) {
+        if let Some(batch) = &self.batch
+            && !batch.failures.is_empty()
+            && let Some(dialog) = &self.deps.dialog_service
+        {
+            dialog.show_error(
+                &self.deps.texts.get(keys::DIALOG_BATCH_ERRORS_TITLE),
+                &batch.failures.join("\r\n"),
+            );
+        }
+    }
+
     fn end_batch(&mut self) -> DuplicateCleanupStep {
         self.batch = None;
         self.active_ticket = None;
@@ -939,27 +962,17 @@ impl DuplicateCleanupController {
 
     /// The last lines of the C# method: status `BatchDone`, then the failure list in one error dialog.
     fn report_batch_done(&mut self, cx: &mut DuplicateCleanupCx<'_>) -> DuplicateCleanupStep {
-        let (succeeded, failures) = self
-            .batch
-            .as_ref()
-            .map_or((0, Vec::new()), |b| (b.succeeded, b.failures.clone()));
+        let (succeeded, failures) = self.batch.as_ref().map_or((0, 0), |b| (b.succeeded, b.failures.len()));
         let args = [
             LocArg::new("succeeded", succeeded),
-            LocArg::new("failures", i32::try_from(failures.len()).unwrap_or(i32::MAX)),
+            LocArg::new("failures", i32::try_from(failures).unwrap_or(i32::MAX)),
         ];
-        if failures.is_empty() {
+        if failures == 0 {
             self.status(cx, keys::STATUS_BATCH_DONE, &args);
         } else {
             self.failure_status(cx, keys::STATUS_BATCH_DONE, &args);
         }
-        if !failures.is_empty()
-            && let Some(dialog) = &self.deps.dialog_service
-        {
-            dialog.show_error(
-                &self.deps.texts.get(keys::DIALOG_BATCH_ERRORS_TITLE),
-                &failures.join("\r\n"),
-            );
-        }
+        self.show_failures();
         self.end_batch()
     }
 }
