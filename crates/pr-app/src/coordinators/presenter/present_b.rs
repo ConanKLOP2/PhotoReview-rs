@@ -606,7 +606,7 @@ impl ImagePresenter {
             &PresentFailure::Preview(error).describe(&env.format),
             &env.format,
         );
-        self.update_status(text, true);
+        self.update_error_status(text);
     }
 
     /// Lines 562 to 566 and step 7: `perf TracePresented("compare")`, `update_status(compare.status_text(), false)`, then `finish_present`.
@@ -896,7 +896,7 @@ impl ImagePresenter {
                 self.note_compare(changes);
             }
             let text = status::image_error(get_file_name(&nav.path), &failure.describe(&env.format), &env.format);
-            self.update_status(text, true);
+            self.update_error_status(text);
             return;
         }
 
@@ -943,7 +943,7 @@ impl ImagePresenter {
                 .as_ref()
                 .map_or_else(String::new, |failure| failure.describe(&env.format));
             let text = status::image_error(get_file_name(&nav.path), &message, &env.format);
-            self.update_status(text, true);
+            self.update_error_status(text);
             return;
         }
         if found {

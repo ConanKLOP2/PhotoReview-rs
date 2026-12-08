@@ -125,6 +125,9 @@ pub mod layout {
 
     /// C# `PanelMargin` = `ComparePanel Margin="8"`.
     pub const PANEL_MARGIN: f64 = 8.0;
+    /// Space kept free below the panel for the one-line status pill, so it does not cover the cell borders. Intentional divergence
+    /// from C# (P-493), whose panel has the 8 DIP margin on every side.
+    pub const PANEL_BOTTOM_MARGIN: f64 = 40.0;
     /// C# `CellMargin` = `CompareLeftBorder Margin="4"`.
     pub const CELL_MARGIN: f64 = 4.0;
     /// C# `BorderThickness` = 2.
@@ -138,13 +141,13 @@ pub mod layout {
         if a.is_nan() || b.is_nan() { f64::NAN } else { a.min(b) }
     }
 
-    /// C# `Panel(client)`: `(8, 8, max(0, w - 16), max(0, h - 16))`.
+    /// C# `Panel(client)`: `(8, 8, max(0, w - 16), max(0, h - 16))`; here the bottom margin is [`PANEL_BOTTOM_MARGIN`]: `max(0, h - 48)`.
     pub fn panel(client: SizeD) -> RectD {
         RectD {
             x: PANEL_MARGIN,
             y: PANEL_MARGIN,
             width: net_max(0.0, client.width - (2.0 * PANEL_MARGIN)),
-            height: net_max(0.0, client.height - (2.0 * PANEL_MARGIN)),
+            height: net_max(0.0, client.height - PANEL_MARGIN - PANEL_BOTTOM_MARGIN),
         }
     }
 

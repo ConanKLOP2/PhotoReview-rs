@@ -1427,6 +1427,11 @@ impl MainViewModel {
         let inputs = self.view_inputs();
         let has_pair = self.current_has_capture_pair();
         let exif_text = self.exif_text();
+        // An event text (`set_status_text`) mixes successes and failures, so it only wraps; the error look is for the two messages that are
+        // always failures. Same precedence as `status_text()`.
+        let status_is_error = self.status_text.is_empty()
+            && (self.presenter.status_is_error()
+                || (!self.folder_open_error.is_empty() && !self.presenter.status_needs_attention()));
         OverlayModel {
             has_images: self.has_images(),
             status_needs_attention: self.status_needs_attention(),
@@ -1458,6 +1463,8 @@ impl MainViewModel {
                 String::new()
             },
             center_message_text: self.center_message_text(),
+            status_is_error,
+            status_wraps: status_is_error || !self.status_text.is_empty(),
         }
     }
 

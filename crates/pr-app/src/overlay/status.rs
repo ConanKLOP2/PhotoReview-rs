@@ -53,7 +53,7 @@ pub const SKIPPED_WARNING_ID: &str = "SkippedWarningText";
 pub struct StatusPanel {
     /// Box style and base state (`ElementBase`). Holds no children: the children are the typed fields below.
     panel: PanelElement,
-    /// C# `Status`: `TextElement(StatusTextId)`, trimming `CharacterEllipsis`.
+    /// C# `Status`: `TextElement(StatusTextId)`, trimming `CharacterEllipsis` (`apply` turns it off for a message that wraps).
     status: TextElement,
     /// C# `Exif`: `TextElement(ExifTextId)`, trimming `CharacterEllipsis`, margin `(0, 2, 0, 0)`, colour `Dark.TextSecondary`.
     exif: TextElement,
@@ -138,10 +138,28 @@ impl StatusPanel {
     /// C# `Apply(OverlayModel)`: `IsVisible = model.status_panel_visible`; status line `IsVisible = file_info_visible`,
     /// `Text = status_text`, `Style = (Segoe UI, font_size)`; EXIF `IsVisible = exif_visible`, `Text = exif_text`,
     /// `Style = (Segoe UI, exif_font_size)`; `skipped_row` `IsVisible = has_skipped_entries`; warning
-    /// `Text = skipped_warning_text`. Nothing else is written (trap T2, T3).
+    /// `Text = skipped_warning_text`. The warning and button style are never written (trap T2, T3).
+    ///
+    /// Intentional divergences from C# (P-493): the status line is hidden while the centre message shows the same sentence; the
+    /// panel is hidden when it would have no content (no empty pill); the panel takes `Dark.ErrorBackground` only while it shows
+    /// the error line; an error or event message wraps instead of being cut.
     pub fn apply(&mut self, model: &OverlayModel) {
-        self.panel.base_mut().is_visible = model.status_panel_visible;
-        self.status.base_mut().is_visible = model.file_info_visible;
+        let duplicate = !model.center_message_text.is_empty() && model.status_text == model.center_message_text;
+        let line_has_content = model.file_info_visible && !model.status_text.is_empty() && !duplicate;
+        let exif_has_content = model.exif_visible && !model.exif_text.is_empty();
+        self.panel.base_mut().is_visible =
+            model.status_panel_visible && (line_has_content || exif_has_content || model.has_skipped_entries);
+        self.panel.background = if model.status_is_error && line_has_content {
+            dark_color("Dark.ErrorBackground")
+        } else {
+            palette::overlay()
+        };
+        self.status.base_mut().is_visible = model.file_info_visible && !duplicate;
+        self.status.set_trimming(if model.status_wraps {
+            TextTrimming::None
+        } else {
+            TextTrimming::CharacterEllipsis
+        });
         self.status.set_text(&model.status_text);
         self.status.set_style(segoe_ui(model.font_size));
         self.exif.base_mut().is_visible = model.exif_visible;

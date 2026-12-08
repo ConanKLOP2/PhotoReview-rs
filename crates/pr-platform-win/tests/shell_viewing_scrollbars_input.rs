@@ -400,7 +400,7 @@ fn compare_panel_covers_the_bars_except_the_strips_outside_its_margin() {
     let draw = rig.draw();
     assert_eq!(
         draw.clips,
-        vec![rect(992.0, 0.0, 8.0, 600.0), rect(0.0, 592.0, 1000.0, 8.0)]
+        vec![rect(992.0, 0.0, 8.0, 600.0), rect(0.0, 560.0, 1000.0, 40.0)]
     );
     assert_eq!(draw.clip_depth, 0);
     // The bars are drawn once per strip: push, vertical (bar, thumb), horizontal (bar, thumb), corner, pop.

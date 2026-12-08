@@ -13,7 +13,8 @@ changes.
 Differences from C#, one PARITY row each:
 
 1. `D-ui-settings-captions`: a group box whose caption repeats the page title (General, Display, Performance, Diagnostics) shows no caption, and its content
-   starts just below the frame line.
+   starts just below the frame line. The `Mouse & zoom` group of the Mouse page keeps its caption although it equals the page title: it is the second
+   group of that page and the caption is what separates it from the `Zoom` group above it.
 2. `D-ui-settings-shortcut-hint`: the hint line of the Shortcuts page starts with a capital. The catalog string is the second half of the C# group header and is
    lower case on purpose; it is not edited.
 3. `D-ui-settings-row-alignment`: a closed combo box is centred on its row by its real height, and a trackbar is moved down so that its thumb is level with the

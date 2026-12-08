@@ -162,7 +162,11 @@ jobs:
               'ui_smoke_startup',
               # Added 2026-12-05 (P-492), green on a local desktop, unconfirmed on a runner until one night: the whole shell shows the journal
               # read warning task dialog when Recovery cannot read the journal (child process, own data root, temp-folder bin).
-              'startup_recovery_warning_native')
+              'startup_recovery_warning_native',
+              # Added 2026-12-08 (UI review capture fix), green on a local desktop, unconfirmed on a runner until one night: only
+              # capture_shows_the_current_scene does work here (hidden WARP window, own data root); the ui_review_main_* captures return at once
+              # without UI_REVIEW_OUT.
+              'ui_review_main_shots')
           }
           $failed = @()
           foreach ($crate in $plan.Keys) {

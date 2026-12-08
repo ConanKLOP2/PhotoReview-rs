@@ -243,7 +243,7 @@ impl ImagePresenter {
                     self.changes |= PresenterChanges::COMPARE;
                 }
                 let text = status::image_error(get_file_name(&nav.path), &describe(&error), &env.format);
-                self.update_status(text, true);
+                self.update_error_status(text);
             }
             // `Missing` (and a `Found` without a stat, which the stat job never produces).
             _ => {

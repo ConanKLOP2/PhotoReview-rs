@@ -55,7 +55,7 @@ fn decoded(image: PlatformImage) -> Arc<DecodedImage> {
     Arc::new(DecodedImage::new(image, 8, 8, 256, DecodedImageOptions::default()).unwrap())
 }
 
-// C#: CompareLayoutTests.Panel_IsTheClientInsetBy8OnEverySide
+// C#: CompareLayoutTests.Panel_IsTheClientInsetBy8OnEverySide (here the bottom margin is 40, P-493)
 #[test]
 fn compare_layout_panel_is_the_client_inset_by_8_on_every_side() {
     assert_eq!(
@@ -64,7 +64,7 @@ fn compare_layout_panel_is_the_client_inset_by_8_on_every_side() {
             x: 8.0,
             y: 8.0,
             width: 1184.0,
-            height: 784.0
+            height: 752.0
         }
     );
 }
@@ -78,7 +78,7 @@ fn compare_layout_borders_are_equal_columns_inset_by_4() {
             x: 12.0,
             y: 12.0,
             width: 584.0,
-            height: 776.0
+            height: 744.0
         }
     );
     assert_eq!(
@@ -87,7 +87,7 @@ fn compare_layout_borders_are_equal_columns_inset_by_4() {
             x: 604.0,
             y: 12.0,
             width: 584.0,
-            height: 776.0
+            height: 744.0
         }
     );
 }
@@ -101,7 +101,7 @@ fn compare_layout_content_is_inside_the_two_dip_border() {
             x: 14.0,
             y: 14.0,
             width: 580.0,
-            height: 772.0
+            height: 740.0
         }
     );
     assert_eq!(
@@ -110,7 +110,7 @@ fn compare_layout_content_is_inside_the_two_dip_border() {
             x: 606.0,
             y: 14.0,
             width: 580.0,
-            height: 772.0
+            height: 740.0
         }
     );
 }
@@ -120,7 +120,7 @@ fn compare_layout_content_is_inside_the_two_dip_border() {
 fn compare_layout_image_landscape_is_uniform_fit_to_width_and_centered_vertically() {
     let image = layout::image(client(), CompareSide::Left, 4000, 3000);
     assert_eq!(image.x, 14.0);
-    assert!((image.y - 182.5).abs() < 1e-10);
+    assert!((image.y - 166.5).abs() < 1e-10);
     assert_eq!(image.width, 580.0);
     assert!((image.height - 435.0).abs() < 1e-10);
 }
@@ -131,10 +131,10 @@ fn compare_layout_image_portrait_is_uniform_fit_to_height_and_centered_horizonta
     assert_eq!(
         layout::image(client(), CompareSide::Right, 3000, 4000),
         RectD {
-            x: 606.5,
+            x: 618.5,
             y: 14.0,
-            width: 579.0,
-            height: 772.0
+            width: 555.0,
+            height: 740.0
         }
     );
 }
@@ -143,12 +143,12 @@ fn compare_layout_image_portrait_is_uniform_fit_to_height_and_centered_horizonta
 #[test]
 fn compare_layout_image_smaller_than_the_cell_is_enlarged_to_fit() {
     assert_eq!(
-        layout::image(client(), CompareSide::Left, 58, 77),
+        layout::image(client(), CompareSide::Left, 58, 73),
         RectD {
             x: 14.0,
-            y: 15.0,
+            y: 19.0,
             width: 580.0,
-            height: 770.0
+            height: 730.0
         }
     );
 }
@@ -167,7 +167,7 @@ fn compare_layout_hit_test_borders_count_on_the_gap_and_margin_do_not() {
         (12.0, 12.0, Some(CompareSide::Left)),
         (300.0, 400.0, Some(CompareSide::Left)),
         (700.0, 400.0, Some(CompareSide::Right)),
-        (1187.0, 787.0, Some(CompareSide::Right)),
+        (1187.0, 755.0, Some(CompareSide::Right)),
         (1188.0, 400.0, Some(CompareSide::Right)),
         (600.0, 400.0, None),
         (5.0, 5.0, None),
@@ -347,7 +347,7 @@ fn draw_nan_panel_draws_nothing() {
 fn border_thickness_is_clamped_for_tiny_cells() {
     let client = SizeD {
         width: 35.0,
-        height: 27.0,
+        height: 59.0,
     };
     let border = layout::border(client, CompareSide::Left);
     assert_eq!(border.width, 1.5);
@@ -657,4 +657,16 @@ fn invalidate_runs_without_a_borrow() {
     assert!(!layer.is_active());
     assert_eq!(clock.subscribers(), 0);
     target.borrow_mut().take();
+}
+
+#[test]
+fn layout_panel_leaves_room_below_for_the_status_pill() {
+    // new (P-493, UI finding #78): a one-line status pill is at most 36 DIP high from the client bottom (32 classic, 36 iOS); the cell borders end above it.
+    let client = SizeD {
+        width: 800.0,
+        height: 600.0,
+    };
+    for side in [CompareSide::Left, CompareSide::Right] {
+        assert!(layout::border(client, side).bottom() <= 560.0, "{side:?}");
+    }
 }

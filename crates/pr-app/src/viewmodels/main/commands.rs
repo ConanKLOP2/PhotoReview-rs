@@ -23,7 +23,7 @@ use pr_core::text::dotnet_path::{get_directory_name, get_file_name};
 use pr_l10n::template::LocArg;
 
 use super::navigation::{Deferred, OpenPurpose};
-use super::state::{ChangeSet, MainEvent, MainViewModel};
+use super::state::{ChangeSet, MainEvent, MainProperty, MainViewModel};
 use crate::coordinators::duplicate_cleanup::{DuplicateCleanupCx, DuplicateCleanupEvent, DuplicateCleanupStep};
 use crate::coordinators::file_action_gate::{GateTurn, QueuedOutcome};
 use crate::coordinators::file_actions::recycle::{
@@ -377,10 +377,11 @@ impl MainViewModel {
     }
 
     /// Rust-only (UI finding 44): the launch path does not exist (deleted file, unplugged drive, typo); shows "Could not open the folder: PATH"
-    /// instead of leaving a blank window. The returned change set goes through the window's `apply_changes`.
+    /// instead of leaving a blank window. The returned change set goes through the window's `apply_changes`. Like a failed folder load it is
+    /// kept until the next open (and the overlay shows it as an error, P-493).
     pub fn show_launch_path_missing(&mut self, path: &str) -> ChangeSet {
-        let text = self.with_ctx(|ctx| crate::viewmodels::format::status::folder_open_failed(path, ctx));
-        self.set_status_text(&text)
+        self.folder_open_error = self.with_ctx(|ctx| crate::viewmodels::format::status::folder_open_failed(path, ctx));
+        ChangeSet::of(MainProperty::StatusText)
     }
 
     /// Sets the "another operation is in progress" status line for a command the gate refused.

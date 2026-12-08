@@ -12,6 +12,7 @@ mod overlay_fakes;
 use overlay_fakes::{FakeTextRenderer, RecordingDrawContext};
 use pr_app::input::primitives::{PointD, SizeD};
 use pr_app::overlay::button::ButtonElement;
+use pr_app::overlay::center_message::CenterMessagePanel;
 use pr_app::overlay::contracts::{OverlayElement, OverlayLayoutContext};
 use pr_app::overlay::element::{ElementNode, OverlayHorizontalAlignment, OverlayThickness, OverlayVerticalAlignment};
 use pr_app::overlay::model::OverlayModel;
@@ -952,4 +953,197 @@ fn exif_text_keeps_wcag_aa_contrast_over_a_white_photo() {
     let l_fg = wcag_luminance(fg.r, fg.g, fg.b);
     let ratio = (l_fg + 0.05) / (l_bg + 0.05);
     assert!(ratio >= 4.5, "EXIF contrast {ratio:.2} < 4.5 over a white photo");
+}
+
+// ---------------------------------------------------------------- StatusPanel and centre message, P-493 divergences
+
+#[test]
+fn status_panel_is_hidden_when_it_has_nothing_to_show() {
+    // new (P-493, UI findings #81, #84): C# draws an empty pill whenever "file info" is on.
+    let mut status = StatusPanel::new(&english());
+    let empty = OverlayModel {
+        status_panel_visible: true,
+        file_info_visible: true,
+        exif_visible: true,
+        ..OverlayModel::default()
+    };
+    status.apply(&empty);
+    assert!(!status.base().is_visible, "no line, no EXIF text, no skipped row");
+
+    for model in [
+        OverlayModel {
+            status_text: "1/3".to_owned(),
+            ..empty.clone()
+        },
+        OverlayModel {
+            exif_text: "ISO 100".to_owned(),
+            ..empty.clone()
+        },
+        OverlayModel {
+            has_skipped_entries: true,
+            ..empty.clone()
+        },
+    ] {
+        status.apply(&model);
+        assert!(status.base().is_visible, "{model:?}");
+    }
+
+    status.apply(&OverlayModel {
+        file_info_visible: false,
+        status_text: "1/3".to_owned(),
+        exif_visible: false,
+        exif_text: "ISO 100".to_owned(),
+        ..empty
+    });
+    assert!(!status.base().is_visible, "hidden lines are no content");
+}
+
+#[test]
+fn status_line_that_repeats_the_center_message_is_hidden() {
+    // new (P-493, UI findings #82, #87): the sentence is shown once, in the centre.
+    let mut status = StatusPanel::new(&english());
+    let repeated = OverlayModel {
+        status_panel_visible: true,
+        file_info_visible: true,
+        status_text: "No supported images were found in this folder.".to_owned(),
+        center_message_text: "No supported images were found in this folder.".to_owned(),
+        ..OverlayModel::default()
+    };
+    status.apply(&repeated);
+    assert!(!status.status().base().is_visible);
+    assert!(!status.base().is_visible);
+
+    status.apply(&OverlayModel {
+        has_skipped_entries: true,
+        ..repeated.clone()
+    });
+    assert!(status.base().is_visible, "the skipped row still shows");
+    assert!(!status.status().base().is_visible);
+
+    status.apply(&OverlayModel {
+        center_message_text: "Open image folder".to_owned(),
+        ..repeated
+    });
+    assert!(
+        status.status().base().is_visible,
+        "another centre message hides nothing"
+    );
+}
+
+#[test]
+fn status_error_takes_the_error_background_and_a_message_to_read_wraps() {
+    // new (P-493, UI findings #74, #75)
+    let mut status = StatusPanel::new(&english());
+    let error_fill = palette::get("Dark.ErrorBackground").expect("Dark.ErrorBackground");
+    let long = "Could not decode a-very-long-file-name.cr3: the file is damaged or truncated ".repeat(3);
+    let error = OverlayModel {
+        status_text: long.clone(),
+        exif_visible: false,
+        status_is_error: true,
+        status_wraps: true,
+        ..status_model()
+    };
+    let fill_of = |status: &StatusPanel| {
+        let mut dc = RecordingDrawContext::new();
+        status.render(&mut dc);
+        dc.fills.first().map(|fill| fill.color)
+    };
+    let fake = FakeTextRenderer::new();
+
+    status.apply(&error);
+    status.arrange(&context(&fake));
+    assert_eq!(fill_of(&status), Some(error_fill));
+    assert_eq!(status.status().trimming(), TextTrimming::None);
+
+    status.apply(&OverlayModel {
+        status_is_error: false,
+        status_wraps: false,
+        ..error
+    });
+    status.arrange(&context(&fake));
+    assert_eq!(fill_of(&status), Some(palette::overlay()));
+    assert_eq!(status.status().trimming(), TextTrimming::CharacterEllipsis);
+}
+
+#[test]
+fn status_error_shown_only_in_the_centre_does_not_tint_the_skipped_row() {
+    // new (P-493): the tint belongs to the error line; a panel that holds only the skipped row (the sentence is in the centre,
+    // or "file info" is off) must not be a red box without an error text.
+    let mut status = StatusPanel::new(&english());
+    let fake = FakeTextRenderer::new();
+    let text = "Image error: a.jpg".to_owned();
+    let repeated = OverlayModel {
+        status_panel_visible: true,
+        file_info_visible: true,
+        status_text: text.clone(),
+        center_message_text: text.clone(),
+        has_skipped_entries: true,
+        status_is_error: true,
+        status_wraps: true,
+        ..OverlayModel::default()
+    };
+    for model in [
+        repeated.clone(),
+        OverlayModel {
+            file_info_visible: false,
+            center_message_text: String::new(),
+            ..repeated
+        },
+    ] {
+        status.apply(&model);
+        status.arrange(&context(&fake));
+        assert!(status.base().is_visible, "the skipped row still shows");
+        let mut dc = RecordingDrawContext::new();
+        status.render(&mut dc);
+        assert_eq!(
+            dc.fills.first().map(|fill| fill.color),
+            Some(palette::overlay()),
+            "{model:?}"
+        );
+    }
+}
+
+#[test]
+fn center_message_wraps_and_takes_the_error_background() {
+    // new (P-493, UI findings #82, #86, #74)
+    let mut centre = CenterMessagePanel::new();
+    assert_eq!(centre.text().expect("text").trimming(), TextTrimming::None);
+    let fake = FakeTextRenderer::new();
+    let model = OverlayModel {
+        center_message_text: "Could not open the folder".to_owned(),
+        status_is_error: true,
+        ..OverlayModel::default()
+    };
+    let fill_of = |centre: &CenterMessagePanel| {
+        let mut dc = RecordingDrawContext::new();
+        centre.render(&mut dc);
+        dc.fills.first().map(|fill| fill.color)
+    };
+
+    centre.apply(&model);
+    centre.arrange(&context(&fake));
+    assert_eq!(centre.text().expect("text").trimming(), TextTrimming::None);
+    assert_eq!(fill_of(&centre), palette::get("Dark.ErrorBackground"));
+
+    centre.apply(&OverlayModel {
+        status_is_error: false,
+        ..model
+    });
+    centre.arrange(&context(&fake));
+    assert_eq!(fill_of(&centre), Some(palette::overlay()));
+}
+
+#[test]
+fn error_background_keeps_the_text_and_the_skipped_warning_readable_in_every_theme() {
+    // new (P-493, P-494): the error panel carries the status text and may carry the skipped warning.
+    for theme in pr_app::theme::Theme::ALL {
+        let colour = |key: &str| palette::get_in(theme, key).expect("palette key");
+        let luminance = |c: pr_app::viewport::render_geometry::ColorF| wcag_luminance(c.r, c.g, c.b);
+        let background = luminance(colour("Dark.ErrorBackground"));
+        for key in ["Dark.TextBright", "Dark.Warning"] {
+            let foreground = luminance(colour(key));
+            let ratio = (foreground.max(background) + 0.05) / (foreground.min(background) + 0.05);
+            assert!(ratio >= 4.5, "{theme:?} {key}: {ratio:.2}");
+        }
+    }
 }

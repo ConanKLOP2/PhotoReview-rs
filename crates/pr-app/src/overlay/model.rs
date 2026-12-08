@@ -55,6 +55,11 @@ pub struct OverlayModel {
     /// Rust only (UI findings #6, #8): the message centred in the image area (image error, no images, failed open, or the
     /// "open a folder" hint); `""` hides it.
     pub center_message_text: String,
+    /// Rust only (P-493): the status line reports a failure (image decode error or a folder that could not be opened); the status
+    /// panel and the centre message take the error background.
+    pub status_is_error: bool,
+    /// Rust only (P-493): the status line wraps instead of ending in an ellipsis (an error or an event message the user must read).
+    pub status_wraps: bool,
 }
 
 impl Default for OverlayModel {
@@ -81,6 +86,8 @@ impl Default for OverlayModel {
             capture_pair_text: String::new(),
             capture_pair_tool_tip: String::new(),
             center_message_text: String::new(),
+            status_is_error: false,
+            status_wraps: false,
         }
     }
 }
@@ -109,5 +116,7 @@ impl PartialEq for OverlayModel {
             && self.capture_pair_text == other.capture_pair_text
             && self.capture_pair_tool_tip == other.capture_pair_tool_tip
             && self.center_message_text == other.center_message_text
+            && self.status_is_error == other.status_is_error
+            && self.status_wraps == other.status_wraps
     }
 }
