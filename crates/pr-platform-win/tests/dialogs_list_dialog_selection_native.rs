@@ -209,6 +209,7 @@ fn a_long_selected_line_scrolls_to_its_end_with_the_selection() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn batch_review_rows_place_their_cells_on_the_column_stops() {
+    let _lock = THEME.lock().unwrap_or_else(PoisonError::into_inner);
     on_sta(|| {
         let items = [BatchReviewItem {
             path: r"C:\photos\a-photo.jpg".into(),
@@ -246,8 +247,42 @@ fn batch_review_rows_place_their_cells_on_the_column_stops() {
                 shot.ink(row, second..(second + d.dx(12)), background) > 5,
                 "the size column starts at its stop"
             );
+
+            // The selected row keeps its columns on the selection fill.
+            send(list, cc::LB_SETCURSEL, 0, 0);
+            let shot = ListShot::take(d);
+            let selection = rgb(Theme::ClassicDark, "Dark.Selection");
+            assert_eq!(shot.at(shot.width() - 3, row.top + 2), selection);
+            assert_eq!(shot.ink(row, (second - d.dx(6))..second, selection), 0);
+            assert!(shot.ink(row, second..(second + d.dx(12)), selection) > 5);
             d.close();
         })
         .unwrap();
+    });
+}
+
+#[test]
+#[ignore = "native: needs desktop"]
+fn a_preselected_row_at_the_end_of_a_long_list_is_in_view_when_the_dialog_opens() {
+    on_sta(|| {
+        let lines: Vec<String> = (0..50).map(|i| format!("editor {i:02}")).collect();
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        for selected in [49, 25] {
+            let dialog = NativeDialog::new(choice(&lines, selected));
+            show_on_owner(&dialog, |d, _| {
+                let list = item(d, LIST_ID);
+                let client = client_on_screen(list);
+                let row = row_rect(list, selected as usize);
+                assert!(
+                    row.top >= 0 && row.bottom <= client.bottom - client.top,
+                    "row {selected} spans {}..{} of {}",
+                    row.top,
+                    row.bottom,
+                    client.bottom - client.top
+                );
+                d.close();
+            })
+            .unwrap();
+        }
     });
 }

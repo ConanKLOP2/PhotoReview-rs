@@ -573,6 +573,19 @@ fn part_compare_and_fullscreen(rec: &mut Rec) {
                 );
             }
         }
+        // No status panel at all: the compare panel keeps only its normal margin below.
+        let _ = run.on_ui(|p| p.main_window.update_view_model(|vm| vm.toggle_info_overlay()));
+        for combo in two_theme_combos() {
+            look(&run, combo);
+            shoot_sizes(
+                rec,
+                &run,
+                "compare-no-status",
+                combo,
+                "Compare with the info panels turned off",
+            );
+        }
+        let _ = run.on_ui(|p| p.main_window.update_view_model(|vm| vm.toggle_info_overlay()));
         let _ = run.on_ui(|p| p.main_window.update_view_model(|vm| vm.toggle_compare()));
         wait_for(&run, 10, |p| !p.view_model.borrow().compare().is_visible());
     } else {
@@ -653,7 +666,7 @@ fn part_compare_skipped(rec: &mut Rec) {
         vm.compare().is_visible() && vm.compare().left_image().is_some() && vm.compare().right_image().is_some()
     });
     if opened && ready {
-        for combo in two_theme_combos() {
+        for combo in error_combos() {
             look(&run, combo);
             shoot_sizes(rec, &run, "compare-skipped", combo, "Compare with one skipped file");
         }
@@ -737,10 +750,10 @@ fn empty_runs(rec: &mut Rec) {
                 "{surface}: a modal box opened over the main window; its picture is not taken"
             ));
         }
-        let combos = if matches!(state, EmptyState::Missing(_)) {
-            error_combos()
-        } else {
-            two_theme_combos()
+        let combos = match state {
+            EmptyState::Missing(_) => error_combos(),
+            EmptyState::NoArgument => all_combos(),
+            EmptyState::Folder(_) => two_theme_combos(),
         };
         for combo in combos {
             look(&run, combo);
@@ -764,6 +777,24 @@ fn empty_runs(rec: &mut Rec) {
                 }
             }
             shoot_sizes(rec, &run, surface, combo, note);
+        }
+        if matches!(state, EmptyState::NoArgument) {
+            for scale in [150, 200] {
+                for combo in two_theme_combos() {
+                    look(&run, combo);
+                    place(&run, SCALED, scale);
+                    shoot(
+                        rec,
+                        &run,
+                        surface,
+                        combo,
+                        scale,
+                        SCALED,
+                        "no argument, synthetic WM_DPICHANGED",
+                    );
+                }
+            }
+            place(&run, MIDDLE, 100);
         }
         let _ = run.close_and_wait();
     }

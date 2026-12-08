@@ -44,6 +44,7 @@ use pr_platform_win::host::main_window::viewing::{
 };
 use pr_platform_win::shell_viewing::compare::layout;
 use pr_platform_win::shell_viewing::composer::ComposedFrame;
+use pr_platform_win::win32::messages::{WM_LBUTTONDOWN, WM_LBUTTONUP};
 
 // ---- pure ---------------------------------------------------------------------------------------------------------------------------------------
 
@@ -491,6 +492,39 @@ fn a_compare_frame_takes_the_room_a_feature_asks_for_and_clicks_follow_it() {
         b.window.render_now();
 
         assert!(!b.window.try_select_compare_at(low), "below the drawn panel");
+        // The frame and the scroll bars were told the same room.
+        let composer = b.window.composer().expect("composer");
+        assert_eq!(composer.compare_bottom_margin_for_tests(), room);
+        let bars = b.window.scroll_bars().expect("scroll bars");
+        assert_eq!(bars.compare_bottom_margin_for_tests(), room);
+
+        // A real mouse press goes through the input adapter. The right cell: the left bottom corner belongs to the status panel.
+        let left_selected = || b.window.view_model().borrow().compare().is_left_selected();
+        let right_selected = || b.window.view_model().borrow().compare().is_right_selected();
+        let press = |point: PointD| {
+            let scale = pr_platform_win::host::contracts::ShellWindowApi::dpi_scale(&*b.shell);
+            let (x, y) = ((point.x * scale) as i32, (point.y * scale) as i32);
+            let packed = ((y << 16) | (x & 0xFFFF)) as isize;
+            shell_window_fixture::send(b.window.hwnd(), WM_LBUTTONDOWN, 0x0001, packed);
+            shell_window_fixture::send(b.window.hwnd(), WM_LBUTTONUP, 0, packed);
+        };
+        assert!(b.window.try_select_compare_at(PointD {
+            x: client.width * 0.25,
+            y: client.height * 0.25,
+        }));
+        press(PointD {
+            x: client.width * 0.75,
+            y: low.y,
+        });
+        assert!(
+            left_selected() && !right_selected(),
+            "a press below the drawn panel selects nothing"
+        );
+        press(PointD {
+            x: client.width * 0.75,
+            y: client.height * 0.25,
+        });
+        assert!(right_selected(), "a press on the drawn panel selects its cell");
         b.window.dispose();
     });
     finish(ui);

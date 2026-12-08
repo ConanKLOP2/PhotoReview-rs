@@ -194,6 +194,8 @@ pub struct ListDialog {
     stops_scale: Cell<i32>,
     /// Where the second and third column start, in pixels (the owner-drawn rows place their cells there).
     column_px: Cell<[i32; 2]>,
+    /// The preselected line still has to be scrolled into view: the first layout changes the list's size and row height after `LB_SETCURSEL`.
+    reveal_pending: Cell<bool>,
 }
 
 impl ListDialog {
@@ -206,6 +208,7 @@ impl ListDialog {
             selected_index: Cell::new(-1),
             stops_scale: Cell::new(0),
             column_px: Cell::new([0, 0]),
+            reveal_pending: Cell::new(false),
         }
     }
 
@@ -372,6 +375,7 @@ impl ListDialog {
         self.apply_column_stops(base);
         let selected = self.content.initial_selected_index;
         if selected >= 0 && (selected as usize) < count {
+            self.reveal_pending.set(true);
             // SAFETY: LB_SETCURSEL takes a validated scalar list index and no pointers.
             unsafe {
                 send_message(
@@ -381,6 +385,24 @@ impl ListDialog {
                     0,
                 );
             }
+        }
+    }
+
+    /// Rust-only: selects the preselected line again once the list has its real size and row height, which scrolls it into view. Only after the first
+    /// layout: a later resize keeps the user's scroll position.
+    fn reveal_preselected(&self, base: &dyn ListDialogBase) {
+        use crate::win32::dialog_native::user32::send_message;
+        if !self.reveal_pending.replace(false) {
+            return;
+        }
+        // SAFETY: LB_SETCURSEL takes a scalar list index (validated by `on_initialized`) and no pointers.
+        unsafe {
+            send_message(
+                base.item(LIST_ID),
+                crate::win32::control_constants::LB_SETCURSEL,
+                self.content.initial_selected_index as usize,
+                0,
+            );
         }
     }
 
@@ -474,6 +496,7 @@ impl ListDialog {
         // Rust-only: owner-drawn rows; also after a DPI change.
         base.set_list_item_height(LIST_ID, base.line_height().saturating_add(base.dy(2)));
         self.apply_column_stops(base);
+        self.reveal_preselected(base);
         if self.content.confirm_text.is_some() {
             base.place_button_row(
                 client_width,

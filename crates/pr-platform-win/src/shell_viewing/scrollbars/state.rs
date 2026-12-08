@@ -155,6 +155,12 @@ impl ShellScrollBars {
         self.compare_bottom.set(bottom);
     }
 
+    /// Test seam: the value of [`Self::set_compare_bottom_margin`], to check that the window passes it on.
+    #[doc(hidden)]
+    pub fn compare_bottom_margin_for_tests(&self) -> f64 {
+        self.compare_bottom.get()
+    }
+
     /// C# `IsDragging`: the thumb is being dragged.
     pub fn is_dragging(&self) -> bool {
         self.dragging.get()

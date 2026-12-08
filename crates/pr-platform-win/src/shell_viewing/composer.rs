@@ -563,6 +563,12 @@ impl PresentationComposer {
         self.inner.compare_bottom.set(bottom);
     }
 
+    /// Test seam: the value of [`Self::set_compare_bottom_margin`], to check that the window passes it on.
+    #[doc(hidden)]
+    pub fn compare_bottom_margin_for_tests(&self) -> f64 {
+        self.inner.compare_bottom.get()
+    }
+
     /// C# `Dispose()`: idempotent; unsubscribes from `UploadCompleted` and the clock, disposes the crossfade layer, drops `pending` and `current`.
     /// `Drop` calls it.
     pub fn dispose(&self) {
