@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use file_action_fakes::{EnglishTexts, ManualPort, RecordingLog, RecordingPreload};
 use pr_app::coordinators::file_actions::recycle::{
-    FileActionController, FileActionCx, FileActionDeps, FileActionDone, FileActionStep,
+    ExecOutcome, FileActionController, FileActionCx, FileActionDeps, FileActionDone, FileActionEvent, FileActionStep,
 };
 use pr_app::coordinators::rename::FileRenameStatus;
 use pr_app::coordinators::traits::{FileActionServiceExecutor, IFileActionSink, IPreloadController};
@@ -826,4 +826,69 @@ fn a_panicked_rename_undo_is_reported_as_a_failure() {
         },
     );
     assert_eq!(env.sink.failures, vec!["undo exploded".to_owned()]);
+}
+
+// Rust-only (UI finding 74): a rename that fails on disk is a failure, written at once or after the present it triggered.
+#[test]
+fn a_rename_that_fails_on_disk_is_reported_as_a_failure_directly_and_after_a_parked_present() {
+    for keep in [true, false] {
+        let mut env = RenameEnv::new();
+        let paths = env.load(&["a.jpg", "b.jpg"], 0);
+        env.sink.keep = keep;
+        assert_eq!(env.rename(&paths[0], "x"), FileActionStep::Pending);
+        env.fs.delete(Path::new(&paths[0])).expect("remove only fake fixture");
+        let mut step = env.deliver_worker();
+        if !keep {
+            assert_eq!(step, FileActionStep::Pending);
+            assert!(env.sink.failures.is_empty(), "the status waits for the presenter");
+            step = env.finish_present();
+        }
+        assert_eq!(done_rename(step).0, FileRenameStatus::Failed, "keep {keep}");
+        assert_eq!(env.sink.failures, env.sink.status, "keep {keep}");
+        assert_eq!(env.sink.failures.len(), 1, "keep {keep}");
+    }
+}
+
+// Rust-only (UI finding 74): a rename whose worker panicked is a failure on both paths too.
+#[test]
+fn a_panicked_rename_is_reported_as_a_failure_directly_and_after_a_parked_present() {
+    for keep in [true, false] {
+        let mut env = RenameEnv::new();
+        let paths = env.load(&["a.jpg", "b.jpg"], 0);
+        env.sink.keep = keep;
+        assert_eq!(env.rename(&paths[0], "x"), FileActionStep::Pending);
+        let ticket = env
+            .worker
+            .run_all()
+            .into_iter()
+            .find_map(|event| match event {
+                FileActionEvent::Renamed { ticket, .. } => Some(ticket),
+                _ => None,
+            })
+            .expect("a Renamed event");
+        let mut cx = FileActionCx {
+            catalog: &mut env.catalog,
+            sink: &mut env.sink,
+        };
+        let mut step = env.controller.handle_event(
+            &mut cx,
+            FileActionEvent::Renamed {
+                ticket,
+                outcome: ExecOutcome::Panicked("rename exploded".to_owned()),
+            },
+        );
+        if !keep {
+            assert_eq!(step, FileActionStep::Pending);
+            assert!(env.sink.failures.is_empty(), "the status waits for the presenter");
+            step = env.finish_present();
+        }
+        assert_eq!(done_rename(step).0, FileRenameStatus::Failed, "keep {keep}");
+        assert_eq!(env.sink.failures, env.sink.status, "keep {keep}");
+        assert_eq!(env.sink.failures.len(), 1, "keep {keep}");
+        assert!(
+            env.sink.failures[0].contains("rename exploded"),
+            "{:?}",
+            env.sink.failures
+        );
+    }
 }
