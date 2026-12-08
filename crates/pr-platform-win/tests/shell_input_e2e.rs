@@ -326,7 +326,9 @@ fn screen_pixels(x_dip: f64, y_dip: f64) -> (i32, i32) {
 #[ignore = "native: needs desktop"]
 fn wheel_zooms_at_the_cursor_through_real_messages_keeping_the_point_under_it() {
     let ui = start_ui();
-    start_with_sized_images(&ui, &["big.png"], 3000, 2000);
+    // The point can only stay under the cursor on an axis the zoomed image overflows (a smaller one is centred). One notch is only x1.1 here
+    // (relative steps, UI/UX finding #4; the C# additive step of its 3000x2000 case is larger), so the image has the 4:3 shape of the window.
+    start_with_sized_images(&ui, &["big.png"], 3000, 2250);
     let (x, y, fraction_before, zoom_before) = run(&ui, || {
         let b = built();
         let size = b.window.window().client_size_dip();
@@ -352,6 +354,11 @@ fn wheel_zooms_at_the_cursor_through_real_messages_keeping_the_point_under_it() 
     });
     let fraction_after = run(&ui, move || {
         let viewport = built().window.viewport().clone();
+        assert!(
+            viewport.extent_width() > viewport.viewport_width()
+                && viewport.extent_height() > viewport.viewport_height(),
+            "premise: the zoomed image scrolls on both axes"
+        );
         let p = viewport.to_image_element(PointD { x, y });
         (
             p.x / viewport.image_actual_width(),
