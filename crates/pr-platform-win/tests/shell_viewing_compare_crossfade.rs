@@ -670,3 +670,27 @@ fn layout_panel_leaves_room_below_for_the_status_pill() {
         assert!(layout::border(client, side).bottom() <= 560.0, "{side:?}");
     }
 }
+
+#[test]
+fn reserve_below_is_the_margin_without_a_panel_40_for_one_row_and_the_panel_height_for_more() {
+    // new (PARITY D-ui-compare-status-room, UI finding #78): hidden, one row, two rows, and a panel that may not take more than half.
+    assert_eq!(layout::reserve_below(600.0, None), layout::PANEL_MARGIN);
+    assert_eq!(layout::reserve_below(600.0, Some(568.0)), layout::PANEL_BOTTOM_MARGIN);
+    assert_eq!(layout::reserve_below(600.0, Some(528.0)), 72.0);
+    assert_eq!(layout::reserve_below(240.0, Some(10.0)), 120.0);
+    assert_eq!(layout::reserve_below(40.0, Some(0.0)), layout::PANEL_BOTTOM_MARGIN);
+    let client = SizeD {
+        width: 320.0,
+        height: 240.0,
+    };
+    for side in [CompareSide::Left, CompareSide::Right] {
+        assert_eq!(layout::border_above(client, side, 72.0).bottom(), 240.0 - 72.0 - 4.0);
+        assert_eq!(layout::content_above(client, side, 72.0).bottom(), 240.0 - 72.0 - 6.0);
+        // The smallest window with the tallest panel still has cells to look at.
+        assert!(layout::content_above(client, side, 120.0).height >= 90.0);
+        assert!(layout::image_above(client, side, 100, 100, 72.0).bottom() <= 240.0 - 72.0 - 6.0);
+    }
+    let below = PointD { x: 50.0, y: 180.0 };
+    assert_eq!(layout::hit_test_above(client, below, 40.0), Some(CompareSide::Left));
+    assert_eq!(layout::hit_test_above(client, below, 72.0), None);
+}

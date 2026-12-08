@@ -147,6 +147,57 @@ pub const BADGE_TEXT_FLAGS: u32 = DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NO
 /// `DrawText` flags of a list row's title and subtitle (C# `DtSingleLine | DtVCenter | DtNoPrefix | DtEndEllipsis`).
 pub const ROW_TEXT_FLAGS: u32 = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS;
 
+/// `DrawText` flags of a [`ListBoxControl::draw_line`] cell: no ellipsis, the list scrolls instead.
+pub const LINE_TEXT_FLAGS: u32 = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX;
+/// `COLOR_HIGHLIGHTTEXT`.
+const COLOR_HIGHLIGHTTEXT: i32 = 14;
+
+/// The text colour of a [`ListBoxControl::draw_line`] row: `normal`, but `COLOR_HIGHLIGHTTEXT` on a selected row of a high-contrast theme.
+pub fn line_text_color(selected: bool, high_contrast: bool, sys_color: &dyn Fn(i32) -> u32, normal: u32) -> u32 {
+    if selected && high_contrast {
+        sys_color(COLOR_HIGHLIGHTTEXT)
+    } else {
+        normal
+    }
+}
+
+/// The background of one owner-draw row in `rect`: the fill, and in the iOS themes the rounded selection / focus shape. Answers
+/// `(selected, focused)`; the classic dotted focus rectangle is the caller's, after the text.
+fn paint_row_background(
+    draw: &windows::Win32::UI::Controls::DRAWITEMSTRUCT,
+    rect: windows::Win32::Foundation::RECT,
+    look: &crate::dialogs::native::painter::look::Look,
+) -> (bool, bool) {
+    use crate::dialogs::native::chrome::DialogColors;
+    use crate::win32::{comctl::user32 as cc_user32, control_constants as cc, dialog_native::gdi32};
+    let state = draw.itemState.0;
+    let selected = state & cc::ODS_SELECTED != 0;
+    // Rust-only: in the iOS themes the selection is a rounded accent-tinted shape on the input colour (`painter::look::row_selection_shape`);
+    // ClassicDark fills the whole row with `Dark.Selection` as before.
+    let ios_selection = selected && look.is_ios() && (draw.itemID as i32) >= 0;
+    let focused = state & cc::ODS_FOCUS != 0;
+    let back = if selected && !ios_selection {
+        DialogColors::from_key("Dark.Selection").unwrap_or(0)
+    } else {
+        DialogColors::input()
+    };
+    let brush = gdi32::create_solid_brush(back);
+    let _ = cc_user32::fill_rect(draw.hDC.0 as isize, &rect, brush);
+    gdi32::delete_object(brush);
+    // Rust-only: in the iOS themes the focused row gets the accent outline of the same rounded shape instead of the dotted XOR rectangle.
+    if look.is_ios() && (draw.itemID as i32) >= 0 {
+        let scale = crate::dialogs::native::painter::geometry::paint_scale(
+            crate::win32::api::user32::get_dpi_for_window(draw.hwndItem.0 as isize),
+        );
+        if let Some(shape) =
+            crate::dialogs::native::painter::look::ios_row_state_shape(look, rect, scale, selected, focused)
+        {
+            crate::dialogs::native::painter::look::paint_shape(draw.hDC.0 as isize, &shape);
+        }
+    }
+    (selected, focused)
+}
+
 /// Where a list row puts its parts (the pure geometry of C# `ListBoxControl.DrawItem`, see `row_layout`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RowLayout {
@@ -326,6 +377,48 @@ impl ListBoxControl {
         ((((y as u32) << 16) | ((x as u32) & 0xffff)) as usize) as isize
     }
 
+    /// Rust-only (PARITY `D-ui-list-dialog-selection`): one single-line row of a list that scrolls sideways, in the same selection look as
+    /// [`draw_item`](Self::draw_item). The row is as wide as the horizontal extent (`rcItem` starts left of the view after a scroll), so the
+    /// selection moves with the text and nothing is cut with an ellipsis. `cells` are `(x offset from the text start, text)`. In a high-contrast
+    /// theme the text of a selected row has `COLOR_HIGHLIGHTTEXT`, like the system list box it replaces.
+    pub fn draw_line(
+        draw: &windows::Win32::UI::Controls::DRAWITEMSTRUCT,
+        cells: &[(i32, String)],
+        extent: i32,
+        font: Hgdi,
+        pad_x: i32,
+    ) {
+        use crate::dialogs::native::chrome::DialogColors;
+        use crate::win32::{comctl::gdi32 as cc_gdi32, comctl::user32 as cc_user32, dialog_native::gdi32};
+        let mut rect = draw.rcItem;
+        rect.right = rect.right.max(rect.left.saturating_add(extent));
+        let look = crate::dialogs::native::painter::look::Look::active();
+        let (selected, focused) = paint_row_background(draw, rect, &look);
+        let dc = draw.hDC.0 as isize;
+        let old_font = (font != 0).then(|| gdi32::select_object(dc, font));
+        let _ = cc_gdi32::set_bk_mode(dc, 1);
+        let _ = gdi32::set_text_color(
+            dc,
+            line_text_color(
+                selected,
+                crate::win32::high_contrast::is_high_contrast(),
+                &crate::win32::high_contrast::sys_color,
+                DialogColors::text_strong(),
+            ),
+        );
+        for (x, text) in cells {
+            let mut cell = rect;
+            cell.left = rect.left.saturating_add(pad_x).saturating_add(*x);
+            let _ = crate::win32::dialog_native::user32::draw_text(dc, text, &mut cell, LINE_TEXT_FLAGS);
+        }
+        if let Some(old) = old_font {
+            let _ = gdi32::select_object(dc, old);
+        }
+        if focused && !look.is_ios() {
+            let _ = cc_user32::draw_focus_rect(dc, &rect);
+        }
+    }
+
     /// C# `DrawItem(byte* drawItem, text, badge, font, padX, subtitle, badgeColor)`: paints one owner-draw row of the list: background (selected: `Dark.Selection`,
     /// else `DialogColors::input()`), text on the left, badge pill on the right, focus rectangle. The caller (the dialog's `WM_DRAWITEM`, W8-18k) turns `lParam`
     /// into the `&DRAWITEMSTRUCT` under its own SAFETY.
@@ -350,36 +443,11 @@ impl ListBoxControl {
         use crate::dialogs::native::chrome::DialogColors;
         use crate::win32::{
             comctl::{gdi32 as cc_gdi32, user32 as cc_user32},
-            control_constants as cc,
             dialog_native::gdi32,
         };
         let rect = draw.rcItem;
-        let state = draw.itemState.0;
-        let selected = state & cc::ODS_SELECTED != 0;
-        // Rust-only: in the iOS themes the selection is a rounded accent-tinted shape on the input colour (`painter::look::row_selection_shape`);
-        // ClassicDark fills the whole row with `Dark.Selection` as before.
         let look = crate::dialogs::native::painter::look::Look::active();
-        let ios_selection = selected && look.is_ios() && (draw.itemID as i32) >= 0;
-        let focused = state & cc::ODS_FOCUS != 0;
-        let back = if selected && !ios_selection {
-            DialogColors::from_key("Dark.Selection").unwrap_or(0)
-        } else {
-            DialogColors::input()
-        };
-        let brush = gdi32::create_solid_brush(back);
-        let _ = cc_user32::fill_rect(draw.hDC.0 as isize, &rect, brush);
-        gdi32::delete_object(brush);
-        // Rust-only: in the iOS themes the focused row gets the accent outline of the same rounded shape instead of the dotted XOR rectangle.
-        if look.is_ios() && (draw.itemID as i32) >= 0 {
-            let scale = crate::dialogs::native::painter::geometry::paint_scale(
-                crate::win32::api::user32::get_dpi_for_window(draw.hwndItem.0 as isize),
-            );
-            if let Some(shape) =
-                crate::dialogs::native::painter::look::ios_row_state_shape(&look, rect, scale, selected, focused)
-            {
-                crate::dialogs::native::painter::look::paint_shape(draw.hDC.0 as isize, &shape);
-            }
-        }
+        let (selected, focused) = paint_row_background(draw, rect, &look);
         if (draw.itemID as i32) < 0 {
             if focused && !look.is_ios() {
                 let _ = cc_user32::draw_focus_rect(draw.hDC.0 as isize, &rect);

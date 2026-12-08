@@ -165,6 +165,12 @@ pub trait DialogContent {
         }
     }
 
+    /// Rust-only: row `index` of the owner-draw list box `id` as `(x offset, text)` cells of a list that scrolls sideways (never cut with an
+    /// ellipsis). `None` (the default) = the C# row of [`DialogContent::list_item_text`].
+    fn list_row_cells(&self, dialog: &NativeDialog, id: i32, index: i32) -> Option<Vec<(i32, String)>> {
+        None
+    }
+
     /// C# virtual `ListItemSubtitle(id, index)`: the small second line of an owner-draw row; `None` = single line. Default `None`.
     fn list_item_subtitle(&self, dialog: &NativeDialog, id: i32, index: i32) -> Option<String> {
         None

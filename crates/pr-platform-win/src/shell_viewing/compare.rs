@@ -125,8 +125,8 @@ pub mod layout {
 
     /// C# `PanelMargin` = `ComparePanel Margin="8"`.
     pub const PANEL_MARGIN: f64 = 8.0;
-    /// Space kept free below the panel for the one-line status pill, so it does not cover the cell borders. Intentional divergence
-    /// from C# (P-493), whose panel has the 8 DIP margin on every side.
+    /// Space kept free below the panel for a one-line status pill, so it does not cover the cell borders. Intentional divergence
+    /// from C# (P-493), whose panel has the 8 DIP margin on every side. A taller status panel takes more ([`reserve_below`]).
     pub const PANEL_BOTTOM_MARGIN: f64 = 40.0;
     /// C# `CellMargin` = `CompareLeftBorder Margin="4"`.
     pub const CELL_MARGIN: f64 = 4.0;
@@ -141,19 +141,41 @@ pub mod layout {
         if a.is_nan() || b.is_nan() { f64::NAN } else { a.min(b) }
     }
 
+    /// Rust-only (P-493): the room to leave below the panel for a status panel whose box starts at `status_top` (client DIP). No status
+    /// panel: the normal 8 DIP margin. One line: [`PANEL_BOTTOM_MARGIN`]. Taller: down to its top edge (the 4 DIP cell margin is the
+    /// gap), but never more than half of the client height, so the cells stay usable in a small window. The status panel is anchored to
+    /// the client and does not depend on this layout, so there is no feedback.
+    pub fn reserve_below(client_height: f64, status_top: Option<f64>) -> f64 {
+        let Some(top) = status_top else {
+            return PANEL_MARGIN;
+        };
+        let most = (client_height / 2.0).max(PANEL_BOTTOM_MARGIN);
+        (client_height - top).clamp(PANEL_BOTTOM_MARGIN, most)
+    }
+
     /// C# `Panel(client)`: `(8, 8, max(0, w - 16), max(0, h - 16))`; here the bottom margin is [`PANEL_BOTTOM_MARGIN`]: `max(0, h - 48)`.
     pub fn panel(client: SizeD) -> RectD {
+        panel_above(client, PANEL_BOTTOM_MARGIN)
+    }
+
+    /// [`panel`] with `bottom` DIP free below it (see [`reserve_below`]).
+    pub fn panel_above(client: SizeD, bottom: f64) -> RectD {
         RectD {
             x: PANEL_MARGIN,
             y: PANEL_MARGIN,
             width: net_max(0.0, client.width - (2.0 * PANEL_MARGIN)),
-            height: net_max(0.0, client.height - PANEL_MARGIN - PANEL_BOTTOM_MARGIN),
+            height: net_max(0.0, client.height - PANEL_MARGIN - bottom),
         }
     }
 
     /// C# `Border(client, side)`: the panel split into two equal columns, each cell inset by 4 on every side (the outer box including the 2 DIP border).
     pub fn border(client: SizeD, side: CompareSide) -> RectD {
-        let panel = panel(client);
+        border_above(client, side, PANEL_BOTTOM_MARGIN)
+    }
+
+    /// [`border`] for the panel of [`panel_above`].
+    pub fn border_above(client: SizeD, side: CompareSide, bottom: f64) -> RectD {
+        let panel = panel_above(client, bottom);
         let column = panel.width / 2.0;
         let cell_x = panel.x + if side == CompareSide::Right { column } else { 0.0 };
         RectD {
@@ -166,7 +188,12 @@ pub mod layout {
 
     /// C# `Content(client, side)`: `border` inset by the 2 DIP border thickness.
     pub fn content(client: SizeD, side: CompareSide) -> RectD {
-        let border = border(client, side);
+        content_above(client, side, PANEL_BOTTOM_MARGIN)
+    }
+
+    /// [`content`] for the panel of [`panel_above`].
+    pub fn content_above(client: SizeD, side: CompareSide, bottom: f64) -> RectD {
+        let border = border_above(client, side, bottom);
         RectD {
             x: border.x + BORDER_THICKNESS,
             y: border.y + BORDER_THICKNESS,
@@ -178,7 +205,12 @@ pub mod layout {
     /// C# `Image(client, side, pixelWidth, pixelHeight)`: `Stretch=Uniform` inside `content`, centred; an empty rectangle at the content origin when the
     /// bitmap or the content is empty (`<= 0`).
     pub fn image(client: SizeD, side: CompareSide, pixel_width: i32, pixel_height: i32) -> RectD {
-        let content = content(client, side);
+        image_above(client, side, pixel_width, pixel_height, PANEL_BOTTOM_MARGIN)
+    }
+
+    /// [`image`] for the panel of [`panel_above`].
+    pub fn image_above(client: SizeD, side: CompareSide, pixel_width: i32, pixel_height: i32, bottom: f64) -> RectD {
+        let content = content_above(client, side, bottom);
         if pixel_width <= 0 || pixel_height <= 0 || !(content.width > 0.0 && content.height > 0.0) {
             return RectD {
                 x: content.x,
@@ -203,8 +235,13 @@ pub mod layout {
 
     /// C# `HitTest(client, point)`: the cell whose `border` (borders included, gap and margin excluded) contains the point; Left is tested first.
     pub fn hit_test(client: SizeD, point: PointD) -> Option<CompareSide> {
+        hit_test_above(client, point, PANEL_BOTTOM_MARGIN)
+    }
+
+    /// [`hit_test`] for the panel of [`panel_above`].
+    pub fn hit_test_above(client: SizeD, point: PointD, bottom: f64) -> Option<CompareSide> {
         for side in [CompareSide::Left, CompareSide::Right] {
-            let rect = border(client, side);
+            let rect = border_above(client, side, bottom);
             if rect.width > 0.0 && rect.height > 0.0 && rect.contains(point) {
                 return Some(side);
             }
@@ -224,7 +261,26 @@ pub fn draw(
     frame: &CompareFrame<'_>,
     interpolation: ImageInterpolation,
 ) -> Result<i32, RenderError> {
-    let panel = layout::panel(client);
+    draw_above(
+        cache,
+        context,
+        client,
+        frame,
+        interpolation,
+        layout::PANEL_BOTTOM_MARGIN,
+    )
+}
+
+/// [`draw`] with `bottom` DIP free below the panel ([`layout::reserve_below`]).
+pub fn draw_above(
+    cache: &dyn GpuImageCache,
+    context: &mut dyn DrawContext,
+    client: SizeD,
+    frame: &CompareFrame<'_>,
+    interpolation: ImageInterpolation,
+    bottom: f64,
+) -> Result<i32, RenderError> {
+    let panel = layout::panel_above(client, bottom);
     if !(panel.width > 0.0 && panel.height > 0.0) {
         return Ok(0);
     }
@@ -243,6 +299,7 @@ pub fn draw(
         frame.left,
         frame.left_selected,
         interpolation,
+        bottom,
     )?;
     let right = draw_cell(
         cache,
@@ -252,10 +309,12 @@ pub fn draw(
         frame.right,
         frame.right_selected,
         interpolation,
+        bottom,
     )?;
     Ok(left + right)
 }
 
+#[allow(clippy::too_many_arguments)] // the C# per-cell arguments plus the bottom margin of this frame
 fn draw_cell(
     cache: &dyn GpuImageCache,
     context: &mut dyn DrawContext,
@@ -264,8 +323,9 @@ fn draw_cell(
     pixels: Option<&PixelBuffer>,
     selected: bool,
     interpolation: ImageInterpolation,
+    bottom: f64,
 ) -> Result<i32, RenderError> {
-    let border = layout::border(client, side);
+    let border = layout::border_above(client, side, bottom);
     if !(border.width > 0.0 && border.height > 0.0) {
         return Ok(0);
     }
@@ -283,8 +343,8 @@ fn draw_cell(
     let Some(pixels) = pixels.filter(|pixels| !pixels.is_disposed()) else {
         return Ok(0);
     };
-    let image = layout::image(client, side, pixels.width(), pixels.height());
-    context.push_clip(layout::content(client, side));
+    let image = layout::image_above(client, side, pixels.width(), pixels.height(), bottom);
+    context.push_clip(layout::content_above(client, side, bottom));
     let drawn = try_draw(cache, context, pixels, image, interpolation, 1.0, 1);
     let popped = context.pop_clip();
     let drawn = drawn?;

@@ -25,6 +25,7 @@ mod support {
 #[path = "common/ui_thread.rs"]
 mod ui_thread;
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::channel;
 use std::time::Duration;
@@ -43,6 +44,7 @@ use pr_platform_win::host::main_window::viewing::{
 };
 use pr_platform_win::shell_viewing::compare::layout;
 use pr_platform_win::shell_viewing::composer::ComposedFrame;
+use pr_platform_win::win32::messages::{WM_LBUTTONDOWN, WM_LBUTTONUP};
 
 // ---- pure ---------------------------------------------------------------------------------------------------------------------------------------
 
@@ -441,6 +443,89 @@ fn try_select_compare_at_maps_left_right_and_margin() {
         );
         b.window.dispose();
         assert!(!b.window.try_select_compare_at(left), "disposed");
+    });
+    finish(ui);
+}
+
+/// A feature that only says how much room it needs below the compare panel.
+struct TallStatus(f64);
+
+impl pr_platform_win::host::main_window::core::MainWindowFeature for TallStatus {
+    fn name(&self) -> &'static str {
+        "tall-status"
+    }
+    fn compare_bottom_margin(&self) -> Option<f64> {
+        Some(self.0)
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+// new (PARITY D-ui-compare-status-room): a drawn frame takes the room the feature asks for, and a click uses the panel on screen.
+#[test]
+#[ignore = "native: needs desktop"]
+fn a_compare_frame_takes_the_room_a_feature_asks_for_and_clicks_follow_it() {
+    let ui = start_ui();
+    run(&ui, || {
+        let b = built_with_renderer();
+        let client = pr_platform_win::host::contracts::ShellWindowApi::client_size_dip(&*b.shell);
+        let room = client.height / 3.0;
+        b.window.add_feature(Rc::new(TallStatus(room)));
+        {
+            let mut view_model = b.window.view_model().borrow_mut();
+            let compare = view_model.compare_mut_for_tests();
+            compare.set_left_path(Some("left.jpg".to_owned()));
+            compare.set_right_path(Some("right.jpg".to_owned()));
+            compare.set_visible(true);
+        }
+        // Inside the 40 DIP panel, below the one that leaves `room`.
+        let low = PointD {
+            x: client.width * 0.25,
+            y: client.height - room + 5.0,
+        };
+        assert!(
+            layout::hit_test(client, low).is_some(),
+            "the default panel reaches the point"
+        );
+
+        b.window.render_now();
+
+        assert!(!b.window.try_select_compare_at(low), "below the drawn panel");
+        // The frame and the scroll bars were told the same room.
+        let composer = b.window.composer().expect("composer");
+        assert_eq!(composer.compare_bottom_margin_for_tests(), room);
+        let bars = b.window.scroll_bars().expect("scroll bars");
+        assert_eq!(bars.compare_bottom_margin_for_tests(), room);
+
+        // A real mouse press goes through the input adapter. The right cell: the left bottom corner belongs to the status panel.
+        let left_selected = || b.window.view_model().borrow().compare().is_left_selected();
+        let right_selected = || b.window.view_model().borrow().compare().is_right_selected();
+        let press = |point: PointD| {
+            let scale = pr_platform_win::host::contracts::ShellWindowApi::dpi_scale(&*b.shell);
+            let (x, y) = ((point.x * scale) as i32, (point.y * scale) as i32);
+            let packed = ((y << 16) | (x & 0xFFFF)) as isize;
+            shell_window_fixture::send(b.window.hwnd(), WM_LBUTTONDOWN, 0x0001, packed);
+            shell_window_fixture::send(b.window.hwnd(), WM_LBUTTONUP, 0, packed);
+        };
+        assert!(b.window.try_select_compare_at(PointD {
+            x: client.width * 0.25,
+            y: client.height * 0.25,
+        }));
+        press(PointD {
+            x: client.width * 0.75,
+            y: low.y,
+        });
+        assert!(
+            left_selected() && !right_selected(),
+            "a press below the drawn panel selects nothing"
+        );
+        press(PointD {
+            x: client.width * 0.75,
+            y: client.height * 0.25,
+        });
+        assert!(right_selected(), "a press on the drawn panel selects its cell");
+        b.window.dispose();
     });
     finish(ui);
 }

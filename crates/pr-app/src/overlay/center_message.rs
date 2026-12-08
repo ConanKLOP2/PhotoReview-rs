@@ -27,6 +27,18 @@ pub const MAX_WIDTH: f64 = 640.0;
 /// The message is a bit larger than the info font so it reads as the main content of an empty view.
 pub const FONT_SIZE_EXTRA: f64 = 4.0;
 
+/// Rust-only (PARITY `D-ui-empty-drop-hint`): the second line of the empty state, telling that a folder or photo can be dropped on the
+/// window. The catalogs have no key for it and are synced from C#, so the text lives here, like `theme::texts`: Vietnamese for a `vi`
+/// code, English for every other language.
+pub fn drop_hint(language_code: &str) -> &'static str {
+    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
+    if primary.eq_ignore_ascii_case("vi") {
+        "hoặc kéo thả thư mục hay ảnh vào cửa sổ"
+    } else {
+        "or drop a folder or photo on the window"
+    }
+}
+
 /// The centred message panel; child 0 is the text.
 #[derive(Debug)]
 pub struct CenterMessagePanel {

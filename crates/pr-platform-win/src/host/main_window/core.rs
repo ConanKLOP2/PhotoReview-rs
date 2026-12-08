@@ -250,6 +250,10 @@ pub trait MainWindowFeature {
     fn dispose(&self) {}
     /// C# `DrawOverlay(context)` (15j): the HUD, drawn after the scroll bars in the SAME frame.
     fn draw_overlay(&self, _context: &mut dyn pr_app::services::render::DrawContext) {}
+    /// Rust-only (P-493): asked before a compare frame is drawn. The DIP the HUD needs below the compare panel; `None` = no opinion.
+    fn compare_bottom_margin(&self) -> Option<f64> {
+        None
+    }
     /// Called by `apply_changes` after the window's own handling, with the whole change set (overlay refresh, menus).
     fn on_changes(&self, _changes: &pr_app::viewmodels::main::ChangeSet) {}
     /// C# `_onViewModelChangedForInput` for `CurrentIndex` (14c: `NoteCurrentIndexChanged`).

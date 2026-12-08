@@ -78,6 +78,8 @@ pub struct ShellScrollBars {
     pub(super) window: Weak<dyn ShellWindowApi>,
     pub(super) viewport: Rc<ViewportController>,
     pub(super) is_compare_visible: Rc<dyn Fn() -> bool>,
+    /// Rust-only (P-493): the room below the compare panel (`compare::layout::reserve_below`), set by the window each compare frame.
+    pub(super) compare_bottom: Cell<f64>,
     pub(super) on_press: Option<Rc<dyn Fn()>>,
     pub(super) options: ScrollBarOptions,
     /// `Weak` to itself (`Rc::new_cyclic`): the frame-hook closure must not keep the bars alive.
@@ -125,6 +127,7 @@ impl ShellScrollBars {
             window: Rc::downgrade(window),
             viewport,
             is_compare_visible,
+            compare_bottom: Cell::new(crate::shell_viewing::compare::layout::PANEL_BOTTOM_MARGIN),
             on_press,
             options: options.unwrap_or_default(),
             this: this.clone(),
@@ -145,6 +148,17 @@ impl ShellScrollBars {
         });
         window.add_message_handler(Rc::clone(&bars) as Rc<dyn WindowMessageHandler>);
         bars
+    }
+
+    /// Rust-only (P-493): the DIP left below the compare panel, so the bars below it stay reachable.
+    pub fn set_compare_bottom_margin(&self, bottom: f64) {
+        self.compare_bottom.set(bottom);
+    }
+
+    /// Test seam: the value of [`Self::set_compare_bottom_margin`], to check that the window passes it on.
+    #[doc(hidden)]
+    pub fn compare_bottom_margin_for_tests(&self) -> f64 {
+        self.compare_bottom.get()
     }
 
     /// C# `IsDragging`: the thumb is being dragged.

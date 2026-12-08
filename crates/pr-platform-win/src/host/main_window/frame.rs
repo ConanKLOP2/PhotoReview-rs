@@ -243,6 +243,7 @@ impl MainWindowInner {
         }
 
         let features = self.feature_snapshot();
+        self.update_compare_bottom(&features); // P-493: the compare panel is drawn before the overlay, so ask first
         self.frame.draw_failed.set(false);
         let (result, present_ticks, present_start) = {
             let Ok(mut guard) = self.surface.try_borrow_mut() else {

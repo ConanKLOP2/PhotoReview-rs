@@ -434,6 +434,24 @@ impl MainWindowOverlay {
             .render(dc, self.window.client_size_dip(), self.window.dpi_scale());
     }
 
+    /// Rust-only (P-493): lays the overlay out for the current client size and answers the room the status panel needs below the compare
+    /// panel (`compare::layout::reserve_below`); `None` after dispose.
+    pub fn compare_bottom_margin(&self) -> Option<f64> {
+        if self.disposed.get() {
+            return None;
+        }
+        let client = self.window.client_size_dip();
+        let client = pr_app::input::primitives::SizeD {
+            width: client.width,
+            height: client.height,
+        };
+        self.overlay.arrange(client, self.window.dpi_scale());
+        Some(crate::shell_viewing::compare::layout::reserve_below(
+            client.height,
+            self.overlay.status_panel_top(),
+        ))
+    }
+
     /// C# `OnOverlaySourceChanged` for one change set of the view model: nothing when disposed; when `changes.main` holds `CurrentIndex` or `CurrentImage`
     /// (image navigation) `overlay.note_activity()`; when `main`, `overlay` (info overlay) or `compare` changed, `mark_model_dirty()`.
     pub fn on_view_model_changed(&self, changes: &ChangeSet) {
@@ -568,6 +586,10 @@ impl MainWindowFeature for MainWindowOverlay {
     /// After the scroll bars, in the same frame as the image.
     fn draw_overlay(&self, context: &mut dyn DrawContext) {
         MainWindowOverlay::draw_overlay(self, context);
+    }
+
+    fn compare_bottom_margin(&self) -> Option<f64> {
+        MainWindowOverlay::compare_bottom_margin(self)
     }
 
     /// The single entry that replaces the three C# `PropertyChanged` subscriptions.

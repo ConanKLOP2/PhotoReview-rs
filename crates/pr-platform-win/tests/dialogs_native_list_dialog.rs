@@ -19,9 +19,11 @@ mod columns {
     use pr_app::presenters::secondary::NumberFormatting;
     use pr_core::abstractions::{BatchReviewItem, SkippedEntry, SkippedKind};
     use pr_l10n::localizer::built_in_english_localizer;
+    use pr_platform_win::dialogs::native::controls::basic::line_text_color;
     use pr_platform_win::dialogs::native::list_dialog::{
         ColumnStops, LBS_USETABSTOPS, ListDialog, ListDialogContent, column_stops,
     };
+    use pr_platform_win::win32::control_constants::{LBS_HASSTRINGS, LBS_OWNERDRAWFIXED};
 
     struct Plain;
     impl NumberFormatting for Plain {
@@ -80,6 +82,28 @@ mod columns {
             0,
             "a tab in the text changes nothing"
         );
+    }
+
+    // new (PARITY D-ui-list-dialog-selection): the rows are drawn by the app and keep their strings.
+    #[test]
+    fn every_list_dialog_list_is_owner_drawn_with_strings() {
+        let choice = ListDialogContent::for_choice("t", "i", &["a".to_owned()], 0, &built_in_english_localizer());
+        let style = list_style(&choice);
+        assert_ne!(style & LBS_OWNERDRAWFIXED, 0);
+        assert_ne!(style & LBS_HASSTRINGS, 0);
+        let dialog = ListDialog::new(choice);
+        assert_eq!(dialog.row_cells(0), Some(vec![(0, "a".to_owned())]));
+        assert_eq!(dialog.row_cells(1), None);
+        assert_eq!(dialog.row_cells(-1), None);
+    }
+
+    // new (PARITY D-ui-list-dialog-selection): high contrast keeps the system's selected-text colour.
+    #[test]
+    fn a_selected_row_in_high_contrast_has_the_highlight_text_colour() {
+        let sys = |index: i32| index as u32 * 10;
+        assert_eq!(line_text_color(true, true, &sys, 7), 140);
+        assert_eq!(line_text_color(false, true, &sys, 7), 7);
+        assert_eq!(line_text_color(true, false, &sys, 7), 7);
     }
 
     #[test]

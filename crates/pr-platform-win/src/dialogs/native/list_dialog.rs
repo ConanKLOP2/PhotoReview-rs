@@ -134,12 +134,16 @@ pub fn column_stops(lines: &[String], dx: &dyn Fn(i32) -> i32, measure: &dyn Fn(
     let to_units = |px: i32| i32::try_from((i64::from(px) * 400 + per_400 - 1) / per_400).unwrap_or(i32::MAX);
     let first = to_units(widest[0].saturating_add(gap));
     let second = first.saturating_add(to_units(widest[1].saturating_add(gap)));
-    // The pixel position Windows gives a stop, rounded up.
-    let second_px = i32::try_from((i64::from(second) * per_400 + 399) / 400).unwrap_or(i32::MAX);
+    let second_px = stop_pixels(second, dx(400));
     ColumnStops {
         units: [first, second],
         extent: second_px.saturating_add(widest[2]).saturating_add(gap),
     }
+}
+
+/// The pixel position of a tab stop of `units` list dialog units when 400 of them are `per_400` pixels, rounded up (as [`column_stops`]).
+pub fn stop_pixels(units: i32, per_400: i32) -> i32 {
+    i32::try_from((i64::from(units) * i64::from(per_400.max(1)) + 399) / 400).unwrap_or(i32::MAX)
 }
 
 /// C# `HeadingId`.
@@ -170,6 +174,10 @@ pub trait ListDialogBase {
     fn measure_item_height(&self, id: i32, width_px: i32) -> i32;
     /// C# `Place(id, x, y, width, height)`.
     fn place(&self, id: i32, x: i32, y: i32, width: i32, height: i32);
+    /// C# `SetListItemHeight(id, heightPx)`.
+    fn set_list_item_height(&self, id: i32, height_px: i32) {
+        let _ = (id, height_px);
+    }
     /// C# `PlaceButtonRow(clientWidth, rightMargin, top, height, ids...)`: right-aligned row, the first id leftmost.
     fn place_button_row(&self, client_width: i32, right_margin: i32, top: i32, height: i32, ids: &[i32]);
     /// C# `ButtonRowWidth(ids...)`.
@@ -184,6 +192,10 @@ pub struct ListDialog {
     selected_index: Cell<i32>,
     /// `dx(400)` the tab stops were computed with (`0` = never): recomputed only when the font scale changes.
     stops_scale: Cell<i32>,
+    /// Where the second and third column start, in pixels (the owner-drawn rows place their cells there).
+    column_px: Cell<[i32; 2]>,
+    /// The preselected line still has to be scrolled into view: the first layout changes the list's size and row height after `LB_SETCURSEL`.
+    reveal_pending: Cell<bool>,
 }
 
 impl ListDialog {
@@ -195,6 +207,8 @@ impl ListDialog {
             items,
             selected_index: Cell::new(-1),
             stops_scale: Cell::new(0),
+            column_px: Cell::new([0, 0]),
+            reveal_pending: Cell::new(false),
         }
     }
 
@@ -205,7 +219,8 @@ impl ListDialog {
 
     /// C# `BuildItems()` (pure, the order is the tab order): Static `HEADING_ID` (text = heading, style `DIALOG_STYLE_CHILD | SS_NOPREFIX`) when there is a
     /// heading; Static `INTRO_ID` (same style) when there is an intro; ListBox `LIST_ID` (text `""`, style `DIALOG_STYLE_CHILD | WS_TABSTOP | WS_VSCROLL |
-    /// WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT`, extended `WS_EX_CLIENTEDGE`); Button `CANCEL_ID` (cancel text, `DIALOG_STYLE_CHILD | WS_TABSTOP |
+    /// WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT`, Rust-only also `LBS_OWNERDRAWFIXED | LBS_HASSTRINGS` so the selected row has the theme's look
+    /// (PARITY `D-ui-list-dialog-selection`), extended `WS_EX_CLIENTEDGE`); Button `CANCEL_ID` (cancel text, `DIALOG_STYLE_CHILD | WS_TABSTOP |
     /// (BS_DEFPUSHBUTTON when there is no confirm button, else BS_PUSHBUTTON)`); Button `CONFIRM_ID` (confirm text, `DIALOG_STYLE_CHILD | WS_TABSTOP |
     /// BS_DEFPUSHBUTTON`) when there is one.
     pub fn build_items(content: &ListDialogContent) -> Vec<DialogItem> {
@@ -218,6 +233,7 @@ impl ListDialog {
         const LBS_NOTIFY: u32 = 0x0001;
         const LBS_NOINTEGRALHEIGHT: u32 = 0x0100;
         const WS_EX_CLIENTEDGE: u32 = 0x0000_0200;
+        use crate::win32::control_constants::{LBS_HASSTRINGS, LBS_OWNERDRAWFIXED};
         const BS_DEFPUSHBUTTON: u32 = 0x0001;
         if let Some(heading) = &content.heading {
             items.push(DialogItem::new(
@@ -241,7 +257,15 @@ impl ListDialog {
                 DialogControlClass::ListBox,
                 LIST_ID,
                 "",
-                DIALOG_STYLE_CHILD | WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | tabs,
+                DIALOG_STYLE_CHILD
+                    | WS_TABSTOP
+                    | WS_VSCROLL
+                    | WS_HSCROLL
+                    | LBS_NOTIFY
+                    | LBS_NOINTEGRALHEIGHT
+                    | LBS_OWNERDRAWFIXED
+                    | LBS_HASSTRINGS
+                    | tabs,
             )
             .with_ex_style(WS_EX_CLIENTEDGE),
         );
@@ -351,6 +375,7 @@ impl ListDialog {
         self.apply_column_stops(base);
         let selected = self.content.initial_selected_index;
         if selected >= 0 && (selected as usize) < count {
+            self.reveal_pending.set(true);
             // SAFETY: LB_SETCURSEL takes a validated scalar list index and no pointers.
             unsafe {
                 send_message(
@@ -360,6 +385,24 @@ impl ListDialog {
                     0,
                 );
             }
+        }
+    }
+
+    /// Rust-only: selects the preselected line again once the list has its real size and row height, which scrolls it into view. Only after the first
+    /// layout: a later resize keeps the user's scroll position.
+    fn reveal_preselected(&self, base: &dyn ListDialogBase) {
+        use crate::win32::dialog_native::user32::send_message;
+        if !self.reveal_pending.replace(false) {
+            return;
+        }
+        // SAFETY: LB_SETCURSEL takes a scalar list index (validated by `on_initialized`) and no pointers.
+        unsafe {
+            send_message(
+                base.item(LIST_ID),
+                crate::win32::control_constants::LB_SETCURSEL,
+                self.content.initial_selected_index as usize,
+                0,
+            );
         }
     }
 
@@ -377,11 +420,29 @@ impl ListDialog {
         let stops = column_stops(&self.content.lines, &|units| base.dx(units), &|text| {
             base.measure_text_width(text)
         });
+        self.column_px.set(stops.units.map(|units| stop_pixels(units, scale)));
         // SAFETY: LB_SETTABSTOPS reads two `i32` from the live local array during this synchronous call.
         let _ = unsafe { send_message(list, LB_SETTABSTOPS, 2, stops.units.as_ptr() as isize) };
         // SAFETY: LB_SETHORIZONTALEXTENT carries a scalar pixel width.
         let _ = unsafe { send_message(list, LB_SETHORIZONTALEXTENT, stops.extent.max(0) as usize, 0) };
         let _ = invalidate_rect(list, None, true);
+    }
+
+    /// Rust-only: what the owner-drawn row `index` shows, as `(offset from the text start in pixels, text)`: one cell, or the three columns
+    /// of a tabbed list. `None` outside the list.
+    pub fn row_cells(&self, index: i32) -> Option<Vec<(i32, String)>> {
+        let line = self.content.lines.get(usize::try_from(index).ok()?)?;
+        if !self.content.tabbed_columns {
+            return Some(vec![(0, line.clone())]);
+        }
+        let [second, third] = self.column_px.get();
+        Some(
+            [0, second, third]
+                .into_iter()
+                .zip(line.splitn(3, '\t'))
+                .map(|(x, text)| (x, text.to_owned()))
+                .collect(),
+        )
     }
 
     /// C# `PreferredClientSize()`: `(dx(initial_width_dlu), dy(initial_height_dlu))`.
@@ -432,7 +493,10 @@ impl ListDialog {
         let button_top = client_height.saturating_sub(margin_y).saturating_sub(button_height);
         let list_height = base.dy(20).max(button_top.saturating_sub(base.dy(6)).saturating_sub(y));
         base.place(LIST_ID, margin_x, y, width, list_height);
+        // Rust-only: owner-drawn rows; also after a DPI change.
+        base.set_list_item_height(LIST_ID, base.line_height().saturating_add(base.dy(2)));
         self.apply_column_stops(base);
+        self.reveal_preselected(base);
         if self.content.confirm_text.is_some() {
             base.place_button_row(
                 client_width,
@@ -508,6 +572,10 @@ impl DialogContent for ListDialog {
         };
         self.selected_index.set(selected);
         self.content.initial_selected_index < 0 || selected >= 0
+    }
+
+    fn list_row_cells(&self, _dialog: &NativeDialog, id: i32, index: i32) -> Option<Vec<(i32, String)>> {
+        (id == LIST_ID).then(|| self.row_cells(index)).flatten()
     }
 
     fn static_text_color(&self, _dialog: &NativeDialog, id: i32) -> u32 {

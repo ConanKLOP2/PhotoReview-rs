@@ -340,6 +340,20 @@ fn compare_visible_left_press_on_a_cell_selects_that_cell() {
     assert!(rig.viewer.borrow().is_fit(), "the press never reaches the image");
 }
 
+// new (PARITY D-ui-compare-status-room): the press hits the panel on screen, which ends higher under a tall status panel.
+#[test]
+fn compare_press_below_a_raised_panel_selects_nothing() {
+    let rig = Rig::new();
+    rig.host.is_compare_visible.set(true);
+    rig.mouse(WM_LBUTTONDOWN, 250, 500, 0);
+    assert_eq!(vec![true], *rig.host.compare_selections.borrow());
+
+    rig.host.compare_bottom.set(200.0);
+    rig.mouse(WM_LBUTTONDOWN, 250, 500, 0);
+
+    assert_eq!(vec![true], *rig.host.compare_selections.borrow());
+}
+
 // C#: same test, the miss half: the margin outside the panel selects nothing; so do the other buttons and a press with the compare view hidden.
 #[test]
 fn compare_visible_press_outside_a_cell_or_with_another_button_selects_nothing() {

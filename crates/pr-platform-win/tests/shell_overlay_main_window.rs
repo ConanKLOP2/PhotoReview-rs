@@ -815,3 +815,57 @@ fn tools_menu_anchor_is_in_screen_dips_of_the_current_dpi() {
         }
     );
 }
+
+// new (PARITY D-ui-compare-status-room, UI finding #78): the room below the Compare panel follows the laid-out status panel.
+#[test]
+fn compare_bottom_margin_follows_the_rows_of_the_status_panel() {
+    use pr_app::overlay::model::OverlayModel;
+    use pr_platform_win::shell_viewing::compare::{CompareSide, layout};
+
+    let rig = Rig::new();
+    let client = rig.window.size.get();
+    let apply = |model: OverlayModel| {
+        *rig.vm.model.borrow_mut() = model;
+        rig.ov().refresh_model();
+        let margin = rig.ov().compare_bottom_margin().expect("a live overlay");
+        (margin, rig.ov().overlay().status_panel_top())
+    };
+    let one_row = OverlayModel {
+        has_images: true,
+        compare_visible: true,
+        status_panel_visible: true,
+        file_info_visible: true,
+        status_text: "1 / 3 | Compare".to_owned(),
+        font_size: 14.0,
+        exif_font_size: 12.0,
+        ..OverlayModel::default()
+    };
+
+    let (hidden, top) = apply(OverlayModel {
+        status_panel_visible: false,
+        ..one_row.clone()
+    });
+    assert_eq!((hidden, top), (layout::PANEL_MARGIN, None));
+
+    let (single, _) = apply(one_row.clone());
+    assert_eq!(single, layout::PANEL_BOTTOM_MARGIN);
+
+    let (two, top) = apply(OverlayModel {
+        has_skipped_entries: true,
+        skipped_warning_text: "2 files skipped".to_owned(),
+        exif_visible: true,
+        exif_text: "1/250 s  f/2.8  ISO 100".to_owned(),
+        ..one_row
+    });
+    let top = top.expect("the panel is shown");
+    assert!(two > single, "two rows and more need more room: {two}");
+    for side in [CompareSide::Left, CompareSide::Right] {
+        assert!(
+            layout::border_above(client, side, two).bottom() <= top,
+            "{side:?} {two} {top}"
+        );
+    }
+
+    rig.ov().dispose();
+    assert_eq!(rig.ov().compare_bottom_margin(), None);
+}

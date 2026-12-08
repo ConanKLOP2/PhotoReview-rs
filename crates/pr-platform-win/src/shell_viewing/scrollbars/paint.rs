@@ -32,7 +32,7 @@ impl ShellScrollBars {
         let Some(client) = self.client_size() else {
             return Ok(());
         };
-        let panel = compare::layout::panel(client);
+        let panel = compare::layout::panel_above(client, self.compare_bottom.get());
         let right = RectD {
             x: panel.right(),
             y: 0.0,
