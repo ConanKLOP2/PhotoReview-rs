@@ -87,6 +87,7 @@ impl WorkerPort<DuplicateCleanupEvent> for DupPort {
 
 /// C# `ReloadingSink` / `LateStatusSink` in one: `open_folder` clears the status line like the real view model.
 struct DupSink {
+    journal_notices: usize,
     failures: Vec<String>,
     statuses: Vec<String>,
     late: Vec<String>,
@@ -98,6 +99,7 @@ struct DupSink {
 impl DupSink {
     fn new() -> Self {
         Self {
+            journal_notices: 0,
             statuses: Vec::new(),
             failures: Vec::new(),
             late: Vec::new(),
@@ -121,6 +123,10 @@ impl IDuplicateCleanupSink for DupSink {
     fn show_late_failure_status(&mut self, value: &str) {
         self.failures.push(value.to_owned());
         self.show_late_action_status(value);
+    }
+
+    fn note_journal_not_saved(&mut self) {
+        self.journal_notices += 1;
     }
 
     fn set_status_text(&mut self, status: &str) {
@@ -1757,4 +1763,39 @@ fn clear_cache_declined_does_nothing() {
     assert_eq!(rig.port.queued(), 0);
     assert!(rig.sink.statuses.is_empty());
     assert!(rig.preload.events.lock().unwrap().is_empty());
+}
+
+// Rust-only (UI finding 101, P-493): C# says nothing when a recycle of the batch loses its journal line.
+#[test]
+fn a_recycle_without_a_journal_line_latches_the_warning_also_when_the_batch_ends_late() {
+    for late in [false, true] {
+        let mut rig = Rig::new(Options::default());
+        rig.load(&["a.jpg", "a (1).jpg", "a (2).jpg", "a (3).jpg"]);
+        let saved = |name: &str| file_action_fakes::single_ok(FileOperationType::Recycle, &p(name), None);
+        let mut unsaved = saved("a (2).jpg");
+        unsaved.journal_persisted = false;
+        unsaved.journal_error = Some("journal unavailable".to_owned());
+        rig.exec.script(Scripted::Single(saved("a (1).jpg")));
+        rig.exec.script(Scripted::Single(unsaved));
+        rig.exec.script(Scripted::Single(saved("a (3).jpg")));
+
+        assert_eq!(rig.remove_duplicates(true), DuplicateCleanupStep::Pending);
+        assert_eq!(rig.step(), DuplicateCleanupStep::Pending); // hash -> first recycle submitted
+        if late {
+            rig.clock.next_folder();
+        }
+        rig.pump();
+
+        assert_eq!(rig.exec.recorded().len(), 3, "late {late}");
+        assert_eq!(rig.sink.journal_notices, 1, "late {late}");
+        let errors = rig.log.errors.lock().unwrap();
+        assert_eq!(
+            errors
+                .iter()
+                .filter(|line| line.contains("journal unavailable"))
+                .count(),
+            1,
+            "{errors:?}"
+        );
+    }
 }

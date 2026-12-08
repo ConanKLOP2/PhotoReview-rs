@@ -575,6 +575,8 @@ impl MainViewModel {
     /// is hashing the line is its "Checking for duplicates... press Esc to cancel." hint, the only sign that hashing continues and
     /// that Esc cancels it, so the hint is kept instead of being replaced by the position text.
     fn clear_event_status_keep_duplicate_hint(&mut self) {
+        // UI finding 101: the user's own navigation is what dismisses the "journal not saved" warning.
+        self.journal_warning = false;
         if self.duplicate_controller.is_hashing() {
             self.event_status =
                 EventStatus::info(self.with_ctx(crate::viewmodels::format::status::duplicate_check_running));

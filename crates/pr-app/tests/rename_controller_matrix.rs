@@ -70,6 +70,7 @@ struct Sink {
     nav: usize,
     effects: Vec<&'static str>,
     action_log: Arc<Mutex<Vec<String>>>,
+    journal_notices: usize,
 }
 
 impl IFileActionSink for Sink {
@@ -79,6 +80,10 @@ impl IFileActionSink for Sink {
 
     fn show_late_failure_status(&mut self, value: &str) {
         self.show_late_action_status(value);
+    }
+
+    fn note_journal_not_saved(&mut self) {
+        self.journal_notices += 1;
     }
 
     fn set_status_text(&mut self, value: &str) {
@@ -736,4 +741,163 @@ fn rename_async_catalog_already_lists_the_new_name_drops_the_old_entry_and_prese
     );
     assert_eq!(env.sink.maps.len(), 1);
     assert!(env.sink.maps[0].is_empty());
+}
+
+/// Reports a successful rename whose journal line could not be written (no disk work).
+struct UnsavedRenameExecutor {
+    persisted: bool,
+}
+
+impl pr_app::coordinators::traits::IFileActionExecutor for UnsavedRenameExecutor {
+    fn is_busy(&self) -> bool {
+        false
+    }
+    fn lacks_recycle_bin(&self, _path: &str) -> bool {
+        false
+    }
+    fn execute(
+        &self,
+        _request: &pr_core::file_actions::types::FileActionRequest,
+        _cancel: &pr_core::sync::CancelToken,
+    ) -> pr_core::file_actions::types::FileActionResult {
+        panic!("not an action test")
+    }
+    fn execute_group(
+        &self,
+        _request: &pr_core::file_actions::types::CaptureGroupActionRequest,
+        _cancel: &pr_core::sync::CancelToken,
+    ) -> pr_core::file_actions::types::CaptureGroupActionResult {
+        panic!("not an action test")
+    }
+    fn rename(
+        &self,
+        request: &pr_core::file_actions::rename::RenameRequest,
+        _cancel: &pr_core::sync::CancelToken,
+    ) -> pr_core::file_actions::types::FileActionResult {
+        let destination = Path::new(&request.source)
+            .with_file_name(&request.new_file_name)
+            .to_string_lossy()
+            .into_owned();
+        let mut result = pr_core::file_actions::types::FileActionResult::new(
+            true,
+            FileOperationType::Move,
+            request.source.clone(),
+            Some(destination),
+            4,
+            pr_core::time::DateTimeUtc::MIN,
+            None,
+        );
+        result.journal_persisted = self.persisted;
+        result.journal_error = (!self.persisted).then(|| "journal unavailable".to_owned());
+        result
+    }
+    fn rename_group(
+        &self,
+        group: &pr_core::catalog::types::CaptureGroup,
+        typed_stem: &str,
+        _cancel: &pr_core::sync::CancelToken,
+    ) -> pr_core::file_actions::types::CaptureGroupActionResult {
+        let members = group
+            .paths()
+            .iter()
+            .map(|source| {
+                let extension = Path::new(source)
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or_default();
+                let destination = Path::new(source)
+                    .with_file_name(format!("{typed_stem}.{extension}"))
+                    .to_string_lossy()
+                    .into_owned();
+                pr_core::file_actions::types::CaptureGroupMemberResult::new(
+                    pr_core::file_actions::journal_line::JournalGroupMember {
+                        source: source.clone(),
+                        destination: Some(destination),
+                        size: 4,
+                        last_write_utc: pr_core::file_actions::journal_line::JournalDateTime::utc(
+                            pr_core::time::DateTimeUtc::MIN,
+                        ),
+                        permanent: false,
+                    },
+                    true,
+                    false,
+                )
+            })
+            .collect();
+        let mut result = pr_core::file_actions::types::CaptureGroupActionResult::new(
+            true,
+            false,
+            FileOperationType::Move,
+            "g",
+            None,
+            members,
+            None,
+        );
+        result.journal_persisted = self.persisted;
+        result.journal_error = (!self.persisted).then(|| "journal unavailable".to_owned());
+        result
+    }
+}
+
+fn journal_log_lines(env: &RenameEnv) -> usize {
+    env.log
+        .errors
+        .lock()
+        .expect("log")
+        .iter()
+        .filter(|line| line.contains("journal unavailable"))
+        .count()
+}
+
+/// `(env, current path)` over a fake executor: one plain photo, or a JPEG+RAW capture when `grouped`.
+fn unsaved_rename_env(persisted: bool, grouped: bool) -> (RenameEnv, String) {
+    let mut env = RenameEnv::with_executor(Some(Arc::new(UnsavedRenameExecutor { persisted })));
+    let names: &[&str] = if grouped {
+        &["a.jpg", "a.cr2"]
+    } else {
+        &["a.jpg", "b.jpg"]
+    };
+    let entries = names
+        .iter()
+        .map(|name| CatalogEntry::new(env.make(name)).expect("entry"))
+        .collect();
+    env.catalog.reset(entries, RawPairMode::PreferJpeg, None);
+    env.catalog.set_current(0);
+    let source = env.path("a.jpg");
+    (env, source)
+}
+
+// Rust-only (UI finding 101, P-493): C# says nothing when the journal line of a rename is lost.
+#[test]
+fn rename_without_a_journal_line_latches_the_warning_and_logs_one_line() {
+    for grouped in [false, true] {
+        let (mut env, source) = unsaved_rename_env(false, grouped);
+        env.rename_to_end(&source, "x");
+        assert_eq!(env.sink.journal_notices, 1, "grouped {grouped}");
+        assert_eq!(journal_log_lines(&env), 1, "grouped {grouped}");
+
+        let (mut env, source) = unsaved_rename_env(true, grouped);
+        env.rename_to_end(&source, "x");
+        assert_eq!(env.sink.journal_notices, 0, "saved, grouped {grouped}");
+    }
+}
+
+#[test]
+fn rename_without_a_journal_line_latches_the_warning_after_a_folder_switch_and_on_a_listing_conflict() {
+    let (mut env, source) = unsaved_rename_env(false, false);
+    assert_eq!(env.rename(&source, "x"), FileActionStep::Pending);
+    env.clock.next_folder();
+    env.deliver_worker();
+    assert_eq!(env.sink.journal_notices, 1, "folder switched during the I/O");
+
+    // The listing already holds the new name: the rename map is emptied, the warning must not depend on it.
+    let (mut env, source) = unsaved_rename_env(false, false);
+    let taken = env.path("b.jpg");
+    env.rename_to_end(&source, "b");
+    assert!(
+        env.sink.removed.contains(&Some(source)),
+        "{taken} was a listing conflict"
+    );
+    assert_eq!(env.sink.journal_notices, 1);
+    assert_eq!(journal_log_lines(&env), 1);
 }

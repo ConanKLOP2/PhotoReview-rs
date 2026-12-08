@@ -8,6 +8,7 @@ use dialogs_dialog_fixture::{activate_visual_styles, command, item, on_sta, set_
 use pr_core::model::enums::FileOperationType;
 use pr_core::settings::shortcuts::ReviewAction;
 use pr_l10n::localizer::Localizer;
+use pr_l10n::template::LocArg;
 use pr_platform_win::dialogs::action_profiles::DialogWarningSink;
 use pr_platform_win::dialogs::action_profiles::{
     ADD_ID, APPLY_ID, ActionProfilesDialog, CONFIRM_ID, DESTINATION_ID, LIST_ID, NAME_ID, OPERATION_ID, REMOVE_ID,
@@ -305,5 +306,87 @@ fn apply_destination_outside_photo_folder_reports_presenter_reason() {
             d.close();
         })
         .expect("show action profiles dialog");
+    });
+}
+
+fn with_keys(first: &str, second: &str) -> Vec<ReviewAction> {
+    let mut actions = sample();
+    actions[0].shortcut = first.to_owned();
+    actions[1].shortcut = second.to_owned();
+    actions
+}
+
+// Rust only (UI finding 102, P-493): the box and the badge show readable key names, the stored names come back unchanged.
+#[test]
+#[ignore = "native: needs desktop"]
+fn readable_key_names_round_trip_to_the_stored_names() {
+    on_sta(|| {
+        let _styles = activate_visual_styles();
+        let warnings = Rc::new(RecordingWarnings::default());
+        let dialog = ActionProfilesDialog::new(&with_keys("D1", "OemPlus"), None, Some(warnings.clone()), None);
+        let result = show_on_owner(dialog.native(), |d, _| {
+            assert_eq!(text_of(item(d, SHORTCUT_ID)), "1");
+            assert_eq!(dialog.row_text(0).badge.as_deref(), Some("1"));
+            assert_eq!(dialog.row_text(1).badge.as_deref(), Some("Main +"));
+            ListBoxControl::select_single(item(d, LIST_ID), 1);
+            command(d, LIST_ID, 1);
+            assert_eq!(text_of(item(d, SHORTCUT_ID)), "Main +");
+            ListBoxControl::select_single(item(d, LIST_ID), 0);
+            command(d, LIST_ID, 1);
+            command(d, APPLY_ID, 0);
+        })
+        .expect("show action profiles dialog");
+        assert_eq!(result, ID_OK, "{:?}", warnings.0.borrow());
+        let actions = dialog.actions();
+        assert_eq!(actions[0].shortcut, "D1");
+        assert_eq!(actions[1].shortcut, "OemPlus");
+    });
+}
+
+// Rust only (UI finding 102).
+#[test]
+#[ignore = "native: needs desktop"]
+fn a_typed_readable_key_name_is_saved_as_the_stored_name() {
+    on_sta(|| {
+        let _styles = activate_visual_styles();
+        let warnings = Rc::new(RecordingWarnings::default());
+        let dialog = ActionProfilesDialog::new(&sample(), None, Some(warnings.clone()), None);
+        let result = show_on_owner(dialog.native(), |d, _| {
+            set_text(d, SHORTCUT_ID, "Num 2");
+            command(d, APPLY_ID, 0);
+        })
+        .expect("show action profiles dialog");
+        assert_eq!(result, ID_OK, "{:?}", warnings.0.borrow());
+        assert_eq!(dialog.actions()[0].shortcut, "NumPad2");
+    });
+}
+
+// Rust only (UI finding 102): the duplicate warning shows the key as the box does.
+#[test]
+#[ignore = "native: needs desktop"]
+fn the_duplicate_warning_names_the_key_as_the_box_shows_it() {
+    on_sta(|| {
+        let _styles = activate_visual_styles();
+        let warnings = Rc::new(RecordingWarnings::default());
+        let dialog = ActionProfilesDialog::new(&with_keys("F6", "OemPlus"), None, Some(warnings.clone()), None);
+        let result = show_on_owner(dialog.native(), |d, _| {
+            set_text(d, SHORTCUT_ID, "Main +");
+            command(d, APPLY_ID, 0);
+            {
+                let shown = warnings.0.borrow();
+                assert_eq!(shown.len(), 1, "{shown:?}");
+                let duplicate = Localizer::current().format(
+                    "core.settings.shortcutDuplicate",
+                    &[
+                        LocArg::new("key", "Main +".to_owned()),
+                        LocArg::new("names", "Keep, Copy out".to_owned()),
+                    ],
+                );
+                assert_eq!(shown[0].2, duplicate);
+            }
+            d.close();
+        })
+        .expect("show action profiles dialog");
+        assert_eq!(result, ID_CANCEL);
     });
 }

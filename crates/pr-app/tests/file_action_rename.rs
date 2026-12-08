@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use file_action_fakes::{EnglishTexts, ManualPort, RecordingLog, RecordingPreload};
 use pr_app::coordinators::file_actions::recycle::{
     ExecOutcome, FileActionController, FileActionCx, FileActionDeps, FileActionDone, FileActionEvent, FileActionStep,
+    UndoOutcome,
 };
 use pr_app::coordinators::rename::FileRenameStatus;
 use pr_app::coordinators::traits::{FileActionServiceExecutor, IFileActionSink, IPreloadController};
@@ -19,6 +20,7 @@ use pr_core::catalog::types::CatalogEntry;
 use pr_core::file_actions::journal::OperationJournal;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::file_actions::service::FileActionService;
+use pr_core::file_actions::types::UndoResult;
 use pr_core::file_actions::undo::{EnglishUndoTexts, FileActionGate, MoveOverride, UndoService};
 use pr_core::model::{FileOperationType, RawPairMode};
 use pr_core::settings::app_settings::AppSettings;
@@ -71,6 +73,7 @@ struct Sink {
     nav: usize,
     effects: Vec<&'static str>,
     action_log: Arc<Mutex<Vec<String>>>,
+    journal_notices: usize,
 }
 
 impl IFileActionSink for Sink {
@@ -82,6 +85,10 @@ impl IFileActionSink for Sink {
     fn show_late_failure_status(&mut self, value: &str) {
         self.failures.push(value.to_owned());
         self.show_late_action_status(value);
+    }
+
+    fn note_journal_not_saved(&mut self) {
+        self.journal_notices += 1;
     }
 
     fn set_status_text(&mut self, value: &str) {
@@ -891,4 +898,46 @@ fn a_panicked_rename_is_reported_as_a_failure_directly_and_after_a_parked_presen
             env.sink.failures
         );
     }
+}
+
+// Rust-only (UI finding 101): the rename undo returns early when the folder changed; the warning comes first.
+#[test]
+fn rename_undo_without_its_journal_line_latches_the_warning_after_a_folder_switch() {
+    let mut env = RenameEnv::new();
+    let paths = env.load(&["a.jpg", "b.jpg"], 0);
+    assert_eq!(env.rename_done(&paths[0], "x").0, FileRenameStatus::Renamed);
+    let folder = env.root.path().to_string_lossy().into_owned();
+    {
+        let mut cx = FileActionCx {
+            catalog: &mut env.catalog,
+            sink: &mut env.sink,
+        };
+        assert_eq!(
+            env.controller.undo_last(&mut cx, Some(&folder)),
+            FileActionStep::Pending
+        );
+    }
+    let Some(FileActionEvent::Undone { ticket, .. }) = env.worker.run_all().into_iter().next() else {
+        panic!("one Undone event");
+    };
+    env.clock.next_folder();
+    let mut result = UndoResult::new(true, Some(FileOperationType::Move), paths[0].clone(), None, None);
+    result.journal_error = Some("journal unavailable".to_owned());
+    let mut cx = FileActionCx {
+        catalog: &mut env.catalog,
+        sink: &mut env.sink,
+    };
+    let step = env.controller.handle_event(
+        &mut cx,
+        FileActionEvent::Undone {
+            ticket,
+            outcome: UndoOutcome::Result(result),
+        },
+    );
+
+    assert!(
+        matches!(step, FileActionStep::Done(FileActionDone::Undone(Some(_)))),
+        "{step:?}"
+    );
+    assert_eq!(env.sink.journal_notices, 1);
 }

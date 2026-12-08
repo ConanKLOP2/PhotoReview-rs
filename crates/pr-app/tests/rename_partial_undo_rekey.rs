@@ -91,6 +91,8 @@ impl IFileActionSink for Sink {
         self.show_late_action_status(value);
     }
 
+    fn note_journal_not_saved(&mut self) {}
+
     fn set_status_text(&mut self, value: &str) {
         self.effects.push("status");
         self.status.push(value.to_owned());

@@ -165,6 +165,8 @@ pub struct RecordingSink {
     pub presented: Vec<i32>,
     pub sessions: Vec<String>,
     pub navigation_changes: usize,
+    /// Rust-only (UI finding 101): calls of `note_journal_not_saved`.
+    pub journal_notices: usize,
     /// Makes `update_session_path` panic (C# "the bookkeeping after a successful action threw").
     pub panic_on_session: bool,
 }
@@ -183,6 +185,7 @@ impl RecordingSink {
             && self.presented.is_empty()
             && self.sessions.is_empty()
             && self.navigation_changes == 0
+            && self.journal_notices == 0
     }
 }
 
@@ -195,6 +198,10 @@ impl IFileActionSink for RecordingSink {
     fn show_late_failure_status(&mut self, value: &str) {
         self.failures.push(value.to_owned());
         self.show_late_action_status(value);
+    }
+
+    fn note_journal_not_saved(&mut self) {
+        self.journal_notices += 1;
     }
 
     fn set_status_text(&mut self, status: &str) {

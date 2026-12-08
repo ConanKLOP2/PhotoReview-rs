@@ -1874,3 +1874,42 @@ mod exif_line {
         let _ = Path::new("");
     }
 }
+
+// Rust-only (UI finding 101, P-493): the final "Moved to" / "Copied to" status used to replace the warning.
+#[test]
+fn move_to_and_copy_to_keep_the_journal_warning_on_the_final_status() {
+    use crate::file_action_fakes::{FakeExecutor, Scripted, single_ok};
+    for (operation, key) in [
+        (FileOperationType::Move, "status.movedToFolder"),
+        (FileOperationType::Copy, "status.copiedToFolder"),
+    ] {
+        let exec = FakeExecutor::new();
+        let MoveAlbum {
+            mut env, files, dest, ..
+        } = move_album_with(EnvOptions {
+            executor: Some(exec.clone()),
+            ..EnvOptions::default()
+        });
+        answer(&env, Some(&dest));
+        let target = Path::new(&dest).join("1.jpg").to_string_lossy().into_owned();
+        let mut unsaved = single_ok(operation, &files[0], Some(&target));
+        unsaved.journal_persisted = false;
+        unsaved.journal_error = Some("journal unavailable".to_owned());
+        exec.script(Scripted::Single(unsaved));
+
+        if operation == FileOperationType::Move {
+            env.vm.move_to_folder(false);
+        } else {
+            env.vm.copy_to_folder(false);
+        }
+        env.settle();
+
+        let moved = en_with(
+            key,
+            &[LocArg::new("fileName", "1.jpg"), LocArg::new("folder", dest.as_str())],
+        );
+        let warning = env.text("status.actionJournalNotSaved");
+        assert_eq!(env.vm.status_text(), format!("{moved} {warning}"), "{operation:?}");
+        assert!(env.vm.overlay_model().status_is_error);
+    }
+}

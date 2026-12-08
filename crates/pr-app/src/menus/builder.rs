@@ -9,9 +9,12 @@ use std::collections::HashSet;
 use std::fmt;
 
 use pr_core::settings::context_menu::{self, ContextMenuContext, ContextMenuItemId};
+use pr_core::settings::shortcuts::canonicalize;
 
+use crate::input::key_id::KEY_ID_NAMES;
 use crate::menus::model::{ContextMenuBuildContext, MenuItemKind, MenuItemModel};
 use crate::menus::zoom_rules;
+use crate::services::shortcut_key_name::try_parse;
 
 /// Errors of the builder. C# throws `InvalidOperationException` for the two cases; `compute` never returns them for the
 /// level it is asked for, so a caller maps them to a failed menu, never to a panic.
@@ -376,7 +379,7 @@ pub fn display_key_name(key: &str) -> String {
     friendly.to_owned()
 }
 
-/// Rust-only (UI finding 59, P-493): the text of a key box and of the duplicate warning in Settings. The stored value is not changed. As
+/// Rust-only (UI findings 59 and 102, P-493): the text of a key box and of the duplicate warning in Settings and in Action profiles. The stored value is not changed. As
 /// [`display_key_name`], except that the main-row `OemPlus` / `OemMinus` read "Main +" / "Main -", so that two different keys never read the same in
 /// the box where a key is chosen.
 pub fn shortcut_box_label(stored: &str) -> String {
@@ -387,9 +390,63 @@ pub fn shortcut_box_label(stored: &str) -> String {
     }
 }
 
+/// Rust-only (UI finding 102, P-493): the way back from a key box that holds typed text (Action profiles). Text that is the label of a key whose label
+/// differs from its stored name ("1", "+", "Main +", "pgdn") gives that stored name; anything else ("f6", "add", "Enter", unknown text) is returned
+/// unchanged, as C# saves what was typed. No second table: the labels are those of [`shortcut_box_label`].
+pub fn shortcut_from_box_text(typed: &str) -> String {
+    let wanted = typed.trim();
+    KEY_ID_NAMES
+        .iter()
+        .map(|&(name, _)| canonicalize(Some(name)))
+        .find(|stored| {
+            try_parse(Some(stored)).is_some() && {
+                let label = shortcut_box_label(stored);
+                label != *stored && label.eq_ignore_ascii_case(wanted)
+            }
+        })
+        .unwrap_or_else(|| typed.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{display_key_name, shortcut_box_label};
+    use super::{display_key_name, shortcut_box_label, shortcut_from_box_text};
+
+    // UI finding 102 (Rust only).
+    #[test]
+    fn shortcut_from_box_text_gives_back_the_stored_name_of_every_key() {
+        use crate::input::key_id::KEY_ID_NAMES;
+        use crate::services::shortcut_key_name::try_parse;
+        use pr_core::settings::shortcuts::canonicalize;
+        let mut walked = 0;
+        for &(name, _) in KEY_ID_NAMES {
+            let stored = canonicalize(Some(name));
+            if try_parse(Some(&stored)).is_none() {
+                continue;
+            }
+            let back = shortcut_from_box_text(&shortcut_box_label(&stored));
+            assert_eq!(canonicalize(Some(&back)), stored, "{name}");
+            walked += 1;
+        }
+        assert!(walked > 100, "the table was walked: {walked}");
+    }
+
+    #[test]
+    fn shortcut_from_box_text_reads_labels_and_leaves_other_text_alone() {
+        for (typed, stored) in [
+            ("1", "D1"),
+            ("+", "Add"),
+            ("main +", "OemPlus"),
+            ("num 2", "NumPad2"),
+            ("pgdn", "PageDown"),
+            (",", "OemComma"),
+            (" Main - ", "OemMinus"),
+        ] {
+            assert_eq!(shortcut_from_box_text(typed), stored, "{typed:?}");
+        }
+        for typed in ["f6", "add", " F9 ", "D1", "Enter", "Weird", ""] {
+            assert_eq!(shortcut_from_box_text(typed), typed, "{typed:?}");
+        }
+    }
 
     // UI finding 59 (Rust only).
     #[test]

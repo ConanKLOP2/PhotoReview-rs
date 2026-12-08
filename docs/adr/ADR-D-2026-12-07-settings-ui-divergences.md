@@ -31,12 +31,17 @@ Differences from C#, one PARITY row each:
 8. `D-ui-settings-minimum-width`: the window cannot be narrower than 460 dialog units (about 805 px at 96 DPI; C#: 360). 450 units still cut the Vietnamese RAW
    combo box at 192 DPI. The raise stops at the width of the monitor's work area (never below the C# minimum), so a small screen at a high scale cannot push the
    buttons off it. The preferred width (540 units) is unchanged.
+9. `D-ui-action-profiles-key-names` (2026-12-08, UI finding 102): the Action profiles dialog shows the same readable key names in the row badge, the shortcut box
+   and the duplicate warning. Its box is a plain text box, so what it holds is mapped back to the stored name on save
+   (`pr_app::menus::builder::shortcut_from_box_text`, case and outer spaces ignored; any other text is passed on unchanged). Rust therefore accepts typed text
+   that C# rejects, for example `1`, `+`, `-`, `,`, `.`, `PgDn`, `Num 1`, `Main +`, `Backspace`. A stored value of that shape (hand-edited `settings.json` or an
+   import) is turned into the key it reads as when its row is opened and saved. Stored values, files and formats do not change.
 
 ## Consequences
 
 A screen reader no longer hears a group name on the four pages whose group repeated the title. In the real app the General group follows the Language group and is
 now an unnamed card. The menus show `+` for both `Add` and `OemPlus`, while Settings says `Main +` for the second.
-The Action profiles dialog still shows the stored names. Not every
+Not every
 conflicting action is listed in a very long warning (the boxes are still marked); a cut editor name is whole in "Manage editors". The check box pages can be a few
 rows taller. On a small screen at a high scale the minimum is the work area width and the RAW combo boxes can be cut again.
 Proof: the tests named in the PARITY rows. The evidence is off-screen window prints; nobody looked at the live app or a real high-DPI monitor.

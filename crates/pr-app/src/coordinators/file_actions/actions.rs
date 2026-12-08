@@ -370,6 +370,28 @@ impl FileActionController {
                 }));
             }
         };
+        // UI finding 101 (C# has no notice for a rename): the files are renamed but the journal line is missing. Before the
+        // folder check and the conflict branch, which can both leave without a status.
+        let unsaved = single
+            .as_ref()
+            .filter(|r| r.succeeded && !r.journal_persisted)
+            .map(|r| r.journal_error.as_deref())
+            .or_else(|| {
+                grouped
+                    .as_ref()
+                    .filter(|r| r.succeeded && !r.journal_persisted)
+                    .map(|r| r.journal_error.as_deref())
+            });
+        if let Some(journal_error) = unsaved {
+            self.deps.log.error(
+                &format!(
+                    "Rename of {source_name} succeeded but its journal entry could not be saved: {}",
+                    journal_error.unwrap_or_default()
+                ),
+                None,
+            );
+            cx.sink.note_journal_not_saved();
+        }
         if !self.deps.clock.is_folder_current(flight.folder_gen) {
             if succeeded && !renames.is_empty() {
                 self.register_rename(single.as_ref(), grouped.as_ref(), &renames);
@@ -941,6 +963,8 @@ impl FileActionController {
                 ),
                 None,
             );
+            // UI finding 101: latched before the folder check and the success statuses, so nothing can drop or replace it.
+            cx.sink.note_journal_not_saved();
         }
         let source_removed = match &result {
             IoResult::Group(g) => {
