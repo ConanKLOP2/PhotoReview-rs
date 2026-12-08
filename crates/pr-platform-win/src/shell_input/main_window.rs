@@ -40,6 +40,10 @@ pub trait MainWindowInputServices {
     fn viewport(&self) -> Rc<dyn ViewportControllerApi>;
     /// C# `_viewModel.Viewer`.
     fn viewer(&self) -> ViewerHandle;
+    /// Rust-only (P-493): the room below the compare panel on screen.
+    fn compare_bottom_margin(&self) -> f64 {
+        crate::shell_viewing::compare::layout::PANEL_BOTTOM_MARGIN
+    }
     /// The view model's presentation bridge, whose `SourceSizeSwapping` hook `register` points at `ShellInput::on_source_size_swapping` (C# `PointerInputController`
     /// constructor: `_viewer.SourceSizeSwapping += OnSourceSizeSwapping`). `None` (the default) installs nothing.
     fn presentation_bridge(&self) -> Option<PresentationBridge> {
@@ -228,6 +232,10 @@ impl ShellInputHost for MainWindowInputHost {
 
     fn is_compare_visible(&self) -> bool {
         self.query(|vm| vm.compare().is_visible()).unwrap_or(false)
+    }
+
+    fn compare_bottom_margin(&self) -> f64 {
+        self.services.compare_bottom_margin()
     }
 
     fn current_has_compare_pair(&self) -> bool {
@@ -690,6 +698,10 @@ impl MainWindowInputServices for MainWindowInputAdapter {
     }
     fn presentation_bridge(&self) -> Option<PresentationBridge> {
         Some(self.bridge.clone())
+    }
+    fn compare_bottom_margin(&self) -> f64 {
+        with_window(self.id, MainWindowInner::compare_bottom_margin)
+            .unwrap_or(crate::shell_viewing::compare::layout::PANEL_BOTTOM_MARGIN)
     }
     fn viewer(&self) -> ViewerHandle {
         self.viewer.clone()

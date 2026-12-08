@@ -137,6 +137,8 @@ struct Inner {
     has_last_drawn: Cell<bool>,
     last_motion_ticks: Cell<i64>,
     settle_armed: Cell<bool>,
+    /// Rust-only (P-493): the room below the compare panel, set by the window from the status panel before each compare frame.
+    compare_bottom: Cell<f64>,
     settle_subscription: Cell<Option<FrameHandlerId>>,
     upload_subscription: Cell<Option<u64>>,
     current_changed: RefCell<Vec<(u64, CurrentChangedHandler)>>,
@@ -315,6 +317,7 @@ impl PresentationComposer {
             has_last_drawn: Cell::new(false),
             last_motion_ticks: Cell::new(i64::MIN / 2),
             settle_armed: Cell::new(false),
+            compare_bottom: Cell::new(compare::layout::PANEL_BOTTOM_MARGIN),
             settle_subscription: Cell::new(None),
             upload_subscription: Cell::new(None),
             current_changed: RefCell::new(Vec::new()),
@@ -535,12 +538,13 @@ impl PresentationComposer {
         state.set_settle_armed(degraded);
         let crossfade_drawn = state.crossfade.draw(&*state.cache, context, viewport)?;
         let compare_images = if input.compare_visible {
-            compare::draw(
+            compare::draw_above(
                 &*state.cache,
                 context,
                 input.viewport,
                 &input.compare,
                 image_interpolation_from_scaling_quality(input.compare_quality),
+                state.compare_bottom.get(),
             )?
         } else {
             0
@@ -552,6 +556,11 @@ impl PresentationComposer {
             interpolation,
             degraded,
         })
+    }
+
+    /// Rust-only (P-493): the DIP left below the compare panel of the next frames (`compare::layout::reserve_below`).
+    pub fn set_compare_bottom_margin(&self, bottom: f64) {
+        self.inner.compare_bottom.set(bottom);
     }
 
     /// C# `Dispose()`: idempotent; unsubscribes from `UploadCompleted` and the clock, disposes the crossfade layer, drops `pending` and `current`.

@@ -1471,7 +1471,8 @@ impl MainViewModel {
     /// The message centred in the image area (Rust only, UI findings #6 and #8): while the canvas is empty it says why.
     /// Priority: an attention message (image error after the previous image was cleared, "no supported images", failed
     /// folder open) when there is no image on screen and no compare view; else, with no folder open at all, the localized
-    /// "Open image folder" label as a hint (only existing catalog text: `main.toolbar.openFolder.toolTip`); else empty.
+    /// "Open image folder" label (`main.toolbar.openFolder.toolTip`) and the drop hint (`center_message::drop_hint`) as a hint;
+    /// else empty.
     fn center_message_text(&self) -> String {
         if self.presenter.compare().is_visible() || self.current_image().is_some() {
             return String::new();
@@ -1483,7 +1484,13 @@ impl MainViewModel {
             return self.status_text();
         }
         if !self.has_images() && self.current_session.is_none() && self.folder_text_folder.is_none() {
-            return self.with_ctx(|ctx| ctx.texts.get(pr_l10n::keys::MAIN_TOOLBAR_OPEN_FOLDER_TOOL_TIP));
+            return self.with_ctx(|ctx| {
+                format!(
+                    "{}\n{}",
+                    ctx.texts.get(pr_l10n::keys::MAIN_TOOLBAR_OPEN_FOLDER_TOOL_TIP),
+                    crate::overlay::center_message::drop_hint(ctx.texts.code())
+                )
+            });
         }
         String::new()
     }

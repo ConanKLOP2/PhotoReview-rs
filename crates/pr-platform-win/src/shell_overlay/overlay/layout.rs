@@ -28,6 +28,14 @@ impl ShellOverlay {
         state.host.arrange(&context);
     }
 
+    /// Rust-only (P-493): the top edge (client DIP) of the status panel after the last `arrange`; `None` while the panel is hidden.
+    pub fn status_panel_top(&self) -> Option<f64> {
+        let state = self.state.borrow();
+        let element = state.host.find(pr_app::overlay::status::PANEL_ID)?;
+        let base = element.base();
+        (base.is_visible && base.bounds().height > 0.0).then(|| base.bounds().y)
+    }
+
     /// The client size of the last `arrange` (C# `_lastClient`).
     pub fn last_client(&self) -> SizeD {
         self.state.borrow().last_client

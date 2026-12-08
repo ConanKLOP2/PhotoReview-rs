@@ -24,7 +24,10 @@ use pr_imaging::decode_types::{DecodedImage, DecodedImageView, PlatformImage};
 use pr_imaging::pixels::PixelBuffer;
 use pr_imaging::service::CacheClearedSubscription;
 
-use super::core::{LocalJob, LocalPoster, MainWindow, MainWindowInner, WindowImageCache, post_to_window, with_window};
+use super::core::{
+    LocalJob, LocalPoster, MainWindow, MainWindowFeature, MainWindowInner, WindowImageCache, post_to_window,
+    with_window,
+};
 use super::lookup_pool::{LookupPool, lookup_work};
 use crate::host::contracts::ShellWindowApi;
 use crate::shell_viewing::compare::{CompareFrame, CompareSide, layout};
@@ -187,6 +190,8 @@ pub struct PendingImage {
 pub struct ViewingState {
     /// C# `_composer`.
     pub(super) composer: RefCell<Option<Rc<PresentationComposer>>>,
+    /// Rust-only (P-493): the room below the compare panel of the last compare frame; the hit tests use what is on screen.
+    pub(super) compare_bottom: Cell<f64>,
     /// C# `_prefetcher`.
     pub(super) prefetcher: RefCell<Option<Rc<PresentationPrefetcher>>>,
     /// Ids of the subscriptions on the composer (`CurrentChanged`) and the prefetcher (`PlanChanged`).
@@ -220,6 +225,7 @@ impl Default for ViewingState {
     fn default() -> Self {
         Self {
             composer: RefCell::new(None),
+            compare_bottom: Cell::new(layout::PANEL_BOTTOM_MARGIN),
             prefetcher: RefCell::new(None),
             composer_subscription: Cell::new(None),
             prefetcher_subscription: Cell::new(None),
@@ -619,6 +625,35 @@ impl MainWindowInner {
         }
     }
 
+    /// Rust-only (P-493): before a compare frame, asks the features how much room the status panel needs below the compare panel and gives
+    /// the answer to the composer and the scroll bars. Nothing outside compare (no second overlay layout on the review path).
+    pub(super) fn update_compare_bottom(&self, features: &[Rc<dyn MainWindowFeature>]) {
+        let compare = self
+            .view_model
+            .try_borrow()
+            .is_ok_and(|view_model| view_model.compare().is_visible());
+        if !compare {
+            return;
+        }
+        let bottom = features
+            .iter()
+            .find_map(|feature| feature.compare_bottom_margin())
+            .unwrap_or(layout::PANEL_BOTTOM_MARGIN);
+        self.viewing.compare_bottom.set(bottom);
+        if let Some(composer) = self.current_composer() {
+            composer.set_compare_bottom_margin(bottom);
+        }
+        let bars = self.scroll_bars.bars.try_borrow().ok().and_then(|bars| bars.clone());
+        if let Some(bars) = bars {
+            bars.set_compare_bottom_margin(bottom);
+        }
+    }
+
+    /// Rust-only (P-493): the room below the compare panel on screen.
+    pub(crate) fn compare_bottom_margin(&self) -> f64 {
+        self.viewing.compare_bottom.get()
+    }
+
     /// C# `TrySelectCompareAt` (267-285): not disposed and compare visible; `layout::hit_test(client_size_dip, point)` (16b): Left -> select left, Right ->
     /// select right (through the view model, see the contract: `MainViewModel` has no public selector yet), result `true`; otherwise `false`.
     pub(super) fn try_select_compare_at(&self, client_dip: PointD) -> bool {
@@ -631,7 +666,7 @@ impl MainWindowInner {
             return false;
         }
         let client = self.window.client_size_dip();
-        match layout::hit_test(client, client_dip) {
+        match layout::hit_test_above(client, client_dip, self.viewing.compare_bottom.get()) {
             Some(CompareSide::Left) => {
                 self.update_view_model(|view_model| view_model.select_compare_left());
                 true

@@ -80,6 +80,7 @@ pub const LB_SETSEL: u32 = 0x0185; // LbSetSel
 pub const LB_SETCURSEL: u32 = 0x0186; // LbSetCurSel
 pub const LB_GETSEL: u32 = 0x0187; // LbGetSel
 pub const LB_GETCURSEL: u32 = 0x0188; // LbGetCurSel
+pub const LB_GETHORIZONTALEXTENT: u32 = 0x0193; // LbGetHorizontalExtent (Rust-only)
 pub const LB_GETITEMRECT: u32 = 0x0198; // LbGetItemRect
 pub const LB_GETITEMDATA: u32 = 0x0199; // LbGetItemData
 pub const LB_SETITEMDATA: u32 = 0x019A; // LbSetItemData

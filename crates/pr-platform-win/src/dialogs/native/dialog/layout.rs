@@ -407,6 +407,9 @@ impl ListDialogBase for NativeDialog {
     fn measure_text_width(&self, text: &str) -> i32 {
         NativeDialog::measure_text_width(self, text, 0)
     }
+    fn set_list_item_height(&self, id: i32, height_px: i32) {
+        NativeDialog::set_list_item_height(self, id, height_px)
+    }
     fn measure_item_height(&self, id: i32, width_px: i32) -> i32 {
         NativeDialog::measure_item_height(self, id, width_px)
     }

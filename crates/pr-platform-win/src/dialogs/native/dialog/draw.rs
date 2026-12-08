@@ -194,6 +194,36 @@ impl NativeDialog {
         let id = draw.CtlID as i32;
         let item_id = draw.itemID as i32;
         let control = draw.hwndItem.0 as Hwnd;
+        // Rust-only: the rows of a sideways-scrolling list are drawn from their cells.
+        if item_id >= 0
+            && let Some(cells) = self.inner.content.list_row_cells(self, id, item_id)
+        {
+            let font = if control != 0 {
+                // SAFETY: WM_GETFONT has no pointer arguments; control comes from this DRAWITEMSTRUCT.
+                unsafe { dialog_native::user32::send_message(control, dialog_native::WM_GETFONT, 0, 0) }
+            } else {
+                0
+            };
+            let extent = if control != 0 {
+                // SAFETY: LB_GETHORIZONTALEXTENT has no arguments; control comes from this DRAWITEMSTRUCT.
+                unsafe {
+                    dialog_native::user32::send_message(
+                        control,
+                        crate::win32::control_constants::LB_GETHORIZONTALEXTENT,
+                        0,
+                        0,
+                    ) as i32
+                }
+            } else {
+                0
+            };
+            let pad = crate::dialogs::native::painter::look::row_pad_x(
+                &crate::dialogs::native::painter::look::Look::active(),
+                self.dx(4),
+            );
+            ListBoxControl::draw_line(draw, &cells, extent, font, pad);
+            return true;
+        }
         let item = if item_id >= 0 {
             self.inner.content.list_item_text(self, id, item_id)
         } else {

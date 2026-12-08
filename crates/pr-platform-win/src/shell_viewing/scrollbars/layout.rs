@@ -41,12 +41,12 @@ impl ShellScrollBars {
         self.hit_test_in(&layout, point)
     }
 
-    /// C# private `HitTest(in layout, point)`: while the compare panel is visible and `scrollbar_geometry::inside(compare::layout::panel(client), point)`
-    /// holds, the panel (8 DIP margin, 40 DIP below; canvas background) covers the bars, so the answer is `ScrollBarPart::None`; otherwise `scrollbar_geometry::hit_test`.
+    /// C# private `HitTest(in layout, point)`: while the compare panel is visible and `scrollbar_geometry::inside(compare::layout::panel_above(client, compare_bottom), point)`
+    /// holds, the panel (8 DIP margin, 40 DIP or more below; canvas background) covers the bars, so the answer is `ScrollBarPart::None`; otherwise `scrollbar_geometry::hit_test`.
     pub(super) fn hit_test_in(&self, layout: &ScrollBarLayout, point: PointD) -> ScrollBarPart {
         if (self.is_compare_visible)() {
             if let Some(client) = self.client_size() {
-                if scrollbar_geometry::inside(compare::layout::panel(client), point) {
+                if scrollbar_geometry::inside(compare::layout::panel_above(client, self.compare_bottom.get()), point) {
                     return ScrollBarPart::None;
                 }
             }

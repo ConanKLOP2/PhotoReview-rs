@@ -19,7 +19,8 @@ Differences from C#, one PARITY row each:
    line: when the sentence is in the centre (or "file info" is off) a panel that holds just the EXIF line or the skipped row keeps the normal colour. An event status text wraps but is not tinted: the
    string does not tell success from failure. Every other status line keeps one line with an ellipsis, as in C#. The centred message always wraps. No icon and
    no catalog key are added.
-3. `D-ui-compare-status-room`: the Compare panel leaves 40 DIP below it (C#: 8), so a one-line status pill does not cover the cell borders.
+3. `D-ui-compare-status-room`: the Compare panel leaves 40 DIP below it (C#: 8), so a one-line status pill does not cover the cell borders. Extended on
+   2026-12-08: the room follows the height of the status panel ([ADR](ADR-D-2026-12-08-ui-review-leftovers.md)), which replaces the two Compare consequences below.
 
 Not changed: the toolbar at the 320x240 minimum size (finding 79). The overlay is laid out in DIP, so 150 % and 200 % have the same proportions as 100 %; all four
 buttons are visible, nothing overlaps, and with auto-hide on the toolbar leaves when idle. A compact toolbar would need padding that depends on the client width,

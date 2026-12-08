@@ -177,6 +177,25 @@ fn overlay_model_centres_the_open_folder_hint_when_no_folder_is_open() {
 }
 
 #[test]
+fn overlay_model_empty_state_says_a_folder_or_photo_can_be_dropped() {
+    // New test (PARITY D-ui-empty-drop-hint, UI finding #81, Rust only): the catalog label, then the drop hint on its own line.
+    use pr_app::overlay::center_message::drop_hint;
+    let env = MainEnv::new();
+
+    let text = env.vm.overlay_model().center_message_text;
+
+    let lines: Vec<&str> = text.split('\n').collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(!lines[0].is_empty());
+    assert_eq!(lines[1], drop_hint("en"));
+    assert!(drop_hint("en").contains("drop"));
+    assert_ne!(drop_hint("vi"), drop_hint("en"));
+    assert_eq!(drop_hint("vi-VN"), drop_hint("vi"));
+    assert_eq!(drop_hint("VI"), drop_hint("vi"));
+    assert_eq!(drop_hint("de"), drop_hint("en"));
+}
+
+#[test]
 fn overlay_model_centres_a_message_while_no_image_is_on_screen_and_hides_it_when_one_is() {
     // New test (UI finding #6, Rust only): the message replaces the hint, and an image on screen hides it (the status line
     // carries the message then).

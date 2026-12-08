@@ -1389,3 +1389,19 @@ fn composer_device_lost_during_pending_upgrade_deadline_promotes_and_draws_the_u
     assert_eq!(rec.images()[0].0, upgrade.id());
     assert_eq!(order.rig.composer.promotion_count(), 1);
 }
+
+#[test]
+fn compare_panel_is_drawn_above_the_bottom_margin_the_window_sets() {
+    // new (PARITY D-ui-compare-status-room): the composer draws the panel with the room the window asked for.
+    let rig = Rig::new();
+    let input = compare_inputs(CompareFrame::empty(), ScalingQuality::Linear);
+    let lowest = |rig: &Rig| {
+        let (_, rec) = rig.draw(&input);
+        rec.fills().iter().map(|fill| fill.0.bottom()).fold(0.0, f64::max)
+    };
+    assert_eq!(lowest(&rig), client().height - 40.0);
+
+    rig.composer.set_compare_bottom_margin(90.0);
+
+    assert_eq!(lowest(&rig), client().height - 90.0);
+}

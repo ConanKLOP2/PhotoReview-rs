@@ -235,6 +235,19 @@ fn hit_test_with_compare_hides_only_inside_the_panel() {
 }
 
 #[test]
+fn a_taller_room_below_the_compare_panel_uncovers_more_of_the_bars() {
+    // new (PARITY D-ui-compare-status-room): the panel ends at 600 - margin, the bars below it answer.
+    let rig = ScrollBarRig::new();
+    rig.compare_visible.set(true);
+    let bars = rig.bars();
+    assert_eq!(bars.hit_test(pt(991.0, 520.0)), ScrollBarPart::None);
+
+    bars.set_compare_bottom_margin(100.0);
+
+    assert_eq!(bars.hit_test(pt(991.0, 520.0)), ScrollBarPart::TrackAfter);
+}
+
+#[test]
 fn hovered_thumb_axis_is_none_when_the_pointer_is_outside_the_window() {
     let rig = ScrollBarRig::new();
     let bars = rig.bars();

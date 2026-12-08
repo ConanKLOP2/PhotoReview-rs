@@ -84,6 +84,10 @@ pub trait ShellInputHost {
     fn is_fullscreen(&self) -> bool;
     /// C# `IsCompareVisible`.
     fn is_compare_visible(&self) -> bool;
+    /// Rust-only (P-493): the room below the compare panel on screen (`compare::layout::reserve_below`).
+    fn compare_bottom_margin(&self) -> f64 {
+        compare_layout::PANEL_BOTTOM_MARGIN
+    }
     /// C# `CurrentHasComparePair`.
     fn current_has_compare_pair(&self) -> bool;
     /// C# `CurrentHasCapturePair`.
@@ -1004,7 +1008,8 @@ impl InputCore {
         if self.deps.host.is_compare_visible() {
             // The press still does not reach the image (it is not consumed here, like before); a left press on a cell selects that cell for the file actions.
             if button == PointerButton::Left {
-                match compare_layout::hit_test(self.deps.window.client_size_dip(), point) {
+                let bottom = self.deps.host.compare_bottom_margin();
+                match compare_layout::hit_test_above(self.deps.window.client_size_dip(), point, bottom) {
                     Some(CompareSide::Left) => self.deps.host.select_compare_side(true),
                     Some(CompareSide::Right) => self.deps.host.select_compare_side(false),
                     None => {}
