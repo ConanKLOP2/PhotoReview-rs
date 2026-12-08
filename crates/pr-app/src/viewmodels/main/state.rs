@@ -818,6 +818,12 @@ pub struct MainViewModel {
     pub(super) instance_label: Option<String>,
     /// C# `_folderLoadEpoch` (08c range; held here because 08b reads it).
     pub(super) folder_load_epoch: i64,
+    /// Number of the last open request (see `on_ownership_decided`).
+    pub(super) open_requests: u64,
+    /// Highest request number whose load started.
+    pub(super) newest_loaded_request: u64,
+    /// The same, undo reopens excluded: they never supersede a user's open (R09).
+    pub(super) newest_loaded_open: u64,
     /// C# `_shownFolder`.
     pub(super) shown_folder: Option<String>,
     /// C# `FolderOwnership` property (Q-R18).
@@ -919,6 +925,9 @@ impl MainViewModel {
             skipped_entries: Vec::new(),
             instance_label: None,
             folder_load_epoch: 0,
+            open_requests: 0,
+            newest_loaded_request: 0,
+            newest_loaded_open: 0,
             shown_folder: None,
             folder_ownership: None,
             pending_open: None,

@@ -1138,6 +1138,135 @@ fn refusal_superseded_by_a_newer_open_writes_no_status() {
     );
 }
 
+// ---- two open requests before the first is answered (C#: the later request wins) ----------------------------------------------
+
+/// A window with ownership whose B and C (in this order of request) are both still waiting for `before_open`.
+fn two_pending_opens(decision_of_c: FolderOpenDecision) -> (MainEnv, Arc<RecordingOwnership>, String, String) {
+    let mut env = MainEnv::new();
+    let (b, _) = env.images("b", &["b1.jpg"]);
+    let (c, _) = env.images("c", &["c1.jpg", "c2.jpg"]);
+    let ownership = RecordingOwnership::new();
+    ownership.decide(&c, decision_of_c);
+    env.vm.set_folder_ownership(Some(ownership.clone()));
+    for folder in [&b, &c] {
+        env.vm
+            .open_folder(folder, None)
+            .unwrap_or_else(|error| panic!("open: {error}"));
+    }
+    (env, ownership, b, c)
+}
+
+/// Runs `before_open` job number `index` of the ones still queued and applies its answer (the scan jobs stay queued).
+fn answer(env: &mut MainEnv, index: usize) {
+    assert!(env.runner.run_at(index), "a negotiation is queued at {index}");
+    env.pump();
+}
+
+#[test]
+fn newer_open_replaces_an_older_one_that_answered_first() {
+    // New test (C#: `BeforeOpenAsync` completes synchronously, so the second `OpenFolderAsync` loads after the first)
+    let (mut env, ownership, b, c) = two_pending_opens(FolderOpenDecision::Proceed);
+
+    answer(&mut env, 0); // B
+    answer(&mut env, 0); // C
+    env.settle();
+
+    assert_eq!(env.vm.total_files(), 2, "the later request wins");
+    assert!(env.vm.folder_title().contains('c'), "{}", env.vm.folder_title());
+    let mut finished: Vec<String> = ownership.after_opens().into_iter().map(|(folder, _)| folder).collect();
+    finished.sort();
+    assert_eq!(
+        finished,
+        vec![b, c],
+        "one AfterOpen per granted open: no claim is left pending"
+    );
+}
+
+#[test]
+fn newer_open_replaces_an_older_one_whose_load_already_finished() {
+    // New test (the same, with B completely loaded before C answers)
+    let (mut env, _ownership, _b, _c) = two_pending_opens(FolderOpenDecision::Proceed);
+
+    assert!(env.runner.run_at(0));
+    env.settle_holding("B to load", &["folder-ownership"], |_| false);
+    assert_eq!(env.vm.total_files(), 1);
+    env.settle();
+
+    assert_eq!(env.vm.total_files(), 2);
+}
+
+#[test]
+fn startup_command_line_open_followed_by_a_forwarded_one_shows_the_forwarded_folder() {
+    // New test (`ShellStartup::phase_two`: `open_initial` then the pending forwarded request, both before any pump)
+    let mut env = MainEnv::new();
+    let (_, command_line) = env.images("b", &["b1.jpg"]);
+    let (_, forwarded) = env.images("c", &["c1.jpg", "c2.jpg"]);
+    env.vm.set_folder_ownership(Some(RecordingOwnership::new()));
+
+    env.vm.open_path(&command_line[0]);
+    env.vm.open_path(&forwarded[1]);
+    answer(&mut env, 0);
+    env.settle();
+
+    assert_eq!(env.vm.total_files(), 2);
+    assert_eq!(
+        env.vm.catalog().current().map(|entry| MainEnv::leaf(entry.path())),
+        Some("c2.jpg".to_owned())
+    );
+}
+
+#[test]
+fn older_open_loads_and_the_later_forward_or_refusal_is_reported_afterwards() {
+    // New test (C#: the older open loads synchronously, the newer one writes its status when its forward returns)
+    for (decision, key) in [
+        (
+            FolderOpenDecision::ForwardedToOtherInstance,
+            "status.folderOpenedInOtherWindow",
+        ),
+        (
+            FolderOpenDecision::OwnedByOtherInstance,
+            "status.folderOpenInOtherWindowNoResponse",
+        ),
+    ] {
+        let (mut env, ownership, b, _c) = two_pending_opens(decision);
+
+        assert!(env.runner.run_at(0));
+        env.settle_holding("B to load", &["folder-ownership"], |_| false);
+        env.settle();
+
+        assert_eq!(env.vm.total_files(), 1, "{decision:?}");
+        assert_eq!(
+            env.vm.status_text(),
+            env.text_with(key, &[LocArg::new("folder", "c")]),
+            "{decision:?}"
+        );
+        assert_eq!(
+            env.vm.overlay_model().status_is_error,
+            decision == FolderOpenDecision::OwnedByOtherInstance,
+            "{decision:?}"
+        );
+        assert_eq!(ownership.after_opens(), vec![(b.clone(), Some(b))], "{decision:?}");
+    }
+}
+
+#[test]
+fn older_open_loads_when_the_newer_forward_or_refusal_answered_first() {
+    // New test (the newer request never loads, so it must not take the older one down with it)
+    for decision in [
+        FolderOpenDecision::ForwardedToOtherInstance,
+        FolderOpenDecision::OwnedByOtherInstance,
+    ] {
+        let (mut env, ownership, b, _c) = two_pending_opens(decision);
+
+        answer(&mut env, 1);
+        answer(&mut env, 0);
+        env.settle();
+
+        assert_eq!(env.vm.total_files(), 1, "{decision:?}");
+        assert_eq!(ownership.after_opens(), vec![(b.clone(), Some(b))], "{decision:?}");
+    }
+}
+
 #[test]
 fn superseded_pending_open_is_finished_once_with_one_after_open() {
     // New test (note 5: exactly one AfterOpen per started open, also for the open a newer load supersedes)

@@ -30,11 +30,12 @@ use pr_app::viewmodels::format::status;
 use pr_app::viewmodels::main::{ExternalEditorFailure, ExternalEditorLauncher, MainProperty};
 use pr_app::viewmodels::viewer_state::{ACTUAL_SIZE_ZOOM, ViewerProperty};
 use pr_app::viewport::fit::ZoomDetailRefreshResult;
+use pr_core::instance::ownership::FolderOpenDecision;
 use pr_core::model::ScalingQuality;
 use pr_core::settings::app_settings::AppSettings;
 use pr_core::settings::shortcuts::ReviewAction;
 use pr_l10n::template::LocArg;
-use support::main_env::{EnvOptions, MainEnv, en_with, update_settings};
+use support::main_env::{EnvOptions, MainEnv, RecordingOwnership, en_with, update_settings};
 use support::presenter_fakes::FormatFixture;
 use support::preview_fakes::{SizedDecoder, lock};
 
@@ -1034,6 +1035,71 @@ fn undo_reopen_is_dropped_when_the_user_opened_another_folder_during_a_move_undo
     assert_eq!(env.vm.session().map(|session| session.folder.clone()), Some(folder_c));
     assert_eq!(env.vm.catalog().paths().to_vec(), files_c);
     assert!(!env.vm.is_file_action_in_progress());
+}
+
+/// An undo of a move from album A is running while the user asks for folder C; returns once both `before_open` jobs are queued:
+/// index 0 = the user's C, index 1 = the undo's reopen of A.
+fn user_open_and_undo_reopen_both_negotiating(
+    env: &mut MainEnv,
+    decision_of_c: FolderOpenDecision,
+) -> (String, Vec<String>) {
+    let (_, _) = album(env, "undo_negotiate_a", &["1.jpg", "2.jpg"]);
+    let (folder_b, _) = env.images("undo_negotiate_b", &["y.jpg"]);
+    let (folder_c, files_c) = env.images("undo_negotiate_c", &["x.jpg"]);
+    env.vm.run_action(0);
+    env.settle();
+    env.open(&folder_b);
+    let ownership = RecordingOwnership::new();
+    ownership.decide(&folder_c, decision_of_c);
+    env.vm.set_folder_ownership(Some(ownership));
+    env.vm.undo();
+    in_flight(env);
+    env.vm
+        .open_folder(&folder_c, None)
+        .unwrap_or_else(|error| panic!("open: {error}"));
+    env.settle_holding("the undo's reopen to be requested", &["folder-ownership"], |env| {
+        env.runner.count_of("folder-ownership") == 2
+    });
+    (folder_c, files_c)
+}
+
+#[test]
+fn undo_reopen_never_beats_a_user_open_that_was_still_negotiating() {
+    // New test (R09 with ownership: C# loads C synchronously, so the undo's reopen is dropped by `requiredEpoch`)
+    for reopen_first in [false, true] {
+        let mut env = MainEnv::new();
+        let (folder_c, files_c) = user_open_and_undo_reopen_both_negotiating(&mut env, FolderOpenDecision::Proceed);
+
+        assert!(env.runner.run_at(usize::from(reopen_first)));
+        env.pump();
+        env.settle();
+
+        assert_eq!(
+            env.vm.session().map(|session| session.folder.clone()),
+            Some(folder_c),
+            "reopen first: {reopen_first}"
+        );
+        assert_eq!(env.vm.catalog().paths().to_vec(), files_c);
+        assert!(!env.vm.is_file_action_in_progress());
+    }
+}
+
+#[test]
+fn forwarded_user_open_answered_after_the_undo_reopen_loaded_writes_no_status() {
+    // New test (C#: the forward is asynchronous, the reopen loads meanwhile and owns the status line)
+    let mut env = MainEnv::new();
+    let (_, _) = user_open_and_undo_reopen_both_negotiating(&mut env, FolderOpenDecision::ForwardedToOtherInstance);
+
+    assert!(env.runner.run_at(1));
+    env.settle_holding("A to load", &["folder-ownership"], |_| false);
+    env.settle();
+
+    let forwarded = env.text_with(
+        "status.folderOpenedInOtherWindow",
+        &[LocArg::new("folder", "undo_negotiate_c")],
+    );
+    assert_ne!(env.vm.status_text(), forwarded);
+    assert_eq!(env.vm.total_files(), 2, "the undo's folder is shown");
 }
 
 #[test]

@@ -78,8 +78,10 @@ pub(super) struct PendingOpen {
 pub struct OwnershipRequest {
     pub folder: String,
     pub initial_path: Option<String>,
-    /// C# `epochAtRequest = _folderLoadEpoch` read before the negotiation.
+    /// C# `epochAtRequest = _folderLoadEpoch` read before the negotiation. Decides only `UndoReopen` (R09).
     pub epoch_at_request: i64,
+    /// Order of the open requests (1, 2, ...): decides which of two negotiating requests is the later one.
+    pub number: u64,
     pub purpose: OpenPurpose,
 }
 
@@ -208,14 +210,17 @@ impl MainViewModel {
         if required_epoch.is_some_and(|required| required != self.folder_load_epoch) {
             return Ok(self.complete_without_load(folder, purpose));
         }
+        self.open_requests += 1;
+        let number = self.open_requests;
         let Some(ownership) = self.folder_ownership.clone() else {
-            return Ok(self.start_load(folder, initial_path, purpose));
+            return Ok(self.start_load(folder, initial_path, purpose, number));
         };
         // R14: read BEFORE the negotiation is submitted, compared with `!=` when it comes back.
         let request = OwnershipRequest {
             folder: folder.to_owned(),
             initial_path: initial_path.map(str::to_owned),
             epoch_at_request: self.folder_load_epoch,
+            number,
             purpose,
         };
         let inbox = self.inbox.clone();
@@ -235,10 +240,16 @@ impl MainViewModel {
     }
 
     /// Continuation after the ownership negotiation (C# lines 399 to 419), UI thread. A worker `Err` (canceled / invalid folder) is
-    /// logged and completes the open with `None`. Otherwise `superseded = epoch_at_request != folder_load_epoch`:
-    /// - `is_closed`, or (`superseded` and `Proceed`): when `Proceed`, `ownership.after_open(folder, shown_folder)` (the AfterOpen
+    /// logged and completes the open with `None`.
+    ///
+    /// C# `BeforeOpenAsync` usually completes synchronously, so there a later request loads after (and over) an earlier one. Here
+    /// both negotiate on workers and their epochs are equal, so "superseded" is decided by the request numbers: a `Proceed` is
+    /// dropped when a LATER request (not an undo reopen) already loaded; a refusal writes no status when any later request
+    /// already loaded. An older load never supersedes a later request. `UndoReopen` keeps the C# epoch rule (R09): any load since
+    /// the request supersedes it, and its own load never supersedes a user's request.
+    /// - `is_closed`, or (superseded and `Proceed`): when `Proceed`, `ownership.after_open(folder, shown_folder)` (the AfterOpen
     ///   contract of a granted open); the open completes with `None`;
-    /// - not `Proceed`: when `superseded` complete with `None` (the newer open owns the status line); else the event status becomes
+    /// - not `Proceed`: when superseded complete with `None` (the newer open owns the status line); else the event status becomes
     ///   `status.folderOpenedInOtherWindow` (`ForwardedToOtherInstance`) or `status.folderOpenInOtherWindowNoResponse` (`OwnedByOtherInstance`)
     ///   with `{folder}` = the folder's last path segment, `notify_navigation_state_changed()`, complete with `None`;
     /// - `Proceed` and not superseded: `start_load`.
@@ -252,6 +263,7 @@ impl MainViewModel {
             folder,
             initial_path,
             epoch_at_request,
+            number,
             purpose,
         } = request;
         let decision = match result {
@@ -261,8 +273,14 @@ impl MainViewModel {
                 return self.complete_without_load(&folder, purpose);
             }
         };
-        let superseded = epoch_at_request != self.folder_load_epoch;
         let proceed = decision == FolderOpenDecision::Proceed;
+        let superseded = if matches!(purpose, OpenPurpose::UndoReopen { .. }) {
+            epoch_at_request != self.folder_load_epoch
+        } else if proceed {
+            self.newest_loaded_open > number
+        } else {
+            self.newest_loaded_request > number
+        };
         if self.is_closed || (superseded && proceed) {
             // The window closed (or the user opened another folder, R09) while ownership was being negotiated: do not load.
             // Keep the AfterOpen contract for a granted open.
@@ -296,7 +314,7 @@ impl MainViewModel {
             changes.merge(self.complete_without_load(&folder, purpose));
             return changes;
         }
-        self.start_load(&folder, initial_path.as_deref(), purpose)
+        self.start_load(&folder, initial_path.as_deref(), purpose, number)
     }
 
     /// C# lines 421 to 436: `folder_load_epoch += 1` (this is the open's epoch), event status cleared, `presenter.reset_file_identity()`,
@@ -304,9 +322,19 @@ impl MainViewModel {
     /// `pending_open` completes right after this call, as `None`-less "finished"). A `FolderLoadError` from `load` is logged and the
     /// open completes with `None`. The recorded sink calls are replayed (`apply_sink_actions`). A `Finished` step completes the
     /// open now with `Some(epoch)`; `Pending` stores the [`PendingOpen`].
-    pub(super) fn start_load(&mut self, folder: &str, initial_path: Option<&str>, purpose: OpenPurpose) -> ChangeSet {
+    pub(super) fn start_load(
+        &mut self,
+        folder: &str,
+        initial_path: Option<&str>,
+        purpose: OpenPurpose,
+        number: u64,
+    ) -> ChangeSet {
         self.folder_load_epoch += 1;
         let epoch = self.folder_load_epoch;
+        self.newest_loaded_request = self.newest_loaded_request.max(number);
+        if !matches!(purpose, OpenPurpose::UndoReopen { .. }) {
+            self.newest_loaded_open = self.newest_loaded_open.max(number);
+        }
         self.event_status = EventStatus::default();
         self.folder_open_error.clear(); // UI finding #45: the sticky failure ends when the next open starts
         // feat/image-crossfade: the new folder's first image must never fade in from whatever the previous folder left on screen.
