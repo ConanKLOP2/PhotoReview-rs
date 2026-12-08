@@ -1251,10 +1251,17 @@ fn older_open_loads_and_the_later_forward_or_refusal_is_reported_afterwards() {
 
 #[test]
 fn older_open_loads_when_the_newer_forward_or_refusal_answered_first() {
-    // New test (the newer request never loads, so it must not take the older one down with it)
-    for decision in [
-        FolderOpenDecision::ForwardedToOtherInstance,
-        FolderOpenDecision::OwnedByOtherInstance,
+    // New test (the newer request never loads, so it must not take the older one down with it, and its message survives the
+    // older load: in C# the older open loaded first and the newer one wrote its status afterwards)
+    for (decision, key) in [
+        (
+            FolderOpenDecision::ForwardedToOtherInstance,
+            "status.folderOpenedInOtherWindow",
+        ),
+        (
+            FolderOpenDecision::OwnedByOtherInstance,
+            "status.folderOpenInOtherWindowNoResponse",
+        ),
     ] {
         let (mut env, ownership, b, _c) = two_pending_opens(decision);
 
@@ -1263,7 +1270,67 @@ fn older_open_loads_when_the_newer_forward_or_refusal_answered_first() {
         env.settle();
 
         assert_eq!(env.vm.total_files(), 1, "{decision:?}");
+        assert_eq!(
+            env.vm.status_text(),
+            env.text_with(key, &[LocArg::new("folder", "c")]),
+            "{decision:?}"
+        );
+        assert_eq!(
+            env.vm.overlay_model().status_is_error,
+            decision == FolderOpenDecision::OwnedByOtherInstance,
+            "{decision:?}"
+        );
         assert_eq!(ownership.after_opens(), vec![(b.clone(), Some(b))], "{decision:?}");
+    }
+}
+
+#[test]
+fn a_forward_message_is_not_written_again_by_an_open_requested_after_it() {
+    // New test (only a load of an EARLIER request repeats the message)
+    let (mut env, _ownership, b, _c) = two_pending_opens(FolderOpenDecision::ForwardedToOtherInstance);
+    answer(&mut env, 1);
+    answer(&mut env, 0);
+    env.settle();
+
+    env.open(&b);
+
+    assert_ne!(
+        env.vm.status_text(),
+        env.text_with("status.folderOpenedInOtherWindow", &[LocArg::new("folder", "c")])
+    );
+}
+
+#[test]
+fn sibling_result_never_beats_a_user_open_that_is_still_negotiating() {
+    // New test (C#: the user's open loaded synchronously, so the sibling search result is stale)
+    for sibling_first in [false, true] {
+        let mut env = MainEnv::new();
+        let parent = env.folder("sibling_negotiate");
+        let one = Path::new(&parent).join("one");
+        let two = Path::new(&parent).join("two");
+        for folder in [&one, &two] {
+            std::fs::create_dir_all(folder).unwrap_or_else(|error| panic!("create: {error}"));
+            env.add_image(&folder.to_string_lossy(), "pic.jpg");
+        }
+        let (c, _) = env.images("sibling_user", &["x.jpg"]);
+        env.open(&one.to_string_lossy());
+        env.vm.set_folder_ownership(Some(RecordingOwnership::new()));
+        env.vm
+            .navigate_sibling_folder(1)
+            .unwrap_or_else(|error| panic!("navigate: {error}"));
+        env.vm
+            .open_folder(&c, None)
+            .unwrap_or_else(|error| panic!("open: {error}"));
+        assert!(env.runner.run_tagged("sibling-folder-search"));
+        env.pump();
+        assert_eq!(env.runner.count_of("folder-ownership"), 2);
+
+        // Queue: the user's C, then the sibling.
+        answer(&mut env, usize::from(sibling_first));
+        env.settle_holding("the first answer to load", &["folder-ownership"], |_| false);
+        env.settle();
+
+        assert_eq!(env.names(), vec!["x.jpg"], "sibling first: {sibling_first}");
     }
 }
 

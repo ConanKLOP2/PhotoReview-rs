@@ -426,7 +426,7 @@ impl MainViewModel {
     ///   `controller_present_outstanding = true`. `UpdateSessionPath` (line 1264): when a session exists, `current_path = path`,
     ///   `updated_utc = now`, `persist_session()`. `NavigationStateChanged`: `notify_navigation_state_changed()`.
     /// - `JournalNotSaved` (Rust only, UI finding 101): sets `journal_warning`.
-    /// - `OpenFolder`: `open_folder(folder, initial_path)`. `ReloadFolder`: `open_folder_core(folder, None, None, OpenPurpose::DuplicateReload)`.
+    /// - `OpenFolder` (only the sibling navigator records it): `open_folder_core(.., OpenPurpose::Automatic)`. `ReloadFolder`: `open_folder_core(folder, None, None, OpenPurpose::DuplicateReload)`.
     pub(super) fn apply_sink_action(&mut self, action: SinkAction) -> ChangeSet {
         let mut result = ChangeSet::default();
         match action {
@@ -568,11 +568,12 @@ impl MainViewModel {
             SinkAction::NavigationStateChanged => {
                 result.merge(self.notify_navigation_state_changed());
             }
-            SinkAction::OpenFolder { folder, initial_path } => match self.open_folder(&folder, initial_path.as_deref())
-            {
-                Ok(changes) => result.merge(changes),
-                Err(error) => self.log.error("A requested folder open failed", Some(&error)),
-            },
+            SinkAction::OpenFolder { folder, initial_path } => {
+                match self.open_folder_core(&folder, initial_path.as_deref(), None, OpenPurpose::Automatic) {
+                    Ok(changes) => result.merge(changes),
+                    Err(error) => self.log.error("A requested folder open failed", Some(&error)),
+                }
+            }
             SinkAction::ReloadFolder { folder } => {
                 match self.open_folder_core(&folder, None, None, OpenPurpose::DuplicateReload) {
                     Ok(changes) => result.merge(changes),

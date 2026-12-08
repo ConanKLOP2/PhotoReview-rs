@@ -2401,6 +2401,52 @@ fn remove_duplicates_recycles_the_numbered_copy_and_reloads() {
 }
 
 #[test]
+fn duplicate_reload_never_beats_a_user_open_and_reports_the_batch_late() {
+    // New test (C#: the user's open loads over the reload, or the batch finds its folder already left; either way the new folder
+    // is shown and the batch result is never written as its own status)
+    for reload_first in [false, true] {
+        let mut env = MainEnv::new();
+        let paths = duplicate_album(&mut env, "dup_negotiate", &["photo.png", "photo (1).png"]);
+        let (folder_c, files_c) = env.images("dup_negotiate_c", &["x.jpg"]);
+        env.vm.set_folder_ownership(Some(RecordingOwnership::new()));
+        env.vm.remove_duplicates(true);
+        env.settle_holding("the batch to be in flight", &["FileAction"], |env| {
+            env.runner.count_of("FileAction") > 0
+        });
+        env.vm
+            .open_folder(&folder_c, None)
+            .unwrap_or_else(|error| panic!("open: {error}"));
+        env.settle_holding("the reload to be requested", &["folder-ownership"], |env| {
+            env.runner.count_of("folder-ownership") == 2
+        });
+
+        // Queue: the user's C, then the reload of the album.
+        assert!(env.runner.run_at(usize::from(reload_first)));
+        env.settle_holding("the first answer to load", &["folder-ownership"], |_| false);
+        env.settle();
+
+        assert_eq!(env.bin.recycled(), vec![paths[1].clone()]);
+        assert_eq!(
+            env.vm.catalog().paths().to_vec(),
+            files_c,
+            "reload first: {reload_first}"
+        );
+        let batch_done = status::batch_done(1, 0, &FormatFixture::new().ctx());
+        assert_ne!(env.vm.status_text(), batch_done, "reload first: {reload_first}");
+        if !reload_first {
+            assert_eq!(
+                env.vm.status_text(),
+                env.text_with(
+                    "status.lateBatchRecycled",
+                    &[LocArg::new("done", 1), LocArg::new("failed", 0)]
+                )
+            );
+        }
+        assert!(!env.vm.is_file_action_in_progress());
+    }
+}
+
+#[test]
 fn remove_duplicates_holds_the_gate_while_the_review_is_open() {
     // C#: AdvancedTests.RemoveDuplicatesAsync_HoldsFileActionGate_WhileReviewIsOpen (R2-F-20; the hook cannot call the view model, so it
     // asks the gate itself: a second cleanup / a recycle during the review hit the same gate and are refused)

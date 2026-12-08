@@ -53,8 +53,11 @@ impl std::error::Error for OpenFolderError {}
 /// Who started an open, i.e. what the C# caller did with the `long?` epoch that `OpenFolderCoreAsync` returned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenPurpose {
-    /// `OpenFolderAsync`, drop, command line, sibling navigation: the result is ignored.
+    /// `OpenFolderAsync`, drop, command line, pipe, folder picker: the result is ignored.
     User,
+    /// An open the program issues by itself (the result of a sibling search, the reload after a settings change). Like every
+    /// purpose but `User` it never supersedes a user's open and is dropped when any load started since it was requested.
+    Automatic,
     /// Undo reopening the source folder (`UndoCoreAsync`): when the open loaded and no other load started since, a non-empty
     /// `error_message` of the undo is put back as the status (the reload wrote its own).
     UndoReopen { error_message: Option<String> },
@@ -68,6 +71,8 @@ pub enum OpenPurpose {
 pub(super) struct PendingOpen {
     /// C# `loadEpoch` of this open.
     pub epoch: i64,
+    /// [`OwnershipRequest::number`] of this open (0 when nothing was loaded).
+    pub number: u64,
     /// The folder as passed to the open (C# `folder`, for `ownership.AfterOpen`).
     pub folder: String,
     pub purpose: OpenPurpose,
@@ -78,7 +83,7 @@ pub(super) struct PendingOpen {
 pub struct OwnershipRequest {
     pub folder: String,
     pub initial_path: Option<String>,
-    /// C# `epochAtRequest = _folderLoadEpoch` read before the negotiation. Decides only `UndoReopen` (R09).
+    /// C# `epochAtRequest = _folderLoadEpoch` read before the negotiation. Decides every purpose but `User` (R09).
     pub epoch_at_request: i64,
     /// Order of the open requests (1, 2, ...): decides which of two negotiating requests is the later one.
     pub number: u64,
@@ -243,12 +248,16 @@ impl MainViewModel {
     /// logged and completes the open with `None`.
     ///
     /// C# `BeforeOpenAsync` usually completes synchronously, so there a later request loads after (and over) an earlier one. Here
-    /// both negotiate on workers and their epochs are equal, so "superseded" is decided by the request numbers: a `Proceed` is
-    /// dropped when a LATER request (not an undo reopen) already loaded; a refusal writes no status when any later request
-    /// already loaded. An older load never supersedes a later request. `UndoReopen` keeps the C# epoch rule (R09): any load since
-    /// the request supersedes it, and its own load never supersedes a user's request.
+    /// both negotiate on workers and their epochs are equal, so for a `User` open "superseded" is decided by the request numbers:
+    /// a `Proceed` is dropped when a LATER `User` request already loaded; a refusal writes no status when any later request
+    /// already loaded. An older load never supersedes a later request. Every other purpose keeps the C# epoch rule (R09): any load
+    /// since the request supersedes it, and its own load never supersedes a user's request (in C# the user's open has already
+    /// loaded when the program issues its own).
+    /// A refusal / forward status is also remembered (`open_notice`): a load of an EARLIER request that answers afterwards writes
+    /// it again when it finishes, as in C# where that load ran first.
     /// - `is_closed`, or (superseded and `Proceed`): when `Proceed`, `ownership.after_open(folder, shown_folder)` (the AfterOpen
-    ///   contract of a granted open); the open completes with `None`;
+    ///   contract of a granted open); the open completes with `None`, except that a superseded `DuplicateReload` reports
+    ///   `still_current = false` (the batch result is shown late, never as the new folder's own status);
     /// - not `Proceed`: when superseded complete with `None` (the newer open owns the status line); else the event status becomes
     ///   `status.folderOpenedInOtherWindow` (`ForwardedToOtherInstance`) or `status.folderOpenInOtherWindowNoResponse` (`OwnedByOtherInstance`)
     ///   with `{folder}` = the folder's last path segment, `notify_navigation_state_changed()`, complete with `None`;
@@ -274,7 +283,7 @@ impl MainViewModel {
             }
         };
         let proceed = decision == FolderOpenDecision::Proceed;
-        let superseded = if matches!(purpose, OpenPurpose::UndoReopen { .. }) {
+        let superseded = if purpose != OpenPurpose::User {
             epoch_at_request != self.folder_load_epoch
         } else if proceed {
             self.newest_loaded_open > number
@@ -286,6 +295,9 @@ impl MainViewModel {
             // Keep the AfterOpen contract for a granted open.
             if proceed {
                 self.after_open(&folder);
+            }
+            if !self.is_closed && purpose == OpenPurpose::DuplicateReload {
+                return self.on_duplicate_reload_finished(false);
             }
             return self.complete_without_load(&folder, purpose);
         }
@@ -305,11 +317,17 @@ impl MainViewModel {
                     .format_with(key, &[LocArg::new("folder", name.as_str())], ctx.numbers)
             });
             // No answer from the other window is a failure; a forwarded open is not.
-            let mut changes = if decision == FolderOpenDecision::ForwardedToOtherInstance {
-                self.set_status_text(&text)
+            let notice = if decision == FolderOpenDecision::ForwardedToOtherInstance {
+                EventStatus::info(text)
             } else {
-                self.set_failure_status(&text)
+                EventStatus::failure(text)
             };
+            let mut changes = if notice.failed {
+                self.set_failure_status(&notice.text)
+            } else {
+                self.set_status_text(&notice.text)
+            };
+            self.open_notice = Some((number, notice));
             changes.merge(self.notify_navigation_state_changed());
             changes.merge(self.complete_without_load(&folder, purpose));
             return changes;
@@ -332,7 +350,7 @@ impl MainViewModel {
         self.folder_load_epoch += 1;
         let epoch = self.folder_load_epoch;
         self.newest_loaded_request = self.newest_loaded_request.max(number);
-        if !matches!(purpose, OpenPurpose::UndoReopen { .. }) {
+        if purpose == OpenPurpose::User {
             self.newest_loaded_open = self.newest_loaded_open.max(number);
         }
         self.event_status = EventStatus::default();
@@ -343,6 +361,7 @@ impl MainViewModel {
         let superseded = self.pending_open.take();
         let open = PendingOpen {
             epoch,
+            number,
             folder: folder.to_owned(),
             purpose,
         };
@@ -389,6 +408,7 @@ impl MainViewModel {
         self.finish_open(
             PendingOpen {
                 epoch: 0,
+                number: 0,
                 folder: folder.to_owned(),
                 purpose,
             },
@@ -403,8 +423,9 @@ impl MainViewModel {
         }
     }
 
-    /// C# `finally { ownership?.AfterOpen(folder, _shownFolder) }`, then `NotifyNavigationStateChanged()`, then the `purpose`
-    /// follow-up: `User` nothing; `UndoReopen`: `epoch == Some(folder_load_epoch)` and a non-empty `error_message` -> the event status is
+    /// C# `finally { ownership?.AfterOpen(folder, _shownFolder) }`, then `NotifyNavigationStateChanged()`, then (for the load that
+    /// is still the current one) the `open_notice` of a later request is written again, then the `purpose`
+    /// follow-up: `User` and `Automatic` nothing; `UndoReopen`: `epoch == Some(folder_load_epoch)` and a non-empty `error_message` -> the event status is
     /// set to it; `DuplicateReload`: `duplicate_controller.on_reload_finished(cx, epoch.is_none() || epoch == Some(folder_load_epoch))`.
     /// `epoch` is `None` when nothing was loaded (closed window, forwarded, refused, superseded while negotiating): then neither the
     /// `finally` nor the notification of a started load runs, only the follow-up.
@@ -414,8 +435,18 @@ impl MainViewModel {
             self.after_open(&open.folder);
             result.merge(self.notify_navigation_state_changed());
         }
+        if epoch == Some(self.folder_load_epoch)
+            && let Some((number, notice)) = self.open_notice.clone()
+            && number > open.number
+        {
+            result.merge(if notice.failed {
+                self.set_failure_status(&notice.text)
+            } else {
+                self.set_status_text(&notice.text)
+            });
+        }
         match open.purpose {
-            OpenPurpose::User => {}
+            OpenPurpose::User | OpenPurpose::Automatic => {}
             OpenPurpose::UndoReopen { error_message } => {
                 result.merge(self.on_undo_reopen_finished(epoch, error_message));
             }
