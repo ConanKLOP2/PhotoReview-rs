@@ -10,6 +10,7 @@ use pr_core::model::TitleBarFields;
 use pr_core::text::dotnet_path::{get_file_name, trim_ending_directory_separator};
 use pr_l10n::template::LocArg;
 
+use super::navigation::OpenPurpose;
 use super::state::{ChangeSet, MainEvent, MainProperty, MainViewModel};
 use crate::coordinators::presenter::state::PresentRequest;
 use crate::viewmodels::format::settings_reload_path::choose_reload_path;
@@ -158,7 +159,7 @@ impl MainViewModel {
     /// The code after the C# `while (IsHeld) await WhenReleasedAsync()` loop: when the gate is held again, wait again (the loop). Else, read AFTER
     /// the wait: `is_closed` or an empty session folder -> stop; `initial = choose_reload_path(presented_path_of_current_entry(), current
     /// entry's capture group, current entry's path, store.raw_support_enabled, store.raw_pair_mode)` (the STORE values) and
-    /// `open_folder(session folder, initial)`. A failure is logged `Reloading the folder after a settings change failed`.
+    /// `open_folder_core(session folder, initial, OpenPurpose::Automatic)`. A failure is logged `Reloading the folder after a settings change failed`.
     pub(super) fn continue_settings_reload(&mut self) -> ChangeSet {
         // The C# `while (IsHeld) await WhenReleasedAsync()` loop: held again (a newer action started meanwhile) -> wait again.
         if self.file_action_gate.is_held() {
@@ -188,7 +189,7 @@ impl MainViewModel {
             settings.raw_pair_mode,
         )
         .map(str::to_owned);
-        match self.open_folder(&folder, initial_path.as_deref()) {
+        match self.open_folder_core(&folder, initial_path.as_deref(), None, OpenPurpose::Automatic) {
             Ok(changes) => changes,
             Err(error) => {
                 self.log

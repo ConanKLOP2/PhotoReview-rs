@@ -30,11 +30,12 @@ use pr_app::viewmodels::format::status;
 use pr_app::viewmodels::main::{ExternalEditorFailure, ExternalEditorLauncher, MainProperty};
 use pr_app::viewmodels::viewer_state::{ACTUAL_SIZE_ZOOM, ViewerProperty};
 use pr_app::viewport::fit::ZoomDetailRefreshResult;
+use pr_core::instance::ownership::FolderOpenDecision;
 use pr_core::model::ScalingQuality;
 use pr_core::settings::app_settings::AppSettings;
 use pr_core::settings::shortcuts::ReviewAction;
 use pr_l10n::template::LocArg;
-use support::main_env::{EnvOptions, MainEnv, en_with, update_settings};
+use support::main_env::{EnvOptions, MainEnv, RecordingOwnership, en_with, update_settings};
 use support::presenter_fakes::FormatFixture;
 use support::preview_fakes::{SizedDecoder, lock};
 
@@ -1034,6 +1035,71 @@ fn undo_reopen_is_dropped_when_the_user_opened_another_folder_during_a_move_undo
     assert_eq!(env.vm.session().map(|session| session.folder.clone()), Some(folder_c));
     assert_eq!(env.vm.catalog().paths().to_vec(), files_c);
     assert!(!env.vm.is_file_action_in_progress());
+}
+
+/// An undo of a move from album A is running while the user asks for folder C; returns once both `before_open` jobs are queued:
+/// index 0 = the user's C, index 1 = the undo's reopen of A.
+fn user_open_and_undo_reopen_both_negotiating(
+    env: &mut MainEnv,
+    decision_of_c: FolderOpenDecision,
+) -> (String, Vec<String>) {
+    let (_, _) = album(env, "undo_negotiate_a", &["1.jpg", "2.jpg"]);
+    let (folder_b, _) = env.images("undo_negotiate_b", &["y.jpg"]);
+    let (folder_c, files_c) = env.images("undo_negotiate_c", &["x.jpg"]);
+    env.vm.run_action(0);
+    env.settle();
+    env.open(&folder_b);
+    let ownership = RecordingOwnership::new();
+    ownership.decide(&folder_c, decision_of_c);
+    env.vm.set_folder_ownership(Some(ownership));
+    env.vm.undo();
+    in_flight(env);
+    env.vm
+        .open_folder(&folder_c, None)
+        .unwrap_or_else(|error| panic!("open: {error}"));
+    env.settle_holding("the undo's reopen to be requested", &["folder-ownership"], |env| {
+        env.runner.count_of("folder-ownership") == 2
+    });
+    (folder_c, files_c)
+}
+
+#[test]
+fn undo_reopen_never_beats_a_user_open_that_was_still_negotiating() {
+    // New test (R09 with ownership: C# loads C synchronously, so the undo's reopen is dropped by `requiredEpoch`)
+    for reopen_first in [false, true] {
+        let mut env = MainEnv::new();
+        let (folder_c, files_c) = user_open_and_undo_reopen_both_negotiating(&mut env, FolderOpenDecision::Proceed);
+
+        assert!(env.runner.run_at(usize::from(reopen_first)));
+        env.pump();
+        env.settle();
+
+        assert_eq!(
+            env.vm.session().map(|session| session.folder.clone()),
+            Some(folder_c),
+            "reopen first: {reopen_first}"
+        );
+        assert_eq!(env.vm.catalog().paths().to_vec(), files_c);
+        assert!(!env.vm.is_file_action_in_progress());
+    }
+}
+
+#[test]
+fn forwarded_user_open_answered_after_the_undo_reopen_loaded_writes_no_status() {
+    // New test (C#: the forward is asynchronous, the reopen loads meanwhile and owns the status line)
+    let mut env = MainEnv::new();
+    let (_, _) = user_open_and_undo_reopen_both_negotiating(&mut env, FolderOpenDecision::ForwardedToOtherInstance);
+
+    assert!(env.runner.run_at(1));
+    env.settle_holding("A to load", &["folder-ownership"], |_| false);
+    env.settle();
+
+    let forwarded = env.text_with(
+        "status.folderOpenedInOtherWindow",
+        &[LocArg::new("folder", "undo_negotiate_c")],
+    );
+    assert_ne!(env.vm.status_text(), forwarded);
+    assert_eq!(env.vm.total_files(), 2, "the undo's folder is shown");
 }
 
 #[test]
@@ -2331,6 +2397,89 @@ fn remove_duplicates_recycles_the_numbered_copy_and_reloads() {
         status::batch_done(1, 0, &fixture.ctx()),
         "set after the reload, which clears the status line"
     );
+    assert!(!env.vm.is_file_action_in_progress());
+}
+
+#[test]
+fn duplicate_reload_never_beats_a_user_open_and_reports_the_batch_late() {
+    // New test (C#: the user's open loads over the reload, or the batch finds its folder already left; either way the new folder
+    // is shown and the batch result is never written as its own status)
+    for reload_first in [false, true] {
+        let mut env = MainEnv::new();
+        let paths = duplicate_album(&mut env, "dup_negotiate", &["photo.png", "photo (1).png"]);
+        let (folder_c, files_c) = env.images("dup_negotiate_c", &["x.jpg"]);
+        env.vm.set_folder_ownership(Some(RecordingOwnership::new()));
+        env.vm.remove_duplicates(true);
+        env.settle_holding("the batch to be in flight", &["FileAction"], |env| {
+            env.runner.count_of("FileAction") > 0
+        });
+        env.vm
+            .open_folder(&folder_c, None)
+            .unwrap_or_else(|error| panic!("open: {error}"));
+        env.settle_holding("the reload to be requested", &["folder-ownership"], |env| {
+            env.runner.count_of("folder-ownership") == 2
+        });
+
+        // Queue: the user's C, then the reload of the album.
+        assert!(env.runner.run_at(usize::from(reload_first)));
+        env.settle_holding("the first answer to load", &["folder-ownership"], |_| false);
+        env.settle();
+
+        assert_eq!(env.bin.recycled(), vec![paths[1].clone()]);
+        assert_eq!(
+            env.vm.catalog().paths().to_vec(),
+            files_c,
+            "reload first: {reload_first}"
+        );
+        let batch_done = status::batch_done(1, 0, &FormatFixture::new().ctx());
+        assert_ne!(env.vm.status_text(), batch_done, "reload first: {reload_first}");
+        if !reload_first {
+            assert_eq!(
+                env.vm.status_text(),
+                env.text_with(
+                    "status.lateBatchRecycled",
+                    &[LocArg::new("done", 1), LocArg::new("failed", 0)]
+                )
+            );
+        }
+        assert!(!env.vm.is_file_action_in_progress());
+    }
+}
+
+#[test]
+fn a_dropped_duplicate_reload_still_lists_the_files_that_were_not_recycled() {
+    // New test (C#: `ReloadFolderAsync` is true when the reload never started to load, so the failure list is shown)
+    let mut env = MainEnv::new();
+    let paths = duplicate_album(
+        &mut env,
+        "dup_dropped",
+        &["photo.png", "photo (1).png", "photo (2).png"],
+    );
+    let (folder_c, files_c) = env.images("dup_dropped_c", &["x.jpg"]);
+    env.bin.fail_for(&paths[2]);
+    env.vm.set_folder_ownership(Some(RecordingOwnership::new()));
+    env.vm.remove_duplicates(true);
+    env.settle_holding("the batch to be in flight", &["FileAction"], |env| {
+        env.runner.count_of("FileAction") > 0
+    });
+    env.vm
+        .open_folder(&folder_c, None)
+        .unwrap_or_else(|error| panic!("open: {error}"));
+    env.settle_holding("the reload to be requested", &["folder-ownership"], |env| {
+        env.runner.count_of("folder-ownership") == 2
+    });
+
+    // C is granted and still scanning when the album's reload is answered.
+    for _ in 0..2 {
+        assert!(env.runner.run_tagged("folder-ownership"));
+        env.pump();
+    }
+    env.settle();
+
+    assert_eq!(env.vm.catalog().paths().to_vec(), files_c);
+    let errors = lock(&env.dialog.errors).clone();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].1.starts_with("photo (2).png: "), "{errors:?}");
     assert!(!env.vm.is_file_action_in_progress());
 }
 

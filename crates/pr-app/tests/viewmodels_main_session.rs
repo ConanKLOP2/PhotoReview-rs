@@ -312,6 +312,32 @@ fn show_settings_when_raw_support_unchanged_does_not_reload_the_folder() {
     assert_eq!(env.runner.pending(), 0);
 }
 
+#[test]
+fn settings_reload_never_beats_a_user_open_that_is_still_negotiating() {
+    // New test (C#: the user's open has loaded when the settings dialog closes)
+    for reload_first in [false, true] {
+        let (mut env, _, _) = raw_env(RawPairMode::Separate, true);
+        let (c, _) = env.images("reload_user", &["x.png"]);
+        env.settle();
+        env.vm.set_folder_ownership(Some(RecordingOwnership::new()));
+        env.vm
+            .open_folder(&c, None)
+            .unwrap_or_else(|error| panic!("open: {error}"));
+        dialog_saves(&env, |settings| settings.raw_support_enabled = false);
+        env.vm.show_settings();
+        env.settle_holding("both negotiations to be queued", &["folder-ownership"], |env| {
+            env.runner.count_of("folder-ownership") == 2
+        });
+
+        // Queue: the user's C, then the reload of the old folder.
+        assert!(env.runner.run_at(usize::from(reload_first)));
+        env.settle_holding("the first answer to load", &["folder-ownership"], |_| false);
+        env.settle();
+
+        assert_eq!(env.names(), vec!["x.png"], "reload first: {reload_first}");
+    }
+}
+
 fn pair_mode_change_reloads(before: RawPairMode, after: RawPairMode) {
     let (mut env, _, _) = raw_env(before, true);
     let epoch = env.vm.folder_load_epoch();
