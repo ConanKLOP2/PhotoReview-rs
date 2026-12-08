@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::error::Error;
 use std::path::Path;
 
+use crate::menus::builder::shortcut_box_label;
 use pr_core::model::enums::FileOperationType;
 use pr_core::settings::shortcuts::ReviewAction;
 use pr_l10n::localizer::Localizer;
@@ -225,7 +226,8 @@ impl ActionProfilesPresenter {
                 let message = texts.format(
                     "core.settings.shortcutDuplicate",
                     &[
-                        LocArg::new("key", self.actions[first].shortcut.trim().to_owned()),
+                        // Rust only (UI finding 102): the key as the box and the badge show it.
+                        LocArg::new("key", shortcut_box_label(self.actions[first].shortcut.trim())),
                         LocArg::new("names", format!("{}, {}", label(first), label(index))),
                     ],
                 );

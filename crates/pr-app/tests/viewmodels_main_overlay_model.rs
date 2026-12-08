@@ -351,3 +351,95 @@ fn a_late_failure_is_tinted_on_an_idle_line_and_never_replaces_a_message() {
         assert!(env.vm.overlay_model().status_is_error, "duplicate {duplicate}");
     }
 }
+
+// ---- UI finding 101 (Rust only, P-493): the "journal not saved" warning is latched on the status line ------------------------
+
+/// Latches the warning through the real recorder, as a coordinator does.
+fn note_journal(env: &mut MainEnv, duplicate: bool) -> pr_app::viewmodels::main::ChangeSet {
+    use pr_app::coordinators::traits::{IDuplicateCleanupSink, IFileActionSink};
+    env.vm.replay_sink_calls_for_tests(|sink| {
+        if duplicate {
+            IDuplicateCleanupSink::note_journal_not_saved(sink);
+        } else {
+            IFileActionSink::note_journal_not_saved(sink);
+        }
+    })
+}
+
+#[test]
+fn the_journal_warning_follows_every_later_status_until_the_user_navigates() {
+    use pr_app::coordinators::traits::IFileActionSink;
+    use pr_app::viewmodels::main::state::MainProperty;
+    for duplicate in [false, true] {
+        let mut env = MainEnv::new();
+        let (folder, _) = env.images("journal_latch", &["a.png", "b.png", "c.png"]);
+        env.open(&folder);
+        let warning = env.text("status.actionJournalNotSaved");
+
+        let changes = note_journal(&mut env, duplicate);
+        for property in [
+            MainProperty::StatusText,
+            MainProperty::StatusNeedsAttention,
+            MainProperty::IsStatusPanelVisible,
+        ] {
+            assert!(changes.main.contains(property), "{property:?}");
+        }
+        env.vm
+            .replay_sink_calls_for_tests(|sink| IFileActionSink::set_status_text(sink, "Moved a.png"));
+        let model = env.vm.overlay_model();
+        assert_eq!(model.status_text, format!("Moved a.png {warning}"));
+        assert!(model.status_is_error && model.status_wraps, "{model:?}");
+        assert!(env.vm.status_needs_attention());
+
+        // A line that already carries the warning does not repeat it; a dropped late failure does not lose it.
+        let both = format!("Copied a.png. {warning}");
+        env.vm.set_failure_status(&both);
+        assert_eq!(env.vm.status_text(), both);
+        env.vm
+            .replay_sink_calls_for_tests(|sink| IFileActionSink::show_late_failure_status(sink, &warning));
+        assert_eq!(env.vm.status_text(), both);
+
+        // A new folder open (`start_load`, `FolderPresent`) keeps it; the next photo and Skip dismiss it.
+        env.open(&folder);
+        assert!(env.vm.status_text().ends_with(&warning), "{}", env.vm.status_text());
+        env.vm.next();
+        env.settle();
+        assert!(!env.vm.status_text().contains(&warning));
+        assert!(!env.vm.overlay_model().status_is_error);
+
+        note_journal(&mut env, duplicate);
+        env.vm.skip();
+        env.settle();
+        assert!(!env.vm.status_text().contains(&warning));
+    }
+}
+
+#[test]
+fn the_journal_warning_shows_with_file_info_off_and_on_an_empty_canvas() {
+    let mut env = MainEnv::new();
+    env.update_settings(|settings| settings.show_info_overlay = false);
+    let (folder, _) = env.images("journal_hidden_info", &["a.png"]);
+    env.open(&folder);
+    assert!(!env.vm.overlay_model().file_info_visible);
+    note_journal(&mut env, false);
+    let model = env.vm.overlay_model();
+    assert!(model.file_info_visible && model.status_panel_visible, "{model:?}");
+
+    let mut empty = MainEnv::new();
+    note_journal(&mut empty, false);
+    let model = empty.vm.overlay_model();
+    let warning = empty.text("status.actionJournalNotSaved");
+    assert_eq!(model.status_text, warning);
+    assert_eq!(model.center_message_text, warning);
+
+    empty.format.use_language(true);
+    let vietnamese = empty.vm.status_text();
+    assert_eq!(
+        vietnamese,
+        support::presenter_fakes::FormatFixture::vietnamese()
+            .ctx()
+            .texts
+            .get("status.actionJournalNotSaved")
+    );
+    assert_ne!(vietnamese, warning);
+}

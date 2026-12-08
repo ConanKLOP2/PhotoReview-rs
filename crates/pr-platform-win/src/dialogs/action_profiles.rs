@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
 
+use pr_app::menus::builder::{shortcut_box_label, shortcut_from_box_text};
 use pr_app::presenters::action_profiles::ActionProfilesPresenter;
 use pr_app::presenters::import_warnings;
 use pr_core::settings::shortcuts::ReviewAction;
@@ -219,13 +220,14 @@ pub fn build_items() -> Vec<DialogItem> {
 }
 
 /// C# `RowText(index)` / the in-range branch of `ListItemText(ListId, index)`, pure: `Some(ListItemText { text: action.name, badge: action.shortcut when it is not
-/// empty })` for `0 <= index < actions.len()`, else `None` (the caller then answers like the base class).
+/// empty })` for `0 <= index < actions.len()`, else `None` (the caller then answers like the base class). Rust only (UI finding 102): the badge is the
+/// key as a person reads it (`shortcut_box_label`), not the stored name.
 pub fn row_text_of(actions: &[ReviewAction], index: i32) -> Option<ListItemText> {
     let i = usize::try_from(index).ok()?;
     let action = actions.get(i)?;
     Some(ListItemText {
         text: action.name.clone(),
-        badge: (!action.shortcut.is_empty()).then(|| action.shortcut.clone()),
+        badge: (!action.shortcut.is_empty()).then(|| shortcut_box_label(&action.shortcut)),
     })
 }
 
@@ -516,12 +518,13 @@ impl ActionProfilesContent {
         }
     }
 
-    /// C# `CurrentFields()`: name, shortcut, `max(0, combo selected index)`, destination, check state, read from the controls.
+    /// C# `CurrentFields()`: name, shortcut, `max(0, combo selected index)`, destination, check state, read from the controls. Rust only (UI
+    /// finding 102): the shortcut box holds the readable key name, mapped back with `shortcut_from_box_text`.
     fn current_fields(&self, dialog: &NativeDialog) -> pr_app::presenters::action_profiles::ActionProfileForm {
         use pr_app::presenters::action_profiles::ActionProfileForm;
         ActionProfileForm {
             name: dialog.get_item_text(NAME_ID),
-            shortcut: dialog.get_item_text(SHORTCUT_ID),
+            shortcut: shortcut_from_box_text(&dialog.get_item_text(SHORTCUT_ID)),
             operation_index: ComboBoxControl::selected_index(dialog.item(OPERATION_ID)).max(0),
             destination: dialog.get_item_text(DESTINATION_ID),
             confirm: ButtonStateControl::is_checked(dialog.item(CONFIRM_ID)),
@@ -549,7 +552,7 @@ impl ActionProfilesContent {
     }
 
     /// C# `OnSelectionChanged()`: `save_current`; the selected index maps to a `RowId` (`presenter.row_id`), `presenter.open(id)`; `None` returns without
-    /// touching the fields; `Some(form)` fills name, shortcut, destination, the check box and the combo selection.
+    /// touching the fields; `Some(form)` fills name, shortcut (as `shortcut_box_label`, UI finding 102), destination, the check box and the combo selection.
     fn on_selection_changed(&self, dialog: &NativeDialog) {
         self.save_current(dialog);
         let index = ListBoxControl::selected_index(dialog.item(LIST_ID));
@@ -561,7 +564,7 @@ impl ActionProfilesContent {
         let fields = self.presenter.try_borrow_mut().ok().and_then(|mut p| p.open(selected));
         if let Some(fields) = fields {
             dialog.set_item_text(NAME_ID, &fields.name);
-            dialog.set_item_text(SHORTCUT_ID, &fields.shortcut);
+            dialog.set_item_text(SHORTCUT_ID, &shortcut_box_label(&fields.shortcut));
             dialog.set_item_text(DESTINATION_ID, &fields.destination);
             ButtonStateControl::set_checked(dialog.item(CONFIRM_ID), fields.confirm);
             ComboBoxControl::select(dialog.item(OPERATION_ID), fields.operation_index);

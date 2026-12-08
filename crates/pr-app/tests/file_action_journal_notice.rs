@@ -7,10 +7,13 @@
 
 mod file_action_fakes;
 
-use file_action_fakes::{Env, Scripted, action, arg, en, group_ok, member, p, single_ok, text};
+use file_action_fakes::{
+    Env, FixedPicker, Scripted, action, arg, en, group_ok, member, p, single_fail, single_ok, text,
+};
 use pr_app::coordinators::file_actions::recycle::{FileActionDone, FileActionStep};
 use pr_core::model::FileOperationType::{self, Copy, Move};
 use pr_core::settings::app_settings::AppSettings;
+use pr_test_support::TempRoot;
 
 const DONE_TRUE: FileActionStep = FileActionStep::Done(FileActionDone::Finished { succeeded: true });
 const DONE_FALSE: FileActionStep = FileActionStep::Done(FileActionDone::Finished { succeeded: false });
@@ -244,4 +247,99 @@ fn single_move_journal_not_persisted_after_folder_switch_is_still_registered_for
     assert!(env.sink.statuses.is_empty());
     // Rust-only (UI finding 74): the level of the status.
     assert_eq!(env.sink.failures, env.sink.late_statuses);
+}
+
+// ---- UI finding 101 (Rust only, P-493): the warning is also latched, so no later status, folder switch or tail can lose it. --------
+
+/// Move-to / Copy-to of `names[0]` into a real temp folder, with the scripted result of the fake executor.
+fn move_copy_to(operation: FileOperationType, names: &[&str], scripted: impl FnOnce(&str) -> Scripted) -> Env {
+    let root = TempRoot::new("journal-notice-move-copy");
+    let photos = root.join("photos");
+    let target = root.join("Target");
+    std::fs::create_dir_all(&photos).expect("photos folder");
+    std::fs::create_dir_all(&target).expect("target folder");
+    let paths: Vec<String> = names
+        .iter()
+        .map(|name| photos.join(name).to_string_lossy().into_owned())
+        .collect();
+    let mut env = Env::new(AppSettings::default());
+    env.load_paths(&paths);
+    env.exec.script(scripted(&paths[0]));
+    let mut picker = FixedPicker::new(Some(&target.to_string_lossy()));
+    let current = paths[0].clone();
+    let get_source = move || (None, Some(current.clone()));
+    env.move_to_folder(Some(&mut picker), operation, true, &get_source)
+        .expect("Move or Copy");
+    if env.run_worker() == FileActionStep::Pending {
+        env.present_finished(false);
+    }
+    assert_eq!(env.exec.recorded().len(), 1, "the action ran");
+    env
+}
+
+#[test]
+fn move_to_and_copy_to_latch_the_warning_once_also_with_a_missing_partner() {
+    for operation in [Move, Copy] {
+        let env = move_copy_to(operation, &["a.jpg", "z.jpg"], |source| {
+            unsaved_single(operation, source, "Target/a.jpg")
+        });
+        assert_eq!(env.sink.journal_notices, 1, "{operation:?}");
+
+        let env = move_copy_to(operation, &["pair.jpg", "pair.cr2", "z.jpg"], |_| {
+            group_result(false, Some(vec![p("pair.cr2")]))
+        });
+        assert_eq!(env.sink.journal_notices, 1, "{operation:?} with a missing partner");
+    }
+}
+
+#[test]
+fn the_warning_is_latched_when_the_folder_changes_during_the_io_or_while_the_present_is_parked() {
+    let mut env = two_files_env(&["a.jpg", "z.jpg"]);
+    env.exec.script(unsaved_single(Move, &p("a.jpg"), "Sorted/a.jpg"));
+    env.run_action(0, None, Some(&p("a.jpg")));
+    env.clock.next_folder();
+    env.run_worker();
+    assert_eq!(env.sink.journal_notices, 1, "folder switched during the I/O");
+
+    let mut env = two_files_env(&["a.jpg", "z.jpg"]);
+    env.exec.script(unsaved_single(Move, &p("a.jpg"), "Sorted/a.jpg"));
+    env.run_action(0, None, Some(&p("a.jpg")));
+    assert_eq!(env.run_worker(), FileActionStep::Pending);
+    env.clock.next_folder();
+    env.present_finished(false);
+    assert!(env.sink.statuses.is_empty(), "the parked status is dropped");
+    assert_eq!(env.sink.journal_notices, 1, "folder switched while the present ran");
+}
+
+#[test]
+fn the_warning_is_latched_when_the_bookkeeping_after_the_success_panics() {
+    let mut env = two_files_env(&["a.jpg", "z.jpg"]);
+    env.exec.script(unsaved_single(Move, &p("a.jpg"), "Sorted/a.jpg"));
+    env.sink.panic_on_session = true;
+
+    env.run_action(0, None, Some(&p("a.jpg")));
+    env.run_worker();
+    env.present_finished(false);
+
+    assert_eq!(env.sink.journal_notices, 1);
+}
+
+#[test]
+fn a_saved_or_a_failed_action_latches_nothing() {
+    let mut env = two_files_env(&["a.jpg", "z.jpg"]);
+    env.exec
+        .script(Scripted::Single(single_ok(Move, &p("a.jpg"), Some("Sorted/a.jpg"))));
+    env.run_action(0, None, Some(&p("a.jpg")));
+    env.run_worker();
+    env.present_finished(false);
+    assert_eq!(env.sink.journal_notices, 0);
+
+    let mut env = two_files_env(&["a.jpg", "z.jpg"]);
+    let mut failed = single_fail(Move, &p("a.jpg"), "no");
+    failed.journal_persisted = false;
+    env.exec.script(Scripted::Single(failed));
+    env.run_action(0, None, Some(&p("a.jpg")));
+    env.run_worker();
+    env.present_finished(false);
+    assert_eq!(env.sink.journal_notices, 0);
 }

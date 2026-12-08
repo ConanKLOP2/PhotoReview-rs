@@ -906,3 +906,43 @@ fn a_panicked_undo_is_reported_as_a_failure() {
 
     assert_eq!(env.sink.failures, vec!["undo exploded".to_string()]);
 }
+
+// Rust-only (UI finding 101, P-493): C# drops the journal error of an undo.
+#[test]
+fn undo_without_its_journal_line_latches_the_warning_and_logs_it() {
+    for operation in [Move, Recycle] {
+        let mut env = move_env(&["a.jpg", "b.jpg"]);
+        do_move(&mut env, "a.jpg");
+        let mut undo = result(true, operation, &p("a.jpg"), None, None);
+        undo.journal_error = Some("journal unavailable".to_owned());
+
+        let step = undo_and_finish(&mut env, undo, Some(FOLDER));
+
+        assert!(undone_ok(&step), "{operation:?}");
+        assert_eq!(env.sink.journal_notices, 1, "{operation:?}");
+        let errors = env.log.errors.lock().unwrap();
+        assert_eq!(
+            errors
+                .iter()
+                .filter(|line| line.contains("journal unavailable"))
+                .count(),
+            1,
+            "{errors:?}"
+        );
+    }
+
+    let mut env = move_env(&["a.jpg", "b.jpg"]);
+    do_move(&mut env, "a.jpg");
+    undo_and_finish(&mut env, result(true, Move, &p("a.jpg"), None, None), Some(FOLDER));
+    assert_eq!(env.sink.journal_notices, 0, "a saved undo warns about nothing");
+
+    // The folder changed while the undo ran: nothing else is written, the warning is.
+    let mut env = move_env(&["a.jpg", "b.jpg"]);
+    do_move(&mut env, "a.jpg");
+    let ticket = env.undo_begin(Some(FOLDER));
+    env.clock.next_folder();
+    let mut undo = result(true, Move, &p("a.jpg"), None, None);
+    undo.journal_error = Some("journal unavailable".to_owned());
+    env.undo_deliver(ticket, undo);
+    assert_eq!(env.sink.journal_notices, 1);
+}

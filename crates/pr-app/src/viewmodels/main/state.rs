@@ -808,6 +808,10 @@ pub struct MainViewModel {
     /// Sticky "could not open the folder" message (UI finding #45, divergence from C#): unlike `status_text` it survives
     /// navigation and is cleared only when the next folder open starts.
     pub(super) folder_open_error: String,
+    /// Rust-only (UI finding 101, P-493): a file operation succeeded without its journal line, so Undo and Recovery may not
+    /// see it. While set, the status line carries `status.actionJournalNotSaved` after whatever it says. Cleared only by the
+    /// user's own navigation (`clear_event_status_keep_duplicate_hint`): not by a folder open, a file action or an undo.
+    pub(super) journal_warning: bool,
     pub(super) current_session: Option<SessionState>,
     pub(super) is_closed: bool,
     pub(super) skipped_entries: Vec<SkippedEntry>,
@@ -909,6 +913,7 @@ impl MainViewModel {
             explorer_order_applied: false,
             event_status: EventStatus::default(),
             folder_open_error: String::new(),
+            journal_warning: false,
             current_session: None,
             is_closed: false,
             skipped_entries: Vec::new(),
@@ -1046,7 +1051,8 @@ impl MainViewModel {
     }
 
     fn status_needs_attention_message(&self) -> bool {
-        self.presenter.zoom_detail().is_raw_decode_indicator_visible()
+        self.journal_warning
+            || self.presenter.zoom_detail().is_raw_decode_indicator_visible()
             || !self.event_status.text.is_empty()
             || !self.folder_open_error.is_empty()
             || self.presenter.status_needs_attention()
@@ -1070,7 +1076,29 @@ impl MainViewModel {
     /// C# `StatusText` getter. Precedence: non-empty event text; else, while the RAW-decode indicator is visible
     /// (`presenter.zoom_detail().is_raw_decode_indicator_visible()`) and the presenter does not need attention, the localized
     /// "decoding RAW" line (`status::decoding_raw`); else the presenter's line.
+    ///
+    /// Intentional divergence from C# (UI finding 101): while `journal_warning` is set, `status.actionJournalNotSaved` follows
+    /// that line (alone when the line is empty, not twice when the line already ends with it or contains it).
     pub fn status_text(&self) -> String {
+        let line = self.status_line_without_warning();
+        if !self.journal_warning {
+            return line;
+        }
+        let warning = self.with_ctx(|ctx| {
+            ctx.texts
+                .get(pr_l10n::keys::STATUS_ACTION_JOURNAL_NOT_SAVED)
+                .to_string()
+        });
+        if line.is_empty() {
+            warning
+        } else if line.contains(&warning) {
+            line
+        } else {
+            format!("{line} {warning}")
+        }
+    }
+
+    fn status_line_without_warning(&self) -> String {
         if !self.event_status.text.is_empty() {
             return self.event_status.text.clone();
         }
@@ -1461,12 +1489,13 @@ impl MainViewModel {
         let exif_text = self.exif_text();
         // An event text carries its own level (`set_status_text` / `set_failure_status`); without one the error look is for the two messages
         // that are always failures. Same precedence as `status_text()`.
-        let status_is_error = if self.event_status.text.is_empty() {
-            self.presenter.status_is_error()
-                || (!self.folder_open_error.is_empty() && !self.presenter.status_needs_attention())
-        } else {
-            self.event_status.failed
-        };
+        let status_is_error = self.journal_warning
+            || if self.event_status.text.is_empty() {
+                self.presenter.status_is_error()
+                    || (!self.folder_open_error.is_empty() && !self.presenter.status_needs_attention())
+            } else {
+                self.event_status.failed
+            };
         OverlayModel {
             has_images: self.has_images(),
             status_needs_attention: self.status_needs_attention(),
@@ -1512,7 +1541,8 @@ impl MainViewModel {
         if self.presenter.compare().is_visible() || self.current_image().is_some() {
             return String::new();
         }
-        let has_event_message = !self.event_status.text.is_empty()
+        let has_event_message = self.journal_warning
+            || !self.event_status.text.is_empty()
             || !self.folder_open_error.is_empty()
             || self.presenter.status_needs_attention();
         if has_event_message {

@@ -523,3 +523,21 @@ fn golden_vi_localizer_is_wired() {
     assert_ne!(presenter.actions()[0].name, "New action");
     assert_eq!(presenter.actions()[0].shortcut, "F6");
 }
+
+// Rust only (UI finding 102, P-493): the duplicate warning names the key as the box and the badge show it.
+#[test]
+fn first_invalid_action_names_a_duplicate_key_as_a_person_reads_it() {
+    let texts = english();
+    let hint = ActionProfilesPresenter::new(&[mv("A", "D1"), mv("B", "D1")])
+        .first_invalid_action(&texts)
+        .expect("duplicate");
+    let expected = texts.format(
+        "core.settings.shortcutDuplicate",
+        &[
+            LocArg::new("key", "1".to_owned()),
+            LocArg::new("names", "A, B".to_owned()),
+        ],
+    );
+    assert_eq!(hint.message, expected);
+    assert!(!hint.message.contains("D1"), "{}", hint.message);
+}

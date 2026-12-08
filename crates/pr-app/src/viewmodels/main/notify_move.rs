@@ -77,6 +77,8 @@ pub(super) enum SinkAction {
     SetFailure(String),
     /// Rust-only (UI finding 74): `LateStatus` for a failure.
     LateFailure(String),
+    /// Rust-only (UI finding 101): latches the "journal not saved" warning.
+    JournalNotSaved,
     CatalogChanged {
         removed_path: Option<String>,
     },
@@ -217,6 +219,10 @@ impl IFileActionSink for SinkLog {
         self.record(SinkAction::LateFailure(status.to_owned()));
     }
 
+    fn note_journal_not_saved(&mut self) {
+        self.record(SinkAction::JournalNotSaved);
+    }
+
     fn show_late_action_status(&mut self, status: &str) {
         self.record(SinkAction::LateStatus(status.to_owned()));
     }
@@ -268,6 +274,10 @@ impl IDuplicateCleanupSink for SinkLog {
 
     fn show_late_failure_status(&mut self, status: &str) {
         self.record(SinkAction::LateFailure(status.to_owned()));
+    }
+
+    fn note_journal_not_saved(&mut self) {
+        self.record(SinkAction::JournalNotSaved);
     }
 
     /// C# `((IFileActionSink)this).ShowLateActionStatus(status)`: records `LateStatus`.
@@ -415,6 +425,7 @@ impl MainViewModel {
     ///   path is evicted from the preview cache; `compare.clear(ctx)`. `EvictPaths`: evict each. `ActionPresent`: `present(PresentRequest::new(index))` and
     ///   `controller_present_outstanding = true`. `UpdateSessionPath` (line 1264): when a session exists, `current_path = path`,
     ///   `updated_utc = now`, `persist_session()`. `NavigationStateChanged`: `notify_navigation_state_changed()`.
+    /// - `JournalNotSaved` (Rust only, UI finding 101): sets `journal_warning`.
     /// - `OpenFolder`: `open_folder(folder, initial_path)`. `ReloadFolder`: `open_folder_core(folder, None, None, OpenPurpose::DuplicateReload)`.
     pub(super) fn apply_sink_action(&mut self, action: SinkAction) -> ChangeSet {
         let mut result = ChangeSet::default();
@@ -510,6 +521,16 @@ impl MainViewModel {
             SinkAction::LateFailure(text) => {
                 if self.event_status.text.is_empty() {
                     result.merge(self.set_failure_status(&text));
+                }
+            }
+            SinkAction::JournalNotSaved => {
+                self.journal_warning = true;
+                for property in [
+                    MainProperty::StatusText,
+                    MainProperty::StatusNeedsAttention,
+                    MainProperty::IsStatusPanelVisible,
+                ] {
+                    result.main.insert(property);
                 }
             }
             SinkAction::CatalogChanged { removed_path } => {

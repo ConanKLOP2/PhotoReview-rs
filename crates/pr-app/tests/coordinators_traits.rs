@@ -48,6 +48,10 @@ impl IDuplicateCleanupSink for DuplicateSink {
         self.log.push(format!("late-failure:{value}"));
     }
 
+    fn note_journal_not_saved(&mut self) {
+        self.log.push("journal-not-saved".to_owned());
+    }
+
     fn set_status_text(&mut self, status: &str) {
         self.log.push(format!("status:{status}"));
     }
@@ -154,6 +158,10 @@ impl IFileActionSink for FileActionSink {
 
     fn show_late_failure_status(&mut self, value: &str) {
         self.log.push(format!("late-failure:{value}"));
+    }
+
+    fn note_journal_not_saved(&mut self) {
+        self.log.push("journal-not-saved".to_owned());
     }
 
     fn set_status_text(&mut self, status: &str) {

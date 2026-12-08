@@ -139,6 +139,17 @@ impl FileActionController {
                 UndoResult::new(false, None, "", None, Some(text))
             }
         };
+        // UI finding 101: the files are back but the journal line of the undo is missing. Before every early return.
+        if let Some(journal_error) = result.journal_error.as_deref() {
+            self.deps.log.error(
+                &format!(
+                    "Undo of {} succeeded but its journal entry could not be saved: {journal_error}",
+                    get_file_name(&result.source)
+                ),
+                None,
+            );
+            cx.sink.note_journal_not_saved();
+        }
         let folder_gen = flight.folder_gen;
         let current_folder = flight.current_folder.as_deref();
         // A panicked undo has no source, so it needs its own flag.

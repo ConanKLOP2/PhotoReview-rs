@@ -52,6 +52,10 @@ pub trait IDuplicateCleanupSink {
     /// Rust-only (UI finding 74): `show_late_action_status` for a failure.
     fn show_late_failure_status(&mut self, status: &str);
 
+    /// Rust-only (UI finding 101): a file of the batch was recycled but its journal line could not be written. The view model
+    /// keeps `status.actionJournalNotSaved` on the status line until the user navigates. No default, as above.
+    fn note_journal_not_saved(&mut self);
+
     /// C# `OpenFolderAsync(folder, initialPath)`: asks the shell to open the folder. Returns once the request is posted (D-W8-2).
     fn open_folder(&mut self, folder: &str, initial_path: Option<&str>);
 
@@ -164,6 +168,10 @@ pub trait IFileActionSink {
 
     /// Rust-only (UI finding 74): `show_late_action_status` for a failure.
     fn show_late_failure_status(&mut self, status: &str);
+
+    /// Rust-only (UI finding 101): a file operation succeeded but its journal line could not be written. The view model keeps
+    /// `status.actionJournalNotSaved` on the status line, whatever is written to it, until the user navigates. No default.
+    fn note_journal_not_saved(&mut self);
 
     /// C# `OnCatalogChanged(string? removedPath)`: an item was deleted or restored. `removed_path` is the one image that
     /// left the catalog (only it is evicted from the cache; the next image must stay in RAM), `None` when none left.

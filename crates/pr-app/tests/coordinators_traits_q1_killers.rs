@@ -23,6 +23,7 @@ struct DefaultFileActionSink;
 impl IFileActionSink for DefaultFileActionSink {
     fn set_failure_status(&mut self, _status: &str) {}
     fn show_late_failure_status(&mut self, _status: &str) {}
+    fn note_journal_not_saved(&mut self) {}
     fn set_status_text(&mut self, _status: &str) {}
     fn show_late_action_status(&mut self, _status: &str) {}
     fn on_catalog_changed(&mut self, _removed_path: Option<&str>) {}

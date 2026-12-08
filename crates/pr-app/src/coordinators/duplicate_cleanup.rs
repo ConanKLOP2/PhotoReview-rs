@@ -830,6 +830,18 @@ impl DuplicateCleanupController {
         match outcome {
             RecycleOutcome::Result(result) if result.succeeded => {
                 batch.succeeded += 1;
+                // UI finding 101 (C# has no notice here): the file is in the bin but the journal does not say so.
+                if !result.journal_persisted {
+                    self.deps.log.error(
+                        &format!(
+                            "Duplicate cleanup recycled {} but its journal entry could not be saved: {}",
+                            file_name_of(&path),
+                            result.journal_error.as_deref().unwrap_or_default()
+                        ),
+                        None,
+                    );
+                    cx.sink.note_journal_not_saved();
+                }
                 // The file is in the Recycle Bin: drop its previews/source bytes from RAM and its preload keys.
                 if let Some(preview) = &self.deps.preview_service {
                     let preload = self.deps.preload_controller.clone();

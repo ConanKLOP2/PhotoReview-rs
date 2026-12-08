@@ -328,6 +328,33 @@ fn part_single_view(rec: &mut Rec) {
         }
     }
 
+    // 5. A success whose journal line could not be saved: the warning follows the success sentence and stays (last scene: only navigation clears it).
+    run.on_ui(|p| {
+        p.main_window.update_view_model(|vm| {
+            let mut changes = vm.set_status_text("Copied IMG_0001.JPG to Selected.");
+            changes.merge(vm.replay_sink_calls_for_tests(|sink| {
+                pr_app::coordinators::traits::IFileActionSink::note_journal_not_saved(sink);
+            }));
+            changes
+        });
+    })
+    .expect("journal warning");
+    for combo in two_theme_combos() {
+        look(&run, combo);
+        for size in SIZES {
+            place(&run, size, 100);
+            shoot(
+                rec,
+                &run,
+                "journal-warning",
+                combo,
+                100,
+                size,
+                "a success sentence followed by the journal-not-saved warning",
+            );
+        }
+    }
+
     let _ = run.close_and_wait();
 }
 

@@ -1297,7 +1297,12 @@ fn review_rename_zoom_action_profiles_diagnostics_benchmark() {
                     } else {
                         ["Keep", "Copy out", "Trash", "Move to Selects"][i % 4].to_owned()
                     });
-                    a.shortcut = format!("F{}", 5 + i % 8);
+                    // Stored names that differ from what a person reads (UI finding 102); the hostile list keeps F keys.
+                    a.shortcut = if c.hostile {
+                        format!("F{}", 5 + i % 8)
+                    } else {
+                        ["D1", "Add", "OemPlus", "NumPad1"][i % 4].to_owned()
+                    };
                     a.operation = [
                         FileOperationType::Move,
                         FileOperationType::Copy,

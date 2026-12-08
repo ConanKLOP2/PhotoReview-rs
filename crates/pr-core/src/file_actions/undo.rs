@@ -623,7 +623,7 @@ impl UndoService {
         let mut move_returned = false;
         let outcome = self.try_undo_single_move(&source, &destination, &mut permanently_broken, &mut move_returned);
         match outcome {
-            Ok(()) => {
+            Ok(journal_error) => {
                 // The fingerprint no longer describes anything at Destination: drop it (no unbounded growth).
                 self.move_fingerprints.remove(&ignore_case_key(&destination));
                 // RV-C06: only forget the last action when it is this Move.
@@ -639,7 +639,10 @@ impl UndoService {
                 if is_this_move {
                     self.last_undo_action = None;
                 }
-                UndoResult::new(true, Some(FileOperationType::Move), source, Some(destination), None)
+                UndoResult {
+                    journal_error,
+                    ..UndoResult::new(true, Some(FileOperationType::Move), source, Some(destination), None)
+                }
             }
             Err(ex) => {
                 // The move itself ran and the file is at Source (only the verification failed): nothing is left at
@@ -685,7 +688,7 @@ impl UndoService {
         destination: &str,
         permanently_broken: &mut bool,
         move_returned: &mut bool,
-    ) -> io::Result<()> {
+    ) -> io::Result<Option<String>> {
         if !CaseOnlyRename::exists_as(self.file_system.as_ref(), destination, Some(source))? {
             *permanently_broken = true;
             return Err(Self::plain_error(self.texts.core_undo_source_or_destination_changed()));
@@ -750,9 +753,9 @@ impl UndoService {
             let _ = tx.fail(&undo_failure);
             return Err(undo_failure);
         }
-        // A failed Committed append does not undo the completed move.
-        let _ = tx.commit();
-        Ok(())
+        // A failed Committed append does not undo the completed move; the result carries the error (UI finding 101).
+        let (_, journal_error) = tx.commit();
+        Ok(journal_error)
     }
 
     /// The C# inner `try` of `UndoMoveAsync`: Prepared, R18 re-check, reverse move, verification.
@@ -920,15 +923,18 @@ impl UndoService {
         }
         tx.mark_mutation_completed();
         // A failed Committed append does not undo the completed restore (same contract as the group undo).
-        let _ = tx.commit();
+        let (_, journal_error) = tx.commit();
         self.last_undo_action = None;
-        UndoResult::new(
-            true,
-            Some(FileOperationType::Recycle),
-            action.source.clone(),
-            None,
-            None,
-        )
+        UndoResult {
+            journal_error,
+            ..UndoResult::new(
+                true,
+                Some(FileOperationType::Recycle),
+                action.source.clone(),
+                None,
+                None,
+            )
+        }
     }
 
     /// C# `UndoGroupMoveAsync(action, members)`.
@@ -1089,11 +1095,14 @@ impl UndoService {
             *restored_by_this_undo += 1;
         }
         tx.mark_mutation_completed();
-        let _ = tx.commit();
+        let (_, journal_error) = tx.commit();
         // A retry that really restored the remaining members completes the earlier partial undo: close its Failed lines.
         let _ = self.resolve_partial_undo(action);
         self.drop_group_undo(members);
-        Ok(Self::group_move_success(action, members))
+        Ok(UndoResult {
+            journal_error,
+            ..Self::group_move_success(action, members)
+        })
     }
 
     /// R18 helper of the group Move: the file to move back still has the journaled size and EXACT write time.
@@ -1282,12 +1291,15 @@ impl UndoService {
             *restored_by_this_undo += 1;
         }
         tx.mark_mutation_completed();
-        let _ = tx.commit();
+        let (_, journal_error) = tx.commit();
         let _ = self.resolve_partial_undo(action);
         self.settle_failed_delete_line(action, restored);
         self.last_undo_action = None;
         // Partly restorable capture: success for what came back, plus a note naming what cannot.
-        Ok(self.group_recycle_success(action, members, restored, &unrecoverable))
+        Ok(UndoResult {
+            journal_error,
+            ..self.group_recycle_success(action, members, restored, &unrecoverable)
+        })
     }
 
     /// The success result of a group Recycle undo: restored member sources in member order, plus the note.

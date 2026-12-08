@@ -233,3 +233,25 @@ fn filter_and_geometry_cases_match_the_csharp_golden() {
     }
     assert_eq!(compared, 51);
 }
+
+// Rust only (UI finding 102, P-493): the badge shows the key as a person reads it; an empty shortcut has no badge.
+#[test]
+fn row_badge_shows_the_readable_key_name() {
+    for (stored, badge) in [
+        ("D1", Some("1")),
+        ("Add", Some("+")),
+        ("OemPlus", Some("Main +")),
+        ("", None),
+        (" ", Some(" ")),
+    ] {
+        let action = ReviewAction {
+            name: "A".to_owned(),
+            shortcut: stored.to_owned(),
+            operation: FileOperationType::Move,
+            destination: String::new(),
+            confirm: false,
+        };
+        let row = ap::row_text_of(&[action], 0).expect("row");
+        assert_eq!(row.badge.as_deref(), badge, "{stored:?}");
+    }
+}
