@@ -46,6 +46,12 @@ pub trait IDuplicateCleanupSink {
         self.set_status_text(status)
     }
 
+    /// Rust-only (UI finding 74): `set_status_text` for a failure. No default: a default would lose the error look without any test failing.
+    fn set_failure_status(&mut self, status: &str);
+
+    /// Rust-only (UI finding 74): `show_late_action_status` for a failure.
+    fn show_late_failure_status(&mut self, status: &str);
+
     /// C# `OpenFolderAsync(folder, initialPath)`: asks the shell to open the folder. Returns once the request is posted (D-W8-2).
     fn open_folder(&mut self, folder: &str, initial_path: Option<&str>);
 
@@ -152,6 +158,12 @@ pub trait IFileActionSink {
     /// C# `ShowLateActionStatus(string)` (APP-03). No C# default: the sink must decide. It must not replace text that the
     /// current folder already shows (a load in progress, an error); dropping the hint is allowed.
     fn show_late_action_status(&mut self, status: &str);
+
+    /// Rust-only (UI finding 74): `set_status_text` for a failure. No default: a default would lose the error look without any test failing.
+    fn set_failure_status(&mut self, status: &str);
+
+    /// Rust-only (UI finding 74): `show_late_action_status` for a failure.
+    fn show_late_failure_status(&mut self, status: &str);
 
     /// C# `OnCatalogChanged(string? removedPath)`: an item was deleted or restored. `removed_path` is the one image that
     /// left the catalog (only it is evicted from the cache; the next image must stay in RAM), `None` when none left.

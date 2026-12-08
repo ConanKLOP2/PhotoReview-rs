@@ -349,7 +349,7 @@ fn part_errors(rec: &mut Rec) {
     let _ = run.close_and_wait();
 }
 
-/// `status-error<suffix>` and `decode-error<suffix>` in three themes, both languages, every size.
+/// `action-failed<suffix>`, `status-error<suffix>` and `decode-error<suffix>` in three themes, both languages, every size.
 fn error_states(rec: &mut Rec, run: &UiSmokeRun, good: &Path, damaged: &Path, suffix: &str) {
     let missing = run
         .root()
@@ -363,6 +363,18 @@ fn error_states(rec: &mut Rec, run: &UiSmokeRun, good: &Path, damaged: &Path, su
             rec.not_possible(&format!("{name}: the good photo did not come back within the bound"));
             continue;
         }
+        let _ = run.on_ui(|p| {
+            p.main_window.update_view_model(|vm| {
+                vm.set_failure_status("Could not move IMG_0001.JPG: access to the path is denied.")
+            });
+        });
+        shoot_sizes(
+            rec,
+            run,
+            &format!("action-failed{suffix}"),
+            combo,
+            "the status text of a failed action",
+        );
         let path = missing.clone();
         let _ = run.on_ui(move |p| {
             p.main_window.update_view_model(|vm| {

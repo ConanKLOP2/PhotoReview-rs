@@ -298,6 +298,8 @@ pub(super) struct ViewState {
     pub(super) key_box_brush: Cell<Hgdi>,
     /// Rust-only: the `COLORREF` `key_box_brush` was made for; the brush is rebuilt when the theme changes it.
     pub(super) key_box_brush_color: Cell<u32>,
+    /// Rust-only (UI finding 59): control id of a key box to the stored key name; the window shows its label.
+    pub(super) key_values: RefCell<BTreeMap<i32, String>>,
 }
 
 #[cfg(test)]
@@ -471,6 +473,7 @@ impl SettingsContent {
                     actions_json: RefCell::new(None),
                     key_box_brush: Cell::new(0),
                     key_box_brush_color: Cell::new(0),
+                    key_values: RefCell::new(BTreeMap::new()),
                 },
             }
         });

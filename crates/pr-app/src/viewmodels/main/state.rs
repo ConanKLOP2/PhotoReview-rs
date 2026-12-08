@@ -742,6 +742,29 @@ impl fmt::Debug for MainViewModelDeps {
     }
 }
 
+/// Rust-only (UI finding 74): the event status line and whether it reports a failure.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct EventStatus {
+    pub text: String,
+    pub failed: bool,
+}
+
+impl EventStatus {
+    pub(super) fn info(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            failed: false,
+        }
+    }
+
+    pub(super) fn failure(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            failed: true,
+        }
+    }
+}
+
 /// C# `MainViewModel`. Owned by the UI thread; not `Send`.
 pub struct MainViewModel {
     pub(super) catalog: ReviewCatalog,
@@ -781,7 +804,7 @@ pub struct MainViewModel {
     pub(super) folder_text_count: i32,
     pub(super) explorer_order_applied: bool,
     /// C# `_statusText` (event text; empty = "show the presenter's line").
-    pub(super) status_text: String,
+    pub(super) event_status: EventStatus,
     /// Sticky "could not open the folder" message (UI finding #45, divergence from C#): unlike `status_text` it survives
     /// navigation and is cleared only when the next folder open starts.
     pub(super) folder_open_error: String,
@@ -824,7 +847,7 @@ impl fmt::Debug for MainViewModel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("MainViewModel")
             .field("folder_title", &self.folder_title)
-            .field("status_text", &self.status_text)
+            .field("status_text", &self.event_status.text)
             .field("folder_open_error", &self.folder_open_error)
             .field("is_closed", &self.is_closed)
             .finish_non_exhaustive()
@@ -884,7 +907,7 @@ impl MainViewModel {
             folder_text_folder: None,
             folder_text_count: 0,
             explorer_order_applied: false,
-            status_text: String::new(),
+            event_status: EventStatus::default(),
             folder_open_error: String::new(),
             current_session: None,
             is_closed: false,
@@ -1024,7 +1047,7 @@ impl MainViewModel {
 
     fn status_needs_attention_message(&self) -> bool {
         self.presenter.zoom_detail().is_raw_decode_indicator_visible()
-            || !self.status_text.is_empty()
+            || !self.event_status.text.is_empty()
             || !self.folder_open_error.is_empty()
             || self.presenter.status_needs_attention()
     }
@@ -1048,8 +1071,8 @@ impl MainViewModel {
     /// (`presenter.zoom_detail().is_raw_decode_indicator_visible()`) and the presenter does not need attention, the localized
     /// "decoding RAW" line (`status::decoding_raw`); else the presenter's line.
     pub fn status_text(&self) -> String {
-        if !self.status_text.is_empty() {
-            return self.status_text.clone();
+        if !self.event_status.text.is_empty() {
+            return self.event_status.text.clone();
         }
         if !self.folder_open_error.is_empty() && !self.presenter.status_needs_attention() {
             return self.folder_open_error.clone();
@@ -1060,13 +1083,22 @@ impl MainViewModel {
         self.presenter.status_text().to_owned()
     }
 
-    /// C# `StatusText` setter (`SetProperty`): stores the event text; `main.StatusText` is in the result only when the stored
-    /// text differs (ordinal). `StatusNeedsAttention` is NOT raised by the setter (as in C#).
+    /// C# `StatusText` setter (`SetProperty`): stores the event text as information; `main.StatusText` is in the result only when the stored
+    /// text (ordinal) or its level differs. `StatusNeedsAttention` is NOT raised by the setter (as in C#).
     pub fn set_status_text(&mut self, value: &str) -> ChangeSet {
-        if self.status_text == value {
+        self.set_event_status(EventStatus::info(value))
+    }
+
+    /// Rust-only (UI finding 74, P-493): an event text that reports a failure; the overlay shows it in the error look.
+    pub fn set_failure_status(&mut self, value: &str) -> ChangeSet {
+        self.set_event_status(EventStatus::failure(value))
+    }
+
+    fn set_event_status(&mut self, status: EventStatus) -> ChangeSet {
+        if self.event_status == status {
             return ChangeSet::default();
         }
-        self.status_text = value.to_owned();
+        self.event_status = status;
         ChangeSet::of(MainProperty::StatusText)
     }
 
@@ -1427,11 +1459,14 @@ impl MainViewModel {
         let inputs = self.view_inputs();
         let has_pair = self.current_has_capture_pair();
         let exif_text = self.exif_text();
-        // An event text (`set_status_text`) mixes successes and failures, so it only wraps; the error look is for the two messages that are
-        // always failures. Same precedence as `status_text()`.
-        let status_is_error = self.status_text.is_empty()
-            && (self.presenter.status_is_error()
-                || (!self.folder_open_error.is_empty() && !self.presenter.status_needs_attention()));
+        // An event text carries its own level (`set_status_text` / `set_failure_status`); without one the error look is for the two messages
+        // that are always failures. Same precedence as `status_text()`.
+        let status_is_error = if self.event_status.text.is_empty() {
+            self.presenter.status_is_error()
+                || (!self.folder_open_error.is_empty() && !self.presenter.status_needs_attention())
+        } else {
+            self.event_status.failed
+        };
         OverlayModel {
             has_images: self.has_images(),
             status_needs_attention: self.status_needs_attention(),
@@ -1464,7 +1499,7 @@ impl MainViewModel {
             },
             center_message_text: self.center_message_text(),
             status_is_error,
-            status_wraps: status_is_error || !self.status_text.is_empty(),
+            status_wraps: status_is_error || !self.event_status.text.is_empty(),
         }
     }
 
@@ -1477,7 +1512,7 @@ impl MainViewModel {
         if self.presenter.compare().is_visible() || self.current_image().is_some() {
             return String::new();
         }
-        let has_event_message = !self.status_text.is_empty()
+        let has_event_message = !self.event_status.text.is_empty()
             || !self.folder_open_error.is_empty()
             || self.presenter.status_needs_attention();
         if has_event_message {

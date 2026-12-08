@@ -297,6 +297,12 @@ impl DuplicateCleanupController {
         cx.sink.set_status_text(&text);
     }
 
+    /// Rust-only (UI finding 74): `status` for a failure.
+    fn failure_status(&self, cx: &mut DuplicateCleanupCx<'_>, key: &str, args: &[LocArg]) {
+        let text = self.deps.texts.format(key, args);
+        cx.sink.set_failure_status(&text);
+    }
+
     fn late_status(&self, cx: &mut DuplicateCleanupCx<'_>, succeeded: i32, failed: usize) {
         let text = self.deps.texts.format(
             keys::STATUS_LATE_BATCH_RECYCLED,
@@ -305,7 +311,11 @@ impl DuplicateCleanupController {
                 LocArg::new("failed", i32::try_from(failed).unwrap_or(i32::MAX)),
             ],
         );
-        cx.sink.show_late_action_status(&text);
+        if failed > 0 {
+            cx.sink.show_late_failure_status(&text);
+        } else {
+            cx.sink.show_late_action_status(&text);
+        }
     }
 
     /// C# `RemoveDuplicatesAsync(removeNumbered)` up to the hash job: returns `Done` without any status when there is no
@@ -429,7 +439,7 @@ impl DuplicateCleanupController {
                     }
                     CacheClearOutcome::Panicked(text) => {
                         self.deps.log.error("Clear cache failed", None);
-                        self.status(
+                        self.failure_status(
                             cx,
                             keys::STATUS_ACTION_FAILED,
                             &[
@@ -602,7 +612,7 @@ impl DuplicateCleanupController {
                         self.status(cx, keys::STATUS_DUPLICATE_CHECK_CANCELED, &[]);
                     }
                 } else {
-                    self.status(
+                    self.failure_status(
                         cx,
                         keys::STATUS_DUPLICATE_CHECK_FAILED,
                         &[LocArg::new("message", Canceled.to_string())],
@@ -612,7 +622,7 @@ impl DuplicateCleanupController {
             }
             HashOutcome::HashServiceMissing => {
                 let message = self.deps.texts.get(keys::ERR_IO_HASH_SERVICE_MISSING);
-                self.status(
+                self.failure_status(
                     cx,
                     keys::STATUS_DUPLICATE_CHECK_FAILED,
                     &[LocArg::new("message", message)],
@@ -620,7 +630,7 @@ impl DuplicateCleanupController {
                 return end(superseded);
             }
             HashOutcome::Failed(text) => {
-                self.status(cx, keys::STATUS_DUPLICATE_CHECK_FAILED, &[LocArg::new("message", text)]);
+                self.failure_status(cx, keys::STATUS_DUPLICATE_CHECK_FAILED, &[LocArg::new("message", text)]);
                 return end(superseded);
             }
         };
@@ -644,7 +654,7 @@ impl DuplicateCleanupController {
             .flat_map(|group| group.remove.iter())
             .find(|path| executor.lacks_recycle_bin(path))
         {
-            self.status(cx, keys::STATUS_BATCH_CANCELED, &[]);
+            self.failure_status(cx, keys::STATUS_BATCH_CANCELED, &[]);
             if let Some(dialog) = &self.deps.dialog_service {
                 dialog.show_error(
                     &self.deps.texts.get(keys::DIALOG_BATCH_ERRORS_TITLE),
@@ -714,7 +724,7 @@ impl DuplicateCleanupController {
             })
             .collect();
         if remove.is_empty() {
-            self.status(cx, keys::STATUS_BATCH_CANCELED, &[]);
+            self.failure_status(cx, keys::STATUS_BATCH_CANCELED, &[]);
             if let Some(dialog) = &self.deps.dialog_service {
                 dialog.show_error(
                     &self.deps.texts.get(keys::DIALOG_BATCH_ERRORS_TITLE),
@@ -921,14 +931,15 @@ impl DuplicateCleanupController {
             .batch
             .as_ref()
             .map_or((0, Vec::new()), |b| (b.succeeded, b.failures.clone()));
-        self.status(
-            cx,
-            keys::STATUS_BATCH_DONE,
-            &[
-                LocArg::new("succeeded", succeeded),
-                LocArg::new("failures", i32::try_from(failures.len()).unwrap_or(i32::MAX)),
-            ],
-        );
+        let args = [
+            LocArg::new("succeeded", succeeded),
+            LocArg::new("failures", i32::try_from(failures.len()).unwrap_or(i32::MAX)),
+        ];
+        if failures.is_empty() {
+            self.status(cx, keys::STATUS_BATCH_DONE, &args);
+        } else {
+            self.failure_status(cx, keys::STATUS_BATCH_DONE, &args);
+        }
         if !failures.is_empty()
             && let Some(dialog) = &self.deps.dialog_service
         {

@@ -83,6 +83,14 @@ struct Sink {
 }
 
 impl IFileActionSink for Sink {
+    fn set_failure_status(&mut self, value: &str) {
+        self.set_status_text(value);
+    }
+
+    fn show_late_failure_status(&mut self, value: &str) {
+        self.show_late_action_status(value);
+    }
+
     fn set_status_text(&mut self, value: &str) {
         self.effects.push("status");
         self.status.push(value.to_owned());

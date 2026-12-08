@@ -125,6 +125,9 @@ jobs:
               'host_main_window_device_loss',
               # Added 2026-12-07 (P-494): pixel proof of the iOS contrast fix (hidden windows, desktop session); unconfirmed on a runner until one night.
               'dialogs_native_contrast_paint',
+              # Added 2026-12-08 (P-494): an open dialog follows a theme change, the frames of the rounded edit boxes included (test-owned modal
+              # dialog, desktop session); unconfirmed on a runner until one night.
+              'dialogs_native_theme_change',
               # Added 2026-12-07 (P-494): scroll bar theme pixels on real controls (hidden/offscreen windows, desktop session; skips without visual
               # styles); unconfirmed on a runner until one night.
               'dialogs_scrollbar_theme_native',

@@ -25,7 +25,7 @@ use pr_core::text::eq_ignore_case;
 use pr_core::time::DateTimeUtc;
 use pr_l10n::template::LocArg;
 
-use super::state::{ChangeSet, MainEvent, MainViewModel};
+use super::state::{ChangeSet, EventStatus, MainEvent, MainViewModel};
 use crate::coordinators::folder_load::state::{FolderLoadCx, FolderLoadEvent, FolderLoadStep, FolderLoadUpdate};
 use crate::coordinators::presenter::state::PresentRequest;
 use crate::coordinators::sibling_navigator::{SiblingNavError, SiblingSearch};
@@ -286,7 +286,12 @@ impl MainViewModel {
                 ctx.texts
                     .format_with(key, &[LocArg::new("folder", name.as_str())], ctx.numbers)
             });
-            let mut changes = self.set_status_text(&text);
+            // No answer from the other window is a failure; a forwarded open is not.
+            let mut changes = if decision == FolderOpenDecision::ForwardedToOtherInstance {
+                self.set_status_text(&text)
+            } else {
+                self.set_failure_status(&text)
+            };
             changes.merge(self.notify_navigation_state_changed());
             changes.merge(self.complete_without_load(&folder, purpose));
             return changes;
@@ -302,7 +307,7 @@ impl MainViewModel {
     pub(super) fn start_load(&mut self, folder: &str, initial_path: Option<&str>, purpose: OpenPurpose) -> ChangeSet {
         self.folder_load_epoch += 1;
         let epoch = self.folder_load_epoch;
-        self.status_text.clear();
+        self.event_status = EventStatus::default();
         self.folder_open_error.clear(); // UI finding #45: the sticky failure ends when the next open starts
         // feat/image-crossfade: the new folder's first image must never fade in from whatever the previous folder left on screen.
         self.presenter.reset_file_identity();
@@ -508,7 +513,7 @@ impl MainViewModel {
             Some(folder) if input.is_valid() => folder.to_owned(),
             _ => {
                 let text = warning.unwrap_or_else(|| self.with_ctx(|ctx| ctx.texts.get("status.noValidInput")));
-                return self.set_status_text(&text);
+                return self.set_failure_status(&text);
             }
         };
         if let Some(text) = warning {
@@ -571,9 +576,10 @@ impl MainViewModel {
     /// that Esc cancels it, so the hint is kept instead of being replaced by the position text.
     fn clear_event_status_keep_duplicate_hint(&mut self) {
         if self.duplicate_controller.is_hashing() {
-            self.status_text = self.with_ctx(crate::viewmodels::format::status::duplicate_check_running);
+            self.event_status =
+                EventStatus::info(self.with_ctx(crate::viewmodels::format::status::duplicate_check_running));
         } else {
-            self.status_text.clear();
+            self.event_status = EventStatus::default();
         }
     }
 

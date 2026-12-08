@@ -6,7 +6,8 @@
 //! trackbars and etched lines are painted whole on `WM_PAINT` (double buffered), edit boxes, list boxes and list views only get a flat border
 //! (`WM_NCPAINT`, `WM_PRINT`), the header of a list view gets its right-hand filler repainted, and a subclass of the DIALOG corrects the selected-row colours
 //! of the list views (`NM_CUSTOMDRAW`). Nothing here depends on the system theme, nor on an undocumented uxtheme ordinal; the one exception to "no theme" is the
-//! scroll bar theme that `DarkDialogChrome` applies (`chrome::scroll_theme_for`, Rust-only).
+//! scroll bar theme that `DarkDialogChrome` applies (`chrome::scroll_theme_for`, Rust-only). Rust-only (P-494): in the iOS themes an edit box with a client
+//! edge gets a rounded frame (`frame::paint_border`), also repainted on focus and enable changes (`repaints_edit_frame`).
 //!
 //! The C# class is one static class; the Rust twin is split by C# line ranges (D-W8B5-401, D-W8B5-402):
 //!
@@ -40,7 +41,8 @@ use crate::win32::comctl::common_controls::{def_subclass_proc, remove_window_sub
 use crate::win32::comctl::user32::get_class_name;
 use crate::win32::control_constants::{NM_CUSTOMDRAW, WC_LISTVIEW, WM_NOTIFY};
 use crate::win32::dialog_chrome::{
-    TME_LEAVE, WM_NCDESTROY, get_prop, get_window_dc, remove_prop, set_prop, track_mouse_event,
+    TME_LEAVE, WM_KILLFOCUS, WM_NCDESTROY, WM_SETFOCUS, get_prop, get_window_dc, remove_prop, set_prop,
+    track_mouse_event,
 };
 use crate::win32::dialog_native::user32::{get_dc, invalidate_rect, is_window, release_dc};
 use crate::win32::structs::{Hdc, Hwnd};
@@ -97,6 +99,21 @@ impl Drop for PaintState {
 #[doc(hidden)]
 pub fn live_state_count() -> usize {
     LIVE_STATES.load(Ordering::Relaxed)
+}
+
+/// How often `control_proc` repainted an edit frame after a state message (test hook; a hidden window has no readable pixels).
+static EDIT_FRAME_REPAINTS: AtomicUsize = AtomicUsize::new(0);
+
+/// See `EDIT_FRAME_REPAINTS`.
+#[doc(hidden)]
+pub fn edit_frame_repaint_count() -> usize {
+    EDIT_FRAME_REPAINTS.load(Ordering::Relaxed)
+}
+
+/// Rust-only (P-494): whether the frame of an edit box must be painted again after `message`: the iOS look, and focus gained or lost, or enabled changed.
+pub fn repaints_edit_frame(kind: ChromePaintKind, message: u32, ios: bool) -> bool {
+    const WM_ENABLE: u32 = 0x000A;
+    ios && kind == ChromePaintKind::EditBorder && matches!(message, WM_SETFOCUS | WM_KILLFOCUS | WM_ENABLE)
 }
 
 /// C# static class `NativeDialogChromePainter`: a unit struct so it can be handed to `DarkDialogChrome::new(Rc::new(NativeDialogChromePainter))` as the
@@ -223,7 +240,20 @@ pub(crate) unsafe extern "system" fn control_proc(
                 unsafe { def_subclass_proc(hwnd, message, wparam, lparam) }
             };
             match action {
-                ControlMessageAction::PassThrough => None,
+                ControlMessageAction::PassThrough => {
+                    // Rust-only (P-494): the iOS edit frame shows focus and the disabled state, which no default message repaints.
+                    if !repaints_edit_frame(kind, message, look::Look::active().is_ios()) {
+                        return None;
+                    }
+                    let result = default();
+                    EDIT_FRAME_REPAINTS.fetch_add(1, Ordering::Relaxed);
+                    let hdc = get_window_dc(hwnd);
+                    if hdc != 0 {
+                        let _release = ReleaseDcOnDrop { hwnd, hdc };
+                        frame::paint_border(hwnd, hdc, kind);
+                    }
+                    Some(result)
+                }
                 ControlMessageAction::EraseBackgroundHandled => Some(1),
                 ControlMessageAction::PaintWindow => {
                     controls::paint_window(hwnd, state());

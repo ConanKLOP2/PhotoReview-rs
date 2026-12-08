@@ -141,6 +141,8 @@ fn show_status_reaches_the_view_model_and_only_a_real_change_is_applied() {
 
         services.show_status("nat-g status");
         assert_eq!("nat-g status", built().window.view_model().borrow().status_text());
+        // Rust-only (UI finding 74): both callers of `show_status` report a failure.
+        assert!(built().window.view_model().borrow().overlay_model().status_is_error);
         assert_eq!(1, counter.changes.get(), "the status change is applied to the window");
 
         services.show_status("nat-g status");

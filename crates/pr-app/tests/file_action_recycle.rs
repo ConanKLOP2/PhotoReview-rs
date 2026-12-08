@@ -396,6 +396,8 @@ fn group_recycle_only_a_non_selected_member_lacks_a_bin_refuses_up_front_naming_
         Some(en("core.recycle.unsupportedDrive", &[arg("name", "pair.cr2")]).as_str())
     );
     assert_nothing_changed(&env, &before, 0);
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(env.sink.failures, env.sink.statuses);
 }
 
 // FileActionControllerGroupTests (prompt and refusal rules through RecycleAsync)

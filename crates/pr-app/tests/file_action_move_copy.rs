@@ -173,6 +173,8 @@ fn move_to_another_action_became_busy_while_picker_open_reports_state_changed_an
     assert_eq!(env.catalog_paths(), before);
     assert!(env.exec.recorded().is_empty());
     assert_eq!(env.port.queued(), 0);
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(env.sink.failures, vec![state_changed()]);
 }
 
 // New test: a forwarded open switched the folder while the picker was open
@@ -265,6 +267,8 @@ fn move_to_with_more_photos_final_status_is_moved_to_folder_after_the_next_prese
 
     assert_eq!(env.sink.last_status(), Some(moved.as_str()));
     assert_eq!(env.sink.navigation_changes, 1, "no second refresh for the final status");
+    // Rust-only (UI finding 74): the level of the status.
+    assert!(env.sink.failures.is_empty(), "{:?}", env.sink.failures);
 }
 
 // C#: FileActionControllerFolderIdentityTests.MoveTo_PresentCompletesAfterFolderSwitch_WritesNoMovedStatusIntoNewFolder (switchFolder axis)
@@ -450,6 +454,8 @@ fn move_to_destination_checks_report_their_status() {
             .expect("move");
         assert_eq!(step, DONE_FALSE, "{destination}");
         assert_eq!(env.sink.last_status(), Some(expected.as_str()), "{destination}");
+        // Rust-only (UI finding 74): a refused destination is a failure.
+        assert_eq!(env.sink.failures, vec![expected], "{destination}");
         assert!(env.exec.recorded().is_empty());
     }
 }
@@ -544,6 +550,8 @@ fn copy_to_writes_the_copied_to_folder_status_without_waiting() {
     assert_eq!(env.catalog.count(), 2);
     // the folder is the remembered one already: nothing to remember
     assert!(env.remembered.lock().unwrap().is_empty());
+    // Rust-only (UI finding 74): the level of the status.
+    assert!(env.sink.failures.is_empty(), "{:?}", env.sink.failures);
 }
 
 // Pure helpers

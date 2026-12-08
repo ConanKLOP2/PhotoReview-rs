@@ -31,12 +31,15 @@ fn zoom_shortcut_summary_shows_the_names_printed_on_the_keys() {
     ] {
         state.shortcut_texts.insert(property.to_owned(), key.to_owned());
     }
+    state
+        .shortcut_texts
+        .insert("FitHeight".to_owned(), "OemPlus".to_owned());
     page.load(&state);
     let summary = host.text(page.ids().zoom_shortcuts_summary);
-    for shown in [": 2", ": 1", ": +", ": -", ": 4"] {
+    for shown in [": 2", ": 1", ": +", ": -", ": 4", ": Main +"] {
         assert!(summary.contains(shown), "{shown} missing in {summary}");
     }
-    for raw in ["D2", "D1", "D4", ": Add", "Subtract"] {
+    for raw in ["D2", "D1", "D4", ": Add", "Subtract", "OemPlus"] {
         assert!(!summary.contains(raw), "{raw} shown in {summary}");
     }
 }

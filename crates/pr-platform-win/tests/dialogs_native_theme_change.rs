@@ -9,10 +9,13 @@ use std::rc::Rc;
 
 use fixture::{RecordingContent, on_sta, show_on_owner};
 use pr_app::theme::{self, Theme};
+use pr_platform_win::dialogs::native::chrome::DialogChromeControl;
 use pr_platform_win::dialogs::native::chrome::DialogColors;
 use pr_platform_win::dialogs::native::dialog::core::NativeDialog;
 use pr_platform_win::dialogs::native::dialog::draw::WM_THEME_CHANGED;
+use pr_platform_win::dialogs::native::edit_centering;
 use pr_platform_win::dialogs::native::template::{DialogControlClass, DialogItem};
+use pr_platform_win::win32::api::user32::get_client_rect;
 use pr_platform_win::win32::dialog_native;
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetPixel, HDC, HGDIOBJ, SelectObject,
@@ -22,6 +25,12 @@ use windows::Win32::UI::WindowsAndMessaging::MoveWindow;
 const WM_PRINTCLIENT: u32 = 0x0318;
 const PRF_CLIENT: isize = 4;
 const BUTTON_ID: i32 = 103;
+const EDIT_ID: i32 = 104;
+const LATE_EDIT_ID: i32 = 105;
+const WS_EX_CLIENTEDGE: u32 = 0x0200;
+
+/// Both tests change the process-wide theme.
+static THEME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 struct MemoryDc {
     dc: HDC,
@@ -76,6 +85,7 @@ fn send(hwnd: isize, message: u32, wparam: usize, lparam: isize) -> isize {
 #[test]
 #[ignore = "native: needs desktop; changes the process-wide theme and restores it"]
 fn an_open_dialog_subscribes_follows_a_theme_change_and_unsubscribes_when_closed() {
+    let _theme = THEME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     on_sta(|| {
         let handlers_before = theme::changed_handler_count();
         let content = Rc::new(RecordingContent::default());
@@ -132,5 +142,61 @@ fn an_open_dialog_subscribes_follows_a_theme_change_and_unsubscribes_when_closed
             handlers_before,
             "closing the dialog unsubscribes it"
         );
+    });
+}
+
+/// P-494: the iOS themes widen the left and right frame of an edit box; a theme change of an open dialog must recalculate it, also for a box created after the
+/// dialog (the Settings pages: centring first, then `apply_chrome`).
+#[test]
+#[ignore = "native: needs desktop; changes the process-wide theme and restores it"]
+fn a_theme_change_widens_and_restores_the_frame_of_the_edit_boxes() {
+    let _theme = THEME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    on_sta(|| {
+        let content = Rc::new(RecordingContent::default());
+        *content.items.borrow_mut() =
+            vec![DialogItem::new(DialogControlClass::Edit, EDIT_ID, "", 0x5001_0000).with_ex_style(WS_EX_CLIENTEDGE)];
+        let dialog = NativeDialog::new(content);
+        show_on_owner(&dialog, |d, _| {
+            let first = d.item(EDIT_ID);
+            d.place(EDIT_ID, 0, 0, 160, 32);
+            // A late control, as on a Settings page.
+            // SAFETY: borrowed strings and integer styles; the parent is the live dialog.
+            let late = unsafe {
+                pr_platform_win::win32::api::user32::create_window_ex(
+                    WS_EX_CLIENTEDGE,
+                    "Edit",
+                    "",
+                    0x5001_0000,
+                    0,
+                    40,
+                    160,
+                    32,
+                    d.hwnd(),
+                    LATE_EDIT_ID as isize,
+                    0,
+                    0,
+                )
+            }
+            .expect("create the late edit");
+            assert!(edit_centering::attach(late));
+            d.register_child(late);
+            d.apply_chrome(&[DialogChromeControl {
+                hwnd: late,
+                class: DialogControlClass::Edit,
+            }]);
+            let width = |edit| get_client_rect(edit).expect("client rect").right;
+            let classic = (width(first), width(late));
+
+            theme::set_active(Theme::IosLight);
+            send(d.hwnd(), WM_THEME_CHANGED, 0, 0);
+            assert!(width(first) < classic.0, "{} < {}", width(first), classic.0);
+            assert!(width(late) < classic.1, "{} < {}", width(late), classic.1);
+
+            theme::set_active(Theme::ClassicDark);
+            send(d.hwnd(), WM_THEME_CHANGED, 0, 0);
+            assert_eq!((width(first), width(late)), classic);
+            d.close();
+        })
+        .unwrap();
     });
 }

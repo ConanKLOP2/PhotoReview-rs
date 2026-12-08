@@ -985,3 +985,26 @@ fn save_language_switch_runs_only_when_the_language_changed() {
     );
     assert!(!Arc::ptr_eq(&published, &Localizer::current()));
 }
+
+// UI finding 59 (Rust only): the duplicate-key message names the key as the key boxes show it, with and without a store.
+#[test]
+fn the_duplicate_shortcut_message_names_the_key_as_the_boxes_show_it() {
+    let env = Env::new();
+    let rig = StoreRig::new();
+    for mut presenter in [new_presenter(&default_settings()), rig.presenter(&default_settings())] {
+        for (stored, shown) in [("D2", "Key 2 "), ("OemPlus", "Key Main + ")] {
+            let mut state = presenter.load_fields();
+            state.shortcut_texts.insert("Next".to_owned(), stored.to_owned());
+            state.shortcut_texts.insert("Previous".to_owned(), stored.to_owned());
+            let live = presenter
+                .duplicate_shortcut_warning(&state.shortcut_texts, &state.actions_json)
+                .expect("duplicate");
+            assert!(live.contains(shown), "{live}");
+            assert!(!live.contains(stored), "{live}");
+            let refused = presenter.try_save(&state, &env.ctx());
+            assert_eq!(refused.outcome, SettingsSaveOutcome::Invalid);
+            assert!(text_of(&refused).contains(shown), "{}", text_of(&refused));
+            assert_eq!(refused.focus, SettingsFocusField::Shortcut("Next"));
+        }
+    }
+}

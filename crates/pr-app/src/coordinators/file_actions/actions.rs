@@ -169,6 +169,8 @@ pub(super) struct RenameTail {
     pub result: crate::coordinators::rename::FileRenameResult,
     pub late_result: Option<crate::coordinators::rename::FileRenameResult>,
     pub status_text: Option<String>,
+    /// Rust-only: `status_text` reports a failure.
+    pub status_failed: bool,
     pub done: Option<FileActionDone>,
 }
 impl FileActionController {
@@ -214,7 +216,7 @@ impl FileActionController {
         };
         let file_name = get_file_name(source).to_owned();
         if !check.is_valid() {
-            cx.sink.set_status_text(&self.status_of(
+            cx.sink.set_failure_status(&self.status_of(
                 "core.fileAction.renameInvalidName",
                 &[LocArg::new("name", typed_name.to_owned())],
             ));
@@ -346,6 +348,7 @@ impl FileActionController {
                                 error: Some(error.clone()),
                             },
                             status_text: Some(text),
+                            status_failed: true,
                             done: None,
                         }));
                         return FileActionStep::Pending;
@@ -355,7 +358,7 @@ impl FileActionController {
                     }
                 }
                 if self.deps.clock.is_folder_current(flight.folder_gen) {
-                    cx.sink.set_status_text(&text);
+                    cx.sink.set_failure_status(&text);
                 }
                 cx.sink.notify_navigation_state_changed();
                 return FileActionStep::Done(FileActionDone::Renamed(FileRenameResult {
@@ -455,6 +458,7 @@ impl FileActionController {
                 ],
             )
         };
+        let failed = !no_change && !succeeded;
         let kept = cx.sink.on_files_renamed(&renames);
         if conflict {
             cx.sink
@@ -467,6 +471,7 @@ impl FileActionController {
                 self.parked = Some(ParkedTail::Rename(RenameTail {
                     folder_gen: flight.folder_gen,
                     status_text: Some(status),
+                    status_failed: failed,
                     done: None,
                     late_result: Some(FileRenameResult {
                         status: if succeeded {
@@ -500,7 +505,7 @@ impl FileActionController {
             }
         }
         if self.deps.clock.is_folder_current(flight.folder_gen) {
-            cx.sink.set_status_text(&status);
+            show_status(cx, &status, failed);
         }
         cx.sink.notify_navigation_state_changed();
         let new_path = if !succeeded {
@@ -555,7 +560,7 @@ impl FileActionController {
         let current = self.deps.clock.is_folder_current(tail.folder_gen);
         if current {
             if let Some(status) = tail.status_text.as_deref() {
-                cx.sink.set_status_text(status);
+                show_status(cx, status, tail.status_failed);
             }
         }
         // RenameAsync's finally always notifies. TryHandleRenameUndoAsync returns before
@@ -714,7 +719,7 @@ impl FileActionController {
             return done(false);
         }
         if action.destination.trim().is_empty() {
-            cx.sink.set_status_text(&self.status_of(
+            cx.sink.set_failure_status(&self.status_of(
                 keys::STATUS_ACTION_NO_DESTINATION,
                 &[LocArg::new("actionName", action.name.clone())],
             ));
@@ -1061,7 +1066,7 @@ impl FileActionController {
                 if group_result.succeeded && journal_not_saved {
                     // More important than "press Ctrl+Z": Undo may not see this action.
                     cx.sink
-                        .show_late_action_status(&self.deps.texts.get(keys::STATUS_ACTION_JOURNAL_NOT_SAVED));
+                        .show_late_failure_status(&self.deps.texts.get(keys::STATUS_ACTION_JOURNAL_NOT_SAVED));
                 } else if group_result.succeeded {
                     let target = group_result.entry.as_ref().and_then(|e| e.destination.clone());
                     if operation == FileOperationType::Move && target.is_some() {
@@ -1104,7 +1109,7 @@ impl FileActionController {
                 let processed = group_result.members.iter().filter(|m| m.completed).count();
                 if !group_result.succeeded && operation == FileOperationType::Recycle && processed > 0 {
                     // A Delete that failed part-way after the folder switch: the user is not looking at this folder any more.
-                    cx.sink.show_late_action_status(&self.status_of(
+                    cx.sink.show_late_failure_status(&self.status_of(
                         keys::STATUS_LATE_GROUP_PARTIALLY_PROCESSED,
                         &[
                             LocArg::new("fileName", name),
@@ -1119,12 +1124,12 @@ impl FileActionController {
                     // C# #538: still registered for Undo (`register` ignores a rejected result); the notice replaces the Ctrl+Z hint.
                     self.with_undo(|u| u.register(single));
                     cx.sink
-                        .show_late_action_status(&self.deps.texts.get(keys::STATUS_ACTION_JOURNAL_NOT_SAVED));
+                        .show_late_failure_status(&self.deps.texts.get(keys::STATUS_ACTION_JOURNAL_NOT_SAVED));
                 } else if single.succeeded {
                     self.report_late_completion(cx, single);
                 } else if operation == FileOperationType::Move && source_removed {
                     // D-04: a Move whose destination could not be verified after the source was removed.
-                    cx.sink.show_late_action_status(
+                    cx.sink.show_late_failure_status(
                         &self.status_of(keys::STATUS_MOVE_UNVERIFIED, &[LocArg::new("fileName", name)]),
                     );
                 }
@@ -1191,8 +1196,11 @@ impl FileActionController {
                     &[LocArg::new("actionName", flight.action_name.clone())],
                 )
             };
-            cx.sink
-                .set_status_text(&self.with_journal_notice(text, journal_not_saved));
+            show_status(
+                cx,
+                &self.with_journal_notice(text, journal_not_saved),
+                journal_not_saved,
+            );
         } else if flight.operation == FileOperationType::Copy {
             let destination = match result {
                 IoResult::Group(g) => g.entry.as_ref().and_then(|e| e.destination.clone()),
@@ -1203,8 +1211,11 @@ impl FileActionController {
                 keys::STATUS_COPIED_TO,
                 &[LocArg::new("fileName", get_file_name(&destination).to_string())],
             );
-            cx.sink
-                .set_status_text(&self.with_journal_notice(copied, journal_not_saved));
+            show_status(
+                cx,
+                &self.with_journal_notice(copied, journal_not_saved),
+                journal_not_saved,
+            );
         } else if journal_not_saved {
             // Nothing else wrote a status for this success except the presenter: let it finish first.
             let then = match &flight.after {
@@ -1364,8 +1375,11 @@ impl FileActionController {
                     } else {
                         missing_text
                     };
-                    cx.sink
-                        .set_status_text(&self.with_journal_notice(status, journal_not_saved));
+                    show_status(
+                        cx,
+                        &self.with_journal_notice(status, journal_not_saved),
+                        journal_not_saved,
+                    );
                 }
                 done(true)
             }
@@ -1373,7 +1387,7 @@ impl FileActionController {
                 follow_up = then;
                 if self.deps.clock.is_folder_current(folder_gen) {
                     cx.sink
-                        .set_status_text(&self.deps.texts.get(keys::STATUS_ACTION_JOURNAL_NOT_SAVED));
+                        .set_failure_status(&self.deps.texts.get(keys::STATUS_ACTION_JOURNAL_NOT_SAVED));
                 }
                 done(true)
             }
@@ -1385,7 +1399,7 @@ impl FileActionController {
                         .current()
                         .map_or_else(|| source.clone(), |e| e.path().to_string());
                     cx.sink.update_session_path(&session);
-                    cx.sink.set_status_text(&self.status_of(
+                    cx.sink.set_failure_status(&self.status_of(
                         keys::STATUS_MOVE_UNVERIFIED,
                         &[LocArg::new("fileName", get_file_name(&source).to_string())],
                     ));
@@ -1403,7 +1417,7 @@ impl FileActionController {
                 recycle_failure,
             } => {
                 if self.deps.clock.is_folder_current(folder_gen) {
-                    cx.sink.set_status_text(&status);
+                    cx.sink.set_failure_status(&status);
                     if let Some((source, reason)) = recycle_failure {
                         self.report_recycle_failure(&source, reason.as_deref());
                     }
@@ -1462,5 +1476,14 @@ impl FileActionController {
             }
             FileOperationType::Copy => {}
         }
+    }
+}
+
+/// Rust-only (UI finding 74): writes `text` as a failure or as information.
+pub(super) fn show_status(cx: &mut FileActionCx<'_>, text: &str, failed: bool) {
+    if failed {
+        cx.sink.set_failure_status(text);
+    } else {
+        cx.sink.set_status_text(text);
     }
 }

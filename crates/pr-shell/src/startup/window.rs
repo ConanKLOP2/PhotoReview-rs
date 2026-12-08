@@ -563,6 +563,14 @@ mod tests {
                     main.view_model().borrow().status_text(),
                     pr_l10n::tr::status_menu_failed("tools boom".to_owned())
                 );
+                // Rust-only (UI finding 74): the menu failure and the action failure have the error look.
+                assert!(main.view_model().borrow().overlay_model().status_is_error);
+                vm.report_action_failed("Zoom", "zoom boom");
+                assert_eq!(
+                    main.view_model().borrow().status_text(),
+                    pr_l10n::tr::status_action_failed("Zoom", "zoom boom".to_owned())
+                );
+                assert!(main.view_model().borrow().overlay_model().status_is_error);
                 let text = std::fs::read_to_string(&read).expect("shell-errors.log was written");
                 assert!(
                     text.contains("[ToolsMenu] std::io::Error 0x80004005: tools boom"),

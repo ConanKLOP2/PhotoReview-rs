@@ -90,7 +90,7 @@ impl SettingsContent {
     }
 
     /// C# `CaptureKey(hwnd, wParam, lParam)`: `id = get_dlg_ctrl_id(hwnd)`; `id == 0` or not a key box id -> `false`. `virtual_key = resolve_virtual_key(wparam, || imm_get_virtual_key(hwnd))`,
-    /// `text = key_box_text(virtual_key, lparam & EXTENDED_KEY_BIT != 0)`; `None` -> `false`. Else `dialog.set_item_text(id, text)` (which makes the OS send `EN_CHANGE`
+    /// `text = key_box_text(virtual_key, lparam & EXTENDED_KEY_BIT != 0)`; `None` -> `false`. Else `set_control_text(dialog, id, text)` (Rust-only: the box shows the label; which makes the OS send `EN_CHANGE`
     /// to the dialog synchronously: the page's `on_command` runs as one edit), `send_message(hwnd, EM_SETSEL, 0, -1)` (select all), `true`.
     pub fn capture_key(&self, dialog: &NativeDialog, hwnd: Hwnd, wparam: Wparam, lparam: Lparam) -> bool {
         let id = crate::win32::dialog_native::user32::get_dlg_ctrl_id(hwnd);
@@ -101,7 +101,7 @@ impl SettingsContent {
         let Some(text) = key_box_text(virtual_key, lparam & EXTENDED_KEY_BIT != 0) else {
             return false;
         };
-        dialog.set_item_text(id, &text);
+        self.set_control_text(dialog, id, &text);
         // SAFETY: EM_SETSEL carries only integer selection bounds to an OS-validated control handle.
         unsafe {
             crate::win32::dialog_native::user32::send_message(hwnd, 0x00b1, 0, -1);

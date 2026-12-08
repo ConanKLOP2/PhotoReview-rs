@@ -410,6 +410,15 @@ impl SettingsValidator {
     /// the validator rejects gives `texts.core_settings_action_invalid()`. Finally the first duplicate group (see the contract) gives
     /// `texts.core_settings_shortcut_duplicate(key, names)`.
     pub fn validate_shortcuts(&self, settings: &AppSettings) -> Option<String> {
+        self.validate_shortcuts_labelled(settings, &str::to_owned)
+    }
+
+    /// Rust-only (UI finding 59): [`Self::validate_shortcuts`] with the key of the duplicate message passed through `label` (the names are not).
+    pub fn validate_shortcuts_labelled(
+        &self,
+        settings: &AppSettings,
+        label: &dyn Fn(&str) -> String,
+    ) -> Option<String> {
         let mut bindings: Vec<(String, String)> = Vec::new();
         for name in ShortcutMappings::PROPERTY_NAMES {
             if name == "MoveToFolder2" {
@@ -449,7 +458,7 @@ impl SettingsValidator {
         let names: Vec<&str> = members.iter().map(|&i| bindings[i].0.as_str()).collect();
         Some(
             self.texts
-                .core_settings_shortcut_duplicate(first_key, &names.join(", ")),
+                .core_settings_shortcut_duplicate(&label(first_key), &names.join(", ")),
         )
     }
 }

@@ -325,6 +325,8 @@ fn move_profile_with_blank_destination_reports_no_destination_and_keeps_the_file
     );
     assert_eq!(env.catalog_paths(), vec![p("a.jpg")]);
     assert_eq!(env.port.queued(), 0);
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(env.sink.failures.last().map(String::as_str), env.sink.last_status());
 }
 
 // FileActionControllerGroupTests (profile prompts)
@@ -502,6 +504,8 @@ fn copy_single_file_with_others_remaining_status_names_the_copy_destination() {
         vec![en("status.copiedTo", &[arg("fileName", "a.jpg")])]
     );
     assert_eq!(env.catalog.count(), 2);
+    // Rust-only (UI finding 74): the level of the status.
+    assert!(env.sink.failures.is_empty(), "{:?}", env.sink.failures);
 }
 
 // C#: FileActionControllerOutcomeGapTests.RunAction_CopyCapture_StatusNamesTheFirstCopiedFile
@@ -591,6 +595,8 @@ fn executor_throws_entry_goes_back_at_its_index_failure_is_reported_and_logged()
     );
     assert!(env.log.errors.lock().unwrap().iter().any(|m| m.contains("threw")));
     assert_eq!(env.sink.navigation_changes, 1);
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(env.sink.failures.last().map(String::as_str), env.sink.last_status());
 }
 
 // New test (test infrastructure): a scripted panic must not poison the fake executor's script, so a second one still reads "boom".
@@ -691,6 +697,8 @@ fn succeeded_move_post_processing_throws_does_not_restore_entry_or_report_failur
         "{:?}",
         env.sink.statuses
     );
+    // Rust-only (UI finding 74): the level of the status.
+    assert!(env.sink.failures.is_empty(), "{:?}", env.sink.failures);
 }
 
 // C#: FileActionControllerUnexpectedThrowTests.ExecutorCancelled_IsNotSwallowedAsAFailure_AndTheEntryIsNotReportedFailed
@@ -775,6 +783,8 @@ fn failed_move_when_the_present_faults_keeps_the_actions_error_text() {
             .iter()
             .any(|m| m.contains("Present after failed file action threw"))
     );
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(env.sink.failures.last().map(String::as_str), env.sink.last_status());
 }
 
 // C#: FileActionControllerOutcomeGapTests.RunAction_MoveFailsAfterTheFolderSwitched_DoesNotRestoreIntoTheNewCatalog
@@ -876,6 +886,8 @@ fn unverified_move_stays_out_of_catalog_warns_after_the_present_and_registers_no
     );
     assert_eq!(env.sink.sessions, vec![p("b.jpg")]);
     assert!(!has_undo_action(&env));
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(env.sink.failures.last().map(String::as_str), env.sink.last_status());
 }
 
 // Hardening, NO C# test (intentional divergence, docs/PROPOSED-DECISIONS.md): a single Recycle that errored after the file was
@@ -902,6 +914,8 @@ fn recycle_err_after_source_vanished_does_not_restore_catalog_entry_and_reports_
             .is_some_and(|s| s.contains("shell failed after deleting"))
     );
     assert!(!has_undo_action(&env));
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(env.sink.failures.last().map(String::as_str), env.sink.last_status());
 }
 
 // C#: FileActionControllerFolderIdentityTests.UnverifiedMove_FolderSwitchedDuringIo_AnnouncedLate
@@ -921,6 +935,8 @@ fn unverified_move_folder_switched_during_io_announced_late() {
         vec![en("status.moveUnverified", &[arg("fileName", "a.jpg")])]
     );
     assert_eq!(env.catalog_paths(), vec![p("b.jpg")]);
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(env.sink.failures, env.sink.late_statuses);
 }
 
 // FileActionControllerLateCompletionTests
@@ -963,6 +979,8 @@ fn recycle_finishing_after_folder_switch_is_undoable() {
         vec![en("status.lateRecycleUndoable", &[arg("fileName", "a.jpg")])]
     );
     assert!(env.sink.sessions.is_empty());
+    // Rust-only (UI finding 74): the level of the status.
+    assert!(env.sink.failures.is_empty(), "{:?}", env.sink.failures);
 }
 
 // C#: FileActionControllerLateCompletionTests.PermanentDelete_FinishingAfterFolderSwitch_ReportsNotUndoable
@@ -981,6 +999,8 @@ fn permanent_delete_finishing_after_folder_switch_reports_not_undoable() {
         env.sink.late_statuses,
         vec![en("status.lateDeletedPermanently", &[arg("fileName", "a.jpg")])]
     );
+    // Rust-only (UI finding 74): the level of the status.
+    assert!(env.sink.failures.is_empty(), "{:?}", env.sink.failures);
 }
 
 // C#: FileActionControllerLateCompletionTests.GroupRecycle_FinishingAfterFolderSwitch_ReportsPermanentMembersAccurately (theory)
@@ -1058,6 +1078,8 @@ fn group_recycle_failing_part_way_after_folder_switch_reports_the_processed_memb
             ]
         )]
     );
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(env.sink.failures, env.sink.late_statuses);
 }
 
 // C#: FileActionControllerOutcomeGapTests.RunAction_CaptureMoveFinishingAfterAFolderSwitch_ReportsTheLateMoveWithItsDestinationFolder
@@ -1359,6 +1381,8 @@ fn group_move_partner_vanished_externally_moves_the_remaining_file_and_says_whic
             .as_str()
         )
     );
+    // Rust-only (UI finding 74): the level of the status.
+    assert!(env.sink.failures.is_empty(), "{:?}", env.sink.failures);
 }
 
 // C#: FileActionControllerGroupTests.GroupMove_PartnerVanishedAndNothingLeftToReview_KeepsAllImagesProcessedAndNamesTheMissingFile
@@ -1554,6 +1578,8 @@ fn executor_throws_after_the_source_is_gone_status_says_outcome_unknown_not_acti
     assert_eq!(env.sink.last_status(), Some(unknown.as_str()));
     assert_ne!(env.sink.last_status(), Some(failed.as_str()));
     assert!(env.log.errors.lock().unwrap().iter().any(|m| m.contains("threw")));
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(env.sink.failures.last().map(String::as_str), env.sink.last_status());
 }
 
 // C#: FileActionControllerUnexpectedThrowTests.GroupExecutorThrows_AfterOneMemberIsGone_StatusSaysOutcomeUnknown

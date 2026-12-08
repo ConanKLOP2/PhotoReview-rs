@@ -273,6 +273,15 @@ impl SettingsStore {
         self.validator.validate_shortcuts(settings)
     }
 
+    /// Rust-only: `SettingsValidator::validate_shortcuts_labelled` with this store's key-name validator.
+    pub fn validate_shortcuts_labelled(
+        &self,
+        settings: &AppSettings,
+        label: &dyn Fn(&str) -> String,
+    ) -> Option<String> {
+        self.validator.validate_shortcuts_labelled(settings, label)
+    }
+
     fn reset_load_state(&self) {
         let mut st = lock(&self.state);
         st.last_load_repairs = Vec::new();

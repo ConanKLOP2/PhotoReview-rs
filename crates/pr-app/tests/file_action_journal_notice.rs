@@ -77,6 +77,8 @@ fn single_move_succeeded_but_journal_not_persisted_shows_notice_and_logs_one_err
         1,
         "{errors:?}"
     );
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(env.sink.failures.last().map(String::as_str), env.sink.last_status());
 }
 
 // C#: FileActionControllerJournalNoticeTests.SingleMove_SucceededAndJournalPersisted_ShowsNoNoticeAndLogsNothing
@@ -97,6 +99,8 @@ fn single_move_succeeded_and_journal_persisted_shows_no_notice_and_logs_nothing(
             .iter()
             .all(|m| !m.to_lowercase().contains("journal"))
     );
+    // Rust-only (UI finding 74): the level of the status.
+    assert!(env.sink.failures.is_empty(), "{:?}", env.sink.failures);
 }
 
 // C#: FileActionControllerJournalNoticeTests.SingleMove_JournalNotPersistedAfterFolderSwitch_AnnouncedThroughTheLateChannel
@@ -113,6 +117,8 @@ fn single_move_journal_not_persisted_after_folder_switch_announced_through_the_l
     assert_eq!(env.sink.late_statuses, vec![text(NOTICE_KEY)]);
     assert!(env.sink.statuses.is_empty());
     assert!(logged_errors(&env).iter().any(|m| m.contains(JOURNAL_ERROR)));
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(env.sink.failures, env.sink.late_statuses);
 }
 
 // C#: FileActionControllerJournalNoticeTests.GroupMove_JournalPersistedFlag_DecidesWhetherTheNoticeAndLogLineAppear (false)
@@ -127,6 +133,8 @@ fn group_move_journal_not_persisted_shows_notice_and_logs_the_error() {
 
     assert_eq!(env.sink.statuses, vec![text(NOTICE_KEY)]);
     assert!(logged_errors(&env).iter().any(|m| m.contains(JOURNAL_ERROR)));
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(env.sink.failures.last().map(String::as_str), env.sink.last_status());
 }
 
 // C#: FileActionControllerJournalNoticeTests.GroupMove_JournalPersistedFlag_DecidesWhetherTheNoticeAndLogLineAppear (true)
@@ -158,6 +166,8 @@ fn copy_journal_not_persisted_appends_the_notice_to_copied_to() {
         env.sink.last_status(),
         Some(format!("{copied} {}", text(NOTICE_KEY)).as_str())
     );
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(env.sink.failures.last().map(String::as_str), env.sink.last_status());
 }
 
 #[test]
@@ -177,6 +187,8 @@ fn group_move_partner_missing_appends_the_notice_to_the_partner_missing_status()
         env.sink.last_status(),
         Some(format!("{missing} {}", text(NOTICE_KEY)).as_str())
     );
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(env.sink.failures.last().map(String::as_str), env.sink.last_status());
 }
 
 #[test]
@@ -193,6 +205,8 @@ fn move_that_empties_the_catalog_appends_the_notice_to_all_images_processed() {
         env.sink.last_status(),
         Some(format!("{all} {}", text(NOTICE_KEY)).as_str())
     );
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(env.sink.failures.last().map(String::as_str), env.sink.last_status());
 }
 
 #[test]
@@ -206,6 +220,8 @@ fn group_move_journal_not_persisted_after_folder_switch_announced_through_the_la
 
     assert_eq!(env.sink.late_statuses, vec![text(NOTICE_KEY)]);
     assert!(env.sink.statuses.is_empty());
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(env.sink.failures, env.sink.late_statuses);
 }
 
 // C#: FileActionControllerJournalNoticeTests.SingleMove_JournalNotPersistedAfterFolderSwitch_IsStillRegisteredForUndoAndTheNoticeIsShown
@@ -226,4 +242,6 @@ fn single_move_journal_not_persisted_after_folder_switch_is_still_registered_for
     assert!(registered, "the late single result must be registered for Undo");
     assert_eq!(env.sink.late_statuses, vec![text(NOTICE_KEY)]);
     assert!(env.sink.statuses.is_empty());
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(env.sink.failures, env.sink.late_statuses);
 }

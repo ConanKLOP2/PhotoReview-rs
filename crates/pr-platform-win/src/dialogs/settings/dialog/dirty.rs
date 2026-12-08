@@ -41,11 +41,21 @@ pub fn slider_page_size(min: i32, max: i32) -> i32 {
 impl SettingsContent {
     /// C# `GetControlText(id)` = `dialog.get_item_text(id)`.
     pub fn get_control_text(&self, dialog: &NativeDialog, id: i32) -> String {
+        // Rust-only (UI finding 59): a key box shows a label; its value is the stored key name.
+        if let Some(stored) = self.view.key_values.borrow().get(&id) {
+            return stored.clone();
+        }
         dialog.get_item_text(id)
     }
 
     /// C# `SetControlText(id, text)` = `dialog.set_item_text(id, control_text_for(is_button(item(id)), text))`.
     pub fn set_control_text(&self, dialog: &NativeDialog, id: i32, text: &str) {
+        if self.is_key_box_id(id) && dialog.item(id) != 0 {
+            // The value first, with the borrow released: `EN_CHANGE` runs synchronously and reads it back.
+            self.view.key_values.borrow_mut().insert(id, text.to_owned());
+            dialog.set_item_text(id, &pr_app::menus::builder::shortcut_box_label(text));
+            return;
+        }
         dialog.set_item_text(id, &control_text_for(NativeDialog::is_button(dialog.item(id)), text));
     }
 

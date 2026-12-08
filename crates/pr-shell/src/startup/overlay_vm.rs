@@ -153,12 +153,13 @@ impl OverlayViewModel for MainWindowOverlayViewModel {
     }
 
     /// C# `OnOverlayCommandFailed` (without the thread post: the overlay calls it on the UI thread): `log.error(&format!("{action_name} failed"), None)` and
-    /// `window.update_view_model(|vm| vm.set_status_text(&pr_l10n::tr::status_action_failed(action_name, message.to_owned())))`.
+    /// `window.update_view_model(|vm| vm.set_failure_status(&pr_l10n::tr::status_action_failed(action_name, message.to_owned())))` (the error look is
+    /// Rust-only, UI finding 74).
     fn report_action_failed(&self, action_name: &str, message: &str) {
         if let Some(window) = self.window() {
             self.log.error(&format!("{action_name} failed"), None);
             window.update_view_model(|vm| {
-                vm.set_status_text(&pr_l10n::tr::status_action_failed(action_name, message.to_owned()))
+                vm.set_failure_status(&pr_l10n::tr::status_action_failed(action_name, message.to_owned()))
             });
         }
     }
