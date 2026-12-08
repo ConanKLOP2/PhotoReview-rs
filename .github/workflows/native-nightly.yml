@@ -125,6 +125,9 @@ jobs:
               'host_main_window_device_loss',
               # Added 2026-12-07 (P-494): pixel proof of the iOS contrast fix (hidden windows, desktop session); unconfirmed on a runner until one night.
               'dialogs_native_contrast_paint',
+              # Added 2026-12-08 (P-494): an open dialog follows a theme change, the frames of the rounded edit boxes included (test-owned modal
+              # dialog, desktop session); unconfirmed on a runner until one night.
+              'dialogs_native_theme_change',
               # Added 2026-12-07 (P-494): scroll bar theme pixels on real controls (hidden/offscreen windows, desktop session; skips without visual
               # styles); unconfirmed on a runner until one night.
               'dialogs_scrollbar_theme_native',
@@ -140,7 +143,10 @@ jobs:
               # Added 2026-12-08: shell_input_e2e stayed red unnoticed since #766 because no workflow ran it; the dialog binaries got new tests
               # in the UI review fixes. Green on a local desktop, unconfirmed on a runner until one night.
               'shell_input_e2e', 'dialogs_benchmark_run_native', 'dialogs_editor_prompts_native', 'dialogs_external_editors_native',
-              'dialogs_zoom_diagnostics_native')
+              'dialogs_zoom_diagnostics_native',
+              # Added 2026-12-08 (UI finding 59): the only proof that the key boxes show readable names while Save writes the stored WPF names
+              # (test-owned modal dialog, TempRoot settings, no Recycle Bin); green on a local desktop, unconfirmed on a runner until one night.
+              'settings_dialog_apply_e2e')
             # Added 2026-10-31 (fix-test-hygiene): green locally with --include-ignored --test-threads=1, no DLL staged. The ACL tests use icacls
             # /deny; a run killed midway can leave an undeletable folder under %TEMP%\pr-rs-tests (hygiene review F12).
             'pr-imaging' = @('cache_disk_store', 'cache_key', 'preview_service_disk', 'thumbnail_cache')

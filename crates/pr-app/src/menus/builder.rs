@@ -376,9 +376,55 @@ pub fn display_key_name(key: &str) -> String {
     friendly.to_owned()
 }
 
+/// Rust-only (UI finding 59, P-493): the text of a key box and of the duplicate warning in Settings. The stored value is not changed. As
+/// [`display_key_name`], except that the main-row `OemPlus` / `OemMinus` read "Main +" / "Main -", so that two different keys never read the same in
+/// the box where a key is chosen.
+pub fn shortcut_box_label(stored: &str) -> String {
+    match stored.trim() {
+        "OemPlus" => "Main +".to_owned(),
+        "OemMinus" => "Main -".to_owned(),
+        _ => display_key_name(stored),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::display_key_name;
+    use super::{display_key_name, shortcut_box_label};
+
+    // UI finding 59 (Rust only).
+    #[test]
+    fn shortcut_box_label_names_the_keys_a_person_reads() {
+        for (stored, shown) in [
+            ("D1", "1"),
+            ("Add", "+"),
+            ("OemPlus", "Main +"),
+            ("OemMinus", "Main -"),
+            ("NumPad1", "Num 1"),
+            ("", ""),
+            ("Weird", "Weird"),
+        ] {
+            assert_eq!(shortcut_box_label(stored), shown, "{stored:?}");
+        }
+    }
+
+    #[test]
+    fn two_different_keys_never_share_a_box_label() {
+        use crate::input::key_id::{KEY_ID_NAMES, KeyId};
+        use crate::services::shortcut_key_name::try_parse;
+        use pr_core::settings::shortcuts::canonicalize;
+        let mut seen: std::collections::HashMap<String, KeyId> = std::collections::HashMap::new();
+        for &(name, _) in KEY_ID_NAMES {
+            let stored = canonicalize(Some(name));
+            // Reserved keys cannot be shortcuts.
+            let Some(key) = try_parse(Some(&stored)) else {
+                continue;
+            };
+            let label = shortcut_box_label(&stored);
+            let first = *seen.entry(label.clone()).or_insert(key);
+            assert_eq!(first, key, "{name} reads {label:?} like another key");
+        }
+        assert!(seen.len() > 100, "the table was walked");
+    }
 
     // UI/UX finding #24 (no C# test: C# showed the raw key name).
     #[test]

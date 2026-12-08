@@ -906,6 +906,11 @@ fn open_path_with_invalid_input_sets_the_warning_status() {
     assert_eq!(env.vm.status_text(), env.text("core.dragDrop.noSupportedImages"));
     assert!(changes.main.contains(MainProperty::StatusText));
     assert!(env.vm.is_idle(), "no open was started");
+    // Rust-only (UI finding 74): the level of the status.
+    assert!(
+        env.vm.overlay_model().status_is_error,
+        "a dropped path that cannot be opened"
+    );
 }
 
 #[test]
@@ -1003,6 +1008,8 @@ fn ownership_forwards_keeps_the_current_folder_and_shows_status() {
         env.text_with("status.folderOpenedInOtherWindow", &[LocArg::new("folder", "b")])
     );
     assert!(ownership.after_opens().is_empty(), "no AfterOpen for a forwarded open");
+    // Rust-only (UI finding 74): the level of the status.
+    assert!(!env.vm.overlay_model().status_is_error, "forwarded to the other window");
 }
 
 #[test]
@@ -1028,6 +1035,8 @@ fn ownership_refuses_shows_the_no_response_status() {
         ownership.after_opens().is_empty(),
         "AfterOpen is never called for a refusal"
     );
+    // Rust-only (UI finding 74): the other window did not answer.
+    assert!(env.vm.overlay_model().status_is_error);
 }
 
 #[test]

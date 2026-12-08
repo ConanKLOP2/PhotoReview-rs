@@ -374,7 +374,7 @@ impl FileActionController {
 
         let file_name = file_name_of(without_bin);
         let texts = &self.deps.texts;
-        cx.sink.set_status_text(&texts.format(
+        cx.sink.set_failure_status(&texts.format(
             keys::CORE_RECYCLE_UNSUPPORTED_DRIVE,
             &[LocArg::new("name", file_name.clone())],
         ));
@@ -578,7 +578,7 @@ impl FileActionController {
         // Never act on files that are no longer shown together.
         let group = cx.catalog.find(source).and_then(|e| e.capture_group.clone());
         if group != selected_group {
-            cx.sink.set_status_text(&texts.format(
+            cx.sink.set_failure_status(&texts.format(
                 keys::STATUS_GROUP_CHANGED_DURING_CONFIRM,
                 &[LocArg::new("fileName", source_name)],
             ));

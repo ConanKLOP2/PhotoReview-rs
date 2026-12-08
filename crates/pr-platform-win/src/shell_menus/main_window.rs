@@ -343,7 +343,7 @@ impl MainWindowMenuServices for MainWindowMenuAdapter {
     }
     fn show_menu_failed_status(&self, error: &dyn Error) {
         let text = pr_l10n::tr::status_menu_failed(error.to_string());
-        self.with_view_model(&mut |vm| vm.set_status_text(&text));
+        self.with_view_model(&mut |vm| vm.set_failure_status(&text));
     }
     fn zoom_action_name(&self) -> String {
         pr_l10n::tr::main_menu_zoom()

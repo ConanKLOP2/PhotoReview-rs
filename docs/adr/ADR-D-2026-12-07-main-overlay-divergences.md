@@ -16,8 +16,9 @@ Differences from C#, one PARITY row each:
    message (Rust only) shows the same sentence.
 2. `D-ui-main-error-state`: an image error and a folder that cannot be opened (also a launch path that does not exist, which is now kept until the next open like
    a failed load) are drawn on `Dark.ErrorBackground`, in the status panel and in the centred message, and wrap. The panel is tinted only while it shows the error
-   line: when the sentence is in the centre (or "file info" is off) a panel that holds just the EXIF line or the skipped row keeps the normal colour. An event status text wraps but is not tinted: the
-   string does not tell success from failure. Every other status line keeps one line with an ellipsis, as in C#. The centred message always wraps. No icon and
+   line: when the sentence is in the centre (or "file info" is off) a panel that holds just the EXIF line or the skipped row keeps the normal colour. An event status text wraps, and is tinted when it reports a failure (updated 2026-12-08). The code that writes the
+   sentence says so (`set_failure_status`), it is not guessed from the text. Failure: the requested work or part of it (the journal write included) was not done,
+   or its result cannot be trusted. Information: success, progress, a cancel by the user, nothing to do, a transient busy rejection. Every other status line keeps one line with an ellipsis, as in C#. The centred message always wraps. No icon and
    no catalog key are added.
 3. `D-ui-compare-status-room`: the Compare panel leaves 40 DIP below it (C#: 8), so a one-line status pill does not cover the cell borders. Extended on
    2026-12-08: the room follows the height of the status panel ([ADR](ADR-D-2026-12-08-ui-review-leftovers.md)), which replaces the two Compare consequences below.

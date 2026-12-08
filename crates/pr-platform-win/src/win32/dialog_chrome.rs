@@ -9,8 +9,8 @@ use core::ffi::c_void;
 
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, Ellipse, EndPaint, GetWindowDC,
-    PAINTSTRUCT, Polyline, ROP_CODE,
+    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, Ellipse, EndPaint, ExcludeClipRect,
+    GetWindowDC, PAINTSTRUCT, Polyline, ROP_CODE, RestoreDC, SaveDC,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{TRACKMOUSEEVENT, TRACKMOUSEEVENT_FLAGS, TrackMouseEvent};
 use windows::Win32::UI::WindowsAndMessaging::{GetPropW, RemovePropW, SetPropW};
@@ -185,6 +185,24 @@ pub fn polyline(hdc: Hdc, points: &[Point]) -> bool {
     }
     // SAFETY: `points` is a live slice of `POINT` (8 bytes each) and the count passed is its length (checked above to fit `i32`).
     unsafe { Polyline(to_hdc(hdc), points) }.as_bool()
+}
+
+/// Rust-only: `SaveDC`; the answer is the id for [`restore_dc`], `0` on failure.
+pub fn save_dc(hdc: Hdc) -> i32 {
+    // SAFETY: a handle value; the OS validates it.
+    unsafe { SaveDC(to_hdc(hdc)) }
+}
+
+/// Rust-only: `RestoreDC` to the state saved by [`save_dc`] (the clip region included).
+pub fn restore_dc(hdc: Hdc, saved: i32) -> bool {
+    // SAFETY: a handle value and the id `SaveDC` answered; the OS validates both.
+    unsafe { RestoreDC(to_hdc(hdc), saved) }.as_bool()
+}
+
+/// Rust-only: `ExcludeClipRect` (logical coordinates): nothing is painted inside the rectangle until the clip region is restored.
+pub fn exclude_clip_rect(hdc: Hdc, left: i32, top: i32, right: i32, bottom: i32) -> bool {
+    // SAFETY: a handle value and integers; the OS validates the DC. `0` is `ERROR`.
+    unsafe { ExcludeClipRect(to_hdc(hdc), left, top, right, bottom) }.0 != 0
 }
 
 /// C# `SetProp(hwnd, name, value)`: attaches `value` under the property name (the "chrome attached" flag).

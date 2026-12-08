@@ -5,9 +5,18 @@
 //! by the amount that moves the digits and capital letters (cap height = ascent minus internal leading) to the vertical middle, and the extra band is painted
 //! with the control's own background (`WM_NCPAINT`). The caret, the selection and the hit test follow the shrunken client area by themselves.
 //!
+//! Rust-only (P-494, PARITY `D-ui-edit-rounded-border`): in the iOS themes, a box whose chrome painter is attached also gets a wider left and right
+//! non-client area (`side_padding`), so the client area stays clear of the rounded corners that `painter::frame` draws; that painter then fills the whole
+//! non-client area, and this module paints nothing.
+//!
 //! `unsafe` here: the subclass procedure (`extern "system"`, `win32::comctl::common_controls::{set_window_subclass, def_subclass_proc}`) and the two raw
 //! pointers of `WM_NCCALCSIZE`. The procedure runs under `host::pending_panic::guarded` (D-W8B5-207).
-use crate::win32::structs::{Hwnd, Rect};
+use crate::dialogs::native::painter::NativeDialogChromePainter;
+use crate::dialogs::native::painter::frame::{border_thickness_of, client_origin};
+use crate::dialogs::native::painter::geometry::paint_scale;
+use crate::dialogs::native::painter::look::{Look, edit_corner_radius, edit_side_inset};
+use crate::win32::api::user32::get_dpi_for_window;
+use crate::win32::structs::{Hdc, Hwnd, Rect};
 
 /// The subclass id, ASCII `"EDCT"` (C# `SubclassId`).
 pub const SUBCLASS_ID: usize = 0x4544_4354;
@@ -95,42 +104,97 @@ pub fn padding_for_metrics(client_height: i32, height: i32, ascent: i32, interna
     padding.clamp(0, limit)
 }
 
-/// The rectangle of the band that `WM_NCPAINT` fills, in window coordinates (pure part of C# `PaintBand`): `edge = (window_width - client_width) / 2` (the
-/// border is symmetric), `client_top = window_height - client_height - edge` (the bottom edge is not enlarged), `None` when `client_top <= edge`, else
-/// `Rect { left: edge, top: edge, right: window_width - edge, bottom: client_top }`.
-pub fn band_rect(window_width: i32, window_height: i32, client_width: i32, client_height: i32) -> Option<Rect> {
-    let edge = window_width.saturating_sub(client_width) / 2;
-    let client_top = window_height.saturating_sub(client_height).saturating_sub(edge);
-    (client_top > edge).then_some(Rect {
-        left: edge,
-        top: edge,
-        right: window_width.saturating_sub(edge),
-        bottom: client_top,
-    })
+/// The rectangles that `WM_NCPAINT` fills, in window coordinates (pure part of C# `PaintBand`): the space between the border (`edge` px on every side of a
+/// `width` x `height` window) and the client area `client` (window coordinates): the band above it (the centring padding), then the strips left and right of it
+/// (the side padding of a rounded box that was not repainted by the chrome painter). An empty rectangle is left out.
+pub fn padding_rects(width: i32, height: i32, client: Rect, edge: i32) -> Vec<Rect> {
+    let right = width.saturating_sub(edge);
+    let bottom = client.bottom.min(height.saturating_sub(edge));
+    [
+        Rect {
+            left: edge,
+            top: edge,
+            right,
+            bottom: client.top,
+        },
+        Rect {
+            left: edge,
+            top: client.top,
+            right: client.left,
+            bottom,
+        },
+        Rect {
+            left: client.right,
+            top: client.top,
+            right,
+            bottom,
+        },
+    ]
+    .into_iter()
+    .filter(|r| r.right > r.left && r.bottom > r.top)
+    .collect()
 }
 
-/// C# `PaintBand(hwnd)`: `GetWindowRect` and `GetClientRect` (either failing returns); `band_rect` (`None` returns); `GetWindowDC`; the style
-/// (`GWL_STYLE`) decides the message, `WM_CTLCOLORSTATIC` when `ES_READONLY` is set, else `WM_CTLCOLOREDIT`; the brush is the answer of the first ancestor
-/// (walking `GetParent` upwards while the brush is 0) to `SendMessage(parent, message, hdc, hwnd)` (the page viewport may sit between the box and the dialog);
-/// when non-zero `FillRect(hdc, band, brush)` (the brush belongs to the dialog: never deleted here); `ReleaseDC(hwnd, hdc)` on every path after `GetWindowDC`.
+/// Rust-only: `true` when the rounded iOS frame painter owns the whole non-client area of `hwnd`.
+fn chrome_paints_the_frame(hwnd: Hwnd) -> bool {
+    Look::active().is_ios() && NativeDialogChromePainter::is_attached(hwnd)
+}
+
+/// Rust-only: the columns added to the left and right non-client area of a box whose window is `width` x `height`: `edit_side_inset - edge`, `0` outside the
+/// iOS themes, without the chrome painter, without a client edge, or when no client column would be left.
+fn side_padding(hwnd: Hwnd, width: i32, height: i32) -> i32 {
+    let (edge, client_edge) = border_thickness_of(hwnd);
+    if !chrome_paints_the_frame(hwnd) || !client_edge || edge < 2 {
+        return 0;
+    }
+    let look = Look::active();
+    let scale = paint_scale(get_dpi_for_window(hwnd));
+    let radius = edit_corner_radius(&look, scale, width, height, false);
+    let padding = edit_side_inset(radius, edge).saturating_sub(edge).max(0);
+    let left_over = width.saturating_sub(edge.saturating_add(padding).saturating_mul(2));
+    if left_over > 0 { padding } else { 0 }
+}
+
+/// C# `PaintBand(hwnd)`: `GetWindowDC`, `paint_band_into`, `ReleaseDC`.
 fn paint_band(hwnd: Hwnd) {
-    use crate::win32::api::user32::{get_client_rect, get_window_long_ptr, get_window_rect};
     use crate::win32::dialog_chrome::get_window_dc;
+    let dc = get_window_dc(hwnd);
+    if dc == 0 {
+        return;
+    }
+    paint_band_into(hwnd, dc);
+    let _ = crate::win32::dialog_native::user32::release_dc(hwnd, dc);
+}
+
+/// The body of `paint_band` on a DC in window coordinates (public for the native test): nothing when the iOS frame painter owns the non-client area (it
+/// would erase its corners); else `GetWindowRect` and `GetClientRect` (either failing returns), `padding_rects` (empty returns); the style (`GWL_STYLE`)
+/// decides the message, `WM_CTLCOLORSTATIC` when `ES_READONLY` is set, else `WM_CTLCOLOREDIT`; the brush is the answer of the first ancestor (walking
+/// `GetParent` upwards while the brush is 0) to `SendMessage(parent, message, hdc, hwnd)` (the page viewport may sit between the box and the dialog); when
+/// non-zero each rectangle is filled with it (the brush belongs to the dialog: never deleted here).
+#[doc(hidden)]
+pub fn paint_band_into(hwnd: Hwnd, dc: Hdc) {
+    use crate::win32::api::user32::{get_client_rect, get_window_long_ptr, get_window_rect};
     use crate::win32::dialog_native::user32;
     use crate::win32::messages::GWL_STYLE;
+    if chrome_paints_the_frame(hwnd) {
+        return;
+    }
     let (Ok(window), Ok(client)) = (get_window_rect(hwnd), get_client_rect(hwnd)) else {
         return;
     };
-    let Some(band) = band_rect(
+    let origin = client_origin(hwnd, window);
+    let bands = padding_rects(
         window.right - window.left,
         window.bottom - window.top,
-        client.right - client.left,
-        client.bottom - client.top,
-    ) else {
-        return;
-    };
-    let dc = get_window_dc(hwnd);
-    if dc == 0 {
+        Rect {
+            left: origin.x,
+            top: origin.y,
+            right: origin.x + (client.right - client.left),
+            bottom: origin.y + (client.bottom - client.top),
+        },
+        border_thickness_of(hwnd).0,
+    );
+    if bands.is_empty() {
         return;
     }
     let style = get_window_long_ptr(hwnd, GWL_STYLE) as u32;
@@ -147,14 +211,15 @@ fn paint_band(hwnd: Hwnd) {
         parent = crate::win32::comctl::user32::get_parent(parent);
     }
     if brush != 0 {
-        let _ = crate::win32::comctl::user32::fill_rect(dc, &band, brush);
+        for band in bands {
+            let _ = crate::win32::comctl::user32::fill_rect(dc, &band, brush);
+        }
     }
-    let _ = user32::release_dc(hwnd, dc);
 }
 
 /// The subclass procedure (C# `[UnmanagedCallersOnly] Proc`). `WM_NCCALCSIZE`: `result = DefSubclassProc`; then, if `lParam` is non-null and aligned, the
 /// first `RECT` at `lParam` is the client area in both forms (`wParam != 0`: `NCCALCSIZE_PARAMS.rgrc[0]`; `wParam == 0`: the `RECT` itself) and, when
-/// `bottom > top`, `top += top_padding(hwnd, bottom - top)`; returns `result`. `WM_NCPAINT`: `DefSubclassProc`, then `paint_band(hwnd)`, returns the default
+/// `bottom > top`, `top += top_padding(hwnd, bottom - top)` (and the Rust-only `side_padding` on the left and right); returns `result`. `WM_NCPAINT`: `DefSubclassProc`, then `paint_band(hwnd)`, returns the default
 /// result. `WM_NCDESTROY`: `remove_window_subclass(hwnd, subclass_proc, id)` and `remove_prop(hwnd, PROP)`, then falls through to `DefSubclassProc`. Every
 /// other message: `DefSubclassProc`. The switch runs under `pending_panic::guarded(None, ..)` (D-W8B5-207) and yields `Some(result)` only for the two early
 /// returns; `None` (other messages, `WM_NCDESTROY`, or a captured panic) falls through to the final `DefSubclassProc` OUTSIDE the guard, as the C# `catch` does.
@@ -180,8 +245,14 @@ unsafe extern "system" fn subclass_proc(
                     // SAFETY: the non-null, aligned pointer is the RECT supplied for this synchronous message.
                     let rect = unsafe { &mut *(lparam as *mut Rect) };
                     if rect.bottom > rect.top {
-                        let padding = top_padding(hwnd, rect.bottom.saturating_sub(rect.top));
+                        // The window size, before the default processing removes the border.
+                        let width = rect.right.saturating_sub(rect.left);
+                        let height = rect.bottom.saturating_sub(rect.top);
+                        let padding = top_padding(hwnd, height);
+                        let side = side_padding(hwnd, width, height);
                         rect.top = rect.top.saturating_add(padding);
+                        rect.left = rect.left.saturating_add(side);
+                        rect.right = rect.right.saturating_sub(side);
                     }
                 }
                 // SAFETY: forwarded unchanged from the subclass callback.

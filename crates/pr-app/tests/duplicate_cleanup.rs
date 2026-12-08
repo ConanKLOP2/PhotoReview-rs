@@ -87,6 +87,7 @@ impl WorkerPort<DuplicateCleanupEvent> for DupPort {
 
 /// C# `ReloadingSink` / `LateStatusSink` in one: `open_folder` clears the status line like the real view model.
 struct DupSink {
+    failures: Vec<String>,
     statuses: Vec<String>,
     late: Vec<String>,
     reloads: Vec<String>,
@@ -98,6 +99,7 @@ impl DupSink {
     fn new() -> Self {
         Self {
             statuses: Vec::new(),
+            failures: Vec::new(),
             late: Vec::new(),
             reloads: Vec::new(),
             current: None,
@@ -111,6 +113,16 @@ impl DupSink {
 }
 
 impl IDuplicateCleanupSink for DupSink {
+    fn set_failure_status(&mut self, value: &str) {
+        self.failures.push(value.to_owned());
+        self.set_status_text(value);
+    }
+
+    fn show_late_failure_status(&mut self, value: &str) {
+        self.failures.push(value.to_owned());
+        self.show_late_action_status(value);
+    }
+
     fn set_status_text(&mut self, status: &str) {
         self.statuses.push(status.to_string());
         self.current = Some(status.to_string());
@@ -640,6 +652,8 @@ fn batch_done_status_survives_folder_reload() {
         0,
         "the controller never deletes files itself"
     );
+    // Rust-only (UI finding 74): the level of the status.
+    assert!(rig.sink.failures.is_empty(), "{:?}", rig.sink.failures);
 }
 
 // C#: DuplicateCleanupControllerTests.RemoveDuplicatesAsync_FolderOpenedDuringReload_WritesNothingIntoNewFolder
@@ -695,6 +709,8 @@ fn folder_changed_during_batch_reports_late_completion() {
     assert_eq!(rig.sink.late, vec![late_recycled(3, 0)]);
     assert!(rig.sink.reloads.is_empty());
     assert!(!rig.sink.statuses.contains(&batch_done(3, 0)));
+    // Rust-only (UI finding 74): the level of the status.
+    assert!(rig.sink.failures.is_empty(), "{:?}", rig.sink.failures);
 }
 
 // C#: DuplicateCleanupControllerTests.RemoveDuplicates_OneFileFails_StatusCountsTheFailure
@@ -718,6 +734,8 @@ fn one_file_fails_status_counts_the_failure() {
     assert_eq!(rig.reload_finished(true), DuplicateCleanupStep::Done);
 
     assert_eq!(rig.sink.last(), Some(batch_done(2, 1).as_str()));
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(rig.sink.failures.last().map(String::as_str), rig.sink.last());
 }
 
 // ---- DuplicateCleanupControllerReviewGapTests ---------------------------------------------------------------------------
@@ -771,6 +789,8 @@ fn review_confirmed_but_every_file_left_the_catalog_recycles_nothing_and_reports
     assert_eq!(rig.sink.last(), Some(text("status.batchCanceled").as_str()));
     assert!(rig.sink.reloads.is_empty());
     assert_eq!(rig.port.queued(), 0);
+    // Rust-only (UI finding 74): the level of the status.
+    assert!(rig.sink.failures.is_empty(), "{:?}", rig.sink.failures);
 }
 
 // D2 (C# #535): the files are re-checked against the size and write time captured at hash time right before EACH recycle.
@@ -924,6 +944,8 @@ fn keeper_replaced_while_review_open_skips_the_group_up_front_and_cancels_the_ba
         errors[0].1,
         format!("{}\r\n{}", skipped_line("a (1).jpg"), skipped_line("a (2).jpg"))
     );
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(rig.sink.failures.last().map(String::as_str), rig.sink.last());
 }
 
 #[test]
@@ -1014,6 +1036,8 @@ fn every_recycle_fails_after_the_folder_changed_reports_the_failure_count_late()
 
     assert_eq!(rig.sink.late, vec![late_recycled(0, 2)]);
     assert!(rig.sink.reloads.is_empty());
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(rig.sink.failures, vec![late_recycled(0, 2)]);
 }
 
 // C#: DuplicateCleanupControllerMutationGapTests.RemoveDuplicatesAsync_EveryRecycleFails_DoesNotReloadTheFolderAndReportsTheFailures
@@ -1148,6 +1172,8 @@ fn clear_cache_an_unexpected_disk_failure_is_reported_as_failed_not_as_cleared()
     );
     assert_eq!(rig.sink.statuses, vec![expected]);
     assert_eq!(*rig.log.errors.lock().unwrap(), vec!["Clear cache failed".to_string()]);
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(rig.sink.failures, rig.sink.statuses);
 }
 
 // C#: DuplicateCleanupControllerMutationGapTests.ClearCacheAsync_ACancelledDiskClear_PropagatesInsteadOfBeingReported
@@ -1498,6 +1524,8 @@ fn no_duplicates_found_says_so() {
 
     assert_eq!(rig.sink.last(), Some(text("status.noDuplicatesFound").as_str()));
     assert!(rig.dialog.reviews.lock().unwrap().is_empty());
+    // Rust-only (UI finding 74): the level of the status.
+    assert!(rig.sink.failures.is_empty(), "{:?}", rig.sink.failures);
 }
 
 // New test (Q-R14): a file without a Recycle Bin refuses the whole batch once, up front.
@@ -1522,6 +1550,8 @@ fn a_file_without_a_recycle_bin_refuses_the_batch_up_front() {
         rig.dialog.reviews.lock().unwrap().is_empty(),
         "no review before the refusal"
     );
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(rig.sink.failures.last().map(String::as_str), rig.sink.last());
 }
 
 // New test: the review answer "No" cancels the batch.
@@ -1535,6 +1565,8 @@ fn a_declined_review_reports_batch_canceled() {
 
     assert_eq!(rig.sink.last(), Some(text("status.batchCanceled").as_str()));
     assert!(rig.exec.recorded().is_empty());
+    // Rust-only (UI finding 74): the level of the status.
+    assert!(rig.sink.failures.is_empty(), "{:?}", rig.sink.failures);
 }
 
 // New test (R7-4): the folder switched while the review was open.
@@ -1592,6 +1624,8 @@ fn a_missing_hash_service_reports_the_failure() {
         )
     );
     assert!(rig.exec.recorded().is_empty());
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(rig.sink.failures.last().map(String::as_str), rig.sink.last());
 }
 
 // New test (ST-APP-RACES H1): a hasher that panics must still end the run. Without `HashFinished` the file-action gate
@@ -1611,6 +1645,8 @@ fn a_panicking_hasher_ends_the_run_with_a_failure_and_recycles_nothing() {
     );
     assert!(rig.exec.recorded().is_empty());
     assert!(!rig.controller.cancel_duplicate_check(), "the hash slot is released");
+    // Rust-only (UI finding 74): the level of the status.
+    assert_eq!(rig.sink.failures.last().map(String::as_str), rig.sink.last());
 }
 
 // New test: an unreadable file is skipped by the finder, not reported as a failure of the check.

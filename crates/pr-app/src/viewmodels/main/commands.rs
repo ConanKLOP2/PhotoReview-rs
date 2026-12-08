@@ -435,7 +435,8 @@ impl MainViewModel {
         if epoch == Some(self.folder_load_epoch)
             && let Some(message) = error_message.filter(|message| !message.is_empty())
         {
-            result.merge(self.set_status_text(&message));
+            // A note on a succeeded undo: part of it was not restored.
+            result.merge(self.set_failure_status(&message));
         }
         self.release_active_turn();
         result
@@ -671,7 +672,8 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let name = get_file_name(&path).to_owned();
-        let text = if self.clipboard.try_set_text(&name) {
+        let copied = self.clipboard.try_set_text(&name);
+        let text = if copied {
             self.with_ctx(|ctx| {
                 ctx.texts.format_with(
                     "status.copiedFileName",
@@ -682,7 +684,11 @@ impl MainViewModel {
         } else {
             self.with_ctx(|ctx| ctx.texts.get("status.clipboardCopyFailed"))
         };
-        self.set_status_text(&text)
+        if copied {
+            self.set_status_text(&text)
+        } else {
+            self.set_failure_status(&text)
+        }
     }
 
     /// C# `CopyFullPathname()` (line 780): as `copy_file_name` with the full path and `status.copiedFullPath {path}`.
@@ -690,7 +696,8 @@ impl MainViewModel {
         let Some(path) = self.current_file_path() else {
             return ChangeSet::default();
         };
-        let text = if self.clipboard.try_set_text(&path) {
+        let copied = self.clipboard.try_set_text(&path);
+        let text = if copied {
             self.with_ctx(|ctx| {
                 ctx.texts.format_with(
                     "status.copiedFullPath",
@@ -701,7 +708,11 @@ impl MainViewModel {
         } else {
             self.with_ctx(|ctx| ctx.texts.get("status.clipboardCopyFailed"))
         };
-        self.set_status_text(&text)
+        if copied {
+            self.set_status_text(&text)
+        } else {
+            self.set_failure_status(&text)
+        }
     }
 
     // ---- folder picker, duplicates, cache ----

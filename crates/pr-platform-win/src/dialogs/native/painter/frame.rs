@@ -6,7 +6,8 @@
 use super::controls::{draw_text, fill, frame, text_height, text_width, ui_state, window_text};
 use super::geometry::{ChromePaintKind, color, keys, scaled};
 use super::look::{
-    Look, border_is_hairline, border_outer_key, ios_group_box_draw, ios_hairline, ios_header_style, paint_shape,
+    Look, MULTILINE_EDIT_RADIUS, RoundedFill, ShapeKind, border_is_hairline, border_outer_key, edit_corner_radius,
+    edit_outline_key, edit_side_inset, focus_ring, ios_group_box_draw, ios_hairline, ios_header_style, paint_shape,
 };
 use crate::dialogs::native::chrome::DialogColors;
 use crate::win32::api::user32::{
@@ -14,12 +15,13 @@ use crate::win32::api::user32::{
 };
 use crate::win32::dialog_chrome::{
     DT_HIDEPREFIX, HDM_GETITEMCOUNT, HDM_GETITEMRECT, LVM_GETBKCOLOR, SM_CXBORDER, SM_CXEDGE, SS_ETCHEDHORZ,
-    SS_ETCHEDVERT, SS_TYPEMASK, WS_BORDER, WS_DLGFRAME, WS_EX_CLIENTEDGE, WS_EX_STATICEDGE, get_prop,
+    SS_ETCHEDVERT, SS_TYPEMASK, WS_BORDER, WS_DLGFRAME, WS_EX_CLIENTEDGE, WS_EX_STATICEDGE, exclude_clip_rect,
+    get_prop, restore_dc, save_dc,
 };
-use crate::win32::dialog_native::user32::{is_window_enabled, send_message};
-use crate::win32::dialog_native::{DT_END_ELLIPSIS, DT_SINGLELINE};
+use crate::win32::dialog_native::user32::{get_focus, is_window_enabled, screen_to_client, send_message};
+use crate::win32::dialog_native::{DT_END_ELLIPSIS, DT_SINGLELINE, ES_MULTILINE};
 use crate::win32::messages::{GWL_EXSTYLE, GWL_STYLE};
-use crate::win32::structs::{Hdc, Hwnd, Rect};
+use crate::win32::structs::{Hdc, Hwnd, Point, Rect};
 
 /// The most flat-border layers `border_layers` returns (the real metrics are single digits; the cap keeps a silly input from allocating without bound).
 const MAX_BORDER_LAYERS: i32 = 1024;
@@ -44,8 +46,9 @@ pub fn border_thickness(style: u32, ex_style: u32, dpi: u32, metric: &dyn Fn(i32
     (0, false)
 }
 
-/// C# `BorderThickness(hwnd)`: `border_thickness(GWL_STYLE, GWL_EXSTYLE, get_dpi_for_window(hwnd), &get_system_metrics_for_dpi)`. `pub(super)` for `widgets`.
-pub(super) fn border_thickness_of(hwnd: Hwnd) -> (i32, bool) {
+/// C# `BorderThickness(hwnd)`: `border_thickness(GWL_STYLE, GWL_EXSTYLE, get_dpi_for_window(hwnd), &get_system_metrics_for_dpi)`. `pub(crate)` for `widgets`
+/// and `edit_centering`.
+pub(crate) fn border_thickness_of(hwnd: Hwnd) -> (i32, bool) {
     let style = get_window_long_ptr(hwnd, GWL_STYLE) as u32;
     let ex_style = get_window_long_ptr(hwnd, GWL_EXSTYLE) as u32;
     border_thickness(style, ex_style, get_dpi_for_window(hwnd), &get_system_metrics_for_dpi)
@@ -95,6 +98,12 @@ pub(super) fn paint_border(hwnd: Hwnd, hdc: Hdc, kind: ChromePaintKind) {
     };
     let width = window.right.wrapping_sub(window.left);
     let height = window.bottom.wrapping_sub(window.top);
+    // Rust-only (P-494, PARITY `D-ui-edit-rounded-border`): the iOS themes round the edit boxes that have a client edge.
+    let look = Look::active();
+    if kind == ChromePaintKind::EditBorder && look.is_ios() && client_edge && edge >= 2 {
+        paint_rounded_edit(hwnd, hdc, &look, edge, width, height);
+        return;
+    }
     let layers = border_layers(width, height, edge, client_edge);
     // The inner colour is only needed (and asked from the control) when there are inner layers.
     let back = layers.iter().any(|layer| !layer.outer).then(|| match kind {
@@ -108,7 +117,6 @@ pub(super) fn paint_border(hwnd: Hwnd, hdc: Hdc, kind: ChromePaintKind) {
     });
     // Rust-only: the iOS themes pick the outer colour by kind (`look::border_outer_key`); classic is `Dark.BorderStrong` as before.
     // An iOS list border is a hairline (the separator colour at `border_alpha` over the window colour); an edit box border and a progress bar's are not blended.
-    let look = Look::active();
     let outer_key = border_outer_key(&look, kind);
     let marked = kind == ChromePaintKind::EditBorder && get_prop(hwnd, ERROR_BORDER_PROP) != 0;
     for layer in layers {
@@ -125,6 +133,82 @@ pub(super) fn paint_border(hwnd: Hwnd, hdc: Hdc, kind: ChromePaintKind) {
         let layer_color = error_border_color(marked, layer, layer_color, DialogColors::warning());
         frame(hdc, inset, inset, width - inset, height - inset, layer_color, 1);
     }
+}
+
+/// Rust-only: the offset of the client area inside the window (`GetWindowDC` coordinates); `(0, 0)` when it cannot be asked.
+pub(crate) fn client_origin(hwnd: Hwnd, window: Rect) -> Point {
+    let mut point = Point {
+        x: window.left,
+        y: window.top,
+    };
+    if !screen_to_client(hwnd, &mut point) {
+        return Point { x: 0, y: 0 };
+    }
+    Point {
+        x: point.x.saturating_neg(),
+        y: point.y.saturating_neg(),
+    }
+}
+
+/// Rust-only: the rounded frame of an iOS edit box, painted on the non-client area only (the clip region keeps the client area, and for a multi-line box
+/// everything inside the border, its scroll bar included): the window colour behind, then a rounded rectangle filled with the input colour. Focus is the
+/// two-layer accent ring; a refused value (`ERROR_BORDER_PROP`) is two warning layers and wins over focus.
+fn paint_rounded_edit(hwnd: Hwnd, hdc: Hdc, look: &Look, edge: i32, width: i32, height: i32) {
+    let (Ok(window), Ok(client)) = (get_window_rect(hwnd), get_client_rect(hwnd)) else {
+        return;
+    };
+    let multiline = (get_window_long_ptr(hwnd, GWL_STYLE) as u32) & ES_MULTILINE != 0;
+    let scale = super::geometry::paint_scale(get_dpi_for_window(hwnd));
+    let mut radius = edit_corner_radius(look, scale, width, height, multiline);
+    let origin = client_origin(hwnd, window);
+    // A single-line box whose frame was not widened (no centring subclass) keeps a small corner, so the client area does not cut the outline.
+    if !multiline && origin.x < edit_side_inset(radius, edge) {
+        radius = radius.min(MULTILINE_EDIT_RADIUS);
+    }
+    let saved = save_dc(hdc);
+    if saved == 0 {
+        return;
+    }
+    if multiline {
+        exclude_clip_rect(hdc, edge, edge, width - edge, height - edge);
+    } else {
+        exclude_clip_rect(
+            hdc,
+            origin.x,
+            origin.y,
+            origin.x + (client.right - client.left),
+            origin.y + (client.bottom - client.top),
+        );
+    }
+    fill(hdc, 0, 0, width, height, look.color(keys::WINDOW));
+    let enabled = is_window_enabled(hwnd);
+    let focused = get_focus() == hwnd;
+    let shape = RoundedFill {
+        kind: ShapeKind::RoundRect,
+        rect: Rect {
+            left: 0,
+            top: 0,
+            right: width,
+            bottom: height,
+        },
+        diameter: radius * 2,
+        fill: look.color(keys::INPUT),
+        outline: look.color(edit_outline_key(enabled, focused)),
+    };
+    if get_prop(hwnd, ERROR_BORDER_PROP) != 0 {
+        let warning = DialogColors::warning();
+        for mut layer in focus_ring(look, &shape) {
+            layer.outline = warning;
+            paint_shape(hdc, &layer);
+        }
+    } else if enabled && focused {
+        for layer in focus_ring(look, &shape) {
+            paint_shape(hdc, &layer);
+        }
+    } else {
+        paint_shape(hdc, &shape);
+    }
+    restore_dc(hdc, saved);
 }
 
 // ---- group box ------------------------------------------------------------------------------------------------------------------------------------------------------

@@ -576,6 +576,44 @@ pub fn border_is_hairline(look: &Look, kind: ChromePaintKind) -> bool {
     look.is_ios() && !matches!(kind, ChromePaintKind::Progress | ChromePaintKind::EditBorder)
 }
 
+// ---- edit box (P-494) -----------------------------------------------------------------------------------------------------------------------------------------
+
+/// The most a multi-line edit box (or a box without side padding) is rounded, in device pixels: the corner must stay inside the 2 px band of `SM_CXEDGE`.
+pub const MULTILINE_EDIT_RADIUS: i32 = 4;
+
+/// The corner radius of an iOS edit box of `width` x `height` (window size) in device pixels: `button_radius` scaled, at most half the shorter side; a
+/// multi-line box at most [`MULTILINE_EDIT_RADIUS`] (its client area and scroll bar start right inside the border).
+pub fn edit_corner_radius(look: &Look, scale: f64, width: i32, height: i32, multiline: bool) -> i32 {
+    let radius = round_diameter(look.metrics().button_radius, scale, width, height) / 2;
+    if multiline {
+        radius.min(MULTILINE_EDIT_RADIUS)
+    } else {
+        radius
+    }
+}
+
+/// How far from the left and right window edges the client area of a single-line box must start so that it does not cover the 1 px outline of a corner of
+/// radius `radius`, whose client rows start `edge` px from the top: `ceil(r - sqrt((r - 1)^2 - (r - edge)^2))`; `edge` when the radius is not larger.
+pub fn edit_side_inset(radius: i32, edge: i32) -> i32 {
+    if radius <= edge {
+        return edge;
+    }
+    let r = f64::from(radius);
+    let across = (r - 1.0).powi(2) - (r - f64::from(edge)).powi(2);
+    ((r - across.max(0.0).sqrt()).ceil() as i32).max(edge)
+}
+
+/// The outline of an iOS edit box: disabled `Dark.Border`, focused the accent, otherwise (read-only too) the field border.
+pub fn edit_outline_key(enabled: bool, focused: bool) -> &'static str {
+    if !enabled {
+        keys::BORDER
+    } else if focused {
+        keys::ACCENT
+    } else {
+        FIELD_BORDER
+    }
+}
+
 // ---- list row selection ---------------------------------------------------------------------------------------------------------------------------------------
 
 /// The selected row of an owner-drawn list in the iOS look: the accent-tinted `Dark.Selection` as a rounded rectangle inset from the row (`4` dip sideways,
@@ -1492,6 +1530,64 @@ mod tests {
     }
 
     // ---- native paint (real GDI) ----
+
+    #[test]
+    fn edit_corner_radius_scales_clamps_to_the_box_and_stays_small_for_multiline() {
+        for (scale, radius) in [(1.0, 10), (1.25, 12), (1.5, 15), (2.0, 20)] {
+            assert_eq!(edit_corner_radius(&LIGHT, scale, 400, 100, false), radius, "{scale}");
+            assert_eq!(edit_corner_radius(&DARK, scale, 400, 100, true), 4, "{scale} multiline");
+        }
+        // A 24 px high box at 200 % cannot be rounder than half its height; a box created at 0 x 0 has no corner.
+        assert_eq!(edit_corner_radius(&LIGHT, 2.0, 400, 24, false), 12);
+        assert_eq!(edit_corner_radius(&LIGHT, 1.0, 0, 0, false), 0);
+    }
+
+    #[test]
+    fn edit_side_inset_keeps_the_client_off_the_corner_outline() {
+        for (radius, inset) in [(10, 6), (12, 8), (15, 10), (20, 14)] {
+            assert_eq!(edit_side_inset(radius, 2), inset, "radius {radius}");
+        }
+        assert_eq!(edit_side_inset(2, 2), 2);
+        assert_eq!(edit_side_inset(0, 2), 2);
+    }
+
+    #[test]
+    fn edit_outline_key_shows_disabled_before_focus_and_both_ios_outlines_reach_3_to_1() {
+        assert_eq!(edit_outline_key(false, true), keys::BORDER);
+        assert_eq!(edit_outline_key(true, true), keys::ACCENT);
+        assert_eq!(edit_outline_key(true, false), FIELD_BORDER);
+        for look in [LIGHT, DARK] {
+            let window = look.color(keys::WINDOW);
+            for focused in [false, true] {
+                let outline = look.color(edit_outline_key(true, focused));
+                assert!(
+                    contrast_ratio(outline, window) >= 3.0,
+                    "{:?} focused {focused}",
+                    look.theme()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_an_ios_edit_frame_is_repainted_on_focus_and_enable_changes() {
+        use crate::dialogs::native::painter::repaints_edit_frame;
+        for message in [0x0007, 0x0008, 0x000A] {
+            assert!(
+                repaints_edit_frame(ChromePaintKind::EditBorder, message, true),
+                "{message}"
+            );
+            assert!(
+                !repaints_edit_frame(ChromePaintKind::EditBorder, message, false),
+                "classic {message}"
+            );
+            assert!(
+                !repaints_edit_frame(ChromePaintKind::ListBoxBorder, message, true),
+                "list {message}"
+            );
+        }
+        assert!(!repaints_edit_frame(ChromePaintKind::EditBorder, 0x000F, true));
+    }
 
     // Paints into a memory bitmap and reads pixels back: needs a display context, so it is native.
     #[test]

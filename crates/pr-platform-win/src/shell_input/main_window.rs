@@ -72,7 +72,8 @@ pub trait MainWindowInputServices {
     /// Runs `f` with the view model, then applies the `ChangeSet` it returns (repaint, events), exactly like the other callers of the view model.
     /// While `f` runs the window holds its view-model borrow; `f` must not call back into the window (D-W8B4I-1).
     fn with_view_model(&self, f: &mut dyn FnMut(&mut MainViewModel) -> ChangeSet);
-    /// C# `ReportDropFailure` / `ReportActionFailed` status line: `StatusText = ...`. Applied through `with_view_model` by the implementer.
+    /// C# `ReportDropFailure` / `ReportActionFailed` status line: `StatusText = ...`. Applied through `with_view_model` by the implementer. Both callers
+    /// report a failure, so the text gets the error look (Rust-only, UI finding 74).
     fn show_status(&self, text: &str);
     /// C# `StatusFormatter.FolderOpenFailed(UserFacingError.Describe(exception))` for the drop failure.
     fn folder_open_failed_text(&self, error: &dyn std::error::Error) -> String;
@@ -745,7 +746,7 @@ impl MainWindowInputServices for MainWindowInputAdapter {
         });
     }
     fn show_status(&self, text: &str) {
-        self.with_view_model(&mut |vm| vm.set_status_text(text));
+        self.with_view_model(&mut |vm| vm.set_failure_status(text));
     }
     fn folder_open_failed_text(&self, error: &dyn Error) -> String {
         pr_l10n::tr::status_folder_open_failed(error.to_string())

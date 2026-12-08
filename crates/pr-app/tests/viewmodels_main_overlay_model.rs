@@ -237,7 +237,7 @@ impl ImageDecoder for BrokenDecoder {
 
 #[test]
 fn overlay_model_flags_a_decode_error_and_a_failed_folder_open_as_errors_that_wrap() {
-    // New test (P-493, Rust only): the overlay tints failures; an event text only wraps (it mixes successes and failures).
+    // New test (P-493, Rust only): the overlay tints failures; an information event text only wraps.
     let mut broken = MainEnv::with_options(EnvOptions {
         decoder: Arc::new(BrokenDecoder),
         ..EnvOptions::default()
@@ -279,4 +279,75 @@ fn overlay_model_flags_a_decode_error_and_a_failed_folder_open_as_errors_that_wr
     let missing = launch.vm.overlay_model();
     assert!(missing.status_is_error && missing.status_wraps, "{missing:?}");
     assert_eq!(missing.center_message_text, missing.status_text);
+}
+
+#[test]
+fn a_failure_event_is_tinted_until_it_is_replaced_or_cleared() {
+    // New test (UI finding 74, P-493, Rust only): the level travels with the event text; the text itself is unchanged.
+    let mut env = MainEnv::new();
+    let (folder, _) = env.images("overlay_failure_level", &["a.png", "b.png"]);
+    env.open(&folder);
+
+    env.vm.set_failure_status("Could not move a.png");
+    let failed = env.vm.overlay_model();
+    assert_eq!(failed.status_text, "Could not move a.png");
+    assert!(failed.status_is_error && failed.status_wraps, "{failed:?}");
+
+    // The same text as information is a change of the status, and not tinted.
+    let changes = env.vm.set_status_text("Could not move a.png");
+    assert!(
+        changes
+            .main
+            .contains(pr_app::viewmodels::main::state::MainProperty::StatusText)
+    );
+    assert!(!env.vm.overlay_model().status_is_error);
+
+    env.vm.set_failure_status("Could not move a.png");
+    env.vm.next();
+    env.settle();
+    assert!(!env.vm.overlay_model().status_is_error, "navigation clears it");
+
+    env.vm.set_failure_status("Could not move b.png");
+    env.open(&folder);
+    assert!(!env.vm.overlay_model().status_is_error, "a new open clears it");
+
+    // On an empty canvas the centred message is the same failure.
+    let mut empty = MainEnv::new();
+    empty.vm.set_failure_status("Could not open it");
+    let centred = empty.vm.overlay_model();
+    assert!(centred.status_is_error, "{centred:?}");
+    assert_eq!(centred.center_message_text, "Could not open it");
+}
+
+#[test]
+fn a_late_failure_is_tinted_on_an_idle_line_and_never_replaces_a_message() {
+    // New test (UI finding 74): both sink traits of the real `SinkLog` keep the failure level.
+    use pr_app::coordinators::traits::{IDuplicateCleanupSink, IFileActionSink};
+    let mut env = MainEnv::new();
+    env.vm
+        .replay_sink_calls_for_tests(|sink| IFileActionSink::set_failure_status(sink, "action failed"));
+    assert!(env.vm.overlay_model().status_is_error);
+    env.vm.set_status_text("");
+    env.vm
+        .replay_sink_calls_for_tests(|sink| IDuplicateCleanupSink::set_failure_status(sink, "check failed"));
+    assert!(env.vm.overlay_model().status_is_error);
+
+    env.vm.set_status_text("busy loading");
+    env.vm
+        .replay_sink_calls_for_tests(|sink| IFileActionSink::show_late_failure_status(sink, "late"));
+    assert_eq!(env.vm.status_text(), "busy loading");
+    assert!(!env.vm.overlay_model().status_is_error);
+
+    for duplicate in [false, true] {
+        env.vm.set_status_text("");
+        env.vm.replay_sink_calls_for_tests(|sink| {
+            if duplicate {
+                IDuplicateCleanupSink::show_late_failure_status(sink, "late");
+            } else {
+                IFileActionSink::show_late_failure_status(sink, "late");
+            }
+        });
+        assert_eq!(env.vm.status_text(), "late");
+        assert!(env.vm.overlay_model().status_is_error, "duplicate {duplicate}");
+    }
 }

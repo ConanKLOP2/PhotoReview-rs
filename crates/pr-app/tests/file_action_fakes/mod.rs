@@ -156,6 +156,8 @@ impl DialogService for RecordingDialog {
 /// C# `RecordingSink`: an ordered log of everything the controller told the shell.
 #[derive(Debug, Default)]
 pub struct RecordingSink {
+    /// The texts written through the failure methods (also in `statuses` / `late_statuses`).
+    pub failures: Vec<String>,
     pub statuses: Vec<String>,
     pub late_statuses: Vec<String>,
     pub removed: Vec<Option<String>>,
@@ -185,6 +187,16 @@ impl RecordingSink {
 }
 
 impl IFileActionSink for RecordingSink {
+    fn set_failure_status(&mut self, value: &str) {
+        self.failures.push(value.to_owned());
+        self.set_status_text(value);
+    }
+
+    fn show_late_failure_status(&mut self, value: &str) {
+        self.failures.push(value.to_owned());
+        self.show_late_action_status(value);
+    }
+
     fn set_status_text(&mut self, status: &str) {
         self.statuses.push(status.to_string());
     }

@@ -61,6 +61,12 @@ fn undone(result: UndoResult) -> FileActionStep {
     FileActionStep::Done(FileActionDone::Undone(Some(result)))
 }
 
+/// Rust-only (UI finding 74): whether the message of an undo result reports a failure (also a partial one). "Nothing to undo" has no source and
+/// "busy" is a rejection: both are information.
+pub fn undo_is_failure(result: &UndoResult) -> bool {
+    !result.rejected && !result.source.is_empty() && result.error_message.as_deref().is_some_and(|m| !m.is_empty())
+}
+
 impl FileActionController {
     /// C# `UndoLastAsync(currentFolder)`. `None` undo service -> `Done(Undone(None))`. Otherwise `folder_gen =
     /// clock.current_folder()`, submit `undo_service.lock().undo_last()` on `WorkerLane::FileAction`, return `Pending`
@@ -124,6 +130,7 @@ impl FileActionController {
         let Some(flight) = self.undo_in_flight.take() else {
             return FileActionStep::Pending;
         };
+        let panicked = matches!(outcome, UndoOutcome::Panicked(_));
         let result = match outcome {
             UndoOutcome::Result(result) => result,
             UndoOutcome::Canceled => return FileActionStep::Done(FileActionDone::Canceled),
@@ -134,6 +141,8 @@ impl FileActionController {
         };
         let folder_gen = flight.folder_gen;
         let current_folder = flight.current_folder.as_deref();
+        // A panicked undo has no source, so it needs its own flag.
+        let failed = panicked || undo_is_failure(&result);
 
         let rename_undo = flight.rename_identity.is_some();
         if rename_undo && !self.deps.clock.is_folder_current(folder_gen) {
@@ -162,6 +171,7 @@ impl FileActionController {
                 self.parked = Some(ParkedTail::Rename(super::actions::RenameTail {
                     folder_gen,
                     late_result: None,
+                    status_failed: failed,
                     done: Some(FileActionDone::Undone(Some(result.clone()))),
                     result: crate::coordinators::rename::FileRenameResult {
                         status: if result.succeeded {
@@ -209,7 +219,7 @@ impl FileActionController {
                     )],
                 )
             };
-            cx.sink.set_status_text(&text);
+            super::actions::show_status(cx, &text, failed);
             cx.sink.notify_navigation_state_changed();
             return undone(result);
         }
@@ -244,7 +254,7 @@ impl FileActionController {
                     self.failed_partial_session(cx, &result);
                 }
             }
-            return self.failed_status(cx, folder_gen, result);
+            return self.failed_status(cx, folder_gen, result, failed);
         }
 
         if !self.deps.clock.is_folder_current(folder_gen) {
@@ -334,13 +344,19 @@ impl FileActionController {
     }
 
     /// The end of the failed-undo branch: a status about the old folder must not overwrite the new folder's line.
-    fn failed_status(&mut self, cx: &mut FileActionCx<'_>, folder_gen: i64, result: UndoResult) -> FileActionStep {
+    fn failed_status(
+        &mut self,
+        cx: &mut FileActionCx<'_>,
+        folder_gen: i64,
+        result: UndoResult,
+        failed: bool,
+    ) -> FileActionStep {
         if self.deps.clock.is_folder_current(folder_gen) {
             let text = match result.error_message.as_deref() {
                 Some(message) => message.to_string(),
                 None => self.deps.texts.get(keys::STATUS_NOTHING_TO_UNDO),
             };
-            cx.sink.set_status_text(&text);
+            super::actions::show_status(cx, &text, failed);
         }
         undone(result)
     }
@@ -348,7 +364,7 @@ impl FileActionController {
     /// The common end of a succeeded undo: a capture restored only in part succeeds with a note, then the navigation refresh.
     fn finish_undo(&mut self, cx: &mut FileActionCx<'_>, result: UndoResult) -> FileActionStep {
         if let Some(message) = result.error_message.as_deref().filter(|m| !m.is_empty()) {
-            cx.sink.set_status_text(message);
+            super::actions::show_status(cx, message, undo_is_failure(&result));
         }
         cx.sink.notify_navigation_state_changed();
         undone(result)
@@ -362,7 +378,9 @@ impl FileActionController {
                     return undone(result);
                 }
                 self.failed_partial_session(cx, &result);
-                self.failed_status(cx, folder_gen, result)
+                // A panicked undo restores nothing, so it is never parked here.
+                let failed = undo_is_failure(&result);
+                self.failed_status(cx, folder_gen, result, failed)
             }
             UndoTail::RecyclePresented { folder_gen, result } => {
                 // The present awaited: the folder may have changed meanwhile.

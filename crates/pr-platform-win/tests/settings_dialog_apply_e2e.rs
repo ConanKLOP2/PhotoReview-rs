@@ -106,3 +106,88 @@ fn invalid_shortcut_writes_nothing_then_apply_persists_and_cancel_keeps_saved_st
         assert!(paths.config_file.is_file());
     });
 }
+
+// UI finding 59 (Rust only): a key box shows the name printed on the key and keeps the stored name for Save.
+#[test]
+#[ignore = "native: needs desktop"]
+fn key_boxes_show_readable_names_and_save_the_stored_ones() {
+    desktop::on_sta(|| {
+        use pr_core::{
+            abstractions::{NullLog, SystemClock},
+            app_paths::AppPaths,
+            io::physical::PhysicalFileSystem,
+            settings::{app_settings::EnglishSettingsTexts, store::SettingsStore},
+        };
+        use pr_platform_win::win32::{dialog_native::user32, messages::WM_KEYDOWN};
+        use std::{rc::Rc, sync::Arc};
+        let _styles = desktop::activate_visual_styles();
+        let root = pr_test_support::TempRoot::new("settings-native-key-names");
+        let paths = AppPaths::new(root.path(), None, false);
+        let store = Arc::new(SettingsStore::new(
+            paths.clone(),
+            Arc::new(PhysicalFileSystem),
+            Arc::new(NullLog),
+            Arc::new(SystemClock),
+            Arc::new(EnglishSettingsTexts),
+        ));
+        let warnings = Rc::new(fixture::Warnings::default());
+        let mut args = fixture::args();
+        args.current.shortcuts.zoom_actual_size = "D1".to_owned();
+        args.presenter.store = Some(store);
+        args.options.warnings = Some(warnings.clone());
+        let dialog = SettingsDialog::new(args).unwrap();
+        let ready = |d: &SettingsDialog| {
+            d.activate_page(4, false, true);
+            let boxes: Vec<i32> = (5000..5400).filter(|id| d.content().is_key_box_id(*id)).collect();
+            assert_eq!(boxes.len(), 29);
+            let (next, actual) = (boxes[0], boxes[10]);
+            let shown = |id| desktop::text_of(d.native().item(id));
+            let press = |id, vk: usize| {
+                // SAFETY: WM_KEYDOWN carries only integers to a live key box of this test's own dialog.
+                unsafe { user32::send_message(d.native().item(id), WM_KEYDOWN, vk, 1) };
+            };
+            let saved_shortcuts = || {
+                let json: serde_json::Value =
+                    serde_json::from_str(&std::fs::read_to_string(&paths.config_file).unwrap()).unwrap();
+                json["Shortcuts"].clone()
+            };
+            assert_eq!((shown(actual).as_str(), d.control_text(actual).as_str()), ("1", "D1"));
+
+            // Save with the boxes untouched: the label must never reach the file.
+            assert!(d.try_save_all(), "{:?}", warnings.0.borrow());
+            assert_eq!(saved_shortcuts()["ZoomActualSize"], "D1");
+
+            press(next, 0x31);
+            assert_eq!((shown(next).as_str(), d.control_text(next).as_str()), ("1", "D1"));
+            assert!(shown(actual - 1).starts_with('\u{26A0}'), "{}", shown(actual - 1));
+            assert!(!d.try_save_all());
+            let message = warnings.0.borrow().last().unwrap().1.clone();
+            assert!(message.contains("Key 1 "), "{message}");
+
+            press(next, 0xBB);
+            assert_eq!(
+                (shown(next).as_str(), d.control_text(next).as_str()),
+                ("Main +", "OemPlus")
+            );
+
+            desktop::command(d.native(), actual + 1, 0);
+            assert_eq!((shown(actual).as_str(), d.control_text(actual).as_str()), ("", ""));
+
+            let reset = (5000..5400)
+                .find(|id| shown(*id) == pr_l10n::tr::settings_shortcuts_reset_keys())
+                .expect("restore default keys button");
+            desktop::command(d.native(), reset, 0);
+            assert_eq!(
+                (shown(next).as_str(), d.control_text(next).as_str()),
+                ("Right", "Right")
+            );
+            press(actual, 0x31);
+            assert!(d.try_save_all(), "{:?}", warnings.0.borrow());
+            let after = saved_shortcuts();
+            assert_eq!(after["ZoomActualSize"], "D1");
+            assert_eq!(after["Next"], "Right");
+            d.close();
+        };
+        assert_eq!(dialog.show_modal(0, Some(&ready), None).unwrap(), 2);
+    });
+}

@@ -1,6 +1,7 @@
 use pr_platform_win::dialogs::native::edit_centering::{
-    ES_READ_ONLY, PROP, SUBCLASS_ID, WM_CTL_COLOR_STATIC, band_rect, padding_for_metrics,
+    ES_READ_ONLY, PROP, SUBCLASS_ID, WM_CTL_COLOR_STATIC, padding_for_metrics, padding_rects,
 };
+use pr_platform_win::win32::structs::Rect;
 
 // C#: DialogEditCenteringTests.PaddingForMetrics
 #[test]
@@ -21,14 +22,33 @@ fn padding_for_metrics_table() {
     let _ = padding_for_metrics(i32::MAX, i32::MIN, i32::MAX, i32::MIN);
 }
 
-// C#: DialogEditCenteringTests.BandRect
+// C#: DialogEditCenteringTests.BandRect (Rust `padding_rects` replaces `BandRect`: without side padding the result is the same band).
 #[test]
-fn band_rect_cases() {
-    let rect = band_rect(100, 50, 96, 40).unwrap();
-    assert_eq!((rect.left, rect.top, rect.right, rect.bottom), (2, 2, 98, 8));
-    assert!(band_rect(100, 40, 96, 36).is_none());
-    let rect = band_rect(101, 50, 96, 40).unwrap();
-    assert_eq!((rect.left, rect.top, rect.right, rect.bottom), (2, 2, 99, 8));
+fn padding_rects_cases() {
+    let rect = |left, top, right, bottom| Rect {
+        left,
+        top,
+        right,
+        bottom,
+    };
+    let tuples = |rects: Vec<Rect>| -> Vec<(i32, i32, i32, i32)> {
+        rects.iter().map(|r| (r.left, r.top, r.right, r.bottom)).collect()
+    };
+    // 100 x 50, 2 px border, client moved down only: the band above it.
+    assert_eq!(tuples(padding_rects(100, 50, rect(2, 8, 98, 48), 2)), [(2, 2, 98, 8)]);
+    // No padding at all.
+    assert!(padding_rects(100, 40, rect(2, 2, 98, 38), 2).is_empty());
+    assert_eq!(tuples(padding_rects(101, 50, rect(2, 8, 99, 48), 2)), [(2, 2, 99, 8)]);
+    // Top and side padding.
+    assert_eq!(
+        tuples(padding_rects(100, 50, rect(6, 8, 94, 48), 2)),
+        [(2, 2, 98, 8), (2, 8, 6, 48), (94, 8, 98, 48)]
+    );
+    // Left-over side padding without top padding.
+    assert_eq!(
+        tuples(padding_rects(100, 40, rect(6, 2, 94, 38), 2)),
+        [(2, 2, 6, 38), (94, 2, 98, 38)]
+    );
 }
 
 // C#: DialogEditCenteringTests.Constants

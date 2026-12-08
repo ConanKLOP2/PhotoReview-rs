@@ -2046,6 +2046,8 @@ fn copy_file_name_puts_the_name_with_extension_on_the_clipboard_and_confirms_on_
         en_with("status.copiedFileName", &[LocArg::new("fileName", "1.png")])
     );
     assert!(changes.main.contains(MainProperty::StatusText));
+    // Rust-only (UI finding 74): the level of the status.
+    assert!(!env.vm.overlay_model().status_is_error);
 }
 
 #[test]
@@ -2073,8 +2075,11 @@ fn copy_with_a_busy_clipboard_shows_the_failure_status_instead_of_the_confirmati
 
     env.vm.copy_file_name();
     assert_eq!(env.vm.status_text(), env.text("status.clipboardCopyFailed"));
+    assert!(env.vm.overlay_model().status_is_error, "Rust-only (UI finding 74)");
+    env.vm.set_status_text("");
     env.vm.copy_full_pathname();
     assert_eq!(env.vm.status_text(), env.text("status.clipboardCopyFailed"));
+    assert!(env.vm.overlay_model().status_is_error, "Rust-only (UI finding 74)");
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
 
@@ -2765,4 +2770,37 @@ fn undo_reopen_puts_back_the_note_of_a_capture_that_was_only_partly_restorable()
             ]
         )
     );
+    // Rust-only (UI finding 74): the level of the status.
+    assert!(env.vm.overlay_model().status_is_error, "a partly restored capture");
+}
+
+// Rust-only (UI finding 74): the failures of the coordinators reach the overlay through the real `SinkLog`.
+#[test]
+fn a_refused_action_and_a_refused_duplicate_batch_show_the_error_look() {
+    let mut env = MainEnv::with_options(EnvOptions {
+        settings: Box::new(|settings| {
+            if let Some(action) = settings.actions.first_mut() {
+                action.operation = pr_core::model::FileOperationType::Move;
+                action.destination = " ".to_owned();
+            }
+        }),
+        ..EnvOptions::default()
+    });
+    let paths = duplicate_album(&mut env, "failure_look", &["photo.png", "photo (1).png"]);
+    assert!(!env.vm.overlay_model().status_is_error);
+
+    env.vm.run_action(0); // an action without a destination
+    let refused = env.vm.overlay_model();
+    assert!(refused.status_is_error && refused.status_wraps, "{refused:?}");
+
+    env.vm.next();
+    env.settle();
+    assert!(!env.vm.overlay_model().status_is_error, "navigation clears the failure");
+
+    env.bin.no_bin_for(&paths[1]);
+    env.vm.remove_duplicates(true);
+    env.settle();
+    let cancelled = env.vm.overlay_model();
+    assert_eq!(cancelled.status_text, env.text("status.batchCanceled"));
+    assert!(cancelled.status_is_error, "{cancelled:?}");
 }

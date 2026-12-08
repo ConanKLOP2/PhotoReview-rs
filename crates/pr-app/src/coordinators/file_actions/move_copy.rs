@@ -117,7 +117,7 @@ impl FileActionController {
                 || !after.as_deref().is_some_and(|a| eq_ignore_case(a, &source))
                 || cx.catalog.index_of(&source) < 0
             {
-                cx.sink.set_status_text(&self.deps.texts.format(
+                cx.sink.set_failure_status(&self.deps.texts.format(
                     keys::STATUS_MOVE_COPY_TO_STATE_CHANGED,
                     &[LocArg::new("actionName", action_name)],
                 ));
@@ -130,7 +130,7 @@ impl FileActionController {
         match validate_picked_folder(destination.as_deref(), &photo_folder, &directory_exists) {
             Ok(PickedFolderCheck::Ok) => {}
             Ok(PickedFolderCheck::SameAsPhotoFolder) => {
-                cx.sink.set_status_text(
+                cx.sink.set_failure_status(
                     &self
                         .deps
                         .texts
@@ -139,7 +139,7 @@ impl FileActionController {
                 return Ok(done(false));
             }
             Ok(PickedFolderCheck::Missing) => {
-                cx.sink.set_status_text(&self.deps.texts.format(
+                cx.sink.set_failure_status(&self.deps.texts.format(
                     keys::STATUS_MOVE_COPY_TO_FOLDER_MISSING,
                     &[
                         name_arg(),
@@ -150,7 +150,7 @@ impl FileActionController {
             }
             // Empty, NotAbsolute and (D-07e-1) a path error: the destination is not a usable full path.
             Ok(PickedFolderCheck::Empty | PickedFolderCheck::NotAbsolute) | Err(_) => {
-                cx.sink.set_status_text(
+                cx.sink.set_failure_status(
                     &self
                         .deps
                         .texts

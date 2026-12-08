@@ -14,6 +14,7 @@ use pr_core::text::{eq_ignore_case, ignore_case_key};
 
 use super::load::SettingsPresenter;
 use crate::localization::language_options::{LanguageOption, to_setting};
+use crate::menus::builder::shortcut_box_label;
 use crate::misc::app_log::AppLog;
 use crate::presenters::action_list_json::deserialize;
 use crate::presenters::action_profiles::find_destination_problem;
@@ -177,14 +178,15 @@ impl SettingsPresenter {
 
     /// C# private `ValidateShortcuts(settings)`: `store.validate_shortcuts(settings)` when a store exists, else a lazily created
     /// `SettingsValidator::new(Arc::new(KeyIdNameValidator), self.settings_texts.clone())` kept in `fallback_validator`.
+    /// Rust-only (UI finding 59): the key of the duplicate message reads as in the key boxes (`shortcut_box_label`).
     fn validate_shortcuts(&mut self, settings: &AppSettings) -> Option<String> {
         match &self.store {
-            Some(store) => store.validate_shortcuts(settings),
+            Some(store) => store.validate_shortcuts_labelled(settings, &shortcut_box_label),
             None => {
                 let texts = Arc::clone(&self.settings_texts);
                 self.fallback_validator
                     .get_or_insert_with(|| SettingsValidator::new(Arc::new(KeyIdNameValidator), texts))
-                    .validate_shortcuts(settings)
+                    .validate_shortcuts_labelled(settings, &shortcut_box_label)
             }
         }
     }

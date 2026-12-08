@@ -19,7 +19,7 @@ use pr_core::time::DateTimeUtc;
 
 use super::commands::QueuedKind;
 use super::navigation::OpenPurpose;
-use super::state::{ChangeSet, MainProperty, MainViewModel, SettingsSource};
+use super::state::{ChangeSet, EventStatus, MainProperty, MainViewModel, SettingsSource};
 use crate::coordinators::file_actions::recycle::{FileActionCx, FileActionDone, FileActionStep};
 use crate::coordinators::presenter::state::PresentRequest;
 use crate::coordinators::traits::{IDuplicateCleanupSink, IFileActionSink, IFolderLoadSink, ISiblingNavigatorSink};
@@ -73,6 +73,10 @@ pub(super) enum SinkAction {
     // IFileActionSink / ISiblingNavigatorSink / IDuplicateCleanupSink
     SetStatus(String),
     LateStatus(String),
+    /// Rust-only (UI finding 74): `SetStatus` for a failure.
+    SetFailure(String),
+    /// Rust-only (UI finding 74): `LateStatus` for a failure.
+    LateFailure(String),
     CatalogChanged {
         removed_path: Option<String>,
     },
@@ -205,6 +209,14 @@ impl IFileActionSink for SinkLog {
         self.record(SinkAction::SetStatus(status.to_owned()));
     }
 
+    fn set_failure_status(&mut self, status: &str) {
+        self.record(SinkAction::SetFailure(status.to_owned()));
+    }
+
+    fn show_late_failure_status(&mut self, status: &str) {
+        self.record(SinkAction::LateFailure(status.to_owned()));
+    }
+
     fn show_late_action_status(&mut self, status: &str) {
         self.record(SinkAction::LateStatus(status.to_owned()));
     }
@@ -248,6 +260,14 @@ impl ISiblingNavigatorSink for SinkLog {
 impl IDuplicateCleanupSink for SinkLog {
     fn set_status_text(&mut self, status: &str) {
         self.record(SinkAction::SetStatus(status.to_owned()));
+    }
+
+    fn set_failure_status(&mut self, status: &str) {
+        self.record(SinkAction::SetFailure(status.to_owned()));
+    }
+
+    fn show_late_failure_status(&mut self, status: &str) {
+        self.record(SinkAction::LateFailure(status.to_owned()));
     }
 
     /// C# `((IFileActionSink)this).ShowLateActionStatus(status)`: records `LateStatus`.
@@ -415,12 +435,12 @@ impl MainViewModel {
                 result.merge(self.update_folder_title(Some(&folder)));
                 result.merge(self.set_overlay_folder(&folder));
                 // `_statusText = ..`: assigned without a change report (the notification below reports StatusText).
-                self.status_text = self.with_ctx(|ctx| status::index_only(0, count, ctx));
+                self.event_status = EventStatus::info(self.with_ctx(|ctx| status::index_only(0, count, ctx)));
                 result.catalog_changed = true;
                 result.merge(self.notify_navigation_state_changed());
             }
             SinkAction::FolderPresent { index, .. } => {
-                self.status_text.clear();
+                self.event_status = EventStatus::default();
                 result.merge(self.present_request(PresentRequest::new(index)));
             }
             SinkAction::Empty { folder, session } => {
@@ -480,8 +500,16 @@ impl MainViewModel {
             }
             SinkAction::LateStatus(text) => {
                 // Event text is non-empty while the current folder shows its own message: never overwrite it.
-                if self.status_text.is_empty() {
+                if self.event_status.text.is_empty() {
                     result.merge(self.set_status_text(&text));
+                }
+            }
+            SinkAction::SetFailure(text) => {
+                result.merge(self.set_failure_status(&text));
+            }
+            SinkAction::LateFailure(text) => {
+                if self.event_status.text.is_empty() {
+                    result.merge(self.set_failure_status(&text));
                 }
             }
             SinkAction::CatalogChanged { removed_path } => {
@@ -612,7 +640,7 @@ impl MainViewModel {
             // Same as a Delete of the current image: show the next one (it saves the session), or the empty state.
             result.compare = self.clear_compare();
             if self.catalog.current_index() >= 0 {
-                self.status_text.clear();
+                self.event_status = EventStatus::default();
                 result.merge(self.present_request(PresentRequest::new(self.catalog.current_index())));
             } else {
                 let changes = self.with_presenter(|presenter, env| presenter.clear_presentation(env));

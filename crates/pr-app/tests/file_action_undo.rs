@@ -10,7 +10,10 @@
 mod file_action_fakes;
 
 use file_action_fakes::{Env, Scripted, action, group_ok, member, p, single_ok, text};
-use pr_app::coordinators::file_actions::recycle::{FileActionController, FileActionDone, FileActionStep};
+use pr_app::coordinators::file_actions::recycle::{
+    FileActionController, FileActionDone, FileActionEvent, FileActionStep, UndoOutcome,
+};
+use pr_app::coordinators::file_actions::undo::undo_is_failure;
 use pr_core::file_actions::types::UndoResult;
 use pr_core::model::{FileOperationType, RawPairMode};
 use pr_core::settings::app_settings::AppSettings;
@@ -849,6 +852,8 @@ fn failed_undo_without_a_message_says_nothing_to_undo() {
     env.undo_with(result(false, Move, "", None, None), Some(FOLDER));
 
     assert_eq!(env.sink.statuses, vec![text("status.nothingToUndo")]);
+    // Rust-only (UI finding 74): the level of the status.
+    assert!(env.sink.failures.is_empty(), "{:?}", env.sink.failures);
 }
 
 // New test: a note on a succeeded (partly restored) capture undo is shown
@@ -866,4 +871,38 @@ fn succeeded_undo_with_an_error_note_shows_the_note_and_refreshes_navigation() {
 
     assert_eq!(env.sink.last_status(), Some("one companion could not come back"));
     assert_eq!(env.sink.navigation_changes, navigation_before + 1);
+}
+
+// Rust-only (UI finding 74): which undo messages are failures.
+#[test]
+fn undo_is_failure_only_for_a_message_about_a_real_source_that_was_not_rejected() {
+    let case = |ok: bool, source: &str, error: Option<&str>, rejected: bool| {
+        let mut r = result(ok, FileOperationType::Move, source, None, error);
+        r.rejected = rejected;
+        undo_is_failure(&r)
+    };
+    assert!(case(false, "a.jpg", Some("locked"), false), "failed");
+    assert!(
+        case(true, "a.jpg", Some("one member was deleted permanently"), false),
+        "partial"
+    );
+    assert!(!case(false, "a.jpg", Some("busy"), true), "busy");
+    assert!(!case(false, "", Some("nothing to undo"), false), "nothing to undo");
+    assert!(!case(false, "a.jpg", None, false), "no message");
+    assert!(!case(true, "a.jpg", None, false), "clean success");
+    assert!(!case(true, "a.jpg", Some(""), false), "empty note");
+}
+
+// Rust-only (UI finding 74): a panicked undo has no source and is still a failure.
+#[test]
+fn a_panicked_undo_is_reported_as_a_failure() {
+    let mut env = move_env(&["a.jpg"]);
+
+    let ticket = env.undo_begin(Some(FOLDER));
+    env.handle(FileActionEvent::Undone {
+        ticket,
+        outcome: UndoOutcome::Panicked("undo exploded".to_string()),
+    });
+
+    assert_eq!(env.sink.failures, vec!["undo exploded".to_string()]);
 }

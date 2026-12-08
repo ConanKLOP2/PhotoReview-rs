@@ -40,6 +40,14 @@ struct DuplicateSink {
 }
 
 impl IDuplicateCleanupSink for DuplicateSink {
+    fn set_failure_status(&mut self, value: &str) {
+        self.log.push(format!("failure:{value}"));
+    }
+
+    fn show_late_failure_status(&mut self, value: &str) {
+        self.log.push(format!("late-failure:{value}"));
+    }
+
     fn set_status_text(&mut self, status: &str) {
         self.log.push(format!("status:{status}"));
     }
@@ -140,6 +148,14 @@ struct FileActionSink {
 }
 
 impl IFileActionSink for FileActionSink {
+    fn set_failure_status(&mut self, value: &str) {
+        self.log.push(format!("failure:{value}"));
+    }
+
+    fn show_late_failure_status(&mut self, value: &str) {
+        self.log.push(format!("late-failure:{value}"));
+    }
+
     fn set_status_text(&mut self, status: &str) {
         self.log.push(format!("status:{status}"));
     }

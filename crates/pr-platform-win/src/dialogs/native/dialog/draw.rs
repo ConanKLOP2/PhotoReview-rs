@@ -154,6 +154,12 @@ impl NativeDialog {
         self.inner.chrome.retheme_scroll_bars(&controls);
         self.inner.content.on_theme_changed(self);
         let _ = crate::host::main_window::windowing::apply_title_bar(hwnd, None);
+        // Rust-only (P-494): the side padding of the iOS edit boxes depends on the theme, so their frames are recalculated.
+        for control in self.inner.controls.chrome_controls.borrow().clone() {
+            if control.class == crate::dialogs::native::template::DialogControlClass::Edit {
+                crate::dialogs::native::edit_centering::refresh(control.hwnd);
+            }
+        }
         redraw_tree(hwnd);
     }
 
