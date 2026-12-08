@@ -101,6 +101,12 @@ fn ui_review_main_g_compare_skipped() {
     part("ui_review_main_g_compare_skipped", part_compare_skipped);
 }
 
+#[test]
+#[ignore = "native: needs desktop"]
+fn ui_review_main_h_journal_warning() {
+    part("ui_review_main_h_journal_warning", part_journal_warning);
+}
+
 /// The capture shows the scene that was just set up: alternating themes and sizes, the canvas corner and the toolbar pill have exactly the colours of the current theme and the picture
 /// exactly the current client size. A capture that lags one scene behind (the `PrintWindow` defect) fails on the first switch.
 #[test]
@@ -328,8 +334,102 @@ fn part_single_view(rec: &mut Rec) {
         }
     }
 
-    // 5. A success whose journal line could not be saved: the warning follows the success sentence and stays (last scene: only navigation clears it).
-    run.on_ui(|p| {
+    let _ = run.close_and_wait();
+}
+
+/// A success whose journal line could not be saved: the warning follows the success sentence and stays (only navigation clears it), so
+/// one latch covers every scene of its layout: single view, Compare, full screen and the centred message of a folder without photos.
+fn part_journal_warning(rec: &mut Rec) {
+    let (run, _) = start_photos();
+    place(&run, MIDDLE, 100);
+    latch_journal_warning(rec, &run, "journal-warning");
+    journal_shots(rec, &run, "journal-warning", "single view", &|_| true);
+
+    for combo in error_combos() {
+        look(&run, combo);
+        place(&run, MIDDLE, 100);
+        run.key(0x7A).expect("F11");
+        if wait_for(&run, 10, |p| {
+            p.view_model.borrow().viewer().borrow().is_fullscreen()
+                && p.main_window.fullscreen().is_some_and(|f| f.is_active())
+        }) {
+            shoot(
+                rec,
+                &run,
+                "journal-warning-fullscreen",
+                combo,
+                100,
+                (0, 0),
+                "the journal-not-saved warning in full screen",
+            );
+        } else {
+            rec.not_possible("journal-warning-fullscreen: full screen could not be entered with F11");
+        }
+        run.key(0x7A).expect("F11 off");
+        wait_for(&run, 10, |p| !p.view_model.borrow().viewer().borrow().is_fullscreen());
+        settle(&run);
+    }
+
+    let first = run.photos()[0].clone();
+    let second = first.with_file_name(format!(
+        "{} (1).jpg",
+        first.file_stem().expect("stem").to_string_lossy()
+    ));
+    std::fs::copy(&first, &second).expect("copy the pair member");
+    open_at(&run, &first);
+    let _ = run.wait_until("the folder with the pair", |s| s.total_files == 4);
+    if !run
+        .on_ui(|p| p.view_model.borrow().compare().is_visible())
+        .unwrap_or(false)
+    {
+        let _ = run.on_ui(|p| p.main_window.update_view_model(|vm| vm.toggle_compare()));
+    }
+    if wait_for(&run, 20, |p| {
+        let vm = p.view_model.borrow();
+        vm.compare().is_visible() && vm.compare().left_image().is_some() && vm.compare().right_image().is_some()
+    }) {
+        latch_journal_warning(rec, &run, "journal-warning-compare");
+        journal_shots(rec, &run, "journal-warning-compare", "Compare", &|_| true);
+        let _ = run.on_ui(|p| p.main_window.update_view_model(|vm| vm.toggle_compare()));
+        wait_for(&run, 10, |p| !p.view_model.borrow().compare().is_visible());
+    } else {
+        rec.not_possible("journal-warning-compare: Compare never showed two images within the bound");
+    }
+
+    let empty = run.root().join("a-folder-without-photos");
+    std::fs::create_dir_all(&empty).expect("create the empty folder");
+    latch_journal_warning(rec, &run, "journal-warning-empty-folder");
+    // The "no photos" sentence is built when the folder opens, so every theme and language reopens it AFTER `look` (through the photo
+    // folder, so that the wait cannot be satisfied by the previous message). The latched warning survives both opens.
+    journal_shots(
+        rec,
+        &run,
+        "journal-warning-empty-folder",
+        "the centred message of a folder without photos",
+        &|run| {
+            // Only from the empty folder, and wait for it: a second open issued while the first one is still pending is dropped.
+            if run.on_ui(|p| p.view_model.borrow().total_files() == 0).unwrap_or(false) {
+                open_at(run, &first);
+            }
+            let photos = wait_for(run, 20, |p| p.view_model.borrow().total_files() > 0);
+            let folder = empty.to_string_lossy().into_owned();
+            let _ = run.on_ui(move |p| {
+                p.main_window
+                    .update_view_model(|vm| vm.open_folder(&folder, None).unwrap_or_default());
+            });
+            photos
+                && wait_for(run, 20, |p| {
+                    let vm = p.view_model.borrow();
+                    vm.total_files() == 0 && vm.overlay_model().status_is_error
+                })
+        },
+    );
+    let _ = run.close_and_wait();
+}
+
+/// A success sentence, then the "journal not saved" call a file action makes.
+fn latch_journal_warning(rec: &mut Rec, run: &UiSmokeRun, surface: &str) {
+    let shown = run.on_ui(|p| {
         p.main_window.update_view_model(|vm| {
             let mut changes = vm.set_status_text("Copied IMG_0001.JPG to Selected.");
             changes.merge(vm.replay_sink_calls_for_tests(|sink| {
@@ -337,25 +437,32 @@ fn part_single_view(rec: &mut Rec) {
             }));
             changes
         });
-    })
-    .expect("journal warning");
-    for combo in two_theme_combos() {
-        look(&run, combo);
-        for size in SIZES {
-            place(&run, size, 100);
-            shoot(
-                rec,
-                &run,
-                "journal-warning",
-                combo,
-                100,
-                size,
-                "a success sentence followed by the journal-not-saved warning",
-            );
+        p.view_model.borrow().overlay_model().status_is_error
+    });
+    if !shown.unwrap_or(false) {
+        rec.not_possible(&format!("{surface}: the journal warning was not latched"));
+    }
+}
+
+/// Three palettes and both languages at every size, then 150 / 200 % at the minimum and the scaled size. `prepare` runs after each
+/// change of theme and language and says whether the scene is there.
+fn journal_shots(rec: &mut Rec, run: &UiSmokeRun, surface: &str, layout: &str, prepare: &dyn Fn(&UiSmokeRun) -> bool) {
+    let note = format!("the journal-not-saved warning, {layout}");
+    for scale in [100, 150, 200] {
+        let sizes: &[(i32, i32)] = if scale == 100 { &SIZES } else { &[MIN, SCALED] };
+        for combo in error_combos() {
+            look(run, combo);
+            if !prepare(run) {
+                rec.not_possible(&format!("{surface}: the scene did not show within the bound"));
+                continue;
+            }
+            for &size in sizes {
+                place(run, size, scale);
+                shoot(rec, run, surface, combo, scale, size, &note);
+            }
         }
     }
-
-    let _ = run.close_and_wait();
+    place(run, MIDDLE, 100);
 }
 
 /// Error states, with and without the skipped-files row: a folder that cannot be opened while a photo stays on screen (the status panel), and a damaged photo
