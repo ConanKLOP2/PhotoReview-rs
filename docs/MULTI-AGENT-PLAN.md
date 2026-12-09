@@ -1,7 +1,7 @@
 # Plan port bằng nhiều agent (ưu tiên Haiku)
 
 > **Trạng thái: lịch sử và tham chiếu quy trình (viết 2026-10-14; bảng wave đã bị thay một phần).** Kiểm lại 2026-10-26 trên `origin/master` 8b93fbf.
-> Điều cần biết: bảng Wave 4 trong mục 3 bị [WAVE-4-PLAN.md](WAVE-4-PLAN.md) thay (P-20), khung Wave 8 bị [WAVE-8-PLAN.md](WAVE-8-PLAN.md) thay (P-38), mọi dòng Opus nay là Sonnet (P-34), và phân vai model ở mục 1 nay theo AGENTS.md mục "Codex lanes (optional, no routing rule)" (quy tắc Codex-first P-40, P-42 đã bị gỡ ở #692). Wave 1 đến 7 đã có PR port trên master (xem [PLAN.md](PLAN.md)). Mục 5 đến 7 và các mục bài học (10 đến 17) vẫn là tham chiếu quy trình.
+> Điều cần biết: bảng Wave 4 trong mục 3 bị [WAVE-4-PLAN.md](WAVE-4-PLAN.md) thay (P-20), khung Wave 8 bị [WAVE-8-PLAN.md](WAVE-8-PLAN.md) thay (P-38), mọi dòng Opus nay là Sonnet (P-34), và phân vai model ở mục 1 nay theo AGENTS.md mục "Codex lanes (optional, no routing rule)" (quy tắc Codex-first P-40, P-42 đã bị gỡ ở #692). Wave 1 đến 7 đã có PR port trên master (xem [PLAN.md](PLAN.md)). Mục 5 đến 7 và các mục bài học (10 đến 17) vẫn là tham chiếu quy trình. File hợp đồng là `contracts/W<wave>-<n>.md` (đọc `contracts/WU-xxx.md` trong các mẫu như vậy); pipeline Codex hiện tại được mô tả trong [RUNBOOK-AUTOPILOT.md](RUNBOOK-AUTOPILOT.md).
 > Văn bản bên dưới giữ nguyên như đã viết; đọc nó như lịch sử, không như trạng thái hiện tại.
 
 **Ngày:** 2026-10-14 · **Phạm vi:** Phase 1–6 trong [PLAN.md](PLAN.md) · **Spec:** C# baseline trong [SYNC-LEDGER.md](SYNC-LEDGER.md)
@@ -274,7 +274,7 @@ Chia lại chi tiết sau R0001, vì cấu trúc phụ thuộc framework. Khung 
 
 ### 5.1 Môi trường
 - Mỗi agent làm trong một worktree riêng: `git worktree add .claude/worktrees/WU-xxx -b wu/WU-xxx origin/integration/wave-N`.
-- Dùng chung `CARGO_TARGET_DIR` cho mỗi wave (`target-wave-N`) để không build lại từ đầu 8 lần. Chạy `cargo test -p <crate>`
+- Mỗi worktree có `CARGO_TARGET_DIR` riêng (`tools/wave.ps1` đặt `target-wave-N/<worktree>`); không dùng chung một thư mục giữa các worktree (xem mục 10). Số agent song song theo AGENTS.md "Sizing parallel agents"; con số 8+2 dưới đây là lịch sử. Chạy `cargo test -p <crate>`
   chứ không chạy `--workspace`, để giảm khóa build.
 - Một lượt song song tối đa **8 Haiku + 2 Sonnet verifier** (giới hạn kích thước workflow mặc định khoảng 10 agent). Wave có
   nhiều hơn 8 WU thì chạy thành nhiều lượt.

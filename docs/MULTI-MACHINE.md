@@ -13,11 +13,7 @@ in a small PR to `master` before a machine starts a new batch. A machine never w
 
 | Machine | Batch / units | Integration branch | Pipeline tag |
 |---|---|---|---|
-| A | Wave 8 B5 remainder (18h-18k, 18o-18v, 19d-19m, mutation debts) | `integration/wave8-b5` | `wave8-b5` |
-| B | (stopped 2026-10-29: machine B is down; its old B6 claims were superseded and all its units moved to A) | - | - |
-| A | Wave 9 external editors W9-E1..E9 after B5; follow contract dependency order (E1 rules before dialogs and Settings), claim each unit before editing | separate master-based `codex/w9-*` worktrees | manual (no shared pipeline tag) |
-| A | Wave 9 rename W9-R1..R11; follow contracts dependency order, claim every unit before editing, and start only from merged master dependencies | separate master-based `codex/w9-rename-*` worktrees | manual (no shared pipeline tag) |
-| A | As of 2026-10-29 machine A holds EVERYTHING: Wave 8 B6 (W8-17e, W8-20a/20b merged #290-#296, #306; native fixes `W8-17e-native-fixes`), Wave 9 rename R1-R11 (R7-R11 merged #289, #292, #301, #302, #304, #305), W10-N1 (#303). Machine B can return only through a new row here plus fresh claims | `claude/*`, `codex/*` PR branches | manual |
+| A | All active work (no batch in progress; machine B stopped 2026-10-29, returns only via a new row here plus fresh claims). History: Wave 8 B5/B6, Wave 9 E1..E9 and R1..R11, W10-N1 are merged | `claude/*`, `codex/*` PR branches | manual |
 
 Rules: one pipeline tag per machine; the tag name is the integration branch name (`integration/<tag>`); never run a pipeline with a tag that another
 machine owns. Hand-over of a unit = the owner releases the claim (section 3) and the table row is changed.
@@ -60,9 +56,8 @@ bash tools/autopilot/claim.sh gc --stale                            # the same, 
   state only after it is merged to master: `python tools/autopilot/lib/codex-lib.py sset tools/autopilot/state/<tag>.json <unit> done "on master" 0`.
 
 ## 5. Shared files (conflicts are expected, keep them small)
-- `docs/PARITY.md`: edit only the rows of your own units. `task_on_progress.md`: add a NEW section per machine and per date
-  (`## Wave 8 B5, machine A, 2026-10-22`), never rewrite another machine's section. `contracts/README.md`: only append to your batch section.
-- `task_on_progress.md` (this supersedes the "new section per machine and date" wording above): one line per unit (status, PR number); details belong in the PR body and `docs/PARITY.md`; new sections only for decisions or incidents; old sections go verbatim to `docs/archive/`.
+- `docs/PARITY.md`: edit only the rows of your own units. `contracts/README.md`: only append to your batch section.
+- `task_on_progress.md`: one line per unit (status, PR number); details belong in the PR body and `docs/PARITY.md`; new sections only for decisions or incidents; old sections go verbatim to `docs/archive/`.
 - `Cargo.lock` / `Cargo.toml`: ask the human before touching dependencies; if both machines need one, the machine that merges first wins and the
   other merges master.
 - On a merge conflict in a shared file merge `origin/master` in, keep BOTH sides, run the gate again.

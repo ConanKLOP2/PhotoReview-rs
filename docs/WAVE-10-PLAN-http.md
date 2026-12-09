@@ -1,7 +1,7 @@
-# Wave 10: manual update HTTP lane (contracts only)
+# Wave 10: manual update HTTP lane
 
-> **Status: active; contract and stub only, W10-H1..H3 are not implemented.** Last verified 2026-10-26 against `origin/master` 8b93fbf.
-> Evidence: `todo!()` remains in `crates/pr-platform-win/src/http/{policy,transport}.rs` and `crates/pr-shell/src/composition/update_http.rs`; no W10 commit other than contracts (#171) and their review (#193) is on master. The Wave 8 units H3 waits for (W8-09b S4 #224, W8-18o #231, W8-19j..19m #230) are merged. Combined view: [WAVE-10-PLAN.md](WAVE-10-PLAN.md).
+> **Status: historical (done).** W10-H1..H3 merged in #330 (c560762a). The plan below is the text as decided before implementation; "contracts only" and stub wording is history. Combined view: [WAVE-10-PLAN.md](WAVE-10-PLAN.md).
+> Evidence: `c560762a` (#330) implements the HTTP policy, WinHTTP transport and `update_http` composition; no `todo!()` remains in those files.
 
 Baseline `d92d6aae`; `HttpTransport` and presenter logic are already merged. This plan reserves three implementation units; its stubs do not perform network I/O. `F` means fake/in-process socket tests, `N` means Windows desktop or network environment verification. No test contacts the public internet.
 

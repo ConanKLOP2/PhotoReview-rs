@@ -1,22 +1,22 @@
 # Wave 10 plan (combined view): update HTTP, release, benchmark parity, RAW/native residual
 
-> **Status: active combined view; Wave 10 is contract and stub only, no W10 unit is implemented.** Last verified 2026-10-26 against `origin/master` 8b93fbf.
-> Evidence: the only W10 commits on master are contracts, stubs and their review (#168, #171, #172, #173, #187, #193); `todo!()` remains in `pr_platform_win::http` and `pr_shell::composition::update_http`, and `crates/pr-bench/src/compare.rs` describes itself as a contract stub. Section 4 is the snapshot of 2026-10-23 and is superseded by section 0.
+> **Status: partly implemented.** HTTP lane H1..H3 merged (#330); release R1/R3/R4 merged (#329: `release.yml`, root `deny.toml`, `tools/*release*.ps1`); B1/B3 non-hardware parts merged (#325, #335); N1 merged (#303). Open: B2 attended run, R5, N2..N4 residuals (see `PARITY.md`). Sections 0-1 below are the 2026-10-26 snapshot, partly updated 2026-12-09.
+> Evidence at the 2026-10-26 snapshot: the only W10 commits on master were contracts, stubs and their review (#168, #171, #172, #173, #187, #193). Section 4 is the snapshot of 2026-10-23 and is superseded by section 0.
 
 Written by DOC-WAVE-PLANS (machine C, cloud) from `docs/WAVE-10-PLAN-http.md`, `contracts/W10-H1..H3.md`, `W10-R1..R5.md`, `W10-B1..B3.md`, `W10-N1..N4.md` and the "Wave 10" sections of `contracts/README.md` (decisions D-W10http-n, D-W10release-n, D-W10BENCH-n, D-W10RAW-n), plus the `origin/master` history of 2026-10-23. No new design; every decision stays open for the lead as recorded there.
 
-`docs/WAVE-10-PLAN-http.md` stays as the detailed plan of the HTTP lane (unit gates, expected test counts, risks). Wave 10 contracts are **contracts only**: nothing in this wave is implemented.
+`docs/WAVE-10-PLAN-http.md` stays as the detailed plan of the HTTP lane (unit gates, expected test counts, risks).
 
 ## 0. Current state (2026-10-26, `origin/master` 8b93fbf)
 
 | Lane | Units | Status on master | Evidence |
 |---|---|---|---|
-| HTTP | W10-H1..H3 | contract and stub only, not implemented | #171 (`todo!()` in `crates/pr-platform-win/src/http/{policy,transport}.rs`, `crates/pr-shell/src/composition/update_http.rs`) |
-| Release | W10-R1..R5 | contract only; drafts not adopted | #172 (`.github/workflows` holds only `ci.yml`; no root `deny.toml`; the proposed `tools/verify-release-native.ps1` does not exist; `docs/drafts/{release.yml,ci-deny-job.yml,deny.toml}` are still drafts) |
-| Benchmark | W10-B1..B3 | contract and stub only, not implemented | #168 (`crates/pr-bench/src/compare.rs` is a contract stub) |
+| HTTP | W10-H1..H3 | merged | #330 |
+| Release | W10-R1..R5 | R1, R3, R4 merged (#329): `.github/workflows/release.yml`, root `deny.toml`, cargo-deny steps in `ci.yml`, `tools/{fetch,verify}-release-native.ps1`; R2 linked resource checks merged; R5 (coexistence test) still planned | #329 |
+| Benchmark | W10-B1..B3 | B1/B3 non-hardware parts merged; B2 attended re-measure still manual (PARITY X-attended-remeasure) | #325, #335 |
 | RAW / native | W10-N1..N4 | contract only | #173 |
 
-- Wave 8 dependencies of section 4 that are merged since the snapshot: W8-09b S4 #224, W8-17d #223, W8-18o #231, W8-19j..19m #230. Still not on master: W8-17e, W8-20a, W8-20b and the conditional W8-12j, so R1, R2 and R5 stay gated as written in section 3.
+- Wave 8 dependencies of section 4 that are merged since the snapshot: W8-09b S4 #224, W8-17d #223, W8-18o #231, W8-19j..19m #230. W8-17e, W8-20a and W8-20b are merged (#294-#298, #306-#309); only the conditional W8-12j is not started (PARITY.md X-swapchain-latency-experiment).
 - Section 6 (machine split) is still a proposal: `docs/MULTI-MACHINE.md` has no Wave 10 row; the Wave 8 B5 remainder that section 6 says machine A is still porting is complete (B5 35/35 per `tools/dev/dashboard.sh`).
 
 ## 1. Units at a glance
@@ -26,9 +26,9 @@ Written by DOC-WAVE-PLANS (machine C, cloud) from `docs/WAVE-10-PLAN-http.md`, `
 | W10-H1 | Pure HTTP policy (redirects, proxy order, deadline, errors) | `pr_platform_win::http::policy` | F | code: W2-18 checker |
 | W10-H2 | WinHTTP transport, streamed body, cancel | `pr_platform_win::http::transport` | F / N | H1 |
 | W10-H3 | Inject checker into Settings, finish manual check | `pr_shell::composition::{update_http, graph}`, `startup::secondary_dialogs` | F / N | H2; W8-09b graph; W8-18o, 19g, 19k, 19m |
-| W10-R1 | Release workflow for `PhotoReviewRs.exe` | `.github/workflows/release.yml` (new; draft `docs/drafts/release.yml`) | CI + tagged smoke | R2, R4, W8-17a, W8-20a, W8-20b |
+| W10-R1 | Release workflow for `PhotoReviewRs.exe` | `.github/workflows/release.yml` (new; draft `docs/archive/drafts/release.yml`) | CI + tagged smoke | R2, R4, W8-17a, W8-20a, W8-20b |
 | W10-R2 | Exe icon, manifest, version resource | `pr_shell` build support | F | W8-20a resource writer; P-47; icon sync |
-| W10-R3 | cargo-deny licence and supply-chain gate | `deny.toml` (draft `docs/drafts/deny.toml`, `ci-deny-job.yml`) | CI | lockfile licence review, CI owner |
+| W10-R3 | cargo-deny licence and supply-chain gate | `deny.toml` (draft `docs/archive/drafts/deny.toml`, `ci-deny-job.yml`) | CI | lockfile licence review, CI owner |
 | W10-R4 | Pinned native DLLs and notices | `tools/verify-release-native.ps1` (new) | script | C# native pins; licence and source review |
 | W10-R5 | Coexistence with the C# app | `pr_core::{identity, app_paths}`, update feed | F | R0002; update-checker correction; W8-20a process test |
 | W10-B1 | Benchmark comparison harness | `pr_bench::compare` | F | W7-01a, 01b, 03a, 03c, 03d; engine-backed backend in `pr-bench/src/main.rs` |
@@ -124,4 +124,4 @@ The cloud machine C cannot run Windows native tests, so none of the N/B2 work ca
 
 - The release workflow draft is not runnable before R2/R4 and W8-20a land (D-W10release open items).
 - Parity claims between C# and Rust are barred until the engine-backed benchmark backend replaces `UnwiredBackend` (D-W10BENCH-3).
-- `docs/drafts/release.yml`, `ci-deny-job.yml`, `deny.toml` are proposals; none is in `.github/workflows`.
+- `release.yml`, `ci-deny-job.yml` and `deny.toml` drafts were adopted in #329 (`.github/workflows/release.yml`, `ci.yml`, root `deny.toml`) and archived in `docs/archive/drafts/`.

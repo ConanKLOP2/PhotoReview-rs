@@ -35,7 +35,7 @@ jobs:
 
       - name: Stage hash-verified native DLLs
         shell: pwsh
-        run: ./tools/stage-native.ps1 -SourceCheckout $env:PHOTO_REVIEW_CSHARP_CHECKOUT
+        run: ./tools/dev/stage-native.ps1 -SourceCheckout $env:PHOTO_REVIEW_CSHARP_CHECKOUT
 
       # Enable only after owner consent and review of the exact data source and license checks.
       - name: Fetch and verify consented RAW corpus
