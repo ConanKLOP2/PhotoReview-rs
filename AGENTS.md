@@ -64,7 +64,7 @@ Applies to every change of a window, dialog, overlay or menu, and to every UI re
 5. **Render and look.** Before a visual change is reported as done, someone opens an image or the live window. If nobody could, write "not visually verified" in the PR body and `task_on_progress.md`.
 6. **Say what was not checked.** A UI PR body or review report lists the scenes, sizes, scales, modes and languages that were not checked.
 
-Native window tests are `#[ignore]`d and `ci.yml` does not run them; `.github/workflows/native-nightly.yml` runs the binaries it lists (not a required check). Add a new UI test binary to that list; if the runner cannot run it (see the exclusions in the workflow header), say why in the PR body.
+Native window tests are `#[ignore]`d and `ci.yml` does not run them; `.github/workflows/native-nightly.yml` runs the binaries it lists (not a required check). Keep GUI tests to a minimum (owner 2026-12-09: costly, little value): test logic at view-model level, do not add window, screenshot or whole-shell binaries, and do not add them to the nightly list; since 2026-12-09 the nightly runs only file-system, WIC, pipe-security and data-safety binaries.
 
 Not met on 2026-12-05 (do not claim otherwise): no shared size x scale x language matrix over all dialogs and overlays (the per-surface language x scale loops stop at 150 %); no test of the main window or toolbar at 320x240; Compare and full screen have only hidden-window or offscreen tests, no whole-shell or shown-window smoke test; no test writes screenshots; many native UI test binaries are not in the nightly.
 

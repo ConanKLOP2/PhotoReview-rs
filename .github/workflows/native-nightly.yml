@@ -17,6 +17,8 @@ name: Native nightly
 #    w8_*) and pr-shell (ui_smoke*, startup_*), except the binaries listed in the plan below: they need a real desktop and the NativeDialog tooltip tests move the real cursor.
 #  - pr-bench (runs the benchmark tool) and anything that touches the real Recycle Bin: nothing here may.
 #
+# Since 2026-12-09 the GUI binaries (windows, dialogs, input, whole shell) are no longer run here at all: owner decision, they cost too much and
+# prove little. The evidence paragraph below describes the older, larger list.
 # Evidence: the window binaries named in the pr-platform-win list below ran green on the 2026-11-03 nightly, run 41557791599 (all 46 listed
 # binaries, 1002 tests; see docs/reviews/G17-IGNORED-TESTS-2026-11-03.md section 7).
 on:
@@ -78,107 +80,20 @@ jobs:
               # or long proofs).
               'w2_phys6_killers', 'q3_physical_mkdir_killers', 'q4_perf_killers', 'file_actions_compaction', 'session_writer',
               'diagnostics_perf_csv', 'n1_proof_checker_weekday')
-            'pr-platform-win' = @('w2_fs_flush_killers', 'w4_mutation_killers2', 'w6_platform_native', 'physical_memory',
-              # Composer twins draw on a WARP device (no window, no input desktop). Added 2026-10-31; the 2026-11-03 nightly confirmed
-              # that windows-latest has WARP.
-              'shell_viewing_composer_twins_native', 'shell_viewing_composer_native',
-              # Added 2026-10-31 (st-parity-sync3), green on the 2026-11-03 nightly (a red binary that lacks an interactive desktop would be removed). None loads a C# DLL or needs stage-native; none touches the real
-              # Recycle Bin or user data. Hidden window / offscreen WARP, needs a desktop session: w8_mainwin_frame_tests (15; one test
-              # shows a window minimised), host_shell_window_fixes (2; creates windows and a WH_CALLWNDPROC hook), dialogs_painter_dpi_empty
-              # (3 native tests; hidden window + PrintWindow). recycle_final_path: its one native test makes a junction with cmd mklink
-              # inside a TempRoot and runs read-only volume queries (no desktop needed); the 6 fake tests run with it.
-              # recycle_restore_timeout has no #[ignore] (fakes) and already runs in ci.yml, so it is not listed.
-              'w8_mainwin_frame_tests', 'host_shell_window_fixes', 'dialogs_painter_dpi_empty', 'recycle_final_path',
-              # Added 2026-10-31 (st-parity-sync5), green on the 2026-11-03 nightly: host_main_window_lifecycle (16 native tests, hidden MainWindow incl.
-              # the M1 pending_opens case) needs a desktop session and ran on windows-latest. recycle_delete_sink has no #[ignore] (fakes) and runs in ci.yml: not listed.
-              'host_main_window_lifecycle',
-              # Added 2026-10-31 (st-parity-sync6), green on the 2026-11-03 nightly; hidden windows and a fake windowing seam, no C# DLL, no Recycle Bin,
-              # nothing real in %LOCALAPPDATA%. All need a desktop session and ran on windows-latest. shell_input_pan_glide_native (9), dialogs_action_profiles_scenarios_native (7),
-              # dialogs_zoom_diagnostics_scenarios_native (9), dialogs_benchmark_scenarios_native (3), w8_mainwin_seams2 (11).
-              'shell_input_pan_glide_native', 'dialogs_action_profiles_scenarios_native', 'dialogs_zoom_diagnostics_scenarios_native',
-              'dialogs_benchmark_scenarios_native', 'w8_mainwin_seams2',
-              # Added 2026-10-31 (st-parity-sync7), green on the 2026-11-03 nightly: mut_zoomcore_killers (2 native tests, two live hidden windows,
-              # needs a desktop session; CL-MUT-ZOOMCORE).
-              'mut_zoomcore_killers',
-              # Added 2026-11-01 (cl-mut-settings3), green on the 2026-11-03 nightly: w8_settingswin4_killers (27 tests; 22 run without a desktop, 5 native tests
-              # open a hidden Settings window on a desktop session and call SetKeyboardState on their own thread only; no C# DLL, no Recycle
-              # Bin, config isolated).
-              'w8_settingswin4_killers',
-              # Added 2026-11-03 (P-86 option A, owner choice 2026-11-03; G17 section 7): the WIC binaries below ran as a trial and were green on the
-              # 2026-11-03 nightly (run 41740157481) and on every nightly through 2026-11-10 (7 runs, 0 failed in each binary). Pixel-hash goldens are
-              # compared only when PHOTOREVIEW_RS_WIC_VERSION matches the runner's windowscodecs.dll; tolerance 3 applies otherwise.
-              # wic_decoder_native (70 native tests: WicDirectDecoder and the goldens), wic_cache_image (14), wic_scaler (6), wic_exif_reader (3),
-              # wic_availability (4). The other needs-WIC binaries and the ones needing staged DLLs (P-55) stay hand-run.
-              'wic_decoder_native', 'wic_cache_image', 'wic_scaler', 'wic_exif_reader', 'wic_availability',
-              # Added 2026-12-04 (test-gap audit). wic_coefficient_admission: the only proof that the WIC decoder really calls the
-              # progressive-JPEG memory admission (synthetic JPEG, fake memory). forward_*: the named-pipe security behaviour
-              # (squatting, DACL, server identity); uniquely named test pipes, no desktop. dialogs_recovery_*: Retry / Dismiss with the
-              # real journal and Move/Copy service inside TempRoot (hidden dialogs, desktop session, no Recycle Bin).
-              'wic_coefficient_admission', 'forward_pipe_native', 'forward_server_native', 'forward_client_native',
-              'forward_native_j_killers', 'dialogs_recovery_data_safety', 'dialogs_recovery_flow_e2e', 'dialogs_recovery_window_e2e',
-              # Added 2026-12-04 (UI coverage gap: geometry and clipping tests that no workflow ran). Hidden owner windows on the runner's
-              # desktop, fake services, no C# DLL, no Recycle Bin.
-              'dialogs_native_controls_gallery', 'dialogs_native_list_dialog_e2e', 'dialogs_native_dialog_layout_native',
-              'settings_dialog_layout_e2e', 'settings_dialog_frame_e2e', 'rename_prompt_dialog',
-              # Added 2026-12-04 (P-487), green on a local desktop, unconfirmed on a runner until one night: the only proof that attach_renderer
-              # subscribes the GPU image cache to the surface's DeviceRecreated (hidden MainWindow, offscreen WARP, desktop session, no Recycle Bin).
-              'host_main_window_device_loss',
-              # Added 2026-12-07 (P-494): pixel proof of the iOS contrast fix (hidden windows, desktop session); unconfirmed on a runner until one night.
-              'dialogs_native_contrast_paint',
-              # Added 2026-12-08 (P-494): an open dialog follows a theme change, the frames of the rounded edit boxes included (test-owned modal
-              # dialog, desktop session); unconfirmed on a runner until one night.
-              'dialogs_native_theme_change',
-              # Added 2026-12-07 (P-494): scroll bar theme pixels on real controls (hidden/offscreen windows, desktop session; skips without visual
-              # styles); unconfirmed on a runner until one night.
-              'dialogs_scrollbar_theme_native',
-              # UI review finding 9: owner-drawn rows of the list dialogs (pixels per theme, type-ahead, sideways scroll). Desktop session.
-              'dialogs_list_dialog_selection_native',
-              # Added 2026-12-08: each had a test that stayed red unnoticed because no workflow ran it (action_profiles_native since #766,
-              # dialog_close since #539). Hidden owner windows on the runner's desktop, fake warning sink, no C# DLL, no Recycle Bin;
-              # green on a local desktop, unconfirmed on a runner until one night.
-              'dialogs_action_profiles_native', 'dialogs_native_dialog_close',
-              # Added 2026-12-08 (P-493): Settings captions, row and slider alignment, version label and minimum width on the real dialog (test-owned modal
-              # dialog, desktop session, no Recycle Bin); unconfirmed on a runner until one night.
-              'settings_presentation_native',
-              # Added 2026-12-08: shell_input_e2e stayed red unnoticed since #766 because no workflow ran it; the dialog binaries got new tests
-              # in the UI review fixes. Green on a local desktop, unconfirmed on a runner until one night.
-              'shell_input_e2e', 'dialogs_benchmark_run_native', 'dialogs_editor_prompts_native', 'dialogs_external_editors_native',
-              'dialogs_zoom_diagnostics_native',
-              # Added 2026-12-08 (UI finding 59): the only proof that the key boxes show readable names while Save writes the stored WPF names
-              # (test-owned modal dialog, TempRoot settings, no Recycle Bin); green on a local desktop, unconfirmed on a runner until one night.
-              'settings_dialog_apply_e2e')
+            # GUI tests (windows, dialogs, pixels, input, whole-shell child processes) were removed on 2026-12-09: they are slow, flaky on a runner
+            # and prove little that the view-model tests do not (owner decision). What stays needs no window or guards data or security:
+            # file system, recycle path, WIC decoding, the named-pipe security of the forwarder and the recovery dialog's data-safety proof.
+            'pr-platform-win' = @('w2_fs_flush_killers', 'w4_mutation_killers2', 'w6_platform_native', 'physical_memory', 'recycle_final_path',
+              'wic_decoder_native', 'wic_cache_image', 'wic_scaler', 'wic_exif_reader', 'wic_availability', 'wic_coefficient_admission',
+              'forward_pipe_native', 'forward_server_native', 'forward_client_native', 'forward_native_j_killers',
+              'dialogs_recovery_data_safety')
             # Added 2026-10-31 (fix-test-hygiene): green locally with --include-ignored --test-threads=1, no DLL staged. The ACL tests use icacls
             # /deny; a run killed midway can leave an undeletable folder under %TEMP%\pr-rs-tests (hygiene review F12).
             'pr-imaging' = @('cache_disk_store', 'cache_key', 'preview_service_disk', 'thumbnail_cache')
             'pr-app' = @('folder_load_load', 'windowing_placement_store')
-            # Added 2026-10-31 (st-parity-sync5), green on the 2026-11-03 nightly; each needs a desktop session (hidden MainWindow, dispatcher and shell
-            # message loop on a UI thread), no C# DLL and no Recycle Bin: startup_overlay_vm (L6 try_borrow, 3 native tests) and
-            # composition_graph (2 native tests incl. dispose_graph_flushes_the_session_writer_...).
-            'pr-shell' = @('startup_overlay_vm', 'composition_graph',
-              # Added 2026-10-31 (st-early-stj): green locally (1 test, 0.4 s, hidden WARP window); the process scenario of X-startup-early-decode.
-              'startup_early_decode_native',
-              # Added 2026-12-04 (UI coverage gap): the whole shell on WARP; each test runs in a child process with its own data root
-              # and instance prefix, and a temp-folder Recycle Bin.
-              'ui_smoke_overlay', 'ui_smoke_viewing',
-              # Added 2026-12-05 (P-488), green on a local desktop, unconfirmed on a runner until one night: the production external editor
-              # windows (test-owned modal dialogs on the runner's desktop, fake file picker, TempRoot settings, no program is started).
-              'startup_external_editors',
-              # Added 2026-12-05 (P-489), green on a local desktop, unconfirmed on a runner until one night: the whole shell publishes the
-              # Windows number culture and a comma-decimal one reaches the status line (child processes, own data root, temp-folder bin).
-              'ui_smoke_number_culture',
-              # Added 2026-12-05 (P-490), green on a local desktop, unconfirmed on a runner until one night: the first-run import of the C#
-              # config.json through the real exe (temp LOCALAPPDATA) and the whole shell's consent box (temp paths).
-              'startup_first_run_import_native',
-              # Added 2026-12-05 (P-491), green on a local desktop, unconfirmed on a runner until one night: the whole shell writes shell-errors.log
-              # when the context menu host fails (fake host, child processes, own data root, temp-folder bin).
-              'ui_smoke_startup',
-              # Added 2026-12-05 (P-492), green on a local desktop, unconfirmed on a runner until one night: the whole shell shows the journal
-              # read warning task dialog when Recovery cannot read the journal (child process, own data root, temp-folder bin).
-              'startup_recovery_warning_native',
-              # Added 2026-12-08 (UI review capture fix), green on a local desktop, unconfirmed on a runner until one night: only
-              # capture_shows_the_current_scene does work here (hidden WARP window, own data root); the ui_review_main_* captures return at once
-              # without UI_REVIEW_OUT.
-              'ui_review_main_shots')
+            # Whole-shell GUI binaries removed on 2026-12-09 (see pr-platform-win above). composition_graph stays: it proves the session writer is
+            # flushed on dispose.
+            'pr-shell' = @('composition_graph')
           }
           $failed = @()
           foreach ($crate in $plan.Keys) {
