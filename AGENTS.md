@@ -49,10 +49,12 @@ the C# code at the baseline in [`docs/SYNC-LEDGER.md`](docs/SYNC-LEDGER.md) deci
 - Paths: compare case-insensitively the way C# `OrdinalIgnoreCase` does; machine-read files (journal, log, CSV) use
   invariant formatting, never the user's locale. UI text comes from the language catalogs.
 - Errors: no `unwrap()`/`expect()` in production paths that touch the file system or user data.
+- Numbers that come from files, headers (EXIF, RAW), the journal or the user are untrusted: use the operation C# uses at that point: `checked_*`/`try_from` where C# checks or throws, `saturating_*` or a clamp where it saturates or clamps, `wrapping_*` or an explicit `as` (with a comment naming the C# line) where it deliberately wraps or truncates. Never a bare `+ - *` or a silent truncating `as`; where C# has no guard, still guard and record a `Different` row (see "Port workflow").
 
 ## Tests
 
 - A test must fail when the guarded code is broken (mutate to check; `cargo-mutants` for journal/file-action code).
+- Tests and checks never touch real machine state: no real registry, `%LOCALAPPDATA%\PhotoReviewRs` or other user-profile files, settings, logs, browser profile, network or user photo folders (the Recycle Bin rule below is the strictest case). Use `pr_test_support::TempRoot` and fakes. A test that CI or the nightly runs never moves the real cursor, sends keys to the foreground window or captures the user's screen. The only exception is a real-OS test of the next bullet, run by hand or in the nightly, with isolated config and data roots; one that moves the real cursor or takes the screen carries the `attended:` reason and never runs in CI or the nightly.
 - No fixed-delay asserts or sleep polling. Real-OS tests are `#[ignore]`d with a `native`/`slow` reason (the reason may also start with `oracle:`, `manual:`, `attended:` or `blocked:`) and clean up after themselves.
 - Test names mirror the C# test they port (`method_scenario_expected_result`), with a comment naming the C# test.
 - **Hang guard:** never run tests unbounded; CI has job/step timeouts.
@@ -104,6 +106,7 @@ Not met on 2026-12-05 (do not claim otherwise): no shared size x scale x languag
 - Git Bash can rewrite arguments that look like paths (`/switch`, `ref:path`, backslashes). When a path comes out mangled, set `MSYS_NO_PATHCONV=1`, use `git grep <pattern> <ref>`, or pass Windows paths as PowerShell raw strings.
 - `cargo fmt -p <crate>` can fail with "os error 206" (path too long) in a deep worktree: check one file with `rustfmt --edition 2024 --check <file>` and let CI format per package.
 - Bound every command with a timeout and run long ones in the background; run the tests of the touched area first and the whole workspace once before the PR; after the same failure twice, change the approach.
+- A dev machine is shared with other sessions and a CI runner: start from two heavy builds (a workspace build or test, a mutation run) at once and re-size with "Sizing parallel agents", up or down; stop only processes you started.
 
 ## Codex lanes (optional, no routing rule)
 
@@ -145,10 +148,9 @@ the state of `tools/autopilot/state/` local.
   variants.
 - A PR is not "done" until it is merged. After the merge: delete the remote and local branch, remove the worktrees
   and the `target-*` dirs it used (check by diff, AGENTS.md "Git" above), update `task_on_progress.md`.
-- Before opening the PR: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`,
-  `cargo test --workspace --locked` on the final head.
+- Before opening the PR, run what CI runs, on the final head: `cargo fmt -p <package> --check` for every package (CI formats per package; `cargo fmt --all` can fail with os error 206), `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo doc --workspace --no-deps --locked` with `RUSTDOCFLAGS=-D warnings`, `cargo build --workspace --release --locked`, and `cargo test --workspace --locked`, all with `RUSTFLAGS=-D warnings` as in CI. `tools/dev/pre-pr.sh` covers only the changed crates (fmt, clippy, tests with `--test`) and lists the rest as NOT RUN: run the workspace commands yourself or name them in the PR body.
 - Update `README.md` and `docs/` in the same PR that changes behaviour.
-- The PR body is Vietnamese with two sections: **Đã kiểm chứng** (commands run on the final head and their results) and **Chưa kiểm chứng** (what was not run or not seen, including the "NOT RUN" list of `pre-pr.sh` and any of the three commands above that were skipped). End it with the attribution line the session gives.
+- The PR body is Vietnamese with two sections: **Đã kiểm chứng** (commands run on the final head and their results) and **Chưa kiểm chứng** (what was not run or not seen, including the "NOT RUN" list of `pre-pr.sh` and any of the commands above that were skipped). End it with the attribution line the session gives.
 - CI (`.github/workflows/ci.yml`, details in `docs/DEVELOPING.md`): the required checks are `repo-checks` (also the cargo-deny audit) and the gate `build-test`; `unsafe-audit` (also the advisory actionlint) and `tools-selftest` run on every PR and push, and a failure of either fails `build-test`. `lint`, `release build` and `test (core | crates-shell | crates-rest | win | app)` are skipped (`changes` sets `rust=false`, see `tools/dev/ci-changes.sh`) for a PR (diffed against its base) or a `master` push (diffed against the last successful `master` push run) that changes only `docs/`, `tools/`, `.claude/`, `.agents/`, `*.md` or the `native-nightly.yml` / `release.yml` workflows. A change of `tools/dev/ci-changes.sh` (on a `master` push also of `docs/PARITY.md` or `tools/dev/make-synthetic-raw.py`, which Rust tests read), a manual run or any doubt runs them.
 - CI runs on `windows-latest`: temp paths can be 8.3 short names (`RUNNER~1`); never compare a path string built from
   `TempRoot` with one the code under test printed, compare a stable tail.
