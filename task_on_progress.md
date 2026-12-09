@@ -72,3 +72,4 @@ Find any section title with `grep -n '^## ' <file>`. Original section order is k
 | [`task_on_progress-st-loop12-55.md`](docs/archive/task_on_progress-st-loop12-55.md) | 2026-11-10..12-04 | Section "Moved 2026-12-04": sync and P-nn lines, ST-LOOP12..ST-LOOP55 |
 
 - 2026-12-09 nightly slimmed: GUI test binaries removed from `native-nightly.yml` (owner: costly, little value); AGENTS.md says to keep GUI tests minimal.
+- 2026-12-09 serde_json 1.0.157 and serde 1.0.230 (RUSTSEC-2026-0649/0650/0659 and yanked serde 1.0.229): master CI was red on the dependency audit.
