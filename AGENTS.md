@@ -1,5 +1,11 @@
 # Mandatory Rules for PhotoReviewRs (Rust port of PhotoReview)
 
+## Language and files
+
+- Chat answers, decision requests and PR bodies are Vietnamese. Code, comments, tests, commit messages, branch names and agent files (`AGENTS.md`, `CLAUDE.md`, skills, `tools/dev/docs`) are English. UI text comes from the language catalogs (`en`, `vi`). Every other document keeps the language it already has (`docs/PLAN.md` and `docs/MULTI-AGENT-PLAN.md` are Vietnamese): do not translate a file as a side effect.
+- `CLAUDE.md` only points here (its one repeat is the language rule); every other rule lives in this file once. Keep this file short: long procedures and dated incident notes go to `docs/` and are linked from [`docs/INDEX.md`](docs/INDEX.md).
+- Do not commit scratch output (logs, `*_SUMMARY.md`, test-result dumps, local plans). Project reports go to `docs/reviews/`, status to `task_on_progress.md`.
+
 This repo rewrites the C# PhotoReview (https://github.com/ConanKLOP2/PhotoReview) in Rust with **identical behaviour**.
 The C# app keeps running and evolving in parallel. The C# repo is the **spec and oracle**: when behaviour is unclear,
 the C# code at the baseline in [`docs/SYNC-LEDGER.md`](docs/SYNC-LEDGER.md) decides, not intuition.
@@ -61,7 +67,7 @@ Applies to every change of a window, dialog, overlay or menu, and to every UI re
 2. **Several sizes and scales.** Check the minimum size (main window: 320x240 DIP of client area), a middle size and a large one, at 100 %, 150 % and 200 %. A window rectangle a test requests must be less than 768 px high: the CI runner's screen caps it (about 788 px of window).
 3. **Check geometry, not presence.** A control in the tree is not a visible control: assert that it lies inside the client area or viewport, is not under a scroll bar or another control, and that its text fits. `client_rect`, `child_rect` (children of a `NativeDialog`) and `needed_text_height` in `crates/pr-platform-win/tests/common/dialogs_dialog_fixture.rs` help; the last measures wrapped height only, and none checks overlap, so compare widths and rectangles in the test.
 4. **Hostile test data.** Very long file names and paths, hundreds of rows, large numbers, and both shipped languages (`en`, `vi`). Measure text with real fonts: the fake `text_width` / `measure_text_width` of the layout goldens cannot find clipping.
-5. **Render and look.** Before a visual change is reported as done, someone opens an image or the live window. If nobody could, write "not visually verified" in the PR body and `task_on_progress.md`.
+5. **Render and look.** Before a visual change is reported as done, someone opens an image or the live window. If nobody could, write "not visually verified" (in a Vietnamese PR body: "chưa kiểm chứng bằng mắt") in the PR body and `task_on_progress.md`.
 6. **Say what was not checked.** A UI PR body or review report lists the scenes, sizes, scales, modes and languages that were not checked.
 
 Native window tests are `#[ignore]`d and `ci.yml` does not run them; `.github/workflows/native-nightly.yml` runs the binaries it lists (not a required check). Keep GUI tests to a minimum (owner 2026-12-09: costly, little value): test logic at view-model level, do not add window, screenshot or whole-shell binaries, and do not add them to the nightly list; since 2026-12-09 the nightly runs only file-system, WIC, pipe-security and data-safety binaries.
@@ -70,11 +76,34 @@ Not met on 2026-12-05 (do not claim otherwise): no shared size x scale x languag
 
 ## Git
 
-- `master` is the only source of truth; work in `git worktree add .claude/worktrees/<name> -b <branch> origin/master`;
-  never leave edits in the main checkout; no bare `git stash`; no stacked PRs.
+- `master` is the only source of truth; never commit on it (the main checkout included). Work in `git worktree add .claude/worktrees/<name> -b <branch> origin/master`; never leave edits in the main checkout; one branch and one PR per task, no stacked PRs; parallel agents each get their own worktree.
 - After each completed change: commit and push a branch for review.
+- Update a branch by merging `origin/master` into it. Never rebase a pushed branch, never force-push, never run `git reset --hard`, `git checkout -- .` or `git clean` on work that is not yours, never use a bare `git stash` (the stash stack is shared by all worktrees), never skip hooks (`--no-verify`). Do not change the git identity, repository settings, branch protection or rulesets without asking. (`post-merge.sh` deletes the remote branch of a merged PR with a lease: that is a delete, not a force-push.)
+- Commits: English, a short imperative subject in the style of the history (`fix(scope): what changed (#PR)`); a multi-line message goes into a file used with `git commit -F <file>` (quoting breaks across shells); end it with the attribution line the session gives. Stage only this task's files by name: no `git add -A` or `git add .` (the checkout holds untracked files that are not yours). Read `git diff --cached` before committing.
 - A squash-merged branch head is NOT an ancestor of master (merge-base check says no). Confirm the content is in master (`git diff <head> origin/master` shows only unrelated files), then delete branch and worktree.
 - Worktrees: every worktree builds in its own cargo target dir (`tools/wave.ps1` does it); a shared one hands one worktree another one's stale artifacts.
+
+### Deleting what you created
+
+- `.claude/settings.json` lets `git branch -D`, `git worktree remove`, `git worktree prune`, `git push origin --delete` and `rm -rf target-*` run without a prompt. That removes the prompt, not the care: it is no licence to delete anything you did not create.
+- Remove a merged PR with `bash tools/dev/post-merge.sh <PR>` (dry-run, then `--apply`): it checks that the content is in `origin/master`, then removes that PR's worktree (no `--force`), local branch and remote branch. `git branch -D` is needed because a squash-merged head is not an ancestor of master; use it only for your own branch and only after that check. `janitor.sh` (dry-run first) is for a broad inventory; its `--apply` forces removals itself after its own checks, which is the tool's job, not yours.
+- "Never delete worktrees by hand" means: no `rm -rf` or `Remove-Item` on a worktree folder, no `git worktree remove --force`, no `git clean`. A plain `git worktree remove <path>` of your own clean, merged worktree is allowed when the tool cannot run.
+- `rm -rf target-*` only for the `target-*` dirs of your own unit, and only when no process uses them. Never delete a worktree, target dir or branch that another agent or session may use: list what you are unsure of instead of deleting it.
+- Leave the worktree before removing it (do not keep it as the working directory): Windows refuses to delete the folder of a current directory ("Permission denied"). Run the tool from another checkout.
+
+## Ask first, secrets and privacy
+
+- Ask the user and wait for a plain yes in chat before: deleting or overwriting files you did not create (user photos, `%LOCALAPPDATA%\PhotoReviewRs`, anything outside the repo and your own temp dirs); running anything against the user's real data or a live system; publishing (release, tag, GitHub release, Pages) or deploying; changing GitHub settings, rulesets, secrets or Actions configuration; downloading binaries or samples from outside the pinned inputs. A yes covers that action only, not the next one. The Recycle Bin rule under "Tests" is absolute: no yes lifts it.
+- Tools that change machine state are dry-run first (`post-merge.sh`, `janitor.sh`): read the plan, then `--apply`.
+- Never commit, print or paste (PRs, chat, logs) tokens, cookies, API keys, `.env` or credential files, personal data, real photos or their EXIF/GPS, or real logs and journals from a user's machine, the C# app's data included. Use the synced `tests/fixtures/` or synthetic files. The user's e-mail address and machine paths never go to an external service. Check `git diff --cached` for these before every commit. If one was committed or pushed, stop and tell the user: rotating it and rewriting history are theirs to decide.
+
+## Windows shell traps
+
+- The primary shell is PowerShell 5.1: no `&&`, `||` or ternary (chain with `;` and `if ($?)`). The Bash tool is POSIX (`/c/Users/...` paths) and `cargo` may not be on its PATH (`%USERPROFILE%\.cargo\bin`); Rust is pinned in `rust-toolchain.toml`. Run `tools/*.ps1` with `powershell -NoProfile -ExecutionPolicy Bypass -File`, from the PowerShell tool (the Bash `tar` breaks `oracle.ps1`).
+- Never read-modify-write non-ASCII files (`assets/languages/vi.json`, Vietnamese docs) with `Get-Content`/`Set-Content` or an inline script: use the Edit and Write tools. Line endings follow `.gitattributes` (LF; `*.ps1` CRLF). `assets/**` and `tests/fixtures/**` are not converted (`-text`): never re-save them with another line ending. The files listed in `assets/SYNC-MANIFEST.txt` are synced from C#, hash-checked and never hand-edited; the other fixtures come from their own generator (oracle, `tools/dev/make-synthetic-raw.py`, test code).
+- Git Bash can rewrite arguments that look like paths (`/switch`, `ref:path`, backslashes). When a path comes out mangled, set `MSYS_NO_PATHCONV=1`, use `git grep <pattern> <ref>`, or pass Windows paths as PowerShell raw strings.
+- `cargo fmt -p <crate>` can fail with "os error 206" (path too long) in a deep worktree: check one file with `rustfmt --edition 2024 --check <file>` and let CI format per package.
+- Bound every command with a timeout and run long ones in the background; run the tests of the touched area first and the whole workspace once before the PR; after the same failure twice, change the approach.
 
 ## Codex lanes (optional, no routing rule)
 
@@ -88,7 +117,7 @@ The table is in [`tools/dev/README.md`](tools/dev/README.md); each tool has a do
 
 - Before every PR: `bash tools/dev/pre-pr.sh` (add `--test` for the changed crates); paste its "NOT RUN" list into the PR body.
 - State and numbers: `status.sh` (quota, disk, processes, claims), `parity.sh stats|unit|reconcile` (PARITY rows), `dashboard.sh`. Never count units from commit subjects.
-- Cleanup: `janitor.sh` (dry-run first; never delete worktrees or kill `cargo`/`rustc`/`codex` by hand).
+- Cleanup: `janitor.sh` (dry-run first; never kill `cargo`/`rustc`/`codex` by hand; for worktrees see "Deleting what you created" under Git).
 - Failed unit: `triage.sh <unit>`. Mutation: `mutants.sh`. Native tests: `native-tests.sh`. Oracle goldens: `oracle.sh`. `unsafe` hygiene: `unsafe-audit.sh` (CI runs it).
 - Claude Code finds the skills in `.claude/skills`, Codex in `.agents/skills` (kept identical, checked by `agents-check.sh`).
 
@@ -108,7 +137,7 @@ the state of `tools/autopilot/state/` local.
   small PRs (one per unit or dependency group), each one follows these rules and branches from `master`; a PR that
   needs another one first is opened only after that one has merged.
 - Keep a PR's own CI evidence honest: if a check fails on a test that is not yours (flaky or a stale local path), fix the
-  cause in its own PR (root cause first, see "Flaky tests" in docs/AGENT-HYGIENE of the C# repo), do not re-run until it passes.
+  cause in its own PR (root cause first), do not re-run until it passes. The C# repo ConanKLOP2/PhotoReview has the policy: [AGENT-HYGIENE.md](https://github.com/ConanKLOP2/PhotoReview/blob/master/docs/AGENT-HYGIENE.md), section 5 rules 2 (red `master`) and 7 (flaky-test policy). Offline, from the main checkout: `git -C ../PhotoReview show <baseline>:docs/AGENT-HYGIENE.md` (baseline in `docs/SYNC-LEDGER.md`).
 - Auto-merge: the user's standing request is "auto-fix + auto-merge" for PRs of this repo. Call `set_auto_merge
   enabled=true merge_method=squash` as soon as the PR is bound. If GitHub answers "clean status" (all checks already
   green, nothing to wait for), merge it with `gh pr merge <n> --squash`. If the permission classifier blocks either,
@@ -117,13 +146,12 @@ the state of `tools/autopilot/state/` local.
 - A PR is not "done" until it is merged. After the merge: delete the remote and local branch, remove the worktrees
   and the `target-*` dirs it used (check by diff, AGENTS.md "Git" above), update `task_on_progress.md`.
 - Before opening the PR: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`,
-  `cargo test --workspace --locked` on the final head; say in the PR body which of these were NOT run.
-- CI (`.github/workflows/ci.yml`): jobs `changes`, `repo-checks` (also the cargo-deny audit), `unsafe-audit` (also the advisory actionlint), `tools-selftest`, `lint`, `release build`, `test (core | crates-shell | crates-rest | win | app)` and the required gate `build-test`; a PR (diffed against its base) or a `master` push (diffed against the last successful `master` push run) that changes only `docs/`, `tools/`, `.claude/`, `.agents/`, `*.md` or the `native-nightly.yml` / `release.yml` workflows skips `lint`, `release build` and `test` (`changes` sets `rust=false`). A change of `tools/dev/ci-changes.sh` (on a `master` push also of `docs/PARITY.md` or `tools/dev/make-synthetic-raw.py`, which Rust tests read), a manual run or any doubt runs them. `repo-checks`, `unsafe-audit`, `tools-selftest` and `build-test` still run on every PR and push. Details: `docs/DEVELOPING.md`.
+  `cargo test --workspace --locked` on the final head.
+- Update `README.md` and `docs/` in the same PR that changes behaviour.
+- The PR body is Vietnamese with two sections: **Đã kiểm chứng** (commands run on the final head and their results) and **Chưa kiểm chứng** (what was not run or not seen, including the "NOT RUN" list of `pre-pr.sh` and any of the three commands above that were skipped). End it with the attribution line the session gives.
+- CI (`.github/workflows/ci.yml`, details in `docs/DEVELOPING.md`): the required checks are `repo-checks` (also the cargo-deny audit) and the gate `build-test`; `unsafe-audit` (also the advisory actionlint) and `tools-selftest` run on every PR and push, and a failure of either fails `build-test`. `lint`, `release build` and `test (core | crates-shell | crates-rest | win | app)` are skipped (`changes` sets `rust=false`, see `tools/dev/ci-changes.sh`) for a PR (diffed against its base) or a `master` push (diffed against the last successful `master` push run) that changes only `docs/`, `tools/`, `.claude/`, `.agents/`, `*.md` or the `native-nightly.yml` / `release.yml` workflows. A change of `tools/dev/ci-changes.sh` (on a `master` push also of `docs/PARITY.md` or `tools/dev/make-synthetic-raw.py`, which Rust tests read), a manual run or any doubt runs them.
 - CI runs on `windows-latest`: temp paths can be 8.3 short names (`RUNNER~1`); never compare a path string built from
   `TempRoot` with one the code under test printed, compare a stable tail.
-- Toolchain: Rust is pinned in `rust-toolchain.toml`; `cargo` lives in `%USERPROFILE%\.cargo\bin` and may not be on
-  PATH in the Bash tool. Run `tools/*.ps1` with `powershell -NoProfile -ExecutionPolicy Bypass -File`, from the
-  PowerShell tool (the Bash `tar` breaks `oracle.ps1`).
 
 ## Build artifact hygiene
 
@@ -136,25 +164,19 @@ Agents and subagents use Sonnet 5.5 at medium effort or lower (Haiku for mechani
 
 ## Mutation testing and parallel agents (learned in Wave 8; every agent follows this)
 
-- **Cost:** every mutant rebuilds the crate (about 95% of its time: 50 s on an idle machine, 70-180 s with eight agents building). A 186-mutant file takes 4-9 hours. Plan for it.
-- **Where to run it:** only on pure logic with real branching (policies, counters, geometry, state machines, parsers), and only on the risky functions with `-F '<regex>'` or `--in-diff`, never a whole large file. Skip native/FFI/composition glue (window hosts, COM objects, menus, drop targets, sinks); test those with native tests run by hand instead.
-- **How:** `cargo mutants -p <crate> --baseline skip --timeout 90 -j 1 --file '**/<path>.rs' -F '<regex>' --cargo-arg=--test=<file>`; always `-j 1` with its OWN `CARGO_TARGET_DIR` (a shared target dir with `-j 3` reports false MISSED results). Several independent processes on different files are fine, at most three at a time. `codex-pipeline.sh` defaults to `MUT_JOBS=4`: set `MUT_JOBS=1` for any run whose verdict is used as evidence. Run mutation AFTER the port is done and merged, not while many agents are building.
-- **Not mutated (owner 2026-11-10, P-403, [ADR](docs/adr/ADR-D-2026-11-10-mutation-gate-exclusions.md)):** `pr-platform-win` `wic/interop.rs` and `recycle_bin*.rs` are outside the mutation gate (COM glue, real Recycle Bin); native tests run by hand or nightly cover them. `wic/cache_image.rs` 679:13 and 680:13 stay open (P-402).
-- **Time-box and honesty:** about 15 minutes of mutants per unit (yellow tier; red tier up to 30 minutes, as `MUT_BUDGET_YELLOW=900` s and `MUT_BUDGET_RED=1800` s in the pipeline); the PR states `tested / total, caught, missed, unviable, timeouts` and which mutants were not run. A partial run is never described as a full mutation verdict. A survivor is killed by a test or explained as equivalent in the PR.
-- **Trap: the correct form of native flags.** cargo-mutants skips `#[ignore]` tests. Libtest flags need the cargo separator: `--cargo-test-arg=<filter> --cargo-test-arg=-- --cargo-test-arg=--include-ignored --cargo-test-arg=--test-threads=1` (or `-- -- --include-ignored` after the cargo-mutants options, or `tools/dev/mutants.sh --native`). A lone `--cargo-test-arg=--include-ignored` or `-- --include-ignored` makes cargo fail with `unexpected argument`, and `--baseline skip` still reports every mutant caught with no test run (found 2026-10-30, `docs/reviews/AUDIT-MUTATION-FLAG-2026-10-30.md`). Self-check: run the unmutated test command once (it must show `running N tests`, N > 0, exit 0) and check that one deliberately broken mutant is reported MISSED/caught correctly; `tools/dev/mutants.sh` does the first check itself.
-- **Never kill what is not yours:** no `Stop-Process` on `cargo`, `rustc` or `cargo-mutants`, and no `cargo clean` or deleting a target dir that another agent or a running process uses. Stop only the process ids you started.
-- **Tests:** no hard-coded repo-relative or build-directory paths (`../../target-*`, `CARGO_MANIFEST_DIR/..`, `C:\...`); use `pr_test_support::TempRoot`. Helper files under `tests/common/` get a name unique to the unit (`<unit>_fixture.rs`) so parallel agents do not collide on the same file.
-- **Before a PR:** after merging `master` into the branch run `cargo clippy -p <crate> --all-targets --locked -- -D warnings` (a new trait method on master can break a fake in your tests), `cargo fmt -p <crate> --check` (CI formats per package) and `git grep -n -I '^<<<<<<<'`; check that your PARITY rows are still there after resolving conflicts (merge row by row, never take one side of the file).
-- **Machine load:** the more agents build at once, the lower each agent's `CARGO_BUILD_JOBS` (and `-j`) must be; run long commands in the background.
+The full text (costs, flags, the native-flags trap) is in [`docs/MUTATION-AND-SIZING.md`](docs/MUTATION-AND-SIZING.md). The rules that always apply:
+
+- Only on pure branching logic (policies, counters, geometry, state machines, parsers), only on the risky functions (`-F '<regex>'` or `--in-diff`), never on a whole large file or on native/FFI glue; after the port is merged, not while many agents build.
+- Always `-j 1` with its own `CARGO_TARGET_DIR` (outside the worktree, except the pipeline driver, see "Codex lanes"), at most three mutation processes at a time, `MUT_JOBS=1` for any pipeline run used as evidence; about 15 minutes per unit (red tier 30). The PR states `tested / total, caught, missed, unviable, timeouts` and which mutants were not run; a partial run is never called a full verdict; a survivor is killed by a test or explained.
+- `cargo-mutants` skips `#[ignore]` tests: use `tools/dev/mutants.sh --native` (libtest flags need the cargo separator, see the doc); self-check: the unmutated test command must show `running N tests`, N > 0. Not mutated: `pr-platform-win` `wic/interop.rs` and `recycle_bin*.rs` ([ADR](docs/adr/ADR-D-2026-11-10-mutation-gate-exclusions.md)).
+- Never kill what is not yours: no `Stop-Process` on `cargo`, `rustc` or `cargo-mutants`, no `cargo clean` or deleting a target dir that another agent or process uses. Stop only process ids you started.
+- Tests use no hard-coded repo-relative or build-directory paths (`pr_test_support::TempRoot`); helper files under `tests/common/` are named `<unit>_fixture.rs`.
+- Before a PR, after merging `master`: `cargo clippy -p <crate> --all-targets --locked -- -D warnings`, `cargo fmt -p <crate> --check`, `git grep -n -I '^<<<<<<<'`, and check that your PARITY rows survived the merge (row by row, never take one side of the file).
+- The more agents build at once, the lower each one's `CARGO_BUILD_JOBS`; run long commands in the background.
 
 ## Sizing parallel agents (no fixed number)
 
-Before starting an agent, work out how many fit on THIS machine right now, and re-check before each new one:
-
-1. Measure, do not assume: free RAM (`Win32_OperatingSystem.FreePhysicalMemory`), logical CPUs, free disk, and the peak RAM of one build of the crate the agent will touch (watch the first build; peak depends on the crate and on `CARGO_BUILD_JOBS`).
-2. `agents = max(1, min(cpus / jobs_per_agent, floor((free_ram - os_reserve) / peak_ram_per_agent), disk_free / disk_per_target))`, where `jobs_per_agent` is its `CARGO_BUILD_JOBS`, `os_reserve` keeps the machine usable (at least 2 GB or 15% of RAM, whichever is larger) and `disk_per_target` is the size of one `target-*` dir. For Codex lanes also cap by the quota (`QUOTA_MAX`, both windows) and, for one shared account, by what the other machine is using.
-3. Start another agent only while the result is above the number already running; if free RAM or CPU drops (swap, a slow machine, a mutation run), do not start new agents and let the running ones finish. Lower `CARGO_BUILD_JOBS` before lowering the agent count.
-4. Never use a fixed limit from a document as the answer: any number written elsewhere (`MAX_LANES`, `--jobs`, an example) is a default for one machine, not a rule. Say in the PR or the status note which numbers you measured.
+Before starting an agent, work out how many fit on THIS machine right now (free RAM, CPUs, free disk, peak RAM of one build, and the quota for Codex lanes) and re-check before each new one. Never take a number from a document as the answer, and say in the PR or status note which numbers you measured. Steps and formula: [`docs/MUTATION-AND-SIZING.md`](docs/MUTATION-AND-SIZING.md).
 
 ## Asking the user to decide
 

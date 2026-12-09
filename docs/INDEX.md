@@ -7,8 +7,9 @@ One row per document (or per folder where a folder is one document set). Check t
 
 | File | Purpose | Read |
 |---|---|---|
-| [`../AGENTS.md`](../AGENTS.md) | Rules, priorities, coexistence, tests, git | Every session |
-| [`../CLAUDE.md`](../CLAUDE.md) | Claude Code entry point: points to `AGENTS.md`, `task_on_progress.md` and this index | Every session |
+| [`../AGENTS.md`](../AGENTS.md) | Rules: language, priorities, coexistence, tests, git, deletion and secrets, Windows shell traps, PRs | Every session |
+| [`../CLAUDE.md`](../CLAUDE.md) | Claude Code entry point: points to `AGENTS.md`, `task_on_progress.md` and this index, repeats the language rule | Every session |
+| [`MUTATION-AND-SIZING.md`](MUTATION-AND-SIZING.md) | Full text of the `AGENTS.md` rules on mutation testing, parallel agents and sizing them | Before a mutation run or before starting parallel agents |
 | [`../task_on_progress.md`](../task_on_progress.md) | Current state and next steps | Every session |
 | [`../README.md`](../README.md) | Project summary, status and links to the plan | First visit to the repo |
 | [`PLAN.md`](PLAN.md) | Phases, gates, stack (Vietnamese) | Planning / picking next work |
