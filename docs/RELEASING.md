@@ -3,7 +3,6 @@
 Implementation: W10-R4 (native inputs), W10-R2 (required version resources), W10-R3
 (dependency audit), then W10-R1 (manual publication). See
 [release policy](adr/ADR-W10-release.md) and [proposed decisions](PROPOSED-DECISIONS.md).
-No Cargo.toml dependency, certificate or secret was changed by this lane.
 
 ## Current publication blockers
 
@@ -12,8 +11,8 @@ The workflow is deliberately fail closed until a maintainer completes these inpu
 1. Obtain libjpeg-turbo-native-windows 3.0.0 from the HTTPS URL in the fetch script;
    review the package and its `lib/net6.0/Turbojpeg.dll` against the baseline DLL pin.
    Replace the explicit blocking text in `native/turbojpeg.package.sha256` with the
-   measured package SHA-256. This environment could not reach NuGet. Never use a DLL
-   hash as a package hash. No unverified package was unpacked.
+   measured package SHA-256. Never use a DLL
+   hash as a package hash.
 2. Replace the incomplete native TurboJPEG notice with reviewed complete 3.0.0 licence
    texts, including IJG/zlib, and review the LibRaw source offer. The synced third-party
    notices are adapted from read-only C# baseline `7eaee2a2` for Rust paths/exe name;
@@ -29,12 +28,9 @@ The workflow is deliberately fail closed until a maintainer completes these inpu
    6,032,640..12,065,280 range is 75%..150% of that measured file, with SHA-256 and base
    commit recorded. It was built with uncommitted lane changes, so remeasure the actual
    tag and record that immutable source identity before publication.
-5. Run the installed cargo-deny gate and resolve findings without silently ignoring
-   advisories or changing dependencies. Cargo-deny was unavailable locally; the exact
-   [0.19.9 template](https://github.com/EmbarkStudios/cargo-deny/blob/0.19.9/deny.template.toml)
-   and schema were inspected, but local audit execution remains unverified.
-   The pinned 0.19.9 CLI takes `--config` after `check` (the draft command had it before):
+5. cargo-deny (pinned 0.19.9) runs in `ci.yml` on Cargo/`deny.toml` changes and nightly:
    `cargo deny --locked check --config deny.toml advisories licenses bans sources --deny unmaintained --deny unsound`.
+   Confirm the latest CI audit is green on the release commit; do not ignore advisories.
 
 LibRaw pins, LGPL/CDDL texts and notice were imported using `git show` at the baseline;
 the source package is fetched by hash and kept under ignored `target/release-inputs`.
