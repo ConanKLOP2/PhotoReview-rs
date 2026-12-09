@@ -37,6 +37,7 @@ Keep this file under about 10 KB. When it grows, move old sections verbatim to `
 - Wheel zoom e2e red fixed (branch `fix/wheel-zoom-e2e`, not pushed), 2026-12-08: test bug. Since #766 one notch is x1.1 (was +10 points), so the 3:2 test image no longer overflowed the 640x480 window vertically and was centred; the image is now 4:3 and the test asserts the overflow. No product change. `shell_input_e2e` 16 of 16 locally; it is in no CI workflow (nightly not extended, open).
 - Native nightly runs eight more UI geometry and smoke binaries (#814; trial run on its head green). CI skips the Rust jobs on `master` pushes and agent/workflow-only changes that no Rust job reads (`tools/dev/ci-changes.sh`, #818).
 - `AGENTS.md` "UI changes and UI review": six rules for UI work and what the tests do not meet yet.
+- `AGENTS.md` now opens with the language rule and has sections on deleting what you created, secrets and Windows shell traps; the mutation and sizing text moved to `docs/MUTATION-AND-SIZING.md`.
 - Four red tests fixed (branch `fix/red-tests`, not pushed), 2026-12-08: `misc_app_log` used the 2 s `FileLog::flush` (C# parity) as a barrier (now `FileLog::wait_drained`, test only); two native tests were stale after P-67 (#539) and P-470 (#766) and their binaries joined the nightly; `w8_hostx_killers` waited on a recycled handle value. No product behaviour change. `pr-app` 3383 passed, 0 failed; workspace clippy, rustdoc and `unsafe-audit.sh` clean.
 
 ## Open (details in the PR bodies, `docs/reviews/` and the archive)

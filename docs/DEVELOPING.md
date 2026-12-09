@@ -64,7 +64,7 @@ To add a command, add its input file under `tests/golden-inputs/`, add a command
 | `test (crates-rest)` | Workspace tests excluding `pr-app`, `pr-core`, `pr-platform-win` and the `crates-shell` crates. |
 | `test (win)` | `pr-platform-win`, `pr-app` unit/doc/binary tests, plus app shard 2. |
 | `test (app)` | `pr-app` integration test shards 0, 1 and 3. |
-| `build-test` | Required aggregate gate; checks the result of `changes` and applicable Rust jobs. |
+| `build-test` | Required aggregate gate (`repo-checks` is the other required check of the `master-ci` ruleset); checks the result of `changes` and applicable Rust jobs. |
 
 The `pr-app` integration files are sorted by name and assigned round-robin to four shards. `changes` runs `tools/dev/ci-changes.sh`. When a pull request changes only `docs/`, `tools/`, `.claude/`, `.agents/`, Markdown files or the `native-nightly.yml` / `release.yml` workflows, it sets `rust=false`, so `lint`, `release build` and `test` are skipped. `repo-checks`, `unsafe-audit` and `tools-selftest` still run, and required `build-test` still runs and succeeds only if they and `changes` succeeded and all Rust jobs were skipped. A push to `master` is filtered the same way, compared with the last successful `master` push run (so code of a red, cancelled or replaced run is still checked), except that `docs/PARITY.md` and `tools/dev/make-synthetic-raw.py`, which Rust tests read, run everything there. Manual runs, a change of `ci-changes.sh`, and any other file (CI workflow, Cargo files, crates, assets, fixtures, toolchain) set `rust=true`.
 
@@ -86,7 +86,7 @@ Use this scoped command pattern (replace the placeholders for the owned crate/fi
 cargo mutants -p <crate> --baseline skip --timeout 90 -j 1 --file '**/<path>.rs' -F '<regex>' -- --test <file>
 ```
 
-Keep mutation runs scoped to risky pure logic and use `-j 1` with a dedicated `CARGO_TARGET_DIR` outside the worktree. Time-box the run (about 25 minutes per unit under `AGENTS.md`) and report `tested / total, caught, missed, unviable, timeouts`, including mutants not run. Never stop another process or clean/delete a target directory another process may use. Apply the mutation testing rules in [AGENTS.md](../AGENTS.md) and [CODEX-RULES.md](../tools/autopilot/CODEX-RULES.md).
+Keep mutation runs scoped to risky pure logic and use `-j 1` with a dedicated `CARGO_TARGET_DIR` outside the worktree. Time-box the run (about 15 minutes per unit, red tier 30, under `AGENTS.md`; full text in [MUTATION-AND-SIZING.md](MUTATION-AND-SIZING.md)) and report `tested / total, caught, missed, unviable, timeouts`, including mutants not run. Never stop another process or clean/delete a target directory another process may use. Apply the mutation testing rules in [AGENTS.md](../AGENTS.md) and [CODEX-RULES.md](../tools/autopilot/CODEX-RULES.md).
 
 ## Autopilot entry points
 
