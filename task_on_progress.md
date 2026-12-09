@@ -69,3 +69,5 @@ Find any section title with `grep -n '^## ' <file>`. Original section order is k
 | [`task_on_progress-doc-link-audit.md`](docs/archive/task_on_progress-doc-link-audit.md) | 2026-10-26 | Verbatim documentation link audit before compaction |
 | [`task_on_progress-st-loop4-5.md`](docs/archive/task_on_progress-st-loop4-5.md) | 2026-11-03..05 | ST-LOOP4 to ST-LOOP7 status lines (#590..#660); ST-LOOP8 and ST-LOOP9 status lines (their open items are listed in ST-LOOP13 above); ST-LOOP10 and ST-LOOP11 status lines (open items now in ST-LOOP13 above) |
 | [`task_on_progress-st-loop12-55.md`](docs/archive/task_on_progress-st-loop12-55.md) | 2026-11-10..12-04 | Section "Moved 2026-12-04": sync and P-nn lines, ST-LOOP12..ST-LOOP55 |
+
+- 2026-12-09 nightly slimmed: GUI test binaries removed from `native-nightly.yml` (owner: costly, little value); AGENTS.md says to keep GUI tests minimal.
