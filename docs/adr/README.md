@@ -18,7 +18,7 @@ Accepted records: `D59-decode-error-inner-hresult.md`, `D60-raw-orientation-test
 | X-exe-panic-exit | [`ADR-X-exe-panic-exit-escaped-panic-exits-101.md`](ADR-X-exe-panic-exit-escaped-panic-exits-101.md) |
 | D-config-paths, P-07, P-14, D-13, D-15 (all `Different (R0002)`) | No new draft: already decided by the accepted [`R0002-coexistence-with-csharp-app.md`](R0002-coexistence-with-csharp-app.md) (separate data root `PhotoReviewRs`, own mutex/pipe names, own language and export folders). |
 
-## Status of every record (checked 2026-10-26 against `origin/master` 8b93fbf)
+## Status of every record (checked 2026-12-09 against `origin/master` 772c058c)
 
 Each file states its status in its first lines. "PROPOSED-DECISIONS" is `docs/PROPOSED-DECISIONS.md`.
 
@@ -52,3 +52,6 @@ Each file states its status in its first lines. "PROPOSED-DECISIONS" is `docs/PR
 | [`ADR-D-2026-12-08-dialog-edit-rounded-border.md`](ADR-D-2026-12-08-dialog-edit-rounded-border.md) | Proposed, acted on (2026-12-08, no user confirmation yet) | P-494; PARITY row `D-ui-edit-rounded-border` |
 | [`ADR-D-2026-12-07-ui-review-lists.md`](ADR-D-2026-12-07-ui-review-lists.md) | Proposed, acted on (2026-12-07, no user confirmation yet) | P-493; PARITY rows `D-ui-prompt-text-start`, `D-ui-batch-review-columns`, `D-ui-benchmark-columns`, `D-ui-benchmark-empty-state`, `D-ui-zoom-error-border`, `D-ui-external-editor-row-tip`, `D-ui-recovery-path-box` |
 | [`ADR-D-2026-12-08-journal-warning-stays.md`](ADR-D-2026-12-08-journal-warning-stays.md) | Proposed, acted on (2026-12-08, no user confirmation yet) | P-493; PARITY row `D-journal-notice-stays` |
+| [`ADR-D-2026-11-03-file-action-gate-token.md`](ADR-D-2026-11-03-file-action-gate-token.md) | Accepted (owner chose option C, 2026-11-03) | P-71 option C; PARITY row `D-file-action-gate-token` |
+| [`ADR-D-2026-11-03-settings-backup-failure.md`](ADR-D-2026-11-03-settings-backup-failure.md) | Accepted (owner confirmed option A, 2026-11-01) | P-66; PARITY row `D-settings-newer-backup-failure` |
+| [`ADR-R-12-blank-rename-source.md`](ADR-R-12-blank-rename-source.md) | Accepted (2026-10-26, standing instruction, W9-R1 D-W9R-12) | no P row (P-49 covers D-W9R-1..14); see PARITY and `docs/WAVE-9-PLAN.md` |

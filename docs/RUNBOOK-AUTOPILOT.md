@@ -56,7 +56,7 @@ These are the operator-controlled environment variables read by the pipeline or 
 
 `codex-run.sh <worktree> <prompt-file> [last-message-file] [session-id]` starts `codex exec --json` in workspace-write mode. With a session ID it uses `codex exec resume` from that worktree; the driver gets the ID and token totals from JSONL. A failed resume falls back to a new call with the pack. `CODEX_MODEL` and `CODEX_EFFORT` select the model and effort.
 
-The default is `gpt-6.1-sol` / `medium` (owner choice 2026-10-23); luna/low was cheaper but gave wrong reports and stopped early. sol/medium costs more quota per call, so run at most two Codex lanes at the same time, through `tools/dev/codex-sched.sh` (see [SCHED.md](../tools/dev/SCHED.md); it exists on master).
+The default is `gpt-6.1-sol` / `medium` (owner choice 2026-10-23); luna/low was cheaper but gave wrong reports and stopped early. sol/medium costs more quota per call, so run at most two Codex lanes at the same time, through `tools/dev/codex-sched.sh` (see [SCHED.md](../tools/dev/SCHED.md)).
 
 `codex-usage.sh [threshold_percent]` asks the Codex app server for the five-hour and weekly usage percentages and reset times. It returns JSON and exit `0` only when ordinary use is allowed, no rate limit is reported, and five-hour use is below the passed threshold; otherwise exit `1`. `QUOTA_MAX=95` is the pipeline's five-hour ceiling. [MULTI-MACHINE.md](MULTI-MACHINE.md) also sets a 95 percent weekly operator limit: the helper reports weekly use, but its exit condition does **not** compare weekly percent with `QUOTA_MAX`. Watch that field across machines. The driver estimates the next unit's cost from completed units times `QUOTA_MARGIN`, waits when capacity is insufficient, and sleeps until a reset rather than busy polling.
 
@@ -91,7 +91,7 @@ Use `bash tools/autopilot/codex-pipeline.sh <tag> --only <unit> --redo <unit> --
 
 Read [Lessons from the parallel Codex port](LESSONS.md) before launching lanes or cleanup. The rows below retain the driver details; the linked lessons give the operating rules.
 
-**Note on targets:** the driver and README set the mutation target inside the source worktree (`<worktree>/target-mut`), while AGENTS.md requires it outside; run mutation from the lead with an external target as described in [Codex lessons](LESSONS.md#a-codex-runs). Do not point sandboxed Codex Cargo builds at that external target.
+**Note on targets:** AGENTS.md exempts the pipeline driver: it mutates in `<worktree>/target-mut` (sandbox access). Mutation started by hand from the lead uses a target outside the worktree ([Codex lessons](LESSONS.md#a-codex-runs)). Do not point sandboxed Codex Cargo builds at that external target.
 
 | Symptom | Cause and evidence | Fix |
 |---|---|---|

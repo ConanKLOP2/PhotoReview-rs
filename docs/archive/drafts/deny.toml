@@ -1,4 +1,4 @@
-# Proposal only. Validate with: cargo deny --config docs/drafts/deny.toml check advisories licenses bans sources
+# Proposal only. Validate with: cargo deny --config docs/archive/drafts/deny.toml check advisories licenses bans sources
 # Allow list derived from cargo metadata --locked --offline on this worktree.
 [graph]
 all-features = true
