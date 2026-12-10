@@ -14,6 +14,7 @@ graph LR
   libraw[pr-libraw]
   turbo[pr-turbojpeg]
   bench[pr-bench]
+  benchwin[pr-bench-win]
   app[pr-app]
   win[pr-platform-win]
   shell[pr-shell]
@@ -29,12 +30,13 @@ graph LR
   bench --> core
   bench --> imaging
   bench --> perf
+  benchwin --> bench
+  benchwin --> core
+  benchwin --> imaging
+  benchwin --> win
   app --> core
   app --> l10n
   app --> imaging
-  app --> raw
-  app --> libraw
-  app --> turbo
   app --> bench
   win --> app
   win --> core
@@ -69,6 +71,7 @@ graph LR
 | `pr-libraw` | Dynamically linked LibRaw sensor decoder. |
 | `pr-turbojpeg` | TurboJPEG decoder backend. |
 | `pr-bench` | Shared benchmark engine and CLI. |
+| `pr-bench-win` | Benchmark CLI binary with the real Windows host (WIC decoder, memory probe, optional real Recycle Bin); leaf crate, nothing depends on it. |
 | `pr-test-support` | Shared fakes and golden helpers; never a production dependency. |
 
 ## Module map
@@ -103,6 +106,7 @@ Each entry is based on that module's opening `//!` documentation or first module
 | `pr-imaging::exif_parser`, `exif_query`, `exif_summary` | EXIF parsing, query interpretation and summary/codec. (`crates/pr-imaging/src/exif_parser.rs`, `exif_query.rs`, `exif_summary.rs`) |
 | `pr-imaging::factory` | Image decoder factory. (`crates/pr-imaging/src/factory.rs`) |
 | `pr-imaging::fallback` | Fallback image decoder. (`crates/pr-imaging/src/fallback.rs`) |
+| `pr-imaging::jpeg_coefficients` | Rust-only hardening: memory needed by the full-size DCT coefficient buffers of a progressive or multi-scan JPEG. (`crates/pr-imaging/src/jpeg_coefficients.rs`) |
 | `pr-imaging::memory_headroom` | Shared RAM-budget check. (`crates/pr-imaging/src/memory_headroom.rs`) |
 | `pr-imaging::navigation_pace` | Navigation pacing. (`crates/pr-imaging/src/navigation_pace.rs`) |
 | `pr-imaging::orientation` | EXIF orientation/transforms. (`crates/pr-imaging/src/orientation.rs`) |
@@ -137,11 +141,12 @@ Each entry is based on that module's opening `//!` documentation or first module
 | `pr-app::viewing` | Pure viewing logic using pr-app types. (`crates/pr-app/src/viewing/mod.rs`) |
 | `pr-app::viewmodels` | View models. (`crates/pr-app/src/viewmodels/mod.rs`) |
 | `pr-app::viewport` | Viewport state, layout and fit. (`crates/pr-app/src/viewport/mod.rs`) |
+| `pr-app::theme` | Rust-only theme palette (classic dark, iOS light/dark), user choice and process-wide active theme. (`crates/pr-app/src/theme/mod.rs`) |
 | `pr-app::windowing` | Window placement and fullscreen. (`crates/pr-app/src/windowing/mod.rs`) |
 | `pr-platform-win` Explorer group | `explorer_com_interop`, `explorer_native_view`, `explorer_window_selector`, `explorer_order_service`, `explorer_order_provider` - Explorer COM interop, native view/order querying, selection, service lifecycle and production provider. Each file's opening docs: `crates/pr-platform-win/src/explorer_*.rs`. |
 | `pr-platform-win` instance group | `instance_keys`, `instance_scope`, `forward_pipe`, `forward_server`, `forward_client` - instance identity/scope and forwarding protocol/server/client. (`crates/pr-platform-win/src/{instance_keys,instance_scope,forward_pipe,forward_server,forward_client}.rs`) |
 | `pr-platform-win` recycle group | `recycle_bin`, `recycle_candidate`, `recycle_bin_shell`, `recycle_restore`, `recycle_bin_settings`, `recycle_bin_capacity`, `recycle_eligibility`, `restore_verb` - recycle operations, Shell adapter, restore, capacity, eligibility and verb policy. (`crates/pr-platform-win/src/recycle_*.rs`, `restore_verb.rs`) |
-| `pr-platform-win` Windows service files | `culture`, `dark_title_bar`, `display_clock`, `live_operation_registry`, `memory_probe`, `natural_comparer`, `physical_memory`, `shell_integration`, `vblank_driver` - culture/time-zone, title bar, display clock, live operations, memory, natural ordering, shell integration and vblank driver. (`crates/pr-platform-win/src/*.rs`, each module's opening doc) |
+| `pr-platform-win` Windows service files | `culture`, `dark_title_bar`, `display_clock`, `live_operation_registry`, `memory_probe`, `natural_comparer`, `physical_memory`, `shell_integration`, `vblank_driver`, `appearance`, `cng_sha256`, `dll_search`, `file_mode`, `http`, `thread_priority` - culture/time-zone, title bar, display clock, live operations, memory, natural ordering, shell integration, vblank driver, Windows side of the theme option, CNG SHA-256 of file contents, DLL search hardening, file-object mode bits (test support), WinHTTP adapter for the update check and above-normal thread priority. (`crates/pr-platform-win/src/*.rs`, each module's opening doc) |
 | `pr-platform-win::dialogs` | Native dialogs and settings UI. (`crates/pr-platform-win/src/dialogs/mod.rs`) |
 | `pr-platform-win::gfx` | Thin graphics interop helpers over `windows-rs`. (`crates/pr-platform-win/src/gfx/mod.rs`) |
 | `pr-platform-win::host` | Window host, clocks, message loop, dispatcher and window procedure; UI-thread code. (`crates/pr-platform-win/src/host/mod.rs`) |
@@ -163,7 +168,7 @@ Each entry is based on that module's opening `//!` documentation or first module
 | `pr-bench::bench_recycle_bin` | Benchmark recycle-bin support. (`crates/pr-bench/src/bench_recycle_bin.rs`) |
 | `pr-bench::cli` | Command-line front end of the benchmark tool. (`crates/pr-bench/src/cli/mod.rs`) |
 | `pr-bench::main` | `pr-bench` command line program. (`crates/pr-bench/src/main.rs`) |
-| `pr-bench::engine`, `image_executor`, `metrics`, `models`, `profiles`, `slow_link_fs`, `slow_link_reader`, `workload_runner` | Benchmark engine, image executor, metrics, models, profiles, slow-link filesystem/reader and workload runner, as named in the crate module docs. (`crates/pr-bench/src/lib.rs`) |
+| `pr-bench::compare`, `report`, `engine`, `image_executor`, `metrics`, `models`, `profiles`, `slow_link_fs`, `slow_link_reader`, `workload_runner` | Benchmark summary comparison and report, engine, image executor, metrics, models, profiles, slow-link filesystem/reader and workload runner, as named in the crate module docs. (`crates/pr-bench/src/lib.rs`) |
 
 ## Threading and cancellation
 
@@ -173,7 +178,7 @@ C# tasks map to blocking functions on the correct lane or queued work returning 
 
 ## Open-folder to presented-image path
 
-The UI-facing steps run on the UI thread; folder scans and Explorer queries use their named worker lanes, decode runs on the imaging decode threads, and source reads use the dedicated I/O lanes ([R0003](adr/R0003-concurrency.md)). The shell composition files currently contain `todo!()` stubs, noted below where they interrupt the production wiring.
+The UI-facing steps run on the UI thread; folder scans and Explorer queries use their named worker lanes, decode runs on the imaging decode threads, and source reads use the dedicated I/O lanes ([R0003](adr/R0003-concurrency.md)).
 
 ```mermaid
 flowchart LR
@@ -189,8 +194,8 @@ flowchart LR
 
 1. **Open and enumerate.** `MainViewModel::open_folder` in `crates/pr-app/src/viewmodels/main/navigation.rs` calls `open_folder_core` and `start_load`, which invokes `FolderLoadCoordinator::load` (`crates/pr-app/src/coordinators/folder_load/load.rs`). On the UI thread, `load` normalizes and checks the directory and submits `run_scan` to `WorkerLane::Scan`; `run_scan` calls `FileSystem::enumerate_files_with_stat`, filters supported images and RAW sidecars, builds `CatalogEntry` values, and sorts them. If the selected sort needs Explorer order, `submit_explorer_query` uses `ExplorerOrderProvider::try_get_snapshot_progressive` on `WorkerLane::Explorer`.
 2. **Build catalog and choose initial entry.** The scan completion returns to `FolderLoadCoordinator::on_scan_finished` on the UI thread. It loads the session, calls `ReviewCatalog::reset`, invokes `IFolderLoadSink::on_catalog_ready`, validates an available Explorer snapshot with `try_validate` from `crates/pr-core/src/catalog/snapshot_validator.rs`, and applies it with `ReviewCatalog::replace_order`. It selects the resumed path or index zero, calls `ReviewCatalog::set_current`, then `IFolderLoadSink::present` (`crates/pr-app/src/coordinators/traits.rs`). `ReviewCatalog` and `entries_snapshot` are defined in `crates/pr-core/src/catalog/review_catalog.rs`.
-3. **Request the first preview and preload neighbors.** The folder sink routes presentation to `ImagePresenter::present` in `crates/pr-app/src/coordinators/presenter/present_a.rs`. After the initial stat and cache-key lookup, a RAM hit goes directly to `present_preview`; otherwise `begin_preview_race` calls `PreviewImageService::get_viewer_preview` and waits on its `PreviewHandle` on `PREVIEW_WAIT_THREAD`. `present_preview` assigns the image, calls `sink.on_presented`, and kicks `IPreloadController::preload_around`. `PreloadScheduler::with_thresholds` accepts the entry-snapshot and version closures; `preload_around` drives a run on the `pr-preload-run` thread (`crates/pr-imaging/src/preload/scheduler.rs`). Shell wiring is specified in `crates/pr-shell/src/composition/main_view_model.rs` and `registry.rs`: `CatalogFeed::publish_if_changed` snapshots via `ReviewCatalog::entries_snapshot`, then `entries_fn`/`version_fn` feed the scheduler factory. These shell composition methods are currently `todo!()` stubs. `PreviewImageService` is the decode target and also implements prewarm in `crates/pr-app/src/services/prewarm.rs`.
-4. **Decode, cache, and select decoder.** `PreviewImageService::get_viewer_preview` enters `get_preview_attempt` and `decode_and_cache` in `crates/pr-imaging/src/service/decode.rs`: it checks the disk cache (`crates/pr-imaging/src/service/disk.rs`), reads source bytes through the configured source reader when needed, calls `get_decoder(...).decode`, verifies the source identity, publishes into the RAM cache, and hands off disk persistence. `PreviewHandle::wait` is blocking and is used by the background waiter, not the UI thread (`crates/pr-imaging/src/service/handle.rs`). Shell decoder providers in `crates/pr-shell/src/composition/decoders.rs` include WIC (`WicDirectDecoder` in `crates/pr-platform-win/src/wic/decoder.rs`), `TurboJpegDecoder`, and `LibRawDecoder`; `crates/pr-shell/src/composition/factories.rs` wraps the selected standard decoder with `RawDecoder` for RAW input. The shared registry wiring is also currently stubbed.
+3. **Request the first preview and preload neighbors.** The folder sink routes presentation to `ImagePresenter::present` in `crates/pr-app/src/coordinators/presenter/present_a.rs`. After the initial stat and cache-key lookup, a RAM hit goes directly to `present_preview`; otherwise `begin_preview_race` calls `PreviewImageService::get_viewer_preview` and waits on its `PreviewHandle` on `PREVIEW_WAIT_THREAD`. `present_preview` assigns the image, calls `sink.on_presented`, and kicks `IPreloadController::preload_around`. `PreloadScheduler::with_thresholds` accepts the entry-snapshot and version closures; `preload_around` drives a run on the `pr-preload-run` thread (`crates/pr-imaging/src/preload/scheduler.rs`). Shell wiring is in `crates/pr-shell/src/composition/main_view_model.rs` and `registry.rs`: `CatalogFeed::publish_if_changed` snapshots via `ReviewCatalog::entries_snapshot`, then `entries_fn`/`version_fn` feed the scheduler factory. `PreviewImageService` is the decode target and also implements prewarm in `crates/pr-app/src/services/prewarm.rs`.
+4. **Decode, cache, and select decoder.** `PreviewImageService::get_viewer_preview` enters `get_preview_attempt` and `decode_and_cache` in `crates/pr-imaging/src/service/decode.rs`: it checks the disk cache (`crates/pr-imaging/src/service/disk.rs`), reads source bytes through the configured source reader when needed, calls `get_decoder(...).decode`, verifies the source identity, publishes into the RAM cache, and hands off disk persistence. `PreviewHandle::wait` is blocking and is used by the background waiter, not the UI thread (`crates/pr-imaging/src/service/handle.rs`). Shell decoder providers in `crates/pr-shell/src/composition/decoders.rs` include WIC (`WicDirectDecoder` in `crates/pr-platform-win/src/wic/decoder.rs`), `TurboJpegDecoder`, and `LibRawDecoder`; `crates/pr-shell/src/composition/factories.rs` wraps the selected standard decoder with `RawDecoder` for RAW input.
 5. **Deliver and reject stale results.** The preview waiter sends `PresenterEvent::Preview` through the presenter's inbox; the inbox wake callback causes the shell to post `pump` to the UI thread, where `ImagePresenter::pump` processes it (`crates/pr-app/src/coordinators/presenter/state.rs`). `on_preview` in `crates/pr-app/src/coordinators/presenter/present_a.rs` takes the matching navigation and `present_preview` checks `GenerationClock::is_navigation_current(token)` before assigning the image. `UiScheduler::post` is used for deferred UI work; R0003 requires background work to return to UI state through the scheduler.
 6. **Draw and present.** `ImagePresenter::update_current_image` updates the presentation sink; the Windows presentation path calls `ImageLayer::try_draw` in `crates/pr-app/src/viewing/image_layer.rs`, which uploads through `GpuImageCache` and calls the app `DrawContext` trait in `crates/pr-app/src/services/render/surface.rs`. `D2dRenderSurface` implements the render traits in `crates/pr-platform-win/src/render/surface.rs`. On the UI thread, `MainWindowInner::present` and `draw_content` in `crates/pr-platform-win/src/host/main_window/frame.rs` draw the frame and call `end_draw_and_present` to present it.
 
