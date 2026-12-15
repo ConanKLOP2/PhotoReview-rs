@@ -1,4 +1,4 @@
-//! Mutation killers for the Wave 8 presenters in `pr-app` (report `docs/reviews/W8-PRESENTER-MUTATION.md`).
+//! Mutation killers for the Wave 8 presenters in `pr-app` (report `W8-PRESENTER-MUTATION`).
 //! Every test names the mutant (file:line, operator) it kills. Fakes and `TempRoot` only; no sleeps, no real Recycle Bin.
 
 mod support {
@@ -483,7 +483,7 @@ fn benchmark_step_jobs_have_named_debug_output() {
 fn retarget_path_with_a_decode_in_flight_shows_only_the_new_paths_pixels() {
     // Regression pin for zoom_detail.rs:306:13 (delete field id from struct Target expression in retarget_path). It does NOT kill that
     // mutant: `cancel_pending()` already cancels the running old-path decode and the fake decoder honours the cancel, so the
-    // stale completion is dropped either way (survivor documented in docs/reviews/W8-PRESENTER-MUTATION.md). The test pins that
+    // stale completion is dropped either way (survivor documented in W8-PRESENTER-MUTATION). The test pins that
     // the shown pixels are the new path's decode and that exactly one ShowImage is produced.
     use pr_app::coordinators::zoom_detail::{ThreadRunner, ZoomDetailEffect, ZoomDetailLoader, same_platform_image};
     use pr_core::catalog::generation::GenerationClock;

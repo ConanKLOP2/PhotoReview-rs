@@ -1,4 +1,4 @@
-//! G18 (docs/reviews/pr-164.md L3): `ShellLaunch::parse` logs a normalisation failure once (with the count), and logs nothing when every
+//! G18 (pr-164 L3): `ShellLaunch::parse` logs a normalisation failure once (with the count), and logs nothing when every
 //! argument normalises. The older `parse_keeps_the_raw_argument_when_normalising_fails_and_logs_once` never read the log.
 use pr_app::startup::launch::ShellLaunch;
 use pr_core::abstractions::Log;

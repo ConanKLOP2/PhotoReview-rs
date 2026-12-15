@@ -2,7 +2,7 @@
 //! `recycle_bin_settings.rs`. Read-only OS queries only; the real Recycle Bin is never touched.
 //!
 //! Mutants proven equivalent on Windows (no input changes the observable result, probed with
-//! verbatim, UNC, relative and `..` spellings and recorded in docs/reviews/CL-W6RERUN-2026-10-30.md):
+//! verbatim, UNC, relative and `..` spellings and recorded in CL-W6RERUN-2026-10-30):
 //! `||` -> `&&` in `query_mount_point` (`std::path::absolute` already fails on blank and NUL input),
 //! `delete !` in `query_drive_type` (`GetDriveTypeW` accepts a path with or without a trailing
 //! separator), and `delete match arm Component::CurDir` / `Component::ParentDir` in

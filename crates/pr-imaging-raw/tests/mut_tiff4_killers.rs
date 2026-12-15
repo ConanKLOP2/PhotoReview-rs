@@ -1,5 +1,5 @@
 //! CL-MUT-TIFF4 mutant killers for `tiff_nav.rs` (inline bytes, no golden, no corpus; see
-//! `docs/reviews/CL-MUT-TIFF4-2026-11-01.md`).
+//! `CL-MUT-TIFF4-2026-11-01`).
 
 use pr_imaging_raw::InMemoryRawHeaderSource;
 use pr_imaging_raw::tiff_nav::{

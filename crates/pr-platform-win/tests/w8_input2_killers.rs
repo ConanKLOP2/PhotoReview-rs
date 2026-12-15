@@ -1,6 +1,6 @@
 //! Mutation killers of lane cl-input2 for `shell_viewing/composer.rs`, `shell_input/dispatch.rs`, `shell_input/main_window.rs` and
 //! `shell_menus/main_window.rs`. Pure logic on fakes: no window, no GUI, no sleeps. Each test names the mutant (file:line, operator) it kills.
-//! Evidence: docs/reviews/CL-INPUT2-2026-10-30.md.
+//! Evidence: CL-INPUT2-2026-10-30.
 #![cfg(windows)]
 
 #[path = "common/viewing_composer_fixture.rs"]

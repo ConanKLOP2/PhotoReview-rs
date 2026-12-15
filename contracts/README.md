@@ -121,8 +121,8 @@ Generated from the headings of this file (levels 2 and 3). Roster and decision s
 
 - `contracts/W*.md`: 165 unit contracts.
 - `crates/`: 266 files (Rust sources, tests and `Cargo.toml` comments in `pr-app`, `pr-platform-win`, `pr-shell`, `pr-bench`).
-- `docs/PARITY.md` (134 mentions), `docs/PARITY-CLOSEOUT.md`, `docs/PROPOSED-DECISIONS.md`, `docs/WAVE-8-PLAN.md`, `docs/WAVE-10-PLAN.md`.
-- `docs/adr/` (5 ADR files), `docs/reviews/` (11 files), `docs/drafts/` (3 files), `docs/archive/task_on_progress-wave8-b1-b2.md`.
+- `docs/PARITY.md` (134 mentions), `PARITY-CLOSEOUT`, `docs/PROPOSED-DECISIONS.md`, `docs/WAVE-8-PLAN.md`, `WAVE-10-PLAN`.
+- `docs/adr/` (5 ADR files), `docs/reviews/` (11 files), `task_on_progress-wave8-b1-b2`.
 - `task_on_progress.md`, `tools/autopilot/workflows/wave8-port-b1.js`, `tools/oracle-cs/Commands/W8-17d.cs`.
 
 ## Wave 1 roster
@@ -277,7 +277,7 @@ Order: W3-01 -> W3-02 / W3-03 -> W3-04 -> W3-05 / W3-06 -> W3-07 / W3-08. W3-02 
 
 ## Wave 4 roster (imaging, tiers run in order, units inside a tier in parallel)
 
-Source of truth for scope and order: `docs/WAVE-4-PLAN.md`. Every unit below has its contract (`contracts/W4-*.md`),
+Source of truth for scope and order: `WAVE-4-PLAN`. Every unit below has its contract (`contracts/W4-*.md`),
 a stub with `todo!()` bodies in its crate path, an oracle file in `tools/oracle-cs/Commands/`, inputs in
 `tests/golden-inputs/` and goldens in `tests/golden/`. Counts are golden cases.
 
@@ -1840,7 +1840,7 @@ No unit is ported; no stub body exists. S2's native tests, the desktop runs, the
 
 ## Wave 9 sync (EXTERNAL-EDITORS UI)
 
-Contract-only lane E of Wave 9 (plan: `docs/WAVE-9-PLAN-edt.md`; C# baseline `7eaee2a2`, feature commit `d9623945`): 9 contracts (`contracts/W9-E1.md` .. `W9-E9.md`), stubs in `pr-core` settings, `pr-app` menus/input/presenters/viewmodels and `pr-platform-win` dialogs/shell, three oracle commands with goldens. No unit is ported; no stub body is implemented.
+Contract-only lane E of Wave 9 (plan: `WAVE-9-PLAN-edt`; C# baseline `7eaee2a2`, feature commit `d9623945`): 9 contracts (`contracts/W9-E1.md` .. `W9-E9.md`), stubs in `pr-core` settings, `pr-app` menus/input/presenters/viewmodels and `pr-platform-win` dialogs/shell, three oracle commands with goldens. No unit is ported; no stub body is implemented.
 
 | Unit | Contract | Kind | Oracle command (golden cases) | Depends on |
 |---|---|---|---|---|
@@ -1884,7 +1884,7 @@ The three new oracle commands were run twice at `7eaee2a2` with byte-identical g
 
 ## Wave 9 sync (FEAT-RENAME)
 
-Contract-only lane R of Wave 9 (plan: `docs/WAVE-9-PLAN-ren.md`; C# baseline `7eaee2a2`, compared with `d92d6aae`; feature commits `55a37986` core, `9800058e` state, `170a2d19` UI): 11 contracts (`contracts/W9-R1.md` .. `W9-R11.md`). These are planned ports, not implemented Rust behavior or an advance of `docs/SYNC-LEDGER.md`. Lane E merged first.
+Contract-only lane R of Wave 9 (plan: `WAVE-9-PLAN-ren`; C# baseline `7eaee2a2`, compared with `d92d6aae`; feature commits `55a37986` core, `9800058e` state, `170a2d19` UI): 11 contracts (`contracts/W9-R1.md` .. `W9-R11.md`). These are planned ports, not implemented Rust behavior or an advance of `docs/SYNC-LEDGER.md`. Lane E merged first.
 
 | Unit | Contract | Kind | Oracle command (golden cases) | Depends on |
 |---|---|---|---|---|
@@ -1957,7 +1957,7 @@ The source of all text is C# `src/PhotoReview.Core/Localization/Languages/{en,vi
 
 ## Wave 10 (contracts only: manual update HTTP, release, benchmark parity, RAW/native residual)
 
-Merged from the four lane drafts (contracts/drafts-w10-*.md, removed in the same change). Decision numbers D-W10http-n, D-W10release-n, D-W10BENCH-n, D-W10RAW-n are kept. Nothing here is implemented; every decision is open for the lead unless a row says otherwise. Plans: `docs/WAVE-10-PLAN-http.md`.
+Merged from the four lane drafts (contracts/drafts-w10-*.md, removed in the same change). Decision numbers D-W10http-n, D-W10release-n, D-W10BENCH-n, D-W10RAW-n are kept. Nothing here is implemented; every decision is open for the lead unless a row says otherwise. Plans: `WAVE-10-PLAN-http`.
 
 
 ### Wave 10 HTTP lane (W10-H1..H3: manual update transport)
@@ -1994,7 +1994,7 @@ Lead verification probe: proposed `tools/oracle-cs/Commands/W10-H1.cs` should in
 | W10-H2 | WinHTTP transport and streamed body | `contracts/W10-H2.md` | F/N | H2 after H1 |
 | W10-H3 | Shell injection and manual check completion | `contracts/W10-H3.md` | F/N | H3 after H2 |
 
-Plan: `docs/WAVE-10-PLAN-http.md`.
+Plan: `WAVE-10-PLAN-http`.
 
 #### Runtime defaults and uncertainties
 
@@ -2025,7 +2025,7 @@ Sizes describe implementation scope, not measured effort. The model entries are 
 | D-W10release-1 | Open. A: independent `vX.Y.Z` manual tags (clear product identity / manual version governance); B: mirror C# `v2.0.N` (familiar / collides conceptually with C# and cannot derive from this Rust repo); C: use Cargo `0.1.0` (automatic / mismatches external tag). | A. R1 validates existing tag and R2 embeds its exact version. Lead records an ADR and writes tag policy. |
 | D-W10release-2 | Open. A: unsigned (no secret handling / Windows reputation warning); B: signtool with protected cert (familiar signed binary / certificate lifecycle and secret handling); C: Azure Trusted Signing (managed signing / external setup and cost). | A for first release. Document unsigned status; revisit signing after a certificate/service exists. |
 | D-W10release-3 | Open; conflicts with P-47/D-W8B6-53. A: retain no RT_VERSION (no writer risk / Properties lacks version); B: release-only RT_VERSION (visible exact tag / new resource parser and ADR); C: all builds RT_VERSION (consistent / `0.0.0-dev` exposed). | B after PE tests pass. Lead resolves P-47, adds ADR and changes `X-exe-versioninfo` from Different to Done when proved. |
-| D-W10release-4 | Open. A: pinned `cargo install --locked cargo-deny` (simple / build time); B: pinned cargo-deny action SHA (faster / new third-party action to audit); C: no CI audit (no setup / dependency drift). | A after checking a real version and draft schema. Replace the deliberate throw in `docs/drafts/ci-deny-job.yml`; nightly plus Cargo-change PRs. |
+| D-W10release-4 | Open. A: pinned `cargo install --locked cargo-deny` (simple / build time); B: pinned cargo-deny action SHA (faster / new third-party action to audit); C: no CI audit (no setup / dependency drift). | A after checking a real version and draft schema. Replace the deliberate throw in `ci-deny-job.yml`; nightly plus Cargo-change PRs. |
 | D-W10release-5 | Open. A: correct Rust update feed to its own release repository (full feature / requires verified URL); B: disable update check for first release (safe / no in-app discovery); C: retain C# feed (no edit / sends Rust users to the wrong product). | B until the Rust release URL is verified, then A with tests. Never C. |
 | D-W10release-6 | Open. A: bundle verified LibRaw source archive and licence/notice (offline source access / larger zip); B: durable source URL with hash (smaller / URL retention duty); C: DLL without source offer (small / unresolved LGPL obligations). | A after validating archive content with maintainer/legal review. R4 verifier makes missing files fatal. |
 | D-W10release-7 | Open. A: ship `Languages/en.json` and `Languages/vi.json` beside the exe (matches `pr-l10n/src/loader.rs` shipped-folder lookup / adds files); B: embed all catalogs (single exe / changes loader and requires matching tests). | A is supported by `crates/pr-l10n/src/loader.rs` and the proposed path in `crates/pr-shell/src/composition/registry.rs`, but that composition method is still a stub. Decide after validating language selection through the built shell; the release verifier checks whichever layout is chosen. |

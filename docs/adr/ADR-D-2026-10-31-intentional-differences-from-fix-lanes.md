@@ -17,7 +17,7 @@ Update 2026-11-03: C# #534 (D1, `6bb0d706`) now re-stats group Recycle members r
 - Rust: `crates/pr-core/src/file_actions/recovery_retry.rs` `run_group_members`: `stat` plus `same_fingerprint` right before `delete_permanently`; a missing or changed file fails the transaction with `core_recovery_source_changed` (same error as the Move/Copy branch).
 - Reason: data safety; an unrecoverable delete must hit the journaled file.
 - Remaining risk: size plus last write time is the fingerprint, so an edit that keeps both is not seen; the window between stat and delete is not zero.
-- Tests: `st_invmap_repro` (red before), `recovery_retry` 100; golden `recovery_retry_golden::divergence_adjusted` drops only the extra `stat P` before `bin.delete-permanently P`. Report: `docs/reviews/FIX-H1-2026-10-31.md`.
+- Tests: `st_invmap_repro` (red before), `recovery_retry` 100; golden `recovery_retry_golden::divergence_adjusted` drops only the extra `stat P` before `bin.delete-permanently P`. Report: `FIX-H1-2026-10-31`.
 
 ## DV-2 Single Recycle and group-retry Recycle re-stat before the mutation (PR #463, ST-INVMAP L3 and H1-follow-up)
 
@@ -28,7 +28,7 @@ Update 2026-11-03: C# #534 (D1, `6bb0d706`) now re-stats group Recycle members r
 - Rust: `crates/pr-core/src/file_actions/service.rs` Recycle branch: after `tx.begin()` and `hand_off` stat again; vanished file gives `source_missing`, other size or mtime gives `VERIFY_SIZE_CHANGED`, disk untouched, journal Failed. `recovery_retry.rs` `send_to_recycle_bin` branch: same `same_fingerprint` check. `divergence_adjusted` also drops a `stat P` placed directly before `bin.recycle P`.
 - Reason: INV-4 and INV-6 close for these paths; the cost is one `stat`.
 - Remaining risk: as DV-1. L1 (`end()` releases unconditionally) is deliberately kept as C#: every caller goes through RAII guards (`GateGuard`/`GateHold`). L4 (settings and action-list export use `std::fs::write`, not atomic) is deliberately kept as C# `File.WriteAllText`; making it atomic would need its own `Different` ADR (parent folder must exist, error texts must stay).
-- Tests: `file_actions_service::recycle_permanent_source_replaced_after_prepared_is_refused`, `recycle_source_replaced_after_prepared_is_not_recycled`, `st_invmap_repro::retry_group_recycle_member_replaced_between_precheck_and_mutation_is_not_recycled`. Report: `docs/reviews/FIX-INVMAP-LOW-2026-10-31.md`.
+- Tests: `file_actions_service::recycle_permanent_source_replaced_after_prepared_is_refused`, `recycle_source_replaced_after_prepared_is_not_recycled`, `st_invmap_repro::retry_group_recycle_member_replaced_between_precheck_and_mutation_is_not_recycled`. Report: `FIX-INVMAP-LOW-2026-10-31`.
 
 ## DV-3 Restore from the Recycle Bin waits at most 120 s (PR #454, ST-WIN32 M3)
 
@@ -37,7 +37,7 @@ Update 2026-11-03: C# #534 (D1, `6bb0d706`) now re-stats group Recycle members r
 - Rust: `crates/pr-platform-win/src/recycle_restore.rs` `restore_on_worker` sends the result over a channel and the caller uses `recv_timeout(SHELL_RESTORE_TIMEOUT = 120 s)`; timeout returns `Err(TimedOut)`, never `Ok(true)`; the stuck worker is detached.
 - Reason: in Rust the stuck call holds `Mutex<UndoService>`, which the UI thread also locks, so a hidden dialog would freeze the UI (C# has no such lock).
 - Remaining risk: if the user answers the hidden dialog later the Shell may restore after the app reported failure; a retry then sees "target exists", nothing is overwritten. `NO_UI` was not set on purpose (product decision).
-- Test: `recycle_restore_timeout` (fakes: stuck, fast, panicking worker). Report: `docs/reviews/FIX-UNDELETE-HANG-2026-10-31.md`.
+- Test: `recycle_restore_timeout` (fakes: stuck, fast, panicking worker). Report: `FIX-UNDELETE-HANG-2026-10-31`.
 
 ## DV-4 A nested `WM_CLOSE` during a `Closing` handler is ignored (PR #456, ST-WIN32 M2)
 
@@ -46,7 +46,7 @@ Update 2026-11-03: C# #534 (D1, `6bb0d706`) now re-stats group Recycle members r
 - Rust: `host/shell_window/create.rs` field `closing_in_progress: Cell<bool>`; `messages.rs` `raise_closing` returns 0 without destroying for a nested `WM_CLOSE`; the flag is cleared by a `ResetFlag` guard even when the handler panics.
 - Reason: no re-entrancy into handlers that are not written for it; the window is never destroyed by the nested message.
 - Remaining risk: a handler that relied on a nested close being processed gets nothing; none exists in the port.
-- Test: `host_shell_window_fixes::nested_wm_close_during_a_closing_handler_does_not_destroy_the_window` (native `#[ignore]`; red before, green after). Related fix M1 (cookie freed at `WM_NCDESTROY`, no use-after-free) has no C# counterpart. Report: `docs/reviews/FIX-SHELLWINDOW-2026-10-31.md`.
+- Test: `host_shell_window_fixes::nested_wm_close_during_a_closing_handler_does_not_destroy_the_window` (native `#[ignore]`; red before, green after). Related fix M1 (cookie freed at `WM_NCDESTROY`, no use-after-free) has no C# counterpart. Report: `FIX-SHELLWINDOW-2026-10-31`.
 
 ## DV-5 A file name that cannot be represented is refused at folder load (PR #455, FIX-PATHLOSSY, F-13)
 

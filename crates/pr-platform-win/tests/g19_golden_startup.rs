@@ -1,4 +1,4 @@
-//! G18 (docs/reviews/pr-164.md M1): the `startup-cloak` and `shell-show-command` goldens are compared case by case
+//! G18 (pr-164 M1): the `startup-cloak` and `shell-show-command` goldens are compared case by case
 //! (the older `*_golden_replays` tests only looked for a word in the file). Fakes only, no sleeping, no window.
 use pr_app::windowing::contracts::WindowShowState;
 use pr_core::abstractions::{UiCompletion, UiScheduler};

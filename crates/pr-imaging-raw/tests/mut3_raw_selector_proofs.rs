@@ -1,6 +1,6 @@
 //! MUT3 / P1 (2026-11-06): proofs and killers for the survivors that N4 left "run-supported, open":
 //! `preview_selector.rs` 376:22 and `readers/arw.rs` 124:32, 172:21, 243:15, `readers/cr2.rs` 145:32.
-//! Inline bytes only: no golden file, no corpus, no sleep, no production change. Evidence: `docs/reviews/P1-MUT-2026-11-06.md`.
+//! Inline bytes only: no golden file, no corpus, no sleep, no production change. Evidence: `P1-MUT-2026-11-06`.
 //!
 //! Rule B (strict): a mutant is closed only by a run over the WHOLE domain in which mutant and original differ, or over
 //! every input class. Where the divergence is the value of one comparison, the test says which values form the divergent set

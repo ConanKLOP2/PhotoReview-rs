@@ -1,7 +1,7 @@
 # ADR-D-presentation-sink-cross-thread: The presentation sink and hub are !Send; cross-thread marshalling and its counter are not ported
 
 - **Status:** Proposed (draft written by DOC-ADR-DRAFTS, machine C, 2026-10-23; not accepted by the lead)
-- **PARITY row:** `D-presentation-sink-cross-thread` in `docs/PARITY.md`, listed in `docs/PARITY-CLOSEOUT.md` ("Different")
+- **PARITY row:** `D-presentation-sink-cross-thread` in `docs/PARITY.md`, listed in `PARITY-CLOSEOUT` ("Different")
 - **Decision owner:** project lead
 
 ## Context

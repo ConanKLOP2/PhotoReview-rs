@@ -1,6 +1,6 @@
 //! W8 mutation killers for `pr_shell::entry` (cl-entry lane). No window, no real process, no sleeps; the runner is a fake closure.
 //! `production_run` (entry.rs:42) cannot be killed here: it is `ShellStartup::run` with the default options and always opens a real window, so it is recorded as NOT run in
-//! docs/reviews/CL-ENTRY-2026-10-30.md.
+//! CL-ENTRY-2026-10-30.
 #![cfg(windows)]
 use std::cell::Cell;
 use std::ffi::OsString;

@@ -25,4 +25,4 @@ Restore the early returns in `backup_newer_config` so it returns `()` and `persi
 `crates/pr-core/tests/settings_store.rs`: `save_when_newer_backup_fails_refuses_to_overwrite_and_reports_the_error` (Save returns `SettingsSaveError::Io`, original bytes stay, no backup, warning logged), `save_after_failed_newer_backup_retries_the_backup_and_keeps_the_unknown_fields_there`, `save_when_backup_succeeds_but_write_fails_keeps_the_flag_for_the_next_save`.
 
 ## Sources
-`docs/PROPOSED-DECISIONS.md` row `P-66`; `docs/reviews/FIX-G27-CONFIG-2026-11-01.md`; PR #530 (`be6b278`).
+`docs/PROPOSED-DECISIONS.md` row `P-66`; `FIX-G27-CONFIG-2026-11-01`; PR #530 (`be6b278`).

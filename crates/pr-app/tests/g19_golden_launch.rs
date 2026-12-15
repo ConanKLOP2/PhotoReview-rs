@@ -1,4 +1,4 @@
-//! G18 (docs/reviews/pr-164.md M1/L3): every case of `tests/golden/shell-launch.json` is compared field by field
+//! G18 (pr-164 M1/L3): every case of `tests/golden/shell-launch.json` is compared field by field
 //! (the older `shell_launch_golden_cases_match_oracle` only parsed `--smoke`). Fakes for the file system; the
 //! current directory is moved only for the `cwd` cases and restored by a guard.
 #![cfg(windows)]

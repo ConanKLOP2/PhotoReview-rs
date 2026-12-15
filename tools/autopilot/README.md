@@ -46,7 +46,7 @@ helpers), `test/pipeline-selftest.sh` (fake-Codex control-flow test, also covers
 ### Wave 9
 
 Use lane tags such as `wave9-e`; the integration branch is `integration/wave9-e`. The pipeline finds the unique
-`docs/WAVE-9-PLAN-*.md` containing rows for that lane, or accepts `--plan docs/WAVE-9-PLAN-edt.md` to choose explicitly.
+the wave 9 plan files (git history) containing rows for that lane, or accepts `--plan WAVE-9-PLAN-edt` to choose explicitly.
 `PLAN_REL` takes precedence over automatic lookup. A W8 dependency is ready when its id appears in `origin/master` history or
 any `tools/autopilot/state/*.json` records it as `done` or `partial`.
 

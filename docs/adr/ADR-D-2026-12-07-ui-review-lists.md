@@ -4,7 +4,7 @@ Status: Proposed, acted on (2026-12-07, owner asked to fix the review defects, a
 
 ## Context
 
-The [UI review of 2026-12-07](../reviews/UI-REVIEW-2026-12-07.md) confirmed defects in lists, prompts and the benchmark window that the C# app has too (same code
+The UI review of 2026-12-07 confirmed defects in lists, prompts and the benchmark window that the C# app has too (same code
 paths in `TextPromptDialog.cs`, `RenamePromptDialog.cs`, `ListDialog.cs`, `BenchmarkDialog.cs`, `ZoomPromptDialog.cs`, `ExternalEditorsDialog.cs`,
 `RecoveryDialog.cs`).
 

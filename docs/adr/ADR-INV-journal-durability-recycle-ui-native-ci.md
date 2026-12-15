@@ -1,7 +1,7 @@
 # ADR-INV: journal durability default, Recycle error UI, native-test CI job
 
 - **Status:** Accepted by the project lead on 2026-10-23 ("use the proposals"), recorded by machine C (cloud).
-- **Sources:** `docs/reviews/invariants.md` M2, L3; `docs/reviews/test-quality.md` M1; `docs/reviews/BACKLOG.md` G24 (Q1, Q2, Q7).
+- **Sources:** `invariants` M2, L3; `test-quality` M1; `BACKLOG` G24 (Q1, Q2, Q7).
 - **Decision owner:** project lead
 
 ## Q1: `JournalDurability` default stays `Fast`
@@ -13,5 +13,5 @@ Context: `FOF_NOERRORUI` is deliberately absent (C# `ShellFileRecycler.cs:20`); 
 Decision: keep the flags (parity). Add a status notice "waiting for a system dialog" when a Recycle runs longer than 10 s (implementation: a new Codex group, follows G12). No `Different` row because behaviour is unchanged.
 
 ## Q7: native tests get a separate nightly CI job
-Context: CI runs `cargo test` without `--ignored`; 1157 tests never run (`docs/reviews/test-quality.md` M1).
+Context: CI runs `cargo test` without `--ignored`; 1157 tests never run (`test-quality` M1).
 Decision: add a `native` job on `windows-latest`, scheduled nightly, running `cargo test --workspace --locked -- --include-ignored` with the pinned DLLs staged as in P-50. It does not gate PRs yet; revisit after two weeks of results. The workflow file is a draft in `docs/drafts/` first (`.github/workflows` changes need the lead).

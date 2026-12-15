@@ -1,6 +1,6 @@
 //! Mutation killers of lane cl-settingsui for `dialogs/settings/builder/{groups,rows,inputs}.rs`, `context.rs`, `dialog/{host,frame,surface}.rs`.
 //! Pure logic on a fake surface with non-degenerate scale factors (dx = 2n, dy = 3n): no window, no GUI, no sleeps.
-//! Each test names the mutant (file:line, operator) it kills. Evidence: docs/reviews/CL-SETTINGSUI-2026-10-30.md.
+//! Each test names the mutant (file:line, operator) it kills. Evidence: CL-SETTINGSUI-2026-10-30.
 #![cfg(windows)]
 
 use pr_platform_win::dialogs::settings::builder::groups::{CheckElement, CheckFlowElement, GroupElement, RadioElement};

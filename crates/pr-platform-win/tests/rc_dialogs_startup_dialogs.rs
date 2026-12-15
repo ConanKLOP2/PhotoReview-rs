@@ -1,4 +1,4 @@
-//! Review-confirm tests of group G7 (`docs/reviews/G7-G15-2026-11-03.md`): what already holds in `Win32DialogService` / `LazySecondaryPort` and had no test.
+//! Review-confirm tests of group G7 (`G7-G15-2026-11-03`): what already holds in `Win32DialogService` / `LazySecondaryPort` and had no test.
 //! C#: `Win32DialogService.PromptRename(request) => Port()?.PromptRename(_ownerProvider(), request)`; `Port()` only builds the port once the graph exists.
 #![cfg(windows)]
 

@@ -20,7 +20,7 @@ These are the operator-controlled environment variables read by the pipeline or 
 | `CODEX_MODEL`, `CODEX_EFFORT` | `gpt-6.1-sol`, `medium`; passed by `codex-run.sh` for fresh and resumed sessions |
 | `CODEX_USAGE_SH` | `tools/autopilot/codex-usage.sh` |
 | `CODEX_TIMEOUT` | `2400` seconds per Codex call |
-| `PLAN_REL` | unset: `--plan`, else looked up by tag with `lib/codex-lib.py planfor` (`docs/WAVE-8-PLAN.md` for Wave 8 tags, the unique `docs/WAVE-9-PLAN-*.md` holding the lane's rows for `wave9-<lane>`); a set `PLAN_REL` wins over the lookup |
+| `PLAN_REL` | unset: `--plan`, else looked up by tag with `lib/codex-lib.py planfor` (`docs/WAVE-8-PLAN.md` for Wave 8 tags, the unique the wave 9 plan files (git history) holding the lane's rows for `wave9-<lane>`); a set `PLAN_REL` wins over the lookup |
 | `CS_REPO`, `CS_BASELINE` | `C:/MyProjects/PhotoReview`; contract baseline if present, otherwise `d92d6aae` |
 | `PACK_FILE_CAP` | `24000` bytes per C# file in the pack |
 | `SKIP_MUTANTS`, `PIPELINE_NO_PR` | `0` by behavior; `1` skips mutation or skips push/PR respectively |

@@ -1,6 +1,6 @@
 //! DV-24 (INV-8): a RAW file must be renamable and deletable WHILE LibRaw decodes it. `libraw_open_wfile` opens the file
 //! without `FILE_SHARE_DELETE` and holds the handle until `libraw_close` (lane `fix-raw-share-delete`; observed with Python
-//! ctypes in `docs/reviews/FIX-IMAGING-CACHE-2026-10-31.md` M4), so Delete/Move of the open RAW fails with sharing violation 32.
+//! ctypes in `FIX-IMAGING-CACHE-2026-10-31` M4), so Delete/Move of the open RAW fails with sharing violation 32.
 //! `LibRawDecoder::with_shared_file_read` reads the file once through a Read|Write|Delete share handle and decodes the bytes
 //! (`libraw_open_buffer`).
 //!

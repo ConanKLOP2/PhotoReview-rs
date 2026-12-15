@@ -1,10 +1,10 @@
 //! RAW-GUARDS (2026-11-11): differential proofs for the no-behaviour-change refactors behind the run-supported survivors of
-//! `docs/reviews/P1-MUT-2026-11-06.md`: `tiff_nav::read_tag_unsigned_array` (172:18, 513:15) and `preview_selector`
+//! `P1-MUT-2026-11-06`: `tiff_nav::read_tag_unsigned_array` (172:18, 513:15) and `preview_selector`
 //! `is_adobe_rgb_exif` (400:18) / `try_find_entry` (421:37, 421:41, 427:18).
 //!
 //! Each test carries the formula as it was BEFORE the refactor (the C# text) as a reference function and compares it with the
 //! production function over a whole class domain, including the call sequence the source sees. Inline bytes only.
-//! Evidence: `docs/reviews/RAW-GUARDS-MUT-2026-11-11.md`.
+//! Evidence: `RAW-GUARDS-MUT-2026-11-11`.
 
 use std::cell::RefCell;
 

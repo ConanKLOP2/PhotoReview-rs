@@ -1,5 +1,5 @@
 //! Mutation killers (part 2) for `recovery_retry.rs` (W3-01 journal mutation debt,
-//! `docs/reviews/W3-01-JOURNAL-MUTATION.md`). Scripted fakes only (no real disk, no Recycle Bin, no sleeps).
+//! `W3-01-JOURNAL-MUTATION`). Scripted fakes only (no real disk, no Recycle Bin, no sleeps).
 
 mod recovery_retry_support;
 

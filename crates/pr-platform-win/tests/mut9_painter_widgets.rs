@@ -4,7 +4,7 @@
 //! painter tests; the owner is shown far outside every monitor, nothing flashes) and read pixels. Where the drawing reads a control state that cannot be
 //! produced reliably by a real control (`BM_GETSTATE` focus bit, trackbar rectangles and tick table, `WM_QUERYUISTATE`) a subclass installed AFTER the painter
 //! answers those messages itself and logs every message it sees, so a mutated condition is detected by the pixels or by the messages that were (not) sent.
-//! Evidence: `docs/reviews/P9-PAINTER-WIDGETS-MUT-2026-11-06.md`.
+//! Evidence: `P9-PAINTER-WIDGETS-MUT-2026-11-06`.
 #![cfg(windows)]
 
 mod common {

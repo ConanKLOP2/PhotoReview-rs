@@ -229,7 +229,7 @@ fn reconcile_pending_operations_returns_the_outcomes_it_appended() {
 // between records), a Move line that straddles the first window start must be read whole by the second pass. The
 // mutant moves the pass boundary one byte into that line and drops its last character, so the move is lost.
 // (`first_newline * 1` is equivalent: the boundary then sits ON the line's `\n`, which the parser never needs; see
-// docs/reviews/CL-JRNL4-2026-10-31.md.)
+// CL-JRNL4-2026-10-31.)
 // C#: ReadCommittedMovesReverse (boundary always on a line start).
 #[test]
 fn reverse_reader_reads_a_move_that_straddles_the_first_window_start_in_a_bare_lf_journal() {

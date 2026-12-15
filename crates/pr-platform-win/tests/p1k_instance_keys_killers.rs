@@ -1,5 +1,5 @@
 //! Killers for the pr-platform-win P1 mutation survivors in `instance_keys.rs`
-//! (see `docs/reviews/PLATFORM-P1-MUT-2026-11-19.md`). Real token reads; no desktop needed.
+//! (see `PLATFORM-P1-MUT-2026-11-19`). Real token reads; no desktop needed.
 #[path = "../src/instance_keys.rs"]
 mod instance_keys;
 

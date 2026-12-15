@@ -1,4 +1,4 @@
-//! Mutation killers for the routing and start-up debts (MUT-routing-startup-rest, see docs/reviews/MUTATION-ROUTING-STARTUP-REST.md).
+//! Mutation killers for the routing and start-up debts (MUT-routing-startup-rest, see MUTATION-ROUTING-STARTUP-REST).
 use std::error::Error;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};

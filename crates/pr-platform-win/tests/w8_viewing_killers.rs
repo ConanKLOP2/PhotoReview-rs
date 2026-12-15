@@ -1,5 +1,5 @@
 //! Mutation killers of lane cl-viewing for `shell_viewing::{compare, crossfade, composer}` (pure logic only, no window, no sleeps).
-//! Each test names the mutant (file:line, operator) it kills. Evidence: docs/reviews/CL-VIEWING-2026-10-30.md.
+//! Each test names the mutant (file:line, operator) it kills. Evidence: CL-VIEWING-2026-10-30.
 #![cfg(windows)]
 
 #[path = "common/viewing_fakes.rs"]

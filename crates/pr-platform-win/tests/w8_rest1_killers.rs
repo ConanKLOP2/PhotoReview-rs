@@ -1,7 +1,7 @@
 //! Mutation killers of lane cl-rest1 for `shell_startup/{locale,warmup,monitor_probe}.rs`, `shell_menus/popup_host.rs` and the tail of
 //! `host/main_window/windowing.rs`. No window, no GUI, no DWM, no sleeps. Each test names the mutant (file:line, operator) it kills.
 //! Locale tests assert exact text only when the user locale is `en-US` (the CI and development locale) and a weaker shape otherwise.
-//! Evidence: docs/reviews/CL-REST1-2026-10-30.md.
+//! Evidence: CL-REST1-2026-10-30.
 #![cfg(windows)]
 
 use std::rc::Rc;

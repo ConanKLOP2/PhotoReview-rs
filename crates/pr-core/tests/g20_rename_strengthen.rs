@@ -1,5 +1,5 @@
 //! G20 Rename part: stricter twins of three W9-R2 tests (plan items tp-pr-core T1, T2, T3 in
-//! `docs/reviews/test-strengthening-plan.md`). The weaker originals in `rename_service.rs` and
+//! `test-strengthening-plan`). The weaker originals in `rename_service.rs` and
 //! `rename_file_action_matrix.rs` stay; these add the assertions the C# tests make and the originals leave out
 //! (both files' bytes, no mutating file-system call, every journal field, unchanged size and write time).
 //! Tests only, no production change.

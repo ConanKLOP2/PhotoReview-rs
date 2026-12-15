@@ -1,5 +1,5 @@
 //! N2 (mutation close-out, 2026-11-05): run-proofs for the three survivors of `input/kinetic_pan.rs` that M3
-//! (`docs/reviews/M3-MUT-2026-11-04.md`) only argued from reading the code. Hand written, no golden file.
+//! (`M3-MUT-2026-11-04`) only argued from reading the code. Hand written, no golden file.
 //!
 //! * `dotnet_max` 54:19 `||` -> `&&` and 56:17 `>` -> `>=`: every call site passes the literal `+0.0` as the first
 //!   operand (`ScrollBounds::max_horizontal`, `max_vertical`, and `next_vblank` inside `GlideFrameClock::advance`). The

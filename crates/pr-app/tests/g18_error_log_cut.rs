@@ -1,4 +1,4 @@
-//! G18 (docs/reviews/pr-164.md L2): the 300 UTF-16 unit cut of `error_log::format` with real surrogate pairs at the boundary, and the exact
+//! G18 (pr-164 L2): the 300 UTF-16 unit cut of `error_log::format` with real surrogate pairs at the boundary, and the exact
 //! boundary for both the message and the inner message. The older `startup_error_log.rs` test uses two ASCII `?` and cannot reach the
 //! `from_utf16_lossy` branch. C# cuts with `Substring(0, 300)` and writes UTF-8 (the encoder turns a lone high surrogate into U+FFFD), so the bytes agree.
 use pr_app::startup::error_log::{self, ErrorDetails, InnerErrorDetails};

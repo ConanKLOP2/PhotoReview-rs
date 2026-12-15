@@ -23,22 +23,22 @@ One row per document (or per folder where a folder is one document set). Check t
 | File | Purpose | Read |
 |---|---|---|
 | [`PARITY.md`](PARITY.md) | Feature/INV checklist C# → Rust | Before porting anything |
-| [`PARITY-CLOSEOUT.md`](PARITY-CLOSEOUT.md) | Parity closeout: baseline and status inventory, `Different` rows | Before declaring parity |
+| `PARITY-CLOSEOUT.md` | Parity closeout: baseline and status inventory, `Different` rows | Before declaring parity |
 | [`SYNC-LEDGER.md`](SYNC-LEDGER.md) | C# baseline and C# PRs to port | When the C# repo moved |
-| [`TRIAL-PLAN.md`](TRIAL-PLAN.md) | Two-week real-user trial: purpose and entry gate | Before the trial |
-| [`WAVE-8-REPORT.md`](WAVE-8-REPORT.md) | Wave 8 closing report, historical snapshot at 2026-10-22 (superseded for current state by the `WAVE-8-PLAN.md` banner) | History only |
-| [`UNSAFE-REVIEW-W8-11.md`](UNSAFE-REVIEW-W8-11.md) | Row-by-row review of every `unsafe` operation of W8-11b / W8-11c (Win32 API and message-loop code) | Touching that `unsafe` code or auditing `unsafe` |
+| `TRIAL-PLAN.md` | Two-week real-user trial: purpose and entry gate | Before the trial |
+| `WAVE-8-REPORT.md` | Wave 8 closing report, historical snapshot at 2026-10-22 (superseded for current state by the `WAVE-8-PLAN.md` banner) | History only |
+| `UNSAFE-REVIEW-W8-11.md` | Row-by-row review of every `unsafe` operation of W8-11b / W8-11c (Win32 API and message-loop code) | Touching that `unsafe` code or auditing `unsafe` |
 
 ## Contracts and wave plans
 
 | File | Purpose | Read |
 |---|---|---|
 | [`../contracts/README.md`](../contracts/README.md) | Wave rosters, lead decisions, one contract per work unit (`contracts/W<wave>-<n>.md`) | Before porting a unit |
-| [`WAVE-4-PLAN.md`](WAVE-4-PLAN.md) | Wave 4 plan (imaging): scope, crates, unit table; supersedes the Wave 4 table of `MULTI-AGENT-PLAN.md` | Before Wave 4 units |
+| `WAVE-4-PLAN.md` | Wave 4 plan (imaging): scope, crates, unit table; supersedes the Wave 4 table of `MULTI-AGENT-PLAN.md` | Before Wave 4 units |
 | [`WAVE-8-PLAN.md`](WAVE-8-PLAN.md) | Wave 8 plan (App/UI): unit table with dependency column, risks; supersedes the Wave 8 sketch of `MULTI-AGENT-PLAN.md` | Before Wave 8 units |
-| [`WAVE-9-PLAN.md`](WAVE-9-PLAN.md), [`WAVE-10-PLAN.md`](WAVE-10-PLAN.md) | Combined Wave 9 and Wave 10 views: dependency graphs, suggested order, pipeline tags, machine split (the lane plans stay the unit tables) | Before picking Wave 9/10 work |
-| [`WAVE-9-PLAN-edt.md`](WAVE-9-PLAN-edt.md), [`WAVE-9-PLAN-ren.md`](WAVE-9-PLAN-ren.md) | Wave 9 plans: external editors UI (lane E), FEAT-RENAME (lane R) | Before Wave 9 units |
-| [`WAVE-10-PLAN-http.md`](WAVE-10-PLAN-http.md) | Wave 10 manual update HTTP lane (done, #330) | Before W10-H units |
+| `WAVE-9-PLAN.md`, `WAVE-10-PLAN.md` | Combined Wave 9 and Wave 10 views: dependency graphs, suggested order, pipeline tags, machine split (the lane plans stay the unit tables) | Before picking Wave 9/10 work |
+| `WAVE-9-PLAN-edt.md`, `WAVE-9-PLAN-ren.md` | Wave 9 plans: external editors UI (lane E), FEAT-RENAME (lane R) | Before Wave 9 units |
+| `WAVE-10-PLAN-http.md` | Wave 10 manual update HTTP lane (done, #330) | Before W10-H units |
 
 ## Architecture, build and operations
 
@@ -62,8 +62,8 @@ One row per document (or per folder where a folder is one document set). Check t
 | File | Purpose | Read |
 |---|---|---|
 | [`adr/`](adr/) | R0001 UI framework (proposed; spike done, Win32 + Direct2D) · R0002 coexistence · R0003 concurrency + C#→Rust mapping (accepted) · D59/D60 and the unit and `Different`-row ADRs (incl. the 2026-10-31 batch DV-1..DV-21 and the 2026-12-03 security hardening); list in [`adr/README.md`](adr/README.md) | Relevant area; R0003 before any port |
-| [`reviews/`](reviews/) | Read-only review reports per area (autopilot, dialogs, invariants, startup, tests, W9 contracts, PR reviews); index with counts and status in [`reviews/README.md`](reviews/README.md); [`reviews/BACKLOG.md`](reviews/BACKLOG.md) merges all findings into one backlog with Codex prompts | Before fixing a review finding or picking cleanup work |
-| [`drafts/`](drafts/) | Remaining proposed workflow (`raw-corpus-workflow.yml.md`) with the decision needed ([`drafts/README.md`](drafts/README.md)); the adopted release/deny drafts and old draft reports are in [`archive/drafts/`](archive/drafts/) | Release / CI work |
-| [`archive/`](archive/) | Older `task_on_progress.md` entries moved verbatim (Wave 5 to Wave 9; table in `../task_on_progress.md`), superseded consistency notes and old draft reports | History only |
+| `reviews/` | Read-only review reports per area (autopilot, dialogs, invariants, startup, tests, W9 contracts, PR reviews); index with counts and status in `reviews/README.md`; [`reviews/BACKLOG.md`](reviews/BACKLOG.md) merges all findings into one backlog with Codex prompts | Before fixing a review finding or picking cleanup work |
+| `drafts/` | Remaining proposed workflow (`raw-corpus-workflow.yml.md`) with the decision needed (`drafts/README.md`) | Release / CI work |
+| `archive/` | Older `task_on_progress.md` entries moved verbatim (Wave 5 to Wave 9; table in `../task_on_progress.md`), superseded consistency notes and old draft reports | History only |
 
 C# spec docs (read from the C# repo, not copied): `docs/architecture.md`, `docs/APP-MECHANISMS-VI.md`, `docs/adr/0001-0009`.

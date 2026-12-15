@@ -1,4 +1,4 @@
-//! Mutation killers for the operation journal files (W3-01 mutation debt, `docs/reviews/W3-01-JOURNAL-MUTATION.md`).
+//! Mutation killers for the operation journal files (W3-01 mutation debt, `W3-01-JOURNAL-MUTATION`).
 //! Each test names the cargo-mutants mutant it kills. Fakes only: no real disk, no Recycle Bin, no sleeps.
 
 use std::collections::hash_map::DefaultHasher;

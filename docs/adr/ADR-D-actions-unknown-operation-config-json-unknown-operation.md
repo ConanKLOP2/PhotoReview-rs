@@ -1,7 +1,7 @@
 # ADR-D-actions-unknown-operation: config.json load: an unknown action Operation drops the whole actions list (C# turns it into Move)
 
 - **Status:** Proposed (draft written by DOC-ADR-DRAFTS, machine C, 2026-10-23; not accepted by the lead)
-- **PARITY row:** `D-actions-unknown-operation` in `docs/PARITY.md`, listed in `docs/PARITY-CLOSEOUT.md` ("Different")
+- **PARITY row:** `D-actions-unknown-operation` in `docs/PARITY.md`, listed in `PARITY-CLOSEOUT` ("Different")
 - **Decision owner:** project lead
 
 ## Context

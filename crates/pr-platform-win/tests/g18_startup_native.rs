@@ -1,4 +1,4 @@
-//! G18 (docs/reviews/pr-164.md L4): the native startup seams against a real window. The older `shell_startup_native.rs` tests only call the
+//! G18 (pr-164 L4): the native startup seams against a real window. The older `shell_startup_native.rs` tests only call the
 //! functions with handle 0. DWM and placement round trips need a desktop session and are `#[ignore]`d with a reason; the timer-handle tests
 //! need no desktop and assert without a fixed delay (a dropped job closes its channel, so the result is `Disconnected`, not a timeout).
 #![cfg(windows)]

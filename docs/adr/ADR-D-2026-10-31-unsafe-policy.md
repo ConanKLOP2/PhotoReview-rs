@@ -2,7 +2,7 @@
 
 Date: 2026-10-31
 
-Status: PROPOSED, acted on, no user confirmation yet (proposal row `P-64` in `docs/PROPOSED-DECISIONS.md`). It takes the recommended option of question 4 of `docs/reviews/ST-PARITY-SYNC4-2026-10-31.md` ("Questions waiting for the owner").
+Status: PROPOSED, acted on, no user confirmation yet (proposal row `P-64` in `docs/PROPOSED-DECISIONS.md`). It takes the recommended option of question 4 of `ST-PARITY-SYNC4-2026-10-31` ("Questions waiting for the owner").
 
 ## Context
 

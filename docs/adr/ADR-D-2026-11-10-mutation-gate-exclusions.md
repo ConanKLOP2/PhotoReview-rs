@@ -8,7 +8,7 @@
 Owner rule B: only a caught or unviable mutant, or a whole-domain run proof, closes a mutant. Three groups of code cannot meet it in an unattended mutation run:
 - `crates/pr-platform-win/src/wic/interop.rs` is raw COM glue; its mutants are observable only against real WIC.
 - `recycle_bin*.rs` act on the shell Recycle Bin. `AGENTS.md` (Recycle Bin rule) forbids running code that deletes from, sweeps or empties the user's real Recycle Bin, including mutation checks of such code (C# incident 2026-09-24).
-- `wic/cache_image.rs` 679:13 and 680:13 (delete PROPBAG2 `dwType` / `vt`) are equivalent only by a differential run against the real WIC JPEG encoder (`docs/reviews/P6-CACHE-IMAGE-MUT-2026-11-06.md`, whose own caveat says a strict reader keeps them open).
+- `wic/cache_image.rs` 679:13 and 680:13 (delete PROPBAG2 `dwType` / `vt`) are equivalent only by a differential run against the real WIC JPEG encoder (`P6-CACHE-IMAGE-MUT-2026-11-06`, whose own caveat says a strict reader keeps them open).
 
 ## Decision
 1. **P-403:** `wic/interop.rs` and `recycle_bin*.rs` are excluded from the mutation gate. Their evidence is the native tests (`#[ignore]` with the allowed prefixes), run by hand with `tools/dev/native-tests.sh` or by `.github/workflows/native-nightly.yml`. Native Recycle Bin tests remove only their own items. Survivors in these files are not reported as open mutants; the file list and the native test run are the record.

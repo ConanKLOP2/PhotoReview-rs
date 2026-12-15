@@ -1,5 +1,5 @@
 //! N2 (mutation close-out, 2026-11-05): run-proofs for the survivors of `viewport/layout.rs` and `viewport/types.rs`
-//! (`format_fixed`) that M1 (`docs/reviews/M1-MUT-2026-11-04.md`) only argued from reading the code. Hand written, no golden file.
+//! (`format_fixed`) that M1 (`M1-MUT-2026-11-04`) only argued from reading the code. Hand written, no golden file.
 //!
 //! The layout helpers are private, so they are reached through the public `compute`. The test file holds a MODEL of the
 //! original pipeline (a line-by-line copy of `ViewportLayoutEngine.Compute` as ported) in which each mutated comparison can

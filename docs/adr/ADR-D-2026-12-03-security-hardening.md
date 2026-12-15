@@ -4,7 +4,7 @@ Date: 2026-12-03
 
 Status: Accepted (standing instruction; recorded in `docs/PROPOSED-DECISIONS.md` rows `P-467`, `P-483`, `P-486`; no separate owner confirmation yet). The owner may reverse any item with a follow-up PR.
 
-Why one file: all items answer findings of one review, [SECURITY-REVIEW-2026-12-03](../reviews/SECURITY-REVIEW-2026-12-03.md), and each makes the Rust app behave differently from C#. AGENTS.md rule: an intentional behaviour difference needs an ADR and a `Different` row in `docs/PARITY.md`. No config, journal, session or pipe format changes.
+Why one file: all items answer findings of one review, SECURITY-REVIEW-2026-12-03, and each makes the Rust app behave differently from C#. AGENTS.md rule: an intentional behaviour difference needs an ADR and a `Different` row in `docs/PARITY.md`. No config, journal, session or pipe format changes.
 
 ## SH-1 DLL search and the Explorer launch (#780)
 

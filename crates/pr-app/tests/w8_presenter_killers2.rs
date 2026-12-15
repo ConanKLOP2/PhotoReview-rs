@@ -1,4 +1,4 @@
-//! Mutation killers, second batch, for `pr-app` presenters (report `docs/reviews/CL-OVERLAY-2026-10-30.md`).
+//! Mutation killers, second batch, for `pr-app` presenters (report `CL-OVERLAY-2026-10-30`).
 //! Every test names the mutant (file:line, operator) it kills. Fakes only; no sleeps, no GUI, no real Recycle Bin.
 
 mod support {

@@ -2,7 +2,7 @@
 
 Machine C (cloud), 2026-10-23. Gộp mọi phát hiện của các báo cáo trong `docs/reviews/`: `autopilot`, `dialogs-base`, `native-dialog`, `render-painter`, `settings-ui`, `startup`, `test-quality`, `invariants`, `main-window-input-overlay-viewing`, `w9-contracts`, `pr-164`, `pr-203`. `test-strengthening-plan.md` (81 mục test sau tái kiểm TEST-PLAN, PR #208) được trỏ tới từng nhóm, chưa gộp lại từng dòng.
 
-**Mọi mục dưới đây là suy luận từ mã, chưa chạy thử** (đúng như báo cáo nguồn). Mã phát hiện = tên báo cáo + số trong báo cáo (ví dụ `startup H1` = `docs/reviews/startup.md` mục H1). Đã khử trùng lặp: các mục cùng gốc gộp thành một dòng, ghi mọi mã nguồn.
+**Mọi mục dưới đây là suy luận từ mã, chưa chạy thử** (đúng như báo cáo nguồn). Mã phát hiện = tên báo cáo + số trong báo cáo (ví dụ `startup H1` = `startup` mục H1). Đã khử trùng lặp: các mục cùng gốc gộp thành một dòng, ghi mọi mã nguồn.
 
 Quy ước prompt Codex: AGENTS.md giao mọi việc triển khai cho Codex. Mỗi prompt có phạm vi file được phép (ngoài phạm vi là cấm sửa), phát hiện cần sửa, test cần thêm, và lệnh kiểm tra theo từng package (CI format theo package: `cargo fmt -p <pkg> --check`). Không chạy mutation trên mã glue/FFI (AGENTS.md).
 
@@ -28,21 +28,21 @@ Rủi ro: **D** = có thể mất/sai dữ liệu người dùng, **C** = crash/
 | 14 | G14 Main window nhỏ: `UiLocalPoster`, timer, prefetch thread, `FrameLog`, `WM_CONTEXTMENU` | b4 L1..L5 | thấp | C/B | W8-13g..16i | sửa mã |
 | 15 | G15 Registry/composition: vòng `Arc`, lỗi tạm bị lưu `OnceLock`, `percent_one_decimal` | startup L2, L3, L6 | thấp | C | W8-09b | sửa mã |
 | 16 | G16 Công cụ autopilot: `claim.sh`, `codex-lib.py`, pipeline | autopilot H1, M1..M7, L1..L11 | cao (H1) | T | tools/autopilot | sửa mã (script) |
-| 17 | G17 CI không chạy 1157 test `#[ignore]`; ignore stale; test pass giả | test-quality M1..M4, L1..L3; native-dialog M1, M2, L6; settings-ui L5; b4 M2; pr-203 M1, L2 | trung bình | T | nhiều | thêm test; số đếm 2026-11-03: 1548 `#[ignore]`, 1272 không chạy ở đâu, xem [G17-IGNORED-TESTS-2026-11-03.md](G17-IGNORED-TESTS-2026-11-03.md) |
-| 18 | G18 Golden/test của #164 không so sánh; `dpi.rs` không test; forwarded-open | pr-164 M1, M2, M3, L2, L3, L4 | trung bình | T | W8-17a..17b | thêm test; cập nhật 2026-11-03: M1..M3 đã đóng trước, L2..L4 đã có test mới, còn lại P-170 ([G18](G18-PR164-TESTS-2026-11-03.md)) |
+| 17 | G17 CI không chạy 1157 test `#[ignore]`; ignore stale; test pass giả | test-quality M1..M4, L1..L3; native-dialog M1, M2, L6; settings-ui L5; b4 M2; pr-203 M1, L2 | trung bình | T | nhiều | thêm test; số đếm 2026-11-03: 1548 `#[ignore]`, 1272 không chạy ở đâu, xem G17-IGNORED-TESTS-2026-11-03.md |
+| 18 | G18 Golden/test của #164 không so sánh; `dpi.rs` không test; forwarded-open | pr-164 M1, M2, M3, L2, L3, L4 | trung bình | T | W8-17a..17b | thêm test; cập nhật 2026-11-03: M1..M3 đã đóng trước, L2..L4 đã có test mới, còn lại P-170 (G18) |
 | 19 | G19 Test INV còn thiếu (mất cache journal, composition gate, dọn trùng lặp) | invariants §5, M1..M3, L1..L8 | trung bình | D | W3, W8-06e/07d/07f | thêm test |
 | 20 | G20 Test Rename/StalePreview/Wave 9 chưa có | test-strengthening-plan (tp-pr-core, tp-pr-app) | trung bình | D | W9-R1..R11, W8-06c | thêm test |
-| 21 | G21 Contract W9 lỗi thời sau #182 | w9-contracts H1, L6..L10 | cao (H1) | T | contracts/W9-*, docs/WAVE-9-PLAN-edt.md | tài liệu ĐÃ ĐÓNG: kiểm lại 2026-11-03, H1 và L6..L10 đã được sửa trước đó ([G21](G21-W9-CONTRACTS-2026-11-03.md)) |
+| 21 | G21 Contract W9 lỗi thời sau #182 | w9-contracts H1, L6..L10 | cao (H1) | T | contracts/W9-*, WAVE-9-PLAN-edt | tài liệu ĐÃ ĐÓNG: kiểm lại 2026-11-03, H1 và L6..L10 đã được sửa trước đó (G21) |
 | 22 | G22 PARITY/PR evidence mâu thuẫn | pr-164 M4; pr-203 M2 | trung bình | T | docs/PARITY.md | tài liệu |
 | 23 | G23 Chú thích/`DIVERGENCE` lạc hậu | test-quality L1; w9-contracts L8; settings-ui L5 | thấp | T | nhiều | tài liệu |
-| 25 | G25 Retry Recycle xoá nhầm file thay thế sau Prepared | invariants H1 (tái kiểm #212) | cao | D | W3-06; W8-18v gọi UI | ĐÃ ĐÓNG 2026-10-31: sửa ở PR #448 ([FIX-H1](FIX-H1-2026-10-31.md)), PARITY F-18 ghi DIVERGENCE |
+| 25 | G25 Retry Recycle xoá nhầm file thay thế sau Prepared | invariants H1 (tái kiểm #212) | cao | D | W3-06; W8-18v gọi UI | ĐÃ ĐÓNG 2026-10-31: sửa ở PR #448 (FIX-H1), PARITY F-18 ghi DIVERGENCE |
 | 24 | G24 Cần quyết định sản phẩm | invariants Q1, Q2, Q3; w9-contracts M2..M5, L11; b4 M1; pr-203 M2; test-quality M1 | n/a | n/a | lead | quyết định |
 | 26 | G26 Writer cache cũ rename sau writer mới | invariants-storage M1 | trung bình | B/T | W4-14c, W4-08a | sửa mã + test, cần ADR parity |
 | 27 | G27 Backup config newer lỗi nhưng vẫn downgrade, mất field chưa biết | invariants-storage M2 | trung bình | D (config) | W2-03 | cần quyết định sản phẩm |
 | 28 | G28 Log short-write rồi retry lỗi làm lặp/dính dòng | invariants-storage L1 | thấp | T | W2-16 | thêm test + hardening log |
-| 29 | G29 Cache read cấp phát toàn file trước kiểm header/length; phân loại I/O OOM | invariants-storage M3 | trung bình | C/B | W4-08b, W4-14c | sửa mã + test; kiểm lại 2026-11-03: phần kiểm kích thước trước khi cấp phát đã đóng ở #474, còn phân loại `OutOfMemory` lúc đọc là P-150 ([G29](G29-CACHE-READ-2026-11-03.md)) |
-| 30 | G30 Kiểm output của lần registry read thứ hai | recycle-policy M1 | trung bình | D/B | W6-02b | ĐÃ ĐÓNG: sửa ở PR #532, test kiểm lại 2026-11-03 ([G30](G30-RECYCLE-REGISTRY-TESTS-2026-11-03.md)) |
-| 31 | G31 Nối restore verb helper vào adapter | recycle-policy L1 | thấp | B/T | W6-02d/e | tích hợp hoặc ADR, giữ Partial; kiểm lại 2026-11-03: helper vẫn chưa nối, quyết định ở P-160 ([G31](G31-RESTORE-VERB-2026-11-03.md)) |
+| 29 | G29 Cache read cấp phát toàn file trước kiểm header/length; phân loại I/O OOM | invariants-storage M3 | trung bình | C/B | W4-08b, W4-14c | sửa mã + test; kiểm lại 2026-11-03: phần kiểm kích thước trước khi cấp phát đã đóng ở #474, còn phân loại `OutOfMemory` lúc đọc là P-150 (G29) |
+| 30 | G30 Kiểm output của lần registry read thứ hai | recycle-policy M1 | trung bình | D/B | W6-02b | ĐÃ ĐÓNG: sửa ở PR #532, test kiểm lại 2026-11-03 (G30) |
+| 31 | G31 Nối restore verb helper vào adapter | recycle-policy L1 | thấp | B/T | W6-02d/e | tích hợp hoặc ADR, giữ Partial; kiểm lại 2026-11-03: helper vẫn chưa nối, quyết định ở P-160 (G31) |
 
 Thứ tự đề xuất sau tái kiểm: G25 (nguy cơ xoá vĩnh viễn), rồi G3, G4, G1, G2 (lỗi người dùng thấy ngay); G5, G7, G6 (an toàn dữ liệu); sau đó G10, G11, G9; test (G17..G20) song song vì không xung đột file; G16 độc lập; G21..G23 tài liệu cuối cùng (chạm PARITY, gộp theo hàng).
 
@@ -55,8 +55,8 @@ Thứ tự đề xuất sau tái kiểm: G25 (nguy cơ xoá vĩnh viễn), rồi
 
 **PROMPT Codex G1**
 ```
-Việc: sửa lỗi RefCell giữ qua hộp thoại modal / controller trong cửa sổ chính (docs/reviews/main-window-input-overlay-viewing.md H1, H2; docs/reviews/pr-203.md M2).
-Đọc trước: AGENTS.md, docs/adr/R0003-*, docs/reviews/main-window-input-overlay-viewing.md (H1, H2), contracts/W8-13h.md, W8-13i.md, W8-14a.md.
+Việc: sửa lỗi RefCell giữ qua hộp thoại modal / controller trong cửa sổ chính (main-window-input-overlay-viewing H1, H2; pr-203 M2).
+Đọc trước: AGENTS.md, docs/adr/R0003-*, main-window-input-overlay-viewing (H1, H2), contracts/W8-13h.md, W8-13i.md, W8-14a.md.
 Phạm vi file được sửa: crates/pr-platform-win/src/host/main_window/{lifecycle,viewing,mod}.rs, crates/pr-platform-win/src/shell_input/{main_window,dispatch}.rs, crates/pr-platform-win/src/shell_menus/main_window.rs và các test mới tên crates/pr-platform-win/tests/shell_main_window_reentrancy.rs (đường dẫn thật: lấy theo contracts/W8-13g.md, đừng đoán). Cấm sửa file khác.
 Yêu cầu: (1) không giữ borrow_mut của view model qua bất kỳ hộp thoại modal/lời gọi OS nào: lấy kết quả ra khỏi borrow trước khi gọi dialog, rồi borrow lại để áp kết quả; (2) run_pointer không giữ viewer.borrow_mut() trong lúc controller gọi update_layout: đổi sang trích dữ liệu cần thiết ra trước hoặc dùng try_borrow có đường dự phòng; (3) sửa vòng tham chiếu của cửa sổ chính để test closed_disposes_the_bars_once_and_unsubscribes xanh.
 Test phải thêm: (a) test mở dialog giả (host fake) từ lệnh Open/Settings và trong callback dialog gọi vẽ/pump/on_closing: không panic; (b) test zoom có neo bằng con trỏ trên viewer thật (không dùng cache của fixture); (c) bỏ #[ignore] của closed_disposes_the_bars_once_and_unsubscribes.
@@ -69,7 +69,7 @@ Kiểm tra (chạy và dán kết quả): cargo fmt -p pr-platform-win --check; 
 
 **PROMPT Codex G2**
 ```
-Việc: nối thay đổi zoom do con trỏ/phím tới presenter.set_viewer_zoom, HUD zoom và bộ nạp zoom-detail (docs/reviews/main-window-input-overlay-viewing.md H3).
+Việc: nối thay đổi zoom do con trỏ/phím tới presenter.set_viewer_zoom, HUD zoom và bộ nạp zoom-detail (main-window-input-overlay-viewing H3).
 Bước 0: tái hiện bằng test đỏ trước (không sửa mã): zoom bằng cuộn chuột trên viewer thật, khẳng định presenter nhận set_viewer_zoom đúng giá trị. Nếu test xanh ngay thì dừng và báo.
 Phạm vi: crates/pr-platform-win/src/host/main_window/*.rs, crates/pr-platform-win/src/shell_input/*.rs, crates/pr-app/src/viewmodels/main/*.rs (chỉ chỗ đăng ký/nhận sự kiện viewer), tests mới shell_zoom_events.rs (pr-platform-win) và viewmodels_main_zoom_events.rs (pr-app). Cấm sửa file khác.
 So với C#: MainViewModel.cs dòng 136, 140-143 (đăng ký sự kiện viewer).
@@ -83,7 +83,7 @@ Kiểm tra: cargo fmt -p pr-platform-win --check && cargo fmt -p pr-app --check;
 
 **PROMPT Codex G3**
 ```
-Việc: sửa các hàm định dạng thời gian của Recovery (docs/reviews/startup.md H1, L1, L6).
+Việc: sửa các hàm định dạng thời gian của Recovery (startup H1, L1, L6).
 Phạm vi: crates/pr-platform-win/src/shell_startup/locale.rs và crates/pr-platform-win/tests/shell_startup_locale.rs. Cấm sửa file khác.
 Sửa: (1) format_local_general: filetime = ticks - FILETIME_EPOCH_TICKS (pr_core::time), từ chối (Err/None) khi âm; bỏ dòng .checked_div(1).filter(..) vô nghĩa; (2) local_long_time_text: chỉ nhánh "g" dùng TIME_NOSECONDS, nhánh "T" truyền cờ 0 (có giây); (3) percent_one_decimal: lấy mẫu từ NumberFormatInfo tương đương (GetLocaleInfoEx LOCALE_IPOSITIVEPERCENT hoặc tương đương) nếu làm được trong phạm vi; nếu không, ghi TODO có lý do và KHÔNG đổi hành vi.
 Test: ca tất định không phụ thuộc múi giờ máy: tách phần chuyển tick -> SYSTEMTIME ra hàm thuần và kiểm giá trị chính xác (ví dụ tick của 2020-06-15T12:34:56Z phải cho năm 2020, tháng 6, ngày 15, 12:34:56); ca tick âm; bỏ khẳng định contains("20").
@@ -96,7 +96,7 @@ Kiểm tra: cargo fmt -p pr-platform-win --check; cargo clippy -p pr-platform-wi
 
 **PROMPT Codex G4**
 ```
-Việc: sửa GeneralSettingsPage::collect đọc đúng combo (docs/reviews/settings-ui.md H1). Tham chiếu C#: GeneralSettingsPage.cs Collect (state.ViewModeIndex = Context.ComboIndex(_viewMode), tương tự instance mode).
+Việc: sửa GeneralSettingsPage::collect đọc đúng combo (settings-ui H1). Tham chiếu C#: GeneralSettingsPage.cs Collect (state.ViewModeIndex = Context.ComboIndex(_viewMode), tương tự instance mode).
 Phạm vi: crates/pr-platform-win/src/dialogs/settings/pages/general.rs và crates/pr-platform-win/tests/settings_page_general.rs. Cấm sửa file khác.
 Test (viết trước, phải đỏ): round-trip thật: load(state A) -> đổi combo bằng context giả -> collect -> state khác A đúng giá trị đã đổi, cho View mode và Instance mode; tên test mirror C# (method_scenario_expected).
 CẤM: làm yếu test cũ; chỉ kiểm load rồi đặt tên "round trips".
@@ -108,7 +108,7 @@ Kiểm tra: cargo fmt -p pr-platform-win --check; cargo clippy -p pr-platform-wi
 
 **PROMPT Codex G5**
 ```
-Việc: khi executor panic sau khi file có thể đã đi mất, không trả mục về catalog một cách mù quáng (docs/reviews/invariants.md M3).
+Việc: khi executor panic sau khi file có thể đã đi mất, không trả mục về catalog một cách mù quáng (invariants M3).
 Phạm vi: crates/pr-app/src/coordinators/file_actions/actions.rs, crates/pr-app/tests/file_action_core.rs (và fake trong crates/pr-app/tests/file_action_fakes/). Cấm sửa pr-core.
 Sửa: ở nhánh ExecOutcome::Panicked của on_executed, hỏi FileSystem (qua dependency đã có) xem nguồn còn tồn tại không (giống service.rs single_failure S7.5): nếu nguồn không còn, KHÔNG catalog.restore; hiện trạng thái "unverified" (key STATUS_MOVE_UNVERIFIED hoặc tương đương) và không đăng ký Undo; nếu nguồn còn, giữ restore như cũ.
 Test: executor giả di chuyển file rồi panic -> catalog không chứa lại nguồn đã mất; executor giả panic trước khi chạm đĩa -> catalog restore như cũ. Giữ test two_scripted_executor_panics_in_a_row_both_report_boom.
@@ -121,7 +121,7 @@ Kiểm tra: cargo fmt -p pr-app --check; cargo clippy -p pr-app --all-targets --
 
 **PROMPT Codex G6** (Q3 đã chọn kiểm lại, chưa làm Undo; không cần hỏi lại)
 ```
-Việc: trước mỗi recycle trong dọn trùng lặp, kiểm lại danh tính (docs/reviews/invariants.md M1).
+Việc: trước mỗi recycle trong dọn trùng lặp, kiểm lại danh tính (invariants M1).
 Phạm vi: crates/pr-app/src/coordinators/duplicate_cleanup.rs, crates/pr-app/tests/duplicate_cleanup.rs. Cấm sửa file khác.
 Sửa: lưu (size, last_write_utc) của mọi file trong danh sách xoá VÀ của bản được giữ lại lúc băm xong; trong submit_recycle, stat lại (FileSystem) mục sắp xoá và ít nhất một bản giữ lại; nếu bản giữ lại không còn hoặc mục sắp xoá đã đổi size/mtime thì bỏ qua mục đó, thêm vào failures với lý do, không gọi execute.
 Test: batch_recycle_skips_file_whose_keeper_vanished_during_review (fs giả xoá bản giữ trong callback show_batch_review => 0 lần execute, status BatchCanceled hoặc failures); batch_recycle_skips_file_modified_since_hash.
@@ -134,7 +134,7 @@ Kiểm tra: cargo fmt -p pr-app --check; cargo clippy -p pr-app --all-targets --
 
 **PROMPT Codex G7**
 ```
-Việc: sửa chuyển tiếp prompt và độ bền của cổng cửa sổ phụ (docs/reviews/startup.md M1,M2,M3,L3,L4; docs/reviews/dialogs-base.md M1,L1,L2; docs/reviews/w9-contracts.md M1).
+Việc: sửa chuyển tiếp prompt và độ bền của cổng cửa sổ phụ (startup M1,M2,M3,L3,L4; dialogs-base M1,L1,L2; w9-contracts M1).
 Phạm vi: crates/pr-shell/src/composition/adapters.rs, crates/pr-shell/src/startup/secondary_dialogs.rs, crates/pr-shell/src/startup/composition_root.rs, crates/pr-platform-win/src/dialogs/dialog_service.rs; test: crates/pr-shell/tests/composition_adapters.rs (hoặc file hiện có tương ứng), crates/pr-platform-win/tests/dialogs_dialog_service.rs. Cấm sửa pr-app, pr-core.
 Sửa: (1) SharedDialogService và Win32DialogService chuyển đủ prompt_add_external_editor, prompt_default_external_editor, prompt_rename; (2) recovery(): allow_permanent_delete đọc settings_store().current().allow_permanent_delete_without_recycle_bin lúc hỏi, như C# Win32SecondaryWindowPort.ShowRecovery; (3) LazySecondaryPort: không lưu None vĩnh viễn khi đồ thị chưa gắn (cho thử lại), bắt panic của factory (catch_unwind) và trả None như C# Port(); (4) thay panic! trong LazyDecoderFactory::resolve / LazyPrewarmPreviews::start_viewer_preview bằng lỗi có log.
 Test: fake DialogService ghi lại cuộc gọi, khẳng định MỌI phương thức của trait được chuyển (sinh danh sách từ trait, test đỏ nếu thêm phương thức mà quên chuyển); cổng lazy: lần gọi đầu graph chưa gắn -> None, sau khi gắn -> Some; factory panic không lan ra.
@@ -147,7 +147,7 @@ Kiểm tra: cargo fmt -p pr-shell --check && cargo fmt -p pr-platform-win --chec
 
 **PROMPT Codex G8**
 ```
-Việc: thay todo!() ở shell_input/main_window.rs:266 (ReviewCommandType::OpenInDefaultEditor) bằng xử lý an toàn (docs/reviews/main-window-input-overlay-viewing.md M1).
+Việc: thay todo!() ở shell_input/main_window.rs:266 (ReviewCommandType::OpenInDefaultEditor) bằng xử lý an toàn (main-window-input-overlay-viewing M1).
 Phạm vi: crates/pr-platform-win/src/shell_input/main_window.rs và test mới crates/pr-platform-win/tests/shell_input_open_default_editor.rs. Cấm sửa file khác.
 Sửa: gọi dịch vụ editor nếu đã có trait trong pr-core/pr-app; nếu chưa có, ghi log cảnh báo + set_status_text("not available yet") qua sink, KHÔNG panic. Ghi chú TODO trỏ W9-E.
 Test: gán phím tắt tới OpenInDefaultEditor và phát phím: không panic, trạng thái được đặt.
@@ -160,7 +160,7 @@ M1 và M5 thuộc Wave 9, làm theo contract; phần còn lại:
 
 **PROMPT Codex G9**
 ```
-Việc: sửa Settings pages (docs/reviews/settings-ui.md M2, M3, L1, L2, L3, L4).
+Việc: sửa Settings pages (settings-ui M2, M3, L1, L2, L3, L4).
 Phạm vi: crates/pr-platform-win/src/dialogs/settings/pages/{shortcuts,general,performance}.rs, crates/pr-platform-win/src/dialogs/settings/context.rs (chỉ phần texts), test: crates/pr-platform-win/tests/settings_page_{shortcuts,general,performance}.rs. Cấm sửa file khác, cấm đụng pages/files.rs và todo!() của W9.
 Sửa: (M2) truyền SettingsTexts đã bản địa hoá cho actions_for_editor; (M3, L4) bảo vệ vào lại: cờ "đang đặt text" để on_command bỏ qua EN_CHANGE do chính mình đặt, refresh() gọi đúng một lần; (L1) không giữ Ref của presenter qua open_url: lấy URL ra trước; (L2) apply_update_result dùng try_borrow_mut và hẹn lại có giới hạn số lần; (L3) so khoá bằng eq_ignore_case của pr_core::text.
 Test: ngôn ngữ vi + JSON hành động rỗng -> tên hành động tiếng Việt; EN_CHANGE lồng không panic và refresh một lần; borrow lồng trong open_url không panic.
@@ -173,7 +173,7 @@ Kiểm tra: cargo fmt -p pr-platform-win --check; cargo clippy -p pr-platform-wi
 
 **PROMPT Codex G10**
 ```
-Việc: sửa render/painter (docs/reviews/render-painter.md M1, L1, L2, L3).
+Việc: sửa render/painter (render-painter M1, L1, L2, L3).
 Phạm vi: crates/pr-platform-win/src/render/{device/resources.rs,surface.rs,draw_context.rs,image_cache/policy.rs}; test mới/hiện có trong crates/pr-platform-win/tests/render_*.rs. Cấm sửa file khác.
 Sửa: (M1) sau resize lỗi không phải mất thiết bị, begin_draw_context trả lỗi rõ ràng thay vì vẽ lên surface không target; (L1) không giữ borrow_mut của cache qua backend.upload/upload_rows (tách khỏi borrow, upload rồi borrow lại để ghi vào cache); (L2) draw_image_oriented không bỏ lỗi pop_transform: nếu push bị bỏ thì không pop, ngược lại truyền lỗi; (L3) pop_clip chỉ giảm độ sâu khi thực sự pop.
 Test dùng backend giả đã có trong repo: resize lỗi -> begin_draw_context Err; upload gọi lại cache từ trong backend không panic; push_transform lỗi -> không pop; pop_clip khi context None không làm lệch độ sâu.
@@ -186,7 +186,7 @@ Kiểm tra: cargo fmt -p pr-platform-win --check; cargo clippy -p pr-platform-wi
 
 **PROMPT Codex G11**
 ```
-Việc: sửa native dialog base (docs/reviews/native-dialog.md M3, L1, L2, L3, L4; L5 chỉ ghi chú).
+Việc: sửa native dialog base (native-dialog M3, L1, L2, L3, L4; L5 chỉ ghi chú).
 Phạm vi: crates/pr-platform-win/src/dialogs/native/dialog/{modal,result,tooltip,focus,dpi}.rs và test cạnh nó (crates/pr-platform-win/tests/dialogs_native_dialog_*.rs). Cấm sửa file khác.
 Sửa: (M3) bọc closed/on_closed trong catch_unwind khi đang unwind (hoặc không gọi lại khi std::thread::panicking()); (L1) giữ buffer tooltip sống tới khi tooltip đổi: dùng Vec cố định dung lượng tối đa hoặc cấp mới và giữ buffer cũ cho tới lần cập nhật sau; (L2) cleanup đặt modal.message_loop = None; (L3) first_tab_stop bỏ qua WS_DISABLED/không hiển thị; (L4) chỉ xoá font cũ khi font mới tạo thành công.
 Test thuần (không cần desktop) cho L2, L3, L4, M3 bằng seam hiện có; test native để #[ignore] kèm lý do hợp lệ.
@@ -199,7 +199,7 @@ Kiểm tra: cargo fmt -p pr-platform-win --check; cargo clippy -p pr-platform-wi
 
 **PROMPT Codex G12**
 ```
-Việc: hardening cổng INV-4 và báo lỗi journal (docs/reviews/invariants.md L1, L2, L6; L5, L7, L8 chỉ thêm test khoá hành vi).
+Việc: hardening cổng INV-4 và báo lỗi journal (invariants L1, L2, L6; L5, L7, L8 chỉ thêm test khoá hành vi).
 Phạm vi: crates/pr-core/src/file_actions/{service,undo}.rs (chỉ phần end/visibility), crates/pr-shell/src/composition/registry.rs (chỉ đọc), crates/pr-app/src/coordinators/file_actions/actions.rs (chỉ đọc journal_persisted để ghi log), test: crates/pr-core/tests/file_actions_service.rs, file_actions_undo.rs, journal_reconcile.rs, crates/pr-shell/tests/composition_registry*.rs, crates/pr-app/tests/file_action_core.rs. Cấm đổi định dạng journal, cấm đổi hành vi parity C# ngoài những điều liệt kê.
 Sửa: (L1) end() chỉ được gọi qua RAII: đổi thành pub(crate) nếu không có người gọi ngoài crate, nếu có thì giữ và thêm test khoá hành vi; (L2) thêm test composition: try_begin trên file_action_service() làm undo_service.is_busy() true và retry trả core_recovery_busy; (L6) khi FileActionResult.journal_persisted == false, ghi log lỗi với journal_error (không đổi UI).
 Test khoá hành vi: undo_single_recycle_writes_no_journal_line; copy_fails_mid_write_documents_partial_destination (fake FS); recycle_prepared_with_source_missing_documents_committed (journal_reconcile).
@@ -212,7 +212,7 @@ Kiểm tra: cargo fmt -p pr-core --check && cargo fmt -p pr-shell --check && car
 
 **PROMPT Codex G13**
 ```
-Việc: sửa các điểm nhỏ của shell startup (docs/reviews/pr-164.md L1, L5, L6; docs/reviews/startup.md L5).
+Việc: sửa các điểm nhỏ của shell startup (pr-164 L1, L5, L6; startup L5).
 Phạm vi: crates/pr-app/src/startup/{error_log,forwarded_open}.rs, crates/pr-app/src/startup/ (StartupTask), crates/pr-platform-win/src/shell_startup/cloak.rs, test: crates/pr-app/tests/startup_*.rs, crates/pr-platform-win/tests/shell_startup_cloak.rs. Cấm sửa file khác.
 Sửa: (L1) chỉ dựng backtrace khi cấu hình ghi log bật; (L5) forwarded open khi router chưa gắn: xếp hàng giữ lại (giới hạn) hoặc log cảnh báo, không bỏ im lặng; (L6) StartupTask ghi log khi panic/khởi động luồng lỗi; (startup L5) cloak: nếu spawn lỗi thì tự lộ cửa sổ (reveal) ngay.
 Test: mỗi mục một test đỏ trước rồi xanh.
@@ -226,7 +226,7 @@ Kiểm tra: cargo fmt -p pr-app --check && cargo fmt -p pr-platform-win --check;
 
 **PROMPT Codex G14+G15** (hai file tập hợp tách riêng nên một lượt, nhưng hai commit)
 ```
-Việc: (A) docs/reviews/main-window-input-overlay-viewing.md L1..L4; (B) docs/reviews/startup.md L2, L3.
+Việc: (A) main-window-input-overlay-viewing L1..L4; (B) startup L2, L3.
 Phạm vi A: crates/pr-platform-win/src/host/main_window/ (UiLocalPoster, TimerQueue, prefetch, FrameLog) và test cạnh. Phạm vi B: crates/pr-shell/src/composition/registry.rs và crates/pr-shell/tests/composition_registry*.rs. Cấm sửa file khác. L5 của b4 giữ nguyên (tương đương C#).
 Sửa A: UiLocalPoster thêm PhantomData<*const ()> để !Send; TimerQueue bọc callback bằng catch_unwind và log lỗi tạo luồng; prefetch dùng một luồng dùng chung thay vì một luồng mỗi yêu cầu; FrameLog đệm trong bộ nhớ và ghi ở luồng nền.
 Sửa B: giữ Weak thay vì Arc trong closure của preload_scheduler_factory/decoder_decorator; không lưu lỗi tạm trong OnceLock (thử lại lần sau).
@@ -240,7 +240,7 @@ Kiểm tra: cargo fmt -p pr-platform-win --check && cargo fmt -p pr-shell --chec
 
 **PROMPT Codex G16**
 ```
-Việc: sửa tools/autopilot theo docs/reviews/autopilot.md (H1, M1..M7, L1..L11).
+Việc: sửa tools/autopilot theo autopilot (H1, M1..M7, L1..L11).
 Phạm vi: tools/autopilot/{claim.sh,codex-gate.sh,codex-pipeline.sh,codex-pack.sh,codex-run.sh,codex-usage.sh,status.sh,unit-pr.sh,lib/codex-lib.py,lib/fmtcheck.sh,test/pipeline-selftest.sh}. Cấm sửa mã Rust và tài liệu khác.
 Ưu tiên: H1 (git fetch --prune '+refs/claims/*:refs/claims/*' hoặc xoá ref cục bộ không còn trên origin), M4 (git log -F --grep với neo "(unit)" hoặc so tên unit chính xác), M1/M2/M3 (sửa thuật toán, xem kịch bản trong báo cáo), M5/M6/M7 (trap, pid file ghi nguyên tử, dọn worktree), rồi L.
 Test: mỗi sửa có một ca trong test/pipeline-selftest.sh (script phải chạy được trên bash của Git for Windows và Linux; không dùng lệnh chỉ có ở một nền).
@@ -254,7 +254,7 @@ Q7 đã chốt ở P-52: đề xuất job native nightly ở docs/drafts trướ
 
 **PROMPT Codex G17** (mỗi crate một lượt; ví dụ cho pr-platform-win, thay phạm vi cho crate khác)
 ```
-Việc: biến test giả/ignore stale thành test thật (docs/reviews/test-quality.md M2, M3, M4, L1..L3 + docs/reviews/test-strengthening-plan.md mục crate đang làm).
+Việc: biến test giả/ignore stale thành test thật (test-quality M2, M3, M4, L1..L3 + test-strengthening-plan mục crate đang làm).
 Phạm vi: chỉ các file test trong crates/<crate>/tests/ (và fixture tests/common/); cấm sửa src/. Nếu một test lộ lỗi sản phẩm thật: giữ nguyên assertion, ghi kết quả đỏ và giao chủ sở hữu sửa trong PR riêng; không thêm ignore để làm xanh.
 Với mỗi mục: bỏ #[ignore] khi lý do đã hết hiệu lực; test đạt giả khi thiếu env phải panic/fail (hoặc #[ignore] với lý do native/slow hợp lệ), không return sớm im lặng; test tên "so khớp" phải so giá trị chính xác (lấy từ golden hoặc từ test C# trong báo cáo).
 CẤM: làm yếu bất kỳ khẳng định nào; xoá test; thêm sleep/poll cố định.
@@ -266,7 +266,7 @@ Kiểm tra: cargo fmt -p <crate> --check; cargo clippy -p <crate> --all-targets 
 
 **PROMPT Codex G18**
 ```
-Việc: viết test thật cho golden và startup của #164 (docs/reviews/pr-164.md M1, M2, M3, L2, L3, L4).
+Việc: viết test thật cho golden và startup của #164 (pr-164 M1, M2, M3, L2, L3, L4).
 Phạm vi: crates/pr-app/tests/startup_error_log.rs, startup_launch.rs, startup_forwarded_open.rs; crates/pr-platform-win/tests/shell_startup_cloak.rs, shell_startup_placement.rs, shell_startup_dpi.rs (mới). Cấm sửa src/ và tests/golden-inputs/.
 Việc: đọc 4 golden (shell-launch, shell-error-log, startup-cloak, shell-show-command) và so từng ca với kết quả thật, theo contract W8-17a/17b ("every golden case is compared"); thêm shell_startup_dpi.rs cho ensure_per_monitor_v2 qua seam (NativeDpiAwareness giả); thêm assert thật cho 4 test forwarded-open rỗng; test cắt 300 đơn vị UTF-16 với cặp surrogate ở biên.
 Kiểm tra mutation tay (không cần cargo-mutants): đổi get(..19) thành get(..10) ở error_log.rs:121 trên bản nháp local phải làm một test đỏ (rồi hoàn tác; KHÔNG commit thay đổi src).
@@ -279,7 +279,7 @@ Kiểm tra: cargo fmt -p pr-app --check && cargo fmt -p pr-platform-win --check;
 
 **PROMPT Codex G19**
 ```
-Việc: thêm test INV còn thiếu (docs/reviews/invariants.md §5 + docs/reviews/test-strengthening-plan.md mục pr-core, pr-app).
+Việc: thêm test INV còn thiếu (invariants §5 + test-strengthening-plan mục pr-core, pr-app).
 Phạm vi: crates/pr-core/tests/{file_actions_journal,file_actions_service,file_actions_matrix}.rs, crates/pr-app/tests/{file_action_core,duplicate_cleanup}.rs. Cấm sửa src/.
 Test: (1) kiểm đúng open_append(durable) và thứ tự write/flush; stream fake không phải File chỉ plain flush ngay cả PowerLossSafe (journal.rs:675-684), không bịa mô hình fake chứng minh fsync. Mô hình mất cache phải khai báo riêng write-through và volatile/stable storage; đối chiếu test native hiện có, không nhận đó là thử mất điện; (2) Move chéo ổ lỗi nửa chừng bằng fake FS: nguồn còn, đích đầy đủ -> Failed, hành vi hiện tại được khoá; (3) các test tp-pr-core/tp-pr-app trong test-strengthening-plan, mỗi test mirror tên C# ghi trong kế hoạch.
 Nếu test lộ lỗi: giữ assertion và ghi kết quả đỏ cùng mã báo cáo; không thêm ignore để làm xanh.
@@ -293,7 +293,7 @@ Kiểm tra: cargo fmt -p pr-core --check && cargo fmt -p pr-app --check; cargo c
 
 **PROMPT Codex G20**
 ```
-Việc: port StalePreviewOverwriteTests (17 test C#) và test Rename theo docs/reviews/test-strengthening-plan.md (mục pr-app, pr-core, W9-R2/R4/R5).
+Việc: port StalePreviewOverwriteTests (17 test C#) và test Rename theo test-strengthening-plan (mục pr-app, pr-core, W9-R2/R4/R5).
 Phạm vi: crates/pr-app/tests/presenter_stale_preview_overwrite.rs (mới), crates/pr-core/tests/file_actions_rename_*.rs (mới, #[ignore = "pending W9-Rn"] CHỈ khi hàm vẫn todo!()). Cấm sửa src/.
 Nguồn: tests/PhotoReview.App.Shared.Tests/... StalePreviewOverwriteTests ở C# baseline 7eaee2a2 (grep tên trong kho C#, không đoán).
 CẤM: làm yếu test; bỏ ca khỏi danh sách 17.
@@ -301,12 +301,12 @@ Kiểm tra: cargo fmt -p pr-app --check && cargo fmt -p pr-core --check; cargo c
 ```
 
 ### G21 tài liệu: contract W9 (đã sửa một phần trong #207/#216)
-- w9-contracts H1 (nội dung "Rust đang có/thiếu gì" lỗi thời sau #182; bảng Survey của `docs/WAVE-9-PLAN-edt.md` chưa sửa), L6 (E5 mục 5), L7 (chữ ký stub khác contract), L8 (trạng thái "staged" oracle R1), L9, L10 (thay đổi test C# không có đơn vị chủ), L11. Phần đã sửa nằm trong PR #207.
+- w9-contracts H1 (nội dung "Rust đang có/thiếu gì" lỗi thời sau #182; bảng Survey của `WAVE-9-PLAN-edt` chưa sửa), L6 (E5 mục 5), L7 (chữ ký stub khác contract), L8 (trạng thái "staged" oracle R1), L9, L10 (thay đổi test C# không có đơn vị chủ), L11. Phần đã sửa nằm trong PR #207.
 
 **PROMPT Codex G21**
 ```
-Việc: sửa tài liệu Wave 9 còn lại (docs/reviews/w9-contracts.md H1, L6..L10).
-Phạm vi: contracts/W9-*.md, docs/WAVE-9-PLAN-edt.md, docs/WAVE-9-PLAN-ren.md, docs/WAVE-9-PLAN.md. Cấm sửa mã.
+Việc: sửa tài liệu Wave 9 còn lại (w9-contracts H1, L6..L10).
+Phạm vi: contracts/W9-*.md, WAVE-9-PLAN-edt, WAVE-9-PLAN-ren, WAVE-9-PLAN. Cấm sửa mã.
 Sửa: cập nhật bảng Survey và các câu "thiếu" theo master hiện tại (grep crates/ để chứng minh từng câu); sửa chữ ký stub theo mã; gán đơn vị chủ cho thay đổi test C# nêu ở L10; mỗi sửa ghi bằng chứng (file:dòng) trong mô tả commit.
 CẤM: bịa dòng/tên; sửa phần "cần quyết định" (G24).
 Kiểm tra: git grep -n -I '^<<<<<<<' ; file UTF-8 không BOM, LF; không chạy cargo.
@@ -317,7 +317,7 @@ Kiểm tra: git grep -n -I '^<<<<<<<' ; file UTF-8 không BOM, LF; không chạy
 
 **PROMPT Codex G22**
 ```
-Việc: làm PARITY.md trung thực (docs/reviews/pr-164.md M4, docs/reviews/pr-203.md M2).
+Việc: làm PARITY.md trung thực (pr-164 M4, pr-203 M2).
 Phạm vi: docs/PARITY.md (chỉ các hàng W8-17a/17b/17c và W8-13h..13k), task_on_progress.md (thêm một mục mới theo ngày, không sửa mục máy khác). Cấm sửa mã.
 Sửa: trạng thái W8-17a/17b/17c theo mã thực tế trên master (grep crates/ chứng minh); hàng 13h..13k: bỏ mâu thuẫn trong ô, ghi rõ lỗi vòng tham chiếu cửa sổ chính và nhóm G1 là chủ.
 Kiểm tra: không có dấu xung đột; UTF-8 không BOM; không chạy cargo.
@@ -361,8 +361,8 @@ Nguồn duy nhất: `invariants H1` (#212). Không gộp với G6: G6 là lựa 
 
 **PROMPT Codex G25**
 ```
-Việc: chặn RecoveryRetryService xoá/recycle file thay thế sau Prepared (docs/reviews/invariants.md H1).
-Đọc: AGENTS.md, contracts/W3-06.md, docs/reviews/invariants.md §6 và C# RecoveryRetryService.cs tại 7eaee2a2. Kiểm đường contract thật bằng rg --files; không đoán API.
+Việc: chặn RecoveryRetryService xoá/recycle file thay thế sau Prepared (invariants H1).
+Đọc: AGENTS.md, contracts/W3-06.md, invariants §6 và C# RecoveryRetryService.cs tại 7eaee2a2. Kiểm đường contract thật bằng rg --files; không đoán API.
 Phạm vi được sửa: crates/pr-core/src/file_actions/recovery_retry.rs, crates/pr-core/tests/recovery_retry.rs, crates/pr-core/tests/recovery_retry_support/mod.rs; docs/adr/ (một ADR mới cho khác biệt an toàn), docs/PARITY.md (chỉ hàng recovery retry), task_on_progress.md. Không sửa adapter native hay file khác.
 Trước mutation mỗi member Recycle non-undo: re-stat qua try_get_file_stat, so size và last_write_utc với member journal; thiếu/đổi/lỗi => Failed, không gọi bin cho member đó. Giữ guard loại ổ và chính sách permanent-delete hiện tại; không tự rollback member đã xong. Kiểm cả sau append Prepared và khi member trước đang chạy. ADR phải nói re-stat thu hẹp khoảng race, không khoá nguyên tử tiến trình ngoài; quyết định sản phẩm/parity phải được ghi rõ, không tự coi khác biệt là parity.
 Test đỏ trước: fake journal append hook thay B sau Prepared (khác size, rồi cùng size khác mtime); fake bin xử lý A rồi thay B. Assert B bytes nguyên vẹn, không có delete_permanently/send_to_recycle_bin(B), journal Failed và lỗi SourceChanged. Ca size/mtime không đổi vẫn xử lý đúng. Dùng fake bin toàn bộ, không native bin.
@@ -387,7 +387,7 @@ Kiểm tra: cargo fmt -p pr-core --check; cargo clippy -p pr-core --all-targets 
 Cập nhật TEST-PLAN 2026-10-23: core T13 là test của G25, không tính thành lỗi mới; core T14 là durability-order (không chứng minh mất điện). Kế hoạch còn 81 mục/12 crate sau khi tách perf T3 chờ oracle, xem phần tái kiểm trong test-strengthening-plan.md. Số PR được ghi khi mở; không coi đây là kết quả chạy test.
 ## 6. Review storage bổ sung (Rust 809759d, C# 7eaee2a2)
 
-**Mọi phát hiện: suy luận từ mã, chưa chạy thử.** Nguồn mới: `docs/reviews/invariants-storage.md`, 0 cao / 3 trung bình / 1 thấp. Bảng tổng có 29 nhóm sau khi thêm G26..G29; không cộng các assertion còn thiếu thành lỗi production độc lập. Không thay đổi 81 mục của kế hoạch test trước: các test dưới đây là đề xuất của review mới, được tách mã để không tính trùng.
+**Mọi phát hiện: suy luận từ mã, chưa chạy thử.** Nguồn mới: `invariants-storage`, 0 cao / 3 trung bình / 1 thấp. Bảng tổng có 29 nhóm sau khi thêm G26..G29; không cộng các assertion còn thiếu thành lỗi production độc lập. Không thay đổi 81 mục của kế hoạch test trước: các test dưới đây là đề xuất của review mới, được tách mã để không tính trùng.
 
 ### G26: publication của hai persist worker (trung bình)
 
@@ -395,7 +395,7 @@ M1 khác với G25 permanent-delete: chỉ ghi file cache, cùng path/key, epoch
 
 **PROMPT Codex G26**
 ```
-Đọc docs/reviews/invariants-storage.md M1, contracts/W4-14c.md và W4-08a.md, C# PreviewImageService.cs tại 7eaee2a2.
+Đọc invariants-storage M1, contracts/W4-14c.md và W4-08a.md, C# PreviewImageService.cs tại 7eaee2a2.
 Claim W4-14c theo máy sở hữu. File được phép: crates/pr-imaging/src/service/disk.rs (logic + inline test riêng unit), crates/pr-imaging/src/cache/atomic_file.rs chỉ nếu cần seam publish; docs/adr/ (ADR cho thay đổi concurrency khác oracle), docs/PARITY.md chỉ hàng W4-14c, task_on_progress.md. Không đổi format/key/cache API công khai nếu chưa cần.
 Viết test đỏ: codec A chặn trước rename, clear epoch, B ghi cùng K với payload phân biệt và hoàn tất, nhả A. Assert bytes decode cuối là B, không chỉ file exists; mọi gate được nhả khi unwind và có timeout ngoài, không sleep. Giữ nguyên test stale_worker_cleanup_after_newer_worker_wrote_same_path_keeps_newer_file và các test owner table.
 Sửa quyền publication theo epoch/newest writer; không sửa bằng cách xoá mọi file của epoch mới khi A stale. Không giữ global lifecycle mutex qua encode/I/O dài làm chặn Clear Cache; chứng minh lock order nếu thêm khoá per-path. C# có cùng rủi ro, ghi ADR/parity theo quy tắc repo trước khi gọi đây là fix tương đương hoàn toàn.
@@ -409,7 +409,7 @@ M2 là chính sách C# đã có, không phải lý do xoá test `save_when_backu
 
 **PROMPT Codex G27 (chuẩn bị characterization; fix sau quyết định/ADR)**
 ```
-Nguồn: docs/reviews/invariants-storage.md M2; C# SettingsStore.cs Persist/BackupNewerConfig tại 7eaee2a2; contracts/W2-03.md.
+Nguồn: invariants-storage M2; C# SettingsStore.cs Persist/BackupNewerConfig tại 7eaee2a2; contracts/W2-03.md.
 File được phép: crates/pr-core/tests/settings_store.rs cho test characterization; docs/adr/ cho quyết định sản phẩm và task_on_progress.md. Khi quyết định cho thay behavior mới thêm crates/pr-core/src/settings/store.rs và hàng PARITY W2-03. Không sửa trước quyết định để làm test cũ xanh giả.
 Ca 1: config version>4 có FutureField, Copy backup lỗi nhưng WriteAtomic thành công: đo rõ file/backup/call log và hành vi hiện tại. Ca 2: Copy + WriteAtomic đều lỗi Save1, hết lỗi Save2: ghi thứ tự, số Copy và bytes backup, chứng minh flag newer không được mất trước khi downgrade thực sự xong theo chính sách được chọn. Dùng fake FS, không khoá config người dùng thật. Nguồn trực tiếp test cũ Save_WhenBackupFails_StillWritesTheConfig; không bịa test C# cho ca hai bước mới.
 CẤM làm yếu/xoá/ignore test parity hiện có; không giữ unknown fields bằng cách silently thay schema. Ghi lựa chọn và ADR/Different nếu khác C#.
@@ -422,7 +422,7 @@ L1 nằm ở log chẩn đoán, không phải operations journal; không gộp v
 
 **PROMPT Codex G28**
 ```
-Đọc docs/reviews/invariants-storage.md L1, contracts/W2-16.md, C# FileLog.cs 250-305 tại 7eaee2a2.
+Đọc invariants-storage L1, contracts/W2-16.md, C# FileLog.cs 250-305 tại 7eaee2a2.
 File được phép: crates/pr-core/src/diagnostics/file_log.rs, crates/pr-core/tests/diagnostics_file_log.rs, test helper riêng diagnostics_file_log_write_fixture.rs trong tests/common nếu cần; docs/PARITY.md chỉ W2-16 và task_on_progress.md. Không sửa journal/file actions.
 Thêm scripted Write seam: write nhận hết A + nửa B, lỗi write tiếp và retry, rồi drain sau thành công. Kiểm bytes/log records, A đúng một lần theo chính sách chosen; thêm ca flush lỗi hai lần sau khi bytes đã tới sink. Không mô phỏng chỉ bằng panic BeforeEntryWrittenHook (đó là staging failure, test hiện có đã phủ). Giữ test partial_batch_failure_does_not_duplicate_flushed_entries.
 Nếu best-effort log không thể exactly-once qua reopen/crash, ghi đúng giới hạn và chỉ sửa lời hứa quá rộng; không tự yêu cầu fsync cho mọi dòng log trên đường review nhanh. Không làm đầy đĩa thật, không sleep.
@@ -436,7 +436,7 @@ M3 gồm thứ tự kiểm size/header và phân loại io::ErrorKind::OutOfMemo
 
 **PROMPT Codex G29**
 ```
-Đọc docs/reviews/invariants-storage.md M3, contracts/W4-08b.md và C# PreviewCacheFile.cs Read tại 7eaee2a2.
+Đọc invariants-storage M3, contracts/W4-08b.md và C# PreviewCacheFile.cs Read tại 7eaee2a2.
 File được phép: crates/pr-imaging/src/cache/preview_file.rs, crates/pr-imaging/tests/cache_preview_file.rs, fixture cache_preview_file_read_fixture.rs riêng unit trong tests/common nếu cần; contracts/W4-08b.md (chỉ làm rõ guard), docs/PARITY.md chỉ W4-08b, task_on_progress.md. Không đổi format v6/v7 hay codec khác.
 Thêm seam/helper kiểm total length + prefix trước cấp phát lớn: payload i32::MAX+1 => InvalidData đúng thông điệp C#, 0 decode và không yêu cầu buffer toàn file; bad magic + huge length => InvalidData sau prefix. Đường allocation dùng fallible allocation, map OOM thành PreviewCacheError::OutOfMemory, không Io/corrupt; test chuyển io::ErrorKind::OutOfMemory cũng không bị is_cache_entry_failure phân loại hỏng. Chưa có yêu cầu sản phẩm cho một cap tuỳ ý nhỏ hơn giới hạn oracle; đừng bịa cap mới để test pass.
 Giữ một file open và read sequential, stream/handle drop trước return kể cả lỗi. Giữ golden/read/write round-trip v6/v7, fallback Canceled/OOM giữ cache entry; corrupt header/payload mới được xoá theo contract. Test dùng fake stream/counter hoặc helper pure, KHÔNG tạo file GiB hoặc cố OOM allocator thật.
@@ -446,20 +446,20 @@ Kiểm: cargo fmt -p pr-imaging --check; cargo clippy -p pr-imaging --all-target
 
 ## Bổ sung REVIEW-RECOVERY-FLOW (2026-10-23)
 
-G17 (thêm test, mức trung bình, chủ W8-10g) nhận thêm recovery-flow M1: test result_for_a_cleared_row_still_counts_progress không so check theo Id sau dismiss. Không tạo nhóm trùng. Phạm vi, phản ví dụ và PROMPT với lệnh fmt/clippy/test pr-app: [recovery-flow.md](recovery-flow.md). Không thêm lỗi production; G25/G7/G3 giữ mã cũ. Suy luận từ mã, chưa chạy thử.
+G17 (thêm test, mức trung bình, chủ W8-10g) nhận thêm recovery-flow M1: test result_for_a_cleared_row_still_counts_progress không so check theo Id sau dismiss. Không tạo nhóm trùng. Phạm vi, phản ví dụ và PROMPT với lệnh fmt/clippy/test pr-app: recovery-flow.md. Không thêm lỗi production; G25/G7/G3 giữ mã cũ. Suy luận từ mã, chưa chạy thử.
 
 ## Bổ sung REVIEW-HOST-DISPATCHER (2026-10-23)
 
-G11 nhận thêm host-dispatcher M1 (trung bình, W8-13c/18h..18k): filtered message có thể giữ pending panic tới message khác hoặc qua WM_QUIT. Không tạo nhóm trùng với native-dialog; ghi rõ C# cùng khoảng hở, thay đổi cần quyết định parity/ADR. [host-dispatcher.md](host-dispatcher.md) có kịch bản, test seam và PROMPT cùng lệnh kiểm tra pr-platform-win. Suy luận từ mã, chưa chạy thử.
+G11 nhận thêm host-dispatcher M1 (trung bình, W8-13c/18h..18k): filtered message có thể giữ pending panic tới message khác hoặc qua WM_QUIT. Không tạo nhóm trùng với native-dialog; ghi rõ C# cùng khoảng hở, thay đổi cần quyết định parity/ADR. host-dispatcher.md có kịch bản, test seam và PROMPT cùng lệnh kiểm tra pr-platform-win. Suy luận từ mã, chưa chạy thử.
 
 ## Bổ sung REVIEW-RECYCLE-POLICY (2026-10-23)
 
 | Nhóm | Nguồn | Mức | Rủi ro | Chủ | Loại |
 |---|---|---|---|---|---|
-| G30 Kiểm output của lần registry read thứ hai | recycle-policy M1 | trung bình | D/B (fail-closed, chưa chứng minh mất file) | W6-02b | ĐÃ ĐÓNG: sửa ở PR #532, test kiểm lại 2026-11-03 ([G30](G30-RECYCLE-REGISTRY-TESTS-2026-11-03.md)) |
-| G31 Nối restore verb helper vào adapter | recycle-policy L1 | thấp | B/T | W6-02d/e | tích hợp hoặc ADR, giữ Partial; kiểm lại 2026-11-03: helper vẫn chưa nối, quyết định ở P-160 ([G31](G31-RESTORE-VERB-2026-11-03.md)) |
+| G30 Kiểm output của lần registry read thứ hai | recycle-policy M1 | trung bình | D/B (fail-closed, chưa chứng minh mất file) | W6-02b | ĐÃ ĐÓNG: sửa ở PR #532, test kiểm lại 2026-11-03 (G30) |
+| G31 Nối restore verb helper vào adapter | recycle-policy L1 | thấp | B/T | W6-02d/e | tích hợp hoặc ADR, giữ Partial; kiểm lại 2026-11-03: helper vẫn chưa nối, quyết định ở P-160 (G31) |
 
-Bằng chứng, kịch bản và hai PROMPT có phạm vi/lệnh kiểm tra: [recycle-policy.md](recycle-policy.md). Không gộp với G25 (fingerprint nguồn) hoặc G12 (journal/Undo), không đếm lại test ignored của G17. Suy luận từ mã, chưa chạy thử.
+Bằng chứng, kịch bản và hai PROMPT có phạm vi/lệnh kiểm tra: recycle-policy.md. Không gộp với G25 (fingerprint nguồn) hoặc G12 (journal/Undo), không đếm lại test ignored của G17. Suy luận từ mã, chưa chạy thử.
 
 ## Trạng thái xử lý tại master b5d1327 (2026-10-23)
 
@@ -490,39 +490,39 @@ Written in English. The rows above are the 2026-10-23 snapshot; this table is th
 
 | Group | State on 2026-11-03 | Evidence / decision |
 |---|---|---|
-| G1 | Already fixed on master (b4 H1 by P-69/#544, H2 by `SharedViewerAdapter`, pr-203 M2 green 2026-11-01); only native ignored tests guard H1 | [G1-G14](G1-G14-2026-11-03.md), PR #612 |
-| G2 | H3 (1) presenter/zoom-detail already fixed; H3 (2) HUD refresh done by P-310 (view-model level; native check not run) | [G2](G2-2026-11-03.md) PR #621, [D1-IMPL](D1-IMPL-2026-11-03.md) PR #624 |
-| G3 | L6 (percent text) is P-92 A, PR #627 merged (2026-11-11); H1/L1 not re-checked in this round, see [ST-BACKLOG-NOW](ST-BACKLOG-NOW-2026-11-01.md) | P-92 |
-| G4 | Already fixed (`collect` reads the View/Instance combos); closed | [G4-G9](G4-G9-2026-11-03.md), PR #620 |
-| G5 | Closed (#462); the "outcome unknown" text is P-330, CLOSED 2026-11-06 (C# #539 `5e5a9ce5`, Rust #671) | [G5-G6-G12](G5-G6-G12-2026-11-03.md) PR #613, [D6-IMPL](D6-IMPL-2026-11-03.md) PR #629 |
-| G6 | Closed (D2, #610); D2 pre-check for modified keepers restored as a Rust-only extra by P-191 | PR #613, [D3-IMPL](D3-IMPL-2026-11-03.md) PR #626 |
-| G7 | startup M2, M3, L4 and dialogs-base M1 closed; startup M1 = P-340 and dialogs-base L1/L2 = P-341 done | [G7-G15](G7-G15-2026-11-03.md) PR #614, [E3-IMPL](E3-IMPL-2026-11-03.md) PR #635 |
+| G1 | Already fixed on master (b4 H1 by P-69/#544, H2 by `SharedViewerAdapter`, pr-203 M2 green 2026-11-01); only native ignored tests guard H1 | G1-G14, PR #612 |
+| G2 | H3 (1) presenter/zoom-detail already fixed; H3 (2) HUD refresh done by P-310 (view-model level; native check not run) | G2 PR #621, D1-IMPL PR #624 |
+| G3 | L6 (percent text) is P-92 A, PR #627 merged (2026-11-11); H1/L1 not re-checked in this round, see ST-BACKLOG-NOW | P-92 |
+| G4 | Already fixed (`collect` reads the View/Instance combos); closed | G4-G9, PR #620 |
+| G5 | Closed (#462); the "outcome unknown" text is P-330, CLOSED 2026-11-06 (C# #539 `5e5a9ce5`, Rust #671) | G5-G6-G12 PR #613, D6-IMPL PR #629 |
+| G6 | Closed (D2, #610); D2 pre-check for modified keepers restored as a Rust-only extra by P-191 | PR #613, D3-IMPL PR #626 |
+| G7 | startup M2, M3, L4 and dialogs-base M1 closed; startup M1 = P-340 and dialogs-base L1/L2 = P-341 done | G7-G15 PR #614, E3-IMPL PR #635 |
 | G8 | Closed | PR #614 |
-| G9 | M1 fixed in code (W9-E4) and covered by 7 tests; M2 fixed (#536); L1 fixed; M3/L4 = P-320 done; L3 = P-322 done; L2 = P-321 (PR #628, merged 2026-11-11) | [G4-G9](G4-G9-2026-11-03.md), [E2-IMPL](E2-IMPL-2026-11-03.md) PR #634 |
-| G10 | M1 = P-311 (CLOSED 2026-11-06, option A: keep Rust identical to C#); L1 = P-312, L2 and L3 = P-313 done | [G2](G2-2026-11-03.md), [E1-IMPL](E1-IMPL-2026-11-03.md) PR #633 |
-| G11 | M3, L3, L4 closed by #539 (P-67); L1, L2, L5 stay as deliberate C# parity with no observable effect | [G11](G11-2026-11-03.md), PR #615 |
-| G12 | L1 (P-71 C), L2, L5, L6, L7, L8 closed or locked by tests; L3 and L4 stay with Q2 and two-drive native tests; L8 became P-331 (CLOSED 2026-11-06: Rust PR #630 and #671, C# #540 `f57061ef`, matches baseline `5e5a9ce5`) | [G5-G6-G12](G5-G6-G12-2026-11-03.md), [D7-IMPL](D7-IMPL-2026-11-03.md) |
-| G13 | pr-164 L1, L5 closed; L6 = P-343 and startup L5 = P-342 done | [G7-G15](G7-G15-2026-11-03.md), PR #635 |
-| G14 | L1, L2, L5 closed; L3 = P-74 C done (PR #625); L4 = P-301 done (PR #632, deviation from C# `AutoFlush`); spawn-error log = P-300 done | [G1-G14](G1-G14-2026-11-03.md), [D2-IMPL](D2-IMPL-2026-11-03.md), [D9-IMPL](D9-IMPL-2026-11-03.md), [E1-IMPL](E1-IMPL-2026-11-03.md) |
-| G15 | L2, L3 closed; L6 (percent text) = P-92 A, PR #627 merged (2026-11-11) | [G7-G15](G7-G15-2026-11-03.md) |
-| G16 | H1, M1..M3, L3, L7..L9 fixed; M4 gc = P-89 A done, L1 = P-88 A done, L2 = P-360 B, L6 = P-361 B (kept and documented); L5, L10, L11 still open | [G16-G22-G23](G16-G22-G23-2026-11-03.md) PR #616, [F1-IMPL](F1-IMPL-2026-11-03.md) PR #622 |
-| G17 | M2 and M3 closed, M4 partly; M1 CI coverage: P-86 A WIC trial in the nightly (one night must confirm), P-370 reason-prefix rule done, per-family owners for the 1272 ignored tests drafted 2026-11-10 as an unconfirmed proposal ([G17-IGNORED-TESTS section 8](G17-IGNORED-TESTS-2026-11-03.md)); P-371 deferred; P-372..P-374 done | [G17-G19](G17-G19-2026-11-03.md) PR #617, [F1-IMPL](F1-IMPL-2026-11-03.md), [F2-IMPL](F2-IMPL-2026-11-03.md) PR #623 |
-| G18 | M1..M3 closed earlier; L2..L4 covered by new tests; the spawn-failure branch (P-170) done by PR #635 | [G18](G18-PR164-TESTS-2026-11-03.md), [E3-IMPL](E3-IMPL-2026-11-03.md) |
-| G19 | All of M1..M3, L1, L2, L4, L5, L7, L8, H1 covered by tests on master; L3 and L6 need a product decision; no test left to add | [G17-G19](G17-G19-2026-11-03.md) |
-| G20 | 115 of 115 C# Rename test names already have a Rust twin | [G20](G20-RENAME-TESTS-2026-11-03.md) |
-| G21 | Closed | [G21](G21-W9-CONTRACTS-2026-11-03.md) |
-| G22 | Closed (X-startup rows Ported, X-main-window-frame annotated); the PR #164 body was edited on GitHub by the lead (P-362), nothing in the repo | [G16-G22-G23](G16-G22-G23-2026-11-03.md) |
-| G23 | Closed: P-363 and P-365 done (PR #623), P-364 was already done by #617 | [F2-IMPL](F2-IMPL-2026-11-03.md) |
+| G9 | M1 fixed in code (W9-E4) and covered by 7 tests; M2 fixed (#536); L1 fixed; M3/L4 = P-320 done; L3 = P-322 done; L2 = P-321 (PR #628, merged 2026-11-11) | G4-G9, E2-IMPL PR #634 |
+| G10 | M1 = P-311 (CLOSED 2026-11-06, option A: keep Rust identical to C#); L1 = P-312, L2 and L3 = P-313 done | G2, E1-IMPL PR #633 |
+| G11 | M3, L3, L4 closed by #539 (P-67); L1, L2, L5 stay as deliberate C# parity with no observable effect | G11, PR #615 |
+| G12 | L1 (P-71 C), L2, L5, L6, L7, L8 closed or locked by tests; L3 and L4 stay with Q2 and two-drive native tests; L8 became P-331 (CLOSED 2026-11-06: Rust PR #630 and #671, C# #540 `f57061ef`, matches baseline `5e5a9ce5`) | G5-G6-G12, D7-IMPL |
+| G13 | pr-164 L1, L5 closed; L6 = P-343 and startup L5 = P-342 done | G7-G15, PR #635 |
+| G14 | L1, L2, L5 closed; L3 = P-74 C done (PR #625); L4 = P-301 done (PR #632, deviation from C# `AutoFlush`); spawn-error log = P-300 done | G1-G14, D2-IMPL, D9-IMPL, E1-IMPL |
+| G15 | L2, L3 closed; L6 (percent text) = P-92 A, PR #627 merged (2026-11-11) | G7-G15 |
+| G16 | H1, M1..M3, L3, L7..L9 fixed; M4 gc = P-89 A done, L1 = P-88 A done, L2 = P-360 B, L6 = P-361 B (kept and documented); L5, L10, L11 still open | G16-G22-G23 PR #616, F1-IMPL PR #622 |
+| G17 | M2 and M3 closed, M4 partly; M1 CI coverage: P-86 A WIC trial in the nightly (one night must confirm), P-370 reason-prefix rule done, per-family owners for the 1272 ignored tests drafted 2026-11-10 as an unconfirmed proposal (G17-IGNORED-TESTS section 8); P-371 deferred; P-372..P-374 done | G17-G19 PR #617, F1-IMPL, F2-IMPL PR #623 |
+| G18 | M1..M3 closed earlier; L2..L4 covered by new tests; the spawn-failure branch (P-170) done by PR #635 | G18, E3-IMPL |
+| G19 | All of M1..M3, L1, L2, L4, L5, L7, L8, H1 covered by tests on master; L3 and L6 need a product decision; no test left to add | G17-G19 |
+| G20 | 115 of 115 C# Rename test names already have a Rust twin | G20 |
+| G21 | Closed | G21 |
+| G22 | Closed (X-startup rows Ported, X-main-window-frame annotated); the PR #164 body was edited on GitHub by the lead (P-362), nothing in the repo | G16-G22-G23 |
+| G23 | Closed: P-363 and P-365 done (PR #623), P-364 was already done by #617 | F2-IMPL |
 | G24 | Q1..Q8 decided (P-52) | unchanged |
 | G25 | Closed (PR #448) | unchanged |
-| G26 | Fixed in #474 (DV-9); one newer-claim gate test added | [G26-G27](G26-G27-2026-11-03.md) PR #618 |
-| G27 | The re-check reports it fixed by P-66 option A (PR #530, [ADR](../adr/ADR-D-2026-11-03-settings-backup-failure.md)); the lead keeps it as an owner decision, so it is not marked closed here | [G26-G27](G26-G27-2026-11-03.md) |
-| G28 | Seam tests added; the duplication across drains is P-140: CLOSED 2026-11-06, option B (best-effort stays) | [G28](G28-LOG-SHORT-WRITE-2026-11-03.md) |
-| G29 | Size check fixed in #474; the read-time `OutOfMemory` classification = P-150 A done (PR #631, deviation from C#) | [G29](G29-CACHE-READ-2026-11-03.md), [D8-IMPL](D8-IMPL-2026-11-03.md) |
-| G30 | Closed (#532) | [G30](G30-RECYCLE-REGISTRY-TESTS-2026-11-03.md) |
-| G31 | P-160 closed as option C: leave as is, the helper stays unwired and the PARITY row stays Partial | [G31](G31-RESTORE-VERB-2026-11-03.md) |
+| G26 | Fixed in #474 (DV-9); one newer-claim gate test added | G26-G27 PR #618 |
+| G27 | The re-check reports it fixed by P-66 option A (PR #530, [ADR](../adr/ADR-D-2026-11-03-settings-backup-failure.md)); the lead keeps it as an owner decision, so it is not marked closed here | G26-G27 |
+| G28 | Seam tests added; the duplication across drains is P-140: CLOSED 2026-11-06, option B (best-effort stays) | G28 |
+| G29 | Size check fixed in #474; the read-time `OutOfMemory` classification = P-150 A done (PR #631, deviation from C#) | G29, D8-IMPL |
+| G30 | Closed (#532) | G30 |
+| G31 | P-160 closed as option C: leave as is, the helper stays unwired and the PARITY row stays Partial | G31 |
 
-Still open for the owner or blocked (state of 2026-11-03; superseded by "Update 2026-11-11" below: P-140, P-311, P-330, P-331 closed, P-86 done, #627 and #628 merged): P-371 (deferred). PARITY wording for the deviations: [PARITY-WORDING-OWNER-DECISIONS-2026-11-03](PARITY-WORDING-OWNER-DECISIONS-2026-11-03.md).
+Still open for the owner or blocked (state of 2026-11-03; superseded by "Update 2026-11-11" below: P-140, P-311, P-330, P-331 closed, P-86 done, #627 and #628 merged): P-371 (deferred). PARITY wording for the deviations: PARITY-WORDING-OWNER-DECISIONS-2026-11-03.
 
 Owner action (2026-11-10, from docs/LESSONS.md): exclude `target-*` folders from Windows Defender and measure the effect on a mutation or test sweep; this is a system setting that agents must not change, and the gain is not measured yet.
 
@@ -540,7 +540,7 @@ Written in English. The 2026-11-03 table above is kept as written, with the cell
 | G28 (P-140 duplication across drains) | CLOSED 2026-11-06, owner chose option B (stay best-effort); nothing changed | PROPOSED-DECISIONS P-140 |
 | G17 M1 (P-86 WIC trial night) | Done: the WIC trial binaries were green on 7 nightlies and the TRIAL comment was dropped | PR #700 (`2b1a28a4`) |
 | G17 P-371 | Still DEFERRED, no work done | PROPOSED-DECISIONS P-371 |
-| Mutation evidence 2026-11-04..11 (M1..M5, N1..N4, P1..P10, P393*, P394, P399, D10, physical tail, transaction rerun) | Reports indexed in [`README.md`](README.md); row statuses stay in `docs/PARITY.md` (rule B, P-391) | task_on_progress.md ST-LOOP13 |
-| P-398, P-399, P-400, P-401 (owner decisions 2026-11-10) | Merged: #709 (tool_path_guard gated to Windows), #713 (LibRaw version-gate seam, no DLL), #710 and #711 (redundant guards removed), #712 (Settings glue, PARTIAL run: 79 of 846 identities) | [P393-GUARD](P393-GUARD-2026-11-10.md), [P399-MUT](P399-MUT-2026-11-11.md), [D10-SETTINGS-GLUE](D10-SETTINGS-GLUE-2026-11-10.md) |
+| Mutation evidence 2026-11-04..11 (M1..M5, N1..N4, P1..P10, P393*, P394, P399, D10, physical tail, transaction rerun) | Reports indexed in `README.md`; row statuses stay in `docs/PARITY.md` (rule B, P-391) | task_on_progress.md ST-LOOP13 |
+| P-398, P-399, P-400, P-401 (owner decisions 2026-11-10) | Merged: #709 (tool_path_guard gated to Windows), #713 (LibRaw version-gate seam, no DLL), #710 and #711 (redundant guards removed), #712 (Settings glue, PARTIAL run: 79 of 846 identities) | P393-GUARD, P399-MUT, D10-SETTINGS-GLUE |
 
-Still open after this update: G16 L5, L10, L11 (not re-checked), G17 per-family owners (unconfirmed proposal) and P-371, G27 (kept as an owner decision), D-10 Settings glue (767 of 846 identities NOT RUN), the `journal_compaction_files.rs` verdict (100 mutants, needs a timeout of at least 600 s; SUPERSEDED 2026-11-11, see [COMPACTION-FILES-MUT](COMPACTION-FILES-MUT-2026-11-11.md)), the remainder of `physical.rs`, and the owner-blocked items (attended runs, RAW corpus, release review). P-402 (wic/cache_image 679:13/680:13 stay open) and P-403 (wic/interop.rs, recycle_bin*.rs excluded from the mutation gate) are owner-pinned and not reopened.
+Still open after this update: G16 L5, L10, L11 (not re-checked), G17 per-family owners (unconfirmed proposal) and P-371, G27 (kept as an owner decision), D-10 Settings glue (767 of 846 identities NOT RUN), the `journal_compaction_files.rs` verdict (100 mutants, needs a timeout of at least 600 s; SUPERSEDED 2026-11-11, see COMPACTION-FILES-MUT), the remainder of `physical.rs`, and the owner-blocked items (attended runs, RAW corpus, release review). P-402 (wic/cache_image 679:13/680:13 stay open) and P-403 (wic/interop.rs, recycle_bin*.rs excluded from the mutation gate) are owner-pinned and not reopened.

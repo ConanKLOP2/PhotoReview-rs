@@ -1,4 +1,4 @@
-//! G18 (docs/reviews/pr-164.md M1/L2): every `format`, `truncate`, `unusable` and `report` case of
+//! G18 (pr-164 M1/L2): every `format`, `truncate`, `unusable` and `report` case of
 //! `tests/golden/shell-error-log.json` is compared with the Rust log (the older golden test only checked one
 //! invented entry). The `thrown` cases need a C# stack trace and have no Rust counterpart.
 use pr_app::startup::error_log::{self, ErrorDetails, InnerErrorDetails};

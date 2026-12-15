@@ -1,7 +1,7 @@
 # ADR-F-06: A panic in the group compensation propagates instead of returning an unknown-state result
 
 - **Status:** Proposed (draft written by DOC-ADR-DRAFTS, machine C, 2026-10-23; not accepted by the lead)
-- **PARITY row:** `F-06 (unexpected exception in the group compensation)` in `docs/PARITY.md`, listed in `docs/PARITY-CLOSEOUT.md` ("Different")
+- **PARITY row:** `F-06 (unexpected exception in the group compensation)` in `docs/PARITY.md`, listed in `PARITY-CLOSEOUT` ("Different")
 - **Decision owner:** project lead
 
 ## Context

@@ -4,7 +4,7 @@ Status: Proposed, acted on (2026-12-07, owner asked to fix the review defects, a
 
 ## Context
 
-The [UI review of 2026-12-07](../reviews/UI-REVIEW-2026-12-07.md) confirmed weak contrast in the Rust-only iOS look (P-494) and two defects of the owner-drawn list row
+The UI review of 2026-12-07 confirmed weak contrast in the Rust-only iOS look (P-494) and two defects of the owner-drawn list row
 that C# (`NativeControls.cs` `DrawItem`) has too (P-493): the badge pill is the text width plus ONE `padX`, and the muted subtitle stays `Dark.TextMuted` on a selected row
 (2.5:1 on the classic selection `#3A5A80`).
 
