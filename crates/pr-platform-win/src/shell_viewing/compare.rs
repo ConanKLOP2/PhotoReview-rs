@@ -1,11 +1,5 @@
-//! Port of `PhotoReview.Shell.Win32/Viewing/CompareLayer.cs` (166 lines, WP-21, baseline `d92d6aae`). Unit W8-16b (contract `contracts/W8-16b.md`).
-//!
-//! The compare panel of the main window (C# `ComparePanel` of `MainWindow.xaml`): [`layout`] holds the pure geometry (C# `CompareLayout`, DIP, origin at the
-//! client corner) and [`draw`] paints the canvas panel, the two cell borders (lime green when selected, `#555555` otherwise) and the two uniform images
-//! (C# `CompareLayer.Draw`). Images go through `pr_app::viewing::image_layer::try_draw` and the GPU cache, keyed by `PixelBuffer::id()` (INV-1).
-//!
-//! UI thread only. Every C# `Math.Max`/`Math.Min` keeps its .NET NaN semantics (a NaN operand wins): see the private helpers
-//! `net_max`/`net_min` (the `pr_app` ones are private).
+//! Port of `PhotoReview.Shell.Win32/Viewing/CompareLayer.cs`: the compare panel of the main window. [`layout`] is the pure geometry (DIP, origin at the client corner); [`draw`] paints the panel, the two cell borders and the two uniform images.
+//! Images go through `pr_app::viewing::image_layer::try_draw` and the GPU cache, keyed by `PixelBuffer::id()`. UI thread only. C# `Math.Max`/`Math.Min` keep their .NET NaN semantics via the private `net_max`/`net_min`.
 
 use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::overlay::palette;
@@ -126,7 +120,7 @@ pub mod layout {
     /// C# `PanelMargin` = `ComparePanel Margin="8"`.
     pub const PANEL_MARGIN: f64 = 8.0;
     /// Space kept free below the panel for a one-line status pill, so it does not cover the cell borders. Intentional divergence
-    /// from C# (P-493), whose panel has the 8 DIP margin on every side. A taller status panel takes more ([`reserve_below`]).
+    /// from C#, whose panel has the 8 DIP margin on every side. A taller status panel takes more ([`reserve_below`]).
     pub const PANEL_BOTTOM_MARGIN: f64 = 40.0;
     /// C# `CellMargin` = `CompareLeftBorder Margin="4"`.
     pub const CELL_MARGIN: f64 = 4.0;
@@ -141,7 +135,7 @@ pub mod layout {
         if a.is_nan() || b.is_nan() { f64::NAN } else { a.min(b) }
     }
 
-    /// Rust-only (P-493): the room to leave below the panel for a status panel whose box starts at `status_top` (client DIP). No status
+    /// Rust-only: the room to leave below the panel for a status panel whose box starts at `status_top` (client DIP). No status
     /// panel: the normal 8 DIP margin. One line: [`PANEL_BOTTOM_MARGIN`]. Taller: down to its top edge (the 4 DIP cell margin is the
     /// gap), but never more than half of the client height, so the cells stay usable in a small window. The status panel is anchored to
     /// the client and does not depend on this layout, so there is no feedback.

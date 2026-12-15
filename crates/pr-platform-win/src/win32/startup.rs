@@ -1,7 +1,5 @@
 //! Port of `PhotoReview.Shell.Interop/Win32/StartupAdditions.cs` (baseline `d92d6aae`, 27 lines): the four user32 calls the shell start-up needs and
 //! `DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2` (`windef.h`: -4).
-//!
-//! Unit W8-11e.
 
 use core::ffi::c_void;
 
@@ -15,7 +13,7 @@ use super::structs::{Hwnd, Win32Error};
 pub const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: isize = -4;
 
 /// C# `SetProcessDpiAwarenessContext(value)`: `Err(ERROR_ACCESS_DENIED = 5)` when the awareness was already set (by the manifest or an earlier call); the shell
-/// treats that as "already fine" (W8-17). Must be called before the first window is created.
+/// treats that as "already fine". Must be called before the first window is created.
 pub fn set_process_dpi_awareness_context(value: isize) -> Result<(), Win32Error> {
     // SAFETY: a pseudo handle value (`-4`...) that the OS interprets; it is never dereferenced.
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT(value as *mut c_void)) }.map_err(|e| {

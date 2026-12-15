@@ -2,9 +2,7 @@
 //! (`WM_*`, `WS_*`, `WS_EX_*`, `SWP_*`, `HWND_*`, `SW_*`, `GWL_*`/`GWLP_*`, `SM_*`, `MONITOR_*`, `MF_*`, `TPM_*`, `CF_*`, `GMEM_*`, `PM_*`,
 //! `QS_*`, `MWMO_*`, `WAIT_*`, `ID*`). Declarations only, no logic.
 //!
-//! Unit W8-11a. Every value is copied from the C# file and checked against `tests/golden/win32-constants.json` (class `WindowMessages`,
-//! 163 constants; oracle command `win32-constants`) and, where the `windows` crate has the same name, against that crate. The names are
-//! the Windows SDK names (D-W8B3-2), the types are the C# types (`u32`, `i32`, `isize` for the `HWND_*` pseudo handles).
+//! Values are checked against `tests/golden/win32-constants.json`; names are the SDK names, types the C# types.
 pub const WM_NULL: u32 = 0; // WmNull
 pub const WM_CREATE: u32 = 1; // WmCreate
 pub const WM_DESTROY: u32 = 2; // WmDestroy

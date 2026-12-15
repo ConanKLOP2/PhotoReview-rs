@@ -1,14 +1,7 @@
-//! Port of `PhotoReview.Shell.Win32/Menus/OwnerDrawMenuSession.cs` (336 lines, baseline `d92d6aae`): `OwnerDrawItem` and `OwnerDrawMenuSession`. Unit W8-14g.
-//! Contract: `contracts/W8-14g.md`.
-//!
-//! Paints the native menu itself while `TrackPopupMenuEx` runs: the owner window is subclassed for the duration (`SetWindowSubclass`), because the menu
-//! sends `WM_MEASUREITEM` and `WM_DRAWITEM` to the owner of the menu; the subclass measures and draws background, text, hover, check mark and submenu
-//! arrow with GDI according to `owner_draw_style` and the dark palette. No uxtheme ordinal is used. Keyboard, submenus and multi-monitor stay the
-//! system menu's. Order of use (W8-14f): `new`, `attach` BEFORE the menu is built, `register` per item, `dispose` (or drop) after the menu closed.
-//!
-//! Rust shape: the session is an `Rc` core (`SessionInner`) whose raw pointer is the `dwRefData` of the subclass (the C# `GCHandle`); `dispose` removes
-//! the subclass first and only then releases that reference. The subclass procedure never lets a panic out (it is `extern "system"`): it catches,
-//! logs and lets the menu draw its default (the C# `catch (Exception)` comment), see D-W8B4I-9.
+//! Port of `PhotoReview.Shell.Win32/Menus/OwnerDrawMenuSession.cs`: `OwnerDrawItem` and `OwnerDrawMenuSession`. Paints the native menu while `TrackPopupMenuEx` runs: the owner window is subclassed
+//! for the duration (`SetWindowSubclass`) to answer `WM_MEASUREITEM`/`WM_DRAWITEM`. Order of use: `new`, `attach` BEFORE the menu is built, `register` per item, `dispose` after the menu closed.
+//! The session is an `Rc` core (`SessionInner`) whose raw pointer is the `dwRefData` of the subclass; `dispose` removes the subclass first and only then releases that reference.
+//! The subclass procedure is `extern "system"` and never lets a panic out: it catches, logs and lets the menu draw its default.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -296,7 +289,7 @@ impl fmt::Debug for OwnerDrawMenuSession {
 }
 
 /// Runs a measure/draw step and never lets a panic out: a panic is logged and counts as "not handled" (the menu draws its default). The C#
-/// `catch (Exception)` comment: it must not throw across the unmanaged boundary (D-W8B4I-9).
+/// `catch (Exception)` comment: it must not throw across the unmanaged boundary.
 fn run_guarded(log: &Option<Arc<dyn Log>>, step: impl FnOnce() -> bool) -> bool {
     match catch_unwind(AssertUnwindSafe(step)) {
         Ok(handled) => handled,
@@ -750,7 +743,7 @@ mod tests {
             .collect()
     }
 
-    // UI/UX finding #25 (no C# test: C# has no type-ahead).
+    // No C# test: C# has no type-ahead.
     #[test]
     fn type_ahead_a_unique_first_letter_executes_that_item_case_insensitively() {
         let e = entries(&[Some("Undo"), None, Some("Refresh"), Some("Zoom")]);

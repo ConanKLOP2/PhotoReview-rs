@@ -1,13 +1,6 @@
-//! W9-E9 editor forwarding ports the corresponding C# source at baseline `7eaee2a2`.
-//! Port of `PhotoReview.Shell.Win32/Menus/ContextMenuController.cs` (207 lines, with `IContextMenuActions`) and `Menus/IPopupMenuHost.cs` (10 lines),
-//! baseline `d92d6aae`. Unit W8-14e. Contract: `contracts/W8-14e.md`.
-//!
-//! WP-24: the right-click menu of the viewer. Builds the model with `pr_app::menus::builder::build` from the settings and the state AT OPEN TIME
-//! (like `ImageContextMenu_Opened`), shows it through a [`PopupMenuHost`] (modal), then runs the command of the chosen id exactly like the `*_Click`
-//! handlers of the WPF `MainWindow`. Pure over two traits: the actions the window performs and the host that shows the menu.
-//!
-//! Differences from C# (contract section "Rust shape"): no `Task`; commands run synchronously after the menu closed and a failure is `Err` (reported
-//! here); `OperationCanceledException` has no Rust twin; `ShowAsync` is [`ContextMenuController::show`].
+//! Port of `PhotoReview.Shell.Win32/Menus/ContextMenuController.cs` (with `IContextMenuActions`) and `Menus/IPopupMenuHost.cs`: the right-click menu of the viewer.
+//! Builds the model with `pr_app::menus::builder::build` from the settings and the state AT OPEN TIME, shows it through a [`PopupMenuHost`] (modal), then runs the command of the chosen id.
+//! Differences from C#: no `Task`; commands run synchronously after the menu closed and a failure is `Err` (reported here); `OperationCanceledException` has no Rust twin.
 
 use std::cell::{Cell, RefCell};
 use std::error::Error;
@@ -68,15 +61,15 @@ pub trait ContextMenuActions {
     fn set_click_zoom_percent(&self, percent: i32);
     /// C# `OpenInExternalEditor()` (the DEFAULT editor).
     fn open_in_external_editor(&self) -> ActionResult;
-    /// W9-E9, C# `OpenInExternalEditor(string editorId)` (default interface method: `OpenInExternalEditor()`): one entry of the editors submenu.
+    /// C# `OpenInExternalEditor(string editorId)` (default interface method: `OpenInExternalEditor()`): one entry of the editors submenu.
     fn open_in_external_editor_by_id(&self, _editor_id: &str) -> ActionResult {
         self.open_in_external_editor()
     }
-    /// W9-E9, C# `AddExternalEditor()` ("Add more editors..."; default interface method: nothing).
+    /// C# `AddExternalEditor()` ("Add more editors..."; default interface method: nothing).
     fn add_external_editor(&self) -> ActionResult {
         Ok(())
     }
-    /// W9-E9, C# `ChooseDefaultExternalEditor()` ("Set default editor..."; default interface method: nothing).
+    /// C# `ChooseDefaultExternalEditor()` ("Set default editor..."; default interface method: nothing).
     fn choose_default_external_editor(&self) -> ActionResult {
         Ok(())
     }
@@ -96,12 +89,12 @@ pub trait ContextMenuActions {
     fn zoom_action_name(&self) -> String;
 }
 
-/// W9-E9, C# `ExternalEditorOpenPrefix`: ids of the editors submenu are `"ExternalEditor.Open." + editor id` (the same text as
+/// C# `ExternalEditorOpenPrefix`: ids of the editors submenu are `"ExternalEditor.Open." + editor id` (the same text as
 /// `pr_app::menus::external_editors::EXTERNAL_EDITOR_OPEN_PREFIX`; a test compares the two).
 pub const EXTERNAL_EDITOR_OPEN_PREFIX: &str = "ExternalEditor.Open.";
-/// W9-E9, C# `ExternalEditorAddId`.
+/// C# `ExternalEditorAddId`.
 pub const EXTERNAL_EDITOR_ADD_ID: &str = "ExternalEditor.Add";
-/// W9-E9, C# `ExternalEditorSetDefaultId`.
+/// C# `ExternalEditorSetDefaultId`.
 pub const EXTERNAL_EDITOR_SET_DEFAULT_ID: &str = "ExternalEditor.SetDefault";
 
 /// C# `ContextMenuController`.
@@ -173,7 +166,7 @@ impl ContextMenuController {
             match self.build_model() {
                 Ok(items) if items.is_empty() => None,
                 Ok(items) => {
-                    // Cloned out of the `RefCell` first: the modal host re-enters the window procedure (D-W8B4I-1).
+                    // Cloned out of the `RefCell` first: the modal host re-enters the window procedure.
                     let host = self.menu_host();
                     match host.show(&items, screen_point_dip) {
                         Ok(chosen) => chosen,

@@ -1,13 +1,6 @@
-//! `ShellScrollBars` part 3 (W8-16g, contract `contracts/W8-16g.md`): the mouse handling of `ScrollBars.cs` lines 144-401 minus the geometry queries of
-//! `layout.rs`: `TryHandle`, `OnLeftDown`, `OnMove`, `OnLeftUp`, `OnLeave`, `DragTo`, `ApplyAxisOffset`, `PageOnce`, `OnFrame`, the frame hook and
-//! `EndInteraction`. Baseline `d92d6aae`.
-//!
-//! Left press on a thumb: drag (capture the pointer; the offset follows the pointer proportionally, the thumb stays under the grab point, clamped
-//! to `0..=max`). Left press on a track: one page (= the viewport length), then repeat at the system keyboard rhythm while held, stopping when the thumb
-//! reaches the pointer. Every left press on a bar or the corner is swallowed. Wheel and touchpad messages are not handled here (they go to `ShellInput`).
-//!
-//! Re-entrancy (D-W8B3H-6, D-W8B4V-9): every field is a `Cell`, no borrow is held across a window, viewport or callback call. `on_left_down` keeps the C#
-//! order: `end_interaction(false)`, then the flags, THEN `capture_pointer()`.
+//! `ShellScrollBars` part 3: the mouse handling of `ScrollBars.cs` lines 144-401 minus the geometry queries of `layout.rs`.
+//! Left press on a thumb drags (pointer captured, the thumb stays under the grab point, clamped to `0..=max`); on a track it pages, repeating at the system keyboard rhythm until the thumb reaches the pointer. Every left press on a bar or the corner is swallowed; wheel and touchpad messages go to `ShellInput`.
+//! Re-entrancy: every field is a `Cell`, no borrow is held across a window, viewport or callback call. `on_left_down` keeps the C# order: `end_interaction(false)`, then the flags, THEN `capture_pointer()`.
 
 use std::rc::Rc;
 

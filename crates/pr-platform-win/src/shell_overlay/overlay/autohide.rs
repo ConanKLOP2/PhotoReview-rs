@@ -1,13 +1,6 @@
-//! `ShellOverlay` part 4, auto-hide and fading (PURE over the injected clock, timestamp and settings). Port of `ShellOverlay.cs` lines 427 to 514
-//! (`ApplyToolbarVisibility` ... `OnAnimationChanged`), baseline `d92d6aae`, plus the frame wiring that the C# `Animator` and `FrameDelayTimer` did
-//! themselves by subscribing to the clock. Unit W8-15h (contract `contracts/W8-15h.md`); moved from the second half of the C# file because `update`,
-//! `pointer_moved` and `settings_changed` (15h) call it (D-W8B4O-3).
-//!
-//! Frame wiring (D-W8B4O-8): `pr_app::overlay::{animator, frame_delay}` do not subscribe to a clock (contract W8-15b). `ShellOverlay` owns ONE subscription
-//! to its clock, present while the animator has a tween or either timer runs; its handler (holding a `Weak<ShellOverlay>`) calls `on_frame`.
-//! Order inside one frame: animator, toolbar timer, info timer.
-//!
-//! No `RefCell` borrow is held while `request_render`, the clock or the settings function run (D-W8B4O-7).
+//! `ShellOverlay` part 4, auto-hide and fading (pure over the injected clock, timestamp and settings). Port of `ShellOverlay.cs` lines 427 to 514.
+//! The overlay owns ONE frame-clock subscription, present while the animator has a tween or either timer runs; its handler (a `Weak<ShellOverlay>`) calls `on_frame`.
+//! Order inside one frame: animator, toolbar timer, info timer. No `RefCell` borrow is held while `request_render`, the clock or the settings function run.
 
 use pr_app::coordinators::autohide::{InfoOverlayAutoHidePolicy, ToolbarAutoHidePolicy};
 use pr_app::overlay::contracts::Easing;

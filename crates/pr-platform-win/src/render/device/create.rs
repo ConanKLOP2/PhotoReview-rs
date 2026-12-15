@@ -1,10 +1,8 @@
-//! Device creation of `DeviceResources` (W8-12b): `DeviceResources.cs` lines 14 to 122 (fields, constructor, `CreateForWindow`,
-//! `CreateOffscreen`) and 246 to 349 (`CreateAll`, `CreateDevice`, `CreateSwapChain`, `ReadAdapterDescription`), baseline `d92d6aae`.
-//! Contract: `contracts/W8-12b.md`.
+//! Device creation of `DeviceResources`: constructor, `CreateForWindow`, `CreateOffscreen`, `CreateAll`, `CreateDevice`, `CreateSwapChain`, `ReadAdapterDescription`.
 //!
 //! The recipe is the `gfx` helpers in this order: `d3d11::create_device_with_fallback` (hardware, else WARP), `d2d::create_factory`,
 //! `d3d11::dxgi_device`, `d2d::create_device_and_context`, `d2d::max_bitmap_size`, `d2d::create_solid_color_brush(white)`; for a window
-//! `dxgi::create_window_swap_chain` (adapter name comes with it); last `resources::create_target` (W8-12c).
+//! `dxgi::create_window_swap_chain` (adapter name comes with it); last `resources::create_target`.
 
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
@@ -18,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 use super::{DeviceResources, DeviceState, RenderFault, object_disposed};
 use crate::gfx::{com, d2d, d3d11, dxgi};
 
-/// Environment variable that picks the hardware adapter by index for the attended R0001 re-measure (D-W8B3G-8, D-W8B3R-6). Unset,
+/// Environment variable that picks the hardware adapter by index for the attended R0001 re-measure. Unset,
 /// empty, not a `u32`, or `prefer_warp`: the default adapter is used exactly like the C#.
 pub const ADAPTER_ENV: &str = "PHOTOREVIEW_RS_GPU_ADAPTER";
 
@@ -140,7 +138,7 @@ impl DeviceResources {
         }
     }
 
-    /// C# `CreateAll`: `create_device`, then `create_swap_chain` when `hwnd != 0`, then `resources::create_target` (W8-12c).
+    /// C# `CreateAll`: `create_device`, then `create_swap_chain` when `hwnd != 0`, then `resources::create_target`.
     /// Also used by `recreate`. On an error the half-built state is dropped (C# left it for finalization).
     pub(super) fn create_all(&self) -> Result<(), RenderFault> {
         let built = self.create_all_steps();
@@ -198,8 +196,7 @@ impl DeviceResources {
     }
 
     /// C# `CreateSwapChain` + `ReadAdapterDescription` (lines 290 to 349): `dxgi::create_window_swap_chain` with the clamped latency,
-    /// the adapter description from the returned `AdapterInfo::display`. A null waitable handle after success is an error
-    /// (D-W8B3G-3, decided in `gfx`).
+    /// the adapter description from the returned `AdapterInfo::display`. A null waitable handle after success is an error.
     pub(super) fn create_swap_chain(&self, hwnd: HWND) -> Result<(), RenderFault> {
         let (d3d, width, height) = {
             let state = self.state.borrow();
@@ -324,7 +321,7 @@ mod tests {
         assert_eq!(resources.frame_latency_wait_handle(), 0);
     }
 
-    // C#: CreateDevice (WARP when asked); no target yet, so this is green before the target exists
+    // C#: CreateDevice (WARP when asked)
     #[test]
     #[ignore = "native: needs desktop"]
     fn create_device_stack_without_target() {
@@ -350,7 +347,7 @@ mod tests {
         assert!(matches!(error, RenderFault::Device(_)), "{error:?}");
     }
 
-    // New (D-W8B3R-6): the adapter override falls back to the normal path when the index has no adapter
+    // New: the adapter override falls back to the normal path when the index has no adapter
     #[test]
     #[ignore = "native: needs desktop"]
     fn adapter_env_override_falls_back_when_the_index_does_not_exist() {

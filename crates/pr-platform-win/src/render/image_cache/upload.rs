@@ -1,13 +1,12 @@
 //! Port of `PhotoReview.Shell.Rendering/GpuImageCache.cs` lines 301-414 (`IGpuImageBackend`, whose trait is
-//! [`GpuImageBackend`] in W8-12f, and the class `D2DGpuImageBackend`), baseline `d92d6aae`.
-//! Unit W8-12g (native, test kind N, with small pure helpers).
+//! [`GpuImageBackend`], and the class `D2DGpuImageBackend`), baseline `d92d6aae`.
 //!
-//! The Direct2D side of the cache: an image becomes one `ID2D1Bitmap1` per tile (`compute_tiles`, W8-01c, splits an image over the
+//! The Direct2D side of the cache: an image becomes one `ID2D1Bitmap1` per tile (`compute_tiles`, splits an image over the
 //! texture limit with a gutter), a synchronous upload is `create bitmap` + `CopyFromMemory` from the tile origin, a prefetch stripe is
 //! `CopyFromMemory` of the rows `[start, end)` that cut through each tile, and `release` gives the bitmaps back. After a device loss
 //! the cache calls `release` for images of the OLD device generation too (their COM references are simply dropped).
 //!
-//! SEAMS (D-W8B3S-4): [`BitmapDevice`] is the narrow slice of `DeviceResources` this file uses (`max_bitmap_size`, `generation`,
+//! SEAMS: [`BitmapDevice`] is the narrow slice of `DeviceResources` this file uses (`max_bitmap_size`, `generation`,
 //! `create_bitmap`, `release_bitmap`, the device-recreated event). [`ResourcesBitmapDevice`] implements it over the real
 //! `Rc<DeviceResources>`; the failure-injection test implements it over a fake. `D2dGpuImageBackend` implements the policy trait
 //! [`GpuImageBackend`] with `Image = TiledGpuImage<ID2D1Bitmap1>`; [`D2dGpuImageCache`] is the `pr_app` `GpuImageCache` +
@@ -48,7 +47,7 @@ pub const D3D11_MAX_TEXTURE_DIMENSION: i32 = 16384;
 /// C# `TileLayout.DefaultGutter`: the overlap between neighbouring tiles that makes the seams invisible when scaling.
 pub const DEFAULT_GUTTER: i32 = 64;
 
-/// The slice of W8-12c `DeviceResources` that the backend uses (C# `_surface.Resources`). UI thread only, `&self` (the resources are
+/// The slice of `DeviceResources` that the backend uses (C# `_surface.Resources`). UI thread only, `&self` (the resources are
 /// shared with the surface through `Rc`).
 pub trait BitmapDevice {
     /// C# `Resources.MaxBitmapSize` (`ID2D1RenderTarget::GetMaximumBitmapSize`; 16384 at FL 11, 4096 at FL 9.3).
@@ -269,7 +268,7 @@ impl<D: BitmapDevice> D2dGpuImageBackend<D> {
         self.gutter
     }
 
-    /// Gives back the bitmaps of the tiles through `release_bitmap` (trap T1: the leak counter is decremented, not only dropped).
+    /// Gives back the bitmaps of the tiles through `release_bitmap` (the leak counter is decremented, not only dropped).
     fn release_tiles(&self, tiles: &[GpuTile<ID2D1Bitmap1>]) {
         for tile in tiles {
             if let Some(bitmap) = tile.take_bitmap() {
@@ -284,7 +283,7 @@ fn invalid_arg(operation: &'static str) -> GfxError {
     GfxError::new(operation, E_INVALIDARG.0)
 }
 
-/// `bytes[tile_byte_offset(..)..]`: the slice that starts at the pixel `(x, y)` and runs to the end of the buffer (trap T4: the tail
+/// `bytes[tile_byte_offset(..)..]`: the slice that starts at the pixel `(x, y)` and runs to the end of the buffer (the tail
 /// must not be cut to the tile, `copy_from_memory` checks `pitch * (rows - 1) + width * 4` against it).
 fn tail_at(bytes: &[u8], stride: i32, x: i32, y: i32) -> Result<&[u8], GfxError> {
     let offset = usize::try_from(tile_byte_offset(stride, x, y)).map_err(|_| invalid_arg("tile_byte_offset"))?;
@@ -327,7 +326,7 @@ impl<D: BitmapDevice> GpuImageBackend for D2dGpuImageBackend<D> {
                 }
             }
         }
-        // T7: the generation is read after the tiles exist.
+        // the generation is read after the tiles exist.
         Ok(Rc::new(TiledGpuImage::new(pixels, tiles, self.device.generation())))
     }
 
@@ -409,7 +408,7 @@ impl<B: 'static> CachedImage for TiledGpuImage<B> {
     }
 }
 
-/// `CacheError` to the `pr_app` error (12f "Error mapping"). `StripeBytesTooSmall` is a construction error only.
+/// `CacheError` to the `pr_app` error. `StripeBytesTooSmall` is a construction error only.
 fn render_error(error: CacheError) -> RenderError {
     match error {
         CacheError::Disposed { object } => RenderError::Disposed { object },
@@ -419,7 +418,7 @@ fn render_error(error: CacheError) -> RenderError {
     }
 }
 
-/// The concrete cache the composition root builds: the budgeted LRU policy ([`BudgetedImageCache`], W8-12f) over the Direct2D backend.
+/// The concrete cache the composition root builds: the budgeted LRU policy ([`BudgetedImageCache`]) over the Direct2D backend.
 /// Implements `pr_app`'s [`GpuImageCache`] and [`PrefetchStatus`]. UI thread only (`Rc`).
 pub struct D2dGpuImageCache<D: BitmapDevice + 'static> {
     inner: Rc<BudgetedImageCache<D2dGpuImageBackend<D>>>,

@@ -1,19 +1,11 @@
-//! Port of `PhotoReview.Shell.Rendering/DeviceResources.cs` (456 lines, WP-15), baseline `d92d6aae`. Units W8-12b (device creation and loss:
-//! `create`, `loss`, the state in this file) and W8-12c (target, bitmaps, teardown: `resources`). Contracts: `contracts/W8-12b.md`,
-//! `contracts/W8-12c.md`.
+//! Port of `PhotoReview.Shell.Rendering/DeviceResources.cs`: creation and loss in `create`, `loss` and this file; render target, bitmaps and teardown in `resources`.
 //!
-//! [`DeviceResources`] owns every device-dependent object of one render surface: the D3D11 device (BGRA), the DXGI device, the Direct2D
-//! factory, device and device context, the shared white brush, the flip-model swap chain with its frame-latency waitable object (window
-//! surfaces only) and the render target bitmap. A device loss (`D2DERR_RECREATE_TARGET`, `DXGI_ERROR_DEVICE_REMOVED` / `_RESET`) is
-//! `recreate`: drop everything, build it again with the same size, bump `generation` (every bitmap of an older generation is dead).
+//! [`DeviceResources`] owns every device-dependent object of one render surface (D3D11, DXGI, Direct2D device and context, brush, swap chain, target bitmap). A device loss is `recreate`: drop everything, rebuild, bump `generation`.
 //!
-//! Thread affinity: UI thread only. The type is `!Send` and `!Sync` (`PhantomData<*const ()>`) because `windows` 0.62 marks the D3D11,
-//! DXGI and Direct2D interfaces `Send` and the single-threaded Direct2D factory must not leave its thread (D-W8B3G-9 d). It is shared as
-//! `Rc<DeviceResources>` by the surface, the draw context and the GPU image cache, so every method takes `&self` (`RefCell` / `Cell`).
+//! Thread affinity: UI thread only. The type is `!Send` and `!Sync` because `windows` marks the D3D11, DXGI and Direct2D interfaces `Send` and the single-threaded Direct2D factory must not leave its thread.
+//! It is shared as `Rc<DeviceResources>`, so every method takes `&self` (`RefCell` / `Cell`).
 //!
-//! Error type: [`RenderFault`] mirrors the device-level variants of `pr_app::services::render::RenderError` (same fields, same
-//! `Display` texts, pinned by a test). It stays a separate type because the contract fixes it as the public error of this layer (other
-//! render units import it); the adapter that implements the `pr_app` traits converts it variant by variant (D-W8B3R-1).
+//! [`RenderFault`] mirrors the device-level variants of `pr_app::services::render::RenderError` (same fields and `Display` texts, pinned by a test); the adapter converts it variant by variant.
 
 pub mod create;
 pub mod loss;
@@ -66,7 +58,7 @@ pub enum RenderFault {
 }
 
 impl fmt::Display for RenderFault {
-    /// Same texts as `RenderError::fmt` (contract W8-12a "Error texts").
+    /// Same texts as `RenderError::fmt`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             RenderFault::Disposed { object } => {
@@ -96,7 +88,7 @@ pub type FaultHook = Box<dyn FnMut(i32) -> i32>;
 
 /// The device-dependent objects, replaced as a whole by `recreate` (C# private fields `_d3d` .. `_syncProbe`, `_waitHandle`).
 /// Field order is the drop order: target and probe first, then brush, context, device, factory, swap chain (its waitable handle closes
-/// with it), D3D device last (D-W8B3G-7; `ReleaseAll` additionally calls `clear_state_and_flush` BEFORE the swap chain is dropped).
+/// with it), D3D device last (`ReleaseAll` additionally calls `clear_state_and_flush` BEFORE the swap chain is dropped).
 #[derive(Debug, Default)]
 pub(crate) struct DeviceState {
     pub(crate) target: Option<ID2D1Bitmap1>,
@@ -147,7 +139,7 @@ impl fmt::Debug for DeviceResources {
     }
 }
 
-/// Read-only state (W8-12b). All are C# properties of the same name; none can fail except the object getters and
+/// Read-only state. All are C# properties of the same name; none can fail except the object getters and
 /// `query_maximum_frame_latency`, which are `Err` after `dispose` (C# `ObjectDisposedException`) or when the COM call fails.
 impl DeviceResources {
     /// C# `Hwnd`: the window handle, `0` for an offscreen target.
@@ -250,12 +242,12 @@ impl DeviceResources {
         self.state.borrow().d3d.clone().ok_or_else(object_disposed_by_name)
     }
 
-    /// C# `EndDrawFault = fault` (`None` clears it). Test seam; `pub` so the window-level tests (W8-13i, integration tests) can inject device loss and occlusion.
+    /// C# `EndDrawFault = fault` (`None` clears it). Test seam; `pub` so the window-level tests (integration tests) can inject device loss and occlusion.
     pub fn set_end_draw_fault(&self, fault: Option<FaultHook>) {
         *self.end_draw_fault.borrow_mut() = fault;
     }
 
-    /// C# `PresentFault = fault`. Test seam; `pub` so the window-level tests (W8-13i, integration tests) can inject device loss and occlusion.
+    /// C# `PresentFault = fault`. Test seam; `pub` so the window-level tests (integration tests) can inject device loss and occlusion.
     pub fn set_present_fault(&self, fault: Option<FaultHook>) {
         *self.present_fault.borrow_mut() = fault;
     }
@@ -263,7 +255,7 @@ impl DeviceResources {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    //! Whole-object tests of `DeviceResources` (W8-12b/12c). Native tests use WARP and a hidden `STATIC` window; each says what to
+    //! Whole-object tests of `DeviceResources`. Native tests use WARP and a hidden `STATIC` window; each says what to
     //! change if Windows disagrees.
 
     use std::rc::Rc;
@@ -316,7 +308,7 @@ pub(crate) mod tests {
         }
     }
 
-    // C#: RenderError.Display texts (contract W8-12a "Error texts")
+    // C#: RenderError.Display texts
     #[test]
     fn render_fault_display_matches_render_error_texts() {
         let disposed = RenderFault::Disposed { object: "X.Y" };

@@ -1,9 +1,5 @@
-//! The user-locale services the secondary windows need and no earlier unit provides (D-W8B6-9; unit W8-17c, contract `contracts/W8-17c.md`).
-//!
-//! C# gets all of these from the CLR (`CurrentCulture`, `DateTime.ToLocalTime`, `ToString("N0")`, `ToString("P1")`, `ToString("g")`, `ToString("T")`); Rust has no
-//! culture, so the three consumers (`DiagnosticsPresenter::build`, `ListDialogContent::for_batch_review`, the Recovery window) take the traits of `pr_app` and this file
-//! implements them over the Windows user locale (`GetLocaleInfoEx`, `GetNumberFormatEx`, `GetDateFormatEx`, `GetTimeFormatEx`, `SystemTimeToTzSpecificLocalTime`; every
-//! `unsafe` call lives here with a `// SAFETY:` comment). Nothing here is used on a hot path.
+//! The user-locale services the secondary windows need. C# gets them from the CLR (`CurrentCulture`, `ToString("N0")`, ...); Rust has none, so this file implements the `pr_app` traits
+//! over the Windows user locale (`GetLocaleInfoEx`, `GetNumberFormatEx`, `GetDateFormatEx`, `GetTimeFormatEx`, `SystemTimeToTzSpecificLocalTime`). Every `unsafe` call has a `// SAFETY:` comment.
 use pr_app::presenters::recovery_presentation::RecoveryTimeFormatter;
 use pr_app::presenters::secondary::NumberFormatting;
 use pr_core::time::DateTimeUtc;
@@ -88,7 +84,7 @@ fn format_number_of(locale: &[u16; LOCALE_CAPACITY], value: &str, digits: u32) -
     }
 }
 
-/// C# `CultureInfo.CurrentCulture.NumberFormat` of the user locale: what `ShellStartup::run` publishes with `pr_l10n::localizer::set_number_culture` (P-489). The values the
+/// C# `CultureInfo.CurrentCulture.NumberFormat` of the user locale: what `ShellStartup::run` publishes with `pr_l10n::localizer::set_number_culture`. The values the
 /// user changed in the Windows regional settings are honoured, as .NET does.
 pub fn user_number_culture() -> NumberCulture {
     number_culture_of(&locale_name(), 0)
@@ -151,7 +147,7 @@ pub fn percent_one_decimal_for_locale(name: &str, ratio: f64) -> String {
 }
 
 /// The percent pattern comes from the OS (`LOCALE_IPOSITIVEPERCENT`: 0 `n %`, 1 `n%`, 2 `%n`, 3 `% n`), like .NET `NumberFormatInfo.PercentPositivePattern`; patterns
-/// 0 and 3 use a plain U+0020 as .NET does (P-92 option A).
+/// 0 and 3 use a plain U+0020 as .NET does.
 fn percent_one_decimal_of(locale: &[u16; LOCALE_CAPACITY], ratio: f64) -> String {
     let scaled = ratio * 100.0;
     if !scaled.is_finite() {
@@ -182,7 +178,7 @@ pub struct WindowsRecoveryTimeFormatter;
 
 impl RecoveryTimeFormatter for WindowsRecoveryTimeFormatter {
     fn format_local_general(&self, utc: DateTimeUtc) -> String {
-        // `DateTimeUtc` counts .NET ticks since 0001-01-01; a FILETIME counts 100 ns since 1601-01-01 (exe walkthrough 3: the Recovery window showed year 3626).
+        // `DateTimeUtc` counts .NET ticks since 0001-01-01; a FILETIME counts 100 ns since 1601-01-01.
         let Some(filetime) = utc
             .ticks()
             .checked_sub(FILETIME_EPOCH_TICKS)

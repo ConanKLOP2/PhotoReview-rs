@@ -1,12 +1,5 @@
-//! Port of `PhotoReview.Imaging/Caching/WicImageEncoder.cs` and `Caching/WicCacheImageReader.cs` (C# baseline d92d6aae):
-//! WIC JPEG/PNG encoding of a [`PixelBuffer`] for the disk cache, and decoding of an in-memory cache payload straight
-//! into a new [`PixelBuffer`] (Q-CACHE-IO, WP-04). PARITY: see contracts/W4-11e.md.
-//!
-//! Layout of this file: constants and pure decisions first (no `unsafe`, unit-testable without WIC), the public API
-//! second (thin: validation, then the native seam), the `native` module last (the only `unsafe`, one `// SAFETY:` per
-//! block, every COM pointer released on every path by RAII guards; it uses W4-11a's wrappers).
-//!
-//! `DecodeBox` and the pixel types are the real `pr_imaging` ones (W4-01b, W4-16a).
+//! Port of `PhotoReview.Imaging/Caching/WicImageEncoder.cs` and `Caching/WicCacheImageReader.cs`: WIC JPEG/PNG encoding of a [`PixelBuffer`] for the disk cache, and decoding of an in-memory cache payload straight into a new [`PixelBuffer`].
+//! Constants and pure decisions come first (no `unsafe`, unit-testable without WIC), then the thin public API, then the `native` module (the only `unsafe`, one `// SAFETY:` per block, every COM pointer released on every path by RAII guards).
 
 use std::fmt;
 use std::io::Write;
@@ -408,7 +401,7 @@ impl fmt::Display for EncodeError {
 impl std::error::Error for EncodeError {}
 
 /// C# `WicImageEncoder.EncodeJpeg`: baseline JPEG of the Microsoft WIC encoder with `ImageQuality = quality / 100`,
-/// written to `output` at its current position. `output` needs no `Seek`: the encoder writes into W4-11a's
+/// written to `output` at its current position. `output` needs no `Seek`: the encoder writes into
 /// `ComStream::writable_memory()` and the bytes are copied to `output` after `Commit` (contract note 10).
 ///
 /// Order of checks: `quality` range, then disposed, then size. No partial file contract here: the caller
@@ -432,7 +425,7 @@ pub fn encode_png(pixels: &PixelBuffer, output: &mut dyn Write) -> Result<(), En
 pub const WINCODEC_ERR_STREAMWRITE: i32 = 0x8898_2F71_u32 as i32;
 
 /// Outcome of the final copy of the encoded bytes to the caller's `output`, as C# observes a failing output stream
-/// (probed against the baseline d92d6aae):
+/// (probed against the C# build):
 /// * JPEG: WIC's JPEG encoder swallows the stream failure and `EncodeJpeg` RETURNS NORMALLY (the output stays empty or
 ///   truncated) => `Ok(())`. DIVERGENCE kept on purpose for parity; the caller's atomic temp file is the safety net.
 /// * PNG: `COMException` 0x88982F71 => `Com { WINCODEC_ERR_STREAMWRITE }` (an entry failure in C#).
@@ -507,7 +500,7 @@ pub fn decode(
     native::decode_payload(encoded, layout, decode_box, expected_width, expected_height)
 }
 
-// Native seam: the only `unsafe` of this file (W4-11a wrappers; one `// SAFETY:` per block)
+// Native seam: the only `unsafe` of this file (one `// SAFETY:` per block)
 
 pub(crate) mod native {
     use super::{
@@ -554,7 +547,7 @@ pub(crate) mod native {
 
     /// Steps of C# `Decode` after `plan_decode` is known (all objects released by guards on every path, in reverse order
     /// of creation: converter, scaler, frame, decoder, stream, factory):
-    /// 1. `interop::create_factory()` (W4-11a: `WICCreateImagingFactory_Proxy(WINCODEC_SDK_VERSION1)`; `hr < 0` or a null
+    /// 1. `interop::create_factory()`: `WICCreateImagingFactory_Proxy(WINCODEC_SDK_VERSION1)`; `hr < 0` or a null
     ///    factory with `hr >= 0` => `E_FAIL`).
     /// 2. `CreateStream`; `InitializeFromMemory(encoded.as_ptr(), encoded.len() as u32)` (the slice must stay alive and
     ///    unmoved until the guards drop: it is borrowed for the whole function).

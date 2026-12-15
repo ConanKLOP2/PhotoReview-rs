@@ -1,9 +1,5 @@
-//! Port of `PhotoReview.Shell.Win32/Overlay/OverlayNative.cs` (134 lines, baseline `d92d6aae`). Unit W8-15f.
-//!
-//! The user32 helpers the overlay needs: the "mouse left the window" request (`TrackMouseEvent` with `TME_LEAVE`), the key state of Shift, and the
-//! screen position of the client origin (`ClientToScreen`). The P/Invoke declarations of the C# file are replaced by the `windows` crate and the
-//! `win32` wrappers; the tooltip constants and structures (`TTM_*`, `TOOLINFOW`, `MSG`) move to `tooltips` (15g, their only user).
-//! Everything is behind [`OverlayOs`] so [`super::messages::OverlayMessageHandler`] is testable without a window (precedent: `host::message_loop::LoopOs`).
+//! Port of `PhotoReview.Shell.Win32/Overlay/OverlayNative.cs`: the user32 helpers the overlay needs (`TrackMouseEvent` with `TME_LEAVE`, the Shift key state, `ClientToScreen`).
+//! Everything is behind [`OverlayOs`] so [`super::messages::OverlayMessageHandler`] is testable without a window. The tooltip constants live in `tooltips`.
 
 use std::ffi::c_void;
 
@@ -14,15 +10,10 @@ use crate::win32::structs::Hwnd;
 
 pub use crate::win32::control_constants::WM_MOUSELEAVE;
 
-/// C# `OverlayNative.TmeLeave`.
 pub const TME_LEAVE: u32 = 0x0000_0002;
-/// C# `OverlayNative.VkShift`.
 pub const VK_SHIFT: i32 = 0x10;
-/// C# `OverlayNative.VkTab`.
 pub const VK_TAB: i32 = 0x09;
-/// C# `OverlayNative.VkReturn`.
 pub const VK_RETURN: i32 = 0x0D;
-/// C# `OverlayNative.VkSpace`.
 pub const VK_SPACE: i32 = 0x20;
 /// `VK_ESCAPE` (new, P-XX: Escape returns the keyboard from the toolbar to the image; C# has no such key).
 pub const VK_ESCAPE: i32 = 0x1B;

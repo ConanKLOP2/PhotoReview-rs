@@ -1,6 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Input/ClickCounter.cs` (58 lines, baseline `d92d6aae`). Unit W8-14a. Contract: `contracts/W8-14a.md`.
+//! Port of `PhotoReview.Shell.Win32/Input/ClickCounter.cs` (58 lines, baseline `d92d6aae`).
 //!
-//! WP-22: counts consecutive clicks (WPF `MouseButtonEventArgs.ClickCount`). The window class has no `CS_DBLCLKS`, so there is no
+//! counts consecutive clicks (WPF `MouseButtonEventArgs.ClickCount`). The window class has no `CS_DBLCLKS`, so there is no
 //! `WM_LBUTTONDBLCLK` from the OS; a click continues the chain when it has the same button, comes within `GetDoubleClickTime` of the previous one and
 //! lies inside the `SM_CXDOUBLECLK x SM_CYDOUBLECLK` rectangle centred on the previous click. The third click counts on (Fit when `>= 2`). Pure: the
 //! caller passes the time stamp and the thresholds.

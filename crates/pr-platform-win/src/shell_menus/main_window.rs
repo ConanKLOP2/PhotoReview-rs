@@ -1,10 +1,5 @@
-//! W9-E9 editor forwarding ports the corresponding C# source at baseline `7eaee2a2`.
-//! Port of `PhotoReview.Shell.Win32/Menus/ShellMainWindow.Menus.cs` (92 lines, baseline `d92d6aae`). Unit W8-14f. Contract: `contracts/W8-14f.md`.
-//!
-//! The menu part of the main window (WP-24): `RegisterContextMenu`, the `IContextMenuActions` implementation (the `MainViewModel` and `ShellInput` calls
-//! behind each menu command) and `ReportMenuFailed`. The main window itself is `host::main_window` (W8-13g..13k, written concurrently), so what this
-//! unit needs from it is the trait [`MainWindowMenuServices`] (D-W8B4I-6); the zoom helpers it calls live in `shell_input::main_window::MainWindowInput`
-//! (W8-14c).
+//! Port of `PhotoReview.Shell.Win32/Menus/ShellMainWindow.Menus.cs`: `RegisterContextMenu`, the `IContextMenuActions` implementation and `ReportMenuFailed`.
+//! What it needs from the main window is the trait [`MainWindowMenuServices`]; the zoom helpers it calls live in `shell_input::main_window::MainWindowInput`.
 
 use std::error::Error;
 use std::fmt;
@@ -24,7 +19,7 @@ use crate::host::main_window::core::{MainWindowFeature, MainWindowId, MainWindow
 use crate::shell_input::main_window::{MainWindowInput, MainWindowInputFeature};
 use crate::win32::structs::Hwnd;
 
-/// What the menu wiring needs from the main window (W8-13h). UI thread; `&self` because the window is re-entered while a menu is modal.
+/// What the menu wiring needs from the main window. UI thread; `&self` because the window is re-entered while a menu is modal.
 pub trait MainWindowMenuServices {
     /// C# `_window`.
     fn window(&self) -> Rc<dyn ShellWindowApi>;
@@ -61,11 +56,11 @@ pub struct MainWindowMenus {
 
 impl MainWindowMenus {
     /// C# `RegisterContextMenu()`: a `ContextMenuController` over [`MainWindowMenuActions`] and a `NativePopupMenuHost` whose owner is
-    /// `services.owner_hwnd()`, then `window.add_message_handler(ContextMenuMessageHandler)`. The caller (W8-13h) registers the scroll bars first, the
+    /// `services.owner_hwnd()`, then `window.add_message_handler(ContextMenuMessageHandler)`. The caller registers the scroll bars first, the
     /// input second and this last (handler order).
     pub fn register(services: Rc<dyn MainWindowMenuServices>, input: Rc<MainWindowInput>) -> MainWindowMenus {
         // The host lives inside the controller, which the window (and so, in the composition root, the services) owns: it holds a `Weak` to the
-        // services so there is no reference cycle (D-W8B3H-18). A services object that is gone has no window, i.e. owner 0.
+        // services so there is no reference cycle. A services object that is gone has no window, i.e. owner 0.
         let weak = Rc::downgrade(&services);
         let host = NativePopupMenuHost::new(Box::new(move || {
             weak.upgrade().map_or(0, |services| services.owner_hwnd())
@@ -209,7 +204,7 @@ impl ContextMenuActions for MainWindowMenuActions {
             None => Ok(()),
         }
     }
-    /// W9-E9: `vm.open_in_external_editor_by_id(editor_id)`, an `Err(ExternalEditorBug)` becomes the `Err` (same shape as `open_in_external_editor`).
+    /// `vm.open_in_external_editor_by_id(editor_id)`, an `Err(ExternalEditorBug)` becomes the `Err` (same shape as `open_in_external_editor`).
     fn open_in_external_editor_by_id(&self, editor_id: &str) -> ActionResult {
         let mut failure = None;
         self.services
@@ -225,12 +220,12 @@ impl ContextMenuActions for MainWindowMenuActions {
             None => Ok(()),
         }
     }
-    /// W9-E9: `vm.add_external_editor()` (C# `ShellMainWindow.Menus.cs`: `_viewModel.AddExternalEditor()`).
+    /// `vm.add_external_editor()` (C# `ShellMainWindow.Menus.cs`: `_viewModel.AddExternalEditor()`).
     fn add_external_editor(&self) -> ActionResult {
         self.services.with_view_model(&mut |vm| vm.add_external_editor());
         Ok(())
     }
-    /// W9-E9: `vm.choose_default_external_editor()`.
+    /// `vm.choose_default_external_editor()`.
     fn choose_default_external_editor(&self) -> ActionResult {
         self.services
             .with_view_model(&mut |vm| vm.choose_default_external_editor());
@@ -265,7 +260,7 @@ impl ContextMenuActions for MainWindowMenuActions {
 pub type ShellErrorSink = Rc<dyn Fn(&str, &(dyn Error + 'static))>;
 
 /// The sink of `shell-errors.log` (C# `ShellErrorLog.Report(context, exception)`), as a typed `FeatureOptions` entry. The composition root inserts it
-/// (`ShellServices::window_service_extensions`, P-491); without it `report_shell_error` writes nothing (the general log line of `report_menu_failed`
+/// (`ShellServices::window_service_extensions`); without it `report_shell_error` writes nothing (the general log line of `report_menu_failed`
 /// remains).
 #[derive(Clone)]
 pub struct ShellErrorSinkOption(pub ShellErrorSink);
@@ -319,7 +314,7 @@ impl MainWindowMenuServices for MainWindowMenuAdapter {
     fn settings(&self) -> SettingsSource {
         self.settings.clone()
     }
-    /// Same rule as the input adapter (D-W8B4M-2): the view-model borrow ends before the `ChangeSet` is applied; an empty set is not applied.
+    /// Same rule as the input adapter: the view-model borrow ends before the `ChangeSet` is applied; an empty set is not applied.
     fn with_view_model(&self, f: &mut dyn FnMut(&mut MainViewModel) -> ChangeSet) {
         with_window(self.id, |inner| {
             let changes = {
@@ -332,7 +327,7 @@ impl MainWindowMenuServices for MainWindowMenuAdapter {
             if !changes.is_empty() {
                 inner.apply_changes(&changes);
             }
-            // BACKLOG G1: a modal command (Settings, the folder picker) ends here: drain the wake, open the queued paths, replay a recorded close.
+            // a modal command (Settings, the folder picker) ends here: drain the wake, open the queued paths, replay a recorded close.
             inner.after_view_model_call();
         });
     }
@@ -384,7 +379,7 @@ impl MainWindowFeature for MainWindowMenuFeature {
 
 impl MainWindowInner {
     /// C# `RegisterContextMenu()`, the 4th line of `register_features` (after scroll bars, input and windowing: the handler is the LAST of the appended
-    /// ones, D-W8B4X-15). The input wiring comes from the `"input"` feature (D-W8B4X-9); without it nothing is registered and the log says so.
+    /// ones). The input wiring comes from the `"input"` feature; without it nothing is registered and the log says so.
     pub(crate) fn register_context_menu(&self) {
         let Some(input) = self.with_feature::<MainWindowInputFeature, _>(|feature| Rc::clone(feature.input())) else {
             self.log()

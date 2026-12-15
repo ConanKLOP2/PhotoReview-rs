@@ -1,4 +1,4 @@
-//! Port of `src/PhotoReview.Core/Updates/UpdateChecker.cs` default HttpClient transport, 7eaee2a2.
+//! Port of `src/PhotoReview.Core/Updates/UpdateChecker.cs` default HttpClient transport.
 //! Async WinHTTP behind the blocking trait. Event waits sample CancelToken (which has no
 //! registration API) every 10 ms. Callback state and read storage survive until HANDLE_CLOSING.
 //! Native .NET proxy/PAC/trust equivalence remains unverified.
@@ -41,21 +41,21 @@ fn wide(value: &str) -> Result<Vec<u16>, HttpError> {
     }
     Ok(value.encode_utf16().chain(Some(0)).collect())
 }
-/// P-404 seam: the URL text without its trailing NUL terminator (`wide` always appends exactly one). Identical to the former `&text[..text.len() - 1]` for every
+/// The URL text without its trailing NUL terminator (`wide` always appends exactly one). Identical to the former `&text[..text.len() - 1]` for every
 /// non-empty buffer; an empty buffer (unreachable, `wide` never returns one) used to panic on the subtraction and now stays empty.
 fn without_terminator(text: &[u16]) -> &[u16] {
     text.split_last().map_or(text, |(_, rest)| rest)
 }
-/// P-404 seam: `WinHttpSetStatusCallback` reports failure as `WINHTTP_INVALID_STATUS_CALLBACK` (`-1`, i.e. `usize::MAX`); `None` (no previous callback) and any
+/// `WinHttpSetStatusCallback` reports failure as `WINHTTP_INVALID_STATUS_CALLBACK` (`-1`, i.e. `usize::MAX`); `None` (no previous callback) and any
 /// real address are success. `previous` is the returned callback pointer as an address.
 fn callback_registration_failed(previous: Option<usize>) -> bool {
     previous == Some(usize::MAX)
 }
-/// P-393 seam: `cap` is a parameter so a test can use a small one (production passes `HEADER_CAP`); the size query counts the NUL.
+/// `cap` is a parameter so a test can use a small one (production passes `HEADER_CAP`); the size query counts the NUL.
 fn header_block_too_large(bytes: u32, cap: u32) -> bool {
     bytes > 2 * cap + 2
 }
-/// P-393 seam: a read completion is accepted only when it carries at most the `count` bytes asked for.
+/// A read completion is accepted only when it carries at most the `count` bytes asked for.
 fn read_completion(event: Event, count: usize) -> Result<Vec<u8>, HttpError> {
     match event {
         Event::Read(bytes) if bytes.len() <= count => Ok(bytes),
@@ -580,7 +580,7 @@ mod tests {
     use super::*;
     #[test]
     fn without_terminator_matches_the_old_slice_for_every_wide_buffer() {
-        // P-404 differential: old formula `&text[..text.len() - 1]` over every buffer `wide` can produce (always >= 1 unit, ends in NUL).
+        // Old formula `&text[..text.len() - 1]` over every buffer `wide` can produce (always >= 1 unit, ends in NUL).
         fn old(text: &[u16]) -> &[u16] {
             &text[..text.len() - 1]
         }
@@ -598,7 +598,7 @@ mod tests {
 
     #[test]
     fn callback_registration_fails_only_for_the_invalid_sentinel() {
-        // P-404: None = no previous callback (success), a real address = success, usize::MAX = WINHTTP_INVALID_STATUS_CALLBACK.
+        // None = no previous callback (success), a real address = success, usize::MAX = WINHTTP_INVALID_STATUS_CALLBACK.
         assert!(!callback_registration_failed(None));
         assert!(callback_registration_failed(Some(usize::MAX)));
         for address in [0usize, 1, 0x1000, usize::MAX - 1] {
@@ -608,7 +608,7 @@ mod tests {
 
     #[test]
     fn parse_cracks_a_loopback_url_through_the_terminator_seam() {
-        // P-404: Url::parse feeds the NUL-less text to WinHttpCrackUrl (no network); a wrongly cut buffer changes host/path.
+        // Url::parse feeds the NUL-less text to WinHttpCrackUrl (no network); a wrongly cut buffer changes host/path.
         let url = Url::parse("http://127.0.0.1:8080/a/b?x=1").unwrap();
         assert!(url.loopback && !url.https);
         assert_eq!(url.port, 8080);
@@ -675,7 +675,7 @@ mod tests {
 
     #[test]
     fn redirect_target_rejects_control_characters_and_inner_spaces() {
-        // ST-HTTP-SECURITY L1: nothing that could alter the request line may follow a redirect.
+        // Nothing that could alter the request line may follow a redirect.
         let base = "https://example.com/a/b";
         for target in [
             "/x\ry",
@@ -694,7 +694,7 @@ mod tests {
 
     #[test]
     fn request_options_disable_automatic_windows_logon() {
-        // ST-HTTP-SECURITY M1: HIGH = never auto-send current credentials (C# HttpClient sends none).
+        // HIGH = never auto-send current credentials (C# HttpClient sends none).
         assert!(REQUEST_OPTIONS.contains(&(WINHTTP_OPTION_AUTOLOGON_POLICY, WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH)));
         assert_eq!(WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH, 2);
         assert!(REQUEST_OPTIONS.contains(&(WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_NEVER)));
@@ -702,7 +702,7 @@ mod tests {
 
     #[test]
     fn get_rejects_non_loopback_http_before_opening_any_socket() {
-        // ST-HTTP-SECURITY L4: plain HTTP to a non-loopback host fails closed at the policy check.
+        // Plain HTTP to a non-loopback host fails closed at the policy check.
         for url in ["http://example.invalid/", "http://203.0.113.5/x", "http://localhost/"] {
             let request = HttpRequest {
                 url: url.to_owned(),
@@ -766,7 +766,7 @@ mod tests {
 
     #[test]
     fn header_block_size_check_fires_exactly_above_twice_the_cap_plus_two() {
-        // P-393: a small injected cap makes the boundary reachable.
+        // A small injected cap makes the boundary reachable.
         // Whole domain of the small caps 0..=16 and sizes 0..=64, against an independent wide-integer statement of the rule.
         for cap in 0u32..=16 {
             for bytes in 0u32..=64 {
@@ -781,7 +781,7 @@ mod tests {
 
     #[test]
     fn read_completion_accepts_at_most_the_requested_count_and_only_a_read_event() {
-        // P-393: a completion with MORE bytes than asked for is refused.
+        // A completion with MORE bytes than asked for is refused.
         for count in 0usize..=8 {
             for len in 0usize..=12 {
                 let result = read_completion(Event::Read(vec![7; len]), count);

@@ -1,12 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Overlay/OverlayMessageHandler.cs` (111 lines, baseline `d92d6aae`). Unit W8-15f.
-//!
-//! Connects the mouse and key messages of the shell window to `ShellOverlay`. It must be FIRST in the window's handler chain
-//! (`ShellWindow::insert_message_handler_first`): the overlay sees a message before the image does, like the WPF buttons that sit above the
-//! `ScrollViewer`. Mouse move and keys are only OBSERVED (`None`: the image still gets them); a left press or release that belongs to the overlay, the
-//! wheel over an overlay panel and Tab/Space/Enter of the toolbar are SWALLOWED (`Some(0)`).
-//!
-//! `lParam` of the mouse messages is client PIXELS (low and high word, signed 16 bit): the handler divides by the window's DPI scale to get DIP. The
-//! wheel messages carry SCREEN pixels instead: they go through `ShellWindowApi::screen_to_client_dip`.
+//! Port of `PhotoReview.Shell.Win32/Overlay/OverlayMessageHandler.cs`: connects the mouse and key messages of the shell window to `ShellOverlay`. It must be FIRST in the window's handler chain.
+//! Mouse move and keys are only OBSERVED (`None`); a left press or release that belongs to the overlay, the wheel over an overlay panel and Tab/Space/Enter of the toolbar are SWALLOWED (`Some(0)`).
+//! `lParam` of the mouse messages is client PIXELS (divided by the DPI scale to get DIP); the wheel messages carry SCREEN pixels and go through `ShellWindowApi::screen_to_client_dip`.
 
 use std::cell::Cell;
 use std::fmt;
@@ -23,7 +17,7 @@ use crate::win32::messages::{
 };
 use crate::win32::structs::{Lparam, Lresult};
 
-/// The part of `ShellOverlay` the message handler drives (D-W8B4O-12: a trait, so 15f is testable with a recording fake and does not wait for 15h/15i;
+/// The part of `ShellOverlay` the message handler drives (a trait, so the handler is testable with a recording fake;
 /// `ShellOverlay` implements it in `overlay/input.rs`). Coordinates are client DIP.
 pub trait OverlayInput {
     /// C# `PointerMoved`.
@@ -98,18 +92,8 @@ impl OverlayMessageHandler {
 }
 
 impl WindowMessageHandler for OverlayMessageHandler {
-    /// C# `TryHandle` (the whole `switch`):
-    /// - `WM_MOUSEMOVE`: first one requests `WM_MOUSELEAVE` once (`tracking_leave`); `overlay.pointer_moved(client_point)`; relay to the tooltips; `None`.
-    /// - `WM_MOUSELEAVE`: `tracking_leave = false`; `overlay.pointer_left()`; `None`.
-    /// - `WM_LBUTTONDOWN`, `WM_LBUTTONDBLCLK`: relay to the tooltips FIRST; `overlay.pointer_down(client_point)`: when true and `overlay.is_pointer_down()`,
-    ///   `window.capture_pointer()`; `Some(0)`; when false `None`.
-    /// - `WM_LBUTTONUP`: `None` unless `overlay.is_pointer_down()`; relay; when `window.has_pointer_capture()` release it with `releasing` set (cleared on every
-    ///   path); the result is `overlay.pointer_up(client_point)` as `Some(0)` / `None`.
-    /// - `WM_CAPTURECHANGED`: when `!releasing && overlay.is_pointer_down() && lparam != hwnd`: `overlay.pointer_cancel()`; `None`.
-    /// - `WM_MOUSEWHEEL`, `WM_MOUSEHWHEEL`: `overlay.wheel(window.screen_to_client_dip(low_word, high_word))` as `Some(0)` / `None`.
-    /// - `WM_KEYDOWN`, `WM_SYSKEYDOWN`: `repeat = (lparam >> 30) & 1 != 0`, `shift = os.is_key_down(VK_SHIFT)`, key = `wparam & 0xFFFF`;
-    ///   `overlay.key_down(key, shift, repeat)` as `Some(0)` / `None`.
-    /// - anything else: `None`.
+    /// C# `TryHandle` (the whole `switch`): mouse move / leave and keys are observed (`None`); a left press, release or wheel that belongs to the overlay is swallowed (`Some(0)`);
+    /// `WM_CAPTURECHANGED` cancels a pointer press unless our own `release_pointer` caused it; anything else is `None`.
     fn try_handle(&self, message: &WindowMessage) -> Option<Lresult> {
         match message.msg {
             WM_MOUSEMOVE => {

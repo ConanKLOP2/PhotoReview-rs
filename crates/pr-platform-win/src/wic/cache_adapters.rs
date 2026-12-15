@@ -1,9 +1,4 @@
-//! Trait adapters over the free functions of `wic::cache_image` (W8-09b slice S2, `contracts/W8-09b.md`, decision D-W8B6-151).
-//!
-//! `cache_image` (W4-11e) ports `WicImageEncoder` and `WicCacheImageReader` as free functions. The cache code of `pr-imaging` takes them as traits so that it needs no WIC:
-//! `pr_imaging::cache::preview_file::PreviewPayloadCodec` (the `.pv4` payload of `PreviewImageService`, C# static `WicImageEncoder.EncodeJpeg` / `WicCacheImageReader.Decode`) and
-//! `pr_imaging::cache::thumbnails::CacheImageReader` (the PNG disk entries of `ThumbnailCache`). Nothing implemented them in production (the tests of those crates use fakes), so the
-//! shared service graph cannot build the preview service or the thumbnail cache. Both structs are stateless and `Send + Sync`; every method forwards, no new behaviour.
+//! Trait adapters over the free functions of `wic::cache_image`, so the cache code of `pr-imaging` (`PreviewPayloadCodec`, `CacheImageReader`) needs no WIC. Both structs are stateless and `Send + Sync`; every method forwards, no new behaviour.
 use std::io::Write;
 
 use pr_imaging::cache::preview_file::{PreviewCacheError, PreviewPayloadCodec};

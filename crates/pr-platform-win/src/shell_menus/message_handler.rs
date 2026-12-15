@@ -1,9 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Menus/ContextMenuMessageHandler.cs` (57 lines, baseline `d92d6aae`). Unit W8-14e. Contract: `contracts/W8-14e.md`.
-//!
-//! WP-24: `WM_CONTEXTMENU` to `ContextMenuController::show`. `DefWindowProc` sends `WM_CONTEXTMENU` when the right button is released (`lparam` = SCREEN
-//! pixels, signed) and for the Menu key or Shift+F10 (`lparam` = -1: WPF opened it at the centre of the element). Only a point inside the client area
-//! is taken: a right click on the title bar or the frame (the system also sends `WM_CONTEXTMENU` with non-client coordinates) is left to
-//! `DefWindowProc` for the system menu. The point is converted to DIP with the window's DPI; the host scales it back when it shows the menu.
+//! Port of `PhotoReview.Shell.Win32/Menus/ContextMenuMessageHandler.cs`: `WM_CONTEXTMENU` to `ContextMenuController::show`.
+//! Only a point inside the client area is taken (a right click on the title bar or frame is left to `DefWindowProc` for the system menu); Menu key / Shift+F10 (`lparam` = -1) opens at the client centre.
+//! The point is converted to DIP with the window's DPI; the host scales it back when it shows the menu.
 use std::fmt;
 use std::rc::Rc;
 
@@ -19,7 +16,7 @@ use crate::win32::structs::Lresult;
 pub struct ContextMenuMessageHandler {
     window: Rc<dyn ShellWindowApi>,
     controller: Rc<ContextMenuController>,
-    /// UI/UX finding #30: the pointer position in screen pixels (`None` when unreadable). The Menu key and Shift+F10 open the menu there when it is
+    /// the pointer position in screen pixels (`None` when unreadable). The Menu key and Shift+F10 open the menu there when it is
     /// inside the client area, instead of at the client centre (which is over the photo).
     keyboard_anchor: Option<Box<dyn Fn() -> Option<PointD>>>,
 }
@@ -34,7 +31,7 @@ impl ContextMenuMessageHandler {
         }
     }
 
-    /// Sets the pointer reader of the keyboard-invoked menu (finding #30); without it the menu opens at the client centre like C#.
+    /// Sets the pointer reader of the keyboard-invoked menu; without it the menu opens at the client centre like C#.
     pub fn with_keyboard_anchor(mut self, anchor: Box<dyn Fn() -> Option<PointD>>) -> Self {
         self.keyboard_anchor = Some(anchor);
         self

@@ -1,8 +1,6 @@
-//! Device loss and teardown of `DeviceResources` (W8-12b): `EndDraw` and `Present` through the fault seams (lines 66 to 70, 177 to 194),
-//! `Recreate` (196 to 203), `Dispose` (235 to 244), `ReleaseAll` (397 to 434) and `DeviceLoss` (437 to 444), baseline `d92d6aae`.
-//! Contract: `contracts/W8-12b.md`.
+//! Device loss and teardown of `DeviceResources`: `EndDraw` and `Present` through the fault seams, `Recreate`, `Dispose`, `ReleaseAll` and `DeviceLoss`.
 //!
-//! `DeviceLoss.IsDeviceLost` / `Describe` are NOT redefined here: they are `gfx::com::{is_device_lost, describe_hresult}` (D-W8B3G-5).
+//! `DeviceLoss.IsDeviceLost` / `Describe` are NOT redefined here: they are `gfx::com::{is_device_lost, describe_hresult}`.
 //! The three HRESULTs that mean "recreate" are `D2DERR_RECREATE_TARGET`, `DXGI_ERROR_DEVICE_REMOVED` and `DXGI_ERROR_DEVICE_RESET`.
 
 use super::{DeviceResources, FaultHook, RenderFault, object_disposed};
@@ -98,7 +96,7 @@ impl DeviceResources {
         self.release_all();
     }
 
-    /// C# `ReleaseAll` (lines 397 to 434), order matters (comment at C# lines 422 to 426): `release_target` (W8-12c), drop the sync
+    /// C# `ReleaseAll` (lines 397 to 434), order matters (comment at C# lines 422 to 426): `release_target`, drop the sync
     /// probe (counted by `release_bitmap`), drop the waitable handle with the swap chain LATER, drop brush, context, device, factory,
     /// then `d3d11::clear_state_and_flush(d3d)` while the swap chain is STILL alive, then drop the swap chain, then the D3D device.
     pub(super) fn release_all(&self) {

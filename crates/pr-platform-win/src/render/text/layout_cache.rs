@@ -1,7 +1,7 @@
 //! Port of `PhotoReview.Shell.Rendering/Text/TextLayoutCache.cs` (197 lines, baseline `d92d6aae`): `TextLayoutKey`, `TextLayoutEntry` and
-//! `TextLayoutCache`. Unit W8-12i (pure part, test kind F).
+//! `TextLayoutCache`.
 //!
-//! WP-17: an LRU cache of laid-out text keyed by everything that changes the DirectWrite result (text, font family, size, bold, max width,
+//! an LRU cache of laid-out text keyed by everything that changes the DirectWrite result (text, font family, size, bold, max width,
 //! trimming). A layout is device independent (measured in DIP), so a lost Direct2D device never invalidates the cache. The caller gets a
 //! LEASE (reference count): evicting a layout that an overlay still holds is safe, the native object is released when it is both evicted
 //! and its last lease is returned.
@@ -10,7 +10,7 @@
 //! needed here. UI thread only: `Rc`/`RefCell`/`Cell`, no lock (the C# `lock` only protected a lease disposed from another thread; a Rust
 //! lease is `!Send`).
 //!
-//! [`TextTrimming`] is the `pr_app::services::render::TextTrimming` type itself (D-W8B3S-4).
+//! [`TextTrimming`] is the `pr_app::services::render::TextTrimming` type itself.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
@@ -201,7 +201,7 @@ pub struct InvalidCapacity(pub i32);
 /// Failure of [`TextLayoutCache::acquire`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AcquireError<E> {
-    /// C# `ObjectDisposedException` of the cache (the renderer reports its own name instead, see W8-12i).
+    /// C# `ObjectDisposedException` of the cache (the renderer reports its own name instead).
     Disposed,
     /// `build` failed; nothing was cached, the miss was counted.
     Build(E),
@@ -325,7 +325,7 @@ impl<N> TextLayoutCache<N> {
                 entry.ref_count.set(entry.ref_count.get().saturating_add(1));
                 return Ok(entry);
             }
-            // The miss is counted before `build`, so a failing build still counts (T2).
+            // The miss is counted before `build`, so a failing build still counts.
             state.misses += 1;
         }
         // No borrow of the state is held while `build` runs.

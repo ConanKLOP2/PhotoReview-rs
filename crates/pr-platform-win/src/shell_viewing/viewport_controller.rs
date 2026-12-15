@@ -1,13 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Viewing/ViewportController.cs` (283 lines, WP-16, baseline `d92d6aae`). Unit W8-16h (contract `contracts/W8-16h.md`).
-//!
-//! The Win32 form of the WPF pair `ImageScroll` + `MainImage` (C-08 + C-07, Win32 side). It owns a `pr_app::viewport::state::ViewportState`, takes the
-//! client size from the window and the image facts from a [`ViewportContent`] callback, and runs the layout engine (`viewport::layout`) either
-//! synchronously ([`ViewportController::update_layout`]) or in one coalesced pass posted at Render priority (like the WPF layout manager). It exposes
-//! exactly the members of `pr_app::input::surface::ImageSurface` and `pr_app::viewport::fit::FitSurface`; the adapter that implements those two traits
-//! is `shell_input::surface` (W8-14c, C# `ViewportImageSurface`), so this unit has no trait impl for them.
-//!
-//! Coordinates are DIP (C-06). UI thread only; the owner calls [`ViewportController::invalidate_layout`] when the viewer state or the bitmap changes
-//! (the replacement of the WPF bindings).
+//! Port of `PhotoReview.Shell.Win32/Viewing/ViewportController.cs`: the Win32 form of the WPF pair `ImageScroll` + `MainImage`. Owns a `pr_app::viewport::state::ViewportState` and runs the layout engine synchronously or in one coalesced Render-priority pass.
+//! It exposes the members of `pr_app::input::surface::ImageSurface` and `FitSurface`; the adapter implementing those traits is `shell_input::surface`.
+//! Coordinates are DIP. UI thread only; the owner calls [`ViewportController::invalidate_layout`] when the viewer state or the bitmap changes.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -97,7 +90,7 @@ impl std::fmt::Debug for ViewportControllerOptions {
 
 /// The only dispatcher feature the controller uses: C# `_dispatcher.Post(action, UiPriority.Render)` and `InvokeAsync(noop, UiPriority.Render)`.
 /// The closure is not `Send` (it reaches the `!Send` controller), so the host keeps it in a UI-thread queue and posts a `Send` wake job at Render priority
-/// (D-W8B4V-4; the same idea as `StripeScheduler`, D-W8B3S-2). FIFO among the closures posted through one poster.
+/// (the same idea as `StripeScheduler`). FIFO among the closures posted through one poster.
 pub trait RenderPoster {
     /// Runs `job` later on the UI thread at Render priority; never inline.
     fn post_render(&self, job: Box<dyn FnOnce()>);
@@ -130,7 +123,7 @@ pub fn normalized_dpi(dpi_scale: f64) -> f64 {
 type LayoutUpdatedHandler = Rc<dyn Fn()>;
 
 /// C# `ViewportController`. Share it as `Rc<ViewportController>`; every method takes `&self` (fields are interior-mutable, no borrow is held across a
-/// callback into the host, D-W8B4V-9).
+/// callback into the host).
 pub struct ViewportController {
     window: Rc<dyn ShellWindowApi>,
     poster: Rc<dyn RenderPoster>,
@@ -242,13 +235,13 @@ impl ViewportController {
         }));
     }
 
-    /// `options.scroll_bar_thickness` (DIP): the single source of the bar thickness (D-W8B4X-7). The main window gives the same value to
-    /// `ScrollBarOptions::metrics.thickness` (13i), so the layout engine and the painted/hit-tested bars cannot disagree.
+    /// `options.scroll_bar_thickness` (DIP): the single source of the bar thickness. The main window gives the same value to
+    /// `ScrollBarOptions::metrics.thickness`, so the layout engine and the painted/hit-tested bars cannot disagree.
     pub fn scroll_bar_thickness(&self) -> f64 {
         self.options.scroll_bar_thickness
     }
 
-    /// C# `RunPostedLayout`: the flag is cleared BEFORE the layout runs, so an `invalidate_layout()` made inside the pass posts a new job (T3).
+    /// C# `RunPostedLayout`: the flag is cleared BEFORE the layout runs, so an `invalidate_layout()` made inside the pass posts a new job.
     fn run_posted_layout(&self) {
         self.layout_posted.set(false);
         if !self.disposed.get() {
@@ -275,7 +268,7 @@ impl ViewportController {
     }
 
     /// C# `RunLayout`: repeats until the layout is clean (at most [`MAX_LAYOUT_ITERATIONS`]); while Fit, a changed image size runs `update_fit_size`
-    /// (`MainImage_SizeChanged`) and the next iteration lays out again. The state borrow never spans a callback (D-W8B4V-9). A `LayoutUpdated`
+    /// (`MainImage_SizeChanged`) and the next iteration lays out again. The state borrow never spans a callback. A `LayoutUpdated`
     /// handler that calls `update_layout()` runs a nested pass with its own iteration cap, so nesting terminates whenever the nested passes settle.
     fn run_layout(&self) {
         let mut changed = false;
@@ -297,7 +290,7 @@ impl ViewportController {
                 break;
             }
             changed = true;
-            // IEEE `!=` on both sides like the C# tuple operator: a NaN size always counts as changed (T2).
+            // IEEE `!=` on both sides like the C# tuple operator: a NaN size always counts as changed.
             if content.is_fit && (before.0 != after.0 || before.1 != after.1) {
                 (self.update_fit_size)();
             }
@@ -323,7 +316,7 @@ impl ViewportController {
         self.invalidate_layout();
     }
 
-    // ---- members of `FitSurface` (C-07) ----
+    // ---- members of `FitSurface` ----
 
     /// C# `ViewportSize`: the client size in DIP with each side passed through `ViewportLayoutMath.SanitizeLength` (NaN / negative / infinite = 0).
     pub fn viewport_size(&self) -> (f64, f64) {
@@ -346,7 +339,7 @@ impl ViewportController {
         (self.update_fit_size)();
     }
 
-    /// C# `YieldToRenderAsync()`, as a continuation (D-W8-2): runs `continuation` on the UI thread after every Render-priority job posted before it,
+    /// C# `YieldToRenderAsync()`, as a continuation: runs `continuation` on the UI thread after every Render-priority job posted before it,
     /// that is after a layout pass queued earlier. `FitSurface` has no such member (the yield is `FitStep::AwaitRender`); `ImageSurface::yield_to_render`
     /// calls this.
     pub fn yield_to_render(&self, continuation: Box<dyn FnOnce()>) {
@@ -359,7 +352,7 @@ impl ViewportController {
         self.invalidate_layout();
     }
 
-    // ---- members of `ImageSurface` (C-07) ----
+    // ---- members of `ImageSurface` ----
 
     /// C# `HorizontalOffset`: the effective (clamped) offset after the latest pass.
     pub fn horizontal_offset(&self) -> f64 {
@@ -466,7 +459,7 @@ impl ViewportController {
         self.next_hook_id.set(id.0 + 1);
         // The clock takes a running handler out of its slot, so a hook that hooks or unhooks from inside its own delivery does not re-borrow.
         let subscription = self.frame_clock.subscribe(Box::new(move |tick: &FrameTick| {
-            // `TimeSpan.FromMilliseconds` ticks (100 ns); the saturating `as` cast is intended (T4).
+            // `TimeSpan.FromMilliseconds` ticks (100 ns); the saturating `as` cast is intended.
             handler(Some((tick.rendering_time_ms * 10_000.0) as i64));
         }));
         self.frame_hooks.borrow_mut().push((id, subscription));

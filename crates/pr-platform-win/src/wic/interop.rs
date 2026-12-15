@@ -1,9 +1,7 @@
-//! Port of `PhotoReview.Imaging/Decoding/Wic/WicInterop.cs` (C# baseline d92d6aae), plus the one factory
-//! creation that C# duplicates in `WicDirectDecoder.CreateFactory`/`ThrowIfFactoryFailed` and
-//! `WicImageEncoder.CreateFactory`.
+//! Port of `PhotoReview.Imaging/Decoding/Wic/WicInterop.cs`, plus the one factory creation that C# duplicates in
+//! `WicDirectDecoder.CreateFactory`/`ThrowIfFactoryFailed` and `WicImageEncoder.CreateFactory`.
 //!
-//! The C# file hand-declares every WIC interface with `[GeneratedComInterface]`. In Rust the `windows` crate
-//! (P-22) supplies the interfaces, vtables, GUIDs and enums from the Windows metadata, so this module keeps only
+//! The C# file hand-declares every WIC interface; in Rust the `windows` crate supplies them, so this module keeps only
 //! what the crate does not give with C# semantics:
 //! - [`guids`]: the GUID constants C# names (pinned against the C# values by the `wic-interop-constants` golden);
 //! - [`Com`]: an owned, counted COM reference (C# `WicCom.Wrap/WrapOrNull/Release/OutstandingOnThisThread`),
@@ -55,7 +53,7 @@ pub const E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;
 /// `E_INVALIDARG` (= .NET `COR_E_ARGUMENT`): HRESULT of a C# `ArgumentException` crossing the `IStream` CCW.
 pub const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
 /// `WINCODEC_ERR_PROPERTYNOTFOUND`: a missing metadata tag (`IWICMetadataQueryReader::GetMetadataByName`, which
-/// C# declares `[PreserveSig]` so that a missing tag is not an exception; W4-11d tests for this code).
+/// C# declares `[PreserveSig]` so that a missing tag is not an exception).
 pub const WINCODEC_ERR_PROPERTYNOTFOUND: i32 = 0x8898_2F40_u32 as i32;
 /// `WINCODEC_ERR_NOTINITIALIZED` (used by the factory-failure tests).
 pub const WINCODEC_ERR_NOTINITIALIZED: i32 = 0x8898_2F0C_u32 as i32;
@@ -69,7 +67,7 @@ pub const COR_E_OBJECTDISPOSED: i32 = 0x8013_1622_u32 as i32;
 pub const COR_E_ARGUMENTOUTOFRANGE: i32 = 0x8013_1502_u32 as i32;
 
 /// `WicGuids`: the GUIDs C# declares (pixel formats and container formats). Same values as the `windows` crate
-/// constants of the same name; kept here so the C# list (and its "opaque formats" subset used by W4-11c) is one place.
+/// constants of the same name; kept here so the C# list (and its "opaque formats" subset) is one place.
 pub mod guids {
     use windows_core::GUID;
 
@@ -85,7 +83,7 @@ pub mod guids {
     pub const CONTAINER_FORMAT_TIFF: GUID = GUID::from_u128(0x163bcc30_e2e9_4f0b_961d_a3e9fdb788a3);
 
     // Pixel formats WIC defines without an alpha channel (C# comment: anything not listed is treated as
-    // potentially transparent and decoded to premultiplied BGRA, see WicDirectDecoder / W4-11c).
+    // potentially transparent and decoded to premultiplied BGRA, see WicDirectDecoder).
     /// `GUID_WICPixelFormatBlackWhite`.
     pub const PIXEL_FORMAT_BLACK_WHITE: GUID = GUID::from_u128(0x6fddc324_4e03_4bfe_b185_3d77768dc905);
     /// `GUID_WICPixelFormat2bppGray`.
@@ -148,7 +146,7 @@ pub mod guids {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DotnetExceptionKind {
     /// `System.Runtime.InteropServices.COMException`: every HRESULT .NET has no specific type for (all
-    /// `WINCODEC_ERR_*`, `E_FAIL`, `E_UNEXPECTED`, ...). Fallbackable in C# (W4-12b "allowed codec errors").
+    /// `WINCODEC_ERR_*`, `E_FAIL`, `E_UNEXPECTED`, ...). Fallbackable in C# ("allowed codec errors").
     Com,
     /// `System.OutOfMemoryException` (`E_OUTOFMEMORY`, ...). Never fallbackable.
     OutOfMemory,
@@ -379,7 +377,7 @@ impl DotnetExceptionKind {
         }
     }
 
-    /// C# `ex is ArgumentException` (the type or a .NET subclass, e.g. `ArgumentOutOfRangeException`). W4-11c has
+    /// C# `ex is ArgumentException` (the type or a .NET subclass, e.g. `ArgumentOutOfRangeException`). The decoders have
     /// `catch (ArgumentException)` arms; the golden's `base_types` pins every `is_*` answer.
     pub fn is_argument(self) -> bool {
         matches!(
@@ -432,7 +430,7 @@ pub fn exception_kind_for_hresult(hr: i32) -> Option<DotnetExceptionKind> {
     }
     // Every failing code that .NET maps to a specific type: the golden rows plus a full sweep of 37 facilities x
     // 65 536 codes (FACILITY_NULL/RPC/DISPATCH/STORAGE/ITF/WIN32/CONTROL/URT/WINCODEC/D2D/NTSTATUS/SECURITY/SSPI/...)
-    // through `Marshal.GetExceptionForHR(hr, -1)` on .NET 10 (W4-11a). Every other failing code is
+    // through `Marshal.GetExceptionForHR(hr, -1)` on .NET 10. Every other failing code is
     // a COMException (CoreCLR's default), e.g. all WINCODEC_ERR_*, STG_E_FILENOTFOUND, E_FAIL, E_UNEXPECTED.
     Some(match hr as u32 {
         0x8000_4001 => K::NotImplemented,
@@ -519,8 +517,8 @@ pub fn exception_kind_for_hresult(hr: i32) -> Option<DotnetExceptionKind> {
 
 // Errors
 
-/// A failed WIC/COM step. W4-11c..e convert it into `pr_imaging::decoder_traits::DecodeError` with
-/// [`WicError::exception_kind`] (the conversion lives in W4-11c, the crate that depends on both).
+/// A failed WIC/COM step. The decoders convert it into `pr_imaging::decoder_traits::DecodeError` with
+/// [`WicError::exception_kind`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WicError {
     /// A failing HRESULT (C#: the exception `Marshal.GetExceptionForHR(hresult, -1)` builds).
@@ -598,7 +596,7 @@ thread_local! {
 }
 
 /// `WicCom.OutstandingOnThisThread`: [`Com`] values created on this thread and not yet dropped. Back to its
-/// starting value after every complete call chain (the lifetime-balance tests of W4-11c..e assert it).
+/// starting value after every complete call chain (the lifetime-balance tests assert it).
 pub fn outstanding_on_this_thread() -> i32 {
     OUTSTANDING.with(Cell::get)
 }
@@ -933,7 +931,7 @@ pub trait StreamBackend: Send {
     fn into_any(self: Box<Self>) -> Box<dyn Any + Send>;
 }
 
-/// A file opened by the caller (C#: `FileStream` with share `ReadWrite | Delete`, W4-11c opens it). `set_len` also
+/// A file opened by the caller (C#: `FileStream` with share `ReadWrite | Delete`). `set_len` also
 /// moves the position to the new length when it was beyond it (.NET `FileStream.SetLength`); `flush` is
 /// `Write::flush`, never `sync_all` (C# `Flush()`, not `Flush(true)`).
 ///
@@ -1155,7 +1153,7 @@ fn grow_zeroed(bytes: &mut Vec<u8>, new_len: usize) -> io::Result<()> {
     Ok(())
 }
 
-/// A growable memory stream (C# `new MemoryStream()`, the encoders' output, W4-11e). Seek, write and set-length
+/// A growable memory stream (C# `new MemoryStream()`, the encoders' output). Seek, write and set-length
 /// follow .NET `MemoryStream`: no position or length above `int.MaxValue`.
 impl StreamBackend for Cursor<Vec<u8>> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
@@ -1207,7 +1205,7 @@ impl StreamBackend for Cursor<Vec<u8>> {
     }
 }
 
-/// Read-only bytes (C# `new MemoryStream(bytes, writable: false)` / `ReadOnlyMemoryStreamFactory`, W4-16b):
+/// Read-only bytes (C# `new MemoryStream(bytes, writable: false)` / `ReadOnlyMemoryStreamFactory`):
 /// write and set-length fail with `ErrorKind::Unsupported` (C# `NotSupportedException`); seek follows .NET
 /// `MemoryStream` (no target above `int.MaxValue`).
 impl StreamBackend for Cursor<Arc<[u8]>> {
@@ -1265,15 +1263,14 @@ pub enum StreamFault {
     /// for the file system).
     SizeOutOfRange(u64),
     /// `Seek` offset whose target is above `int.MaxValue` on a memory backend (.NET `MemoryStream.Seek`:
-    /// `ArgumentOutOfRangeException`, `COR_E_ARGUMENTOUTOFRANGE`); the position is unchanged. Rust addition (repair
-    /// round 2 of W4-11a), carries the `dlibMove` offset.
+    /// `ArgumentOutOfRangeException`, `COR_E_ARGUMENTOUTOFRANGE`); the position is unchanged. Rust addition, carries the `dlibMove` offset.
     SeekOutOfRange(i64),
     /// `Read`/`Write` with `cb > i32::MAX` (C# `int cb` is negative: `new Span<byte>(pv, cb)` throws
     /// `ArgumentOutOfRangeException`, `COR_E_ARGUMENTOUTOFRANGE`); `pv` is not touched.
     CountOutOfRange(u32),
     /// Any other backend error: `HRESULT_FROM_WIN32(raw_os_error)` when it has an OS code (C# `IOException.HResult`
     /// of a `FileStream` error), else `E_INVALIDARG` for `ErrorKind::InvalidInput` (a .NET `ArgumentException` crossing
-    /// the CCW; W4-11c relies on it), else `COR_E_IO`. OS error 995 (`ERROR_OPERATION_ABORTED`) is
+    /// the CCW), else `COR_E_IO`. OS error 995 (`ERROR_OPERATION_ABORTED`) is
     /// `COR_E_OPERATIONCANCELED` (`0x8013153B`), as .NET `Win32Marshal` makes an `OperationCanceledException` of it.
     /// (`ErrorKind::Unsupported` never gets here: it is [`StreamFault::NotSupported`]; in `Seek`, `InvalidInput` /
     /// OS error 131 is the backend's [`StreamBackend::seek_before_begin_fault`].)
@@ -1692,8 +1689,8 @@ impl ComStream {
         self.object.lock().backend.take()
     }
 
-    /// The fault of the last failed COM call on this stream (cleared by the read), so W4-11c can report the real
-    /// `io::Error` when WIC turns a stream failure into its own HRESULT. Rust addition, see open questions.
+    /// The fault of the last failed COM call on this stream (cleared by the read), so the decoder can report the real
+    /// `io::Error` when WIC turns a stream failure into its own HRESULT. Rust addition.
     pub fn take_last_fault(&self) -> Option<StreamFault> {
         self.object.lock().last_fault.take()
     }

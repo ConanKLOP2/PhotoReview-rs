@@ -1,10 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Startup/StartupCloak.cs` (100 lines, baseline `d92d6aae`) and `PhotoReview.Platform.Windows/WindowsDwmCloak.cs` (the `TrySetCloaked`
-//! default). Unit W8-17b. Contract: `contracts/W8-17b.md`.
-//!
-//! No white frame at start-up: the window is cloaked (DWM) as soon as its HWND exists, BEFORE `ShowWindow`, and is un-cloaked after the FIRST frame has been
-//! presented (`note_first_present`). The cloak slows nothing else: the window is shown, activated, laid out and painted as usual. `reveal` is idempotent and also
-//! runs at a safety deadline ([`SAFETY_TIMEOUT`]) if no frame ever comes; `stop` (the window closes) cancels the deadline. A DWM that refuses the cloak changes
-//! nothing (the window just shows). State is changed on the UI thread only; the deadline thread only posts a job to the UI dispatcher.
+//! Port of `PhotoReview.Shell.Win32/Startup/StartupCloak.cs` and `PhotoReview.Platform.Windows/WindowsDwmCloak.cs`.
+//! The window is cloaked (DWM) as soon as its HWND exists, BEFORE `ShowWindow`, and un-cloaked after the FIRST presented frame (`note_first_present`) or at a safety deadline ([`SAFETY_TIMEOUT`]).
+//! `reveal` is idempotent; `stop` cancels the deadline; a DWM that refuses the cloak changes nothing. The deadline thread only posts a job to the UI dispatcher.
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -22,7 +18,6 @@ pub const SAFETY_TIMEOUT: Duration = Duration::from_secs(3);
 /// C# `Func<nint, bool, bool> setCloaked`: `(hwnd, cloaked)` -> DWM accepted it.
 pub type SetCloakedFn = Arc<dyn Fn(Hwnd, bool) -> bool + Send + Sync>;
 
-/// C# `Action? onRevealed`.
 pub type RevealedFn = Arc<dyn Fn() + Send + Sync>;
 
 /// A one-shot timer; DROPPING the handle cancels it (C# `IDisposable.Dispose`).
@@ -42,7 +37,7 @@ pub fn try_set_cloaked(hwnd: Hwnd, cloaked: bool) -> bool {
 
 type DeadlineJob = Box<dyn FnOnce() + Send>;
 
-/// Starts the body of the deadline thread (P-342 seam). `Err` = the thread could not be started; the body was dropped without running.
+/// Starts the body of the deadline thread. `Err` = the thread could not be started; the body was dropped without running.
 pub type ThreadSpawner = dyn Fn(Box<dyn FnOnce() + Send>) -> std::io::Result<()> + Send + Sync;
 
 /// The production [`ThreadSpawner`]: one thread named `startup-cloak-deadline`.
@@ -59,7 +54,7 @@ pub fn schedule_on_thread(delay: Duration, job: Box<dyn FnOnce() + Send>) -> Box
     schedule_with_spawner(delay, job, &spawn_deadline_thread, None)
 }
 
-/// [`schedule_on_thread`] with the thread start injected (test seam, P-342) and an optional log. When `spawner` fails the deadline can never fire, and a window that
+/// [`schedule_on_thread`] with the thread start injected (test seam) and an optional log. When `spawner` fails the deadline can never fire, and a window that
 /// stays cloaked until a first frame that may never come is worse than an early reveal (the C# `Timer` constructor cannot fail this way): the failure is logged as
 /// an error and `job` runs at once on the calling thread (the job only posts the reveal to the UI dispatcher). Otherwise the job runs on the spawned thread unless the
 /// handle is dropped first.
@@ -110,7 +105,6 @@ pub fn schedule_with_spawner(
 /// The optional constructor arguments of the C# `StartupCloak` (`None` = the C# default).
 #[derive(Default)]
 pub struct StartupCloakOptions {
-    /// C# `onRevealed`.
     pub on_revealed: Option<RevealedFn>,
     /// C# `setCloaked`; `None` = [`try_set_cloaked`].
     pub set_cloaked: Option<SetCloakedFn>,
@@ -118,7 +112,7 @@ pub struct StartupCloakOptions {
     pub safety_timeout: Option<Duration>,
     /// C# `scheduleTimeout`; `None` = [`schedule_on_thread`].
     pub schedule_timeout: Option<ScheduleTimeoutFn>,
-    /// Where a deadline thread that could not be started is logged (P-342); `None` = not logged.
+    /// Where a deadline thread that could not be started is logged; `None` = not logged.
     pub log: Option<Arc<dyn Log>>,
 }
 
@@ -192,7 +186,6 @@ impl StartupCloak {
         state.cloaked && !state.revealed
     }
 
-    /// C# `IsRevealed`.
     pub fn is_revealed(&self) -> bool {
         self.inner.state.lock().unwrap_or_else(PoisonError::into_inner).revealed
     }
@@ -261,13 +254,12 @@ impl StartupCloak {
 }
 
 impl Drop for StartupCloak {
-    /// C# `Dispose()`.
     fn drop(&mut self) {
         self.stop();
     }
 }
 
-/// The two members `host::main_window` calls (D-W8B4M-4).
+/// The two members `host::main_window` calls.
 impl StartupCloakPort for StartupCloak {
     fn stop(&self) {
         StartupCloak::stop(self)

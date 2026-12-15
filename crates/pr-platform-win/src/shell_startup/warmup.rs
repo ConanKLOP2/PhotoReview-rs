@@ -1,8 +1,5 @@
-//! Port of `PhotoReview.Shell.Win32/Startup/ShellWarmup.cs` (84 lines, baseline `d92d6aae`): `NoDispatcher` (lines 15-35), `WarmSettingsParser` (37-53), `WarmGraphics`
-//! (55-83). Unit W8-17c. Contract: `contracts/W8-17c.md`.
-//!
-//! perf(startup): work that cannot be avoided but can run on a worker thread in parallel with the runtime and the window. It reads and writes nothing of the user's; a
-//! failure only loses the warming.
+//! Port of `PhotoReview.Shell.Win32/Startup/ShellWarmup.cs` (`NoDispatcher`, `WarmSettingsParser`, `WarmGraphics`).
+//! Work that cannot be avoided but can run on a worker thread in parallel with the runtime and the window. It reads and writes nothing of the user's; a failure only loses the warming.
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};

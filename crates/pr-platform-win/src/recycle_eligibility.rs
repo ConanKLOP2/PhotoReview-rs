@@ -65,7 +65,7 @@ pub fn is_permanent_delete_allowed_with(
     )
 }
 
-/// R44: recognize actual UNC syntax while treating volume-GUID and device namespaces as local forms.
+/// Recognize actual UNC syntax while treating volume-GUID and device namespaces as local forms.
 pub fn is_real_unc(path: &str) -> bool {
     const EXTENDED_UNC: &str = "\\\\?\\UNC\\";
     const EXTENDED: &str = "\\\\?\\";

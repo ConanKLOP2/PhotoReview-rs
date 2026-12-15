@@ -1,21 +1,6 @@
-//! Port of `PhotoReview.Imaging/Decoding/Wic/WicDirectDecoder.cs` (C# baseline d92d6aae): the WIC decode pipeline
-//! (decoder -> frame -> optional native DCT pre-scale -> high-quality scale -> optional ICC/EXIF-colour-space transform
-//! to sRGB -> Bgr32/Pbgra32 format converter -> EXIF flip/rotate -> ONE `CopyPixels` into a native [`PixelBuffer`]),
-//! plus `ReadInfo` (size + orientation without pixels). PARITY: I-02, I-03, I-12, I-18, I-20, INV-8, INV-12.
-//! Contract: `contracts/W4-11c.md`.
-//!
-//! Layering. Every decision C# makes between two COM calls is a pure `pub fn` here and is tested without WIC:
-//! [`to_int_size`], [`output_byte_length`], [`ensure_output_fits`], [`ensure_coefficients_fit`] (Rust-only),
-//! [`copy_pixels_guarded`], [`allocate_and_fill`],
-//! [`is_opaque_format`], [`native_reduction_is_useful`], [`select_source_color_context`], [`map_to_transform_options`],
-//! and the exception mapping ([`decode_error_from_wic`], [`relabel_invalid_argument`], [`is_color_metadata_fault`],
-//! [`color_chain_failure`]). The COM half uses the W4-11a wrappers (`super::interop`: every created object is a
-//! counted [`Com`]) and the W4-11d metadata reader (`super::exif_reader`). The `windows` crate exposes every WIC
-//! method as `unsafe fn`; each call sits in its own one-line helper below with one `// SAFETY:` comment.
-//!
-//! Lifetimes (T6, INV-8). The [`ComStream`] is owned by [`ImageDecoder::decode`] / [`ImageDecoder::read_info`] and
-//! outlives every WIC object of the call: all of them are locals of `decode_from_stream` / `read_info_core`, dropped
-//! (released) before those return; the stream (and with it the file handle) is dropped right after.
+//! Port of `PhotoReview.Imaging/Decoding/Wic/WicDirectDecoder.cs`: the WIC decode pipeline (decoder -> frame -> optional native DCT pre-scale -> high-quality scale -> optional ICC/EXIF colour transform to sRGB -> Bgr32/Pbgra32 converter -> EXIF flip/rotate -> ONE `CopyPixels` into a native [`PixelBuffer`]), plus `ReadInfo`.
+//! Every decision C# makes between two COM calls is a pure `pub fn` here, tested without WIC; each `windows` WIC call sits in its own one-line helper with one `// SAFETY:` comment.
+//! The [`ComStream`] outlives every WIC object of the call (all are locals of `decode_from_stream` / `read_info_core`, released before those return); the stream and file handle drop right after.
 
 use std::any::Any;
 use std::fmt;
@@ -118,7 +103,7 @@ impl WicDirectDecoder {
     /// `new WicDirectDecoder(codec, sourceReader)` plus the C# `init`-only `MemoryInfo` property.
     /// `source_reader: None` = `PhysicalSourceReader` (C# `sourceReader ?? PhysicalSourceReader.Instance`).
     /// `memory_info` has no default here: the production reader (C# `ReadGcMemoryInfo`) is supplied by the composition
-    /// root (owner: W4-07b open question 2). The C# `ArgumentNullException` for a null codec cannot occur.
+    /// root. The C# `ArgumentNullException` for a null codec cannot occur.
     #[must_use]
     pub fn new(
         codec: Arc<dyn PlatformImageCodec>,
@@ -232,7 +217,7 @@ impl WicDirectDecoder {
         converter_initialize(&converter, &current, &output_guid)?;
         current = (*converter).clone().into();
 
-        // Semantics 10: EXIF orientation through a flip-rotator; 9, 0, negatives (T10) create none.
+        // Semantics 10: EXIF orientation through a flip-rotator; 9, 0, negatives create none.
         let mut rotator: Option<Com<IWICBitmapFlipRotator>> = None;
         let rotate_by = if request.apply_orientation { orientation } else { 1 };
         if rotate_by > 1 {
@@ -274,7 +259,7 @@ impl WicDirectDecoder {
             PixelLayout::Pbgra32
         };
 
-        // WP-03: WIC writes straight into the native PixelBuffer (one copy); the codec then owns it.
+        // WIC writes straight into the native PixelBuffer (one copy); the codec then owns it.
         let source = &current;
         let pixels = allocate_and_fill(
             width,
@@ -414,9 +399,9 @@ fn blank_argument(parameter: &str) -> DecodeError {
     }
 }
 
-// Source stream adapter (SourceReader -> W4-11a ComStream)
+// Source stream adapter (SourceReader -> ComStream)
 
-/// The opened source as a W4-11a [`StreamBackend`] (C# hands the `Stream` from `ISourceReader.OpenSource` to
+/// The opened source as a [`StreamBackend`] (C# hands the `Stream` from `ISourceReader.OpenSource` to
 /// `ManagedIStream`). Read-only: `write_all` / `set_len` fail with `ErrorKind::Unsupported` (C# `NotSupportedException`
 /// from a read-only `FileStream`/`MemoryStream`).
 ///
@@ -602,7 +587,7 @@ impl StreamBackend for SourceStreamBackend {
         Err(io::Error::new(io::ErrorKind::Unsupported, READ_ONLY_STREAM_MESSAGE))
     }
     /// Moves the logical position only (no source I/O, the window is kept). A target before 0 (or past `i64::MAX`)
-    /// fails with `InvalidInput` and leaves the position unchanged (the W4-11a seek-before-begin fault).
+    /// fails with `InvalidInput` and leaves the position unchanged.
     fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
         let target = match pos {
             SeekFrom::Start(offset) => i128::from(offset),
@@ -638,7 +623,7 @@ impl StreamBackend for SourceStreamBackend {
     }
     /// The C# source is a .NET `FileStream` (`PhysicalSourceReader`): a seek before 0 (or past `i64::MAX`, which
     /// wraps negative in .NET) throws `IOException` with HResult `HRESULT_FROM_WIN32(ERROR_INVALID_PARAMETER)`
-    /// (`0x80070057`, checked against .NET 10), not the `MemoryStream` `COR_E_IO` default. Repair round 3.
+    /// (`0x80070057`, checked against .NET 10), not the `MemoryStream` `COR_E_IO` default.
     fn seek_before_begin_fault(&self) -> StreamFault {
         StreamFault::Io(io::Error::from_raw_os_error(ERROR_INVALID_PARAMETER))
     }
@@ -654,7 +639,7 @@ const ERROR_INVALID_PARAMETER: i32 = 87;
 
 /// C# `ToIntSize(uint, uint)`: both sides `<= i32::MAX` -> `Ok((w, h))`; else `Err(InvalidData)` with message
 /// `"WIC reported image dimensions beyond the supported range: {width}x{height}"` (localized key
-/// `err.decoder.invalidDimensions`, contract OQ1). Never wraps to a negative size.
+/// `err.decoder.invalidDimensions`). Never wraps to a negative size.
 pub fn to_int_size(width: u32, height: u32) -> Result<(i32, i32), DecodeError> {
     match (i32::try_from(width), i32::try_from(height)) {
         (Ok(w), Ok(h)) => Ok((w, h)),
@@ -666,7 +651,7 @@ pub fn to_int_size(width: u32, height: u32) -> Result<(i32, i32), DecodeError> {
 
 /// C# `AsInvalidData(ArgumentException ex, string decoder = "WicDirect")`: `InvalidData` with message
 /// `"{decoder} rejected the image data: {detail}"` where `detail` is the inner exception's message (localized key
-/// `err.decoder.decompressFailed` with `{detail}`, contract OQ1).
+/// `err.decoder.decompressFailed` with `{detail}`).
 pub fn as_invalid_data(detail: &str, decoder: &str) -> DecodeError {
     DecodeError::InvalidData {
         message: format!("{decoder} rejected the image data: {detail}"),
@@ -721,7 +706,7 @@ pub fn ensure_output_fits(
     }
 }
 
-/// Rust-only (SECURITY-REVIEW-2026-12-03 media-1): `coefficient_bytes <= 0` (single-scan JPEG or no JPEG) -> `Ok(())`
+/// Rust-only (media-1): `coefficient_bytes <= 0` (single-scan JPEG or no JPEG) -> `Ok(())`
 /// without reading `memory_info`; else [`coefficients_have_headroom`] decides.
 ///
 /// # Errors
@@ -742,7 +727,7 @@ pub fn ensure_coefficients_fit(
 
 /// C# `OutputTooLarge`: `MemoryAdmission` with message
 /// `"WicDirect output dimensions are too large for the available memory: {w}x{h} ({bytes} bytes)."` (invariant digits,
-/// no separators; localized key `err.decoder.outputTooLarge`, contract OQ1).
+/// no separators; localized key `err.decoder.outputTooLarge`).
 pub fn output_too_large(width: i32, height: i32, buffer_length: i64) -> DecodeError {
     DecodeError::memory_admission_with(format!(
         "WicDirect output dimensions are too large for the available memory: {width}x{height} ({buffer_length} bytes)."
@@ -770,7 +755,7 @@ where
 
 /// The ICC failure: `NotSupported` (fallbackable: the colour-managed fallback may succeed) with message
 /// [`ICC_TRANSFORM_FAILED_PREFIX`]` + os_message` (localized key `err.decoder.iccTransformFailed` with `{detail}`;
-/// the sentence waits for an injected text seam, contract OQ1 / A1 / D41).
+/// the sentence waits for an injected text seam).
 pub fn icc_transform_failed(os_message: &str, inner_hresult: Option<i32>) -> DecodeError {
     match inner_hresult {
         Some(hresult) => {
@@ -866,7 +851,7 @@ pub fn map_to_transform_options(orientation: i32) -> WICBitmapTransformOptions {
     }
 }
 
-/// What C# throws for a failing WIC step, as a [`DecodeError`]: by `error.exception_kind()` (W4-11a, the
+/// What C# throws for a failing WIC step, as a [`DecodeError`]: by `error.exception_kind()` (the
 /// `Marshal.GetExceptionForHR(hr, -1)` type): `Com` -> `Com { hresult, message }`; `Argument`/`ArgumentOutOfRange` ->
 /// `InvalidArgument`; `OutOfMemory` -> `OutOfMemory`; `InvalidCast` -> `InvalidCast`; `NotSupported`/
 /// `PlatformNotSupported` -> `NotSupported`; `FileNotFound` -> `FileNotFound`; `DirectoryNotFound` ->
@@ -1013,7 +998,7 @@ fn flip_rotator_initialize(
     unsafe { rotator.Initialize(source, options) }.map_err(|e| com_error(&e))
 }
 
-/// The one `CopyPixels(NULL rect, stride, buffer)` of the decode, straight into the native pixel buffer (WP-03).
+/// The one `CopyPixels(NULL rect, stride, buffer)` of the decode, straight into the native pixel buffer.
 fn copy_pixels(source: &IWICBitmapSource, stride: u32, buffer: &mut [u8]) -> Result<(), DecodeError> {
     // SAFETY: `source` is live; a NULL rect means the whole image (C# `IntPtr.Zero`); `buffer` is an exclusive,
     // writable slice whose length (stride * height) is what the crate passes as `cbBufferSize`, so WIC never writes
@@ -1041,7 +1026,7 @@ fn try_get_native_reduced_size(
     target: (u32, u32),
     original: (u32, u32),
 ) -> Result<Option<(u32, u32)>, DecodeError> {
-    // C# `frame is not IWICBitmapSourceTransform`: a view of the counted frame (OQ5), any QI failure is "no".
+    // C# `frame is not IWICBitmapSourceTransform`: a view of the counted frame, any QI failure is "no".
     let Ok(transform) = frame.cast::<IWICBitmapSourceTransform>() else {
         return Ok(None);
     };
@@ -1058,10 +1043,10 @@ fn try_get_native_reduced_size(
 /// C# `ReadColorContexts`: count query `GetColorContexts(0, NULL, &count)` ([`is_color_metadata_fault`] -> `Ok(None)`);
 /// `count == 0` -> `Ok(None)`; create `count` contexts with `CreateColorContext`, fill them with
 /// `GetColorContexts(count, ..)`; a metadata fault in creation or fill releases every reference made so far and gives
-/// `Ok(None)`; any other error releases them and propagates. Every context is a counted W4-11a [`Com`] (made by
+/// `Ok(None)`; any other error releases them and propagates. Every context is a counted [`Com`] (made by
 /// `interop::create_color_context`); the `GetColorContexts` fill call borrows them as a temporary
 /// `Vec<Option<IWICColorContext>>` of clones (uncounted AddRefs dropped right after the call), so the lifetime-balance
-/// tests see every reference (contract OQ5).
+/// tests see every reference.
 fn read_color_contexts(
     factory: &IWICImagingFactory,
     frame: &IWICBitmapFrameDecode,
@@ -1127,7 +1112,7 @@ fn read_color_contexts_with<C>(
 }
 
 /// C# `ColorTransformChain`: owns the COM objects of the source-profile -> sRGB stage. Dropping it releases them
-/// (C# `Release()` in the `finally`). Fields are counted W4-11a [`Com`] values (contract OQ5).
+/// (C# `Release()` in the `finally`). Fields are counted [`Com`] values.
 #[derive(Default)]
 struct ColorTransformChain {
     destination: Option<Com<IWICColorContext>>,
@@ -1219,7 +1204,7 @@ impl fmt::Debug for ColorTransformChain {
     }
 }
 
-// W4-11d seams over the WIC objects of this call (borrowed views; the reader is a counted `Com`)
+// Metadata seams over the WIC objects of this call (borrowed views; the reader is a counted `Com`)
 
 /// The frame as `exif_reader::FrameMetadata` (C# `WicExifReader.ReadFrameMetadata(frame, ..)`).
 struct FrameView<'a>(&'a IWICBitmapFrameDecode);
@@ -1244,7 +1229,7 @@ impl MetadataQueryReader for QueryReaderView {
     fn get_metadata_by_name(&self, name: &str, value: &mut PropVariant) -> HResult {
         let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
         // SAFETY: the reader is live; `wide` is a NUL-terminated UTF-16 string that outlives the call; `value` is an
-        // exclusive, 8-byte aligned, zeroed 24-byte PROPVARIANT buffer (W4-11d), exactly `sizeof(PROPVARIANT)` on x64,
+        // exclusive, 8-byte aligned, zeroed 24-byte PROPVARIANT buffer, exactly `sizeof(PROPVARIANT)` on x64,
         // which WIC fills and the caller clears.
         let result = unsafe {
             self.0

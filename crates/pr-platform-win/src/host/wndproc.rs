@@ -1,20 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Hosting/WndProcThunk.cs` (104 lines, baseline `d92d6aae`). Unit W8-13e.
+//! Port of `PhotoReview.Shell.Win32/Hosting/WndProcThunk.cs`: the native entry point of every shell window (`GWLP_USERDATA` trampoline plus FFI panic guard).
 //!
-//! The native entry point of every shell window: `extern "system" fn` (no delegate marshalling), the `GWLP_USERDATA` trampoline and the FFI panic guard.
-//! - **Trampoline.** `CreateWindowEx` gets a cookie in `lpCreateParams` ([`make_cookie`]: a thin pointer to a `Box<Rc<dyn WindowTarget>>`; C# used a
-//!   `GCHandle`). `WM_NCCREATE` stores it in `GWLP_USERDATA`; every later message finds the target through it; `WM_NCDESTROY` clears it and tells the target
-//!   the native window is gone ([`WindowTarget::on_native_destroyed`]), which frees the cookie. A message that arrives with no cookie (before
-//!   `WM_NCCREATE`: `WM_GETMINMAXINFO`, `WM_NCCREATE` itself for a failed creation) goes to `DefWindowProc`.
-//! - **Panic guard.** A Rust panic must not unwind out of this function (the process would abort without a report). The body runs under
-//!   `pending_panic::guarded(LRESULT(0), ..)`: the panic is captured, the OS gets 0 (no default processing after an error: `DefWindowProc(WM_CLOSE)`
-//!   would destroy a window whose `Closing` handler had not decided yet; 0 for `WM_NCCREATE` cancels the creation), and the owner resumes it after
-//!   the native call returns (`pending_panic::rethrow_pending`: `MessageLoop` after `DispatchMessage`, `ShellWindow` after `CreateWindowEx`,
-//!   `SendMessage`, `DestroyWindow`).
-//!
-//! The dispatcher's procedure is `ui_dispatcher::dispatcher_wnd_proc` (D-W8B3H-11).
-//!
-//! The procedure uses the `windows` parameter types, not the `isize` aliases of `win32::structs` (`WndProc`), so it fits `WNDCLASSEXW::lpfnWndProc`
-//! without a cast; inside it converts to `Hwnd`/`Wparam`/`Lparam`.
+//! A Rust panic must not unwind out of this function: the body runs under `pending_panic::guarded(LRESULT(0), ..)`, the OS gets 0 (never `DefWindowProc` after an error) and the owner resumes the panic after the native call returns.
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::Rc;
@@ -30,7 +16,7 @@ use crate::win32::structs::{Hwnd, Lparam, Lresult, Wparam};
 pub use crate::host::pending_panic::rethrow_pending;
 
 /// What the trampoline calls (C# `ShellWindow.ProcessMessage` and `OnNativeDestroyed`). Implemented by `shell_window::create::ShellWindowInner`; the
-/// tests of this file implement it with a recording fake, so the trampoline is tested without a shell window (D-W8B3H-12).
+/// tests of this file implement it with a recording fake, so the trampoline is tested without a shell window.
 pub trait WindowTarget {
     /// C# `ProcessMessage(hwnd, message, wParam, lParam)`. Called for every message from `WM_NCCREATE` to `WM_NCDESTROY` inclusive, re-entrantly
     /// (a nested `SendMessage` from inside it comes back here), hence `&self`.
@@ -70,7 +56,7 @@ pub unsafe fn free_cookie(cookie: isize) {
 /// Only the OS calls it, as a `WNDPROC`: `hwnd` is a window of class `PhotoReviewRs.Shell.Window` created on this thread, and for `WM_NCCREATE`
 /// `lparam` points to a valid `CREATESTRUCTW` for the duration of the call.
 pub unsafe extern "system" fn shell_window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    // Nothing may unwind out of this frame: a panic is captured, the OS gets 0 and the owner resumes it (D-W8B3H-4).
+    // Nothing may unwind out of this frame: a panic is captured, the OS gets 0 and the owner resumes it.
     guarded(
         LRESULT(0),
         AssertUnwindSafe(|| {

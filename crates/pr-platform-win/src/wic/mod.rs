@@ -1,4 +1,4 @@
-//! Windows Imaging Component (COM) layer of `PhotoReview.Imaging/Decoding/Wic` (W4-11a..e).
+//! Windows Imaging Component (COM) layer of `PhotoReview.Imaging/Decoding/Wic`.
 
 pub mod availability;
 pub mod cache_adapters;

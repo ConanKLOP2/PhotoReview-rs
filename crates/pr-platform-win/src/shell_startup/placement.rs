@@ -1,10 +1,5 @@
-//! Port of `PhotoReview.Shell.Win32/Startup/ShellPlacement.cs` (130 lines, baseline `d92d6aae`): `IWindowPlacementNative` + `NativeWindowPlacement` (lines 7-48) and
-//! `ShellPlacement` (lines 50-130). Unit W8-17b. Contract: `contracts/W8-17b.md`.
-//!
-//! The Win32 side of `WindowPlacementService.RestoreBeforeShow` / `Save` (C-14; the rules are `pr_app::windowing::contracts`): the placement saved at close is applied to a
-//! window that already has its HWND but is not shown yet, then the caller shows it straight into the right place and state (no 1200x800 window that jumps). A
-//! placement visible on no monitor (the monitor was unplugged): a window closed Maximized still opens Maximized (on the monitor Windows chooses), a Normal one keeps
-//! the default size.
+//! Port of `PhotoReview.Shell.Win32/Startup/ShellPlacement.cs`: the Win32 side of `WindowPlacementService.RestoreBeforeShow` / `Save` (the rules are `pr_app::windowing::contracts`).
+//! The saved placement is applied to a window that has its HWND but is not shown yet. A placement visible on no monitor: a window closed Maximized still opens Maximized, a Normal one keeps the default size.
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -162,7 +157,7 @@ pub fn show_command_for(state: Option<WindowShowState>, activate: bool) -> i32 {
     }
 }
 
-/// `ShellPlacement.Save` with the store, the native placement and the log bound (what `host::main_window` calls through `PlacementSavePort`, D-W8B4M-4).
+/// `ShellPlacement.Save` with the store, the native placement and the log bound (what `host::main_window` calls through `PlacementSavePort`).
 pub struct ShellPlacementSaver {
     store: Arc<dyn WindowPlacementStore>,
     native: Rc<dyn WindowPlacementNative>,

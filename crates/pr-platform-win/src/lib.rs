@@ -1,6 +1,5 @@
-//! Port targets: `PhotoReview.Platform.Windows` (Explorer order: INV-7/INV-9; Recycle Bin: INV-6;
-//! W6-05: `WindowsMemoryProbe`, `WindowsNaturalComparer`, `WindowsDarkTitleBar`,
-//! `WindowsLiveOperationRegistry`).
+//! Port targets: `PhotoReview.Platform.Windows` (Explorer order, Recycle Bin, `WindowsMemoryProbe`, `WindowsNaturalComparer`,
+//! `WindowsDarkTitleBar`, `WindowsLiveOperationRegistry`).
 
 #[cfg(windows)]
 pub(crate) mod explorer_com_interop;
@@ -79,7 +78,7 @@ pub mod memory_probe;
 #[cfg(windows)]
 pub mod file_mode;
 
-/// W8-09b slice S2 (`contracts/W8-09b.md`, D-W8B6-151): production adapters the shared service graph needs.
+/// Production adapters the shared service graph needs.
 #[cfg(windows)]
 pub mod cng_sha256;
 #[cfg(windows)]
@@ -103,7 +102,7 @@ pub(crate) mod vblank_driver;
 #[cfg(windows)]
 pub mod display_clock;
 
-/// Wave 8 graphics interop helpers over `windows-rs` (D3D11, DXGI, Direct2D, DirectWrite; W8-11f..11h).
+/// Graphics interop helpers over `windows-rs` (D3D11, DXGI, Direct2D, DirectWrite).
 #[cfg(windows)]
 pub mod gfx;
 
@@ -118,10 +117,10 @@ pub mod spike_ui;
 #[cfg(all(windows, feature = "test-support"))]
 pub mod test_support;
 
-/// Wave 8 viewing adapters (W8-16a/16e).
+/// Viewing adapters.
 pub mod shell_viewing;
 
-/// Wave 8 Win32 foundation (W8-11a to W8-11e): constants, struct layouts and thin wrappers that replace `PhotoReview.Shell.Interop`.
+/// Win32 foundation: constants, struct layouts and thin wrappers that replace `PhotoReview.Shell.Interop`.
 #[cfg(windows)]
 pub mod win32;
 
@@ -137,15 +136,15 @@ pub mod dialogs;
 #[cfg(windows)]
 pub mod shell_menus;
 
-/// Wave 8 batch B4 overlay Win32 parts (W8-15f to 15j): host, message handler, tooltips, `ShellOverlay` (layout, hit test, input, paint), main window glue.
+/// Overlay Win32 parts: host, message handler, tooltips, `ShellOverlay` (layout, hit test, input, paint), main window glue.
 #[cfg(windows)]
 pub mod shell_overlay;
 
-/// Wave 8 batch B6 native start-up parts (W8-17a DPI, W8-17b placement and cloak, W8-17c warm-ups): see `shell_startup/mod.rs`.
+/// Native start-up parts (DPI, placement and cloak, warm-ups): see `shell_startup/mod.rs`.
 #[cfg(windows)]
 pub mod shell_startup;
 
-/// Wave 8 batch B6 test drivers (W8-20a/20b): a reader of the resources of a built exe and a poster of input messages to a window of the SAME machine. Only
+/// Test drivers: a reader of the resources of a built exe and a poster of input messages to a window of the SAME machine. Only
 /// `pr-shell`'s integration tests use them (`features = ["test-support"]` in its dev-dependencies); the unsafe code stays in this crate (AGENTS.md).
 #[cfg(all(windows, feature = "test-support"))]
 pub mod exe_resources;

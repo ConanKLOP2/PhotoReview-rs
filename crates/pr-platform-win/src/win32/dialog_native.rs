@@ -2,7 +2,7 @@
 //! `DialogConstants` the native Win32 dialogs (`Shell.Win32/Dialogs/Native`) need: modeless dialog creation from an in-memory template, dialog message routing,
 //! window text, `SendMessage`, device contexts, text measurement, fonts and the stock non-client metrics. The hand-drawn dark chrome is `dialog_chrome.rs`.
 //!
-//! Unit W8-11d. Same wrapper rules as `api.rs` (D-W8B3-4): `isize` handles, `Result<_, Win32Error>` where the C# declaration is `SetLastError = true`, `unsafe fn`
+//! Same wrapper rules as `api.rs`: `isize` handles, `Result<_, Win32Error>` where the C# declaration is `SetLastError = true`, `unsafe fn`
 //! where an integer argument is interpreted as a pointer by the callee (`send_message`, `create_dialog_indirect_param`, `is_dialog_message`).
 
 use core::ffi::c_void;
@@ -82,7 +82,7 @@ pub const GR_GDIOBJECTS: i32 = 0; // GrGdiObjects
 pub const GR_USEROBJECTS: i32 = 1; // GrUserObjects
 pub const TRANSPARENT: i32 = 1; // TransparentBackground
 
-/// `DT_MODIFYSTRING`: makes `DrawText` write the shortened text back into the string. Not in the C# constants; `user32::draw_text` removes it (D-W8B3-9).
+/// `DT_MODIFYSTRING`: makes `DrawText` write the shortened text back into the string. Not in the C# constants; `user32::draw_text` removes it.
 pub const DT_MODIFYSTRING: u32 = 0x0001_0000;
 
 /// `format` without `DT_MODIFYSTRING`: what `user32::draw_text` passes to the OS (pure, so it can be tested without a DC).
@@ -156,7 +156,7 @@ pub mod user32 {
         if template.len() < DLGTEMPLATE_HEADER_SIZE {
             return Err(Win32Error(87)); // ERROR_INVALID_PARAMETER
         }
-        // A `Vec<u32>` is 4-aligned whatever the alignment of the caller's bytes (trap T4); the template is little-endian like every Windows target.
+        // A `Vec<u32>` is 4-aligned whatever the alignment of the caller's bytes; the template is little-endian like every Windows target.
         let mut words = vec![0u32; template.len().div_ceil(4)];
         for (word, chunk) in words.iter_mut().zip(template.chunks(4)) {
             let mut bytes = [0u8; 4];
@@ -284,7 +284,7 @@ pub mod user32 {
     }
 
     /// C# `DrawText(hdc, char* text, count, Rect*, format)`: the height of the text drawn; with `DT_CALCRECT` `rect` receives the needed size. The wrapper passes
-    /// the length as `count` (no NUL needed) and clears `DT_MODIFYSTRING` (0x10000) from `format`, because the text is read-only (D-W8B3-9).
+    /// the length as `count` (no NUL needed) and clears `DT_MODIFYSTRING` (0x10000) from `format`, because the text is read-only.
     pub fn draw_text(hdc: Hdc, text: &str, rect: &mut Rect, format: u32) -> i32 {
         let mut units: Vec<u16> = text.encode_utf16().collect();
         // DrawTextW has no characters to measure here; passing an empty Rust slice
