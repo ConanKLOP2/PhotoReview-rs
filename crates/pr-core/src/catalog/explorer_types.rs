@@ -46,8 +46,8 @@ pub struct ExplorerQueryProgress {
     pub com_calls: i32,
 }
 
-/// What an Explorer query returned. Paths are `String`s like every catalog/journal record (contracts/README.md D1).
-/// `reason` uses the `ExplorerReason` wire form (`code|detail|...`, contracts/W1-07).
+/// What an Explorer query returned. Paths are `String`s like every catalog/journal record.
+/// `reason` uses the `ExplorerReason` wire form (`code|detail|...`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExplorerViewSnapshot {
     pub folder: String,

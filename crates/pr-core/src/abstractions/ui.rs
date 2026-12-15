@@ -57,11 +57,11 @@ pub trait UiScheduler: Send + Sync {
     /// Queues `action` on the UI thread and returns immediately.
     fn post(&self, action: UiAction);
     /// Queues `action`; the completion resolves once it ran. A panicking action resolves the completion with
-    /// [`UiActionPanicked`] instead of unwinding into the caller (C# RV-S07: the task faults, the call does not throw).
+    /// [`UiActionPanicked`] instead of unwinding into the caller (C# the task faults, the call does not throw).
     fn invoke(&self, action: UiAction) -> UiCompletion;
 }
 
-/// Port of `IUiDispatcher.cs` `UiPriority` (C# d92d6aae, C-04): WPF `DispatcherPriority` names; lower value = sooner.
+/// Port of `IUiDispatcher.cs` `UiPriority` (C# d92d6aae): WPF `DispatcherPriority` names; lower value = sooner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum UiPriority {
     Send = 0,

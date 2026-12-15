@@ -1,4 +1,4 @@
-//! W9-R1: CaptureGroupRenamePlan oracle and C# named regressions at7eaee2a2.
+//! CaptureGroupRenamePlan oracle and C# named regressions at7eaee2a2.
 use pr_core::{
     catalog::types::CaptureGroup,
     file_actions::rename::{CaptureGroupRenamePlan, RenameNameProblem as Problem},
@@ -7,7 +7,7 @@ use pr_test_support::golden;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-// Oracle W9-R1.cs; all declared group cases, including exact new spellings and sidecars.
+// Oracle; all declared group cases, including exact new spellings and sidecars.
 #[test]
 fn golden_capture_group_plan_matches_all_11_cases() {
     let input: Value =

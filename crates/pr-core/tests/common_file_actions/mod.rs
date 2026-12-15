@@ -1,9 +1,9 @@
-//! Shared fixture for the W3-04 `FileActionService` tests (`file_actions_service*.rs`).
+//! Shared fixture for the `FileActionService` tests (`file_actions_service*.rs`).
 //!
 //! Port of the C# test fakes used by `tests/PhotoReview.Core.Tests/FileActions/` (baseline d92d6aae):
 //!
 //! * the in-memory disk: [`pr_test_support::FakeFileSystem`] wrapped in [`pr_test_support::HookFileSystem`] (the C#
-//!   `InMemoryFileSystem` hooks; decision P-14 put them in `pr-test-support`, so this module does not copy them again);
+//!   `InMemoryFileSystem` hooks; they live in `pr-test-support`, not copied here);
 //! * the recycle bin: [`ScenarioBin`], a [`RecycleBin`] that can leave the file behind (C# `FakeRecycleBin`,
 //!   `RemoveFile` / `RecycleHook`, and the golden `W304Bin`), so no test ever touches the real Recycle Bin;
 //! * the fault injector and step clock of the C# `FaultInjectionRig`: [`pr_test_support::FaultInjectionFileSystem`]
@@ -119,7 +119,7 @@ struct BinState {
 }
 
 /// The recycle bin fake: fails and leaves files behind on request, records every call, and deletes the file from the
-/// wrapped disk like the real shell does (C# `FakeRecycleBin.RemoveFile`, the B-06 post-check).
+/// wrapped disk like the real shell does (C# `FakeRecycleBin.RemoveFile`).
 pub struct ScenarioBin {
     disk: Arc<FakeFileSystem>,
     state: Mutex<BinState>,
@@ -230,7 +230,7 @@ impl RecycleBin for ScenarioBin {
         expected_size: u64,
         expected_last_write_utc: DateTimeUtc,
     ) -> io::Result<bool> {
-        // Undo is not exercised through this fake in the W3-04 tests; the real restore lives in the undo tests (W3-05).
+        // Undo is not exercised through this fake; the real restore lives in the undo tests.
         let _ = (original_path, expected_size, expected_last_write_utc);
         Ok(true)
     }
@@ -395,7 +395,7 @@ impl Fixture {
         Self::build(None, OperationJournalOptions::default())
     }
 
-    /// The C# constructor with a `moveOverride` built from the disk it acts on (the W3-05 test seam; the same
+    /// The C# constructor with a `moveOverride` built from the disk it acts on (a test seam; the same
     /// override is handed to undo in its tests). `make` receives the fixture's own disk, so the override can move or
     /// rewrite files the way the C# lambda does.
     pub fn with_move_override<F>(make: F) -> Self
@@ -500,7 +500,7 @@ impl Fixture {
         }
     }
 
-    /// Every journal line parsed back (W1-14 `read_entries`), in file order.
+    /// Every journal line parsed back (`read_entries`), in file order.
     pub fn journal_entries(&self) -> Vec<JournalEntry> {
         let mut out = Vec::new();
         self.journal

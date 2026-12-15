@@ -1,14 +1,6 @@
-//! Port of `PhotoReview.Core/Instance/ForwardedPathProtocol.cs` (C# baseline d92d6aae, 89 lines): the Q-R10 wire
-//! format a second launch uses to hand its file paths to the running instance. UTF-8 lines `PHOTOREVIEW-OPEN 1`,
-//! one absolute path per line, then an empty line.
-//!
-//! The receiver treats every byte as untrusted: size, count, encoding, shape and existence are all checked before
-//! any path is used. [`encode`] applies the exact same acceptability contract as [`try_decode`], so a message that
-//! `encode` produces can never be rejected by the owner (SEC-02).
-//!
-//! The pipe itself (named pipe, ACL, `PhotoReviewRs` names per docs/adr/R0002) is in `pr-platform-win`.
-//!
-//! Contract: `contracts/W2-19.md`.
+//! Port of `PhotoReview.Core/Instance/ForwardedPathProtocol.cs`: the wire format a second launch uses to hand its file
+//! paths to the running instance (UTF-8 lines `PHOTOREVIEW-OPEN 1`, one absolute path per line, then an empty line).
+//! The receiver treats every byte as untrusted; [`encode`] applies the same acceptability contract as [`try_decode`].
 
 use std::fmt;
 
@@ -57,7 +49,7 @@ pub fn encode(paths: &[String]) -> Result<Vec<u8>, EncodeError> {
     let mut text = String::from(HEADER);
     text.push('\n');
     for path in paths {
-        // SEC-02: the exact acceptability contract of the receiver.
+        // The exact acceptability contract of the receiver.
         if !is_acceptable_path(path) {
             return Err(EncodeError::PathNotAcceptable(path.clone()));
         }
@@ -106,7 +98,7 @@ pub fn try_decode(message: &[u8], mut path_exists: impl FnMut(&str) -> bool) -> 
 /// (`char::is_control`), not a device/extended/NT-object prefix (any of `\\?\`, `\\.\`, `\??\` and their `/`
 /// spellings), no `..` segment (split on `\` and `/`), and [`is_path_fully_qualified`].
 ///
-/// RV-S05 (lone surrogates) cannot occur in a `&str`; the byte-level equivalent is the strict UTF-8 decode.
+/// Lone surrogates cannot occur in a `&str`; the byte-level equivalent is the strict UTF-8 decode.
 pub fn is_acceptable_path(path: &str) -> bool {
     if path.is_empty() || path.encode_utf16().count() > MAX_PATH_CHARS {
         return false;

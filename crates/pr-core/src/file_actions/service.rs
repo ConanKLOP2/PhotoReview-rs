@@ -1,25 +1,8 @@
-//! Port of `PhotoReview.Core/FileActions/FileActionService.cs` (C# baseline d92d6aae; W9-R2 rename delta baseline 7eaee2a2; PARITY F-01, F-02, F-03, F-04, F-05,
-//! F-06, F-21, R01, SEC-01, INV-3 (the F3 `source_removed` fact), INV-4). Contract: `contracts/W3-04.md`.
-//!
-//! Runs ONE journaled file action at a time (INV-4):
-//!
-//! * [`FileActionService::execute`]: a single Move, Copy or Recycle (C# `ExecuteAsync`);
-//! * [`FileActionService::execute_group`]: one capture group (JPEG + RAW + optional XMP) as ONE manifest journal line
-//!   (C# `ExecuteGroupAsync`), with compensation (Copy: delete the copies this call made; Move: put moved members back)
-//!   when a member fails.
-//!
-//! Every action follows Prepared -> mutate -> verify -> Committed/Failed (or Dismissed when the disk is provably
-//! unchanged) through W3-01's `JournalTransaction`. The journal line format is W1-14 (`journal_line`) and must stay
-//! byte-identical to C#.
-//!
-//! The data records ([`FileActionRequest`], [`FileActionResult`], [`CaptureGroupActionRequest`],
-//! [`CaptureGroupActionResult`], [`CaptureGroupMemberResult`]) and `FileFingerprint`
-//! ([`super::types::matches_moved_destination`]) are W1-09 (`file_actions::types`); `RecycleBinCapacity.FirstOverflow`
-//! is W1-13 ([`super::errors::first_overflow`]); `PartialDestinationCleanup` is W3-08 (`file_actions::partial_cleanup`).
-//!
-//! Threading (docs/adr/R0003): C# awaits `Task.Run(mutation, ct)` for every file mutation. Here every call is BLOCKING and
-//! runs on the caller's thread (the App's file-action lane, never the UI thread). The `Task.Run(..., ct)` hand-off becomes
-//! one explicit cancellation check right before the mutation (see the contract, "Cancellation").
+//! Port of `PhotoReview.Core/FileActions/FileActionService.cs` (rename delta at 7eaee2a2). Runs ONE journaled file action at a time:
+//! [`FileActionService::execute`] (single Move, Copy or Recycle) and [`FileActionService::execute_group`] (one capture group as ONE manifest journal line,
+//! with compensation when a member fails). Every action follows Prepared -> mutate -> verify -> Committed/Failed (or Dismissed when the disk is provably
+//! unchanged); the journal line format must stay byte-identical to C#. Threading (R0003): every call is BLOCKING on the caller's thread; the C# `Task.Run(..., ct)`
+//! hand-off becomes one explicit cancellation check right before the mutation.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -64,13 +47,13 @@ pub const OPERATION_CANCELED_MESSAGE: &str = "The operation was canceled.";
 pub const TASK_CANCELED_MESSAGE: &str = "A task was canceled.";
 
 /// The localized texts this unit needs: C# `Tr.*` (generated from `en.json`; key in each doc line). pr-core cannot see
-/// pr-l10n (D13), so the App composition root passes an implementation over the real catalogs;
+/// pr-l10n, so the App composition root passes an implementation over the real catalogs;
 /// [`EnglishFileActionTexts`] is the built-in English catalog (what C# shows until a language is set, and what the
 /// oracle/golden run with). The UI-language message of a CODED journal error (C# `new JournalCodedException(code)`) is
-/// NOT here: it comes from the journal's own catalog, `OperationJournal::texts().localized(key)` (W3-01), exactly like
+/// NOT here: it comes from the journal's own catalog, `OperationJournal::texts().localized(key)`, exactly like
 /// the coded errors `JournalTransaction` raises, so both always speak the same language.
 ///
-/// The forward-move test seam is W3-05's [`MoveOverride`] (`Arc<dyn Fn(&Path, &Path) -> io::Result<()>>`): the
+/// The forward-move test seam is [`MoveOverride`] (`Arc<dyn Fn(&Path, &Path) -> io::Result<()>>`): the
 /// composition root hands the SAME override to this service and to `UndoService`.
 pub trait FileActionTexts: Send + Sync {
     /// C# `Tr.CoreFileActionRenameInvalidName` (`core.fileAction.renameInvalidName`).
@@ -95,12 +78,11 @@ pub trait FileActionTexts: Send + Sync {
     /// `Tr.CoreRecycleBinCannotHold(name)` (`core.recycle.binCannotHold`, placeholder `{name}`).
     fn core_recycle_bin_cannot_hold(&self, name: &str) -> String;
     /// `Tr.CoreGroupActionRollbackFailed(message, count)` (`core.groupAction.rollbackFailed`, placeholders `{message}`,
-    /// `{count}`; the number is rendered invariant, W1-11).
+    /// `{count}`; the number is rendered invariant).
     fn core_group_action_rollback_failed(&self, message: &str, count: usize) -> String;
 }
 
-/// The built-in English catalog (`assets/languages/en.json` at d92d6aae). A test compares every text with the asset
-/// (see the contract, "Done when").
+/// The built-in English catalog (`assets/languages/en.json`). A test compares every text with the asset.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct EnglishFileActionTexts;
 
@@ -152,12 +134,12 @@ impl FileActionTexts for EnglishFileActionTexts {
     }
 }
 
-/// P-393 test seam type: see [`FileActionService::with_after_mutation_fault`].
+/// Test seam type: see [`FileActionService::with_after_mutation_fault`].
 pub type AfterMutationFault = Arc<dyn Fn() -> io::Result<()> + Send + Sync>;
 
 /// C# `FileActionService` (`sealed class`). Thread-safe; share it as `Arc<FileActionService>`: the App, `UndoService`
-/// (W3-05) and `RecoveryRetryService` (W3-06), both through W3-05's [`FileActionGate`] trait, all use the
-/// SAME instance, so its gate is the one INV-4 gate of the process.
+/// and `RecoveryRetryService`, both through [`FileActionGate`] trait, all use the
+/// SAME instance, so its gate is the one file-action gate of the process.
 pub struct FileActionService {
     journal: Arc<OperationJournal>,
     fs: Arc<dyn FileSystem>,
@@ -165,10 +147,10 @@ pub struct FileActionService {
     recycle_bin: Arc<dyn RecycleBin>,
     /// C# `_moveOverride`; `None` = `FileSystem::move_file`.
     move_override: Option<MoveOverride>,
-    /// P-393 test seam: runs right after a Recycle marked its mutation completed (always `None` in production).
+    /// test seam: runs right after a Recycle marked its mutation completed (always `None` in production).
     after_mutation_fault: Option<AfterMutationFault>,
     texts: Arc<dyn FileActionTexts>,
-    /// C# `private int _inProgress` (free / held) as a [`GateFlag`] that remembers WHICH token holds it (P-71 option C); every access is
+    /// C# `private int _inProgress` (free / held) as a [`GateFlag`] that remembers WHICH token holds it; every access is
     /// `SeqCst` (C# `Interlocked.CompareExchange` / `Volatile.Read` / `Volatile.Write`).
     in_progress: Arc<GateFlag>,
 }
@@ -213,7 +195,7 @@ impl FileActionService {
         self
     }
 
-    /// P-393 test seam: a fault raised right after a Recycle completed its mutation, so a test can run `single_failure`
+    /// test seam: a fault raised right after a Recycle completed its mutation, so a test can run `single_failure`
     /// with `mutation_completed` set (production never sets it).
     pub fn with_after_mutation_fault(mut self, fault: AfterMutationFault) -> Self {
         self.after_mutation_fault = Some(fault);
@@ -231,19 +213,19 @@ impl FileActionService {
         self.in_progress.is_busy()
     }
 
-    /// C# `TryBegin()` (INV-4): compare-exchange 0 -> 1 (`SeqCst`); `true` when THIS call took the gate.
+    /// C# `TryBegin()`: compare-exchange 0 -> 1 (`SeqCst`); `true` when THIS call took the gate.
     pub fn try_begin(&self) -> Option<GateToken> {
         self.in_progress.try_begin()
     }
 
-    /// C# `LacksRecycleBin(path)` (Q-R8): `!recycle_bin.can_recycle(path)`, i.e. a Recycle of `path` would be a
+    /// C# `LacksRecycleBin(path)`: `!recycle_bin.can_recycle(path)`, i.e. a Recycle of `path` would be a
     /// PERMANENT delete. Callers (App) use it to decide whether the user must confirm.
     pub fn lacks_recycle_bin(&self, path: &str) -> bool {
         !self.recycle_bin.can_recycle(Path::new(path))
     }
 
-    /// C# `ExecuteGroupAsync(request, ct)` (F-06). Never returns an error and never panics on file-system failures: every
-    /// outcome is a [`CaptureGroupActionResult`] (contract "Semantics", group section, steps G1-G9).
+    /// C# `ExecuteGroupAsync(request, ct)`. Never returns an error and never panics on file-system failures: every
+    /// outcome is a [`CaptureGroupActionResult`].
     ///
     /// Order: gate (`try_begin`; refused => `rejected` result with `core_file_action_busy`, nothing read or journaled, the
     /// gate is NOT released by this call); group id (`crate::io::physical::new_guid_n()`, C# `Guid.NewGuid().ToString("N")`, generated BEFORE the gate check, so a
@@ -252,7 +234,7 @@ impl FileActionService {
     /// `Committed`; on failure compensation, inspection, then `Failed` or `Dismissed` (fully rolled back). The gate is
     /// released on every path after the gate was taken (RAII guard dropping the [`GateToken`]).
     ///
-    /// A panic inside a `FileSystem`/`RecycleBin` implementation is NOT caught (contract open question 2, option B): it
+    /// A panic inside a `FileSystem`/`RecycleBin` implementation is NOT caught: it
     /// propagates, the guard still releases the gate and the transaction's `Drop` releases the live marker, so the
     /// Prepared line stays for startup reconcile (the C# "unexpected exception" arm has the same disk/journal outcome).
     pub fn execute_group(&self, request: &CaptureGroupActionRequest, cancel: &CancelToken) -> CaptureGroupActionResult {
@@ -279,8 +261,7 @@ impl FileActionService {
         result
     }
 
-    /// C# `ExecuteAsync(request, ct)` (F-01..F-05). Never returns an error: every outcome is a [`FileActionResult`]
-    /// (contract "Semantics", single section, steps S1-S8).
+    /// C# `ExecuteAsync(request, ct)`. Never returns an error: every outcome is a [`FileActionResult`].
     ///
     /// Gate refused => `rejected: true`, `succeeded: false`, `destination_path: None`, `size: 0`,
     /// `last_write_utc: DateTimeUtc::MIN`, `error: core_file_action_busy` (no id is generated, nothing is read).
@@ -349,7 +330,7 @@ impl FileActionService {
 
     // Single action (C# `ExecuteAsync` [482-732])
 
-    /// The C# `try` block of `ExecuteAsync`: S3-S5. Every `Err` goes to [`Self::single_failure`].
+    /// The C# `try` block of `ExecuteAsync`. Every `Err` goes to [`Self::single_failure`].
     fn run_single<'a>(
         &'a self,
         request: &FileActionRequest,
@@ -361,16 +342,15 @@ impl FileActionService {
         let source = request.source.as_str();
         match request.operation {
             FileOperationType::Move | FileOperationType::Copy => {
-                // S3.1
                 let destination = match request.destination.as_deref() {
                     Some(destination) if !destination.trim().is_empty() => destination,
                     _ => return Err(io::Error::other(self.texts.core_file_action_no_destination()).into()),
                 };
-                // S3.2 (review r7): the whole ActionDestinationPolicy at run time.
+                // the whole ActionDestinationPolicy at run time.
                 if destination_policy::validate(Some(destination)) != ActionDestinationCheck::Ok {
                     return Err(self.coded_error(errors::DESTINATION_OUTSIDE_SOURCE).into());
                 }
-                // S3.3: the destination folder first, then the source folder (trap T7).
+                // the destination folder first, then the source folder.
                 let rooted = is_path_rooted(destination);
                 let source_directory = get_directory_name(source).unwrap_or_default();
                 let destination_folder = full_path(&if rename_file_name.is_some() {
@@ -381,17 +361,14 @@ impl FileActionService {
                     combine(&source_directory, destination)
                 })?;
                 let source_folder = full_path(&source_directory)?;
-                // S3.4
                 if rename_file_name.is_none()
                     && is_same_path(&destination_folder, &source_folder).map_err(|err| path_error_to_io(err, source))?
                 {
                     return Err(io::Error::other(self.texts.core_file_action_same_folder()).into());
                 }
-                // S3.5
                 if rename_file_name.is_none() && !rooted && !is_inside_folder(&destination_folder, &source_folder) {
                     return Err(self.coded_error(errors::DESTINATION_OUTSIDE_SOURCE).into());
                 }
-                // S3.6
                 let destination_path = if let Some(name) = rename_file_name {
                     if crate::file_actions::rename::RenameNamePolicy::check_file_name(Some(name))
                         != crate::file_actions::rename::RenameNameProblem::None
@@ -404,7 +381,7 @@ impl FileActionService {
                     combine(&destination_folder, get_file_name(source))
                 };
                 run.destination_path = Some(destination_path.clone());
-                // S3.7 (SEC-01): only a relative destination; any non-Ok answer fails closed.
+                // only a relative destination; any non-Ok answer fails closed.
                 if rename_file_name.is_none()
                     && !rooted
                     && !matches!(
@@ -428,7 +405,6 @@ impl FileActionService {
                 } else {
                     None
                 };
-                // S3.8
                 let (conflict, already_named) = if rename_file_name.is_some() {
                     CaseOnlyRename::probe_target(&*self.fs, source, &destination_path)?
                 } else {
@@ -439,7 +415,6 @@ impl FileActionService {
                         io::Error::other(self.texts.core_file_action_destination_exists(&destination_path)).into(),
                     );
                 }
-                // S3.9
                 let source_stat = if let Some(stat) = renamed_source_stat {
                     stat
                 } else {
@@ -462,12 +437,11 @@ impl FileActionService {
                     result.no_change = true;
                     return Ok(result);
                 }
-                // S3.10: only after every pre-check passed (a missing source never leaves an empty folder).
+                // only after every pre-check passed (a missing source never leaves an empty folder).
                 if rename_file_name.is_none() {
                     run.created_folders = self.create_destination_folder(&destination_folder)?;
                 }
 
-                // S4
                 let prepared = self.prepared_entry(
                     &run.operation_id,
                     request.operation,
@@ -482,14 +456,14 @@ impl FileActionService {
                     .insert(JournalTransaction::new(&self.journal, &*self.clock, prepared, None));
                 tx.begin()?;
 
-                // C# #545 (RP-MUTATE-RESTAT-01): re-check the preflight fingerprint right before the mutation.
+                // re-check the preflight fingerprint right before the mutation.
                 self.verify_source_unchanged(source, Some(&destination_path), run.source_size, run.source_last_write)?;
 
                 let source_path = Path::new(source);
                 let target = Path::new(&destination_path);
                 if request.operation == FileOperationType::Copy {
                     hand_off(cancel)?;
-                    // Create-new copy (RV-C03): a file that appeared after the preflight is never overwritten or claimed.
+                    // Create-new copy: a file that appeared after the preflight is never overwritten or claimed.
                     if !self.fs.try_copy_new_with_proof(source_path, target, &run.proof)? {
                         return Err(io::Error::other(
                             self.texts.core_file_action_destination_exists(&destination_path),
@@ -538,21 +512,20 @@ impl FileActionService {
                 })
             }
             FileOperationType::Recycle => {
-                // S5
                 let Some(source_stat) = self.fs.try_get_file_stat(Path::new(source))? else {
                     return Err(self.source_missing(source).into());
                 };
                 run.source_size = size_of(&source_stat);
                 run.source_last_write = source_stat.last_write_utc;
 
-                // Q-R8: no Recycle Bin => permanent delete, only when the caller opted in.
+                // no Recycle Bin => permanent delete, only when the caller opted in.
                 run.permanent = !self.recycle_bin.can_recycle(Path::new(source));
                 if run.permanent && !request.allow_permanent_delete {
                     return Err(
                         io::Error::other(self.texts.core_recycle_unsupported_drive(get_file_name(source))).into(),
                     );
                 }
-                // F-WIN-2: a bin that cannot hold the file would delete it permanently; not asked for a permanent delete.
+                // a bin that cannot hold the file would delete it permanently; not asked for a permanent delete.
                 if !run.permanent
                     && !self
                         .recycle_bin
@@ -578,7 +551,7 @@ impl FileActionService {
                 tx.begin()?;
 
                 hand_off(cancel)?;
-                // DIVERGENCE (L3, ST-INVMAP): C# goes straight from the first stat to the shell call. Re-stat right
+                // DIVERGENCE: C# goes straight from the first stat to the shell call. Re-stat right
                 // before the mutation so a file another program put here after the Prepared line is never deleted
                 // (permanent) or recycled under the old fingerprint; nothing is touched when it differs.
                 match self.fs.try_get_file_stat(Path::new(source))? {
@@ -593,7 +566,7 @@ impl FileActionService {
                 } else {
                     self.recycle_bin.send_to_recycle_bin(Path::new(source))?;
                 }
-                // B-06: a shell that reports success while the source is still there is not a recycled file.
+                // a shell that reports success while the source is still there is not a recycled file.
                 if self.fs.file_exists(Path::new(source)) {
                     return Err(self.coded_error(errors::SOURCE_STILL_EXISTS_AFTER_RECOVERY).into());
                 }
@@ -621,7 +594,7 @@ impl FileActionService {
         }
     }
 
-    /// The C# `catch (Exception ex)` of `ExecuteAsync` (S7).
+    /// The C# `catch (Exception ex)` of `ExecuteAsync`.
     fn single_failure(
         &self,
         request: &FileActionRequest,
@@ -629,19 +602,18 @@ impl FileActionService {
         failure: ActionFailure,
     ) -> FileActionResult {
         let prepared = run.tx.as_ref().is_some_and(JournalTransaction::is_prepared);
-        // S7.1: failed before the Prepared line exists: the empty folders this call created go again.
+        // failed before the Prepared line exists: the empty folders this call created go again.
         if !prepared {
             self.remove_created_empty_folders(&run.created_folders);
         }
-        // S7.2 (RV-C03, R01a/b): only a destination this Copy provably created and observed.
+        // only a destination this Copy provably created and observed.
         if run.proof.destination_created() {
             if let (Some(destination), Some(created)) = (run.destination_path.as_deref(), run.copied_stat.as_ref()) {
                 self.remove_partial_copy(destination, run.source_size, created);
             }
         }
-        // S7.3
         let mutation_completed = run.tx.as_ref().is_some_and(JournalTransaction::mutation_completed);
-        // S7.4 (RV-C02): cancelled while the disk is untouched => Dismissed; otherwise Failed.
+        // cancelled while the disk is untouched => Dismissed; otherwise Failed.
         let mut journal_error = None;
         if let Some(tx) = run.tx.as_mut() {
             let dismiss_rename = run.rename_operation && {
@@ -670,7 +642,7 @@ impl FileActionService {
                 tx.fail(&failure.error).1
             };
         }
-        // S7.5 (F3, INV-3): only a journaled Move that then failed can have removed the source; ask the disk.
+        // only a journaled Move that then failed can have removed the source; ask the disk.
         // Hardening (no C# test): a single Recycle whose shell call errored after the file was already gone
         // (DeletedPermanently / Failed / Unknown) also reports source_removed, so no phantom catalog entry is restored.
         let recycle_source_gone = request.operation == FileOperationType::Recycle
@@ -711,7 +683,7 @@ impl FileActionService {
 
     // Capture group (C# `ExecuteGroupAsync` [61-283])
 
-    /// The C# `try` block of `ExecuteGroupAsync`: G2-G7. Every `Err` goes to [`Self::group_failure`].
+    /// The C# `try` block of `ExecuteGroupAsync`. Every `Err` goes to [`Self::group_failure`].
     fn run_group<'a>(
         &'a self,
         request: &CaptureGroupActionRequest,
@@ -721,7 +693,6 @@ impl FileActionService {
     ) -> Result<CaptureGroupActionResult, ActionFailure> {
         let operation = request.operation;
         let paths = request.group.paths();
-        // G2
         let Some(first_path) = paths.first().filter(|_| paths.len() >= 2) else {
             return Err(io::Error::other(self.texts.core_file_action_group_needs_two_paths()).into());
         };
@@ -742,7 +713,7 @@ impl FileActionService {
                 return Err(self.coded_error(errors::DESTINATION_OUTSIDE_SOURCE).into());
             }
             rooted = is_path_rooted(destination);
-            // The first source folder BEFORE the destination folder (trap T7), combined with the FULL first folder.
+            // The first source folder BEFORE the destination folder, combined with the FULL first folder.
             first_source_folder = full_path(&get_directory_name(first_path).unwrap_or_default())?;
             let folder = full_path(&if rooted {
                 destination.to_owned()
@@ -758,14 +729,14 @@ impl FileActionService {
             destination_folder = Some(folder);
         }
 
-        // G3: preflight every path, in group order.
+        // preflight every path, in group order.
         let image_paths = request.group.image_paths();
         let mut members: Vec<JournalGroupMember> = Vec::with_capacity(paths.len());
         let mut already_named: Vec<String> = Vec::new();
         for source in paths {
             cancel.check()?;
             // A stale group: a partner vanished outside the app. Skipped and reported. A stat that FAILS is not a missing
-            // partner: it fails the whole group before any journal line (C# `GetFileStat` throws; P-12).
+            // partner: it fails the whole group before any journal line (C# `GetFileStat` throws).
             let Some(stat) = self.fs.try_get_file_stat(Path::new(source))? else {
                 run.missing.push(source.clone());
                 continue;
@@ -854,7 +825,7 @@ impl FileActionService {
                 return Ok(result);
             }
         }
-        // G4: only a sidecar left (or nothing): the photo itself is gone.
+        // only a sidecar left (or nothing): the photo itself is gone.
         let is_image = |path: &str| image_paths.iter().any(|image| eq_ignore_case(image, path));
         if !members.iter().any(|member| is_image(&member.source)) && !already_named.iter().any(|path| is_image(path)) {
             let gone = run
@@ -866,7 +837,7 @@ impl FileActionService {
             return Err(self.source_missing(&gone).into());
         }
 
-        // G5 (F-WIN-2): the bin of each volume must hold all of that volume's members together.
+        // the bin of each volume must hold all of that volume's members together.
         if operation == FileOperationType::Recycle {
             if let Some(overflow) = errors::first_overflow(&*self.recycle_bin, &members) {
                 return Err(
@@ -876,12 +847,11 @@ impl FileActionService {
         }
         run.manifest = members;
 
-        // G6
         if let Some(folder) = &destination_folder {
             run.created_folders = self.create_destination_folder(folder)?;
         }
         let Some(first_member) = run.manifest.first() else {
-            // Unreachable: G4 guarantees at least one member.
+            // Unreachable: the earlier check guarantees at least one member.
             return Err(self.source_missing(first_path).into());
         };
         let all_permanent = run.manifest.iter().all(|member| member.permanent);
@@ -907,10 +877,10 @@ impl FileActionService {
             .insert(JournalTransaction::new(&self.journal, &*self.clock, prepared, None));
         tx.begin()?;
 
-        // G7: members in manifest order.
+        // members in manifest order.
         for member in &run.manifest {
             cancel.check()?;
-            // C# #545 (RP-MUTATE-RESTAT-01): the manifest holds the preflight fingerprint; a member replaced or removed
+            // the manifest holds the preflight fingerprint; a member replaced or removed
             // since then is not moved or copied. Checked before it counts as in flight.
             if matches!(operation, FileOperationType::Move | FileOperationType::Copy) {
                 self.verify_source_unchanged(
@@ -954,7 +924,7 @@ impl FileActionService {
                 }
                 FileOperationType::Recycle => {
                     hand_off(cancel)?;
-                    // DIVERGENCE (hardening, no C# test: intentional): C# goes from the G3 preflight straight to the
+                    // DIVERGENCE (hardening, no C# test: intentional): C# goes from the preflight straight to the
                     // shell call for every member. Re-stat right before each mutation (like the single path and the
                     // group retry) so a member replaced or removed after the Prepared line is never recycled or
                     // deleted for good under the old fingerprint, and a vanished one is not counted as done.
@@ -965,7 +935,7 @@ impl FileActionService {
                         }
                         Some(_) => {}
                     }
-                    // Q-R8 (as the retry): a member planned as a permanent delete whose drive now has a bin is not
+                    // a member planned as a permanent delete whose drive now has a bin is not
                     // deleted for good.
                     if member.permanent && self.recycle_bin.can_recycle(source) {
                         return Err(self.coded_error(errors::VERIFY_SIZE_CHANGED).into());
@@ -1008,7 +978,7 @@ impl FileActionService {
         })
     }
 
-    /// The C# `catch (Exception ex)` of `ExecuteGroupAsync` (G8). The "unexpected exception type" arm (G9) has no
+    /// The C# `catch (Exception ex)` of `ExecuteGroupAsync`. The "unexpected exception type" arm has no
     /// twin: see [`Self::execute_group`].
     fn group_failure(
         &self,
@@ -1019,11 +989,10 @@ impl FileActionService {
     ) -> CaptureGroupActionResult {
         let operation = request.operation;
         let prepared = run.tx.as_ref().is_some_and(JournalTransaction::is_prepared);
-        // G8.1
         if !prepared {
             self.remove_created_empty_folders(&run.created_folders);
         }
-        // G8.2: compensate first (the outcome decides what the journal says). Recycle is never compensated.
+        // compensate first (the outcome decides what the journal says). Recycle is never compensated.
         let mut stuck = 0;
         if prepared {
             match operation {
@@ -1039,19 +1008,18 @@ impl FileActionService {
                 FileOperationType::Recycle => {}
             }
         }
-        // G8.3
         let states: Vec<CaptureGroupMemberResult> = run
             .manifest
             .iter()
             .map(|member| self.inspect_group_member(operation, member, &failure.message))
             .collect();
-        // G8.4: only the user message carries the rollback note; the journal keeps the ORIGINAL failure.
+        // only the user message carries the rollback note; the journal keeps the ORIGINAL failure.
         let message = if stuck > 0 {
             self.texts.core_group_action_rollback_failed(&failure.message, stuck)
         } else {
             failure.message.clone()
         };
-        // G8.5: fully rolled back = every member provably back in its original state.
+        // fully rolled back = every member provably back in its original state.
         let rolled_back = stuck == 0
             && !states.is_empty()
             && prepared
@@ -1087,7 +1055,7 @@ impl FileActionService {
         }
     }
 
-    /// The Prepared line of a single action (S4/S5). TimestampUtc from the SERVICE clock (trap T11).
+    /// The Prepared line of a single action. TimestampUtc from the SERVICE clock.
     #[allow(clippy::too_many_arguments)] // one argument per JournalEntry field the single action sets
     fn prepared_entry(
         &self,
@@ -1145,7 +1113,7 @@ impl FileActionService {
     }
 
     /// C# `RemoveCreatedEmptyFolders` (lines 308-321): for each folder in order, `try_delete_empty_directory`; stop at the
-    /// first `false`. Never fails (the Rust trait method cannot fail; see the contract, trap T9).
+    /// first `false`. Never fails (the Rust trait method cannot fail).
     fn remove_created_empty_folders(&self, created_folders: &[String]) {
         for folder in created_folders {
             if !self.fs.try_delete_empty_directory(Path::new(folder)) {
@@ -1157,7 +1125,7 @@ impl FileActionService {
     /// C# `RemoveCreatedCopies` (lines 332-382): Copy compensation. `created_copies` is keyed by
     /// `crate::text::ignore_case_key(destination)` (C# `StringComparer.OrdinalIgnoreCase`). Returns the number of files
     /// that could not be cleaned up ("stuck"). A copy is deleted only while it is still exactly the file observed
-    /// right after this call created it (R01b); sources and the bin are never touched.
+    /// right after this call created it; sources and the bin are never touched.
     fn remove_created_copies(
         &self,
         done: &[JournalGroupMember],
@@ -1188,7 +1156,7 @@ impl FileActionService {
             }
         }
 
-        // The in-flight member only when the copy implementation proved it created the destination (R01); its size is
+        // The in-flight member only when the copy implementation proved it created the destination; its size is
         // NOT compared (a short own copy is deleted).
         if let Some(partial) = in_flight.and_then(|member| member.destination.as_deref()) {
             if in_flight_destination_is_ours {
@@ -1220,7 +1188,7 @@ impl FileActionService {
 
     /// C# `RestoreMovedMembers` (lines 394-433): Move compensation, with the plain `FileSystem::move_file` (never the
     /// override). Candidates: the in-flight member first (`was_done = false`), then `done` in REVERSE order. Returns stuck.
-    /// The in-flight destination is never deleted (D-06).
+    /// The in-flight destination is never deleted.
     fn restore_moved_members(&self, done: &[JournalGroupMember], in_flight: Option<&JournalGroupMember>) -> usize {
         let candidates = in_flight
             .map(|member| (member, false))
@@ -1239,7 +1207,7 @@ impl FileActionService {
                     (Some(_), Some(_)) | (None, None) => return Ok(was_done),
                     (None, Some(destination)) => destination,
                 };
-                // RV-C01: tolerant of a destination volume that rounds the write time (FAT 2 s).
+                // tolerant of a destination volume that rounds the write time (FAT 2 s).
                 if !matches_moved_destination(&destination, member.size, member.last_write_utc.value) {
                     return Ok(true);
                 }
@@ -1256,7 +1224,7 @@ impl FileActionService {
         stuck
     }
 
-    /// C# `VerifySourceUnchanged` (#545): the source is still exactly the file the preflight saw (size and write time,
+    /// C# `VerifySourceUnchanged`: the source is still exactly the file the preflight saw (size and write time,
     /// same volume, so an exact compare). Missing is the usual source-missing error, a different file the coded
     /// `VERIFY_SIZE_CHANGED`. Fails before anything is mutated.
     fn verify_source_unchanged(
@@ -1286,7 +1254,7 @@ impl FileActionService {
 
     /// C# `VerifyGroupMove` (lines 441-445): `file_exists(source)` => coded `MOVE_SOURCE_NOT_REMOVED`; else
     /// [`Self::verify_group_destination`] on a fresh `try_get_file_stat(destination)`;
-    /// a stat that fails is the action's failure as-is (C# `GetFileStat` throws: no code, raw message; P-12).
+    /// a stat that fails is the action's failure as-is (C# `GetFileStat` throws: no code, raw message).
     fn verify_group_move(&self, member: &JournalGroupMember) -> io::Result<()> {
         if CaseOnlyRename::exists_as(&*self.fs, &member.source, member.destination.as_deref())? {
             return Err(self.coded_error(errors::MOVE_SOURCE_NOT_REMOVED));
@@ -1333,7 +1301,7 @@ impl FileActionService {
             } else {
                 destination_complete
             };
-            // A Move member put back made a round trip through the destination volume (RV-C01): tolerant compare.
+            // A Move member put back made a round trip through the destination volume: tolerant compare.
             // A Copy source never left its volume: exact.
             let source_unchanged = source.is_some_and(|source| {
                 if operation == FileOperationType::Move {
@@ -1358,12 +1326,12 @@ impl FileActionService {
     }
 
     /// C# `RemovePartialCopy` (lines 739-740): `partial_cleanup::remove_if_partial(fs, Path::new(destination),
-    /// source_size, created)` (W3-08). Only called with a raised creation proof and an observed `created` stat.
+    /// source_size, created)`. Only called with a raised creation proof and an observed `created` stat.
     fn remove_partial_copy(&self, destination: &str, source_size: i64, created: &FileStat) {
         partial_cleanup::remove_if_partial(&*self.fs, Path::new(destination), source_size, created);
     }
 
-    /// C# `IsUntouched` (lines 744-756, RV-C02): the source stat is `Some` with `length == size` and
+    /// C# `IsUntouched` (lines 744-756): the source stat is `Some` with `length == size` and
     /// `last_write_utc == last_write_utc` (EXACT ticks), and `destination` is `None` or `!file_exists(destination)`. A
     /// stat error (P1 seam) => `false`.
     fn is_untouched(&self, source: &str, size: i64, last_write_utc: DateTimeUtc, destination: Option<&str>) -> bool {
@@ -1399,8 +1367,8 @@ impl FileActionService {
         }
     }
 
-    /// The "stat that can fail" seam (contract open question P1, shared with W3-07). C# `GetFileStat` returns `null` for
-    /// a missing file and THROWS when the path cannot be inspected. Decided (P-12, option A):
+    /// The "stat that can fail" seam. C# `GetFileStat` returns `null` for
+    /// a missing file and THROWS when the path cannot be inspected. Decided:
     /// `self.fs.try_get_file_stat(Path::new(path))`.
     fn stat(&self, path: &str) -> io::Result<Option<FileStat>> {
         self.fs.try_get_file_stat(Path::new(path))
@@ -1426,9 +1394,9 @@ struct SingleRun<'a> {
     source_size: i64,
     source_last_write: DateTimeUtc,
     permanent: bool,
-    /// RV-C03 / R01: raised by the copy implementation itself when it created the destination.
+    /// raised by the copy implementation itself when it created the destination.
     proof: CopyCreationProof,
-    /// R01a/b: the destination right after this Copy created it (ONE stat, reused for the verify and the cleanup).
+    /// the destination right after this Copy created it (ONE stat, reused for the verify and the cleanup).
     copied_stat: Option<FileStat>,
     /// Folders THIS call created for the destination (deepest first).
     created_folders: Vec<String>,
@@ -1455,16 +1423,16 @@ impl SingleRun<'_> {
 /// The local state of one `ExecuteGroupAsync` call (the C# locals the `catch` block reads).
 struct GroupRun<'a> {
     tx: Option<JournalTransaction<'a>>,
-    /// Empty until the preflight and the capacity check passed (G5).
+    /// Empty until the preflight and the capacity check passed.
     manifest: Vec<JournalGroupMember>,
     missing: Vec<String>,
     /// Members whose operation finished and verified.
     done: Vec<JournalGroupMember>,
     /// The member being processed when the failure hit.
     in_flight: Option<JournalGroupMember>,
-    /// Ownership of the in-flight Copy destination (R01): only the copy implementation's proof counts.
+    /// Ownership of the in-flight Copy destination: only the copy implementation's proof counts.
     proof: CopyCreationProof,
-    /// R01b: destination key -> what it looked like right after this operation created it (lookup only, T10).
+    /// destination key -> what it looked like right after this operation created it (lookup only).
     created_copies: HashMap<String, FileStat>,
     created_folders: Vec<String>,
 }
@@ -1493,7 +1461,7 @@ fn hand_off(cancel: &CancelToken) -> Result<(), ActionFailure> {
     }
 }
 
-/// `FileStat.Length` as the journal's `long` (trap T3: saturating, never `as`).
+/// `FileStat.Length` as the journal's `long` (saturating, never `as`).
 fn size_of(stat: &FileStat) -> i64 {
     i64::try_from(stat.length).unwrap_or(i64::MAX)
 }
@@ -1512,13 +1480,13 @@ fn member_destination(member: &JournalGroupMember) -> io::Result<&str> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Value cannot be null. (Parameter 'path')"))
 }
 
-/// `Path.GetFullPath(path)` as the action's failure (C# exception message, trap T7).
+/// `Path.GetFullPath(path)` as the action's failure (C# exception message).
 fn full_path(path: &str) -> io::Result<String> {
     get_full_path(path).map_err(|err| path_error_to_io(err, path))
 }
 
 /// `destination_folder.StartsWith(source_folder.TrimEnd('\\') + "\\", OrdinalIgnoreCase)` (`TrimEnd` trims ALL trailing
-/// backslashes; trap T4: no `to_lowercase`).
+/// backslashes; no `to_lowercase`).
 pub(crate) fn is_inside_folder(destination_folder: &str, source_folder: &str) -> bool {
     let prefix = format!("{}\\", source_folder.trim_end_matches('\\'));
     ignore_case_key(destination_folder).starts_with(&ignore_case_key(&prefix))
@@ -1564,7 +1532,7 @@ fn is_canceled(err: &io::Error) -> bool {
 }
 
 /// One failure of an action: the C# `catch (Exception ex)` value, split in two because Rust cannot have both halves in
-/// one `io::Error` (contract trap T5):
+/// one `io::Error`:
 ///
 /// * `error` goes to `JournalTransaction::fail` / `is_canceled`. A cancellation MUST be exactly
 ///   `io::Error::other(Canceled)` (or a fake's error wrapping `Canceled`): `errors::for_journal` recognizes ONLY a
@@ -1634,7 +1602,7 @@ fn path_error_to_io(err: PathError, path: &str) -> io::Error {
     }
 }
 
-// The one INV-4 gate, as the other file-action services see it (forwards to the inherent methods)
+// The one file-action gate, as the other file-action services see it (forwards to the inherent methods)
 
 impl FileActionGate for FileActionService {
     fn try_begin(&self) -> Option<GateToken> {

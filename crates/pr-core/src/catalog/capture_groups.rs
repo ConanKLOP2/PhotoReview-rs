@@ -1,7 +1,7 @@
 //! Port of `PhotoReview.Core/Catalog/CaptureGroupBuilder.cs` (C# baseline d92d6aae): finds the unambiguous
 //! same-folder, same-basename JPEG+RAW captures (with their optional XMP sidecar) and collapses each pair into one
-//! catalog entry (PARITY I-17, `RawPairMode`). `CaptureGroup` and `CatalogEntry` themselves live in
-//! [`super::types`] (W1-07).
+//! catalog entry (`RawPairMode`). `CaptureGroup` and `CatalogEntry` themselves live in
+//! [`super::types`].
 
 use std::collections::HashMap;
 
@@ -77,12 +77,8 @@ fn choose_sidecar(
     if count == 1 { found.map(str::to_owned) } else { None }
 }
 
-/// `CaptureGroupBuilder.Build(imagePaths, sidecarPaths)`.
-///
-/// Result order = the order in which each (folder, basename) bucket was FIRST seen in `image_paths`.
-/// A bucket becomes a group only with exactly one JPEG and exactly one RAW. The sidecar is `<base>.xmp` when exactly
-/// one exists (two or more => none, file-extension sidecars not consulted); otherwise exactly one
-/// `<file>.<ext>.xmp` of either member; zero or several => none.
+/// `CaptureGroupBuilder.Build(imagePaths, sidecarPaths)`: result order = first sight of each (folder, basename) bucket;
+/// a bucket becomes a group only with exactly one JPEG and one RAW. The sidecar rule is `ChooseSidecar` above.
 pub fn build(image_paths: &[String], sidecar_paths: Option<&[String]>) -> Vec<CaptureGroup> {
     let mut index: HashMap<CaptureKey, usize> = HashMap::new();
     let mut order: Vec<PathBucket<'_>> = Vec::new();

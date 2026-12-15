@@ -1,13 +1,7 @@
-//! Port of `PhotoReview.Core/Catalog/ComparePairService.cs` (C# baseline d92d6aae): pairs `X.ext` with `X (n).ext` in the
-//! same folder and extension for Compare mode (PARITY C-25).
+//! Port of `PhotoReview.Core/Catalog/ComparePairService.cs` (C# baseline d92d6aae): pairs `X.ext` with `X (n).ext` in the same folder and extension.
+//! [`find`] (one query) and [`build_index`] (all queries) deliberately differ for paths with trailing dots/spaces, as in C#.
 //!
-//! Two entry points that must agree: [`find`] (one query, O(n log n) per call) and [`build_index`] (all queries at once,
-//! used on every navigation by the presenter). The agreement is not perfect in C# (the extension of a path with trailing
-//! dots/spaces differs between the two, see contracts/W2-07.md quirks); the two functions keep that difference on
-//! purpose, as in C#.
-//!
-//! The two C# `[GeneratedRegex]` patterns are hand-written matchers here (no `regex` crate, no new dependency):
-//! [`numbered_stem_base`] (`^(.*) \(\d+\)$`) and [`numbered_suffix`] (`\((\d+)\)$` + `int.TryParse`).
+//! The two C# `[GeneratedRegex]` patterns are hand-written matchers ([`numbered_stem_base`], [`numbered_suffix`]); no `regex` dependency.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -39,25 +33,17 @@ fn cmp_ordinal(a: &str, b: &str) -> Ordering {
 
 /// `NumberedStemPattern` = `^(.*) \(\d+\)$` applied to a file stem; returns group 1 (the stem without the ` (n)`), or
 /// `None` when the stem does not match.
-/// .NET regex rules to reproduce: `\d` is `char.IsDigit` (Unicode Nd of the BMP: use
-/// [`crate::catalog::natural_cmp::is_dotnet_digit`], so `" (１)"` and `" (٣)"` match but a supplementary-plane digit does
-/// not); `.` matches any char except `'\n'`; `$` matches at the very end OR just before a final `'\n'`; the match is
-/// anchored at the start (`^`) so a `'\n'` anywhere inside group 1 means no match. `"a (1)"` => `Some("a")`,
-/// `"a (1)\n"` => `Some("a")`, `"a (1) (2)"` => `Some("a (1)")`, `" (1)"` => `Some("")`, `"a  (1)"` => `Some("a ")`,
-/// `"(1)"`, `"a(1)"`, `"a ( 1)"`, `"a (1) "`, `"a (1)\r\n"`, `"a\n (1)"` => `None`.
+/// .NET rules reproduced: `\d` is `char.IsDigit` (BMP Nd, via [`crate::catalog::natural_cmp::is_dotnet_digit`]); `.` excludes `'\n'`; `$` matches at the end or before ONE final `'\n'`.
+/// `"a (1)"` => `Some("a")`, `"a (1) (2)"` => `Some("a (1)")`, `" (1)"` => `Some("")`; `"(1)"`, `"a(1)"`, `"a (1) "`, `"a (1)\r\n"` => `None`.
 pub fn numbered_stem_base(stem: &str) -> Option<&str> {
     let (before, _) = split_numbered_tail(stem)?;
     let base = before.strip_suffix(' ')?;
     if base.contains('\n') { None } else { Some(base) }
 }
 
-/// `NumberedSuffixPattern` + `int.TryParse`: the sort key `ComparePairService.NumberedSuffix` gives a candidate. Matches
-/// `\((\d+)\)$` (NOT anchored at the start, no space needed: `"a(1)"` matches; same `\d`/`$` rules as
-/// [`numbered_stem_base`]) against the file stem and parses group 1 with `int.TryParse` (invariant ASCII digits only,
-/// culture `NumberStyles.Integer`): a value `0..=i32::MAX` (leading zeros allowed: `"(01)"` => 1); when there is no
-/// match, or the digits are not all ASCII (`"(１)"`, `"(٣)"`), or the number overflows `i32` (`"(99999999999)"`),
-/// the result is `i32::MAX` (C# `int.MaxValue`). Examples: `"a (1)"` => 1, `"a (0)"` => 0, `"a (10)"` => 10,
-/// `"a (１)"` => `i32::MAX`, `"a"` => `i32::MAX`.
+/// `NumberedSuffixPattern` + `int.TryParse`: matches `\((\d+)\)$` (not anchored at the start; `"a(1)"` matches) on the stem and parses group 1 as `0..=i32::MAX`
+/// (ASCII digits only, leading zeros allowed). No match, a non-ASCII digit or overflow gives `i32::MAX` (C# `int.MaxValue`):
+/// `"a (1)"` => 1, `"a (１)"` => `i32::MAX`.
 pub fn numbered_suffix(stem: &str) -> i32 {
     let Some((_, digits)) = split_numbered_tail(stem) else {
         return i32::MAX;
@@ -78,23 +64,9 @@ pub fn numbered_suffix(stem: &str) -> i32 {
     }
 }
 
-/// `ComparePairService.Find(files, path)`: `Some((original, numbered))` or `None`.
-/// 1. `selected_folder = get_directory_name(&get_full_path(path)?)` (may be `None` for a drive root),
-///    `selected_extension = get_extension(path)` (of the RAW argument).
-/// 2. `available` = the entries of `files` whose `get_directory_name(&get_full_path(candidate)?)` equals
-///    `selected_folder` (`None == None` is true; otherwise OrdinalIgnoreCase) AND whose `get_extension(candidate)`
-///    equals `selected_extension` (OrdinalIgnoreCase), sorted by `get_full_path(candidate)` OrdinalIgnoreCase, then
-///    Ordinal (stable: equal full paths keep input order). The candidates themselves (not their full paths) are kept.
-/// 3. `stem = get_file_name_without_extension(path)`; `base_stem = numbered_stem_base(stem)` or `stem` itself.
-///    `original` = the first of `available` whose own stem equals `base_stem` (OrdinalIgnoreCase).
-/// 4. `numbered` = (only when `path` itself is numbered, i.e. `numbered_stem_base(stem)` matched) the first `available`
-///    entry whose full path equals `get_full_path(path)` (OrdinalIgnoreCase); otherwise, or when none, the first of the
-///    `available` entries `c` for which `is_numbered_variant_of(c, base_stem)` holds, ordered by `numbered_suffix` of its
-///    stem (stable sort, ties keep the `available` order). `None` if there is none.
-/// 5. `Some((original, numbered))` only when BOTH exist; they can be the same string only if the stems say so (a path
-///    is never its own pair: `original` has stem `base_stem`, a numbered variant is longer).
-///
-/// Errors: [`PathError`] from `get_full_path` of `path` or of any candidate (C# lets the exception escape).
+/// `ComparePairService.Find(files, path)`: `Some((original, numbered))` only when both exist. Candidates are the `files` in the same folder and extension as `path`
+/// (OrdinalIgnoreCase, sorted by full path); `original` has the base stem, `numbered` is `path` itself when numbered, else the first numbered variant by `numbered_suffix`.
+/// Errors: [`PathError`] from `get_full_path` (C# lets the exception escape).
 pub fn find(files: &[String], path: &str) -> Result<Option<(String, String)>, PathError> {
     let selected_folder = get_directory_name(&get_full_path(path)?);
     let selected_extension = get_extension(path);
@@ -183,21 +155,8 @@ impl CompareIndex {
     }
 }
 
-/// `ComparePairService.BuildIndex(files)`: one pass equivalent to calling [`find`] for every path of `files`.
-/// 1. `ordered` = every input path with its `get_full_path` and its input position, sorted by full path
-///    OrdinalIgnoreCase, then Ordinal, then input position (a total order; `sort_by`).
-/// 2. Group `ordered` (keeping its order inside each group) by (`get_directory_name(full)` or null,
-///    `get_extension(full)`) — NOTE the extension of the FULL path here — both OrdinalIgnoreCase, `None == None`.
-/// 3. Per group: `originals` (OrdinalIgnoreCase map, first wins) stem -> path for every member
-///    (`get_file_name_without_extension(path)` of the ORIGINAL spelling, not the full path); `variants`
-///    (OrdinalIgnoreCase) base stem -> paths of the members whose stem matches `numbered_stem_base`, each list stable-sorted
-///    by `numbered_suffix(stem of that path)` (ties keep the list order).
-/// 4. For each member `m` in group order: `base = numbered_stem_base(stem(m)).unwrap_or(stem(m))`; no `originals[base]` =>
-///    skip; if `m` is numbered: `result[m.path] = (originals[base], m.path)`; else if `variants[base]` exists:
-///    `result[m.path] = (originals[base], variants[base][0])`; else nothing.
-///
-/// Keys are the input spellings (a path listed twice, or in two cases, is one key; the last assignment wins).
-///
+/// `ComparePairService.BuildIndex(files)`: one pass equal to calling [`find`] for every path. Entries are sorted by full path, grouped by (directory, extension of the FULL path)
+/// and matched per group by stem (`originals`) and numbered base stem (`variants`, sorted by `numbered_suffix`). Keys are the input spellings (the last assignment wins).
 /// Errors: [`PathError`] from `get_full_path` of any input path.
 pub fn build_index(files: &[String]) -> Result<CompareIndex, PathError> {
     struct Item<'a> {

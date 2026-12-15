@@ -1,17 +1,6 @@
-//! Port of `PhotoReview.Core/IO/NavigationStatWorker.cs` (C# baseline d92d6aae, Q-R29 option C).
-//!
-//! Runs the navigation path's file-metadata calls (the per-navigation stat that decides missing / unreadable / changed)
-//! on ONE dedicated background thread, so a slow share (NAS / wifi: 2-30 ms per metadata call, or a stalled SMB request)
-//! never blocks the UI thread. A dedicated thread rather than a pool: the whole-folder preload keeps up to 8 pool threads
-//! busy with blocking decodes, and the current image's stat must not queue behind them.
-//!
-//! Work items run in FIFO order. An item whose [`CancelToken`] is already cancelled when it is dequeued (the navigation
-//! was superseded while it waited) is dropped without running, so a key-held burst never pays for stale stats. The thread
-//! starts on first use, is a background thread for the process lifetime and owns nothing that needs a shutdown.
-//!
-//! Mapping from C# (docs/adr/R0003-concurrency.md): `Task<T>` becomes [`StatTask`] (a one-shot result slot that any
-//! thread can block on); there are no continuations, so the C# "continuation never runs on the worker thread" property
-//! is trivially true and needs no Rust code.
+//! Port of `PhotoReview.Core/IO/NavigationStatWorker.cs`: runs the navigation path's file-metadata calls on ONE dedicated
+//! background thread so a slow share never blocks the UI thread; a dedicated thread, because the preload keeps pool threads
+//! busy. FIFO; an item whose [`CancelToken`] is cancelled when dequeued is dropped without running. `Task<T>` is [`StatTask`].
 use std::collections::VecDeque;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};

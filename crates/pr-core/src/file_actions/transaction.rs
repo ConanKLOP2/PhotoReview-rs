@@ -1,18 +1,6 @@
-//! W9-R3 ports the FEAT-RENAME stored-spelling delta from the C# source named below at 7eaee2a2.
-//! Port of `PhotoReview.Core/FileActions/JournalTransaction.cs` (C# baseline d92d6aae, 221 lines): the shared
-//! Prepared -> mutate -> verify -> Committed/Failed journal sequence (CORE-07) used by `FileActionService` (W3-04),
-//! `UndoService` (W3-05) and `RecoveryRetryService` (W3-06), so a fix applies to all of them. PARITY F-11, F-12, F-15,
-//! INV-6. Contract: `contracts/W3-01.md`.
-//!
-//! Not thread-safe: one instance per operation, owned by the thread that runs the operation (`&mut self` everywhere).
-//!
-//! Q-R27: the operation's live marker ([`OperationJournal::live_operations`]) is taken just before Prepared is appended
-//! and released right after the outcome (Committed/Failed/Dismissed) is appended, so another process's startup reconcile
-//! never judges it mid-flight. Dropping the transaction releases it on any path that ends without an outcome (C#
-//! `Dispose`).
-//!
-//! C# `BeginAsync` (PowerLossSafe: `Task.Run(Begin)`) has no twin: Rust calls are blocking (R0003) and every caller
-//! already runs the whole operation off the UI thread; W3-04 decides which thread calls [`JournalTransaction::begin`].
+//! Port of `PhotoReview.Core/FileActions/JournalTransaction.cs`: the shared Prepared -> mutate -> verify ->
+//! Committed/Failed journal sequence used by file actions, undo and recovery retry. Not thread-safe: one instance per
+//! operation. The live marker is held from just before Prepared until the outcome is appended (or the value drops).
 
 use std::error::Error;
 use std::fmt;
@@ -49,7 +37,7 @@ pub struct JournalTransaction<'a> {
     /// The caller's clock (C# `_clock`): stamps Committed / Failed / Dismissed. NOT the journal's clock.
     clock: &'a dyn Clock,
     prepared: JournalEntry,
-    /// Retry semantics (P02): the existing Failed record being re-attempted.
+    /// Retry semantics: the existing Failed record being re-attempted.
     retry_of: Option<JournalEntry>,
     live_marker: Option<LiveMarker>,
     superseded: bool,
@@ -101,7 +89,7 @@ impl<'a> JournalTransaction<'a> {
         &self.prepared
     }
 
-    /// C# `Superseded` (P02): a retry's Prepared or Failed append was skipped because another writer appended a record
+    /// C# `Superseded`: a retry's Prepared or Failed append was skipped because another writer appended a record
     /// for this Id after the retried snapshot.
     pub fn superseded(&self) -> bool {
         self.superseded
@@ -162,7 +150,7 @@ impl<'a> JournalTransaction<'a> {
     }
 
     /// C# `VerifyDestination(IFileSystem, string destination, string errorCode)`:
-    /// `self.verify_destination_stat(fs.try_get_file_stat(Path::new(destination))?, error_code)` (ONE stat; P-12: a stat
+    /// `self.verify_destination_stat(fs.try_get_file_stat(Path::new(destination))?, error_code)` (ONE stat: a stat
     /// that cannot be inspected is returned as the error, like the C# `GetFileStat` throw).
     pub fn verify_destination(&mut self, fs: &dyn FileSystem, destination: &str, error_code: &str) -> io::Result<()> {
         let stat = fs.try_get_file_stat(Path::new(destination))?;
@@ -213,7 +201,7 @@ impl<'a> JournalTransaction<'a> {
     /// committed record even when its append failed.
     pub fn commit(&mut self) -> (JournalEntry, Option<String>) {
         // DIVERGENCE: C# also catches a THROWING clock here (JournalCommitClockFailureTests); `Clock::utc_now` cannot
-        // fail (T20), so there is no such path.
+        // fail, so there is no such path.
         let committed = JournalEntry {
             state: JournalState::Committed,
             timestamp_utc: JournalDateTime::utc(self.clock.utc_now()),
@@ -285,7 +273,7 @@ impl<'a> JournalTransaction<'a> {
             Err(err) => Some(err.to_string()),
         };
         self.release_live_marker(); // only after the outcome line (see commit)
-        // A record is returned only when its line really reached the journal (T10: also `None` when `try_begin` already
+        // A record is returned only when its line really reached the journal (also `None` when `try_begin` already
         // marked this retry superseded, even if this append went through).
         if self.superseded || journal_error.is_some() {
             (None, journal_error)
@@ -297,7 +285,7 @@ impl<'a> JournalTransaction<'a> {
     /// C# `new JournalCodedException(code)`: the coded error with the localized text of `code` as its message.
     fn coded_error(&self, code: &str) -> io::Error {
         // DIVERGENCE: C# throws `ArgumentException` for an unknown code while building the exception (a caller bug:
-        // callers pass `errors::*` constants only); Rust uses the code itself as the message (T21).
+        // callers pass `errors::*` constants only); Rust uses the code itself as the message.
         let texts = self.journal.texts();
         let message = errors::text(code, &|key| texts.localized(key)).unwrap_or_else(|_| code.to_owned());
         JournalCodedError::new(code, message).into_io_error()

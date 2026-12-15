@@ -1,8 +1,7 @@
-//! W9-E1: external editor records and the pure rules of the declared-editors list.
+//! External editor records and the pure rules of the declared-editors list.
 //!
 //! Port of `PhotoReview.Core/Settings/ExternalEditor.cs` (classes `ExternalEditor` and the static `ExternalEditors`), baseline `7eaee2a2`.
-//! Contract: `contracts/W9-E1.md`.
-//! `ExternalEditorsEdit` (the editor dialog result) is NOT here: in C# it is internal to `Shell.Win32` (W9-E2).
+//! `ExternalEditorsEdit` (the editor dialog result) is NOT here: in C# it is internal to `Shell.Win32`.
 
 use super::app_settings::AppSettings;
 use crate::catalog::types::{RAW_EXTENSIONS, extension_in, get_extension};

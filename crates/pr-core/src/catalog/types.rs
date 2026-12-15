@@ -1,9 +1,5 @@
-//! Port of `PhotoReview.Core/Catalog/{ImageFileTypes,CatalogEntry,CaptureGroup,LatestExplorerSnapshot}.cs`
-//! (C# baseline d92d6aae). `ExplorerOrderTypes` is already ported in [`super::explorer_types`]; `ExplorerReason`
-//! lives in [`super::explorer_reason`].
-//!
-//! Paths in this module are `String`/`&str` exactly like the C# `string` paths (they are compared and stored as
-//! text, never touched on disk here). Convert with `Path::new(&entry.path())` at the file-system boundary.
+//! Port of `PhotoReview.Core/Catalog/{ImageFileTypes,CatalogEntry,CaptureGroup,LatestExplorerSnapshot}.cs`.
+//! Paths are `String`/`&str` like the C# `string` paths: compared and stored as text, never touched on disk here.
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -44,7 +40,7 @@ pub const JPEG_EXTENSIONS: &[&str] = &[".jpg", ".jpeg"];
 /// `ImageFileTypes.RawExtensions`: exactly the eight approved RAW formats.
 pub const RAW_EXTENSIONS: &[&str] = &[".cr2", ".cr3", ".nef", ".arw", ".dng", ".raf", ".orf", ".rw2"];
 
-/// `ImageFileTypes.WebpHeicExtensions` (Q-FMT-WEBP-HEIC): listed only when WebP/HEIC support is enabled; decoded through WIC.
+/// `ImageFileTypes.WebpHeicExtensions`: listed only when WebP/HEIC support is enabled; decoded through WIC.
 pub const WEBP_HEIC_EXTENSIONS: &[&str] = &[".webp", ".heic", ".heif"];
 
 /// C# `WicImageFormat`: an image format decoded only through an optional Windows (WIC) codec.
@@ -116,7 +112,7 @@ pub fn is_supported_with_raw(path: &str, raw_enabled: bool) -> bool {
 }
 
 /// `ImageFileTypes.IsSupported(path, rawEnabled, webpHeicEnabled)`: [`is_supported_with_raw`] plus, when
-/// `webp_heic_enabled`, the [`WEBP_HEIC_EXTENSIONS`] (Q-FMT-WEBP-HEIC).
+/// `webp_heic_enabled`, the [`WEBP_HEIC_EXTENSIONS`].
 pub fn is_supported_with(path: &str, raw_enabled: bool, webp_heic_enabled: bool) -> bool {
     if path.trim().is_empty() {
         return false;
@@ -334,7 +330,7 @@ fn require_path(path: String) -> Result<Arc<str>, ArgumentError> {
     }
 }
 
-/// Stand-in for C# `Task<ExplorerViewSnapshot>`: a shared, write-once completion cell (R0003: no async runtime).
+/// Stand-in for C# `Task<ExplorerViewSnapshot>`: a shared, write-once completion cell (no async runtime).
 /// The producer (Explorer query thread) calls [`complete`](Self::complete) or [`fail`](Self::fail) at most once;
 /// clones share the same cell. The state is: pending (nothing stored), completed successfully (`Some(snapshot)`),
 /// or failed/canceled (`None` stored).

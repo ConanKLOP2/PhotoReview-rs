@@ -1,5 +1,4 @@
-//! Port of `PhotoReview.Core/FileActions/{RenameNamePolicy,CaptureGroupRenamePlan,RenameRequest}.cs` at 7eaee2a2 (W9-R1).
-//! `CaseOnlyRename` and `FileActionService::rename*` are W9-R2 (`case_only_rename.rs`, `rename_service.rs`).
+//! Port of `PhotoReview.Core/FileActions/{RenameNamePolicy,CaptureGroupRenamePlan,RenameRequest}.cs` at 7eaee2a2.
 use crate::catalog::types::{CaptureGroup, get_extension};
 use crate::text::{dotnet_path, eq_ignore_case, ignore_case_key};
 use std::collections::HashMap;
@@ -120,7 +119,7 @@ impl RenameNamePolicy {
     /// Native edit-control boundary that can preserve unpaired UTF-16 units.
     pub fn check_utf16(typed_stem: Option<&[u16]>, current_full_path: &str, long_path_aware: bool) -> RenameNameCheck {
         if current_full_path.trim().is_empty() {
-            // D-W9R-12: a verdict replaces the C# argument exception at the UI boundary.
+            // A verdict replaces the C# argument exception at the UI boundary.
             return RenameNameCheck::invalid(RenameNameProblem::Empty, None);
         }
         let current_name = dotnet_path::get_file_name(current_full_path);
@@ -196,7 +195,7 @@ impl RenameNamePolicy {
     }
     /// C# `ExceedsPathBudget`.
     pub fn exceeds_path_budget(current_full_path: &str, new_file_name: &str, long_path_aware: bool) -> bool {
-        // D-W9R-12: reject a blank source rather than panic, including long-path mode.
+        // Reject a blank source rather than panic, including long-path mode.
         if current_full_path.trim().is_empty() {
             return true;
         }

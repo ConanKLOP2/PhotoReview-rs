@@ -1,7 +1,5 @@
-//! Port of `PhotoReview.Core/Instance/SecondInstanceHandoff.cs` (C# baseline d92d6aae, 31 lines): the second launch
-//! asks the running instance to take over its request and, when it did (or very likely did), simply exits.
-//!
-//! Contract: `contracts/W2-19.md`.
+//! Port of `PhotoReview.Core/Instance/SecondInstanceHandoff.cs`: the second launch asks the running instance to take
+//! over its request and, when it did (or very likely did), simply exits.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Duration;
@@ -14,7 +12,7 @@ use crate::sync::{CancelToken, Canceled};
 /// C# `DefaultTimeout` = 1500 ms.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_millis(1500);
 
-/// `TryForwardAsync`: true when the running instance took over (or, Q-R12, very likely took over) the request and this
+/// `TryForwardAsync`: true when the running instance took over (or, very likely took over) the request and this
 /// process can simply exit. `log == None` -> nothing is logged (C# `NullLog`).
 ///
 /// * `Delivered` and `Unknown` -> `Ok(true)`; `Rejected` and `NoInstance` -> `Ok(false)`.

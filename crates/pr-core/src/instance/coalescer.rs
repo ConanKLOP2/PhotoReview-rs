@@ -1,13 +1,6 @@
-//! Port of `PhotoReview.Core/Instance/ForwardedOpenCoalescer.cs` (C# baseline d92d6aae, 80 lines).
-//!
-//! Explorer starts N processes for an N-file selection and they all forward within a short burst. Requests that
-//! arrive while a window is open are merged, and the running instance opens the FIRST forwarded path exactly once
-//! when the window closes. A request with no path (plain "bring to front") still triggers one activation.
-//!
-//! `submit` never runs or waits for the open callback on the caller's thread (RV-P01): the pipe loop calls it and must
-//! not be held up by the UI thread. The window runs on a worker thread (`std::thread`, R0003; no async runtime).
-//!
-//! Contract: `contracts/W2-19.md`.
+//! Port of `PhotoReview.Core/Instance/ForwardedOpenCoalescer.cs`: requests that arrive while a window is open are
+//! merged, and the running instance opens the FIRST forwarded path once when the window closes. `submit` never runs or
+//! waits for the open callback on the caller's thread; the window runs on a worker `std::thread`.
 
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};

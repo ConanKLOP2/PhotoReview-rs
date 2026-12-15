@@ -6,7 +6,7 @@
 //! file into "no session". The file is written atomically without fsync (ADR 0007 section 2) and its bytes are identical to
 //! the C# app's (2-space indent, CRLF, `System.Text.Json` default escaping, `UpdatedUtc` as ISO-8601).
 //!
-//! The constructor starts a background sweep that deletes `*.tmp` leftovers older than a day (C# R14).
+//! The constructor starts a background sweep that deletes `*.tmp` leftovers older than a day.
 
 use std::fmt;
 use std::io;
@@ -31,7 +31,7 @@ pub const STALE_TEMP_AGE_TICKS: i64 = 864_000_000_000;
 
 /// C# `SessionState`: what is remembered about one folder.
 ///
-/// `skipped` cannot hold the C# `null` elements a hand-edited file may contain (README D5-style divergence: nulls are
+/// `skipped` cannot hold the C# `null` elements a hand-edited file may contain (documented divergence: nulls are
 /// dropped on load). `updated_utc` is a C# `DateTime` with its kind (see [`JournalDateTime`]); the default is
 /// `default(DateTime)` (0001-01-01, Unspecified), which is written as `"0001-01-01T00:00:00"`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -109,7 +109,7 @@ impl fmt::Display for SessionJsonError {
 
 impl std::error::Error for SessionJsonError {}
 
-/// Counts session writes for `ReviewMetrics` (C# `ReviewMetrics.RecordSessionWrite`). `ReviewMetrics` (W2-17) implements it;
+/// Counts session writes for `ReviewMetrics` (C# `ReviewMetrics.RecordSessionWrite`). `ReviewMetrics` implements it;
 /// any `Fn()` closure does too, so tests can pass a counter.
 pub trait SessionWriteCounter: Send + Sync {
     /// One session file was written (called after a successful write, never for `load`).
@@ -239,7 +239,7 @@ impl SessionStore {
         if folder.trim().is_empty() {
             return Err(BlankFolder);
         }
-        // RV-C05: a malformed folder string (embedded NUL, overlong) cannot name a session file: "no session".
+        // A malformed folder string (embedded NUL, overlong) cannot name a session file: "no session".
         let Ok(path) = self.get_path(folder) else {
             return Ok(SessionState::new(folder));
         };
@@ -355,7 +355,7 @@ impl SessionStore {
             .collect()
     }
 
-    /// The exact file text C# writes for `state` (`JsonSerializer.Serialize(state, SessionJsonContext...)`): see the contract.
+    /// The exact file text C# writes for `state` (`JsonSerializer.Serialize(state, SessionJsonContext...)`).
     pub fn serialize_state(state: &SessionState) -> String {
         const NL: &str = "\r\n";
         let mut out = String::with_capacity(128 + state.folder.len());
@@ -540,7 +540,7 @@ fn decode_datetime(raw: &str) -> Option<JournalDateTime> {
     JournalDateTime::parse_json(&text)
 }
 
-// SHA-256 (FIPS 180-4). Hand written because `pr-core` has no hashing dependency yet (contract Q1 alternative).
+// SHA-256 (FIPS 180-4). Hand written because `pr-core` has no hashing dependency yet.
 
 const SHA256_K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98,
@@ -553,7 +553,7 @@ const SHA256_K: [u32; 64] = [
     0xc67178f2,
 ];
 
-/// SHA-256 of `data` (D33: the shared public helper; W4-10b and W4-14c import it from here). `diagnostics::perf` still
+/// SHA-256 of `data` (the shared public helper). `diagnostics::perf` still
 /// has its own private copy.
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();

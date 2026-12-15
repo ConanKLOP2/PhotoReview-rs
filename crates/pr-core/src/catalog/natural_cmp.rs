@@ -1,21 +1,6 @@
-//! Port of `PhotoReview.Core/Catalog/ManagedNaturalComparer.cs` (C# baseline e441d67a).
-//!
-//! Natural ("a2" < "a10") and case-insensitive file-name order, independent of the user's culture.
-//! The comparison is done on a *natural key*:
-//!
-//! * every run of consecutive digits becomes `zero-padded run length (10 wide)` + `the run without its leading
-//!   ASCII '0's` + `'\0'`;
-//! * every other char is lower-cased with .NET `char.ToLowerInvariant`.
-//!
-//! Two names compare as: key (OrdinalIgnoreCase), then the original names (OrdinalIgnoreCase), then the original
-//! names (Ordinal). The result is a strict total order: it is `Equal` only for identical strings.
-//!
-//! "Digit" means .NET `char.IsDigit` on one UTF-16 code unit, i.e. Unicode category Nd *in the BMP only*
-//! ([`DECIMAL_DIGIT_RANGES`]). Digits are NOT converted to numeric values: Arabic-Indic or fullwidth digits form a run
-//! and are copied into the key as they are (they only count towards the run length). A digit outside the BMP (a
-//! surrogate pair in C#) is not a digit at all.
-//!
-//! Pinned by `tests/golden/natural-cmp.json` and `tests/golden/natural-key.json` (see contracts/W1-06.md).
+//! Port of `PhotoReview.Core/Catalog/ManagedNaturalComparer.cs` (C# baseline e441d67a): natural ("a2" < "a10"), case-insensitive, culture-independent file-name order.
+//! Names compare by natural key (a digit run becomes zero-padded length + digits without leading '0's + '\0'; other chars `ToLowerInvariant`), then OrdinalIgnoreCase, then Ordinal.
+//! "Digit" is .NET `char.IsDigit` on one UTF-16 unit ([`DECIMAL_DIGIT_RANGES`], BMP only); digits are not converted to values. Pinned by `tests/golden/natural-*.json`.
 use std::cmp::Ordering;
 
 use crate::abstractions::NaturalComparer;

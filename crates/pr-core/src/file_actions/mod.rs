@@ -1,4 +1,4 @@
-//! Port target: `PhotoReview.Core/FileActions` (W1-09, W1-13, W1-14).
+//! Port target: `PhotoReview.Core/FileActions`.
 
 pub mod case_only_rename;
 pub mod compaction;

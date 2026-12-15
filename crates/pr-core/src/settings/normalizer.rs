@@ -2,7 +2,6 @@
 //!
 //! Port of `PhotoReview.Core/Settings/SettingsNormalizer.cs`, `SettingsValidator.cs`, `SettingsLoadRepairText.cs`
 //! and `SettingsParseResult.cs` (baseline d92d6aae; `DisableConflictingOptionalShortcuts` is new since e441d67a).
-//! Contract: `contracts/W2-02.md`.
 //!
 //! Mapping of the C# static classes: `SettingsNormalizer.Normalize` is [`normalize`],
 //! `SettingsNormalizer.DisableConflictingOptionalShortcuts` is [`disable_conflicting_optional_shortcuts`],
@@ -54,7 +53,7 @@ fn reset_if_none<T>(slot: &mut Option<T>, default: T, name: &str, fixed: &mut Ve
 }
 
 /// `SettingsNormalizer.Normalize`: repairs `settings` in place; returns the names of the settings that were reset or
-/// clamped (empty when all valid), in the order of the checks (the contract lists the order; the golden
+/// clamped (empty when all valid), in the order of the checks (the golden
 /// `settings-normalize` pins it). Entries can also be `Actions[<i>].Shortcut` (a user action lost the key that a
 /// blank mandatory shortcut got back). Also clears `settings.read_notes` (a dropped `null` action counts as the
 /// `Actions` repair, once).
@@ -198,7 +197,7 @@ pub fn normalize(settings: &mut AppSettings) -> Vec<String> {
 
     settings.canonicalize_all();
 
-    // RV-S03: an action that owns a key restored for a blank mandatory shortcut loses it.
+    // An action that owns a key restored for a blank mandatory shortcut loses it.
     if !pending_reset_keys.is_empty() {
         for (i, action) in settings.actions.iter_mut().enumerate() {
             let key = canonicalize(Some(&action.shortcut));
@@ -407,13 +406,13 @@ impl SettingsValidator {
     /// Order: the 28 shortcut properties in `ShortcutMappings::PROPERTY_NAMES` order (skipping `MoveToFolder2`): blank
     /// optional ones are skipped, a blank mandatory one or one the key validator rejects gives
     /// `texts.core_settings_shortcut_invalid(property)`. Then every action: a blank name, blank shortcut or a shortcut
-    /// the validator rejects gives `texts.core_settings_action_invalid()`. Finally the first duplicate group (see the contract) gives
+    /// the validator rejects gives `texts.core_settings_action_invalid()`. Finally the first duplicate group gives
     /// `texts.core_settings_shortcut_duplicate(key, names)`.
     pub fn validate_shortcuts(&self, settings: &AppSettings) -> Option<String> {
         self.validate_shortcuts_labelled(settings, &str::to_owned)
     }
 
-    /// Rust-only (UI finding 59): [`Self::validate_shortcuts`] with the key of the duplicate message passed through `label` (the names are not).
+    /// Rust-only: [`Self::validate_shortcuts`] with the key of the duplicate message passed through `label` (the names are not).
     pub fn validate_shortcuts_labelled(
         &self,
         settings: &AppSettings,

@@ -1,15 +1,12 @@
 //! Port of `PhotoReview.Core/FileActions/JournalErrors.cs`, `PhotoReview.Core/IO/FileSystemErrors.cs` and
-//! `PhotoReview.Core/FileActions/RecycleBinCapacity.cs` (C# baseline e441d67a).
+//! `PhotoReview.Core/FileActions/RecycleBinCapacity.cs`.
 //!
-//! * Stable journal error codes (ADR 0006, decision Q-L3). The journal is machine data: a record stores the code plus
-//!   invariant ENGLISH text, never the UI language. The UI localizes by code. Codes are persisted: never rename or
-//!   reuse one.
-//! * Classification of "the destination already exists" file-system failures.
-//! * The Recycle Bin capacity rule for group Recycle (F-WIN-2).
+//! * Stable journal error codes: a record stores the code plus invariant ENGLISH text, never the UI language; the UI
+//!   localizes by code. Codes are persisted: never rename or reuse one.
+//! * Classification of "the destination already exists" failures, and the Recycle Bin capacity rule for group Recycle.
 //!
-//! Localization: so that `pr-core` does not depend on `pr-l10n`, every function that needs text takes a lookup closure
-//! `&dyn Fn(&str) -> String` mapping a catalog key (see [`CODE_KEYS`]) to text in the language the caller wants
-//! (English catalog for the journal, the current UI language for display).
+//! `pr-core` does not depend on `pr-l10n`: functions that need text take a lookup closure `&dyn Fn(&str) -> String`
+//! mapping a catalog key (see [`CODE_KEYS`]) to text in the language the caller wants.
 use std::collections::HashMap;
 use std::fmt;
 use std::io;
@@ -67,7 +64,7 @@ pub const CODE_KEYS: [(&str, &str); 8] = [
 
 /// Port of the guard in C# `OperationJournal.ThrowIfUnrepresentable`, moved to the `OsStr -> String` boundary: Rust
 /// `String`s (catalog entries, requests, journal lines) cannot hold an unpaired UTF-16 surrogate, so a producer that
-/// turns a `Path` into such text must use this instead of `to_string_lossy` (which would name ANOTHER file, ST-PATHLOSSY).
+/// turns a `Path` into such text must use this instead of `to_string_lossy` (which would name ANOTHER file).
 /// `Err` carries [`UNREPRESENTABLE_PATH`] with the English text of `core.journal.unrepresentablePath`; nothing is changed.
 pub fn path_to_journal_string(path: &Path) -> Result<String, JournalCodedError> {
     match path.to_str() {
@@ -346,7 +343,7 @@ pub fn get_path_root(path: &str) -> Option<String> {
     Some(out)
 }
 
-/// `RecycleBinCapacity.FirstOverflow` (F-WIN-2): the bin of a volume must hold ALL of that volume's non-permanent
+/// `RecycleBinCapacity.FirstOverflow`: the bin of a volume must hold ALL of that volume's non-permanent
 /// members together, not just each one alone, otherwise the shell deletes the overflow permanently while the journal
 /// says "recycle".
 ///

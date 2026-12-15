@@ -1,10 +1,6 @@
-//! Port of `PhotoReview.Core/FileActions/PartialDestinationCleanup.cs` (C# baseline d92d6aae; RV-C03 / error-handling
-//! review, COPY-PARTIAL-01; PARITY F-21).
-//!
-//! Shared best-effort cleanup for a Copy that failed after possibly creating its destination. The CALLER must only
-//! invoke it for a destination this operation created, proven by [`crate::abstractions::CopyCreationProof::destination_created`]
-//! (a pre-check that found the path free proves nothing: a foreign file may appear later). `created` is the
-//! [`FileStat`] observed right after the copy.
+//! Port of `PhotoReview.Core/FileActions/PartialDestinationCleanup.cs`: best-effort cleanup for a Copy that failed after possibly creating its
+//! destination. The CALLER must only invoke it for a destination this operation created ([`crate::abstractions::CopyCreationProof::destination_created`]):
+//! a pre-check that found the path free proves nothing, a foreign file may appear later. `created` is the [`FileStat`] observed right after the copy.
 
 use std::path::Path;
 
@@ -39,7 +35,7 @@ pub fn remove_if_partial(file_system: &dyn FileSystem, destination: &Path, sourc
 /// `PartialDestinationCleanup.IsSameFile(now, created)`: `now.length == created.length && now.last_write_utc ==
 /// created.last_write_utc`. Exact compare (no rounding allowance: the file was created on its own volume and observed
 /// through the same file system; a tolerance would only widen what a replacement can pass as). Also used by
-/// `FileActionService` (W3-04, group copy rollback at C# lines 344 and 364), hence `pub`.
+/// `FileActionService` (group copy rollback at C# lines 344 and 364), hence `pub`.
 pub fn is_same_file(now: &FileStat, created: &FileStat) -> bool {
     now.length == created.length && now.last_write_utc == created.last_write_utc
 }

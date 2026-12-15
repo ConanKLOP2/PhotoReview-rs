@@ -1,11 +1,7 @@
-//! Port of `PhotoReview.Core/FileActions/DuplicateFinder.cs` (C# baseline d92d6aae): which files "Remove numbered
-//! duplicates" / "Remove original duplicates" would recycle (PARITY C-06). It only DECIDES; recycling is done by the
-//! caller. Size groups first (one stat per file), then content hash inside each size group, then the naming rule.
-//!
-//! C# `FindAsync` is `async` with a `Func<string, CancellationToken, Task<string>>` hash; per
-//! docs/adr/R0003-concurrency.md the Rust function is blocking and the hash is a plain closure the caller runs on the
-//! right lane. The C# `fileSystem == null` branch (`File.Exists`/`FileInfo`) is not ported: pass the real
-//! `PhysicalFileSystem`.
+//! Port of `PhotoReview.Core/FileActions/DuplicateFinder.cs`: which files "Remove numbered duplicates" / "Remove original
+//! duplicates" would recycle. It only DECIDES; the caller recycles. Size groups first (one stat per file), then content hash,
+//! then the naming rule. Blocking per docs/adr/R0003-concurrency.md: the hash is a plain closure; the C# `fileSystem == null`
+//! branch is not ported (pass the real `PhysicalFileSystem`).
 
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -58,7 +54,7 @@ pub fn find(
     Ok(groups.into_iter().flat_map(|group| group.remove).collect())
 }
 
-/// One set of byte-identical files (C# `DuplicateGroup`, D2 / C# #535): `keep` stay, `remove` are the ones to recycle.
+/// One set of byte-identical files (C# `DuplicateGroup`): `keep` stay, `remove` are the ones to recycle.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DuplicateGroup {
     pub keep: Vec<String>,

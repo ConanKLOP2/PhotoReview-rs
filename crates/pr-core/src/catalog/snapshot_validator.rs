@@ -1,5 +1,5 @@
 //! Port of `PhotoReview.Core/Catalog/ExplorerSnapshotValidator.cs` (C# baseline d92d6aae): decides whether the file order
-//! Explorer reported (a COM snapshot) may replace the catalog order (INV-7, PARITY P-01). The snapshot is untrusted:
+//! Explorer reported (a COM snapshot) may replace the catalog order (INV-7). The snapshot is untrusted:
 //! the validator answers `Err(reason)` for anything odd and never fails otherwise.
 //!
 //! Reason texts are the language-neutral codes of [`super::explorer_reason`] (or, for a non-`Available` snapshot, the
@@ -15,30 +15,9 @@ use crate::text::{eq_ignore_case, ignore_case_key};
 /// The extended-length UNC prefix (8 chars).
 const UNC_PREFIX: &str = r"\\?\UNC\";
 
-/// `ExplorerSnapshotValidator.TryValidate(snapshot, scannedFiles, out ordered, out reason)`.
-///
-/// `Ok(ordered)` = C# `true`: the scanned files in the order of the snapshot, as the CALLER'S own scanned strings (they may
-/// carry a `\\?\` prefix), only the members of `scanned_files`. `Err(reason)` = C# `false` (then `ordered` is empty and
-/// `reason` is non-null). Steps, in this order:
-/// 1. `snapshot.status != Available` => `Err(snapshot.reason.clone().unwrap_or(status_name(status)))`. An empty-string
-///    reason is kept as is (only `None` falls back). Names: `NoMatchingWindow`, `NativeViewUnavailable`, `InvalidSnapshot`,
-///    `TimedOut`, `Canceled`, `Failed` (C# `Status.ToString()`).
-///    (C# `snapshot is null`, `scannedFiles is null` and `OrderedPaths is null` all end as `IncompleteSnapshot`; none of them
-///    can occur in Rust where those are non-optional.)
-/// 2. `folder = canonicalize_folder(&snapshot.folder)`. `expected` = map `normalize_path(scanned)` (OrdinalIgnoreCase key)
-///    -> the scanned string, FIRST scanned string of a key wins. Any `PathError` in this step (blank folder, a scanned path
-///    with NUL...) => `Err(OUTSIDE_FOLDER)`.
-/// 3. For each `candidate` of `snapshot.ordered_paths`, in order:
-///    a. empty/whitespace-only (`trim().is_empty()`) => `Err(EMPTY_PATH)`;
-///    b. `path = normalize_path(candidate)`; `PathError` => `Err(OUTSIDE_FOLDER)`;
-///    c. `!in_folder(&path, &folder)` => `Err(OUTSIDE_FOLDER)`. If `in_folder` fails with a `PathError` (it can: see below)
-///    the WHOLE call ends with `Err(INCOMPLETE_SNAPSHOT)`;
-///    d. `path` already seen (OrdinalIgnoreCase) => `Err(DUPLICATE_ITEM)` (checked for non-scanned files too, so a
-///    listed `x.txt` twice is a duplicate); otherwise remember it;
-///    e. `path` in `expected` => push the scanned string to the result (files not scanned are silently skipped).
-/// 4. `result.len() != expected.len()` => `Err(INCOMPLETE_SNAPSHOT)`; else `Ok(result)`.
-///
-/// Any `PathError` that is not caught in steps 2/3b (only the one from `in_folder`) maps to `INCOMPLETE_SNAPSHOT`.
+/// `ExplorerSnapshotValidator.TryValidate(snapshot, scannedFiles, out ordered, out reason)`: `Ok(ordered)` = the scanned files (the caller's own strings) in snapshot order;
+/// `Err(reason)` = C# `false`: a non-`Available` status (its own reason or the status name), a blank, duplicate or outside-folder item, or a snapshot that does not cover
+/// every scanned file (`INCOMPLETE_SNAPSHOT`). A `PathError` from `in_folder` also ends the whole call with `INCOMPLETE_SNAPSHOT`.
 pub fn try_validate(snapshot: &ExplorerViewSnapshot, scanned_files: &[String]) -> Result<Vec<String>, String> {
     if snapshot.status != ExplorerOrderStatus::Available {
         return Err(match &snapshot.reason {

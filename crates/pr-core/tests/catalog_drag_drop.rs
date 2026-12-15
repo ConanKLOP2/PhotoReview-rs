@@ -133,7 +133,7 @@ fn parse_unsupported_file_is_invalid() {
     assert!(!parse_strs(&[&root("notes.txt")], &fs, false, false).is_valid());
 }
 
-// C#: DragDropInputServiceTests.ParseSameFolderWithTrailingSeparator_IsNotIgnored (W2-CC-06)
+// C#: DragDropInputServiceTests.ParseSameFolderWithTrailingSeparator_IsNotIgnored
 #[test]
 fn parse_same_folder_with_trailing_separator_is_not_ignored() {
     let fs = fake_fs(&["same-folder"], &[]);

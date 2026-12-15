@@ -1,4 +1,4 @@
-//! Port target: `PhotoReview.Core/Model` (W1-01..03).
+//! Port target: `PhotoReview.Core/Model`.
 
 pub mod enums;
 pub mod fields;

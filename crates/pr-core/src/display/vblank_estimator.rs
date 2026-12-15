@@ -1,16 +1,9 @@
-//! Port of the `VBlankEstimator` class in `PhotoReview.Core/Abstractions/IDisplayClock.cs` (C# baseline e441d67a).
-//! (`DisplayTiming` and the `DisplayClock` trait of the same C# file are already in
-//! [`pr_core::abstractions`](crate::abstractions).)
+//! Port of the `VBlankEstimator` class in `PhotoReview.Core/Abstractions/IDisplayClock.cs`.
 //!
-//! Estimates a display's vblank grid from observed vblank timestamps (QPC ticks taken right after a vblank wait
-//! returned: each is the true vblank plus a non-negative wake-up delay, and a busy observer can miss vblanks). Pure,
-//! any refresh rate. The period is the observed span divided by the number of refreshes in it; the phase is the
-//! earliest projection of the recent samples onto the latest vblank, which discards late wake-ups.
-//!
-//! Arithmetic contract (docs/MULTI-AGENT-PLAN.md section 7, items 3 and 4), pinned by `tests/golden/vblank.json`:
-//! every `long` operation of the C# code is UNCHECKED (wraps), so use `wrapping_*`; `Math.Round` is ties-to-even
-//! (`f64::round_ties_even`); `(long)double` saturates and maps NaN to 0 (that is Rust `as i64`); `Math.Min` and
-//! `Math.Max` propagate NaN and order `-0.0` below `0.0` (Rust `f64::min`/`max` do neither).
+//! Estimates a display's vblank grid from observed vblank timestamps (QPC ticks: the true vblank plus a non-negative
+//! wake-up delay). Period = observed span / refreshes in it; phase = earliest projection of recent samples onto the latest vblank.
+//! Arithmetic (pinned by `tests/golden/vblank.json`): C# `long` ops wrap (`wrapping_*`), `Math.Round` is ties-to-even,
+//! `(long)double` saturates and maps NaN to 0 (`as i64`), `Math.Min`/`Max` propagate NaN and order `-0.0` below `0.0`.
 
 use crate::abstractions::DisplayTiming;
 

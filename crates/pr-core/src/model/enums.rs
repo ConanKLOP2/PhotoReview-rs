@@ -3,11 +3,11 @@
 //! Port of `PhotoReview.Core/Model/{ImageSortMode,InitialViewMode,LoadingMode,DecoderBackend,RawPairMode,
 //! RawFullDecode,MouseWheelAction,ScalingQuality,ImageTransition,InstanceMode,JournalState,FileOperationType,
 //! JournalDurability,FitWidthAnchor,KeyboardZoomAnchor,KineticGlideSmoothing,MiddleClickAction}.cs` (baseline d92d6aae), including
-//! `SortModePolicy` from `ImageSortMode.cs`. Contract: `contracts/W1-01.md`.
+//! `SortModePolicy` from `ImageSortMode.cs`.
 //!
 //! Every enum here carries `[JsonConverter(typeof(LenientEnumConverter<T>))]` in C#. The `model_enum!` macro below gives
 //! each one the same three things: the [`LenientEnum`] impl (names, numeric values, `[JsonAlias]` aliases, written
-//! text), and `serde` impls that delegate to `model::serde_ext` (W1-02). Numeric values are persisted (config.json,
+//! text), and `serde` impls that delegate to `model::serde_ext`. Numeric values are persisted (config.json,
 //! journal), so they are fixed: never renumber or reorder.
 //!
 //! `Default::default()` is C# `default(T)`, the member with value 0. That is NOT always the `AppSettings` default
@@ -167,7 +167,7 @@ model_enum! {
 }
 
 model_enum! {
-    /// Handling of JPG+RAW pairs (`RawPairMode`, Q-RAW-04).
+    /// Handling of JPG+RAW pairs (`RawPairMode`).
     RawPairMode {
         Separate = 0,
         PreferJpeg = 1,
@@ -176,7 +176,7 @@ model_enum! {
 }
 
 model_enum! {
-    /// Full decode behaviour for RAW images (`RawFullDecode`, Q-RAW-02).
+    /// Full decode behaviour for RAW images (`RawFullDecode`).
     RawFullDecode {
         Never = 0,
         OnZoom = 1
@@ -212,7 +212,7 @@ model_enum! {
 }
 
 model_enum! {
-    /// How many processes may run per Windows user session (`InstanceMode`, Q-R18). Read once at startup.
+    /// How many processes may run per Windows user session (`InstanceMode`). Read once at startup.
     InstanceMode {
         /// Default: one app-wide lock and forward pipe; every later launch hands its path to the running window.
         SingleWindow = 0,
@@ -243,11 +243,11 @@ model_enum! {
 }
 
 model_enum! {
-    /// How hard the operation journal pushes each record to disk (`JournalDurability`, ADR 0007, IO03).
+    /// How hard the operation journal pushes each record to disk (`JournalDurability`).
     JournalDurability {
-        /// Default (J-C): plain flush into the OS cache; survives a process crash, not a power loss.
+        /// Default: plain flush into the OS cache; survives a process crash, not a power loss.
         Fast = 0,
-        /// J-D: write-through plus a full flush per record, journal and mutation off the UI thread.
+        /// Write-through plus a full flush per record, journal and mutation off the UI thread.
         PowerLossSafe = 1
     }
 }

@@ -1,15 +1,6 @@
-//! Port of `PhotoReview.Core/IO/PhysicalJournalCompactionFiles.cs` (C# baseline d92d6aae, 124 lines): the Windows
-//! implementation of [`JournalCompactionFiles`]. The replacement is renamed with
-//! `SetFileInformationByHandle(FileRenameInfoEx, REPLACE_IF_EXISTS | POSIX_SEMANTICS)`: one atomic NTFS rename that,
-//! unlike `MoveFileEx`, succeeds while the target is open with delete sharing (the compaction lock and the journal
-//! readers) and, unlike `ReplaceFile`, has no multi-step failure mode that can leave the target name missing. Needs
-//! Windows 10 1709+ on NTFS; anywhere else the rename fails, the target is untouched and compaction is skipped.
-//!
-//! Creation and the deny-writers open use std `OpenOptions` with `OpenOptionsExt::{access_mode, share_mode,
-//! custom_flags, attributes}` (no FFI needed). Only `SetFileInformationByHandle` is declared in a private
-//! `extern "system"` block (kernel32 is already linked by std; no new crate), like `io::physical`'s `win32` module; the
-//! .NET path/delete quirks (`open_like_file_stream`, `DeleteFileW`) are reused from `io::physical`, not re-written.
-//! Contract: `contracts/W3-02.md`.
+//! Port of `PhotoReview.Core/IO/PhysicalJournalCompactionFiles.cs`: the Windows implementation of [`JournalCompactionFiles`].
+//! The replacement is renamed with `SetFileInformationByHandle(FileRenameInfoEx, REPLACE_IF_EXISTS | POSIX_SEMANTICS)`: one
+//! atomic NTFS rename that succeeds while the target is open with delete sharing; elsewhere it fails and compaction is skipped.
 
 use std::fmt;
 use std::fs::{File, OpenOptions};
@@ -65,8 +56,8 @@ impl JournalCompactionFiles for PhysicalJournalCompactionFiles {
     /// `io::physical`'s blank-path error); then `new FileStream(path, Open, Read, FileShare.Read | FileShare.Delete,
     /// 64 KiB, SequentialScan)`: `read(true)`, `share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)`,
     /// `custom_flags(FILE_FLAG_SEQUENTIAL_SCAN)`, opened the way `FileStream` resolves a path (`Path.GetFullPath`, extended
-    /// prefix when needed: reuse `io::physical`'s `open_like_file_stream`, see contract open question 1), wrapped in a
-    /// `BufReader::with_capacity(COMPACTION_BUFFER_SIZE, ..)`. The OS error is returned UNWRAPPED (raw code kept): W3-01's
+    /// prefix when needed: reuse `io::physical`'s `open_like_file_stream`, ), wrapped in a
+    /// `BufReader::with_capacity(COMPACTION_BUFFER_SIZE, ..)`. The OS error is returned UNWRAPPED (raw code kept): the
     /// `TryCompact` maps a sharing (32) or lock (33) violation to `Busy`.
     fn open_read_deny_writers(&self, path: &Path) -> io::Result<Box<dyn ReadSeek>> {
         if is_blank(path) {
@@ -233,7 +224,7 @@ impl std::error::Error for CompactionFileError {
 }
 
 /// The Win32 error code behind `err`: `err.raw_os_error()`, else the code of a wrapped [`CompactionFileError`]'s OS
-/// error (`err.get_ref()` downcast). The Rust twin of C# `IOException.HResult & 0xFFFF` for these errors; W3-01 uses it
+/// error (`err.get_ref()` downcast). The Rust twin of C# `IOException.HResult & 0xFFFF` for these errors: used
 /// for its sharing/lock-violation test.
 pub fn os_error_code(err: &io::Error) -> Option<i32> {
     err.raw_os_error().or_else(|| {
@@ -255,7 +246,7 @@ impl PhysicalStagedReplacement {
 
 // .NET path handling. The same quirks as the private helpers of `io::physical` (`is_blank`, `blank_path_error`,
 // `full_path`, `open_like_file_stream`, `win32::{wide, delete_file}`); `io::physical` does not expose them, so this
-// file carries small copies with the same behaviour (contract open question 1).
+// file carries small copies with the same behaviour.
 
 /// `ArgumentException.ThrowIfNullOrWhiteSpace`.
 fn is_blank(path: &Path) -> bool {
@@ -340,14 +331,14 @@ fn map_root_path_not_found(err: io::Error, full: &str) -> io::Error {
     }
 }
 
-/// Off Windows `FileStream` has no share modes: a plain read open (contract open question 5, untested).
+/// Off Windows `FileStream` has no share modes: a plain read open.
 #[cfg(not(windows))]
 fn open_deny_writers(path: &Path) -> io::Result<File> {
     OpenOptions::new().read(true).open(full_path(path)?)
 }
 
 /// C# `CreateFileW(full, GENERIC_WRITE | DELETE, FILE_SHARE_READ, null, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, null)` on
-/// the plain full path (std adds `\\?\` itself only for long paths: contract open question 4).
+/// the plain full path (std adds `\\?\` itself only for long paths).
 #[cfg(windows)]
 fn create_new_staged(full: &str) -> io::Result<File> {
     use std::os::windows::fs::OpenOptionsExt;
@@ -431,7 +422,7 @@ fn rename_by_handle(_: &File, _: &str) -> io::Result<()> {
 
 /// .NET `File.Delete` = `DeleteFileW` on the full path, through `EnsureExtendedPrefixIfNeeded` (`\\?\` form when 260
 /// units or longer; the trailing period/space branch never fires: `path` comes from `get_full_path`, which trimmed them).
-/// NOT `fs::remove_file`, which clears the read-only attribute first (trap T6). Best effort: the only caller
+/// NOT `fs::remove_file`, which clears the read-only attribute first. Best effort: the only caller
 /// (`PhysicalStagedReplacement::drop`) ignores every failure, so the result of `DeleteFileW` is not reported.
 #[cfg(windows)]
 fn delete_file(path: &Path) {
