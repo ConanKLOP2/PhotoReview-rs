@@ -1,9 +1,9 @@
 //! The persisted application settings (`config.json`) and their System.Text.Json-compatible reader and writer.
 //!
 //! Port of `PhotoReview.Core/Settings/AppSettings.cs` and `AppSettingsJsonContext.cs` (baseline d92d6aae).
-//! Contract: `contracts/W2-01.md`. Owner of: `AppSettings`, its constants, the `SettingsTexts` seam that
+//! Owner of: `AppSettings`, its constants, the `SettingsTexts` seam that
 //! replaces the ambient `Tr.*` lookups of the settings code, `ReviewAction` deserialization and
-//! `ShortcutKeyCanonical.CanonicalizeAll(AppSettings)` (decision D10).
+//! `ShortcutKeyCanonical.CanonicalizeAll(AppSettings)`.
 //!
 //! # Why a hand-written reader and writer (not `#[derive(Serialize, Deserialize)]`)
 //!
@@ -160,7 +160,7 @@ pub const JSON_KEYS: [&str; 73] = [
 // Localized texts (replaces the ambient `Tr.*` of the C# settings code)
 
 /// The localized strings the settings code needs. C# reads them from the ambient `Localizer.Current` (`Tr.*`);
-/// `pr-core` cannot see `pr-l10n`, so callers pass an implementation (W2-04 provides one over the real catalogs).
+/// `pr-core` cannot see `pr-l10n`, so callers pass an implementation.
 /// [`EnglishSettingsTexts`] is the built-in English catalog, which is what C# uses until a language is set.
 pub trait SettingsTexts: Send + Sync {
     /// `Tr.ActionDefaultName(n)`; English `Action {n}`.
@@ -341,11 +341,11 @@ pub struct AppSettings {
     pub show_zoom_indicator: bool,
     /// Default `""`. C# `null` reads as `""`.
     pub external_editor_path: String,
-    /// W9-E1 (config version 4, JSON `ExternalEditors`, declared after `ExternalEditorPath`): the declared editors in menu order. Default empty.
+    /// (config version 4, JSON `ExternalEditors`, declared after `ExternalEditorPath`): the declared editors in menu order. Default empty.
     pub external_editors: Vec<ExternalEditor>,
-    /// W9-E1 (JSON `DefaultExternalEditorId`): id of the default editor; empty/unknown = the first. Default `""`.
+    /// (JSON `DefaultExternalEditorId`): id of the default editor; empty/unknown = the first. Default `""`.
     pub default_external_editor_id: String,
-    /// W9-E1 (JSON `ExternalEditorSendsRawOriginal`): send the paired RAW instead of the JPEG. Default `true`.
+    /// (JSON `ExternalEditorSendsRawOriginal`): send the paired RAW instead of the JPEG. Default `true`.
     pub external_editor_sends_raw_original: bool,
     /// (S) default `Predict`.
     pub kinetic_glide_smoothing: Option<KineticGlideSmoothing>,
@@ -558,7 +558,7 @@ impl AppSettings {
     ///
     /// `Ok(true)` when `name` is a known property (case-sensitive, ordinal) and the value was stored; `Ok(false)` when
     /// the name is unknown (the value is ignored; it was already syntax-checked by the parser); `Err` when the value
-    /// cannot be converted to the property type. The per-property conversion table is in the contract. `SettingsStore`
+    /// cannot be converted to the property type. `SettingsStore`
     /// calls this once per property for the salvage path.
     pub fn apply_json_property(
         &mut self,
@@ -1403,8 +1403,8 @@ pub mod json {
     }
 
     /// Parses `text` with the options `config.json` is read with: standard JSON plus `//` and `/* */` comments
-    /// wherever whitespace is allowed (see contract for the exact rules) and one trailing comma in objects and arrays.
-    /// `Err` for everything System.Text.Json rejects: see the contract's syntax table (BOM, NBSP, form feed, single
+    /// wherever whitespace is allowed  and one trailing comma in objects and arrays.
+    /// `Err` for everything System.Text.Json rejects: see (BOM, NBSP, form feed, single
     /// quotes, leading zeros, depth above [`MAX_DEPTH`], text after the root value, empty text...).
     pub fn parse(text: &str) -> Result<JsonValue, SettingsJsonError> {
         let mut parser = Parser {
@@ -1506,7 +1506,7 @@ pub mod json {
         i == b.len()
     }
 
-    /// `double` property: a number token (overflow gives +/- infinity), or a string in the grammar of the contract
+    /// `double` property: a number token (overflow gives +/- infinity), or a string in the usual grammar
     /// (`NaN`, `Infinity`, `-Infinity`, or a decimal literal that must be finite).
     pub fn to_f64(value: &JsonValue) -> Option<f64> {
         match value {
@@ -1544,7 +1544,7 @@ pub mod json {
         }
     }
 
-    /// Adapter for the W1-02 helpers (`deserialize_lenient`, `deserialize_settings_enum`, `deserialize_flags`), which
+    /// Adapter for the `serde_ext` helpers (`deserialize_lenient`, `deserialize_settings_enum`, `deserialize_flags`), which
     /// take a serde `Deserializer`. `Err` for a string with an unpaired surrogate (C#: the converter's
     /// `GetString()` throws, surfacing as `JsonException`). Numbers that are integers become `i64`/`u64`; any other
     /// number token becomes `f64` (or `Null` when not finite); arrays and objects become empty ones (their content never matters).
@@ -1581,8 +1581,8 @@ pub mod json {
     }
 
     /// The text System.Text.Json writes for a string value with the default encoder, INCLUDING the surrounding quotes.
-    /// See the contract's escape table (every non-ASCII char as `\uXXXX` upper-case hex with surrogate pairs;
-    /// `"` `&` `'` `+` `<` `>` and backtick as `\u00XX`; `\` as `\\`; `\b \t \n \f \r`; other controls and DEL as `\u00XX`).
+    /// Every non-ASCII char as `\uXXXX` upper-case hex with surrogate pairs;
+    /// `"` `&` `'` `+` `<` `>` and backtick as `\u00XX`; `\` as `\\`; `\b \t \n \f \r`; other controls and DEL as `\u00XX`.
     pub fn escape_string(s: &str) -> String {
         use std::fmt::Write as _;
         let mut out = String::with_capacity(s.len() + 2);

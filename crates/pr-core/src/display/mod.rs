@@ -1,3 +1,3 @@
-//! `VBlankEstimator` from `PhotoReview.Core/Abstractions/IDisplayClock.cs` (W1-22).
+//! `VBlankEstimator` from `PhotoReview.Core/Abstractions/IDisplayClock.cs`.
 
 pub mod vblank_estimator;

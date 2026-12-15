@@ -1,11 +1,8 @@
-//! Port of `PhotoReview.Core/Diagnostics/PerfCsvListener.cs` (C# baseline d92d6aae, 367 lines): the opt-in CSV
-//! writer for the [`PhotoReviewPerf`] events.
+//! Port of `PhotoReview.Core/Diagnostics/PerfCsvListener.cs`: the opt-in CSV writer for the [`PhotoReviewPerf`] events.
 //!
-//! Only active when the trace variable ([`TRACE_ENV_VAR`]) names a directory that can be created and written;
-//! otherwise [`PerfCsvListener::try_start`] returns `None` and nothing is created on disk. Event delivery never
-//! blocks and never panics: rows go onto a bounded queue that drops (and counts) instead of blocking when full, and
-//! a background thread drains it to the file. The file format is byte-identical to the C# one and is read by
-//! `pr_perf::csv`:
+//! Active only when [`TRACE_ENV_VAR`] names a writable directory, else [`PerfCsvListener::try_start`] returns `None` and
+//! nothing is created. Delivery never blocks or panics: rows go onto a bounded queue that drops (and counts) when full,
+//! drained by a background thread. The format is byte-identical to the C# one and is read by `pr_perf::csv`:
 //!
 //! ```text
 //! # commit=<version> diag=<A=1;B=2> qpcFrequency=10000000\r\n
@@ -13,8 +10,6 @@
 //! <row>\n            (11 fields, LF only)
 //! # dropped=<n>\r\n
 //! ```
-//!
-//! Contract: `contracts/W2-17.md`.
 //!
 //! DIVERGENCES from C#: `qpcTicks` are a monotonic 100 ns counter, not `QueryPerformanceCounter`; the thread column is
 //! a small per-thread number, not the managed thread id; the queue capacity is clamped to at least 1.
@@ -52,7 +47,7 @@ pub const FLUSH_INTERVAL: Duration = Duration::from_secs(1);
 pub const DISPOSE_WAIT: Duration = Duration::from_secs(5);
 
 /// The header names of the diagnostic variables in C# spelling: the CSV `diag=` field and `pr_perf` use these names
-/// even though the Rust app reads `PHOTOREVIEW_RS_DIAG_*` (contract section "Diag flags in the header").
+/// even though the Rust app reads `PHOTOREVIEW_RS_DIAG_*`.
 pub const DIAG_FLAG_HEADER_NAMES: [&str; 3] = [
     "PHOTOREVIEW_DIAG_PREREAD",
     "PHOTOREVIEW_DIAG_PRELOAD_WORKERS",

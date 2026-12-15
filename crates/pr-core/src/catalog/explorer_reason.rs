@@ -1,12 +1,6 @@
-//! Port of `PhotoReview.Core/Catalog/ExplorerReason.cs` (C# baseline e441d67a).
-//!
-//! Stable, language-neutral reason codes for an unavailable/invalid Explorer snapshot
-//! ([`ExplorerViewSnapshot::reason`](super::explorer_types::ExplorerViewSnapshot)). A reason is `code` or
-//! `code|detail|detail`; the UI maps the code to catalog text and inserts the technical details (exception type,
-//! HRESULT, counts) verbatim, so the library never carries user-visible prose.
-//!
-//! The separator cannot be escaped: a `'|'` inside the code or a detail is replaced by `'/'` by [`format()`], which
-//! keeps [`parse`] returning exactly the details that were given.
+//! Port of `PhotoReview.Core/Catalog/ExplorerReason.cs` (C# baseline e441d67a): language-neutral reason codes for an unavailable/invalid Explorer snapshot (`code` or `code|detail|detail`).
+//! The UI maps the code to catalog text and inserts the technical details verbatim, so the library never carries prose.
+//! [`format()`] replaces a `'|'` inside a part by `'/'`, so [`parse`] returns exactly the details given.
 
 pub const TIMEOUT: &str = "timeout";
 pub const CANCELED: &str = "canceled";

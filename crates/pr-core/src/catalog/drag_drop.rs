@@ -1,5 +1,5 @@
 //! Port of `PhotoReview.Core/Catalog/DragDropInputService.cs` (C# baseline d92d6aae): turns the paths dropped on the main
-//! window into "open this folder" / "open this image's folder at this image" (PARITY K-39).
+//! window into "open this folder" / "open this image's folder at this image".
 //!
 //! Differences forced by the Rust layering (no behaviour change):
 //! * C# calls `Directory.Exists` / `File.Exists` directly; Rust takes `&dyn FileSystem` (the production caller passes the
@@ -99,25 +99,9 @@ fn existing_full_path(path: &str, want_dir: bool, file_system: &dyn FileSystem) 
     exists.then_some(full)
 }
 
-/// `DragDropInputService.Parse(paths, rawEnabled, webpHeicEnabled)`. `paths == None` is C# `null`.
-/// 1. `valid` = the non-blank paths (`trim().is_empty()` filtered out), input order. None => `Invalid`, no folder, no image,
-///    ignored 0, warning `NoValidInput`.
-/// 2. Folder drop: the FIRST valid path for which `file_system.directory_exists` is true. Then `ignored` = number of valid
-///    paths that are not `is_same_folder` as it (the folder itself, dropped twice, recased or with a trailing separator,
-///    counts as the same); result `Folder`, `folder_path = get_full_path(folder)` (NOT trimmed: a trailing separator
-///    stays), no image, ignored, warning `OnlyFirstFolder` iff ignored > 0.
-/// 3. Image drop: `images` = valid paths for which `file_system.file_exists` is true AND
-///    `types::is_supported_with(path, raw_enabled, webp_heic_enabled)`. None => `Invalid`, ignored = `valid.len()`, warning
-///    `NoSupportedImages`.
-/// 4. `initial = get_full_path(images[0])`; `folder = get_directory_name(initial)`; `None` => `Invalid`, ignored =
-///    `valid.len()`, warning `FolderUnknown`.
-/// 5. `accepted` = images whose `get_directory_name(get_full_path(p))` equals `folder` (OrdinalIgnoreCase);
-///    `ignored = valid.len() - accepted.len()` (missing files, unsupported files and images of other folders all count);
-///    warning: `MixedFolders` if `accepted.len() != images.len()`, else `UnsupportedIgnored` if ignored > 0, else none.
-///    Result `Image`, `folder_path = Some(folder)`, `initial_image_path = Some(initial)`.
-///
-/// A path for which `get_full_path` fails (impossible with a real file system, possible with a fake) is treated as "does
-/// not exist" (DIVERGENCE from C#, where the exception would escape).
+/// `DragDropInputService.Parse(paths, rawEnabled, webpHeicEnabled)`; `paths == None` is C# `null`. Blank paths are dropped; the FIRST existing folder wins (`Folder`, other paths
+/// counted as ignored, warning `OnlyFirstFolder`); else the supported existing images of the first image's folder form an `Image` result (`MixedFolders` / `UnsupportedIgnored`).
+/// A failing `get_full_path` counts as "does not exist" (DIVERGENCE from C#, where the exception escapes).
 pub fn parse(
     paths: Option<&[String]>,
     raw_enabled: bool,

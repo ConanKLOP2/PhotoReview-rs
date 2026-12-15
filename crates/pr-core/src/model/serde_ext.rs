@@ -1,7 +1,7 @@
 //! Lenient JSON handling of the persisted enums.
 //!
 //! Port of `PhotoReview.Core/Model/LenientEnumConverter.cs`, `FlagEnumJson.cs`, `SettingsEnumConverter.cs` and
-//! `JsonAliasAttribute.cs` (baseline e441d67a). Contract: `contracts/W1-02.md`.
+//! `JsonAliasAttribute.cs` (baseline e441d67a).
 //!
 //! C# registers a `System.Text.Json` converter per enum type. Rust has no attribute-driven converters, so:
 //!
@@ -112,7 +112,7 @@ fn member_with_value<T: LenientEnum>(value: i32) -> Option<T> {
 /// 2. `trim()` the text (Unicode whitespace, same set as .NET `Trim()`);
 /// 3. look it up among the member names and aliases, compared with OrdinalIgnoreCase
 ///    (`pr_core::text::eq_ignore_case`); aliases are matched after trimming the alias itself;
-/// 4. otherwise parse it as an `int` (see the contract: optional sign, ASCII digits, trailing whitespace/NULs) and
+/// 4. otherwise parse it as an `int` (optional sign, ASCII digits, trailing whitespace/NULs) and
 ///    accept it only when some member has that value.
 pub fn parse_lenient_text<T: LenientEnum>(text: Option<&str>) -> Option<T> {
     let text = text?;
@@ -337,7 +337,7 @@ fn default_flags<T: FlagEnum>() -> T {
 /// `FlagEnumJson.ParseText` plus its blank check: `None` (also for blank text) gives `T::DEFAULT_BITS`.
 ///
 /// Splits on `,`; every trimmed non-empty token that is a defined name (OrdinalIgnoreCase, including `None`, `All`,
-/// `Default`) or an `int` number (see the contract) counts as valid unless it is negative. The valid values are OR-ed
+/// `Default`) or an `int` number counts as valid unless it is negative. The valid values are OR-ed
 /// and masked with `ALL_BITS`; when no token was valid the result is the default, even if the mask result is 0.
 pub fn parse_flags_text<T: FlagEnum>(text: Option<&str>) -> T {
     let Some(text) = text else {

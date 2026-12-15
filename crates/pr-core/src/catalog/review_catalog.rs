@@ -1,16 +1,6 @@
-//! Port of `PhotoReview.Core/Catalog/ReviewCatalog.cs` (C# baseline d92d6aae): the ordered list of image entries plus the
-//! current review position. Every file action, undo, Explorer-order apply and unreadable-file removal goes through it
-//! (INV-3, INV-5, INV-7, INV-9, PARITY I-17).
-//!
-//! Threading (ADR 0005 / docs/adr/R0003-concurrency.md): UI thread only. `ReviewCatalog` is `Send` but NOT `Sync`
-//! (interior `RefCell`/`Cell` hold the lazily rebuilt path index and the paths cache so that lookups take `&self`, like
-//! the C# getters); background consumers (the preload scheduler) receive an [`entries_snapshot`](ReviewCatalog::entries_snapshot)
-//! taken on the UI thread, never a reference to the catalog. [`bind_to_current_thread`](ReviewCatalog::bind_to_current_thread)
-//! reproduces the C# debug-only owner check: in builds with `debug_assertions` every mutator called from another thread
-//! panics with the C# message; in release builds nothing is checked.
-//!
-//! The catalog does NOT use `GenerationClock`; stale-result dropping (INV-1/5/7) is done by its callers
-//! (`FolderLoadCoordinator`, `FileActionController`) with `StructuralVersion` / generations they hold themselves.
+//! Port of `PhotoReview.Core/Catalog/ReviewCatalog.cs` (C# baseline d92d6aae): the ordered image entries plus the current review position.
+//! UI thread only: `ReviewCatalog` is `Send` but NOT `Sync` (interior `RefCell`/`Cell`); background consumers get an [`entries_snapshot`](ReviewCatalog::entries_snapshot).
+//! With `debug_assertions`, a mutator called from a thread other than the bound one panics with the C# message ([`bind_to_current_thread`](ReviewCatalog::bind_to_current_thread)).
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -320,7 +310,7 @@ impl ReviewCatalog {
     }
 
     /// `RestoreMembers(paths, index, group, rawEnabled)` (undo of a recycle/move of a plain photo or a whole capture).
-    /// True when at least one entry was restored or re-formed (see contracts/W2-10.md).
+    /// True when at least one entry was restored or re-formed.
     pub fn restore_members(
         &mut self,
         paths: &[String],
@@ -604,7 +594,7 @@ impl ReviewCatalog {
         Some(result)
     }
 
-    /// `RemovePaths(paths)` (AR16): removes unreadable files, returns the paths actually removed in catalog order.
+    /// `RemovePaths(paths)`: removes unreadable files, returns the paths actually removed in catalog order.
     pub fn remove_paths(&mut self, paths: &[String]) -> Vec<String> {
         self.assert_owner_thread("RemovePaths");
         let doomed: HashSet<String> = paths

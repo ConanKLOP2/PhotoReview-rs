@@ -1,7 +1,7 @@
 //! Loading, repairing, backing up and saving `config.json`.
 //!
 //! Port of `PhotoReview.Core/Settings/SettingsStore.cs` (baseline d92d6aae) plus ONE Rust-only function, the
-//! first-run import of the C# app's `config.json` (docs/adr/R0002). Contract: `contracts/W2-03.md`.
+//! first-run import of the C# app's `config.json` (docs/adr/R0002).
 //!
 //! The Rust app reads and writes ITS OWN `config.json` under `%LOCALAPPDATA%\PhotoReviewRs` (`AppPaths`); it never
 //! writes anything into the C# app's folder, not even a backup of a broken C# file.
@@ -106,7 +106,7 @@ pub struct SettingsStore {
     validator: SettingsValidator,
     sleeper: RetrySleeper,
     state: Mutex<State>,
-    /// C# `_persistGate` (#546): one write at a time, so `current()` always matches the file. `Changed` is raised
+    /// C# `_persistGate`: one write at a time, so `current()` always matches the file. `Changed` is raised
     /// outside it.
     persist_gate: Mutex<()>,
     handlers: Mutex<Vec<(usize, Arc<ChangedHandler>)>>,
@@ -300,7 +300,7 @@ impl SettingsStore {
     /// `Load(path)`: `path` `None` = the default config file (`app_paths.config_file`), otherwise that file (nothing
     /// is ever written for an explicit path except the backup of a broken explicit file next to it).
     ///
-    /// The full state machine (messages, order, which flag is set where) is in the contract. In short: read with
+    /// The full state machine (messages, order, which flag is set where) In short: read with
     /// retry; `parse_text`; salvage -> startup error + `.corrupt-` backup; `JsonException` -> startup error + backup +
     /// defaults written; IO failure -> in-memory defaults and `keep_corrupt_file`; repairs of the default file are
     /// written back once (after a `.repaired-` backup unless a salvage backup was made), never for a file from a
@@ -587,7 +587,7 @@ impl SettingsStore {
 
     /// [`SettingsStore::load_first_run_with_import`] with a `review` step: it runs only when the C# file is imported, on the parsed
     /// settings, BEFORE they become current or reach the disk. The application removes there what needs the user's consent
-    /// (`pr_app::presenters::import_warnings`, P-490).
+    /// (`pr_app::presenters::import_warnings`).
     pub fn load_first_run_with_reviewed_import(
         &self,
         csharp_config: &Path,
@@ -690,7 +690,7 @@ impl SettingsStore {
         }
         let newer = lock(&self.state).newer_file_on_disk;
         if newer {
-            // P-66 (C# #543): a failed backup aborts the save (the flag stays set, the newer file stays untouched).
+            // A failed backup aborts the save (the flag stays set, the newer file stays untouched).
             self.backup_newer_config(&file_path).map_err(SettingsSaveError::Io)?;
         }
         settings.canonicalize_all();
@@ -721,8 +721,8 @@ impl SettingsStore {
     }
 
     /// `BackupNewerConfig`. A failed copy is returned so the caller refuses to overwrite the newer-build file and drop
-    /// its unknown fields (P-66, C# #543); pruning failures stay warnings. The backup just made is never pruned, even
-    /// when the clock moved back and its stamp sorts below older ones (C# #546).
+    /// its unknown fields; pruning failures stay warnings. The backup just made is never pruned, even
+    /// when the clock moved back and its stamp sorts below older ones.
     fn backup_newer_config(&self, file_path: &Path) -> io::Result<()> {
         let copied: io::Result<Option<PathBuf>> = (|| {
             if !self.file_system.file_exists(file_path) {

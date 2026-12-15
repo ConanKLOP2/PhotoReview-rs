@@ -2,7 +2,6 @@
 //!
 //! Port of `PhotoReview.Core/Settings/ContextMenuLayout.cs` (new in baseline d92d6aae: `ContextMenuItemId`,
 //! `ContextMenuItemInfo`, `ContextMenuContext`, `ContextMenuEntry`, `ContextMenuLayout`, static `ContextMenuItems`).
-//! Contract: `contracts/W2-20.md`.
 //!
 //! The enum member NAMES are written to `config.json` (`AppSettings.HiddenContextMenuItems`), so they and their
 //! numeric values (declaration order, 0..=18) never change; new members go at the end.
@@ -237,8 +236,7 @@ pub fn effective_hidden(settings: &AppSettings) -> HashSet<ContextMenuItemId> {
 /// an unknown or differently cased name and the locked `Settings` item are dropped.
 ///
 /// **.NET quirk:** C# uses `Enum.TryParse<ContextMenuItemId>(name, ignoreCase: false)` and then `Enum.IsDefined`, so
-/// besides exact names it accepts numbers and `,`-joined names whose values are OR-ed. The contract gives the exact
-/// algorithm; the golden `context-menu` (`single_name` rows) pins it.
+/// besides exact names it accepts numbers and `,`-joined names whose values are OR-ed. The golden `context-menu` (`single_name` rows) pins it.
 pub fn parse_hidden(names: &[Option<String>]) -> HashSet<ContextMenuItemId> {
     names
         .iter()

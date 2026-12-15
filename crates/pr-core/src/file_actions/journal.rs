@@ -1,25 +1,11 @@
-//! Port of `PhotoReview.Core/FileActions/OperationJournal.cs` (C# baseline d92d6aae, 855 lines): the append-only
-//! operation journal `operations.jsonl` (PARITY D-03, F-11, F-12, F-13, F-15, F-16, F-19, INV-6). Contract:
-//! `contracts/W3-01.md`.
+//! Port of `PhotoReview.Core/FileActions/OperationJournal.cs`: the append-only operation journal `operations.jsonl`.
 //!
-//! The line format (one compact JSON object per line, CRLF) is W1-14 (`journal_line`); this module owns everything around
-//! it: appending under a per-instance gate with the torn-tail repair and the sharing-violation retry, the full reader
-//! (C# `ReadEntries`, `StreamReader` line rules), the latest line per Id, the reverse tail reader of committed Moves,
-//! Dismiss, the P02 / FA-01 "append only if still current" guards and compaction (`TryCompact`).
-//!
-//! NOT here (same C# file, other units):
-//! * the startup reconcile half (`ReconcilePendingOperations` .. `WithOutcome`, lines 457-666 and 841-854) is W3-03
-//!   (`file_actions::reconcile`); [`OperationJournal::reconcile_pending_operations`] only delegates to it, and
-//!   `OperationJournal` implements W3-03's `ReconcileJournal` trait with [`OperationJournal::read_entries`],
-//!   [`OperationJournal::append_if`], the accessors and `english_text` (W3-03's `startup_recovery` takes the concrete
-//!   `OperationJournal` and calls [`OperationJournal::try_compact`] directly);
-//! * the shared line rules (`StartupCommittedMoveLimit`, `TryParseTailCommittedMove`, `IsRecycleOrCopyLine`,
-//!   `IsReconcileCode`, `IsStaleReconcileAfterCommitted`) are W3-02 (`file_actions::journal_rules`), used by this module
-//!   and by the compaction plan (`file_actions::compaction`, W3-02);
-//! * `JournalTransaction` is [`super::transaction`] (this unit, other file).
-//!
-//! Several `OperationJournal` instances on the same file model several PhotoReview processes: each has its own gate, the
-//! file's share modes are the only cross-instance exclusion (exactly as in C#).
+//! The line format (one compact JSON object per line, CRLF) is `journal_line`; this module owns appending under a
+//! per-instance gate (torn-tail repair, sharing-violation retry), the full reader, the latest line per Id, the reverse tail
+//! reader of committed Moves, Dismiss, the "append only if still current" guards and compaction. Startup reconcile lives in
+//! `file_actions::reconcile` (only delegated to here), the shared line rules in `file_actions::journal_rules`, and
+//! `JournalTransaction` in [`super::transaction`]. Several instances on one file model several PhotoReview processes: the
+//! file's share modes are the only cross-instance exclusion (as in C#).
 
 use std::collections::HashMap;
 use std::fmt;
@@ -78,7 +64,7 @@ pub const COMPACTION_FILE_SUFFIX: &str = ".compact.tmp";
 
 /// C# `DismissOutcome`: `dismissed` are the entries actually appended as Dismissed (the NEW lines: state Dismissed,
 /// timestamp = the clock, `error` and `error_code` cleared, every other field as the caller's snapshot); `skipped` are the
-/// caller's snapshots, unchanged and in input order, whose current latest line no longer equals the snapshot (R09).
+/// caller's snapshots, unchanged and in input order, whose current latest line no longer equals the snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DismissOutcome {
     pub dismissed: Vec<JournalEntry>,
@@ -106,7 +92,7 @@ pub enum JournalCompactionOutcome {
 }
 
 impl JournalCompactionOutcome {
-    /// C# `Outcome.ToString()`: the variant name (`"Compacted"`, `"Busy"`, ...), used in the startup log line (W3-03).
+    /// C# `Outcome.ToString()`: the variant name (`"Compacted"`, `"Busy"`, ...), used in the startup log line.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Compacted => "Compacted",
@@ -152,7 +138,7 @@ impl JournalCompactionResult {
     }
 }
 
-// Texts (C# `JournalErrors.EnglishText` / `LocalizedText`; pr-core cannot depend on pr-l10n, D13 pattern)
+// Texts (C# `JournalErrors.EnglishText` / `LocalizedText`; pr-core cannot depend on pr-l10n)
 
 /// The two catalogs the journal and its transactions need. `english(key)` is the invariant text STORED in the journal next
 /// to a code (C# `BuiltInCatalog.EnglishLocalizer`); `localized(key)` is the UI text used as the message of a
@@ -221,8 +207,8 @@ pub type DurabilityProvider = Arc<dyn Fn() -> JournalDurability + Send + Sync>;
 pub type AppendRetryDelay = Arc<dyn Fn(Duration) + Send + Sync>;
 /// C# `internal Action<FileStream> FlushToDisk` (test seam; default `File::sync_all`, C# `Flush(flushToDisk: true)`).
 /// Called once per PowerLossSafe append, after the bytes were written, ONLY when the append stream is a real file.
-/// The real file is `AppendStream::as_file_mut()` of the stream `FileSystem::open_append` returned (decision P-11,
-/// contract open question 1): `Some(file)` => this seam, `None` => a plain `flush`.
+/// The real file is `AppendStream::as_file_mut()` of the stream `FileSystem::open_append` returned: `Some(file)` => this
+/// seam, `None` => a plain `flush`.
 pub type FlushToDisk = Arc<dyn Fn(&mut File) -> io::Result<()> + Send + Sync>;
 
 /// The optional C# constructor parameters (`null` = default) plus the ambient C# services made explicit.
@@ -237,15 +223,15 @@ pub struct OperationJournalOptions {
     pub live_operations: Option<Arc<dyn LiveOperationRegistry>>,
     /// Default: `None` = the journal never compacts ([`JournalCompactionOutcome::NotSupported`]).
     pub compaction_files: Option<Arc<dyn JournalCompactionFiles>>,
-    /// Replaces C# `FileLog.Default` (the per-entry reconcile warnings of W3-03). Default:
+    /// Replaces C# `FileLog.Default` (the per-entry reconcile warnings). Default:
     /// `diagnostics::file_log::FileLog::default_instance()`.
     pub log: Option<Arc<dyn Log>>,
     /// Default: [`EnglishJournalTexts`].
     pub texts: Option<Arc<dyn JournalTexts>>,
     /// Default: `File::sync_all`. See [`FlushToDisk`].
     pub flush_to_disk: Option<FlushToDisk>,
-    /// P-331: the Recycle Bin the startup reconcile asks before it confirms a single Recycle whose source is gone.
-    /// Default: `None` = the source being gone is trusted (C# R15, unchecked); production wires the real bin.
+    /// The Recycle Bin the startup reconcile asks before it confirms a single Recycle whose source is gone.
+    /// Default: `None` = the source being gone is trusted (unchecked); production wires the real bin.
     pub recycle_bin: Option<Arc<dyn RecycleBin>>,
 }
 
@@ -339,7 +325,7 @@ pub struct OperationJournal {
     texts: Arc<dyn JournalTexts>,
     /// `None` = `File::sync_all`.
     flush_to_disk: Option<FlushToDisk>,
-    /// P-331: see [`OperationJournalOptions::recycle_bin`].
+    /// See [`OperationJournalOptions::recycle_bin`].
     recycle_bin: Option<Arc<dyn RecycleBin>>,
 }
 
@@ -392,12 +378,12 @@ impl OperationJournal {
         &self.path
     }
 
-    /// C# `_fileSystem` (W3-03's `ReconcileJournal::file_system`).
+    /// C# `_fileSystem` (`ReconcileJournal::file_system`).
     pub fn file_system(&self) -> &dyn FileSystem {
         self.fs.as_ref()
     }
 
-    /// C# `_clock` (W3-03's `ReconcileJournal::clock`).
+    /// C# `_clock` (`ReconcileJournal::clock`).
     pub fn clock(&self) -> &dyn Clock {
         self.clock.as_ref()
     }
@@ -407,7 +393,7 @@ impl OperationJournal {
         (self.durability)()
     }
 
-    /// C# `LiveOperations` (Q-R27): the registry [`JournalTransaction`](super::transaction::JournalTransaction) takes its
+    /// C# `LiveOperations`: the registry [`JournalTransaction`](super::transaction::JournalTransaction) takes its
     /// marker from and reconcile consults.
     pub fn live_operations(&self) -> &Arc<dyn LiveOperationRegistry> {
         &self.live_operations
@@ -428,7 +414,7 @@ impl OperationJournal {
     }
 
     /// C# `Append(entry)` = `AppendLines([entry])`. In this order (each step observable through a counting file system):
-    /// 1. (C# `ThrowIfUnrepresentable`: vacuous in Rust, see the contract);
+    /// 1. (C# `ThrowIfUnrepresentable`: vacuous in Rust);
     /// 2. take the gate;
     /// 3. `dir = dotnet_path::get_directory_name(path)`; when `Some(non-empty)`: `fs.create_directory(dir)?` (EVERY append);
     /// 4. text = for each entry `entry.to_line() + "\r\n"`;
@@ -443,11 +429,11 @@ impl OperationJournal {
         self.append_lines(std::slice::from_ref(entry))
     }
 
-    /// C# `Dismiss(entries)` (F-19, R09). The clock is read ONCE, before the gate. Under the gate: latest-entry map (FA-01
+    /// C# `Dismiss(entries)`. The clock is read ONCE, before the gate. Under the gate: latest-entry map (FA-01
     /// rule, [`Self::read_pending_and_failed_operations`]'s pass); for each input in order, `latest[id] == entry` (value
     /// equality) -> a Dismissed copy, else skipped (duplicates in the input are judged against the same map, so both are
     /// dismissed). Non-empty -> ONE append of all Dismissed lines (one write); empty -> nothing is opened for append and no
-    /// directory is created. Files named by the entries are never touched. The live marker is NOT consulted (RV-T05).
+    /// directory is created. Files named by the entries are never touched. The live marker is NOT consulted.
     pub fn dismiss(&self, entries: &[JournalEntry]) -> io::Result<DismissOutcome> {
         let now = self.clock.utc_now();
         let mut outcome = DismissOutcome::default();
@@ -488,7 +474,7 @@ impl OperationJournal {
             if length >= FULL_SCAN_THRESHOLD_BYTES {
                 return read_committed_moves_reverse(stream.as_mut(), length);
             }
-            // T5: the stream is dropped and the gate released before the full reader re-opens the file.
+            // The stream is dropped and the gate released before the full reader re-opens the file.
         }
 
         let mut entries = Vec::new();
@@ -500,7 +486,7 @@ impl OperationJournal {
         Ok(entries)
     }
 
-    /// C# `ReadPendingAndFailedOperations` (R2-F-17): ONE pass ([`Self::read_entries`]) building the latest entry per Id
+    /// C# `ReadPendingAndFailedOperations`: ONE pass ([`Self::read_entries`]) building the latest entry per Id
     /// (FA-01 rule; insertion-ordered, a re-assigned Id keeps its first position); then the Prepared ones, then the Failed
     /// ones, each group in order of the Id's FIRST appearance in the file.
     pub fn read_pending_and_failed_operations(&self) -> io::Result<Vec<JournalEntry>> {
@@ -510,7 +496,7 @@ impl OperationJournal {
         Ok(prepared.chain(failed).cloned().collect())
     }
 
-    /// C# `ReconcilePendingOperations(preparedBeforeUtc)` (F-14, Q-R27, ADR 0003). Delegates to W3-03:
+    /// C# `ReconcilePendingOperations(preparedBeforeUtc)` Delegates to
     /// `reconcile::reconcile_pending_operations(self, prepared_before_utc, self.diagnostics_log())`.
     pub fn reconcile_pending_operations(
         &self,
@@ -519,7 +505,7 @@ impl OperationJournal {
         reconcile::reconcile_pending_operations(self, prepared_before_utc, self.diagnostics_log())
     }
 
-    /// C# `internal AppendIfUnchangedSince(anchor, ownSince, entry)` (P02). Under the gate: `history` = every line of
+    /// C# `internal AppendIfUnchangedSince(anchor, ownSince, entry)`. Under the gate: `history` = every line of
     /// `anchor.id` in file order (raw, NO FA-01 skipping); `at` = index of the LAST line equal to `anchor` (none: the whole
     /// history counts as "since"); appends `entry` only when the lines after `at` are exactly `own_since` (same count,
     /// element-wise equal). `Ok(false)` = nothing appended (no directory created, nothing opened for append).
@@ -553,8 +539,7 @@ impl OperationJournal {
         Ok(latest)
     }
 
-    /// C# `TryCompact` (F-16, D-14). Never returns an I/O error: the outcome says what happened (see the contract for
-    /// the exact step order and the byte counts of each outcome). Uses W3-02's `compaction::build` for the plan.
+    /// C# `TryCompact`. Never returns an I/O error: the outcome says what happened Uses `compaction::build` for the plan.
     pub fn try_compact(&self) -> JournalCompactionResult {
         let Some(files) = self.compaction_files.as_deref() else {
             return JournalCompactionResult::new(JournalCompactionOutcome::NotSupported, 0, 0);
@@ -569,7 +554,7 @@ impl OperationJournal {
     /// `open_read_shared(path, 64 KiB)`, read every byte once, split with [`decode_stream_reader_lines`] and call `handle`
     /// for every line `journal_line::try_parse` accepts, in file order. Open/read errors are returned. `handle` runs while
     /// the gate is held (it may call back into this journal on the same thread: the gate is reentrant).
-    /// Also W3-03's `ReconcileJournal::read_entries`.
+    /// Also `ReconcileJournal::read_entries`.
     pub fn read_entries(&self, handle: &mut dyn FnMut(JournalEntry)) -> io::Result<()> {
         let _gate = self.gate.lock();
         if !self.fs.file_exists(&self.path) {
@@ -587,7 +572,7 @@ impl OperationJournal {
         Ok(())
     }
 
-    /// W3-03's compare-and-append primitive (`ReconcileJournal::append_if`, used for C# `AppendIfStillPending` and
+    /// The compare-and-append primitive (`ReconcileJournal::append_if`, used for C# `AppendIfStillPending` and
     /// `AppendIfLatestIs`): under ONE hold of the gate, collect the raw lines of `id` ([`Self::read_entries`], ordinal Id
     /// match, file order), call `decide(&lines)`, and when it returns `Some(entry)` append it exactly like
     /// [`Self::append`] and return `Ok(true)`; `None` -> `Ok(false)`, nothing created or opened for append.
@@ -636,7 +621,7 @@ impl OperationJournal {
 
     /// C# `AppendLines(entries)`; see [`Self::append`] for the exact order.
     fn append_lines(&self, entries: &[JournalEntry]) -> io::Result<()> {
-        // C# `ThrowIfUnrepresentable` (W2-FA-03) cannot fire: a Rust `String` cannot hold an unpaired surrogate (T19).
+        // C# `ThrowIfUnrepresentable` cannot fire: a Rust `String` cannot hold an unpaired surrogate.
         let _gate = self.gate.lock();
         let path_text = self.path_text();
         if let Some(dir) = dotnet_path::get_directory_name(&path_text) {
@@ -652,7 +637,7 @@ impl OperationJournal {
         let durable = (self.durability)() == JournalDurability::PowerLossSafe;
         let mut stream = self.open_append_with_retry(durable)?;
         // A crash can leave a partial last line; the new record then starts on its own line (checked under the
-        // append handle, RV-C04).
+        // append handle).
         if self.tail_lacks_newline()? {
             text.insert_str(0, JOURNAL_NEW_LINE);
         }
@@ -873,7 +858,7 @@ impl LatestEntries {
     }
 }
 
-/// C# `ReadCommittedMovesReverse(stream)` (CORE-08): every pass reads only the not-yet-parsed prefix
+/// C# `ReadCommittedMovesReverse(stream)` every pass reads only the not-yet-parsed prefix
 /// `[start, boundary)` and parses it once; `boundary` always sits on a line start.
 fn read_committed_moves_reverse(stream: &mut dyn ReadSeek, length: u64) -> io::Result<Vec<JournalEntry>> {
     let mut boundary = length;

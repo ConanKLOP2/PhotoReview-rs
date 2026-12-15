@@ -1,7 +1,7 @@
 //! Keyboard shortcut settings: the mappings, their canonical key spelling, and the review actions.
 //!
 //! Port of `PhotoReview.Core/Settings/ShortcutMappings.cs`, `ShortcutKeyCanonical.cs` and `ReviewAction.cs`
-//! (baseline d92d6aae). Contract: `contracts/W1-04.md`.
+//! (baseline d92d6aae).
 //!
 //! Core knows shortcuts only as strings (WPF `Key` names). Core never validates that a name is a real key (the App
 //! layer does that through `IKeyNameValidator`).
@@ -55,9 +55,9 @@ pub struct ShortcutMappings {
     pub fit_height: String,
     /// Toggles keep-zoom-across-images and persists it. Empty = disabled.
     pub toggle_keep_zoom: String,
-    /// Q-R42: opens the folder picker; the router requires Ctrl together with this key. Empty = disabled.
+    /// Opens the folder picker; the router requires Ctrl together with this key. Empty = disabled.
     pub open_folder: String,
-    /// Q-R43: opens the "Custom zoom..." dialog. Empty = disabled. `D3` is the "3" key.
+    /// Opens the "Custom zoom..." dialog. Empty = disabled. `D3` is the "3" key.
     pub custom_zoom: String,
     /// Switches between the JPEG and RAW member of the current capture group. Empty = disabled (the default).
     pub toggle_capture_member: String,
@@ -65,13 +65,13 @@ pub struct ShortcutMappings {
     /// key). Empty = disabled. Older configs that already bind `D4` elsewhere get this one disabled by
     /// `SettingsNormalizer.DisableConflictingOptionalShortcuts`.
     pub fit_width2: String,
-    /// Q-TOUCHPAD-REFRESH: re-renders the current view at the best quality without moving zoom or scroll. Default `R`
+    /// Re-renders the current view at the best quality without moving zoom or scroll. Default `R`
     /// (not `F5`: that is the default key of the "Backup" action). Empty = disabled; a config whose own binding already
     /// owns `R` gets this one disabled by `SettingsNormalizer.DisableConflictingOptionalShortcuts`.
     pub refresh: String,
-    /// W9-E1 (JSON `OpenInDefaultEditor`, declared after `Refresh`): sends the photo to the default external editor. Default `""` (disabled, optional).
+    /// Sends the photo to the default external editor. Default `""` (disabled, optional).
     pub open_in_default_editor: String,
-    /// FEAT-RENAME: opens the rename prompt. Default `F2`; empty disables it.
+    /// Opens the rename prompt. Default `F2`; empty disables it.
     pub rename_file: String,
 }
 
@@ -262,7 +262,7 @@ impl Default for ShortcutMappings {
 }
 
 /// `ShortcutKeyCanonical.AliasPairs`: `(alias, canonical)` for every WPF `Key` name that shares its value with another
-/// name. Order and spelling are part of the contract (a golden pins them). Different keys that merely look alike
+/// name. Order and spelling matter (a golden pins them). Different keys that merely look alike
 /// (`Add` and `OemPlus`) are NOT aliases.
 pub const ALIAS_PAIRS: [(&str, &str); 29] = [
     ("Return", "Enter"),
@@ -299,7 +299,7 @@ pub const ALIAS_PAIRS: [(&str, &str); 29] = [
 /// `ShortcutKeyCanonical.Canonicalize`: the one spelling used for a shortcut everywhere.
 ///
 /// `None` and blank text give `""` (= no shortcut). Otherwise the text is trimmed, and when it equals an alias or a
-/// canonical name of [`ALIAS_PAIRS`] (ASCII case-insensitive; see the contract about non-ASCII text) the canonical
+/// canonical name of [`ALIAS_PAIRS`] (ASCII case-insensitive) the canonical
 /// name is returned, which also repairs the casing (`"enter"` gives `"Enter"`). Any other text is returned trimmed and
 /// otherwise unchanged (`"f11"` stays `"f11"`). Idempotent.
 pub fn canonicalize(name: Option<&str>) -> String {
@@ -340,7 +340,7 @@ pub fn canonicalize_all(shortcuts: &mut ShortcutMappings, actions: &mut [ReviewA
 ///
 /// JSON: `{ "Name", "Shortcut", "Operation", "Destination", "Confirm" }` (PascalCase, this order). Only `Serialize` is
 /// derived here: reading needs the localized default `Name`, so deserialization is done by
-/// [`crate::settings::app_settings`] (contracts/W2-01.md).
+/// [`crate::settings::app_settings`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct ReviewAction {

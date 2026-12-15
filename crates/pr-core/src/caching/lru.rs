@@ -1,13 +1,6 @@
-//! Port of `PhotoReview.Core/Caching/BoundedLruCache.cs` (C# baseline e441d67a).
-//!
-//! A thread-safe, byte-bounded least-recently-used cache. Each value has a size (from the `size_of` function given at
-//! construction, at least 1); the sum of the sizes never exceeds the capacity. Reading ([`try_get`]) and writing
-//! ([`set`]) make an entry the most recently used; when a write would exceed the capacity the least recently used
-//! entries are dropped first.
-//!
-//! The C# `IEqualityComparer<TKey>` argument has no Rust twin: key equality is `K: Eq + Hash`. A caller that needs
-//! the C# `StringComparer.OrdinalIgnoreCase` passes keys already mapped with `crate::text::ignore_case_key` /
-//! `path_key`.
+//! Port of `PhotoReview.Core/Caching/BoundedLruCache.cs` (C# baseline e441d67a): a thread-safe, byte-bounded least-recently-used cache.
+//! [`try_get`] and [`set`] make an entry the most recently used; a write beyond the capacity drops the least recently used entries first.
+//! The C# `IEqualityComparer` has no twin: keys are `K: Eq + Hash`; map keys with `ignore_case_key` / `path_key` for OrdinalIgnoreCase.
 //!
 //! [`try_get`]: BoundedLruCache::try_get
 //! [`set`]: BoundedLruCache::set

@@ -1,10 +1,7 @@
-//! Port of `PhotoReview.Core/Diagnostics/BenchmarkStatistics.cs` (C# baseline e441d67a).
+//! Port of `PhotoReview.Core/Diagnostics/BenchmarkStatistics.cs`.
 //!
-//! The percentile used by the benchmark reports: sort ascending, then LINEAR interpolation between the two nearest
-//! ranks (the "inclusive" definition: `position = (n - 1) * p`). It is not nearest-rank and it does no rounding at
-//! all, so there is no banker's-rounding question here; the only exactness issues are IEEE `f64` arithmetic order,
-//! NaN ordering and the order of the argument checks, all spelled out in contracts/W1-15.md and pinned by the
-//! `percentile` golden.
+//! Percentile with LINEAR interpolation between the two nearest ranks (`position = (n - 1) * p`), no rounding. The
+//! exactness issues are IEEE `f64` arithmetic order, NaN ordering and argument-check order; pinned by the `percentile` golden.
 
 use std::fmt;
 

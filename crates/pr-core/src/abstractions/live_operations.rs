@@ -1,4 +1,4 @@
-//! Port of `ILiveOperationRegistry.cs` (Q-R27 decision D): a marker "this journal operation is executing right now"
+//! Port of `ILiveOperationRegistry.cs`: a marker "this journal operation is executing right now"
 //! that startup reconcile respects. The Windows implementation is an OS named object (`pr-platform-win`).
 
 use std::collections::HashMap;

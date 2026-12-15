@@ -1,17 +1,10 @@
-//! Port of `PhotoReview.Core/Diagnostics/ReviewMetrics.cs` (C# baseline d92d6aae, 183 lines): the thread-safe counters
-//! behind the diagnostics window and the benchmark report, plus the immutable snapshot records.
+//! Port of `PhotoReview.Core/Diagnostics/ReviewMetrics.cs`: thread-safe counters behind the diagnostics window and the
+//! benchmark report, plus immutable snapshot records.
 //!
-//! All counters are `long` in C#, so they are `AtomicI64` here (README D3) with `SeqCst` ordering. The decode EWMA is
-//! an `f64` stored as its bits in an `AtomicI64` and updated with a compare-exchange loop, as in C#. The per-path open
-//! table is a `Mutex<HashMap>` keyed by the OrdinalIgnoreCase key of the path (R0003: `ConcurrentDictionary` ->
-//! `Mutex<HashMap>` first; never hold the lock across anything else).
-//!
-//! Serialization: [`ReviewMetricsSnapshot`] serializes with `serde` to the same JSON `System.Text.Json` writes for the
-//! C# record (property names, order, `DecoderFallbacks` as an object keyed by the backend name, the computed
-//! `DecoderFallbackCount`); the benchmark report embeds it. DIVERGENCE: `serde_json` does not escape `<`, `>`
-//! and non-ASCII characters the way System.Text.Json's default encoder does; readers parse JSON and are unaffected.
-//!
-//! Contract: `contracts/W2-17.md`.
+//! Counters are `AtomicI64` (`SeqCst`); the decode EWMA is an `f64` stored as bits and updated by compare-exchange. The per-path
+//! open table is a `Mutex<HashMap>` keyed by the OrdinalIgnoreCase path key; never hold the lock across anything else.
+//! [`ReviewMetricsSnapshot`] serializes to the same JSON as C# `System.Text.Json`. DIVERGENCE: `serde_json` does not escape
+//! `<`, `>` and non-ASCII characters; readers parse JSON and are unaffected.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -71,7 +64,7 @@ pub struct ReviewMetricsSnapshot {
     pub top_source_opens: Vec<SourceOpenEntry>,
     pub stat_count: i64,
     pub session_write_count: i64,
-    /// AR04 / ADR 0005: presentation-sink updates that had to be marshalled because they arrived off the UI thread.
+    /// Presentation-sink updates that had to be marshalled because they arrived off the UI thread.
     pub cross_thread_present_count: i64,
     /// Always 8 buckets, labels from [`PRESENT_BUCKET_LABELS`].
     pub present_histogram: Vec<PresentLatencyBucket>,

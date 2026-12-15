@@ -64,7 +64,7 @@ fn raw_extensions_are_exactly_the_eight_approved_formats() {
     );
 }
 
-// The standard and JPEG lists are exact sets too (PARITY I-01): no TIFF or PNG on the JPEG side.
+// The standard and JPEG lists are exact sets too: no TIFF or PNG on the JPEG side.
 #[test]
 fn supported_and_jpeg_extension_lists_are_exact_sets() {
     let supported: HashSet<&str> = SUPPORTED_EXTENSIONS.iter().copied().collect();
@@ -516,7 +516,7 @@ fn code_constants_have_their_persisted_values() {
     assert_eq!(explorer_reason::INCOMPLETE_SNAPSHOT, "incomplete-snapshot");
 }
 
-// C#: ExplorerReasonTests.Format_PipeInDetail_RoundTripsAsOneDetail (W2-CC-07)
+// C#: ExplorerReasonTests.Format_PipeInDetail_RoundTripsAsOneDetail
 #[test]
 fn format_pipe_in_detail_round_trips_as_one_detail() {
     let (code, details) = explorer_reason::parse(&explorer_reason::format(
@@ -673,7 +673,7 @@ fn image_file_types_golden_matches_dotnet() {
             "supported_raw_enabled {path:?}"
         );
         assert_eq!(is_raw_path(path), bool_of(case, "is_raw"), "is_raw {path:?}");
-        // Q-FMT-WEBP-HEIC: the 3-argument IsSupported, all four (raw, webpHeic) combinations, and GetWicFormat.
+        // The 3-argument IsSupported, all four (raw, webpHeic) combinations, and GetWicFormat.
         assert_eq!(
             is_supported_with(path, false, false),
             bool_of(case, "supported_neither_3arg"),

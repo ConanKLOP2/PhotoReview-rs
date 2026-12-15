@@ -1,13 +1,6 @@
-//! Port of `PhotoReview.Core/FileActions/JournalStartupRecovery.cs` (C# baseline d92d6aae, 75 lines): the INV-6 /
-//! ADR 0003 startup step. Reconcile every pending journal operation (full scan, `OperationJournal::
-//! reconcile_pending_operations`, rules in [`super::reconcile`]), then compact the journal (the quiet moment, same worker
-//! thread), and hand the entries reconcile had to mark Failed back to the caller, which offers the Recovery window
-//! (PARITY C-27, App wave). Never fails: a locked or unreadable journal is logged and gives an empty list. Decision P03:
-//! this step does NOT seed the Undo history (Undo is limited to the current session). Contract: `contracts/W3-03.md`.
-//!
-//! C# `RunAsync` captures the start time on the caller thread, then runs the journal work on the thread pool so the first
-//! image is not delayed. Rust (R0003): [`spawn`] does the same on one short-lived named thread and returns a
-//! [`StartupRecoveryHandle`]; [`run`] / [`run_with_cutoff`] are the blocking body for callers already off the UI thread.
+//! Port of `PhotoReview.Core/FileActions/JournalStartupRecovery.cs`: the ADR 0003 startup step. Reconcile every pending journal operation (rules in
+//! [`super::reconcile`]), then compact the journal, and hand the entries reconcile marked Failed back to the caller. Never fails: a locked or unreadable
+//! journal is logged and gives an empty list. This step does NOT seed the Undo history. [`spawn`] runs the work on one short-lived named thread (R0003).
 
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -38,7 +31,7 @@ pub fn run(journal: &OperationJournal, clock: &dyn Clock, log: Option<&dyn Log>)
 ///
 /// A reconcile `Err` or a panic in step 1 -> `log.error("Startup journal reconcile failed", Some(&err))` (`io::Error`, or
 /// a [`PanicError`] holding the panic text), NO compaction, empty result. `log == None` logs nothing (C# `log?.`); the
-/// per-entry reconcile warnings go to the journal's own diagnostics log (W3-01 option `log`), not to `log`.
+/// per-entry reconcile warnings go to the journal's own diagnostics log, not to `log`.
 pub fn run_with_cutoff(
     journal: &OperationJournal,
     started_utc: DateTimeUtc,
@@ -47,7 +40,7 @@ pub fn run_with_cutoff(
     run_with_cutoff_result(journal, started_utc, log).failed
 }
 
-/// What the startup reconcile produced: the entries it marked Failed, and (Rust-only, UI finding 42) the reason the reconcile itself
+/// What the startup reconcile produced: the entries it marked Failed, and (Rust-only) the reason the reconcile itself
 /// could not run (journal locked or unreadable, or a panic), so the caller can tell the user instead of staying silent as C# does.
 #[derive(Debug, Clone, Default)]
 pub struct StartupRecoveryResult {
@@ -168,7 +161,7 @@ fn compact(journal: &OperationJournal, log: Option<&dyn Log>) {
 /// * `Failed` -> warn `"Journal compaction failed (journal unchanged): {error}"` (`None` error = empty text, C# string
 ///   concatenation with null);
 /// * `Busy` / `Changed` -> info `"Journal compaction skipped ({name}); journal unchanged."` with `name` =
-///   W3-01 `JournalCompactionOutcome::as_str` (C# `Outcome.ToString()`, the variant name);
+///   `JournalCompactionOutcome::as_str` (C# `Outcome.ToString()`, the variant name);
 /// * `NotSupported` / `BelowThreshold` / `NotWorthIt` -> nothing.
 fn log_compaction_result(result: &JournalCompactionResult, log: Option<&dyn Log>) {
     let Some(log) = log else {

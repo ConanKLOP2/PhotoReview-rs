@@ -466,7 +466,7 @@ fn sort_paths_unreadable_size_is_logged_and_sorts_as_smallest() {
 
 #[test]
 fn sizes_are_not_read_for_default_and_name_modes() {
-    // Spec note 3 of contracts/W2-05.md (C# reads sizes only in the two size modes).
+    // C# reads sizes only in the two size modes).
     let fs = FakeFileSystem::new();
     let log = RecordingLog::new();
     let files = strings(&["C:\\x\\missing.jpg", "C:\\x\\a.jpg"]);
@@ -483,7 +483,7 @@ fn sizes_are_not_read_for_default_and_name_modes() {
 
 #[test]
 fn parse_sort_mode_follows_to_upper_invariant() {
-    // Spec note 5 of contracts/W2-05.md (quirk verified with .NET 10).
+    // Quirk verified with .NET 10.
     assert_eq!(parse_sort_mode(Some("\u{17F}ize")), ImageSortMode::SizeDescending);
     assert_eq!(parse_sort_mode(Some("s\u{131}ze")), ImageSortMode::Name);
     assert_eq!(parse_sort_mode(Some(" size")), ImageSortMode::Name);

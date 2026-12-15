@@ -1,4 +1,4 @@
-//! Port target: `PhotoReview.Core/Settings` (W1-04, W1-05).
+//! Port target: `PhotoReview.Core/Settings`.
 
 pub mod app_settings;
 pub mod appearance;

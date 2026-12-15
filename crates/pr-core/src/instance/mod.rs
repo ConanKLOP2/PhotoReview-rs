@@ -1,4 +1,4 @@
-//! Single-instance ownership and path forwarding (W2-19).
+//! Single-instance ownership and path forwarding.
 
 pub mod coalescer;
 pub mod forwarding;

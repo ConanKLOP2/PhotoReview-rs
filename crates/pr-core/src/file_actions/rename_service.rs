@@ -1,4 +1,4 @@
-//! Port of `FileActionService.RenameAsync` / `RenameGroupAsync` at 7eaee2a2 (W9-R2). The shared private core
+//! Port of `FileActionService.RenameAsync` / `RenameGroupAsync` at 7eaee2a2. The shared private core
 //! (`ExecuteCoreAsync`, `IsUsableRenameTarget`) stays in `service.rs`.
 use super::rename::RenameRequest;
 use super::service::FileActionService;

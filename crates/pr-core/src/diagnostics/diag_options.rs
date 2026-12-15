@@ -1,18 +1,8 @@
-//! Port of `PhotoReview.Core/Diagnostics/DiagOptions.cs` (C# baseline e441d67a).
+//! Port of `PhotoReview.Core/Diagnostics/DiagOptions.cs`.
 //!
-//! Diagnostic-only environment variables `PHOTOREVIEW_DIAG_*`. C# parses them once per process on first access
-//! (a `Lazy<Snapshot>`) so a later environment change never makes two reads disagree; with no variable set every
-//! flag is "disabled" and the app must behave exactly as if this class did not exist.
-//!
-//! Rust shape: [`DiagOptions`] is a plain value. [`DiagOptions::from_lookup`] parses from any variable lookup
-//! (tests pass a closure; process environment mutation is `unsafe` in Rust 2024 and is not used), and
-//! [`DiagOptions::current`] is the process-wide, parse-once snapshot (C# `DiagOptions.PreRead` etc.).
-//! [`DiagOptionsCache`] is the snapshot machinery (C# `Lazy` + `ResetForTests`) made testable.
-//!
-//! Names use the Rust prefix (`PHOTOREVIEW_RS_DIAG_*`, docs/adr/R0002, decision in contracts/README.md): these
-//! variables change behaviour (disk cache off, worker count), so a value set to diagnose the C# app must not leak into
-//! this one. C# name `PHOTOREVIEW_DIAG_X` = Rust name `PHOTOREVIEW_RS_DIAG_X`; golden inputs use the C# names and the
-//! test maps them.
+//! Diagnostic-only `PHOTOREVIEW_RS_DIAG_*` variables, parsed once per process; with none set every flag is disabled.
+//! The Rust prefix (docs/adr/R0002) keeps values set for the C# app from leaking in, since these change behaviour
+//! (disk cache off, worker count). C# `PHOTOREVIEW_DIAG_X` = Rust `PHOTOREVIEW_RS_DIAG_X`; goldens use the C# names.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -120,7 +110,7 @@ impl DiagOptions {
 /// `NumberStyles.Integer` = leading and trailing white (only U+0009..U+000D and U+0020), one optional `+`/`-` directly
 /// before the ASCII digits, then nothing but NUL characters (`'\0'`) after the trailing white. Any failure is `None`.
 ///
-/// `pub` per amendment A4 (W4-15a): `pr_imaging::preload::policy::parse_diag_workers` delegates here, so the one rule is
+/// `pub` because `pr_imaging::preload::policy::parse_diag_workers` delegates here, so the one rule is
 /// golden-tested twice (`diag-options` and `preload-policy`).
 pub fn parse_preload_workers(raw: &str) -> Option<u32> {
     fn is_white(c: char) -> bool {

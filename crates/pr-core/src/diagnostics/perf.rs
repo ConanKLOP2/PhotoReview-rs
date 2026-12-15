@@ -1,21 +1,15 @@
-//! Port of `PhotoReview.Core/Diagnostics/PhotoReviewPerf.cs` (C# baseline d92d6aae, 254 lines) and
-//! `ShellPerfMarks.cs` (12 lines).
+//! Port of `PhotoReview.Core/Diagnostics/PhotoReviewPerf.cs` and `ShellPerfMarks.cs`.
 //!
-//! C# declares an `EventSource` ("PhotoReview-Perf") with 26 events whose numeric ids are a wire contract. Rust has
-//! no EventSource: [`PhotoReviewPerf`] keeps the same event methods, ids and payload shapes, and delivers each event
-//! synchronously, on the calling thread, to the subscribed [`PerfListener`]s (the CSV writer is one). With no
-//! listener every event method returns after one atomic load (C# `IsEnabled()`), so call sites need no guard for
-//! cheap arguments; guard arguments that are expensive to build (PathId hashing) with
-//! [`PhotoReviewPerf::is_enabled`], exactly as the C# call sites do.
+//! [`PhotoReviewPerf`] keeps the C# `EventSource` event methods, ids (a wire contract) and payload shapes, and delivers
+//! each event synchronously on the calling thread to the subscribed [`PerfListener`]s. With none, every event method
+//! returns after one atomic load (C# `IsEnabled()`); guard expensive arguments (PathId hashing) with [`PhotoReviewPerf::is_enabled`].
 //!
-//! Contract: `contracts/W2-17.md`.
-//!
-//! DIVERGENCES from C# (contract notes 15, 17, 18):
+//! DIVERGENCES from C#:
 //! - `nav_context` is a thread-local, not an `AsyncLocal`: callers copy it across threads by hand.
 //! - `ms_since_process_start` is measured from the first use unless the platform layer calls [`init_process_start`]
 //!   with the real OS creation time (C# `Process.StartTime`).
 //! - [`path_id`] never panics: a path `get_full_path` rejects (empty, NUL) is hashed as given (C# throws).
-//! - SHA-256 is hand-written below (the contract's sanctioned fallback while `sha2` is not a workspace dependency).
+//! - SHA-256 is hand-written below (`sha2` is not a workspace dependency).
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -765,7 +759,7 @@ impl PhotoReviewPerf {
     }
 }
 
-/// `ShellPerfMarks` (C-18): perf marks that exist only in the Win32 shell, emitted with the same mark names as the
+/// `ShellPerfMarks`: perf marks that exist only in the Win32 shell, emitted with the same mark names as the
 /// WPF app so one probe reads both. Plain constants.
 #[derive(Debug, Clone, Copy)]
 pub struct ShellPerfMarks;

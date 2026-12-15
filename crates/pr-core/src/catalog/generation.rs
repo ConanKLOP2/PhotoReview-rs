@@ -1,13 +1,6 @@
-//! Port of `PhotoReview.Core/Catalog/GenerationClock.cs` (C# baseline e441d67a).
-//!
-//! Three independent monotonic counters ("generations") used to drop stale results (INV-1, INV-5, INV-7; ADR
-//! R0003 "Cancellation and staleness"): navigation (which image is shown), folder (which folder scan/load is
-//! current) and interaction (catalog interactions). A piece of async work records the value returned by `next_*`
-//! when it starts and, when it finishes, applies its result only if `is_*_current(recorded)` is still true.
-//! Thread-safe and lock-free. Share it between threads as `Arc<GenerationClock>`.
-//!
-//! Counter type: `i64` (C# `long`, signed, increments wrap on overflow like `Interlocked.Increment`), not the `u64`
-//! the ADR mentions, so that the constructor and `current_*` keep the C# signatures.
+//! Port of `PhotoReview.Core/Catalog/GenerationClock.cs` (C# baseline e441d67a): three lock-free monotonic counters (navigation, folder, interaction) that drop stale results.
+//! Async work records `next_*` at start and applies its result only if `is_*_current(recorded)` still holds. Share as `Arc<GenerationClock>`.
+//! Counters are `i64` (C# `long`, wrapping like `Interlocked.Increment`), not the `u64` the ADR mentions, to keep the C# signatures.
 use std::sync::atomic::{AtomicI64, Ordering};
 
 /// Thread-safe generation clock (C# `GenerationClock`).

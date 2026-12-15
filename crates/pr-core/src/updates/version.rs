@@ -3,8 +3,7 @@
 //!
 //! * [`AppVersion`]: numeric `major.minor.patch` plus a pre-release flag; parses `"v2.0.93"`, `"2.0.93+hash"`,
 //!   `"2.1.0-beta.1"`.
-//! * [`validate_update_url`]: only `https://github.com/<UPDATE_REPO>[/...]` (`ConanKLOP2/PhotoReview-rs`, DV-22; C# uses `ConanKLOP2/PhotoReview`) may be opened from the update
-//!   check.
+//! * [`validate_update_url`]: only `https://github.com/<UPDATE_REPO>[/...]` (`ConanKLOP2/PhotoReview-rs`; C# uses `ConanKLOP2/PhotoReview`) may be opened from the update check.
 //! * [`UpdateCheckResult`]: outcome of a manual update check (constructed only through the three factory functions).
 //!
 //! `IUpdateChecker` / `UpdateChecker` (HTTP) are NOT part of this unit.
@@ -26,7 +25,7 @@ pub struct AppVersion {
 
 impl AppVersion {
     /// C# `AppVersion.TryParse(string?, out AppVersion)`. `None` is the `false` result (C# leaves `default`).
-    /// Accepts an optional leading `v`/`V`, optional `+build` and `-prerelease` suffixes; see contracts/W1-10.md.
+    /// Accepts an optional leading `v`/`V`, optional `+build` and `-prerelease` suffixes.
     pub fn try_parse(text: Option<&str>) -> Option<AppVersion> {
         let text = text?;
         if text.chars().all(char::is_whitespace) {
@@ -95,7 +94,7 @@ impl fmt::Display for AppVersion {
     }
 }
 
-/// C# `UpdateUrlPolicy.ReleasesPageUrl`. DIVERGENCE (DV-22, P-61): the Rust build's own repository.
+/// C# `UpdateUrlPolicy.ReleasesPageUrl`. DIVERGENCE: the Rust build's own repository.
 pub const RELEASES_PAGE_URL: &str = concat!("https://github.com/", update_repo!(), "/releases");
 
 /// C# `UpdateUrlPolicy.Validate(string?)`: the normalized absolute URL (what `Uri.AbsoluteUri` would return) when

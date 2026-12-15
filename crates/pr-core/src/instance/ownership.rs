@@ -1,8 +1,5 @@
-//! Port of `PhotoReview.Core/Instance/FolderOwnership.cs` (C# baseline d92d6aae, 29 lines): what a window does with a
-//! folder-open request once the instance ownership has been checked (Q-R18). The implementation
-//! (`InstanceScope`: mutex + forward pipe per folder) is in `pr-platform-win`; this unit is the contract.
-//!
-//! Contract: `contracts/W2-19.md`.
+//! Port of `PhotoReview.Core/Instance/FolderOwnership.cs`: what a window does with a folder-open request once the
+//! instance ownership has been checked. The implementation (mutex + forward pipe per folder) is in `pr-platform-win`.
 
 use crate::sync::{CancelToken, Canceled};
 
@@ -32,12 +29,12 @@ impl std::fmt::Display for FolderOwnershipError {
 
 impl std::error::Error for FolderOwnershipError {}
 
-/// Q-R18: what a window does with a folder-open request once the instance ownership has been checked.
+/// What a window does with a folder-open request once the instance ownership has been checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FolderOpenDecision {
     /// This window may load the folder (it holds, or has just taken, the folder's instance lock).
     Proceed,
-    /// Another instance owns the folder and accepted the request (or very likely did, Q-R12); this window keeps its
+    /// Another instance owns the folder and accepted the request (or very likely did); this window keeps its
     /// folder.
     ForwardedToOtherInstance,
     /// Another instance owns the folder but did not take the request; this window keeps its folder.

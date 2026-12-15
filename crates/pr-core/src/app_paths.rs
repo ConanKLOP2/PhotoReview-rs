@@ -64,7 +64,7 @@ impl AppPaths {
     }
 }
 
-/// Rust-only (R0002, P-490): the C# `config.json` a first run may import read-only, or `None` when it must not be looked at:
+/// Rust-only (R0002): the C# `config.json` a first run may import read-only, or `None` when it must not be looked at:
 /// no usable `LOCALAPPDATA` (never the temp fallback), or a configuration redirected away from
 /// `<local_app_data>\PhotoReviewRs\config.json` ([`DATA_ROOT_ENV`] with [`ISOLATE_CONFIG_ENV`]), so a test or a debug run never
 /// reads the user's real C# settings.
@@ -134,7 +134,6 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn resolve_override_os_keeps_a_non_unicode_root() {
-        // Review L3: `env::var` ignored a value with a lone surrogate, so the data fell back to the real %LOCALAPPDATA%.
         use std::os::windows::ffi::OsStringExt;
         let value = std::ffi::OsString::from_wide(&[0x43, 0x3A, 0x5C, 0xD800, 0x61]);
         let resolved = resolve_override_os(&value).expect("non-Unicode root is kept");

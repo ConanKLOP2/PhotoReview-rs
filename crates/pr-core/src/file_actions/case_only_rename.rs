@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.Core/FileActions/CaseOnlyRename.cs` at 7eaee2a2 (W9-R2).
+//! Port of `PhotoReview.Core/FileActions/CaseOnlyRename.cs`.
 use std::io;
 use std::path::Path;
 

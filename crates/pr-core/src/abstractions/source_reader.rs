@@ -1,4 +1,4 @@
-//! Port of `ISourceReader.cs` + `PhysicalSourceReader.cs` (Q-R29 C-2): the single choke point every source-image
+//! Port of `ISourceReader.cs` + `PhysicalSourceReader.cs`: the single choke point every source-image
 //! byte read goes through, so a perf-harness decorator can pace foreground and preload reads separately.
 
 use std::fs::{File, OpenOptions};

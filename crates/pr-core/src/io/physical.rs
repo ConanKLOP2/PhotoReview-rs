@@ -1,17 +1,15 @@
-//! Port of `PhotoReview.Core/IO/PhysicalFileSystem.cs` (C# baseline d92d6aae): the real-disk [`FileSystem`], with the
-//! Windows semantics the file-action safety story rests on (never overwrite on move/copy, create-new copy with an
-//! ownership proof, atomic replace through a temp file, shared reads that never block other apps, reparse-point
-//! resolution). Every behaviour below is pinned by the goldens `physical-fs-ops`, `physical-fs-pattern`,
-//! `physical-fs-read-text` and `physical-fs-resolve` (contracts/W2-14.md).
+//! Port of `PhotoReview.Core/IO/PhysicalFileSystem.cs`: the real-disk [`FileSystem`] with the Windows semantics the
+//! file-action safety story rests on (never overwrite on move/copy, create-new copy with an ownership proof, atomic
+//! replace through a temp file, shared reads that never block other apps, reparse-point resolution).
 //!
 //! .NET quirks this port reproduces on purpose (do not "fix" them): `File.Delete` fails on read-only files and succeeds on
 //! a missing file; `File.Move` of a directory is "file not found"; `File.Exists` is false for a trailing separator;
 //! `File.ReadAllText` shares only `Read` (fails while another handle has the file open for writing); directory listings
 //! use DOS wildcard rules; `Directory.EnumerateDirectories` includes junctions.
 //!
-//! The three Win32 primitives std has no equivalent for (`MoveFileExW` without/with `MOVEFILE_REPLACE_EXISTING`,
-//! `CopyFileExW` with `COPY_FILE_FAIL_IF_EXISTS`, `DeleteFileW`) are called through a private `extern "system"` module
-//! (contract W2-14 open question 1: std's `rename`/`copy` overwrite and `remove_file` deletes read-only files).
+//! The three Win32 primitives std has no equivalent for (`MoveFileExW`, `CopyFileExW` with `COPY_FILE_FAIL_IF_EXISTS`,
+//! `DeleteFileW`) are called through a private `extern "system"` module: std's `rename`/`copy` overwrite and
+//! `remove_file` deletes read-only files.
 
 use std::collections::hash_map::RandomState;
 use std::ffi::OsString;
@@ -135,8 +133,7 @@ pub fn is_swallowed_as_destination_exists(err: &io::Error) -> bool {
 }
 
 /// `FileSystemName.MatchesWin32Expression` semantics of `Directory.EnumerateFiles(dir, pattern)` (legacy overload):
-/// DOS wildcards, case-insensitive with [`text::ordinal_upper`](crate::text::ordinal_upper). See the contract for the
-/// translation and the matcher; pinned by golden `physical-fs-pattern`.
+/// DOS wildcards, case-insensitive with [`text::ordinal_upper`](crate::text::ordinal_upper).
 pub fn matches_win32_expression(expression: &str, name: &str) -> bool {
     let expression: Vec<u16> = expression.encode_utf16().collect();
     let name: Vec<u16> = name.encode_utf16().collect();
@@ -358,8 +355,7 @@ fn match_pattern(expression: &[u16], name: &[u16]) -> bool {
 }
 
 /// `File.ReadAllText(path)` decoding: a UTF-8 / UTF-16 LE / UTF-16 BE / UTF-32 LE / UTF-32 BE byte-order mark selects the
-/// encoding and is dropped; otherwise UTF-8. Invalid input becomes U+FFFD, never an error. Pinned by golden
-/// `physical-fs-read-text`.
+/// encoding and is dropped; otherwise UTF-8. Invalid input becomes U+FFFD, never an error.
 pub fn decode_text_like_dotnet(bytes: &[u8]) -> String {
     if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         String::from_utf8_lossy(rest).into_owned()
@@ -951,7 +947,7 @@ fn open_physical_listing(directory: &Path) -> io::Result<Box<dyn Iterator<Item =
     })))
 }
 
-// Reparse points (SEC-01)
+// Reparse points
 
 /// `ResolveIfReparsePoint`: the final target of `candidate` when it exists (by the entry itself) and is a symlink or
 /// junction; otherwise `candidate` unchanged.
@@ -1026,7 +1022,7 @@ fn final_link_target_with(
             dotnet_path::get_full_path(&trimmed).map_err(path_error)
         }
         Err(err) if is_path_unreachable(&err) => follow_link_chain(link, step),
-        // A loop (`a -> b -> a`, ERROR_CANT_RESOLVE_FILENAME) and every other failure: the caller fails closed (RV-S06).
+        // A loop (`a -> b -> a`, ERROR_CANT_RESOLVE_FILENAME) and every other failure: the caller fails closed.
         Err(err) => Err(err),
     }
 }
@@ -1155,7 +1151,7 @@ fn is_path_unreachable(err: &io::Error) -> bool {
     )
 }
 
-/// P-12 classification of a failed metadata query: `true` = "nothing there" (`Ok(None)`), `false` = "cannot be
+/// Classification of a failed metadata query: `true` = "nothing there" (`Ok(None)`), `false` = "cannot be
 /// inspected" (`Err`). Missing = not found, every .NET "path unreachable" code (`is_path_unreachable`: missing
 /// file/folder, bad name, missing network host or share, drive not ready, too long), ERROR_INVALID_FUNCTION (1, a
 /// device such as `CON` that has no file information) and ERROR_DIRECTORY (267, a file used as a folder).
@@ -1218,7 +1214,7 @@ impl PhysicalFileSystem {
         open_like_file_stream(&shared, path)
     }
 
-    /// `FileSystem::write_all_text_atomic` with an observer (the P-11 `FlushToDisk` pattern): `observe` receives the
+    /// `FileSystem::write_all_text_atomic` with an observer (the `FlushToDisk` pattern): `observe` receives the
     /// open temp-file handle after the write ([`AtomicWriteStep::Written`]) and, for `durable`, once more to flush
     /// it ([`AtomicWriteStep::Flush`]); the trait method passes `File::sync_all` for the latter. An observer error
     /// fails the write like a failed flush.
@@ -1305,7 +1301,7 @@ impl FileSystem for PhysicalFileSystem {
         Some(stat_of(&metadata))
     }
 
-    /// P-12: the same lookup as [`get_file_stat`](Self::get_file_stat), but a path that cannot be inspected is an `Err`.
+    /// The same lookup as [`get_file_stat`](Self::get_file_stat), but a path that cannot be inspected is an `Err`.
     /// C# `GetFileStat` throws `ArgumentException` for a blank path and (from `Path.GetFullPath`) for a NUL: both are
     /// `Err(InvalidInput)` here. A name that cannot exist (wildcards, `|`, a stream, a device such as `CON`, a missing
     /// folder, drive or UNC host, a component too long) is `Ok(None)`, as in C# (`FileInfo.Exists` false; goldens
@@ -1408,7 +1404,7 @@ impl FileSystem for PhysicalFileSystem {
         // FileMode.Append, FileAccess.Write, FileShare.Read.
         // DIVERGENCE: the C# FileStream buffers 4096 bytes (data and some errors surface at Flush/Dispose); the raw File
         // writes through to the OS at every call. Callers write whole lines, so the file content is the same.
-        // P-11: the boxed `File` answers `as_file_mut()` with itself (C# `stream is FileStream`), so the journal can
+        // The boxed `File` answers `as_file_mut()` with itself (C# `stream is FileStream`), so the journal can
         // flush it to disk in PowerLossSafe mode.
         let mut append = options(FILE_SHARE_READ, if durable { FILE_FLAG_WRITE_THROUGH } else { 0 });
         append.append(true).create(true);

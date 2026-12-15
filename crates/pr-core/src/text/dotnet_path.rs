@@ -1,7 +1,4 @@
-//! .NET `System.IO.Path` on Windows, as the C# catalog and file-action code uses it (shared helper;
-//! contracts/W2-00.md). C# baseline d92d6aae calls these in `ImageSortService`, `SiblingFolderService`,
-//! `CaptureGroupBuilder`, `ComparePairService`, `DuplicateFinder`, `ActionDestinationPolicy`,
-//! `ExplorerSnapshotValidator`, `DragDropInputService` and `ReviewCatalog`.
+//! .NET `System.IO.Path` on Windows, as the C# catalog and file-action code uses it (shared helper).
 //!
 //! Every function works on `&str` (D1: paths in records are `String`) and reproduces the .NET result, not the result
 //! of `std::path::Path` (whose `parent()`/`file_name()` differ on `C:`, `//`, `\\?\` and trailing separators).

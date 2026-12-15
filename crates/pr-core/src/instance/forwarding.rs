@@ -1,7 +1,5 @@
-//! Port of `PhotoReview.Core/Instance/InstanceForwarding.cs` (C# baseline d92d6aae, 21 lines): the client half of the
-//! Q-R10 forwarding channel. The named-pipe implementation (`PhotoReviewRs` pipe names, R0002) is in `pr-platform-win`.
-//!
-//! Contract: `contracts/W2-19.md`.
+//! Port of `PhotoReview.Core/Instance/InstanceForwarding.cs`: the client half of the forwarding channel. The named-pipe
+//! implementation is in `pr-platform-win`.
 
 use std::fmt;
 use std::time::Duration;
@@ -15,7 +13,7 @@ pub enum ForwardOutcome {
     Delivered,
     /// An instance answered but refused the request (invalid or malformed paths).
     Rejected,
-    /// Q-R12: the request was written to the owner but its reply did not arrive in time (owner busy). It most likely
+    /// The request was written to the owner but its reply did not arrive in time (owner busy). It most likely
     /// opens the path; the caller exits without an error dialog.
     Unknown,
     /// Nobody answered in time (stale mutex, or the owner is stuck): fall back to the old behaviour.
@@ -50,7 +48,7 @@ pub enum ForwardError {
     Failed { kind: String },
 }
 
-/// Client half of the Q-R10 forwarding channel (implemented over a named pipe in `pr-platform-win`).
+/// Client half of the forwarding channel (implemented over a named pipe in `pr-platform-win`).
 /// C# `IInstanceForwardClient`.
 pub trait InstanceForwardClient: Send + Sync {
     /// Sends `paths` to the instance that owns the folder and waits at most `timeout` for its answer.

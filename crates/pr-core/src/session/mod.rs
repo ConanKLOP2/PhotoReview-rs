@@ -1,4 +1,4 @@
-//! Review session store and writer (W2-12, W2-13).
+//! Review session store and writer.
 
 pub mod store;
 pub mod writer;

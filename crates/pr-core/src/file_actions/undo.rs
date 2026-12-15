@@ -1,27 +1,13 @@
-//! W9-R3 ports the FEAT-RENAME stored-spelling delta from the C# source named below at 7eaee2a2.
-//! Port of `PhotoReview.Core/FileActions/UndoService.cs` (C# baseline d92d6aae, 693 lines). `UndoResult.cs` (15 lines)
-//! is already ported as [`super::types::UndoResult`] (W1-09) and is only re-used here. Contract:
-//! `contracts/W3-05.md` (PARITY F-10, INV-4 for Undo, INV-6 for the undo's own journal lines).
+//! Port of `PhotoReview.Core/FileActions/UndoService.cs` (`UndoResult` is [`super::types::UndoResult`]).
 //!
-//! One level of Undo for the current session (P03: nothing is reloaded from the journal at start):
-//! * a single Move ([`UndoService::undo_move`]: a stack of `(source, destination)` plus a fingerprint map),
-//! * a single Recycle (shell restore, proven by size AND write time at the original path, R18),
-//! * a capture-group Move or Recycle (partial restore, retry, settling the Failed line of a part-way group Delete).
+//! One level of Undo for the current session (nothing is reloaded from the journal at start): a single Move, a single
+//! Recycle (shell restore, proven by size AND write time at the original path), or a capture-group Move or Recycle.
+//! Every undo that mutates files is itself journaled (Prepared, then Committed/Failed, `Undo: true`) through
+//! `JournalTransaction`, and shares the one file-action gate with `FileActionService`.
 //!
-//! Every undo that mutates files is itself journaled like any other operation (INV-6, review r7): Prepared before the
-//! mutation, Committed/Failed after it, `Undo: true`, through `JournalTransaction` (W3-01). Undo shares the one
-//! file-action gate with `FileActionService` (INV-4): it never runs while another file action holds it.
-//!
-//! Concurrency (docs/adr/R0003): the C# `async Task` methods are blocking here. The caller (App
-//! `FileActionController`, W8) runs `undo_last` on the file-action lane, never on the UI thread; the C# `Task.Run`
-//! hops inside the service have no Rust twin (the whole call already runs off the UI thread). The undo state is
-//! `&mut self`: the C# rule "UI thread only" becomes "one owner" (the App keeps the service in a `Mutex`); only the
-//! gate methods take `&self` and are thread-safe.
-//!
-//! Localization: C# reads `Tr.*` from the ambient localizer; `pr-core` cannot see `pr-l10n`, so the texts come from an
-//! injected [`UndoTexts`] (same pattern as `settings::app_settings::SettingsTexts`, D13). The message of a coded
-//! journal error this unit raises itself (`VerifySizeChanged`) comes from the journal's own
-//! `OperationJournal::texts().localized(..)` (W3-01), exactly like the coded errors the transaction raises.
+//! The C# `async Task` methods are blocking here: the caller runs `undo_last` on the file-action lane, never on the UI
+//! thread. Undo state is `&mut self` (one owner); only the gate methods take `&self`. Localized texts come from an
+//! injected [`UndoTexts`] because `pr-core` cannot see `pr-l10n`.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -43,10 +29,10 @@ use crate::text::dotnet_path::{get_directory_name, get_file_name};
 use crate::text::{eq_ignore_case, ignore_case_key};
 use crate::time::DateTimeUtc;
 
-/// The one file-action gate (INV-4) that `FileActionService` (W3-04) owns. C# passes the whole `FileActionService?`
-/// and calls only `TryBegin`/`End`/`IsBusy` on it; Rust takes only that part so this unit does not depend on W3-04.
-/// W3-04 implements it for `FileActionService`: `try_begin` = compare-exchange free -> held (SeqCst), `is_busy` =
-/// load != free. P-71 option C (ADR-D-2026-11-03): there is no public `end`; a successful `try_begin` returns the
+/// The one file-action gate that `FileActionService` owns. C# passes the whole `FileActionService?`
+/// and calls only `TryBegin`/`End`/`IsBusy` on it; Rust takes only that part so this unit does not depend on it.
+/// `FileActionService` implements it: `FileActionService`: `try_begin` = compare-exchange free -> held (SeqCst), `is_busy` =
+/// load != free. There is no public `end`; a successful `try_begin` returns the
 /// [`GateToken`] and only dropping (or [`GateToken::release`]-ing) that token frees the gate, once.
 pub trait FileActionGate: Send + Sync {
     /// C# `FileActionService.TryBegin`: takes the gate; `None` when it is already held (nothing to release then).
@@ -127,7 +113,7 @@ impl GateFlag {
 /// C# `Func<string, string, Task>? moveOverride`: replaces `FileSystem::move_file` for the reverse move(s) of an undo,
 /// called as `(from, to)` = (where the Move put the file, its original path). Production passes none (C#
 /// `IMoveOverride` is a test seam of the App composition root). Blocking: the C# delegate's `Task` is awaited at
-/// once. An `Arc` so the composition root can hand the SAME override to `FileActionService` (W3-04).
+/// once. An `Arc` so the composition root can hand the SAME override to `FileActionService`.
 pub type MoveOverride = Arc<dyn Fn(&Path, &Path) -> io::Result<()> + Send + Sync>;
 
 /// The localized texts this unit needs: C# `Tr.*` (generated from `en.json`; key in each doc line). An implementation
@@ -157,7 +143,7 @@ pub trait UndoTexts: Send + Sync {
     /// `Tr.CoreUndoUnsupported` (`core.undo.unsupported`).
     fn core_undo_unsupported(&self) -> String;
     /// `Tr.CoreUndoGroupPartiallyRestored(restored, total, names)` (`core.undo.groupPartiallyRestored`; the two
-    /// numbers are rendered with the invariant culture, W1-11).
+    /// numbers are rendered with the invariant culture).
     fn core_undo_group_partially_restored(&self, restored: usize, total: usize, names: &str) -> String;
     /// `Tr.CoreRecoveryAlreadyHandled` (`core.recovery.alreadyHandled`).
     fn core_recovery_already_handled(&self) -> String;
@@ -367,7 +353,7 @@ impl UndoService {
         self
     }
 
-    /// C# `internal int MoveFingerprintCount` (test seam, Q-R small-findings #2): number of cached move fingerprints.
+    /// C# `internal int MoveFingerprintCount` (test seam): number of cached move fingerprints.
     pub fn move_fingerprint_count(&self) -> usize {
         self.move_fingerprints.len()
     }
@@ -405,7 +391,7 @@ impl UndoService {
     }
 
     /// C# `TryBegin` (INV-4): the shared gate's `try_begin()`, else the own flag's. The token releases the gate on
-    /// drop (C# `finally { End(); }`, so a panic inside an undo cannot leave it locked; P-71 option C: no public `end`).
+    /// drop (C# `finally { End(); }`, so a panic inside an undo cannot leave it locked: no public `end`).
     pub fn try_begin(&self) -> Option<GateToken> {
         match &self.gate {
             Some(gate) => gate.try_begin(),
@@ -605,7 +591,7 @@ impl UndoService {
     /// `JournalCodedError::new(code, <journal.texts().localized(catalog key of code)>).into_io_error()`.
     fn coded_error(&self, code: &str) -> io::Error {
         let texts = self.journal.texts();
-        // DIVERGENCE: an unknown code (a caller bug, only constants are passed) uses the code as its message (T21).
+        // DIVERGENCE: an unknown code (a caller bug, only constants are passed) uses the code as its message.
         let message = errors::text(code, &|key| texts.localized(key)).unwrap_or_else(|_| code.to_owned());
         JournalCodedError::new(code, message).into_io_error()
     }
@@ -626,7 +612,7 @@ impl UndoService {
             Ok(journal_error) => {
                 // The fingerprint no longer describes anything at Destination: drop it (no unbounded growth).
                 self.move_fingerprints.remove(&ignore_case_key(&destination));
-                // RV-C06: only forget the last action when it is this Move.
+                // Only forget the last action when it is this Move.
                 let is_this_move = self.last_undo_action.as_ref().is_some_and(|last| {
                     last.operation == FileOperationType::Move
                         && last.group_members.is_none()
@@ -719,7 +705,7 @@ impl UndoService {
                 fingerprint
             }
         };
-        // RV-C01: destination-side compare, tolerant of a volume that rounds the write time.
+        // Destination-side compare, tolerant of a volume that rounds the write time.
         let Some(destination_stat) = destination_stat
             .filter(|stat| matches_moved_destination(stat, fingerprint.size, fingerprint.last_write_utc))
         else {
@@ -753,7 +739,7 @@ impl UndoService {
             let _ = tx.fail(&undo_failure);
             return Err(undo_failure);
         }
-        // A failed Committed append does not undo the completed move; the result carries the error (UI finding 101).
+        // A failed Committed append does not undo the completed move; the result carries the error.
         let (_, journal_error) = tx.commit();
         Ok(journal_error)
     }
@@ -777,7 +763,7 @@ impl UndoService {
         if !unchanged {
             return Err(Self::plain_error(self.texts.core_undo_destination_changed_after_move()));
         }
-        // RV-C07: the original folder may have been removed after the Move.
+        // The original folder may have been removed after the Move.
         if let Some(folder) = get_directory_name(source).filter(|folder| !folder.is_empty()) {
             self.file_system.create_directory(Path::new(&folder))?;
         }
@@ -866,7 +852,7 @@ impl UndoService {
                 Some(self.texts.core_undo_failed(&fault.to_string())),
             );
         }
-        // A bin that fails is not trusted either way: the proof below decides (P-13: `Err` is the C# throw).
+        // A bin that fails is not trusted either way: the proof below decides (`Err` is the C# throw).
         let restore_fault = self
             .recycle_bin
             .try_restore(
@@ -1021,7 +1007,7 @@ impl UndoService {
             if source_stat.is_some() && destination_stat.is_some() {
                 return Err(Self::plain_error(self.texts.core_undo_source_or_destination_changed()));
             }
-            // Already back at the original path: only when it is the moved file itself (tolerant compare, RV-C01).
+            // Already back at the original path: only when it is the moved file itself (tolerant compare).
             if source_stat.is_none()
                 && destination_stat.is_some_and(|stat| {
                     matches_moved_destination(&stat, undo_member.size, undo_member.last_write_utc.value)
@@ -1272,7 +1258,7 @@ impl UndoService {
                         .core_undo_recycle_restore_failed(get_file_name(&member.source)),
                 )
             };
-            // P-13: an `Err` from the bin is the C# throw and fails the undo with its message.
+            // An `Err` from the bin is the C# throw and fails the undo with its message.
             if !self.recycle_bin.try_restore(
                 Path::new(&member.source),
                 u64::try_from(member.size).unwrap_or(0),

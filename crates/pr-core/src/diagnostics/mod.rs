@@ -1,4 +1,4 @@
-//! Port target: `PhotoReview.Core/Diagnostics` (W1-15).
+//! Port target: `PhotoReview.Core/Diagnostics`.
 
 pub mod bench_stats;
 pub mod diag_options;

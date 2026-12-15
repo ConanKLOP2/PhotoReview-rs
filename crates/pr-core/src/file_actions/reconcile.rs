@@ -1,25 +1,15 @@
-//! The FEAT-RENAME stored-spelling delta is ported from the C# source named below at 7eaee2a2.
-//! Port of the startup-reconcile half of `PhotoReview.Core/FileActions/OperationJournal.cs` (C# baseline d92d6aae):
-//! `ReconcilePendingOperations` (lines 457-488), `ReconcileOne` (490-520), the ADR 0003 "older builds" downgrade guard
-//! `RepairGroupLinesSettledByOlderBuild` + `SettledByOlderBuildText` (522-578), `TryReconcileAppend` (583-594),
-//! `AppendIfLatestIs` (596-612), `IsRecordedDestination` (619-620), `IsGroupMemberCompleted` (622-647),
-//! `AppendIfStillPending` (653-666), `IsExecuting` (841) and `WithOutcome` (844-853). INV-6, PARITY F-11, F-14, F-15.
-//! Contract: `contracts/W3-03.md`.
+//! Port of the startup-reconcile half of `PhotoReview.Core/FileActions/OperationJournal.cs` (`ReconcilePendingOperations`, `ReconcileOne`, the ADR 0003
+//! "older builds" downgrade guard, `TryReconcileAppend`, `AppendIfLatestIs`, `AppendIfStillPending`, `WithOutcome`). The journal file handling is in
+//! `file_actions::journal`; this module reaches it only through [`ReconcileJournal`].
 //!
-//! The rest of `OperationJournal` (append, reads, Dismiss, compaction) is W3-01 (`file_actions::journal`). This module
-//! reaches the journal only through [`ReconcileJournal`], which `OperationJournal` implements, so the reconcile rules
-//! live here and the journal file handling there. `OperationJournal::reconcile_pending_operations` (W3-01) is a one-line
-//! delegate to [`reconcile_pending_operations`].
-//!
-//! **Rules** (contract W3-03, "Semantics notes"):
-//! * Only the LATEST line of an Id counts (FA-01: a reconcile-coded `Failed` right after a `Committed` is not the
-//!   latest, W3-02 `journal_rules::is_stale_reconcile_after_committed`).
+//! **Rules**:
+//! * Only the LATEST line of an Id counts (a reconcile-coded `Failed` right after a `Committed` is not the latest,
+//!   see `journal_rules::is_stale_reconcile_after_committed`).
 //! * A latest `Prepared` entry stamped before `prepared_before_utc` and without a live marker is judged from the files:
 //!   Move = source gone AND destination is the recorded file; Copy = destination is the recorded file; Recycle = source
-//!   gone AND (P-331, when a bin is wired and the entry is not a permanent delete, C# #542) the file is in the Recycle
-//!   Bin; a group = every member completed. The verdict
-//!   is appended only when the Id's raw last line is STILL
-//!   `Prepared` and the Id is still not live (re-read under the journal gate).
+//!   gone AND (when a bin is wired and the entry is not a permanent delete) the file is in the Recycle Bin; a group =
+//!   every member completed. The verdict is appended only when the Id's raw last line is STILL `Prepared` and the Id
+//!   is still not live (re-read under the journal gate).
 //! * Downgrade guard (ADR 0003, "older builds"): an Id whose latest line has no members although an earlier line had
 //!   them was settled by an older build. The members are restored on a new line; a `Committed` verdict is re-checked
 //!   against every member and becomes `Failed` with [`SETTLED_BY_OLDER_BUILD_TEXT`] (no code) when one is incomplete.
@@ -42,25 +32,25 @@ use crate::time::DateTimeUtc;
 
 /// C# `OperationJournal.SettledByOlderBuildText` (internal const): the English `Error` of a group line an older build
 /// settled as Committed although not every member is in place (ADR 0003 downgrade guard). Deliberately written WITHOUT an
-/// `ErrorCode`: a reconcile code after a Committed line is ignored by every reader (FA-01), and this verdict follows
+/// `ErrorCode`: a reconcile code after a Committed line is ignored by every reader, and this verdict follows
 /// exactly such a line. Persisted text: never change it (the journal format is byte-identical to C#).
 pub const SETTLED_BY_OLDER_BUILD_TEXT: &str = "This capture group was settled by an older PhotoReview build that only tracks its first file; not every file was found in its expected place.";
 
-/// What the reconcile needs from the journal. Implemented by `OperationJournal` (W3-01, in `journal.rs`: it needs the
+/// What the reconcile needs from the journal. Implemented by `OperationJournal` (in `journal.rs`: it needs the
 /// private fields and the gate). Tests use the real journal over `FakeFileSystem` (a fake journal would re-implement the
 /// very file rules under test).
 ///
-/// All methods are blocking. The journal gate is reentrant (W3-01 `ReentrantGate`, like C# `lock`), but `decide`
+/// All methods are blocking. The journal gate is reentrant (`ReentrantGate`, like C# `lock`), but `decide`
 /// callbacks never call back into the journal anyway.
 pub trait ReconcileJournal {
     /// The journal's file system (C# `_fileSystem`): every file check of the reconcile goes through it.
     fn file_system(&self) -> &dyn FileSystem;
     /// The journal's clock (C# `_clock`): the `TimestampUtc` of every outcome line. NOT the startup clock.
     fn clock(&self) -> &dyn Clock;
-    /// C# `LiveOperations` (Q-R27): an Id whose marker is live is executing somewhere and is never judged.
+    /// C# `LiveOperations`: an Id whose marker is live is executing somewhere and is never judged.
     fn live_operations(&self) -> &dyn LiveOperationRegistry;
-    /// P-331: the Recycle Bin asked before a single Recycle whose source is gone is confirmed. `None` (default) = no bin is
-    /// wired and the source being gone is trusted (C# R15 as is); an `Err` of the bin leaves the entry Prepared.
+    /// the Recycle Bin asked before a single Recycle whose source is gone is confirmed. `None` (default) = no bin is
+    /// wired and the source being gone is trusted; an `Err` of the bin leaves the entry Prepared.
     fn recycle_bin(&self) -> Option<&dyn RecycleBin> {
         None
     }
@@ -90,7 +80,7 @@ pub trait ReconcileJournal {
 /// `prepared_before_utc`: only Prepared entries whose `timestamp_utc.value` is strictly before it are judged (startup
 /// passes the moment it began, so this process's own in-flight actions are never judged). `None` judges every one.
 ///
-/// `diagnostics` receives the per-entry warnings C# writes to `FileLog.Default` (W3-01 passes its configured log, by
+/// `diagnostics` receives the per-entry warnings C# writes to `FileLog.Default` (the journal passes its configured log, by
 /// default `FileLog::default_instance()`):
 /// * `"Journal reconcile: skipped {id}: {message}"` when judging one Prepared entry panicked (C#: a file check threw);
 /// * `"Journal reconcile: skipped group repair of {id}: {message}"` when repairing one group panicked;
@@ -290,7 +280,7 @@ fn repair_one(
 /// Live -> nothing. Group (non-empty members): all members completed -> Committed, else Failed with
 /// `SourceStillExistsAfterRecovery` (Recycle) / `PendingUnconfirmed` (Move, Copy). Single Recycle: `file_exists(source)`
 /// -> Failed (`SourceStillExistsAfterRecovery`) else Committed. Single Move/Copy: `file_exists(source)` FIRST, then the
-/// destination stat only when `destination` is `Some` (C# `is not null`; W1-14 `try_parse` already turned a blank or
+/// destination stat only when `destination` is `Some` (C# `is not null`; `try_parse` already turned a blank or
 /// whitespace-only entry-level `Destination` into `None`, so `Some` is always a usable path here); Move =
 /// `!source_exists && recorded`, Copy = `recorded`; failure code `PendingUnconfirmed`. Each verdict goes through
 /// `try_reconcile_append(append_if_still_pending)`; `true` -> `Some(outcome)` (the caller appends it to its result).
@@ -299,14 +289,14 @@ fn reconcile_one(
     pending: &JournalEntry,
     diagnostics: &dyn Log,
 ) -> Option<JournalEntry> {
-    // Q-R27: skip before any (possibly slow) file check.
+    // skip before any (possibly slow) file check.
     if journal.live_operations().is_live(&pending.id) {
         return None;
     }
     let fs = journal.file_system();
     let outcome = match pending.group_members.as_deref() {
         Some(members) if !members.is_empty() => {
-            // C# #546: a Prepared group Recycle is judged like a single one (P-331), so the bin is asked.
+            // a Prepared group Recycle is judged like a single one, so the bin is asked.
             let all_completed = match all_group_members_completed(journal, pending, members, true) {
                 Ok(completed) => completed,
                 Err(error) => {
@@ -335,9 +325,9 @@ fn reconcile_one(
                         SOURCE_STILL_EXISTS_AFTER_RECOVERY,
                     )
                 } else {
-                    // P-331 (C# #540): the source being gone is not proof of a recycle (it can be deleted for good or
+                    // the source being gone is not proof of a recycle (it can be deleted for good or
                     // moved away), so the bin is asked too. Only an answer is a verdict; an error leaves the entry
-                    // Prepared (INV-5). C# #542: a Permanent entry (Q-R8: drive without a Recycle Bin) was deleted
+                    // Prepared. A Permanent entry (drive without a Recycle Bin) was deleted
                     // for good on purpose and is never in the bin, so "source gone" is its completed outcome.
                     let answer = if pending.permanent == Some(true) {
                         Ok(None)
@@ -393,8 +383,8 @@ fn reconcile_one(
     try_reconcile_append(|| append_if_still_pending(journal, &outcome), &outcome.id, diagnostics).then_some(outcome)
 }
 
-/// P-331: asks the wired Recycle Bin whether the recorded file is in it. `Ok(None)` = no bin is wired (the
-/// caller trusts "source gone", C# R15 as is); `Ok(Some(found))` = the bin answered; `Err` = it could not be asked.
+/// asks the wired Recycle Bin whether the recorded file is in it. `Ok(None)` = no bin is wired (the
+/// caller trusts "source gone"); `Ok(Some(found))` = the bin answered; `Err` = it could not be asked.
 fn recycled_item_in_bin(
     journal: &dyn ReconcileJournal,
     source: &str,
@@ -432,15 +422,15 @@ fn try_reconcile_append(append: impl FnOnce() -> io::Result<bool>, id: &str, dia
     }
 }
 
-/// C# `AppendIfStillPending` (FA-01 + Q-R27): through [`ReconcileJournal::append_if`], append `outcome` only when the RAW
-/// last line of its Id (no FA-01 skipping here) is `Prepared` and, checked after that read, the Id is not live.
+/// C# `AppendIfStillPending`: through [`ReconcileJournal::append_if`], append `outcome` only when the RAW
+/// last line of its Id is `Prepared` and, checked after that read, the Id is not live.
 fn append_if_still_pending(journal: &dyn ReconcileJournal, outcome: &JournalEntry) -> io::Result<bool> {
     journal.append_if(&outcome.id, &mut |lines: &[JournalEntry]| {
         let last = lines.last()?;
         if last.state != JournalState::Prepared {
             return None;
         }
-        // Q-R27: re-checked after the re-read (a retry that re-prepared this Id meanwhile is live already).
+        // re-checked after the re-read (a retry that re-prepared this Id meanwhile is live already).
         if journal.live_operations().is_live(&outcome.id) {
             return None;
         }
@@ -448,7 +438,7 @@ fn append_if_still_pending(journal: &dyn ReconcileJournal, outcome: &JournalEntr
     })
 }
 
-/// The effective latest line of ONE Id's lines (file order) under FA-01: the same fold as [`compute_latest_entries`]
+/// The effective latest line of ONE Id's lines (file order): the same fold as [`compute_latest_entries`]
 /// and C# `AppendIfLatestIs` (`current` advances unless the line is a stale reconcile verdict after `current`).
 fn effective_latest(lines: &[JournalEntry]) -> Option<&JournalEntry> {
     lines.iter().fold(None, |current, entry| {
@@ -472,15 +462,15 @@ fn append_if_latest_is(
     })
 }
 
-/// C# `IsRecordedDestination` (R01c): `destination` is `Some` and `types::matches_moved_destination(stat, size,
+/// C# `IsRecordedDestination`: `destination` is `Some` and `types::matches_moved_destination(stat, size,
 /// last_write_utc)` (exact size, write time within the 2 s FAT tolerance, inclusive).
 fn is_recorded_destination(destination: Option<FileStat>, size: i64, last_write_utc: DateTimeUtc) -> bool {
     destination.is_some_and(|stat| matches_moved_destination(&stat, size, last_write_utc))
 }
 
 /// C# `IsGroupMemberCompleted`. Recycle: not undo (`group.undo != Some(true)`) -> `!file_exists(member.source)` and,
-/// when `ask_recycle_bin` (#546) and neither the member nor the group is permanent, the wired bin holds it; undo ->
-/// `get_file_stat(member.source)` has EXACTLY `member.size` and `member.last_write_utc` ticks (no tolerance, R15).
+/// when `ask_recycle_bin` and neither the member nor the group is permanent, the wired bin holds it; undo ->
+/// `get_file_stat(member.source)` has EXACTLY `member.size` and `member.last_write_utc` ticks (no tolerance).
 /// Move/Copy: destination stat only when `member.destination` is not null/empty/whitespace (C# `IsNullOrWhiteSpace`),
 /// THEN `file_exists(member.source)`; Move = `!source_exists && recorded`, Copy = `recorded`.
 fn all_group_members_completed(
@@ -516,7 +506,7 @@ fn is_group_member_completed(
             let found = recycled_item_in_bin(journal, &member.source, member.size, member.last_write_utc.value)?;
             return Ok(found.unwrap_or(true));
         }
-        // R15: the recycled file ITSELF is back (exact size and write time), not merely some file at that path.
+        // the recycled file ITSELF is back (exact size and write time), not merely some file at that path.
         return Ok(fs.get_file_stat(source).is_some_and(|back| {
             matches!(i64::try_from(back.length), Ok(length) if length == member.size)
                 && back.last_write_utc == member.last_write_utc.value

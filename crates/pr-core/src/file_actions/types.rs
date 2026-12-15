@@ -1,21 +1,13 @@
 //! Port of `PhotoReview.Core/FileActions/{FileFingerprint,FileActionRequest,FileActionResult,
-//! CaptureGroupActionRequest,CaptureGroupActionResult,UndoResult,JournalGroupMember}.cs` (C# baseline e441d67a).
-//! `CopyCreationProof` and `SkippedEntry` already live in [`crate::abstractions`].
-//!
-//! These are plain data records. C# records have positional parameters with defaults; Rust has no defaults, so each
-//! record has a `new(..)` taking the parameters that have NO default in C#, filling the others with the C# default.
-//! Set the remaining fields afterwards (all fields are `pub`) or use struct-update syntax:
-//! `FileActionResult { rejected: true, ..FileActionResult::new(..) }`.
-//!
-//! Paths are `String`s like the C# `string` (they are journaled and compared as text). Equality is the C# record
-//! equality: every field, strings compared exactly (case-sensitive), which is what `#[derive(PartialEq)]` gives.
+//! CaptureGroupActionRequest,CaptureGroupActionResult,UndoResult,JournalGroupMember}.cs`. Plain data records: each has a
+//! `new(..)` taking the C# parameters without a default; other fields hold the C# default and are `pub`.
 
 use crate::abstractions::FileStat;
 use crate::catalog::types::CaptureGroup;
 use crate::model::FileOperationType;
 use crate::time::{DateTimeUtc, TICKS_PER_SECOND};
 
-// Defined by W1-14 (journal line format); re-exported here because C# kept it next to these records.
+// Re-exported here because C# kept it next to these records.
 pub use super::journal_line::{JournalEntry, JournalGroupMember};
 
 // FileFingerprint (C# `internal static class`)
@@ -24,7 +16,7 @@ pub use super::journal_line::{JournalEntry, JournalGroupMember};
 /// and NTFS fall well inside.
 pub const FINGERPRINT_TOLERANCE_TICKS: i64 = 2 * TICKS_PER_SECOND;
 
-/// `FileFingerprint.MatchesMovedDestination` (RV-D1, option A): identity check for a file that was MOVED to another
+/// `FileFingerprint.MatchesMovedDestination`: identity check for a file that was MOVED to another
 /// place and is compared there against the stamp the source had. The destination volume may store the last-write
 /// time with less precision, so equality of the write time is too strict.
 ///
@@ -37,7 +29,7 @@ pub fn matches_moved_destination(stat: &FileStat, size: i64, recorded_utc: DateT
     same_length && stat.last_write_utc.ticks().abs_diff(recorded_utc.ticks()) <= tolerance
 }
 
-/// A Move, Copy or Recycle of one file. `allow_permanent_delete` (Q-R8) is true only after the user enabled the
+/// A Move, Copy or Recycle of one file. `allow_permanent_delete` is true only after the user enabled the
 /// setting and confirmed: it lets Recycle delete permanently on a drive without a Recycle Bin (default false =
 /// refuse).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,14 +67,14 @@ pub struct FileActionResult {
     /// False when the journal line could not be written. Default TRUE.
     pub journal_persisted: bool,
     pub journal_error: Option<String>,
-    /// A Recycle that deleted the file permanently (Q-R8). Default false.
+    /// A Recycle that deleted the file permanently. Default false.
     pub permanently_deleted: bool,
-    /// F3: a FAILED Move whose source no longer exists on disk (e.g. the size differed after the move, so the result
+    /// A FAILED Move whose source no longer exists on disk (e.g. the size differed after the move, so the result
     /// is unverified). The file is at `destination_path`; the caller must not put `source` back into the review
     /// catalog. Always computed from the file system after the failure, never assumed; false for Copy/Recycle and
     /// successes. Default false.
     pub source_removed: bool,
-    /// FEAT-RENAME: source already has the requested exact spelling; no journal line was written.
+    /// Source already has the requested exact spelling; no journal line was written.
     pub no_change: bool,
 }
 
@@ -123,7 +115,7 @@ pub struct CaptureGroupActionRequest {
     pub operation: FileOperationType,
     pub destination: Option<String>,
     pub allow_permanent_delete: bool,
-    /// FEAT-RENAME: optional source-path to complete target-file-name map.
+    /// Optional source-path to complete target-file-name map.
     pub destination_file_names: Option<super::rename::PathKeyMap>,
 }
 
@@ -230,7 +222,7 @@ pub struct UndoResult {
     pub rejected: bool,
     /// Group undo: the paths that were restored. Default None.
     pub restored_paths: Option<Vec<String>>,
-    /// Rust-only (UI finding 101, no C# twin: C# drops it): why the Committed line of a successful undo could not be
+    /// Rust-only (no C# twin: C# drops it): why the Committed line of a successful undo could not be
     /// written. `None` (default) means it was written, or nothing had to be written.
     pub journal_error: Option<String>,
 }

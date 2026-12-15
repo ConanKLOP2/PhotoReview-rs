@@ -1,29 +1,11 @@
-//! W9-R3 ports the FEAT-RENAME stored-spelling delta from the C# source named below at 7eaee2a2.
-//! Port of `PhotoReview.Core/FileActions/RecoveryRetryService.cs` (C# baseline d92d6aae; PARITY F-18, INV-4, INV-6).
-//! Contract: `contracts/W3-06.md`.
+//! Port of `PhotoReview.Core/FileActions/RecoveryRetryService.cs`: re-runs a Failed (or Prepared) journal entry from the Recovery window
+//! (single Move/Copy, capture group, Delete group or the undo of one). Every retry takes the app's file-action gate, re-checks the files against the
+//! journaled fingerprint first, never overwrites or deletes a destination, and journals through a retry-mode [`JournalTransaction`] (superseded if another writer touched the Id).
 //!
-//! Re-runs a Failed (or Prepared) journal entry from the Recovery window: a single Move/Copy, or a capture group
-//! (Move/Copy members, a Delete = Recycle group, or the undo of a Delete group). Every retry:
-//!
-//! * takes the app's file-action gate like any other file action (INV-4, RV-C08) and refuses with
-//!   [`RecoveryRetryTexts::core_recovery_busy`] while it is held, before anything is read;
-//! * refuses an entry the user cancelled (`error_code == CancelledByUser`) unless the caller passes
-//!   `confirmed_finish_cancelled`;
-//! * re-checks the files against the journaled fingerprint before journaling anything, then journals `Prepared` under
-//!   the SAME Id, mutates, verifies and journals `Committed` or `Failed` through a retry-mode [`JournalTransaction`]
-//!   (P02: the Prepared/Failed appends are conditional on nobody else having written that Id since the snapshot;
-//!   otherwise the result is `superseded` and nothing is appended);
-//! * never overwrites or deletes a destination (create-new copy, RV-C03 / R01a), never deletes permanently unless the
-//!   member was journaled Permanent AND the setting is on now AND the drive still has no bin (Q-R8), and checks the
-//!   Recycle Bin capacity of the members still pending (F-WIN-2).
-//!
-//! Threading (R0003): C# `RetryMoveOrCopyAsync` hops to the thread pool for the mutation (CORE-06). Here the call is
-//! blocking; the caller (Recovery presenter, App wave W8) runs it on the file-action lane, never on the UI thread.
-//! The C# `await Task.Run(..., ct)` hand-off becomes ONE explicit `cancel.check()?` at the same point (see
-//! [`RecoveryRetryService::retry_move_or_copy`]).
-//!
-//! The order and count of file-system calls is the C# one (contract "Semantics"): one stat per C# `GetFileStat`, no
-//! caching across steps.
+//! * Permanent deletion only when the member was journaled Permanent AND the setting is on now AND the drive still has no bin; the Recycle Bin capacity of
+//!   the members still pending is checked.
+//! * The call is blocking (R0003): the caller runs it on the file-action lane. The C# `await Task.Run(..., ct)` hand-off becomes ONE explicit `cancel.check()?`
+//!   (see [`RecoveryRetryService::retry_move_or_copy`]). The order and count of file-system calls is the C# one: one stat per C# `GetFileStat`, no caching.
 
 use std::fmt;
 use std::io;
@@ -66,7 +48,7 @@ pub type AllowPermanentDelete = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// C# `RecoveryRetryResult` (positional record with three defaulted members).
 ///
-/// * `superseded` (P02): the retried entry was already handled by another PhotoReview window (another process sharing
+/// * `superseded`: the retried entry was already handled by another PhotoReview window (another process sharing
 ///   the journal appended a newer record for its Id, or is executing it right now). Nothing was mutated or journaled by
 ///   this retry; the caller drops/refreshes its snapshot (like `DismissOutcome::skipped`).
 /// * `journal_persisted == false`: the outcome line could not be appended; `journal_error` holds that append's message.
@@ -114,10 +96,10 @@ impl RecoveryRetryResult {
 
 /// The localized strings the retry needs. C# reads them from the ambient `Tr.*` (`Localizer.Current`); `pr-core`
 /// cannot see `pr-l10n`, so the App composition root passes an implementation over the real catalogs (same pattern as
-/// `settings::app_settings::SettingsTexts`, D13). [`EnglishRecoveryRetryTexts`] is the built-in English catalog.
+/// `settings::app_settings::SettingsTexts`). [`EnglishRecoveryRetryTexts`] is the built-in English catalog.
 ///
 /// The message of a coded error (`JournalCodedException(code)`) is NOT here: it comes from the journal's own
-/// `JournalTexts::localized` (W3-01), exactly like the coded errors the transaction raises.
+/// `JournalTexts::localized`, exactly like the coded errors the transaction raises.
 pub trait RecoveryRetryTexts: Send + Sync {
     /// `Tr.CoreRecoveryBusy` (`core.recovery.busy`).
     fn core_recovery_busy(&self) -> String;
@@ -238,7 +220,7 @@ pub struct RecoveryRetryService {
     clock: Arc<dyn Clock>,
     /// C# `IRecycleBin? recycleBin = null`: without it a Delete-group retry is refused (`only_move_copy` text).
     recycle_bin: Option<Arc<dyn RecycleBin>>,
-    /// C# `Func<bool>? allowPermanentDelete = null`: read at retry time; `None` = not allowed (Q-R8).
+    /// C# `Func<bool>? allowPermanentDelete = null`: read at retry time; `None` = not allowed.
     allow_permanent_delete: Option<AllowPermanentDelete>,
     /// C# `FileActionService? fileActionGate = null` (only `TryBegin`/`End` are used): `None` = no gate (tests).
     file_action_gate: Option<Arc<dyn FileActionGate>>,
@@ -284,13 +266,13 @@ impl RecoveryRetryService {
 
     /// C# `allowPermanentDelete` argument: called at retry time, exactly once per Delete-group (non-undo) retry that
     /// reaches the permanent-delete rule, BEFORE looking for a Permanent member (C# `?.Invoke()` is the third operand
-    /// of an `&&` chain; contract semantics G6). Never called for Move/Copy groups, undo groups or single entries.
+    /// of an `&&` chain). Never called for Move/Copy groups, undo groups or single entries.
     pub fn with_allow_permanent_delete(mut self, allow_permanent_delete: AllowPermanentDelete) -> Self {
         self.allow_permanent_delete = Some(allow_permanent_delete);
         self
     }
 
-    /// C# `fileActionGate` argument (RV-C08): the app's INV-4 gate (W3-04 implements [`FileActionGate`] for
+    /// C# `fileActionGate` argument: the app's file-action gate (`FileActionService` implements [`FileActionGate`] for
     /// `FileActionService`).
     pub fn with_file_action_gate(mut self, gate: Arc<dyn FileActionGate>) -> Self {
         self.file_action_gate = Some(gate);
@@ -299,7 +281,7 @@ impl RecoveryRetryService {
 
     /// C# `RetryMoveOrCopyAsync(failed, confirmedFinishCancelled, ct)`. Blocking (R0003).
     ///
-    /// Order (contract semantics E): gate (`try_begin`; refused => busy result, NOTHING read or journaled, the gate
+    /// Order: gate (`try_begin`; refused => busy result, NOTHING read or journaled, the gate
     /// is NOT released because this call does not own it); then `Self::retry_core`; the gate taken here is released
     /// on every path (the `GateToken` drops, also on `Err` and on panic).
     ///
@@ -313,7 +295,7 @@ impl RecoveryRetryService {
         confirmed_finish_cancelled: bool,
         cancel: &CancelToken,
     ) -> Result<RecoveryRetryResult, Canceled> {
-        // RV-C08 (INV-4): refused before anything is read or journaled; the gate is not ours, so it is not released.
+        // refused before anything is read or journaled; the gate is not ours, so it is not released.
         let _guard = match &self.file_action_gate {
             Some(gate) => {
                 let Some(token) = gate.try_begin() else {
@@ -466,7 +448,7 @@ impl RecoveryRetryService {
             Err(err) => return Ok(RecoveryRetryResult::new(false, err.to_string(), None)),
         }
 
-        // F-WIN-2: a volume's bin must hold its pending members TOGETHER, not just each one alone.
+        // a volume's bin must hold its pending members TOGETHER, not just each one alone.
         if let (true, false, Some(bin)) = (is_recycle, is_undo, recycle_bin) {
             let members: Vec<JournalGroupMember> = pending.iter().map(|item| item.member.clone()).collect();
             if let Some(overflow) = errors::first_overflow(bin, &members) {
@@ -609,7 +591,7 @@ impl RecoveryRetryService {
                     return Err(Self::plain_error(texts.core_recovery_only_move_copy()));
                 };
                 if is_undo {
-                    // R15: this member was Missing at the pre-check (it is in the bin). Whatever sits at its path now
+                    // this member was Missing at the pre-check (it is in the bin). Whatever sits at its path now
                     // is not the recycled file: never count it as restored, never ask the shell to replace it.
                     if fs.file_exists(source) {
                         return Err(Self::plain_error(texts.core_undo_recycle_target_exists(name)));
@@ -618,7 +600,7 @@ impl RecoveryRetryService {
                         return Err(Self::plain_error(texts.core_recovery_source_changed()));
                     }
                     // DIVERGENCE: a negative journaled size (hand-edited journal) cannot be passed to the bin (`u64`);
-                    // it counts as "restore failed" without asking the bin (contract open question 4).
+                    // it counts as "restore failed" without asking the bin.
                     let restored = match u64::try_from(member.size) {
                         Ok(size) => bin.try_restore(source, size, member.last_write_utc.value)?,
                         Err(_) => false,
@@ -627,7 +609,7 @@ impl RecoveryRetryService {
                         return Err(Self::plain_error(texts.core_undo_recycle_restore_failed(name)));
                     }
                 } else {
-                    // D1 (C# #534; H1/G25, ST-INVMAP): the pre-check ran before the
+                    // the pre-check ran before the
                     // Prepared line, so re-stat right before the mutation (like the Move/Copy branch); a file replaced
                     // or gone since is never recycled or deleted for good under the old fingerprint.
                     let unchanged = self
@@ -637,7 +619,7 @@ impl RecoveryRetryService {
                         return Err(Self::plain_error(texts.core_recovery_source_changed()));
                     }
                     if member.permanent {
-                        // Q-R8: only on a drive that still has no bin.
+                        // only on a drive that still has no bin.
                         if bin.can_recycle(source) {
                             return Err(Self::plain_error(texts.core_recovery_source_changed()));
                         }
@@ -697,7 +679,7 @@ impl RecoveryRetryService {
 
     /// C# `ExecuteRetry` (single Move/Copy): live check, transaction, outcome mapping.
     fn execute_retry(&self, failed: &JournalEntry, prepared: JournalEntry) -> RecoveryRetryResult {
-        // P02 / Q-R27: another process is executing this Id right now.
+        // another process is executing this Id right now.
         if self.journal.live_operations().is_live(&failed.id) {
             return self.already_handled();
         }
@@ -728,7 +710,7 @@ impl RecoveryRetryService {
         }
     }
 
-    /// The body of the C# single `try` block: `TryBegin` (`Ok(false)` = superseded), R17 re-stat, create folder,
+    /// The body of the C# single `try` block: `TryBegin` (`Ok(false)` = superseded), re-stat, create folder,
     /// mutate, verify.
     fn run_single(
         &self,
@@ -741,7 +723,7 @@ impl RecoveryRetryService {
         }
         let fs = &*self.file_system;
         let source = failed.source.as_str();
-        // R17: a different file may have taken the source path since the pre-checks. `prepared` carries the stat the
+        // a different file may have taken the source path since the pre-checks. `prepared` carries the stat the
         // pre-check read, so a replacement is never moved/copied under the old operation.
         let prepared = tx.prepared();
         let unchanged = CaseOnlyRename::stat_as(fs, source, failed.destination.as_deref())?
@@ -766,7 +748,7 @@ impl RecoveryRetryService {
         Ok(true)
     }
 
-    /// SEC-01 again at retry time (SECURITY-REVIEW-2026-12-03 `files-4`; C# does not repeat it): a subfolder of the photo
+    /// The destination-containment check again at retry time (C# does not repeat it): a subfolder of the photo
     /// folder may have been swapped for a junction / symlink since the first run. The journal holds only the joined path, so
     /// "relative destination" is read off it: a destination whose folder is textually inside the source's folder must still
     /// resolve inside it, else the same coded error as the normal action (`DestinationOutsideSource`). Any other destination
@@ -787,7 +769,7 @@ impl RecoveryRetryService {
         }
     }
 
-    /// C# `CopyNewOrKeepLeftover` (RV-C03, R01a): `try_copy_new` returning `false` => an `io::Error` whose message is
+    /// C# `CopyNewOrKeepLeftover`: `try_copy_new` returning `false` => an `io::Error` whose message is
     /// `core_recovery_destination_exists`; an `Err` from the copy propagates unchanged. NEVER deletes the destination.
     fn copy_new_or_keep_leftover(&self, source: &str, destination: &str) -> io::Result<()> {
         if self
@@ -800,7 +782,7 @@ impl RecoveryRetryService {
         }
     }
 
-    /// C# `IsRestoredFile` (R15/R18): a stat of `member.source` exists and matches the member's fingerprint
+    /// C# `IsRestoredFile`: a stat of `member.source` exists and matches the member's fingerprint
     /// ([`same_fingerprint`]). `Err` = the stat seam failed (C#: `GetFileStat` threw inside the loop => failure).
     fn is_restored_file(&self, member: &JournalGroupMember) -> io::Result<bool> {
         Ok(self
@@ -808,8 +790,8 @@ impl RecoveryRetryService {
             .is_some_and(|stat| same_fingerprint(&stat, member.size, &member.last_write_utc)))
     }
 
-    /// Every stat of this unit goes through here (C# `_fileSystem.GetFileStat(path)`, which may THROW). With the W3-07
-    /// seam (decided: P-12, option A): `self.file_system.try_get_file_stat(Path::new(path))`. Exactly one file-system
+    /// Every stat of this unit goes through here (C# `_fileSystem.GetFileStat(path)`, which may THROW). With the
+    /// seam `self.file_system.try_get_file_stat(Path::new(path))`. Exactly one file-system
     /// stat call per invocation.
     fn stat(&self, path: &str) -> io::Result<Option<FileStat>> {
         self.file_system.try_get_file_stat(Path::new(path))
@@ -849,7 +831,7 @@ impl RecoveryRetryService {
     }
 
     /// C# `ex.Message` of a failure: [`OPERATION_CANCELED_MESSAGE`] when `err` carries a [`Canceled`] (look through
-    /// `io::Error::get_ref`), otherwise `err.to_string()` (D5: free text).
+    /// `io::Error::get_ref`), otherwise `err.to_string()` (free text).
     fn failure_message(err: &io::Error) -> String {
         if err
             .get_ref()
@@ -901,7 +883,7 @@ pub fn same_fingerprint(stat: &FileStat, size: i64, recorded: &JournalDateTime) 
 }
 
 /// C# `string.IsNullOrWhiteSpace(value)` (`char::is_whitespace` = .NET `char.IsWhiteSpace` for every BMP char;
-/// the W3-07 contract uses the same rule).
+/// the same rule is used elsewhere).
 pub fn is_null_or_white_space(value: Option<&str>) -> bool {
     value.is_none_or(|value| value.chars().all(char::is_whitespace))
 }

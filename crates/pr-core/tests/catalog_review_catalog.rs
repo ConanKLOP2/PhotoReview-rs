@@ -5,7 +5,7 @@
 //!
 //! Dropped (nothing to port in Rust): `Reset_PathsEnumerationThrows_KeepsPreviousState` and
 //! `Reset_EntriesEnumerationThrows_KeepsPreviousState` (lazy-enumerable exception safety: `reset` takes a `Vec`);
-//! `CatalogEntry_InvalidPath_ThrowsArgumentException` and `CatalogEntry_ValidPath_InitializesCorrectly` are W1-07 tests.
+//! `CatalogEntry_InvalidPath_ThrowsArgumentException` and `CatalogEntry_ValidPath_InitializesCorrectly` are tests of the catalog entry type.
 
 use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -64,8 +64,7 @@ fn pair_catalog(mode: RawPairMode) -> ReviewCatalog {
 
 #[test]
 fn restore_members_group_with_non_restorable_missing_member_does_not_reform() {
-    // Kills the mutant dropping `is_restorable_image(member, true)` in try_reform_group
-    // (C# TryReformGroup requires a missing listed member to be a restorable image).
+    // C# TryReformGroup requires a missing listed member to be a restorable image).
     let mut c = ReviewCatalog::new();
     reset_entries(&mut c, &["C:\\photos\\p.cr2"], RawPairMode::PreferJpeg);
     let group = group2("C:\\photos\\a.txt", "C:\\photos\\p.cr2");
@@ -78,8 +77,7 @@ fn restore_members_group_with_non_restorable_missing_member_does_not_reform() {
 
 #[test]
 fn restore_members_explicit_group_not_added_still_pairs_the_rest_of_the_members() {
-    // Kills the mutant filtering `rest` by `!group.image_paths().is_empty()` instead of
-    // "explicit group was actually added" (C# RestoreMembers pairs `unique` when the explicit group was not added).
+    // C# RestoreMembers pairs `unique` when the explicit group was not added).
     let mut c = ReviewCatalog::new();
     reset_entries(&mut c, &[], RawPairMode::PreferJpeg);
     let group = group2("C:\\photos\\a.jpg", "C:\\photos\\a.cr2");
@@ -375,7 +373,7 @@ fn remove_middle_and_last_calculates_next_index_correctly() {
 
 #[test]
 fn remove_entry_before_current_keeps_same_current_path() {
-    // C#: ReviewCatalogTests.Remove_EntryBeforeCurrent_KeepsSameCurrentPath (RV-C09)
+    // C#: ReviewCatalogTests.Remove_EntryBeforeCurrent_KeepsSameCurrentPath
     let mut c = ReviewCatalog::new();
     reset_paths(&mut c, &["img1.jpg", "img2.jpg", "img3.jpg", "img4.jpg"]);
     c.set_current(2);
@@ -463,7 +461,7 @@ fn paths_taken_before_a_change_is_not_mutated_by_it() {
 
 #[test]
 fn remove_paths_non_current_keeps_current_by_path() {
-    // C#: ReviewCatalogTests.RemovePaths_NonCurrent_KeepsCurrentByPath (AR16)
+    // C#: ReviewCatalogTests.RemovePaths_NonCurrent_KeepsCurrentByPath
     let mut c = ReviewCatalog::new();
     reset_paths(&mut c, &["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"]);
     c.set_current(2);
@@ -988,7 +986,7 @@ fn reset_skips_null_and_blank() {
     // C#: ReviewCatalogRobustnessTests.Reset_SkipsNullAndBlank
     // Null entries do not exist in Rust and a `CatalogEntry` cannot hold a blank path, so only the blank-string half
     // remains: the test-support helper drops blank strings before constructing entries, and `CatalogEntry::new` itself
-    // rejects them (W1-07).
+    // rejects them.
     let mut c = ReviewCatalog::new();
     reset_paths(&mut c, &["", "  ", "C:\\a.jpg"]);
     assert_eq!(paths_vec(&c), s(&["C:\\a.jpg"]));

@@ -545,7 +545,7 @@ impl Shared {
         let completion = match started {
             Ok(completion) => completion,
             Err(error) => {
-                // D-07: the worker's own guard never ran, so release the lock here or every later write blocks on it
+                // The worker's own guard never ran, so release the lock here or every later write blocks on it
                 // forever; the state goes back for the next flush.
                 self.write_lock.release();
                 self.log_error(
@@ -614,7 +614,7 @@ impl Shared {
     }
 
     /// C# `WaitForInFlightWrites`: the timer thread may have drained the pending states and not written them yet, so
-    /// `flush` saw an empty batch: wait (bounded) for it so the process does not exit under the last write (R2-A-04).
+    /// `flush` saw an empty batch: wait (bounded) for it so the process does not exit under the last write.
     fn wait_for_in_flight(&self, timeout: Duration) {
         let hook = self.hooks().before_shutdown_wait.clone();
         let mut gate = self.gate();

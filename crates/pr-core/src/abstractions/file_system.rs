@@ -22,7 +22,7 @@ pub struct FileStat {
 pub trait ReadSeek: Read + Seek + Send {}
 impl<T: Read + Seek + Send> ReadSeek for T {}
 
-/// The stream [`FileSystem::open_append`] returns (C# `Stream` from `OpenAppend`). Decision P-11 (D26(a)): the journal's
+/// The stream [`FileSystem::open_append`] returns (C# `Stream` from `OpenAppend`). The journal's
 /// PowerLossSafe mode asks it for the real file behind it, the Rust image of C# `stream is FileStream fs`, and flushes
 /// that file to disk (`FlushFileBuffers`); any other stream gets a plain [`Write::flush`].
 pub trait AppendStream: Write + Send {
@@ -88,7 +88,7 @@ impl CopyCreationProof {
 /// The file-system operations PhotoReview needs.
 pub trait FileSystem: Send + Sync {
     fn file_exists(&self, path: &Path) -> bool;
-    /// FEAT-RENAME (C# default interface member `GetStoredFileNames`): the file names STORED on disk (exact letter case) in
+    /// (C# default interface member `GetStoredFileNames`): the file names STORED on disk (exact letter case) in
     /// the folder of `path` that equal its name ignoring case. Usually 0 or 1 entries; 2 = two different files in a
     /// case-sensitive folder. `file_exists` ignores case, so only this listing tells `a.jpg` from `A.jpg`. The default
     /// body is the C# one (folder listing filtered by the name), so existing implementations need no change.
@@ -113,7 +113,7 @@ pub trait FileSystem: Send + Sync {
     /// `None` when the file does not exist (or cannot be stat'ed).
     fn get_file_stat(&self, path: &Path) -> Option<FileStat>;
 
-    /// The stat that can fail (decision P-12, D26(b); C# `GetFileStat` THROWS when a path cannot be inspected):
+    /// The stat that can fail (C# `GetFileStat` THROWS when a path cannot be inspected):
     /// `Ok(Some)` = a file, `Ok(None)` = nothing there (missing, a directory, an unreachable folder or host, a name the
     /// OS rejects), `Err` = the path cannot be inspected: blank or malformed path (`InvalidInput`), access denied
     /// (`PermissionDenied`), a sharing/lock violation or another I/O failure. Recovery maps `Err` to "cannot tell" and
@@ -158,7 +158,7 @@ pub trait FileSystem: Send + Sync {
     /// Read with share ReadWrite | Delete and SequentialScan (INV-8). C# default buffer: 64 KiB.
     fn open_read_shared(&self, path: &Path, buffer_size: usize) -> io::Result<Box<dyn ReadSeek>>;
     /// Append; `durable` adds write-through (ADR 0007: false = "fast" mode, data reaches only the OS cache on flush).
-    /// The stream exposes the real file through [`AppendStream::as_file_mut`] when there is one (P-11).
+    /// The stream exposes the real file through [`AppendStream::as_file_mut`] when there is one.
     fn open_append(&self, path: &Path, durable: bool) -> io::Result<Box<dyn AppendStream>>;
     /// Atomic replace through a temp file. `durable`: write-through + flush to disk (Settings); false: still atomic,
     /// no fsync (Session, ADR 0007 §2). C# default: durable.
@@ -167,7 +167,7 @@ pub trait FileSystem: Send + Sync {
     /// Files directly in `directory` matching a .NET search pattern (`*`, `?`; C# default `"*"`).
     fn enumerate_files(&self, directory: &Path, pattern: &str) -> io::Result<Vec<PathBuf>>;
 
-    /// Fast listing for opening a folder (AR16): files passing `include` with their stat, no readability probe.
+    /// Fast listing for opening a folder: files passing `include` with their stat, no readability probe.
     /// A listing error after the first entry is reported through `on_skipped`
     /// ([`SkippedKind::ListingInterrupted`]) and the part already read is kept; an error before the first entry is
     /// returned (ADR 0007 §3). Default (in-memory fakes): enumerate + stat each, then filter.
@@ -232,7 +232,7 @@ pub trait FileSystem: Send + Sync {
         false
     }
 
-    /// SEC-01: absolute path after resolving every existing reparse point (symlink/junction) along it, including the
+    /// absolute path after resolving every existing reparse point (symlink/junction) along it, including the
     /// last segment. Segments that do not exist are kept as they are. Default (fakes without reparse points): the
     /// absolute path unchanged.
     fn resolve_real_path(&self, path: &Path) -> io::Result<PathBuf> {

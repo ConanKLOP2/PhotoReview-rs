@@ -1,17 +1,10 @@
-//! Port of `PhotoReview.Core/Diagnostics/FileLog.cs` (C# baseline d92d6aae).
+//! Port of `PhotoReview.Core/Diagnostics/FileLog.cs`.
 //!
-//! Thread-safe, file-backed [`Log`] with an asynchronous writer thread, a bounded queue (10 000 entries, oldest dropped),
-//! size-based rotation (one backup `app.1.log`, 10 MiB) and a bounded, non-spinning `flush`. INV-10: DISABLED BY DEFAULT and
-//! then it does nothing at all: no thread, no directory, no file. Log lines are machine-read: invariant culture, UTF-8
-//! without BOM, lines end with CRLF (what `StreamWriter.WriteLine` writes on Windows).
-//!
-//! Line: `yyyy-MM-dd HH:mm:ss.fff [LEVEL] [T<thread number>] <message>` and, when an error is attached, `\n` + the error
-//! text. The timestamp is LOCAL time (C# `DateTime.Now`) truncated, not rounded, to milliseconds.
-//!
-//! Mapping from C# (docs/adr/R0003-concurrency.md): no kernel wait handles exist in Rust, so the C# handle-lifetime
-//! machinery (`HandlesReleased`, deferred `ReleaseHandles`, `ObjectDisposedException` guards) is not ported; its
-//! observable rules are: every method is a safe no-op after `dispose`, `dispose` never blocks longer than the shared
-//! 2 s budget even when the writer is stuck, and enabling a disposed log starts nothing.
+//! Thread-safe file-backed [`Log`]: async writer thread, bounded queue (10 000 entries, oldest dropped), size rotation (one
+//! backup `app.1.log`, 10 MiB), bounded `flush`. INV-10: disabled by default, then it does nothing (no thread, directory or file).
+//! Lines are `yyyy-MM-dd HH:mm:ss.fff [LEVEL] [T<n>] <message>` in LOCAL time (truncated to ms), invariant culture, UTF-8 without BOM, CRLF.
+//! No C# handle-lifetime machinery (docs/adr/R0003-concurrency.md); every method is a no-op after `dispose`, which never blocks
+//! beyond the shared 2 s budget, and enabling a disposed log starts nothing.
 
 use std::collections::VecDeque;
 use std::error::Error;

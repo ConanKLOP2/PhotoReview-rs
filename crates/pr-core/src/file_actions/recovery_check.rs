@@ -1,20 +1,7 @@
-//! W9-R3 ports the FEAT-RENAME stored-spelling delta from the C# source named below at 7eaee2a2.
-//! Port of `PhotoReview.Core/FileActions/RecoveryFileCheck.cs` (C# baseline d92d6aae; the verdict table of the C#
-//! `docs/architecture.md`, "Recovery check"; PARITY F-17, W-04).
-//!
-//! Read-only "is this journal entry still valid?" check for the Recovery window. It only calls
-//! [`FileSystem::directory_exists`] / [`FileSystem::try_get_file_stat`] (P-12): it never moves, writes or deletes and never touches
-//! the (append-only) journal. A path that cannot be inspected is [`RecoveryPathStatus::Unreadable`].
-//!
-//! * Path status: `Missing` = no file; `Changed` = size differs from the journal (the SOURCE also when its last-write
-//!   differs); `Exists` otherwise. The destination last-write is never compared (copies across volumes re-stamp it).
-//! * Verdict for Move/Copy in Prepared/Failed state (S = source, D = destination): see [`RecoveryFileCheck::decide`].
-//! * Capture groups (`group_members` non-empty): each member is checked as a single entry and the verdicts are folded
-//!   by the rules of `aggregate_group_verdict`; an UNDO of a Recycle group is judged per member by whether the file is
-//!   back at its original path.
-//!
-//! Types mirror the C# records; the Recovery presenter (App wave) builds [`RecoveryPathCheck`] /
-//! [`RecoveryCheckResult`] by hand in its tests, so every field is `pub`.
+//! Port of `PhotoReview.Core/FileActions/RecoveryFileCheck.cs`: the read-only "is this journal entry still valid?" check for the Recovery window.
+//! It never moves, writes or deletes and never touches the (append-only) journal; a path that cannot be inspected is [`RecoveryPathStatus::Unreadable`].
+//! `Missing` = no file; `Changed` = size differs (the SOURCE also when last-write differs); the destination last-write is never compared (copies across volumes re-stamp it).
+//! Capture groups: each member is checked as a single entry and folded by `aggregate_group_verdict`. Types mirror the C# records, so every field is `pub`.
 
 use std::fmt;
 use std::path::Path;
@@ -53,7 +40,7 @@ pub enum RecoveryVerdict {
     Unknown,
     RecycleUnverifiable,
     NotRecycled,
-    /// Q-R8: a Recycle that deleted the file permanently (drive without a Recycle Bin); it cannot be restored.
+    /// a Recycle that deleted the file permanently (drive without a Recycle Bin); it cannot be restored.
     PermanentlyDeleted,
     /// A Delete of a capture group where some files were deleted permanently and the others went to the Recycle Bin:
     /// only part of the capture is unrecoverable.
@@ -357,7 +344,7 @@ impl RecoveryFileCheck {
             }
             folder_exists = self.file_system.directory_exists(Path::new(&folder));
         }
-        // P-12 (option A): no blank/NUL pre-check on `path`; the seam reports such a path as `Err` after counting the
+        // no blank/NUL pre-check on `path`; the seam reports such a path as `Err` after counting the
         // stat, like the C# proxies.
         let stat = match CaseOnlyRename::stat_as(self.file_system.as_ref(), path, twin) {
             Err(_) => return RecoveryPathCheck::new(path, RecoveryPathStatus::Unreadable, None, None, folder_exists),
@@ -465,10 +452,8 @@ fn is_null_or_white_space(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    //! P-393b: exhaustive truth-table proof that `aggregate_group_verdict` needs no separate "undo Move" rule (the later
-    //! "all of {AlreadyDone, CanRetry} and contains CanRetry" rule returns the same `CanRetry` for it). The reference
-    //! below restates the documented rules independently; the flag `with_undo_move_rule` switches the old rule on so the
-    //! test shows both forms agree, and the production function must equal the form without it.
+    //! Exhaustive truth-table proof that `aggregate_group_verdict` needs no separate "undo Move" rule: the later
+    //! "all of {AlreadyDone, CanRetry} and contains CanRetry" rule gives the same `CanRetry`.
     use super::*;
     use crate::file_actions::journal_line::JournalDateTime;
 

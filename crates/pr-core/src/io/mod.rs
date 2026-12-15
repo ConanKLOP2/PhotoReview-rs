@@ -1,4 +1,4 @@
-//! Physical file system and I/O helpers (W2-14, W2-15).
+//! Physical file system and I/O helpers.
 
 pub mod counting;
 pub mod journal_compaction_files;

@@ -509,7 +509,7 @@ fn normalize_path_strips_the_extended_prefix_only_from_drive_letter_paths() {
 
 // C#: CatalogMutationGapTests.ExplorerSnapshotValidator_NullSnapshot_IsAnIncompleteSnapshotNotACrash and
 // ..._NullScannedFiles_IsAnIncompleteSnapshotNotACrash: no Rust twin (`&ExplorerViewSnapshot` and `&[String]` are
-// non-optional); the contract documents this as a non-port.
+// non-optional).
 
 // C# tests/PhotoReview.App.Tests/CacheExplorerRegressionTests.cs
 

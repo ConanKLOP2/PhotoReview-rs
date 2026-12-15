@@ -1,25 +1,11 @@
-//! Port of `PhotoReview.Core/FileActions/JournalCompactionPlan.cs` (C# baseline d92d6aae, 126 lines): the pure
-//! selection step of journal compaction (`OperationJournal::try_compact`, W3-01). Which lines of a journal snapshot can be
-//! dropped without changing what ANY reader of the journal observes. No I/O. Contract: `contracts/W3-02.md`.
+//! Port of `PhotoReview.Core/FileActions/JournalCompactionPlan.cs`: the pure selection step of journal compaction
+//! (`OperationJournal::try_compact`). Decides which journal lines can be dropped without changing what ANY reader observes. No I/O.
 //!
-//! **Rule.** A line is dropped only when it is (a) blank, or (b) a recognized entry
-//! ([`journal_line::try_parse_utf8`]) of an Id whose effective latest entry L (latest-entry resolution with the FA-01
-//! rule, [`is_stale_reconcile_after_committed`]) is Committed or Dismissed, that lies strictly BEFORE L, that is
-//! not one of the last [`STARTUP_COMMITTED_MOVE_LIMIT`] committed-Move lines the tail reader returns, and that is not the
-//! Id's group-repair evidence line (W2-FA-04). Everything else is kept byte for byte in its original order: every entry
-//! of an Id that is still Prepared or Failed, L itself and every line of its Id after L, and every line this build cannot
-//! parse (malformed, an enum value from a newer build, a quarantined group line).
-//!
-//! **Why readers cannot tell** (C# doc comment, summarized): only entries before a Committed/Dismissed L of the same Id
-//! disappear; L is always assigned when read (FA-01 only ever skips a Failed), the last line of an Id is unchanged,
-//! `AppendIfUnchangedSince` answers the same because L can never equal a Prepared entry, the 200-line committed-Move
-//! window of `ReadCommittedMoves` is kept, and the downgrade repair's evidence line is kept.
-//!
-//! The kept bytes are the ORIGINAL bytes of each kept line including its own terminator (`\r\n`, `\n`, or none for a
-//! final partial line): the on-disk format is never re-serialized (AGENTS.md: journal format byte-identical to C#).
-//!
-//! The line predicates are `file_actions::journal_rules`, ONE copy shared with
-//! the journal readers (`file_actions::journal`, W3-01): the plan must apply exactly the rules the readers apply.
+//! A line is dropped only when blank, or a recognized entry of an Id whose effective latest entry L (FA-01 rule,
+//! [`is_stale_reconcile_after_committed`]) is Committed or Dismissed, strictly BEFORE L, not one of the last
+//! [`STARTUP_COMMITTED_MOVE_LIMIT`] committed-Move lines the tail reader returns, and not the Id's group-repair evidence line.
+//! Everything else (incl. lines this build cannot parse) is kept byte for byte in order: the journal format is never re-serialized.
+//! The line predicates are the ONE copy in `file_actions::journal_rules`, shared with the journal readers.
 
 use std::collections::{HashMap, HashSet};
 
@@ -47,7 +33,7 @@ pub struct CompactionPlan {
 /// terminator is handled like any other line (its bytes are kept or dropped as a whole). An empty snapshot gives
 /// `CompactionPlan::default()`.
 ///
-/// Passes (all over the SAME line list; see contract W3-02 "Semantics notes" for the traps):
+/// Passes (all over the SAME line list):
 /// 1. Split at every `\n` (only `\n`; a line's length includes its `\n`). For each line, `content` =
 ///    [`line_content`]. `blank` = `content` trimmed of the bytes `b' '`, `b'\t'`, `b'\r'` at both ends is empty (ONLY
 ///    those three bytes: `\x0C`, `\x0B`, NBSP are not blank). The recognized entry is `None` when blank OR when `content`
@@ -59,7 +45,7 @@ pub struct CompactionPlan {
 ///    `try_parse_tail_committed_move`, stopping once [`STARTUP_COMMITTED_MOVE_LIMIT`] are collected. This uses the raw
 ///    `content`, NOT the recognized entry: a committed-Move line with an inner `\r` takes a window slot although it is
 ///    never droppable (golden `window-inner-cr-line-takes-a-slot`).
-/// 4. Evidence (W2-FA-04): for each Id, the index of its LAST recognized entry whose `group_members` is `Some(non-empty)`;
+/// 4. Evidence: for each Id, the index of its LAST recognized entry whose `group_members` is `Some(non-empty)`;
 ///    that index is evidence when the Id's latest entry has no members (`None` or `Some(empty)`) and is not Dismissed.
 /// 5. Line i is droppable when blank, or when it has a recognized entry whose Id's latest `(L_index, L)` has
 ///    `L.state` Committed or Dismissed, `i < L_index`, i is not in the window and not evidence. Unrecognized non-blank
@@ -109,7 +95,7 @@ pub fn build(snapshot: &[u8]) -> CompactionPlan {
         }
     }
 
-    // W2-FA-04: the LAST members-carrying line of an Id whose effective latest line carries no members (and is not
+    // The LAST members-carrying line of an Id whose effective latest line carries no members (and is not
     // Dismissed) is the downgrade repair's evidence: kept.
     let mut last_members_line: HashMap<&str, usize> = HashMap::new();
     for (i, entry) in entries.iter().enumerate() {
@@ -176,7 +162,7 @@ fn is_blank_content(content: &[u8]) -> bool {
 
 /// C# `JournalCompactionPlan.Content`: a line without its terminator, as both journal readers see it: strip ONE trailing
 /// `\n`, then ONE trailing `\r` (so `"x\r\r\n"` -> `"x\r"`, `"x\r"` without `\n` -> `"x"`). The same stripping as the
-/// W3-01 tail reader (`ParseCommittedMoves` splits at `\n`, then strips one `\r`).
+/// tail reader (`ParseCommittedMoves` splits at `\n`, then strips one `\r`).
 pub fn line_content(line: &[u8]) -> &[u8] {
     let line = line.strip_suffix(b"\n").unwrap_or(line);
     line.strip_suffix(b"\r").unwrap_or(line)

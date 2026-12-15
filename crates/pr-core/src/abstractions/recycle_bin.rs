@@ -13,13 +13,13 @@ pub trait RecycleBin: Send + Sync {
     fn send_to_recycle_bin(&self, path: &Path) -> io::Result<()>;
 
     /// True when `path` is on a volume that really has a Recycle Bin (local fixed drive). Removable, network, UNC
-    /// and unknown volumes return false and are refused by `send_to_recycle_bin` (R2-F-05). Default true (fakes).
+    /// and unknown volumes return false and are refused by `send_to_recycle_bin`. Default true (fakes).
     fn can_recycle(&self, path: &Path) -> bool {
         let _ = path;
         true
     }
 
-    /// Permanent delete (not restorable). Only after the user enabled "allow permanent delete" AND confirmed (Q-R8);
+    /// Permanent delete (not restorable). Only after the user enabled "allow permanent delete" AND confirmed;
     /// never for a path where [`can_recycle`](Self::can_recycle) is true. Default: unsupported.
     fn delete_permanently(&self, path: &Path) -> io::Result<()> {
         let _ = path;
@@ -29,7 +29,7 @@ pub trait RecycleBin: Send + Sync {
     /// Tries to restore `original_path` from the bin, matching the recorded size and last write time.
     /// `Ok(true)` = restored; `Ok(false)` = no matching item (not in the bin, other size/time, the original path is
     /// occupied again); `Err` = the bin could not be asked or the restore itself failed (C# `TryRestore` throwing a
-    /// COM/shell error). Decision P-13 (D26(c)): undo/recovery report the error's message instead of "could not
+    /// COM/shell error). Undo/recovery report the error's message instead of "could not
     /// restore", and a failure is never mistaken for "item not found" (INV-5).
     fn try_restore(
         &self,
@@ -38,7 +38,7 @@ pub trait RecycleBin: Send + Sync {
         expected_last_write_utc: DateTimeUtc,
     ) -> io::Result<bool>;
 
-    /// F-WIN-2: true only when the bin of `path`'s volume is known to accept `file_size` bytes. False when that bin
+    /// true only when the bin of `path`'s volume is known to accept `file_size` bytes. False when that bin
     /// is off, too small, or unreadable: the shell would then delete PERMANENTLY without asking, so the caller must
     /// refuse. Only asked when [`can_recycle`](Self::can_recycle) is true. Default true (fakes).
     fn fits_in_recycle_bin(&self, path: &Path, file_size: u64) -> bool {
@@ -46,7 +46,7 @@ pub trait RecycleBin: Send + Sync {
         true
     }
 
-    /// P-331: read-only question "is the file recorded as `original_path`, `expected_size` bytes, last written
+    /// read-only question "is the file recorded as `original_path`, `expected_size` bytes, last written
     /// `expected_last_write_utc`, in the Recycle Bin right now?" (the same metadata match as [`try_restore`](Self::try_restore),
     /// without restoring anything). `Ok(true)` = at least one such item; `Ok(false)` = none; `Err` = the bin could not be
     /// asked (INV-5: never mistaken for "not in the bin"). Default: `Unsupported`, so a bin that cannot answer never

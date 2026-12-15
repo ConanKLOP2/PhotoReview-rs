@@ -3,9 +3,7 @@
 //!
 //! HTTPS only, 10 s timeout, sends nothing about the user's photos or paths. The network sits behind
 //! [`HttpTransport`] (R0003: blocking, no async runtime); tests use a fake transport. The result types
-//! (`UpdateCheckResult`, `UpdateFailure`), `AppVersion` and `validate_update_url` are W1-10 (`updates::version`).
-//!
-//! Contract: `contracts/W2-18.md`.
+//! (`UpdateCheckResult`, `UpdateFailure`), `AppVersion` and `validate_update_url` live in `updates::version`.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,8 +11,8 @@ use std::time::Duration;
 use crate::sync::{CancelToken, Canceled};
 use crate::updates::version::{AppVersion, RELEASES_PAGE_URL, UpdateCheckResult, UpdateFailure, validate_update_url};
 
-/// The endpoint (C# `LatestReleaseUrl`). DIVERGENCE (DV-22, P-61): the Rust build's own repository
-/// ([`crate::updates::UPDATE_REPO`]), not the C# project's `ConanKLOP2/PhotoReview` (contracts/W2-18.md open question 2).
+/// The endpoint (C# `LatestReleaseUrl`). DIVERGENCE: the Rust build's own repository
+/// ([`crate::updates::UPDATE_REPO`]), not the C# project's `ConanKLOP2/PhotoReview`.
 pub const LATEST_RELEASE_URL: &str = concat!("https://api.github.com/repos/", update_repo!(), "/releases/latest");
 
 /// C# `DefaultTimeout`.
@@ -112,7 +110,7 @@ impl HttpResponse {
     }
 }
 
-/// The network. A real implementation lives in the platform layer (see the contract: the crate to add) and must:
+/// The network. A real implementation lives in the platform layer and must:
 /// follow redirects like `HttpClient` (up to 50), honour the system proxy and certificate store, enforce `timeout`
 /// over the WHOLE exchange (connect, headers and body reads) and stop promptly when `cancel` is canceled.
 pub trait HttpTransport: Send + Sync {

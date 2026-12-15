@@ -1,9 +1,9 @@
 //! Port of `PhotoReview.Core/Catalog/ImageSortService.cs` and `SiblingFolderService.cs` (C# baseline d92d6aae).
 //!
-//! * [`sort_entries`] / [`sort_paths`] / [`parse_sort_mode`]: the fallback folder sort (PARITY P-02, S-05). Name sorts
+//! * [`sort_entries`] / [`sort_paths`] / [`parse_sort_mode`]: the fallback folder sort. Name sorts
 //!   use [`crate::catalog::natural_cmp`]; size sorts use the file size, then the same name order. All sorts are STABLE
 //!   (LINQ `OrderBy`), `NameDescending` is the exact reverse of the ascending result (ties reversed too).
-//! * [`get_sorted_siblings`]: the sibling folders of the open folder in natural name order (PARITY K-05, K-06).
+//! * [`get_sorted_siblings`]: the sibling folders of the open folder in natural name order.
 //!
 //! C# `SiblingFolderService` calls `Directory.EnumerateDirectories` directly (it is on the architecture test's
 //! file-system-boundary allowlist, there is no `IFileSystem` seam), so the Rust port lists with `std::fs` too and keeps
@@ -90,20 +90,9 @@ fn sort_items<T: Clone>(
     sorted
 }
 
-/// `ImageSortService.SortEntries(entries, mode, naturalComparer)`.
-///
-/// `natural_comparer`: `None` = C# `null`, i.e. `ManagedNaturalComparer.Instance`. Result: a NEW list holding clones
-/// of the entries (metadata and capture group stay attached).
-/// * `Default`: the input order, duplicates included (a plain copy).
-/// * `NameDescending`: the ascending name sort, reversed.
-/// * `SizeDescending`: by `entry.length.unwrap_or(-1)` DESCENDING, then by file name ascending.
-/// * `SizeAscending`: by `entry.length.unwrap_or(-1)` ascending, then by file name ascending.
-/// * `Name` and `NameAscending` (the C# `_` arm): by file name ascending.
-///
-/// File name = [`crate::text::dotnet_path::get_file_name`] of the entry path, compared with the comparer (ties keep
-/// the input order). With `natural_comparer == None` compute each name's `build_natural_key` ONCE (C# `NameKey`) and
-/// compare with the three steps of `compare_natural` (key OrdinalIgnoreCase, name OrdinalIgnoreCase, name Ordinal);
-/// the result must equal what the generic path gives with a comparer that behaves like `ManagedNaturalComparer`.
+/// `ImageSortService.SortEntries(entries, mode, naturalComparer)`: a NEW list of clones (`None` comparer = C# `null`). `Default` keeps the input order; `Name*` sorts by file name
+/// (`NameDescending` = the ascending result reversed); `Size*` by `entry.length.unwrap_or(-1)` then file name. Ties keep the input order.
+/// With no comparer each `build_natural_key` is computed ONCE (C# `NameKey`); the result must equal the generic path with a `ManagedNaturalComparer`-like comparer.
 pub fn sort_entries(
     entries: &[CatalogEntry],
     mode: ImageSortMode,
@@ -118,13 +107,9 @@ pub fn sort_entries(
     )
 }
 
-/// `ImageSortService.Sort(files, mode, naturalComparer, log)` (the `ImageSortMode` overload): same orders as
-/// [`sort_entries`], but the size of each file comes from `file_system.get_file_stat(Path::new(path))`.
-/// A file whose stat is `None` (missing, a directory, unreadable) has size `-1` (sorts as the smallest) and is logged
-/// ONCE per call, in input order, with `log.error(&format!("Failed to read file size for {path}"), Some(&err))` where
-/// `err` is an `io::Error` of kind `NotFound` (C# logs the `FileNotFoundException`); `log == None` logs nothing.
-/// Sizes are read once per file, before sorting, only for the two size modes (never for `Default` or the name modes).
-/// `u64` sizes above `i64::MAX` saturate to `i64::MAX`.
+/// `ImageSortService.Sort(files, mode, naturalComparer, log)`: same orders as [`sort_entries`], sizes from `file_system.get_file_stat` (read once per file, only for the size modes).
+/// A file whose stat is `None` has size `-1` and is logged ONCE per call with `log.error("Failed to read file size for {path}", ...)` (kind `NotFound`); `log == None` logs nothing.
+/// `u64` sizes above `i64::MAX` saturate.
 pub fn sort_paths(
     files: &[String],
     mode: ImageSortMode,
@@ -147,13 +132,9 @@ pub fn sort_paths(
     sort_items(files, mode, natural_comparer, |path| path.as_str(), size_of)
 }
 
-/// The `string? mode` switch of `ImageSortService.Sort(files, mode: string?, ...)`: `mode?.ToUpperInvariant()`:
-/// `"SIZE"` or `"SIZEDESCENDING"` => `SizeDescending`; `"SIZEASCENDING"` => `SizeAscending`; `"DEFAULT"` => `Default`;
-/// `"NAMEASCENDING"` => `NameAscending`; `"NAMEDESCENDING"` => `NameDescending`; ANYTHING else (including `None`,
-/// `""`, `"Name"`, `"bogus"`) => `ImageSortMode::Name`. No trimming. QUIRK (verified with .NET 10): `ToUpperInvariant`
-/// maps U+017F LATIN SMALL LETTER LONG S to `S` (`"\u{17F}ize"` is `SIZE`) but leaves U+0131 DOTLESS I alone
-/// (`"s\u{131}ze"` is NOT `SIZE`, it falls to the default arm), and no other non-ASCII char uppercases to ASCII. Rust's
-/// `str::to_uppercase` would turn `ı` into `I` (wrong), so only U+017F and ASCII letters are upper-cased.
+/// The `string? mode` switch of `ImageSortService.Sort`: after `ToUpperInvariant`, `"SIZE"`/`"SIZEDESCENDING"`, `"SIZEASCENDING"`, `"DEFAULT"`, `"NAMEASCENDING"`, `"NAMEDESCENDING"`;
+/// anything else (including `None`) => `Name`; no trimming. QUIRK: U+017F maps to `S` but U+0131 does not, so only U+017F and ASCII letters are upper-cased
+/// (Rust `to_uppercase` would turn `ı` into `I`).
 pub fn parse_sort_mode(mode: Option<&str>) -> ImageSortMode {
     // `ToUpperInvariant` quirk: U+017F maps to `S`, U+0131 stays; nothing else becomes ASCII.
     let upper: String = mode
@@ -203,7 +184,7 @@ pub fn sort_sibling_folders(full_current: &str, listed: Vec<String>) -> Vec<Stri
 /// directly inside `parent`, skipping every entry whose attributes include Hidden (0x2) or System (0x4). Non-recursive.
 /// Directory symlinks and junctions count as directories (their attributes have the DIRECTORY bit). Any error from
 /// opening the listing or from reading an entry is returned (`IgnoreInaccessible = false` in C#).
-/// Intentional difference (ST-PATHLOSSY): a directory whose name holds an unpaired UTF-16 surrogate cannot be a `String`
+/// Intentional difference: a directory whose name holds an unpaired UTF-16 surrogate cannot be a `String`
 /// path, so it is left out instead of being returned as the lossy name of another folder.
 pub fn list_visible_directories(parent: &Path) -> io::Result<Vec<String>> {
     let mut result = Vec::new();
@@ -220,14 +201,9 @@ pub fn list_visible_directories(parent: &Path) -> io::Result<Vec<String>> {
     Ok(result)
 }
 
-/// `SiblingFolderService.GetSorted(currentFolder, log)`.
-/// * `full_current = trim_ending_directory_separator(&get_full_path(current_folder)?)`; a `PathError` is returned as
-///   `Err` (C# lets `GetFullPath`'s exception escape; it is outside the `try`).
-/// * `parent = Directory.GetParent(full_current)` = `get_directory_name(full_current)`; `None` (a drive root or a UNC
-///   share root) => `Ok(vec![])`.
-/// * Listing failure (any `io::Error`, e.g. the parent does not exist) => log
-///   `log.error(&format!("Failed to enumerate sibling folders of {parent}"), Some(&err))` and return `Ok(vec![])`.
-/// * Otherwise `Ok(sort_sibling_folders(&full_current, list_visible_directories(parent)?))`.
+/// `SiblingFolderService.GetSorted(currentFolder, log)`: a `PathError` from `get_full_path` is returned (C# lets it escape); no parent (drive or UNC root) => `Ok(vec![])`;
+/// a listing failure is logged (`Failed to enumerate sibling folders of {parent}`) and gives `Ok(vec![])`;
+/// otherwise `Ok(sort_sibling_folders(&full_current, list_visible_directories(parent)?))`.
 pub fn get_sorted_siblings(current_folder: &str, log: Option<&dyn Log>) -> Result<Vec<String>, PathError> {
     let full = get_full_path(current_folder)?;
     let full_current = trim_ending_directory_separator(&full);

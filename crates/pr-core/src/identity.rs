@@ -1,4 +1,4 @@
-//! Names that keep this app apart from the C# PhotoReview running on the same machine (docs/adr/R0002).
+//! Names that keep this app apart from the C# PhotoReview running on the same machine.
 //!
 //! The two apps must never share a journal, session, cache or single-instance lock: both run startup
 //! reconcile (INV-6), so a shared journal would let one app retry or undo the other's file actions.

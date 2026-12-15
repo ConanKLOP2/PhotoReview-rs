@@ -1,8 +1,7 @@
-//! Port of `PhotoReview.Core/FileActions/ActionDestinationPolicy.cs` (C# baseline d92d6aae, includes the R32 drive-root
-//! fix): where a Move/Copy destination may point (PARITY F-05, C-22; SEC-01, RV-S06, R32).
+//! Port of `PhotoReview.Core/FileActions/ActionDestinationPolicy.cs`: where a Move/Copy destination may point.
 //!
 //! * [`validate`]: lexical check of the destination STRING (blank, invalid characters, `..` escape).
-//! * [`validate_no_escape_via_reparse_point`]: SEC-01, resolves symlinks/junctions with
+//! * [`validate_no_escape_via_reparse_point`]: resolves symlinks/junctions with
 //!   [`FileSystem::resolve_real_path`] and fails CLOSED.
 //! * [`validate_picked_folder`]: "Move to... / Copy to..." folder-picker result.
 use std::path::Path;
@@ -81,11 +80,11 @@ pub fn validate(destination: Option<&str>) -> ActionDestinationCheck {
 ///   `param_name` `"sourceFolder"` / `"destinationFolderOrPath"` (checked in that order).
 /// * `real_source` = `trim_ending_directory_separator(&file_system.resolve_real_path(Path::new(source))?)` and the same for
 ///   the destination (paths converted with `to_string_lossy`). ANY `io::Error` from either call (a link loop, access
-///   denied, a path the OS rejects) => `Ok(EscapesSourceFolder)` (RV-S06: fail CLOSED, never an `Err`, never "inside").
+///   denied, a path the OS rejects) => `Ok(EscapesSourceFolder)` (fail CLOSED, never an `Err`, never "inside").
 ///   (C# only catches `IOException`/`UnauthorizedAccessException`; an `ArgumentException` for a NUL char would escape,
 ///   but `validate` already rejects control characters before this is called, so Rust treats every `io::Error` alike.)
 /// * `real_destination` equals `real_source` (OrdinalIgnoreCase) => `Ok(Ok)`.
-/// * `prefix` = `real_source` if it already ends in a separator (a drive root `C:\`, R32), else `real_source + "\\"`.
+/// * `prefix` = `real_source` if it already ends in a separator (a drive root `C:\`), else `real_source + "\\"`.
 ///   `real_destination` starts with `prefix` (OrdinalIgnoreCase) => `Ok(Ok)`, else `Ok(EscapesSourceFolder)`
 ///   (`C:\photos2\x` is NOT inside `C:\photos`; `\\server\share2\sel` is not inside `\\server\share`).
 pub fn validate_no_escape_via_reparse_point(
@@ -103,7 +102,7 @@ pub fn validate_no_escape_via_reparse_point(
             param_name: "destinationFolderOrPath",
         });
     }
-    // RV-S06: any resolve failure means containment cannot be proven => fail closed.
+    // Any resolve failure means containment cannot be proven => fail closed.
     let resolve = |p: &str| -> Option<String> {
         let real = file_system.resolve_real_path(Path::new(p)).ok()?;
         let text = real.to_string_lossy();
@@ -118,7 +117,7 @@ pub fn validate_no_escape_via_reparse_point(
     if eq_ignore_case(&real_destination, &real_source) {
         return Ok(ActionDestinationCheck::Ok);
     }
-    // R32: a drive root keeps its separator after trimming.
+    // A drive root keeps its separator after trimming.
     let prefix = if ends_in_directory_separator(&real_source) {
         real_source
     } else {
