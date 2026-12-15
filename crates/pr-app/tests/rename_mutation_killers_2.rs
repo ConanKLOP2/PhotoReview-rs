@@ -1,7 +1,5 @@
-//! W9-RENAME-MUTATION-3 killers for cargo-mutants survivors in `coordinators/file_actions/undo.rs`,
-//! `file_actions/actions.rs` (non-rename part) and `coordinators/presenter/rename.rs`.
-//! Each test names the mutant it kills. Everything runs on fakes (FakeFileSystem, FakeRecycleBin, InertBin, TempRoot paths);
-//! no test touches the real Recycle Bin.
+//! Killers for `coordinators/file_actions/undo.rs`, `file_actions/actions.rs` (non-rename part) and `coordinators/presenter/rename.rs`.
+//! Everything runs on fakes (FakeFileSystem, FakeRecycleBin, InertBin, TempRoot paths); no test touches the real Recycle Bin.
 mod file_action_fakes;
 
 use std::path::Path;
@@ -431,8 +429,7 @@ fn rename_undone_text(file_name: &str) -> String {
     file_action_fakes::en("status.renameUndone", &[file_action_fakes::arg("fileName", file_name)])
 }
 
-// Mutant: undo.rs:197 `on_undone` rename branch, `if !result.succeeded` -> `if result.succeeded` (status of a FAILED
-// rename undo without a message is "nothing to undo"; with a message it is the message).
+// A FAILED rename undo without a message shows "nothing to undo"; with a message it shows the message.
 #[test]
 fn rename_undo_failed_result_shows_nothing_to_undo_or_its_own_message() {
     let mut env = RenameEnv::new();
@@ -455,8 +452,7 @@ fn rename_undo_failed_result_shows_nothing_to_undo_or_its_own_message() {
     assert_eq!(env.sink.status.last().map(String::as_str), Some("scripted failure"));
 }
 
-// Mutant: undo.rs:202 `on_undone` rename branch, `.filter(|m| !m.is_empty())` -> `.filter(|m| m.is_empty())`: a succeeded
-// undo shows its non-empty note, and an EMPTY note falls back to the "rename undone" text.
+// A succeeded undo shows its non-empty note; an EMPTY note falls back to the "rename undone" text.
 #[test]
 fn rename_undo_succeeded_result_shows_a_non_empty_note_and_ignores_an_empty_one() {
     let mut env = RenameEnv::new();
@@ -475,8 +471,7 @@ fn rename_undo_succeeded_result_shows_a_non_empty_note_and_ignores_an_empty_one(
     assert_eq!(env.sink.status.last(), Some(&rename_undone_text("b.jpg")));
 }
 
-// Mutant: undo.rs:183 (parked tail of the same rename-undo status chain): same two cases when the catalog presents
-// (the sink keeps nothing, so `apply_rename_undo` presents and parks the status until the present finished).
+// Same two cases when the catalog presents (`apply_rename_undo` presents and parks the status until the present finished).
 #[test]
 fn rename_undo_parked_status_shows_a_non_empty_note_and_ignores_an_empty_one() {
     let mut env = RenameEnv::new();
@@ -552,8 +547,7 @@ fn undone_ok(step: &FileActionStep) -> bool {
     matches!(step, FileActionStep::Done(FileActionDone::Undone(Some(r))) if r.succeeded)
 }
 
-// Mutants: undo.rs:93 `undo_last` `next_ticket += 1` -> `-=` / `*=`. Two undos in a row get different tickets, and the
-// event of the older one is dropped as stale while the newer one is handled.
+// Two undos in a row get different tickets; the event of the older one is dropped as stale.
 #[test]
 fn undo_last_gives_each_undo_its_own_ticket_and_drops_the_event_of_the_older_one() {
     let mut env = move_env(&["a.jpg"]);
@@ -581,8 +575,7 @@ fn undo_last_gives_each_undo_its_own_ticket_and_drops_the_event_of_the_older_one
     assert!(!env.controller.is_in_flight());
 }
 
-// Mutants: undo.rs:274 `on_undone` Recycle branch, `was_empty && cx.catalog.count() > 0` -> `==`, `<`. A recycled last
-// photo that is undone in its folder is shown (present index 0) and the session path follows after the present.
+// A recycled last photo that is undone in its folder is shown (present index 0) and the session path follows after the present.
 #[test]
 fn recycle_undo_into_an_empty_catalog_presents_the_restored_photo_then_updates_the_session() {
     let mut env = move_env(&["a.jpg"]);
@@ -599,8 +592,7 @@ fn recycle_undo_into_an_empty_catalog_presents_the_restored_photo_then_updates_t
     assert_eq!(env.sink.sessions.last(), Some(&p("a.jpg")));
 }
 
-// Mutant: undo.rs:370 `run_undo_tail` (RecyclePresented), `if !is_folder_current` -> `if is_folder_current`: when the
-// folder changed while the restored photo was presented, nothing is written to the new folder's session.
+// When the folder changed while the restored photo was presented, nothing is written to the new folder's session.
 #[test]
 fn recycle_undo_folder_switch_during_present_does_not_write_session_or_status() {
     let mut env = move_env(&["a.jpg"]);
@@ -621,8 +613,7 @@ fn recycle_undo_folder_switch_during_present_does_not_write_session_or_status() 
     assert!(env.sink.statuses.is_empty());
 }
 
-// Mutant: undo.rs:274 `>` -> `>=`: a restored path that is not a catalog image leaves the catalog empty, so nothing is
-// presented.
+// A restored path that is not a catalog image leaves the catalog empty, so nothing is presented.
 #[test]
 fn recycle_undo_of_a_non_image_into_an_empty_catalog_does_not_present() {
     let mut env = move_env(&["a.jpg"]);
@@ -642,8 +633,7 @@ fn recycle_undo_of_a_non_image_into_an_empty_catalog_does_not_present() {
     assert_eq!(env.catalog.count(), 0);
 }
 
-// Mutant: undo.rs:236 `on_undone` failed-partial branch, `was_empty && cx.catalog.count() > 0` -> `>=`: a partly
-// restored path that is not an image leaves the empty catalog empty, so nothing is presented.
+// A partly restored path that is not an image leaves the empty catalog empty, so nothing is presented.
 #[test]
 fn failed_partial_undo_of_a_non_image_into_an_empty_catalog_does_not_present() {
     let mut env = move_env(&["a.jpg"]);
@@ -663,8 +653,7 @@ fn failed_partial_undo_of_a_non_image_into_an_empty_catalog_does_not_present() {
     assert_eq!(env.catalog.count(), 0);
 }
 
-// Mutant: undo.rs:277 `restored_index >= 0` -> `< 0`: after a restore into an empty catalog the photo named by the undo
-// is the one that is presented, not the current index.
+// After a restore into an empty catalog the photo named by the undo is presented, not the current index.
 #[test]
 fn recycle_undo_into_an_empty_catalog_presents_the_named_restored_photo() {
     let mut env = move_env(&["a.jpg"]);
@@ -685,8 +674,7 @@ fn recycle_undo_into_an_empty_catalog_presents_the_named_restored_photo() {
     assert_eq!(env.sink.presented, vec![index]);
 }
 
-// Mutants: undo.rs:297 and 298 `&&` -> `||` in the Move branch condition: only a Move restored in this folder is
-// inserted; any other operation with a source in the folder leaves the catalog alone.
+// Only a Move restored in this folder is inserted; any other operation with a source in the folder leaves the catalog alone.
 #[test]
 fn undo_of_a_copy_in_the_current_folder_does_not_insert_or_present_anything() {
     let mut env = move_env(&["a.jpg", "b.jpg"]);
@@ -701,8 +689,7 @@ fn undo_of_a_copy_in_the_current_folder_does_not_insert_or_present_anything() {
     assert!(env.sink.removed.is_empty());
 }
 
-// Mutant: undo.rs:398 `remember_move_position` `len >= MAX` -> `len < MAX`: positions are NOT cleared while the map is
-// below the bound, so the older move is still restored at its remembered (review-order) position.
+// Positions are NOT cleared while the map is below the bound, so the older move is still restored at its remembered (review-order) position.
 #[test]
 fn remembered_move_positions_survive_below_the_bound() {
     // review order is DESCENDING by name; the natural name order would put the restored photo after the survivor
@@ -757,8 +744,7 @@ fn calls(env: &Env) -> usize {
     env.exec.recorded().len()
 }
 
-// Mutant: actions.rs:672 `run_action` re-check after the confirmation, `folder changed || busy || target missing`:
-// `||` -> `&&` (first operator). A folder switch ALONE during the confirmation abandons the action.
+// A folder switch ALONE during the confirmation abandons the action.
 #[test]
 fn confirm_then_folder_switched_alone_abandons_a_move() {
     let mut env = action_env(&["a.jpg", "b.jpg"], true);
@@ -772,7 +758,7 @@ fn confirm_then_folder_switched_alone_abandons_a_move() {
     assert_eq!(env.port.queued(), 0);
 }
 
-// Mutant: actions.rs:672 (second operator): an executor that became busy ALONE during the confirmation abandons it.
+// An executor that became busy ALONE during the confirmation abandons the action.
 #[test]
 fn confirm_then_executor_busy_alone_abandons_a_move() {
     let mut env = action_env(&["a.jpg", "b.jpg"], true);
@@ -783,8 +769,7 @@ fn confirm_then_executor_busy_alone_abandons_a_move() {
     assert_eq!(env.catalog_paths(), vec![p("a.jpg"), p("b.jpg")]);
 }
 
-// Mutants: actions.rs:672 `index_of(t) < 0` -> `==` / `<=`. A confirmed Move of the FIRST catalog entry (index 0) goes
-// ahead; a confirmed Move of a path that is not in the catalog is abandoned.
+// A confirmed Move of the FIRST catalog entry (index 0) goes ahead; a confirmed Move of a path that is not in the catalog is abandoned.
 #[test]
 fn confirmed_move_goes_ahead_for_index_zero_and_stops_for_an_unlisted_path() {
     let mut env = action_env(&["a.jpg", "b.jpg"], true);
@@ -801,8 +786,7 @@ fn confirmed_move_goes_ahead_for_index_zero_and_stops_for_an_unlisted_path() {
     assert_eq!(env.catalog_paths(), vec![p("a.jpg"), p("b.jpg")]);
 }
 
-// Mutant: actions.rs:787 `execute_core` `next_ticket += 1` -> `*=`. Two actions started in a row get different tickets; the
-// event of the older one is dropped as stale.
+// Two actions started in a row get different tickets; the event of the older one is dropped as stale.
 #[test]
 fn action_tickets_differ_and_the_event_of_an_older_action_is_dropped() {
     let mut env = action_env(&["a.jpg", "b.jpg"], false);
@@ -826,8 +810,7 @@ fn action_tickets_differ_and_the_event_of_an_older_action_is_dropped() {
     assert!(!env.controller.is_in_flight());
 }
 
-// Mutant: actions.rs:946 `on_executed` `flight.is_remove && flight.source_index >= 0` -> `||`. A failed capture COPY
-// removed nothing from the catalog, so nothing is restored and the sink is not told the catalog changed.
+// A failed capture COPY removed nothing from the catalog, so nothing is restored and the sink is not told the catalog changed.
 #[test]
 fn failed_group_copy_does_not_restore_or_announce_a_catalog_change() {
     let mut env = pair_action_env();
@@ -846,8 +829,7 @@ fn failed_group_copy_does_not_restore_or_announce_a_catalog_change() {
     assert!(env.sink.removed.is_empty(), "{:?}", env.sink.removed);
 }
 
-// Mutant: actions.rs:959 `on_executed` `is a group image && (!state_known || source_exists)` -> `||`. After a capture
-// Move that failed part way, a member that already left its source (state known, no source) does NOT come back.
+// After a capture Move that failed part way, a member that already left its source (state known, no source) does NOT come back.
 #[test]
 fn failed_group_move_restores_only_the_members_still_on_disk() {
     let mut env = pair_action_env();
@@ -872,8 +854,7 @@ fn failed_group_move_restores_only_the_members_still_on_disk() {
     );
 }
 
-// Mutant: actions.rs:1014 `report_late` group success `operation == Move && target.is_some()` -> `||`. A late capture
-// COPY is silent (it has no undo hint), and a late capture Move without a destination says nothing either.
+// A late capture COPY is silent (it has no undo hint), and a late capture Move without a destination says nothing either.
 #[test]
 fn late_group_copy_and_late_group_move_without_destination_show_no_status() {
     let mut env = pair_action_env();
@@ -905,8 +886,7 @@ fn late_group_copy_and_late_group_move_without_destination_show_no_status() {
     assert!(env.sink.late_statuses.is_empty(), "{:?}", env.sink.late_statuses);
 }
 
-// Mutant: actions.rs:1052 `report_late` `processed > 0` -> `>= 0`. A late capture Delete that failed before any member
-// was deleted reports no "partially processed" line.
+// A late capture Delete that failed before any member was deleted reports no "partially processed" line.
 #[test]
 fn late_failed_group_recycle_with_no_processed_member_shows_no_status() {
     let mut env = pair_action_env();
@@ -924,8 +904,7 @@ fn late_failed_group_recycle_with_no_processed_member_shows_no_status() {
     assert!(env.sink.late_statuses.is_empty(), "{:?}", env.sink.late_statuses);
 }
 
-// Mutant: actions.rs:1088 `finish_success` `flight.is_remove && flight.source_index >= 0` -> `||`. A successful COPY
-// remembers no review position, so a later Move-undo of the same file falls back to the name order.
+// A successful COPY remembers no review position, so a later Move-undo of the same file falls back to the name order.
 #[test]
 fn successful_copy_does_not_remember_a_position_for_a_later_move_undo() {
     let mut env = action_env(&["a.jpg", "b.jpg", "c.jpg"], false);
@@ -938,8 +917,7 @@ fn successful_copy_does_not_remember_a_position_for_a_later_move_undo() {
     assert_eq!(env.catalog_paths(), vec![p("a.jpg"), p("b.jpg"), p("c.jpg")]);
 }
 
-// Mutant: actions.rs:1204 `executor_threw` `operation == Recycle` -> `!=`. A Delete whose executor threw shows the
-// Recycle failure dialog (file name and reason); a Move whose executor threw shows none.
+// A Delete whose executor threw shows the Recycle failure dialog (file name and reason); a Move whose executor threw shows none.
 #[test]
 fn executor_throw_shows_the_recycle_failure_dialog_only_for_a_delete() {
     let mut env = action_env(&["a.jpg", "b.jpg"], false);

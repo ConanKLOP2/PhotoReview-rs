@@ -1,7 +1,5 @@
-//! Tests of the stat, the original-dimension lookup and `PhotoInfo` (W8-07k): `StatNow`, `TryGetOriginalDimensionsAsync` and `PhotoInfo.From` (C# `ImagePresenter.cs`
-//! lines 839 to 863, 895 to 925 and 927 to 949, baseline d92d6aae). Contract: `contracts/W8-07k.md`, kind F (fakes, no oracle, no golden).
-//!
-//! There is no isolated C# test of these helpers; the presenter tests of 07h to 07j cover them end to end. These pin the classification tables.
+//! Tests of the stat, the original-dimension lookup and `PhotoInfo`: `StatNow`, `TryGetOriginalDimensionsAsync` and `PhotoInfo.From` (C# `ImagePresenter.cs`).
+//! There is no isolated C# test of these helpers; these pin the classification tables.
 
 mod support {
     pub mod present_helpers;
@@ -132,7 +130,6 @@ fn photo_info_from_non_raw_image_has_zero_preview_size() {
     assert_eq!(info.exif, None);
 }
 
-// New test: kills raw_preview_width and raw_preview_height.
 #[test]
 fn photo_info_raw_preview_dimensions_are_exact_or_zero() {
     let preview = raw_view(2000, 1333, true, (2000, 1333));
@@ -251,7 +248,7 @@ fn decode(error: DecodeError) -> PreviewError {
     PreviewError::Decode(Arc::new(error))
 }
 
-// New test (`TryGetOriginalDimensionsAsync` list is tested through the presenter in 07j): every variant in a table
+// New test: every variant of the `TryGetOriginalDimensionsAsync` list in a table
 #[test]
 fn expected_dimension_failure_matches_the_csharp_catch_filter() {
     let message = || "m".to_owned();

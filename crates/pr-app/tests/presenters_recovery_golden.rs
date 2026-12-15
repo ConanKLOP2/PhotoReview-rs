@@ -1,9 +1,5 @@
-//! Golden test for `pr_app::presenters::recovery_presentation` / `recovery_filter` (W8-10f, contract
-//! `contracts/W8-10f.md`).
-//!
-//! Reads `tests/golden/recovery-presentation.json` (oracle `recovery-presentation`, baseline `d92d6aae`, 48 cases) and runs
-//! every case; mismatches are collected and reported together, each named by the case `name`. The golden carries its inputs.
-//! The time-dependent members are not in the golden (D-10f-2) and are tested in `presenters_recovery_presentation.rs`.
+//! Golden test for `pr_app::presenters::recovery_presentation` / `recovery_filter` (contract `contracts/W8-10f.md`).
+//! Reads `tests/golden/recovery-presentation.json` (oracle `recovery-presentation`, 48 cases); mismatches are reported together by case `name`. Time-dependent members are in `presenters_recovery_presentation.rs`.
 //! C#: RecoveryPresenterTests / RecoveryPresenterCoverageTests / RecoveryPresenterMutationGapTests (golden twin, all fns).
 
 use pr_app::presenters::recovery_filter::{RecoveryFilter, RecoveryTone};

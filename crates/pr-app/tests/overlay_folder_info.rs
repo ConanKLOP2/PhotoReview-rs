@@ -1,7 +1,6 @@
-//! F tests (W8-15d) for `pr_app::overlay::folder_info::FolderInfoPanel` (C# `FolderInfoPanel`, baseline `d92d6aae`).
+//! F tests for `pr_app::overlay::folder_info::FolderInfoPanel` (C# `FolderInfoPanel`).
 //!
-//! Ports of the folder-info parts of `OverlayMutationGapTests` and `ShellOverlayBehaviorTests` plus `// new:` tests for the contract
-//! traps T7, T11 and the localisation rule (note 13).
+//! Ports of the folder-info parts of `OverlayMutationGapTests` and `ShellOverlayBehaviorTests` plus `// new:` tests.
 
 #[path = "overlay_fakes.rs"]
 mod overlay_fakes;

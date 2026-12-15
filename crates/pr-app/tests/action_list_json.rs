@@ -1,5 +1,5 @@
-//! Tests for `pr_app::presenters::action_list_json` (W8-10a, contract `contracts/W8-10a.md`).
-//! Golden `action-list-json` (26 cases) plus hand-written tests for the rules and traps T8 to T12.
+//! Tests for `pr_app::presenters::action_list_json` .
+//! Golden `action-list-json` plus hand-written tests for the rules.
 //! There is no C# test of `ActionListJson` by name; every test here is `// new:`.
 
 mod presenters_support;
@@ -11,12 +11,12 @@ use pr_core::model::enums::FileOperationType;
 use pr_core::settings::shortcuts::ReviewAction;
 use presenters_support::{act, actions_of, golden_pairs, mv, rows};
 
-/// `EnglishSettingsTexts::action_default_name(2)`, the default the golden (language `en`) uses (open question 5).
+/// `EnglishSettingsTexts::action_default_name(2)`, the default the golden (language `en`) uses.
 const DEFAULT_NAME: &str = "Action 2";
 
 #[test]
 fn golden_action_list_json() {
-    // new: golden `action-list-json` (oracle W8-10a.cs), all kinds.
+    // new: golden `action-list-json`, all kinds.
     let mut failures = Vec::new();
     for (input, expected) in golden_pairs("action-list-json") {
         let name = expected["name"].as_str().unwrap().to_owned();
@@ -108,7 +108,7 @@ fn serialize_empty_is_brackets() {
 
 #[test]
 fn serialize_writes_indented_json_in_property_order_with_operation_by_name() {
-    // new: rule 16, two-space indent, CRLF line ends, order Name, Shortcut, Operation, Destination, Confirm.
+    // new: two-space indent, CRLF line ends, order Name, Shortcut, Operation, Destination, Confirm.
     let text = serialize(&[act("Copy it", "F6", FileOperationType::Copy, "Backup", true)]);
     let want = "[\r\n  {\r\n    \"Name\": \"Copy it\",\r\n    \"Shortcut\": \"F6\",\r\n    \"Operation\": \"Copy\",\r\n    \"Destination\": \"Backup\",\r\n    \"Confirm\": true\r\n  }\r\n]";
     assert_eq!(text, want);
@@ -116,7 +116,7 @@ fn serialize_writes_indented_json_in_property_order_with_operation_by_name() {
 
 #[test]
 fn serialize_relaxed_keeps_non_ascii_and_html_characters() {
-    // new: T8, relaxed escaping writes non-ASCII and `< > & ' +` as they are; only `"`, `\` and controls are escaped.
+    // new: relaxed escaping writes non-ASCII and `< > & ' +` as they are; only `"`, `\` and controls are escaped.
     let text = serialize(&[act(
         "Vi\u{1ec7}t <a>&'+ \"q\" b\\s",
         "F6",
@@ -133,7 +133,7 @@ fn serialize_relaxed_keeps_non_ascii_and_html_characters() {
 
 #[test]
 fn serialize_escapes_control_characters() {
-    // new: T8, a tab and a newline use short escapes, other controls use `\u00XX`.
+    // new: a tab and a newline use short escapes, other controls use `\u00XX`.
     let text = serialize(&[mv("tab\tnl\nctl\u{1}", "F8")]);
     assert!(text.contains("\"Name\": \"tab\\tnl\\nctl\\u0001\""), "{text}");
 }
@@ -205,7 +205,7 @@ fn deserialize_unknown_property_is_ignored() {
 
 #[test]
 fn deserialize_operation_is_lenient() {
-    // new: T11, names, numbers and the alias `Delete` (golden `legacy-delete-alias`, `numeric-operation`).
+    // new: names, numbers and the alias `Delete` (golden `legacy-delete-alias`, `numeric-operation`).
     for (json, want) in [
         ("\"Delete\"", FileOperationType::Recycle),
         ("\"Recycle\"", FileOperationType::Recycle),
@@ -246,7 +246,7 @@ fn deserialize_rejects_malformed_text_and_wrong_shapes() {
 
 #[test]
 fn deserialize_null_element_is_malformed() {
-    // new: T10, a null element is `Malformed` in Rust (C# keeps it and `TryImport` rejects it later).
+    // new: a null element is `Malformed` in Rust (C# keeps it and `TryImport` rejects it later).
     assert!(matches!(
         deserialize("[null]", DEFAULT_NAME),
         Err(ActionListJsonError::Malformed(_))
@@ -255,7 +255,7 @@ fn deserialize_null_element_is_malformed() {
 
 #[test]
 fn deserialize_undefined_operation_number_is_malformed() {
-    // new: T12, `99` cannot be held by `FileOperationType`.
+    // new: `99` cannot be held by `FileOperationType`.
     let text = "[{\"Name\":\"A\",\"Shortcut\":\"F6\",\"Operation\":99}]";
     assert!(matches!(
         deserialize(text, DEFAULT_NAME),
@@ -353,9 +353,9 @@ fn deserialize_missing_operation_uses_default() {
     assert_eq!(deserialize_or_null("null", DEFAULT_NAME), Ok(None));
 }
 
-// new (found by the port of ActionListJsonTests.Deserialize_KnownOperation_Parses): C# `LenientEnumConverter.TryReadStrict` trims the
+// new: C# `LenientEnumConverter.TryReadStrict` trims the
 // text, matches names/aliases ignoring case and accepts int.TryParse text that names a defined member, so `" Move "`, `"+1"` and
-// `"\t2 "` are NOT errors (the former Rust reader rejected every string that was not exactly Move/Copy/Recycle/Delete).
+// `"\t2 "` are NOT errors.
 #[test]
 fn deserialize_operation_text_is_trimmed_and_numeric_text_is_accepted() {
     for (operation, expected) in [
@@ -428,7 +428,7 @@ fn deserialize_unknown_operation_under_any_property_case_throws_and_a_known_one_
     }
 }
 
-// new (mutation killer, `json_string` match arm `'\r'` deleted survived: the generic `\u000D` form was written instead of `\r`).
+// new: `json_string` writes `\r` as the short escape, not the generic `\u000D` form.
 #[test]
 fn serialize_escapes_a_carriage_return_with_its_short_form_in_both_modes() {
     let list = [mv("a\rb", "F8")];

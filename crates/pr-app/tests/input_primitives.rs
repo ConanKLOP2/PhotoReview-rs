@@ -1,9 +1,9 @@
-//! Port of `tests/PhotoReview.App.Tests/Input/InputPrimitivesTests.cs` (unit W8-05a, contract `contracts/W8-05a.md`).
+//! Port of `tests/PhotoReview.App.Tests/Input/InputPrimitivesTests.cs`.
 //!
-//! The code under test is `input::primitives` (W8-01a).
-//! `Contains` expectations are written by hand from the closed-interval rule (contract Semantics 1), not read from WPF.
+//! The code under test is `input::primitives`.
+//! `Contains` expectations are written by hand from the closed-interval rule, not read from WPF.
 //!
-//! Not ported: `WpfInputAdapters_AreLossless` (the WPF adapters are retired; the `KeyId` part belongs to W8-05b/05c).
+//! Not ported: `WpfInputAdapters_AreLossless` (the WPF adapters are retired).
 
 use pr_app::input::primitives::{KeyModifiers, PointD, PointerButton, RectD};
 

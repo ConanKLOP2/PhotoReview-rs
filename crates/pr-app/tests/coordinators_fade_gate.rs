@@ -1,7 +1,7 @@
-//! Tests of `crates/pr-app/src/coordinators/fade_gate.rs` (contract `contracts/W8-06b.md`, sub-part (b)): the C# twins of
-//! `FadeTargetGateTests`. Port of `PhotoReview.App.Shared/Coordinators/FadeTargetGate.cs` (18 lines).
+//! Tests of `crates/pr-app/src/coordinators/fade_gate.rs`: the C# twins of
+//! `FadeTargetGateTests`. Port of `PhotoReview.App.Shared/Coordinators/FadeTargetGate.cs`.
 //!
-//! The NaN, `-0` and infinity rules (traps T1) are covered by the golden `fade-target-gate` in `golden_info_overlay.rs`.
+//! The NaN, `-0` and infinity rules are covered by the golden `fade-target-gate` in `golden_info_overlay.rs`.
 
 use pr_app::coordinators::fade_gate::FadeTargetGate;
 

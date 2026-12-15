@@ -555,7 +555,7 @@ fn fit_width_anchor_point_bottom_third_is_two_thirds_down() {
 // C#: ViewerStateTests.FitWidthAnchorFor_SecondCommandUsesAnchor2_EveryOtherCommandUsesAnchor1_NeverTheKeyboardZoomAnchor
 #[test]
 fn fit_width_anchor_for_second_command_uses_anchor2_never_keyboard_anchor() {
-    // `second_command` replaces C# `ReviewCommandType.FitWidth2` (contract open question 2): true = FitWidth2.
+    // `second_command` replaces C# `ReviewCommandType.FitWidth2`: true = FitWidth2.
     let settings = AppSettings {
         fit_width_anchor: FitWidthAnchor::TopThird,
         fit_width_anchor2: Some(FitWidthAnchor::BottomThird),

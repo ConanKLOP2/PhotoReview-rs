@@ -1,4 +1,3 @@
-// Adversarial verification test (kept out of the commit).
 use pr_app::viewport::state::{LayoutEngine, ViewportState};
 use pr_app::viewport::types::{ViewportInput, ViewportLayout};
 

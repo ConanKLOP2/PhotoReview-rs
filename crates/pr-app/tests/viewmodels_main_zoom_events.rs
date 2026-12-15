@@ -1,4 +1,4 @@
-//! G2 / b4 H3 evidence (G2-2026-11-03): the part of the view model that the shell input reaches after it changed the shared viewer
+//! The part of the view model that the shell input reaches after it changed the shared viewer
 //! directly (`MainViewModel::on_viewer_zoom_mode_changed`). The presenter / zoom-detail half is pinned by `viewmodels_main_navigation.rs`
 //! (`input_zoom_*`); this file pins that the overlay MODEL (`overlay_model()`) always reads the live viewer zoom, which is what any refresh of the HUD shows.
 //! No C# twin: the C# viewer raises `ZoomModeChanged` / `PropertyChanged` itself (`MainViewModel.cs` lines 136 to 143).
@@ -46,7 +46,7 @@ fn overlay_model_follows_each_further_input_zoom_step() {
     assert_eq!(env.vm.overlay_model().zoom_indicator_text, "50%");
 }
 
-// P-310 (C# `MainViewModel.cs` lines 140 to 143: `DisplayZoomPercent` -> `InfoOverlay.Refresh()`): the returned change set must tell the shell that the HUD zoom text changed.
+// (C# `MainViewModel.cs` lines 140 to 143: `DisplayZoomPercent` -> `InfoOverlay.Refresh()`): the returned change set must tell the shell that the HUD zoom text changed.
 #[test]
 fn input_zoom_reports_the_zoom_indicator_text_as_changed() {
     use pr_app::viewmodels::info_overlay::InfoOverlayProperty;

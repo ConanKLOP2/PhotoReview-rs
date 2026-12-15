@@ -1,6 +1,6 @@
-//! Tests of `crates/pr-app/src/coordinators/autohide.rs` (contract `contracts/W8-06b.md`, sub-part (a)): the C# twins of
-//! `InfoOverlayAutoHidePolicyTests` (Q-R34) and `ToolbarAutoHidePolicyTests` (feat/ui-dark-chrome-toolbar). Port of
-//! `PhotoReview.App.Shared/Coordinators/InfoOverlayAutoHidePolicy.cs` (33 lines) and `ToolbarAutoHidePolicy.cs` (38 lines).
+//! Tests of `crates/pr-app/src/coordinators/autohide.rs`: the C# twins of
+//! `InfoOverlayAutoHidePolicyTests` and `ToolbarAutoHidePolicyTests`. Port of
+//! `PhotoReview.App.Shared/Coordinators/InfoOverlayAutoHidePolicy.cs` and `ToolbarAutoHidePolicy.cs`.
 //!
 //! Theory rows are looped inside one test per C# method, and each row's failure message names the row. The golden
 //! `info-overlay-autohide` and `toolbar-autohide` cases are in `golden_info_overlay.rs`.
@@ -144,7 +144,7 @@ fn toolbar_must_stay_visible_auto_hide_enabled_folder_open_popup_closed_no_focus
 }
 
 // C#: ToolbarAutoHidePolicyTests.IsShown_HiddenState_OnlyTheHotZoneBringsItBack
-// Q-R34: no key-press, image-change or mouse-elsewhere input can show a hidden toolbar.
+// No key-press, image-change or mouse-elsewhere input can show a hidden toolbar.
 #[test]
 fn is_shown_hidden_state_only_the_hot_zone_brings_it_back() {
     assert!(!ToolbarAutoHidePolicy::is_shown(true, true, false, false, false));
@@ -226,7 +226,7 @@ fn is_inside_hot_zone_margin_inflates_bounds_on_every_side() {
     }
 }
 
-// New test: a NaN operand makes every comparison false (contract trap T4), on each axis and in the bounds. A zero-size
+// New test: a NaN operand makes every comparison false, on each axis and in the bounds. A zero-size
 // box at the origin with zero margin is a single inside point.
 #[test]
 fn new_test_is_inside_hot_zone_nan_operand_is_never_inside() {

@@ -1,6 +1,4 @@
-//! Tests of `pr_app::services::preview_state` (contract `contracts/W8-04c.md`, rules R-PS-1..3).
-//!
-//! Port of the C# `PreviewStateContext` defaults (no C# test file; the contract's test plan).
+//! Tests of `pr_app::services::preview_state`: the C# `PreviewStateContext` defaults (no C# test file).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,7 +7,7 @@ use pr_app::services::preview_state::PreviewStateContext;
 use pr_core::model::enums::DecoderBackend;
 use pr_imaging::decode_types::DecodeBox;
 
-// Contract test (R-PS-1, R-PS-2): the C# defaults are not Original, unbounded and the `Wpf` backend.
+// the C# defaults are not Original, unbounded and the `Wpf` backend.
 #[test]
 fn defaults_are_not_original_unbounded_wpf() {
     let context = PreviewStateContext::new();
@@ -19,7 +17,7 @@ fn defaults_are_not_original_unbounded_wpf() {
     assert_eq!((context.current_backend)(), DecoderBackend::Wpf);
 }
 
-// Contract test (R-PS-3): clones share the captured state; replacing a closure on one clone is not seen by the other.
+// clones share the captured state; replacing a closure on one clone is not seen by the other.
 #[test]
 fn clones_share_the_captured_state() {
     let live = Arc::new(AtomicBool::new(false));

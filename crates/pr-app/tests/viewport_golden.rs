@@ -1,4 +1,4 @@
-//! Golden-driven tests (W8-01a) for the four goldens of the viewport contracts:
+//! Golden-driven tests for the four goldens of the viewport contracts:
 //! `viewport-state` (scripted layout engine, every step checked), `arrow-pan`, `viewport-snapshot-text` and
 //! `viewport-values`. Oracle: `tools/oracle-cs` (`W8-01a.cs`) at baseline `d92d6aae`. Every case is run; no case is skipped.
 //!
@@ -292,7 +292,6 @@ fn engine_calls(script: &Rc<RefCell<Script>>) -> (usize, usize) {
 // Golden `viewport-state`: 11 scripts over `ViewportState` (oracle: `ViewportState` by reflection, D38 rule).
 // Each `update_layout` expects `returned`, `compute_called`, `clamp_called`, `compute`, `clamp`; each step expects `state`;
 // a `query` with `probe` also expects `state.to_image`.
-// New test: this file is the golden of W8-01a (contract "Tests", `golden_viewport_state`).
 #[test]
 fn golden_viewport_state() {
     let golden = golden::load("viewport-state");
@@ -369,7 +368,7 @@ fn golden_viewport_state() {
 }
 
 // Golden `arrow-pan`: 26 cases (`constant`, `step_length`, `step`). The `step` cases read their inputs from
-// `tests/golden-inputs/arrow-pan.json` (see the module note). New test: the golden is W8-01a's (contract "Tests").
+// `tests/golden-inputs/arrow-pan.json` (see the module note).
 #[test]
 fn golden_arrow_pan() {
     let golden = golden::load("arrow-pan");
@@ -417,7 +416,6 @@ fn golden_arrow_pan() {
 }
 
 // Golden `viewport-snapshot-text`: 6 cases of `ViewportSnapshot.ToString()` (invariant culture, F0/F1/F2 rounding).
-// New test: the golden is W8-01a's (contract "Tests", `golden_snapshot_text`).
 #[test]
 fn golden_snapshot_text() {
     let golden = golden::load("viewport-snapshot-text");
@@ -444,7 +442,6 @@ fn golden_snapshot_text() {
 }
 
 // Golden `viewport-values`: 17 cases (`input_equals`, `layout_equals`, `rect_contains`, `rect_edges`).
-// New test: the golden is W8-01a's (contract "Tests", `golden_viewport_values`).
 #[test]
 fn golden_viewport_values() {
     let golden = golden::load("viewport-values");

@@ -1,4 +1,4 @@
-//! Mutation killers for the routing and start-up debts (MUT-routing-startup-rest, see MUTATION-ROUTING-STARTUP-REST).
+//! Killers for the routing and start-up code (forwarded_open, early_decode, instance, ui_hop, launch, error_log, settings_load).
 use std::error::Error;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -66,7 +66,7 @@ impl Log for WarnLog {
 
 #[test]
 fn forwarded_open_router_later_path_fills_a_pending_request_without_path() {
-    // Mutant: forwarded_open.rs:147 `match guard existing.is_none()` -> false. C# `_pendingForwardPath ??= path`.
+    // A forwarded path is kept only when none is pending (C# `_pendingForwardPath ??= path`).
     let router = ForwardedOpenRouter::new();
     router.on_forwarded_open(None);
     router.on_forwarded_open(Some("later".into()));
@@ -75,7 +75,7 @@ fn forwarded_open_router_later_path_fills_a_pending_request_without_path() {
 
 #[test]
 fn forwarded_open_window_gone_displays_its_message() {
-    // Mutant: forwarded_open.rs:34 `<impl fmt::Display for WindowGone>::fmt -> Ok(Default::default())`.
+    // The Display of WindowGone is not empty.
     assert_eq!(
         WindowGone {
             message: "gone away".into()
@@ -87,7 +87,7 @@ fn forwarded_open_window_gone_displays_its_message() {
 
 #[test]
 fn forwarded_open_handler_and_router_debug_name_their_types() {
-    // Mutants: forwarded_open.rs:63 and :120 Debug impls -> Ok(Default::default()).
+    // The Debug impls of the forwarded-open types are not empty.
     let handler = ForwardedOpenHandler::new(Rc::new(IdleTarget), Arc::new(WarnLog(Mutex::new(Vec::new()))));
     assert!(format!("{handler:?}").starts_with("ForwardedOpenHandler"));
     assert!(format!("{:?}", ForwardedOpenRouter::new()).starts_with("ForwardedOpenRouter"));
@@ -97,7 +97,7 @@ fn forwarded_open_handler_and_router_debug_name_their_types() {
 
 #[test]
 fn early_decode_plan_debug_shows_the_box() {
-    // Mutant: early_decode.rs:35 `<impl fmt::Debug for EarlyDecodePlan>::fmt -> Ok(Default::default())`.
+    // The Debug of EarlyDecodePlan is not empty.
     let plan = EarlyDecodePlan {
         previews: Arc::new(NoPreviews),
         decode_box: DecodeBox {
@@ -114,7 +114,7 @@ fn early_decode_plan_debug_shows_the_box() {
 
 #[test]
 fn instance_start_error_displays_its_message() {
-    // Mutant: instance.rs:24 `<impl fmt::Display for InstanceStartError>::fmt -> Ok(Default::default())`.
+    // The Display of InstanceStartError is not empty.
     assert_eq!(
         InstanceStartError {
             message: "lock broke".into()
@@ -126,7 +126,7 @@ fn instance_start_error_displays_its_message() {
 
 #[test]
 fn ui_hop_hop_lost_displays_text_and_sender_debug_shows_id() {
-    // Mutants: ui_hop.rs:39 Display for HopLost and :55 Debug for UiHopSender -> Ok(Default::default()).
+    // The Display of HopLost and the Debug of UiHopSender are not empty.
     assert_eq!(HopLost.to_string(), "The background step ended without a result.");
     let ui = Arc::new(QueuedUiScheduler::new());
     let sender = ui_hop::<i32>(ui.clone(), |_| {});
@@ -140,7 +140,7 @@ fn ui_hop_hop_lost_displays_text_and_sender_debug_shows_id() {
 
 #[test]
 fn launch_counts_every_unnormalisable_argument_in_the_warning() {
-    // Mutants: launch.rs:53 `failed += 1` -> `-= 1` / `*= 1` (the count in the warning), and :58 `failed != 0` -> `== 0` (no failure = no warning).
+    // The warning shows the real failure count, and no failure means no warning.
     let fs = FakeFileSystem::new();
     // A directory whose name has a NUL: `directory_exists` is true but `get_full_path` refuses it (PathError), so the raw argument is kept.
     fs.add_dir("bad\0one");
@@ -162,13 +162,13 @@ fn launch_counts_every_unnormalisable_argument_in_the_warning() {
 
 #[test]
 fn error_log_max_bytes_is_256_kib() {
-    // Mutant: error_log.rs:15 `256 * 1024` -> `256 + 1024`.
+    // The default error-log size cap is `256 * 1024`.
     assert_eq!(error_log::MAX_BYTES, 262_144);
 }
 
 #[test]
 fn error_log_keeps_a_file_that_is_exactly_at_the_limit() {
-    // Mutant: error_log.rs:157 `len() > max_bytes` -> `>=` (a file of exactly max_bytes must not be cut).
+    // A file of exactly max_bytes must not be cut.
     let dir = TempRoot::new("routing-killers-error-log-limit");
     let path = dir.join(error_log::FILE_NAME);
     let old = format!("OLD-A{}\nOLD-B{}\n", ".".repeat(44), ".".repeat(44));
@@ -188,7 +188,7 @@ fn error_log_keeps_a_file_that_is_exactly_at_the_limit() {
 
 #[test]
 fn error_log_truncation_starts_after_the_first_newline_past_the_cut() {
-    // Mutants: error_log.rs:171 `start += 1` -> `-= 1` (keeps the cut line; `*= 1` never ends and is the reported timeout).
+    // Truncation drops the partial line at the cut and advances to the next line boundary.
     let dir = TempRoot::new("routing-killers-error-log-cut");
     let path = dir.join(error_log::FILE_NAME);
     let old = (0..200)
@@ -211,7 +211,7 @@ fn error_log_truncation_starts_after_the_first_newline_past_the_cut() {
 
 #[test]
 fn error_log_truncation_of_a_file_without_trailing_newline_does_not_overrun() {
-    // Mutant: error_log.rs:170 `start < bytes.len()` -> `<=` (the scan would step past the end and slice out of range).
+    // The line-boundary scan stops at the end of the buffer instead of slicing out of range.
     let dir = TempRoot::new("routing-killers-error-log-nonl");
     let path = dir.join(error_log::FILE_NAME);
     std::fs::write(&path, "abcdef").unwrap();
@@ -231,7 +231,7 @@ fn error_log_truncation_of_a_file_without_trailing_newline_does_not_overrun() {
 
 #[test]
 fn error_log_replaces_every_line_ending_kind_with_one_space() {
-    // Mutants: error_log.rs:181 (delete arm CR), :182 (`peek == Some(LF)` -> `!=`), :187 (delete arm LF | FF | NEL | LS | PS).
+    // Every line terminator (CR, CRLF, LF, FF, NEL, LS, PS) ends a line when cutting.
     let format = |message: &str| error_log::format(DateTimeUtc::now(), "c", &ErrorDetails::new("Error", 0, message));
     assert!(format("a\rb").contains(": a b\r\n"));
     assert!(format("a\r\nb").contains(": a b\r\n"));
@@ -240,8 +240,8 @@ fn error_log_replaces_every_line_ending_kind_with_one_space() {
 
 #[test]
 fn error_log_from_error_keeps_non_empty_stack_lines_and_non_positive_codes() {
-    // Mutants: error_log.rs:78 `delete !` (the filter would keep only the empty lines), :71 guard `code <= 0` -> false.
-    // :72 `|` -> `^` is equivalent (the masked low word and 0x8007_0000 share no bit), so it has no test.
+    // Empty lines are filtered out, and the `code <= 0` guard holds.
+    // The `|` in the HRESULT mask is equivalent to `^` (the masked low word and 0x8007_0000 share no bit), so it has no test.
     let details = ErrorDetails::from_error(&std::io::Error::other("boom"));
     assert!(!details.stack.is_empty());
     assert!(details.stack.iter().all(|line| !line.is_empty()));
@@ -257,7 +257,7 @@ fn error_log_from_error_keeps_non_empty_stack_lines_and_non_positive_codes() {
 
 #[test]
 fn startup_load_error_displays_the_inner_message() {
-    // Mutant: settings_load.rs:52 `<impl fmt::Display for StartupLoadError>::fmt -> Ok(Default::default())`.
+    // The Display of StartupLoadError is not empty.
     assert_eq!(StartupLoadError::Worker("panicked".into()).to_string(), "panicked");
     assert_eq!(
         StartupLoadError::Settings(std::io::Error::other("disk full")).to_string(),
@@ -267,7 +267,7 @@ fn startup_load_error_displays_the_inner_message() {
 
 #[test]
 fn startup_load_debug_impls_name_their_types() {
-    // Mutants: settings_load.rs:36 (LoadedSettings) and :125 (LocalizerSettingsTexts) Debug -> Ok(Default::default()).
+    // The Debug of LoadedSettings and LocalizerSettingsTexts is not empty.
     let localizer = Localizer::current();
     let loaded = LoadedSettings {
         settings: Arc::new(AppSettings::new(&EnglishSettingsTexts)),
@@ -280,7 +280,7 @@ fn startup_load_debug_impls_name_their_types() {
 
 #[test]
 fn localizer_settings_texts_read_their_own_keys_with_their_arguments() {
-    // Mutants: settings_load.rs:138-169, the nine `SettingsTexts` members -> String::new() / "xyzzy".
+    // Each of the nine `SettingsTexts` members is its real text, not an empty or placeholder string.
     let localizer = Localizer::current();
     let texts = LocalizerSettingsTexts::new(localizer.clone());
     let same = |actual: String, expected: String| {

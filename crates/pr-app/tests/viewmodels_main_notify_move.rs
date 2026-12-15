@@ -1,15 +1,6 @@
-//! W8-08e: `MainViewModel` change notification, the sink recorders and their replay (D-08e-1), Move to / Copy to, the remembered
-//! Move/Copy folder and the photo information (EXIF) line (`contracts/W8-08e.md`, C# `MainViewModel.cs` lines 1086 to 1385). Each test
-//! names the C# test it ports (`// C#: Class.Method`) or is marked `// New test`. The window is the whole `MainViewModel` over real
-//! coordinators and real files of a temp folder (`support/main_env.rs`); the sink members the C# tests call directly are recorded on
-//! the view model's `SinkLog` and replayed with `replay_sink_calls_for_tests`, exactly as after a coordinator step.
-//!
-//! Not ported, with the reason (no silent skips):
-//! - `MoveTo_StateChangedWhileDialogOpen_AbortsWithStatus`, case `image`: the C# hook moves the catalog's current index while the picker
-//!   is open. The view model owns the catalog and is mutably borrowed by the call, so nothing can change it there (contract note 8); the
-//!   controller twin is `file_action_move_copy.rs::move_to_selection_changes_while_picker_open_*`. The `folder` and `busy` cases are ported.
-//! - `HotPath/TitleBarAndExifLineCostTests`, `HotPath/WarmNavigationReadBoundsTests`: perf harnesses (contract).
-//! - `OnUnreadableRemovedAsync` is not `async` here: the present is a request (contract note 4), so the C# `await` has no twin.
+//! `MainViewModel` change notification, the sink recorders and their replay, Move to / Copy to, the remembered Move/Copy folder and
+//! the EXIF line (C# `MainViewModel.cs` lines 1086 to 1385). Each test names the C# test it ports (`// C#: Class.Method`) or is marked
+//! `// New test`. Not ported: the `image` case of `MoveTo_StateChangedWhileDialogOpen_AbortsWithStatus` (the view model owns the catalog) and perf harnesses.
 
 mod file_action_fakes;
 mod support {
@@ -234,7 +225,7 @@ fn opening_another_folder_clears_the_skipped_files_warning_of_the_previous_one()
 
 #[test]
 fn status_needs_attention_is_not_raised_by_skipped_entries() {
-    // C#: MainViewModelAdvancedTests.MutationGaps.StatusNeedsAttention_IsRaisedByEachReasonOnItsOwn (the skipped leg). UI finding #1,
+    // C#: MainViewModelAdvancedTests.MutationGaps.StatusNeedsAttention_IsRaisedByEachReasonOnItsOwn (the skipped leg).
     // intentional divergence: skipped entries no longer raise the flag (it would defeat info-overlay auto-hide for the whole folder).
     let mut env = MainEnv::new();
     album(&mut env, "attention", &["attention.jpg"]);
@@ -253,7 +244,7 @@ fn status_needs_attention_is_not_raised_by_skipped_entries() {
 
 #[test]
 fn files_skipped_does_not_raise_the_catalog_change() {
-    // New test (T6: `FilesSkipped` is not a catalog event)
+    // New test (`FilesSkipped` is not a catalog event)
     let mut env = MainEnv::new();
     let entry = skipped(&env.photos.join("x.jpg"));
 
@@ -344,7 +335,7 @@ fn opening_a_folder_cancels_the_running_preload_before_preloading_the_new_catalo
 
     album(&mut env, "preload_b", &["b1.jpg", "b2.jpg"]);
 
-    // A loop started for folder A holds A's entries; it must be stopped before B is preloaded (R2-F-01).
+    // A loop started for folder A holds A's entries; it must be stopped before B is preloaded.
     let events = env.preload.events();
     let cancel_at = events.iter().position(|event| event == "cancel");
     let preload_at = events.iter().position(|event| event.starts_with("preload:"));
@@ -360,7 +351,7 @@ fn opening_a_folder_cancels_the_running_preload_before_preloading_the_new_catalo
 
 #[test]
 fn on_order_applied_without_a_session_keeps_the_folder_line_and_only_sets_the_order_flag() {
-    // New test (contract note 3: no session -> the shown folder and count are kept, only the flag is set)
+    // New test (no session -> the shown folder and count are kept, only the flag is set)
     let mut env = MainEnv::new();
     assert!(env.vm.session().is_none());
 
@@ -376,7 +367,7 @@ fn on_order_applied_without_a_session_keeps_the_folder_line_and_only_sets_the_or
 
 #[test]
 fn on_order_applied_re_renders_the_folder_line_with_the_new_count_of_the_session_folder() {
-    // New test (contract note 3: with a session folder the line is re-rendered with the count of the event)
+    // New test (with a session folder the line is re-rendered with the count of the event)
     let mut env = MainEnv::new();
     let (folder, _) = album(&mut env, "order_count", &["1.jpg", "2.jpg"]);
 
@@ -403,7 +394,7 @@ fn lock_exclusively(path: &str) -> std::fs::File {
 #[cfg(windows)]
 #[test]
 fn unreadable_probe_non_current_is_removed_from_catalog_preload_and_count() {
-    // C#: MainViewModelNavigationTests.UnreadableProbe.UnreadableProbe_NonCurrent_RemovedFromCatalogPreloadAndCount (AR16)
+    // C#: MainViewModelNavigationTests.UnreadableProbe.UnreadableProbe_NonCurrent_RemovedFromCatalogPreloadAndCount
     let mut env = MainEnv::new();
     let (folder, files) = env.images("probe_non_current", &["a.png", "b.png", "c.png"]);
     {
@@ -438,7 +429,7 @@ fn unreadable_probe_non_current_is_removed_from_catalog_preload_and_count() {
 #[cfg(windows)]
 #[test]
 fn unreadable_probe_current_advances_to_next_and_updates_the_session() {
-    // C#: MainViewModelNavigationTests.UnreadableProbe.UnreadableProbe_Current_AdvancesToNextAndUpdatesSession (AR16)
+    // C#: MainViewModelNavigationTests.UnreadableProbe.UnreadableProbe_Current_AdvancesToNextAndUpdatesSession
     let mut env = MainEnv::new();
     let (folder, files) = env.images("probe_current", &["a.png", "b.png", "c.png"]);
     {
@@ -484,7 +475,7 @@ fn on_unreadable_removed_when_the_current_image_was_the_last_one_left_shows_the_
 
 #[test]
 fn on_unreadable_removed_while_the_current_image_stays_recentres_the_preload_and_evicts_each_path() {
-    // New test (contract note 4 and T4/T5: evict per path, cancel before the re-centre)
+    // New test (evict per path, cancel before the re-centre)
     let mut env = MainEnv::new();
     let (_, files) = album(&mut env, "unreadable_stays", &["a.png", "b.png", "c.png"]);
     env.preload.clear_events();
@@ -505,7 +496,7 @@ fn on_unreadable_removed_while_the_current_image_stays_recentres_the_preload_and
 
 #[test]
 fn on_unreadable_removed_re_renders_the_folder_line_with_the_remaining_count_and_clears_compare() {
-    // New test (contract note 4: the folder line is re-rendered with `catalog.count()`; the compare state is cleared for a removed current image)
+    // New test (the folder line is re-rendered with `catalog.count()`; the compare state is cleared for a removed current image)
     let mut env = MainEnv::new();
     let (folder, files) = album(&mut env, "unreadable_line", &["a.png", "b.png", "c.png"]);
     assert_eq!(env.vm.folder_text(), folder_line(&folder, 3, false));
@@ -548,7 +539,7 @@ fn update_session_path_records_the_current_path_on_the_session() {
 
 #[test]
 fn update_session_path_without_a_session_does_nothing() {
-    // New test (contract note 6: no session -> nothing)
+    // New test (no session -> nothing)
     let mut env = MainEnv::new();
 
     env.vm
@@ -587,7 +578,7 @@ fn notify_navigation_state_from_a_controller_refreshes_the_navigation_flags() {
 
 #[test]
 fn notify_presentation_changed_is_the_navigation_notification() {
-    // New test (contract: `notify_presentation_changed` is the C# `SetStatusText` sink target)
+    // New test (`notify_presentation_changed` is the C# `SetStatusText` sink target)
     let mut env = MainEnv::new();
     album(&mut env, "presentation_changed", &["1.png", "2.png"]);
 
@@ -668,7 +659,7 @@ fn late_status_is_dropped_unless_the_event_status_is_empty() {
 
 #[test]
 fn recorded_calls_replay_in_call_order() {
-    // New test (T1: the order of the recorded calls is preserved)
+    // New test (the order of the recorded calls is preserved)
     let mut env = MainEnv::new();
     let folder = env.folder("replay_order");
     let session = SessionState::new(folder.as_str());
@@ -692,7 +683,7 @@ fn recorded_calls_replay_in_call_order() {
 
 #[test]
 fn folder_present_clears_the_event_status_but_action_present_does_not() {
-    // New test (T2: `IFolderLoadSink.PresentAsync` sets `_statusText = ""`, `IFileActionSink.PresentAsync` does not)
+    // New test (`IFolderLoadSink.PresentAsync` sets `_statusText = ""`, `IFileActionSink.PresentAsync` does not)
     let mut env = MainEnv::new();
     album(&mut env, "present_status", &["1.png", "2.png"]);
 
@@ -720,7 +711,7 @@ fn folder_present_clears_the_event_status_but_action_present_does_not() {
 
 #[test]
 fn a_replayed_open_folder_records_and_replays_its_own_sink_calls() {
-    // New test (D-08e-1: `apply_sink_actions` repeats until the log stays empty)
+    // New test (`apply_sink_actions` repeats until the log stays empty)
     let mut env = MainEnv::new();
     let (first, _) = album(&mut env, "replay_open_a", &["a.png"]);
     let (second, files) = env.images("replay_open_b", &["b1.png", "b2.png"]);
@@ -737,7 +728,6 @@ fn a_replayed_open_folder_records_and_replays_its_own_sink_calls() {
 
 #[test]
 fn catalog_changed_is_reported_only_for_the_callbacks_that_raised_the_event() {
-    // New test (T6)
     let mut env = MainEnv::new();
     let (folder, files) = album(&mut env, "catalog_flag", &["1.png", "2.png"]);
     let session = SessionState::new(folder.as_str());
@@ -779,7 +769,7 @@ fn catalog_changed_is_reported_only_for_the_callbacks_that_raised_the_event() {
 
 #[test]
 fn on_catalog_ready_assigns_the_index_status_without_a_property_report_of_its_own_and_reports_the_navigation_state() {
-    // New test (contract note 1: the event status of `CatalogReady` is assigned silently; the navigation notification reports it)
+    // New test (the event status of `CatalogReady` is assigned silently; the navigation notification reports it)
     let mut env = MainEnv::new();
     let folder = env.folder("ready_status");
     let session = SessionState::new(folder.as_str());
@@ -1386,7 +1376,7 @@ fn move_to_and_copy_to_are_no_ops_for_an_empty_catalog() {
 
 #[test]
 fn move_to_with_a_compare_selection_moves_the_selected_photo() {
-    // New test (contract note 8: `get_source` is the snapshot `(compare selected path, catalog current path)`)
+    // New test (`get_source` is the snapshot `(compare selected path, catalog current path)`)
     let MoveAlbum {
         mut env, files, dest, ..
     } = move_album();
@@ -1403,7 +1393,7 @@ fn move_to_with_a_compare_selection_moves_the_selected_photo() {
 
 #[test]
 fn move_to_waits_for_the_previous_action_and_then_runs_on_the_then_current_photo() {
-    // New test (same gate and pipeline as `run_action`, INV-4)
+    // New test (same gate and pipeline as `run_action`)
     let MoveAlbum {
         mut env, files, dest, ..
     } = move_album();
@@ -1476,7 +1466,7 @@ fn remember_move_copy_folder_logs_a_warning_when_the_save_fails_and_keeps_the_va
 
 #[test]
 fn remember_move_copy_folder_keeps_other_settings_changed_since() {
-    // New test (T8: it clones the CURRENT settings at the time of the call)
+    // New test (it clones the CURRENT settings at the time of the call)
     let env = MainEnv::new();
     update_settings(&env.store, |settings| settings.keyboard_zoom_step_percent = 37);
 
@@ -1492,7 +1482,7 @@ fn remember_move_copy_folder_keeps_other_settings_changed_since() {
 
 #[test]
 fn sink_log_records_every_trait_in_call_order() {
-    // New test (D-08e-1: the recorder is the sink of all four coordinators; `Debug` is derived, T10)
+    // New test (the recorder is the sink of all four coordinators; `Debug` is derived)
     let mut log = SinkLog::new();
     IFileActionSink::set_status_text(&mut log, "a");
     log.on_catalog_changed(None);
@@ -1734,7 +1724,7 @@ mod exif_line {
 
     #[test]
     fn exif_line_shows_the_raw_preview_size_only_for_an_embedded_preview_image() {
-        // C#: ExifLineViewModelTests.LineShowsRawPreviewSize_OnlyForAnEmbeddedPreviewImage (Q-RAW-03)
+        // C#: ExifLineViewModelTests.LineShowsRawPreviewSize_OnlyForAnEmbeddedPreviewImage
         let mut preview = HashMap::new();
         preview.insert("p.jpg".to_owned(), (1620, 1080)); // decodes to an embedded RAW preview
         let decoder = ExifDecoder {
@@ -1758,7 +1748,6 @@ mod exif_line {
 
     #[test]
     fn exif_text_is_empty_while_nothing_is_presented() {
-        // New test (contract note 9)
         let env = env_with(
             ExifDecoder {
                 exif: HashMap::new(),
@@ -1809,7 +1798,7 @@ mod exif_line {
 
     #[test]
     fn exif_line_shows_the_catalog_entrys_modified_time_without_reading_the_disk() {
-        // New test (contract note 9: ModifiedDate = the catalog entry's last write, converted with `FormatContextSource::to_local_time`)
+        // New test (ModifiedDate = the catalog entry's last write, converted with `FormatContextSource::to_local_time`)
         let mut env = env_with(
             ExifDecoder {
                 exif: HashMap::new(),
@@ -1836,7 +1825,7 @@ mod exif_line {
 
     #[test]
     fn exif_automation_name_wraps_the_text() {
-        // New test (contract note 9: `main.exif.automationName` with `{details}`)
+        // New test (`main.exif.automationName` with `{details}`)
         let mut exif = HashMap::new();
         exif.insert("a.jpg".to_owned(), canon());
         let mut env = env_with(
@@ -1875,7 +1864,7 @@ mod exif_line {
     }
 }
 
-// Rust-only (UI finding 101, P-493): the final "Moved to" / "Copied to" status used to replace the warning.
+// Rust-only: the final "Moved to" / "Copied to" status used to replace the warning.
 #[test]
 fn move_to_and_copy_to_keep_the_journal_warning_on_the_final_status() {
     use crate::file_action_fakes::{FakeExecutor, Scripted, single_ok};

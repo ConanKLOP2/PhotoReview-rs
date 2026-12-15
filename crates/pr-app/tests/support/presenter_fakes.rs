@@ -1,11 +1,6 @@
-//! Shared fakes of the `ImagePresenter` tests (W8-07h..07k). Included from each test crate with
-//! `mod support { pub mod preview_fakes; pub mod presenter_fakes; }`.
-//!
-//! [`RecordingSink`] logs every sink call into a shared [`SinkLog`] the test keeps; [`RecordingPreload`] records the preload
-//! controller calls; [`FakeHasher`] answers a hash per file name; [`GatedScheduler`] holds posted UI actions until the test
-//! releases them by index; [`PresenterFixture`] wires them to a real `PreviewImageService` over fake decoders, a real
-//! `ThumbnailCache` with an injected embedded-thumbnail reader and a `NavigationStatWorker` of its own. Every wait is bounded
-//! by [`TIMEOUT`]; no fixed sleeps.
+//! Shared fakes of the `ImagePresenter` tests.
+//! Sink, preload, hasher and UI-scheduler fakes plus [`PresenterFixture`], a real `PreviewImageService` over fake decoders.
+//! Every wait is bounded by [`TIMEOUT`]; no fixed sleeps.
 
 // Each test binary uses a different subset of these helpers.
 #![allow(dead_code)]

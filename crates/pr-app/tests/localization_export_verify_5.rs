@@ -1,4 +1,4 @@
-//! Adversarial verification of W8-04b: kill table for the lenient notes reader. The expected values
+//! Adversarial verification of `TranslationExport`: kill table for the lenient notes reader. The expected values
 //! were confirmed against the .NET oracle (JsonDocument.Parse + ReadNotes semantics) with `vcmp_kill_vs_oracle`.
 use pr_app::localization::export::read_notes;
 use std::path::PathBuf;

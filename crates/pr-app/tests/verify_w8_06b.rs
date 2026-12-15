@@ -1,5 +1,5 @@
-//! Adversarial verification tests for W8-06b (NOT committed). Expected values come from a .NET 10 run of
-//! `Path.TrimEndingDirectorySeparator` + `Path.GetFileName` (the C# `DisplayName`) and `string.Equals(OrdinalIgnoreCase)`.
+//! Expected values come from a .NET 10 run of `Path.TrimEndingDirectorySeparator` + `Path.GetFileName`
+//! (the C# `DisplayName`) and `string.Equals(OrdinalIgnoreCase)`.
 
 use pr_app::coordinators::transition::ImageTransitionDecision;
 use pr_app::viewmodels::info_overlay::display_name;

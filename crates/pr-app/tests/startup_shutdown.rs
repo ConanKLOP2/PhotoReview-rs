@@ -1,4 +1,4 @@
-//! W8-17e shutdown and failure order (W-11, P-15), pure half. Contract: `contracts/W8-17e.md`.
+//! Shutdown and failure order, pure half.
 use pr_app::startup::options::EXIT_STARTUP_FAILED;
 use pr_app::startup::shutdown::*;
 use std::collections::HashSet;
@@ -132,7 +132,7 @@ fn fail_startup_forces_the_exit_code_before_closing_the_window() {
         steps.calls,
         [
             "log:boom message".to_owned(),
-            // Review ST-SHELL M3: the pipe is closed before the modal box.
+            // The pipe is closed before the modal box.
             "stop_listening".to_owned(),
             "box:boom message".to_owned(),
             format!("force:{EXIT_STARTUP_FAILED}"),

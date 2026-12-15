@@ -1,8 +1,5 @@
-//! Tests of `pr_app::services::prewarm` with a fake `PrewarmPreviews` (contract `contracts/W8-04c.md`, rules R-PW-0..6, trap T-10).
-//!
-//! Port of `InitialImagePrewarmTests.cs` (the tests that need no real service). The fake answers every key with an error, so no
-//! `PreviewHandle` is needed: a `PreviewHandle` has no public constructor. The tests that need a decode to start (the viewer
-//! decode with the real service) are in `services_prewarm_service.rs`.
+//! Tests of `pr_app::services::prewarm` with a fake `PrewarmPreviews`: port of `InitialImagePrewarmTests.cs` (the tests that need no real service).
+//! The fake answers every key with an error, so no `PreviewHandle` is needed (it has no public constructor); decode-start tests are in `services_prewarm_service.rs`.
 
 use std::sync::{Arc, Mutex};
 use std::thread::ThreadId;
@@ -13,7 +10,7 @@ use pr_imaging::cache_key::{CacheKeyError, ImageCacheKey};
 use pr_imaging::decode_types::DecodeBox;
 use pr_imaging::service::handle::PreviewHandle;
 
-/// One call of `current_cache_key`, with the thread it ran on (T-10).
+/// One call of `current_cache_key`, with the thread it ran on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct KeyCall {
     path: String,
@@ -104,7 +101,7 @@ fn start_unsupported_or_raw_file_starts_nothing() {
     );
 }
 
-// Contract test (R-PW-5 a): without an explicit box the key is asked with `None` (the service's own viewport box).
+// without an explicit box the key is asked with `None` (the service's own viewport box).
 // The decode start that follows a good key is covered by `services_prewarm_service.rs` (real service).
 #[test]
 fn start_without_box_asks_the_key_with_no_box() {
@@ -124,7 +121,7 @@ fn start_without_box_asks_the_key_with_no_box() {
     );
 }
 
-// Contract test (R-PW-5 a): an explicit box is passed to the key unchanged.
+// an explicit box is passed to the key unchanged.
 // C#: InitialImagePrewarmTests.Start_WithExplicitBox_DecodesAndCachesUnderThatBox (the key-building part, at fake level).
 #[test]
 fn start_with_explicit_box_passes_it_to_the_key() {
@@ -145,7 +142,7 @@ fn start_with_explicit_box_passes_it_to_the_key() {
     assert_eq!(calls[0].target_box, Some(predicted));
 }
 
-// Contract test (R-PW-5 b): a key error ends the thread silently; `wait` is `Ok` and no decode starts.
+// a key error ends the thread silently; `wait` is `Ok` and no decode starts.
 #[test]
 fn start_key_error_ends_without_decoding() {
     let fake = Arc::new(FakePreviews::default());
@@ -161,7 +158,7 @@ fn start_key_error_ends_without_decoding() {
     );
 }
 
-// Contract test (T-10): the key is computed on the prewarm thread, never on the calling thread. No timing: the thread ids are compared.
+// Contract test: the key is computed on the prewarm thread, never on the calling thread. No timing: the thread ids are compared.
 #[test]
 fn key_is_computed_off_the_calling_thread() {
     let fake = Arc::new(FakePreviews::default());
@@ -179,7 +176,7 @@ fn key_is_computed_off_the_calling_thread() {
     );
 }
 
-// Contract test (R-PW-6): a path with a NUL character makes `GetFullPath` fail; nothing starts and the key is never asked.
+// a path with a NUL character makes `GetFullPath` fail; nothing starts and the key is never asked.
 #[test]
 fn start_with_full_path_rejected_starts_nothing() {
     let fake = Arc::new(FakePreviews::default());
@@ -195,7 +192,7 @@ fn start_with_full_path_rejected_starts_nothing() {
     assert!(fake.key_calls().is_empty());
 }
 
-// Contract test (R-PW-5 c, R-PW-5 panic): a panicking prewarm is reported to the caller of `wait` only, as `Err`.
+// a panicking prewarm is reported to the caller of `wait` only, as `Err`.
 #[test]
 fn wait_reports_a_panicking_prewarm_as_err() {
     let fake = Arc::new(FakePreviews::panicking());

@@ -1,9 +1,7 @@
-//! Tests (W8-15a) for `pr_app::overlay::model::OverlayModel`: the snapshot the overlay panels draw from.
+//! Tests for `pr_app::overlay::model::OverlayModel`: the snapshot the overlay panels draw from.
 //!
-//! Port of `PhotoReview.Shell.Tests/Overlay/OverlayPartsTests.cs::Model_DefaultsAreHidden` (baseline `d92d6aae`, the C# repo
-//! at `C:/MyProjects/PhotoReview`) plus two F tests for the record equality of contract trap T1 (NaN and -0 in the font sizes)
-//! and for the string and flag fields (marked "New test"). The C# `OverlayModel.From(MainViewModel)` is
-//! `MainViewModel::overlay_model` and is not tested here.
+//! Port of `PhotoReview.Shell.Tests/Overlay/OverlayPartsTests.cs::Model_DefaultsAreHidden` plus two F tests for record equality (NaN and -0 in the font sizes)
+//! and for the string and flag fields (marked "New test"). `OverlayModel.From(MainViewModel)` is `MainViewModel::overlay_model` and is not tested here.
 
 // The equality test sets one font size on a default model on purpose (the default is the base of each case).
 #![allow(clippy::field_reassign_with_default)]

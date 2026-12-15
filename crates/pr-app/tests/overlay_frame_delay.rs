@@ -1,4 +1,4 @@
-//! Tests (W8-15b) for `pr_app::overlay::frame_delay`: a one-shot delay counted in frames.
+//! Tests for `pr_app::overlay::frame_delay`: a one-shot delay counted in frames.
 //!
 //! Port of `PhotoReview.Shell.Tests/Overlay/OverlayPartsTests.cs`, class `FrameDelayTimerTests` (5 facts, lines 9 to 104),
 //! plus the golden `tests/golden/overlay-frame-delay.json` (10 `script` cases).

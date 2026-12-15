@@ -1,4 +1,4 @@
-//! Tests (W8-05f) for `pr_app::input::kinetic_pan::KineticScroller` and the `ImpulseVelocity` helper.
+//! Tests for `pr_app::input::kinetic_pan::KineticScroller` and the `ImpulseVelocity` helper.
 //!
 //! Port of `KineticPanTests.cs` (`Start_*`, glide `Step_*`, `Stop_*`, `AddImpulse_*`, `ImpulseVelocity_*`),
 //! `KineticPanMutationGapTests.cs` (`Start_*`, `Step_*` mutation gaps) and `KineticScrollerGapTests.cs`.
@@ -108,7 +108,7 @@ fn start_diagonal_release_whose_components_are_each_below_the_threshold_but_whos
 // C#: KineticPanTests.AddImpulse_IsNotDampedByPointerReleaseSpeedFactor
 #[test]
 fn add_impulse_is_not_damped_by_pointer_release_speed_factor() {
-    // Regression guard (Q-R40): AddImpulse (keyboard arrow-key panning) is not damped by the mouse-release factor.
+    // Regression guard: AddImpulse (keyboard arrow-key panning) is not damped by the mouse-release factor.
     let mut scroller = KineticScroller::default();
     let velocity_x = 1.5;
     let velocity_y = -0.5;

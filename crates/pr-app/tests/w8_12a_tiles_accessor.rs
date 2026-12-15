@@ -1,4 +1,4 @@
-//! Kills the mutant that replaces TiledGpuImage::tiles with an empty slice.
+//! `TiledGpuImage::tiles` returns the real tiles, not an empty slice.
 use pr_app::services::render::tiled::{GpuTile, TiledGpuImage};
 use pr_app::viewport::render_geometry::{PixelRect, TileSpec};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};

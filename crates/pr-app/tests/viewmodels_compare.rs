@@ -1,4 +1,4 @@
-//! C# CompareViewModel tests at baseline d92d6aae, adapted to the staged Rust API.
+//! C# CompareViewModel tests, adapted to the staged Rust API.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -733,7 +733,7 @@ fn try_get_file_size_returns_the_length_and_none_for_a_missing_file() {
 }
 
 #[test]
-// C#: no twin; T1 entry token check
+// C#: no twin; entry token check
 fn begin_load_with_a_stale_token_touches_nothing() {
     with_ctx(|ctx| {
         let mut vm = CompareViewModel::new(ctx);
@@ -746,7 +746,7 @@ fn begin_load_with_a_stale_token_touches_nothing() {
 }
 
 #[test]
-// C#: no twin; T1 injected-size path has no extra token check
+// C#: no twin; injected-size path has no extra token check
 fn injected_sizes_are_read_without_a_token_check() {
     with_ctx(|ctx| {
         let mut vm = CompareViewModel::new(ctx);
@@ -771,7 +771,7 @@ fn injected_sizes_are_read_without_a_token_check() {
 }
 
 #[test]
-// C#: no twin; T1 an already applied stage remains visible after supersession
+// C#: no twin; an already applied stage remains visible after supersession
 fn superseded_load_keeps_what_it_already_applied() {
     with_ctx(|ctx| {
         let mut vm = CompareViewModel::new(ctx);
@@ -793,7 +793,7 @@ fn superseded_load_keeps_what_it_already_applied() {
 }
 
 #[test]
-// C#: no twin; T6 Clear always notifies all properties
+// C#: no twin; Clear always notifies all properties
 fn clear_from_the_default_state_still_reports_all_thirteen_properties() {
     with_ctx(|ctx| {
         let mut vm = CompareViewModel::new(ctx);
@@ -804,7 +804,7 @@ fn clear_from_the_default_state_still_reports_all_thirteen_properties() {
 }
 
 #[test]
-// C#: no twin; T4 selected flags use ordinal ignore case, setters use case-sensitive equality
+// C#: no twin; selected flags use ordinal ignore case, setters use case-sensitive equality
 fn selection_ignores_case_but_path_setter_does_not() {
     with_ctx(|ctx| {
         let mut vm = CompareViewModel::new(ctx);
@@ -821,7 +821,7 @@ fn selection_ignores_case_but_path_setter_does_not() {
 }
 
 #[test]
-// C#: no twin; T5 image property compares references
+// C#: no twin; image property compares references
 fn set_image_with_the_same_arc_reports_nothing_and_a_different_arc_reports_it() {
     with_ctx(|ctx| {
         let mut vm = CompareViewModel::new(ctx);
@@ -834,7 +834,7 @@ fn set_image_with_the_same_arc_reports_nothing_and_a_different_arc_reports_it() 
 }
 
 #[test]
-// C#: no twin; T3 hash helper distinguishes success, cancellation and failure
+// C#: no twin; hash helper distinguishes success, cancellation and failure
 fn hash_outcome_maps_cancel_failure_and_success() {
     let cancel = CancelToken::new();
     let log = RecordingLog::default();
@@ -857,7 +857,6 @@ fn hash_outcome_maps_cancel_failure_and_success() {
 }
 
 #[test]
-// New test: kills replace CompareProperty::csharp_name with "" or "xyzzy".
 fn property_names_match_csharp_notifications_in_clear_order() {
     let names = [
         "IsVisible",
@@ -878,9 +877,6 @@ fn property_names_match_csharp_notifications_in_clear_order() {
 }
 
 #[test]
-// New test: kills replace CompareChanges::all with Default::default(), insert with (),
-// |= with &=, << with >>, contains with true/false, != with ==, & with |/^,
-// is_empty with true/false, == with !=, union with Default::default(), | with &/^.
 fn change_set_operations_preserve_exact_membership_and_empty_state() {
     let empty = CompareChanges::EMPTY;
     assert!(empty.is_empty());
@@ -908,7 +904,6 @@ fn change_set_operations_preserve_exact_membership_and_empty_state() {
 }
 
 #[test]
-// New test: kills replace change -> CompareChanges with Default::default().
 fn single_property_mutation_reports_its_notification_without_a_test_helper() {
     with_ctx(|ctx| {
         let mut vm = CompareViewModel::new(ctx);
@@ -919,7 +914,6 @@ fn single_property_mutation_reports_its_notification_without_a_test_helper() {
 }
 
 #[test]
-// New test: kills delete match arm (None, None) or (Some(left), Some(right)) in same_image.
 fn image_setters_distinguish_empty_same_reference_and_new_reference() {
     with_ctx(|ctx| {
         let mut vm = CompareViewModel::new(ctx);
@@ -945,7 +939,6 @@ fn image_setters_distinguish_empty_same_reference_and_new_reference() {
 }
 
 #[test]
-// New test: kills replace CompareLoad::token with 0, 1, or -1.
 fn continuation_retains_non_sentinel_tokens_at_each_worker_stage() {
     with_ctx(|ctx| {
         for token in [42, -7] {

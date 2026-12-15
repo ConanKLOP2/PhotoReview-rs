@@ -1,6 +1,4 @@
-//! Tests (W8-10b) for `pr_app::presenters::settings_field_map` (C# `Presenters/SettingsFieldMap.cs`,
-//! baseline `d92d6aae`). Ported from `tests/PhotoReview.App.Tests/Presenters/SettingsFieldMapTests.cs` (the pure halves; the
-//! presenter halves move to W8-10d) plus the golden `settings-field-map` (13 kinds, 617 cases).
+//! Tests for `pr_app::presenters::settings_field_map` (C# `Presenters/SettingsFieldMap.cs`): the pure halves of `SettingsFieldMapTests.cs` plus the golden `settings-field-map` (13 kinds, 617 cases).
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -170,7 +168,7 @@ scalar_codec! {
     ];
 }
 
-/// Every `SettingsFormState` field except `selected_language_code` (W8-10c's), under the oracle's camelCase names.
+/// Every `SettingsFormState` field except `selected_language_code`, under the oracle's camelCase names.
 fn form_json(s: &SettingsFormState) -> Value {
     let mut m = Map::new();
     scalars_to_json(s, &mut m);
@@ -643,7 +641,7 @@ fn shortcut_get_and_set_touch_only_their_property() {
     }
 }
 
-// C#: SettingsFieldMapTests.Shortcuts_RoundTripEachProperty (pure half; the presenter half moves to W8-10d)
+// C#: SettingsFieldMapTests.Shortcuts_RoundTripEachProperty
 // Distinct valid key names for the 29 boxes; MoveToFolder2 is carried over, not shown.
 #[test]
 fn shortcut_round_trip_load_read() {
@@ -699,7 +697,7 @@ fn shortcut_round_trip_load_read() {
     assert_eq!(target.shortcuts.move_to_folder2, "F9");
 }
 
-// C#: SettingsFieldMapTests.MappedProperties_RoundTripThroughLoadAndSave (pure half; the presenter half moves to W8-10d)
+// C#: SettingsFieldMapTests.MappedProperties_RoundTripThroughLoadAndSave
 // Golden `apply-row-NN-roundtrip-marker`: every row writes its loaded marker values back.
 #[test]
 fn every_row_roundtrips_its_marker_through_load_and_apply() {
@@ -714,7 +712,7 @@ fn every_row_roundtrips_its_marker_through_load_and_apply() {
     }
 }
 
-// C#: SettingsFieldMapTests.ContextMenu_RoundTripsHiddenSet_AndKeepsLockedItemsShown (pure half; presenter half moves to W8-10d)
+// C#: SettingsFieldMapTests.ContextMenu_RoundTripsHiddenSet_AndKeepsLockedItemsShown
 // Golden `load-context-*` and `apply-context-*`.
 #[test]
 fn context_menu_rows_roundtrip_hidden_set_and_keep_locked_shown() {
@@ -789,7 +787,7 @@ fn flags_roundtrip_through_load_and_apply_rows() {
 
 // New tests: hand-written boundary cases
 
-// new: try_int boundaries (T3, T21).
+// new: try_int boundaries.
 #[test]
 fn try_int_accepts_digits_sign_and_dotnet_whitespace() {
     assert_eq!(try_int("12", 10, 800), Some(12));
@@ -803,7 +801,7 @@ fn try_int_accepts_digits_sign_and_dotnet_whitespace() {
     assert_eq!(try_int("2147483647", i32::MIN, i32::MAX), Some(i32::MAX));
 }
 
-// new: try_int refusals (T3, T21).
+// new: try_int refusals.
 #[test]
 fn try_int_refuses_what_dotnet_refuses() {
     assert_eq!(try_int("9", 10, 800), None, "below min");
@@ -828,7 +826,7 @@ fn try_int_refuses_what_dotnet_refuses() {
     assert_eq!(try_int("-2147483649", i32::MIN, i32::MAX), None);
 }
 
-// new: try_double accepts (T4).
+// new: try_double accepts.
 #[test]
 fn try_double_accepts_float_styles() {
     assert_eq!(try_double("12"), Some(12.0));
@@ -843,7 +841,7 @@ fn try_double_accepts_float_styles() {
     assert_eq!(try_double("25e-1"), Some(2.5));
 }
 
-// new: try_double symbols and overflow parse, the caller refuses them (T4).
+// new: try_double symbols and overflow parse, the caller refuses them.
 #[test]
 fn try_double_parses_symbols_and_overflow_to_non_finite() {
     assert!(try_double("NaN").is_some_and(f64::is_nan));
@@ -852,7 +850,7 @@ fn try_double_parses_symbols_and_overflow_to_non_finite() {
     assert_eq!(try_double("1e400"), Some(f64::INFINITY));
 }
 
-// new: try_double refusals (T4).
+// new: try_double refusals.
 #[test]
 fn try_double_refuses_what_dotnet_refuses() {
     assert_eq!(try_double(""), None);
@@ -867,7 +865,7 @@ fn try_double_refuses_what_dotnet_refuses() {
     assert_eq!(try_double("1 2"), None);
 }
 
-// new: dotnet_double_text in the usual range (T13).
+// new: dotnet_double_text in the usual range.
 #[test]
 fn dotnet_double_text_uses_shortest_digits_without_trailing_zero() {
     assert_eq!(dotnet_double_text(8.0), "8");
@@ -880,7 +878,7 @@ fn dotnet_double_text_uses_shortest_digits_without_trailing_zero() {
     assert_eq!(dotnet_double_text(123_456_789_012_345.0), "123456789012345");
 }
 
-// new: dotnet_double_text symbols and exponent form (T13).
+// new: dotnet_double_text symbols and exponent form.
 #[test]
 fn dotnet_double_text_writes_symbols_and_exponents() {
     assert_eq!(dotnet_double_text(f64::NAN), "NaN");
@@ -890,7 +888,7 @@ fn dotnet_double_text_writes_symbols_and_exponents() {
     assert_eq!(dotnet_double_text(1e-5), "1E-05");
 }
 
-// new: index tables (semantics 2, 3, T17).
+// new: index tables.
 #[test]
 fn view_mode_and_anchor_index_tables() {
     let modes = [
@@ -924,7 +922,7 @@ fn view_mode_and_anchor_index_tables() {
     assert_eq!(index_to_anchor(3, FitWidthAnchor::Centre), FitWidthAnchor::Centre);
 }
 
-// new: apply_all stops at the first refusal and keeps the rows before it (semantics 1, T7).
+// new: apply_all stops at the first refusal and keeps the rows before it.
 #[test]
 fn apply_all_stops_at_first_refusal_and_keeps_earlier_rows() {
     let env = Env::new();

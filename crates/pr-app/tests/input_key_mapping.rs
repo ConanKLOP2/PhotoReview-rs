@@ -1,17 +1,16 @@
-//! Port of `PhotoReview.App.Tests/Input/KeyIdMappingTests.cs` (baseline `d92d6aae`, 8 methods) and the golden checks over
-//! `tests/golden/key-id-mapping.json` (oracle `oracle/W8-05c.cs`, command `key-id-mapping`). Unit W8-05c, contract
-//! `contracts/W8-05c.md`.
+//! Port of `PhotoReview.App.Tests/Input/KeyIdMappingTests.cs` (8 methods) and the golden checks over
+//! `tests/golden/key-id-mapping.json` (command `key-id-mapping`).
 //!
 //! Documented skips (not ported as assertions):
 //! - C# `ToVirtualKey_MatchesKeyInterop_ForEveryKey` and `FromVirtualKey_MatchesKeyInterop_ForEveryCode` compare with WPF
-//!   `KeyInterop`, which the Rust port cannot run. The golden `from-vk` and `to-vk` rows pin the same tables
-//!   (contract open question 4); the golden facts below replace them.
+//!   `KeyInterop`, which the Rust port cannot run. The golden `from-vk` and `to-vk` rows pin the same tables;
+//!   the golden facts below replace them.
 //! - Out-of-range KEY values (`-2`, `-1`, `173..=177`, `1000`, `i32::MAX`, `i32::MIN`) cannot be built as `KeyId`: the type is a
-//!   `u8` newtype over 0..=172 (W8-05b, `KeyId::from_value` is `None` for them). The golden `to-vk` rows for those 10 values
+//!   `u8` newtype over 0..=172 (`KeyId::from_value` is `None` for them). The golden `to-vk` rows for those 10 values
 //!   are counted and skipped in `golden_to_vk_matches_the_oracle`; the expected answer (`0`) is still checked through
 //!   `KeyId::from_value` returning `None`.
-//! - C# `TryParse_AgreesWithShortcutKeyName_ForEveryKeyName` is not ported (contract open question 5): it needs
-//!   `services::shortcut_key_name` (W8-04c).
+//! - C# `TryParse_AgreesWithShortcutKeyName_ForEveryKeyName` is not ported: it needs
+//!   `services::shortcut_key_name`.
 
 use pr_app::input::key_id::{KEY_ID_NAMES, KeyId};
 use pr_app::input::key_mapping::{KEY_NAMES, from_virtual_key, to_virtual_key, try_parse};
@@ -23,7 +22,7 @@ const VK_SHIFT: i32 = 0x10;
 const VK_CONTROL: i32 = 0x11;
 const VK_MENU: i32 = 0x12;
 
-/// Virtual-key codes outside `0..=255` that the golden pins (trap 1: they must give `KeyId::NONE`, never panic).
+/// Virtual-key codes outside `0..=255` that the golden pins (they must give `KeyId::NONE`, never panic).
 const OUT_OF_RANGE_VK: [i32; 5] = [-1, 256, 0x1000, i32::MAX, i32::MIN];
 
 /// Golden cases of one `kind` from `tests/golden/key-id-mapping.json`.
@@ -101,7 +100,7 @@ fn from_virtual_key_extended_changes_only_control_and_menu() {
         };
         assert_eq!(from_virtual_key(vk, true), expected, "vk 0x{vk:X}");
     }
-    // Written out (trap 2): the generic codes and the flag, and no RightShift from 0x10.
+    // Written out: the generic codes and the flag, and no RightShift from 0x10.
     assert_eq!(from_virtual_key(VK_SHIFT, false), KeyId::LEFT_SHIFT);
     assert_eq!(from_virtual_key(VK_SHIFT, true), KeyId::LEFT_SHIFT);
     assert_eq!(from_virtual_key(VK_CONTROL, false), KeyId::LEFT_CTRL);
@@ -144,7 +143,7 @@ fn to_virtual_key_then_from_virtual_key_keeps_the_code() {
 #[test]
 fn to_virtual_key_is_zero_only_for_none_line_feed_system_and_dead_char() {
     // C#: KeyIdMappingTests.ToVirtualKey_ZeroOnlyForKeysWithoutACode (expected values written out: None, LineFeed, System,
-    // DeadCharProcessed = 0, 4, 156, 172; trap 5).
+    // DeadCharProcessed = 0, 4, 156, 172).
     let without_code: Vec<i32> = (0..=172)
         .filter(|&value| to_virtual_key(KeyId::from_value(value).expect("0..=172 are defined")) == 0)
         .collect();
@@ -183,8 +182,8 @@ fn try_parse_numbers_lists_unknown_wrong_case_and_blanks_are_rejected() {
     }
 }
 
-// C#: KeyIdMappingTests.TryParse_AgreesWithShortcutKeyName_ForEveryKeyName is not ported here (contract open question 5): it needs
-// `services::shortcut_key_name` (W8-04c).
+// C#: KeyIdMappingTests.TryParse_AgreesWithShortcutKeyName_ForEveryKeyName is not ported here: it needs
+// `services::shortcut_key_name`.
 
 // ---- Golden (tests/golden/key-id-mapping.json, no C# method) --------------------------------------------------------
 

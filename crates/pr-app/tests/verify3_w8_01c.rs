@@ -32,7 +32,7 @@ fn pixel_rect_right_wraps_like_unchecked_csharp() {
     assert_eq!(r.bottom(), i32::MIN);
 }
 
-// Mutation-gap probe: math_min with both right/bottom edges negative (kills `&& -> ||` and `== -> !=` in math_min).
+// math_min with both right/bottom edges negative.
 #[test]
 fn intersect_negative_edges_take_the_smaller_right_and_bottom() {
     use pr_app::input::primitives::RectD;
@@ -50,7 +50,7 @@ fn intersect_negative_edges_take_the_smaller_right_and_bottom() {
     assert_eq!(out, r(-10.0, -20.0, 5.0, 14.0));
 }
 
-// Mutation-gap probe: is_zero boundary (`< -> <=`): c = sy * m21 is exactly 1e-6, which C# `Math.Abs(c) < 1e-6` rejects.
+// is_zero boundary: c = sy * m21 is exactly 1e-6, which C# `Math.Abs(c) < 1e-6` rejects.
 #[test]
 fn snap_is_zero_boundary_is_strict() {
     use pr_app::input::primitives::RectD;
@@ -69,7 +69,7 @@ fn snap_is_zero_boundary_is_strict() {
     assert_eq!(s.snapped, dest);
 }
 
-// Mutation-gap probe: swapped branch needs BOTH b and c unit (kills `&& -> ||` between is_unit(b) and is_unit(c)).
+// swapped branch needs BOTH b and c unit.
 #[test]
 fn snap_swapped_requires_both_off_diagonals_unit() {
     use pr_app::input::primitives::RectD;

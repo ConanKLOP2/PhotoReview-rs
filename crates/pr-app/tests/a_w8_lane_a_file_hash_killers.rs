@@ -2,16 +2,8 @@
 //!
 //! The `a_` prefix is deliberate: `cargo test` runs test binaries in name order and stops at the first failing one. The
 //! wait-loop mutants of `get` hang the unbounded tests in `file_hash.rs`, so this bounded file must run (and fail) first.
-//! If it is renamed, or tests run with `--no-fail-fast`, those mutants time out again.
-//!
-//! Why the existing `file_hash*.rs` tests missed these mutants:
-//! - the whole-file/stream compute and the post-hash check live in the private free function `compute_and_cache_parts`
-//!   (run by `get` on its worker), which no test could reach directly; they are driven through `compute_and_cache_for_tests`.
-//! - the constants, the English text, `Debug`/`Display`, `is_localized`/`user_text` were never asserted.
-//! - the in-flight bookkeeping after a finished or cancelled flight and the "hash returns with a token that never fires"
-//!   loop condition were only exercised through code paths that hide the difference.
-//!
-//! Expected values are hand-derived (SHA-256 of "abc" is the FIPS 180 vector; 16 MiB and 1 MiB are spelled out).
+//! The whole-file/stream compute lives in the private `compute_and_cache_parts`, driven through `compute_and_cache_for_tests`.
+//! Expected values are hand-derived (SHA-256 of "abc" is the FIPS 180 vector).
 //! Every test that could block under a mutant runs on a worker thread with a 20 s `recv_timeout`.
 
 use std::fs;

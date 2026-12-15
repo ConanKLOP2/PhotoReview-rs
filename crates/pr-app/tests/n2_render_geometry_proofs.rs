@@ -1,16 +1,6 @@
-//! N2 (mutation close-out, 2026-11-05): run-proofs and one killer for the survivors of `viewport/render_geometry.rs` that M2
-//! (`M2-MUT-2026-11-04`) only argued from reading the code. Hand written, no golden file.
-//!
-//! * `math_max` 344:19 `||` -> `&&`, `math_min` 361:10 `<` -> `<=` (private helpers of `intersect`): a differential test of the
-//!   real `intersect` against a model of the ORIGINAL code, plus a model of each mutant, on the full lattice of 7 values in all 8
-//!   rect fields (7^8 = 5,764,801 rect pairs: NaN, +inf, -1, -0, +0, 1, 2). The real function must equal the original model
-//!   bit for bit (that is what fails under a non-equivalent mutant), the mutant models must equal the original model, and the
-//!   counters prove that the lattice reaches the cases where the mutated helper itself returns different bits.
-//! * `is_unit` 430:31 `<` -> `<=` (private): reached through `try_snap_pixel_exact`; every f64 within 6000 ulps of the four
-//!   boundaries `1 +- 1e-6` (and for each of the four matrix entries that go through `is_unit`) is compared with the strict
-//!   spec, and the exact significand of `1e-6` proves that `| |v| - 1 | == 1e-6` has no solution in `[0.5, 2]`.
-//! * `try_snap_pixel_exact` 479:18 `<` -> `<=`: a searched f32 matrix whose f64 determinant is exactly `1e-6` (see the
-//!   test). The original continues and snaps (`exact == true`), the mutant answers "not exact": a killer.
+//! Run-proofs and one killer for survivors of `viewport/render_geometry.rs`. Hand written, no golden file.
+//! * `math_max` / `math_min` (private helpers of `intersect`): real `intersect` vs a model of the original on a 7-value lattice over 8 rect fields (7^8 pairs); `is_unit` is swept around `1 +- 1e-6`.
+//! * `try_snap_pixel_exact` (`<` -> `<=` on the determinant): a searched f32 matrix whose f64 determinant is exactly `1e-6` is a killer.
 
 use pr_app::input::primitives::RectD;
 use pr_app::viewport::render_geometry::{Matrix3x2, intersect, try_snap_pixel_exact};

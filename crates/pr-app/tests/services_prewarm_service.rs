@@ -1,9 +1,5 @@
-//! Tests of `pr_app::services::prewarm` against the real `PreviewImageService` with a counting decoder (contract `contracts/W8-04c.md`,
-//! Test plan, "Needs the real PreviewImageService").
-//!
-//! Port of the three C# service tests of `InitialImagePrewarmTests.cs`. The fakes (`FakeDecoder`, `PixelsCodec`, the payload codec)
-//! come from the W4-14a support file, included by path so the decoder fake is not copied (the contract allows a local fake instead).
-//! Every wait is bounded by the prewarm's own join (no sleep, no timing).
+//! Tests of `pr_app::services::prewarm` against the real `PreviewImageService` with a counting decoder: port of the three service tests of `InitialImagePrewarmTests.cs`.
+//! The fakes (`FakeDecoder`, `PixelsCodec`, the payload codec) come from a shared support file included by path. Every wait is bounded by the prewarm's own join (no sleep).
 
 #[path = "../../pr-imaging/tests/support/preview_service.rs"]
 mod preview_service;

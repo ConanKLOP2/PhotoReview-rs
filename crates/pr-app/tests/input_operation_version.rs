@@ -1,4 +1,4 @@
-//! Port of the counter in `PhotoReview.App.Shared/Input/ViewportOperationVersion.cs` (unit W8-05a, contract `contracts/W8-05a.md`).
+//! Port of the counter in `PhotoReview.App.Shared/Input/ViewportOperationVersion.cs`.
 //!
 //! No C# test exists for this counter, so every test here is new (`// new:`). The wrap-around test lives in the
 //! owned file `crates/pr-app/src/input/operation_version.rs` because it reads the private field.

@@ -1,9 +1,7 @@
-//! Tests (W8-15a) for `pr_app::overlay::layer::LayerElement`: a one-cell grid whose children overlap.
+//! Tests for `pr_app::overlay::layer::LayerElement`: a one-cell grid whose children overlap.
 //!
-//! Port of `PhotoReview.Shell.Tests/Overlay/OverlayPartsTests.cs` (baseline `d92d6aae`, the C# repo at
-//! `C:/MyProjects/PhotoReview`): the three `Layer_*` tests in leaf form (`FixedBox` instead of `PanelElement`/`TextElement`,
-//! same margins, alignments and sizes, so the expected rectangles are the C# ones). The `PanelElement` originals are W8-15d.
-//! Plus F tests written from contract semantics 8 and traps T6, T7 (no C# twin of the find and measure rules, marked "New test").
+//! Port of the three `Layer_*` tests of `PhotoReview.Shell.Tests/Overlay/OverlayPartsTests.cs` in leaf form (`FixedBox` instead of `PanelElement`/`TextElement`,
+//! same margins, alignments and sizes), plus F tests for the find and measure rules (marked "New test").
 
 use std::cell::Cell;
 use std::rc::Rc;

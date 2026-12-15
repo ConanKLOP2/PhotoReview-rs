@@ -1,13 +1,7 @@
-//! Tests (W8-15c) for `pr_app::overlay::button::ButtonElement`.
+//! Tests for `pr_app::overlay::button::ButtonElement`.
 //!
-//! Port of the button part of `PhotoReview.Shell.Tests/Overlay/OverlayLayoutTests.cs` and `OverlayPartsTests.cs` (baseline
-//! `d92d6aae`, the C# repo at `C:/MyProjects/PhotoReview`), plus F tests (`// new:`) for the traps T2 to T14 of
-//! `contracts/W8-15c.md`. The fakes are in `overlay_fakes.rs` (`FakeTextRenderer`: width = characters x size / 2, height =
-//! size x 1.5; `RecordingDrawContext`).
-//!
-//! `layout()` is not used
-//! (it is `pub(crate)` on `TextElement` only, and the button has no accessor), so the lease is observed through the fake's
-//! live count.
+//! Port of the button part of `PhotoReview.Shell.Tests/Overlay/OverlayLayoutTests.cs` and `OverlayPartsTests.cs`, plus F tests (`// new:`).
+//! The fakes are in `overlay_fakes.rs`. `layout()` is `pub(crate)` on `TextElement` only, so the lease is observed through the fake's live count.
 
 #[path = "overlay_fakes.rs"]
 mod overlay_fakes;
@@ -338,14 +332,14 @@ fn button_focus_border_uses_accent_hover() {
     let mut dc = RecordingDrawContext::new();
     button.render(&mut dc);
 
-    // P-XX: the focus ring is two strokes (outer accent, inner bright); the outer one keeps the accent colour.
+    // The focus ring is two strokes (outer accent, inner bright); the outer one keeps the accent colour.
     assert_eq!(dc.strokes.len(), 2);
     assert_eq!(dc.strokes[0].1, palette_color("Dark.AccentHover"));
 }
 
 #[test]
 fn button_focus_ring_is_thicker_than_one_dip_with_a_contrasting_inner_line() {
-    // new (P-XX, UI finding #36): a focused button draws an outer 2 DIP accent ring and an inner 1 DIP bright line, inside the bounds.
+    // A focused button draws an outer 2 DIP accent ring and an inner 1 DIP bright line, inside the bounds.
     let fake = FakeTextRenderer::new();
     let mut button = ButtonElement::new("B").expect("non-empty id");
     button.set_content("OK");

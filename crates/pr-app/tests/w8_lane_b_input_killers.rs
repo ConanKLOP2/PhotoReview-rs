@@ -1,8 +1,8 @@
-//! Killer tests for surviving input mutants.
+//! Boundary tests for the `||` clauses of `key_mapping` and the scale of `touchpad_gestures`.
 use pr_app::input::key_mapping::{precheck_rejects, try_parse};
 use pr_app::input::touchpad_gestures::{WheelInput, pan_offset_delta, pan_offset_delta_scaled};
 
-// key_mapping.rs:629 `||` -> `&&` (three operators): each clause must reject on its own.
+// key_mapping: each `||` clause must reject on its own.
 #[test]
 fn precheck_rejects_each_clause_alone() {
     assert!(precheck_rejects("A,B", 'A'), "comma alone");
@@ -22,7 +22,7 @@ fn try_parse_still_rejects_prechecked_names() {
     assert!(try_parse("Enter").is_some());
 }
 
-// touchpad_gestures.rs:262 `*` -> `/` (and 260): a scale other than 1 distinguishes multiply from divide.
+// touchpad_gestures: a scale other than 1 distinguishes multiply from divide.
 #[test]
 fn pan_offset_delta_scales_by_multiplication() {
     let h = pan_offset_delta_scaled(WheelInput::new(10, true, false, 0), 2.0);

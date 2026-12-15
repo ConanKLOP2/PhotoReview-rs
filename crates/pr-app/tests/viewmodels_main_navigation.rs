@@ -1,7 +1,5 @@
-//! W8-08b: `MainViewModel` navigation, open folder, instance ownership, capture member, compare toggle and sibling folders
-//! (`contracts/W8-08b.md`, C# `MainViewModel.cs` lines 327 to 564). Each test names the C# test it ports (`// C#: Class.Method`) or is
-//! marked `// New test`. The window under test is the whole `MainViewModel` over real coordinators and a fake decoder
-//! (`support/main_env.rs`); nothing here depends on an absolute local path, a sleep or a native resource.
+//! `MainViewModel` navigation, open folder, instance ownership, capture member, compare toggle and sibling folders (C#
+//! `MainViewModel.cs` lines 327 to 564). Each test names the C# test it ports (`// C#: Class.Method`) or is marked `// New test`.
 
 mod file_action_fakes;
 mod support {
@@ -31,7 +29,7 @@ type StepCommand = fn(&mut MainEnv);
 // ---- helpers ----------------------------------------------------------------------------------------------------------------
 
 /// Opens `1.png 2.png 3.png` at `2.png` (index 1) with the Explorer query held back: the opened file is presented and the Explorer
-/// order stays pending (INV-9), so every command that moves away from it must wait.
+/// order stays pending, so every command that moves away from it must wait.
 fn open_with_pending_order(env: &mut MainEnv) -> (String, Vec<String>) {
     let (folder, files) = env.images("pending_order", &["1.png", "2.png", "3.png"]);
     env.explorer.set_order(files.clone());
@@ -65,7 +63,7 @@ fn pair_env(two: bool) -> (MainEnv, Vec<String>) {
     (env, files)
 }
 
-// ---- the Explorer-order gate (INV-9, K-01) ----------------------------------------------------------------------------------
+// ---- the Explorer-order gate ----------------------------------------------------------------------------------
 
 #[test]
 fn skip_while_the_explorer_order_is_pending_waits_until_the_order_gate_is_released() {
@@ -174,7 +172,7 @@ fn toggle_capture_group_member_while_the_explorer_order_is_pending_waits_until_t
 
 #[test]
 fn parked_commands_run_in_submission_order_and_a_later_command_does_not_overtake() {
-    // New test (T3: FIFO of the parked commands)
+    // New test (FIFO of the parked commands)
     let mut env = MainEnv::new();
     open_with_pending_order(&mut env);
 
@@ -271,7 +269,7 @@ fn last_without_images_is_a_no_op() {
 
 #[test]
 fn next_makes_no_explicit_navigation_state_notification() {
-    // C#: MainViewModelNavigationTests.NextAsync_RaisesNavigationStateChanged_ExactlyThreeTimes (a `Different` row, W8-08a: the C#
+    // C#: MainViewModelNavigationTests.NextAsync_RaisesNavigationStateChanged_ExactlyThreeTimes (a `Different` row: the C#
     // pin counts three raises of CurrentIndex; the change set only holds WHICH properties changed, so the test asserts the set after
     // pumping and that the catalog-changed event is not raised by a plain navigation (that one is raised by the explicit sink path).
     let mut env = MainEnv::new();
@@ -310,7 +308,7 @@ fn next_makes_no_explicit_navigation_state_notification() {
 #[test]
 fn empty_folder_every_command_is_a_no_op() {
     // C#: MainViewModelNavigationTests.Model.EmptyFolder_EveryCommandIsANoOp (the recycle / action / undo / zoom commands are added
-    // by W8-08c once they exist: they are listed in `empty_folder_file_and_zoom_commands_are_no_ops` of viewmodels_main_commands.rs)
+    // they are listed in `empty_folder_file_and_zoom_commands_are_no_ops` of viewmodels_main_commands.rs)
     let mut env = MainEnv::new();
     let folder = env.folder("empty_model");
     std::fs::write(Path::new(&folder).join("notes.txt"), "not an image")
@@ -611,7 +609,7 @@ fn random_navigation_sequence(seed: i32) {
     let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
     let (folder, _) = env.images(&format!("model{seed}"), &name_refs);
     env.open(&folder);
-    // AR16: the readability probe ran in `settle`; files may be deleted behind the app's back from here on.
+    // The readability probe ran in `settle`; files may be deleted behind the app's back from here on.
     let mut model = NavigationModel::new(&names);
     let mut log: Vec<String> = Vec::new();
 
@@ -757,7 +755,7 @@ fn skip_adds_to_the_session_skipped_list_and_advances() {
 
 #[test]
 fn skip_the_same_image_twice_is_recorded_once() {
-    // C#: MainViewModelNavigationTests.SkipAsync_SameImageTwice_IsRecordedOnce (R2-F-10)
+    // C#: MainViewModelNavigationTests.SkipAsync_SameImageTwice_IsRecordedOnce
     let mut env = MainEnv::new();
     let (folder, files) = env.images("album_skip_twice", &["skip1.jpg", "skip2.jpg"]);
     env.open(&folder);
@@ -782,7 +780,7 @@ fn skip_the_same_image_twice_is_recorded_once() {
 
 #[test]
 fn skip_with_different_case_is_recorded_once() {
-    // New test (T8: the skipped list compares paths ignoring case)
+    // New test (the skipped list compares paths ignoring case)
     let mut env = MainEnv::new();
     let (folder, files) = env.images("album_skip_case", &["skip1.jpg", "skip2.jpg"]);
     let mut previous = SessionState::new(folder.clone());
@@ -906,7 +904,7 @@ fn open_path_with_invalid_input_sets_the_warning_status() {
     assert_eq!(env.vm.status_text(), env.text("core.dragDrop.noSupportedImages"));
     assert!(changes.main.contains(MainProperty::StatusText));
     assert!(env.vm.is_idle(), "no open was started");
-    // Rust-only (UI finding 74): the level of the status.
+    // Rust-only: the level of the status.
     assert!(
         env.vm.overlay_model().status_is_error,
         "a dropped path that cannot be opened"
@@ -986,7 +984,7 @@ fn starting_a_load_clears_the_event_status_and_the_first_image_does_not_fade_fro
     );
 }
 
-// ---- instance ownership (Q-R18) ---------------------------------------------------------------------------------------------
+// ---- instance ownership ---------------------------------------------------------------------------------------------
 
 #[test]
 fn ownership_forwards_keeps_the_current_folder_and_shows_status() {
@@ -1008,7 +1006,7 @@ fn ownership_forwards_keeps_the_current_folder_and_shows_status() {
         env.text_with("status.folderOpenedInOtherWindow", &[LocArg::new("folder", "b")])
     );
     assert!(ownership.after_opens().is_empty(), "no AfterOpen for a forwarded open");
-    // Rust-only (UI finding 74): the level of the status.
+    // Rust-only: the level of the status.
     assert!(!env.vm.overlay_model().status_is_error, "forwarded to the other window");
 }
 
@@ -1035,7 +1033,7 @@ fn ownership_refuses_shows_the_no_response_status() {
         ownership.after_opens().is_empty(),
         "AfterOpen is never called for a refusal"
     );
-    // Rust-only (UI finding 74): the other window did not answer.
+    // Rust-only: the other window did not answer.
     assert!(env.vm.overlay_model().status_is_error);
 }
 
@@ -1401,7 +1399,7 @@ fn sibling_result_never_beats_a_user_open_that_is_still_negotiating() {
 
 #[test]
 fn superseded_pending_open_is_finished_once_with_one_after_open() {
-    // New test (note 5: exactly one AfterOpen per started open, also for the open a newer load supersedes)
+    // New test (exactly one AfterOpen per started open, also for the open a newer load supersedes)
     let mut env = MainEnv::new();
     let (a, _) = env.images("a", &["a1.jpg"]);
     let (b, _) = env.images("b", &["b1.jpg", "b2.jpg"]);
@@ -1435,7 +1433,7 @@ fn superseded_pending_open_is_finished_once_with_one_after_open() {
 
 #[test]
 fn ownership_before_open_is_submitted_to_the_worker_not_run_on_the_ui_call() {
-    // New test (T5: before_open can block on a named pipe, it must never run on the UI thread)
+    // New test (before_open can block on a named pipe, it must never run on the UI thread)
     let mut env = MainEnv::new();
     let (a, _) = env.images("a", &["a1.jpg"]);
     let ownership = RecordingOwnership::new();
@@ -1649,7 +1647,7 @@ fn navigate_sibling_folder_boundary_displays_status() {
 
 #[test]
 fn navigate_sibling_folder_with_a_bad_direction_is_an_error() {
-    // New test (RV-A08: direction 0 never advanced the loop)
+    // New test (direction 0 never advanced the loop)
     let mut env = MainEnv::new();
     let (folder, _) = env.images("dir_error", &["a.png"]);
     env.open(&folder);
@@ -1667,7 +1665,7 @@ fn navigate_sibling_folder_with_a_bad_direction_is_an_error() {
 
 #[test]
 fn navigate_sibling_folder_result_after_a_folder_switch_is_dropped() {
-    // New test (INV-5 style: the search result of a folder the user already left changes nothing)
+    // New test (the search result of a folder the user already left changes nothing)
     let mut env = MainEnv::new();
     let parent = env.folder("sibling_switch");
     let one = Path::new(&parent).join("one");
@@ -1698,7 +1696,7 @@ fn navigate_sibling_folder_result_after_a_folder_switch_is_dropped() {
 
 #[test]
 fn folder_ownership_accessors_round_trip() {
-    // New test (C# FolderOwnership property, Q-R18)
+    // New test (C# FolderOwnership property)
     let mut env = MainEnv::new();
     assert!(env.vm.folder_ownership().is_none());
     let ownership = RecordingOwnership::new();
@@ -1710,7 +1708,7 @@ fn folder_ownership_accessors_round_trip() {
     let _ = Arc::strong_count(&ownership);
 }
 
-// ---- zoom swap through the view model (needs the presenter units and the zoom commands of W8-08c) ---------------------------------
+// ---- zoom swap through the view model ---------------------------------
 
 /// `(original width, original height, decoded width, decoded height)` of one file.
 type SwapSizes = (i32, i32, i32, i32);
@@ -1898,7 +1896,7 @@ fn navigating_after_fit_width_with_keep_zoom_forgets_the_previous_images_fit_axi
 }
 #[test]
 fn select_compare_left_and_right_select_the_cell_paths_and_report_the_compare_changes() {
-    // New test (amendment A4; C#: CompareViewModel.SelectLeft / SelectRight reached through ShellMainWindow.TrySelectCompareAt)
+    // New test (C#: CompareViewModel.SelectLeft / SelectRight reached through ShellMainWindow.TrySelectCompareAt)
     let (mut env, files) = pair_env(false);
     env.vm.toggle_compare();
     env.settle();
@@ -1931,7 +1929,7 @@ fn select_compare_left_and_right_select_the_cell_paths_and_report_the_compare_ch
 
 #[test]
 fn select_compare_left_when_already_selected_reports_no_change() {
-    // New test (amendment A4; SetProperty only notifies on a difference)
+    // New test (SetProperty only notifies on a difference)
     let (mut env, _files) = pair_env(false);
     env.vm.toggle_compare();
     env.settle();
@@ -1986,7 +1984,7 @@ fn input_zoom_that_the_preview_already_covers_starts_no_load() {
 
 #[test]
 fn navigating_while_an_input_zoom_load_runs_drops_the_original() {
-    // New test (C# ZoomDetailTests.NavigatingAway_*: INV-1 / I-16 dropped on navigation).
+    // New test (C# ZoomDetailTests.NavigatingAway_*: dropped on navigation).
     let decoder = SwapDecoder::new(&[("a.jpg", (6720, 4480, 6720, 4480)), ("b.jpg", (6000, 4000, 6000, 4000))]);
     let mut env = zoom_swap_env(Arc::clone(&decoder), 100);
     zoom_like_the_input(&mut env);

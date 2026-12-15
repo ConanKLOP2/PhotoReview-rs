@@ -1,7 +1,6 @@
-//! N3: deterministic tests for the 25 `zoom_detail.rs` mutants that M4 left NOT RUN because they sit in the "threaded" completion
-//! machinery: `catch_job`, `CompletionInbox`, `retarget_path`, `pending_load`, `queued_events`, `pump`. No thread, no timing: the
-//! inbox is driven directly, and the loader gets a queued `BackgroundRunner` that the test steps itself (the worker jobs run on
-//! the test thread, in the order the test chooses). Hand-written, no golden data, no production change.
+//! Deterministic tests for the `zoom_detail.rs` completion machinery: `catch_job`, `CompletionInbox`, `retarget_path`, `pending_load`,
+//! `queued_events`, `pump`. No thread, no timing: the inbox is driven directly, and the loader gets a queued `BackgroundRunner` that
+//! the test steps itself (worker jobs run on the test thread, in the order the test chooses).
 
 #[path = "support/preview_fakes.rs"]
 mod preview_fakes;

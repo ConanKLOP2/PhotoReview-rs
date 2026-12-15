@@ -1,5 +1,5 @@
 //! Port of the message tests in `tests/PhotoReview.App.Tests/Localization/LocalizationServiceTests.cs` (C# baseline
-//! d92d6aae, `TranslationProblems`, I18N "Reload translations") plus the Rust-only contract tests of W8-04a.
+//! d92d6aae, `TranslationProblems`, I18N "Reload translations") plus the Rust-only contract tests.
 //! The localizer is passed explicitly, so these tests need no global lock.
 
 use std::path::{Path, PathBuf};
@@ -82,7 +82,7 @@ fn problems_message_few_problems_lists_all_without_more_line() {
 
 #[test]
 fn message_counts_total_not_listed_in_plural_and_count() {
-    // Rust-only (contract trap T5): the plural and `{count}` use the TOTAL (16), not the 15 listed.
+    // Rust-only: the plural and `{count}` use the TOTAL (16), not the 15 listed.
     let english = built_in_english_localizer();
     let warnings = numbered(16);
 
@@ -101,7 +101,7 @@ fn message_counts_total_not_listed_in_plural_and_count() {
 
 #[test]
 fn more_line_uses_remaining_count() {
-    // Rust-only (contract trap T5): with 18 warnings the "more" line says 3 (18 minus 15 listed).
+    // Rust-only: with 18 warnings the "more" line says 3 (18 minus 15 listed).
     let english = built_in_english_localizer();
     let warnings = numbered(18);
 
@@ -115,7 +115,7 @@ fn more_line_uses_remaining_count() {
 
 #[test]
 fn placeholder_in_warning_is_not_expanded() {
-    // Rust-only (contract trap T6): `{count}`, `{0}` and `{details}` inside a warning are plain text.
+    // Rust-only: `{count}`, `{0}` and `{details}` inside a warning are plain text.
     let english = built_in_english_localizer();
     let warning = "file {count}.json: key 'x{0}' {details}".to_owned();
 
@@ -126,7 +126,7 @@ fn placeholder_in_warning_is_not_expanded() {
 
 #[test]
 fn has_problems_false_for_empty() {
-    // Rust-only (contract semantics 5): `has_problems` is `!warnings.is_empty()`.
+    // Rust-only: `has_problems` is `!warnings.is_empty()`.
     assert!(!has_problems(&[]));
     assert!(has_problems(&["x".to_owned()]));
 }

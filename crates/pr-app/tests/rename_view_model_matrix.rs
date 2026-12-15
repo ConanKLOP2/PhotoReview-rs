@@ -1,16 +1,6 @@
-//! W9-R10: the `MainViewModelRenameTests` of C# 7eaee2a2 that R6/R7 do not already cover, in the REAL `MainViewModel` over real
-//! coordinators, a real presenter over a fake decoder and real tiny files under a `TempRoot` (the `MainEnv` fixture).
-//!
-//! Already ported (R6 `presenter_rename.rs`): `RekeysTheSessionAndPersistsIt`, `RekeysTheSkippedList`,
-//! `WhileAnExplorerOrderIsPending_WaitsForItThenRenames`. Already ported (R7 `rename_prompt_presenter.rs`):
-//! `PromptRenameCurrentAsync_TheViewerMovedOnWhileTheBoxWasOpen_RenamesNothing` and the single-file policy part of
-//! `PromptRenameCurrentAsync_ValidateFollowsThePolicy_AndTypingNeverTouchesTheDisk` (this file adds the full row list through the
-//! view model's own prepared prompt).
-//!
-//! Deviations of the Rust shape (R0003): `RenameCurrentAsync` returns a `ChangeSet`, so the C# `FileRenameResult` is observed through
-//! the files, the catalog, the status line and the sinks; the C# `Task` waits are `MainEnv::settle` pumps (bounded, no sleeps); the C#
-//! `SetZoom(2.0)` is `zoom_actual_size()` (the viewer handle has no zoom setter that reaches the presenter, and 100 percent of the
-//! 6000 x 4000 original is still far beyond the 600 px preview).
+//! The `MainViewModelRenameTests` of C# that `presenter_rename.rs` and `rename_prompt_presenter.rs` do not already cover, in the REAL `MainViewModel`
+//! over real coordinators, a real presenter over a fake decoder and real tiny files under a `TempRoot` (the `MainEnv` fixture).
+//! `RenameCurrentAsync` returns a `ChangeSet`, so the C# result is observed through files, catalog, status line and sinks; `Task` waits are `MainEnv::settle` pumps.
 
 mod file_action_fakes;
 mod support {
@@ -395,7 +385,7 @@ fn undo_async_after_rename_puts_the_old_name_back_without_presenting_and_rekeys_
     );
 }
 
-// ---- FEAT-RENAME PR3: the name prompt (PromptRenameCurrentAsync) ---------------------------------------------------------
+// ---- the name prompt (PromptRenameCurrentAsync) ----
 
 /// What the shell does around the modal box: queue the plan, release the view-model borrow, build the request with a live catalog
 /// lookup and the real disk, let `answer` act as the user (it may type into `validate`), then finish with the answer.

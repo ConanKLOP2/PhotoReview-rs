@@ -505,7 +505,7 @@ fn find_sibling_image_folders_listing_precedes_the_cancel_check() {
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
 
-// New test: T3, index lookup is ordinal ignoring case (Windows paths are case-insensitive)
+// New test: index lookup is ordinal ignoring case (Windows paths are case-insensitive)
 #[cfg(windows)]
 #[test]
 fn find_sibling_image_folders_current_folder_differing_only_in_case_is_found() {
@@ -520,7 +520,7 @@ fn find_sibling_image_folders_current_folder_differing_only_in_case_is_found() {
     assert!(pr_core::text::eq_ignore_case(result.next.as_deref().unwrap(), &b));
 }
 
-// New test: T6, the token is checked before every sibling probed, not only after the listing
+// New test: the token is checked before every sibling probed, not only after the listing
 #[test]
 fn find_sibling_image_folders_cancel_during_the_probe_stops_before_the_next_sibling() {
     let mut d = Driver::new("sib-cancel-mid");
@@ -541,7 +541,7 @@ fn find_sibling_image_folders_cancel_during_the_probe_stops_before_the_next_sibl
     );
 }
 
-// New test: T5, a direction other than +-1 handed straight to the worker step cannot spin
+// New test: a direction other than +-1 handed straight to the worker step cannot spin
 #[test]
 fn find_next_image_folder_rejects_direction_zero() {
     let d = Driver::new("sib-worker-direction");

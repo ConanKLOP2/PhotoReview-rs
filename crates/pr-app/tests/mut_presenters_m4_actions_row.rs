@@ -1,4 +1,4 @@
-//! M4 mutation killers for the `Actions` row of `presenters/settings_field_map.rs` (load text of the action list and the
+//! Mutation killers for the `Actions` row of `presenters/settings_field_map.rs` (load text of the action list and the
 //! apply validation). Hand-written, no golden data.
 use pr_app::presenters::settings_field_map::{FieldContext, bindings};
 use pr_app::presenters::settings_form_state::{SettingsFieldError, SettingsFocusField, SettingsFormState};

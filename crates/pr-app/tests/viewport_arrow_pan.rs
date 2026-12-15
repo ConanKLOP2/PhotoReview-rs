@@ -1,4 +1,4 @@
-//! Tests (W8-01a) for `pr_app::viewport::arrow_pan` (C# `Viewport/ArrowPanRule.cs`, baseline `d92d6aae`).
+//! Tests for `pr_app::viewport::arrow_pan` (C# `Viewport/ArrowPanRule.cs`, baseline `d92d6aae`).
 //! The golden file `arrow-pan` is checked in `viewport_golden.rs`; these tests pin the same rules by hand.
 //!
 //! No C# test exists for `ArrowPanRule` (contract "C# tests to port": none). Every test below is NEW (F), written from the
@@ -28,7 +28,7 @@ fn layout_800_by_600() -> ViewportLayout {
     }
 }
 
-// New test: the step is the shorter side times the fraction: min(800, 600) * 0.1 = 60 DIP.
+// The step is the shorter side times the fraction: min(800, 600) * 0.1 = 60 DIP.
 #[test]
 fn step_length_is_shorter_side_times_fraction() {
     assert!((step_length(800.0, 600.0, 0.1) - 60.0).abs() < 1e-9);
@@ -39,21 +39,21 @@ fn step_length_is_shorter_side_times_fraction() {
     assert_eq!(DEFAULT_STEP_FRACTION, 0.1);
 }
 
-// New test: a NaN side propagates as in C# `Math.Min` (contract trap T2), so the length is 0, not `600 * 0.1`.
+// A NaN side propagates as in C# `Math.Min` (contract trap T2), so the length is 0, not `600 * 0.1`.
 #[test]
 fn step_length_nan_side_is_zero() {
     assert_eq!(step_length(f64::NAN, 600.0, 0.1), 0.0);
     assert_eq!(step_length(800.0, f64::NAN, 0.1), 0.0);
 }
 
-// New test: a fraction that is NaN or infinite is not finite, so the length is 0 (C# returns 0 unless finite and > 0).
+// A fraction that is NaN or infinite is not finite, so the length is 0 (C# returns 0 unless finite and > 0).
 #[test]
 fn step_length_non_finite_fraction_is_zero() {
     assert_eq!(step_length(800.0, 600.0, f64::NAN), 0.0);
     assert_eq!(step_length(800.0, 600.0, f64::INFINITY), 0.0);
 }
 
-// New test: a NaN maximum is not caught by the `max <= 0.5` test (the comparison is false), so the press pans.
+// A NaN maximum is not caught by the `max <= 0.5` test (the comparison is false), so the press pans.
 // Trap T2 again: the `f64::clamp` form would panic here; the C# `Math.Clamp` order returns the value.
 #[test]
 fn step_nan_max_is_not_scrollable_check_so_pan_happens() {
@@ -66,7 +66,7 @@ fn step_nan_max_is_not_scrollable_check_so_pan_happens() {
     assert_eq!(vertical, 0.0);
 }
 
-// New test: a move of exactly 0.5 DIP pans; the "at edge" test is strict (`|target - current| < 0.5`, contract note 7).
+// A move of exactly 0.5 DIP pans; the "at edge" test is strict (`|target - current| < 0.5`, contract note 7).
 #[test]
 fn step_exact_half_pixel_pans() {
     let layout = ViewportLayout {
@@ -92,7 +92,7 @@ fn step_exact_half_pixel_pans() {
     assert_eq!(vertical, 0.0);
 }
 
-// New test: a diagonal press uses the horizontal axis only, with the step doubled: (1, 1) moves 2 * 60 = 120 DIP on x.
+// A diagonal press uses the horizontal axis only, with the step doubled: (1, 1) moves 2 * 60 = 120 DIP on x.
 #[test]
 fn step_diagonal_uses_horizontal_axis_twice() {
     let layout = layout_800_by_600();
@@ -103,16 +103,16 @@ fn step_diagonal_uses_horizontal_axis_twice() {
     assert_eq!(vertical, 0.0, "the vertical offset is not touched when dx != 0");
 }
 
-// New test (Q1 mutation killer): a non-positive step length is the literal +0.0 (C# `length > 0 ? length : 0`),
-// so a negative-zero length (fraction -0.0) must not leak its sign. Kills `length > 0.0` -> `>=`.
+// A non-positive step length is the literal +0.0 (C# `length > 0 ? length : 0`),
+// so a negative-zero length (fraction -0.0) must not leak its sign.
 #[test]
 fn step_length_negative_zero_fraction_is_positive_zero() {
     assert_eq!(step_length(800.0, 600.0, -0.0).to_bits(), 0.0f64.to_bits());
     assert_eq!(step_length(800.0, 600.0, 0.0).to_bits(), 0.0f64.to_bits());
 }
 
-// New test (Q1 mutation killer): a press toward the origin that overshoots 0 clamps to 0 (C# `Math.Clamp` lower bound
-// first) and still counts as Panned when the current offset is > 0.5. Kills `moved < 0.0` -> `moved == 0.0`.
+// A press toward the origin that overshoots 0 clamps to 0 (C# `Math.Clamp` lower bound
+// first) and still counts as Panned when the current offset is > 0.5.
 #[test]
 fn step_toward_origin_overshoot_clamps_to_zero_and_pans() {
     let layout = layout_800_by_600();
@@ -126,9 +126,8 @@ fn step_toward_origin_overshoot_clamps_to_zero_and_pans() {
     assert_eq!((horizontal, vertical), (25.0, 0.0));
 }
 
-// New test (Q1 mutation killer): a press past the far edge clamps to the axis maximum (C# `Math.Clamp` upper bound) and
-// a press while already AT the maximum is AtEdge with the inputs unchanged (`|target - current| < 0.5`). Kills
-// `moved > max` -> `==`, and `target - current` -> `target + current` (sum of two non-zero numbers is not < 0.5).
+// A press past the far edge clamps to the axis maximum (C# `Math.Clamp` upper bound) and
+// a press while already AT the maximum is AtEdge with the inputs unchanged (`|target - current| < 0.5`).
 #[test]
 fn step_past_the_far_edge_clamps_to_max_and_at_max_is_at_edge() {
     let layout = layout_800_by_600();

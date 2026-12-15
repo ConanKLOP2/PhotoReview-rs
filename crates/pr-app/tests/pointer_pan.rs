@@ -1,6 +1,5 @@
-//! W8-05h, part 2: press / move / release, the kinetic glide and arrow-key panning. Twins of the `PointerInputControllerTests`
-//! methods named in `contracts/W8-05h.md`. The glide frames of the C# tests (`handler(null, new FrameArgs(t))`) are
-//! `on_kinetic_frame(ctx, Some(t_ms * 10_000))` while `is_kinetic_hooked()`; no test waits on time.
+//! Press / move / release, the kinetic glide and arrow-key panning: twins of `PointerInputControllerTests`.
+//! The C# glide frames (`handler(null, new FrameArgs(t))`) are `on_kinetic_frame(ctx, Some(t_ms * 10_000))` while `is_kinetic_hooked()`; no test waits on time.
 
 // Each integration binary uses a different subset of the shared fixture.
 #[allow(dead_code)]

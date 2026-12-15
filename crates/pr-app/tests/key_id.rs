@@ -1,10 +1,10 @@
 //! Port of `PhotoReview.App.Shared/Input/KeyId.cs` tests: the mirror of WPF `Key` (`ContractMirrorTests.Enum_MirrorsWpfEnum`,
-//! `KeyNameGoldenTests`), the golden checks over `tests/golden/key-id.json` (oracle `oracle/W8-05b.cs`, command `key-id`)
-//! and the WPF fixture `tests/fixtures/golden/key-names.v1.json`. Unit W8-05b, contract `contracts/W8-05b.md`.
+//! `KeyNameGoldenTests`), the golden checks over `tests/golden/key-id.json` (command `key-id`)
+//! and the WPF fixture `tests/fixtures/golden/key-names.v1.json`.
 //!
 //! Not ported here: `ContractMirrorTests` rows for `PointerButton` and `KeyModifiers` (other units),
 //! `KeyNameGoldenTests.RecordKeyNames_WritesTheGoldenFromTheWpfBuild` (Manual, writes the fixture), and the
-//! `ShortcutKeyName`, `KeyIdMapping` and `ShortcutRouter` tests of W8-04c, W8-05c and W8-05d.
+//! `ShortcutKeyName`, `KeyIdMapping` and `ShortcutRouter` tests (ported elsewhere).
 
 use pr_app::input::key_id::{KEY_ID_NAMES, KeyId};
 use pr_core::settings::shortcuts::ShortcutMappings;

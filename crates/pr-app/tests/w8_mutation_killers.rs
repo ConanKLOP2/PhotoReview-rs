@@ -1,4 +1,4 @@
-//! Regressions for observable survivors from the postmerge Wave 8 pure-logic mutation run.
+//! Regression tests for pan, zoom-detail and pointer logic.
 
 // The shared pointer fake also supports wheel and zoom tests; this binary uses only pan operations.
 #[allow(dead_code)]
@@ -109,7 +109,6 @@ impl QueuedRunner {
 #[test]
 fn vertical_drag_crosses_threshold_from_a_nonzero_origin() {
     // C#: PointerInputController.OnImageMove / IsBeyondDragThreshold.
-    // Mutant: crates/pr-app/src/input/pointer/pan.rs:149:28, replace - with /.
     // A quotient close to one hides a vertical drag when the press starts away from zero.
     for end_y in [180.0, 220.0] {
         let mut f = Fixture::new();
@@ -129,7 +128,6 @@ fn vertical_drag_crosses_threshold_from_a_nonzero_origin() {
 #[test]
 fn vertical_jitter_below_threshold_is_not_a_drag() {
     // C#: PointerInputController.OnImageMove / IsBeyondDragThreshold.
-    // Mutant: crates/pr-app/src/input/pointer/pan.rs:149:28, replace - with +.
     // The survivor-only line filter also generated this operator; a large origin must not count as movement.
     for end_y in [199.0, 201.0] {
         let mut f = Fixture::new();
@@ -145,8 +143,7 @@ fn vertical_jitter_below_threshold_is_not_a_drag() {
 #[test]
 fn retarget_drops_the_old_completion_and_decodes_the_renamed_file() {
     // C#: ZoomDetailLoader.RetargetPath / LoadAsync stale-completion guard.
-    // Mutants: crates/pr-app/src/coordinators/zoom_detail.rs:306..309,
-    // delete id/token/path/key from the Target struct update (generated even with the W8 function filter).
+    // The `Target` struct update must keep id, token, path and key.
     let _log = LogScope::new();
     let root = TempRoot::new("w8-mut-zoom-retarget");
     let old_file = root.join("old.jpg");
@@ -189,7 +186,6 @@ fn retarget_drops_the_old_completion_and_decodes_the_renamed_file() {
 #[test]
 fn stale_decode_failure_logs_the_absent_target_sentinel() {
     // C#: ZoomDetailLoader.LoadAsync error diagnostic after navigation/reset.
-    // Mutant: crates/pr-app/src/coordinators/zoom_detail.rs:632:57, delete unary - from -1.
     let log = LogScope::new();
     let root = TempRoot::new("w8-mut-zoom-error");
     let file = root.join("failed.jpg");
@@ -225,7 +221,6 @@ fn stale_decode_failure_logs_the_absent_target_sentinel() {
 #[test]
 fn elapsed_indicator_from_an_old_slot_does_not_show_the_new_indicator() {
     // C#: ZoomDetailLoader.ShowIndicatorAfterDelayAsync / ShowIfCurrent.
-    // Mutant: crates/pr-app/src/coordinators/zoom_detail.rs:705:57, replace && with ||.
     let _log = LogScope::new();
     let root = TempRoot::new("w8-mut-zoom-indicator");
     let file = root.join("image.nef");

@@ -1,10 +1,5 @@
-//! Rust-only (no C# test): the draw ops of every overlay element for each theme. ONE test function, in its own test binary,
-//! because it changes the process-wide active theme (like `theme_active.rs`).
-//!
-//! * `ClassicDark`: the ops are exactly the C# ones (rounded fill radius 4 / 6, square toolbar buttons with a 1 DIP border,
-//!   no shadow, `Dark.Overlay` of the classic table).
-//! * `IosLight` / `IosDark`: a soft shadow, then a rounded translucent panel (capsule or card), buttons without border whose fill
-//!   is transparent at rest and an accent tint when hot, pressed or checked; every colour comes from the theme's table.
+//! Rust-only: the draw ops of every overlay element for each theme. ONE test function, in its own test binary, because it changes the process-wide active theme.
+//! `ClassicDark` ops are exactly the C# ones; `IosLight` / `IosDark` use a soft shadow, rounded translucent panels and borderless buttons, every colour from the theme's table.
 
 #[path = "overlay_fakes.rs"]
 mod overlay_fakes;

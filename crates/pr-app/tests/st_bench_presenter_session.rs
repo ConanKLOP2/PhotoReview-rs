@@ -1,7 +1,5 @@
-//! Lifecycle tests (report `ST-BENCH-PRESENTER-2026-10-31`) of `ProductionBenchmarkSession`
-//! with fake codecs, a `TempRoot` scratch parent and a capturing `AppLog` target. No engine iteration runs (every `run` here fails or is
-//! cancelled before the first operation), nothing is measured, no real Recycle Bin, no real log file. The wait for the background scratch
-//! teardown is a bounded `yield_now` poll (no sleeps).
+//! Lifecycle tests of `ProductionBenchmarkSession` with fake codecs, a `TempRoot` scratch parent and a capturing `AppLog` target.
+//! No engine iteration runs (every `run` fails or is cancelled first), nothing is measured, no real Recycle Bin, no real log file. The wait for the background teardown is a bounded `yield_now` poll.
 
 mod support {
     pub mod preview_fakes;

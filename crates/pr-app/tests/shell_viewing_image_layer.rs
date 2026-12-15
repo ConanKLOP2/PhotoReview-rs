@@ -1,13 +1,6 @@
-//! Tests (W8-16a) for `pr_app::viewing::image_layer::try_draw`: the port of
-//! `PhotoReview.Shell.Win32/Viewing/ImageLayer.cs` (baseline `d92d6aae`).
-//!
-//! ImageLayer has no C# unit test (it draws through Direct2D types). These are F tests (contract D-16a-6), written from the C#
-//! doc comment and the W8-16a contract step 12, with test-local fakes: a `GpuImageCache` that returns a configured result,
-//! a recording `DrawContext` that optionally supports `as_oriented()` (the Rust form of `context is D2DDrawContext oriented`,
-//! D-W8-12a-5), and a `GpuImage` with an id. The fakes touch no `windows` type.
-//!
-//! The Direct2D orientation test (`PresentationRenderingTests.Orientation_RawBufferDrawsLikeApplyOrientation`) is not here:
-//! it belongs to the native twin of W8-12e (`#[ignore = "native: needs desktop"]`).
+//! Tests for `pr_app::viewing::image_layer::try_draw`: the port of `PhotoReview.Shell.Win32/Viewing/ImageLayer.cs`.
+//! ImageLayer has no C# unit test; these are written from the C# doc comment with test-local fakes (a cache, a recording `DrawContext` that optionally supports `as_oriented()`, a `GpuImage`). No `windows` types.
+//! The Direct2D orientation test (`PresentationRenderingTests.Orientation_RawBufferDrawsLikeApplyOrientation`) is native (`#[ignore = "native: needs desktop"]`) and not here.
 
 use std::any::Any;
 use std::cell::Cell;

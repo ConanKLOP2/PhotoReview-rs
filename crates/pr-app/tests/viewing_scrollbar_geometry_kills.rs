@@ -1,4 +1,4 @@
-//! Verifier kill-tests for W8-16e (kept out of the commit). Expected values follow the C# `ScrollBarGeometry` source at d92d6aae.
+//! Boundary tests for `ScrollBarGeometry`; expected values follow the C# source.
 use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::viewing::scrollbar_geometry::{ScrollBarMetrics, ScrollBarPart, compute, hit_test};
 use pr_app::viewport::types::ViewportLayout;

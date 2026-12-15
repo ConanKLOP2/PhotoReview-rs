@@ -1,11 +1,6 @@
-//! W9-rename-undo-parity (PINNED behaviour): a PARTIAL failed undo of a renamed capture group followed by a successful
-//! retry. The re-armed undo keeps its identity (Rust `Arc::ptr_eq`, C# `ReferenceEquals`), so the retry IS handled as a
-//! rename undo in both ports; the files come back on disk. But the sidecar re-key map is `{pic.xmp -> shot.xmp}` and
-//! `ReviewCatalog.RenameEntries` locates entries only through `IndexOf(key)`, which indexes the entry path and
-//! `CaptureGroup.ImagePaths` (jpeg, raw) and never the xmp. No entry is found, `RenameEntries` returns false and
-//! `TryHandleRenameUndoAsync` clears the map (`undone.Clear()`), so the catalog keeps the stale sidecar spelling in
-//! BOTH the C# app (ReviewCatalog.cs lines 553-590, FileActionController.cs lines 756-766 at 7eaee2a2) and this port.
-//! This file pins that identical behaviour; it is not an endorsement of it. Fakes only.
+//! PINNED (same as C#): a PARTIAL failed undo of a renamed capture group, then a successful retry. The files come back,
+//! but the sidecar re-key map `{pic.xmp -> shot.xmp}` finds no catalog entry (`RenameEntries` never indexes the xmp), so the map is cleared
+//! and the stale sidecar spelling stays, in both ports. This pins that behaviour; it is not an endorsement of it. Fakes only.
 mod file_action_fakes;
 
 use std::path::Path;

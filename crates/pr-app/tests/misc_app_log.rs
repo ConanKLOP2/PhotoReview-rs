@@ -1,7 +1,6 @@
-//! Tests for `pr_app::misc::app_log` (contract W8-04d). Port of `PhotoReview.App.Shared/AppLog.cs` (C# baseline
-//! d92d6aae) and the facade parts of `PhotoReview.App.Tests/AppLogTests.cs` and `AppLogDisposeBranchTests.cs`.
+//! Tests for `pr_app::misc::app_log`. Port of `PhotoReview.App.Shared/AppLog.cs` and the facade parts of `PhotoReview.App.Tests/AppLogTests.cs` and `AppLogDisposeBranchTests.cs`.
 //!
-//! Every test uses a `FileLog` under a [`TempRoot`]; none reaches `AppLog::global()` or `DefaultFileLog` (trap 5).
+//! Every test uses a `FileLog` under a [`TempRoot`]; none reaches `AppLog::global()` or `DefaultFileLog`.
 //! `flush` is NOT a barrier: like C# `Flush(2000)` it gives up after 2 s, and a loaded disk takes longer than that. A
 //! test reads the file only through [`written`], which waits for the writer itself (no sleeps, no polling; AGENTS.md,
 //! Tests). That `flush`, `write_forced` and `shutdown` reach the target is proved separately, without the disk.
@@ -134,7 +133,7 @@ fn write_forced_keeps_logging_on_when_already_on() {
 
     assert!(log.enabled());
     assert!(written(&file, &path).contains("already-enabled-marker"));
-    // Trap 1: write_forced is two counted Enabled writes (set to true, then restore).
+    // write_forced is two counted Enabled writes (set to true, then restore).
     assert_eq!(log.enabled_write_count(), writes_before + 2);
 }
 
@@ -148,14 +147,14 @@ fn write_forced_panic_restores_flag_and_releases_lock() {
 
     assert!(result.is_err(), "the panic must propagate to the caller");
     assert!(!log.enabled(), "the restore guard must run on the panic path");
-    // The lock is released too: a second forced write is not blocked and works (trap 3: no poisoning).
+    // The lock is released too: a second forced write is not blocked and works (no poisoning).
     log.write_forced(|| log.info("after-failed-write-marker"));
     assert!(written(&file, &path).contains("after-failed-write-marker"));
 }
 
 #[test]
 fn write_forced_nested_on_same_thread_does_not_deadlock() {
-    // Trap 4 (new): C# lock is re-entrant; a nested write_forced on the owning thread must enter.
+    // new: C# lock is re-entrant; a nested write_forced on the owning thread must enter.
     // Bounded by the test harness: a deadlock shows as a hung test (run with a timeout).
     let temp = TempRoot::new("app-log-forced-nested");
     let (log, file, path) = facade_at(&temp, "app.log");
@@ -202,7 +201,7 @@ fn shutdown_flushes_queued_entries_and_disables() {
 
 #[test]
 fn set_enabled_counts_every_write_even_when_unchanged() {
-    // Trap 1 (new): every set_enabled is counted, including an unchanged value; set_instance is not counted.
+    // new: every set_enabled is counted, including an unchanged value; set_instance is not counted.
     let temp = TempRoot::new("app-log-count");
     let (log, _, _) = facade_at(&temp, "app.log");
     assert_eq!(log.enabled_write_count(), 0);
@@ -221,7 +220,7 @@ fn set_enabled_counts_every_write_even_when_unchanged() {
 
 #[test]
 fn set_instance_none_selects_default_target() {
-    // Trap 5 (new): None selects DefaultFileLog. Checks file_path() only: never logs, never touches the global default.
+    // new: None selects DefaultFileLog. Checks file_path() only: never logs, never touches the global default.
     let temp = TempRoot::new("app-log-default-target");
     let (log, _, _) = facade_at(&temp, "app.log");
 
@@ -318,7 +317,7 @@ fn concurrent_entries_stay_line_delimited() {
 
 #[test]
 fn app_log_works_through_dyn_log() {
-    // The `Log` impl of `AppLog` is what the pure W8 modules receive (`&dyn Log`).
+    // The `Log` impl of `AppLog` is what the pure modules receive (`&dyn Log`).
     let temp = TempRoot::new("app-log-dyn");
     let (log, file, path) = facade_at(&temp, "app.log");
     let dynamic: &dyn pr_core::abstractions::Log = &log;

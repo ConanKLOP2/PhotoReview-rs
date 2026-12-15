@@ -212,7 +212,7 @@ fn touchpad_image_changes_from_the_swipe_do_not_restart_the_swipe_distance() {
     assert_eq!(f.commands.next, 2);
 }
 
-// C#: no direct twin; W8-05g T4 short-circuit of touchpad classification.
+// New test: short-circuit of touchpad classification.
 #[test]
 fn on_wheel_does_not_feed_the_touchpad_classifier_when_the_feature_is_off() {
     let mut f = Fixture::new();
@@ -321,7 +321,7 @@ fn zoom_actual_size_pointer_over_the_viewport_zooms_at_the_pointer_not_the_centr
     );
 }
 
-// C#: no direct twin; W8-05g OnCurrentIndexChanged preserves a partial wheel gesture at the same index.
+// New test: OnCurrentIndexChanged preserves a partial wheel gesture at the same index.
 #[test]
 fn on_current_index_changed_same_index_keeps_the_wheel_accumulator() {
     let mut f = Fixture::new();
@@ -334,7 +334,6 @@ fn on_current_index_changed_same_index_keeps_the_wheel_accumulator() {
     assert_eq!(f.commands.next, 1);
 }
 
-// New test: kills != with == in on_current_index_changed.
 #[test]
 fn changed_index_clears_partial_wheel_notches() {
     let mut f = Fixture::new();
@@ -349,7 +348,6 @@ fn changed_index_clears_partial_wheel_notches() {
     assert_eq!(f.commands.next, 1);
 }
 
-// New test: kills on_wheel_vertical -> Default::default(), on_wheel -> Default::default(), and outcome == with !=.
 #[test]
 fn both_wheel_entry_points_return_zoom_continuations() {
     let mut f = Fixture::new();
@@ -393,7 +391,6 @@ fn swipe_with_log(f: &mut Fixture, log: &CountingLog, delta: i32) {
     assert!(matches!(step, PointerStep::Done));
 }
 
-// New test: kills && with || and != with == in the swipe logging guard.
 #[test]
 fn swipe_log_requires_both_a_step_and_enabled_logging() {
     let mut f = Fixture::new();
@@ -413,7 +410,6 @@ fn swipe_log_requires_both_a_step_and_enabled_logging() {
     assert_eq!(off.infos.load(Ordering::SeqCst), 0);
 }
 
-// New test: kills both has_images() match guards replaced with true or false in navigate.
 #[test]
 fn navigation_checks_images_for_both_directions() {
     let mut f = Fixture::new();
@@ -428,7 +424,6 @@ fn navigation_checks_images_for_both_directions() {
     assert_eq!((f.commands.next, f.commands.previous), (1, 1));
 }
 
-// New test: kills pan_by_touchpad with ().
 #[test]
 fn touchpad_pan_records_exact_offset_for_each_axis() {
     let mut f = Fixture::new();
@@ -460,7 +455,6 @@ fn press_can_pan(extent_width: f64, extent_height: f64) -> bool {
     )
 }
 
-// New test: kills || with &&, > with ==/< />=, and + with -/* in both can_pan axes.
 #[test]
 fn can_pan_requires_strict_half_dip_overflow_on_either_axis() {
     for (w, h, expected) in [
@@ -474,7 +468,6 @@ fn can_pan_requires_strict_half_dip_overflow_on_either_axis() {
     }
 }
 
-// New test: kills cancel_pan with ().
 #[test]
 fn cancel_pan_releases_capture_and_clears_cursor() {
     let mut f = Fixture::new();
@@ -500,7 +493,6 @@ fn cancel_pan_releases_capture_and_clears_cursor() {
     assert_eq!(f.surface.releases, 1);
 }
 
-// New test: kills stop_kinetic -> true and stop_kinetic -> false.
 #[test]
 fn stop_kinetic_reports_whether_a_glide_was_active() {
     let mut f = Fixture::new();

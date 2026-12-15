@@ -1,9 +1,5 @@
-//! Tests of `ImagePresenter::present` and the first half of `PresentCoreAsync` (W8-07i): new navigation generation, initial stat, R7-1 key refresh, RAM lookup,
-//! thumbnail-vs-preview race, present the preview, preload kick (C# `ImagePresenter.cs` lines 222 to 511, baseline d92d6aae). Contract: `contracts/W8-07i.md`,
-//! kind F (fakes, no oracle, no golden).
-//!
-//! The C# `async` waits become `pump` calls on the UI thread; every wait is bounded and gate-driven, no fixed sleeps. The tests that need the tail of a present
-//! (W8-07j) or the missing-item removal (W8-07k) carried an `#[ignore]` until those units landed; none is left.
+//! Tests of `ImagePresenter::present` and the first half of `PresentCoreAsync`: navigation generation, initial stat, key refresh, RAM lookup, thumbnail-vs-preview race, preview, preload kick.
+//! Contract: `contracts/W8-07i.md`, kind F. The C# `async` waits become `pump` calls on the UI thread; every wait is bounded and gate-driven, no fixed sleeps.
 
 mod support {
     pub mod present_helpers;
@@ -150,7 +146,7 @@ fn fixture_with_fs(names: &[&str], fs: &Arc<ScriptedFs>) -> PresenterFixture {
     PresenterFixture::with_options(SizedDecoder::new(), names, options_with(None, Some(file_system)))
 }
 
-// ---- [self]: the synchronous start --------------------------------------------------------------------------------------
+// ---- the synchronous start --------------------------------------------------------------------------------------
 
 // C#: ImagePresenterTests.Adversarial.PresentAsync_IndexOutOfRange_IsANoOp (-1, 0, 1, int.MinValue, int.MaxValue)
 #[test]
@@ -242,7 +238,7 @@ fn present_sets_current_notifies_preload_and_clears_the_info_before_the_stat_ret
     assert_eq!(lock(&f.sink_log).call_count(), 0);
 }
 
-// ---- [self]: INV-1 -----------------------------------------------------------------------------------------------------------
+// ---- INV-1 -----------------------------------------------------------------------------------------------------------
 
 // C#: ImagePresenterTests.PresentAsync_TokenSuperseded_AbortsUiUpdates_PreservingInv1
 #[test]
@@ -380,7 +376,7 @@ fn present_cancels_the_previous_viewer_decode_when_the_next_navigation_starts() 
     assert!(presented_paths(&f).is_empty());
 }
 
-// ---- [self]: stat errors -------------------------------------------------------------------------------------------------
+// ---- stat errors -------------------------------------------------------------------------------------------------
 
 // C#: ImagePresenterTests.StatErrors.PresentAsync_WhenStatFailsWithIoError_KeepsPhotoInCatalogAndReportsError
 #[test]
@@ -455,7 +451,7 @@ fn present_stat_io_error_clears_the_previously_shown_compare_pair() {
     assert_eq!(&*f.catalog.paths(), &[p1, p2, flaky][..]);
 }
 
-// ---- [self]: the stat result (R7-1, RAM lookup, initial status) ---------------------------------------------------------------
+// ---- the stat result (RAM lookup, initial status) ---------------------------------------------------------------
 
 // New test (contract note 4): a catalog entry that no longer matches the stat is refreshed BEFORE the key is built, so the preview decoded is keyed by the file as it is now.
 #[test]
@@ -629,7 +625,7 @@ fn present_thumbnail_cancellation_while_current_is_a_failure() {
     );
 }
 
-// New test (contract note 6, I-09): the thumbnail wins, so it is shown as a placeholder (sized by its own original size when no decode told us the size), the initial view
+// New test (contract note 6): the thumbnail wins, so it is shown as a placeholder (sized by its own original size when no decode told us the size), the initial view
 // mode is applied, and the status becomes "loading full resolution" with attention; the crossfade flag is false for the first image of a folder.
 #[test]
 fn present_thumbnail_first_shows_a_placeholder_and_the_loading_full_res_status() {
@@ -670,7 +666,7 @@ fn present_thumbnail_first_shows_a_placeholder_and_the_loading_full_res_status()
     f.pump_until_idle();
 }
 
-// New test (contract note 6, I-04): the thumbnail is requested in Preview mode only. The presenter hands one job to its runner for the preview wait, and one more
+// New test (contract note 6): the thumbnail is requested in Preview mode only. The presenter hands one job to its runner for the preview wait, and one more
 // for the thumbnail wait in Preview mode; in Fast mode the thumbnail reader is never asked.
 #[test]
 fn present_asks_for_a_thumbnail_in_preview_mode_only() {
@@ -698,7 +694,7 @@ fn present_asks_for_a_thumbnail_in_preview_mode_only() {
     }
 }
 
-// ---- [needs 07j]: out-of-order and stale continuations --------------------------------------------------------------------
+// ---- out-of-order and stale continuations --------------------------------------------------------------------
 
 // C#: ReentrantSupersede.PresentAsync_SupersededByReentrantPresentBeforeViewerDecodeStarts_ReadsTheCapturedTokenNotTheDisposedSource
 // Rust cannot re-enter from the sink: the second present is called AFTER the first stat event is queued and BEFORE pump.
@@ -909,7 +905,7 @@ fn present_burst_behind_slow_stat_skips_the_superseded_stats() {
     assert_eq!(f.catalog.current_index(), 2);
 }
 
-// ---- [needs 07j]: the deferred preload kick ---------------------------------------------------------------------------------
+// ---- the deferred preload kick ---------------------------------------------------------------------------------
 
 // C#: DeferredPreloadKick.PresentAsync_DeferNextPreloadKick_KicksAfterTheYieldOnceThenGoesBackToSynchronous
 // The scheduler's actions are released by index: 0 = the deferred kick, 1 = the post-frame yield of the single-image branch.
@@ -1010,9 +1006,9 @@ fn present_defer_flag_without_scheduler_kicks_synchronously() {
     );
 }
 
-// ---- [needs 07j]: R7-1, RAM and preload accounting --------------------------------------------------------------------------
+// ---- R7-1, RAM and preload accounting --------------------------------------------------------------------------
 
-// C#: ImagePresenterTests.PresentAsync_WhenFileRewrittenAfterScan_PresentsNewContentAndRefreshesCatalog (R7-1)
+// C#: ImagePresenterTests.PresentAsync_WhenFileRewrittenAfterScan_PresentsNewContentAndRefreshesCatalog
 #[test]
 fn present_file_rewritten_after_scan_presents_new_content_and_refreshes_catalog() {
     let decoder = SizedDecoder::new();
@@ -1117,7 +1113,7 @@ fn present_notifies_preload_of_each_navigation() {
     assert_eq!(f.preload.preload_around_calls(), vec![0, 1]);
 }
 
-// ---- [needs 07j]: the thumbnail / preview race ----------------------------------------------------------------------------
+// ---- the thumbnail / preview race ----------------------------------------------------------------------------
 
 // C#: ImagePresenterTests.PresentAsync_WhenPreviewFasterThanThumbnail_ShowsPreviewDirectlyAndSkipsThumbnail
 #[test]
@@ -1232,7 +1228,7 @@ fn present_when_thumbnail_faults_before_preview_still_presents_the_preview() {
     assert!(presented_paths(&f).contains(&path));
 }
 
-// ---- [needs 07j]: superseded decode, AR16, bursts -------------------------------------------------------------------------
+// ---- superseded decode, AR16, bursts -------------------------------------------------------------------------
 
 // C#: ImagePresenterTests.PresentAsync_SupersededNavigation_DropsPendingViewerDecode
 #[test]
@@ -1260,7 +1256,7 @@ fn present_superseded_navigation_drops_pending_viewer_decode() {
     assert!(statuses(&f).iter().all(|status| !status.contains("superseded.jpg")));
 }
 
-// C#: ImagePresenterTests.PresentAsync_CatalogPrunedDuringDecode_PreloadUsesTheCurrentIndex (AR16)
+// C#: ImagePresenterTests.PresentAsync_CatalogPrunedDuringDecode_PreloadUsesTheCurrentIndex
 #[test]
 fn present_catalog_pruned_during_decode_preload_uses_the_current_index() {
     let decoder = GatedDecoder::new(image(100, 100));
@@ -1350,7 +1346,7 @@ fn present_burst_completing_in_random_order_shows_only_the_last_navigation_seed_
     burst_completing_in_random_order(5);
 }
 
-// ---- [needs 07j]: capture-group member override ----------------------------------------------------------------------------
+// ---- capture-group member override ----------------------------------------------------------------------------
 
 // C#: MutationGaps.PresentAsync_CaptureMemberOverride_DoesNotOverwriteTheRepresentativeMetadata
 #[test]

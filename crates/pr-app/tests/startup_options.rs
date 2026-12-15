@@ -1,4 +1,4 @@
-//! W8-17d: environment rules without changing the process environment.
+//! Environment rules without changing the process environment.
 use pr_app::startup::options::*;
 use serde_json::Value;
 

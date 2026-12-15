@@ -1,7 +1,5 @@
-//! Tests of `pr_app::services::initial_viewport` (contract `contracts/W8-04c.md`, rules R-IV-1..9, traps T-3, T-4, T-5).
-//!
-//! Port of `InitialViewportPredictorTests.cs`. The Win32 facts come from a fake `MonitorProbe` with fixed values. The native
-//! `PredictDecodeBox_DefaultSize_IsQuantisedBox` test is not here: it needs the real probe (`pr-platform-win`, W8-17).
+//! Tests of `pr_app::services::initial_viewport`: port of `InitialViewportPredictorTests.cs`. The Win32 facts come from a fake `MonitorProbe` with fixed values.
+//! The native `PredictDecodeBox_DefaultSize_IsQuantisedBox` test needs the real probe (`pr-platform-win`) and is not here.
 
 use std::cell::RefCell;
 
@@ -182,7 +180,7 @@ fn predict_client_size_empty_client_returns_none() {
     }
 }
 
-// Contract test (R-IV-5): with no saved placement the primary monitor is used and the default size is placed at (0, 0).
+// with no saved placement the primary monitor is used and the default size is placed at (0, 0).
 // C#: InitialViewportPredictorTests (predictor, placement null path); the default 1200 x 800 at 96 dpi is 1184 x 761 of client.
 #[test]
 fn predict_decode_box_none_placement_uses_primary_and_default_size() {
@@ -195,7 +193,7 @@ fn predict_decode_box_none_placement_uses_primary_and_default_size() {
     assert_eq!(result, expected_box(1200 - 16, 800 - 39, 1.0, 1.0));
 }
 
-// Contract test (R-IV-5): an on-screen normal placement uses the nearest monitor and the saved bounds.
+// an on-screen normal placement uses the nearest monitor and the saved bounds.
 #[test]
 fn predict_decode_box_on_screen_normal_uses_nearest_monitor_and_saved_bounds() {
     let probe = FakeProbe::single_monitor();
@@ -223,7 +221,7 @@ fn predict_decode_box_off_screen_normal_falls_back_to_default_size() {
     assert_eq!(result, expected_box(1200 - 16, 800 - 39, 1.0, 1.0));
 }
 
-// Contract test (R-IV-2 through the full path): a maximized placement takes the work area width and loses the caption.
+// a maximized placement takes the work area width and loses the caption.
 #[test]
 fn predict_decode_box_maximized_uses_work_area() {
     let probe = FakeProbe::single_monitor();
@@ -234,7 +232,7 @@ fn predict_decode_box_maximized_uses_work_area() {
     assert_eq!(result, expected_box(1920, 1032 - 23, 1.0, 1.0));
 }
 
-// Contract test (R-IV-9): a `None` from the monitor, the work area, or the insets gives `None`.
+// a `None` from the monitor, the work area, or the insets gives `None`.
 #[test]
 fn predict_decode_box_no_monitor_or_work_area_is_none() {
     let no_monitor = FakeProbe {
@@ -255,7 +253,7 @@ fn predict_decode_box_no_monitor_or_work_area_is_none() {
     );
 }
 
-// Contract test (R-IV-9): no frame insets gives `None`.
+// no frame insets gives `None`.
 #[test]
 fn predict_decode_box_insets_none_is_none() {
     let probe = FakeProbe {
@@ -265,7 +263,7 @@ fn predict_decode_box_insets_none_is_none() {
     assert_eq!(predict_decode_box(None, 1200.0, 800.0, 1.0, &probe), None);
 }
 
-// Contract test (T-4): the default size rounds half to even. Scale 1.0 (96 dpi), default width 384.5 gives 384, not 385.
+// the default size rounds half to even. Scale 1.0 (96 dpi), default width 384.5 gives 384, not 385.
 // The insets are zero here so the client width equals the rounded default width.
 #[test]
 fn predict_decode_box_default_size_rounds_half_to_even() {
@@ -279,7 +277,7 @@ fn predict_decode_box_default_size_rounds_half_to_even() {
     assert_eq!(result, expected_box(384, 800, 1.0, 1.0));
 }
 
-// Contract test (R-IV-5): the quality multiplier is passed to the policy unchanged.
+// the quality multiplier is passed to the policy unchanged.
 #[test]
 fn predict_decode_box_quality_multiplier_is_passed_through() {
     let probe = FakeProbe::single_monitor();
@@ -289,7 +287,7 @@ fn predict_decode_box_quality_multiplier_is_passed_through() {
     assert_eq!(result, expected_box(1200 - 16, 800 - 39, 1.0, 1.5));
 }
 
-// Contract test (R-IV-9, Q4): a policy error (quality multiplier 0.0 or NaN) gives `None`.
+// a policy error (quality multiplier 0.0 or NaN) gives `None`.
 #[test]
 fn predict_decode_box_policy_error_is_none() {
     let probe = FakeProbe::single_monitor();
@@ -297,14 +295,14 @@ fn predict_decode_box_policy_error_is_none() {
     assert_eq!(predict_decode_box(None, 1200.0, 800.0, f64::NAN, &probe), None);
 }
 
-// Contract test (T-3): `width()` wraps like C# unchecked `int` arithmetic and does not panic in a debug build.
+// `width()` wraps like C# unchecked `int` arithmetic and does not panic in a debug build.
 #[test]
 fn pixel_rect_width_wraps_without_panic() {
     let wide = rect(i32::MIN, 0, i32::MAX, 0);
     assert_eq!(wide.width(), i32::MAX.wrapping_sub(i32::MIN));
 }
 
-// R-IV-4: a zero width with a positive height is not a prediction, in both forms.
+// a zero width with a positive height is not a prediction, in both forms.
 #[test]
 fn predict_client_size_zero_width_with_height_returns_none() {
     let normal = predict_client_size(false, rect(0, 0, 16, 100), rect(0, 0, 1920, 1032), INSETS_96);
@@ -313,7 +311,7 @@ fn predict_client_size_zero_width_with_height_returns_none() {
     assert_eq!(maximized, None, "maximized: work area width is zero");
 }
 
-// T-4: 1280.5 rounds to 1280 (half to even), not 1281. The quantum of 128 makes the two
+// 1280.5 rounds to 1280 (half to even), not 1281. The quantum of 128 makes the two
 // results differ (1280 stays 1280, 1281 quantises to 1408), so the rounding rule is observable in the decode box.
 #[test]
 fn predict_decode_box_default_size_ties_to_even_is_observable() {
@@ -327,7 +325,7 @@ fn predict_decode_box_default_size_ties_to_even_is_observable() {
     assert_eq!(result, Some(DecodeBox::new(1280, 896)));
 }
 
-// R-IV-6 bounds choice and dip/pixel scaling: every case
+// bounds choice and dip/pixel scaling: every case
 // below runs at 144 dpi or with a saved Normal placement on screen, where the default-size and saved-bounds paths differ.
 #[test]
 fn predict_decode_box_default_size_at_144_dpi_uses_default_dip_times_scale() {

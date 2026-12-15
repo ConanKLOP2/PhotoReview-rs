@@ -162,7 +162,7 @@ fn csharp_unchecked_int_overflow_of_dx_plus_dy() {
     assert_eq!((o as i32, h), (2, 0.0));
 }
 
-// ---- tests that kill the mutants that survive the committed tests (kept out of the commit) ----
+// ---- extra edge-case tests ----
 use pr_app::input::primitives::{KeyModifiers, PointD, SizeD};
 use pr_app::viewport::state::{LayoutEngine, ViewportState};
 use pr_app::viewport::types::ViewportInput;

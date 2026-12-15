@@ -1,17 +1,6 @@
-//! W8-08c: `MainViewModel` queued file actions, Recycle, Undo, zoom / fit / fullscreen, the info overlay, Refresh, the external editor,
-//! the clipboard copies, the folder picker, the duplicate commands and the dialog shortcuts (`contracts/W8-08c.md`, C# `MainViewModel.cs`
-//! lines 565 to 854). Each test names the C# test it ports (`// C#: Class.Method`) or is marked `// New test`. The window is the whole
-//! `MainViewModel` over real coordinators, the real `FileActionService` / `UndoService` on files of a temp folder, a recycle bin that moves
-//! files into the test root, and a worker queue the test runs by hand (`support/main_env.rs`): "the move is in flight" is a queued job.
-//!
-//! Not ported, with the reason (no silent skips):
-//! - `RunActionAsync_EntryRemovedDuringConfirm_DoesNotExecute`: the C# dialog hook removes the entry from the shared catalog while the
-//!   Confirm dialog is open. The view model owns the catalog and is mutably borrowed during the call, so nothing can change it there
-//!   (contract O3); the controller twin lives in `file_action_recycle.rs`.
-//! - `RemoveDuplicatesAsync_EntryRemovedDuringReview_SkipsIt`: same reason (the hook removes a catalog entry); controller twin in
-//!   `duplicate_cleanup.rs`.
-//! - `MainViewModelFileActionTests.Recycle_*` / `RunAction_*` tests of the no-Recycle-Bin rules (Q-R8) are ported one per behaviour that
-//!   the view model wires (refusal with the dialog, decline, confirmed permanent delete, fixed drive); the rest is controller logic (07c).
+//! `MainViewModel` queued file actions, Recycle, Undo, zoom / fit / fullscreen, the info overlay, Refresh, the external editor,
+//! clipboard copies, folder picker, duplicate commands and dialog shortcuts (C# `MainViewModel.cs` lines 565 to 854). Each test names
+//! the C# test it ports (`// C#: Class.Method`) or is marked `// New test`. Not ported: the two C# tests whose dialog hook mutates the catalog (impossible here: the view model owns it).
 
 mod file_action_fakes;
 mod support {
@@ -81,7 +70,7 @@ fn failing_move() -> pr_core::file_actions::undo::MoveOverride {
 
 #[test]
 fn queued_move_runs_after_the_previous_one_finished_its_catalog_update() {
-    // C#: MainViewModelFileActionTests.RunActionAsync_ConcurrentAction_IsQueued_PreservingInv4, plus O3 of W8-06e (the turn outlives the action)
+    // C#: MainViewModelFileActionTests.RunActionAsync_ConcurrentAction_IsQueued_PreservingInv4,
     let mut env = MainEnv::new();
     let (folder, files) = album(&mut env, "inv4_album", &["1.jpg", "2.jpg", "3.jpg"]);
 
@@ -211,7 +200,7 @@ fn queued_command_is_rejected_silently_while_undo_holds_the_gate() {
     in_flight(&mut env);
     assert!(env.vm.is_file_action_in_progress());
     let rejected = env.vm.run_action(0); // no-op: gate held by undo
-    // UI finding 38 (Rust-only): the refused key press says so (C# was silent, so this used to assert empty change sets).
+    // Rust-only: the refused key press says so (C# was silent, so this used to assert empty change sets).
     assert!(rejected.main.contains(MainProperty::StatusText));
     assert_eq!(env.vm.status_text(), env.text("core.undo.busy"));
     let second_undo = env.vm.undo(); // second undo: no-op, but not silent
@@ -243,7 +232,7 @@ fn undo_during_a_file_action_is_a_no_op_and_the_gate_is_released_after() {
     in_flight(&mut env);
     assert!(env.vm.is_file_action_in_progress());
     let ignored = env.vm.undo(); // must be a no-op while the action holds the gate
-    // UI finding 38 (Rust-only): the refused undo is not silent any more; it only sets the busy status (this used to assert an empty change set).
+    // Rust-only: the refused undo is not silent any more; it only sets the busy status (this used to assert an empty change set).
     assert!(ignored.main.contains(MainProperty::StatusText));
     assert_eq!(env.vm.status_text(), env.text("core.undo.busy"));
     assert_eq!(undo_len(&env), 1);
@@ -255,7 +244,7 @@ fn undo_during_a_file_action_is_a_no_op_and_the_gate_is_released_after() {
 
 #[test]
 fn gate_turn_is_kept_while_the_controller_is_pending_and_finished_on_done() {
-    // New test (T1: the turn must outlive the action)
+    // New test (the turn must outlive the action)
     let mut env = MainEnv::new();
     album(&mut env, "turn_lifetime", &["1.jpg", "2.jpg"]);
 
@@ -280,7 +269,7 @@ fn gate_turn_is_kept_while_the_controller_is_pending_and_finished_on_done() {
 
 #[test]
 fn a_command_parked_behind_the_explorer_order_runs_after_the_release_and_re_checks_the_epoch() {
-    // New test (T4: the epoch is compared at the turn and again after the Explorer wait)
+    // New test (the epoch is compared at the turn and again after the Explorer wait)
     let mut env = MainEnv::new();
     let (folder, files) = env.images("order_pending", &["1.png", "2.png", "3.png"]);
     env.explorer.set_order(files.clone());
@@ -324,7 +313,7 @@ fn a_command_parked_behind_the_explorer_order_runs_after_the_release_and_re_chec
 
 #[test]
 fn when_file_action_idle_runs_inline_when_free_and_posts_when_held() {
-    // New test (R7-7: the window close waits for the gate)
+    // New test (the window close waits for the gate)
     let mut env = MainEnv::new();
     album(&mut env, "when_idle", &["1.jpg", "2.jpg"]);
     let ran = Arc::new(AtomicUsize::new(0));
@@ -437,7 +426,7 @@ fn run_action_when_confirm_is_declined_does_not_execute() {
 
 #[test]
 fn run_action_folder_switch_during_confirm_does_not_execute() {
-    // C#: MainViewModelFileActionTests.RunActionAsync_FolderSwitchDuringConfirm_DoesNotExecute (R7-4)
+    // C#: MainViewModelFileActionTests.RunActionAsync_FolderSwitchDuringConfirm_DoesNotExecute
     let mut env = MainEnv::new();
     let (_, files) = album(&mut env, "confirm_switch", &["1.jpg"]);
     let clock = Arc::clone(&env.clock);
@@ -455,7 +444,7 @@ fn run_action_folder_switch_during_confirm_does_not_execute() {
 
 #[test]
 fn run_action_after_settings_saved_uses_the_saved_profiles() {
-    // C#: MainViewModelFileActionTests.RunActionAsync_AfterSettingsSaved_UsesSavedProfiles (R2-F-03)
+    // C#: MainViewModelFileActionTests.RunActionAsync_AfterSettingsSaved_UsesSavedProfiles
     let mut env = MainEnv::new();
     let (folder, files) = album(&mut env, "saved_settings_album", &["1.jpg", "2.jpg"]);
 
@@ -545,7 +534,7 @@ fn recycle_executes_and_advances() {
 
 #[test]
 fn run_action_move_keeps_the_next_image_cached_and_evicts_only_the_removed_one() {
-    // C#: MainViewModelFileActionTests.RunActionAsync_Move_KeepsNextImageCachedAndEvictsOnlyRemovedOne (R2-F-02, T5 per-path eviction)
+    // C#: MainViewModelFileActionTests.RunActionAsync_Move_KeepsNextImageCachedAndEvictsOnlyRemovedOne
     let mut env = MainEnv::new();
     let (_, files) = album(&mut env, "evict_album", &["1.jpg", "2.jpg"]);
     // The next image is already warm (as after a preload) before the action key is pressed.
@@ -736,7 +725,7 @@ fn empty_folder_file_and_zoom_commands_are_no_ops() {
     assert_eq!(undo_len(&env), 0);
 }
 
-// ---- Q-R8: permanent delete on drives without a Recycle Bin -----------------------------------------------------------------
+// ---- permanent delete on drives without a Recycle Bin -----------------------------------------------------------------
 
 fn permanent_delete_album(name: &str, no_bin: bool, allow: bool) -> (MainEnv, Vec<String>) {
     let mut env = MainEnv::new();
@@ -823,7 +812,7 @@ fn recycle_failing_during_the_file_operation_keeps_the_advance_restores_the_phot
     env.settle();
 
     assert!(exists(&files[0]));
-    // INV-3: the next photo was presented before the I/O and is not taken back; INV-5: the photo is back in the list.
+    // The next photo was presented before the I/O and is not taken back; the photo is back in the list.
     assert_eq!(
         env.vm.catalog().current().map(|entry| entry.path().to_owned()),
         Some(files[1].clone())
@@ -942,7 +931,7 @@ fn undo_restores_a_moved_file_inserts_sorted_and_presents() {
 
 #[test]
 fn undo_of_a_move_from_a_previous_folder_opens_that_folder() {
-    // C#: MainViewModelFileActionTests.UndoAsync_MoveFromPreviousFolder_OpensThatFolderInsteadOfInsertingHere (R7-2)
+    // C#: MainViewModelFileActionTests.UndoAsync_MoveFromPreviousFolder_OpensThatFolderInsteadOfInsertingHere
     let mut env = MainEnv::new();
     let (folder_a, files_a) = album(&mut env, "undo_prev_a", &["1.jpg", "2.jpg"]);
     let (folder_b, files_b) = env.images("undo_prev_b", &["x.jpg"]);
@@ -1065,7 +1054,7 @@ fn user_open_and_undo_reopen_both_negotiating(
 
 #[test]
 fn undo_reopen_never_beats_a_user_open_that_was_still_negotiating() {
-    // New test (R09 with ownership: C# loads C synchronously, so the undo's reopen is dropped by `requiredEpoch`)
+    // New test (C# loads C synchronously, so the undo's reopen is dropped by `requiredEpoch`)
     for reopen_first in [false, true] {
         let mut env = MainEnv::new();
         let (folder_c, files_c) = user_open_and_undo_reopen_both_negotiating(&mut env, FolderOpenDecision::Proceed);
@@ -1120,7 +1109,7 @@ fn undo_holds_the_gate_until_the_reopen_finished() {
         "the reopen of the undo's folder is still loading"
     );
     let refused = env.vm.run_action(0);
-    // UI finding 38 (Rust-only): refused, and now says so (this used to assert an empty change set).
+    // Rust-only: refused, and now says so (this used to assert an empty change set).
     assert!(
         refused.main.contains(MainProperty::StatusText),
         "no file action may start while the undo's reopen runs"
@@ -1314,7 +1303,7 @@ fn toggle_fit_resets_with_a_zero_viewport() {
 
 #[test]
 fn zoom_mode_change_asks_the_presenter_for_the_new_effective_zoom() {
-    // New test (D-08a-6: a zoom mode change reaches the presenter, which arms the full-resolution decode)
+    // New test (a zoom mode change reaches the presenter, which arms the full-resolution decode)
     let decoder = SizedDecoder::new();
     let gate = decoder.gate("a.jpg");
     let mut env = MainEnv::with_options(EnvOptions {
@@ -2056,7 +2045,7 @@ fn open_in_external_editor_when_the_launch_is_unexpected_returns_the_bug_and_sho
 
 #[test]
 fn the_production_launcher_missing_executable_is_an_expected_failure() {
-    // New test (T10: a path with spaces or `&` must stay one argument; a missing exe is an expected failure)
+    // New test (a path with spaces or `&` must stay one argument; a missing exe is an expected failure)
     let mut launcher = pr_app::viewmodels::main::ProcessEditorLauncher;
     let missing = launcher.launch(
         r"C:\definitely\missing\editor.exe",
@@ -2112,7 +2101,7 @@ fn copy_file_name_puts_the_name_with_extension_on_the_clipboard_and_confirms_on_
         en_with("status.copiedFileName", &[LocArg::new("fileName", "1.png")])
     );
     assert!(changes.main.contains(MainProperty::StatusText));
-    // Rust-only (UI finding 74): the level of the status.
+    // Rust-only: the level of the status.
     assert!(!env.vm.overlay_model().status_is_error);
 }
 
@@ -2201,7 +2190,7 @@ fn pick_and_open_folder_opens_the_selected_folder() {
 #[cfg(windows)]
 #[test]
 fn pick_and_open_folder_refuses_a_folder_whose_name_cannot_be_represented() {
-    // No C# twin: DV-5 (PARITY F-13). C# refuses at action time (`ThrowIfUnrepresentable`); Rust keeps `String`
+    // No C# twin. C# refuses at action time (`ThrowIfUnrepresentable`); Rust keeps `String`
     // catalog paths, so the picked folder is refused before any load. A real folder named with U+FFFD sits next to the lossy
     // spelling: opening the lossy name would open that decoy, so "nothing opened" proves the refusal.
     use std::ffi::OsString;
@@ -2485,7 +2474,7 @@ fn a_dropped_duplicate_reload_still_lists_the_files_that_were_not_recycled() {
 
 #[test]
 fn remove_duplicates_holds_the_gate_while_the_review_is_open() {
-    // C#: AdvancedTests.RemoveDuplicatesAsync_HoldsFileActionGate_WhileReviewIsOpen (R2-F-20; the hook cannot call the view model, so it
+    // C#: AdvancedTests.RemoveDuplicatesAsync_HoldsFileActionGate_WhileReviewIsOpen (the hook cannot call the view model, so it
     // asks the gate itself: a second cleanup / a recycle during the review hit the same gate and are refused)
     let mut env = MainEnv::new();
     let paths = duplicate_album(&mut env, "dup_gate", &["photo.png", "photo (1).png"]);
@@ -2537,7 +2526,7 @@ fn defer_close_defers_only_while_the_gate_is_held_and_keeps_the_batch() {
 
 #[test]
 fn remove_duplicates_when_the_folder_switched_during_the_review_recycles_nothing() {
-    // C#: AdvancedTests.RemoveDuplicatesAsync_FolderSwitchDuringReview_RecyclesNothing (R7-4)
+    // C#: AdvancedTests.RemoveDuplicatesAsync_FolderSwitchDuringReview_RecyclesNothing
     let mut env = MainEnv::new();
     let paths = duplicate_album(&mut env, "dup_switch", &["photo.png", "photo (1).png"]);
     let clock = Arc::clone(&env.clock);
@@ -2729,7 +2718,7 @@ fn remove_duplicates_with_a_file_gone_before_hashing_does_not_crash_or_strand_th
 
 #[test]
 fn cancel_duplicate_check_while_hashing_recycles_nothing() {
-    // C#: DuplicateBatch.CancelDuplicateCheck_WhileHashing_RecyclesNothing (Q-R25)
+    // C#: DuplicateBatch.CancelDuplicateCheck_WhileHashing_RecyclesNothing
     let mut env = MainEnv::new();
     let paths = duplicate_album(&mut env, "dup_cancel_vm", &["photo.png", "photo (1).png"]);
     assert!(
@@ -2752,7 +2741,7 @@ fn cancel_duplicate_check_while_hashing_recycles_nothing() {
 
 #[test]
 fn navigating_while_a_duplicate_check_hashes_keeps_the_checking_hint() {
-    // UI finding 39 (Rust-only; C# NextAsync clears the status): the hint is the only sign that hashing runs and Esc cancels it.
+    // (Rust-only; C# NextAsync clears the status): the hint is the only sign that hashing runs and Esc cancels it.
     let mut env = MainEnv::new();
     duplicate_album(&mut env, "dup_nav_hint", &["photo.png", "photo (1).png"]);
     env.vm.remove_duplicates(true);
@@ -2769,7 +2758,7 @@ fn navigating_while_a_duplicate_check_hashes_keeps_the_checking_hint() {
 
 #[test]
 fn show_close_deferred_status_tells_the_user_an_operation_is_still_running() {
-    // UI finding 40 (Rust-only): the window glue calls this when a close is deferred; the status line must change and be reported.
+    // Rust-only: the window glue calls this when a close is deferred; the status line must change and be reported.
     let mut env = MainEnv::new();
     duplicate_album(&mut env, "dup_close_status", &["photo.png", "photo (1).png"]);
     let changes = env.vm.show_close_deferred_status();
@@ -2779,7 +2768,7 @@ fn show_close_deferred_status_tells_the_user_an_operation_is_still_running() {
 
 #[test]
 fn show_launch_path_missing_says_which_path_could_not_be_opened() {
-    // UI finding 44 (Rust-only): a launch with an unreachable path no longer leaves a blank window with no message.
+    // Rust-only: a launch with an unreachable path no longer leaves a blank window with no message.
     let mut env = MainEnv::new();
     let changes = env.vm.show_launch_path_missing(r"Z:\gone\photos");
     assert!(changes.main.contains(MainProperty::StatusText));
@@ -2843,7 +2832,7 @@ fn clear_cache_is_not_gated_and_a_duplicate_check_started_meanwhile_is_refused_w
 
 #[test]
 fn defer_close_cancels_a_duplicate_check_that_is_still_hashing() {
-    // C#: DeferCloseForFileAction (R7-7): a check that is only hashing is read-only, so the close cancels it and the wait ends quickly
+    // C#: DeferCloseForFileAction: a check that is only hashing is read-only, so the close cancels it and the wait ends quickly
     let mut env = MainEnv::new();
     let paths = duplicate_album(&mut env, "dup_close_hashing", &["photo.png", "photo (1).png"]);
 
@@ -2919,11 +2908,11 @@ fn undo_reopen_puts_back_the_note_of_a_capture_that_was_only_partly_restorable()
             ]
         )
     );
-    // Rust-only (UI finding 74): the level of the status.
+    // Rust-only: the level of the status.
     assert!(env.vm.overlay_model().status_is_error, "a partly restored capture");
 }
 
-// Rust-only (UI finding 74): the failures of the coordinators reach the overlay through the real `SinkLog`.
+// Rust-only: the failures of the coordinators reach the overlay through the real `SinkLog`.
 #[test]
 fn a_refused_action_and_a_refused_duplicate_batch_show_the_error_look() {
     let mut env = MainEnv::with_options(EnvOptions {

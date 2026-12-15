@@ -1,4 +1,4 @@
-//! Tests (W8-15b) for `pr_app::overlay::animator`: opacity tweens driven by a host-owned frame clock.
+//! Tests for `pr_app::overlay::animator`: opacity tweens driven by a host-owned frame clock.
 //!
 //! Port of `PhotoReview.Shell.Tests/Overlay/AnimatorTests.cs` (baseline `d92d6aae`, 22 cases) plus the golden
 //! `tests/golden/overlay-animator.json` (27 cases: 25 scripts, 2 ease tables).

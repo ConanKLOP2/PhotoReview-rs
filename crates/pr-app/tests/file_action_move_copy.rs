@@ -1,5 +1,5 @@
-//! W8-07e: `move_or_copy_to_folder` (Move to / Copy to), `restores_outside_folder`, `reload_path_after_undo`, `is_in_folder`
-//! (contract `contracts/W8-07e.md`; C# `FileActionController.cs` lines 723 to 858).
+//! `move_or_copy_to_folder` (Move to / Copy to), `restores_outside_folder`, `reload_path_after_undo`, `is_in_folder`
+//! (C# `FileActionController.cs` lines 723 to 858).
 //!
 //! Folders are real directories inside a `TempRoot` (the destination check asks the file system), the photos are only names in the
 //! catalog (the executor is a fake), so nothing is moved on disk and the real Recycle Bin is never involved.
@@ -173,7 +173,6 @@ fn move_to_another_action_became_busy_while_picker_open_reports_state_changed_an
     assert_eq!(env.catalog_paths(), before);
     assert!(env.exec.recorded().is_empty());
     assert_eq!(env.port.queued(), 0);
-    // Rust-only (UI finding 74): the level of the status.
     assert_eq!(env.sink.failures, vec![state_changed()]);
 }
 
@@ -257,7 +256,7 @@ fn move_to_with_more_photos_final_status_is_moved_to_folder_after_the_next_prese
 
     env.move_to_folder(None, Move, false, &src(None, Some(f.photo("a.jpg"))))
         .expect("move");
-    // the file operation is over, the presenter of the next photo is still running: no final status yet (RV-A09)
+    // the file operation is over, the presenter of the next photo is still running: no final status yet
     assert_eq!(env.run_worker(), FileActionStep::Pending);
     assert!(!env.sink.statuses.contains(&moved), "{:?}", env.sink.statuses);
     assert_eq!(env.sink.navigation_changes, 1, "the core's own finally already ran");
@@ -267,7 +266,6 @@ fn move_to_with_more_photos_final_status_is_moved_to_folder_after_the_next_prese
 
     assert_eq!(env.sink.last_status(), Some(moved.as_str()));
     assert_eq!(env.sink.navigation_changes, 1, "no second refresh for the final status");
-    // Rust-only (UI finding 74): the level of the status.
     assert!(env.sink.failures.is_empty(), "{:?}", env.sink.failures);
 }
 
@@ -454,7 +452,7 @@ fn move_to_destination_checks_report_their_status() {
             .expect("move");
         assert_eq!(step, DONE_FALSE, "{destination}");
         assert_eq!(env.sink.last_status(), Some(expected.as_str()), "{destination}");
-        // Rust-only (UI finding 74): a refused destination is a failure.
+        // Rust-only: a refused destination is a failure.
         assert_eq!(env.sink.failures, vec![expected], "{destination}");
         assert!(env.exec.recorded().is_empty());
     }
@@ -550,7 +548,6 @@ fn copy_to_writes_the_copied_to_folder_status_without_waiting() {
     assert_eq!(env.catalog.count(), 2);
     // the folder is the remembered one already: nothing to remember
     assert!(env.remembered.lock().unwrap().is_empty());
-    // Rust-only (UI finding 74): the level of the status.
     assert!(env.sink.failures.is_empty(), "{:?}", env.sink.failures);
 }
 

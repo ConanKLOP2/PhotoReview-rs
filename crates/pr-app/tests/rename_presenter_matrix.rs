@@ -1,12 +1,5 @@
-//! W9-R10: the `ImagePresenterRetargetTests` of C# 7eaee2a2 that the R6 file `presenter_rename.rs` does not already cover.
-//!
-//! Already ported there (R6), so NOT repeated here: `RetargetPath_ShownFileRenamed_RekeysPathInfoAndStatusWithoutPresentingStatOrDecode`,
-//! `RetargetPath_PresentInFlight_ReturnsFalseSoTheCallerPresentsAgain`,
-//! `RetargetPath_CompareVisible_ClearsCompareAndReturnsFalseButRekeysFileIdentity`. `RetargetPath_NullMap_Throws` has no Rust
-//! twin: a `&PathKeyMap` cannot be null.
-//!
-//! The presenter runs over a fake decoder (`SizedDecoder`: a bounded decode answers a 600 px preview, an unbounded one the 6000 x 4000
-//! original, gated by file name) and real tiny files under a `TempRoot`; every wait is a bounded pump, never a sleep.
+//! The `ImagePresenterRetargetTests` of C# that `presenter_rename.rs` does not already cover (`RetargetPath_NullMap_Throws` has no Rust twin: a `&PathKeyMap` cannot be null).
+//! The presenter runs over a fake decoder (`SizedDecoder`) and real tiny files under a `TempRoot`; every wait is a bounded pump, never a sleep.
 
 mod support {
     pub mod present_helpers;

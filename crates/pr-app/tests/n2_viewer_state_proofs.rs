@@ -1,21 +1,6 @@
-//! N2 (mutation close-out, 2026-11-05): run-proofs for the four survivors of `viewmodels/viewer_state.rs` that M3
-//! (`M3-MUT-2026-11-04`) only argued from reading the code. Hand written, no golden file.
-//!
-//! * `is_fit` 296:79 `<` -> `<=` (`|zoom - 1.0| < 0.001`): `|zoom - 1.0|` is exact in `[0.5, 2]` (Sterbenz) and then a
-//!   multiple of 2^-53 (below 1) or 2^-52 (above 1); the f64 `0.001` has 2 trailing zero bits in its significand and sits
-//!   at 2^-62 granularity, so the difference can never equal it. The test asserts that significand fact and sweeps every
-//!   f64 within 6000 ulps of `1 +- 0.001` against the strict spec through the public API.
-//! * `fit_zoom` 323:35 and `fit_axis_zoom` 715:35 `>` -> `>=` (`fit > 0.0`): the two differ only for `fit == 0.0`. For a
-//!   known source (`> 0` pixels, `<= i32::MAX`), a limit `> 1` and a plausible DPI scale (`>= 0.25`, or the fallback 1.0), `fit`
-//!   is a correctly rounded `limit * dpi / source` and rounding is monotone, so `fit >= fl(fl(next_up(1.0) * 0.25) /
-//!   i32::MAX)`, a normal positive number. The test computes that bound and sweeps a lattice plus 400,000 random
-//!   combinations through `fit_zoom`, `fit_width_zoom` and `fit_height_zoom`, counting the raw `fit == 0.0` cases (there
-//!   are none) and comparing every result bit for bit with a model of the ORIGINAL.
-//! * `fit_axis_zoom` 711:24 `||` -> `&&` (the guard `source <= 0 || !limit.is_finite() || limit <= 1.0` becomes
-//!   `source <= 0 && !limit.is_finite() || limit <= 1.0`): the same differential, with a model of the mutant run next to the
-//!   model of the original. The counters show the lattice reaches the cases where the two guards disagree (a non-positive
-//!   source with a finite limit above 1, and a non-finite limit with a positive source); in every one the final
-//!   `fit.is_finite() && fit > 0.0` check yields `0.0` as well, so no output differs.
+//! Run-proofs for survivors of `viewmodels/viewer_state.rs`. Hand written, no golden file.
+//! * `is_fit` (`<` -> `<=`): `|zoom - 1.0|` can never equal `0.001` (significand argument); every f64 within 6000 ulps of `1 +- 0.001` is checked.
+//! * `fit_zoom` / `fit_axis_zoom` (`fit > 0.0`, guard `||` -> `&&`): differential against models of the original and the mutant; `fit` is never zero and the guards agree on the output.
 
 use pr_app::viewmodels::viewer_state::ViewerState;
 use pr_app::viewport::types::ViewerStretchMode;

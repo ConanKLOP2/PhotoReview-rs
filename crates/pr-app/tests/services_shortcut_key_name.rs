@@ -1,11 +1,5 @@
-//! Tests of `pr_app::services::shortcut_key_name` (contract `contracts/W8-04c.md`, rules R-SK-1..5, traps T-1, T-2, T-8).
-//!
-//! Port of `ShortcutKeyNameTests.cs` and `ShortcutKeyCanonicalTableTests.cs`, plus the golden fixture test over
-//! `tests/fixtures/golden/key-names.v1.json` (no oracle run; the fixture is synced from C#).
-//!
-//! `KeyId` is a `u8` newtype; these tests use `KeyId::from_name`, `KeyId::from_name_ignore_case`, `KeyId::value()` and
-//! `KEY_ID_NAMES`.
-//! `AliasTable_CoversAllEnumAliases` is owned by W8-05c and is not ported here.
+//! Tests of `pr_app::services::shortcut_key_name`: port of `ShortcutKeyNameTests.cs` and `ShortcutKeyCanonicalTableTests.cs`, plus the golden fixture test over
+//! `tests/fixtures/golden/key-names.v1.json` (synced from C#, no oracle run). `KeyId` is a `u8` newtype (`from_name`, `from_name_ignore_case`, `value()`, `KEY_ID_NAMES`).
 
 use pr_app::input::key_id::KeyId;
 use pr_app::services::shortcut_key_name::{KeyIdNameValidator, is_reserved, try_parse};
@@ -45,7 +39,7 @@ fn valid_key_parses_case_insensitively_and_trimmed() {
 }
 
 // C#: ShortcutKeyNameTests.TryParse_Unusable_Rejected (Theory, 12 cases). `try_parse(None)` is the C# `null` case.
-// T-2: `""` and `"   "` are refused through different steps; both are checked.
+// `""` and `"   "` are refused through different steps; both are checked.
 #[test]
 fn unusable_names_are_rejected() {
     let names = [
@@ -97,7 +91,7 @@ fn every_alias_pair_parses_to_one_key() {
     }
 }
 
-// Contract golden test (G-fixture): every item of `key-names.v1.json` (recorded from `System.Windows.Input.Key`) must agree with
+// Golden test: every item of `key-names.v1.json` (recorded from `System.Windows.Input.Key`) must agree with
 // `KeyId`: the value matches the WPF value, and a reserved key is refused while every other key parses to the same value.
 #[test]
 fn key_names_fixture_every_item_matches_the_wpf_value() {
@@ -143,14 +137,14 @@ fn key_names_fixture_every_item_matches_the_wpf_value() {
     );
 }
 
-// T-1: the Kelvin sign (U+212A) is not the letter K under OrdinalIgnoreCase (its upper case is itself).
+// the Kelvin sign (U+212A) is not the letter K under OrdinalIgnoreCase (its upper case is itself).
 #[test]
 fn kelvin_sign_does_not_match_k() {
     assert!(KeyId::from_name_ignore_case("K").is_some(), "the K key exists");
     assert_eq!(try_parse(Some("\u{212A}")), None);
 }
 
-// T-1: the dotless i (U+0131) folds to `I` only when the generated OrdinalIgnoreCase table says so (Q9). The test asserts the
+// the dotless i (U+0131) folds to `I` only when the generated OrdinalIgnoreCase table says so. The test asserts the
 // consistency with `eq_ignore_case`, not a fixed answer.
 #[test]
 fn dotless_i_follows_the_ordinal_table() {
@@ -163,7 +157,7 @@ fn dotless_i_follows_the_ordinal_table() {
     );
 }
 
-// Contract test (R-SK-2): `is_reserved` is true for exactly the 14 keys and false for an ordinary key.
+// `is_reserved` is true for exactly the 14 keys and false for an ordinary key.
 #[test]
 fn is_reserved_is_exactly_the_fourteen_keys() {
     for name in RESERVED_NAMES {
@@ -174,7 +168,7 @@ fn is_reserved_is_exactly_the_fourteen_keys() {
     assert!(!is_reserved(KeyId::F11));
 }
 
-// Contract test (R-SK-5): the validator trait object agrees with `try_parse`.
+// the validator trait object agrees with `try_parse`.
 #[test]
 fn keyid_name_validator_matches_try_parse() {
     let validator = KeyIdNameValidator;

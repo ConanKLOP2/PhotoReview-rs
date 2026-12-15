@@ -1,7 +1,6 @@
 //! Killer tests for `windowing::fullscreen` (`resolve_normal_exit_rect` centre arithmetic, `Debug`).
 //!
-//! Equivalent survivors (no test possible): `WS_CHROME` and the `SWP_*` combinations use `|` between constants with
-//! disjoint bits, so `^` yields the same value; `visibility::is_visible` early return is a pure shortcut.
+//! Equivalent survivors (no test possible): `|` vs `^` on disjoint bits (`WS_CHROME`, `SWP_*`); the `visibility::is_visible` early return is a pure shortcut.
 
 use pr_app::windowing::contracts::{MonitorHandle, WindowHandle};
 use pr_app::windowing::fullscreen::{FullscreenController, resolve_normal_exit_rect};

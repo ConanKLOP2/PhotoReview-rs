@@ -1,16 +1,16 @@
 //! Port of `tests/PhotoReview.App.Tests/Localization/LocalizationServiceModeTests.cs` and of the service parts of
 //! `LocalizationServiceTests.cs` (C# baseline d92d6aae; I18N L09 translator modes, the reload path, `Apply`).
-//! Each test names its C# twin in a comment (W8-04a).
+//! Each test names its C# twin in a comment.
 //!
 //! Tests that publish the ambient localizer or the ambient UI culture take the process-wide `SERIAL` lock and
 //! restore both on drop (the C# `[Collection("GlobalState")]` and `Dispose` pattern).
 //!
 //! DIVERGENCE: `LocalizationSource` `Item[]` change notification (C# `Switch_RaisesIndexerChangeOnLocalizationSource`,
-//! first half) is not ported: WPF binding only. The shell subscribes to `on_current_changed` instead (D-W8-1). Only
+//! first half) is not ported: WPF binding only. The shell subscribes to `on_current_changed` instead. Only
 //! the lookup half survives, as `source_text_follows_current_localizer`.
 //! DIVERGENCE: C# null-argument tests (`ParseMode_NullArguments_Throw`, `Apply_NullLocalizer_Throws`,
 //! `Constructor_NullPaths_Throws`) have no Rust counterpart: references cannot be null. Not ported.
-//! DIVERGENCE: `ExportTodo_WritesTheTodoFileForTheResolvedLanguageIntoTheUserFolder` belongs to W8-04b (`export`).
+//! DIVERGENCE: `ExportTodo_WritesTheTodoFileForTheResolvedLanguageIntoTheUserFolder` belongs to the `export` tests.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -451,11 +451,11 @@ fn discover_languages_lists_english_first_and_shipped_vietnamese() {
     assert!(languages.iter().any(|l| l.code == "vi" && !l.is_user_provided));
 }
 
-// Rust-only contract tests (W8-04a test plan)
+// Rust-only contract tests
 
 #[test]
 fn apply_keeps_same_arc() {
-    // Rust-only (contract trap T12): `apply` publishes the SAME `Arc` it was given.
+    // Rust-only: `apply` publishes the SAME `Arc` it was given.
     let _guard = serial();
     let _restore = Restore::new();
     let disk = fake_disk();
@@ -469,7 +469,7 @@ fn apply_keeps_same_arc() {
 
 #[test]
 fn apply_keys_uses_localizer_code_culture() {
-    // Rust-only (contract trap T7): `Keys` mode keeps the localizer's own code for the UI culture (not `en`).
+    // Rust-only: `Keys` mode keeps the localizer's own code for the UI culture (not `en`).
     let _guard = serial();
     let _restore = Restore::new();
     let disk = fake_disk();
@@ -485,7 +485,7 @@ fn apply_keys_uses_localizer_code_culture() {
 
 #[test]
 fn load_never_publishes() {
-    // Rust-only (contract `load`, semantics 9): `load` returns the localizer and does not publish it.
+    // Rust-only: `load` returns the localizer and does not publish it.
     let _guard = serial();
     let _restore = Restore::new();
     let disk = fake_disk();
@@ -499,7 +499,7 @@ fn load_never_publishes() {
 
 #[test]
 fn reload_uses_requested_language() {
-    // Rust-only (contract semantics 13): `reload` uses the REQUESTED language, never a value the caller passes.
+    // Rust-only: `reload` uses the REQUESTED language, never a value the caller passes.
     let _guard = serial();
     let _restore = Restore::new();
     let disk = fake_disk();

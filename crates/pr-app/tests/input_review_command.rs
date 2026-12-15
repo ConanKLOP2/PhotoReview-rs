@@ -1,4 +1,4 @@
-//! Port of `tests/PhotoReview.App.Tests/Input/ReviewCommandAutoRepeatTests.cs` (unit W8-05a, contract `contracts/W8-05a.md`).
+//! Port of `tests/PhotoReview.App.Tests/Input/ReviewCommandAutoRepeatTests.cs`.
 //!
 //! Code under test: `input::review_command`.
 
@@ -167,7 +167,7 @@ fn constructors_use_action_index_minus_one_unless_it_is_an_action() {
     assert_eq!(forced_copy.action_index, -1);
 }
 
-// new: kills a mutant that drops force_picker in copy_to_folder.
+// new: copy_to_folder sets force_picker.
 #[test]
 fn review_command_constants_map_to_the_right_kind() {
     assert!(ReviewCommand::copy_to_folder(true).force_picker);
@@ -175,7 +175,7 @@ fn review_command_constants_map_to_the_right_kind() {
     assert!(!ReviewCommand::move_to_folder(false).force_picker);
 }
 
-// New test: kills force_picker (move_to_folder and copy_to_folder).
+// new: move_to_folder and copy_to_folder set force_picker.
 #[test]
 fn folder_commands_preserve_both_force_picker_values() {
     for force_picker in [false, true] {

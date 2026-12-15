@@ -435,7 +435,7 @@ fn source_size_swap_keeps_the_viewport_centre_on_the_same_image_point() {
     }
 }
 
-// C#: no direct twin; W8-05g T2 counter balance after a superseded zoom.
+// New test: counter balance after a superseded zoom.
 #[test]
 fn resume_balances_the_awaiting_layout_counter_on_every_exit() {
     let mut f = Fixture::new();
@@ -447,7 +447,7 @@ fn resume_balances_the_awaiting_layout_counter_on_every_exit() {
     assert!(f.controller.take_pending_continuation().is_some());
 }
 
-// C#: no direct twin; W8-05g T11 viewer update accumulation.
+// New test: viewer update accumulation.
 #[test]
 fn take_viewer_update_unions_and_resets() {
     let mut f = Fixture::new();
@@ -458,7 +458,6 @@ fn take_viewer_update_unions_and_resets() {
     assert!(second.changes.is_empty());
 }
 
-// New test: kills LayoutMetrics::eq -> true.
 #[test]
 fn changed_viewport_after_render_requires_second_scroll_placement() {
     let mut f = Fixture::new();
@@ -470,7 +469,6 @@ fn changed_viewport_after_render_requires_second_scroll_placement() {
     assert_eq!(f.surface.scrolls.len(), 2);
 }
 
-// New test: kills PointerContinuation::version -> 0, 1, or -1.
 #[test]
 fn continuation_version_matches_each_operation_and_swap() {
     let mut f = Fixture::new();
@@ -502,7 +500,6 @@ fn wheel_scroll_with_source(source_width: f64, source_height: f64) -> (f64, f64)
     f.surface.scrolls[0]
 }
 
-// New test: kills > with == or < in capture_zoom_anchor for source width and height.
 #[test]
 fn fitted_zoom_uses_positive_source_dimensions_for_uniform_anchor() {
     let valid = wheel_scroll_with_source(1600.0, 800.0);
@@ -510,7 +507,6 @@ fn fitted_zoom_uses_positive_source_dimensions_for_uniform_anchor() {
     assert!((valid.1 - 25.0).abs() < 1e-9, "{valid:?}");
 }
 
-// New test: kills > with >= in capture_zoom_anchor for source width and height.
 #[test]
 fn zero_or_negative_source_dimension_uses_element_anchor() {
     for (width, height) in [(0.0, 800.0), (-1.0, 800.0), (1600.0, 0.0), (1600.0, -1.0)] {

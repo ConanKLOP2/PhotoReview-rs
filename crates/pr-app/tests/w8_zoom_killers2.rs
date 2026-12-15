@@ -1,4 +1,4 @@
-//! Deterministic mailbox and zoom-loader regressions for CX-ZOOM's remaining mutation inventory.
+//! Deterministic mailbox and zoom-loader regressions.
 
 #[path = "support/preview_fakes.rs"]
 mod preview_fakes;

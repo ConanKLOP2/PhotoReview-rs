@@ -1,10 +1,9 @@
-//! Adversarial verification tests for W8-05f (kept out of the commit). Each kills a mutant of the private .NET
-//! Math helpers that survived the unit's own tests (signed-zero and negative-operand rules).
+//! Verification tests for the private .NET Math helpers (signed-zero and negative-operand rules).
 use pr_app::input::kinetic_pan::{KineticScroller, ScrollBounds, keyboard_pan_step_pixels};
 
 const NEG_ZERO_BITS: u64 = 0x8000_0000_0000_0000;
 
-// C#: Math.Max(0, -0.0) is +0 (IEEE: +0 beats -0). Kills `delete !` in dotnet_max.
+// C#: Math.Max(0, -0.0) is +0 (IEEE: +0 beats -0).
 #[test]
 fn max_horizontal_of_negative_zero_slack_is_positive_zero() {
     let b = ScrollBounds::new(-0.0, -0.0, 0.0, 0.0);
@@ -12,14 +11,14 @@ fn max_horizontal_of_negative_zero_slack_is_positive_zero() {
     assert_eq!(b.max_vertical().to_bits(), 0);
 }
 
-// C#: Math.Min(+0, -0) is -0 and Math.Min(-0, +0) is -0. Kills `<` -> `<=` in dotnet_min.
+// C#: Math.Min(+0, -0) is -0 and Math.Min(-0, +0) is -0.
 #[test]
 fn step_pixels_min_of_signed_zeros_is_negative_zero() {
     assert_eq!(keyboard_pan_step_pixels(0.0, -0.0, 1.0).to_bits(), NEG_ZERO_BITS);
     assert_eq!(keyboard_pan_step_pixels(-0.0, 0.0, 1.0).to_bits(), NEG_ZERO_BITS);
 }
 
-// C#: Math.Min(-1, -2) is -2. Kills `&&` -> `||` and `==` -> `!=` in dotnet_min.
+// C#: Math.Min(-1, -2) is -2.
 #[test]
 fn step_pixels_min_of_two_negatives_is_the_smaller() {
     assert_eq!(keyboard_pan_step_pixels(-1.0, -2.0, 1.0), -2.0);
@@ -27,7 +26,7 @@ fn step_pixels_min_of_two_negatives_is_the_smaller() {
     assert_eq!(keyboard_pan_step_pixels(3.0, -2.0, 1.0), -2.0);
 }
 
-// C#: Math.Clamp(-0.0, 0, max) returns the value (-0.0 < 0 is false). Kills `<` -> `<=` in dotnet_clamp.
+// C#: Math.Clamp(-0.0, 0, max) returns the value (-0.0 < 0 is false).
 #[test]
 fn step_keeps_a_negative_zero_offset_when_the_velocity_is_negative_zero() {
     let mut s = KineticScroller::default();
@@ -50,7 +49,7 @@ fn timing(last_vblank: i64, refresh_period: i64) -> Option<DisplayTiming> {
     })
 }
 
-// C#: `timing is { RefreshPeriod: > 0 }` -- a zero period is not usable timing (steps like Off). Kills `>` -> `>=` at the usable filter.
+// C#: `timing is { RefreshPeriod: > 0 }` -- a zero period is not usable timing (steps like Off).
 #[test]
 fn zero_refresh_period_is_treated_as_no_timing() {
     let mut c = GlideFrameClock::new();
@@ -61,7 +60,6 @@ fn zero_refresh_period_is_treated_as_no_timing() {
 }
 
 // C#: `if (!(renderingElapsed > 0)) return 0;` -- a rendering time that goes backwards steps nothing (Off and Predict).
-// Kills `||` -> `&&` on the NaN / non-positive guard.
 #[test]
 fn backwards_rendering_time_steps_nothing_and_does_not_move_the_anchor() {
     for mode in [KineticGlideSmoothing::Off, KineticGlideSmoothing::Predict] {
@@ -74,7 +72,7 @@ fn backwards_rendering_time_steps_nothing_and_does_not_move_the_anchor() {
     }
 }
 
-// C#: NextVBlank target = now + (long)(PresentLeadMs * ticksPerMs): the lead is a PRODUCT. Kills `*` -> `+`.
+// C#: NextVBlank target = now + (long)(PresentLeadMs * ticksPerMs): the lead is a PRODUCT.
 #[test]
 fn present_lead_is_one_ms_of_ticks_exactly() {
     let period = 100_000; // 10 ms at 10 000 ticks/ms
@@ -87,7 +85,7 @@ fn present_lead_is_one_ms_of_ticks_exactly() {
     assert_eq!(c.advance(17.0, 90_001, timing(0, period)), 10.0);
 }
 
-// C#: Math.Clamp(-0.0, 0, 0) returns the value (-0.0 > 0 is false). Kills `>` -> `>=` in dotnet_clamp (upper bound).
+// C#: Math.Clamp(-0.0, 0, 0) returns the value (-0.0 > 0 is false).
 #[test]
 fn step_keeps_a_negative_zero_offset_when_the_scroll_range_is_zero() {
     let mut s = KineticScroller::default();
@@ -97,7 +95,6 @@ fn step_keeps_a_negative_zero_offset_when_the_scroll_range_is_zero() {
 }
 
 // C#: Math.Max(0, ExtentWidth - ViewportWidth) clamps a negative slack to +0 (image smaller than the viewport).
-// Kills `||` -> `&&` and `>` -> `==` in dotnet_max.
 #[test]
 fn max_scroll_is_zero_when_the_extent_is_smaller_than_the_viewport() {
     let b = ScrollBounds::new(50.0, 40.0, 100.0, 100.0);

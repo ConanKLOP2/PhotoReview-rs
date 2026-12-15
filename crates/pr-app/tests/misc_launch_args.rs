@@ -1,9 +1,9 @@
-//! Tests for `pr_app::misc::launch_args` (contract W8-04d). Port of `PhotoReview.App.Shared/LaunchArguments.cs` (C#
-//! baseline d92d6aae) and `PhotoReview.App.Tests/LaunchArgumentsTests.cs` (all six tests).
+//! Tests for `pr_app::misc::launch_args`. Port of `PhotoReview.App.Shared/LaunchArguments.cs` and
+//! `PhotoReview.App.Tests/LaunchArgumentsTests.cs` (all six tests).
 //!
 //! Folders are real temp folders ([`TempRoot`]) on the [`PhysicalFileSystem`]. Expected paths come from
 //! `get_full_path(temp.path())`, never from the string the test built by hand (AGENTS.md CI note: 8.3 short names such as
-//! `RUNNER~1` are not expanded by `get_full_path`, trap 11).
+//! `RUNNER~1` are not expanded by `get_full_path`).
 
 use std::fs;
 use std::path::Path;
@@ -14,7 +14,7 @@ use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::text::dotnet_path::get_full_path;
 use pr_test_support::{FakeFileSystem, TempRoot};
 
-/// The expected canonical spelling of an existing folder: `get_full_path` of its path (trap 11).
+/// The expected canonical spelling of an existing folder: `get_full_path` of its path.
 fn full(path: &Path) -> String {
     get_full_path(path.to_str().expect("the temp path is valid UTF-8")).expect("the temp path is absolute")
 }
@@ -113,7 +113,7 @@ fn normalize_maps_every_argument_and_keeps_the_order() {
 
 #[test]
 fn quote_repair_without_an_existing_folder_returns_the_original_text() {
-    // Trap 10 (new): a quoted path whose repaired form is missing returns the ORIGINAL text, quote included.
+    // new: a quoted path whose repaired form is missing returns the ORIGINAL text, quote included.
     let temp = TempRoot::new("launch-args");
     let quoted_missing = format!("{}\"", temp.join("missing").display());
 
@@ -124,7 +124,7 @@ fn quote_repair_without_an_existing_folder_returns_the_original_text() {
 
 #[test]
 fn all_trailing_separators_are_removed() {
-    // Rule 16 (new): C# TrimEnd('\\', '/') removes ALL trailing separators, not one.
+    // new: C# TrimEnd('\\', '/') removes ALL trailing separators, not one.
     let temp = TempRoot::new("launch-args");
     let two_separators = format!("{}\\\\", temp.path().display());
 
@@ -135,7 +135,7 @@ fn all_trailing_separators_are_removed() {
 
 #[test]
 fn a_lone_quote_is_not_repaired() {
-    // Rule 15 and trap 17 (new): a lone '"' (length 1) is not a quote repair; it is returned unchanged.
+    // new: a lone '"' (length 1) is not a quote repair; it is returned unchanged.
     assert_eq!(
         normalize_one(&PhysicalFileSystem, "\"").expect("a lone quote is valid"),
         "\""
@@ -144,7 +144,7 @@ fn a_lone_quote_is_not_repaired() {
 
 #[test]
 fn whitespace_only_argument_is_returned_unchanged() {
-    // Rule 14 step 1 (new): whitespace-only input is returned unchanged.
+    // new: whitespace-only input is returned unchanged.
     assert_eq!(
         normalize_one(&PhysicalFileSystem, "   ").expect("whitespace is valid"),
         "   "
@@ -153,7 +153,7 @@ fn whitespace_only_argument_is_returned_unchanged() {
 
 #[test]
 fn all_trailing_separators_are_removed_after_an_nt_prefix() {
-    // Rule 16 (new, kills the "TrimEnd of one separator only" mutant): get_full_path collapses trailing separators on
+    // new: get_full_path collapses trailing separators on
     // ordinary paths, but returns a `\\?\` path unchanged, so only the trim step removes the second separator.
     let fake = FakeFileSystem::new();
     fake.add_dir("\\\\?\\C:\\x\\\\");
@@ -165,7 +165,7 @@ fn all_trailing_separators_are_removed_after_an_nt_prefix() {
 
 #[test]
 fn unc_root_is_trimmed_to_the_root_that_get_path_root_gives() {
-    // Trap 17 (new), corrected against the .NET oracle: GetFullPath(@"\\server\share\") is `\\server\share\`, but
+    // new, checked against the .NET oracle: GetFullPath(@"\\server\share\") is `\\server\share\`, but
     // GetPathRoot of that is `\\server\share` (no trailing separator; verified with the .NET 8+ SDK).
     // C# then sees full.Length (15) > root.Length (14) and TrimEnd's the separator. The root length comes from
     // get_path_root, not from counting separators, so the result is `\\server\share`.
@@ -182,7 +182,7 @@ fn unc_root_is_trimmed_to_the_root_that_get_path_root_gives() {
 
 #[test]
 fn nt_prefixed_folder_keeps_its_extended_prefix() {
-    // Trap 17 (new): the NT prefix \\?\ survives normalization; the trailing separator is removed.
+    // new: the NT prefix \\?\ survives normalization; the trailing separator is removed.
     let temp = TempRoot::new("launch-args");
     let nt_prefixed = format!("\\\\?\\{}\\", temp.path().display());
     // Expected: get_full_path of the folder without its trailing separator (the separator rule applied to it).

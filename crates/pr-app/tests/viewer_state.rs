@@ -1,13 +1,6 @@
-//! Tests (W8-06a) for `pr_app::viewmodels::viewer_state` (C# `ViewModels/ViewerState.cs`, baseline `d92d6aae`).
-//!
-//! Section A of `contracts/W8-06a.md`: the `ViewerState` part of `tests/PhotoReview.App.Tests/ViewModels/ViewerStateTests.cs`,
-//! plus the rule tests marked `// new:` in "Tests (porter)". Each test names its C# twin in a `// C#:` comment. Assertions on
-//! `PropertyChanged` become assertions on the returned `ViewerChanges`. Theories are loops over tables; the failing case is
-//! printed in the assertion message.
-//!
-//! Not here (other units, contract "NOT here"): the AppSettings round trip (W2-01); the `MainWindowHelpers` tests and the
-//! `FitWidthAnchor` tests (W8-04e); the click-level rule (`menus::zoom_rules`, W8-01d, already ported); `FitViewControllerTests`
-//! (W8-01d). The C# "ClickLevelFromEffectiveZoom" tests are twins of `menus_zoom_rules.rs` and are not repeated here.
+//! Tests for `pr_app::viewmodels::viewer_state` (C# `ViewModels/ViewerState.cs`): the `ViewerState` part of `ViewerStateTests.cs`
+//! plus rule tests marked `// new:`. Each test names its C# twin in a `// C#:` comment; `PropertyChanged` assertions become
+//! assertions on the returned `ViewerChanges`.
 
 use pr_app::viewmodels::viewer_state::{
     ACTUAL_SIZE_ZOOM, MAX_STEP_ZOOM, MIN_STEP_ZOOM, ViewerChanges, ViewerProperty, ViewerState, ViewerUpdate,
@@ -82,7 +75,7 @@ fn display_zoom_percent_reported_when_only_one_bound_changes() {
 }
 
 // C#: ViewerStateTests.DefaultState_IsFitAndUniform
-// Trap T1: the enum's `#[default]` is `None`, the C# default is `Uniform`; `new()` must set it.
+// the enum's `#[default]` is `None`, the C# default is `Uniform`; `new()` must set it.
 #[test]
 fn default_state_is_fit_and_uniform() {
     let state = ViewerState::new();
@@ -152,7 +145,7 @@ fn calculate_step_zoom_never_moves_against_the_step_direction() {
     }
 }
 
-// C#: ViewerStateTests.ZoomIn_AboveStepRange_KeepsClickZoom. UI/UX finding #4: the step range is now the whole zoom range (C# stopped at 400 %), so
+// C#: ViewerStateTests.ZoomIn_AboveStepRange_KeepsClickZoom. The step range is now the whole zoom range (C# stopped at 400 %), so
 // 800 % is the end (zoom in does nothing) and one step down is a relative step (800 % / 1.25), no longer the jump to 400 %.
 #[test]
 fn zoom_in_at_the_top_of_the_range_keeps_click_zoom() {
@@ -166,7 +159,7 @@ fn zoom_in_at_the_top_of_the_range_keeps_click_zoom() {
     assert_close(state.zoom(), 6.4, "one relative step down from 800 %");
 }
 
-// C#: ViewerStateTests.ZoomIn_And_ZoomOut_StepCorrectly. UI/UX finding #4: the clamps are the whole zoom range, 10 % and 800 % (C#: 25 % and 400 %).
+// C#: ViewerStateTests.ZoomIn_And_ZoomOut_StepCorrectly. The clamps are the whole zoom range, 10 % and 800 % (C#: 25 % and 400 %).
 #[test]
 fn zoom_in_and_zoom_out_step_correctly() {
     let mut state = ViewerState::new();
@@ -190,7 +183,7 @@ fn zoom_in_and_zoom_out_step_correctly() {
     assert_eq!(state.zoom(), 8.0);
 }
 
-// UI/UX finding #4 (no C# test): a step is relative, so one notch is the same visual change at 12 % and at 350 %, and in then out comes back.
+// (no C# test) A step is relative, so one notch is the same visual change at 12 % and at 350 %, and in then out comes back.
 #[test]
 fn relative_step_zoom_is_the_same_ratio_at_every_zoom_and_reversible() {
     for current in [0.2, 1.0, 3.5] {
@@ -215,7 +208,7 @@ fn relative_step_zoom_is_the_same_ratio_at_every_zoom_and_reversible() {
     );
 }
 
-// UI/UX finding #4: the range reaches MIN_ZOOM and MAX_ZOOM, lands on them exactly, and does nothing past them or against the direction.
+// The range reaches MIN_ZOOM and MAX_ZOOM, lands on them exactly, and does nothing past them or against the direction.
 #[test]
 fn relative_step_zoom_reaches_the_whole_range_and_stops_at_its_ends() {
     assert_eq!(calculate_relative_step_zoom(7.0, 0.25), Some(8.0));
@@ -586,7 +579,7 @@ fn fullscreen_toggle_and_exit() {
 
 // ---- rule tests (new, no C# twin of their own) ----
 
-// new: change_set_names_are_csharp_names_in_all_order (contract D-06a-1, `ViewerChanges::names` order)
+// new: change_set_names_are_csharp_names_in_all_order
 #[test]
 fn change_set_names_are_csharp_names_in_all_order() {
     let mut changes = ViewerChanges::EMPTY;
@@ -631,7 +624,7 @@ fn change_set_names_are_csharp_names_in_all_order() {
     assert_eq!(every.names(), csharp);
 }
 
-// new: setting_equal_value_returns_no_change (D-W8-1 change-set rule; traps T13 and T14)
+// new: setting_equal_value_returns_no_change
 #[test]
 fn setting_equal_value_returns_no_change() {
     let mut state = ViewerState::new();
@@ -649,7 +642,7 @@ fn setting_equal_value_returns_no_change() {
     assert!(state.set_zoom_raw(f64::NAN).is_empty());
 }
 
-// new: set_source_size_negative_is_clamped_to_zero_and_changes_nothing_when_already_zero (trap T15)
+// new: set_source_size_negative_is_clamped_to_zero_and_changes_nothing_when_already_zero
 #[test]
 fn set_source_size_negative_is_clamped_to_zero_and_changes_nothing_when_already_zero() {
     let mut state = ViewerState::new();
@@ -668,7 +661,7 @@ fn set_source_size_negative_is_clamped_to_zero_and_changes_nothing_when_already_
     assert!(update.changes.contains(ViewerProperty::SourcePixelWidth));
 }
 
-// new: swap_source_size_callback_runs_once_when_zoomed_and_never_otherwise (contract section 3 and trap T5)
+// new: swap_source_size_callback_runs_once_when_zoomed_and_never_otherwise
 #[test]
 fn swap_source_size_callback_runs_once_when_zoomed_and_never_otherwise() {
     // zoomed: announced exactly once
@@ -692,7 +685,7 @@ fn swap_source_size_callback_runs_once_when_zoomed_and_never_otherwise() {
     assert_eq!(fit_calls, 0, "Fit swap never announces");
 }
 
-// new: set_zoom_nan_is_a_full_no_op (trap T13)
+// new: set_zoom_nan_is_a_full_no_op
 #[test]
 fn set_zoom_nan_is_a_full_no_op() {
     let mut state = ViewerState::new();
@@ -705,7 +698,7 @@ fn set_zoom_nan_is_a_full_no_op() {
     assert_eq!(state, before, "no Stretch, limit, axis or flag change");
 }
 
-// new: take_pending_zoom_mode_changed_reports_and_clears_the_fit_driver_flag (D-06a-4, OQ-1)
+// new: take_pending_zoom_mode_changed_reports_and_clears_the_fit_driver_flag
 #[test]
 fn take_pending_zoom_mode_changed_reports_and_clears_the_fit_driver_flag() {
     let mut state = ViewerState::new();
@@ -720,7 +713,7 @@ fn take_pending_zoom_mode_changed_reports_and_clears_the_fit_driver_flag() {
     assert!(!state.take_pending_zoom_mode_changed(), "the read clears the flag");
 }
 
-// new: fit_viewer_reset_fit_matches_inherent_reset_fit (D-06a-4)
+// new: fit_viewer_reset_fit_matches_inherent_reset_fit
 #[test]
 fn fit_viewer_reset_fit_matches_inherent_reset_fit() {
     let mut via_inherent = ViewerState::new();
@@ -734,7 +727,7 @@ fn fit_viewer_reset_fit_matches_inherent_reset_fit() {
     assert_eq!(via_inherent, via_seam, "the seam leaves the same state, flag drained");
 }
 
-// new: math_min_max_propagate_nan_like_csharp (trap T3): `Math.Min`/`Math.Max` return NaN when either operand is NaN.
+// new: math_min_max_propagate_nan_like_csharp: `Math.Min`/`Math.Max` return NaN when either operand is NaN.
 // Observed through `calculate_step_zoom`: a NaN current or step reaches math_min/math_max and comes back as Some(NaN).
 #[test]
 fn math_min_max_propagate_nan_like_csharp() {
@@ -751,7 +744,7 @@ fn math_min_max_propagate_nan_like_csharp() {
     );
 }
 
-// new: display_zoom_percent_ties_to_even (trap T9, D-06a-7): C# Math.Round(double) rounds 12.5 -> 12 and 62.5 -> 62.
+// new: display_zoom_percent_ties_to_even: C# Math.Round(double) rounds 12.5 -> 12 and 62.5 -> 62.
 #[test]
 fn display_zoom_percent_ties_to_even() {
     let cases = [(0.125, 12), (0.375, 38), (0.625, 62)];
@@ -763,7 +756,7 @@ fn display_zoom_percent_ties_to_even() {
     }
 }
 
-// new: the stepping and display constants keep their C# values (contract "Public API")
+// new: the stepping and display constants keep their C# values
 #[test]
 fn constants_keep_their_csharp_values() {
     assert_eq!(MAX_STEP_ZOOM, 4.0);
@@ -773,14 +766,14 @@ fn constants_keep_their_csharp_values() {
     assert_eq!(calculate_display_size(1000, 800, 1.0, 1.0), (1000.0, 800.0));
 }
 
-// new: the `ViewerStretchMode` default is not the state default (trap T1), so a fresh state is Uniform, not None.
+// new: the `ViewerStretchMode` default is not the state default, so a fresh state is Uniform, not None.
 #[test]
 fn fresh_state_is_uniform_not_the_enum_default() {
     assert_eq!(ViewerStretchMode::default(), ViewerStretchMode::None);
     assert_eq!(ViewerState::new().stretch(), ViewerStretchMode::Uniform);
 }
 
-// new: IsFit tolerance is strict (trap T2): |zoom - 1| < 0.001, so 1.0009 is Fit and 1.001 is not.
+// new: IsFit tolerance is strict: |zoom - 1| < 0.001, so 1.0009 is Fit and 1.001 is not.
 #[test]
 fn is_fit_tolerance_is_strict() {
     let mut inside = ViewerState::new();

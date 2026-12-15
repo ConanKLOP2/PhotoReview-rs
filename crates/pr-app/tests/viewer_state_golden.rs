@@ -1,16 +1,6 @@
-//! Golden-driven tests (W8-06a) for `pr_app::viewmodels::viewer_state`, section D of `contracts/W8-06a.md`.
-//! Oracle: `tools/oracle-cs` (`W8-06a.cs`) at baseline `d92d6aae`. Every case is run; no case is skipped.
-//!
-//! - `golden_viewer_state_trace`: `tests/golden/viewer-state-trace.json`, 31 scripts. The golden stores, per step, the expected
-//!   `changes` (sorted C# names), `zoom_mode_changed`, `swap_events` (seen BEFORE the change), `applied` (apply op only) and every
-//!   observable `state` field. The step inputs are read from `tests/golden-inputs/viewer-state-trace.json` (the golden echoes only
-//!   `op` and `expect`), matched by case and step index.
-//! - `golden_viewer_step_zoom`: `tests/golden/viewer-step-zoom.json`, 33 cases of `CalculateStepZoom` (inputs echoed).
-//! - `golden_viewer_display_size`: `tests/golden/viewer-display-size.json`, 17 cases of `CalculateDisplaySize` (inputs echoed).
-//!
-//! Number convention (`oracle/W8-06a.cs`): a JSON number, or the strings "NaN", "Infinity", "-Infinity" and "-0"; `null` is
-//! `None` (`effective_zoom`, an expected step result of "no change"). Doubles are compared with `==`, NaN equal to NaN, no
-//! tolerance: the port performs the same IEEE operations in the same order.
+//! Golden-driven tests for `pr_app::viewmodels::viewer_state` (oracle `tools/oracle-cs`): the state trace, `CalculateStepZoom`
+//! and `CalculateDisplaySize`. Number convention: a JSON number, or the strings "NaN", "Infinity", "-Infinity" and "-0";
+//! `null` is `None`. Doubles are compared with `==`, NaN equal to NaN, no tolerance.
 
 use pr_app::viewmodels::viewer_state::{
     ViewerChanges, ViewerState, ViewerUpdate, calculate_display_size, calculate_step_zoom,
@@ -397,7 +387,7 @@ fn golden_viewer_state_trace() {
         assert_eq!(expected_steps.len(), input_steps.len(), "{name}: step count");
 
         let mut state = ViewerState::new();
-        // UI/UX finding #4: the oracle trace records the C# additive step over 25 %..400 %; the replay switches the deliberate relative step off
+        // The oracle trace records the C# additive step over 25 %..400 %; the replay switches the deliberate relative step off
         // (the relative step has its own tests in `viewer_state.rs`). Everything else in the trace is replayed as is.
         state.set_relative_zoom_steps(false);
         for (index, (expected_step, input_step)) in expected_steps.iter().zip(input_steps).enumerate() {

@@ -1,13 +1,8 @@
-//! The whole-window fixture of the W8-08b..08e tests: a real `MainViewModel` over real coordinators, a real presenter over a fake
+//! The whole-window fixture: a real `MainViewModel` over real coordinators, a real presenter over a fake
 //! decoder, real (tiny) files under a `TempRoot`, and test doubles for everything that blocks or is native.
 //!
-//! Included with
-//! `mod file_action_fakes; mod support { pub mod main_env; pub mod preview_fakes; pub mod presenter_fakes; pub mod present_helpers; }`.
-//!
-//! Determinism (AGENTS.md "Tests"): every job the view model's coordinators send to a worker goes into the [`ManualRunner`] queue and
-//! runs only when the test says so ([`MainEnv::settle`] runs them all; [`ManualRunner::run_tagged`] runs one lane), so a test can hold
-//! the Explorer query back while the scan finishes. The presenter's own decode/stat work runs on real threads and is waited for with
-//! the presenter's inbox condvar (bounded by [`TIMEOUT`]), never by a sleep. The gate scheduler is a queue the test drains.
+//! Deterministic (AGENTS.md "Tests"): coordinator jobs queue in [`ManualRunner`] and run only when the test says so
+//! ([`MainEnv::settle`]); waits are bounded by [`TIMEOUT`], never a sleep.
 
 // Each test binary uses a different subset of this fixture.
 #![allow(dead_code)]

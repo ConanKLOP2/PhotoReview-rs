@@ -1,13 +1,7 @@
-//! Tests (W8-15a) for `pr_app::overlay::element` and the host surface in `pr_app::overlay::contracts`:
-//! `ElementBase`, the `ElementNode` template (`measure`, `arrange_in`), the blanket `OpacityTarget` / `OverlayElement`
-//! impls, `OverlayThickness`, the alignments, and the `OverlayLayoutContext` / `Easing` value types.
+//! Tests for `pr_app::overlay::element` and the host surface in `pr_app::overlay::contracts` (`ElementBase`, `ElementNode`, `OverlayThickness`, alignments, `OverlayLayoutContext`, `Easing`).
 //!
-//! Port of `PhotoReview.Shell.Tests/Overlay/OverlayLayoutTests.cs` (two collapse tests, leaf form; baseline `d92d6aae`,
-//! the C# repo at `C:/MyProjects/PhotoReview`) plus F tests written from the doc comments of `OverlayElement.cs` (no C# twin,
-//! marked "New test"). Contract: `contracts/W8-15a.md`, traps T1 to T5.
-//!
-//! `FixedBox` is the test leaf: it implements `ElementNode` only. Its content size is fixed, or its width echoes the
-//! `available` width when built with `echo`. `RecordingDraw` records opacity pushes and fills (with the opacity in effect).
+//! Port of `PhotoReview.Shell.Tests/Overlay/OverlayLayoutTests.cs` (two collapse tests, leaf form) plus F tests written from the doc comments of `OverlayElement.cs` (marked "New test").
+//! `FixedBox` is the test leaf (`ElementNode` only); `RecordingDraw` records opacity pushes and fills.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -242,7 +236,7 @@ fn point(x: f64, y: f64) -> PointD {
 fn hidden_element_is_collapsed_no_space_no_draw_no_hit() {
     let text = NullText;
     let ctx = OverlayLayoutContext::new(client(800.0, 600.0), 1.0, &text);
-    // The C# panel holds a visible child and a hidden one. The layer is the leaf-form parent (the Panel is W8-15d).
+    // The C# panel holds a visible child and a hidden one. The layer is the leaf-form parent.
     let mut hidden = FixedBox::new("hidden", 80.0, 10.0);
     hidden.base_mut().is_visible = false;
     let mut panel = LayerElement::new("P");

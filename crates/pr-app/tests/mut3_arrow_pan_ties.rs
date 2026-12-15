@@ -1,20 +1,6 @@
-//! P4 / mut3 (2026-11-06): the two equivalent survivors of `viewport/arrow_pan.rs::step` that Q1 argued by reading the code
-//! (`81:27` `moved < 0.0` -> `<=` and `83:21` `moved > max` -> `>=`). Hand written, no golden file, no production change.
-//! `step` is public, so everything below runs on the real function.
-//!
-//! 83:21 `moved > max` -> `>=`. The two differ only when `moved == max`. There the original keeps `moved` and the mutant takes
-//! `max`: equal values, so equal bits unless both are zeros. `max` is above 0.5 (or NaN, which never equals anything): the
-//! guard `max <= 0.5` returns `NotScrollable` before. The run covers the tie directly (a `moved` computed by the function's own
-//! arithmetic equal to `max`, for every positive exponent class) and the guard edge. The bit-equality of equal non-zero f64 is the
-//! IEEE 754 encoding rule (every non-zero value has one encoding).
-//!
-//! 81:27 `moved < 0.0` -> `<=`. The two differ only when `moved == 0.0`, and the targets differ in bits only when `moved` is `-0.0`
-//! (original keeps it, the mutant writes `+0.0`). IEEE 754 round-to-nearest: `x + y` is `-0.0` only when both addends are `-0.0`
-//! (the lemma test sweeps 2 x 2047 sign/exponent classes squared). So `moved = -0.0` needs `current = -0.0` and
-//! `step_length * f = -0.0`; `step_length` is `+0.0` or positive (tested), so `f < 0` and `step_length = +0.0`. Then
-//! `|target - current| = 0 < 0.5` whichever zero `target` is: `AtEdge`, the inputs unchanged, same for both. The test runs the
-//! whole set D of those states (current `-0.0` on the moved axis, negative dx + dy, a zero step length, every class of max,
-//! the other axis) and compares with the specification.
+//! Tie cases of `viewport/arrow_pan.rs::step` (`moved < 0.0` vs `<=`, `moved > max` vs `>=`): both branches give equal bits there.
+//! At `moved == max` equal non-zero f64 have one IEEE 754 encoding; `moved == -0.0` needs `current = -0.0` and a zero step length, which gives `AtEdge`
+//! with unchanged inputs. The tests run the real public `step` over that whole set and compare with the specification. Hand written, no golden file.
 
 use pr_app::input::primitives::RectD;
 use pr_app::viewport::arrow_pan::{ArrowPanOutcome, step, step_length};

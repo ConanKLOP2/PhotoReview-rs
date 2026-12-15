@@ -36,8 +36,7 @@ struct LoaderFixture {
     loader: ZoomDetailLoader,
     shown: Vec<pr_imaging::decode_types::PlatformImage>,
     wakes: Arc<AtomicUsize>,
-    /// Signalled after every wake so `finish` can wait on the wake counter itself: a worker queues its completion first and calls the wake callback
-    /// afterwards, so draining the queue between the two left `wakes < expected` with nothing queued and `wait_for_event` waited for an event that never came.
+    /// Signalled after every wake so `finish` can wait on the wake counter itself (a worker queues its completion before it calls the wake callback).
     wake_signal: Arc<(Mutex<()>, Condvar)>,
 }
 

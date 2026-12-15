@@ -1,13 +1,13 @@
-//! Tests (W8-05e) for `pr_app::input::mouse_gestures`. Port of the C# tests at baseline `d92d6aae`:
+//! Tests for `pr_app::input::mouse_gestures`. Port of the C# tests:
 //! `tests/PhotoReview.App.Tests/Input/MouseGesturesTests.cs` (18 tests), `MouseGesturesMutationGapTests.cs` (2) and
 //! `MiddleClickResolverTests.cs` (4 of 5 names, see the skips).
 //! Theories are one `#[test]` with a loop over the C# rows. Each test carries a `// C#:` comment naming the C# test.
 //!
 //! Documented skips (not ported here):
-//! - `MouseGesturesTests.ZoomToPoint_*` (4 tests): `MainWindowHelpers.CalculateZoomToPointOffsets` is owned by W8-04e (`misc::window_helpers`).
+//! - `MouseGesturesTests.ZoomToPoint_*` (4 tests): `MainWindowHelpers.CalculateZoomToPointOffsets` is ported with `misc::window_helpers`.
 //! - `MiddleClickResolverTests.Resolve_NoneAndUndefined_DoNothing`, the `(MiddleClickAction)99` and `(-1)` rows: a Rust
-//!   `MiddleClickAction` is a closed enum (contract "Traps" 11). Only the `None` row is ported.
-//! - `WheelMessageSource_*`: W8-05a (`input::wheel_message`).
+//!   `MiddleClickAction` is a closed enum. Only the `None` row is ported.
+//! - `WheelMessageSource_*`: ported in `input::wheel_message`.
 //!
 //! Golden-driven checks of the same functions live in `golden_gestures.rs`.
 
@@ -236,7 +236,7 @@ fn click_zoom_factor_is_percent_of_source_pixels_clamped() {
     }
 }
 
-// ---- zoom to point (keyboard anchor part; the ZoomToPoint_* tests are W8-04e) ----
+// ---- zoom to point (keyboard anchor part) ----
 
 #[test]
 fn resolve_keyboard_zoom_anchor_pointer_mode_over_the_viewport_uses_the_pointer() {
@@ -351,11 +351,11 @@ fn default_setting_is_fullsize() {
     assert_eq!(resolve_middle_click(action), Some(ReviewCommand::ZOOM_ACTUAL_SIZE));
 }
 
-// ---- new: hand-written extra tests (contract "Done when") ----
+// ---- new: hand-written extra tests ----
 
 #[test]
 fn wheel_handle_zero_delta_in_zoom_mode_is_none_without_touching_the_sum() {
-    // new: trap 9 and Semantics 1(a). A zero delta in Zoom mode clears the partial navigation sum (the clear runs before the
+    // new: A zero delta in Zoom mode clears the partial navigation sum (the clear runs before the
     // zero check) and returns None. In Navigate mode a zero delta keeps the sum: -100 then 0 then -20 is one Next.
     let mut zoom_clears = wheel();
     assert_eq!(
@@ -386,7 +386,7 @@ fn wheel_handle_zero_delta_in_zoom_mode_is_none_without_touching_the_sum() {
     );
 }
 
-/// Kills the mutant that empties `WheelGestureInterpreter::reset` (a partial notch must be dropped).
+/// `WheelGestureInterpreter::reset` must drop a partial notch.
 #[test]
 fn interpreter_reset_drops_a_partial_notch() {
     let mut a = WheelGestureInterpreter::new();

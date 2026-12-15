@@ -1,9 +1,6 @@
-//! Helpers of the `presenter_present_*` / `presenter_missing` / `presenter_compare_pair` test files (W8-07i..07k), on top of
-//! `presenter_fakes.rs` and `preview_fakes.rs`. Included with `mod support { pub mod present_helpers; pub mod presenter_fakes; pub mod preview_fakes; }`.
-//!
-//! Decoders that a test gates, records or makes fail ([`GatedDecoder`], [`PerPathGatedDecoder`], [`RecordingDecoder`], [`RewritingDecoder`],
-//! [`FaultingGatedDecoder`], [`ThrowingInfoDecoder`]), a stat file system a test holds, scripts or watches ([`ScriptedFs`]), and the
-//! capture of the process-wide `AppLog` ([`captured_log`]). Every wait is bounded by [`TIMEOUT`]; there is no fixed sleep.
+//! Helpers of the `presenter_present_*` / `presenter_missing` / `presenter_compare_pair` test files, on top of
+//! `presenter_fakes.rs` and `preview_fakes.rs`.
+//! Every wait is bounded by [`TIMEOUT`]; there is no fixed sleep.
 
 // Each test binary uses a different subset of these helpers.
 #![allow(dead_code)]
@@ -282,7 +279,7 @@ impl ImageDecoder for RewritingDecoder {
 }
 
 /// C# `PerPathGatedDecoder`: the decode of each path blocks until [`Self::open`] is called for it; a gate nobody opened is recorded in
-/// [`Self::timed_out`] (APP-T23) and the decode fails.
+/// [`Self::timed_out`] and the decode fails.
 #[derive(Debug, Default)]
 pub struct PerPathGatedDecoder {
     gates: Mutex<HashMap<String, Arc<Gate>>>,

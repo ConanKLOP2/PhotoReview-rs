@@ -1,16 +1,6 @@
-//! Tests (W8-10c) for `presenters::secondary`: the click zoom prompt, diagnostics, batch review and skipped files.
-//!
-//! Port of `PhotoReview.App.Tests/Presenters/SecondaryDialogPresenterTests.cs`, the presenter parts of
-//! `Localization/DiagnosticsUnitsLeftoversTests.cs` and `MainWindowSupportTests.ExplorerStatusText_*` (baseline `d92d6aae`).
-//! Each C# twin is named in a `// C#:` comment; tests written from the doc comments carry `// new:`.
-//!
-//! English expectations are the catalog texts of `assets/languages/en.json`; Vietnamese expectations are the texts of
-//! `assets/languages/vi.json`, loaded at test time with `LanguageCatalog::try_parse` (decision OQ-2). Number formatting
-//! uses the hand-written en-US [`EnUs`] (decision D-W8-10c-2).
-//!
-//! DIVERGENCE: the C# `StatusText((ExplorerOrderStatus)42)` and `DiagnosticsPresenter.StatusText` of an unknown status
-//! (C# `"99"`) have no Rust form: `ExplorerOrderStatus` is a closed enum with seven variants (contracts/README.md D5,
-//! trap T13), so only the seven texts are tested.
+//! Tests for `presenters::secondary`: the click zoom prompt, diagnostics, batch review and skipped files.
+//! Port of `SecondaryDialogPresenterTests.cs`, the presenter parts of `DiagnosticsUnitsLeftoversTests.cs` and `MainWindowSupportTests.ExplorerStatusText_*`; texts from `assets/languages/{en,vi}.json`.
+//! DIVERGENCE: the C# `StatusText((ExplorerOrderStatus)42)` and the unknown-status `"99"` have no Rust form (closed enum, trap T13).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -30,7 +20,7 @@ use pr_l10n::localizer::{Localizer, built_in_english, built_in_english_localizer
 use pr_l10n::template::LocArg;
 
 /// The en-US number formats (C# `CultureInfo.GetCultureInfo("en-US")`): group separator `,`, `N0` rounding half away from
-/// zero, and the ICU percent pattern `#,##0%` (no space: `0.75` gives `75.0%`, confirmed in PowerShell on en-US, OQ-5).
+/// zero, and the ICU percent pattern `#,##0%` (no space: `0.75` gives `75.0%`).
 #[derive(Debug)]
 struct EnUs;
 
@@ -53,7 +43,7 @@ impl NumberFormatting for EnUs {
     }
 
     fn grouped_f64(&self, value: f64) -> String {
-        // f64::round rounds half away from zero (2.5 -> 3), the N0 rule of the W8-01a format_fixed.
+        // f64::round rounds half away from zero (2.5 -> 3), the N0 rule of format_fixed.
         self.grouped_i64(value.round() as i64)
     }
 
@@ -67,7 +57,7 @@ fn english() -> Arc<Localizer> {
     built_in_english_localizer()
 }
 
-/// The Vietnamese localizer: `assets/languages/vi.json` as an overlay on the built-in English catalog (OQ-2).
+/// The Vietnamese localizer: `assets/languages/vi.json` as an overlay on the built-in English catalog.
 fn vietnamese() -> Localizer {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")

@@ -1,8 +1,7 @@
-//! Tests (W8-15b) for `pr_app::overlay::palette`: the dark palette of the Direct2D overlay.
+//! Tests for `pr_app::overlay::palette`: the dark palette of the Direct2D overlay.
 //!
-//! Port of `PhotoReview.Shell.Tests/Overlay/DarkPaletteTests.cs` (4 facts), plus the golden
-//! `tests/golden/overlay-palette.json` (17 cases: 1 `table`, 9 `get`, 7 `from_argb`) and the XAML key list in
-//! `tests/golden-inputs/overlay-palette.json` (`xaml_brushes`, 35 entries; the WPF XAML itself is retired, contract O7).
+//! Port of `PhotoReview.Shell.Tests/Overlay/DarkPaletteTests.cs` (4 facts), plus the golden `tests/golden/overlay-palette.json` and the XAML
+//! key list in `tests/golden-inputs/overlay-palette.json` (the WPF XAML itself is retired, contract O7).
 
 use pr_app::overlay::palette::{
     TABLE, border_strong, button, button_hover, button_pressed, from_argb, get, overlay, text_bright, text_secondary,

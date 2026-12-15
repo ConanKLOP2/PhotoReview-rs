@@ -1,6 +1,5 @@
-//! P-395 / task 3B part 2: `arrow_pan::step` and `wpf_double::greater_than` were rewritten with `partial_cmp(..).is_some_and(..)`
-//! instead of `<` / `>` so that no boundary operator is left to mutate. These differential tests pin the new code to the old
-//! operator form bit for bit (NaN, +-0.0, +-inf, subnormals, ties) on a value lattice. The old forms are copied below.
+//! Differential tests: `arrow_pan::step` and `wpf_double::greater_than` use `partial_cmp(..).is_some_and(..)` instead of `<` / `>`.
+//! They pin the new code to the old operator form bit for bit (NaN, +-0.0, +-inf, subnormals, ties); the old forms are copied below.
 
 use pr_app::input::primitives::RectD;
 use pr_app::viewport::arrow_pan::{ArrowPanOutcome, step, step_length};

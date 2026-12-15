@@ -1,4 +1,4 @@
-//! Adversarial verification of W8-04b: escape table vs .NET, and the differences found.
+//! Adversarial verification of `TranslationExport`: escape table vs .NET, and the differences found.
 use pr_app::localization::export::{build_json_with_help, export, read_notes};
 use pr_l10n::catalog::LanguageCatalog;
 use std::collections::BTreeMap;
@@ -90,7 +90,7 @@ fn diff_utf16_bom_notes_file_is_decoded_by_file_read_all_text() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-// ---- kill tests for the mutants that survived the committed tests ----
+// ---- extra edge cases ----
 
 fn xx_catalog(tag: &str) -> String {
     format!("{{\"_meta\":{{\"code\":\"xx\",\"name\":\"N\",\"nativeName\":\"NN\"}},\"app.title\":\"{tag}\"}}")

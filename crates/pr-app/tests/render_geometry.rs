@@ -1,26 +1,6 @@
-//! Tests (W8-01c) for `viewport::render_geometry`: the pure draw geometry of `RenderGeometry.cs`
-//! (baseline `d92d6aae`). Contract: `contracts/W8-01c.md`.
-//!
-//! No GPU, no files
-//! other than the golden read through `pr_test_support::golden`. Test names mirror the C# test methods; each ported
-//! test carries a `// C#: RenderGeometryTests.<Method>` comment. Extra tests are marked `// new:`.
-//!
-//! Golden convention (`tests/golden/render-geometry.json`, written by `oracle-cs render-geometry`): doubles are
-//! 16 hex digits of `f64::to_bits`, floats are 8 hex digits of `f32::to_bits`. Comparison is bit-exact, except that
-//! any NaN equals any NaN (the sign bit of a NaN is not part of the contract). Input numbers may be the strings
-//! "NaN", "Infinity", "-Infinity" or "-0".
-//!
-//! DIVERGENCE: none in these tests. The C# `OverflowException` path of `TileLayout.Split` (contract D-W8c-6) has no
-//! golden case and no test here.
-//!
-//! Documented skips (non-portable C# tests):
-//! - `PixelOps.ApplyOrientation` has no Rust counterpart. The EXIF test uses the explicit pixel table of the contract
-//!   (note 5) instead of the pixel buffer.
-//! - `Matrix3x2.Identity` / `CreateScale` / `CreateRotation` are `IDENTITY`, `scale`, `rotation` on our own type.
-//! - The `out RectD snapped` parameter is the `PixelSnap` return value (D-W8c-5).
-//! - `Assert.Equal(double, double, precision)` is `assert_close` with an absolute tolerance of half a unit in the
-//!   given decimal place (the C# rounding rule, expressed as a tolerance).
-//! - `TileLayoutError` `Display` text is not asserted. Variant identity is asserted instead (`tile_layout_error_variants_match_c_param_names`).
+//! Tests for `viewport::render_geometry`: the pure draw geometry of `RenderGeometry.cs`. No GPU, no files other than the golden read through `pr_test_support::golden`
+//! (`tests/golden/render-geometry.json`: f64 as 16 hex digits of `to_bits`, f32 as 8; bit-exact, any NaN equals any NaN).
+//! Test names mirror the C# test methods (`// C#: RenderGeometryTests.<Method>`); extra tests are marked `// new:`.
 
 use pr_app::input::primitives::RectD;
 use pr_app::viewport::render_geometry::{
@@ -245,7 +225,7 @@ fn tile_layout_error_variants_match_c_param_names() {
 
 #[test]
 fn split_axis_clamps_gutter_before_splitting() {
-    // new: trap T6. gutter 1000 with max 256 is clamped to 256 / 4 = 64 BEFORE the split (core = 256 - 128 = 128),
+    // new: gutter 1000 with max 256 is clamped to 256 / 4 = 64 BEFORE the split (core = 256 - 128 = 128),
     // so a 500 px axis gives ceil(500 / 128) = 4 columns and 4 rows, and the texture of tile 0 is 192 px wide.
     let tiles = compute_tiles(500, 500, 256, 1000).expect("gutter clamps, the call is valid");
 
@@ -387,7 +367,7 @@ fn try_snap_pixel_exact_rotated45_is_not_exact() {
 
 #[test]
 fn snap_negative_destination_is_not_exact() {
-    // new: trap T8. A flipped (negative width) destination is not drawn exactly and is not "fixed" with abs.
+    // new: A flipped (negative width) destination is not drawn exactly and is not "fixed" with abs.
     let snap = try_snap_pixel_exact(
         Matrix3x2::IDENTITY,
         rect(10.0, 4.0, -100.0, 50.0),
@@ -492,7 +472,7 @@ fn exif_orientation_matrix_maps_pixel_centers_like_pixel_ops() {
 
 #[test]
 fn compose_applies_left_then_right() {
-    // new: trap T9. `a.compose(b)` transforms the point by `a` first, then by `b` (C# `a * b`).
+    // new: `a.compose(b)` transforms the point by `a` first, then by `b` (C# `a * b`).
     let scale_then_move = Matrix3x2::scale(2.0).compose(Matrix3x2::translation(10.0, 5.0));
     assert_eq!((12.0, 7.0), scale_then_move.transform_point(1.0, 1.0));
 

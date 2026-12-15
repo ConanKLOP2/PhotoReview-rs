@@ -1,4 +1,4 @@
-//! Shared helpers of the W8-10a tests (`action_profiles`, `action_profiles_io`, `action_list_json`): golden loading,
+//! Shared helpers of the action-profile tests (`action_profiles`, `action_profiles_io`, `action_list_json`): golden loading,
 //! the `en` / `vi` localizers, JSON-to-`ReviewAction` conversion and a self-deleting temp folder.
 #![allow(dead_code)]
 

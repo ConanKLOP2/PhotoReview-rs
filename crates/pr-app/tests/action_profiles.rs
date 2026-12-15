@@ -1,4 +1,4 @@
-//! Tests for `pr_app::presenters::action_profiles` (W8-10a, contract `contracts/W8-10a.md`).
+//! Tests for `pr_app::presenters::action_profiles`.
 //! Presenter and static checks; the import/export part is in `action_profiles_io.rs`. Golden `action-profiles` (38 cases).
 
 mod presenters_support;
@@ -100,7 +100,7 @@ fn removed_open_row_is_not_written_back() {
 
 #[test]
 fn remove_selection_rules_clamp_and_signal_empty() {
-    // C#: SecondaryDialogPresenterTests.ActionProfiles_RemoveSelectionRules (T5)
+    // C#: SecondaryDialogPresenterTests.ActionProfiles_RemoveSelectionRules
     let mut presenter = ActionProfilesPresenter::new(&[mv("A", "F6"), mv("B", "F7"), mv("C", "F8")]);
     let b = presenter.row_id(1).unwrap();
     assert_eq!(presenter.remove(b, 1), Some(1));
@@ -115,7 +115,7 @@ fn remove_selection_rules_clamp_and_signal_empty() {
 
 #[test]
 fn add_appends_move_with_next_free_key_and_localized_name() {
-    // C#: SecondaryDialogPresenterTests.ActionProfiles_AddUsesNextFreeKey (T6)
+    // C#: SecondaryDialogPresenterTests.ActionProfiles_AddUsesNextFreeKey
     let texts = english();
     let mut presenter = ActionProfilesPresenter::new(&[mv("A", "F6"), mv("B", "Return")]);
     let added = presenter.add(&texts);
@@ -143,7 +143,7 @@ fn next_free_shortcut_skips_aliases_and_falls_back_to_f6() {
 
 #[test]
 fn first_invalid_action_names_the_problem_and_points_at_the_row() {
-    // New test (ui b3 #16, P-XX): `apply` keeps the generic text; the hint says which action and why.
+    // New test: `apply` keeps the generic text; the hint says which action and why.
     let texts = english();
     let hint = |list: &[ReviewAction]| ActionProfilesPresenter::new(list).first_invalid_action(&texts);
 
@@ -205,7 +205,7 @@ fn apply_checks_refuse_empty_blank_bad_key_and_aliases() {
 
 #[test]
 fn recycle_ignores_destination_and_copy_does_not() {
-    // C#: SecondaryDialogPresenterTests.ActionProfiles_RecycleIgnoresDestination (T13)
+    // C#: SecondaryDialogPresenterTests.ActionProfiles_RecycleIgnoresDestination
     let texts = english();
     assert_eq!(
         find_destination_problem(&[act("Bin", "F6", FileOperationType::Recycle, "..\\up", false)], &texts),
@@ -216,7 +216,7 @@ fn recycle_ignores_destination_and_copy_does_not() {
 
 #[test]
 fn replace_all_swaps_the_whole_list_and_stales_old_rows() {
-    // C#: SecondaryDialogPresenterTests.ActionProfiles_ReplaceAll (T14 for the stale part)
+    // C#: SecondaryDialogPresenterTests.ActionProfiles_ReplaceAll
     let mut presenter = ActionProfilesPresenter::new(&[mv("A", "F6")]);
     let old = presenter.row_id(0).unwrap();
     presenter.open(Some(old));
@@ -296,7 +296,7 @@ fn escaping_destination_names_the_action_in_the_reason() {
 
 #[test]
 fn remove_stale_row_removes_nothing() {
-    // new: rule 6, a removed (stale) id removes nothing and the list keeps its rows.
+    // new: a removed (stale) id removes nothing and the list keeps its rows.
     let mut presenter = ActionProfilesPresenter::new(&[mv("A", "F6"), mv("B", "F7")]);
     let a = presenter.row_id(0).unwrap();
     assert_eq!(presenter.remove(a, 0), Some(0));
@@ -307,7 +307,7 @@ fn remove_stale_row_removes_nothing() {
 
 #[test]
 fn replace_all_row_ids_are_new() {
-    // new: rule 7, every row id of the new list differs from every id of the old one.
+    // new: every row id of the new list differs from every id of the old one.
     let mut presenter = ActionProfilesPresenter::new(&[mv("A", "F6"), mv("B", "F7")]);
     let old = row_ids(&presenter);
     presenter.replace_all(&[mv("A", "F6"), mv("B", "F7")]);
@@ -330,7 +330,7 @@ fn row_id_is_none_out_of_range() {
 
 #[test]
 fn operation_index_maps_unknown_to_move() {
-    // new: rule 15, Move 0, Copy 1, Recycle 2; indexes -1, 3 and 99 read as Move.
+    // new: Move 0, Copy 1, Recycle 2; indexes -1, 3 and 99 read as Move.
     assert_eq!(operation_to_index(FileOperationType::Move), 0);
     assert_eq!(operation_to_index(FileOperationType::Copy), 1);
     assert_eq!(operation_to_index(FileOperationType::Recycle), 2);
@@ -344,7 +344,7 @@ fn operation_index_maps_unknown_to_move() {
 
 #[test]
 fn text_check_and_key_check_are_separate() {
-    // new: T1, `has_invalid_actions` compares parsed keys and `throw_if_invalid` compares canonical text; both reject
+    // new: `has_invalid_actions` compares parsed keys and `throw_if_invalid` compares canonical text; both reject
     // the alias pairs and both accept distinct keys.
     for (first, second) in [("Return", "Enter"), ("Prior", "PageUp"), ("f6", "F6")] {
         let list = [mv("a", first), mv("b", second)];
@@ -358,7 +358,7 @@ fn text_check_and_key_check_are_separate() {
 
 #[test]
 fn parse_shortcut_accepts_keys_and_rejects_text_digits_and_reserved_keys() {
-    // new: rule 14, blank text, digits, comma lists and reserved keys are `None`; aliases parse to the same key.
+    // new: blank text, digits, comma lists and reserved keys are `None`; aliases parse to the same key.
     for text in ["", "  ", "999", "F6,F7", "Escape", "Tab", "Nope"] {
         assert_eq!(parse_shortcut(text), None, "{text:?}");
     }
@@ -370,7 +370,7 @@ fn parse_shortcut_accepts_keys_and_rejects_text_digits_and_reserved_keys() {
 
 #[test]
 fn trim_matches_dotnet_whitespace() {
-    // new: T2, `char.IsWhiteSpace` trims NBSP (U+00A0) and NEL (U+0085) and keeps a BOM (U+FEFF); golden
+    // new: `char.IsWhiteSpace` trims NBSP (U+00A0) and NEL (U+0085) and keeps a BOM (U+FEFF); golden
     // `script-save-trims-but-not-bom`.
     let mut presenter = ActionProfilesPresenter::new(&[mv("A", "F6")]);
     let first = presenter.row_id(0);
@@ -524,7 +524,7 @@ fn golden_vi_localizer_is_wired() {
     assert_eq!(presenter.actions()[0].shortcut, "F6");
 }
 
-// Rust only (UI finding 102, P-493): the duplicate warning names the key as the box and the badge show it.
+// Rust only: the duplicate warning names the key as the box and the badge show it.
 #[test]
 fn first_invalid_action_names_a_duplicate_key_as_a_person_reads_it() {
     let texts = english();

@@ -1,4 +1,4 @@
-//! W8-17e smoke run, pure half. Contract: `contracts/W8-17e.md`.
+//! Smoke run, pure half.
 use pr_app::startup::smoke::*;
 use std::sync::Arc;
 

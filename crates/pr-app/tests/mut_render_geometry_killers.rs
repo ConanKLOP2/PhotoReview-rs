@@ -1,7 +1,5 @@
-//! Mutation killers for `viewport::render_geometry` (task M2, evidence `M2-MUT-2026-11-04`).
-//!
-//! Hand-written, hand-computed values; no golden file, no production change. Each test names the mutants it is
-//! meant to kill. Expected numbers are worked out by hand in the comments, not copied from the implementation.
+//! Mutation killers for `viewport::render_geometry`. Hand-written, hand-computed values; no golden file, no production change.
+//! Expected numbers are worked out by hand in the comments, not copied from the implementation.
 
 use pr_app::input::primitives::RectD;
 use pr_app::viewport::render_geometry::{
@@ -408,7 +406,7 @@ fn compute_tiles_allocates_exactly_the_tile_count() {
 
 #[test]
 fn compute_tiles_near_i32_max_does_not_overflow() {
-    // D-W8c-6: the ceiling is computed in i64. max 16384, gutter 64 -> core 16256; ceil(2147483647 / 16256) = 132105.
+    // The ceiling is computed in i64. max 16384, gutter 64 -> core 16256; ceil(2147483647 / 16256) = 132105.
     let tiles = compute_tiles(i32::MAX, 1, 16384, 64).unwrap();
     assert_eq!(132_105, tiles.len());
     let last = tiles.last().unwrap();
@@ -576,7 +574,7 @@ fn snap_hand_computed_axis_aligned_mirror() {
 fn snap_hand_computed_swapped_transpose() {
     // device (0,1,1,0, 0.3f, 0.6f), destination corner (2, 3): device x = y + m31, device y = x + m32.
     // The corner lands on (3 + m31, 2 + m32); it moves so that device x = round(.) and device y = round(.):
-    // x' = round(2 + m32) - m32 = 3 - m32 ... worked through the 2x2 inverse in the comment of the module: x' = 3 - m32, y' = 3 - m31.
+    // x' = round(2 + m32) - m32 = 3 - m32, y' = 3 - m31 (2x2 inverse).
     let m = Matrix3x2::new(0.0, 1.0, 1.0, 0.0, 0.3, 0.6);
     let snap = try_snap_pixel_exact(m, rect(2.0, 3.0, 10.0, 10.0), rect(0.0, 0.0, 10.0, 10.0));
     assert!(snap.exact);

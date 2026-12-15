@@ -1,11 +1,11 @@
-//! Tests (W8-05e) for `pr_app::input::touchpad_gestures`. Port of
+//! Tests for `pr_app::input::touchpad_gestures`. Port of
 //! `tests/PhotoReview.App.Tests/Input/TouchpadGesturesTests.cs` at baseline `d92d6aae` (feature Q-TOUCHPAD-REFRESH):
 //! classifier (6 tests), navigator (11), routing (1) and pan direction (1).
 //! Theories are one `#[test]` with a loop over the C# rows, and each test carries a `// C#:` comment.
 //!
 //! Documented skips (not ported here):
-//! - `TouchpadGesturesTests.WheelMessageSource_DecodesTheSignedDeltaAndTheScreenPoint`: W8-05a (`input::wheel_message`).
-//! - `PointerInputControllerTests.Touchpad.cs`: W8-05g/h (B2), not in this file.
+//! - `TouchpadGesturesTests.WheelMessageSource_DecodesTheSignedDeltaAndTheScreenPoint`: covered by `input::wheel_message`.
+//! - `PointerInputControllerTests.Touchpad.cs`: not in this file.
 //!
 //! Golden-driven checks of the same rules live in `golden_gestures.rs`.
 
@@ -242,11 +242,11 @@ fn navigator_zero_delta_does_nothing_and_a_non_positive_distance_is_treated_as_o
     assert_eq!(navigator.handle(-1, 1008, 0), WheelOutcomeKind::Next);
 }
 
-// ---- new: hand-written extra tests (contract "Done when") ----
+// ---- new: extra tests ----
 
 #[test]
 fn navigator_zero_delta_still_refreshes_the_timestamp() {
-    // new: trap 9 and Semantics 9(c). A zero-delta message keeps the swipe alive: it refreshes the timestamp even though it
+    // new: a zero-delta message keeps the swipe alive: it refreshes the timestamp even though it
     // changes nothing. Without the refresh the -10 at 1400 would be 400 ms after 1000 (outside the gap) and start fresh.
     let mut navigator = TouchpadSwipeNavigator::new();
     assert_eq!(navigator.handle(-90, 1000, 200), WheelOutcomeKind::None);
@@ -258,7 +258,7 @@ fn navigator_zero_delta_still_refreshes_the_timestamp() {
 
 #[test]
 fn navigator_round_half_even_first_step_for_distance_5() {
-    // new: trap 1. Distance 5: the first step is round_half_even(2.5) = 2 (not 3), so -2 fires and -1 does not.
+    // new: distance 5: the first step is round_half_even(2.5) = 2 (not 3), so -2 fires and -1 does not.
     let mut navigator = TouchpadSwipeNavigator::new();
 
     assert_eq!(navigator.handle(-2, 1000, 5), WheelOutcomeKind::Next);
@@ -270,7 +270,7 @@ fn navigator_round_half_even_first_step_for_distance_5() {
 
 #[test]
 fn navigator_gesture_totals_survive_reset_until_the_next_fresh_swipe() {
-    // new: Semantics 10. reset keeps gesture_total and gesture_images; the next fresh swipe clears them.
+    // new: reset keeps gesture_total and gesture_images; the next fresh swipe clears them.
     let mut navigator = TouchpadSwipeNavigator::new();
     assert_eq!(navigator.handle(-30, 1000, 200), WheelOutcomeKind::None);
     assert_eq!(navigator.gesture_total(), -30);
@@ -343,13 +343,13 @@ fn pan_offset_delta_swipe_up_scrolls_towards_the_top_swipe_right_towards_the_rig
 
 #[test]
 fn pan_offset_delta_zero_is_positive_zero() {
-    // new: trap 5 (Semantics 12). The vertical negation is done on the integer, so a zero delta gives +0.0, never -0.0.
+    // new: the vertical negation is done on the integer, so a zero delta gives +0.0, never -0.0.
     let (x, y) = pan_offset_delta(WheelInput::new(0, false, false, 0));
     assert_eq!(x.to_bits(), 0.0f64.to_bits());
     assert_eq!(y.to_bits(), 0.0f64.to_bits());
 }
 
-/// Kills the mutant that makes `WheelInput::with_hint` return `self` unchanged.
+/// `with_hint` applies the hint instead of returning `self` unchanged.
 #[test]
 fn wheel_input_hint_helpers() {
     let w = WheelInput::new(1, true, false, 5);
@@ -359,7 +359,6 @@ fn wheel_input_hint_helpers() {
     assert_eq!(WheelDeviceHint::default(), WheelDeviceHint::Unknown);
 }
 
-// New test: kills with_hint.
 #[test]
 fn wheel_input_with_hint_is_stored_and_classified() {
     let input = WheelInput::new(120, false, false, 1000).with_hint(WheelDeviceHint::Touchpad);

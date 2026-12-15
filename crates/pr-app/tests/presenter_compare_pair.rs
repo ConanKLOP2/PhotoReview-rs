@@ -1,8 +1,5 @@
-//! Tests of the compare-pair lookup and the compare preview load (W8-07k): `HasComparePair` / `GetComparePair` with its structural-version cache, and
-//! `LoadComparePreviewAsync` (C# `ImagePresenter.cs` lines 772 to 791 and 865 to 884, baseline d92d6aae). Contract: `contracts/W8-07k.md`, kind F.
-//!
-//! The pair rules themselves (numbered pairs, tie order) are W2-06's; these tests pin what the presenter adds: the capture-group pair, the version-keyed cache
-//! and the busy retry of the preview load.
+//! Tests of the compare-pair lookup and the compare preview load: `HasComparePair` / `GetComparePair` with its structural-version cache, and `LoadComparePreviewAsync` (C# `ImagePresenter.cs`).
+//! Contract: `contracts/W8-07k.md`, kind F. These pin the capture-group pair, the version-keyed cache and the busy retry of the preview load.
 
 mod support {
     pub mod present_helpers;
@@ -227,7 +224,7 @@ fn counting_delay(result: bool) -> (BusyRetryDelay, Arc<AtomicUsize>, Arc<std::s
     (delay, calls, spans)
 }
 
-// New test (`LoadComparePreviewAsync` has no isolated C# test; the presenter tests of 07j cover it end to end)
+// New test (no isolated C# test of `LoadComparePreviewAsync`; the presenter tests cover it end to end)
 #[test]
 fn load_compare_preview_retries_busy_once_after_the_delay() {
     let (_root, service, decoder, path) = busy_service(1, None);

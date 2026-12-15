@@ -1,12 +1,6 @@
-//! Tests (W8-06a) for `pr_app::viewmodels::viewer_state`: sections B and C of `contracts/W8-06a.md`.
-//!
-//! Section B: all of `tests/PhotoReview.App.Tests/ViewModels/ViewerStateMutationGapTests.cs` (Stryker boundary and guard pins:
-//! zero and unknown sizes, viewport readings at or below 1 DIP or non-finite, the DPI plausibility range, and which readings
-//! must not touch the Fit-axis memory). Section C: all of `ViewerStateRefreshScalingTests.cs` (`EffectiveScalingQuality`).
-//! Names keep the C# method name in snake_case with the `mutation_gap_` prefix for section B.
-//!
-//! The C# `Fitted(...)` helper is `fitted` here: `set_source_size` then `update_viewport`. Setter properties (`state.MaxImageWidth =
-//! x`) are the raw setters `set_max_image_width` and friends, which do not clamp or touch the Fit axis (contract D-06a-3).
+//! Tests for `pr_app::viewmodels::viewer_state`: all of `ViewerStateMutationGapTests.cs` (boundary and guard pins) and
+//! `ViewerStateRefreshScalingTests.cs` (`EffectiveScalingQuality`). Setter properties of the C# tests are the raw setters
+//! `set_max_image_width` and friends, which do not clamp or touch the Fit axis.
 
 use pr_app::viewmodels::viewer_state::{
     MAX_STEP_ZOOM, MIN_STEP_ZOOM, ViewerProperty, ViewerState, calculate_display_size, calculate_step_zoom,
@@ -207,7 +201,7 @@ fn mutation_gap_swap_in_fit_just_sets_the_size_without_anchoring() {
 }
 
 // C#: ViewerStateMutationGapTests.SwapSourceSize_WhileZoomed_AnnouncesTheSwapBeforeTheSizeChanges
-// Trap T5: the listener reads the OLD width (50) and the state then holds the new one (60).
+// the listener reads the OLD width (50) and the state then holds the new one (60).
 #[test]
 fn mutation_gap_swap_while_zoomed_announces_the_swap_before_the_size_changes() {
     let mut state = ViewerState::new();
@@ -270,7 +264,7 @@ fn mutation_gap_update_viewport_while_fit_width_remembers_the_new_usable_viewpor
 }
 
 // C#: ViewerStateMutationGapTests.UpdateViewport_Forced_KeepsTheLimitsWhenTheReadingIsNotUsable
-// Trap T7: only readings > 1 and finite write the limits.
+// only readings > 1 and finite write the limits.
 #[test]
 fn mutation_gap_update_viewport_forced_keeps_the_limits_when_the_reading_is_not_usable() {
     let cases = [
@@ -312,7 +306,7 @@ fn mutation_gap_calculate_step_zoom_at_the_bottom_edge_tolerance_does_nothing() 
     assert_eq!(calculate_step_zoom(MIN_STEP_ZOOM + 0.0005, -0.25), None);
 }
 
-// ---- C. ViewerStateRefreshScalingTests (Q-TOUCHPAD-REFRESH: `EffectiveScalingQuality`) ----
+// ---- C. ViewerStateRefreshScalingTests (`EffectiveScalingQuality`) ----
 
 // C#: ViewerStateRefreshScalingTests.EffectiveScalingQuality_FollowsTheSettingUnlessARefreshForcedHighQuality
 // Rows: (HighQuality, not forced -> HighQuality), (Linear, not forced -> Linear), (Linear, forced -> HighQuality),

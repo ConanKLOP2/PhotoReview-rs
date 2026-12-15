@@ -1,5 +1,5 @@
 //! Port of `tests/PhotoReview.App.Tests/Localization/LanguageOptionsTests.cs` (C# baseline d92d6aae, I18N L08).
-//! Each test names its C# twin in a comment (W8-04a).
+//! Each test names its C# twin in a comment.
 //! Labels come from an explicit `Localizer` (no ambient state),
 //! so these tests need no global lock.
 
@@ -123,7 +123,7 @@ fn auto_entry_is_always_first_even_with_no_languages() {
 
 #[test]
 fn index_of_trims_setting_but_to_setting_does_not_trim() {
-    // Rust-only (contract trap T3): `index_of` trims its input before matching, `to_setting` returns `current` as
+    // Rust-only: `index_of` trims its input before matching, `to_setting` returns `current` as
     // given.
     let options = build(&languages(), &built_in_english_localizer());
 
@@ -133,7 +133,7 @@ fn index_of_trims_setting_but_to_setting_does_not_trim() {
 
 #[test]
 fn build_keeps_input_order() {
-    // Rust-only (contract trap T14): `build` never sorts; `LanguageLoader::discover_languages` does.
+    // Rust-only: `build` never sorts; `LanguageLoader::discover_languages` does.
     let reversed = vec![
         info("fr", "French", "Français", true),
         info("vi", "Vietnamese", "Tiếng Việt", false),
@@ -147,7 +147,7 @@ fn build_keeps_input_order() {
 
 #[test]
 fn blank_native_name_uses_code() {
-    // Rust-only (contract semantics 1): a blank native name falls back to the language code.
+    // Rust-only: a blank native name falls back to the language code.
     let blank = vec![info("xx", "Unknown", "   ", false)];
     let options = build(&blank, &built_in_english_localizer());
 

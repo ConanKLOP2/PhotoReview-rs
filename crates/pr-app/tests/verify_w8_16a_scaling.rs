@@ -1,4 +1,4 @@
-//! Adversarial verification (NOT committed): kills cargo-mutants survivor `scaling_policy.rs:47:32 || -> &&`.
+//! Verification of the `||` guard on non-positive source sizes in `scaling_policy.rs`.
 use pr_app::viewing::scaling_policy::is_heavy_downscale;
 
 // C#: `sourcePixelWidth <= 0 || sourcePixelHeight <= 0` returns false even when both are negative (product would be positive).
