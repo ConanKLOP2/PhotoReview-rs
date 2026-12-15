@@ -201,7 +201,7 @@ flowchart LR
 
 ## Native code and rendering
 
-Unsafe code is permitted in `pr-platform-win` and FFI crates `pr-libraw` and `pr-turbojpeg`; the crates contain FFI unsafe blocks (including `pr-libraw/src/native.rs`). Every block requires a `// SAFETY:` comment. The reviewed inventory and scope are in [UNSAFE-REVIEW-W8-11.md](UNSAFE-REVIEW-W8-11.md). `pr-platform-win/src/win32/*` contains custom Win32 wrappers; `src/gfx/*` contains D3D11/DXGI/Direct2D/DirectWrite helpers; `src/render/*` implements the Direct2D renderer; `src/host/*` and `src/shell_viewing/*` connect windows and presentation. The crate uses `windows-rs` for generated Win32 and COM declarations.
+Unsafe code is permitted in `pr-platform-win` and FFI crates `pr-libraw` and `pr-turbojpeg`; the crates contain FFI unsafe blocks (including `pr-libraw/src/native.rs`). Every block requires a `// SAFETY:` comment. The reviewed inventory and scope are in UNSAFE-REVIEW-W8-11.md. `pr-platform-win/src/win32/*` contains custom Win32 wrappers; `src/gfx/*` contains D3D11/DXGI/Direct2D/DirectWrite helpers; `src/render/*` implements the Direct2D renderer; `src/host/*` and `src/shell_viewing/*` connect windows and presentation. The crate uses `windows-rs` for generated Win32 and COM declarations.
 
 ## Coexistence with the C# application
 

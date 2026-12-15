@@ -4,7 +4,7 @@ Status: Proposed, acted on (2026-12-07, owner asked to fix the review defects, a
 
 ## Context
 
-The [UI review of 2026-12-07](../reviews/UI-REVIEW-2026-12-07.md) confirmed a light, bevelled classic scroll bar inside the dark dialogs (and a classic bar beside the
+The UI review of 2026-12-07 confirmed a light, bevelled classic scroll bar inside the dark dialogs (and a classic bar beside the
 rounded iOS controls): lists, list views, the Settings page scroll bar and the Recovery details box. C# does the same on purpose: every control gets
 `SetWindowTheme("", "")`, and `NativeDialogChromePainter.cs` (about lines 30 to 42) records that the `DarkMode_*` themes and the undocumented uxtheme ordinals worked
 only half on a real desktop (build 26300), so the scroll bars keep the classic look. The Recovery details box (`RecoveryDialog.cs`) is created with `WS_VSCROLL`, so a

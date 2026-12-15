@@ -4,7 +4,7 @@ Status: Proposed, acted on (2026-12-07, owner asked to fix the review defects, a
 
 ## Context
 
-The [UI review of 2026-12-07](../reviews/UI-REVIEW-2026-12-07.md) confirmed defects of the Settings window that the C# app has too (`SettingsDialog.cs`,
+The UI review of 2026-12-07 confirmed defects of the Settings window that the C# app has too (`SettingsDialog.cs`,
 `SettingsPageBuilder.cs` and the page classes). The declarations, the settings values, the catalogs and the layout goldens stay as in C#; only what is shown
 changes.
 

@@ -4,7 +4,7 @@ Status: Proposed, acted on (2026-12-08, owner asked to fix the review defects, a
 
 ## Context
 
-The [UI review of 2026-12-07](../reviews/UI-REVIEW-2026-12-07.md) confirmed defects of the main window that the C# app has too (`StatusPanel.cs`,
+The UI review of 2026-12-07 confirmed defects of the main window that the C# app has too (`StatusPanel.cs`,
 `CompareLayer.cs`, `MainViewModel.cs`): an empty status pill, the same sentence in the centre and in the status line, an error that looks like information,
 a reason cut by an ellipsis, and the status line drawn over the Compare cell borders.
 

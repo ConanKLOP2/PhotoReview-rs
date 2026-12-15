@@ -1,5 +1,5 @@
 //! Mutation killers (part 3) for `file_actions/journal.rs` (append, torn tail, readers, reverse tail reader,
-//! `append_if*`; W3-01 mutation debt, `docs/reviews/W3-01-JOURNAL-MUTATION.md`). Each test names the mutant it kills.
+//! `append_if*`; W3-01 mutation debt, `W3-01-JOURNAL-MUTATION`). Each test names the mutant it kills.
 //! `FakeFileSystem` only: no real disk, no Recycle Bin, no sleeps.
 
 use std::sync::Arc;

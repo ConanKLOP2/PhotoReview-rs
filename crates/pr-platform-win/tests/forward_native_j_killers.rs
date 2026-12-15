@@ -1,5 +1,5 @@
 //! Native killers for the survivors of mutation lane J (`forward_pipe.rs`, `forward_server.rs`, `forward_client.rs`).
-//! Evidence: docs/reviews/PLATFORM-NATIVE-J-MUT-2026-11-21.md. Every test uses a uniquely named pipe of its own.
+//! Evidence: PLATFORM-NATIVE-J-MUT-2026-11-21. Every test uses a uniquely named pipe of its own.
 //! The few `sleep` calls make a deliberately slow or late client (test fixture), they are never used to wait for a result.
 #![cfg(windows)]
 

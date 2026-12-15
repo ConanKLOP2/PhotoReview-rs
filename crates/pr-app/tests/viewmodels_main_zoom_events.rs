@@ -1,4 +1,4 @@
-//! G2 / b4 H3 evidence (docs/reviews/G2-2026-11-03.md): the part of the view model that the shell input reaches after it changed the shared viewer
+//! G2 / b4 H3 evidence (G2-2026-11-03): the part of the view model that the shell input reaches after it changed the shared viewer
 //! directly (`MainViewModel::on_viewer_zoom_mode_changed`). The presenter / zoom-detail half is pinned by `viewmodels_main_navigation.rs`
 //! (`input_zoom_*`); this file pins that the overlay MODEL (`overlay_model()`) always reads the live viewer zoom, which is what any refresh of the HUD shows.
 //! No C# twin: the C# viewer raises `ZoomModeChanged` / `PropertyChanged` itself (`MainViewModel.cs` lines 136 to 143).

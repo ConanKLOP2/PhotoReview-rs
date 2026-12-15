@@ -4,7 +4,7 @@ Status: Proposed, acted on (2026-12-08, owner asked to fix the review defects; n
 
 ## Context
 
-The [UI review of 2026-12-07](../reviews/UI-REVIEW-2026-12-07.md) found square edit boxes beside rounded combo boxes and buttons in the iOS themes
+The UI review of 2026-12-07 found square edit boxes beside rounded combo boxes and buttons in the iOS themes
 (findings 47, 37, 16; P-494). Every `EDIT` uses `WS_EX_CLIENTEDGE`, so its border is a non-client frame of 1 to 2 px around a rectangular client area.
 
 ## Decision

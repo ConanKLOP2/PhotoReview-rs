@@ -1,7 +1,7 @@
 # ADR-X-exe-versioninfo: The Rust exe carries no VERSIONINFO resource (release builds may add one)
 
 - **Status:** Proposed (draft written by DOC-ADR-DRAFTS, machine C, 2026-10-23; not accepted by the lead)
-- **PARITY row:** `X-exe-versioninfo` in `docs/PARITY.md`, listed in `docs/PARITY-CLOSEOUT.md` ("Different")
+- **PARITY row:** `X-exe-versioninfo` in `docs/PARITY.md`, listed in `PARITY-CLOSEOUT` ("Different")
 - **Decision owner:** project lead
 
 ## Context

@@ -4,7 +4,7 @@ Status: Proposed, acted on (2026-12-08, owner asked to fix the review defects, a
 
 ## Context
 
-Three findings of the [UI review of 2026-12-07](../reviews/UI-REVIEW-2026-12-07.md) were still open after the earlier fixes, all of them C# behaviour:
+Three findings of the UI review of 2026-12-07 were still open after the earlier fixes, all of them C# behaviour:
 
 - 9: the selected row of the list dialogs (default editor, skipped files, batch review) is the system blue rectangle (`ListDialog.cs`, a system-drawn list box).
 - 78: a status panel of two rows or more still covers the bottom of the Compare cells (`ADR-D-2026-12-07-main-overlay-divergences.md` left 40 DIP, one row).

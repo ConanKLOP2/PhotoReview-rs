@@ -9,7 +9,7 @@ You write ONE contract for the PhotoReviewRs port (Rust rewrite of the C# PhotoR
 
 ## Inputs you must read first
 - `AGENTS.md`, `docs/LESSONS.md`, `docs/MULTI-AGENT-PLAN.md` (section 2.3 contract template, section 7 traps), `docs/SYNC-LEDGER.md` (current spec baseline), `contracts/README.md` (lead decisions override everything), `docs/adr/R0003-concurrency.md`, `docs/adr/R0002-coexistence-with-csharp-app.md`.
-- The plan row of the unit (`docs/WAVE-8-PLAN.md`, `docs/WAVE-9-PLAN.md`, `docs/WAVE-10-PLAN.md` or the wave plan the lead names) and `docs/PARITY.md` rows it touches.
+- The plan row of the unit (`docs/WAVE-8-PLAN.md`, `WAVE-9-PLAN`, `WAVE-10-PLAN` or the wave plan the lead names) and `docs/PARITY.md` rows it touches.
 - The format model: `contracts/W8-14f.md`. Copy its section order and level of detail.
 
 ## Reading the C# source (read-only, never any other git command there)

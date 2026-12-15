@@ -54,7 +54,7 @@ pub struct ReportContext {
     pub example: bool,
 }
 
-/// `YYYY-MM-DD-<machine>-<scenario>` (file stem for the `.md` and `.json` pair under `docs/drafts/bench-parity/`).
+/// `YYYY-MM-DD-<machine>-<scenario>` (file stem for the `.md` and `.json` pair under `bench-parity/`).
 pub fn file_stem(ctx: &ReportContext) -> String {
     format!("{}-{}-{}", ctx.date, ctx.machine, ctx.scenario)
 }

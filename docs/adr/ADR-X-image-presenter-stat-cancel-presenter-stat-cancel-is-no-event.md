@@ -1,7 +1,7 @@
 # ADR-X-image-presenter-stat-cancel: A stat cancelled before it ran is "no event"; the `ShowImage superseded during stat` log line has no Rust twin
 
 - **Status:** Proposed (draft written by DOC-ADR-DRAFTS, machine C, 2026-10-23; not accepted by the lead)
-- **PARITY row:** `X-image-presenter-stat-cancel` in `docs/PARITY.md`, listed in `docs/PARITY-CLOSEOUT.md` ("Different")
+- **PARITY row:** `X-image-presenter-stat-cancel` in `docs/PARITY.md`, listed in `PARITY-CLOSEOUT` ("Different")
 - **Decision owner:** project lead
 
 ## Context

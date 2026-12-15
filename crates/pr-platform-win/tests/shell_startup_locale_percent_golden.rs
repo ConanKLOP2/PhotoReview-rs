@@ -5,7 +5,7 @@
 //! `shell_startup/locale.rs`, plus `en`, `vi` and a few default-shape languages) and 12 ratios.
 //! The Rust function reads the Windows USER locale, which a test cannot change, so only the machine's own locale can be compared.
 //! `percent_one_decimal` reads the percent pattern and symbol from the OS (P-92 option A, decided 2026-11-03). Cultures where Windows NLS data differs from the .NET ICU
-//! data the golden came from are listed in `NLS_DIFFERENT_CULTURES` / `NLS_DIFFERENT_NEGATIVE_CULTURES` and are not asserted (recorded in docs/reviews/D4-IMPL-2026-11-03.md).
+//! data the golden came from are listed in `NLS_DIFFERENT_CULTURES` / `NLS_DIFFERENT_NEGATIVE_CULTURES` and are not asserted (recorded in D4-IMPL-2026-11-03).
 use pr_app::presenters::secondary::NumberFormatting;
 use pr_platform_win::shell_startup::locale::{WindowsNumberFormatting, percent_one_decimal_for_locale};
 use pr_test_support::golden::{self, str_of};

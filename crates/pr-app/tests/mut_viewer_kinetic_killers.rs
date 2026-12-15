@@ -1,7 +1,7 @@
 //! M3 (PARITY close-out follow-up, 2026-11-04): hand-written killers for the surviving cargo-mutants of
 //! `viewmodels/viewer_state.rs` and `input/kinetic_pan.rs`. Expected values are derived by hand from the C# sources
 //! (`ViewerState.cs`, `KineticPan.cs` at baseline d92d6aae), never from a golden file. The evidence file
-//! `docs/reviews/M3-MUT-2026-11-04.md` maps each killer to its mutant.
+//! `M3-MUT-2026-11-04` maps each killer to its mutant.
 
 use pr_app::input::kinetic_pan::{
     KineticScroller, PanVelocityTracker, ScrollBounds, keyboard_pan_step, keyboard_pan_step_pixels,

@@ -30,7 +30,7 @@ Restore `FileActionGate::end` and the `bool` return of `try_begin`, make `GateTo
 `crates/pr-core/tests/file_actions_gate_token.rs`: `a_finished_actions_token_never_frees_a_later_actions_gate` (red on the old API as `stale_release_never_clears_a_later_actions_flag`: a second `end()` freed the running action's gate), `failed_begin_yields_no_token_and_the_holder_keeps_the_gate`, `dropping_or_releasing_the_token_runs_the_release_exactly_once`, `a_panic_while_holding_the_token_still_frees_the_gate`, `execute_while_held_is_rejected_without_releasing_the_holder_then_runs_and_frees_the_gate`. The existing gate, undo, recovery-retry, rename and composition tests were moved to the token API with unchanged assertions.
 
 ## Sources
-`docs/PROPOSED-DECISIONS.md` row `P-71`; `docs/reviews/FIX-G30-G12-2026-11-01.md` (BACKLOG G12 L1); `crates/pr-core/src/file_actions/{undo,service,recovery_retry}.rs`.
+`docs/PROPOSED-DECISIONS.md` row `P-71`; `FIX-G30-G12-2026-11-01` (BACKLOG G12 L1); `crates/pr-core/src/file_actions/{undo,service,recovery_retry}.rs`.
 
 ## Not verified
 The C# lines above were re-read on 2026-11-03; the C# side is not changed (proposal: PR draft into the C# repo, fragment RP-GATE-END-01). Native Windows tests were not run.

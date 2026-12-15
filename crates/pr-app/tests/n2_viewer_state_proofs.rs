@@ -1,5 +1,5 @@
 //! N2 (mutation close-out, 2026-11-05): run-proofs for the four survivors of `viewmodels/viewer_state.rs` that M3
-//! (`docs/reviews/M3-MUT-2026-11-04.md`) only argued from reading the code. Hand written, no golden file.
+//! (`M3-MUT-2026-11-04`) only argued from reading the code. Hand written, no golden file.
 //!
 //! * `is_fit` 296:79 `<` -> `<=` (`|zoom - 1.0| < 0.001`): `|zoom - 1.0|` is exact in `[0.5, 2]` (Sterbenz) and then a
 //!   multiple of 2^-53 (below 1) or 2^-52 (above 1); the f64 `0.001` has 2 trailing zero bits in its significand and sits

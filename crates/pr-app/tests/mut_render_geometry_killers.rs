@@ -1,4 +1,4 @@
-//! Mutation killers for `viewport::render_geometry` (task M2, evidence `docs/reviews/M2-MUT-2026-11-04.md`).
+//! Mutation killers for `viewport::render_geometry` (task M2, evidence `M2-MUT-2026-11-04`).
 //!
 //! Hand-written, hand-computed values; no golden file, no production change. Each test names the mutants it is
 //! meant to kill. Expected numbers are worked out by hand in the comments, not copied from the implementation.

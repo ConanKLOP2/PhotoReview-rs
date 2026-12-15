@@ -1,7 +1,7 @@
 # ADR-X-viewer-state-notify: Viewer state notifications become change sets and return values
 
 - **Status:** Proposed (draft written by DOC-ADR-DRAFTS, machine C, 2026-10-23; not accepted by the lead)
-- **PARITY row:** `X-viewer-state-notify` in `docs/PARITY.md`, listed in `docs/PARITY-CLOSEOUT.md` ("Different")
+- **PARITY row:** `X-viewer-state-notify` in `docs/PARITY.md`, listed in `PARITY-CLOSEOUT` ("Different")
 - **Decision owner:** project lead
 
 ## Context

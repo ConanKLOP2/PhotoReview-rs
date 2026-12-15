@@ -310,7 +310,7 @@ fn port_requested_before_the_graph_is_bound_is_built_after_the_bind() {
 #[test]
 fn host_registrations_are_all_mapped() {
     // The goldens live at the repository root; `cargo test` runs in the package directory, so a relative path never found them
-    // and the old test returned early (docs/reviews/test-quality.md M3). Now the files are required.
+    // and the old test returned early (test-quality M3). Now the files are required.
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")

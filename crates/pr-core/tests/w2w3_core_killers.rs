@@ -1,6 +1,6 @@
 //! Mutant killers for `pr_core::settings::store` (PARITY S-64, S-65, INV-11, C-28), found by
 //! `cargo mutants` on the guards of `load` / `apply_parsed` / `read_all_text_with_retry` / newer-backup naming and on the
-//! small public accessors. C# oracle: `SettingsStore` at 7eaee2a2. Evidence: `docs/reviews/CORE-LANE-2026-10-30.md`.
+//! small public accessors. C# oracle: `SettingsStore` at 7eaee2a2. Evidence: `CORE-LANE-2026-10-30`.
 
 use std::io;
 use std::path::{Path, PathBuf};

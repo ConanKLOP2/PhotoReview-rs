@@ -1,7 +1,7 @@
 # ADR-F-12: File actions run on the caller (file-action lane) thread; no pool hop in PowerLossSafe mode
 
 - **Status:** Proposed (draft written by DOC-ADR-DRAFTS, machine C, 2026-10-23; not accepted by the lead)
-- **PARITY row:** `F-12 (PowerLossSafe Prepared on a pool thread)` in `docs/PARITY.md`, listed in `docs/PARITY-CLOSEOUT.md` ("Different")
+- **PARITY row:** `F-12 (PowerLossSafe Prepared on a pool thread)` in `docs/PARITY.md`, listed in `PARITY-CLOSEOUT` ("Different")
 - **Decision owner:** project lead
 
 ## Context

@@ -1,7 +1,7 @@
 //! MUT3 / P1 (2026-11-06): killers and class runs for the `tiff_nav.rs` survivors of the whole-file mutation run:
 //! `read_ifd_entries` 78:38, `read_tag_unsigned_array` 172:18, `compute_exif_block` 215:25, `has_square_default_scale` 355:19 and
 //! 362:16 / 362:27 / 362:38, `clamp_to_int` 494:22, `collect_items` 513:15.
-//! Inline bytes only: no golden file, no corpus, no sleep, no production change. Evidence: `docs/reviews/P1-MUT-2026-11-06.md`.
+//! Inline bytes only: no golden file, no corpus, no sleep, no production change. Evidence: `P1-MUT-2026-11-06`.
 
 use std::cell::RefCell;
 use std::rc::Rc;

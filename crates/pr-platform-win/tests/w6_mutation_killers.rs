@@ -1,5 +1,5 @@
 //! Killers for the survivors of the Wave 6 platform mutation runs (2026-10-29, see
-//! `docs/reviews/W6-PLATFORM-EVIDENCE-2026-10-29.md`). Fakes and pure functions only; nothing here touches the
+//! `W6-PLATFORM-EVIDENCE-2026-10-29`). Fakes and pure functions only; nothing here touches the
 //! Recycle Bin, a pipe or the shell. Each test names the mutant it kills.
 
 #[allow(dead_code)]

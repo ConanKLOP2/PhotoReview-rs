@@ -1,5 +1,5 @@
 //! N2 (mutation close-out, 2026-11-05): run-proofs and one killer for the survivors of `viewport/render_geometry.rs` that M2
-//! (`docs/reviews/M2-MUT-2026-11-04.md`) only argued from reading the code. Hand written, no golden file.
+//! (`M2-MUT-2026-11-04`) only argued from reading the code. Hand written, no golden file.
 //!
 //! * `math_max` 344:19 `||` -> `&&`, `math_min` 361:10 `<` -> `<=` (private helpers of `intersect`): a differential test of the
 //!   real `intersect` against a model of the ORIGINAL code, plus a model of each mutant, on the full lattice of 7 values in all 8

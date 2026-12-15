@@ -1,6 +1,6 @@
 //! Mutation killers of lane cl-inputdone for `shell_input/native.rs`, `drop_target.rs`, `surface.rs` and `handlers.rs`. No window, no GUI, no sleeps;
 //! the OS reads are `#[ignore = "native: needs desktop"]` (run with `-- --include-ignored --test-threads=1`) and only read process/thread state.
-//! Each test names the mutant (file:line, operator) it kills. Evidence: docs/reviews/CL-INPUTDONE-2026-10-30.md.
+//! Each test names the mutant (file:line, operator) it kills. Evidence: CL-INPUTDONE-2026-10-30.
 #![cfg(windows)]
 
 use pr_platform_win::shell_input::native;

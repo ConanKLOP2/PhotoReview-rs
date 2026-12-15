@@ -1,5 +1,5 @@
 //! D-10 / C-28 mutation killers for the Settings window glue (`context.rs`, `dialog/host.rs`), found by the 2026-11-10 time-boxed run
-//! (`docs/reviews/D10-SETTINGS-GLUE-2026-11-10.md`). Pure: no window, no real browser (only rejected URLs are passed).
+//! (`D10-SETTINGS-GLUE-2026-11-10`). Pure: no window, no real browser (only rejected URLs are passed).
 #![cfg(windows)]
 #[path = "common/settings_dialog_fixture.rs"]
 mod fixture;

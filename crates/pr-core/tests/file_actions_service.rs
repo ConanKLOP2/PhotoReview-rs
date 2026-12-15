@@ -1083,7 +1083,7 @@ fn faulty_service(fx: &Fixture, at: usize, kind: FaultKind) -> (Arc<FaultInjecti
 }
 
 // Verified by running.
-// G19 (docs/reviews/BACKLOG.md): a Move to ANOTHER drive that fails halfway. No C# twin: the C# fault matrix
+// G19 (BACKLOG): a Move to ANOTHER drive that fails halfway. No C# twin: the C# fault matrix
 // (FileActionFaultInjectionRecoveryTests / FaultInjectionFileSystem) covers it only through `FailPartial` inside its
 // matrices; this pins the single-action outcome. Mutations: mkdir (1, destination), mkdir (2, journal folder), Prepared append (3), move (4). The copy phase of
 // the cross-volume move is cut short (disk full): the source is untouched, a truncated destination may stay (it is never

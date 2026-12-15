@@ -1,4 +1,4 @@
-//! Review-confirm tests of group G13 (`docs/reviews/G7-G15-2026-11-03.md`), pr-164 L5: a forwarded open whose router was dropped (the attachment is only a `Weak`)
+//! Review-confirm tests of group G13 (`G7-G15-2026-11-03`), pr-164 L5: a forwarded open whose router was dropped (the attachment is only a `Weak`)
 //! is logged, never lost silently. New (Rust only): C# `dispatcher.Post(() => OnForwardedOpen(path))` cannot lose the request this way.
 use std::error::Error;
 use std::sync::{Arc, Mutex};

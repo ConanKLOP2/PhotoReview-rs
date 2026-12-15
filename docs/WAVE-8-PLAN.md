@@ -2,7 +2,7 @@
 
 > **Status: active (roster of the remaining Wave 8 units; the plan is acted on as P-38, still listed PROPOSED there).** Last verified 2026-10-26 against `origin/master` 8b93fbf.
 > Wave 8 is 150/151 units on master (`bash tools/dev/dashboard.sh`, counted from commit subjects and bodies of `origin/master`); only the conditional W8-12j (swap-chain latency experiment, PARITY.md X-swapchain-latency-experiment) is not started.
-> Per-batch counts: B1 35/35, B2 26/26, B3 22/23, B4 24/24, B5 35/35, B6 8/8. The count is a heuristic over commit subjects, not a parity claim; native, attended and GPU evidence stay in `docs/PARITY.md`. Dated per-unit table: [WAVE-8-REPORT.md](WAVE-8-REPORT.md) (snapshot of 2026-10-22).
+> Per-batch counts: B1 35/35, B2 26/26, B3 22/23, B4 24/24, B5 35/35, B6 8/8. The count is a heuristic over commit subjects, not a parity claim; native, attended and GPU evidence stay in `docs/PARITY.md`. Dated per-unit table: WAVE-8-REPORT.md (snapshot of 2026-10-22).
 
 Supersedes the Wave 8 sketch in `MULTI-AGENT-PLAN.md` section 3 (nine coarse WUs written before R0001 and before the C# move to
 Win32 + Direct2D, C# ADR 0010). Exemplar: `WAVE-4-PLAN.md`. Granularity: P-18 (about 400 C# lines per sub-unit). Scheduling:

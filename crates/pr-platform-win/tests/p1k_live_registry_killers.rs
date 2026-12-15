@@ -1,5 +1,5 @@
 //! Killers for the pr-platform-win P1 mutation survivors in `live_operation_registry.rs` and `natural_comparer.rs`
-//! (see `docs/reviews/PLATFORM-P1-MUT-2026-11-19.md`). Real named-event round trips with a unique prefix; no desktop.
+//! (see `PLATFORM-P1-MUT-2026-11-19`). Real named-event round trips with a unique prefix; no desktop.
 #[allow(dead_code)]
 #[path = "../src/instance_keys.rs"]
 mod instance_keys;

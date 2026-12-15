@@ -1,4 +1,4 @@
-//! Review-confirm tests of group G15 (`docs/reviews/G7-G15-2026-11-03.md`): startup review L2, the cached `decoder_factory` closures hold the settings store and not the
+//! Review-confirm tests of group G15 (`G7-G15-2026-11-03`): startup review L2, the cached `decoder_factory` closures hold the settings store and not the
 //! registry itself, so no `Arc` cycle keeps the graph alive after the owner drops it. New (Rust only ownership regression, no C# twin: the C# GC collects cycles).
 // The shared fixture offers more helpers than this one test uses.
 #[allow(dead_code)]

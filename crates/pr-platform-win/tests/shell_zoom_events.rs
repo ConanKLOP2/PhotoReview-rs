@@ -1,4 +1,4 @@
-//! G2 / b4 H3 evidence (docs/reviews/G2-2026-11-03.md): the pointer half of `ShellInput` tells the host once per zoom change (wheel, click zoom,
+//! G2 / b4 H3 evidence (G2-2026-11-03): the pointer half of `ShellInput` tells the host once per zoom change (wheel, click zoom,
 //! double click back to Fit), so the main view model can forward `presenter.set_viewer_zoom`. The keyboard half is pinned by
 //! `shell_input_dispatch_keys.rs::zoom_commands_tell_the_host_that_the_zoom_mode_changed_so_the_presenter_can_load_the_original`.
 //!
