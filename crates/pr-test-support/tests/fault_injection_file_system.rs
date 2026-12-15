@@ -1,4 +1,4 @@
-//! `FaultInjectionFileSystem` (P-14): every `FaultKind` at every kind of mutating call, the dead-process rule, the
+//! `FaultInjectionFileSystem` : every `FaultKind` at every kind of mutating call, the dead-process rule, the
 //! counting and `applies`. Port of the behaviour of `tests/PhotoReview.Core.Tests/Fakes/FaultInjectionFileSystem.cs`
 //! (C# baseline d92d6aae; the C# fake has no tests of its own, the matrices exercise it).
 

@@ -1,19 +1,12 @@
 //! Port tests for `pr_libraw::native` (C# `PhotoReview.Imaging.LibRaw.LibRawNativeMethods` and `SafeLibRawHandle`, baseline
-//! d92d6aae), contract `contracts/W5-15a.md`.
+//! d92d6aae). Tests that only check constants or layouts are guards, not behavior.
 //!
-//! Ported behavior and contract tests for the W5-15a native binding; native-only cases require the pinned library.
-//! Tests that only check constants or layouts (`ENTRY_POINTS`, offsets, and struct layouts)
-//! are guards, not behavior.
+//! Native tests are `#[ignore = "native: ..."]`: they need `libraw.dll` 0.22.2 next to the test executable and, for the corpus ones,
+//! the RAW corpus named by `PHOTOREVIEW_RS_RAW_CORPUS`. Without them they print a skip note and return (panic only when
+//! `PHOTOREVIEW_RS_RAW_CORPUS_STRICT` is `1` or `true`), like C# `RawCorpus.RequireNative`.
 //!
-//! Native tests are `#[ignore = "native: ..."]`: they need `libraw.dll` 0.22.2 next to the test executable and, for the
-//! corpus ones, the RAW corpus named by `PHOTOREVIEW_RS_RAW_CORPUS`. Without them they print a skip note and return
-//! (panic only when `PHOTOREVIEW_RS_RAW_CORPUS_STRICT` is `1` or `true`), like C# `RawCorpus.RequireNative`.
-//!
-//! DIVERGENCE (documented, not tested): the C# `CancellationState_Dispose_IsIdempotent` test has no Rust twin. Rust has no
-//! `GCHandle`; the boxed token is freed exactly once by its owner's drop.
-//!
-//! Not here (other owners): `RequiredExports_*`, `TryParseVersion_*`, `ProbeLoadedLibrary_*` (W5-15b, `tests/availability.rs`);
-//! `Decode_*`, `Classify`/`EstimatePeakBytes` and the `LibRawDecoder` tests (W5-16); the `RgbBgraResampler` tests (W5-17).
+//! DIVERGENCE: the C# `CancellationState_Dispose_IsIdempotent` test has no Rust twin; the boxed token is freed exactly once by
+//! its owner's drop.
 
 use std::mem::{offset_of, size_of};
 use std::path::{Path, PathBuf};
@@ -76,7 +69,7 @@ fn native_runtime_ready() -> bool {
 
 // ------------------------------------------------------------------------------------------------ constants and layouts
 
-// C#: LibRawAvailabilityTests.EntryPoints_MatchTheLibraryImportDeclarations (WP-34). Rust twin: the `extern` field declarations
+// C#: LibRawAvailabilityTests.EntryPoints_MatchTheLibraryImportDeclarations. Rust twin: the `extern` field declarations
 // of `LibRawApi` (between the BEGIN/END markers of `native.rs`) are exactly the `ENTRY_POINTS` names, sorted, no duplicates.
 #[test]
 fn entry_points_match_the_api_table_declarations() {
@@ -118,11 +111,11 @@ fn native_entry_points() -> &'static [&'static str] {
     &pr_libraw::native::ENTRY_POINTS
 }
 
-// C#: LibRawAssembly_DefaultDllImportSearchPath_IsAssemblyDirectoryOnly (I1). Rust has no assembly attribute; the twin pins the
+// C#: LibRawAssembly_DefaultDllImportSearchPath_IsAssemblyDirectoryOnly. Rust has no assembly attribute; the twin pins the
 // loader rule instead (DIVERGENCE): the library is looked up next to the executable only, never by bare name.
 #[test]
 fn library_path_is_next_to_the_executable_never_a_bare_name() {
-    // FIX-FFI-HARDENING M1: the safe-dirs set (never 0x8 / 0, which would add the working directory and PATH).
+    // the safe-dirs set (never 0x8 / 0, which would add the working directory and PATH).
     assert_eq!(LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, 0x0000_0100);
     assert_eq!(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, 0x0000_1000);
     assert_eq!(APP_FOLDER_LOAD_FLAGS, 0x0000_1100);
@@ -136,7 +129,7 @@ fn library_path_is_next_to_the_executable_never_a_bare_name() {
     }
 }
 
-// FIX-FFI-HARDENING L1: an interior NUL would make the loader load a truncated path; refused like a relative path.
+// an interior NUL would make the loader load a truncated path; refused like a relative path.
 #[test]
 fn load_from_refuses_a_path_with_an_interior_nul() {
     #[cfg(windows)]
@@ -163,7 +156,7 @@ fn assert_windows_exe_folder_join() {
 #[cfg(not(windows))]
 fn assert_windows_exe_folder_join() {}
 
-// C#: none (Rust-only layout guard, contract "New Rust tests").
+// C#: none (Rust-only layout guard).
 #[test]
 fn processed_image_header_layout_matches_libraw() {
     assert_eq!(size_of::<ProcessedImageHeader>(), 16);
@@ -480,7 +473,7 @@ fn format_error_message_negative_code_in_the_fallback() {
     assert_eq!(format_error_message(-100_009, None), "LibRaw error -100009");
 }
 
-// C#: LibRawSeamGapTests.OpenFile_RetryAlsoFails_ReportsTheOriginalError uses `FormatError`; the version call is in W5-15a too.
+// C#: LibRawSeamGapTests.OpenFile_RetryAlsoFails_ReportsTheOriginalError uses `FormatError`.
 #[test]
 fn api_unavailable_degrades() {
     match api() {
@@ -568,7 +561,7 @@ fn safe_lib_raw_handle_zero_handle_is_invalid_and_never_closed() {
     }
 }
 
-// Rust addition (contract "New Rust tests"): dropping alone releases a valid handle exactly once.
+// Rust addition: dropping alone releases a valid handle exactly once.
 #[test]
 fn native_owner_drop_alone_releases_once() {
     let (released, release) = recorder();
@@ -744,7 +737,7 @@ fn open_shared_buffer_keeps_the_buffer_alive_after_the_callers_arc_is_dropped() 
     assert_eq!(handle.unpack_thumb(), 0);
 }
 
-// C#: none (Rust-only, contract "New Rust tests"): a token cancelled before `unpack` aborts it through the progress callback. -100012
+// C#: none (Rust-only): a token cancelled before `unpack` aborts it through the progress callback. -100012
 // is LIBRAW_CANCELLED_BY_CALLBACK; the same run proves the callback pointer is valid.
 #[test]
 #[ignore = "native: needs libraw.dll and the RAW corpus"]

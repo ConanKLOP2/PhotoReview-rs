@@ -1,4 +1,4 @@
-//! Deterministic CX-BENCH mutation guards; all file I/O is confined to TempRoot.
+//! Deterministic mutation guards; all file I/O is confined to TempRoot.
 
 #[path = "../../pr-imaging/tests/support/preview_service.rs"]
 mod preview_service;
@@ -78,7 +78,6 @@ impl RecycleBin for UnusedBin {
 
 #[test]
 fn workload_correctness_rejects_each_nonpositive_dimension_in_every_decode_branch() {
-    // Mutants workload_runner.rs:538,555,578: > -> >=, && -> ||, &= -> |=.
     // C#: BenchmarkWorkloadRunner checks width > 0 AND height > 0 in each decode branch.
     let root = TempRoot::new("w10-dimensions");
     let source = root.join("synthetic.png");
@@ -140,7 +139,6 @@ fn workload_correctness_rejects_each_nonpositive_dimension_in_every_decode_branc
 
 #[test]
 fn executor_error_display_preserves_both_underlying_errors() {
-    // Mutant image_executor.rs:76: replace Display::fmt with Ok(Default::default()).
     // C#: BenchmarkImageExecutor propagates path/service constructor failures.
     let path = PathError::Argument;
     assert_eq!(
@@ -154,7 +152,6 @@ fn executor_error_display_preserves_both_underlying_errors() {
 
 #[test]
 fn executor_debug_reports_options_handles_scope_window_and_scratch() {
-    // Mutants image_executor.rs:139,157,256,295,415: replace Debug::fmt with Ok(Default::default()).
     // Rust diagnostics of the C# BenchmarkImageExecutor/ProfileScope/WindowedPreloadTarget port.
     let root = TempRoot::new("w10-executor-debug");
     let options = BenchmarkExecutorOptions {
@@ -197,8 +194,6 @@ fn executor_debug_reports_options_handles_scope_window_and_scratch() {
 
 #[test]
 fn guard_cache_claim_is_idempotent_and_rejects_empty_and_blocked_paths() {
-    // Mutants tool_path_guard.rs:156,157,179: claim_cache_directory -> Ok(()),
-    // delete ! on marker.is_file(), delete/negate empty-path guard.
     // C#: ToolPathGuard.ClaimCacheDirectory never overwrites an existing marker.
     use pr_bench::cli::tool_path_guard::{CACHE_MARKER, CACHE_MARKER_TEXT, claim_cache_directory};
     let root = TempRoot::new("w10-cache-claim");
@@ -224,7 +219,6 @@ fn guard_cache_claim_is_idempotent_and_rejects_empty_and_blocked_paths() {
 
 #[test]
 fn guard_real_rejects_whitespace_and_nul_before_resolution() {
-    // Mutants tool_path_guard.rs:40,45: delete !/constant guard replacements in real.
     // C#: ToolPathGuard.Real/ResolveRealPath validates arguments before filesystem I/O.
     use pr_bench::cli::tool_path_guard::real;
     use pr_core::io::physical::PhysicalFileSystem;
@@ -264,7 +258,6 @@ impl pr_bench::slow_link_fs::TimeSource for ManualLinkTime {
 
 #[test]
 fn slowlink_refill_caps_idle_credit_and_resets_backward_origin() {
-    // Mutants slow_link_fs.rs:168-175: refill arithmetic, <= replacement, delete refill.
     // C#: SharedBandwidthLimiter.Refill caps tokens at one second and updates lastTicks before return.
     use pr_bench::slow_link_fs::{SharedBandwidthLimiter, TICKS_PER_SECOND};
     use std::sync::atomic::Ordering::SeqCst;

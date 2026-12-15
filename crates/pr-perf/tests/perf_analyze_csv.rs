@@ -1,4 +1,4 @@
-//! Tests of `pr_perf::csv` (W1-16). Port of `PhotoReview.PerfAnalysis/PerfAnalyzeCsv.cs` (C# baseline e441d67a)
+//! Tests of `pr_perf::csv`: port of `PhotoReview.PerfAnalysis/PerfAnalyzeCsv.cs` (C# baseline e441d67a)
 //! plus the golden `perf-csv` command (`tests/golden/perf-csv.json`, every case checked).
 
 use std::path::Path;
@@ -332,10 +332,8 @@ fn golden_perf_csv_file_cases_match_csharp_for_every_case() {
 }
 
 /// The golden file read twice: `Value` for the structure, and the literal text of the double fields.
-/// serde_json's default float parser is not correctly rounded for long mantissas (its `float_roundtrip` feature is
-/// off in this workspace), so `Value::as_f64` can sit one ulp away from the number C# wrote (golden num case
-/// `123456789.123456789`). The expected doubles are therefore re-parsed from their literal text with Rust's
-/// correctly rounded `str::parse::<f64>`.
+/// serde_json's float parser (no `float_roundtrip`) can sit one ulp off the number C# wrote, so the expected
+/// doubles are re-parsed from their literal text with the correctly rounded `str::parse::<f64>`.
 #[derive(serde::Deserialize)]
 struct RawDoc<'a> {
     #[serde(borrow)]

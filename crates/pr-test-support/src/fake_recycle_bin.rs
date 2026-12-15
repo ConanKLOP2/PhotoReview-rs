@@ -2,7 +2,7 @@
 //!
 //! It also carries the hooks of the C# test bins (`FakeRecycleBin.SendHook` of `FileActionServiceGroupMutationGapTests`,
 //! the throwing `TryRestore` of the undo tests): each hook runs at the START of its call, outside any lock, and an error it
-//! returns is the call's result (P-14).
+//! returns is the call's result.
 
 use std::fmt;
 use std::io;
@@ -71,12 +71,12 @@ impl FakeRecycleBin {
         self.lock().delete_permanently_hook = hook;
     }
 
-    /// Runs at the start of every `try_restore` (after the call is recorded): `Some(err)` = the shell failed (P-13).
+    /// Runs at the start of every `try_restore` (after the call is recorded): `Some(err)` = the shell failed.
     pub fn set_restore_hook(&self, hook: Option<BinHook>) {
         self.lock().restore_hook = hook;
     }
 
-    /// Runs at the start of every `contains_recycled_item`: `Some(err)` = the bin could not be asked (P-331).
+    /// Runs at the start of every `contains_recycled_item`: `Some(err)` = the bin could not be asked.
     pub fn set_contains_hook(&self, hook: Option<BinHook>) {
         self.lock().contains_hook = hook;
     }
@@ -194,7 +194,7 @@ mod tests {
 
     #[test]
     fn try_restore_reports_restored_not_found_and_failure_apart() {
-        // P-13: Ok(true) restored, Ok(false) nothing matching, Err the shell failed (INV-5: never "not found").
+        // Ok(true) restored, Ok(false) nothing matching, Err the shell failed (INV-5: never "not found").
         let (fs, bin, written) = setup();
         bin.send_to_recycle_bin(&p(r"C:\a\x.jpg")).unwrap();
         assert!(!fs.file_exists(&p(r"C:\a\x.jpg")));

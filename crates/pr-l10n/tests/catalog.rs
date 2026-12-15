@@ -241,7 +241,7 @@ fn try_parse_lone_surrogate_escape_reports_warning_instead_of_throwing() {
 
 #[test]
 fn blank_display_names_fall_back() {
-    // C#: LanguageCatalogRobustnessTests.BlankDisplayNames_FallBack (W2CM-03)
+    // C#: LanguageCatalogRobustnessTests.BlankDisplayNames_FallBack
     for (name_json, native_json, expected_name, expected_native) in [
         ("\"\"", "\" \"", "xx", "xx"),
         ("\"French\"", "\" \\t\\n \"", "French", "French"),
@@ -259,7 +259,7 @@ fn blank_display_names_fall_back() {
 
 #[test]
 fn display_names_are_cleaned() {
-    // C#: LanguageCatalogRobustnessTests.DisplayNames_AreCleaned (W2CM-03)
+    // C#: LanguageCatalogRobustnessTests.DisplayNames_AreCleaned
     let json = format!(
         "{{ \"_meta\": {{ \"code\": \"xx\", \"name\": \"  Eng\\u0007lish \", \"nativeName\": \"{}\" }} }}",
         "n".repeat(500)
@@ -273,7 +273,7 @@ fn display_names_are_cleaned() {
 
 #[test]
 fn warning_text_has_no_raw_line_breaks() {
-    // C#: LanguageCatalogRobustnessTests.WarningText_HasNoRawLineBreaks (W2CM-02)
+    // C#: LanguageCatalogRobustnessTests.WarningText_HasNoRawLineBreaks
     let json = r#"{ "_meta": { "code": "xx", "plural": "a\nb" }, "k\n2026-10-04 [ERROR] forged": 5, "d\r\ne": "1", "d\r\ne": "2" }"#;
     let mut warnings = Vec::new();
 

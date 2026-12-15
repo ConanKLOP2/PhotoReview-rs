@@ -1,14 +1,6 @@
 //! Port of `PhotoReview.Imaging.TurboJpeg/TurboJpegAvailability.cs` (C# baseline d92d6aae).
-//!
-//! Probes once whether the native `turbojpeg.dll` is present, loadable and functional, BEFORE the backend is registered with the
-//! decoder factory (AR01: without the probe every decode would throw and be caught as a fallbackable error on the hot path).
-//!
-//! * [`probe`]: the cached, process-wide answer (`TurboJpegAvailability.Probe(out reason)`).
-//! * [`probe_with`]: the injectable seam (`RunProbe(tryLoad, free, createDecompressor)`); all unit tests use fakes, no DLL needed.
-//! * [`ProbeCache`]: run-once cache (`Lazy<(bool, string?)>`), instantiable so the caching rule is testable without the native library.
-//!
-//! No `unsafe` here: loading and freeing the library and creating the decompressor are delegated to the `native` module (W5-13a),
-//! which owns every FFI block. This file only sequences them.
+//! Probes once whether the native `turbojpeg.dll` is present, loadable and functional BEFORE the backend is registered (AR01: without the probe every decode would throw on the hot path).
+//! No `unsafe` here: the `native` module owns every FFI block; this file only sequences load, create and free.
 
 use std::error::Error;
 use std::sync::OnceLock;
@@ -62,9 +54,6 @@ impl ProbeCache {
 
 /// `TurboJpegAvailability.Probe(out reason)`: whether the TurboJPEG backend can be used. Runs the real probe once per process
 /// (static [`ProbeCache`]) and returns the cached outcome afterwards. Never panics, never returns `Err`: every failure is a reason.
-///
-/// Real wiring (W5-13a names, see contract semantics 5): `probe_with(native::DLL_NAME, || default_library_path().and_then(|p|
-/// TurboJpegLibrary::load(&p).ok()), drop, || native::create_decompressor().map_err(|e| Box::new(e) as _))`.
 pub fn probe() -> &'static ProbeOutcome {
     static PROBE: ProbeCache = ProbeCache::new();
     PROBE.get_or_run(|| {

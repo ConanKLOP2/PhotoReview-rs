@@ -1,19 +1,6 @@
-//! Ported tests for `pr_l10n::template` (C# `LocTemplate`, `LocArg`, `UserFacingError`, `TranslatorModes`).
-//!
-//! Each test names the C# test it ports in a `// C#:` comment. Golden-driven tests check EVERY case of
-//! `tests/golden/loc-{template,render,pseudo}.json`.
-//!
-//! C# tests that cannot port (documented, not silently dropped):
-//! * `Render_HostileArguments_DoNotThrowForFormatting`: the `decimal.MinValue` part is SKIPPED (no decimal type);
-//!   `i64::MIN` stands in for the huge-number case.
-//! * `Render_NumbersUseCurrentCulture`: the `date` argument is SKIPPED (`LocValue` has no dates; the app formats
-//!   dates to `Str` first).
-//! * `CreatePseudo_PluralKeys_KeepPlural`, `FormatPlural_*`, `JsonAlias_*`, `Overlay_*`, `Catalog_*`,
-//!   `LanguageCatalogTests`, `LocalizerTests`: need `Localizer` / `LanguageCatalog` (later work units).
-//! * `CreatePseudo_*` / `CreateShowKeys_*` on a `Localizer`: exercised here through `pseudo_template` and
-//!   `show_key_template` on a parsed template; the `Localizer` plumbing is the Localizer unit.
-//! * `Pseudo_KeepsExoticText`: Rust strings are always valid UTF-8, so the lone-surrogate check is implied and not
-//!   repeated; the other assertions are kept.
+//! Ported tests for `pr_l10n::template` (C# `LocTemplate`, `LocArg`, `UserFacingError`, `TranslatorModes`); each test names its C# twin in a `// C#:` comment.
+//! Golden-driven tests check EVERY case of `tests/golden/loc-{template,render,pseudo}.json`. Not ported: the `decimal.MinValue` and `date` parts of the hostile/culture tests
+//! (`LocValue` has neither), the `Localizer` / `LanguageCatalog` tests (see `tests/localizer.rs`, `tests/catalog.rs`), and the lone-surrogate check of `Pseudo_KeepsExoticText` (Rust strings are UTF-8).
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -431,7 +418,7 @@ fn golden_loc_pseudo_every_case() {
             }
             "text" => {
                 let text = str_of(case, "text");
-                // The Localizer keeps a catalog text that does not parse as a verbatim literal (C# Localizer, W2);
+                // The Localizer keeps a catalog text that does not parse as a verbatim literal;
                 // the golden pins that: pseudo and English output of such texts are the raw text, accented.
                 let t = LocTemplate::try_parse(text).unwrap_or_else(|| LocTemplate::literal(text));
 
@@ -651,7 +638,7 @@ fn render_hostile_arguments_do_not_throw_for_formatting() {
     assert_eq!(text, "[] [] [-9223372036854775808]");
 }
 
-// C#: LocalizationFuzzTests.Render_ThrowingFormatter_WritesThePlaceholderBack (R21)
+// C#: LocalizationFuzzTests.Render_ThrowingFormatter_WritesThePlaceholderBack
 #[test]
 fn render_throwing_formatter_writes_the_placeholder_back() {
     let t = parse("[{a}] [{b}] [{c}]");

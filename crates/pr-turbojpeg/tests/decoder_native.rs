@@ -1,12 +1,7 @@
-//! Tests for W5-14b (`contracts/W5-14b.md`): the native half of `pr_turbojpeg::decoder`, against the real
-//! `native/x64/turbojpeg.dll` (loaded by absolute path, `tools/dev/stage-native.ps1`). Every test is
-//! `#[ignore = "native: needs turbojpeg.dll"]`; a machine without the DLL prints the reason and returns early.
-//!
-//! Golden-driven: `turbojpeg-decode` (183 rows + environment) and `turbojpeg-read-info` (42 rows + environment). A row
-//! whose `turbojpeg_sha256` differs from the DLL on this machine is compared on sizes, flags and error types only
-//! (contract "Native tests"). Fine-scale rows compare the 16 samples with tolerance 3 (D39), never the whole hash.
-//!
-//! Divergences from C# are marked `// DIVERGENCE: D-n` (contract semantics 15).
+//! Native half of `pr_turbojpeg::decoder`, against the real `native/x64/turbojpeg.dll`. Every test is `#[ignore]`d and returns early
+//! without the DLL. Golden-driven: `turbojpeg-decode` and `turbojpeg-read-info`; a row whose `turbojpeg_sha256` differs from this
+//! machine's DLL is compared on sizes, flags and error types only. Fine-scale rows use tolerance 3 (D39).
+//! Divergences from C# are marked `// DIVERGENCE: D-n`.
 
 mod support;
 
@@ -728,9 +723,7 @@ fn read_info_header_the_native_parser_rejects_carries_the_native_detail() {
 #[ignore = "native: needs turbojpeg.dll"]
 fn decode_jpeg_without_a_frame_header_reports_invalid_dimensions_or_header_failure() {
     // C#: TurboJpegGuardMutationTests.Decode_JpegWithoutAFrameHeader_ReportsInvalidDimensions
-    // Bounded: the segment `FFE0 0002` has length 2, so a mutant of `try_read_segment` that does not advance past it
-    // (`2 + length` -> `2 - length`) spins for ever. The body runs on a worker thread and the test fails after 20 s instead
-    // of hanging the whole binary (the spinner is leaked; a panic of the worker is re-raised here).
+    // Bounded: a `try_read_segment` that does not advance past `FFE0 0002` would spin, so the body runs on a worker thread (20 s limit).
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

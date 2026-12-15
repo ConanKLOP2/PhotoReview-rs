@@ -1,9 +1,5 @@
-//! Native twins of `LibRawDecoder` (W5-16c): every test drives the REAL `libraw.dll` (0.22.2, pinned by sha256) through the
-//! production adapter `NativeLibRaw`, and most of them also need the RAW corpus (`PHOTOREVIEW_RAW_CORPUS_DIR`).
-//!
-//! Native integration cases are ignored with their native dependency reason (contract `Done when`: run with `-- --ignored`
-//! on a machine with the pinned DLLs and corpus). Missing dependencies skip as in C# `RequireNative`, unless strict corpus
-//! mode was requested.
+//! Native twins of `LibRawDecoder`: every test drives the REAL `libraw.dll` (0.22.2, pinned by sha256) through the production adapter `NativeLibRaw`; most also need the RAW corpus (`PHOTOREVIEW_RAW_CORPUS_DIR`).
+//! Ignored with their native dependency reason (run with `-- --ignored`); missing dependencies skip as in C# `RequireNative`, unless strict corpus mode was requested.
 
 mod support;
 
@@ -603,7 +599,7 @@ fn read_info_portrait_rewritten_corpus_file_matches_decoded_oriented_dimensions(
 }
 
 // C#: LibRawDecoderTests.ReadJpegThumbnail_OrfCorpusSamples_FallsBackToDecodablePreview (LibRaw half only: the 3 ORF
-// thumbnails start FF D8 and end FF D9; the RawDecoder half is W5-12b)
+// thumbnails start FF D8 and end FF D9)
 #[test]
 #[ignore = "native: libraw.dll (+ RAW corpus)"]
 fn read_jpeg_thumbnail_orf_corpus_samples_fall_back_to_a_decodable_preview() {
@@ -1111,7 +1107,7 @@ fn open_retry_at_the_threshold_length_on_a_real_missing_file_reports_the_io_erro
 
 // C#: RawSizeConsistencyAuditTests.CorpusFile_ReaderAndLibRawSizes_ArePinned (LibRaw half, 23 rows) and OrfDisplayedSizeTests
 // (LibRaw halves, 3 + 1). Every corpus file's `read_info` width/height equal the golden sizes; the golden corpus expansion is
-// produced by the oracle run (not in the committed golden: P-30, the corpus is not downloaded).
+// produced by the oracle run (not in the committed golden: the corpus is not downloaded).
 #[test]
 #[ignore = "native: libraw.dll (+ RAW corpus)"]
 fn corpus_files_read_info_sizes_match_the_pinned_golden_sizes() {

@@ -1,8 +1,8 @@
-//! Upfront memory estimate for a full LibRaw decode (port of `PhotoReview.Imaging.LibRaw.DecodeMemoryGuard`, W5-16b, C# baseline d92d6aae).
+//! Upfront memory estimate for a full LibRaw decode (port of `PhotoReview.Imaging.LibRaw.DecodeMemoryGuard`).
 //!
 //! Peak estimate = `width x height x (8 + 3) + rawWidth x rawHeight x (2 | 8 | 24) + targetWidth x targetHeight x 4` bytes. Pure integer
 //! arithmetic and string matching: no FFI, no `unsafe`, no OS query, no dependency. The comparison with the free memory is NOT here:
-//! the caller passes the estimate to `pr_imaging::memory_headroom::has_headroom` (W4-07b), fed by a `MemoryInfoSource`.
+//! the caller passes the estimate to `pr_imaging::memory_headroom::has_headroom`, fed by a `MemoryInfoSource`.
 
 /// LibRaw's working image (4 x 16-bit channels), alive until the handle is closed (C# `WorkingImageBytesPerPixel`).
 pub const WORKING_IMAGE_BYTES_PER_PIXEL: i64 = 8;

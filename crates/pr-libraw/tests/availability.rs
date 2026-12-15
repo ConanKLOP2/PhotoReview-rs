@@ -1,15 +1,6 @@
-//! Port tests for `pr_libraw::availability` (C# `PhotoReview.Imaging.LibRaw.LibRawAvailability`, baseline d92d6aae), contract
-//! `contracts/W5-15b.md`. Paired with W5-15a (`native`): the native twins need its `LibraryHandle`.
-//!
-//! Ported behavior and contract tests for the W5-15b availability probe; native-only cases require the pinned library.
-//! `ProbeCache` tests cover run-once initialization and concurrent callers.
-//!
-//! Native tests (`#[ignore = "native: ..."]`) need `libraw.dll` 0.22.2 next to the test executable (and `kernel32.dll`, which
-//! every Windows process has). They degrade like C# `RawCorpus.RequireNative`: a missing DLL prints a skip note and returns, unless
-//! `PHOTOREVIEW_RS_RAW_CORPUS_STRICT` is `1` or `true`.
-//!
-//! Not here: `EntryPoints_MatchTheLibraryImportDeclarations` and `LibRawAssembly_DefaultDllImportSearchPath_IsAssemblyDirectoryOnly`
-//! (W5-15a, `tests/native.rs`); the other `LibRawDecoderTests` (W5-16).
+//! Port tests for `pr_libraw::availability` (C# `PhotoReview.Imaging.LibRaw.LibRawAvailability`), contract `contracts/W5-15b.md`.
+//! Native tests (`#[ignore = "native: ..."]`) need `libraw.dll` 0.22.2 next to the test executable (and `kernel32.dll`). They degrade like C# `RawCorpus.RequireNative`:
+//! a missing DLL prints a skip note and returns, unless `PHOTOREVIEW_RS_RAW_CORPUS_STRICT` is `1` or `true`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;

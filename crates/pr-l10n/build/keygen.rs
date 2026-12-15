@@ -1,11 +1,6 @@
-//! Port of `PhotoReview.Localization.Generator` (C# baseline d92d6aae): `TrGenerator.cs` (456 lines),
-//! `FlatJsonReader.cs` (345), `LocDiagnostics.cs` (39). Reads the English catalog (`assets/languages/en.json`) and
-//! plans one constant per key (module `keys`) and one typed accessor per key or plural group (module `tr`), so a
-//! wrong key name or a wrong number of arguments is a compile error (docs/adr ADR 0006 point 4).
-//!
-//! This file has NO dependencies besides `std` because it is compiled twice: by `build.rs` (`mod keygen;` through
-//! `#[path]`) and by `tests/key_generator.rs` (`#[path = "../build/keygen.rs"] mod keygen;`). Keep it free of `crate::`
-//! paths. Contract: `contracts/W2-04.md`.
+//! Port of `PhotoReview.Localization.Generator` (C# baseline d92d6aae): `TrGenerator.cs`, `FlatJsonReader.cs`, `LocDiagnostics.cs`.
+//! Plans one constant per catalog key (module `keys`) and one typed accessor per key or plural group (module `tr`); ADR 0006 point 4.
+//! NO dependencies besides `std`: compiled by `build.rs` and by `tests/key_generator.rs` (`#[path]`), so no `crate::` paths. Contract: `contracts/W2-04.md`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -551,7 +546,7 @@ pub fn plan(inputs: &[CatalogInput]) -> Plan {
     if inputs.is_empty() {
         return plan;
     }
-    // RV-P07: one Tr per compilation; the first by path order is used, every other one is reported.
+    // One Tr per compilation; the first by path order is used, every other one is reported.
     let mut ordered: Vec<&CatalogInput> = inputs.iter().collect();
     ordered.sort_by(|a, b| utf16_cmp(&a.path, &b.path));
     for extra in &ordered[1..] {

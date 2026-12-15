@@ -2,7 +2,7 @@
 //!
 //! Same behaviour as `pr-bench` (all of it lives in [`pr_bench::cli`]); the only difference is the host, so a profile run
 //! decodes with WIC instead of failing with "not wired". Running a profile takes real measurements: only run it attended
-//! (W10-B2), never in CI.
+//!, never in CI.
 
 use pr_bench::cli::{self, EngineBackend, SystemToolEnvironment};
 use pr_bench_win::WindowsEngineHost;

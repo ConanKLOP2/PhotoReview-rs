@@ -1,33 +1,12 @@
-//! W8 (2026-11): fail-fast killers and equivalence proofs for the pr-turbojpeg `decoder.rs` survivors of master
-//! (661:27 hung `decoder_pure` under mutation and is now bounded there; 492:22 timed out in the full run, cause unconfirmed:
-//! the debug build panics on the `usize` underflow first, so the timeout may come from a build without overflow checks;
-//! 1187:47 and 1187:62 are equivalent). No `turbojpeg.dll`, no golden file, no sleep.
+//! Fail-fast tests for `decoder.rs` (segment walk, `fill_buffer`, `FinishPlan::orient`). No `turbojpeg.dll`, no golden file, no sleep.
 //!
-//! The file name starts with `a_` on purpose: `cargo test` runs the test binaries in name order and stops at the first one that
-//! fails, so these fail-fast killers run BEFORE `decoder_native`, whose many decode tests would otherwise spin for ever under
-//! the 492:22 mutant (every real JPEG goes through the segment walk) and turn a kill into a timeout.
+//! The file name sorts before `decoder_native` so cargo runs it first. Every call that can loop for ever runs on a worker thread
+//! awaited with `recv_timeout`; the readers stop themselves after a call budget.
 //!
-//! Every call that a mutant can turn into an endless loop runs on a worker thread and is awaited with `recv_timeout`; the readers
-//! below additionally stop themselves after a call budget, so a mutated build ends the loop (with a wrong answer) instead of
-//! leaving a spinning thread behind.
-//!
-//! Equivalence arguments (no test can kill these, the reachable domain is enumerated):
-//!  * 172:9 `NativeDecompressors::shared -> Default::default()`: single-valued domain (see `mut2_n4_decoder_killers.rs`).
-//!  * 382:27 `width > i64::MAX / 4` -> `>=`: width is exactly `i64::MAX / 4 = 2^61 - 1` for no `i32` triple (Mersenne prime,
-//!    see `mut3_decoder_proofs.rs`).
-//!  * 519:46 `be16` `|` -> `^`: `(hi << 8)` has its low 8 bits clear and `lo < 256`, the operands are bit-disjoint.
-//!  * 580:23 / 580:55 `scan_header` stop condition `||` -> `&&`: the mutant never stops early (the first clause needs
-//!    `!want_icc && has_icc`, impossible because `has_icc` is only set when `want_icc`; likewise for Exif), and the loop body
-//!    is guarded by `!has_icc` / `!found_exif` and the ICC and Exif branches test disjoint markers (E2 / E1), so a walk that
-//!    continues past the stop point can never change an answer. Only the work differs.
-//!  * 698:28 `len < length` -> `<=`: `limit = min(length, ..) <= length`, so `len < limit` already implies `len < length`; the
-//!    conjunct is redundant and `<=` only matters where `len == length`, where `len < limit` is false anyway.
-//!  * 698:57 `len < limit` -> `<=`: at `len == limit` (with `len < length`) the body computes `new_len = min(limit, 2 * len)
-//!    = limit = len` (`len >= 1` because `header_needs_more_data` is false for an empty buffer) and breaks on `new_len <=
-//!    old_len` before any read or growth: same result, no read.
-//!  * 1187:47 / 1187:62 `orient: apply && orientation > 1` (`&&` -> `||`, `>` -> `>=`): `plan.orient` is only consumed by
-//!    `apply_orientation`, which is the identity (same buffer) for every orientation outside 2..=8; the mutants only differ
-//!    for `orientation <= 1` (where `orientation` is forced to 1 when `apply_orientation` is false). Pinned below.
+//! Equivalences (no test can fail on them): `shared -> Default::default()` has a single-valued domain; `width > i64::MAX / 4` vs `>=`
+//! (2^61 - 1 is hit by no `i32` triple); `be16` `|` vs `^` (bit-disjoint operands); the `scan_header` stop condition and the
+//! `len < length` / `len < limit` bounds only change work, never an answer; `orient: apply && orientation > 1` only differs where
+//! `apply_orientation` is the identity (pinned below).
 
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicUsize, Ordering};

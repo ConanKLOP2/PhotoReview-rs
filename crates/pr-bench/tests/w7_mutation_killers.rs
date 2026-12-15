@@ -96,8 +96,7 @@ impl TimeSource for FakeTime {
 
 #[test]
 fn limiter_truncates_fractional_milliseconds_and_preserves_leftover_tokens() {
-    // NEW: slow_link_fs.rs:152 -= -> += or /=; 155 - -> + or /; 156 / -> % or *;
-    // 159 * -> + or /. C#: SharedBandwidthLimiter.ConsumeChunk / Thread.Sleep(TimeSpan).
+    // C#: SharedBandwidthLimiter.ConsumeChunk / Thread.Sleep(TimeSpan).
     let time = Arc::new(FakeTime::default());
     let limiter = SharedBandwidthLimiter::with_time_source(2000, time.clone()).unwrap();
     limiter.consume(3); // 1.5 ms truncates to 1 ms, then the 0.5 ms remainder floors to 1 ms.
@@ -117,7 +116,6 @@ fn limiter_truncates_fractional_milliseconds_and_preserves_leftover_tokens() {
 
 #[test]
 fn workload_counts_and_order_match_workers_and_wrapping_iteration() {
-    // NEW: workload_runner.rs:216 constant return; 246 constant vectors / <= -> >.
     // C#: BenchmarkWorkloadRunner.ImagesPerSample / SelectParallelIndices.
     let mut profile = profiles::find("fast-sequential").unwrap().clone();
     profile.workers = 3;
@@ -157,7 +155,6 @@ fn workload_counts_and_order_match_workers_and_wrapping_iteration() {
 
 #[test]
 fn interleaved_action_mapping_uses_remainder_and_exact_ids() {
-    // NEW: workload_runner.rs:303-307 match-arm deletions; 305 % -> / or +.
     // C#: BenchmarkWorkloadRunner file-action switch; no real file actions are invoked.
     for (id, iteration, expected) in [
         ("action-delete", 0, FileActionOp::Delete),
@@ -177,7 +174,6 @@ fn interleaved_action_mapping_uses_remainder_and_exact_ids() {
 
 #[test]
 fn guard_refuses_equal_inside_and_ancestor_but_accepts_prefix_sibling() {
-    // NEW: tool_path_guard.rs:72/83 constant bool; 83 || -> &&; 93/105 body -> Ok(()).
     // C#: ToolPathGuard.IsSameOrUnder / Overlaps / EnsureOutputDirectory / EnsureOutputFile.
     let root = TempRoot::new("w7-guard");
     let photos = root.join("photos");
@@ -206,7 +202,7 @@ fn guard_refuses_equal_inside_and_ancestor_but_accepts_prefix_sibling() {
 
 #[test]
 fn executor_cached_viewer_decode_is_not_a_preload_hit() {
-    // NEW: image_executor.rs:608 && -> ||. C#: BenchmarkImageExecutor.DecodeAsync:
+    // C#: BenchmarkImageExecutor.DecodeAsync:
     // a RAM cache hit alone must not increment PreloadHits or consume a nonexistent preload key.
     let root = TempRoot::new("w7-counter");
     let path = root.join("fake.png");
@@ -229,7 +225,6 @@ fn executor_cached_viewer_decode_is_not_a_preload_hit() {
 
 #[test]
 fn executor_window_preserves_both_inclusive_boundaries_and_wrapping_center() {
-    // NEW: image_executor.rs:341 > -> ==/< />=, || -> &&; 332 constant bool.
     // C#: WindowedPreloadTarget.OutsideWindow uses unchecked int subtraction and negation.
     let root = TempRoot::new("w7-window");
     let files: Vec<_> = (0..7)
@@ -260,7 +255,6 @@ fn executor_window_preserves_both_inclusive_boundaries_and_wrapping_center() {
 
 #[test]
 fn logging_samples_counter_after_apply_and_keeps_external_same_value_write() {
-    // NEW: image_executor.rs:240 != -> ==; apply/restore body deletion.
     // C#: BenchmarkProfileScope.ApplyLogging, EnabledWriteCount includes even same-value writes.
     use std::cell::Cell;
     let mut profile = profiles::find("fast-balanced").unwrap().clone();
@@ -293,7 +287,6 @@ fn logging_samples_counter_after_apply_and_keeps_external_same_value_write() {
 
 #[test]
 fn executor_scheduler_options_control_full_folder_escalation() {
-    // NEW: image_executor.rs:568 delete field options from PreloadSchedulerDeps (MISSED).
     // C#: BenchmarkTrustTests.Executor_FullFolderControlsWholeFolderWarming.
     let root = TempRoot::new("w7-options");
     let files: Vec<_> = (0..45)
@@ -336,7 +329,6 @@ fn executor_scheduler_options_control_full_folder_escalation() {
 
 #[test]
 fn registry_sample_count_uses_case_insensitive_profile_and_unknown_none() {
-    // NEW: workload_runner.rs:232 registry_images_per_sample -> None / Some(0/1/-1) (MISSED).
     // C#: BenchmarkModels ImagesPerSampleLookup + BenchmarkWorkloadRunner.ImagesPerSample.
     use pr_bench::workload_runner::registry_images_per_sample;
     let profile = profiles::find("fast-sequential").unwrap();
@@ -357,7 +349,6 @@ fn registry_sample_count_uses_case_insensitive_profile_and_unknown_none() {
 
 #[test]
 fn cache_guard_requires_owned_or_empty_directory_and_checks_protection_first() {
-    // NEW: tool_path_guard.rs:125-138 ensure_cache_directory body / && / ! mutants.
     // C#: ToolPathGuard.EnsureCacheDirectory; all protected roots here are TempRoot fixtures.
     use pr_bench::cli::tool_path_guard::{CACHE_MARKER, ensure_cache_directory};
     let root = TempRoot::new("w7-cache-guard");

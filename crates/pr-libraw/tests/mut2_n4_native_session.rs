@@ -1,8 +1,6 @@
-//! N4 (2026-11-05): native killers for the `NativeSession` forwarding glue of `pr_libraw::decoder`
-//! (`decoder.rs` 1088..=1153: the setters, `try_set_use_camera_wb`, `raw_width`, `raw_height`, `decoder_name`, `raw_structure`).
-//! Each test drives the REAL pinned `libraw.dll` through the `LibRawApi` / `LibRawSession` seam on a synthetic DNG written by
-//! `tools/dev/make-synthetic-raw.py` (no camera corpus, no golden file) and compares one session setting against another, so a
-//! forwarding method that does nothing (or returns a constant) is seen. `#[ignore]`d: they need `libraw.dll` and `python`.
+//! Native killers for the `NativeSession` forwarding glue of `pr_libraw::decoder`: each test drives the real pinned `libraw.dll`
+//! on a synthetic DNG (`tools/dev/make-synthetic-raw.py`) and compares one session setting against another.
+//! `#[ignore]`d: needs `libraw.dll` and `python`.
 
 use std::ffi::OsStr;
 use std::path::PathBuf;
@@ -122,8 +120,7 @@ fn session_set_no_auto_bright_reaches_libraw() {
     assert_ne!(off.data, on.data, "no_auto_bright 0 and 1 must render differently");
 }
 
-/// `try_set_use_camera_wb -> bool`: on the pinned runtime the write happens and says so. (The `-> true` mutant is killed by
-/// the closed-gate test below, P-399.)
+/// `try_set_use_camera_wb -> bool`: on the pinned runtime the write happens and says so.
 #[test]
 #[ignore = "native: needs libraw.dll and python"]
 fn session_try_set_use_camera_wb_is_written_on_the_pinned_runtime() {
@@ -132,7 +129,7 @@ fn session_try_set_use_camera_wb_is_written_on_the_pinned_runtime() {
     assert!(session.try_set_use_camera_wb(1, 8, 1));
 }
 
-/// `try_set_use_camera_wb -> true` (P-399): with the version gate forced to "not pinned" (test-only seam
+/// `try_set_use_camera_wb -> true`: with the version gate forced to "not pinned" (test-only seam
 /// `NativeLibRaw::init_with_version_gate`, one real 0.22.2 DLL) the session must refuse the raw write and say `false`.
 #[test]
 #[ignore = "native: needs libraw.dll"]

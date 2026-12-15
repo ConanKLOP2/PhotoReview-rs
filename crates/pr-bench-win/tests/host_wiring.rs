@@ -1,4 +1,4 @@
-//! `WindowsEngineHost` wiring (ST-BENCH-HOST). No benchmark is run and no real Recycle Bin is touched: the "real bin" is a
+//! `WindowsEngineHost` wiring. No benchmark is run and no real Recycle Bin is touched: the "real bin" is a
 //! fake that records calls, and the default deleter only removes a temp copy inside a `TempRoot`.
 
 use std::io;

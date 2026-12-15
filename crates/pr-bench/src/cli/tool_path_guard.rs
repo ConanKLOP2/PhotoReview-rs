@@ -2,7 +2,7 @@
 //!
 //! Port of `tools/PhotoReview.Benchmark.Cli/ToolPathGuard.cs` (C# baseline d92d6aae, 107 lines). Paths are compared after
 //! resolving existing symlinks/junctions (`FileSystem::resolve_real_path`), so a junction that points into the photo folder
-//! cannot hide a write target from a lexical prefix test (T-B-03, T-B-13). Violations are `InvalidOperationException`
+//! cannot hide a write target from a lexical prefix test. Violations are `InvalidOperationException`
 //! (`ToolError::invalid_operation`), which every mode maps to exit code 2.
 
 use std::io::ErrorKind;
@@ -182,7 +182,7 @@ pub fn claim_cache_directory(cache_dir: &str) -> Result<(), ToolError> {
     Ok(())
 }
 
-/// Writes a report file without ever writing THROUGH its final path (R13): the text goes to a sibling temp file
+/// Writes a report file without ever writing THROUGH its final path: the text goes to a sibling temp file
 /// `{full}.{first 8 of guid N}.tmp`, which then replaces the leaf (`std::fs::rename` over an existing file; a leaf that is a
 /// symlink or hard link to a photo is replaced by a regular file and the photo's bytes stay untouched). UTF-8, no BOM, text
 /// written as given (no newline conversion). The temp file is deleted when it still exists after a failure.
@@ -238,7 +238,7 @@ pub(crate) fn map_write_error(error: &std::io::Error, path: &str) -> ToolError {
 
 /// `File.Move(temp, full, overwrite: true)`.
 ///
-/// Windows only by design (owner decision 2026-11-10, P-393): the up-front refusal emulates `MoveFileEx` access-denied semantics
+/// Windows only by design: the up-front refusal emulates `MoveFileEx` access-denied semantics
 /// with Win32 attributes and share modes. Other targets have no such twin (the former `cfg(not(windows))` copy was never run and is
 /// removed); there a plain `rename` decides, which is not .NET behaviour, so non-Windows is not a supported platform of this tool.
 fn replace_leaf(temp: &str, full: &str) -> Result<(), ToolError> {

@@ -1,4 +1,4 @@
-//! SYNTHETIC RAW evidence (2026-10-29, machine A, lane `synthetic-raw`). Rust rows of docs/PARITY.md cannot be proved with a
+//! SYNTHETIC RAW evidence. Rust rows of docs/PARITY.md cannot be proved with a
 //! camera corpus on a machine that has none, so `tools/dev/make-synthetic-raw.py` writes minimal valid DNG files (16 bit
 //! uncompressed RGGB CFA, optional baseline JPEG preview) and these tests push them through the repo's own readers.
 //!

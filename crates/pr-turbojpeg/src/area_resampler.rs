@@ -1,10 +1,5 @@
-//! Port of `PhotoReview.Imaging.TurboJpeg/PixelAreaResampler.cs` (C# baseline d92d6aae): the final shrink of a
-//! DCT-scaled JPEG (WP-05). Exact area averaging of a `Bgr32` [`PixelBuffer`] in pure integer arithmetic: every output
-//! channel is the correctly rounded mean of the source area it covers, so the result is deterministic and needs no WIC.
-//! It only ever shrinks (an axis that would grow keeps the source size).
-//!
-//! No `unsafe`, no native dependency: this file is plain safe Rust inside the FFI crate (the FFI itself is W5-13).
-//!
+//! Port of `PhotoReview.Imaging.TurboJpeg/PixelAreaResampler.cs` (C# baseline d92d6aae): the final shrink of a DCT-scaled JPEG.
+//! Exact area averaging of a `Bgr32` [`PixelBuffer`] in pure integer arithmetic (every output channel is the correctly rounded mean of its source area); it only ever shrinks. Safe Rust, no native dependency.
 //! PARITY: I-02 / Q-DEC-TURBOJPEG (fine scale after the DCT scale), INV-1 (the result is a NEW buffer with a new `id`).
 
 use std::fmt;

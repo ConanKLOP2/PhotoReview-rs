@@ -1,4 +1,4 @@
-﻿//! Port tests for `pr_perf::stats` (unit W1-17). C# baseline e441d67a: `src/PhotoReview.PerfAnalysis/PerfAnalyzeStats.cs`.
+﻿//! Port tests for `pr_perf::stats` (C# baseline e441d67a: `src/PhotoReview.PerfAnalysis/PerfAnalyzeStats.cs`).
 //! Every test names the C# test it ports in a `// C#:` comment. The golden test replays every `perf-stats` case.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -682,7 +682,7 @@ fn golden_perf_stats_all_cases() {
     );
 }
 
-// W1-17 round-2 additions: mutant killers, JSON depth limit, accepted divergences
+// JSON depth limit and accepted divergences
 
 fn load_side_files(session: Option<&[u8]>, process: Option<&[u8]>) -> RunFileMeta {
     let root = TempRoot::new("side-files");
@@ -760,8 +760,8 @@ fn json_deeper_than_64_is_ignored_like_json_document_max_depth() {
     assert_eq!(load_side_files(None, Some(deep_p.as_bytes())).gc_time_percent, None);
 }
 
-// DIVERGENCE (README D5): a UTF-16 (BOM FF FE) session.json is decoded by C# `File.ReadAllText`, but the Rust port
-// reads UTF-8 only (`csv::decode_bytes`, owned by W1-16), so the file is not parseable and is ignored.
+// DIVERGENCE : a UTF-16 (BOM FF FE) session.json is decoded by C# `File.ReadAllText`, but the Rust port
+// reads UTF-8 only (`csv::decode_bytes`, owned by the csv module), so the file is not parseable and is ignored.
 #[test]
 fn divergence_utf16_bom_side_file_is_ignored() {
     let mut bytes = vec![0xFF, 0xFE];
@@ -771,7 +771,7 @@ fn divergence_utf16_bom_side_file_is_ignored() {
     assert_eq!(load_side_files(Some(&bytes), None).scenario, "unknown");
 }
 
-// DIVERGENCE (README D5): `"preloadWorkers":-0` is Some(0) in C# (`TryGetInt32`); serde_json reads the token as a
+// DIVERGENCE : `"preloadWorkers":-0` is Some(0) in C# (`TryGetInt32`); serde_json reads the token as a
 // float, so the Rust port falls through to the env lookup / header fallback and leaves workers unset.
 #[test]
 fn divergence_negative_zero_preload_workers() {
@@ -779,7 +779,7 @@ fn divergence_negative_zero_preload_workers() {
     assert_eq!(meta.preload_workers, None);
 }
 
-// DIVERGENCE (README D5): `1e400` is +Infinity in C# (`TryGetDouble`); serde_json rejects the whole document, so the
+// DIVERGENCE : `1e400` is +Infinity in C# (`TryGetDouble`); serde_json rejects the whole document, so the
 // Rust port ignores the file (frameTimeP95Ms in the same file is lost too).
 #[test]
 fn divergence_overflowing_number_token_rejects_the_file() {

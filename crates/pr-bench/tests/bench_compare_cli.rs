@@ -1,4 +1,4 @@
-//! New W10-B1/B3 process tests: synthetic JSON only, no engine or timing measurements.
+//! New process tests: synthetic JSON only, no engine or timing measurements.
 use pr_test_support::TempRoot;
 use serde_json::{Value, json};
 use std::{

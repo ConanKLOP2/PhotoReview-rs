@@ -1,16 +1,6 @@
-//! Port of `PhotoReview.Imaging.LibRaw/LibRawAvailability.cs` (C# baseline d92d6aae).
-//!
-//! Decides once per process whether the pinned native LibRaw runtime (`libraw.dll`, 0.22.x) can be used, BEFORE the LibRaw
-//! decoder and the preview fallback are registered:
-//!
-//! * [`probe`]: the cached, process-wide answer (`LibRawAvailability.Probe(out reason)`); never panics, never errors out.
-//! * [`probe_with`] / [`probe_loaded_library`]: the injectable seams (`RunProbeCore` / `ProbeLoadedLibrary`); every unit test uses fakes.
-//! * [`is_exact_pinned_version`]: the stricter gate for raw struct writes (exactly 0.22.2), see [`check_exact_version`].
-//! * Pure version logic: [`try_parse_version`], [`check_version`], [`check_exact_version`], [`required_exports`].
-//!
-//! No `unsafe` in the logic: loading/freeing the library and resolving exports live in the `native` module (W5-15a). The only `unsafe`
-//! of the finished file is the two SAFETY-commented calls of the private `HandleLibrary` adapter (contract semantics 13) that implements
-//! [`LoadedLibrary`] over `native::LibraryHandle`. This file otherwise only sequences the steps and builds the reason texts.
+//! Port of `PhotoReview.Imaging.LibRaw/LibRawAvailability.cs` (C# baseline d92d6aae): decides once per process whether the pinned native LibRaw runtime (`libraw.dll`, 0.22.x) can be used.
+//! [`probe`] is the cached answer; [`probe_with`] / [`probe_loaded_library`] are the injectable seams (tests use fakes); [`is_exact_pinned_version`] gates raw struct writes (exactly 0.22.2).
+//! No `unsafe` in the logic: the only `unsafe` is the two SAFETY-commented calls of the private `HandleLibrary` adapter over `native::LibraryHandle`.
 
 use std::error::Error;
 use std::sync::OnceLock;
@@ -89,10 +79,6 @@ pub trait LoadedLibrary {
 
 /// `LibRawAvailability.Probe(out reason)`: whether the LibRaw backend can be used. Runs the real probe once per process (static
 /// [`ProbeCache`]) and returns the cached outcome afterwards, even if the DLL appears or disappears later.
-///
-/// Real wiring (W5-15a names, contract semantics 13): `guard_probe(native::LIBRARY_NAME, || Ok(probe_with(native::LIBRARY_NAME,
-/// || native::LibraryHandle::load_next_to_exe(native::LIBRARY_NAME).ok(), drop, |h| probe_loaded_library(&HandleLibrary(h), native::LIBRARY_NAME))))`,
-/// where `HandleLibrary` is a private adapter implementing [`LoadedLibrary`] over `&native::LibraryHandle`.
 pub fn probe() -> &'static ProbeOutcome {
     static PROBE: ProbeCache = ProbeCache::new();
     PROBE.get_or_run(|| {
@@ -195,7 +181,7 @@ pub fn probe_loaded_library(lib: &dyn LoadedLibrary, display_name: &str) -> Prob
     }
 }
 
-/// [`LoadedLibrary`] over a real `native::LibraryHandle` (contract semantics 13). The caller owns (and frees) the handle.
+/// [`LoadedLibrary`] over a real `native::LibraryHandle`. The caller owns (and frees) the handle.
 struct HandleLibrary<'a>(&'a native::LibraryHandle);
 
 impl LoadedLibrary for HandleLibrary<'_> {
@@ -223,7 +209,7 @@ impl LoadedLibrary for HandleLibrary<'_> {
 }
 
 /// `RequiredExports`: every entry point of `LibRawNativeMethods.EntryPoints` plus `libraw_version`, de-duplicated, ordinal-sorted
-/// (23 names today). Built once (static `OnceLock`) from `native::ENTRY_POINTS` (W5-15a) with [`build_required_exports`].
+/// (23 names today). Built once (static `OnceLock`) from `native::ENTRY_POINTS` with [`build_required_exports`].
 pub fn required_exports() -> &'static [&'static str] {
     static EXPORTS: OnceLock<Vec<&'static str>> = OnceLock::new();
     EXPORTS.get_or_init(|| build_required_exports(&native::ENTRY_POINTS))
@@ -306,7 +292,7 @@ pub fn compute_exact_version(
     }
 }
 
-/// `IsExactPinnedVersion`: cached [`compute_exact_version`] over the real probe and `native::version_string` (W5-15a). Gate for the
+/// `IsExactPinnedVersion`: cached [`compute_exact_version`] over the real probe and `native::version_string`. Gate for the
 /// raw white-balance struct write: it is only allowed on exactly 0.22.2. Static `OnceLock<bool>`.
 pub fn is_exact_pinned_version() -> bool {
     static EXACT: OnceLock<bool> = OnceLock::new();

@@ -1,8 +1,8 @@
 //! Port of `PhotoReview.Benchmarking/BenchmarkMetrics.cs` (C# baseline d92d6aae, 54 lines): subtracting a baseline
 //! `ReviewMetricsSnapshot` from a later one (the benchmark engine uses it to drop the warm-up iterations).
 //!
-//! Unit W7-01b. Contract: `contracts/W7-01b.md`. `BenchmarkStatistics.Percentile` is NOT here: it is already ported
-//! (`pr_core::diagnostics::bench_stats::percentile`, W1-15).
+//! `BenchmarkStatistics.Percentile` is NOT here: it is already ported
+//! (`pr_core::diagnostics::bench_stats::percentile`).
 
 use std::collections::HashMap;
 use std::fmt;

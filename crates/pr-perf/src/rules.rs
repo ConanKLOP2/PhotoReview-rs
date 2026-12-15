@@ -7,7 +7,7 @@
 //! evidence strings are where they matter most: [`fmt_fixed`] (`{v:F1}` / `{v:F2}`) and [`fmt_double`] (`{v}`,
 //! i.e. `double.ToString()` under the invariant culture, which is also what System.Text.Json writes).
 //!
-//! Unit W1-18. Contract: contracts/W1-18.md. Depends on `crate::csv` (PerfError) and `crate::nav`.
+//! Depends on `crate::csv` (PerfError) and `crate::nav`.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;

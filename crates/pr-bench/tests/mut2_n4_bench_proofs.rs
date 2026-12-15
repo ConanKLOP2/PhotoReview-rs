@@ -1,10 +1,6 @@
-//! N4 (2026-11-05): run-based equivalence proofs for the six `tool_path_guard.rs` survivors of the whole-file mutation run
-//! (226:9, 276:62 `|` -> `&` and `|` -> `^`, 299:5 twice, 299:76). Hand-written, no golden file, no sleep.
-//!
-//! The Windows tests pass on the original and under the mutants they name; that is the proof (the visible result is the same on
-//! the whole domain of the difference). 299:5 and 299:76 are in the `#[cfg(not(windows))]` body of `leaf_refuses_replacement`:
-//! they are not compiled into this Windows test binary at all, so no test on Windows can tell them apart and no run on
-//! Windows can prove them; they stay OPEN until a run on a non-Windows target.
+//! Run-based equivalence proofs for six `tool_path_guard.rs` mutation survivors (226:9, 276:62, 299:5 twice, 299:76).
+//! The Windows tests pass on the original and under the mutants they name. 299:5 and 299:76 are in the `#[cfg(not(windows))]`
+//! body of `leaf_refuses_replacement`, not compiled here, so they stay OPEN until a non-Windows run.
 
 #![cfg(windows)]
 

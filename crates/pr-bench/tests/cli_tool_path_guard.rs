@@ -2,7 +2,7 @@
 //! `BenchmarkCliJunctionTests.cs` (`Native`), `BenchmarkCliReportWriteTests.cs` (`Native` R13 and R30) and the golden checks
 //! over `tests/golden/cli-tool-path-guard.json` (inputs in `tests/golden-inputs/cli-tool-path-guard.json`; oracle `oracle/W7-03d.cs`).
 //!
-//! Port of `tools/PhotoReview.Benchmark.Cli/ToolPathGuard.cs` (C# baseline d92d6aae). Unit W7-03d, contract `contracts/W7-03d.md`.
+//! Port of `tools/PhotoReview.Benchmark.Cli/ToolPathGuard.cs` (C# baseline d92d6aae).
 //!
 //! Porting notes: the C# tests call `PerfSession.ValidatePaths`; here the same trees are checked against
 //! `ensure_cache_directory` with the photo folder, the output directory and both app data folders as the protected set.
@@ -77,7 +77,7 @@ fn make_junction(link: &Path, target: &Path) {
     );
 }
 
-// C#: BenchmarkCliHardeningTests.CacheDir_OverlappingThePhotoFolder_IsRefused (T-B-05)
+// C#: BenchmarkCliHardeningTests.CacheDir_OverlappingThePhotoFolder_IsRefused
 #[test]
 fn cache_dir_overlapping_the_photo_folder_is_refused() {
     let root = TempRoot::new("cli-cache-photo");
@@ -104,7 +104,7 @@ fn cache_dir_overlapping_the_photo_folder_is_refused() {
     assert!(exported.exists());
 }
 
-// C#: BenchmarkCliHardeningTests.CacheDir_OverlappingOutDirOrAppData_IsRefused (T-B-05)
+// C#: BenchmarkCliHardeningTests.CacheDir_OverlappingOutDirOrAppData_IsRefused
 #[test]
 fn cache_dir_overlapping_out_dir_or_app_data_is_refused() {
     let root = TempRoot::new("cli-cache-out");
@@ -137,7 +137,7 @@ fn cache_dir_overlapping_out_dir_or_app_data_is_refused() {
     );
 }
 
-// C#: BenchmarkCliHardeningTests.CacheDir_NeedsToBeEmptyOrMarked (T-B-05)
+// C#: BenchmarkCliHardeningTests.CacheDir_NeedsToBeEmptyOrMarked
 #[test]
 fn cache_dir_needs_to_be_empty_or_marked() {
     let root = TempRoot::new("cli-cache-marker");
@@ -163,7 +163,7 @@ fn cache_dir_needs_to_be_empty_or_marked() {
     assert!(Path::new(&owned).join(CACHE_MARKER).exists());
 }
 
-// C#: BenchmarkCliHardeningTests.OutputDirectoryGuard_EqualInsideAncestor (T-B-03)
+// C#: BenchmarkCliHardeningTests.OutputDirectoryGuard_EqualInsideAncestor
 #[test]
 fn output_directory_guard_equal_inside_ancestor() {
     let root = TempRoot::new("cli-guard-equal");
@@ -208,7 +208,7 @@ fn output_directory_guard_equal_inside_ancestor() {
     assert!(!overlaps(&fs(), &sibling, &photos).expect("overlaps"));
 }
 
-// C#: BenchmarkCliHardeningTests.ResolveReportDirectory_Overlapping_IsRefused (T-B-03; `BenchmarkCliArguments.ResolveReportDirectory`)
+// C#: BenchmarkCliHardeningTests.ResolveReportDirectory_Overlapping_IsRefused (`BenchmarkCliArguments.ResolveReportDirectory`)
 #[test]
 fn resolve_report_directory_overlapping_is_refused() {
     let root = TempRoot::new("cli-batch-report-dir");
@@ -244,7 +244,7 @@ fn resolve_report_directory_overlapping_is_refused() {
     );
 }
 
-// C#: BenchmarkCliJunctionTests.OutDirJunctionIntoThePhotoFolder_IsRefused (T-B-13, Native; guard half only)
+// C#: BenchmarkCliJunctionTests.OutDirJunctionIntoThePhotoFolder_IsRefused (Native; guard half only)
 #[test]
 #[ignore = "native: junction"]
 fn out_dir_junction_into_the_photo_folder_is_refused() {
@@ -273,7 +273,7 @@ fn out_dir_junction_into_the_photo_folder_is_refused() {
     );
 }
 
-// C#: BenchmarkCliReportWriteTests.HardLinkedReportPath_DoesNotOverwriteThePhoto (R13, Native)
+// C#: BenchmarkCliReportWriteTests.HardLinkedReportPath_DoesNotOverwriteThePhoto (Native)
 #[test]
 #[ignore = "native: hard link"]
 fn hard_linked_report_path_does_not_overwrite_the_photo() {
@@ -293,7 +293,7 @@ fn hard_linked_report_path_does_not_overwrite_the_photo() {
     assert_eq!(std::fs::read_to_string(&report).expect("read report"), "report text");
 }
 
-// C#: BenchmarkCliReportWriteTests.SymlinkedReportPath_DoesNotOverwriteThePhoto (R13, Native; skipped without symlink privilege)
+// C#: BenchmarkCliReportWriteTests.SymlinkedReportPath_DoesNotOverwriteThePhoto (Native; skipped without symlink privilege)
 #[test]
 #[ignore = "native: symlink"]
 fn symlinked_report_path_does_not_overwrite_the_photo() {
@@ -323,7 +323,7 @@ fn symlinked_report_path_does_not_overwrite_the_photo() {
     );
 }
 
-// C#: BenchmarkCliReportWriteTests.DefaultReportDirectories_AreUnique (R30; not Native: a temp folder and the real environment)
+// C#: BenchmarkCliReportWriteTests.DefaultReportDirectories_AreUnique (not Native: a temp folder and the real environment)
 #[test]
 fn default_report_directories_are_unique() {
     let root = TempRoot::new("cli-default-unique");

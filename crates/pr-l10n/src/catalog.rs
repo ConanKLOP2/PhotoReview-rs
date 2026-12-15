@@ -1,10 +1,6 @@
-//! Port of `PhotoReview.Core/Localization/LanguageCatalog.cs` (C# baseline d92d6aae, 213 lines): one translation file,
-//! parsed but not yet validated against English. Translation files are untrusted: [`LanguageCatalog::try_parse`]
-//! never panics and reports every problem as a warning string.
-//!
-//! The JSON layer is hand-written here (NOT `serde_json`): `System.Text.Json` with `CommentHandling.Skip` and
-//! `AllowTrailingCommas`, maximum depth 64, duplicate names kept in order, strings materialised lazily (a lone
-//! surrogate escape is only an error when the text is actually read). Contract: `contracts/W2-04.md`.
+//! Port of `PhotoReview.Core/Localization/LanguageCatalog.cs` (C# baseline d92d6aae, 213 lines): one translation file, parsed but not yet
+//! validated against English. Files are untrusted: [`LanguageCatalog::try_parse`] never panics and reports every problem as a warning.
+//! The JSON layer is hand-written (NOT `serde_json`) to mirror `System.Text.Json` (comments skipped, trailing commas, depth 64, lazy strings). Contract: `contracts/W2-04.md`.
 
 use std::collections::HashMap;
 

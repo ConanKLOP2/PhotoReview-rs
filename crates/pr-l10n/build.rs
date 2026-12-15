@@ -1,8 +1,6 @@
 //! Build script of `pr-l10n`: generates `keys` (one constant per English catalog key) and `tr` (one typed accessor per
 //! key or plural group) from `assets/languages/en.json` (C# `PhotoReview.Localization.Generator`, ADR 0006).
-//!
-//! The analysis lives in `build/keygen.rs`, shared with `tests/key_generator.rs`. A diagnostic (PRLOC001..007) fails the
-//! build: every PRLOC is an error in C# too.
+//! The analysis lives in `build/keygen.rs` (also compiled by `tests/key_generator.rs`); a PRLOC diagnostic fails the build.
 
 // The tests compile the same file and use more of it than the build script does.
 #[allow(dead_code)]

@@ -4,14 +4,13 @@
 //! over `tests/golden/{bench-random, bench-select-indices, bench-images-per-sample, bench-prepare-edge}.json`
 //! (oracle `oracle/W7-03c.cs`).
 //!
-//! Port of `PhotoReview.Benchmarking/BenchmarkWorkloadRunner.cs` (C# baseline d92d6aae). Unit W7-03c, contract
-//! `contracts/W7-03c.md`.
+//! Port of `PhotoReview.Benchmarking/BenchmarkWorkloadRunner.cs` (C# baseline d92d6aae).
 //!
 //! Documented skips (not ported here, C# names kept in the report):
-//! - `BenchmarkStatisticsEdgeTests`: `EffectiveImagesPerSample_IsAtLeastOne`, the ranking and phase-result tests (W7-01).
-//! - `BenchmarkTrustTests`: the decoder-bench, executor-window, profile-scope and wait-idle tests (W7-01, W7-03b, W7-03d).
-//! - `BenchmarkEngineTimingTests`: the `RunPreparedAsync_*` tests (W7-03a).
-//! - `BenchmarkWorkloadRunnerTests.WarmNextWorkloadRecordsPreloadHitAfterWarming`: exercises only the executor (W7-03b).
+//! - `BenchmarkStatisticsEdgeTests`: `EffectiveImagesPerSample_IsAtLeastOne`, the ranking and phase-result tests.
+//! - `BenchmarkTrustTests`: the decoder-bench, executor-window, profile-scope and wait-idle tests.
+//! - `BenchmarkEngineTimingTests`: the `RunPreparedAsync_*` tests.
+//! - `BenchmarkWorkloadRunnerTests.WarmNextWorkloadRecordsPreloadHitAfterWarming`: exercises only the executor.
 //!
 //! File-action tests use the fake decoder of `crates/pr-imaging/tests/support/preview_service.rs` (contract, open
 //! question 5) and a recording bin that only ever removes the scratch file it is handed. The real Recycle Bin is never used.
@@ -49,7 +48,7 @@ use preview_service::{Failure, FakeDecoder, FakePayloadCodec, PixelsCodec, Scrip
 
 // Helpers
 
-/// Physical RAM handed to the executor (32 GiB, the same fixed value the W4-14 service tests use).
+/// Physical RAM handed to the executor (32 GiB, the same fixed value the service tests use).
 const PHYSICAL_MEMORY_BYTES: i64 = 32 * 1024 * 1024 * 1024;
 
 /// The registry profile with this exact id, or, for an id the registry does not know, the first registry profile with
@@ -65,7 +64,7 @@ fn profile_for_id(id: &str) -> BenchmarkProfile {
     }
 }
 
-/// The executor's profile type is `models::BenchmarkProfile` (W7-03b wired it), so the conversion is a clone.
+/// The executor's profile type is `models::BenchmarkProfile`, so the conversion is a clone.
 fn executor_profile(profile: &BenchmarkProfile) -> ExecutorProfile {
     profile.clone()
 }
@@ -1184,7 +1183,7 @@ fn file_action_op_maps_ids_and_interleaving() {
     }
 }
 
-// W7 repair: verification of BenchmarkWorkloadRunner.PrepareIterationAsync branches that no C# test pins (written from
+// Verification of BenchmarkWorkloadRunner.PrepareIterationAsync branches that no C# test pins (written from
 // the C# source, no C# twin)
 
 struct Rig {

@@ -1,6 +1,5 @@
-//! MUT3 (2026-11-06), task P2: run proofs for the `tool_path_guard.rs` survivors N4 left open (226:9, 276:62 `|` -> `&`).
-//! Windows only (the file is `#[cfg(windows)]` in the sense that every test needs Win32 error codes and attributes). Hand-written,
-//! no golden file, no sleep. 299:5 (twice) and 299:76 sit in a `#[cfg(not(windows))]` body that this binary cannot compile.
+//! Run proofs for the `tool_path_guard.rs` survivors 226:9 and 276:62 `|` -> `&`. Windows only (Win32 error codes and attributes).
+//! 299:5 (twice) and 299:76 sit in a `#[cfg(not(windows))]` body that this binary cannot compile.
 
 #![cfg(windows)]
 
@@ -19,13 +18,9 @@ fn win32_error_3_is_the_not_found_kind() {
 
 /// decoder-free proof for tool_path_guard.rs:226:9 `delete match arm Some(ERROR_PATH_NOT_FOUND)` in `map_write_error`.
 ///
-/// The deleted arm and the fallback arm that takes over for code 3 are the same call, `ToolError::from_io(error, path,
-/// "DirectoryNotFoundException")`, with the same arguments; the fallback is reached for code 3 because std classifies it as
-/// `NotFound` (test above) and the fallback maps `NotFound` to `DirectoryNotFoundException`. The divergent set is therefore the
-/// single error value `Os(3)` and the free variable is the path string, which both versions hand over unchanged.
-/// Run here through the real writer for the path shapes that produce code 3: one missing folder, several missing levels, a
-/// relative path, a path with spaces and non-ASCII letters, a very long folder name, and a drive-relative root that does not
-/// exist. Every one reports the .NET type and the text built from the temp file name.
+/// The deleted arm and the fallback (`NotFound`, see the test above) are the same `ToolError::from_io` call, so the visible
+/// error is identical. Run through the real writer for the path shapes that produce code 3 (missing folder, several levels,
+/// relative, spaces and non-ASCII, very long, missing drive-relative root).
 #[test]
 fn every_missing_parent_shape_gives_the_directory_not_found_error_with_its_own_path() {
     let root = TempRoot::new("mut3-pathnotfound");
@@ -64,11 +59,9 @@ fn attrib(path: &std::path::Path, flags: &[&str]) {
 }
 
 /// tool_path_guard.rs:276:62 `FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_DIRECTORY` -> `&` (mask 0: the up-front refusal never fires
-/// and `rename` decides). The refusal exists for leaves that `rename` would otherwise replace; the divergent set is every leaf whose
-/// attributes contain READONLY or DIRECTORY. The attribute lattice of those leaves is run here: {file, directory, non-empty directory,
-/// directory junction} x {plain, READONLY} x {plain, HIDDEN} x {plain, SYSTEM}, plus a READONLY file. Every directory-like or
-/// READONLY leaf must be refused with the path-less access-denied error and keep its content; every other leaf is replaced. The same
-/// outcome table must come out under the mutant.
+/// and `rename` decides). Runs the attribute lattice {file, directory, non-empty directory, junction} x {plain, READONLY} x
+/// {plain, HIDDEN} x {plain, SYSTEM}, plus a READONLY file: directory-like or READONLY leaves are refused with the path-less
+/// access-denied error and keep their content, every other leaf is replaced.
 #[test]
 #[allow(clippy::permissions_set_readonly_false)]
 fn the_attribute_lattice_of_replaced_leaves_gets_the_same_verdict() {

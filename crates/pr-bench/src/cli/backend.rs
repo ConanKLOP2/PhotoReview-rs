@@ -2,7 +2,7 @@
 //!
 //! The C# `Program.cs` calls `BenchmarkProfiles`, `BenchmarkImageExecutor`, `BenchmarkProfileScope`,
 //! `BenchmarkWorkloadRunner.RunProfileAsync` and the `BenchmarkReport`/`BenchmarkBatchSummary` JSON writers directly.
-//! In Rust those live in W7-01, W7-02 and W7-03a..c; this seam keeps the CLI testable without them (tests use a fake
+//! In Rust those live in the engine crate modules; this seam keeps the CLI testable without them (tests use a fake
 //! backend) and makes the wiring a single adapter (`EngineBackend`).
 
 use std::fmt;
@@ -201,7 +201,7 @@ pub trait BenchmarkBackend: ProfileCatalog {
     /// `new BenchmarkBatchSummary(manifest, reports, outcomes).ToJson()`.
     fn batch_summary_json(&self, dataset: &DatasetManifest) -> Result<String, ToolError>;
 
-    /// The other modes of the C# project (not W7-03d). Default: they are not part of this build.
+    /// The other modes of the C# project. Default: they are not part of this build.
     fn run_other_mode(&mut self, _mode: CliMode, _args: &[String], _out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         write_line(err, &format!("{}: mode not available in this build", super::TOOL_NAME));
         2

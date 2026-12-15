@@ -1,16 +1,6 @@
-//! Port of `PhotoReview.Core/Localization/Localizer.cs` (156 lines), `BuiltInCatalog.cs` (26 lines) and the
-//! `CreatePseudo` / `CreateShowKeys` plumbing of `TranslatorModes.cs` (63 lines), C# baseline d92d6aae.
-//!
-//! [`Localizer`] is the immutable merged view of one UI language. Lookup order per key: user file, shipped file,
-//! built-in English, the key itself. The ambient instance ([`Localizer::current`], used by the generated `tr` API)
-//! is replaced atomically and announces the change ([`on_current_changed`]).
-//!
-//! Number formatting: C# formats numbers with the ambient `CurrentCulture` (Windows regional settings, not the UI
-//! language). Rust keeps that ambient value in [`number_culture`] / [`set_number_culture`]; `format_with` and
-//! `format_plural_with` take the culture explicitly. The shell sets it once at start-up from the Windows user locale
-//! (`ShellStartup::run`, P-489); other programs of the workspace keep it invariant.
-//!
-//! Contract: `contracts/W2-04.md`.
+//! Port of `PhotoReview.Core/Localization/Localizer.cs`, `BuiltInCatalog.cs` and the `CreatePseudo` / `CreateShowKeys` plumbing of `TranslatorModes.cs` (C# baseline d92d6aae).
+//! [`Localizer`] is the immutable merged view of one UI language (lookup: user file, shipped file, built-in English, the key itself); the ambient instance
+//! ([`Localizer::current`]) is replaced atomically and announces the change. Numbers use the ambient [`number_culture`] (Windows regional settings, not the UI language). Contract: `contracts/W2-04.md`.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -299,8 +289,8 @@ impl Drop for CurrentChangedSubscription {
     }
 }
 
-/// How many [`on_current_changed`] handlers are registered right now (C# `CurrentChanged.GetInvocationList().Length`, which the C# integration test reads by reflection): lets a whole-shell
-/// test prove that closing the window unsubscribes it (W8-20b `Close_UnsubscribesTheOverlayFromTheStaticLocalizerEvent`).
+/// How many [`on_current_changed`] handlers are registered right now (C# `CurrentChanged.GetInvocationList().Length`): lets a shell
+/// test prove that closing the window unsubscribes it.
 pub fn current_changed_handler_count() -> usize {
     HANDLERS.lock().unwrap_or_else(PoisonError::into_inner).len()
 }
@@ -318,7 +308,7 @@ pub fn on_current_changed(handler: impl Fn() + Send + Sync + 'static) -> Current
 static NUMBER_CULTURE: RwLock<Option<Arc<NumberCulture>>> = RwLock::new(None);
 
 /// The ambient number format (stands for C# `CultureInfo.CurrentCulture`, the user's regional settings); default
-/// invariant. Only [`set_number_culture`] changes it: the shell calls it once at start-up (`ShellStartup::run`, P-489),
+/// invariant. Only [`set_number_culture`] changes it: the shell calls it once at start-up (`ShellStartup::run`),
 /// and a later change of the Windows regional settings takes effect at the next start. For display only, never for
 /// files.
 pub fn number_culture() -> Arc<NumberCulture> {

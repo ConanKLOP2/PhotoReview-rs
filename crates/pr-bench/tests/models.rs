@@ -1,5 +1,4 @@
-﻿//! Port of `PhotoReview.Benchmarking/BenchmarkModels.cs` (C# baseline d92d6aae). Unit W7-01a,
-//! contract `contracts/W7-01a.md`.
+﻿//! Port of `PhotoReview.Benchmarking/BenchmarkModels.cs` (C# baseline d92d6aae).
 //!
 //! C# tests ported (each Rust test carries a `// C#:` comment): `tests/PhotoReview.Integration.Tests/
 //! BenchmarkStatisticsEdgeTests.cs` and `BenchmarkTrustTests.cs`. The four golden tests compare every case of
@@ -554,7 +553,7 @@ fn report_json_empty_phase_is_finite() {
 
 // ---- BenchmarkTrustTests ---------------------------------------------------------------------------------------
 
-// C#: BenchmarkTrustTests.Ranking_NormalizesByImagesPerSample (PERF-03)
+// C#: BenchmarkTrustTests.Ranking_NormalizesByImagesPerSample
 #[test]
 fn ranking_normalizes_by_images_per_sample() {
     // 8 images in 80 ms (10 ms/image) beats 1 image in 50 ms, although 80 > 50 raw.
@@ -570,8 +569,8 @@ fn ranking_normalizes_by_images_per_sample() {
     assert_eq!(ids, ["many", "one"]);
 }
 
-// C#: BenchmarkTrustTests.Ranking_DerivesImagesPerSampleFromProfile (PERF-03)
-// Until W7-01b and W7-03 merge, the registry lookup is this test-local closure: fast-sequential -> 8,
+// C#: BenchmarkTrustTests.Ranking_DerivesImagesPerSampleFromProfile
+// The registry lookup is this test-local closure: fast-sequential -> 8,
 // no-preload-baseline -> 1, anything else unknown.
 #[test]
 fn ranking_derives_images_per_sample_from_profile() {
@@ -777,7 +776,7 @@ fn bench_json_golden_matches_csharp() {
     }
 }
 
-// ---- repair round 1: mutation survivors ------------------------------------------------------------------------
+// ---- mutation survivors ------------------------------------------------------------------------
 
 #[test]
 fn rank_drops_phase_with_only_p95_nonfinite() {

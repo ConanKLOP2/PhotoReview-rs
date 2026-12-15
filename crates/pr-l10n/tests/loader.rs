@@ -614,7 +614,7 @@ fn same_code_files() -> FakeFileSystem {
 
 #[test]
 fn m10_loader_sorts_files_itself() {
-    // Mutation M10: the loader orders files (ordinal ignore case on the full path) itself and does not rely on the
+    // The loader orders files (ordinal ignore case on the full path) itself and does not rely on the
     // order the file system lists them in; two files with the same code resolve the same way either way.
     let sorted: Arc<dyn FileSystem> = Arc::new(same_code_files());
     let reversed: Arc<dyn FileSystem> = Arc::new(ReverseListFileSystem(same_code_files()));
@@ -629,8 +629,7 @@ fn m10_loader_sorts_files_itself() {
 
 #[test]
 fn discover_languages_default_native_name_order_folds_accents() {
-    // Differential finding vs C# CurrentCultureIgnoreCase: an accented initial sorts with its base letter
-    // (en, cs, de, es, zu); the ordinal comparer gave en, de, es, zu, cs.
+    // An accented initial sorts with its base letter (C# CurrentCultureIgnoreCase): en, cs, de, es, zu.
     let f = Fixture::new();
     f.add_simple(SHIPPED_DIR, "de.json", "de", "Deutsch", None);
     f.add_simple(SHIPPED_DIR, "cs.json", "cs", "\u{10C}e\u{161}tina", None);

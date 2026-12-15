@@ -1,11 +1,8 @@
-//! M5 killers (mutation close-out 2026-11-04) for `area_resampler.rs`. Hand-written, no golden file.
+//! Fail-fast tests for `area_resampler.rs`. Hand-written, no golden file.
 //!
-//! The file is named `a_m5_...` so that cargo runs it BEFORE the big `area_resampler` binary: a mutant of `build_area_weights` that
-//! makes the table explode (`87:21`, `hi = lo * sw`) otherwise only slows that binary down until the harness times out, and a timeout
-//! is not a kill. The table tests run on a worker thread awaited with `recv_timeout`, so a stuck or exploding loop fails the test.
-//!
-//! `impl Display for ResizeError` (42:9 `-> Ok(Default::default())`): the messages are the text of the .NET exceptions
-//! (`ArgumentException` / `ArgumentOutOfRangeException` from `PixelAreaResampler.Resize`), so they are compared whole.
+//! The file name sorts before `area_resampler` so cargo runs it first; the table tests run on a worker thread awaited with
+//! `recv_timeout`, so an exploding loop fails instead of timing out. `Display for ResizeError` is compared with the .NET
+//! exception texts (`PixelAreaResampler.Resize`).
 
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_turbojpeg::area_resampler::{AreaWeights, ResizeError, build_area_weights, resize};

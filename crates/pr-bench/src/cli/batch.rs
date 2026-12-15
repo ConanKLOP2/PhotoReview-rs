@@ -98,7 +98,7 @@ pub fn plan_dataset(all_files: &[String]) -> Result<DatasetPlan, ToolError> {
 }
 
 /// `$"DONE profile={id} status={status} p50={p50:F1}ms p95={p95:F1}ms max={max:F1}ms report={report_path}"`. `F1` uses
-/// `pr_perf::rules::fmt_fixed(v, 1)`-equivalent invariant text (see the contract: tie rounding and the Windows-locale question).
+/// `pr_perf::rules::fmt_fixed(v, 1)`-equivalent invariant text.
 pub fn format_done_line(profile_id: &str, phase: &PhaseSummary, report_path: &str) -> String {
     format!(
         "DONE profile={profile_id} status={} p50={}ms p95={}ms max={}ms report={report_path}",

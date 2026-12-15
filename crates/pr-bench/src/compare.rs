@@ -1,10 +1,10 @@
-//! Comparison of C# and Rust benchmark batch summaries (unit W10-B1, `contracts/W10-B1.md`, C# baseline d92d6aae).
+//! Comparison of C# and Rust benchmark batch summaries (C# baseline d92d6aae).
 //!
 //! Pure functions only. [`parse_summary`] reads a `BenchmarkBatchSummary` JSON text (BOM and CRLF tolerant, own tiny
-//! parser so `pr-bench` gets no new dependency); [`compare`] / [`compare_repeats`] apply the proposal D-W10BENCH-1:
+//! parser so `pr-bench` gets no new dependency); [`compare`] / [`compare_repeats`] apply this policy:
 //! median of the repeat-level statistics, `allowed = max(ratio * |B|, floor)`, strict-majority rule for Regression.
 //! C# has no such gate: `PerfComparer` (5 percent, 1 ms, 3 samples) only supplies the default vocabulary.
-//! Production timings are NOT produced here: they need the attended measurement (W10-B2).
+//! Production timings are NOT produced here: they need an attended measurement.
 
 use std::fmt;
 
@@ -64,7 +64,7 @@ pub struct DiagnosticMetric {
     pub value: String,
 }
 
-/// Comparison policy values. Defaults are the W10-B1 proposal.
+/// Comparison policy values. Defaults mirror the C# `PerfComparer` vocabulary.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Thresholds {
     /// Relative tolerance, default 5 percent.

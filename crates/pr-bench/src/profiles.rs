@@ -1,8 +1,8 @@
 //! Port of `PhotoReview.Benchmarking/BenchmarkProfiles.cs` (C# baseline d92d6aae, 60 lines): the registry of the 30
 //! built-in benchmark profiles plus `Find`, `Runnable` and `IsNotImplemented`.
 //!
-//! Unit W7-01b. Contract: `contracts/W7-01b.md`. The profile record itself (`BenchmarkProfile`, `BenchmarkWorkload`) is
-//! W7-01a's `crate::models`; this file only owns the data and the three lookups.
+//! The profile record itself (`BenchmarkProfile`, `BenchmarkWorkload`) is
+//! `crate::models`; this file only owns the data and the three lookups.
 //!
 //! The registry is built once (`OnceLock`) and handed out as `&'static` so `find` returns the same instance every time,
 //! as the C# static list does. Order is the C# list order and is observable (`--benchmark-all`, the Benchmark window).
@@ -406,7 +406,7 @@ fn build_all() -> Vec<BenchmarkProfile> {
     ]
 }
 
-/// C# `BenchmarkProfiles.All`: the 30 profiles, in the C# order (see the table in contracts/W7-01b.md).
+/// C# `BenchmarkProfiles.All`: the 30 profiles, in the C# order.
 pub fn all() -> &'static [BenchmarkProfile] {
     ALL.get_or_init(build_all).as_slice()
 }

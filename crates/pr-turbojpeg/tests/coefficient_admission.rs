@@ -1,5 +1,5 @@
-//! SECURITY-REVIEW-2026-12-03 media-1 (Rust-only hardening): the memory admission of a progressive or multi-scan JPEG
-//! counts libjpeg-turbo's full-size coefficient buffers, not only the DCT-scaled output. No `turbojpeg.dll`.
+//! Rust-only hardening: the memory admission of a progressive or multi-scan JPEG counts libjpeg-turbo's full-size
+//! coefficient buffers, not only the DCT-scaled output. No `turbojpeg.dll`.
 
 mod support;
 

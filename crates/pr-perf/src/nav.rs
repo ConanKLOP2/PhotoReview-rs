@@ -2,17 +2,14 @@
 //! one `perf-*.csv` into navigation records, preload/dispatcher/folder/startup aggregates.
 //!
 //! In C# the builder is the static class `PerfAnalyzeNavBuilder`; here its methods are the free functions
-//! [`build`] and [`classify_kind`]. Plan references in the C# comments ("plan muc 3", "D11 spec item 2") point at
-//! removed docs; the C# code is the spec.
-//!
-//! Unit W1-19. Contract: contracts/W1-19.md. Depends on `crate::csv` only.
+//! [`build`] and [`classify_kind`]. Plan references in the C# comments point at removed docs; the C# code is the spec.
 
 use indexmap::IndexMap;
 
 use crate::csv::{PerfCsvFile, PerfRow, parse_integer_i64};
 
 /// C# `KeyInputMatchWindowMs`: the nearest KeyInput on the same thread strictly at or before ShowStart's timestamp,
-/// within this many milliseconds (D11 spec item 2).
+/// within this many milliseconds.
 const KEY_INPUT_MATCH_WINDOW_MS: f64 = 500.0;
 
 /// One navigation (one `ShowImageAsync` token) reassembled from its perf events (C# `NavRecord`).
@@ -168,7 +165,7 @@ pub fn build(file: &PerfCsvFile) -> PerfFileAnalysis {
     let mut presented_global: Vec<&PerfRow> = Vec::new();
     let mut startup_anchor: Option<&PerfRow> = None;
 
-    // D06 driver note: DispatcherLongOp rows before the first ShowStart / Folder(start) are driver setup
+    // DispatcherLongOp rows before the first ShowStart / Folder(start) are driver setup
     // (the STA harness creating the window), not app UI-thread contention. Case-sensitive event and text matches.
     let first_relevant_qpc = file
         .rows

@@ -3,10 +3,7 @@
 //! `perf-*.csv` under a run directory, reads and groups them, evaluates the nine decision rules per group and writes
 //! `summary.md` + `summary.json` into the run directory.
 //!
-//! R0003: C# `Task<AnalysisResult> RunAsync(...)` is the blocking [`run`]; the CLI (W7, pr-bench) calls it on its
-//! own thread. `PerfAnalyze.IsBurstScenario` is [`is_burst_scenario`].
-//!
-//! Unit W1-21. Contract: contracts/W1-21.md. Depends on every other `pr-perf` module.
+//! The C# `Task<AnalysisResult> RunAsync(...)` is the blocking [`run`]. `PerfAnalyze.IsBurstScenario` is [`is_burst_scenario`].
 
 use std::cmp::Ordering;
 use std::fs;

@@ -1,4 +1,4 @@
-//! Port tests for `pr_libraw::decoder` (C# `PhotoReview.Imaging.LibRaw.LibRawDecoder`, baseline d92d6aae): the pure logic and the
+//! Port tests for `pr_libraw::decoder` (C# `PhotoReview.Imaging.LibRaw.LibRawDecoder`): the pure logic and the
 //! fake-backed decode pipeline. NO `libraw.dll` is loaded here; every native call goes through the scripted fakes in
 //! `support` (contract semantics 1: seams instead of P/Invoke).
 //!
@@ -427,7 +427,7 @@ fn admit_decode_unknown_size_marks_the_lease_worked_without_estimating() {
 }
 
 // C#: LibRawAdmissionSeamTests.AdmitDecode_ClassifiesByTheHandlesDecoderNameAndStructure (3 rows). The expected refusal is the
-// pure guard's own decision for the family classify() picks, so the test follows the W5-16b rules exactly.
+// pure guard's own decision for the family classify() picks, so the test follows the memory-guard rules exactly.
 #[test]
 fn admit_decode_classifies_by_the_handles_decoder_name_and_structure() {
     let rows: [(Option<&str>, Option<RawStructure>); 3] = [

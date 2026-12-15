@@ -3,9 +3,6 @@
 //! Covers the pure rows of `tests/PhotoReview.Imaging.Tests/Raw/LibRawDecodeMemoryTests.cs` and
 //! `LibRawGateAndGuardMutationGapTests.cs` (the 4 `DecodeMemoryGuard` tests of the latter), plus the golden twin over
 //! `tests/golden/libraw-memory-guard.json` (inputs: `tests/golden-inputs/libraw-memory-guard.json`).
-//!
-//! Not here (other owners): `HasHeadroom_ComparesTheEstimateWithTotalMinusLoad` (W4-07b), `TryReadRawStructure_*` and
-//! `LibRawRawStructureNativeTests` (W5-16a), `AdmitDecode_*` and the `FullDecodeGate` rows (W5-16a / W5-16c).
 
 use pr_imaging::memory_headroom::has_headroom;
 use pr_libraw::memory_guard::{
@@ -90,7 +87,7 @@ fn estimate_peak_bytes_raw_buffer_uses_the_sensor_size_not_the_output_size() {
 }
 
 // C#: LibRawDecodeMemoryTests.HasHeadroom_BayerHundredMegapixel_IsRefusedWithTwelveHundredMegabytesAndAllowedWithFifteenHundred
-// The Rust twin pins that the estimate and the W4-07b guard compose; the guard itself is W4-07b's test.
+// The Rust twin pins that the estimate and the memory guard compose.
 #[test]
 fn has_headroom_bayer_hundred_megapixel_is_refused_with_twelve_hundred_megabytes_and_allowed_with_fifteen_hundred() {
     let estimate = estimate_peak_bytes(WIDTH, HEIGHT, 1920, 1280, WIDTH, HEIGHT, RawBufferFamily::Bayer);
