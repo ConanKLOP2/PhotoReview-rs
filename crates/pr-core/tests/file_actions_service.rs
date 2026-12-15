@@ -721,7 +721,7 @@ fn execute_async_cancelled_copy_is_dismissed_only_while_the_source_is_untouched(
 }
 
 // C#: FileActionServiceSingleMutationGapTests.ExecuteAsync_CancelledCopyAndSourceCannotBeInspected_KeepsTheFailedRecoveryItemAndDoesNotThrow
-// Needs the P1 stat seam (P-12): a stat that fails makes the source uninspectable, so the entry is Failed, never Dismissed.
+// A stat that fails makes the source uninspectable, so the entry is Failed, never Dismissed.
 #[test]
 fn execute_async_cancelled_copy_and_source_cannot_be_inspected_keeps_the_failed_recovery_item_and_does_not_throw() {
     // Theory over the fault kinds (C# io / unauthorized / argument / notsupported / invalid).
@@ -949,7 +949,7 @@ fn execute_async_source_folder_with_nul_fails_with_the_dotnet_message() {
     assert!(!fx.file_exists(&journal_path()));
 }
 
-// INV-4 through the trait W3-05/W3-06 use: the forwarding impl takes, reports and releases the SAME gate.
+// INV-4 through the trait: the forwarding impl takes, reports and releases the SAME gate.
 #[test]
 fn file_action_gate_trait_forwards_to_the_one_gate() {
     use pr_core::file_actions::undo::FileActionGate;
@@ -965,7 +965,6 @@ fn file_action_gate_trait_forwards_to_the_one_gate() {
 }
 
 // Q-R8 (C# `LacksRecycleBin`, used by the App to ask for confirmation): true exactly when the path has no Recycle Bin.
-// Rust-only mutant killer (no C# test calls it directly in this unit's files).
 #[test]
 fn lacks_recycle_bin_is_true_only_where_there_is_no_bin() {
     let fx = Fixture::new();
@@ -1045,7 +1044,7 @@ fn permanent_delete_not_opted_in_is_refused_without_any_mutation() {
     assert!(fx.journal_lines().is_empty());
 }
 
-// Extra: pins the fault rig of pr-test-support (P-14, the C# FaultInjectionRig the four gap tests use). Mutations are
+// Extra: pins the fault rig of pr-test-support (the C# FaultInjectionRig the four gap tests use). Mutations are
 // counted from 1: the folder (1), the Prepared append (2), the move (3). A crash at the move kills the "process".
 #[test]
 fn fault_rig_arms_a_crash_on_the_move_and_marks_the_process_dead() {
@@ -1082,8 +1081,7 @@ fn faulty_service(fx: &Fixture, at: usize, kind: FaultKind) -> (Arc<FaultInjecti
     (rig, service)
 }
 
-// Verified by running.
-// G19 (BACKLOG): a Move to ANOTHER drive that fails halfway. No C# twin: the C# fault matrix
+// A Move to ANOTHER drive that fails halfway. No C# twin: the C# fault matrix
 // (FileActionFaultInjectionRecoveryTests / FaultInjectionFileSystem) covers it only through `FailPartial` inside its
 // matrices; this pins the single-action outcome. Mutations: mkdir (1, destination), mkdir (2, journal folder), Prepared append (3), move (4). The copy phase of
 // the cross-volume move is cut short (disk full): the source is untouched, a truncated destination may stay (it is never
@@ -1111,7 +1109,7 @@ fn move_across_drives_cut_short_by_disk_full_keeps_source_and_fails() {
     assert_eq!(last.state, JournalState::Failed);
 }
 
-// G19: the other halfway state of a cross-drive Move: the destination is complete but
+// The other halfway state of a cross-drive Move: the destination is complete but
 // the source was not removed and the process dies (`CrashMoveCopiedNotDeleted`). Nothing may delete either file; the
 // journal stays Prepared so recovery at the next start can decide.
 #[test]
@@ -1581,7 +1579,7 @@ fn fail_stat_of(fx: &Fixture, target: &'static str) {
 }
 
 // C# FileActionService.cs:556 (S3.9): `GetFileStat(source)` THROWS => the action fails with that exception's message
-// (not "The source does not exist"), before any journal line or folder creation (P-12).
+// (not "The source does not exist"), before any journal line or folder creation.
 #[test]
 fn single_move_and_copy_source_stat_failure_reports_the_stat_error() {
     for operation in [FileOperationType::Move, FileOperationType::Copy] {
@@ -1646,7 +1644,7 @@ fn replace_source_on_first_append(fx: &Fixture) {
     })));
 }
 
-// Not a C# port: L3 of ST-INVMAP-2026-10-31 (re-stat between Prepared and the mutation), permanent branch.
+// Not a C# port: re-stat between Prepared and the mutation, permanent branch.
 #[test]
 fn recycle_permanent_source_replaced_after_prepared_is_refused() {
     let fx = Fixture::new();
@@ -1664,7 +1662,7 @@ fn recycle_permanent_source_replaced_after_prepared_is_refused() {
     assert!(fx.file_exists(SOURCE));
 }
 
-// Not a C# port: L3 of ST-INVMAP-2026-10-31, bin branch.
+// Not a C# port: re-stat between Prepared and the mutation, bin branch.
 #[test]
 fn recycle_source_replaced_after_prepared_is_not_recycled() {
     let fx = Fixture::new();

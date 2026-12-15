@@ -1,4 +1,4 @@
-//! Tests for `pr_core::catalog::generation` (W1-12). Port of GenerationClockTests.cs.
+//! Tests for `pr_core::catalog::generation`. Port of GenerationClockTests.cs.
 
 use pr_core::catalog::generation::GenerationClock;
 

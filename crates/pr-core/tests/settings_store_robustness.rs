@@ -1,5 +1,5 @@
 //! Port of two `SettingsRobustnessTests` of `PhotoReview.Tests` (C# baseline 7eaee2a2) that need the real file system:
-//! `ConcurrentSaveAndLoad_NeverTorn` and `Load_HugeFile_DoesNotThrow` (test-strengthening-plan tp-pr-core T5 and T6, P-373).
+//! `ConcurrentSaveAndLoad_NeverTorn` and `Load_HugeFile_DoesNotThrow`.
 //! Pure file system (`PhysicalFileSystem` over a `TempRoot`), no sleeps: the reader thread stops when the writers have joined.
 //! The rest of `SettingsRobustnessTests` is covered by the `settings-parse-text` golden (see `settings_store.rs`).
 

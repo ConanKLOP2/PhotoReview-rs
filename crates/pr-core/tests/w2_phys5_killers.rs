@@ -8,8 +8,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 // C#: FileSystemName.MatchesWin32Expression always terminates (the NFA consumes the name one unit per step).
-// physical.rs:267 `name_offset += 1`, :297 and :308 `offset += 1` -> `*=` never advance and loop forever; a bounded
-// channel wait (not a sleep) turns that hang into a prompt assertion failure instead of a 300 s cargo-mutants timeout.
+// A bounded channel wait (not a sleep) turns a hang into a prompt assertion failure.
 #[test]
 fn matches_win32_expression_terminates_and_answers_for_small_inputs() {
     let cases: [(&str, &str, bool); 11] = [
@@ -40,7 +39,6 @@ fn matches_win32_expression_terminates_and_answers_for_small_inputs() {
 
 // C#: PathInternal.IsDevice / EnsureExtendedPrefix. A device-form path (`Q Q ? Q`, `Q ? ? Q`) is used as spelled, so a
 // trailing '.' or ' ' survives; every other form is normalised by GetFullPath, which trims the trailing '.' (' ' kept).
-// physical.rs:490-496 `is_device` (operator mutants) via create_directory/directory_exists on dot- and space-ending names.
 #[test]
 fn create_directory_device_forms_keep_trailing_dot_and_other_forms_trim_it() {
     let root = TempRoot::new("phys5-device");
@@ -60,9 +58,7 @@ fn create_directory_device_forms_keep_trailing_dot_and_other_forms_trim_it() {
         format!("{q}{q}?{q}{plain}{q}s10"),
         format!("{plain}{q}s11."), // plain drive path: dot trimmed
     ];
-    // Q3 2026-11-04: the creation runs on a worker thread with a bounded wait. The `-=` -> `+=` / `/=` mutants of the walk back in
-    // `create_directory_impl` (:696) never end; this test sorts after `create_directory_deep_paths...`, whose guard fails first, and
-    // an unguarded call here would hang the whole test binary (cargo-mutants TIMEOUT instead of a caught mutant).
+    // The creation runs on a worker thread with a bounded wait: an unguarded call could hang the whole test binary.
     let (tx, rx) = mpsc::channel();
     let worker_forms = forms.to_vec();
     std::thread::spawn(move || {
@@ -93,7 +89,6 @@ fn create_directory_device_forms_keep_trailing_dot_and_other_forms_trim_it() {
 }
 
 // C#: SafeFileHandle.Open reports "path not found" on a bare root as access denied (raw 5) but stays raw 3 under a root.
-// physical.rs:634 match guard `&&` / `==` in open_like_file_stream (a drive letter that has no volume reaches raw 3).
 #[test]
 fn open_read_shared_file_on_a_missing_drive_root_is_access_denied_and_below_it_not_found() {
     let q = "\u{5c}";
@@ -109,8 +104,7 @@ fn open_read_shared_file_on_a_missing_drive_root_is_access_denied_and_below_it_n
 }
 
 // C#: Directory.CreateDirectory creates every missing level (also with a trailing separator or `/`) and returns.
-// physical.rs:678 `length -= 1` -> `/=` (half the path walked) and :694 / :696 `i -= 1` -> `/=` / `+=` (the walk back never
-// ends). A bounded channel wait turns the hang into a prompt failure instead of a 300 s cargo-mutants timeout.
+// A bounded channel wait turns a hang into a prompt failure.
 #[test]
 fn create_directory_deep_paths_with_trailing_or_forward_separators_create_the_last_level() {
     let root = TempRoot::new("phys5-mkdir");
@@ -144,7 +138,7 @@ fn create_directory_deep_paths_with_trailing_or_forward_separators_create_the_la
 }
 
 // C#: FileSystemEnumerator.CreateDirectoryHandle opens with share ReadWrite|Delete, so listing works while another handle
-// on the same folder is open. physical.rs:880 `FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE` -> `&` (share none).
+// on the same folder is open.
 #[test]
 fn enumerate_files_works_while_another_handle_holds_the_folder_open() {
     use std::os::windows::fs::OpenOptionsExt;
@@ -160,7 +154,7 @@ fn enumerate_files_works_while_another_handle_holds_the_folder_open() {
     assert_eq!(listed.len(), 1);
 }
 
-// physical.rs:885 `err.raw_os_error() == Some(ERROR_FILE_NOT_FOUND)` -> true: only "file not found" becomes "path not
+// Only "file not found" becomes "path not
 // found" (raw 3); every other open failure (here an invalid name, raw 123) is reported as the OS gave it.
 #[test]
 fn enumerate_files_on_an_invalid_folder_name_reports_the_os_error_not_path_not_found() {

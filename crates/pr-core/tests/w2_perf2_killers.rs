@@ -1,4 +1,4 @@
-//! Deterministic assertion probes for the CX-PERF2 remaining mutation inventory.
+//! Deterministic assertion probes for the perf CSV listener and the session writer.
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,7 +15,6 @@ use pr_core::session::writer::{
 use pr_core::sync::CancelToken;
 use pr_test_support::{FakeFileSystem, TempRoot};
 
-// perf_csv.rs:141:5 format_value -> empty/xyzzy; :202:5 csv_escape -> empty/xyzzy.
 // C#: PerfCsvListenerMappingTests invariant value formatting and PerfCsvEscapeTests.
 #[test]
 fn value_and_csv_formatting_preserve_invariant_payloads() {
@@ -34,9 +33,6 @@ fn value_and_csv_formatting_preserve_invariant_payloads() {
     assert_eq!(csv_escape("a,\"b\""), "\"a,\"\"b\"\"\"");
 }
 
-// perf_csv.rs:153:5 replacement; :157:26 > replacements; :160:14 == -> !=;
-// :169:61 != -> ==; :170:24/28 > and && replacements; :173:19/21 delete !/-;
-// :174:36 > replacements; :186:17 >= -> <; :187:34 + -> -/*; :188:25 <= -> >.
 // C#: PerfCsvListener G17 mapping; exact decimal inputs avoid fixture clocks and locale.
 #[test]
 fn g17_preserves_sign_digits_and_fixed_or_scientific_placement() {
@@ -61,7 +57,6 @@ fn g17_preserves_sign_digits_and_fixed_or_scientific_placement() {
     }
 }
 
-// perf_csv.rs:220:5 -> 0/1/-1 and :225:23 == -> !=.
 // C#: CurrentManagedThreadId mapping; positive distinct identities stable for each thread.
 #[test]
 fn thread_numbers_are_positive_stable_and_distinct_for_live_threads() {
@@ -79,8 +74,6 @@ fn thread_numbers_are_positive_stable_and_distinct_for_live_threads() {
     assert_ne!(here, other);
 }
 
-// writer.rs:142:9 completed -> Default; :161:9 is_complete -> true/false;
-// :174:9 wait_timeout -> true/false; :176:15 delete !.
 // C#: Task.CompletedTask / SessionWriter.WhenIdleAsync bridge. Zero budget is deterministic.
 #[test]
 fn completion_reports_pending_and_completed_without_a_blocking_wait() {
@@ -109,10 +102,6 @@ impl Write for MemorySink {
     }
 }
 
-// perf_csv.rs:241:9 Debug -> Ok(Default); :273:9 signal_finished -> (); :279:9 count_dropped -> ();
-// :284:9 enqueue -> (); :284:12 delete !; :317:5 diag_field replacements / :319:50 delete !;
-// :325:5 write_row -> Ok(()); :597:9 enqueue -> (); :602:9 dropped_count -> 0/1/-1;
-// :607:9 writer_faulted -> true; :628:9 wait_finished -> false; :631:60 delete !.
 // C#: PerfCsvListenerMappingTests / PerfCsvListenerRobustnessTests: drain rows and account closed-queue drops.
 #[test]
 fn listener_drains_rows_and_accounts_each_post_dispose_drop() {
@@ -147,8 +136,7 @@ impl Write for FailingSink {
     }
 }
 
-// perf_csv.rs:279:9 count_dropped -> (); :379:27 += -> -=/*=;
-// :607:9 writer_faulted -> false. Large row forces I/O failure before disconnect flush.
+// A large row forces I/O failure before the disconnect flush.
 // C#: PerfCsvListenerFaultTests: failed buffered row plus queued rows are all lost.
 #[test]
 fn failing_sink_counts_the_failed_row_and_every_queued_row() {
@@ -162,7 +150,6 @@ fn failing_sink_counts_the_failed_row_and_every_queued_row() {
     assert_eq!(listener.dropped_count(), 3);
 }
 
-// perf_csv.rs:639:9 Drop::drop -> ().
 // C#: PerfCsvListener.Dispose; Rust Drop must close the queue and write its trailer before returning.
 #[test]
 fn dropping_a_listener_drains_its_row_and_writes_the_trailer() {
@@ -175,7 +162,6 @@ fn dropping_a_listener_drains_its_row_and_writes_the_trailer() {
     assert!(output.contains("# dropped=0"), "{output}");
 }
 
-// writer.rs:46:9 InvalidDebounce::fmt -> Ok(Default); :324:9 Debug -> Ok(Default).
 // C#: SessionWriterTests constructor validation; Rust formatting must name the rejected duration.
 #[test]
 fn writer_debounce_boundaries_and_diagnostics_preserve_the_rejected_value() {
@@ -215,8 +201,7 @@ impl DebounceTimer for FailedTimer {
     }
 }
 
-// writer.rs:680:9 SessionWriter::update -> Ok(()); :686:9 SessionWriter::flush -> ();
-// :344:5 spawn_save_thread -> Ok(Default). Failed timer leaves pending state with no live waiter.
+// A failed timer leaves pending state with no live waiter.
 // C#: SessionWriterTests.FlushWritesImmediatelyAndOnlyOnce / DisposeFlushes.
 #[test]
 fn explicit_flush_persists_pending_state_without_a_live_timer() {

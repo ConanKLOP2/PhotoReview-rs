@@ -378,8 +378,7 @@ fn read_latest_entry_non_reconcile_failed_after_committed_still_wins() {
     assert_eq!(journal.read_latest_entry("op").expect("read latest"), Some(failed));
 }
 
-// JournalSmallGapsTests: the live marker is released as soon as the outcome line is written (the Build_*, RunAsync_* and
-// JournalCodedException_* / TryParse_* members of that file belong to W3-02, W3-03 and the done W1-13/W1-14 units).
+// JournalSmallGapsTests: the live marker is released as soon as the outcome line is written.
 
 /// A journal sharing one live-operation registry, so the test can look at the marker the transaction holds.
 fn journal_with_registry(clock: &Arc<FakeClock>) -> (OperationJournal, Arc<dyn LiveOperationRegistry>) {
@@ -784,7 +783,7 @@ fn verify_destination_of_the_prepared_size_marks_the_mutation_completed() {
     assert!(tx.mutation_completed());
 }
 
-// P-12: a destination whose stat cannot be inspected returns that error (C# `GetFileStat` throws), not a size verdict.
+// A destination whose stat cannot be inspected returns that error (C# `GetFileStat` throws), not a size verdict.
 #[test]
 fn verify_destination_stat_failure_is_returned_unchanged() {
     let clock = Arc::new(FakeClock::at(base()));

@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
 
-// C# EnumerateFilesWithStat; physical.rs:1396 three trait body replacements and :1378 || -> &&.
+// C# EnumerateFilesWithStat
 #[test]
 #[ignore = "native: only private TempRoot files"]
 fn enumerate_files_with_stat_preserves_paths_stats_filter_and_errors() {
@@ -41,7 +41,7 @@ fn enumerate_files_with_stat_preserves_paths_stats_filter_and_errors() {
     assert_eq!(fs.enumerate_files(root.path(), "*.jpg").unwrap(), [file]);
 }
 
-// C# GetFinalLinkTargetSlow; physical.rs:998/:1017 body, :1002 += and :1003 > operators.
+// C# GetFinalLinkTargetSlow
 #[test]
 fn follow_link_chain_returns_last_target_and_rejects_cycles_with_a_bounded_wait() {
     let (tx, rx) = mpsc::channel();
@@ -86,7 +86,7 @@ fn follow_link_chain_returns_last_target_and_rejects_cycles_with_a_bounded_wait(
         .expect("link walk must terminate");
 }
 
-// C# CreateDirectory; physical.rs:678/:694/:696 loop arithmetic and guard replacements.
+// C# CreateDirectory
 #[test]
 #[ignore = "native: only private TempRoot directories"]
 fn create_directory_walk_terminates_and_creates_every_missing_parent() {
@@ -111,7 +111,7 @@ fn create_directory_walk_terminates_and_creates_every_missing_parent() {
         .expect("directory walk must terminate");
 }
 
-// C# ReplaceWithRetry; physical.rs:109/:113/:116 body, guard, delay and attempt arithmetic.
+// C# ReplaceWithRetry
 #[test]
 fn replace_retry_preserves_final_error_and_uses_exact_attempts_and_delays() {
     for code in [5, 32, 33] {
@@ -161,8 +161,7 @@ fn replace_retry_preserves_final_error_and_uses_exact_attempts_and_delays() {
     assert_eq!(sleeps, [3, 6]);
 }
 
-// C# FileExists/OpenReadShared/ResolveRealPath; physical.rs:1209 bool, :1139/:1325/:1436 body,
-// :1143 share bits and :1326 > operators (buffering-only changes can remain unobservable).
+// C# FileExists/OpenReadShared/ResolveRealPath
 #[test]
 #[ignore = "native: private TempRoot reads and shared handles"]
 fn shared_reads_seek_and_survive_rename_and_exists_rejects_invalid_inputs() {
@@ -198,7 +197,7 @@ fn shared_reads_seek_and_survive_rename_and_exists_rejects_invalid_inputs() {
     assert!(fs.resolve_real_path(Path::new(" ")).is_err());
 }
 
-// C# PathInternal.EnsureExtendedPrefix; physical.rs:501/:513 !, >= and || operators.
+// C# PathInternal.EnsureExtendedPrefix
 #[test]
 #[ignore = "native: long and device paths inside private TempRoot"]
 fn long_paths_and_extended_dot_names_preserve_the_requested_entry() {
@@ -223,7 +222,7 @@ fn long_paths_and_extended_dot_names_preserve_the_requested_entry() {
     assert!(!root.join("kept").exists());
 }
 
-// C# ResolveRealPath/GetFinalLinkTargetSlow; physical.rs:950-1049 resolver body and reparse guards.
+// C# ResolveRealPath/GetFinalLinkTargetSlow
 #[test]
 #[ignore = "native: junctions created only inside private TempRoot"]
 fn resolve_real_path_follows_live_and_dangling_private_junctions() {

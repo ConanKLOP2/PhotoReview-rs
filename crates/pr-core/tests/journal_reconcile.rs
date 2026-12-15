@@ -1,13 +1,6 @@
-//! Tests of W3-03 (`file_actions::reconcile`): the startup reconcile rules of `OperationJournal`, ported from the C#
-//! tests of `tests/PhotoReview.Core.Tests/FileActions` and `OperationJournalTests.cs` (baseline d92d6aae). Every test
-//! names the C# test it mirrors (`// C#: Class.Method`). Contract: `contracts/W3-03.md`.
-//!
-//! The journal is the REAL `OperationJournal` (W3-01) over `FakeFileSystem`; `#[ignore = "native: ..."]` twins run on the
-//! real disk (`cargo test -- --ignored`). No sleeps: blocking is done with channels and `Barrier`.
-//!
-//! Test-local decorators (`CheckFs`, `HookedRegistry`): `pr-test-support` has no `file_exists` hook
-//! (contract open question 3), so the C# `InterceptingFs` and `ArgumentException` fakes are written here, over the
-//! real fake.
+//! Tests of `file_actions::reconcile`: the startup reconcile rules of `OperationJournal`, ported from the C# tests (baseline d92d6aae).
+//! Every test names the C# test it mirrors (`// C#: Class.Method`). The journal is the REAL `OperationJournal` over `FakeFileSystem`;
+//! `#[ignore = "native: ..."]` twins run on the real disk. No sleeps. `CheckFs` and `HookedRegistry` stand in for the C# `InterceptingFs`.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -354,7 +347,7 @@ fn fixture(name: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
-// JournalGroupEvidenceAndNulMemberTests (W2-FA-07 part; the W2-FA-04 startup test is in journal_startup_recovery.rs)
+// JournalGroupEvidenceAndNulMemberTests (the startup test is in journal_startup_recovery.rs)
 
 /// The members of the evidence / NUL tests: `photos\a.jpg -> selected\a.jpg` (10 bytes) and `photos\a.cr2 -> selected\a.cr2`.
 fn evidence_members(stamp: DateTimeUtc) -> [JournalGroupMember; 2] {
@@ -390,7 +383,7 @@ fn reconcile_nul_in_member_path_does_not_abort_reconcile() {
     std::fs::create_dir_all(paths.journal_file.parent().expect("journal dir")).expect("create journal dir");
     let done = root.join("done.jpg");
     std::fs::write(&done, b"12345").expect("write done.jpg");
-    // R01c: the moved file keeps the journaled write time. The real disk has no fixed 2026 stamp, so use "now" taken
+    // the moved file keeps the journaled write time. The real disk has no fixed 2026 stamp, so use "now" taken
     // after the file was written (the 2 s tolerance covers the gap).
     let stamp = DateTimeUtc::now();
     let gone_a = root.join("gone-a.jpg").to_string_lossy().into_owned();
@@ -441,7 +434,7 @@ fn reconcile_nul_in_member_path_does_not_abort_reconcile() {
     );
 }
 
-/// C# `TryParse_NulInMemberPath_IsRejected` is W2-FA-07 / W1-14 (not here). This one is the reconcile half:
+/// C# `TryParse_NulInMemberPath_IsRejected` is a parser test (not here). This one is the reconcile half:
 /// `Reconcile_RepairOfOneGroupThrows_OtherGroupStillRepaired`.
 #[test]
 fn reconcile_repair_of_one_group_throws_other_group_still_repaired() {
@@ -590,7 +583,7 @@ fn reconcile_stale_reconcile_failed_follows_older_build_committed_still_repairs_
     journal
         .append(&older_build_outcome(&downgrade_prepared(), JournalState::Committed))
         .expect("append");
-    // FA-01 residue: another process's reconcile verdict landed after the Committed line; stale, ignored by readers.
+    // Residue: another process's reconcile verdict landed after the Committed line; stale, ignored by readers.
     let stale = JournalEntry {
         error_code: Some(PENDING_UNCONFIRMED.to_owned()),
         timestamp_utc: jdt(at(45)),
@@ -1006,7 +999,7 @@ fn reconcile_group_line_with_blank_member_source_is_quarantined_and_later_pendin
     }
 }
 
-// JournalReconcileRaceTests (FA-01: another process committed meanwhile)
+// JournalReconcileRaceTests (another process committed meanwhile)
 
 fn race(type_: FileOperationType) {
     let w = World::new();
@@ -1056,7 +1049,7 @@ fn reconcile_concurrent_commit_not_overwritten_by_failed_copy() {
     race(FileOperationType::Copy);
 }
 
-// ReconcileDestinationIdentityTests (R01c: the recorded destination file, 2 s FAT tolerance)
+// ReconcileDestinationIdentityTests (the recorded destination file, 2 s FAT tolerance)
 
 const DEST_SOURCE: &str = r"C:\photos\a.jpg";
 const DEST_TARGET: &str = r"C:\selected\a.jpg";
@@ -1143,7 +1136,7 @@ fn reconcile_group_entry_commits_only_when_every_destination_is_the_recorded_fil
     }
 }
 
-// RecoveryIdentityTests (R15: group Recycle undo identity)
+// RecoveryIdentityTests (group Recycle undo identity)
 
 const JPEG: &str = r"C:\photos\a.jpg";
 const RAW: &str = r"C:\photos\a.cr2";
@@ -1199,7 +1192,7 @@ fn reconcile_group_recycle_undo_with_every_member_back_with_its_identity_commits
     assert_eq!(outcome.state, JournalState::Committed);
 }
 
-// LiveOperationMarkerTests (Q-R27: live markers are skipped, and a retry becoming live is not appended over)
+// LiveOperationMarkerTests (live markers are skipped, and a retry becoming live is not appended over)
 
 #[test]
 fn reconcile_live_marker_skipped_until_released() {
@@ -1748,7 +1741,7 @@ fn reconcile_recycle_committed_if_source_absent_failed_if_source_present() {
         .find(|x| x.id == "rec-fail")
         .expect("rec-fail reconciled");
     assert_eq!(rec_fail.state, JournalState::Failed);
-    // Q-L3: the journal stores a stable code + invariant English; the UI shows the localized text by code.
+    // the journal stores a stable code + invariant English; the UI shows the localized text by code.
     assert_eq!(rec_fail.error_code.as_deref(), Some(SOURCE_STILL_EXISTS_AFTER_RECOVERY));
     assert_eq!(
         rec_fail.error.as_deref(),
@@ -2122,7 +2115,7 @@ fn reconcile_while_other_process_commits_latest_state_stays_committed() {
     for line in lines_of(&text) {
         try_parse(line).expect("every line parses (no glued or torn line)");
     }
-    // FA-01: the two instances do not share a gate (they stand for two processes), so a reconcile verdict computed
+    // the two instances do not share a gate (they stand for two processes), so a reconcile verdict computed
     // from a stale snapshot can land AFTER the owner's Committed line. Such a raw last line is a documented residue
     // that every reader ignores; the guarded property is the EFFECTIVE latest state (C# asserts it through
     // ReadFailedOperations/ReadPendingOperations, never through the raw last line).
@@ -2335,7 +2328,7 @@ fn reconcile_recycle_group_with_undo_false_is_judged_as_a_plain_recycle() {
 
 #[test]
 fn reconcile_members_of_a_stale_reconcile_line_still_feed_the_downgrade_guard() {
-    // C#: ComputeLatestEntries records the members of EVERY line (before the FA-01 stale check), so a stale reconcile
+    // C#: ComputeLatestEntries records the members of EVERY line (before the stale check), so a stale reconcile
     // Failed that carries the members still lets the guard repair an older build's member-less Committed.
     let world = World::new();
     let stamp = at(-86_400);
@@ -2388,7 +2381,7 @@ fn reconcile_outcome_append_that_fails_is_logged_to_the_diagnostics_log() {
 
 #[test]
 fn reconcile_live_entry_is_skipped_before_any_file_check() {
-    // C# (Q-R27): ReconcileOne checks IsLive before any (possibly slow) file check; a live entry's files are untouched.
+    // C#: ReconcileOne checks IsLive before any (possibly slow) file check; a live entry's files are untouched.
     let world = World::new();
     let fs: Arc<dyn FileSystem> = Arc::new(CheckFs::new(world.fs(), &[r"C:\photos\a.jpg", r"C:\sel\a.jpg"]));
     let registry: Arc<dyn LiveOperationRegistry> = Arc::new(InProcessLiveOperationRegistry::new());

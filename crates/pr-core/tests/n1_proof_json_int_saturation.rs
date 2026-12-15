@@ -1,16 +1,7 @@
-//! Run-proof for the three `settings/app_settings.rs` survivors in `json::parse_int_digits`
-//! (`1453:18` `>` -> `==` and `>` -> `>=`, `1454:42` `+` -> `-` in `v = u64::MAX + 1`). The clamp only changes WHICH huge
-//! value an out-of-range integer is saturated to; the only readers of `parse_int_digits` are `to_i32` and `to_i64`, which
-//! accept nothing above `i64::MAX` (or below `i64::MIN`), and every clamp value (`u64::MAX - 1`, `u64::MAX`, `2^64`,
-//! the unclamped `i128::MAX`) is far outside that range. This file runs the claim over a finite, boundary-heavy domain and is
-//! meant to PASS with the original code and with each hand-applied mutant (proof of equivalence, not a killer):
-//!
-//! * every digit string of length 1 to 8 over `{0, 1, 8, 9}` (87 380 strings) with every sign form the two token kinds allow;
-//! * for every length 1 to 60: `9..9`, `10..0`, and the boundary values `i32`/`i64`/`u64`/`i128` `MIN`/`MAX` and their
-//!   neighbours (+-3), each also with 0 to 3 leading zeros.
-//!
-//! The expected value comes from an independent oracle on the digit string (leading zeros stripped, more than 19 significant
-//! digits is out of range, otherwise `u128` arithmetic), not from `parse_int_digits`.
+//! Run-proof that the clamp in `json::parse_int_digits` (`settings/app_settings.rs`) is equivalent under its three mutants: it only changes WHICH huge value
+//! an out-of-range integer saturates to, and the only readers (`to_i32`, `to_i64`) reject everything outside the `i64` range. Runs digit strings of length
+//! 1 to 8 over `{0, 1, 8, 9}` with every sign form, and for each length 1 to 60 `9..9`, `10..0` and the `i32`/`i64`/`u64`/`i128` boundaries with 0 to 3 leading
+//! zeros, against an independent `u128` oracle. Meant to PASS with the original code and each mutant (proof of equivalence, not a killer).
 
 use pr_core::settings::app_settings::json::{self, JsonValue};
 

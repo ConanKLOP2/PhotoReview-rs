@@ -1,5 +1,4 @@
-//! Mutation killers (part 3) for `file_actions/journal.rs` (append, torn tail, readers, reverse tail reader,
-//! `append_if*`; W3-01 mutation debt, `W3-01-JOURNAL-MUTATION`). Each test names the mutant it kills.
+//! Tests (part 3) for `file_actions/journal.rs` (append, torn tail, readers, reverse tail reader, `append_if*`).
 //! `FakeFileSystem` only: no real disk, no Recycle Bin, no sleeps.
 
 use std::sync::Arc;
@@ -47,7 +46,7 @@ fn rig() -> (Arc<FakeClock>, Arc<FakeFileSystem>, OperationJournal) {
     (clock, fs, journal)
 }
 
-// journal.rs:360:9 replace <impl fmt::Debug for OperationJournal>::fmt -> fmt::Result with Ok(Default::default())
+// The Debug output of `OperationJournal` is not empty.
 #[test]
 fn operation_journal_debug_names_the_type_the_path_and_the_compaction_flag() {
     let (_clock, _fs, journal) = rig();
@@ -66,12 +65,8 @@ fn seed_journal(fs: &FakeFileSystem, lines: &[String]) {
     fs.add_file(fake_paths().journal_file, text.as_bytes());
 }
 
-// Regression test for the window widening of read_committed_moves_reverse (journal.rs:899..924), not a mutant killer:
-// the survivor journal.rs:914:48 `first_newline + 1` -> `first_newline * 1` is EQUIVALENT (see the W3-01 report): the
-// chunk then starts at the line feed itself, which only adds an empty first line, and the next boundary ends before that
-// line feed, where the last piece of a chunk is parsed without a terminator anyway. The `-` variant of the same line is
-// killed by `file_actions_journal` (a move straddling a window edge). Here: a journal over 1 MiB whose five committed
-// moves sit at the head behind filler needs several widening passes and must still return all five.
+// Window widening of read_committed_moves_reverse: a journal over 1 MiB whose five committed moves sit at the head behind
+// filler needs several widening passes and must still return all five.
 #[test]
 fn read_committed_moves_big_journal_with_moves_only_at_the_head_widens_until_it_finds_them() {
     let (_clock, fs, journal) = rig();
@@ -91,8 +86,7 @@ fn read_committed_moves_big_journal_with_moves_only_at_the_head_widens_until_it_
     assert_eq!(ids, ["mv0", "mv1", "mv2", "mv3", "mv4"]);
 }
 
-// journal.rs:58:50 replace * with + in REVERSE_READ_INITIAL_WINDOW (256 * 1024 -> 1280; `/` gives 0 and hangs). The window
-// only sizes the first reverse read, so the result is the same for any window: the constant is pinned (C# 256 * 1024).
+// `REVERSE_READ_INITIAL_WINDOW` is pinned to the C# 256 * 1024: the window only sizes the first reverse read, so results do not depend on it.
 #[test]
 fn reverse_read_initial_window_is_256_kib() {
     assert_eq!(REVERSE_READ_INITIAL_WINDOW, 262_144);

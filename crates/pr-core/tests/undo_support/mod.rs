@@ -1,16 +1,8 @@
-//! Shared fixture of the W3-05 `UndoService` tests (`file_actions_undo.rs`, `file_actions_undo_golden.rs`).
+//! Shared fixture of the `UndoService` tests (`file_actions_undo.rs`, `file_actions_undo_golden.rs`).
 //!
 //! Port of the C# test fakes of `tests/PhotoReview.Core.Tests/FileActions/` (baseline d92d6aae) and of the scripted fakes of
-//! the golden oracle `tools/oracle-cs/Commands/W3-05.cs` (`W305Fs`, `W305Bin`):
-//!
-//! * [`ScriptedFs`]: a [`FileSystem`] over the in-memory [`FakeFileSystem`] with the per-step hooks of the oracle (`move_fail`,
-//!   `move_leaves_source`, `after_move`, `on_append`, `append_fail_from`) and the C# test hooks (`MoveHook`, `OpenAppendHook`,
-//!   `StampOnMove`). Hooks fire only on calls made by the code under test; scripted "by hand" actions go straight to the disk.
-//!   Hook closures run with the hook mutex released, so a hook may read the journal (which calls back into this file system).
-//! * [`ScriptedBin`]: a [`RecycleBin`] over the same disk with the six modes of the oracle plus `Throw` (a bin that fails with an
-//!   error) and `RestoreThenThrow`. It never touches the real Recycle Bin.
-//! * [`TestGate`]: [`FileActionGate`] over a `GateFlag` (stands in for `FileActionService`, which is W3-04's).
-//! * [`Fixture`] wires the journal (`C:\data\operations.jsonl`, like the oracle), the clock, and the fakes together.
+//! the golden oracle `tools/oracle-cs/Commands/W3-05.cs` (`W305Fs`, `W305Bin`). Hooks fire only on calls made by the code under test.
+//! `ScriptedBin` never touches the real Recycle Bin.
 #![allow(dead_code)] // shared fixture: each test binary uses only part of this module
 
 use std::collections::HashMap;
@@ -91,7 +83,7 @@ pub fn clock_now() -> DateTimeUtc {
     utc(2026, 9, 19, 10, 0, 0)
 }
 
-/// Rounds down to a 2 s boundary: what a FAT destination stores (C# `RoundToFat`, RV-C01).
+/// Rounds down to a 2 s boundary: what a FAT destination stores (C# `RoundToFat`).
 pub fn round_to_fat(t: DateTimeUtc) -> DateTimeUtc {
     let two_seconds = 2 * TICKS_PER_SECOND;
     DateTimeUtc::from_ticks(t.ticks() - t.ticks() % two_seconds).expect("fixture stamp is in range")

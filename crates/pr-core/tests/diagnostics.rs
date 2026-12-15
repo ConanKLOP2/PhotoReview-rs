@@ -1,4 +1,4 @@
-//! Ports of the W1-15 C# tests (`BenchmarkStatistics`, `DiagOptions`) plus the golden files `percentile` and
+//! Ports of the C# tests (`BenchmarkStatistics`, `DiagOptions`) plus the golden files `percentile` and
 //! `diag-options`. Every DiagOptions test reads variables through `DiagOptions::from_lookup` over an in-test map:
 //! Rust tests never touch the process environment (`set_var` is `unsafe` in edition 2024).
 
@@ -540,7 +540,7 @@ fn diag_options_matches_dotnet_golden() {
     }
 }
 
-// mutation-killing tests (NaN placement, trailing NUL)
+// NaN placement and trailing NUL
 
 // C#: BenchmarkStatistics.Percentile (NaN sorts before every number, double.CompareTo)
 #[test]

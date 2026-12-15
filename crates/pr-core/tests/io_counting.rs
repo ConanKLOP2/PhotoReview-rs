@@ -1,7 +1,6 @@
-//! W2-14 tests for `pr_core::io::counting` (port of `CountingFileSystem.cs`, C# baseline d92d6aae).
+//! Tests for `pr_core::io::counting` (port of `CountingFileSystem.cs`, C# baseline d92d6aae).
 //!
-//! C# `InMemoryFileSystem` => `FakeFileSystem`; C# `ReviewMetrics.StatCount` => an `AtomicU64` counter closure (W2-17 owns
-//! the real `ReviewMetrics`).
+//! C# `InMemoryFileSystem` => `FakeFileSystem`; C# `ReviewMetrics.StatCount` => an `AtomicU64` counter closure.
 
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -44,7 +43,7 @@ fn stat_queries_are_counted() {
     assert_eq!(count.load(Ordering::SeqCst), 4);
 }
 
-// P-12 (no C# twin): the fallible stat is a metadata query too, counted before the call, also when it fails.
+// No C# twin: the fallible stat is a metadata query too, counted before the call, also when it fails.
 #[test]
 fn try_get_file_stat_is_counted_and_forwards_the_error() {
     let inner = Arc::new(FakeFileSystem::new());
@@ -301,7 +300,7 @@ impl FileSystem for RecordingFs {
 
 // C#: FileSystemWrapperForwardingTests.EveryFileSystemDecorator_ForwardsTheCreateNewPrimitivesToTheInnerFileSystem
 // Rust has no reflection: the decorator is called method by method and the inner log must be exactly that method. The C#
-// scope is narrower (only the Try*New primitives, plus SlowLinkFileSystem, a W6+ unit); checking every method is a
+// scope is narrower (only the Try*New primitives, plus SlowLinkFileSystem); checking every method is a
 // deliberate Rust strengthening.
 #[test]
 fn counting_file_system_forwards_every_method_to_the_inner_file_system() {

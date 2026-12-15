@@ -1,7 +1,5 @@
-//! X-stj-reader (Q3 2026-11-04): the `skip_ws` line-comment loop (`app_settings.rs:1166:47`, `self.pos += c.len_utf8()`) was the one cursor loop
-//! that `w3_stj_timeout_killers` did not reach: its mutants (`+=` -> `*=` / `-=`) left the cursor on the comment's first character, so the
-//! parse never ended (cargo-mutants TIMEOUT in the combined run, MISSED when only the timeout killers ran). The parse runs on a worker
-//! thread and is awaited with `recv_timeout`; a stuck loop fails the test instead of hanging the run. No sleep, no production hook.
+//! Killer for the `skip_ws` line-comment loop (`app_settings.rs`, `self.pos += c.len_utf8()`): its mutants left the cursor on the comment's first character,
+//! so the parse never ended. The parse runs on a worker thread awaited with `recv_timeout`; a stuck loop fails instead of hanging. No sleep, no production hook.
 use pr_core::settings::app_settings::json::{self, JsonValue};
 use std::sync::mpsc;
 use std::time::Duration;

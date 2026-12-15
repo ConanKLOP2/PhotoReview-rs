@@ -1,4 +1,4 @@
-//! Mutation killers for `pr_core::file_actions::errors` and `service` (claim PARTIAL-mut-undo). Each test names the cargo-mutants
+//! Mutation killers for `pr_core::file_actions::errors` and `service`. Each test names the cargo-mutants
 //! mutant it kills. Pure functions and fakes only, no real disk, no Recycle Bin.
 
 use std::path::Path;
@@ -18,10 +18,8 @@ fn unknown_journal_code_display_names_the_code_in_the_english_text() {
     assert_eq!(error.to_string(), "Unknown journal error code 'bogus'.");
 }
 
-// Characterisation pin of the device branch of get_path_root (NOT a killer: the survivors errors.rs:310:14 `<` -> `<=`, 310:20
-// and 310:29 `&&` -> `||`, 310:25 `>` -> `>=` and 315:16 `>` -> `>=` are equivalent. `sep_at(i)` already implies `i < len`, and
-// including the separator directly after the device prefix gives root_len 5 whose normalisation drops the doubled separator, so the
-// text is the same as for root_len 4; at 315 `len > 2` vs `len >= 2` only differs for len == 2, where `sep_at(2)` is false).
+// Characterisation pin of the device branch of get_path_root (not a killer: the nearby survivors are equivalent mutants, since the
+// separator right after the device prefix normalises to the same text as root_len 4).
 // .NET 10 `Path.GetPathRoot` of a device prefix + separator + name is the bare prefix (checked by hand with a console project).
 #[test]
 fn get_path_root_device_prefix_followed_by_a_separator_stops_after_the_prefix() {
@@ -53,10 +51,8 @@ fn file_action_service_debug_names_the_type_and_reports_the_gate_and_override() 
     assert!(text.contains("in_progress:"), "{text}");
 }
 
-// Pins service.rs:800 `if already || target == *source` in run_group (800:28 `||` -> `&&` and 800:38 `==` -> `!=` were already
-// caught by the rename matrix; this test is a second, local pin). A member whose spelling in the
-// request differs from the stored one but whose target name IS the stored name (`already` true, `target != source`) is skipped
-// as already named; with `&&` it would be renamed again (a case-only Move) and become a second journaled member.
+// Pins service.rs `if already || target == *source` in run_group: a member whose request spelling differs from the stored one but whose
+// target IS the stored name is skipped as already named; with `&&` it would be renamed again and become a second journaled member.
 // C#: FileActionService.ExecuteGroup rename branch (`if (already || target == source)`).
 #[test]
 fn execute_group_rename_member_whose_request_spelling_differs_but_is_already_named_is_skipped() {

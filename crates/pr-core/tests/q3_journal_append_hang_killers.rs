@@ -1,7 +1,5 @@
-//! F-13 (Q3 2026-11-04): fail-fast killers for the four `OperationJournal::append` mutants that ended as cargo-mutants TIMEOUTs
-//! (`journal.rs:665:16` delete `!`, `:700:29` guard -> true, `:700:55` `&&` -> `||`, `:702:29` `+=` -> `*=`). Each mutant makes the append
-//! retry loop (or the folder step) spin or wait forever; here the retry-delay seam (`OperationJournalOptions::append_retry_delay`) panics as
-//! soon as the loop exceeds the C# bound, so the hang becomes a prompt test failure. Fake file system, fake path, no real disk, no sleep.
+//! Fail-fast killers for `OperationJournal::append` mutants that spin or wait forever (retry loop, folder step). The retry-delay seam
+//! (`OperationJournalOptions::append_retry_delay`) panics once the loop exceeds the C# bound, so a hang becomes a prompt failure. Fake file system, no sleep.
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};

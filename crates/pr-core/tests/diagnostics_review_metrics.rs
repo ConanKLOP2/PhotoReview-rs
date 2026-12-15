@@ -1,5 +1,4 @@
-//! W2-17: ports of `ReviewMetricsTests` and `ReviewMetricsTrimTests` plus the golden `review-metrics`
-//! (C# `PhotoReview.Core.Tests/Diagnostics`, baseline d92d6aae).
+//! Ports of `ReviewMetricsTests` and `ReviewMetricsTrimTests` plus the golden `review-metrics`.
 
 use pr_core::diagnostics::metrics::{
     MAX_TRACKED_SOURCE_OPEN_PATHS, PRESENT_BUCKET_LABELS, PRESENT_BUCKET_UPPER_BOUNDS_MS, ReviewMetrics,

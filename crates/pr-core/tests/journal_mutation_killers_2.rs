@@ -1,5 +1,4 @@
-//! Mutation killers (part 2) for `recovery_retry.rs` (W3-01 journal mutation debt,
-//! `W3-01-JOURNAL-MUTATION`). Scripted fakes only (no real disk, no Recycle Bin, no sleeps).
+//! Tests (part 2) for `recovery_retry.rs` Prepared entries. Scripted fakes only (no real disk, no Recycle Bin, no sleeps).
 
 mod recovery_retry_support;
 
@@ -14,7 +13,7 @@ const SOURCE: &str = r"C:\photos\a.jpg";
 const DEST: &str = r"C:\photos\sub\a.jpg";
 const OLD_STAMP: i64 = CSHARP_CLOCK_TICKS - 10_000_000 * 3600;
 
-// recovery_retry.rs:383:13 delete field error / 384:13 delete field error_code from the Prepared JournalEntry of retry_core
+// The Prepared JournalEntry of retry_core carries error and error_code.
 #[test]
 fn single_retry_prepared_line_clears_the_old_error_and_code_and_takes_the_service_time() {
     let rig = Rig::new();
@@ -58,8 +57,7 @@ fn group_member(source: &str, destination: &str, size: i64) -> JournalGroupMembe
     member(source, Some(destination), size, ts(OLD_STAMP))
 }
 
-// recovery_retry.rs:494:13 delete field error_code / 495:13 delete field timestamp_utc from the Prepared JournalEntry of
-// retry_group (error: the sibling mutant at :493 is caught by the existing tests)
+// The Prepared JournalEntry of retry_group carries error_code and timestamp_utc.
 #[test]
 fn group_retry_prepared_line_clears_the_old_code_and_takes_the_service_time() {
     let jpg = r"C:\photos\g.jpg";
@@ -105,7 +103,7 @@ fn group_retry_prepared_line_clears_the_old_code_and_takes_the_service_time() {
     assert_eq!(prepared[0].timestamp_utc, JournalDateTime::utc(ts(service_ticks)));
 }
 
-// recovery_retry.rs:364:34 replace match guard !is_null_or_white_space(Some(destination)) with true
+// A blank destination is refused by the retry precheck.
 #[test]
 fn retry_with_a_blank_destination_is_refused_as_no_destination() {
     for blank in ["", " ", "\t \r\n"] {
@@ -135,7 +133,7 @@ fn retry_with_a_blank_destination_is_refused_as_no_destination() {
     }
 }
 
-// recovery_retry.rs:879:5 replace is_null_or_white_space -> bool with false
+// `is_null_or_white_space` is true for blank text.
 #[test]
 fn is_null_or_white_space_follows_dotnet() {
     assert!(is_null_or_white_space(None));

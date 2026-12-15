@@ -1,7 +1,6 @@
-//! N3 run-proofs for the three `file_actions/recovery_check.rs` mutants that M4 only argued equivalent by reading the code:
-//! 327:24 (guard of the `Exists` arm to `true`), 328:25 (`&&` to `||` in that guard) and 412:26 (`Move` `==` to `!=` in rule 1 of
-//! `aggregate_group_verdict`). Each test is a differential test against an independent model over the complete reachable
-//! domain; it passes on the unmutated code AND under the named mutant. Hand-written, no golden data, no production change.
+//! Run-proofs that three `file_actions/recovery_check.rs` mutants (the `Exists` arm guard, its `&&`, and the `Move` `==` in rule 1 of
+//! `aggregate_group_verdict`) are equivalent: differential tests against an independent model over the complete reachable domain,
+//! passing on the unmutated code AND under the mutants. Hand-written, no golden data.
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -191,10 +190,8 @@ fn model(op: FileOperationType, undo: Option<bool>, members: &[Observed]) -> Rec
 
 #[test]
 fn group_verdict_equals_the_model_without_rule_1_for_every_op_state_undo_and_ordered_member_triple() {
-    // 412:26 (`op_type == Move` to `!=` in rule 1): rule 1 and rule 5 return the same CanRetry for an undo group of
-    // {CanRetry, AlreadyDone} members, whatever the op, so a model with no rule 1 must agree with the function. Domain: the 3 ops x
-    // 4 journal states x 3 undo values; for each, every DISTINCT (verdict, source status) a member can reach (from 50 member worlds:
-    // 5 source x 5 destination states x permanent) and every ordered group of 1, 2 or 3 such members.
+    // Rule 1 (`op_type == Move` to `!=`) and rule 5 return the same CanRetry for an undo group of {CanRetry, AlreadyDone} members, so a
+    // model with no rule 1 must agree. Domain: 3 ops x 4 journal states x 3 undo values x every ordered group of 1 to 3 distinct member observations.
     let mut groups = 0usize;
     let mut rule_1_domain_move = 0usize;
     let mut rule_1_domain_other = 0usize;
@@ -264,8 +261,7 @@ fn group_verdict_equals_the_model_without_rule_1_for_every_op_state_undo_and_ord
         }
     }
     assert!(groups > 20_000, "{groups}");
-    // The domain where rule 1 fires (undo, all CanRetry/AlreadyDone, one CanRetry) is reached for Move; for the other ops it is the
-    // domain where the mutant `!=` would fire instead. The second count is what the run shows about it (see the evidence file).
+    // The domain where rule 1 fires (undo, all CanRetry/AlreadyDone, one CanRetry) is reached for Move; for the other ops `!=` would fire there.
     assert!(
         rule_1_domain_move > 0,
         "the Move undo group of CanRetry/AlreadyDone members was never reached"
@@ -277,10 +273,8 @@ fn group_verdict_equals_the_model_without_rule_1_for_every_op_state_undo_and_ord
 
 #[test]
 fn undo_recycle_member_verdict_is_decided_by_status_alone_and_never_conflict() {
-    // 327:24 (guard to `true`) and 328:25 (`&&` to `||`): for an undo Recycle group the member verdict is AlreadyDone for source
-    // `Exists`, `Unknown` for `Changed`/`Unreadable`, `RecycleUnverifiable` for `Missing`; `Exists` already implies equal size
-    // and equal write time (the source check compares both), so the `Conflict` arm is dead. Domain: every source state, size
-    // {9, 10, 11} and write time {STAMP-1, STAMP, STAMP+1} of the file, permanent on/off, one and two members.
+    // For an undo Recycle group the member verdict is AlreadyDone for source `Exists`, `Unknown` for `Changed`/`Unreadable`,
+    // `RecycleUnverifiable` for `Missing`; `Exists` already implies equal size and write time, so the `Conflict` arm is dead.
     let mut exists_cases = 0usize;
     let mut changed_cases = 0usize;
     for size in [9usize, 10, 11] {

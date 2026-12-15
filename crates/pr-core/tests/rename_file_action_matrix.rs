@@ -1,35 +1,6 @@
-//! Dedicated W9-R9 rename action tests at C# baseline 7eaee2a2.
-//!
-//! Coverage inventory (C# method -> Rust test owner):
-//! * R1 `rename_policy.rs` owns the naming tables. R2 `rename_service.rs` owns
-//!   Rename_InvalidTarget_IsRejectedBeforeAnythingIsJournaled and RenameGroup_InvalidName_IsRejectedBeforeAnything_IsTouched.
-//! * R2 `rename_service.rs`: Rename_Success_MovesInPlaceAndJournalsOneCommittedMove,
-//!   Rename_JournalLine_UsesExactlyTheSchemaOfAnOrdinaryMove, Rename_TargetTakenByAnotherFile_IsRefusedAndTouchesNothing,
-//!   Rename_ToTheSameName_IsANoChangeSuccessWithNoJournalLine, Rename_OsRefusesTheMove_NothingChangedSoTheLineIsDismissedNotARecoveryItem,
-//!   Rename_FailureAfterTheFileWasRenamed_StaysAFailedRecoveryItemNeverDismissed, CaseOnlyRename_Succeeds_StoresTheNewSpellingAndIsCommitted,
-//!   RenameGroup_RenamesEveryMemberInOneJournalGroup_EachKeepingItsExtension, RenameGroup_SidecarNamedAfterTheRawFile_FollowsTheRawFile,
-//!   RenameGroup_OneTargetTaken_ChangesNothingAndJournalsNothing, RenameGroup_PartlyAlreadyNamed_RenamesOnlyTheOthers,
-//!   RenameGroup_InvalidName_IsRejectedBeforeAnything_IsTouched, and RenameGroup_CaseOnly_SecondMemberFails_FirstIsPutBackAndTheLineIsDismissed.
-//! * R3 `rename_recovery.rs`: CaseOnlyRename_RecoveryVerdict_FollowsTheStoredSpelling,
-//!   CaseOnlyRename_StartupReconcile_FollowsTheStoredSpelling, CaseOnlyRename_RecoveryRetryOfAFailedLine_FinishesTheRename,
-//!   CaseOnlyRename_Undo_RestoresTheOldSpelling, CaseOnlyRename_UndoOfAnAlreadyUndoneRename_DoesNotRunTwiceAndDropsTheEntry,
-//!   CaseOnlyRename_FileStoredUnderAThirdSpelling_IsNeverLostOrDone, CaseOnlyRename_TwoEntriesDifferingByCase_AreTwoFiles_Conflict,
-//!   CaseOnlyRename_UndoWhenTheFileWasRenamedBackByHand_DropsTheDeadHistoryEntry and
-//!   CaseOnlyRename_UndoMovedTheFileButTheCheckFailed_DropsTheEntryByTheStoredSpelling.
-//! * New twins in this binary: Rename_TargetTakenByAnotherFileWithOtherCase_IsRefused,
-//!   Rename_TargetIsAFolder_IsRefused, Rename_SourceMissing_FailsWithoutJournal, Rename_WhileAnotherActionIsRunning_IsRejectedAsBusy,
-//!   Rename_FileLockedByAnotherProgram_FailsCleanlyAndIsDismissed, Rename_ForeignFileAppearsAtTheTargetAfterThePreflight_IsNeverOverwritten,
-//!   Rename_ThenUndo_PutsTheOriginalNameBack, Rename_ThenUndo_AfterTheOriginalNameWasTakenByAnotherFile_IsRefused,
-//!   CaseOnlyRename_ToTheSpellingTheFileAlreadyHas_IsNoChange, CaseOnlyRename_TwoDifferentFilesInACaseSensitiveFolder_IsRefused,
-//!   CaseOnlyRename_MoveFails_NothingChangedAndTheLineIsDismissedNotLost, RenameGroup_AMemberCannotBeRenamed_RollsTheOthersBackAndDismissesTheLine,
-//!   RenameGroup_ThenUndo_RestoresEveryName, RenameGroup_CaseOnly_RenamesAllMembersUndoesAndReconcilesClean,
-//!   RenameGroup_EveryMemberAlreadyNamed_IsASuccessWithNoJournalLine,
-//!   RenameGroup_TwoMembersToTheSameTarget_IsRefusedBeforeAnythingIsJournaled.
-//! * `file_actions_matrix.rs` owns the other two fault tests: GroupCaseOnlyRename_Matrix and
-//!   CaseOnlyRename_ReconcileInterrupted. Neither R3 scenario is duplicated by the dedicated fault binary.
-//! * Additional twins below cover RenameGroup_CaseOnly_RecoveryRetryOfAFailedGroupLine_FinishesEveryMember,
-//!   OrdinaryMoveOrCopyIntoTheSourceFolder_IsStillRefused and
-//!   FileOperationType_HasNoRenameMember_SoAnOlderBuildReadsEveryJournalLine.
+//! Dedicated rename action tests (C# baseline 7eaee2a2). Naming tables: `rename_policy.rs`; the C# service tests: `rename_service.rs`;
+//! case-only recovery tests: `rename_recovery.rs`. Twins here are named after their C# `RenameFileActionTests` methods.
+//! `file_actions_matrix.rs` owns GroupCaseOnlyRename_Matrix and CaseOnlyRename_ReconcileInterrupted.
 
 use std::path::Path;
 use std::sync::Arc;

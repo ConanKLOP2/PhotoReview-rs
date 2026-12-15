@@ -1,4 +1,4 @@
-//! Mutation killers for `pr_core::file_actions::undo` (W3-05 mutation debt, claim PARTIAL-mut-undo). Each test names the
+//! Mutation killers for `pr_core::file_actions::undo`. Each test names the
 //! cargo-mutants mutant it kills. Fakes only (`undo_support`); the real Recycle Bin is never touched.
 
 mod undo_support;

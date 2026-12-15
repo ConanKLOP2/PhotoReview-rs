@@ -198,7 +198,7 @@ fn get_get_mut_entries_agree_with_property_names() {
     assert!(shortcuts.get_mut("Bogus").is_none());
 }
 
-// C#: ReviewAction JSON (D-09): PascalCase names in declaration order, Operation written as the enum name.
+// C#: ReviewAction JSON: PascalCase names in declaration order, Operation written as the enum name.
 #[test]
 fn serialize_review_action_uses_pascal_case_names() {
     let action = ReviewAction::new("Action 2");

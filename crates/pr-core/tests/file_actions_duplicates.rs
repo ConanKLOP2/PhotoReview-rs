@@ -1,7 +1,7 @@
 //! Port of the C# `DuplicateFinder` tests (`tests/PhotoReview.Core.Tests/FileActions/`) plus the golden check against
 //! `tests/golden/duplicates.json` (generated from .NET by `tools/oracle-cs`).
 //!
-//! Port of `PhotoReview.Core/FileActions/DuplicateFinder.cs` (C# baseline d92d6aae).
+//! Port of `PhotoReview.Core/FileActions/DuplicateFinder.cs`.
 
 use std::cell::{Cell, RefCell};
 use std::io;
@@ -407,7 +407,7 @@ fn has_numbered_suffix_examples() {
     assert!(!has_numbered_suffix("img (𝟏)"));
 }
 
-// New tests for `find_groups` (C# #535 added `FindGroupsAsync` without a Core test; its behaviour is covered through the
+// New tests for `find_groups` (C# added `FindGroupsAsync` without a Core test; its behaviour is covered through the
 // controller tests). `find` must be exactly the flattening of `find_groups`.
 #[test]
 fn find_groups_keeps_the_copies_that_stay_and_find_is_its_flattening() {

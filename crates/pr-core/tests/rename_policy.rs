@@ -1,4 +1,4 @@
-//! W9-R1: C# RenameNamePolicyTests and oracle at7eaee2a2. Pure strings; no user files.
+//! C# RenameNamePolicyTests and oracle at7eaee2a2. Pure strings; no user files.
 use pr_core::file_actions::rename::{RenameNameCheck, RenameNamePolicy as Policy, RenameNameProblem as Problem};
 use pr_test_support::golden;
 use serde_json::{Value, json};
@@ -420,7 +420,7 @@ fn supplementary_characters_count_as_two_utf16_units() {
         Problem::PathTooLong
     );
 }
-// C#: RenameNamePolicyTests.Check_BlankCurrentPath_Throws; D-W9R-12 maps exception to verdict.
+// C#: RenameNamePolicyTests.Check_BlankCurrentPath_Throws; the exception maps to a verdict.
 #[test]
 fn check_blank_current_path_returns_empty() {
     for path in ["", " ", "\t\n"] {

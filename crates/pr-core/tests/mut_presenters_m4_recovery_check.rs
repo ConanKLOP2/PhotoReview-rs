@@ -1,6 +1,5 @@
-//! M4 mutation killers for `file_actions/recovery_check.rs` (F-17). Hand-written, no golden data.
-//! C# sources: `RecoveryFileCheck.Check` / `CheckPath` / `RecoveryGroupMemberCheck.Destination` at the baseline of
-//! docs/SYNC-LEDGER.md.
+//! Mutation killers for `file_actions/recovery_check.rs`. Hand-written, no golden data.
+//! C# sources: `RecoveryFileCheck.Check` / `CheckPath` / `RecoveryGroupMemberCheck.Destination`.
 
 use std::sync::Arc;
 

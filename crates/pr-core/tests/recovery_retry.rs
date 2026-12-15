@@ -1,15 +1,8 @@
-//! Tests for W3-06 `RecoveryRetryService` (`crates/pr-core/src/file_actions/recovery_retry.rs`).
-//!
-//! Ports of the C# tests listed in `contracts/W3-06.md` (baseline d92d6aae, `tests/PhotoReview.Core.Tests/FileActions/`).
-//! Every test carries `// C#: <Class>.<Method>`. C# asserts on the Vietnamese `Tr` text; these tests assert the English
-//! catalog of the same key (`EnglishRecoveryRetryTexts`, `EnglishJournalTexts`). The scripted disk, bin and gate live
-//! in `recovery_retry_support` (fakes only: the real Recycle Bin is never touched).
-//!
-//! NOT PORTED (documented, see the comment at each one):
-//! * `Constructor_NullValidation`: the parameters are not optional in Rust (`Arc` / typed values cannot be null).
-//! * the two `...RunsMutationOffCallerThread` / `Retry_GroupRecycle_RunsTheBinCallsOffTheCallerThread` tests: R0003
-//!   makes the call blocking, the caller owns the thread. Their twins assert the Rust contract (the mutation runs on
-//!   the calling thread).
+//! Tests for `RecoveryRetryService` (`crates/pr-core/src/file_actions/recovery_retry.rs`). Ports of the C# tests (baseline d92d6aae,
+//! `tests/PhotoReview.Core.Tests/FileActions/`); every test carries `// C#: <Class>.<Method>`. C# asserts on the Vietnamese `Tr` text; these assert the
+//! English catalog of the same key. The scripted disk, bin and gate live in `recovery_retry_support` (fakes only: the real Recycle Bin is never touched).
+//! NOT PORTED (see the comment at each): `Constructor_NullValidation` (parameters cannot be null in Rust) and the `...RunsMutationOffCallerThread` tests
+//! (the call is blocking; their twins assert the mutation runs on the calling thread).
 
 mod recovery_retry_support;
 
@@ -76,8 +69,7 @@ fn seed(rig: &Rig, path: &str, text: &str) -> (i64, DateTimeUtc) {
 }
 
 // C#: RecoveryRetryServiceTests.SizeMismatchMove_SourceGone_RecoveryRefusesRetryAndAllowsDismiss
-// Seeded by hand (the W3-04 move-override route is covered by the file_actions_service* tests): source gone,
-// destination 1 byte, so the recovery check reads DestinationChanged.
+// Seeded by hand: source gone, destination 1 byte, so the recovery check reads DestinationChanged.
 #[test]
 fn size_mismatch_move_source_gone_recovery_refuses_retry_and_allows_dismiss() {
     let rig = Rig::new();
@@ -414,8 +406,7 @@ fn retry_rejects_existing_destination() {
 }
 
 // C#: RecoveryRetryServiceTests.RetryMoveOrCopyAsync_RunsMutationOffCallerThread
-// NOT PORTED (R0003): the call is blocking and the caller (the Recovery presenter, W8) owns the thread. The twin below
-// asserts the Rust contract instead: the mutation runs on the CALLING thread.
+// NOT PORTED: the call is blocking and the caller owns the thread. The twin below asserts the Rust contract: the mutation runs on the CALLING thread.
 #[test]
 fn retry_move_or_copy_runs_mutation_on_the_calling_thread() {
     let rig = Rig::new();
@@ -448,7 +439,7 @@ fn retry_move_or_copy_runs_mutation_on_the_calling_thread() {
 // C#: RecoveryRetryServiceTests.Retry_WhileFileActionInProgress_RefusesWithBusy
 #[test]
 fn retry_while_file_action_in_progress_refuses_with_busy() {
-    // RV-C08: Recovery is a file action too (INV-4); a running Move owns the gate, so nothing is read or journaled.
+    // Recovery is a file action too (INV-4); a running Move owns the gate, so nothing is read or journaled.
     let rig = Rig::new();
     let (size, last_write) = seed(&rig, SOURCE, "12345");
     let failed = failed_entry(
@@ -525,8 +516,7 @@ fn retry_group_while_file_action_in_progress_refuses_with_busy() {
 }
 
 // C#: RecoveryRetryServiceTests.RetryCopy_FailsMidway_KeepsUnclaimedPartialDestinationAsConflict
-// D-01 (decision c): File.Copy gives no proof of creation, so the retry's partial copy is kept and the entry becomes a
-// Conflict.
+// File.Copy gives no proof of creation, so the retry's partial copy is kept and the entry becomes a Conflict.
 #[test]
 fn retry_copy_fails_midway_keeps_unclaimed_partial_destination_as_conflict() {
     let rig = Rig::new();
@@ -1363,7 +1353,7 @@ fn retry_move_or_copy_move_group_recheck_throws_not_supported_fails_with_its_mes
     recheck_throws_before_journaling(io::ErrorKind::Unsupported);
 }
 
-// RecoveryRetryRaceTests.cs (P02: two processes over one journal file)
+// RecoveryRetryRaceTests.cs (two processes over one journal file)
 
 /// A clock that reads a distinct instant on every read, as with real clocks in two processes (C# `SteppingClock`).
 struct SteppingClock {
@@ -1942,7 +1932,7 @@ fn retry_move_or_copy_group_copy_with_one_destination_already_complete_copies_on
 // RecoveryRetryFileCheckFaultTests.cs
 
 // C#: RecoveryRetryFileCheckFaultTests.RetrySingle_FileCheckThrows_ReturnsFailedResult
-// C3: the C# source check throws ArgumentException. The Rust `file_exists` cannot fail: the file exists and the stat
+// The C# source check throws ArgumentException. The Rust `file_exists` cannot fail: the file exists and the stat
 // seam fails with InvalidInput ("simulated invalid path"), which is what the pre-check catch turns into a failed result.
 #[test]
 fn retry_single_file_check_throws_returns_failed_result() {
@@ -1978,8 +1968,7 @@ fn retry_single_file_check_throws_returns_failed_result() {
     );
 }
 
-// CopyOwnershipFollowupsTests.cs (W2-FA-05: the group retry refusal texts per verdict). The DuplicateFinder
-// cancellation test of that file is not a retry test and is not ported here (owned by the duplicate-finder unit).
+// CopyOwnershipFollowupsTests.cs (the group retry refusal texts per verdict). The DuplicateFinder cancellation test of that file is not a retry test and is not ported here.
 
 const OWN_OUT_JPG: &str = r"C:\photos\out\a.jpg";
 const OWN_OUT_RAW: &str = r"C:\photos\out\a.cr2";
@@ -2071,8 +2060,7 @@ fn retry_move_or_copy_group_with_changed_source_still_reports_source_changed_tex
     assert_eq!(result.message, english().core_recovery_source_changed());
 }
 
-// RecoveryIdentityTests.cs: the three cases owned by the retry (R15 group Recycle undo, R17 single Move/Copy). The
-// Reconcile and Undo cases of that file belong to W3-03 and W3-05.
+// RecoveryIdentityTests.cs: the three cases owned by the retry (group Recycle undo, single Move/Copy). The Reconcile and Undo cases of that file are not retry tests.
 
 const IDENT_JPEG: &str = r"C:\photos\a.jpg";
 const IDENT_RAW: &str = r"C:\photos\a.cr2";
@@ -2198,7 +2186,7 @@ fn retry_move_or_copy_source_replaced_after_the_pre_check_is_refused_and_nothing
 const STAMP_OTHER: i64 = STAMP + 3 * 3600 * TICKS_PER_SECOND_RR;
 
 // RecoveryRecycleGroupTests.cs (the retry part: a capture-group Delete that failed part-way). The Check_* tests of
-// that file are the recovery check's (W3-07) and are not ported here.
+// that file are the recovery check's and are not ported here.
 
 const DEL_JPG: &str = r"C:\photos\a.jpg";
 const DEL_RAW: &str = r"C:\photos\a.cr2";
@@ -2291,7 +2279,7 @@ fn retry_partly_recycled_group_recycles_only_the_members_still_present_and_commi
 }
 
 // C#: RecoveryRecycleGroupTests.Retry_GroupRecycle_RunsTheBinCallsOffTheCallerThread
-// NOT PORTED (R0003): the call is blocking and the presenter owns the thread. The twin below asserts the Rust contract:
+// NOT PORTED: the call is blocking and the presenter owns the thread. The twin below asserts the Rust contract:
 // every bin call runs on the CALLING thread.
 #[test]
 fn retry_group_recycle_runs_the_bin_calls_on_the_calling_thread() {
@@ -2385,7 +2373,7 @@ fn retry_present_member_changed_since_journal_is_refused_and_nothing_is_recycled
     assert!(bin_calls(&rig, "bin.delete-permanently ").is_empty());
 }
 
-// C#: RecoveryRecycleGroupTests.Retry_MemberReplacedAfterPreparedWasJournaled_TouchesNothingAndFailsAsSourceChanged (Theory: false, true; D1, PhotoReview #534)
+// C#: RecoveryRecycleGroupTests.Retry_MemberReplacedAfterPreparedWasJournaled_TouchesNothingAndFailsAsSourceChanged (Theory: false, true)
 #[test]
 fn retry_member_replaced_after_prepared_was_journaled_touches_nothing_and_fails_as_source_changed_recycle() {
     retry_member_replaced_after_prepared_was_journaled(false);
@@ -2540,7 +2528,7 @@ fn retry_without_recycle_bin_service_is_refused_and_nothing_changes() {
     assert!(rig.fs.has_file(DEL_RAW));
 }
 
-// CaptureGroupActionServiceTests.cs (the RecoveryRetry_* tests; the ExecuteGroupAsync_* ones are W3-04's)
+// CaptureGroupActionServiceTests.cs (the RecoveryRetry_* tests; the ExecuteGroupAsync_* ones are not retry tests)
 
 /// C# `Stamp.AddSeconds(-1)`: the older copy of a journal line written just before the real one.
 fn one_second_earlier(e: &JournalEntry) -> JournalEntry {

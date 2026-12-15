@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.Core.Tests/FileActions/UndoSingleRecycleJournalTests.cs` (C# #546 RP-UNDO-RECYCLE-JOURNAL-01
+//! Port of `PhotoReview.Core.Tests/FileActions/UndoSingleRecycleJournalTests.cs`
 //! and #547): undoing a single Recycle is journaled Prepared -> Committed/Failed before the bin is touched, and a retry
 //! reuses the journal Id. Fakes only (never the real Recycle Bin, AGENTS.md).
 

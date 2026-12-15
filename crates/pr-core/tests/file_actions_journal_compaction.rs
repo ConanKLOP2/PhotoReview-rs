@@ -1465,7 +1465,7 @@ fn compaction_fault_at_every_step_keeps_every_verdict() {
     );
 }
 
-// JournalGroupDowngradeTests: the round trip only (the seven Reconcile_* tests are W3-03).
+// JournalGroupDowngradeTests: the round trip only (the Reconcile_* tests are ported elsewhere).
 
 // C#: JournalGroupDowngradeTests.GroupLineWrittenByThisBuild_SurvivesCompactionAndTailReaderUnchanged
 #[test]

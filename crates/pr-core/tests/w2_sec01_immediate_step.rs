@@ -1,6 +1,6 @@
 //! Killers of the one-link step of the SEC-01 manual link walk (`immediate_link_target`, port of
-//! `FileSystem.GetImmediateLinkTarget(path, returnFullPath: true, throwOnError: false)`), task T4 of the 2026-11 parity
-//! sweep. The attribute query and `read_link` are injected through `immediate_link_target_for_tests`, so no disk (and no
+//! `FileSystem.GetImmediateLinkTarget(path, returnFullPath: true, throwOnError: false)`)
+//! The attribute query and `read_link` are injected through `immediate_link_target_for_tests`, so no disk (and no
 //! privilege for a file symlink) is needed. The `&` of `attributes & FILE_ATTRIBUTE_REPARSE_POINT == 0` is NOT
 //! equivalent to `|` or `^`: `|` never takes the shortcut (a non-reparse entry with a readable target is reported as a
 //! link) and `^` takes it for exactly 0x400 (a file symlink without the archive bit is reported as "not a link").

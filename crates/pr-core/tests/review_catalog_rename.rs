@@ -1,4 +1,4 @@
-//! FEAT-RENAME catalog tests ported from C# baseline 7eaee2a2.
+//! Catalog rename tests ported from C# baseline 7eaee2a2.
 use std::thread;
 
 use pr_core::catalog::review_catalog::ReviewCatalog;

@@ -1,15 +1,6 @@
-//! Mutation killers for survivors of the F-21 service side in `file_actions/service.rs`
-//! (`execute_rename`, `single_failure`, `group_failure`, `inspect_group_member`): result fields that no earlier test read, and
-//! the rename Dismissed/Failed rule. Each test names the mutants it kills. Hand-written, no golden file, no sleep; everything
-//! runs on the in-memory disk of the shared fixture (nothing touches the real Recycle Bin).
-//!
-//! * `318:17` delete `rejected` in `execute_rename`
-//! * `641:21`, `641:24` in `single_failure` (the rename Dismissed rule: prepared, not completed, untouched)
-//! * `682:13` delete `journal_error` in `single_failure`
-//! * `683:48` `&&` -> `||` in `permanently_deleted: run.permanent && mutation_completed`
-//! * `1036:13` delete `journal_error`, `1038:13` delete `skipped_missing` in `group_failure`
-//! * `1286:30` `==` -> `!=` (Move compares the restored source with the tolerant fingerprint), `1294:17` delete `error`,
-//!   `1294:25` delete `!` in `inspect_group_member`
+//! Mutation killers for result fields and the rename Dismissed/Failed rule in `file_actions/service.rs` (`execute_rename`, `single_failure`,
+//! `group_failure`, `inspect_group_member`) that no earlier test read. Each test names the mutants it kills. Hand-written, no golden file, no sleep;
+//! everything runs on the in-memory disk of the shared fixture (nothing touches the real Recycle Bin).
 
 mod common_file_actions;
 

@@ -1,13 +1,6 @@
-//! Run-proof for the survivor `transaction.rs:315:9` `impl Drop for JournalTransaction`
-//! `drop` -> `()` (M5: argued equivalent by reading only). This file turns the argument into a run: it enumerates every
-//! lifecycle state a `JournalTransaction` can be dropped in (never begun, begun, outcome written by commit / fail /
-//! dismiss, begun twice, dropped while a panic unwinds) and asserts the observable contract of `drop`: by the time the
-//! owner's `drop(tx)` statement has returned, the live marker has been released, and it was released exactly once. The
-//! recording registry also logs the ORDER (marker released, then the end of `drop(tx)`).
-//!
-//! The file is meant to pass both with the real `drop` and with the empty `drop` (hand-applied in the N1 evidence file):
-//! the compiler drops the `live_marker` field when the struct goes away, so an empty `drop` is indistinguishable at the
-//! boundary of `drop(tx)`. It is therefore a proof of equivalence, not a killer. Nothing touches a real disk.
+//! Run-proof that `drop` -> `()` for `impl Drop for JournalTransaction` (`transaction.rs`) is equivalent: it enumerates every lifecycle state a transaction
+//! can be dropped in and asserts the live marker is released exactly once by the time `drop(tx)` returns (the recording registry also logs the ORDER).
+//! Passes with the real and the empty `drop` (the compiler drops the `live_marker` field anyway), so it is a proof of equivalence, not a killer. Nothing touches a real disk.
 
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};

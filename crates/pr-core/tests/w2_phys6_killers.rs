@@ -30,9 +30,6 @@ fn bounded<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'sta
 }
 
 // C#: PathInternal.IsDevice: `\\?\`, `\??\` and `\\.\` (either separator for the first two forms), nothing else.
-// physical.rs:491:39 `==` -> `!=` (a '.'/'?' server name of a UNC path), :492:16 `<` -> `==` / `<=` (a 3-char `\\.` indexes
-// b[3]; the 4-char `\\.\` is a device), :495:16 / :495:29 / :495:63 and :496:27 / :496:59 `&&` -> `||` (every UNC path, or
-// one with a one-character server, would be a device).
 #[test]
 fn is_device_recognises_exactly_the_device_prefixes() {
     let devices = [
@@ -124,8 +121,7 @@ fn ensure_extended_prefix_if_needed_adds_the_unc_form_only_to_non_device_paths()
 }
 
 // C#: Directory.CreateDirectory reports the failure of the folder it was asked to create. Creating a single level directly
-// under an EXISTING drive root with an invalid name (`|`) fails with raw 123; physical.rs:721:19 `count == 0 &&
-// !some_path_exists` -> `||` would take the "nothing to create" branch (root exists) and report Ok(()). The name can never
+// under an EXISTING drive root with an invalid name (`|`) fails with raw 123. The name can never
 // be created on NTFS, so the attempt changes nothing on the drive; the test asserts that too. The drive is the one of the
 // private TempRoot; nothing is created under the root and nothing outside the TempRoot is written.
 #[test]
@@ -135,8 +131,7 @@ fn create_directory_with_an_invalid_name_directly_under_an_existing_root_reports
     let text = root.path().to_string_lossy().into_owned();
     let bytes = text.as_bytes();
     if bytes.len() < 3 || bytes[1] != b':' || bytes[2] != b'\\' || !bytes[0].is_ascii_alphabetic() {
-        // Not a plain `X:\` path (UNC or extended): the scenario needs the root of a local drive. Mutant 721:19 is NOT
-        // checked on such a machine.
+        // Not a plain `X:\` path (UNC or extended): the scenario needs the root of a local drive.
         eprintln!("SKIPPED: the temp folder {text:?} is not on a plain local drive path");
         return;
     }
@@ -174,7 +169,7 @@ fn create_directory_with_an_invalid_name_directly_under_an_existing_root_reports
 }
 
 // C#: FileSystemEnumerator.CreateDirectoryHandle opens the folder with share ReadWrite|Delete, so the listing works while
-// another handle holds the folder with WRITE or DELETE access. physical.rs:880:56 `FILE_SHARE_WRITE | FILE_SHARE_DELETE`
+// another handle holds the folder with WRITE or DELETE access. `FILE_SHARE_WRITE | FILE_SHARE_DELETE`
 // -> `&` leaves share READ only (`1 | (2 & 4)`), which conflicts with a handle that has DELETE or write access (the read
 // handle of `w2_phys5_killers` does not conflict with it).
 #[test]
@@ -206,7 +201,7 @@ fn enumerate_works_while_another_handle_holds_the_folder_with_delete_or_write_ac
 }
 
 // C#: ResolveIfReparsePoint resolves only an entry that HAS the REPARSE_POINT attribute (and whose link .NET can read): the
-// test is `attributes & 0x400 == 0`. physical.rs:957:19 `&` -> `^` is true only for the attributes `0x400` alone (a file
+// test is `attributes & 0x400 == 0`. `&` -> `^` is true only for the attributes `0x400` alone (a file
 // symlink with its archive bit cleared), which it would return unresolved, and false for 0 / 0x10 / 0x20, which it would
 // resolve; `0x410` and `0x420` (junction / directory and file symlinks) behave the same either way.
 #[test]
@@ -275,7 +270,6 @@ fn overwrite_through_a_second_handle(path: &Path, bytes: &[u8]) {
 }
 
 // C#: `new FileStream(path, Open, Read, ReadWrite|Delete, bufferSize)`: a buffer size above 1 buffers, 0 and 1 do not.
-// physical.rs:1364:24 `buffer_size > 1` -> `==` / `<` (sizes 2+ lose the buffer), `>=` (size 1 gets a one-byte BufReader).
 // Buffering is observable through staleness: the first read fills the buffer, so bytes another handle writes afterwards
 // are not seen until the buffer is used up, whereas an unbuffered file reads the new bytes.
 #[test]

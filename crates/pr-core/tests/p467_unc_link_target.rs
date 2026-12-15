@@ -1,8 +1,6 @@
-//! P-467 item (2): a symlink whose final target is a UNC path. The OS answers `\\?\UNC\server\share\...`; the resolver
-//! must return `\\server\share\...`, never `UNC\server\share\...` made absolute against the current directory. This
-//! differs from the .NET source, which cuts four characters too (ADR-D-2026-12-04-unc-link-target, PARITY
-//! `X-p467-unc-link-target`). The OS answer is injected through `final_link_target_for_tests`, so no disk, link or
-//! share is touched. There is no C# test to mirror.
+//! A symlink whose final target is a UNC path: the OS answers `\\?\UNC\server\share\...`; the resolver must return `\\server\share\...`, never
+//! `UNC\server\share\...` made absolute against the current directory. This differs from the .NET source, which cuts four characters too
+//! (ADR-D-2026-12-04-unc-link-target). The OS answer is injected through `final_link_target_for_tests`, so no disk, link or share is touched. No C# test to mirror.
 #![cfg(windows)]
 
 use std::path::PathBuf;

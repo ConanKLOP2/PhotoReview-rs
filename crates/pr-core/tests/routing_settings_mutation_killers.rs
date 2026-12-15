@@ -1,4 +1,4 @@
-//! Mutation killers for the routing/settings debts (MUT-routing-startup-rest, see MUTATION-ROUTING-STARTUP-REST).
+//! Mutation killers for the routing/settings normalizer debts.
 use std::sync::Arc;
 
 use pr_core::abstractions::KeyNameValidator;

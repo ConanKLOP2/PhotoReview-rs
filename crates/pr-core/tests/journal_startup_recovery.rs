@@ -1,13 +1,7 @@
-//! Tests of W3-03 (`file_actions::startup_recovery`): the startup step (reconcile, then compaction, then the summary
-//! log), ported from `tests/PhotoReview.Core.Tests/FileActions/JournalStartupRecoveryTests.cs`, `JournalSmallGapsTests.cs`,
-//! `JournalCompactionTests.cs` (the `RunAsync_*` ones), `JournalGroupEvidenceAndNulMemberTests.cs` (the W2-FA-04 startup
-//! test) and the golden `tests/golden/journal-startup-recovery.json` (baseline d92d6aae). Every test names the C# test it
-//! mirrors (`// C#: Class.Method`).
-//! Contract: `contracts/W3-03.md`.
-//!
-//! Each compaction test exists twice: an in-memory twin over `FakeFileSystem` (the default run) and a native twin on the
-//! real disk (`#[ignore = "native: ..."]`, with `PhysicalJournalCompactionFiles`). The UndoService half of the two
-//! C# P03 tests is not asserted here. No sleeps: blocking uses channels.
+//! Tests of `file_actions::startup_recovery`: the startup step (reconcile, then compaction, then the summary log), ported from
+//! `JournalStartupRecoveryTests.cs`, `JournalSmallGapsTests.cs`, `JournalCompactionTests.cs` (`RunAsync_*`), `JournalGroupEvidenceAndNulMemberTests.cs`
+//! and the golden `tests/golden/journal-startup-recovery.json` (baseline d92d6aae). Every test names the C# test it mirrors.
+//! Each compaction test exists twice: an in-memory twin over `FakeFileSystem` and a native twin (`#[ignore = "native: ..."]`). No sleeps.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -941,7 +935,7 @@ fn run_async_compaction_changed_logs_skipped_info_native() {
     );
 }
 
-// JournalGroupEvidenceAndNulMemberTests: the W2-FA-04 startup test (a repair append fails, compaction keeps the evidence)
+// JournalGroupEvidenceAndNulMemberTests: the startup test (a repair append fails, compaction keeps the evidence)
 
 #[test]
 fn startup_repair_append_fails_compaction_keeps_evidence_next_start_surfaces_failed_group() {
@@ -1402,7 +1396,7 @@ fn run_async_failed_reconcile_skips_the_compaction() {
 
 #[test]
 fn run_with_cutoff_result_reports_an_unreadable_journal_as_a_reconcile_error() {
-    // UI finding 42 (Rust-only; C# returns [] and tells nobody): the caller gets the reason so it can warn the user.
+    // Rust-only ( C# returns [] and tells nobody): the caller gets the reason so it can warn the user.
     let disk = Arc::new(FakeFileSystem::new());
     let hooked = Arc::new(HookFileSystem::new(Arc::clone(&disk)));
     let journal = journal_with(hooked.clone(), &paths_at(JOURNAL), at(0), None);
@@ -1425,7 +1419,7 @@ fn run_with_cutoff_result_reports_an_unreadable_journal_as_a_reconcile_error() {
 
 #[test]
 fn run_with_cutoff_result_has_no_error_when_the_reconcile_ran() {
-    // UI finding 42: a healthy reconcile (nothing pending) must not raise the notice.
+    // a healthy reconcile (nothing pending) must not raise the notice.
     let disk = Arc::new(FakeFileSystem::new());
     let journal = journal_with(disk, &paths_at(JOURNAL), at(0), None);
 

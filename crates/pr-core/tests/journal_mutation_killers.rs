@@ -1,5 +1,5 @@
-//! Mutation killers for the operation journal files (W3-01 mutation debt, `W3-01-JOURNAL-MUTATION`).
-//! Each test names the cargo-mutants mutant it kills. Fakes only: no real disk, no Recycle Bin, no sleeps.
+//! Tests for the operation journal files (Debug output, dismiss fields, reconcile rules, `JournalDateTime`, nesting depth).
+//! Fakes only: no real disk, no Recycle Bin, no sleeps.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -61,7 +61,7 @@ fn journal_with_registry(clock: &Arc<FakeClock>) -> (OperationJournal, Arc<dyn L
     (journal, registry)
 }
 
-// transaction.rs:62:9 replace <impl fmt::Debug for JournalTransaction>::fmt -> fmt::Result with Ok(Default::default())
+// The Debug output of `JournalTransaction` is not empty.
 #[test]
 fn transaction_debug_names_the_type_and_every_state_flag() {
     let clock = Arc::new(FakeClock::at(base()));
@@ -82,7 +82,7 @@ fn transaction_debug_names_the_type_and_every_state_flag() {
     assert!(text.contains("mutation_completed: false"), "{text}");
 }
 
-// journal.rs:263:9 replace <impl fmt::Debug for OperationJournalOptions>::fmt -> fmt::Result with Ok(Default::default())
+// The Debug output of `OperationJournalOptions` is not empty.
 #[test]
 fn journal_options_debug_names_the_type_and_reports_which_options_are_set() {
     let options = OperationJournalOptions {
@@ -111,8 +111,7 @@ fn latest_line(journal: &OperationJournal, id: &str) -> JournalEntry {
     latest.expect("entry present")
 }
 
-// journal.rs:470:21 delete field state / 471:21 delete field timestamp_utc / 472:21 delete field error /
-// 473:21 delete field error_code from the struct JournalEntry expression in OperationJournal::dismiss
+// The Dismissed entry written by `OperationJournal::dismiss` carries state, timestamp_utc, error and error_code.
 #[test]
 fn dismiss_sets_state_stamp_and_clears_error_in_the_outcome_and_in_the_written_line() {
     let clock = Arc::new(FakeClock::at(base()));
@@ -140,7 +139,7 @@ fn dismiss_sets_state_stamp_and_clears_error_in_the_outcome_and_in_the_written_l
     }
 }
 
-// journal_rules.rs:42:5 replace is_reconcile_code -> bool with true
+// `is_reconcile_code` is false for a code that is not a reconcile code.
 #[test]
 fn is_reconcile_code_accepts_only_the_two_reconcile_codes() {
     assert!(is_reconcile_code(Some(errors::PENDING_UNCONFIRMED)));
@@ -151,7 +150,7 @@ fn is_reconcile_code_accepts_only_the_two_reconcile_codes() {
     assert!(!is_reconcile_code(Some("pendingunconfirmed")));
 }
 
-// journal_rules.rs:54:9 replace && with || in is_stale_reconcile_after_committed
+// `is_stale_reconcile_after_committed` needs both a reconcile code and a Committed previous line.
 #[test]
 fn stale_reconcile_needs_a_reconcile_code_and_a_committed_previous_line() {
     let committed = entry("a", JournalState::Committed, FileOperationType::Move);
@@ -181,8 +180,7 @@ fn hash_of(value: &JournalDateTime) -> u64 {
     hasher.finish()
 }
 
-// journal_line.rs:116:9 replace <impl PartialEq for JournalDateTime>::eq -> bool with true
-// journal_line.rs:124:9 replace <impl std::hash::Hash for JournalDateTime>::hash with ()
+// `JournalDateTime` equality compares ticks only, and the hash follows it.
 #[test]
 fn journal_date_time_equality_and_hash_follow_the_instant() {
     let a = JournalDateTime::utc(base());
@@ -200,7 +198,7 @@ fn move_line() -> (JournalEntry, String) {
     (e, line)
 }
 
-// journal_line.rs:320:17 delete match arm b'"' in nests_too_deep
+// `nests_too_deep`: a `"` opens and closes a string.
 #[test]
 fn line_with_many_open_brackets_inside_a_string_is_not_too_deep() {
     let (_, line) = move_line();
@@ -215,7 +213,7 @@ fn line_with_many_open_brackets_inside_a_string_is_not_too_deep() {
     assert_eq!(parsed.source, brackets);
 }
 
-// journal_line.rs:315:25 replace == with != in nests_too_deep (the backslash test inside a string)
+// `nests_too_deep`: the backslash test inside a string.
 #[test]
 fn line_with_an_escaped_quote_before_many_brackets_stays_inside_the_string() {
     let (_, line) = move_line();
@@ -230,7 +228,7 @@ fn line_with_an_escaped_quote_before_many_brackets_stays_inside_the_string() {
     assert_eq!(parsed.source, format!("x\"{brackets}"));
 }
 
-// journal_line.rs:327:17 delete match arm b'}' | b']' in nests_too_deep
+// `nests_too_deep`: closers `}` and `]` lower the depth.
 #[test]
 fn many_sequential_closed_containers_are_not_too_deep() {
     let (expected, line) = move_line();
@@ -244,7 +242,7 @@ fn many_sequential_closed_containers_are_not_too_deep() {
     assert_eq!(parsed, expected);
 }
 
-// journal_line.rs:327:17 (counterpart): a genuinely deep line is still refused
+// A genuinely deep line is still refused.
 #[test]
 fn line_nested_deeper_than_the_limit_is_refused() {
     let (_, line) = move_line();
@@ -253,8 +251,7 @@ fn line_nested_deeper_than_the_limit_is_refused() {
     assert!(journal_line::try_parse(&crafted).is_none());
 }
 
-// journal.rs:77:55 replace * with / (and with +) in STALE_COMPACTION_FILE_AGE_TICKS: the compaction tests derive their
-// "stale" and "fresh" ages from this constant, so only a pinned value can notice a changed constant.
+// `STALE_COMPACTION_FILE_AGE_TICKS` is pinned: the compaction tests derive their "stale" and "fresh" ages from it.
 #[test]
 fn stale_compaction_file_age_is_one_hour_in_ticks() {
     assert_eq!(

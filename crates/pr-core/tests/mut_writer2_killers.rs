@@ -1,13 +1,6 @@
-//! Mutation killers for `session/writer.rs`.
-//!
-//! Every wait on another thread is a bounded `recv_timeout`, so a mutant that makes the writer hang (lock never
-//! released, completion never completed, `when_idle` blocked) fails an assertion instead of hanging the binary.
-//! No fixed sleeps, no golden files; the file system is the in-memory fake.
-//!
-//! No success path may depend on how fast the OS schedules a thread: a bounded flush starts a new save thread, and on a
-//! loaded machine that took more than a second. So every fixture replaces the writer's bounded wait and its shutdown
-//! budget with [`BUDGET`], which a correct writer never uses up (a mutant that loses a completion or the lock uses it up
-//! and then fails).
+//! Mutation killers for `session/writer.rs`. Every wait on another thread is a bounded `recv_timeout`, so a mutant that makes the
+//! writer hang fails an assertion instead of hanging the binary. No fixed sleeps, no golden files; the file system is in-memory.
+//! Every fixture replaces the writer's bounded wait and shutdown budget with [`BUDGET`], which a correct writer never uses up.
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
@@ -304,8 +297,7 @@ impl Fixture {
 
 // Killers
 
-// writer.rs:442:9 `run_timer -> ()`, 458:16 `delete !`, 458:73 `== -> !=` (the timer thread must write when its own id
-// is current), 197:9 `CompleteOnDrop::drop -> ()` (the timer thread's completion, so `when_idle` returns).
+// The timer thread must write when its own id is current, and complete so `when_idle` returns.
 #[test]
 fn timer_thread_writes_when_it_is_the_current_timer_and_completes_when_idle() {
     let f = Fixture::new();
@@ -314,9 +306,7 @@ fn timer_thread_writes_when_it_is_the_current_timer_and_completes_when_idle() {
     assert!(f.errors().is_empty(), "unexpected errors: {:?}", f.errors());
 }
 
-// writer.rs:345:5 `spawn_save_thread -> Ok(Default::default())` (the work never runs), 560:12 `delete !` (a finished save
-// must not be reported as "may be lost"), 525:12 `delete !` and 243:9 `acquire_timeout -> false` (a free lock must be
-// acquired), 197:9 (the save thread's completion).
+// The save thread's work must run, a finished save must not be reported as "may be lost", and a free lock must be acquired.
 #[test]
 fn bounded_flush_with_a_free_lock_writes_and_reports_no_error() {
     let f = Fixture::new();
@@ -326,8 +316,7 @@ fn bounded_flush_with_a_free_lock_writes_and_reports_no_error() {
     assert!(f.errors().is_empty(), "unexpected errors: {:?}", f.errors());
 }
 
-// writer.rs:234:9 `acquire -> ()` and 243:9 `acquire_timeout -> true` (a lock held by a timer-thread write must make a
-// bounded flush give up and requeue). The wait is zero, so giving up needs no time to pass.
+// A lock held by a timer-thread write must make a bounded flush give up and requeue (the wait is zero, so no time passes).
 #[test]
 fn bounded_flush_behind_a_held_lock_gives_up_and_requeues() {
     let f = Fixture::new();
@@ -369,9 +358,8 @@ fn bounded_flush_behind_a_held_lock_gives_up_and_requeues() {
     );
 }
 
-// writer.rs:718:9 `set_bounded_wait_for_tests -> ()`: an override LONGER than the 2 s default must apply, so the flush
-// is still waiting for the held lock after the default has passed. The only wait on time is this negative one (a duration
-// cannot be observed otherwise): a loaded machine can only make the correct writer return later, never earlier.
+// A bounded-wait override LONGER than the 2 s default must apply, so the flush is still waiting for the held lock after the default
+// has passed (a negative wait: a loaded machine can only make the correct writer return later, never earlier).
 #[test]
 fn the_bounded_wait_override_replaces_the_default_wait() {
     let f = Fixture::new();
@@ -406,8 +394,7 @@ fn the_bounded_wait_override_replaces_the_default_wait() {
     assert!(f.errors().is_empty(), "unexpected errors: {:?}", f.errors());
 }
 
-// writer.rs:262:9 `WriteLock::release -> ()` and 272:9 `ReleaseOnDrop::drop -> ()`: after one timer write and one
-// flush the lock must be free again, so a later flush writes.
+// After one timer write and one flush the lock must be free again, so a later flush writes.
 #[test]
 fn the_lock_is_free_again_after_a_timer_write_and_after_a_flush() {
     let f = Fixture::new();
@@ -423,8 +410,7 @@ fn the_lock_is_free_again_after_a_timer_write_and_after_a_flush() {
     assert!(!f.has_error("writer busy"), "{:?}", f.errors());
 }
 
-// writer.rs:511:12 `delete !` (flush is bounded, the timer write is not) and 738:9 `set_save_spawner_for_tests -> ()`
-// (the installed spawner must be the one used for the bounded save).
+// The flush is bounded (the timer write is not) and the installed spawner must be the one used for the bounded save.
 #[test]
 fn only_the_bounded_flush_starts_its_save_through_the_spawner() {
     let f = Fixture::new();
@@ -467,9 +453,7 @@ fn the_after_drain_hook_runs_for_a_drained_batch() {
     );
 }
 
-// writer.rs:361:9 `InFlightGuard::drop -> ()` (in_flight must drop back to 0, else dispose uses up its budget and logs),
-// 491:32 `+= -> -=` (u32 underflow panics inside the timer thread, so the write is lost); 491:32 `+= -> *=` is covered
-// by `dispose_waits_for_the_write_the_timer_thread_already_drained`.
+// `in_flight` must drop back to 0 (else dispose uses up its budget and logs) and must not underflow inside the timer thread (the write would be lost).
 #[test]
 fn dispose_after_a_completed_write_does_not_report_an_in_flight_write() {
     let f = Fixture::new();
@@ -480,8 +464,7 @@ fn dispose_after_a_completed_write_does_not_report_an_in_flight_write() {
     assert!(!f.has_error("Session write failed"), "{:?}", f.errors());
 }
 
-// writer.rs:490:16 `delete !` (an EMPTY batch must not count as in flight) and 621:27 `== -> !=` (the before-shutdown
-// hook must not run when nothing is in flight).
+// An EMPTY batch must not count as in flight, and the before-shutdown hook must not run when nothing is in flight.
 #[test]
 fn dispose_with_nothing_pending_does_not_wait_for_an_in_flight_write() {
     let f = Fixture::new();
@@ -499,9 +482,8 @@ fn dispose_with_nothing_pending_does_not_wait_for_an_in_flight_write() {
     assert!(!f.has_error("still in flight"), "{:?}", f.errors());
 }
 
-// writer.rs:619:9 `wait_for_in_flight -> ()`, 628:30 `> -> ==`, `> -> <`, `> -> >=` (the loop must wait while a write is
-// in flight and stop as soon as it landed, without a timeout error), 491:32 `+= -> *=` and 490:16 (the drained batch
-// must count as in flight), 732:9 `set_before_shutdown_wait_for_tests -> ()` (the hook must run exactly once).
+// The wait loop must wait while a write is in flight and stop as soon as it landed, without a timeout error; the drained batch must
+// count as in flight and the before-shutdown hook must run exactly once.
 #[test]
 fn dispose_waits_for_the_write_the_timer_thread_already_drained() {
     let f = Fixture::new();
@@ -532,9 +514,8 @@ fn dispose_waits_for_the_write_the_timer_thread_already_drained() {
     assert!(!f.has_error("still in flight"), "{:?}", f.errors());
 }
 
-// writer.rs:745:9 `set_shutdown_wait_for_tests -> ()`: an override LONGER than the 2 s default must apply, so
-// `dispose` is still waiting for the blocked write after the default has passed. A negative wait, as for the bounded
-// wait override above.
+// A shutdown-wait override LONGER than the 2 s default must apply, so `dispose` is still waiting for the blocked write after the
+// default has passed (a negative wait, as for the bounded wait override above).
 #[test]
 fn the_shutdown_wait_override_replaces_the_default_budget() {
     let f = Fixture::new();

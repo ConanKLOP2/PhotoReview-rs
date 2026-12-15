@@ -14,7 +14,7 @@
 //! * `DIVERGENCE (R0003)`: `UndoLastAsync_DoesNotResumeOnCapturedContext` keeps only its functional part (no SynchronizationContext
 //!   in Rust): a Move undo then a Recycle undo both succeed. `// R0003: blocking API, nothing to resume`.
 //! * `DIVERGENCE`: any `io::Error` is swallowed by the settle path; there is no "unexpected exception" class in Rust.
-//! * `DIVERGENCE (Q1, P-13)`: the bin's shell error is an `io::Error` (`RecycleBin::try_restore` returns `io::Result<bool>`), so
+//! * `DIVERGENCE`: the bin's shell error is an `io::Error` (`RecycleBin::try_restore` returns `io::Result<bool>`), so
 //!   the C# throwing-bin tests port as they are.
 
 mod undo_support;
@@ -867,7 +867,7 @@ fn undo_last_async_does_not_resume_on_captured_context() {
     assert!(recycle_result.succeeded);
 }
 
-// RV-C01: a FAT destination volume stores write times rounded to 2 s, so a moved file's stamp there is never exactly the
+// A FAT destination volume stores write times rounded to 2 s, so a moved file's stamp there is never exactly the
 // stamp the source had (the fingerprint Undo compares against).
 
 // C#: UndoServiceTests.UndoMoveAsync_DestinationOnFatRoundedStamp_RestoresFile
@@ -922,7 +922,7 @@ fn undo_move_async_destination_stamp_moved_by_3_seconds_refuses() {
 // C#: UndoServiceTests.UndoMoveAsync_CalledDirectlyWhileLastActionIsRecycle_KeepsRecycleUndo
 #[test]
 fn undo_move_async_called_directly_while_last_action_is_recycle_keeps_recycle_undo() {
-    // RV-C06: UndoMoveAsync pops the Move history; it must not forget a later, unrelated Recycle.
+    // UndoMoveAsync pops the Move history; it must not forget a later, unrelated Recycle.
     let f = Fixture::new();
     let mut undo = f.undo();
     let source = r"C:\photos\photo1.jpg";
@@ -953,7 +953,7 @@ fn undo_move_async_called_directly_while_last_action_is_recycle_keeps_recycle_un
 // C#: UndoServiceTests.UndoMoveAsync_SourceFolderDeletedAfterMove_RecreatesFolderAndRestores
 #[test]
 fn undo_move_async_source_folder_deleted_after_move_recreates_folder_and_restores() {
-    // RV-C07: the original folder was removed after the Move (it became empty); the group undo recreates it, so must this.
+    // The original folder was removed after the Move (it became empty); the group undo recreates it, so must this.
     let f = Fixture::new();
     let mut undo = f.undo();
     let source = r"C:\photos\day1\photo1.jpg";
@@ -1363,7 +1363,7 @@ fn undo_last_async_failed_group_delete_where_every_member_was_recycled_closes_th
     assert!(read_pending_and_failed_operations(&f.journal).is_empty());
 }
 
-// C#: UndoServiceGroupTests.UndoLastAsync_FailedGroupDeletePartWay_RestoredMemberLeavesTheFailedLineAndTheOtherStaysRetryable (*W3-07)
+// C#: UndoServiceGroupTests.UndoLastAsync_FailedGroupDeletePartWay_RestoredMemberLeavesTheFailedLineAndTheOtherStaysRetryable
 #[test]
 fn undo_last_async_failed_group_delete_part_way_restored_member_leaves_the_failed_line_and_the_other_stays_retryable() {
     let f = Fixture::at(group_stamp());
@@ -1498,7 +1498,7 @@ fn undo_last_async_failed_group_delete_settle_append_throws_unexpected_exception
     );
 }
 
-// C#: UndoServiceGroupTests.UndoLastAsync_FailedGroupDeleteWhereTheRecycledMemberWasRestoredAndEdited_RestoresNothingAndRecoveryOffersNoRetry (*W3-07, **W3-06)
+// C#: UndoServiceGroupTests.UndoLastAsync_FailedGroupDeleteWhereTheRecycledMemberWasRestoredAndEdited_RestoresNothingAndRecoveryOffersNoRetry
 #[test]
 fn undo_last_async_failed_group_delete_where_the_recycled_member_was_restored_and_edited_restores_nothing_and_recovery_offers_no_retry()
  {
@@ -2435,7 +2435,7 @@ fn undo_last_async_failed_group_delete_where_nothing_can_be_restored_reports_no_
 // UndoServiceSafetyTests.cs (5 facts)
 
 // C#: UndoServiceSafetyTests.UndoLast_Recycle_BinThrows_FailsTruthfullyAndStaysRetryable
-// The bin's shell error is an io::Error (RecycleBin::try_restore returns io::Result<bool>, P-13): the C# throw ports as Err.
+// The bin's shell error is an io::Error (RecycleBin::try_restore returns io::Result<bool>): the C# throw ports as Err.
 #[test]
 fn undo_last_recycle_bin_throws_fails_truthfully_and_stays_retryable() {
     let f = Fixture::at(group_stamp());
@@ -2540,7 +2540,7 @@ fn undo_move_verify_throws_after_file_returned_drops_entry() {
 
 // FileActionMutationAuditBTests.cs: the undo tests of the file (5 facts)
 
-// C#: FileActionMutationAuditBTests.UndoMove_Group_SecondFileReplacedAfterPreflight_NothingIsRestored (M21b)
+// C#: FileActionMutationAuditBTests.UndoMove_Group_SecondFileReplacedAfterPreflight_NothingIsRestored
 #[test]
 fn undo_move_group_second_file_replaced_after_preflight_nothing_is_restored() {
     let f = Fixture::at(group_stamp());
@@ -2578,7 +2578,7 @@ fn undo_move_group_second_file_replaced_after_preflight_nothing_is_restored() {
     assert_eq!(f.stamp_of(MOVED_RAW), later);
 }
 
-// C#: FileActionMutationAuditBTests.UndoMove_Group_SecondFileReplacedAfterTheFirstMove_ForeignFileIsNeverRestored (M21c)
+// C#: FileActionMutationAuditBTests.UndoMove_Group_SecondFileReplacedAfterTheFirstMove_ForeignFileIsNeverRestored
 #[test]
 fn undo_move_group_second_file_replaced_after_the_first_move_foreign_file_is_never_restored() {
     let f = Fixture::at(group_stamp());
@@ -2618,7 +2618,7 @@ fn undo_move_group_second_file_replaced_after_the_first_move_foreign_file_is_nev
     assert_eq!(f.stamp_of(MOVED_RAW), later);
 }
 
-// C#: FileActionMutationAuditBTests.UndoRecycle_Single_BinPutsBackSameSizeFileWithOtherWriteTime_IsNotAnUndoAndStaysRetryable (M18)
+// C#: FileActionMutationAuditBTests.UndoRecycle_Single_BinPutsBackSameSizeFileWithOtherWriteTime_IsNotAnUndoAndStaysRetryable
 #[test]
 fn undo_recycle_single_bin_puts_back_same_size_file_with_other_write_time_is_not_an_undo_and_stays_retryable() {
     let f = Fixture::at(group_stamp());
@@ -2636,7 +2636,7 @@ fn undo_recycle_single_bin_puts_back_same_size_file_with_other_write_time_is_not
     assert!(undo.has_last_undo_action());
 }
 
-// C#: FileActionMutationAuditBTests.UndoRecycle_Single_BinPutsBackTheRecycledFile_IsASuccessfulUndo (M18)
+// C#: FileActionMutationAuditBTests.UndoRecycle_Single_BinPutsBackTheRecycledFile_IsASuccessfulUndo
 #[test]
 fn undo_recycle_single_bin_puts_back_the_recycled_file_is_a_successful_undo() {
     let f = Fixture::at(group_stamp());
@@ -2650,7 +2650,7 @@ fn undo_recycle_single_bin_puts_back_the_recycled_file_is_a_successful_undo() {
     assert!(!undo.has_last_undo_action());
 }
 
-// C#: UndoSingleRecycleJournalTests (#546): a single Recycle undo journals Prepared then Committed.
+// C#: UndoSingleRecycleJournalTests: a single Recycle undo journals Prepared then Committed.
 #[test]
 fn undo_recycle_single_bin_puts_back_the_recycled_file_writes_prepared_and_committed_lines() {
     let f = Fixture::at(group_stamp());
@@ -2666,7 +2666,7 @@ fn undo_recycle_single_bin_puts_back_the_recycled_file_writes_prepared_and_commi
     assert!(text.contains("\"State\":\"Committed\""), "{text}");
 }
 
-// C#: FileActionMutationAuditBTests.UndoRecycle_Group_BinPutsBackSameSizeFileWithOtherWriteTime_IsNotAnUndo (M18b)
+// C#: FileActionMutationAuditBTests.UndoRecycle_Group_BinPutsBackSameSizeFileWithOtherWriteTime_IsNotAnUndo
 #[test]
 fn undo_recycle_group_bin_puts_back_same_size_file_with_other_write_time_is_not_an_undo() {
     let f = Fixture::at(group_stamp());
@@ -3045,7 +3045,7 @@ fn undo_move_marker_covers_prepared_to_outcome() {
 const PHOTO: &str = r"E:\usb\a.jpg";
 
 // C#: PermanentDeleteTests.Undo_AfterPermanentDelete_SaysCannotRestore
-// C# builds the result with FileActionService.ExecuteAsync (W3-04): built by hand here (permanently_deleted: true).
+// C# builds the result with FileActionService.ExecuteAsync built by hand here (permanently_deleted: true).
 #[test]
 fn undo_after_permanent_delete_says_cannot_restore() {
     let stamp = utc(2026, 9, 25, 10, 0, 0);
@@ -3066,7 +3066,7 @@ fn undo_after_permanent_delete_says_cannot_restore() {
 }
 
 // C#: PermanentDeleteTests.Undo_AfterNormalRecycle_StillRestores
-// C# builds the result with FileActionService.ExecuteAsync (W3-04): built by hand here (permanently_deleted: false).
+// C# builds the result with FileActionService.ExecuteAsync built by hand here (permanently_deleted: false).
 #[test]
 fn undo_after_normal_recycle_still_restores() {
     let stamp = utc(2026, 9, 25, 10, 0, 0);
@@ -3080,9 +3080,7 @@ fn undo_after_normal_recycle_still_restores() {
     assert_eq!(f.bin.restore_calls(), 1);
 }
 
-// Tests that kill surviving mutants
-
-/// Kills M26 (resolve_partial_undo appends Committed unconditionally): C# `AppendIfUnchangedSince(failed, [], committed)`
+/// C# `AppendIfUnchangedSince(failed, [], committed)`
 /// must SKIP when another writer already put a newer line on the Failed undo line's Id (e.g. Recovery dismissed it).
 #[test]
 fn repair_resolve_partial_undo_skips_when_failed_undo_line_was_touched_by_another_writer() {
@@ -3260,7 +3258,7 @@ fn repair_broken_history_entry_keeps_an_unrelated_last_move() {
     assert!(undo.has_last_undo_action(), "unrelated last Move was dropped");
 }
 
-/// Kills undo_single_move l.587 `&&` -> `||` (RV-C06): a direct undo of a Move that is not the last action keeps it.
+/// A direct undo of a Move that is not the last action keeps it.
 #[test]
 fn repair_direct_undo_of_older_move_keeps_the_newer_last_move() {
     let f = Fixture::new();
@@ -3353,7 +3351,7 @@ fn repair_lost_gate_race_is_rejected_for_every_undo_kind() {
     assert!(group_recycle.undo_last().rejected, "group recycle");
 }
 
-/// Kills try_undo_group_move l.954 `delete !` (RV-C07 for groups): the original folder removed after the group Move is
+/// The original folder removed after the group Move is
 /// recreated by the undo.
 #[test]
 fn repair_group_move_undo_recreates_the_removed_original_folder() {
@@ -3657,7 +3655,7 @@ fn repair_succeeded_group_recycle_never_settles_its_entry_line() {
     assert_eq!(failed_with_id(&f.journal, "delete-group").len(), 1);
 }
 
-// Rust-only: the `Debug` impl reports the undo state (kills the `fmt -> Ok(..)` mutant).
+// Rust-only: the `Debug` impl reports the undo state.
 #[test]
 fn undo_service_debug_reports_the_undo_state() {
     let f = Fixture::new();

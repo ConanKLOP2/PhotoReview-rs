@@ -285,7 +285,7 @@ fn try_parse_invalid_utf8_bytes_returns_none() {
     assert!(try_parse_utf8(&invalid).is_none());
 }
 
-// C#: JournalLineParserTests.TryParse_CommaListEnumText_IsRejected (W2-FA-01)
+// C#: JournalLineParserTests.TryParse_CommaListEnumText_IsRejected
 #[test]
 fn try_parse_comma_list_enum_text_is_rejected() {
     let rows = [
@@ -455,7 +455,7 @@ fn try_parse_valid_line_is_accepted() {
 
 // JournalGroupEvidenceAndNulMemberTests
 
-// C#: JournalGroupEvidenceAndNulMemberTests.TryParse_NulInMemberPath_IsRejected (W2-FA-07)
+// C#: JournalGroupEvidenceAndNulMemberTests.TryParse_NulInMemberPath_IsRejected
 #[test]
 fn try_parse_nul_in_member_path_is_rejected() {
     let rows = [("a\0.jpg", r"C:\selected\a.jpg"), (r"C:\photos\a.jpg", "b\0.jpg")];
@@ -781,7 +781,7 @@ fn enum_number_text_with_trailing_nul_matches_dotnet() {
     }
 }
 
-// Kills the equivalent-looking `comma` guard mutant: a comma text must be rejected for Type and State.
+// A comma text must be rejected for Type and State.
 #[test]
 fn comma_enum_text_is_rejected_for_type_and_state() {
     for (ty, st) in [

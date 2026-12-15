@@ -1,6 +1,5 @@
-//! P-331 (owner decision 2026-11-03): the startup reconcile of a single Recycle whose source is gone confirms the item in
-//! the Recycle Bin before it writes Committed. C# does the same since #540 and, since #542, skips the bin for a
-//! permanent entry. The C# twin tests are `OperationJournalTests.ReconcileRecycle*Bin*`.
+//! The startup reconcile of a single Recycle whose source is gone confirms the item in the Recycle Bin before it writes Committed
+//! (skipped for a permanent entry). The C# twin tests are `OperationJournalTests.ReconcileRecycle*Bin*`.
 //! The bin is `FakeRecycleBin` (never the real one, AGENTS.md).
 
 use std::io;
@@ -115,7 +114,7 @@ impl World {
 
 #[test]
 fn reconcile_recycle_source_gone_and_item_in_bin_is_committed() {
-    // C#: OperationJournalTests.ReconcileRecycleSourceGoneAndItemInBinIsCommitted (feat/reconcile-recycle-bin-check)
+    // C#: OperationJournalTests.ReconcileRecycleSourceGoneAndItemInBinIsCommitted
     let w = World::new(true);
     w.recycled_and_journaled("rec");
 
@@ -129,7 +128,7 @@ fn reconcile_recycle_source_gone_and_item_in_bin_is_committed() {
 
 #[test]
 fn reconcile_recycle_source_gone_but_item_not_in_bin_is_failed_pending_unconfirmed() {
-    // C#: OperationJournalTests.ReconcileRecycleSourceGoneButItemNotInBinIsFailed (feat/reconcile-recycle-bin-check)
+    // C#: OperationJournalTests.ReconcileRecycleSourceGoneButItemNotInBinIsFailed
     let w = World::new(true);
     // The file vanished (deleted for good, moved away): nothing is in the bin.
     w.journal
@@ -146,7 +145,7 @@ fn reconcile_recycle_source_gone_but_item_not_in_bin_is_failed_pending_unconfirm
 
 #[test]
 fn reconcile_recycle_item_in_bin_with_other_size_is_not_committed() {
-    // C#: OperationJournalTests.ReconcileRecycleItemInBinWithOtherSizeIsFailed (feat/reconcile-recycle-bin-check)
+    // C#: OperationJournalTests.ReconcileRecycleItemInBinWithOtherSizeIsFailed
     let w = World::new(true);
     w.disk.add_file_at(PHOTO, b"12345", at(0));
     w.bin.send_to_recycle_bin(Path::new(PHOTO)).expect("recycle");
@@ -162,7 +161,7 @@ fn reconcile_recycle_item_in_bin_with_other_size_is_not_committed() {
 
 #[test]
 fn reconcile_recycle_bin_query_error_leaves_entry_prepared() {
-    // C#: OperationJournalTests.ReconcileRecycleBinQueryErrorLeavesEntryPrepared (feat/reconcile-recycle-bin-check)
+    // C#: OperationJournalTests.ReconcileRecycleBinQueryErrorLeavesEntryPrepared
     // INV-5: a bin that cannot be asked is never "not in the bin" and never "in the bin".
     let w = World::new(true);
     w.recycled_and_journaled("err");
@@ -221,7 +220,7 @@ fn reconcile_recycle_with_bin_that_cannot_answer_leaves_entry_prepared() {
 
 #[test]
 fn reconcile_recycle_source_present_is_failed_without_asking_the_bin() {
-    // C#: OperationJournalTests.ReconcileRecycle (source present half), unchanged by P-331.
+    // C#: OperationJournalTests.ReconcileRecycle (source present half).
     let w = World::new(true);
     w.disk.add_file_at(PHOTO, b"12345", at(0));
     w.journal
@@ -247,7 +246,7 @@ fn reconcile_recycle_source_present_is_failed_without_asking_the_bin() {
 
 #[test]
 fn reconcile_recycle_without_wired_bin_trusts_source_gone_as_before() {
-    // No bin wired (C# R15 as is): Committed on "source gone".
+    // No bin wired (C# as is): Committed on "source gone".
     let w = World::new(false);
     w.journal
         .append(&prepared_recycle("legacy", PHOTO, 5, at(0)))
@@ -261,7 +260,7 @@ fn reconcile_recycle_without_wired_bin_trusts_source_gone_as_before() {
 
 #[test]
 fn reconcile_recycle_permanent_and_source_gone_is_committed_without_asking_the_bin() {
-    // C#: OperationJournalTests.ReconcileRecycle_PermanentAndSourceGone_IsCommittedWithoutAskingTheBin (#542)
+    // C#: OperationJournalTests.ReconcileRecycle_PermanentAndSourceGone_IsCommittedWithoutAskingTheBin
     let w = World::new(true);
     let asked = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&asked);

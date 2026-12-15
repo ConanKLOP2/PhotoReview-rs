@@ -1,21 +1,7 @@
-//! Run-proof for the `file_actions/service.rs:683:13` survivor in `single_failure`:
-//! `delete field permanently_deleted` (the field is `run.permanent && mutation_completed`; its default is `false`).
-//!
-//! `mutation_completed` is set by `mark_mutation_completed()` as the LAST step before `commit()`, and `commit()` cannot
-//! fail, so a request that reaches `single_failure` never has it set; the field is always `false` there. This file runs
-//! every exit of the permanent-delete arm of `run_single` that returns an error AFTER `run.permanent` was decided:
-//!
-//! 1. permanent delete not opted in (refused before the Prepared line);
-//! 2. the Prepared append fails;
-//! 3. cancelled at the hand-off after Prepared;
-//! 4. the source changed between the first stat and the re-stat (size);
-//! 5. the source vanished between the first stat and the re-stat;
-//! 6. `delete_permanently` fails;
-//! 7. `delete_permanently` reports success while the file is still there.
-//!
-//! and asserts `permanently_deleted == false` for each, and `true` for the successful permanent delete. It is meant to PASS
-//! with the original code and with the hand-applied mutant. The completeness of the list of exits is a reading of
-//! `run_single`; the run proves the field for each exit.
+//! Run-proof for `permanently_deleted` (`run.permanent && mutation_completed`) in `single_failure` (`file_actions/service.rs`): `mutation_completed` is set
+//! as the LAST step before `commit()`, which cannot fail, so a request reaching `single_failure` never has it set. Runs every error exit of the
+//! permanent-delete arm of `run_single` after `run.permanent` was decided and asserts `false` for each, and `true` for the successful permanent delete.
+//! Meant to PASS with the original code and the mutant. The completeness of the exit list is a reading of `run_single`.
 
 mod common_file_actions;
 

@@ -46,8 +46,6 @@ fn interpret_within_deadline(body: &str) -> pr_core::updates::version::UpdateChe
 
 #[test]
 fn scanner_cursor_always_advances_and_terminates() {
-    // Former timeouts (detected only by the 300 s cargo-mutants timeout): checker.rs:647:22 skip_ws `+=` to `*=`,
-    // 691:30 and 693:30 string escape `+=` to `-=`, 719:30 scalar `+=` to `*=`, 729:22 digits `+=` to `*=`.
     let docs = [
         (r#" { "tag_name" : "v2.0.0" } "#, "whitespace"),
         (r#"{"tag_name":"v2.0.0","u":"a\nb"}"#, "short escape"),

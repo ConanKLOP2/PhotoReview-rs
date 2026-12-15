@@ -1,16 +1,6 @@
-//! Tests for `pr_core::session::store` (port of `PhotoReview.Core/Session/SessionStore.cs`, C# baseline d92d6aae).
-//! The goldens `session-key`, `session-json-write` and `session-json-read` come from the C# oracle
-//! (`tools/oracle-cs/Commands/W2-12.cs`) and are checked case by case.
-//!
-//! C# tests with NO Rust twin (reasons):
-//! * `SessionStoreTests.Constructor_NullValidation`: `&AppPaths` / `Arc<dyn FileSystem>` cannot be null.
-//! * `SessionStoreTests.Save_UnexpectedFileSystemFailure_DoesNotThrow` rows `NotSupportedException` and
-//!   `InvalidOperationException`: no Rust error type; only the `ArgumentException` image (`InvalidInput`) is ported.
-//! * `SessionStoreLogTests.*LoggerThrows*` / `*LoggerRunsOutOfMemory*`: a `Log` method that unwinds is a bug (R0003).
-//! * `SessionStoreSweepPerfTests` `< 50 ms` asserts: wall-clock timing, replaced by the deterministic gate test
-//!   `save_and_load_while_startup_sweep_still_running_are_unaffected`.
-//! * `SessionWritePolicyTests.SettingsSave_UsesDurableAtomicWrite` (W2-03), `PhysicalNonDurableWrite_*` (W2-14) and
-//!   `Measure_SessionSaveLatency_*` (Manual).
+//! Tests for `pr_core::session::store` (port of `PhotoReview.Core/Session/SessionStore.cs`, C# baseline d92d6aae). The goldens
+//! `session-key`, `session-json-write`, `session-json-read` come from `tools/oracle-cs/Commands/W2-12.cs`. No Rust twin: null-argument
+//! checks, non-IO failure rows, throwing-logger tests, wall-clock sweep timing (replaced by a gate test) and durable-write policy tests.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -700,7 +690,7 @@ fn sweep_never_removes_a_future_temp_file_or_a_json_file() {
     assert!(fs.file_exists(Path::new(&json)));
 }
 
-// Rust-only regression (Codex review pass 4): C# `Path.GetFullPath` expands an existing 8.3 short name, so the short and the long
+// Rust-only regression: C# `Path.GetFullPath` expands an existing 8.3 short name, so the short and the long
 // spelling of one folder must give the same session key. `C:\PROGRA~1` exists on a volume with short names (skipped otherwise).
 #[cfg(windows)]
 #[test]

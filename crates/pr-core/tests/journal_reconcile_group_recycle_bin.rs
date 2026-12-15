@@ -1,6 +1,5 @@
-//! Port of `PhotoReview.Core.Tests/FileActions/JournalGroupRecycleBinReconcileTests.cs` (C# #546,
-//! RP-RECONCILE-GROUP-BIN-01): a Prepared group Recycle is reconciled against the Recycle Bin; a line an older build
-//! already committed is never re-judged. The bin is `FakeRecycleBin` (never the real one, AGENTS.md).
+//! Port of `PhotoReview.Core.Tests/FileActions/JournalGroupRecycleBinReconcileTests.cs`: a Prepared group Recycle is reconciled against
+//! the Recycle Bin; a line an older build already committed is never re-judged. The bin is `FakeRecycleBin` (never the real one, AGENTS.md).
 
 use std::io;
 use std::path::{Path, PathBuf};

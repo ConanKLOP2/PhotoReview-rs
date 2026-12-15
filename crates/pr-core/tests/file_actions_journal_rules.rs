@@ -1,4 +1,4 @@
-//! Port of the C# tail-reader line predicate tests (C# baseline d92d6aae, `tests/PhotoReview.Core.Tests/FileActions/`):
+//! Port of the C# tail-reader line predicate tests (`tests/PhotoReview.Core.Tests/FileActions/`):
 //! `JournalTailCommittedMoveTests` (the predicate must accept exactly what the full reader accepts),
 //! `JournalGroupSchemaTests.CommittedGroupMove_TailReaderKeepsEveryMemberOnTheReturnedEntry`, and the golden check against
 //! `tests/golden/journal-tail-committed-move.json` (24 cases).

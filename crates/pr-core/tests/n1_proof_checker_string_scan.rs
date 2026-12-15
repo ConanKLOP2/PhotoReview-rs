@@ -1,17 +1,8 @@
-//! Run-proof for the `checker.rs:711:41` survivor `self.pos + 4` -> `self.pos * 4` in
-//! `Scanner::string` (`let end = (self.pos + 4).min(len)`; Q8: "equivalent by reading"). The two expressions differ only for
-//! `pos` 0 or 1 (for `pos >= 2`, `pos * 4 >= pos + 4`, and the extra bytes are cut by `valid_up_to`, the first scalar is
-//! complete in both). `string` is entered only after a consumed opening quote that follows the root `{`, so `pos >= 2`.
-//! This file turns that into a run over a finite domain through the public `UpdateChecker::interpret`:
-//!
-//! * bodies `{"tag_name":"v9.9.9","k<K>":"<V>"}` for every K, V of up to 3 / 2 and 2 / 3 characters over ten units that include
-//!   one-, two-, three- and four-byte characters, a backslash, `n`, `u`, `0`, a bare quote and a control character; the expected
-//!   result is an independent oracle: when `serde_json` accepts the body as a JSON object the answer of the same body without
-//!   the extra member, otherwise `BadResponse`;
-//! * every body of up to 4 characters over `" a é { } : \ space` (these start strings at offsets 0 and 1): none has a
-//!   `tag_name`, so each must be `BadResponse`.
-//!
-//! The test is meant to PASS with the original code and with the hand-applied mutant (proof of equivalence, not a killer).
+//! Run-proof that `self.pos + 4` -> `self.pos * 4` in `Scanner::string` (`checker.rs`, `let end = (self.pos + 4).min(len)`) is equivalent: the two differ
+//! only for `pos` 0 or 1, and `string` is entered only after a consumed opening quote that follows the root `{`, so `pos >= 2`.
+//! Runs a finite domain through the public `UpdateChecker::interpret`: bodies with every short key / value over ten units (multi-byte characters,
+//! backslash, quote, control) against an independent oracle, plus every body of up to 4 characters (each must be `BadResponse`).
+//! Meant to PASS with the original code and with the hand-applied mutant (proof of equivalence, not a killer).
 
 use pr_core::updates::checker::UpdateChecker;
 use pr_core::updates::version::{AppVersion, UpdateCheckResult, UpdateFailure};

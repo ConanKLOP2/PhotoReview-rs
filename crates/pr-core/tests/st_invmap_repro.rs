@@ -1,4 +1,4 @@
-//! Repro of ST-INVMAP-2026-10-31 finding H1 (BACKLOG G25).
+//! Repro of a data-safety hazard in `RecoveryRetryService` group retry of a permanent Recycle member.
 //!
 //! `RecoveryRetryService` group retry of a *permanent* Recycle member re-checks the file fingerprint only BEFORE the
 //! Prepared line is appended (`precheck_group_members`). `run_group_members` (recovery_retry.rs, Recycle branch) then
@@ -46,7 +46,7 @@ fn failed_permanent_delete_group() -> JournalEntry {
     }
 }
 
-// Not a C# port: new test for finding H1 of ST-INVMAP-2026-10-31.
+// Not a C# port: new test.
 #[test]
 fn retry_group_permanent_member_replaced_between_precheck_and_mutation_is_not_deleted() {
     let rig = Rig::with_clocks(STAMP + 600_000_000, STAMP + 1_200_000_000);
@@ -102,7 +102,7 @@ fn retry_group_permanent_member_replaced_between_precheck_and_mutation_is_not_de
     assert!(rig.fs.has_file(RAW), "the replacement file must still exist");
 }
 
-// Not a C# port: new test for the H1 follow-up (non-permanent member) of ST-INVMAP-2026-10-31.
+// Not a C# port: new test for the non-permanent member follow-up.
 #[test]
 fn retry_group_recycle_member_replaced_between_precheck_and_mutation_is_not_recycled() {
     let rig = Rig::with_clocks(STAMP + 600_000_000, STAMP + 1_200_000_000);

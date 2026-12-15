@@ -1,7 +1,6 @@
-//! X-physical-fs (Q3 2026-11-04): killers for survivors of `create_directory_impl` (`io/physical.rs`) that no earlier killer reached.
-//! C#: `Directory.CreateDirectory` creates exactly the missing levels, root first, and nothing else; on a drive that does not exist it
-//! fails with `DirectoryNotFoundException` (raw 3). Real disk under a private `TempRoot` (native), no sleeps; the walk runs on a
-//! worker thread with a bounded wait so a mutant that stops the walk from ending fails the test instead of hanging the run.
+//! Killers for `create_directory_impl` (`io/physical.rs`). C#: `Directory.CreateDirectory` creates exactly the missing levels, root first, and nothing else;
+//! on a drive that does not exist it fails with `DirectoryNotFoundException` (raw 3). Real disk under a private `TempRoot` (native), no sleeps; the walk runs
+//! on a worker thread with a bounded wait so a stuck walk fails the test instead of hanging.
 use pr_core::abstractions::FileSystem;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_test_support::TempRoot;

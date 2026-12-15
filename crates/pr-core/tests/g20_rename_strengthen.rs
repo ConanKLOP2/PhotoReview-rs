@@ -1,8 +1,5 @@
-//! G20 Rename part: stricter twins of three W9-R2 tests (plan items tp-pr-core T1, T2, T3 in
-//! `test-strengthening-plan`). The weaker originals in `rename_service.rs` and
-//! `rename_file_action_matrix.rs` stay; these add the assertions the C# tests make and the originals leave out
-//! (both files' bytes, no mutating file-system call, every journal field, unchanged size and write time).
-//! Tests only, no production change.
+//! Stricter twins of three tests in `rename_service.rs` and `rename_file_action_matrix.rs`: they add the assertions the C# tests
+//! make and the originals leave out (both files' bytes, no mutating file-system call, every journal field, unchanged size and write time).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -91,7 +88,7 @@ impl Rig {
 
 #[test]
 fn rename_target_taken_by_another_file_is_refused_and_touches_nothing_strict() {
-    // C#: RenameFileActionTests.Rename_TargetTakenByAnotherFile_IsRefusedAndTouchesNothing (tp-pr-core T1).
+    // C#: RenameFileActionTests.Rename_TargetTakenByAnotherFile_IsRefusedAndTouchesNothing.
     let rig = Rig::new(&[("a.jpg", b"original"), ("b.jpg", b"foreign")]);
     rig.fs.reset_counts();
 
@@ -110,7 +107,7 @@ fn rename_target_taken_by_another_file_is_refused_and_touches_nothing_strict() {
 
 #[test]
 fn rename_target_taken_by_another_file_with_other_case_keeps_the_stored_spelling_and_bytes() {
-    // C#: RenameFileActionTests.Rename_TargetTakenByAnotherFileWithOtherCase_IsRefused (tp-pr-core T2).
+    // C#: RenameFileActionTests.Rename_TargetTakenByAnotherFileWithOtherCase_IsRefused.
     let rig = Rig::new(&[("a.jpg", b"original"), ("b.jpg", b"foreign")]);
     rig.fs.reset_counts();
 
@@ -130,7 +127,7 @@ fn rename_target_taken_by_another_file_with_other_case_keeps_the_stored_spelling
 
 #[test]
 fn rename_success_moves_in_place_and_journals_one_committed_move_strict() {
-    // C#: RenameFileActionTests.Rename_Success_MovesInPlaceAndJournalsOneCommittedMove (tp-pr-core T3).
+    // C#: RenameFileActionTests.Rename_Success_MovesInPlaceAndJournalsOneCommittedMove.
     let rig = Rig::new(&[("a.jpg", b"original")]);
     let source = rig.path("a.jpg");
     let destination = rig.path("x.jpg");

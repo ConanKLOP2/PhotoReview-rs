@@ -1,5 +1,5 @@
-//! W9-RENAME-MUTATION-2 killers for cargo-mutants survivors in `file_actions/rename.rs` (`PathKeyMap`) and
-//! `file_actions/case_only_rename.rs`. Each test names the mutant it kills. Fakes only; paths come from `TempRoot`.
+//! Killers for cargo-mutants survivors in `file_actions/rename.rs` (`PathKeyMap`) and `file_actions/case_only_rename.rs`.
+//! Each test names its mutant. Fakes only; paths come from `TempRoot`.
 use std::path::Path;
 
 use pr_core::abstractions::FileSystem;

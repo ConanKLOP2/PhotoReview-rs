@@ -1,11 +1,6 @@
-//! Port of the C# native tests of the journal compaction Windows primitives (C# baseline d92d6aae,
-//! `tests/PhotoReview.Core.Tests/IO/`): `PhysicalJournalCompactionFilesTests` (the rename and lock primitives) and the two
-//! compaction facts of `PhysicalIoMutationGapTests`. Port of `PhotoReview.Core/IO/PhysicalJournalCompactionFiles.cs`
-//! (`pr_core::io::journal_compaction_files`). Contract: `contracts/W3-02.md`.
-//!
-//! Every test is `#[ignore = "native"]` and runs only on Windows, inside its own `TempRoot`, with
-//! `cargo test -p pr-core --test io_journal_compaction_files -- --ignored`. They touch only files they create; the Recycle
-//! Bin is never involved.
+//! Port of the C# native tests of the journal compaction Windows primitives (`PhysicalJournalCompactionFilesTests` and two facts
+//! of `PhysicalIoMutationGapTests`; C# baseline d92d6aae): `pr_core::io::journal_compaction_files`.
+//! Every test is `#[ignore = "native"]`, Windows only, in its own `TempRoot`; the Recycle Bin is never involved.
 #![cfg(windows)]
 
 use std::fs::{self, OpenOptions};
@@ -292,8 +287,7 @@ fn path_of_length(root: &TempRoot, units: usize, file_name: &str) -> PathBuf {
         if left == 0 {
             break;
         }
-        // Each folder costs `\` plus its name; keep names <= 200 and never leave a remainder of exactly 1 (a long name
-        // takes at most `left - 3`; `left - 2` left exactly 1 when `left` was 202 and the path came out one unit short).
+        // Each folder costs `\` plus its name; keep names <= 200 and never leave a remainder of exactly 1.
         let name_len = if left <= 201 { left - 1 } else { (left - 3).min(200) };
         folder.push("d".repeat(name_len));
         used += 1 + name_len;

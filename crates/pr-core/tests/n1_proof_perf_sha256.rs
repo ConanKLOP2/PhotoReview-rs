@@ -1,18 +1,7 @@
-//! Run-proof for the three `diagnostics/perf.rs` `sha256` survivors that M5 classified as
-//! equivalent by reading only: `152:30` (`ch = (e & f) ^ (!e & g)`, `^` -> `|`), `159:31` and `159:41` (the two `^` of
-//! `maj = (a & b) ^ (a & c) ^ (b & c)`, each -> `|`).
-//!
-//! Two runs, both meant to PASS with the original code and with each hand-applied mutant:
-//! 1. The bit-level truth tables. `&`, `|`, `^` and `!` act on each bit position independently, so the mutated and the
-//!    original expression agree on every `u32` iff they agree on the 8 combinations of (x, y, z) bits; the test runs those
-//!    8 combinations as all-zero / all-one words (so every bit position sees every combination at once) and 200 000
-//!    pseudo-random word triples besides.
-//! 2. A differential run of the real `sha256` (reached through the public `path_id`, which is the first 8 bytes of the
-//!    digest) against an independent textbook SHA-256 written here with DIFFERENT but equivalent formulas
-//!    (`ch = g ^ (e & (f ^ g))`, `maj = (a & b) | (c & (a | b))`), for every path length from 0 to 300 characters after the
-//!    drive root (all padding cases of 1 to 6 blocks) and 3 000 further pseudo-random upper-case paths.
-//!
-//! This is a proof of equivalence, not a killer.
+//! Run-proof that three `sha256` mutants in `diagnostics/perf.rs` are equivalent (`^` -> `|` in `ch`, and in each of the two `^` of `maj`).
+//! (1) Bit-level truth tables: the operators act per bit, so the 8 combinations of (x, y, z) bits as all-zero / all-one words plus 200 000 pseudo-random
+//! triples cover every `u32`. (2) A differential run of the real `sha256` (via `path_id`) against an independent textbook SHA-256 with equivalent
+//! formulas, for path lengths 0 to 300 and 3 000 random paths. Meant to PASS with the original code and each mutant (proof of equivalence, not a killer).
 
 #![cfg(windows)]
 

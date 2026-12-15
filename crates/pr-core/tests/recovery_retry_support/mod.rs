@@ -1,24 +1,6 @@
-//! Shared fixture for the W3-06 `RecoveryRetryService` tests (`recovery_retry.rs`, `recovery_retry_golden.rs`).
+//! Shared fixture for the `RecoveryRetryService` tests (`recovery_retry.rs`, `recovery_retry_golden.rs`).
 //!
-//! Port of the C# test doubles of `tests/PhotoReview.Core.Tests/FileActions/` (baseline d92d6aae) and of the scripted
-//! world of the golden oracle `tools/oracle-cs/Commands/W3-06.cs` (`W306Fs`, `W306Bin`, `W306World`):
-//!
-//! * [`ScriptedFs`]: an in-memory disk with Windows rules (case-insensitive keys, no overwrite, parent folder required).
-//!   It logs every call outside the journal folder exactly as the oracle does (`exists p`, `dir p`, `stat p`,
-//!   `mkdir p`, `move s > d`, `copy s > d`, `delete p`, `open-read p`, `open-append p`, `write p`, `read-text p`), and
-//!   runs hook rules at the START of a call, before the real operation. Copy and move use the trait defaults for
-//!   `try_copy_new` (C# default interface method), so `exists` then `copy` is what the log shows.
-//! * hook rules: [`Rule`] runs a closure ([`HookFn`]) or the data actions of the golden DSL ([`Op`], see
-//!   [`data_rule`]). Rules are counted per (`on`, path) from the start of the retry (seed appends are not counted).
-//!   The hook gets the [`ScriptedFs`] handle, so it may change the disk (C# `_fs.AddFile(...)` inside a hook). The
-//!   world lock is NOT held while a hook runs: a hook may call into another service over the same disk (the race
-//!   tests do).
-//! * [`ScriptedBin`]: the scripted Recycle Bin (`W306Bin`): logs `bin.recycle p`, `bin.delete-permanently p`,
-//!   `bin.restore p`, `bin.fits p n`. It never touches the real Recycle Bin (AGENTS.md).
-//! * [`TestGate`]: the `FileActionGate` double (`AtomicBool`, C# `FileActionService.TryBegin/End/IsBusy`).
-//! * [`Rig`]: journal + disk + two fixed clocks (journal and service), as the C# test constructor builds them.
-//!
-//! The journal lives at `C:\data\operations.jsonl` (C# `FakeAppPaths`). Its appends and reads are never logged.
+//! Port of the C# test doubles of `FileActions/` and the scripted world of `tools/oracle-cs/Commands/W3-06.cs`: an in-memory Windows-rules disk (`ScriptedFs`), hook rules, a scripted Recycle Bin (`ScriptedBin`, never the real one, AGENTS.md), a gate double and the `Rig`.
 
 #![allow(dead_code)] // shared helpers: each test binary uses only part of this module
 
@@ -892,7 +874,7 @@ impl RecycleBin for ScriptedBin {
 
 // The gate
 
-/// The `FileActionGate` double: `try_begin` hands out a release token (C# `TryBegin/End/IsBusy`, P-71 option C).
+/// The `FileActionGate` double: `try_begin` hands out a release token (C# `TryBegin/End/IsBusy`).
 #[derive(Default)]
 pub struct TestGate {
     flag: Arc<GateFlag>,

@@ -1,4 +1,4 @@
-//! Port of the C# `Updates` checker tests (W2-18): `UpdateCheckerTests`, `UpdateCheckerGapTests`,
+//! Port of the C# `Updates` checker tests: `UpdateCheckerTests`, `UpdateCheckerGapTests`,
 //! `UpdateCheckerBoundaryTests`, plus the `update-checker` golden.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -284,7 +284,7 @@ fn invalid_current_version_fails_without_network() {
     }
 }
 
-// DV-22: the endpoint and the releases page are the Rust repository's, derived from the one configured repo.
+// the endpoint and the releases page are the Rust repository's, derived from the one configured repo.
 #[test]
 fn endpoints_follow_the_rust_repository_not_the_csharp_one() {
     assert_eq!(
@@ -661,7 +661,7 @@ fn retry_after_grammar_matches_dotnet() {
     }
 }
 
-/// DIVERGENCE (DV-22, P-61): the goldens come from the C# oracle, which follows `ConanKLOP2/PhotoReview`; this build
+/// DIVERGENCE: the goldens come from the C# oracle, which follows `ConanKLOP2/PhotoReview`; this build
 /// follows `ConanKLOP2/PhotoReview-rs`. Rewrites the C# project path (ASCII case-insensitive) in a golden input or
 /// expected value. Everything else in a case stays byte-for-byte the oracle's.
 fn divergence_adjusted_repo(s: &str) -> String {

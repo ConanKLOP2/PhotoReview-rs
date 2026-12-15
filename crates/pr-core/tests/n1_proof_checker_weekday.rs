@@ -1,14 +1,7 @@
-//! Run-proof for the `checker.rs:357:20` survivor `era * 146_097` -> `era / 146_097` in
-//! `weekday_of` (M5: argued equivalent by reading only). `weekday_of` is private; it decides whether the weekday NAME of a
-//! `Retry-After` HTTP-date matches the date, which `UpdateChecker::is_rate_limited` (403 + `Retry-After`) exposes as a
-//! yes/no. The run covers the whole domain the parser can hand to `weekday_of`: every valid calendar date of the years
-//! 1 to 9999 (the date formats take at most four year digits), 3 652 059 dates.
-//!
-//! For each date the header is built with the TRUE weekday (computed here by counting days from 0001-01-01, a Monday) and
-//! with the next weekday as a WRONG name; the true one must be accepted and the wrong one rejected. Together that pins
-//! `weekday_of(y, m, d)` to the true weekday for the whole domain. The test is meant to PASS with the original code and
-//! with the hand-applied mutant, so it is a proof of equivalence, not a killer. The full run is `#[ignore]`d (slow in the
-//! debug profile); a default run covers a spread sample of years and every date of years 1580 to 1620 and 1990 to 2030.
+//! Run-proof that `era * 146_097` -> `era / 146_097` in `weekday_of` (`checker.rs`) is equivalent. `weekday_of` is private; `UpdateChecker::is_rate_limited`
+//! (403 + `Retry-After` HTTP-date) exposes whether the weekday NAME matches the date. Covers every valid date of the years 1 to 9999 (3 652 059 dates):
+//! the true weekday name must be accepted and the next one rejected. Passes with the original and the mutant (proof of equivalence, not a killer).
+//! The full run is `#[ignore]`d (slow in debug); a default run covers a spread sample of years and every date of 1580 to 1620 and 1990 to 2030.
 
 use pr_core::updates::checker::{HttpBody, HttpError, HttpResponse, UpdateChecker};
 

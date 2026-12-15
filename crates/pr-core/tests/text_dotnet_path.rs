@@ -1,4 +1,4 @@
-//! pr_core::text::dotnet_path against golden `dotnet-path` (.NET `System.IO.Path`, W2-00).
+//! pr_core::text::dotnet_path against golden `dotnet-path` (.NET `System.IO.Path`).
 
 use pr_core::text::dotnet_path::*;
 use pr_test_support::golden::{self, str_of};

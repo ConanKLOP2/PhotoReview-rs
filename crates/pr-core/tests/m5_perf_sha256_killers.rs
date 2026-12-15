@@ -1,8 +1,6 @@
-//! Mutation killers for the private `sha256` of `diagnostics/perf.rs`, reached through
-//! the public `path_id`. Expected ids are the first 8 bytes of SHA-256 over the upper-cased UTF-8 path, computed
-//! outside the code under test (Python `hashlib`). The lengths sit on the padding boundaries (55/56/63/64 bytes in
-//! one block, 119/120/128 across blocks) so the padding loop, the bit-length trailer and the multi-block chaining
-//! are all observable.
+//! Tests for the private `sha256` of `diagnostics/perf.rs`, reached through the public `path_id`. Expected ids are the first 8 bytes of
+//! SHA-256 over the upper-cased UTF-8 path (computed with Python `hashlib`). The lengths sit on the padding boundaries (55/56/63/64
+//! bytes in one block, 119/120/128 across blocks).
 
 #![cfg(windows)]
 

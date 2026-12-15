@@ -1,8 +1,5 @@
-//! Q4: the FIRST `timestamp()` call of a process. This binary holds exactly one test and nothing else calls
-//! `timestamp()` before it, so the base `Instant` is created by this very call (elapsed is only a few ticks).
-//! Kills `perf.rs:38:76` (`+ 1` -> `- 1` / `* 1`) with high probability: the first value is `elapsed_ticks + 1`,
-//! the mutants give `elapsed_ticks - 1` or `elapsed_ticks`, which is 0 or negative whenever the first call
-//! measures under 1 µs (the normal case). It can never fail on the correct code (`ticks + 1 >= 1`).
+//! The FIRST `timestamp()` call of a process: this binary holds exactly one test, so the base `Instant` is created by this very call.
+//! The first value is `elapsed_ticks + 1`; the mutants (`- 1` / `* 1`) give 0 or negative whenever the call measures under 1 us. It never fails on correct code.
 
 use pr_core::diagnostics::perf::timestamp;
 

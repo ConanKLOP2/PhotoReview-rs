@@ -1,5 +1,4 @@
-//! W2-17: ports of `PhotoReviewPerfTests` and `PhotoReviewPerfEventTests` plus the golden `perf-path-id`
-//! (C# `PhotoReview.Core.Tests/Diagnostics`, baseline d92d6aae).
+//! Ports of `PhotoReviewPerfTests` and `PhotoReviewPerfEventTests` plus the golden `perf-path-id`.
 //!
 //! The listener registry is process-wide (like the C# EventSource, `[Collection("GlobalState")]`): every test that
 //! attaches a listener holds `LOCK`, because `cargo test` runs tests of one binary on parallel threads.

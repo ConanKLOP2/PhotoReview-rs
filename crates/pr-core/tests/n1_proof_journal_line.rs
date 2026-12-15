@@ -1,15 +1,7 @@
-//! Run-proofs for the five `journal_line.rs` survivors that M5 classified as equivalent
-//! by reading only. Each section is an exhaustive run over a finite input domain and is meant to PASS with the original
-//! code and with the hand-applied mutant (the N1 evidence file lists the commands):
-//!
-//! * `380:31` guard `!raw.bytes().any(..)` -> `true` in `integer_token`: every token over an 8-symbol alphabet up to a
-//!   fixed length is put into `Size` (top level up to length 6, group member up to length 4) and compared with an
-//!   independent oracle (JSON integer grammar + `i64` range). The tokens with `.`, `e`, `E` are all in the domain.
-//! * `596:9`, `619:9`, `647:9` `expecting` -> `Ok(Default::default())`: the text only reaches serde's type-mismatch errors,
-//!   which `try_parse` maps to `None` without looking at them. Every JSON value type (6) at every position that has a
-//!   visitor (the entry, `GroupMembers`, one member slot) is run and the outcome compared with the expected one.
-//! * `623:9` `GroupMembersVisitor::visit_unit` -> `Ok(Default::default())`: `Option<Vec<_>>::default()` is `None`, which is
-//!   what the original returns; run for `null` and compared with an absent `GroupMembers`.
+//! Run-proofs that five `journal_line.rs` mutants are equivalent; each section is an exhaustive run over a finite input domain and passes
+//! with the original code and the mutant. `integer_token` guard `!raw.bytes().any(..)` -> `true`: every token over an 8-symbol alphabet up to a
+//! fixed length against an independent oracle (JSON integer grammar + `i64` range). The three `expecting` -> `Ok(Default::default())` and
+//! `GroupMembersVisitor::visit_unit` -> `Ok(Default::default())`: every JSON value type at every position that has a visitor, against the expected outcome.
 
 use pr_core::file_actions::journal_line::{JournalEntry, try_parse};
 

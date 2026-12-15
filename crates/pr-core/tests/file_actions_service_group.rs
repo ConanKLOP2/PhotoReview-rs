@@ -1316,7 +1316,6 @@ fn execute_group_recycle_bin_overflows_on_the_first_volume_only_is_refused_befor
 
 // RemoveCreatedCopies, in-flight branch: the first member's own copy (proof raised, observed right after the copy) fails
 // verification and then cannot be deleted: it is counted as stuck (rollback note with 1) and the entry stays Failed.
-// Rust-only mutant killer for the in-flight `stuck += 1`.
 #[test]
 fn execute_group_copy_in_flight_own_copy_that_cannot_be_deleted_counts_as_stuck() {
     const MOVED_JPEG: &str = r"C:\photos\sel\IMG_0001.JPG";
@@ -1348,7 +1347,7 @@ fn execute_group_copy_in_flight_own_copy_that_cannot_be_deleted_counts_as_stuck(
 }
 
 // InspectGroupMember, Recycle: the failed member is a conflict when its source changed in length OR in write time
-// (each alone is enough; same file => no conflict). Rust-only mutant killer for the `||`.
+// (each alone is enough; same file => no conflict).
 #[test]
 fn execute_group_recycle_failed_member_is_conflict_when_length_or_stamp_alone_changed() {
     for (bytes, stamp_offset, conflict) in [(61usize, 0i64, true), (60, 1, true), (60, 0, false)] {
@@ -1378,8 +1377,8 @@ fn execute_group_recycle_failed_member_is_conflict_when_length_or_stamp_alone_ch
     }
 }
 
-// G2 (C# `string.IsNullOrWhiteSpace(request.Destination)`): a whitespace-only destination is "no destination", refused
-// before anything is read or journaled. Rust-only mutant killer (golden covers the single path).
+// C# `string.IsNullOrWhiteSpace(request.Destination)`): a whitespace-only destination is "no destination", refused
+// before anything is read or journaled. (golden covers the single path).
 #[test]
 fn execute_group_whitespace_destination_is_no_destination() {
     for op in [Move, Copy] {
@@ -2039,10 +2038,9 @@ fn compensation_throws_unexpected_exception_type_does_not_escape_and_leaves_prep
     );
 }
 
-/// G8.5 "fully rolled back" needs every member to be back in its original state. A Copy member whose SOURCE was
+/// "Fully rolled back" needs every member to be back in its original state. A Copy member whose SOURCE was
 /// edited during the failed copy (conflict: source present, no destination) is not: C# journals Failed so the
-/// Recovery item stays, never Dismissed. Kills the `&&` -> `||` mutants on `source_exists`/`!destination_exists`
-/// in `rolled_back` (`!conflict` is false here, so those two clauses alone must not make it Dismissed).
+/// Recovery item stays, never Dismissed.
 #[test]
 fn group_copy_failure_with_member_source_edited_is_journaled_failed_not_dismissed() {
     let fx = Fixture::new();

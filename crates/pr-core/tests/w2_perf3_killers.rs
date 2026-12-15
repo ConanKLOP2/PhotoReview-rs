@@ -1,4 +1,4 @@
-//! Fail-fast killers for the CX-PERF2 timeout mutants in `diagnostics/perf_csv.rs`.
+//! Fail-fast killers for the timeout mutants in `diagnostics/perf_csv.rs`.
 //!
 //! Every wait here is a bounded condvar wait (`wait_finished(BOUND)`); nothing sleeps, polls or reads a clock, so a
 //! mutant that removes the finish signal, the queueing or the panic guard fails an assertion instead of hanging.
@@ -38,8 +38,6 @@ impl Write for PanickingSink {
     }
 }
 
-// perf_csv.rs:273:9 Shared::signal_finished -> () (timeout); :284:9 Shared::enqueue -> () and :284:12 delete !
-// (timeouts: rows never reach the sink, so waiting tests never saw them).
 // C#: PerfCsvListenerMappingTests (row reaches the stream) / PerfCsvListenerRobustnessTests (Dispose finishes).
 // dispose_wait ZERO makes `dispose` return at once; only the bounded `wait_finished` can observe the signal.
 #[test]
@@ -78,8 +76,7 @@ fn unstarted_listener_is_already_finished_and_counts_no_rows() {
     assert!(!listener.writer_faulted());
 }
 
-// perf_csv.rs:410:9 guarded -> Ok(()) (timeout): the stream operation would never run and a panicking sink would
-// go unnoticed. A sink whose write panics must count as an I/O failure: fault flag set, every row accounted.
+// A sink whose write panics must count as an I/O failure: fault flag set, every row accounted.
 // C#: PerfCsvListenerFaultTests (WriterLoopAsync catch-all). The 20 000-char rows exceed the 8 KiB buffer, so the
 // panic happens inside `write_row` rather than at the final flush.
 #[test]

@@ -1,4 +1,4 @@
-//! Port of the C# `Updates` tests (W1-10): AppVersion, UpdateUrlPolicy, UpdateCheckResult.
+//! Port of the C# `Updates` tests: AppVersion, UpdateUrlPolicy, UpdateCheckResult.
 
 use std::cmp::Ordering;
 
@@ -212,7 +212,7 @@ fn golden_app_version() {
     }
 }
 
-/// DIVERGENCE (DV-22, P-61): the goldens come from the C# oracle, which follows `ConanKLOP2/PhotoReview`; this build
+/// DIVERGENCE: the goldens come from the C# oracle, which follows `ConanKLOP2/PhotoReview`; this build
 /// follows `ConanKLOP2/PhotoReview-rs`. Rewrites the C# project path (ASCII case-insensitive) in a golden input or
 /// expected value. Everything else in a case stays byte-for-byte the oracle's.
 fn divergence_adjusted_repo(s: &str) -> String {
@@ -236,7 +236,7 @@ fn divergence_adjusted_repo(s: &str) -> String {
     out
 }
 
-// C#: golden update-url-policy (with the controlled DV-22 repo adjustment)
+// C#: golden update-url-policy (with the controlled repo adjustment)
 #[test]
 fn golden_update_url_policy() {
     let g = golden::load("update-url-policy");
@@ -269,7 +269,7 @@ fn golden_update_url_policy() {
     }
 }
 
-// DV-22: the C# project's repository is no longer an allowed update target; this build's own repository is.
+// the C# project's repository is no longer an allowed update target; this build's own repository is.
 #[test]
 fn validate_rejects_the_csharp_repo_and_accepts_the_rust_repo() {
     for url in [

@@ -1,4 +1,4 @@
-//! Rust-only (UI finding 101, no C# twin: C# `UndoService` drops the error, `_ = tx.Commit(out _)`): an undo that put the
+//! Rust-only (no C# twin: C# `UndoService` drops the error, `_ = tx.Commit(out _)`): an undo that put the
 //! files back but could not write its Committed line says so in `UndoResult::journal_error`. In-memory disk and fake bin
 //! only (never the real Recycle Bin, AGENTS.md).
 
