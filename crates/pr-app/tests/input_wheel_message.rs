@@ -1,5 +1,4 @@
-//! Port of the wheel-decoding test in `tests/PhotoReview.App.Tests/Input/TouchpadGesturesTests.cs` (unit W8-05a,
-//! contract `contracts/W8-05a.md`). The test lives here, not with W8-05e, because it tests `WheelMessageSource`.
+//! Port of the wheel-decoding test in `tests/PhotoReview.App.Tests/Input/TouchpadGesturesTests.cs`. The test lives here because it tests `WheelMessageSource`.
 //!
 //! Code under test: `input::wheel_message`. `Current()` (Win32 `GetCurrentInputMessageSource`) is not ported here.
 

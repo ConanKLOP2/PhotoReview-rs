@@ -1,5 +1,4 @@
-//! ST-LOOP28 (X-benchmark-presenter): the cancel-poll cadence of `presenters/benchmark.rs` `enumerate_scan_entries` (identities 832:14 `seen += 1` -> `*= 1`, 833:59 `== 0` -> `!= 0`,
-//! 833:17 `%` -> `/` and `%` -> `+`, formerly run-supported open). The entry source is an iterator that cancels the token at a chosen file and fails at a chosen entry, so the poll is
+//! Cancel-poll cadence of `presenters/benchmark.rs` `enumerate_scan_entries`. The entry source is an iterator that cancels the token at a chosen file and fails at a chosen entry, so the poll is
 //! observable: the scan answers `Canceled` only when a poll happened between the two. No file system, no sleep.
 use std::io;
 use std::path::PathBuf;
@@ -61,8 +60,7 @@ fn io_failure() -> Result<Vec<String>, BenchmarkScanError> {
     Err(BenchmarkScanError::Io("entry failed".into()))
 }
 
-// Cancel while file INTERVAL is produced, the next entry fails: the poll at `seen == INTERVAL` sees the cancel first. Kills `+= -> *=` (seen stays 0, polls every entry is the
-// other way round, see the next test), `== -> !=` and `% -> /` / `% -> +` (never poll at INTERVAL).
+// Cancel while file INTERVAL is produced, the next entry fails: the poll at `seen == INTERVAL` sees the cancel first.
 #[test]
 fn the_token_is_polled_at_every_interval_multiple() {
     assert_eq!(
@@ -75,8 +73,7 @@ fn the_token_is_polled_at_every_interval_multiple() {
     );
 }
 
-// Cancel one file before the multiple, the entry at the multiple fails: no poll happened in between, so the I/O error wins. Kills every mutant that polls too often
-// (`== -> !=`, `+= -> *=` makes `seen` stay 0 so it polls at every entry, `% -> /` polls for every `seen < INTERVAL`).
+// Cancel one file before the multiple, the entry at the multiple fails: no poll happened in between, so the I/O error wins.
 #[test]
 fn the_token_is_not_polled_between_interval_multiples() {
     assert_eq!(run(INTERVAL + 5, INTERVAL - 1, Some(INTERVAL), false), io_failure());

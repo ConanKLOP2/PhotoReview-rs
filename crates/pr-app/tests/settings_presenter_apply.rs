@@ -1,6 +1,5 @@
-//! W8-10e tests of `presenters::settings::apply`: import / export, actions hand-off, context-menu rows, language picker, Explorer
-//! integration, log location and the manual update check. Kind F: fakes and hand-written expectations from the C# tests
-//! (baseline d92d6aae). Each test names its C# twin in a `// C#:` comment; tests without a twin say `// New test`.
+//! Tests of `presenters::settings::apply`: import / export, actions hand-off, context-menu rows, language picker, Explorer integration, log location and the manual update check.
+//! Fakes and hand-written expectations from the C# tests; each test names its C# twin in a `// C#:` comment, tests without a twin say `// New test`.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -308,7 +307,7 @@ fn export_then_import_round_trips() {
 
 #[test]
 fn export_form_writes_the_unapplied_edit_and_leaves_the_working_copy() {
-    // New test (ui b3 #11, P-XX): C# exported the last applied working copy, so an edit not yet applied was missing from the file.
+    // New test: C# exported the last applied working copy, so an edit not yet applied was missing from the file.
     let env = Env::new();
     let root = TempRoot::new("ui-b3-export-form");
     let path = root.join("settings.json");
@@ -333,7 +332,7 @@ fn export_form_writes_the_unapplied_edit_and_leaves_the_working_copy() {
 
 #[test]
 fn export_form_with_a_refused_field_writes_nothing_and_names_the_problem() {
-    // New test (ui b3 #11, P-XX).
+    // New test
     let env = Env::new();
     let root = TempRoot::new("ui-b3-export-form-invalid");
     let path = root.join("settings.json");
@@ -633,7 +632,7 @@ fn open_update_page_failure_is_reported() {
 
 #[test]
 fn update_check_stale_completion_after_a_second_check_started_is_ignored() {
-    // New test (contract trap T2)
+    // New test
     let env = Env::new();
     let mut presenter = new_presenter(
         &default_settings(),

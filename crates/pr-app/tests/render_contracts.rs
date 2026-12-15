@@ -1,17 +1,6 @@
-//! Tests (W8-12a) for the render contracts `services::render::{error, gpu_image, surface, text, tiled}`.
-//! Contract: `contracts/W8-12a.md`. Baseline `d92d6aae`: `Shell.Rendering/Contracts/*.cs` and `TiledGpuImage.cs`.
-//!
-//! Test names mirror the C# test methods; a ported test carries a `// C#: <Class>.<Method>` comment.
-//! Tests the contract adds are marked `// new:`. The fakes below are test-local (contract Q3).
-//!
-//! Documented skips (not ported here):
-//! - `tests/PhotoReview.Architecture.Tests/ContractSurfaceTests.cs` `Contracts_MatchApprovedSurface` (reflection over .NET
-//!   assemblies, not portable). Its Rust twin is `contract_traits_are_object_safe_and_their_signatures_hold` below.
-//! - The rest of `GpuImageCacheTests.cs` (cache policy, LRU, prefetch stripes) belongs to W8-12f/12g. The test
-//!   `PixelBuffer_HasNoRowPadding_...` belongs to W8-12g (the Rust `PixelBuffer` is already in tree and tested).
-//! - Throw-behaviour tests of the implementations (`D2DRenderSurfaceTests`, `D2DWindowSurfaceTests`, `GpuImageCacheTests`
-//!   lines 161/306/316, `DWriteTextRendererTests`) belong to W8-12d/12e/12f/12i, which implement these traits.
-//! - Real-GPU tests (`GpuImageCacheNativeTests`, `D2DRenderSurfaceTests` on hardware) are native and out of this unit.
+//! Tests for the render contracts `services::render::{error, gpu_image, surface, text, tiled}` (C# `Shell.Rendering/Contracts/*.cs`, `TiledGpuImage.cs`).
+//! Test names mirror the C# test methods; a ported test carries a `// C#: <Class>.<Method>` comment, tests the contract adds are marked `// new:`.
+//! Not ported: the reflection-based `Contracts_MatchApprovedSurface` (its Rust twin is `contract_traits_are_object_safe_and_their_signatures_hold`), cache policy, and implementation throw/native GPU tests.
 
 use std::any::Any;
 use std::cell::Cell;
@@ -223,7 +212,7 @@ fn gpu_tile_bitmap_can_be_set_taken_and_read() {
 
 // RenderSurfaceOptions / constants (surface.rs)
 
-// new: RenderSurfaceOptions() is (false, false, 1); the derived Default would give latency 0 (trap T4)
+// new: RenderSurfaceOptions() is (false, false, 1); the derived Default would give latency 0
 #[test]
 fn render_surface_options_default_matches_the_csharp_record_defaults() {
     assert_eq!(
@@ -249,7 +238,7 @@ fn default_image_opacity_is_one() {
     assert_eq!(DEFAULT_IMAGE_OPACITY, 1.0_f32);
 }
 
-// new: the enum discriminants are the C# values and are not reordered (trap T6)
+// new: the enum discriminants are the C# values and are not reordered
 #[test]
 fn present_result_and_text_trimming_values_match_csharp() {
     assert_eq!(PresentResult::Presented as i32, 0);
@@ -263,7 +252,7 @@ fn present_result_and_text_trimming_values_match_csharp() {
 
 // TextStyle (text.rs)
 
-// new: TextStyle() is "Segoe UI", 12 DIP, not bold; the family is never empty (trap T5)
+// new: TextStyle() is "Segoe UI", 12 DIP, not bold; the family is never empty
 #[test]
 fn text_style_default_is_segoe_ui_12_not_bold() {
     let style = TextStyle::default();

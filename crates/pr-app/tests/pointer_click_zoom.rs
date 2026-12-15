@@ -1,6 +1,5 @@
-//! W8-05h, part 1: click-to-zoom (mouse), the ClickZoom shortcut and the context-menu click-zoom level.
-//! Twins of the `PointerInputControllerTests` methods named in `contracts/W8-05h.md`; the fixture settings are the C# ones
-//! (`ClickToZoomEnabled`, `ClickZoomPercent = 200`, `KineticPanEnabled`, `KeyboardZoomAnchor.Pointer`).
+//! Click-to-zoom (mouse), the ClickZoom shortcut and the context-menu click-zoom level: twins of `PointerInputControllerTests`.
+//! The fixture settings are the C# ones (`ClickToZoomEnabled`, `ClickZoomPercent = 200`, `KineticPanEnabled`, `KeyboardZoomAnchor.Pointer`).
 
 // Each integration binary uses a different subset of the shared fixture.
 #[allow(dead_code)]

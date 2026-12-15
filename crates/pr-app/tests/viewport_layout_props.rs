@@ -1,4 +1,4 @@
-//! Property tests (W8-01b) for `pr_app::viewport::layout`: the five invariants of the C#
+//! Property tests for `pr_app::viewport::layout`: the five invariants of the C#
 //! `ViewportLayoutEnginePropertyTests` (`tests/PhotoReview.Shell.Tests/Viewport/ViewportLayoutEnginePropertyTests.cs` at
 //! baseline `d92d6aae`). The C# `new Random(seed)` sequence cannot be reproduced, so a fixed-seed local generator (SplitMix64)
 //! builds the inputs: the golden pins the values, these tests pin the invariants. Seeds 1 to 5 match the C# tests, 20 000

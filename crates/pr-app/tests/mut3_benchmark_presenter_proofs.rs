@@ -1,6 +1,5 @@
-//! MUT3 (2026-11-06), task P2: run support for the `presenters/benchmark.rs` survivors N4 left open (390:51, 832:14, 833:59, 833:17).
-//! Hand-written, no golden file, no sleep. None of these mutants can be closed by a run (see the doc comments): the tests pin the
-//! behaviour that stays equal under them, so a later seam can turn them into closures.
+//! Run support for the `presenters/benchmark.rs` survivors (390:51, 832:14, 833:59, 833:17). Hand-written, no golden file, no sleep.
+//! None of these mutants can be closed by a run: the tests pin the behaviour that stays equal under them.
 
 use pr_app::presenters::benchmark::{BenchmarkPresenter, BenchmarkScanError, enumerate_image_files};
 use pr_core::sync::CancelToken;
@@ -37,13 +36,8 @@ fn a_limit_equal_to_the_list_length_returns_the_whole_list() {
     }
 }
 
-/// benchmark.rs:832:14 `seen += 1` -> `*= 1`, 833:59 `== 0` -> `!= 0`, 833:17 `%` -> `/` and `%` -> `+` change how often the token is
-/// polled inside the loop and nothing else: the poll is a read of an atomic flag. Once canceled a token stays canceled
-/// (`CancelToken` has no reset), so an in-loop `Canceled` implies the poll after the loop answers `Canceled` too: the result is the
-/// same whatever the polling pattern. The one thing that would tell the patterns apart is an I/O error from a directory entry
-/// AFTER the token was canceled (the original keeps reading, a mutant that polled earlier returns `Canceled` first); the standard
-/// library gives no way to provoke such an entry error from a test, so this stays OPEN. This test pins what is observable:
-/// a token canceled before the call, a token never canceled, and the stickiness of the flag.
+/// Poll-pattern mutants of the cancel loop only change how often the token is polled; a canceled token stays canceled (no reset), so the result is the same.
+/// An entry I/O error after cancellation cannot be provoked from a test, so this stays OPEN. Pins a token canceled before the call, never canceled, and flag stickiness.
 #[test]
 fn a_canceled_token_stays_canceled_and_decides_the_result_of_a_scan() {
     let token = CancelToken::new();

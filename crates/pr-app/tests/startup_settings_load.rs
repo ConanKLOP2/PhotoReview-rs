@@ -1,4 +1,4 @@
-//! W8-17d settings/language sequencing, using only fake disk data under a TempRoot.
+//! Settings/language sequencing, using only fake disk data under a TempRoot.
 use pr_app::localization::service::{CultureLookup, LocalizationPaths, LocalizationService};
 use pr_app::startup::settings_load::*;
 use pr_core::abstractions::{BatchReviewItem, DialogService, FileSystem, NullLog, SkippedEntry};
@@ -231,7 +231,7 @@ fn startup_context_preserves_launch_and_settings_with_an_empty_placement_handle(
     );
 }
 
-// P-490 (Rust-only, R0002): the first-run import of the C# config.json at start-up.
+// Rust-only: the first-run import of the C# config.json at start-up.
 const CSHARP: &str = r#"{"ConfigVersion":3,"UiLanguage":"vi","ClickZoomPercent":250,
 "ExternalEditors":[{"Id":"a","Name":"Tool","Path":"C:\\Tools\\editor.exe","Arguments":"\"{file}\""}],
 "DefaultExternalEditorId":"a","LastMoveToFolder":"\\\\server.invalid\\share"}"#;

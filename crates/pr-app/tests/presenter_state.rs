@@ -1,8 +1,5 @@
-//! Tests of the `ImagePresenter` state slice (W8-07h): constructor, properties, `ClearPresentation`, `EvictCachedPath`, the zoom-detail glue
-//! (C# `ImagePresenter.cs` lines 1 to 232, baseline d92d6aae). Contract: `contracts/W8-07h.md`, kind F (fakes, no oracle, no golden).
-//!
-//! The C# tests that need a successful `PresentAsync` were written with `#[ignore = "needs W8-07j"]` and un-ignored by W8-07j.
-//! The zoom swap itself (`show_zoom_detail_image`) is exercised by in-crate tests in `presenter/zoom.rs`.
+//! Tests of the `ImagePresenter` state slice: constructor, properties, `ClearPresentation`, `EvictCachedPath`, the zoom-detail glue (C# `ImagePresenter.cs`).
+//! Contract: `contracts/W8-07h.md`, kind F. The zoom swap itself is exercised by in-crate tests in `presenter/zoom.rs`.
 
 mod support {
     pub mod presenter_fakes;
@@ -24,8 +21,6 @@ use support::preview_fakes::{ServiceOptions, SizedDecoder, lock};
 fn fixture(names: &[&str]) -> PresenterFixture {
     PresenterFixture::new(SizedDecoder::new(), names)
 }
-
-// ---- [self] ----------------------------------------------------------------------------------------------------------
 
 // New test: no C# twin (the C# constructor is covered by every test that builds a presenter).
 #[test]
@@ -167,8 +162,6 @@ fn presenter_changes_bits_combine_and_test() {
     }
     assert_eq!(all.0, 1 | 2 | 4 | 8 | 16 | 32);
 }
-
-// ---- [needs 07j] -----------------------------------------------------------------------------------------------------
 
 fn raw_service_options(full_decoder: Arc<dyn ImageDecoder>, original_mode: bool) -> ServiceOptions {
     ServiceOptions {

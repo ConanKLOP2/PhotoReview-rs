@@ -1,7 +1,6 @@
-//! F tests (W8-15d) for `pr_app::overlay::capture_badge::CapturePairBadge` (C# `CapturePairBadge`, baseline `d92d6aae`).
+//! F tests for `pr_app::overlay::capture_badge::CapturePairBadge` (C# `CapturePairBadge`).
 //!
-//! Ports of the badge parts of `ShellOverlayBehaviorTests` plus `// new:` tests for the contract traps T6 (tooltip copied, not
-//! cleared), T7 (wrapper identity) and T8 (margin and padding constructors).
+//! Ports of the badge parts of `ShellOverlayBehaviorTests` plus `// new:` tests (tooltip copied not cleared, wrapper identity, margin and padding constructors).
 
 #[path = "overlay_fakes.rs"]
 mod overlay_fakes;

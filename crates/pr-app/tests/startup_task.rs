@@ -1,4 +1,4 @@
-//! `StartupTask` (C# `Task<T>` from `Task.Run`): result taken once; a panicking worker answers `None` (BACKLOG G13, pr-164 L6).
+//! `StartupTask` (C# `Task<T>` from `Task.Run`): result taken once; a panicking worker answers `None`.
 use pr_app::startup::context::StartupTask;
 
 #[test]

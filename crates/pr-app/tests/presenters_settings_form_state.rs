@@ -1,7 +1,5 @@
-//! Tests (W8-10c) for `presenters::settings_form_state`: the Settings form data and the save result.
-//!
-//! Port of the contract `contracts/W8-10c.md` (test kind F). No C# test exists for these types; the tests are written from
-//! the doc comments of `SettingsFormState.cs` (baseline `d92d6aae`).
+//! Tests for `presenters::settings_form_state`: the Settings form data and the save result.
+//! Contract `contracts/W8-10c.md` (kind F); no C# test exists, written from the doc comments of `SettingsFormState.cs`.
 
 use std::collections::BTreeSet;
 

@@ -1,8 +1,6 @@
-//! N3 run-proofs for the mutants of `settings_field_map.rs`, `recovery_presentation.rs` and `scrollbar_geometry.rs` that
-//! M4 only argued equivalent by reading the code. Each test is a differential or exhaustive test over the whole input
-//! domain of the mutated expression (or, where the domain is the f64 line, over every special value class plus a
-//! deterministic pseudo-random sample). It passes on the unmutated code AND under the mutant named in its comment, so the
-//! mutant is equivalent on that domain by a run. Hand-written, no golden data, no production change.
+//! Run-proofs for mutants of `settings_field_map.rs`, `recovery_presentation.rs` and `scrollbar_geometry.rs` argued equivalent
+//! by reading the code. Each test is differential or exhaustive over the whole input domain of the mutated expression (or over every
+//! f64 value class plus a deterministic sample); it passes on the unmutated code and under the named mutant.
 use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::presenters::recovery_presentation::{RecoveryTexts, RecoveryTimeFormatter};
 use pr_app::presenters::settings_field_map::{FieldContext, bindings, dotnet_double_text, try_double};
@@ -219,7 +217,7 @@ fn dotnet_double_text_without_e_branch(value: f64) -> String {
     text
 }
 
-/// Frozen copy of `dotnet_double_text` as it was BEFORE the dead `split_once('e')` branch was removed (P-393 option 1). The
+/// Frozen copy of `dotnet_double_text` as it was BEFORE the dead `split_once('e')` branch was removed. The
 /// production function must stay byte-for-byte equal to it on every input.
 fn dotnet_double_text_original(value: f64) -> String {
     if value.is_nan() {

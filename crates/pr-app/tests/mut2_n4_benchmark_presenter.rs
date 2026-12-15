@@ -1,5 +1,4 @@
-//! N4 (2026-11-05): a hang-proof killer and run-based equivalence proofs for `presenters/benchmark.rs`
-//! (631:30 `+=` -> `*=`, 390:51 `>` -> `>=`, 832:14, 833:59, 833:17 twice). Fakes and a temp folder only; no sleep, no GUI, no
+//! Hang-proof test and run-based equivalence proofs for `presenters/benchmark.rs`. Fakes and a temp folder only; no sleep, no GUI, no
 //! real Recycle Bin.
 
 use std::sync::Arc;

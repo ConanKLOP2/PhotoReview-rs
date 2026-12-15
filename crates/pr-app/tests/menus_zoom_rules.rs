@@ -2,7 +2,7 @@
 //!
 //! Ported from `tests/PhotoReview.Shell.Tests/Menus/ContextMenuModelBuilderTests.cs` (the theory and the NaN case) and
 //! `tests/PhotoReview.App.Tests/ViewModels/ViewerStateTests.cs` (the four click-level tests, which reach the same rule through
-//! `MainWindowHelpers`). The rule is ported once. Tests marked "new" have no C# twin (contract "Test plan").
+//! `MainWindowHelpers`). The rule is ported once. Tests marked "new" have no C# twin.
 
 use pr_app::menus::zoom_rules::{PRESET_PERCENTS, calculate_click_level_from_effective_zoom as click_level};
 use pr_core::settings::app_settings::{MAX_CLICK_ZOOM_PERCENT, MIN_CLICK_ZOOM_PERCENT};

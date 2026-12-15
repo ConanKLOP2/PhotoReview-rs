@@ -1,8 +1,7 @@
-//! Tests for `pr_app::misc::task_logging` (contract W8-04d). Port of `PhotoReview.App.Shared/TaskLogging.cs` (C#
-//! baseline d92d6aae) and `PhotoReview.App.Tests/TaskLoggingTests.cs` (all four tests) plus the cancelled-not-logged part
+//! Tests for `pr_app::misc::task_logging`. Port of `PhotoReview.App.Shared/TaskLogging.cs` and `PhotoReview.App.Tests/TaskLoggingTests.cs` (all four tests) plus the cancelled-not-logged part
 //! of `AppLogAndServiceGapTests.FireAndLog_CancelledTask_IsNotLoggedButAFaultIs`.
 //!
-//! DIVERGENCE (trap 12): the C# `ArgumentNullException` checks (`FireAndLog_CompletedAndCancelledTasks_DoNotThrow`'s null
+//! DIVERGENCE: the C# `ArgumentNullException` checks (`FireAndLog_CompletedAndCancelledTasks_DoNotThrow`'s null
 //! task, `FireAndLogStart_SynchronousThrow_DoesNotEscape`'s null delegate) cannot occur for Rust references and are not
 //! ported. The non-null parts of those tests are ported below.
 //!
@@ -104,10 +103,10 @@ fn faulted_end_is_logged_with_context_and_still_visible_to_the_caller() {
     observe_end(&end, "test context", &recording);
 
     assert!(recording.contains(LogLevel::Error, "test context"));
-    // Rule 18 and 19: the BASE error is logged, not the wrapper.
+    // the BASE error is logged, not the wrapper.
     assert!(recording.contains(LogLevel::Error, "root-cause"));
     assert!(!recording.contains(LogLevel::Error, "outer-wrap"));
-    // Rule 22: the caller keeps the outcome and still sees the fault.
+    // the caller keeps the outcome and still sees the fault.
     match &end {
         TaskEnd::Faulted(error) => assert_eq!(error.to_string(), "outer-wrap"),
         other => panic!("the caller lost the fault: {other:?}"),
@@ -168,7 +167,7 @@ fn start_sync_failure_is_logged_once_and_cancellation_is_silent() {
 
 #[test]
 fn start_panic_is_logged_as_a_fault() {
-    // ADR R0003 (new): a panic in the start closure is a fault, logged with its payload text.
+    // new: a panic in the start closure is a fault, logged with its payload text.
     let recording = Arc::new(RecordingLog::new());
     let log: Arc<dyn Log> = recording.clone();
 
@@ -205,7 +204,7 @@ fn returned_handle_fault_is_logged_when_observed() {
 
 #[test]
 fn base_error_returns_the_innermost_source() {
-    // Trap 19 (new): base_error walks source() to the end; an error without a source is its own base.
+    // new: base_error walks source() to the end; an error without a source is its own base.
     let wrapped = Wrapper {
         inner: Inner("root-cause"),
     };
@@ -217,7 +216,7 @@ fn base_error_returns_the_innermost_source() {
 
 #[test]
 fn dropped_sender_is_silent() {
-    // Rule 21 (new): a sender dropped without sending is silent. Checked with a later observed fault as the sync point
+    // new: a sender dropped without sending is silent. Checked with a later observed fault as the sync point
     // (a silent thread has nothing to wait for); see the limitation note in cancelled_observer_thread_is_silent_...
     let (recording, log, done) = signalled_log();
     let (dropped_tx, dropped_rx) = mpsc::channel::<TaskEnd>();

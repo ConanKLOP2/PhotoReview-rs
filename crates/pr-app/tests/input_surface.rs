@@ -1,7 +1,7 @@
-//! Port-shape tests for `PhotoReview.App.Shared/Input/IImageSurface.cs` (unit W8-05a, contract `contracts/W8-05a.md`).
+//! Port-shape tests for `PhotoReview.App.Shared/Input/IImageSurface.cs`.
 //!
-//! No C# test of `IImageSurface` itself is ported here: the consumers (`PointerInputController`, `KineticPan`) are W8-05f/g/h.
-//! The fake below implements the whole trait and is reused by W8-05g/h, so its behaviour is pinned here.
+//! No C# test of `IImageSurface` itself is ported here: the consumers (`PointerInputController`, `KineticPan`) are ported elsewhere.
+//! The fake below implements the whole trait and is reused by the consumer tests, so its behaviour is pinned here.
 //!
 //! The fake only exercises its own code.
 

@@ -1,7 +1,6 @@
-//! F tests for `pr_app::presenters::recovery_window` (W8-10g, contract `contracts/W8-10g.md`): the Recovery window's behaviour
-//! without a window. C# oracle: `RecoveryWindowPresenterTests` (baseline `d92d6aae`). The view is a recording fake, the retry
-//! delegate is a fake (no real retry, no Recycle Bin), the live check runs with an inline or a collecting `post` (no thread, no
-//! sleep). Only `run_checks_reports_every_row_and_writes_nothing` touches the disk, and only reads a temp folder.
+//! F tests for `pr_app::presenters::recovery_window` (contract `contracts/W8-10g.md`): the Recovery window's behaviour without a window. C# oracle: `RecoveryWindowPresenterTests`.
+//! The view is a recording fake, the retry delegate is a fake (no real retry, no Recycle Bin), the live check runs with an inline or collecting `post`.
+//! Only `run_checks_reports_every_row_and_writes_nothing` touches the disk, and only reads a temp folder.
 
 use std::cell::RefCell;
 use std::sync::Arc;

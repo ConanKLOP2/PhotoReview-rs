@@ -1,4 +1,4 @@
-//! Tests for `windowing::fullscreen` (W8-03b).
+//! Tests for `windowing::fullscreen`.
 //!
 //! Port of the C# facts in `tests/PhotoReview.App.Tests/Coordinators/FullscreenWindowPlacerResolveExitTests.cs` (11 tests) and
 //! of the three review-added tests in `tests/PhotoReview.App.Tests/Windowing/JsonWindowPlacementStoreRoundTripTests.cs`, plus

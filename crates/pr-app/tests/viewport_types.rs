@@ -1,4 +1,4 @@
-//! Tests (W8-01a) for `pr_app::viewport::types`: `ViewportSnapshot` text, the .NET `F` format rule,
+//! Tests for `pr_app::viewport::types`: `ViewportSnapshot` text, the .NET `F` format rule,
 //! and the NaN-aware and `-0`-aware equality of the viewport structs (contract traps T1 and T5).
 //!
 //! Port of `PhotoReview.App.Shared/Viewport/ViewportSnapshot.cs`, `Viewport/ViewportContracts.cs` and
@@ -68,7 +68,7 @@ fn viewport_snapshot_to_string_lists_every_measurement_with_rounded_formats() {
     );
 }
 
-// New test: C# has no direct test of `format_fixed`; the rule is .NET `ToString("F<n>")` (contract trap T5), checked
+// C# has no direct test of `format_fixed`; the rule is .NET `ToString("F<n>")` (contract trap T5), checked
 // against the oracle golden `viewport-snapshot-text` ("exact halves" case). The oracle shows that an exact tie rounds to
 // EVEN (0.125 -> "0.12", 2.5 -> "2", 0.5 -> "0", 1.5 -> "2"), not away from zero as the contract text said (open question O4).
 #[test]
@@ -86,7 +86,7 @@ fn format_fixed_rounds_exact_halves_to_even() {
     assert_eq!(format_fixed(0.49999999999999994, 0), "0");
 }
 
-// New test: a negative zero keeps its sign in `F` formats (contract trap T3 shows it in the snapshot text).
+// A negative zero keeps its sign in `F` formats (contract trap T3 shows it in the snapshot text).
 #[test]
 fn format_fixed_keeps_sign_of_negative_zero() {
     assert_eq!(format_fixed(-0.0, 2), "-0.00");
@@ -96,7 +96,7 @@ fn format_fixed_keeps_sign_of_negative_zero() {
     assert_eq!(format_fixed(-0.001, 2), "-0.00");
 }
 
-// New test: C# record struct equality uses `double.Equals`: NaN equals NaN (contract trap T1).
+// C# record struct equality uses `double.Equals`: NaN equals NaN (contract trap T1).
 #[test]
 fn viewport_input_nan_fields_compare_equal() {
     let mut a = input_with_client_width(800.0);
@@ -110,7 +110,7 @@ fn viewport_input_nan_fields_compare_equal() {
     assert!(a != b, "NaN against a number is not equal");
 }
 
-// New test: `0.0` equals `-0.0` in C# `double.Equals` (contract trap T1), so the two inputs are equal.
+// `0.0` equals `-0.0` in C# `double.Equals` (contract trap T1), so the two inputs are equal.
 #[test]
 fn viewport_input_negative_zero_equals_zero() {
     let mut a = input_with_client_width(0.0);
@@ -121,7 +121,7 @@ fn viewport_input_negative_zero_equals_zero() {
     assert!(a == b, "0.0 and -0.0 are equal in record struct equality");
 }
 
-// New test: `ViewportLayout` equality is NaN-aware in `image_rect` and compares the other fields as doubles.
+// `ViewportLayout` equality is NaN-aware in `image_rect` and compares the other fields as doubles.
 #[test]
 fn viewport_layout_equality_is_nan_aware() {
     let nan_rect = RectD {
@@ -149,7 +149,7 @@ fn viewport_layout_equality_is_nan_aware() {
     assert!(c != d, "a changed image width is not equal");
 }
 
-// New test: `default(ViewportInput)` in C# is all zeros, `ScrollBarPolicy.Auto` and `ViewerStretchMode.None`
+// `default(ViewportInput)` in C# is all zeros, `ScrollBarPolicy.Auto` and `ViewerStretchMode.None`
 // (contract semantics note 8).
 #[test]
 fn default_input_matches_csharp_default_struct() {

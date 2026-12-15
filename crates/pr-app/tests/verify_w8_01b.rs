@@ -1,5 +1,4 @@
-﻿//! Adversarial mutation-kill tests for W8-01b. Each kills a cargo-mutants survivor that the
-//! committed tests/goldens miss; expected values follow the C# semantics at d92d6aae (NaN-propagating Math.Max/Min,
+﻿//! Edge-case tests; expected values follow the C# semantics at d92d6aae (NaN-propagating Math.Max/Min,
 //! `value > 0 ? value : 0` giving +0, CoerceOffset leaving -0 untouched).
 
 use pr_app::viewport::layout::{clamp_offset, compute};

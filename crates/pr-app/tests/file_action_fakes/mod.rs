@@ -1,4 +1,4 @@
-//! Shared fakes for the `FileActionController` test files (W8-07c owns this module; 07d, 07e and 07f reuse it).
+//! Shared fakes for the `FileActionController` test files.
 //! Port of the C# harness `FileActionControllerMutationGapHarness` (`RecordingDialog`, `RecordingSink`, `FakeBin`, `HookFileSystem`,
 //! `FixedPicker`) in the Rust shape: no disk, no real Recycle Bin. The executor is a hand-written `IFileActionExecutor`, the worker
 //! is a manual queue that runs a job only when the test says so (no sleeps, no threads).
@@ -165,7 +165,7 @@ pub struct RecordingSink {
     pub presented: Vec<i32>,
     pub sessions: Vec<String>,
     pub navigation_changes: usize,
-    /// Rust-only (UI finding 101): calls of `note_journal_not_saved`.
+    /// Rust-only: calls of `note_journal_not_saved`.
     pub journal_notices: usize,
     /// Makes `update_session_path` panic (C# "the bookkeeping after a successful action threw").
     pub panic_on_session: bool,

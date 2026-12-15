@@ -1,4 +1,4 @@
-//! W8-17e `read_saved_placement` (C# `ReadPlacement`), pure. Contract: `contracts/W8-17e.md`.
+//! `read_saved_placement` (C# `ReadPlacement`), pure.
 use pr_app::startup::placement_read::read_saved_placement;
 use pr_app::windowing::contracts::{PrefetchHandle, WindowPlacementData, WindowPlacementStore};
 use pr_app::windowing::placement_store::JsonWindowPlacementStore;

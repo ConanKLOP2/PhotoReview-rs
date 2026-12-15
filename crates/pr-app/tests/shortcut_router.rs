@@ -1,15 +1,6 @@
-//! Tests of `pr_app::input::shortcut_router` (contract `contracts/W8-05d.md`, precedence steps 1-22, traps T1-T10).
-//!
-//! Port of `ShortcutRouterTests.cs` (41 methods), `MoveCopyShortcutRouterTests.cs` (7 methods) and
-//! `RefreshShortcutRouterTests.cs` (4 methods) at baseline `d92d6aae`, plus the Rust-only tests (`// new:`) and the two
-//! golden tests over `tests/golden/shortcut-router.json` (9 600 resolve cases, 4 sequences) and its input
-//! `tests/golden-inputs/shortcut-router.json`. Expected values come from the oracle only; this file never copies them into code.
-//!
-//! A Theory is one test here: its rows run in a loop, and the
-//! assertion message names the row.
-//!
-//! Adaptation (documented): `ReviewCommand::action_index` is `i32` with `-1` for "none" (the merged W8-05a shape), so the
-//! golden `action_index` is compared as is, without mapping `-1` to `None`.
+//! Tests of `pr_app::input::shortcut_router`: port of `ShortcutRouterTests.cs`, `MoveCopyShortcutRouterTests.cs` and `RefreshShortcutRouterTests.cs`, plus Rust-only tests (`// new:`)
+//! and two golden tests over `tests/golden/shortcut-router.json` (inputs in `tests/golden-inputs/shortcut-router.json`; expected values come from the oracle only). A Theory is one test looping over its rows.
+//! `ReviewCommand::action_index` is `i32` with `-1` for "none", so the golden `action_index` is compared as is, without mapping `-1` to `None`.
 
 use std::sync::Arc;
 
@@ -27,7 +18,7 @@ use serde_json::Value;
 
 // C#: OpenInDefaultEditorShortcutRouterTests.NoDefaultKey_NothingResolves,
 // ABoundKey_ResolvesToTheCommand_AndFollowsARebind, HoldingTheKey_DoesNotLaunchTheEditorRepeatedly,
-// plus the committed W9-E7 precedence/modifier/state/rebind oracle scenarios.
+// plus the committed precedence/modifier/state/rebind oracle scenarios.
 #[test]
 fn golden_open_in_default_editor_shortcut_scenarios_and_auto_repeat_table() {
     use serde_json::json;
@@ -145,7 +136,7 @@ fn no_image() -> RouteState {
 
 #[test]
 fn rename_file_f2_requires_an_image_and_no_modifiers() {
-    // C#: ShortcutRouter.TryResolve, FEAT-RENAME step 9b after Recycle.
+    // C#: ShortcutRouter.TryResolve, rename step after Recycle.
     let router = default_router();
     assert_eq!(
         route(&router, KeyId::F2, KeyModifiers::NONE, image()),
@@ -701,7 +692,7 @@ fn open_folder_and_custom_zoom_empty_or_unparseable_are_disabled() {
 // C#: ShortcutRouterTests.OpenFolderAndCustomZoom_DefaultsDoNotCollideWithOtherDefaults
 #[test]
 fn open_folder_and_custom_zoom_defaults_do_not_collide_with_other_defaults() {
-    // Q-R42/Q-R43: OpenFolder's default is Ctrl+O and CustomZoom's is D3, distinct from every other default
+    // OpenFolder's default is Ctrl+O and CustomZoom's is D3, distinct from every other default
     // shortcut, so SettingsValidator sees no duplicate.
     let validator = SettingsValidator::new(Arc::new(KeyIdNameValidator), Arc::new(EnglishSettingsTexts));
     let error = validator.validate_shortcuts(&AppSettings::default());
@@ -709,7 +700,7 @@ fn open_folder_and_custom_zoom_defaults_do_not_collide_with_other_defaults() {
 }
 
 // C#: ShortcutRouterTests.RecycleAndActions_WithAnyModifier_DoNotResolve (Theory, 5 keys)
-// RV-A03 / RV-D3 = A: file-changing commands fire only with NO modifier.
+// file-changing commands fire only with NO modifier.
 #[test]
 fn recycle_and_actions_with_any_modifier_do_not_resolve() {
     let router = default_router();
@@ -1221,10 +1212,10 @@ fn assert_command(expected: Option<&Value>, actual: Option<ReviewCommand>, label
     }
 }
 
-/// The two deliberate divergences of the UI/UX batch b2 from the C# oracle that the goldens must tolerate (nothing else is):
-/// - #23: a Ctrl, Alt or Windows chord on a letter or digit key resolves to NO command where C# resolved a plain binding (zoom in, zoom out and
+/// The two deliberate divergences from the C# oracle that the goldens must tolerate (nothing else is):
+/// - a Ctrl, Alt or Windows chord on a letter or digit key resolves to NO command where C# resolved a plain binding (zoom in, zoom out and
 ///   toggle fit keep their chords, as do Undo and Open folder, which need Ctrl);
-/// - #26: the main-row `+` / `-` keys (`OemPlus` / `OemMinus`) zoom in / out where C# bound nothing.
+/// - the main-row `+` / `-` keys (`OemPlus` / `OemMinus`) zoom in / out where C# bound nothing.
 ///
 /// Anything else, and every case without those modifiers or keys, is compared exactly with the oracle.
 fn assert_command_allowing_ui_divergences(
@@ -1342,9 +1333,9 @@ fn golden_shortcut_router_sequence() {
     }
 }
 
-// UI/UX batch b2 (deliberate divergences from C#, no C# test): #23 modifiers, #26 main-row zoom keys
+// Deliberate divergences from C# (no C# test): modifiers on letter/digit keys, main-row zoom keys
 
-// UI/UX finding #23: a Ctrl or Alt chord of a binding on a letter or digit key is not that binding (Ctrl+C is not Compare, Ctrl+W is not Fit width).
+// a Ctrl or Alt chord of a binding on a letter or digit key is not that binding (Ctrl+C is not Compare, Ctrl+W is not Fit width).
 #[test]
 fn ctrl_or_alt_chords_do_not_fire_the_letter_and_digit_bindings() {
     let router = default_router();
@@ -1391,7 +1382,7 @@ fn ctrl_or_alt_chords_do_not_fire_the_letter_and_digit_bindings() {
     assert_eq!(None, route(&router, KeyId::T, KeyModifiers::CONTROL, capture));
 }
 
-// UI/UX finding #23: what stays as in C#: non-letter keys keep every modifier, and the zoom keys and toggle fit keep Ctrl.
+// what stays as in C#: non-letter keys keep every modifier, and the zoom keys and toggle fit keep Ctrl.
 #[test]
 fn chords_stay_for_function_arrow_paging_zoom_and_toggle_fit_keys() {
     let router = default_router();
@@ -1413,7 +1404,7 @@ fn chords_stay_for_function_arrow_paging_zoom_and_toggle_fit_keys() {
     }
 }
 
-// UI/UX finding #23: Shift is still free (it is how `+` is typed), and the Ctrl chords that belong to a command still work.
+// Shift is still free (it is how `+` is typed), and the Ctrl chords that belong to a command still work.
 #[test]
 fn shift_keeps_plain_bindings_and_the_ctrl_commands_keep_working() {
     let router = default_router();
@@ -1431,7 +1422,7 @@ fn shift_keeps_plain_bindings_and_the_ctrl_commands_keep_working() {
     );
 }
 
-// UI/UX finding #26: the main-row `+` and `-` zoom like the numpad keys, with or without Ctrl or Shift (Ctrl+= is the usual chord) but not with Alt.
+// the main-row `+` and `-` zoom like the numpad keys, with or without Ctrl or Shift (Ctrl+= is the usual chord) but not with Alt.
 #[test]
 fn main_row_plus_and_minus_zoom_like_the_numpad_keys() {
     let router = default_router();
@@ -1456,7 +1447,7 @@ fn main_row_plus_and_minus_zoom_like_the_numpad_keys() {
     assert_eq!(None, route(&router, KeyId::OEM_PLUS, KeyModifiers::NONE, no_image()));
 }
 
-// UI/UX finding #26: a user who rebound zoom, or who bound the main-row key to something else, keeps their choice.
+// a user who rebound zoom, or who bound the main-row key to something else, keeps their choice.
 #[test]
 fn the_main_row_zoom_alias_yields_to_a_rebind_and_to_another_binding() {
     let mut rebound = AppSettings::default();

@@ -1,4 +1,4 @@
-//! Tests of `coordinators::duplicate_cleanup` (W8-07f; contract `contracts/W8-07f.md`, C# baseline `d92d6aae`).
+//! Tests of `coordinators::duplicate_cleanup`.
 //!
 //! Harness: the worker is a manual queue (a job runs only when the test says so, no sleeps, no real threads except in the one
 //! test that presses Esc from another thread while a hash blocks), the executor is `FakeExecutor` (nothing touches a disk or a
@@ -658,7 +658,6 @@ fn batch_done_status_survives_folder_reload() {
         0,
         "the controller never deletes files itself"
     );
-    // Rust-only (UI finding 74): the level of the status.
     assert!(rig.sink.failures.is_empty(), "{:?}", rig.sink.failures);
 }
 
@@ -715,7 +714,6 @@ fn folder_changed_during_batch_reports_late_completion() {
     assert_eq!(rig.sink.late, vec![late_recycled(3, 0)]);
     assert!(rig.sink.reloads.is_empty());
     assert!(!rig.sink.statuses.contains(&batch_done(3, 0)));
-    // Rust-only (UI finding 74): the level of the status.
     assert!(rig.sink.failures.is_empty(), "{:?}", rig.sink.failures);
 }
 
@@ -740,7 +738,6 @@ fn one_file_fails_status_counts_the_failure() {
     assert_eq!(rig.reload_finished(true), DuplicateCleanupStep::Done);
 
     assert_eq!(rig.sink.last(), Some(batch_done(2, 1).as_str()));
-    // Rust-only (UI finding 74): the level of the status.
     assert_eq!(rig.sink.failures.last().map(String::as_str), rig.sink.last());
 }
 
@@ -795,12 +792,10 @@ fn review_confirmed_but_every_file_left_the_catalog_recycles_nothing_and_reports
     assert_eq!(rig.sink.last(), Some(text("status.batchCanceled").as_str()));
     assert!(rig.sink.reloads.is_empty());
     assert_eq!(rig.port.queued(), 0);
-    // Rust-only (UI finding 74): the level of the status.
     assert!(rig.sink.failures.is_empty(), "{:?}", rig.sink.failures);
 }
 
-// D2 (C# #535): the files are re-checked against the size and write time captured at hash time right before EACH recycle.
-// This replaces the earlier Rust-only D-07f-5 pre-check (whole group, before the first recycle, BatchCanceled).
+// The files are re-checked against the size and write time captured at hash time right before EACH recycle.
 fn run_review_that_changes(names: &[&str], change: impl FnOnce(&FakeFileSystem) + Send + 'static) -> Rig {
     let mut rig = Rig::with_dialog();
     rig.load(names);
@@ -909,7 +904,7 @@ fn change_between_two_recycles_is_caught_for_the_later_file() {
     assert_eq!(rig.sink.last(), Some(batch_done(1, 1).as_str()));
 }
 
-// Not a C# port: D2 follow-up (T4/G6). The keeper check also runs at every later recycle: a kept copy that vanishes while the
+// Not a C# port. The keeper check also runs at every later recycle: a kept copy that vanishes while the
 // FIRST recycle runs stops the second file (nothing is recycled once no copy that stays is left).
 #[test]
 fn keeper_deleted_between_two_recycles_is_caught_for_the_later_file() {
@@ -926,7 +921,7 @@ fn keeper_deleted_between_two_recycles_is_caught_for_the_later_file() {
     assert_eq!(rig.sink.last(), Some(batch_done(1, 1).as_str()));
 }
 
-// ---- D3 / P-191: Rust-only extra on top of D2 (restores the D-07f-5 / DV-7 pre-check where the C# tests do not object) ----
+// ---- Rust-only extra on top of the per-recycle check ----
 // Not a C# port. When a copy that stays was MODIFIED while the review dialog was open (it still exists, but size or write time
 // differ from hash time) and no other copy that stays still matches, the group is skipped up front with the
 // `sourceOrDestinationChanged` text. A keeper that was only DELETED is not covered (the C# test
@@ -950,7 +945,6 @@ fn keeper_replaced_while_review_open_skips_the_group_up_front_and_cancels_the_ba
         errors[0].1,
         format!("{}\r\n{}", skipped_line("a (1).jpg"), skipped_line("a (2).jpg"))
     );
-    // Rust-only (UI finding 74): the level of the status.
     assert_eq!(rig.sink.failures.last().map(String::as_str), rig.sink.last());
 }
 
@@ -1042,7 +1036,6 @@ fn every_recycle_fails_after_the_folder_changed_reports_the_failure_count_late()
 
     assert_eq!(rig.sink.late, vec![late_recycled(0, 2)]);
     assert!(rig.sink.reloads.is_empty());
-    // Rust-only (UI finding 74): the level of the status.
     assert_eq!(rig.sink.failures, vec![late_recycled(0, 2)]);
 }
 
@@ -1178,7 +1171,6 @@ fn clear_cache_an_unexpected_disk_failure_is_reported_as_failed_not_as_cleared()
     );
     assert_eq!(rig.sink.statuses, vec![expected]);
     assert_eq!(*rig.log.errors.lock().unwrap(), vec!["Clear cache failed".to_string()]);
-    // Rust-only (UI finding 74): the level of the status.
     assert_eq!(rig.sink.failures, rig.sink.statuses);
 }
 
@@ -1202,7 +1194,7 @@ fn clear_cache_a_cancelled_disk_clear_propagates_instead_of_being_reported() {
     assert!(rig.sink.statuses.is_empty());
 }
 
-// ---- DuplicateCheckCancelTests (Q-R25) and other behavior of the contract -----------------------------------------------------
+// ---- DuplicateCheckCancelTests and other behavior of the contract -----------------------------------------------------
 
 // C#: DuplicateCheckCancelTests.CancelDuplicateCheck_BeforeStart_IsNoOp / CancelDuplicateCheck_AfterCompletion_IsNoOp
 // New test: `cancel_duplicate_check` is true only while a check is hashing.
@@ -1530,11 +1522,10 @@ fn no_duplicates_found_says_so() {
 
     assert_eq!(rig.sink.last(), Some(text("status.noDuplicatesFound").as_str()));
     assert!(rig.dialog.reviews.lock().unwrap().is_empty());
-    // Rust-only (UI finding 74): the level of the status.
     assert!(rig.sink.failures.is_empty(), "{:?}", rig.sink.failures);
 }
 
-// New test (Q-R14): a file without a Recycle Bin refuses the whole batch once, up front.
+// New test: a file without a Recycle Bin refuses the whole batch once, up front.
 #[test]
 fn a_file_without_a_recycle_bin_refuses_the_batch_up_front() {
     let mut rig = Rig::with_dialog();
@@ -1556,7 +1547,6 @@ fn a_file_without_a_recycle_bin_refuses_the_batch_up_front() {
         rig.dialog.reviews.lock().unwrap().is_empty(),
         "no review before the refusal"
     );
-    // Rust-only (UI finding 74): the level of the status.
     assert_eq!(rig.sink.failures.last().map(String::as_str), rig.sink.last());
 }
 
@@ -1571,11 +1561,10 @@ fn a_declined_review_reports_batch_canceled() {
 
     assert_eq!(rig.sink.last(), Some(text("status.batchCanceled").as_str()));
     assert!(rig.exec.recorded().is_empty());
-    // Rust-only (UI finding 74): the level of the status.
     assert!(rig.sink.failures.is_empty(), "{:?}", rig.sink.failures);
 }
 
-// New test (R7-4): the folder switched while the review was open.
+// New test: the folder switched while the review was open.
 #[test]
 fn folder_switched_during_the_review_recycles_nothing() {
     let mut rig = Rig::with_dialog();
@@ -1594,7 +1583,7 @@ fn folder_switched_during_the_review_recycles_nothing() {
     assert!(rig.exec.recorded().is_empty());
 }
 
-// New test (R7-4): another action became busy while the review was open -> silent stop.
+// New test: another action became busy while the review was open -> silent stop.
 #[test]
 fn executor_busy_after_the_review_stops_silently() {
     let mut rig = Rig::with_dialog();
@@ -1630,11 +1619,10 @@ fn a_missing_hash_service_reports_the_failure() {
         )
     );
     assert!(rig.exec.recorded().is_empty());
-    // Rust-only (UI finding 74): the level of the status.
     assert_eq!(rig.sink.failures.last().map(String::as_str), rig.sink.last());
 }
 
-// New test (ST-APP-RACES H1): a hasher that panics must still end the run. Without `HashFinished` the file-action gate
+// New test: a hasher that panics must still end the run. Without `HashFinished` the file-action gate
 // taken for the check was never released and every Undo/Recycle/Move/Rename stayed a no-op until the app was closed.
 // Rust-only: a C# `Task` fault is caught by the `try`/`finally` of `RemoveDuplicatesAsync`, which releases the slot.
 #[test]
@@ -1651,7 +1639,6 @@ fn a_panicking_hasher_ends_the_run_with_a_failure_and_recycles_nothing() {
     );
     assert!(rig.exec.recorded().is_empty());
     assert!(!rig.controller.cancel_duplicate_check(), "the hash slot is released");
-    // Rust-only (UI finding 74): the level of the status.
     assert_eq!(rig.sink.failures.last().map(String::as_str), rig.sink.last());
 }
 
@@ -1713,7 +1700,7 @@ fn the_review_lists_the_files_with_their_catalog_sizes() {
     );
 }
 
-// New test (C-05 order): confirmation, then preload cancel, RAM caches, preload keys, and the disk clear last (on the cache lane).
+// New test: confirmation, then preload cancel, RAM caches, preload keys, and the disk clear last (on the cache lane).
 #[test]
 fn clear_cache_clears_ram_first_and_the_disk_last() {
     let root = TempRoot::new("dup-clear-order");
@@ -1765,7 +1752,7 @@ fn clear_cache_declined_does_nothing() {
     assert!(rig.preload.events.lock().unwrap().is_empty());
 }
 
-// Rust-only (UI finding 101, P-493): C# says nothing when a recycle of the batch loses its journal line.
+// Rust-only: C# says nothing when a recycle of the batch loses its journal line.
 #[test]
 fn a_recycle_without_a_journal_line_latches_the_warning_also_when_the_batch_ends_late() {
     for late in [false, true] {

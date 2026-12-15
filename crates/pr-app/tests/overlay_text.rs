@@ -1,13 +1,6 @@
-//! Tests (W8-15c) for `pr_app::overlay::text::TextElement`.
+//! Tests for `pr_app::overlay::text::TextElement`.
 //!
-//! Port of the text part of `PhotoReview.Shell.Tests/Overlay/OverlayLayoutTests.cs` (baseline `d92d6aae`, the C# repo at
-//! `C:/MyProjects/PhotoReview`) plus F tests (`// new:`) for the traps T2, T4, T5, T6 of `contracts/W8-15c.md`.
-//! The fakes are in `overlay_fakes.rs` (`FakeTextRenderer`: width = characters x size / 2, height = size x 1.5, ellipsis cut
-//! to whole characters; `RecordingDrawContext`).
-//!
-//! The C# text-reuse test drives the element through a `PanelElement` (W8-15d). The Rust port calls `measure` directly with
-//! the same offered widths in the same order, so the request and live counts are the same. `layout()` is `pub(crate)`, so
-//! the lease is observed through the fake's live count only.
+//! Port of the text part of `PhotoReview.Shell.Tests/Overlay/OverlayLayoutTests.cs` plus `// new:` tests for the traps T2, T4, T5, T6; fakes in `overlay_fakes.rs`.
 
 #[path = "overlay_fakes.rs"]
 mod overlay_fakes;
@@ -83,7 +76,7 @@ fn text_element_remeasures_with_a_new_renderer_and_releases_the_old_layout() {
 #[test]
 fn text_element_reuses_layout_until_style_text_or_width_changes_and_releases_on_dispose() {
     // C#: OverlayLayoutTests.TextElement_ReusesLayout_UntilStyleTextOrWidthChanges_AndReleasesOnDispose
-    // The C# test measures through a PanelElement (W8-15d); the same offered widths are used here, in the same order.
+    // The C# test measures through a PanelElement; the same offered widths are used here, in the same order.
     let fake = FakeTextRenderer::new();
     let mut text = TextElement::new("a").expect("non-empty id");
     text.set_text("hello");
@@ -319,7 +312,6 @@ fn text_replacement_renderer_at_the_same_address_with_a_new_id_remeasures() {
 
 #[test]
 fn text_getters_find_and_find_at_report_the_state() {
-    // new: kills the getter, find and find_at mutants.
     let fake = FakeTextRenderer::new();
     let mut text = TextElement::new("t").expect("non-empty id");
     text.set_text("hello");
@@ -342,7 +334,6 @@ fn text_getters_find_and_find_at_report_the_state() {
 
 #[test]
 fn text_debug_names_the_element_and_its_text() {
-    // new: kills `Debug::fmt -> Ok(())`.
     let text = TextElement::new("t").expect("non-empty id");
     let shown = format!("{text:?}");
     assert!(shown.contains("TextElement"), "{shown}");

@@ -1,4 +1,4 @@
-//! Shared fakes and harness of the `FolderLoadCoordinator` test binaries (W8-07a/07b): a queued worker port, a recording
+//! Shared fakes and harness of the `FolderLoadCoordinator` test binaries: a queued worker port, a recording
 //! sink, an insertion-ordered in-memory file system and an Explorer provider fake.
 // Each test binary uses a subset of this module (items and re-exported imports).
 #![allow(dead_code, unused_imports)]

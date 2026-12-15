@@ -1,19 +1,6 @@
-//! N2 (mutation close-out, 2026-11-05): run-proofs for the three survivors of `input/kinetic_pan.rs` that M3
-//! (`M3-MUT-2026-11-04`) only argued from reading the code. Hand written, no golden file.
-//!
-//! * `dotnet_max` 54:19 `||` -> `&&` and 56:17 `>` -> `>=`: every call site passes the literal `+0.0` as the first
-//!   operand (`ScrollBounds::max_horizontal`, `max_vertical`, and `next_vblank` inside `GlideFrameClock::advance`). The
-//!   first test drives the real function through `ScrollBounds` with the second operand `b` set to EVERY class of f64
-//!   (`extent - 0.0 == extent` bit for bit, also for NaN, infinities and `-0.0`), more than 260,000 values covering every
-//!   sign, every exponent (subnormals, infinities, NaN) and the top four mantissa bits, with four low-bit fillers. The
-//!   function sees `b` only through "NaN / above zero / zero / negative zero / below zero", and each of these classes has
-//!   dozens to thousands of representatives, so this is the whole input domain of the function for `a = +0.0`.
-//! * `advance` 470:38 `>` -> `>=` (`if rendering_elapsed > 0.0 { last_rendering_ms = rendering_time_ms }`): the clock is
-//!   a `Copy` state machine, so it is compared with a model of the ORIGINAL on every call sequence of length 4 drawn from
-//!   a 36 symbol alphabet (6 rendering times including NaN, infinity and both zeros; 2 `now` values; 3 timings: none, a
-//!   60 Hz grid and a 30 Hz grid that trips the period-change tolerance), in both modes: 2 * 36^4 = 3,359,232 sequences.
-//!   The model with the mutant is run alongside; the counters show the lattice reaches the signed-zero case where the
-//!   mutant stores different bits (`-0.0` after `+0.0`), and that no output ever differs.
+//! Run-proofs for survivors of `input/kinetic_pan.rs`. Hand written, no golden file.
+//! * `dotnet_max` (`||` -> `&&`, `>` -> `>=`): every call site passes `+0.0` first; the test sweeps every class of f64 for the second operand (260,000+ values).
+//! * `advance` (`>` -> `>=` on `rendering_elapsed`): the `Copy` clock is compared with a model of the original on every call sequence of length 4 (2 * 36^4), and no output differs.
 
 use pr_app::input::kinetic_pan::{GLIDE_PERIOD_CHANGE_TOLERANCE, GLIDE_PRESENT_LEAD_MS, GlideFrameClock, ScrollBounds};
 use pr_core::abstractions::DisplayTiming;

@@ -1,10 +1,10 @@
-//! F tests for `pr_app::presenters::benchmark_presentation` (W8-10h).
+//! F tests for `pr_app::presenters::benchmark_presentation`.
 //!
 //! Port of `tests/PhotoReview.App.Tests/Localization/BenchmarkRowTextTests.cs`, `BenchmarkTextTests.cs` and the
-//! benchmark part of `DiagnosticsUnitsLeftoversTests.cs` (baseline `d92d6aae`). Each test names its C# twin in a
+//! benchmark part of `DiagnosticsUnitsLeftoversTests.cs`. Each test names its C# twin in a
 //! `// C#:` comment; tests with no C# twin are marked `// new:`. The English localizer is the built-in catalog, the
 //! Vietnamese one is the English catalog plus `assets/languages/vi.json`. Non-portable C# assertions (`null`,
-//! `(LoadingMode)99`, `(BenchmarkWorkload)99`, `PropertyChanged`) are documented skips, see the contract.
+//! `(LoadingMode)99`, `(BenchmarkWorkload)99`, `PropertyChanged`) are documented skips.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -82,7 +82,7 @@ fn default_phase(profile_id: &str, status: BenchmarkResultStatus, message: Optio
 #[test]
 fn loading_mode_text_maps_every_mode_to_its_own_text() {
     // C#: BenchmarkRowTextTests.LoadingModeText_MapsEveryModeToItsOwnText_AndUnknownToItsName
-    // (the `(LoadingMode)99` assertion is N/A: the enum is closed, decision D-10h-4)
+    // (the `(LoadingMode)99` assertion is N/A: the enum is closed)
     let en = english();
     assert_eq!(loading_mode_text(LoadingMode::Fast, &en), "Fast");
     assert_eq!(loading_mode_text(LoadingMode::Preview, &en), "Preview");
@@ -97,7 +97,7 @@ fn loading_mode_text_maps_every_mode_to_its_own_text() {
 #[test]
 fn workload_text_maps_every_workload_to_its_own_text() {
     // C#: BenchmarkRowTextTests.WorkloadText_MapsEveryWorkloadToItsOwnText_AndUnknownToItsName
-    // (the `(BenchmarkWorkload)99` assertion is N/A: the enum is closed, decision D-10h-4)
+    // (the `(BenchmarkWorkload)99` assertion is N/A: the enum is closed)
     let en = english();
     let expected = [
         (BenchmarkWorkload::FirstFrame, "FirstFrame"),
@@ -340,7 +340,7 @@ fn row_status_text_for_a_failure_depends_on_message_and_error() {
 #[test]
 fn profile_item_shows_catalog_texts() {
     // C#: BenchmarkRowTextTests.ProfileItem_ShowsCatalogTexts_AndRaisesAnAllPropertiesChangeOnRefresh
-    // (the PropertyChanged half is N/A: decision D-10h-2, the window re-reads the texts)
+    // (the PropertyChanged half is N/A: the window re-reads the texts)
     let en = english();
     let profile = first_profile();
     let item = BenchmarkProfileItem::new(profile.clone());
@@ -451,7 +451,7 @@ fn describe_maps_library_problems_to_catalog_text_in_both_languages() {
     );
 }
 
-// New F tests (no C# twin; written from the contract semantics)
+// New F tests (no C# twin)
 
 #[test]
 fn cell_texts_are_ten_cells_in_column_order() {
@@ -523,7 +523,7 @@ fn profile_key_case_mapping_matches_the_golden() {
     assert_eq!(profile_key("a-été", "name"), "benchmark.profile.aÉté.name");
     assert_eq!(profile_key("a-ſ", "name"), "benchmark.profile.aS.name");
     // The golden keeps the dotless i (`key-dotless-i`), which Rust `char::to_uppercase` would turn into `I`
-    // (contract open question 1).
+    //.
     assert_eq!(profile_key("a-ı", "name"), "benchmark.profile.aı.name");
     assert_eq!(
         profile_key("a-\u{1F600}x", "name"),

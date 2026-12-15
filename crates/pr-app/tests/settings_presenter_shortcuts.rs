@@ -1,6 +1,5 @@
-//! W8-10e tests of `presenters::settings::shortcuts` (zoom summary and shortcut capture). Kind F: hand-written
-//! expectations from the C# tests (baseline d92d6aae). Each test names its C# twin in a `// C#:` comment; tests without a
-//! twin say `// New test`.
+//! Tests of `presenters::settings::shortcuts` (zoom summary and shortcut capture). Hand-written expectations from the C# tests;
+//! each test names its C# twin in a `// C#:` comment; tests without a twin say `// New test`.
 
 use std::collections::BTreeMap;
 

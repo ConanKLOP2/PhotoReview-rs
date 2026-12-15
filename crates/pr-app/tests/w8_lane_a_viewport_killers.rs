@@ -1,8 +1,6 @@
 //! Boundary killers for `pr_app::misc::viewport_convergence::is_stable_viewport`.
-//!
-//! C# `ViewportConvergence.IsStableViewport` uses strict `Math.Abs(a - b) < Epsilon` with `Epsilon = 0.5`, so a difference of
-//! exactly 0.5 DIP is NOT stable. All values below are binary-exact (multiples of 0.25), so `abs(diff)` is exactly 0.5, with
-//! no rounding. The existing `viewport_convergence.rs` tests only use differences far from the boundary.
+//! C# `IsStableViewport` uses strict `Math.Abs(a - b) < Epsilon` with `Epsilon = 0.5`: a difference of exactly 0.5 DIP is NOT
+//! stable. All values are binary-exact (multiples of 0.25), so `abs(diff)` is exactly 0.5.
 
 use pr_app::misc::viewport_convergence::{EPSILON, is_stable_viewport};
 use pr_app::viewport::types::{ViewerStretchMode, ViewportSnapshot};

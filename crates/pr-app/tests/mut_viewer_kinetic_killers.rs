@@ -1,7 +1,5 @@
-//! M3 (PARITY close-out follow-up, 2026-11-04): hand-written killers for the surviving cargo-mutants of
-//! `viewmodels/viewer_state.rs` and `input/kinetic_pan.rs`. Expected values are derived by hand from the C# sources
-//! (`ViewerState.cs`, `KineticPan.cs` at baseline d92d6aae), never from a golden file. The evidence file
-//! `M3-MUT-2026-11-04` maps each killer to its mutant.
+//! Killers for `viewmodels/viewer_state.rs` and `input/kinetic_pan.rs`. Hand-written; expected values are derived by hand from
+//! the C# sources (`ViewerState.cs`, `KineticPan.cs`), never from a golden file.
 
 use pr_app::input::kinetic_pan::{
     KineticScroller, PanVelocityTracker, ScrollBounds, keyboard_pan_step, keyboard_pan_step_pixels,
@@ -186,7 +184,7 @@ fn wheel_zoom_zero_delta_steps_down() {
     let mut s = ViewerState::new();
     s.set_zoom(2.0);
     s.wheel_zoom(0);
-    // UI/UX finding #4: the step is relative now (2.0 / 1.25), no longer 2.0 - 0.25.
+    // the step is relative now (2.0 / 1.25), no longer 2.0 - 0.25.
     assert!((s.zoom() - 1.6).abs() < 1e-12, "{}", s.zoom());
     s.wheel_zoom(1);
     assert!((s.zoom() - 2.0).abs() < 1e-12, "{}", s.zoom());
@@ -264,7 +262,7 @@ fn zoom_in_from_fit_starts_at_the_fit_zoom() {
     s.reset_fit(1000.0, 800.0); // fit zoom = min(1000 / 4000, 800 / 3000) = 0.25
     assert_eq!(s.fit_zoom(), 0.25);
     s.zoom_in();
-    // UI/UX finding #4: 0.25 * 1.25 (C#: 0.25 + 0.25 = 0.5); a mutant that steps from the stale zoom 1.0 would give 1.25.
+    // 0.25 * 1.25 (C#: 0.25 + 0.25 = 0.5); a mutant that steps from the stale zoom 1.0 would give 1.25.
     assert_eq!(s.zoom(), 0.3125);
 }
 

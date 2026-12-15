@@ -1,7 +1,5 @@
-//! Tests of `pr_app::services::render_frame_trace` (contract `contracts/W8-04c.md`, rules R-RF-1..6, traps T-6).
-//!
-//! Port of `RenderFrameTraceTests.cs`. The C# `Handlers` list becomes the set of subscribed ids that the host keeps (`apply_steps`).
-//! The tests assert exact step vectors (T-6), never sets of steps.
+//! Tests of `pr_app::services::render_frame_trace`: port of `RenderFrameTraceTests.cs`. The C# `Handlers` list becomes the subscribed ids the host keeps (`apply_steps`).
+//! The tests assert exact step vectors, never sets of steps.
 
 use std::collections::BTreeSet;
 
@@ -104,14 +102,14 @@ fn cancel_while_pending_unsubscribes_without_reporting() {
     assert!(trace.on_frame_tick(id).is_empty(), "a cancelled trace reports nothing");
 }
 
-// Contract test (R-RF-3): with nothing pending, cancel returns nothing.
+// with nothing pending, cancel returns nothing.
 #[test]
 fn cancel_without_pending_is_empty() {
     let mut trace = RenderFrameTrace::new();
     assert!(trace.cancel().is_empty());
 }
 
-// Contract test (R-RF-4): a tick for a handler that is not the pending one changes nothing.
+// a tick for a handler that is not the pending one changes nothing.
 #[test]
 fn stale_handler_tick_is_ignored() {
     let mut trace = RenderFrameTrace::new();
@@ -131,7 +129,7 @@ fn stale_handler_tick_is_ignored() {
     );
 }
 
-// Contract test (R-RF-5): the second tick clears the pending trace, so a third tick reports nothing.
+// the second tick clears the pending trace, so a third tick reports nothing.
 #[test]
 fn second_tick_clears_pending() {
     let mut trace = RenderFrameTrace::new();

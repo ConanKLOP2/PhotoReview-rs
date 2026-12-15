@@ -1,7 +1,5 @@
-//! Tests of the missing-item removal (W8-07k): `RemoveOrDegrade` and `RemoveMissingCatalogItemAsync` (C# `ImagePresenter.cs` lines 714 to 770, baseline d92d6aae), reached
-//! through `present` (a vanished file) and directly. Contract: `contracts/W8-07k.md`, kind F (fakes, no oracle, no golden).
-//!
-//! The C# loop awaits the stat of the NEXT photo each round; the Rust form resumes it from `pump`, so the skip stays iterative (R2-F-07). Every wait is bounded.
+//! Tests of the missing-item removal: `RemoveOrDegrade` and `RemoveMissingCatalogItemAsync` (C# `ImagePresenter.cs`), reached through `present` (a vanished file) and directly.
+//! The C# loop awaits the stat of the NEXT photo each round; the Rust form resumes it from `pump`, so the skip stays iterative. Every wait is bounded.
 
 mod support {
     pub mod present_helpers;
@@ -60,7 +58,7 @@ fn catalog_of(paths: &[&str]) -> ReviewCatalog {
     catalog
 }
 
-// ---- [self]: RemoveMissingCatalogItem -------------------------------------------------------------------------------------------
+// ---- RemoveMissingCatalogItem -------------------------------------------------------------------------------------------
 
 // C#: Adversarial.RemoveMissingCatalogItemAsync_StaleToken_LeavesCatalogUntouched
 #[test]
@@ -124,7 +122,7 @@ fn present_when_file_missing_removes_from_catalog_and_advances() {
     assert_eq!(presented_paths(&f), vec![f2]);
 }
 
-// C#: ImagePresenterTests.PresentAsync_WhenManyConsecutiveFilesMissing_SkipsThemWithoutNestedPresents (R2-F-07)
+// C#: ImagePresenterTests.PresentAsync_WhenManyConsecutiveFilesMissing_SkipsThemWithoutNestedPresents
 #[test]
 fn present_when_many_consecutive_files_missing_skips_them_without_nested_presents() {
     let names: Vec<String> = (0..200)
@@ -293,9 +291,9 @@ fn present_stat_path_that_can_never_exist_is_missing_path_too_long() {
     path_that_can_never_exist(|| io::Error::from_raw_os_error(206), "raw OS error 206");
 }
 
-// ---- [self]: the stale FileNotFound recheck ends in the removal ---------------------------------------------------------------------
+// ---- the stale FileNotFound recheck ends in the removal ---------------------------------------------------------------------
 
-// New test (W8-07j contract note 6 (2), T6): a FileNotFound whose recheck stat says the file is really gone removes it, like a missing file.
+// New test (contract note 6 (2), T6): a FileNotFound whose recheck stat says the file is really gone removes it, like a missing file.
 #[test]
 fn present_stale_not_found_with_the_file_gone_removes_it() {
     let fs = ScriptedFs::new();
@@ -363,7 +361,7 @@ fn real_stat(path: &str) -> pr_core::abstractions::FileStat {
         .unwrap_or_else(|| panic!("{path} has no stat"))
 }
 
-// ---- [self]: RemoveOrDegrade -----------------------------------------------------------------------------------------------------
+// ---- RemoveOrDegrade -----------------------------------------------------------------------------------------------------
 
 // New test (contract note 1): a plain entry is removed and the catalog's own new current index is returned.
 #[test]
@@ -464,7 +462,7 @@ fn remove_or_degrade_missing_representative_keeps_the_other_member() {
     );
 }
 
-// ---- [self]: the loop ---------------------------------------------------------------------------------------------------------------
+// ---- the loop ---------------------------------------------------------------------------------------------------------------
 
 // New test (contract note 3): a run whose navigation is superseded while the next photo's stat is pending ends without presenting anything.
 #[test]
@@ -494,7 +492,6 @@ fn remove_missing_superseded_while_the_next_stat_is_pending_does_not_present() {
     assert_eq!(f.preload.notified(), Vec::<i32>::new(), "no present for the next photo");
 }
 
-// New test: kills pending_next.
 #[test]
 fn remove_missing_waits_for_pending_next_then_presents_it() {
     let fs = ScriptedFs::new();

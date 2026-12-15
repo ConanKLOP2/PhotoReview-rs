@@ -1,5 +1,4 @@
-//! Tests (W8-06a) that pin behaviour of `viewer_state.rs` against surviving mutants.
-//! Expected values derived by hand from C# `ViewerState.cs` at d92d6aae.
+//! Tests that pin boundary behaviour of `viewer_state.rs`; expected values derived by hand from C# `ViewerState.cs`.
 
 use pr_app::viewmodels::viewer_state::{ViewerChanges, ViewerState, calculate_step_zoom};
 

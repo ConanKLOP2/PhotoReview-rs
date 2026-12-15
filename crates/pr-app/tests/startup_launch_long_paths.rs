@@ -1,4 +1,4 @@
-//! Review L2 of `ST-SHELL-REVIEW-2026-10-31`: `ShellLaunch::parse` with a `\\?\` path, a UNC path and non-ASCII names. New tests, no C# twin.
+//! `ShellLaunch::parse` with a `\\?\` path, a UNC path and non-ASCII names. New tests, no C# twin.
 #![cfg(windows)]
 use pr_app::startup::launch::ShellLaunch;
 use pr_test_support::{FakeFileSystem, RecordingLog};

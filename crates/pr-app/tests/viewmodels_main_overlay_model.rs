@@ -1,5 +1,4 @@
-//! Amendments A3 and A6 of the Wave 8 B4 reconciliation (`contracts/README.md`): `MainViewModel::overlay_model` (C#
-//! `OverlayModel.From(MainViewModel)`, `Shell.Win32/Overlay/OverlayModel.cs`) and `MainViewModel::settings_source`. Every test is
+//! `MainViewModel::overlay_model` (C# `OverlayModel.From(MainViewModel)`) and `MainViewModel::settings_source`. Every test is
 //! marked `// New test` (the C# `OverlayModel.From` has no direct test; the Rust shell windows consume it).
 
 mod file_action_fakes;
@@ -19,7 +18,6 @@ use support::main_env::{EnvOptions, MainEnv};
 
 #[test]
 fn overlay_model_without_a_folder_mirrors_the_closed_view_model() {
-    // New test (amendment A3)
     let env = MainEnv::new();
 
     let model = env.vm.overlay_model();
@@ -39,7 +37,6 @@ fn overlay_model_without_a_folder_mirrors_the_closed_view_model() {
 
 #[test]
 fn overlay_model_with_an_open_folder_carries_the_view_model_getters() {
-    // New test (amendment A3)
     let mut env = MainEnv::new();
     env.update_settings(|settings| {
         settings.show_zoom_indicator = true;
@@ -70,7 +67,6 @@ fn overlay_model_with_an_open_folder_carries_the_view_model_getters() {
 
 #[test]
 fn overlay_model_follows_the_settings_and_compare_toggles() {
-    // New test (amendment A3)
     // Compare needs a capture pair to stay visible.
     let mut env = MainEnv::with_options(EnvOptions {
         settings: Box::new(|settings| {
@@ -93,7 +89,7 @@ fn overlay_model_follows_the_settings_and_compare_toggles() {
 
 #[test]
 fn overlay_model_reports_the_capture_pair_badge_and_tool_tip_only_for_a_pair() {
-    // New test (amendment A3; C# `hasPair ? CapturePairBadge : string.Empty`)
+    // New test (C# `hasPair ? CapturePairBadge : string.Empty`)
     let mut env = MainEnv::with_options(EnvOptions {
         settings: Box::new(|settings| {
             settings.raw_support_enabled = true;
@@ -114,7 +110,6 @@ fn overlay_model_reports_the_capture_pair_badge_and_tool_tip_only_for_a_pair() {
 
 #[test]
 fn settings_source_shares_the_override_with_the_view_model() {
-    // New test (amendment A6)
     let mut env = MainEnv::new();
     let source = env.vm.settings_source();
     let mut changed = (*env.vm.settings()).clone();
@@ -141,7 +136,7 @@ fn settings_source_shares_the_override_with_the_view_model() {
 
 #[test]
 fn overlay_model_shows_the_status_line_for_an_attention_message_even_with_file_info_off() {
-    // New test (UI finding #0, divergence from C#): the message must not be invisible because "file info" is off.
+    // New test (divergence from C#): the message must not be invisible because "file info" is off.
     let mut env = MainEnv::with_options(EnvOptions {
         settings: Box::new(|settings| settings.show_info_overlay = false),
         ..EnvOptions::default()
@@ -164,7 +159,7 @@ fn overlay_model_shows_the_status_line_for_an_attention_message_even_with_file_i
 
 #[test]
 fn overlay_model_centres_the_open_folder_hint_when_no_folder_is_open() {
-    // New test (UI finding #8, Rust only): an empty window says how to start instead of staying a blank canvas.
+    // New test: an empty window says how to start instead of staying a blank canvas.
     let env = MainEnv::new();
 
     let model = env.vm.overlay_model();
@@ -178,7 +173,7 @@ fn overlay_model_centres_the_open_folder_hint_when_no_folder_is_open() {
 
 #[test]
 fn overlay_model_empty_state_says_a_folder_or_photo_can_be_dropped() {
-    // New test (PARITY D-ui-empty-drop-hint, UI finding #81, Rust only): the catalog label, then the drop hint on its own line.
+    // New test: the catalog label, then the drop hint on its own line.
     use pr_app::overlay::center_message::drop_hint;
     let env = MainEnv::new();
 
@@ -197,7 +192,7 @@ fn overlay_model_empty_state_says_a_folder_or_photo_can_be_dropped() {
 
 #[test]
 fn overlay_model_centres_a_message_while_no_image_is_on_screen_and_hides_it_when_one_is() {
-    // New test (UI finding #6, Rust only): the message replaces the hint, and an image on screen hides it (the status line
+    // New test: the message replaces the hint, and an image on screen hides it (the status line
     // carries the message then).
     let mut env = MainEnv::new();
     let hint = env.vm.overlay_model().center_message_text;
@@ -237,7 +232,7 @@ impl ImageDecoder for BrokenDecoder {
 
 #[test]
 fn overlay_model_flags_a_decode_error_and_a_failed_folder_open_as_errors_that_wrap() {
-    // New test (P-493, Rust only): the overlay tints failures; an information event text only wraps.
+    // New test: the overlay tints failures; an information event text only wraps.
     let mut broken = MainEnv::with_options(EnvOptions {
         decoder: Arc::new(BrokenDecoder),
         ..EnvOptions::default()
@@ -283,7 +278,7 @@ fn overlay_model_flags_a_decode_error_and_a_failed_folder_open_as_errors_that_wr
 
 #[test]
 fn a_failure_event_is_tinted_until_it_is_replaced_or_cleared() {
-    // New test (UI finding 74, P-493, Rust only): the level travels with the event text; the text itself is unchanged.
+    // New test: the level travels with the event text; the text itself is unchanged.
     let mut env = MainEnv::new();
     let (folder, _) = env.images("overlay_failure_level", &["a.png", "b.png"]);
     env.open(&folder);
@@ -321,7 +316,7 @@ fn a_failure_event_is_tinted_until_it_is_replaced_or_cleared() {
 
 #[test]
 fn a_late_failure_is_tinted_on_an_idle_line_and_never_replaces_a_message() {
-    // New test (UI finding 74): both sink traits of the real `SinkLog` keep the failure level.
+    // New test: both sink traits of the real `SinkLog` keep the failure level.
     use pr_app::coordinators::traits::{IDuplicateCleanupSink, IFileActionSink};
     let mut env = MainEnv::new();
     env.vm
@@ -352,7 +347,7 @@ fn a_late_failure_is_tinted_on_an_idle_line_and_never_replaces_a_message() {
     }
 }
 
-// ---- UI finding 101 (Rust only, P-493): the "journal not saved" warning is latched on the status line ------------------------
+// ---- the "journal not saved" warning is latched on the status line ------------------------
 
 /// Latches the warning through the real recorder, as a coordinator does.
 fn note_journal(env: &mut MainEnv, duplicate: bool) -> pr_app::viewmodels::main::ChangeSet {

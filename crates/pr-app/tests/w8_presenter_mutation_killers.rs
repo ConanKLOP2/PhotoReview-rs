@@ -1,4 +1,4 @@
-//! Mutation killers for the Wave 8 presenters in `pr-app` (report `W8-PRESENTER-MUTATION`).
+//! Mutation killers for the presenters in `pr-app`.
 //! Every test names the mutant (file:line, operator) it kills. Fakes and `TempRoot` only; no sleeps, no real Recycle Bin.
 
 mod support {
@@ -334,8 +334,7 @@ fn can_start_retry_refuses_an_index_equal_to_the_row_count() {
 #[test]
 fn completion_inbox_reports_emptiness_and_has_a_named_debug() {
     // zoom_detail.rs:82:9 replace <impl Debug for CompletionInbox<T>>::fmt with Ok(Default::default())
-    // zoom_detail.rs:121:9 replace CompletionInbox<T>::is_empty -> bool with true (the `-> false` twin made the zoom_detail
-    // binary hang: reported TIMEOUT, caught by the 90 s limit; this test also fails it at once)
+    // zoom_detail.rs:121:9 replace CompletionInbox<T>::is_empty -> bool with true
     let inbox = pr_app::coordinators::zoom_detail::CompletionInbox::<u32>::new(Arc::new(|| {}));
     assert!(inbox.is_empty());
     inbox.send(7);
@@ -481,10 +480,7 @@ fn benchmark_step_jobs_have_named_debug_output() {
 
 #[test]
 fn retarget_path_with_a_decode_in_flight_shows_only_the_new_paths_pixels() {
-    // Regression pin for zoom_detail.rs:306:13 (delete field id from struct Target expression in retarget_path). It does NOT kill that
-    // mutant: `cancel_pending()` already cancels the running old-path decode and the fake decoder honours the cancel, so the
-    // stale completion is dropped either way (survivor documented in W8-PRESENTER-MUTATION). The test pins that
-    // the shown pixels are the new path's decode and that exactly one ShowImage is produced.
+    // Pins that the shown pixels are the new path's decode and that exactly one ShowImage is produced after retarget_path.
     use pr_app::coordinators::zoom_detail::{ThreadRunner, ZoomDetailEffect, ZoomDetailLoader, same_platform_image};
     use pr_core::catalog::generation::GenerationClock;
     use support::preview_fakes::{ServiceOptions, SizedDecoder, TIMEOUT, build_service, sized_image};
@@ -522,7 +518,7 @@ fn retarget_path_with_a_decode_in_flight_shows_only_the_new_paths_pixels() {
     let new_path = file("b.jpg");
     // A rename keeps the file's size and modification time, and the retargeted cache key still carries the OLD file's stamp
     // (`ImageCacheKey::with_path`): give b.jpg a.jpg's stamp, else `decode_original` reports `SourceChanged` whenever the two
-    // fixture writes land on different clock ticks (the flake this test used to have: held_original() stayed None).
+    // fixture writes land on different clock ticks.
     let old_modified = std::fs::metadata(&old_path)
         .and_then(|meta| meta.modified())
         .expect("a.jpg modification time");

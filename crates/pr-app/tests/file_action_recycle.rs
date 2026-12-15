@@ -1,9 +1,8 @@
-//! W8-07c: `FileActionController::recycle`, the no-bin refusal, the permanent-delete and group prompts, `prepare_core`
-//! (contract `contracts/W8-07c.md`; C# `FileActionController.cs` lines 1 to 289).
+//! `FileActionController::recycle`, the no-bin refusal, the permanent-delete and group prompts, `prepare_core`
+//! (C# `FileActionController.cs` lines 1 to 289).
 //!
 //! The C# tests ran on a temp folder and a fake Recycle Bin. Here the executor is a fake (`FakeExecutor`), so "the file was
 //! deleted permanently" becomes "the request handed to the executor has `allow_permanent_delete` set", and nothing touches a disk.
-//!
 //!
 //! The C# tests `Recycle_ConfirmThenPhotoRemovedFromCatalogMeanwhile_*`, `Recycle_PermanentDeletePromptThenPhotoRemoved*`,
 //! `Recycle_GroupPromptThenCaptureRemoved*` and `GroupRecycle_EntryDegradedToStandalone*` mutate the catalog from inside the open
@@ -217,7 +216,7 @@ fn recycle_confirm_then_folder_switched_meanwhile_does_not_act_on_the_file() {
     assert_nothing_changed(&env, &before, 1);
 }
 
-// New test: the busy re-check after the generic confirmation (R7-4); the C# photo-removed test cannot be written in Rust (see module doc)
+// New test: the busy re-check after the generic confirmation; the C# photo-removed test cannot be written in Rust (see module doc)
 #[test]
 fn recycle_confirm_then_another_action_became_busy_does_not_act_on_the_file() {
     let mut env = Env::new(settings(true, false));
@@ -396,7 +395,6 @@ fn group_recycle_only_a_non_selected_member_lacks_a_bin_refuses_up_front_naming_
         Some(en("core.recycle.unsupportedDrive", &[arg("name", "pair.cr2")]).as_str())
     );
     assert_nothing_changed(&env, &before, 0);
-    // Rust-only (UI finding 74): the level of the status.
     assert_eq!(env.sink.failures, env.sink.statuses);
 }
 
@@ -640,7 +638,7 @@ fn recycle_while_another_action_is_in_flight_is_refused() {
     assert!(!env.controller.is_in_flight());
 }
 
-// New test: the settings are read at use time (R2-F-03): a flag flipped after construction decides the prompt
+// New test: the settings are read at use time: a flag flipped after construction decides the prompt
 #[test]
 fn recycle_reads_confirm_before_delete_at_use_time() {
     let mut env = Env::new(settings(false, false));
@@ -707,7 +705,7 @@ fn group_permanent_prompt_declined_uses_permanent_title_and_argument_order() {
     assert_nothing_changed(&env, &before, 0);
 }
 
-// New test: Ready path hands the job to the file-action lane (07d queues it; checked here because 07c owns the entry point)
+// New test: Ready path hands the job to the file-action lane
 #[test]
 fn recycle_ready_path_queues_one_job_on_the_file_action_lane() {
     let mut env = Env::new(settings(false, false));

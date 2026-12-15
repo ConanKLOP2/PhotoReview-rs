@@ -1,30 +1,6 @@
-//! P4 / mut3 (2026-11-06): whole-domain runs for the three held survivors of `viewmodels/viewer_state.rs`, through the real public
-//! API only. Hand written, no golden file, no production change. Replaces the sampled differential of N2 (a model copy of the
-//! function and 200,000 random inputs) by arguments whose every step is executed on the REAL `ViewerState`.
-//!
-//! `fit_zoom` 323:35 and `fit_axis_zoom` 715:35, `fit > 0.0` -> `>= 0.0`: the two differ only for a finite `fit` that is `+-0`.
-//!   Fact 1 (executed): for every state the real functions return `0.0` on the guard edges, and past the guards the inputs are
-//!   exactly `limit in (1, f64::MAX]`, `source in [1, i32::MAX]` (`set_source_size` clamps negatives to 0), `dpi` normalised into
-//!   `{1.0} u [0.25, 16.0]`. The test derives the lower end of the DPI range from the real function (the result for any dpi below
-//!   0.25 equals the result for 1.0 and the result at 0.25 is the smallest of all) instead of assuming it.
-//!   Fact 2 (IEEE 754, executed at the corner): `fl(fl(limit * dpi) / source)` is monotone non-decreasing in limit and dpi and
-//!   non-increasing in source, because correct rounding is monotone. So its minimum over the domain is attained at
-//!   `limit = next_up(1.0)`, `dpi = 0.25`, `source = i32::MAX`. The test evaluates the real function there: a positive normal
-//!   number. Hence `fit >= corner > 0` for every state with a known fit and `fit` is never `+-0`; `>` and `>=` agree.
-//!   A broad lattice (every exponent of the limit with edge mantissas x 24 dpi classes x 10 source sizes) confirms on the real
-//!   function that every result is either `+0.0` (only when the raw quotient overflows to infinity) or `>= corner`.
-//!
-//! `fit_axis_zoom` 711:24, guard `source <= 0 || !limit.is_finite() || limit <= 1.0` -> `source <= 0 && !limit.is_finite() ||
-//! limit <= 1.0`. The two guards disagree exactly on D = D_A u D_B with D_A = {source <= 0, limit finite and > 1} and
-//! D_B = {source > 0, limit = +inf or NaN} (`limit = -inf` is caught by `limit <= 1.0` in both). In D the mutant would compute
-//! `fit = (limit * dpi) / source`. The result is `0.0` anyway, by IEEE special-value rules that do not depend on the mantissas:
-//!   D_A: `limit * dpi >= 0.25 * next_up(1.0) > 0` (finite or `+inf`), `source` is 0 in the public domain, so the quotient is
-//!        `+inf`; for a negative source (private-function domain only) it is negative or `-inf`. Neither is `> 0.0` and finite.
-//!   D_B: `+inf * dpi = +inf`, `+inf / source = +inf`; `NaN` stays `NaN`. Neither is finite.
-//! The test runs the real `fit_width_zoom` and `fit_height_zoom` on D_A (every exponent of the limit with edge mantissas, source
-//! 0, 24 dpi classes), on D_B (limit `+inf` and several NaN payloads, 14 source sizes, 24 dpi classes) and checks `+0.0` bit for
-//! bit; and on all other classes against a specification. Honest scope: the negative-source part of D_A is outside the public
-//! domain (clamped to 0) and is covered by the sign rule only.
+//! Whole-domain runs through the public `ViewerState` API for the held `viewer_state.rs` survivors (`fit > 0.0` vs `>= 0.0`, and the `fit_axis_zoom` guard `||` vs `&&`). Hand written, no golden file.
+//! Rounding is monotone, so `fit` is never `+-0` past the guards (its minimum is the corner limit = next_up(1.0), dpi = 0.25, source = i32::MAX);
+//! where the two guards disagree the result is `0.0` anyway (IEEE special values). Negative sources are clamped to 0 by `set_source_size`.
 
 use pr_app::viewmodels::viewer_state::ViewerState;
 
@@ -313,7 +289,7 @@ fn fit_axis_zoom_guard_disagreement_set_d_always_gives_positive_zero() {
     assert!(d_a > 20_000 && d_b > 1000, "{d_a} {d_b}");
 }
 
-// ---- P-395 / task 3B (2026-11-10): the redundant guards were removed from production; before/after differential ----
+// ---- before/after differential for the removed redundant guards ----
 
 fn old_normalize_dpi(dpi: f64) -> f64 {
     if (0.25..=16.0).contains(&dpi) { dpi } else { 1.0 }

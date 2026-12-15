@@ -1,6 +1,6 @@
-//! Tests of `crates/pr-app/src/coordinators/transition.rs` (contract `contracts/W8-06b.md`, sub-part (c)): the C# twins of
+//! Tests of `crates/pr-app/src/coordinators/transition.rs`: the C# twins of
 //! `ImageTransitionDecisionTests` (`Trait HotPath`). Port of `PhotoReview.App.Shared/Coordinators/ImageTransitionDecision.cs`
-//! (29 lines, feat/image-crossfade). Case-folding pairs and `null` / `""` rows are in the golden `image-transition`
+//!. Case-folding pairs and `null` / `""` rows are in the golden `image-transition`
 //! (`golden_info_overlay.rs`).
 
 use pr_app::coordinators::transition::ImageTransitionDecision;

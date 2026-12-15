@@ -1,6 +1,5 @@
-//! W9-RENAME-MUTATION-2 killers: tests added for cargo-mutants survivors of the rename coordinator path
-//! (`file_actions/actions.rs` rename functions, `viewmodels/main/rename.rs`, `presenters/rename_prompt.rs`).
-//! Each test names the mutant it kills. Everything runs on fakes (FakeFileSystem, FakeRecycleBin, TempRoot paths).
+//! Killers for the rename coordinator path (`file_actions/actions.rs`, `viewmodels/main/rename.rs`, `presenters/rename_prompt.rs`).
+//! Everything runs on fakes (FakeFileSystem, FakeRecycleBin, TempRoot paths).
 mod file_action_fakes;
 mod support {
     pub mod main_env;
@@ -431,7 +430,7 @@ fn load_capture_group(env: &mut RenameEnv) -> (String, String, String, String) {
     (before, jpeg, raw, xmp)
 }
 
-// Mutant: actions.rs `on_renamed` 325:73 `&& -> ||` (Panicked path warms preload for a stale folder).
+// A Panicked rename does not warm preload for a stale folder.
 #[test]
 fn on_renamed_executor_panic_after_folder_switch_does_not_warm_preload_of_the_new_folder() {
     let mut env = RenameEnv::new();
@@ -452,8 +451,7 @@ fn on_renamed_executor_panic_after_folder_switch_does_not_warm_preload_of_the_ne
     assert_eq!(env.catalog.paths().to_vec(), paths);
 }
 
-// Mutant: actions.rs `on_renamed` 325:95 `> -> >=` (Panicked path with an empty catalog warms preload at index 0),
-// plus the positive control for the `&&` (current folder and non-empty catalog warm around the current index).
+// A Panicked rename with an empty catalog does not warm preload at index 0; a current folder with a non-empty catalog warms around the current index.
 #[test]
 fn on_renamed_executor_panic_warms_preload_only_for_a_non_empty_current_catalog() {
     let mut env = RenameEnv::new();
@@ -482,8 +480,7 @@ fn on_renamed_executor_panic_warms_preload_only_for_a_non_empty_current_catalog(
     assert!(empty.sink.presented.is_empty());
 }
 
-// Mutant: actions.rs `on_renamed` 362:26 `&& -> ||` (stale folder, success without any renamed path is registered
-// for undo and announced as a rename).
+// A success without any renamed path in a stale folder is neither registered for undo nor announced as a rename.
 #[test]
 fn on_renamed_stale_folder_success_without_renamed_paths_is_no_change_and_not_registered() {
     let mut env = RenameEnv::new();
@@ -505,8 +502,7 @@ fn on_renamed_stale_folder_success_without_renamed_paths_is_no_change_and_not_re
     assert!(!identity_registered(&env), "a no-change result is not undoable");
 }
 
-// Mutant: actions.rs `on_renamed` 420:22 `&& -> ||` (a FAILED rename that left the file under a new name is
-// registered for undo): the catalog follows the file, but no undo is armed for a failure.
+// A FAILED rename that left the file under a new name re-keys the catalog but arms no undo.
 #[test]
 fn on_renamed_failed_result_with_a_moved_source_rekeys_the_catalog_but_registers_no_undo() {
     let mut env = RenameEnv::new();
@@ -530,8 +526,7 @@ fn on_renamed_failed_result_with_a_moved_source_rekeys_the_catalog_but_registers
     assert!(!identity_registered(&env), "a failed rename must not arm undo");
 }
 
-// Mutants: actions.rs `on_renamed` 426:13 `|| -> &&` and 420:22 (second half: a success without renamed paths
-// is NoChange, shows the unchanged status and registers no undo).
+// A success without renamed paths is NoChange: unchanged status, no undo.
 #[test]
 fn on_renamed_current_folder_success_flagged_no_change_reports_no_change_and_registers_no_undo() {
     let mut env = RenameEnv::new();
@@ -549,8 +544,7 @@ fn on_renamed_current_folder_success_flagged_no_change_reports_no_change_and_reg
     assert!(env.sink.maps.last().is_some_and(PathKeyMap::is_empty));
 }
 
-// Mutant: actions.rs `on_renamed` 426:98 `delete !` (`&& !conflict`): a group rename that succeeds without
-// re-spelling any member is NoChange (the conflict-free branch).
+// A group rename that succeeds without re-spelling any member is NoChange (the conflict-free branch).
 #[test]
 fn on_renamed_group_success_without_renamed_members_is_no_change() {
     let mut env = RenameEnv::new();
@@ -564,7 +558,7 @@ fn on_renamed_group_success_without_renamed_members_is_no_change() {
     assert!(!identity_registered(&env));
 }
 
-// Mutant: actions.rs `on_renamed` 454:31 `> -> >=` (an empty catalog must not present or park the tail).
+// An empty catalog must not present or park the tail.
 #[test]
 fn on_renamed_with_an_empty_catalog_completes_without_presenting() {
     let mut env = RenameEnv::new();
@@ -581,7 +575,7 @@ fn on_renamed_with_an_empty_catalog_completes_without_presenting() {
     assert!(env.preload.preload_centers.lock().expect("centers").is_empty());
 }
 
-// Mutant: actions.rs `apply_rename_undo` 597:31 `> -> >=` (an empty catalog must not present or preload after undo).
+// An empty catalog must not present or preload after undo.
 #[test]
 fn apply_rename_undo_with_an_empty_catalog_does_not_present() {
     let mut env = RenameEnv::new();
@@ -599,8 +593,7 @@ fn apply_rename_undo_with_an_empty_catalog_does_not_present() {
     );
 }
 
-// Mutant: actions.rs `apply_rename_undo` 583:31 `&& -> ||` (a failed partial undo reported for ANOTHER folder
-// reaches the sink but must not re-key this catalog).
+// A failed partial undo reported for ANOTHER folder reaches the sink but must not re-key this catalog.
 #[test]
 fn apply_rename_undo_partial_group_undo_in_another_folder_does_not_rekey_this_catalog() {
     let mut env = RenameEnv::new();
@@ -627,7 +620,7 @@ fn apply_rename_undo_partial_group_undo_in_another_folder_does_not_rekey_this_ca
     );
 }
 
-// Mutant: presenters/rename_prompt.rs `<impl Debug for PreparedRenamePrompt>::fmt -> Ok(Default::default())`.
+// The Debug output of PreparedRenamePrompt is not empty.
 #[test]
 fn prepared_rename_prompt_debug_names_the_type_and_the_source() {
     let check: pr_app::presenters::rename_prompt::RenameCheck =
@@ -638,7 +631,7 @@ fn prepared_rename_prompt_debug_names_the_type_and_the_source() {
     assert!(text.contains("a.jpg"), "{text}");
 }
 
-// Mutant: presenters/rename_prompt.rs `<impl Debug for RenamePromptPresenter>::fmt -> Ok(Default::default())`.
+// The Debug output of RenamePromptPresenter is not empty.
 #[test]
 fn rename_prompt_presenter_debug_names_the_type_and_the_source() {
     let check: pr_app::presenters::rename_prompt::RenameCheck =
@@ -650,8 +643,7 @@ fn rename_prompt_presenter_debug_names_the_type_and_the_source() {
     assert!(text.contains("b.jpg"), "{text}");
 }
 
-// Mutant: viewmodels/main/rename.rs `MainViewModel::on_files_renamed -> Default::default()` (the public wrapper must
-// return the change set of the re-key, not an empty one).
+// The public wrapper returns the change set of the re-key, not an empty one.
 #[test]
 fn on_files_renamed_returns_the_catalog_changed_change_set_of_the_rekey() {
     let mut env = support::main_env::MainEnv::new();
@@ -666,8 +658,7 @@ fn on_files_renamed_returns_the_catalog_changed_change_set_of_the_rekey() {
     assert!(changes.catalog_changed, "a non-empty re-key reports CatalogChanged");
 }
 
-// Mutant: viewmodels/main/rename.rs:60 `delete !` in `apply_files_renamed` (an empty map must not report
-// CatalogChanged).
+// An empty map must not report CatalogChanged.
 #[test]
 fn on_files_renamed_with_an_empty_map_reports_no_catalog_change() {
     let mut env = support::main_env::MainEnv::new();

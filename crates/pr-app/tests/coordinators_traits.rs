@@ -1,7 +1,7 @@
-//! Tests of `crates/pr-app/src/coordinators/traits.rs` (contract `contracts/W8-06d.md`, "Test plan"): the C# default members
+//! Tests of `crates/pr-app/src/coordinators/traits.rs`: the C# default members
 //! of the sink and seam traits, and the two forwarding classes (`FileActionServiceExecutor`, `into_move_override`).
 //!
-//! C# source: `PhotoReview.App.Shared/Coordinators/` (baseline d92d6aae). The C# tests of these files are not in this file: the
+//! C# source: `PhotoReview.App.Shared/Coordinators/`. The C# tests of these files are not in this file: the
 //! default members have no C# test of their own, so every test here is `// new:` (derived from the C# default bodies), except
 //! the forwarder tests, which are `// new:` too (the C# `FileActionServiceExecutor` and `IMoveOverride` have no unit test here).
 //!
@@ -63,7 +63,7 @@ impl IDuplicateCleanupSink for DuplicateSink {
 
 #[test]
 fn duplicate_cleanup_show_late_action_status_default_forwards_to_set_status() {
-    // new: C# default `ShowLateActionStatus => SetStatusText` (RV-A10)
+    // new: C# default `ShowLateActionStatus => SetStatusText`
     let mut sink = DuplicateSink::default();
 
     sink.show_late_action_status("late");
@@ -123,7 +123,7 @@ impl IFolderLoadSink for FolderSink {
 
 #[test]
 fn folder_load_on_empty_with_subfolders_default_forwards_to_on_empty() {
-    // new: C# Q-R47 default `OnEmptyWithSubfolders` forwards to `OnEmpty`; the subfolder count is not passed on
+    // new: C# default `OnEmptyWithSubfolders` forwards to `OnEmpty`; the subfolder count is not passed on
     let mut sink = FolderSink::default();
     let session = SessionState::default();
 
@@ -134,7 +134,7 @@ fn folder_load_on_empty_with_subfolders_default_forwards_to_on_empty() {
 
 #[test]
 fn folder_load_on_files_skipped_default_is_empty() {
-    // new: C# default `OnFilesSkipped` is an empty body (IO05): nothing is recorded, nothing else is called
+    // new: C# default `OnFilesSkipped` is an empty body: nothing is recorded, nothing else is called
     let mut sink = FolderSink::default();
     let skipped: [SkippedEntry; 0] = [];
 
@@ -232,7 +232,7 @@ fn preload_controller_defaults_are_idle_no_op_navigation_and_zero_decode_delay()
 
 #[test]
 fn preload_controller_dispose_default_is_a_no_op() {
-    // New test (amendment A5: the default `dispose` of a fake that owns nothing)
+    // New test (the default `dispose` of a fake that owns nothing)
     let controller = BarePreload;
 
     controller.dispose();
@@ -277,7 +277,7 @@ impl IMoveOverride for FakeMoveOverride {
 
 #[test]
 fn into_move_override_forwards_both_paths_and_the_result() {
-    // new: the closure calls `move_file(source, destination)` and returns its `io::Result` unchanged (contract, semantics 5)
+    // new: the closure calls `move_file(source, destination)` and returns its `io::Result` unchanged
     let fake = FakeMoveOverride::new();
     let over = into_move_override(fake.clone());
     let source = Path::new(r"C:\photos\IMG_0001.jpg");
@@ -296,7 +296,7 @@ fn into_move_override_forwards_both_paths_and_the_result() {
 
 #[test]
 fn file_action_service_executor_forwards_busy_and_recycle_bin_checks() {
-    // new: forwarding only (the service behaviour is W3-04 / W8-07c). `is_busy` and `lacks_recycle_bin` reach the real service.
+    // new: forwarding only. `is_busy` and `lacks_recycle_bin` reach the real service.
     let fs = Arc::new(FakeFileSystem::new());
     let clock = Arc::new(FakeClock::new());
     let paths = AppPaths::new(Path::new(r"C:\Users\test\AppData\Local"), None, false);

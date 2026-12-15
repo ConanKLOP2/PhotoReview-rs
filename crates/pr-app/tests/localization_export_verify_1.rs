@@ -1,4 +1,4 @@
-//! Adversarial verification of W8-04b (oracle tests run only when the .NET oracle env vars are set).
+//! Adversarial verification of `TranslationExport` (oracle tests run only when the .NET oracle env vars are set).
 use pr_app::localization::export::build_json_with_help;
 use pr_l10n::catalog::LanguageCatalog;
 use std::collections::BTreeMap;

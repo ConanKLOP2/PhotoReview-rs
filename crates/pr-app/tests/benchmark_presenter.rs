@@ -1,7 +1,7 @@
-//! F tests for `pr_app::presenters::benchmark` (W8-10i): the Benchmark window's behaviour without a window.
+//! F tests for `pr_app::presenters::benchmark`: the Benchmark window's behaviour without a window.
 //!
-//! Port of `tests/PhotoReview.App.Tests/Presenters/BenchmarkPresenterTests.cs` (baseline `d92d6aae`). Every test names its C# twin in a
-//! `// C#:` comment; tests with no C# twin are marked `// New test`. D-W8-2: the C# `async` run is a step machine; the harness drives
+//! Port of `tests/PhotoReview.App.Tests/Presenters/BenchmarkPresenterTests.cs`. Every test names its C# twin in a
+//! `// C#:` comment; tests with no C# twin are marked `// New test`. The C# `async` run is a step machine; the harness drives
 //! the jobs inline (`advance` / `drive`) or, where a test must act while a profile is running, on a worker thread. The C# queued UI
 //! scheduler becomes the `queue` of posted progress messages that `pump` feeds to `on_progress`. No sleeps: tests wait for the exact state
 //! they need with a bounded spin on `yield_now` (C# `Bound`, 20 s).
@@ -64,7 +64,7 @@ fn flag() -> Arc<AtomicBool> {
 
 // ---- Fakes ----
 
-/// C# `FakeView`: records every call (`calls` keeps the order across methods, trap T6).
+/// C# `FakeView`: records every call (`calls` keeps the order across methods).
 #[derive(Default)]
 struct FakeView {
     status: Option<String>,
@@ -542,7 +542,7 @@ fn normal_run_lists_rows_in_order_saves_once_ends_idle() {
     h.run_to_end(&["fast-sequential", "preview-light"], "bench", Some("5"));
 
     assert_eq!(h.view.running_history, [true, false]);
-    // T6: busy first, then the rows are cleared and the bar reset.
+    // Busy first, then the rows are cleared and the bar reset.
     assert_eq!(&h.view.calls[..3], ["running:true", "refresh", "progress:0"]);
     assert!(!h.presenter.is_running());
     assert_eq!(h.row_profile_ids(), ["fast-sequential", "preview-light"]);

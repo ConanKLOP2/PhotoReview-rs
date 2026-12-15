@@ -1,4 +1,4 @@
-//! Mutation killers, second batch, for `pr-app` presenters (report `CL-OVERLAY-2026-10-30`).
+//! Mutation killers for `pr-app` presenters.
 //! Every test names the mutant (file:line, operator) it kills. Fakes only; no sleeps, no GUI, no real Recycle Bin.
 
 mod support {
@@ -48,7 +48,7 @@ fn deps(created: &Arc<AtomicUsize>, memory: i64) -> BenchmarkSessionDeps {
 
 #[test]
 fn benchmark_session_deps_debug_names_the_type_and_the_memory_field() {
-    // Kills benchmark.rs:900 `<BenchmarkSessionDeps as Debug>::fmt -> Ok(Default::default())` (empty output).
+    // The `Debug` output of `BenchmarkSessionDeps` is not empty.
     let created = Arc::new(AtomicUsize::new(0));
     let text = format!("{:?}", deps(&created, 123_456_789));
     assert!(text.contains("BenchmarkSessionDeps"), "{text}");
@@ -58,7 +58,7 @@ fn benchmark_session_deps_debug_names_the_type_and_the_memory_field() {
 
 #[test]
 fn production_session_debug_names_the_type_and_the_profile_id() {
-    // Kills benchmark.rs:927 `<ProductionBenchmarkSession as Debug>::fmt -> Ok(Default::default())` (empty output).
+    // The `Debug` output of `ProductionBenchmarkSession` is not empty.
     let created = Arc::new(AtomicUsize::new(0));
     let profile = profiles::all().first().expect("the registry has profiles").clone();
     let session = ProductionBenchmarkSession::new(&profile, &[], &deps(&created, 1 << 30)).expect("session builds");

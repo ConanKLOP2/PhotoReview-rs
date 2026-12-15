@@ -1,10 +1,6 @@
-//! W8-08d: `MainViewModel` settings dialog entry and the reloads it triggers, window close, instance label, title bar, folder line and the
-//! live language switch (`contracts/W8-08d.md`, C# `MainViewModel.cs` lines 855 to 1085). Each test names the C# test it ports
-//! (`// C#: Class.Method`) or is marked `// New test`. The window is the whole `MainViewModel` (`support/main_env.rs`); the Settings dialog
-//! is a fake that edits the settings store when "opened", like the real dialog saves.
-//!
-//! Not ported here, with the reason: `HotPath/TitleBarAndExifLineCostTests` (a perf harness) and `OpenFolderAfterCloseSession_IsIgnored`
-//! (already ported as `an_open_on_a_closed_window_is_ignored` in `viewmodels_main_navigation.rs`, where `close_session` is first used).
+//! `MainViewModel` settings dialog entry and the reloads it triggers, window close, instance label, title bar, folder line and the
+//! live language switch (C# `MainViewModel.cs` lines 855 to 1085). Each test names the C# test it ports (`// C#: Class.Method`) or is
+//! marked `// New test`. The Settings dialog is a fake that edits the settings store when "opened".
 
 mod file_action_fakes;
 mod support {
@@ -136,7 +132,7 @@ fn show_settings_when_only_the_loading_mode_changed_keeps_the_preloaded_keys() {
 
 #[test]
 fn show_settings_when_the_zoom_step_changed_applies_it_to_the_viewer() {
-    // C#: MutationGaps.ShowSettings_WhenTheZoomStepChanged_AppliesItToTheViewer (Q-R41)
+    // C#: MutationGaps.ShowSettings_WhenTheZoomStepChanged_AppliesItToTheViewer
     let mut env = MainEnv::new();
     dialog_saves(&env, |settings| settings.keyboard_zoom_step_percent = 50);
 
@@ -187,7 +183,7 @@ fn show_settings_with_no_folder_open_does_not_re_present_anything() {
 
 #[test]
 fn show_settings_clears_a_provisional_override() {
-    // New test (T3: an override left by a failed save must not hide the values the dialog saves)
+    // New test (an override left by a failed save must not hide the values the dialog saves)
     let mut env = MainEnv::new();
     let config = env.paths.config_file.clone();
     let _ = std::fs::remove_file(&config);
@@ -211,7 +207,7 @@ fn show_settings_clears_a_provisional_override() {
 
 #[test]
 fn show_settings_compares_the_store_values_not_the_override() {
-    // New test (T1: the "previous" snapshot comes from the store; an installed override would hide the change)
+    // New test (the "previous" snapshot comes from the store; an installed override would hide the change)
     let mut env = MainEnv::new();
     env.update_settings(|settings| settings.raw_support_enabled = false);
     let folder = env.folder("settings_store_vs_override");
@@ -256,7 +252,7 @@ fn show_settings_reports_the_capture_pair_tooltip() {
 
 #[test]
 fn open_in_external_editor_with_no_editor_configured_opens_settings_on_the_external_editor_field() {
-    // C#: AdvancedTests.OpenInExternalEditor_NoEditorConfigured_OpensSettingsOnExternalEditorField (listed with W8-08c, needs `show_settings_at`)
+    // C#: AdvancedTests.OpenInExternalEditor_NoEditorConfigured_OpensSettingsOnExternalEditorField (needs `show_settings_at`)
     let mut env = MainEnv::new();
     let folder = env.folder("editor_not_configured");
     env.add_image(&folder, "photo.png");
@@ -608,7 +604,7 @@ fn show_settings_reload_failure_is_observed_and_does_not_fault_the_refresh_task(
 
 #[test]
 fn two_reloads_waiting_for_the_gate_each_open_once() {
-    // New test (note 4: each waiting reload opens once)
+    // New test (each waiting reload opens once)
     let (mut env, folder, _) = raw_env(RawPairMode::Separate, true);
     env.vm.recycle();
     env.settle_holding("the recycle to be in flight", &["FileAction"], |_| false);
@@ -777,7 +773,7 @@ fn show_settings_raw_full_decode_on_zoom_to_never_while_the_target_is_armed_but_
 
 #[test]
 fn close_session_writes_pending_state_and_disposes_the_writer() {
-    // C#: MainViewModelFileActionTests.CloseSession_WritesPendingState_AndDisposesWriter (R7-3)
+    // C#: MainViewModelFileActionTests.CloseSession_WritesPendingState_AndDisposesWriter
     let mut env = MainEnv::new();
     let folder = env.folder("close_session");
     let a = Path::new(&folder).join("a.jpg").to_string_lossy().into_owned();
@@ -795,7 +791,7 @@ fn close_session_writes_pending_state_and_disposes_the_writer() {
         .load(&folder)
         .unwrap_or_else(|error| panic!("load: {error}"));
     assert_eq!(saved.current_path, Some(a.clone()));
-    // Disposed (Q-R5 bounded path), not just flushed: a late update after close is not written.
+    // Disposed, not just flushed: a late update after close is not written.
     let mut late = SessionState::new(folder.clone());
     late.current_path = Some(b);
     env.session_writer
@@ -837,7 +833,7 @@ fn close_session_disposes_the_folder_coordinator_so_no_further_load_starts() {
 
 #[test]
 fn close_session_finishes_a_pending_open_once() {
-    // New test (note 5: a load the disposed coordinator drops can never finish by itself; exactly one AfterOpen per started open)
+    // New test (a load the disposed coordinator drops can never finish by itself; exactly one AfterOpen per started open)
     let mut env = MainEnv::new();
     let folder = env.folder("close_pending");
     env.add_image(&folder, "a.jpg");
@@ -1010,7 +1006,7 @@ fn the_title_is_reported_only_when_it_changed() {
 
 #[test]
 fn refresh_localized_text_after_a_switch_to_english_rerenders_the_folder_text() {
-    // C#: MainViewModelLanguageSwitchTests.RefreshLocalizedText_AfterSwitchToEnglish_RerendersFolderText (I18N, ADR 0006)
+    // C#: MainViewModelLanguageSwitchTests.RefreshLocalizedText_AfterSwitchToEnglish_RerendersFolderText
     let mut env = MainEnv::with_options(EnvOptions {
         vietnamese: true,
         ..EnvOptions::default()

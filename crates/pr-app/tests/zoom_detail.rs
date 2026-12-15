@@ -1,6 +1,6 @@
 //! Port of the loader-level tests of `PhotoReview.App.Tests/Coordinators` for `ZoomDetailLoader` (C# baseline d92d6aae):
 //! `ZoomDetailTests.cs`, `ZoomDetailLoaderGapTests.cs`, `ZoomDetailLoaderGapTests.Refresh.cs` and
-//! `ZoomDetailLoaderGapTests.MutationGaps.cs` (PARITY I-15, I-16, INV-1). Contract: `contracts/W8-07g.md`.
+//! `ZoomDetailLoaderGapTests.MutationGaps.cs`. Contract: `contracts/W8-07g.md`.
 //!
 //! The Rust twins drive the LOADER directly (no presenter, no viewer): the viewer / layout half of each C# test belongs to
 //! W8-06a, the presenter half to W8-07h..k. Decodes run on real worker threads behind gates the tests open themselves; every
@@ -505,7 +505,7 @@ fn raw_original_mode_image_already_at_sensor_size_never_decodes_again() {
     assert_eq!(raw_decoder.total_original_decodes(), 0);
 }
 
-// New test: no C# twin, derived from ZoomDetailLoader.OnPreviewPresented line 142 (a RAW path arms nothing in ANY loading
+// No C# twin, derived from ZoomDetailLoader.OnPreviewPresented line 142 (a RAW path arms nothing in ANY loading
 // mode when the RAW full decoder is not in use, even with a standard-mode key).
 #[test]
 fn raw_preview_with_the_full_decoder_off_arms_nothing_in_preview_mode() {
@@ -565,7 +565,7 @@ fn raw_on_zoom_superseded_load_finishing_late_does_not_clear_the_newer_loads_ind
     assert_eq!(fixture.indicator_changes(), vec![true, false]);
 }
 
-// W8-07g mutation survivor (`zoom_detail.rs` `on_indicator_elapsed`, `&&` -> `||`): a stale "delay elapsed" event of a
+// On `on_indicator_elapsed`: a stale "delay elapsed" event of a
 // superseded indicator must not show the indicator of the newer, still running slot. Rust-only guard; the C# loader
 // compares `ReferenceEquals(_indicatorCts, cts)` in `ShowIfCurrent`.
 #[test]
@@ -1154,7 +1154,7 @@ fn refresh_hold_does_not_survive_navigation() {
     assert!(fixture.loader.held_original().is_none());
 }
 
-// New test: no C# twin, derived from Update line 183 (`!_refreshHold &&`: a Refresh hold skips the "preview is enough for the
+// No C# twin, derived from Update line 183 (`!_refreshHold &&`: a Refresh hold skips the "preview is enough for the
 // stored zoom" check, because Refresh measured the opposite at its own effective zoom).
 #[test]
 fn refresh_hold_decodes_even_when_the_stored_zoom_needs_no_more_pixels() {
@@ -1171,7 +1171,7 @@ fn refresh_hold_decodes_even_when_the_stored_zoom_needs_no_more_pixels() {
     assert!(fixture.loader.is_showing_original());
 }
 
-// New test: no C# twin, derived from Refresh lines 117-118 (the failure latch is cleared BEFORE the early returns).
+// No C# twin, derived from Refresh lines 117-118 (the failure latch is cleared BEFORE the early returns).
 #[test]
 fn refresh_clears_the_failed_latch_before_an_early_return() {
     let mut fixture = Fixture::new();
@@ -1196,7 +1196,7 @@ fn refresh_clears_the_failed_latch_before_an_early_return() {
     assert!(fixture.loader.is_showing_original());
 }
 
-// New test: no C# twin, derived from Refresh line 120 (`!(effectiveZoom > 0)` is true for NaN and non-positive zooms).
+// No C# twin, derived from Refresh line 120 (`!(effectiveZoom > 0)` is true for NaN and non-positive zooms).
 #[test]
 fn refresh_with_nan_or_non_positive_zoom_reports_preview_sufficient() {
     let mut fixture = Fixture::new();
@@ -1217,7 +1217,7 @@ fn refresh_with_nan_or_non_positive_zoom_reports_preview_sufficient() {
 
 // ---- seams ----------------------------------------------------------------------------------------------------------
 
-// New test: the shared seam (`CompletionInbox`).
+// The shared seam (`CompletionInbox`).
 #[test]
 fn completion_inbox_delivers_in_arrival_order_and_calls_wake_once_per_send() {
     let wakes = Arc::new(AtomicUsize::new(0));
@@ -1241,7 +1241,7 @@ fn completion_inbox_delivers_in_arrival_order_and_calls_wake_once_per_send() {
     assert_eq!(wakes.load(Ordering::SeqCst), 3);
 }
 
-// New test: C# `ReferenceEquals(a.PlatformImage, b.PlatformImage)`.
+// C# `ReferenceEquals(a.PlatformImage, b.PlatformImage)`.
 #[test]
 fn same_platform_image_is_pointer_identity_not_content_equality() {
     let make =
@@ -1262,7 +1262,7 @@ fn same_platform_image_is_pointer_identity_not_content_equality() {
     assert!(!same_platform_image(&opaque_a, &first));
 }
 
-// New test: the production runner starts a named worker thread.
+// The production runner starts a named worker thread.
 #[test]
 fn thread_runner_runs_the_job_on_a_named_worker_thread() {
     use pr_app::coordinators::zoom_detail::BackgroundRunner;
@@ -1283,7 +1283,7 @@ fn thread_runner_runs_the_job_on_a_named_worker_thread() {
     assert_ne!(id, std::thread::current().id());
 }
 
-// New test: the production indicator delay honours its token (no wall-clock wait in the test).
+// The production indicator delay honours its token (no wall-clock wait in the test).
 #[test]
 fn default_indicator_delay_reports_cancel_and_elapsed() {
     let delay = default_indicator_delay();
@@ -1296,7 +1296,7 @@ fn default_indicator_delay_reports_cancel_and_elapsed() {
     assert!(delay(Duration::ZERO, &CancelToken::new()), "a zero delay has elapsed");
 }
 
-// New test (FIX-PANIC-REST M3): `catch_job` hands a worker's panic to the job's own failure result and leaves the normal path alone.
+// `catch_job` hands a worker's panic to the job's own failure result and leaves the normal path alone.
 #[test]
 fn catch_job_turns_a_panic_into_the_failure_result_and_keeps_the_normal_result() {
     use pr_app::coordinators::zoom_detail::catch_job;

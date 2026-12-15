@@ -1,4 +1,4 @@
-//! W8-17d: the UI continuation is retained on the registering thread only.
+//! The UI continuation is retained on the registering thread only.
 use pr_app::startup::ui_hop::{HopLost, ui_hop};
 use pr_test_support::QueuedUiScheduler;
 use std::cell::RefCell;

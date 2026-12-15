@@ -1,11 +1,7 @@
-//! Shared fakes of the presenter-side tests that sit on top of `PreviewImageService` (W8-07g..07k). Included from each test
-//! crate with `mod support { pub mod preview_fakes; }`.
-//!
-//! Never WIC and never a real decoder. [`SizedDecoder`] scripts every answer (size, per-file [`Gate`], failure, cancel) and
-//! counts the full-resolution decodes; [`IndicatorGates`] replaces the 300 ms RAW indicator delay by gates the test opens
-//! itself; [`PixelsCodec`] / [`FakePayloadCodec`] are the platform and `.pv4` payload codecs the service config requires
-//! (copied from `crates/pr-imaging/tests/support/preview_service.rs`, which is test-only in another crate).
-//! Every wait on these fakes is bounded by [`TIMEOUT`] (hang guard, AGENTS.md "Tests"); no fixed sleeps.
+//! Shared fakes of the presenter-side tests that sit on top of `PreviewImageService`.
+//! Never WIC or a real decoder: [`SizedDecoder`] scripts every answer, [`IndicatorGates`] replaces the RAW indicator delay,
+//! [`PixelsCodec`] / [`FakePayloadCodec`] copy the codecs of `crates/pr-imaging/tests/support/preview_service.rs`.
+//! Every wait is bounded by [`TIMEOUT`] (hang guard, AGENTS.md "Tests"); no fixed sleeps.
 
 // Each test binary uses a different subset of these helpers.
 #![allow(dead_code)]
@@ -393,7 +389,7 @@ impl PlatformImageCodec for PixelsCodec {
     }
 }
 
-/// Stand-in for the `.pv4` JPEG payload codec (W4-08b). Layout of a payload: `FF D8`, width (i32 LE), height (i32 LE),
+/// Stand-in for the `.pv4` JPEG payload codec. Layout of a payload: `FF D8`, width (i32 LE), height (i32 LE),
 /// layout byte, `FF D9`. `decode_jpeg` rebuilds a buffer of the expected size and fails `InvalidData` on a short or
 /// mismatched payload.
 #[derive(Debug, Default)]

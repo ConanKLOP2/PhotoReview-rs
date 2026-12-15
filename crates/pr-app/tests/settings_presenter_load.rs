@@ -1,6 +1,5 @@
-//! W8-10d tests of `presenters::settings::load` (pages, `load_fields`, RAM slider, hints, defaults) and the three
-//! field-map round trips the plan moved here from W8-10b. Kind F: hand-written expectations from the C# tests
-//! (baseline d92d6aae). Each test names its C# twin in a `// C#:` comment; tests without a twin say `// New test`.
+//! Tests of `presenters::settings::load` (pages, `load_fields`, RAM slider, hints, defaults) and the three field-map round trips. Fakes and hand-written expectations from the C# tests;
+//! each test names its C# twin in a `// C#:` comment, tests without a twin say `// New test`.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -291,7 +290,7 @@ fn ram_range_follows_typed_preload_window() {
 
 #[test]
 fn ram_range_falls_back_per_box_to_the_saved_value_clamped_into_that_boxs_range() {
-    // New test (trap T3): a bad box does not change the other box, and a saved value outside the range is clamped.
+    // New test: a bad box does not change the other box, and a saved value outside the range is clamped.
     let mut settings = default_settings();
     settings.preload_forward_count = 9_999; // outside [1, 500]
     settings.preload_backward_count = -3; // outside [0, 500]
@@ -398,7 +397,7 @@ fn hints_use_the_localizer() {
 
 #[test]
 fn toolbar_opacity_value_text_rounds_ties_to_even() {
-    // New test (trap T5): C# `(int)Math.Round(v)` is ties-to-even.
+    // New test: C# `(int)Math.Round(v)` is ties-to-even.
     let env = Env::new();
     let rows: [(f64, &str); 8] = [
         (0.5, "0 %"),
@@ -429,7 +428,7 @@ fn toolbar_opacity_value_text_rounds_ties_to_even() {
 
 #[test]
 fn format_gb_uses_one_decimal_and_question_mark_when_unknown() {
-    // New test (trap T6): GiB with ONE decimal, half away from zero, the culture's decimal separator, "?" when unknown.
+    // New test: GiB with ONE decimal, half away from zero, the culture's decimal separator, "?" when unknown.
     let env = Env::new();
     let hint_total = |bytes: i64, ctx: &FieldContext<'_>| {
         let text = presenter_with(&default_settings(), bytes).ram_cache_hint_text(1, 90, ctx);
@@ -529,7 +528,7 @@ fn turbo_jpeg_availability() {
     })));
 }
 
-// Round trips (moved here from W8-10b)
+// Round trips
 
 #[test]
 fn shortcuts_round_trip_each_property() {

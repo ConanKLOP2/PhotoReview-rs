@@ -1,7 +1,5 @@
-//! Tests of `pr_app::services::contracts` (contract `contracts/W8-04c.md`, rules R-CT-1..4).
-//!
-//! Port of the C# seams `IClipboardService`, `IPresentationObserver`, `IZoomPromptService` and `UnavailableClipboardService`.
-//! There is no C# test file for these seams; the tests below follow the contract's test plan.
+//! Tests of `pr_app::services::contracts`: port of the C# seams `IClipboardService`, `IPresentationObserver`, `IZoomPromptService` and `UnavailableClipboardService`.
+//! There is no C# test file for these seams.
 
 use std::cell::Cell;
 
@@ -9,7 +7,7 @@ use pr_app::services::contracts::{
     ClipboardService, NullPresentationObserver, PresentationObserver, UnavailableClipboardService, ZoomPromptService,
 };
 
-// Contract test (R-CT-2): C# `UnavailableClipboardService.TrySetText(text) => false` for every text.
+// C# `UnavailableClipboardService.TrySetText(text) => false` for every text.
 #[test]
 fn unavailable_clipboard_reports_unavailable_for_every_text() {
     let clipboard = UnavailableClipboardService;
@@ -18,7 +16,7 @@ fn unavailable_clipboard_reports_unavailable_for_every_text() {
     }
 }
 
-// Contract test (R-CT-3): C# `NullPresentationObserver` does nothing for any path, including the empty path.
+// C# `NullPresentationObserver` does nothing for any path, including the empty path.
 #[test]
 fn null_presentation_observer_ignores_every_path() {
     let observer = NullPresentationObserver;
@@ -40,7 +38,7 @@ impl ZoomPromptService for FakeZoomPrompt {
     }
 }
 
-// Contract test (R-CT-4): a cancelled prompt gives `None`, through the trait object only.
+// a cancelled prompt gives `None`, through the trait object only.
 // NOTE: this test checks the trait shape and passes by construction.
 #[test]
 fn zoom_prompt_trait_object_returns_none_on_cancel() {

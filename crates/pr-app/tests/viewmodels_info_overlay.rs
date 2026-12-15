@@ -1,10 +1,6 @@
-//! Tests of `crates/pr-app/src/viewmodels/info_overlay.rs` (contract `contracts/W8-06b.md`, sub-part (d)): the C# twins of
-//! `ViewModels/InfoOverlayFaultTests`, `InfoOverlayFontSizeTests` and `InfoOverlayZoomIndicatorTests` (the `DisplayZoomPercent_*`
-//! facts of that file belong to W8-06a, not here), plus the `// New test:` cases that the C# suite does not have.
-//! Port of `PhotoReview.App.Shared/ViewModels/InfoOverlayViewModel.cs` (196 lines).
-//!
-//! Labels: the English fallbacks of `main.folderInfo.*` (`"📁 {folder}"`, `"…"`, `"◀ {key}: {folder}"`, `"{key}: {folder} ▶"`).
-//! The golden `info-overlay-view-model` (scripts, every step) is in `golden_info_overlay.rs`.
+//! Tests of `crates/pr-app/src/viewmodels/info_overlay.rs`: C# twins of `InfoOverlayFaultTests`, `InfoOverlayFontSizeTests` and
+//! `InfoOverlayZoomIndicatorTests`, plus `// New test:` cases. Port of `PhotoReview.App.Shared/ViewModels/InfoOverlayViewModel.cs`.
+//! Labels are the English fallbacks of `main.folderInfo.*`. The golden `info-overlay-view-model` is in `golden_info_overlay.rs`.
 
 use pr_app::viewmodels::info_overlay::{
     FolderInfoLabels, InfoOverlayChanges, InfoOverlayProperty, InfoOverlayViewModel, PART_SEPARATOR, SearchOutcome,
@@ -98,7 +94,7 @@ fn font_size_reads_settings_exif_is_one_point_smaller() {
 }
 
 // C#: InfoOverlayFontSizeTests.Refresh_RaisesPropertyChanged_ForFontSizeAndExifFontSize
-// The bit set (`InfoOverlayChanges`) replaces the C# `PropertyChanged` event list (D-W8-1).
+// The bit set (`InfoOverlayChanges`) replaces the C# `PropertyChanged` event list.
 #[test]
 fn refresh_notifies_font_size_and_exif_font_size() {
     let mut settings = AppSettings {
@@ -228,7 +224,7 @@ fn new_test_search_is_requested_only_when_needed() {
 }
 
 // New test: the placeholder is already in the text when `set_folder` returns the search, so a caller that completes
-// the search on the same thread cannot see a late placeholder overwrite the answer (contract trap T11).
+// the search on the same thread cannot see a late placeholder overwrite the answer.
 // New test:
 #[test]
 fn new_test_placeholder_is_written_before_the_request_is_returned() {
@@ -285,7 +281,7 @@ fn new_test_stale_search_result_is_dropped() {
     assert!(answer.changes.contains(InfoOverlayProperty::FolderInfoText));
 }
 
-// New test: a cancelled search changes nothing (contract T10: `Cancelled` is not `Failed`). The placeholder stays, and no
+// New test: a cancelled search changes nothing (`Cancelled` is not `Failed`). The placeholder stays, and no
 // new search starts for the folder that is still marked as pending.
 // New test:
 #[test]
@@ -306,7 +302,7 @@ fn new_test_cancelled_search_changes_nothing() {
     assert!(overlay.refresh(&settings, inputs).search.is_none());
 }
 
-// New test: `display_name` edge cases (contract semantics 10 and trap T7). One trailing separator is removed, a root is
+// New test: `display_name` edge cases. One trailing separator is removed, a root is
 // not trimmed, an empty last name returns the input unchanged, and both separator kinds count.
 // New test:
 #[test]

@@ -1,4 +1,4 @@
-//! Q1 mutation killers (Q1-PARITY-CLOSE-2026-11-03) for `coordinators::traits` default bodies and the
+//! Mutation killers for `coordinators::traits` default bodies and the
 //! `Debug` / `Display` text of `coordinators::traits` and `menus::builder`. New tests: the C# defaults are the oracle
 //! (`IFileActionSink.OnFilesRenamed => false`, `IPresentationSink` has no zoom-change pull in C#, see the trait doc).
 

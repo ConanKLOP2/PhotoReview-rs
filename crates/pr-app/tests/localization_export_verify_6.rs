@@ -1,4 +1,4 @@
-//! Adversarial verification of W8-04b: kill tests for mutants that survived the committed tests.
+//! Adversarial verification of `TranslationExport`: extra edge-case tests.
 use pr_app::localization::export::{export, read_notes};
 
 fn tmp(label: &str) -> std::path::PathBuf {

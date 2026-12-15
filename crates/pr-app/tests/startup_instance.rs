@@ -1,4 +1,4 @@
-//! W8-17d: single-instance decisions, no kernel objects.
+//! Single-instance decisions, no kernel objects.
 use pr_app::startup::instance::*;
 use pr_core::model::InstanceMode;
 use pr_l10n::localizer::built_in_english_localizer;

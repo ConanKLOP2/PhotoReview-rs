@@ -1,10 +1,6 @@
-//! F tests (W8-15e) for the overlay panels `status`, `toolbar`, `tools_menu` and `zoom_indicator` (baseline `d92d6aae`).
+//! F tests for the overlay panels `status`, `toolbar`, `tools_menu` and `zoom_indicator`.
 //!
-//! Ports of `OverlayPartsTests` (`ToolsMenu_*`), `OverlayMutationGapTests` (`Toolbar_BoxAndButtonSpacing...`, the EXIF half of
-//! `FolderInfoPanel_IsCappedAt640Dip...`) plus `// new:` tests for the contract traps T1..T14. The fixture test of the optional
-//! contract open question O8 (`overlay-boxes.v1.json`, +/- 2 DIP) is deferred: `tests/fixtures/golden/overlay-boxes.v1.json`
-//! is checked by the native overlay run (W8-15j / W8-20b).
-//! The fakes are in `overlay_fakes.rs` (width = characters x size / 2, height = size x 1.5).
+//! Ports of `OverlayPartsTests` (`ToolsMenu_*`), `OverlayMutationGapTests` plus `// new:` tests for the contract traps T1..T14; fakes in `overlay_fakes.rs`.
 
 #[path = "overlay_fakes.rs"]
 mod overlay_fakes;
@@ -901,7 +897,6 @@ fn zoom_sits_top_right_and_renders_its_text() {
 
 #[test]
 fn zoom_arrange_places_the_text_child_inside_the_padding() {
-    // new: kills ZoomIndicatorPanel::arrange_children -> ()
     let fake = FakeTextRenderer::new();
     let mut zoom = ZoomIndicatorPanel::new(&english());
     zoom.apply(&OverlayModel {
@@ -920,7 +915,6 @@ fn zoom_arrange_places_the_text_child_inside_the_padding() {
 
 #[test]
 fn zoom_find_returns_the_matching_element_by_id() {
-    // new: kills `==` -> `!=` in ZoomIndicatorPanel::find
     let zoom = ZoomIndicatorPanel::new(&english());
     assert_eq!(zoom.find(ZOOM_PANEL_ID).map(|e| e.base().id()), Some(ZOOM_PANEL_ID));
     assert_eq!(zoom.find(ZOOM_TEXT_ID).map(|e| e.base().id()), Some(ZOOM_TEXT_ID));
@@ -942,7 +936,7 @@ fn wcag_luminance(r: f32, g: f32, b: f32) -> f64 {
 
 #[test]
 fn exif_text_keeps_wcag_aa_contrast_over_a_white_photo() {
-    // new (P-XX, UI finding #37): the overlay is translucent, so over a white photo it composites to mid grey (about #606060). The EXIF line (11 DIP, small
+    // new: the overlay is translucent, so over a white photo it composites to mid grey (about #606060). The EXIF line (11 DIP, small
     // text) needs 4.5:1 there; C#'s TEXT_SECONDARY (#BBBBBB) only reaches 3.3:1.
     let status = StatusPanel::new(&english());
     let bg = palette::overlay();
@@ -955,11 +949,11 @@ fn exif_text_keeps_wcag_aa_contrast_over_a_white_photo() {
     assert!(ratio >= 4.5, "EXIF contrast {ratio:.2} < 4.5 over a white photo");
 }
 
-// ---------------------------------------------------------------- StatusPanel and centre message, P-493 divergences
+// ---------------------------------------------------------------- StatusPanel and centre message
 
 #[test]
 fn status_panel_is_hidden_when_it_has_nothing_to_show() {
-    // new (P-493, UI findings #81, #84): C# draws an empty pill whenever "file info" is on.
+    // new: C# draws an empty pill whenever "file info" is on.
     let mut status = StatusPanel::new(&english());
     let empty = OverlayModel {
         status_panel_visible: true,
@@ -1000,7 +994,7 @@ fn status_panel_is_hidden_when_it_has_nothing_to_show() {
 
 #[test]
 fn status_line_that_repeats_the_center_message_is_hidden() {
-    // new (P-493, UI findings #82, #87): the sentence is shown once, in the centre.
+    // new: the sentence is shown once, in the centre.
     let mut status = StatusPanel::new(&english());
     let repeated = OverlayModel {
         status_panel_visible: true,
@@ -1032,7 +1026,7 @@ fn status_line_that_repeats_the_center_message_is_hidden() {
 
 #[test]
 fn status_error_takes_the_error_background_and_a_message_to_read_wraps() {
-    // new (P-493, UI findings #74, #75)
+    // new:
     let mut status = StatusPanel::new(&english());
     let error_fill = palette::get("Dark.ErrorBackground").expect("Dark.ErrorBackground");
     let long = "Could not decode a-very-long-file-name.cr3: the file is damaged or truncated ".repeat(3);
@@ -1067,7 +1061,7 @@ fn status_error_takes_the_error_background_and_a_message_to_read_wraps() {
 
 #[test]
 fn status_error_shown_only_in_the_centre_does_not_tint_the_skipped_row() {
-    // new (P-493): the tint belongs to the error line; a panel that holds only the skipped row (the sentence is in the centre,
+    // new: the tint belongs to the error line; a panel that holds only the skipped row (the sentence is in the centre,
     // or "file info" is off) must not be a red box without an error text.
     let mut status = StatusPanel::new(&english());
     let fake = FakeTextRenderer::new();
@@ -1105,7 +1099,7 @@ fn status_error_shown_only_in_the_centre_does_not_tint_the_skipped_row() {
 
 #[test]
 fn center_message_wraps_and_takes_the_error_background() {
-    // new (P-493, UI findings #82, #86, #74)
+    // new:
     let mut centre = CenterMessagePanel::new();
     assert_eq!(centre.text().expect("text").trimming(), TextTrimming::None);
     let fake = FakeTextRenderer::new();
@@ -1135,7 +1129,7 @@ fn center_message_wraps_and_takes_the_error_background() {
 
 #[test]
 fn error_background_keeps_the_text_and_the_skipped_warning_readable_in_every_theme() {
-    // new (P-493, P-494): the error panel carries the status text and may carry the skipped warning.
+    // new: the error panel carries the status text and may carry the skipped warning.
     for theme in pr_app::theme::Theme::ALL {
         let colour = |key: &str| palette::get_in(theme, key).expect("palette key");
         let luminance = |c: pr_app::viewport::render_geometry::ColorF| wcag_luminance(c.r, c.g, c.b);

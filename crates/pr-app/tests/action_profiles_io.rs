@@ -1,6 +1,5 @@
-//! Tests for the import/export part of `pr_app::presenters::action_profiles` (W8-10a, contract
-//! `contracts/W8-10a.md`). Golden `action-profiles-io` (13 cases). Temp folders come from
-//! `presenters_support::TempDir` and delete themselves; the OS message text is never compared, only its kind.
+//! Tests for the import/export part of `pr_app::presenters::action_profiles`. Golden `action-profiles-io` (13 cases).
+//! Temp folders come from `presenters_support::TempDir` and delete themselves; the OS message text is never compared, only its kind.
 
 mod presenters_support;
 
@@ -91,7 +90,7 @@ fn try_import_missing_or_illegal_path_reports_failed() {
 
 #[test]
 fn try_import_missing_file_reports_failed_with_the_file_name() {
-    // C#: ActionProfilesValidationTests.TryImport_MissingFile_ReportsTheIoReason (open question 3: `<path>: <os text>`)
+    // C#: ActionProfilesValidationTests.TryImport_MissingFile_ReportsTheIoReason (`<path>: <os text>`)
     quiet_log();
     let texts = english();
     let dir = TempDir::new("missing");
@@ -119,7 +118,7 @@ fn try_import_valid_file_returns_rows() {
 
 #[test]
 fn try_import_invalid_utf8_reports_failed_not_invalid() {
-    // new: rule 12, invalid UTF-8 is an I/O-side failure (`failed`), not substituted with U+FFFD (P-04 / D20).
+    // new: invalid UTF-8 is an I/O-side failure (`failed`), not substituted with U+FFFD.
     quiet_log();
     let texts = english();
     let dir = TempDir::new("utf8");

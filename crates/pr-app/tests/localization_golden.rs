@@ -1,4 +1,4 @@
-//! Golden-driven tests for W8-04a (oracle commands `language-options`, `translation-problems`, `localization-service`,
+//! Golden-driven tests (oracle commands `language-options`, `translation-problems`, `localization-service`,
 //! C# baseline d92d6aae). Each case of `tests/golden/<name>.json` is replayed against the Rust port; the golden files
 //! are written by the oracle and never edited here.
 //!

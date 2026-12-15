@@ -1,17 +1,6 @@
-//! Tests (W8-16e) for `pr_app::viewing::scrollbar_geometry`: the port of
-//! `PhotoReview.Shell.Win32/Viewing/ScrollBarGeometry.cs` (baseline `d92d6aae`).
-//!
-//! Three kinds of test live here:
-//! - F tests, one per C# method of `tests/PhotoReview.Shell.Tests/Viewing/ScrollBarGeometryTests.cs` (same name in snake_case,
-//!   `// C#: ScrollBarGeometryTests.<Method>`), with the C# expectations. They use the literal layouts of the W8-16e contract
-//!   table (`layout(id)`), not the C# `ViewportLayoutEngine` (W8-01b is not needed by Rust); one test checks the table against
-//!   the engine echoes in the golden.
-//! - Extra F tests (`// new:`), one per trap of the contract (.NET `Math.Min`/`Math.Max` NaN and `-0` rules, `sanitize`, the
-//!   half-open `inside`, corner priority, non-zero `Default`).
-//! - Golden drivers over `tests/golden/scrollbar-geometry.json` (133 cases).
-//!
-//! Number convention: a JSON number, or the strings "NaN", "Infinity", "-Infinity" and "-0". Doubles are compared bit for bit
-//! (`same`): NaN matches NaN and the sign of zero counts. `assert_close` mirrors xunit `Assert.Equal(expected, actual, digits)`.
+//! Tests for `pr_app::viewing::scrollbar_geometry`, the port of `PhotoReview.Shell.Win32/Viewing/ScrollBarGeometry.cs`: one test per
+//! method of `ScrollBarGeometryTests.cs`, extra rule tests marked `// new:`, and a golden driver over `tests/golden/scrollbar-geometry.json`.
+//! Number convention: a JSON number or "NaN", "Infinity", "-Infinity", "-0"; doubles are compared bit for bit (`same`).
 
 use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::viewing::scrollbar_geometry::{
@@ -22,9 +11,9 @@ use pr_app::viewport::types::ViewportLayout;
 use pr_test_support::golden::{self, bool_of, str_of};
 use serde_json::Value;
 
-// Literal layouts (contract table "Literal layouts"): the engine output for the C# `LayoutFor` cases
+// Literal layouts: the engine output for the C# `LayoutFor` cases
 
-/// The layouts of the contract table, by id. Fields the geometry never reads stay zero / false / `RectD::default()`.
+/// The layouts of the literal table, by id. Fields the geometry never reads stay zero / false / `RectD::default()`.
 fn layout(id: &str) -> ViewportLayout {
     let (viewport_width, viewport_height, extent_width, extent_height, horizontal, vertical, max_h, max_v) = match id {
         // LayoutFor(1000, 600, 3000, 2000)
@@ -78,7 +67,7 @@ fn rect(x: f64, y: f64, width: f64, height: f64) -> RectD {
 
 // Assertions
 
-/// Bit-exact double equality: NaN matches NaN, and `0.0` differs from `-0.0` (contract traps T1 and T3).
+/// Bit-exact double equality: NaN matches NaN, and `0.0` differs from `-0.0`.
 fn same(a: f64, b: f64) -> bool {
     a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
 }
@@ -320,7 +309,7 @@ fn defaults_are_the_values_of_dark_scrollbars_xaml() {
     assert_eq!(metrics.thumb_radius, 4.0);
     assert_eq!(DEFAULT_MIN_THUMB_LENGTH, 8.0);
     // C#: Assert.Equal(new ViewportControllerOptions().ScrollBarThickness, Metrics.Thickness);
-    // W8-16h: assert thickness == ViewportControllerOptions::default().scroll_bar_thickness
+    // Assert thickness == ViewportControllerOptions::default().scroll_bar_thickness
 }
 
 // C#: ScrollBarGeometryTests.BothBars_BarsOccupyTheEdges_TracksHaveTheirMargins_AndTheCornerIsTheSquareLeft
@@ -407,7 +396,6 @@ fn the_second_bar_appears_because_the_first_one_took_room_like_wpfs_third_measur
 // C#: ScrollBarGeometryTests.OverlayPolicy_DrawsBarsOverTheImage_WithoutShrinkingTheViewport_AndHiddenPolicyDrawsNone
 #[test]
 fn overlay_policy_draws_bars_over_the_image_without_shrinking_the_viewport_and_hidden_policy_draws_none() {
-    // NE-3 (b)/(c) chưa chọn (mặc định (a)), nhưng chính sách của engine vẫn phải cho hình học đúng nếu đổi sau này.
     let overlay_layout = layout("overlay");
     assert_close(overlay_layout.viewport_width, 1000.0, 9);
     let overlay = compute_for("overlay", 1000.0, 600.0, 0.0, 0.0);
@@ -524,7 +512,7 @@ fn hit_test_track_before_and_after_are_separated_by_the_thumb_with_half_open_edg
 
 // C#: ScrollBarGeometryTests.NonFiniteOrNegativeInputs_DoNotProduceNaNBoxes
 // The C# test feeds the engine a NaN client. The Rust side uses the echoed engine layout of the golden case `nan_client`
-// (contract: do not invent a layout for it).
+// (no layout is invented for it).
 #[test]
 fn non_finite_or_negative_inputs_do_not_produce_nan_boxes() {
     let golden = golden::load("scrollbar-geometry");
@@ -550,9 +538,9 @@ fn non_finite_or_negative_inputs_do_not_produce_nan_boxes() {
     }
 }
 
-// Extra F tests (new): one per trap of the contract
+// Extra F tests (new)
 
-// new: T1 `cs_min`/`cs_max` propagate NaN (a `f64::max` would return the other operand)
+// new: `cs_min`/`cs_max` propagate NaN (a `f64::max` would return the other operand)
 #[test]
 fn cs_min_and_cs_max_propagate_nan_through_compute() {
     let mut nan_layout = layout("both");
@@ -571,7 +559,7 @@ fn cs_min_and_cs_max_propagate_nan_through_compute() {
     assert!(layout.vertical.offset.is_nan());
 }
 
-// new: T1 `Math.Min(0.0, -0.0)` is `-0.0`, `Math.Max(0.0, -0.0)` is `+0.0`; the clamp of an offset of `-0.0` on a zero range is `+0.0`
+// new: `Math.Min(0.0, -0.0)` is `-0.0`, `Math.Max(0.0, -0.0)` is `+0.0`; the clamp of an offset of `-0.0` on a zero range is `+0.0`
 #[test]
 fn negative_zero_offsets_keep_the_c_sharp_sign() {
     let zero_range = ViewportLayout {
@@ -597,7 +585,7 @@ fn negative_zero_offsets_keep_the_c_sharp_sign() {
     );
 }
 
-// new: T2 `sanitize` maps NaN, negatives and infinities to `+0.0` (client, thickness and viewport length; not the margins)
+// new: `sanitize` maps NaN, negatives and infinities to `+0.0` (client, thickness and viewport length; not the margins)
 #[test]
 fn sanitize_maps_nan_negative_and_infinite_to_positive_zero() {
     // thickness NaN -> 0: the bar is 0 wide
@@ -644,7 +632,7 @@ fn sanitize_maps_nan_negative_and_infinite_to_positive_zero() {
     }
 }
 
-// new: T6 `ScrollBarMetrics::default()` is the WPF set, not all zeros
+// new: `ScrollBarMetrics::default()` is the WPF set, not all zeros
 #[test]
 fn defaults_are_not_zero() {
     let metrics = ScrollBarMetrics::default();
@@ -653,7 +641,7 @@ fn defaults_are_not_zero() {
     assert_eq!(DEFAULT_MIN_THUMB_LENGTH, metrics.min_thumb_length);
 }
 
-// new: T6 `ScrollBarLayout::none()` and `ScrollBarBox::hidden` are all-zero boxes with `visible = false`
+// new: `ScrollBarLayout::none()` and `ScrollBarBox::hidden` are all-zero boxes with `visible = false`
 #[test]
 fn none_and_hidden_are_all_zero() {
     let none = ScrollBarLayout::none();

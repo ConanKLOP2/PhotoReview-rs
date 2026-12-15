@@ -1,4 +1,4 @@
-//! Tests for W8-08a. Each assertion describes the C# behavior or a contract decision.
+//! Tests for `MainViewModel` and its bridge. Each assertion describes the C# behavior or a contract decision.
 
 mod file_action_fakes;
 #[path = "support/main_vm.rs"]
@@ -40,7 +40,6 @@ use support::preview_fakes::{Gate, sized_image};
 
 #[test]
 fn main_changes_union_preserves_members_shared_by_both_inputs() {
-    // New test: kills MainChanges::union replace | with ^.
     let mut left = MainChanges::EMPTY;
     left.insert(MainProperty::StatusText);
     left.insert(MainProperty::FolderTitle);
@@ -59,7 +58,6 @@ fn main_changes_union_preserves_members_shared_by_both_inputs() {
 
 #[test]
 fn main_changes_iter_exposes_empty_singleton_and_all_properties() {
-    // New test: kills all three MainChanges::iter replacement iterators.
     assert_eq!(MainChanges::EMPTY.iter().count(), 0);
     for property in MainProperty::ALL {
         let mut one = MainChanges::EMPTY;
@@ -75,7 +73,6 @@ fn main_changes_iter_exposes_empty_singleton_and_all_properties() {
 
 #[test]
 fn change_set_is_empty_checks_each_component_independently() {
-    // New test: kills ChangeSet::is_empty true, false, and each of the six && -> || mutants.
     assert!(ChangeSet::default().is_empty());
     let mut cases = Vec::new();
     cases.push(ChangeSet::of(MainProperty::StatusText));
@@ -113,7 +110,6 @@ fn change_set_is_empty_checks_each_component_independently() {
 
 #[test]
 fn bridge_viewer_returns_the_shared_live_handle() {
-    // New test: kills PresentationBridge::viewer replace ViewerHandle with Default::default().
     let (bridge, viewer) = main_vm::bridge();
     viewer.borrow_mut().set_source_size(1234, 567, true);
     assert_eq!(bridge.viewer().borrow().source_pixel_width(), 1234);
@@ -123,7 +119,6 @@ fn bridge_viewer_returns_the_shared_live_handle() {
 
 #[test]
 fn bridge_source_size_swap_hook_can_be_replaced_and_cleared() {
-    // New test: kills PresentationBridge::set_source_size_swapping_hook with ().
     let (bridge, viewer) = main_vm::bridge();
     bridge.on_set_current_image(&main_vm::image_change(Some("a.jpg"), 640, 480, false), true);
     viewer.borrow_mut().zoom_to_actual_size();
@@ -144,7 +139,6 @@ fn bridge_source_size_swap_hook_can_be_replaced_and_cleared() {
 
 #[test]
 fn main_view_model_initial_accessors_return_the_owned_collaborators() {
-    // New test: kills MainViewModel::metrics, compare, viewer, bridge, catalog, session and preload_controller replacement returns.
     let env = MainEnv::new();
     assert!(std::sync::Arc::ptr_eq(env.vm.metrics(), &env.metrics));
     assert!(std::ptr::eq(env.vm.compare(), env.vm.presenter().compare()));
@@ -159,7 +153,6 @@ fn main_view_model_initial_accessors_return_the_owned_collaborators() {
 
 #[test]
 fn main_view_model_default_status_and_settings_are_exact() {
-    // New test: kills MainViewModel::settings, is_status_panel_visible, folder_title, folder_text, is_explorer_order_applied, status_text, status_needs_attention, skipped_entries, has_skipped_entries and skipped_warning_text replacement returns.
     let env = MainEnv::new();
     assert_eq!(env.vm.settings(), env.store.current());
     assert_eq!(env.vm.folder_title(), env.text("app.title"));
@@ -175,8 +168,6 @@ fn main_view_model_default_status_and_settings_are_exact() {
 
 #[test]
 fn status_text_setter_reports_only_actual_changes_and_preserves_the_value() {
-    // New test: kills MainViewModel::set_status_text replacement and == -> !=.
-    // New test: kills MainViewModel::status_text constant returns, delete !, and status_needs_attention constant/! mutants.
     let mut env = MainEnv::new();
     assert!(
         env.vm
@@ -353,7 +344,6 @@ fn apply_initial_view_when_zoom_is_kept_across_images_leaves_the_zoom_alone() {
 
 #[test]
 fn settings_source_override_edit_and_commit_follow_the_store() {
-    // New test: kills SettingsSource::set_override with (), has_override with true/false, begin_edit with Default::default(), and commit_edit with Ok(()).
     let env = MainEnv::new();
     assert!(!env.settings.has_override());
     let mut override_settings = (*env.store.current()).clone();
@@ -380,7 +370,6 @@ fn settings_source_override_edit_and_commit_follow_the_store() {
 
 #[test]
 fn folder_info_labels_use_the_localized_previous_next_and_pending_keys() {
-    // New test: kills both empty/xyzzy replacements of MainFolderInfoLabels::previous, next and pending.
     let labels = MainFolderInfoLabels::new(std::sync::Arc::new(EnglishTexts::new()));
     let env = MainEnv::new();
     let args = [LocArg::new("key", "PageUp"), LocArg::new("folderName", "Yesterday")];
@@ -397,7 +386,6 @@ fn folder_info_labels_use_the_localized_previous_next_and_pending_keys() {
 
 #[test]
 fn settings_override_updates_the_view_model_and_the_visibility() {
-    // New test: kills MainViewModel::set_settings with Default::default(), settings with default and is_status_panel_visible || -> &&.
     let mut env = MainEnv::new();
     let mut settings = (*env.vm.settings()).clone();
     settings.show_info_overlay = false;
@@ -414,7 +402,6 @@ fn settings_override_updates_the_view_model_and_the_visibility() {
 
 #[test]
 fn skipped_warning_alone_keeps_status_panel_visible_but_not_attention() {
-    // New test: kills MainViewModel::skipped_entries empty/nonempty replacements, has_skipped_entries true/false/delete !, skipped_warning_text replacements, status_needs_attention || -> &&, and is_status_panel_visible || -> &&.
     let mut env = MainEnv::with_options(EnvOptions {
         settings: Box::new(|settings| settings.show_info_overlay = false),
         ..EnvOptions::default()
@@ -440,7 +427,7 @@ fn skipped_warning_alone_keeps_status_panel_visible_but_not_attention() {
     assert_eq!(env.vm.skipped_entries(), &[skipped]);
     assert!(env.vm.has_skipped_entries());
     assert!(env.vm.is_status_panel_visible());
-    // UI finding #1 (divergence from C#): the skipped leg of StatusNeedsAttention is gone, so it no longer defeats auto-hide.
+    // Divergence from C#: the skipped leg of StatusNeedsAttention is gone, so it no longer defeats auto-hide.
     assert!(!env.vm.status_needs_attention());
     assert!(!env.vm.overlay_model().status_needs_attention);
     assert!(env.vm.overlay_model().has_skipped_entries);
@@ -455,7 +442,6 @@ fn skipped_warning_alone_keeps_status_panel_visible_but_not_attention() {
 
 #[test]
 fn catalog_accessors_follow_empty_and_populated_folders() {
-    // New test: kills MainViewModel::catalog/default, current_image None, and the derived navigation/state accessor replacements.
     let mut env = MainEnv::new();
     assert_eq!(env.vm.current_index(), -1);
     assert_eq!(env.vm.total_files(), 0);
@@ -480,7 +466,6 @@ fn catalog_accessors_follow_empty_and_populated_folders() {
 
 #[test]
 fn main_worker_port_submits_wraps_and_wakes_once() {
-    // New test: kills MainWorkerPort::submit with ().
     use std::sync::atomic::{AtomicUsize, Ordering};
     let wakes = std::sync::Arc::new(AtomicUsize::new(0));
     let wake_count = wakes.clone();
@@ -499,7 +484,6 @@ fn main_worker_port_submits_wraps_and_wakes_once() {
 
 #[test]
 fn settings_failed_commit_keeps_provisional_value_until_cleared() {
-    // New test: kills SettingsSource::commit_edit with Ok(()) and clear_provisional_override with ().
     let env = MainEnv::new();
     let original = env.store.current().keyboard_zoom_step_percent;
     let edit = env.settings.begin_edit(|settings| {
@@ -517,7 +501,6 @@ fn settings_failed_commit_keeps_provisional_value_until_cleared() {
 
 #[test]
 fn opened_folder_exposes_title_text_session_and_explorer_order() {
-    // New test: kills MainViewModel::folder_title/ folder_text empty and xyzzy returns, is_explorer_order_applied true/false, and session None/default returns.
     let mut env = MainEnv::new();
     let (folder, files) = env.images("state_fields", &["1.png", "2.png"]);
     env.explorer.set_order(files);
@@ -531,7 +514,6 @@ fn opened_folder_exposes_title_text_session_and_explorer_order() {
 
 #[test]
 fn presenter_line_is_shown_when_the_event_status_is_empty() {
-    // New test: kills MainViewModel::status_text delete !, && -> || and delete ! in the RAW/presenter branch.
     let mut env = MainEnv::new();
     let (folder, _) = env.images("status_line", &["one.png"]);
     env.open(&folder);
@@ -546,7 +528,6 @@ fn presenter_line_is_shown_when_the_event_status_is_empty() {
 
 #[test]
 fn defer_next_preload_kick_is_forwarded_to_the_presenter() {
-    // New test: kills MainViewModel::set_defer_next_preload_kick with ().
     let mut env = MainEnv::new();
     assert!(!env.vm.presenter().defer_next_preload_kick());
     env.vm.set_defer_next_preload_kick(true);
@@ -557,7 +538,6 @@ fn defer_next_preload_kick_is_forwarded_to_the_presenter() {
 
 #[test]
 fn prewarm_initial_image_starts_for_a_supported_file() {
-    // New test: kills MainViewModel::prewarm_initial_image with None or Some(Default::default()).
     let env = MainEnv::new();
     let (_, paths) = env.images("prewarm", &["first.png"]);
     let task = env
@@ -570,7 +550,6 @@ fn prewarm_initial_image_starts_for_a_supported_file() {
 
 #[test]
 fn prewarm_initial_image_uses_store_settings_even_with_an_override() {
-    // New test: kills MainViewModel::prewarm_initial_image with None and checks the C# store-current rule.
     let env = MainEnv::new();
     let (_, paths) = env.images("prewarm_store", &["first.webp"]);
     env.update_settings(|settings| settings.webp_heic_support_enabled = false);
@@ -588,7 +567,6 @@ fn prewarm_initial_image_uses_store_settings_even_with_an_override() {
 
 #[test]
 fn explicit_override_is_not_cleared_as_if_it_were_provisional() {
-    // New test: kills SettingsSource::clear_provisional_override with () in its provisional case while preserving explicit overrides.
     let env = MainEnv::new();
     let mut settings = (*env.store.current()).clone();
     settings.keyboard_zoom_step_percent = 73;
@@ -629,7 +607,6 @@ impl ImageDecoder for GatedRaw {
 
 #[test]
 fn raw_indicator_shows_decoding_line_until_an_action_status_takes_precedence() {
-    // New test: kills MainViewModel::status_text delete ! in the RAW indicator branch, and the RAW-only status_needs_attention || mutants.
     let full = Arc::new(GatedRaw { gate: Gate::new() });
     let mut env = MainEnv::with_options(EnvOptions {
         decoder: Arc::new(EmbeddedRaw),
@@ -674,7 +651,6 @@ fn raw_indicator_shows_decoding_line_until_an_action_status_takes_precedence() {
 
 #[test]
 fn debug_views_name_their_stateful_types_and_fields() {
-    // New test: kills the empty Debug implementations for SettingsSource, PresentationBridge, MainFolderInfoLabels, and MainViewModel.
     let env = MainEnv::new();
     let settings_debug = format!("{:?}", env.settings);
     assert!(settings_debug.contains("SettingsSource"));
@@ -682,7 +658,6 @@ fn debug_views_name_their_stateful_types_and_fields() {
     assert!(format!("{:?}", env.vm.bridge()).contains("PresentationBridge"));
     let labels = MainFolderInfoLabels::new(Arc::new(EnglishTexts::new()));
     assert!(format!("{labels:?}").contains("MainFolderInfoLabels"));
-    // New test: kills the empty Debug implementation for MainViewModelDeps.
     assert!(env.deps_debug.contains("MainViewModelDeps"));
     let vm_debug = format!("{:?}", env.vm);
     assert!(vm_debug.contains("MainViewModel"));
@@ -693,7 +668,6 @@ fn debug_views_name_their_stateful_types_and_fields() {
 
 #[test]
 fn metrics_accessor_returns_the_injected_metrics_arc() {
-    // New test: kills MainViewModel::metrics replacement with a leaked default Arc.
     let env = MainEnv::new();
     assert!(Arc::ptr_eq(env.vm.metrics(), &env.metrics));
     assert!(Arc::ptr_eq(env.vm.metrics(), env.vm.metrics()));
@@ -701,7 +675,6 @@ fn metrics_accessor_returns_the_injected_metrics_arc() {
 
 #[test]
 fn viewer_handle_borrow_reads_the_same_live_viewer_after_updates() {
-    // New test: kills ViewerHandle::borrow replacements with an empty or default Ref.
     let (_, viewer) = main_vm::bridge();
     viewer.borrow_mut().set_source_size(918, 527, true);
     assert_eq!(viewer.borrow().source_pixel_width(), 918);
@@ -712,7 +685,6 @@ fn viewer_handle_borrow_reads_the_same_live_viewer_after_updates() {
 
 #[test]
 fn bridge_path_identity_resets_quality_only_when_the_path_changes() {
-    // New test: kills the (None, None) and (Some, Some) match-arm deletions and the negated path comparison.
     let cases = [
         (None, None, true),
         (Some("A.JPG"), Some("a.jpg"), true),
@@ -734,7 +706,6 @@ fn bridge_path_identity_resets_quality_only_when_the_path_changes() {
 
 #[test]
 fn bridge_image_changing_is_only_raised_for_the_first_file_change() {
-    // New test: kills PresentationBridge::on_set_current_image && -> ||.
     let mut env = MainEnv::new();
     env.vm
         .bridge()
@@ -755,7 +726,6 @@ fn bridge_image_changing_is_only_raised_for_the_first_file_change() {
 
 #[test]
 fn bridge_status_callback_marks_navigation_dirty() {
-    // New test: kills PresentationBridge::on_set_status_text replacement with ().
     let mut env = MainEnv::new();
     env.vm.bridge().on_set_status_text();
     let changes = env.vm.pump();
@@ -765,7 +735,6 @@ fn bridge_status_callback_marks_navigation_dirty() {
 
 #[test]
 fn presenter_photo_info_only_still_notifies_navigation_state() {
-    // New test: kills MainViewModel::finish_presenter_call PHOTO_INFO || STATUS -> &&.
     let mut env = MainEnv::new();
     let (folder, _) = env.images("photo_info_start", &["a.jpg", "b.jpg"]);
     env.open(&folder);
@@ -780,7 +749,6 @@ fn presenter_photo_info_only_still_notifies_navigation_state() {
 
 #[test]
 fn initial_view_return_reports_whether_the_viewer_applied_it() {
-    // New test: kills PresentationBridge::apply_initial_view replacements with true and false.
     let (bridge, viewer) = main_vm::bridge();
     viewer.borrow_mut().set_source_size(1600, 1200, true);
     let applied = AppSettings {
@@ -801,7 +769,6 @@ fn initial_view_return_reports_whether_the_viewer_applied_it() {
 
 #[test]
 fn current_folder_label_includes_the_folder_name() {
-    // New test: kills MainFolderInfoLabels::current replacement with String::new().
     let labels = MainFolderInfoLabels::new(Arc::new(EnglishTexts::new()));
     let env = MainEnv::new();
     assert_eq!(
@@ -813,7 +780,6 @@ fn current_folder_label_includes_the_folder_name() {
 
 #[test]
 fn capture_pair_state_reports_empty_and_both_presented_members() {
-    // New test: kills current_has_capture_pair true/false and capture_pair_badge empty/xyzzy replacements.
     let mut empty = MainEnv::new();
     assert!(!empty.vm.current_has_capture_pair());
     assert_eq!(empty.vm.capture_pair_badge(), "");
@@ -849,7 +815,6 @@ fn capture_pair_state_reports_empty_and_both_presented_members() {
 
 #[test]
 fn capture_pair_tooltip_uses_only_a_valid_nonblank_binding() {
-    // New test: kills capture_pair_badge_tool_tip empty/xyzzy and deleted ! mutants.
     let env = MainEnv::new();
     let unbound = env.text("main.capturePair.badge.tooltipUnbound");
     assert_eq!(env.vm.capture_pair_badge_tool_tip(), unbound);
@@ -870,7 +835,6 @@ fn capture_pair_tooltip_uses_only_a_valid_nonblank_binding() {
 
 #[test]
 fn compare_pair_requires_a_current_entry_and_finds_numbered_neighbors() {
-    // New test: kills current_has_compare_pair false and >= -> < mutants.
     let mut env = MainEnv::new();
     assert!(!env.vm.current_has_compare_pair());
     let (folder, _) = env.images("numbered_compare", &["a.jpg", "a (1).jpg", "solo.png"]);
@@ -886,7 +850,6 @@ fn compare_pair_requires_a_current_entry_and_finds_numbered_neighbors() {
 
 #[test]
 fn close_session_changes_the_lifetime_state() {
-    // New test: kills is_closed true and false replacements.
     let mut env = MainEnv::new();
     assert!(!env.vm.is_closed());
     env.vm.close_session();
@@ -895,7 +858,6 @@ fn close_session_changes_the_lifetime_state() {
 
 #[test]
 fn viewer_commands_forward_exact_viewer_changes() {
-    // New test: kills apply_viewer_update default return and omitted viewer field.
     let mut env = MainEnv::new();
     let changes = env.vm.toggle_fullscreen();
     assert!(changes.viewer.contains(ViewerProperty::IsFullscreen));
@@ -907,7 +869,6 @@ fn viewer_commands_forward_exact_viewer_changes() {
 
 #[test]
 fn toggling_compare_keeps_the_presented_raw_member() {
-    // New test: kills presented_path_of_current_entry None/empty/xyzzy and == -> != mutants.
     let mut env = MainEnv::with_options(EnvOptions {
         settings: Box::new(|settings| {
             settings.raw_support_enabled = true;
@@ -936,7 +897,6 @@ fn toggling_compare_keeps_the_presented_raw_member() {
 
 #[test]
 fn zoom_and_overlay_refresh_return_the_exact_changed_properties() {
-    // New test: kills refresh_overlay default return and apply_viewer_update default/omitted-viewer mutants.
     let mut env = MainEnv::with_options(EnvOptions {
         settings: Box::new(|settings| settings.show_zoom_indicator = true),
         ..EnvOptions::default()
@@ -980,7 +940,7 @@ fn panicking_sibling_env() -> (MainEnv, String) {
     (env, current)
 }
 
-// New test (FIX-PANIC-REST M3): a panic in the overlay sibling-search job must still deliver `OverlaySiblings` (as `Failed`), so
+// A panic in the overlay sibling-search job must still deliver `OverlaySiblings` (as `Failed`), so
 // `pending_worker_jobs` drops and the view model becomes idle again.
 #[test]
 fn overlay_sibling_search_job_panic_still_releases_the_pending_count() {
@@ -1000,7 +960,7 @@ fn overlay_sibling_search_job_panic_still_releases_the_pending_count() {
     );
 }
 
-// New test (FIX-PANIC-REST M3): a panic in the sibling-folder-search job must still deliver `SiblingFound` (an error), so
+// A panic in the sibling-folder-search job must still deliver `SiblingFound` (an error), so
 // `pending_worker_jobs` drops and the view model becomes idle again.
 #[test]
 fn sibling_folder_search_job_panic_still_releases_the_pending_count() {
@@ -1020,7 +980,6 @@ fn sibling_folder_search_job_panic_still_releases_the_pending_count() {
 
 #[test]
 fn sibling_search_completion_returns_the_folder_line_change() {
-    // New test: kills apply_overlay_refresh += -> *= and on_overlay_siblings default return.
     let mut env = MainEnv::new();
     let parent = env.folder("overlay_siblings_state");
     let before = Path::new(&parent).join("2024-05-01");
@@ -1055,7 +1014,6 @@ fn sibling_search_completion_returns_the_folder_line_change() {
 
 #[test]
 fn skip_persists_the_new_session_state_after_an_initial_flush() {
-    // New test: kills persist_session replacement with ().
     let mut env = MainEnv::new();
     let (folder, files) = env.images("persist_skip_state", &["a.jpg", "b.jpg"]);
     env.open(&folder);
@@ -1073,8 +1031,8 @@ fn skip_persists_the_new_session_state_after_an_initial_flush() {
 
 #[test]
 fn failed_folder_open_message_survives_navigation_until_the_next_open() {
-    // New test (UI finding #45, divergence from C# `IFolderLoadSink.OnFailed`, which sets an event text the first
-    // navigation key clears): the failure stays until the next folder open starts.
+    // Divergence from C# `IFolderLoadSink.OnFailed`, which sets an event text the first
+    // navigation key clears: the failure stays until the next folder open starts.
     let mut env = MainEnv::new();
     let (folder, _) = env.images("open_failed_sticky", &["1.png", "2.png", "3.png"]);
     env.open(&folder);

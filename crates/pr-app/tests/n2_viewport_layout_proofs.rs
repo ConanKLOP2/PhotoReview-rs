@@ -1,31 +1,7 @@
-//! N2 (mutation close-out, 2026-11-05): run-proofs for the survivors of `viewport/layout.rs` and `viewport/types.rs`
-//! (`format_fixed`) that M1 (`M1-MUT-2026-11-04`) only argued from reading the code. Hand written, no golden file.
-//!
-//! The layout helpers are private, so they are reached through the public `compute`. The test file holds a MODEL of the
-//! original pipeline (a line-by-line copy of `ViewportLayoutEngine.Compute` as ported) in which each mutated comparison can
-//! be switched to its mutant:
-//!
-//! | site | original | mutant |
-//! |---|---|---|
-//! | `wpf_double::greater_than` 77:16 | `value1 > value2` | `>=` |
-//! | `net_max` 96:10 | `a > b` | `>=` |
-//! | `net_min` 108:10 | `a < b` | `<=` |
-//! | `arrange_length` 349:15 | `length < unclipped` | `<=` and `==` |
-//! | `arrange_length` 353:22 | `effective_max < length` | `<=` |
-//! | `alignment_offset` 361:12 | `ink > client` | `>=` |
-//!
-//! Three things are checked on every sampled input (3,000,000 of them: random picks from a pool of awkward values that
-//! includes NaN, both infinities, both zeros, `f64::MAX`, subnormal-scale naturals and 128 ordinary and 128 overflow-scale round-off
-//! witnesses `fl(n * fl(m / n)) > m`, drawn per iteration from a small set so that operands coincide often):
-//!
-//! 1. the REAL `compute` equals the model of the original, bit for bit (this is the check that fails under a mutant that is
-//!    observable);
-//! 2. every model of a mutant equals the model of the original, bit for bit;
-//! 3. counters prove the sample reaches the inputs on which the mutated comparison takes the other branch (equal operands),
-//!    and, for `net_max`/`net_min`, that it never does (they return on `a == b` and on NaN before the mutated line).
-//!
-//! `wpf_double::greater_than` is public and is also compared with a reference over a dense lattice of f64 neighbours, and
-//! `format_fixed` (types.rs 207:23) is compared with an exact integer oracle on all dyadic values `n / 256`.
+//! Run-proofs for survivors of `viewport/layout.rs` and `viewport/types.rs` (`format_fixed`). Hand written, no golden file.
+//! The private layout helpers are reached through `compute`; a MODEL of the original pipeline can switch each mutated comparison. On 3,000,000 sampled inputs the real `compute` equals the model,
+//! every mutant model equals the model, and counters prove the sample reaches the equal-operand branches. `greater_than` also gets a dense neighbour lattice;
+//! `format_fixed` is compared with an exact integer oracle on all dyadic values `n / 256`.
 
 use pr_app::input::primitives::RectD;
 use pr_app::viewport::layout::{compute, wpf_double};
@@ -677,12 +653,8 @@ fn layout_mutation_sites_are_unobservable_through_compute() {
 
 #[test]
 fn arrange_length_with_an_overflowing_unclipped_height_takes_the_unclipped_branch() {
-    // Killer for `layout.rs:349:15` `<` -> `==` in `arrange_length` (`if length < unclipped { length = unclipped }`).
-    // M1 argued the `==` variant equivalent "in practice" (2,000,000 random normal-scale pairs). It is not: with an explicit
-    // height of f64::MAX and a bitmap whose `natural * (MAX / natural)` rounds up to +inf, the desired height is clamped to
-    // MAX but the unclipped height is +inf, so `slot (MAX) < unclipped (inf)`. The original then arranges at `unclipped = inf`;
-    // an unconstrained (+inf) box makes the Fill scale copy the width scale (`494.8.. / MAX`) and the height becomes
-    // `natural_height * that scale`, about 6.7e-304, centred at y ~ 9.0e307. With `==` the length stays MAX and the height is +inf.
+    // Killer for `layout.rs:349:15` `<` -> `==` in `arrange_length`: with an explicit height of f64::MAX and a bitmap whose `natural * (MAX / natural)` rounds up to +inf,
+    // `slot (MAX) < unclipped (inf)`; the original arranges at inf (Fill copies the width scale, height about 6.7e-304), with `==` the height stays +inf.
     let input = ViewportInput {
         client_width: 1000.0,
         client_height: 618.519510434281,
@@ -712,11 +684,8 @@ fn arrange_length_with_an_overflowing_unclipped_height_takes_the_unclipped_branc
 
 #[test]
 fn alignment_offset_with_an_infinite_ink_and_slot_is_nan_not_zero() {
-    // Killer for `layout.rs:361:12` `>` -> `>=` in `alignment_offset` (`ink > client ? 0 : (client - ink) * 0.5`).
-    // M1 argued the survivor equivalent because "every length is sanitized to be finite"; that is wrong for the extent: a
-    // finite bitmap of f64::MAX scaled by `max_height / natural_height` overflows to +inf (`MAX * (MAX / 468.76) = inf`), so the
-    // desired width, the slot and the ink are all +inf, `ink > client` is false and the C# formula gives
-    // `(inf - inf) * 0.5 = NaN` for the x offset. With `>=` the branch returns 0.0 instead.
+    // Killer for `layout.rs:361:12` `>` -> `>=` in `alignment_offset`: a finite f64::MAX bitmap scaled by `max_height / natural_height` overflows to +inf,
+    // so `ink > client` is false and the C# formula gives `(inf - inf) * 0.5 = NaN` for the x offset; with `>=` the branch returns 0.0.
     let input = ViewportInput {
         client_width: 3189.0,
         client_height: 2000.0,

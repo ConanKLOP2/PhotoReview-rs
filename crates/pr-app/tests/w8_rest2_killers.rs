@@ -1,4 +1,4 @@
-//! Mutation killers (report `CL-REST2-2026-10-30`). Fakes and `TempRoot` only; no real Recycle Bin, no GUI.
+//! Mutation killers. Fakes and `TempRoot` only; no real Recycle Bin, no GUI.
 //! The wait is a bounded `yield_now` poll (no sleeps) because `dispose` deletes the scratch directory on a background thread.
 
 mod support {
@@ -54,7 +54,7 @@ fn wait_until(mut done: impl FnMut() -> bool) -> bool {
 
 #[test]
 fn dispose_deletes_the_scratch_directory_under_the_injected_parent() {
-    // Kills benchmark.rs `ProductionBenchmarkSession::dispose -> ()` and delete `!` in `if !self.disposed` (neither would start the teardown).
+    // `ProductionBenchmarkSession::dispose` starts the teardown, and `if !self.disposed` guards it.
     let root = TempRoot::new("cl_rest2_dispose");
     let profile = profiles::all().first().expect("profiles").clone();
     let mut session =
@@ -76,7 +76,7 @@ fn dispose_deletes_the_scratch_directory_under_the_injected_parent() {
 
 #[test]
 fn dispose_is_idempotent_and_session_without_dispose_keeps_the_directory() {
-    // Kills the `delete !` mutant from the other side: a fresh session must NOT have torn down anything, and a second dispose is a no-op.
+    // A fresh session must NOT have torn down anything, and a second dispose is a no-op.
     let root = TempRoot::new("cl_rest2_dispose_twice");
     let profile = profiles::all().first().expect("profiles").clone();
     let mut session =

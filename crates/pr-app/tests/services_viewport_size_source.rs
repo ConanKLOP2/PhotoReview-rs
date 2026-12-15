@@ -1,7 +1,4 @@
-//! Tests of `pr_app::services::viewport_size_source` (contract `contracts/W8-04c.md`, rules R-VS-1..5).
-//!
-//! Port of `ViewportSizeSourceTests.cs` (`[Trait("Category", "HotPath")]`). The private packing bit patterns are unit tests inside
-//! `viewport_size_source.rs` (`pack_unpack_matches_csharp_bits`).
+//! Tests of `pr_app::services::viewport_size_source`: port of `ViewportSizeSourceTests.cs`. The private packing bit patterns are unit tests in `viewport_size_source.rs`.
 
 use std::sync::Arc;
 
@@ -29,7 +26,7 @@ fn target_publishes_width_and_height_together() {
     }
 }
 
-// Contract test (R-VS-3): negative sizes round-trip through the packed form.
+// negative sizes round-trip through the packed form.
 #[test]
 fn negative_height_round_trips() {
     let source = ViewportSizeSource::new();
@@ -37,14 +34,14 @@ fn negative_height_round_trips() {
     assert_eq!(source.target_decode_box(), DecodeBox::new(0, -5));
 }
 
-// Contract test (R-VS-4): no startup prediction by default.
+// no startup prediction by default.
 #[test]
 fn startup_default_is_none() {
     let source = ViewportSizeSource::new();
     assert_eq!(source.startup_prediction(), None);
 }
 
-// Contract test (R-VS-4): storing `None` reads back as `None`, and a stored box reads back unchanged.
+// storing `None` reads back as `None`, and a stored box reads back unchanged.
 #[test]
 fn startup_none_round_trips() {
     let source = ViewportSizeSource::new();
@@ -55,14 +52,14 @@ fn startup_none_round_trips() {
     assert_eq!(source.startup_prediction(), None);
 }
 
-// Contract test (R-VS-1): the viewport accessor reads `(0, 0)` until the window installs one.
+// the viewport accessor reads `(0, 0)` until the window installs one.
 #[test]
 fn viewport_size_default_is_zero() {
     let source = ViewportSizeSource::new();
     assert_eq!(source.viewport_size(), (0.0, 0.0));
 }
 
-// Contract test (R-VS-5): installing a new accessor replaces the old one; the value is returned unchanged.
+// installing a new accessor replaces the old one; the value is returned unchanged.
 #[test]
 fn set_viewport_size_fn_replaces_the_accessor() {
     let source = ViewportSizeSource::new();

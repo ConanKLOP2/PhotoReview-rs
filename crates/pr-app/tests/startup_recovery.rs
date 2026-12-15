@@ -1,4 +1,4 @@
-//! W8-17e start-up recovery prompt (C-27, W-11), pure half. Contract: `contracts/W8-17e.md`.
+//! Start-up recovery prompt, pure half.
 use pr_app::startup::recovery::*;
 use pr_core::abstractions::{BatchReviewItem, DialogService, SkippedEntry};
 use pr_core::file_actions::journal_line::{JournalDateTime, JournalEntry};
@@ -122,7 +122,7 @@ fn recovery_prompt_texts_use_the_singular_and_plural_forms() {
 
 #[test]
 fn notify_reconcile_failed_shows_one_error_box_with_the_reason() {
-    // UI finding 42 (Rust-only): a reconcile that could not run is no longer silent. The box is an error, not the open-Recovery question.
+    // Rust-only: a reconcile that could not run is no longer silent. The box is an error, not the open-Recovery question.
     let dialogs = Dialogs::new(true);
 
     notify_reconcile_failed("journal is locked", &built_in_english_localizer(), &dialogs);

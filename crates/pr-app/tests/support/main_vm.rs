@@ -1,4 +1,4 @@
-//! Shared, UI-thread-only fixtures for the W8-08 MainViewModel tests.
+//! Shared, UI-thread-only fixtures for the MainViewModel tests.
 
 use pr_app::coordinators::presenter::state::ImageChange;
 use pr_app::viewmodels::main::{PresentationBridge, ViewerHandle};

@@ -1,11 +1,10 @@
-//! Port of `tests/PhotoReview.App.Tests/Coordinators/PreloadControllerAdapterTests.cs` (C# baseline d92d6aae, `[Trait("Category",
-//! "HotPath")]`). Port of `PhotoReview.App.Shared/Coordinators/PreloadControllerAdapter.cs` (32 lines).
-//! Contract: `contracts/W8-06d.md`. Target: `crates/pr-app/src/coordinators/traits.rs` (`coordinators::traits`).
+//! Port of `tests/PhotoReview.App.Tests/Coordinators/PreloadControllerAdapterTests.cs` (`[Trait("Category",
+//! "HotPath")]`). Port of `PhotoReview.App.Shared/Coordinators/PreloadControllerAdapter.cs`.
 //!
 //! Ported: 7 of the 8 C# tests. N/A, type system: `Constructor_NullFactory_Throws` (the C# null check has no Rust form, a
 //! closure is always present), so no test is written for it.
 //!
-//! The harness is test-local (contract "Test plan"): a `RecordingTarget` (C# `RecordingTarget`, a `PreloadTarget` fake
+//! The harness is test-local: a `RecordingTarget` (C# `RecordingTarget`, a `PreloadTarget` fake
 //! with an optional blocking `preload`), a `FakeMemoryProbe` (always headroom), and a real `PreloadScheduler`.
 //! No sleeps: the blocking test is released by a latch, and every wait is bounded by `GUARD` (a hang guard only).
 
@@ -333,7 +332,7 @@ fn cancel_and_is_idle_reflect_the_schedulers_in_flight_preload() {
 
 #[test]
 fn trait_dispose_through_a_controller_object_disposes_the_scheduler() {
-    // New test (amendment A5: `IPreloadController::dispose` reaches the adapter's scheduler like the C# `as IDisposable` cast)
+    // New test (`IPreloadController::dispose` reaches the adapter's scheduler like the C# `as IDisposable` cast)
     let target = RecordingTarget::new(2);
     let scheduler = new_scheduler(&target);
     let shared = Arc::clone(&scheduler);

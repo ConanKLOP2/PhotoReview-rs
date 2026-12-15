@@ -1,9 +1,7 @@
-//! Mutation killers for `pr_app::misc::window_helpers` (W8-04e). Expected values are derived by hand from the C#
+//! Mutation killers for `pr_app::misc::window_helpers`. Expected values are derived by hand from the C#
 //! `MainWindowHelpers` (`CalculateUniformImagePoint`, `NormalizeImagePoint`) and the record-struct equality contract.
 //!
-//! Equivalent (no test): `normalize_image_point` closure `v > 0.0` -> `v >= 0.0` (window_helpers.rs:79:31). A zero size makes
-//! `point.x / 0.0` (or `y / 0.0`) infinite or NaN, so the `is_finite` guard on line 83 returns `IMAGE_CENTRE` exactly like the
-//! `positive` guard would.
+//! No test for `normalize_image_point` `v > 0.0` -> `v >= 0.0`: equivalent, the `is_finite` guard returns `IMAGE_CENTRE` either way.
 
 use pr_app::input::primitives::{PointD, SizeD};
 use pr_app::misc::window_helpers::{

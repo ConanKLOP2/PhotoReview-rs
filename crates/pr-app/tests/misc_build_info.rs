@@ -1,5 +1,4 @@
-//! Tests for `pr_app::misc::build_info` (contract W8-04d). Port of `PhotoReview.App.Shared/BuildInfo.cs` (C# baseline
-//! d92d6aae) and `PhotoReview.App.Tests/BuildInfoTests.cs` and `BuildInfoAssemblyGapTests.cs` (the pure tests only).
+//! Tests for `pr_app::misc::build_info`. Port of `PhotoReview.App.Shared/BuildInfo.cs` and `PhotoReview.App.Tests/BuildInfoTests.cs` and `BuildInfoAssemblyGapTests.cs` (the pure tests only).
 //!
 //! The Localizer is the shipped catalog (`assets/languages/vi.json`, `en.json`) loaded through `LanguageLoader` on the
 //! real file system: never a copy, never a hand-edited file (AGENTS.md, assets are synced from C#). The offset is
@@ -72,7 +71,7 @@ fn describe_with_a_version_that_starts_with_a_plus_shows_an_empty_version_and_th
 
 #[test]
 fn whitespace_only_version_is_unknown_even_with_build_time() {
-    // Trap 8 and rule 8 (new): None, "", whitespace-only and tab-only versions are unknown, build time or not.
+    // new: None, "", whitespace-only and tab-only versions are unknown, build time or not.
     let loc = vi();
     let unknown = loc.get(keys::SETTINGS_VERSION_UNKNOWN);
     let build_time = Some("2026-09-24 07:15:30 +07:00");
@@ -88,7 +87,7 @@ fn whitespace_only_version_is_unknown_even_with_build_time() {
 
 #[test]
 fn split_is_at_the_first_plus() {
-    // Trap 7 (new): the split is at the FIRST '+': the commit keeps every later '+'.
+    // new: the split is at the FIRST '+': the commit keeps every later '+'.
     let loc = vi();
 
     let text = describe_parts(&loc, Some("2.0.41+1a2b3+x"), None, &FixedOffset(0));
@@ -98,7 +97,7 @@ fn split_is_at_the_first_plus() {
 
 #[test]
 fn empty_commit_after_plus_is_omitted() {
-    // Trap 8 and trap 16 (new): "2.0.41+" has a version and no commit part.
+    // new: "2.0.41+" has a version and no commit part.
     let loc = vi();
 
     assert_eq!(
@@ -109,7 +108,7 @@ fn empty_commit_after_plus_is_omitted() {
 
 #[test]
 fn local_minute_uses_the_offset_at_the_instant_not_the_written_one() {
-    // Trap 9 (new): the minute is shifted by FixedOffset(420) (+7h), not by the "+00:00" written in the string.
+    // new: the minute is shifted by FixedOffset(420) (+7h), not by the "+00:00" written in the string.
     let loc = vi();
 
     let text = describe_parts(
@@ -124,8 +123,8 @@ fn local_minute_uses_the_offset_at_the_instant_not_the_written_one() {
 
 #[test]
 fn build_time_parse_is_strict() {
-    // Rule 11 (new): exact shape, real calendar dates, signed hh:mm offset within .NET bounds (trap 13).
-    // The zzz bounds were not checked against dotnet (open question 8).
+    // new: exact shape, real calendar dates, signed hh:mm offset within .NET bounds.
+    // The zzz bounds were not checked against dotnet.
     let valid = [
         "2026-09-24 07:15:30 +07:00",
         "2026-09-24 07:15:30 -00:00",
@@ -176,7 +175,7 @@ fn build_time_parse_is_strict() {
 
 #[test]
 fn build_time_parse_keeps_the_instant_not_the_written_offset() {
-    // Rule 11 and trap 9 (new): the same instant written with two offsets parses to the same UTC second.
+    // new: the same instant written with two offsets parses to the same UTC second.
     let a = parse_build_time(Some("2026-09-24 07:15:30 +07:00")).expect("valid build time");
     let b = parse_build_time(Some("2026-09-24 00:15:30 +00:00")).expect("valid build time");
 
@@ -185,7 +184,7 @@ fn build_time_parse_keeps_the_instant_not_the_written_offset() {
 
 #[test]
 fn format_local_minute_handles_pre_1970_instants() {
-    // Rule 12 (new, div_euclid): instants before 1970 must not truncate toward zero.
+    // new (div_euclid): instants before 1970 must not truncate toward zero.
     assert_eq!(format_local_minute(-1, 0), "31/12/1969 23:59");
     assert_eq!(format_local_minute(-60, 0), "31/12/1969 23:59");
     assert_eq!(format_local_minute(-1, 60), "01/01/1970 00:59");
@@ -193,8 +192,7 @@ fn format_local_minute_handles_pre_1970_instants() {
 
 #[test]
 fn format_local_minute_handles_leap_day() {
-    // Rule 12 (new): 2028-02-29T12:00Z is unix 1835438400 (21243 days after 1970-01-01, plus 12 hours).
-    // Without this test leap-year mutants survive.
+    // new: 2028-02-29T12:00Z is unix 1835438400 (21243 days after 1970-01-01, plus 12 hours).
     assert_eq!(format_local_minute(1_835_438_400, 0), "29/02/2028 12:00");
 }
 
@@ -216,7 +214,7 @@ fn describe_local_time_before_year_one_is_clamped_like_to_local_time() {
 
 #[test]
 fn version_empty_string_is_some_empty_not_none() {
-    // Trap 16 (new): BuildStamp::version() returns Some("") for a stored empty version, never None.
+    // new: BuildStamp::version() returns Some("") for a stored empty version, never None.
     let empty = BuildStamp {
         informational_version: Some(String::new()),
         build_time: None,

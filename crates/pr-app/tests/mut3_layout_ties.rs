@@ -1,15 +1,6 @@
-//! P4 / mut3 (2026-11-06): tie-set tests for `viewport/layout.rs`. Hand written, no golden file, no production change.
-//!
-//! * `wpf_double::greater_than` 77:16 `value1 > value2` -> `>=`. The mutant differs from the original only where
-//!   `value1 == value2`. Whole-domain argument, executed here: (1) for `value1 != value2` (or a NaN) `>` and `>=` are the same
-//!   predicate, so the two functions are the same function off the tie set; (2) the tie set is `{(x, x) : x not NaN}` plus
-//!   `(+0, -0)` and `(-0, +0)`; on it `are_close` returns on its first statement without arithmetic, so `greater_than` is
-//!   `false` for every tie, whatever x is. The tests run the real public function on the whole order-type lattice of the tie
-//!   set (every equal pair of the 9-value pool, all four zero pairs) and on a sweep of every sign x exponent class with edge
-//!   mantissas (2 x 2048 x 192 bit patterns), and compare with a reference written from the C# text off the tie set.
-//! * The remaining four mutants of `layout.rs` this task was asked about (`net_max` 96:10 `>=`, `net_min` 108:10 `<=`,
-//!   `arrange_length` 349:15 `<=` and 353:22 `<=`) are in PRIVATE functions that no input of `compute` can drive onto the
-//!   operands that tell them apart (see the evidence file). The last test here is run-support for that claim, not a proof.
+//! Tie-set tests for `viewport/layout.rs`. Hand written, no golden file.
+//! `wpf_double::greater_than` (`>` vs `>=`) agrees off the tie set (same predicate) and on it (`are_close` returns first): the tests run the real function on the tie lattice and a sign x exponent sweep against a reference from the C# text.
+//! The private `net_max`, `net_min` and `arrange_length` ties cannot be driven through `compute`; the last test is run-support for that claim, not a proof.
 
 use pr_app::viewport::layout::{compute, wpf_double};
 use pr_app::viewport::types::{ScrollBarPolicy, ViewerStretchMode, ViewportInput};

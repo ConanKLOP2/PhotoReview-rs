@@ -1,4 +1,4 @@
-//! Tests (W8-01d) for `pr_app::viewport::fit` (C# `Coordinators/FitViewController.cs`, baseline `d92d6aae`).
+//! Tests for `pr_app::viewport::fit` (C# `Coordinators/FitViewController.cs`, baseline `d92d6aae`).
 //!
 //! Ported from `tests/PhotoReview.App.Tests/Coordinators/FitViewControllerTests.cs` and
 //! `FitViewControllerMutationGapTests.cs`. Each test names its C# test in a comment. Tests marked "new" have no C# twin
@@ -6,8 +6,8 @@
 //!
 //! The C# `async` method keeps its locals across the render yield. The Rust port returns the state in `FitStep::AwaitRender`;
 //! the harness resumes it, logging `Yield` first, which is the C# trace. Two C# checks belong to the ViewerState twin
-//! (W8-06a) and are not asserted here: `IsFit` and `MaxImageWidth`/`MaxImageHeight` of `ResetsTheViewerToFit...`.
-//! The stability rule is the real `misc::viewport_convergence::is_stable_viewport` (W8-04e, test-only dependency, D-01d-4).
+//! and are not asserted here: `IsFit` and `MaxImageWidth`/`MaxImageHeight` of `ResetsTheViewerToFit...`.
+//! The stability rule is the real `misc::viewport_convergence::is_stable_viewport`.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -202,7 +202,7 @@ impl Rig {
     }
 }
 
-/// The real convergence rule (W8-04e), passed as a `fn` pointer (D-01d-4).
+/// The real convergence rule, passed as a `fn` pointer (D-01d-4).
 fn real_rule() -> StabilityRule {
     is_stable_viewport
 }
@@ -247,7 +247,7 @@ fn never_stable_runs_all_three_passes_then_scrolls_home() {
 }
 
 // C#: FitViewControllerTests.ResetsTheViewerToFitWithTheViewportSize_AfterCancellingThePan
-// The C# `IsFit`, `MaxImageWidth` and `MaxImageHeight` assertions belong to the ViewerState twin (W8-06a) and are skipped here.
+// The C# `IsFit`, `MaxImageWidth` and `MaxImageHeight` assertions belong to the ViewerState twin and are skipped here.
 // This test asserts the recorded `reset_fit(1000, 700)` call and that `CancelPan` came first.
 #[test]
 fn resets_the_viewer_to_fit_with_the_viewport_size_after_cancelling_the_pan() {

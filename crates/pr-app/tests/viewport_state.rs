@@ -1,4 +1,4 @@
-//! Tests (W8-01a) for `pr_app::viewport::state::ViewportState`: delayed layout, the remembered scroll
+//! Tests for `pr_app::viewport::state::ViewportState`: delayed layout, the remembered scroll
 //! request, and the engine call counts. They use a hand-written `FakeEngine`, so they do not depend on W8-01b.
 //! The scripted golden `viewport-state` is in `viewport_golden.rs`.
 //!
@@ -72,7 +72,7 @@ fn input_for(client_width: f64, client_height: f64, image_width: f64, image_heig
 }
 
 // C#: ViewportEngineWpfParityTests.RequestedOffset_IsRememberedAcrossAShrinkAndRegrowOfTheViewport_LikeViewportState
-// The C# half runs the real ScrollViewer (W8-01b). Only the state half is ported here, against `FakeEngine`:
+// The C# half runs the real ScrollViewer. Only the state half is ported here, against `FakeEngine`:
 // the request 1900 survives a shrink to 1500 (max 1500, so the effective offset is 1500) and comes back at 1900.
 #[test]
 fn requested_offset_is_remembered_across_shrink_and_regrow_like_viewport_state() {
@@ -92,7 +92,7 @@ fn requested_offset_is_remembered_across_shrink_and_regrow_like_viewport_state()
     }
 }
 
-// New test: a fresh state is pending; the first update computes and clamps once, a second update calls no engine.
+// A fresh state is pending; the first update computes and clamps once, a second update calls no engine.
 #[test]
 fn fresh_state_is_pending_and_update_does_not_compute_twice() {
     let mut state = ViewportState::new(FakeEngine::default());
@@ -107,7 +107,7 @@ fn fresh_state_is_pending_and_update_does_not_compute_twice() {
     assert!(!state.is_layout_pending());
 }
 
-// New test: `set_input` with an equal input is not dirty, so the next update computes nothing and returns false.
+// `set_input` with an equal input is not dirty, so the next update computes nothing and returns false.
 // C# `SetInput` returns early when `_hasInput && input.Equals(_input)` (contract semantics note 4).
 #[test]
 fn set_input_equal_input_is_not_dirty() {
@@ -125,7 +125,7 @@ fn set_input_equal_input_is_not_dirty() {
     assert!(!state.update_layout(), "no pending work: update returns false");
 }
 
-// New test: a scroll request alone is pending but needs no compute: the engine layout is reused and only clamped.
+// A scroll request alone is pending but needs no compute: the engine layout is reused and only clamped.
 // C# `IsLayoutPending = _inputDirty || _scrollPending`; `UpdateLayout` computes only when the input is dirty.
 #[test]
 fn scroll_request_alone_skips_compute() {
@@ -147,7 +147,7 @@ fn scroll_request_alone_skips_compute() {
     assert!(!state.is_layout_pending());
 }
 
-// New test: a NaN axis in `scroll_to` keeps the previous request (contract semantics note 3); the other axis is stored.
+// A NaN axis in `scroll_to` keeps the previous request (contract semantics note 3); the other axis is stored.
 #[test]
 fn nan_scroll_axis_keeps_old_request() {
     let mut state = ViewportState::new(FakeEngine::default());
@@ -169,7 +169,7 @@ fn nan_scroll_axis_keeps_old_request() {
     assert_eq!(state.vertical_offset(), 50.0);
 }
 
-// New test: a request made before any input is kept and applied with the first input (no clamp before a layout exists).
+// A request made before any input is kept and applied with the first input (no clamp before a layout exists).
 #[test]
 fn request_before_input_is_applied_with_first_input() {
     let mut state = ViewportState::new(FakeEngine::default());
@@ -183,8 +183,8 @@ fn request_before_input_is_applied_with_first_input() {
     assert_eq!(state.image_origin(), PointD { x: -40.0, y: 0.0 });
 }
 
-// New test (Q1 mutation killer): `input()` returns the last accepted input, also before it is laid out
-// (C# `ViewportState.Input`). Kills `input -> Default::default()`; a default input differs from this one.
+// `input()` returns the last accepted input, also before it is laid out
+// (C# `ViewportState.Input`).
 #[test]
 fn input_returns_the_last_accepted_input_even_before_layout() {
     let mut state = ViewportState::new(FakeEngine::default());
@@ -203,8 +203,7 @@ fn input_returns_the_last_accepted_input_even_before_layout() {
     );
 }
 
-// New test (Q1 mutation killer): `scroll_home` is `scroll_to(0, 0)` (C# `ViewportState.ScrollHome`).
-// Kills `scroll_home -> ()`: after a scroll to (100, 50) the home request must bring both offsets back to 0.
+// `scroll_home` is `scroll_to(0, 0)` (C# `ViewportState.ScrollHome`).
 #[test]
 fn scroll_home_requests_offset_zero_on_both_axes() {
     let mut state = ViewportState::new(FakeEngine::default());
@@ -221,8 +220,8 @@ fn scroll_home_requests_offset_zero_on_both_axes() {
     assert_eq!(state.vertical_offset(), 0.0);
 }
 
-// New test (Q1 mutation killer): `update_layout` returns true iff the (layout, horizontal, vertical) triple changed,
-// each component on its own (C# `return _layout != previous || ... `). Kills the `!=`/`||` mutants of the return value.
+// `update_layout` returns true iff the (layout, horizontal, vertical) triple changed,
+// each component on its own (C# `return _layout != previous || ... `).
 #[test]
 fn update_layout_return_value_reports_each_component_change_on_its_own() {
     let mut state = ViewportState::new(FakeEngine::default());
@@ -247,7 +246,7 @@ fn update_layout_return_value_reports_each_component_change_on_its_own() {
     assert!(!state.update_layout(), "same request, same layout: no change");
 }
 
-// New test (Q1 mutation killer): `image_origin` = image_rect origin minus the offsets on BOTH axes, and
+// `image_origin` = image_rect origin minus the offsets on BOTH axes, and
 // `to_image_element` subtracts that origin (C# `ImageOrigin`, `ToImageElement`). Distinct values per axis so a swapped sign
 // or operator on either axis changes the result.
 #[test]
@@ -269,7 +268,7 @@ fn image_origin_and_to_image_element_use_both_offsets() {
     );
 }
 
-// New test (Q1 mutation killer): the image actual size is the laid-out image rect (C# `ImageActualWidth/Height`).
+// The image actual size is the laid-out image rect (C# `ImageActualWidth/Height`).
 #[test]
 fn image_actual_size_is_the_laid_out_image_rect() {
     let mut state = ViewportState::new(FakeEngine::default());
@@ -280,9 +279,8 @@ fn image_actual_size_is_the_laid_out_image_rect() {
     assert_eq!(state.image_actual_height(), 2000.0);
 }
 
-// New test (Q1 mutation killer): a scroll request is stored as C# `Math.Max(0.0, value)`: negative values and `-0.0`
+// A scroll request is stored as C# `Math.Max(0.0, value)`: negative values and `-0.0`
 // become the literal +0.0 (observable through the sign bit of the effective offset), positive values are kept.
-// Kills the `non_negative` mutants (`> -> >=` keeps -0.0, constants, `> -> < / ==`).
 #[test]
 fn scroll_request_is_max_zero_value_with_positive_zero() {
     let mut state = ViewportState::new(FakeEngine::default());

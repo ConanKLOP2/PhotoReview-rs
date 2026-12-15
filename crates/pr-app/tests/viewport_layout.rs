@@ -1,11 +1,11 @@
-//! Tests (W8-01b) for `pr_app::viewport::layout`: the 33 facts of the C# `ViewportLayoutEngineTests`
+//! Tests for `pr_app::viewport::layout`: the 33 facts of the C# `ViewportLayoutEngineTests`
 //! (`tests/PhotoReview.Shell.Tests/Viewport/ViewportLayoutEngineTests.cs` at baseline `d92d6aae`) plus the golden test over
 //! `tests/golden/viewport-layout-engine.json` (361 cases, exact IEEE bits). Property tests live in
 //! `viewport_layout_props.rs`.
 //!
 //! Each test names the C# test it ports in a comment.
 //! Assertions use an absolute tolerance of 1e-9 where the C# test uses `Assert.Equal(expected, actual, 9)`.
-//! The golden test compares `f64::to_bits`, so the sign of zero and the last bit both count (trap 11).
+//! The golden test compares `f64::to_bits`, so the sign of zero and the last bit both count.
 
 use pr_app::viewport::layout::{clamp_offset, compute, wpf_double};
 use pr_app::viewport::types::{ScrollBarPolicy, ViewerStretchMode, ViewportInput, ViewportLayout};

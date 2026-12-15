@@ -1,5 +1,4 @@
-//! W9-R10: the remaining `FileActionControllerRenameTests` of C# 7eaee2a2 (the R5 twins in `file_action_rename.rs` already
-//! cover Effects order, SameName, FolderSwitchedDuringTheIo and CaptureGroup respell, so those four are not repeated).
+//! The remaining `FileActionControllerRenameTests` of the C# repo; the twins in `file_action_rename.rs` already cover Effects order, SameName, FolderSwitchedDuringTheIo and CaptureGroup respell.
 mod file_action_fakes;
 
 use std::path::Path;
@@ -867,7 +866,7 @@ fn unsaved_rename_env(persisted: bool, grouped: bool) -> (RenameEnv, String) {
     (env, source)
 }
 
-// Rust-only (UI finding 101, P-493): C# says nothing when the journal line of a rename is lost.
+// Rust-only: C# says nothing when the journal line of a rename is lost.
 #[test]
 fn rename_without_a_journal_line_latches_the_warning_and_logs_one_line() {
     for grouped in [false, true] {

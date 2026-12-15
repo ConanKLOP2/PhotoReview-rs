@@ -1,4 +1,4 @@
-//! Amendment A11 of the Wave 8 B4 reconciliation (D-W8B4X-13): `MainViewModelSinkCallbacks`, `SetCurrentImageCallback` and
+//! `MainViewModelSinkCallbacks`, `SetCurrentImageCallback` and
 //! `PresentationSinkFactory` live in `pr_app::coordinators::sink_callbacks`. Port of the sink part of
 //! `PhotoReview.App.Shared/Composition/SharedServiceContracts.cs`. Every test is marked `// New test` (the C# record has no test).
 
@@ -78,7 +78,7 @@ fn recording_callbacks(log: &Rc<RefCell<Vec<String>>>) -> MainViewModelSinkCallb
 
 #[test]
 fn factory_create_hands_every_callback_to_the_sink_including_the_zoom_pull() {
-    // New test (amendment A11: the fifth closure `take_viewer_zoom_change` reaches the sink)
+    // New test (the fifth closure `take_viewer_zoom_change` reaches the sink)
     let log = Rc::new(RefCell::new(Vec::new()));
     let mut sink = ForwardingFactory.create(recording_callbacks(&log));
     let change = ImageChange {
@@ -113,7 +113,7 @@ fn factory_create_hands_every_callback_to_the_sink_including_the_zoom_pull() {
 
 #[test]
 fn callbacks_debug_output_names_the_type_without_the_closures() {
-    // New test (amendment A11: the moved `Debug` impl)
+    // New test (the moved `Debug` impl)
     let log = Rc::new(RefCell::new(Vec::new()));
 
     let text = format!("{:?}", recording_callbacks(&log));

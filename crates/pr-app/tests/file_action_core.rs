@@ -1,5 +1,5 @@
-//! W8-07d: `run_action`, the file-action core after the I/O (`execute_core`, `on_executed`, the parked tails), late completion,
-//! ordering and the unexpected-throw paths (contract `contracts/W8-07d.md`; C# `FileActionController.cs` lines 68 to 116, 278 to 617).
+//! `run_action`, the file-action core after the I/O (`execute_core`, `on_executed`, the parked tails), late completion,
+//! ordering and the unexpected-throw paths (C# `FileActionController.cs` lines 68 to 116, 278 to 617).
 //!
 //! The C# tests ran on a temp folder with a fake Recycle Bin; here the executor is a fake whose results are scripted
 //! (`FakeExecutor::script`), the worker is a manual queue and the presenter is a test that calls `on_present_finished` when it says
@@ -7,7 +7,7 @@
 //!
 //! The undo tests (`UndoLast_*`, `UndoGroup*`, move positions) are in `file_action_undo.rs`. Not ported here: the C# tests that mutate
 //! the catalog from inside an open dialog cannot be written (the catalog is `&mut` for the whole call); `RunAction_UndefinedOperation_*` is N/A (the Rust
-//! `FileOperationType` is a closed enum, contract O1); the real-disk twins (growing file, bin that cannot hold a capture, unreadable
+//! `FileOperationType` is a closed enum); the real-disk twins (growing file, bin that cannot hold a capture, unreadable
 //! member state) belong to `pr_core::file_actions::service`, which the executor fake replaces.
 
 mod file_action_fakes;
@@ -325,7 +325,6 @@ fn move_profile_with_blank_destination_reports_no_destination_and_keeps_the_file
     );
     assert_eq!(env.catalog_paths(), vec![p("a.jpg")]);
     assert_eq!(env.port.queued(), 0);
-    // Rust-only (UI finding 74): the level of the status.
     assert_eq!(env.sink.failures.last().map(String::as_str), env.sink.last_status());
 }
 
@@ -504,7 +503,6 @@ fn copy_single_file_with_others_remaining_status_names_the_copy_destination() {
         vec![en("status.copiedTo", &[arg("fileName", "a.jpg")])]
     );
     assert_eq!(env.catalog.count(), 2);
-    // Rust-only (UI finding 74): the level of the status.
     assert!(env.sink.failures.is_empty(), "{:?}", env.sink.failures);
 }
 
@@ -595,7 +593,6 @@ fn executor_throws_entry_goes_back_at_its_index_failure_is_reported_and_logged()
     );
     assert!(env.log.errors.lock().unwrap().iter().any(|m| m.contains("threw")));
     assert_eq!(env.sink.navigation_changes, 1);
-    // Rust-only (UI finding 74): the level of the status.
     assert_eq!(env.sink.failures.last().map(String::as_str), env.sink.last_status());
 }
 
@@ -697,7 +694,6 @@ fn succeeded_move_post_processing_throws_does_not_restore_entry_or_report_failur
         "{:?}",
         env.sink.statuses
     );
-    // Rust-only (UI finding 74): the level of the status.
     assert!(env.sink.failures.is_empty(), "{:?}", env.sink.failures);
 }
 
@@ -783,7 +779,6 @@ fn failed_move_when_the_present_faults_keeps_the_actions_error_text() {
             .iter()
             .any(|m| m.contains("Present after failed file action threw"))
     );
-    // Rust-only (UI finding 74): the level of the status.
     assert_eq!(env.sink.failures.last().map(String::as_str), env.sink.last_status());
 }
 
@@ -886,7 +881,6 @@ fn unverified_move_stays_out_of_catalog_warns_after_the_present_and_registers_no
     );
     assert_eq!(env.sink.sessions, vec![p("b.jpg")]);
     assert!(!has_undo_action(&env));
-    // Rust-only (UI finding 74): the level of the status.
     assert_eq!(env.sink.failures.last().map(String::as_str), env.sink.last_status());
 }
 
@@ -914,7 +908,6 @@ fn recycle_err_after_source_vanished_does_not_restore_catalog_entry_and_reports_
             .is_some_and(|s| s.contains("shell failed after deleting"))
     );
     assert!(!has_undo_action(&env));
-    // Rust-only (UI finding 74): the level of the status.
     assert_eq!(env.sink.failures.last().map(String::as_str), env.sink.last_status());
 }
 
@@ -935,7 +928,6 @@ fn unverified_move_folder_switched_during_io_announced_late() {
         vec![en("status.moveUnverified", &[arg("fileName", "a.jpg")])]
     );
     assert_eq!(env.catalog_paths(), vec![p("b.jpg")]);
-    // Rust-only (UI finding 74): the level of the status.
     assert_eq!(env.sink.failures, env.sink.late_statuses);
 }
 
@@ -979,7 +971,6 @@ fn recycle_finishing_after_folder_switch_is_undoable() {
         vec![en("status.lateRecycleUndoable", &[arg("fileName", "a.jpg")])]
     );
     assert!(env.sink.sessions.is_empty());
-    // Rust-only (UI finding 74): the level of the status.
     assert!(env.sink.failures.is_empty(), "{:?}", env.sink.failures);
 }
 
@@ -999,7 +990,6 @@ fn permanent_delete_finishing_after_folder_switch_reports_not_undoable() {
         env.sink.late_statuses,
         vec![en("status.lateDeletedPermanently", &[arg("fileName", "a.jpg")])]
     );
-    // Rust-only (UI finding 74): the level of the status.
     assert!(env.sink.failures.is_empty(), "{:?}", env.sink.failures);
 }
 
@@ -1078,7 +1068,6 @@ fn group_recycle_failing_part_way_after_folder_switch_reports_the_processed_memb
             ]
         )]
     );
-    // Rust-only (UI finding 74): the level of the status.
     assert_eq!(env.sink.failures, env.sink.late_statuses);
 }
 
@@ -1381,7 +1370,6 @@ fn group_move_partner_vanished_externally_moves_the_remaining_file_and_says_whic
             .as_str()
         )
     );
-    // Rust-only (UI finding 74): the level of the status.
     assert!(env.sink.failures.is_empty(), "{:?}", env.sink.failures);
 }
 
@@ -1526,7 +1514,7 @@ fn group_recycle_bin_cannot_hold_the_whole_capture_restores_grouped_entry_and_de
     assert_eq!(env.dialog.errors.lock().unwrap().len(), 1);
 }
 
-// ST-INVMAP M3 (data safety, intentional DIVERGENCE from C#, which restores unconditionally): the executor panicked after the
+// Data safety, intentional DIVERGENCE from C# (which restores unconditionally): the executor panicked after the
 // file had already reached the Recycle Bin. The list must not show a photo whose file is gone.
 #[test]
 fn executor_throws_after_the_file_is_gone_entry_does_not_come_back() {
@@ -1539,7 +1527,7 @@ fn executor_throws_after_the_file_is_gone_entry_does_not_come_back() {
     assert_eq!(env.present_finished(false), DONE_FALSE);
 
     assert_eq!(env.catalog_paths(), vec![p("a.jpg"), p("c.jpg")]);
-    // P-330 (C# 5e5a9ce5): the source is gone, so the outcome is unknown, not "failed".
+    // the source is gone, so the outcome is unknown, not "failed".
     let unknown = en(
         "status.actionOutcomeUnknown",
         &[
@@ -1578,7 +1566,6 @@ fn executor_throws_after_the_source_is_gone_status_says_outcome_unknown_not_acti
     assert_eq!(env.sink.last_status(), Some(unknown.as_str()));
     assert_ne!(env.sink.last_status(), Some(failed.as_str()));
     assert!(env.log.errors.lock().unwrap().iter().any(|m| m.contains("threw")));
-    // Rust-only (UI finding 74): the level of the status.
     assert_eq!(env.sink.failures.last().map(String::as_str), env.sink.last_status());
 }
 
@@ -1625,7 +1612,7 @@ fn group_executor_throws_after_some_members_are_gone_only_the_existing_ones_come
     assert_eq!(env.catalog_paths(), vec![p("zbefore.jpg"), p("aafter.jpg")]);
 }
 
-// Not a C# port: ST-INVMAP M3 follow-up (T4/G5). An executor panic never registers Undo (C# `catch` has no `WithUndo`), also when
+// Not a C# port. An executor panic never registers Undo (C# `catch` has no `WithUndo`), also when
 // the file is already gone: the failure path must not leave a stale Undo for a file the app could not verify.
 #[test]
 fn executor_throws_after_the_file_is_gone_registers_no_undo() {
@@ -1642,7 +1629,7 @@ fn executor_throws_after_the_file_is_gone_registers_no_undo() {
     assert_eq!(env.catalog_paths(), vec![p("a.jpg"), p("c.jpg")]);
 }
 
-// Not a C# port: ST-INVMAP M3 follow-up (T4/G5). The panic happened before the executor touched the disk: the file is still
+// Not a C# port. The panic happened before the executor touched the disk: the file is still
 // there, so the entry goes back at its index (the other branch of the M3 existence check).
 #[test]
 fn executor_throws_before_touching_the_disk_entry_comes_back_and_no_undo_is_registered() {

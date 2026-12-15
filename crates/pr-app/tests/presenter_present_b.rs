@@ -1,9 +1,5 @@
-//! Tests of the second half of `PresentCoreAsync` (W8-07j): the branch decision, the compare branch (previews, sizes, hashes, the partner failure), the single-image
-//! branch (original dimensions, the refresh stat), the session save and the metric (step 7), and the three `catch` clauses (C# `ImagePresenter.cs` lines 500 to 712,
-//! `CompareViewModel.LoadAsync` lines 166 to 255, baseline d92d6aae). Contract: `contracts/W8-07j.md`, kind F (fakes, no oracle, no golden).
-//!
-//! The C# `async` waits become `pump` calls on the UI thread; every wait is bounded and gate-driven, no fixed sleeps. Tests that must change something "while the
-//! decode runs" do it between two pumps, from the test thread that owns the catalog.
+//! Tests of the second half of `PresentCoreAsync`: branch decision, compare branch, single-image branch, session save and metric, and the three `catch` clauses (C# `ImagePresenter.cs`).
+//! Contract: `contracts/W8-07j.md`, kind F. The C# `async` waits become `pump` calls; every wait is bounded and gate-driven, no fixed sleeps.
 
 mod support {
     pub mod present_helpers;
@@ -197,7 +193,7 @@ impl FileHasher for ScriptHasher {
     }
 }
 
-// ---- [self]: the single-image branch -------------------------------------------------------------------------------------
+// ---- the single-image branch -------------------------------------------------------------------------------------
 
 // C#: ImagePresenterTests.PresentAsync_WhenSingleImage_DisplaysFormattedStatusWithDimensions
 #[test]
@@ -407,7 +403,7 @@ fn present_session_with_a_blank_folder_is_reported_as_a_failure() {
     assert!(!no_error_status(&f));
 }
 
-// C#: StatErrors.PresentAsync_PostPresentStatFails_StatusIsReadyAndSessionSaved(bool statThrows) (RV-A04)
+// C#: StatErrors.PresentAsync_PostPresentStatFails_StatusIsReadyAndSessionSaved(bool statThrows)
 fn post_present_stat_fails(stat_throws: bool) {
     let rig = session_rig();
     let fs = ScriptedFs::new();
@@ -513,7 +509,7 @@ fn present_when_only_the_modified_time_changed_while_showing_the_catalog_entry_t
     assert_eq!(entry.last_write_utc, Some(shifted));
 }
 
-// ---- [self]: compare ---------------------------------------------------------------------------------------------------------
+// ---- compare ---------------------------------------------------------------------------------------------------------
 
 // C#: ImagePresenterTests.PresentAsync_WhenComparePairExists_ActivatesCompareViewModel
 #[test]
@@ -881,7 +877,6 @@ fn present_compare_partner_missing_still_arms_zoom_detail_for_current_image() {
 
     f.presenter.set_viewer_zoom(Some(2.0)); // zoom in well past what the 100px preview can show
 
-    // Without the fix, `on_preview_presented` was never called on this path, so no target was armed and this zoom was a silent no-op.
     assert!(f.presenter.zoom_detail().pending_load());
     decoder.release(); // the full-resolution decode
     f.pump_until(|f| f.presenter.zoom_detail().held_original().is_some());
@@ -949,7 +944,7 @@ fn present_compare_left_error_wins_when_both_partners_fail() {
     );
 }
 
-// ---- [self]: compare busy retry and the dimension lookup ----------------------------------------------------------------------
+// ---- compare busy retry and the dimension lookup ----------------------------------------------------------------------
 
 /// C# `CreateComparePresenter`: a capture group of a JPEG and a PNG member whose decode is busy for the first `busy_count` calls.
 fn busy_rig(
@@ -1095,7 +1090,7 @@ fn present_dimension_lookup_throws_unexpected_bug_is_not_hidden_as_ready_status(
     assert!(f.presenter.status_needs_attention());
 }
 
-// New test (FIX-PANIC-REST M3): a panic in the compare-hash worker job must still deliver a completion, so the present takes the failure path
+// New test: a panic in the compare-hash worker job must still deliver a completion, so the present takes the failure path
 // ("hash unknown") instead of waiting for ever in `AwaitCompare`.
 #[test]
 fn present_compare_hash_job_panic_is_a_failure_not_a_stuck_present() {
@@ -1118,7 +1113,7 @@ fn present_compare_hash_job_panic_is_a_failure_not_a_stuck_present() {
     assert!(f.presenter.compare().is_visible());
 }
 
-// New test (FIX-PANIC-REST M3): a panic in the original-dimensions worker job must still deliver `Dimensions`, so the present fails instead of
+// New test: a panic in the original-dimensions worker job must still deliver `Dimensions`, so the present fails instead of
 // staying in `AwaitDimensions`.
 #[test]
 fn present_dimension_job_panic_is_a_failure_not_a_stuck_present() {
@@ -1216,7 +1211,7 @@ fn present_dimension_lookup_fails_with_an_expected_header_read_failure_busy() {
     expected_dimension_failure(DecodeError::busy, "busy");
 }
 
-// ---- [self]: failures ----------------------------------------------------------------------------------------------------------
+// ---- failures ----------------------------------------------------------------------------------------------------------
 
 // C#: ImagePresenterTests.PresentAsync_WhenSourceChangesDuringDecode_ShowsLocalizedImageError
 #[test]
@@ -1453,7 +1448,7 @@ fn present_stale_not_found_retry_then_generic_failure_keeps_the_presented_path_o
     assert!(f.presenter.status_needs_attention());
 }
 
-// C#: StaleInflightFailure.PresentAsync_JoinedInflightDecodeFailedWhileFileWasAway_KeepsRestoredPhotoAndPresentsIt (OC14)
+// C#: StaleInflightFailure.PresentAsync_JoinedInflightDecodeFailedWhileFileWasAway_KeepsRestoredPhotoAndPresentsIt
 #[test]
 fn present_joined_inflight_decode_failed_while_file_was_away_keeps_restored_photo_and_presents_it() {
     let reader = HoldFirstFailureDecoder::new("moved.png", image(100, 100));
@@ -1491,9 +1486,9 @@ fn present_joined_inflight_decode_failed_while_file_was_away_keeps_restored_phot
     assert!(f.presenter.current_image().is_some());
 }
 
-// ---- [self]: AR16 and the other index-shifting cases -------------------------------------------------------------------------------
+// ---- AR16 and the other index-shifting cases -------------------------------------------------------------------------------
 
-// C#: MutationGaps.PresentAsync_EarlierEntryRemovedWhileDecoding_PreloadAndStatusUseTheShiftedIndex (AR16)
+// C#: MutationGaps.PresentAsync_EarlierEntryRemovedWhileDecoding_PreloadAndStatusUseTheShiftedIndex
 // The catalog is owned by the test thread, so the earlier entry is removed between the preview event and the pump instead of inside the decoder.
 #[test]
 fn present_earlier_entry_removed_while_decoding_preload_and_status_use_the_shifted_index() {
@@ -1554,13 +1549,9 @@ fn present_repeated_on_same_index_stays_consistent() {
     assert!(no_error_status(&f));
 }
 
-// ---- un-ignored in this unit: W8-07h / W8-07i tests that needed the tail of a present -----------------------------------------------
-
-// (they live in presenter_state.rs and presenter_present_a.rs; this module only carries the 07j-specific ones)
-
 #[test]
 fn the_changes_of_a_completed_present_name_what_moved() {
-    // New test: the shell repaints from `PresenterChanges` (D-W8-1): a completed single-image present reports the image, status, path and photo info.
+    // New test: the shell repaints from `PresenterChanges`: a completed single-image present reports the image, status, path and photo info.
     let mut f = fixture(&["a.png"]);
     start(&mut f, 0);
     let changes = f.pump_until_idle();
@@ -1573,7 +1564,7 @@ fn the_changes_of_a_completed_present_name_what_moved() {
     }
 }
 
-// ---- [self]: INV-1 after every wait (T1) ------------------------------------------------------------------------------------------
+// ---- INV-1 after every wait (T1) ------------------------------------------------------------------------------------------
 
 // New test (contract note 4, T1): a navigation superseded while the original-dimension lookup runs on its worker does no bookkeeping afterwards: no refresh stat
 // is even requested.

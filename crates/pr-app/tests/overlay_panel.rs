@@ -1,8 +1,6 @@
-//! F tests (W8-15d) for `pr_app::overlay::panel::PanelElement` (C# `PanelElement`, baseline `d92d6aae`).
+//! F tests for `pr_app::overlay::panel::PanelElement` (C# `PanelElement`).
 //!
-//! Ports of the panel part of `OverlayLayoutTests`, `OverlayHostTests` (see each `// C#:` comment) plus `// new:` tests for the
-//! contract traps T1 (last sibling wins), T2 (NaN propagation), T4 (typed child access), T5 (remove by id), T9, T10.
-//! The fakes are in `overlay_fakes.rs` (width = characters x size / 2, height = size x 1.5).
+//! Ports of the panel part of `OverlayLayoutTests`, `OverlayHostTests` plus `// new:` tests for the contract traps T1, T2, T4, T5, T9, T10; fakes in `overlay_fakes.rs`.
 
 #[path = "overlay_fakes.rs"]
 mod overlay_fakes;
@@ -818,7 +816,6 @@ fn release_resources_reaches_every_child_including_nested_ones() {
 
 #[test]
 fn horizontal_arrange_gives_children_the_inner_height_inside_the_padding() {
-    // new: kills `-` -> `+` in arrange_stack (inner height = bounds.height - padding.vertical())
     let fake = FakeTextRenderer::new();
     let mut panel = PanelElement::new("P");
     panel.orientation = OverlayOrientation::Horizontal;

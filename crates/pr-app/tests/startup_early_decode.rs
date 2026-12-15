@@ -1,4 +1,4 @@
-//! W8-17d early-decode prediction with fake monitor and decoder, no image reads.
+//! Early-decode prediction with fake monitor and decoder, no image reads.
 use pr_app::services::initial_viewport::{MonitorId, MonitorProbe, PixelRect};
 use pr_app::services::prewarm::PrewarmPreviews;
 use pr_app::services::viewport_size_source::ViewportSizeSource;
@@ -114,7 +114,7 @@ fn start_sets_prediction_before_the_worker_and_marks_only_a_started_task() {
 
 #[test]
 fn the_plan_debug_text_names_the_type_and_the_predicted_box() {
-    // Q6 (X-startup-early-decode) killer for `early_decode.rs:35` (`Debug for EarlyDecodePlan` -> `Ok(Default::default())`). New, no C# twin.
+    // Guards `Debug for EarlyDecodePlan` against a default-value body. New, no C# twin.
     let plan = EarlyDecodePlan {
         previews: Arc::new(Previews(Arc::new(ViewportSizeSource::new()), Mutex::new(vec![]))),
         decode_box: DecodeBox {

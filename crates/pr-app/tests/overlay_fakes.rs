@@ -1,5 +1,4 @@
-//! Shared fakes for `overlay_button` and `overlay_text` (W8-15c). Included by both test files with
-//! `#[path = "overlay_fakes.rs"] mod overlay_fakes;`.
+//! Shared fakes for `overlay_button` and `overlay_text`, included with `#[path = "overlay_fakes.rs"] mod overlay_fakes;`.
 //!
 //! Port of `PhotoReview.Shell.Tests/Overlay/OverlayTestSupport.cs` (baseline `d92d6aae`):
 //! - [`FakeTextRenderer`] measures deterministically: width = characters x (size / 2), height = size x 1.5. With

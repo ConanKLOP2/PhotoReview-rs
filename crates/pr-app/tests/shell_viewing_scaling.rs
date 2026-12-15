@@ -1,13 +1,5 @@
-//! Tests (W8-16a) for `pr_app::viewing::scaling_policy`: the port of
-//! `PhotoReview.Shell.Win32/Viewing/ScalingPolicy.cs` (baseline `d92d6aae`).
-//!
-//! Ported from `tests/PhotoReview.Shell.Tests/Viewing/ScalingPolicyTests.cs` (6 tests, names in snake_case, each with a
-//! `// C#:` comment; the Theories are one test with a loop over the rows). `ScalingPolicy` lives in `pr_app::viewing`
-//! (lead decision D-W8B1-1), so its tests and its golden driver are here, not in `pr-platform-win`.
-//!
-//! Golden: `golden_scaling_policy` drives every case of `tests/golden/scaling-policy.json` (17 cases, 12 `choose`, 5
-//! `is_heavy`). The inputs are in `tests/golden-inputs/scaling-policy.json`, joined by case name. Non-finite destination
-//! sizes are the strings "NaN" / "Infinity".
+//! Tests for `pr_app::viewing::scaling_policy`: the port of `PhotoReview.Shell.Win32/Viewing/ScalingPolicy.cs`, from `ScalingPolicyTests.cs` (each test has a `// C#:` comment; Theories loop over their rows).
+//! `golden_scaling_policy` drives `tests/golden/scaling-policy.json` (inputs in `tests/golden-inputs/scaling-policy.json`, joined by case name; non-finite sizes are the strings "NaN" / "Infinity").
 
 use std::collections::HashMap;
 

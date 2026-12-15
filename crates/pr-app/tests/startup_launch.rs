@@ -157,7 +157,7 @@ fn parse_keeps_the_raw_argument_when_normalising_fails_and_logs_once() {
 }
 
 #[test]
-// UI finding 44 (Rust-only): the window names the path it could not open.
+// Rust-only: the window names the path it could not open.
 fn first_missing_argument_is_the_first_argument_when_none_exists() {
     let argument = "definitely-missing-photo-review-file.jpg";
     let launch = parse(
@@ -177,7 +177,7 @@ fn first_missing_argument_is_the_first_argument_when_none_exists() {
 }
 
 #[test]
-// UI finding 44: a launch with one existing path opens it and reports nothing missing.
+// A launch with one existing path opens it and reports nothing missing.
 fn first_missing_argument_is_none_when_one_argument_exists() {
     let root = TempRoot::new("launch-missing-test");
     let existing = root.path().to_string_lossy().into_owned();

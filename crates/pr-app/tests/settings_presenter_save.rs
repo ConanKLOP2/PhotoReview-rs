@@ -1,5 +1,4 @@
-//! W8-10d tests of `presenters::settings::validate` (`try_save`, the live duplicate-shortcut preview) and the Save
-//! half of the C# `SettingsPresenterTests`. Kind F: hand-written expectations from the C# tests (baseline d92d6aae).
+//! Tests of `presenters::settings::validate` (`try_save`, the live duplicate-shortcut preview) and the Save half of the C# `SettingsPresenterTests`.
 //! Each test names its C# twin in a `// C#:` comment; tests without a twin say `// New test`.
 
 use std::collections::BTreeMap;
@@ -73,7 +72,7 @@ fn external_editors_load_carries_the_editors_into_the_form() {
     assert!(state.external_editor_sends_raw_original);
 }
 
-// Source-derived W9-E4: Default(s)?.Path wins over the stale legacy mirror, and form records are clones.
+// Source-derived: Default(s)?.Path wins over the stale legacy mirror, and form records are clones.
 #[test]
 fn external_editors_load_default_wins_over_stale_mirror_and_form_is_a_copy() {
     let mut settings = with_two_external_editors();
@@ -565,7 +564,7 @@ fn save_duplicate_mandatory_shortcut_is_refused() {
     let result = presenter.try_save(&state, &env.ctx());
 
     assert_eq!(result.outcome, SettingsSaveOutcome::Invalid);
-    // P-XX (ui b3 #9): the message names the keys and the focus goes to the first one (was the generic text, no focus).
+    // the message names the keys and the focus goes to the first one.
     let message = text_of(&result);
     assert!(message.contains("Next") && message.contains("Previous"), "{message}");
     assert_ne!(result.message, Some(env.get("dialog.settingsInvalid.shortcuts")));
@@ -580,7 +579,7 @@ fn save_mandatory_needs_a_key_optional_may_be_empty() {
     let mut state = presenter.load_fields();
     state.shortcut_texts.insert("Next".to_owned(), "NotAKey".to_owned());
     let refused = presenter.try_save(&state, &env.ctx());
-    // P-XX (ui b3 #9): names the key and focuses its box (was the generic text).
+    // names the key and focuses its box.
     assert!(text_of(&refused).contains("Next"), "{}", text_of(&refused));
     assert_eq!(refused.focus, SettingsFocusField::Shortcut("Next"));
 
@@ -601,7 +600,7 @@ fn save_optional_shortcut_with_junk_is_refused() {
     let result = presenter.try_save(&state, &env.ctx());
 
     assert_eq!(result.outcome, SettingsSaveOutcome::Invalid);
-    // P-XX (ui b3 #9): names the key and focuses its box (was the generic text).
+    // names the key and focuses its box.
     assert!(text_of(&result).contains("ClickZoom"), "{}", text_of(&result));
     assert_eq!(result.focus, SettingsFocusField::Shortcut("ClickZoom"));
 }
@@ -755,7 +754,7 @@ fn save_action_destination_problem_is_refused() {
 
 #[test]
 fn actions_text_keeps_non_ascii_readable() {
-    // C#: SettingsPresenterTests.ActionsText_KeepsNonAsciiReadable (the `ActionsForEditor` half is W8-10e; here the
+    // C#: SettingsPresenterTests.ActionsText_KeepsNonAsciiReadable (the `ActionsForEditor` half is in the apply tests; here the
     // JSON box text is parsed with `action_list_json`, which is what the editor hand-off does)
     let env = Env::new();
     let mut action = ReviewAction::new("Tuyệt vời");
@@ -986,7 +985,7 @@ fn save_language_switch_runs_only_when_the_language_changed() {
     assert!(!Arc::ptr_eq(&published, &Localizer::current()));
 }
 
-// UI finding 59 (Rust only): the duplicate-key message names the key as the key boxes show it, with and without a store.
+// Rust only: the duplicate-key message names the key as the key boxes show it, with and without a store.
 #[test]
 fn the_duplicate_shortcut_message_names_the_key_as_the_boxes_show_it() {
     let env = Env::new();
