@@ -1,4 +1,4 @@
-//! Rust-only hung-holder watchdog of `FullDecodeGate` (security review item `media-3`; C# `FullDecodeGate.cs` has no twin: it
+//! Rust-only hung-holder watchdog of `FullDecodeGate` (C# `FullDecodeGate.cs` has no twin: it
 //! waits forever). The holder timer runs on an injected clock, so no test waits for real time: every wait is a channel or
 //! condvar event with a 30 s bound.
 

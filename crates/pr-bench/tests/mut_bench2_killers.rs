@@ -1,4 +1,4 @@
-//! Mutation killers for pr-bench (lane cl-mut-bench2). All file I/O stays inside TempRoot; no golden files.
+//! Mutation killers for pr-bench. All file I/O stays inside TempRoot; no golden files.
 
 use std::error::Error;
 use std::sync::Arc;

@@ -10,7 +10,7 @@
 //! This module also owns the pieces every other `pr-perf` module shares: [`PerfError`] (the C# exceptions the
 //! analyzer throws), the .NET-compatible number parsers and [`DiagFlags`].
 //!
-//! Unit W1-16. Contract: contracts/W1-16.md. R0003: blocking `fn`, `Result` instead of exceptions.
+//! The C# exceptions become `Result` and the functions are blocking.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -175,7 +175,7 @@ pub fn read(path: &Path) -> Result<PerfCsvFile, PerfError> {
 
 /// The decoding `File.ReadLines` applies: UTF-8 with a leading BOM removed, invalid sequences replaced by U+FFFD
 /// (`String::from_utf8_lossy` has the same replacement rule as .NET Core 3.0+). UTF-16/32 BOM files are not
-/// supported (the listener never writes them; see contract "Open questions").
+/// supported (the listener never writes them).
 pub fn decode_bytes(bytes: &[u8]) -> String {
     const BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
     let bytes = bytes.strip_prefix(BOM).unwrap_or(bytes);

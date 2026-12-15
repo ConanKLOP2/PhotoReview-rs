@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.Benchmarking/SlowLinkSourceReader.cs` (C# baseline d92d6aae), W7-02b.
+//! Port of `PhotoReview.Benchmarking/SlowLinkSourceReader.cs` (C# baseline d92d6aae).
 //!
 //! The C# class has no test of its own. Its behaviour is pinned by the golden `slow-link-source-reader` (oracle-cs,
 //! 15 cases) and by two new lower-bound timing tests (no C# twin). Timing asserts are lower bounds only; they never

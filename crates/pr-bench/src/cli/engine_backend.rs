@@ -1,8 +1,8 @@
 //! The engine-backed [`BenchmarkBackend`]: the profile catalog, `RunProfileAsync` through the real executor and workload
-//! runner, and the report/summary JSON writers (ST-GAPMAP2 section 6, item 1).
+//! runner, and the report/summary JSON writers.
 //!
 //! Everything platform specific (the WIC decoder, the payload codec, the memory probe, the real Recycle Bin, the app log)
-//! comes from an [`EngineHost`]: `pr-platform-win` depends on `pr-app`, which depends on this crate (D-W8B1-1), so this
+//! comes from an [`EngineHost`]: `pr-platform-win` depends on `pr-app`, which depends on this crate, so this
 //! crate cannot name those types. [`UnwiredEngineHost`] is the host of the `pr-bench` binary until a crate that can name
 //! them supplies a real one: the catalog and `--benchmark-list-profiles` work, every profile run fails with the
 //! "not wired" message. No timing is produced without a real host.

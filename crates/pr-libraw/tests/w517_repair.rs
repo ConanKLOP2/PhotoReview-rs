@@ -35,7 +35,7 @@ fn convert_cancelled_writes_pixel_zero_before_throwing() {
 
 use pr_libraw::resampler::{ResampleError, resize_to_buffer};
 
-/// Kills mutant 93:33 (`first * channels` -> `first / channels`): RGB convert of more than 262144 pixels.
+/// RGB convert of more than 262144 pixels (`first * channels`).
 #[test]
 fn convert_rgb_larger_than_one_check_block_is_exact() {
     let n = 0x4_0000 + 5usize;
@@ -51,7 +51,7 @@ fn convert_rgb_larger_than_one_check_block_is_exact() {
     }
 }
 
-/// Kills mutants 322:48 and 322:69: each single non-positive size alone must be InvalidData from `resize`.
+/// Each single non-positive size alone must be InvalidData from `resize`.
 #[test]
 fn resize_each_single_non_positive_size_is_invalid_data() {
     let rgb = vec![0u8; 4 * 4 * 3];
@@ -72,7 +72,7 @@ fn resize_each_single_non_positive_size_is_invalid_data() {
     }
 }
 
-/// Kills mutant 385:26: sw<=0 alone must be rejected by the guard BEFORE the allocation (huge target would overflow).
+/// sw<=0 alone must be rejected by the guard BEFORE the allocation (a huge target would overflow).
 #[test]
 fn resize_to_buffer_zero_source_width_rejected_before_allocation() {
     for (sw, sh) in [(0, 1), (1, 0), (-1, 1), (1, -1)] {

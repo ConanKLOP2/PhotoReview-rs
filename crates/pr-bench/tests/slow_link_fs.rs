@@ -1,4 +1,4 @@
-//! W7-02a: `pr_bench::slow_link_fs` (port of `PhotoReview.Benchmarking/SlowLinkFileSystem.cs`, C# baseline
+//! `pr_bench::slow_link_fs` (port of `PhotoReview.Benchmarking/SlowLinkFileSystem.cs`, C# baseline
 //! d92d6aae). No test sleeps for real: time goes
 //! through [`FakeTime`] or [`ParkingTime`], except the golden `limiter-consume-immediate` cases, which use the real clock
 //! and never sleep (they only check that nothing waits).
@@ -127,7 +127,7 @@ impl FakeTime {
 
 impl TimeSource for FakeTime {
     fn now_ticks(&self) -> i64 {
-        // Q9: a mutated limiter loop that never ends must fail this test fast instead of hanging the whole binary until the mutation timeout.
+        // A mutated limiter loop that never ends must fail this test fast instead of hanging the whole binary until the mutation timeout.
         assert!(
             self.now_calls.fetch_add(1, Ordering::SeqCst) < 1_000_000,
             "clock call budget exhausted: a loop does not end"

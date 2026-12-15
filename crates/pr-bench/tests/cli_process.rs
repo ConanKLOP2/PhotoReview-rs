@@ -1,7 +1,7 @@
 //! Process-level checks: the `pr-bench` binary (`src/main.rs`) run as a child process, comparing stdout, stderr and the exit code.
 //!
 //! The contract's `cli-process` golden (`oracle/W7-03d.cs`, runs the BASELINE `PhotoReview.Benchmark.Cli.exe`) is NOT in
-//! `tests/golden/` (the oracle has not been run for W7-03d), so there is no golden-driven test here.
+//! `tests/golden/` (the oracle has not been run), so there is no golden-driven test here.
 
 use std::process::{Command, Output};
 

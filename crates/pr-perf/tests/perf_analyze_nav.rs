@@ -1,8 +1,5 @@
-//! Tests for `pr_perf::nav` (unit W1-19), port of `PhotoReview.PerfAnalysis/PerfAnalyzeNav.cs`.
-//!
-//! Ported C# tests (each carries its `// C#:` twin): `PerfAnalyzeTests` (navigation, folder, startup, preload and
-//! dispatcher parts), `PerfAnalyzeHardeningTests` (PA-01), `PerfAnalyzeKeyInputMatchTests` (brute-force agreement) and
-//! `PerfAnalyzeBuilderBenchmark` (manual). The `perf-nav` golden loop checks every case of `tests/golden/perf-nav.json`.
+//! Tests for `pr_perf::nav`: port of `PhotoReview.PerfAnalysis/PerfAnalyzeNav.cs`.
+//! Each ported C# test carries its `// C#:` twin; the `perf-nav` golden loop checks every case of `tests/golden/perf-nav.json`.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -627,7 +624,7 @@ fn build_timings_10000_navs() {
     run_build_timings(10_000);
 }
 
-// ---------------------------------------------------------------- tie-order hardening (round-2 survivors)
+// ---------------------------------------------------------------- tie-order hardening
 
 // C#: PerfAnalyzeNavBuilder.Build, `row.QpcTicks < firstRelevantQpc` is strict
 #[test]

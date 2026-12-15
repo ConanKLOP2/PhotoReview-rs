@@ -1,12 +1,9 @@
 //! Port of `PhotoReview.Benchmarking/BenchmarkWorkloadRunner.cs` (C# baseline d92d6aae, 243 lines).
 //!
-//! One workload iteration's real behaviour, shared by the benchmark window (App, W8) and the CLI: the correctness
+//! One workload iteration's real behaviour, shared by the benchmark window (App) and the CLI: the correctness
 //! guard, the file-action mapping and the preload warm-up. Sync, thread based (R0003): a C# `Task` becomes a blocking
 //! function, `Func<Task<(bool, Snapshot?)>>` becomes the engine's `PreparedMeasure`, `Parallel.ForEachAsync` becomes
 //! `decode_async` handles.
-//!
-//! Contract: `contracts/W7-03c.md`. The sibling surfaces (engine, image executor, models) are the ones of the
-//! W7-03a / W7-03b / W7-01 units, see the contract's "Depends on".
 
 use std::collections::hash_map::RandomState;
 use std::error::Error;
@@ -412,7 +409,7 @@ impl<I: FileActionIo> Drop for ActionScratchGuard<I> {
 // Runner
 
 /// `RunProfileAsync(folder, profile, executor, files, random, recycleBin, progress, ct)`: runs one profile end to end
-/// with the setup/measure split (R2-F-14). Calls [`run_profile_with`] with a prepare step that forwards to
+/// with the setup/measure split. Calls [`run_profile_with`] with a prepare step that forwards to
 /// [`prepare_iteration`] and `file_count = files.len()` (saturating `i32`). `options` carries what the C# optional
 /// arguments carried (`progress`, the time source, the log, the token); the token the steps see is `options.cancel`.
 pub fn run_profile(
@@ -463,7 +460,7 @@ pub fn run_profile_with(
     Ok(report)
 }
 
-/// `PrepareIterationAsync` (R2-F-14): does the untimed setup of one iteration and returns the measure step, the only
+/// `PrepareIterationAsync`: does the untimed setup of one iteration and returns the measure step, the only
 /// part the engine times. The step must be called exactly once (a file-action step also removes its scratch files,
 /// even when it fails). The step owns clones of the `Arc`s and of the profile id (the engine's step type is `'static`).
 ///

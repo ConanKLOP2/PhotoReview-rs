@@ -1,10 +1,10 @@
 //! Port of `PhotoReview.Integration.Tests/BenchmarkProfileTests.cs` and `BenchmarkRunnableProfileTests` (C# baseline
 //! d92d6aae) plus golden checks against `tests/golden/benchmark-profiles.json` (oracle `tools/oracle-cs/Commands/W7-01b.cs`).
 //!
-//! Port of `PhotoReview.Benchmarking/BenchmarkProfiles.cs` (C# baseline d92d6aae). Unit W7-01b, contract `contracts/W7-01b.md`.
+//! Port of `PhotoReview.Benchmarking/BenchmarkProfiles.cs` (C# baseline d92d6aae).
 //!
 //! Documented skip: `BenchmarkProfileTests.SpeedRankingExcludesCorrectnessOnlyProfile` also calls `BenchmarkRanking.Rank`
-//! (needs `BenchmarkPhaseResult`, W7-01a / W7-03). Only its registry half is ported here (`speed_profiles_exclude_correctness_only`).
+//! (needs `BenchmarkPhaseResult`). Only its registry half is ported here (`speed_profiles_exclude_correctness_only`).
 
 use std::collections::HashSet;
 use std::ptr;
@@ -99,7 +99,7 @@ fn original_is_correctness_only() {
     assert!(original.correctness_only);
 }
 
-// C#: BenchmarkProfileTests.SpeedRankingExcludesCorrectnessOnlyProfile (registry half only; the ranking half is W7-01a/W7-03).
+// C#: BenchmarkProfileTests.SpeedRankingExcludesCorrectnessOnlyProfile (registry half only; the ranking half is ported elsewhere).
 #[test]
 fn speed_profiles_exclude_correctness_only() {
     let speed: Vec<&BenchmarkProfile> = all().iter().filter(|p| !p.correctness_only).collect();
@@ -154,7 +154,7 @@ fn runnable_is_all_minus_three_in_order() {
     assert_eq!(ids, RUNNABLE_IDS.to_vec());
 }
 
-// new: the checks W7-01a's `validate` performs, so a table typo cannot produce a profile that refuses to run.
+// new: the checks `validate` performs, so a table typo cannot produce a profile that refuses to run.
 #[test]
 fn every_profile_passes_validation_shape() {
     for p in all() {

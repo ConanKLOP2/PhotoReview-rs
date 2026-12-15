@@ -1,5 +1,5 @@
 //! `golden::repo_root()` must find the repo-root `tests/golden` from the RUNTIME manifest dir, because under cargo-mutants this crate may be
-//! reused from a previous temp copy whose compile-time `CARGO_MANIFEST_DIR` no longer exists (CL-MUT-GOLDEN-INFRA).
+//! reused from a previous temp copy whose compile-time `CARGO_MANIFEST_DIR` no longer exists (cargo-mutants).
 
 use pr_test_support::golden;
 

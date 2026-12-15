@@ -1,4 +1,4 @@
-//! Adversarial tests for W5-17.
+//! Adversarial tests for the resampler.
 use pr_core::sync::CancelToken;
 use pr_imaging::pixel_memory::NativePixelMemory;
 use pr_libraw::resampler::{ResampleError, resize, resize_to_buffer};

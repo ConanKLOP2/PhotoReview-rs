@@ -126,7 +126,7 @@ fn broken_catalog_reports_diagnostic() {
 
 #[test]
 fn two_catalogs_reports_diagnostic_and_uses_first_by_path() {
-    // C#: LocalizationGeneratorTests.TwoCatalogs_ReportsDiagnosticAndUsesFirstByPath (RV-P07)
+    // C#: LocalizationGeneratorTests.TwoCatalogs_ReportsDiagnosticAndUsesFirstByPath
     let result = plan(&[
         input(r"C:\z\Languages\en.json", &catalog(&["\"second\": \"x\""])),
         input(r"C:\a\Languages\en.json", &catalog(&["\"first\": \"x\""])),
@@ -147,7 +147,7 @@ fn two_catalogs_reports_diagnostic_and_uses_first_by_path() {
 
 #[test]
 fn identifier_collision_is_prloc003_and_first_claimant_kept() {
-    // C#: LocalizationGeneratorTests.IdentifierCollision_IsPrloc003_AndFirstClaimantKept (RV-P07)
+    // C#: LocalizationGeneratorTests.IdentifierCollision_IsPrloc003_AndFirstClaimantKept
     for (json, identifier, kept_text) in [
         (r#"{"x": "plain", "x.one": "one", "x.other": "many"}"#, "X", "plain"),
         (r#"{"a.b": "first", "a.B": "second"}"#, "AB", "first"),
@@ -462,7 +462,7 @@ fn d3_invalid_escape_message_for_astral_char() {
 
 #[test]
 fn m39_extra_catalog_order_is_utf16_ordinal() {
-    // Mutation M39: paths are ordered by UTF-16 code units (C# string.CompareOrdinal), not by code point:
+    // Paths are ordered by UTF-16 code units (C# string.CompareOrdinal), not by code point:
     // U+10000 (D800 DC00) sorts BEFORE U+E000 although its code point is larger.
     let astral = "C:\\\u{10000}\\en.json";
     let bmp = "C:\\\u{E000}\\en.json";
@@ -490,7 +490,7 @@ fn m39_extra_catalog_order_is_utf16_ordinal() {
 
 #[test]
 fn plural_group_params_follow_one_placeholder_order_when_one_adds_several() {
-    // Mutation gap: `.one` introduces two placeholders that `.other` lacks; they join the
+    // `.one` introduces two placeholders that `.other` lacks; they join the
     // parameter chain in `.one` order (a, b), after the `.other` placeholders.
     let result = run(&catalog(&[r#""x.one": "{a} {b}""#, r#""x.other": "{c} many""#]));
 

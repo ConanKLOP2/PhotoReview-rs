@@ -1,4 +1,4 @@
-//! W1-21: the `--perf-analyze` pipeline (`PerfAnalyze.cs`, `NaNAsNullDoubleConverter.cs`).
+//! Tests of the `--perf-analyze` pipeline (`PerfAnalyze.cs`, `NaNAsNullDoubleConverter.cs`).
 //!
 //! The end-to-end tests drive `pr_perf::analyze::run`.
 
@@ -441,7 +441,7 @@ fn golden_run_cases() {
     assert_eq!(n, 19);
 }
 
-// ---- mutant killers: dispatcher threshold, InflightJoin decode navs, empty startup ----
+// ---- dispatcher threshold, InflightJoin decode navs, empty startup ----
 
 const HEADER_1MHZ: &str =
     "# commit=test diag= qpcFrequency=1000000\nutcTicks,qpcTicks,thread,event,nav,pathId,a,b,c,d,text\n";
@@ -616,11 +616,11 @@ fn group_with_unknown_workers_sorts_before_a_known_worker_group() {
     assert_eq!(workers, [None, Some(0)]);
 }
 
-// DIVERGENCE: summary.md/summary.json keep the CRLF line endings the C# StringBuilder.AppendLine writes on Windows
-// (lead decision D5), and the CSV reader is UTF-8 only (D9: no system code page fallback). Both are pinned by the
+// DIVERGENCE: summary.md/summary.json keep the CRLF line endings the C# StringBuilder.AppendLine writes on Windows,
+// and the CSV reader is UTF-8 only (no system code page fallback). Both are pinned by the
 // golden `run` cases, which compare the output files byte for byte.
 // DIVERGENCE: an unreadable CSV is reported with Rust's io::Error text inside `InvalidData("Could not analyze ...")`,
-// not the .NET exception text (contract open question 2); only the prefix is compared.
+// not the .NET exception text; only the prefix is compared.
 
 // ---- survivors of verifier round 4: wrapping, rounding, empty rules path, R-CONT mode filter, symlinks ----
 

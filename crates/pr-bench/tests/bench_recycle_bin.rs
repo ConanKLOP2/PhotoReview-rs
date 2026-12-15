@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.Benchmarking/BenchmarkRecycleBin.cs` (C# baseline d92d6aae), W7-02b, plus golden
+//! Port of `PhotoReview.Benchmarking/BenchmarkRecycleBin.cs` (C# baseline d92d6aae), plus golden
 //! `bench-recycle-bin` (oracle-cs, 18 cases: 10 env spellings, 7 delete setups, members).
 //!
 //! AGENTS.md "Recycle Bin": no test here calls a real `RecycleBin`. The factory passed to `create` and `create_with`

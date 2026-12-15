@@ -1,13 +1,8 @@
-//! Tests for W5-13b (`contracts/W5-13b.md`): the TurboJPEG availability probe `pr_turbojpeg::availability`.
+//! Tests for `pr_turbojpeg::availability` (the TurboJPEG availability probe).
 //!
-//! Ports of `PhotoReview.Imaging.Tests/Decoding/TurboJpegNativeSeamTests.cs` (the five `RunProbe_*` tests; the handle and
-//! wrap half belongs to W5-13a), `TurboJpegAvailabilityProbeTests.cs` (the `Probe_*` native test),
-//! `TurboJpegGuardMutationTests.cs` (`TurboJpegAvailability_WithTheNativeDllPresent_ProbesSuccessfully`) and
-//! `ErrorHandlingReviewDecodingTests.cs` (`Availability_ProbeIsTotal`), all at baseline d92d6aae.
-//! Rust-only tests (no C# twin) are marked `// Rust-only:`.
-//!
-//! The fake-based tests need no DLL. The native test is `#[ignore = "native"]` and skips with a note when no
-//! `turbojpeg.dll` sits next to the test executable (the application folder rule of the probe).
+//! Ports of `TurboJpegNativeSeamTests.cs` (`RunProbe_*`), `TurboJpegAvailabilityProbeTests.cs`, `TurboJpegGuardMutationTests.cs`
+//! (`TurboJpegAvailability_WithTheNativeDllPresent_ProbesSuccessfully`) and `ErrorHandlingReviewDecodingTests.cs`
+//! (`Availability_ProbeIsTotal`). Rust-only tests are marked `// Rust-only:`. The native test is `#[ignore = "native"]`.
 
 use std::error::Error;
 use std::fmt;

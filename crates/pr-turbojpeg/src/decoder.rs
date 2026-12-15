@@ -1,22 +1,6 @@
-//! Port of `PhotoReview.Imaging.TurboJpeg/TurboJpegDecoder.cs` (C# baseline d92d6aae, 696 lines): the libjpeg-turbo 3.x
-//! JPEG decoder. DCT-scaled decode straight into a [`PixelBuffer`] (`Bgr32`, C-01), fine scale by an injected
-//! [`FineScaler`] (production: WIC Fant, `pr_platform_win::wic::scaler::resize`), EXIF orientation by
-//! `pr_imaging::pixels::apply_orientation`, then the [`PlatformImageCodec`] takes the buffer (C-02). JPEGs with an
-//! embedded ICC profile are refused with a fallbackable `NotSupported` so the colour-managed WIC/WPF path decodes them.
-//! `read_info` reads only the header area (64 KiB, doubling up to 8 MiB, then up to 64 MiB).
-//!
-//! PARITY: I-02 (decoder backends), Q-DEC-TURBOJPEG, I-12 (output/source memory guards), I-18 (EXIF on the decode),
-//! INV-8 (file handle closed right after the read), INV-12 (admission refusals are never fallbackable).
-//! Contract: `contracts/W5-14b.md`.
-//!
-//! Layering. Every decision between two native calls is a pure `pub fn` here and is tested without `turbojpeg.dll`:
-//! [`select_scaling_factor`], [`calculate_output_buffer`], [`output_fits`], [`decode_fits`], [`coefficient_buffer_bytes`],
-//! [`source_fits`], the marker walk
-//! ([`try_read_segment`], [`header_needs_more_data`], [`scan_header`], [`read_exif_orientation`]), the bounded readers
-//! ([`read_all_bytes`], [`grow_header_area`], [`read_header_area`], [`extend_header_area`]) and the finishing step
-//! ([`finish_with_codec`]). The native calls go through the [`Decompressor`] seam; its real implementation
-//! ([`NativeDecompressors`]) is a thin adapter over the W5-13a `native` module, which owns every `unsafe` block.
-//! This file has NO `unsafe`.
+//! Port of `PhotoReview.Imaging.TurboJpeg/TurboJpegDecoder.cs` (C# baseline d92d6aae): the libjpeg-turbo 3.x JPEG decoder. DCT-scaled decode into a [`PixelBuffer`] (`Bgr32`), fine scale by an injected [`FineScaler`], EXIF orientation, then the [`PlatformImageCodec`] takes the buffer. JPEGs with an embedded ICC profile are refused with a fallbackable `NotSupported`.
+//! PARITY: I-02, Q-DEC-TURBOJPEG, I-12 (memory guards), I-18 (EXIF), INV-8 (file handle closed right after the read), INV-12 (admission refusals are never fallbackable).
+//! Every decision between two native calls is a pure `pub fn` tested without `turbojpeg.dll`; native calls go through the [`Decompressor`] seam. This file has NO `unsafe`.
 
 use std::fmt;
 use std::fs::{File, OpenOptions};
@@ -112,7 +96,7 @@ pub mod messages {
 /// One TurboJPEG decompressor instance (C# `SafeTurboJpegHandle` + the `TurboJpegNative.tj3*` calls the decoder makes).
 /// `Ok(code)` is the raw libjpeg-turbo return (`0` = success, anything else = failure); the decoder interprets it.
 /// `Err` is what the C# P/Invoke call would THROW (a missing export = `EntryPointNotFound`, a closed handle = `Disposed`,
-/// the W5-13a Rust-only soundness guards = `InvalidArgument`): the decoder propagates it unchanged with `?` (C# lets the
+/// the Rust-only soundness guards = `InvalidArgument`): the decoder propagates it unchanged with `?` (C# lets the
 /// exception escape), it never turns it into a return code.
 /// Not `Send`/`Sync`: one instance per call, created and dropped on the calling thread (C# `using var decompressor`).
 pub trait Decompressor {
@@ -125,7 +109,7 @@ pub trait Decompressor {
     /// `tj3SetScalingFactor(handle, factor)`.
     fn set_scaling_factor(&mut self, factor: TjScalingFactor) -> Result<i32, DecodeError>;
     /// `tj3Decompress8(handle, jpeg, jpeg.len(), dst, pitch, pixel_format)`. The caller passes the whole destination of
-    /// the scaled size; the real adapter relies on the W5-13a guard (`dst`/`pitch` too small -> `Err(InvalidArgument)`
+    /// the scaled size; the real adapter relies on the guard (`dst`/`pitch` too small -> `Err(InvalidArgument)`
     /// without a native call; unreachable from the C# call sequence).
     fn decompress8(
         &mut self,
@@ -142,7 +126,7 @@ pub trait Decompressor {
 pub trait DecompressorFactory: Send + Sync {
     /// `Err(InvalidOperation "Failed to initialize TurboJPEG decompressor instance.")` when `tj3Init` returns null;
     /// `Err(DllNotFound)` / `Err(EntryPointNotFound)` when the library is not loadable (C# P/Invoke exceptions, both
-    /// fallbackable; normally impossible because the backend is registered only after the W5-13b probe succeeded).
+    /// fallbackable; normally impossible because the backend is registered only after the probe succeeded).
     fn create(&self) -> Result<Box<dyn Decompressor>, DecodeError>;
 }
 
@@ -155,10 +139,10 @@ where
     }
 }
 
-/// The real factory (semantics 13). `library: None` (the [`Default`], production) = `crate::native::create_decompressor()`
-/// (the process-wide DLL next to the executable, W5-13a `TurboJpegLibrary::shared`); `Some(lib)` =
-/// `lib.create_decompressor()` (native tests load `native/x64/turbojpeg.dll` by absolute path, W5-13a "Native tests").
-/// `NativeError` maps with W5-13a's `From<NativeError> for DecodeError` (DllNotFound/BadImageFormat/EntryPointNotFound
+/// The real factory. `library: None` (the [`Default`], production) = `crate::native::create_decompressor()`
+/// (the process-wide DLL next to the executable, `TurboJpegLibrary::shared`); `Some(lib)` =
+/// `lib.create_decompressor()` (native tests load `native/x64/turbojpeg.dll` by absolute path, "Native tests").
+/// `NativeError` maps with `From<NativeError> for DecodeError` (DllNotFound/BadImageFormat/EntryPointNotFound
 /// stay fallbackable, `tj3Init` NULL is `InvalidOperation`). Every `unsafe` block stays in `native`.
 #[derive(Debug, Default, Clone)]
 pub struct NativeDecompressors {
@@ -190,8 +174,8 @@ impl DecompressorFactory for NativeDecompressors {
     }
 }
 
-/// [`Decompressor`] over one W5-13a [`TurboJpegHandle`]: each method calls exactly one handle method and maps
-/// `Err(NativeError)` with `DecodeError::from`. Dropping it closes the handle (`tj3Destroy`, W5-13a `Drop`).
+/// [`Decompressor`] over one [`TurboJpegHandle`]: each method calls exactly one handle method and maps
+/// `Err(NativeError)` with `DecodeError::from`. Dropping it closes the handle (`tj3Destroy`, `Drop`).
 #[derive(Debug)]
 pub struct NativeDecompressor(pub TurboJpegHandle);
 
@@ -249,7 +233,7 @@ where
     }
 }
 
-/// The UI sentences this decoder attaches (C# `Tr.ErrDecoder*` / `Tr.ErrIoImageNotFound`), injected (D13/D41: no
+/// The UI sentences this decoder attaches (C# `Tr.ErrDecoder*` / `Tr.ErrIoImageNotFound`), injected (no
 /// `pr-l10n` here). Each call renders in the language current NOW: the decoder stores `Arc<dyn TurboJpegTexts>` plus the
 /// values in the error's `UserText` closure. Keys and English texts are in each method's doc.
 pub trait TurboJpegTexts: Send + Sync {
@@ -439,7 +423,7 @@ pub fn decode_fits(buffer_length: i32, coefficient_bytes: i64, memory_info: &dyn
     coefficients_have_headroom(i64::from(buffer_length), coefficient_bytes, memory_info)
 }
 
-// Marker walk (IMG-07: one walk for ICC + EXIF + "header complete")
+// Marker walk (one walk for ICC + EXIF + "header complete")
 
 /// One step of [`try_read_segment`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -480,7 +464,7 @@ pub fn try_read_segment<'a>(jpeg: &'a [u8], offset: &mut usize) -> SegmentStep<'
         }
         let remaining = len - *offset;
         if marker == 0xDA {
-            // The SOS header itself is part of what the native header parse needs (RV-I03).
+            // The SOS header itself is part of what the native header parse needs.
             let needs_more_data = remaining < 4 || 2 + be16(jpeg, *offset + 2) > remaining;
             return SegmentStep::End { needs_more_data };
         }
@@ -598,7 +582,7 @@ pub fn read_exif_orientation(jpeg: &[u8]) -> i32 {
 
 // Bounded source reads
 
-/// Failures of the bounded readers, mapped by the decoder (semantics 3, 11).
+/// Failures of the bounded readers, mapped by the decoder.
 #[derive(Debug)]
 pub enum SourceReadError {
     /// `length > MAX_SOURCE_BYTES` (C# `NotSupportedException` "JPEG source is too large to read into memory: {length}
@@ -886,7 +870,7 @@ pub fn plan_geometry(
 /// C# `FinishWithCodec(pixels, codec, plan)`: TAKES `pixels`. Fine scale (`scaler.resize(&pixels, target_w, target_h)`,
 /// the source is dropped right after), then `apply_orientation` when `plan.orient`; `FineScaleError::OutOfMemory` or an
 /// orientation allocation failure (`PixelBufferError::OutOfMemory`) -> the admission refusal for the SCALED size
-/// (semantics 8); any other failure propagates; every intermediate buffer is dropped on every path (exactly one buffer
+/// any other failure propagates; every intermediate buffer is dropped on every path (exactly one buffer
 /// alive on success: the one the codec received). Then `codec.image_from_pixels(buffer)` and
 /// `DecodedImage::new(image, w, h, byte_count, {downscaled, orientation, TurboJpeg, original_w, original_h, exif})`.
 pub fn finish_with_codec(
@@ -990,7 +974,7 @@ fn source_too_large(texts: &Arc<dyn TurboJpegTexts>, reason: &str, length: i64) 
     })
 }
 
-/// Maps a bounded-reader failure (semantics 3, 11).
+/// Maps a bounded-reader failure.
 fn map_read_error(texts: &Arc<dyn TurboJpegTexts>, error: SourceReadError) -> DecodeError {
     match error {
         SourceReadError::TooLarge { length } => source_too_large(texts, "large to read into memory", length),
@@ -1024,9 +1008,9 @@ pub struct TurboJpegDecoder {
     memory_info: Arc<dyn MemoryInfoSource>,
     /// Native seam ([`NativeDecompressors`] in production).
     decompressors: Arc<dyn DecompressorFactory>,
-    /// UI sentences (D41).
+    /// UI sentences.
     texts: Arc<dyn TurboJpegTexts>,
-    /// P-393 fault-injection seam: how `load_file` opens the source ([`open_shared`] in production).
+    /// fault-injection seam: how `load_file` opens the source ([`open_shared`] in production).
     open_file: fn(&Path) -> io::Result<File>,
 }
 
@@ -1057,7 +1041,7 @@ impl TurboJpegDecoder {
         }
     }
 
-    /// P-393 test seam: replace the file open of `load_file` (default `open_shared`) to simulate a file that vanishes
+    /// test seam: replace the file open of `load_file` (default `open_shared`) to simulate a file that vanishes
     /// between the existence check and the open.
     #[must_use]
     pub fn with_file_opener(mut self, open_file: fn(&Path) -> io::Result<File>) -> Self {
@@ -1082,7 +1066,7 @@ impl TurboJpegDecoder {
         )
     }
 
-    /// C# private `Decode(request, bytesMemory)`: the whole pipeline over the bytes (semantics 4..8). `label` is the
+    /// C# private `Decode(request, bytesMemory)`: the whole pipeline over the bytes. `label` is the
     /// request path, `None` for an empty path (C# `request.Path == null`).
     fn decode_bytes(&self, request: &DecodeRequest, bytes: &[u8]) -> Result<DecodedImage, DecodeError> {
         // (a) Magic bytes: JPEG SOI marker (FF D8 FF).
@@ -1090,7 +1074,7 @@ impl TurboJpegDecoder {
             return Err(self.not_jpeg_error(&request.path));
         }
 
-        // (b) IMG-07: ICC presence and the Exif TIFF span come from ONE marker walk.
+        // (b) ICC presence and the Exif TIFF span come from ONE marker walk.
         let scan = scan_header(bytes, true, true);
         if scan.has_icc {
             let texts = Arc::clone(&self.texts);
@@ -1191,7 +1175,7 @@ impl TurboJpegDecoder {
             original_height: geometry.original_height,
             exif,
         };
-        // Progressive and multi-scan files also need libjpeg-turbo's full-size coefficient buffers (media-1).
+        // Progressive and multi-scan files also need libjpeg-turbo's full-size coefficient buffers.
         let coefficient_bytes = coefficient_buffer_bytes(bytes, orig_width, orig_height);
         if !decode_fits(buffer_length, coefficient_bytes, self.memory_info.as_ref()) {
             return Err(output_too_large_admission(&self.texts, &plan));
@@ -1338,7 +1322,7 @@ impl ImageDecoder for TurboJpegDecoder {
 
     /// C# `ReadInfo(path)`: blank -> `InvalidArgument`; missing -> localized not-found; header area; signature;
     /// orientation from the FIRST header buffer; dimensions; extended read on failure; the error of the buffer that saw
-    /// the most of the file (semantics 12).
+    /// the most of the file.
     fn read_info(&self, path: &str) -> Result<ImageInfo, DecodeError> {
         if path.chars().all(char::is_whitespace) {
             return Err(DecodeError::InvalidArgument {

@@ -1,6 +1,6 @@
-//! Shared helpers for the `pr-libraw` decoder tests (W5-16c): golden input loaders, the xorshift junk generator, scripted
+//! Shared helpers for the `pr-libraw` decoder tests: golden input loaders, the xorshift junk generator, scripted
 //! fakes for the LibRaw seams (`LibRawApi`, `LibRawSession`, `ProcessedImage`, `LibRawProbe`), a recording
-//! `PlatformImageCodec`, a `StagedPixels` double and the process-wide gate lock (contract trap T9).
+//! `PlatformImageCodec`, a `StagedPixels` double and the process-wide gate lock.
 //!
 //! Every test binary includes this module with `mod support;`. Items unused by one binary are allowed.
 #![allow(dead_code)] // each test binary uses a different subset of these helpers
@@ -24,13 +24,13 @@ use pr_libraw::decoder::{LibRawApi, LibRawProbe, LibRawSession, ProcessedImage, 
 use pr_libraw::memory_guard::RawStructure;
 use serde_json::Value;
 
-/// Hang guard for every bounded wait in the fake-gate tests (contract trap T10: `recv_timeout`, never a sleep loop).
+/// Hang guard for every bounded wait in the fake-gate tests (`recv_timeout`, never a sleep loop).
 pub const WAIT_LIMIT: Duration = Duration::from_secs(60);
 
 /// Process-wide serialisation of every test that reads the PROCESS-WIDE gate (C# `[Collection(LibRawNativeDecodeGate.Name)]`).
 static GLOBAL_GATE: Mutex<()> = Mutex::new(());
 
-/// Holds the process-wide gate lock for the duration of one test (contract trap T9).
+/// Holds the process-wide gate lock for the duration of one test.
 pub fn global_gate_lock() -> MutexGuard<'static, ()> {
     GLOBAL_GATE.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -99,13 +99,13 @@ pub fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// SHA-256 of `bytes` as lower-case hex (`pr_core::session::store::sha256`, D33).
+/// SHA-256 of `bytes` as lower-case hex (`pr_core::session::store::sha256`).
 pub fn sha256_hex(bytes: &[u8]) -> String {
     to_hex(&pr_core::session::store::sha256(bytes))
 }
 
 /// The xorshift32 junk file of golden semantics 9: `x = seed` (0 becomes 1); per byte `x ^= x << 13; x ^= x >> 17; x ^= x << 5`
-/// (u32 wrapping), byte = `x & 0xFF`. Shared with the C# oracle (`oracle/W5-16c.cs`): NOT .NET `Random`.
+/// (u32 wrapping), byte = `x & 0xFF`. Shared with the C# oracle (the C# oracle): NOT .NET `Random`.
 pub fn xorshift32_bytes(seed: u32, length: usize) -> Vec<u8> {
     let mut x: u32 = if seed == 0 { 1 } else { seed };
     (0..length)

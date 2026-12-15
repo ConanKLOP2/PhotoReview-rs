@@ -1,4 +1,4 @@
-//! N4 (2026-11-05): equivalence proofs and killers for `pr_libraw::decoder`, found by the mutation run of the whole file.
+//! Equivalence proofs and killers for `pr_libraw::decoder`, found by mutation testing.
 //! Hand-written, no golden file, no native DLL, no sleep on the passing path.
 
 use std::sync::Arc;
@@ -11,10 +11,8 @@ use pr_imaging::memory_headroom::{MemoryInfo, MemoryInfoSource};
 use pr_libraw::decoder::{SHARED_READ_CHUNK_BYTES, SharedReadError, find_end_of_image, read_file_shared};
 use pr_test_support::TempRoot;
 
-/// Proof by evaluation for the mutant `decoder.rs:562:13` (`delete field orientation from struct DecodedImageOptions` in
-/// `LibRawDecoder::hand_off`): `hand_off` writes `orientation: 1` and fills the rest from `DecodedImageOptions::default()`.
-/// The deleted field is replaced by the default, so the two programs differ only if the default orientation is not 1. The
-/// domain of the difference is this single constant; this test pins it, and it passes with and without the mutant.
+/// Pins that `DecodedImageOptions::default().orientation` is 1, so `LibRawDecoder::hand_off` writing `orientation: 1`
+/// explicitly is equivalent to leaving the field at its default.
 #[test]
 fn default_decoded_image_options_orientation_is_one_so_hand_off_orientation_one_is_redundant() {
     assert_eq!(DecodedImageOptions::default().orientation, 1);
@@ -154,15 +152,13 @@ fn check_loop_cases() {
     }
 }
 
-/// Kills the endless-loop mutants of the fill-byte loop (750:15), the entropy scan (783:19, 790:41, 791:27) and the trailing
-/// 00/FF strip (728:13) without hanging.
+/// Runs the loop cases (fill-byte loop, entropy scan, trailing 00/FF strip) without hanging.
 #[test]
 fn the_end_finder_loops_terminate_with_the_documented_answers() {
     check_loop_cases();
 }
 
-/// `read_file_shared` loop mutants (890:18 `<` -> `==`/`<=`, 894:37 `+` -> `*`): an empty file, tiny files and files around one
-/// chunk are read to the end without hanging.
+/// `read_file_shared` loops: an empty file, tiny files and files around one chunk are read to the end without hanging.
 #[test]
 fn read_file_shared_terminates_for_empty_small_and_multi_chunk_files() {
     let memory: Arc<dyn MemoryInfoSource> = Arc::new(|| MemoryInfo {
@@ -193,19 +189,12 @@ fn read_file_shared_terminates_for_empty_small_and_multi_chunk_files() {
     }
 }
 
-/// decoder.rs:727:15 (`end > 2` -> `>= 2`), 763:18 (`i + 2 > len` -> `>=`), 766:55 (`|` -> `^`), 771:14 (`i > len` -> `==`/`>=`),
-/// 803:12 (`len < 2` -> `==`/`<=`): differential against the independent reference over
-///  * every `FF D8` + tail of up to 6 bytes drawn from 8 marker-relevant byte values (about 300 000 inputs),
-///  * every `FF D8` + 00/FF tail of up to 14 bytes (the only inputs for which the strip loop reaches `end == 2`),
-///  * every 16-bit segment length of an APP0 segment followed by the segment body and `FF D9 12` (65 536 inputs, 766),
-///  * every (marker, length high, length low) triple of a 6-byte file, the whole domain of the `i + 2 == len` boundary
-///    (2^24 inputs, 763), and
-///  * segments that end 3 before, 2 before, 1 before and exactly at the end of the data, for lengths 2..=600 and the edges (771).
-///
-/// All of these agree on the original and under each mutant. Inputs shorter than 4 bytes are refused before the tail scan (803).
+/// Differential test against the independent reference over exhaustive small domains: short tails, 00/FF tails, every 16-bit
+/// segment length, every 6-byte marker/length triple and segments ending near the end of the data. Inputs shorter than 4 bytes
+/// are refused before the tail scan.
 #[test]
 fn the_end_finder_agrees_with_the_reference_on_the_boundary_families() {
-    // First the hang guard: a mutant that makes a loop endless fails here after 10 s instead of hanging the big run below.
+    // Hang guard first: an endless loop fails here after 10 s instead of hanging the big run below.
     check_loop_cases();
     bounded(60, || {
         for len in 0..=2usize {

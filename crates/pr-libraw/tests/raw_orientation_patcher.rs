@@ -1,4 +1,4 @@
-//! Synthetic, native-independent tests for the W5-16c `RawOrientationPatcher` test helper.
+//! Synthetic, native-independent tests for the `RawOrientationPatcher` test helper.
 
 mod support;
 
@@ -147,7 +147,7 @@ fn try_find_cr3_cmt1_tiff_rejects_missing_or_invalid_marker_context() {
 
 #[test]
 fn try_write_orientation_fails_closed_for_truncated_exif_and_invalid_preview_offsets() {
-    // C#'s AsSpan(offset + 4, 6) throws on this truncated APP1 payload; this test helper returns false (D60).
+    // C#'s AsSpan(offset + 4, 6) throws on this truncated APP1 payload; this test helper returns false.
     let truncated_app1 = [0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x08, b'E'];
     assert!(!try_write_orientation(
         &mut truncated_app1.to_vec(),

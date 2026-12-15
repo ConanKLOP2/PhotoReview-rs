@@ -1,17 +1,6 @@
-//! Port of `PhotoReview.Core/Localization/{LocTemplate,LocArg,UserFacingError,TranslatorModes}.cs`
-//! (C# baseline e441d67a).
-//!
-//! * [`LocTemplate`]: a translation string parsed once into literal and `{name}` placeholder segments
-//!   (`{{`/`}}` are literal braces). Rendering never fails: a placeholder without a usable argument is written back
-//!   as `{name}`.
-//! * [`LocArg`] / [`LocValue`]: a named value for a placeholder. C# passes `object?` and formats it with
-//!   `CultureInfo.CurrentCulture`; Rust passes an explicit [`NumberCulture`] to [`LocTemplate::render`] instead of an
-//!   ambient culture (docs/adr/R0003-concurrency.md: no hidden global state).
-//! * [`LocalizedError`] and the free functions [`localized_io`], [`localize_io`], [`is_localized`], [`describe`]:
-//!   the Rust form of `UserFacingError` (a localized UI sentence attached to an error without changing its type).
-//! * Translator aids from `TranslatorModes`: [`accent`], [`pseudo_padding`], [`pseudo_template`],
-//!   [`show_key_template`]. The two `Localizer`-level entry points (`CreatePseudo`, `CreateShowKeys`) belong to the
-//!   Localizer work unit and are built on these.
+//! Port of `PhotoReview.Core/Localization/{LocTemplate,LocArg,UserFacingError,TranslatorModes}.cs` (C# baseline e441d67a): [`LocTemplate`] (a translation string
+//! parsed once into literal and `{name}` segments; rendering never fails), [`LocArg`] / [`LocValue`] (an explicit [`NumberCulture`] replaces the ambient culture, docs/adr/R0003-concurrency.md),
+//! [`LocalizedError`] with its helpers (the Rust form of `UserFacingError`) and the translator aids [`accent`], [`pseudo_padding`], [`pseudo_template`], [`show_key_template`].
 
 use std::error::Error;
 use std::fmt;
@@ -85,8 +74,8 @@ pub enum LocValue {
     Bool(bool),
     /// C# `char`: the character.
     Char(char),
-    /// An argument whose own formatting code can fail (C# object whose `ToString`/`IFormattable.ToString` throws,
-    /// R21). `None` (or a panic inside the closure) means "it threw": the placeholder is written back as `{name}`.
+    /// An argument whose own formatting code can fail (C# object whose `ToString`/`IFormattable.ToString` throws).
+    /// `None` (or a panic inside the closure) means "it threw": the placeholder is written back as `{name}`.
     /// `Some(text)` is inserted verbatim. The closure may itself render another template (nested render).
     Lazy(LazyFormatter),
 }
@@ -199,7 +188,7 @@ pub fn format_value(value: &LocValue, culture: &NumberCulture) -> Option<String>
         LocValue::Char(c) => c.to_string(),
         LocValue::Lazy(formatter) => {
             let call: &dyn Fn(&NumberCulture) -> Option<String> = &**formatter;
-            // R21: a formatter that panics counts as one that failed.
+            // A formatter that panics counts as one that failed.
             return catch_unwind(AssertUnwindSafe(|| call(culture))).ok().flatten();
         }
     })

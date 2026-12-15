@@ -1,4 +1,4 @@
-//! `HookFileSystem` (P-14): port of `tests/PhotoReview.Core.Tests/IO/InMemoryFileSystemHookTests.cs` (C# baseline
+//! `HookFileSystem` : port of `tests/PhotoReview.Core.Tests/IO/InMemoryFileSystemHookTests.cs` (C# baseline
 //! d92d6aae) plus the hooks those tests do not cover.
 
 use std::io::{self, Read, Write};
@@ -157,7 +157,7 @@ fn copy_fails_after_bytes_leaves_a_partial_destination_and_throws() {
     );
 }
 
-// P-14 (no C# twin): CopyPartialHook picks the pairs it cuts short; others copy normally and raise the proof.
+// (no C# twin) CopyPartialHook picks the pairs it cuts short; others copy normally and raise the proof.
 #[test]
 fn copy_partial_hook_cuts_only_the_chosen_copy_and_never_raises_the_proof() {
     let (disk, fs) = setup();
@@ -191,7 +191,7 @@ fn copy_partial_hook_cuts_only_the_chosen_copy_and_never_raises_the_proof() {
     );
 }
 
-// P-14: MoveLeavesSource = the move copies and keeps the source (cross-volume move that could not delete).
+// MoveLeavesSource = the move copies and keeps the source (cross-volume move that could not delete).
 #[test]
 fn move_leaves_source_keeps_both_files() {
     let (disk, fs) = setup();
@@ -204,7 +204,7 @@ fn move_leaves_source_keeps_both_files() {
     assert_eq!(disk.file_content(DEST).as_deref(), Some(&b"data"[..]));
 }
 
-// P-12 x P-14: the C# StatHook throws from GetFileStat; the Rust fallible stat returns it, get_file_stat says None.
+// the C# StatHook throws from GetFileStat; the Rust fallible stat returns it, get_file_stat says None.
 #[test]
 fn stat_hook_fails_the_fallible_stat_only_for_non_blank_paths() {
     let (disk, fs) = setup();
@@ -228,7 +228,7 @@ fn stat_hook_fails_the_fallible_stat_only_for_non_blank_paths() {
     assert_eq!(disk.count(FsOp::Stat), 1);
 }
 
-// P-14: OpenAppendHook + the Events trace (kind, durable flag, path, thread) of IO03.
+// OpenAppendHook + the Events trace (kind, durable flag, path, thread) of IO03.
 #[test]
 fn open_append_hook_and_events_trace_every_append_and_move() {
     let (_, fs) = setup();
@@ -259,7 +259,7 @@ fn open_append_hook_and_events_trace_every_append_and_move() {
     assert!(fs.events().is_empty());
 }
 
-// P-14: a hook may call back into the same file system (the C# MoveHook of the undo tests reads the journal).
+// a hook may call back into the same file system (the C# MoveHook of the undo tests reads the journal).
 #[test]
 fn a_hook_can_call_back_into_the_file_system() {
     let disk = Arc::new(FakeFileSystem::new());
@@ -276,7 +276,7 @@ fn a_hook_can_call_back_into_the_file_system() {
     assert_eq!(fs.move_file(&p(TEST_FILE), &p(DEST)).unwrap_err().to_string(), "seen");
 }
 
-// P-14: EnumerateFilesHook / DeleteDirectoryHook.
+// EnumerateFilesHook / DeleteDirectoryHook.
 #[test]
 fn enumerate_and_delete_directory_hooks() {
     let (disk, fs) = setup();
@@ -293,7 +293,7 @@ fn enumerate_and_delete_directory_hooks() {
     assert!(fs.try_delete_empty_directory(&p(r"C:\Testing\empty")));
 }
 
-// P-14 (C# AddReparsePoint / ResolveRealPath / ResolveRealPathHook, SEC-01 and RV-S06).
+// (C# AddReparsePoint / ResolveRealPath / ResolveRealPathHook, SEC-01 and RV-S06).
 #[test]
 fn reparse_points_are_resolved_segment_by_segment() {
     let (disk, fs) = setup();

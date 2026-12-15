@@ -1,12 +1,6 @@
-//! Pure tests for W5-14b (`contracts/W5-14b.md`): the non-native half of `pr_turbojpeg::decoder`. No `turbojpeg.dll`, no WIC.
-//!
-//! Ports of the C# tests whose checks run before (or without) the native pipeline, at baseline d92d6aae. Each test names
-//! its C# twin in a `// C#:` comment; theory rows become table loops that name the row. The golden tests read
-//! `tests/golden/turbojpeg-pure.json` (846 cases + constants) and `turbojpeg-fixtures.json` (manifest). These tests cover
-//! the implemented pure decoder surface; native decode paths and Windows/WIC integration are covered
-//! separately by `decoder_native.rs` and remain dependent on the native DLL/runtime.
-//!
-//! Divergences from C# are marked `// DIVERGENCE: D-n` (contract semantics 15).
+//! Pure tests for the non-native half of `pr_turbojpeg::decoder` (no `turbojpeg.dll`, no WIC). Each test names its C# twin in a
+//! `// C#:` comment. Golden tests read `tests/golden/turbojpeg-pure.json` and `turbojpeg-fixtures.json`; native paths are in
+//! `decoder_native.rs`. Divergences from C# are marked `// DIVERGENCE: D-n`.
 
 mod support;
 

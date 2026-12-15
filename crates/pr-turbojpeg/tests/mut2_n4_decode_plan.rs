@@ -1,7 +1,5 @@
-//! N4 (2026-11-05): killers and run-based proofs for the scale plan of `TurboJpegDecoder::decode_bytes`
-//! (`decoder.rs` 1095:29, 1095:59, 1125:35, 1125:52, 1125:84, 1126:47, 1126:62, 1129:34). No `turbojpeg.dll`: a fake
-//! decompressor reports the source size and records the scaling factors, a counting fine scaler records how often it is asked to
-//! resize. No golden file (the one JPEG fixture is only read as bytes for its header walk), no sleep.
+//! Tests for the scale plan of `TurboJpegDecoder::decode_bytes`. No `turbojpeg.dll`: a fake decompressor reports the source size
+//! and records the scaling factors, a counting fine scaler records resize calls. No golden file, no sleep.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

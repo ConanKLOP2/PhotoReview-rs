@@ -1,12 +1,12 @@
-//! Phase 7 benchmark parity report: Markdown plus JSON from a [`CompareReport`] (unit W10-B3, `contracts/W10-B3.md`).
+//! Phase 7 benchmark parity report: Markdown plus JSON from a [`CompareReport`].
 //!
 //! The Markdown is a presentation of the compare result: this module never recalculates a verdict, it only prints the
-//! verdicts and numbers that [`crate::compare`] produced. C# has no report generator (the contract says so), so every
+//! verdicts and numbers that [`crate::compare`] produced. C# has no report generator, so every
 //! test is a `new:` test. Nothing here measures anything: a report is only as real as the summaries fed to the compare.
 
 use crate::compare::{CompareReport, Thresholds};
 
-/// One row of the attended production-surface table (B2). Free text cells; the attended session fills them.
+/// One row of the attended production-surface table. Free text cells; the attended session fills them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttendedRow {
     /// Display and DPI.
@@ -44,7 +44,7 @@ pub struct ReportContext {
     pub identity: Vec<(String, String)>,
     /// Machine/environment lines (CPU, GPU, RAM, OS, power plan, ...); only real, recorded values.
     pub environment: Vec<(String, String)>,
-    /// Attended (B2) rows; empty means "not measured".
+    /// Attended rows; empty means "not measured".
     pub attended: Vec<AttendedRow>,
     /// Waiver ADR reference, if a regression was waived.
     pub waiver: Option<String>,
@@ -119,7 +119,7 @@ fn stats(ms: &[f64; 3]) -> String {
     )
 }
 
-/// The compare JSON of the contract (`schemaVersion` 1), compact, with the compare verdicts as they are.
+/// The compare JSON (`schemaVersion` 1), compact, with the compare verdicts as they are.
 pub fn to_json(report: &CompareReport, ctx: &ReportContext) -> String {
     let profiles: Vec<String> = report
         .profiles
@@ -187,7 +187,7 @@ fn kv_block(rows: &[(String, String)], empty: &str) -> String {
     rows.iter().map(|(k, v)| format!("- {k}: {v}\n")).collect()
 }
 
-/// Markdown report with the ten fixed sections of the contract.
+/// Markdown report with the ten fixed sections.
 pub fn render_markdown(report: &CompareReport, ctx: &ReportContext) -> String {
     let mut out = String::new();
     let t = &ctx.thresholds;

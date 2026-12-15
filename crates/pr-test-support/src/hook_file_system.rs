@@ -1,17 +1,6 @@
-//! Port of the fault-injection hooks of the C# test fake `tests/PhotoReview.Core.Tests/Fakes/InMemoryFileSystem.cs`
-//! (baseline d92d6aae): `OpenReadHook`, `OpenAppendHook`, `WriteHook`, `StatHook`, `DeleteHook`, `DeleteDirectoryHook`,
-//! `EnumerateFilesHook`, `MoveHook`, `CopyHook`, `CopyPartialHook`, `MoveLeavesSource`, `StampOnMove`, `CopyFailsAfterBytes`,
-//! `AddReparsePoint` + `ResolveRealPathHook` and the `Events` trace (decision P-14, D26(d); contracts W3-04/05/06 "Test fakes").
-//!
-//! Storage, journal streams and the Windows semantics come from the wrapped [`FakeFileSystem`] (the "disk"): what is not
-//! hooked is forwarded to it unchanged, so its counters and injected faults keep working. Each hook runs at the START of
-//! its call, outside every lock (a hook may block, or call back into this file system, e.g. to read the journal), and a
-//! returned error is the call's result before anything changed. A C# hook returning `OperationCanceledException` returns
-//! `io::Error::other(pr_core::sync::Canceled)` here.
-//!
-//! Where a C# hook throws from a method whose Rust signature cannot fail, the Rust result is the "cannot" answer:
-//! `stat_hook` makes `get_file_stat` `None` (and `try_get_file_stat` `Err`), `delete_directory_hook` makes
-//! `try_delete_empty_directory` `false`.
+//! Port of the fault-injection hooks of the C# test fake `tests/PhotoReview.Core.Tests/Fakes/InMemoryFileSystem.cs` (baseline d92d6aae) over a wrapped [`FakeFileSystem`] ("the disk"): what is not hooked is forwarded unchanged.
+//! Each hook runs at the START of its call, outside every lock, and a returned error is the call's result before anything changed. A C# hook returning `OperationCanceledException` returns `io::Error::other(pr_core::sync::Canceled)`.
+//! Where a C# hook throws from a method that cannot fail in Rust, the result is the "cannot" answer (`stat_hook`: `get_file_stat` None; `delete_directory_hook`: `try_delete_empty_directory` false).
 
 use std::collections::HashMap;
 use std::fmt;

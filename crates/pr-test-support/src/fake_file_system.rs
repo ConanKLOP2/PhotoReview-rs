@@ -303,7 +303,7 @@ impl FileSystem for FakeFileSystem {
         self.try_get_file_stat(path).ok().flatten()
     }
 
-    /// P-12, like the C# fakes: the call is counted FIRST, then a blank path is `Err(InvalidInput)`
+    /// Like the C# fakes: the call is counted FIRST, then a blank path is `Err(InvalidInput)`
     /// (`ArgumentException.ThrowIfNullOrWhiteSpace`), then an injected [`FsOp::Stat`] fault is returned as is
     /// (`fail(FsOp::Stat, path, ErrorKind::PermissionDenied)` = an access-denied stat).
     fn try_get_file_stat(&self, path: &Path) -> io::Result<Option<FileStat>> {
@@ -558,7 +558,7 @@ impl Write for Appender {
     }
 }
 
-/// Not a real file: `as_file_mut` is `None`, so a PowerLossSafe journal falls back to a plain flush (P-11).
+/// Not a real file: `as_file_mut` is `None`, so a PowerLossSafe journal falls back to a plain flush.
 impl AppendStream for Appender {}
 
 #[cfg(test)]
@@ -650,7 +650,7 @@ mod tests {
 
     #[test]
     fn try_get_file_stat_tells_missing_from_cannot_inspect() {
-        // P-12: Ok(Some) file, Ok(None) missing, Err injected fault; get_file_stat keeps swallowing the fault.
+        // Ok(Some) file, Ok(None) missing, Err injected fault; get_file_stat keeps swallowing the fault.
         let fs = FakeFileSystem::new();
         fs.add_file(r"C:\a\x.jpg", b"123");
         let stat = fs.try_get_file_stat(&p(r"C:\A\X.JPG")).unwrap().unwrap();
@@ -681,7 +681,7 @@ mod tests {
 
     #[test]
     fn try_get_file_stat_blank_path_is_invalid_input_and_still_counted() {
-        // P-12 / W3-07 note 2(b): the C# proxy counts the stat BEFORE its ThrowIfNullOrWhiteSpace.
+        // the C# proxy counts the stat BEFORE its ThrowIfNullOrWhiteSpace.
         let fs = FakeFileSystem::new();
         for blank in ["", "   ", "\t"] {
             let err = fs.try_get_file_stat(&p(blank)).unwrap_err();
@@ -702,7 +702,7 @@ mod tests {
 
     #[test]
     fn appender_is_not_a_real_file() {
-        // P-11: only a real OS file answers `as_file_mut`; the fake's stream must take the plain-flush path.
+        // only a real OS file answers `as_file_mut`; the fake's stream must take the plain-flush path.
         let fs = FakeFileSystem::new();
         fs.add_dir(r"C:\data");
         let mut w = fs.open_append(&p(r"C:\data\j.jsonl"), true).unwrap();

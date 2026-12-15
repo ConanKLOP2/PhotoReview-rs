@@ -1,6 +1,6 @@
-//! Port of `PhotoReview.Benchmarking/SlowLinkSourceReader.cs` (C# baseline d92d6aae, 35 lines), W7-02b.
+//! Port of `PhotoReview.Benchmarking/SlowLinkSourceReader.cs` (C# baseline d92d6aae, 35 lines).
 //!
-//! Q-R29 option C-2 measurement harness, NOT a production default: a decorator over a [`SourceReader`] that meters
+//! Measurement harness, NOT a production default: a decorator over a [`SourceReader`] that meters
 //! every byte read through a [`SharedBandwidthLimiter`] shared by all readers of one simulated link. `priority` is
 //! passed through to the inner reader and otherwise ignored (the decorator is priority-blind, like the C# one).
 

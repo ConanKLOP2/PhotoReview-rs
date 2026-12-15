@@ -1,4 +1,4 @@
-//! Tests for `pr_bench::report` (unit W10-B3, `contracts/W10-B3.md`). The contract proposes new formatting tests (C# has
+//! Tests for `pr_bench::report`. The contract proposes new formatting tests (C# has
 //! no report generator), each marked `new:`. Synthetic compare results only; nothing here is a measurement.
 
 use pr_bench::compare::{

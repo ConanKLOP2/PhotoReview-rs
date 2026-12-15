@@ -1,10 +1,7 @@
-//! Golden tests for W5-13a (`contracts/W5-13a.md`, "Golden package"): `turbojpeg-native-types` (pure) and
-//! `turbojpeg-native-handle` (pure, no DLL) run in the default test run; `turbojpeg-native-decode` (146 rows) needs the
-//! pinned `native/x64/turbojpeg.dll` and is `#[ignore = "native"]`. Goldens are written by `tools/oracle.ps1`
-//! (oracle-cs at d92d6aae); never hand-edit them. A failing row is a behaviour difference from C#.
-//!
-//! Known gaps, deliberate: the `stride` and `buffer_length` fields of `output-buffer` are the decoder's arithmetic
-//! (`calculate_output_buffer`, W5-14b), not this unit's; they are not asserted here.
+//! Golden tests for the native layer: `turbojpeg-native-types` and `turbojpeg-native-handle` run by default;
+//! `turbojpeg-native-decode` needs the pinned `native/x64/turbojpeg.dll` and is `#[ignore = "native"]`. Goldens are written by
+//! `tools/oracle.ps1`; never hand-edit them. The `stride` / `buffer_length` fields of `output-buffer` are decoder arithmetic
+//! (`calculate_output_buffer`) and are not asserted here.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};

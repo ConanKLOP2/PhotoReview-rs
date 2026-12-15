@@ -1,4 +1,4 @@
-//! Tests for `pr_bench::compare` (unit W10-B1, `contracts/W10-B1.md`, C# baseline d92d6aae). The contract's tests are
+//! Tests for `pr_bench::compare` (C# baseline d92d6aae). The contract's tests are
 //! new pure tests (C# has no counterpart for the comparison gate; C# `PerfComparer` only supplies the 5 percent / 1 ms /
 //! 3 samples vocabulary), so each comment says `new:`. Everything runs on synthetic summaries: no timing here is a
 //! measurement and nothing reads a photo library.

@@ -1,13 +1,13 @@
 //! Port of `PhotoReview.Integration.Tests/BenchmarkImageExecutorTeardownTests.cs`, the five executor / profile-scope tests of
 //! `BenchmarkTrustTests.cs`, and `BenchmarkWorkloadRunnerTests.WarmNextWorkloadRecordsPreloadHitAfterWarming` (C# baseline
 //! d92d6aae), plus the golden twins of `BenchmarkProfileScope.ApplyLogging` and `WindowedPreloadTarget` and the Rust-only gap
-//! tests named in `contracts/W7-03b.md`. Unit W7-03b.
+//! tests.
 //!
 //! The C# tests decode real PNGs through WPF; these use the FAKE decoder and codecs of `pr-imaging`'s `support/preview_service.rs`
 //! over tiny files in a `TempRoot`, never WIC. Every executor is disposed by a guard, and every wait has a timeout (hang guard).
 //!
-//! Documented skips (C# tests that belong to other units): `DecoderBench_*` (W7-03c), `WaitIdle_*` (`PerfSession`, not a
-//! Benchmarking type), `Ranking_*` and `RunProfileAsync_StampsImagesPerSample` (W7-01 / W7-03c), and the rest of
+//! Documented skips (C# tests that belong to other units): `DecoderBench_*`, `WaitIdle_*` (`PerfSession`, not a
+//! Benchmarking type), `Ranking_*` and `RunProfileAsync_StampsImagesPerSample`, and the rest of
 //! `BenchmarkWorkloadRunnerTests.cs` / `BenchmarkEngineTimingTests.cs` (they only use the executor).
 
 #[path = "../../pr-imaging/tests/support/preview_service.rs"]
@@ -378,7 +378,7 @@ fn dispose_async_does_not_block_on_prune_but_still_cleans_up_eventually() {
     );
 }
 
-// ---- BenchmarkTrustTests (PERF-01 / DetailedLogging) ---------------------------------------------------------------
+// ---- BenchmarkTrustTests (DetailedLogging) ---------------------------------------------------------------
 
 #[test]
 fn executor_honors_next_and_previous_window() {

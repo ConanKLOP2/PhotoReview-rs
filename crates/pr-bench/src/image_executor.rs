@@ -1,7 +1,7 @@
-//! Port of `PhotoReview.Benchmarking/BenchmarkImageExecutor.cs` (C# baseline d92d6aae, 239 lines / 14 064 bytes): the
+//! Port of `PhotoReview.Benchmarking/BenchmarkImageExecutor.cs` (C# baseline d92d6aae): the
 //! production-compatible image executor of a benchmark run, `BenchmarkProfileScope` and the internal
-//! `WindowedPreloadTarget`. Contract: `contracts/W7-03b.md`.
-//! PARITY: W-06 (BenchmarkWindow runs profiles through this executor), X-benchmark (new rows, see the contract).
+//! `WindowedPreloadTarget`.
+//! PARITY: W-06 (BenchmarkWindow runs profiles through this executor), X-benchmark.
 //!
 //! Every decode goes through a REAL `PreviewImageService` / `PreloadScheduler` pair (same RAM cache, disk-cache
 //! probe/persist path and preload-priority scheduling as the viewer), with a private scratch disk-cache directory per
@@ -10,7 +10,7 @@
 //!
 //! Intentional deviations from C# (the observable benchmark output is unchanged): (a) blocking handles instead of
 //! `Task`; (b) `dispose` is explicitly idempotent and there is no `Drop`; (c) the scratch parent is
-//! `PhotoReviewRs-Benchmark-Cache` (R0002) instead of `PhotoReview-Benchmark-Cache`; (d) `decoder: None` is an error
+//! `PhotoReviewRs-Benchmark-Cache` instead of `PhotoReview-Benchmark-Cache`; (d) `decoder: None` is an error
 //! (`NoDecoder`) because the WIC decoder lives in `pr_platform_win` and the host passes it; (e) the constructor takes
 //! the payload codec too; (f) `physical_memory_bytes` defaults to 0 (unknown), the production host must pass the real
 //! value; (g) `evict_for_cold_decode` could return `PreviewError::SourceBytes`, unreachable here.
@@ -51,7 +51,7 @@ pub use crate::models::BenchmarkProfile;
 // constants
 
 /// Directory (under the system temp dir) that holds the per-executor scratch directories. NOT the C# name
-/// (`PhotoReview-Benchmark-Cache`): a Rust run never shares a scratch parent with a C# run (R0002, proposal P-W7-03b-1).
+/// (`PhotoReview-Benchmark-Cache`): a Rust run never shares a scratch parent with a C# run (R0002).
 pub const SCRATCH_PARENT_NAME: &str = "PhotoReviewRs-Benchmark-Cache";
 
 /// C# bound of the background teardown wait for the prune pass (`TimeSpan.FromMinutes(2)`).
@@ -101,7 +101,7 @@ pub struct BenchmarkExecutorOptions {
     /// C# `hasHeadroom`: `Some(f)` = `DelegateMemoryProbe::new(f)` (tests inject a fixed answer); `None` = [`memory_probe`](Self::memory_probe).
     pub has_headroom: Option<HasHeadroomFn>,
     /// The OS memory check used when `has_headroom` is `None`. The production host passes `pr_platform_win::memory_probe::WindowsMemoryProbe`
-    /// (this crate cannot name it: `pr-platform-win` depends on `pr-app`, which depends on this crate, D-W8B1-1). `None` = fail closed (no
+    /// (this crate cannot name it: `pr-platform-win` depends on `pr-app`, which depends on this crate). `None` = fail closed (no
     /// headroom, the same answer `WindowsMemoryProbe` gives when `GlobalMemoryStatusEx` fails).
     pub memory_probe: Option<Arc<dyn MemoryProbe>>,
     /// C# `decoder`: the decoder the preview service decodes with. C# `null` = "WIC Direct over the platform codec"; the
@@ -394,7 +394,7 @@ impl PreloadTarget for WindowedPreloadTarget {
 
 /// Production-compatible image executor for benchmark runs (C# `BenchmarkImageExecutor : IAsyncDisposable`).
 ///
-/// `Send + Sync`: the workload runner (W7-03c) may decode from several threads. `dispose` is explicit and idempotent;
+/// `Send + Sync`: the workload runner may decode from several threads. `dispose` is explicit and idempotent;
 /// there is NO `Drop` (C# has no finalizer; a drop must never block a profile on a slow prune). An executor that is
 /// dropped without `dispose` leaves its scratch directory for the OS temp cleaner, like a C# one that is not disposed.
 pub struct BenchmarkImageExecutor {

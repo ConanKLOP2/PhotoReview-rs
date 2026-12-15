@@ -2,7 +2,7 @@
 //!
 //! Rewrites EXIF Orientation in TIFF-family RAW bytes, RAF/RW2 embedded JPEG EXIF, or a CR3 CMT1 TIFF block. This helper
 //! only changes caller-owned synthetic/test bytes; it does not touch files or depend on LibRaw. It deliberately returns
-//! `false` for malformed/out-of-range inputs where the C# helper can throw (D60).
+//! `false` for malformed/out-of-range inputs where the C# helper can throw.
 
 use pr_imaging_raw::RawContainerInfo;
 

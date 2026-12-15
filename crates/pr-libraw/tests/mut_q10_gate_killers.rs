@@ -1,12 +1,8 @@
-//! Q10 mutant killers for `pr_libraw::full_decode_gate` (`FullDecodeGate`, `FullDecodeLease`).
+//! Mutation killers for `pr_libraw::full_decode_gate` (`FullDecodeGate`, `FullDecodeLease`).
+//! Every test fails fast instead of hanging: a blocking call runs on a thread awaited for at most `BOUND`, and a blocked thread
+//! is released through its cancel token. No libraw.dll, no corpus, no sleeps (the one absence check uses `recv_timeout`).
 //!
-//! The 2026-11-04 run of `tools/dev/mutants.sh` over `full_decode_gate.rs` (54 mutants) left 2 MISSED (the two `Debug` impls) and
-//! 11 TIMEOUT mutants (a mutant that makes `enter` wait for a grant that never comes hangs the 30 s-bound tests of
-//! `full_decode_gate.rs`; a timeout is not a catch). Every test here fails fast instead of hanging: a blocking call runs on a
-//! thread and is awaited for at most `BOUND`; a thread left blocked by a mutant is released through its cancel token.
-//! No libraw.dll, no corpus, no sleeps (the one absence check uses `recv_timeout`, see `waiter_is_not_granted_while_the_slot_is_held`).
-//!
-//! No C# twin: these pin the Rust gate against mutation; the C# behaviour they check is `LibRawFullDecodeGateTests`.
+//! No C# twin: the C# behaviour checked is `LibRawFullDecodeGateTests`.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -78,7 +74,7 @@ fn spawn_waiter(
 
 #[test]
 fn debug_of_the_gate_shows_its_state() {
-    // Kills 149:9 (`Debug for FullDecodeGate::fmt -> Ok(Default::default())`, which prints nothing).
+    // Debug output names the gate.
     let gate = FullDecodeGate::new(3);
     let text = format!("{gate:?}");
     assert!(text.contains("FullDecodeGate"), "{text}");
@@ -95,7 +91,7 @@ fn debug_of_the_gate_shows_its_state() {
 
 #[test]
 fn debug_of_the_lease_shows_released_and_worked() {
-    // Kills 384:9 (`Debug for FullDecodeLease::fmt -> Ok(Default::default())`).
+    // Debug output names the lease.
     let gate = FullDecodeGate::new(1);
     let mut lease = take_free_slot(&gate);
     let text = format!("{lease:?}");
@@ -111,7 +107,7 @@ fn debug_of_the_lease_shows_released_and_worked() {
 
 #[test]
 fn free_slot_is_taken_at_once_without_queueing() {
-    // Kills 209:16 (`delete !` in `if !state.busy`): a free slot would queue and wait for a grant that never comes.
+    // A free slot is granted at once and does not queue.
     let (gate, queued) = gate_with_queue_events(1);
     let cancel = CancelToken::new();
     let lease = bounded_enter(&gate, Viewer, &cancel)
@@ -126,8 +122,7 @@ fn free_slot_is_taken_at_once_without_queueing() {
 
 #[test]
 fn releasing_a_lease_frees_the_slot_when_nobody_waits() {
-    // Kills 268:9 (`GateInner::release -> ()`), 340:9 (`release_locked -> true` / `-> false`: `busy` is never cleared)
-    // and 411:9 (`FullDecodeLease::release -> ()`).
+    // Releasing the lease clears `busy`, so the slot can be taken again.
     let gate = FullDecodeGate::new(1);
     let mut lease = take_free_slot(&gate);
     assert_eq!(gate.slots_available(), 0);
@@ -144,7 +139,7 @@ fn releasing_a_lease_frees_the_slot_when_nobody_waits() {
 
 #[test]
 fn dropping_a_lease_frees_the_slot() {
-    // Kills 419:9 (`Drop for FullDecodeLease::drop -> ()`).
+    // Dropping a lease releases the slot.
     let gate = FullDecodeGate::new(1);
     {
         let _lease = take_free_slot(&gate);
@@ -155,7 +150,7 @@ fn dropping_a_lease_frees_the_slot() {
 
 #[test]
 fn release_hands_the_slot_to_the_queued_waiter_and_keeps_it_busy() {
-    // Kills 340:9 (`release_locked -> true` / `-> false`), 268:9 and 411:9 on the grant path: the waiter is never granted.
+    // Releasing the slot grants the queued waiter.
     let (gate, queued) = gate_with_queue_events(1);
     let mut first = take_free_slot(&gate);
     let cancel = CancelToken::new();
@@ -178,7 +173,6 @@ fn release_hands_the_slot_to_the_queued_waiter_and_keeps_it_busy() {
 
 #[test]
 fn waiter_is_not_granted_while_the_slot_is_held() {
-    // Kills 295:36 (`pending_grant == Some(id)` -> `!=`): the waiter would return at once without owning the slot.
     // `recv_timeout` is a bounded absence check: it never fails for the real gate (nothing can grant before the release).
     let (gate, queued) = gate_with_queue_events(1);
     let first = take_free_slot(&gate);
@@ -207,8 +201,7 @@ fn waiter_is_not_granted_while_the_slot_is_held() {
 
 #[test]
 fn preload_over_the_bound_is_refused_and_a_viewer_is_not() {
-    // Kills 214:36 (`priority == Preload` -> `!=`): with a bound of 0 a queued Preload is refused with Busy and a queued
-    // Viewer is not (the bound is not consulted for viewers).
+    // With a bound of 0 a queued Preload is refused with Busy, a queued Viewer is not.
     let (gate, queued) = gate_with_queue_events(0);
     let first = take_free_slot(&gate);
 
@@ -236,7 +229,7 @@ fn preload_over_the_bound_is_refused_and_a_viewer_is_not() {
 
 #[test]
 fn preload_queues_while_below_the_bound_and_is_refused_at_the_bound() {
-    // Kills 217:21 (`>=` -> `<`) and the lane choice of 365:9 / 365:21 (`lane_mut`): each lane counts its own waiters.
+    // Each lane counts its own waiters.
     let (gate, queued) = gate_with_queue_events(1);
     let first = take_free_slot(&gate);
 

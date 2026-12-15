@@ -1,6 +1,5 @@
-//! P-393 (2026-11-06): kills the `load_file` `NotFound` guard mutants (decoder.rs, N4 1204:27) through the
-//! `TurboJpegDecoder::with_file_opener` fault-injection seam. The seam replaces ONLY the open of the source file; the file
-//! still exists, so `file_exists` passes and the open is what fails (the race the guard is for). No `turbojpeg.dll`, no sleep.
+//! Tests the `load_file` `NotFound` guard through the `TurboJpegDecoder::with_file_opener` seam, which replaces only the open of
+//! the source file (the file still exists, so `file_exists` passes). No `turbojpeg.dll`, no sleep.
 //! C# twin: `LoadBytes` maps `FileNotFoundException` to the localized not-found text; every other `IOException` stays itself.
 
 use std::fs::File;

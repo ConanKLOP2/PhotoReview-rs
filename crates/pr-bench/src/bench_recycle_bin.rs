@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.Benchmarking/BenchmarkRecycleBin.cs` (C# baseline d92d6aae, 32 lines), W7-02b.
+//! Port of `PhotoReview.Benchmarking/BenchmarkRecycleBin.cs` (C# baseline d92d6aae).
 //!
 //! The "delete" benchmark workloads act on a temp COPY of a photo, but every iteration through the real Recycle Bin
 //! would leave an item in the user's real bin. By default the "recycle" is therefore a direct file delete of the temp
@@ -15,8 +15,8 @@ use std::sync::Arc;
 use pr_core::abstractions::RecycleBin;
 use pr_core::time::DateTimeUtc;
 
-/// Opt-in switch. DIVERGENCE (proposal in the contract, open question 1): the C# name is
-/// `PHOTOREVIEW_BENCH_REAL_RECYCLE_BIN`; the Rust app uses the `PHOTOREVIEW_RS_*` prefix (R0002, D4) so a value set
+/// Opt-in switch. DIVERGENCE: the C# name is
+/// `PHOTOREVIEW_BENCH_REAL_RECYCLE_BIN`; the Rust app uses the `PHOTOREVIEW_RS_*` prefix so a value set
 /// for the C# app can never make the Rust benchmark touch the user's real bin.
 pub const REAL_BIN_ENVIRONMENT_VARIABLE: &str = "PHOTOREVIEW_RS_BENCH_REAL_RECYCLE_BIN";
 
@@ -52,7 +52,7 @@ pub fn create_with(use_real: bool, real_bin: impl FnOnce() -> Arc<dyn RecycleBin
 struct TempCopyDeleter;
 
 impl RecycleBin for TempCopyDeleter {
-    /// `File.Delete(path)` semantics, NOT `std::fs::remove_file`: see contract trap list (missing file in an existing
+    /// `File.Delete(path)` semantics, NOT `std::fs::remove_file` (missing file in an existing
     /// folder = `Ok`, missing folder = `NotFound`, read-only file = `PermissionDenied`, directory path =
     /// `PermissionDenied`, empty path = `InvalidInput`).
     fn send_to_recycle_bin(&self, path: &Path) -> io::Result<()> {

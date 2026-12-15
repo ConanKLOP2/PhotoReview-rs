@@ -1,10 +1,10 @@
 //! Port of `PhotoReview.Benchmarking/BenchmarkEngine.cs` (C# baseline d92d6aae) tests: the three tests of
 //! `tests/PhotoReview.Integration.Tests/BenchmarkEngineTimingTests.cs` plus golden-driven checks over
 //! `tests/golden/bench-engine-run.json` (oracle `bench-engine-run`, inputs `tests/golden-inputs/bench-engine-run.json`) and
-//! `tests/golden/bench-engine-format-ms.json` (oracle `bench-engine-format-ms`). Unit W7-03a, contract `contracts/W7-03a.md`.
+//! `tests/golden/bench-engine-format-ms.json` (oracle `bench-engine-format-ms`).
 //!
 //! Documented skips (not portable here): `BenchmarkEngineTimingTests.RunProfileAsync_SamplesExcludeSetupTime` (the runner,
-//! W7-03c); the `BenchmarkPresentation`/`BenchmarkPresenter` tests that use `ProgressOk`/`ResultCorrectnessFailed` (App wave W8).
+//! W7-03c); the `BenchmarkPresentation`/`BenchmarkPresenter` tests that use `ProgressOk`/`ResultCorrectnessFailed` (App).
 //!
 //! The C# log-culture test is ported as a plain check of the two invariant-decimal fragments: Rust has no current culture.
 
@@ -862,7 +862,7 @@ fn closure_is_a_progress_sink() {
     assert_eq!(*seen.lock().unwrap_or_else(PoisonError::into_inner), 1);
 }
 
-// Repair round 1: tests killing mutants in SystemTimeSource, Debug, get_full_path and timestamp_frequency.
+// Tests for SystemTimeSource, Debug, get_full_path and timestamp_frequency.
 struct Ms1000(AtomicI64);
 impl TimeSource for Ms1000 {
     fn timestamp(&self) -> i64 {

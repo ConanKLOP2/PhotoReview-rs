@@ -1,4 +1,4 @@
-//! Port target: `PhotoReview.PerfAnalysis` (W1-16..21). Order: csv -> nav -> stats -> rules -> report <-> analyze.
+//! Port target: `PhotoReview.PerfAnalysis`. Order: csv -> nav -> stats -> rules -> report <-> analyze.
 
 pub mod analyze;
 pub mod csv;

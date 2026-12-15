@@ -1,11 +1,6 @@
-//! Ported tests of W5-16a `FullDecodeGate` (contracts/W5-16a.md): port of the managed single-slot gate tests of the C# baseline
-//! d92d6aae (`tests/PhotoReview.Imaging.Tests/Raw/LibRawFullDecodeGateTests.cs`, `LibRawGateAndGuardMutationGapTests.cs`
-//! FullDecodeGate half, `RawErrorHandlingReviewTests.cs`), the new Rust-only tests of the contract (`// pins:`), and the golden
-//! driver over `tests/golden/full-decode-gate.json` (30 cases, inputs in `tests/golden-inputs/full-decode-gate.json`).
-//!
-//! These tests cover the deterministic managed gate without requiring libraw.dll or the corpus.
-//! Deterministic: no sleeps, no polling, no elapsed-time asserts. Every wait is a permit or a channel event with a 30 s bound.
-//! Needs neither libraw.dll nor the corpus.
+//! Ported tests of `FullDecodeGate` (contract `contracts/W5-16a.md`): C# `LibRawFullDecodeGateTests`, the `FullDecodeGate` half of `LibRawGateAndGuardMutationGapTests`, `RawErrorHandlingReviewTests`,
+//! the Rust-only tests of the contract (`// pins:`) and the golden driver over `tests/golden/full-decode-gate.json`.
+//! Deterministic: no sleeps, no polling, no elapsed-time asserts; every wait is a permit or a channel event with a 30 s bound. Needs neither libraw.dll nor the corpus.
 
 use std::collections::BTreeMap;
 use std::panic::{self, AssertUnwindSafe};
@@ -781,7 +776,7 @@ fn cancel_is_seen_within_poll_interval() {
 
 #[test]
 fn gate_and_lease_and_error_are_send_and_sync() {
-    // pins: W5-16c shares one process-wide gate across threads (`static`), so the gate, its leases and its errors cross threads.
+    // pins: the decoder shares one process-wide gate across threads (`static`), so the gate, its leases and its errors cross threads.
     fn assert_send_sync<T: Send + Sync>(_value: &T) {}
 
     let gate = FullDecodeGate::new(2);
@@ -1007,7 +1002,7 @@ fn run_case(input: &Value) -> Value {
 
 #[test]
 fn golden_full_decode_gate() {
-    // C#: tests/golden/full-decode-gate.json (oracle-cs full-decode-gate, C# baseline d92d6aae), 30 cases; inputs from
+    // C#: tests/golden/full-decode-gate.json (oracle-cs full-decode-gate), 30 cases; inputs from
     // tests/golden-inputs/full-decode-gate.json, same order.
     let expected = golden::load(GOLDEN);
     assert_eq!(30, expected.cases.len());
@@ -1026,8 +1021,7 @@ fn golden_full_decode_gate() {
     }
 }
 
-// Kills M21 (grant taken before cancel) and M15 (aging looks at the back preload).
-/// Kills M21 (grant checked before cancel): C# `SemaphoreSlim.Wait(token)` throws on an already-cancelled token even when
+/// Cancel is checked before the grant: C# `SemaphoreSlim.Wait(token)` throws on an already-cancelled token even when
 /// the grant is already there, and the catch passes the slot on. Hook drops the holder (grant to this waiter) and cancels
 /// this waiter's token; `enter` must return `Canceled` and the slot must end free.
 #[test]
@@ -1049,8 +1043,7 @@ fn granted_and_cancelled_before_wait_returns_canceled_and_frees_slot() {
     assert_eq!(gate.slots_available(), 1);
 }
 
-// Kills M17 (a racing grant on a failing waiter frees the slot instead of passing it to the next waiter).
-/// Shared setup for the two M17 killers: a holder viewer lease; a preload queues behind it (hook `Ok`); a viewer then
+/// Shared setup for the two racing-grant tests: a holder viewer lease; a preload queues behind it (hook `Ok`); a viewer then
 /// enters and its hook drops the holder (the slot is granted to that viewer, the viewer lane is preferred) and then fails
 /// via `fail`. C# `Enter` catch: `if (waiter.Granted) ReleaseLocked();` hands the slot to the queued preload, which must be
 /// granted within [`BOUND`]. Returns the viewer's `enter` outcome.
@@ -1128,7 +1121,7 @@ fn racing_grant_on_cancelled_viewer_is_passed_to_the_next_queued_waiter() {
     assert_eq!(outcome.err(), Some(GateError::Canceled));
 }
 
-/// Kills M15 (aging looks at the back preload): only the FRONT preload is considered (C# `_preloadQueue.First`).
+/// Aging considers only the FRONT preload is considered (C# `_preloadQueue.First`).
 #[test]
 fn only_the_front_preload_is_aged() {
     let (queued_tx, queued_rx) = mpsc::channel::<()>();

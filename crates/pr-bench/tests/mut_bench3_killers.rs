@@ -1,4 +1,4 @@
-//! Mutation killers for `pr-bench` (lane cl-mut-bench3). The `tool_path_guard` killer is Windows only (Win32 share modes).
+//! Mutation killers for `pr-bench`. The `tool_path_guard` killer is Windows only (Win32 share modes).
 
 #[path = "../../pr-imaging/tests/support/preview_service.rs"]
 mod preview_service;

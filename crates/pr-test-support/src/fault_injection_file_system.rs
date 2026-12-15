@@ -1,19 +1,6 @@
-//! Port of `tests/PhotoReview.Core.Tests/Fakes/FaultInjectionFileSystem.cs` (C# baseline d92d6aae; decision P-14, D26(d)):
-//! the reusable fault injector of the crash-consistency matrices (journal compaction, file actions, undo, recovery).
-//!
-//! It wraps a [`FakeFileSystem`] ("the disk") and numbers every MUTATING call (`create_directory`, `move_file`,
-//! `copy_file` / `try_copy_new*`, `delete`, `open_append`, `write_all_text_atomic`, plus the external steps a fake bin
-//! reports through [`FaultInjectionFileSystem::mutate`]). One [`FaultPlan`] picks the call and what happens there. A
-//! crash kind kills the "process": that call and every later one fail with [`ProcessCrashed`], so whatever the code
-//! under test does in its error paths cannot change the disk any more; a restart is a new journal/service over
-//! [`disk`](FaultInjectionFileSystem::disk). A fail kind fails once and the process continues. The scenarios are
-//! sequential (not meant for concurrent mutations).
-//! W9-R3 also ports the same-folder atomic rename classification from this C# fake at 7eaee2a2.
-//!
-//! Rust signatures that cannot fail answer the "dead" question instead of throwing: after a crash `file_exists` and
-//! `directory_exists` are `false` and `get_file_stat` is `None` (the C# methods throw); `try_get_file_stat`, the reads
-//! and the listings return the [`ProcessCrashed`] error like C#. `try_delete_empty_directory` is forwarded and not
-//! counted, exactly like C#.
+//! Port of `tests/PhotoReview.Core.Tests/Fakes/FaultInjectionFileSystem.cs` (C# baseline d92d6aae): the fault injector of the crash-consistency matrices.
+//! Wraps a [`FakeFileSystem`] ("the disk") and numbers every MUTATING call; one [`FaultPlan`] picks the call and the fault. A crash kind kills the "process": that call and every later one fail with [`ProcessCrashed`]; a restart is a new journal/service over [`disk`](FaultInjectionFileSystem::disk). Scenarios are sequential.
+//! Where a Rust signature cannot fail, a dead process answers "nothing" (`file_exists` false, `get_file_stat` None) instead of throwing like C#; `try_delete_empty_directory` is forwarded and not counted, like C#.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;

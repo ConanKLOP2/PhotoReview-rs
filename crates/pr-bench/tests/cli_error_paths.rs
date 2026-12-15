@@ -1,4 +1,4 @@
-//! W7-03d: pins the locked-leaf report write, ToolError::from_io AlreadyExists text and Display (mutation-test gaps).
+//! Pins the locked-leaf report write, ToolError::from_io AlreadyExists text and Display.
 use pr_bench::cli::backend::ToolError;
 #[cfg(windows)]
 use pr_bench::cli::tool_path_guard::write_report_file;
@@ -50,7 +50,7 @@ fn tool_error_display_is_the_message() {
     assert_eq!(ToolError::argument("boom").to_string(), "boom");
 }
 
-// ---- W7 repair: .NET messages and the empty cache directory (probe results on .NET 10) -------------------------------------
+// ---- The .NET messages and the empty cache directory (probe results on .NET 10) -------------------------------------
 
 use pr_bench::cli::tool_path_guard::{claim_cache_directory, real};
 use pr_core::io::physical::PhysicalFileSystem;

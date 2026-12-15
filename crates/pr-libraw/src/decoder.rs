@@ -1,19 +1,6 @@
-//! Port of `PhotoReview.Imaging.LibRaw/LibRawDecoder.cs` (C# baseline d92d6aae, 502 lines; W5-16c).
-//!
-//! Full RAW decoder backed by the pinned LibRaw C API (`libraw.dll` 0.22.2, loaded at run time by W5-15a):
-//!
-//! * [`LibRawDecoder`]: `decode` / `decode_cancellable` (serialised by the process-wide [`FullDecodeGate`], W5-16a; memory
-//!   admission through `memory_guard`, W5-16b) and `read_info`.
-//! * [`read_jpeg_thumbnail`]: LibRaw's embedded JPEG thumbnail (the RAW preview fallback, ORF / RAW without a JPEG). NOT behind the
-//!   gate: no demosaic, memory bounded by [`MAX_THUMBNAIL_BYTES`].
-//! * Pure helpers (golden-tested, no native library): [`trim_to_end_of_image`], [`find_end_of_image`], [`to_extended_length_path`],
-//!   [`open_file_with`], [`check_result`], [`create_failure`], the header checks.
-//!
-//! Every native call goes through the [`LibRawApi`] / [`LibRawSession`] / [`ProcessedImage`] seams. The production
-//! implementation of the seams is the safe adapter [`NativeLibRaw`] at the end of this file, over W5-15a's `native` module
-//! (`LibRawHandle<'static>`, `LibRawImage`, `format_error`), which holds every `unsafe` of the LibRaw path INCLUDING the progress
-//! callback (`LibRawHandle::set_cancel_token`; one callback, one owner). This file has NO `unsafe`; the decoder
-//! logic is safe Rust and every unit test runs it over fakes.
+//! Port of `PhotoReview.Imaging.LibRaw/LibRawDecoder.cs` (C# baseline d92d6aae, 502 lines): the full RAW decoder over the pinned LibRaw C API (`libraw.dll` 0.22.2, loaded at run time).
+//! [`LibRawDecoder`] serialises full decodes through the process-wide [`FullDecodeGate`] with memory admission via `memory_guard`; [`read_jpeg_thumbnail`] (embedded JPEG, NOT behind the gate) and pure golden-tested helpers sit beside it.
+//! Every native call goes through the [`LibRawApi`] / [`LibRawSession`] / [`ProcessedImage`] seams; production uses [`NativeLibRaw`] over `native`, which holds every `unsafe` of the LibRaw path. This file has NO `unsafe`.
 
 use std::ffi::OsStr;
 use std::fmt;
@@ -67,9 +54,9 @@ pub const LIBRAW_UNSUFFICIENT_MEMORY: i32 = -100_007;
 /// `ENOMEM`: LibRaw returns positive errno values from unpack/process for libc failures.
 pub const ERRNO_NO_MEMORY: i32 = 12;
 
-/// `LIBRAW_IMAGE_JPEG` (C# `LibRawNativeMethods.ImageJpeg`; W5-15a `native::IMAGE_JPEG`).
+/// `LIBRAW_IMAGE_JPEG` (C# `LibRawNativeMethods.ImageJpeg`; `native::IMAGE_JPEG`).
 pub const LIBRAW_IMAGE_JPEG: i32 = native::IMAGE_JPEG;
-/// `LIBRAW_IMAGE_BITMAP` (C# `LibRawNativeMethods.ImageBitmap`; W5-15a `native::IMAGE_BITMAP`).
+/// `LIBRAW_IMAGE_BITMAP` (C# `LibRawNativeMethods.ImageBitmap`; `native::IMAGE_BITMAP`).
 pub const LIBRAW_IMAGE_BITMAP: i32 = native::IMAGE_BITMAP;
 
 /// C# literal of every out-of-memory mapping (`InvalidOperationException`): native codes, managed OOM and the admission refusal.
@@ -118,7 +105,7 @@ pub trait ProcessedImage {
 /// exactly once, THEN releases whatever the session keeps alive for the native side (the [`SourceBytes`] of
 /// [`LibRawSession::open_buffer`], the boxed token of [`LibRawSession::set_progress_handler`]).
 pub trait LibRawSession {
-    /// C# `LibRawSetProgressHandler(raw, CancellationCallback, cancellationState.Pointer)`: W5-15a `set_cancel_token(cancel)`
+    /// C# `LibRawSetProgressHandler(raw, CancellationCallback, cancellationState.Pointer)`: `set_cancel_token(cancel)`
     /// installs its own callback (`progress_verdict`: `1` when canceled) over a box the handle keeps until after
     /// `libraw_close`. Fakes record the token so tests can prove it is the caller's (a clone shares the flag).
     fn set_progress_handler(&mut self, cancel: CancelToken);
@@ -129,7 +116,7 @@ pub trait LibRawSession {
     /// `libraw_set_no_auto_bright`.
     fn set_no_auto_bright(&mut self, value: i32);
     /// C# `LibRawNativeMethods.TrySetUseCameraWb(raw, outputColor, outputBps, noAutoBright)` (production overload: exact-version
-    /// gate + pinned layout, W5-15a). The three output settings are applied whatever the result.
+    /// gate + pinned layout). The three output settings are applied whatever the result.
     fn try_set_use_camera_wb(&mut self, output_color: i32, output_bps: i32, no_auto_bright: i32) -> bool;
     /// `libraw_open_wfile` with `path` as a NUL-terminated UTF-16 string. LibRaw error code, `0` = success.
     fn open_wfile(&mut self, path: &OsStr) -> i32;
@@ -163,7 +150,7 @@ pub trait LibRawSession {
     fn make_mem_thumb(&mut self) -> Result<Box<dyn ProcessedImage>, i32>;
 }
 
-/// The loaded library (W5-15a `native::NativeLibRaw`; fakes in tests). Process-wide and shareable.
+/// The loaded library (`native::NativeLibRaw`; fakes in tests). Process-wide and shareable.
 pub trait LibRawApi: Send + Sync {
     /// `libraw_init(0)`. `Err(InvalidOperation` [`INIT_FAILED_MESSAGE`]`)` when it returns null (C# `CreateHandle`); an
     /// unloadable library is `Err(DllNotFound | EntryPointNotFound)` (C# P/Invoke throws those, and they stay FALLBACKABLE,
@@ -217,7 +204,7 @@ impl LibRawProbe for SessionProbe<'_> {
     }
 }
 
-/// The resampled BGRA staging buffer handed to [`LibRawDecoder::hand_off`] (C# `RgbBgraResampler.BgraBuffer`, W5-17);
+/// The resampled BGRA staging buffer handed to [`LibRawDecoder::hand_off`] (C# `RgbBgraResampler.BgraBuffer`);
 /// tests use a fake.
 pub trait StagedPixels {
     /// C# `TakePixels()`: moves the `PixelBuffer` out exactly once (no copy); a second call is `Err(DecodeError::Disposed { .. })`.
@@ -244,7 +231,7 @@ pub type CoreOverride = Arc<
 pub struct LibRawDecoder {
     /// C# `_codec` (C-02, required): takes over the BGRA `PixelBuffer` without a copy.
     codec: Arc<dyn PlatformImageCodec>,
-    /// The loaded LibRaw (W5-15a in production).
+    /// The loaded LibRaw.
     api: Arc<dyn LibRawApi>,
     /// C# `_stageObserver`.
     stage_observer: Option<StageObserver>,
@@ -347,7 +334,7 @@ impl LibRawDecoder {
     /// 1. blank `request.path` => [`blank_argument_error`]`("request.Path")` (`InvalidArgument`);
     /// 2. `!request.apply_orientation` => `NotSupported` [`ORIENTATION_REQUIRED_MESSAGE`];
     /// 3. `cancel.check()` => `Canceled`;
-    /// 4. `self.gate.enter(request.priority, cancel)` (`GateError` -> `DecodeError` via W5-16a's `From`: `Busy` / `Canceled`);
+    /// 4. `self.gate.enter(request.priority, cancel)` (`GateError` -> `DecodeError` via the gate's `From`: `Busy` / `Canceled`);
     /// 5. `core_override` if set, else `Self::decode_core`, with the lease held; the lease is released on EVERY exit (`Drop`);
     /// 6. an `Err(DecodeError::OutOfMemory { .. })` from step 5 becomes `InvalidOperation` [`NOT_ENOUGH_MEMORY_MESSAGE`]
     ///    (C# `catch (OutOfMemoryException)`; no inner error in Rust). Every other error passes unchanged.
@@ -382,7 +369,7 @@ impl LibRawDecoder {
     /// C# `DecodeCore`: the native pipeline under the lease (contract semantics 3; stage order is pinned by tests):
     /// state -> init -> progress handler -> [`Self::configure_output`] (`configured`) -> open (buffer or file) -> `opened` ->
     /// [`Self::admit_decode`] -> unpack -> `unpacked` -> check -> process -> `processed` -> check -> make_mem_image -> drop the
-    /// session -> `handle-closed` -> bitmap checks -> fit -> resample (W5-17) -> drop the image -> [`Self::hand_off`].
+    /// session -> `handle-closed` -> bitmap checks -> fit -> resample -> drop the image -> [`Self::hand_off`].
     fn decode_core(
         &self,
         request: &DecodeRequest,
@@ -661,7 +648,7 @@ pub fn read_jpeg_thumbnail(api: &dyn LibRawApi, path: &str, cancel: &CancelToken
 }
 
 /// [`read_jpeg_thumbnail`] with a memory admission between the open and `unpack_thumb`, the first call that allocates the
-/// thumbnail (Rust-only hardening, SECURITY-REVIEW-2026-12-03 media-3; production uses this one). LibRaw's C API does not
+/// thumbnail (Rust-only hardening, production uses this one). LibRaw's C API does not
 /// report the thumbnail's declared length before unpacking, so the estimate is [`THUMBNAIL_PEAK_BYTES`], the peak of the
 /// largest thumbnail that is accepted. A refusal is `InvalidOperation` [`NOT_ENOUGH_MEMORY_MESSAGE`], like the full decode.
 pub fn read_jpeg_thumbnail_admitted(
@@ -865,8 +852,8 @@ pub fn validate_image_dimensions(width: i32, height: i32) -> Result<(), DecodeEr
     Ok(())
 }
 
-/// C# `IsSupportedBitmap`: `image_type == LIBRAW_IMAGE_BITMAP && width != 0 && height != 0 && colors in {1, 3}` (W5-17
-/// `is_supported_channel_count`) `&& bits == 8`.
+/// C# `IsSupportedBitmap`: `image_type == LIBRAW_IMAGE_BITMAP && width != 0 && height != 0 && colors in {1, 3}`
+/// (`is_supported_channel_count`) `&& bits == 8`.
 pub fn is_supported_bitmap(header: &ProcessedImageHeader) -> bool {
     header.image_type == LIBRAW_IMAGE_BITMAP
         && header.width != 0
@@ -1029,16 +1016,16 @@ pub fn is_blank_path(path: &OsStr) -> bool {
     path.to_str().is_some_and(|text| text.chars().all(char::is_whitespace))
 }
 
-// ------------------------------------------------------------------------------------------------ W5-17 hand-off glue
+// ------------------------------------------------------------------------------------------------ hand-off glue
 
-/// The W5-17 staging buffer is the production [`StagedPixels`]: `BgraBuffer::take_pixels` mapped through [`map_resample_error`].
+/// The staging buffer is the production [`StagedPixels`]: `BgraBuffer::take_pixels` mapped through [`map_resample_error`].
 impl StagedPixels for BgraBuffer {
     fn take_pixels(&mut self) -> Result<PixelBuffer, DecodeError> {
         BgraBuffer::take_pixels(self).map_err(map_resample_error)
     }
 }
 
-/// W5-17 `ResampleError` -> the error C# `Decode` lets out: `InvalidData(m)` => `InvalidData { m }`; `Canceled` => `Canceled`;
+/// `ResampleError` -> the error C# `Decode` lets out: `InvalidData(m)` => `InvalidData { m }`; `Canceled` => `Canceled`;
 /// `Overflow` => `Overflow { e.to_string() }`; `Disposed` => `Disposed { e.to_string() }`; `PixelBuffer(OutOfMemory { .. })` =>
 /// `OutOfMemory { e.to_string() }` (C# `OutOfMemoryException`, which `decode_with_cancel` step 6 turns into `InvalidOperation`
 /// [`NOT_ENOUGH_MEMORY_MESSAGE`]); any other `PixelBuffer(_)` => `InvalidArgument { e.to_string() }`
@@ -1062,10 +1049,10 @@ pub fn map_resample_error(error: ResampleError) -> DecodeError {
     }
 }
 
-// ------------------------------------------------------------------------------------------------ production seams (W5-15a)
+// ------------------------------------------------------------------------------------------------ production seams
 
-/// Production [`LibRawApi`] over W5-15a `native` (W5-15a contract "Downstream": the adapter is owned HERE). Name clash:
-/// W5-15a's `struct native::LibRawApi` (the fn-pointer table) vs this file's `trait LibRawApi`; always write `native::...`
+/// Production [`LibRawApi`] over `native`. Name clash:
+/// `struct native::LibRawApi` (the fn-pointer table) vs this file's `trait LibRawApi`; always write `native::...`
 /// qualified. The composition root builds `LibRawDecoder::new(codec, Arc::new(NativeLibRaw), memory_probe)`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NativeLibRaw;
@@ -1118,7 +1105,7 @@ pub fn map_native_error(error: &native::NativeError) -> DecodeError {
 /// boxed as `NativeImage`). Drop = the handle's drop (`libraw_close`, then the token box and the buffer).
 struct NativeSession {
     handle: native::LibRawHandle<'static>,
-    /// Test-only version gate for `try_set_use_camera_wb` (P-399): defaults to `availability::is_exact_pinned_version`, so a
+    /// Test-only version gate for `try_set_use_camera_wb`: defaults to `availability::is_exact_pinned_version`, so a
     /// test can force the "runtime is not the pinned 0.22.2" branch on the one real DLL.
     #[cfg(any(test, feature = "test-support"))]
     version_gate: fn() -> bool,
@@ -1133,7 +1120,7 @@ impl NativeSession {
         }
     }
 
-    /// Test-only (P-399): replaces the pinned-version gate of `try_set_use_camera_wb`.
+    /// Test-only: replaces the pinned-version gate of `try_set_use_camera_wb`.
     #[cfg(any(test, feature = "test-support"))]
     fn with_version_gate(mut self, gate: fn() -> bool) -> Self {
         self.version_gate = gate;
@@ -1144,7 +1131,7 @@ impl NativeSession {
 #[cfg(any(test, feature = "test-support"))]
 impl NativeLibRaw {
     /// Like [`LibRawApi::init`] but with the pinned-version gate of `try_set_use_camera_wb` replaced by `gate`
-    /// (test-only, P-399: lets one real DLL exercise the "version not pinned" result).
+    /// (test-only: lets one real DLL exercise the "version not pinned" result).
     pub fn init_with_version_gate(&self, gate: fn() -> bool) -> Result<Box<dyn LibRawSession>, DecodeError> {
         match native::LibRawHandle::init(0) {
             Ok(handle) => Ok(Box::new(NativeSession::new(handle).with_version_gate(gate))),
