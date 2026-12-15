@@ -420,7 +420,7 @@ fn feed_preload_controller_forwards_every_method() {
 
 #[test]
 fn catalog_feed_publishes_only_when_the_structural_version_changes() {
-    // new: A12 keeps preload snapshot identity stable until a structural catalog change.
+    // new: the composition keeps the preload snapshot identity stable until a structural catalog change.
     let feed = CatalogFeed::new();
     let mut catalog = ReviewCatalog::new();
     let entries = feed.entries_fn();

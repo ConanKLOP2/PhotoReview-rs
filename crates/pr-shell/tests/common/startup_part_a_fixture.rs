@@ -1,4 +1,4 @@
-//! W8-17e part A: a hidden native window with all data in MainEnv's TempRoot.
+//! A hidden native window with all data in MainEnv's TempRoot.
 use crate::support::main_env::MainEnv;
 use pr_app::{
     services::viewport_size_source::ViewportSizeSource, windowing::placement_store::JsonWindowPlacementStore,

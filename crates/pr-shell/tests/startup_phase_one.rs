@@ -1,4 +1,4 @@
-//! W8-17d hidden-dispatcher failure paths. Full run-loop tests wait for 17e.
+//! Hidden-dispatcher failure paths.
 #![cfg(windows)]
 #[path = "common/startup_fixture.rs"]
 mod startup_fixture;
@@ -30,7 +30,7 @@ fn phase_one_failure_in_the_graph_builder_calls_done_once_with_err() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn phase_one_a_panicking_graph_builder_is_reported_once_without_leaking_state() {
-    // New: R2-F-04, guarded startup must not unwind out of the dispatcher.
+    // New: guarded startup must not unwind out of the dispatcher.
     on_ui(|| {
         let options = ShellStartupOptions {
             graph_builder: Some(Box::new(|_| panic!("graph panicked"))),

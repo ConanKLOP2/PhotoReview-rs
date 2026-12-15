@@ -1,4 +1,4 @@
-//! Slice S0 of unit W8-20b (`contracts/W8-20b.md`): the guard of the PARITY row to test map (`common/ui_parity_table.rs`). PURE: no window; once ported, none of its tests is ignored. It reads `docs/PARITY.md`
+//! The guard of the PARITY row to test map (`common/ui_parity_table.rs`). PURE: no window; once ported, none of its tests is ignored. It reads `docs/PARITY.md`
 //! and the test sources of the repository through `pr_test_support::golden::repo_root()` (the one allowed way to find the repo; AGENTS.md "Tests").
 //!
 //! The guards check inventory coverage and source declarations; desktop evidence remains a separate gate.
@@ -12,7 +12,7 @@ use ui_parity_table::{Gate, PARITY_ROWS};
 
 /// Every `K-nn`, `C-nn`, `W-nn` id found in the first column of the tables of sections 1, 2 and 4 of `docs/PARITY.md` (the lines `| K-01 | Next image...`), plus `K-43`, has exactly one row in
 /// [`PARITY_ROWS`]; the message lists the missing ids. Rows of other sections (`S-*`, `F-*`, `P-*`, `I-*`, `X-*`) are ignored. Ids of the status table (top of the file) are NOT collected: the
-/// inventory sections are the authority, because `C-01` also names a pixel-buffer status row there (the NO-WPF numbering collides with the inventory, D-W8B6-49).
+/// inventory sections are the authority, because `C-01` also names a pixel-buffer status row there (the NO-WPF numbering collides with the inventory).
 #[test]
 fn every_parity_row_of_sections_1_2_and_4_has_a_map_entry() {
     let inventory = inventory_ids();

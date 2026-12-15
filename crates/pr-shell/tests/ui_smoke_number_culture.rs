@@ -1,5 +1,5 @@
-//! P-489: the production start publishes the ambient number culture (C# `CultureInfo.CurrentCulture`) before anything formats a number. NEW tests (C# has no twin: the CLR
-//! sets the culture itself). Whole shell through `ui_smoke_fixture::UiSmokeRun`; each test runs in its own child process, because the culture is process-global.
+//! The production start publishes the ambient number culture (C# `CultureInfo.CurrentCulture`) before anything formats a number. New tests (no C# twin: the CLR sets the culture itself).
+//! Whole shell through `ui_smoke_fixture::UiSmokeRun`; each test runs in its own child process, because the culture is process-global.
 //!
 //! Native: every test is `#[ignore = "native: needs desktop"]` (a window, WARP, a message loop).
 #![cfg(windows)]
@@ -19,7 +19,7 @@ use ui_smoke_fixture::{SmokeConfig, UiSmokeRun, isolated_test};
 #[test]
 #[ignore = "native: needs desktop"]
 fn startup_publishes_the_windows_user_number_culture() {
-    // new: no C# twin (P-489)
+    // new: no C# twin
     let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     isolated_test("startup_publishes_the_windows_user_number_culture", || {
         let run = UiSmokeRun::start(SmokeConfig {
@@ -37,7 +37,7 @@ fn startup_publishes_the_windows_user_number_culture() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn startup_number_culture_reaches_the_displayed_text() {
-    // new: no C# twin (P-489)
+    // new: no C# twin
     let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     isolated_test("startup_number_culture_reaches_the_displayed_text", || {
         let run = UiSmokeRun::start(SmokeConfig {

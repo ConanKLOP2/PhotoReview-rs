@@ -1,16 +1,6 @@
-//! UI review capture of the MAIN WINDOW of the whole shell (AGENTS.md "UI changes and UI review"): screenshots plus a geometry audit.
-//!
-//! The `ui_review_main_*` tests are `#[ignore = "native: needs desktop"]` and return at once unless `UI_REVIEW_OUT` names a folder. They never fail on a visual defect: a defect is written to
-//! `<out>/main/violations.json` as `[{shot, rule, detail}]` and what could not be done to `<out>/main/manifest.json` (`notPossible`). Pictures go to `<out>/main/<surface>__<theme>__<lang>__<scale>__<size>.png`.
-//!
-//! How: the real shell on the rig of `ui_smoke_fixture` (temp data root, isolated config, WARP, no activation). The window is shown without activation by the shell, parked far outside
-//! every monitor, resized to a client size in DIP with `ui_driver::set_window_client_size_for_dpi`, and photographed by reading back the frame the window's own render surface drew
-//! (`D2dRenderSurface::arm_frame_capture`, test support). The picture is the client area only (no title bar or frame). Themes go through
-//! `pr_platform_win::appearance::apply_and_save` (the Settings combo path), languages through `Localizer::set_current`, scales 150 / 200 % through a synthetic `WM_DPICHANGED`
-//! (`ui_driver::send_dpi_changed`: the shell lays out and renders at the new scale while the OS keeps 96 dpi). Geometry is read from the overlay (`MainWindowOverlay`): every visible element must
-//! lie inside the client area.
-//! Why not `PrintWindow`: DWM does not compose a parked window, so it answered an OLDER frame (or a blank one) and a picture lagged behind its file name. `capture_shows_the_current_scene`
-//! (runs without `UI_REVIEW_OUT`, in `native-nightly.yml`) checks the pixels of alternating themes and sizes.
+//! UI review capture of the MAIN WINDOW of the whole shell: screenshots plus a geometry audit, on the `ui_smoke_fixture` rig with the window parked off-screen.
+//! The tests are `#[ignore = "native: needs desktop"]` and return at once unless `UI_REVIEW_OUT` names a folder; defects go to `<out>/main/violations.json`, gaps to `manifest.json`.
+//! Pictures are read back from the window's own render surface, not `PrintWindow` (DWM answers an older frame for a parked window).
 //! Run: `UI_REVIEW_OUT=<dir> cargo test -p pr-shell --locked --test ui_review_main_shots -- --include-ignored --test-threads=1`.
 #![cfg(windows)]
 #![allow(clippy::too_many_lines, clippy::type_complexity)]

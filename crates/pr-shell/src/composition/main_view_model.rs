@@ -1,12 +1,6 @@
-//! Port of `PhotoReview.App.Shared/Composition/MainViewModelCompositionRoot.cs` (98 lines, C# baseline `7eaee2a2`) and of the registration
-//! `services.AddTransient<MainViewModel>(sp => MainViewModelCompositionRoot.Create(sp))` (`SharedServiceRegistration.cs` line 228). Unit W8-09b. Contract: `contracts/W8-09b.md`.
-//!
-//! One call builds ONE complete `MainViewModel` with everything C# wired by hand: a FRESH catalog, generation clock, viewer and compare view model (registrations 43 to 46 are
-//! `AddTransient`), the SHARED singletons of [`SharedServices`], and the host's UI-thread services. The C# trick "VM <-> sink cycle by null-initialisation" (`MainViewModel? vm = null`
-//! captured by the sink callbacks and by `ForwardingFolderSink`) is gone: the Rust coordinators take their sink PER CALL and the presenter's sink reaches the view model through the
-//! `PresentationBridge` (08a), so the order is simply viewer, bridge, sink, presenter, coordinators, view model.
-//!
-//! UI thread only: the result is `!Send`. The result is NOT wrapped: the shell wraps it as `SharedViewModel = Rc<RefCell<MainViewModel>>` (`graph::build_shared_view_model`).
+//! Port of `PhotoReview.App.Shared/Composition/MainViewModelCompositionRoot.cs` (98 lines, C# baseline `7eaee2a2`) and of the `AddTransient<MainViewModel>` registration (`SharedServiceRegistration.cs` line 228).
+//! One call builds ONE complete `MainViewModel`: a FRESH catalog, generation clock, viewer and compare view model, the SHARED singletons of [`SharedServices`], and the host's UI-thread services. The C# "VM <-> sink cycle by
+//! null-initialisation" is gone: coordinators take their sink PER CALL and the presenter's sink reaches the view model through the `PresentationBridge`. UI thread only: the result is `!Send` and NOT wrapped (`graph::build_shared_view_model` wraps it).
 
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -25,9 +19,8 @@ use pr_imaging::preload::scheduler::{EntriesSnapshotFn, RunHandle, SnapshotVersi
 
 use super::registry::{RegistryError, SharedServices};
 
-/// What the HOST registers for the view model (C# `IUiScheduler`, `IDialogService`, `IFolderPicker`, `IClipboardService`, `IPresentationSinkFactory`, `IPresentationObserver`,
-/// and the optional `IPreloadController` override). All required except the two `Option`s, which are the C# `GetService` (optional) calls: a host that gives no folder picker
-/// gets a view model without the Move-to/Copy-to picker; a host that gives a preload controller replaces the real scheduler entirely (AR02a step 5: the real one is NEVER created).
+/// What the HOST registers for the view model (C# `IUiScheduler`, `IDialogService`, `IFolderPicker`, `IClipboardService`, `IPresentationSinkFactory`, `IPresentationObserver`, the optional `IPreloadController` override). All required except the two `Option`s:
+/// a host that gives no folder picker gets a view model without the Move-to/Copy-to picker; a host that gives a preload controller replaces the real scheduler entirely (the real one is NEVER created).
 pub struct MainViewModelHost {
     /// C# `IUiScheduler` (`GetRequiredService`): `ImagePresenterDeps::ui_scheduler`, the file-action gate's scheduler. The shell dispatcher.
     pub ui_scheduler: Arc<dyn UiScheduler>,
@@ -56,10 +49,8 @@ impl std::fmt::Debug for MainViewModelHost {
     }
 }
 
-/// The catalog entries the preload scheduler reads, published by the UI thread (decision D-W8B6-155, prerequisite amendment A12). C# gave the scheduler the closure
-/// `() => catalog.EntriesSnapshot()` over the one shared catalog object. In Rust the `ReviewCatalog` is owned by value by `MainViewModel` and is `!Sync`, while the scheduler's
-/// `EntriesSnapshotFn` / `SnapshotVersionFn` must be `Send + Sync`; so the closures read this feed instead, and the view model side publishes into it ([`CatalogFeed::publish_if_changed`])
-/// right before every preload kick (the hook `IPreloadController::catalog_changed`, amendment A12). Cloning shares the cell.
+/// The catalog entries the preload scheduler reads, published by the UI thread. The `ReviewCatalog` is owned by value by `MainViewModel` and is `!Sync`, while the scheduler's `EntriesSnapshotFn` / `SnapshotVersionFn`
+/// must be `Send + Sync`; so the closures read this feed and the view model publishes into it ([`CatalogFeed::publish_if_changed`]) right before every preload kick. Cloning shares the cell.
 #[derive(Clone)]
 pub struct CatalogFeed {
     state: Arc<Mutex<FeedState>>,
@@ -68,7 +59,7 @@ pub struct CatalogFeed {
 struct FeedState {
     /// `ReviewCatalog::structural_version` of the published list; `-1` before the first publication.
     version: i32,
-    /// The published list; the `Arc` identity is stable until the version changes (the scheduler's whole-folder estimate cache keys on it, W4-07a).
+    /// The published list; the `Arc` identity is stable until the version changes (the scheduler's whole-folder estimate cache keys on it).
     entries: Arc<[CatalogEntry]>,
 }
 
@@ -131,7 +122,7 @@ impl Default for CatalogFeed {
 }
 
 /// The production `IPreloadController` (C# `PreloadControllerAdapter(() => preloadScheduler)` over the real `PreloadScheduler`), plus the feed. Every method forwards to the
-/// adapter; amendment A12 publishes the current catalog through `catalog_changed` immediately before each preload kick.
+/// adapter; the current catalog is published through `catalog_changed` immediately before each preload kick.
 /// `dispose` disposes the scheduler (the main window calls it at close).
 pub struct FeedPreloadController {
     scheduler: Arc<pr_imaging::preload::scheduler::PreloadScheduler>,
@@ -193,28 +184,9 @@ impl IPreloadController for FeedPreloadController {
     }
 }
 
-/// C# `MainViewModelCompositionRoot.Create(sp)`, in this order:
-///
-/// 1. `catalog = ReviewCatalog::new()` then `catalog.bind_to_current_thread()` (ADR 0005: the catalog is bound to the thread that builds it, the UI thread); `clock =
-///    Arc::new(GenerationClock::default())`; `viewer = ViewerHandle::new(ViewerState::new())`; `bridge = PresentationBridge::new(viewer.clone())`; `settings = SettingsSource::new(
-///    services.settings_store())`; `texts = Arc::new(LocalizedTexts)`; `format = Arc::new(LocalizedFormat::new())`; `inbox = CompletionInbox::new(host.wake.clone())`.
-/// 2. The preload controller: `host.preload_controller` when `Some` (no feed, no scheduler); else `feed = CatalogFeed::new()`, `scheduler = (services.preload_scheduler_factory())(
-///    feed.entries_fn(), feed.version_fn())?` and `Arc::new(FeedPreloadController::new(scheduler, feed))`.
-/// 3. The sink: `host.sink_factory.create(MainViewModelSinkCallbacks { set_current_image: forwards to bridge.on_set_current_image, set_status_text: bridge.on_set_status_text,
-///    apply_initial_view_mode: bridge.apply_initial_view(viewport_size_source().viewport_size(), &settings_store().current()), on_presented: host.observer.on_presented(path),
-///    take_viewer_zoom_change: bridge.take_viewer_zoom_change })` (the C# `ApplyInitialView` static is `PresentationBridge::apply_initial_view`, already ported by 08a).
-/// 4. `ImagePresenter::new(ImagePresenterDeps { clock, preview_service, thumbnail_cache, preload, hasher: file_hash_service, metrics, session_store: Some(..), session_writer: Some(..),
-///    sink, file_system: Some(..), on_presented_hook: None, ui_scheduler: Some(host.ui_scheduler), busy_retry_delay: None, runner: Some(host.runner), stat_worker: Some(thread_priority::navigation_stat_worker()), wake,
-///    indicator_delay: None }, CompareViewModel::new(&format_context))`.
-/// 5. `FolderLoadCoordinator::new(FolderLoadDeps { clock, explorer_order, file_system, session_store, settings_store, session_writer: Some(..), latest_explorer:
-///    Some(explorer_snapshot()), worker: Arc::new(MainWorkerPort::new(runner, inbox.clone(), MainEvent::FolderLoad)), log, perf: None })`.
-/// 6. `FileActionController::new(FileActionDeps { clock, file_actions: Some(Arc::new(FileActionServiceExecutor::new(file_action_service()))), undo_service: Some(undo_service()),
-///    dialog_service: Some(..), preload_controller, natural_comparer, get_settings: closure over `settings`, file_system: Some(..), remember_folder: Some(closure over
-///    `remember_move_copy_folder(&settings, &*log, ..)`), worker: MainWorkerPort(.., MainEvent::FileAction), texts, log })`; `DuplicateCleanupController::new(DuplicateCleanupDeps {..})`
-///    with `worker: MainWorkerPort(.., MainEvent::Duplicate)`; `FileActionGate::new(host.ui_scheduler)`; `SiblingFolderNavigator::new(clock, file_system, Some(raw_support_enabled),
-///    Some(webp_heic_support_enabled))`.
-/// 7. `MainViewModel::new(MainViewModelDeps { .. })` with `reset_caches_action: None` (the C# root did not pass `resetCachesAction`) and `external_editor: None`.
-///
+/// C# `MainViewModelCompositionRoot.Create(sp)`, in this order: (1) catalog bound to the current (UI) thread (ADR 0005), generation clock, viewer, bridge, settings, texts, format, inbox; (2) the preload controller:
+/// `host.preload_controller` when `Some` (no feed, no scheduler), else a `CatalogFeed` + `services.preload_scheduler_factory()` wrapped in `FeedPreloadController`; (3) the sink via `host.sink_factory.create(..)` forwarding to the bridge;
+/// (4) `ImagePresenter`; (5) `FolderLoadCoordinator`; (6) `FileActionController`, `DuplicateCleanupController`, `FileActionGate`, `SiblingFolderNavigator`; (7) `MainViewModel::new` with `reset_caches_action: None` (the C# root did not pass it) and `external_editor: None`.
 /// The `Err` is a `RegistryError` of a lazily built service (preview service, thumbnail cache, session writer, file hash service, scheduler).
 pub fn create_main_view_model(
     services: &SharedServices,

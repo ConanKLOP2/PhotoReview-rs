@@ -1,4 +1,4 @@
-//! Q6 (X-startup-instance): the production half of the "owner does not answer" hand-off, which the pure decision table
+//! The production half of the "owner does not answer" hand-off, which the pure decision table
 //! (`pr_app` `startup_instance`) and the gate half (`startup_instance::a_second_scope_is_refused_and_forwards_to_the_owner`) leave open.
 //! New test, no C# twin (C# `ShellStartup` shows the box through `IDialogService.ShowMessage`; no C# test drives it).
 //!

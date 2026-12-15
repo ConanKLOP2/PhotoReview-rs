@@ -1,11 +1,5 @@
-//! The PRODUCTION `SecondaryWindowDialogs` (plan edge P-43: the unplanned W8-18w, folded into W8-17c). Contract: `contracts/W8-17c.md`.
-//!
-//! C# source: the dialog-building bodies of `Win32SecondaryWindowPort` (baseline `d92d6aae`, `Dialogs/Native/Win32SecondaryWindowPort.cs`: `ShowSettings` 90-115,
-//! `ShowRecovery` 123-160, `TryReadRecoveryEntries` 163-175, `ShowBenchmark` 181-228, `ShowActionProfiles` 234-239, `ShowDiagnostics` 241-252, `ShowSkippedFiles`
-//! 254-258, `ShowBatchReview` 260-264, `PromptCustomZoom` 266-270) and the `BenchmarkDialogSeams` record (21-27). The routing, the open list, the nested modal run and
-//! `dispose` are `pr_platform_win::dialogs::secondary_window_port` (W8-18o); this type only builds each dialog from the services and says how to read its result.
-//! The external editor windows (P-488) are the bodies of the same C# file at baseline `6b14662f`: `ShowSettings` (`ShowExternalEditors`), `ShowExternalEditors`,
-//! `PromptAddExternalEditor` (file picker, then `TextPromptDialog`) and `PromptDefaultExternalEditor` (`ListDialog` over a choice list).
+//! The PRODUCTION `SecondaryWindowDialogs`. C# source: the dialog-building bodies of `Win32SecondaryWindowPort` (baseline `d92d6aae`, `Dialogs/Native/Win32SecondaryWindowPort.cs`) and the `BenchmarkDialogSeams` record (21-27); the external editor windows are the bodies of the same file at baseline `6b14662f`.
+//! The routing, the open list, the nested modal run and `dispose` are `pr_platform_win::dialogs::secondary_window_port`; this type only builds each dialog from the services and says how to read its result.
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -63,7 +57,7 @@ use pr_platform_win::dialogs::{
 use pr_platform_win::win32::structs::Hwnd;
 
 /// The services the C# port asked its `IServiceProvider` for with `GetService<T>()` (an absent one is `None`, exactly the C# `null` return) and
-/// `GetRequiredService<T>()` (fields that are not `Option`). Built from the shared graph (W8-09b registry) by W8-17e and handed to
+/// `GetRequiredService<T>()` (fields that are not `Option`). Built from the shared graph and handed to
 /// [`ProductionSecondaryWindowDialogs::new`]; the settings of the current UI language are read through `localization` at use time.
 pub struct DialogServices {
     /// `GetService<SettingsStore>()`: `None` = Settings opens nothing (`settings` answers `None`).
@@ -176,7 +170,7 @@ impl std::fmt::Debug for DialogFactorySeams {
     }
 }
 
-/// The production implementation of `SecondaryWindowDialogs` (D-W8B5-413). UI thread only (`Rc`).
+/// The production implementation of `SecondaryWindowDialogs`. UI thread only (`Rc`).
 pub struct ProductionSecondaryWindowDialogs {
     services: Rc<DialogServices>,
     host: DialogHostParts,
@@ -198,10 +192,7 @@ impl ProductionSecondaryWindowDialogs {
 }
 
 impl ProductionSecondaryWindowDialogs {
-    /// C# `ShowSettings` 97-115 up to the
-    /// C# SettingsDialog constructor: absent store returns None; constructs `SettingsDialogArgs` from the shared services.
-    /// SettingsPresenterOptions { store, localization, update_checker, shell_integration, executable_path, .. }, decoder_factory, options: SettingsDialogOptions {
-    /// files, warnings, target, show_action_profiles, show_external_editors, version, .. }, chrome }`; `finish(_)` = `dialog.saved()`.
+    /// C# `ShowSettings` 97-115: an absent store returns None; constructs the `SettingsDialogArgs` from the shared services; `finish(_)` = `dialog.saved()`.
     fn prepare_settings(
         &self,
         target: SettingsTarget,
@@ -246,7 +237,7 @@ impl ProductionSecondaryWindowDialogs {
                 Some(PreparedDialog::new(native, Box::new(move |_| dialog.saved())))
             }
             Err(error) => {
-                // Forced (review L5): the user pressed the gear and sees nothing, so the trace must exist even while logging is off
+                // Forced : the user pressed the gear and sees nothing, so the trace must exist even while logging is off
                 // (C#: the exception of `new SettingsDialog(..)` reached the dispatcher handler, which logs forced).
                 pr_app::misc::app_log::AppLog::global().error_forced("Settings dialog could not be created", &error);
                 None
@@ -352,7 +343,7 @@ impl SecondaryWindowDialogs for ProductionSecondaryWindowDialogs {
         let entries = try_read_recovery_entries(
             || journal.read_pending_and_failed_operations(),
             &*self.host.log,
-            // C# `_warnings ?? TaskDialogWarningSink.Instance` (P-492): production gives no sink and the user is still told.
+            // C# `_warnings ?? TaskDialogWarningSink.Instance`: production gives no sink and the user is still told.
             &|title, message| {
                 self.seams
                     .warnings

@@ -1,15 +1,6 @@
-//! Port of `PhotoReview.App.Shared/Composition/DecoderProviders.cs` (84 lines) and `LibRawPreviewFallback.cs` (16),
-//! C# baseline `d92d6aae`. Contract: `contracts/W8-09a.md`.
-//!
-//! The explicit list of decoder providers (AR01: no reflection). The list order is the registration order of the C#:
-//! optional Wpf slot, `WicDirect`, `TurboJpeg` (only if its probe says available), `LibRaw` (same). Providers are LAZY: building
-//! the list constructs no decoder; each closure builds a new decoder when `DefaultImageDecoderFactory` calls it.
-//!
-//! C# probes (`TurboJpegAvailability.Probe`, `LibRawAvailability.Probe`) are `out string? reason` delegates; here a [`ProbeFn`]
-//! returns a [`ProbeResult`]. The loggers `AppLog.ErrorForced` / `AppLog.Info` are the [`CompositionLog`] seam.
-//!
-//! Layering: this pure module may name `pr_platform_win::wic::decoder::WicDirectDecoder` (`pr-app` depends on `pr-platform-win`,
-//! D-W8B1-1); it never uses the `windows` crate or `unsafe`.
+//! Port of `PhotoReview.App.Shared/Composition/DecoderProviders.cs` (84 lines) and `LibRawPreviewFallback.cs` (16), C# baseline `d92d6aae`.
+//! The explicit list of decoder providers (no reflection), in the C# registration order: optional Wpf slot, `WicDirect`, `TurboJpeg` and `LibRaw` (the last two only if their probe says available).
+//! Providers are LAZY: each closure builds a new decoder when `DefaultImageDecoderFactory` calls it. Pure: no `windows` crate or `unsafe`.
 use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
@@ -138,7 +129,7 @@ impl CompositionLog for AppLogCompositionLog {
 /// Rust decoders take their native seams by constructor, so the host (W8-09b / `ShellCompositionRoot`) supplies them once.
 #[derive(Clone)]
 pub struct DecoderDeps {
-    /// Q-R29 C-2 seam: shared with every decoder built here (INV-8: shared-read opens).
+    /// Seam shared with every decoder built here (INV-8: shared-read opens).
     pub source_reader: Arc<dyn SourceReader>,
     /// C-02 platform codec every decoder hands its pixels to.
     pub codec: Arc<dyn PlatformImageCodec>,
@@ -177,16 +168,8 @@ pub fn create_decoder_providers(
     )
 }
 
-/// C# internal `Create(..., libRawProbe, turboJpegProbe, logForcedError, logInfo)`. In this order:
-/// 1. `wpf_decoder` is `Some` => push `(Wpf, wpf_decoder)`;
-/// 2. push `(WicDirect, || WicDirectDecoder::new(codec, Some(source_reader), memory_info))`;
-/// 3. call `probes.turbojpeg` ONCE: available => push `(TurboJpeg, || TurboJpegDecoder::native(codec, fine_scaler, memory_info,
-///    turbojpeg_texts))`; else `log.error_forced("TurboJPEG decoder backend is not available and will not be registered: {reason}",
-///    ProbeFailure(reason or "TurboJPEG probe failed."))` (a `None` reason prints as an empty string in the message, like C#);
-/// 4. call `probes.libraw` ONCE: available => push `(LibRaw, || LibRawDecoder::new(codec, libraw_api, memory_info))`; else if
-///    `is_libraw_needed` is `None` or returns true => `log.error_forced("LibRaw decoder backend is not available and will not be
-///    registered: {reason}", ProbeFailure(reason or "LibRaw probe failed."))`; else `log.info("LibRaw decoder backend is not
-///    available (RAW support is off, so it is not needed): {reason}")`. `is_libraw_needed` is called only on the unavailable path.
+/// C# internal `Create(..., libRawProbe, turboJpegProbe, logForcedError, logInfo)`. Order: Wpf (if given), `WicDirect`, then `TurboJpeg` and `LibRaw`, each probed ONCE and pushed only when available.
+/// An unavailable backend is logged with `log.error_forced` (a `None` reason prints as an empty string, like C#); for LibRaw `log.info` instead when `is_libraw_needed` returns false (called only on the unavailable path).
 pub fn create_decoder_providers_with(
     deps: &DecoderDeps,
     wpf_decoder: Option<DecoderProvider>,
@@ -299,12 +282,8 @@ impl LibRawPreviewFallback {
 }
 
 impl RawPreviewFallback for LibRawPreviewFallback {
-    /// `format != Orf` => `DecodeError::NotSupported { message: "LibRaw thumbnail fallback is not enabled for {format:?}.",
-    /// user_text: None, inner_hresult: None }` BEFORE the path is looked at or opened (the message carries the C# enum name:
-    /// `Cr2`, `Unknown`, ...; `RawFormat`'s derived `Debug` prints exactly these). `Orf` =>
-    /// `pr_libraw::decoder::read_jpeg_thumbnail_admitted(&*self.api, path, &CancelToken::none(), &*self.memory_info)`
-    /// unchanged (a blank path is its `InvalidArgument`, a missing file its LibRaw `InvalidData`, no headroom for the
-    /// thumbnail its `InvalidOperation`). The trait carries no cancel token (the RAW decoder is not cancellable, as in C#).
+    /// `format != Orf` => `DecodeError::NotSupported` ("LibRaw thumbnail fallback is not enabled for {format:?}.") BEFORE the path is opened; `Orf` =>
+    /// `pr_libraw::decoder::read_jpeg_thumbnail_admitted(..)` unchanged. The trait carries no cancel token (the RAW decoder is not cancellable, as in C#).
     fn read_jpeg_thumbnail(&self, path: &str, format: RawFormat) -> Result<Vec<u8>, DecodeError> {
         if format != RawFormat::Orf {
             return Err(DecodeError::NotSupported {

@@ -1,4 +1,4 @@
-//! Port of ShellProcessTests.cs::ShellProcess (W8-20a); always launches the real application.
+//! Port of ShellProcessTests.cs::ShellProcess; always launches the real application.
 #![allow(dead_code)] // The startup and exe test binaries use different parts of this fixture.
 use pr_platform_win::ui_driver;
 use pr_test_support::TempRoot;

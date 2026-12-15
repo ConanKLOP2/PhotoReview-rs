@@ -1,4 +1,4 @@
-//! W8-17d bounded UI-thread fixture; extended by 17e for the full window/run chain.
+//! Bounded UI-thread startup fixture, also used for the full window/run chain.
 use pr_app::startup::{forwarded_open::ForwardedOpenRouter, launch::ShellLaunch};
 use pr_core::abstractions::NullLog;
 use pr_platform_win::host::{message_loop::MessageLoop, ui_dispatcher::Win32UiDispatcher};

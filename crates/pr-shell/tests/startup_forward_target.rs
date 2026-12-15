@@ -41,7 +41,7 @@ fn assert_gone(target: &MainWindowForwardTarget) {
 
 #[test]
 fn forward_target_without_a_window_is_closing_and_fails_the_other_calls() {
-    // new: W8-17e missing-window contract, no C# twin.
+    // new: missing-window contract, no C# twin.
     let slot = Rc::new(RefCell::new(None));
     let target = MainWindowForwardTarget::new(Rc::downgrade(&slot));
     assert_gone(&target);
@@ -90,7 +90,7 @@ fn activate_destroyed_window_returns_window_destroyed_message() {
         startup_part_a_fixture::with_window(|main, slot, _dialog| {
             let target = MainWindowForwardTarget::new(Rc::downgrade(slot));
             main.dispose();
-            // C# `ShellMainWindow.Dispose()` (7eaee2a2, lines 421-445) does not set `IsClosingOrClosed` (only `OnClosing`/`OnClosed` do, and Dispose
+            // C# `ShellMainWindow.Dispose()` does not set `IsClosingOrClosed` (only `OnClosing`/`OnClosed` do, and Dispose
             // unsubscribes `Closed`): a window disposed without closing is still "not closing", and `Activate` then fails (WindowGone).
             assert!(!target.is_closing_or_closed());
             assert_eq!(

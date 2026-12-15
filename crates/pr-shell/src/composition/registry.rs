@@ -1,14 +1,6 @@
-//! Port of `PhotoReview.App.Shared/Composition/SharedServiceRegistration.cs` (243 lines, C# baseline `d92d6aae`) minus the transient view-model block (that is
-//! `main_view_model`), and of `PhotoReview.App/Composition/AppHost.cs` (24 lines, folded in: `AppHost.BuildServices(overrides)` is `graph::production_graph_builder_with(GraphOverrides)`).
-//! Unit W8-09b. Contract: `contracts/W8-09b.md`.
-//!
-//! There is no DI container (plan section 09, P-38): [`SharedServices`] is a cheap handle (`Arc`) with ONE accessor per C# `AddSingleton` of `AddPhotoReviewShared`. Each accessor
-//! builds its service on FIRST CALL and caches it (C# singletons are lazy; start-up cost and the order of settings reads depend on that, decision D-W8B6-154): nothing is built by
-//! [`SharedServices::build`]. The handle is `Clone + Send + Sync` because workers use it (the early decode resolves the preview service on a worker; the decoder factory and the caches
-//! are used by preload threads). The transient C# registrations (`ViewerState`, `CompareViewModel`, `ReviewCatalog`, `GenerationClock`, `MainViewModel`) are NOT here: they are `!Send`
-//! or per-view-model and live in `main_view_model::create_main_view_model`.
-//!
-//! The golden `shell-composition-registrations` (indices 12 to 47) lists the C# registrations this module maps; the test `shared_registrations_are_all_mapped` pins the map.
+//! Port of `PhotoReview.App.Shared/Composition/SharedServiceRegistration.cs` (243 lines, C# baseline `d92d6aae`) minus the transient view-model block (`main_view_model`), and of `PhotoReview.App/Composition/AppHost.cs` (folded in: `graph::production_graph_builder_with`).
+//! No DI container: [`SharedServices`] is a cheap `Clone + Send + Sync` handle (`Arc`) with ONE accessor per C# `AddSingleton`. Each accessor builds its service on FIRST CALL and caches it (C# singletons are lazy; start-up cost and the order of settings reads depend on that): nothing is built by [`SharedServices::build`].
+//! The transient C# registrations (`ViewerState`, `CompareViewModel`, `ReviewCatalog`, `GenerationClock`, `MainViewModel`) are `!Send` or per-view-model and live in `main_view_model::create_main_view_model`; the test `shared_registrations_are_all_mapped` pins the map.
 use std::error::Error;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -42,13 +34,12 @@ use super::contracts::SharedServiceOptions;
 use super::decoders::DecoderDeps;
 use super::platform::PlatformServices;
 
-/// The Rust form of C# `AppHost.BuildServices(Action<IServiceCollection> overrides)` for ONE decoder-related override the integration tests use (`ShellStalePreviewTests`
-/// decorates the `IImageDecoderFactory`): receives the factory the registry built and returns the one to share.
+/// The Rust form of C# `AppHost.BuildServices(Action<IServiceCollection> overrides)` for ONE decoder-related override the integration tests use: receives the factory the registry built and returns the one to share.
 pub type DecoderFactoryWrapper =
     Arc<dyn Fn(Arc<dyn ImageDecoderFactory>) -> Arc<dyn ImageDecoderFactory> + Send + Sync>;
 
 /// C# `Func<Func<CatalogEntry[]>, Func<int>, PreloadScheduler>` (registration 42): `(entries snapshot, structural version)` -> a NEW scheduler built from the settings read NOW
-/// (worker count, memory load limit, preload window, `full_folder_ram_threshold = preview_service.capacity_bytes()`), RV-I13.
+/// (worker count, memory load limit, preload window, `full_folder_ram_threshold = preview_service.capacity_bytes()`).
 pub type PreloadSchedulerFactory =
     Arc<dyn Fn(EntriesSnapshotFn, SnapshotVersionFn) -> Result<Arc<PreloadScheduler>, RegistryError> + Send + Sync>;
 
@@ -75,19 +66,19 @@ impl Error for RegistryError {}
 pub struct SharedServiceInputs {
     /// C# `SharedServiceOptions` (09a): the platform codec, the optional Wpf provider (`None` on the Win32 host, NE-8) and the reserved thumbnail decoder.
     pub options: SharedServiceOptions,
-    /// C# `IAppPaths`: `AppPaths::from_environment()` in production (R0002: `%LOCALAPPDATA%\PhotoReviewRs`, `PHOTOREVIEW_RS_DATA_ROOT`); a test passes a temp-root `AppPaths::new(..)`.
+    /// C# `IAppPaths`: `AppPaths::from_environment()` in production (`%LOCALAPPDATA%\PhotoReviewRs`, `PHOTOREVIEW_RS_DATA_ROOT`); a test passes a temp-root `AppPaths::new(..)`.
     pub paths: AppPaths,
     /// C# `ILog`: the process log (`GlobalLog`) in production.
     pub log: Arc<dyn Log>,
     /// C# `IClock`: `SystemClock` in production.
     pub clock: Arc<dyn Clock>,
-    /// C# `ISourceReader` (Q-R29 C-2): `PhysicalSourceReader` in production; only the benchmark CLI replaces it.
+    /// C# `ISourceReader`: `PhysicalSourceReader` in production; only the benchmark CLI replaces it.
     pub source_reader: Arc<dyn SourceReader>,
     /// The OS seams.
     pub platform: PlatformServices,
     /// Test seam: wraps the registry's `IImageDecoderFactory` (`GraphOverrides::decoder_wrapper`). `None` = the factory as built.
     pub decoder_wrapper: Option<DecoderFactoryWrapper>,
-    /// C# `IMoveOverride` (AR02a step 6): `None` in production = files are moved for real; `Some` reaches `FileActionService` and `UndoService` through `into_move_override`.
+    /// C# `IMoveOverride`: `None` in production = files are moved for real; `Some` reaches `FileActionService` and `UndoService` through `into_move_override`.
     pub move_override: Option<Arc<dyn IMoveOverride>>,
 }
 
@@ -181,7 +172,7 @@ struct Inner {
     preload_scheduler_factory: OnceLock<PreloadSchedulerFactory>,
 }
 
-/// `<directory of the running exe>\Languages` (C# `AppContext.BaseDirectory\Languages`). When `current_exe` fails (review L8) the directory of `argv[0]` is used and a warning is
+/// `<directory of the running exe>\Languages` (C# `AppContext.BaseDirectory\Languages`). When `current_exe` fails the directory of `argv[0]` is used and a warning is
 /// logged; with neither, the relative `Languages` is kept (the shipped catalogs then fall back to the built-in English).
 pub fn shipped_languages_dir(
     current_exe: std::io::Result<std::path::PathBuf>,
@@ -249,14 +240,14 @@ impl SharedServices {
         }
     }
 
-    // ---- 1. core abstractions (golden 12 to 16) ----
+    // ---- 1. core abstractions ----
 
-    /// Registration 12 `IAppPaths`: the value of `inputs.paths`.
+    /// `IAppPaths`: the value of `inputs.paths`.
     pub fn paths(&self) -> &AppPaths {
         &self.inner.inputs.paths
     }
 
-    /// Registration 13 `IFileSystem`: `CountingFileSystem::new(Arc::new(PhysicalFileSystem), counter)` where `counter` is a `StatCounter` closure calling `metrics().record_stat()` (the
+    /// `IFileSystem`: `CountingFileSystem::new(Arc::new(PhysicalFileSystem), counter)` where `counter` is a `StatCounter` closure calling `metrics().record_stat()` (the
     /// C# `CountingFileSystem(new PhysicalFileSystem(), ReviewMetrics)`: metadata queries are counted for the diagnostics and benchmark reports).
     pub fn file_system(&self) -> Arc<dyn FileSystem> {
         Arc::clone(self.inner.file_system.get_or_init(|| {
@@ -271,25 +262,25 @@ impl SharedServices {
         }))
     }
 
-    /// Registration 14 `ISourceReader`: `inputs.source_reader`.
+    /// `ISourceReader`: `inputs.source_reader`.
     pub fn source_reader(&self) -> Arc<dyn SourceReader> {
         Arc::clone(&self.inner.inputs.source_reader)
     }
 
-    /// Registration 15 `IClock`: `inputs.clock`.
+    /// `IClock`: `inputs.clock`.
     pub fn clock(&self) -> Arc<dyn Clock> {
         Arc::clone(&self.inner.inputs.clock)
     }
 
-    /// Registration 16 `ILog`: `inputs.log` (the process-wide instance: the registry NEVER owns the log's life, as the C# comment of AR02c explains).
+    /// `ILog`: `inputs.log` (the process-wide instance: the registry NEVER owns the log's life).
     pub fn log(&self) -> Arc<dyn Log> {
         Arc::clone(&self.inner.inputs.log)
     }
 
-    // ---- 2. settings and session (golden 17 to 20) ----
+    // ---- 2. settings and session ----
 
-    /// Registration 17 `SettingsStore`: `SettingsStore::new(paths.clone(), file_system(), log(), clock(), Arc::new(LocalizedTexts))` `.with_startup_error_callback(AppLog::error_forced adapter)`
-    /// `.with_key_name_validator(key_names())` (AR11a). `current()` is the defaults until the start-up calls `load`.
+    /// `SettingsStore`: `SettingsStore::new(paths.clone(), file_system(), log(), clock(), Arc::new(LocalizedTexts))` `.with_startup_error_callback(AppLog::error_forced adapter)`
+    /// `.with_key_name_validator(key_names())`. `current()` is the defaults until the start-up calls `load`.
     pub fn settings_store(&self) -> Arc<SettingsStore> {
         Arc::clone(self.inner.settings_store.get_or_init(|| {
             Arc::new(
@@ -308,7 +299,7 @@ impl SharedServices {
         }))
     }
 
-    /// Registration 34 `IKeyNameValidator`: `Arc::new(pr_app::services::shortcut_key_name::KeyIdNameValidator)`.
+    /// `IKeyNameValidator`: `Arc::new(pr_app::services::shortcut_key_name::KeyIdNameValidator)`.
     pub fn key_names(&self) -> Arc<dyn KeyNameValidator> {
         Arc::clone(
             self.inner
@@ -317,7 +308,7 @@ impl SharedServices {
         )
     }
 
-    /// Registration 18 `SessionStore`: `SessionStore::new(paths(), file_system(), Some(counter))` `.with_log(log())` where `counter` is a `SessionWriteCounter` closure calling
+    /// `SessionStore`: `SessionStore::new(paths(), file_system(), Some(counter))` `.with_log(log())` where `counter` is a `SessionWriteCounter` closure calling
     /// `metrics().record_session_write()`. Starts the sweep thread of the store (its own contract).
     pub fn session_store(&self) -> Arc<SessionStore> {
         Arc::clone(self.inner.session_store.get_or_init(|| {
@@ -328,7 +319,7 @@ impl SharedServices {
         }))
     }
 
-    /// Registration 19 `SessionWriter`: `SessionWriter::new(session_store(), Some(log()), None, None)`; `Err` only for an invalid debounce (impossible with the defaults).
+    /// `SessionWriter`: `SessionWriter::new(session_store(), Some(log()), None, None)`; `Err` only for an invalid debounce (impossible with the defaults).
     pub fn session_writer(&self) -> Result<Arc<SessionWriter>, RegistryError> {
         self.inner.session_writer.get_or_try_init(|| {
             SessionWriter::new(self.session_store(), Some(self.log()), None, None)
@@ -340,7 +331,7 @@ impl SharedServices {
         })
     }
 
-    /// Registration 20 `LocalizationService`: `Arc::new(Mutex::new(LocalizationService::new(Arc::new(PhysicalFileSystem), LocalizationPaths { shipped_dir, user_languages_dir },
+    /// `LocalizationService`: `Arc::new(Mutex::new(LocalizationService::new(Arc::new(PhysicalFileSystem), LocalizationPaths { shipped_dir, user_languages_dir },
     /// platform().installed_ui_culture.clone(), platform().cultures.clone(), log())))` over a PLAIN file system on purpose (catalog reads must not count in the read budgets, ADR 0006).
     /// `shipped_dir` = `<directory of the running exe>\Languages` (C# `AppContext.BaseDirectory\Languages`), `user_languages_dir` = `<directory of paths().config_file>\Languages`.
     pub fn localization(&self) -> SharedLocalization {
@@ -367,11 +358,9 @@ impl SharedServices {
         }))
     }
 
-    // ---- 3. journal and file actions (golden 21 to 25) ----
+    // ---- 3. journal and file actions ----
 
-    /// Registration 21 `OperationJournal`: `OperationJournal::with_options(paths(), file_system(), clock(), OperationJournalOptions { durability: Some(closure reading
-    /// settings_store().current().journal_durability at EVERY write), live_operations: Some(live_operations()), compaction_files: Some(Arc::new(PhysicalJournalCompactionFiles)),
-    /// log: Some(log()), texts: Some(Arc::new(LocalizedTexts)), ..Default::default() })`.
+    /// `OperationJournal::with_options(..)` with `durability` read from `settings_store().current().journal_durability` at EVERY write, `live_operations`, `compaction_files: PhysicalJournalCompactionFiles`, log and texts.
     pub fn journal(&self) -> Arc<OperationJournal> {
         Arc::clone(self.inner.journal.get_or_init(|| {
             let store = self.settings_store();
@@ -387,7 +376,7 @@ impl SharedServices {
                     )),
                     log: Some(self.log()),
                     texts: Some(Arc::new(super::texts::LocalizedTexts)),
-                    // P-331: the startup reconcile asks the bin before it confirms a Recycle whose source is gone.
+                    // The startup reconcile asks the bin before it confirms a Recycle whose source is gone.
                     recycle_bin: Some(self.recycle_bin()),
                     ..Default::default()
                 },
@@ -395,7 +384,7 @@ impl SharedServices {
         }))
     }
 
-    /// Registration 24 `FileActionService`: `FileActionService::new(journal(), file_system(), clock(), recycle_bin())` `.with_texts(LocalizedTexts)` and, when `inputs.move_override` is
+    /// `FileActionService`: `FileActionService::new(journal(), file_system(), clock(), recycle_bin())` `.with_texts(LocalizedTexts)` and, when `inputs.move_override` is
     /// `Some`, `.with_move_override(into_move_override(over))`.
     pub fn file_action_service(&self) -> Arc<FileActionService> {
         Arc::clone(self.inner.file_action_service.get_or_init(|| {
@@ -409,7 +398,7 @@ impl SharedServices {
         }))
     }
 
-    /// Registration 25 `UndoService`: `UndoService::new(journal(), file_system(), recycle_bin(), Arc::new(LocalizedTexts))` `.with_gate(file_action_service())` (INV-4: one gate for file
+    /// `UndoService`: `UndoService::new(journal(), file_system(), recycle_bin(), Arc::new(LocalizedTexts))` `.with_gate(file_action_service())` (INV-4: one gate for file
     /// actions and undo) and the same move override; wrapped as `Arc<Mutex<UndoService>>` (the shape of `MainViewModelDeps::undo_service` and `FileActionDeps::undo_service`).
     pub fn undo_service(&self) -> Arc<Mutex<UndoService>> {
         Arc::clone(self.inner.undo_service.get_or_init(|| {
@@ -427,8 +416,8 @@ impl SharedServices {
         }))
     }
 
-    /// Registration 22 `RecoveryRetryService`: `factories::create_recovery_retry_service(journal(), file_system(), clock(), recycle_bin(), settings_store(), Arc::new(LocalizedTexts),
-    /// Some(file_action_service() as the FileActionGate))` (RV-C08: the retry shares the app's INV-4 gate).
+    /// `RecoveryRetryService`: `factories::create_recovery_retry_service(journal(), file_system(), clock(), recycle_bin(), settings_store(), Arc::new(LocalizedTexts),
+    /// Some(file_action_service() as the FileActionGate))` (the retry shares the app's INV-4 gate).
     pub fn recovery_retry(&self) -> Arc<RecoveryRetryService> {
         Arc::clone(self.inner.recovery_retry.get_or_init(|| {
             Arc::new(super::factories::create_recovery_retry_service(
@@ -443,7 +432,7 @@ impl SharedServices {
         }))
     }
 
-    /// Registration 23 `FileHashService`: `FileHashService::with_seams(source_bytes_policy()?.cache().cloned(), file_system(), source_reader(), Arc::new(LocalizedTexts))` `.with_sha256(CngSha256Provider)`;
+    /// `FileHashService`: `FileHashService::with_seams(source_bytes_policy()?.cache().cloned(), file_system(), source_reader(), Arc::new(LocalizedTexts))` `.with_sha256(CngSha256Provider)`;
     /// `Err` for `InvalidCapacity` (impossible) and for a `source_bytes_policy` error.
     pub fn file_hash_service(&self) -> Result<Arc<FileHashService>, RegistryError> {
         self.inner.file_hash_service.get_or_try_init(|| {
@@ -464,14 +453,14 @@ impl SharedServices {
         })
     }
 
-    // ---- 4. diagnostics (golden 26, 27) ----
+    // ---- 4. diagnostics ----
 
-    /// Registration 26 `ReviewMetrics`: `Arc::new(ReviewMetrics::new())`.
+    /// `ReviewMetrics`: `Arc::new(ReviewMetrics::new())`.
     pub fn metrics(&self) -> Arc<ReviewMetrics> {
         Arc::clone(self.inner.metrics.get_or_init(|| Arc::new(ReviewMetrics::new())))
     }
 
-    /// Registration 27 `LatestExplorerSnapshot`: `Arc::new(LatestExplorerSnapshot::new())`.
+    /// `LatestExplorerSnapshot`: `Arc::new(LatestExplorerSnapshot::new())`.
     pub fn explorer_snapshot(&self) -> Arc<LatestExplorerSnapshot> {
         Arc::clone(
             self.inner
@@ -480,39 +469,39 @@ impl SharedServices {
         )
     }
 
-    // ---- 5. platform services (golden 28 to 33, 35, 36) ----
+    // ---- 5. platform services ----
 
-    /// Registration 28 `IExplorerOrderProvider`: `platform().explorer_order`.
+    /// `IExplorerOrderProvider`: `platform().explorer_order`.
     pub fn explorer_order(&self) -> Arc<dyn ExplorerOrderProvider> {
         Arc::clone(&self.inner.inputs.platform.explorer_order)
     }
 
-    /// Registration 29 `IRecycleBin`: `platform().recycle_bin`.
+    /// `IRecycleBin`: `platform().recycle_bin`.
     pub fn recycle_bin(&self) -> Arc<dyn RecycleBin> {
         Arc::clone(&self.inner.inputs.platform.recycle_bin)
     }
 
-    /// Registration 30 `ILiveOperationRegistry`: `platform().live_operations`.
+    /// `ILiveOperationRegistry`: `platform().live_operations`.
     pub fn live_operations(&self) -> Arc<dyn LiveOperationRegistry> {
         Arc::clone(&self.inner.inputs.platform.live_operations)
     }
 
-    /// Registration 31 `IMemoryProbe`: `platform().memory_probe`.
+    /// `IMemoryProbe`: `platform().memory_probe`.
     pub fn memory_probe(&self) -> Arc<dyn MemoryProbe> {
         Arc::clone(&self.inner.inputs.platform.memory_probe)
     }
 
-    /// Registration 32 `INaturalComparer`: `platform().natural_comparer`.
+    /// `INaturalComparer`: `platform().natural_comparer`.
     pub fn natural_comparer(&self) -> Arc<dyn NaturalComparer> {
         Arc::clone(&self.inner.inputs.platform.natural_comparer)
     }
 
-    /// Registration 33 `IDisplayClock`: `platform().display_clock`.
+    /// `IDisplayClock`: `platform().display_clock`.
     pub fn display_clock(&self) -> Arc<dyn DisplayClock> {
         Arc::clone(&self.inner.inputs.platform.display_clock)
     }
 
-    /// Registration 35 `ViewportSizeSource`: `Arc::new(ViewportSizeSource::new())` (`viewport_size()` is `(0, 0)` until the window installs its accessor).
+    /// `ViewportSizeSource`: `Arc::new(ViewportSizeSource::new())` (`viewport_size()` is `(0, 0)` until the window installs its accessor).
     pub fn viewport_size_source(&self) -> Arc<ViewportSizeSource> {
         Arc::clone(
             self.inner
@@ -533,9 +522,9 @@ impl SharedServices {
         })
     }
 
-    // ---- 6. imaging and decoding (golden 37 to 42) ----
+    // ---- 6. imaging and decoding ----
 
-    /// The `DecoderDeps` of 09a: `{ source_reader(), codec: options.codec, memory_info: platform().memory_info, libraw_api: platform().libraw_api, fine_scaler: platform().fine_scaler,
+    /// The `DecoderDeps`: `{ source_reader(), codec: options.codec, memory_info: platform().memory_info, libraw_api: platform().libraw_api, fine_scaler: platform().fine_scaler,
     /// turbojpeg_texts: Arc::new(LocalizedTexts) }`.
     pub fn decoder_deps(&self) -> DecoderDeps {
         DecoderDeps {
@@ -548,13 +537,8 @@ impl SharedServices {
         }
     }
 
-    /// Registration 37 `IImageDecoderFactory`, then `inputs.decoder_wrapper` when `Some`. `wpf = options.wpf_fallback_decoder.as_ref().map(|provider| provider())` is evaluated ONCE here
-    /// (C# `wpfDecoder?.Invoke()`; production passes `None`), `codecs = Arc::new(|| pr_platform_win::wic::availability::current().clone())`. Built from
-    /// `factories::create_webp_heic_decoder(&deps, wpf, Some(log()), Some(metrics()))`,
-    /// `decoders::create_decoder_providers(&deps, options.wpf_fallback_decoder.clone(), Some(is_libraw_needed))` with `is_libraw_needed = settings.raw_support_enabled ||
-    /// settings.decoder_backend == Some(DecoderBackend::LibRaw)` read at call time, and `DefaultImageDecoderFactory::new(providers, DecoderFactoryOptions { log, metrics,
-    /// decoder_decorator: Some(|_backend, standard| FormatRoutingDecoder::new(WebpHeicRoutingDecoder::new(standard, webp_heic, enabled, codecs, texts, Some(log)),
-    /// factories::create_raw_decoder(standard, source_bytes_policy()?.cache().cloned(), &deps), || settings.raw_support_enabled, texts)), wpf_decoder_factory: options.wpf_fallback_decoder })`.
+    /// `IImageDecoderFactory`, then `inputs.decoder_wrapper` when `Some`. `wpf` is evaluated ONCE here (production passes `None`); the provider list, the WebP/HEIC routing and the RAW decoder come from `decoders` and `factories`;
+    /// `is_libraw_needed` = `raw_support_enabled || decoder_backend == Some(DecoderBackend::LibRaw)` read at call time.
     /// Resolving it builds `source_bytes_policy`, which reads the settings: call it only after they are loaded.
     pub fn decoder_factory(&self) -> Result<Arc<dyn ImageDecoderFactory>, RegistryError> {
         self.inner.decoder_factory.get_or_try_init(|| {
@@ -628,8 +612,7 @@ impl SharedServices {
         })
     }
 
-    /// Registration 38 `ThumbnailCache`: `ThumbnailCache::new(ThumbnailCacheServices { platform_codec: options.codec, cache_image_reader: platform().cache_image_reader,
-    /// embedded_backend: platform().embedded_thumbnails, fs: file_system() }, ThumbnailCacheOptions { disk_directory: paths().thumbnail_cache_dir, log: log(), clock: clock(), ..new(dir) })`.
+    /// `ThumbnailCache` over the platform codec, cache image reader, embedded backend and file system, with the thumbnail cache directory of `paths()`.
     pub fn thumbnail_cache(&self) -> Result<Arc<ThumbnailCache>, RegistryError> {
         self.inner.thumbnail_cache.get_or_try_init(|| {
             let services = pr_imaging::cache::thumbnails::ThumbnailCacheServices {
@@ -656,10 +639,8 @@ impl SharedServices {
         })
     }
 
-    /// Registration 39 `SourceBytesCachePolicy`: reads `settings_store().current()`. `use_source_bytes_cache == false` -> `SourceBytesCachePolicy::new(None)`. Else
-    /// `bytes = ram_budget::source_bytes_for_percent(s.source_bytes_capacity_bytes, s.image_cache_ram_percent, physical_memory_bytes(), PreloadWindow::from_settings(&s))`;
-    /// `bytes <= 0` -> `log().warn("Source-bytes cache disabled: the RAM cache share leaves no room beyond the preview preload window.")` and `new(None)`; else
-    /// `SourceBytesCache::new(bytes, physical_memory_bytes(), Some(source_reader()))` `.with_texts(LocalizedTexts)`.
+    /// `SourceBytesCachePolicy` from `settings_store().current()`: `use_source_bytes_cache == false` -> `new(None)`; a RAM share that leaves `bytes <= 0` -> `log().warn("Source-bytes cache disabled: the RAM cache share leaves no room beyond the preview preload window.")`
+    /// and `new(None)`; else a `SourceBytesCache` of `bytes`.
     pub fn source_bytes_policy(&self) -> Result<Arc<SourceBytesCachePolicy>, RegistryError> {
         self.inner.source_bytes_policy.get_or_try_init(|| {
             let settings = self.settings_store().current();
@@ -676,9 +657,8 @@ impl SharedServices {
         })
     }
 
-    /// Registration 40 `PreviewStateContext`: `PreviewStateContext::new()` whose three closures are replaced by the ones of registration 41 (`is_original_loading_mode` = loading mode is
-    /// `Original`, `target_decode_box` = `viewport_size_source().target_decode_box()`, `current_backend` = the settings backend). Cloning shares the closures. The closures are
-    /// installed the first time `preview_service()` runs (C# `PreviewImageService` factory), so a test that reads the context before it sees the C# defaults.
+    /// `PreviewStateContext::new()` whose three closures (loading mode is `Original`, `target_decode_box` of the viewport source, the settings backend) are replaced by the ones of `preview_service()`. Cloning shares the closures.
+    /// They are installed the first time `preview_service()` runs (C# `PreviewImageService` factory), so a test that reads the context before it sees the C# defaults.
     pub fn preview_state(&self) -> PreviewStateContext {
         self.inner
             .preview_state
@@ -687,13 +667,8 @@ impl SharedServices {
             .unwrap_or_else(PreviewStateContext::new)
     }
 
-    /// Registration 41 `PreviewImageService`: `PreviewImageService::new(PreviewServiceConfig { metrics: metrics(), is_original_loading_mode, target_decode_box, platform_codec: options.codec,
-    /// payload_codec: platform().payload_codec, capacity_bytes: s.image_cache_capacity_bytes, disk_cache_directory: Some(paths().preview_cache_dir), decoder_factory:
-    /// Some(decoder_factory()?), current_backend, log: Some(log()), source_bytes_cache: source_bytes_policy()?.cache().cloned(), cache_ram_percent: Some(s.image_cache_ram_percent),
-    /// preload_window: Some(PreloadWindow::from_settings(&s)), source_reader: Some(source_reader()), raw_full_decoder: libraw available ? Some(LibRawDecoder::new(codec, libraw_api,
-    /// memory_info)) : None, is_raw_full_decode_enabled: raw_support_enabled && raw_full_decode == OnZoom (live), physical_memory_bytes: physical_memory_bytes(), file_system:
-    /// Some(file_system()), clock: Some(clock()), spawner: Some(PriorityThreadSpawner), ..PreviewServiceConfig::new(..) })` with `s = settings_store().current()` read ONCE (the capacity, percent and window apply after a restart,
-    /// Q-AR6/Q-R19). Resolving it reads the settings: call it only after they are loaded.
+    /// `PreviewImageService::new(PreviewServiceConfig {..})` over the codecs, caches and settings, with `s = settings_store().current()` read ONCE (the capacity, percent and window apply after a restart); the RAW full decoder exists only when LibRaw is available,
+    /// and `is_raw_full_decode_enabled` is live (`raw_support_enabled && raw_full_decode == OnZoom`). Resolving it reads the settings: call it only after they are loaded.
     pub fn preview_service(&self) -> Result<Arc<PreviewImageService>, RegistryError> {
         self.inner.preview_service.get_or_try_init(|| {
             let settings = self.settings_store().current();
@@ -763,10 +738,8 @@ impl SharedServices {
         })
     }
 
-    /// Registration 42: the scheduler factory (see [`PreloadSchedulerFactory`]). Each call builds `PreloadScheduler::with_thresholds(preview_service()?, metrics(), entries, memory_probe(),
-    /// ThresholdOptions { full_folder_ram_threshold_bytes: preview_service.capacity_bytes(), memory_load_limit: s.preload_memory_load_limit, worker_count_override:
-    /// Some(s.preload_worker_count), window: Some(PreloadWindow::from_settings(&s)) }, PreloadSchedulerDeps { log: Some(log()), prefetch_source_bytes: policy.cache().map(|c|
-    /// factories::create_source_prefetch(c, webp_heic_enabled, codecs)), snapshot_version: Some(version), ..Default::default() })` with `s` read at THAT call.
+    /// The scheduler factory (see [`PreloadSchedulerFactory`]). Each call builds `PreloadScheduler::with_thresholds(..)` from the preview service, metrics, memory probe and `s = settings_store().current()` read at THAT call
+    /// (`full_folder_ram_threshold_bytes` = `preview_service.capacity_bytes()`), with the source-bytes prefetch of `factories::create_source_prefetch` when the policy has a cache.
     pub fn preload_scheduler_factory(&self) -> PreloadSchedulerFactory {
         Arc::clone(self.inner.preload_scheduler_factory.get_or_init(|| {
             // Inner caches this factory: a strong capture would retain the entire graph forever.

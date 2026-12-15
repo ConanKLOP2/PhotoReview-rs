@@ -1,6 +1,6 @@
 #![cfg(windows)]
 
-//! Row `X-composition-texts-adapters`: gaps left by `composition_adapters.rs` and `w8_texts_killers.rs`.
+//! Gaps left by `composition_adapters.rs` and `w8_texts_killers.rs`.
 //! New Rust tests (the C# container had no adapter twin): `LocalizedFormat::to_local_time` properties, successful `LazyPrewarmPreviews` image
 //! forwarding, and `LazyDecoderFactory` laziness plus forwarding. The registry-`Err` branches are NOT reachable here.
 
@@ -131,7 +131,7 @@ impl ImageDecoderFactory for RecordingForward {
 
 #[test]
 fn lazy_decoder_factory_builds_nothing_until_the_first_call_then_forwards_both_methods() {
-    // new: adapters.rs `LazyDecoderFactory::{create,is_registered,resolve}` success path (D-W8B6-154).
+    // new: adapters.rs `LazyDecoderFactory::{create,is_registered,resolve}` success path.
     let recording = Arc::new(RecordingFactory::default());
     let wrapped = Arc::clone(&recording);
     let resolutions = Arc::new(AtomicUsize::new(0));

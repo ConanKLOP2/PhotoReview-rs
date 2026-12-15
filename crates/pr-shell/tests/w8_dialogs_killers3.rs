@@ -81,7 +81,6 @@ fn factory() -> ProductionSecondaryWindowDialogs {
 
 #[test]
 fn factory_debug_keeps_each_service_type_name() {
-    // secondary_dialogs.rs:92,122,143,166,179: replace Debug::fmt with Ok(Default).
     assert_eq!(format!("{:?}", services()), "DialogServices { .. }");
     assert_eq!(
         format!("{:?}", host(Rc::new(Clip(RefCell::new(vec![]))))),
@@ -100,7 +99,6 @@ fn factory_debug_keeps_each_service_type_name() {
 
 #[test]
 fn prepared_results_preserve_actions_and_accept_only_ok() {
-    // secondary_dialogs.rs:328,337,383,386: None replacement and == -> !=.
     // C#: Win32SecondaryWindowPort.ShowActionProfiles / ShowBatchReview.
     let factory = factory();
     for id in [0, 1, 2, -1] {
@@ -113,7 +111,6 @@ fn prepared_results_preserve_actions_and_accept_only_ok() {
 
 #[test]
 fn optional_services_and_windowless_builders_keep_their_contract() {
-    // secondary_dialogs.rs:201,242,295,343,371,391: Option return replacements.
     // C#: Win32SecondaryWindowPort builder bodies; no modal is entered.
     let factory = factory();
     assert!(
@@ -135,7 +132,6 @@ fn optional_services_and_windowless_builders_keep_their_contract() {
 fn recovery_follow_up_preserves_error_precedence_and_stale_count() {
     use pr_app::presenters::recovery_window::RecoveryDismissResult;
     use pr_platform_win::dialogs::recovery::dismiss::{DismissFollowUp, follow_up};
-    // recovery/dismiss.rs:26-38: return replacement / delete ! / skipped count replacement.
     // C#: RecoveryDialog.Dismiss.
     for has_window in [false, true] {
         let error = RecoveryDismissResult {
@@ -161,7 +157,6 @@ fn recovery_follow_up_preserves_error_precedence_and_stale_count() {
 fn recovery_retry_notice_close_precedes_recheck() {
     use pr_app::presenters::recovery_window::RecoveryRetryNotice;
     use pr_platform_win::dialogs::recovery::restore::{AfterNotice, after_notice, cursor_id};
-    // recovery/restore.rs:59,70: return replacement and branch deletion.
     // C#: RecoveryDialog.RetryAsync / SetBusy.
     for (close_window, recheck, expected) in [
         (true, true, AfterNotice::Close),
@@ -188,7 +183,6 @@ fn recovery_retry_notice_close_precedes_recheck() {
 fn recovery_selection_carries_identity_and_top_index_has_exclusive_upper_bound() {
     use pr_platform_win::dialogs::recovery::list::{carried_selection, top_index_to_restore};
     use std::collections::HashSet;
-    // recovery/list.rs:76-89: return replacement, > / < boundaries and && -> ||.
     // C#: RecoveryDialog.RefreshEntries.
     let selected = HashSet::from(["removed".to_owned(), "keep".to_owned()]);
     let visible = ["new", "keep", "other", "keep"].map(str::to_owned);
@@ -214,7 +208,6 @@ fn provided_store_and_journal_build_unshown_dialogs() {
     use pr_core::file_actions::journal::OperationJournal;
     use pr_core::settings::store::SettingsStore;
     use pr_test_support::{FakeClock, TempRoot};
-    // secondary_dialogs.rs:201,242: replace factory result with None.
     // C#: Win32SecondaryWindowPort.ShowSettings / ShowRecovery.
     let root = TempRoot::new("cx-dlgs-services");
     let paths = AppPaths::new(root.path(), Some(root.path().to_str().unwrap()), true);
@@ -252,7 +245,6 @@ fn provided_store_and_journal_build_unshown_dialogs() {
 fn benchmark_sort_toggles_only_the_current_ascending_column() {
     use pr_platform_win::dialogs::benchmark::state::{compare_f64_dotnet, next_sort};
     use std::cmp::Ordering;
-    // benchmark/state.rs:139-145,197: constant return / == -> != / && -> ||.
     // C#: BenchmarkDialog.CompareRows / SortBy.
     for current_column in [0, 1, 4] {
         for direction in [0, 1, 2] {
@@ -319,7 +311,6 @@ mod router_rename {
 
     #[test]
     fn router_rename_forwards_supported_and_cancels_unsupported() {
-        // secondary_window_port.rs:554,571,651: Option replacements / supports false.
         // C#: SecondaryWindowRouter.Pick / Supports / PromptRename.
         let request = RenamePromptRequest {
             initial_name: "input".into(),

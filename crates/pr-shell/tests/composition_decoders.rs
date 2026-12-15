@@ -1,4 +1,4 @@
-//! Tests for `pr_shell::composition::decoders` (contract W8-09a). Port of `DecoderProvidersTests` and
+//! Tests for `pr_shell::composition::decoders`. Port of `DecoderProvidersTests` and
 //! `LibRawPreviewFallbackTests` (C# baseline d92d6aae, `tests/PhotoReview.App.Tests/Composition/`).
 //!
 //! Nothing here loads `libraw.dll` / `turbojpeg.dll`: the probes are closures and the `LibRawApi` is a fake whose `init`
@@ -270,7 +270,7 @@ fn providers_are_listed_in_registration_order_with_the_wpf_slot_first() {
     assert_eq!(backends(&wic_only), [DecoderBackend::WicDirect]);
 }
 
-// New test: T1, the providers are lazy (a counting Wpf closure must not run while building the list).
+// New test: the providers are lazy (a counting Wpf closure must not run while building the list).
 #[test]
 fn building_the_list_constructs_no_decoder() {
     let built = Arc::new(AtomicUsize::new(0));
@@ -296,7 +296,7 @@ fn building_the_list_constructs_no_decoder() {
     assert_eq!(built.load(Ordering::SeqCst), 0);
 }
 
-// New test: T2.
+// New test.
 #[test]
 fn each_probe_is_called_once() {
     let libraw_calls = Arc::new(AtomicUsize::new(0));
@@ -500,7 +500,7 @@ impl LibRawSession for OpenOnlySession {
     }
 }
 
-// New (SECURITY-REVIEW-2026-12-03 media-3): the composed fallback admits memory before the thumbnail is unpacked.
+// New: the composed fallback admits memory before the thumbnail is unpacked.
 #[test]
 fn read_jpeg_thumbnail_orf_without_headroom_is_refused_before_unpacking() {
     let fallback = LibRawPreviewFallback::new(

@@ -40,7 +40,7 @@ fn no_window_commands(vm: &MainWindowOverlayViewModel) {
 
 #[test]
 fn overlay_vm_commands_without_a_window_do_not_panic() {
-    // new: W8-17e missing-window contract, no C# twin.
+    // new: missing-window contract, no C# twin.
     let env = MainEnv::new();
     let view_model = Rc::new(RefCell::new(env.vm));
     let slot = Rc::new(RefCell::new(None));
@@ -59,7 +59,7 @@ fn overlay_vm_commands_without_a_window_do_not_panic() {
 
 #[test]
 fn overlay_vm_reads_while_a_modal_command_holds_the_view_model_return_the_last_values() {
-    // new: exe walkthrough 2026-10-29 (no C# twin). A modal command runs inside `update_view_model` with the view model borrowed mutably; its nested
+    // new: no C# twin. A modal command runs inside `update_view_model` with the view model borrowed mutably; its nested
     // message loop runs the overlay's posted refresh, which reads the model and the settings. Before the fix both reads panicked with "already mutably borrowed".
     let env = MainEnv::new();
     let view_model = Rc::new(RefCell::new(env.vm));
@@ -74,7 +74,7 @@ fn overlay_vm_reads_while_a_modal_command_holds_the_view_model_return_the_last_v
 
 #[test]
 fn overlay_vm_writes_while_a_modal_command_holds_the_view_model_are_applied_afterwards() {
-    // new: exe walkthrough 2 2026-10-29 (no C# twin). Apply in Settings changes the language and the settings of the main window behind the modal dialog:
+    // new: no C# twin. Apply in Settings changes the language and the settings of the main window behind the modal dialog:
     // the overlay's posted refresh used to panic with "already borrowed" (app.log `Unhandled panic`) and the main window kept the old text.
     let env = MainEnv::new();
     let view_model = Rc::new(RefCell::new(env.vm));
@@ -103,7 +103,7 @@ fn overlay_vm_writes_while_a_modal_command_holds_the_view_model_are_applied_afte
 #[test]
 #[ignore = "native: needs desktop; hidden MainWindow"]
 fn overlay_vm_read_only_dialogs_allow_a_shared_view_model_borrow() {
-    // C# ViewModelOverlayCommands: four read-only dialogs; D-W8B6-27 shared-borrow guard.
+    // C# ViewModelOverlayCommands: four read-only dialogs.
     on_ui(|| {
         startup_part_a_fixture::with_window(|main, slot, dialog| {
             let vm = MainWindowOverlayViewModel::new(main.view_model().clone(), slot, Arc::new(NullLog));
@@ -124,7 +124,7 @@ fn overlay_vm_read_only_dialogs_allow_a_shared_view_model_borrow() {
 #[test]
 #[ignore = "native: needs desktop; hidden MainWindow"]
 fn overlay_vm_read_only_dialogs_are_ignored_while_the_view_model_is_borrowed_mutably() {
-    // review L6: used to panic with "already borrowed" when a modal command held the view model.
+    // Used to panic with "already borrowed" when a modal command held the view model.
     on_ui(|| {
         startup_part_a_fixture::with_window(|main, slot, dialog| {
             let vm = MainWindowOverlayViewModel::new(main.view_model().clone(), slot, Arc::new(NullLog));
@@ -145,7 +145,7 @@ fn overlay_vm_read_only_dialogs_are_ignored_while_the_view_model_is_borrowed_mut
 #[test]
 #[ignore = "native: needs desktop; hidden MainWindow"]
 fn settings_dialog_command_does_not_panic_the_paint() {
-    // C# ViewModelOverlayCommands.ShowSettings; contract T7 reentrant paint guard.
+    // C# ViewModelOverlayCommands.ShowSettings; reentrant paint guard.
     on_ui(|| {
         startup_part_a_fixture::with_window(|main, slot, dialog| {
             let vm = MainWindowOverlayViewModel::new(main.view_model().clone(), slot, Arc::new(NullLog));

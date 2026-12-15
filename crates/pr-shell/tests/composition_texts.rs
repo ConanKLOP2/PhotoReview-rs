@@ -1,4 +1,4 @@
-//! Tests of `pr_shell::composition::texts::LocalizedTexts` (W8-09b slice S1, `contracts/W8-09b.md`, decision D-W8B6-150).
+//! Tests of `pr_shell::composition::texts::LocalizedTexts`.
 //!
 //! C# has no twin: the C# libraries read the ambient `Tr.*` directly, so the Rust injected `*Texts` traits need a production implementation and these tests are all `new:`.
 //! The oracle is the `English*Texts` of each trait (they list the same keys and the texts of `assets/languages/en.json`); a second test replaces the ambient localizer by the

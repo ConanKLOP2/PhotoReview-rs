@@ -1,4 +1,4 @@
-//! W10-R2: new pure tests of release resource serialization (no C# unit counterpart).
+//! New pure tests of release resource serialization (no C# unit counterpart).
 #[path = "../build_support/version_info.rs"]
 mod version_info;
 

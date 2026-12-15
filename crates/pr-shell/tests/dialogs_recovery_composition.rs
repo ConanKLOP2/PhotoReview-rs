@@ -1,5 +1,5 @@
 //! The Retry / Clear / permanent-delete closures that the production composition hands to the Recovery window
-//! (C# `Win32SecondaryWindowPort.ShowRecovery` 148-160, P-43). Headless: `FakeFileSystem`, a fixed clock, no Recycle Bin, no window.
+//! (C# `Win32SecondaryWindowPort.ShowRecovery` 148-160). Headless: `FakeFileSystem`, a fixed clock, no Recycle Bin, no window.
 //! C# twins: `RecoveryDialogGapTests.Port_Retry_ConfirmsAUserCancelledEntryExplicitly_SoTheServiceFinishesIt`,
 //! `Port_Clear_WritesTheDismissalToTheRealJournal`, `Port_RetryQuestion_WarnsAboutPermanentDeletion_OnlyWhenTheSettingAllowsIt`,
 //! and the closure side of `RecoveryDialogDataSafetyTests.Retry_*`.

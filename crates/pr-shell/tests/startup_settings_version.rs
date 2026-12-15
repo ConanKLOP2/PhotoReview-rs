@@ -1,4 +1,4 @@
-//! Review ST-SHELL M4: the Settings window and its update check must get a version even when the options carry none.
+//! The Settings window and its update check must get a version even when the options carry none.
 //! C# `SettingsDialog`: `Options.Version ?? BuildInfo.GetVersion(assembly)`.
 
 use pr_core::updates::version::AppVersion;

@@ -1,7 +1,7 @@
-//! P-488: the PRODUCTION `SecondaryWindowDialogs` wires the external editor windows (the Settings opener, the manager, the executable picker, the name prompt and
+//! The PRODUCTION `SecondaryWindowDialogs` wires the external editor windows (the Settings opener, the manager, the executable picker, the name prompt and
 //! the default-editor list).
 //!
-//! C# source: `Shell.Win32/Dialogs/Native/Win32SecondaryWindowPort.cs` (baseline `6b14662f`): `ShowSettings` (`ShowExternalEditors`), `ShowExternalEditors`,
+//! C# source: `Shell.Win32/Dialogs/Native/Win32SecondaryWindowPort.cs`: `ShowSettings` (`ShowExternalEditors`), `ShowExternalEditors`,
 //! `PromptAddExternalEditor`, `PromptDefaultExternalEditor`.
 //!
 //! No test starts a program, touches the Recycle Bin or reads user settings: the file picker and the warnings are fakes, settings live in a `TempRoot`.

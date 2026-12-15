@@ -1,4 +1,4 @@
-//! Q6 (X-exe-entry): the real exe returns the failure exit code. New test, no C# twin (C# `ShellProcessTests` has no failing-start case; the in-process
+//! The real exe returns the failure exit code. New test, no C# twin (C# `ShellProcessTests` has no failing-start case; the in-process
 //! twin is `startup_run_native::app_startup_startup_fault_reports_the_error_logs_it_and_shuts_down_with_exit_code_one`).
 //!
 //! A whitespace-only `PHOTOREVIEW_RS_INSTANCE_PREFIX` is kept by the options (C# `Length > 0`) and refused by `InstanceScope`, so the start-up fails before

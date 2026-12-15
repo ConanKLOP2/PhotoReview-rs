@@ -1,4 +1,4 @@
-//! cl-startrerun mutation killers for `pr-shell` startup files (hidden dispatcher only, fake instance prefix, no real window, no user data).
+//! Mutation killers for `pr-shell` startup files (hidden dispatcher only, fake instance prefix, no real window, no user data).
 #![cfg(windows)]
 #[path = "common/composition_fixture.rs"]
 #[allow(dead_code)]
@@ -31,7 +31,6 @@ fn gate_over(mode: InstanceMode, prefix: &str) -> ScopeGate {
 
 #[test]
 fn scope_gate_reports_its_mode_acquires_once_and_debug_names_the_type() {
-    // Mutants instance.rs:48 Debug, :62 `mode` -> Default, :67 `try_acquire` -> Ok(true)/Ok(false).
     on_ui(|| {
         let prefix = fake_prefix("A");
         let first = gate_over(InstanceMode::PerFolder, &prefix);
@@ -46,7 +45,7 @@ fn scope_gate_reports_its_mode_acquires_once_and_debug_names_the_type() {
 
 #[test]
 fn scope_gate_forward_without_an_owner_is_not_delivered() {
-    // Mutant instance.rs:75 `forward_to_owner` -> Ok(true): nobody owns this fake prefix, so nothing can be delivered.
+    // Nobody owns this fake prefix, so nothing can be delivered.
     on_ui(|| {
         let gate = gate_over(InstanceMode::SingleWindow, &fake_prefix("B"));
         assert!(!gate.forward_to_owner(None, &[]).unwrap());
@@ -55,7 +54,7 @@ fn scope_gate_forward_without_an_owner_is_not_delivered() {
 
 #[test]
 fn scope_gate_forward_reaches_a_running_owner() {
-    // Mutant instance.rs:75 `forward_to_owner` -> Ok(false): an owner holds the fake prefix, so the hand-off is delivered.
+    // An owner holds the fake prefix, so the hand-off is delivered.
     on_ui(|| {
         let prefix = fake_prefix("C");
         let owner = gate_over(InstanceMode::SingleWindow, &prefix);
@@ -68,7 +67,6 @@ fn scope_gate_forward_reaches_a_running_owner() {
 
 #[test]
 fn startup_state_debug_names_the_type() {
-    // Mutant state.rs:101 `<Debug for StartupState>::fmt` -> Ok(Default::default()).
     on_ui(|| {
         let rig = StartupFixture::new(pr_shell::startup::options::ShellStartupOptions::default());
         assert!(format!("{:?}", rig.state).contains("StartupState"));
@@ -77,7 +75,6 @@ fn startup_state_debug_names_the_type() {
 
 #[test]
 fn graph_inputs_and_startup_graph_debug_name_their_types() {
-    // Mutants graph.rs:48 `<Debug for GraphInputs>::fmt`, :85 `<Debug for StartupGraph>::fmt`.
     on_ui(|| {
         use pr_core::app_paths::AppPaths;
         use pr_platform_win::{
