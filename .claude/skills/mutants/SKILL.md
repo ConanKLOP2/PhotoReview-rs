@@ -24,7 +24,7 @@ Golden trap: if a log says `no tests/golden above`, the mutants caught only by g
 
 Trap, `-F` does not narrow (P-111 option B, owner decision 2026-11-03): `-F REGEX` (and `--skip`) are passed to cargo-mutants as name filters over the mutant
 names; they do NOT narrow a batch to exactly the functions you wrote. A batch that was meant for `retry_group` also pulled in `retry_core`, `already_handled`
-and `not_journaled`, and a `--skip` list did not stop `retry_core` from running (seen in the recovery_retry.rs batch of docs/reviews/GLUE-MUTANTS-2026-11-03.md). So batches
+and `not_journaled`, and a `--skip` list did not stop `retry_core` from running (seen in the recovery_retry.rs batch of GLUE-MUTANTS-2026-11-03). So batches
 of one file overlap: the same mutant can appear in two batches, and the count in a log is the real `Found N mutants` line, never the number of functions you
 named. Report tested/caught/missed from the log of each batch, de-duplicate survivors by `file:line:col` before you count them, and do not assume a function
 outside `-F` was left untested. The cause is not investigated.
