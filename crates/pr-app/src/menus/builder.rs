@@ -1,9 +1,5 @@
-//! Port of `PhotoReview.App.Shared/Menus/ContextMenuModelBuilder.cs` (C-12, 136 lines): builds the right-click menu model
-//! and the Tools menu. Visibility and separators come from `pr_core::settings::context_menu::compute` (already ported,
-//! W2-20), so the rule is not copied here. Zoom presets and the set-current rule come from `menus::zoom_rules` (W8-01d).
-//!
-//! Unit W8-02a. Contract: `contracts/W8-02a.md`. Texts come from `pr_l10n::tr` only (D-W8-4); no English literal in
-//! production code.
+//! Port of `PhotoReview.App.Shared/Menus/ContextMenuModelBuilder.cs`: builds the right-click menu model and the Tools menu. Visibility and separators come from `pr_core::settings::context_menu::compute`; zoom presets and the set-current rule from `menus::zoom_rules`.
+//! Texts come from `pr_l10n::tr` only; no English literal in production code.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -304,7 +300,7 @@ fn zoom_children(
 
 /// `Command(id, text, shortcut, automationName, isEnabled)`: a Command with the given text. The shortcut is `None` when
 /// it is absent, empty or whitespace only (`string.IsNullOrWhiteSpace`); a non-empty shortcut is shown through [`display_key_name`]
-/// (UI/UX finding #24: C# printed the raw WPF key name, so a menu said `D2` and `Add`).
+/// (C# printed the raw WPF key name, so a menu said `D2` and `Add`).
 pub(super) fn command(
     id: &str,
     text: String,
@@ -344,7 +340,7 @@ pub(super) fn separator(id: String) -> MenuItemModel {
     }
 }
 
-/// UI/UX finding #24 (deliberate divergence from C#, which showed the WPF key name unchanged as the accelerator text): the text a person reads for the
+/// (deliberate divergence from C#, which showed the WPF key name unchanged as the accelerator text): the text a person reads for the
 /// configured key name. The digit row `D0`..`D9` shows the digit, `NumPad5` shows `Num 5`, `Add` / `Subtract` / `OemPlus` / `OemMinus` show `+` / `-`,
 /// `Next` / `Prior` show `PgDn` / `PgUp`, and the other long names are shortened. Anything else (`F2`, `Space`, `Home`, a letter) and every
 /// unknown name stays as configured. The names are not localized: the catalogs hold no key names (`assets/languages` is synced from C#).
@@ -379,7 +375,7 @@ pub fn display_key_name(key: &str) -> String {
     friendly.to_owned()
 }
 
-/// Rust-only (UI findings 59 and 102, P-493): the text of a key box and of the duplicate warning in Settings and in Action profiles. The stored value is not changed. As
+/// Rust-only: the text of a key box and of the duplicate warning in Settings and in Action profiles. The stored value is not changed. As
 /// [`display_key_name`], except that the main-row `OemPlus` / `OemMinus` read "Main +" / "Main -", so that two different keys never read the same in
 /// the box where a key is chosen.
 pub fn shortcut_box_label(stored: &str) -> String {
@@ -390,7 +386,7 @@ pub fn shortcut_box_label(stored: &str) -> String {
     }
 }
 
-/// Rust-only (UI finding 102, P-493): the way back from a key box that holds typed text (Action profiles). Text that is the label of a key whose label
+/// Rust-only: the way back from a key box that holds typed text (Action profiles). Text that is the label of a key whose label
 /// differs from its stored name ("1", "+", "Main +", "pgdn") gives that stored name; anything else ("f6", "add", "Enter", unknown text) is returned
 /// unchanged, as C# saves what was typed. No second table: the labels are those of [`shortcut_box_label`].
 pub fn shortcut_from_box_text(typed: &str) -> String {
@@ -411,7 +407,6 @@ pub fn shortcut_from_box_text(typed: &str) -> String {
 mod tests {
     use super::{display_key_name, shortcut_box_label, shortcut_from_box_text};
 
-    // UI finding 102 (Rust only).
     #[test]
     fn shortcut_from_box_text_gives_back_the_stored_name_of_every_key() {
         use crate::input::key_id::KEY_ID_NAMES;
@@ -448,7 +443,6 @@ mod tests {
         }
     }
 
-    // UI finding 59 (Rust only).
     #[test]
     fn shortcut_box_label_names_the_keys_a_person_reads() {
         for (stored, shown) in [
@@ -483,7 +477,7 @@ mod tests {
         assert!(seen.len() > 100, "the table was walked");
     }
 
-    // UI/UX finding #24 (no C# test: C# showed the raw key name).
+    // No C# test: C# showed the raw key name.
     #[test]
     fn display_key_name_shows_what_a_person_reads_on_the_key() {
         for (configured, shown) in [

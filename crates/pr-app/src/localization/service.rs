@@ -1,7 +1,5 @@
-//! Port of `PhotoReview.App.Shared/Localization/LocalizationService.cs` (C# baseline d92d6aae, 121 lines) and of the
-//! `TranslatorMode` enum in the same file (I18N L09). Owns the UI language (ADR 0006): loads catalogs through
-//! `pr_l10n::loader::LanguageLoader`, publishes the result as the ambient `Localizer`, and switches the ambient
-//! UI culture. Unit W8-04a. Contract: `contracts/W8-04a.md`.
+//! Port of `PhotoReview.App.Shared/Localization/LocalizationService.cs` and the `TranslatorMode` enum in the same file. Owns the UI language (ADR 0006): loads catalogs through
+//! `pr_l10n::loader::LanguageLoader`, publishes the result as the ambient `Localizer`, and switches the ambient UI culture.
 //!
 //! Deliberate differences from C# (each becomes a `Different` row in PARITY.md):
 //! - `CultureInfo.GetCultureInfo` (throws for unknown names) becomes [`CultureLookup::lookup`] (`None` = not found);
@@ -22,7 +20,7 @@ use pr_l10n::loader::{AUTO_CODE, LanguageInfo, LanguageLoader, UiCulture, set_cu
 use pr_l10n::localizer::{ENGLISH_CODE, Localizer, create_pseudo, create_show_keys};
 
 /// C# `TranslatorMode`: translator aids applied on top of the chosen language (command line `--i18n-pseudo` /
-/// `--i18n-keys`, I18N L09).
+/// `--i18n-keys`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TranslatorMode {
     /// No aid.

@@ -1,9 +1,9 @@
-//! Port of `PhotoReview.Shell.Win32/Overlay/Animator.cs` (C-11, WP-17): opacity tweens driven by a frame clock.
+//! Port of `PhotoReview.Shell.Win32/Overlay/Animator.cs`: opacity tweens driven by a frame clock.
 //! Also the `IOpacityTarget` seam (C# `Func<string, IOpacityTarget?>` resolver + `Opacity` property) as [`OpacityStore`].
-//! Baseline `d92d6aae`. Contract: `contracts/W8-15b.md`. Pure (no clock, no `windows` crate, no `unsafe`).
+//! Pure (no clock, no `windows` crate, no `unsafe`).
 //!
-//! Design (D-W8-1 / D-W8-2, no observers): the animator does not subscribe to the clock itself. The host (`ShellOverlay`,
-//! W8-15h, or `CrossfadeLayer`, W8-16) owns ONE frame subscription and forwards each `FrameTick` to [`Animator::on_frame`].
+//! Design (no observers): the animator does not subscribe to the clock itself. The host (`ShellOverlay`
+//! or `CrossfadeLayer`) owns ONE frame subscription and forwards each `FrameTick` to [`Animator::on_frame`].
 //! The host subscribes when [`Animator::is_animating`] becomes true, unsubscribes when it becomes false, and calls
 //! `request_frame` when [`AnimatorEffect::request_frame`] is set. C# `Changed` is returned as [`AnimatorEffect::changed`].
 
@@ -60,7 +60,7 @@ struct Tween {
     start: Option<i64>,
 }
 
-/// C# `Animator` (`IAnimator` contract, W8-15a): opacity tweens keyed by element id.
+/// C# `Animator` (`IAnimator`): opacity tweens keyed by element id.
 ///
 /// Invariant: `tweens` holds at most one tween per element id; the order of `tweens` is insertion order (never observable,
 /// kept deterministic). `is_animating()` is `!tweens.is_empty()`, which is exactly when C# listens to the frame clock.
@@ -112,11 +112,11 @@ impl Animator {
         duration_ticks: i64,
         easing: Easing,
     ) -> Result<AnimatorEffect, AnimatorError> {
-        // Step 1: disposed check comes first (T10).
+        // Step 1: disposed check comes first.
         if self.disposed {
             return Err(AnimatorError::Disposed);
         }
-        // Step 2: NaN becomes 0 before clamping (T3, f32::clamp alone would keep NaN).
+        // Step 2: NaN becomes 0 before clamping (f32::clamp alone would keep NaN).
         let target = if target.is_nan() { 0.0 } else { target.clamp(0.0, 1.0) };
         // Step 3: element gone, drop its tween and do nothing else.
         let Some(current) = store.opacity(element_id) else {
@@ -131,7 +131,7 @@ impl Animator {
         {
             return Ok(AnimatorEffect::default());
         }
-        // Step 5: remove any old tween before the equality check (T2).
+        // Step 5: remove any old tween before the equality check.
         self.remove(element_id);
         if duration_ticks <= 0 || current == target {
             let changed = current != target;
@@ -180,11 +180,11 @@ impl Animator {
         let ticks_per_second = self.ticks_per_second as f64;
         let mut changed = false;
         self.tweens.retain_mut(|(element_id, tween)| {
-            // An element that is gone ends its tween without a write (T4 keeps `from` for a restored element).
+            // An element that is gone ends its tween without a write (`from` is kept for a restored element).
             let Some(current) = store.opacity(element_id) else {
                 return false;
             };
-            // The first frame after `fade_to` is the start (semantic 1). Wrapping subtraction (T6), as C# unchecked.
+            // The first frame after `fade_to` is the start (semantic 1). Wrapping subtraction, as C# unchecked.
             let start = *tween.start.get_or_insert(tick.timestamp);
             let elapsed = (tick.timestamp.wrapping_sub(start) as f64 / ticks_per_second).max(0.0);
             let progress = (elapsed / tween.duration_seconds).min(1.0);
@@ -195,7 +195,7 @@ impl Animator {
                 let delta = tween.target - tween.from;
                 (f64::from(tween.from) + f64::from(delta) * ease(tween.easing, progress)) as f32
             };
-            // Write only on a real change (T5).
+            // Write only on a real change.
             if value != current {
                 store.set_opacity(element_id, value);
                 changed = true;

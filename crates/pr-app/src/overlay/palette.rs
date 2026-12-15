@@ -1,9 +1,9 @@
-//! Port of `PhotoReview.Shell.Win32/Overlay/DarkPalette.cs` (WP-17): the dark palette of the Direct2D overlay. The values are
-//! the `Dark.*` brushes of `PhotoReview.App.WpfWindows/Themes/DarkPalette.xaml` at baseline `d92d6aae` (the XAML is WPF-only
-//! and not ported; its brushes are carried in the W8-15b golden input `overlay-palette.json`). Pure.
+//! Port of `PhotoReview.Shell.Win32/Overlay/DarkPalette.cs`: the dark palette of the Direct2D overlay. The values are
+//! the `Dark.*` brushes of `PhotoReview.App.WpfWindows/Themes/DarkPalette.xaml` (the XAML is WPF-only
+//! and not ported; its brushes are carried in the golden input `overlay-palette.json`). Pure.
 //!
 //! Colours are straight alpha (C# `#AARRGGBB`): `from_argb` maps each 8-bit channel `c` to `c as f32 / 255.0`.
-//! `ColorF` is the Shell.Rendering colour (W8-12a, `pr_app::services::render::ColorF`, `Copy`, four f32 channels).
+//! `ColorF` is the Shell.Rendering colour (`pr_app::services::render::ColorF`, `Copy`, four f32 channels).
 
 use crate::services::render::ColorF;
 

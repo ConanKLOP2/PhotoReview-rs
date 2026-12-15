@@ -1,9 +1,5 @@
-//! Port of `PhotoReview.App.Shared/Coordinators/FolderLoadCoordinator.cs` lines 59 to 270 (`LoadAsync` up to the Explorer
-//! `orderSettled` return): the synchronous prefix, the scan job, and the continuation that applies the scan to the catalog
-//! (contract `contracts/W8-07a.md`).
-//!
-//! The C# method is cut at its first Explorer branch: everything after the first image request (late Explorer order, the
-//! `finally` block) is `reload.rs` (W8-07b), the readability probe is `skipped.rs` (W8-07b).
+//! Port of `PhotoReview.App.Shared/Coordinators/FolderLoadCoordinator.cs` (`LoadAsync` up to the Explorer `orderSettled` return): the
+//! synchronous prefix, the scan job, and the continuation that applies the scan to the catalog. The rest is `reload.rs` and `skipped.rs`.
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -28,7 +24,7 @@ use super::state::{
     ProbeState, ScanFailure, ScanOutput, WorkerLane,
 };
 
-/// Everything the scan job needs, captured on the UI thread at load start (the settings snapshot of lines 128 to 130).
+/// Everything the scan job needs, captured on the UI thread at load start.
 /// The job never sees the catalog, the sink or the live settings.
 pub(super) struct ScanJobInput {
     pub file_system: Arc<dyn FileSystem>,
@@ -69,10 +65,10 @@ fn count_i32(count: usize) -> i32 {
     i32::try_from(count).unwrap_or(i32::MAX)
 }
 
-/// The scan job body (runs on `WorkerLane::Scan`; C# `Task.Run(() => { .. })`, lines 131 to 169).
+/// The scan job body (runs on `WorkerLane::Scan`; C# `Task.Run(() => { .. })`).
 /// Listing predicate = supported image (`is_supported_with(path, raw, webp_heic)`) OR (RAW on and extension `.xmp`,
 /// OrdinalIgnoreCase). Once the token is canceled the predicate rejects every entry (the Rust `FileSystem` listing cannot be
-/// aborted from the predicate, open question O4) and the job returns `Canceled` after the listing. Sidecars are split from
+/// aborted from the predicate) and the job returns `Canceled` after the listing. Sidecars are split from
 /// images; entries keep `length`/`last_write_utc` from the listing stat; sort with `sort_entries(&scanned, sort_mode, None)`;
 /// the result takes the FIRST scanned entry per case-insensitive path (`ignore_case_key`). Marks "scanned"(count) and "sorted".
 pub(super) fn run_scan(input: ScanJobInput) -> Result<ScanOutput, ScanFailure> {
@@ -94,7 +90,7 @@ pub(super) fn run_scan(input: ScanJobInput) -> Result<ScanOutput, ScanFailure> {
     let mut skipped = Vec::new();
     let listed = {
         let include = |path: &Path| {
-            // RV-A07 (D-07a-3): the predicate runs once per directory entry; after a cancel it accepts nothing.
+            // the predicate runs once per directory entry; after a cancel it accepts nothing.
             if token.is_canceled() {
                 return false;
             }
@@ -113,7 +109,7 @@ pub(super) fn run_scan(input: ScanJobInput) -> Result<ScanOutput, ScanFailure> {
     for (path, stat) in all_scanned {
         let lossy = path.to_string_lossy();
         let relevant = is_xmp(&lossy) || is_supported_with(&lossy, raw_enabled, webp_heic_enabled);
-        // ST-PATHLOSSY: a name with an unpaired UTF-16 surrogate cannot be a `String`; `to_string_lossy` would give it
+        // a name with an unpaired UTF-16 surrogate cannot be a `String`; `to_string_lossy` would give it
         // the name of ANOTHER file (a sibling really named with U+FFFD) and every later Move/Copy/Recycle/Undo would
         // act on that one. C# refuses such a path (`UnrepresentablePath`) before it mutates anything. The entry is not
         // loaded and is reported as skipped, so it is never reachable by an operation.
@@ -194,7 +190,7 @@ impl FolderLoadCoordinator {
     ///    gate (`finish_load` of the superseded load is NOT run, its events are dropped by `load_id`).
     /// 3. `perf "start"`; normalize the folder (`get_full_path` then `trim_ending_directory_separator`).
     ///    A failure here calls `cx.sink.on_failed(folder, ..)` (folder as given for an invalid path) and the load is finished.
-    ///    A missing folder is NOT probed here (Rust-only, UI finding 46): the scan job probes it on its worker and reports
+    ///    A missing folder is NOT probed here (Rust-only): the scan job probes it on its worker and reports
     ///    `DirectoryNotFound` through `ScanFinished` -> `on_failed(normalized folder, ..)`.
     /// 4. snapshot of the settings (sort mode, RAW, RAW pair mode, WebP/HEIC), once.
     /// 5. Explorer: only when `uses_explorer_order(sort_mode)`: create the `ExplorerQueryHandle`, publish it to
@@ -240,7 +236,7 @@ impl FolderLoadCoordinator {
             }
         };
         let folder = trim_ending_directory_separator(&full).to_owned();
-        // UI finding 46 (Rust-only; C# probes `DirectoryExists` before its first await): the existence probe is the first step of the
+        // Rust-only (C# probes `DirectoryExists` before its first await): the existence probe is the first step of the
         // scan job, not a call on the UI thread. On a dead share or a sleeping disk it used to freeze the window for the OS timeout.
 
         // Snapshot once per load: the scan runs on a worker while the catalog is filled on the UI thread later; reading the
@@ -397,7 +393,7 @@ impl FolderLoadCoordinator {
         }
     }
 
-    /// C# continuation of `await Task.Run(scan)` (lines 170 to 268) for one `ScanFinished` event.
+    /// C# continuation of `await Task.Run(scan)` for one `ScanFinished` event.
     pub(super) fn on_scan_finished(
         &mut self,
         cx: &mut FolderLoadCx<'_>,
@@ -552,11 +548,11 @@ impl FolderLoadCoordinator {
             self.perf_mark(load_generation, "presentStart", None);
             cx.sink.present(target_index, presentation_generation);
             self.perf_mark(load_generation, "presentDone", None);
-            // AR16: the per-file open probe starts only now, off the first-visual path.
+            // the per-file open probe starts only now, off the first-visual path.
             self.start_probe();
         } else {
             self.deps.clock.next_navigation();
-            // Q-R47: tell "no images at all" from "only subfolders" (non-recursive on purpose). A failed listing means
+            // tell "no images at all" from "only subfolders" (non-recursive on purpose). A failed listing means
             // "no subfolders known": OnEmpty's plain message is still correct.
             let subfolder_count = self
                 .deps
@@ -576,7 +572,7 @@ impl FolderLoadCoordinator {
         }
 
         // Hand-off to the late Explorer order (reload.rs). The presentation generation is read AFTER the first
-        // present/empty branch (C# line 273).
+        // present/empty branch.
         let presentation_generation = self.deps.clock.current_navigation();
         let mut ready = false;
         if let Some(active) = self.active.as_mut() {

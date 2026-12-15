@@ -1,10 +1,10 @@
-//! Port of `PhotoReview.App.Shared/BuildInfo.cs` (C# baseline d92d6aae): the version line of the Settings window,
+//! Port of `PhotoReview.App.Shared/BuildInfo.cs`: the version line of the Settings window,
 //! `"Phiên bản 2.0.41 · build 24/09/2026 07:15 · 1a2b3c4d"`.
 //!
 //! C# reads two assembly attributes written by `Directory.Build.targets`: `InformationalVersion`
 //! (`"2.0.41+1a2b3c4d[.dirty]"`) and the `BuildTime` metadata (`"yyyy-MM-dd HH:mm:ss zzz"`). Rust has no assembly
-//! attributes: the composition root builds a [`BuildStamp`] from its own build-time values (W8-20a) and passes it in.
-//! The text comes from the injected [`Localizer`] (C# `Tr.*`, D-W8-4) and the local clock offset from a
+//! attributes: the composition root builds a [`BuildStamp`] from its own build-time values and passes it in.
+//! The text comes from the injected [`Localizer`] (C# `Tr.*`) and the local clock offset from a
 //! [`UtcOffsetSource`] (C# `TimeZoneInfo.Local`, DST aware), so the pure logic is tested with fixed values.
 
 use pr_l10n::keys;

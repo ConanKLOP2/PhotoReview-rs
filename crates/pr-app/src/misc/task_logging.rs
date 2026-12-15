@@ -1,13 +1,13 @@
-//! Port of `PhotoReview.App.Shared/TaskLogging.cs` (C# baseline d92d6aae): observing deliberately fire-and-forget work.
+//! Port of `PhotoReview.App.Shared/TaskLogging.cs`: observing deliberately fire-and-forget work.
 //!
 //! C# `FireAndLog` attaches a continuation (`OnlyOnFaulted`) that writes the context and the base exception to the app
-//! log, so a failure is not lost to `TaskScheduler.UnobservedTaskException` at GC time. Rust has no `Task` (R0003): a
+//! log, so a failure is not lost to `TaskScheduler.UnobservedTaskException` at GC time. Rust has no `Task`: a
 //! job runs on a worker and reports one [`TaskEnd`] through a channel. This module logs that end the way the
 //! continuation did. The `AsyncVoidJustification` constant is WPF-only (scoped VSTHRD100 suppressions) and is NOT
-//! ported (see the contract).
+//! ported.
 //!
 //! DIVERGENCE: the C# `ArgumentNullException` checks (`ThrowIfNull`) cannot occur for Rust references, so they are not
-//! ported (the contract, trap 12).
+//! ported.
 
 use std::error::Error;
 use std::fmt;
@@ -54,7 +54,7 @@ pub fn observe_end(end: &TaskEnd, context: &str, log: &dyn Log) {
     }
 }
 
-/// C# `FireAndLog(Func<Task?> start, string context)`: calls `start` inside `catch_unwind` (ADR R0003: a panic is a fault).
+/// C# `FireAndLog(Func<Task?> start, string context)`: calls `start` inside `catch_unwind` (a panic is a fault).
 ///
 /// * `Ok(None)`: the absent collaborator (C# `null` task), no-op.
 /// * `Ok(Some(handle))`: handed to [`observe_receiver`].

@@ -1,5 +1,5 @@
-//! Port of `PhotoReview.Shell.Win32/Startup/ShellStartup.cs` lines 329-359 (baseline `7eaee2a2`): the single-instance negotiation of the start-up (Q-R18, Q-R10).
-//! Unit W8-17d. Contract: `contracts/W8-17d.md`.
+//! Port of `PhotoReview.Shell.Win32/Startup/ShellStartup.cs` lines 329-359: the single-instance negotiation of the start-up (Q-R18, Q-R10).
+//! Contract: `contracts/W8-17d.md`.
 //!
 //! Order (C# comments kept): the instance MODE comes from the settings just read, so BEFORE any lock; `--smoke` takes no lock at all. A refused lock is not an error: the
 //! request is HANDED to the running instance (`SecondInstanceHandoff.TryForwardAsync`, `pr_core::instance::handoff::try_forward`, up to 1.5 s); only when nobody answers does the
@@ -38,7 +38,7 @@ pub trait InstanceGate: Send + Sync {
     fn forward_to_owner(&self, folder: Option<&str>, existing_paths: &[String]) -> Result<bool, InstanceStartError>;
 }
 
-/// The two boxes of a second launch that nobody answered (W-11).
+/// The two boxes of a second launch that nobody answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstanceMessageKind {
     /// `PerFolder` mode: `Tr.FolderAlreadyOpenInOtherInstance` (key `folder.alreadyOpenInOtherInstance`).

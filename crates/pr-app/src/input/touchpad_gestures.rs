@@ -1,13 +1,5 @@
-//! Port of `PhotoReview.App.Shared/Input/TouchpadGestures.cs` (baseline `d92d6aae`, 172 lines), feature Q-TOUCHPAD-REFRESH:
-//! tells a precision-touchpad two-finger swipe apart from a notched mouse wheel, turns a swipe at Fit into image changes by
-//! distance, and routes a touchpad message (pan when zoomed, navigate at Fit, ignore sideways at Fit).
-//!
-//! Contents: `WheelDeviceHint`, `WheelInput` (C# `record struct`), `TouchpadWheelClassifier`, `TouchpadSwipeNavigator`,
-//! `TouchpadWheelAction`, and the static rules `TouchpadGestureRules` (free functions `route` and `pan_offset_delta`).
-//!
-//! Depends on `mouse_gestures` for `WheelOutcomeKind` and `NOTCH_DELTA` (C# `WheelGestureInterpreter.NotchDelta`).
-//! NOT here: `WheelMessageSource.Delta/ScreenPoint` (W8-05a `input::wheel_message`) and the OS source query `GetCurrentInputMessageSource`
-//! (`pr_platform_win`, W8-14a, which maps it to `WheelDeviceHint`).
+//! Port of `PhotoReview.App.Shared/Input/TouchpadGestures.cs`: tells a precision-touchpad two-finger swipe apart from a notched mouse wheel, turns a swipe at Fit into image changes by distance, and routes a touchpad message (pan when zoomed, navigate at Fit, ignore sideways at Fit).
+//! Depends on `mouse_gestures` for `WheelOutcomeKind` and `NOTCH_DELTA`. The OS source query `GetCurrentInputMessageSource` lives in `pr_platform_win`, which maps it to `WheelDeviceHint`.
 
 use crate::input::mouse_gestures::{NOTCH_DELTA, WheelOutcomeKind};
 
@@ -257,7 +249,7 @@ pub fn pan_offset_delta(input: WheelInput) -> (f64, f64) {
     pan_offset_delta_scaled(input, PAN_DIP_PER_DELTA_UNIT)
 }
 
-/// [`pan_offset_delta`] with an explicit scale. Behaviour-neutral test seam (P-407 candidate): the production scale is 1.0, which
+/// [`pan_offset_delta`] with an explicit scale. Behaviour-neutral test seam: the production scale is 1.0, which
 /// hides `*` -> `/` mutations; a direct call with another factor makes them observable.
 #[doc(hidden)]
 pub fn pan_offset_delta_scaled(input: WheelInput, dip_per_unit: f64) -> (f64, f64) {

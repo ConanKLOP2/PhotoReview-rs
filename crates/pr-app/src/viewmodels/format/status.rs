@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.App.Shared/ViewModels/StatusFormatter.cs` (C# baseline d92d6aae, 117 lines): the status line and the
+//! Port of `PhotoReview.App.Shared/ViewModels/StatusFormatter.cs` (C#): the status line and the
 //! file-size text. Each C# method is one function; the text comes from `pr_l10n` (`ctx.texts`) with the keys named in the
 //! doc comment (`pr_l10n::keys::*`). Indexes are 0-based in the API and shown 1-based, as in C#.
 
@@ -34,7 +34,7 @@ pub fn no_supported_images(ctx: &FormatContext<'_>) -> String {
 }
 
 /// `StatusFormatter.NoSupportedImagesButSubfolders(count)`: plural group `status.noSupportedImagesButSubfolders` (`{count}`,
-/// `.one` / `.other`). Use `format_plural_with` with the base key; see contract Semantics 8.
+/// `.one` / `.other`). Use `format_plural_with` with the base key.
 pub fn no_supported_images_but_subfolders(count: i32, ctx: &FormatContext<'_>) -> String {
     let args = [LocArg::new("count", LocValue::Int(i64::from(count)))];
     ctx.texts.format_plural_with(
@@ -216,13 +216,13 @@ pub fn duplicate_check_canceled_folder_changed(ctx: &FormatContext<'_>) -> Strin
     render(ctx, "status.duplicateCheckCanceledFolderChanged", &[])
 }
 
-/// Rust-only (P-XX, UI finding 38): the line shown when a mutating command is refused because an exclusive operation holds the
+/// Rust-only (C# has none): the line shown when a mutating command is refused because an exclusive operation holds the
 /// file-action gate. Reuses the catalog key `core.undo.busy` ("Another operation is in progress.").
 pub fn operation_busy(ctx: &FormatContext<'_>) -> String {
     render(ctx, "core.undo.busy", &[])
 }
 
-/// Rust-only (P-XX, UI finding 40): shown when the window close is deferred because a file action still runs. Reuses the catalog key
+/// Rust-only (C# has none): shown when the window close is deferred because a file action still runs. Reuses the catalog key
 /// `core.fileAction.busy` ("A previous operation is still running.").
 pub fn file_action_still_running(ctx: &FormatContext<'_>) -> String {
     render(ctx, "core.fileAction.busy", &[])
@@ -291,7 +291,7 @@ pub fn action_no_destination(action_name: &str, ctx: &FormatContext<'_>) -> Stri
 }
 
 /// `StatusFormatter.ActionFailed(actionName, message)`: key `status.actionFailed` (`{actionName}`, `{message}`). A C# `null`
-/// message renders as "" (`LocValue::Null`, contract Semantics 10).
+/// message renders as "" (`LocValue::Null`).
 pub fn action_failed(action_name: &str, message: Option<&str>, ctx: &FormatContext<'_>) -> String {
     render(
         ctx,

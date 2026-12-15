@@ -1,9 +1,6 @@
 //! The exceptions that the C# render contracts document, as one error value (C# throws; Rust returns `Result`).
 //!
-//! Port of the throw sites in `Shell.Rendering` (`D2DRenderSurface`, `D2DDrawContext`, `GpuImageCache`, `DWriteTextRenderer`);
-//! baseline d92d6aae. A COM failure of the implementation (C# `ComInterop.Check(hr)` -> `COMException`) is
-//! [`RenderError::Device`]. `ArgumentNullException` has no variant: a Rust reference cannot be null.
-//!
+//! Port of the throw sites in `Shell.Rendering` (`D2DRenderSurface`, `D2DDrawContext`, `GpuImageCache`, `DWriteTextRenderer`). A COM failure (C# `ComInterop.Check(hr)` -> `COMException`) is [`RenderError::Device`]; `ArgumentNullException` has no variant.
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

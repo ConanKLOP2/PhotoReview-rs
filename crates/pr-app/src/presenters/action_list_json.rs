@@ -1,6 +1,6 @@
-//! Port of `PhotoReview.App.Shared/Presenters/ActionListJson.cs` (baseline d92d6aae, 53 lines): the JSON form of an action
+//! Port of `PhotoReview.App.Shared/Presenters/ActionListJson.cs`: the JSON form of an action
 //! list. The Settings raw-JSON box uses [`serialize`] (relaxed escaping, Vietnamese stays readable); the Action Profiles
-//! export file uses [`serialize_for_export`] (default .NET escaping). Contract: `contracts/W8-10a.md`.
+//! export file uses [`serialize_for_export`] (default .NET escaping).
 use pr_core::model::enums::FileOperationType;
 use pr_core::model::serde_ext::{lenient_from_number, parse_lenient_text};
 use pr_core::settings::shortcuts::ReviewAction;

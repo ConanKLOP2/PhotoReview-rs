@@ -1,11 +1,6 @@
-//! Port of `PhotoReview.App.Shared/Coordinators/ImagePresenter.cs` lines 772 to 791 (`HasComparePair`, `GetComparePair` with its
-//! versioned index cache) and 865 to 884 (`LoadComparePreviewAsync`, blocking form), baseline d92d6aae. Contract:
-//! `contracts/W8-07k.md`.
-//!
-//! The pair rules themselves (numbered pairs, tie order) are `pr_core::catalog::compare` (W2-06); this file only caches the index
-//! against `ReviewCatalog::structural_version` and picks the capture-group pair. The C# `lock (_compareIndexGate)` is not needed:
-//! the presenter is UI-thread-only and every method takes `&mut self` (the lock existed because overlapping `PresentAsync` bodies ran
-//! on thread-pool threads).
+//! Port of `PhotoReview.App.Shared/Coordinators/ImagePresenter.cs` (`HasComparePair`, `GetComparePair` with its versioned index cache,
+//! `LoadComparePreviewAsync` blocking form). The pair rules are `pr_core::catalog::compare`; this file only caches the index against
+//! `ReviewCatalog::structural_version` and picks the capture-group pair. No lock is needed: the presenter is UI-thread-only.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

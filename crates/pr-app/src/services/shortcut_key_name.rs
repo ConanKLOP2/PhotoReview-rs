@@ -1,7 +1,7 @@
-//! Port of `Services/ShortcutKeyName.cs` (28 lines) and the retired `Services/WpfKeyNameValidator.cs` (9 lines, replaced by
+//! Port of `Services/ShortcutKeyName.cs` and the retired `Services/WpfKeyNameValidator.cs` (replaced by
 //! [`KeyIdNameValidator`]). Contract: `contracts/W8-04c.md`, rules R-SK-*.
 //!
-//! The one place that turns a configured shortcut string into a [`KeyId`] (the WPF-free mirror of `System.Windows.Input.Key`, C-06).
+//! The one place that turns a configured shortcut string into a [`KeyId`] (the WPF-free mirror of `System.Windows.Input.Key`).
 //! Name lookup is by the enum's own names (aliases included), never by number: `Enum.TryParse` alone accepts "999" and "A,B", and
 //! names that can never be pressed as a command (Escape, Tab, modifiers) would silently never fire.
 
@@ -33,7 +33,7 @@ pub fn try_parse(name: Option<&str>) -> Option<KeyId> {
 
 /// C# `ShortcutKeyName.IsReserved(KeyId)`: keys the capture box must let through (focus, cancel) and that can never be a
 /// command: `None`, `Escape`, `Tab`, `ImeProcessed`, `DeadCharProcessed`, `System`, `LeftCtrl`, `RightCtrl`, `LeftAlt`, `RightAlt`,
-/// `LeftShift`, `RightShift`, `LWin`, `RWin` (R-SK-2). Also used by `SettingsPresenter` (K-32 validation).
+/// `LeftShift`, `RightShift`, `LWin`, `RWin` (R-SK-2). Also used by `SettingsPresenter` validation.
 pub fn is_reserved(key: KeyId) -> bool {
     const RESERVED: [KeyId; 14] = [
         KeyId::NONE,
@@ -54,8 +54,8 @@ pub fn is_reserved(key: KeyId) -> bool {
     RESERVED.contains(&key)
 }
 
-/// Replaces the retired C# `WpfKeyNameValidator` (9 lines, `IKeyNameValidator` backed by `ShortcutKeyName.TryParse`). The composition root
-/// (W8-09a/b) registers it wherever `SettingsStore` takes a `KeyNameValidator`. Behaviour: `is_valid_key_name(s)` = `try_parse(Some(s))`
+/// Replaces the retired C# `WpfKeyNameValidator` (`IKeyNameValidator` backed by `ShortcutKeyName.TryParse`). The composition root
+/// registers it wherever `SettingsStore` takes a `KeyNameValidator`. Behaviour: `is_valid_key_name(s)` = `try_parse(Some(s))`
 /// is `Some` (R-SK-5).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct KeyIdNameValidator;

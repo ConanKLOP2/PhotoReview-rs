@@ -1,5 +1,4 @@
-//! Port of `PhotoReview.Shell.Win32/Startup/ShellStartup.cs` lines 463-502 (`ArmSmokeExit`, baseline `d92d6aae`) and `ShellLaunch.SmokeArgument`: the `--smoke` run. Unit W8-17e.
-//! Contract: `contracts/W8-17e.md`.
+//! Port of `PhotoReview.Shell.Win32/Startup/ShellStartup.cs` lines 463-502 (`ArmSmokeExit`, baseline `d92d6aae`) and `ShellLaunch.SmokeArgument`: the `--smoke` run.
 //!
 //! `--smoke` runs the REAL path but takes no instance lock, reads and writes no placement, reconciles no journal, takes no focus, and closes right after the first frame that shows the
 //! image (or the first frame when there is nothing to open); a run that sees no such frame within the smoke time limit closes with [`crate::startup::options::EXIT_SMOKE_TIMEOUT`].

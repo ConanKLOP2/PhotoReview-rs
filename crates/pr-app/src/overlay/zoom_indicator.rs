@@ -1,9 +1,7 @@
-//! Port of `PhotoReview.Shell.Win32/Overlay/ZoomIndicatorPanel.cs` (WP-23): the top-right zoom percentage.
+//! Port of `PhotoReview.Shell.Win32/Overlay/ZoomIndicatorPanel.cs`: the top-right zoom percentage.
 //!
-//! Baseline `d92d6aae`, 38 lines. Contract: `contracts/W8-15e.md`. Test kind F.
-//!
-//! Traps (contract section "Traps"): T1 the text is never trimmed (C# sets no trimming, unlike the status line);
-//! T2 `automation_name` is read by the host for the accessibility tree and set only by `apply_localization`.
+//! Traps: the text is never trimmed (C# sets no trimming, unlike the status line); `automation_name` is read by the
+//! host for the accessibility tree and set only by `apply_localization`.
 
 use pr_l10n::keys::MAIN_ZOOM_INDICATOR_AUTOMATION_NAME;
 use pr_l10n::localizer::Localizer;
@@ -90,8 +88,7 @@ impl ZoomIndicatorPanel {
     }
 }
 
-/// Element tree: the single child is the percentage text. Layout and paint are the `PanelElement` stack rules
-/// (W8-15d helpers).
+/// Element tree: the single child is the percentage text. Layout and paint are the `PanelElement` stack rules.
 impl ElementNode for ZoomIndicatorPanel {
     fn as_any(&self) -> &dyn std::any::Any {
         self

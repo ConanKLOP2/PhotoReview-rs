@@ -1,15 +1,6 @@
-//! Port of `PhotoReview.App.Shared/Presenters/SettingsFormState.cs` (C# baseline `d92d6aae`, 128 lines).
-//!
-//! WP-35 G0: the value of every control of the Settings dialog as plain data (no control type). A view copies its
-//! controls into [`SettingsFormState`] before Save and out of it after `SettingsPresenter::load_fields`. All mapping to
-//! and from `AppSettings` lives in `presenters::settings_field_map` and `presenters::settings`, so a second view (the
-//! native Win32 dialog) reuses this type unchanged.
-//!
-//! Combo boxes are carried as the zero-based index of the item in the fixed item order the dialog has always had
-//! (`-1` is a legal value where C# produces `-1`, for example `LanguageOptions::IndexOf`). Text boxes are carried as
-//! the typed text, because Save validates what the user typed, not a parsed number.
-//!
-//! Contract: `contracts/W8-10c.md`.
+//! Port of `PhotoReview.App.Shared/Presenters/SettingsFormState.cs`: the value of every control of the Settings dialog as plain data (no control type).
+//! A view copies its controls in before Save and out after `SettingsPresenter::load_fields`; the mapping lives in `presenters::settings_field_map` and `presenters::settings`.
+//! Combo boxes are the zero-based item index (`-1` is legal where C# produces it); text boxes are the typed text, because Save validates what the user typed. Contract: `contracts/W8-10c.md`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -51,11 +42,11 @@ pub struct SettingsFormState {
     pub allow_permanent_delete: bool,
     pub confirm_before_delete: bool,
     pub external_editor_path: String,
-    /// W9-E4 (C# `ExternalEditors`): working copy of `AppSettings::external_editors` (the editors dialog edits it). Default empty.
+    /// C# `ExternalEditors`: working copy of `AppSettings::external_editors` (the editors dialog edits it). Default empty.
     pub external_editors: Vec<ExternalEditor>,
-    /// W9-E4 (C# `DefaultExternalEditorId`): id of the default editor in `external_editors`. Default `""`.
+    /// C# `DefaultExternalEditorId`: id of the default editor in `external_editors`. Default `""`.
     pub default_external_editor_id: String,
-    /// W9-E4 (C# `ExternalEditorSendsRawOriginal`): send the paired RAW instead of the JPEG. Default `true`.
+    /// C# `ExternalEditorSendsRawOriginal`: send the paired RAW instead of the JPEG. Default `true`.
     pub external_editor_sends_raw_original: bool,
     pub journal_safe: bool,
     pub move_copy_reuse_last_folder: bool,
@@ -189,7 +180,7 @@ pub enum SettingsFocusField {
     PreloadBackward,
     InfoOverlayAutoHideDelay,
     /// The box of one shortcut (a `ShortcutMappings` property name): the Shortcuts page opens and this box gets the focus.
-    /// Not in C#, which showed the generic text and stayed on the current page (P-XX).
+    /// Not in C#, which showed the generic text and stayed on the current page.
     Shortcut(&'static str),
 }
 

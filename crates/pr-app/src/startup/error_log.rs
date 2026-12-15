@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.Shell.Win32/Startup/ShellErrorLog.cs` (117 lines, baseline `d92d6aae`). Unit W8-17a. Contract: `contracts/W8-17a.md`.
+//! Port of `PhotoReview.Shell.Win32/Startup/ShellErrorLog.cs`. Contract: `contracts/W8-17a.md`.
 //!
 //! The small error file of the shell (`shell-errors.log`, next to `config.json`): menu build/show errors (and similar swallowed errors) are written EVEN WHEN the
 //! general log is off (INV-10). Nothing is written on the normal path; the file is cut to its newest half when it grows over [`MAX_BYTES`]. A line holds the UTC
@@ -36,7 +36,7 @@ pub struct InnerErrorDetails {
     pub message: String,
 }
 
-/// What the log needs of a C# `Exception`: Rust errors carry no type name, HRESULT or stack, so the reporter builds this value (D-W8B6-3).
+/// What the log needs of a C# `Exception`: Rust errors carry no type name, HRESULT or stack, so the reporter builds this value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ErrorDetails {
     /// C# `exception.GetType().FullName`.

@@ -1,7 +1,7 @@
 //! Rust-only text table for the appearance labels. The language catalogs (`assets/languages/*.json`) are synced from C# and have no
 //! keys for these labels yet, so the text comes from this small table: English and Vietnamese, chosen by the current UI language
-//! (`pr_l10n::localizer::Localizer::current().code()`), English for every other language. When C# adds catalog keys (see the
-//! upstream request of the theme work) this table goes away.
+//! (`pr_l10n::localizer::Localizer::current().code()`), English for every other language. When C# adds catalog keys
+//! this table goes away.
 
 use super::ThemeChoice;
 

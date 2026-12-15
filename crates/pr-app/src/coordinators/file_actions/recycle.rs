@@ -1,14 +1,13 @@
-//! Port of `PhotoReview.App.Shared/Coordinators/FileActionController.cs` lines 1 to 290: fields, constructor, `RecycleAsync`,
-//! the no-recycle-bin refusal, the permanent-delete and group prompts, and the pre-I/O half of `ExecuteFileActionCoreAsync`
-//! (contract `contracts/W8-07c.md`).
+//! Port of `PhotoReview.App.Shared/Coordinators/FileActionController.cs`: fields, constructor, `RecycleAsync`, the no-recycle-bin
+//! refusal, the permanent-delete and group prompts, and the pre-I/O half of `ExecuteFileActionCoreAsync`.
 //!
-//! D-W8-2: every C# `async Task` entry point returns a [`FileActionStep`]: `Done` when it ended synchronously, `Pending` while
+//! Every C# `async Task` entry point returns a [`FileActionStep`]: `Done` when it ended synchronously, `Pending` while
 //! the file operation runs on `WorkerLane::FileAction`; the worker result comes back as a [`FileActionEvent`] to
-//! `handle_event` (`actions.rs`). The catalog and the sink are borrowed per call in a [`FileActionCx`] (D-W8-1). Modal dialogs
+//! `handle_event` (`actions.rs`). The catalog and the sink are borrowed per call in a [`FileActionCx`]. Modal dialogs
 //! (`DialogService`, `IFolderPicker`) stay synchronous, exactly like the C# nested dispatcher loop, and the code re-checks
-//! its state after each one (R7-4).
+//! its state after each one.
 //!
-//! The file-action GATE (`FileActionGate`, W8-06e) is held by the CALLER (the view model), not by this controller: the C# class
+//! The file-action GATE (`FileActionGate`) is held by the CALLER (the view model), not by this controller: the C# class
 //! never mentions it. `IFileActionExecutor::is_busy` is the service's own gate (INV-4).
 
 use std::collections::HashMap;
@@ -33,7 +32,7 @@ use super::undo::{InFlightUndo, MovePosition};
 use crate::coordinators::folder_load::state::WorkerPort;
 use crate::coordinators::traits::{IFileActionExecutor, IFileActionSink, IPreloadController};
 
-/// Where user-visible sentences come from (D-W8-4). The production implementation reads the CURRENT localizer on each call
+/// Where user-visible sentences come from. The production implementation reads the CURRENT localizer on each call
 /// (C# ambient `Tr`), so a language switch applies at once; tests give a fixed English `Localizer`.
 pub trait TextSource: Send + Sync {
     fn localizer(&self) -> Arc<Localizer>;
@@ -98,7 +97,7 @@ pub enum FileActionEvent {
 }
 
 /// The outcome of the executor call. `Panicked` is the Rust image of the C# "unexpected exception" (a service bug or a test
-/// fake that throws): the worker port turns a panic into it (R0003). Text = `UserFacingError.Describe`.
+/// fake that throws): the worker port turns a panic into it. Text = `UserFacingError.Describe`.
 #[derive(Debug)]
 pub enum ExecOutcome {
     Single(FileActionResult),
@@ -140,7 +139,7 @@ pub struct FileActionDeps {
     pub dialog_service: Option<Arc<dyn DialogService>>,
     pub preload_controller: Option<Arc<dyn IPreloadController>>,
     pub natural_comparer: Arc<dyn NaturalComparer>,
-    /// C# `Func<AppSettings> getSettings`, read at USE time (Settings > Save replaces the instance, R2-F-03).
+    /// C# `Func<AppSettings> getSettings`, read at USE time (Settings > Save replaces the instance).
     pub get_settings: SettingsFn,
     /// C# `IFileSystem? fileSystem`: used to check a picked/remembered folder and required to act on a capture group.
     pub file_system: Option<Arc<dyn FileSystem>>,
@@ -157,7 +156,7 @@ impl fmt::Debug for FileActionDeps {
     }
 }
 
-/// Result of the pre-I/O half of the core (lines 207 to 276).
+/// Result of the pre-I/O half of the core.
 #[derive(Debug)]
 pub(super) enum CorePrep {
     /// C# `return false` before anything changed (busy, no source, prompt declined, state changed, group changed).
@@ -265,7 +264,7 @@ impl FileActionController {
         current_path: Option<&str>,
     ) -> FileActionStep {
         let refused = FileActionStep::Done(FileActionDone::Finished { succeeded: false });
-        // Q-R44: general "confirm before delete", off by default. Skipped when the permanent-delete prompt (Q-R8) will already ask.
+        // general "confirm before delete", off by default. Skipped when the permanent-delete prompt will already ask.
         let source = compare_selected_path.or(current_path);
         if self.refuse_recycle_without_bin(cx, source) {
             return refused; // before "confirm before delete": the answer would not matter
@@ -291,7 +290,7 @@ impl FileActionController {
             if !ok {
                 return refused;
             }
-            // R7-4: the dialog ran a nested loop; the folder may have changed, another action may have started.
+            // the dialog ran a nested loop; the folder may have changed, another action may have started.
             if self.deps.clock.current_folder() != folder_before
                 || self.deps.file_actions.as_ref().is_some_and(|f| f.is_busy())
                 || source.is_some_and(|s| cx.catalog.index_of(s) < 0)
@@ -425,10 +424,10 @@ impl FileActionController {
                 .is_some_and(|f| f.lacks_recycle_bin(source))
     }
 
-    /// C# `ExecuteFileActionCoreAsync` lines 207 to 276 (everything before `sourceIndex`): resets
+    /// C# `ExecuteFileActionCoreAsync` (everything before `sourceIndex`): resets
     /// `last_partner_missing_warning` and `present`; refuses on empty catalog, no executor, busy executor, empty source, capture
-    /// group without a file system; permanent-delete prompt (single file); group prompt (title/message rules of lines 247 to
-    /// 267); each dialog is followed by the R7-4 re-check (folder generation, busy, source still in the catalog). Finally the
+    /// group without a file system; permanent-delete prompt (single file); group prompt;
+    /// each dialog is followed by a re-check (folder generation, busy, source still in the catalog). Finally the
     /// group must equal the group seen before the dialogs, else status `StatusGroupChangedDuringConfirm(fileName)` and `Refused`.
     pub(super) fn prepare_core(
         &mut self,
@@ -466,7 +465,7 @@ impl FileActionController {
             this.deps.clock.current_folder() != folder_before || executor.is_busy() || cx.catalog.index_of(source) < 0
         };
 
-        // Q-R8: permanent delete only with the setting ON and an explicit confirmation every time. Without a dialog
+        // permanent delete only with the setting ON and an explicit confirmation every time. Without a dialog
         // service nothing can be confirmed, so nothing is deleted.
         let mut allow_permanent = false;
         if operation == FileOperationType::Recycle
@@ -493,7 +492,7 @@ impl FileActionController {
         }
 
         // Same semantics as the single-file path: the permanent prompt, and with it `allow_permanent`, exist only when the
-        // setting is ON and a member really lacks a Recycle Bin (read at use time, R2-F-03).
+        // setting is ON and a member really lacks a Recycle Bin (read at use time).
         let permanent_group_paths: Vec<String> = match &selected_group {
             Some(group)
                 if operation == FileOperationType::Recycle
@@ -508,7 +507,7 @@ impl FileActionController {
             }
             _ => Vec::new(),
         };
-        // Q-RAW-COMPARE-GROUP: Delete/Move act on the WHOLE capture, so the user is always asked.
+        // Delete/Move act on the WHOLE capture, so the user is always asked.
         let from_compare_group = compare_selected_path.is_some()
             && selected_group.is_some()
             && matches!(operation, FileOperationType::Recycle | FileOperationType::Move);

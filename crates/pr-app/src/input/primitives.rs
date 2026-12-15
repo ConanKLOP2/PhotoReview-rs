@@ -1,6 +1,6 @@
-//! Port of `PhotoReview.App.Shared/Input/InputPrimitives.cs` (C-06). Coordinates are DIP unless a name says `Pixel`.
+//! Port of `PhotoReview.App.Shared/Input/InputPrimitives.cs`. Coordinates are DIP unless a name says `Pixel`.
 //!
-//! Baseline `d92d6aae`. `f64` equality follows C# `double.Equals` (NaN equals NaN, `0.0 == -0.0`): see `f64_same`.
+//! `f64` equality follows C# `double.Equals` (NaN equals NaN, `0.0 == -0.0`): see `f64_same`.
 
 /// C# `double.Equals` for one field: `NaN` equals `NaN`; `0.0` equals `-0.0`. Used by every manual `PartialEq` of this crate.
 pub(crate) fn f64_same(a: f64, b: f64) -> bool {

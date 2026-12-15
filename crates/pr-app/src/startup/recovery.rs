@@ -1,9 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Startup/ShellStartup.cs` lines 567-594 (`RecoverJournalAsync`, baseline `d92d6aae`): the start-up recovery prompt (C-27, W-11). Unit W8-17e.
-//! Contract: `contracts/W8-17e.md`.
+//! Port of `PhotoReview.Shell.Win32/Startup/ShellStartup.cs` lines 567-594 (`RecoverJournalAsync`): the start-up recovery prompt.
 //!
-//! INV-6 / ADR 0003: pending journal operations are reconciled AFTER the instance lock and AFTER the window is shown, on a worker, so the first image is not slowed.
-//! Entries that reconcile had to mark Failed are reported ONCE, with an offer to open the Recovery window (W-04). Nothing is replayed or deleted here. The reconcile itself is
-//! `pr_core::file_actions::startup_recovery::spawn` (W3-03, merged); the thread hop and the window are `pr_shell::startup::recovery`.
+//! INV-6 / ADR 0003: pending journal operations are reconciled AFTER the instance lock and the window, on a worker. Entries marked Failed are reported ONCE, with an offer to open the Recovery window; nothing is replayed or deleted here.
 
 use pr_core::abstractions::DialogService;
 use pr_core::file_actions::journal_line::JournalEntry;
@@ -55,7 +52,7 @@ pub fn prompt_for_failed_entries(
     }
 }
 
-/// Rust-only (P-XX, UI finding 42; C# stays silent): the startup reconcile itself failed (journal locked or unreadable), so no entry
+/// Rust-only (C# stays silent): the startup reconcile itself failed (journal locked or unreadable), so no entry
 /// could be inspected. Shows ONE error box with the existing texts `dialog.startupRecoveryFailed.title` and `recovery.readFailed`
 /// (`{reason}`: "The Recovery list could not be read from the operation journal: ..."). The journal entries stay Prepared, so the next
 /// start (or the Recovery window, which reads the journal itself) tries again; nothing is replayed or deleted here. UI thread.

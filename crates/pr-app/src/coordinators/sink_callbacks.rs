@@ -1,10 +1,5 @@
-//! Port of the sink part of `PhotoReview.App.Shared/Composition/SharedServiceContracts.cs` (C# baseline `d92d6aae`):
-//! `MainViewModelSinkCallbacks` and `IPresentationSinkFactory`. They live in this crate so that `pr-platform-win` (W8-16i)
-//! can implement the factory: `pr-shell` depends on `pr-platform-win`, not the other way round.
-//! `pr_shell::composition::contracts` re-exports these names.
-//!
-//! Threading: the callbacks and the sink run on the UI thread only (no `Send`/`Sync` bounds), like every sink of
-//! `coordinators::traits`.
+//! Port of the sink part of `PhotoReview.App.Shared/Composition/SharedServiceContracts.cs`: `MainViewModelSinkCallbacks` and `IPresentationSinkFactory`. They live in this crate so that `pr-platform-win` can implement the factory (`pr-shell` depends on `pr-platform-win`, not the other way round).
+//! `pr_shell::composition::contracts` re-exports these names. The callbacks and the sink run on the UI thread only (no `Send`/`Sync` bounds).
 
 use std::fmt;
 
@@ -13,12 +8,11 @@ use pr_imaging::decode_types::PlatformImage;
 use crate::coordinators::presenter::state::ImageChange;
 use crate::coordinators::traits::IPresentationSink;
 
-/// C# `Action<object?, bool>` extended with the facts the callback reads from the presenter (contract W8-07h).
+/// C# `Action<object?, bool>` extended with the facts the callback reads from the presenter.
 pub type SetCurrentImageCallback = Box<dyn FnMut(Option<PlatformImage>, bool, &ImageChange<'_>)>;
 
 /// C# `MainViewModelSinkCallbacks(SetCurrentImage, SetStatusText, ApplyInitialViewMode, OnPresented)` PLUS the pull of the viewer zoom
-/// (`take_viewer_zoom_change`, W8-08a O1; `PresentationBridge::take_viewer_zoom_change`): the view-model side of the presentation
-/// sink. The host sink calls them on the UI thread, in the order its contract states (view model first).
+/// (`take_viewer_zoom_change`; `PresentationBridge::take_viewer_zoom_change`): the view-model side of the presentation sink. The host sink calls them on the UI thread, in the order its contract states (view model first).
 pub struct MainViewModelSinkCallbacks {
     /// C# `Action<object?, bool>`: the image (`None` in Compare mode or an empty folder) and `is_file_change`.
     pub set_current_image: SetCurrentImageCallback,
@@ -38,7 +32,7 @@ impl fmt::Debug for MainViewModelSinkCallbacks {
     }
 }
 
-/// C# `IPresentationSinkFactory` (WPF: `WpfPresentationSink`; Win32: `Win32PresentationSink`, W8-16i).
+/// C# `IPresentationSinkFactory` (WPF: `WpfPresentationSink`; Win32: `Win32PresentationSink`).
 pub trait PresentationSinkFactory {
     /// C# `Create(callbacks)`: takes ownership of the callbacks.
     fn create(&self, callbacks: MainViewModelSinkCallbacks) -> Box<dyn IPresentationSink>;

@@ -1,6 +1,4 @@
-//! Port of `PhotoReview.App.Shared/Localization/TranslationProblems.cs` (C# baseline d92d6aae, 28 lines): the text of
-//! the message shown after "Reload translations". The problem lines stay in English (file, key, reason), the rest
-//! of the message is translated. Unit W8-04a.
+//! Port of `PhotoReview.App.Shared/Localization/TranslationProblems.cs`: the text of the message shown after "Reload translations". The problem lines stay in English (file, key, reason), the rest of the message is translated.
 
 use pr_l10n::localizer::Localizer;
 use pr_l10n::template::LocArg;

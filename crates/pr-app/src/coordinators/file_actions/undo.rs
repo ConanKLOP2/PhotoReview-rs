@@ -1,10 +1,9 @@
-//! Port of `PhotoReview.App.Shared/Coordinators/FileActionController.cs` lines 529 to 590 (remembered Move positions,
-//! `InsertRestoredMove`, `SortedInsertIndex`) and 619 to 721 (`UndoLastAsync`) (contract `contracts/W8-07d.md`).
+//! Port of `PhotoReview.App.Shared/Coordinators/FileActionController.cs` (remembered Move positions, `InsertRestoredMove`,
+//! `SortedInsertIndex`, `UndoLastAsync`).
 //!
 //! `UndoService::undo_last` blocks (file moves), so it runs on `WorkerLane::FileAction`; the result handling and the three
 //! `await _sink.PresentAsync(..)` sites of the C# method run on the UI thread, the awaits become parked continuations
 //! (`UndoTail`) resumed by `on_present_finished`.
-//! W9-R5 adds C# `7eaee2a2` rename-Undo detection (878-897) and its same-folder re-key continuation (725-782).
 // The three variants all end in `Presented` because each names the present they wait for.
 #![allow(clippy::enum_variant_names)]
 
@@ -49,11 +48,11 @@ pub(super) struct InFlightUndo {
 /// `is_folder_current(folder_gen)` and returns the result without writing a session path or status when the folder changed.
 #[derive(Debug)]
 pub(super) enum UndoTail {
-    /// Lines 644 to 654: a failed undo restored members into an EMPTY catalog and presented the restored entry.
+    /// A failed undo restored members into an EMPTY catalog and presented the restored entry.
     FailedPartialPresented { folder_gen: i64, result: UndoResult },
-    /// Lines 689 to 697 and 718 to 720: a Recycle undone in its own folder into an empty catalog.
+    /// A Recycle undone in its own folder into an empty catalog.
     RecyclePresented { folder_gen: i64, result: UndoResult },
-    /// Lines 709 to 720: a Move undone in its own folder.
+    /// A Move undone in its own folder.
     MovePresented { folder_gen: i64, result: UndoResult },
 }
 
@@ -61,7 +60,7 @@ fn undone(result: UndoResult) -> FileActionStep {
     FileActionStep::Done(FileActionDone::Undone(Some(result)))
 }
 
-/// Rust-only (UI finding 74): whether the message of an undo result reports a failure (also a partial one). "Nothing to undo" has no source and
+/// Rust-only: whether the message of an undo result reports a failure (also a partial one). "Nothing to undo" has no source and
 /// "busy" is a rejection: both are information.
 pub fn undo_is_failure(result: &UndoResult) -> bool {
     !result.rejected && !result.source.is_empty() && result.error_message.as_deref().is_some_and(|m| !m.is_empty())
@@ -70,7 +69,7 @@ pub fn undo_is_failure(result: &UndoResult) -> bool {
 impl FileActionController {
     /// C# `UndoLastAsync(currentFolder)`. `None` undo service -> `Done(Undone(None))`. Otherwise `folder_gen =
     /// clock.current_folder()`, submit `undo_service.lock().undo_last()` on `WorkerLane::FileAction`, return `Pending`
-    /// (a poisoned lock is recovered with `PoisonError::into_inner`, R0003).
+    /// (a poisoned lock is recovered with `PoisonError::into_inner`).
     pub fn undo_last(&mut self, _cx: &mut FileActionCx<'_>, current_folder: Option<&str>) -> FileActionStep {
         let Some(undo) = self.deps.undo_service.clone() else {
             return FileActionStep::Done(FileActionDone::Undone(None));
@@ -117,7 +116,7 @@ impl FileActionController {
         FileActionStep::Pending
     }
 
-    /// C# lines 627 to 720 for one `Undone` event: failed undo (partial restore into the catalog, status
+    /// One `Undone` event: failed undo (partial restore into the catalog, status
     /// `error_message` or `StatusNothingToUndo`), stale folder (return the result untouched), restores outside the folder
     /// (`take_move_position`; session path + `on_catalog_changed(None)` only when the SOURCE is in the folder), Recycle undone in
     /// place (`insert_restored_move`, present only when the catalog was empty, else `preload.preload_around`), Move undone in
@@ -139,7 +138,7 @@ impl FileActionController {
                 UndoResult::new(false, None, "", None, Some(text))
             }
         };
-        // UI finding 101: the files are back but the journal line of the undo is missing. Before every early return.
+        // the files are back but the journal line of the undo is missing. Before every early return.
         if let Some(journal_error) = result.journal_error.as_deref() {
             self.deps.log.error(
                 &format!(
@@ -272,7 +271,7 @@ impl FileActionController {
             return undone(result);
         }
 
-        // R7-2: a Move/Recycle made in another folder is restored there, not into this folder's catalog; the caller opens that
+        // a Move/Recycle made in another folder is restored there, not into this folder's catalog; the caller opens that
         // folder at the restored file (see `restores_outside_folder`).
         if Self::restores_outside_folder(Some(&result), current_folder) {
             // The caller reloads the folder, which rebuilds the catalog from disk and presents the restored photo once.

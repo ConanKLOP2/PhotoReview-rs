@@ -1,6 +1,5 @@
-//! Port of `PhotoReview.App.Shared/Coordinators/FileActionGate.cs` (152 lines, baseline `d92d6aae`): the single mutual-exclusion
-//! gate for file actions (Move / Copy / Recycle / run-action) and for Undo and duplicate cleanup (OC14, Q-T1, R7-7, RV-A01;
-//! INV-4 caller side). Contract: `contracts/W8-06e.md`. Data-safety critical: read the contract before touching it.
+//! Port of `PhotoReview.App.Shared/Coordinators/FileActionGate.cs`: the single mutual-exclusion gate for file actions
+//! (Move / Copy / Recycle / run-action), Undo and duplicate cleanup. Data-safety critical.
 //!
 //! Two ways to hold the gate, mutually exclusive with each other:
 //! - [`FileActionGate::run_exclusive`] / [`FileActionGate::try_enter`] (Undo, duplicate cleanup): refused (the work is NOT run,
@@ -8,12 +7,12 @@
 //! - [`FileActionGate::run_queued`] (Move / Delete / Copy review actions): FIFO. Every accepted action runs exactly once, one at
 //!   a time, in submission order, and is never dropped; refused only while an EXCLUSIVE holder exists.
 //!
-//! D-W8-2 (no futures): the C# `Func<Task> work` becomes `FnOnce(GateTurn)`. The gate is held from the moment the work is
+//! No futures: the C# `Func<Task> work` becomes `FnOnce(GateTurn)`. The gate is held from the moment the work is
 //! accepted until its [`GateTurn`] is finished (or dropped). The work keeps the turn for as long as the action lasts, usually
 //! moving it into the completion callback that runs on the UI thread after the worker finished (INV-4: the gate must cover the
 //! catalog/undo update that follows the file operation, not just the worker call). `GateTurn` is `Send`.
 //! "Never inline on the finishing stack" (C# `RunContinuationsAsynchronously`) is kept by posting the successor and every
-//! released-waiter through the injected [`UiScheduler`]; user work never runs under the internal lock (RV-A01).
+//! released-waiter through the injected [`UiScheduler`]; user work never runs under the internal lock.
 //!
 //! Pure module: std + `pr_core::abstractions::{UiScheduler, UiAction}`; no `unsafe`, no `windows` crate.
 //! NOT the `pr_core::file_actions::undo::FileActionGate` trait (the service-level CAS gate `try_begin/end/is_busy`
@@ -106,7 +105,7 @@ struct GateState {
     /// C# `_queueLength`: accepted queued actions that have not finished (the running one and the waiting ones).
     queue_length: usize,
     /// True while the head queued action has started and has not finished. A new `run_queued` starts inline only when this
-    /// is false AND `pending` is empty; otherwise it waits (RV-A01: a re-entrant submission from a running prefix sees the slot).
+    /// is false AND `pending` is empty; otherwise it waits (a re-entrant submission from a running prefix sees the slot).
     running: bool,
     /// Accepted actions waiting for their turn, in submission order (the Rust form of the `_tail` chain).
     pending: VecDeque<QueuedJob>,
@@ -224,7 +223,7 @@ impl FileActionGate {
         self.inner.post_waiters(waiters);
     }
 
-    /// C# `WhenReleasedAsync()` (R7-7). When the gate is completely free (`!held && queue_length == 0`) the waiter runs NOW,
+    /// C# `WhenReleasedAsync()`. When the gate is completely free (`!held && queue_length == 0`) the waiter runs NOW,
     /// inline in this call (the C# task is already complete) and the result is `true`. Otherwise the waiter is stored and the
     /// result is `false`; it is posted through the scheduler (never inline on the releasing stack) the next time the gate
     /// becomes completely free. A waiter that registers while the holder exits is never lost: registration and the free
@@ -261,7 +260,7 @@ impl FileActionGate {
         true
     }
 
-    /// C# `RunQueuedAsync(work)` (Q-T1, RV-A01).
+    /// C# `RunQueuedAsync(work)`.
     /// - an exclusive holder exists: `Rejected`, `work` not run, nothing queued;
     /// - else the action takes a FIFO slot under the lock (`queue_length` +1) BEFORE any user code runs;
     /// - the gate idle (no running action, nothing pending): `StartedNow`, `work(turn)` is called synchronously, OUTSIDE the lock;

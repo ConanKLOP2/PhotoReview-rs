@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.App.Shared/LaunchArguments.cs` (C# baseline d92d6aae): command-line folder arguments as
+//! Port of `PhotoReview.App.Shared/LaunchArguments.cs`: command-line folder arguments as
 //! Explorer's "Browse with PhotoReview" (and drag onto the exe) hand them over.
 //!
 //! A folder argument is made canonical (absolute, no trailing separator except for a drive root) so the instance lock,
@@ -14,8 +14,7 @@ use pr_core::text::dotnet_path::{PathError, get_full_path};
 
 /// C# `LaunchArguments.Normalize(IEnumerable<string>)`: maps every argument, keeps the order and the count.
 ///
-/// `Err` only when `Path.GetFullPath` fails on an existing folder (C# lets the exception escape; the caller decides, see
-/// the contract's open questions).
+/// `Err` only when `Path.GetFullPath` fails on an existing folder (C# lets the exception escape; the caller decides).
 pub fn normalize<S: AsRef<str>>(fs: &dyn FileSystem, args: &[S]) -> Result<Vec<String>, PathError> {
     args.iter().map(|arg| normalize_one(fs, arg.as_ref())).collect()
 }

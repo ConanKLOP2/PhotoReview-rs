@@ -1,16 +1,6 @@
-//! Port of `PhotoReview.App.Shared/FileHashService.cs` (C# `IFileHasher`, `FileHashService`, baseline d92d6aae).
-//! Unit W8-04e. Contract: `contracts/W8-04e.md`.
-//!
-//! Content-hash lookup used by the duplicate check (C-06) and by Compare (C-25): SHA-256 as upper-case hex (C# `Convert.ToHexString`),
-//! a 16 MiB LRU keyed by path (OrdinalIgnoreCase), one shared computation per path, and a post-hash check that rejects a file that
-//! changed while it was read.
-//!
-//! Threading (D-W8-2): `FileHasher::get` BLOCKS the calling thread. Call it from a worker thread, never the UI thread
-//! (the same rule as `SourceBytesCache`). A shared computation runs on its own worker and is completed through its `Condvar`.
-//! The C# `async` surface becomes this blocking call; no async runtime is added.
-//!
-//! OS access is injected: stat through `FileSystem::try_get_file_stat`, the streamed read through `SourceReader` (shared
-//! ReadWrite | Delete, SequentialScan, the INV-8 rule), the whole-file path through `SourceBytesCache`.
+//! Port of `PhotoReview.App.Shared/FileHashService.cs` (C# `IFileHasher`, `FileHashService`): content-hash lookup for the duplicate check and Compare.
+//! SHA-256 as upper-case hex, a 16 MiB LRU keyed by path (OrdinalIgnoreCase), one shared computation per path, and a post-hash check that rejects a file that changed while it was read.
+//! `FileHasher::get` BLOCKS the calling thread: call it from a worker thread, never the UI thread. OS access is injected (`FileSystem`, `SourceReader`, `SourceBytesCache`).
 
 use std::collections::HashMap;
 use std::fmt;
@@ -41,7 +31,7 @@ pub const HASH_STREAM_BUFFER_BYTES: usize = 1024 * 1024;
 const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// C# `IFileHasher`: the seam the duplicate check uses so tests can block or cancel a hash deterministically.
-/// Blocking (see the module doc); the consumers in B2 (`DuplicateCleanupController`, `CompareViewModel`) take `&dyn FileHasher`.
+/// Blocking (see the module doc); the consumers (`DuplicateCleanupController`, `CompareViewModel`) take `&dyn FileHasher`.
 pub trait FileHasher: Send + Sync {
     /// The upper-case hex SHA-256 of the file at `path` (64 characters). Errors: [`FileHashError::Canceled`] when `cancel` is
     /// set before the hash is published; the file errors otherwise.

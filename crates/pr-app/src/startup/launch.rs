@@ -1,5 +1,5 @@
-//! Port of `PhotoReview.Shell.Win32/Startup/ShellLaunch.cs` (49 lines, baseline `d92d6aae`): `ShellInstanceNames` (lines 11-14) and `ShellLaunch`
-//! (lines 26-49). Unit W8-17a. Contract: `contracts/W8-17a.md`.
+//! Port of `PhotoReview.Shell.Win32/Startup/ShellLaunch.cs`: `ShellInstanceNames` (lines 11-14) and `ShellLaunch`
+//! (lines 26-49). Contract: `contracts/W8-17a.md`.
 //!
 //! The command line of the shell after the shell-only flag (`--smoke`) is removed: folders are made canonical (`misc::launch_args`), the first existing
 //! FILE is the image to open, otherwise the first existing FOLDER; the folder of that file (or the folder itself) is the single-instance lock folder.
@@ -10,7 +10,7 @@ use pr_core::text::dotnet_path::{get_directory_name, get_full_path};
 pub const SMOKE_ARGUMENT: &str = "--smoke";
 
 /// C# `ShellInstanceNames.Prefix` (`"PhotoReviewShell"` in C#). Rust: `pr_core::identity::INSTANCE_PREFIX` (`"PhotoReviewRs"`, R0002): it differs from both
-/// C# prefixes, so the Rust app never forwards to a C# instance (D-W8B6-2).
+/// C# prefixes, so the Rust app never forwards to a C# instance.
 pub const INSTANCE_NAME_PREFIX: &str = pr_core::identity::INSTANCE_PREFIX;
 
 /// C# `ShellLaunch` record. Built by [`ShellLaunch::parse`]; the fields are the record members, `existing_paths` is the C# property of the same name.
@@ -35,7 +35,7 @@ impl ShellLaunch {
         self.initial_file.as_deref().or(self.initial_folder.as_deref())
     }
 
-    /// Rust-only (P-XX, UI finding 44): when path arguments were given but none of them exists (a deleted file, an unplugged drive, a typo),
+    /// Rust-only: when path arguments were given but none of them exists (a deleted file, an unplugged drive, a typo),
     /// the first of them, so the window can say what it could not open instead of showing a blank surface. `None` when something exists or no
     /// argument was given.
     pub fn first_missing_argument(&self) -> Option<&str> {
@@ -50,8 +50,8 @@ impl ShellLaunch {
         &self.existing_paths
     }
 
-    /// C# `ShellLaunch.Parse(args)` with the file system and the log as arguments. `normalize` failures (`PathError`) keep the raw argument and are logged once
-    /// (W8-04d open question 3); see the contract for the exact order.
+    /// C# `ShellLaunch.Parse(args)` with the file system and the log as arguments. `normalize` failures (`PathError`) keep the raw argument and are logged once;
+    /// see the contract for the exact order.
     pub fn parse<S: AsRef<str>>(args: &[S], fs: &dyn FileSystem, log: &dyn Log) -> ShellLaunch {
         let smoke = args.iter().any(|arg| arg.as_ref() == SMOKE_ARGUMENT);
         let mut arguments = Vec::with_capacity(args.len());

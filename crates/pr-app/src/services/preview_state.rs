@@ -1,4 +1,4 @@
-//! Port of `Services/PreviewStateContext.cs` (16 lines). Contract: `contracts/W8-04c.md`, rules R-PS-*.
+//! Port of `Services/PreviewStateContext.cs`. Contract: `contracts/W8-04c.md`, rules R-PS-*.
 //!
 //! C# bridges UI state to the singleton `PreviewImageService` (three `Func` properties, default-initialised). Rust keeps the three
 //! closures as shared `Arc<dyn Fn>` fields so the composition root can clone the context into the service's own closures.
@@ -9,7 +9,7 @@ use std::sync::Arc;
 use pr_core::model::enums::DecoderBackend;
 use pr_imaging::decode_types::DecodeBox;
 
-/// C# `PreviewStateContext` (16 lines). Public closure fields mirror the C# settable properties (object-initializer syntax).
+/// C# `PreviewStateContext`. Public closure fields mirror the C# settable properties (object-initializer syntax).
 #[derive(Clone)]
 pub struct PreviewStateContext {
     /// C# `IsOriginalLoadingMode`; default `() => false`.

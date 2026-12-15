@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.App.Shared/Presenters/RenamePromptPresenter.cs` at 7eaee2a2.
+//! Port of `PhotoReview.App.Shared/Presenters/RenamePromptPresenter.cs`.
 use pr_core::abstractions::FileSystem;
 use pr_core::abstractions::{RenamePromptRequest, RenameValidateFn};
 use pr_core::file_actions::rename::{RenameNameCheck, RenameNameProblem};

@@ -1,11 +1,11 @@
-//! Port of `PhotoReview.App.Shared/AppLog.cs` (C# baseline d92d6aae): the process-wide logging facade over `FileLog`.
+//! Port of `PhotoReview.App.Shared/AppLog.cs`: the process-wide logging facade over `FileLog`.
 //!
 //! C# keeps one static `Instance` (default `FileLog.Default`), a write counter for `Enabled` and one lock around the
 //! forced-write sequence. Rust has no statics here: [`AppLog`] is a value. The composition root creates the process
 //! one ([`AppLog::global`]); tests create their own. [`AppLog`] also implements [`Log`], so the pure modules of W8 take
 //! `&dyn Log` and never name this type.
 //!
-//! Machine-read output and rules (`FileLog`, W2-16) are unchanged: disabled means no thread, no directory, no file.
+//! Machine-read output and rules (`FileLog`) are unchanged: disabled means no thread, no directory, no file.
 
 use std::cell::RefCell;
 use std::error::Error;
@@ -103,7 +103,7 @@ thread_local! {
 }
 
 /// Holds the forced lock of one [`AppLog`] for the duration of a forced write. A nested call on the owning thread
-/// finds its key already held and takes no lock (trap 4).
+/// finds its key already held and takes no lock.
 struct ForcedSection<'a> {
     guard: Option<MutexGuard<'a, ()>>,
     key: usize,
@@ -117,7 +117,7 @@ impl<'a> ForcedSection<'a> {
         if nested {
             return Self { guard: None, key };
         }
-        // Poisoned by an earlier panic in a forced write: the protected value is `()`, so taking it is safe (trap 3).
+        // Poisoned by an earlier panic in a forced write: the protected value is `()`, so taking it is safe.
         let guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = HELD_FORCED.try_with(|held| held.borrow_mut().push(key));
         Self {
@@ -160,7 +160,7 @@ pub struct AppLog {
     instance: RwLock<Arc<dyn AppLogTarget>>,
     /// C# `_enabledWrites` (`int`, `Interlocked.Increment`): wrapping `i32`, bumped on EVERY `Enabled` write.
     enabled_writes: AtomicI32,
-    /// C# `ForcedLogLock`. Re-entrant for the owning thread (C# `lock` is re-entrant): see the contract, trap 4.
+    /// C# `ForcedLogLock`. Re-entrant for the owning thread (C# `lock` is re-entrant).
     forced_lock: Mutex<()>,
 }
 

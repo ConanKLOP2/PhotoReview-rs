@@ -1,15 +1,9 @@
 //! Port of `PhotoReview.App.Shared/ViewModels/MainViewModel.cs` lines 1 to 326 (fields, constructor, `NotifyCurrentImageChanged`,
 //! properties, status, skipped entries, capture-pair badge; baseline `d92d6aae`) plus the Rust-only pieces that the split needs:
-//! the shared change set, the event inbox, `pump`, and the helpers every other slice calls (contract `contracts/W8-08a.md`).
+//! the shared change set, the event inbox, `pump`, and the helpers every other slice calls.
 //!
-//! `MainViewModel` is defined HERE; W8-08b..08e add `impl MainViewModel { .. }` blocks in `navigation`, `commands`, `session` and
-//! `notify_move` (fields are `pub(super)`).
-//!
-//! Design (decisions D-08a-1 to D-08a-6 in the contract):
-//! - D-W8-1: every mutator returns a [`ChangeSet`] (properties of this view model, of the viewer, the overlay, the compare view
-//!   model and the presenter, plus the former `ImageChanging` / `CatalogChanged` events). No observer lists.
-//! - D-W8-2: no `async`. Work that C# awaited is submitted to a worker; its result comes back as a [`MainEvent`] through the
-//!   [`CompletionInbox`] and is applied by [`MainViewModel::pump`] on the UI thread. INV-9 tokens stay inside the coordinators.
+//! `MainViewModel` is defined HERE; the other slices add `impl MainViewModel { .. }` blocks (fields are `pub(super)`). Every mutator
+//! returns a [`ChangeSet`]; there is no `async` (worker results come back as a [`MainEvent`] through the [`CompletionInbox`] and `pump`).
 //! - The coordinators take the catalog and their sink PER CALL. The sinks of this view model are recorders (`notify_move::SinkLog`)
 //!   that the view model replays after each call (it needs the catalog, which the coordinator holds `&mut` during the call).
 //! - The presenter owns its sink; the sink callbacks cannot reach the view model, so they go through [`PresentationBridge`]
@@ -60,7 +54,7 @@ use crate::viewmodels::info_overlay::{
 };
 use crate::viewmodels::viewer_state::{ViewerChanges, ViewerState, ViewerUpdate};
 
-// ---- Change notification (D-W8-1, decision D-08a-1) ------------------------------------------------------------------------
+// ---- Change notification ------------------------------------------------------------------------
 
 /// Every property this view model raised `PropertyChanged` for in C# (verified: the `OnPropertyChanged` / `SetProperty` calls of
 /// `MainViewModel.cs`). Properties that are computed but never raised in C# (`CurrentHasComparePair`, `CanOpenInExternalEditor`,
@@ -190,7 +184,7 @@ pub struct ImageChangingEventArgs {
     pub is_file_change: bool,
 }
 
-/// Everything a call to the view model changed (decision D-08a-1: the shared "ChangeSet" of D-W8-1 for the whole main window).
+/// Everything a call to the view model changed (the shared "ChangeSet" for the whole main window).
 /// The shell repaints from it. `Default` is "nothing changed".
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ChangeSet {
@@ -424,7 +418,7 @@ struct BridgeState {
     /// C# `_lastNotifiedImagePath`.
     last_notified_image_path: Option<String>,
     pending: BridgePending,
-    /// The zoom the viewer asked the loader for during the last sink call (pull channel of contract W8-07h note 7).
+    /// The zoom the viewer asked the loader for during the last sink call (pull channel).
     zoom_change: Option<Option<f64>>,
     /// Test/shell hook for C# `ViewerState.SourceSizeSwapping`.
     on_source_size_swapping: Option<SourceSizeSwappingHook>,
@@ -432,7 +426,7 @@ struct BridgeState {
 
 type SourceSizeSwappingHook = Box<dyn FnMut(&ViewerState)>;
 
-/// The four C# `MainViewModelSinkCallbacks` as methods on a shared handle. The composition root (W8-09b) builds the closures of
+/// The four C# `MainViewModelSinkCallbacks` as methods on a shared handle. The composition root builds the closures of
 /// `composition::contracts::MainViewModelSinkCallbacks` around a clone of this handle; the view model holds another clone and drains
 /// it with `MainViewModel::finish_presenter_call`. UI thread only.
 #[derive(Clone)]
@@ -472,7 +466,7 @@ impl PresentationBridge {
     }
 
     /// Installs the C# `SourceSizeSwapping` subscriber (called with the viewer state BEFORE the size is swapped).
-    // The public callback type is fixed by the W8-08a contract.
+    // The public callback type is fixed by the shell API.
     #[allow(clippy::type_complexity)]
     pub fn set_source_size_swapping_hook(&self, hook: Option<Box<dyn FnMut(&ViewerState)>>) {
         self.inner.borrow_mut().on_source_size_swapping = hook;
@@ -570,13 +564,13 @@ impl fmt::Debug for PresentationBridge {
 
 /// Hands out the display-text environment (current localizer, number culture, date text) for one call. A closure-style API,
 /// because a `FormatContext` borrows from values the source owns. Production reads the CURRENT localizer each call, so a language
-/// switch applies at once (D-W8-4); tests give a fixed English one.
+/// switch applies at once; tests give a fixed English one.
 pub trait FormatContextSource {
     /// Builds a [`FormatContext`] and calls `run` with it.
     fn with_context(&self, run: &mut dyn FnMut(&FormatContext<'_>));
 
     /// C# `DateTime.ToLocalTime()` of a catalog last-write time (UTC ticks in, local wall-clock ticks out, same `DateTimeUtc` type as
-    /// `ExifLine::modified_local`). No such conversion exists in `pr_core::time`; the platform layer provides it (open question O3).
+    /// `ExifLine::modified_local`). No such conversion exists in `pr_core::time`; the platform layer provides it.
     fn to_local_time(&self, utc: DateTimeUtc) -> DateTimeUtc;
 }
 
@@ -655,8 +649,8 @@ pub enum MainEvent {
 }
 
 /// Adapter the composition root uses to build the `WorkerPort<E>` of each coordinator: runs the job on a [`BackgroundRunner`]
-/// thread and sends `wrap(event)` into the view model's inbox. The `WorkerLane` is accepted and ignored (open question O2: lane
-/// to thread mapping is R0003 / W8-09b; one thread per job is the default). A panic of the job is the caller's `catch_unwind`.
+/// thread and sends `wrap(event)` into the view model's inbox. The `WorkerLane` is accepted and ignored (lane
+/// to thread mapping is not modelled; one thread per job is the default). A panic of the job is the caller's `catch_unwind`.
 pub struct MainWorkerPort<E> {
     runner: Arc<dyn BackgroundRunner>,
     inbox: CompletionInbox<MainEvent>,
@@ -691,7 +685,7 @@ impl<E: Send + 'static> crate::coordinators::folder_load::state::WorkerPort<E> f
 /// The collaborators of the C# constructor (`MainViewModel(catalog, clock, folderCoordinator, presenter, viewerState, compare,
 /// settingsStore, sessionStore, fileSystem, fileActionService, undoService, dialogService, hashService, previewService,
 /// thumbnailCache, sessionWriter, preloadController, naturalComparer, resetCachesAction, metrics, uiScheduler, folderPicker,
-/// clipboard)`), changed as follows (decision D-08a-3): the controllers are built by the composition root and passed in (C# AR14
+/// clipboard)`), changed as follows: the controllers are built by the composition root and passed in (C# AR14
 /// built them inside the view model because they needed it as their sink; here the sink is a recorder, so there is no cycle);
 /// `compare` lives inside the presenter; `hashService`, `thumbnailCache`, `naturalComparer`, `uiScheduler` and `sessionStore` are
 /// only used to build the controllers (or by an unreachable branch) and are not needed here. C# `ArgumentNullException` checks have
@@ -742,7 +736,7 @@ impl fmt::Debug for MainViewModelDeps {
     }
 }
 
-/// Rust-only (UI finding 74): the event status line and whether it reports a failure.
+/// Rust-only: the event status line and whether it reports a failure.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct EventStatus {
     pub text: String,
@@ -805,10 +799,10 @@ pub struct MainViewModel {
     pub(super) explorer_order_applied: bool,
     /// C# `_statusText` (event text; empty = "show the presenter's line").
     pub(super) event_status: EventStatus,
-    /// Sticky "could not open the folder" message (UI finding #45, divergence from C#): unlike `status_text` it survives
+    /// Sticky "could not open the folder" message (divergence from C#): unlike `status_text` it survives
     /// navigation and is cleared only when the next folder open starts.
     pub(super) folder_open_error: String,
-    /// Rust-only (UI finding 101, P-493): a file operation succeeded without its journal line, so Undo and Recovery may not
+    /// Rust-only: a file operation succeeded without its journal line, so Undo and Recovery may not
     /// see it. While set, the status line carries `status.actionJournalNotSaved` after whatever it says. Cleared only by the
     /// user's own navigation (`clear_event_status_keep_duplicate_hint`): not by a folder open, a file action or an undo.
     pub(super) journal_warning: bool,
@@ -828,7 +822,7 @@ pub struct MainViewModel {
     pub(super) open_notice: Option<(u64, EventStatus)>,
     /// C# `_shownFolder`.
     pub(super) shown_folder: Option<String>,
-    /// C# `FolderOwnership` property (Q-R18).
+    /// C# `FolderOwnership` property.
     pub(super) folder_ownership: Option<Arc<dyn FolderOwnership>>,
     // ---- Rust-only state of the event machines ----
     /// The open whose load is running (`navigation`).
@@ -837,7 +831,7 @@ pub struct MainViewModel {
     pub(super) deferred: VecDeque<Deferred>,
     /// File commands waiting for their gate turn, by ticket (`commands`).
     pub(super) queued_file_commands: HashMap<u64, QueuedFileCommand>,
-    /// W9-R7: the shell takes this plan after releasing its view-model borrow, before opening the modal.
+    /// The shell takes this plan after releasing its view-model borrow, before opening the modal.
     pub(super) pending_rename_prompt: Option<super::rename_prompt::PreparedRenamePrompt>,
     pub(super) next_ticket: u64,
     /// The turn of the file command that is running (released when the controller reports `Done`).
@@ -868,7 +862,7 @@ impl fmt::Debug for MainViewModel {
 
 impl MainViewModel {
     /// C# constructor (lines 55 to 138): stores the collaborators, then (1) `viewer.set_scaling_quality(settings.scaling_quality_or_default())`,
-    /// (2) `viewer.set_zoom_step(settings.keyboard_zoom_step_percent as f64 / 100.0)` (Q-R41), (3) `presenter.set_viewer_zoom(viewer.effective_zoom())`.
+    /// (2) `viewer.set_zoom_step(settings.keyboard_zoom_step_percent as f64 / 100.0)`, (3) `presenter.set_viewer_zoom(viewer.effective_zoom())`.
     /// Starts no work, reads no file, makes no sink call. `folder_title` starts as the localized app title (`app.title`).
     pub fn new(deps: MainViewModelDeps) -> Self {
         let settings = deps.settings.current();
@@ -959,7 +953,7 @@ impl MainViewModel {
         &self.presenter
     }
 
-    /// C# `Presenter.DeferNextPreloadKick = value` (P-1 startup).
+    /// C# `Presenter.DeferNextPreloadKick = value`.
     pub fn set_defer_next_preload_kick(&mut self, value: bool) {
         self.presenter.set_defer_next_preload_kick(value);
     }
@@ -1039,9 +1033,9 @@ impl MainViewModel {
     // ---- status ----
 
     /// C# `IsStatusPanelVisible` = `InfoOverlay.IsFileInfoVisible || IsExifLineVisible || HasSkippedEntries`
-    /// (`is_exif_line_visible` is W8-08e).
+    /// (`is_exif_line_visible` lives in `notify_move`).
     ///
-    /// Intentional divergence from C# (UI finding #0): a message that needs attention (image error, "no supported
+    /// Intentional divergence from C#: a message that needs attention (image error, "no supported
     /// images", folder open failed, "decoding RAW") also shows the panel, so it is never invisible just because the
     /// "file info" setting is off.
     pub fn is_status_panel_visible(&self) -> bool {
@@ -1050,8 +1044,8 @@ impl MainViewModel {
             || self.is_exif_line_visible()
     }
 
-    /// The status line is shown when "file info" is on, or when it carries a message that needs attention (UI finding #0,
-    /// divergence from C# `StatusText.Visibility = IsFileInfoVisible`).
+    /// The status line is shown when "file info" is on, or when it carries a message that needs attention
+    /// (divergence from C# `StatusText.Visibility = IsFileInfoVisible`).
     pub fn is_status_line_visible(&self, settings: &AppSettings) -> bool {
         InfoOverlayViewModel::<MainFolderInfoLabels>::is_file_info_visible(settings) || self.has_attention_message()
     }
@@ -1089,7 +1083,7 @@ impl MainViewModel {
     /// (`presenter.zoom_detail().is_raw_decode_indicator_visible()`) and the presenter does not need attention, the localized
     /// "decoding RAW" line (`status::decoding_raw`); else the presenter's line.
     ///
-    /// Intentional divergence from C# (UI finding 101): while `journal_warning` is set, `status.actionJournalNotSaved` follows
+    /// Intentional divergence from C#: while `journal_warning` is set, `status.actionJournalNotSaved` follows
     /// that line (alone when the line is empty, not twice when the line already ends with it or contains it).
     pub fn status_text(&self) -> String {
         let line = self.status_line_without_warning();
@@ -1129,7 +1123,7 @@ impl MainViewModel {
         self.set_event_status(EventStatus::info(value))
     }
 
-    /// Rust-only (UI finding 74, P-493): an event text that reports a failure; the overlay shows it in the error look.
+    /// Rust-only: an event text that reports a failure; the overlay shows it in the error look.
     pub fn set_failure_status(&mut self, value: &str) -> ChangeSet {
         self.set_event_status(EventStatus::failure(value))
     }
@@ -1142,9 +1136,9 @@ impl MainViewModel {
         ChangeSet::of(MainProperty::StatusText)
     }
 
-    /// C# `StatusNeedsAttention` (Q-R34): RAW indicator visible, or non-empty event text, or the presenter needs attention.
+    /// C# `StatusNeedsAttention`: RAW indicator visible, or non-empty event text, or the presenter needs attention.
     ///
-    /// Intentional divergence from C# (UI finding #1): skipped entries no longer count, because this flag keeps the info
+    /// Intentional divergence from C#: skipped entries no longer count, because this flag keeps the info
     /// overlay from auto-hiding and a folder with one skipped file would defeat auto-hide for the whole folder. The skipped
     /// row still shows through `is_status_panel_visible` whenever the overlay is shown.
     pub fn status_needs_attention(&self) -> bool {
@@ -1292,7 +1286,7 @@ impl MainViewModel {
 
     // ---- lifetime ----
 
-    /// True after `close_session` (W8-08d).
+    /// True after `close_session`.
     pub fn is_closed(&self) -> bool {
         self.is_closed
     }
@@ -1358,7 +1352,7 @@ impl MainViewModel {
     // ---- helpers shared by the five slices ----
 
     /// Runs `f` with the presenter and its per-call environment (catalog, settings snapshot, session, format context) lent
-    /// (the split borrow of `catalog`, `presenter` and `current_session`; the pattern of contract W8-07h note 2).
+    /// (the split borrow of `catalog`, `presenter` and `current_session`).
     pub(super) fn with_presenter<R>(
         &mut self,
         f: impl FnOnce(&mut ImagePresenter, &mut crate::coordinators::presenter::state::PresenterEnv<'_>) -> R,
@@ -1381,7 +1375,7 @@ impl MainViewModel {
         result.unwrap_or_else(|| unreachable!("format source must call its callback"))
     }
 
-    /// Runs `f` with the format context (D-W8-4).
+    /// Runs `f` with the format context.
     pub(super) fn with_ctx<R>(&self, f: impl FnOnce(&FormatContext<'_>) -> R) -> R {
         let mut run = Some(f);
         let mut result = None;
@@ -1544,7 +1538,7 @@ impl MainViewModel {
         }
     }
 
-    /// The message centred in the image area (Rust only, UI findings #6 and #8): while the canvas is empty it says why.
+    /// The message centred in the image area (Rust only): while the canvas is empty it says why.
     /// Priority: an attention message (image error after the previous image was cleared, "no supported images", failed
     /// folder open) when there is no image on screen and no compare view; else, with no folder open at all, the localized
     /// "Open image folder" label (`main.toolbar.openFolder.toolTip`) and the drop hint (`center_message::drop_hint`) as a hint;

@@ -1,16 +1,10 @@
-//! Port of `PhotoReview.Shell.Win32/Overlay/StatusPanel.cs` (WP-23, C-11 area): the bottom-left status panel.
+//! Port of `PhotoReview.Shell.Win32/Overlay/StatusPanel.cs`: the bottom-left status panel.
 //!
-//! Baseline `d92d6aae`, 92 lines. Contract: `contracts/W8-15e.md`.
-//! Test kind F: hand-written expectations from `OverlayPartsTests` (see the contract), no golden.
+//! C# `StatusPanel : PanelElement` is composition in Rust: the struct owns its typed children (status line, EXIF line,
+//! skipped row) and implements `ElementNode` itself, so the typed handles the shell needs stay reachable.
 //!
-//! C# `StatusPanel : PanelElement` is composition in Rust (D-W8-6, contract section "Tree shape"): the struct owns
-//! its typed children (status line, EXIF line, skipped row) and implements `ElementNode` itself, so the typed handles
-//! the shell needs (`view_list`, `status`, `exif`) stay reachable. Its `PanelElement` (W8-15d) carries only the box
-//! style (background, corner radius, padding, orientation) and the base state.
-//!
-//! Traps (contract section "Traps"): T1 the EXIF line sits exactly 2 DIP below the status line (`margin top 2`);
-//! T2 the skipped warning keeps its own fixed size 13, never the model font size; T3 `apply` never touches the skipped
-//! warning style or the view-list button style; T4 `apply_localization` is the only writer of button text.
+//! Traps: the EXIF line sits exactly 2 DIP below the status line; the skipped warning keeps its own fixed size 13;
+//! `apply` never touches the skipped warning or view-list style; `apply_localization` is the only writer of button text.
 
 use pr_l10n::keys::{MAIN_SKIPPED_VIEW_LIST, MAIN_SKIPPED_VIEW_LIST_AUTOMATION_NAME};
 use pr_l10n::localizer::Localizer;
@@ -96,7 +90,7 @@ impl StatusPanel {
         let mut exif = text_element(EXIF_TEXT_ID);
         exif.set_trimming(TextTrimming::CharacterEllipsis);
         exif.base_mut().margin = OverlayThickness::new(0.0, 2.0, 0.0, 0.0);
-        // Divergence from C# (P-XX, accessibility): `TEXT_BRIGHT` instead of `TEXT_SECONDARY`; over a white photo the translucent overlay is about #606060 and
+        // Divergence from C# (accessibility): `TEXT_BRIGHT` instead of `TEXT_SECONDARY`; over a white photo the translucent overlay is about #606060 and
         // #BBBBBB falls to 3.3:1 (below the 4.5:1 WCAG minimum for small text), #EEEEEE keeps 5:1.
         exif.color = palette::text_bright();
 
@@ -138,9 +132,9 @@ impl StatusPanel {
     /// C# `Apply(OverlayModel)`: `IsVisible = model.status_panel_visible`; status line `IsVisible = file_info_visible`,
     /// `Text = status_text`, `Style = (Segoe UI, font_size)`; EXIF `IsVisible = exif_visible`, `Text = exif_text`,
     /// `Style = (Segoe UI, exif_font_size)`; `skipped_row` `IsVisible = has_skipped_entries`; warning
-    /// `Text = skipped_warning_text`. The warning and button style are never written (trap T2, T3).
+    /// `Text = skipped_warning_text`. The warning and button style are never written.
     ///
-    /// Intentional divergences from C# (P-493): the status line is hidden while the centre message shows the same sentence; the
+    /// Intentional divergences from C#: the status line is hidden while the centre message shows the same sentence; the
     /// panel is hidden when it would have no content (no empty pill); the panel takes `Dark.ErrorBackground` only while it shows
     /// the error line; an error or event message wraps instead of being cut.
     pub fn apply(&mut self, model: &OverlayModel) {
@@ -232,7 +226,7 @@ impl SkippedRow {
 }
 
 /// Element tree of the status panel. Children in C# order: status, EXIF, skipped row. Layout and paint are the
-/// `PanelElement` stack rules (W8-15d helpers) applied to the three typed children; `find` / `find_at` walk the same
+/// `PanelElement` stack rules applied to the three typed children; `find` / `find_at` walk the same
 /// order (C# `Find` / `FindAt` of `PanelElement`: self first, then the first match in the subtree).
 impl ElementNode for StatusPanel {
     fn as_any(&self) -> &dyn std::any::Any {

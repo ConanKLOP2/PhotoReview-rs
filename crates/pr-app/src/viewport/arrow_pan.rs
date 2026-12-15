@@ -1,8 +1,8 @@
-//! Port of `PhotoReview.App.Shared/Viewport/ArrowPanRule.cs` (WP-16, `internal static class` in C#).
+//! Port of `PhotoReview.App.Shared/Viewport/ArrowPanRule.cs` (`internal static class` in C#).
 //!
 //! The step rule for an arrow key while zoomed: step = `step_fraction` x `min(viewport_width, viewport_height)` in DIP, the
-//! same on both axes (decision D-W8-01a-3). This equal-step rule matches the baseline `d92d6aae` (`contracts/README.md`,
-//! D-W8B1-8). Production arrow pan uses [`crate::input::kinetic_pan::keyboard_pan_step`], which applies the same rule.
+//! same on both axes. This equal-step rule matches the baseline `d92d6aae`.
+//! Production arrow pan uses [`crate::input::kinetic_pan::keyboard_pan_step`], which applies the same rule.
 //! Baseline `d92d6aae`. Threshold 0.5 DIP for "not scrollable" and "at edge", as in `KeyboardPan`.
 
 use crate::viewport::types::ViewportLayout;
@@ -53,7 +53,7 @@ pub fn step_length(viewport_width: f64, viewport_height: f64, step_fraction: f64
 ///
 /// Returns `(outcome, horizontal, vertical)`:
 /// - `max <= 0.5` (NaN max is NOT caught: the comparison is false): `NotScrollable`, the inputs unchanged.
-/// - `target = clamp(current + step, 0, max)` with the C# `Math.Clamp` branch order (see contract trap T5), and
+/// - `target = clamp(current + step, 0, max)` with the C# `Math.Clamp` branch order, and
 ///   `|target - current| < 0.5`: `AtEdge`, inputs unchanged.
 /// - otherwise `Panned`, the target on the moved axis, the other axis unchanged.
 pub fn step(

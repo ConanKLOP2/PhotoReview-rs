@@ -1,7 +1,7 @@
-//! Port of `PhotoReview.App.Shared/ViewModels/SettingsReloadPath.cs` (C# baseline d92d6aae, 32 lines). Chooses the file a
+//! Port of `PhotoReview.App.Shared/ViewModels/SettingsReloadPath.cs` (C#). Chooses the file a
 //! settings-triggered folder reload opens at: the presented capture member is kept only when it is still listed after the
 //! reload; otherwise a removed RAW member would make the load fall back to the first image. Lives in the `format` module
-//! because the plan (W8-02b) groups it with the other view-model text helpers.
+//! because it belongs with the other view-model text helpers.
 
 use pr_core::catalog::types::CaptureGroup;
 use pr_core::model::RawPairMode;

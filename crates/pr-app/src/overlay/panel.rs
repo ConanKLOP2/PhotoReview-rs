@@ -1,10 +1,10 @@
-//! Port of `PhotoReview.Shell.Win32/Overlay/PanelElement.cs` (166 lines, baseline d92d6aae, WP-17): the WPF `Border` + `StackPanel`
+//! Port of `PhotoReview.Shell.Win32/Overlay/PanelElement.cs`: the WPF `Border` + `StackPanel`
 //! of the overlay. Rounded background, padding, children stacked vertically or horizontally. Pure: no `unsafe`, no `windows`
-//! types (AGENTS.md). Contract: `contracts/W8-15d.md`.
+//! types (AGENTS.md).
 //!
 //! The stack rules live in free helpers over a [`StackStyle`] plus a slice of children (`measure_stack`, `arrange_stack`,
 //! `render_stack`, `find_at_children`, `find_in_children`). [`PanelElement`] applies them to its own `Vec` of boxed children;
-//! the composites of W8-15e (status, toolbar, zoom indicator) apply them to their typed fields (decision D15e-1).
+//! the composites (status, toolbar, zoom indicator) apply them to their typed fields.
 
 use crate::input::primitives::{PointD, RectD, SizeD};
 use crate::overlay::button::ButtonElement;
@@ -35,7 +35,7 @@ pub struct StackStyle {
     pub orientation: OverlayOrientation,
 }
 
-/// C# `PanelElement.MeasureCore` over `children` (NaN-propagating max, trap T2): inner size is the available size minus the
+/// C# `PanelElement.MeasureCore` over `children` (NaN-propagating max): inner size is the available size minus the
 /// padding (floor 0); vertical takes the widest child and sums heights, horizontal sums widths and takes the tallest child.
 /// Every child is measured, hidden or not (a hidden child answers zero by itself).
 pub fn measure_stack(
@@ -79,7 +79,7 @@ pub fn measure_stack(
 
 /// C# `PanelElement.ArrangeChildren` over `children`, for a panel whose own `bounds` are already set. A hidden child gets a zero
 /// slot at the cursor and does not move it; a visible one takes its measured `desired_size` along the stacking axis (never its
-/// previous `bounds`, trap T10) and the full inner size across it.
+/// previous `bounds`) and the full inner size across it.
 pub fn arrange_stack(
     style: StackStyle,
     bounds: RectD,
@@ -165,7 +165,7 @@ pub fn render_stack_in(
     }
 }
 
-/// The LAST child (topmost, trap T1) whose `find_at` hits, searched from the end.
+/// The LAST child (topmost) whose `find_at` hits, searched from the end.
 pub fn find_at_children<'a>(children: &[&'a dyn ElementNode], point: PointD) -> Option<&'a dyn ElementNode> {
     children.iter().rev().find_map(|child| child.find_at(point))
 }
@@ -196,7 +196,7 @@ pub(crate) fn dark_color(key: &str) -> ColorF {
 pub struct PanelElement {
     base: ElementBase,
     children: Vec<Box<dyn ElementNode>>,
-    /// C# `Background`, default `DarkPalette.Overlay` (W8-15b, pinned in `deps-pin`). Alpha only, drawn when `a > 0`.
+    /// C# `Background`, default `DarkPalette.Overlay` (pinned in `deps-pin`). Alpha only, drawn when `a > 0`.
     pub background: ColorF,
     /// C# `CornerRadius`, default 0. A radius `> 0` uses the rounded fill.
     pub corner_radius: f64,
@@ -231,7 +231,7 @@ impl PanelElement {
     }
 
     /// C# `Remove(child)`: removes the FIRST child whose `id()` equals `child_id` (ordinal) and returns true; false when none.
-    /// C# removes by reference; Rust removes by id (`contracts/W8-15d.md`, open question 2).
+    /// C# removes by reference; Rust removes by id.
     pub fn remove(&mut self, child_id: &str) -> bool {
         match self.children.iter().position(|child| child.base().id() == child_id) {
             Some(index) => {

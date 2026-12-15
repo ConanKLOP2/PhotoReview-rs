@@ -1,7 +1,7 @@
 //! Reading and writing `window-placement.json`, byte-compatible with the C# app.
 //!
-//! Port of `PhotoReview.App.Shared/Windowing/JsonWindowPlacementStore.cs` and `WindowPlacementJsonContext.cs` (baseline
-//! d92d6aae). Contract: `contracts/W8-03a.md`. The file lives under `%LOCALAPPDATA%\PhotoReviewRs` (R0002): this module never
+//! Port of `PhotoReview.App.Shared/Windowing/JsonWindowPlacementStore.cs` and `WindowPlacementJsonContext.cs`.
+//! The file lives under `%LOCALAPPDATA%\PhotoReviewRs`: this module never
 //! builds a path, callers pass `AppPaths::window_placement_file`; it never reads the C# app's `window-placement.json`.
 //!
 //! The reader is `System.Text.Json` with DEFAULT options (strict: no comments, no trailing commas, no numbers in strings,

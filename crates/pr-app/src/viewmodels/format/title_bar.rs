@@ -1,6 +1,6 @@
-//! Port of `PhotoReview.App.Shared/ViewModels/TitleBarFormatter.cs` (C# baseline d92d6aae, 72 lines): the content of the main
+//! Port of `PhotoReview.App.Shared/ViewModels/TitleBarFormatter.cs` (C#): the content of the main
 //! window title bar, for example `Vacation 2024 · 12/340 · IMG_1234.jpg`. The result replaces the folder placeholder of
-//! `main.title.withFolder` (the "Photo Review" wrapper is built elsewhere, W8-08d). Shares the value formatting of [`super::exif`]
+//! `main.title.withFolder` (the "Photo Review" wrapper is built elsewhere). Shares the value formatting of [`super::exif`]
 //! and [`super::status`] so the same value renders identically.
 
 use pr_core::model::TitleBarFields;

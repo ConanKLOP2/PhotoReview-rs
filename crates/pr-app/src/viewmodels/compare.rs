@@ -1,16 +1,16 @@
-//! Port of `PhotoReview.App.Shared/ViewModels/CompareViewModel.cs` (289 lines, baseline `d92d6aae`): the state of the
+//! Port of `PhotoReview.App.Shared/ViewModels/CompareViewModel.cs`: the state of the
 //! side-by-side compare view (two paths, two preview images, the selected side, size texts, hash text, status line) and the
-//! staged load that fills it. Contract: `contracts/W8-06c.md`.
+//! staged load that fills it.
 //!
-//! Decisions (see the contract):
-//! - D-W8-1: no `INotifyPropertyChanged`. Every mutator returns a [`CompareChanges`] bit set; the shell repaints from it.
-//! - D-W8-2: no `async`. C# `LoadAsync` awaits three times (both previews, both file sizes, both hashes). The Rust form is a
+//! Decisions:
+//! - no `INotifyPropertyChanged`. Every mutator returns a [`CompareChanges`] bit set; the shell repaints from it.
+//! - no `async`. C# `LoadAsync` awaits three times (both previews, both file sizes, both hashes). The Rust form is a
 //!   staged state machine: [`CompareViewModel::begin_load`] runs the C# code up to the first `await` and returns
 //!   [`CompareNext::Await`] with a [`CompareLoad`] that names the blocking [`CompareWork`] to run on worker threads; the
 //!   caller feeds the outcome to [`CompareViewModel::resume_load`] on the UI thread. The token (INV-1) is checked at the same
 //!   points as in C#.
-//! - D-W8-4: texts come from `crate::viewmodels::format::status` and `pr_l10n` (`compare.sizePair`); no literals here.
-//! - The preview payload is `Arc<DecodedImage>` (the type of `IPresentationSink::set_current_image`, D-06d-6). C# `SetProperty`
+//! - texts come from `crate::viewmodels::format::status` and `pr_l10n` (`compare.sizePair`); no literals here.
+//! - The preview payload is `Arc<DecodedImage>` (the type of `IPresentationSink::set_current_image`). C# `SetProperty`
 //!   compares the `object?` by reference equality, so the Rust setters compare with `Arc::ptr_eq`.
 //!
 //! Pure module: no `unsafe`, no `windows` crate.
@@ -90,7 +90,7 @@ impl CompareProperty {
     }
 }
 
-/// The set of properties a mutating call changed (D-W8-1). `Default` is the empty set. A property is in the set when C#
+/// The set of properties a mutating call changed. `Default` is the empty set. A property is in the set when C#
 /// would have raised `PropertyChanged` for it during that call; the set loses the raise ORDER and repeat count, which no
 /// C# test and no consumer reads (the tests use `Assert.Contains`). `iter` yields in [`CompareProperty`] order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

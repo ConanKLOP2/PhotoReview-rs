@@ -1,9 +1,9 @@
 //! Port of `PhotoReview.Shell.Win32/Startup/ShellStartup.cs` lines 175-199 (the UI loop fault counter), 318-327 (process-wide exception hooks) and 630-640 (`LogUnhandledForced`)
-//! (baseline `d92d6aae`): crash handling, P-15. Unit W8-17e. Contract: `contracts/W8-17e.md`.
+//! (crash handling). Contract: `contracts/W8-17e.md`.
 //!
 //! C# marks a dispatcher exception handled, writes it (and flushes) EVEN WHEN LOGGING IS OFF, and keeps running; a loop that faults [`crate::startup::options::MAX_LOOP_FAULTS`] times ends with
 //! [`crate::startup::options::EXIT_STARTUP_FAILED`]. Rust: a panic that a window procedure or a posted job raised is captured by `pending_panic` and resumed out of `MessageLoop::run`
-//! (D-W8B3H-4); the run loop of `pr_shell::startup::run` catches it around `run` (the ONE `catch_unwind` of the UI thread, D-W8B6-25) and asks [`LoopFaultCounter`] whether to run again.
+//! the run loop of `pr_shell::startup::run` catches it around `run` (the ONE `catch_unwind` of the UI thread) and asks [`LoopFaultCounter`] whether to run again.
 
 use std::any::Any;
 use std::error::Error;
@@ -71,7 +71,7 @@ impl LoopFaultCounter {
     }
 }
 
-/// Rust-only (P-XX, UI finding 41): the `{message}` of the `app.startupFailed` box shown when the UI loop gave up after `faults` faults, so
+/// Rust-only: the `{message}` of the `app.startupFailed` box shown when the UI loop gave up after `faults` faults, so
 /// the window does not just vanish. There is no catalog key for it (the language files are synced from C#), so the technical detail is
 /// plain English: how many faults, and where the forced log entries went.
 pub fn loop_gave_up_message(faults: u32, log_path: &str) -> String {

@@ -1,5 +1,5 @@
 //! Port of `PhotoReview.Shell.Win32/Startup/ShellStartup.cs` lines 20-82 (`ShellStartupOptions`, the env-driven defaults) and the constants of lines 102-114
-//! (baseline `7eaee2a2`). Unit W8-17d. Contract: `contracts/W8-17d.md`.
+//! Contract: `contracts/W8-17d.md`.
 //!
 //! The window-free half of the options: the exit codes, the time limits and the three values that the C# record reads from the environment
 //! (`PHOTOREVIEW_SHELL_INSTANCE_PREFIX`, `PHOTOREVIEW_SHELL_WARP`, `PHOTOREVIEW_SHELL_NOWARM`; renamed `PHOTOREVIEW_RS_*`, R0002). The full options record, with the

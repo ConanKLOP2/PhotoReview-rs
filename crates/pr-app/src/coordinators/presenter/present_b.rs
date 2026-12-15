@@ -1,20 +1,6 @@
-//! Port of `PhotoReview.App.Shared/Coordinators/ImagePresenter.cs` lines 500 to 712 (baseline d92d6aae): the second half of
-//! `PresentCoreAsync` (end of the preload kick, step 6 compare or single-image branch, step 7 session and metrics, the three
-//! `catch` clauses). Contract: `contracts/W8-07j.md`.
-//!
-//! The C# method is a chain of `await`s; each `await` is a `Phase` of the `Navigation` record and each continuation a handler here:
-//!
-//! ```text
-//!  after_preview_presented (07i calls it after the preload kick)
-//!        |-- pair && allow_compare --> begin_compare --> AwaitCompare(Previews) --> (Sizes) --> (Hashes) --> finish_compare --> step 7
-//!        |                                   `-- a partner preview failed --> compare_partner_failed (single image, error status) --> end
-//!        `-- otherwise --> single-image branch: zoom_detail.on_preview_presented, [AwaitFrameYield] --> [AwaitDimensions]
-//!                          --> AwaitRefreshStat --> status --> step 7
-//!  any error --> fail(): superseded | stale NotFound (AwaitRecheckStat -> re-present / persisted failure / RemoveMissing) | generic | stale log
-//! ```
-//!
-//! Every handler: `take()` the navigation, compare `nav.token` with the event token and the phase with the event kind (a mismatch
-//! drops the event), check `clock.is_navigation_current(token)` where C# does (INV-1), and put the navigation back when it waits again.
+//! Port of `PhotoReview.App.Shared/Coordinators/ImagePresenter.cs` lines 500 to 712: the second half of `PresentCoreAsync` (compare or single-image branch, session and metrics, the three `catch` clauses).
+//! Each C# `await` is a `Phase` of the `Navigation` record and each continuation a handler here: `take()` the navigation, drop the event on a token or phase mismatch,
+//! check `clock.is_navigation_current(token)` where C# does (INV-1), and put the navigation back when it waits again.
 
 use std::error::Error;
 use std::path::Path;
@@ -119,9 +105,8 @@ impl PresentFailure {
         }
     }
 
-    /// C# `ex is FileNotFoundException || ex is DirectoryNotFoundException`: `Preview(Decode(e))` with `e.kind()` `FileNotFound` or `DirectoryNotFound`,
-    /// `Preview(Key(SourceNoLongerExists))`, `Preview(Io(e))` / `Preview(SourceBytes(Io(e)))` with `ErrorKind::NotFound`, `CacheKey(SourceNoLongerExists)`.
-    /// NOT `SourceChanged` (an `IOException` that is neither).
+    /// C# `ex is FileNotFoundException || ex is DirectoryNotFoundException`: `Preview(Decode(e))` with kind `FileNotFound` or `DirectoryNotFound`, `Key(SourceNoLongerExists)`,
+    /// an `Io` error with `ErrorKind::NotFound`, `CacheKey(SourceNoLongerExists)`. NOT `SourceChanged` (an `IOException` that is neither).
     pub(super) fn is_not_found(&self) -> bool {
         match self {
             Self::Preview(error) => match error {
@@ -143,10 +128,8 @@ impl PresentFailure {
         }
     }
 
-    /// C# `UserFacingError.Describe(ex)`: the localized sentence when the error carries one, else its message. `SourceChanged` renders the catalog key
-    /// of `PreviewError::catalog_key()` with `{path}` through `ctx.texts` (D-W8-4: Vietnamese text comes from `pr_l10n`, never from a literal here);
-    /// `Preview(Decode(e))` -> `e.describe()`; `Preview(SourceBytes(e))` -> `e.describe()`; `Key(SourceNoLongerExists { full_name })` -> catalog key
-    /// `err.io.sourceNoLongerExists` with `{path}`; everything else its `Display`.
+    /// C# `UserFacingError.Describe(ex)`: the localized sentence when the error carries one, else its message. Vietnamese text comes from `pr_l10n` through `ctx.texts`, never from a literal here;
+    /// `SourceChanged` and `SourceNoLongerExists` render their catalog key with `{path}`, decode errors use `e.describe()`, everything else its `Display`.
     pub(super) fn describe(&self, ctx: &FormatContext<'_>) -> String {
         match self {
             Self::Preview(error) => describe_preview_error(error, ctx),
@@ -215,9 +198,8 @@ impl ImagePresenter {
         }
     }
 
-    /// The C# code from the end of the preload kick (line 512) to the branch decision (line 526): `pair = get_compare_pair(path,
-    /// include_capture_group_in_compare || compare.is_visible())` (an `Err` is a `PresentFailure::ComparePair`); perf marks (`TracePresented("final", ..)` when no pair,
-    /// `post_start("compare")` otherwise); then `begin_compare` when `pair.is_some() && request.allow_compare`, else the single-image branch.
+    /// The C# code from the end of the preload kick (line 512) to the branch decision (line 526): `get_compare_pair` (an `Err` is a `PresentFailure::ComparePair`), perf marks,
+    /// then `begin_compare` when `pair.is_some() && request.allow_compare`, else the single-image branch.
     pub(super) fn after_preview_presented(&mut self, env: &mut PresenterEnv<'_>, mut nav: Navigation) {
         let token = nav.token;
         nav.perf_compare_start = if nav.perf { perf::timestamp() } else { 0 };
@@ -244,10 +226,8 @@ impl ImagePresenter {
         }
     }
 
-    /// Compare branch, lines 528 to 543 plus the start of `CompareViewModel.LoadAsync` (CVM lines 166 to 197, see the contract for the order): `current_photo_info = None`, `update_current_image(None, 0, 0, None)`;
-    /// token check; `compare.set_left_path / set_right_path`, `compare.select(Some(path))` (the presented path, C# `initialSelectedPath: path`), `compare.set_visible(true)`,
-    /// `set_left_image(None)`, `set_right_image(None)`, in that order; then BOTH partner previews are requested before either is awaited (two worker jobs running
-    /// `load_compare_preview_blocking` with the navigation's viewer-decode token and the busy-retry delay). Phase `AwaitCompare(Previews)`.
+    /// Compare branch, lines 528 to 543 plus the start of `CompareViewModel.LoadAsync` (CVM lines 166 to 197): clear the image, token check, set the compare paths and selection in that order,
+    /// then BOTH partner previews are requested before either is awaited (two worker jobs with the navigation's viewer-decode token). Phase `AwaitCompare(Previews)`.
     pub(super) fn begin_compare(&mut self, env: &mut PresenterEnv<'_>, mut nav: Navigation, pair: (String, String)) {
         let token = nav.token;
         self.current_photo_info = None; // two images: the compare status describes them
@@ -270,7 +250,6 @@ impl ImagePresenter {
         let changes = self.compare.set_right_image(None);
         self.note_compare(changes);
 
-        // 1. Load the two images in parallel: both are requested before either result is looked at.
         for (side, path) in [
             (CompareSide::Left, pair.0.clone()),
             (CompareSide::Right, pair.1.clone()),
@@ -304,9 +283,8 @@ impl ImagePresenter {
         self.navigation = Some(nav);
     }
 
-    /// One partner preview arrived. When both are in: error handling and the continuation (CVM lines 197 to 240: token check, images, sizes request or empty sizes,
-    /// hash decision). Error rule: after BOTH finished, the LEFT error wins if both failed (C# `Task.WhenAll` rethrows the first); a non-cancellation error while the
-    /// navigation is current goes to `compare_partner_failed`; a cancellation goes to `fail`.
+    /// One partner preview arrived. When both are in: error handling and the continuation (CVM lines 197 to 240). After BOTH finished the LEFT error wins if both failed (C# `Task.WhenAll` rethrows the first);
+    /// a non-cancellation error while the navigation is current goes to `compare_partner_failed`; a cancellation goes to `fail`.
     pub(super) fn on_compare_preview(
         &mut self,
         env: &mut PresenterEnv<'_>,
@@ -353,7 +331,6 @@ impl ImagePresenter {
                 return;
             }
         };
-        // Token check after the await.
         if !self.clock.is_navigation_current(token) {
             return;
         }
@@ -362,7 +339,6 @@ impl ImagePresenter {
         let changes = self.compare.set_right_image(Some(right));
         self.note_compare(changes);
 
-        // 2. Format the file sizes when enabled.
         let size_enabled = nav.settings.is_some_and(|settings| settings.compare_size_enabled);
         if size_enabled {
             // No injected sizes: stat off the UI thread (a NAS/wifi share can stall a metadata call for seconds).
@@ -386,8 +362,7 @@ impl ImagePresenter {
         }
     }
 
-    /// The sizes arrived: token check (`false` returned by `LoadAsync` ends the present), `left_size` / `right_size` suffixes, `compare.set_left_size_text / set_right_size_text`,
-    /// then the hash step.
+    /// The sizes arrived: token check (`false` returned by `LoadAsync` ends the present), size suffixes set on the compare view model, then the hash step.
     pub(super) fn on_compare_sizes(
         &mut self,
         env: &mut PresenterEnv<'_>,
@@ -467,8 +442,7 @@ impl ImagePresenter {
         }
     }
 
-    /// One hash arrived (both needed). A non-cancellation `FileHashError` is logged (`Compare hash failed path=..`) and counts as "unknown"; `FileHashError::Canceled`
-    /// is a `PresentFailure::HashCanceled`. Then token check, `hash_text`, `compare.set_hash_text`, status text and `finish_compare`.
+    /// One hash arrived (both needed). A non-cancellation `FileHashError` is logged and counts as "unknown"; `FileHashError::Canceled` is a `PresentFailure::HashCanceled`. Then token check, hash and status text, `finish_compare`.
     pub(super) fn on_compare_hash(
         &mut self,
         env: &mut PresenterEnv<'_>,
@@ -513,7 +487,6 @@ impl ImagePresenter {
                 log.error(&format!("Compare hash failed path={path}"), Some(error));
             }
         }
-        // Token check after the await.
         if !self.clock.is_navigation_current(token) {
             return;
         }
@@ -556,10 +529,8 @@ impl ImagePresenter {
         self.finish_compare(env, nav);
     }
 
-    /// The compare partner vanished or cannot be decoded (lines 545 to 560): log `ShowImage compare partner failed token=.. path=.. partner=..`, `compare.clear(ctx)`,
-    /// `current_photo_info = PhotoInfo::from_image(path, image)`, `update_current_image(Some(image.platform_image().clone()), image.original_width(), image.original_height(), Some(path))`,
-    /// `sink.apply_initial_view_mode()` (+ zoom sync), `zoom_detail.on_preview_presented(token, path, current_key, image)` (apply effects), status
-    /// `status::image_error(file_name(partner), describe(error), ctx)` with attention. The present ends here (no step 7).
+    /// The compare partner vanished or cannot be decoded (lines 545 to 560): log, `compare.clear(ctx)`, show the current image alone (photo info, initial view mode, zoom-detail arm),
+    /// status `image_error(file_name(partner), ..)` with attention. The present ends here (no step 7).
     pub(super) fn compare_partner_failed(
         &mut self,
         env: &mut PresenterEnv<'_>,
@@ -623,9 +594,8 @@ impl ImagePresenter {
         self.finish_present(env, nav);
     }
 
-    /// Single-image branch, lines 568 to 600: `compare.clear(ctx)`, `sink.apply_initial_view_mode()` (+ zoom sync), `zoom_detail.on_preview_presented(token, path, key, image)`;
-    /// with a UI scheduler: post the frame yield and wait (`AwaitFrameYield`), without one continue at once. Then the original dimensions (skipped in Original
-    /// loading mode, where they are the preview's pixel size; a known value is used without a worker hop), then the refresh stat on the stat worker (`AwaitRefreshStat`).
+    /// Single-image branch, lines 568 to 600: clear compare, apply the initial view mode, `zoom_detail.on_preview_presented`; with a UI scheduler post the frame yield and wait (`AwaitFrameYield`).
+    /// Then the original dimensions (skipped in Original loading mode; a known value needs no worker hop), then the refresh stat on the stat worker (`AwaitRefreshStat`).
     pub(super) fn begin_single_image_branch(&mut self, env: &mut PresenterEnv<'_>, mut nav: Navigation) {
         let token = nav.token;
         let changes = self.compare.clear(&env.format);
@@ -665,8 +635,7 @@ impl ImagePresenter {
         self.begin_dimensions(env, nav);
     }
 
-    /// Lines 586 to 596: perf `post_start("dims")`; Original mode: `original = (image.pixel_width(), image.pixel_height())`; else the known dimensions of `current_key`
-    /// (`service.try_get_known_original_dimensions`) or one worker job running `try_get_original_dimensions`; then the token check and `begin_refresh_stat`.
+    /// Lines 586 to 596: Original mode uses the preview's pixel size; else the known dimensions of `current_key` or one worker job running `try_get_original_dimensions`; then the token check and `begin_refresh_stat`.
     pub(super) fn begin_dimensions(&mut self, env: &mut PresenterEnv<'_>, mut nav: Navigation) {
         let token = nav.token;
         let mode = nav
@@ -752,15 +721,14 @@ impl ImagePresenter {
 
     /// Line 598: the post-present refresh stat goes to the stat worker with no cancellation token (`AwaitRefreshStat`).
     pub(super) fn begin_refresh_stat(&mut self, _env: &mut PresenterEnv<'_>, mut nav: Navigation) {
-        // Q-R29 option C: the post-present refresh stat runs off the UI thread too.
+        // The post-present refresh stat runs off the UI thread too.
         self.submit_stat(nav.token, &nav.path, StatPurpose::Refresh, &CancelToken::none());
         nav.phase = Phase::AwaitRefreshStat;
         self.navigation = Some(nav);
     }
 
-    /// Lines 599 to 625: token check; `Outcome != Found` (RV-A04): status `with_dimensions(index, count, initial_size, w, h, file_name)` when the dimensions are known, else
-    /// `ready(index, count, initial_size, file_name)`, NOT attention, the catalog untouched; `Found`: when `path_override.is_none()` and the initial entry's length or last-write
-    /// differs from the new stat, `catalog.update_metadata(path, length, last_write, None, None)`; status with the NEW length. Then `finish_present`.
+    /// Lines 599 to 625: token check; `Outcome != Found`: status with the dimensions when known, else `ready`, NOT attention, the catalog untouched; `Found`: when `path_override.is_none()` and the initial entry's length or
+    /// last-write differs from the new stat, `catalog.update_metadata`; status with the NEW length. Then `finish_present`.
     pub(super) fn on_refresh_stat(&mut self, env: &mut PresenterEnv<'_>, token: i64, result: StatResult) {
         let Some(nav) = self.take_navigation(token, |phase| matches!(phase, Phase::AwaitRefreshStat)) else {
             return;
@@ -792,8 +760,7 @@ impl ImagePresenter {
                 }
             }
             _ => {
-                // RV-A04: the file was decoded and is on screen, but the refresh stat failed (vanished or a share hiccup). Do not leave the status on
-                // "Loading" and skip the session save: report it ready with the size known before the stat. The photo stays in the catalog.
+                // The file was decoded and is on screen, but the refresh stat failed (vanished or a share hiccup). Do not leave the status on "Loading" and skip the session save: report it ready with the size known before the stat. The photo stays in the catalog.
                 match nav.original_dimensions {
                     Some((width, height)) => {
                         status::with_dimensions(index, count, nav.initial_size, width, height, file_name, &env.format)
@@ -806,9 +773,8 @@ impl ImagePresenter {
         self.finish_present(env, nav);
     }
 
-    /// Step 7, lines 627 to 645: token check; when `env.session` is `Some` and a session store exists: `session.current_path = Some(path)`, `session.updated_utc =
-    /// JournalDateTime::utc(DateTimeUtc::now())`, then `session_writer.update(session)` when a writer exists (debounced) else `session_store.save(session)` (a `BlankFolder` is a
-    /// `PresentFailure::Session` through `fail`); perf `post_start/post_end("session")`; `metrics.record_presented(elapsed ms)`; the navigation ends (`self.navigation = None`).
+    /// Step 7, lines 627 to 645: token check; with a session: set `current_path` / `updated_utc`, then `session_writer.update` (debounced) when a writer exists else `session_store.save`
+    /// (a `BlankFolder` is a `PresentFailure::Session` through `fail`); `metrics.record_presented`; the navigation ends.
     pub(super) fn finish_present(&mut self, env: &mut PresenterEnv<'_>, nav: Navigation) {
         let token = nav.token;
         if !self.clock.is_navigation_current(token) {
@@ -837,14 +803,9 @@ impl ImagePresenter {
         self.metrics.record_presented(elapsed);
     }
 
-    /// The `catch` clauses, lines 646 to 711, in this order (first match wins):
-    ///
-    /// 1. `failure.is_canceled() && !is_navigation_current(token)`: log `ShowImage superseded token=.. path=..` (when enabled); end.
-    /// 2. `is_navigation_current(token) && failure.is_not_found()`: the stale-NotFound path: request the recheck stat (`AwaitRecheckStat`), see `on_recheck_stat`.
-    /// 3. `is_navigation_current(token)`: the generic failure: log `ShowImage failed token=.. index=.. path=..`; `previous_navigation_path` / `same_entry_as_shown` logic (the
-    ///    `_currentNavigationPath` restore), `current_photo_info = None`, when not `same_entry_as_shown`: `update_current_image(None, 0, 0, None)` and `compare.clear(ctx)`; status
-    ///    `image_error(file_name(path), describe(failure), ctx)` with attention. End.
-    /// 4. otherwise (stale): log `ShowImage failed (stale token=.., current=..) index=.. path=..`; nothing else.
+    /// The `catch` clauses, lines 646 to 711, in this order (first match wins): (1) canceled and superseded: log, end; (2) current and not-found: the stale-NotFound path, request the recheck stat (`AwaitRecheckStat`, see `on_recheck_stat`);
+    /// (3) current: the generic failure: log, restore `_currentNavigationPath` via `previous_navigation_path` / `same_entry_as_shown`, clear photo info (and image and compare when not `same_entry_as_shown`), error status with attention;
+    /// (4) otherwise (stale): log only.
     pub(super) fn fail(&mut self, env: &mut PresenterEnv<'_>, mut nav: Navigation, failure: PresentFailure) {
         let token = nav.token;
         let index = nav.request.index;
@@ -852,7 +813,7 @@ impl ImagePresenter {
         let current = self.clock.is_navigation_current(token);
 
         if failure.is_canceled() && !current {
-            // perf(preload): a newer navigation cancelled this one's not-yet-started viewer decode.
+            // A newer navigation cancelled this one's not-yet-started viewer decode.
             if log.enabled() {
                 log.info(&format!("ShowImage superseded token={token} path={}", nav.path));
             }
@@ -910,10 +871,8 @@ impl ImagePresenter {
         );
     }
 
-    /// The code after the stale-NotFound recheck stat (lines 659 to 683): a superseded present ends. `Found && stale_not_found_retries >= 3`: log
-    /// `ShowImage stale-file failures persisted while the file exists`, `current_photo_info = None`, `update_current_image(None, ..)`, `compare.clear`, error status with attention, end.
-    /// `Found`: log (when enabled); `retry_index = catalog.index_of(path)`; `>= 0`: `begin_present(PresentRequest { index: retry_index, .. }, retries + 1,
-    /// original_previous_navigation_path)`; end. Anything else (`Missing` OR `Error`): log `ShowImage stale-file token=.. path=..` and the missing-item removal.
+    /// The code after the stale-NotFound recheck stat (lines 659 to 683): a superseded present ends. `Found && stale_not_found_retries >= 3`: log, clear the image and compare, error status with attention, end.
+    /// `Found`: `begin_present` again for `catalog.index_of(path)` with retries + 1. Anything else (`Missing` OR `Error`): log and the missing-item removal.
     pub(super) fn on_recheck_stat(&mut self, env: &mut PresenterEnv<'_>, token: i64, result: StatResult) {
         let Some(mut nav) = self.take_navigation(token, |phase| matches!(phase, Phase::AwaitRecheckStat)) else {
             return;

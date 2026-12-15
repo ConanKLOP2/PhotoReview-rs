@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.App.Shared/Viewport/ViewportState.cs` (WP-16, `internal sealed class` in C#).
+//! Port of `PhotoReview.App.Shared/Viewport/ViewportState.cs` ( `internal sealed class` in C#).
 //!
 //! The state of one viewport: the input last set, the layout computed from it, and the offsets. Pure, one thread (the UI
 //! thread of the owner). It keeps two WPF behaviours that `PointerInputController` and `FitViewController` rely on:
@@ -7,8 +7,7 @@
 //! - **Remembered request:** the requested offset is clamped only below 0 when it is written; the effective offset is clamped
 //!   to `[0, max]` on each layout. A viewport that shrinks and regrows keeps the request.
 //!
-//! The layout engine is a seam (decision D-W8-01a-1): `LayoutEngine` is implemented by `viewport::layout::ViewportLayoutEngine`
-//! (W8-01b). This unit's tests use a scripted or hand-written engine, so it does not depend on W8-01b.
+//! The layout engine is a seam: `LayoutEngine` is implemented by `viewport::layout::ViewportLayoutEngine`; tests use a scripted engine.
 //! Baseline `d92d6aae`.
 
 use crate::input::primitives::PointD;

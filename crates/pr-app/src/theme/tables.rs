@@ -17,7 +17,7 @@
 //! | destructive / success / warning | #FF3B30 / #34C759 / #FF9500 | #FF453A / #30D158 / #FF9F0A |
 //! | error text / warning text (`Dark.ErrorText`, `Dark.Warning`) | #D70015 / #9A4600 | #FF6961 / #FF9F0A |
 //!
-//! The light text colours are darker than Apple's system values on purpose (WCAG 1.4.3, UI review 2026-12-07, P-494).
+//! The light text colours are darker than Apple's system values on purpose (WCAG 1.4.3).
 //!
 //! The image canvas (`Dark.Canvas`) stays near-black in every theme: photos are judged on dark. `Dark.Overlay` is the translucent
 //! material of the panels that float over the photo.

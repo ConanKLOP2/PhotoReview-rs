@@ -1,7 +1,7 @@
 //! Port of `PhotoReview.App.Shared/Input/ReviewCommand.cs`: the command kinds and the routed command record.
 //!
 //! The `ReviewCommandType` values are the C# enum's implicit values (0..=31, declaration order). Do not reorder.
-//! Baseline `7eaee2a2`. The shortcut routing that produces these commands is `input::shortcut_router` (W8-05d).
+//! The shortcut routing that produces these commands is `input::shortcut_router`.
 
 /// C# `ReviewCommandType`. Variant order = C# declaration order = implicit values 0..=31.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

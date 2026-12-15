@@ -1,9 +1,6 @@
-//! Port of `PhotoReview.App.Shared/Input/ShortcutRouter.cs` (300 lines, baseline `d92d6aae`). K-* rows of `docs/PARITY.md`.
-//!
-//! Pure: no `windows` crate, no `unsafe`, no clock, no I/O. One key event becomes at most one `ReviewCommand`: the first
-//! match in the precedence order of contract W8-05d, section "Precedence". Key names go through
-//! `services::shortcut_key_name::try_parse` (W8-04c, port of `Services/ShortcutKeyName.cs`).
-//! W9-E7 ports the default-editor binding and step 12f from baseline `7eaee2a2`.
+//! Port of `PhotoReview.App.Shared/Input/ShortcutRouter.cs`. Pure: no `windows` crate, no `unsafe`, no clock, no I/O.
+//! One key event becomes at most one `ReviewCommand`: the first match in the documented precedence order. Key names go through
+//! `services::shortcut_key_name::try_parse`. Includes the default-editor binding and step 12f.
 
 use pr_core::settings::shortcuts::{ReviewAction, ShortcutMappings};
 
@@ -38,7 +35,7 @@ impl RouteState {
 }
 
 /// C# `_actionKeys` entry `(KeyId Key, int Index)`. `index` is the position in the FULL `Actions` list, so an action
-/// with an empty or unparseable shortcut still takes its index (contract trap T6).
+/// with an empty or unparseable shortcut still takes its index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ActionBinding {
     pub key: KeyId,
@@ -70,7 +67,7 @@ struct Bindings {
     fit_width: Option<KeyId>,
     fit_width2: Option<KeyId>,
     fit_height: Option<KeyId>,
-    /// UI/UX finding #26: the main-row `+` key, an alias of a numpad-`Add` zoom-in binding (see [`main_row_alias`]).
+    /// the main-row `+` key, an alias of a numpad-`Add` zoom-in binding (see [`main_row_alias`]).
     zoom_in_alias: Option<KeyId>,
     /// The main-row `-` key, an alias of a numpad-`Subtract` zoom-out binding.
     zoom_out_alias: Option<KeyId>,
@@ -171,7 +168,7 @@ impl ShortcutRouter {
         let is = |binding: Option<KeyId>| binding == Some(key);
         let ctrl = modifiers.contains(KeyModifiers::CONTROL);
         let bare = modifiers == KeyModifiers::NONE;
-        // UI/UX finding #23 (deliberate divergence from C#, which ignored the modifiers of most bindings): Ctrl, Alt or the Windows key on a
+        // (deliberate divergence from C#, which ignored the modifiers of most bindings): Ctrl, Alt or the Windows key on a
         // LETTER or DIGIT key is a chord of the system or of other programs (Ctrl+C is not "compare", Ctrl+W is not "fit width", Ctrl+R is not
         // "refresh"), so the plain bindings on those keys skip it. Not affected: function, arrow, paging and other keys (Ctrl+Right still navigates,
         // an F9 editor key still works with any modifier), the zoom keys (Ctrl+= and Ctrl+- are the usual zoom chords) and toggle fit (a C# test pins
@@ -263,7 +260,7 @@ impl ShortcutRouter {
                 return Some(*command);
             }
         }
-        // UI/UX finding #26: the main-row `+` / `-` zoom like the numpad keys, with Ctrl or Shift but not with Alt or the Windows key.
+        // the main-row `+` / `-` zoom like the numpad keys, with Ctrl or Shift but not with Alt or the Windows key.
         if !modifiers.contains(KeyModifiers::ALT) && !modifiers.contains(KeyModifiers::WINDOWS) {
             if Some(key) == b.zoom_in_alias {
                 return Some(ReviewCommand::ZOOM_IN);
@@ -290,7 +287,7 @@ fn is_letter_or_digit(key: KeyId) -> bool {
     (KeyId::D0..=KeyId::D9).contains(&key) || (KeyId::A..=KeyId::Z).contains(&key)
 }
 
-/// UI/UX finding #26 (deliberate divergence from C#, whose zoom keys are the numpad `Add` / `Subtract` only, so a laptop without a numpad cannot zoom
+/// (deliberate divergence from C#, whose zoom keys are the numpad `Add` / `Subtract` only, so a laptop without a numpad cannot zoom
 /// with the keyboard): when a zoom binding is the default numpad key `numpad`, the main-row key `alias` (`=`/`+`, `-`) zooms the same way. The alias is
 /// off when the user rebound zoom to something else, and when any other binding already claims the key (the user's own choice wins).
 fn main_row_alias(bindings: &Bindings, zoom: Option<KeyId>, numpad: KeyId, alias: KeyId) -> Option<KeyId> {

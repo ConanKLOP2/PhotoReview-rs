@@ -1,9 +1,7 @@
-//! Port of the pure decoding part of `PhotoReview.App.Shared/Input/WheelMessageSource.cs` (Q-TOUCHPAD-REFRESH).
+//! Port of the pure decoding part of `PhotoReview.App.Shared/Input/WheelMessageSource.cs`.
 //!
 //! The Win32 call `GetCurrentInputMessageSource` (`Current()` in C#) is NOT here: it needs `unsafe` and the `windows` crate.
-//! It lives in `pr_platform_win` (W8-14a) and returns a plain `bool` (touchpad or not). The mapping to `WheelDeviceHint`
-//! happens there, so this pure module does not depend on `input::touchpad_gestures` (W8-05e, which owns `WheelDeviceHint`).
-//! Baseline `d92d6aae`.
+//! It lives in `pr_platform_win` and returns a plain `bool`; the mapping to `WheelDeviceHint` happens there.
 
 use crate::input::primitives::PointD;
 

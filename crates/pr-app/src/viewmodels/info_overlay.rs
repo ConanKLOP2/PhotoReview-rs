@@ -1,11 +1,11 @@
-//! Port of `PhotoReview.App.Shared/ViewModels/InfoOverlayViewModel.cs` (196 lines): state of the on-image info
+//! Port of `PhotoReview.App.Shared/ViewModels/InfoOverlayViewModel.cs`: state of the on-image info
 //! overlays (bottom-left file block, bottom-right folder block with the sibling image folders, zoom HUD).
 //!
-//! Async is replaced by an explicit handshake (D-W8-2): the C# background sibling search becomes a
+//! Async is replaced by an explicit handshake: the C# background sibling search becomes a
 //! [`SiblingSearch`] request returned from [`InfoOverlayViewModel::refresh`] / `set_folder`; the caller runs the
 //! blocking finder on the worker pool and calls [`InfoOverlayViewModel::complete_search`] on the UI thread.
 //! A request number (C# `_request`) drops a result for a folder the user already left.
-//! Notifications (C# `PropertyChanged`) become the [`InfoOverlayChanges`] bit set (D-W8-1).
+//! Notifications (C# `PropertyChanged`) become the [`InfoOverlayChanges`] bit set.
 
 use pr_core::settings::app_settings::AppSettings;
 
@@ -67,7 +67,7 @@ const ALL_PROPERTIES: [InfoOverlayProperty; 7] = [
     InfoOverlayProperty::FolderInfoText,
 ];
 
-/// Bit set of [`InfoOverlayProperty`] values (D-W8-1 `ChangeSet` shape). `iter` yields them in enum order.
+/// Bit set of [`InfoOverlayProperty`] values. `iter` yields them in enum order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct InfoOverlayChanges(u8);
 
@@ -138,7 +138,7 @@ pub struct InfoOverlayRefresh {
     pub search: Option<SiblingSearch>,
 }
 
-/// Localised text the folder block needs (D-W8-4: text from `pr_l10n` only). Production implementation is
+/// Localised text the folder block needs (text from `pr_l10n` only). Production implementation is
 /// backed by the `main.folderInfo.*` catalog keys; tests and the golden use the English fallbacks.
 pub trait FolderInfoLabels {
     /// `main.folderInfo.current`, for example `"📁 trip"`.
@@ -266,7 +266,7 @@ impl<L: FolderInfoLabels> InfoOverlayViewModel<L> {
                     self.format_folder_line(settings, &folder)
                 } else {
                     // Placeholder first, so a caller that completes the search on this thread cannot be
-                    // overwritten by a late placeholder (contract trap T11).
+                    // overwritten by a late placeholder.
                     let text = format!(
                         "{}{}{}",
                         self.labels.current(&display_name(&folder)),
@@ -325,7 +325,7 @@ impl<L: FolderInfoLabels> InfoOverlayViewModel<L> {
     }
 
     /// C# `Format(folder, siblings)`: previous part (if the sibling exists and its key is not blank), the current
-    /// folder, next part (same rule), joined with [`PART_SEPARATOR`]. Keys are trimmed (contract semantic 8).
+    /// folder, next part (same rule), joined with [`PART_SEPARATOR`]. Keys are trimmed.
     fn format_folder_line(&self, settings: &AppSettings, folder: &str) -> String {
         let mut parts: Vec<String> = Vec::new();
 

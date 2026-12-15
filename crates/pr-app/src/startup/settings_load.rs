@@ -1,7 +1,7 @@
 //! Port of `PhotoReview.Shell.Win32/Startup/ShellStartup.cs` lines 262-328 and 388-391 (baseline `7eaee2a2`): the settings and language load, what is done with the result,
-//! the "settings repaired" notice (C-28) and the `ShellStartupContext` of C-16 (lines 300-303 and 520-523). Unit W8-17d. Contract: `contracts/W8-17d.md`.
+//! the "settings repaired" notice and the `ShellStartupContext` (lines 300-303 and 520-523).
 //!
-//! Rust-only (R0002, P-490): on a first run the load imports the C# `config.json` read-only when the composition names it; entries
+//! Rust-only: on a first run the load imports the C# `config.json` read-only when the composition names it; entries
 //! that need consent (`presenters::import_warnings`) are held back and offered on the UI thread by [`offer_held_back_import`].
 //!
 //! The C# runs `store.Load()` and `localization.Load(..)` in ONE pool task, then continues on the UI thread: `localization.Apply`, mark `settingsLoaded`, the log switch.
@@ -35,7 +35,7 @@ pub struct LoadedSettings {
     pub settings: Arc<AppSettings>,
     /// `localization.Load(settings.UiLanguage)`.
     pub localizer: Arc<Localizer>,
-    /// Rust-only (P-490): what a first-run import left out until the user agrees.
+    /// Rust-only: what a first-run import left out until the user agrees.
     pub held_back: Option<Arc<HeldBackImport>>,
 }
 
@@ -67,7 +67,7 @@ impl fmt::Display for StartupLoadError {
 impl std::error::Error for StartupLoadError {}
 
 /// The worker body (C# lines 285-299). In this order: the load (`Err` -> `Settings`): `csharp_config` `None` = `store.load(None)` (what C# does),
-/// `Some(path)` = `store.load_first_run_with_reviewed_import(path, import_warnings::hold_back)` (Rust-only, R0002: imports only when the
+/// `Some(path)` = `store.load_first_run_with_reviewed_import(path, import_warnings::hold_back)` (Rust-only: imports only when the
 /// own config is certainly absent, otherwise it is `load(None)`); `mark("settingsFileLoaded")`; `after_file_loaded(&settings)` (the shell starts the
 /// early-decode preparation there when the launch has an initial FILE, C# lines 291-294: it must return at once); `localization.lock().load(Some(&settings.ui_language))`
 /// (a poisoned mutex is recovered with `PoisonError::into_inner`; the guard is held for the load only); `mark("languageLoaded")`; `Ok(LoadedSettings)`.
@@ -102,7 +102,7 @@ pub fn load_settings_and_language(
     })
 }
 
-/// UI thread (Rust-only, P-490): asks the existing import consent question (a Yes/No box, default No) about what the first-run import
+/// UI thread (Rust-only): asks the existing import consent question (a Yes/No box, default No) about what the first-run import
 /// left out; on Yes adds it to the current settings and saves. Returns whether it was added. A failed save is logged and shown in an
 /// error box (the question is not asked again; the box says the entries can still be added through Settings > Import).
 pub fn offer_held_back_import(
@@ -165,7 +165,7 @@ pub fn repair_notice(store: &SettingsStore, texts: &dyn SettingsTexts) -> Option
 /// `SettingsTexts` over the CURRENT localizer (C# `Tr.*`): the nine members read the keys `action.default.name` (`{n}`), `action.default.backup`,
 /// `core.settings.shortcutInvalid` (`{name}`), `core.settings.actionInvalid`, `core.settings.actionBindingName` (`{name}`), `core.settings.shortcutDuplicate`
 /// (`{key}`, `{names}`), `settings.load.repaired` (`{items}`), `dialog.importSettings.repaired` (`{items}`), `settings.load.shortcutDisabled` (`{name}`) of the held
-/// localizer. The store of the shell is built with these texts (09b) and the repair notice reads them AFTER the language was applied.
+/// localizer. The store of the shell is built with these texts and the repair notice reads them AFTER the language was applied.
 #[derive(Clone)]
 pub struct LocalizerSettingsTexts {
     localizer: Arc<Localizer>,
@@ -222,8 +222,8 @@ impl SettingsTexts for LocalizerSettingsTexts {
     }
 }
 
-/// C# `Context = new ShellStartupContext(_launch.Arguments, _launch.InitialPath, _launch.LaunchFolder, ReadSettingsAsync(settingsLoad), placementLoad, _startTimestamp)` (C-16).
-/// Built by 17d AFTER the load result is at hand (D-W8B6-22): `settings` is `StartupTask::spawn("startup-context-settings", move || (*settings).clone())` (a task that is already
+/// C# `Context = new ShellStartupContext(_launch.Arguments, _launch.InitialPath, _launch.LaunchFolder, ReadSettingsAsync(settingsLoad), placementLoad, _startTimestamp)`.
+/// Built AFTER the load result is at hand: `settings` is `StartupTask::spawn("startup-context-settings", move || (*settings).clone())` (a task that is already
 /// ready), `placement` is the real prefetch handle when `Some`, else an EMPTY handle (`PrefetchHandle { handle: None }`: the early-decode worker consumed the single-use handle).
 /// `process_start` is the `Instant` taken at the entry of `run`. No code reads the context yet.
 pub fn build_startup_context(

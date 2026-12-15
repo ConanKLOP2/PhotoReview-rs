@@ -1,6 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Startup/ShellStartup.cs` lines 504-515 (`ReadPlacement`, baseline `d92d6aae`). Unit W8-17e. Contract: `contracts/W8-17e.md`.
+//! Port of `PhotoReview.Shell.Win32/Startup/ShellStartup.cs` lines 504-515 (`ReadPlacement`). Contract: `contracts/W8-17e.md`.
 //!
-//! The saved window placement for `ShellPlacement::apply_before_show`: the value the prefetch (started in phase one, W8-17d) already read, else a direct read of the file. A damaged or
+//! The saved window placement for `ShellPlacement::apply_before_show`: the value the prefetch (started in phase one) already read, else a direct read of the file. A damaged or
 //! unreadable file is logged and means "no saved placement" (the window opens at its default size); it never fails the start-up.
 
 use pr_core::abstractions::{FileSystem, Log};

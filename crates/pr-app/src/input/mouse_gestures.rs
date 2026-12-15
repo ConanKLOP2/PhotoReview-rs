@@ -1,11 +1,5 @@
-//! Port of `PhotoReview.App.Shared/Input/MouseGestures.cs` (baseline `d92d6aae`, 161 lines): the mouse wheel,
-//! click / drag / double-click and middle-click decisions for the main image. Pure: no window, no clock, no `windows` crate.
-//!
-//! Contents (C# names in the doc comments): `WheelOutcomeKind` (`WheelOutcomeKind`), `WheelGestureInterpreter`,
-//! `PointerReleaseAction`, `ClickZoomTarget`, `PointerGestures` (free functions here), `MiddleClickResolver` (`resolve_middle_click`).
-//!
-//! NOT here: `MainWindowHelpers.CalculateZoomToPointOffsets` (the 4 `ZoomToPoint_*` tests in `MouseGesturesTests.cs`) lives in
-//! `misc::window_helpers` (W8-04e). The `WheelMessageSource` decoding test lives in W8-05a. Units W8-05g/05h consume this module.
+//! Port of `PhotoReview.App.Shared/Input/MouseGestures.cs`: the mouse wheel, click / drag / double-click and middle-click decisions for the main image. Pure: no window, no clock, no `windows` crate.
+//! NOT here: `MainWindowHelpers.CalculateZoomToPointOffsets` (the `ZoomToPoint_*` tests) lives in `misc::window_helpers`.
 
 use pr_core::model::enums::{KeyboardZoomAnchor, MiddleClickAction, MouseWheelAction};
 use pr_core::settings::app_settings::{MAX_CLICK_ZOOM_PERCENT, MIN_CLICK_ZOOM_PERCENT};
@@ -38,8 +32,8 @@ pub enum WheelOutcomeKind {
 /// C# `WheelGestureInterpreter` (`internal sealed class`): decides what a wheel event does from `MouseWheelAction` and Ctrl,
 /// and turns high-resolution deltas into whole notches for navigation.
 ///
-/// Port notes (contract "Semantics" 1..4): the accumulator is `i32` with `wrapping_add` (C# `+=` is unchecked); the sign
-/// comparison uses `Math.Sign` semantics; `Math.Abs(int.MinValue)` throws in C# and is unreachable here (open question 3).
+/// Port notes: the accumulator is `i32` with `wrapping_add` (C# `+=` is unchecked); the sign
+/// comparison uses `Math.Sign` semantics; `Math.Abs(int.MinValue)` throws in C# and is unreachable here.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WheelGestureInterpreter {
     /// C# `_accumulated`: partial navigation delta; `0` when no partial notch is pending.
@@ -114,7 +108,7 @@ pub enum ClickZoomTarget {
     Fit = 1,
 }
 
-/// C# `PointerGestures.IsFitDoubleClick(int clickCount)`: a second (or later) press of a multi-click always means Fit (DF03).
+/// C# `PointerGestures.IsFitDoubleClick(int clickCount)`: a second (or later) press of a multi-click always means Fit.
 /// True exactly when `click_count >= 2`.
 pub fn is_fit_double_click(click_count: i32) -> bool {
     click_count >= 2
@@ -168,7 +162,6 @@ pub fn click_zoom_factor(percent: i32) -> f64 {
 }
 
 /// C# `PointerGestures.ResolveKeyboardZoomAnchor(KeyboardZoomAnchor mode, PointD? pointer, double viewportWidth, double viewportHeight)`
-/// (feat/zoom-key-anchor).
 ///
 /// `Pointer` mode with `Some(p)` (pointer over the viewport) returns `p`. Otherwise, including `ViewportCentre` mode for every
 /// pointer value, returns the viewport centre `(viewport_width / 2, viewport_height / 2)`. The point is in ImageScroll coordinates.
@@ -193,7 +186,7 @@ pub fn resolve_keyboard_zoom_anchor(
 /// Mapping: `ClickZoom -> CLICK_ZOOM`, `ActualSize -> ZOOM_ACTUAL_SIZE`, `Fit -> TOGGLE_FIT`, `FitWidth -> FIT_WIDTH`,
 /// `FitWidth2 -> FIT_WIDTH2`, `PreviousImage -> PREVIOUS`, `NextImage -> NEXT`, `PreviousFolder -> PREVIOUS_FOLDER`,
 /// `NextFolder -> NEXT_FOLDER`, `OpenFolder -> OPEN_FOLDER`. `None` maps to `None`. (C# also maps undefined values to `null`:
-/// a Rust enum is closed, so that case is not representable here; see contract "Traps".)
+/// a Rust enum is closed, so that case is not representable here.)
 pub fn resolve_middle_click(action: MiddleClickAction) -> Option<ReviewCommand> {
     match action {
         MiddleClickAction::None => None,

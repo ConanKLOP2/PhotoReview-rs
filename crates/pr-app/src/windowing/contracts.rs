@@ -1,11 +1,10 @@
-//! Placement and fullscreen contracts (C-14): the data shape of `window-placement.json`, the pure show-command rules and the
+//! Placement and fullscreen contracts: the data shape of `window-placement.json`, the pure show-command rules and the
 //! seams the window host implements.
 //!
-//! Port of `PhotoReview.App.Shared/Windowing/WindowingContracts.cs` (baseline d92d6aae). Contract:
-//! `contracts/W8-03a.md`. No `windows` crate and no `unsafe`: a window or monitor handle is a plain `isize`.
+//! Port of `PhotoReview.App.Shared/Windowing/WindowingContracts.cs`.
 //!
 //! `IWindowPlacementStore` is [`WindowPlacementStore`] (implemented by `placement_store::JsonWindowPlacementStore`),
-//! `IFullscreenController` is not a trait here (lead decision D-W8B1-5): W8-03b's `FullscreenController` takes a `WindowOps` on every call,
+//! `IFullscreenController` is not a trait here: `FullscreenController` takes a `WindowOps` on every call,
 //! `WindowPlacementRules` is the three free functions below.
 
 use std::io;
@@ -70,7 +69,7 @@ pub struct WindowPlacementData {
 }
 
 /// `WindowPlacementRules.NormalizeShowCommand`: only "maximized" (3) survives; every other value (0, 1, 2, 7, negatives...) is
-/// "normal" (1). R2-F-26: a minimized or hidden show command from a damaged file must never reopen a hidden window.
+/// "normal" (1). A minimized or hidden show command from a damaged file must never reopen a hidden window.
 pub fn normalize_show_command(show_command: i32) -> i32 {
     if show_command == SHOW_MAXIMIZED {
         SHOW_MAXIMIZED
@@ -80,7 +79,7 @@ pub fn normalize_show_command(show_command: i32) -> i32 {
 }
 
 /// `WindowPlacementRules.ResolveShowCommand`: `Some(Maximized)` gives 3; `Some(Normal)` and `Some(Minimized)` give 1; `None`
-/// gives [`normalize_show_command`] of `show_command`. R7-10: closing while in fullscreen saves the state from BEFORE fullscreen.
+/// gives [`normalize_show_command`] of `show_command`. Closing while in fullscreen saves the state from BEFORE fullscreen.
 pub fn resolve_show_command(show_command: i32, fullscreen_restore_state: Option<WindowShowState>) -> i32 {
     match fullscreen_restore_state {
         Some(WindowShowState::Maximized) => SHOW_MAXIMIZED,
@@ -100,7 +99,7 @@ pub fn plan_state_before_show(saved_show_command: i32) -> WindowShowState {
 }
 
 /// The result of [`WindowPlacementStore::prefetch`]: C# returns a `Task<WindowPlacementData?>` started on the thread pool.
-/// Rust runs the read on a plain named thread (decision in the contract, open question 2) and exposes only `join`.
+/// Rust runs the read on a plain named thread and exposes only `join`.
 #[derive(Debug)]
 pub struct PrefetchHandle {
     /// `None` when the thread could not be started: `join` then answers `None` and `take_prefetched` finds nothing.

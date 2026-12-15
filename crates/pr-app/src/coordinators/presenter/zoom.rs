@@ -1,10 +1,5 @@
-//! Port of `PhotoReview.App.Shared/Coordinators/ImagePresenter.cs` lines 120 to 159 and 194 to 201 (baseline d92d6aae):
-//! `ShowZoomDetailImage` / `ShowZoomDetailImageCore` (the swap of the displayed bitmap by the zoom-detail loader) and
-//! `SetViewerZoom`, plus the glue the Rust design needs between the loader's effects and the presenter. Contract:
-//! `contracts/W8-07h.md`.
-//!
-//! The C# loader calls back into the presenter (`_show`); here the loader RETURNS `ZoomDetailEffect`s and the presenter applies them
-//! with `ImagePresenter::apply_zoom_effects`, in order.
+//! Port of `PhotoReview.App.Shared/Coordinators/ImagePresenter.cs` lines 120 to 159 and 194 to 201: `ShowZoomDetailImage` / `ShowZoomDetailImageCore` (the swap of the displayed bitmap by the zoom-detail loader) and `SetViewerZoom`.
+//! The C# loader calls back into the presenter (`_show`); here the loader RETURNS `ZoomDetailEffect`s and the presenter applies them with `ImagePresenter::apply_zoom_effects`, in order.
 
 use pr_imaging::decode_types::PlatformImage;
 
@@ -65,20 +60,16 @@ impl ImagePresenter {
         }
     }
 
-    /// C# `ShowZoomDetailImage(image, w, h)` (lines 133 to 138): `is_same_source_swap = true` for exactly the duration of `show_zoom_detail_image_core` (the sink's image
-    /// callback reads it synchronously through `ImageChange::is_same_source_swap`), then `false` again. The C# `try/finally` has no Rust twin: a panic is a bug (R0003) and the
-    /// presenter is not used after one, so set / call / reset in plain sequence is enough.
+    /// C# `ShowZoomDetailImage(image, w, h)` (lines 133 to 138): `is_same_source_swap = true` exactly for the duration of `show_zoom_detail_image_core` (the sink's image callback reads it synchronously), then `false` again.
+    /// The C# `try/finally` has no Rust twin: a panic is a bug and the presenter is not used after one.
     pub(super) fn show_zoom_detail_image(&mut self, image: PlatformImage, original_width: i32, original_height: i32) {
         self.is_same_source_swap = true;
         self.show_zoom_detail_image_core(image, original_width, original_height);
         self.is_same_source_swap = false;
     }
 
-    /// C# `ShowZoomDetailImageCore` (lines 140 to 159), Q-RAW-03: `showing_original = held_original.is_some_and(|held| same_platform_image(held.platform_image(), &image)
-    /// && !held.embedded_preview_size().is_some_and(|(w, _)| w > 0))` (decided from the shown bitmap itself: a held original that is still the embedded JPEG is still a RAW
-    /// preview and keeps its info line). When showing the original: `info_while_original_shown = current_photo_info.filter(has_raw_preview).cloned()` (ALWAYS reassigned, so a
-    /// value of an earlier photo can never be restored), and when it is `Some`, `current_photo_info = Some(info.without_raw_preview())`. Otherwise, when
-    /// `info_while_original_shown` is `Some(preview)`: `if current_photo_info.is_some() { current_photo_info = Some(preview) }`, then `info_while_original_shown = None`.
+    /// C# `ShowZoomDetailImageCore` (lines 140 to 159). Whether the original is showing is decided from the shown bitmap itself (a held original that is still the embedded JPEG is still a RAW preview and keeps its info line).
+    /// When showing the original, `info_while_original_shown` is ALWAYS reassigned (so a value of an earlier photo can never be restored) and the current info drops its RAW preview; otherwise a stored info is restored only if `current_photo_info` still exists.
     /// Finally `update_current_image(Some(image), original_width, original_height, None)` (no path: the file identity is kept). Marks `PHOTO_INFO` when the info changed.
     pub(super) fn show_zoom_detail_image_core(
         &mut self,
@@ -105,10 +96,8 @@ impl ImagePresenter {
         self.update_current_image(Some(image), original_width, original_height, None);
     }
 
-    /// The pull side of the viewer-zoom channel (B1 change `IPresentationSink::take_viewer_zoom_change`): after every sink call that can make the view model change the zoom
-    /// (`set_current_image`, `apply_initial_view_mode`), `if let Some(zoom) = sink.take_viewer_zoom_change() { set_viewer_zoom(zoom) }`. In C# the view model's
-    /// `ZoomModeChanged` handler called `SetViewerZoom` re-entrantly from inside the sink callback; a sink owned by the presenter cannot call back into it, so the presenter
-    /// asks right after the call. The order relative to `zoom_detail.on_preview_presented` is therefore the C# order.
+    /// The pull side of the viewer-zoom channel: after every sink call that can make the view model change the zoom (`set_current_image`, `apply_initial_view_mode`), `take_viewer_zoom_change()` is forwarded to `set_viewer_zoom`.
+    /// In C# the `ZoomModeChanged` handler called `SetViewerZoom` re-entrantly from inside the sink callback; a sink owned by the presenter cannot call back into it, so the order relative to `on_preview_presented` stays the C# order.
     pub(super) fn sync_viewer_zoom_from_sink(&mut self) {
         if let Some(zoom) = self.sink.take_viewer_zoom_change() {
             self.set_viewer_zoom_inner(zoom);
@@ -116,8 +105,7 @@ impl ImagePresenter {
     }
 }
 
-// The in-crate tests drive the pieces no public call reaches without a present (W8-07j): the zoom swap, the file identity and the sink pull.
-// They reuse the shared fakes of `tests/support`.
+// The in-crate tests drive the pieces no public call reaches without a present: the zoom swap, the file identity and the sink pull. They reuse the shared fakes of `tests/support`.
 #[cfg(test)]
 #[path = "../../../tests/support/presenter_fakes.rs"]
 mod presenter_fakes;
@@ -187,7 +175,7 @@ mod tests {
         changes
     }
 
-    // New test: no C# twin (UpdateCurrentImage order, R10 file identity).
+    // New test: no C# twin (UpdateCurrentImage order, file identity).
     #[test]
     fn update_current_image_sets_the_dimensions_first_and_keeps_the_file_identity_over_a_pathless_swap() {
         let mut f = PresenterFixture::new(SizedDecoder::new(), &[]);
@@ -260,7 +248,7 @@ mod tests {
         assert_eq!(lock(&f.sink_log).statuses, vec!["Loading".to_owned()]);
     }
 
-    // New test: no C# twin (ShowZoomDetailImageCore, Q-RAW-03).
+    // New test: no C# twin (ShowZoomDetailImageCore).
     #[test]
     fn swapping_to_the_original_hides_the_raw_preview_size_and_swapping_back_restores_it() {
         let (mut f, _path) = armed(SizedDecoder::new());

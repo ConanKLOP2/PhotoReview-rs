@@ -1,9 +1,5 @@
-//! Port of `PhotoReview.Shell.Rendering/Contracts/GpuImageContracts.cs` (33 lines, C-10, baseline d92d6aae): the GPU image handle
-//! and the GPU image cache contract. Keyed by `PixelBuffer::id()`, never by path (INV-1).
-//!
-//! Traits only, no `windows` types (D-W8-3). The real cache is `pr_platform_win::render::image_cache` (W8-12f policy, W8-12g upload).
-//! Everything here is UI-thread only: no `Send`/`Sync` bound (a Direct2D bitmap is not `Send`).
-//!
+//! Port of `PhotoReview.Shell.Rendering/Contracts/GpuImageContracts.cs`: the GPU image handle and the GPU image cache contract. Keyed by `PixelBuffer::id()`, never by path (INV-1).
+//! Traits only, no `windows` types. The real cache is `pr_platform_win::render::image_cache`. UI-thread only: no `Send`/`Sync` bound (a Direct2D bitmap is not `Send`).
 
 use std::any::Any;
 use std::rc::Rc;
@@ -13,7 +9,7 @@ use pr_imaging::pixels::PixelBuffer;
 
 use super::error::RenderError;
 
-/// `IGpuImage` (C-10): an image resident on the GPU. Only the cache creates and releases it; a draw context checks that the
+/// `IGpuImage`: an image resident on the GPU. Only the cache creates and releases it; a draw context checks that the
 /// image is its own concrete type and still drawable, and skips it otherwise (it never draws a dead pointer).
 ///
 /// `as_any` is the Rust form of the C# `image is not TiledGpuImage tiled` test in `D2DDrawContext.DrawImage`: the implementation
@@ -35,8 +31,8 @@ pub trait GpuImage: Any {
     fn as_any(&self) -> &dyn Any;
 }
 
-/// `IGpuImageCache` (C-10). UI thread only. All methods take `&self`: the cache is shared (`Rc`) by the surface's
-/// device-recreated handler, the prefetch ticks and the compositor, and keeps its state behind interior mutability (D-W8-12a-3).
+/// `IGpuImageCache`. UI thread only. All methods take `&self`: the cache is shared (`Rc`) by the surface's
+/// device-recreated handler, the prefetch ticks and the compositor, and keeps its state behind interior mutability.
 pub trait GpuImageCache {
     /// `GetOrUpload(PixelBuffer)`: the cached image (completing a half-prefetched one at once) or a fresh synchronous upload.
     /// The image becomes the "current" one that eviction never touches. A buffer that is already disposed is
@@ -47,7 +43,7 @@ pub trait GpuImageCache {
     /// `Prefetch(PixelBuffer)`: upload in background stripes when idle (C# `UiPriority.Background`); no-op when already cached.
     /// A buffer that is already disposed is silently ignored (`Ok(())`). The cache keeps the buffer only until the last stripe
     /// is uploaded: it holds an [`Arc`] clone for that time and drops the partial image when the buffer's other owners are gone
-    /// (the Rust form of "source disposed midway", D-W8-12a-4).
+    /// (the Rust form of "source disposed midway").
     fn prefetch(&self, pixels: &Arc<PixelBuffer>) -> Result<(), RenderError>;
 
     /// `Retain(IReadOnlyCollection<long>)`: keep exactly these ids (plus LRU up to the budget); replaces the previous set.
@@ -63,9 +59,9 @@ pub trait GpuImageCache {
     fn clear(&self);
 }
 
-/// The prefetch half of the C# `GpuImageCache` class that `PresentationComposer` (W8-16c) uses on the concrete type but `IGpuImageCache`
-/// does not declare: `IsFullyUploaded(long)` and the `UploadCompleted` event (D-W8B3S-5). Implemented by the real cache
-/// (`pr_platform_win::render::image_cache`, W8-12g); handlers run on the UI thread, after the cache released its own state borrow.
+/// The prefetch half of the C# `GpuImageCache` class that `PresentationComposer` uses on the concrete type but `IGpuImageCache`
+/// does not declare: `IsFullyUploaded(long)` and the `UploadCompleted` event. Implemented by the real cache
+/// (`pr_platform_win::render::image_cache`); handlers run on the UI thread, after the cache released its own state borrow.
 pub trait PrefetchStatus: GpuImageCache {
     /// `IsFullyUploaded(pixelBufferId)`: the image is cached, complete (all stripes uploaded) and not released.
     fn is_fully_uploaded(&self, pixel_buffer_id: i64) -> bool;

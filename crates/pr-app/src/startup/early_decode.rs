@@ -1,5 +1,5 @@
 //! Port of `PhotoReview.Shell.Win32/Startup/ShellStartup.cs` lines 517-518 (`EarlyDecodePlan`), 525-546 (`PrepareEarlyDecodeAsync`) and 548-565 (`StartEarlyDecode`)
-//! (baseline `7eaee2a2`). Unit W8-17d. Contract: `contracts/W8-17d.md`.
+//! Contract: `contracts/W8-17d.md`.
 //!
 //! P-1: when the launch names an image FILE, its decode starts right after `config.json` is read instead of when the window is shown (about 450 ms later). Two steps with a
 //! hard order between them (C# test `Startup_EarlyDecode_StartsOnlyAfterTheInstanceLockIsHeld`): [`prepare_early_decode`] runs on a worker as soon as the settings file is read

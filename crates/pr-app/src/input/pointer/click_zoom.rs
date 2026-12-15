@@ -1,7 +1,5 @@
-//! Port of `PhotoReview.App.Shared/Input/PointerInputController.cs` (672 lines, baseline `d92d6aae`), W8-05h part 1: click-to-zoom
-//! (`ClickZoomAsync`), the ClickZoom shortcut (`ToggleClickZoomAsync`) and the context-menu "Click zoom level"
-//! (`SetClickZoomLevelAsync`). Contract: `contracts/W8-05h.md`. The struct is defined in `wheel.rs` (W8-05g); this file adds an
-//! `impl` block. Same conventions as `zoom.rs`: a C# `await` is a [`PointerStep`], the zoom is a [`ZoomAction`].
+//! Port of the click-to-zoom parts of `PhotoReview.App.Shared/Input/PointerInputController.cs`: `ClickZoomAsync`, `ToggleClickZoomAsync`, `SetClickZoomLevelAsync`.
+//! The struct is defined in `wheel.rs`; a C# `await` is a [`PointerStep`], the zoom is a [`ZoomAction`].
 
 use crate::input::mouse_gestures::{ClickZoomTarget, click_zoom_factor, decide_click_zoom};
 use crate::input::pointer::wheel::{PointerContext, PointerInputController};

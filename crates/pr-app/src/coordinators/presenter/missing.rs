@@ -1,6 +1,4 @@
-//! Port of `PhotoReview.App.Shared/Coordinators/ImagePresenter.cs` lines 714 to 770 (baseline d92d6aae):
-//! `RemoveOrDegrade` (719 to 730, belongs to the plan's 07j window but is only used here) and
-//! `RemoveMissingCatalogItemAsync` (735 to 770). Contract: `contracts/W8-07k.md`.
+//! Port of `PhotoReview.App.Shared/Coordinators/ImagePresenter.cs`: `RemoveOrDegrade` and `RemoveMissingCatalogItemAsync`.
 //!
 //! The C# method is one `while (true)` loop with an `await` (the stat of the NEXT photo) per round. The Rust form is one
 //! `MissingRun` (the loop variables) and a step function: `missing_step` does a round up to the stat request, `on_missing_next_stat`
@@ -142,7 +140,7 @@ impl ImagePresenter {
     /// The code after the C# `await StatOffUiThreadAsync(nextPath, None)`: `!is_navigation_current(token)`: the run ends. Outcome other than
     /// `Missing` (a found OR unreadable next photo): the run ends with `present(PresentRequest::new(next_index))` where `next_index` is the one
     /// computed in the round (C# `await PresentAsync(nextIndex)`; it is NOT re-read from the catalog). `Missing`: `run.path = next_path` and the
-    /// next round (`missing_step`), iteratively (no recursion, R2-F-07).
+    /// next round (`missing_step`), iteratively (no recursion).
     pub(super) fn on_missing_next_stat(&mut self, env: &mut PresenterEnv<'_>, token: i64, result: StatResult) {
         let waiting = matches!(&self.missing, Some(run) if run.token == token && run.pending_next.is_some());
         if !waiting {

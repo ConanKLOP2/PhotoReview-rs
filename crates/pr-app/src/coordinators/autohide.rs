@@ -1,5 +1,5 @@
-//! Port of `PhotoReview.App.Shared/Coordinators/InfoOverlayAutoHidePolicy.cs` (33 lines, Q-R34) and
-//! `PhotoReview.App.Shared/Coordinators/ToolbarAutoHidePolicy.cs` (38 lines, feat/ui-dark-chrome-toolbar).
+//! Port of `PhotoReview.App.Shared/Coordinators/InfoOverlayAutoHidePolicy.cs` and
+//! `PhotoReview.App.Shared/Coordinators/ToolbarAutoHidePolicy.cs`.
 //!
 //! Pure decision functions: no window, no clock, no WPF. The shell evaluates them on every tick and animates
 //! one container's opacity / hit-test flag from the result.
@@ -107,7 +107,7 @@ impl ToolbarAutoHidePolicy {
     }
 
     /// C# `TargetOpacity(int percent)`: `Math.Clamp(percent, 20, 100) / 100.0`. The integer is clamped first, then
-    /// divided in `f64` (contract trap T3). `60` gives `0.6`, `5` gives `0.2`.
+    /// divided in `f64`. `60` gives `0.6`, `5` gives `0.2`.
     pub fn target_opacity(percent: i32) -> f64 {
         let clamped = percent.clamp(MIN_TOOLBAR_OPACITY_PERCENT, MAX_TOOLBAR_OPACITY_PERCENT);
         f64::from(clamped) / 100.0

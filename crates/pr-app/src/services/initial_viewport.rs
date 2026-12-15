@@ -1,14 +1,6 @@
-//! Port of `Services/InitialViewportPredictor.cs` (131 lines; C# `internal static partial class`). Contract:
-//! `contracts/W8-04c.md`, rules R-IV-*.
-//!
-//! P-1 startup: predicts, before the main window exists, the client area it will be shown with (the saved placement, restored
-//! before the show by the placement adapter), so the launch file's decode can start right after `config.json` is read. The
-//! prediction only picks the decode box: when it is wrong, the presenter's own request (keyed by the real viewport) decodes again.
-//!
-//! Split (decision D-04c-5): the geometry ([`predict_client_size`]) and the decode-box rule ([`predict_decode_box`]) are pure and
-//! take every Win32 fact through the [`MonitorProbe`] trait. The real probe (`MonitorFromRect`, `GetMonitorInfoW`,
-//! `AdjustWindowRectExForDpi`, `GetDpiForMonitor`, `GetDpiForSystem`, `GetThreadDpiAwarenessContext`) lives in `pr-platform-win`
-//! (`shell_startup`, W8-17) with `LibraryImport`-style safe wrappers and SAFETY comments there. This module has no `unsafe`.
+//! Port of `Services/InitialViewportPredictor.cs`. Contract: `contracts/W8-04c.md`, rules R-IV-*.
+//! P-1 startup: predicts, before the main window exists, the client area of the saved placement, so the launch file's decode can start early. The prediction only picks the decode box; when wrong, the presenter's own request decodes again.
+//! Geometry and the decode-box rule are pure and take every Win32 fact through [`MonitorProbe`]; the real probe lives in `pr-platform-win`. This module has no `unsafe`.
 
 use pr_imaging::adaptive_preview::calculate_target_decode_box;
 use pr_imaging::decode_types::DecodeBox;

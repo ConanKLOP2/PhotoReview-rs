@@ -1,9 +1,8 @@
-//! P-394: whole-domain tests of the private `net_max`, `net_min` and `arrange_length` of `layout.rs`.
+//! Whole-domain tests of the private `net_max`, `net_min` and `arrange_length` of `layout.rs`.
 //!
-//! These functions use only comparisons, `is_nan`, sign tests and the selection of one argument (no arithmetic), so each result depends on the
-//! arguments only through their ORDER TYPE: NaN, ties, order, and the sign of each zero. The pool below holds one representative of every class
-//! (NaN, -inf, two negatives, -0, +0, two positives, +inf); the tuples of 2 resp. 3 pool values (81 resp. 729) enumerate every order type of two
-//! resp. three f64 values, hence the whole domain of the functions. Results are compared bit for bit (a `-0.0` vs `+0.0` difference is a difference).
+//! These functions only compare and select (no arithmetic), so a result depends on the arguments only through their ORDER TYPE. The pool holds
+//! one representative of every class (NaN, -inf, two negatives, -0, +0, two positives, +inf); its 2- and 3-tuples enumerate the whole domain,
+//! and results are compared bit for bit (a `-0.0` vs `+0.0` difference is a difference).
 
 use super::*;
 use std::cmp::Ordering;
@@ -124,13 +123,13 @@ fn arrange_length_equals_the_reference_on_every_order_type_of_three_values() {
 
 #[test]
 fn arrange_length_keeps_the_slot_zero_when_unclipped_is_the_other_zero() {
-    // 349:15 `<` -> `<=`: slot +0, unclipped -0 compare equal; the slot must be kept (bit pattern +0).
+    // Slot +0 and unclipped -0 compare equal; the slot must be kept (bit pattern +0).
     assert_eq!(arrange_length(0.0, -0.0, 5.0).to_bits(), 0.0f64.to_bits());
     assert_eq!(arrange_length(-0.0, 0.0, 5.0).to_bits(), (-0.0f64).to_bits());
 }
 
 #[test]
 fn arrange_length_keeps_the_length_when_it_equals_the_effective_max() {
-    // 353:22 `<` -> `<=`: slot -0, unclipped -0, max +0: the effective max is +0 and compares equal to the length -0; the length must stay -0.
+    // Slot -0, unclipped -0, max +0: the effective max +0 equals the length -0; the length must stay -0.
     assert_eq!(arrange_length(-0.0, -0.0, 0.0).to_bits(), (-0.0f64).to_bits());
 }

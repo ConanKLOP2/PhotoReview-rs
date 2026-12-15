@@ -1,8 +1,6 @@
-//! `pr_app::presenters::benchmark_presentation`: display rows and texts of the Benchmark window (port of
-//! `PhotoReview.App.Shared/Presenters/BenchmarkPresentation.cs`, 143 lines, baseline `d92d6aae`). Pure: no window,
-//! no `windows` crate, no `unsafe`. Every text comes from the [`Localizer`] passed in (D-W8-4), never from a literal.
-//!
-//! The C# `INotifyPropertyChanged` part is not ported: texts are recomputed on each call (decision D-10h-2).
+//! Port of `PhotoReview.App.Shared/Presenters/BenchmarkPresentation.cs`: display rows and texts of the Benchmark window. Pure: no window,
+//! no `windows` crate, no `unsafe`. Every text comes from the [`Localizer`] passed in, never from a literal.
+//! The C# `INotifyPropertyChanged` part is not ported: texts are recomputed on each call.
 
 use pr_bench::engine::{PROGRESS_CORRECTNESS_FAILED, PROGRESS_OK, RESULT_CORRECTNESS_FAILED};
 use pr_bench::models::{
@@ -137,7 +135,7 @@ impl BenchmarkResultRow {
         milliseconds_text(self.phase.max(), self.count(), localizer)
     }
 
-    /// C# `StatusText` (switch order matters: see contract, trap T6).
+    /// C# `StatusText` (switch order matters).
     pub fn status_text(&self, localizer: &Localizer) -> String {
         match self.status() {
             BenchmarkResultStatus::Pass => localizer.get(KEY_STATUS_PASS),
@@ -200,7 +198,7 @@ impl BenchmarkProfileItem {
 
 /// C# `BenchmarkText.ProfileKey(profileId, field)`: `"fast-sequential"` + `"name"` gives
 /// `"benchmark.profile.fastSequential.name"`. Each `-` uppercases the next character; the prefix and the
-/// `.field` suffix are always appended. Case mapping is per char, invariant, BMP only (trap T1).
+/// `.field` suffix are always appended. Case mapping is per char, invariant, BMP only.
 pub fn profile_key(profile_id: &str, field: &str) -> String {
     let mut key = String::with_capacity(PROFILE_KEY_PREFIX.len() + profile_id.len() + field.len() + 1);
     key.push_str(PROFILE_KEY_PREFIX);
@@ -222,7 +220,7 @@ pub fn profile_key(profile_id: &str, field: &str) -> String {
     key
 }
 
-/// The `.NET char.ToUpperInvariant` mapping for one char (trap T2): the one-char `to_uppercase` result, else the char
+/// The `.NET char.ToUpperInvariant` mapping for one char: the one-char `to_uppercase` result, else the char
 /// itself (`ß` stays `ß`). `ı` (U+0131) stays `ı` as the invariant culture does (golden `key-dotless-i`).
 fn invariant_upper(c: char) -> char {
     // .NET works on UTF-16 code units, so a supplementary char (surrogate pair) is never case-mapped.
@@ -348,7 +346,7 @@ pub fn milliseconds_text(value: f64, count: i32, localizer: &Localizer) -> Strin
 }
 
 /// C# `value.ToString("F0", CurrentCulture)` as the invariant culture prints it: `NaN`, `Infinity`, `-Infinity`
-/// for the non-finite values; otherwise `{:.0}` (ties to even on the exact binary value; `-0.4` gives `-0`), trap T4.
+/// for the non-finite values; otherwise `{:.0}` (ties to even on the exact binary value; `-0.4` gives `-0`).
 pub fn format_milliseconds_f0(value: f64) -> String {
     if value.is_nan() {
         "NaN".to_owned()

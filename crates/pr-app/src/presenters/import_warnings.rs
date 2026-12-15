@@ -1,5 +1,5 @@
 //! Rust-only (no C# counterpart): what an imported settings or actions file would add that deserves a question before it is
-//! applied (SECURITY-REVIEW-2026-12-03 `files-1`, `files-2`): external editor programs that are new or changed, and Move / Copy
+//! applied: external editor programs that are new or changed, and Move / Copy
 //! destinations on a network (UNC) share that are not configured already. A file with none of these imports without a question.
 //!
 //! The language catalogs are synced from C# and have no keys for this question, so the text comes from the small English /
@@ -35,7 +35,7 @@ pub enum ImportRisk {
     },
 }
 
-/// What a first-run import of the C# settings left out until the user agrees (P-490, [`hold_back`]).
+/// What a first-run import of the C# settings left out until the user agrees ([`hold_back`]).
 #[derive(Debug, Clone)]
 pub struct HeldBackImport {
     risks: Vec<ImportRisk>,
@@ -89,7 +89,7 @@ impl HeldBackImport {
     }
 }
 
-/// The unattended side of the consent question, for an import nobody picked (the first run, P-490): removes from `imported`
+/// The unattended side of the consent question, for an import nobody picked (the first run): removes from `imported`
 /// everything [`settings_risks`] reports against the default settings (every external editor, Move / Copy actions and remembered
 /// folders on a network location). `None` (and `imported` untouched) when there is nothing to ask about.
 pub fn hold_back(imported: &mut AppSettings) -> Option<HeldBackImport> {

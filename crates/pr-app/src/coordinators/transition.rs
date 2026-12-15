@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.App.Shared/Coordinators/ImageTransitionDecision.cs` (29 lines, feat/image-crossfade).
+//! Port of `PhotoReview.App.Shared/Coordinators/ImageTransitionDecision.cs` (29 lines).
 //!
 //! Pure, side-effect-free decision: should a bitmap assignment play the optional image-change fade?
 

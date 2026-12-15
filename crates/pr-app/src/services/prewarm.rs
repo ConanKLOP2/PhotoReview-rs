@@ -1,12 +1,6 @@
-//! Port of `Services/InitialImagePrewarm.cs` (32 lines; C# `internal static class`). Contract: `contracts/W8-04c.md`,
-//! rules R-PW-*.
-//!
-//! P-1 startup: start the viewer decode of the launch file before the presenter asks for it. The presenter later builds the same
-//! key and joins this decode (in-flight dedup) or finds it in the RAM cache. Camera RAW files are skipped (their pairing decides
-//! which file is shown, and their decode is the costly one).
-//!
-//! Concurrency (D-W8-2, no async runtime): C# `Task.Run` becomes one short-lived `std::thread` per launch. The key needs a file
-//! stat, so the stat runs on that thread, never on the UI thread (C# Q-R29).
+//! Port of `Services/InitialImagePrewarm.cs`. Contract: `contracts/W8-04c.md`, rules R-PW-*.
+//! P-1 startup: start the viewer decode of the launch file before the presenter asks for it; the presenter later joins this decode (in-flight dedup) or finds it in the RAM cache. Camera RAW files are skipped (their pairing decides which file is shown).
+//! C# `Task.Run` becomes one short-lived `std::thread` per launch; the key needs a file stat, so the stat runs on that thread, never on the UI thread.
 
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -46,7 +40,6 @@ impl PrewarmPreviews for PreviewImageService {
     }
 
     fn start_viewer_preview(&self, full_path: &str, key: &ImageCacheKey) -> PreviewHandle {
-        // C# GetViewerPreviewAsync(fullPath, key, CancellationToken.None): no start delay, never cancelled.
         self.get_viewer_preview(full_path, key, &CancelToken::none(), Duration::ZERO)
     }
 }

@@ -1,18 +1,6 @@
-//! Port of `PhotoReview.App.Shared/Coordinators/ZoomDetailLoader.cs` (310 lines, baseline d92d6aae): the on-demand
-//! full-resolution decode of the CURRENT image while the viewer is zoomed (feat(zoom), ADR 0008). Contract:
-//! `contracts/W8-07g.md`.
-//!
-//! Conventions (D-W8-1, D-W8-2, R0003):
-//! - UI-thread only. No `async`, no futures, no runtime. The decode runs on a worker (`BackgroundRunner`) that waits on the
-//!   `PreviewHandle` and puts the outcome into the loader's [`CompletionInbox`]; the UI thread applies it in [`ZoomDetailLoader::pump`],
-//!   which re-checks the navigation generation (INV-1, INV-9) and the target / load identity.
-//! - The C# callbacks (`_show`, `OriginalShown`, `RawDecodeIndicatorChanged`) are returned as [`ZoomDetailEffect`] values, in the
-//!   order C# invoked them. The caller (the image presenter, W8-07h) applies them. No closure points back into the presenter.
-//! - Target / load / indicator identity is a monotonically increasing `u64` (C# `ReferenceEquals` on the `Target` record, the
-//!   `CancellationTokenSource` and the indicator source).
-//!
-//! Also defined here because this is the first unit that needs them, and the presenter units (W8-07h..k) reuse them:
-//! [`CompletionInbox`], [`BackgroundRunner`] / [`ThreadRunner`], [`WakeFn`], [`same_platform_image`].
+//! Port of `PhotoReview.App.Shared/Coordinators/ZoomDetailLoader.cs` (310 lines): the on-demand full-resolution decode of the CURRENT image while the viewer is zoomed (ADR 0008). UI-thread only, no `async`: the decode waits on a worker (`BackgroundRunner`) that puts the outcome into the loader's [`CompletionInbox`], and [`ZoomDetailLoader::pump`] re-checks the navigation generation (INV-1, INV-9) and the target / load identity.
+//! The C# callbacks (`_show`, `OriginalShown`, `RawDecodeIndicatorChanged`) are returned as [`ZoomDetailEffect`] values in the order C# invoked them; target / load / indicator identity is a monotonically increasing `u64` (C# `ReferenceEquals`).
+//! Also defined here and reused by the presenter files: [`CompletionInbox`], [`BackgroundRunner`] / [`ThreadRunner`], [`WakeFn`], [`same_platform_image`].
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -34,8 +22,7 @@ use crate::misc::app_log::AppLog;
 pub type WakeFn = Arc<dyn Fn() + Send + Sync>;
 
 /// Runs the blocking `work` of a worker job and turns a panic into the job's own failure result (`on_panic` gets the panic text),
-/// so the job still sends its completion event and the coordinator releases its phase / slot / pending count (R0003: a worker
-/// reports a panic as an error; C# a faulted `Task` continuation still runs). The non-panic path is `work()` unchanged.
+/// so the job still sends its completion event and the coordinator releases its phase / slot / pending count (a worker reports a panic as an error; C# a faulted `Task` continuation still runs). The non-panic path is `work()` unchanged.
 pub fn catch_job<T>(work: impl FnOnce() -> T, on_panic: impl FnOnce(String) -> T) -> T {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
         .unwrap_or_else(|payload| on_panic(pr_core::abstractions::panic_message(payload.as_ref())))
@@ -312,7 +299,7 @@ pub struct ZoomDetailLoader {
     showing_original: bool,
     /// C# `double? _zoom`: `None` = Fit.
     zoom: Option<f64>,
-    /// C# `_refreshHold` (Q-TOUCHPAD-REFRESH).
+    /// C# `_refreshHold`.
     refresh_hold: bool,
     load: Option<LoadSlot>,
     /// C# `_failedToken`: navigation token whose full-resolution decode failed; -1 = none.
@@ -335,11 +322,9 @@ impl fmt::Debug for ZoomDetailLoader {
 }
 
 impl ZoomDetailLoader {
-    /// FEAT-RENAME (C# `RetargetPath(long newToken, string newPath)`, W9-R6): the file behind the current target was
-    /// renamed (same pixels). Cancels the not-yet-started decode, re-arms the target under `new_path` and the navigation
-    /// `new_token` with a NEW target `id` (a decode already running for the old path must see another target and drop its
-    /// pixels), keeps a held original and the shown state, moves a latched failure to the new token, and restarts the
-    /// decode when zoomed without an original. No target is a no-op; a blank path is a caller bug (debug assertion).
+    /// C# `RetargetPath(long newToken, string newPath)`: the file behind the current target was renamed (same pixels). Cancels the not-yet-started decode, re-arms the target under `new_path` and `new_token` with a NEW target `id`
+    /// (a decode already running for the old path must see another target and drop its pixels), keeps a held original and the shown state, moves a latched failure to the new token, and restarts the decode when zoomed without an original.
+    /// No target is a no-op; a blank path is a caller bug (debug assertion).
     pub fn retarget_path(&mut self, new_token: i64, new_path: &str) -> ZoomDetailEffects {
         let Some(previous) = self.target.clone() else {
             return ZoomDetailEffects::new();
@@ -463,7 +448,7 @@ impl ZoomDetailLoader {
         effects
     }
 
-    /// C# `Refresh(double effectiveZoom)` (Q-TOUCHPAD-REFRESH): see the contract for the five outcomes and their order.
+    /// C# `Refresh(double effectiveZoom)`: returns one of the `ZoomDetailRefreshResult` outcomes.
     pub fn refresh(&mut self, effective_zoom: f64) -> (ZoomDetailRefreshResult, ZoomDetailEffects) {
         let mut effects = ZoomDetailEffects::new();
         // No target: the shown bitmap is already full resolution (Original mode, small source, RAW without full decode) or no image.
@@ -491,7 +476,7 @@ impl ZoomDetailLoader {
 
         self.refresh_hold = true;
         // One snapshot of `held`, no second read after `update`: `showing_original` was false on entry (early return above) and
-        // `update` sets it only in the branch that has `self.original`, so `held || showing_original` is `held` (P-394).
+        // `update` sets it only in the branch that has `self.original`, so `held || showing_original` is `held`.
         let held = self.original.is_some();
         self.update(&mut effects);
         let result = if held {

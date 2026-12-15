@@ -1,16 +1,11 @@
-//! Port of `PhotoReview.Shell.Win32/Overlay/ToolsMenu.cs` (WP-23): the `IOverlayCommands` seam the toolbar calls, and the
-//! Tools menu (`⋮` button) model and dispatch.
+//! Port of `PhotoReview.Shell.Win32/Overlay/ToolsMenu.cs`: the `IOverlayCommands` seam the toolbar calls, and the
+//! Tools menu (`â‹®` button) model and dispatch.
 //!
-//! Baseline `d92d6aae`, 74 lines. Contract: `contracts/W8-15e.md`. Test kind F
-//! (the C# tests use a recording fake of `IOverlayCommands`; the Rust tests use the same kind of fake).
+//! Pure: no window, no `windows` crate. The Win32 host that shows the menu is `pr_platform_win::shell_overlay`.
 //!
-//! Pure: no window, no `windows` crate. The Win32 host that shows the menu (`IPopupMenuHost`, anchor from the `⋮`
-//! button) is `pr_platform_win::shell_overlay` (W8-15f / W8-15i), not here.
-//!
-//! Traps (contract section "Traps"): T1 an unknown or absent id is `false` and calls nothing (C# returns `null`);
-//! T2 a duplicate-removal id with no images is `true` (C# returns a completed Task) and calls nothing; T3 ids are
-//! ordinal (case-sensitive) string equality, never `eq_ignore_case`; T4 the async commands are sync in Rust: the trait
-//! method submits work and returns, the host reports completion through `UiDispatcher` (D-W8-2).
+//! Traps: an unknown or absent id is `false` and calls nothing; a duplicate-removal id with no images is `true` and
+//! calls nothing; ids are ordinal (case-sensitive); the async C# commands are sync in Rust: the trait method submits
+//! work and returns, the host reports completion through `UiDispatcher`.
 
 use crate::menus::builder::build_tools_menu;
 use crate::menus::model::MenuItemModel;
@@ -42,7 +37,7 @@ pub const TOOLS_IDS: [&str; 6] = [
 /// `MainViewModel` (tests use a fake). In C# the async members return `Task` and the caller wraps them "guarded"
 /// (errors to the log and the status line, like `RunGuardedAsync`). In Rust every member is synchronous: an async
 /// command submits its work to the worker pool and returns; the implementation reports failures through the same
-/// guarded path and completes on the UI thread (D-W8-2).
+/// guarded path and completes on the UI thread.
 pub trait OverlayCommands {
     /// C# `OpenFolderAsync()`: open the folder picker and load the chosen folder.
     fn open_folder(&mut self);
@@ -73,7 +68,7 @@ pub trait OverlayCommands {
     fn remove_duplicates(&mut self, numbered: bool);
 }
 
-/// C# `ToolsMenu.Build(bool hasImages)`: the menu model (`ContextMenuModelBuilder.BuildToolsMenu`, W8-02a). The six
+/// C# `ToolsMenu.Build(bool hasImages)`: the menu model (`ContextMenuModelBuilder.BuildToolsMenu`). The six
 /// items are enabled; the two duplicate items are disabled when there are no images (C# `hasImages` rule of the
 /// builder). Ids are exactly `TOOLS_IDS`, in that order.
 pub fn build(has_images: bool) -> Vec<MenuItemModel> {
@@ -86,8 +81,8 @@ pub fn build(has_images: bool) -> Vec<MenuItemModel> {
 /// - `REMOVE_NUMBERED_DUPLICATES` -> `remove_duplicates(true)` when `has_images`, nothing otherwise;
 /// - `REMOVE_ORIGINAL_DUPLICATES` -> `remove_duplicates(false)` when `has_images`, nothing otherwise.
 ///
-/// Returns `true` when `id` is one of the six ids (including the no-op duplicate case, trap T2), `false` for `None`
-/// and any other id (trap T1). Ordinal match only (trap T3). Commands are never invoked for an unknown id.
+/// Returns `true` when `id` is one of the six ids (including the no-op duplicate case), `false` for `None`
+/// and any other id. Ordinal match only. Commands are never invoked for an unknown id.
 pub fn execute(id: Option<&str>, commands: &mut dyn OverlayCommands, has_images: bool) -> bool {
     match id {
         Some(RECOVERY) => commands.show_recovery(),

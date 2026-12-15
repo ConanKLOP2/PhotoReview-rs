@@ -1,5 +1,5 @@
-//! Port of `PhotoReview.App.Shared/Coordinators/FileActionController.cs` lines 723 to 858: `MoveOrCopyToFolderAsync`,
-//! `RestoresOutsideFolder`, `ReloadPathAfterUndo`, `IsInFolder` (contract `contracts/W8-07e.md`).
+//! Port of `PhotoReview.App.Shared/Coordinators/FileActionController.cs`: `MoveOrCopyToFolderAsync`,
+//! `RestoresOutsideFolder`, `ReloadPathAfterUndo`, `IsInFolder`.
 use std::path::Path;
 
 use pr_core::catalog::types::is_supported_with;
@@ -15,7 +15,7 @@ use super::actions::{AfterCore, CoreTail, ParkedTail};
 use super::recycle::{CorePrep, FileActionController, FileActionCx, FileActionDone, FileActionStep, PresentState};
 use crate::coordinators::traits::IFolderPicker;
 
-/// What `MoveOrCopyToFolderAsync` needs after the core finished (lines 795 to 813): C# locals `operation`, `folder`,
+/// What `MoveOrCopyToFolderAsync` needs after the core finished: C# locals `operation`, `folder`,
 /// `lastFolder`, `source`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MoveCopyTail {
@@ -99,7 +99,7 @@ impl FileActionController {
             };
 
             // The picker runs a nested loop: a forwarded open can switch the folder, and anything that still reaches the view
-            // model can change the photo or start a file operation meanwhile (R7-4).
+            // model can change the photo or start a file operation meanwhile.
             let folder_before = self.deps.clock.current_folder();
             let title = self.deps.texts.get(if is_move {
                 keys::DIALOG_MOVE_TO_FOLDER_TITLE
@@ -148,7 +148,7 @@ impl FileActionController {
                 ));
                 return Ok(done(false));
             }
-            // Empty, NotAbsolute and (D-07e-1) a path error: the destination is not a usable full path.
+            // Empty, NotAbsolute and a path error: the destination is not a usable full path.
             Ok(PickedFolderCheck::Empty | PickedFolderCheck::NotAbsolute) | Err(_) => {
                 cx.sink.set_failure_status(
                     &self
@@ -187,8 +187,8 @@ impl FileActionController {
         Ok(step)
     }
 
-    /// What follows a core that returned true for Move-to / Copy-to (lines 795 to 813): remember the folder, then write the final
-    /// status once the next photo's present finished (RV-A09) and only while the folder is still the one the action ran in.
+    /// What follows a core that returned true for Move-to / Copy-to: remember the folder, then write the final
+    /// status once the next photo's present finished and only while the folder is still the one the action ran in.
     pub(super) fn move_copy_after_core(&mut self, cx: &mut FileActionCx<'_>, tail: MoveCopyTail) -> FileActionStep {
         let same_as_last = tail
             .last_folder
@@ -205,7 +205,7 @@ impl FileActionController {
         self.run_move_copy_final(cx, &tail, check_folder)
     }
 
-    /// The final status of Move-to / Copy-to (lines 805 to 813).
+    /// The final status of Move-to / Copy-to.
     pub(super) fn run_move_copy_final(
         &mut self,
         cx: &mut FileActionCx<'_>,

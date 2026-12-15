@@ -1,12 +1,11 @@
-//! Port of `PhotoReview.Shell.Win32/Overlay/LayerElement.cs` (WP-23): a one-cell `Grid` without background. Children stack on
+//! Port of `PhotoReview.Shell.Win32/Overlay/LayerElement.cs`: a one-cell `Grid` without background. Children stack on
 //! top of each other, each aligned by itself inside the whole cell.
 //!
-//! Baseline `d92d6aae`. Contract: `contracts/W8-15a.md`. Layer opacity and `IsHitTestVisible` apply to every child (the info overlay's
+//! Layer opacity and `IsHitTestVisible` apply to every child (the info overlay's
 //! auto-hide touches only these two properties of the layer, Q-R34); a child's `Visibility` is never changed.
 //!
-//! Traps (contract section "Traps"): T6 measure is the max over ALL children (collapsed ones give zero), T7 `find_at`
-//! never returns the layer itself (an empty cell is click-through), children are hit-tested topmost first (reverse
-//! order), T10 `release_resources` recurses.
+//! Measure is the max over ALL children (collapsed ones give zero); `find_at` never returns the layer itself (an empty cell is click-through),
+//! children are hit-tested topmost first (reverse order); `release_resources` recurses.
 
 use crate::input::primitives::{PointD, SizeD};
 use crate::services::render::DrawContext;
@@ -72,7 +71,7 @@ impl ElementNode for LayerElement {
 
     /// C# `MeasureCore`: `width = max` of the children's `measure(available, ctx)` widths and `height = max` of their heights.
     /// Each child is measured with the same `available` and is stored as its own `DesiredSize`. Starts at `0` (so no
-    /// children gives `(0, 0)`). Uses NaN-propagating max (trap T2).
+    /// children gives `(0, 0)`). Uses NaN-propagating max.
     fn measure_core(&mut self, available: SizeD, context: &OverlayLayoutContext<'_>) -> SizeD {
         let mut width = 0.0;
         let mut height = 0.0;
@@ -101,7 +100,7 @@ impl ElementNode for LayerElement {
 
     /// C# `FindAt` override: `None` when the layer is hidden, hit-test disabled, opacity `<= 0`, or `bounds` does not contain
     /// `point`. Otherwise the first `Some` from the children in REVERSE order (topmost first). The layer itself is never
-    /// returned (trap T7).
+    /// returned.
     fn find_at(&self, point: PointD) -> Option<&dyn ElementNode> {
         let base = &self.base;
         if !base.is_visible || !base.is_hit_test_visible || base.opacity() <= 0.0 || !base.bounds().contains(point) {
@@ -118,7 +117,7 @@ impl ElementNode for LayerElement {
         self.children.iter().find_map(|child| child.find(id))
     }
 
-    /// C# `ReleaseResources` override: forwards to every child (trap T10).
+    /// C# `ReleaseResources` override: forwards to every child.
     fn release_resources(&mut self) {
         for child in &mut self.children {
             child.release_resources();

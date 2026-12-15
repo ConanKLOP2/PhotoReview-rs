@@ -1,21 +1,6 @@
-//! Port of `PhotoReview.App.Shared/Input/PointerInputController.cs` (672 lines, baseline `d92d6aae`). This file holds the
-//! struct, the seams, wheel and touchpad routing and the shared pan / glide stop helpers; `zoom.rs` holds zoom at a point,
-//! keyboard zoom, Fit width / Fit height and the render-pass continuation; `click_zoom.rs` and `pan.rs` add the rest.
-//! Contracts: `contracts/W8-05g.md` and `contracts/W8-05h.md`.
-//!
-//! The C# class holds `IImageSurface`, `ViewerState`, `Func<AppSettings>`, `ViewportOperationVersion` and `PointerCommands`
-//! for its whole life, and awaits `YieldToRenderAsync` inside zoom and Fit. The Rust form (D-W8-1, D-W8-2):
-//! - the controller owns only its OWN state (pan flags, gesture helpers, glide state). Everything it reads or writes
-//!   (surface, viewer, settings, version counter, commands, log) is passed per call in a [`PointerContext`], built by the
-//!   shell from the objects it owns. No `Rc<RefCell>` graph, no stored references.
-//! - an `await` becomes a [`PointerStep::AwaitRender`] return value with a [`PointerContinuation`]: the shell posts the
-//!   resume to the UI dispatcher at Render priority (the same pattern as `viewport::fit::FitStep`).
-//! - `PropertyChanged` / `ZoomModeChanged` of `ViewerState` become the [`ViewerUpdate`]s the controller accumulates and
-//!   hands out with [`PointerInputController::take_viewer_update`].
-//! - `async Task` commands (`NextAsync`, `PreviousAsync`, `ApplyFitAsync`) become fire-and-forget calls on
-//!   [`PointerCommands`] that only POST the work; the implementation must not call back into the controller synchronously.
-//!
-//! Pure module: no `unsafe`, no `windows` crate. UI thread only.
+//! Port of `PhotoReview.App.Shared/Input/PointerInputController.cs`: the struct, the seams, wheel and touchpad routing and the shared pan / glide stop helpers. `zoom.rs`, `click_zoom.rs` and `pan.rs` add the rest.
+//! The controller owns only its OWN state; surface, viewer, settings, version counter, commands and log are passed per call in a [`PointerContext`]. A C# `await` becomes a [`PointerStep::AwaitRender`] that the shell resumes at Render priority.
+//! `PropertyChanged` / `ZoomModeChanged` become the [`ViewerUpdate`]s from [`PointerInputController::take_viewer_update`]; `async Task` commands only POST work on [`PointerCommands`] and must not call back into the controller synchronously. UI thread only.
 
 use std::fmt;
 
@@ -37,7 +22,7 @@ use crate::viewmodels::viewer_state::ViewerUpdate;
 
 /// C# `PointerCommands(HasImages, NextAsync, PreviousAsync, ZoomActualSize, ApplyFitAsync)`: what the gestures do outside the
 /// image view. Differences from C#:
-/// - `NextAsync`, `PreviousAsync`, `ApplyFitAsync` return `()`: the call only posts the request (D-W8-2). The shell
+/// - `NextAsync`, `PreviousAsync`, `ApplyFitAsync` return `()`: the call only posts the request. The shell
 ///   implements `apply_fit` by posting `viewport::fit::apply_fit_start` with `PointerInputController::cancel_pan` as its
 ///   `cancel_pan` callback.
 /// - `ZoomActualSize` is NOT a member: in every production wiring it is `MainViewModel.ZoomActualSize`, which is

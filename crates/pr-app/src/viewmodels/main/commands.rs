@@ -1,10 +1,10 @@
-//! Port of `PhotoReview.App.Shared/ViewModels/MainViewModel.cs` lines 565 to 854 (baseline `d92d6aae`): `RunActionAsync`,
+//! Port of `PhotoReview.App.Shared/ViewModels/MainViewModel.cs` lines 565 to 854: `RunActionAsync`,
 //! `WaitForQueuedTurnAsync`, `RecycleAsync`, the file-action gate members, `UndoAsync` / `UndoCoreAsync`, the zoom / fit /
 //! fullscreen / info-overlay commands, `RefreshView`, the external editor, the clipboard copies, `PickAndOpenFolderAsync`, the
-//! duplicate commands, `ClearCacheAsync` and the dialog shortcuts (contract `contracts/W8-08c.md`).
-//! External editor members port MainViewModel.cs lines774-880 at7eaee2a2 (W9-E5).
+//! duplicate commands, `ClearCacheAsync` and the dialog shortcuts.
+//! External editor members port MainViewModel.cs lines774-880 at7eaee2a2.
 //!
-//! The file-action gate is held by the view model, not by the controllers (contracts W8-07c, W8-07f). D-W8-2 shape:
+//! The file-action gate is held by the view model, not by the controllers.
 //! - A queued command (`RunActionAsync`, `RecycleAsync`, move/copy-to) is registered under a ticket and handed to
 //!   `FileActionGate::run_queued`, whose closure only sends `MainEvent::GateTurn { ticket, turn }` into the inbox. The command then
 //!   runs in `on_gate_turn` on the UI thread and keeps the [`GateTurn`] until the controller reports `Done` (INV-4: the gate
@@ -104,7 +104,7 @@ pub(super) enum QueuedKind {
     RunAction { index: i32 },
     /// `FileActionController::recycle(compare_selected, current)`.
     Recycle,
-    /// `FileActionController::move_or_copy_to_folder(picker, operation, force_picker, get_source)` (W8-08e submits it).
+    /// `FileActionController::move_or_copy_to_folder(picker, operation, force_picker, get_source)`.
     MoveCopy {
         operation: FileOperationType,
         force_picker: bool,
@@ -164,7 +164,7 @@ impl MainViewModel {
         match gate.run_queued(move |turn| inbox.send(MainEvent::GateTurn { ticket, turn })) {
             QueuedOutcome::Rejected => {
                 self.queued_file_commands.remove(&ticket);
-                // Rust-only (UI finding 38): tell the user the key press was refused instead of dropping it silently.
+                // Rust-only (C# has none): tell the user the key press was refused instead of dropping it silently.
                 self.show_operation_busy()
             }
             QueuedOutcome::StartedNow => self.drain_inbox(),
@@ -293,7 +293,7 @@ impl MainViewModel {
     /// finishes it; `Done(Canceled)` finishes it (the C# exception escaped, nothing restored); `Done(Undone(result))` runs the second half of
     /// `UndoCoreAsync` (`finish_undo`).
     pub(super) fn handle_step(&mut self, step: FileActionStep) -> ChangeSet {
-        // T3: the sink calls the controller recorded (and the debt of a finished present) are replayed BEFORE the turn is released.
+        // The sink calls the controller recorded (and the debt of a finished present) are replayed BEFORE the turn is released.
         let mut result = self.apply_sink_actions();
         match step {
             FileActionStep::Pending => {}
@@ -318,7 +318,7 @@ impl MainViewModel {
         }
     }
 
-    /// The gate became completely free (`MainEvent::GateReleased`): continues a settings reload that waited for it (W8-08d).
+    /// The gate became completely free (`MainEvent::GateReleased`): continues a settings reload that waited for it.
     pub(super) fn on_gate_released(&mut self) -> ChangeSet {
         self.settings_reloads_waiting = self.settings_reloads_waiting.saturating_sub(1);
         self.continue_settings_reload()
@@ -363,22 +363,22 @@ impl MainViewModel {
             result = self.handle_step(step);
         });
         if !started {
-            // Rust-only (UI finding 38): an Undo refused by the busy gate says so.
+            // Rust-only: an Undo refused by the busy gate says so.
             return self.show_operation_busy();
         }
         result
     }
 
-    /// Rust-only (UI finding 40): the window close was deferred because a file action holds the gate; the status line says an operation
+    /// Rust-only: the window close was deferred because a file action holds the gate; the status line says an operation
     /// is still running, so the window does not look hung. The returned change set goes through the window's `apply_changes`.
     pub fn show_close_deferred_status(&mut self) -> ChangeSet {
         let text = self.with_ctx(crate::viewmodels::format::status::file_action_still_running);
         self.set_status_text(&text)
     }
 
-    /// Rust-only (UI finding 44): the launch path does not exist (deleted file, unplugged drive, typo); shows "Could not open the folder: PATH"
+    /// Rust-only: the launch path does not exist (deleted file, unplugged drive, typo); shows "Could not open the folder: PATH"
     /// instead of leaving a blank window. The returned change set goes through the window's `apply_changes`. Like a failed folder load it is
-    /// kept until the next open (and the overlay shows it as an error, P-493).
+    /// kept until the next open (and the overlay shows it as an error).
     pub fn show_launch_path_missing(&mut self, path: &str) -> ChangeSet {
         self.folder_open_error = self.with_ctx(|ctx| crate::viewmodels::format::status::folder_open_failed(path, ctx));
         ChangeSet::of(MainProperty::StatusText)
@@ -500,7 +500,7 @@ impl MainViewModel {
     /// C# `ViewerState.ZoomModeChanged` handler (MainViewModel line 117) for a change made outside the view model (the shell input: D1, wheel, keys,
     /// click zoom, Fit): `presenter.set_viewer_zoom(viewer.effective_zoom())`, which lets the zoom detail loader start or drop the full-resolution decode.
     pub fn on_viewer_zoom_mode_changed(&mut self) -> ChangeSet {
-        // The displayed zoom percent changed with the zoom (C# `MainViewModel.cs` lines 140 to 143: `DisplayZoomPercent` -> `InfoOverlay.Refresh()`), P-310.
+        // The displayed zoom percent changed with the zoom (C# `MainViewModel.cs` lines 140 to 143: `DisplayZoomPercent` -> `InfoOverlay.Refresh()`),
         let mut changes = ViewerChanges::default();
         changes.insert(ViewerProperty::DisplayZoomPercent);
         self.apply_viewer_update(ViewerUpdate {
@@ -770,7 +770,7 @@ impl MainViewModel {
 
     /// C# `RemoveDuplicatesAsync(removeNumbered)` (line 804): `file_action_gate.run_exclusive`; with the turn
     /// `duplicate_controller.remove_duplicates(cx, remove_numbered)`; `Pending` keeps the turn in `duplicate_gate_turn` until the
-    /// controller reports `Done` / `Canceled`. No-op while anything holds the gate (R2-F-20).
+    /// controller reports `Done` / `Canceled`. No-op while anything holds the gate.
     pub fn remove_duplicates(&mut self, remove_numbered: bool) -> ChangeSet {
         let gate = self.file_action_gate.clone();
         let mut result = ChangeSet::default();
@@ -882,8 +882,8 @@ fn format_zoom(value: f64) -> String {
 }
 
 impl From<crate::coordinators::zoom_detail::ZoomDetailRefreshResult> for ZoomDetailRefreshResult {
-    /// The presenter returns the loader's enum, `ViewRefreshOutcome` carries the `viewport::fit` one (open question O1 of the contract:
-    /// two definitions with the same variants).
+    /// The presenter returns the loader's enum, `ViewRefreshOutcome` carries the `viewport::fit` one:
+    /// two definitions with the same variants.
     fn from(value: crate::coordinators::zoom_detail::ZoomDetailRefreshResult) -> Self {
         use crate::coordinators::zoom_detail::ZoomDetailRefreshResult as Loader;
         match value {
@@ -909,7 +909,7 @@ impl MainViewModel {
         }
     }
 
-    /// W9-E5, C# `AddExternalEditor()` ("Add more editors..."): see the contract (dialog prompt, legacy materialisation, 32 cap, fresh id, `reconcile`, save).
+    /// C# `AddExternalEditor()` ("Add more editors..."): (dialog prompt, legacy materialisation, 32 cap, fresh id, `reconcile`, save).
     pub fn add_external_editor(&mut self) -> ChangeSet {
         let initial = ExternalEditors::effective_default(&self.settings.current())
             .filter(|editor| !editor.path.trim().is_empty())
@@ -935,7 +935,7 @@ impl MainViewModel {
         ChangeSet::default()
     }
 
-    /// W9-E5, C# `ChooseDefaultExternalEditor()` ("Set default editor..."): see the contract.
+    /// C# `ChooseDefaultExternalEditor()` ("Set default editor...").
     pub fn choose_default_external_editor(&mut self) -> ChangeSet {
         let mut settings = (*self.settings.current()).clone();
         if Self::materialize_legacy_editor(&mut settings) {

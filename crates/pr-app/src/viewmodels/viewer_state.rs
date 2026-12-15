@@ -1,16 +1,7 @@
 //! Port of `PhotoReview.App.Shared/ViewModels/ViewerState.cs` (450 lines; `public sealed partial class ViewerState : ObservableObject`).
-//! Plan row W8-06a, batch B1, contract `contracts/W8-06a.md`.
-//!
-//! Decisions this file follows (the contract has the full list):
-//! - D-W8-1: every C# `[ObservableProperty]` notification becomes a bit in a returned `ViewerChanges` set. A property is in the set
-//!   only when its value changed (`f64_same` for doubles: NaN equals NaN, `-0.0` equals `0.0`, as C# `EqualityComparer`).
-//!   Dependents named by `[NotifyPropertyChangedFor]` are added whenever their source changed.
-//! - The C# `ZoomModeChanged` event becomes `ViewerUpdate::zoom_mode_changed`. The C# `SourceSizeSwapping` event becomes the
-//!   `on_swapping` callback of `swap_source_size`, called with the state BEFORE the size changes.
-//! - `ViewerStretchMode` is `viewport::types::ViewerStretchMode` (W8-01a, D-W8-01a-2). The C# default of `_stretch` is `Uniform`,
-//!   not the `None` default of that enum: `new()` sets it.
-//! - `ViewerState` implements the `viewport::fit::FitViewer` seam (W8-01d). The trait method returns `()`, so the impl keeps the
-//!   zoom-mode flag in `pending_fit_zoom_mode_changed` (open question OQ-1 in the contract).
+//! Each C# `[ObservableProperty]` notification becomes a bit in a returned `ViewerChanges` set, set only when the value changed (`f64_same`:
+//! NaN equals NaN, `-0.0` equals `0.0`). The C# default of `_stretch` is `Uniform`, not the `None` default of the enum: `new()` sets it.
+//! `ViewerState` implements the `viewport::fit::FitViewer` seam, keeping the zoom-mode flag in `pending_fit_zoom_mode_changed`.
 
 use crate::input::primitives::f64_same;
 use crate::viewport::fit::FitViewer;
@@ -25,7 +16,7 @@ pub const MAX_ZOOM: f64 = 8.0;
 pub const MIN_STEP_ZOOM: f64 = 0.25;
 /// C# `ViewerState.MaxStepZoom` (400 %): the highest zoom a step reaches.
 pub const MAX_STEP_ZOOM: f64 = 4.0;
-/// C# `ViewerState.ZoomStep` default (Q-R41: the setting `KeyboardZoomStepPercent` overrides it).
+/// C# `ViewerState.ZoomStep` default (the setting `KeyboardZoomStepPercent` overrides it).
 pub const DEFAULT_ZOOM_STEP: f64 = 0.25;
 /// C# `ViewerState.ActualSizeZoom` (one source pixel per device pixel, ADR 0008).
 pub const ACTUAL_SIZE_ZOOM: f64 = 1.0;
@@ -161,7 +152,7 @@ enum FitAxis {
 }
 
 /// C# `ViewerState`: zoom, stretch mode, source size, DPI scale, fullscreen and scaling quality of the viewed image.
-/// Single owner (the view model); no shared handles, no observer lists (D-W8-1).
+/// Single owner (the view model); no shared handles, no observer lists.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ViewerState {
     zoom: f64,
@@ -175,7 +166,7 @@ pub struct ViewerState {
     max_image_width: f64,
     max_image_height: f64,
     zoom_step: f64,
-    /// UI/UX finding #4: keyboard, `+`/`-` and wheel steps are relative (the default). `false` replays the C# additive step over 25 %..400 %
+    /// Keyboard, `+`/`-` and wheel steps are relative (the default). `false` replays the C# additive step over 25 %..400 %
     /// ([`calculate_step_zoom`]); only the oracle replays of the tests switch it off. Never persisted.
     relative_zoom_steps: bool,
     fit_axis: FitAxis,
@@ -191,7 +182,7 @@ pub fn calculate_display_size(original_width: i32, original_height: i32, zoom: f
 }
 
 /// C# `ViewerState.CalculateStepZoom(current, step)` (internal static): the zoom one step away, or `None` for "no change".
-/// NaN is propagated like C# `Math.Min`/`Math.Max` (NOT `f64::min`, which ignores NaN); see contract trap T3.
+/// NaN is propagated like C# `Math.Min`/`Math.Max` (NOT `f64::min`, which ignores NaN).
 pub fn calculate_step_zoom(current: f64, step: f64) -> Option<f64> {
     if step > 0.0 {
         if current >= MAX_STEP_ZOOM - STEP_EDGE_TOLERANCE {
@@ -209,7 +200,7 @@ pub fn calculate_step_zoom(current: f64, step: f64) -> Option<f64> {
     }
 }
 
-/// UI/UX finding #4 (deliberate divergence from C#, whose step is additive and stops at 25 % / 400 %): the zoom one RELATIVE step away. A step of
+/// Deliberate divergence from C#, whose step is additive and stops at 25 % / 400 %): the zoom one RELATIVE step away. A step of
 /// `s` multiplies the zoom by `1 + |s|` (up) or divides by it (down), so one wheel notch is the same visual change at 12 % and at 350 %, and
 /// up followed by down returns to the start. The range is the whole [`MIN_ZOOM`]..[`MAX_ZOOM`] (10 %..800 %), `None` at either end. Same
 /// shape as [`calculate_step_zoom`] (the C# function stays for its goldens): direction from the sign of `step`, NaN propagates.
@@ -357,7 +348,7 @@ impl ViewerState {
         self.fit_axis_zoom(self.max_image_height, self.source_pixel_height)
     }
 
-    /// C# `DisplayZoomPercent`: `(int)Math.Round(zoom_or_fit * 100)` with C# default rounding (ties to even, trap T9).
+    /// C# `DisplayZoomPercent`: `(int)Math.Round(zoom_or_fit * 100)` with C# default rounding (ties to even).
     pub fn display_zoom_percent(&self) -> i32 {
         let value = if self.is_fit() {
             let fit = self.fit_zoom();
@@ -382,7 +373,7 @@ impl ViewerState {
         }
     }
 
-    // ---- raw property setters (C# generated setters: change only when the value differs, see D-W8-1) ----
+    // ---- raw property setters (C# generated setters: change only when the value differs) ----
 
     /// C# `Zoom` setter, raw (no clamp, no mode change, no `ZoomModeChanged`). Changes: `Zoom`, `IsFit`, `ImageWidth`,
     /// `ImageHeight`, `DisplayZoomPercent` when the value differs.
@@ -460,13 +451,13 @@ impl ViewerState {
         Self::of(&[ViewerProperty::IsFullscreen])
     }
 
-    /// UI/UX finding #4: `true` (the default) steps by a relative factor over the whole zoom range; `false` is the C# additive step over 25 %..400 %,
+    /// `true` (the default) steps by a relative factor over the whole zoom range; `false` is the C# additive step over 25 %..400 %,
     /// for the oracle replays of the tests.
     pub fn set_relative_zoom_steps(&mut self, relative: bool) {
         self.relative_zoom_steps = relative;
     }
 
-    /// C# `ZoomStep` setter (plain property, no notification, no clamp: negative values are accepted, trap T11).
+    /// C# `ZoomStep` setter (plain property, no notification, no clamp: negative values are accepted).
     pub fn set_zoom_step(&mut self, value: f64) {
         self.zoom_step = value;
     }
@@ -549,7 +540,7 @@ impl ViewerState {
     pub fn zoom_to_fit_width(&mut self) -> ViewerUpdate {
         let fit = self.fit_width_zoom();
         if fit > 0.0 {
-            // T4: read the limit before `set_zoom_core` resets it to +Infinity.
+            // Read the limit before `set_zoom_core` resets it to +Infinity.
             let viewport = self.max_image_width;
             self.set_zoom_core(fit, FitAxis::Width, viewport)
         } else {
@@ -625,7 +616,7 @@ impl ViewerState {
     }
 
     /// C# `ApplyInitialViewMode(mode, viewportWidth, viewportHeight, clickZoomPercent, keepZoomAcrossImages)`.
-    /// Returns `None` (nothing done) when `keep_zoom_across_images`; otherwise `Some(update)`. Mode table in the contract.
+    /// Returns `None` (nothing done) when `keep_zoom_across_images`; otherwise `Some(update)`.
     /// `DEFAULT_CLICK_ZOOM_PERCENT` is the value the C# default parameter takes; the caller passes it explicitly.
     pub fn apply_initial_view_mode(
         &mut self,
@@ -641,7 +632,7 @@ impl ViewerState {
         let update = match mode {
             InitialViewMode::Fit => self.reset_fit(viewport_width, viewport_height),
             InitialViewMode::FitWidth => {
-                // T8: the viewport refresh comes before the zoom.
+                // The viewport refresh comes before the zoom.
                 let first = self.update_viewport(viewport_width, viewport_height, true);
                 Self::merge(first, self.zoom_to_fit_width())
             }
@@ -674,7 +665,7 @@ impl ViewerState {
         }
     }
 
-    /// True when a `FitViewer::reset_fit` call raised `ZoomModeChanged` since the last call of this method. The Fit driver (W8-01d)
+    /// True when a `FitViewer::reset_fit` call raised `ZoomModeChanged` since the last call of this method. The Fit driver
     /// cannot see the `ViewerUpdate` through the `()` trait method, so the shell calls this after `apply_fit_start`/`apply_fit_resume`.
     pub fn take_pending_zoom_mode_changed(&mut self) -> bool {
         std::mem::take(&mut self.pending_fit_zoom_mode_changed)
@@ -792,7 +783,7 @@ impl ViewerState {
 }
 
 impl FitViewer for ViewerState {
-    /// C# `ViewerState.ResetFit(viewportWidth, viewportHeight)` through the W8-01d seam. Calls the inherent `reset_fit` (inherent
+    /// C# `ViewerState.ResetFit(viewportWidth, viewportHeight)` through the `FitViewer` seam. Calls the inherent `reset_fit` (inherent
     /// methods take precedence on `ViewerState::reset_fit`) and records its `zoom_mode_changed` in `pending_fit_zoom_mode_changed`.
     fn reset_fit(&mut self, viewport_width: f64, viewport_height: f64) {
         let update = ViewerState::reset_fit(self, viewport_width, viewport_height);
@@ -809,12 +800,12 @@ fn normalize_dpi(dpi_scale: f64) -> f64 {
     }
 }
 
-/// C# `Math.Min` for doubles: NaN if either operand is NaN (trap T3).
+/// C# `Math.Min` for doubles: NaN if either operand is NaN.
 fn math_min(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() { f64::NAN } else { a.min(b) }
 }
 
-/// C# `Math.Max` for doubles: NaN if either operand is NaN (trap T3).
+/// C# `Math.Max` for doubles: NaN if either operand is NaN.
 fn math_max(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() { f64::NAN } else { a.max(b) }
 }

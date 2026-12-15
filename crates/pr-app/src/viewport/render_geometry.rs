@@ -3,8 +3,8 @@
 //! (EXIF orientation matrix), `PixelRect`, `TileSpec`, `TileLayout` (texture tiling), `DrawGeometry` (intersect,
 //! map to destination, pixel snap).
 //!
-//! Pure: no GPU, no `windows` crate, no `unsafe`. The draw context (`pr_platform_win::render`, W8-12) only consumes
-//! the values computed here, so every rule is tested without a device. Contract: `contracts/W8-01c.md`.
+//! Pure: no GPU, no `windows` crate, no `unsafe`. The draw context (`pr_platform_win::render`) only consumes
+//! the values computed here, so every rule is tested without a device.
 
 use crate::input::primitives::RectD;
 use pr_core::model::enums::ScalingQuality;
@@ -37,7 +37,7 @@ pub fn dark_canvas() -> ColorF {
 }
 
 /// `ImageInterpolation` (C# `Shell.Rendering/Contracts/RenderSurfaceContracts.cs`). Owned by this unit because
-/// `RenderGeometry` produces it; W8-12a (`render::contracts`) imports it from here.
+/// `RenderGeometry` produces it; `render::contracts` imports it from here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageInterpolation {
     NearestNeighbor = 0,
@@ -303,7 +303,7 @@ struct AxisSpan {
 }
 
 /// `TileLayout.Split` (private). `length <= max`: one span, no gutter. Otherwise `core = max - 2 * gutter` and
-/// `count = ceil(length / core)`. Intermediate arithmetic in i64 (see the contract's traps).
+/// `count = ceil(length / core)`. Intermediate arithmetic in i64.
 fn split_axis(length: i32, max: i32, gutter: i32) -> Vec<AxisSpan> {
     if length <= max {
         return vec![AxisSpan {
@@ -315,7 +315,7 @@ fn split_axis(length: i32, max: i32, gutter: i32) -> Vec<AxisSpan> {
     }
 
     // DIVERGENCE: C# computes `length + core - 1` in int, which overflows for lengths near i32::MAX and then throws
-    // OverflowException. Rust computes the ceiling in i64 and returns the tiles (contract D-W8c-6; no real image
+    // OverflowException. Rust computes the ceiling in i64 and returns the tiles (no real image
     // reaches that range and no golden case covers it).
     let core = i64::from(max) - 2 * i64::from(gutter);
     let length64 = i64::from(length);
@@ -464,7 +464,7 @@ pub fn try_snap_pixel_exact(device_transform: Matrix3x2, destination: RectD, sou
     // Device position of the corner, f64 (left-to-right sums).
     let corner_x = (destination.x * m11) + (destination.y * m21) + f64::from(device_transform.m31);
     let corner_y = (destination.x * m12) + (destination.y * m22) + f64::from(device_transform.m32);
-    // C# Math.Round(double) is MidpointRounding.ToEven: round_ties_even, not round (trap T1).
+    // C# Math.Round(double) is MidpointRounding.ToEven: round_ties_even, not round).
     let dx = corner_x.round_ties_even() - corner_x;
     let dy = corner_y.round_ties_even() - corner_y;
     if is_zero(dx) && is_zero(dy) {

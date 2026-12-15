@@ -1,14 +1,6 @@
-//! Port of `PhotoReview.Shell.Rendering/Contracts/RenderSurfaceContracts.cs` (94 lines, C-09, baseline d92d6aae): the Direct2D
-//! render surface, its factory and the draw context, as traits. Draw coordinates are DIP (the surface calls `SetDpi`), surface
-//! sizes are pixels.
-//!
-//! No `windows` types (D-W8-3): the window handle is an `isize` (C# `nint`), the waitable object likewise. The real surface is
-//! `pr_platform_win::render::surface` (W8-12d), the real draw context `render::draw_context` (W8-12e); consumers
-//! (`PresentationComposer`, overlay) are tested with a recording fake `DrawContext`.
-//! `ColorF` and `ImageInterpolation` (also in the C# file) are owned by W8-01c, `viewport::render_geometry` (D-W8c-1).
-//!
-//! Calls that cannot fail in C# return `()`. "Outside BeginDraw/EndDraw" (C# `InvalidOperationException`) cannot happen: the
-//! `&mut dyn DrawContext` of `begin_draw` borrows the surface.
+//! Port of `PhotoReview.Shell.Rendering/Contracts/RenderSurfaceContracts.cs`: the Direct2D render surface, its factory and the draw context, as traits. Draw coordinates are DIP (the surface calls `SetDpi`), surface sizes are pixels.
+//! No `windows` types: the window handle is an `isize` (C# `nint`). The real surface is `pr_platform_win::render::surface`, the real draw context `render::draw_context`; consumers are tested with a recording fake `DrawContext`. `ColorF` and `ImageInterpolation` live in `viewport::render_geometry`.
+//! Calls that cannot fail in C# return `()`. "Outside BeginDraw/EndDraw" cannot happen: the `&mut dyn DrawContext` of `begin_draw` borrows the surface.
 
 use pr_imaging::pixels::PixelBuffer;
 
@@ -53,7 +45,7 @@ pub type DeviceRecreatedHandlerId = u64;
 /// A `DeviceRecreated` subscriber. Runs on the UI thread (no `Send` bound).
 pub type DeviceRecreatedHandler = Box<dyn FnMut()>;
 
-/// `IRenderSurface` (C-09). The C# `IDisposable` is `Drop` of the implementation (idempotent release, UI thread). Methods
+/// `IRenderSurface`. The C# `IDisposable` is `Drop` of the implementation (idempotent release, UI thread). Methods
 /// that touch the device must be called on the thread that created the surface; a call from another thread is
 /// `Err(InvalidOperation { message: "D2DRenderSurface must be used on the thread that created it." })`.
 pub trait RenderSurface {
@@ -69,7 +61,7 @@ pub trait RenderSurface {
     /// `DpiScale` = `GetDpiForWindow / 96`.
     fn dpi_scale(&self) -> f64;
 
-    /// `FrameLatencyWaitHandle` (`nint`) for the message loop (C-05); 0 when the surface has no swap chain (offscreen / WARP).
+    /// `FrameLatencyWaitHandle` (`nint`) for the message loop; 0 when the surface has no swap chain (offscreen / WARP).
     fn frame_latency_wait_handle(&self) -> isize;
 
     /// `IsWarp`: true when the surface fell back to WARP (RDP, no GPU) or is a test surface.
@@ -101,8 +93,8 @@ pub trait RenderSurface {
     fn unsubscribe_device_recreated(&mut self, id: DeviceRecreatedHandlerId);
 }
 
-/// `IRenderSurfaceFactory` (C-09 v1.1): where surfaces are created, injected instead of the two `static abstract` members.
-/// The real implementation is a stateless 3-line wrapper in W8-12d (C# `D2DRenderSurfaceFactory`, 13 lines).
+/// `IRenderSurfaceFactory`: where surfaces are created, injected instead of the two `static abstract` members.
+/// The real implementation is a stateless wrapper (C# `D2DRenderSurfaceFactory`).
 pub trait RenderSurfaceFactory {
     /// `CreateForWindow(nint hwnd, RenderSurfaceOptions options)`.
     fn create_for_window(
@@ -123,7 +115,7 @@ pub trait RenderSurfaceFactory {
 /// The default of the C# optional parameter `float opacity = 1f` of `DrawImage` (Rust has no default arguments).
 pub const DEFAULT_IMAGE_OPACITY: f32 = 1.0;
 
-/// `IDrawContext` (C-09). Valid between `begin_draw` and `end_draw_and_present`. Coordinates are DIP.
+/// `IDrawContext`. Valid between `begin_draw` and `end_draw_and_present`. Coordinates are DIP.
 pub trait DrawContext {
     /// `Clear(ColorF)`.
     fn clear(&mut self, color: ColorF);
@@ -165,11 +157,11 @@ pub trait DrawContext {
     /// `PopOpacity()`. Without a matching `push_opacity`: `Err(InvalidOperation { "PopOpacity without PushOpacity." })`.
     fn pop_opacity(&mut self) -> Result<(), RenderError>;
 
-    /// `TryReadPixels(out PixelBuffer)`: offscreen / WARP only (golden G-PIX). `Ok(Some(buffer))` (a fresh `Pbgra32` buffer the
+    /// `TryReadPixels(out PixelBuffer)`: offscreen / WARP only. `Ok(Some(buffer))` (a fresh `Pbgra32` buffer the
     /// caller owns), `Ok(None)` (C# `false`) on a window surface, `Err(Device)` when the GPU readback fails.
     fn try_read_pixels(&mut self) -> Result<Option<PixelBuffer>, RenderError>;
 
-    /// NOT in the C# interface (D-W8-12a-5): the Rust form of `context is D2DDrawContext oriented` in `ImageLayer.TryDraw`
+    /// NOT in the C# interface: the Rust form of `context is D2DDrawContext oriented` in `ImageLayer.TryDraw`
     /// (`Shell.Win32/Viewing/ImageLayer.cs` line 43). The real draw context returns `Some(self)`; a fake that cannot draw
     /// oriented images keeps this default `None`, and the caller then falls back to a plain `draw_image` like C#.
     fn as_oriented(&mut self) -> Option<&mut dyn OrientedDrawContext> {
@@ -178,7 +170,7 @@ pub trait DrawContext {
 }
 
 /// The part of the C# `D2DDrawContext` that trait-typed callers use beyond `IDrawContext`: `DrawImageOriented`.
-/// (`PushTransform`, `PopTransform`, `Transform`, `SkippedImageDraws` stay on the concrete type, W8-12e.)
+/// (`PushTransform`, `PopTransform`, `Transform`, `SkippedImageDraws` stay on the concrete type.)
 pub trait OrientedDrawContext: DrawContext {
     /// `DrawImageOriented(IGpuImage, RectD destination, int exifOrientation, RectD? sourcePixels, ImageInterpolation, float opacity = 1f)`:
     /// draws the RAW (unrotated) image so that it appears with EXIF orientation `exif_orientation` (1..=8) inside `destination`

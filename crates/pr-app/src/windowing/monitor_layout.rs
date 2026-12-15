@@ -1,8 +1,8 @@
 //! The monitor queries window placement and fullscreen need, as a seam so tests can inject a layout.
 //!
-//! Port of `PhotoReview.App.Shared/Windowing/MonitorLayout.cs` (baseline d92d6aae): `ScreenRect`, `IMonitorLayout`. The C#
+//! Port of `PhotoReview.App.Shared/Windowing/MonitorLayout.cs`: `ScreenRect`, `IMonitorLayout`. The C#
 //! `Win32MonitorLayout` (`MonitorFromWindow`, `GetMonitorInfo`, `EnumDisplayMonitors`) is native code and is NOT in this crate
-//! section: it lives in `pr_platform_win` (contract `W8-03a.md`, "Native implementation"). Contract: `contracts/W8-03a.md`.
+//! section: it lives in `pr_platform_win`.
 
 use super::contracts::{MonitorHandle, WindowHandle};
 
@@ -50,7 +50,7 @@ pub trait MonitorLayout: Send + Sync {
 
 /// The test double the C# tests call `FixedLayout`: a fixed list of work areas. `monitor_of` is always 1, `try_get_work` is the first
 /// area (`None` when the list is empty; C# would throw `IndexOutOfRangeException`, no test relies on that), `work_areas` is the list.
-/// It is public because W8-03b, W8-17b and W8-13k tests need it too.
+/// It is public because other crates' tests need it too.
 #[derive(Debug, Clone, Default)]
 pub struct FixedMonitorLayout {
     works: Vec<ScreenRect>,
