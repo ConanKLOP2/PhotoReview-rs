@@ -1,5 +1,5 @@
 //! Port of `PhotoReview.Shell.Win32/Dialogs/Native/NativeControls.cs` lines 1-252 (baseline `d92d6aae`): `CommonControlsInit`, `ComboBoxControl` and
-//! `ListBoxControl`. Unit W8-18f. Contract: `contracts/W8-18f.md`. The list view, progress, trackbar and check box wrappers are W8-18g (`list_tree`, `custom`).
+//! `ListBoxControl`. The list view, progress, trackbar and check box wrappers live in `list_tree` and `custom`.
 //!
 //! Every function wraps one or two messages of a standard window class and takes the control `Hwnd` as its first argument (C# static classes; here unit structs
 //! with associated functions). `unsafe` here: `win32::dialog_native::user32::send_message` for the messages that carry a pointer (`CB_ADDSTRING`,
@@ -420,16 +420,10 @@ impl ListBoxControl {
     }
 
     /// C# `DrawItem(byte* drawItem, text, badge, font, padX, subtitle, badgeColor)`: paints one owner-draw row of the list: background (selected: `Dark.Selection`,
-    /// else `DialogColors::input()`), text on the left, badge pill on the right, focus rectangle. The caller (the dialog's `WM_DRAWITEM`, W8-18k) turns `lParam`
+    /// else `DialogColors::input()`), text on the left, badge pill on the right, focus rectangle. The caller (the dialog's `WM_DRAWITEM`) turns `lParam`
     /// into the `&DRAWITEMSTRUCT` under its own SAFETY.
     ///
-    /// Order (C#): `selected = itemState & ODS_SELECTED`; fill `rcItem` with a solid brush of the background colour (create, `FillRect`, delete); when
-    /// `itemID as i32 < 0` (an empty list or the area below the last row, the field is a `UINT` holding `-1`): only the focus rectangle when `ODS_FOCUS`, then
-    /// return. Else: select `font` when non-zero, `SetBkMode(TRANSPARENT)`; a non-empty `badge`: measure it (`GetTextExtentPoint32`, a failure is `(0, 0)`), pen
-    /// `PS_SOLID` 1 px of `badge_color` or `Dark.BorderStrong`, fill brush `Dark.Panel` when `badge_color` is given else `Dark.Surface`, `RoundRect` with the
-    /// ellipse size = badge height, restore and delete pen and brush, text colour `badge_color` or `DialogColors::text_secondary()`, `DrawText` centred
-    /// (`DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX`); the subtitle (colour `subtitle_color_key(selected)`, `DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX |
-    /// DT_END_ELLIPSIS`) before the title; the title (colour `DialogColors::text_strong()`, same flags); restore the font; the focus rectangle when `ODS_FOCUS`.
+    /// Order (C#): background fill; an empty row (`itemID as i32 < 0`: the field is a `UINT` holding `-1`) paints only the focus rectangle; else the badge pill, the subtitle, the title, then the focus rectangle.
     #[allow(clippy::too_many_arguments)] // mirrors the C# signature
     pub fn draw_item(
         draw: &windows::Win32::UI::Controls::DRAWITEMSTRUCT,

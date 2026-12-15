@@ -1,8 +1,7 @@
-//! Port of `BenchmarkDialog.cs` lines 332 to 396 (`OnNotify`, `RowColors`, `ProfileBadge`, `ListItemText`, `StaticTextColor`), baseline `d92d6aae`. Unit W8-18s.
-//! Contract: `contracts/W8-18s.md`.
+//! Port of `BenchmarkDialog.cs` lines 332 to 396 (`OnNotify`, `RowColors`, `ProfileBadge`, `ListItemText`, `StaticTextColor`), baseline `d92d6aae`.
 //!
 //! The grid and list side of the window: the custom draw of the result rows (best = green, failed = red, the rest alternate), the header click that sorts, the text and
-//! badge of the owner-draw profile list and the colours of the two secondary static texts. The sort itself (`sort_by`, `display_order`, `compare_rows`) is 18r's `state.rs`.
+//! badge of the owner-draw profile list and the colours of the two secondary static texts. The sort itself is in `state.rs`.
 use std::mem::offset_of;
 
 use pr_app::presenters::benchmark_presentation::BenchmarkProfileItem;
@@ -42,7 +41,7 @@ pub fn profile_list_text(items: &[BenchmarkProfileItem], index: i32, texts: &Loc
 }
 
 /// The column of an `LVN_COLUMNCLICK` notification (C# `*(int*)(header + 28)` = `NMLISTVIEW.iSubItem`). `header` is the `lParam` (a `*const NMLISTVIEW`, valid for the call
-/// only); `0` -> `None`. A typed read under a SAFETY comment with an `offset_of!(NMLISTVIEW, iSubItem) == 28` assertion (D-W8B5-311).
+/// only); `0` -> `None`. A typed read under a SAFETY comment with an `offset_of!(NMLISTVIEW, iSubItem) == 28` assertion.
 pub fn column_click_sub_item(header: Lparam) -> Option<i32> {
     if header == 0 {
         return None;

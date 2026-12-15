@@ -1,5 +1,5 @@
 //! Port of `SettingsDialog.cs` lines 780 to 793 (`OnScroll`) and 1281 to 1410 (`LayoutPage`, `UpdateScrollBar`, `SetScroll`, `ScrollByBar`, `ScrollByWheel`, `EnsureVisible`),
-//! baseline `d92d6aae`. Unit W8-19m. Contract: `contracts/W8-19m.md`.
+//! baseline `d92d6aae`.
 //!
 //! The page area scrolls vertically: each page is laid out at `y = -scroll` by its layout elements, the container clips; the scroll bar mirrors the offset. The offsets,
 //! targets and ranges are pure functions (hand-checked against the C# arithmetic and, for the clamp, the golden `settings-dialog-layout`).

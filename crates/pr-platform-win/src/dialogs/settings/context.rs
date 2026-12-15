@@ -1,10 +1,9 @@
-//! Port of `PhotoReview.Shell.Win32/Dialogs/SettingsUi/SettingsPageContext.cs` (166 lines, baseline `d92d6aae`): what a Settings page may do at run time. Unit W8-19a.
-//! Contract: `contracts/W8-19a.md`.
+//! Port of `PhotoReview.Shell.Win32/Dialogs/SettingsUi/SettingsPageContext.cs`: what a Settings page may do at run time.
 //!
 //! The C# class is a thin facade over `SettingsDialog` so a page never touches an HWND or a message. The Rust facade is [`SettingsPageContext`] over the seam trait
-//! [`SettingsPageHost`], which the dialog (W8-19j..19m) implements; every method of the context that is a one-liner in C# stays a one-liner here, the few with logic
+//! [`SettingsPageHost`], which the dialog implements; every method of the context that is a one-liner in C# stays a one-liner here, the few with logic
 //! (`radio_index`, `set_radio_index`, `run_explorer`, `edit_action_profiles`) are pure and tested with a fake host. The C# `SettingsDialogOptions` record is NOT
-//! visible to pages: what pages read from it (`OpenUrl`, `StartExplorer`, `ShowActionProfiles`, `Version`, `Files`) is a method of the host (D-W8B5-707).
+//! visible to pages: what pages read from it (`OpenUrl`, `StartExplorer`, `ShowActionProfiles`, `Version`, `Files`) is a method of the host.
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -29,7 +28,7 @@ use crate::dialogs::native::external_editors_dialog::ExternalEditorsEdit;
 use crate::win32::structs::Hwnd;
 
 /// The presenter the dialog shares with its pages (C# `SettingsPresenter Presenter`). The dialog and the pages borrow it briefly on the UI thread; nobody holds a
-/// borrow across a modal call (file dialog, warning, action profiles editor), see D-W8B5-706.
+/// borrow across a modal call (file dialog, warning, action profiles editor).
 pub type SharedSettingsPresenter = Rc<RefCell<SettingsPresenter>>;
 
 /// An action queued for the UI thread of the Settings window. It gets a context (the one of the window it runs in), so a result computed on a worker can be shown
@@ -49,7 +48,7 @@ pub struct ActionProfilesUnavailable;
 
 /// Everything `SettingsPageContext` reads from or does to the Settings dialog (the members of C# `SettingsDialog` it calls, plus the `Options` it reads). Every
 /// method takes `&self`: the dialog keeps its state in `Cell`/`RefCell` and a page may call it while the dialog is in the middle of dispatching a command to that
-/// page. Implemented by the dialog (W8-19j..19m); the tests of this unit use a recording fake.
+/// page. Implemented by the dialog; the tests of this unit use a recording fake.
 pub trait SettingsPageHost {
     /// C# `Presenter`.
     fn presenter(&self) -> SharedSettingsPresenter;
@@ -148,7 +147,7 @@ impl SettingsPageContext {
     }
 
     /// A context that is not attached to any dialog: reads answer `""`, `false`, `0`, `-1` (combo), empty collections or `None`; writes do nothing; `ui_post` drops
-    /// the action. Used by [`PageContextSlot`](super::page_view::PageContextSlot) before `attach` (D-W8B5-705).
+    /// the action. Used by [`PageContextSlot`](super::page_view::PageContextSlot) before `attach`.
     pub fn detached() -> Self {
         thread_local! {
             static PRESENTER: SharedSettingsPresenter = {
@@ -489,7 +488,7 @@ impl ShellIntegration for InertShellIntegration {
 }
 
 /// The `FieldContext` of the ambient language for the presenter calls that need one (C# reads the ambient `Tr`): builds `FieldContext { texts, numbers }` from
-/// `Localizer::current()` and `pr_l10n::localizer::number_culture()` and runs `f` with it (D-W8-4).
+/// `Localizer::current()` and `pr_l10n::localizer::number_culture()` and runs `f` with it.
 pub fn with_field_context<R>(f: impl FnOnce(&FieldContext<'_>) -> R) -> R {
     let texts = Localizer::current();
     let numbers = number_culture();

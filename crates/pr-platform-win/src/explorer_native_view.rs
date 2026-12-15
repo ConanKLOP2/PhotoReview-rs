@@ -1,5 +1,5 @@
 //! Port of `ExplorerOrderService.QueryShell/TryReadNativeView/TryReadViewOrderBatched/ReadSortColumns/ReadGroupState`
-//! in PhotoReview at C# baseline d92d6aae. The caller runs this on W6-01c's STA pump.
+//! in PhotoReview at C# baseline d92d6aae. The caller runs this on the STA pump.
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -27,7 +27,7 @@ const MAX_BATCH: usize = 512;
 const MAX_SORT_COLUMNS: usize = 32;
 const E_FAIL: i32 = 0x8000_4005_u32 as i32;
 
-/// The production query delegate for the W6-01c scheduling service.
+/// The production query delegate for the scheduling service.
 pub(crate) fn query_shell(
     folder: &str,
     progress: Option<&(dyn Fn(ExplorerQueryProgress) + Sync)>,

@@ -1,5 +1,4 @@
-//! Port of `SettingsDialog.cs` lines 333 to 438 (`EnsurePageCreated`, `EnsureAllPagesCreated`, `IsPageCreated`), baseline `d92d6aae`. Unit W8-19j.
-//! Contract: `contracts/W8-19j.md`.
+//! Port of `SettingsDialog.cs` lines 333 to 438 (`EnsurePageCreated`, `EnsureAllPagesCreated`, `IsPageCreated`).
 //!
 //! The controls of a page are created the first time the page is shown (the window opens without paying for the six other pages: milestone "open <= 150 ms").
 //! `unsafe` here: `create_window_ex` (the window procedure of the control class runs inside the call; `param` is `0`).
@@ -29,7 +28,7 @@ impl SettingsContent {
     /// 5. every combo of `builder.combo_items()`: `clear`, one `add` per provider (called now), `select(0)`; every slider of `builder.sliders()`: `TrackbarControl::configure(item(id),
     ///    min, max, 1, 1, max(1, (max - min) / 10))`; every id of `builder.key_boxes()`: `hook_key_box(dialog, item(id))`;
     /// 6. `page.attach(context.clone())`; then, with `loading` set, `page.load(&working_fields())`; `loading` is restored on every path (a guard);
-    /// 7. a page that is already borrowed (re-entrancy) is skipped at 6 (D-W8B5-904).
+    /// 7. a page that is already borrowed (re-entrancy) is skipped at 6.
     pub fn ensure_page_created(&self, dialog: &NativeDialog, index: usize) {
         if dialog.hwnd() == 0 || self.is_page_created(index) {
             return;

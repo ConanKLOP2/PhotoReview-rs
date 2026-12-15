@@ -1,4 +1,4 @@
-//! Port of `SettingsDialog.cs` lines 797 to 832 (the `switch` of `TrySaveAll` and `FocusField`), baseline `d92d6aae`. Unit W8-19l. Contract: `contracts/W8-19l.md`.
+//! Port of `SettingsDialog.cs` lines 797 to 832 (the `switch` of `TrySaveAll` and `FocusField`), baseline `d92d6aae`.
 //!
 //! The rules of validation live in the presenter (`SettingsPresenter::try_save`); this file is the UI decision about its answer, in pure form so it is tested without a
 //! window: which warning (title, text) a refusal shows, whether the focus moves, and which page owns a field.

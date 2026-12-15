@@ -1,11 +1,11 @@
 //! Port of `SettingsDialog.cs` lines 1 to 332 (options record, ids, fields, constructor, properties, `BuildItems`, `Flatten`, `OnInitialized`,
-//! `FocusExternalEditor`; `EnsurePageCreated`, `EnsureAllPagesCreated` and `IsPageCreated` are in `create.rs`), baseline `d92d6aae`. Unit W8-19j. Contract: `contracts/W8-19j.md`.
+//! `FocusExternalEditor`; `EnsurePageCreated`, `EnsureAllPagesCreated` and `IsPageCreated` are in `create.rs`).
 //!
-//! This file is the spine of the Settings window and the ONLY place that declares its state (precedent D-W8B4M-1, D-W8B5-302): [`SettingsContent`] holds every C#
+//! This file is the spine of the Settings window and the ONLY place that declares its state: [`SettingsContent`] holds every C#
 //! field, the `impl DialogContent` below routes each C# `override` to the unit that owns it, and [`SettingsDialog`] is the handle with one forwarding method per
-//! `internal` C# member (so no other unit edits this file). Shape and reasons: D-W8B5-901 .. D-W8B5-905.
+//! `internal` C# member (so no other unit edits this file).
 //!
-//! Rules every unit of this directory follows (D-W8B5-904, D-W8B5-905):
+//! Rules every unit of this directory follows:
 //! - a `RefCell` borrow is NEVER held across an OS call, a page call, a hook or a callback: copy what is needed, release, then act;
 //! - a page is reached with `try_borrow_mut`; a page that is already borrowed (it is the one running) is skipped, never panics;
 //! - the content never stores a `NativeDialog` except in `link` (set by `on_initialized`, taken by `on_closed`, so the `Rc` cycle ends with the window).
@@ -108,7 +108,7 @@ pub fn page_id_base(page_index: i32) -> i32 {
     PAGE_ID_STRIDE.wrapping_mul(page_index.wrapping_add(1))
 }
 
-/// The page-owned list of a created window: a page is shared between the frame and its own callbacks (D-W8B5-706).
+/// The page-owned list of a created window: a page is shared between the frame and its own callbacks.
 pub type PageHandle = Rc<RefCell<Box<dyn SettingsPageView>>>;
 
 /// C# `SettingsDialogOptions.OpenUrl`: opens a URL; `Err(reason)` when it cannot (C# threw).
@@ -122,12 +122,12 @@ pub type StartExplorerFn = Rc<dyn Fn(&str) -> Option<String>>;
 pub type ShowActionProfilesFn =
     Rc<dyn Fn(Hwnd, &[ReviewAction]) -> Result<Option<Vec<ReviewAction>>, ActionProfilesUnavailable>>;
 
-/// W9-E4: nested editor manager, C# `SettingsDialogOptions.ShowExternalEditors` (7eaee2a2).
+/// Nested editor manager, C# `SettingsDialogOptions.ShowExternalEditors`.
 pub type ShowExternalEditorsFn =
     Rc<dyn Fn(Hwnd, &[ExternalEditor], Option<&str>) -> Result<Option<ExternalEditorsEdit>, ActionProfilesUnavailable>>;
 
 /// C# `SettingsDialogOptions` (`null` member = the real thing). Differences: `Pages` are MOVED in; `OpenUrl` returns the failure text instead of throwing; `PhysicalMemoryBytes`
-/// is `SettingsDialogArgs::presenter.physical_memory_bytes`; `Version` has no assembly to read (the composition root passes it, D-W8B5-903).
+/// is `SettingsDialogArgs::presenter.physical_memory_bytes`; `Version` has no assembly to read (the composition root passes it).
 #[derive(Default)]
 pub struct SettingsDialogOptions {
     /// Open/Save dialog (Import, Export, the exe picker of the Files page). `None` = the buttons do nothing.
@@ -163,7 +163,7 @@ impl std::fmt::Debug for SettingsDialogOptions {
 
 /// The C# constructor parameters `(AppSettings current, SettingsStore? store, IImageDecoderFactory? decoderFactory, LocalizationService? localization, IUpdateChecker?
 /// updateChecker, SettingsDialogOptions? options, INativeDialogChrome? chrome)`: the store, localization, update checker, shell integration and RAM size are parts of
-/// `presenter` (D-W8B5-903).
+/// `presenter`.
 pub struct SettingsDialogArgs {
     /// The settings being edited (the presenter clones them).
     pub current: AppSettings,
@@ -222,7 +222,7 @@ pub(super) struct ContentOptions {
 }
 
 /// What `reset_active_page` needs to build the throw-away presenter of the C# (`new SettingsPresenter(Settings, store: null, localization: null)`): the pieces of the real
-/// presenter's options that are not readable back from the presenter (D-W8B5-906). Captured by `SettingsContent::new` BEFORE the options move into the presenter.
+/// presenter's options that are not readable back from the presenter. Captured by `SettingsContent::new` BEFORE the options move into the presenter.
 #[derive(Clone)]
 pub(super) struct ScratchSeed {
     pub(super) physical_memory_bytes: i64,
@@ -257,7 +257,7 @@ pub(super) struct DeclaredSets {
     pub(super) warning_texts: BTreeSet<i32>,
 }
 
-/// The per-page arrays of the C# (`_scroll`, `_contentHeight`, `_created`). The C# `_dirty` array is write-only in the baseline and is NOT ported (D-W8B5-907).
+/// The per-page arrays of the C# (`_scroll`, `_contentHeight`, `_created`). The C# `_dirty` array is write-only and is NOT ported.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct PageView {
     pub(super) scroll: i32,
@@ -286,7 +286,7 @@ pub(super) struct ViewState {
     pub(super) viewport_height: Cell<i32>,
     /// One entry per page.
     pub(super) pages: RefCell<Vec<PageView>>,
-    /// C# `_hidden`: control ids hidden by their page (group ids live in the builders, D-W8B5-713).
+    /// C# `_hidden`: control ids hidden by their page (group ids live in the builders).
     pub(super) hidden: RefCell<BTreeSet<i32>>,
     /// C# `_placed`: the last rectangle `(x, y, w, h)` given to each page control.
     pub(super) placed: RefCell<HashMap<Hwnd, (i32, i32, i32, i32)>>,
@@ -298,7 +298,7 @@ pub(super) struct ViewState {
     pub(super) key_box_brush: Cell<Hgdi>,
     /// Rust-only: the `COLORREF` `key_box_brush` was made for; the brush is rebuilt when the theme changes it.
     pub(super) key_box_brush_color: Cell<u32>,
-    /// Rust-only (UI finding 59): control id of a key box to the stored key name; the window shows its label.
+    /// Rust-only: control id of a key box to the stored key name; the window shows its label.
     pub(super) key_values: RefCell<BTreeMap<i32, String>>,
 }
 
@@ -366,7 +366,7 @@ pub struct SettingsContent {
     pub(super) local_queue: RefCell<VecDeque<LocalAction>>,
     /// The key of this content in the subclass registry (`register_subclass_key`/`from_subclass_key`); `0` = not registered.
     pub(super) subclass_key: Cell<usize>,
-    /// The live dialog handle between `on_initialized` and `on_closed` (D-W8B5-901).
+    /// The live dialog handle between `on_initialized` and `on_closed`.
     pub(super) link: RefCell<Option<NativeDialog>>,
     /// C# `Localizer.CurrentChanged += OnLocalizerChanged` (dropping it unsubscribes).
     pub(super) subscription: RefCell<Option<CurrentChangedSubscription>>,
@@ -483,8 +483,8 @@ impl SettingsContent {
 
     /// C# `BuildItems` (lines 200 to 252) and `Flatten`, as a PURE function (no window, no content yet): `items` = header (`Static`, `tr::settings_header`), navigation list
     /// (`ListBox`), version (`Static`, `version` or `""`), page title (`Static`), scroll bar, one viewport `Static` per page, then the buttons Defaults, Reset page, Export,
-    /// Import, Cancel, Apply, Save in this order (styles in the contract); and, per page in order, the page is `declare`d on `SettingsPageBuilder::new(page_id_base(i))`.
-    /// A builder with `error().is_some()` (D-W8B5-704) makes this function replace that page (inside its `RefCell`) by `PendingSettingsPage::new(key)` declared on a fresh
+    /// Import, Cancel, Apply, Save in this order; and, per page in order, the page is `declare`d on `SettingsPageBuilder::new(page_id_base(i))`.
+    /// A builder with `error().is_some()` makes this function replace that page (inside its `RefCell`) by `PendingSettingsPage::new(key)` declared on a fresh
     /// builder. The sets of the builders are merged into `declared`.
     pub(super) fn build_items(pages: &[PageHandle], version: Option<&str>) -> Declaration {
         use crate::dialogs::native::template::{DIALOG_STYLE_CHILD, DialogControlClass as Class};
@@ -651,7 +651,7 @@ impl SettingsContent {
     }
 
     /// Registers this content in the subclass registry (a `thread_local!` map from a non-zero counter value to a `Weak<SettingsContent>`) and stores the key in `subclass_key`.
-    /// Called once at the end of `new`. The key is the `ref_data` of every subclass procedure of this window (D-W8B5-908); a pointer is never used.
+    /// Called once at the end of `new`. The key is the `ref_data` of every subclass procedure of this window; a pointer is never used.
     pub(super) fn register_subclass_key(self: &Rc<Self>) {
         let key = NEXT_SUBCLASS_KEY.with(|next| {
             let current = next.get().max(1);
@@ -730,17 +730,17 @@ impl DialogContent for SettingsContent {
         SAVE_ID
     }
 
-    /// C# `PreferredClientSize` -> `footer` (19m).
+    /// C# `PreferredClientSize` -> `footer`.
     fn preferred_client_size(&self, dialog: &NativeDialog) -> (i32, i32) {
         self.preferred_size(dialog)
     }
 
-    /// C# `MinimumClientSize` -> `footer` (19m).
+    /// C# `MinimumClientSize` -> `footer`.
     fn minimum_client_size(&self, dialog: &NativeDialog) -> (i32, i32) {
         self.minimum_size(dialog)
     }
 
-    /// C# `LayoutControls` -> `footer` (19m).
+    /// C# `LayoutControls` -> `footer`.
     fn layout_controls(&self, dialog: &NativeDialog, client_width: i32, client_height: i32) {
         self.layout_controls(dialog, client_width, client_height)
     }
@@ -750,22 +750,22 @@ impl DialogContent for SettingsContent {
         self.initialize(dialog)
     }
 
-    /// C# `OnOk` -> `apply::try_save_all` (19l).
+    /// C# `OnOk` -> `apply::try_save_all`.
     fn on_ok(&self, dialog: &NativeDialog) -> bool {
         self.try_save_all(dialog)
     }
 
-    /// C# `OnCommand` -> `apply::handle_command` (19l).
+    /// C# `OnCommand` -> `apply::handle_command`.
     fn on_command(&self, dialog: &NativeDialog, id: i32, notification: i32) -> bool {
         self.handle_command(dialog, id, notification)
     }
 
-    /// C# `OnScroll` -> `page_layout::handle_scroll` (19m).
+    /// C# `OnScroll` -> `page_layout::handle_scroll`.
     fn on_scroll(&self, dialog: &NativeDialog, id: i32, code: i32) {
         self.handle_scroll(dialog, id, code)
     }
 
-    /// C# `OnWindowMessage` -> `messages::handle_window_message` (19l).
+    /// C# `OnWindowMessage` -> `messages::handle_window_message`.
     fn on_window_message(
         &self,
         dialog: &NativeDialog,
@@ -776,17 +776,17 @@ impl DialogContent for SettingsContent {
         self.handle_window_message(dialog, message, wparam, lparam)
     }
 
-    /// C# `OnDialogKey` -> `nav::handle_dialog_key` (19j).
+    /// C# `OnDialogKey` -> `nav::handle_dialog_key`.
     fn on_dialog_key(&self, dialog: &NativeDialog, message: &Msg) -> bool {
         self.handle_dialog_key(dialog, message)
     }
 
-    /// C# `StaticTextColor` -> `surface::static_text_color` (19m).
+    /// C# `StaticTextColor` -> `surface::static_text_color`.
     fn static_text_color(&self, dialog: &NativeDialog, id: i32) -> u32 {
         self.static_text_color(dialog, id)
     }
 
-    /// C# `OnClosed` -> `close::on_closed` (19m).
+    /// C# `OnClosed` -> `close::on_closed`.
     fn on_closed(&self, dialog: &NativeDialog) {
         self.on_closed(dialog)
     }

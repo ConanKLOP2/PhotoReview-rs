@@ -1,8 +1,8 @@
 //! Port of `SettingsDialog.cs` lines 1183 to 1279 (`Margin`, `FieldHeight`, `ButtonHeight`, `ScrollBarWidth`, `ButtonWidthOf`, `LeftButtons`, `RightButtons`, `RowWidth`,
-//! `PreferredClientSize`, `MinimumClientSize`, `LayoutControls`, `PlaceRow`), baseline `d92d6aae`. Unit W8-19m. Contract: `contracts/W8-19m.md`.
+//! `PreferredClientSize`, `MinimumClientSize`, `LayoutControls`, `PlaceRow`).
 //!
 //! The layout of the FRAME: the two button rows at the bottom (one row when the window is wide enough, else the left group above the right group), the navigation column on
-//! the left, the page title / page area / scroll bar on the right. Everything is arithmetic on a [`DialogMeasure`] (pure, D-W8B5-501): [`layout_plan`] returns what the C#
+//! the left, the page title / page area / scroll bar on the right. Everything is arithmetic on a [`DialogMeasure`] (pure): [`layout_plan`] returns what the C#
 //! `LayoutControls` would `Place`, in the same order; `layout_controls` executes the plan on the real dialog and then lays out the showing page.
 
 use super::frame::SettingsContent;

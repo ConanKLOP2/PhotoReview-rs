@@ -1,10 +1,5 @@
-//! Port of `NativeDialog.cs` lines 189 to 425 (`ShowModal`, `ShowModeless`, `Activate`, `Close`, `EndModal`, `ModelessFilter`, `RunLoop`,
-//! `ClaimDialogMessage`) and 519 to 533 (`ExtraWindowStyle`, `UsesModalFrame`, `DialogStyle`, `DialogExStyle`), baseline `d92d6aae`. Unit W8-18h.
-//! Contract: `contracts/W8-18h.md`.
-//!
-//! Modal means: the owner is disabled, a private nested loop runs until `done`, and `WM_QUIT` is POSTED AGAIN and the dialog closes (lesson #486: a nested
-//! loop never swallows `WM_QUIT`). With the shell's `MessageLoop` the nested loop is `MessageLoop::run_nested` (high-priority work, frame clocks and the message
-//! filters keep running); without one it is a plain `GetMessage` loop (tests).
+//! Port of `NativeDialog.cs` lines 189-425 (`ShowModal`, `ShowModeless`, `Activate`, `Close`, `EndModal`, `ModelessFilter`, `RunLoop`, `ClaimDialogMessage`) and 519-533 (style members).
+//! Modal: the owner is disabled, a nested loop runs until `done`, and `WM_QUIT` is POSTED AGAIN so the nested loop never swallows it. With the shell's `MessageLoop` it is `run_nested`; without one a plain `GetMessage` loop (tests).
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::{Rc, Weak};
@@ -333,7 +328,7 @@ impl NativeDialog {
 }
 
 /// C# `ModelessFilter`: a raw message filter of the shell loop that gives Tab, Esc, Enter and the accelerators of a modeless dialog to `IsDialogMessage`.
-/// Holds a `Weak` (the loop holds the filter, D-W8B3H-18).
+/// Holds a `Weak` (the loop holds the filter).
 pub(super) struct ModelessFilter {
     pub(super) dialog: Weak<DialogInner>,
 }

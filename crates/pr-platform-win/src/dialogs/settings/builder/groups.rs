@@ -1,5 +1,5 @@
-//! Port of `PhotoReview.Shell.Win32/Dialogs/SettingsUi/SettingsPageBuilder.cs` lines 76-122 and 242-307 (baseline `d92d6aae`): the layout elements that group or
-//! stack controls: the group box, the check box, the radio (with its hint) and the wrapping row of check boxes. Unit W8-19b. Contract: `contracts/W8-19b.md`.
+//! Port of `PhotoReview.Shell.Win32/Dialogs/SettingsUi/SettingsPageBuilder.cs` lines 76-122 and 242-307: the layout elements that group or
+//! stack controls: the group box, the check box, the radio (with its hint) and the wrapping row of check boxes.
 //!
 //! Pure, same conventions as [`super::rows`] (saturating `i32`, a hidden element returns 0).
 use std::fmt;

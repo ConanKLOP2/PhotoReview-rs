@@ -1,11 +1,9 @@
 //! Port of `SettingsDialog.cs` lines 909 to 1095 (`Forward`, `ForwardProc`, `OnWindowMessage`, `PostToUi`, `OnLocalizerChanged`, `RefreshLocalizedTexts`,
-//! `ApplyTextsToControls`), baseline `d92d6aae`. Unit W8-19l. Contract: `contracts/W8-19l.md`.
-//!
-//! How messages reach the frame: the page containers are subclassed so that what a child sends to its "parent" (a container has no dialog procedure) is forwarded to the
-//! dialog; the navigation list and the page comboboxes are subclassed for the mouse wheel only (the list is a direct child of the dialog); the mouse wheel drives the page scroll; work posted from any thread is queued and run on the UI thread; a language change relabels everything.
+//! `ApplyTextsToControls`), baseline `d92d6aae`.
+//! Message plumbing of the Settings frame: page containers are subclassed to forward child messages to the dialog, the mouse wheel drives page scroll, posted work runs on the UI thread.
 //!
 //! `unsafe` here: `post_message` (an `unsafe fn` of `win32::api`: `WindowPoster::post`, `post_language_changed`, `post_local`; integer-only messages), `set_window_subclass` /
-//! `remove_window_subclass` / `def_subclass_proc` (unsafe comctl wrappers), `forward_proc` (a `SUBCLASSPROC`; `ref_data` is the registry key of the content, D-W8B5-908) and the `send_message` that forwards a notification whose
+//! `remove_window_subclass` / `def_subclass_proc` (unsafe comctl wrappers), `forward_proc` (a `SUBCLASSPROC`; `ref_data` is the registry key of the content) and the `send_message` that forwards a notification whose
 //! `lParam` points to a structure owned by the sender for the duration of the call.
 
 use std::collections::VecDeque;
@@ -20,7 +18,7 @@ use crate::win32::structs::{Hwnd, Lparam, Lresult, Wparam};
 /// UI-thread-only work posted to the window itself (not `Send`): runs with the content and the live dialog. The one user is the external-editor focus of `initialize`.
 pub type LocalAction = Box<dyn FnOnce(&SettingsContent, &NativeDialog)>;
 
-/// C# `_queue` + `PostToUi` + the window handle, as a `Send + Sync` object (D-W8B5-709): workers hold it through `SettingsPageContext::ui_post()`.
+/// C# `_queue` + `PostToUi` + the window handle, as a `Send + Sync` object: workers hold it through `SettingsPageContext::ui_post()`.
 pub struct WindowPoster {
     hwnd: AtomicIsize,
     queue: Mutex<VecDeque<ContextUiAction>>,
@@ -65,7 +63,7 @@ impl WindowPoster {
     }
 
     /// Puts actions that were drained but not run (a panicking action ended the batch) back at the FRONT of the queue, in order, so the next wake still
-    /// runs them like the C# `TryDequeue` loop that leaves the rest queued (ST-WIN32 L13). Dropped when the window is gone (`hwnd == 0`).
+    /// runs them like the C# `TryDequeue` loop that leaves the rest queued. Dropped when the window is gone (`hwnd == 0`).
     pub fn requeue_front(&self, rest: Vec<ContextUiAction>) {
         let mut queue = self.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if self.hwnd() == 0 {

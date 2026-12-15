@@ -1,11 +1,10 @@
 //! Port of `BenchmarkDialog.cs` lines 44 to 103 (fields, constructor, properties, the `NativeDialog` overrides), 138 to 330 (`OnInitialized`, `IndexOfProfile`,
-//! `ColumnHeaders`, `AddColumns`, `OnClosed`, `OnLanguageChanged`, `OnRowsChanged`, `SyncRows`, `CompareRows`, `SortBy`), baseline `d92d6aae`. Unit W8-18r.
-//! Contract: `contracts/W8-18r.md`.
+//! `ColumnHeaders`, `AddColumns`, `OnClosed`, `OnLanguageChanged`, `OnRowsChanged`, `SyncRows`, `CompareRows`, `SortBy`), baseline `d92d6aae`.
 //!
-//! `BenchmarkContent` is the C# class without its base: the one `impl DialogContent` of the window (D-W8B5-301) whose hooks call inherent methods that `layout.rs`
-//! (18r), `results.rs` and `run.rs` (18s) add. `BenchmarkDialog` is `{ native, content }` (the handle plus the content).
+//! `BenchmarkContent` is the C# class without its base: the one `impl DialogContent` of the window whose hooks call inherent methods that `layout.rs`,
+//! `results.rs` and `run.rs` add. `BenchmarkDialog` is `{ native, content }` (the handle plus the content).
 //!
-//! Threading and borrows (D-W8B5-504): everything here runs on the UI thread. The presenter sits in `Rc<RefCell<..>>` and is borrowed for ONE presenter call at a
+//! Threading and borrows: everything here runs on the UI thread. The presenter sits in `Rc<RefCell<..>>` and is borrowed for ONE presenter call at a
 //! time; the `BenchmarkView` the presenter writes to (`run::DialogView`) never reads the presenter back (the grid is rebuilt after the call, from `rows_dirty`).
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
@@ -29,7 +28,7 @@ use crate::dialogs::native::template::DialogItem;
 use crate::win32::messages::WM_APP;
 use crate::win32::structs::{Hwnd, Lparam, Lresult, Wparam};
 
-/// Private message posted by a worker thread to the dialog window: "the inbox has events" (D-W8B5-505). `wparam` and `lparam` are 0.
+/// Private message posted by a worker thread to the dialog window: "the inbox has events". `wparam` and `lparam` are 0.
 pub const WM_BENCHMARK_WAKE: u32 = WM_APP + 0x42;
 /// Private message posted by the language-change handler (any thread): "retranslate the window" (C# `_ui.Post(OnLanguageChanged)`).
 pub const WM_BENCHMARK_LANGUAGE: u32 = WM_APP + 0x43;
@@ -39,7 +38,7 @@ pub type PickFolderFn = Rc<dyn Fn(Hwnd, &str, Option<&str>) -> Option<String>>;
 /// C# `Action<string> openInExplorer`: starts Explorer with these arguments.
 pub type OpenInExplorerFn = Rc<dyn Fn(&str)>;
 
-/// The optional constructor arguments of the C# `BenchmarkDialog` (`pickFolder`, `openInExplorer`, `scan`, `save`, `chrome`; `ui` has no Rust twin, D-W8B5-505) plus
+/// The optional constructor arguments of the C# `BenchmarkDialog` (`pickFolder`, `openInExplorer`, `scan`, `save`, `chrome`; `ui` has no Rust twin) plus
 /// the worker seam and the Pictures-folder override of the tests. `Default` = every field `None` = the C# `null` defaults.
 #[derive(Default)]
 pub struct BenchmarkOptions {
@@ -113,7 +112,7 @@ pub fn column_headers(texts: &Localizer) -> [String; COLUMN_COUNT] {
 }
 
 /// .NET `CultureInfo.CurrentCulture.CompareInfo.Compare(a, b, CompareOptions.None)` for the text columns: `CompareStringEx(LOCALE_NAME_USER_DEFAULT, 0, a, b)`
-/// (`CSTR_LESS_THAN` / `CSTR_EQUAL` / `CSTR_GREATER_THAN`); a failure (`0`) falls back to `pr_core::text::cmp_ignore_case`, then to the ordinal order (D-W8B5-509).
+/// (`CSTR_LESS_THAN` / `CSTR_EQUAL` / `CSTR_GREATER_THAN`); a failure (`0`) falls back to `pr_core::text::cmp_ignore_case`, then to the ordinal order.
 pub fn culture_compare(a: &str, b: &str) -> Ordering {
     use windows::Win32::Globalization::{
         COMPARE_STRING_FLAGS, CSTR_EQUAL, CSTR_GREATER_THAN, CSTR_LESS_THAN, CompareStringEx,
@@ -197,7 +196,7 @@ pub fn next_sort(current: (i32, i32), column: i32) -> (i32, i32) {
     (column, if current.0 == column && current.1 == 1 { 2 } else { 1 })
 }
 
-/// Builds the `FieldContext` of the ambient language (`Localizer::current()`, `pr_l10n::localizer::number_culture()`) and runs `f` with it (D-W8-4); the `Arc`s live for
+/// Builds the `FieldContext` of the ambient language (`Localizer::current()`, `pr_l10n::localizer::number_culture()`) and runs `f` with it; the `Arc`s live for
 /// the duration of the call.
 pub fn with_field_context<R>(f: impl FnOnce(&FieldContext<'_>) -> R) -> R {
     let localizer = Localizer::current();
@@ -244,9 +243,7 @@ impl fmt::Debug for BenchmarkContent {
 }
 
 impl BenchmarkContent {
-    /// C# constructor body: `presenter = BenchmarkPresenter::new(session_factory, scan, save)` in an `Rc<RefCell<..>>`; `initial_folder =
-    /// BenchmarkPresenter::initial_folder(initial_folder, &pictures)` with `pictures = options.pictures_folder` or [`pictures_folder`]; `pick_folder` and
-    /// `open_in_explorer` defaulted as documented on [`BenchmarkOptions`]; `items = layout::build_items()` now; `sort = (-1, 0)`; `run = RunState::new(options.runner)`.
+    /// C# constructor body: builds the presenter in an `Rc<RefCell<..>>`, defaults the optional arguments as documented on [`BenchmarkOptions`] and builds the items.
     pub fn new(
         initial_folder: Option<&str>,
         session_factory: BenchmarkSessionFactory,
@@ -301,10 +298,7 @@ impl BenchmarkContent {
         }
     }
 
-    /// C# `SyncRows()`: nothing when the grid window is `0`. Remember the selected row's source index (`ListViewControl::selected_row` then `row_param`; `-1` when
-    /// none); `order = display_order(rows.len(), sort.0, sort.1, ..)` using `compare_rows` + [`culture_compare`] on the presenter's rows (a short `borrow()`, the cells
-    /// copied out before any OS call); `ListViewControl::clear`; for each displayed row `add_row(results, cells, source as isize)`; re-select the row whose source equals the
-    /// remembered one (`select_row`).
+    /// C# `SyncRows()`: rebuilds the grid in `display_order`, keeping the selected source row selected; the presenter is borrowed briefly and the cells copied out before any OS call.
     pub(super) fn sync_rows(&self, dialog: &NativeDialog) {
         use crate::dialogs::native::controls::list_tree::ListViewControl;
         let results = dialog.item(super::layout::RESULTS_ID);
@@ -364,10 +358,7 @@ impl BenchmarkContent {
         self.sync_rows(dialog);
     }
 
-    /// C# `OnLanguageChanged()`: nothing when the dialog is closed or has no window. `set_window_text(hwnd, tr::benchmark_window_title())`; the texts of header, description,
-    /// browse, limit label, profiles label, select all, select none, run, quick check, cancel run (`common_cancel`), open report, open result folder, close; each column header
-    /// (`ListViewControl::set_column_text`); `presenter.notify_language_changed(&mut view)` + `flush_view_effects` (this redraws names and cells); `invalidate_rect` of the
-    /// profile list; `run_layout`.
+    /// C# `OnLanguageChanged()`: retranslates the window text, controls, column headers and the presenter, then re-lays out. Nothing when closed or without a window.
     pub(super) fn on_language_changed(&self, dialog: &NativeDialog) {
         if dialog.is_closed() || dialog.hwnd() == 0 {
             return;
@@ -469,13 +460,7 @@ impl DialogContent for BenchmarkContent {
         )
     }
 
-    /// C# `OnInitialized()` (lines 140 to 172), in this order: `run.hwnd.store(dialog.hwnd())` (so workers can wake the window); folder box = `initial_folder`; limit box =
-    /// `BenchmarkPresenter::default_image_limit_text()`; every profile name (`item.name(&Localizer::current())`) added to the profile list; the default profile selected
-    /// (`ListBoxControl::set_selected`); the grid configured (`ListViewControl::configure(results, from_key("Dark.Window"), DialogColors::text())`, a missing key falls back
-    /// to `DialogColors::window()`), `add_columns`; `ProgressControl::configure`; `set_item_tooltips(PROFILES_ID, ..)` with a provider that `try_borrow`s the shared presenter
-    /// and answers `profile_items()[index].description(&Localizer::current())` (`None` out of range or while the presenter is borrowed); `set_tooltip` of the folder box
-    /// (`tr::benchmark_folder_automation_name()`), the limit box (`benchmark_image_limit_automation_name`) and Quick check (`benchmark_quick_check_automation_name`); subscribe
-    /// to language changes (`pr_l10n::localizer::on_current_changed`, the handler posts `WM_BENCHMARK_LANGUAGE` to the window; stored in `language`); `texts_applied = true`.
+    /// C# `OnInitialized()` (lines 140 to 172), in the C# order: publishes the window handle (so workers can wake it), fills the folder, limit and profile boxes, configures the grid, columns, progress bar and tooltips, and subscribes to language changes.
     fn on_initialized(&self, dialog: &NativeDialog) {
         use super::layout::*;
         use crate::dialogs::native::controls::{
@@ -603,7 +588,7 @@ impl DialogContent for BenchmarkContent {
     }
 }
 
-/// The benchmark window (C# `BenchmarkDialog`). Show it with `dialog.native().show_modeless(owner, loop, ready, closed)`; one window per shell (the router, W8-18o,
+/// The benchmark window (C# `BenchmarkDialog`). Show it with `dialog.native().show_modeless(owner, loop, ready, closed)`; one window per shell (the router
 /// keeps the single instance and calls `native().activate()` for a second open).
 pub struct BenchmarkDialog {
     native: NativeDialog,
@@ -619,7 +604,7 @@ impl fmt::Debug for BenchmarkDialog {
 }
 
 impl BenchmarkDialog {
-    /// C# `BenchmarkDialog(initialFolder, ui, sessionFactory, pickFolder, openInExplorer, scan, save, chrome)`: `ui` is dropped (D-W8B5-505), the optional arguments are
+    /// C# `BenchmarkDialog(initialFolder, ui, sessionFactory, pickFolder, openInExplorer, scan, save, chrome)`: `ui` is dropped, the optional arguments are
     /// [`BenchmarkOptions`]. `content = Rc::new(BenchmarkContent::new(..))`, `native = NativeDialog::with_chrome(content.clone(), options.chrome.take())`.
     pub fn new(
         initial_folder: Option<&str>,
@@ -653,8 +638,7 @@ impl BenchmarkDialog {
         self.content.sort_by(&self.native, column);
     }
 
-    /// C# `ProfileBadge(index)` (test seam): the badge (loading mode text) of profile `index`, `None` out of range. Implemented as `results::profile_list_text(items,
-    /// index, &Localizer::current())` (18s) `.and_then(|t| t.badge)`; the presenter is read with `try_borrow` (`None` while borrowed).
+    /// C# `ProfileBadge(index)` (test seam): the badge (loading mode text) of profile `index`, `None` out of range; the presenter is read with `try_borrow`.
     pub fn profile_badge(&self, index: i32) -> Option<String> {
         let profiles = self.content.presenter.try_borrow().ok()?.profile_items().to_vec();
         super::results::profile_list_text(&profiles, index, &Localizer::current()).and_then(|text| text.badge)

@@ -1,12 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Dialogs/Native/NativeControls.cs` lines 254-498 (baseline `d92d6aae`): `ListViewControl`. Unit W8-18g. Contract:
-//! `contracts/W8-18g.md`. (The plan calls this file `list_tree`; the C# class is the report-mode list view. Progress, trackbar and check box are `custom`.)
-//!
-//! A list view in report mode: columns, rows, row selection, the sort arrow, and the two `NM_CUSTOMDRAW` handlers (body rows, and the header cells which the
-//! dark theme would draw in unreadable grey). Colours and the classic theme are applied by `chrome::DarkDialogChrome`.
-//!
-//! The C# code builds `LVCOLUMN`/`LVITEM`/`HDITEM` as raw byte buffers at hard-coded offsets; Rust uses the `windows` structs, whose x64 layout equals those
-//! offsets (asserted in the tests against `control_constants::{LVCOLUMNW_SIZE, LVITEMW_SIZE, HDITEMW_SIZE}`). The notification structs come as references: the
-//! caller (the dialog's `WM_NOTIFY`, W8-18j) turns `lParam` into `&mut NMLVCUSTOMDRAW` / `&NMCUSTOMDRAW` under its own SAFETY.
+//! Port of `PhotoReview.Shell.Win32/Dialogs/Native/NativeControls.cs` lines 254-498: `ListViewControl` (report mode, row colours, header custom draw).
+//! The C# builds `LVCOLUMN`/`LVITEM`/`HDITEM` as raw byte buffers; Rust uses the `windows` structs, whose x64 layout equals those offsets (asserted in the tests).
+//! Notification structs come as references; the caller (`WM_NOTIFY`) turns `lParam` into them under its own SAFETY.
 use windows::Win32::Foundation::{COLORREF, LPARAM};
 use windows::Win32::UI::Controls::{
     HDI_MASK, HDITEMW, LIST_VIEW_ITEM_FLAGS, LIST_VIEW_ITEM_STATE_FLAGS, LVCOLUMNW, LVCOLUMNW_MASK, LVITEMW,
@@ -224,10 +218,8 @@ impl ListViewControl {
         (super::basic::send_int(lv, LVM_GETITEMSTATE, row as usize, LVIS_SELECTED as isize) as u32 & LVIS_SELECTED) != 0
     }
 
-    /// C# `CustomDraw(header, rowColors)` (`NM_CUSTOMDRAW` of the list view; `custom_draw` is the `NMLVCUSTOMDRAW`): colours each row (best row, failure,
-    /// alternating). `stage = nmcd.dwDrawStage`: `CDDS_PREPAINT` -> `CDRF_NOTIFYITEMDRAW`; `CDDS_ITEMPREPAINT` or `CDDS_ITEMPREPAINT | CDDS_SUBITEM` -> `(back,
-    /// text) = row_colors(nmcd.dwItemSpec as i32, nmcd.lItemlParam)`, `clrText = text`, `clrTextBk = back`, return `CDRF_NEWFONT`; any other stage ->
-    /// `CDRF_DODEFAULT`. The result goes to `DWLP_MSGRESULT` (the caller).
+    /// C# `CustomDraw(header, rowColors)` (`NM_CUSTOMDRAW` of the list view): `CDDS_PREPAINT` -> `CDRF_NOTIFYITEMDRAW`; `CDDS_ITEMPREPAINT` (with or without
+    /// `CDDS_SUBITEM`) sets `clrText` / `clrTextBk` from `row_colors` and returns `CDRF_NEWFONT`; any other stage -> `CDRF_DODEFAULT`. The result goes to `DWLP_MSGRESULT`.
     pub fn custom_draw(
         custom_draw: &mut NMLVCUSTOMDRAW,
         row_colors: &mut dyn FnMut(i32, isize) -> (u32, u32),
@@ -246,14 +238,9 @@ impl ListViewControl {
         }
     }
 
-    /// C# `DrawHeaderItem(customDraw, padX, sortColumn, sortDirection)`: draws one header cell itself (background `Dark.Surface`, bright text, separators, sort
-    /// arrow) because the theme draws unreadable grey text (`NM_CUSTOMDRAW` of the HEADER, forwarded by the list view to its parent; `hwndFrom` is the header).
-    /// Stage `CDDS_PREPAINT` -> `CDRF_NOTIFYITEMDRAW`; any stage but `CDDS_ITEMPREPAINT` -> `CDRF_DODEFAULT`. Else: read the cell with `HDM_GETITEM`
-    /// (`mask = HDI_FORMAT | HDI_TEXT`, a 256-unit buffer; the text pointer AFTER the call may point at the control's own storage); fill `rc` with
-    /// `Dark.Surface`; a 1 px `Dark.BorderSubtle` line at the right edge and at the bottom edge; font = `WM_GETFONT` of the header (selected when non-zero);
-    /// `SetBkMode(TRANSPARENT)`; text colour `DialogColors::text_strong()`; `header_item_layout` for the rectangles; the glyph (colour `text_secondary`,
-    /// centred) then the text (colour `text_strong`, `DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS`, plus `DT_RIGHT` when `fmt & HDF_RIGHT`);
-    /// restore the font; return `CDRF_SKIPDEFAULT`.
+    /// C# `DrawHeaderItem(customDraw, padX, sortColumn, sortDirection)`: draws one header cell itself (the theme draws unreadable grey text; `hwndFrom` is the header).
+    /// Stage `CDDS_PREPAINT` -> `CDRF_NOTIFYITEMDRAW`; any stage but `CDDS_ITEMPREPAINT` -> `CDRF_DODEFAULT`; else it reads the cell with `HDM_GETITEM` (the text
+    /// pointer AFTER the call may point at the control's own storage), paints `Dark.Surface`, two 1 px `Dark.BorderSubtle` lines, the sort glyph and the text, and returns `CDRF_SKIPDEFAULT`.
     pub fn draw_header_item(custom_draw: &NMCUSTOMDRAW, pad_x: i32, sort_column: i32, sort_direction: i32) -> isize {
         let stage = custom_draw.dwDrawStage.0;
         if stage == CDDS_PREPAINT {

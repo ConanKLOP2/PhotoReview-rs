@@ -1,15 +1,14 @@
-//! Port of `PhotoReview.Shell.Win32/Dialogs/Native/Win32SecondaryWindowPort.cs` (374 lines, baseline `d92d6aae`): `Win32SecondaryWindowPort` (lines 36-315) and
-//! `SecondaryWindowRouter` (lines 321-374), plus the `BenchmarkDialogSeams` record (22-27) of the same file. Unit W8-18o. Contract: `contracts/W8-18o.md`.
+//! Port of `PhotoReview.Shell.Win32/Dialogs/Native/Win32SecondaryWindowPort.cs`: `Win32SecondaryWindowPort` (lines 36-315) and
+//! `SecondaryWindowRouter` (lines 321-374), plus the `BenchmarkDialogSeams` record (22-27) of the same file.
 //!
 //! The Win32 port is "which dialog opens which window": it runs every secondary window (Settings, Recovery, Diagnostics, Benchmark, Skipped files, Batch
 //! review, the zoom prompt, Action profiles) as a native dialog on the UI thread, modal for all but Benchmark, keeps the list of the dialogs that are open, and
 //! closes them all (innermost first) on `dispose`. The router in front of it answers `supports` with `true` for everything and sends a window the port cannot
-//! run (Settings while a page is missing) to the retired fallback, i.e. to the "cancelled" answer (D-W8B5-3).
+//! run (Settings while a page is missing) to the retired fallback, i.e. to the "cancelled" answer.
 //!
 //! The C# builds each dialog from the DI container (`IServiceProvider`). Rust has no container (plan section 09): the port holds a [`SecondaryWindowDialogs`], the
 //! seam that builds the dialog of each window and says how to read its result, so the whole routing, bookkeeping and dispose logic is tested with fake dialogs
-//! (D-W8B5-413). The production implementation of that seam is one adapter in the composition (see the contract, "Unplanned").
-//! External editor routes port Win32SecondaryWindowPort.cs at7eaee2a2 (W9-E8).
+//! The production implementation of that seam is one adapter in the composition.
 use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::{Rc, Weak};
@@ -30,7 +29,7 @@ use crate::win32::structs::Hwnd;
 pub type ReadyHook = Rc<dyn Fn(&NativeDialog)>;
 
 /// C# method group `ShowActionProfiles` handed to the Settings dialog (`options.ShowActionProfiles`): opens the Action profiles editor on top of the Settings
-/// window through the same port. Holds a `Weak` of the port (no cycle, D-W8B3H-18); after the port is gone it answers `None`.
+/// window through the same port. Holds a `Weak` of the port (no cycle); after the port is gone it answers `None`.
 pub type ActionProfilesOpener = Rc<dyn Fn(Hwnd, &[ReviewAction]) -> Option<Vec<ReviewAction>>>;
 
 /// W9-E8, C# method group `ShowExternalEditors` handed to the Settings dialog (`options.ShowExternalEditors`): opens the editors list MODAL over the Settings window
@@ -60,7 +59,7 @@ impl<T> PreparedDialog<T> {
     }
 }
 
-/// The seam that replaces the C# `IServiceProvider` plus the `new XDialog(...)` calls of the port (D-W8B5-413). Every method runs on the UI thread, returns
+/// The seam that replaces the C# `IServiceProvider` plus the `new XDialog(...)` calls of the port. Every method runs on the UI thread, returns
 /// `None` when the window cannot be opened (the C# `GetService<...>() is null` returns and the unreadable journal), and never shows anything itself: the port
 /// shows what it returns. The production implementation owns the services (`SettingsStore`, `LocalizationService`, `OperationJournal`, the clipboard, the file
 /// and folder dialogs, the warning sink, `ReviewMetrics`, the UI scheduler) and passes the chrome to each dialog.
@@ -74,7 +73,7 @@ pub trait SecondaryWindowDialogs {
     ) -> Option<PreparedDialog<bool>>;
 
     /// C# `new RecoveryDialog(...)` after reading the pending and failed entries of the journal. `None` when there is no journal, or when it could not be read
-    /// (the implementation reports that itself with [`try_read_recovery_entries`], RV-A14, and the port shows nothing).
+    /// (the implementation reports that itself with [`try_read_recovery_entries`], and the port shows nothing).
     fn recovery(&self, owner: Hwnd) -> Option<PreparedDialog<()>>;
 
     /// C# `new BenchmarkDialog(folder, ...)`: MODELESS, not shown yet; the port shows it (`show_modeless`) and keeps the single instance.
@@ -175,7 +174,7 @@ struct OpenDialog {
 }
 
 /// The state shared with the `closed` callback of the modeless Benchmark window (the callback holds a `Weak<PortState>`: the dialog owns the callback and the
-/// port owns the dialog, so a strong reference would be a cycle for as long as the window stays open, D-W8B5-421).
+/// port owns the dialog, so a strong reference would be a cycle for as long as the window stays open).
 struct PortState {
     open: RefCell<Vec<OpenDialog>>,
     benchmark: RefCell<Option<OpenDialog>>,
@@ -244,7 +243,7 @@ impl Win32SecondaryWindowPort {
 
     /// C# `Run(dialog, owner)` (lines 272-290): disposed -> `ID_CANCEL` without showing. Else registers the dialog in `open`, `dialog.show_modal(owner,
     /// ready, message_loop)`, removes it from `open` on every path (also when `show_modal` fails or a hook panics: a guard). `Err(DialogError)` is logged
-    /// (`"Secondary window failed"`) and answers `ID_CANCEL` (the C# exception reached the guarded caller, D-W8B5-414). A pending panic is NOT caught here.
+    /// (`"Secondary window failed"`) and answers `ID_CANCEL` (the C# exception reached the guarded caller). A pending panic is NOT caught here.
     fn run(&self, dialog: &NativeDialog, owner: Hwnd) -> i32 {
         if self.state.disposed.get() {
             return super::native::dialog::ID_CANCEL;
@@ -281,8 +280,8 @@ impl std::fmt::Debug for Win32SecondaryWindowPort {
 }
 
 impl SecondaryWindowPort for Win32SecondaryWindowPort {
-    /// C# `Supports(kind)` (baseline): `true` for Diagnostics, SkippedFiles, BatchReview, ZoomPrompt, Benchmark, ActionProfiles, Recovery; `settings_enabled()`
-    /// for Settings; ExternalEditors and RenamePrompt (W9-R8) are supported at 7eaee2a2.
+    /// C# `Supports(kind)`: `true` for Diagnostics, SkippedFiles, BatchReview, ZoomPrompt, Benchmark, ActionProfiles, Recovery; `settings_enabled()`
+    /// for Settings; ExternalEditors and RenamePrompt are supported.
     fn supports(&self, kind: SecondaryWindowKind) -> bool {
         match kind {
             SecondaryWindowKind::Settings => self.settings_enabled(),
@@ -657,7 +656,7 @@ impl SecondaryWindowPort for SecondaryWindowRouter {
     }
 }
 
-/// C# `TryReadRecoveryEntries(read, showError)` (lines 163-175, `internal static`, RV-A14): `Ok(entries)` -> `Some(entries)`; an `io::Error` (the C#
+/// C# `TryReadRecoveryEntries(read, showError)` (lines 163-175, `internal static`): `Ok(entries)` -> `Some(entries)`; an `io::Error` (the C#
 /// `IOException` and `UnauthorizedAccessException`) -> `log.error("Could not read the operation journal for the Recovery window", Some(&error))`, then
 /// `show_error(&tr::recovery_title(), &tr::recovery_read_failed(error.to_string()))` and `None`. For the production [`SecondaryWindowDialogs::recovery`].
 pub fn try_read_recovery_entries<E>(

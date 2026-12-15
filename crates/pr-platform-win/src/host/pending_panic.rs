@@ -1,12 +1,8 @@
-//! Rust form of the exception handling of `PhotoReview.Shell.Win32/Hosting/WndProcThunk.cs` (`Capture`/`RethrowPending`, lines 16-38, baseline `d92d6aae`).
-//! Unit W8-13c (the message loop is the first caller; 13d and 13e use it).
+//! Rust form of the exception handling of `PhotoReview.Shell.Win32/Hosting/WndProcThunk.cs` (`Capture`/`RethrowPending`, lines 16-38).
 //!
-//! A panic must never unwind out of an `extern "system"` window procedure (Rust aborts the process: "panic in a function that cannot unwind", no
-//! message pump of ours to report it). C# solved the same problem by capturing the exception in the thunk, returning 0 to the OS and rethrowing it
-//! on the same thread right after the native call returned (`MessageLoop` after `DispatchMessage`, `ShellWindow` after `CreateWindowEx`/`SendMessage`/
-//! `DestroyWindow`). This module is that mechanism: a `thread_local!` slot holding the FIRST payload; later panics on the thread while one is
-//! pending are dropped (C# `pendingException ??=`). `rethrow_pending` uses `std::panic::resume_unwind`, so the panic reaches the top of the UI thread
-//! with its original payload (R0003: the UI thread itself does not catch panics; this only carries one across the OS frames).
+//! A panic must never unwind out of an `extern "system"` window procedure (Rust aborts). C# captured the exception in the thunk, returned 0 and rethrew it right after the native call; here a
+//! `thread_local!` slot holds the FIRST payload (later panics are dropped, C# `pendingException ??=`) and `rethrow_pending` uses `std::panic::resume_unwind`.
+//! The UI thread itself does not catch panics (R0003); this only carries one across the OS frames.
 
 use std::any::Any;
 use std::cell::RefCell;

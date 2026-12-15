@@ -17,7 +17,7 @@ const RETRY_DELAY: Duration = Duration::from_millis(500);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
 const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(5);
 const DISPOSE_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
-/// How long the listener waits, after writing a reply, for the client to read it and hang up (ST-WIN32 L2). C# `FlushAsync` after the reply write.
+/// How long the listener waits, after writing a reply, for the client to read it and hang up (C# `FlushAsync` after the reply write).
 const REPLY_DELIVERY_TIMEOUT: Duration = Duration::from_secs(1);
 
 type PathsCallback = dyn Fn(&[String]) + Send + Sync;
@@ -61,7 +61,7 @@ pub trait ForwardPipe: Send {
     fn write_all(&mut self, bytes: &[u8], deadline: Instant) -> Result<(), ForwardPipeError>;
     /// Waits (at most until `deadline`) until the client has taken the reply written by [`ForwardPipe::write_all`]. Dropping a native server
     /// instance disconnects it, which discards unread outbound bytes; without this wait the client sees a broken pipe instead of `OK`/`ERR`
-    /// (ST-WIN32 L2). C# `NamedPipeServerStream.FlushAsync` after the reply. The default does nothing (in-memory fakes).
+    /// C# `NamedPipeServerStream.FlushAsync` after the reply. The default does nothing (in-memory fakes).
     fn wait_reply_delivered(&mut self, _deadline: Instant) -> Result<(), ForwardPipeError> {
         Ok(())
     }
@@ -89,7 +89,7 @@ struct ServerInner {
     disposed: AtomicBool,
 }
 
-/// Owner side of the Q-R10 forwarding channel. `start` is idempotent; `dispose` cancels and joins its listener.
+/// Owner side of the forwarding channel. `start` is idempotent; `dispose` cancels and joins its listener.
 pub struct InstanceForwardServer {
     inner: Arc<ServerInner>,
     thread: Mutex<Option<JoinHandle<()>>>,
@@ -130,7 +130,7 @@ impl InstanceForwardServer {
         }
     }
 
-    /// Creates a production server using the W6-03b current-user-only pipe security descriptor.
+    /// Creates a production server using the current-user-only pipe security descriptor.
     #[cfg(windows)]
     pub fn new(
         pipe_name: impl Into<String>,
@@ -426,7 +426,7 @@ mod native_pipe {
             // SAFETY: the operation event was signaled; handle and OVERLAPPED remain live through result retrieval.
             match unsafe { GetOverlappedResult(pipe, overlapped, &mut transferred, false) } {
                 Ok(()) => Ok(transferred),
-                // The client hung up: a pending read ends like the synchronous path of `read` (zero bytes), not as a failure (ST-WIN32 L5).
+                // The client hung up: a pending read ends like the synchronous path of `read` (zero bytes), not as a failure.
                 Err(error) if error.code().0 == hresult_from_win32(ERROR_BROKEN_PIPE.0) => Ok(0),
                 Err(error) => Err(ForwardPipeError::Failed(error.to_string())),
             }
@@ -659,7 +659,7 @@ mod native_pipe {
 #[cfg(windows)]
 use native_pipe::Factory as NativeForwardPipeFactory;
 
-/// Test seam (P-456, behaviour-neutral): the production native factory behind `InstanceForwardServer::new`, so native tests can drive `cancel`, `is_canceled` and `wait_retry` directly.
+/// Test seam: the production native factory behind `InstanceForwardServer::new`, so native tests can drive `cancel`, `is_canceled` and `wait_retry` directly.
 #[doc(hidden)]
 #[cfg(windows)]
 pub fn native_factory_for_tests() -> windows_core::Result<Arc<dyn ForwardPipeFactory>> {

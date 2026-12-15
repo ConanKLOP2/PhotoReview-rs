@@ -1,9 +1,7 @@
-//! Port of `PhotoReview.Shell.Win32/ShellMainWindow.ScrollBars.cs` (34 lines, baseline `d92d6aae`). Unit W8-13i (with `frame`).
+//! Port of `PhotoReview.Shell.Win32/ShellMainWindow.ScrollBars.cs`.
 //!
-//! The glue between the main window and the self-drawn scroll bars of `ImageScroll` (geometry, mouse and painting are `ShellScrollBars`, W8-16f/16g in
-//! `shell_viewing::scrollbars`): construct the bars with the window, the viewport, a "compare is visible" query and a press callback; draw them after the
-//! image and before the overlay; dispose them when the window is closed. `RegisterScrollBars` must run BEFORE `RegisterInput` (D-W8B4M-3): the bars'
-//! mouse handler must see a press before the image's handler does, because the zoomed image's box covers the bar area.
+//! The glue between the main window and the self-drawn scroll bars of `ImageScroll` (geometry, mouse and painting are `ShellScrollBars` in `shell_viewing::scrollbars`).
+//! `RegisterScrollBars` must run BEFORE `RegisterInput`: the bars' mouse handler must see a press before the image's handler does, because the zoomed image's box covers the bar area.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -18,7 +16,7 @@ use crate::shell_viewing::scrollbars::{ScrollBarOptions, ShellScrollBars};
 
 /// The field `_scrollBars` plus the id of the `Closed` subscription of `OnWindowClosedForScrollBars`.
 pub struct ScrollBarState {
-    /// The concrete bars of 16f/16g (ported BEFORE this unit; no port trait, D-W8B4X-2).
+    /// The concrete bars (no port trait).
     pub(super) bars: RefCell<Option<Rc<ShellScrollBars>>>,
     pub(super) closed_subscription: Cell<Option<EventHandlerId>>,
 }
@@ -42,7 +40,7 @@ impl Default for ScrollBarState {
 }
 
 impl MainWindowInner {
-    /// C# `RegisterScrollBars()`: `ShellScrollBars::new(&window_api, viewport.clone(), is_compare_visible, Some(on_press), Some(options))` with `options.metrics.thickness = viewport.scroll_bar_thickness()` (D-W8B4X-7, 16f; the constructor appends the bars to
+    /// C# `RegisterScrollBars()`: `ShellScrollBars::new(&window_api, viewport.clone(), is_compare_visible, Some(on_press), Some(options))` with `options.metrics.thickness = viewport.scroll_bar_thickness()` (the constructor appends the bars to
     /// the window's handler chain, so this runs BEFORE `register_input`). `is_compare_visible` reads `vm.compare().is_visible()` (short borrow); `on_press` calls
     /// `MainWindowFeature::on_scroll_bar_press` of every feature (the input feature turns it into `OnWindowPreviewMouseDown`, which stops the kinetic glide: a
     /// press on a bar is still a "window preview mouse down"); subscribes `Closed` (id kept in `closed_subscription`).
@@ -111,7 +109,7 @@ impl MainWindowInner {
         }
     }
 
-    /// C# `DrawScrollBars(context)`: `bars?.draw(context)`; an `Err(RenderError)` is logged ("Frame failed") and ends the frame like any other draw fault (D-W8B4M-8).
+    /// C# `DrawScrollBars(context)`: `bars?.draw(context)`; an `Err(RenderError)` is logged ("Frame failed") and ends the frame like any other draw fault.
     pub(super) fn draw_scroll_bars(&self, context: &mut dyn DrawContext) {
         let bars = self.scroll_bars.bars.borrow().clone();
         if let Some(bars) = bars {

@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.Shell.Win32/Dialogs/Native/RenamePromptDialog.cs` (224 lines, baseline `7eaee2a2`). Unit W9-R8. Contract: `contracts/W9-R8.md`.
+//! Port of `PhotoReview.Shell.Win32/Dialogs/Native/RenamePromptDialog.cs`.
 //!
 //! FEAT-RENAME: the modal box of "Rename..." / F2. One single-line edit pre-filled with the name WITHOUT its extension (all selected), the extension fixed to the
 //! right of the box. The name is checked as it is typed through `RenamePromptRequest::validate` (`is_commit = false`): a refusal shows under the box and

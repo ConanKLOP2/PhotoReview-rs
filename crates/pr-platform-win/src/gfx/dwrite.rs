@@ -1,9 +1,7 @@
-//! Port of `PhotoReview.Shell.Interop/Graphics/DWrite.cs` (251 lines, WP-13b), baseline `d92d6aae`. Unit W8-11h (audit; thin helpers).
+//! Port of `PhotoReview.Shell.Interop/Graphics/DWrite.cs`, baseline `d92d6aae`.
 //!
-//! `IDWriteFactory`, `IDWriteTextFormat`, `IDWriteTextLayout`, the enums and the metrics structs come from `windows-rs`; the 93 slots
-//! and `Reserved` placeholders of the C# file are retired. What stays is the creation recipe of `DWriteTextRenderer.Build` (format,
-//! layout) and the two metric reads it makes. Text is UTF-16 (`str::encode_utf16`), enough for Vietnamese. Table: `contracts/W8-11h.md`.
-//! The ellipsis trimming recipe is `extras::set_character_ellipsis_trimming` (W8-11f).
+//! The types come from `windows-rs`. What stays is the creation recipe of `DWriteTextRenderer.Build` (format, layout) and the two metric reads it
+//! makes. Text is UTF-16 (`str::encode_utf16`), enough for Vietnamese. Ellipsis trimming: `extras::set_character_ellipsis_trimming`.
 
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD,
@@ -25,7 +23,7 @@ pub fn create_factory() -> Result<IDWriteFactory, GfxError> {
 /// `factory.CreateTextFormat(family, None /* system collection */, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
 /// size_dip, locale)` with `weight = DWRITE_FONT_WEIGHT_BOLD (700)` when `bold`, else `DWRITE_FONT_WEIGHT_REGULAR (400)`.
 /// `family` and `locale` are converted to NUL-terminated UTF-16 for the call only. The caller has validated `size_dip`
-/// (finite, positive; `TextRenderer::create_layout` rejects the rest, W8-12i).
+/// (finite, positive; `TextRenderer::create_layout` rejects the rest).
 pub fn create_text_format(
     factory: &IDWriteFactory,
     family: &str,
@@ -57,7 +55,7 @@ pub fn create_text_format(
 }
 
 /// `factory.CreateTextLayout(text as UTF-16, format, max_width, UNBOUNDED)` (C# passes `key.Text`, its UTF-16 length,
-/// `key.MaxWidth`, `Unbounded`). `max_width` is already normalised (`DWriteTextRenderer.NormalizeWidth`, W8-12i).
+/// `key.MaxWidth`, `Unbounded`). `max_width` is already normalised (`DWriteTextRenderer.NormalizeWidth`).
 pub fn create_text_layout(
     factory: &IDWriteFactory,
     text: &str,

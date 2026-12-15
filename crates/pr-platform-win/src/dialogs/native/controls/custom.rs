@@ -1,8 +1,5 @@
-//! Port of `PhotoReview.Shell.Win32/Dialogs/Native/NativeControls.cs` lines 500-552 (baseline `d92d6aae`): `ProgressControl`, `TrackbarControl` and
-//! `ButtonStateControl`. Unit W8-18g. Contract: `contracts/W8-18g.md`. (The plan names this file `custom`.)
-//!
-//! Thin message wrappers for `msctls_progress32`, `msctls_trackbar32` and the check box / radio button state. The integer-only messages go through
-//! `basic::send_int` (W8-18f); no pointer crosses the boundary here.
+//! Port of `PhotoReview.Shell.Win32/Dialogs/Native/NativeControls.cs` lines 500-552: `ProgressControl`, `TrackbarControl`, `ButtonStateControl`.
+//! Thin message wrappers; the integer-only messages go through `basic::send_int` and no pointer crosses the boundary.
 use crate::win32::control_constants::{PBS_SMOOTH, TBS_AUTOTICKS};
 use crate::win32::dialog_native::WS_TABSTOP;
 use crate::win32::structs::Hwnd;
@@ -18,8 +15,7 @@ impl ProgressControl {
     /// C# `Scale`: the range is `0..=1000`; `set_fraction` takes `0.0..=1.0`.
     pub const SCALE: i32 = 1000;
 
-    /// C# `Configure(progress)`: `PBM_SETRANGE32(0, SCALE)`. No colour is set (the dark theme draws the bar; `PBM_SETBARCOLOR` draws a glaring 3-D frame on a
-    /// dark background, found in the GD2 screenshot).
+    /// C# `Configure(progress)`: `PBM_SETRANGE32(0, SCALE)`. No colour is set: `PBM_SETBARCOLOR` draws a glaring 3-D frame on the dark theme.
     pub fn configure(progress: Hwnd) {
         let _ = super::basic::send_int(
             progress,

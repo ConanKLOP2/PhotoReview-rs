@@ -1,6 +1,5 @@
-//! W9-E2: port of `PhotoReview.Shell.Win32/Dialogs/Native/ExternalEditorsDialog.cs` (408 lines, baseline `7eaee2a2`): the record `ExternalEditorsEdit` and the
-//! MODAL external editors manager opened from the Files settings page ("Manage editors..."). Contract: `contracts/W9-E2.md`. Same shape as
-//! `dialogs::action_profiles` (W8-18q): pure helpers, a `DialogContent` and a wrapper.
+//! Port of `PhotoReview.Shell.Win32/Dialogs/Native/ExternalEditorsDialog.cs` (408 lines): the record `ExternalEditorsEdit` and the MODAL external editors manager opened from the Files settings page ("Manage editors...").
+//! Same shape as `dialogs::action_profiles`: pure helpers, a `DialogContent` and a wrapper.
 
 use std::cell::RefCell;
 use std::fmt;

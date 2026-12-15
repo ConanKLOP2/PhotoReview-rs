@@ -1,10 +1,9 @@
 //! Port of `PhotoReview.Shell.Win32/Dialogs/SettingsUi/Pages/GeneralSettingsPage.cs` (305 lines, baseline `d92d6aae`): the "General" page (WPF `GeneralPage`): UI
 //! language (+ open folder / reload / export translation), image order, initial zoom, window mode, the manual update check, the Explorer menu integration.
-//! Unit W8-19g. Contract: `contracts/W8-19g.md`.
 //!
 //! Properties owned: `UiLanguage` (through `selected_language_code`), `ImageSortMode`, `InitialViewMode`, `InstanceMode`.
 //!
-//! The C# update check is `async` and posts back with `PostToUi`; here (D-W8B5-809) the page starts the presenter's `UpdateCheckJob` on a worker through a
+//! The C# update check is `async` and posts back with `PostToUi`; here the page starts the presenter's `UpdateCheckJob` on a worker through a
 //! [`BackgroundRunner`] and the answer returns as a `ContextUiAction` posted with `SettingsPageContext::ui_post()`.
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -40,7 +39,7 @@ pub const SORT_TAGS: [&str; 6] = [
 /// Answers `false` when the job could not be started (a thread spawn failure); the page then ends the check with an error line.
 pub type BackgroundRunner = Rc<dyn Fn(Box<dyn FnOnce() + Send + 'static>) -> bool>;
 
-/// Rust-only hardening (no C# counterpart, ADR D5 / P-321): the update answer is applied on the UI thread, but the presenter may be borrowed at that moment
+/// Rust-only hardening (no C# counterpart): the update answer is applied on the UI thread, but the presenter may be borrowed at that moment
 /// (a modal call of another page). The answer then waits `UPDATE_RESULT_RETRY_DELAY` and tries again, at most `UPDATE_RESULT_MAX_TRIES` times in all.
 pub const UPDATE_RESULT_RETRY_DELAY: Duration = Duration::from_millis(20);
 /// Total number of tries (the first one included) to apply an update answer before giving up.
@@ -335,7 +334,7 @@ impl SettingsPageView for GeneralSettingsPage {
                 self.start_update_check();
             }
         } else if id == self.ids.open_update_page {
-            // Review settings-ui L1 / D-W8B4I-1: take the re-validated URL under a short borrow, then call the OS (`open_url` may pump messages) after it
+            // Take the re-validated URL under a short borrow, then call the OS (`open_url` may pump messages) after it
             // is released. Result and failed-text are those of C# `OpenUpdatePage`.
             let mut url = None;
             with_field_context(|f| {

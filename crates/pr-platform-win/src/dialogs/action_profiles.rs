@@ -1,6 +1,5 @@
 //! Port of `PhotoReview.Shell.Win32/Dialogs/Native/ActionProfilesDialog.cs` (414 lines, baseline `d92d6aae`; the file also holds `IDialogWarningSink`,
-//! `TaskDialogWarningSink` and `FileFilterText`, which the Settings dialog, its Files page and the secondary window port use too, D-W8B5-503). Unit W8-18q.
-//! Contract: `contracts/W8-18q.md`.
+//! `TaskDialogWarningSink` and `FileFilterText`, which the Settings dialog, its Files page and the secondary window port use too).
 //!
 //! The Win32 view of `ActionProfilesPresenter` (Settings > Files > "Edit actions..."): a resizable MODAL dialog with the list of actions (owner-draw list box, the
 //! badge is the shortcut) and Add / Remove / Import / Export, the detail fields of the open action (name, shortcut, operation = Move / Copy / Recycle combo,
@@ -106,9 +105,7 @@ impl DialogWarningSink for TaskDialogWarningSink {
 pub struct FileFilterText;
 
 impl FileFilterText {
-    /// C# `Parse(text)`: `"Name|pattern|Name|pattern"` to a list of filters. `text.split('|')`; for `i = 0, 2, 4, ...` while `i + 1 < parts.len()`
-    /// one `FileDialogFilter { name: parts[i], pattern: parts[i + 1] }`; a trailing name without a pattern is dropped; `""` gives an empty list; empty names
-    /// and patterns are kept as they are (no trimming).
+    /// C# `Parse(text)`: `"Name|pattern|Name|pattern"` to a list of filters; a trailing name without a pattern is dropped, `""` gives an empty list, no trimming.
     pub fn parse(text: &str) -> Vec<FileDialogFilter> {
         text.split('|')
             .collect::<Vec<_>>()
@@ -123,16 +120,7 @@ impl FileFilterText {
 
 // ---- items, row text and layout (pure) -------------------------------------------------------------------------------------------------------
 
-/// C# `BuildItems()` (static), pure: the 18 controls in Tab order. `child = DIALOG_STYLE_CHILD`, `tab = WS_TABSTOP`, `text = child | SS_NOPREFIX`, `edit = child |
-/// tab | ES_AUTOHSCROLL`, in this order: Static `LIST_HEADER_ID` (`tr::action_profiles_list_header()`, `text`); ListBox `LIST_ID` (`""`, `child | tab |
-/// WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS`, ex `WS_EX_CLIENTEDGE`); Button `ADD_ID` (`action_profiles_add`),
-/// `REMOVE_ID` (`action_profiles_remove`), `IMPORT_ID` (`action_profiles_import`), `EXPORT_ID` (`action_profiles_export`), each `child | tab | BS_PUSHBUTTON`;
-/// Static `DETAILS_HEADER_ID` (`action_profiles_details_header`, `text`); Static `NAME_LABEL_ID` (`action_profiles_name_label`, `text`); Edit `NAME_ID` (`""`,
-/// `edit`, ex `WS_EX_CLIENTEDGE`); Static `SHORTCUT_LABEL_ID` (`action_profiles_shortcut_label`) and Edit `SHORTCUT_ID` (same pattern); Static
-/// `OPERATION_LABEL_ID` (`action_profiles_operation_label`); ComboBox `OPERATION_ID` (`""`, `child | ComboBoxControl::DEFAULT_STYLE`); Static
-/// `DESTINATION_LABEL_ID` (`action_profiles_destination_label`) and Edit `DESTINATION_ID` (`edit`, ex `WS_EX_CLIENTEDGE`); Button `CONFIRM_ID`
-/// (`action_profiles_confirm_label`, `child | tab | BS_AUTOCHECKBOX | BS_MULTILINE`); Button `CANCEL_ID` (`common_cancel`, `child | tab | BS_PUSHBUTTON`); Button
-/// `APPLY_ID` (`common_apply`, `child | tab | BS_DEFPUSHBUTTON`). Texts are the ambient language at the call.
+/// C# `BuildItems()` (static), pure: the 18 controls in Tab order (styles as in the C#); texts are the ambient language at the call.
 pub fn build_items() -> Vec<DialogItem> {
     use super::native::template::{DialogControlClass as C, DialogItem as I};
     use super::zoom_prompt::DIALOG_STYLE_CHILD as child;
@@ -220,7 +208,7 @@ pub fn build_items() -> Vec<DialogItem> {
 }
 
 /// C# `RowText(index)` / the in-range branch of `ListItemText(ListId, index)`, pure: `Some(ListItemText { text: action.name, badge: action.shortcut when it is not
-/// empty })` for `0 <= index < actions.len()`, else `None` (the caller then answers like the base class). Rust only (UI finding 102): the badge is the
+/// empty })` for `0 <= index < actions.len()`, else `None` (the caller then answers like the base class). Rust only: the badge is the
 /// key as a person reads it (`shortcut_box_label`), not the stored name.
 pub fn row_text_of(actions: &[ReviewAction], index: i32) -> Option<ListItemText> {
     let i = usize::try_from(index).ok()?;
@@ -275,18 +263,7 @@ pub fn minimum_client_size(m: &dyn DialogMeasure) -> (i32, i32) {
     )
 }
 
-/// C# `LayoutControls(clientWidth, clientHeight)` (lines 360 to 404): `m = margin`; `left = left_width`; `right_x = m + left + m`; `right_width = max(dx(60),
-/// client_width - right_x - m)`; `bh = field_height`; `bottom_top = client_height - m - bh`; the button row `[CANCEL_ID, APPLY_ID]` at `bottom_top` (right margin
-/// `m`, height `bh`); `content_bottom = bottom_top - dy(8)`. LEFT column: `y = m`; `header = measure_item_height(LIST_HEADER_ID, left)`, place it, `y += header +
-/// dy(4)`; `gap = dx(4)`; `half = (left - gap) / 2`; `row2 = content_bottom - bh`; `row1 = row2 - dy(4) - bh`; list `Place(LIST_ID, m, y, left, max(dy(30), row1 - dy(4) -
-/// y))`, `list_item_height = line_height + dy(5)`; Add `(m, row1, half, bh)`; Remove `(m + half + gap, row1, left - half - gap, bh)`; Import `(m, row2, half, bh)`;
-/// Export `(m + half + gap, row2, left - half - gap, bh)`. RIGHT column: `y = m`; details header `measure_item_height(DETAILS_HEADER_ID, right_width)`, place,
-/// `y += details + dy(8)`; `place_field(NAME_LABEL_ID, NAME_ID)`, then `SHORTCUT`; the operation: `combo_height = bh + 4 * (line_height + dy(2))`, `label =
-/// measure_item_height(OPERATION_LABEL_ID, right_width)`, `Place(OPERATION_LABEL_ID, right_x, y, right_width, label)`, `Place(OPERATION_ID, right_x, y + label +
-/// dy(2), right_width, combo_height)`, `y += label + dy(2) + bh + dy(8)` (the combo's drop-down list is taller than its closed box: only `bh` is reserved);
-/// `place_field(DESTINATION_LABEL_ID, DESTINATION_ID)`; the check box: `box = dx(14)`, `confirm = max(bh, measure_text_height(item_text(CONFIRM_ID), max(1,
-/// right_width - box - dx(4))))`, `Place(CONFIRM_ID, right_x, y + dy(2), right_width, confirm)`. `place_field(label, edit)`: `h = measure_item_height(label,
-/// right_width)`, `Place(label, right_x, y, right_width, h)`, `y += h + dy(2)`, `Place(edit, right_x, y, right_width, bh)`, `y += bh + dy(8)`.
+/// C# `LayoutControls(clientWidth, clientHeight)` (lines 360 to 404): the button row at the bottom, a left column (list header, list, Add / Remove / Import / Export) and a right column of detail fields, placed in the C# order.
 pub fn layout_plan(m: &dyn DialogMeasure, client_width: i32, client_height: i32) -> ActionProfilesLayoutPlan {
     let mrg = margin(m);
     let left = left_width(m, client_width);
@@ -438,7 +415,7 @@ pub fn apply_layout(dialog: &NativeDialog, plan: &ActionProfilesLayoutPlan) {
 }
 
 /// The `DialogContent` of the action profiles dialog. The presenter is in a `RefCell` borrowed ONLY for one presenter call; every control read happens BEFORE
-/// `borrow_mut` and every control write AFTER it (D-W8B4I-1, D-W8B5-504), and a modal warning or file dialog never runs under a borrow.
+/// `borrow_mut` and every control write AFTER it, and a modal warning or file dialog never runs under a borrow.
 pub struct ActionProfilesContent {
     presenter: RefCell<ActionProfilesPresenter>,
     files: Option<Rc<dyn ShellFileDialog>>,
@@ -519,7 +496,7 @@ impl ActionProfilesContent {
     }
 
     /// C# `CurrentFields()`: name, shortcut, `max(0, combo selected index)`, destination, check state, read from the controls. Rust only (UI
-    /// finding 102): the shortcut box holds the readable key name, mapped back with `shortcut_from_box_text`.
+    /// the shortcut box holds the readable key name, mapped back with `shortcut_from_box_text`.
     fn current_fields(&self, dialog: &NativeDialog) -> pr_app::presenters::action_profiles::ActionProfileForm {
         use pr_app::presenters::action_profiles::ActionProfileForm;
         ActionProfileForm {
@@ -552,7 +529,7 @@ impl ActionProfilesContent {
     }
 
     /// C# `OnSelectionChanged()`: `save_current`; the selected index maps to a `RowId` (`presenter.row_id`), `presenter.open(id)`; `None` returns without
-    /// touching the fields; `Some(form)` fills name, shortcut (as `shortcut_box_label`, UI finding 102), destination, the check box and the combo selection.
+    /// touching the fields; `Some(form)` fills name, shortcut (as `shortcut_box_label`), destination, the check box and the combo selection.
     fn on_selection_changed(&self, dialog: &NativeDialog) {
         self.save_current(dialog);
         let index = ListBoxControl::selected_index(dialog.item(LIST_ID));
@@ -624,11 +601,7 @@ impl ActionProfilesContent {
         ButtonStateControl::set_checked(dialog.item(CONFIRM_ID), false);
     }
 
-    /// C# `ImportActions()`: no file dialog -> nothing. `files.pick_open_file(dialog.hwnd(), tr::action_profiles_import(),
-    /// FileFilterText::parse(tr::dialog_file_filter_json_or_all()), None)`: `Ok(None)` or `Err(hr)` (logged with `AppLog`, then treated as a cancel,
-    /// D-W8B5-2) -> nothing; `Ok(Some(path))` -> `try_import(path)`: `Err(text)` -> `warnings.show_warning(hwnd, tr::dialog_import_actions_failed_title(), text)`;
-    /// `Ok(list)` -> when it brings a new network Move / Copy destination, `warnings.confirm` first (anything but "yes" keeps the current list; C# never
-    /// asked); then `presenter.replace_all(&list)`, `fill_list`, `select_index(0)`.
+    /// C# `ImportActions()`: no file dialog -> nothing. A cancelled or failed pick (`Err` is logged) does nothing; `try_import` errors show a warning; a list that brings a new network Move / Copy destination asks `warnings.confirm` first (anything but "yes" keeps the current list; C# never asked).
     fn import_actions(&self, dialog: &NativeDialog) {
         let Some(files) = &self.files else {
             return;
@@ -672,7 +645,7 @@ impl ActionProfilesContent {
         }
     }
 
-    /// P-XX (ui b3 #17): a file dialog that could not even open is logged (as before) AND shown with the failed-import / failed-export title and the
+    /// A file dialog that could not even open is logged (as before) AND shown with the failed-import / failed-export title and the
     /// error text; C# only logged, so the click looked like it did nothing. A cancelled dialog is still silent.
     fn report_file_dialog_failure(
         &self,
@@ -684,9 +657,7 @@ impl ActionProfilesContent {
         self.warnings.show_warning(dialog.hwnd(), title, &error.to_string());
     }
 
-    /// C# `ExportActions()`: `save_current` FIRST (even without a file dialog); no file dialog -> nothing. `files.pick_save_file(hwnd, tr::action_profiles_export(),
-    /// FileFilterText::parse(tr::dialog_file_filter_json()), Some("json"), Some("photoreview-actions.json"), None)`; cancel or `Err` -> nothing; `try_export(path,
-    /// actions)` returning `Some(text)` -> `show_warning(hwnd, tr::dialog_export_actions_failed_title(), text)`.
+    /// C# `ExportActions()`: `save_current` FIRST (even without a file dialog); no file dialog -> nothing; cancel or `Err` -> nothing; a `try_export` error shows a warning.
     fn export_actions(&self, dialog: &NativeDialog) {
         self.save_current(dialog);
         let Some(files) = &self.files else {
@@ -823,7 +794,7 @@ impl DialogContent for ActionProfilesContent {
             return false;
         };
         if !result.accepted {
-            // P-XX (ui b3 #16): name the first refused action and select its row after the box closes (C# showed the generic text only).
+            // Name the first refused action and select its row after the box closes (C# showed the generic text only).
             let message = hint
                 .as_ref()
                 .map_or_else(|| result.message.clone().unwrap_or_default(), |h| h.message.clone());

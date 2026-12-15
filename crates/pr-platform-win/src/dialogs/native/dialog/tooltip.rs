@@ -1,13 +1,6 @@
-//! Port of `NativeDialog.cs` lines 819 to 972 (`SetTooltip`, `SetItemTooltips`, `EnsureTooltip`, `AddTool`, `TooltipToolCount`, `ItemTooltipText`, `ProvideTipText`,
-//! `EnsureTipBuffer`, `ItemTipSubclassProc`, `OnItemTipMouseMove`), baseline `d92d6aae`. Unit W8-18j. Contract: `contracts/W8-18j.md`.
-//!
-//! One tooltip window per dialog, created on first use, without a visual style so the dark colours apply. A fixed-text tool (`set_tooltip`) hands the text to the
-//! control; a per-row tool (`set_item_tooltips`) is ONE tool for a whole list box whose text is asked for with `TTN_GETDISPINFO` (`provide_tip_text` answers from
-//! the row under the cursor), and the list box is subclassed so the tip pops again when the cursor moves to another row.
-//!
-//! `unsafe` here: the `TTTOOLINFOW` and `NMTTDISPINFOW` structures, the text buffer whose pointer the tooltip keeps until the next request, and the subclass
-//! procedure. Layout asserts: `TTTOOLINFOW` `cbSize` is `TTTOOLINFOW_V2_SIZE` (64, the C# `ToolInfoSize`, even though the SDK struct is 72 bytes on x64);
-//! `NMTTDISPINFOW.lpszText` is at offset 24 (D-W8B5-212).
+//! Port of `NativeDialog.cs` lines 819-972 (`SetTooltip`, `SetItemTooltips`, `EnsureTooltip`, `AddTool`, `TooltipToolCount`, `ItemTooltipText`, `ProvideTipText`, `EnsureTipBuffer`, `ItemTipSubclassProc`, `OnItemTipMouseMove`).
+//! One tooltip window per dialog, without a visual style so the dark colours apply; `set_item_tooltips` is ONE tool for a whole list box answered via `TTN_GETDISPINFO`, and the list box is subclassed so the tip re-pops per row.
+//! `unsafe`: `TTTOOLINFOW` / `NMTTDISPINFOW`, the text buffer the tooltip keeps, the subclass procedure. `cbSize` is `TTTOOLINFOW_V2_SIZE` (64, the C# `ToolInfoSize`); `NMTTDISPINFOW.lpszText` is at offset 24.
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
@@ -282,7 +275,7 @@ impl NativeDialog {
     }
 }
 
-/// C# `ItemTipSubclassProc` (lines 938 to 959), installed by `set_item_tooltips`. Under `pending_panic::guarded` (D-W8B5-207). `WM_MOUSEMOVE` with a live dialog
+/// C# `ItemTipSubclassProc` (lines 938 to 959), installed by `set_item_tooltips`. Under `pending_panic::guarded`. `WM_MOUSEMOVE` with a live dialog
 /// from `ref_data` -> `on_item_tip_mouse_move(hwnd, x, y)` with `x = shell_input::native::signed_low_word(lparam)`, `y = signed_high_word(lparam)` (signed words:
 /// a cursor left of the control is negative); `WM_NCDESTROY` -> `remove_window_subclass(hwnd, item_tip_subclass_proc, id)`; always ends with `def_subclass_proc`.
 ///

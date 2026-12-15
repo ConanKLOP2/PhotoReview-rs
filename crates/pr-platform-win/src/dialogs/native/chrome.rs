@@ -1,9 +1,9 @@
-//! Port of `PhotoReview.Shell.Win32/Dialogs/Native/NativeDialogChrome.cs` (156 lines, baseline `d92d6aae`). Unit W8-18d. Contract: `contracts/W8-18d.md`.
+//! Port of `PhotoReview.Shell.Win32/Dialogs/Native/NativeDialogChrome.cs` (156 lines, baseline `d92d6aae`).
 //!
 //! The dark look of the native dialogs, independent of the system theme: the title bar (`DWMWA_USE_IMMERSIVE_DARK_MODE`, through
 //! `host::main_window::windowing::apply_title_bar`), every control loses its visual style (`SetWindowTheme("", "")` = classic look) and is then hand-painted with
-//! the `Dark.*` palette by the chrome painter (W8-18l..18n). The dialog background, static text and edit boxes are coloured by the `WM_CTLCOLOR*` answers of the
-//! dialog itself (W8-18h..18k). Never fails: a missing function leaves the classic look.
+//! the `Dark.*` palette by the chrome painter. The dialog background, static text and edit boxes are coloured by the `WM_CTLCOLOR*` answers of the
+//! dialog itself. Never fails: a missing function leaves the classic look.
 //!
 //! Rust-only difference (PARITY `X-dialogs-scrollbar-theme`, ADR-D-2026-12-07-dialog-scroll-bar-theme): the controls that own a scroll bar (and the drop-down list
 //! of a combo box) are NOT left classic: they get the documented-name theme of [`scroll_theme_for`] (`DarkMode_Explorer` for the dark themes, `Explorer` for iOS
@@ -13,7 +13,7 @@
 //!
 //! Three C# items: `INativeDialogChrome` (trait `NativeDialogChrome`), `DialogColors` (COLORREFs of the dark palette) and `DarkDialogChrome`.
 //!
-//! Seams (D-W8B5-202): the C# `DarkDialogChrome` calls the static `NativeDialogChromePainter` and three OS helpers. Rust cannot name the painter (W8-18l, a later
+//! Seams: the C# `DarkDialogChrome` calls the static `NativeDialogChromePainter` and three OS helpers. Rust cannot name the painter (a later
 //! unit that depends on this one), so the painter is the trait `ChromePainter`, implemented by the painter group; the OS helpers are the trait `ChromeOs`
 //! (precedent: `host::message_loop::LoopOs`), so the whole decision logic is tested without a window.
 use std::fmt;
@@ -93,7 +93,7 @@ impl DialogColors {
 
     /// C# `FromKey(key)` with the C# `KeyNotFoundException` turned into `None` (as `overlay::palette::get`): the colour of a `Dark.*` key as a `COLORREF`.
     ///
-    /// Divergence from C# (P-XX, accessibility): while a Windows high-contrast theme is on, the answer is the user's system colour for the role of the key
+    /// Divergence from C# (accessibility): while a Windows high-contrast theme is on, the answer is the user's system colour for the role of the key
     /// (see [`system_color_index`]) instead of the fixed dark value. The key must still exist in the palette.
     pub fn from_key(key: &str) -> Option<u32> {
         if crate::win32::high_contrast::is_high_contrast() {
@@ -154,7 +154,7 @@ pub fn system_color_index(key: &str) -> i32 {
     }
 }
 
-/// The painter of the hand-drawn controls (C# static `NativeDialogChromePainter`, W8-18l..18n). Implemented by the painter group; the chrome only decides WHICH
+/// The painter of the hand-drawn controls (C# static `NativeDialogChromePainter`). Implemented by the painter group; the chrome only decides WHICH
 /// controls get it.
 pub trait ChromePainter {
     /// C# `AttachDialog(dialog)`: subclass the dialog so the custom draw of its list views is corrected (idempotent). `false` when it could not be attached.
@@ -272,7 +272,7 @@ unsafe extern "system" fn keep_body_proc(
 }
 
 /// The drop-down list window of a combo box (`GetComboBoxInfo`, field `hwndList`), `0` for `combo == 0` or when the call fails. The single implementation:
-/// `ComboBoxControl::list_window` (W8-18f) forwards here.
+/// `ComboBoxControl::list_window` forwards here.
 pub fn combo_list_window(combo: Hwnd) -> Hwnd {
     if combo == 0 {
         return 0;

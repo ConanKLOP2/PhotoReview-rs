@@ -1,5 +1,5 @@
 //! Test helper (feature `test-support`): reads the Win32 resources of a built exe WITHOUT running it, the Rust twin of the `ReadEmbeddedManifest` helper of the C# `ShellAssemblyTests`
-//! (`LoadLibraryEx(.., LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE)`, `FindResource`, `LoadResource`, `SizeofResource`). Unit W8-20a. Contract: `contracts/W8-20a.md`.
+//! (`LoadLibraryEx(.., LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE)`, `FindResource`, `LoadResource`, `SizeofResource`).
 //!
 //! Not part of the production exe; `pr-shell`'s `tests/exe_resources.rs` uses it on `env!("CARGO_BIN_EXE_PhotoReviewRs")`. All `unsafe` of the exe checks is here (AGENTS.md).
 use std::os::windows::ffi::OsStrExt;

@@ -1,9 +1,5 @@
-//! Port of `NativeDialog.cs` lines 1030 to 1053 (`DpiFor`, `ApplyFonts`), 1076 to 1145 (`DeleteIfSet`, `CreateFonts`, `MeasureUnits`, `Dx`, `Dy`,
-//! `LineHeight`) and 1433 to 1458 (`OnDpiChanged`) plus the `WM_DPICHANGED` case of `HandleMessage` (lines 635 to 637), baseline `d92d6aae`. Unit W8-18i. Contract: `contracts/W8-18i.md`.
-//!
-//! Per-monitor DPI: the dialog fonts come from `SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS)` at the dialog's DPI, the dialog-unit size is measured from
-//! the body font (4 dlu = one average character, 8 dlu = one line), and a `WM_DPICHANGED` recreates the fonts and runs the layout again. The system never
-//! scales the dialog for us.
+//! Port of `NativeDialog.cs` lines 1030-1053, 1076-1145, 1433-1458 and the `WM_DPICHANGED` case (635-637): `DpiFor`, `ApplyFonts`, `CreateFonts`, `MeasureUnits`, `Dx`, `Dy`, `LineHeight`, `OnDpiChanged`.
+//! Per-monitor DPI: fonts come from `SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS)`, dialog units from the body font (4 dlu = one average character, 8 dlu = one line); `WM_DPICHANGED` recreates the fonts and lays out again.
 use std::cell::Cell;
 use std::collections::HashSet;
 
@@ -94,7 +90,7 @@ pub fn fallback_log_font(dpi: u32) -> windows::Win32::Graphics::Gdi::LOGFONTW {
     font
 }
 
-/// The fonts a dialog holds after `apply_fonts` and the previous ones to delete (pure; P-67 b).
+/// The fonts a dialog holds after `apply_fonts` and the previous ones to delete (pure).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FontSwap {
     pub font: Hgdi,
@@ -103,7 +99,7 @@ pub struct FontSwap {
     pub delete_old_header: bool,
 }
 
-/// Decides the result of `apply_fonts` (pure). DIVERGENCE DV (P-67, owner-confirmed, L4): the C# `ApplyFonts` assigns the new handles and deletes the old ones even
+/// Decides the result of `apply_fonts` (pure). DIVERGENCE (owner-confirmed): the C# `ApplyFonts` assigns the new handles and deletes the old ones even
 /// when `CreateFonts` returned `0` (GDI exhausted), leaving the dialog without a font. Here a `0` result keeps the previous handle (and does not delete it), body
 /// and header independently. A header that was not asked for (`want_header == false`) is dropped and the old one deleted, as before.
 pub fn plan_font_swap(
@@ -183,7 +179,7 @@ impl NativeDialog {
 
     /// C# `ApplyFonts()` (lines 1037 to 1053): recreates the fonts for `metrics.dpi`, gives the body font to the dialog (`WM_SETFONT`) and to every registered
     /// child, except the controls of `content.header_control_ids()`, which get the header font when it exists; THEN deletes the previous fonts (a font in use is
-    /// never deleted); then `measure_units()`. DIVERGENCE DV (P-67, L4): when `create_fonts` returns `0` the previous font is kept instead of deleted (`plan_font_swap`).
+    /// never deleted); then `measure_units()`. DIVERGENCE: when `create_fonts` returns `0` the previous font is kept instead of deleted (`plan_font_swap`).
     pub(super) fn apply_fonts(&self) {
         let old_font = self.inner.metrics.font.get();
         let old_header = self.inner.metrics.header_font.get();
@@ -279,7 +275,7 @@ impl NativeDialog {
 mod font_swap_tests {
     use super::{FontSwap, plan_font_swap};
 
-    // P-67 (b), L4: a failed body font creation keeps the old font and does not delete it (the C# would delete it and leave the dialog fontless).
+    // a failed body font creation keeps the old font and does not delete it (the C# would delete it and leave the dialog fontless).
     #[test]
     fn failed_body_font_keeps_the_old_one() {
         let swap = plan_font_swap(10, 0, 0, 0, false);

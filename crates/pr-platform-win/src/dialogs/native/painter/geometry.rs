@@ -1,9 +1,8 @@
 //! Port of `NativeDialogChromePainter.cs` lines 1-333 and the pure helpers around them (baseline `d92d6aae`): the classification of a control, the predicates that
-//! decide which messages the hand painter reacts to, the colour table of the painter, the scale helper and the list view custom-draw correction. Unit W8-18l.
-//! Contract: `contracts/W8-18l.md`.
+//! decide which messages the hand painter reacts to, the colour table of the painter, the scale helper and the list view custom-draw correction.
 //!
-//! Pure except [`kind_for`] (reads the window style) and nothing here calls GDI. The drawing is `painter::controls` (W8-18m) and `painter::{widgets, frame}`
-//! (W8-18n); the window procedures and the attach/detach are `painter::mod` (also W8-18l).
+//! Pure except [`kind_for`] (reads the window style) and nothing here calls GDI. The drawing is `painter::controls` and `painter::{widgets, frame}`;
+//! the window procedures and the attach/detach are `painter::mod`.
 
 use crate::dialogs::native::chrome::DialogColors;
 use crate::dialogs::native::template::DialogControlClass;

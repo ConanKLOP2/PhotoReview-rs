@@ -1,7 +1,6 @@
 //! Port of `PhotoReview.Platform.Windows/Explorer/ExplorerWindowSelector.cs` (C# baseline d92d6aae).
 //!
-//! Selection policy is independent of live COM. The caller adapts the W6-01a window and lazy enumeration
-//! abstractions to [`ExplorerSelectionWindow`], which lets this module's tests use deterministic fakes.
+//! Selection policy is independent of live COM; tests use deterministic fakes through [`ExplorerSelectionWindow`].
 
 use std::error::Error;
 use std::fmt;

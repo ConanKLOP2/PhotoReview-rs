@@ -1,8 +1,8 @@
 //! Port of `SettingsDialog.cs` lines 745 to 776 (`OnCommand`), 795 to 813 (`OnOk`, `TrySaveAll`) and 834 to 907 (`ResetActivePage`, `ExportSettings`, `ImportSettings`,
-//! `ImportSettingsFrom`, `Warn`), baseline `d92d6aae`. Unit W8-19l. Contract: `contracts/W8-19l.md`.
+//! `ImportSettingsFrom`, `Warn`).
 //!
 //! Save / Apply / Defaults / Reset page / Import / Export and the dispatch of `WM_COMMAND`. The decision "what a save result means for the user" is `validate::plan_for`;
-//! this file runs it. No `RefCell` borrow (presenter, page, builder) is held across `warn`, the file dialogs or a page call (D-W8B5-904, D-W8B5-906).
+//! this file runs it. No `RefCell` borrow (presenter, page, builder) is held across `warn`, the file dialogs or a page call.
 
 use std::path::Path;
 
@@ -55,8 +55,8 @@ impl SettingsContent {
     /// C# `OnCommand(id, notification)`: `classify_command`; `NavSelection` -> `on_nav_selection_changed`; `Apply` -> `try_save_all`; `Defaults` ->
     /// `load_all(presenter.borrow_mut().apply_defaults())` (the state is a LOCAL before `load_all` so the presenter borrow ended); `ResetPage` -> `reset_active_page`; `Export` ->
     /// `export_settings`; `Import` -> `import_settings`; each returns `true`. `Other`: `loading` -> `true` (the notification was caused by loading values); else
-    /// `nav::page_of(id)` in range -> `page.try_borrow_mut()`: `Ok` -> `page.on_command(id, notification as u32)` (its answer); `Err` (the page is running: an echo of its own write,
-    /// D-W8B5-805) -> `true`; out of range -> `false`.
+    /// `nav::page_of(id)` in range -> `page.try_borrow_mut()`: `Ok` -> `page.on_command(id, notification as u32)` (its answer); `Err` (the page is running: an echo of its own write)
+    /// -> `true`; out of range -> `false`.
     pub(super) fn handle_command(&self, dialog: &NativeDialog, id: i32, notification: i32) -> bool {
         match classify_command(id, notification) {
             FrameCommand::NavSelection => self.on_nav_selection_changed(dialog),
@@ -130,7 +130,7 @@ impl SettingsContent {
 
     /// C# `ExportSettings()` (lines 856 to 874): `options.files` is `None` -> nothing. `path = files.pick_save_file(dialog.hwnd(), tr::dialog_export_settings_title(),
     /// FileFilterText::parse(tr::dialog_file_filter_json()), Some("json"), Some("PhotoReview-settings.json"), Some(settings_file_dialog_directory))`; `Ok(None)` or `Err(_)` (a failed
-    /// dialog is treated as a cancelled one, D-W8B5-906) -> nothing; `Ok(Some(path))` -> `presenter.borrow().export_settings_to(path, ctx)`; `Some(error)` ->
+    /// dialog is treated as a cancelled one) -> nothing; `Ok(Some(path))` -> `presenter.borrow().export_settings_to(path, ctx)`; `Some(error)` ->
     /// `warn(tr::dialog_settings_invalid_title(), error)`.
     pub(super) fn export_settings(&self, dialog: &NativeDialog) {
         let Some(files) = self.options.files.clone() else {
@@ -148,7 +148,7 @@ impl SettingsContent {
         ) else {
             return;
         };
-        // P-XX (ui b3 #11): the file holds what the form shows now, not the last applied copy; a refused field is reported and nothing is written.
+        // The file holds what the form shows now, not the last applied copy; a refused field is reported and nothing is written.
         let state = self.collect_all();
         let error = with_field_context(|ctx| {
             self.presenter
@@ -181,7 +181,7 @@ impl SettingsContent {
     /// C# `ImportSettingsFrom(path)` (lines 894 to 905): the presenter reads the file once (`begin_settings_import`); when it adds or changes external editors or
     /// network destinations the user is asked first (`warnings.confirm`, no borrow held; anything but "yes" cancels the import and leaves dialog and values
     /// untouched; C# never asked). Then `finish_settings_import(pending, true, refresh, ctx)` where `refresh` only RECORDS `p.load_fields()` and returns
-    /// `Ok(())` (D-W8B5-906: the pages call `context.presenter().borrow()` while loading, which would panic inside the presenter's `&mut self` call); AFTER the call, the
+    /// `Ok(())` (the pages call `context.presenter().borrow()` while loading, which would panic inside the presenter's `&mut self` call); AFTER the call, the
     /// last recorded state (if any) goes through `load_all` (the failure arm of the presenter refreshes twice; only the last state matters). Then `result.error` ->
     /// `warn(tr::dialog_settings_invalid_title(), error)`; else `result.repairs_notice` -> `warn(tr::dialog_import_settings_title(), notice)`.
     pub fn import_settings_from(&self, dialog: &NativeDialog, path: &Path) {

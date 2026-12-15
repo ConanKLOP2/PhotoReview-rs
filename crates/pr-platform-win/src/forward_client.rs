@@ -547,7 +547,7 @@ mod native {
 #[cfg(windows)]
 pub use native::WindowsForwardTransport;
 
-/// Test seam (P-459, behaviour-neutral): the user SID bytes of the current process token, to check `sid_bytes` and `process_user_sid` return real SIDs.
+/// Test seam: the user SID bytes of the current process token, to check `sid_bytes` and `process_user_sid` return real SIDs.
 #[doc(hidden)]
 #[cfg(windows)]
 #[allow(dead_code)] // Used by `tests/forward_native_j_killers.rs`; test targets that include this source do not call it.

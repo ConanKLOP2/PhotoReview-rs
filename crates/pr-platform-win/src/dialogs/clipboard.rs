@@ -1,7 +1,7 @@
-//! Port of `PhotoReview.Shell.Win32/Dialogs/Win32ClipboardService.cs` (116 lines, baseline `d92d6aae`). Unit W8-18c. Contract: `contracts/W8-18c.md`.
+//! Port of `PhotoReview.Shell.Win32/Dialogs/Win32ClipboardService.cs` (116 lines, baseline `d92d6aae`).
 //! The WPF `WpfClipboardService` (23 lines) is retired.
 //!
-//! `pr_app::services::contracts::ClipboardService` for the Win32 shell (WP-19a): writes text with `OpenClipboard` / `SetClipboardData(CF_UNICODETEXT)`. When another
+//! `pr_app::services::contracts::ClipboardService` for the Win32 shell: writes text with `OpenClipboard` / `SetClipboardData(CF_UNICODETEXT)`. When another
 //! process holds the clipboard it retries 5 times, 20 ms apart (like the WPF `SetDataObject(copy: true)`); still busy is `false`, never a panic. UI thread only.
 use pr_app::services::contracts::ClipboardService;
 
@@ -18,7 +18,7 @@ pub const ATTEMPTS: u32 = 5;
 pub const RETRY_DELAY_MILLISECONDS: u32 = 20;
 
 /// The UTF-16 block `NativeClipboardApi::set_unicode_text` copies into the `HGLOBAL`: the code units of `text` (an embedded NUL is kept; a surrogate pair is two
-/// units) followed by ONE terminating `0`. New in Rust so the UTF-16 rules (trap T3) are tested without touching the clipboard.
+/// units) followed by ONE terminating `0`. New in Rust so the UTF-16 rules are tested without touching the clipboard.
 pub fn utf16_block(text: &str) -> Vec<u16> {
     let mut block: Vec<u16> = text.encode_utf16().collect();
     block.push(0);

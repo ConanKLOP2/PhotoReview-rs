@@ -1,8 +1,7 @@
 //! Port of `NativeDialogChromePainter.cs` lines 659-897 (baseline `d92d6aae`): the check box, radio button, combo box (closed part), progress bar and trackbar.
-//! Unit W8-18n. Contract: `contracts/W8-18n.md`.
 //!
 //! Each drawing has a pure layout function (data in, data out, tested without a window) and a GDI function that reads the control, calls it and draws the result
-//! with the helpers of `painter::controls`. The plan names this file `title_bar`; the C# painter has no title bar code (D-W8B5-401).
+//! with the helpers of `painter::controls`. The plan names this file `title_bar`; the C# painter has no title bar code.
 
 use super::controls::{draw_text, fill, frame, text_height, text_width, ui_state, window_text};
 use super::frame::border_thickness_of;
@@ -28,7 +27,7 @@ use crate::win32::dialog_native::{DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, D
 use crate::win32::messages::GWL_STYLE;
 use crate::win32::structs::{Hdc, Hgdi, Hwnd, Point, Rect};
 
-// ---- guards (trap T1: every pen, brush and selected object is restored and deleted on every path) ------------------------------------------------------------
+// ---- guards (every pen, brush and selected object is restored and deleted on every path) ------------------------------------------------------------
 
 /// Deletes a GDI object when dropped; `0` is ignored.
 struct Owned(Hgdi);
@@ -136,14 +135,7 @@ pub struct CheckLayout {
     pub focus_rect: Option<Rect>,
 }
 
-/// The pure part of `DrawCheckOrRadio` (lines 659-749). `box = S(13)`; `box_left = left_text ? width - box : 0`; `box_top = multiline ? max(0, (text_height - box)
-/// / 2) : max(0, (height - box) / 2)` (truncating division). `border_key`: `!enabled` -> `Dark.TextFaint`; `checked` -> `Dark.Accent`; `hot` -> `Dark.TextMuted`;
-/// else `Dark.BorderStrong`. `fill_key` and `dot` as the field docs. Check mark points: `(box_left + round(box * 0.22), box_top + round(box * 0.52))`, `(box_left +
-/// round(box * 0.42), box_top + round(box * 0.72))`, `(box_left + round(box * 0.80), box_top + round(box * 0.28))`, `round` = `f64::round_ties_even`. `gap =
-/// S(6)`; `text_rect = left_text ? { 0, 0, max(0, box_left - gap), height } : { box + gap, 0, width, height }`; `text_flags = multiline ? DT_WORDBREAK :
-/// DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS`, `| DT_HIDEPREFIX` when `hide_accel`. Focus rectangle: `shown = min(text_rect.right - text_rect.left, text_width)`;
-/// `text_top = multiline ? 0 : max(0, (height - text_height) / 2)`; `{ left: text_rect.left - 1, top: max(0, text_top - 1), right: min(width, text_rect.left +
-/// shown + 2), bottom: min(height, text_top + text_height + 1) }`.
+/// The pure part of `DrawCheckOrRadio` (lines 659-749): box, mark points, text rectangle and focus rectangle from the inputs; every `round` is `f64::round_ties_even`.
 pub fn check_layout(input: CheckInput) -> CheckLayout {
     let CheckInput {
         width,
@@ -259,9 +251,7 @@ pub fn check_layout(input: CheckInput) -> CheckLayout {
     }
 }
 
-/// C# `DrawCheckOrRadio(hwnd, hdc, width, height, scale, radio, hot)`: decode, [`check_layout`], then GDI. Radio: a 1 px pen of `border_key` and a brush of
-/// `fill_key`, `ellipse(box)`, restored and deleted; the dot as a filled ellipse (pen and brush of the dot key) inset by `inset`. Check box: `fill` the box with
-/// `fill_key`, `frame` it with `border_key`, the mark as `polyline` with a pen of the mark width. Then the text and the focus rectangle.
+/// C# `DrawCheckOrRadio(hwnd, hdc, width, height, scale, radio, hot)`: decode, [`check_layout`], then GDI (circle and dot, or box and mark), the text and the focus rectangle.
 pub(super) fn draw_check_or_radio(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32, scale: f64, radio: bool, hot: bool) {
     let style = get_window_long_ptr(hwnd, GWL_STYLE) as u32;
     let enabled = is_window_enabled(hwnd);
@@ -447,8 +437,7 @@ pub fn combo_layout(input: ComboInput, scale: f64) -> ComboLayout {
     }
 }
 
-/// C# `DrawComboBox(hwnd, hdc, width, height, scale, hot)`: fill the whole client with `Dark.Input`, `frame` it with `border_key`; when `CB_GETCURSEL >= 0` draw the
-/// text `ComboBoxControl::text_at(hwnd, index)` in `text_rect`; the chevron as a `polyline` with a pen of `arrow_pen_width` and `arrow_key`; the focus rectangle.
+/// C# `DrawComboBox(hwnd, hdc, width, height, scale, hot)`: input fill, frame, text of the current item, chevron, focus rectangle.
 pub(super) fn draw_combo_box(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32, scale: f64, hot: bool) {
     let enabled = is_window_enabled(hwnd);
     let focused = get_focus() == hwnd;
@@ -494,9 +483,7 @@ pub(super) fn draw_combo_box(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32, scal
 
 // ---- progress -----------------------------------------------------------------------------------------------------------------------------------------------------
 
-/// The pure part of the fill of `DrawProgress` (lines 829-834): `None` when `high <= low`; else `fraction = clamp((position - low) as f64 / (high - low) as f64,
-/// 0.0, 1.0)` (the subtractions wrap like the C# unchecked `int`; the clamp is `f64::clamp(0.0, 1.0)`: constant ordered bounds, it cannot panic) and the width in pixels
-/// `round_ties_even(width.wrapping_sub(inset.wrapping_mul(2)) as f64 * fraction) as i32` (saturating cast; every argument may be an `i32` extreme).
+/// The pure part of the fill of `DrawProgress` (lines 829-834): `None` when `high <= low`; else the clamped fraction of the inner width. The subtractions wrap like the C# unchecked `int`; the result is a saturating cast.
 pub fn progress_fill_width(width: i32, inset: i32, low: i32, high: i32, position: i32) -> Option<i32> {
     if high <= low {
         return None;
@@ -508,10 +495,7 @@ pub fn progress_fill_width(width: i32, inset: i32, low: i32, high: i32, position
     ))
 }
 
-/// C# `DrawProgress(hwnd, hdc, width, height)` (lines 816-835): fill with `Dark.Surface`; `framed = frame::border_thickness_of(hwnd).0 > 0` (the outer border is
-/// painted at `WM_NCPAINT`); `inset = framed ? 0 : 1`; when not framed `frame` the client with `Dark.BorderStrong`; `low = PBM_GETRANGE(wParam 1)`, `high =
-/// PBM_GETRANGE(wParam 0)`, `position = PBM_GETPOS`; when `progress_fill_width` is `Some(fill)`: `fill` the rectangle `(inset, inset, inset + fill, height -
-/// inset)` with `Dark.Accent`.
+/// C# `DrawProgress(hwnd, hdc, width, height)` (lines 816-835): surface fill, a frame when the outer border is not painted at `WM_NCPAINT`, then the accent fill from `progress_fill_width`.
 pub(super) fn draw_progress(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32) {
     let look = Look::active();
     if look.is_ios() {
@@ -609,10 +593,7 @@ pub struct TrackbarLayout {
     pub thumb_border_key: &'static str,
 }
 
-/// The pure part of `DrawTrackbar` (lines 837-890). `thickness = S(4)`; `mid = (channel.top + channel.bottom) / 2`; `line_top = mid - thickness / 2`; channel
-/// rectangle `(channel.left, line_top, channel.right, line_top + thickness)`; `thumb_center = (thumb.left + thumb.right) / 2`; filled rectangle `(channel.left,
-/// line_top, clamp(thumb_center, channel.left, channel.right), line_top + thickness)` where the clamp is `max(left).min(right)` (never `clamp`: it panics when
-/// `left > right`). Ticks: see [`tick_xs`]; each tick is `(x, top, x + 1, bottom)` with `top = thumb.bottom + S(1)` and `bottom = min(height, top + S(4))`.
+/// The pure part of `DrawTrackbar` (lines 837-890): channel, filled part and ticks from the thumb and channel rectangles. The clamp is `max(left).min(right)`, never `clamp` (it panics when `left > right`).
 pub fn trackbar_layout(input: &TrackbarInput) -> TrackbarLayout {
     let thickness = scaled(input.scale, 4);
     let channel = input.channel;
@@ -683,11 +664,7 @@ pub fn trackbar_layout(input: &TrackbarInput) -> TrackbarLayout {
     }
 }
 
-/// The x positions of the tick marks (C# lines 854-884), empty unless `!no_ticks && count >= 2 && max > min`. `span = max(1, channel_right - channel_left - 1)`;
-/// `min_gap = S(6)`; `step = max(1, ceil(min_gap as f64 / max(0.01, span as f64 / (count - 1) as f64)) as i32)`; for `i` in `0, step, 2 * step, .. < count`: `value =
-/// auto ? min + round_ties_even(i as f64 * (max - min) as f64 / (count - 1) as f64) as i32 : i == 0 ? min : i == count - 1 ? max : inner.get(i - 1) or min`;
-/// `x = channel_left + round_ties_even((value - min) as f64 * span as f64 / (max - min) as f64) as i32`. After the loop, when `(count - 1) % step != 0`, one more
-/// tick at `channel_left + span` (the last tick is always drawn). The subtractions wrap like the C# unchecked `int`. Total: an `inner` shorter than needed gives `min`.
+/// The x positions of the tick marks (C# lines 854-884), empty unless `!no_ticks && count >= 2 && max > min`; the last tick is always drawn. The subtractions wrap like the C# unchecked `int`. Total: an `inner` shorter than needed gives `min`.
 #[allow(clippy::too_many_arguments)] // mirrors the C# loop inputs 1:1; every argument is a value read from the control
 pub fn tick_xs(
     channel_left: i32,
@@ -733,10 +710,7 @@ pub fn tick_xs(
     xs
 }
 
-/// C# `DrawTrackbar(hwnd, hdc, width, height, scale, hot)`: reads `TBM_GETCHANNELRECT` and `TBM_GETTHUMBRECT` (a pointer to a local `RECT`, SAFETY comment),
-/// the style, `TBM_GETNUMTICS`, `TBM_GETRANGEMIN/MAX`, and for non-auto ticks `TBM_GETPTICS` (a pointer to `count - 2` `i32` owned by the control: copied at once,
-/// `None` for a null pointer, SAFETY comment); `trackbar_layout`; fills the three rectangles, the ticks, the thumb; `frame` of the thumb with `thumb_border_key`;
-/// the focus rectangle `(0, 0, width, height)` with `draw_focus_rect` when `get_focus() == hwnd && !ui_state.hide_focus`.
+/// C# `DrawTrackbar(hwnd, hdc, width, height, scale, hot)`: reads the channel, thumb, style and tick data from the control (SAFETY comments below), then fills the channel, ticks and thumb and draws the focus rectangle.
 pub(super) fn draw_trackbar(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32, scale: f64, hot: bool) {
     let enabled = is_window_enabled(hwnd);
     let style = get_window_long_ptr(hwnd, GWL_STYLE) as u32;
@@ -859,7 +833,7 @@ pub(super) fn draw_trackbar(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32, scale
     }
 }
 
-/// The text of item `index` of a combo box: the same as `ComboBoxControl::text_at` (W8-18f) — `CB_GETLBTEXTLEN` (`<= 0` gives `""`), then `CB_GETLBTEXT` into a
+/// The text of item `index` of a combo box: the same as `ComboBoxControl::text_at` — `CB_GETLBTEXTLEN` (`<= 0` gives `""`), then `CB_GETLBTEXT` into a
 /// buffer of `length + 1` units and the first `length` units.
 fn combo_item_text(combo: Hwnd, index: i32) -> String {
     let Ok(item) = usize::try_from(index) else {
@@ -879,7 +853,7 @@ fn combo_item_text(combo: Hwnd, index: i32) -> String {
     String::from_utf16_lossy(buffer.get(..length).unwrap_or(&[]))
 }
 
-// Seam for the drop effect of `Reselect` (P-394): the tests live in a sibling file so they can call `with_pen` and `with_pen_and_brush`.
+// Seam for the drop effect of `Reselect`: the tests live in a sibling file so they can call `with_pen` and `with_pen_and_brush`.
 #[cfg(test)]
 #[path = "widgets_reselect_tests.rs"]
 mod reselect_tests;

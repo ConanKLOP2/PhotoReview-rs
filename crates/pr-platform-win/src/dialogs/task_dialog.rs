@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.Shell.Win32/Dialogs/TaskDialogs.cs` (114 lines, baseline `d92d6aae`). Unit W8-18b (first of three files). Contract: `contracts/W8-18b.md`.
+//! Port of `PhotoReview.Shell.Win32/Dialogs/TaskDialogs.cs` (114 lines, baseline `d92d6aae`).
 //!
 //! Message boxes of the shell: `TaskDialogIndirect` (comctl32 v6 through the manifest, `win32::comctl::task_dialog`) with a Yes/No question, an information box and
 //! an error box. The nested modal loop is the dialog's own, on the calling (UI) thread. `TaskDialogPort` is the seam the tests replace with a fake.
@@ -43,7 +43,7 @@ pub fn common_buttons(kind: TaskDialogKind) -> u32 {
 
 /// The main icon of a kind as the 16-bit `MAKEINTRESOURCE` value: `Information` -> `TD_INFORMATION_ICON` (`0xFFFD`), `Error` -> `TD_ERROR_ICON` (`0xFFFE`),
 /// `Warning` -> `TD_WARNING_ICON` (`0xFFFF`),
-/// `Confirmation` -> `0` (no icon). The C# `nint` constants `-3` / `-1` are NOT passed as they are (D-W8B3-2: see `win32::comctl::task_dialog::task_dialog_indirect`).
+/// `Confirmation` -> `0` (no icon). The C# `nint` constants `-3` / `-1` are NOT passed as they are (see `win32::comctl::task_dialog::task_dialog_indirect`).
 pub fn main_icon(kind: TaskDialogKind) -> u16 {
     match kind {
         TaskDialogKind::Confirmation => 0,

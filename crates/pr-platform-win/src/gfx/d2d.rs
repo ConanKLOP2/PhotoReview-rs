@@ -1,9 +1,7 @@
-//! Port of `PhotoReview.Shell.Interop/Graphics/D2D1.cs` (476 lines, WP-13b), baseline `d92d6aae`. Unit W8-11h (audit; thin helpers).
+//! Port of `PhotoReview.Shell.Interop/Graphics/D2D1.cs`, baseline `d92d6aae`.
 //!
-//! Direct2D 1.1 (`ID2D1Factory1`, `ID2D1Device`, `ID2D1DeviceContext`, `ID2D1Bitmap1`, brushes, every struct and enum) comes from
-//! `windows-rs`; the 140 hand-written slots, the `Reserved` placeholders and the ABI notes of the C# file are retired. What stays is
-//! the device/target recipe of `DeviceResources` (device context, target bitmap properties, swap chain surface to bitmap) and two
-//! safe wrappers for the calls that take raw pointers (`CopyFromMemory`, CPU read-back). Table: `contracts/W8-11h.md`.
+//! Direct2D 1.1 types come from `windows-rs`; what stays is the device/target recipe of `DeviceResources` (device context, target bitmap
+//! properties, swap chain surface to bitmap) and two safe wrappers for the raw-pointer calls (`CopyFromMemory`, CPU read-back).
 //!
 //! Thread affinity: the factory is `D2D1_FACTORY_TYPE_SINGLE_THREADED`, so a factory and everything created from it is used only
 //! on the thread that created it (the UI thread, or the keep-warm thread for its own offscreen device).

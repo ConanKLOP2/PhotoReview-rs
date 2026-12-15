@@ -1,8 +1,7 @@
-//! Port of `PhotoReview.Shell.Interop/Graphics/Dxgi.cs` (264 lines, WP-13b), baseline `d92d6aae`. Unit W8-11g (audit; thin helpers).
+//! Port of `PhotoReview.Shell.Interop/Graphics/Dxgi.cs`, baseline `d92d6aae`.
 //!
-//! The 13 DXGI interfaces, the enums, `DXGI_SWAP_CHAIN_DESC1`, `DXGI_PRESENT_PARAMETERS` and `CreateDXGIFactory2` come from
-//! `windows-rs`; the `Reserved` slots are retired. What stays is the window swap chain recipe of `DeviceResources.CreateSwapChain`
-//! and the `Present`/`ResizeBuffers` HRESULT rules of `D2DRenderSurface`. Table: `contracts/W8-11g.md`.
+//! DXGI interfaces, enums and descriptors come from `windows-rs`. What stays is the window swap chain recipe of `DeviceResources.CreateSwapChain`
+//! and the `Present`/`ResizeBuffers` HRESULT rules of `D2DRenderSurface`.
 
 use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, HANDLE, HWND};
 use windows::Win32::Graphics::Direct3D11::ID3D11Device;
@@ -41,7 +40,7 @@ pub fn clamp_frame_latency(value: i32) -> u32 {
 /// `max(1, ..)`), `Format = B8G8R8A8_UNORM`, `Stereo = false`, `SampleDesc = {1, 0}`, `BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT`
 /// (0x20), `BufferCount = 2`, `Scaling = DXGI_SCALING_STRETCH`, `SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD`,
 /// `AlphaMode = DXGI_ALPHA_MODE_IGNORE`, `Flags = SWAP_CHAIN_FLAGS`. NOT the spike values (FlipSequential, Scaling None, flags 0):
-/// the C# production values win (D-W8B3G-3).
+/// the C# production values win.
 #[must_use]
 pub fn window_swap_chain_desc(width: u32, height: u32) -> DXGI_SWAP_CHAIN_DESC1 {
     DXGI_SWAP_CHAIN_DESC1 {
@@ -99,8 +98,7 @@ pub fn adapter_info(adapter: &IDXGIAdapter) -> Option<AdapterInfo> {
 pub struct WindowSwapChain {
     /// The swap chain (`IDXGISwapChain1`; cast to `IDXGISwapChain2` when needed).
     pub swap_chain: IDXGISwapChain1,
-    /// `IDXGISwapChain2::GetFrameLatencyWaitableObject`. Owned: closed on drop (C# `DeviceResources` called `CloseHandle`; the comment
-    /// in `Dxgi.cs` saying "do not close" contradicts the code that ran in production).
+    /// `IDXGISwapChain2::GetFrameLatencyWaitableObject`. Owned: closed on drop (C# `DeviceResources` called `CloseHandle`).
     pub frame_latency_waitable: Owned<HANDLE>,
     /// The adapter the device is on, when readable.
     pub adapter: Option<AdapterInfo>,

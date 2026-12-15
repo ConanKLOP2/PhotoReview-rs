@@ -1,10 +1,9 @@
-//! Port of `PhotoReview.Shell.Win32/Hosting/ShellWindowContracts.cs` (67 lines, C-15) and `NativeRect.cs` (13 lines), baseline `d92d6aae`. Unit W8-13b.
+//! Port of `PhotoReview.Shell.Win32/Hosting/ShellWindowContracts.cs` and `NativeRect.cs`, baseline `d92d6aae`.
 //!
 //! The shell window contract (`IShellWindow`, `IWindowMessageHandler`, `WindowMessage`, `ShellCursor`) and the small `Rect` helpers. The concrete
-//! window is `shell_window::ShellWindow` (13e/13f). `SizeD`/`PointD` are `pub use` of `pr_app::input::primitives::{SizeD, PointD}` (the interim twins
-//! were replaced by the re-export, reconciliation amendment A10).
+//! window is `shell_window::ShellWindow`. `SizeD`/`PointD` are `pub use` of `pr_app::input::primitives::{SizeD, PointD}`.
 //!
-//! Naming: C# `IShellWindow` becomes the trait [`ShellWindowApi`] because the concrete type keeps the C# name `ShellWindow` (D-W8B3H-3).
+//! Naming: C# `IShellWindow` becomes the trait [`ShellWindowApi`] because the concrete type keeps the C# name `ShellWindow`.
 //! C# events become `subscribe`/`unsubscribe` pairs with a `u64` id (precedent: `FrameClock`, `RenderSurface::subscribe_device_recreated`).
 
 use std::rc::Rc;
@@ -31,13 +30,13 @@ pub struct WindowMessage {
 
 /// C# `IWindowMessageHandler`: handlers run in registration order; the first that returns `Some(result)` wins.
 /// `&self`: a handler can be re-entered (a nested `SendMessage` from inside a handler dispatches the next message to the same chain), so it keeps its
-/// own state in `Cell`/`RefCell` (D-W8B3H-6). Registered as `Rc<dyn WindowMessageHandler>`.
+/// own state in `Cell`/`RefCell`. Registered as `Rc<dyn WindowMessageHandler>`.
 pub trait WindowMessageHandler {
     /// C# `TryHandle(in message, out result)`: `Some(result)` = handled (`true` + the `out` value), `None` = not handled.
     fn try_handle(&self, message: &WindowMessage) -> Option<Lresult>;
 }
 
-/// `SizeD` / `PointD` are the `pr_app` types (DIP or pixel; record equality with `double.Equals` semantics). Reconciliation A10.
+/// `SizeD` / `PointD` are the `pr_app` types (DIP or pixel; record equality with `double.Equals` semantics).
 pub use pr_app::input::primitives::{PointD, SizeD};
 
 /// C# `CancelEventArgs`: a `Closing` handler sets `cancel = true` to keep the window.
@@ -67,7 +66,7 @@ pub type WindowEventHandler = Box<dyn FnMut()>;
 /// A `Closing` handler.
 pub type ClosingHandler = Box<dyn FnMut(&mut CancelEventArgs)>;
 
-/// C# `IShellWindow` (C-15). UI thread only; all methods `&self` (the window is re-entered from its own window procedure).
+/// C# `IShellWindow`. UI thread only; all methods `&self` (the window is re-entered from its own window procedure).
 pub trait ShellWindowApi {
     /// C# `Hwnd`; `0` before `WM_NCCREATE`.
     fn hwnd(&self) -> Hwnd;
@@ -88,9 +87,9 @@ pub trait ShellWindowApi {
     /// C# `AddMessageHandler`.
     fn add_message_handler(&self, handler: Rc<dyn WindowMessageHandler>);
     /// C# internal `InsertMessageHandlerFirst` (the overlay `AttachOverlay` and the keep-warm listener `RegisterKeepWarm`): the handler is put at
-    /// the HEAD of the chain, so it sees every message before the ones added earlier. Reconciliation amendment A7.
+    /// the HEAD of the chain, so it sees every message before the ones added earlier.
     fn insert_message_handler_first(&self, handler: Rc<dyn WindowMessageHandler>);
-    /// C# `IsDestroyed`: true after `WM_DESTROY` (and after `dispose`). Reconciliation amendment A7.
+    /// C# `IsDestroyed`: true after `WM_DESTROY` (and after `dispose`).
     fn is_destroyed(&self) -> bool;
     /// C# `Invalidate()`: request the next frame (coalesced).
     fn invalidate(&self);
@@ -136,7 +135,7 @@ mod tests {
 
     use super::*;
 
-    // new: values are public API (C#: ShellCursor 0/1/2) and the event order is part of the contract (T5)
+    // new: values are public API (C#: ShellCursor 0/1/2) and the event order is part of the contract
     #[test]
     fn shell_cursor_values_match_csharp() {
         assert_eq!(ShellCursor::Arrow as i32, 0);
@@ -207,7 +206,7 @@ mod tests {
         assert_eq!(PointD::default(), PointD { x: 0.0, y: 0.0 });
     }
 
-    // new (T1): C# `NativeRect` is unchecked `int`
+    // new: C# `NativeRect` is unchecked `int`
     #[test]
     fn new_rect_and_width_height_wrap_instead_of_panicking() {
         let rect = new_rect(1, 2, 11, 32);
@@ -219,7 +218,6 @@ mod tests {
         assert_eq!(rect_width(&new_rect(10, 0, 4, 0)), -6);
     }
 
-    // new
     #[test]
     fn window_message_is_copy_and_eq() {
         let message = WindowMessage {
@@ -233,7 +231,6 @@ mod tests {
         assert_ne!(message, WindowMessage { lparam: 0, ..message });
     }
 
-    // new
     #[test]
     fn cancel_event_args_default_is_false() {
         assert!(!CancelEventArgs::default().cancel);
@@ -357,7 +354,7 @@ mod tests {
         }
     }
 
-    // new: the contract surface of C-15 is usable through trait objects (the Rust twin of ContractSurfaceTests)
+    // new: the contract surface of the contract is usable through trait objects (the Rust twin of ContractSurfaceTests)
     #[test]
     fn shell_window_api_is_object_safe() {
         let fake = FakeWindow::default();

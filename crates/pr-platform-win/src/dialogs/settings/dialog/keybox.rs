@@ -1,12 +1,7 @@
 //! Port of `SettingsDialog.cs` lines 633 to 743 and 1421 (`IsKeyBox`, `CaptureKey`, `HookKeyBox`, `KeyBoxProc`, `KeyBoxColors`, `IsKeyBoxId`), baseline `d92d6aae`.
-//! Unit W8-19k. Contract: `contracts/W8-19k.md`.
-//!
-//! The key capture boxes of the Shortcuts page are read-only edit boxes that turn a pressed key into its canonical name. The OS part (subclass, IME, colours) is native; the
-//! decision "which key becomes which text" is pure: [`key_box_text`] (virtual key + extended bit -> `KeyId` -> `SettingsPresenter::capture_shortcut`), checked against the
-//! golden `settings-dialog-state`.
-//!
+//! Key capture boxes of the Shortcuts page: the pure decision "which key becomes which text" is [`key_box_text`]; subclass, IME and colours are native.
 //! `unsafe` here: `set_window_subclass` / `remove_window_subclass` / `def_subclass_proc` (unsafe wrappers of `win32::comctl`), the subclass procedure `key_box_proc` (an `extern "system" fn` registered with `set_window_subclass`; its `ref_data` is the REGISTRY KEY of the content, never
-//! a pointer, D-W8B5-908) and the `Hdc` handed to the colour answer.
+//! a pointer) and the `Hdc` handed to the colour answer.
 
 use super::frame::SettingsContent;
 use crate::dialogs::native::dialog::NativeDialog;
@@ -163,7 +158,7 @@ pub(super) const fn key_box_brush_needs_rebuild(
 
 /// C# `KeyBoxProc` (`[UnmanagedCallersOnly]`): `WM_KEYDOWN` / `WM_SYSKEYDOWN` -> the content found by `from_subclass_key(ref_data)`; when `capture_key` answers `true` the message ends
 /// here (`0`); a swallowed message (see [`is_swallowed_message`]) ends here with `0`; `WM_NCDESTROY` removes the subclass; everything else (and a missing content) goes to
-/// `def_subclass_proc`. The body runs under `pending_panic::guarded` (D-W8B5-314 style): a panic is captured, the message still goes to `def_subclass_proc`. A content whose
+/// `def_subclass_proc`. The body runs under `pending_panic::guarded`: a panic is captured, the message still goes to `def_subclass_proc`. A content whose
 /// window is gone (`with_native` answers `None`) is a missing content: the message goes on.
 ///
 /// # Safety

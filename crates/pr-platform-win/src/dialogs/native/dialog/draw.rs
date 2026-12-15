@@ -1,9 +1,5 @@
-//! Port of `NativeDialog.cs` lines 802 to 817 (`DrawOwnerItem`) and the colouring cases of `HandleMessage` (lines 591 to 599 `WM_SETCURSOR`, 639 to 666 the
-//! `WM_CTLCOLOR*` family), plus the creation of the two brushes of `InitializeDialog` (lines 981 and 982), baseline `d92d6aae`. Unit W8-18k.
-//! Contract: `contracts/W8-18k.md`.
-//!
-//! The dark look of the dialog itself: the background and the text of every control kind come from the `WM_CTLCOLOR*` answers (the controls lost their visual
-//! style, `chrome.rs`), owner-draw list boxes are painted by `ListBoxControl::draw_item`, and a busy dialog shows the wait cursor everywhere.
+//! Port of `NativeDialog.cs` lines 802-817 (`DrawOwnerItem`), the `WM_SETCURSOR` / `WM_CTLCOLOR*` cases of `HandleMessage` (591-599, 639-666) and the two brushes of `InitializeDialog` (981-982).
+//! The dark look of the dialog: `WM_CTLCOLOR*` answers colour every control kind, owner-draw list boxes use `ListBoxControl::draw_item`, a busy dialog shows the wait cursor.
 use std::cell::{Cell, RefCell};
 
 use super::core::{ListItemText, NativeDialog};
@@ -114,7 +110,7 @@ pub fn ctl_color_kind(message: u32, control_is_edit: bool) -> Option<CtlColor> {
 
 impl NativeDialog {
     /// Creates `window_brush` and `input_brush` (`create_solid_brush(DialogColors::window())` and `input()`), the two lines at the start of `InitializeDialog`
-    /// (called by `initialize_dialog`, 18j, right after the icon).
+    /// (called by `initialize_dialog` right after the icon).
     pub(super) fn create_brushes(&self) {
         let draw = &self.inner.draw;
         let window = DialogColors::window();
@@ -154,7 +150,7 @@ impl NativeDialog {
         self.inner.chrome.retheme_scroll_bars(&controls);
         self.inner.content.on_theme_changed(self);
         let _ = crate::host::main_window::windowing::apply_title_bar(hwnd, None);
-        // Rust-only (P-494): the side padding of the iOS edit boxes depends on the theme, so their frames are recalculated.
+        // Rust-only: the side padding of the iOS edit boxes depends on the theme, so their frames are recalculated.
         for control in self.inner.controls.chrome_controls.borrow().clone() {
             if control.class == crate::dialogs::native::template::DialogControlClass::Edit {
                 crate::dialogs::native::edit_centering::refresh(control.hwnd);

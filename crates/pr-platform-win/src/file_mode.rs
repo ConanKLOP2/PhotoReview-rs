@@ -1,5 +1,5 @@
 //! Reads the kernel's file-object mode bits of an open handle (`NtQueryInformationFile(FileModeInformation)`).
-//! Test-support for `cl-fsflush`: `FILE_FLAG_WRITE_THROUGH` shows up as `FILE_WRITE_THROUGH` and
+//! Test support: `FILE_FLAG_WRITE_THROUGH` shows up as `FILE_WRITE_THROUGH` and
 //! `FILE_FLAG_SEQUENTIAL_SCAN` as `FILE_SEQUENTIAL_ONLY`, which `std` cannot report. `unsafe` stays in this FFI crate (AGENTS.md).
 
 use std::ffi::c_void;

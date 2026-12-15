@@ -1,7 +1,6 @@
 //! Port of `PhotoReview.Shell.Win32/Dialogs/SettingsUi/Pages/ShortcutsSettingsPage.cs` (baseline `7eaee2a2`): the "Shortcuts" page (WPF `ShortcutsPage`,
-//! 29 key capture boxes): one read-only key box per command (the capture itself is the FRAME's key box subclass, W8-19j/19k), a clear button for the 16 optional
+//! 29 key capture boxes): one read-only key box per command (the capture itself is the FRAME's key box subclass), a clear button for the 16 optional
 //! keys, "restore default keys", the live duplicate-key warning, the "warning sign" mark on the label of a bad box, and the Action profiles button (nested modal).
-//! Unit W8-19i. Contract: `contracts/W8-19i.md`.
 //!
 //! Properties owned: the 29 shortcut texts (`SettingsFormState::shortcut_texts`) and, through the shared JSON, the actions.
 use std::cell::RefCell;
@@ -456,7 +455,7 @@ impl ShortcutsSettingsPage {
             .borrow_mut()
             .duplicate_shortcut_warning(&texts, &actions_json)
             .unwrap_or_default();
-        // The line only wraps at spaces and has a fixed room: long names and long lists are cut (ADR-D-2026-12-07 settings).
+        // The line only wraps at spaces and has a fixed room: long names and long lists are cut.
         let message = compact_warning(&message);
         if message != self.warning_text {
             self.warning_text = message.clone();

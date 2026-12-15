@@ -1,5 +1,5 @@
-//! Port of `PhotoReview.Shell.Win32/Dialogs/SettingsUi/SettingsPageBuilder.cs` lines 367-645 (baseline `d92d6aae`): `SettingsPageBuilder`, the declaration API of a
-//! Settings page. Unit W8-19c. Contract: `contracts/W8-19c.md`.
+//! Port of `PhotoReview.Shell.Win32/Dialogs/SettingsUi/SettingsPageBuilder.cs` lines 367-645: `SettingsPageBuilder`, the declaration API of a
+//! Settings page.
 //!
 //! A page declares its controls in reading order (= Tab order) and gets the ids back. Ids of a page are `id_base + 1 ..= id_base + 999`; the frame hands out
 //! `id_base` by page position, so two pages never share an id. Texts are `TextFn` providers (the frame calls them again when the language changes).
@@ -7,7 +7,7 @@
 //! Pure (it builds `DialogItem`s and layout elements; nothing here touches a window). The C# `throw`s (`InvalidOperationException` for the 1000th control,
 //! `ArgumentException` for a bad radio group) are programmer errors and, because the UI thread never panics (R0003), become RECORDED errors
 //! ([`SettingsPageBuilder::errors`]): the failing call returns zero ids and leaves exactly the state the C# call had left when it threw (items added before the throw
-//! stay, no layout element is added, an invalid radio call changes nothing), then the next call goes on (D-W8B5-704).
+//! stay, no layout element is added, an invalid radio call changes nothing), then the next call goes on.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -30,7 +30,7 @@ pub const CLEAR_GLYPH: &str = "\u{00D7}";
 /// How many controls one page can declare (C# `_counter > 999` throws).
 pub const MAX_CONTROLS: i32 = 999;
 
-/// What the C# builder throws, as a value (D-W8B5-704).
+/// What the C# builder throws, as a value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsBuilderError {
     /// The 1000th control (C# `InvalidOperationException("A settings page can declare at most 999 controls.")`).
@@ -149,7 +149,7 @@ impl SettingsPageBuilder {
         &self.sliders
     }
 
-    /// The first recorded programmer error, or `None` (D-W8B5-704). The frame refuses to build a page whose builder has an error.
+    /// The first recorded programmer error, or `None`. The frame refuses to build a page whose builder has an error.
     pub fn error(&self) -> Option<SettingsBuilderError> {
         self.errors.first().copied()
     }
@@ -359,7 +359,7 @@ impl SettingsPageBuilder {
 
     /// C# `Radio(texts, hints = null, indentDlu = 0)`: `BS_AUTORADIOBUTTON | BS_MULTILINE`; the FIRST radio has `WS_GROUP | WS_TABSTOP`; the control declared
     /// next opens a new group (`WS_GROUP`). `hints` (one entry per radio, `None` = no hint) are dimmed notes created AFTER every radio. Returns the radio ids in
-    /// option order. Fewer than two options or a hint list of another length records an error and returns `texts.len()` zeros (D-W8B5-704).
+    /// option order. Fewer than two options or a hint list of another length records an error and returns `texts.len()` zeros.
     pub fn radio(&mut self, texts: &[TextFn], hints: Option<&[Option<TextFn>]>, indent_dlu: i32) -> Vec<i32> {
         if texts.len() < 2 {
             self.errors.push(SettingsBuilderError::RadioNeedsTwoOptions);
