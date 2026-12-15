@@ -1,19 +1,6 @@
-//! W2-03: port of `PhotoReview.Core/Settings/SettingsStore.cs` tests (baseline 7eaee2a2) plus the Rust-only first-run
-//! import (docs/adr/R0002). Goldens: `tests/golden/settings-parse-text.json` (66 cases), `tests/golden/settings-store.json`
-//! (43 scenarios).
-//!
-//! C# test classes ported here: `SettingsStoreTests`, `SettingsStoreFailureTests`,
-//! `SettingsStoreLegacyAndWriteFailureTests`, `SettingsStoreLoadRepairPersistenceTests` (the four `Build_*` tests
-//! exercise `SettingsLoadRepairText` and belong to W2-02), `SettingsStoreMutationGapTests`,
-//! `SettingsStoreSaveAfterNewerVersionLoadTests` and `SessionWritePolicyTests.SettingsSave_UsesDurableAtomicWrite`.
-//!
-//! Skipped on purpose:
-//! * `SettingsStoreFailureTests.Save_Null_Throws`: Rust has no null; `save` takes the value.
-//! * `SettingsStoreTests.Normalize_WhenEnumIsOutOfRange_ResetsToDefault`: it tests `SettingsNormalizer` (W2-02).
-//! * `Save_SourceGeneratedJson_MatchesReflectionFormat` / `Load_SourceGeneratedJson_MatchesReflectionRead` compare two
-//!   C# serializer back ends; Rust has one, so they are ported as a `to_json` / `parse_text` round trip.
-//! * `SettingsParseTextTests`, `SettingsRobustnessTests`, `SettingsParsePropertyTests` are not claimed (contract
-//!   "Open questions"); the golden `settings-parse-text` covers the same pipeline.
+//! Port of `PhotoReview.Core/Settings/SettingsStore.cs` tests (baseline 7eaee2a2) plus the Rust-only first-run import (docs/adr/R0002).
+//! Goldens: `tests/golden/settings-parse-text.json` and `settings-store.json`. Skipped: null-argument tests, `SettingsNormalizer` tests,
+//! the two serializer back-end comparisons (ported as a `to_json` / `parse_text` round trip) and the parse-text robustness classes (covered by the golden).
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -675,7 +662,7 @@ fn load_inv11_when_file_locked_uses_in_memory_defaults_and_leaves_file_intact() 
     assert_eq!(r.read(), valid);
 }
 
-// DIVERGENCE (data safety, ST-IMAGING-INV L2): C# `File.Exists` is false on any stat failure, so a real config whose
+// DIVERGENCE (data safety): C# `File.Exists` is false on any stat failure, so a real config whose
 // stat fails was taken for "first run" and overwritten by defaults without a backup.
 #[test]
 fn load_when_stat_fails_but_config_is_readable_loads_it_and_does_not_overwrite_it() {
@@ -1927,7 +1914,7 @@ fn save_many_times_keeps_at_most_three_newest_backups() {
     assert!(r.fs.file_exists(&corrupt));
 }
 
-// P-66 (intentional difference from C# Save_WhenBackupFails_StillWritesTheConfig): when the newer-build config cannot
+// Intentional difference from C# Save_WhenBackupFails_StillWritesTheConfig: when the newer-build config cannot
 // be backed up, Save fails, the original bytes (with the unknown fields) stay on disk and the newer flag is kept.
 #[test]
 fn save_when_newer_backup_fails_refuses_to_overwrite_and_reports_the_error() {
@@ -1950,7 +1937,7 @@ fn save_when_newer_backup_fails_refuses_to_overwrite_and_reports_the_error() {
     ));
 }
 
-// P-66: the flag survives the failed backup, so the next Save (fault gone) backs up the original verbatim first.
+// The flag survives the failed backup, so the next Save (fault gone) backs up the original verbatim first.
 #[test]
 fn save_after_failed_newer_backup_retries_the_backup_and_keeps_the_unknown_fields_there() {
     let r = Rig::new();
@@ -1973,7 +1960,7 @@ fn save_after_failed_newer_backup_retries_the_backup_and_keeps_the_unknown_field
     assert!(written.contains("\"ClickZoomPercent\": 310"));
 }
 
-// P-66: backup ok but the atomic write fails; the original is still newer on disk, so the next Save backs up again.
+// Backup ok but the atomic write fails; the original is still newer on disk, so the next Save backs up again.
 #[test]
 fn save_when_backup_succeeds_but_write_fails_keeps_the_flag_for_the_next_save() {
     let r = Rig::new();
@@ -2048,7 +2035,7 @@ fn newer_backup_prune_failures_are_logged_and_never_block_the_save() {
     assert!(r.fs.file_exists(&oldest));
     assert!(r.read().contains("\"ConfigVersion\": 4"));
 
-    // Listing failure: the name picker's listing fails too, so the backup fails and (P-66) the save is refused.
+    // Listing failure: the name picker's listing fails too, so the backup fails and the save is refused.
     let r = Rig::new();
     r.put(NEWER);
     let store = r.store();
@@ -2253,7 +2240,7 @@ fn import_first_run_with_csharp_config_imports_it_read_only() {
 
 #[test]
 fn import_review_changes_what_becomes_current_and_what_is_written() {
-    // Rust-only (P-490): the application holds back entries that need consent before they reach `current()` or the disk.
+    // Rust-only: the application holds back entries that need consent before they reach `current()` or the disk.
     let r = Rig::new();
     let original = r#"{"ConfigVersion":3,"ClickZoomPercent":250}"#;
     r.fs.add_file(csharp_cfg(), original.as_bytes());

@@ -1,4 +1,4 @@
-//! ST-PATHLOSSY: what happens to a file name that holds an unpaired UTF-16 surrogate (legal on Windows) when it crosses
+//! What happens to a file name that holds an unpaired UTF-16 surrogate (legal on Windows) when it crosses
 //! from `OsStr`/`PathBuf` to the `String` that every file-action request and journal line carries.
 //!
 //! C# `OperationJournal.ThrowIfUnrepresentable` (W2-FA-03) refuses such a path with `JournalErrors.UnrepresentablePath`
@@ -7,7 +7,7 @@
 //! not exist: `UNREPRESENTABLE_PATH` is never emitted. These tests pin down the present behaviour on real files under a
 //! `TempRoot` (a recycle bin that only deletes the temp file; the real Recycle Bin is never touched).
 //!
-//! Windows only. FIX-PATHLOSSY made the formerly RED (ignored) directory-listing test pass.
+//! Windows only.
 
 #![cfg(windows)]
 
@@ -162,10 +162,8 @@ fn lossy_source_with_a_decoy_acts_on_the_wrong_file() {
     assert!(!h.journal_text().contains("UnrepresentablePath"));
 }
 
-// Was RED (ignored) before FIX-PATHLOSSY; `list_visible_directories` now leaves out a non-Unicode folder name.
-// Invariant: a path text returned for an entry must name that entry. `list_visible_directories`
-// (sibling-folder navigation) returns `entry.path().to_string_lossy()`, so a folder with a lone surrogate comes back as a
-// path that does not exist. Fix options (proposal): skip/err for non-Unicode entries or carry `PathBuf` end to end.
+// Invariant: a path text returned for an entry must name that entry. `list_visible_directories` (sibling-folder navigation)
+// leaves out a non-Unicode folder name instead of returning a lossy path that does not exist.
 #[test]
 fn listed_directory_text_must_name_the_listed_directory() {
     let h = Harness::new("pathlossy-dirs");
@@ -182,7 +180,7 @@ fn listed_directory_text_must_name_the_listed_directory() {
     }
 }
 
-// FIX-PATHLOSSY: the boundary helper. C# test: JournalAppendRobustnessTests.Append_PathWithUnpairedSurrogate_ThrowsCodedErrorAndWritesNothing.
+// The boundary helper. C# test: JournalAppendRobustnessTests.Append_PathWithUnpairedSurrogate_ThrowsCodedErrorAndWritesNothing.
 #[test]
 fn path_to_journal_string_refuses_a_lone_surrogate_with_the_coded_error() {
     let lone = PathBuf::from(surrogate_name("a"));

@@ -1,4 +1,4 @@
-//! Port of `tests/PhotoReview.Core.Tests/FileActions/FileActionDataSafetyMutationTests.cs` (C# #552, `ff7e03aa`).
+//! Port of `tests/PhotoReview.Core.Tests/FileActions/FileActionDataSafetyMutationTests.cs`.
 //!
 //! Mutation-testing gaps in the data-safety checks of the file actions: re-proving a file right before a retry mutates
 //! it, group Move compensation, dismissing a rename that changed nothing, group Recovery verdicts and when a failed undo

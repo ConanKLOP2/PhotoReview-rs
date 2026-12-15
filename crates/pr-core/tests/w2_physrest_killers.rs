@@ -7,7 +7,6 @@ use pr_test_support::TempRoot;
 use std::io;
 
 // C#: Directory.EnumerateFiles/EnumerateDirectories and DirectoryInfo.EnumerateFiles.
-// physical.rs:865/905/924/1371/1396/1413 body replacements; :910/:935 directory-bit operators.
 #[test]
 #[ignore = "native: private TempRoot listing only"]
 fn listing_separates_files_directories_and_preserves_entry_stats() {
@@ -49,7 +48,6 @@ fn listing_separates_files_directories_and_preserves_entry_stats() {
 }
 
 // C#: the adapter rejects unsupported search patterns before asking the OS.
-// physical.rs:1378 two || -> && mutants (separator, NUL, rooted alternatives independently).
 #[test]
 #[ignore = "native: private TempRoot listing only"]
 fn listing_rejects_each_unsupported_pattern_independently() {

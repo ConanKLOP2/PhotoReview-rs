@@ -1,11 +1,10 @@
 //! Physical-filesystem mutation killers. Pure error classification; no disk, no sleeps.
-//! Port of PhotoReview.Core/IO/PhysicalFileSystem.cs stat-failure classification (P-12).
+//! Port of PhotoReview.Core/IO/PhysicalFileSystem.cs stat-failure classification.
 
 use std::io;
 
 use pr_core::io::physical::is_stat_missing;
 
-// physical.rs:1091 `is_stat_missing` -> true / false, :1097 `==` -> `!=` (kind NotFound arm).
 #[test]
 fn is_stat_missing_absence_codes_are_missing() {
     // 1 = ERROR_INVALID_FUNCTION (device), 267 = ERROR_DIRECTORY, 2/3 not found, 123 bad name, 53 bad net path.
@@ -34,8 +33,7 @@ fn is_stat_missing_denials_and_unknown_failures_are_not_missing() {
     assert!(!is_stat_missing(&io::Error::other("boom")));
 }
 
-// physical.rs:1130 `+` -> `*` / `-` in `flush_temp_file`: the per-thread flush counter must advance by exactly one per
-// durable write and stay put for a non-durable one (counter starts at 0, so `*` never moves it and `-` underflows).
+// The per-thread flush counter must advance by exactly one per durable write and stay put for a non-durable one.
 #[test]
 fn durable_atomic_write_counts_exactly_one_flush_per_write_and_non_durable_none() {
     use pr_core::abstractions::FileSystem;
@@ -54,7 +52,6 @@ fn durable_atomic_write_counts_exactly_one_flush_per_write_and_non_durable_none(
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "three");
 }
 
-// physical.rs:1258:29 match guard (`attributes_of(..) & FILE_ATTRIBUTE_DIRECTORY != 0`) -> true / false in `try_get_file_stat`.
 #[test]
 fn try_get_file_stat_reports_a_file_but_none_for_a_directory_or_missing() {
     use pr_core::abstractions::FileSystem;
@@ -75,8 +72,7 @@ fn try_get_file_stat_reports_a_file_but_none_for_a_directory_or_missing() {
     assert!(fs.try_get_file_stat(&root.path().join("nope")).unwrap().is_none());
 }
 
-// physical.rs:1266:29 and :1273:29 `||` -> `&&` in `move_file` / `copy_file`: ONE blank side must already be rejected with the
-// blank-path error (the `&&` form lets a half blank pair reach the OS call), and nothing on disk changes.
+// ONE blank side of `move_file` / `copy_file` must be rejected with the blank-path error, and nothing on disk changes.
 #[test]
 fn move_and_copy_with_exactly_one_blank_side_fail_with_the_blank_path_error_and_change_nothing() {
     use pr_core::abstractions::FileSystem;

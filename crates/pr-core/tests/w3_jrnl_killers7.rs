@@ -3,7 +3,6 @@
 
 use pr_core::file_actions::journal::JournalCompactionOutcome;
 
-// Mutants journal.rs:117:9 as_str -> "" and -> "xyzzy".
 // C#: `Outcome.ToString()` is the variant name, used in the startup log line.
 #[test]
 fn compaction_outcome_as_str_is_the_csharp_variant_name() {

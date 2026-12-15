@@ -1,5 +1,4 @@
-//! W2-17: ports of the `PerfCsvListener*Tests` (escape, mapping, robustness, drop, fault, startup) plus the goldens
-//! `perf-csv-escape`, `perf-csv-row` and `perf-csv-file` (C# `PhotoReview.Core.Tests/Diagnostics`, baseline d92d6aae).
+//! Ports of the `PerfCsvListener*Tests` plus the goldens `perf-csv-escape`, `perf-csv-row` and `perf-csv-file`.
 //!
 //! The listener registry is process-wide (C# `[Collection("GlobalState")]`): every test that starts a listener or emits
 //! events holds `LOCK`, because `cargo test` runs the tests of one binary on parallel threads and a row of one test

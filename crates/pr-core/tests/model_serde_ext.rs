@@ -1,4 +1,4 @@
-//! W1-02: lenient enum / flag JSON (`pr_core::model::serde_ext`) against the C# tests and the golden files.
+//! Lenient enum / flag JSON (`pr_core::model::serde_ext`) against the C# tests and the golden files.
 //!
 //! DIVERGENCE (accepted, contracts/README.md D5): serde_json reads the bare token `-0` as a float, so it is unreadable
 //! (plain: default, settings: `None`, flags: default) where System.Text.Json reads the integer 0. The text `"-0"` inside
@@ -519,7 +519,7 @@ where
             Err(_) => assert_eq!(*token, "\"\\ud800\"", "{} <- {token}", F::TYPE_NAME),
         }
     }
-    // W2-CC-03: negative = unreadable, not "everything on".
+    // negative = unreadable, not "everything on".
     assert_eq!(read::<F>(exact_default).bits(), F::DEFAULT_BITS, "{exact_default_text}");
     assert_eq!(read::<F>(pair_text).bits(), pair, "{pair_text}");
 }

@@ -1,4 +1,4 @@
-//! C# ExternalEditorsTests, all 77 external-editor-rules oracle cases (W9-E1).
+//! C# ExternalEditorsTests, all 77 external-editor-rules oracle cases.
 use pr_core::settings::{
     app_settings::{AppSettings, EnglishSettingsTexts},
     external_editors::{ExternalEditor, ExternalEditors},

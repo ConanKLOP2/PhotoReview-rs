@@ -1,13 +1,7 @@
-//! P-393b (2026-11-06): proof that the size / last-write guard on the `Exists` arm of the undo-Recycle branch of
-//! `RecoveryFileCheck::check_group_member` is redundant. A source status of `Exists` is only produced by `check_path` when the
-//! stat length equals the recorded size and the stat last-write equals the recorded one, so the `Conflict` arm below the guard
-//! can never be taken and the verdict is a function of the source status alone.
-//!
-//! The test drives the public `RecoveryFileCheck::check` of an undo Recycle group with a stub file system that returns a chosen
-//! stat (any `u64` length, any valid last-write ticks), over the cross product of recorded size x recorded write time x stat
-//! length x stat write time, and compares the member verdict with an independent model that has no guard
-//! (`Exists` => `AlreadyDone`, `Missing` => `RecycleUnverifiable`, `Changed`/`Unreadable` => `Unknown`) while the model of the
-//! status itself is the spec of `check_path` (equal size AND equal write time). It must pass before and after the guard is removed.
+//! Proof that the size / last-write guard on the `Exists` arm of the undo-Recycle branch of `RecoveryFileCheck::check_group_member` is redundant:
+//! `Exists` is only produced by `check_path` when stat length and last-write equal the recorded ones, so the `Conflict` arm can never be taken.
+//! Drives the public `RecoveryFileCheck::check` with a stub file system over the cross product of recorded size x write time x stat length x stat write
+//! time, against an independent model with no guard. It must pass before and after the guard is removed.
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

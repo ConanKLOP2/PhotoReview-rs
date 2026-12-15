@@ -1,15 +1,6 @@
-//! Tests for `pr_core::session::writer` (port of `SessionWriter.cs`, C# baseline d92d6aae).
-//!
-//! Ports `tests/PhotoReview.Core.Tests/Session/SessionWriterTests.cs` and `SessionWriterShutdownAndVersionTests.cs`
-//! (each Rust test names its C# twin), the golden `tests/golden/session-writer-sequence.json`, and own tests for the
-//! Rust-only pieces (`Completion`, `ThreadTimer`, `Drop`).
-//!
-//! No sleeping to wait for a thread: every wait blocks on an event or a channel with a generous timeout (hang guard).
-//!
-//! C# tests without a Rust twin:
-//! - `SessionWriterTests.Update_NullSkipped_DoesNotThrow`: `SessionState::skipped` is a `Vec<String>`, it cannot be null.
-//! - `SessionWriterShutdownAndVersionTests.Constructor_InvalidDebounce_Throws` rows `-1` and `-5000`: a `Duration`
-//!   cannot be negative (the golden row `ctor-negative-debounce` is skipped for the same reason).
+//! Tests for `pr_core::session::writer` (port of `SessionWriter.cs`, C# baseline d92d6aae): `SessionWriterTests.cs`,
+//! `SessionWriterShutdownAndVersionTests.cs` (each test names its C# twin), the golden `session-writer-sequence.json` and Rust-only pieces.
+//! No sleeping: every wait blocks on an event or channel with a timeout. No twin: `Update_NullSkipped_DoesNotThrow` and negative debounce rows (a `Duration` cannot be negative).
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -1492,10 +1483,9 @@ fn debounce_fractional_ms_over_limit_rejected() {
     );
 }
 
-// Own test (semantics 7): one budget covers the lock wait AND the save; a flush that waited for the lock only has the
+// Own test: one budget covers the lock wait AND the save; a flush that waited for the lock only has the
 // rest of the budget left for its own save.
-// Margins (real clock, no seam): correct ~= budget (2000 ms), double budget ~= lock wait + budget (3400 ms); the limit sits in the
-// middle (2700 ms), so a loaded runner may delay the correct path by 700 ms before this goes red.
+// The limit (2700 ms) sits between the correct ~2000 ms and the double-budget ~3400 ms, so a loaded runner has 700 ms of slack.
 #[test]
 fn bounded_flush_one_budget_covers_lock_wait_and_save() {
     let f = Fixture::new();

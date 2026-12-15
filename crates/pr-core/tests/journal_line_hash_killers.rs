@@ -1,5 +1,5 @@
-//! Mutation killers for `Hash for JournalDateTime` (survivor `journal_line.rs:124` `hash -> ()` of the GLUE-MUTANTS-2026-11-03
-//! run). `Eq` compares the ticks only (the kind is ignored), so `Hash` must hash the ticks and must not depend on the kind.
+//! Tests for `Hash for JournalDateTime`: `Eq` compares the ticks only (the kind is ignored), so `Hash` must hash the ticks and
+//! must not depend on the kind.
 
 use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;

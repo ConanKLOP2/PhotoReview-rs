@@ -1,10 +1,10 @@
-//! Port of the C# recovery-check tests (W3-07, `file_actions::recovery_check`).
+//! Port of the C# recovery-check tests (`file_actions::recovery_check`).
 //!
 //! C# sources at baseline d92d6aae, `tests/PhotoReview.Core.Tests/FileActions/`:
 //! * `RecoveryFileCheckTests.cs`: every method; the theory rows are separate tests (`// C#:` names the method and row),
 //! * `RecoveryFileCheckMutationTests.cs`: every method,
-//! * `RecoveryRecycleGroupTests.cs`: the six `Check_*` facts only (the `Retry_*` facts belong to W3-06),
-//! * `PermanentDeleteTests.cs`: `Recovery_PermanentRecycle_VerdictReflectsPermanence` only (its rest belongs to W3-04/05).
+//! * `RecoveryRecycleGroupTests.cs`: the six `Check_*` facts only (the `Retry_*` facts are not ported here),
+//! * `PermanentDeleteTests.cs`: `Recovery_PermanentRecycle_VerdictReflectsPermanence` only (its rest is ported elsewhere).
 //!
 //! Plus the goldens `tests/golden/recovery-decide.json` (720 rows) and `tests/golden/recovery-check.json` (735 cases; the
 //! inputs are in `tests/golden-inputs/recovery-check.json`).
@@ -15,7 +15,6 @@
 //!   C# catch filter has no Rust analogue, every `Err` of the seam is `Unreadable`.
 //! * `dir-throws-source-folder-unreadable-folder-false` and `dir-throws-destination-folder` (virtual): `directory_exists`
 //!   returns `bool` in Rust and the fake has no directory fault, so an injected `Directory.Exists` throw cannot be reproduced
-//!   (contract W3-07, open question 3).
 //! * The `physical` cases run against the real disk and are `#[ignore = "native: real disk"]`.
 
 use std::collections::HashMap;
@@ -1319,7 +1318,7 @@ fn golden_recovery_check_physical_cases_match_oracle() {
 }
 
 /// Rust-only: `RecoveryFileCheck` holds an `Arc<dyn FileSystem>` (no `Debug`), so its `Debug` is written by hand; the
-/// Recovery presenter logs it. Kills the `fmt -> Ok(Default::default())` mutant (empty output).
+/// Recovery presenter logs it.
 #[test]
 fn debug_recovery_file_check_names_the_type() {
     let check = RecoveryFileCheck::new(Arc::new(FakeFileSystem::new()));
@@ -1356,8 +1355,7 @@ fn group_with_one_member(size: i64, last_write: i64) -> JournalEntry {
 }
 
 // C#: RecoveryFileCheck.CheckGroupMember builds `entry with { Size = member.Size, LastWriteUtc = member.LastWriteUtc, ... }`,
-// so a member is fingerprinted with ITS size and last-write, never the group's. Kills the mutants that drop `size` /
-// `last_write_utc` from the synthesized entry (the group's 10 bytes, or the group's stamp, would make the member Changed).
+// so a member is fingerprinted with ITS size and last-write, never the group's.
 #[test]
 fn group_member_uses_member_size_and_last_write_not_the_group_ones() {
     let fs = FakeFileSystem::new();
@@ -1380,8 +1378,7 @@ fn group_member_uses_member_size_and_last_write_not_the_group_ones() {
 }
 
 // C#: RecoveryFileCheck.CheckGroupMember's synthesized entry has `GroupId = null, GroupMembers = null, Undo = null` and the
-// member's `Permanent`; it is visible as `RecoveryGroupMemberCheck.Check.Entry`. Kills the mutants that drop `group_id: None`
-// / `undo: None` (an undo group would leak `Some("g")` / `Some(true)` into every member's entry).
+// member's `Permanent`; it is visible as `RecoveryGroupMemberCheck.Check.Entry`.
 #[test]
 fn group_member_check_entry_clears_group_id_and_undo() {
     let mut group = group_with_one_member(7, MEMBER_STAMP);

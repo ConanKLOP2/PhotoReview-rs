@@ -8,7 +8,6 @@ use pr_test_support::TempRoot;
 const B: char = '\u{5c}';
 
 // C#: FileSystemName.MatchPattern returns false for an empty name, even for the expression "*".
-// physical.rs:236 `||` -> `&&` in match_pattern (the lone-`*` fast path would answer true).
 #[test]
 fn matches_win32_expression_empty_name_never_matches() {
     assert!(!matches_win32_expression("*", ""));
@@ -18,7 +17,7 @@ fn matches_win32_expression_empty_name_never_matches() {
 }
 
 // C#: TranslateWin32Expression keeps a trailing '.' that does not follow a '*'.
-// physical.rs:219 `<` -> `<=` and `-` -> `+` / `/` in translate_win32_expression: the lookahead would index past the end.
+// The lookahead must not index past the end.
 #[test]
 fn matches_win32_expression_trailing_dot_after_a_literal_is_kept_literal() {
     assert!(matches_win32_expression("a.", "a."));
@@ -28,7 +27,6 @@ fn matches_win32_expression_trailing_dot_after_a_literal_is_kept_literal() {
 }
 
 // C#: the `\` escape of MatchPattern makes the next expression character literal (so `\*` is a star, not a wildcard).
-// physical.rs:321 `+=` -> `-=` / `*=`, :322 `==` -> `!=`, :326 `offset * 2 + 2` arithmetic in match_pattern.
 #[test]
 fn matches_win32_expression_backslash_escapes_the_next_character() {
     assert!(matches_win32_expression(&format!("{B}a"), "a"));
@@ -45,7 +43,6 @@ fn matches_win32_expression_backslash_escapes_the_next_character() {
 }
 
 // C#: Directory.CreateDirectory creates each missing ancestor once, root first, and nothing else.
-// physical.rs:521 `is_sep` -> true / false, `||` -> `&&`, `==` -> `!=` (the walk back to the previous separator).
 #[test]
 fn create_directory_creates_exactly_the_missing_ancestors() {
     let root = TempRoot::new("phys4-mkdir");

@@ -1,6 +1,6 @@
 //! Killers of the SEC-01 guard `is_path_unreachable(&err)` in `final_link_target` (physical.rs). The OS answer of
 //! `fs::canonicalize` is injected through `final_link_target_for_tests`, so no disk is touched: an "unreachable" error
-//! (dangling link) makes the resolver follow the chain by hand, any other error is returned as-is (fail closed, RV-S06).
+//! (dangling link) makes the resolver follow the chain by hand, any other error is returned as-is (fail closed).
 #![cfg(windows)]
 
 use std::io;

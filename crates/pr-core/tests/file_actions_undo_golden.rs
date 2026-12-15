@@ -1,11 +1,6 @@
-//! Golden runner of the W3-05 `UndoService` (`tests/golden/undo-scenarios.json`): 100 scripted scenarios recorded from the real
-//! C# `UndoService` + `OperationJournal` by `tools/oracle-cs/Commands/W3-05.cs` (command `undo-scenarios`, baseline d92d6aae).
-//!
-//! Each case builds the same fakes as the oracle (`W305Fs` = [`undo_support::ScriptedFs`] over the in-memory disk, `W305Bin` =
-//! [`undo_support::ScriptedBin`], shared gate = [`undo_support::TestGate`]), runs the steps, and records, per step, the undo
-//! result, the bin calls, the move-override calls and the undo state; then the final disk listing and the whole journal text with
-//! every 32-hex id replaced by `<guid1>`, `<guid2>`, ... in order of first appearance. Everything is compared with the recorded
-//! `steps_out` and `final` (JSON value equality; the journal text byte for byte, INV-6 line format, D-03).
+//! Golden runner of `UndoService` (`tests/golden/undo-scenarios.json`): 100 scripted scenarios recorded from the real
+//! C# `UndoService` + `OperationJournal` by `tools/oracle-cs/Commands/W3-05.cs` (command `undo-scenarios`). Per step it compares
+//! the undo result, bin calls and state, then the final disk listing and the journal text (guids normalized; INV-6 line format).
 
 mod undo_support;
 

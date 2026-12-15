@@ -1,16 +1,7 @@
-//! Run-proof for the `settings/app_settings.rs:1487:9` survivor
-//! `json::is_decimal_literal -> bool` replaced with `true`. `to_f64` of a string value only reaches `str::parse::<f64>` (then
-//! `is_finite`) after the grammar check, so the replacement changes nothing exactly when every string that Rust parses to a
-//! FINITE `f64` already matches the grammar `[+-]?(digits[.digits*]|.digits)([eE][+-]?digits)?`. This file runs that claim
-//! through the public `to_f64`:
-//!
-//! * every string of length 1 to 6 over the 12 symbols `0 1 . e E + - space i n f N` (3 257 436 strings, covering `inf`,
-//!   `nan`, `-`, `+`, `.`, `e`, bare exponents, signs and blanks in every position);
-//! * a list of strings Rust's float parser is known to be liberal about or that look numeric (`infinity`, `NaN` in every case,
-//!   `1_0`, `0x10`, `1e400`, full-width and Arabic-Indic digits, padded blanks, a lone `.`, `5.`, `.5e1`).
-//!
-//! The expected answer comes from an independent grammar matcher written below plus `parse::<f64>` for the value. The test is
-//! meant to PASS with the original code and with the hand-applied mutant (proof of equivalence, not a killer).
+//! Run-proof that `json::is_decimal_literal -> true` (`settings/app_settings.rs`) is equivalent: `to_f64` of a string only reaches `str::parse::<f64>`
+//! after the grammar check, so nothing changes exactly when every string Rust parses to a FINITE `f64` already matches `[+-]?(digits[.digits*]|.digits)([eE][+-]?digits)?`.
+//! Runs the public `to_f64` over every string of length 1 to 6 over `0 1 . e E + - space i n f N` plus a list of liberal or numeric-looking strings,
+//! against an independent grammar matcher plus `parse::<f64>`. Meant to PASS with the original code and the mutant (proof of equivalence, not a killer).
 
 use pr_core::settings::app_settings::json::{self, JsonValue};
 

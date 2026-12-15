@@ -39,10 +39,7 @@ fn fixture(root: &TempRoot) -> (AppPaths, Arc<FakeClock>, Arc<FakeFileSystem>) {
     (paths, clock, fs)
 }
 
-// Mutants journal.rs:454:9 and :655:9 -> Ok(()); :658:16 delete !;
-// :627:9 path_text -> empty or xyzzy (the required parent is then not created).
 // C#: OperationJournalTests.Append_CreatesDirectoryAndWritesReadableEntries.
-// An assertion on fake storage also detects :658 without the native writer-thread timeout.
 #[test]
 fn append_creates_parent_and_persists_the_exact_record_bytes() {
     let root = TempRoot::new("jrnl6-create");
@@ -57,8 +54,6 @@ fn append_creates_parent_and_persists_the_exact_record_bytes() {
     );
 }
 
-// Mutants journal.rs:704:9 -> true/false; :704:12 delete !; :709:19 == -> !=;
-// :712:44 - -> + or /; :715:22 && -> ||; :715:17 == -> !=; :715:33 != -> ==.
 // C#: OperationJournalTests.Append_AfterTornLastLine_KeepsTheNewEntry.
 #[test]
 fn append_repairs_only_a_nonempty_tail_without_a_final_lf() {
@@ -83,8 +78,7 @@ fn append_repairs_only_a_nonempty_tail_without_a_final_lf() {
     }
 }
 
-// Mutants journal.rs:610:9 append_if -> Ok(true)/Ok(false); :632:9 read_lines_of -> empty;
-// :634:25 ordinal Id == -> !=. C#: OperationJournal AppendIfStillPending/AppendIfLatestIs.
+// C#: OperationJournal AppendIfStillPending/AppendIfLatestIs.
 #[test]
 fn append_if_passes_only_the_ids_raw_history_and_reports_whether_it_appended() {
     let root = TempRoot::new("jrnl6-conditional");

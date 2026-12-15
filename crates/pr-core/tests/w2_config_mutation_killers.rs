@@ -1,4 +1,4 @@
-//! W2 config mutation regressions; C# SettingsStore/SettingsNormalizer at 7eaee2a2,
+//! Config mutation regressions; C# SettingsStore/SettingsNormalizer at 7eaee2a2,
 //! plus the Rust-only read-only first-run import contract R0002.
 
 use std::collections::HashSet;
@@ -17,8 +17,6 @@ use pr_test_support::{FakeClock, FakeFileSystem, FsOp, RecordingLog, TempRoot};
 
 #[test]
 fn parse_text_salvaged_and_normalized_repairs_preserve_order_and_are_not_repeated() {
-    // store.rs:467:16 and :467:45 delete !; :467:42 && -> || is equivalent:
-    // salvaged names start in reset_settings and normalize emits distinct names.
     // C#: SettingsStore.ParseText uses salvaged.Concat(normalized.Except(salvaged)).
     let parsed = SettingsStore::parse_text(
         r#"{"ConfigVersion":4,"ExternalEditors":false,"DefaultExternalEditorId":"missing","ClickZoomPercent":99999}"#,
@@ -37,7 +35,7 @@ fn parse_text_salvaged_and_normalized_repairs_preserve_order_and_are_not_repeate
 
 #[test]
 fn normalize_zero_reserve_is_valid_but_negative_reserve_is_repaired_once() {
-    // normalizer.rs:83:38 < -> <=, ==, >; C#: SettingsNormalizer.Normalize.
+    // C#: SettingsNormalizer.Normalize.
     let mut settings = AppSettings::new(&EnglishSettingsTexts);
     settings.memory_reserve_bytes = 0;
     assert!(normalize(&mut settings).is_empty());
@@ -50,8 +48,6 @@ fn normalize_zero_reserve_is_valid_but_negative_reserve_is_repaired_once() {
 
 #[test]
 fn parse_text_version_boundaries_keep_language_and_report_only_post_migration_repairs() {
-    // store.rs:828:9 replace migrate_core with (); :828:36 < -> ==, >, <=;
-    // :828:40 && -> ||; :828:43 delete !; :831:36 and :834:36 < -> ==, >, <=.
     // C#: SettingsStore.Migrate; legacy editor reconciliation is silent before v4.
     for version in [2, 3, 4, 99] {
         let parsed = SettingsStore::parse_text(
@@ -76,8 +72,7 @@ fn parse_text_version_boundaries_keep_language_and_report_only_post_migration_re
 
 #[test]
 fn first_run_import_repairs_once_preserves_source_and_prefers_the_saved_rust_config() {
-    // store.rs:544:9 whole-return replacement, :544:70 || -> &&, :544:73 delete !,
-    // :558:22 match guard -> true/false. Rust R0002; C# repair persistence contract.
+    // Rust R0002; C# repair persistence contract.
     let root = TempRoot::new("w2-config-import-killers");
     let paths = AppPaths::new(root.path(), None, false);
     let source = root.join("csharp-source/config.json");
@@ -125,7 +120,6 @@ fn first_run_import_repairs_once_preserves_source_and_prefers_the_saved_rust_con
 
 #[test]
 fn first_run_json_null_uses_defaults_without_recording_an_import() {
-    // store.rs:558:22 match guard p.is_json_null -> false; Rust R0002.
     let root = TempRoot::new("w2-config-null-killer");
     let paths = AppPaths::new(root.path(), None, false);
     let source = root.join("csharp-source/config.json");
@@ -158,8 +152,6 @@ fn first_run_json_null_uses_defaults_without_recording_an_import() {
 
 #[test]
 fn corrupt_backup_collision_limit_preserves_all_existing_files_and_the_unbacked_source() {
-    // store.rs:772:9 whole-return replacement; :776:17 < -> ==, >, <=;
-    // :776:23 && -> ||; :778:15 += -> -=, *=.
     // C#: SettingsStore.UniqueBackupPath stops below 100; finite fake entries
     // exercise exhaustion without the always-true exists hook that can hang a mutant.
     for occupied in [0, 1, 2, 98, 99] {

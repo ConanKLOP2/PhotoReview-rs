@@ -1,6 +1,6 @@
 //! Tests for `pr_core::file_actions::errors`: port of `JournalErrorCatalogTests`, the `Describe` semantics of
 //! `JournalErrorCodeTests`, `IsDestinationExists` from `PhysicalFileSystemTryCopyNewTests`, and the group Recycle
-//! capacity rule from `CaptureGroupActionGapTests` (C# baseline e441d67a). Pure logic only: no real Recycle Bin and no
+//! capacity rule from `CaptureGroupActionGapTests`. Pure logic only: no real Recycle Bin and no
 //! file-system access.
 
 use std::collections::{HashMap, HashSet};

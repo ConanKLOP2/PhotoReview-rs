@@ -1,4 +1,4 @@
-//! Wave 3 seams on `PhysicalFileSystem` (docs/PROPOSED-DECISIONS.md P-11, P-12; contracts/README.md D26).
+//! Seams on `PhysicalFileSystem`.
 //!
 //! Every test touches the real disk in a private `TempRoot` and is `#[ignore = "native: real disk"]`; run with
 //! `cargo test -p pr-core --test io_physical_seams -- --ignored` on Windows.
@@ -11,7 +11,7 @@ use pr_core::abstractions::FileSystem;
 use pr_core::io::physical::{PhysicalFileSystem, is_stat_missing};
 use pr_test_support::TempRoot;
 
-// P-11 (W3-01 open question 1): the physical append stream IS the real file (C# `stream is FileStream fs`), so the
+// The physical append stream IS the real file (C# `stream is FileStream fs`), so the
 // PowerLossSafe journal can flush it to disk; flushing through it must persist what was written.
 #[test]
 #[ignore = "native: real disk"]
@@ -28,7 +28,7 @@ fn open_append_physical_stream_exposes_the_real_file() {
     assert_eq!(std::fs::read(&path).unwrap(), b"line\r\nline\r\n");
 }
 
-// P-12: which failed metadata queries mean "nothing there" (Ok(None)) and which mean "cannot be inspected" (Err).
+// which failed metadata queries mean "nothing there" (Ok(None)) and which mean "cannot be inspected" (Err).
 #[test]
 fn is_stat_missing_separates_absent_from_denied() {
     for code in [1, 2, 3, 6, 21, 53, 67, 87, 123, 161, 206, 267, 1231] {
@@ -48,7 +48,7 @@ fn is_stat_missing_separates_absent_from_denied() {
     assert!(!is_stat_missing(&io::Error::other("boom")));
 }
 
-// P-12 on the real disk, following the physical cases of golden `recovery-check` (C# PhysicalFileSystem.GetFileStat at
+// On the real disk, following the physical cases of golden `recovery-check` (C# PhysicalFileSystem.GetFileStat at
 // d92d6aae): only blank and NUL paths throw there; every other odd name is "not there".
 #[test]
 #[ignore = "native: real disk"]

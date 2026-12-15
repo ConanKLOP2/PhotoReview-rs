@@ -1,4 +1,4 @@
-//! Port of the C# ActionDestinationPolicy tests (W2-08) plus the `destination-policy` golden.
+//! Port of the C# ActionDestinationPolicy tests plus the `destination-policy` golden.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};

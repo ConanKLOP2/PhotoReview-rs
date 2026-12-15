@@ -1,4 +1,4 @@
-//! W9-RENAME-MUTATION-3 killers for cargo-mutants survivors in `catalog/rename.rs`. Each test names its mutant.
+//! Killers for cargo-mutants survivors in `catalog/rename.rs`. Each test names its mutant.
 use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::catalog::types::CatalogEntry;
 use pr_core::file_actions::rename::PathKeyMap;
@@ -21,8 +21,7 @@ fn paired_catalog(root: &TempRoot) -> ReviewCatalog {
 }
 
 // Mutant: catalog/rename.rs:118 `rename_in_entry`, `old.jpeg_path() != new.jpeg_path()` -> `==`. A capture group whose
-// members map to their own exact spelling did not change, so the rename is a no-op (false, no version bump). With `==`
-// an unchanged jpeg path counted as "group changed" and the identity map was applied and reported.
+// members map to their own exact spelling did not change, so the rename is a no-op (false, no version bump).
 #[test]
 fn rename_entries_identity_map_on_a_capture_group_is_a_no_op() {
     let root = TempRoot::new("killer2-group-noop");

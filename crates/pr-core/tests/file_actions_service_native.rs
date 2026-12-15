@@ -1,4 +1,4 @@
-//! Native and slow tests of `pr_core::file_actions::service` (every `#[ignore]`d test of the W3-04 unit). Port of
+//! Native and slow tests of `pr_core::file_actions::service` (every `#[ignore]`d test). Port of
 //! `PhotoReview.Core.Tests/FileActions/FileActionConcurrencyTests.cs`, `SymlinkDestinationEscapeNativeTests.cs`,
 //! `CaptureGroupActionNativeTests.cs`, `CaptureGroupActionSlowTests.cs`, `JournalDurabilityLatencyManualTests.cs`,
 //! `Services/InterleavedFileActionSequenceTests.cs` and `BenchmarkScenarioTests.cs` (baseline d92d6aae).

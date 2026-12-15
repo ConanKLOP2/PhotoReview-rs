@@ -7,7 +7,6 @@ use std::io;
 use pr_core::io::physical::{REPLACE_ATTEMPTS, replace_with_retry};
 
 // C#: ReplaceWithRetry transient-failure contract.
-// physical.rs:113 `<` -> `<=`, guard -> true / `&&` -> `||`, :116 `+=` -> `*=` / `-=`.
 // Bound the fake itself: a broken retry loop fails an assertion, never a timeout.
 #[test]
 fn replace_with_retry_transient_failure_stops_after_eight_attempts() {
@@ -34,7 +33,6 @@ fn replace_with_retry_transient_failure_stops_after_eight_attempts() {
 }
 
 // C#: ReplaceWithRetry nontransient errors propagate immediately; success ends retries.
-// physical.rs:109 body -> Ok(()), :113 guard -> false / `<` -> `==` / `>`, `*` -> `+` / `/`.
 #[test]
 fn replace_with_retry_success_and_nontransient_error_finish_without_extra_calls() {
     let calls = Cell::new(0);

@@ -42,7 +42,6 @@ fn fixture(root: &TempRoot) -> (AppPaths, Arc<FakeClock>, Arc<FakeFileSystem>) {
     (paths, clock, fs)
 }
 
-// journal.rs:557:9 return None/default; :560:31 && -> ||; :560:25 == -> !=; :560:34 delete !.
 // C#: OperationJournal.ReadLatestEntry (703..714), ordinal Id and stale reconcile rule.
 #[test]
 fn read_latest_entry_filters_ordinal_ids_and_ignores_stale_reconcile_after_committed() {
@@ -73,7 +72,6 @@ fn read_latest_entry_filters_ordinal_ids_and_ignores_stale_reconcile_after_commi
     assert_eq!(journal.read_latest_entry("op").expect("latest"), Some(failed));
 }
 
-// journal.rs:543:9 return true/false; :546:58 == -> !=; :546:87 + -> -/*; :547:35 != -> ==.
 // C#: OperationJournal.AppendIfUnchangedSince (682..698), FindLastIndex and missing-anchor behavior.
 #[test]
 fn append_if_unchanged_since_uses_last_equal_anchor_and_whole_history_when_absent() {
@@ -114,7 +112,6 @@ fn append_if_unchanged_since_uses_last_equal_anchor_and_whole_history_when_absen
     assert_eq!(journal.read_latest_entry("new-id").expect("latest"), Some(outcome));
 }
 
-// journal.rs:693:29 guard -> true, :693:55 && -> ||, :693:37 < -> <=, :695:29 += -> *=.
 // C#: JournalAppendRobustnessTests.Append_SharingViolationNeverReleased_ThrowsAfterBoundedAttempts.
 // The delay seam asserts the retry bound immediately, so an endless retry fails instead of timing out.
 #[test]
@@ -144,7 +141,6 @@ fn append_persistent_sharing_violation_never_requests_a_fifth_delay() {
     assert_eq!(fs.file_content(&paths.journal_file), None);
 }
 
-// journal.rs:470:21, :471:21, :472:21, :473:21 delete state/timestamp_utc/error/error_code.
 // C#: OperationJournal.Dismiss: a Dismissed copy uses one current stamp and clears both error fields.
 #[test]
 fn dismiss_persists_dismissed_state_current_stamp_and_cleared_errors() {

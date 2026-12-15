@@ -1,4 +1,4 @@
-//! P-71 option C: the INV-4 gate hands out a release token; only the holder of a successful `try_begin` can release it.
+//! The INV-4 gate hands out a release token; only the holder of a successful `try_begin` can release it.
 //! Before this change `FileActionService::end()` was `pub` and stored 0 unconditionally, so a stale or duplicate `end()`
 //! cleared the in-progress flag of a LATER action. Fakes only (in-memory disk); nothing touches the real Recycle Bin.
 

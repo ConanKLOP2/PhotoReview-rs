@@ -1,8 +1,5 @@
-//! The string-scanner cursor loops of `settings/app_settings.rs` `json::Parser::parse_string`
-//! (`1291:34` and `1295:34` `+= 1` -> `-= 1`, `1339:34` `+= c.len_utf8()` -> `*= ...`) never advance, so cargo-mutants can
-//! only report TIMEOUT when a test binary that is not bounded runs first. Each input below reaches one of them and is parsed
-//! on its own worker thread, awaited with `recv_timeout` (pattern of `w3_stj_timeout_killers`): a stuck loop fails the test
-//! with "did not finish" after a bounded wait. No sleep, no production hook.
+//! Cursor loops of `settings/app_settings.rs` `json::Parser::parse_string` that never advance under their mutants. Each input below reaches one of them
+//! and is parsed on its own worker thread awaited with `recv_timeout`, so a stuck loop fails with "did not finish" after a bounded wait. No sleep, no production hook.
 use pr_core::settings::app_settings::json::{self, JsonValue};
 use std::sync::mpsc;
 use std::time::Duration;

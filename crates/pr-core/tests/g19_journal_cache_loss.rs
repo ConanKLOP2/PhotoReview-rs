@@ -1,4 +1,4 @@
-//! G19 (invariants section 5 item 1 / M2): the journal in `Fast` mode only flushes to the OS cache, so a
+//! Journal durability (invariants section 5 item 1): the journal in `Fast` mode only flushes to the OS cache, so a
 //! power loss can drop the last lines; `PowerLossSafe` opens the stream write-through (`durable`) and keeps them.
 //! The "power loss" is modelled without a real disk: every append is recorded by the `HookFileSystem` with its `durable`
 //! flag, and the journal after the loss is rebuilt from the lines whose append was durable only. Fakes only, no sleeping.

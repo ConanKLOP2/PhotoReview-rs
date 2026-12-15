@@ -1,5 +1,5 @@
-//! Tests for `pr_core::file_actions::types` (W1-09). Port of `PhotoReview.Core/FileActions/{FileFingerprint,
-//! FileActionRequest,FileActionResult,CaptureGroupActionResult,UndoResult,JournalGroupMember}.cs` (C# baseline e441d67a).
+//! Tests for `pr_core::file_actions::types` Port of `PhotoReview.Core/FileActions/{FileFingerprint,
+//! FileActionRequest,FileActionResult,CaptureGroupActionResult,UndoResult,JournalGroupMember}.cs`
 //!
 //! `CaptureGroupActionRequest::new` has no `record_*` test here.
 
@@ -74,7 +74,7 @@ fn matches_moved_destination_different_size_within_tolerance_is_rejected() {
     assert!(!matches_moved_destination(&stat, 10, stamp()));
 }
 
-// C#: n/a (kills a one-sided `length <= size` comparison)
+// C#: n/a (a one-sided `length <= size` comparison)
 #[test]
 fn matches_moved_destination_shorter_length_is_rejected() {
     let stat = FileStat {

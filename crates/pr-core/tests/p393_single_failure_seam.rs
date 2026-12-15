@@ -1,8 +1,6 @@
-//! P-393 (2026-11-06): runs `single_failure` with `mutation_completed` SET, through the
-//! `FileActionService::with_after_mutation_fault` seam, to kill the N1 survivor `service.rs 683:13` (delete the field
-//! `permanently_deleted: run.permanent && mutation_completed`). Production never raises that fault (no seam = no behaviour
-//! change); the test only proves what the result reports when the file is gone for good and a later step fails.
-//! No Recycle Bin is touched: the bin is `ScenarioBin` over the in-memory disk.
+//! Runs `single_failure` with `mutation_completed` SET through the `FileActionService::with_after_mutation_fault` seam, so
+//! `permanently_deleted: run.permanent && mutation_completed` is observable. Production never raises that fault. No Recycle Bin is touched:
+//! the bin is `ScenarioBin` over the in-memory disk.
 
 mod common_file_actions;
 

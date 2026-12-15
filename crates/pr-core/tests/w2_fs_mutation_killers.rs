@@ -1,6 +1,5 @@
-//! Mutation killers for the Wave 2 file-system rows (X-physical-fs, X-counting-fs, D-05, RV-C05, AR16, SEC-01 / F-05,
-//! F-23, X-perf-diagnostics). Each test names the mutant (cargo-mutants description) it kills. Fakes and `TempRoot` only;
-//! nothing here touches the Recycle Bin and nothing sleeps.
+//! Mutation killers for the file-system rows (physical fs, counting fs, session writer, SEC-01, perf diagnostics).
+//! Fakes and `TempRoot` only; nothing here touches the Recycle Bin and nothing sleeps.
 #![cfg(windows)]
 
 use std::path::PathBuf;
@@ -99,9 +98,7 @@ fn state(folder: &str, current: &str) -> SessionState {
     }
 }
 
-// F-23: writer.rs:594:95 `replace == with != in Shared::requeue_skipped` (`!gate.pending.iter().any(|(k, _)| k == key)`).
-// A bounded flush that gave up on a busy writer puts BOTH drained folders back; with the mutant the second folder is
-// treated as "already pending" because the first one is, and its state is lost.
+// A bounded flush that gave up on a busy writer puts BOTH drained folders back; the mutant loses the second one.
 // C#: SessionWriterTests.Flush_WriterBusy_ReturnsAfterBoundedWaitAndRequeues (extended to two folders).
 #[test]
 fn requeue_skipped_puts_back_every_drained_folder_not_only_the_first() {
@@ -170,7 +167,7 @@ fn requeue_skipped_puts_back_every_drained_folder_not_only_the_first() {
     );
 }
 
-// X-perf-diagnostics (P-16, W-05): `path_id` builds its absolute form with `std::path::absolute` ("self-contained"), the
+// `path_id` builds its absolute form with `std::path::absolute` ("self-contained"), the
 // C# `PathId` uses `Path.GetFullPath`. The two must agree on the Windows path quirks (trailing space/dot, `/`, `..`,
 // doubled separators, UNC, drive-relative), otherwise the same file would get two ids in the CSV.
 // C#: PhotoReviewPerfTests.PathId_RelativeEqualsFull (extended to the quirk paths of the dotnet-path golden).
@@ -199,7 +196,7 @@ fn path_id_agrees_with_the_dotnet_full_path_on_windows_path_quirks() {
     }
 }
 
-// P-09 (W2-18): the Retry-After HTTP-date calendar, through `UpdateChecker::is_rate_limited` (status 403)
+// The Retry-After HTTP-date calendar, through `UpdateChecker::is_rate_limited` (status 403)
 
 struct NoBody;
 
@@ -219,9 +216,6 @@ fn retry_after_date_is_accepted(value: &str) -> bool {
     pr_core::updates::checker::UpdateChecker::is_rate_limited(&response)
 }
 
-// P-09: checker.rs:336:9 `delete match arm 1 | 3 | 5 | 7 | 8 | 10 | 12 in days_in_month` and checker.rs:337:9
-// `delete match arm 4 | 6 | 9 | 11` (a 31-day month would fall into the February arm), and checker.rs:356:20
-// `replace * with / in weekday_of` (the weekday of most months would be wrong).
 // 2023 is not a leap year and 2023-01-01 was a Sunday, so the weekday of every date is computed here without the
 // production algorithm: (days before the month + day - 1) % 7, 0 = Sunday.
 // C#: UpdateCheckerGapTests.Http403_RetryAfter_IsRateLimited (HttpDateParser accepts a real calendar date only).
@@ -252,8 +246,6 @@ fn retry_after_http_date_accepts_the_last_real_day_of_every_month_and_rejects_th
     }
 }
 
-// P-09: checker.rs:617:22 `replace > with >= in find_property` (`raw.len() > key_bytes.len()`) and checker.rs:617:59
-// `replace > with >= in find_property` (`key_bytes.len() > backslash`).
 // A property NAME holding a lone surrogate is only unescaped by a lookup that gets that far. The bad name is the LAST
 // property, so the (reverse) scan meets it first: `ht\ud800` is as long as the key `html_url` (the escape must NOT be
 // unescaped), `tag_name\ud800` starts its escape exactly where the key `tag_name` ends (must NOT be unescaped either).
@@ -283,8 +275,7 @@ fn lone_surrogate_name_as_long_as_the_key_or_escaping_right_after_it_is_skipped_
     }
 }
 
-// F-23: writer.rs:46:9 `replace <impl fmt::Display for InvalidDebounce>::fmt -> fmt::Result with Ok(Default::default())`
-// (the message of the rejected debounce must reach the caller, not an empty string).
+// The message of the rejected debounce must reach the caller, not an empty string.
 // C#: SessionWriterShutdownAndVersionTests.Constructor_InvalidDebounce_Throws (the ArgumentOutOfRangeException message).
 #[test]
 fn invalid_debounce_message_names_the_rejected_value() {
@@ -295,8 +286,6 @@ fn invalid_debounce_message_names_the_rejected_value() {
     );
 }
 
-// X-counting-fs: counting.rs:38:9 `replace <impl fmt::Debug for CountingFileSystem>::fmt -> fmt::Result with
-// Ok(Default::default())`; P-09: checker.rs:96:9 (Debug for HttpResponse) and checker.rs:129:9 (Debug for UpdateChecker).
 // Debug output only, but a type that prints nothing hides itself in assertion failures and logs.
 #[test]
 fn debug_output_of_the_decorators_names_the_type() {
@@ -333,7 +322,6 @@ fn debug_output_of_the_decorators_names_the_type() {
     assert_eq!(format!("{checker:?}"), "UpdateChecker { timeout: 3s, .. }");
 }
 
-// F-23: writer.rs:324:9 `replace <impl fmt::Debug for SessionWriter>::fmt -> fmt::Result with Ok(Default::default())`.
 #[test]
 fn session_writer_debug_output_shows_the_debounce() {
     let disk = Arc::new(FakeFileSystem::new());
@@ -362,8 +350,7 @@ impl std::io::Write for ChunkSink {
     }
 }
 
-// X-perf-diagnostics: perf_csv.rs:37:32 `replace * with + in` (`WRITER_BUFFER = 8 * 1024` would become 1032 bytes) and its
-// `/` twin (a zero-byte buffer, reported as a timeout by cargo-mutants). The writer thread buffers rows in an 8 KiB
+// The writer thread buffers rows in an 8 KiB
 // `BufWriter` before they reach the sink: with an idle-flush interval of one hour nothing but buffer overflow and the
 // final flush pushes bytes to the sink, so the largest chunk the sink sees is bigger than 2000 bytes (the mutant's
 // buffer cannot hold more than 1032) and never bigger than 8192.
@@ -392,7 +379,6 @@ fn writer_buffers_rows_in_an_eight_kib_buffer_before_the_sink() {
     assert!(largest <= 8192, "the buffer is larger than 8 KiB: {sizes:?}");
 }
 
-// X-perf-diagnostics: perf_csv.rs:241:9 `replace <impl Debug for PerfCsvListener>::fmt -> fmt::Result with Ok(Default::default())`.
 #[test]
 fn perf_csv_listener_debug_output_names_the_type() {
     let listener = pr_core::diagnostics::perf_csv::PerfCsvListener::unstarted();
@@ -420,8 +406,7 @@ impl std::io::Write for MarkerSink {
 
 // X-perf-diagnostics: the idle flush of `writer_loop`. The existing `idle_writer_flushes_the_tail_of_a_burst` only waits
 // for ANY byte, which the header already provides; this test waits for the ROW itself, before dispose, so only the
-// idle flush can deliver it. (perf_csv.rs:366:44 `> with ==` / `>=` on `unflushed > 0` delay the flush by one idle
-// interval or flush an empty buffer once more: timing-only, no data difference, treated as equivalent.)
+// idle flush can deliver it.
 // C#: PerfCsvListenerFaultTests.IdleWriter_FlushesTheTailOfABurst.
 #[test]
 fn idle_writer_delivers_the_row_itself_before_dispose() {
@@ -461,11 +446,9 @@ fn spin_until(done: impl Fn() -> bool) -> bool {
     true
 }
 
-// X-perf-diagnostics: perf.rs:35:5 `replace timestamp -> i64 with 1`, perf.rs:38:45 `replace / with % in timestamp` and
-// `replace / with *` (the counter must count 100 ns ticks: after one millisecond it is at least 10 000 ticks ahead, and
-// never more ticks ahead than the wall clock measured around the two reads), and every value is positive so a
-// caller's "0 = not started" sentinel cannot misfire. (The `+ 1` offset itself is only observable on the very first
-// call of the process: `+ with -` / `+ with *` on it are equivalent for deltas, the only thing callers use.)
+// The counter counts 100 ns ticks: after one millisecond it is at least 10 000 ticks ahead, and
+// never more ticks ahead than the wall clock measured around the two reads, and every value is positive so a
+// caller's "0 = not started" sentinel cannot misfire.
 // C#: PhotoReviewPerfTests.Timestamp_IsMonotonicAtStopwatchFrequency.
 #[test]
 fn timestamp_counts_ticks_forward_and_is_never_zero() {
@@ -488,8 +471,7 @@ fn timestamp_counts_ticks_forward_and_is_never_zero() {
     assert!(ms(first) >= 1.0, "a millisecond of ticks must read as at least 1 ms");
 }
 
-// X-perf-diagnostics: perf.rs:52:5 `replace ms_since_process_start -> f64 with 0.0 / 1.0` and perf.rs:80:5
-// `replace init_process_start with ()`. This is the only test of this binary that touches the process start, so the first
+// This is the only test of this binary that touches the process start, so the first
 // `init_process_start` call is ours: a start one hour in the past must be what the clock measures from (without the
 // call the lazy capture would read about 0 ms).
 // C#: PhotoReviewPerfTests.MsSinceProcessStart_IsPositiveAndGrows.
@@ -515,7 +497,7 @@ fn ms_since_process_start_measures_from_the_captured_start_and_grows() {
     );
 }
 
-// X-perf-diagnostics: perf.rs:253:70 `replace == with != in <impl Drop for PerfSubscription>::drop`. With two DIFFERENT
+// With two DIFFERENT
 // listeners, dropping the first subscription must remove that listener and keep the second one (the existing
 // `is_enabled_follows_the_subscriptions` subscribes the same capture twice, so removing the wrong entry goes unnoticed).
 // C#: PhotoReviewPerfTests (EventListener.Dispose unsubscribes only that listener).
@@ -549,7 +531,7 @@ fn dropping_a_subscription_removes_that_listener_and_keeps_the_others() {
     );
 }
 
-// X-perf-diagnostics: perf.rs:101:24 `replace || with && in full_path_or_raw`. Documented divergence (the C# `PathId`
+// Documented divergence (the C# `PathId`
 // throws): an empty path and a path with a NUL are hashed AS GIVEN (upper-cased), never made absolute. The ids are
 // SHA-256 prefixes computed outside the code under test: sha256("")[..8] and sha256("A\0B")[..8].
 // C#: PhotoReviewPerfTests.PathId_NeverThrows (Rust: never panics, hashes the raw text).
@@ -560,11 +542,6 @@ fn path_id_of_an_empty_or_nul_path_hashes_the_text_as_given() {
     assert_eq!(path_id("a\0b"), "76fe3925c7167317");
 }
 
-// P-09: checker.rs:445:13 `replace < with <= in read_digits` (one digit more than the field allows), checker.rs:449:10
-// `replace - with + in read_digits` (the minimum digit count is not enforced), checker.rs:474:27 `replace || with && in
-// match_format` (a literal separator that differs is accepted), checker.rs:535:27 (same for the sign of a zone) and
-// checker.rs:543:22 `replace < with <= in match_format` (reads past the end of a zone that ends after the hour digits),
-// checker.rs:566:15 `< with ==` / `< with <=` and :19 / :51 `|| with &&` (year zero, day zero are rejected; year one is valid).
 // A value that starts with a digit is a number of seconds, so every date here starts with a weekday. The weekday is the
 // REAL one of the date the mutant would read (Zeller's congruence, independent of the production code), so a rejection
 // can only come from the digit count or the literal, never from a weekday mismatch. Well-formed dates are accepted first.
@@ -623,8 +600,7 @@ fn retry_after_http_date_enforces_digit_counts_literals_and_zone_signs() {
     }
 }
 
-// X-perf-diagnostics: perf_csv.rs:511:9 `replace PerfCsvListener::try_start_from_environment -> Option<PerfCsvListener>
-// with None`. The wrapper reads the REAL process environment, and `set_var` is unsafe in edition 2024, so the test runs
+// The wrapper reads the REAL process environment, and `set_var` is unsafe in edition 2024, so the test runs
 // this very test binary as a child process with the trace variable set (an ordinary `Command::env`). The child entry
 // below does nothing unless the parent set `W2FS_ENV_PROBE`.
 // C#: PerfCsvListenerStartupAndFaultCoverageTests (TryStartFromEnvironment with PHOTOREVIEW_PERF_TRACE set).

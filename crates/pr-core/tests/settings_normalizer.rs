@@ -675,7 +675,7 @@ fn legacy_move_to_folder2_key_does_not_count_as_taken_for_optional_shortcuts() {
     assert_eq!(get(&s, "LastImage"), "Q");
 }
 
-// Rust only (UI finding 59): the label reaches the key of the conflict message and nothing else.
+// Rust only: the label reaches the key of the conflict message and nothing else.
 #[test]
 fn labelled_shortcut_validation_changes_only_the_shown_key() {
     let mut s = defaults();

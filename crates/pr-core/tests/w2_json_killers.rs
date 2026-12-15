@@ -1,11 +1,10 @@
-//! System.Text.Json helper contracts from W2-01, C# baseline `7eaee2a2`.
+//! System.Text.Json helper contracts, C# baseline `7eaee2a2`.
 //! Direct DOM assertions complement the typed AppSettings golden cases.
 
 use pr_core::settings::app_settings::json::{self, JsonValue};
 
 #[test]
 fn json_property_duplicate_names_return_the_last_ordinal_match() {
-    // app_settings.rs:1117 replace property with None; :1118 delete Object arm; :1121 == -> !=.
     // C#: JsonElement.TryGetProperty (SettingsStore raw-document inspection).
     let value = json::parse(r#"{"name":1,"Name":2,"name":3,"\ud800":4}"#).unwrap();
     assert_eq!(value.property("name"), Some(&JsonValue::Number("3".into())));
@@ -16,8 +15,7 @@ fn json_property_duplicate_names_return_the_last_ordinal_match() {
 
 #[test]
 fn json_integer_strings_keep_sign_and_reject_values_outside_i64() {
-    // app_settings.rs:1447 || -> &&, delete !; :1453 > -> <; :1457 delete -.
-    // C#: System.Text.Json JsonNumberHandling.AllowReadingFromString, W2-01 integer grammar.
+    // C#: System.Text.Json JsonNumberHandling.AllowReadingFromString integer grammar.
     for (token, expected) in [
         ("+42", Some(42)),
         ("-42", Some(-42)),
@@ -39,15 +37,14 @@ fn json_integer_strings_keep_sign_and_reject_values_outside_i64() {
             "{token:?}"
         );
     }
-    // app_settings.rs:1444:21 allow_plus -> true: '+' is allowed only inside a JSON string.
+    // '+' is allowed only inside a JSON string.
     // The public DOM can be constructed directly; a number token still obeys the number grammar.
     assert_eq!(json::to_i64(&JsonValue::Number("+42".into())), None);
 }
 
 #[test]
 fn json_serde_adapter_preserves_unsigned_numbers_and_rejects_unpaired_strings() {
-    // app_settings.rs:1568 replace to_serde_value with Ok(Default::default()).
-    // C#: enum converters inspect the JsonElement token kind; W2-01 adapter contract.
+    // C#: enum converters inspect the JsonElement token kind.
     for token in ["-9223372036854775808", "18446744073709551615", "1.25", "1e2"] {
         let value = json::parse(token).unwrap();
         assert_eq!(

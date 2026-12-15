@@ -1,4 +1,4 @@
-//! Ports of the W2-16 C# tests (`FileLogTests`, `FileLogLifecycleTests`, `FileLogRotationFailureTests`,
+//! Ports of the C# tests (`FileLogTests`, `FileLogLifecycleTests`, `FileLogRotationFailureTests`,
 //! `FileLogTimingAndHandleTests`) plus the goldens `file-log-format`, `file-log-backup-name` and `file-log-bytes`.
 //!
 //! C#: tests not ported (no wait handles exist in Rust, nothing to assert; reflection on private fields):
@@ -1354,8 +1354,7 @@ fn v_error_source_chain_uses_arrow_separator() {
     assert!(text.contains("outer-text\n ---> inner-text"), "{text}");
 }
 
-/// A time source that parks the producer between the `drained` reset and the enqueue (C# has no such test; it kills the
-/// mutant that drops the 1 ms back-off in `flush`).
+/// A time source that parks the producer between the `drained` reset and the enqueue (C# has no such test).
 struct BlockingTime {
     entered: Arc<Event>,
     gate: Arc<Event>,

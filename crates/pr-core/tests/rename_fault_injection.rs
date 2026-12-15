@@ -1,12 +1,6 @@
-//! W9-R9 rename fault-injection tests, C# baseline 7eaee2a2.
-//!
-//! Inventory: 10 C# matrix methods have dedicated tests here: Rename_Matrix, Rename_ToTakenName_Matrix,
-//! CaseOnlyRename_Matrix, GroupRename_Matrix, RenameThenUndo_Matrix,
-//! CaseOnlyRenameThenUndo_Matrix, GroupRenameThenUndo_Matrix, Rename_ReconcileInterrupted,
-//! GroupRename_ReconcileInterrupted, and TwoRenames_Matrix.
-//! The two R3 scenarios GroupCaseOnlyRename_Matrix and CaseOnlyRename_ReconcileInterrupted remain in
-//! `file_actions_matrix.rs` and are deliberately excluded here. Same-folder moves use `rename` faults, excluding
-//! cross-volume partial-copy fault kinds.
+//! Rename fault-injection tests (C# baseline 7eaee2a2): the 10 C# matrix methods (Rename, Rename_ToTakenName, CaseOnlyRename, GroupRename,
+//! their Undo variants, the two ReconcileInterrupted ones and TwoRenames). GroupCaseOnlyRename_Matrix and CaseOnlyRename_ReconcileInterrupted
+//! stay in `file_actions_matrix.rs`. Same-folder moves use `rename` faults, not cross-volume partial-copy faults.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -947,7 +941,7 @@ fn case_only_rename_matrix() {
 fn group_rename_matrix() {
     matrix(Scenario::Group);
 }
-// C#: RenameFaultInjectionTests.GroupCaseOnlyRename_Matrix is owned by file_actions_matrix.rs (R3); no duplicate test.
+// C#: RenameFaultInjectionTests.GroupCaseOnlyRename_Matrix is owned by file_actions_matrix.rs; no duplicate test.
 // C#: RenameFaultInjectionTests.RenameThenUndo_Matrix.
 #[test]
 fn rename_then_undo_matrix() {
@@ -973,7 +967,7 @@ fn two_renames_matrix() {
 fn rename_reconcile_interrupted() {
     interrupted_reconcile(Scenario::Rename);
 }
-// C#: RenameFaultInjectionTests.CaseOnlyRename_ReconcileInterrupted is owned by file_actions_matrix.rs (R3); no duplicate test.
+// C#: RenameFaultInjectionTests.CaseOnlyRename_ReconcileInterrupted is owned by file_actions_matrix.rs; no duplicate test.
 // C#: RenameFaultInjectionTests.GroupRename_ReconcileInterrupted.
 #[test]
 fn group_rename_reconcile_interrupted() {

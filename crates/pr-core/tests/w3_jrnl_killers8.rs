@@ -1,9 +1,8 @@
 //! Journal gate and constant guards: fail fast, never hang.
 //! Oracle: src/PhotoReview.Core/FileActions/OperationJournal.cs at C# 7eaee2a2 (`lock (_gate)`, `ReverseReadInitialWindow`).
 //!
-//! The reentrant gate is private, so it is observed through the public API on worker threads. The test thread waits
-//! on a channel with a deadline: when the gate deadlocks (a mutant), the test FAILS after `DEADLINE` instead of
-//! hanging; the stuck worker is abandoned and dies with the test process. The deadline is an upper bound, not a delay.
+//! The reentrant gate is private, so it is observed through the public API on worker threads; the test thread waits
+//! on a channel with a deadline, so a deadlocked gate (a mutant) fails the test instead of hanging it.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -49,14 +48,14 @@ fn journal() -> Arc<OperationJournal> {
     Arc::new(OperationJournal::new(&paths, fs, clock))
 }
 
-// journal.rs:58:50 `256 * 1024` -> `256 / 1024` (window 0: the reverse reader never advances; the old run timed out).
+// `256 * 1024` -> `256 / 1024` (window 0: the reverse reader never advances).
 // C#: `ReverseReadInitialWindow = 256L * 1024`.
 #[test]
 fn reverse_read_initial_window_is_256_kib() {
     assert_eq!(REVERSE_READ_INITIAL_WINDOW, 262_144);
 }
 
-// journal.rs:312:32 guard `owner == me` -> false and :312:38 `==` -> `!=` (a same-thread re-lock waits on itself).
+// A same-thread re-lock must not wait on itself.
 // C#: `lock (_gate)` is a reentrant monitor; Dismiss/ReadEntries call back into the journal on the same thread.
 #[test]
 fn same_thread_reentry_under_the_gate_completes_instead_of_deadlocking() {
@@ -81,7 +80,7 @@ fn same_thread_reentry_under_the_gate_completes_instead_of_deadlocking() {
     assert_eq!(inner[0].as_ref().map(|e| e.id.as_str()), Some("op"));
 }
 
-// journal.rs:327:9 `GateGuard::drop` -> () (the gate is never released, the next thread waits forever).
+// `GateGuard::drop` must release the gate, or the next thread waits forever.
 // C#: leaving `lock (_gate)` releases the monitor.
 #[test]
 fn gate_is_released_when_the_guard_drops_so_another_thread_can_enter() {
@@ -111,9 +110,8 @@ fn gate_is_released_when_the_guard_drops_so_another_thread_can_enter() {
     assert!(read_back);
 }
 
-// Reverse tail reader (journal.rs 914:48, 924:60, 938:11, 940:73) and reconcile delegation (530:9).
-// The reverse reader and the committed-move parser loop; a mutated loop may never end, so the work runs on a worker
-// thread and the test thread waits with a deadline (a hang becomes a failure, never a stuck run).
+// Reverse tail reader and reconcile delegation.
+// A mutated loop may never end, so the work runs on a worker thread and the test thread waits with a deadline.
 
 fn journal_path() -> std::path::PathBuf {
     AppPaths::new(Path::new(r"C:\Users\test\AppData\Local"), None, false).journal_file
@@ -164,8 +162,8 @@ fn committed_ids_within_deadline(journal: Arc<OperationJournal>) -> Vec<String> 
         .expect("read_committed_moves did not finish: the reverse tail reader or the line parser never ends")
 }
 
-// journal.rs:924:60 `||` -> `&&`, 938:11 delete `!`, 940:73 `newline + 1` -> `- 1` / `* 1`: a journal of exactly 1 MiB
-// with fewer than 200 moves (one pass, the pad is parsed as a malformed line) returns every move once, in file order.
+// A journal of exactly 1 MiB with fewer than 200 moves (one pass, the pad is parsed as a malformed line) returns
+// every move once, in file order.
 // C#: ReadCommittedMovesReverse / ParseCommittedMoves.
 #[test]
 fn reverse_reader_returns_every_move_of_a_big_journal_with_few_moves_once_and_in_order() {
@@ -181,9 +179,8 @@ fn reverse_reader_returns_every_move_of_a_big_journal_with_few_moves_once_and_in
     assert_eq!(ids, expected);
 }
 
-// journal.rs:914:48 `start + line_start` -> `start * line_start` (the next boundary): a journal read in several windows
-// (2 MiB of Recycle lines with a Move every 400th line: fewer than 200 moves, so the reader widens 256 KiB, 512 KiB,
-// 1 MiB, 2 MiB) returns each move once, in order.
+// A journal read in several windows (2 MiB of Recycle lines with a Move every 400th line: fewer than 200 moves, so
+// the reader widens 256 KiB, 512 KiB, 1 MiB, 2 MiB) returns each move once, in order.
 #[test]
 fn reverse_reader_widening_windows_keep_the_boundary_on_a_line_start() {
     let mut bytes = Vec::new();
@@ -204,8 +201,7 @@ fn reverse_reader_widening_windows_keep_the_boundary_on_a_line_start() {
     assert_eq!(ids, expected);
 }
 
-// journal.rs:530:9 `reconcile_pending_operations -> Ok(vec![])`: a Prepared move whose source and destination are both
-// missing is judged and the outcome line is returned to the caller.
+// A Prepared move whose source and destination are both missing is judged and the outcome line is returned.
 // C#: OperationJournal.ReconcilePendingOperations delegates to the reconcile pass and returns its outcomes.
 #[test]
 fn reconcile_pending_operations_returns_the_outcomes_it_appended() {
@@ -225,11 +221,8 @@ fn reconcile_pending_operations_returns_the_outcomes_it_appended() {
     assert_ne!(outcomes[0].1, JournalState::Prepared);
 }
 
-// journal.rs:914:48 `first_newline + 1` -> `first_newline - 1`: with bare-LF lines (what the torn-tail repair leaves
-// between records), a Move line that straddles the first window start must be read whole by the second pass. The
-// mutant moves the pass boundary one byte into that line and drops its last character, so the move is lost.
-// (`first_newline * 1` is equivalent: the boundary then sits ON the line's `\n`, which the parser never needs; see
-// CL-JRNL4-2026-10-31.)
+// With bare-LF lines (what the torn-tail repair leaves between records), a Move line that straddles the first
+// window start must be read whole by the second pass.
 // C#: ReadCommittedMovesReverse (boundary always on a line start).
 #[test]
 fn reverse_reader_reads_a_move_that_straddles_the_first_window_start_in_a_bare_lf_journal() {
@@ -251,8 +244,7 @@ fn reverse_reader_reads_a_move_that_straddles_the_first_window_start_in_a_bare_l
     assert_eq!(ids, vec!["straddler".to_owned()]);
 }
 
-// journal.rs:999:33 `at + terminator` -> `at - terminator` (the cursor goes backwards: a leading terminator underflows, any
-// other line re-reads itself forever, which is what the old full-suite run timed out on).
+// The cursor must move forward: a leading terminator must not underflow and no line may be re-read forever.
 // C#: StreamReader.ReadLine splits at "\r\n", "\n" and a lone "\r"; empty lines are kept.
 #[test]
 fn decode_stream_reader_lines_advances_past_every_terminator() {

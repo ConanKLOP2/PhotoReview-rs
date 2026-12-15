@@ -1,5 +1,4 @@
-//! Tests for `pr_core::file_actions::journal` (port of `PhotoReview.Core/FileActions/OperationJournal.cs`, C# baseline
-//! d92d6aae).
+//! Tests for `pr_core::file_actions::journal` (port of `PhotoReview.Core/FileActions/OperationJournal.cs`).
 //!
 //! Layout: C# test file -> sections below, one `// C#: <Class>.<Method>` comment above every test. Native tests run real
 //! files under a [`TempRoot`] and are `#[ignore]`d: run them with `cargo test -- --include-ignored` on Windows. Nothing here
@@ -1045,7 +1044,7 @@ fn tolerates_corrupted_lines() {
     assert_eq!(moves[1].id, "op-good-2");
 }
 
-// C#: OperationJournalUnitTests.ReconcileRecycle, ReconcileMove, ReconcileCopy: W3-03 (file_actions::reconcile), not here.
+// C#: OperationJournalUnitTests.ReconcileRecycle, ReconcileMove, ReconcileCopy: covered in the reconcile tests.
 
 // C#: OperationJournalUnitTests.LargeJournal_ReadCommittedMoves_IsBoundedAndFast (native: 100 000 lines on a real file)
 #[test]
@@ -1522,11 +1521,11 @@ fn append_other_io_error_is_not_retried() {
     assert_eq!(delays.load(Ordering::Relaxed), 0);
 }
 
-// C#: JournalAppendRobustnessTests.Reconcile_AppendFailsForOneEntry_ReturnsTheOthers: W3-03 (reconcile), not here.
+// C#: JournalAppendRobustnessTests.Reconcile_AppendFailsForOneEntry_ReturnsTheOthers: covered in the reconcile tests.
 
 // C#: JournalAppendRobustnessTests.Append_PathWithUnpairedSurrogate_ThrowsCodedErrorAndWritesNothing
 // DIVERGENCE: not portable. A Rust `String` cannot hold an unpaired UTF-16 surrogate (trap T19), so a path with one never
-// reaches a `JournalEntry`; the refusal belongs where OS paths are converted (W3-04 / the catalog, contract open question 2).
+// reaches a `JournalEntry`; the refusal belongs where OS paths are converted (the catalog).
 
 // C#: JournalAppendRobustnessTests.Append_PathWithValidSurrogatePair_RoundTrips
 #[test]
@@ -1548,7 +1547,7 @@ fn append_path_with_valid_surrogate_pair_round_trips() {
     assert_eq!(read_pending(&journal)[0].source, source);
 }
 
-// JournalDurabilityTests (journal half). The AppSettings half is W2-01's and already ported.
+// JournalDurabilityTests (journal half).
 
 // C#: JournalDurabilityTests.DefaultsToFast_WhenNoProviderGiven
 #[test]
@@ -1658,7 +1657,7 @@ fn read_pending_skips_lines_without_id_or_source_and_keeps_valid_ones() {
     assert_eq!(pending[0].id, "ok");
 }
 
-// OperationJournalDurableFlushTests: the flush-to-disk seam (decision P-11 / contract open question 1).
+// OperationJournalDurableFlushTests: the flush-to-disk seam.
 
 // C#: OperationJournalDurableFlushTests.Append_PowerLossSafeOnARealFile_FlushesToDiskOncePerAppendAfterTheBytesWereWritten
 #[test]
@@ -2259,9 +2258,9 @@ fn read_committed_moves_last_line_longer_than_the_first_window_and_without_a_tra
     assert_eq!(ids, ["m0001", "big"]);
 }
 
-// C#: OperationJournalMutationTests.Reconcile_* (11 tests): W3-03 (file_actions::reconcile), not here.
+// C#: OperationJournalMutationTests.Reconcile_* (11 tests): covered in the reconcile tests.
 
-// JournalGroupReconcileTests (non-reconcile half). The six Reconcile_* tests are W3-03; TryParse_* is W1-14.
+// JournalGroupReconcileTests (non-reconcile half). Reconcile_* and TryParse_* are ported elsewhere.
 
 fn group_prepared(members: Vec<JournalGroupMember>) -> JournalEntry {
     let first = members[0].clone();
@@ -2570,8 +2569,8 @@ fn many_writers_one_file_no_torn_or_lost_acknowledged_records() {
     );
 }
 
-// C#: JournalConcurrencyTests.ReconcileWhileOtherProcessCommits_LatestStateStaysCommitted: W3-03 (reconcile), not here.
-// C#: JournalConcurrencyTests.ManySimultaneousActions_ExactlyOneRuns: W3-04 (FileActionService), not here.
+// C#: JournalConcurrencyTests.ReconcileWhileOtherProcessCommits_LatestStateStaysCommitted: covered in the reconcile tests.
+// C#: JournalConcurrencyTests.ManySimultaneousActions_ExactlyOneRuns: covered in the service tests.
 
 // JournalModelTests: a seeded random history against a reference model.
 
@@ -2985,7 +2984,7 @@ fn serialized_entry_reads_back_equal() {
     }
 }
 
-// Json/JsonFormatCompatTests: the three journal tests (the session and config tests are W2-12).
+// Json/JsonFormatCompatTests: the three journal tests.
 
 // C#: JsonFormatCompatTests.JournalLine_Bytes_MatchPreviousBuild
 #[test]
@@ -3060,7 +3059,7 @@ fn journal_line_append_then_parse_round_trips() {
     assert_eq!(journal_line::try_parse(line), Some(written));
 }
 
-// Goldens: journal-stream-lines, journal-ops, journal-committed-moves (the W3-01 oracle, tests/golden/*.json).
+// Goldens: journal-stream-lines, journal-ops, journal-committed-moves (the oracle, tests/golden/*.json).
 
 // Golden: journal-stream-lines (the StreamReader line rules of ReadEntries, UTF-16 code units per line)
 #[test]
@@ -3399,7 +3398,7 @@ fn gate_is_released_for_another_thread_after_each_call() {
     assert_eq!(read_pending(&journal).len(), 2);
 }
 
-// append_if (W3-03's compare-and-append primitive) and the ReconcileJournal delegations
+// append_if and the ReconcileJournal delegations
 
 // `append_if`: `decide` sees the raw lines of the Id (ordinal, file order, FA-01 NOT applied); `Some` appends it.
 #[test]
@@ -3515,7 +3514,7 @@ fn append_if_on_a_missing_journal_decides_on_no_lines_and_appends() {
     assert_eq!(fake_lines(&fs, &fake_journal_path()), vec![line.to_line()]);
 }
 
-// The `ReconcileJournal` impl (W3-03's trait) delegates to the inherent methods and the English catalog.
+// The `ReconcileJournal` impl delegates to the inherent methods and the English catalog.
 #[test]
 fn reconcile_journal_impl_delegates_to_the_journal() {
     use pr_core::file_actions::errors;

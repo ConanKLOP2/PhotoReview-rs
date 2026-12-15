@@ -1,4 +1,4 @@
-//! Assertion killers for the remaining W2 perf CSV/session writer mutation debt.
+//! Assertion killers for the perf CSV listener and the session writer.
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -13,7 +13,6 @@ use pr_test_support::{FakeFileSystem, TempRoot};
 
 struct FailedTimer;
 
-// perf_csv.rs:115:31 numeric_count += -> -= (underflow) / *= (stuck at zero).
 // C#: PerfCsvListenerMappingTests.BuildRow_MoreThanFourNumerics_AreCappedAtFour.
 // Direct formatting avoids background-sink waits when a mutant panics during payload construction.
 #[test]
@@ -33,8 +32,6 @@ fn numeric_payload_advances_each_column_and_discards_the_fifth_value() {
     assert!(row.text.is_empty());
 }
 
-// writer.rs:153:9 Completion::complete -> (); :142:9 completed -> Default::default();
-// :161:9 is_complete -> true/false; :174:9 wait_timeout -> true/false; :176:15 delete !.
 // Rust completion bridge for C# Task.CompletedTask; unlike a blocking waiter, this asserts the state directly.
 #[test]
 fn completion_state_and_zero_budget_wait_agree_before_and_after_complete() {
@@ -71,10 +68,6 @@ fn state(root: &TempRoot, current: &str) -> SessionState {
     }
 }
 
-// writer.rs:602:9 Shared::dispose -> (); :709:9 SessionWriter::dispose -> ().
-// Also writer.rs:384:9 Shared::update -> Ok(()), :470:9 Shared::flush -> (),
-// :479:9 Shared::write_pending -> (), :507:9 Shared::write_batch -> ().
-// writer.rs:569:9 Shared::save_batch -> (); :571:46 != -> == in Shared::save_batch.
 // C#: SessionWriterTests.Dispose_Flushes / Update_AfterDispose_IsIgnored.
 // Failed start leaves pending data without a timer thread: deletion fails an assertion, never hangs a waiter.
 #[test]
@@ -89,7 +82,7 @@ fn dispose_persists_pending_state_and_rejects_later_updates_without_a_live_timer
     assert_eq!(store.load(&first.folder).unwrap().current_path, first.current_path);
 }
 
-// writer.rs:743:9 Drop::drop -> (); also exercises the normal save/flush composition.
+// Drop also exercises the normal save/flush composition.
 // C#: SessionWriterTests.Dispose_Flushes (Rust Drop is the IDisposable bridge).
 #[test]
 fn drop_persists_pending_state_after_a_failed_timer_start() {
@@ -100,9 +93,8 @@ fn drop_persists_pending_state_after_a_failed_timer_start() {
     assert_eq!(store.load(&pending.folder).unwrap().current_path, pending.current_path);
 }
 
-// writer.rs:594:95 == -> != in Shared::requeue_skipped (the second key must not match the first).
 // C#: SessionWriterTests.Flush_SaveWorkerCannotBeStarted_ReleasesTheWriterLockAndTheStateIsWrittenByTheNextFlush,
-// extended to two folders, as in the previous W2 requeue killer, using a failed worker instead of timer contention.
+// extended to two folders, using a failed worker instead of timer contention.
 #[test]
 fn failed_save_worker_requeues_both_folders_for_the_next_flush() {
     let (root, store, writer) = fixture();
@@ -133,7 +125,6 @@ impl Write for ChunkSink {
     }
 }
 
-// perf_csv.rs:37:32 WRITER_BUFFER * -> / (zero) and * -> + (1032).
 // C#: PerfCsvListenerMappingTests: buffered stream. No blocked sink and no idle-clock assertion.
 #[test]
 fn row_chunks_require_the_eight_kib_buffer_even_when_capacity_mutates_to_zero() {

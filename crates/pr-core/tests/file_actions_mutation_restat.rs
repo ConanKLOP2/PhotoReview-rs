@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.Core.Tests/FileActions/MutationRestatTests.cs` (C# #545, RP-MUTATE-RESTAT-01): Move and Copy
+//! Port of `PhotoReview.Core.Tests/FileActions/MutationRestatTests.cs`: Move and Copy
 //! re-check the preflight fingerprint of the source right before the mutation. Fakes only.
 
 mod common_file_actions;

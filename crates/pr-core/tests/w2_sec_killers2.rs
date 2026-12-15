@@ -1,4 +1,4 @@
-//! Mutation killers (SEC-01 / F-05): the `MAX_FOLLOWED_LINKS` cap of the manual link walk
+//! Mutation killers: the `MAX_FOLLOWED_LINKS` cap of the manual link walk
 //! (`GetFinalLinkTargetSlow`) in `PhysicalFileSystem`. No disk is touched: the walk runs over an in-memory link table
 //! through the `follow_link_chain_for_tests` seam, because the OS refuses a chain of more than 63 reparse points (1921)
 //! before the manual walk is reached, so no junction chain can exercise the cap.
@@ -26,8 +26,7 @@ fn walk(table: &HashMap<String, String>, head: &str) -> (io::Result<String>, usi
     (result, steps)
 }
 
-// physical.rs:995 `hops += 1` -> `-= 1` (usize underflow panic) / `*= 1` (the counter never rises), :996 `>` -> `>=`
-// (63 hops would fail) and `>` -> `<` (the first hop would fail). C#: GetFinalLinkTargetSlow follows at most
+// C#: GetFinalLinkTargetSlow follows at most
 // MaxFollowedLinks (63) hops: a 63-link chain still resolves to its last target, which does not need to exist.
 #[test]
 fn resolve_chain_of_exactly_63_links_resolves_to_its_last_target() {
@@ -42,7 +41,7 @@ fn resolve_chain_of_exactly_63_links_resolves_to_its_last_target() {
     );
 }
 
-// physical.rs:995 `hops += 1` -> `*= 1` and :996 `>` -> `>=`/`<`. One link more is "too many levels of links"
+// One link more is "too many levels of links"
 // (IOException, win32 1921); the walk stops right there instead of following the rest.
 #[test]
 fn resolve_chain_of_64_links_fails_with_1921_after_the_64th_hop() {
@@ -57,8 +56,7 @@ fn resolve_chain_of_64_links_fails_with_1921_after_the_64th_hop() {
     );
 }
 
-// physical.rs:995 `hops += 1` -> `*= 1`: with a counter that never rises a cycle would never end (a hang that
-// cargo-mutants reports as a timeout); here the cycle must fail with 1921 after a bounded number of steps.
+// A cycle must fail with 1921 after a bounded number of steps, not hang.
 #[test]
 fn resolve_link_cycle_fails_with_1921_after_a_bounded_walk() {
     let table: HashMap<String, String> = [("a", "b"), ("b", "c"), ("c", "a")]
@@ -77,7 +75,7 @@ fn resolve_link_cycle_fails_with_1921_after_a_bounded_walk() {
     assert_eq!(steps, 64);
 }
 
-// physical.rs:991 (`final_link_target_slow` -> Ok(..)): a path that is not a link has no target, the walk reports
+// A path that is not a link has no target, the walk reports
 // NotFound, and a chain returns its last target, not the first.
 #[test]
 fn resolve_path_that_is_not_a_link_has_no_final_target_and_a_short_chain_returns_its_last() {

@@ -1,4 +1,4 @@
-//! W2-14 tests for `pr_core::io::physical` (port of `PhysicalFileSystem.cs`, C# baseline d92d6aae).
+//! Tests for `pr_core::io::physical` (port of `PhysicalFileSystem.cs`, C# baseline d92d6aae).
 //!
 //! Pure tests (pattern matcher, text decoding, retry loop, error classification, listing logic over an injected listing,
 //! FakeFileSystem contract rows) run in the normal run. Every test that touches the real disk through the OS semantics
@@ -36,16 +36,13 @@ fn phys() -> PhysicalFileSystem {
     PhysicalFileSystem
 }
 
-/// Runs `work` on a worker thread and waits for it at most 20 s (a channel wait, not a sleep). A mutant that makes the
-/// code under test spin forever (the pattern matcher NFA, the `create_directory` walk back) then FAILS the test within
-/// the bound instead of hanging the whole binary until cargo-mutants times it out; the spinning worker is leaked. A panic
-/// of the worker (a failed assertion) is re-raised on the test thread with its original payload.
+/// Runs `work` on a worker thread and waits for it at most 20 s (a channel wait, not a sleep): code that spins forever fails the
+/// test instead of hanging the binary. A panic of the worker is re-raised on the test thread.
 fn bounded<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
     bounded_for(20, what, work)
 }
 
-/// [`bounded`] with its own bound, for the whole-suite wrappers (they take 0.2 s and 2.3 s unmutated, so 60 s leaves
-/// room for a loaded machine without making a timeout look like a kill).
+/// [`bounded`] with its own bound, for the whole-suite wrappers.
 fn bounded_for<T: Send + 'static>(seconds: u64, what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -264,7 +261,7 @@ fn non_transient_surfaces_immediately() {
 // is_swallowed_as_destination_exists (C# PhysicalFileSystemTryCopyNewTests, theory rows built from raw OS codes)
 
 // C#: PhysicalFileSystemTryCopyNewTests.IsSwallowedAsDestinationExists_DestinationExistsHResults_AreSwallowed
-// (HResult rows are covered by W1-13 `hresult_is_destination_exists`: an io::Error carries no HResult.)
+// (HResult rows are covered by `hresult_is_destination_exists`: an io::Error carries no HResult.)
 #[test]
 fn is_swallowed_as_destination_exists_destination_exists_codes_are_swallowed() {
     assert!(is_swallowed_as_destination_exists(&io::Error::from_raw_os_error(80)));
@@ -1567,7 +1564,7 @@ fn resolve_real_path_regular_folder_and_file_beside_a_junction_are_not_rewritten
 }
 
 // C#: PhysicalFileSystemReparseTests.ValidateNoEscapeViaReparsePoint_ReparseLoop_FailsClosed and
-// ...OrdinaryDestinationBesideLoop_StaysOk (RV-S06). They call ActionDestinationPolicy; this ports
+// ...OrdinaryDestinationBesideLoop_StaysOk. They call ActionDestinationPolicy; this ports
 // the fact they rest on. A junction loop a -> b -> a makes resolve_real_path return Err (no panic, no hang), and a path
 // beside the loop resolves unchanged.
 #[test]
@@ -1826,7 +1823,7 @@ fn run_op(case: &Value, c: &OpsCase, after: &mut serde_json::Map<String, Value>)
         "stat" => Ok(match fs.get_file_stat(a0()) {
             None => Value::Null,
             Some(stat) => {
-                // write_ticks is null in the golden (D19); the setup's lastWriteUtc, when given, is checked here.
+                // write_ticks is null in the golden; the setup's lastWriteUtc, when given, is checked here.
                 if let Some(utc) = case["setup"][0]["lastWriteUtc"].as_str() {
                     assert_eq!(
                         stat.last_write_utc,
@@ -1951,7 +1948,7 @@ fn run_op(case: &Value, c: &OpsCase, after: &mut serde_json::Map<String, Value>)
     }
 }
 
-/// The io::Error shape of a .NET exception class + Win32 code (contract note 1).
+/// The io::Error shape of a .NET exception class + Win32 code.
 fn check_error(name: &str, err: &io::Error, exception: &str, win32: i64) {
     let raw = err.raw_os_error().map(i64::from);
     if win32 != 0 {
@@ -2237,8 +2234,7 @@ fn create_directory_creates_missing_levels_and_rejects_a_file() {
     let trailing = spelled(&root, r"\n1\n2\");
     let on_file_path = root.path().join("a.txt");
     let under_file_path = root.path().join("a.txt").join("x");
-    // Bounded: the `-=` mutants of the walk back in `create_directory_impl` never end; the calls run on a worker thread
-    // so the mutant fails this test within 20 s instead of hanging the binary.
+    // Bounded: the walk back in `create_directory_impl` must fail this test within 20 s, not hang the binary.
     let (created, again, trailing_created, on_file, under_file) = {
         let deep = deep.clone();
         bounded("create_directory walk", move || {

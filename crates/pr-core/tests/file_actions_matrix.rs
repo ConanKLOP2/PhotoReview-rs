@@ -1,16 +1,14 @@
-//! W3-09: the crash / fault-injection matrices of the file-action pipeline, over the merged Wave 3 code
-//! (contracts/W3-09.md). Ports of `tests/PhotoReview.Core.Tests/FileActions/` (C# baseline d92d6aae):
+//! The crash / fault-injection matrices of the file-action pipeline. Ports of `tests/PhotoReview.Core.Tests/FileActions/`:
 //! `CrashMatrixTests.cs`, `FileActionFaultInjectionTests.cs`, `FileActionFaultInjectionRecoveryTests.cs`,
 //! `FileActionFaultInjectionGapTests.cs` and their helpers `FaultInjectionRig.cs` (`StepClock`, `FaultBin`, `FaultRig`),
 //! `FaultInjectionMatrix.cs`, `FaultInjectionSecondOrder.cs`, `FaultInvariants.cs` and `Fakes/CrashPointFileSystem.cs`.
-//! W9-R3 ports the 7eaee2a2 rename deltas in `FaultInvariants.cs` / `FaultInjectionMatrix.cs` and the two R3 matrix scenarios.
+//! It also ports the rename deltas in `FaultInvariants.cs` / `FaultInjectionMatrix.cs` and the two rename matrix scenarios.
 //!
-//! These are the only tests where the units of Wave 3 run together: `FileActionService` (W3-04) writes the journal
-//! (W3-01, through `JournalTransaction`), `UndoService` (W3-05) and `RecoveryRetryService` (W3-06) act on it, and a
-//! "restart" runs the startup reconcile (W3-03) over what a crash left on the disk. Each scenario is run once per
+//! These are the only tests where the file-action units run together: `FileActionService` writes the journal
+//! (through `JournalTransaction`), `UndoService` and `RecoveryRetryService` act on it, and a
+//! "restart" runs the startup reconcile over what a crash left on the disk. Each scenario is run once per
 //! (numbered mutating call x fault kind): the process dies before, during (torn/partial) or after the call, or the call
-//! fails once and the process lives on. After each run the data-safety invariants are checked (labels of the Wave 3
-//! plan, docs/MULTI-AGENT-PLAN.md §3; docs/architecture.md files the journal rule under its INV-6): INV-3 (a Prepared
+//! fails once and the process lives on. After each run the data-safety invariants are checked (INV labels as in docs/architecture.md): INV-3 (a Prepared
 //! line is on disk before the first file mutation: nothing moved without a journal line), INV-4 (one gate shared by the
 //! service, undo and retry), INV-5/6 (an undo never reports a file restored that is not complete there, never replays,
 //! and the in-memory stack stays truthful), no photo lost / duplicated / silently overwritten, every journal verdict
@@ -163,7 +161,7 @@ struct BinState {
 /// mutations of the fault injector, so a crash can hit "deleted from the folder but not yet in the bin"-style windows
 /// exactly as the injector decides. Its content survives a "process restart" (it is OS state, not process state).
 ///
-/// DIVERGENCE (P-13): a restore that fails returns `Err` (the Rust `RecycleBin::try_restore` contract) where the C#
+/// DIVERGENCE: a restore that fails returns `Err` (the Rust `RecycleBin::try_restore` contract) where the C#
 /// fake, like the C# `WindowsRecycleBin`, swallowed the failure into `false`.
 struct FaultBin {
     fs: Arc<FaultInjectionFileSystem>,
@@ -2825,7 +2823,7 @@ fn retry_crashed_before_each_call_restart_is_consistent() {
     }
 }
 
-// C#: RenameFaultInjectionTests.GroupCaseOnlyRename_Matrix. Reuses the full W3 safety and follow-up checker.
+// C#: RenameFaultInjectionTests.GroupCaseOnlyRename_Matrix. Reuses the full safety and follow-up checker.
 #[test]
 fn group_case_only_rename_matrix() {
     matrix("RenameGroupCase", &group_rig, &|rig| {

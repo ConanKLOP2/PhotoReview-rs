@@ -1,7 +1,5 @@
-//! Killer tests found by the `mut-newfixes` mutation run (MUT-NEWFIXES-2026-10-31): the re-stat that
-//! guards a Recycle between the Prepared line and the mutation (L3 of ST-INVMAP-2026-10-31, #463) must refuse a
-//! replacement that differs in EITHER the length OR the write time. The existing tests replace the file with one that
-//! differs in both, so `||` -> `&&` survived. No sleeps; in-memory disk and bin; nothing real is touched.
+//! Killer tests: the re-stat that guards a Recycle between the Prepared line and the mutation must refuse a replacement
+//! that differs in EITHER the length OR the write time. No sleeps; in-memory disk and bin; nothing real is touched.
 
 mod common_file_actions;
 

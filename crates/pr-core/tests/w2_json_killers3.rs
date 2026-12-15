@@ -1,14 +1,12 @@
-//! C# JsonDocument config grammar, baseline 7eaee2a2; X-stj-reader continuation.
+//! C# JsonDocument config grammar, baseline 7eaee2a2.
 use pr_core::settings::app_settings::json::{self, JsonValue};
 
 #[test]
 fn json_string_cursor_preserves_each_escape_and_utf8_character() {
-    // app_settings.rs:1277,1287,1291,1295,1339 += -> -=/*=; :1297..1305 delete match arms.
-    // C#: JsonDocument string decoding (W2-01 syntax/escape contract).
+    // C#: JsonDocument string decoding.
     for (input, expected) in [
         (r#""a""#, "a"),
         (r#""""#, ""),
-        // :1291 += -> -= reads the preceding 'a' as an invalid escape and fails promptly.
         (r#""a\n""#, "a\n"),
         (r#""\"""#, "\""),
         (r#""\\""#, "\\"),
@@ -34,7 +32,6 @@ fn json_string_cursor_preserves_each_escape_and_utf8_character() {
 
 #[test]
 fn json_whitespace_and_comments_preserve_the_following_value() {
-    // app_settings.rs:1145..1183 skip_plain_ws/skip_ws return, arithmetic, match-arm mutations.
     // C#: JsonDocumentOptions CommentHandling.Skip; only four JSON whitespace characters.
     for prefix in [
         " ",
@@ -63,7 +60,6 @@ fn json_whitespace_and_comments_preserve_the_following_value() {
 
 #[test]
 fn json_number_cursor_keeps_the_entire_token_and_requires_digits() {
-    // app_settings.rs:1221..1260 parse_number arithmetic, booleans, return/match-arm replacements.
     // C#: JsonDocument rejects non-JSON number grammar, preserves raw numeric tokens.
     for input in ["0", "-0", "12", "-12", "0.25", "1e2", "1E+23", "-12.34e-56"] {
         assert_eq!(json::parse(input).unwrap(), JsonValue::Number(input.into()), "{input}");
@@ -79,8 +75,7 @@ fn json_number_cursor_keeps_the_entire_token_and_requires_digits() {
 
 #[test]
 fn json_object_requires_colons_separators_and_exact_depth() {
-    // app_settings.rs:1377..1420 parse_object >, !=, += and deleted match arms/return replacements.
-    // C#: JsonDocumentOptions AllowTrailingCommas=true, MaxDepth=64 (W2-01).
+    // C#: JsonDocumentOptions AllowTrailingCommas=true, MaxDepth=64.
     assert_eq!(json::parse("{}").unwrap(), JsonValue::Object(vec![]));
     assert_eq!(
         json::parse("{\"a\" \t\r\n:/*x*/1,\"b\":false,}").unwrap(),

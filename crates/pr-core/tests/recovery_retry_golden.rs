@@ -1,10 +1,7 @@
-//! Golden replay of `tests/golden/recovery-retry.json` (106 cases, C# oracle `recovery-retry`, baseline d92d6aae; see
-//! `tools/oracle-cs/Commands/W3-06.cs`). Each case runs `RecoveryRetryService::retry_move_or_copy` over the scripted
-//! disk, bin and gate of `recovery_retry_support`, then compares every observable with the golden row: the result (or
-//! the thrown exception), the journal text byte for byte, the files and bin items after, the logged calls (`ops`), the
-//! gate state and the live marker. Golden files are never edited: a disagreement is a behaviour difference from C#.
-//!
-//! Option A of the stat seam (contract open question 3): the six `needs_stat_seam` cases run; nothing is skipped.
+//! Golden replay of `tests/golden/recovery-retry.json` (106 cases, C# oracle `recovery-retry`, baseline d92d6aae). Each case runs
+//! `RecoveryRetryService::retry_move_or_copy` over the scripted disk, bin and gate of `recovery_retry_support` and compares every observable with the
+//! golden row: the result (or thrown exception), the journal text byte for byte, files and bin items, logged calls, gate state and live marker.
+//! Golden files are never edited: a disagreement is a behaviour difference from C#. The six `needs_stat_seam` cases run; nothing is skipped.
 
 mod recovery_retry_support;
 
@@ -23,7 +20,7 @@ use serde_json::{Map, Value, json};
 
 /// The golden file name (`tests/golden/recovery-retry.json`).
 const GOLDEN: &str = "recovery-retry";
-/// The number of cases the golden file holds (contract "Done when": all 106 replayed).
+/// The number of cases the golden file holds (all are replayed).
 const CASE_COUNT: usize = 106;
 
 fn str_field<'a>(v: &'a Value, key: &str) -> &'a str {

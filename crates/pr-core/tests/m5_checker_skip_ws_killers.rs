@@ -1,11 +1,7 @@
-//! Mutation killer for `checker.rs::skip_ws` (`+=` -> `*=` at 437:11). With `p *= 1` the cursor
-//! never leaves the first whitespace character, so the HTTP-date match loops forever and cargo-mutants can only report a
-//! TIMEOUT (never a kill). The check runs on a worker thread and is awaited with `recv_timeout`: a stuck loop fails the test
-//! instead of hanging the run. No sleep, no production hook.
+//! Test for `checker.rs::skip_ws`: a cursor that never leaves the first whitespace character would loop forever on an HTTP-date. The check
+//! runs on a worker thread awaited with `recv_timeout`: a stuck loop fails the test instead of hanging the run.
 //!
-//! `Retry-After` is trimmed of SP/HT before the date match, so the whitespace that reaches `skip_ws` is the one BETWEEN the
-//! tokens of the date (C# `HttpDateParser` accepts runs of white space between the parts, `DateTime.TryParseExact` with
-//! `AllowWhiteSpaces`).
+//! `Retry-After` is trimmed of SP/HT first, so `skip_ws` only sees the white space BETWEEN the date tokens (C# `AllowWhiteSpaces`).
 use pr_core::updates::checker::{HttpBody, HttpError, HttpResponse, UpdateChecker};
 use std::sync::mpsc;
 use std::time::Duration;

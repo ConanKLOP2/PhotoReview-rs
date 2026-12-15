@@ -1,4 +1,4 @@
-//! SECURITY-REVIEW-2026-12-03 `files-4`: a Recovery retry repeats the SEC-01 reparse-point containment check for a
+//! A Recovery retry repeats the SEC-01 reparse-point containment check for a
 //! destination inside the photo folder (new: neither C# `RecoveryRetryService` nor the first Rust port did). Fakes only.
 
 use std::path::Path;

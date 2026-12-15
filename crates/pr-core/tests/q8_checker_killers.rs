@@ -1,7 +1,5 @@
-//! Q8 (P-09) mutation killers for `find_property` in `pr_core::updates::checker` (2026-11-04 run on checker.rs:
-//! `618:22 > -> >=` and `618:59 > -> >=` survived the four checker test binaries). C#: `JsonElement.TryGetProperty`
-//! of .NET 10 throws for a property name holding a lone surrogate only when the lookup gets as far as unescaping it
-//! (differential run recorded at `lone_surrogate_property_name_only_fails_when_compared`).
+//! Mutation killers for `find_property` in `pr_core::updates::checker`. C#: `JsonElement.TryGetProperty` of .NET 10 throws for a property name
+//! holding a lone surrogate only when the lookup gets as far as unescaping it (differential run recorded at `lone_surrogate_property_name_only_fails_when_compared`).
 use pr_core::updates::checker::UpdateChecker;
 use pr_core::updates::version::{AppVersion, UpdateCheckStatus, UpdateFailure};
 

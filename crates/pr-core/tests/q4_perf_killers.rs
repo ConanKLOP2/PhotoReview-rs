@@ -1,4 +1,4 @@
-//! Q4 killer tests (parity close 2026-11-03) for `diagnostics/metrics.rs`.
+//! Killer tests for `diagnostics/metrics.rs`.
 
 use pr_core::diagnostics::metrics::ReviewMetrics;
 use pr_core::model::enums::DecoderBackend;

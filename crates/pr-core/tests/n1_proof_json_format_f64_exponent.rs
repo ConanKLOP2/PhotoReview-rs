@@ -1,18 +1,7 @@
-//! Run-proof for the `settings/app_settings.rs:1687:34` survivor `exponent < 0` ->
-//! `exponent <= 0` in `json::format_f64` (the sign character of the exponential form). The exponential form is only used when
-//! the decimal exponent is `<= -5` or `>= 17`, so `exponent == 0` never reaches that line and `<` and `<=` pick the same
-//! sign. This file runs the claim over every decimal exponent a finite `f64` has (-324 to 308), with several mantissas, both
-//! signs, plus the exact boundaries of the plain/exponential switch, plus 400 000 pseudo-random bit patterns, against an
-//! independent oracle built from Rust's own `{:e}` / `{}` formatting:
-//!
-//! * plain form (exponent -4 to 16): `format!("{v}")` (Rust's `Display` never uses an exponent), except that a whole number
-//!   keeps no `.0`, which `Display` also omits;
-//! * exponential form: `d[.ddd]E` + sign + at least two exponent digits, taken from `{:e}`.
-//!
-//! Where `.NET` rounds an exact decimal tie to even and Rust's shortest form rounds it up, the last digit can differ by one;
-//! the oracle accepts exactly that and nothing else, and compares the form, the point position, the `E` and the exponent
-//! part strictly (the exponent sign is what the mutant would break).
-//! The test is meant to PASS with the original code and with the hand-applied mutant (proof of equivalence, not a killer).
+//! Run-proof that `exponent < 0` -> `exponent <= 0` in `json::format_f64` (`settings/app_settings.rs`, the exponent sign) is equivalent: the exponential form
+//! is only used for a decimal exponent `<= -5` or `>= 17`, so `exponent == 0` never reaches that line. Runs every decimal exponent of a finite `f64`
+//! (-324 to 308), both signs, the plain/exponential boundaries and 400 000 pseudo-random bit patterns against an oracle built from Rust's `{:e}` / `{}`;
+//! where .NET rounds an exact tie to even the last digit may differ by one, nothing else. Meant to PASS with the original code and the mutant.
 
 use pr_core::settings::app_settings::json;
 

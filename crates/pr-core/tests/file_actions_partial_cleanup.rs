@@ -1,6 +1,6 @@
 //! Port tests for `pr_core::file_actions::partial_cleanup` (C# `PhotoReview.Core/FileActions/PartialDestinationCleanup.cs`,
-//! baseline d92d6aae; RV-C03 / COPY-PARTIAL-01; PARITY F-21 / R01), plus the golden trace `tests/golden/partial-cleanup.json`
-//! (inputs in `tests/golden-inputs/partial-cleanup.json`) and Rust-only twins that pin the mutants of the W3-08 contract.
+//! baseline d92d6aae; PARITY F-21 / R01), plus the golden trace `tests/golden/partial-cleanup.json`
+//! (inputs in `tests/golden-inputs/partial-cleanup.json`) and Rust-only twins.
 //!
 //! Fakes only, except the two `native` tests, which work inside a `TempRoot` and never touch the Recycle Bin.
 
@@ -40,7 +40,7 @@ fn destination() -> &'static Path {
     Path::new(DESTINATION)
 }
 
-// C# twins (FileActionMutationAuditBTests, M23)
+// C# twins (FileActionMutationAuditBTests)
 
 // C#: FileActionMutationAuditBTests.RemoveIfPartial_DestinationAsLongAsTheSource_IsKeptForRecoveryToJudge
 #[test]
@@ -69,7 +69,7 @@ fn remove_if_partial_destination_shorter_than_the_source_is_deleted() {
     assert!(!fs.file_exists(destination()));
 }
 
-// Rust-only twins: each pins one mutant of the W3-08 contract
+// Rust-only twins
 
 /// Pins `<` -> `<=` on the length guard.
 #[test]
