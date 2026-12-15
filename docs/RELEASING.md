@@ -24,10 +24,9 @@ The workflow is deliberately fail closed until a maintainer completes these inpu
 4. Measure the first Rust release exe and record reviewed plausible min/max bounds and
    the immutable source commit in `native/release-size.json`. Null bounds are fatal;
    do not copy C# AOT size limits or derive bounds from the exe being verified at runtime.
-   The lane's initial unsigned x64 `0.1.0` build measured 8,043,520 bytes; the recorded
-   6,032,640..12,065,280 range is 75%..150% of that measured file, with SHA-256 and base
-   commit recorded. It was built with uncommitted lane changes, so remeasure the actual
-   tag and record that immutable source identity before publication.
+   The recorded 6,032,640..12,065,280 range (75%..150% of an initial 8,043,520-byte build)
+   came from uncommitted changes: remeasure the actual tag and record its immutable
+   source identity before publication.
 5. cargo-deny (pinned 0.19.9) runs in `ci.yml` on Cargo/`deny.toml` changes and nightly:
    `cargo deny --locked check --config deny.toml advisories licenses bans sources --deny unmaintained --deny unsound`.
    Confirm the latest CI audit is green on the release commit; do not ignore advisories.
