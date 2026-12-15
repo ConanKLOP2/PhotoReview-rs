@@ -1,7 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Overlay/OverlayContracts.cs` (overlay part of C-11, WP-17) and of the interface
+//! Port of `PhotoReview.Shell.Win32/Overlay/OverlayContracts.cs` and of the interface
 //! `IOpacityTarget` declared in `Overlay/Animator.cs` (moved here: elements implement it, the animator uses it).
 //!
-//! Baseline `d92d6aae`. Decisions are in `contracts/W8-15a.md`.
 //! - `IOverlayElement` -> trait [`OverlayElement`] (object-safe host surface; implemented by a blanket impl over `ElementNode`).
 //! - `IAnimator` -> trait [`OverlayAnimator`] (the name avoids the struct `animator::Animator`).
 //! - `IOpacityTarget` -> trait [`OpacityTarget`], supertrait of `OverlayElement` (the C# `IOverlayElement.Opacity`).
@@ -26,7 +25,7 @@ pub struct OverlayLayoutContext<'a> {
     pub dpi_scale: f64,
     /// Text measuring and layout service (C# `Text`).
     pub text: &'a dyn TextRenderer,
-    /// Identity of `text` for layout reuse (C# `ReferenceEquals(_layoutOwner, context.Text)`; decision O2 of `contracts/W8-15c.md`).
+    /// Identity of `text` for layout reuse (C# `ReferenceEquals(_layoutOwner, context.Text)`).
     /// The composition root gives every renderer instance a fresh id (monotonic counter), so a dropped renderer and a new one at
     /// the same address differ. `new` falls back to the data address of `text` (ABA risk), `with_renderer_id` is the exact form.
     pub text_renderer_id: u64,

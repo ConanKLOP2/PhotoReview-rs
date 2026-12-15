@@ -1,9 +1,5 @@
-//! Port of `Services/IClipboardService.cs` (8 lines), `Services/IPresentationObserver.cs` (19), `Services/IZoomPromptService.cs`
-//! (10) and `Services/UnavailableClipboardService.cs` (12). Contract: `contracts/W8-04c.md`, rules R-CT-*.
-//!
-//! The C# interfaces are seams for view-model tests. The traits have no `Send`/`Sync` bound: every implementation runs on the
-//! UI thread (the Win32 clipboard and the zoom prompt belong to the owner window's thread). Only `pr_core::abstractions::
-//! KeyNameValidator` and the preview-service seam are shared across threads.
+//! Port of `Services/IClipboardService.cs`, `IPresentationObserver.cs`, `IZoomPromptService.cs` and `UnavailableClipboardService.cs`. Contract: `contracts/W8-04c.md`, rules R-CT-*.
+//! The traits have no `Send`/`Sync` bound: every implementation runs on the UI thread (the Win32 clipboard and the zoom prompt belong to the owner window's thread).
 
 /// C# `IClipboardService` (8 lines): writes text to the system clipboard.
 pub trait ClipboardService {
@@ -38,8 +34,8 @@ impl PresentationObserver for NullPresentationObserver {
     fn on_presented(&self, _path: &str) {}
 }
 
-/// C# `IZoomPromptService` (C-13): asks for a custom click-zoom percentage; replaces `new ClickZoomCustomDialog` in the window.
-/// The implementation is platform code (`pr-platform-win::dialogs`, W8-18/W8-19).
+/// C# `IZoomPromptService`: asks for a custom click-zoom percentage; replaces `new ClickZoomCustomDialog` in the window.
+/// The implementation is platform code (`pr-platform-win::dialogs`).
 pub trait ZoomPromptService {
     /// The chosen percentage, or `None` when the user cancelled (C# `int?` null).
     fn prompt_custom_zoom(&self, current_percent: i32) -> Option<i32>;

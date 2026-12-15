@@ -1,6 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Overlay/FolderInfoPanel.cs` (39 lines, baseline d92d6aae, WP-23): the folder-info block in the
+//! Port of `PhotoReview.Shell.Win32/Overlay/FolderInfoPanel.cs`: the folder-info block in the
 //! bottom-right corner (`MaxWidth` 640, one line trimmed with an ellipsis: the current folder plus its two neighbours).
-//! Composition like `CapturePairBadge` (decision D-15d-1): the panel wraps a `PanelElement` and delegates the `OverlayElement`
+//! Composition like `CapturePairBadge`: the panel wraps a `PanelElement` and delegates the `OverlayElement`
 //! hooks.
 
 use crate::input::primitives::{PointD, SizeD};

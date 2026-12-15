@@ -23,7 +23,7 @@ impl FadeTargetGate {
     /// is never equal to anything, so a `NaN` target returns `true` on every call. Do NOT use `f64::to_bits`
     /// or `PartialEq` on a wrapper with NaN-aware semantics here.
     pub fn try_change(&mut self, target: f64) -> bool {
-        // `Option<f64> == Some(t)` uses IEEE equality on the inner value (contract trap T1).
+        // `Option<f64> == Some(t)` uses IEEE equality on the inner value.
         if self.target == Some(target) {
             return false;
         }

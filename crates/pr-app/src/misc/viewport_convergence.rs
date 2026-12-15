@@ -1,8 +1,7 @@
-//! Port of `PhotoReview.App.Shared/MainWindowConvergence.cs` (C# `ViewportConvergence` and `ValidationResult`, baseline d92d6aae).
-//! Unit W8-04e. Contract: `contracts/W8-04e.md`.
+//! Port of `PhotoReview.App.Shared/MainWindowConvergence.cs` (C# `ViewportConvergence` and `ValidationResult`).
 //!
 //! Pure module: no `unsafe`, no `windows` crate. `is_stable_viewport` is passed as a `fn` pointer (`StabilityRule`) by
-//! `coordinators::fit` (W8-01d, decision D-01d-4), so its signature must stay exactly `fn(&ViewportSnapshot, &ViewportSnapshot) -> bool`.
+//! `coordinators::fit`, so its signature must stay exactly `fn(&ViewportSnapshot, &ViewportSnapshot) -> bool`.
 
 use crate::viewport::types::ViewportSnapshot;
 
@@ -12,7 +11,7 @@ pub const EPSILON: f64 = 0.5;
 /// C# `ValidationResult(bool IsValid, string? Reason)`, `internal record`.
 ///
 /// `reason` is an internal English diagnostic, not a UI sentence: C# does not localize it either, so it stays a
-/// `&'static str` and is not routed through `pr_l10n` (D-W8-4 is about UI text; these strings are never shown to the user).
+/// `&'static str` and is not routed through `pr_l10n` (these strings are never shown to the user).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ValidationResult {
     pub is_valid: bool,

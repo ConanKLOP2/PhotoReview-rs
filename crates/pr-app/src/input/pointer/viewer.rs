@@ -1,4 +1,4 @@
-//! Viewer operations used by `PhotoReview.App.Shared/Input/PointerInputController.cs` (baseline d92d6aae).
+//! Viewer operations used by `PhotoReview.App.Shared/Input/PointerInputController.cs`.
 //!
 //! A shell sharing its viewer with layout callbacks must borrow only for an individual operation.
 //! Holding a RefMut throughout a pointer call prevents synchronous source-size and layout callbacks

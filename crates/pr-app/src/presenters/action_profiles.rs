@@ -1,11 +1,10 @@
-//! Port of `PhotoReview.App.Shared/Presenters/ActionProfilesPresenter.cs` (baseline d92d6aae, 221 lines): the model behind
-//! the Action Profiles editor (W-03 ActionProfilesWindow). It owns the list under edit, the open row, add/remove,
-//! import/export and the Apply checks. No window types. Contract: `contracts/W8-10a.md`.
+//! Port of `PhotoReview.App.Shared/Presenters/ActionProfilesPresenter.cs`: the model behind the Action Profiles editor.
+//! It owns the list under edit, the open row, add/remove, import/export and the Apply checks. No window types.
 //!
-//! Rust rules the bodies must keep (contract "Semantics" and "Traps"):
+//! Rust rules the bodies must keep:
 //! * rows are identified by [`RowId`] (C# compares object references, and a Rust index would shift on Remove);
 //! * `Operation` cannot hold an undefined value, so the C# `Enum.IsDefined` checks have no Rust twin;
-//! * every message comes from the [`Localizer`] passed in (D-W8-4), never from a literal.
+//! * every message comes from the [`Localizer`] passed in, never from a literal.
 use std::collections::HashSet;
 use std::error::Error;
 use std::path::Path;
@@ -198,7 +197,7 @@ impl ActionProfilesPresenter {
         }
     }
 
-    /// P-XX (ui b3 #16): which action [`has_invalid_actions`] refuses first, and why, so the editor can say it and select the row. [`Self::apply`] is
+    /// which action [`has_invalid_actions`] refuses first, and why, so the editor can say it and select the row. [`Self::apply`] is
     /// unchanged (C# showed only the generic text). `None` for a valid list or an empty one (nothing to point at: the generic text stands).
     /// Same order as `has_invalid_actions`: per action a shortcut that does not parse (`core.settings.shortcutInvalid` with the typed text),
     /// then a blank name (`core.settings.actionInvalid`), then a key an earlier action uses (`core.settings.shortcutDuplicate`, the row of the FIRST user).
@@ -226,7 +225,7 @@ impl ActionProfilesPresenter {
                 let message = texts.format(
                     "core.settings.shortcutDuplicate",
                     &[
-                        // Rust only (UI finding 102): the key as the box and the badge show it.
+                        // Rust only: the key as the box and the badge show it.
                         LocArg::new("key", shortcut_box_label(self.actions[first].shortcut.trim())),
                         LocArg::new("names", format!("{}, {}", label(first), label(index))),
                     ],
@@ -263,7 +262,7 @@ pub fn index_to_operation(index: i32) -> FileOperationType {
     }
 }
 
-/// The first action the Apply check refuses: its list index and a message that names the problem (P-XX, ui b3 #16).
+/// The first action the Apply check refuses: its list index and a message that names the problem.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvalidActionHint {
     pub index: usize,
@@ -271,7 +270,7 @@ pub struct InvalidActionHint {
 }
 
 /// C# `ShortcutKeyName.TryParse(shortcut, out key)` as an `Option`: the parsed key, or `None` when the text is not a
-/// usable command key (see W8-04c `services::shortcut_key_name::try_parse`).
+/// usable command key (see `services::shortcut_key_name::try_parse`).
 pub fn parse_shortcut(shortcut: &str) -> Option<KeyId> {
     crate::services::shortcut_key_name::try_parse(Some(shortcut))
 }

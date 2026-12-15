@@ -1,6 +1,6 @@
 //! Port of `PhotoReview.App.Shared/Viewport/ViewportLayoutEngine.cs` (226 lines) at baseline `d92d6aae`, including the
 //! private `ViewportLayoutMath`, `ImageElement` and `MeasuredSize` it uses.
-//! W8-01b (docs/WAVE-8-PLAN.md). Pure: no clock, no I/O, no `windows` types, no allocation (AGENTS.md, WAVE-8-PLAN "Crates and layering").
+//! Pure: no clock, no I/O, no `windows` types, no allocation.
 //!
 //! .NET `Math.Max`/`Math.Min` are NOT `f64::max`/`f64::min` (NaN propagation, `+0` above `-0`): every C# `Math.Max`/`Math.Min`
 //! here is `net_max`/`net_min`. Operation order follows the C# source exactly so the results match bit for bit (golden test).
@@ -371,7 +371,7 @@ struct MeasuredSize {
     unclipped_height: f64,
 }
 
-// Seam for the private order-type functions (P-394): the tests live in a sibling file so they can call `net_max`, `net_min` and `arrange_length`.
+// Seam for the private order-type functions: the tests live in a sibling file so they can call `net_max`, `net_min` and `arrange_length`.
 #[cfg(test)]
 #[path = "layout_whole_domain_tests.rs"]
 mod whole_domain_tests;

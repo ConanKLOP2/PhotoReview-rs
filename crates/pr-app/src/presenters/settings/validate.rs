@@ -1,9 +1,5 @@
-//! Port of `PhotoReview.App.Shared/Presenters/SettingsPresenter.cs` (C# baseline `d92d6aae`), W8-10d, second half: `TrySave`
-//! (lines 124 to 179: validate, write into the working copy, persist, switch language) and the live shortcut-conflict preview
-//! (lines 181 to 205). Contract: `contracts/W8-10d.md`.
-//!
-//! `impl SettingsPresenter` block; the struct lives in `load.rs`. Synchronous and UI-thread only (D-W8-2): the store write is a
-//! blocking call, exactly as in C#.
+//! Port of `PhotoReview.App.Shared/Presenters/SettingsPresenter.cs`, second half: `TrySave` (lines 124 to 179) and the live shortcut-conflict preview (lines 181 to 205).
+//! Contract: `contracts/W8-10d.md`. Synchronous and UI-thread only: the store write is a blocking call, exactly as in C#.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, PoisonError};
 
@@ -27,37 +23,13 @@ use crate::presenters::settings_form_state::{
 use crate::services::shortcut_key_name::{KeyIdNameValidator, try_parse};
 
 impl SettingsPresenter {
-    /// C# `TrySave(state)`: validates `state`, writes it into the working copy, persists it and applies the language switch.
-    /// A refusal keeps everything as the user typed it; nothing is persisted unless the result is `Saved`. Steps, in this order
-    /// (each `Invalid` ends the call; rows already written stay written, the save is NOT atomic):
-    /// 1. log `"Settings save requested"` (info);
-    /// 2. MANDATORY shortcuts = the entries of `settings_field_map::shortcut_properties()` that are not
-    ///    `ShortcutMappings::is_optional`, read with `settings_field_map::shortcut_text(state, property)`. Invalid
-    ///    (`texts.get("dialog.settingsInvalid.shortcuts")`) when any text is refused by `services::shortcut_key_name::try_parse`, OR
-    ///    when the canonical forms (`pr_core::settings::shortcuts::canonicalize`) are not pairwise distinct under
-    ///    `OrdinalIgnoreCase` (`pr_core::text::ignore_case_key`);
-    /// 3. OPTIONAL shortcuts: a text that is not blank (`trim().is_empty()`) and not accepted by `try_parse` gives the same message;
-    /// 4. every row of `settings_field_map::bindings()` in table order: `(row.apply)(state, &mut self.settings, ctx)`; the first
-    ///    `Some(error)` gives `Invalid(error.message, error.focus)`;
-    /// 5. `validate_shortcuts(&self.settings)` (store validator, else the fallback one): `Some(message)` gives `Invalid(message, None)`;
-    /// 6. `presenters::action_profiles::find_destination_problem(&settings.actions, ctx.texts)`: `Some(problem)` gives `Invalid(problem, None)`;
-    /// 7. with a localization service: `settings.ui_language = language_options::to_setting(selected, Some(&settings.ui_language))`
-    ///    where `selected` is the entry of `state.selected_language_code` (this is the C# `state.SelectedLanguage`; the B1 form
-    ///    carries the CODE, decision D-W8-10c-1: build a `LanguageOption { code, display_name: String::new() }` from it, or pass
-    ///    `None` for no selection);
-    /// 8. `store.save(self.settings.clone())` when a store exists. ANY `SettingsSaveError` (C# catches `IOException`,
-    ///    `UnauthorizedAccessException`, `NotSupportedException`, `ArgumentException`) logs `"Settings save failed"` (error) and gives
-    ///    `SaveFailed` with `error.to_string()`, focus `None`. On `Ok(saved)` the working copy becomes `(*saved).clone()`: C#
-    ///    `Persist` canonicalizes the shortcuts and stamps `ConfigVersion` ON the object it is given and keeps that same object as
-    ///    `Current`, and the dialog's `Settings` IS that object; Rust `save` takes ownership, so the presenter re-reads the result;
-    /// 9. log `"Settings saved"`; with a localization service whose `requested_language()` differs (`OrdinalIgnoreCase`,
-    ///    `pr_core::text::eq_ignore_case`) from `settings.ui_language`: `service.switch(Some(&settings.ui_language))` (UI thread);
-    /// 10. `Saved`.
+    /// C# `TrySave(state)`: validates `state`, writes it into the working copy, persists it and applies the language switch. Nothing is persisted unless the result is `Saved`.
+    /// Steps in order: mandatory then optional shortcuts, every `bindings()` row, store shortcut validation, action destinations, language, `store.save`, language switch. Each `Invalid` ends the call; rows already written stay written (NOT atomic).
+    /// On `Ok(saved)` the working copy becomes `(*saved).clone()`: C# `Persist` canonicalizes shortcuts and stamps `ConfigVersion` on the same object, Rust `save` takes ownership. Any `SettingsSaveError` gives `SaveFailed`.
     pub fn try_save(&mut self, state: &SettingsFormState, ctx: &FieldContext<'_>) -> SettingsSaveResult {
         let log = AppLog::global();
         log.info("Settings save requested");
-        // P-XX (ui b3 #9): a refused shortcut names the key (the same text as the live duplicate warning) and moves the focus to its box,
-        // which makes the dialog activate the Shortcuts page. C# showed only the generic text and left the user on the current page.
+        // A refused shortcut names the key (same text as the live duplicate warning) and moves focus to its box, which activates the Shortcuts page. C# showed only the generic text.
         let required_message = |presenter: &mut Self| {
             let (message, focus) = presenter.shortcut_refusal(state);
             SettingsSaveResult {
@@ -178,7 +150,7 @@ impl SettingsPresenter {
 
     /// C# private `ValidateShortcuts(settings)`: `store.validate_shortcuts(settings)` when a store exists, else a lazily created
     /// `SettingsValidator::new(Arc::new(KeyIdNameValidator), self.settings_texts.clone())` kept in `fallback_validator`.
-    /// Rust-only (UI finding 59): the key of the duplicate message reads as in the key boxes (`shortcut_box_label`).
+    /// Rust-only: the key of the duplicate message reads as in the key boxes (`shortcut_box_label`).
     fn validate_shortcuts(&mut self, settings: &AppSettings) -> Option<String> {
         match &self.store {
             Some(store) => store.validate_shortcuts_labelled(settings, &shortcut_box_label),

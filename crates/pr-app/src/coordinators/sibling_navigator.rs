@@ -1,22 +1,6 @@
-//! Port of `PhotoReview.App.Shared/Coordinators/SiblingFolderNavigator.cs` (130 lines, baseline `d92d6aae`):
-//! PageUp / PageDown to the previous / next sibling folder that holds a supported image, and the same search for the
-//! info overlay (`FindSiblingImageFolders`). Contract: `contracts/W8-06f.md`.
-//!
-//! Decisions (see the contract):
-//! - D-W8-2: C# `NavigateSiblingFolderAsync` (read state, `Task.Run` the search, check the folder generation, then status or
-//!   open) becomes three calls with the same order: [`SiblingFolderNavigator::begin_navigate`] on the UI thread,
-//!   [`SiblingFolderNavigator::find_next_image_folder`] on a worker (blocking directory I/O), and
-//!   [`SiblingFolderNavigator::complete_navigate`] back on the UI thread. The generation is read in `begin_navigate`
-//!   and compared in `complete_navigate` (INV-5 / INV-9 style folder generation).
-//! - D-W8-1: the navigator holds no catalog, session or sink. The caller passes the current session folder and the current
-//!   catalog path to `begin_navigate`, and the sink to `complete_navigate` (no `Rc<RefCell>` graph).
-//! - D-W8-4: the boundary text comes from `viewmodels::format::status::sibling_folder_boundary`.
-//! - `SiblingImageFolders` is NOT defined here: it lives in `viewmodels::info_overlay` (W8-06b), which needed it first.
-//! - The sorted sibling list is `pr_core::catalog::sorting::get_sorted_siblings` (C# `SiblingFolderService.GetSorted`,
-//!   already ported in W2-05, it reads the real disk); the per-sibling image probe goes through `FileSystem::enumerate_files`.
-//!
-//! Pure module: no `unsafe`, no `windows` crate. `find_next_image_folder` and `find_sibling_image_folders` BLOCK on directory
-//! I/O: never call them on the UI thread.
+//! Port of `PhotoReview.App.Shared/Coordinators/SiblingFolderNavigator.cs`: PageUp / PageDown to the previous / next sibling folder that holds a supported image, and the same search for the info overlay.
+//! C# `NavigateSiblingFolderAsync` becomes three calls in the same order: `begin_navigate` (UI thread, reads the folder generation), `find_next_image_folder` (worker, BLOCKS on directory I/O: never on the UI thread), `complete_navigate` (UI thread, compares the generation).
+//! The navigator holds no catalog, session or sink (the caller passes them per call); `SiblingImageFolders` lives in `viewmodels::info_overlay`; the sorted list is `pr_core::catalog::sorting::get_sorted_siblings`. No `unsafe`.
 
 use std::fmt;
 use std::sync::Arc;
@@ -43,7 +27,7 @@ pub type SettingGetter = Arc<dyn Fn() -> bool + Send + Sync>;
 /// Why a navigation or a sibling search did not produce a result. Replaces the C# exceptions that escape the task.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SiblingNavError {
-    /// C# `ArgumentOutOfRangeException(nameof(direction))`: the direction is not -1 or +1 (RV-A08).
+    /// C# `ArgumentOutOfRangeException(nameof(direction))`: the direction is not -1 or +1.
     InvalidDirection(i32),
     /// C# `ArgumentException.ThrowIfNullOrWhiteSpace(currentFolder)` in `FindSiblingImageFolders`.
     BlankFolder,
@@ -51,7 +35,7 @@ pub enum SiblingNavError {
     InvalidPath(PathError),
     /// C# `OperationCanceledException` from the token of `find_sibling_image_folders`.
     Cancelled,
-    /// The search job panicked (R0003: a worker reports a panic as an error; C# a faulted task). The panic text.
+    /// The search job panicked (a worker reports a panic as an error; C# a faulted task). The panic text.
     Panicked(String),
 }
 
@@ -117,13 +101,9 @@ impl SiblingFolderNavigator {
         }
     }
 
-    /// C# `NavigateSiblingFolderAsync` up to `Task.Run`, UI thread. In this order:
-    /// 1. `direction` not -1 or +1: `Err(InvalidDirection)`, before anything else is read (RV-A08: direction 0 never advanced the loop).
-    /// 2. `folder = session_folder`, or, when there is NO session (`None`), the directory of `catalog_current_path`
-    ///    (`pr_core::text::dotnet_path::get_directory_name`, `None` for a drive root or no current entry). A session whose folder
-    ///    text is empty does NOT fall back to the catalog (the C# null-coalescing operator tests for null only).
-    /// 3. A `None` or whitespace-only folder gives `Ok(None)` (a no-op).
-    /// 4. `current_folder = get_full_path(folder)` (`Err(InvalidPath)` on a bad path), `folder_generation = clock.current_folder()`.
+    /// C# `NavigateSiblingFolderAsync` up to `Task.Run`, UI thread. In this order: `direction` not -1 or +1 is `Err(InvalidDirection)` before anything else is read (direction 0 never advanced the loop);
+    /// `folder = session_folder`, or, when there is NO session (`None`), the directory of `catalog_current_path` (a session whose folder text is empty does NOT fall back: the C# null-coalescing operator tests for null only);
+    /// a `None` or whitespace-only folder gives `Ok(None)`; then `current_folder = get_full_path(folder)` and `folder_generation = clock.current_folder()`.
     pub fn begin_navigate(
         &self,
         direction: i32,
@@ -167,7 +147,7 @@ impl SiblingFolderNavigator {
     /// The code after `await Task.Run(..)`, UI thread:
     /// 1. `!clock.is_folder_current(search.folder_generation)`: `Stale`, nothing else (not even a status).
     /// 2. `target == None`: `sink.set_status_text(sibling_folder_boundary(search.direction, ctx))`, `Boundary`.
-    /// 3. Else `sink.open_folder(&target, None)` once (the request is posted, D-W8-2), `Opened`.
+    /// 3. Else `sink.open_folder(&target, None)` once (the request is posted), `Opened`.
     pub fn complete_navigate(
         &self,
         search: &SiblingSearch,
@@ -235,8 +215,7 @@ impl SiblingFolderNavigator {
     /// Reads the two getters ONCE per call (absent means `false`). Walks `index + direction`, `index + 2 * direction`, ... while
     /// inside the list; before each one `cancel.check()`; the sibling qualifies when
     /// `file_system.enumerate_files(folder, "*")` lists at least one path with
-    /// `pr_core::catalog::types::is_supported_with(path, raw_enabled, webp_heic_enabled)`. ANY `io::Error` of the listing skips that
-    /// sibling (C# catches `IOException` and `UnauthorizedAccessException` only; see contract note on O2).
+    /// `pr_core::catalog::types::is_supported_with(path, raw_enabled, webp_heic_enabled)`. ANY `io::Error` of the listing skips that sibling (C# catches `IOException` and `UnauthorizedAccessException` only).
     fn find_image_folder(
         &self,
         folders: &[String],
@@ -253,7 +232,7 @@ impl SiblingFolderNavigator {
         while i >= 0 && (i as usize) < folders.len() {
             cancel.check().map_err(|_| SiblingNavError::Cancelled)?;
             let folder = &folders[i as usize];
-            // Any listing error skips the sibling (contract O2).
+            // Any listing error skips the sibling.
             if let Ok(files) = self.file_system.enumerate_files(Path::new(folder), "*")
                 && files
                     .iter()

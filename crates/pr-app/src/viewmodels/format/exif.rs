@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.App.Shared/ViewModels/ExifFormatter.cs` (C# baseline d92d6aae, 113 lines): the photo information line
+//! Port of `PhotoReview.App.Shared/ViewModels/ExifFormatter.cs` (C#): the photo information line
 //! (`IMG_1234.jpg · Taken: 05/01/2024 14:03 · 6000×4000 · Canon EOS R5 · RF24-70mm F2.8 · ISO 400 · 50 mm · f/2.8 · 1/250 s`).
 //! Pure: the EXIF values, the file name, the local wall clock and the display culture come in as arguments.
 
@@ -24,9 +24,9 @@ pub struct ExifLine<'a> {
     /// EXIF read during the decode; `None` = none (for example an older cache entry).
     pub exif: Option<&'a ExifSummary>,
     /// C# `modifiedUtc.ToLocalTime()`, already applied by the caller: this is the local wall clock. Golden tests pass it
-    /// as a `DateTimeKind.Local` value in C#, where `ToLocalTime` is the identity (contract Semantics 9).
+    /// as a `DateTimeKind.Local` value in C#, where `ToLocalTime` is the identity.
     pub modified_local: Option<DateTimeUtc>,
-    /// Q-RAW-03: the embedded RAW preview's pixel size; 0 = not a RAW preview.
+    /// The embedded RAW preview's pixel size; 0 = not a RAW preview.
     pub raw_preview_width: i32,
     pub raw_preview_height: i32,
 }
@@ -108,7 +108,7 @@ pub fn format_date_time(date: DateTimeUtc, ctx: &FormatContext<'_>) -> String {
 
 /// C# `ExifFormatter.CameraText(make, model)` (internal): the camera line without repeating the make.
 /// Blank parts are absent (`IsNullOrWhiteSpace`); a blank model returns the make unchanged (not trimmed), and so on.
-/// See contract Semantics 6 for the exact rule and trap T8.
+/// Exact rule: see the C# `ExifFormatter`.
 pub fn camera_text(make: Option<&str>, model: Option<&str>) -> Option<String> {
     let make = make.filter(|text| !is_blank(text));
     let Some(model) = model.filter(|text| !is_blank(text)) else {
@@ -132,7 +132,7 @@ pub fn camera_text(make: Option<&str>, model: Option<&str>) -> Option<String> {
 }
 
 /// C# `ExifFormatter.ShutterText(exposure, provider)` (internal): "1/250 s" for short exposures, decimal seconds otherwise.
-/// Returns `None` unless numerator and denominator are both > 0. See contract Semantics 7 and traps T2, T5.
+/// Returns `None` unless numerator and denominator are both > 0.
 pub fn shutter_text(exposure: Option<ExifRational>, ctx: &FormatContext<'_>) -> Option<String> {
     let time = exposure.filter(|t| t.numerator > 0 && t.denominator > 0)?;
     if time.numerator == 1 && time.denominator > 1 {

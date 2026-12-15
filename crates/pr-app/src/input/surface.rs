@@ -1,10 +1,10 @@
-//! Port of `PhotoReview.App.Shared/Input/IImageSurface.cs` (AR13a): what the pointer controller needs from the image view.
+//! Port of `PhotoReview.App.Shared/Input/IImageSurface.cs`: what the pointer controller needs from the image view.
 //!
-//! Points are in ImageScroll coordinates (DIP). The Win32 adapter is `pr_platform_win::shell_input::surface` (W8-14c); tests
-//! use a fake that implements this trait. Baseline `d92d6aae`.
+//! Points are in ImageScroll coordinates (DIP). The Win32 adapter is `pr_platform_win::shell_input::surface`; tests
+//! use a fake that implements this trait.
 //!
-//! Decisions for this file (see the W8-05a contract, "Semantics"):
-//! - D-W8-2: C# `Task YieldToRenderAsync()` becomes `yield_to_render(continuation)`. No async runtime.
+//! Decisions for this file:
+//! - C# `Task YieldToRenderAsync()` becomes `yield_to_render(continuation)`. No async runtime.
 //! - `RenderingTime(EventArgs)` is not a member. The platform extracts it and passes it to the render handler.
 //! - Handler identity (C# `EventHandler` reference) becomes a [`RenderHookId`].
 
@@ -20,7 +20,7 @@ pub struct RenderHookId(pub u64);
 /// (100 ns, C# `TimeSpan.Ticks`), or `None` when the args carry no frame time (C# `RenderingTime` returned `null`).
 pub type RenderFrameHandler = Box<dyn FnMut(Option<i64>)>;
 
-/// `IImageSurface` (C-05 / AR13a). Rust name without the `I` prefix.
+/// `IImageSurface`. Rust name without the `I` prefix.
 pub trait ImageSurface {
     /// The window is loaded. A glide frame or a zoom continuation after close does nothing.
     fn is_loaded(&self) -> bool;
@@ -42,7 +42,7 @@ pub trait ImageSurface {
     fn update_layout(&mut self);
 
     /// Replaces C# `Task YieldToRenderAsync()`: runs `continuation` once the dispatcher has drained its queue down to
-    /// Render priority (D-W8-2). The continuation runs on the UI thread, never inline.
+    /// Render priority. The continuation runs on the UI thread, never inline.
     fn yield_to_render(&mut self, continuation: Box<dyn FnOnce()>);
 
     /// The image element's top-left corner in ImageScroll coordinates.

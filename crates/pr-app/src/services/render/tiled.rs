@@ -1,15 +1,6 @@
-//! Port of `PhotoReview.Shell.Rendering/TiledGpuImage.cs` (62 lines, baseline d92d6aae): a GPU image is one or more tiles
-//! (an image over the texture limit is split by `TileLayout`, W8-01c); `GpuTile` is one tile (its place in the image plus the
-//! Direct2D bitmap, `None` for the fake backend of the cache tests).
-//!
-//! The Direct2D bitmap type is NOT named here: both structs are generic over the bitmap handle `B` (C# `ID2D1Bitmap1`), so this
-//! file has no `windows` type and the bookkeeping is tested with `B = ()` or `B = u32` (D-W8-12a-1). `pr_platform_win::render`
-//! (W8-12g) instantiates `TiledGpuImage<ID2D1Bitmap1>`; the draw context (W8-12e) gets it back through
-//! [`GpuImage::as_any`].
-//!
-//! UI thread only. The cache and the holders of an image share it through `Rc`, so the mutable state (`uploaded_rows`,
-//! `is_released`, a tile's bitmap) sits in `Cell`/`RefCell` (the C# object is mutated through shared references too).
-//!
+//! Port of `PhotoReview.Shell.Rendering/TiledGpuImage.cs`: a GPU image is one or more tiles (an image over the texture limit is split by `TileLayout`); `GpuTile` is one tile (its place in the image plus the Direct2D bitmap, `None` for the fake backend of the cache tests).
+//! Both structs are generic over the bitmap handle `B` (C# `ID2D1Bitmap1`), so this file has no `windows` type; `pr_platform_win::render` instantiates `TiledGpuImage<ID2D1Bitmap1>` and the draw context gets it back through [`GpuImage::as_any`].
+//! UI thread only. The cache and the holders share an image through `Rc`, so the mutable state sits in `Cell`/`RefCell` (the C# object is mutated through shared references too).
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 
@@ -60,7 +51,7 @@ impl<B> GpuTile<B> {
     }
 }
 
-/// `TiledGpuImage : IGpuImage` (C-10, keyed by `PixelBuffer::id()`, INV-1). Only the cache creates and releases it; a drawer
+/// `TiledGpuImage : IGpuImage` (keyed by `PixelBuffer::id()`, INV-1). Only the cache creates and releases it; a drawer
 /// checks [`is_drawable`](Self::is_drawable) and skips an evicted or old-device image instead of drawing a dead pointer.
 #[derive(Debug)]
 pub struct TiledGpuImage<B> {

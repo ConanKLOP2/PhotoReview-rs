@@ -1,5 +1,5 @@
 //! Port of `PhotoReview.Shell.Win32/Startup/ShellStartup.cs` lines 218-251 (`FailStartup`), 642-649 (`CloseSecondaryWindowsUnlessCancelled`), 651-665 (`CloseSecondaryWindows`) and
-//! 667-684 (`Cleanup`) (baseline `d92d6aae`): the ORDER of the shutdown and of the start-up failure path (W-11, P-15). Unit W8-17e. Contract: `contracts/W8-17e.md`.
+//! 667-684 (`Cleanup`) (baseline `d92d6aae`): the ORDER of the shutdown and of the start-up failure path.
 //!
 //! Disposal order is behaviour (C# `Shutdown_ReleasesTheMainWindowBeforeTheServiceContainerIsDisposed`): the steps are a trait so the order is tested with a recording fake and the
 //! real objects are touched only by `pr_shell::startup::shutdown`. Every step is idempotent: `Cleanup` runs from `Dispose` AND at the end of `RunLoop`, and the start-up failure path
@@ -50,7 +50,7 @@ pub fn run_shutdown(steps: &mut dyn ShutdownSteps) {
 pub trait FailureSteps {
     /// `AppLog.ErrorForced("Startup failed", ex)`: written even when logging is off.
     fn log_failure(&mut self, error: &dyn Error);
-    /// DIVERGENCE from C# (review ST-SHELL M3; C# shows the box with the pipe still listening and the lock held): `_instanceScope?.StopListening()` BEFORE the box, so a file
+    /// DIVERGENCE from C# (C# shows the box with the pipe still listening and the lock held): `_instanceScope?.StopListening()` BEFORE the box, so a file
     /// forwarded by a later process while the (modal) box is open is not "delivered" to a process that is about to die. Idempotent: `run_shutdown` calls it again.
     fn stop_listening(&mut self);
     /// `dialogs.ShowError(Tr.AppTitle, Tr.AppStartupFailed(ex.Message))`: the registered dialog service, or (when the services are the thing that failed) a stand-alone box that needs no service graph.
@@ -70,7 +70,7 @@ pub trait FailureSteps {
 /// `force_exit_code(EXIT_STARTUP_FAILED)`, `close_secondary_windows`, `dispose_main_window`, `quit(EXIT_STARTUP_FAILED)`. `message` is `error.to_string()`.
 pub fn run_fail_startup(steps: &mut dyn FailureSteps, error: &dyn Error) {
     use crate::startup::options::EXIT_STARTUP_FAILED;
-    // Last-resort handlers (R0003 exception, D-W8B6-25): a log or a box that cannot be written must not block the exit.
+    // Last-resort handlers (R0003 exception): a log or a box that cannot be written must not block the exit.
     let _ = catch_unwind(AssertUnwindSafe(|| steps.log_failure(error)));
     let _ = catch_unwind(AssertUnwindSafe(|| steps.stop_listening()));
     let message = error.to_string();

@@ -1,11 +1,11 @@
-//! Port of `PhotoReview.Shell.Win32/Viewing/ImageLayer.cs` (54 lines, WP-21, baseline d92d6aae): draws one `PixelBuffer` through
+//! Port of `PhotoReview.Shell.Win32/Viewing/ImageLayer.cs`: draws one `PixelBuffer` through
 //! the GPU image cache into a destination rectangle (DIP). Shared by the main image, the old crossfade layer and the two compare
 //! panes. Stateless: GPU bitmap lifetime belongs to the cache (LRU and retain), buffer lifetime to the CPU owner (the buffer may
 //! be disposed between two frames; then nothing is drawn, no error).
 //!
-//! Orientation: the C# test `context is D2DDrawContext oriented` is `DrawContext::as_oriented()` (W8-12a, D-W8-12a-5): `Some`
+//! Orientation: the C# test `context is D2DDrawContext oriented` is `DrawContext::as_oriented()`: `Some`
 //! for the real draw context, `None` for a fake that cannot orient. The Rust twin of `DrawImageOriented` is
-//! `OrientedDrawContext::draw_image_oriented` (W8-12a). No change to `DrawContext` is needed here.
+//! `OrientedDrawContext::draw_image_oriented`. No change to `DrawContext` is needed here.
 
 use crate::input::primitives::RectD;
 use crate::services::render::error::RenderError;

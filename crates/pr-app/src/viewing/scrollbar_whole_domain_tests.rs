@@ -1,4 +1,4 @@
-//! P-394: whole-domain test of the private `cs_min` of `scrollbar_geometry.rs`.
+//! Whole-domain test of the private `cs_min` of `scrollbar_geometry.rs`.
 //!
 //! `cs_min` uses only `is_nan`, comparisons and a sign test, and returns one of its arguments, so its result depends on the arguments only through
 //! their order type (NaN, tie, order, sign of each zero). The 9 pool values below (NaN, -inf, -2, -1, -0, +0, 1, 2, +inf) give all 81 order types of

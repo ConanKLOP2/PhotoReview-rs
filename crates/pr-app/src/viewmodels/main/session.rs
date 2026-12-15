@@ -1,9 +1,9 @@
 //! Port of `PhotoReview.App.Shared/ViewModels/MainViewModel.cs` lines 855 to 1085 (baseline `d92d6aae`): `ShowSettings` and its
 //! reload / re-present flows, `CloseSession`, `InstanceLabel`, `UpdateFolderTitle`, `BuildTitleBarContent`, `SetFolderText`,
-//! `RefreshLocalizedText` (contract `contracts/W8-08d.md`).
+//! `RefreshLocalizedText`.
 //!
-//! `PersistSession` (line 976) and `PresentedPathOfCurrentEntry` (line 944) live in `state.rs` (hoisted: 08a, 08b and 08e call them).
-//! D-W8-2: `ReloadFolderAfterSettingsAsync` waits for the file-action gate with `FileActionGate::when_released` (the waiter posts
+//! `PersistSession` (line 976) and `PresentedPathOfCurrentEntry` (line 944) live in `state.rs` (hoisted: several slices call them).
+//! `ReloadFolderAfterSettingsAsync` waits for the file-action gate with `FileActionGate::when_released` (the waiter posts
 //! `MainEvent::GateReleased`), and the re-present / reload tasks (`SettingsRefreshTask`) are covered by `MainViewModel::is_idle`.
 use pr_core::abstractions::SettingsTarget;
 use pr_core::model::TitleBarFields;
@@ -25,22 +25,11 @@ impl MainViewModel {
     }
 
     /// C# `ShowSettings(SettingsTarget)` (line 860), private in C#, `pub(super)` here for `open_in_external_editor`.
-    /// 1. Snapshot of the STORE's current values (`settings.store_current()`, not the override): loading mode, decoder backend, RAW
-    ///    support, RAW pair mode, RAW full decode, sort mode, WebP/HEIC (the `*_or_default()` values for the `Option` settings).
-    /// 2. `dialog.show_settings_at(target)`: `false` -> return (nothing changed). The call is modal and synchronous.
-    /// 3. `true`: a provisional override left by a failed save is cleared; `update_folder_title(None)`; overlay refresh; `viewer.scaling_quality =
-    ///    settings().scaling_quality_or_default()`; `viewer.zoom_step = keyboard_zoom_step_percent / 100.0` (Q-R41); `notify_exif_line_changed()`;
-    ///    `main.CapturePairBadgeToolTip` is reported.
-    /// 4. New values from the store. `reload_folder = (raw_support changed || (new raw_support && pair mode changed) || sort mode changed
-    ///    || webp_heic changed) && session folder is non-empty`. `raw_full_decode_changed`.
-    /// 5. When `reload_folder || loading mode changed || backend changed || raw_full_decode_changed`: `preload.cancel()`; when the backend
-    ///    changed: `preview.clear_cache()`, the DISK clear on a worker (`preview.clear_disk()`, a failure is logged
-    ///    `Preview disk cache clear after backend change failed`, R2-F-16), `preload.clear_preloaded_keys()`; then
-    ///    `reload_folder` -> `preview.clear_cache()`, `preload.clear_preloaded_keys()`, `start_settings_reload()` (the open presents the
-    ///    folder itself: NO separate present); else when `0 <= current_index < count` -> `presenter.reset_zoom_detail()` then
-    ///    `represent_current_after_settings()`.
+    /// Snapshots the STORE values, shows the modal dialog, and when saved applies the new values; a change of RAW support, pair mode, sort mode,
+    /// WebP/HEIC, loading mode, backend or RAW full decode clears the caches and reloads the folder (the open presents it; no separate present),
+    /// otherwise the current image is presented again after `reset_zoom_detail()`.
     pub(super) fn show_settings_at(&mut self, target: SettingsTarget) -> ChangeSet {
-        // 1. The values of the STORE before the dialog (T1: not the override). Option settings by their `*_or_default()` values: comparing the
+        // 1. The values of the STORE before the dialog (not the override). Option settings by their `*_or_default()` values: comparing the
         //    raw `Option`s would report a change when the saved file merely gained an explicit default.
         let before = self.settings.store_current();
         let previous_mode = before.loading_mode_or_default();
@@ -50,11 +39,11 @@ impl MainViewModel {
         let previous_raw_full_decode = before.raw_full_decode;
         let previous_sort_mode = before.image_sort_mode_or_default();
         let previous_webp_heic = before.webp_heic_support_enabled;
-        // 2. The dialog is modal and synchronous (T2): nothing else can happen while it is open.
+        // 2. The dialog is modal and synchronous: nothing else can happen while it is open.
         if !self.dialog_service.show_settings_at(target) {
             return ChangeSet::default();
         }
-        // 3. The user saved: a provisional override of a failed save must not hide the new values (T3), then the shared settings apply.
+        // 3. The user saved: a provisional override of a failed save must not hide the new values, then the shared settings apply.
         self.settings.clear_provisional_override();
         let mut result = self.update_folder_title(None);
         result.merge(self.refresh_overlay());
@@ -92,7 +81,7 @@ impl MainViewModel {
             }
             if previous_backend != new_backend {
                 self.preview_service.clear_cache();
-                // R2-F-16: the directory delete must not run on the UI thread (the RAM cache above is already cleared).
+                // The directory delete must not run on the UI thread (the RAM cache above is already cleared).
                 let preview = std::sync::Arc::clone(&self.preview_service);
                 self.runner
                     .run("preview-disk-clear", Box::new(move || preview.clear_disk()));
@@ -146,7 +135,7 @@ impl MainViewModel {
         self.continue_settings_reload()
     }
 
-    /// Registers a waiter on the gate (it only sends `MainEvent::GateReleased`, never user code under the gate's lock, T5); each waiting
+    /// Registers a waiter on the gate (it only sends `MainEvent::GateReleased`, never user code under the gate's lock); each waiting
     /// reload opens once when its event comes (`on_gate_released`).
     fn wait_for_the_gate_then_reload(&mut self) -> ChangeSet {
         self.settings_reloads_waiting += 1;
@@ -202,13 +191,13 @@ impl MainViewModel {
     // ---- window close ----
 
     /// C# `CloseSession()` (line 991): `is_closed = true`, `folder_coordinator.dispose()` (an `order_gate_released` update resumes the parked
-    /// commands, as C# `TrySetResult`), `session_writer.dispose()` (bounded wait inside the writer, Q-R5 / R7-3). Later opens are
+    /// commands, as C# `TrySetResult`), `session_writer.dispose()` (bounded wait inside the writer). Later opens are
     /// dropped (`open_folder` completes with `None`).
     pub fn close_session(&mut self) -> ChangeSet {
         self.is_closed = true;
         let update = self.folder_coordinator.dispose();
         let mut result = ChangeSet::default();
-        // C# `Dispose` completes the order gate: the parked commands resume (O1).
+        // C# `Dispose` completes the order gate: the parked commands resume.
         result.merge(self.resume_deferred(update));
         // The events of the active load are dropped by the disposed coordinator, so its open can never finish by itself.
         if let Some(open) = self.pending_open.take() {

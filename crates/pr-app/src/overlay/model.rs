@@ -1,11 +1,10 @@
-//! Port of the data part of `PhotoReview.Shell.Win32/Overlay/OverlayModel.cs` (WP-23): an immutable snapshot of what the
+//! Port of the data part of `PhotoReview.Shell.Win32/Overlay/OverlayModel.cs`: an immutable snapshot of what the
 //! overlay needs from the view models. Panels never see a view model; tests build this record directly.
 //!
-//! Baseline `d92d6aae`. Contract: `contracts/W8-15a.md`. The C# `static From(MainViewModel)` is not here: it reads the view models and lives
+//! The C# `static From(MainViewModel)` is not here: it reads the view models and lives
 //! with them (`MainViewModel::overlay_model` in `viewmodels::main::state`).
 //!
-//! Traps (contract section "Traps"): T1 the record equality is NaN-aware on the two font sizes (manual `PartialEq`);
-//! T8 the defaults are not zeros: `font_size = 12`, `exif_font_size = 11`, and every flag is hidden (`false`).
+//! The record equality is NaN-aware on the two font sizes (manual `PartialEq`). The defaults are not zeros: `font_size = 12`, `exif_font_size = 11`, and every flag is hidden (`false`).
 
 use crate::input::primitives::f64_same;
 
@@ -22,7 +21,7 @@ pub struct OverlayModel {
     /// C# `StatusPanelVisible` (`IsStatusPanelVisible`).
     pub status_panel_visible: bool,
     /// C# `FileInfoVisible` (`InfoOverlay.IsFileInfoVisible`, the status line). Rust: also true while the status line carries
-    /// a message that needs attention (UI finding #0).
+    /// a message that needs attention.
     pub file_info_visible: bool,
     /// C# `StatusText`.
     pub status_text: String,
@@ -52,13 +51,13 @@ pub struct OverlayModel {
     pub capture_pair_text: String,
     /// C# `CapturePairToolTip` (`""` when there is no pair).
     pub capture_pair_tool_tip: String,
-    /// Rust only (UI findings #6, #8): the message centred in the image area (image error, no images, failed open, or the
+    /// Rust only: the message centred in the image area (image error, no images, failed open, or the
     /// "open a folder" hint); `""` hides it.
     pub center_message_text: String,
-    /// Rust only (P-493): the status line reports a failure (image decode error or a folder that could not be opened); the status
+    /// Rust only: the status line reports a failure (image decode error or a folder that could not be opened); the status
     /// panel and the centre message take the error background.
     pub status_is_error: bool,
-    /// Rust only (P-493): the status line wraps instead of ending in an ellipsis (an error or an event message the user must read).
+    /// Rust only: the status line wraps instead of ending in an ellipsis (an error or an event message the user must read).
     pub status_wraps: bool,
 }
 

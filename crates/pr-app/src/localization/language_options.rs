@@ -1,5 +1,4 @@
-//! Port of `PhotoReview.App.Shared/Localization/LanguageOptions.cs` (C# baseline d92d6aae, 53 lines): the Settings
-//! language picker maps setting values (`auto` or a language code) to entries and back. I18N L08. Unit W8-04a.
+//! Port of `PhotoReview.App.Shared/Localization/LanguageOptions.cs`: the Settings language picker maps setting values (`auto` or a language code) to entries and back.
 //! Pure: the labels come from the `Localizer` passed in (C# default `Localizer.Current` is the App's choice).
 
 use pr_core::text::eq_ignore_case;

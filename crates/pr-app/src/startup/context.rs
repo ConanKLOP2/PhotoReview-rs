@@ -1,7 +1,7 @@
-//! Port of `PhotoReview.Shell.Win32/Startup/ShellStartupContext.cs` (8 lines, baseline `d92d6aae`). Unit W8-17a. Contract: `contracts/W8-17a.md`.
+//! Port of `PhotoReview.Shell.Win32/Startup/ShellStartupContext.cs`. Contract: `contracts/W8-17a.md`.
 //!
-//! C-16 shell part: the inputs of the start-up, handed to the feature packages and to diagnostics. The C# `Task<T>` members become [`StartupTask`] (a named
-//! worker thread whose result is taken once, D-W8-2).
+//! The inputs of the start-up, handed to the feature packages and to diagnostics. The C# `Task<T>` members become [`StartupTask`] (a named
+//! worker thread whose result is taken once).
 use std::thread::JoinHandle;
 use std::time::Instant;
 

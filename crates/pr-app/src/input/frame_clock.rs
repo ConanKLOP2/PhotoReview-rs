@@ -1,7 +1,5 @@
-//! Port of `PhotoReview.App.Shared/Input/FrameClock.cs` (C-05): the frame tick record and the frame-clock contract.
-//!
-//! Only the pure part. The Win32 clocks (swap-chain waitable object, timer) are W8-13a/13b in `pr_platform_win::host`.
-//! Baseline `d92d6aae`. The C# `FrameTickEventArgs` wrapper is not ported: a subscriber receives `&FrameTick` directly.
+//! Port of `PhotoReview.App.Shared/Input/FrameClock.cs`: the frame tick record and the frame-clock contract. Only the pure part; the Win32 clocks live in `pr_platform_win::host`.
+//! The C# `FrameTickEventArgs` wrapper is not ported: a subscriber receives `&FrameTick` directly.
 
 use pr_core::abstractions::DisplayTiming;
 
@@ -32,7 +30,7 @@ pub type FrameHandlerId = u64;
 /// A `Frame` subscriber. Runs on the UI thread (no `Send` bound).
 pub type FrameHandler = Box<dyn FnMut(&FrameTick)>;
 
-/// `IFrameClock` (C-05). Rust name without the `I` prefix (precedent: `pr_core::abstractions::DisplayClock`).
+/// `IFrameClock`. Rust name without the `I` prefix (precedent: `pr_core::abstractions::DisplayClock`).
 ///
 /// Contract: the `Frame` event is raised once per frame that is about to be presented, on the UI thread, while there is at
 /// least one subscriber or a `request_frame` is pending (C# doc of `Frame`). The raising logic is the clock's, not the trait's.

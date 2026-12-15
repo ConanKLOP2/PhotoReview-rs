@@ -1,5 +1,5 @@
-//! Port of `PhotoReview.Shell.Win32/Startup/ForwardedOpenHandler.cs` (73 lines, baseline `d92d6aae`) plus the UI-thread glue of `ShellStartup.OnForwardedOpen`
-//! (`ShellStartup.cs` 597-615) and the 750 ms coalescer window (`ShellStartup.cs` line 112). Unit W8-17a. Contract: `contracts/W8-17a.md`.
+//! Port of `PhotoReview.Shell.Win32/Startup/ForwardedOpenHandler.cs` plus the UI-thread glue of `ShellStartup.OnForwardedOpen`
+//! (`ShellStartup.cs` 597-615) and the 750 ms coalescer window (`ShellStartup.cs` line 112). Contract: `contracts/W8-17a.md`.
 //!
 //! A second process forwards its paths to the running one (pipe, `pr_platform_win::forward_server`); `pr_core::instance::coalescer::ForwardedOpenCoalescer`
 //! merges a burst (Explorer starts N processes for N selected files) into ONE request after 750 ms; the request is posted to the UI thread, where the
@@ -37,7 +37,7 @@ impl fmt::Display for WindowGone {
 
 impl Error for WindowGone {}
 
-/// C# `IForwardedOpenTarget`: what a forwarded open needs of the main window (implemented by W8-17e over the main window, D-W8B4X-23). UI thread only.
+/// C# `IForwardedOpenTarget`: what a forwarded open needs of the main window. UI thread only.
 pub trait ForwardedOpenTarget {
     /// The window decided to close or is closed: a late request must not touch it.
     fn is_closing_or_closed(&self) -> bool;
@@ -47,7 +47,7 @@ pub trait ForwardedOpenTarget {
     fn restore(&self) -> Result<(), WindowGone>;
     /// C# `Activate()`.
     fn activate(&self) -> Result<(), WindowGone>;
-    /// C# `OpenPathAsync(path)`: starts the open and returns when it has been STARTED (no async in Rust, D-W8-2); a failure after that is reported by the window.
+    /// C# `OpenPathAsync(path)`: starts the open and returns when it has been STARTED (no async in Rust); a failure after that is reported by the window.
     fn open_path(&self, path: &str) -> Result<(), Box<dyn Error>>;
 }
 

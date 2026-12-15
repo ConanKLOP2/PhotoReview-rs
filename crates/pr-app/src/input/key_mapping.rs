@@ -1,11 +1,5 @@
-//! Port of `PhotoReview.App.Shared/Input/KeyIdMapping.cs` (C-06, 419 lines) at baseline `d92d6aae`, and of the name table
-//! that `Enum.TryParse` reads from `KeyId.cs` (202 field names, aliases included).
-//! W8-05c (docs/WAVE-8-PLAN.md). Pure: no `windows` crate, no `unsafe`, no clock, no I/O (AGENTS.md, WAVE-8-PLAN layering).
-//!
-//! The three tables are data generated from the C# source at `d92d6aae` (one row per C# entry, C# order, with the C# name in a
-//! trailing comment). They are not edited by hand (a wrong row is fixed by regenerating from the C# file; see
-//! contracts/W8-05c.md "Golden package").
-//! `KeyId` comes from W8-05b (`input::key_id`); see `contracts/W8-05c.md` "Depends on" and open question 1.
+//! Port of `PhotoReview.App.Shared/Input/KeyIdMapping.cs` (419 lines) and of the name table that `Enum.TryParse` reads from `KeyId.cs` (202 field names, aliases included). Pure: no `windows` crate, no `unsafe`, no clock, no I/O.
+//! The three tables are data generated from the C# source (one row per C# entry, C# order, the C# name in a trailing comment). They are not edited by hand: a wrong row is fixed by regenerating from the C# file.
 
 use crate::input::key_id::KeyId;
 use pr_core::settings::shortcuts::canonicalize;
@@ -578,7 +572,7 @@ pub const KEY_NAMES: &[(&str, i32)] = &[
 ///   `RightAlt` (121). Every other code ignores the flag;
 /// - otherwise the row of `VIRTUAL_KEY_TO_KEY` for that code, or `KeyId::None` when the code has no row.
 pub fn from_virtual_key(virtual_key: i32, is_extended: bool) -> KeyId {
-    // Range check on the i32 itself (trap 1): a cast to usize first would wrap -1 into a huge index.
+    // Range check on the i32 itself: a cast to usize first would wrap -1 into a huge index.
     if !(0..=255).contains(&virtual_key) {
         return KeyId::NONE;
     }
@@ -604,8 +598,7 @@ const VK_MENU_CODE: i32 = 0x12;
 /// `KeyIdMapping.ToVirtualKey` (C# lines 39-43): the row of `KEY_TO_VIRTUAL_KEY` for `key`, or `0` when the key has no code
 /// (`None`, `LineFeed`, `System`, `DeadCharProcessed`) or the value is outside the enum (negative, above 172, `i32::MIN`).
 pub fn to_virtual_key(key: KeyId) -> i32 {
-    // The reverse table has one row per value: the aliases share it, and LeftShift/LeftCtrl/LeftAlt map to 0xA0/0xA2/0xA4
-    // (trap 3), not to the generic 0x10/0x11/0x12. A key without a row gives 0 (trap 5).
+    // The reverse table has one row per value: the aliases share it, and LeftShift/LeftCtrl/LeftAlt map to 0xA0/0xA2/0xA4, not to the generic 0x10/0x11/0x12. A key without a row gives 0.
     let value = key.value();
     KEY_TO_VIRTUAL_KEY
         .iter()
@@ -621,15 +614,14 @@ pub fn to_virtual_key(key: KeyId) -> i32 {
 /// 3. exact, case-sensitive lookup in [`KEY_NAMES`] (`Enum.TryParse(ignoreCase: false)`). Every field name is accepted, so
 ///    `"None"`, `"LineFeed"`, `"System"` and `"DeadCharProcessed"` are accepted too.
 pub fn try_parse(name: &str) -> Option<KeyId> {
-    // Step 1: trim and alias repair (`"enter"` becomes `"Enter"`, `"Return"` becomes `"Enter"`), ASCII only (trap 10).
+    // Step 1: trim and alias repair (`"enter"` becomes `"Enter"`, `"Return"` becomes `"Enter"`), ASCII only.
     let canonical = canonicalize(Some(name));
-    // Step 2: pre-checks. Behaviour-neutral (trap 7): no field name is empty, contains a comma, starts with a digit, `+` or
-    // `-`, so the exact lookup below would reject these too. Kept to mirror the C# order.
+    // Step 2: pre-checks. Behaviour-neutral: no field name is empty, contains a comma, starts with a digit, `+` or `-`, so the exact lookup below would reject these too. Kept to mirror the C# order.
     let first = canonical.chars().next()?;
     if precheck_rejects(&canonical, first) {
         return None;
     }
-    // Step 3: exact, case-sensitive lookup (`Enum.TryParse(ignoreCase: false)`). Every field name, including `None` (trap 6).
+    // Step 3: exact, case-sensitive lookup (`Enum.TryParse(ignoreCase: false)`). Every field name, including `None`.
     KEY_NAMES
         .iter()
         .find(|(declared, _)| *declared == canonical)
@@ -637,7 +629,7 @@ pub fn try_parse(name: &str) -> Option<KeyId> {
 }
 
 /// Step-2 pre-check of [`try_parse`] (C# order): comma anywhere, or a first char that is a Unicode digit, `'-'` or `'+'`.
-/// Behaviour-neutral test seam (P-407 candidate): the exact lookup rejects these names too, so only a direct call sees the predicate.
+/// Behaviour-neutral test seam: the exact lookup rejects these names too, so only a direct call sees the predicate.
 #[doc(hidden)]
 pub fn precheck_rejects(canonical: &str, first: char) -> bool {
     canonical.contains(',') || first.is_numeric() || first == '-' || first == '+'

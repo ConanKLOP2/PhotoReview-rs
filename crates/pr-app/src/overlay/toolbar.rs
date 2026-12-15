@@ -1,15 +1,11 @@
-//! Port of `PhotoReview.Shell.Win32/Overlay/ToolbarPanel.cs` (WP-23): the top-left toolbar (open folder, settings,
-//! fit, tools).
+//! Port of `PhotoReview.Shell.Win32/Overlay/ToolbarPanel.cs`: the top-left toolbar (open folder, settings, fit, tools).
 //!
-//! Baseline `d92d6aae`, 117 lines. Contract: `contracts/W8-15e.md`. Test kind F.
+//! Composition, not inheritance: the struct owns the four buttons as typed fields and implements `ElementNode`; the
+//! `PanelElement` carries the box style only. `buttons()` is the Tab order.
 //!
-//! Composition, not inheritance (contract section "Tree shape"): the struct owns the four buttons as typed fields and
-//! implements `ElementNode`; the `PanelElement` (W8-15d) carries the box style only. `buttons()` is the Tab order.
-//!
-//! Traps (contract section "Traps"): T1 the Tools button is 34 x 32 fixed and its padding is zero, so the toolbar
-//! height is 40 (32 + 4 + 4); T2 the open-folder button has no left margin, the other three have margin left 5;
-//! T3 `move_focus` wraps to "no button" (`false`) past either end, it never wraps around; T4 `focused_index` and each
-//! button's `is_focused` are kept in step on every focus change (C# `SetFocus`).
+//! Traps: the Tools button is 34 x 32 fixed with zero padding, so the toolbar height is 40; the open-folder button has no
+//! left margin, the other three have margin left 5; `move_focus` goes to "no button" past either end and never wraps;
+//! `focused_index` and each button's `is_focused` are kept in step on every focus change (C# `SetFocus`).
 
 use pr_l10n::keys::{
     MAIN_TOOLBAR_FIT, MAIN_TOOLBAR_FIT_AUTOMATION_NAME, MAIN_TOOLBAR_FIT_TOOL_TIP,
@@ -206,10 +202,10 @@ impl ToolbarPanel {
     }
 
     /// C# `MoveFocus(bool forward)` (Tab / Shift+Tab): from no focus, forward goes to index 0 and backward to the last
-    /// index; otherwise `index + 1` or `index - 1`; an index outside `0..4` means "no button" (trap T3). Calls
+    /// index; otherwise `index + 1` or `index - 1`; an index outside `0..4` means "no button". Calls
     /// `set_focus` with the result. Returns `true` when a button still holds the keyboard.
     pub fn move_focus(&mut self, forward: bool) -> bool {
-        // Signed arithmetic like C#: backward from index 0 is -1, which is "no button" (never a wrap, trap T3).
+        // Signed arithmetic like C#: backward from index 0 is -1, which is "no button" (never a wrap).
         let last = BUTTON_COUNT - 1;
         let next = match self.focused_index {
             None if forward => Some(0),
@@ -232,7 +228,7 @@ impl ToolbarPanel {
     }
 
     /// C# `SetFocus(int index)` (private): stores `focused_index` and sets `is_focused` on each button to
-    /// `i == index` (trap T4).
+    /// `i == index`.
     fn set_focus(&mut self, index: Option<usize>) {
         self.focused_index = index;
         for (i, button) in self.buttons_mut().into_iter().enumerate() {
@@ -242,7 +238,7 @@ impl ToolbarPanel {
 }
 
 /// Element tree of the toolbar. Children in C# order: open folder, settings, fit, tools (the `Add` loop over `Buttons`).
-/// Layout and paint are the `PanelElement` stack rules (W8-15d helpers, horizontal orientation).
+/// Layout and paint are the `PanelElement` stack rules (horizontal orientation).
 impl ElementNode for ToolbarPanel {
     fn as_any(&self) -> &dyn std::any::Any {
         self

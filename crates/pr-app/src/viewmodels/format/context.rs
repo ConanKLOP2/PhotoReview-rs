@@ -1,6 +1,6 @@
 //! Display-culture facts shared by the formatters (C# `IFormatProvider` and `CultureInfo.CurrentCulture`).
-//! Part of `pr_app::viewmodels::format` (W8-02b). Port target: `PhotoReview.App.Shared/ViewModels/{ExifFormatter,StatusFormatter}.cs`
-//! (C# baseline d92d6aae). No `unsafe`, no `windows` crate: this is a pure module.
+//! Part of `pr_app::viewmodels::format`. Port target: `PhotoReview.App.Shared/ViewModels/{ExifFormatter,StatusFormatter}.cs`
+//! No `unsafe`, no `windows` crate: this is a pure module.
 
 use std::fmt::Debug;
 
@@ -21,12 +21,12 @@ pub trait DateText: Debug {
 /// Everything the formatters read from the environment, passed explicitly (no ambient `Localizer`, no ambient culture).
 #[derive(Debug, Clone, Copy)]
 pub struct FormatContext<'a> {
-    /// UI text from the language catalog (`pr_l10n`, D-W8-4). Keys come from `pr_l10n::keys::*`; plural groups use the base key.
+    /// UI text from the language catalog (`pr_l10n`). Keys come from `pr_l10n::keys::*`; plural groups use the base key.
     pub texts: &'a Localizer,
     /// Number format of the display culture: the C# `provider` (and `CurrentCulture` for `FormatFileSize`).
     pub numbers: &'a NumberCulture,
     /// `NumberFormatInfo.NumberGroupSeparator`, used by the "N0" format only (`compare_size_suffix`).
-    /// Not part of `pr_l10n::NumberCulture` yet (contract open question Q1).
+    /// Not part of `pr_l10n::NumberCulture` yet.
     pub group_separator: &'a str,
     /// Date text of the display culture (`DateText::general`, fallback `invariant_general`).
     pub dates: &'a dyn DateText,
@@ -35,7 +35,7 @@ pub struct FormatContext<'a> {
 /// C# `value.ToString(format, provider)` for the custom numeric formats `"0"` (`max_decimals` 0), `"0.#"` (1) and
 /// `"0.##"` (2) applied to a `double`. Digits after the decimal point are rounded to `max_decimals`, trailing zeros are
 /// dropped, the point is `numbers.decimal_separator`, the sign is `numbers.negative_sign`. Only finite values are passed.
-/// Rounding and digit output must match the golden file (contract trap T1).
+/// Rounding and digit output must match the golden file.
 ///
 /// .NET custom formats first round the value to 15 significant digits, then round the digits half away from zero.
 /// The same two steps are done here on the decimal digits, so `1.005` gives `1.01` like .NET (not the binary-exact result).
@@ -150,7 +150,7 @@ pub fn is_blank(text: &str) -> bool {
 }
 
 /// C# `text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)`. Compares per char with `pr_core::text::ordinal_upper`;
-/// never `to_lowercase` (contract trap T8). An empty prefix is a prefix of every text.
+/// never `to_lowercase`. An empty prefix is a prefix of every text.
 pub fn starts_with_ignore_case(text: &str, prefix: &str) -> bool {
     let mut chars = text.chars();
     prefix

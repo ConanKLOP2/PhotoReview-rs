@@ -1,17 +1,6 @@
-//! Port of `PhotoReview.App.Shared/Coordinators/`: `IDuplicateCleanupSink.cs` (31 lines), `IFileActionExecutor.cs` (32),
-//! `IFileActionSink.cs` (39), `IFolderLoadSink.cs` (56), `IFolderPicker.cs` (14), `IMoveOverride.cs` (14),
-//! `IPreloadController.cs` (44), `IPresentationSink.cs` (27), `ISiblingNavigatorSink.cs` (14) and
-//! `PreloadControllerAdapter.cs` (32). Total 303 C# lines.
-//!
-//! Conventions (contract `contracts/W8-06d.md`, decisions D-06d-1 to D-06d-5):
-//! - Sinks are implemented by the shell or a view model on the UI thread. They take `&mut self` and return `()`: the shell
-//!   repaints from the calls (D-W8-1). A C# `Task` return becomes a synchronous call that only posts the work (D-W8-2);
-//!   the completion comes back through the UI dispatcher, never through a return value.
-//! - The C# default interface members keep their C# default bodies. A member without a C# default is required here too
-//!   (`IFolderLoadSink::on_unreadable_removed`, `IFileActionSink::show_late_action_status`).
-//! - Paths are `&str` / `&[String]`, as in the C# signatures. `IMoveOverride` takes `&Path`, because it feeds pr-core's
-//!   `MoveOverride` (`pr_core::file_actions::undo`).
-//! - Pure module: no `unsafe`, no `windows` crate (AGENTS.md, WAVE-8-PLAN "Crates and layering").
+//! Port of `PhotoReview.App.Shared/Coordinators/`: `IDuplicateCleanupSink.cs`, `IFileActionExecutor.cs`, `IFileActionSink.cs`, `IFolderLoadSink.cs`, `IFolderPicker.cs`, `IMoveOverride.cs`, `IPreloadController.cs`, `IPresentationSink.cs`, `ISiblingNavigatorSink.cs`, `PreloadControllerAdapter.cs`.
+//! Sinks run on the UI thread with `&mut self` and return `()`; a C# `Task` return becomes a synchronous call that only posts the work. C# default interface members keep their default bodies; a member without one is required here too.
+//! Paths are `&str` / `&[String]` as in C#; `IMoveOverride` takes `&Path` because it feeds pr-core's `MoveOverride`. Pure module: no `unsafe`, no `windows` crate.
 
 use pr_core::file_actions::rename::PathKeyMap;
 use std::io;
@@ -40,27 +29,27 @@ pub trait IDuplicateCleanupSink {
     /// C# `SetStatusText(string)`: status line for the user.
     fn set_status_text(&mut self, status: &str);
 
-    /// C# default: `SetStatusText(status)`. RV-A10: a batch that finished after the user left its folder. The view model
+    /// C# default: `SetStatusText(status)`. A batch that finished after the user left its folder. The view model
     /// drops it unless the status line is idle, so an implementation overrides this to keep the new folder's status.
     fn show_late_action_status(&mut self, status: &str) {
         self.set_status_text(status)
     }
 
-    /// Rust-only (UI finding 74): `set_status_text` for a failure. No default: a default would lose the error look without any test failing.
+    /// Rust-only: `set_status_text` for a failure. No default: a default would lose the error look without any test failing.
     fn set_failure_status(&mut self, status: &str);
 
-    /// Rust-only (UI finding 74): `show_late_action_status` for a failure.
+    /// Rust-only: `show_late_action_status` for a failure.
     fn show_late_failure_status(&mut self, status: &str);
 
-    /// Rust-only (UI finding 101): a file of the batch was recycled but its journal line could not be written. The view model
+    /// Rust-only: a file of the batch was recycled but its journal line could not be written. The view model
     /// keeps `status.actionJournalNotSaved` on the status line until the user navigates. No default, as above.
     fn note_journal_not_saved(&mut self);
 
-    /// C# `OpenFolderAsync(folder, initialPath)`: asks the shell to open the folder. Returns once the request is posted (D-W8-2).
+    /// C# `OpenFolderAsync(folder, initialPath)`: asks the shell to open the folder. Returns once the request is posted.
     fn open_folder(&mut self, folder: &str, initial_path: Option<&str>);
 
     /// C# default `ReloadFolderAsync(folder)`: `OpenFolderAsync(folder)`, then `true` (the default has no way to tell that
-    /// another load started; see D-06d-4 for the Rust meaning of the returned bool).
+    /// another load started).
     fn reload_folder(&mut self, folder: &str) -> bool {
         self.open_folder(folder, None);
         true
@@ -77,14 +66,14 @@ pub trait IFileActionExecutor {
     /// C# `LacksRecycleBin(path)`.
     fn lacks_recycle_bin(&self, path: &str) -> bool;
 
-    /// C# `ExecuteAsync(request, ct)`, run synchronously and blocking (D-W8-2, R0003).
+    /// C# `ExecuteAsync(request, ct)`, run synchronously and blocking.
     fn execute(&self, request: &FileActionRequest, cancel: &CancelToken) -> FileActionResult;
 
-    /// C# `ExecuteGroupAsync(request, ct)`, run synchronously and blocking (D-W8-2, R0003).
+    /// C# `ExecuteGroupAsync(request, ct)`, run synchronously and blocking.
     fn execute_group(&self, request: &CaptureGroupActionRequest, cancel: &CancelToken) -> CaptureGroupActionResult;
 
-    /// FEAT-RENAME (C# default member `RenameAsync`, `FileActionService.RenameAsync`), blocking on the file-action lane (R0003).
-    /// W9-R5 default: C# throws `NotSupportedException`; the Rust port returns a failed result instead of panicking.
+    /// C# default member `RenameAsync` (`FileActionService.RenameAsync`), blocking on the file-action lane.
+    /// Default: C# throws `NotSupportedException`; the Rust port returns a failed result instead of panicking.
     fn rename(&self, request: &RenameRequest, cancel: &CancelToken) -> FileActionResult {
         let _ = cancel;
         let mut result = FileActionResult::new(
@@ -100,7 +89,7 @@ pub trait IFileActionExecutor {
         result
     }
 
-    /// FEAT-RENAME (C# default member `RenameGroupAsync`, `FileActionService.RenameGroupAsync`), blocking (R0003).
+    /// C# default member `RenameGroupAsync` (`FileActionService.RenameGroupAsync`), blocking.
     fn rename_group(&self, group: &CaptureGroup, typed_stem: &str, cancel: &CancelToken) -> CaptureGroupActionResult {
         let _ = (group, typed_stem, cancel);
         CaptureGroupActionResult::new(
@@ -159,17 +148,17 @@ pub trait IFileActionSink {
     /// C# `SetStatusText(string)`.
     fn set_status_text(&mut self, status: &str);
 
-    /// C# `ShowLateActionStatus(string)` (APP-03). No C# default: the sink must decide. It must not replace text that the
+    /// C# `ShowLateActionStatus(string)`. No C# default: the sink must decide. It must not replace text that the
     /// current folder already shows (a load in progress, an error); dropping the hint is allowed.
     fn show_late_action_status(&mut self, status: &str);
 
-    /// Rust-only (UI finding 74): `set_status_text` for a failure. No default: a default would lose the error look without any test failing.
+    /// Rust-only: `set_status_text` for a failure. No default: a default would lose the error look without any test failing.
     fn set_failure_status(&mut self, status: &str);
 
-    /// Rust-only (UI finding 74): `show_late_action_status` for a failure.
+    /// Rust-only: `show_late_action_status` for a failure.
     fn show_late_failure_status(&mut self, status: &str);
 
-    /// Rust-only (UI finding 101): a file operation succeeded but its journal line could not be written. The view model keeps
+    /// Rust-only: a file operation succeeded but its journal line could not be written. The view model keeps
     /// `status.actionJournalNotSaved` on the status line, whatever is written to it, until the user navigates. No default.
     fn note_journal_not_saved(&mut self);
 
@@ -181,7 +170,7 @@ pub trait IFileActionSink {
     /// `on_catalog_changed`. C# default body is empty, so an implementation that caches nothing keeps the default.
     fn evict_cached_paths(&mut self, _paths: &[String]) {}
 
-    /// C# `PresentAsync(int index)`: show the image at `index`. Returns once the request is posted (D-W8-2).
+    /// C# `PresentAsync(int index)`: show the image at `index`. Returns once the request is posted.
     fn present(&mut self, index: i32);
 
     /// C# `UpdateSessionPath(string currentPath)`: save the current path in the session.
@@ -190,7 +179,7 @@ pub trait IFileActionSink {
     /// C# `NotifyNavigationStateChanged()`: undo history, button states and similar must be refreshed.
     fn notify_navigation_state_changed(&mut self);
 
-    /// FEAT-RENAME (C# default member `OnFilesRenamed`): files were renamed in place and the catalog already lists the new
+    /// C# default member `OnFilesRenamed`: files were renamed in place and the catalog already lists the new
     /// names (`renames`: old path to new path, every member of a capture; empty after an attempt that changed nothing, where
     /// it only re-arms what `StopForAction` stopped). Returns true when the shown image was kept in place; false when the
     /// caller must present the current entry again. C# default body: `false`.
@@ -216,7 +205,7 @@ pub trait IFolderLoadSink {
     /// C# `OnEmpty(folder, session)`: the folder holds no supported images.
     fn on_empty(&mut self, folder: &str, session: &SessionState);
 
-    /// C# default `OnEmptyWithSubfolders(folder, session, subfolderCount)` (Q-R47): forwards to `on_empty`. An implementation
+    /// C# default `OnEmptyWithSubfolders(folder, session, subfolderCount)`: forwards to `on_empty`. An implementation
     /// overrides it to show the "subfolders, but no images here" message.
     fn on_empty_with_subfolders(&mut self, folder: &str, session: &SessionState, _subfolder_count: i32) {
         self.on_empty(folder, session)
@@ -227,11 +216,11 @@ pub trait IFolderLoadSink {
     /// preload around the old index must re-center.
     fn on_order_applied(&mut self, count: i32, current_index: i32, current_kept: bool);
 
-    /// C# default `OnFilesSkipped(folder, skipped)` (IO05): unreadable entries were skipped. The C# default is empty, so the
+    /// C# default `OnFilesSkipped(folder, skipped)`: unreadable entries were skipped. The C# default is empty, so the
     /// default here is empty too.
     fn on_files_skipped(&mut self, _folder: &str, _skipped: &[SkippedEntry]) {}
 
-    /// C# `OnUnreadableRemovedAsync(removedPaths, currentRemoved)` (AR16). No default: a forgetful forwarding sink would leave
+    /// C# `OnUnreadableRemovedAsync(removedPaths, currentRemoved)`. No default: a forgetful forwarding sink would leave
     /// a removed file in the preload. The sink drops the preload and cache of every path in `removed_paths`, rebuilds the
     /// preload for the new catalog, and presents the new current image when `current_removed` is true.
     fn on_unreadable_removed(&mut self, removed_paths: &[String], current_removed: bool);
@@ -247,7 +236,7 @@ pub trait IFolderPicker {
     fn pick_folder(&mut self, title: &str, initial_folder: Option<&str>) -> Option<String>;
 }
 
-/// C# `IMoveOverride` (14 lines, AR02a): test seam for the physical move step of `FileActionService` and `UndoService`.
+/// C# `IMoveOverride` (14 lines): test seam for the physical move step of `FileActionService` and `UndoService`.
 /// Production registers none, so the services move files for real. `Send + Sync` because pr-core's `MoveOverride` is
 /// `Arc<dyn Fn(..) + Send + Sync>`.
 pub trait IMoveOverride: Send + Sync {
@@ -264,7 +253,7 @@ pub fn into_move_override(over: Arc<dyn IMoveOverride>) -> MoveOverride {
 /// C# `IPreloadController` (44 lines): the preload seam around the current image. Methods take `&self`, because the
 /// scheduler is shared and uses interior mutability.
 pub trait IPreloadController {
-    /// Publishes the current catalog before a preload kick (composition amendment A12).
+    /// Publishes the current catalog before a preload kick.
     fn catalog_changed(&self, _catalog: &pr_core::catalog::review_catalog::ReviewCatalog) {}
 
     /// C# `PreloadAroundAsync(center)`. Returns the handle of the run (the C# `Task`): `wait()` / `is_complete()` replace `await`.
@@ -299,19 +288,19 @@ pub trait IPreloadController {
     }
 
     /// C# `(controller as IDisposable)?.Dispose()` (`ShellMainWindow.cs` 401): releases what the controller owns (the scheduler's
-    /// workers). Empty default for fakes that own nothing; [`PreloadControllerAdapter`] overrides it. Reconciliation amendment A5.
+    /// workers). Empty default for fakes that own nothing; [`PreloadControllerAdapter`] overrides it.
     fn dispose(&self) {}
 }
 
 /// C# `IPresentationSink` (27 lines): where the image presenter sends its results (the image, the status line, trace marks).
 pub trait IPresentationSink {
     /// C# `SetCurrentImage(object? image, bool isFileChange)`. `image` is `None` in Compare mode or for an empty folder.
-    /// `is_file_change` is true only for the FIRST presentation of a navigation to another file (crossfade, feat/image-crossfade);
+    /// `is_file_change` is true only for the FIRST presentation of a navigation to another file (crossfade);
     /// false for upgrades of the same image (thumbnail -> preview -> original), for the first image after a folder open, and when
     /// `image` is `None`. The C# default `false` has no Rust equivalent: every caller passes it explicitly.
     ///
     /// Rust: the image is the cheap-to-clone [`PlatformImage`] (the C# `object`), and the facts the C# callback reads back from the
-    /// presenter (`CurrentPresentedPath`, `IsSameSourceSwap`, `CurrentOriginalWidth/Height`) ride in `change` (contract W8-07h).
+    /// presenter (`CurrentPresentedPath`, `IsSameSourceSwap`, `CurrentOriginalWidth/Height`) ride in `change`.
     fn set_current_image(&mut self, image: Option<PlatformImage>, is_file_change: bool, change: &ImageChange<'_>);
 
     /// The zoom (`None` = Fit) the view model asked for during the last sink call (C# re-entrant `ZoomModeChanged -> SetViewerZoom`), if
@@ -326,7 +315,7 @@ pub trait IPresentationSink {
     /// C# `ApplyInitialViewMode()`: Fit, Uniform or 100 %, as the settings say.
     fn apply_initial_view_mode(&mut self);
 
-    /// C# `OnPresented(path)`: the T14a seam, fired when the image is ready to show.
+    /// C# `OnPresented(path)`: fired when the image is ready to show.
     fn on_presented(&mut self, path: &str);
 
     /// C# `TracePresented(long token, string kind, long assignedTimestamp)`: the Rendered and Presented marks (ETW/perf).

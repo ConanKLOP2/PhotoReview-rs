@@ -1,9 +1,7 @@
-//! Port of `PhotoReview.App.Shared/Coordinators/FolderLoadCoordinator.cs` lines 270 to 345 and 470 to 544: the late Explorer
-//! order (second half of `LoadAsync`), the `catch`/`finally` blocks, `PendingOrder` and `Dispose`
-//! (contract `contracts/W8-07b.md`).
+//! Port of `PhotoReview.App.Shared/Coordinators/FolderLoadCoordinator.cs`: the late Explorer order (second half of `LoadAsync`),
+//! the `catch`/`finally` blocks, `PendingOrder` and `Dispose`.
 //!
-//! The plan names this unit "reload", but the baseline has no reload method: a reload is another `load` call
-//! (`IDuplicateCleanupSink::reload_folder` forwards to `open_folder`). Nothing here starts a load.
+//! The baseline has no reload method: a reload is another `load` call (`IDuplicateCleanupSink::reload_folder` forwards to `open_folder`).
 
 use std::sync::Arc;
 
@@ -72,7 +70,7 @@ impl FolderLoadCoordinator {
         }
     }
 
-    /// C# lines 273 to 311, run when the snapshot is known and the first image/empty branch is over:
+    /// Run when the snapshot is known and the first image/empty branch is over:
     /// 1. token canceled or `!is_folder_current(load_generation)`: no effect, `finish_load`.
     /// 2. `!is_interaction_current(interaction_generation)`: perf "explorerIgnored" (INV-7), `finish_load`.
     /// 3. `try_validate(snapshot, scanned_files)`: `Err` -> perf "explorerFallback"; `Ok(order)` -> `catalog.replace_order(&order)`:
@@ -135,7 +133,7 @@ impl FolderLoadCoordinator {
         self.finish_load(cx, load_id)
     }
 
-    /// C# `finally` block (lines 327 to 344), run exactly once per load on every exit path (applied, ignored, timed out,
+    /// C# `finally` block, run exactly once per load on every exit path (applied, ignored, timed out,
     /// failed, canceled, superseded): releases the load's order gate; publishes the readability probe when this load is
     /// still the active one (a result already in is applied now, see `skipped.rs`), otherwise drops it.
     /// The active load is cleared (`phase` becomes `Idle`) unless a newer load replaced it.
@@ -167,9 +165,9 @@ impl FolderLoadCoordinator {
         update
     }
 
-    /// Shared `catch` blocks (lines 313 to 326): cancellation while the token is canceled is silent; an error while the token is
+    /// Shared `catch` blocks: cancellation while the token is canceled is silent; an error while the token is
     /// live and `is_folder_current(load_generation)` goes to `cx.sink.on_failed(folder, error)`; any other error is only logged
-    /// (`log.warn("Superseded folder load failed in '<folder>': <error>")`, RV-A05).
+    /// (`log.warn("Superseded folder load failed in '<folder>': <error>")`).
     pub(super) fn report_load_error(&mut self, cx: &mut FolderLoadCx<'_>, load_id: u64, error: &dyn std::error::Error) {
         let Some(active) = self.active.as_ref().filter(|a| a.load_id == load_id) else {
             return;
@@ -180,7 +178,7 @@ impl FolderLoadCoordinator {
         if self.deps.clock.is_folder_current(active.load_generation) {
             cx.sink.on_failed(&active.folder, error);
         } else {
-            // RV-A05: this load was superseded and then failed; the newer load owns the UI.
+            // this load was superseded and then failed; the newer load owns the UI.
             self.deps.log.warn(&format!(
                 "Superseded folder load failed in '{}': {error}",
                 active.folder

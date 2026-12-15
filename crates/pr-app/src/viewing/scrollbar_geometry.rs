@@ -1,13 +1,13 @@
-//! Port of `PhotoReview.Shell.Win32/Viewing/ScrollBarGeometry.cs` (WP-26 NE-3 a): pure geometry of the self-drawn scroll bars.
+//! Port of `PhotoReview.Shell.Win32/Viewing/ScrollBarGeometry.cs`: pure geometry of the self-drawn scroll bars.
 //!
-//! Baseline `d92d6aae`. Everything is DIP in client coordinates. The module holds the C# types `ScrollAxis`, `ScrollBarPart`,
+//! Everything is DIP in client coordinates. The module holds the C# types `ScrollAxis`, `ScrollBarPart`,
 //! `ScrollBarMetrics`, `ScrollBarBox`, `ScrollBarLayout` and the static class `ScrollBarGeometry` (its methods are the free
-//! functions `compute`, `offset_for_thumb_start`, `hit_test`, `axis_at`, `inside`). Layering decision D-W8-16e-1: the module lives
+//! functions `compute`, `offset_for_thumb_start`, `hit_test`, `axis_at`, `inside`). Layering: the module lives
 //! in `pr_app`, not in `pr_platform_win::shell_viewing` as the plan row says, because it consumes
 //! `pr_app::viewport::types::ViewportLayout` and `pr_app::input::primitives::{PointD, SizeD, RectD}`, and `pr-app` depends on
 //! `pr-platform-win`, not the reverse.
 //!
-//! .NET arithmetic that must be reproduced (contract traps T1 to T3): `Math.Min`/`Math.Max` propagate NaN and order `-0.0` below
+//! .NET arithmetic that must be reproduced: `Math.Min`/`Math.Max` propagate NaN and order `-0.0` below
 //! `+0.0`, Rust `f64::min`/`f64::max` ignore a NaN operand. Use the private helpers `cs_min`/`cs_max` for every C# `Math.Min`/`Math.Max`.
 
 use crate::input::primitives::{PointD, RectD, SizeD, f64_same};
@@ -338,7 +338,7 @@ pub fn axis_at(layout: &ScrollBarLayout, point: PointD) -> Option<ScrollAxis> {
     }
 }
 
-/// C# `ScrollBarGeometry.Inside(rect, point)` (`internal`, also used by `ScrollBars.HitTest` in W8-16f, hence `pub`):
+/// C# `ScrollBarGeometry.Inside(rect, point)` (`internal`, also used by `ScrollBars.HitTest` hence `pub`):
 /// half-open: `rect.width > 0 && rect.height > 0 && x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height`.
 /// This is NOT `RectD::contains` (closed on all four sides).
 pub fn inside(rect: RectD, point: PointD) -> bool {
@@ -492,7 +492,7 @@ fn hit_box(b: &ScrollBarBox, point: PointD) -> ScrollBarPart {
     }
 }
 
-// Seam for the private `cs_min` (P-394): the tests live in a sibling file so they can call it.
+// Seam for the private `cs_min`: the tests live in a sibling file so they can call it.
 #[cfg(test)]
 #[path = "scrollbar_whole_domain_tests.rs"]
 mod whole_domain_tests;

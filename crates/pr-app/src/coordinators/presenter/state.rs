@@ -1,16 +1,6 @@
-//! Port of `PhotoReview.App.Shared/Coordinators/ImagePresenter.cs` lines 1 to 232 (baseline d92d6aae) plus `UpdateCurrentImage`,
-//! `UpdateStatus`, `ResetFileIdentity` and the properties of lines 800 to 832 and 932 (they are needed by `ShowZoomDetailImage` and
-//! `ClearPresentation`, so they live with the state, see the contract). Contract: `contracts/W8-07h.md`.
-//!
-//! `ImagePresenter` is defined HERE; W8-07i..k add `impl ImagePresenter { .. }` blocks in their own files (fields are `pub(super)`).
-//!
-//! Design (D-W8-1, D-W8-2, R0003):
-//! - UI-thread only; no `async`. The C# `PresentAsync` task becomes a `Navigation` record resumed by [`ImagePresenter::pump`] when a
-//!   worker completion (stat, preview, thumbnail, dimensions, compare previews and hashes) arrives in the presenter inbox. Every
-//!   completion carries the navigation token and is dropped when `GenerationClock::is_navigation_current(token)` is false (INV-1).
-//! - The presenter OWNS the sink (`Box<dyn IPresentationSink>`), the compare view model and the zoom-detail loader. It does NOT own the
-//!   catalog, the settings, the session or the format context: those are lent for one call in [`PresenterEnv`].
-//! - Mutators return [`PresenterChanges`] (a bit set); the shell and the main view model repaint / raise their notifications from it.
+//! Port of `PhotoReview.App.Shared/Coordinators/ImagePresenter.cs` lines 1 to 232 plus `UpdateCurrentImage`, `UpdateStatus`, `ResetFileIdentity` and the properties of lines 800 to 832 and 932. `ImagePresenter` is defined HERE; the other presenter files add `impl` blocks.
+//! UI-thread only, no `async`: the C# `PresentAsync` task is a `Navigation` record resumed by [`ImagePresenter::pump`]; every worker completion carries the token and is dropped when `is_navigation_current(token)` is false (INV-1).
+//! The presenter OWNS the sink, the compare view model and the zoom-detail loader; the catalog, settings, session and format context are lent per call in [`PresenterEnv`]. Mutators return [`PresenterChanges`] (a bit set).
 
 use std::fmt;
 use std::ops::{BitOr, BitOrAssign};
@@ -52,8 +42,7 @@ pub type PathHook = Box<dyn FnMut(&str)>;
 
 // ---- Public value types ----------------------------------------------------------------------------------------------------
 
-/// Which presenter-owned properties changed during a call (D-W8-1: the Rust form of the C# `PropertyChanged` the main view model
-/// raised from the sink callbacks). Combine with `|`.
+/// Which presenter-owned properties changed during a call (the Rust form of the C# `PropertyChanged` the main view model raised from the sink callbacks). Combine with `|`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PresenterChanges(pub u32);
 
@@ -145,7 +134,7 @@ pub struct PresenterEnv<'a> {
 }
 
 /// What the sink's image callback reads from the presenter at the moment of the call (C# `MainViewModel.NotifyCurrentImageChanged` reads
-/// `_presenter.CurrentPresentedPath`, `IsSameSourceSwap`, `CurrentOriginalWidth/Height`). Passed to `IPresentationSink::set_current_image` (B1 change, see the contract).
+/// `_presenter.CurrentPresentedPath`, `IsSameSourceSwap`, `CurrentOriginalWidth/Height`). Passed to `IPresentationSink::set_current_image`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImageChange<'a> {
     /// C# `CurrentPresentedPath`.
@@ -204,7 +193,7 @@ pub(super) struct PresentSettings {
     pub(super) compare_hash_enabled: bool,
 }
 
-/// C# `initialEntry.Length` / `LastWriteUtc` after the R7-1 refresh (the entry object itself is not kept).
+/// C# `initialEntry.Length` / `LastWriteUtc` after the catalog refresh (the entry object itself is not kept).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct EntryMetadata {
     pub(super) length: Option<i64>,
@@ -312,7 +301,7 @@ fn retire_wait_chain(
 pub(super) struct Navigation {
     /// `_clock.NextNavigation()` of this present.
     pub(super) token: i64,
-    /// The request; `index` is rebased by AR16 (line 478).
+    /// The request; `index` is rebased on the catalog (line 478).
     pub(super) request: PresentRequest,
     /// `pathOverride ?? catalog.PathAt(index)`.
     pub(super) path: String,
@@ -414,7 +403,7 @@ pub(super) enum PresenterEvent {
     ComparePreview {
         token: i64,
         side: CompareSide,
-        /// The compare view model keeps `DecodedImage`s (W8-06c), so the worker converts the viewer preview of the partner.
+        /// The compare view model keeps `DecodedImage`s, so the worker converts the viewer preview of the partner.
         result: Result<Arc<DecodedImage>, PreviewError>,
     },
     CompareSizes {
@@ -641,12 +630,12 @@ impl ImagePresenter {
         &self.status_text
     }
 
-    /// C# `StatusNeedsAttention` (Q-R34).
+    /// C# `StatusNeedsAttention`.
     pub fn status_needs_attention(&self) -> bool {
         self.status_needs_attention
     }
 
-    /// Rust only (P-493, no C# counterpart): the current status line reports an image that failed to decode.
+    /// Rust only, no C# counterpart: the current status line reports an image that failed to decode.
     pub fn status_is_error(&self) -> bool {
         self.status_is_error
     }
@@ -671,7 +660,7 @@ impl ImagePresenter {
         self.defer_next_preload_kick
     }
 
-    /// C# `DeferNextPreloadKick { set; }` (P-1 startup: the launch image's frame first, then preloading).
+    /// C# `DeferNextPreloadKick { set; }` (startup: the launch image's frame first, then preloading).
     pub fn set_defer_next_preload_kick(&mut self, value: bool) {
         self.defer_next_preload_kick = value;
     }
@@ -771,7 +760,7 @@ impl ImagePresenter {
 
     // ---- private helpers shared with the other files ----
 
-    /// Routes one event to its continuation (the table of the contract).
+    /// Routes one event to its continuation.
     pub(super) fn dispatch(&mut self, env: &mut PresenterEnv<'_>, event: PresenterEvent) {
         let token = event.token();
         self.observe_retired_event(&event);
@@ -896,10 +885,8 @@ impl ImagePresenter {
         std::mem::take(&mut self.changes)
     }
 
-    /// C# `UpdateCurrentImage(image, originalWidth, originalHeight, path)` (lines 800 to 818). Order: dimensions (0 when `image` is `None`), `current_image`, then
-    /// `is_file_change = ImageTransitionDecision::should_transition(presented_file_path, image.and(path), compare.is_visible())`, then `presented_file_path = None` when
-    /// `image` is `None` else `path` when given (a same-source swap passes no path and keeps the identity, R10), then `sink.set_current_image(image, is_file_change, &ImageChange { .. })`,
-    /// then the zoom sync (`sink.take_viewer_zoom_change()` forwarded to the zoom loader). Marks `CURRENT_IMAGE`.
+    /// C# `UpdateCurrentImage(image, originalWidth, originalHeight, path)` (lines 800 to 818). Order: dimensions (0 when `image` is `None`), `current_image`, the file-change decision,
+    /// `presented_file_path` (None when `image` is `None`, else `path` when given: a same-source swap passes no path and keeps the identity), `sink.set_current_image`, then the zoom sync. Marks `CURRENT_IMAGE`.
     pub(super) fn update_current_image(
         &mut self,
         image: Option<PlatformImage>,
@@ -917,7 +904,7 @@ impl ImagePresenter {
             if has_image { path } else { None },
             self.compare.is_visible(),
         );
-        // R10: a same-source swap (no path) keeps the file identity; only clearing the image forgets it.
+        // A same-source swap (no path) keeps the file identity; only clearing the image forgets it.
         if !has_image {
             self.presented_file_path = None;
         } else if let Some(path) = path {

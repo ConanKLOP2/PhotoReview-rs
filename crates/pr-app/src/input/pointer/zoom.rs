@@ -1,14 +1,5 @@
-//! Port of `PhotoReview.App.Shared/Input/PointerInputController.cs` (672 lines, baseline `d92d6aae`), W8-05g part 2: zoom at a
-//! point (`ZoomAtPointAsync`, `ZoomToImagePointAsync`, `ScrollAnchorTo`, `CaptureZoomAnchor`), the keyboard / menu zoom
-//! (`ZoomActualSizeAsync`, `ZoomInAsync`, `ZoomOutAsync`, anchor resolution), Fit width / Fit height / initial view with the
-//! side-scrollbar correction, and the bitmap-swap re-anchor. Contract: `contracts/W8-05g.md`.
-//!
-//! `FitWidthAsync` and the helpers it needs (`CorrectForSideScrollbarAsync`, `ApplyFitWidth`, `CaptureZoomAnchor`) live here;
-//! `can_pan`, `cancel_pan` and `stop_kinetic`, which the wheel and zoom entry points share, live in `wheel.rs`.
-//!
-//! D-W8-2: each C# `await _surface.YieldToRenderAsync()` becomes a return of [`PointerStep::AwaitRender`]. The shell posts
-//! [`PointerInputController::resume`] at Render priority and passes the continuation back. The surface's own
-//! `ImageSurface::yield_to_render` is NOT used by this controller (the shell performs the yield, as for `FitStep`).
+//! Port of the zoom parts of `PhotoReview.App.Shared/Input/PointerInputController.cs`: zoom at a point, keyboard / menu zoom, Fit width / Fit height / initial view with the side-scrollbar correction, and the bitmap-swap re-anchor.
+//! Each C# `await _surface.YieldToRenderAsync()` becomes a return of [`PointerStep::AwaitRender`]; the shell posts [`PointerInputController::resume`] at Render priority. `ImageSurface::yield_to_render` is NOT used here.
 
 use pr_core::model::enums::{FitWidthAnchor, InitialViewMode};
 
@@ -266,7 +257,7 @@ impl PointerInputController {
     ///
     /// `Zoom` pass, C# code after the yield:
     /// 1. superseded (`version != versions.current()`) or `!surface.is_loaded()`: `zooms_awaiting_layout -= 1`, `Done`
-    ///    (the `then` step does NOT run: R04, a superseded Fit must not re-apply itself);
+    ///    (the `then` step does NOT run: a superseded Fit must not re-apply itself);
     /// 2. else, when `placed != Some(capture_layout_metrics())` (also when `placed` is `None`), `scroll_anchor_to(anchor,
     ///    viewport_point)` again; then `zooms_awaiting_layout -= 1` (the C# `finally`);
     /// 3. `then`: `Nothing` gives `Done`; `CorrectSideScrollbar` gives `correct_for_side_scrollbar`, which may return a second

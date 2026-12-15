@@ -1,5 +1,5 @@
-//! Port of `PhotoReview.App.Shared/Coordinators/FolderLoadCoordinator.cs` lines 347 to 468: `ReadabilityProbe`,
-//! `StartReadabilityProbe`, `ApplyReadabilityProbeAsync` (AR16, IO05; contract `contracts/W8-07b.md`).
+//! Port of `PhotoReview.App.Shared/Coordinators/FolderLoadCoordinator.cs`: `ReadabilityProbe`,
+//! `StartReadabilityProbe`, `ApplyReadabilityProbeAsync`.
 //!
 //! `SkippedEntry` is NOT redefined here: the one in `pr_core::abstractions` is used (path `PathBuf`, reason text, kind).
 
@@ -92,7 +92,7 @@ impl FolderLoadCoordinator {
             .is_some_and(|a| matches!(a.probe, ProbeState::Running { .. } | ProbeState::Ready(_)))
     }
 
-    /// C# `StartReadabilityProbe` call site (line 249): submits `run_probe` on `WorkerLane::Probe`. Called by
+    /// C# `StartReadabilityProbe` call site: submits `run_probe` on `WorkerLane::Probe`. Called by
     /// `on_scan_finished` right after the first `sink.present` of a non-empty catalog, never for an empty folder.
     pub(super) fn start_probe(&mut self) {
         let Some(active) = self.active.as_mut() else {
@@ -164,7 +164,7 @@ impl FolderLoadCoordinator {
         }
     }
 
-    /// C# `ApplyReadabilityProbeAsync` (lines 397 to 468), UI thread. `Err(None)` (canceled) returns silently; `Err(Some)`
+    /// C# `ApplyReadabilityProbeAsync`, UI thread. `Err(None)` (canceled) returns silently; `Err(Some)`
     /// logs `error("Readability probe failed in '<folder>'; the catalog keeps every listed file")` and removes nothing. Then,
     /// gated by the LOAD token only (never by the folder generation, a file action bumps that without changing the folder):
     /// canceled -> perf "probeDropped"; no unreadable file -> nothing; `catalog.remove_paths(unreadable paths)` -> empty ->

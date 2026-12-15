@@ -1,4 +1,4 @@
-//! Rust-only overlay element (no C# counterpart; UI findings #6 and #8): a message centred in the image area.
+//! Rust-only overlay element (no C# counterpart): a message centred in the image area.
 //!
 //! It shows the reason why the canvas is empty: the image error after a failed present (the previous image is cleared on
 //! purpose), "no supported images", a failed folder open, or, with no folder open, a short hint on how to open one. The text
@@ -27,7 +27,7 @@ pub const MAX_WIDTH: f64 = 640.0;
 /// The message is a bit larger than the info font so it reads as the main content of an empty view.
 pub const FONT_SIZE_EXTRA: f64 = 4.0;
 
-/// Rust-only (PARITY `D-ui-empty-drop-hint`): the second line of the empty state, telling that a folder or photo can be dropped on the
+/// Rust-only: the second line of the empty state, telling that a folder or photo can be dropped on the
 /// window. The catalogs have no key for it and are synced from C#, so the text lives here, like `theme::texts`: Vietnamese for a `vi`
 /// code, English for every other language.
 pub fn drop_hint(language_code: &str) -> &'static str {

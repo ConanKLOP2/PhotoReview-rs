@@ -1,6 +1,6 @@
-//! Port of `PhotoReview.App.Shared/Menus/ZoomMenuRules.cs` (15 lines).
+//! Port of `PhotoReview.App.Shared/Menus/ZoomMenuRules.cs`.
 //! `calculate_click_level_from_effective_zoom` is the same rule as C# `MainWindowHelpers.CalculateClickLevelFromEffectiveZoom`
-//! (the WPF App copy, retired with WPF): one Rust function serves the context menu (W8-02a, W8-14e) and the click-level setter.
+//! (the WPF App copy, retired with WPF): one Rust function serves the context menu and the click-level setter.
 
 use pr_core::settings::app_settings::{MAX_CLICK_ZOOM_PERCENT, MIN_CLICK_ZOOM_PERCENT};
 

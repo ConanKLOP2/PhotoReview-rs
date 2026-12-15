@@ -1,4 +1,4 @@
-//! Port of `Services/ViewportSizeSource.cs` (52 lines). Contract: `contracts/W8-04c.md`, rules R-VS-*.
+//! Port of `Services/ViewportSizeSource.cs`. Contract: `contracts/W8-04c.md`, rules R-VS-*.
 //!
 //! Two values are published lock-free from any thread: the preview decode box (read by preload workers that build cache keys off
 //! the UI thread) and the startup prediction (diagnostics). The viewport accessor is set once by the window after its first layout.
@@ -17,7 +17,7 @@ pub type ViewportSizeFn = Arc<dyn Fn() -> (f64, f64) + Send + Sync>;
 /// Packed value of "no startup prediction" (R-VS-4): every negative packed value reads back as `None`.
 const NO_PREDICTION: i64 = -1;
 
-/// C# `ViewportSizeSource` (52 lines).
+/// C# `ViewportSizeSource`.
 pub struct ViewportSizeSource {
     /// C# `Get`: default `() => (0, 0)`. `RwLock`, not `OnceLock`, because the window may replace it (R-VS-5).
     get: RwLock<ViewportSizeFn>,

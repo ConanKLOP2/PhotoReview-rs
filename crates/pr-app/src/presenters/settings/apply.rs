@@ -1,9 +1,7 @@
-//! Port of `PhotoReview.App.Shared/Presenters/SettingsPresenter.cs` (C# baseline `d92d6aae`), W8-10e: the result records
-//! (lines 12 to 36) and the dialog actions that are not form validation (lines 330 to 636): import / export of the whole settings
-//! file, the actions-editor hand-off, the context-menu rows, the language picker, the Explorer integration and the manual update
-//! check. Contract: `contracts/W8-10e.md`.
+//! Port of `PhotoReview.App.Shared/Presenters/SettingsPresenter.cs`: the result records and the dialog actions that are not form validation
+//! (import / export of the whole settings file, actions-editor hand-off, context-menu rows, language picker, Explorer integration, manual update check).
 //!
-//! `impl SettingsPresenter` blocks; the struct lives in `load.rs`. Everything is synchronous and UI-thread (D-W8-2) except the
+//! `impl SettingsPresenter` blocks; the struct lives in `load.rs`. Everything is synchronous and UI-thread except the
 //! update check, which is split in three steps so the network call runs on a worker and its result comes back through
 //! `UiScheduler::post`: [`SettingsPresenter::begin_update_check`] (UI thread) -> [`UpdateCheckJob::run`] (worker, blocking) ->
 //! [`SettingsPresenter::finish_update_check`] (UI thread). No future, no runtime.
@@ -196,7 +194,7 @@ impl SettingsPresenter {
         }
     }
 
-    /// P-XX (ui b3 #11): exports what the form shows, not the last applied working copy. Every field binding of `try_save` is run on
+    /// exports what the form shows, not the last applied working copy. Every field binding of `try_save` is run on
     /// the working copy (the first refused field gives its message and NOTHING is written), the file is written, and the working copy is
     /// restored whatever happened (nothing is persisted, the language is not touched). C# exported the working copy, so an edit
     /// made after the last Apply was silently missing from the file.
@@ -551,7 +549,7 @@ impl SettingsPresenter {
     ///   `add_enabled = state != Registered`, `remove_enabled = state != NotRegistered`, `add_label` = `Some(settings.shell.update)` for
     ///   `RegisteredElsewhere`, else `Some(settings.shell.add)`.
     ///
-    /// The C# catch arm for a throwing `GetState` has no Rust twin (`ShellIntegration::get_state` is infallible), see the contract.
+    /// The C# catch arm for a throwing `GetState` has no Rust twin (`ShellIntegration::get_state` is infallible).
     pub fn refresh_shell_status(&self, ctx: &FieldContext<'_>) -> ShellIntegrationStatus {
         let exe = self.executable_path.as_deref();
         let is_dotnet = exe
@@ -631,7 +629,7 @@ impl SettingsPresenter {
 
     /// Last step, UI thread. `update_cancel = None` (C# `finally`). Returns `None` when the check was cancelled: the outcome is
     /// `Canceled`, or `completed.cancel.is_canceled()` is true (the dialog closed while the answer was in flight): the view must not
-    /// touch its controls then (INV-9 style stale-completion guard). Else:
+    /// touch its controls then (stale-completion guard). Else:
     /// - `Result` with status `UpToDate`: `update.status.upToDate` with `{version}` = latest version (or `""`), no URL;
     /// - `UpdateAvailable`: `update_url = validate_update_url(download_url)`; `current` = `AppVersion::try_parse(version)` rendered by its
     ///   `Display`, else the raw `version` text (or `""`); text `update.status.available` with `{version}` and `{current}`; the display

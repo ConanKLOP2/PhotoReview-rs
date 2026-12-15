@@ -1,8 +1,7 @@
-//! Port of `PhotoReview.App.Shared/Input/ViewportOperationVersion.cs` (AR13): the counter shared by zoom-at-point and Fit.
+//! Port of `PhotoReview.App.Shared/Input/ViewportOperationVersion.cs`: the counter shared by zoom-at-point and Fit.
 //!
 //! Each operation takes a new version before its first render yield; when it resumes it applies its scroll only while
-//! no later operation (of either kind) has started. UI thread only (no `Send`/`Sync` needed). Baseline `d92d6aae`.
-//! Not in the plan's row name list: added to `input` by this unit (see the contract, "Public API").
+//! no later operation (of either kind) has started. UI thread only (no `Send`/`Sync` needed).
 
 /// C# `ViewportOperationVersion` (`internal sealed`, `long Current { get; private set; }`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

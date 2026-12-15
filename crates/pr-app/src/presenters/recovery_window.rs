@@ -1,15 +1,6 @@
-//! Port of `PhotoReview.App.Shared/Presenters/RecoveryWindowPresenter.cs` (C# baseline `d92d6aae`, 332 lines): the Recovery
-//! window's behaviour without a window (WP-35 G0) -- the rows, the filter, the details model, the live read-only check, Clear
-//! (dismiss) and Retry. INV-5 on screen: Restore/Dismiss decisions happen here; the file work is `RecoveryRetryService` and
-//! `OperationJournal::dismiss` behind the injected delegates. Contract: `contracts/W8-10g.md`.
-//!
-//! D-W8-2: the two C# `async Task` methods (`RunChecksAsync`, `ExecuteRetryAsync`) are split in three steps so the UI thread
-//! never blocks and no future exists: `begin_*` (UI thread: state change, returns a `Send` job) -> `job.run(..)` (worker thread,
-//! blocking) -> the result comes back as a message the host posts to the UI thread with `UiScheduler::post`, FIFO, and feeds to
-//! `on_check_message` / `finish_retry` (UI thread). The C# cancellation token per run is the INV-9 generation token: every message
-//! carries the token of the run that produced it and is dropped when that token was cancelled.
-//! D-W8-1: no `ResultChanged` event; the presenter tells the view with `RecoveryCheckView::row_changed`.
-//! Texts: `RecoveryTexts` of `presenters::recovery_presentation` (B1, W8-10f) carries the localizer; no ambient `Tr`.
+//! Port of `PhotoReview.App.Shared/Presenters/RecoveryWindowPresenter.cs`: the Recovery window's behaviour without a window (rows, filter, details, live read-only check, Clear, Retry).
+//! The C# `async` methods are split: `begin_*` (UI thread, returns a `Send` job) -> `job.run(..)` (worker) -> a message the host posts back with `UiScheduler::post` and feeds to `on_check_message` / `finish_retry`.
+//! Every message carries the generation token of its run and is dropped when that token was cancelled.
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -46,7 +37,7 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 }
 
 /// C# `RecoveryRowModel(entry)`: one list row without a UI type. `check` stays `None` ("checking") until the background check
-/// reports. The C# `ResultChanged` event is replaced by `RecoveryCheckView::row_changed` (D-W8-1).
+/// reports. The C# `ResultChanged` event is replaced by `RecoveryCheckView::row_changed`.
 #[derive(Debug, Clone)]
 pub struct RecoveryRowModel {
     entry: JournalEntry,
@@ -177,7 +168,7 @@ pub trait RecoveryCheckView {
     fn row_changed(&mut self, row_index: usize);
 }
 
-/// C# `Func<JournalEntry, Task<RecoveryRetryResult>>`: BLOCKING (D-W8-2), called on a worker thread. `Err` is the C# exception
+/// C# `Func<JournalEntry, Task<RecoveryRetryResult>>`: BLOCKING, called on a worker thread. `Err` is the C# exception
 /// message. Production: a closure over `RecoveryRetryService::retry_move_or_copy(failed, confirmed_finish_cancelled, cancel)`.
 pub type RetryFn = Arc<dyn Fn(&JournalEntry) -> Result<RecoveryRetryResult, String> + Send + Sync>;
 
@@ -208,7 +199,7 @@ pub struct RecoveryWindowOptions {
     /// Read at the moment the confirmation is asked (C# `Func<bool>`); `None` = false.
     pub allow_permanent_delete: Option<AllowPermanentDelete>,
     /// C# `DateTime.Now.ToString("T", CurrentCulture)` (the long-time pattern) for the "done" line. Not in
-    /// `RecoveryTimeFormatter` (B1, which has only the "g" pattern): production binds it to the Windows locale.
+    /// `RecoveryTimeFormatter` (which has only the "g" pattern): production binds it to the Windows locale.
     pub current_time_text: Arc<dyn Fn() -> String + Send + Sync>,
 }
 
@@ -235,7 +226,7 @@ pub enum RecoveryCheckEvent {
     Failed { message: String },
 }
 
-/// An event plus the cancel token of the run that produced it (INV-9 generation guard).
+/// An event plus the cancel token of the run that produced it (generation guard).
 #[derive(Debug, Clone)]
 pub struct RecoveryCheckMessage {
     pub event: RecoveryCheckEvent,
@@ -585,7 +576,7 @@ impl RecoveryWindowPresenter {
         view: &mut dyn RecoveryCheckView,
         texts: &RecoveryTexts<'_>,
     ) {
-        // A cancelled run changes nothing: not a row, not the status line, not the button (INV-9 generation guard).
+        // A cancelled run changes nothing: not a row, not the status line, not the button (generation guard).
         if message.token.is_canceled() {
             return;
         }

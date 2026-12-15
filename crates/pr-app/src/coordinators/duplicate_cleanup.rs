@@ -1,11 +1,6 @@
-//! Port of `PhotoReview.App.Shared/Coordinators/DuplicateCleanupController.cs` (305 lines): duplicate check, review dialog,
-//! batch recycle, reload, and "Clear cache" (contract `contracts/W8-07f.md`).
-//!
-//! D-W8-2: the C# `async` methods become event-driven steps. Hashing (`DuplicateFinder::find`), each recycle and the disk-cache
-//! clear run on a [`WorkerPort`]; their results return as [`DuplicateCleanupEvent`]s to `handle_event` on the UI thread. The C#
-//! `IUiScheduler.InvokeAsync(ShowBatchReview)` hop disappears: the continuation already runs on the UI thread, so the dialog
-//! is called directly and the `IUiScheduler` dependency is dropped. The catalog and the sink are borrowed per call (D-W8-1).
-//! The file-action gate is held by the CALLER (view model), as for `FileActionController`.
+//! Port of `PhotoReview.App.Shared/Coordinators/DuplicateCleanupController.cs`: duplicate check, review dialog, batch recycle,
+//! reload and "Clear cache". The C# `async` methods become event-driven steps: hashing, each recycle and the disk-cache clear run on a
+//! [`WorkerPort`] and return as [`DuplicateCleanupEvent`]s to `handle_event` on the UI thread. The file-action gate is held by the CALLER.
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -74,7 +69,7 @@ pub enum HashOutcome {
 #[derive(Debug)]
 pub enum RecycleOutcome {
     Result(FileActionResult),
-    /// D2 (C# #535): the file to recycle, or every copy that stays, no longer has the size and write time captured when it was
+    /// The file to recycle, or every copy that stays, no longer has the size and write time captured when it was
     /// hashed; nothing was recycled (a failure line with `core.duplicate.fileChanged`, the batch goes on).
     FileChanged,
     Canceled,
@@ -178,7 +173,7 @@ impl RecycleGuard {
         })
     }
 
-    /// Rust-only extra (D3 / P-191, restores the D-07f-5 / DV-7 pre-check where C# #535 does not object): a copy that stays was
+    /// Rust-only extra: a copy that stays was
     /// MODIFIED since it was hashed (it still exists and was stat'ed at hash time, but size or write time differ) and no copy
     /// that stays still matches. A keeper that was only deleted is not covered: the C# tests expect the per-file
     /// `fileChanged` lines for it.
@@ -297,7 +292,7 @@ impl DuplicateCleanupController {
         cx.sink.set_status_text(&text);
     }
 
-    /// Rust-only (UI finding 74): `status` for a failure.
+    /// Rust-only: `status` for a failure.
     fn failure_status(&self, cx: &mut DuplicateCleanupCx<'_>, key: &str, args: &[LocArg]) {
         let text = self.deps.texts.format(key, args);
         cx.sink.set_failure_status(&text);
@@ -386,7 +381,7 @@ impl DuplicateCleanupController {
                         if !clock.is_folder_current(pre_hash_generation) {
                             return Err(HashFailure::Canceled);
                         }
-                        // D2 (C# #535): size + write time as of hash time (`hashedStats[path] = SafeStat(path)`), taken
+                        // Size + write time as of hash time (`hashedStats[path] = SafeStat(path)`), taken
                         // before the hash service is asked, so a file that changes while it is hashed differs from it.
                         job_stats
                             .lock()
@@ -457,7 +452,7 @@ impl DuplicateCleanupController {
     }
 
     /// The shell reports the end of the folder load that `IDuplicateCleanupSink::reload_folder` started (this replaces the
-    /// `await ReloadFolderAsync` of the C#; open question O1). `still_current` = no other folder load started meanwhile (C# bool
+    /// `await ReloadFolderAsync` of the C#). `still_current` = no other folder load started meanwhile (C# bool
     /// result). `false` -> `show_late_action_status(StatusLateBatchRecycled(done, failed))`; `true` -> status `BatchDone` and the
     /// error dialog, exactly as when no reload was needed.
     pub fn on_reload_finished(&mut self, cx: &mut DuplicateCleanupCx<'_>, still_current: bool) -> DuplicateCleanupStep {
@@ -472,7 +467,7 @@ impl DuplicateCleanupController {
         if still_current {
             self.report_batch_done(cx)
         } else {
-            // D-03: another folder was opened during the reload; the batch is done on disk, tell the user late.
+            // another folder was opened during the reload; the batch is done on disk, tell the user late.
             let (succeeded, failed) = self.batch.as_ref().map_or((0, 0), |b| (b.succeeded, b.failures.len()));
             self.late_status(cx, succeeded, failed);
             self.end_batch()
@@ -536,7 +531,7 @@ impl DuplicateCleanupController {
         }
         if let Some(preview) = &self.deps.preview_service {
             preview.clear_cache();
-            // R2-F-16: "Clear cache" also has to drop the source-bytes RAM cache.
+            // "Clear cache" also has to drop the source-bytes RAM cache.
             preview.clear_source_bytes_cache();
         }
         if let Some(preload) = &self.deps.preload_controller {
@@ -574,7 +569,7 @@ impl DuplicateCleanupController {
 
     /// Continuation of the hash job (C# lines 126 to 202): classifies the outcome (folder changed first, then user cancel /
     /// superseded, then failure), re-checks the folder generation, handles "no duplicates", the up-front no-recycle-bin refusal
-    /// (batch never deletes permanently, Q-R14), the review dialog with its R7-4 re-check and the catalog re-filter.
+    /// (batch never deletes permanently), the review dialog with its re-check and the catalog re-filter.
     pub(crate) fn on_hash_finished(
         &mut self,
         cx: &mut DuplicateCleanupCx<'_>,
@@ -671,7 +666,7 @@ impl DuplicateCleanupController {
             return DuplicateCleanupStep::Done;
         };
 
-        // Q-R14: batch cleanup never deletes permanently. Say so once, up front.
+        // batch cleanup never deletes permanently. Say so once, up front.
         if let Some(without_bin) = groups
             .iter()
             .flat_map(|group| group.remove.iter())
@@ -692,7 +687,7 @@ impl DuplicateCleanupController {
 
         let mut remove: Vec<String> = groups.iter().flat_map(|group| group.remove.iter().cloned()).collect();
         if let Some(dialog) = self.deps.dialog_service.clone() {
-            // R7-4: the review dialog is modal; a forwarded open can switch the folder meanwhile.
+            // the review dialog is modal; a forwarded open can switch the folder meanwhile.
             let dialog_folder_generation = self.deps.clock.current_folder();
             let items: Vec<BatchReviewItem> = remove
                 .iter()
@@ -724,12 +719,12 @@ impl DuplicateCleanupController {
             }
         }
 
-        // D2 (C# #535): each file is re-checked against its hash-time size and write time right before its own recycle
+        // Each file is re-checked against its hash-time size and write time right before its own recycle
         // (`submit_recycle`); a mismatch is one failure line and the rest of the batch goes on.
         let hashed_stats = std::mem::take(&mut *hashed_stats.lock().unwrap_or_else(PoisonError::into_inner));
         let guard = Arc::new(RecycleGuard::new(hashed_stats, &groups));
 
-        // D3 / P-191 (Rust-only, on top of D2): a group whose only copies that stay were modified while the review dialog was
+        // Rust-only: a group whose only copies that stay were modified while the review dialog was
         // open is skipped up front, whole; the other groups go on. See `RecycleGuard::keepers_modified`.
         let mut skipped = Vec::new();
         let remove: Vec<String> = remove
@@ -806,7 +801,7 @@ impl DuplicateCleanupController {
         let guard = batch.guard.clone();
         let file_system = self.deps.file_system.clone();
         let job = Box::new(move || {
-            // D2 (C# #535, `Task.Run(StillMatchesHashedGroup)`): the file and a copy that stays are still what was hashed.
+            // C# `Task.Run(StillMatchesHashedGroup)`: the file and a copy that stays are still what was hashed.
             if !guard.still_matches(file_system.as_ref(), &path) {
                 return DuplicateCleanupEvent::Recycled {
                     ticket,
@@ -833,7 +828,7 @@ impl DuplicateCleanupController {
 
     /// C# loop body (lines 213 to 239) for one `Recycled` event; evicts the recycled file from the preview/preload caches
     /// (`preview_service.evict_cached_path(path, Some(preload.remove_preloaded_keys_for_path))`; an `Err` is logged and the batch
-    /// continues, open question O3), then submits the next job or calls `finish_batch`.
+    /// continues), then submits the next job or calls `finish_batch`.
     pub(crate) fn on_recycled(
         &mut self,
         cx: &mut DuplicateCleanupCx<'_>,
@@ -853,7 +848,7 @@ impl DuplicateCleanupController {
         match outcome {
             RecycleOutcome::Result(result) if result.succeeded => {
                 batch.succeeded += 1;
-                // UI finding 101 (C# has no notice here): the file is in the bin but the journal does not say so.
+                // C# has no notice here: the file is in the bin but the journal does not say so.
                 if !result.journal_persisted {
                     self.deps.log.error(
                         &format!(
@@ -877,7 +872,7 @@ impl DuplicateCleanupController {
                         }),
                     );
                     if let Err(error) = evicted {
-                        // D-07f-2: the file is already in the Recycle Bin; a cache error must not abort the batch.
+                        // the file is already in the Recycle Bin; a cache error must not abort the batch.
                         self.deps.log.error(
                             &format!("Duplicate cleanup cache eviction failed: {path}"),
                             Some(&error),
@@ -930,7 +925,7 @@ impl DuplicateCleanupController {
         };
         let (succeeded, failed) = (batch.succeeded, batch.failures.len());
         if !self.deps.clock.is_folder_current(batch.action_folder_generation) {
-            // RV-A10 / RV-D5: the files are already in the Recycle Bin; the batch is never registered for Undo and nothing is
+            // the files are already in the Recycle Bin; the batch is never registered for Undo and nothing is
             // reloaded or touched in the folder the user is looking at now.
             if succeeded > 0 || failed > 0 {
                 self.late_status(cx, succeeded, failed);

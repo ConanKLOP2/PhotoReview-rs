@@ -1,12 +1,5 @@
-//! Port of `PhotoReview.App.Shared/Input/PointerInputController.cs` (672 lines, baseline `d92d6aae`), W8-05h part 2: the mouse press /
-//! move / release state machine (drag pan, click tracking, double-click Fit), the kinetic glide (start, impulse, the render-frame
-//! step), arrow-key panning, and the window-close cleanup. Contract: `contracts/W8-05h.md`. The struct is defined in `wheel.rs`
-//! (W8-05g); this file adds an `impl` block. `can_pan`, `cancel_pan` and `stop_kinetic` live in `wheel.rs` (05g uses them).
-//!
-//! The glide is driven by the surface's render frames. The C# code registers its own `EventHandler`. A Rust closure cannot
-//! borrow the controller, so the controller registers a NO-OP handler (`Box::new(|_| {})`) only to obtain the `RenderHookId`
-//! (`hook_render_frame` / `unhook_render_frame` stay balanced, which is what the C# tests observe) and the SHELL routes every
-//! frame of a hooked surface to [`PointerInputController::on_kinetic_frame`] while `is_kinetic_hooked()` is true.
+//! Port of the mouse press / move / release state machine, the kinetic glide, arrow-key panning and the window-close cleanup of `PhotoReview.App.Shared/Input/PointerInputController.cs`.
+//! The glide is driven by render frames. A Rust closure cannot borrow the controller, so it registers a NO-OP handler only to obtain the `RenderHookId` (hook / unhook stay balanced, as the C# tests observe) and the SHELL routes every frame of a hooked surface to [`PointerInputController::on_kinetic_frame`] while `is_kinetic_hooked()` is true.
 
 use pr_core::model::enums::KineticGlideSmoothing;
 
@@ -140,7 +133,7 @@ impl PointerInputController {
             position.x,
             position.y,
         );
-        // OC15: once the drag threshold is crossed it stays crossed until the pan ends, so only test it while still below.
+        // Once the drag threshold is crossed it stays crossed until the pan ends, so only test it while still below.
         if !self.pan_moved {
             let (minimum_horizontal, minimum_vertical) = ctx.surface.drag_threshold();
             if is_beyond_drag_threshold(
@@ -267,7 +260,7 @@ impl PointerInputController {
     }
 
     /// C# `TryPanByArrow(key, isRepeat)`; returns whether the key was used. Arrow keys on a zoomed image move the view by
-    /// `settings.arrow_pan_step_percent / 100` of the SHORT side (equal pixels on both axes, D-W8B1-8) instead of navigating.
+    /// `settings.arrow_pan_step_percent / 100` of the SHORT side (equal pixels on both axes) instead of navigating.
     /// 1. `(dx, dy)`: `KeyId::LEFT` (-1, 0), `RIGHT` (1, 0), `UP` (0, -1), `DOWN` (0, 1), any other key (0, 0).
     /// 2. `(0, 0)`, or `!surface.is_loaded()`, or `!commands.has_images()`: false.
     /// 3. `bounds = ScrollBounds::new(extent_w, extent_h, viewport_w, viewport_h)`;

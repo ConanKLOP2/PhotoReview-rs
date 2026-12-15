@@ -1,16 +1,6 @@
-//! Port of `PhotoReview.App.Shared/Presenters/SecondaryDialogPresenters.cs` (C# baseline `d92d6aae`, 160 lines).
-//!
-//! WP-35 G0: four presenters for secondary windows, all without any window type:
-//! - [`ClickZoomCustomPresenter`]: the "Click zoom level > Custom..." prompt (one integer in the click zoom range).
-//! - [`DiagnosticsPresenter`] (+ [`DiagnosticsDisplay`]): a metrics snapshot as the 15 texts of the diagnostics dialog.
-//! - [`BatchReviewPresenter`]: the lines of the batch-review confirmation list.
-//! - [`SkippedFilesPresenter`]: the title, intro, close text and lines of the "skipped files" list (ADR 0007 section 3).
-//!
-//! Texts come from `pr_l10n` only (decision D-W8-4 of `docs/WAVE-8-PLAN.md`): every function takes the
-//! [`Localizer`] it should use (decision D-W8-10c-3), so tests choose the language without global state. Number
-//! formatting in the current UI culture goes through [`NumberFormatting`] (decision D-W8-10c-2).
-//!
-//! Contract: `contracts/W8-10c.md`.
+//! Port of `PhotoReview.App.Shared/Presenters/SecondaryDialogPresenters.cs`: presenters for secondary windows, without any window type
+//! (click-zoom custom prompt, diagnostics, batch-review list, skipped-files list). Texts come from `pr_l10n` only: every function takes the
+//! [`Localizer`] it should use, so tests choose the language without global state.
 
 use std::path::PathBuf;
 
@@ -33,7 +23,7 @@ const BATCH_REVIEW_SUMMARY: &str = "batchReview.summary";
 ///
 /// - `grouped_i64` / `grouped_f64`: .NET `ToString("N0", culture)`: culture group separator and culture negative sign,
 ///   no decimals; `grouped_f64` rounds the double first (half away from zero on the exact decimal value, the same rule as
-///   `format_fixed` in `viewport::types`, W8-01a).
+///   `format_fixed` in `viewport::types`).
 /// - `percent_one_decimal`: .NET `string.Format(culture, "{0:P1}", ratio)`: `ratio * 100`, one decimal, the culture's
 ///   percent pattern and symbol.
 ///
@@ -46,7 +36,7 @@ pub trait NumberFormatting {
     fn percent_one_decimal(&self, ratio: f64) -> String;
 }
 
-/// Characters .NET `NumberStyles.Integer` allows as white space: U+0009 to U+000D and U+0020 only (trap T1; not
+/// Characters .NET `NumberStyles.Integer` allows as white space: U+0009 to U+000D and U+0020 only (not
 /// `char::is_whitespace`, which also takes U+00A0).
 fn is_dotnet_white_space(c: char) -> bool {
     matches!(c, '\u{9}'..='\u{d}' | ' ')
@@ -135,7 +125,7 @@ pub struct DiagnosticsPresenter;
 impl DiagnosticsPresenter {
     /// C# `Build(ReviewMetricsSnapshot, ExplorerViewSnapshot? = null)`. `explorer: None` is C#'s `null` (not queried).
     ///
-    /// Counters use `numbers.grouped_i64`; the rest follows the field table in the contract (semantics 6, traps T3 to T11).
+    /// Counters use `numbers.grouped_i64`.
     pub fn build(
         snapshot: &ReviewMetricsSnapshot,
         explorer: Option<&ExplorerViewSnapshot>,
@@ -145,16 +135,16 @@ impl DiagnosticsPresenter {
         let not_available = localizer.format(keys::DIAGNOSTICS_NOT_AVAILABLE, &[]);
         let separator = localizer.get(keys::DIAG_LIST_SEPARATOR);
 
-        // T3: the zero test uses the sum (wrapping, like C# unchecked long).
+        // the zero test uses the sum (wrapping, like C# unchecked long).
         let total = snapshot.cache_hits.wrapping_add(snapshot.cache_misses);
         let hit_rate = if total == 0 {
             not_available.clone()
         } else {
-            // T4: the division is done in f64.
+            // the division is done in f64.
             numbers.percent_one_decimal(snapshot.cache_hits as f64 / total as f64)
         };
 
-        // T11: the zero test and the division use `presented_images`.
+        // The zero test and the division use `presented_images`.
         let present_latency = if snapshot.presented_images == 0 {
             not_available.clone()
         } else {
@@ -170,11 +160,11 @@ impl DiagnosticsPresenter {
             )
         };
 
-        // T7: `None` is "not queried" here, but `N/A` in explorer_metadata below.
+        // `None` is "not queried" here, but `N/A` in explorer_metadata below.
         let explorer_order = match explorer {
             None => localizer.format(keys::DIAGNOSTICS_EXPLORER_ORDER_NOT_QUERIED, &[]),
             Some(view) => {
-                // T8: `Some("")` is a reason (goes through reason_text), not an absent one.
+                // `Some("")` is a reason (goes through reason_text), not an absent one.
                 let detail = match &view.reason {
                     Some(reason) => Self::reason_text(reason, localizer),
                     None => localizer.format(
@@ -203,7 +193,7 @@ impl DiagnosticsPresenter {
             ),
         };
 
-        // T6 and T10: a zero count is the literal "0"; the total is grouped, the per-entry count is raw digits.
+        // a zero count is the literal "0"; the total is grouped, the per-entry count is raw digits.
         let source_opens = if snapshot.source_open_count == 0 {
             "0".to_string()
         } else {
@@ -341,7 +331,7 @@ impl DiagnosticsPresenter {
 }
 
 /// C# `Path.GetFileName(string)` for the paths the app shows: the text after the last `\` or `/`; a path without a
-/// separator is returned as it is; a path ending in a separator gives `""`. Never a `Path` method (see contract trap T5).
+/// separator is returned as it is; a path ending in a separator gives `""`. Never a `Path` method.
 pub fn file_name(path: &str) -> &str {
     // The whole root (drive, UNC server and share, extended-prefix drive or UNC) is excluded, as .NET does.
     pr_core::text::dotnet_path::get_file_name(path)
@@ -369,7 +359,7 @@ impl BatchReviewPresenter {
         let path = item.path.to_string_lossy().into_owned();
         let file = file_name(&path).to_string();
         match item.length {
-            // T12: `Some(0)` is a known size; only `None` is the missing line.
+            // `Some(0)` is a known size; only `None` is the missing line.
             Some(length) => localizer.format(
                 keys::BATCH_REVIEW_ITEM,
                 &[
@@ -385,7 +375,7 @@ impl BatchReviewPresenter {
         }
     }
 
-    /// Rust-only (PARITY `D-ui-batch-review-columns`): [`Self::build_item`] with every run of four spaces OF THE CATALOG TEXT turned into a tab, so the list can
+    /// Rust-only: [`Self::build_item`] with every run of four spaces OF THE CATALOG TEXT turned into a tab, so the list can
     /// show name, size and path as columns. The values are put in after the replacement, so spaces inside a name or a path stay. A catalog text without four
     /// spaces stays as it is.
     pub fn build_column_line(item: &BatchReviewItem, localizer: &Localizer, numbers: &dyn NumberFormatting) -> String {

@@ -1,6 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Overlay/OverlayElement.cs` (WP-17, C-11): the overlay element base class.
+//! Port of `PhotoReview.Shell.Win32/Overlay/OverlayElement.cs`: the overlay element base class.
 //!
-//! Baseline `d92d6aae`. Contract: `contracts/W8-15a.md`. C# `OverlayElement` is an abstract class that implements `IOverlayElement` and
+//! C# `OverlayElement` is an abstract class that implements `IOverlayElement` and
 //! `IOpacityTarget`. Rust splits it into three parts:
 //! - [`ElementBase`]: the state every element has (id, visibility, opacity, margin, alignments, `MaxWidth`, hit-test flag,
 //!   `Bounds`, `DesiredSize`). Plain struct, no trait.
@@ -11,9 +11,8 @@
 //! Layout is WPF's two steps (Measure, then Arrange) reduced to what Border, StackPanel, TextBlock and Button need. Every
 //! number is DIP. Layout does NOT read `OverlayLayoutContext::dpi_scale`.
 //!
-//! Traps (contract section "Traps"): T1 equality of `OverlayThickness` is NaN-aware (`f64_same`); T2 `Math.Min`/`Math.Max`
-//! propagate NaN, so do not use `f64::min`/`max` here; T3 `Opacity` setter maps NaN to 0; T4 a collapsed element's `Bounds`
-//! is a zero-size box at the slot origin, not `RectD::default()`, and it does not arrange children.
+//! NaN rules: `OverlayThickness` equality is NaN-aware (`f64_same`); `Math.Min`/`Math.Max` propagate NaN, so do not use `f64::min`/`max` here; the `Opacity` setter maps NaN to 0;
+//! a collapsed element's `Bounds` is a zero-size box at the slot origin, not `RectD::default()`, and it does not arrange children.
 
 use std::fmt::Debug;
 
@@ -23,7 +22,7 @@ use crate::services::render::DrawContext;
 pub use super::contracts::{OpacityTarget, OverlayElement, OverlayLayoutContext};
 
 /// .NET `Math.Min(a, b)` for doubles: NaN in either operand gives NaN; for equal values (`0.0` and `-0.0`) the negative
-/// zero wins (trap T2; `f64::min` would ignore a NaN).
+/// zero wins (`f64::min` would ignore a NaN).
 pub(crate) fn net_min(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() {
         f64::NAN
@@ -49,7 +48,7 @@ pub(crate) fn net_max(a: f64, b: f64) -> f64 {
     }
 }
 
-/// Construction failure of an element (decision D-W8B1-2).
+/// Construction failure of an element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ElementError {
     /// C# `ArgumentException` for an empty element id.
@@ -200,7 +199,7 @@ impl ElementBase {
         self.opacity
     }
 
-    /// C# `Opacity` setter: NaN becomes `0.0`, otherwise clamp to `0.0..=1.0` (`Math.Clamp` order, see trap T3).
+    /// C# `Opacity` setter: NaN becomes `0.0`, otherwise clamp to `0.0..=1.0` (`Math.Clamp` order).
     pub fn set_opacity(&mut self, value: f32) {
         // NaN is tested first (C# `float.IsNaN`): `clamp` would keep it. `f32::clamp` only replaces values strictly below 0
         // or above 1, so `-0.0` stays `-0.0`, as in C# `Math.Clamp`.
@@ -234,7 +233,7 @@ impl ElementBase {
 ///
 /// `Debug` is a supertrait so that `Box<dyn ElementNode>` (children of `LayerElement`) is `Debug`.
 pub trait ElementNode: Debug {
-    /// Downcast support for typed child access (decision D-W8B1-2: required by `PanelElement::child`).
+    /// Downcast support for typed child access (required by `PanelElement::child`).
     fn as_any(&self) -> &dyn std::any::Any;
 
     /// Mutable twin of [`ElementNode::as_any`].
@@ -270,7 +269,7 @@ pub trait ElementNode: Debug {
 
     /// C# `Measure(SizeD available, context)` (public, non-virtual). Collapsed: stores and returns `(0, 0)`. Otherwise:
     /// `width = max(0, min(available.width - margin.horizontal, max_width))` and
-    /// `height = max(0, available.height - margin.vertical)` (NaN propagates, trap T2), `content = measure_core(...)`,
+    /// `height = max(0, available.height - margin.vertical)` (NaN propagates), `content = measure_core(...)`,
     /// result `(min(content.width, max_width) + margin.horizontal, content.height + margin.vertical)`. Stores it as
     /// `DesiredSize` and returns it.
     fn measure(&mut self, available: SizeD, context: &OverlayLayoutContext<'_>) -> SizeD {
@@ -294,7 +293,7 @@ pub trait ElementNode: Debug {
     }
 
     /// C# `ArrangeIn(RectD slot, context)` (public, non-virtual). `slot` includes the margin. Collapsed: `Bounds` becomes
-    /// `(slot.x, slot.y, 0, 0)` and children are NOT arranged (trap T4). Otherwise the inner box is `slot` minus the
+    /// `(slot.x, slot.y, 0, 0)` and children are NOT arranged. Otherwise the inner box is `slot` minus the
     /// margin, the size is `min(inner, max_width)` for `Stretch` horizontal (else `min(desired, inner)`), and the
     /// position follows the alignment (`Right`/`Bottom` anchor to the inner edge, `Center` halves the free space). Then
     /// `Bounds` is set and `arrange_children` runs.

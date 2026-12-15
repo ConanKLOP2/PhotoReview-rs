@@ -1,11 +1,5 @@
-//! Port of `PhotoReview.App/Localization/TranslationExport.cs` (C# baseline d92d6aae, 188 lines): "Export strings to
-//! translate" (I18N L08). Writes `<code>.todo.json` for a translator: `_meta` of the language, `_help`, `_missing`
-//! (English keys still untranslated), `_notes` (translator context from `en.notes.json`), then every English key once
-//! (untranslated first, English text; then translated, current text).
-//!
-//! Unit W8-04b. Contract: `contracts/W8-04b.md`.
-//! Files are written under `%LOCALAPPDATA%\PhotoReviewRs\Languages` (R0002), never into the C# app's folders.
-//! No `unsafe`, no `windows` crate (pure module of `pr_app`).
+//! Port of `PhotoReview.App/Localization/TranslationExport.cs`: "Export strings to translate". Writes `<code>.todo.json` for a translator: `_meta`, `_help`, `_missing` (English keys still untranslated), `_notes` (from `en.notes.json`), then every English key once (untranslated first, English text; then translated, current text).
+//! Files are written under `%LOCALAPPDATA%\PhotoReviewRs\Languages`, never into the C# app's folders.
 
 use std::collections::{BTreeMap, HashMap};
 use std::error::Error;

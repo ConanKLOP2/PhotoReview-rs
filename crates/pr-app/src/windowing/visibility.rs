@@ -1,7 +1,6 @@
 //! "Is a saved placement still usable": the rect must share at least 80x80 px with a monitor work area.
 //!
-//! Port of `PhotoReview.App.Shared/Windowing/WindowPlacementVisibility.cs` (baseline d92d6aae). Pure. Contract:
-//! `contracts/W8-03a.md`.
+//! Port of `PhotoReview.App.Shared/Windowing/WindowPlacementVisibility.cs`. Pure.
 
 use super::monitor_layout::ScreenRect;
 

@@ -1,15 +1,6 @@
-//! Port of `PhotoReview.App.Shared/ViewModels/MainViewModel.cs` lines 1086 to 1385 (baseline `d92d6aae`): `NotifyPresentationChanged`,
-//! `NotifyNavigationStateChanged`, the four sink implementations (`IFolderLoadSink`, `IFileActionSink`, `ISiblingNavigatorSink`,
-//! `IDuplicateCleanupSink`), `MoveToFolderAsync` / `CopyToFolderAsync`, `RememberMoveCopyFolder`, `ExifText`, `IsExifLineVisible`,
-//! `ExifAutomationName`, `NotifyExifLineChanged` and `ImageChangingEventArgs` (that type is defined in `state.rs`)
-//! (contract `contracts/W8-08e.md`).
-//!
-//! DECISION D-08e-1 (the sinks are recorders). The coordinators receive the catalog AND the sink in one call (`FolderLoadCx`,
-//! `FileActionCx`, `DuplicateCleanupCx`), so the sink cannot be the view model (it needs the catalog, which the coordinator holds
-//! `&mut`). [`SinkLog`] implements the four sink traits by RECORDING each call as a `SinkAction`; after every coordinator call the
-//! view model replays the log in order with `apply_sink_actions`, with full access to the catalog, the presenter and the settings.
-//! The order of the calls is kept; what changes is that a replayed action sees the catalog AFTER the whole coordinator step (see the
-//! contract, trap T3).
+//! Port of `PhotoReview.App.Shared/ViewModels/MainViewModel.cs` lines 1086 to 1385 (baseline `d92d6aae`): change notification, the four sink
+//! implementations, Move/Copy, the EXIF line. The sinks are recorders: [`SinkLog`] records each call as a `SinkAction`, and the view model
+//! replays the log in order after every coordinator call, so a replayed action sees the catalog AFTER the whole coordinator step.
 
 use pr_core::abstractions::{Log, SkippedEntry};
 use pr_core::file_actions::journal_line::JournalDateTime;
@@ -73,11 +64,11 @@ pub(super) enum SinkAction {
     // IFileActionSink / ISiblingNavigatorSink / IDuplicateCleanupSink
     SetStatus(String),
     LateStatus(String),
-    /// Rust-only (UI finding 74): `SetStatus` for a failure.
+    /// Rust-only: `SetStatus` for a failure.
     SetFailure(String),
-    /// Rust-only (UI finding 74): `LateStatus` for a failure.
+    /// Rust-only: `LateStatus` for a failure.
     LateFailure(String),
-    /// Rust-only (UI finding 101): latches the "journal not saved" warning.
+    /// Rust-only: latches the "journal not saved" warning.
     JournalNotSaved,
     CatalogChanged {
         removed_path: Option<String>,
@@ -88,7 +79,7 @@ pub(super) enum SinkAction {
         index: i32,
     },
     UpdateSessionPath(String),
-    /// W9-R6: preserve entry order and spelling without adding equality semantics to PathKeyMap.
+    /// preserve entry order and spelling without adding equality semantics to PathKeyMap.
     FilesRenamed(Vec<(String, String)>),
     NavigationStateChanged,
     OpenFolder {
@@ -101,7 +92,7 @@ pub(super) enum SinkAction {
     },
 }
 
-/// The recorder that implements the four sink traits (decision D-08e-1).
+/// The recorder that implements the four sink traits.
 #[derive(Debug, Default)]
 pub struct SinkLog {
     actions: Vec<SinkAction>,
@@ -161,7 +152,7 @@ impl IFolderLoadSink for SinkLog {
         });
     }
 
-    /// The C# `MainViewModel` overrides the default (Q-R47): records `EmptyWithSubfolders`.
+    /// The C# `MainViewModel` overrides the default: records `EmptyWithSubfolders`.
     fn on_empty_with_subfolders(&mut self, folder: &str, session: &SessionState, subfolder_count: i32) {
         self.record(SinkAction::EmptyWithSubfolders {
             folder: folder.to_owned(),
@@ -292,7 +283,7 @@ impl IDuplicateCleanupSink for SinkLog {
         });
     }
 
-    /// Records `ReloadFolder` and returns `true` ("accepted", decision D-06d-4); the controller learns the real outcome from
+    /// Records `ReloadFolder` and returns `true` ("accepted"); the controller learns the real outcome from
     /// `on_reload_finished`, which the view model calls from `finish_open`.
     fn reload_folder(&mut self, folder: &str) -> bool {
         self.record(SinkAction::ReloadFolder {
@@ -317,7 +308,7 @@ pub(super) fn describe_error(error: &dyn std::error::Error) -> String {
 /// is logged as a warning `Could not save the last Move-to/Copy-to folder: <message>` and the value stays in memory for this session
 /// (the provisional override). The file operation already succeeded, so nothing is reported to the user.
 pub fn remember_move_copy_folder(settings: &SettingsSource, log: &dyn Log, operation: FileOperationType, folder: &str) {
-    // Clones the CURRENT settings (store or override) at the time of the call: another setting changed since is not lost (T8).
+    // Clones the CURRENT settings (store or override) at the time of the call: another setting changed since is not lost.
     let edit = settings.begin_edit(|new| match operation {
         FileOperationType::Move => new.last_move_to_folder = Some(folder.to_owned()),
         _ => new.last_copy_to_folder = Some(folder.to_owned()),
@@ -403,30 +394,8 @@ impl MainViewModel {
         }
     }
 
-    /// One recorded action (the bodies of C# lines 1103 to 1309). Per action:
-    /// - `ResetCaches`: `reset_caches_action()`.
-    /// - `CatalogReady` (line 1110): `preload.cancel()`; `current_session = session`; `on_folder_shown(folder)`; clear the skipped entries when
-    ///   there were any; `set_folder_text(folder, count, false)`; `update_folder_title(Some(folder))`; `info_overlay.set_folder(Some(folder))` (applied);
-    ///   the EVENT status becomes `status::index_only(0, count)` (assigned without a change report, as C# `_statusText = ..`); `catalog_changed`;
-    ///   `notify_navigation_state_changed()`.
-    /// - `FolderPresent` (line 1126): event status cleared; `present(PresentRequest::new(index))`.
-    /// - `Empty` / `EmptyWithSubfolders` (lines 1132, 1146): as `CatalogReady` up to the title and overlay, then `set_status_text(status::no_supported_images()
-    ///   | status::no_supported_images_but_subfolders(n))`, `presenter.clear_presentation(env)`, `catalog_changed`, `notify_navigation_state_changed()`.
-    /// - `OrderApplied` (line 1160): `set_folder_text(session folder, count, true)` when a session folder exists, else (folder line shown and order not
-    ///   yet applied) `set_folder_text(shown folder, stored count, true)`; `preload.cancel()`; `current_kept && current_index >= 0` ->
-    ///   `preload.preload_around(current_index)` (fire and forget, the handle is dropped); `catalog_changed`; `notify_navigation_state_changed()`.
-    /// - `FilesSkipped`: `set_skipped_entries(list)`.
-    /// - `UnreadableRemoved` (line 1186): `preload.cancel()`; `presenter.evict_cached_path` per removed path (an `Err` is logged); the folder line is
-    ///   re-rendered with `catalog.count()` when shown; `catalog_changed`; when `current_removed`: `compare.clear(ctx)` then, if `current_index >= 0`,
-    ///   event status cleared + `present(current_index)`, else `presenter.clear_presentation(env)` + `set_status_text(status::no_images_remaining())`;
-    ///   when the current image stays and `current_index >= 0`: `preload.preload_around(current_index)`; finally `notify_navigation_state_changed()`.
-    /// - `Failed`: `set_status_text(status::folder_open_failed(message))`, `notify_navigation_state_changed()`.
-    /// - `SetStatus`: `set_status_text`. `LateStatus`: only when the event status is empty. `CatalogChanged` (line 1242): `catalog_changed`; the removed
-    ///   path is evicted from the preview cache; `compare.clear(ctx)`. `EvictPaths`: evict each. `ActionPresent`: `present(PresentRequest::new(index))` and
-    ///   `controller_present_outstanding = true`. `UpdateSessionPath` (line 1264): when a session exists, `current_path = path`,
-    ///   `updated_utc = now`, `persist_session()`. `NavigationStateChanged`: `notify_navigation_state_changed()`.
-    /// - `JournalNotSaved` (Rust only, UI finding 101): sets `journal_warning`.
-    /// - `OpenFolder` (only the sibling navigator records it): `open_folder_core(.., OpenPurpose::Automatic)`. `ReloadFolder`: `open_folder_core(folder, None, None, OpenPurpose::DuplicateReload)`.
+    /// One recorded action (the bodies of C# lines 1103 to 1309): each variant runs the C# sink body on the view model, then reports
+    /// the changes it made. A replayed action may call a coordinator again, which records more actions.
     pub(super) fn apply_sink_action(&mut self, action: SinkAction) -> ChangeSet {
         let mut result = ChangeSet::default();
         match action {
@@ -480,7 +449,7 @@ impl MainViewModel {
                     let shown_count = self.folder_text_count;
                     result.merge(self.set_folder_text(&shown, shown_count, true));
                 }
-                // The loop still walks the pre-order snapshot: cancel it so the fresh lifetime sees the new order (R2-F-01), and only
+                // The loop still walks the pre-order snapshot: cancel it so the fresh lifetime sees the new order, and only
                 // then re-centre on the new index of the image that kept its place.
                 self.cancel_preload();
                 if current_kept && current_index >= 0 {
@@ -499,7 +468,7 @@ impl MainViewModel {
                 result.merge(self.apply_unreadable_removed(&removed_paths, current_removed));
             }
             SinkAction::Failed { message, .. } => {
-                // UI finding #45 (divergence from C#): keep the failure until the next open instead of an event text that the
+                // Divergence from C#: keep the failure until the next open instead of an event text that the
                 // first navigation key clears.
                 let text = self.with_ctx(|ctx| status::folder_open_failed(&message, ctx));
                 self.folder_open_error = text;
@@ -535,7 +504,7 @@ impl MainViewModel {
             }
             SinkAction::CatalogChanged { removed_path } => {
                 result.catalog_changed = true;
-                // Only the removed file leaves the cache; the new current image is usually already preloaded (R2-F-02).
+                // Only the removed file leaves the cache; the new current image is usually already preloaded.
                 if let Some(path) = removed_path {
                     self.evict_path(&path);
                 }
@@ -591,7 +560,7 @@ impl MainViewModel {
         }
     }
 
-    /// C# `TaskLogging.FireAndLog(() => _preloadController?.PreloadAroundAsync(index), ..)`: the handle is dropped (O4).
+    /// C# `TaskLogging.FireAndLog(() => _preloadController?.PreloadAroundAsync(index), ..)`: the handle is dropped.
     fn preload_around(&self, index: i32) {
         if let Some(preload) = &self.preload_controller {
             preload.catalog_changed(&self.catalog);
@@ -643,10 +612,10 @@ impl MainViewModel {
         result
     }
 
-    /// C# `OnUnreadableRemovedAsync` (lines 1186 to 1226), after the whole probe step ran (see the contract, note 4).
+    /// C# `OnUnreadableRemovedAsync` (lines 1186 to 1226), after the whole probe step ran.
     fn apply_unreadable_removed(&mut self, removed_paths: &[String], current_removed: bool) -> ChangeSet {
         let mut result = ChangeSet::default();
-        // AR16: the running preload loop walks a snapshot that still holds the removed files: stop it, and drop anything already
+        // the running preload loop walks a snapshot that still holds the removed files: stop it, and drop anything already
         // cached or preloaded for them, before a fresh lifetime starts below.
         self.cancel_preload();
         for path in removed_paths {
@@ -797,7 +766,7 @@ mod tests {
 
     #[test]
     fn sink_log_take_empties_the_log() {
-        // New test (D-08e-1: `take` hands out the recorded calls in call order and leaves the recorder empty)
+        // `take` hands out the recorded calls in call order and leaves the recorder empty
         let mut log = SinkLog::new();
         assert!(log.is_empty());
         IFileActionSink::set_status_text(&mut log, "a");

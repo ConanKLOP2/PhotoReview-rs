@@ -1,9 +1,8 @@
-//! Port of `PhotoReview.App.Shared/Coordinators/ImagePresenter.cs` lines 839 to 863, 895 to 925 and 927 to 949
-//! (baseline d92d6aae): `StatOutcome`, `StatResult`, `StatNow`, `TryGetOriginalDimensionsAsync` (blocking form) and the
-//! `PhotoInfo` record with `PhotoInfo.From`. Contract: `contracts/W8-07k.md`.
+//! Port of `PhotoReview.App.Shared/Coordinators/ImagePresenter.cs`: `StatOutcome`, `StatResult`, `StatNow`,
+//! `TryGetOriginalDimensionsAsync` (blocking form) and the `PhotoInfo` record with `PhotoInfo.From`.
 //!
 //! Pure module: no `unsafe`, no `windows` crate. Everything here is a plain function or value; the presenter calls the two
-//! blocking functions from worker jobs (never on the UI thread, Q-R29 option C).
+//! blocking functions from worker jobs (never on the UI thread).
 
 use std::io;
 use std::path::Path;
@@ -72,7 +71,7 @@ impl StatResult {
     }
 }
 
-/// C# `StatNow(path)` (lines 901 to 925): ONE stat through `file_system.try_get_file_stat` (the Rust image of C#
+/// C# `StatNow(path)`: ONE stat through `file_system.try_get_file_stat` (the Rust image of C#
 /// `IFileSystem.GetFileStat` that may throw; the caller passes `PhysicalFileSystem` when the presenter has no injected file
 /// system, C# `new FileInfo(path)`). `Ok(Some)` -> `Found`; `Ok(None)` -> `Missing` (also a directory, as `FileInfo.Exists`);
 /// `Err(e)` -> `Missing` when [`stat_error_means_missing`] is true, else `Error` carrying `e`. Never panics, never throws.
@@ -105,7 +104,7 @@ pub fn stat_error_means_missing(error: &io::Error) -> bool {
 }
 
 impl ImagePresenter {
-    /// C# `StatOffUiThreadAsync(path, cancellationToken)` (lines 886 to 893): `stat_now(file_system, path)` on `self.stat_worker` (the dedicated FIFO stat thread of
+    /// C# `StatOffUiThreadAsync(path, cancellationToken)`: `stat_now(file_system, path)` on `self.stat_worker` (the dedicated FIFO stat thread of
     /// `pr_core::io::navigation_stat`), NEVER on the calling (UI) thread. The job sends `PresenterEvent::Stat { token, purpose, result }` into the presenter inbox. A
     /// `cancel` that fires before the job starts drops it without touching the disk; the closure-owned guard sends a narrow abandonment completion so the canceled
     /// await can retire without treating the path as missing. `purpose` tells `pump` which continuation resumes.
@@ -153,7 +152,7 @@ impl Drop for StatDropCompletion {
     }
 }
 
-/// C# `TryGetOriginalDimensionsAsync(path, currentKey)` (lines 848 to 863), blocking: `service.get_original_dimensions(path, key)`.
+/// C# `TryGetOriginalDimensionsAsync(path, currentKey)`, blocking: `service.get_original_dimensions(path, key)`.
 /// `Ok(Some((w, h)))` on success. An EXPECTED header-read failure ([`is_expected_dimension_failure`]) is `Ok(None)` and is logged
 /// with `AppLog` (`ShowImage original dimensions unknown path=..: <kind>: <message>`) when logging is enabled. Any other error is
 /// returned (`Err`): the C# code lets a bug such as a `NullReferenceException` or an `ArgumentException` surface, and the presenter
@@ -223,7 +222,7 @@ pub fn is_expected_dimension_failure(error: &PreviewError) -> bool {
 }
 
 /// C# `public sealed record PhotoInfo(string FileName, int Width, int Height, ExifSummary? Exif, int RawPreviewWidth = 0,
-/// int RawPreviewHeight = 0)`: the input of the photo information line. `raw_preview_*` (Q-RAW-03) is the pixel size of the
+/// int RawPreviewHeight = 0)`: the input of the photo information line. `raw_preview_*` is the pixel size of the
 /// embedded RAW JPEG while THAT is the displayed image; 0 = none (non-RAW, a cache-restored image that cannot tell, or the full
 /// decode is shown). Value equality (C# record).
 #[derive(Debug, Clone, PartialEq, Eq)]

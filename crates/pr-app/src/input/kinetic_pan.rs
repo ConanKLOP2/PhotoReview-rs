@@ -1,19 +1,6 @@
-//! Port of `PhotoReview.App.Shared/Input/KineticPan.cs` (baseline `d92d6aae`, 377 lines): the pan velocity tracker,
-//! the inertial glide (`KineticScroller`), the arrow-key pan step (`KeyboardPan`) and the glide frame clock
-//! (`GlideFrameClock`). Pure and time-driven: no clock is read here. The caller passes the elapsed time, the QPC
-//! time (`now_ticks`) and the display timing, as the C# callers do. No `unsafe`, no `windows` crate (D-W8-3).
-//!
-//! Decisions of the W8-05f contract (`contracts/W8-05f.md`):
-//! - D-W8-5f-1: an undefined `KineticGlideSmoothing` value is not representable in Rust, so the C# test
-//!   `UndefinedMode_BehavesLikeOff` is not ported (the settings loader already maps unknown values to `Predict`).
-//! - D-W8-5f-2: .NET `Math.Max`, `Math.Min` and `Math.Clamp` are copied as private helpers (`dotnet_max`,
-//!   `dotnet_min`, `dotnet_clamp`). They propagate NaN, and never panic. `f64::max`, `f64::min` and `f64::clamp`
-//!   do not do that (`clamp` panics on a NaN bound).
-//! - D-W8-5f-3: `Math.Round(double)` is ties-to-even, so the port uses `f64::round_ties_even`, not `f64::round`.
-//!
-//! Baseline behaviour notes (the golden decides, see the contract): arrow keys use the EQUAL-STEP rule
-//! (`Math.Min(width, height) * fraction`) at `d92d6aae`; the older per-axis rule mentioned in `ArrowPanRule.cs` is not in
-//! this file.
+//! Port of `PhotoReview.App.Shared/Input/KineticPan.cs`: velocity tracker, inertial glide (`KineticScroller`), arrow-key pan step and glide frame clock. Pure and time-driven: the caller passes elapsed time, QPC ticks and display timing.
+//! .NET `Math.Max/Min/Clamp` are private helpers (NaN propagates, never panics; `f64::clamp` panics on a NaN bound); `Math.Round` is ties-to-even. Arrow keys use the equal-step rule (`Math.Min(width, height) * fraction`).
+//! The C# test `UndefinedMode_BehavesLikeOff` is not ported: an undefined `KineticGlideSmoothing` is not representable in Rust.
 
 use pr_core::abstractions::DisplayTiming;
 use pr_core::model::enums::KineticGlideSmoothing;
@@ -33,7 +20,7 @@ pub const KINETIC_START_VELOCITY: f64 = 0.1;
 pub const KINETIC_STOP_VELOCITY: f64 = 0.02;
 /// `KineticScroller.MaxVelocity` (DIP/ms): per-axis clamp in `start` and `add_impulse`.
 pub const KINETIC_MAX_VELOCITY: f64 = 8.0;
-/// `KineticScroller.PointerReleaseSpeedFactor` (Q-R40): damps the POINTER release only, never `add_impulse`.
+/// `KineticScroller.PointerReleaseSpeedFactor` : damps the POINTER release only, never `add_impulse`.
 pub const KINETIC_POINTER_RELEASE_SPEED_FACTOR: f64 = 0.65;
 /// `KineticScroller.MaxFrameMs`: a longer frame gap is integrated as this much (ms).
 pub const KINETIC_MAX_FRAME_MS: f64 = 100.0;

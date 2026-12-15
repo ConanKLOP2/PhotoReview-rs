@@ -1,7 +1,4 @@
-//! Port of `PhotoReview.Shell.Rendering/Contracts/TextContracts.cs` (26 lines, C-11 text part, baseline d92d6aae): the DirectWrite
-//! text contract. The real renderer and the layout cache are W8-12i (`pr_platform_win::render::text`).
-//!
-//! No `windows` types (D-W8-3).
+//! Port of `PhotoReview.Shell.Rendering/Contracts/TextContracts.cs`: the DirectWrite text contract. The real renderer and the layout cache are in `pr_platform_win::render::text`. No `windows` types.
 
 use std::any::Any;
 
@@ -16,7 +13,7 @@ pub enum TextTrimming {
 }
 
 /// `TextStyle(string FontFamily = "Segoe UI", double FontSizeDip = 12, bool Bold = false)` (C# record: value equality).
-/// No `Eq`/`Hash` (an `f64` field); the layout cache of W8-12i builds its key from the `f32` size like C# (`TextLayoutKey`).
+/// No `Eq`/`Hash` (an `f64` field); the layout cache builds its key from the `f32` size like C# (`TextLayoutKey`).
 #[derive(Debug, Clone)]
 pub struct TextStyle {
     pub font_family: String,

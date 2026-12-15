@@ -1,12 +1,6 @@
-//! Port of `Services/RenderFrameTrace.cs` (43 lines). Contract: `contracts/W8-04c.md`, rules R-RF-*.
-//!
-//! perf(render-metric): reports "first frame after the assign" and "frame that contains the new image" for a presented image,
-//! from the frame-tick source (`CompositionTarget.Rendering` in C#; the Win32 frame clock in Rust, W8-13a).
-//!
-//! Rust shape (decision D-04c-6): C# passes callbacks and subscribes a delegate. Here the trace is a pure state machine that
-//! returns the ordered steps the host must perform: subscribe or unsubscribe a handler id on its tick source, and report a
-//! first or second frame. No callback re-enters the trace, so the reentrancy of C# (a first-frame callback that calls `Start`)
-//! becomes "the host performs the steps, then calls `start` again".
+//! Port of `Services/RenderFrameTrace.cs`. Contract: `contracts/W8-04c.md`, rules R-RF-*.
+//! Reports "first frame after the assign" and "frame that contains the new image" for a presented image, from the frame-tick source (`CompositionTarget.Rendering` in C#; the Win32 frame clock in Rust).
+//! The trace is a pure state machine that returns the ordered steps the host must perform (subscribe/unsubscribe a handler id, report a first or second frame); no callback re-enters it, so the C# reentrancy becomes "the host performs the steps, then calls `start` again".
 
 /// Identity of one subscription on the host's frame-tick source (C# delegate identity). Never reused within one trace.
 pub type HandlerId = u64;
@@ -39,11 +33,10 @@ struct PendingTrace {
     ticks: u32,
 }
 
-/// C# `RenderFrameTrace` (43 lines). At most one pending trace (RV-A17).
+/// C# `RenderFrameTrace`. At most one pending trace (RV-A17).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RenderFrameTrace {
-    /// Next handler id to hand out (C# object identity replaced by a counter; wraps like the C# reference identity never does, not
-    /// reachable in practice: R-RF-6).
+    /// Next handler id to hand out (a counter replaces C# object identity; wrap-around is not reachable in practice: R-RF-6).
     next_id: u64,
     pending: Option<PendingTrace>,
 }

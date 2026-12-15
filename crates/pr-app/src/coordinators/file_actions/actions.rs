@@ -1,12 +1,9 @@
-//! Port of `PhotoReview.App.Shared/Coordinators/FileActionController.cs` lines 68 to 116 (`RunActionAsync`, the action
-//! profiles) and 289 to 527 plus 592 to 617 (the second half of `ExecuteFileActionCoreAsync` and `ReportLateCompletion`)
-//! (contract `contracts/W8-07d.md`).
+//! Port of `PhotoReview.App.Shared/Coordinators/FileActionController.cs` (`RunActionAsync`, the action profiles, the second half of
+//! `ExecuteFileActionCoreAsync`, `ReportLateCompletion`) plus the rename slice.
 //!
-//! The C# core is one `async` method with six `await` points. Here it is cut at those points: `execute_core` runs up to the
-//! executor call (INV-3: the next photo is requested BEFORE the I/O), the worker runs the executor, `handle_event` runs the
-//! result handling, and the `await presentTask` points become a parked continuation (`ParkedTail`) that
-//! `on_present_finished` resumes (RV-A09, R08).
-//! W9-R5 adds the C# `7eaee2a2` rename slice, lines 529-782, using the same worker/event/present continuations.
+//! The C# core is one `async` method with six `await` points; here it is cut at those points: `execute_core` runs up to the executor
+//! call (the next photo is requested BEFORE the I/O), the worker runs it, `handle_event` handles the result, and the `await presentTask`
+//! points become a parked continuation (`ParkedTail`) that `on_present_finished` resumes.
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -55,7 +52,7 @@ pub(super) struct InFlightAction {
 pub(super) enum AfterCore {
     /// `RunActionAsync` / `RecycleAsync`: the bool is the entry point result.
     Nothing,
-    /// `MoveOrCopyToFolderAsync` (W8-07e): remember the folder, wait for the present, write the final status.
+    /// `MoveOrCopyToFolderAsync`: remember the folder, wait for the present, write the final status.
     MoveCopyTo(MoveCopyTail),
 }
 
@@ -63,48 +60,48 @@ pub(super) enum AfterCore {
 type RecycleFailure = Option<(String, Option<String>)>;
 
 /// A continuation of the core that C# runs after `await presentTask`. Each variant is one `await` site of the C# core; every
-/// one carries the `folder_gen` the action ran in (R08: nothing is written into a folder opened since).
+/// one carries the `folder_gen` the action ran in (nothing is written into a folder opened since).
 #[derive(Debug)]
 pub(super) enum CoreTail {
-    /// Lines 397 to 403: a partner file vanished; status `StatusGroupPartnerMissing(..)` (prefixed by `AllImagesProcessed + " "`
+    /// A partner file vanished; status `StatusGroupPartnerMissing(..)` (prefixed by `AllImagesProcessed + " "`
     /// when a remove left the catalog empty, decided AFTER the present), only while the folder is still current. Result `Finished{true}`.
     PartnerMissing {
         folder_gen: i64,
         file_name: String,
         missing: String,
         is_remove: bool,
-        /// RP-JOURNAL-NOTICE-01: the journal line was not written; `StatusActionJournalNotSaved` is appended after a space.
+        /// the journal line was not written; `StatusActionJournalNotSaved` is appended after a space.
         journal_not_saved: bool,
         /// Move-to / Copy-to: what runs after this tail ended the core (C# code after `ExecuteFileActionCoreAsync` returned true).
         then: Option<MoveCopyTail>,
     },
-    /// RP-JOURNAL-NOTICE-01 (C# `else if (journalNotSaved)` branch): nothing else wrote a status for this success except the
+    /// C# `else if (journalNotSaved)` branch: nothing else wrote a status for this success except the
     /// presenter, so after it finished and only while the folder is still current the status is `StatusActionJournalNotSaved`.
     /// Result `Finished{true}`.
     JournalNotice {
         folder_gen: i64,
         then: Option<MoveCopyTail>,
     },
-    /// Lines 420 to 428: Move failed verification after the source was removed: if still current, `update_session_path`
+    /// Move failed verification after the source was removed: if still current, `update_session_path`
     /// then status `StatusMoveUnverified(fileName)`. Result `Finished{false}`.
     UnverifiedMove { folder_gen: i64, source: String },
-    /// Lines 457 to 473: failure after a (maybe faulted) present: if still current, status `ActionFailed(name, failure)` and,
+    /// Failure after a (maybe faulted) present: if still current, status `ActionFailed(name, failure)` and,
     /// for a Recycle that completed no member, the `DialogRecycleFailed*` error dialog. Result `Finished{false}`.
     Failure {
         folder_gen: i64,
         status: String,
         recycle_failure: RecycleFailure,
     },
-    /// Lines 485 to 496: the action succeeded but its bookkeeping threw: if still current, status `ActionCompleted(name)`.
+    /// The action succeeded but its bookkeeping threw: if still current, status `ActionCompleted(name)`.
     /// Result `Finished{true}` while current, else `Finished{false}`.
     CompletedAfterBookkeepingFailure { folder_gen: i64, status: String },
-    /// Lines 510 to 521: the executor threw (the entry was restored): if still current, status `ActionFailed(name, text)`.
+    /// The executor threw (the entry was restored): if still current, status `ActionFailed(name, text)`.
     ExecutorThrew {
         folder_gen: i64,
         status: String,
         recycle_failure: RecycleFailure,
     },
-    /// `MoveOrCopyToFolderAsync` lines 799 to 813 (W8-07e), run when the core returned true and a present is outstanding.
+    /// `MoveOrCopyToFolderAsync`, run when the core returned true and a present is outstanding.
     MoveCopyFinal(MoveCopyTail),
 }
 
@@ -112,7 +109,7 @@ pub(super) enum CoreTail {
 #[derive(Debug)]
 pub(super) enum ParkedTail {
     Core(CoreTail),
-    /// Undo awaits the present at three places (W8-07d `undo.rs`).
+    /// Undo awaits the present at three places.
     Undo(UndoTail),
     /// Rename waits for a present before completing its result.
     Rename(RenameTail),
@@ -154,7 +151,7 @@ impl IoResult {
     }
 }
 
-/// Values retained between rename submission and its worker completion (W9-R5).
+/// Values retained between rename submission and its worker completion.
 #[derive(Debug)]
 pub(super) struct InFlightRename {
     pub ticket: u64,
@@ -370,7 +367,7 @@ impl FileActionController {
                 }));
             }
         };
-        // UI finding 101 (C# has no notice for a rename): the files are renamed but the journal line is missing. Before the
+        // C# has no notice for a rename: the files are renamed but the journal line is missing. Before the
         // folder check and the conflict branch, which can both leave without a status.
         let unsaved = single
             .as_ref()
@@ -645,7 +642,7 @@ impl FileActionController {
         self.deps.texts.format(key, args)
     }
 
-    /// RP-JOURNAL-NOTICE-01: `status` followed by a space and `StatusActionJournalNotSaved` when the journal line was not written.
+    /// `status` followed by a space and `StatusActionJournalNotSaved` when the journal line was not written.
     fn with_journal_notice(&self, status: String, journal_not_saved: bool) -> String {
         if journal_not_saved {
             format!(
@@ -657,7 +654,7 @@ impl FileActionController {
         }
     }
 
-    /// Runs `f` on the undo service when there is one (a poisoned lock is recovered, R0003). Never call the sink inside `f`.
+    /// Runs `f` on the undo service when there is one (a poisoned lock is recovered). Never call the sink inside `f`.
     pub(super) fn with_undo<R>(&self, f: impl FnOnce(&mut pr_core::file_actions::undo::UndoService) -> R) -> Option<R> {
         let undo = self.deps.undo_service.as_ref()?;
         let mut guard = undo.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -671,7 +668,7 @@ impl FileActionController {
     /// Otherwise the core runs (`Recycle` ignores the destination).
     ///
     /// The C# `Enum.IsDefined(action.Operation)` arm (status `StatusActionInvalidOperation`) does not exist here:
-    /// `FileOperationType` is a closed Rust enum and the settings loader maps an unknown value to Move (S-18).
+    /// `FileOperationType` is a closed Rust enum and the settings loader maps an unknown value to Move.
     pub fn run_action(
         &mut self,
         cx: &mut FileActionCx<'_>,
@@ -682,7 +679,7 @@ impl FileActionController {
         if cx.catalog.count() == 0 {
             return done(false);
         }
-        // Read at use time: Settings > Save replaces the AppSettings instance (R2-F-03).
+        // Read at use time: Settings > Save replaces the AppSettings instance.
         let settings = (self.deps.get_settings)();
         let Some(action) = usize::try_from(index).ok().and_then(|i| settings.actions.get(i)) else {
             return done(false);
@@ -694,7 +691,7 @@ impl FileActionController {
             return done(false);
         }
 
-        // Q-R8: a permanent delete gets its own explicit confirmation (in the core step), which replaces the generic one.
+        // a permanent delete gets its own explicit confirmation (in the core step), which replaces the generic one.
         let permanent_prompt = action.operation == FileOperationType::Recycle && self.will_ask_permanent_delete(target);
         // A capture that gets its own confirmation in the core step must not be asked twice.
         let group_prompt = self.will_ask_group_confirmation(cx, action.operation, compare_selected_path, target);
@@ -703,7 +700,7 @@ impl FileActionController {
             && !group_prompt
             && let Some(dialog) = self.deps.dialog_service.clone()
         {
-            // R7-4: the dialog runs a nested loop (a forwarded open can switch the folder meanwhile): re-check afterwards.
+            // the dialog runs a nested loop (a forwarded open can switch the folder meanwhile): re-check afterwards.
             let folder_before = self.deps.clock.current_folder();
             let ok = dialog.show_confirmation(
                 &self.deps.texts.get(keys::DIALOG_CONFIRM_ACTION_TITLE),
@@ -761,7 +758,7 @@ impl FileActionController {
         }
     }
 
-    /// C# `ExecuteFileActionCoreAsync` from `sourceIndex` on (lines 278 to 330) after `prepare_core` returned `Ready`:
+    /// C# `ExecuteFileActionCoreAsync` from `sourceIndex` on after `prepare_core` returned `Ready`:
     /// 1. `isRemove` -> `clock.stop_for_action()` and `preload.cancel()` (a Copy does neither).
     /// 2. `folder_gen = clock.current_folder()`; remember it as `last_action_folder_gen`.
     /// 3. `previous_path` = the catalog neighbour before the source (remove only).
@@ -914,10 +911,10 @@ impl FileActionController {
         }
     }
 
-    /// C# lines 321 to 522, the part after `await _fileActions.Execute..`: the stale-folder guard (late completion: register the
+    /// The part after `await _fileActions.Execute..`: the stale-folder guard (late completion: register the
     /// result for undo, `ReportLateCompletion`/group texts, no catalog change, `Done(false)`); success (register undo, remember
     /// the move position, `update_session_path`, partner-missing status, `AllImagesProcessed`/`ActionCompleted`/`CopiedTo`);
-    /// unverified Move (F3); failure (INV-5: `catalog.restore` / `restore_members`, `sink.on_catalog_changed(None)` for a group);
+    /// unverified Move; failure (INV-5: `catalog.restore` / `restore_members`, `sink.on_catalog_changed(None)` for a group);
     /// executor panic (restore only when the folder is still current and the action had not succeeded);
     /// `finally`: `sink.notify_navigation_state_changed()` on every path that ends the core.
     pub(super) fn on_executed(
@@ -944,7 +941,7 @@ impl FileActionController {
         };
         let succeeded = result.succeeded();
         let operation = flight.operation;
-        // RP-JOURNAL-NOTICE-01: the action is real on disk but its journal line was not written, so Undo/Recovery may not see it.
+        // the action is real on disk but its journal line was not written, so Undo/Recovery may not see it.
         let journal_not_saved = succeeded
             && match &result {
                 IoResult::Group(g) => !g.journal_persisted,
@@ -963,7 +960,7 @@ impl FileActionController {
                 ),
                 None,
             );
-            // UI finding 101: latched before the folder check and the success statuses, so nothing can drop or replace it.
+            // latched before the folder check and the success statuses, so nothing can drop or replace it.
             cx.sink.note_journal_not_saved();
         }
         let source_removed = match &result {
@@ -975,7 +972,7 @@ impl FileActionController {
         };
 
         // Stale Folder Guard: the user switched folder while the I/O ran. The new folder's catalog, session path, current image
-        // and gate state must not be touched. APP-03 (Q-R25 B): a SUCCESSFUL action is real on disk, so it is registered for Undo
+        // and gate state must not be touched. a SUCCESSFUL action is real on disk, so it is registered for Undo
         // and the user is told. On failure nothing changed on disk (except an unverified Move): no undo, no INV-5 restore.
         if !self.deps.clock.is_folder_current(flight.folder_gen) {
             self.report_late(cx, &flight, &result, source_removed, journal_not_saved);
@@ -999,7 +996,7 @@ impl FileActionController {
             };
         }
 
-        // F3: a Move that failed verification (size differs) after the source was already removed. It must NOT go back into
+        // a Move that failed verification (size differs) after the source was already removed. It must NOT go back into
         // the catalog; no Undo is registered.
         if operation == FileOperationType::Move && source_removed && matches!(result, IoResult::Single(_)) {
             let tail = CoreTail::UnverifiedMove {
@@ -1073,7 +1070,7 @@ impl FileActionController {
         )
     }
 
-    /// The late-completion branch of the core (lines 340 to 384). Writes no catalog change, no session path.
+    /// The late-completion branch of the core. Writes no catalog change, no session path.
     fn report_late(
         &mut self,
         cx: &mut FileActionCx<'_>,
@@ -1145,14 +1142,14 @@ impl FileActionController {
             }
             IoResult::Single(single) => {
                 if single.succeeded && journal_not_saved {
-                    // C# #538: still registered for Undo (`register` ignores a rejected result); the notice replaces the Ctrl+Z hint.
+                    // Still registered for Undo (`register` ignores a rejected result); the notice replaces the Ctrl+Z hint.
                     self.with_undo(|u| u.register(single));
                     cx.sink
                         .show_late_failure_status(&self.deps.texts.get(keys::STATUS_ACTION_JOURNAL_NOT_SAVED));
                 } else if single.succeeded {
                     self.report_late_completion(cx, single);
                 } else if operation == FileOperationType::Move && source_removed {
-                    // D-04: a Move whose destination could not be verified after the source was removed.
+                    // a Move whose destination could not be verified after the source was removed.
                     cx.sink.show_late_failure_status(
                         &self.status_of(keys::STATUS_MOVE_UNVERIFIED, &[LocArg::new("fileName", name)]),
                     );
@@ -1161,7 +1158,7 @@ impl FileActionController {
         }
     }
 
-    /// The success branch (lines 386 to 410). A tail may park (`SuccessEnd::Step`).
+    /// The success branch. A tail may park (`SuccessEnd::Step`).
     fn finish_success(
         &mut self,
         cx: &mut FileActionCx<'_>,
@@ -1294,7 +1291,7 @@ impl FileActionController {
             &format!("File action {operation:?} threw: {}: {text}", flight.source),
             None,
         );
-        // P-330 (C# 5e5a9ce5): when the executor threw and the source is no longer where it was, the file may already be moved,
+        // when the executor threw and the source is no longer where it was, the file may already be moved,
         // recycled or deleted: ActionFailed would claim "could not run". Say the outcome is unknown instead. Only with a file
         // system seam; a group counts when any image member is gone. Probed before the catalog restore below, which stays as is.
         let outcome_unknown = self.deps.file_system.as_ref().is_some_and(|fs| match &flight.group {
@@ -1307,7 +1304,7 @@ impl FileActionController {
         // The entry already left the catalog before the executor ran: restore it (same as INV-5), but only into the folder the
         // action ran in.
         if flight.is_remove && flight.source_index >= 0 && self.deps.clock.is_folder_current(flight.folder_gen) {
-            // DIVERGENCE from C# (ST-INVMAP M3, data safety): C# restores unconditionally and lets the presenter heal a
+            // DIVERGENCE from C# (data safety): C# restores unconditionally and lets the presenter heal a
             // missing entry later. A panicking executor may already have sent the file to the Recycle Bin, so with a file
             // system seam each path is asked first and a path that is no longer on disk is NOT put back in the list.
             let fs = self.deps.file_system.clone();
@@ -1366,7 +1363,7 @@ impl FileActionController {
     }
 
     /// Runs a parked core continuation (after the present finished or when it had already finished). Every tail first checks
-    /// `clock.is_folder_current(folder_gen)` (R08) before it writes a session path or a status into the (maybe new) folder.
+    /// `clock.is_folder_current(folder_gen)` before it writes a session path or a status into the (maybe new) folder.
     /// The `finally` of the C# core (`notify_navigation_state_changed`) runs when the tail ends.
     pub(super) fn run_core_tail(&mut self, cx: &mut FileActionCx<'_>, tail: CoreTail) -> FileActionStep {
         // The final status of Move-to / Copy-to runs after the core's own `finally`, which already happened.
@@ -1416,7 +1413,7 @@ impl FileActionController {
                 done(true)
             }
             CoreTail::UnverifiedMove { folder_gen, source } => {
-                // R08: the present awaited; a folder opened meanwhile must not get this old Move's session path or status.
+                // the present awaited; a folder opened meanwhile must not get this old Move's session path or status.
                 if self.deps.clock.is_folder_current(folder_gen) {
                     let session = cx
                         .catalog
@@ -1465,7 +1462,7 @@ impl FileActionController {
         }
     }
 
-    /// C# `ReportLateCompletion(result)` (lines 599 to 617): a single-file Move/Recycle that finished after the folder changed.
+    /// C# `ReportLateCompletion(result)`: a single-file Move/Recycle that finished after the folder changed.
     /// `rejected` results are ignored; otherwise `undo.register(result)` and `sink.show_late_action_status` with
     /// `StatusLateMoveUndoable(fileName, directory of destination)` (Move with a destination), `StatusLateDeletedPermanently`
     /// (permanent Recycle) or `StatusLateRecycleUndoable`. Copy is silent.
@@ -1503,7 +1500,7 @@ impl FileActionController {
     }
 }
 
-/// Rust-only (UI finding 74): writes `text` as a failure or as information.
+/// Rust-only: writes `text` as a failure or as information.
 pub(super) fn show_status(cx: &mut FileActionCx<'_>, text: &str, failed: bool) {
     if failed {
         cx.sink.set_failure_status(text);

@@ -1,13 +1,13 @@
 //! F11 fullscreen without ever changing the OS window state.
 //!
-//! Port of `PhotoReview.App.Shared/Windowing/FullscreenController.cs` (baseline d92d6aae, C-14, K-21). The window keeps
+//! Port of `PhotoReview.App.Shared/Windowing/FullscreenController.cs`. The window keeps
 //! its state (Maximized stays Maximized, Normal stays Normal); only its style bits change and ONE `SetWindowPos`
 //! moves it onto the whole monitor (`rcMonitor`, so it covers the taskbar). Exit restores the style and moves the window
 //! straight back. All coordinates are physical pixels. UI thread only.
 //!
 //! The Win32 calls the C# class made through `LibraryImport` go through the [`WindowOps`] trait (real implementation in
-//! `pr_platform_win` / `host::main_window::windowing`, W8-13k); this module has no `unsafe` and no `windows` crate.
-//! The monitor queries used on exit are the `MonitorLayout` seam of W8-03a (C# `IMonitorLayout`).
+//! `pr_platform_win` / `host::main_window::windowing`); this module has no `unsafe` and no `windows` crate.
+//! The monitor queries used on exit are the `MonitorLayout` seam (C# `IMonitorLayout`).
 
 use super::contracts::WindowShowState;
 use super::monitor_layout::{MonitorLayout, ScreenRect};
@@ -114,7 +114,7 @@ pub fn resolve_normal_exit_rect(saved: ScreenRect, works: &[ScreenRect]) -> Scre
 /// F11 state machine over a window handle. Owns the saved restore data; the OS calls are made through the [`WindowOps`]
 /// given to `enter`/`exit`; the monitor queries of `exit` go through the injected [`MonitorLayout`].
 ///
-/// Deliberately has NO "already fullscreen" guard (C# has none; `ShellFullscreen` / W8-13k makes it idempotent): a second
+/// Deliberately has NO "already fullscreen" guard (C# has none; `ShellFullscreen` makes it idempotent): a second
 /// `enter` without `exit` overwrites the saved data with the fullscreen state.
 pub struct FullscreenController {
     layout: Box<dyn MonitorLayout>,
@@ -140,7 +140,7 @@ impl std::fmt::Debug for FullscreenController {
 }
 
 impl FullscreenController {
-    /// C# `new FullscreenController(IMonitorLayout)`. (The production Win32 layout is owned by W8-13k, lead decision D-W8B1-5.)
+    /// C# `new FullscreenController(IMonitorLayout)`.
     pub fn new(layout: Box<dyn MonitorLayout>) -> Self {
         let zero = ScreenRect::new(0, 0, 0, 0);
         Self {

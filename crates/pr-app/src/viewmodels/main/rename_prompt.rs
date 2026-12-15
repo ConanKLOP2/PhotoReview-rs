@@ -1,4 +1,4 @@
-//! Port of `MainViewModel.PromptRenameCurrentAsync` at C# 7eaee2a2 (lines 599-627), W9-R7.
+//! Port of `MainViewModel.PromptRenameCurrentAsync` at C# 7eaee2a2 (lines 599-627).
 use super::state::{ChangeSet, MainViewModel};
 pub use crate::presenters::rename_prompt::PreparedRenamePrompt;
 use crate::presenters::rename_prompt::RenameCheck;

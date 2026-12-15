@@ -1,7 +1,6 @@
-//! Port of `PhotoReview.App.Shared/MainWindowHelpers.cs` (C# `MainWindowHelpers`, baseline d92d6aae), without the two members listed
-//! under "Not ported" in the contract: `CalculateClickLevelFromEffectiveZoom` (same function as `menus::zoom_rules`, W8-01d) and
+//! Port of `PhotoReview.App.Shared/MainWindowHelpers.cs` (C# `MainWindowHelpers`), without the two members listed
+//! that it does not port: `CalculateClickLevelFromEffectiveZoom` (same function as `menus::zoom_rules`) and
 //! `ForwardingFolderSink` (a WPF window forwarder, not a helper; the Rust composition passes the sink itself).
-//! Unit W8-04e. Contract: `contracts/W8-04e.md`.
 //!
 //! Pure module: no `unsafe`, no `windows` crate. Every function is total: a non-finite or unusable input gives the C# fallback value,
 //! never a panic (the C# `double` arithmetic never throws).
@@ -143,7 +142,7 @@ pub fn calculate_fit_width_anchor_point(anchor: FitWidthAnchor) -> ZoomImagePoin
 }
 
 /// C# `FitWidthAnchorFor(settings, type)`: the anchor a Fit width command uses. `second_command` is true for the command
-/// C# calls `ReviewCommandType.FitWidth2` (the caller maps its command enum, see open question 2). That command uses
+/// C# calls `ReviewCommandType.FitWidth2` (the caller maps its command enum). That command uses
 /// `FitWidthAnchor2` (read with `AppSettings::fit_width_anchor2_or_default`, C# default `BottomThird` when undefined); every
 /// other Fit width command uses `FitWidthAnchor`. Never `KeyboardZoomAnchor`, which does not affect Fit width.
 pub fn fit_width_anchor_for(settings: &AppSettings, second_command: bool) -> FitWidthAnchor {

@@ -1,7 +1,6 @@
-//! Port of `PhotoReview.App.Shared/Localization/LocalizationSource.cs` (C# baseline d92d6aae, 24 lines): the binding
-//! source of WPF `TrExtension`. Only the lookup survives: the `INotifyPropertyChanged` / `Item[]` change is a WPF
-//! binding mechanism and is NOT ported (D-W8-1: the shell repaints from a `ChangeSet`, and subscribes to language
-//! switches with `pr_l10n::localizer::on_current_changed`). Unit W8-04a. The singleton `Instance` becomes a free function.
+//! Port of `PhotoReview.App.Shared/Localization/LocalizationSource.cs`: the binding source of WPF `TrExtension`. Only the lookup survives: the
+//! `INotifyPropertyChanged` / `Item[]` change is a WPF binding mechanism and is NOT ported (the shell repaints from a `ChangeSet`, and subscribes to language
+//! switches with `pr_l10n::localizer::on_current_changed`). The singleton `Instance` becomes a free function.
 
 use pr_l10n::localizer::Localizer;
 

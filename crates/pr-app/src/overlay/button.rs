@@ -1,8 +1,7 @@
-//! Port of `PhotoReview.Shell.Win32/Overlay/ButtonElement.cs` (177 lines, baseline d92d6aae; contract `contracts/W8-15c.md`).
+//! Port of `PhotoReview.Shell.Win32/Overlay/ButtonElement.cs`.
 //!
 //! Toolbar button: state-dependent background (`Button`, `ButtonHover`, `ButtonPressed` of the dark palette), the content centred
-//! on one line, a focus border and a click. It never captures the mouse: the host sets `is_hot` / `is_pressed` (W8-14c wires the
-//! pointer). `click` replaces the C# `Clicked` event: the caller passes the sink, which receives the element id.
+//! on one line, a focus border and a click. It never captures the mouse: the host sets `is_hot` / `is_pressed`. `click` replaces the C# `Clicked` event: the caller passes the sink, which receives the element id.
 
 use std::fmt;
 
@@ -28,7 +27,7 @@ const TEXT_MUTED_KEY: &str = "Dark.TextMuted";
 /// Rust-only: the iOS tables have their own disabled colour; `ClassicDark` has none and keeps `TEXT_MUTED_KEY`.
 const TEXT_DISABLED_KEY: &str = "Dark.TextDisabled";
 
-/// Focus ring (divergence from C#, P-XX, accessibility): an outer `ACCENT_HOVER` stroke of `max(border_thickness, ring.0)` DIP just inside the bounds plus an
+/// Focus ring (divergence from C#, accessibility): an outer `ACCENT_HOVER` stroke of `max(border_thickness, ring.0)` DIP just inside the bounds plus an
 /// inner `TEXT_BRIGHT` line of `ring.1` DIP right inside it, so it reads on a dark button and over any photo. Both stay within the padding, so the text is
 /// never covered. `ring` is `look::focus_ring_thickness` (classic: `(2, 1)`; C# had the 1 DIP `border_thickness`).
 ///
@@ -97,7 +96,7 @@ pub struct ButtonElement {
     pub fixed_width: f64,
     /// C# `FixedHeight` (XAML `Height`), `NaN` = content size.
     pub fixed_height: f64,
-    /// C# `ToolTip` text, `""` = no tooltip (consumed by W8-15g).
+    /// C# `ToolTip` text, `""` = no tooltip.
     pub tool_tip: String,
     /// C# `AutomationProperties.Name`, `""` = unset (consumed by the UIA package).
     pub automation_name: String,
@@ -242,7 +241,7 @@ impl ElementNode for ButtonElement {
     /// C# `MeasureCore(available, context)`: `EnsureLayout` first (its width argument is ignored), then
     /// `width = fixed_width` if not NaN, else `text.width + padding.horizontal + chrome`; `height` likewise with `text.height +
     /// padding.vertical + chrome`, where `chrome = 2 * border_thickness`. The base clamps the width to `MaxWidth`.
-    /// A failed `create_layout` keeps no layout and counts the text as zero-sized (the next measure retries, trap T2).
+    /// A failed `create_layout` keeps no layout and counts the text as zero-sized (the next measure retries).
     fn measure_core(&mut self, _available: SizeD, context: &OverlayLayoutContext<'_>) -> SizeD {
         let text = match self.ensure_layout(context) {
             Ok(()) => self.layout.as_ref().map_or(SizeD::default(), |layout| layout.size()),
@@ -267,7 +266,7 @@ impl ElementNode for ButtonElement {
     ///    else `background`. `corner_radius > 0` -> rounded fill, else plain fill.
     /// 2. border when `border_thickness > 0`: `half = border_thickness / 2`, stroke rect
     ///    `(x + half, y + half, max(0, w - border_thickness), max(0, h - border_thickness))`, colour `ACCENT_HOVER` when
-    ///    `is_focused` else `border_color`. DIVERGENCE (P-XX): when focused, `render_focus_ring` draws a thicker two-line ring instead.
+    ///    `is_focused` else `border_color`. DIVERGENCE: when focused, `render_focus_ring` draws a thicker two-line ring instead.
     /// 3. text: nothing when there is no layout or the content is empty. Otherwise the origin is centred in `bounds`,
     ///    clip to `bounds`, draw in `foreground` (enabled) or `TEXT_MUTED` (disabled), clip pop.
     fn render_core(&self, dc: &mut dyn DrawContext) {

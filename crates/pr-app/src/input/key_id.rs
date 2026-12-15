@@ -1,14 +1,6 @@
-//! Port of `PhotoReview.App.Shared/Input/KeyId.cs` (C-06): a 1:1 copy of the `System.Windows.Input.Key` names and numeric
-//! values, aliases included, without a WPF reference. `config.json` stores WPF `Key` names, so this vocabulary is a wire format.
-//! Baseline `d92d6aae`. Generated table `KEY_ID_NAMES`: 202 declared names, 173 distinct values 0..=172, no gaps.
-//!
-//! Decisions (W8-05b, contract `contracts/W8-05b.md`):
-//! - `KeyId` is a newtype over the raw value, not a Rust `enum`: C# aliases (`Return = Enter = 6`) share one value, and a Rust
-//!   enum cannot hold two variants with one discriminant. Every declared C# name is an associated const (SCREAMING_SNAKE);
-//!   aliases are equal values, so `KeyId::ENTER == KeyId::RETURN`.
-//! - Parsing of user text (trimming rules are the caller's, numbers, comma lists, reserved keys) is not here:
-//!   `ShortcutKeyName` (W8-04c) and `KeyIdMapping.TryParse` (W8-05c) own it. This module answers name and value lookups only.
-//! - No `unsafe`, no `windows` crate. Only `pr_core::text` (OrdinalIgnoreCase) is used.
+//! Port of `PhotoReview.App.Shared/Input/KeyId.cs`: a 1:1 copy of the `System.Windows.Input.Key` names and numeric values, aliases included, without a WPF reference. `config.json` stores WPF `Key` names, so this vocabulary is a wire format.
+//! `KeyId` is a newtype over the raw value, not a Rust `enum`: C# aliases (`Return = Enter = 6`) share one value, and a Rust enum cannot hold two variants with one discriminant. Parsing of user text lives in `ShortcutKeyName` and `KeyIdMapping.TryParse`.
+//! Generated table `KEY_ID_NAMES`: 202 declared names, 173 distinct values 0..=172, no gaps. No `unsafe`, no `windows` crate.
 
 /// Every declared name with its raw value, in C# declaration order (aliases included).
 /// The golden `declared` cases pin this order and these values; `ContractMirrorTests` pins them against WPF `Key`.

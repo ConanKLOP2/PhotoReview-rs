@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.Shell.Win32/Overlay/TextElement.cs` (114 lines, baseline d92d6aae; contract `contracts/W8-15c.md`).
+//! Port of `PhotoReview.Shell.Win32/Overlay/TextElement.cs`.
 //!
 //! `TextBlock`: one string, one style, one colour. `TextTrimming::CharacterEllipsis` cuts with an ellipsis when the text is wider
 //! than the offered width. The layout lease is kept until the text, the style, the trimming or the offered width changes, or until
@@ -156,15 +156,15 @@ impl ElementNode for TextElement {
     /// C# `MeasureCore(available, context)`. Reuses the layout while the renderer identity, the offered width (IEEE `!=`, so a
     /// NaN width re-measures every time, as C# does) and the text/style/trimming are unchanged; otherwise drops the old lease
     /// and asks `context.text` for a new one with `max_width = available.width`. Returns the layout size (the base clamps it to
-    /// `MaxWidth`). A failed `create_layout` leaves no layout (trap T2); the size is then zero and the next measure retries.
+    /// `MaxWidth`). A failed `create_layout` leaves no layout; the size is then zero and the next measure retries.
     fn measure_core(&mut self, available: SizeD, context: &OverlayLayoutContext<'_>) -> SizeD {
         let owner = context.text_renderer_id;
         #[allow(clippy::float_cmp)]
-        // trap T5: IEEE `!=` on purpose; a NaN width must re-measure every time (C# `!=` on double).
+        // IEEE `!=` on purpose; a NaN width must re-measure every time (C# `!=` on double).
         let width_unchanged = self.layout_width == available.width;
         let reusable = self.layout.is_some() && self.layout_owner == Some(owner) && width_unchanged;
         if !reusable {
-            // C# disposes the old lease before `CreateLayout`; a failure keeps no lease (trap T2).
+            // C# disposes the old lease before `CreateLayout`; a failure keeps no lease.
             self.layout = None;
             self.layout_owner = None;
             match context

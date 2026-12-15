@@ -1,9 +1,6 @@
-//! Port of `PhotoReview.App.Shared/Menus/MenuContracts.cs` (C-12, NO-WPF-EXEC-PLAN section 5): the shared menu model
-//! and the build context of the right-click menu. Pure data: no window, no `windows` crate. The Win32 host that shows
-//! the model is `pr_platform_win::shell_menus` (W8-14e/W8-14f).
-//!
-//! Unit W8-02a. Contract: `contracts/W8-02a.md`. Names, field order and types must match the contract: the golden and
-//! the builder depend on them.
+//! Port of `PhotoReview.App.Shared/Menus/MenuContracts.cs`: the shared menu model and the build context of the right-click menu.
+//! Pure data: no window, no `windows` crate. The Win32 host that shows the model is `pr_platform_win::shell_menus`.
+//! Names, field order and types must match the C# records: the golden and the builder depend on them.
 
 use pr_core::settings::app_settings::AppSettings;
 

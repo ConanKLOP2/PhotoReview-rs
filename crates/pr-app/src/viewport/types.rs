@@ -1,10 +1,5 @@
 //! Port of `PhotoReview.App.Shared/Viewport/ViewportContracts.cs` (types only: `ScrollBarPolicy`, `ViewportInput`,
 //! `ViewportLayout`), `Viewport/ViewportSnapshot.cs`, and `ViewModels/ViewerStretchMode.cs`.
-//!
-//! Decision D-W8-01a-2: `ViewerStretchMode` is declared here because `ViewportInput` needs it. W8-01d and W8-06a import it
-//! from this module; the C# file moves with W8-01a, not W8-01d.
-//! The engine bodies `ViewportLayoutEngine.Compute` and `ClampOffset` are W8-01b (`viewport::layout`), not here.
-//! Baseline `d92d6aae`. Field names: C# `ViewportWidth` becomes `viewport_width` and so on; C# `ImageRect` is `image_rect`.
 
 use crate::input::primitives::{RectD, f64_same};
 
@@ -16,7 +11,7 @@ pub enum ViewerStretchMode {
     Uniform = 1,
 }
 
-/// `ScrollBarPolicy` (C-08). `Auto` = WPF behaviour; `Overlay` and `Hidden` exist only in the Win32 shell (NE-3).
+/// `ScrollBarPolicy`. `Auto` = WPF behaviour; `Overlay` and `Hidden` exist only in the Win32 shell (NE-3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ScrollBarPolicy {
     #[default]
@@ -25,7 +20,7 @@ pub enum ScrollBarPolicy {
     Hidden = 2,
 }
 
-/// `ViewportInput` (C-08), a C# `record struct`. Lengths are DIP.
+/// `ViewportInput`, a C# `record struct`. Lengths are DIP.
 /// `Default` equals C# `default(ViewportInput)`: all zeros, `scroll_bars = Auto`, `stretch = None`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ViewportInput {
@@ -64,7 +59,7 @@ impl PartialEq for ViewportInput {
     }
 }
 
-/// `ViewportLayout` (C-08): result of `ViewportLayoutEngine.Compute`.
+/// `ViewportLayout`: result of `ViewportLayoutEngine.Compute`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ViewportLayout {
     /// `ScrollViewer.ViewportWidth` / `ViewportHeight`.
@@ -138,7 +133,7 @@ impl PartialEq for ViewportSnapshot {
 }
 
 impl std::fmt::Display for ViewportSnapshot {
-    /// C# `ToString()`, invariant culture (decision D-W8-01a-5). Exact text:
+    /// C# `ToString()`, invariant culture. Exact text:
     /// `Zoom={zoom:F2} Stretch={Stretch} MaxImage=({w:F0},{h:F0}) Actual=({w:F0},{h:F0}) Extent=({w:F0},{h:F0})
     /// Viewport=({w:F0},{h:F0}) Offset=({h:F1},{v:F1}) Scrollbars=({Visible|Collapsed},{Visible|Collapsed})`.
     /// The stretch name is `None` or `Uniform`; a bar is `Visible` or `Collapsed`.
@@ -171,7 +166,7 @@ impl std::fmt::Display for ViewportSnapshot {
 
 /// .NET `ToString("F<decimals>")` for one double, invariant culture: fixed decimals, rounded on the exact binary value.
 /// An exact tie (0.125 at `F2`, 2.5 at `F0`) rounds to EVEN, as the oracle golden `viewport-snapshot-text` records
-/// ("0.12", "2"); the contract's "half away from zero" note was wrong and the golden wins (open question O4).
+/// ("0.12", "2"); the contract's "half away from zero" note was wrong and the golden wins.
 /// `-0.0` and values that round to zero keep their sign ("-0.00", "-0"); NaN is `NaN`; infinities are `Infinity` / `-Infinity`.
 pub fn format_fixed(value: f64, decimals: usize) -> String {
     if value.is_nan() {

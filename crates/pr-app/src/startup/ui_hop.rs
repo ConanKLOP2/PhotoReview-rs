@@ -1,5 +1,4 @@
-//! New (no C# twin): the replacement of the `await` points of `ShellStartup.StartupCoreAsync` (D-W8-2, R0003: no async, nothing waits on the UI thread). Unit W8-17d.
-//! Contract: `contracts/W8-17d.md`.
+//! New (no C# twin): the replacement of the `await` points of `ShellStartup.StartupCoreAsync` (R0003: no async, nothing waits on the UI thread).
 //!
 //! The C# start-up awaits a pool task (the settings load, the second-instance hand-off) and CONTINUES ON THE UI THREAD. Rust: the worker thread owns a
 //! [`UiHopSender`] (`Send`), the UI thread registers the continuation (not `Send`: it captures `Rc` state) with [`ui_hop`]. `send` posts a `Send` job to the

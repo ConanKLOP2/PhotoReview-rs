@@ -1,10 +1,9 @@
-//! Port of `PhotoReview.App.Shared/Coordinators/FolderLoadCoordinator.cs` (544 lines): lines 1 to 59 (fields, constructor) and
-//! the shared types of the sync form (contract `contracts/W8-07a.md`).
+//! Port of `PhotoReview.App.Shared/Coordinators/FolderLoadCoordinator.cs`: fields, constructor and the shared types of the sync form.
 //!
-//! D-W8-2: the C# `async Task LoadAsync` becomes a state machine on the UI thread. `load` (07a) does the synchronous prefix and
+//! The C# `async Task LoadAsync` becomes a state machine on the UI thread. `load` does the synchronous prefix and
 //! submits the scan and the Explorer query to a [`WorkerPort`]; each completion comes back as a [`FolderLoadEvent`] that the
 //! shell passes to `handle_event` on the UI thread. The catalog and the sink are not owned: every call receives them in a
-//! [`FolderLoadCx`] (no `Rc<RefCell>` graph, D-W8-1).
+//! [`FolderLoadCx`] (no `Rc<RefCell>` graph).
 use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
@@ -36,7 +35,7 @@ pub const PROBE_PARALLELISM: usize = 8;
 /// At most this many skipped entries are written to the log line (C# `skipped.Take(20)`).
 pub const LOGGED_SKIPPED_LIMIT: usize = 20;
 
-/// The thread a unit of blocking work runs on (R0003 lanes). The port maps a lane to a thread; the coordinator never spawns.
+/// The thread a unit of blocking work runs on. The port maps a lane to a thread; the coordinator never spawns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WorkerLane {
     /// Folder scan + sort (C# `Task.Run` in `LoadAsync`).
@@ -53,10 +52,10 @@ pub enum WorkerLane {
     CacheClear,
 }
 
-/// Where coordinators submit blocking work (D-W8-2). The implementation runs `job` on the thread of `lane` inside
-/// `catch_unwind` (R0003), then delivers the returned event to the coordinator on the UI thread (`UiDispatcher::post`).
+/// Where coordinators submit blocking work. The implementation runs `job` on the thread of `lane` inside
+/// `catch_unwind`, then delivers the returned event to the coordinator on the UI thread (`UiDispatcher::post`).
 /// Tests implement it with a queue that runs jobs and delivers events when the test says so.
-/// A new local trait: no equivalent exists in `pr_core` or `coordinators::traits` (see contract, open question O2).
+/// A new local trait: no equivalent exists in `pr_core` or `coordinators::traits`.
 pub trait WorkerPort<E>: Send + Sync {
     /// Queues `job`. Returns at once; never runs `job` on the calling (UI) thread unless the implementation is a test fake.
     fn submit(&self, lane: WorkerLane, job: Box<dyn FnOnce() -> E + Send>);
@@ -159,7 +158,7 @@ pub enum FolderLoadEvent {
         load_id: u64,
         snapshot: Option<Arc<ExplorerViewSnapshot>>,
     },
-    /// The readability probe finished (W8-07b). `Err(None)` = canceled; `Err(Some(text))` = failed with that technical text.
+    /// The readability probe finished. `Err(None)` = canceled; `Err(Some(text))` = failed with that technical text.
     ProbeFinished {
         load_id: u64,
         outcome: Result<Vec<SkippedEntry>, Option<String>>,
@@ -236,7 +235,7 @@ pub(super) enum ExplorerSlot {
     Failed,
 }
 
-/// State of the readability probe of the active load (W8-07b).
+/// State of the readability probe of the active load.
 #[derive(Debug)]
 pub(super) enum ProbeState {
     /// Not started (no image in the folder, or the load ended before the first image was requested).

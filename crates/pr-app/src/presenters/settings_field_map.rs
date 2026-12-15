@@ -2,8 +2,7 @@
 //!
 //! The single field table of the Settings dialog: every `AppSettings` property that has a control, in both directions
 //! (`bindings()`), the shortcut boxes, and the index <-> value tables of the combo boxes. The order of `bindings()` is the
-//! order Save applies and validates in. Contract: `contracts/W8-10b.md` (semantics notes 1 to 14 and
-//! traps T1 to T16 are cited by number below).
+//! order Save applies and validates in. Contract: `contracts/W8-10b.md` (traps T1 to T16 are cited by number below).
 
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
@@ -282,8 +281,7 @@ pub fn dotnet_double_text(value: f64) -> String {
         return "0".to_owned();
     }
     let text = value.to_string();
-    // Rust's `f64` Display never uses exponent notation, so `text` has no `e` (proved over all exponent classes in
-    // tests/mut2_proofs_presenters.rs); the E-format below is the only exponent path.
+    // Rust's `f64` Display never uses exponent notation, so `text` has no `e`; the E-format below is the only exponent path.
     if value.abs() < 1.0e-4 || value.abs() >= 1.0e17 {
         let (whole, frac) = text.split_once('.').unwrap_or((&text, ""));
         let digits = format!("{whole}{frac}");

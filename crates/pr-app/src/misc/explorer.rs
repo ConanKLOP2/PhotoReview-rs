@@ -1,5 +1,4 @@
-//! How `explorer.exe` is started, shared by C# `SettingsPresenter.TryStartExplorer` and `RecoveryDialog.StartExplorer`
-//! (baseline `5e5a9ce5`). Rust-side hardening (SECURITY-REVIEW-2026-12-03, files-3): the program is named by its full path
+//! How `explorer.exe` is started, shared by C# `SettingsPresenter.TryStartExplorer` and `RecoveryDialog.StartExplorer`. Hardening: the program is named by its full path
 //! under the Windows directory, because `std::process::Command` searches the application folder before the system folders
 //! for a bare name. The argument string is the C# one, passed RAW (Explorer parses its own quotes).
 

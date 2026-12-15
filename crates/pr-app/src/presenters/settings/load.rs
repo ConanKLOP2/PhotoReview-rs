@@ -1,15 +1,6 @@
-//! Port of `PhotoReview.App.Shared/Presenters/SettingsPresenter.cs` (C# baseline `d92d6aae`), W8-10d, first half: the class
-//! header (lines 1 to 122 and 231 to 328): fields, constructor, page list, `LoadFields`, the RAM-cache slider arithmetic, the
-//! hint texts, the WebP/HEIC status line, the TurboJPEG check and `ApplyDefaults`. Contract: `contracts/W8-10d.md`.
-//!
-//! The struct is defined HERE for the whole class. `validate.rs` (W8-10d) and `apply.rs` / `shortcuts.rs` (W8-10e) add
-//! `impl SettingsPresenter` blocks in their own files; the fields they use are `pub(super)`. Nothing in this file touches
-//! the OS except the process-wide "last page" memory.
-//!
-//! Texts (D-W8-4): the C# `Tr.*` accessors read the ambient localizer. Every function that produces UI text takes the
-//! [`FieldContext`] of `presenters::settings_field_map` (`texts: &Localizer`, `numbers: &NumberCulture`), so tests choose the
-//! language and the culture. Message keys are the dotted camelCase form of the C# accessor (`Tr.SettingsRamCacheHint` is
-//! `settings.ramCache.hint`).
+//! Port of `PhotoReview.App.Shared/Presenters/SettingsPresenter.cs`, first half: fields, constructor, page list, `LoadFields`, RAM-cache slider, hints, WebP/HEIC status, TurboJPEG check, `ApplyDefaults`. Contract: `contracts/W8-10d.md`.
+//! The struct is defined here for the whole class; `validate.rs`, `apply.rs` and `shortcuts.rs` add `impl SettingsPresenter` blocks (fields they use are `pub(super)`).
+//! UI texts take a [`FieldContext`] (localizer + number culture); message keys are the dotted camelCase of the C# `Tr.*` accessor.
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -104,8 +95,7 @@ pub struct SettingsPresenterOptions {
     pub store: Option<SettingsStoreHandle>,
     /// `None` = no language group.
     pub localization: Option<SharedLocalization>,
-    /// `None` = no checker configured: a check ends as `UpdateFailure::BadResponse` (no HTTP transport exists in Rust yet,
-    /// see the contract, open question O5).
+    /// `None` = no checker configured: a check ends as `UpdateFailure::BadResponse` (no HTTP transport exists in Rust yet).
     pub update_checker: Option<Arc<dyn UpdateCheck>>,
     /// C# defaults a missing value to `RamBudgetPolicy.GetPhysicalMemoryBytes()`; the caller does that (tests pass 32 GiB).
     pub physical_memory_bytes: i64,
@@ -162,15 +152,15 @@ pub struct SettingsPresenter {
     pub(super) update_checker: Option<Arc<dyn UpdateCheck>>,
     pub(super) physical_memory_bytes: i64,
     pub(super) settings_texts: Arc<dyn SettingsTexts>,
-    /// C# `ShellIntegration` / `ExecutablePath` (W8-10e).
+    /// C# `ShellIntegration` / `ExecutablePath`.
     pub(super) shell_integration: Arc<dyn ShellIntegration>,
     pub(super) executable_path: Option<String>,
-    /// C# `_updateCts` / `_updateUrl` (W8-10e).
+    /// C# `_updateCts` / `_updateUrl`.
     pub(super) update_cancel: Option<CancelToken>,
     pub(super) update_url: Option<String>,
-    /// C# `_fallbackValidator` (W8-10d, `validate.rs`).
+    /// C# `_fallbackValidator` (`validate.rs`).
     pub(super) fallback_validator: Option<SettingsValidator>,
-    /// C# `_cachedProbeActionsJson` / `_cachedProbeActions` (W8-10d, `validate.rs`).
+    /// C# `_cachedProbeActionsJson` / `_cachedProbeActions` (`validate.rs`).
     pub(super) cached_probe_actions_json: Option<String>,
     pub(super) cached_probe_actions: Vec<ReviewAction>,
 }
@@ -257,11 +247,9 @@ impl SettingsPresenter {
 
     // ---- Load ----
 
-    /// C# `LoadFields()`: a fresh `SettingsFormState::default()`, every row of `settings_field_map::bindings()` loaded in table
-    /// order, then `ram_cache_percent = f64::from(clamp(settings.image_cache_ram_percent, min, max))` where `(min, max)` is
-    /// `ram_cache_range(state.preload_forward_text, state.preload_backward_text)` (so the slider range follows the TEXT the rows
-    /// just wrote). The working copy is NOT modified (the clamped value is not written back). `Math.Clamp(v, min, max)` order:
-    /// `v < min` gives `min`, then `v > max` gives `max`.
+    /// C# `LoadFields()`: a fresh `SettingsFormState::default()` with every row of `settings_field_map::bindings()` loaded in table order,
+    /// then `ram_cache_percent` = the working copy's `image_cache_ram_percent` clamped to `ram_cache_range(..)` of the TEXT the rows just wrote.
+    /// The working copy is NOT modified. `Math.Clamp` order: `v < min` gives `min`, then `v > max` gives `max`.
     pub fn load_fields(&self) -> SettingsFormState {
         let mut state = SettingsFormState::default();
         for binding in bindings() {
@@ -285,10 +273,8 @@ impl SettingsPresenter {
 
     // ---- RAM cache slider ----
 
-    /// C# `RamCacheRange(forwardText, backwardText)`: `forward = parse_or_fallback(forward_text, settings.preload_forward_count,
-    /// MIN_PRELOAD_FORWARD_COUNT, MAX_PRELOAD_COUNT)`, `backward` likewise with `MIN_PRELOAD_BACKWARD_COUNT`; the pair is a
-    /// `PreloadWindow::new(forward, backward)`; result `(ram_budget::minimum_cache_percent(self.physical_memory_bytes, window),
-    /// MAX_IMAGE_CACHE_RAM_PERCENT)`. Each box falls back on its own.
+    /// C# `RamCacheRange(forwardText, backwardText)`: the pair of preload counts (each box falls back on its own via `parse_or_fallback`) forms a
+    /// `PreloadWindow`; result `(ram_budget::minimum_cache_percent(physical_memory_bytes, window), MAX_IMAGE_CACHE_RAM_PERCENT)`.
     pub fn ram_cache_range(&self, forward_text: Option<&str>, backward_text: Option<&str>) -> (i32, i32) {
         let forward = parse_or_fallback(
             forward_text,
@@ -419,9 +405,8 @@ impl SettingsPresenter {
 
     /// C# `ApplyDefaults()`: resets the listed properties of the working copy to their built-in values (everything not listed
     /// keeps its value: language, actions, window and other settings the dialog has no "default" for) and returns `load_fields()`.
-    /// Reproduces the 65 assignments `s.X = ...` of C# lines 293 to 326 one by one, in order (counted with grep; `s.Shortcuts` is `ShortcutMappings::default()`). "new AppSettings().X" is
-    /// `AppSettings::new(&*self.settings_texts).x`; constants come from `pr_core::settings::{perf_options, app_settings}`;
-    /// `HiddenContextMenuItems = null` is `None`.
+    /// Reproduces the 65 assignments `s.X = ...` of C# lines 293 to 326 one by one, in order (`s.Shortcuts` is `ShortcutMappings::default()`);
+    /// `new AppSettings().X` is `AppSettings::new(&*self.settings_texts).x`; `HiddenContextMenuItems = null` is `None`.
     pub fn apply_defaults(&mut self) -> SettingsFormState {
         let texts = Arc::clone(&self.settings_texts);
         let d = AppSettings::new(&*texts);

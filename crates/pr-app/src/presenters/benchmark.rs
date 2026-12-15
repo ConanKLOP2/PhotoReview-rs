@@ -1,15 +1,6 @@
-//! Port of `PhotoReview.App.Shared/Presenters/BenchmarkPresenter.cs` (C# baseline `d92d6aae`, 416 lines): the Benchmark
-//! window's behaviour without a window (WP-35 G2a) -- profile list, Run / Quick check / Cancel, progress, the result grid (ranking,
-//! best marker), report saving and a close in the middle of a run -- plus the two helpers the same file holds: `BenchmarkReportStore`
-//! (lines 354 to 377) and the production `BenchmarkProfileSession` (lines 384 to 416). Contract: `contracts/W8-10i.md`.
-//!
-//! D-W8-2: the C# `RunAsync` is ONE async method with four awaits (scan, per-profile run, per-profile dispose, save). Rust has no
-//! futures: the run is a state machine on the UI thread. Each blocking part is a `Send` job the host runs on a worker; the job's
-//! outcome comes back to the UI thread (host: `UiScheduler::post`, FIFO) and is fed to the matching `on_*_finished`, which returns the
-//! next [`BenchmarkStep`]. Progress from the engine is posted as a [`BenchmarkProgressMessage`] and fed to `on_progress`.
-//! D-W8-1: `ObservableCollection<BenchmarkResultRow>` becomes a `Vec` plus `BenchmarkView::refresh_rows`.
-//! INV-9 style guard: progress is applied only while the run that produced it is the live one (`run_id`).
-//! Texts: `Localizer` + `NumberCulture` through the B1 [`FieldContext`]; no ambient `Tr`.
+//! Port of `PhotoReview.App.Shared/Presenters/BenchmarkPresenter.cs`: the Benchmark window's behaviour without a window, plus the helpers
+//! `BenchmarkReportStore` and `BenchmarkProfileSession`. The C# `RunAsync` is a state machine on the UI thread: each blocking part is a `Send` job
+//! the host runs on a worker; its outcome returns via `UiScheduler::post` to the matching `on_*_finished`. Progress is applied only while its run (`run_id`) is live.
 
 use std::any::Any;
 use std::fmt;
@@ -49,7 +40,7 @@ pub const DEFAULT_IMAGE_LIMIT: i32 = 64;
 /// C# `EnumerationCancellationCheckInterval`: entries between two cancellation polls of the folder scan.
 pub const ENUMERATION_CANCELLATION_CHECK_INTERVAL: usize = 256;
 /// Folder (below the temp directory) of the saved reports. The C# value is `PhotoReview-Benchmark-Reports`; the Rust window uses its
-/// own name so two apps never mix files (R0002, `Different` row; see the contract, O3).
+/// own name so two apps never mix files (R0002, `Different` row).
 pub const DEFAULT_REPORT_ROOT_NAME: &str = "PhotoReviewRs-Benchmark-Reports";
 
 /// C# `IBenchmarkView`. UI-thread object (no `Send`).
@@ -676,7 +667,7 @@ impl BenchmarkPresenter {
         view: &mut dyn BenchmarkView,
         ctx: &FieldContext<'_>,
     ) {
-        // INV-9: only the live run's progress counts (`is_running` alone passes a finished run's message, the id alone a reused flag).
+        // Only the live run's progress counts (`is_running` alone passes a finished run's message, the id alone a reused flag).
         if !self.is_running || message.run_id != self.run_id {
             return;
         }
@@ -927,7 +918,7 @@ pub struct BenchmarkSessionDeps {
     /// `BenchmarkExecutorOptions::physical_memory_bytes`.
     pub physical_memory_bytes: i64,
     /// `BenchmarkExecutorOptions::memory_probe`: the host passes `pr_platform_win::memory_probe::WindowsMemoryProbe` (this crate cannot name
-    /// it, D-W8B1-1); `None` = fail closed.
+    /// it); `None` = fail closed.
     pub memory_probe: Option<Arc<dyn MemoryProbe>>,
     /// `BenchmarkExecutorOptions::scratch_parent`: where the per-session scratch directory is created; `None` = `<temp>/PhotoReviewBench`
     /// (production). A test passes a `TempRoot` so `dispose` is observable.

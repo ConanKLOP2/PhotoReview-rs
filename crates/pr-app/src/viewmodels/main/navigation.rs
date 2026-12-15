@@ -1,8 +1,8 @@
-//! Port of `PhotoReview.App.Shared/ViewModels/MainViewModel.cs` lines 327 to 564 (baseline `d92d6aae`): `ToggleCaptureGroupMemberAsync`,
+//! Port of `PhotoReview.App.Shared/ViewModels/MainViewModel.cs` lines 327 to 564: `ToggleCaptureGroupMemberAsync`,
 //! `ToggleCompare`, `OpenFolderAsync` / `OpenFolderCoreAsync`, `FolderOwnership`, `OnFolderShown`, `OpenPathAsync`, `NextAsync`,
-//! `PreviousAsync`, `FirstAsync`, `LastAsync`, `SkipAsync`, `NavigateSiblingFolderAsync` (contract `contracts/W8-08b.md`).
+//! `PreviousAsync`, `FirstAsync`, `LastAsync`, `SkipAsync`, `NavigateSiblingFolderAsync`.
 //!
-//! D-W8-2: every C# `async Task` here becomes a synchronous method that returns the [`ChangeSet`] of its synchronous part. What C#
+//! Every C# `async Task` here becomes a synchronous method that returns the [`ChangeSet`] of its synchronous part. What C#
 //! `await`ed comes back as a [`MainEvent`] applied by [`MainViewModel::pump`](super::state::MainViewModel::pump):
 //! - `await WaitForPendingExplorerOrderAsync()` becomes a parked `Deferred` command, resumed in submission order when the folder
 //!   coordinator reports `order_gate_released` (INV-9);
@@ -355,7 +355,7 @@ impl MainViewModel {
             self.newest_loaded_open = self.newest_loaded_open.max(number);
         }
         self.event_status = EventStatus::default();
-        self.folder_open_error.clear(); // UI finding #45: the sticky failure ends when the next open starts
+        self.folder_open_error.clear(); // The sticky failure ends when the next open starts
         // feat/image-crossfade: the new folder's first image must never fade in from whatever the previous folder left on screen.
         self.presenter.reset_file_identity();
         // The coordinator supersedes the active load inside `load`: no `Finished` ever arrives for it, so its open ends here.
@@ -542,7 +542,7 @@ impl MainViewModel {
     }
 
     /// C# `OnFolderShown(folder)` (line 448): `shown_folder = folder`, `ownership.on_folder_shown(folder)`. Called by the replay of
-    /// `on_catalog_ready` / `on_empty` / `on_empty_with_subfolders` (W8-08e).
+    /// `on_catalog_ready` / `on_empty` / `on_empty_with_subfolders`.
     pub(super) fn on_folder_shown(&mut self, folder: &str) {
         self.shown_folder = Some(folder.to_owned());
         if let Some(ownership) = &self.folder_ownership {
@@ -633,11 +633,11 @@ impl MainViewModel {
         self.present_request(PresentRequest::new(target))
     }
 
-    /// Rust-only (UI finding 39): navigation clears the event status line (C# `_statusText = string.Empty`), but while a duplicate check
+    /// Rust-only (C# has none): navigation clears the event status line (C# `_statusText = string.Empty`), but while a duplicate check
     /// is hashing the line is its "Checking for duplicates... press Esc to cancel." hint, the only sign that hashing continues and
     /// that Esc cancels it, so the hint is kept instead of being replaced by the position text.
     fn clear_event_status_keep_duplicate_hint(&mut self) {
-        // UI finding 101: the user's own navigation is what dismisses the "journal not saved" warning.
+        // The user's own navigation is what dismisses the "journal not saved" warning.
         self.journal_warning = false;
         self.open_notice = None; // and a forward / refusal message: a load that is still running does not bring it back
         if self.duplicate_controller.is_hashing() {
@@ -650,7 +650,7 @@ impl MainViewModel {
 
     /// C# `SkipAsync()` (line 538). Parks while the Explorer order is pending. No-op unless `0 <= current < count`.
     /// `clock.next_interaction()`; with a session: the current path is appended to `session.skipped` unless already present
-    /// (OrdinalIgnoreCase, R2-F-10), `session.updated_utc = now (Utc)`, `persist_session()`; then `next` semantics (index
+    /// (OrdinalIgnoreCase), `session.updated_utc = now (Utc)`, `persist_session()`; then `next` semantics (index
     /// `min(current + 1, count - 1)`, event status cleared, `present`).
     pub fn skip(&mut self) -> ChangeSet {
         if self.park_if_order_pending(Deferred::Skip) {
@@ -670,7 +670,7 @@ impl MainViewModel {
         self.clock.next_interaction();
         let current_path = self.catalog.path_at(index).to_owned();
         if let Some(session) = self.current_session.as_mut() {
-            // R2-F-10: no duplicates -- skipping the same image again must not grow the persisted session file.
+            // No duplicates -- skipping the same image again must not grow the persisted session file.
             if !session
                 .skipped
                 .iter()

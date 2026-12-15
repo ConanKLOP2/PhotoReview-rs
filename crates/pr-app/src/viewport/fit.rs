@@ -1,11 +1,11 @@
 //! Port of `PhotoReview.App.Shared/Coordinators/FitViewController.cs` (46 lines), `Coordinators/IFitSurface.cs` (32 lines),
 //! `ViewModels/ViewRefreshOutcome.cs` (10 lines), and the `ZoomDetailRefreshResult` enum of `Coordinators/ZoomDetailLoader.cs`
-//! (lines 294 to 310, moved here as its type owner, contract decision D-01d-2).
-//! `ViewerStretchMode` is NOT defined here: it lives in `viewport::types` (W8-01a), see D-01d-3.
+//! (lines 294 to 310, moved here as its type owner).
+//! `ViewerStretchMode` is NOT defined here: it lives in `viewport::types`.
 //!
-//! Async becomes a continuation (D-W8-2): `apply_fit_start` runs the C# code up to the render-priority yield and returns
-//! `FitStep::AwaitRender(continuation)`. The shell posts `apply_fit_resume` to the UI dispatcher at Render priority (13d) and
-//! passes the continuation back. No async runtime, no `Rc<RefCell>`, no controller field (D-01d-5).
+//! Async becomes a continuation: `apply_fit_start` runs the C# code up to the render-priority yield and returns
+//! `FitStep::AwaitRender(continuation)`. The shell posts `apply_fit_resume` to the UI dispatcher at Render priority and
+//! passes the continuation back. No async runtime, no `Rc<RefCell>`, no controller field.
 use crate::viewport::types::ViewportSnapshot;
 
 /// C# `ZoomDetailRefreshResult` (ZoomDetailLoader.cs:294). Discriminants equal the C# enum values.
@@ -50,14 +50,14 @@ pub trait FitSurface {
 }
 
 /// The part of C# `ViewerState` that Fit drives (`ResetFit(width, height)`). Implemented by `viewmodels::viewer_state`
-/// (W8-06a, which depends on this unit, so this trait avoids a dependency cycle, D-01d-1).
+/// (this trait avoids a dependency cycle).
 pub trait FitViewer {
     /// C# `ViewerState.ResetFit(viewportWidth, viewportHeight)`.
     fn reset_fit(&mut self, viewport_width: f64, viewport_height: f64);
 }
 
-/// The shared viewport-operation counter (C# `Input/ViewportOperationVersion`, AR13). Implemented by
-/// `input::primitives` (W8-05a). Zoom-at-point and Fit share one instance, owned by the shell.
+/// The shared viewport-operation counter (C# `Input/ViewportOperationVersion`). Implemented by
+/// `input::primitives`. Zoom-at-point and Fit share one instance, owned by the shell.
 pub trait OperationVersion {
     /// C# `Next()`: starts an operation that supersedes any pending one, returns its version (`++Current`).
     fn next(&mut self) -> u64;
@@ -66,7 +66,7 @@ pub trait OperationVersion {
 }
 
 /// C# `ViewportConvergence.IsStableViewport(before, after)`. The caller passes
-/// `misc::viewport_convergence::is_stable_viewport` (W8-04e); the argument order is (last, current) (D-01d-4).
+/// `misc::viewport_convergence::is_stable_viewport`; the argument order is (last, current).
 pub type StabilityRule = fn(&ViewportSnapshot, &ViewportSnapshot) -> bool;
 
 /// What the shell does next after a Fit step.
@@ -155,7 +155,7 @@ pub fn apply_fit_resume(
     versions: &mut dyn OperationVersion,
     stable: StabilityRule,
 ) -> FitStep {
-    // No version or loaded check before the capture: C# captures even when superseded (D-01d-5).
+    // No version or loaded check before the capture: C# captures even when superseded.
     let FitContinuation { version, pass, last } = continuation;
     let current = surface.capture();
     if let Some(previous) = last {
