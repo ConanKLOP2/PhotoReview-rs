@@ -13,7 +13,7 @@ in a small PR to `master` before a machine starts a new batch. A machine never w
 
 | Machine | Batch / units | Integration branch | Pipeline tag |
 |---|---|---|---|
-| A | All active work (no batch in progress; machine B stopped 2026-10-29, returns only via a new row here plus fresh claims). History: Wave 8 B5/B6, Wave 9 E1..E9 and R1..R11, W10-N1 are merged | `claude/*`, `codex/*` PR branches | manual |
+| A | All active work (no batch in progress; another machine returns only via a new row here plus fresh claims) | `claude/*`, `codex/*` PR branches | manual |
 
 Rules: one pipeline tag per machine; the tag name is the integration branch name (`integration/<tag>`); never run a pipeline with a tag that another
 machine owns. Hand-over of a unit = the owner releases the claim (section 3) and the table row is changed.
@@ -32,18 +32,8 @@ bash tools/autopilot/claim.sh gc --stale                            # the same, 
   Units claimed by hand (Claude lanes, workflows, manual fixes) must be claimed with the same command BEFORE the first edit, released when the
   PR is merged or abandoned.
 - Release only your own claims. `--force` on another machine's claim only after you asked that machine (or the human) and got an answer.
-- **A failed unit keeps its claim (P-88 option A, owner decision 2026-11-03).** The pipeline never calls `claim.sh release`: when a unit ends `failed`
-  the machine keeps the claim on purpose, so another machine does not port the same unit while the `needs-claude` note is unread or being triaged (the
-  other machine gets exit 1 and marks the unit `skipped (claimed by <machine>)`). After the triage, a person (or the Claude session) must give the unit
-  back by hand if nobody will retry it at once: `bash tools/autopilot/claim.sh release <unit>` (from the machine that holds it; `--force` only after
-  asking that machine). A unit that nobody releases stays locked until `claim.sh gc` finds it finished on master or `claim.sh gc --stale` drops it
-  after 14 days. `tools/dev/janitor.sh` releases only claims of this machine whose unit is already on origin/master.
-- **`claim.sh gc` (P-89 option A, owner decision 2026-11-03).** `gc` is run only by a person (no script calls it) and frees a claim only when
-  a commit SUBJECT on `origin/master` is `feat(<id>): ...` (the id may be one of several in the scope, `feat(A,<id>):`), `Merge <id> ...` or
-  `Complete <id> ...`; the same scope rule `codex-lib.py extsat` uses (FIX-G16B M3). An id that is only mentioned in a subject or a commit body, a `test(...)`
-  subject, or a subject that says `partial`, `wip` or `red tests` never frees a claim. Age alone frees nothing: a unit that runs longer than 14 days keeps
-  its claim. `gc --stale` additionally drops claims older than 14 days; use it for a crashed or abandoned machine, after checking `claim.sh list`.
-  Never run `gc` against the real origin to test it: `tools/autopilot/test/claim-selftest.sh` covers it with a throw-away bare origin.
+- **A failed unit keeps its claim (P-88 option A).** The pipeline never calls `claim.sh release`: a unit that ends `failed` stays claimed so another machine does not port it while the `needs-claude` note is unread (the other machine gets exit 1 and marks it `skipped (claimed by <machine>)`). After triage a person must release it by hand if nobody will retry it at once (`--force` only after asking the holder). An unreleased claim stays until `claim.sh gc` or `gc --stale` drops it. `tools/dev/janitor.sh` releases only claims of this machine whose unit is already on origin/master.
+- **`claim.sh gc` (P-89 option A).** Run only by a person. It frees a claim only when a commit SUBJECT on `origin/master` is `feat(<id>): ...` (the id may be one of several in the scope, `feat(A,<id>):`), `Merge <id> ...` or `Complete <id> ...`. An id only mentioned in a subject or body, a `test(...)` subject, or a subject saying `partial`, `wip` or `red tests` never frees a claim; age alone frees nothing. `gc --stale` also drops claims older than 14 days (crashed machine; check `claim.sh list` first). Never run `gc` against the real origin to test it: `tools/autopilot/test/claim-selftest.sh` uses a throw-away bare origin.
 
 ## 4. Branches and PRs
 - Worktrees and `wu/<unit>` branches are local; push only the integration branch, `claude/<topic>` lane branches and PR branches.
@@ -57,7 +47,7 @@ bash tools/autopilot/claim.sh gc --stale                            # the same, 
 
 ## 5. Shared files (conflicts are expected, keep them small)
 - `docs/PARITY.md`: edit only the rows of your own units. `contracts/README.md`: only append to your batch section.
-- `task_on_progress.md`: one line per unit (status, PR number); details belong in the PR body and `docs/PARITY.md`; new sections only for decisions or incidents; old sections go verbatim to `docs/archive/`.
+- `task_on_progress.md`: one line per unit (status, PR number); details belong in the PR body and `docs/PARITY.md`; new sections only for decisions or incidents.
 - `Cargo.lock` / `Cargo.toml`: ask the human before touching dependencies; if both machines need one, the machine that merges first wins and the
   other merges master.
 - On a merge conflict in a shared file merge `origin/master` in, keep BOTH sides, run the gate again.

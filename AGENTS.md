@@ -36,9 +36,7 @@ the C# code at the baseline in [`docs/SYNC-LEDGER.md`](docs/SYNC-LEDGER.md) deci
 
 - `task_on_progress.md` at the root: read at start, update after substantial changes and before handoff (date, state,
   next steps, test results; never unverified claims). Update when a documented PR is merged/closed.
-- The file is kept short (about 7 KB on 2026-10-26, target under 10 KB; history lives verbatim in `docs/archive/`): read it whole at the start.
-  If it ever grows long again, read only its "How to resume" section and the newest status section (find them with `Grep` on `^## `).
-  This refines the "read at start" rule above and the line in `CLAUDE.md`.
+- Keep the file short (target under 10 KB) and read it whole at the start. If it grows long, read only its "How to resume" section and the newest status section (`Grep` on `^## `).
 
 ## Coding conventions
 
@@ -72,9 +70,9 @@ Applies to every change of a window, dialog, overlay or menu, and to every UI re
 5. **Render and look.** Before a visual change is reported as done, someone opens an image or the live window. If nobody could, write "not visually verified" (in a Vietnamese PR body: "chưa kiểm chứng bằng mắt") in the PR body and `task_on_progress.md`.
 6. **Say what was not checked.** A UI PR body or review report lists the scenes, sizes, scales, modes and languages that were not checked.
 
-Native window tests are `#[ignore]`d and `ci.yml` does not run them; `.github/workflows/native-nightly.yml` runs the binaries it lists (not a required check). Keep GUI tests to a minimum (owner 2026-12-09: costly, little value): test logic at view-model level, do not add window, screenshot or whole-shell binaries, and do not add them to the nightly list; since 2026-12-09 the nightly runs only file-system, WIC, pipe-security and data-safety binaries.
+Native window tests are `#[ignore]`d and `ci.yml` does not run them; `.github/workflows/native-nightly.yml` runs the binaries it lists (not a required check). Keep GUI tests to a minimum (costly, little value): test logic at view-model level, do not add window, screenshot or whole-shell binaries, and do not add them to the nightly list; the nightly runs only file-system, WIC, pipe-security and data-safety binaries.
 
-Not met on 2026-12-05 (do not claim otherwise): no shared size x scale x language matrix over all dialogs and overlays (the per-surface language x scale loops stop at 150 %); no test of the main window or toolbar at 320x240; Compare and full screen have only hidden-window or offscreen tests, no whole-shell or shown-window smoke test; no test writes screenshots; many native UI test binaries are not in the nightly.
+Not met (do not claim otherwise): no shared size x scale x language matrix over all dialogs and overlays; no test of the main window or toolbar at 320x240; Compare and full screen have no whole-shell or shown-window smoke test; no test writes screenshots.
 
 ## Git
 
@@ -87,8 +85,8 @@ Not met on 2026-12-05 (do not claim otherwise): no shared size x scale x languag
 
 ### Deleting what you created
 
-- `.claude/settings.json` lets `git branch -D`, `git worktree remove`, `git worktree prune`, `git push origin --delete` and `rm -rf target-*` run without a prompt. That removes the prompt, not the care: it is no licence to delete anything you did not create.
-- Remove a merged PR with `bash tools/dev/post-merge.sh <PR>` (dry-run, then `--apply`): it checks that the content is in `origin/master`, then removes that PR's worktree (no `--force`), local branch and remote branch. `git branch -D` is needed because a squash-merged head is not an ancestor of master; use it only for your own branch and only after that check. `janitor.sh` (dry-run first) is for a broad inventory; its `--apply` forces removals itself after its own checks, which is the tool's job, not yours.
+- `.claude/settings.json` lets `git branch -D`, `git worktree remove`, `git worktree prune`, `git push origin --delete` and `rm -rf target-*` run without a prompt: that is no licence to delete anything you did not create.
+- Remove a merged PR with `bash tools/dev/post-merge.sh <PR>` (dry-run, then `--apply`): it checks that the content is in `origin/master`, then removes that PR's worktree (no `--force`), local branch and remote branch. Use `git branch -D` only for your own branch and only after that check. `janitor.sh` (dry-run first) is for a broad inventory; its `--apply` forces removals itself, which is the tool's job, not yours.
 - "Never delete worktrees by hand" means: no `rm -rf` or `Remove-Item` on a worktree folder, no `git worktree remove --force`, no `git clean`. A plain `git worktree remove <path>` of your own clean, merged worktree is allowed when the tool cannot run.
 - `rm -rf target-*` only for the `target-*` dirs of your own unit, and only when no process uses them. Never delete a worktree, target dir or branch that another agent or session may use: list what you are unsure of instead of deleting it.
 - Leave the worktree before removing it (do not keep it as the working directory): Windows refuses to delete the folder of a current directory ("Permission denied"). Run the tool from another checkout.
@@ -106,7 +104,7 @@ Not met on 2026-12-05 (do not claim otherwise): no shared size x scale x languag
 - Git Bash can rewrite arguments that look like paths (`/switch`, `ref:path`, backslashes). When a path comes out mangled, set `MSYS_NO_PATHCONV=1`, use `git grep <pattern> <ref>`, or pass Windows paths as PowerShell raw strings.
 - `cargo fmt -p <crate>` can fail with "os error 206" (path too long) in a deep worktree: check one file with `rustfmt --edition 2024 --check <file>` and let CI format per package.
 - Bound every command with a timeout and run long ones in the background; run the tests of the touched area first and the whole workspace once before the PR; after the same failure twice, change the approach.
-- A dev machine is shared with other sessions and a CI runner: start from two heavy builds (a workspace build or test, a mutation run) at once and re-size with "Sizing parallel agents", up or down; stop only processes you started.
+- A dev machine is shared with other sessions and a CI runner: start from two heavy builds at once and re-size with "Sizing parallel agents"; stop only processes you started.
 
 ## Codex lanes (optional, no routing rule)
 
@@ -159,7 +157,6 @@ the state of `tools/autopilot/state/` local.
 
 - Build with `CARGO_PROFILE_DEV_DEBUG=line-tables-only` and `CARGO_INCREMENTAL=0` in agent worktrees; one
   `CARGO_TARGET_DIR` per worktree, deleted as soon as that unit's verdict is in. No fixed cap on live target dirs (P-29).
-- After a PR merges: remove its worktrees, branches and `target-wave-*` dirs.
 
 ## Model cap (P-34)
 Agents and subagents use Sonnet 5.5 at medium effort or lower (Haiku for mechanical work). Never use Opus or another heavier model without asking the user first. Mutation testing in verify steps is time-boxed (about 15 minutes, only the unit's owned files).
@@ -171,7 +168,7 @@ The full text (costs, flags, the native-flags trap) is in [`docs/MUTATION-AND-SI
 - Only on pure branching logic (policies, counters, geometry, state machines, parsers), only on the risky functions (`-F '<regex>'` or `--in-diff`), never on a whole large file or on native/FFI glue; after the port is merged, not while many agents build.
 - Always `-j 1` with its own `CARGO_TARGET_DIR` (outside the worktree, except the pipeline driver, see "Codex lanes"), at most three mutation processes at a time, `MUT_JOBS=1` for any pipeline run used as evidence; about 15 minutes per unit (red tier 30). The PR states `tested / total, caught, missed, unviable, timeouts` and which mutants were not run; a partial run is never called a full verdict; a survivor is killed by a test or explained.
 - `cargo-mutants` skips `#[ignore]` tests: use `tools/dev/mutants.sh --native` (libtest flags need the cargo separator, see the doc); self-check: the unmutated test command must show `running N tests`, N > 0. Not mutated: `pr-platform-win` `wic/interop.rs` and `recycle_bin*.rs` ([ADR](docs/adr/ADR-D-2026-11-10-mutation-gate-exclusions.md)).
-- Never kill what is not yours: no `Stop-Process` on `cargo`, `rustc` or `cargo-mutants`, no `cargo clean` or deleting a target dir that another agent or process uses. Stop only process ids you started.
+- Never kill what is not yours: no `Stop-Process` on `cargo`, `rustc` or `cargo-mutants`, no `cargo clean` or deleting a target dir another agent uses.
 - Tests use no hard-coded repo-relative or build-directory paths (`pr_test_support::TempRoot`); helper files under `tests/common/` are named `<unit>_fixture.rs`.
 - Before a PR, after merging `master`: `cargo clippy -p <crate> --all-targets --locked -- -D warnings`, `cargo fmt -p <crate> --check`, `git grep -n -I '^<<<<<<<'`, and check that your PARITY rows survived the merge (row by row, never take one side of the file).
 - The more agents build at once, the lower each one's `CARGO_BUILD_JOBS`; run long commands in the background.
