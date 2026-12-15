@@ -1,4 +1,4 @@
-//! Tests for W4-16a: the native block lifetime of `PixelBuffer` (C# `PixelBufferLifetimeTests`, `[Collection("GlobalState")]`),
+//! Tests for the native block lifetime of `PixelBuffer` (C# `PixelBufferLifetimeTests`, `[Collection("GlobalState")]`),
 //! observed through `NativePixelMemory::live_count`. The counter is process-wide, so this is its own integration test
 //! binary (its own process) and every test takes `SERIAL` before it reads the counter.
 //!

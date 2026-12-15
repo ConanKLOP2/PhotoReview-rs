@@ -1,4 +1,4 @@
-//! Tests for W5-08 (`readers/rw2.rs`): `Rw2ContainerReader` (C# baseline d92d6aae, `Tiff/Rw2ContainerReader.cs`).
+//! Tests for `readers/rw2.rs`: `Rw2ContainerReader` (C# baseline d92d6aae, `Tiff/Rw2ContainerReader.cs`).
 //!
 //! Ported from `Raw/Tiff/TiffFamilyReaderTests.cs` (`Rw2Reader_Synthetic_CanReadPreview`), `Raw/Tiff/TiffReaderRegressionTests.cs`
 //! (the RW2 section and the `.rw2` row of `Readers_ArrayEntryCountAboveInt32Max_DoNotThrowUnexpectedExceptions`),
@@ -815,7 +815,7 @@ fn golden_rw2_container_matches_csharp_for_every_case() {
     );
 }
 
-// ---------------------------------------------------------------- pure helpers: one test per boundary (contract mutation list)
+// ---------------------------------------------------------------- pure helpers: one test per boundary
 
 // C#: the extent rule of Rw2ContainerReader.Read (width from 4..7 borders, height from the same pattern), equal/reversed/off-by-one
 // borders, `i32::MAX`, negative start, zero and over-range size tags.
@@ -1173,7 +1173,7 @@ fn fuzz_rw2_container_reader_robust() {
 }
 
 // C#: BinaryReaderFuzzTests.Fuzz_RawContainerReaders_FailOnlyCleanly, the RW2 target (index 6 => rng seed 4406; seed
-// BuildRw2(Jpeg(64, 48), 6); `Mutants` default 1 500 random cases). Reader part only: RawExif / PreviewSelector are W5-11b/c.
+// BuildRw2(Jpeg(64, 48), 6); `Mutants` default 1 500 random cases). Reader part only: RawExif / PreviewSelector are tested elsewhere.
 #[test]
 fn fuzz_rw2_container_reader_fails_only_cleanly() {
     let seed = build_rw2(&create_minimal_jpeg(64, 48), Some(6));

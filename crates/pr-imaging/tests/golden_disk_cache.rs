@@ -1,9 +1,9 @@
-//! Golden tests of W4-09 `cache::disk_store`. Each case of `tests/golden/disk-cache-*.json` and
+//! Golden tests of `cache::disk_store`. Each case of `tests/golden/disk-cache-*.json` and
 //! `cache-entry-failure.json` (C# oracle output at d92d6aae) is replayed against the Rust store. The file-system
 //! goldens run on a real temp folder per case (`#[cfg(windows)]`: locks, Read-only and creation times are Windows
 //! behaviour) and are NOT ignored.
 //!
-//! Comparison rules (contract "Rust golden test notes"): `<ROOT>` in logged messages stands for the case folder;
+//! Comparison rules: `<ROOT>` in logged messages stands for the case folder;
 //! a golden exception class maps to an `io::ErrorKind` class (`IOException` = any `io::Error` but
 //! `PermissionDenied`, `UnauthorizedAccessException` = `PermissionDenied`, `ArgumentException` = `InvalidInput`);
 //! survivors are the regular files directly in the store folder, sorted ordinally.
@@ -238,7 +238,7 @@ fn normalize(message: &str) -> String {
     }
 }
 
-/// Golden exception class against an `io::ErrorKind` (contract "Rust golden test notes").
+/// Golden exception class against an `io::ErrorKind`.
 fn class_matches(expected: &str, kind: Option<io::ErrorKind>) -> bool {
     match expected {
         "IOException" => kind.is_some_and(|k| k != io::ErrorKind::PermissionDenied),
@@ -600,7 +600,7 @@ fn disk_cache_delete_golden_matches_csharp() {
 
 // ---- cache-entry-failure -----------------------------------------------------------------------------------------
 
-/// The `DecodeError` variant each C# exception type maps to (contract semantics note 9; the golden is keyed by the
+/// The `DecodeError` variant each C# exception type maps to (the golden is keyed by the
 /// C# type name). An unknown type panics, so a new golden row must be mapped on purpose.
 fn decode_error_for(type_name: &str) -> DecodeError {
     let msg = type_name.to_owned();

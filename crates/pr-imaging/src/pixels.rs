@@ -1,18 +1,10 @@
-//! Port of `PhotoReview.Imaging/Pixels/PixelBuffer.cs` and `Pixels/PixelOps.cs` (C# baseline d92d6aae):
-//! [`PixelBuffer`] (4 bytes per pixel, native, 64-byte aligned, uninitialised after allocation, unique `id`) and the
-//! managed pixel operations in this module ([`apply_orientation`], [`has_alpha`], [`is_fully_opaque`]).
+//! Port of `PhotoReview.Imaging/Pixels/PixelBuffer.cs` and `Pixels/PixelOps.cs`: [`PixelBuffer`] (4 bytes per pixel,
+//! 64-byte aligned, uninitialised after allocation, unique `id`) and the pixel operations ([`apply_orientation`],
+//! [`has_alpha`], [`is_fully_opaque`]). PARITY: I-18, D-06, INV-1.
 //!
-//! Ownership model (replaces `IDisposable`): a `PixelBuffer` has exactly one owner and frees its memory on `Drop`.
-//! Sharing is `Arc<PixelBuffer>` (read-only), which is how W4-01b/W4-01c carry it. The C# `Dispose()` stays as
-//! [`PixelBuffer::dispose`] (early release, idempotent) because C# callers and tests observe `IsDisposed` and
-//! `ObjectDisposedException`; every accessor of a disposed buffer returns [`PixelBufferError::Disposed`].
-//!
-//! Allocation and freeing live in `NativePixelMemory` (W4-16b, `pr_imaging::pixel_memory`), which hands out only a raw
-//! pointer. The only `unsafe` of this file are the two slice views over that block (`block_slice`, `block_slice_mut`),
-//! each with one SAFETY comment; they are the single place where a `&[u8]` is made from the block.
-//!
-//! PARITY: I-18 (orientation baked into pixels; this is the pixel loop), D-06 (the alpha flag of the preview cache
-//! header is `has_alpha`), INV-1 (the `id` is part of the GPU cache key).
+//! A `PixelBuffer` has one owner and frees its memory on `Drop`; sharing is `Arc<PixelBuffer>`. C# `Dispose()` stays as
+//! [`PixelBuffer::dispose`] (idempotent early release); every accessor of a disposed buffer returns
+//! [`PixelBufferError::Disposed`]. The only `unsafe` here are the two slice views `block_slice` / `block_slice_mut`.
 
 use std::fmt;
 use std::sync::atomic::{AtomicI64, Ordering};

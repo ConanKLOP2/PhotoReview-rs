@@ -1,11 +1,11 @@
-//! Tests for W4-06b: port of `PhotoReview.Imaging/Preload/PreloadBusyBackoff.cs` and `Preload/PreviewSizeSampler.cs`
-//! (C# baseline d92d6aae, PARITY I-11 "Busy back-off: 3 passes, at most 5 retries").
+//! Port of `PhotoReview.Imaging/Preload/PreloadBusyBackoff.cs` and `Preload/PreviewSizeSampler.cs`
+//! (C# baseline d92d6aae; busy back-off: 3 passes, at most 5 retries).
 //!
 //! The C# test each one ports is
 //! named in its `// C#:` comment. Golden-driven tests replay `tests/golden-inputs/<name>.json` (the op scripts) against
 //! `tests/golden/<name>.json` (the C# results, written by `tools/oracle-cs`).
 //!
-//! Not ported here: `PreloadDecoderBusyTests` (three tests through `PreloadScheduler`, W4-15).
+//! Not ported here: `PreloadDecoderBusyTests` (three tests through `PreloadScheduler`).
 
 use std::thread;
 

@@ -1,10 +1,6 @@
-//! Pure rules of `PhotoReview.Imaging/Preload/PreloadScheduler.cs` (C# baseline d92d6aae): constants, the diagnostic
-//! worker override parser, the preload-window test, the "still wanted" test, the worker limit while the viewer
-//! decodes, the memory re-check back-off, the cached headroom probe, the resume verdict, the outcome of one preload
-//! and the exact log texts. Contract: `contracts/W4-15a.md`. PARITY I-11.
-//!
-//! No threads, no clock, no globals: every input is a parameter, so the run loop (`queue.rs`) and the scheduler shell
-//! (W4-15b) share one definition and the golden `preload-policy` pins it against .NET.
+//! Pure rules of `PhotoReview.Imaging/Preload/PreloadScheduler.cs`: constants, worker override parser, preload-window and
+//! "still wanted" tests, viewer-busy worker limit, memory re-check back-off, resume verdict, preload outcome and the
+//! exact log texts. PARITY I-11. No threads, no clock, no globals; pinned against .NET by the golden `preload-policy`.
 
 use std::time::Duration;
 
@@ -21,7 +17,7 @@ use super::target::PreloadTarget;
 /// before it stops adding images beyond the window. Compared INCLUSIVELY (`>=`).
 pub const WHOLE_FOLDER_CACHE_FILL_LIMIT: f64 = 0.9;
 
-/// C# `SlowLinkDecodeMsThreshold = 200`: a decode EWMA strictly ABOVE this (ms) is a slow link (Q-R29 C-2).
+/// C# `SlowLinkDecodeMsThreshold = 200`: a decode EWMA strictly ABOVE this (ms) is a slow link.
 pub const SLOW_LINK_DECODE_MS_THRESHOLD: f64 = 200.0;
 
 /// C# `SlowLinkViewerBusyWorkerLimit = 1` (never 0: the run loop needs `running < limit` reachable from 0).
@@ -70,7 +66,7 @@ impl Shape {
 }
 
 /// What one preload item ended as (C# private enum `PreloadOutcome`). The worker's other ending, "the lifetime was
-/// cancelled" (C# a cancelled task), is not an outcome: W4-15b models it separately.
+/// cancelled" (C# a cancelled task), is not an outcome: the worker layer models it separately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PreloadOutcome {
     /// The preview is in the RAM cache afterwards (decoded now, or already cached when the item got its slot).
@@ -366,7 +362,7 @@ pub fn format_preload_failed(path: &str) -> String {
     format!("Preload failed: {path}")
 }
 
-/// `Preload cancelled by another source: {path} ({message})` (Warn; RV-I14). `message` is the error's `Display`
+/// `Preload cancelled by another source: {path} ({message})` (Warn). `message` is the error's `Display`
 /// (`DecodeError::Canceled` => `"The operation was canceled."`, .NET's default `OperationCanceledException.Message`).
 pub fn format_foreign_cancel(path: &str, message: &str) -> String {
     format!("Preload cancelled by another source: {path} ({message})")

@@ -1,4 +1,4 @@
-//! MUT3 (2026-11-06) rule B proof for the one equivalent mutant of `pixels.rs` (W4-16a): `copy_transposed` line 468 col 75,
+//! Equivalence proof for one mutant of `pixels.rs` `copy_transposed`:
 //! `y as i64 * step_y` -> `y as i64 / step_y`.
 //!
 //! The mutant and the original can differ only if `y * step_y != y / step_y`. In `copy_transposed` `step_y` is one of the two constants of the

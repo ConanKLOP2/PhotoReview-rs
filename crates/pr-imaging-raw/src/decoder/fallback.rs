@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.Imaging.Raw/RawDecoder.cs` (C# baseline d92d6aae), W5-12b2 half: what happens when the chosen
+//! Port of `PhotoReview.Imaging.Raw/RawDecoder.cs` (C# baseline d92d6aae): what happens when the chosen
 //! embedded preview cannot be decoded, or the container has none.
 //!
 //! * [`RawDecoder::decode_preview_with_fallbacks`] (C# `DecodePreviewWithFallbacks`): the chosen preview, then up to
@@ -8,8 +8,8 @@
 //! * the failure classification ([`is_recoverable_preview_failure`], [`is_corrupt_data_failure`]) and the pure half of
 //!   the next-best rule ([`next_preview_candidates`]).
 //!
-//! Child module of `decoder` (W5-12b1): it reads the private fields of `RawDecoder` and calls `decode_preview`,
-//! `stat_file`, `localize_*`; W5-12b1 calls the two `pub(super)` entry points.
+//! Child module of `decoder`: it reads the private fields of `RawDecoder` and calls `decode_preview`,
+//! `stat_file`, `localize_*`; `decoder` calls the two `pub(super)` entry points.
 
 use std::sync::Arc;
 
@@ -93,7 +93,7 @@ pub fn is_corrupt_data_failure(error: &DecodeError) -> bool {
         }
 }
 
-/// C# `ex.InnerException is COMException inner ? inner.HResult : (none)`. W5 A8 / D59 stores the direct COM HRESULT on
+/// C# `ex.InnerException is COMException inner ? inner.HResult : (none)`. `DecodeError` stores the direct COM HRESULT on
 /// `DecodeError::NotSupported`; wrappers are transparent through `DecodeError::inner_hresult()`.
 fn inner_com_hresult(error: &DecodeError) -> Option<i32> {
     error.inner_hresult()
@@ -150,7 +150,7 @@ pub fn next_preview_candidates(
 }
 
 impl RawDecoder {
-    /// C# `DecodePreviewWithFallbacks` (contract, "Fallback chain"). Loop while a candidate exists and fewer than
+    /// C# `DecodePreviewWithFallbacks`. Loop while a candidate exists and fewer than
     /// [`MAX_PREVIEW_ATTEMPTS`] were tried: record its offset, `decode_preview`; success => `preview_bytes_read = read +
     /// failed bytes` (checked), `degraded_fallback = tried > 1`; a recoverable failure => keep the FIRST failure (by
     /// value) and whether the LAST one `is_not_supported()`, add `min(length, MAX_PREVIEW_BYTES)` to the failed bytes

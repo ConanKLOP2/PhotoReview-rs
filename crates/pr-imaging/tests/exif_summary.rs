@@ -371,7 +371,7 @@ fn malformed_decodes_to_null() {
     assert_eq!(codec::decode(&other_version), None, "version 99");
 }
 
-// ExifSummaryCodecGapTests (C# [Trait HotPath], RV-T53 codec part)
+// ExifSummaryCodecGapTests (C# [Trait HotPath])
 
 #[test]
 fn encode_text_whose_utf8_is_longer_than_255_bytes_cuts_mid_sequence_and_still_decodes_to_the_sanitised_text() {

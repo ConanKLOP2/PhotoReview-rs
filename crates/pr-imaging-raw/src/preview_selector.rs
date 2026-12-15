@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.Imaging.Raw/PreviewSelector.cs` (C# baseline d92d6aae, 355 lines): RAW-21 / ADR 0009 embedded
+//! Port of `PhotoReview.Imaging.Raw/PreviewSelector.cs` (C# baseline d92d6aae, 355 lines): embedded
 //! preview selection, the bounded JPEG marker walk that resolves unknown preview sizes (and the Adobe RGB marker), and the
 //! strict EXIF Interoperability check.
 //!

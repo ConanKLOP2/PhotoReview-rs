@@ -1,10 +1,8 @@
-//! Port of `PhotoReview.Imaging/Preload/NavigationPace.cs` (C# baseline d92d6aae).
+//! Port of `PhotoReview.Imaging/Preload/NavigationPace.cs`.
 //!
-//! Tracks the travel direction and an EWMA of the interval between single-step navigations, so preload can
-//! prioritise the side the user heads to and, during a key-held burst, start decodes far enough ahead. Thread-safe:
-//! every member takes one short lock. The clock is injected as a monotonic tick source (C# `Func<long>` over
-//! `Stopwatch.GetTimestamp`); the Rust tick is 100 ns ([`TICKS_PER_SECOND`], the value of `Stopwatch.Frequency` on
-//! Windows), so the arithmetic matches C# bit for bit.
+//! Tracks the travel direction and an EWMA of the interval between single-step navigations, so preload favours the side
+//! the user heads to and starts decodes ahead during a key-held burst. Thread-safe (one short lock per member). The
+//! clock is an injected tick source of 100 ns ticks ([`TICKS_PER_SECOND`]), so the arithmetic matches C# bit for bit.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -90,7 +88,7 @@ impl NavigationPace {
         let now = (self.timestamp)();
         if state.last_index >= 0 {
             let delta = index - state.last_index;
-            // RV-I09: only a single step says which way the user travels. A jump (Home/End, a file action
+            // Only a single step says which way the user travels. A jump (Home/End, a file action
             // landing elsewhere) keeps the previous direction; after Home, Next is still the review default.
             if delta.abs() == 1 {
                 state.direction = delta;

@@ -1,6 +1,5 @@
-//! Port of `PhotoReview.Imaging/Caching/AtomicCacheFile.cs` (C# baseline d92d6aae): the shared "temp file, write,
-//! atomic rename" primitive behind the disk cache (`DiskCacheStore`, W4-09) and the preview cache file
-//! (`PreviewCacheFile`, W4-08b). Contract: `contracts/W4-08a.md`.
+//! Port of `PhotoReview.Imaging/Caching/AtomicCacheFile.cs`: the shared "temp file, write, atomic rename" primitive
+//! behind the disk cache (`DiskCacheStore`) and the preview cache file (`PreviewCacheFile`).
 //!
 //! This is a disposable cache write, not a durability-critical journal: NO write-through, NO fsync. The only
 //! guarantee is that a crash (or a cancelled/failed write) never leaves a half-written file at the cache path.
@@ -18,7 +17,7 @@ use pr_core::sync::{CancelToken, Canceled};
 pub const WRITE_BUFFER_SIZE: usize = 64 * 1024;
 
 /// Suffix of every temp file this module creates; matches `DiskCacheStore.TempFilePattern` (`*.tmp`), which is how
-/// leftovers of a crash are found and swept (W4-09).
+/// leftovers of a crash are found and swept.
 pub const TEMP_FILE_SUFFIX: &str = ".tmp";
 
 /// Why [`write_atomic`] did not publish the file. C# threw `OperationCanceledException` or the I/O / payload exception.
@@ -105,7 +104,7 @@ pub fn write_atomic_with_temp(
 pub trait CommitHold {}
 impl<T> CommitHold for T {}
 
-/// Rust-only commit gate (ST-IMAGING-INV M1 / G26): called right before the rename. `None` aborts the write as
+/// Rust-only commit gate: called right before the rename. `None` aborts the write as
 /// [`AtomicWriteError::Canceled`] (the temp file is deleted); `Some(hold)` keeps `hold` alive until the rename is done,
 /// so the check and the rename are atomic against whatever the hold locks.
 pub type CommitGate<'a> = &'a dyn Fn() -> Option<Box<dyn CommitHold + 'a>>;

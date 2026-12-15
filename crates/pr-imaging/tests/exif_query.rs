@@ -3,7 +3,7 @@
 //! golden replay of `tests/golden/exif-query.json` (its inputs are `tests/golden-inputs/exif-query.json`).
 //!
 //! The `AsInteger` / `AsRational` / `AsString` tests live in `src/exif_query.rs` (`mod tests`): those helpers are
-//! crate-private, except `as_integer` (amendment A3).
+//! crate-private, except `as_integer`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -265,7 +265,7 @@ fn read_empty_arrays_are_ignored_without_throwing() {
     assert_eq!(summary.f_number, None);
 }
 
-// Mutation kill (no C# twin): an empty string at ANY level of the date chain stops it (note 2), so the next level is
+// No C# twin: an empty string at ANY level of the date chain stops it (note 2), so the next level is
 // not used even though it holds a valid date.
 #[test]
 fn read_date_empty_string_at_any_level_stops_the_chain() {

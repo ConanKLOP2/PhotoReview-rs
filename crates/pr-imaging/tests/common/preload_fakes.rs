@@ -839,7 +839,7 @@ pub fn gated_ignoring_cancel(
 ///
 /// DIVERGENCE (test seam): C# fakes read `Started` synchronously because `PreloadOneAsync` enters the target's
 /// `PreloadAsync` on the dispatching thread before the loop examines the next candidate; Rust decodes on a pool thread
-/// (R0003), so a probe that must react to "a decode was started" reads this counter instead (same point of the loop).
+///, so a probe that must react to "a decode was started" reads this counter instead (same point of the loop).
 pub fn count_dispatches(scheduler: &PreloadScheduler, counter: &Arc<AtomicUsize>) {
     let counter = Arc::clone(counter);
     scheduler.set_dispatched_for_tests(Some(Arc::new(move |_path: &str| {

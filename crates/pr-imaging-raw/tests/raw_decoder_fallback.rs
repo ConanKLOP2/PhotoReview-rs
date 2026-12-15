@@ -1,4 +1,4 @@
-//! W5-12b2 fallback-chain integration goldens. Each case uses fake decoders, source reads, and container metadata so
+//! Fallback-chain integration goldens. Each case uses fake decoders, source reads, and container metadata so
 //! the production fallback decisions are exercised without native codecs or access to a user's files.
 
 use std::fs::{self, OpenOptions};

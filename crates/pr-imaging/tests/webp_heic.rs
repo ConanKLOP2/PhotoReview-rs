@@ -4,14 +4,14 @@
 //! Golden-driven: `tests/golden/webp-heic-routing.json` (oracle-cs `webp-heic-routing`), inputs in
 //! `tests/golden-inputs/webp-heic-routing.json`.
 //!
-//! Documented skips (not ported here, owned by the units named):
-//! - `WebpHeicNativeTests.cs` (real WIC codecs, `[Trait("Category","Native")]`): W4-11b/c. Its line 163 composes the router
-//!   over real decoders, which is the W4-11c composition.
-//! - `ServiceFactoriesTests.cs` line 182 `CreateSourcePrefetch`: App composition (W8); it only calls `will_refuse`.
-//! - `FormatRoutingDecoderTests` (RAW router): W5.
+//! Documented skips (not ported here):
+//! - `WebpHeicNativeTests.cs` (real WIC codecs, `[Trait("Category","Native")]`). Its line 163 composes the router
+//!   over real decoders.
+//! - `ServiceFactoriesTests.cs` line 182 `CreateSourcePrefetch`: App composition; it only calls `will_refuse`.
+//! - `FormatRoutingDecoderTests` (RAW router): not ported.
 //! - `Constructor_RejectsNullDependencies`: no Rust twin, `Arc` is non-null by type (see the comment at the end).
 //! - `InEnglish` / `InVietnamese` (C# `TestLocalization`): no Rust twin here. The `CatalogTexts` double renders the
-//!   `en.json` / `vi.json` templates; the real `Localizer`-backed `WebpHeicTexts` is the App wave (W8).
+//!   `en.json` / `vi.json` templates; the real `Localizer`-backed `WebpHeicTexts` is App composition.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};

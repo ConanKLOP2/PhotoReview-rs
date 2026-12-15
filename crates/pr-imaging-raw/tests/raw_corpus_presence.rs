@@ -1,4 +1,4 @@
-//! ST-TEST-HYGIENE F1: report (never fail) whether the RAW corpus is present, so CI logs show that the corpus-gated tests of
+//! Report (never fail) whether the RAW corpus is present, so CI logs show that the corpus-gated tests of
 //! `raw_exif`, `raw_reader_arw`, `readers_cr2`, `readers_rw2`, `cr3_reader`, `w5_18_integration` and `raw_nef` ran or skipped.
 //! Each of them prints `SKIPPED (no RAW corpus: <test>)` to stderr when its sample is missing.
 //! With the corpus present, set `PHOTOREVIEW_RAW_CORPUS_STRICT=1` (`PHOTOREVIEW_RS_RAW_CORPUS_STRICT=1` for rw2/nef) to make a skip a failure.

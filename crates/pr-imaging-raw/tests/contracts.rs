@@ -1,7 +1,6 @@
-//! Contract tests for W5-01b (`contracts.rs`): `EmbeddedPreview`, `ExifBlock`, the header error, the header and reader traits and
+//! Contract tests for `contracts.rs`: `EmbeddedPreview`, `ExifBlock`, the header error, the header and reader traits and
 //! `InMemoryRawHeaderSource` (C# baseline d92d6aae). Goldens: `raw-contract-records` (inputs in
 //! `tests/golden-inputs/raw-contract-records.json`, the `a`/`b` argument lists the oracle used) and `raw-header-budget`.
-//! The contract types and in-memory source are implemented; these tests pin their behavior and C#-compatible record shapes.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
@@ -107,7 +106,7 @@ fn in_memory_raw_header_source_reads_exact_slices() {
 }
 
 // C#: SourceRawHeaderSourceMutationGapTests.Read_NegativeOffsetOrCount_IsRejectedByTheArgumentCheckItself
-// (the file-backed twin is W5-12; the in-memory source has the identical argument checks).
+// (the file-backed twin is the production reader; the in-memory source has the identical argument checks).
 #[test]
 fn read_negative_offset_or_count_is_rejected_by_the_argument_check_itself() {
     for (offset, count) in [(-1_i64, 1_i32), (0, -1)] {
@@ -132,7 +131,7 @@ fn read_zero_count_inside_the_stream_returns_an_empty_slice() {
 }
 
 // C#: RawReadInfoAndHeaderSourceParityTests.Read_MultiBlockReadThatExhaustsTheBudget_KeepsTheEarlierBlocksChargedLikeProduction
-// (in-memory half; the production half is W5-12 against the same golden `raw-header-budget`).
+// (in-memory half; the production half runs against the same golden `raw-header-budget`).
 #[test]
 fn read_multi_block_read_that_exhausts_the_budget_keeps_the_earlier_blocks_charged() {
     let block = i64::try_from(RAW_HEADER_BLOCK_SIZE).expect("block size fits i64");
@@ -164,7 +163,7 @@ fn read_multi_block_read_that_exhausts_the_budget_keeps_the_earlier_blocks_charg
 }
 
 /// Error text per variant: `Display` is the C# `Exception.Message`.
-// C#: InvalidDataException / ArgumentOutOfRangeException / OperationCanceledException messages (contract W5-01b Display)
+// C#: InvalidDataException / ArgumentOutOfRangeException / OperationCanceledException messages
 #[test]
 fn raw_header_error_display_texts_match_the_csharp_messages() {
     assert_eq!(RawHeaderError::invalid_data("bad header").to_string(), "bad header");
@@ -388,7 +387,7 @@ impl RawPreviewFallback for UnsupportedFallback {
 }
 
 // New Rust test (no C# twin): the fallback is usable as `Arc<dyn RawPreviewFallback>` and reports an unsupported
-// format as `DecodeError::NotSupported` (the whitelist of W4-12b keys on that variant).
+// format as `DecodeError::NotSupported` (the decoder whitelist keys on that variant).
 #[test]
 fn preview_fallback_double_is_usable_as_arc_dyn_and_reports_not_supported() {
     let fallback: Arc<dyn RawPreviewFallback> = Arc::new(UnsupportedFallback);

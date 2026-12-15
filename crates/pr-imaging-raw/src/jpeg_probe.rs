@@ -2,7 +2,7 @@
 //!
 //! Walks the JPEG marker segments of a candidate embedded-preview byte range to tell a decodable lossy JPEG (SOF0/1/2,
 //! 8-bit) from lossless JPEG (SOF3) sensor data, which shares TIFF `Compression=7` (and the CR3 raw track) with real
-//! previews. Used by the DNG/NEF strip-preview path (W5-04/W5-06) and the CR3 track probe (W5-10).
+//! previews. Used by the DNG/NEF strip-preview path and the CR3 track probe.
 //!
 //! Never panics: every hostile offset/length/segment length yields `Ok(None)`. Only a genuine I/O failure of the header
 //! source (`RawHeaderError::is_io_failure`) is returned as `Err`; an exhausted header budget or truncated data is
@@ -49,7 +49,7 @@ fn read_array<const N: usize>(source: &mut dyn RawHeaderSource, pos: i64) -> Res
     Ok(<[u8; N]>::try_from(slice).ok())
 }
 
-/// C# private `WalkLossyFrame`: the bounded marker walk (see the contract for the exact loop, caps and order of checks).
+/// C# private `WalkLossyFrame`: the bounded marker walk.
 fn walk_lossy_frame(
     source: &mut dyn RawHeaderSource,
     offset: i64,

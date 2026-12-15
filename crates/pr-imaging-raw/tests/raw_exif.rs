@@ -1,19 +1,19 @@
-//! Tests for W5-11c (`raw_exif.rs`): `RawExif.TryReadExif`, the EXIF summary merged from the EXIF blocks a RAW container
+//! Tests for `raw_exif.rs`: `RawExif.TryReadExif`, the EXIF summary merged from the EXIF blocks a RAW container
 //! reader found (C# baseline d92d6aae, `src/PhotoReview.Imaging.Raw/RawExif.cs`). Ports `RawExifTests`, `Cr3ExifMergeTests`,
 //! `RawExifMergeGapTests`, `OrfExifMagicTests` and the `RawExif` section of `RawHeaderHostileInputTests`, plus the golden
 //! drivers over `tests/golden/raw-exif.json` (82 cases) and `tests/golden/raw-exif-corpus.json`.
 //!
 //! Every ported test has a `// C#: <Class>.<Method>` comment naming the C# test.
 //!
-//! Documented skips (contract W5-11c):
-//! - `Cr3ExifMergeTests.TryParseTiffBlock_IfdIsExif_ReadsExposureFromIfd0` (W4-03b `ExifParser`), and
-//!   `OrfExifMagicTests.TryParseJpeg_ExifBlockWithOrfMagic_StaysStrict` (W4-03b): not this unit. The golden case
+//! Documented skips:
+//! - `Cr3ExifMergeTests.TryParseTiffBlock_IfdIsExif_ReadsExposureFromIfd0` (`ExifParser`), and
+//!   `OrfExifMagicTests.TryParseJpeg_ExifBlockWithOrfMagic_StaysStrict`: not this unit. The golden case
 //!   `orf-magic-inside-jpeg-block-stays-strict` covers the same bytes through `RawExif`.
 //! - The `InMemoryRawHeaderSource_*`, `SourceRawHeaderSource_*`, `TiffStructure_*` and `SelectPreview_*` tests of
-//!   `RawHeaderHostileInputTests` (W5-01b, W5-12, W4-03a, W5-11b).
+//!   `RawHeaderHostileInputTests`.
 //! - Corpus tests (`CorpusSamples_ExifSummaryMatchesSurvey`, `CorpusCr3_*`, `CorpusOrfFiles_ExposeExif`) are not `#[ignore]`:
-//!   they return early when `tests/fixtures/raw-corpus` is absent (P-30: the RAW corpus is not downloaded).
-//! - `mutation_checks` (contract item 5) is documented at the end of this file, not run in CI.
+//!   they return early when `tests/fixtures/raw-corpus` is absent (the RAW corpus is not downloaded).
+//! - `mutation_checks` is documented at the end of this file, not run in CI.
 //!
 //! Local helpers: the C# `ExifTestData` builder is ported in the `exif_data` module below (the `pr-imaging` test builder is
 //! private to its own test file). The TIFF byte builder and the synthetic RAW builders come from `pr_test_support::raw`.
@@ -415,7 +415,7 @@ fn read_json(path: &Path) -> Value {
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("parse {}: {e}", path.display()))
 }
 
-/// `tests/fixtures/raw-corpus` when present; `None` skips the corpus tests (P-30: the corpus is not downloaded).
+/// `tests/fixtures/raw-corpus` when present; `None` skips the corpus tests.
 fn raw_corpus_dir() -> Option<PathBuf> {
     let dir = repo_root().join("tests").join("fixtures").join("raw-corpus");
     dir.is_dir().then_some(dir)
@@ -1217,10 +1217,9 @@ fn golden_raw_exif() {
     }
 }
 
-/// `tests/golden/raw-exif-corpus.json`: the oracle enumerates the corpus itself. With zero entries (the wiring machine
-/// had no corpus) this machine must find no RAW file either; with entries each one runs registry -> reader ->
-/// `try_read_exif` on the same bytes. Entry keys (`file`, `summary`, `complete`, `bytes_read`) follow the oracle output
-/// (Q4 of the contract: the strict-corpus switch is not wired yet).
+/// `tests/golden/raw-exif-corpus.json`: the oracle enumerates the corpus itself. With zero entries this machine must find no RAW
+/// file either; with entries each one runs registry -> reader -> `try_read_exif` on the same bytes. Entry keys (`file`, `summary`,
+/// `complete`, `bytes_read`) follow the oracle output.
 #[test]
 fn golden_raw_exif_corpus() {
     // C#: RawExif.TryReadExif (oracle command raw-exif-corpus)
@@ -1267,11 +1266,11 @@ fn golden_raw_exif_corpus() {
 
 // ---------------------------------------------------------------- never panics
 
-/// Contract test 4: 2000 deterministic random block lists over a valid TIFF plus random bytes. Asserts only that every
+/// 2000 deterministic random block lists over a valid TIFF plus random bytes. Asserts only that every
 /// call returns (no panic, no hang, no overflow): offsets and lengths come from the boundary set of the golden cases.
 #[test]
 fn never_panics_on_random_blocks() {
-    // Port note: no C# twin (contract W5-11c, test 4).
+    // Port note: no C# twin.
     let mut rng = XorShift64::new(0x5EED_0011_C0DE);
     let tiff = camera_tiff();
     let size = 2048usize;

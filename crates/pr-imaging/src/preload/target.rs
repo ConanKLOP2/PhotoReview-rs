@@ -1,12 +1,8 @@
-//! Port of `PhotoReview.Imaging/Preload/IPreloadTarget.cs` (C# baseline d92d6aae, 38 lines) and of the public
-//! `DelegateMemoryProbe` class at the end of `Preload/PreloadScheduler.cs` (lines 960-966). Contract:
-//! `contracts/W4-15a.md`. PARITY I-11.
+//! Port of `PhotoReview.Imaging/Preload/IPreloadTarget.cs` and of the public `DelegateMemoryProbe` at the end of
+//! `Preload/PreloadScheduler.cs`. PARITY I-11.
 //!
-//! [`PreloadTarget`] is the seam between the preload scheduler (W4-15b) and the preview cache that it warms
-//! (`PreviewImageService`, W4-14, implements it; tests use fakes). Every method is BLOCKING (R0003: no async runtime);
-//! [`PreloadTarget::preload`] is only ever called on a preload worker thread, never on the thread that called
-//! `PreloadScheduler::preload_around` (the UI thread in the app). All other methods may be called on any thread,
-//! including the UI thread, and must be cheap (a RAM-cache lookup, or a key built from the scan's metadata).
+//! [`PreloadTarget`] is the seam between the scheduler and the preview cache it warms. Every method is BLOCKING;
+//! [`PreloadTarget::preload`] runs only on a preload worker thread, the others on any thread (UI included) and must be cheap.
 
 use std::error::Error;
 use std::fmt;
@@ -32,7 +28,7 @@ pub enum KeyError {
     /// for the preload centre.
     Io(io::Error),
     /// Any other exception (C# `ArgumentException` for a malformed path, a bug in the target, ...). NOT caught by the
-    /// key arms: the run ends with `"Preload scheduler failed"` (W4-15b).
+    /// key arms: the run ends with `"Preload scheduler failed"`.
     Other(Box<dyn Error + Send + Sync>),
 }
 
@@ -62,7 +58,7 @@ impl From<io::Error> for KeyError {
 
 impl From<CacheKeyError> for KeyError {
     /// `SourceNoLongerExists` (C# `FileNotFoundException`) and `InvalidPath(TooLong)` (C# `PathTooLongException`) are
-    /// `IOException`s => [`KeyError::Io`] (via `From<CacheKeyError> for io::Error`, W4-01a); `InvalidPath(Argument)`
+    /// `IOException`s => [`KeyError::Io`] (via `From<CacheKeyError> for io::Error`); `InvalidPath(Argument)`
     /// (C# `ArgumentException`) => [`KeyError::Other`].
     fn from(error: CacheKeyError) -> Self {
         match error {
@@ -90,7 +86,7 @@ pub trait PreloadTarget: Send + Sync {
     /// C# `Task PreloadAsync(string path, CancellationToken)` awaited to completion: decode `path` into the RAM cache
     /// (joining a decode already in flight for it). BLOCKING; called on a preload worker thread only. `Ok(())` does not
     /// mean the preview is cached (the scheduler re-checks with a fresh key). Errors are mapped by the scheduler one
-    /// arm per C# catch (W4-15b): `Busy`, `Canceled` (foreign or own token), `MissingCodec`, `Io` (and the other
+    /// arm per C# catch: `Busy`, `Canceled` (foreign or own token), `MissingCodec`, `Io` (and the other
     /// `IOException`-like variants), anything else.
     fn preload(&self, path: &str, cancel: &CancelToken) -> Result<(), DecodeError>;
 
@@ -115,7 +111,7 @@ pub trait PreloadTarget: Send + Sync {
     }
 
     /// C# `CachedPreviewBytes(ImageCacheKey)` (default `None`): decoded size of the cached preview for `key`, `None`
-    /// when not cached. Feeds the measured whole-folder estimate (Q-R17, `PreviewSizeSampler`).
+    /// when not cached. Feeds the measured whole-folder estimate (`PreviewSizeSampler`).
     fn cached_preview_bytes(&self, _key: &ImageCacheKey) -> Option<i64> {
         None
     }

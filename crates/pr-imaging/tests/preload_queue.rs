@@ -8,13 +8,13 @@
 //! a `// C#:` comment. Port of `PhotoReview.Imaging/Preload/PreloadScheduler.cs` lines 475-688 (the queue half).
 //!
 //! Documented skips and substitutions:
-//! - The C# end-to-end tests (`PreloadScheduler` with threads, workers, `PreloadAroundAsync`) are W4-15b. Here the caller
+//! - The C# end-to-end tests (`PreloadScheduler` with threads, workers, `PreloadAroundAsync`) are not here. Here the caller
 //!   thread is the `on_caller_thread` argument of `next`; `LeaveCallerThread` plays the role of the C# yield.
 //! - The C# `Thread`-identity assertions become "which candidates were examined with `on_caller_thread = true`".
 //! - The C# worker gates and in-flight counts do not exist here: every dispatched candidate is finished at once, by
 //!   `Cached` (`finish_cached`), `Busy` or `Failed` as the test needs.
 //! - `DiagWorkerEnvironmentVariable_OverridesTheOption`, the `Preload*` tests of other units and the calibration
-//!   `Sampler_NeedsMinimumSamples_AndRestartsOnBoxChange` are not here (W4-15b, W4-06b).
+//!   `Sampler_NeedsMinimumSamples_AndRestartsOnBoxChange` are not here.
 //! - The pause-line perf event is observed through a process-wide `PerfListener`; the snapshot-cost rule is pinned by
 //!   counting snapshot calls.
 
@@ -705,7 +705,7 @@ fn centre_out_of_range_is_a_no_op_not_an_error_queue() {
     }
 }
 
-// Contract semantics 10 (Rust-only): an error other than I/O at the centre ends the run (`refresh` fails).
+// Rust-only: an error other than I/O at the centre ends the run (`refresh` fails).
 #[test]
 fn centre_key_other_error_ends_the_run_queue() {
     let mut harness = Harness::new(
@@ -720,7 +720,7 @@ fn centre_key_other_error_ends_the_run_queue() {
     assert!(queue.refresh(&harness.ctx(), inputs(0, 0)).is_err());
 }
 
-// Contract semantics 10 (Rust-only): an error other than I/O at a candidate is a queue error, not a skip.
+// Rust-only: an error other than I/O at a candidate is a queue error, not a skip.
 #[test]
 fn candidate_key_other_error_is_a_queue_error() {
     let mut harness = Harness::new(
@@ -973,7 +973,7 @@ fn failed_preload_is_not_retried_within_same_lifetime_queue() {
     );
 }
 
-// ---- Rust-only rules (contract semantics 9, 10, 11, 13) ---------------------------------------------------------------
+// ---- Rust-only rules ---------------------------------------------------------------
 
 #[test]
 fn refresh_records_what_the_order_was_built_for() {
@@ -993,7 +993,7 @@ fn refresh_records_what_the_order_was_built_for() {
     assert_eq!(queue.seen_shape(), Shape::INITIAL);
 }
 
-// Contract semantics 10 (Rust-only): cancellation is checked after the candidate is consumed.
+// Rust-only: cancellation is checked after the candidate is consumed.
 #[test]
 fn canceled_pass_consumes_the_candidate_it_stops_on() {
     let harness = Harness::new(
@@ -1015,7 +1015,7 @@ fn canceled_pass_consumes_the_candidate_it_stops_on() {
     assert_eq!(next_candidate(&harness, &mut queue).index, 2);
 }
 
-// Contract semantics 11 (Rust-only): the memory snapshot is taken only when the pause line or the perf trace uses it.
+// Rust-only: the memory snapshot is taken only when the pause line or the perf trace uses it.
 #[test]
 fn pause_line_takes_a_snapshot_only_when_logged_or_traced() {
     // (log enabled, perf enabled, snapshot calls expected)
@@ -1043,7 +1043,7 @@ fn pause_line_takes_a_snapshot_only_when_logged_or_traced() {
     }
 }
 
-// Contract semantics 9 (Rust-only): the policy line is written only when the log is enabled.
+// Rust-only: the policy line is written only when the log is enabled.
 #[test]
 fn policy_line_is_written_only_when_the_log_is_enabled() {
     for log_enabled in [false, true] {
@@ -1081,7 +1081,7 @@ fn policy_line_is_written_only_when_the_log_is_enabled() {
     }
 }
 
-// Contract semantics 9 (Rust-only): a pending caller-thread candidate is dropped when the order is rebuilt.
+// Rust-only: a pending caller-thread candidate is dropped when the order is rebuilt.
 #[test]
 fn pending_caller_candidate_is_dropped_when_the_order_is_rebuilt_queue() {
     let harness = Harness::new(

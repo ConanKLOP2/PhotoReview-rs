@@ -1,4 +1,4 @@
-//! W5-02b adversarial verification tests.
+//! Adversarial tests for the JPEG probe.
 use pr_imaging_raw::jpeg_probe::{LossyFrame, try_read_lossy_frame};
 use pr_imaging_raw::{InMemoryRawHeaderSource, RawHeaderError, RawHeaderSource};
 

@@ -1,4 +1,4 @@
-//! Tests for W5-02b `JpegMarkerProbe` (`jpeg_probe.rs`, C# baseline d92d6aae).
+//! Tests for `JpegMarkerProbe` (`jpeg_probe.rs`, C# baseline d92d6aae).
 //!
 //! Ports every method of `tests/PhotoReview.Imaging.Tests/Raw/Tiff/JpegMarkerProbeMutationGapTests.cs` (22 methods: 15 facts
 //! and 7 theories with 22 rows), the `TryReadLossyFrame_JpegExhaustingHeaderBudget_*` case of `TiffPreviewHardeningTests.cs`,
@@ -450,7 +450,7 @@ fn jpeg_with_exif_and_icc() -> Vec<u8> {
     jpeg
 }
 
-/// Deterministic xorshift64 for the mutants (no `rand` crate, contract W5-02b).
+/// Deterministic xorshift64 for the mutants (no `rand` crate).
 struct XorShift64(u64);
 
 impl XorShift64 {
@@ -554,7 +554,7 @@ fn check_mutant(bytes: &[u8]) {
 
 #[test]
 fn fuzz_try_read_lossy_frame_never_panics() {
-    // C#: BinaryReaderFuzzTests.Fuzz_JpegMarkerWalkers_FailOnlyCleanly (JpegMarkerProbe half; the PreviewSelector half is W5-11)
+    // C#: BinaryReaderFuzzTests.Fuzz_JpegMarkerWalkers_FailOnlyCleanly (JpegMarkerProbe half)
     let seeds = [minimal_jpeg(64, 48), jpeg_with_exif_and_icc()];
     for (index, seed) in seeds.iter().enumerate() {
         let mut rng = XorShift64(4500 + u64::try_from(index).expect("seed index fits u64"));

@@ -1,14 +1,9 @@
 //! Port of `PhotoReview.Imaging/Caching/SourceBytesCache.cs` and `SourceBytesCachePolicy.cs` (C# baseline d92d6aae).
 //!
-//! An optional RAM cache of source-file bytes (whole files and byte ranges), keyed by the full path plus the source
-//! identity (length and last write time in .NET ticks). Concurrent readers of one key share ONE disk read (in-flight
-//! dedup, the read runs on the calling thread). `clear` and `evict` invalidate reads that are still in flight
-//! (INV-2): a generation counter (global) and per-path versions are captured before the read and re-checked under the
-//! publish gate, so a read that finishes after an eviction returns its bytes but never republishes them. Every open
-//! goes through [`SourceReader`] (INV-8: shared ReadWrite | Delete, SequentialScan).
-//!
-//! Threading (C# IMG-09): every read is synchronous on the calling thread. Never call the read methods from the UI
-//! thread.
+//! An optional RAM cache of source-file bytes, keyed by full path plus source identity (length, last write ticks).
+//! Concurrent readers of one key share ONE disk read. `clear` and `evict` invalidate in-flight reads (generation
+//! counter and per-path versions re-checked under the publish gate), so a late read never republishes its bytes.
+//! Every read is synchronous on the calling thread: never call it from the UI thread.
 
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
@@ -60,7 +55,7 @@ pub type TestHook = Arc<dyn Fn() + Send + Sync>;
 /// `Clone` because one failed shared read is replayed to every caller that waited on it (C# `Lazy<T>` caches the
 /// exception); the `io::Error` is therefore behind an `Arc`.
 ///
-/// Localization (C# `UserFacingError`, D41): the "file changed while reading" and "unexpected EOF" errors carry a UI
+/// Localization (C# `UserFacingError`): the "file changed while reading" and "unexpected EOF" errors carry a UI
 /// sentence rendered by the injected [`SourceBytesTexts`]; read it with [`SourceBytesError::is_localized`],
 /// [`SourceBytesError::describe`] or [`SourceBytesError::user_text`]. `pr_l10n::template::is_localized` does NOT see
 /// it (pr-imaging cannot build a `pr_l10n::LocalizedError`); a consumer that needs a pr-l10n error re-wraps the inner
@@ -81,7 +76,7 @@ impl SourceBytesError {
         }
     }
 
-    /// The UI sentence attached to the error (C# `UserFacingError.Localized`, D41): only the "file changed while
+    /// The UI sentence attached to the error (C# `UserFacingError.Localized`): only the "file changed while
     /// reading" and "unexpected EOF" errors carry one. The composition root can hand it to
     /// `pr_l10n::template::localize_io` (the closure renders in the language current when it is called).
     pub fn user_text(&self) -> Option<UserText> {
@@ -108,7 +103,7 @@ impl SourceBytesError {
 
 /// The two localized sentences of the cache (C# `Tr.ErrIoFileChangedWhileReading` / `Tr.ErrIoUnexpectedEof`, catalog
 /// keys `err.io.fileChangedWhileReading` / `err.io.unexpectedEof`, argument `{path}`). Injected instead of a static
-/// `Tr` (D41 / P-24: no `pr-l10n` dependency in pr-imaging; the D13 pattern). The cache stores the texts and the path
+/// `Tr` (no `pr-l10n` dependency in pr-imaging). The cache stores the texts and the path
 /// in the error's [`UserText`] closure, so a language switch applies at display time.
 pub trait SourceBytesTexts: Send + Sync {
     /// `err.io.fileChangedWhileReading`: "The file changed while it was being read: {path}".
@@ -248,7 +243,7 @@ pub struct SourceBytesCache {
     after_cache_miss_for_tests: Mutex<Option<TestHook>>,
     /// C# `LastReadManagedThreadId`.
     last_read_thread_id: Mutex<Option<ThreadId>>,
-    /// The localized sentences of the read errors (C# `Tr`, D41). Default [`EnglishSourceBytesTexts`].
+    /// The localized sentences of the read errors (C# `Tr`). Default [`EnglishSourceBytesTexts`].
     texts: Arc<dyn SourceBytesTexts>,
 }
 
@@ -264,7 +259,7 @@ impl SourceBytesCache {
     /// C# constructor `SourceBytesCache(long capacityBytes, ISourceReader? sourceReader = null)`.
     ///
     /// The capacity is clamped with `ram_budget::clamp_source_bytes_to_physical_memory(capacity_bytes,
-    /// physical_memory_bytes)` (W4-07a; IMG-11/R2-A-06: never more than 20 % of physical RAM). C# calls
+    /// physical_memory_bytes)` (never more than 20 % of physical RAM). C# calls
     /// `RamBudgetPolicy.GetPhysicalMemoryBytes()` itself; Rust takes the value so tests are machine-independent (the
     /// composition root passes `ram_budget::get_physical_memory_bytes(..)`). `physical_memory_bytes <= 0` means
     /// unknown: no clamp. `source_reader == None` uses [`pr_core::abstractions::PhysicalSourceReader`].
@@ -298,7 +293,7 @@ impl SourceBytesCache {
         })
     }
 
-    /// Replaces the localized sentences of the read errors (D41: the composition root passes a catalog-backed
+    /// Replaces the localized sentences of the read errors (the composition root passes a catalog-backed
     /// [`SourceBytesTexts`]; the default is [`EnglishSourceBytesTexts`]). Additive to the C# constructor, which reads the
     /// ambient `Tr`.
     #[must_use]
@@ -660,7 +655,7 @@ fn run_hook(slot: &Mutex<Option<TestHook>>) {
 
 /// `Path.GetFullPath(path)` with the C# exception mapping (`ArgumentException` / `PathTooLongException`).
 ///
-/// A path that is valid Unicode goes through `pr_core::text::dotnet_path::get_full_path` (the W2-00 port). A Windows
+/// A path that is valid Unicode goes through `pr_core::text::dotnet_path::get_full_path`. A Windows
 /// path holding an unpaired UTF-16 surrogate cannot go through that `&str` API without losing the surrogate (a C#
 /// `string` keeps it and the file opens), so the same rules run on the `OsStr` itself: a NUL is the
 /// `ArgumentException`, the NT prefix `\??\` is returned unchanged, anything else is `std::path::absolute`
@@ -788,7 +783,7 @@ fn could_not_find_file(full: &Path) -> SourceBytesError {
 }
 
 /// C# `UserFacingError.Localized(new IOException("File changed while reading: {path}"),
-/// () => Tr.ErrIoFileChangedWhileReading(path))`; the sentence comes from the injected texts (D41 / P-24).
+/// () => Tr.ErrIoFileChangedWhileReading(path))`; the sentence comes from the injected texts.
 fn file_changed_while_reading(texts: &Arc<dyn SourceBytesTexts>, path: &Path) -> SourceBytesError {
     let shown = path.display().to_string();
     let texts = Arc::clone(texts);

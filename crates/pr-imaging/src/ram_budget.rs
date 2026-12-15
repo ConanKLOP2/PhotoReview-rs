@@ -1,9 +1,9 @@
-//! Port of `PhotoReview.Imaging/Preload/RamBudgetPolicy.cs` (C# baseline d92d6aae): decoded-image memory estimates,
+//! Port of `PhotoReview.Imaging/Preload/RamBudgetPolicy.cs`: decoded-image memory estimates,
 //! cache-share clamps and the whole-folder preload decision, plus the internal `FolderEstimateCache`.
 //!
 //! Pure integer / `f64` arithmetic. Integer operations that are unchecked in C# (the default context) use `wrapping_*`;
 //! the one `checked(...)` block in C# panics here (see [`estimate_folder_preview_bytes`]). The OS query for physical
-//! memory is behind [`PhysicalMemorySource`] (the Windows implementation belongs to `pr-platform-win` / W4-07b).
+//! memory is behind [`PhysicalMemorySource`] (the Windows implementation belongs to `pr-platform-win`).
 
 use std::fmt;
 use std::sync::Arc;
@@ -24,15 +24,15 @@ pub const DEFAULT_AVERAGE_BYTES_PER_PIXEL: f64 = 4.0;
 pub const RAW_PREVIEW_SENSOR_SIZE_FACTOR: i32 = 2;
 /// Decoded RAW preview bytes per compressed RAW byte when only the RAW file length is known.
 pub const RAW_COMPRESSED_TO_PREVIEW_FACTOR: f64 = 6.0;
-/// Largest share of physical RAM a single in-memory cache budget may claim (IMG-11).
+/// Largest share of physical RAM a single in-memory cache budget may claim.
 pub const MAX_PHYSICAL_MEMORY_SHARE: f64 = 0.5;
-/// Largest share of physical RAM the optional source-bytes cache may claim (R2-A-06).
+/// Largest share of physical RAM the optional source-bytes cache may claim.
 pub const MAX_SOURCE_BYTES_SHARE: f64 = 0.2;
 /// Decode box (UHD) the minimum cache percent is sized for.
 pub const MINIMUM_BUDGET_BOX_WIDTH: i32 = 3840;
 /// See [`MINIMUM_BUDGET_BOX_WIDTH`].
 pub const MINIMUM_BUDGET_BOX_HEIGHT: i32 = 2160;
-/// Q-R17: margin on the measured mean preview size.
+/// Margin on the measured mean preview size.
 pub const MEASURED_PREVIEW_MARGIN: f64 = 1.25;
 
 /// C# `ArgumentOutOfRangeException` from `ThrowIfNegative` / `ThrowIfNegativeOrZero`; `param_name` is the C# parameter name.
@@ -149,7 +149,7 @@ pub fn clamp_source_bytes_to_physical_memory(requested_bytes: i64, physical_byte
         .min((physical_bytes as f64 * MAX_SOURCE_BYTES_SHARE) as i64)
 }
 
-/// C# `ClampPreviewToPhysicalMemory` (R2-A-06).
+/// C# `ClampPreviewToPhysicalMemory`.
 pub fn clamp_preview_to_physical_memory(requested_bytes: i64, physical_bytes: i64, source_bytes_capacity: i64) -> i64 {
     let clamped = clamp_to_physical_memory(requested_bytes, physical_bytes);
     if physical_bytes <= 0 {
@@ -175,7 +175,7 @@ pub fn estimate_folder_preview_bytes(
         .expect("arithmetic operation overflowed")
 }
 
-/// [`estimate_folder_preview_bytes`] for the preload queue (ST-IMAGING-INV M3): where C# throws `OverflowException`, the
+/// [`estimate_folder_preview_bytes`] for the preload queue: where C# throws `OverflowException`, the
 /// folder is reported as `i64::MAX` ("do not preload the whole folder"), so one corrupt RAW entry cannot make every
 /// refresh of the folder fail. The C# faithful panicking function stays for the oracle.
 pub fn estimate_folder_preview_bytes_saturating(
@@ -351,9 +351,9 @@ mod folder_estimate_cache_tests {
         assert_eq!(cache.compute_count(), 4);
     }
 
-    // Rust-only (ST-IMAGING-INV M3): C# throws OverflowException for a RAW entry whose stored dimension exceeds
-    // i32::MAX / 2, which would fail every refresh of the folder. The cache the preload queue uses must instead answer
-    // "do not preload the whole folder" (i64::MAX) and keep working for the other entries and later refreshes.
+    // Rust-only: C# throws OverflowException for a RAW entry whose stored dimension exceeds
+    // i32::MAX / 2. The cache the preload queue uses must instead answer
+    // "do not preload the whole folder" (i64::MAX) and keep working for later refreshes.
     #[test]
     fn folder_estimate_cache_raw_entry_with_absurd_dimension_means_do_not_preload_instead_of_panicking() {
         let mut huge = CatalogEntry::new("folder/IMG_HUGE.CR2").expect("test path is not blank");

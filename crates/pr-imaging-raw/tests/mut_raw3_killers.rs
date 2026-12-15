@@ -1,4 +1,4 @@
-//! Synthetic-byte regressions for CL-MUT-RAW3; inline bytes only, no RAW corpus or golden files.
+//! Synthetic-byte regressions; inline bytes only, no RAW corpus or golden files.
 
 use pr_core::sync::CancelToken;
 use pr_imaging::decoder_traits::DecodeError;
@@ -22,7 +22,7 @@ fn read_cr2(data: Vec<u8>) -> RawContainerInfo {
         .expect("synthetic CR2 parses")
 }
 
-// readers/cr2.rs:161:45, `*` -> `+` in `area = width * height` (C# Cr2ContainerReader largest-IFD fallback).
+// readers/cr2.rs `area = width * height` (C# Cr2ContainerReader largest-IFD fallback).
 // IFD0 100x100 has the larger area (10_000 vs 1_000) but the smaller sum (200 vs 1_001).
 #[test]
 fn cr2_largest_ifd_is_chosen_by_area_not_by_width_plus_height() {
@@ -77,13 +77,13 @@ fn invalid_data() -> DecodeError {
     }
 }
 
-// fallback.rs:23:52, `<<` -> `>>`: C# `32 << 20`.
+// fallback.rs: C# `32 << 20`.
 #[test]
 fn max_fallback_thumbnail_bytes_is_thirty_two_mebibytes() {
     assert_eq!(MAX_FALLBACK_THUMBNAIL_BYTES, 33_554_432);
 }
 
-// fallback.rs:48:5 (both constant replacements) and the four HRESULT values.
+// fallback.rs: constant replacements and the four HRESULT values.
 #[test]
 fn is_resource_exhaustion_matches_exactly_the_four_memory_hresults() {
     for value in [OOM, NOT_ENOUGH_MEMORY, NO_SYSTEM_RESOURCES, COMMITMENT_LIMIT] {
@@ -94,7 +94,7 @@ fn is_resource_exhaustion_matches_exactly_the_four_memory_hresults() {
     }
 }
 
-// fallback.rs:56:5: exactly BADIMAGE, BADHEADER, UNKNOWNIMAGEFORMAT are corrupt.
+// fallback.rs: exactly BADIMAGE, BADHEADER, UNKNOWNIMAGEFORMAT are corrupt.
 #[test]
 fn is_corrupt_hresult_matches_exactly_the_three_wic_hresults() {
     for value in [BAD_IMAGE, BAD_HEADER, UNKNOWN_FORMAT] {
@@ -105,8 +105,8 @@ fn is_corrupt_hresult_matches_exactly_the_three_wic_hresults() {
     }
 }
 
-// fallback.rs:71-80: Com arm (with the `!`), the InvalidData/Format/NotSupported/MissingCodec arm, the default arm and
-// the nested-COM-exhaustion guard.
+// fallback.rs: Com arm (with the `!`), the InvalidData/Format/NotSupported/MissingCodec arm, the default arm and the
+// nested-COM-exhaustion guard.
 #[test]
 fn is_recoverable_preview_failure_follows_the_csharp_whitelist() {
     assert!(is_recoverable_preview_failure(&com(BAD_IMAGE)));
@@ -145,7 +145,7 @@ fn is_recoverable_preview_failure_follows_the_csharp_whitelist() {
     }
 }
 
-// fallback.rs:87-99: InvalidData|Format arm, Com arm, `||` with the nested COM HRESULT, inner_com_hresult not None.
+// fallback.rs: InvalidData|Format arm, Com arm, `||` with the nested COM HRESULT, inner_com_hresult not None.
 #[test]
 fn is_corrupt_data_failure_follows_the_csharp_rule() {
     assert!(is_corrupt_data_failure(&invalid_data()));
@@ -181,7 +181,7 @@ fn offsets(result: Option<Vec<EmbeddedPreview>>) -> Option<Vec<i64>> {
     result.map(|list| list.iter().map(|p| p.offset).collect())
 }
 
-// fallback.rs:120-143 `next_preview_candidates`: remaining filter (length > 0, tried offsets, Jpeg kind) and the
+// fallback.rs `next_preview_candidates`: remaining filter (length > 0, tried offsets, Jpeg kind) and the
 // `largest_failed_long_side <= 0` shortcut.
 #[test]
 fn next_preview_candidates_remaining_filter_drops_empty_and_tried_previews() {
@@ -210,7 +210,7 @@ fn next_preview_candidates_remaining_filter_drops_empty_and_tried_previews() {
     );
 }
 
-// fallback.rs:104 (long_side) and 132-139: thumbnail test `0 < long < 1000`, `long >= failed`.
+// fallback.rs: thumbnail test `0 < long < 1000`, `long >= failed`.
 #[test]
 fn next_preview_candidates_thumbnail_filter_uses_long_side_and_failed_long_side() {
     let previews = [
@@ -246,7 +246,7 @@ fn read_arw(data: Vec<u8>) -> RawContainerInfo {
         .expect("synthetic ARW parses")
 }
 
-// arw.rs:155:41, `*` -> `+` in `area = width * height`: IFD0 100x100 (area 10_000, sum 200) must beat IFD1 1000x1
+// arw.rs `area = width * height`: IFD0 100x100 (area 10_000, sum 200) must beat IFD1 1000x1
 // (area 1_000, sum 1_001) as the sensor size.
 #[test]
 fn arw_largest_ifd_is_chosen_by_area_not_by_width_plus_height() {
@@ -259,9 +259,8 @@ fn arw_largest_ifd_is_chosen_by_area_not_by_width_plus_height() {
     assert_eq!((info.sensor_width, info.sensor_height), (100, 100));
 }
 
-// arw.rs `note_offset < MAKER_NOTE_MIN_OFFSET` (8) boundary: a MakerNote IFD at exactly offset 8 is parsed (the
-// boundary is inclusive); the Sony PreviewImage entry must be listed. (The `<` -> `<=` / `==` mutants at 243:15 are
-// `length < 4` in the same function, which is unreachable-redundant with `count <= 4`, so they are equivalent.)
+// arw.rs `note_offset < MAKER_NOTE_MIN_OFFSET` (8) boundary: a MakerNote IFD at exactly offset 8 is parsed (the boundary is
+// inclusive); the Sony PreviewImage entry must be listed.
 #[test]
 fn arw_maker_note_at_the_minimum_offset_is_parsed() {
     let mut jpeg = vec![0xFF, 0xD8];
@@ -278,7 +277,7 @@ fn arw_maker_note_at_the_minimum_offset_is_parsed() {
     assert_eq!((info.previews[0].offset, info.previews[0].length), (300, 100));
 }
 
-// fallback.rs:141-146: only thumbnails remain; corrupt data keeps them, other failures stop.
+// fallback.rs: only thumbnails remain; corrupt data keeps them, other failures stop.
 #[test]
 fn next_preview_candidates_when_only_thumbnails_remain_depends_on_corrupt_data() {
     let thumbs = [preview(1, 5, 300, 500), preview(2, 5, 400, 200)];

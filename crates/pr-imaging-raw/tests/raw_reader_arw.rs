@@ -1,4 +1,4 @@
-//! Tests for W5-07 (`readers/arw.rs`): `ArwContainerReader` (Sony ARW, C# baseline d92d6aae).
+//! Tests for `readers/arw.rs`: `ArwContainerReader` (Sony ARW, C# baseline d92d6aae).
 //!
 //! Ported from `tests/PhotoReview.Imaging.Tests/Raw/Tiff/Cr2ArwRafMutationGapTests.cs` (ARW rows), `Raw/Tiff/TiffFamilyReaderTests.cs`
 //! (ARW row), `Raw/Tiff/TiffReaderRegressionTests.cs` (ARW rows), `Raw/Tiff/TiffSensorSizeTests.cs` (ARW rows),
@@ -8,15 +8,14 @@
 //! `Robustness/RawContainerFuzzTests.cs` (`Fuzz_ArwContainerReader_Robust`), and the golden `tests/golden/raw-arw-reader.json`
 //! (inputs in `tests/golden-inputs/raw-arw-reader.json`, oracle `tools/oracle-cs/Commands/W5-07.cs`).
 //!
-//! Shared byte builders: `pr_test_support::raw` (D48). The spec builder that turns the golden `tiff` sources into bytes is a
-//! line port of the oracle's `W507Tiff` and lives here; it is a candidate for hoisting into `pr_test_support::raw` once a second
-//! RAW unit needs it (contract W5-07, "Shared test helpers").
+//! Shared byte builders: `pr_test_support::raw`. The spec builder that turns the golden `tiff` sources into bytes is a
+//! line port of the oracle's `W507Tiff` and lives here.
 //!
 //! Corpus tests read `PHOTOREVIEW_RAW_CORPUS_DIR` (default `tests/fixtures/raw-corpus/`) and return early when the sample is
-//! absent, unless `PHOTOREVIEW_RAW_CORPUS_STRICT` is `1`/`true` (then they panic naming the variable), D49 of
-//! `contracts/README.md`. They are NOT `#[ignore]`d: they are data-gated, like C#.
+//! absent, unless `PHOTOREVIEW_RAW_CORPUS_STRICT` is `1`/`true` (then they panic naming the variable).
+//! They are NOT `#[ignore]`d: they are data-gated, like C#.
 //!
-//! No timing asserts (AGENTS.md): the C# p95 budget of `Fuzz_ArwContainerReader_Robust` is dropped (D54), the cargo job timeout
+//! No timing asserts (AGENTS.md): the C# p95 budget of `Fuzz_ArwContainerReader_Robust` is dropped, the cargo job timeout
 //! is the hang guard.
 
 #[path = "common/corpus_skip.rs"]
@@ -843,7 +842,7 @@ fn arw_reader_maker_note_with_valid_preview_entry_lists_it_exactly_once_control(
     assert_eq!(info.previews[0].offset, 700);
 }
 
-// ---------------------------------------------------------------- Rust-only robustness (contract W5-07, "Done when")
+// ---------------------------------------------------------------- Rust-only robustness
 
 /// The three synthetic shapes every hostile-input test walks: IFD0 JPEG, SubIFD + Exif + MakerNote, and the 66-IFD chain.
 fn robustness_shapes() -> Vec<(&'static str, Vec<u8>)> {
@@ -967,7 +966,7 @@ impl RawHeaderSource for CancelAfterHeaderSource {
     }
 }
 
-// Rust-only (contract W5-07, Done when (b)): every prefix of each valid shape returns Ok or InvalidData, never panics.
+// Rust-only: every prefix of each valid shape returns Ok or InvalidData, never panics.
 #[test]
 fn read_never_panics_on_every_truncation_of_valid_files() {
     for (shape, full) in robustness_shapes() {
@@ -980,7 +979,7 @@ fn read_never_panics_on_every_truncation_of_valid_files() {
     }
 }
 
-// Rust-only (contract W5-07, Done when (c)): a source that returns short slices must not make the reader index past them.
+// Rust-only: a source that returns short slices must not make the reader index past them.
 #[test]
 fn read_with_short_span_source_never_panics() {
     for (shape, full) in robustness_shapes() {
@@ -992,7 +991,7 @@ fn read_with_short_span_source_never_panics() {
     }
 }
 
-// Rust-only (contract W5-07, Done when (d)): an I/O failure from the source propagates as the same error, never as "no preview".
+// Rust-only: an I/O failure from the source propagates as the same error, never as "no preview".
 #[test]
 fn io_failure_from_the_source_propagates() {
     let mut source = IoFailingSource {
@@ -1012,7 +1011,7 @@ fn io_failure_from_the_source_propagates() {
     assert!(err.is_io_failure());
 }
 
-// Rust-only (contract W5-07, Done when (e)): a token canceled inside the source after the header read is observed before each IFD.
+// Rust-only: a token canceled inside the source after the header read is observed before each IFD.
 #[test]
 fn canceled_token_is_checked_before_each_ifd() {
     let token = CancelToken::new();
@@ -1138,7 +1137,7 @@ impl RawHeaderSource for FuzzTrackingHeaderSource {
     }
 }
 
-// C#: Robustness/RawContainerFuzzTests.Fuzz_ArwContainerReader_Robust (2 000 iterations, p95 assert dropped, D54).
+// C#: Robustness/RawContainerFuzzTests.Fuzz_ArwContainerReader_Robust (2 000 iterations, p95 assert dropped).
 #[test]
 fn fuzz_arw_container_reader_robust() {
     const ITERATIONS: usize = 2_000;
@@ -1438,7 +1437,7 @@ fn golden_inputs() -> Vec<Value> {
 }
 
 // C#: tests/golden/raw-arw-reader.json (oracle W5-07.cs `raw-arw-reader`): 181 cases, every output field (corpus cases compare
-// only when the sample is present; the committed golden records them as skipped, D49).
+// only when the sample is present; the committed golden records them as skipped).
 #[test]
 fn golden_raw_arw_reader_all_cases_match_the_oracle() {
     let golden_file = golden::load("raw-arw-reader");
@@ -1484,7 +1483,7 @@ fn golden_raw_arw_reader_all_cases_match_the_oracle() {
 const CORPUS_DIR_VAR: &str = "PHOTOREVIEW_RAW_CORPUS_DIR";
 const CORPUS_STRICT_VAR: &str = "PHOTOREVIEW_RAW_CORPUS_STRICT";
 
-/// `PHOTOREVIEW_RAW_CORPUS_DIR`, else `tests/fixtures/raw-corpus/` of the repository (D49).
+/// `PHOTOREVIEW_RAW_CORPUS_DIR`, else `tests/fixtures/raw-corpus/` of the repository.
 fn corpus_dir() -> PathBuf {
     match std::env::var(CORPUS_DIR_VAR) {
         Ok(value) if !value.trim().is_empty() => PathBuf::from(value.trim()),
@@ -1668,7 +1667,7 @@ fn assert_corpus_arw_sensor_size(model: &str, width: i32, height: i32) {
 }
 
 // C#: RawSizeConsistencyAuditTests.CorpusFile_ReaderAndLibRawSizes_ArePinned, reader half of the ARW row
-// "Sony - ILCE-7M3 ..." (the LibRaw half is W5-16).
+// "Sony - ILCE-7M3 ...".
 #[test]
 fn corpus_file_reader_size_is_pinned_sony_ilce_7m3() {
     assert_corpus_reader_size("Sony - ILCE-7M3 - 14bit 14bit compressed (3_2).ARW", 6000, 4000);
@@ -1716,7 +1715,6 @@ fn all_tiff_corpus_files_arw_subset_every_listed_preview_lies_inside_file_and_st
 }
 
 // A SubIFD pointer of 0 is skipped WITHOUT consuming one of the 64 IFD slots (C#: `ifdOffset <= 0 || !visited.Add` -> continue).
-// Kills the `||` -> `&&` mutant at arw.rs `ifd_offset <= 0 || !visited.insert(..)`.
 #[test]
 fn zero_subifd_pointer_does_not_consume_an_ifd_slot() {
     let jpeg = create_minimal_jpeg(640, 480);
@@ -1773,7 +1771,6 @@ impl RawHeaderSource for CancelOnReadSource {
 }
 
 // A last IFD with next=0 must not enqueue another IFD (C#: `if (nextIfdOffset > 0) Enqueue`), so a cancel during it is not observed.
-// Kills the `>` -> `>=` mutant at arw.rs `if next_ifd > 0`.
 #[test]
 fn cancel_during_last_ifd_with_zero_next_is_not_observed() {
     let token = CancelToken::new();

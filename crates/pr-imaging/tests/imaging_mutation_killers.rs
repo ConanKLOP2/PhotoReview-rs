@@ -1,4 +1,4 @@
-//! Deterministic regressions for the postmerge Wave 4/5 pure imaging mutation debt.
+//! Deterministic regression tests for pure imaging logic (publish/persist policy, scale arithmetic, cache keys, headroom).
 mod support {
     pub mod preview_service;
 }
@@ -12,7 +12,6 @@ use pr_test_support::{FakeFileSystem, TempRoot};
 
 #[test]
 fn service_persists_only_downscaled_non_degraded_previews() {
-    // Mutants: service/decode.rs:448/462-464, delete ! and && -> || in publish/persist policy.
     use pr_imaging::service::PreviewImageService;
     use pr_imaging::service::disk::disk_cache_path;
     use support::preview_service::{FakeDecoder, Script, TIMEOUT, config};
@@ -46,7 +45,6 @@ fn service_persists_only_downscaled_non_degraded_previews() {
 
 #[test]
 fn service_disk_hit_avoids_decode_and_corrupt_entry_falls_back() {
-    // Mutants: service/decode.rs:420-465, disk branch source_read assignment, !degraded and persist predicates.
     use pr_imaging::service::PreviewImageService;
     use pr_imaging::service::disk::disk_cache_path;
     use std::sync::Arc;
@@ -94,7 +92,6 @@ fn service_disk_hit_avoids_decode_and_corrupt_entry_falls_back() {
     assert_eq!(metrics.snapshot().disk_cache_hits, 1);
     assert!(reader.shutdown_persist_workers_timeout(TIMEOUT));
     drop(reader);
-    // Mutant: service/decode.rs:420:31, cache-entry-failure match guard -> true must not swallow OOM.
     {
         use pr_imaging::cache::preview_file::{PreviewCacheError, PreviewPayloadCodec};
         use pr_imaging::pixels::{PixelBuffer, PixelLayout};
@@ -140,7 +137,6 @@ fn service_disk_hit_avoids_decode_and_corrupt_entry_falls_back() {
 
 #[test]
 fn thumbnail_disk_decode_preserves_metadata_and_cache_path() {
-    // Mutants: cache/thumbnails.rs:686 PathBuf default; :732-736 option field deletions.
     use pr_core::model::DecoderBackend;
     use pr_imaging::cache::thumbnails::{CacheImageInfo, CacheImageReader, cache_file_path, decode_disk_thumbnail};
     use pr_imaging::decode_types::DecodedImageView;
@@ -188,7 +184,6 @@ fn thumbnail_disk_decode_preserves_metadata_and_cache_path() {
 
 #[test]
 fn service_source_byte_counter_falls_back_to_key_length() {
-    // Mutants: service/decode.rs:648, source_bytes_read -> 0, 1, -1.
     use pr_imaging::service::PreviewImageService;
     use std::sync::Arc;
     use support::preview_service::{FakeDecoder, TIMEOUT, config};
@@ -206,7 +201,6 @@ fn service_source_byte_counter_falls_back_to_key_length() {
 
 #[test]
 fn adaptive_quantization_preserves_epsilon_caps_and_aspect() {
-    // Mutants: adaptive_preview.rs:57-86, scale arithmetic, quantize division/subtraction/multiplication.
     for (side, expected) in [
         (0.0, 128),
         (128.0, 128),
@@ -241,7 +235,6 @@ fn adaptive_quantization_preserves_epsilon_caps_and_aspect() {
 
 #[test]
 fn thumbnail_stamp_and_digest_pin_every_identity_field() {
-    // Mutants: cache/thumbnails.rs:667-680, string replacement and nibble shifts/masks.
     assert_eq!(build_stamp("photo.jpg", 17, -23), "photo.jpg|17|-23|800|orient=1");
     let stamp = build_stamp("photo.jpg", 17, -23);
     let expected: String = pr_core::session::store::sha256(stamp.as_bytes())
@@ -256,14 +249,12 @@ fn thumbnail_stamp_and_digest_pin_every_identity_field() {
 
 #[test]
 fn cache_identity_detects_length_only_time_only_and_missing_source() {
-    // Mutants: cache_key.rs:310-319, bool replacement, == inversion and && -> ||.
     let root = TempRoot::new("imaging-mutation-identity");
     let path = root.path().join("identity.jpg").to_string_lossy().into_owned();
     let fs = FakeFileSystem::new();
     let time = DateTimeUtc::from_ticks(638_000_000_000_000_000).unwrap();
     fs.add_file_at(&path, &[1, 2, 3], time);
     let key = ImageCacheKey::create(&fs, &path, false, DecodeBox::new(512, 384), KeyOptions::default()).unwrap();
-    // Mutants: cache_key.rs:120/:286-298, incidental struct field deletions emitted despite -F.
     let moved_path = root.path().join("moved.jpg").to_string_lossy().into_owned();
     let moved = key.with_path(&moved_path).unwrap();
     assert_ne!(moved.path(), key.path());
@@ -283,7 +274,6 @@ fn cache_identity_detects_length_only_time_only_and_missing_source() {
 
 #[test]
 fn memory_budget_preserves_exact_fit_unknown_total_and_negative_load() {
-    // Mutants: memory_headroom.rs:65/69/70, bool replacement, <= inversion, - -> + or /.
     for (estimate, total, load, expected) in [
         (60, 100, 40, true),
         (61, 100, 40, false),
@@ -304,7 +294,6 @@ fn memory_budget_preserves_exact_fit_unknown_total_and_negative_load() {
 
 #[test]
 fn output_peak_doubles_and_rejects_overflow_with_known_total() {
-    // Mutants: memory_headroom.rs:51-55, ! removal, / -> % or *, * -> + or /, bool replacement.
     for (buffer, total, load, expected) in [
         (30, 100, 40, true),
         (31, 100, 40, false),
@@ -325,6 +314,5 @@ fn output_peak_doubles_and_rejects_overflow_with_known_total() {
 
 #[test]
 fn memory_guard_threshold_is_128_mib() {
-    // Mutants: memory_headroom.rs:12, constant multiplication -> addition or division.
     assert_eq!(memory::GUARD_THRESHOLD_BYTES, 134_217_728);
 }

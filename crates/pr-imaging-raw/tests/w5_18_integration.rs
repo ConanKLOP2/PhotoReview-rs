@@ -1,6 +1,5 @@
-//! W5-18 integration checks assigned by P-31 (C# baseline d92d6aae).
-//! These exercise the real RAW decoder and preview service over synthetic files; corpus sweeps run only when a local
-//! corpus is configured and never fetch samples.
+//! Integration checks of the real RAW decoder and preview service over synthetic files; corpus sweeps run only
+//! when a local corpus is configured and never fetch samples.
 
 #[path = "common/corpus_skip.rs"]
 mod corpus_skip;

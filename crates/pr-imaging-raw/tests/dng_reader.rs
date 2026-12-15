@@ -1,4 +1,4 @@
-//! Tests for W5-06 (`readers/dng.rs`): `DngContainerReader` (C# baseline d92d6aae).
+//! Tests for `readers/dng.rs`: `DngContainerReader` (C# baseline d92d6aae).
 //!
 //! Ported from `tests/PhotoReview.Imaging.Tests/Raw/Tiff/`: `DngCropSizeTests.cs`, `DngPrimaryIfdTests.cs` (synthetic
 //! rows), `DngMutationGapTests.cs`, `JpegProbeAndDngChainTests.cs`, `TiffReaderRegressionTests.cs`,
@@ -6,8 +6,6 @@
 //! `TiffExifBlockPlacementTests.cs` (the DNG rows only), plus the DNG rows of `Robustness/RawContainerFuzzTests.cs` and
 //! `Robustness/BinaryReaderFuzzTests.cs`. Each test names its C# twin in a comment; `// Rust-only:` marks new tests.
 //! The golden is in `dng_reader_golden.rs`.
-//!
-//! Reader behavior is implemented. Corpus-only cases requiring the external RAW corpus remain explicitly gated.
 
 use std::io;
 

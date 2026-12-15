@@ -1,4 +1,4 @@
-//! Port of the C# `PreviewCacheFile` tests (baseline d92d6aae; PARITY D-06, I-08; INV-1, INV-2):
+//! Port of the C# `PreviewCacheFile` tests (baseline d92d6aae):
 //! `tests/PhotoReview.Imaging.Tests/Caching/PreviewCacheFileTests.cs`, `Caching/PreviewCacheFileMutationTests.cs`,
 //! `Robustness/PreviewCacheFileMutationTests.cs`, `Caching/PreviewCacheExifTests.cs`,
 //! `Caching/PreviewCacheCrossVersionTests.cs`, `Caching/PreviewCacheFileConcurrencyTests.cs`, plus golden checks
@@ -7,24 +7,24 @@
 //! Port of `PhotoReview.Imaging/Caching/PreviewCacheFile.cs` (C# baseline d92d6aae).
 //!
 //! Each test names the C# test it ports in a
-//! `// C#:` comment. Native tests are `#[ignore = "native: needs WIC"]` and live with the W4-11e WIC crate tests.
+//! `// C#:` comment. Native tests are `#[ignore = "native: needs WIC"]` and live with the WIC crate tests.
 //!
 //! The JPEG codec is a deterministic fake ([`FakePayloadCodec`]): its "JPEG" is a frame of `FF D8`, width, height,
 //! layout byte, 8 payload bytes and `FF D9`. The fake validates the frame like a decoder would.
 //!
-//! Documented skips and substitutions (contract W4-08b, "Depends on" and "Traps"):
-//! - `IsFullyOpaque_*`, `HasAlpha_*`, `AllAlphaOpaque_*`, `Wp06BridgeSplitTests`: W4-16a `PixelOps`, not this unit.
-//! - `DiskHitCarriesExifWithoutSourceRead`: needs `PreviewImageService` (W4-14).
+//! Documented skips and substitutions:
+//! - `IsFullyOpaque_*`, `HasAlpha_*`, `AllAlphaOpaque_*`, `Wp06BridgeSplitTests`: ported with `PixelOps`.
+//! - `DiskHitCarriesExifWithoutSourceRead`: needs `PreviewImageService`.
 //! - `NewWrite_ByteIdenticalToOldWpfWrite`, `NewWrite_ReadableByOldWpfReader`: WPF-only comparisons, no Rust twin.
 //! - `CommittedOldPngThumbnail_ReadsWithNewCode`, `NewPngWrite_MatchesOldPngWrite`, `TranslucentPng_RoundTripsThroughWic`:
-//!   thumbnail PNG cache (W4-10b / W4-11e).
+//!   thumbnail PNG cache.
 //! - `EncodedEntryIsSmallerThanEquivalentPng`, `WriteAtomically_OpaquePbgra32_RoundTripsColours`, and the pixel and JPEG
-//!   tail halves of the two cross-version tests: native, need the WIC codec (W4-11e, `pr-platform-win`).
+//!   tail halves of the two cross-version tests: native, need the WIC codec (`pr-platform-win`).
 //! - `Robustness/JpegBytes.Mutate` is re-written on a deterministic xorshift RNG (`System.Random(4)` cannot be
 //!   reproduced); the C# acceptance bounds are kept.
 //! - `PreviewCacheFileWpf.Read` and `LegacyWpfPreviewCache`: WPF-only helpers, replaced by [`read`] with the fake codec.
 //! - Golden write rule: the C# exception message carries the .NET `(Parameter '...')` suffix; the comparison uses the
-//!   text before it (`contracts/W4-08b.md`, "Golden package").
+//!   text before it.
 
 use std::fs;
 use std::io::{ErrorKind, Write};
@@ -101,7 +101,7 @@ impl PreviewPayloadCodec for FakePayloadCodec {
         }
         let width = i32::from_le_bytes([payload[2], payload[3], payload[4], payload[5]]);
         let height = i32::from_le_bytes([payload[6], payload[7], payload[8], payload[9]]);
-        // The size check runs BEFORE any allocation (contract, semantics note 6).
+        // The size check runs BEFORE any allocation.
         if width != expected_width || height != expected_height {
             return Err(PreviewCacheError::InvalidData(
                 "Cache entry payload dimensions do not match its header.".to_owned(),
@@ -851,8 +851,8 @@ fn read_while_another_handle_holds_the_file_open_succeeds() {
     assert!(!path.exists(), "the holder deleted the entry on close");
 }
 
-// ---- IsFullyOpaque / HasAlpha: not here (W4-16a PixelOps) ----------------------------------------------------------
-// C#: PreviewCacheFileMutationTests.HasAlpha_* / IsFullyOpaque_* / AllAlphaOpaque_* are ported with W4-16a.
+// ---- IsFullyOpaque / HasAlpha: not here (PixelOps) ----------------------------------------------------------
+// C#: PreviewCacheFileMutationTests.HasAlpha_* / IsFullyOpaque_* / AllAlphaOpaque_* are ported with PixelOps.
 
 // ---- Robustness/PreviewCacheFileMutationTests ----------------------------------------------------------------------
 
@@ -1322,7 +1322,7 @@ fn read_as_decoded_image_platform_image_follows_codec() {
     let path = fixture_path("v7-exif-bgr32-96x64.pv4");
 
     // The committed fixture carries a REAL JPEG, which the fake frame codec cannot parse: this payload codec accepts any
-    // payload and allocates the header's size (the real decode is the native twin's job, W4-11e).
+    // payload and allocates the header's size (the real decode is the native twin's job).
     struct AcceptAnyPayload;
     impl PreviewPayloadCodec for AcceptAnyPayload {
         fn encode_jpeg(&self, _pixels: &PixelBuffer, _quality: i32, _out: &mut dyn Write) -> std::io::Result<()> {
@@ -1356,7 +1356,7 @@ fn read_as_decoded_image_platform_image_follows_codec() {
     );
 }
 
-// Open gap: C# PreviewCacheCrossVersionTests.CommittedOldFixture_ReadsWithNewCode_IdenticalToOldReader pixel half needs legacy WPF reference pixels (PARITY W4-11e).
+// Open gap: C# PreviewCacheCrossVersionTests.CommittedOldFixture_ReadsWithNewCode_IdenticalToOldReader pixel half needs legacy WPF reference pixels.
 
 // Native twin: pr-platform-win/tests/wic_imaging_twins_preview.rs::new_writer_reproduces_committed_old_fixture_jpeg_tail
 
@@ -1503,7 +1503,7 @@ fn apply_ops(base: &[u8], ops: &[Value]) -> Vec<u8> {
 
 #[test]
 fn preview_entry_read_golden_outcomes_match_csharp() {
-    // Golden: tests/golden/preview-entry-read.json (71 cases). Rule: contracts/W4-08b.md, "Golden package".
+    // Golden: tests/golden/preview-entry-read.json (71 cases).
     let golden = golden::load("preview-entry-read");
     for case in &golden.cases {
         let name = str_of(case, "name");
@@ -1563,7 +1563,7 @@ fn preview_entry_read_golden_outcomes_match_csharp() {
                     "{name}: exif_iso"
                 );
             }
-            // The failure is the JPEG decoder's (W4-11e / native), so only the header stage is checked here.
+            // The failure is the JPEG decoder's (native), so only the header stage is checked here.
             "decode-failed" => assert!(parsed.is_ok(), "{name}: header must pass, the decoder fails"),
             "invalid-data" => match parsed {
                 Err(PreviewCacheError::InvalidData(message)) => {
@@ -1606,7 +1606,7 @@ fn exif_from_golden(value: &Value) -> Option<ExifSummary> {
 
 #[test]
 fn preview_entry_write_golden_matches_csharp() {
-    // Golden: tests/golden/preview-entry-write.json (30 cases). Rule: contracts/W4-08b.md, "Golden package".
+    // Golden: tests/golden/preview-entry-write.json (30 cases).
     let golden = golden::load("preview-entry-write");
     for case in &golden.cases {
         let name = str_of(case, "name");

@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.Imaging/AdaptivePreviewPolicy.cs` (C# baseline d92d6aae, PARITY I-05).
+//! Port of `PhotoReview.Imaging/AdaptivePreviewPolicy.cs`.
 //!
 //! The preview decode box: viewport (DIPs) x DPI x quality, long side raised to at least
 //! [`MINIMUM_BOX_LONG_SIDE`], each side rounded UP to a multiple of [`BOX_QUANTUM`] and capped at
@@ -58,7 +58,7 @@ pub fn calculate_target_decode_box(
     let long_side = width.max(height);
     if long_side < f64::from(MINIMUM_BOX_LONG_SIDE) {
         // A zero `long_side` (underflow of both sides) gives scale = +inf and 0 * inf = NaN; quantize maps NaN to 0,
-        // i.e. the UNBOUNDED box. This is the C# quirk kept on purpose (contract trap 3, PARITY I-05).
+        // i.e. the UNBOUNDED box. This is the C# quirk kept on purpose.
         let scale = f64::from(MINIMUM_BOX_LONG_SIDE) / long_side;
         width *= scale;
         height *= scale;
@@ -74,7 +74,7 @@ pub fn quantize(side: f64) -> i32 {
     if side.is_nan() {
         return 0;
     }
-    // The 1e-9 is subtracted from the quotient, not from `side` (contract semantics note 4).
+    // The 1e-9 is subtracted from the quotient, not from `side`.
     let steps = (side / f64::from(BOX_QUANTUM) - 1e-9).ceil().max(1.0);
     // `steps * 128` stays in f64 so huge sides do not overflow an i32; the value is in 128..=4000 before truncation.
     (steps * f64::from(BOX_QUANTUM)).min(f64::from(MAXIMUM_BOX_SIDE)) as i32

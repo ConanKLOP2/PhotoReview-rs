@@ -25,7 +25,6 @@ impl pr_imaging::service::DecodeThreadSpawner for QueuedBackgroundSpawner {
 
 #[test]
 fn unbounded_persist_shutdown_completes_waiting_workers_and_is_idempotent() {
-    // Mutants service/disk.rs:270:9 (shutdown body -> ()), 275:59 (> -> == / >=).
     // C#: ShutdownPersistWorkersAsync completes the channel and joins all workers, including a repeated call.
     // recv_timeout is only a hang guard for completion, never an elapsed-time or negative-delay assertion.
     use support::preview_service::{FakeDecoder, config};
@@ -77,7 +76,6 @@ fn unbounded_persist_shutdown_completes_waiting_workers_and_is_idempotent() {
 
 #[test]
 fn guarded_shutdown_reports_queued_workers_then_finished_workers_without_waiting() {
-    // Mutants service/disk.rs:281 (return true/false), 288 (== -> !=).
     // C#: the bounded shutdown reports false until queued workers have actually exited.
     use support::preview_service::{FakeDecoder, config};
     let root = TempRoot::new("cx-surv-guarded-shutdown");

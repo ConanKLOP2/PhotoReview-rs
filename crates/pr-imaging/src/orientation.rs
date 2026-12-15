@@ -1,14 +1,9 @@
 //! Port of `PhotoReview.Imaging/Decoding/ExifOrientation.cs` and the transform table of
-//! `PhotoReview.Imaging.Wpf/WpfExifOrientation.cs` (C# baseline d92d6aae).
+//! `PhotoReview.Imaging.Wpf/WpfExifOrientation.cs`.
 //!
-//! * [`normalize`] / [`is_transposed`]: the EXIF orientation value rules (1..=8 valid, anything else is 1).
-//! * [`read_from_wic`]: the two-query read order (EXIF IFD0 tag, then the Windows photo policy). A damaged tag never
-//!   fails a decode: any failure is orientation 1.
-//! * [`create_transform`] / [`map_pixel`] / [`oriented_size`]: the pure replacement of `WpfExifOrientation.CreateTransform`
-//!   (no WPF in Rust). The pixel loop itself is `pixels::apply_orientation` (W4-16a), which uses this table as its
-//!   definition of correct.
-//!
-//! PARITY: I-18 (orientation baked into pixels).
+//! [`normalize`] / [`is_transposed`] (1..=8 valid, anything else is 1), [`read_from_wic`] (two-query read order; any
+//! failure is orientation 1) and the pure [`create_transform`] / [`map_pixel`] / [`oriented_size`], which
+//! `pixels::apply_orientation` uses as its definition of correct. PARITY: I-18.
 
 /// EXIF IFD0 orientation tag (274) inside a JPEG APP1 block: the WIC metadata query that reads it.
 pub const EXIF_ORIENTATION_QUERY: &str = "/app1/ifd/{ushort=274}";
@@ -62,7 +57,7 @@ fn valid_orientation(value: Option<i64>) -> Option<i32> {
 
 /// Reads the orientation through a metadata query function (C# `ReadFromWic(Func<string, object?>)`).
 ///
-/// `query(name)` answers one WIC metadata query already reduced to an integer with the W4-04b `exif_query::as_integer`
+/// `query(name)` answers one WIC metadata query already reduced to an integer with the `exif_query::as_integer`
 /// rule (first element of an array; `Ok(None)` for an absent tag or a shape that is not an integer). Order, exactly as
 /// C#: ask [`EXIF_ORIENTATION_QUERY`]; only when that value is not in 1..=8 ask [`WINDOWS_ORIENTATION_QUERY`]; a final
 /// value outside 1..=8, an absent tag or `Err(QueryFailed)` from EITHER query gives 1. The second query is never asked

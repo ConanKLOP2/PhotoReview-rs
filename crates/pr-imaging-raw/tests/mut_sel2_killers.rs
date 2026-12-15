@@ -1,4 +1,4 @@
-//! CL-MUT-SEL2 killers for `preview_selector.rs` (shard 1/2). In-memory bytes only: no golden files, no RAW corpus.
+//! Killers for `preview_selector.rs`. In-memory bytes only: no golden files, no RAW corpus.
 
 use pr_imaging_raw::InMemoryRawHeaderSource;
 use pr_imaging_raw::preview_selector::{is_adobe_rgb_exif, walk_jpeg_header};
@@ -16,7 +16,7 @@ fn jpeg_with_standalone_markers(restarts: usize, width: u16, height: u16) -> Vec
     jpeg
 }
 
-// preview_selector.rs:333:21 `+=` -> `-=` / `*=` on `segment` in `walk_jpeg_header`: the walk visits at most
+// `walk_jpeg_header`: the walk visits at most
 // MAX_JPEG_MARKER_SEGMENTS (512) marker segments, so a frame header behind 600 standalone markers is not found.
 #[test]
 fn a_frame_behind_more_than_the_segment_limit_is_not_found() {
@@ -36,8 +36,8 @@ fn a_frame_behind_fewer_than_the_segment_limit_is_found() {
     assert_eq!(walk.frame, Some((640, 480)));
 }
 
-// preview_selector.rs:376:27 `||` -> `&&` and 376:22 `<` -> `==` in `is_adobe_rgb_exif`: a payload shorter than 14 bytes is
-// refused before the TIFF header is indexed (a bare "Exif\0\0" prefix has no TIFF bytes at all; the mutants would index it).
+// `is_adobe_rgb_exif`: a payload shorter than 14 bytes is refused before the TIFF header is indexed (a bare "Exif\0\0" prefix has no
+// TIFF bytes at all).
 #[test]
 fn a_payload_shorter_than_fourteen_bytes_is_refused_without_panicking() {
     assert!(!is_adobe_rgb_exif(b"Exif\0\0"));

@@ -1,4 +1,4 @@
-//! Tests for W4-16a (`pr_imaging::pixels`): port of `PhotoReview.Imaging/Pixels/PixelBuffer.cs` and `PixelOps.cs`
+//! Tests for (`pr_imaging::pixels`): port of `PhotoReview.Imaging/Pixels/PixelBuffer.cs` and `PixelOps.cs`
 //! (C# baseline d92d6aae), tests from `tests/PhotoReview.Imaging.Tests/Pixels/` (`PixelBufferTests`, `PixelOpsAlphaTests`,
 //! `PixelOpsOrientationTests`), plus the golden-driven tests over `tests/golden/{pixel-buffer,pixel-ops,orientation-pixels}.json`
 //! (inputs in `tests/golden-inputs/`).
@@ -6,7 +6,7 @@
 //! The lifetime tests (`NativePixelMemory::live_count`, a process-wide counter) live in `pixels_lifetime.rs`, a separate
 //! process, so they never race with the allocating tests of this file.
 //!
-//! Documented skips (not portable to Rust, see the contract W4-16a): `ApplyOrientation_MatchesWpfTransformedBitmap` compares
+//! Documented skips (not portable to Rust): `ApplyOrientation_MatchesWpfTransformedBitmap` compares
 //! with `WpfExifOrientation.Apply` (no WPF in Rust) and is replaced by a per-pixel reference built from
 //! `pr_imaging::orientation::map_pixel`; `AlphaChecks_MatchPreviewCacheFile` compares with `WpfBitmapSourceCodec` and is
 //! replaced by the closed expectation the C# test states; the `NullOrDisposed_Throws` null halves have no Rust twin.
@@ -464,7 +464,7 @@ fn null_or_disposed_throws() {
 
 // C#: PixelOpsOrientationTests.ApplyOrientation_MatchesWpfTransformedBitmap_ByteForByte
 // The WPF reference (`WpfExifOrientation.Apply`) has no Rust twin: the reference is built pixel by pixel from the
-// independent W4-02a table `orientation::map_pixel` (same 6 sizes, both layouts, orientations 1..=8: 96 cases).
+// independent table `orientation::map_pixel` (same 6 sizes, both layouts, orientations 1..=8: 96 cases).
 #[test]
 fn apply_orientation_matches_wpf_transformed_bitmap_byte_for_byte() {
     let sizes = [(1, 1), (1, 7), (7, 1), (2, 3), (33, 31), (70, 45)];
@@ -582,7 +582,7 @@ fn apply_orientation_null_or_disposed_throws() {
     }
 }
 
-/// xorshift64 (no `rand` crate, as W2-05): deterministic and seeded per test.
+/// xorshift64 (no `rand` crate): deterministic and seeded per test.
 struct XorShift64(u64);
 
 impl XorShift64 {
@@ -870,7 +870,7 @@ fn golden_pixel_ops_compose_matches_pixels() {
     check_all("pixel-ops compose", &failures);
 }
 
-// Compose note of the contract: two 90-degree turns and one 180-degree turn of the same pattern are the same pixels.
+// Note: two 90-degree turns and one 180-degree turn of the same pattern are the same pixels.
 #[test]
 fn compose_rotate_90_twice_equals_rotate_180_once() {
     for (width, height) in [(1, 1), (5, 3), (33, 31), (70, 45)] {
@@ -959,7 +959,7 @@ fn golden_pixel_ops_disposed_matches_pixels() {
     check_all("pixel-ops disposed", &failures);
 }
 
-// Golden `orientation-pixels` (W4-02a golden, run here against `apply_orientation`): every destination pixel names its
+// Golden `orientation-pixels` (run here against `apply_orientation`): every destination pixel names its
 // source index. Pixel `i` of the source holds the unique id `i` (little-endian u32 in its 4 bytes).
 #[test]
 fn golden_orientation_pixels_placement_through_apply_orientation() {
@@ -1119,7 +1119,7 @@ fn error_texts_match_dotnet() {
 #[test]
 fn largest_legal_width_is_not_width_out_of_range() {
     let max = i32::MAX / 4;
-    // The boundary itself is legal: never WidthOutOfRange (kills `>` -> `>=`).
+    // The boundary itself is legal: never WidthOutOfRange.
     let r = PixelBuffer::allocate(max, i32::MAX, PixelLayout::Pbgra32);
     assert!(
         matches!(r, Err(PixelBufferError::OutOfMemory { .. })),

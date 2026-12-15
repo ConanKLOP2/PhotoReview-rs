@@ -1,4 +1,4 @@
-//! Mutation-gap tests (W5-11b): the lower bound of accepted IFD offsets in `try_find_entry` (`ifd_offset < 8`).
+//! Tests for the lower bound of accepted IFD offsets in `try_find_entry` (`ifd_offset < 8`).
 use pr_imaging_raw::preview_selector::is_adobe_rgb_exif;
 
 fn entry(tag: u16, typ: u16, count: u32, value: [u8; 4]) -> Vec<u8> {

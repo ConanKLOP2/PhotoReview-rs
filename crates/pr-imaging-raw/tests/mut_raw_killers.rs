@@ -1,8 +1,8 @@
-//! Killers for mutants that survived the `cl-mut-raw` run (synthetic data only, no corpus, no sleeps).
+//! Killers for `registry.rs` mutation survivors (synthetic data only, no corpus, no sleeps).
 
 use pr_imaging_raw::registry::RawContainerReaderRegistry;
 
-/// `registry.rs` `Debug::fmt` replaced by `Ok(Default::default())` printed nothing: pin the type name and reader count.
+/// `registry.rs` `Debug::fmt` must print the type name and reader count.
 #[test]
 fn registry_debug_prints_type_name_and_reader_count() {
     let text = format!("{:?}", RawContainerReaderRegistry::new());
@@ -22,8 +22,7 @@ fn icc_tagged(soi: [u8; 2]) -> Vec<u8> {
     bytes
 }
 
-/// `has_embedded_icc`: the SOI guard must reject a wrong first byte OR a wrong second byte on its own
-/// (`||` -> `&&` mutants accepted either half alone and walked into the tagged APP2 segment).
+/// `has_embedded_icc`: the SOI guard must reject a wrong first byte OR a wrong second byte on its own.
 #[test]
 fn has_embedded_icc_requires_both_soi_bytes() {
     assert!(
@@ -45,13 +44,12 @@ fn ensure_adobe_rgb_profile_rejects_each_wrong_soi_byte() {
     }
     assert!(ensure_adobe_rgb_profile(vec![0xFF]).is_err());
     assert!(ensure_adobe_rgb_profile(vec![0xFF, 0xD8, 0xFF, 0xD9]).is_ok());
-    // Exactly two bytes (bare SOI) is a valid stream: kills `len < 2` -> `len <= 2`.
+    // Exactly two bytes (bare SOI) is a valid stream.
     let two = ensure_adobe_rgb_profile(vec![0xFF, 0xD8]).expect("bare SOI is accepted");
     assert_eq!(&two[..4], &[0xFF, 0xD8, 0xFF, 0xE2]);
 }
 
-/// `has_embedded_icc` skips a run of `FF` fill bytes before the marker. The `+=` -> `-=` mutant never leaves the run
-/// (an endless loop, a timeout rather than a failure), so the walk runs on a worker thread and a bounded wait turns the
+/// `has_embedded_icc` skips a run of `FF` fill bytes before the marker. The walk runs on a worker thread and a bounded wait turns a
 /// hang into an assertion failure. The normal path returns at once.
 #[test]
 fn has_embedded_icc_skips_ff_fill_bytes_before_the_marker() {

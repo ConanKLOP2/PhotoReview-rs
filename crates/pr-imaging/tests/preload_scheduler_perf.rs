@@ -1,7 +1,7 @@
 //! The `PreloadItem` perf event of C# `PreloadOneAsync` (baseline d92d6aae, `Preload/PreloadScheduler.cs` l. 775-890):
 //! slot number (`_workerCount - 1 - _preloadSlots.CurrentCount` at the take), queue wait (dispatch up to the slot, read
 //! BEFORE the decode), kind (`decoded` / `hit` / `skipped` / `busy`) and the item stopwatch; plus the perf navigation
-//! context (-1) on the decode thread (contract W8).
+//! context (-1) on the decode thread.
 //!
 //! The perf listener list is process-wide: this file has its own test binary and its tests run one at a time.
 
@@ -176,7 +176,7 @@ fn kind_is_decoded_only_when_the_item_read_its_source() {
 
 #[test]
 fn the_decode_runs_with_the_preload_navigation_context() {
-    // C# D04: `PhotoReviewPerf.NavContext = -1` for the item's downstream calls while tracing.
+    // C#: `PhotoReviewPerf.NavContext = -1` for the item's downstream calls while tracing.
     let _serial = serial();
     let recorder = Arc::new(Recorder::default());
     let _subscription = PhotoReviewPerf::log().subscribe(Arc::clone(&recorder) as Arc<dyn PerfListener>);

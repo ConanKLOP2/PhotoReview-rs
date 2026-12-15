@@ -1,4 +1,4 @@
-//! CX-IMAGING2 mutation regressions. TempRoot and injected codecs only.
+//! Regression tests. TempRoot and injected codecs only.
 mod support {
     pub mod preview_service;
 }
@@ -100,7 +100,6 @@ impl pr_imaging::cache::thumbnails::CacheImageReader for UnusedCacheReader {
 
 #[test]
 fn disk_thumbnail_length_guard_accepts_exact_max_and_rejects_larger_before_allocation() {
-    // MISSED cache/thumbnails.rs:709:34: > -> == and > -> >=.
     // C#: ThumbnailCache.DecodeDiskThumbnail length guard. Seeking back is a
     // sentinel error: observe acceptance without a 2 GiB allocation or read.
     use pr_imaging::cache::thumbnails::{MAX_DISK_ENTRY_BYTES, decode_disk_thumbnail};
@@ -149,7 +148,6 @@ impl pr_imaging::decoder_traits::ImageDecoder for FailingDecoder {
 
 #[test]
 fn preload_rebuild_preserves_each_error_kind_message_and_localized_text() {
-    // Mutants service/mod.rs:1563,1572: rebuild_decode_error[_kind] body
     // replacement. C# propagates the exception object; Rust reconstructs it.
     use pr_imaging::decoder_traits::DecodeError;
     use pr_imaging::preload::target::PreloadTarget;
@@ -223,18 +221,16 @@ fn preload_rebuild_preserves_each_error_kind_message_and_localized_text() {
 
 #[test]
 fn pixel_error_display_respects_public_variant_values() {
-    // Mutant pixels.rs:76:27: < -> <= in Display. Public error variants can be
+    // Public error variants can be
     // constructed directly, even when Allocate would not produce this value.
     assert_eq!(
         PixelBufferError::WidthOutOfRange { width: 1 }.to_string(),
         "width ('1') must be less than or equal to '536870911'. (Parameter 'width')\nActual value was 1."
     );
-    // Also kills < -> > in the same branch with the killers binary alone.
     assert_eq!(
         PixelBufferError::WidthOutOfRange { width: 0 }.to_string(),
         "width ('0') must be greater than or equal to '1'. (Parameter 'width')\nActual value was 0."
     );
-    // Mutant pixels.rs:105:23: < -> <= in Display.
     assert_eq!(
         PixelBufferError::RowOutOfRange { y: 0, height: 0 }.to_string(),
         "y ('0') must be less than '0'. (Parameter 'y')\nActual value was 0."
@@ -273,7 +269,6 @@ impl pr_imaging::decoder_traits::PlatformImageCodec for DisposedPixelCodec {
 
 #[test]
 fn non_argument_pixel_conversion_error_is_logged_instead_of_silently_skipped() {
-    // MISSED service/disk.rs:480:27: match guard -> true in persist_one.
     // C# catches ArgumentException only; ObjectDisposedException is logged.
     let root = TempRoot::new("cx2-pixel-conversion-failure");
     let path = root.join("source.jpg");
@@ -317,8 +312,7 @@ impl PreviewPayloadCodec for BrokenEncoder {
 
 #[test]
 fn broken_encoder_keeps_ram_result_logs_failure_and_leaves_no_entry_or_temp() {
-    // Mutant service/disk.rs:470: persist_one -> Ok(()), error propagation /
-    // logging removed in persist worker. C#: PreviewImageServiceFaultTests;
+    // C#: PreviewImageServiceFaultTests;
     // encoder writes a partial payload before failing, never touches user data.
     let root = TempRoot::new("cx2-broken-encoder");
     let path = root.join("source.jpg");

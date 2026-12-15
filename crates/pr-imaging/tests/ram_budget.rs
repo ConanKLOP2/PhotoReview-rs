@@ -8,7 +8,7 @@
 //! `tests/golden/ram-budget-{scalar,estimate}.json` with inputs from `tests/golden-inputs/`.
 //!
 //! Not ported here: the tests that call `PreviewImageService`, `SourceBytesCache`, `PreloadWindow.FromSettings` or the
-//! physical RAM query (W4-14, W4-10a, W4-05b, Windows probe).
+//! physical RAM query.
 
 use std::panic::{self, AssertUnwindSafe};
 
@@ -554,7 +554,7 @@ fn minimum_preview_window_bytes_is_41_uhd_previews_at_4_bytes_per_pixel() {
 // C#: RamCachePercentTests.MinimumPreviewWindowBytes_ForWindow_ScalesWithImageCount
 #[test]
 fn minimum_preview_window_bytes_for_window_scales_with_image_count() {
-    // feat/preload-window-setting: default (32/8 -> 41 previews) is unchanged; a (1,0) window needs only 2.
+    // default (32/8 -> 41 previews) is unchanged; a (1,0) window needs only 2.
     assert_eq!(
         2 * UHD_PREVIEW_BYTES,
         minimum_preview_window_bytes(PreloadWindow::new(1, 0))
@@ -717,7 +717,7 @@ fn preview_plus_source_never_exceeds_chosen_percent_and_preview_keeps_preload_wi
     }
 }
 
-// C#: RamCachePercentTests.SourceBytesForPercent_LargeWindow_LeavesThatWindowRoom (Q-R31)
+// C#: RamCachePercentTests.SourceBytesForPercent_LargeWindow_LeavesThatWindowRoom
 #[test]
 fn source_bytes_for_percent_large_window_leaves_that_window_room() {
     let window = PreloadWindow::new(200, 50);
@@ -788,7 +788,7 @@ fn clamp_source_bytes_to_physical_memory_limits_to_twenty_percent() {
 }
 
 // C#: MemoryBudgetClampTests.SourceBytesCache_HugeRequest_IsClampedToHalfOfPhysical (policy half only: the
-// SourceBytesCache construction half is W4-10a)
+// SourceBytesCache construction half is not ported here)
 #[test]
 fn source_bytes_huge_request_is_clamped_to_a_fifth_of_physical() {
     let physical = 16 * GIB;

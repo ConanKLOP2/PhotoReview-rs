@@ -1,5 +1,4 @@
 //! Port of `PhotoReview.Imaging/Preload/PreloadBusyBackoff.cs` and `Preload/PreviewSizeSampler.cs`
-//! (C# baseline d92d6aae, PARITY I-11 "Busy back-off: 3 passes, at most 5 retries").
 //!
 //! Two tiny thread-safe helpers of the preload scheduler:
 //! - [`PreloadBusyBackoff`]: per-path cooldown (counted in order passes, never wall clock) and retry cap for paths
@@ -39,7 +38,7 @@ struct BackoffInner {
 
 /// Backoff for paths whose preload ended `Busy` (the RAW decoder's bounded queue refused the background decode).
 /// Time is counted in order passes, not wall clock, so it is deterministic. The C# type is `internal`; it is `pub`
-/// here so the integration tests (C# `InternalsVisibleTo`) and the scheduler (W4-15) can use it.
+/// here so the integration tests (C# `InternalsVisibleTo`) and the scheduler can use it.
 #[derive(Debug, Default)]
 pub struct PreloadBusyBackoff {
     inner: Mutex<BackoffInner>,
@@ -133,7 +132,7 @@ struct SamplerInner {
 /// Samples needed before the mean replaces the box upper bound (C# `PreviewSizeSampler.MinimumSamples`).
 pub const MINIMUM_SAMPLES: i32 = 8;
 
-/// Q-R17: running mean of decoded preview sizes at one decode box, fed by preload as images land in the RAM cache.
+/// Running mean of decoded preview sizes at one decode box, fed by preload as images land in the RAM cache.
 /// A sample at a different box restarts the mean. Thread-safe (preload workers record while the scheduler reads).
 #[derive(Debug, Default)]
 pub struct PreviewSizeSampler {

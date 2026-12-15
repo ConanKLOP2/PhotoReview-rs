@@ -1,5 +1,4 @@
-//! CL-MUT-TIFF4 mutant killers for `tiff_nav.rs` (inline bytes, no golden, no corpus; see
-//! `CL-MUT-TIFF4-2026-11-01`).
+//! Killers for `tiff_nav.rs` (inline bytes, no golden, no corpus).
 
 use pr_imaging_raw::InMemoryRawHeaderSource;
 use pr_imaging_raw::tiff_nav::{
@@ -16,8 +15,7 @@ fn te(tag: u16, field_type: u16, count: u32, value_or_offset: u32) -> TiffEntry 
     }
 }
 
-// tiff_nav.rs:176:22 `size * count` -> `size + count`: a LONG x 1 is exactly 4 bytes, so it is INLINE; with `+` it would be
-// 5 and the value would be misread as an offset into the source.
+// A LONG x 1 is exactly 4 bytes, so it is INLINE and not misread as an offset into the source.
 #[test]
 fn unsigned_array_long_count_one_is_inline_not_an_offset() {
     for little_endian in [true, false] {
@@ -27,7 +25,7 @@ fn unsigned_array_long_count_one_is_inline_not_an_offset() {
     }
 }
 
-// tiff_nav.rs:176:22: also a BYTE x 4 (product 4, sum 8) stays inline.
+// A BYTE x 4 (product 4) also stays inline.
 #[test]
 fn unsigned_array_four_inline_bytes_are_read_from_the_value_field() {
     let mut source = InMemoryRawHeaderSource::new(vec![0xEE; 64]);
@@ -35,7 +33,7 @@ fn unsigned_array_four_inline_bytes_are_read_from_the_value_field() {
     assert_eq!(items, vec![1, 2, 3, 4]);
 }
 
-// tiff_nav.rs:258:27 `offsets.count != 1 || counts.count != 1` -> `&&`: a multi-strip image is refused when EITHER count is not 1.
+// A multi-strip image is refused when EITHER count is not 1.
 #[test]
 fn single_strip_is_refused_when_only_the_offsets_count_is_not_one() {
     let mut source = InMemoryRawHeaderSource::new(vec![0u8; 64]);
@@ -60,7 +58,7 @@ fn single_strip_with_both_counts_one_is_read() {
     );
 }
 
-// tiff_nav.rs:400 `read_tag_value` (whole-function mutants; the C# parity cases for it live only in the golden test).
+// `read_tag_value` (the C# parity cases for it live only in the golden test).
 #[test]
 fn read_tag_value_returns_the_first_entry_with_the_tag_and_none_when_absent() {
     let mut source = InMemoryRawHeaderSource::new(vec![0u8; 64]);
@@ -76,7 +74,7 @@ fn read_tag_value_returns_the_first_entry_with_the_tag_and_none_when_absent() {
     assert_eq!(read_tag_value(&mut source, &entries, 0x0102, true).expect("read"), None);
 }
 
-// tiff_nav.rs:416 `read_image_size`: width from 0x0100, height from 0x0101, clamped, missing is 0.
+// `read_image_size`: width from 0x0100, height from 0x0101, clamped, missing is 0.
 #[test]
 fn read_image_size_reads_width_and_height_from_their_own_tags() {
     let mut source = InMemoryRawHeaderSource::new(vec![0u8; 64]);
@@ -107,7 +105,7 @@ fn jpeg_source(with_soi: bool) -> InMemoryRawHeaderSource {
     InMemoryRawHeaderSource::new(bytes)
 }
 
-// tiff_nav.rs:431 `try_read_jpeg_interchange`.
+// `try_read_jpeg_interchange`.
 #[test]
 fn jpeg_interchange_with_a_soi_inside_the_file_is_returned() {
     let entries = [te(0x0201, 4, 1, 16), te(0x0202, 4, 1, 20)];
@@ -164,7 +162,7 @@ fn jpeg_interchange_range_past_the_end_or_shorter_than_four_bytes_is_refused() {
     );
 }
 
-// tiff_nav.rs:448/452 `starts_with_soi`: at least 4 bytes, inside the file, first two bytes exactly FF D8.
+// `starts_with_soi`: at least 4 bytes, inside the file, first two bytes exactly FF D8.
 #[test]
 fn starts_with_soi_needs_four_bytes_inside_the_file_and_the_exact_marker() {
     assert!(starts_with_soi(&mut jpeg_source(true), 16, 4).expect("read"));
@@ -181,7 +179,7 @@ fn starts_with_soi_needs_four_bytes_inside_the_file_and_the_exact_marker() {
     }
 }
 
-// tiff_nav.rs:493 `clamp_to_int`.
+// `clamp_to_int`.
 #[test]
 fn clamp_to_int_keeps_positive_values_and_saturates() {
     assert_eq!(clamp_to_int(Some(5)), 5);
@@ -192,7 +190,7 @@ fn clamp_to_int_keeps_positive_values_and_saturates() {
     assert_eq!(clamp_to_int(None), 0);
 }
 
-// tiff_nav.rs:176:22 `size * count` -> `size / count`: SHORT x 4 is 8 bytes, out of line, read from the offset.
+// SHORT x 4 is 8 bytes, out of line, read from the offset.
 #[test]
 fn unsigned_array_eight_bytes_are_out_of_line_and_read_from_the_offset() {
     let mut bytes = vec![0xEE; 64];
@@ -221,9 +219,8 @@ impl pr_imaging_raw::RawHeaderSource for ShortReadSource {
     }
 }
 
-// TIFF-NAV-MUTATION 513:15 `(i + 1) * size > span_len` -> `(i - 1) * size > span_len` in `collect_items`: when the source
-// returns fewer bytes than asked, the loop must stop at the first item that does not fit. The mutant walks on and slices
-// `span[start..]` past the end (panic), so this test fails on it.
+// `collect_items`: when the source returns fewer bytes than asked, the loop must stop at the first item that does not fit instead
+// of slicing past the end.
 #[test]
 fn unsigned_array_stops_at_the_first_item_that_does_not_fit_a_short_read() {
     let data: Vec<u8> = (1..=32).collect();

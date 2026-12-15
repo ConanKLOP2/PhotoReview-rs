@@ -1,4 +1,4 @@
-//! Port of `tests/PhotoReview.Imaging.Tests/PreloadKickOffCallerTests.cs` (C# baseline d92d6aae, 153 lines), Q-R26: with the
+//! Port of `tests/PhotoReview.Imaging.Tests/PreloadKickOffCallerTests.cs` (C# baseline d92d6aae, 153 lines): with the
 //! whole folder cached, a navigation's preload kick examines only the window on the caller's (UI) thread; the rest of the
 //! folder is checked on the run thread.
 //!
@@ -71,7 +71,7 @@ fn whole_folder_cached_caller_thread_examines_only_the_window() {
 #[test]
 fn whole_folder_cached_configured_window_caller_thread_examines_only_that_window() {
     // C#: PreloadKickOffCallerTests.WholeFolderCached_ConfiguredWindow_CallerThreadExaminesOnlyThatWindow
-    // The caller-thread cap (Q-R26) must follow the configured window too, not the hard-coded default constants.
+    // The caller-thread cap must follow the configured window too, not the hard-coded default constants.
     let fs = fake_fs();
     let (target, entries) = all_cached(&fs);
     let window = PreloadWindow::new(3, 1);

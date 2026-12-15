@@ -1,4 +1,4 @@
-//! Imports of the W4-14 service from sibling units, in ONE place.
+//! Imports of the service from sibling units, in ONE place.
 
 pub use crate::cache::disk_store::{DiskCacheStore, InvalidStoreArgument, delete_stale_temp_files, try_delete};
 pub use crate::cache::preview_file::{self as preview_file, PreviewCacheError, PreviewPayloadCodec};

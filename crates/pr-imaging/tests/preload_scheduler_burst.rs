@@ -1,6 +1,6 @@
 //! Port of the scheduler half of `tests/PhotoReview.Imaging.Tests/BurstPreloadTests.cs` (C# baseline d92d6aae, 384 lines):
 //! direction, burst lead, wake-up, superseded skip and viewer priority under navigation. The direction-order and
-//! `NavigationPace` tests of the same C# file are W4-05b / W4-06a (see the contract), not here.
+//! `NavigationPace` tests of the same C# file are not here.
 //!
 //! Test notes: C# `GatedTarget.NextStartAsync` (an ordered start queue with a 10 s guard) is [`BurstTarget::next_start`].
 

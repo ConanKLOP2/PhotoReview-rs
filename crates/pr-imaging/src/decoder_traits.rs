@@ -3,11 +3,11 @@
 //! (C# baseline d92d6aae).
 //!
 //! Seams only. The C# exception hierarchy becomes ONE error enum,
-//! [`DecodeError`]. `FallbackImageDecoder.IsFallbackable` (W4-12b) matches on its variants; the three
+//! [`DecodeError`]. `FallbackImageDecoder.IsFallbackable` matches on its variants; the three
 //! decoder-specific refusals (`Busy`, `MemoryAdmission`, plus `Canceled`/`OutOfMemory`/not-found) are NOT
 //! fallbackable (INV-12).
 //!
-//! Amendments applied here (contracts/README.md, A1 and A2): `UserText` closures on `NotSupported`/`MissingCodec`
+//! Also here: `UserText` closures on `NotSupported`/`MissingCodec`
 //! (`not_supported_localized`, `missing_codec_localized`, `describe`, `is_localized`) and the
 //! `WithSourceBytes` wrapper (`attach_source_bytes`, `source_bytes`, `kind`).
 
@@ -31,7 +31,7 @@ pub const DECODER_MEMORY_ADMISSION_MESSAGE: &str = "The decode was refused: not 
 /// Default message of `MissingImageCodecException()`.
 pub const MISSING_IMAGE_CODEC_MESSAGE: &str = "The Windows codec for this image format is not installed.";
 
-// D29: `PlatformImage` is the W4-01b enum (`crate::decode_types::PlatformImage`), not a type alias.
+// `PlatformImage` is the enum (`crate::decode_types::PlatformImage`), not a type alias.
 
 /// A UI sentence that is produced at display time (C# `UserFacingError.Localized` / `Func<string>`), so a language
 /// switch applies to an error already held by the status bar. Identical to `pr_l10n::LocalizedText` (D41: no

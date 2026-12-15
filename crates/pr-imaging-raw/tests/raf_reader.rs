@@ -1,11 +1,11 @@
-//! Tests for W5-09 (`readers/raf.rs`): `RafContainerReader`, the Fujifilm RAF container reader (C# baseline d92d6aae,
+//! Tests for `readers/raf.rs`: `RafContainerReader`, the Fujifilm RAF container reader (C# baseline d92d6aae,
 //! `src/PhotoReview.Imaging.Raw/Raf/RafContainerReader.cs`). Ports the RAF parts of `Raw/RafSensorSizeTests`,
 //! `Raw/RafPreviewRangeTests`, `Raw/Tiff/Cr2ArwRafMutationGapTests`, `Raw/Cr3AndRafReaderTests`, `Raw/RawOrientationTests`,
 //! `Raw/Cr3AndRafCorpusTests`, the RAF row of `Robustness/RawContainerFuzzTests` and of `Robustness/BinaryReaderFuzzTests`.
 //! Every ported test names its C# test in a `// C#:` comment. Goldens: `raf-container` (123 cases), `raf-can-read` (38),
-//! `raf-corpus` (3, native). Not here (they call this reader but test other code): `Decode_RafWithTruncatedJpeg_FallsBackToTheFullDecoder`
-//! (W5-12), `RawReadInfoAndHeaderSourceParityTests` RAF facts, `PreviewSelectorJpegFrameTests`, `RawContractsAndHeaderSourceTests`
-//! (W5-11/W5-12), and the `RawDecoder_*` / RW2 / CR3 tests of `RawOrientationTests`.
+//! `raf-corpus` (3, native). Not here (they call this reader but test other code): `Decode_RafWithTruncatedJpeg_FallsBackToTheFullDecoder`,
+//! `RawReadInfoAndHeaderSourceParityTests` RAF facts, `PreviewSelectorJpegFrameTests`, `RawContractsAndHeaderSourceTests`, and the
+//! `RawDecoder_*` / RW2 / CR3 tests of `RawOrientationTests`.
 //!
 //! The C# `SyntheticRawBuilder` and `FixtureGenerator` are not ported as a whole: the layouts below are the ones pinned by the
 //! golden file (`raf-container`, layout `synthetic-default-1024x768`) and by `tests/golden-inputs` of `gen-inputs.js`
@@ -920,7 +920,7 @@ fn read_raf_cropped_size_is_used_only_when_it_fits_inside_the_full_readout() {
 
 // Ported: Cr3AndRafReaderTests, RAF half (C#: Raw/Cr3AndRafReaderTests.cs)
 
-// C#: Cr3AndRafReaderTests.RafReader_Synthetic_CanReadPreview (the registry half goes to W5-11: here `can_read` directly)
+// C#: Cr3AndRafReaderTests.RafReader_Synthetic_CanReadPreview (the registry half is tested elsewhere: here `can_read` directly)
 #[test]
 fn raf_reader_synthetic_can_read_preview() {
     let jpeg = minimal_jpeg(640, 480);
@@ -1041,7 +1041,7 @@ fn read_u32(file: &[u8], at: usize, little: bool) -> u32 {
     }
 }
 
-// C#: RawOrientationTests.RafAndRw2CorpusFile_ContainerOrientationMatchesEmbeddedJpegExif (RAF half; the WIC oracle half is W5-12)
+// C#: RawOrientationTests.RafAndRw2CorpusFile_ContainerOrientationMatchesEmbeddedJpegExif (RAF half)
 #[test]
 #[ignore = "native: needs the RAW corpus (tools fetch-raw-samples); degrades like RawCorpus"]
 fn raf_and_rw2_corpus_file_container_orientation_matches_embedded_jpeg_exif() {
@@ -1088,7 +1088,7 @@ fn raf_and_rw2_corpus_file_rewritten_orientation_is_reported_by_container_reader
 
 // Ported: Cr3AndRafCorpusTests, RAF half (C#: Raw/Cr3AndRafCorpusTests.cs)
 
-// C#: Cr3AndRafCorpusTests.AllCorpusCr3AndRafSamples_CanBeParsed (RAF half; the CR3 half is W5-10)
+// C#: Cr3AndRafCorpusTests.AllCorpusCr3AndRafSamples_CanBeParsed (RAF half)
 #[test]
 #[ignore = "native: needs the RAW corpus (tools fetch-raw-samples); degrades like RawCorpus"]
 fn all_corpus_raf_samples_can_be_parsed() {
@@ -1258,7 +1258,7 @@ fn fuzz_raf_container_reader_fails_only_cleanly_on_every_truncation() {
     }
 }
 
-// New tests that pin what C# only implies (contract W5-09, "Tests to write" item 4)
+// New tests that pin what C# only implies
 
 // C#: (implied by the C# reader never observing its CancellationToken) read_ignores_a_cancelled_token
 #[test]
@@ -1289,7 +1289,7 @@ fn read_never_returns_canceled() {
 }
 
 // C#: (implied) source_error_propagates_unchanged: a failing read N (1 header, 2 SOI, 3 EXIF, 4 CFA pointer, 5 CFA bytes) is the
-// same I/O error; the reads before it happened in the order of semantics 9.
+// same I/O error; the reads before it happened in order.
 #[test]
 fn source_error_propagates_unchanged() {
     let default_calls = [(0i64, 92i32), (160, 2), (160, 163), (92, 8)];

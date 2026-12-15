@@ -1,7 +1,6 @@
-//! Tests for W5-01a (`formats.rs`): the RAW vocabulary of `PhotoReview.Imaging.Raw` (C# baseline d92d6aae):
-//! `RawFileTypes`, `RawContainerLimits`, `RawFormat`, `RawHeaderErrors.IsIoFailure` (through
-//! `RawHeaderError::is_io_failure`, D45) and the golden `raw-formats` (kinds `extension`, `enum`, `limit`, `probe`,
-//! `io-failure`).
+//! Tests for `formats.rs`: the RAW vocabulary of `PhotoReview.Imaging.Raw` (C# baseline d92d6aae):
+//! `RawFileTypes`, `RawContainerLimits`, `RawFormat`, `RawHeaderErrors.IsIoFailure` (through `RawHeaderError::is_io_failure`) and the
+//! golden `raw-formats` (kinds `extension`, `enum`, `limit`, `probe`, `io-failure`).
 
 use std::io;
 
@@ -169,7 +168,7 @@ fn golden_raw_formats_probe_cases() {
 }
 
 /// Builds the error a C# reader would throw for an `InvalidDataException` whose `InnerException` is `inner`
-/// (golden `kind: io-failure`). The Rust enum has no "other inner" variant (D45): a non-I/O inner is a plain
+/// (golden `kind: io-failure`). The Rust enum has no "other inner" variant: a non-I/O inner is a plain
 /// `InvalidData`, which `is_io_failure` must also reject.
 fn error_with_inner(inner: &str) -> RawHeaderError {
     let io_kind = match inner {
@@ -203,7 +202,7 @@ fn golden_raw_formats_io_failure_cases() {
     }
 }
 
-// C#: RawHeaderErrors.IsIoFailure (only exercised through the readers' catch filters, see contract W5-01a)
+// C#: RawHeaderErrors.IsIoFailure (only exercised through the readers' catch filters)
 #[test]
 fn is_io_failure_true_for_invalid_data_with_an_io_error() {
     let error = RawHeaderError::invalid_data_io("disk gone", io::Error::other("disk gone"));
@@ -244,7 +243,7 @@ fn source_returns_the_io_error_only_for_the_io_variant() {
     assert!(RawHeaderError::Canceled.source().is_none());
 }
 
-// Hardening (contract W5-01a item 7): `is_raw_extension` is total, it never panics on any input.
+// Hardening: `is_raw_extension` is total, it never panics on any input.
 #[test]
 fn is_raw_extension_never_panics() {
     let long: String = "é中😀Ж".chars().cycle().take(4096).collect();
@@ -256,7 +255,7 @@ fn is_raw_extension_never_panics() {
     assert!(!is_raw_extension(None));
 }
 
-// Golden cross-check (W5-01a test 6): `ImageFileTypes.IsRaw` (W1-07 golden) and `RawFileTypes` list the same 8
+// Golden cross-check: `ImageFileTypes.IsRaw` and `RawFileTypes` list the same 8
 // extensions. Do not special-case a disagreeing case here.
 #[test]
 fn raw_extensions_agree_with_image_file_types_golden() {

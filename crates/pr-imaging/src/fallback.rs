@@ -1,13 +1,8 @@
-//! Port of `PhotoReview.Imaging/Decoding/FallbackImageDecoder.cs` (C# baseline d92d6aae, 123 lines, 5.2 KB).
-//! Contract: `contracts/W4-12b.md`.
+//! Port of `PhotoReview.Imaging/Decoding/FallbackImageDecoder.cs`.
 //!
-//! Wraps a primary decoder with a fallback decoder (always the WPF slot). When the primary fails with a *fallbackable*
-//! error (INV-12) it logs a warning, counts a decoder fallback in the metrics and delegates to the fallback decoder, handing
-//! it the source bytes the primary already read (when the failure carries them). Missing-file errors, cancellation,
-//! out-of-memory, memory-admission refusals and "decoder busy" are returned immediately without a fallback.
-//!
-//! The C# class throws; here every failure is a [`DecodeError`] (W4-01c) and `IsFallbackable` is a `match` on its variants.
-//! A "null" primary/fallback cannot be expressed (`Arc`), so the C# constructor guards have no Rust twin.
+//! Wraps a primary decoder with a WPF fallback: a fallbackable primary error (INV-12) is logged, counted in the metrics
+//! and retried on the fallback with the source bytes already read; missing file, cancel, OOM, memory admission and busy
+//! are returned at once. Every failure is a [`DecodeError`]; `IsFallbackable` is a `match` on its variants.
 //!
 use std::sync::Arc;
 

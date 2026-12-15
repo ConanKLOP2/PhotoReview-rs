@@ -1,4 +1,4 @@
-//! Nikon NEF container reader (port of `PhotoReview.Imaging.Raw.Tiff.NefContainerReader`, W5-04).
+//! Nikon NEF container reader (port of `PhotoReview.Imaging.Raw.Tiff.NefContainerReader`).
 //!
 //! NEF is a TIFF container: IFD0 is a 160x120 thumbnail, the SubIFDs (tag 0x014A) hold the raw image, the full-size
 //! `JpgFromRaw` and reduced previews, and the Nikon MakerNote carries one more preview (PreviewIFD, tag 0x0011).

@@ -1,4 +1,4 @@
-//! Overflow-hardening tests for W5-11b: a source declaring a length near `i64::MAX` must never panic the JPEG walk.
+//! Overflow-hardening tests: a source declaring a length near `i64::MAX` must never panic the JPEG walk.
 use pr_imaging_raw::preview_selector::{try_read_jpeg_frame, walk_jpeg_header};
 use pr_imaging_raw::{RawHeaderError, RawHeaderSource};
 

@@ -574,7 +574,7 @@ fn headroom_is_cached_while_nothing_is_queued() {
 #[test]
 fn only_the_window_runs_on_the_callers_thread() {
     // C#: PreloadSchedulerMutationTests.OnlyTheWindowRunsOnTheCallerThread
-    // DIVERGENCE: decodes never run on the caller thread (R0003); the window's ITEMS are dispatched on the caller.
+    // DIVERGENCE: decodes never run on the caller thread; the window's ITEMS are dispatched on the caller.
     for direction in [1i32, -1] {
         let fs = fake_fs();
         let entries = entries(&fs, 30, "img");
@@ -653,7 +653,7 @@ fn first_workers_start_on_the_callers_thread() {
             "index {i} dispatched on the caller"
         );
     }
-    // DIVERGENCE: decodes never run on the caller thread (R0003).
+    // DIVERGENCE: decodes never run on the caller thread.
     assert_ne!(Some(caller), target.preload_thread(entries[1].path()));
     assert_ne!(
         Some(caller),

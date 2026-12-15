@@ -1,12 +1,9 @@
 //! Port of `PhotoReview.Imaging.Raw/{RawContainerReaderRegistry, RawJpegIccProfile}.cs` (C# baseline d92d6aae).
 //!
-//! * [`RawContainerReaderRegistry`] picks the first registered [`RawContainerReader`] whose `can_read` accepts the first
-//!   64 bytes of a file plus its extension. Pure routing, no I/O.
-//! * [`ensure_adobe_rgb_profile`] gives a RAW preview that `PreviewSelector` tagged `AdobeRgb` (EXIF interoperability index
-//!   "R03") but that carries no ICC profile the bundled CC0 Adobe-compatible profile, as one APP2 segment right after SOI.
-//!
-//! Everything here is total on hostile input: the JPEG walk is
-//! bounds checked and never indexes past the end; the only errors are the two `InvalidData` cases the C# throws.
+//! * [`RawContainerReaderRegistry`] picks the first registered reader whose `can_read` accepts the first 64 bytes
+//!   of a file plus its extension. Pure routing, no I/O.
+//! * [`ensure_adobe_rgb_profile`] injects the bundled CC0 Adobe-compatible ICC profile into an `AdobeRgb`-tagged RAW
+//!   preview that has none, as one APP2 segment right after SOI. Total on hostile input (bounds-checked JPEG walk).
 
 use std::fmt;
 
@@ -24,8 +21,6 @@ use crate::readers::rw2::Rw2ContainerReader;
 /// The reader names of the default registry in registration order (the C# constructor's list). Not in C#: it lets the
 /// golden test (`raw-registry-find`, case `default-registration-order`) pin the order and map
 /// [`RawContainerReaderRegistry::find_reader_index`] back to a name without adding a `name()` method to the trait.
-/// Order matters only when two readers accept the same input; today each reader owns one extension, so it is
-/// observable only through `find_reader_index`.
 pub const DEFAULT_READER_ORDER: [&str; 8] = ["Cr2", "Nef", "Arw", "Dng", "Orf", "Rw2", "Cr3", "Raf"];
 
 /// `RawContainerReaderRegistry`: the readers are tried in registration order and the first that accepts wins. Readers are
@@ -53,7 +48,7 @@ impl Default for RawContainerReaderRegistry {
 impl RawContainerReaderRegistry {
     /// C# parameterless constructor: the standard readers in [`DEFAULT_READER_ORDER`] (`Cr2ContainerReader`,
     /// `NefContainerReader`, `ArwContainerReader`, `DngContainerReader`, `OrfContainerReader`, `Rw2ContainerReader`,
-    /// `Cr3ContainerReader`, `RafContainerReader`: W5-03..W5-10, all unit structs, `Default`). NRW and PEF are
+    /// `Cr3ContainerReader`, `RafContainerReader`: all unit structs, `Default`). NRW and PEF are
     /// deliberately not registered (reserved formats): `find_reader(.., ".nrw")` is `None`.
     pub fn new() -> Self {
         Self::with_readers([
@@ -121,7 +116,7 @@ pub fn adobe_rgb_profile() -> &'static [u8] {
 /// `RawJpegIccProfile.EnsureAdobeRgbProfile`: `jpeg` unchanged (the same allocation: C# `Assert.Same`) when it already
 /// carries an ICC profile ([`has_embedded_icc`]); otherwise a new buffer
 /// `FF D8 | FF E2 | len_hi len_lo | "ICC_PROFILE\0" | 01 01 | profile | jpeg[2..]` with `len = 16 + profile.len()` (big endian,
-/// 390 for the bundled profile). The input is taken by value because the caller (W5-12 `RawDecoder`) owns the preview
+/// 390 for the bundled profile). The input is taken by value because the caller (`RawDecoder`) owns the preview
 /// bytes: the tagged path costs nothing; there is no way to mutate a borrowed input (C# test `DoesNotMutateTheInput` holds
 /// by construction, the owned input is only read).
 ///
