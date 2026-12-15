@@ -1,4 +1,4 @@
-//! Fixes the unbounded `join()` of the Shell restore worker (ST-WIN32 M3). Fakes only: the real Shell and the real
+//! Bounds the `join()` of the Shell restore worker. Fakes only: the real Shell and the real
 //! Recycle Bin are never touched. C# has no twin test (its `ShellStaRunner.Run` joins without limit).
 
 use std::io;

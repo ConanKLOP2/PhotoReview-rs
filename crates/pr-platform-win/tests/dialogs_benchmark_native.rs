@@ -1,4 +1,4 @@
-//! Selected desktop checks for W8-18r. Other C# native scenarios remain open in PARITY.md.
+//! Selected desktop checks for the benchmark dialog. Other C# native scenarios remain open in PARITY.md.
 #![cfg(windows)]
 
 use std::sync::Arc;

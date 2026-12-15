@@ -1,6 +1,6 @@
 #![cfg(windows)]
-//! Ports of `GpuImageCacheTests.cs` (baseline `d92d6aae`, 16 of its 18 tests; the other two belong to W8-12a / W8-12g) plus the
-//! trap tests of `contracts/W8-12f.md`. Test kind F: hand-written expectations, no GPU, no sleeps. The C# `FakeBackend` and
+//! Ports of `GpuImageCacheTests.cs` (baseline `d92d6aae`, 16 of its 18 tests) plus the
+//! trap tests. Test kind F: hand-written expectations, no GPU, no sleeps. The C# `FakeBackend` and
 //! `ManualDispatcher` are replaced by [`FakeBackend`] and [`ManualScheduler`].
 
 use std::cell::{Cell, RefCell};
@@ -28,7 +28,7 @@ struct FakeImage {
     bytes: i64,
     uploaded_rows: Cell<i32>,
     released: Cell<bool>,
-    /// A fake whose `is_complete` never says yes (P3 killer for `write_rows`: no empty row range).
+    /// A fake whose `is_complete` never says yes (`write_rows` must not ask for an empty row range).
     never_complete: bool,
 }
 
@@ -76,7 +76,7 @@ struct FakeState {
     fail_next_upload: Cell<Option<GfxError>>,
     fail_next_rows: Cell<Option<GfxError>>,
     never_complete: Cell<bool>,
-    /// Runs inside `upload` and `upload_rows` (P-312): a backend that calls back into the cache.
+    /// Runs inside `upload` and `upload_rows`: a backend that calls back into the cache.
     reenter: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
@@ -580,7 +580,7 @@ fn thousand_uploads_never_exceed_budget_beyond_current_and_release_everything() 
 // New tests (contract traps)
 // ---------------------------------------------------------------------------------------------------------------------
 
-// new: budget formula in i64
+// budget formula in i64
 #[test]
 fn default_budget_is_six_screens_of_at_least_full_hd() {
     assert_eq!(default_budget_bytes(64, 64), 49_766_400);
@@ -593,7 +593,7 @@ fn default_budget_is_six_screens_of_at_least_full_hd() {
     assert_eq!(default_budget_bytes(1920, 1081), 6 * 1920 * 1081 * 4);
 }
 
-// new: constructor validation
+// constructor validation
 #[test]
 fn new_validates_budget_and_stripe_size() {
     let make = |budget: i64, stripe: i32| {
@@ -615,7 +615,7 @@ fn new_validates_budget_and_stripe_size() {
     assert!(!cache.is_disposed());
 }
 
-// new: a failed constructor must not subscribe to the backend
+// a failed constructor must not subscribe to the backend
 #[test]
 fn failed_new_does_not_subscribe() {
     let state = Rc::new(FakeState::default());
@@ -631,7 +631,7 @@ fn failed_new_does_not_subscribe() {
     assert!(!state.has_subscribers());
 }
 
-// new: T1, a stripe job of a cleared entry stays inert for the re-cached buffer
+// a stripe job of a cleared entry stays inert for the re-cached buffer
 #[test]
 fn stale_stripe_after_clear_is_inert_for_a_recached_buffer() {
     let fx = fixture(10_000, 80);
@@ -653,7 +653,7 @@ fn stale_stripe_after_clear_is_inert_for_a_recached_buffer() {
     assert!(fx.cache.is_fully_uploaded(px.id()));
 }
 
-// new: T1 for a second flavour, the stale job goes through `run_stripe` directly with a wrong serial
+// The stale job goes through `run_stripe` directly with a wrong serial
 #[test]
 fn run_stripe_with_a_foreign_serial_is_inert() {
     let fx = fixture(10_000, 80);
@@ -671,7 +671,7 @@ fn run_stripe_with_a_foreign_serial_is_inert() {
     assert_eq!(fx.backend.row_uploads(), vec![(0, 2)]);
 }
 
-// new: T2, eviction exceptions
+// eviction exceptions
 #[test]
 fn a_new_prefetch_can_evict_an_older_prefetched_image_but_never_current_or_itself() {
     let fx = cache(800);
@@ -689,7 +689,7 @@ fn a_new_prefetch_can_evict_an_older_prefetched_image_but_never_current_or_itsel
     assert_eq!(fx.backend.row_uploads().len(), 10);
 }
 
-// new: a prefetch never becomes the protected current image
+// a prefetch never becomes the protected current image
 #[test]
 fn prefetch_does_not_become_current() {
     let fx = cache(10_000);
@@ -703,7 +703,7 @@ fn prefetch_does_not_become_current() {
     assert!(!fx.cache.contains(b.id())); // prefetched, not current, not retained
 }
 
-// new: T2, an image evicted by a retained set change is released exactly once
+// an image evicted by a retained set change is released exactly once
 #[test]
 fn eviction_walks_oldest_first_and_stops_as_soon_as_the_cache_fits() {
     let fx = cache(10_000);
@@ -722,7 +722,7 @@ fn eviction_walks_oldest_first_and_stops_as_soon_as_the_cache_fits() {
     assert_eq!(fx.backend.released().len(), 3);
 }
 
-// new: T3, touch order
+// touch order
 #[test]
 fn touch_by_get_or_upload_and_by_prefetch_changes_eviction_order() {
     for use_prefetch in [true, false] {
@@ -745,7 +745,6 @@ fn touch_by_get_or_upload_and_by_prefetch_changes_eviction_order() {
     }
 }
 
-// new: T4
 #[test]
 fn half_prefetched_image_counts_its_full_bytes() {
     let fx = fixture(10_000, 80);
@@ -759,7 +758,6 @@ fn half_prefetched_image_counts_its_full_bytes() {
     assert!(fx.cache.contains(px.id()));
 }
 
-// new: T5
 #[test]
 fn rows_per_stripe_is_at_least_one() {
     let fx = fixture(10_000, 4);
@@ -772,7 +770,7 @@ fn rows_per_stripe_is_at_least_one() {
     assert_eq!(fx.backend.row_uploads(), expected);
 }
 
-// new: integer division of stripe_bytes / stride (stripe 100, stride 40 -> 2 rows, not 3)
+// integer division of stripe_bytes / stride (stripe 100, stride 40 -> 2 rows, not 3)
 #[test]
 fn rows_per_stripe_uses_integer_division() {
     let fx = fixture(10_000, 100);
@@ -784,7 +782,7 @@ fn rows_per_stripe_uses_integer_division() {
     assert_eq!(fx.backend.row_uploads(), vec![(0, 2), (2, 4), (4, 6), (6, 8), (8, 9)]);
 }
 
-// new: a stripe larger than the whole image finishes in one job and clamps to the height
+// a stripe larger than the whole image finishes in one job and clamps to the height
 #[test]
 fn a_stripe_bigger_than_the_image_finishes_in_one_job() {
     let fx = fixture(10_000, i32::MAX);
@@ -798,7 +796,6 @@ fn a_stripe_bigger_than_the_image_finishes_in_one_job() {
     assert_eq!(*completed.borrow(), vec![px.id()]);
 }
 
-// new: T6
 #[test]
 fn retained_ids_survive_clear() {
     let fx = cache(10_000);
@@ -814,7 +811,7 @@ fn retained_ids_survive_clear() {
     assert!(fx.cache.contains(b.id())); // current
 }
 
-// new: `retain` replaces the set (no union)
+// `retain` replaces the set (no union)
 #[test]
 fn retain_replaces_the_previous_set() {
     let fx = cache(10_000);
@@ -832,7 +829,7 @@ fn retain_replaces_the_previous_set() {
     assert!(fx.cache.contains(c.id()));
 }
 
-// new: clear() resets the protected "current" image
+// clear() resets the protected "current" image
 #[test]
 fn clear_resets_the_current_image() {
     let fx = cache(10_000);
@@ -846,7 +843,7 @@ fn clear_resets_the_current_image() {
     assert_eq!(fx.cache.count(), 0); // nothing is current any more
 }
 
-// new: a failed upload keeps the previous current image
+// a failed upload keeps the previous current image
 #[test]
 fn failed_upload_leaves_state_and_current_image_unchanged() {
     let fx = cache(10_000);
@@ -863,7 +860,7 @@ fn failed_upload_leaves_state_and_current_image_unchanged() {
     assert_eq!(fx.cache.total_gpu_bytes(), 400);
 }
 
-// new: a failing prefetch upload adds nothing and schedules nothing
+// a failing prefetch upload adds nothing and schedules nothing
 #[test]
 fn failed_prefetch_upload_adds_nothing() {
     let fx = cache(10_000);
@@ -876,7 +873,7 @@ fn failed_prefetch_upload_adds_nothing() {
     assert_eq!(fx.scheduler.pending_count(), 0);
 }
 
-// new: T3, a failed completion neither touches nor protects
+// a failed completion neither touches nor protects
 #[test]
 fn failed_completion_upload_does_not_touch_or_protect() {
     let fx = fixture(10_000, 80);
@@ -898,7 +895,7 @@ fn failed_completion_upload_does_not_touch_or_protect() {
     assert!(fx.cache.contains(c.id()));
 }
 
-// new: a stripe failure
+// a stripe failure
 #[test]
 fn failed_stripe_keeps_the_entry_and_does_not_reschedule() {
     let fx = fixture(10_000, 80);
@@ -919,7 +916,7 @@ fn failed_stripe_keeps_the_entry_and_does_not_reschedule() {
     assert!(fx.cache.is_fully_uploaded(px.id()));
 }
 
-// new: T9, handlers run after the borrow is released
+// handlers run after the borrow is released
 #[test]
 fn upload_completed_handler_may_call_back_into_the_cache() {
     let fx = fixture(10_000, 80);
@@ -951,7 +948,7 @@ fn upload_completed_handler_may_call_back_into_the_cache() {
     assert_eq!(*log.borrow(), vec![format!("h1:{id}:true"), format!("h2:{id}")]);
 }
 
-// new: a handler may schedule/subscribe while being called (the list is cloned first)
+// a handler may schedule/subscribe while being called (the list is cloned first)
 #[test]
 fn upload_completed_handler_may_unsubscribe_itself() {
     let fx = fixture(10_000, 80);
@@ -975,7 +972,6 @@ fn upload_completed_handler_may_unsubscribe_itself() {
     assert_eq!(calls.get(), 1);
 }
 
-// new
 #[test]
 fn run_stripe_after_dispose_is_inert_and_set_budget_still_works() {
     let fx = fixture(10_000, 80);
@@ -998,7 +994,7 @@ fn run_stripe_after_dispose_is_inert_and_set_budget_still_works() {
     assert!(!fx.cache.contains(px.id()));
 }
 
-// new: T7, the disposed cache is reported before a disposed buffer
+// the disposed cache is reported before a disposed buffer
 #[test]
 fn disposed_cache_is_reported_before_a_disposed_buffer() {
     let fx = cache(10_000);
@@ -1020,7 +1016,6 @@ fn disposed_cache_is_reported_before_a_disposed_buffer() {
     );
 }
 
-// new
 #[test]
 fn device_handler_does_nothing_after_the_cache_is_dropped() {
     let fx = cache(10_000);
@@ -1036,7 +1031,7 @@ fn device_handler_does_nothing_after_the_cache_is_dropped() {
     assert_eq!(backend.released(), vec![a.id()]); // Drop = dispose released the image
 }
 
-// new: the device handler is the subscribed `on_device_recreated`, also with a pending prefetch
+// the device handler is the subscribed `on_device_recreated`, also with a pending prefetch
 #[test]
 fn device_recreated_with_pending_prefetch_makes_the_stripe_inert() {
     let fx = fixture(10_000, 80);
@@ -1050,7 +1045,7 @@ fn device_recreated_with_pending_prefetch_makes_the_stripe_inert() {
     assert!(fx.backend.row_uploads().is_empty());
 }
 
-// new: the last stripe drops the pending source (T10)
+// the last stripe drops the pending source
 #[test]
 fn completed_prefetch_releases_the_source_buffer() {
     let fx = fixture(10_000, 80);
@@ -1069,7 +1064,7 @@ fn completed_prefetch_releases_the_source_buffer() {
     assert_eq!(Arc::strong_count(&other), 1);
 }
 
-// new: the uploaded rows are set by `get_or_upload` for a fresh buffer and `is_fully_uploaded` needs a live image
+// the uploaded rows are set by `get_or_upload` for a fresh buffer and `is_fully_uploaded` needs a live image
 #[test]
 fn is_fully_uploaded_is_false_for_unknown_partial_and_cleared_images() {
     let fx = fixture(10_000, 80);
@@ -1084,7 +1079,7 @@ fn is_fully_uploaded_is_false_for_unknown_partial_and_cleared_images() {
     assert!(!fx.cache.is_fully_uploaded(px.id()));
 }
 
-// new: a released flag set by the cache is idempotent (no double backend release)
+// a released flag set by the cache is idempotent (no double backend release)
 #[test]
 fn a_released_image_is_given_back_only_once() {
     let fx = cache(10_000);
@@ -1098,7 +1093,7 @@ fn a_released_image_is_given_back_only_once() {
     assert_eq!(fx.backend.released(), vec![a.id()]);
 }
 
-// new: Debug does not panic while the state is borrowed and shows the counters
+// Debug does not panic while the state is borrowed and shows the counters
 #[test]
 fn debug_output_names_the_type() {
     let fx = cache(10_000);
@@ -1107,7 +1102,7 @@ fn debug_output_names_the_type() {
     assert!(text.contains("budget_bytes"));
 }
 
-// new: error texts
+// error texts
 #[test]
 fn cache_error_display_mentions_the_values() {
     let text = CacheError::NegativeBudget { value: -7 }.to_string();
@@ -1124,7 +1119,7 @@ fn cache_error_display_mentions_the_values() {
     assert_eq!(CacheError::from(gfx_error()), CacheError::Backend(gfx_error()));
 }
 
-// new: the public constants keep the C# values
+// the public constants keep the C# values
 #[test]
 fn constants_match_the_csharp_values() {
     assert_eq!(DEFAULT_STRIPE_BYTES, 2_097_152);
@@ -1134,7 +1129,7 @@ fn constants_match_the_csharp_values() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// P-312: the state borrow is not held across backend.upload / backend.upload_rows
+// the state borrow is not held across backend.upload / backend.upload_rows
 // ---------------------------------------------------------------------------------------------------------------------
 
 /// Installs a hook that reads the cache from inside the backend call (needs the state borrow free) and counts its runs.
@@ -1150,7 +1145,7 @@ fn reenter_with_reads(fx: &Fixture) -> Rc<Cell<u32>> {
     runs
 }
 
-// new (P-312): Rust-only edge, a re-entering backend must not hit a RefCell double borrow
+// Rust-only edge, a re-entering backend must not hit a RefCell double borrow
 #[test]
 fn get_or_upload_new_buffer_lets_the_backend_read_the_cache() {
     let fx = cache(10_000);
@@ -1164,7 +1159,6 @@ fn get_or_upload_new_buffer_lets_the_backend_read_the_cache() {
     assert_eq!(fx.cache.total_gpu_bytes(), 400);
 }
 
-// new (P-312)
 #[test]
 fn prefetch_lets_the_backend_read_the_cache() {
     let fx = cache(10_000);
@@ -1177,7 +1171,6 @@ fn prefetch_lets_the_backend_read_the_cache() {
     assert!(fx.cache.contains(px.id()));
 }
 
-// new (P-312)
 #[test]
 fn run_stripe_lets_the_backend_read_the_cache_and_still_completes() {
     let fx = cache(10_000);
@@ -1191,7 +1184,6 @@ fn run_stripe_lets_the_backend_read_the_cache_and_still_completes() {
     assert!(fx.cache.is_fully_uploaded(px.id()));
 }
 
-// new (P-312)
 #[test]
 fn get_or_upload_completing_a_prefetched_image_lets_the_backend_read_the_cache() {
     let fx = cache(10_000);
@@ -1205,7 +1197,7 @@ fn get_or_upload_completing_a_prefetched_image_lets_the_backend_read_the_cache()
     assert!(fx.cache.is_fully_uploaded(px.id()));
 }
 
-// new (P-312): a backend that disposes the cache mid-upload leaves no entry and no leaked image
+// a backend that disposes the cache mid-upload leaves no entry and no leaked image
 #[test]
 fn get_or_upload_disposed_by_the_backend_mid_upload_releases_the_image() {
     let fx = cache(10_000);
@@ -1221,11 +1213,10 @@ fn get_or_upload_disposed_by_the_backend_mid_upload_releases_the_image() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// P3 killers (whole-file mutation run of policy.rs, 2026-11-20)
+// Mutation killers for policy.rs
 // ---------------------------------------------------------------------------------------------------------------------
 
-// new (P3): `get_or_upload` of an already complete image returns at once and does not finish it a second time
-// (kills `match guard entry.image.is_complete() -> false`: that path would drop the pending source).
+// `get_or_upload` of an already complete image returns at once and does not finish it a second time
 #[test]
 fn get_or_upload_of_a_complete_cached_image_returns_early_and_keeps_the_pending_source() {
     let fx = fixture(10_000, 80);
@@ -1242,7 +1233,7 @@ fn get_or_upload_of_a_complete_cached_image_returns_early_and_keeps_the_pending_
     assert_eq!(fx.backend.row_uploads(), vec![(0, 2)]);
 }
 
-// new (P3): completing a prefetched image makes it the protected current image (kills `entry.serial == serial -> !=`)
+// completing a prefetched image makes it the protected current image
 #[test]
 fn get_or_upload_completing_a_prefetched_image_protects_it_from_eviction() {
     let fx = cache(10_000);
@@ -1256,7 +1247,7 @@ fn get_or_upload_completing_a_prefetched_image_protects_it_from_eviction() {
     assert_eq!(fx.cache.count(), 1);
 }
 
-// new (P3): the same completion touches the entry (most recent), so the older one is evicted first
+// the same completion touches the entry (most recent), so the older one is evicted first
 #[test]
 fn get_or_upload_completing_a_prefetched_image_touches_it() {
     let fx = cache(10_000);
@@ -1272,8 +1263,7 @@ fn get_or_upload_completing_a_prefetched_image_touches_it() {
     assert!(fx.cache.contains(c.id()));
 }
 
-// new (P3): a backend that caches the same buffer while `upload` runs: the duplicate is released, the existing entry kept
-// (kills `delete !` in `!Rc::ptr_eq(&existing, &image)`).
+// a backend that caches the same buffer while `upload` runs: the duplicate is released, the existing entry kept
 #[test]
 fn get_or_upload_duplicate_from_a_reentering_backend_is_released_and_the_existing_entry_wins() {
     let fx = cache(10_000);
@@ -1299,8 +1289,7 @@ fn get_or_upload_duplicate_from_a_reentering_backend_is_released_and_the_existin
     assert_eq!(fx.cache.total_gpu_bytes(), 400);
 }
 
-// new (P3): `write_rows` never asks the backend for an empty row range, even when the image does not report completion
-// (kills `end > start -> end >= start`).
+// `write_rows` never asks the backend for an empty row range, even when the image does not report completion
 #[test]
 fn write_rows_never_uploads_an_empty_range() {
     let fx = cache(10_000);

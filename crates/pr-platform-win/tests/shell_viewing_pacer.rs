@@ -1,10 +1,5 @@
-//! Tests (W8-16a) for `pr_platform_win::shell_viewing::pacer`: the port of
-//! `PhotoReview.Shell.Win32/Viewing/FramePacer.cs` (baseline `d92d6aae`).
-//!
-//! Ported from `tests/PhotoReview.Shell.Tests/Viewing/FramePacerTests.cs` (7 tests, same names in snake_case, each with a
-//! `// C#:` comment). The C# `Degraded` event is the `bool` returned by `observe_present` (decision D-16a-4): the event
-//! fires on the one call that degrades, so the tests count those `true` returns.
-//! Golden drivers over `tests/golden/frame-pacer.json` live in `shell_viewing_golden.rs`.
+//! Tests for `pr_platform_win::shell_viewing::pacer`: the port of `PhotoReview.Shell.Win32/Viewing/FramePacer.cs`.
+//! Ported from `FramePacerTests.cs` (7 tests, each with a `// C#:` comment). The C# `Degraded` event is the `bool` returned by `observe_present`, so the tests count those `true` returns. Goldens: `shell_viewing_golden.rs`.
 
 use pr_platform_win::shell_viewing::pacer::{BLOCK_THRESHOLD_MS, FramePacer, PresentMode};
 

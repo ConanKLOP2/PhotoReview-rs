@@ -1,4 +1,4 @@
-//! C# RecoveryDialog layout golden and stable-selection regressions (W8-18t).
+//! C# RecoveryDialog layout golden and stable-selection regressions.
 use std::collections::HashSet;
 
 #[path = "common/dialogs_recovery_fixture.rs"]

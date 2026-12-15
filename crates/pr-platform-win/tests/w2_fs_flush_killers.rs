@@ -1,10 +1,7 @@
-//! cl-fsflush: makes the durable half of `PhysicalFileSystem::write_all_text_atomic` (D-05) and the SequentialScan hint of
-//! `open_read_shared` (INV-8) observable. The kernel keeps both as file-object mode bits that
-//! `NtQueryInformationFile(FileModeInformation)` (via `pr_platform_win::file_mode`) reports for a handle: `FILE_WRITE_THROUGH` (0x2) for
-//! `FILE_FLAG_WRITE_THROUGH` and `FILE_SEQUENTIAL_ONLY` (0x4) for `FILE_FLAG_SEQUENTIAL_SCAN`. The temp file of the
-//! atomic write is closed before the call returns, so the handle is read through the
-//! `write_all_text_atomic_observed` seam (the P-11 `FlushToDisk` pattern); the flush itself is observed as the
-//! `AtomicWriteStep::Flush` step. Real disk in a private `TempRoot`; run with `-- --include-ignored --test-threads=1`.
+//! Makes the durable half of `PhysicalFileSystem::write_all_text_atomic` (D-05) and the SequentialScan hint of
+//! `open_read_shared` (INV-8) observable: the kernel keeps both as file-mode bits (`FILE_WRITE_THROUGH` 0x2, `FILE_SEQUENTIAL_ONLY` 0x4) that
+//! `NtQueryInformationFile(FileModeInformation)` (via `pr_platform_win::file_mode`) reports. The temp handle is read through the
+//! `write_all_text_atomic_observed` seam; the flush is the `AtomicWriteStep::Flush` step. Real disk in a private `TempRoot`; run with `-- --include-ignored --test-threads=1`.
 #![cfg(windows)]
 
 use std::cell::RefCell;
@@ -39,8 +36,7 @@ fn observe_atomic_write(durable: bool) -> (Vec<(AtomicWriteStep, u32)>, TempRoot
     (seen.into_inner(), root)
 }
 
-// physical.rs write_all_text_atomic_observed, `if durable { FILE_FLAG_WRITE_THROUGH } else { 0 }` (guard -> true/false,
-// constant -> 0): the temp handle of a durable write is write-through, a non-durable one is not.
+// the temp handle of a durable write is write-through, a non-durable one is not.
 #[test]
 #[ignore = "native: real disk"]
 fn durable_atomic_write_opens_the_temp_file_write_through() {
@@ -63,8 +59,7 @@ fn non_durable_atomic_write_does_not_open_write_through() {
     assert_eq!(seen[0].1 & FILE_WRITE_THROUGH, 0);
 }
 
-// physical.rs write_all_text_atomic_observed, `if durable { observe(Flush) }` (guard -> true/false): a durable write
-// flushes exactly once, after the bytes were written; a non-durable write never flushes.
+// a durable write flushes exactly once, after the bytes were written; a non-durable write never flushes.
 #[test]
 #[ignore = "native: real disk"]
 fn durable_atomic_write_flushes_once_after_writing_and_non_durable_never() {
@@ -109,8 +104,7 @@ fn trait_write_all_text_atomic_writes_the_complete_file_in_both_modes() {
     }
 }
 
-// physical.rs write_all_text_atomic (trait path: match arm `Flush => flush_temp_file(file)` deleted, `flush_temp_file`
-// body -> Ok(())): the production flush runs once per durable write on this thread and never for a non-durable one.
+// the production flush runs once per durable write on this thread and never for a non-durable one.
 #[test]
 #[ignore = "native: real disk"]
 fn trait_path_flushes_the_temp_file_once_when_durable_and_never_when_not() {
@@ -131,7 +125,7 @@ fn trait_path_flushes_the_temp_file_once_when_durable_and_never_when_not() {
     assert_eq!(temp_file_flushes_on_this_thread(), before + 2);
 }
 
-// physical.rs open_read_shared_file, `FILE_FLAG_SEQUENTIAL_SCAN` (constant -> 0): the handle is a sequential scan.
+// the handle is a sequential scan.
 #[test]
 #[ignore = "native: real disk"]
 fn open_read_shared_sets_the_sequential_scan_mode() {
@@ -163,7 +157,7 @@ fn open_read_shared_reads_content_with_and_without_buffer() {
     }
 }
 
-// physical.rs open_append, `if durable { FILE_FLAG_WRITE_THROUGH } else { 0 }`: the append stream is the real file.
+// the append stream is the real file.
 #[test]
 #[ignore = "native: real disk"]
 fn open_append_durable_is_write_through_and_fast_is_not() {

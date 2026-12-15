@@ -1,4 +1,4 @@
-//! W9-E4 Settings UI twins of ExternalEditorsUiTests at C# 7eaee2a2.
+//! Settings UI twins of ExternalEditorsUiTests at C# 7eaee2a2.
 #[path = "common/w9_e2_capture.rs"]
 mod capture;
 #[path = "common/dialogs_dialog_fixture.rs"]
@@ -164,7 +164,7 @@ fn files_page_no_editors_summary_says_so_and_path_box_creates_first_editor() {
     });
 }
 
-// Source-derived: absent nested editor callback reports the specified warning and preserves the list.
+// absent nested editor callback reports the specified warning and preserves the list.
 #[test]
 #[ignore = "native: needs desktop"]
 fn files_page_unavailable_editor_reports_warning_and_keeps_list() {
@@ -190,7 +190,7 @@ fn files_page_unavailable_editor_reports_warning_and_keeps_list() {
     });
 }
 
-// Source-derived: typed path is folded before opening the modal seam; it holds no presenter borrow.
+// typed path is folded before opening the modal seam; it holds no presenter borrow.
 #[test]
 #[ignore = "native: needs desktop"]
 fn files_page_manager_receives_typed_path_without_holding_presenter_borrow() {

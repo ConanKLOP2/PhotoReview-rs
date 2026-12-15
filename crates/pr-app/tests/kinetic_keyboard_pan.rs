@@ -1,4 +1,4 @@
-//! Tests (W8-05f) for the arrow-key pan step: `pr_app::input::kinetic_pan::keyboard_pan_*`.
+//! Tests for the arrow-key pan step: `pr_app::input::kinetic_pan::keyboard_pan_*`.
 //!
 //! Port of `KineticPanTests.cs` (`ConsumesKey_*`, `IsZoomed_*`, `StepPixels_*`, `Step_*`) and
 //! `KineticPanMutationGapTests.cs` (`KeyboardPanStep_*`). C# `KeyboardPan.Step` takes an optional `stepFraction`

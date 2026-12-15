@@ -1,6 +1,6 @@
-//! Tests for W4-11e: `wic::cache_image` (C# `Caching/WicImageEncoder.cs` and `Caching/WicCacheImageReader.cs`, baseline
+//! Tests for `wic::cache_image` (C# `Caching/WicImageEncoder.cs` and `Caching/WicCacheImageReader.cs`, baseline
 //! d92d6aae). Port of `tests/PhotoReview.Imaging.Tests/Caching/WicCacheImageIoTests.cs` (12 of its 15 methods; the rest belong to
-//! W4-08a `AtomicCacheFile` and W4-10b `ThumbnailCache`) plus the golden-driven tests over `tests/golden/wic-bgrx-to-bgr.json`,
+//! `AtomicCacheFile` and `ThumbnailCache`) plus the golden-driven tests over `tests/golden/wic-bgrx-to-bgr.json`,
 //! `wic-cache-classify.json` and `wic-cache-codec.json`, plus the pure tests the contract lists as new.
 //!
 //! Native tests (they call WIC) are
@@ -1022,7 +1022,7 @@ fn decode_and_encode_jpeg_error_paths_leak_nothing() {
     assert_eq!(outstanding_on_this_thread(), com_before);
 }
 
-/// Repair round 2: multi-band round trips, and the size/disposed/length guards that run before WIC.
+/// Multi-band round trips, and the size/disposed/length guards that run before WIC.
 mod repair_round_2 {
 
     use pr_imaging::decode_types::DecodeBox;

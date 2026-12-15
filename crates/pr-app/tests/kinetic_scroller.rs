@@ -1,4 +1,4 @@
-//! Tests (W8-05f) for `pr_app::input::kinetic_pan::KineticScroller` and the `ImpulseVelocity` helper.
+//! Tests for `pr_app::input::kinetic_pan::KineticScroller` and the `ImpulseVelocity` helper.
 //!
 //! Port of `KineticPanTests.cs` (`Start_*`, glide `Step_*`, `Stop_*`, `AddImpulse_*`, `ImpulseVelocity_*`),
 //! `KineticPanMutationGapTests.cs` (`Start_*`, `Step_*` mutation gaps) and `KineticScrollerGapTests.cs`.

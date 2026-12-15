@@ -1,4 +1,4 @@
-//! Mutation killers for `dialogs/settings/{pages/general,pages/shortcuts,dialog/nav}.rs` (lane cl-mut-settings3). Inline fakes, no golden files; 5 native tests (hidden window),
+//! Mutation killers for `dialogs/settings/{pages/general,pages/shortcuts,dialog/nav}.rs`. Inline fakes, no golden files; 5 native tests (hidden window),
 //! no real config, no Recycle Bin. The page runs against a recording `SettingsPageHost`; the background runner is the caller's.
 #[path = "common/dialogs_dialog_fixture.rs"]
 mod desktop;
@@ -350,7 +350,7 @@ fn english(key: &str) -> String {
 
 #[test]
 fn debug_output_names_the_page_and_its_ids() {
-    // general.rs:74 replace Debug::fmt with Ok(Default::default()) (writes nothing).
+    // Debug::fmt writes something.
     let s = setup(ShellMenuState::NotRegistered, "auto", None, None, Runner::Park);
     let text = format!("{:?}", s.page);
     assert!(text.contains("GeneralSettingsPage"), "{text}");
@@ -359,7 +359,7 @@ fn debug_output_names_the_page_and_its_ids() {
 
 #[test]
 fn attach_fills_the_language_combo_and_exposes_the_languages() {
-    // general.rs:138 replace languages() with an empty slice; :334 delete `-` in unwrap_or(-1).
+    // `languages()` is not empty; `unwrap_or(-1)` keeps its sign.
     let root = TempRoot::new("cl-mut-settings3-languages");
     let s = setup(ShellMenuState::NotRegistered, "auto", Some(&root), None, Runner::Park);
     assert!(!s.page.languages().is_empty());
@@ -374,7 +374,7 @@ fn attach_fills_the_language_combo_and_exposes_the_languages() {
 
 #[test]
 fn an_unknown_saved_language_selects_nothing() {
-    // general.rs:334 delete `-`: unwrap_or(-1) -> unwrap_or(1) would select the second entry (or any index).
+    // `unwrap_or(-1)` must not become 1: that would select the second entry (or any index).
     let root = TempRoot::new("cl-mut-settings3-unknown-language");
     let s = setup(ShellMenuState::NotRegistered, "zz", Some(&root), None, Runner::Park);
     let calls = s.host.combo_item_calls.borrow();
@@ -383,7 +383,7 @@ fn an_unknown_saved_language_selects_nothing() {
 
 #[test]
 fn reload_keeps_the_selected_language_and_warns_with_the_result() {
-    // general.rs:365 reload_translations -> (); :338 selected_language -> None (settings say `zz`, the combo says `auto`).
+    // reload_translations runs; selected_language reads the settings (`zz`, the combo says `auto`).
     let root = TempRoot::new("cl-mut-settings3-reload");
     let mut s = setup(ShellMenuState::NotRegistered, "zz", Some(&root), None, Runner::Park);
     let ids = s.page.ids();
@@ -404,7 +404,7 @@ fn reload_keeps_the_selected_language_and_warns_with_the_result() {
 
 #[test]
 fn export_asks_explorer_to_select_the_exported_file() {
-    // general.rs:375 export_translation -> (); :376 delete `!` in `!has_localization()`.
+    // export_translation runs and is guarded by `!has_localization()`.
     let root = TempRoot::new("cl-mut-settings3-export");
     let mut s = setup(ShellMenuState::NotRegistered, "auto", Some(&root), None, Runner::Park);
     assert!(s.page.on_command(s.page.ids().export, 0));
@@ -415,7 +415,7 @@ fn export_asks_explorer_to_select_the_exported_file() {
 
 #[test]
 fn export_without_a_localization_service_does_nothing() {
-    // general.rs:376 (the guard is the contract: no service, no Explorer call, no warning).
+    // The guard is the contract: no service, no Explorer call, no warning.
     let mut s = setup(ShellMenuState::NotRegistered, "auto", None, None, Runner::Park);
     assert!(s.page.on_command(s.page.ids().export, 0));
     assert!(s.host.explorer.borrow().is_empty());
@@ -424,7 +424,7 @@ fn export_without_a_localization_service_does_nothing() {
 
 #[test]
 fn shell_add_and_remove_route_to_the_matching_registration() {
-    // general.rs:297 `||` -> `&&`; :298 `==` -> `!=`; :350 show_shell_status -> (); :361 refresh_shell_status -> ().
+    // show_shell_status / refresh_shell_status and the language comparison.
     let mut s = setup(ShellMenuState::NotRegistered, "auto", None, None, Runner::Park);
     let ids = s.page.ids();
     let not_registered = english("settings.shell.status.notRegistered");
@@ -453,14 +453,14 @@ fn shell_add_and_remove_route_to_the_matching_registration() {
 
 #[test]
 fn elsewhere_state_relabels_the_add_button() {
-    // general.rs:350 show_shell_status -> (): the add button label comes from the status.
+    // show_shell_status: the add button label comes from the status.
     let s = setup(ShellMenuState::RegisteredElsewhere, "auto", None, None, Runner::Park);
     assert_eq!(s.host.text(s.page.ids().shell_add), english("settings.shell.update"));
 }
 
 #[test]
 fn language_change_redraws_the_stored_update_text_and_the_shell_status() {
-    // general.rs:308 on_language_changed -> ().
+    // on_language_changed.
     let mut s = setup(ShellMenuState::NotRegistered, "auto", None, None, Runner::Refuse);
     let ids = s.page.ids();
     assert!(s.page.on_command(ids.check_update, 0));
@@ -482,7 +482,7 @@ fn language_change_redraws_the_stored_update_text_and_the_shell_status() {
 
 #[test]
 fn update_check_disables_the_button_and_hands_a_job_to_the_runner() {
-    // general.rs:392 start_update_check -> (); :404 delete `!` in `if !started`; :344 set_update_status -> ().
+    // start_update_check / set_update_status and the `if !started` branch.
     let mut s = setup(ShellMenuState::NotRegistered, "auto", None, None, Runner::Park);
     let ids = s.page.ids();
     s.host.set_control_visible(ids.open_update_page, true);
@@ -497,7 +497,7 @@ fn update_check_disables_the_button_and_hands_a_job_to_the_runner() {
 
 #[test]
 fn update_check_that_cannot_start_reports_failure_and_re_enables_the_button() {
-    // general.rs:404 the failure branch runs only when the runner refuses.
+    // The failure branch runs only when the runner refuses.
     let mut s = setup(ShellMenuState::NotRegistered, "auto", None, None, Runner::Refuse);
     let ids = s.page.ids();
     assert!(s.page.on_command(ids.check_update, 0));
@@ -510,7 +510,7 @@ fn update_check_that_cannot_start_reports_failure_and_re_enables_the_button() {
 
 #[test]
 fn a_finished_update_check_posts_its_result_back_and_offers_the_release_page() {
-    // general.rs:417 apply_update_result -> ().
+    // apply_update_result.
     let result = UpdateCheckResult::update_available("2.0.94", RELEASE_URL);
     let mut s = setup(
         ShellMenuState::NotRegistered,
@@ -560,7 +560,7 @@ impl UpdateRetryScheduler for FakeRetryClock {
 
 #[test]
 fn update_result_that_cannot_apply_retries_with_a_delay_and_gives_up_at_the_cap() {
-    // Rust-only hardening (P-321, ADR D5): C# has no re-post loop. A busy presenter used to re-post the answer at once, without limit.
+    // Rust-only hardening: C# has no re-post loop. A busy presenter used to re-post the answer at once, without limit.
     let result = UpdateCheckResult::update_available("2.0.94", RELEASE_URL);
     let mut s = setup(
         ShellMenuState::NotRegistered,
@@ -620,7 +620,7 @@ fn update_result_that_cannot_apply_retries_with_a_delay_and_gives_up_at_the_cap(
 
 #[test]
 fn update_result_applies_on_a_later_try_once_the_presenter_is_free() {
-    // Rust-only hardening (P-321): one busy try, then the answer is applied after the wait and nothing is logged as dropped.
+    // Rust-only hardening: one busy try, then the answer is applied after the wait and nothing is logged as dropped.
     let result = UpdateCheckResult::update_available("2.0.94", RELEASE_URL);
     let mut s = setup(
         ShellMenuState::NotRegistered,
@@ -679,7 +679,7 @@ fn keys() -> Keys {
 
 #[test]
 fn shortcuts_page_key_and_cells_are_looked_up_by_property() {
-    // shortcuts.rs:309 key -> ""; :296 `==` -> `!=` in cell(); :294 cell() -> None / default.
+    // `cell()` and `key` return the stored text.
     let k = keys();
     assert_eq!(k.page.key(), "Shortcuts");
     let mut boxes = std::collections::BTreeSet::new();
@@ -805,7 +805,7 @@ fn shortcuts_clear_button_empties_its_box_and_reset_restores_the_defaults() {
 
 #[test]
 fn shortcuts_edit_actions_that_cannot_open_the_editor_warns_once() {
-    // shortcuts.rs:edit_actions: no editor wired -> one warning, nothing committed.
+    // edit_actions: no editor wired -> one warning, nothing committed.
     let mut k = keys();
     *k.host.actions_text.borrow_mut() = "null".to_owned();
     assert!(k.page.on_command(k.page.ids().edit_actions, BN_CLICKED));
@@ -821,7 +821,7 @@ fn shortcuts_edit_actions_that_cannot_open_the_editor_warns_once() {
 
 #[test]
 fn shortcuts_edit_actions_commits_the_edited_list_under_the_page_key() {
-    // shortcuts.rs:edit_actions: null JSON opens the editor with the defaults; the edit is committed as text for the "Shortcuts" source.
+    // edit_actions: null JSON opens the editor with the defaults; the edit is committed as text for the "Shortcuts" source.
     let mut k = keys();
     *k.host.actions_text.borrow_mut() = "null".to_owned();
     let mut edited = ReviewAction::defaults(&|n| format!("Edited {n}"), "Backup");
@@ -856,7 +856,7 @@ fn shortcuts_edit_actions_commits_the_edited_list_under_the_page_key() {
 
 #[test]
 fn nav_page_of_maps_id_ranges_to_page_indices() {
-    // nav.rs:16 `>=` boundary, `/`, `-`: ids below 1000 belong to no page.
+    // Ids below 1000 belong to no page.
     for (id, page) in [
         (i32::MIN, -1),
         (-1, -1),
@@ -877,13 +877,13 @@ fn nav_page_of_maps_id_ranges_to_page_indices() {
 
 #[test]
 fn nav_virtual_key_constants_match_win32() {
-    // nav.rs:7..12 (C# VkTab / VkControl / VkShift).
+    // C# VkTab / VkControl / VkShift.
     assert_eq!((VK_TAB, VK_CONTROL, VK_SHIFT), (0x09, 0x11, 0x10));
 }
 
 #[test]
 fn nav_classify_dialog_key_covers_every_input_combination() {
-    // nav.rs classify_dialog_key: `==` / `&&` / `||` / `!` operators and the three results.
+    // classify_dialog_key: the three results.
     const KEYDOWN: u32 = 0x0100;
     const SYSKEYDOWN: u32 = 0x0104;
     const CHAR: u32 = 0x0102;
@@ -1012,7 +1012,7 @@ fn set_keyboard(control: bool, shift: bool) {
 #[test]
 #[ignore = "native: needs desktop"]
 fn nav_activating_a_page_selects_its_row_in_the_navigation_list() {
-    // nav.rs:89 replace `!=` with `==` (the row is only selected when it already is).
+    // The row is only selected when it already is.
     native_modal(
         |_| {},
         |d| {
@@ -1033,7 +1033,7 @@ fn nav_activating_a_page_selects_its_row_in_the_navigation_list() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn nav_list_selection_notification_opens_the_selected_page() {
-    // nav.rs:166 replace on_nav_selection_changed with (): LBN_SELCHANGE on the list activates the selected page.
+    // on_nav_selection_changed: LBN_SELCHANGE on the list activates the selected page.
     native_modal(
         |_| {},
         |d| {
@@ -1051,7 +1051,7 @@ fn nav_list_selection_notification_opens_the_selected_page() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn nav_key_messages_reach_the_key_box_without_asking_for_the_control_key() {
-    // nav.rs:130 `!=` -> `==` (SYSKEYDOWN dropped); :136 `&&` -> `||` (is_tab); :153 delete `!` (key box asked only for Tab).
+    // SYSKEYDOWN is dropped; is_tab; the key box is asked only for Tab.
     let asked = Arc::new(std::sync::atomic::AtomicU32::new(0));
     let counter = Arc::clone(&asked);
     let seen = Arc::clone(&asked);
@@ -1099,7 +1099,7 @@ fn nav_key_messages_reach_the_key_box_without_asking_for_the_control_key() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn nav_a_foreign_window_with_a_key_box_id_is_not_a_key_box() {
-    // nav.rs:153 `&&` -> `||`: IsKeyBox also requires dialog.item(id) == hwnd; CaptureKey alone would accept the id.
+    // IsKeyBox also requires dialog.item(id) == hwnd; CaptureKey alone would accept the id.
     native_modal(
         |_| {},
         |d| {
@@ -1140,7 +1140,7 @@ fn nav_a_foreign_window_with_a_key_box_id_is_not_a_key_box() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn nav_ctrl_tab_reads_the_real_control_and_shift_key_state() {
-    // nav.rs:175 key_down -> false; `<` -> `==`; `<` -> `<=` (an unpressed key reports 0, a pressed one is negative).
+    // key_down: an unpressed key reports 0, a pressed one is negative.
     native_modal(
         |_| {},
         |d| {

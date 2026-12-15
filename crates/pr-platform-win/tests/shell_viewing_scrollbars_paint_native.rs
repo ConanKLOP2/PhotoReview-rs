@@ -1,5 +1,5 @@
-//! Pixel tests of the scroll-bar painting on the REAL Direct2D draw context (W8-16g): an offscreen WARP surface, pixels read back. Port of
-//! `ScrollBarRenderingTests.cs` (4 tests). Client 200x120 DIP, image 600x400 at 100 % (both bars show), canvas `#101010`. No window is created and no
+//! Pixel tests of the scroll-bar painting on the real Direct2D draw context (offscreen WARP surface, pixels read back). Port of `ScrollBarRenderingTests.cs` (4 tests).
+//! Client 200x120 DIP, image 600x400 at 100 % (both bars show), canvas `#101010`. No window is created and no
 //! desktop state is changed.
 
 #[path = "common/viewing_fakes.rs"]

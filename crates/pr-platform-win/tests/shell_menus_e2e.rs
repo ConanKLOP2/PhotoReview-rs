@@ -1,9 +1,9 @@
-//! End-to-end tests of W8-14f (C# `ShellContextMenuEndToEndTests`, 18 tests, baseline `d92d6aae`): a REAL `MainWindow` (hidden, never shown or activated)
+//! End-to-end tests (C# `ShellContextMenuEndToEndTests`, 18 tests, baseline `d92d6aae`): a REAL `MainWindow` (hidden, never shown or activated)
 //! with its real context-menu feature, on a real UI thread. `WM_CONTEXTMENU` / `WM_RBUTTONUP` / keys are POSTED to the window (the menu is modal, so no
 //! `SendMessage`); the keys of the native menu are posted BEFORE it opens (the modal loop of `TrackPopupMenuEx` reads them). A group of tests uses a
 //! scripted host (an id picked without showing a menu) to run every command through the real window.
 //!
-//! Legacy cases and the W9-E9 popup paint are ignored native tests; `editor_command_wiring` has four pure fake-window cases.
+//! Legacy cases and the popup paint are ignored native tests; `editor_command_wiring` has four pure fake-window cases.
 //! Native evidence is recorded separately from default CI. Differences from the C# harness:
 //! the window is the `main_window_fixture` window (WARP-free: no renderer is attached, the viewport has no image content, the decoder is a fake), the
 //! zoom prompt comes through `FeatureOptions`, and the settings are written through `SettingsSource` (`begin_edit`/`commit_edit`).
@@ -62,7 +62,7 @@ const VK_RETURN: usize = 0x0D;
 const VK_DOWN: usize = 0x28;
 const VK_RIGHT: usize = 0x27;
 
-/// W9-E9 wiring over a real view model and fake window/services. Never executes a process.
+/// Wiring over a real view model and fake window/services. Never executes a process.
 mod editor_command_wiring {
     use super::*;
     use input_feature_fixture::{FakeServices, FeatureRig};
@@ -230,7 +230,7 @@ mod editor_command_wiring {
     }
 }
 
-/// W9-E9: event-driven twin of ExternalEditorsUiTests.Menu_EditorSubmenu_PaintsItsEntries.
+/// Event-driven twin of ExternalEditorsUiTests.Menu_EditorSubmenu_PaintsItsEntries.
 /// WM_ENTERIDLE marks a painted menu with an empty input queue; no fixed paint delays.
 mod editor_popup_paint {
     use super::*;

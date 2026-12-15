@@ -9,7 +9,6 @@ mod established_frame;
 
 #[test]
 fn web_url_rejects_empty_schemes_injection_and_unicode_boundary() {
-    // Mutant host.rs:61-68: bool constants, || -> &&, && -> ||, > -> >=/==/<.
     // Rust hardening seam (host.rs documents that it has no C# twin).
     use pr_platform_win::dialogs::settings::dialog::host::is_web_url;
     for url in ["http://a", "https://b", " HTTPS://example.test/x ", "http://é"] {
@@ -34,7 +33,6 @@ fn web_url_rejects_empty_schemes_injection_and_unicode_boundary() {
 
 #[test]
 fn static_text_color_note_takes_precedence_over_warning() {
-    // Mutant surface.rs:25: replace static_text_kind with Default::default().
     // C# SettingsDialog.StaticTextColor: notes are checked before warnings.
     assert_eq!(static_text_kind(false, false), StaticTextKind::Normal);
     assert_eq!(static_text_kind(false, true), StaticTextKind::Warning);
@@ -44,7 +42,6 @@ fn static_text_color_note_takes_precedence_over_warning() {
 
 #[test]
 fn combo_drop_height_clamps_count_and_uses_fallback_at_zero() {
-    // Mutant surface.rs:36,38: replace return with 0/1/-1; <= -> >.
     // C# SettingsDialog.PageSurface.ComboDropHeight: clamp 1..12, fallback at <= 0.
     for (count, expected) in [(-9, 25), (0, 25), (1, 25), (2, 42), (12, 212), (13, 212)] {
         assert_eq!(combo_drop_height(count, 17, 23, 5, 8), expected);
@@ -58,7 +55,6 @@ fn combo_drop_height_clamps_count_and_uses_fallback_at_zero() {
 
 #[test]
 fn placement_cache_compares_every_coordinate_after_clamping_sizes() {
-    // Mutant surface.rs:54,55: replace return with None/default rectangle; != -> ==.
     // C# SettingsDialog.PageSurface.Place: skip only an identical clamped rectangle.
     let rect = (7, -13, 31, 47);
     assert_eq!(placement_change(None, 7, -13, 31, 47), Some(rect));
@@ -77,7 +73,6 @@ fn placement_cache_compares_every_coordinate_after_clamping_sizes() {
 
 #[test]
 fn page_ids_preserve_wrapping_at_integer_extremes() {
-    // Mutant frame.rs:93,98: replace viewport_id/page_id_base return with 0/1/-1.
     // C# SettingsDialog.ViewportId/PageIdBase: unchecked Int32 arithmetic.
     assert_eq!(viewport_id(i32::MAX), -2_147_483_539);
     assert_eq!(viewport_id(i32::MIN), -2_147_483_538);

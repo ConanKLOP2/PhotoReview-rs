@@ -1,18 +1,5 @@
-//! Red native tests for W4-11e that other drafts assign to this unit (contract "Native tests that OTHER drafts assign to this
-//! unit", open question 8). All `#[ignore = "native: needs WIC"]`; run with `-- --ignored` on Windows.
-//!
-//! The C# tests go through `PreviewCacheFile`, `DiskCacheStore` and `ThumbnailCache`, which belong to W4-08b, W4-09 and W4-10b.
-//! Their Rust twins here call the WIC seam of this unit directly (`encode_png`, `encode_jpeg`, `decode`), which is what the
-//! `PreviewPayloadCodec` / `PngEncoder` / `CacheImageReader` adapters of contract note 10 forward to. Tests that need the
-//! file-format layer are documented skips:
-//! * `PreviewCacheCrossVersionTests.CommittedOldFixture_ReadsWithNewCode_IdenticalToOldReader` (pixel half),
-//!   `NewWriter_ReproducesCommittedOldFixtureBytes` (JPEG tail) and `NewWrite_ByteIdenticalToOldWpfWrite`: need the v7 entry
-//!   format of W4-08b (`PreviewCacheFile`) and the committed `tests/fixtures` entries.
-//! * `PreviewCacheFileTests.WriteAtomically_OpaquePbgra32_RoundTripsColours` is ported at the payload level (below), not at the
-//!   `PreviewCacheFile` level.
-//! * `WebpHeicNativeTests.Webp_TransparentPreview_IsRefusedByTheJpegDiskCache_OpaqueOneRoundTrips` (lines 90-94): needs the
-//!   W4-11c WIC Direct decoder and a WebP fixture writer; it is W4-11c's to port (skip here).
-//! * `PreviewCacheCrossVersionTests.CommittedOldPngThumbnail_ReadsWithNewCode`: stays in W4-10b (it says so itself).
+//! Native WIC tests for the preview cache (`#[ignore = "native: needs WIC"]`; run with `-- --ignored` on Windows). The C# tests go through `PreviewCacheFile`, `DiskCacheStore` and `ThumbnailCache`;
+//! their Rust twins call the WIC seam directly (`encode_png`, `encode_jpeg`, `decode`). Tests that need the file-format layer (v7 entry format, committed old fixtures, WebP fixture writer) are skipped here.
 #![cfg(windows)]
 
 use pr_imaging::decode_types::DecodeBox;
@@ -98,7 +85,7 @@ fn encode_jpeg_bytes(px: &PixelBuffer, quality: i32) -> Vec<u8> {
 #[test]
 #[ignore = "native: needs WIC"]
 fn translucent_png_round_trips_through_wic() {
-    // C#: PreviewCacheCrossVersionTests.TranslucentPng_RoundTripsThroughWic (W4-10b): 40x24 pattern with alpha, written to a file,
+    // C#: PreviewCacheCrossVersionTests.TranslucentPng_RoundTripsThroughWic: 40x24 pattern with alpha, written to a file,
     // read back with the layout None: Pbgra32, not fully opaque, mean absolute error of the four channels <= 1.0.
     let root = TempRoot::new("translucent-png");
     let source = pattern(40, 24, PixelLayout::Pbgra32, 0, true);
@@ -116,7 +103,7 @@ fn translucent_png_round_trips_through_wic() {
 #[test]
 #[ignore = "native: needs WIC"]
 fn encoded_jpeg_entry_is_smaller_than_equivalent_png() {
-    // C#: PreviewCacheFileTests.EncodedEntryIsSmallerThanEquivalentPng (W4-08b), adapted to the WIC seam: the JPEG payload of a
+    // C#: PreviewCacheFileTests.EncodedEntryIsSmallerThanEquivalentPng, adapted to the WIC seam: the JPEG payload of a
     // photo-like 512x384 source is smaller than the 32-bit PNG of the same pixels (the measurement behind the format decision).
     let source = gradient(512, 384);
 
@@ -134,7 +121,7 @@ fn encoded_jpeg_entry_is_smaller_than_equivalent_png() {
 #[test]
 #[ignore = "native: needs WIC"]
 fn opaque_pbgra32_payload_round_trips_colours() {
-    // C#: PreviewCacheFileTests.WriteAtomically_OpaquePbgra32_RoundTripsColours (W4-08b), at the payload level: a fully opaque
+    // C#: PreviewCacheFileTests.WriteAtomically_OpaquePbgra32_RoundTripsColours, at the payload level: a fully opaque
     // Pbgra32 buffer encodes and decodes back with every colour channel within 3 (premultiplied == straight at alpha 255).
     let mut source = pattern(32, 32, PixelLayout::Pbgra32, 0, false);
     for y in 0..32 {
@@ -162,8 +149,8 @@ fn opaque_pbgra32_payload_round_trips_colours() {
 #[test]
 #[ignore = "native: needs WIC"]
 fn png_write_leaves_only_the_final_file() {
-    // C#: DiskCacheStoreTests.WriteAtomicallyAsyncProducesOnlyTheFinalFile (W4-09), the real-WIC half through the PNG encoder:
-    // a decodable PNG, and only the final file in the directory. The temp-file and rename part is W4-09's AtomicCacheFile.
+    // C#: DiskCacheStoreTests.WriteAtomicallyAsyncProducesOnlyTheFinalFile, the real-WIC half through the PNG encoder:
+    // a decodable PNG, and only the final file in the directory. The temp-file and rename part is AtomicCacheFile.
     let root = TempRoot::new("png-only-final");
     let dir = root.join("write-atomic");
     std::fs::create_dir_all(&dir).expect("create dir");

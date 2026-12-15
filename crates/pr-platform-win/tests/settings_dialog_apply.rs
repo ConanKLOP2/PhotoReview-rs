@@ -1,4 +1,4 @@
-//! SettingsDialog queue and forwarding rules, C# SettingsDialog.cs 909..1014 (W8-19l).
+//! SettingsDialog queue and forwarding rules, C# SettingsDialog.cs 909..1014.
 use pr_platform_win::dialogs::settings::context::{SettingsPageContext, SettingsUiPost};
 use pr_platform_win::dialogs::settings::dialog::messages::{WindowPoster, is_forwarded, wheel_delta};
 use std::sync::{Arc, Mutex};
@@ -262,7 +262,7 @@ fn wheel_delta_is_a_signed_high_word_and_forwarding_keeps_combo_dropdown_ownersh
 
 #[test]
 fn requeue_front_keeps_the_unrun_rest_in_order_ahead_of_newer_posts_and_dies_with_the_window() {
-    // ST-WIN32 L13: a panicking action ends the drained batch; the rest goes back to the front (C# TryDequeue loop leaves it queued).
+    // a panicking action ends the drained batch; the rest goes back to the front (C# TryDequeue loop leaves it queued).
     let poster = WindowPoster::new();
     poster.set_hwnd(0x1234);
     let observed = Arc::new(Mutex::new(Vec::new()));

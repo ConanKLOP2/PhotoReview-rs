@@ -1,5 +1,4 @@
-//! Review-confirm tests of group G8 (`G7-G15-2026-11-03`): the `OpenInDefaultEditor` arm of `MainWindowInputHost::execute` is wired (W9-E9), not a
-//! `todo!()`. These tests pin the CURRENT, correct behaviour on the same real view model rig as `shell_input_surface.rs`.
+//! Tests that the `OpenInDefaultEditor` arm of `MainWindowInputHost::execute` is wired (not `todo!()`), on the same real view model rig as `shell_input_surface.rs`.
 //! New (Rust only): the C# `ShellMainWindow.Input.cs` arm calls `_viewModel.OpenInExternalEditor()`.
 #![cfg(windows)]
 

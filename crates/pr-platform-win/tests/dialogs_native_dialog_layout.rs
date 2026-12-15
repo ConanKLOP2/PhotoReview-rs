@@ -1,4 +1,4 @@
-//! Pure W8-18i layout and DPI contract tests, baseline d92d6aae.
+//! Pure layout and DPI contract tests.
 use pr_platform_win::dialogs::native::dialog::{dpi, layout};
 use pr_platform_win::win32::structs::Rect;
 use pr_test_support::golden;

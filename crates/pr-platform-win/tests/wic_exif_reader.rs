@@ -979,7 +979,6 @@ fn decode_png_without_exif_container_has_no_exif() {
     assert_eq!(read.exif, None);
 }
 
-// --- Repair round 1: mutants missed by the first verifier (raw reads, clear, trait-level orientation) ---
 mod repair_round_1 {
     use pr_core::catalog::explorer_types::Guid;
     use pr_imaging::exif_query::{JPEG_IFD_ROOT, TIFF_IFD_ROOT};

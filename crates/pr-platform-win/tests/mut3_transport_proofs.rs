@@ -1,5 +1,5 @@
 #![cfg(windows)]
-//! MUT3 (2026-11-06), task P2: run proofs for the `http/transport.rs` survivors N4 left open (174:53, 377:48, 443:18, 443:35, 501:39).
+//! Run proofs for the `http/transport.rs` cases.
 //! Bounded loopback server only; no Internet, proxy or trust change. Hand-written, no golden file, no sleep on the passing path.
 #[path = "common/http_loopback_fixture.rs"]
 mod http_loopback_fixture;
@@ -32,19 +32,8 @@ fn authority(server: &Server) -> String {
     rest.split('/').next().expect("authority").to_owned()
 }
 
-// ------------------------------------------------------------------------------------------------ 174:53
-
 /// transport.rs:174:53 `&text[..text.len() - 1]` -> `/ 1` (the slice then ends WITH the terminating NUL instead of before it).
-///
-/// `WinHttpCrackUrl` splits the URL into scheme, host, port, path and extra info; a NUL left inside the counted text could only
-/// show up as a character at the END of the LAST component present, so the input classes are "which component is last":
-/// * host and port only (no path),
-/// * path (plain, trailing slash, long, percent-escaped),
-/// * extra info (query: plain, empty `?`, after a path or directly after the authority; fragment).
-///
-/// Each class is run through `get` against the loopback server and the request line the server saw must be exactly the expected
-/// target (`Url::parse` copies the components into `wide(..)` strings that reject an embedded NUL, so a stray NUL would be refused
-/// or would reach the request line). The classes below pass on the original and under the mutant.
+/// Each class goes through `get` against the loopback server; the request line the server saw must be exactly the expected target.
 #[test]
 fn every_last_component_class_of_a_url_reaches_the_server_without_a_stray_character() {
     let cases: [(&str, &str); 12] = [
@@ -80,8 +69,6 @@ fn every_last_component_class_of_a_url_reaches_the_server_without_a_stray_charac
         assert_eq!(host_header.trim(), format!("Host: {host}"), "{suffix:?}");
     }
 }
-
-// ------------------------------------------------------------------------------------------------ 443:18, 443:35
 
 /// The status line plus headers a response of this shape sends, in characters (the block WinHTTP measures, final CRLF included).
 fn block_chars(response: &[u8]) -> usize {
@@ -138,18 +125,8 @@ fn outcome(bytes: Vec<u8>) -> Result<(), HttpError> {
     get_url(server.url(), LONG).map(|response| assert_eq!(response.status, 200))
 }
 
-/// transport.rs:443:18 (`>` -> `==` / `>=`) and 443:35 (`+ 2` -> `- 2` / `* 2`) on `bytes > 2 * HEADER_CAP + 2` (131 074 UTF-16 bytes).
-/// WinHTTP lets a header block through up to exactly the configured cap, 65 536 characters (131 072 bytes of raw text, 131 074 with the
-/// terminating NUL the size query counts), and refuses 65 537. So the original check never fires on a real response, while `>=`, `==`
-/// and `- 2` (bound 131 070) DO fire on the block of exactly 65 536 characters: the test that accepts that block kills them. For each of
-/// three block shapes (one long header, many 1 000 character headers, a long reason phrase) the window around the limit is run (shape 0:
-/// every size 64 900 ..= 65 700, 801 requests; the others 40 characters either side), then a ladder above it (66 000 .. 1 000 000 and
-/// the multiples of 65 536): one threshold, the same for every shape, everything above refused (WinHTTP answers either with its header
-/// size overflow, `ConfigurationLimitExceeded`, or, depending on how the bytes arrive, with an invalid-response error; both count as refused).
-///
-/// `+ 2` -> `* 2` (bound 262 144 bytes) stays RUN-SUPPORTED, not a closure under rule B: it differs from the original only for a block
-/// above 65 536 characters that WinHTTP would still deliver, which the ladder shows it does not; the sizes between the ladder rungs
-/// are not enumerated and the cap cannot be lowered without a production seam. See the evidence file.
+/// Bounds check `bytes > 2 * HEADER_CAP + 2` (131 074 UTF-16 bytes): WinHTTP lets a header block of exactly the 65 536 character cap through and refuses 65 537.
+/// Runs three block shapes around the limit and a ladder above it; everything above the threshold must be refused.
 #[test]
 fn winhttp_refuses_every_header_block_the_checked_size_could_still_distinguish() {
     let mut thresholds = Vec::new();
@@ -184,9 +161,7 @@ fn winhttp_refuses_every_header_block_the_checked_size_could_still_distinguish()
         }
         let threshold = first_refused.unwrap_or_else(|| panic!("shape {shape}: nothing refused up to 65 700"));
         thresholds.push((shape, threshold, last_accepted));
-        // The largest block WinHTTP lets through is exactly the configured cap of 65 536 characters (its raw text is 131 072 bytes, 131 074
-        // with the terminating NUL), the first refused one has 65 537. A response of exactly the cap must be accepted: this is what kills
-        // the mutants that lower the checked size (`>=`, `==`, `- 2`).
+        // The largest block WinHTTP lets through is exactly the configured cap of 65 536 characters; a response of exactly the cap must be accepted.
         assert_eq!(last_accepted, 65_536, "shape {shape}: largest accepted block");
         assert_eq!(threshold, 65_537, "shape {shape}: first refused block");
         // The ladder above the window.
@@ -211,15 +186,8 @@ fn winhttp_refuses_every_header_block_the_checked_size_could_still_distinguish()
     }
 }
 
-// ------------------------------------------------------------------------------------------------ 501:39
-
 /// transport.rs:501:39 `Event::Read(bytes) if bytes.len() <= count` -> `true`.
-///
-/// `count = min(buf.len(), READ_SIZE = 16 384)`, so the whole domain of `count` is 1..=16 384. The guard differs from `true` only
-/// when WinHTTP reports MORE bytes than it was asked for. Run for EVERY `count` in 1..=16 384 (buffers of exactly that size) and for
-/// the larger buffers 16 385, 20 000, 65 536 and 1 MiB, over one continuous unbounded body: every read returns at most
-/// `min(buf.len(), 16 384)` bytes and at least one. 134 MB flow through the transport. RUN-SUPPORTED, not a closure: WinHTTP's
-/// behaviour cannot be enumerated, only the `count` domain can.
+/// `count = min(buf.len(), 16 384)`: runs every `count` in 1..=16 384 and larger buffers over one unbounded body; each read returns 1..=count bytes.
 #[test]
 fn every_read_size_gets_at_most_that_many_bytes_back() {
     let server = Server::new(|_, stream| {
@@ -244,16 +212,10 @@ fn every_read_size_gets_at_most_that_many_bytes_back() {
     drop(response);
 }
 
-// ------------------------------------------------------------------------------------------------ 377:48
-
 /// transport.rs:377:48 `previous.is_some_and(|f| f as usize == usize::MAX)` -> `!= usize::MAX` on the result of
 /// `WinHttpSetStatusCallback`.
-///
-/// The original fails only for the sentinel `WINHTTP_INVALID_STATUS_CALLBACK` (usize::MAX); the mutant fails for every REAL previous
-/// callback. They agree when the previous callback is absent. This probe repeats the transport's own handle chain (async session,
-/// connection, GET request) and asks `WinHttpSetStatusCallback` for the previous callback of the fresh request handle: it is none.
-/// RUN-SUPPORTED, not a closure: the sentinel (a failed registration) cannot be provoked on a live handle, and the probe copies the
-/// handle chain rather than running the production function.
+/// The original fails only for the sentinel `WINHTTP_INVALID_STATUS_CALLBACK`; the probe repeats the transport's handle chain and checks that the previous callback of a fresh request is none.
+/// The sentinel (a failed registration) cannot be provoked on a live handle.
 #[test]
 fn a_fresh_request_handle_has_no_previous_status_callback() {
     use std::ffi::c_void;

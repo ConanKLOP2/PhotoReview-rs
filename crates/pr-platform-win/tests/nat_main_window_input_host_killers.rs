@@ -1,7 +1,5 @@
-//! Killers for the survivors of the whole-file native mutation run of `shell_input/main_window.rs` (lane F, 33 open identities) that sit in the host side of
-//! the file: the `MainWindowInputHost` forwarders (queries and actions), `action_profile_name` (P-433 seam), the `PreviousFolder` direction, the `Debug` of the
-//! option wrappers and of the feature, the `MainWindowInputFeature` glue and `MainWindowInput::on_settings_changed`. They run on the fake-services `FeatureRig`
-//! over a REAL view model, so nothing here needs a desktop. The adapter side is in `nat_main_window_input_adapter_killers.rs`.
+//! Tests for the host side of `shell_input/main_window.rs`: the `MainWindowInputHost` forwarders, `action_profile_name`, the `PreviousFolder` direction, the `Debug` of the option wrappers and of the feature,
+//! the `MainWindowInputFeature` glue and `MainWindowInput::on_settings_changed`. They run on the fake-services `FeatureRig` over a real view model, so no desktop is needed.
 #![cfg(windows)]
 
 #[path = "../../pr-app/tests/file_action_fakes/mod.rs"]
@@ -55,7 +53,7 @@ fn index(rig: &FeatureRig) -> i32 {
 
 // ---- queries --------------------------------------------------------------------------------------------------------------------------------------
 
-// main_window.rs 222:9 (`has_images -> true`): with no folder open there are no images.
+// with no folder open there are no images.
 #[test]
 fn has_images_is_false_without_a_folder_and_true_with_one() {
     let empty = FeatureRig::new();
@@ -64,7 +62,6 @@ fn has_images_is_false_without_a_folder_and_true_with_one() {
     assert!(opened.input.input_host().has_images());
 }
 
-// main_window.rs 230:9 (`is_compare_visible -> false`) and 234:9 (`current_has_compare_pair -> true / false`).
 #[test]
 fn compare_queries_follow_the_view_model() {
     let single = rig_with(&["a.jpg"]);
@@ -97,7 +94,6 @@ fn compare_queries_follow_the_view_model() {
 
 // ---- actions --------------------------------------------------------------------------------------------------------------------------------------
 
-// main_window.rs 242:9 and 246:9 (`next`, `previous` -> `()`).
 #[test]
 fn next_and_previous_move_the_selection_through_the_view_model() {
     let rig = rig_with(&["a.jpg", "b.jpg", "c.jpg"]);
@@ -114,7 +110,6 @@ fn next_and_previous_move_the_selection_through_the_view_model() {
     assert_eq!(1, index(&rig), "previous");
 }
 
-// main_window.rs 261:9 (`select_compare_side -> ()`).
 #[test]
 fn select_compare_side_selects_the_requested_side() {
     let rig = rig_with(&["photo.jpg", "photo (1).jpg"]);
@@ -131,7 +126,7 @@ fn select_compare_side_selects_the_requested_side() {
     assert!(!rig.env.borrow().vm.compare().is_right_selected());
 }
 
-// main_window.rs 250:9 (`cancel_duplicate_check -> false`): true only while a duplicate check hashes (the Esc key is consumed then).
+// true only while a duplicate check hashes (the Esc key is consumed then).
 #[test]
 fn cancel_duplicate_check_reports_a_running_check_and_cancels_it() {
     // The two files hold the same bytes (`MainEnv::add_image`), the second one has the numbered-copy name.
@@ -146,7 +141,7 @@ fn cancel_duplicate_check_reports_a_running_check_and_cancels_it() {
     assert!(!host.cancel_duplicate_check(), "the check is over");
 }
 
-// main_window.rs 279:112 (`delete -` of the `-1` of `PreviousFolder`): the folder is the only one, so each direction ends in its own boundary status.
+// the folder is the only one, so each direction ends in its own boundary status.
 #[test]
 fn previous_folder_asks_for_the_previous_sibling_not_the_next() {
     let mut env = support::main_env::MainEnv::new();
@@ -171,9 +166,8 @@ fn previous_folder_asks_for_the_previous_sibling_not_the_next() {
     assert!(rig.statuses().is_empty(), "no action failed");
 }
 
-// ---- action_profile_name (P-433) -------------------------------------------------------------------------------------------------------------------
+// ---- action_profile_name -------------------------------------------------------------------------------------------------------------------
 
-// main_window.rs 211:9 (`action_profile_name -> String::new() / "xyzzy"`).
 #[test]
 fn action_profile_name_is_the_name_of_the_profile_or_empty_outside_the_list() {
     let rig = FeatureRig::new();
@@ -216,7 +210,7 @@ impl DialogService for SilentDialog {
     fn show_skipped_files(&self, _entries: &[SkippedEntry]) {}
 }
 
-// main_window.rs 613:9, 623:9, 772:9: the `Debug` of the two option wrappers and of the feature names the type and elides the fields.
+// the `Debug` of the two option wrappers and of the feature names the type and elides the fields.
 #[test]
 fn debug_output_names_the_option_wrappers_and_the_feature() {
     let zoom = ZoomPromptOption(FakePrompt::new(None) as Rc<dyn pr_app::services::contracts::ZoomPromptService>);
@@ -248,14 +242,13 @@ fn kinetic_rig() -> FeatureRig {
     rig
 }
 
-// main_window.rs 778:9 (`name -> "xyzzy"` and `-> ""`).
 #[test]
 fn the_feature_is_called_input() {
     let rig = FeatureRig::new();
     assert_eq!("input", MainWindowInputFeature::new(Rc::clone(&rig.input)).name());
 }
 
-// main_window.rs 782:9 (`dispose -> ()`): disposing the feature runs the window-closed path (the `Closed` subscription goes, the input is disposed).
+// disposing the feature runs the window-closed path (the `Closed` subscription goes, the input is disposed).
 #[test]
 fn disposing_the_feature_runs_the_window_closed_path() {
     let rig = FeatureRig::new();
@@ -266,7 +259,7 @@ fn disposing_the_feature_runs_the_window_closed_path() {
     feature.dispose(); // idempotent
 }
 
-// main_window.rs 788:9 (`on_current_index_changed -> ()`): navigation stops a glide, the repeated index of a full-resolution swap does not.
+// navigation stops a glide, the repeated index of a full-resolution swap does not.
 #[test]
 fn the_feature_forwards_a_new_index_to_the_pointer() {
     let rig = kinetic_rig();
@@ -281,7 +274,7 @@ fn the_feature_forwards_a_new_index_to_the_pointer() {
     );
 }
 
-// main_window.rs 792:9 (`on_scroll_bar_press -> ()`): the press tunnel of a scroll bar stops a glide.
+// the press tunnel of a scroll bar stops a glide.
 #[test]
 fn the_feature_forwards_a_scroll_bar_press_to_the_pointer() {
     let rig = kinetic_rig();
@@ -298,7 +291,7 @@ fn the_feature_forwards_a_scroll_bar_press_to_the_pointer() {
 
 // ---- on_settings_changed --------------------------------------------------------------------------------------------------------------------------
 
-// main_window.rs 512:9 (`on_settings_changed -> ()`): the table is rebuilt from the settings handed in even when the store still holds the object the
+// the table is rebuilt from the settings handed in even when the store still holds the object the
 // input saw last (so the lazy rebuild at a key press does not run). `Refresh` saves no setting, so the store's object stays the same.
 #[test]
 fn on_settings_changed_rebuilds_the_shortcut_table_from_the_given_settings() {

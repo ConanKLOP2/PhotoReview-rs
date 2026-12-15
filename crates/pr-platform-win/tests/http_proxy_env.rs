@@ -1,11 +1,7 @@
 #![cfg(windows)]
-//! Q8 (X-http-transport): the environment proxy selection of `WinHttpTransport` observed on the wire. A loopback
-//! "proxy" (a plain bounded TCP server started by the test) records what WinHTTP sends to it; no Internet, no
-//! DNS, no PAC, no trust or system proxy changes. `set_var` is unsafe in edition 2024, so every scenario re-runs
-//! this test binary as a child process with the variables set (an ordinary `Command::env`), like
-//! `pr-bench`'s `default_file_log` test. The child entry does nothing unless the parent set `Q8_PROXY_CHILD_URL`.
-//! C#: `HttpClient.DefaultProxy` (`HttpEnvironmentProxy`: `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) used by
-//! `UpdateChecker`'s `new HttpClient()`.
+//! The environment proxy selection of `WinHttpTransport` observed on the wire. A loopback "proxy" (a plain bounded TCP server started by the test)
+//! records what WinHTTP sends to it; no Internet, DNS, PAC, trust or system proxy changes. `set_var` is unsafe in edition 2024, so every scenario re-runs
+//! this test binary as a child process with the variables set. C#: `HttpClient.DefaultProxy` (`HttpEnvironmentProxy`: `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`).
 #[allow(dead_code)] // the shared fixture also exposes helpers used by other binaries
 #[path = "common/http_loopback_fixture.rs"]
 mod http_loopback_fixture;
@@ -178,7 +174,7 @@ fn proxy_server_helper_answers_on_the_wire() {
 
 #[test]
 fn no_proxy_leading_dot_entry_bypasses_subdomains_like_dotnet() {
-    // .NET 10 oracle (Q8 probe, NO_PROXY=".example.test", target update.example.test): the proxy saw nothing.
+    // .NET 10 oracle (NO_PROXY=".example.test", target update.example.test): the proxy saw nothing.
     let server = proxy();
     let result = child_get(
         "https://update.example.test:8443/update",
@@ -196,7 +192,7 @@ fn no_proxy_leading_dot_entry_bypasses_subdomains_like_dotnet() {
 
 #[test]
 fn proxy_connect_refusal_surfaces_as_the_proxy_status_unlike_dotnet_proxy_tunnel_error() {
-    // KNOWN DIFFERENCE (Q8 finding, no fix: see the evidence file). .NET 10 oracle: a proxy that answers the CONNECT
+    // KNOWN DIFFERENCE. .NET 10 oracle: a proxy that answers the CONNECT
     // with 502 makes `HttpClient` throw `HttpRequestException(ProxyTunnelError)`, which `UpdateChecker.Classify` turns
     // into `Failed(Offline)`. WinHTTP hands the proxy's 502 to the transport as an ordinary response, so the checker
     // sees a non-2xx status and answers `Failed(BadResponse)`. This test pins today's behaviour so a change is noticed.

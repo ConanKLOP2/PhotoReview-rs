@@ -1,5 +1,4 @@
-//! D-10 / C-28 mutation killers for the Settings window glue (`context.rs`, `dialog/host.rs`), found by the 2026-11-10 time-boxed run
-//! (`D10-SETTINGS-GLUE-2026-11-10`). Pure: no window, no real browser (only rejected URLs are passed).
+//! D-10 mutation killers for the Settings window glue (`context.rs`, `dialog/host.rs`). Pure: no window, no real browser (only rejected URLs are passed).
 #![cfg(windows)]
 #[path = "common/settings_dialog_fixture.rs"]
 mod fixture;
@@ -9,14 +8,14 @@ mod host_fixture;
 use pr_platform_win::dialogs::settings::context::SettingsPageHost;
 use pr_platform_win::dialogs::settings::dialog::host::{default_open_url, open_url_info};
 
-// Kills context.rs:82:9 `show_external_editors -> Ok(None)`: a host that does not wire the editors dialog answers `Err` (C# `ShowExternalEditors == null`), never "cancelled".
+// A host that does not wire the editors dialog answers `Err` (C# `ShowExternalEditors == null`), never "cancelled".
 #[test]
 fn show_external_editors_default_is_unavailable_not_cancelled() {
     let host = host_fixture::RecordingHost::new();
     assert!(host.show_external_editors(0, &[], None).is_err());
 }
 
-// Kills host.rs:34:5 `default_open_url -> Ok(())` and host.rs:41:8 `delete !` for the rejected inputs; none of these reaches ShellExecute.
+// Rejected inputs never reach ShellExecute.
 #[test]
 fn default_open_url_rejects_empty_and_non_web_urls_with_the_reason() {
     assert_eq!(default_open_url(""), Err("empty url".to_owned()));
@@ -25,7 +24,7 @@ fn default_open_url_rejects_empty_and_non_web_urls_with_the_reason() {
     assert_eq!(default_open_url("http://"), Err("unsupported url scheme".to_owned()));
 }
 
-// Kills frame.rs:149:9, :171:9, :365:9 (`Debug::fmt -> Ok(Default::default())` writes nothing) and :190:9 (the same for `Display`).
+// The `Debug` and `Display` impls write something.
 #[test]
 fn settings_dialog_debug_and_error_texts_are_written() {
     let options = pr_platform_win::dialogs::settings::dialog::SettingsDialogOptions::default();
@@ -47,7 +46,7 @@ fn settings_dialog_debug_and_error_texts_are_written() {
     assert!(format!("{:?}", dialog.content()).starts_with("SettingsContent"));
 }
 
-// P-404: kills host.rs field-deletion mutants of the SHELLEXECUTEINFOW (cbSize, fMask, lpVerb, lpFile, nShow). Builds the struct only; ShellExecuteExW is never called.
+// Builds the SHELLEXECUTEINFOW struct only (cbSize, fMask, lpVerb, lpFile, nShow); ShellExecuteExW is never called.
 #[test]
 fn open_url_info_sets_every_shell_execute_field() {
     use windows::Win32::UI::Shell::{
@@ -117,7 +116,7 @@ fn fill_to(builder: &mut SettingsPageBuilder, count: i32) {
     }
 }
 
-// Kills inputs.rs:432:12 `delete !` in check_flow: success adds one element, a budget failure adds none.
+// `check_flow`: success adds one element, a budget failure adds none.
 #[test]
 fn check_flow_pushes_its_element_only_on_success() {
     let mut ok = SettingsPageBuilder::new(1000);
@@ -139,7 +138,7 @@ fn check_flow_pushes_its_element_only_on_success() {
     assert_eq!(failing.error(), Some(SettingsBuilderError::TooManyControls));
 }
 
-// Kills inputs.rs:494:12 `delete !` in key_grid: success adds one element, a budget failure adds none.
+// `key_grid`: success adds one element, a budget failure adds none.
 #[test]
 fn key_grid_pushes_its_element_only_on_success() {
     let spec = || SettingsKeyCellSpec {
@@ -164,7 +163,7 @@ fn key_grid_pushes_its_element_only_on_success() {
     assert_eq!(failing.error(), Some(SettingsBuilderError::TooManyControls));
 }
 
-// Kills inputs.rs:507:34 `==`->`!=`, 507:73 `&`->`|` and `&`->`^`: a pending break_group skips the group box and lands on the next non-group control.
+// A pending break_group skips the group box and lands on the next non-group control.
 #[test]
 fn pending_break_group_skips_group_box_then_marks_next_control() {
     const WS_GROUP: u32 = 0x0002_0000;
@@ -187,7 +186,7 @@ fn pending_break_group_skips_group_box_then_marks_next_control() {
     assert_eq!(style_of(&builder, after) & WS_GROUP, 0, "flag is consumed once");
 }
 
-// Kills inputs.rs:507:34/73 from the other side: a non-group Button and a non-Button control both take WS_GROUP.
+// The other side: a non-group Button and a non-Button control both take WS_GROUP.
 #[test]
 fn pending_break_group_marks_check_button_and_static_control() {
     const WS_GROUP: u32 = 0x0002_0000;
@@ -202,7 +201,7 @@ fn pending_break_group_marks_check_button_and_static_control() {
     assert_ne!(style_of(&other, label) & WS_GROUP, 0);
 }
 
-// Item 6: the `|`->`^` mutants at the style-constant sites are equivalent because every OR-ed operand set is pairwise disjoint.
+// The `|`->`^` mutants at the style-constant sites are equivalent because every OR-ed operand set is pairwise disjoint.
 #[test]
 fn style_operand_sets_used_by_the_builder_are_pairwise_disjoint() {
     use pr_platform_win::dialogs::native::controls::basic::ComboBoxControl;
@@ -245,9 +244,7 @@ fn settings_page_context_debug_names_the_type() {
     assert!(text.starts_with("SettingsPageContext"), "{text}");
 }
 
-// context.rs:220:55 (`unwrap_or(-1)` -> `unwrap_or(1)`), :404:9 (`hwnd -> Default::default()`), :419:9 (3 variants) and :426:9 (`Ok(None)`) are
-// equivalent, see the report: the fallback needs > i32::MAX ids, Hwnd = isize defaults to the same 0, and the detached `warn` is a no-op.
-// The unchanged observable contract is pinned here.
+// Equivalent mutants (the `unwrap_or(-1)` fallback needs > i32::MAX ids, Hwnd = isize defaults to the same 0, the detached `warn` is a no-op); the unchanged observable contract is pinned here.
 #[test]
 fn detached_context_answers_the_documented_defaults() {
     let ctx = SettingsPageContext::detached();
@@ -295,7 +292,7 @@ impl SettingsLayoutSurface for FlatSurface {
     fn hide(&mut self, _id: i32) {}
 }
 
-// Kills groups.rs:234:41 `>` -> `>=`: second item ends exactly at `right` (26 + 16 == 42) and must stay on the first row.
+// The second item ends exactly at `right` (26 + 16 == 42) and must stay on the first row.
 #[test]
 fn check_flow_item_ending_exactly_at_the_limit_stays_on_the_row() {
     let mut surface = FlatSurface { placed: Vec::new() };
@@ -307,7 +304,7 @@ fn check_flow_item_ending_exactly_at_the_limit_stays_on_the_row() {
     assert_eq!(narrow.placed, vec![(1, 0, 0), (2, 0, 22)], "one unit narrower wraps");
 }
 
-// Kills rows.rs:333:41 `>` -> `>=`: second button ends exactly at `right` (56 + 50 == 106) and must stay on the first row.
+// The second button ends exactly at `right` (56 + 50 == 106) and must stay on the first row.
 #[test]
 fn buttons_item_ending_exactly_at_the_limit_stays_on_the_row() {
     let mut surface = FlatSurface { placed: Vec::new() };

@@ -1,5 +1,5 @@
 #![cfg(windows)]
-//! Native tests of `render::text::renderer` (unit W8-12i, test kind N). C# twins: `DWriteTextRendererTests` (baseline `d92d6aae`,
+//! Native tests of `render::text::renderer`. C# twins: `DWriteTextRendererTests` (baseline `d92d6aae`,
 //! `Category=Native`, `vi-VN`, Segoe UI 12). DirectWrite factory only, no window, no device, no sleeps.
 //!
 //! Native Direct2D WARP offscreen tests cover measured layout ink, trimming, DPI, device recreation, and colour fonts.
@@ -440,7 +440,7 @@ fn renderer_dispose_keeps_leased_layouts_drawable_then_releases() {
             .err(),
         Some(disposed)
     );
-    // T9: the disposed check comes before the font size check.
+    // the disposed check comes before the font size check.
     assert_eq!(
         r.create_layout("abc", "Segoe UI", -1.0, false, 100.0, TextTrimming::None)
             .err(),

@@ -1,4 +1,4 @@
-//! W8-20a: the STA apartment guard, real COM on spawned threads (new tests, no C# twin).
+//! The STA apartment guard, real COM on spawned threads (new tests, no C# twin).
 #![cfg(windows)]
 use pr_platform_win::shell_startup::apartment::{ApartmentError, StaApartment};
 

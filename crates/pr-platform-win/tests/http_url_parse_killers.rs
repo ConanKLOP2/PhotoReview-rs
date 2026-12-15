@@ -1,10 +1,6 @@
 #![cfg(windows)]
-//! Q8 (X-http-transport) mutation killers for `Url::parse` in `pr_platform_win::http::transport`: survivors of the first
-//! run were `dwExtraInfoLength`/`dwUserNameLength`/`dwPasswordLength` deleted from the `URL_COMPONENTS` request,
-//! `|| -> &&` in the credentials guard and `len - 1 -> len / 1` for the cracked slice. All are observable through
-//! `WinHttpTransport::get` on loopback: credentials are refused before any socket, and a query string reaches the wire.
-//! C#: `HttpClient` rejects nothing here (the checker only ever asks for the fixed https constant); the guard is a
-//! Rust-only hardening (an update URL must never carry credentials).
+//! Tests for `Url::parse` in `pr_platform_win::http::transport`, observable through `WinHttpTransport::get` on loopback: credentials are refused
+//! before any socket, and a query string reaches the wire. C#: `HttpClient` rejects nothing here; the guard is a Rust-only hardening (an update URL must never carry credentials).
 #[allow(dead_code)] // the shared fixture also exposes helpers used by other binaries
 #[path = "common/http_loopback_fixture.rs"]
 mod http_loopback_fixture;

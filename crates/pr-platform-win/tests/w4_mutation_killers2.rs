@@ -1,4 +1,4 @@
-//! CX-MUTW4 deterministic pure-boundary mutation regressions.
+//! Deterministic pure-boundary regression tests.
 #![cfg(windows)]
 
 use pr_imaging::decode_types::DecodeBox;
@@ -8,8 +8,7 @@ use pr_platform_win::wic::cache_image::{
 
 #[test]
 fn cache_payload_and_final_dimensions_accept_exact_limits() {
-    // Mutants wic/cache_image.rs:247:19 (> to >=), 282:61 (< to >),
-    // 292:32/50 (* to + or /). C#: WicCacheImageReader.Decode size guards.
+    // C#: WicCacheImageReader.Decode size guards.
     assert_eq!(check_payload_len(u32::MAX as usize), Ok(()));
     assert_eq!(
         check_payload_len(u32::MAX as usize + 1),
@@ -37,7 +36,6 @@ fn cache_payload_and_final_dimensions_accept_exact_limits() {
 
 #[test]
 fn jpeg_quality_uses_fractional_single_precision_value() {
-    // Mutants wic/cache_image.rs:340:5 (return 0/1/-1), 340:20 (/ to % or *).
     // C#: WicImageEncoder.Encode uses quality / 100f for ImageQuality.
     use pr_platform_win::wic::cache_image::image_quality_value;
     for (quality, expected) in [(1, 0.01_f32), (37, 0.37_f32), (100, 1.0_f32)] {
@@ -48,7 +46,6 @@ fn jpeg_quality_uses_fractional_single_precision_value() {
 #[test]
 #[ignore = "native: needs WIC"]
 fn jpeg_option_bag_keeps_image_quality_observable_in_encoded_bytes() {
-    // Incidental mutants wic/cache_image.rs:679-681 delete PROPBAG2 fields.
     // C#: WicImageEncoder writes ImageQuality before frame.Initialize.
     use pr_imaging::pixels::{PixelBuffer, PixelLayout};
     use pr_platform_win::wic::cache_image::encode_jpeg;
@@ -67,7 +64,6 @@ fn jpeg_option_bag_keeps_image_quality_observable_in_encoded_bytes() {
 
 #[test]
 fn output_failure_is_swallowed_only_for_jpeg() {
-    // Mutants wic/cache_image.rs:452:5 (return Ok), 454:19 (guard true/false).
     // C#: WicCacheImageIoTests.Encode_ThrowingOutputStream reflects JPEG/PNG asymmetry.
     use pr_platform_win::wic::cache_image::{EncodeError, WINCODEC_ERR_STREAMWRITE, finish_output};
     for jpeg in [false, true] {
@@ -83,7 +79,6 @@ fn output_failure_is_swallowed_only_for_jpeg() {
 
 #[test]
 fn source_stream_cached_reads_advance_position_and_cross_window_edges() {
-    // Mutants wic/decoder.rs:545:39 (+ to - or *); also read cursor/fetch arithmetic.
     // C#: FileStream-like read window must preserve the position across consecutive reads.
     use pr_platform_win::wic::decoder::SourceStreamBackend;
     use pr_platform_win::wic::interop::StreamBackend;

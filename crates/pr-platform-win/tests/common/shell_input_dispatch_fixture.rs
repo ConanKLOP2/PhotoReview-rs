@@ -1,4 +1,4 @@
-//! Fixture of the W8-14b tests (`tests/shell_input_dispatch.rs`): the Rust twin of `InputTestSupport.cs` (baseline `d92d6aae`): `FakeShellWindow`,
+//! Fixture of the shell input dispatch tests (`tests/shell_input_dispatch.rs`): the Rust twin of `InputTestSupport.cs` (baseline `d92d6aae`): `FakeShellWindow`,
 //! `RecordingInputHost`, `QueueDispatcher` and `InputRig`.
 //!
 //! The rig is the C# `InputRig`: a window without an HWND whose real handler list is run by [`InputWindow::dispatch`] in registration order, a REAL
@@ -9,7 +9,7 @@
 //! The viewport's content callback does NOT read the `ViewerHandle`: `PointerContext::viewer` holds a `borrow_mut` for the whole pure call and the
 //! `ViewerHandle` has no `try_borrow`, so a layout pass inside the call (`ScrollAnchorTo` -> `update_layout`) reads a cache ([`Rig::refresh_content`]) that
 //! the rig refreshes before every job it runs and before every message. The layout inside the call is therefore the layout of the previous pass; the
-//! controller notices the difference at the Render-priority resume and re-anchors, which is the observable end state of the C# (see the report of W8-14b).
+//! controller notices the difference at the Render-priority resume and re-anchors, which is the observable end state of the C#.
 #![allow(dead_code)] // shared by the modules of one test crate, each of which uses a different part
 
 use std::cell::{Cell, RefCell};
@@ -68,7 +68,7 @@ pub struct InputWindow {
     pub releases: Cell<u32>,
     pub cursor: Cell<Option<ShellCursor>>,
     pub client_origin_pixel: Cell<HostPointD>,
-    /// When set, `release_pointer` sends `WM_CAPTURECHANGED` through the handler chain SYNCHRONOUSLY, like `ReleaseCapture` does (D-W8B4I-4, trap T1).
+    /// When set, `release_pointer` sends `WM_CAPTURECHANGED` through the handler chain SYNCHRONOUSLY, like `ReleaseCapture` does.
     pub capture_changed_on_release: Cell<bool>,
     /// How many times `unsubscribe` was called with a known id.
     pub unsubscribes: Cell<u32>,
@@ -256,7 +256,7 @@ pub struct RecordingHost {
     pub has_images: Cell<bool>,
     pub is_fullscreen: Cell<bool>,
     pub is_compare_visible: Cell<bool>,
-    /// P-493: the room below the compare panel the host reports.
+    /// The room below the compare panel the host reports.
     pub compare_bottom: Cell<f64>,
     pub current_has_compare_pair: Cell<bool>,
     pub current_has_capture_pair: Cell<bool>,
@@ -270,9 +270,9 @@ pub struct RecordingHost {
     pub execute_failure: RefCell<Option<String>>,
     /// Every host call in order (`"next"`, `"previous"`, `"execute:{kind:?}"`), to pin the order of effects.
     pub calls: RefCell<Vec<String>>,
-    /// How often `on_viewer_zoom_mode_changed` was called (zoom-detail-wire).
+    /// How often `on_viewer_zoom_mode_changed` was called.
     pub zoom_mode_changes: Cell<u32>,
-    /// Every `select_compare_side(left)` call in order (exe walkthrough 3).
+    /// Every `select_compare_side(left)` call in order.
     pub compare_selections: RefCell<Vec<bool>>,
 }
 
@@ -516,7 +516,7 @@ pub struct RigSurface {
     viewer: ViewerHandle,
     rig_content: Rc<RigContent>,
     router: Rc<RefCell<Option<FrameRouter>>>,
-    /// What the Fit driver asked of the `FitSurface` (nat dispatch killers): the call names in order and two scripted answers.
+    /// What the Fit driver asked of the `FitSurface`: the call names in order and two scripted answers.
     pub fit_spy: Rc<FitSpy>,
 }
 
@@ -602,7 +602,7 @@ impl ImageSurface for RigSurface {
         self.viewport.set_pan_cursor(panning);
     }
     fn hook_render_frame(&mut self, mut handler: RenderFrameHandler) -> RenderHookId {
-        // The router is called after the controller's own handler, once per frame (D-W8B4I-5). It is read at call time and cloned out of the cell first.
+        // The router is called after the controller's own handler, once per frame. It is read at call time and cloned out of the cell first.
         let router = Rc::clone(&self.router);
         self.viewport.hook_render_frame(Box::new(move |ticks| {
             handler(ticks);
@@ -760,7 +760,7 @@ pub struct RigOptions {
     pub image_width: i32,
     pub image_height: i32,
     pub dpi_scale: f64,
-    /// The DPI scale the WINDOW reports when it differs from the viewer's (C# `SizedShellWindow.DpiScale` is always 1.0 in the G-INPUT replay).
+    /// The DPI scale the WINDOW reports when it differs from the viewer's (C# `SizedShellWindow.DpiScale` is always 1.0).
     pub window_dpi_scale: Option<f64>,
     pub configure: Option<ConfigureFn>,
 }

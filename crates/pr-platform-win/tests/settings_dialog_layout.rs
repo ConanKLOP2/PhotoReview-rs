@@ -1,4 +1,4 @@
-//! C# SettingsDialog layout/scroll oracle and exact worked placement checks (W8-19m).
+//! C# SettingsDialog layout/scroll oracle and exact worked placement checks.
 use pr_platform_win::dialogs::settings::dialog::{footer::*, page_layout::*, surface::*};
 use pr_platform_win::dialogs::zoom_prompt::{DialogMeasure, Placement};
 #[path = "common/settings_dialog_fixture.rs"]

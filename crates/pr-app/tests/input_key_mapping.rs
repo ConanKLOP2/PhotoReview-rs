@@ -11,7 +11,7 @@
 //!   are counted and skipped in `golden_to_vk_matches_the_oracle`; the expected answer (`0`) is still checked through
 //!   `KeyId::from_value` returning `None`.
 //! - C# `TryParse_AgreesWithShortcutKeyName_ForEveryKeyName` is not ported (contract open question 5): it needs
-//!   `services::shortcut_key_name` (W8-04c).
+//!   `services::shortcut_key_name`.
 
 use pr_app::input::key_id::{KEY_ID_NAMES, KeyId};
 use pr_app::input::key_mapping::{KEY_NAMES, from_virtual_key, to_virtual_key, try_parse};
@@ -184,7 +184,7 @@ fn try_parse_numbers_lists_unknown_wrong_case_and_blanks_are_rejected() {
 }
 
 // C#: KeyIdMappingTests.TryParse_AgreesWithShortcutKeyName_ForEveryKeyName is not ported here (contract open question 5): it needs
-// `services::shortcut_key_name` (W8-04c).
+// `services::shortcut_key_name`.
 
 // ---- Golden (tests/golden/key-id-mapping.json, no C# method) --------------------------------------------------------
 

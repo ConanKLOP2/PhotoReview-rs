@@ -1,4 +1,4 @@
-//! W9-E3: source-derived pure checks for ExternalEditorProductName and TextPromptDialog (C# 7eaee2a2).
+//! Source-derived pure checks for ExternalEditorProductName and TextPromptDialog (C# 7eaee2a2).
 use pr_platform_win::dialogs::native::external_editor_product_name::first_non_blank;
 use pr_platform_win::dialogs::native::text_prompt_dialog as prompt;
 use pr_platform_win::dialogs::zoom_prompt::{DialogMeasure, Placement};

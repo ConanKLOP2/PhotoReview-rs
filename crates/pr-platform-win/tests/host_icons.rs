@@ -1,6 +1,6 @@
-//! Tests of W8-13b: `host::icons` (C# `ShellIconsTests`, baseline `d92d6aae`). The OS tests are `#[ignore]`d (a hidden `STATIC` popup window and
-//! `LoadImage`). The C# tests find the icon in the test assembly's module; a Rust test executable has no icon resource, so the twins load the stock
-//! application icon through the seam `load_from(0, ..)` and apply it through `apply_with`.
+//! Tests of `host::icons` (C# `ShellIconsTests`). The OS tests are `#[ignore]`d (a hidden `STATIC` popup window and `LoadImage`).
+//! A Rust test executable has no icon resource, so the twins load the stock application icon through the seam
+//! `load_from(0, ..)` and apply it through `apply_with`.
 #![cfg(windows)]
 
 use std::cell::RefCell;
@@ -56,7 +56,7 @@ impl Drop for TestWindow {
     }
 }
 
-// C#: ShellIconsTests.Load_ReturnsZeroForAnInvalidSize (T7: the OS is never reached, `(0, 16)` would load the default-size icon)
+// C#: ShellIconsTests.Load_ReturnsZeroForAnInvalidSize (the OS is never reached, `(0, 16)` would load the default-size icon)
 #[test]
 fn load_returns_zero_for_an_invalid_size() {
     for (cx, cy) in [(0, 0), (0, 16), (16, 0), (16, -1), (-1, 16), (i32::MIN, i32::MIN)] {
@@ -103,7 +103,7 @@ fn apply_with_sets_the_big_and_small_icon_of_the_window() {
     }
 }
 
-// new (T6): the loader is asked for the big pair first, then the small pair; a zero handle is skipped individually
+// new: the loader is asked for the big pair first, then the small pair; a zero handle is skipped individually
 #[test]
 #[ignore = "native: needs desktop"]
 fn apply_with_a_loader_that_finds_only_the_small_icon_returns_true() {
@@ -147,7 +147,7 @@ fn metric_uses_the_system_value_for_dpi_zero_and_the_scaled_one_otherwise() {
     }
 }
 
-// new: without an exe icon resource the test executable finds nothing and nothing panics (the contract's "never fails")
+// new: without an exe icon resource the test executable finds nothing and nothing panics ("never fails")
 #[test]
 #[ignore = "native: needs desktop"]
 fn load_big_and_small_never_fail_without_a_resource() {

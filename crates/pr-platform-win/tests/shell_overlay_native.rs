@@ -1,4 +1,4 @@
-//! Attended Win32 checks for W8-15f. Each window lives and is destroyed on its own UI thread.
+//! Attended Win32 checks for the overlay host. Each window lives and is destroyed on its own UI thread.
 
 #[path = "common/overlay_fakes.rs"]
 mod overlay_fakes;

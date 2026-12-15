@@ -1,4 +1,4 @@
-//! cl-mainwin (2026-10-30): mutation killers for the main-window glue (`host/main_window/lifecycle.rs`, `InnerSteps` and the pump guard).
+//! Mutation killers for the main-window glue (`host/main_window/lifecycle.rs`, `InnerSteps` and the pump guard).
 //! Native tests on a hidden, never shown shell window (same fixture as `host_main_window_lifecycle.rs`); every wait is bounded, no sleeps.
 #![cfg(windows)]
 
@@ -65,7 +65,7 @@ fn current_image_change() -> ChangeSet {
     changes
 }
 
-// lifecycle.rs:131 `viewer_is_fit -> false` and :135 `post_update_fit_size -> ()`: a new current image in Fit posts the fit update, which re-reads the
+// `viewer_is_fit` and `post_update_fit_size`: a new current image in Fit posts the fit update, which re-reads the
 // viewport into the viewer (`update_fit_size_if_alive` -> `update_viewport`). The viewer limit is poisoned first so the update is visible.
 #[test]
 #[ignore = "native: needs desktop"]
@@ -82,7 +82,7 @@ fn current_image_in_fit_mode_posts_the_fit_update_that_refreshes_the_viewer_limi
     finish(ui);
 }
 
-// lifecycle.rs:131 `viewer_is_fit -> true`: outside Fit (zoom 2.0) the same change posts nothing.
+// `viewer_is_fit`: outside Fit (zoom 2.0) the same change posts nothing.
 #[test]
 #[ignore = "native: needs desktop"]
 fn current_image_outside_fit_mode_posts_no_fit_update() {
@@ -100,7 +100,7 @@ fn current_image_outside_fit_mode_posts_no_fit_update() {
     finish(ui);
 }
 
-// lifecycle.rs:156 `notify_current_index -> ()`: a CurrentIndex change tells every feature the current index.
+// `notify_current_index`: a CurrentIndex change tells every feature the current index.
 #[test]
 #[ignore = "native: needs desktop"]
 fn current_index_change_notifies_the_features_with_the_index() {
@@ -119,7 +119,7 @@ fn current_index_change_notifies_the_features_with_the_index() {
     finish(ui);
 }
 
-// lifecycle.rs:198 `ClearOnDrop::drop -> ()`: the pump guard clears `pumping`, so a second, sequential pump fans out again.
+// `ClearOnDrop::drop`: the pump guard clears `pumping`, so a second, sequential pump fans out again.
 #[test]
 #[ignore = "native: needs desktop"]
 fn a_second_sequential_pump_runs_after_the_first_one_finished() {
@@ -136,7 +136,7 @@ fn a_second_sequential_pump_runs_after_the_first_one_finished() {
     finish(ui);
 }
 
-// lifecycle.rs:119 `is_disposed -> false`: a disposed window ignores a fan-out (no title write on the destroyed window, no feature call).
+// `is_disposed`: a disposed window ignores a fan-out (no title write on the destroyed window, no feature call).
 #[test]
 #[ignore = "native: needs desktop"]
 fn a_fan_out_after_dispose_logs_no_error_and_reaches_no_feature() {
@@ -159,7 +159,7 @@ fn a_fan_out_after_dispose_logs_no_error_and_reaches_no_feature() {
     finish(ui);
 }
 
-// lifecycle.rs:167 `on_viewer_changed -> ()`: a viewer change queues one layout pass (`invalidate_layout`), which is observable through `is_layout_posted`.
+// `on_viewer_changed`: a viewer change queues one layout pass (`invalidate_layout`), which is observable through `is_layout_posted`.
 #[test]
 #[ignore = "native: needs desktop"]
 fn a_viewer_change_queues_a_layout_pass() {

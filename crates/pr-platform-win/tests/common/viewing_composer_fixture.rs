@@ -1,6 +1,5 @@
-//! Fixture of the `PresentationComposer` tests (W8-16c): a probe cache (`GpuImageCache` + `PrefetchStatus`) with background "stripes" that the test
-//! finishes by hand, a recording draw context, and a rig that wires one composer to a fake clock, a manual deadline scheduler and a settable timestamp.
-//! UI-thread fakes (`Rc`/`Cell`), no sleeps. Needs `viewing_fakes` (declared as a sibling module by the including test) for `FakeClock`.
+//! Fixture of the `PresentationComposer` tests: a probe cache (`GpuImageCache` + `PrefetchStatus`) with background "stripes" that the test finishes by hand, a recording draw context,
+//! and a rig that wires one composer to a fake clock, a manual deadline scheduler and a settable timestamp. UI-thread fakes (`Rc`/`Cell`), no sleeps; needs `viewing_fakes` for `FakeClock`.
 #![allow(dead_code)] // each test file uses a different part
 
 use std::cell::{Cell, RefCell};

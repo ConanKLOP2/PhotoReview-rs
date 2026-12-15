@@ -1,5 +1,4 @@
-//! MUT3-HOST (2026-11-06): killers for `wic/decoder.rs` mutants that the golden/fixture tests miss. Pictures are generated in memory (see
-//! `common/mut3_png.rs`) so a one-pixel-high or one-pixel-wide image can be decoded through the real WIC; all tests need WIC.
+//! Tests for `wic/decoder.rs` cases the golden/fixture tests miss. Pictures are generated in memory (see `common/mut3_png.rs`) so a one-pixel-high or one-pixel-wide image can be decoded through the real WIC; all tests need WIC.
 #![cfg(windows)]
 
 #[path = "common/mut3_png.rs"]
@@ -36,7 +35,7 @@ fn gradient(width: u32, height: u32) -> Vec<u8> {
     })
 }
 
-// decoder.rs:172:34 `target_w < orig_w || target_h < orig_h` -> `&&`: a box that shrinks only ONE axis (the other stays at the stored size because the
+// a box that shrinks only ONE axis (the other stays at the stored size because the
 // fitted size is floored to at least 1 / the aspect keeps it equal) must still downscale.
 #[test]
 #[ignore = "native: needs WIC"]
@@ -61,7 +60,7 @@ fn a_box_that_shrinks_only_one_axis_still_downscales() {
     assert_eq!((tall.original_width(), tall.original_height()), (1, 100));
 }
 
-// decoder.rs:172:25 `target_w < orig_w` -> `<=`: a box that does not shrink the image on any axis (equal to the stored size, or larger, or equal on
+// a box that does not shrink the image on any axis (equal to the stored size, or larger, or equal on
 // the constrained axis only) must NOT scale and must report `downscaled() == false`; one pixel smaller must scale.
 #[test]
 #[ignore = "native: needs WIC"]

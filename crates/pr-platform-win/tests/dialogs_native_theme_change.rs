@@ -145,7 +145,7 @@ fn an_open_dialog_subscribes_follows_a_theme_change_and_unsubscribes_when_closed
     });
 }
 
-/// P-494: the iOS themes widen the left and right frame of an edit box; a theme change of an open dialog must recalculate it, also for a box created after the
+/// The iOS themes widen the left and right frame of an edit box; a theme change of an open dialog must recalculate it, also for a box created after the
 /// dialog (the Settings pages: centring first, then `apply_chrome`).
 #[test]
 #[ignore = "native: needs desktop; changes the process-wide theme and restores it"]

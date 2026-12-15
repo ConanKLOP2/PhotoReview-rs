@@ -1,13 +1,6 @@
-//! Fixture of the W8-18l / 18m / 18n native tests (contract `contracts/W8-18l.md`, section "Fixture"): an STA thread runner, an owner window (plain, hidden or
-//! "dark", i.e. answering `WM_CTLCOLOR*` like a `NativeDialog` does), control creation, pixel capture with `PrintWindow`, and the C# "dark and readable" rule
-//! (`DarkAndReadableFindings`).
-//!
-//! Differences from the contract text, on purpose:
-//! - `child` initialises the common controls with `init_common_controls_ex` directly instead of `CommonControlsInit::ensure()`; the call is idempotent, so the result is the same.
-//! - `OwnerWindow::dark()` implements the `WM_CTLCOLOR*` decision itself (the contract names `dialog::draw::ctl_color_kind` of W8-18h): dialog and button
-//!   colours use the window brush, a static label the window brush with `Dark.Text`, an edit box and a list box the input brush with `Dark.TextStrong`.
-//! - `PrintWindow` returns black for a window that is not shown, so `new()` and `dark()` show the owner WITHOUT activation far outside every monitor
-//!   (-20000, -20000): the pixels are real and nothing flashes on the user's desktop. `hidden()` is never shown (the attach tests need no pixels).
+//! Fixture of the native painter tests: an STA thread runner, an owner window (plain, hidden or "dark", i.e. answering `WM_CTLCOLOR*` like a `NativeDialog`), control
+//! creation, `PrintWindow` pixel capture and the C# "dark and readable" rule (`DarkAndReadableFindings`). `PrintWindow` returns black for a window that is not shown, so
+//! `new()` and `dark()` show the owner WITHOUT activation far outside every monitor (-20000, -20000): real pixels, nothing flashes on the desktop.
 #![allow(dead_code)] // each test crate that includes this file uses a different part
 
 use std::any::Any;
@@ -125,7 +118,7 @@ struct DarkBrushes {
     input: Hgdi,
 }
 
-/// The `WM_CTLCOLOR*` answers of a `NativeDialog` (see the module doc).
+/// The `WM_CTLCOLOR*` answers of a `NativeDialog`: dialog and button use the window brush, a static label the window brush with `Dark.Text`, an edit box and a list box the input brush with `Dark.TextStrong`.
 unsafe extern "system" fn dark_owner_proc(
     hwnd: Hwnd,
     message: u32,

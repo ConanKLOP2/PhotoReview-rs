@@ -1,5 +1,4 @@
-//! Killers for the pr-platform-win P1 mutation survivors in `live_operation_registry.rs` and `natural_comparer.rs`
-//! (see `PLATFORM-P1-MUT-2026-11-19`). Real named-event round trips with a unique prefix; no desktop.
+//! Tests for `live_operation_registry.rs` and `natural_comparer.rs`: real named-event round trips with a unique prefix; no desktop.
 #[allow(dead_code)]
 #[path = "../src/instance_keys.rs"]
 mod instance_keys;
@@ -59,7 +58,7 @@ fn handle_count() -> u32 {
 
 #[test]
 fn marker_round_trip_is_live_until_dropped() {
-    // Kills is_live -> true / false, EventMarker::drop -> (), begin/name_for -> String::new().
+    // `is_live` is true only while the marker lives, and `begin` / `name_for` produce real names.
     let registry = WindowsLiveOperationRegistry::new(Arc::new(NullLog), prefix("rt"));
     let other = WindowsLiveOperationRegistry::new(Arc::new(NullLog), prefix("rt"));
     assert!(!registry.is_live("op-1"));
@@ -76,7 +75,7 @@ fn marker_round_trip_is_live_until_dropped() {
 
 #[test]
 fn event_name_is_local_prefixed_sid_bound_and_what_begin_creates() {
-    // Kills name_for -> Ok(String::new()) / Ok("xyzzy"): the kernel object must exist under the exact Local\ name.
+    // The kernel object must exist under the exact Local\ name.
     let prefix = prefix("nm");
     let registry = WindowsLiveOperationRegistry::new(Arc::new(NullLog), &prefix);
     let name = registry.event_name_for_tests("folder\\photo:1").expect("name");
@@ -95,7 +94,7 @@ fn event_name_is_local_prefixed_sid_bound_and_what_begin_creates() {
 
 #[test]
 fn current_user_sid_is_the_process_sid() {
-    // Kills current_user_sid -> Ok(String::new()) / Ok("xyzzy"), `<` -> `>`, `!=` -> `==`, `+=` -> `-=` / `*=`.
+    // `current_user_sid` returns the real user SID.
     let sid = current_user_sid_for_tests().expect("sid");
     assert!(sid.starts_with("S-1-5-"), "unexpected SID {sid:?}");
     assert_eq!(sid, instance_keys::current_user_sid());
@@ -114,8 +113,7 @@ fn current_user_sid_closes_its_token_handle() {
 
 #[test]
 fn open_failure_classification() {
-    // Kills the is_live match guards (== -> !=, guard -> true/false), win32_error_code (-> 0/1, & -> | / ^) and
-    // report -> ().
+    // The `is_live` match guards, `win32_error_code` and `report` behave as specified.
     let log = Arc::new(RecordingLog::default());
     let registry = WindowsLiveOperationRegistry::new(log.clone(), prefix("cl"));
     assert!(
@@ -135,14 +133,14 @@ fn open_failure_classification() {
         messages[0].contains("could not be checked for journal operation id-x"),
         "{messages:?}"
     );
-    // Only the low 16 bits are the Win32 code: other high bits must be masked away (kills `& 0xFFFF` -> `|` / `^`).
+    // Only the low 16 bits are the Win32 code: other high bits must be masked away.
     let odd = Error::from_hresult(HRESULT(0x8007_0005_u32 as i32 ^ 0x0001_0000));
     assert!(registry.open_failure_is_live_for_tests("id", &odd));
 }
 
 #[test]
 fn begin_failure_is_logged_and_not_live() {
-    // Kills report -> () through the begin path: an over-long name makes CreateEventW fail.
+    // An over-long name makes CreateEventW fail.
     let log = Arc::new(RecordingLog::default());
     let registry = WindowsLiveOperationRegistry::new(log.clone(), "P".repeat(40_000));
     let _marker = registry.begin("x");
@@ -154,7 +152,6 @@ fn begin_failure_is_logged_and_not_live() {
 
 #[test]
 fn debug_format_names_the_type_and_prefix() {
-    // Kills fmt -> Ok(Default::default()).
     let registry = WindowsLiveOperationRegistry::new(Arc::new(NullLog), "DbgPrefix");
     let text = format!("{registry:?}");
     assert!(
@@ -165,7 +162,7 @@ fn debug_format_names_the_type_and_prefix() {
 
 #[test]
 fn load_error_fallback_only_for_missing_module() {
-    // Kills the ERROR_MOD_NOT_FOUND guard mutants (== -> !=, always/never) of the shlwapi load failure.
+    // The ERROR_MOD_NOT_FOUND guard of the shlwapi load failure.
     pr_platform_win::natural_comparer::fallback_for_load_error(&hresult_from_win32(126));
     let denied = std::panic::catch_unwind(|| {
         pr_platform_win::natural_comparer::fallback_for_load_error(&hresult_from_win32(5));
@@ -175,7 +172,7 @@ fn load_error_fallback_only_for_missing_module() {
 
 #[test]
 fn native_comparer_uses_shell_order_not_managed_fallback() {
-    // Kills native_compare -> None (every comparison would silently use the managed comparer).
+    // `native_compare` returns a result (otherwise every comparison would silently use the managed comparer).
     let native = pr_platform_win::natural_comparer::WindowsNaturalComparer::INSTANCE;
     let managed = ManagedNaturalComparer;
     for (left, right) in [("a-1", "a1"), ("a_1", "a1"), ("IMG_1.JPG", "img_1.jpg")] {

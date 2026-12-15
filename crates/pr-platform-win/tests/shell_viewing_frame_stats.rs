@@ -1,12 +1,6 @@
-//! Tests (W8-16a) for `pr_platform_win::shell_viewing::frame_stats`: the port of
-//! `PhotoReview.Shell.Win32/Viewing/FrameStats.cs` (baseline `d92d6aae`).
-//!
-//! Ported from `tests/PhotoReview.Shell.Tests/Viewing/FrameStatsTests.cs` (6 tests, same names in snake_case, each with a
-//! `// C#:` comment). Extra tests (`// new:`) pin contract traps T10 and the total-beyond-capacity rule.
-//! Golden drivers over `tests/golden/frame-stats.json` live in `shell_viewing_golden.rs`.
-//!
-//! The C# tests convert with `Stopwatch.Frequency`; the Rust tests use the fixed frequency `TPS` (the same value the golden
-//! records as `ticks_per_second`), so the expectations do not depend on the machine.
+//! Tests for `pr_platform_win::shell_viewing::frame_stats`: the port of `PhotoReview.Shell.Win32/Viewing/FrameStats.cs`.
+//! Ported from `FrameStatsTests.cs` (6 tests, each with a `// C#:` comment); `// new:` tests pin the total-beyond-capacity rule. Goldens: `shell_viewing_golden.rs`.
+//! The Rust tests use the fixed frequency `TPS` (the golden's `ticks_per_second`), so expectations do not depend on the machine.
 
 use pr_platform_win::shell_viewing::frame_stats::{BLOCKED_THRESHOLD_MS, CAPACITY, FrameStats, SLOW_CAPACITY};
 
@@ -115,7 +109,7 @@ fn slow_keeps_only_blocked_frames_and_is_bounded() {
     assert_eq!(stats.slow()[1].note, "present blocked");
 }
 
-// new: contract trap T10. C# `Reset` empties the ring and the counters but leaves `Slow` alone.
+// new: C# `Reset` empties the ring and the counters but leaves `Slow` alone.
 #[test]
 fn reset_keeps_the_slow_list() {
     let mut stats = FrameStats::new(TPS);

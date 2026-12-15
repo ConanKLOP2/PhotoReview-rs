@@ -1,5 +1,5 @@
 #![cfg(windows)]
-//! Tests of W8-12g (`render::image_cache::upload`, `GpuImageCache.cs` lines 301-414 and the `pr_app` adapter), baseline `d92d6aae`.
+//! Tests of `render::image_cache::upload` (`GpuImageCache.cs` lines 301-414 and the `pr_app` adapter), baseline `d92d6aae`.
 //!
 //! Pure tests run everywhere (hand-written values, a fake `BitmapDevice` without COM). Native tests are `#[ignore = "native: needs desktop"]`:
 //! they use offscreen WARP surfaces (no window is shown), no sleeps; run them with `--include-ignored`.
@@ -197,7 +197,6 @@ fn backend_new_keeps_its_options() {
     assert!(format!("{backend:?}").contains("D2dGpuImageBackend"));
 }
 
-// T10
 #[test]
 fn upload_of_a_disposed_buffer_is_an_error_not_a_panic() {
     let device = NoDevice::new(16384);
@@ -305,7 +304,7 @@ fn adapter_forwards_budget_retain_clear_and_maps_errors() {
     assert_eq!(cache.inner().count(), 0);
 }
 
-// P3 killers (whole-file mutation run of upload.rs, 2026-11-20): pure, over the `NoDevice` fake.
+// Pure tests over the `NoDevice` fake.
 
 #[test]
 fn tiled_image_gpu_bytes_is_the_sum_of_the_texture_rectangles_times_four() {
@@ -360,7 +359,7 @@ fn adapter_prefetch_and_retain_forward_their_results_and_errors() {
     assert!(matches!(cache.retain(&[1]), Err(RenderError::Disposed { .. })));
 }
 
-// P3 killer for `D2dGpuImageBackend::unsubscribe_device_recreated -> ()`: disposing the cache gives its device subscription back.
+// disposing the cache gives its device subscription back.
 #[test]
 fn disposing_the_cache_unsubscribes_it_from_the_device() {
     let device = NoDevice::new(16384);
@@ -684,7 +683,7 @@ fn upload_with_data_round_trips_pixels() {
     assert_eq!(rig.resources().live_bitmap_count(), baseline);
 }
 
-// T3 / T4: a single tile image (the whole picture) and right-hand tiles whose rows continue past the tile
+// a single tile image (the whole picture) and right-hand tiles whose rows continue past the tile
 #[test]
 #[ignore = "native: needs desktop"]
 fn upload_without_forced_tiles_is_one_tile_and_round_trips() {
@@ -772,7 +771,7 @@ fn bgr32_upload_uses_ignore_alpha_and_pbgra32_premultiplied() {
     }
 }
 
-// T1 (C#: LiveBitmapCount leak probe): a failure at the 3rd tile releases tiles 0 and 1 through release_bitmap
+// (C#: LiveBitmapCount leak probe): a failure at the 3rd tile releases tiles 0 and 1 through release_bitmap
 #[test]
 #[ignore = "native: needs desktop"]
 fn failed_upload_releases_the_bitmaps_created_so_far() {
@@ -823,7 +822,6 @@ fn failed_upload_releases_the_bitmaps_created_so_far() {
     }
 }
 
-// T8
 #[test]
 #[ignore = "native: needs desktop"]
 fn release_after_device_recreation_does_not_touch_the_new_device() {
@@ -1160,7 +1158,7 @@ fn get_or_upload_returns_the_same_rc_for_the_same_buffer_through_the_trait() {
     );
 }
 
-// Mutation killers (W8-12g): `ResourcesBitmapDevice::create_bitmap` error mapping and its `Debug` output.
+// Mutation killers: `ResourcesBitmapDevice::create_bitmap` error mapping and its `Debug` output.
 #[test]
 #[ignore = "native: needs desktop"]
 fn resources_bitmap_device_keeps_the_com_hresult_but_maps_other_faults_to_invalid_arg() {

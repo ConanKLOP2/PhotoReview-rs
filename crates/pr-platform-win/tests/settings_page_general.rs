@@ -229,7 +229,7 @@ fn declared_page() -> GeneralSettingsPage {
 }
 
 #[test]
-// Review settings-ui L1 / D-W8B4I-1: no presenter borrow is held across the OS call `open_url`.
+// No presenter borrow is held across the OS call `open_url`.
 fn open_update_page_does_not_hold_the_presenter_borrow_across_open_url() {
     let presenter = settings_page_fixture::presenter(|_| {});
     presenter.borrow_mut().set_update_url(Some(RELEASE_URL.to_owned()));

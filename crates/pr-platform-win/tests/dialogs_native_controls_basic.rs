@@ -40,7 +40,7 @@ fn combo_default_style_value() {
 #[test]
 fn draw_item_text_flags_keep_an_ampersand_literal() {
     // C# NativeControls.cs ListBoxControl.DrawItem: DtSingleLine | DtVCenter | DtNoPrefix | DtEndEllipsis (badge: DtCenter instead of DtEndEllipsis).
-    // Exe walkthrough 2026-10-29: the port passed 0x80 (DT_NOCLIP) instead of DT_NOPREFIX (0x800), so "Mouse & zoom" drew as "Mouse _zoom".
+    // The port once passed 0x80 (DT_NOCLIP) instead of DT_NOPREFIX (0x800), so "Mouse & zoom" drew as "Mouse _zoom".
     const DT_NOPREFIX: u32 = 0x0800;
     assert_eq!(ROW_TEXT_FLAGS, 0x20 | 0x04 | DT_NOPREFIX | 0x8000);
     assert_eq!(BADGE_TEXT_FLAGS, 0x20 | 0x04 | 0x01 | DT_NOPREFIX);
@@ -74,7 +74,6 @@ fn row_layout_without_badge_or_subtitle() {
 }
 
 // Differs from C# (`NativeControls.cs` DrawItem: text width plus ONE `padX`): the pill keeps `pad_x` on EACH side of the text
-// (UI review 2026-12-07, P-493).
 #[test]
 fn row_layout_with_badge() {
     let layout = row_layout(

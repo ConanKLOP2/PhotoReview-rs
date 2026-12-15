@@ -1,4 +1,4 @@
-//! Rust-only (PARITY `X-dialogs-scrollbar-theme`, UI review 2026-12-07): the scroll bars of a dialog follow its theme, on real controls and pixels, in the order
+//! Rust-only (PARITY `X-dialogs-scrollbar-theme`): the scroll bars of a dialog follow its theme, on real controls and pixels, in the order
 //! a real dialog uses (the chrome runs on an EMPTY list box; the rows arrive later), and a theme change re-applies them. The theme is injected through
 //! `ChromeOs`; the process-wide theme stays `ClassicDark`. Native: needs a desktop and comctl32 v6.
 

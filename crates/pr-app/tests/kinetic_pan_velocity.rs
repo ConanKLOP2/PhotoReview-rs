@@ -1,4 +1,4 @@
-//! Tests (W8-05f) for `pr_app::input::kinetic_pan::PanVelocityTracker`.
+//! Tests for `pr_app::input::kinetic_pan::PanVelocityTracker`.
 //!
 //! Port of `tests/PhotoReview.App.Tests/Input/KineticPanTests.cs` (`Velocity_*`) and
 //! `KineticPanMutationGapTests.cs` (`GetVelocity_*`).

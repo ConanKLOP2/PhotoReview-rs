@@ -1,11 +1,5 @@
-//! Q11 killers for P-05 (pipes): Debug/Display of the pipe types and the native client transport.
-//! Tests only. Every pipe is private (unique per process and test, never the application pipe name); the real
-//! Recycle Bin is not touched.
-//!
-//! Mutants (Q11 run, 2026-11-04) these tests are written for:
-//! `forward_client.rs:71` / `:207` Debug, `:389` connect retry guard, `:409` `server_is_current_user -> true`,
-//! `:428` `allow_server_foreground -> Ok(())`, `:507` `read_reply` `<` -> `<=`;
-//! `forward_server.rs:44` Display, `:101` Debug, `:440` `Drop for NativeForwardPipeFactory`.
+//! Tests for the pipe types and the native client transport: Debug/Display of the pipe types, the connect retry guard, `server_is_current_user`, `allow_server_foreground`, `read_reply`,
+//! `Drop for NativeForwardPipeFactory`. Every pipe is private (unique per process and test, never the application pipe name); the real Recycle Bin is not touched.
 //! C# has no Debug/Display counterpart; those tests pin what a log line must contain.
 
 #[cfg(windows)]
@@ -121,8 +115,7 @@ mod native {
     #[test]
     #[ignore = "native: creates a uniquely named private test pipe"]
     fn unconnected_transport_is_not_a_current_user_server_and_has_no_foreground_target() {
-        // Mutants `server_is_current_user -> true` (:409) and `allow_server_foreground -> Ok(())` (:428):
-        // with no connected pipe both must refuse.
+        // With no connected pipe `server_is_current_user` and `allow_server_foreground` must refuse.
         let transport = WindowsForwardTransport::default();
         assert!(!transport.server_is_current_user());
         assert_eq!(
@@ -143,7 +136,7 @@ mod native {
     #[test]
     #[ignore = "native: creates a uniquely named private test pipe"]
     fn connect_to_a_pipe_that_refuses_this_client_fails_at_once_instead_of_polling_until_the_deadline() {
-        // Mutant :389 retry guard -> true: every CreateFile error would be retried until the deadline. An inbound-only
+        // The retry guard must not retry every CreateFile error until the deadline. An inbound-only
         // pipe refuses a read/write client with ERROR_ACCESS_DENIED, which is neither "missing" nor "busy": NoServer now.
         let name = format!("PhotoReviewRs.test.q11.{}.inbound_only", std::process::id());
         let full = HSTRING::from(pipe_path(&name));
@@ -180,7 +173,7 @@ mod native {
     #[test]
     #[ignore = "native: creates a uniquely named private test pipe"]
     fn reply_of_exactly_the_limit_is_returned_without_reading_one_byte_more() {
-        // Mutant :507 `reply.len() < limit` -> `<=`: the loop would block for a fifth byte and time out.
+        // `reply.len() < limit`: the loop must not block for a fifth byte and time out.
         let (server, transport) = connected("exact_limit");
         let (done, outcome) = mpsc::channel();
         let worker = std::thread::spawn(move || {
@@ -243,7 +236,7 @@ mod native {
     #[test]
     #[ignore = "native: creates a uniquely named private test pipe"]
     fn disconnect_closes_the_client_end_so_the_server_sees_a_hangup() {
-        // Mutant forward_client.rs:518 `disconnect -> ()`: the handle would stay open until the transport is dropped.
+        // `disconnect` closes the handle at once, not when the transport is dropped.
         let (server, transport) = connected("disconnect_hangup");
         transport.disconnect();
         assert!(server_sees_hangup(&server));
@@ -258,7 +251,7 @@ mod native {
         assert!(server_sees_hangup(&server));
     }
 
-    // ------------------------------------------------------------ P-11 vblank_driver.rs (real primary monitor)
+    // ------------------------------------------------------------ vblank_driver.rs (real primary monitor)
     #[test]
     #[ignore = "native: requires a display adapter and the D3DKMT runtime"]
     fn vblank_chain_on_the_primary_monitor_blocks_for_real_vblanks_and_close_releases_the_adapter() {
@@ -267,7 +260,7 @@ mod native {
         use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 
         let driver = NativeVBlankDriver::INSTANCE;
-        // Mutants `monitor_from_window -> 1 / -1` (vblank_driver.rs:189): must be the handle Windows hands out.
+        // `monitor_from_window` must be the handle Windows hands out.
         // SAFETY: a null HWND is the documented "no window" input; the API returns the nearest (primary) monitor.
         let expected = unsafe { MonitorFromWindow(HWND::default(), MONITOR_DEFAULTTONEAREST) };
         let monitor = driver.monitor_from_window(0);
@@ -279,7 +272,7 @@ mod native {
             .expect("import ok")
             .expect("primary monitor opens");
 
-        // Mutants `wait_for_vblank -> Ok(0) / Ok(1) / Ok(-1)` (:164). The status is whatever the kernel answers for a
+        // The status is whatever the kernel answers for a
         // real adapter handle: STATUS_SUCCESS after a real vertical blank (so four waits take at least three refresh
         // intervals, at least 4 ms even on a 360 Hz panel), or a graphics failure status (negative, session dependent;
         // this desktop answers 0xC01E0006 at once). A constant 1 or -1 is neither, and a constant 0 returns at once.
@@ -302,7 +295,7 @@ mod native {
             );
         }
 
-        // Mutant `close -> ()` (:175): the kernel answers STATUS_INVALID_PARAMETER only for a handle it no longer knows.
+        // `close` must close the handle: the kernel answers STATUS_INVALID_PARAMETER only for a handle it no longer knows.
         driver.close(adapter);
         const STATUS_INVALID_PARAMETER: i32 = 0xC000_000D_u32 as i32;
         assert_eq!(
@@ -315,7 +308,7 @@ mod native {
     #[test]
     #[ignore = "native: process handle count; run with --test-threads=1 --include-ignored"]
     fn dropping_servers_releases_their_stop_events() {
-        // Mutant forward_server.rs:440 `Drop for NativeForwardPipeFactory -> ()` leaks one stop event per server.
+        // `Drop for NativeForwardPipeFactory` must release the stop event (otherwise one leaks per server).
         fn handles() -> u32 {
             let mut count = 0;
             // SAFETY: the pseudo-handle of the current process is always valid; `count` is a valid output slot.

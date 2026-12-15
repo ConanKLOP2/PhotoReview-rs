@@ -1,5 +1,4 @@
-//! D-10 host.rs mutation killers: the real Settings dialog is driven through the `PageHost` adapter (the `SettingsPageHost` impl the pages see) and the
-//! effect is observed on real Win32 state or on the dialog's own accessors. Every test names the mutant line:col of `dialog/host.rs` it kills.
+//! D-10 host.rs mutation killers: the real Settings dialog is driven through the `PageHost` adapter and the effect is observed on real Win32 state or on the dialog's own accessors.
 #[path = "common/dialogs_dialog_fixture.rs"]
 mod desktop;
 #[path = "common/settings_dialog_fixture.rs"]
@@ -92,14 +91,14 @@ fn rect(hwnd: Hwnd) -> (i32, i32, i32, i32) {
     (r.left, r.top, r.right, r.bottom)
 }
 
-// Kills 87:9 Debug::fmt -> Ok(Default::default()): the mutant prints nothing.
+// `Debug::fmt` prints something.
 #[test]
 #[ignore = "native: needs desktop"]
 fn debug_names_the_adapter() {
     plain(|_, host| assert_eq!(format!("{host:?}"), "PageHost { .. }"));
 }
 
-// Kills 121:9 hwnd -> Default::default() (0): the adapter must answer the real window.
+// `hwnd` answers the real window.
 #[test]
 #[ignore = "native: needs desktop"]
 fn hwnd_is_the_live_dialog_window() {
@@ -110,7 +109,7 @@ fn hwnd_is_the_live_dialog_window() {
     });
 }
 
-// Kills 126:9 files -> None: the forwarded object must be the option object itself (its pick call is observed).
+// `files`: the forwarded object must be the option object itself (its pick call is observed).
 #[test]
 #[ignore = "native: needs desktop"]
 fn files_is_the_option_object() {
@@ -160,7 +159,7 @@ fn version_is_the_option_text() {
     );
 }
 
-// Kills 180:9 show_external_editors -> Ok(None): the callback result and its arguments must pass through.
+// `show_external_editors`: the callback result and its arguments must pass through.
 #[test]
 #[ignore = "native: needs desktop"]
 fn show_external_editors_forwards_arguments_and_result() {
@@ -240,7 +239,7 @@ fn set_control_tooltip_registers_the_text_provider() {
     });
 }
 
-// Kills 245:9 current_shortcut_texts -> BTreeMap::new().
+// `current_shortcut_texts` is not an empty map.
 #[test]
 #[ignore = "native: needs desktop"]
 fn current_shortcut_texts_are_the_collected_texts() {
@@ -253,7 +252,7 @@ fn current_shortcut_texts_are_the_collected_texts() {
     });
 }
 
-// Kills 250:9 set_control_enabled -> () and 255:9 is_control_enabled -> false.
+// `set_control_enabled` and `is_control_enabled` are observed on a real control.
 #[test]
 #[ignore = "native: needs desktop"]
 fn enable_state_round_trips_on_the_real_window() {
@@ -338,7 +337,7 @@ fn warn_reaches_the_warning_sink_with_title_and_message() {
     });
 }
 
-// Kills 288:9 actions_json -> String::new(), 293:9 refresh_actions_json_from_pages -> String::new(), 300:9 set_actions_json -> ().
+// `actions_json`, `refresh_actions_json_from_pages` and `set_actions_json` are not constant.
 #[test]
 #[ignore = "native: needs desktop"]
 fn actions_json_accessors_forward_to_the_working_copy() {

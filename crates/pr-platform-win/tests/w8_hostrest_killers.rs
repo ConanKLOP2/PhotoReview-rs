@@ -1,5 +1,4 @@
-//! CX-HOSTREST: bounded fake passes on the test thread; no sleeps or elapsed-time assertions.
-//! Expectations from C# Hosting/MessageLoop.cs and ShellWindow.cs at baseline 7eaee2a2.
+//! Bounded fake passes on the test thread; no sleeps or elapsed-time assertions.
 #![cfg(windows)]
 
 use std::cell::{Cell, RefCell};
@@ -148,7 +147,6 @@ impl HostFrameClock for Clock {
     fn dispose(&self) {}
 }
 
-// message_loop.rs:347/351/356 after_pump -> Ok(()) / delete !; :366/368 pump_messages -> None / delete !.
 // C# MessageLoop pass: an idle loop waits once, then returns the exact WM_QUIT code.
 #[test]
 fn idle_and_background_passes_wait_then_return_quit_without_spinning() {
@@ -162,13 +160,12 @@ fn idle_and_background_passes_wait_then_return_quit_without_spinning() {
         assert_eq!(message_loop.wait_count(), 1);
         assert_eq!(dispatcher.background_runs.get(), usize::from(background));
         assert_eq!(message_loop.pass_count(), if background { 3 } else { 2 });
-        // message_loop.rs:176 RunningGuard::drop -> (): a completed run must release the guard.
+        // a completed run must release the guard.
         os.queue.borrow_mut().push_back(quit());
         assert_eq!(message_loop.run().unwrap(), 37);
     }
 }
 
-// message_loop.rs:238/239 add_frame_clock -> () / delete !; :424/426/430/432 poll_clocks operators.
 // C# MessageLoop.PollClocks: armed signals precede deadlines, disarmed clocks are ignored, same instance is unique.
 #[test]
 fn clocks_are_polled_once_by_identity_and_only_when_armed() {
@@ -190,7 +187,6 @@ fn clocks_are_polled_once_by_identity_and_only_when_armed() {
     assert_eq!((disarmed.signals.get(), disarmed.deadlines.get()), (0, 0));
 }
 
-// message_loop.rs:442/447/452 wait -> Ok(()) / delete ! / handle and cap operators.
 // C# MessageLoop.Wait: only armed nonzero handles, at most 63; no blocking OS calls in this test.
 #[test]
 fn wait_handles_exclude_disarmed_and_zero_and_stop_at_sixty_three() {
@@ -205,7 +201,6 @@ fn wait_handles_exclude_disarmed_and_zero_and_stop_at_sixty_three() {
     assert_eq!(*os.waits.borrow(), vec![(1..=63).collect::<Vec<isize>>()]);
 }
 
-// message_loop.rs:366/368/371 pump_messages return replacements / delete ! / == -> !=.
 // C# MessageLoop.PumpMessages: dispatch normal input, consume WM_QUIT before dispatching it.
 #[test]
 fn ordinary_input_is_dispatched_before_quit_and_quit_is_never_dispatched() {
@@ -223,7 +218,6 @@ fn ordinary_input_is_dispatched_before_quit_and_quit_is_never_dispatched() {
     assert!(os.waits.borrow().is_empty());
 }
 
-// messages.rs:55/130 WM_ACTIVATE arm / != -> == / update_active -> () / == -> !=; :154 raise_event -> ().
 // C# ShellWindowTests activation semantics, exercised synchronously on the test thread with a hidden window.
 #[test]
 #[ignore = "native: hidden shell window, no desktop interaction"]
@@ -270,7 +264,6 @@ fn send(hwnd: isize, message: u32, wparam: usize, lparam: isize) -> isize {
     result.0
 }
 
-// messages.rs:45/111/119/120 WM_SIZE arm / update_client_size -> () / size event removal / == -> !=.
 // C# ShellWindowTests: size is stored before the change event, repeated identical sizes do not raise another event.
 #[test]
 #[ignore = "native: hidden shell window, no desktop interaction"]
@@ -295,7 +288,6 @@ fn size_changes_store_pixels_and_suppress_duplicate_events() {
     window.dispose();
 }
 
-// messages.rs:89/144/147 WM_CLOSE arm / raise_closing -> () / delete !.
 // C# ShellWindowTests.Close_ClosingCanceled_KeepsTheWindowThenClosesWhenAllowed.
 #[test]
 #[ignore = "native: hidden shell window, no desktop interaction"]

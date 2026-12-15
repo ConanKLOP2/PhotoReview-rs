@@ -1,4 +1,4 @@
-//! Helpers of the W8-13j tests (`host_main_window_viewing.rs`): small images, a window with its renderer attached, and one composer frame drawn on the window's
+//! Helpers of the main-window viewing tests (`host_main_window_viewing.rs`): small images, a window with its renderer attached, and one composer frame drawn on the window's
 //! surface (the crossfade freezes `last_drawn`, which only a draw sets). UI thread only. Needs `main_window_fixture` (declared as a sibling module).
 #![allow(dead_code)] // each test uses a different part
 

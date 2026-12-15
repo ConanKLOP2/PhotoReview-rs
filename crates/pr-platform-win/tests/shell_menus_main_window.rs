@@ -1,5 +1,5 @@
-//! Tests of W8-14f `shell_menus::main_window` (C# `ShellMainWindow.Menus.cs`, baseline `d92d6aae`; the C# end-to-end tests are `shell_menus_e2e.rs`).
-//! Pure: fake `MainWindowMenuServices` over a REAL `MainViewModel` and a REAL `MainWindowInput` (the W8-14c fixture), a scripted popup host, a fake shell
+//! Tests of `shell_menus::main_window` (C# `ShellMainWindow.Menus.cs`, baseline `d92d6aae`; the C# end-to-end tests are `shell_menus_e2e.rs`).
+//! Pure: fake `MainWindowMenuServices` over a REAL `MainViewModel` and a REAL `MainWindowInput` (the shared fixture), a scripted popup host, a fake shell
 //! window. No native call, no real menu. The port of `ShellMenuRenderingTests.ContextMenu_WhenShowingThrows_...` is `a_failing_host_*`.
 #![cfg(windows)]
 
@@ -45,7 +45,7 @@ fn actions(rig: &MenuRig) -> MainWindowMenuActions {
 
 // ---- register ---------------------------------------------------------------------------------------------------------------------------------
 
-// C#: RegisterContextMenu (AddMessageHandler(ContextMenuMessageHandler)) - the handler is the LAST of the chain (D-W8B4X-15)
+// C#: RegisterContextMenu (AddMessageHandler(ContextMenuMessageHandler)) - the handler is the LAST of the chain
 #[test]
 fn register_adds_the_context_menu_handler_last() {
     let rig = MenuRig::with_images(&["a.jpg"]);

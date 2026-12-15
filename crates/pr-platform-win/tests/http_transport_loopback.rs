@@ -1,5 +1,5 @@
 #![cfg(windows)]
-//! W10-H2 native WinHTTP against bounded loopback only. TLS cases are explicitly unverified.
+//! Native WinHTTP against bounded loopback only. TLS cases are explicitly unverified.
 #[path = "common/http_loopback_fixture.rs"]
 mod http_loopback_fixture;
 use http_loopback_fixture::{GUARD, Server};

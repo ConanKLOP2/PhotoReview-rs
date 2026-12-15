@@ -1,4 +1,4 @@
-//! W9-E2 real window-DC capture. BitBlt only; never PrintWindow.
+//! Real window-DC capture. BitBlt only; never PrintWindow.
 use pr_platform_win::win32::{
     api, dialog_chrome as dc,
     dialog_native::{gdi32, user32},

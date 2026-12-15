@@ -55,7 +55,7 @@ fn decoded(image: PlatformImage) -> Arc<DecodedImage> {
     Arc::new(DecodedImage::new(image, 8, 8, 256, DecodedImageOptions::default()).unwrap())
 }
 
-// C#: CompareLayoutTests.Panel_IsTheClientInsetBy8OnEverySide (here the bottom margin is 40, P-493)
+// C#: CompareLayoutTests.Panel_IsTheClientInsetBy8OnEverySide (here the bottom margin is 40)
 #[test]
 fn compare_layout_panel_is_the_client_inset_by_8_on_every_side() {
     assert_eq!(
@@ -661,7 +661,7 @@ fn invalidate_runs_without_a_borrow() {
 
 #[test]
 fn layout_panel_leaves_room_below_for_the_status_pill() {
-    // new (P-493, UI finding #78): a one-line status pill is at most 36 DIP high from the client bottom (32 classic, 36 iOS); the cell borders end above it.
+    // new: a one-line status pill is at most 36 DIP high from the client bottom (32 classic, 36 iOS); the cell borders end above it.
     let client = SizeD {
         width: 800.0,
         height: 600.0,
@@ -673,7 +673,7 @@ fn layout_panel_leaves_room_below_for_the_status_pill() {
 
 #[test]
 fn reserve_below_is_the_margin_without_a_panel_40_for_one_row_and_the_panel_height_for_more() {
-    // new (PARITY D-ui-compare-status-room, UI finding #78): hidden, one row, two rows, and a panel that may not take more than half.
+    // new: hidden, one row, two rows, and a panel that may not take more than half.
     assert_eq!(layout::reserve_below(600.0, None), layout::PANEL_MARGIN);
     assert_eq!(layout::reserve_below(600.0, Some(568.0)), layout::PANEL_BOTTOM_MARGIN);
     assert_eq!(layout::reserve_below(600.0, Some(528.0)), 72.0);

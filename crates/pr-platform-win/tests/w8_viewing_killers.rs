@@ -1,5 +1,4 @@
-//! Mutation killers of lane cl-viewing for `shell_viewing::{compare, crossfade, composer}` (pure logic only, no window, no sleeps).
-//! Each test names the mutant (file:line, operator) it kills. Evidence: CL-VIEWING-2026-10-30.
+//! Mutation killers for `shell_viewing::{compare, crossfade, composer}` (pure logic only, no window, no sleeps).
 #![cfg(windows)]
 
 #[path = "common/viewing_fakes.rs"]
@@ -91,7 +90,7 @@ fn border_fills(border: RectD, t: f64, color: ColorF) -> Vec<Call> {
 
 // ---------- compare.rs: layout ----------
 
-// compare.rs:96-110 `panel` / `net_max` (`-`, `*`, `max(0, ..)` replacements, the NaN arm `||` -> `&&`): clamped and NaN panels.
+// compare.rs `panel` / `net_max`: clamped and NaN panels.
 #[test]
 fn compare_panel_clamps_negative_sizes_and_propagates_a_single_nan() {
     assert_eq!(layout::panel(size(10.0, 12.0)), r(8.0, 8.0, 0.0, 0.0));
@@ -106,7 +105,7 @@ fn compare_panel_clamps_negative_sizes_and_propagates_a_single_nan() {
     assert!(nan_height.height.is_nan());
 }
 
-// compare.rs:114-126 `border` (`/ 2.0`, `+ column`, `== Right`, `2.0 * CELL_MARGIN`, clamps) at an odd client size.
+// compare.rs `border` at an odd client size.
 #[test]
 fn compare_border_exact_values_on_an_odd_client_and_both_clamps() {
     // panel 984 x 552 -> column 492 -> cell inset 4 on every side.
@@ -133,7 +132,7 @@ fn compare_border_exact_values_on_an_odd_client_and_both_clamps() {
     );
 }
 
-// compare.rs:130-137 `content` (`+ BORDER_THICKNESS`, `2.0 * BORDER_THICKNESS`, `max(0, ..)`).
+// compare.rs `content`.
 #[test]
 fn compare_content_exact_values_and_clamps() {
     assert_eq!(
@@ -156,7 +155,7 @@ fn compare_content_exact_values_and_clamps() {
     );
 }
 
-// compare.rs:146 `pixel_width <= 0`, `pixel_height <= 0` (`<=` -> `<`, `||` -> `&&`) and the content guard `content.width > 0 && content.height > 0`
+// compare.rs `pixel_width <= 0`, `pixel_height <= 0` and the content guard `content.width > 0 && content.height > 0`:
 // (`>` -> `>=`, `&&` -> `||`): the empty rectangle sits exactly at the content origin.
 #[test]
 fn compare_image_empty_cases_return_the_content_origin_with_zero_size() {
@@ -182,7 +181,7 @@ fn compare_image_empty_cases_return_the_content_origin_with_zero_size() {
     );
 }
 
-// compare.rs:146-165 `image`: square image in a wide cell, centred by `(content - size) / 2` in x; and a Right-side image (x offset of the column).
+// compare.rs `image`: square image in a wide cell, centred by `(content - size) / 2` in x; and a Right-side image (x offset of the column).
 #[test]
 fn compare_image_centres_in_both_axes_and_on_the_right_column() {
     // Content 480 x 540 (Left of 1000 x 600): 8 x 8 -> scale 60 -> 480 x 480, y = 14 + (540 - 480) / 2 = 44.
@@ -206,7 +205,7 @@ fn compare_image_centres_in_both_axes_and_on_the_right_column() {
     );
 }
 
-// compare.rs:170-178 `hit_test` (`&&` -> `||`, `>` -> `>=` on a zero-width border: the point on its edge must not hit).
+// compare.rs `hit_test`: on a zero-width border the point on its edge must not hit.
 #[test]
 fn compare_hit_test_ignores_zero_width_and_zero_height_borders() {
     // Border widths 0 (column 8), height 44.
@@ -221,7 +220,7 @@ fn compare_hit_test_ignores_zero_width_and_zero_height_borders() {
     assert_eq!(layout::hit_test(flat, PointD { x: 150.0, y: 12.0 }), None);
 }
 
-// compare.rs:170-178 `hit_test` returns Left before Right and each side only inside its own border.
+// compare.rs `hit_test` returns Left before Right and each side only inside its own border.
 #[test]
 fn compare_hit_test_picks_the_side_of_the_point() {
     let client = size(1000.0, 600.0);
@@ -257,8 +256,8 @@ fn compare_hit_test_picks_the_side_of_the_point() {
 
 // ---------- compare.rs: draw ----------
 
-// compare.rs:196-211 `draw`, 215-243 `draw_cell`, 247-285 `draw_border`: the exact call sequence (rectangles, colours, order, clip, opacity),
-// left selected / right not. Kills the arithmetic of the four border bars, the selected/unselected choice and the count `left + right`.
+// compare.rs `draw`, `draw_cell`, `draw_border`: the exact call sequence (rectangles, colours, order, clip, opacity),
+// left selected / right not.
 #[test]
 fn compare_draw_exact_call_sequence_left_selected() {
     let image = buffer(8, 8);
@@ -291,7 +290,7 @@ fn compare_draw_exact_call_sequence_left_selected() {
     assert_eq!(calls, expected);
 }
 
-// Same with the selection swapped, and only one image present at a time (count 1 for either side: `left + right` with `+` -> `*` gives 0).
+// Same with the selection swapped, and only one image present at a time (count 1 for either side).
 #[test]
 fn compare_draw_right_selected_and_single_images_count_one() {
     let image = buffer(8, 8);
@@ -329,7 +328,7 @@ fn compare_draw_right_selected_and_single_images_count_one() {
     assert_eq!(draw_frame(client, &left_only).0, 1);
 }
 
-// compare.rs:196-200 `draw`: an empty panel (width or height exactly 0, only one of them) draws nothing (`>` -> `>=`, `&&` -> `||`).
+// compare.rs `draw`: an empty panel (width or height exactly 0, only one of them) draws nothing.
 #[test]
 fn compare_draw_panel_with_a_single_zero_side_draws_nothing() {
     let empty = CompareFrame::empty();
@@ -338,8 +337,7 @@ fn compare_draw_panel_with_a_single_zero_side_draws_nothing() {
     assert_eq!(draw_frame(size(10.0, 10.0), &empty), (0, vec![]));
 }
 
-// compare.rs:221-224 `draw_cell`: a cell whose border is empty (width 0 or height 0) draws no border and no image, but the panel is filled
-// (`>` -> `>=`, `&&` -> `||`).
+// compare.rs `draw_cell`: a cell whose border is empty (width 0 or height 0) draws no border and no image, but the panel is filled.
 #[test]
 fn compare_draw_cells_with_an_empty_border_draw_only_the_panel() {
     let image = buffer(8, 8);
@@ -359,11 +357,11 @@ fn compare_draw_cells_with_an_empty_border_draw_only_the_panel() {
     assert_eq!(calls, vec![Call::Fill(r(8.0, 8.0, 184.0, 8.0), compare::canvas())]);
 }
 
-// compare.rs:255-285 `draw_border`: thickness `min(2, min(w, h) / 2)`, `inner > 0` (`>` -> `>=`), `2.0 * thickness` (`*` -> `+`), bar positions.
+// compare.rs `draw_border`: thickness `min(2, min(w, h) / 2)`, inner height, bar positions.
 #[test]
 fn compare_draw_border_tiny_cells_have_exact_bars() {
     let frame = CompareFrame::empty();
-    // Border 14 x 3: thickness 1.5, inner = 0 exactly -> only the top and bottom bars (a `>=` would add two zero-height bars).
+    // Border 14 x 3: thickness 1.5, inner = 0 exactly -> only the top and bottom bars (no zero-height bars).
     let (_, calls) = draw_frame(size(60.0, 59.0), &frame);
     let border = layout::border(size(60.0, 59.0), CompareSide::Left);
     assert_eq!(border, r(12.0, 12.0, 14.0, 3.0));
@@ -410,7 +408,7 @@ fn fade_layer() -> CrossfadeLayer {
     CrossfadeLayer::new(Rc::new(FakeClock::default()), Rc::new(|| {}), 1_000)
 }
 
-// crossfade.rs:140 `set_opacity` -> `()`: the setter must be observable through the getter.
+// crossfade.rs `set_opacity`: the setter must be observable through the getter.
 #[test]
 fn crossfade_set_opacity_is_read_back() {
     let layer = fade_layer();
@@ -421,7 +419,7 @@ fn crossfade_set_opacity_is_read_back() {
     assert_eq!(layer.opacity(), 1.0);
 }
 
-// crossfade.rs:96 `Debug::fmt` -> `Ok(Default::default())` (writes nothing).
+// crossfade.rs `Debug::fmt` writes something.
 #[test]
 fn crossfade_debug_names_the_type() {
     assert_eq!(format!("{:?}", fade_layer()), "CrossfadeLayer { .. }");
@@ -463,7 +461,7 @@ fn started(clock: &Rc<FakeClock>) -> CrossfadeLayer {
     layer
 }
 
-// crossfade.rs:245:35 `||` -> `&&`, :54 `<=` -> `>` (opacity test): the tween ended with opacity 0 but the image still held (the frame
+// crossfade.rs: the tween ended with opacity 0 but the image still held (the frame
 // that wrote 0 changed nothing because the value was already 0): `draw` must release it and report false.
 #[test]
 fn crossfade_draw_releases_an_idle_layer_whose_opacity_is_zero() {
@@ -483,7 +481,7 @@ fn crossfade_draw_releases_an_idle_layer_whose_opacity_is_zero() {
     assert!(context.calls.is_empty());
 }
 
-// crossfade.rs:245:61 `&&` -> `||` and :64 `delete !`: while the tween still runs, opacity 0 is "not drawn yet", NOT released.
+// While the tween still runs, opacity 0 is "not drawn yet", NOT released.
 #[test]
 fn crossfade_draw_keeps_an_animating_layer_whose_opacity_is_zero() {
     let clock = Rc::new(FakeClock::default());
@@ -500,7 +498,7 @@ fn crossfade_draw_keeps_an_animating_layer_whose_opacity_is_zero() {
     assert!(context.calls.is_empty());
 }
 
-// crossfade.rs:265:12 `delete !` (`if !drawn { cancel }`): a successful draw leaves the layer active with the exact clip and image calls;
+// crossfade.rs `if !drawn { cancel }`: a successful draw leaves the layer active with the exact clip and image calls;
 // a draw the cache reports as "buffer disposed" cancels the layer (pop still runs).
 #[test]
 fn crossfade_draw_cancels_only_when_nothing_was_drawn() {

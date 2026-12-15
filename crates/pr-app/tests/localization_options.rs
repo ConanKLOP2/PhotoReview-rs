@@ -1,5 +1,5 @@
 //! Port of `tests/PhotoReview.App.Tests/Localization/LanguageOptionsTests.cs` (C# baseline d92d6aae, I18N L08).
-//! Each test names its C# twin in a comment (W8-04a).
+//! Each test names its C# twin in a comment.
 //! Labels come from an explicit `Localizer` (no ambient state),
 //! so these tests need no global lock.
 

@@ -1,7 +1,5 @@
-//! MUT3-HOST (2026-11-06): pure killers for `host/message_loop.rs::wait_timeout_ms`, written as a differential against an independent
-//! reference (quotient and remainder of an `i128` division, not the `(a + b - 1) / b` form of the production code) over a grid that contains every
-//! boundary of the function: the INFINITE sentinel, `<= 0`, 1, the exact multiples of the frequency, one less and one more, the `0xFFFF_FFFE` cap
-//! on both sides, `i64` extremes for the deadline and the frequency, and non-positive frequencies (clamped to 1).
+//! Pure tests for `host/message_loop.rs::wait_timeout_ms`, a differential against an independent `i128` reference over every boundary: the INFINITE sentinel,
+//! `<= 0`, exact multiples of the frequency, the `0xFFFF_FFFE` cap on both sides, `i64` extremes and non-positive frequencies (clamped to 1).
 #![cfg(windows)]
 
 use pr_platform_win::host::message_loop::wait_timeout_ms;

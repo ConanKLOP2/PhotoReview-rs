@@ -1,4 +1,4 @@
-//! Fakes of the W8-13k tests (`host_main_window_windowing.rs`): a recording `WindowOps` (user32 of `FullscreenController`) and a recording
+//! Fakes of the windowing tests (`host_main_window_windowing.rs`): a recording `WindowOps` (user32 of `FullscreenController`) and a recording
 //! `FullscreenNative`. Pure: no window, no Win32 call.
 #![allow(dead_code)] // each test crate uses a different part
 

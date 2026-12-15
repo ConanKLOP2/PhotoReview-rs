@@ -1,6 +1,5 @@
 #![cfg(windows)]
-//! N4 (2026-11-05): killers and run-based proofs for `http/transport.rs` (24:29 `READ_SIZE`, 25:28 `HEADER_CAP`, 443:18, 443:22,
-//! 443:35 the header-size check, 481:9 `Body::read`). Bounded loopback server only; no Internet, proxy or trust change.
+//! Killers and run-based proofs for `http/transport.rs` (`READ_SIZE`, `HEADER_CAP`, the header-size check, `Body::read`). Bounded loopback server only; no Internet, proxy or trust change.
 #[path = "common/http_loopback_fixture.rs"]
 mod http_loopback_fixture;
 use http_loopback_fixture::{GUARD, Server};

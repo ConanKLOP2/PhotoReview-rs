@@ -1,5 +1,5 @@
-//! Unit W8-11b tests: the `pr_platform_win::win32::api` wrappers (`User32`, `Kernel32`, `Kernel32Loader`, `Gdi32`, `Shell32`, `Shcore`,
-//! `Dwmapi`, `Ole32`). Pure tests: constants against the `win32-constants` golden (written by W8-11a) and the signature shapes.
+//! Tests of the `pr_platform_win::win32::api` wrappers (`User32`, `Kernel32`, `Kernel32Loader`, `Gdi32`, `Shell32`, `Shcore`,
+//! `Dwmapi`, `Ole32`). Pure tests: constants against the `win32-constants` golden and the signature shapes.
 //! Native tests (`#[ignore = "native: needs desktop"]`): the four C# `InteropSignatureTests` `Native` methods plus message-only and hidden
 //! windows created on the test's own thread. Every native test destroys what it creates; none touches the user's clipboard content, cursor,
 //! capture or visible windows.
@@ -71,7 +71,7 @@ fn golden_api_constants_equal_the_csharp_constants() {
             ("DwmwaCaptionColor", dwmapi::DWMWA_CAPTION_COLOR as i64),
         ],
     );
-    // `User32` has 9 constants; `DpiAwarenessContextPerMonitorAwareV2` (-4) belongs to W8-11e.
+    // `User32` has 9 constants; `DpiAwarenessContextPerMonitorAwareV2` (-4) is tested in win32_shell.rs.
     let user32_golden: Vec<(String, i64)> = golden_class("User32")
         .into_iter()
         .filter(|(n, _)| n != "DpiAwarenessContextPerMonitorAwareV2")
@@ -91,10 +91,10 @@ fn golden_api_constants_equal_the_csharp_constants() {
         let want = user32_golden.iter().find(|(n, _)| n == name).map(|(_, v)| *v);
         assert_eq!(want, Some(*value), "User32.{name}");
     }
-    // The aliases are the single definitions of `messages` (trap T6).
+    // The aliases are the single definitions of `messages`.
     assert_eq!(user32::WM_CREATE, WM_CREATE);
     assert_eq!(user32::WS_OVERLAPPEDWINDOW, WS_OVERLAPPEDWINDOW);
-    // Trap T2: `CW_USEDEFAULT` is `i32::MIN`, not `0x8000_0000u32`.
+    // `CW_USEDEFAULT` is `i32::MIN`, not `0x8000_0000u32`.
     assert_eq!(user32::CW_USEDEFAULT, i32::MIN);
 }
 
@@ -314,7 +314,7 @@ fn register_class_ex_then_unregister_class_round_trips() {
     let atom = register(&name);
     assert_ne!(atom, 0);
     assert_eq!(user32::unregister_class(&name, instance()), Ok(()));
-    // Trap T9: unregistering twice is ERROR_CLASS_DOES_NOT_EXIST (1411).
+    // unregistering twice is ERROR_CLASS_DOES_NOT_EXIST (1411).
     assert_eq!(user32::unregister_class(&name, instance()), Err(Win32Error(1411)));
 }
 
@@ -352,7 +352,7 @@ fn post_message_get_message_dispatch_delivers_to_the_window_procedure() {
     unsafe { user32::dispatch_message(&msg) };
     assert_eq!(RECORDER.with(|r| r.borrow().clone()), vec![(WM_APP, 7, 9)]);
 
-    // `post_quit_message` posts WM_QUIT to this thread; the exit code arrives in `msg.wParam` (trap T7). Other posted messages, if any,
+    // `post_quit_message` posts WM_QUIT to this thread; the exit code arrives in `msg.wParam`. Other posted messages, if any,
     // come first, so the loop is bounded.
     user32::post_quit_message(7);
     let mut quit = false;
@@ -376,7 +376,7 @@ fn post_message_get_message_dispatch_delivers_to_the_window_procedure() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn get_message_with_a_bad_window_fails() {
-    // Trap T3: -1 must not be reported as a message.
+    // -1 must not be reported as a message.
     let mut msg = Msg::default();
     let outcome = user32::get_message(&mut msg, 0x7FFF_FFF0, 0, 0);
     assert!(matches!(outcome, user32::MessageOutcome::Failed(_)), "{outcome:?}");
@@ -425,7 +425,7 @@ fn msg_wait_for_multiple_objects_ex_times_out_without_input_and_wakes_for_a_post
         0,
         "WAIT_OBJECT_0 + 0"
     );
-    // Trap T6: an empty handle list passes count 0 and a null pointer.
+    // an empty handle list passes count 0 and a null pointer.
     assert_eq!(user32::msg_wait_for_multiple_objects_ex(&[], 0, QS_ALLINPUT, 0), 0x102);
     // SAFETY: the handle is owned by this test and not used afterwards.
     unsafe { windows::Win32::Foundation::CloseHandle(event) }.expect("CloseHandle");
@@ -513,7 +513,7 @@ fn adjust_window_rect_ex_for_dpi_96_grows_a_client_rect_symmetrically_left_and_r
 fn get_monitor_info_sets_cbsize_itself() {
     let monitor = user32::monitor_from_point(Point { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
     assert_ne!(monitor, 0);
-    // Built with `cbSize = 0` on purpose (D-W8B3-6).
+    // Built with `cbSize = 0` on purpose.
     let mut info = MonitorInfo::default();
     user32::get_monitor_info(monitor, &mut info).expect("GetMonitorInfo");
     assert_eq!(info.cbSize, 40);
@@ -610,7 +610,7 @@ fn global_alloc_lock_unlock_free_round_trips() {
     // SAFETY: the block is 16 zero-initialised bytes and stays locked until `global_unlock` below.
     let bytes = unsafe { core::slice::from_raw_parts(pointer.cast::<u8>(), 16) };
     assert!(bytes.iter().all(|&b| b == 0));
-    // Trap T4: `false` = the lock count reached zero, and that is not an error.
+    // `false` = the lock count reached zero, and that is not an error.
     assert!(!kernel32::global_unlock(handle));
     assert_eq!(Win32Error::last(), Win32Error(0));
     // SAFETY: the block is unlocked and owned by this test only.

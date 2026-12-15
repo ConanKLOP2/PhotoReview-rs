@@ -1,7 +1,5 @@
-//! Tests of W8-13e (N): the `WndProcThunk` trampoline with a recording fake `WindowTarget` (a window of a test class whose procedure is
-//! `shell_window_proc`; message-only windows, never shown), and `ShellWindow` creation, lifecycle and public API on a real UI thread. `WndProcThunk`
-//! has no C# test of its own (every shell-window test covers it); the `ShellWindow` ports are the 4 tests of `ShellWindowTests` that need no message
-//! arm of 13f. The native tests are `#[ignore]`d ("native: needs desktop"): they create real (hidden) windows. Every wait is bounded.
+//! Tests of the `WndProcThunk` trampoline with a recording fake `WindowTarget`, and `ShellWindow` creation, lifecycle and public API on a real UI thread.
+//! `WndProcThunk` has no C# test of its own (every shell-window test covers it). The native tests are `#[ignore]`d ("native: needs desktop"): they create real (hidden) windows.
 //! `WindowMembers_OffTheUiThread_Throw` has no twin (`ShellWindow` is `!Send`; `shell_window_is_not_send` below is the compile-time proof).
 #![cfg(windows)]
 
@@ -291,7 +289,7 @@ fn make_cookie_and_free_cookie_round_trip() {
 
 // ---- ShellWindow part 1 (native) ----
 
-// C#: new (ApplyInitialSize, WP-20 SizeIsOuter)
+// C#: new (ApplyInitialSize, SizeIsOuter)
 #[test]
 #[ignore = "native: needs desktop"]
 fn create_makes_a_window_with_the_requested_client_size() {
@@ -545,14 +543,14 @@ fn shell_window_options_default_matches_csharp() {
     assert!(!options.size_is_outer);
 }
 
-// new: R0002 / D-W8B3H-9
+// new: R0002
 #[test]
 fn class_name_has_the_rust_prefix() {
     assert_eq!(CLASS_NAME, "PhotoReviewRs.Shell.Window");
     assert_eq!(DEFAULT_DPI, 96);
 }
 
-// new: the `EventList` semantics of D-W8B3H-12
+// new: the `EventList` semantics
 #[test]
 fn event_list_snapshot_and_removal_semantics() {
     type Handler = Box<dyn FnMut()>;

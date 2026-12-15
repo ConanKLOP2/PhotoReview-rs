@@ -1,7 +1,5 @@
-//! MUT3-HOST (2026-11-06): pixel killers for the pen based strokes of `painter/widgets.rs::with_pen` (the check mark and the combo chevron).
-//! The existing native tests only look for colours that the label text shares (`TEXT_STRONG`), so a `with_pen -> ()` mutant (no stroke at all) survived.
-//! Here the probe pixel is a vertex of the stroke, taken from the pure layout (`check_layout` / `combo_layout`) at the window's real paint scale, and the
-//! colour under it is compared with the layout's pen key AND with the colour the pixel has without the stroke.
+//! Pixel tests for the pen based strokes of `painter/widgets.rs::with_pen` (the check mark and the combo chevron).
+//! The probe pixel is a stroke vertex from the pure layout (`check_layout` / `combo_layout`) at the real paint scale; its colour must match the layout's pen key and differ from the unstroked pixel.
 #![cfg(windows)]
 
 mod common {

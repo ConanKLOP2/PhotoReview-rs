@@ -1,6 +1,5 @@
-//! Tests of `dialogs::native::chrome` (W8-18d): the theme decisions, the colour conversion and the order of the chrome calls (pure, with fakes), plus the
+//! Tests of `dialogs::native::chrome`: the theme decisions, the colour conversion and the order of the chrome calls (pure, with fakes), plus the
 //! oracle golden `dialog-template` (kinds `theme_for`, `color_ref`, `from_key`, `named_colors`, `constants`) and one native test on real controls.
-//! Contract: `contracts/W8-18d.md`, "Test plan".
 mod common {
     pub mod dialogs_chrome_fixture;
 }
@@ -570,7 +569,7 @@ mod native {
     }
 }
 
-// new (P-XX, UI finding #35): in high-contrast mode every palette key resolves to a system colour; without it the dark palette is unchanged.
+// new: in high-contrast mode every palette key resolves to a system colour; without it the dark palette is unchanged.
 #[test]
 fn from_key_uses_system_colours_in_high_contrast_and_the_dark_palette_otherwise() {
     use pr_platform_win::dialogs::native::chrome::{
@@ -607,7 +606,7 @@ fn from_key_uses_system_colours_in_high_contrast_and_the_dark_palette_otherwise(
     );
 }
 
-// new (P-XX): the high-contrast query works on the real OS (no assertion on its value: it depends on the machine's theme).
+// new: the high-contrast query works on the real OS (no assertion on its value: it depends on the machine's theme).
 #[test]
 fn high_contrast_query_does_not_panic_and_system_colours_are_readable() {
     let _ = pr_platform_win::win32::high_contrast::is_high_contrast();

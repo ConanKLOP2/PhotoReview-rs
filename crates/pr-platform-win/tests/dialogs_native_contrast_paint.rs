@@ -1,4 +1,4 @@
-//! Rust-only (UI review 2026-12-07, P-493 / P-494): the readability rules reach the PIXELS, not only the pure colour functions: the badge and the subtitle
+//! Rust-only: the readability rules reach the PIXELS, not only the pure colour functions: the badge and the subtitle
 //! of a selected list row (`ListBoxControl::draw_item`), the border of an edit box (`WM_PRINT` through the chrome painter) and the label of a disabled
 //! check box.
 //!
@@ -177,7 +177,7 @@ fn the_label_of_a_disabled_ios_check_box_is_painted_in_the_disabled_colour() {
     });
 }
 
-// ---- rounded edit boxes (P-494) -------------------------------------------------------------------------------------------------------------------------
+// ---- rounded edit boxes -------------------------------------------------------------------------------------------------------------------------
 
 /// A single-line edit box with a client edge, the chrome painter and the centring subclass, in the given attach order (`chrome_first` = the order of the plain
 /// dialogs; `false` = the order of the Settings pages).

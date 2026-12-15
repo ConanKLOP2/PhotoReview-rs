@@ -1,4 +1,4 @@
-//! Shared helpers of the shell-window tests (W8-13e creates it, W8-13f extends it): the Rust twin of the private helper methods and handler classes of
+//! Shared helpers of the shell-window tests: the Rust twin of the private helper methods and handler classes of
 //! `tests/PhotoReview.Shell.Integration.Tests/Hosting/ShellWindowTests.cs` (baseline `d92d6aae`).
 //!
 //! A `ShellWindow` is `!Send`, so it lives in a thread-local of the UI thread ([`create_window`] / [`window`]) and tests reach it with

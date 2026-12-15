@@ -1,14 +1,13 @@
-//! Mutation killers of lane cl-inputdone for `shell_input/native.rs`, `drop_target.rs`, `surface.rs` and `handlers.rs`. No window, no GUI, no sleeps;
+//! Mutation killers for `shell_input/native.rs`, `drop_target.rs`, `surface.rs` and `handlers.rs`. No window, no GUI, no sleeps;
 //! the OS reads are `#[ignore = "native: needs desktop"]` (run with `-- --include-ignored --test-threads=1`) and only read process/thread state.
-//! Each test names the mutant (file:line, operator) it kills. Evidence: CL-INPUTDONE-2026-10-30.
 #![cfg(windows)]
 
 use pr_platform_win::shell_input::native;
 use pr_platform_win::win32::api::user32;
 use pr_platform_win::win32::messages::{SM_CXDOUBLECLK, SM_CXDRAG, SM_CYDOUBLECLK, SM_CYDRAG};
 
-// native.rs `drag_metrics_pixels -> (0|1|-1, 0|1|-1)`: the exact `GetSystemMetricsForDpi` pair, not only "positive and monotone"
-// (the old test let the `(1, 1)` constant survive). Real drag metrics are 4 px at 96 dpi and scale with the dpi.
+// native.rs `drag_metrics_pixels`: the exact `GetSystemMetricsForDpi` pair, not only "positive and monotone".
+// Real drag metrics are 4 px at 96 dpi and scale with the dpi.
 #[test]
 #[ignore = "native: needs desktop"]
 fn drag_metrics_are_exactly_the_system_metrics_at_each_dpi() {
@@ -25,7 +24,7 @@ fn drag_metrics_are_exactly_the_system_metrics_at_each_dpi() {
     }
 }
 
-// native.rs `double_click_size_pixels -> (...)`: same, for `SM_CXDOUBLECLK`/`SM_CYDOUBLECLK`.
+// native.rs `double_click_size_pixels`: same, for `SM_CXDOUBLECLK`/`SM_CYDOUBLECLK`.
 #[test]
 #[ignore = "native: needs desktop"]
 fn double_click_size_is_exactly_the_system_metrics_at_each_dpi() {
@@ -39,7 +38,7 @@ fn double_click_size_is_exactly_the_system_metrics_at_each_dpi() {
     }
 }
 
-// native.rs `cursor_screen_pixel -> Some(Default::default())` / `None`, and a swapped x/y: the result is the exact `GetCursorPos` point. The cursor may
+// native.rs `cursor_screen_pixel`: the result is the exact `GetCursorPos` point. The cursor may
 // move between two reads, so the read is repeated (no sleep) until the cursor was still around it.
 #[test]
 #[ignore = "native: needs desktop"]
@@ -67,7 +66,7 @@ fn cursor_screen_pixel_equals_get_cursor_pos_when_the_cursor_is_still() {
     panic!("the cursor never stood still for one read");
 }
 
-// native.rs `current_wheel_device`: `==` -> `!=` and `match guard -> true`. After a non-wheel message was retrieved on this thread, the message source
+// native.rs `current_wheel_device`: after a non-wheel message was retrieved on this thread, the message source
 // is available but is not a touchpad: the answer must be `Unknown`. (The `Touchpad` branch needs a real precision touchpad: not observable here.)
 #[test]
 #[ignore = "native: needs desktop"]
@@ -183,7 +182,7 @@ mod strict_drop_data {
         }
     }
 
-    // drop_target.rs:41:17 `delete -` in `hdrop_format` (`lindex: -1` -> `1`): a data object that honours the format index (real shell data objects
+    // drop_target.rs `hdrop_format` (`lindex: -1`): a data object that honours the format index (real shell data objects
     // answer `DV_E_FORMATETC` for index 1 of a single-medium format) sees the mutated request and refuses it, so `has_files` is false.
     #[test]
     fn hdrop_request_is_exactly_cf_hdrop_content_index_minus_one_hglobal() {
@@ -200,8 +199,8 @@ mod strict_drop_data {
     }
 }
 
-// drop_target.rs:128:20 `<` -> `<=` and `<` -> `==` in `parse_drop_files` (`block.len() < DROPFILES_HEADER`): a block of EXACTLY the 20-byte header whose
-// `pFiles` points inside the header still has a list (bytes 4..20 here), so the old "same result" argument held only for `pFiles == 20`.
+// drop_target.rs `parse_drop_files`: a block of EXACTLY the 20-byte header whose
+// `pFiles` points inside the header still has a list (bytes 4..20 here).
 #[test]
 fn a_block_of_exactly_the_header_size_is_parsed_when_pfiles_points_into_it() {
     use pr_platform_win::shell_input::drop_target::parse_drop_files;
@@ -213,7 +212,7 @@ fn a_block_of_exactly_the_header_size_is_parsed_when_pfiles_points_into_it() {
     assert!(parse_drop_files(&block[..19]).is_empty());
 }
 
-// drop_target.rs:196:9 `Debug for DropCallbacks::fmt -> Ok(Default::default())` and 211:9 `Display for DropRegisterError::fmt -> Ok(Default::default())`
+// `Debug for DropCallbacks` and `Display for DropRegisterError` write
 // write nothing.
 #[test]
 fn drop_callbacks_debug_and_register_error_display_say_what_they_are() {
@@ -234,7 +233,7 @@ fn drop_callbacks_debug_and_register_error_display_say_what_they_are() {
     assert!(refused.starts_with("RegisterDragDrop failed: "), "{refused}");
 }
 
-// drop_target.rs:407:9 `Debug for ShellDropTarget::fmt -> Ok(Default::default())` writes nothing.
+// `Debug for ShellDropTarget` writes something.
 #[test]
 fn shell_drop_target_debug_names_the_type_and_the_unregistered_hwnd() {
     use pr_platform_win::shell_input::drop_target::{DropCallbacks, ShellDropTarget};

@@ -1,4 +1,4 @@
-//! Review-confirm tests of group G7 (`G7-G15-2026-11-03`): what already holds in `Win32DialogService` / `LazySecondaryPort` and had no test.
+//! Tests of what already holds in `Win32DialogService` / `LazySecondaryPort`.
 //! C#: `Win32DialogService.PromptRename(request) => Port()?.PromptRename(_ownerProvider(), request)`; `Port()` only builds the port once the graph exists.
 #![cfg(windows)]
 
@@ -73,7 +73,7 @@ fn dialog_over(owner: Hwnd, secondary: Rc<LazySecondaryPort>) -> Win32DialogServ
 
 #[test]
 fn prompt_rename_forwards_the_owner_and_the_request_and_returns_the_typed_name() {
-    // C#: Win32DialogService.PromptRename => Port()?.PromptRename(_ownerProvider(), request)  (dialogs-base M1, already fixed; this test was missing)
+    // C#: Win32DialogService.PromptRename => Port()?.PromptRename(_ownerProvider(), request)
     let port = Rc::new(RenamePort::default());
     let dialog = dialog_over(
         31,
@@ -101,7 +101,7 @@ fn prompt_rename_without_a_port_is_a_silent_cancel() {
 
 #[test]
 fn lazy_port_waiting_for_readiness_answers_none_without_running_the_factory_and_builds_once_ready() {
-    // New (startup review M3, already fixed in `new_when_ready`): a request before the graph is bound neither runs the factory nor locks the port at None.
+    // New: a request before the graph is bound neither runs the factory nor locks the port at None.
     let ready = Rc::new(Cell::new(false));
     let built = Rc::new(Cell::new(0));
     let ready_for_gate = Rc::clone(&ready);

@@ -1,15 +1,5 @@
-//! Golden drivers (W8-16a) for the three `pr_platform_win::shell_viewing` units with no UI dependency:
-//! `tests/golden/frame-stats.json` (12 cases), `tests/golden/frame-pacer.json` (13 cases) and `tests/golden/frame-log.json`
-//! (10 cases). The `scaling-policy` golden is driven from `pr-app/tests/shell_viewing_scaling.rs` (ScalingPolicy lives there).
-//!
-//! The goldens hold the expected values; the inputs are in `tests/golden-inputs/<command>.json`, joined to the golden by
-//! case `name`. Every case is run; the per-kind counts are asserted, so a short golden fails loudly.
-//!
-//! Number convention: a JSON number, or the strings "NaN", "Infinity", "-Infinity". Doubles are compared exactly (bit
-//! for bit, the oracle writes the shortest round-trip form). Frame times are converted to ticks with the case's
-//! `ticks_per_second` and `(ms * freq as f64 / 1000.0) as i64`, the same arithmetic as the oracle's `W816aTicks`.
-//!
-//! A failure message names the case.
+//! Golden drivers for the three `pr_platform_win::shell_viewing` units with no UI dependency: `frame-stats.json`, `frame-pacer.json`, `frame-log.json` in `tests/golden/` (inputs in `tests/golden-inputs/<command>.json`, joined by case `name`).
+//! Every case is run and the per-kind counts are asserted. Numbers are JSON numbers or the strings "NaN", "Infinity", "-Infinity"; doubles are compared bit for bit, frame times as `(ms * freq as f64 / 1000.0) as i64`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

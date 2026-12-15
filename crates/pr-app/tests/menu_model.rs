@@ -1,6 +1,6 @@
-//! Tests (W8-02a) for `pr_app::menus::{model, builder}` (C# `Menus/ContextMenuModelBuilder.cs`,
+//! Tests for `pr_app::menus::{model, builder}` (C# `Menus/ContextMenuModelBuilder.cs`,
 //! baseline `d92d6aae`). Ported from `ContextMenuModelBuilderTests.cs`; the two `CalculateClickLevel...` cases live in
-//! `menus_zoom_rules.rs` (W8-01d). Tests marked "new" have no C# twin (contract section "C# tests to port").
+//! `menus_zoom_rules.rs`. Tests marked "new" have no C# twin (contract section "C# tests to port").
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

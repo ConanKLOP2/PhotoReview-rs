@@ -329,7 +329,7 @@ fn shell_show_command_golden_replays() {
     }
 }
 
-// C#: D-W8B6-7 catch-all behaviour for a panic in the visibility callback.
+// C#: catch-all behaviour for a panic in the visibility callback.
 #[test]
 fn apply_before_show_when_is_visible_panics_logs_and_applies_nothing() {
     let n = Native {

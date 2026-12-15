@@ -1,15 +1,6 @@
-//! MUT7 (2026-11-06): `wic/decoder.rs:232:38`, `request.apply_orientation && orientation > 1` -> `||`.
-//!
-//! The mutant differs from the original in two cases only:
-//! (a) `apply_orientation == true`, `orientation <= 1`: `map_to_transform_options` gives `Rotate0` for every such value (proven over all 2^32 - 7 `i32`
-//!     values by `mut3_wic_decoder_proofs`), and no rotator is created for `Rotate0`;
-//! (b) `apply_orientation == false`, `orientation > 1`: with `apply_orientation == false` the orientation of `decode_from_stream` comes from
-//!     `read_frame_metadata(.., false, ..)` (a caller-given `source_orientation` is used only together with `apply_orientation == true`), and that reads
-//!     no tag, so it is 1 for every file and every request.
-//! Case (b) cannot be reached with any input, so no test can tell the mutant from the original (EQUIVALENT). These tests run the real WIC decode over every
-//! orientation fixture (EXIF tag 0 to 9) and every `source_orientation` class (none, in range, out of range, negative, `i32::MAX`) with
-//! `apply_orientation == false` and assert the observable consequence of case (b) not existing: stored size, orientation 1, no swap of the original
-//! size. They also assert that the tags ARE in the files (the same fixtures rotate with `apply_orientation == true`).
+//! `wic/decoder.rs:232:38` `apply_orientation && orientation > 1` cannot be told from `||`: with `apply_orientation == false` the orientation is never read (always 1).
+//! Runs the real WIC decode over every orientation fixture (EXIF tag 0 to 9) and every `source_orientation` class with `apply_orientation == false`, asserting stored size, orientation 1
+//! and no swap, and that the tags ARE in the files (the same fixtures rotate with `apply_orientation == true`).
 #![cfg(windows)]
 
 use std::path::PathBuf;

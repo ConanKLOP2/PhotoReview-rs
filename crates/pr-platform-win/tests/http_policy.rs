@@ -1,4 +1,4 @@
-//! W10-H1 pure policy tables; runtime defaults still require a .NET loopback probe.
+//! Pure policy tables; runtime defaults still require a .NET loopback probe.
 use pr_core::updates::checker::HttpRequestError as E;
 use pr_platform_win::http::policy::*;
 use std::time::Duration;

@@ -1,4 +1,4 @@
-//! Shared fixture of the main-window tests (W8-13g creates it; 13h extends it, 13i..13k may reuse it): a Win32 UI thread, a hidden shell window, fake
+//! Shared fixture of the main-window tests: a Win32 UI thread, a hidden shell window, fake
 //! collaborators (hub, cloak, placement) and a real `MainViewModel` from `pr-app/tests/support/main_env.rs`.
 //!
 //! The including test crate declares, at its root: `#[path = ".."] mod file_action_fakes;`, `mod support { pub mod main_env; pub mod presenter_fakes;

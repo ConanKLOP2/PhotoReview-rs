@@ -1,7 +1,5 @@
-//! MUT3-HOST (2026-11-06): lifecycle messages never reach the handler chain. `ShellWindowInner::process_message` answers `WM_NCCREATE`, `WM_CREATE`,
-//! `WM_DESTROY` and `WM_NCDESTROY` before the handlers run (step 1 of its doc); deleting the `WM_NCDESTROY` arm (`messages.rs:52:13`) survived because no
-//! test looked at what the handlers saw while the window was destroyed. `on_destroy` does not clear the handler list, so a recording handler would see
-//! `WM_NCDESTROY` under that mutant. Runs on the test thread with a hidden window; no message loop is needed (everything is a synchronous send).
+//! `ShellWindowInner::process_message` answers `WM_NCCREATE`, `WM_CREATE`, `WM_DESTROY` and `WM_NCDESTROY` before the handlers run; these tests check what the handlers saw.
+//! Runs on the test thread with a hidden window; no message loop is needed (everything is a synchronous send).
 #![cfg(windows)]
 
 use std::rc::Rc;

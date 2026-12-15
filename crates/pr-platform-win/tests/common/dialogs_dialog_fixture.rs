@@ -1,4 +1,4 @@
-//! Shared desktop fixture for W8-18h..18k; port of NativeDialogTestKit.cs.
+//! Shared desktop fixture for the native dialog tests; port of NativeDialogTestKit.cs.
 #![allow(dead_code)] // Different dialog integration tests use different parts of this shared kit.
 
 use std::cell::{Cell, RefCell};

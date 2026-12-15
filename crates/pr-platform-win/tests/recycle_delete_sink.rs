@@ -1,4 +1,4 @@
-//! ST-COM-RECYCLE C2: the `IFileOperationProgressSink` that tells a recycle from a permanent delete.
+//! The `IFileOperationProgressSink` that tells a recycle from a permanent delete.
 //!
 //! The sink is driven through its COM interface by hand (no Shell delete, no Recycle Bin, no file is touched); the
 //! `IShellItem`s are only parsed from an existing temp folder. Whether the real Shell fills `psiNewlyCreated` for a

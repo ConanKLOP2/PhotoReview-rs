@@ -5,8 +5,8 @@ use pr_app::input::primitives::KeyModifiers;
 use pr_platform_win::shell_input::handlers::KeyboardMessageHandler;
 use pr_platform_win::shell_input::native::{VK_LSHIFT, VK_RSHIFT, VK_SHIFT, modifiers_from_key_states};
 
-// C#: InputNative.ReadModifiers / InputNativeTests. native.rs:61-71:
-// default return, < comparisons, | -> &, || -> &&. Zero and toggled-only states are up.
+// C#: InputNative.ReadModifiers / InputNativeTests.
+// Zero and toggled-only states are up.
 #[test]
 fn modifiers_distinguish_all_pressed_combinations_from_zero_and_toggle_states() {
     let flags = [
@@ -40,8 +40,7 @@ fn modifiers_distinguish_all_pressed_combinations_from_zero_and_toggle_states() 
     }
 }
 
-// C#: KeyboardMessageHandler.ResolveVirtualKey. handlers.rs:85-89:
-// constant returns, != -> ==, & -> |/^, >> -> <<, == -> !=.
+// C#: KeyboardMessageHandler.ResolveVirtualKey.
 #[test]
 fn resolve_shift_ignores_every_bit_outside_the_scan_code_byte() {
     for scan in 0_isize..=255 {

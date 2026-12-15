@@ -1,12 +1,7 @@
 //! UI review capture of every native dialog (AGENTS.md "UI changes and UI review"): screenshots plus a geometry audit.
-//!
 //! Every test here is `#[ignore = "native: needs desktop"]` and returns at once unless `UI_REVIEW_OUT` names a folder. It never fails on a visual defect: a defect is
 //! written to `<out>/violations.json` as `[{shot, rule, detail}]` and what could not be done to `<out>/manifest.json` (`notPossible`).
-//!
-//! How the windows are made: the real dialogs with fake services, themes through `pr_app::theme::set_active`, languages through `Localizer::set_current`, scales
-//! through a synthetic `WM_DPICHANGED` (96 / 144 / 192 DPI), sizes through `SetWindowPos` between the dialog's own minimum track size and a large size. A dialog is
-//! shown with `show_modeless` on a hidden owner, a `WH_CBT` hook of this thread vetoes every activation, and the window is moved to (-20000, -20000) at once, so
-//! nothing takes the focus or stays on the user's screen; the picture is `PrintWindow`. Settings and data roots are isolated into `<out>/_data`.
+//! The windows are the real dialogs with fake services; a `WH_CBT` hook of this thread vetoes every activation and the window is moved to (-20000, -20000) at once, so nothing takes the focus or stays on the user's screen; the picture is `PrintWindow`. Settings and data roots are isolated into `<out>/_data`.
 //! Run: `cargo test -p pr-platform-win --locked --test ui_review_dialogs_shots -- --include-ignored --test-threads=1`.
 #![cfg(windows)]
 #![allow(clippy::too_many_lines, clippy::type_complexity)]
@@ -1297,7 +1292,7 @@ fn review_rename_zoom_action_profiles_diagnostics_benchmark() {
                     } else {
                         ["Keep", "Copy out", "Trash", "Move to Selects"][i % 4].to_owned()
                     });
-                    // Stored names that differ from what a person reads (UI finding 102); the hostile list keeps F keys.
+                    // Stored names that differ from what a person reads; the hostile list keeps F keys.
                     a.shortcut = if c.hostile {
                         format!("F{}", 5 + i % 8)
                     } else {

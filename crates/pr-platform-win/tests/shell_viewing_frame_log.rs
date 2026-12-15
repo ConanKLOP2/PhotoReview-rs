@@ -1,13 +1,6 @@
-//! Tests (W8-16a) for `pr_platform_win::shell_viewing::frame_log`: the port of
-//! `PhotoReview.Shell.Win32/Viewing/FrameLog.cs` (baseline `d92d6aae`, WP21-STALL).
-//!
-//! Ported from `tests/PhotoReview.Shell.Tests/Viewing/FrameLogTests.cs` (8 tests, same names in snake_case, each with a
-//! `// C#:` comment). Deviations, all from contract D-16a-3: the environment variable is `PHOTOREVIEW_RS_FRAME_LOG`
-//! (`ENV_VARIABLE`), so the env test asks for that name; lines end with CRLF (trap T9, checked on the raw bytes).
-//! Golden drivers over `tests/golden/frame-log.json` live in `shell_viewing_golden.rs`.
-//!
-//! Every temp file is unique (`temp_dir` + pid + nanos) and removed by [`TempFile`], which runs after the log is dropped.
-//! The unopenable-path tests use a directory that does not exist; no test asserts on the temp prefix.
+//! Tests for `pr_platform_win::shell_viewing::frame_log`: the port of `PhotoReview.Shell.Win32/Viewing/FrameLog.cs`.
+//! Ported from `FrameLogTests.cs` (8 tests, each with a `// C#:` comment). The env variable is `PHOTOREVIEW_RS_FRAME_LOG`; lines end with CRLF (checked on the raw bytes). Goldens: `shell_viewing_golden.rs`.
+//! Every temp file is unique and removed by [`TempFile`], which runs after the log is dropped.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -111,7 +104,7 @@ fn record_writes_one_line_per_frame_with_gap() {
             "F gap=250.0 frame=20.00 endDraw=12.00 present=1.00",
         ]
     );
-    // new: trap T9, the raw bytes are CRLF after every line (C# Environment.NewLine on Windows)
+    // new: the raw bytes are CRLF after every line (C# Environment.NewLine on Windows)
     assert_eq!(
         text,
         "F gap=0.0 frame=10.00 endDraw=1.50 present=0.50\r\nF gap=250.0 frame=20.00 endDraw=12.00 present=1.00\r\n"
@@ -125,7 +118,7 @@ fn record_is_visible_to_a_reader_while_open() {
     let mut log = FrameLog::open(file.path(), TPS).expect("open the frame log");
     log.record(5, 5 + TPS / 100, 1.0, 0.5);
 
-    // P-301 (Different from C# AutoFlush): the write happens on the writer thread; `flush` is the deterministic sync point
+    // Different from C# AutoFlush: the write happens on the writer thread; `flush` is the deterministic sync point
     log.flush();
     // the measuring tool reads the file while the process is still running
     let text = std::fs::read_to_string(file.path()).expect("read while the log is open");
@@ -193,7 +186,7 @@ impl Write for GatedSink {
     }
 }
 
-// new: P-301, a full queue never blocks the UI thread; the lines that do not fit are dropped and counted
+// new: a full queue never blocks the UI thread; the lines that do not fit are dropped and counted
 #[test]
 fn record_never_blocks_and_counts_dropped_lines_when_the_writer_is_stuck() {
     let (open_gate, gate) = mpsc::channel();
@@ -230,7 +223,7 @@ fn record_never_blocks_and_counts_dropped_lines_when_the_writer_is_stuck() {
     log.close();
 }
 
-// new: P-301, close drains the queue, so no record is lost at shutdown
+// new: close drains the queue, so no record is lost at shutdown
 #[test]
 fn close_writes_every_queued_record() {
     let file = TempFile::new("drain");
@@ -257,7 +250,7 @@ impl Write for PanickingSink {
     }
 }
 
-// new: P-301, a panic in the writer thread is caught: the UI side keeps working and the log goes off
+// new: a panic in the writer thread is caught: the UI side keeps working and the log goes off
 #[test]
 fn a_panic_in_the_writer_does_not_reach_the_caller() {
     let mut log = FrameLog::open_with_sink(PanickingSink, TPS, 4);

@@ -1,4 +1,4 @@
-//! Port of `tests/PhotoReview.App.Tests/HotPath/NativeShellIntegrationTests.cs` (baseline `d92d6aae`), W8-09b slice S2.
+//! Port of `tests/PhotoReview.App.Tests/HotPath/NativeShellIntegrationTests.cs` (baseline `d92d6aae`).
 //!
 //! The real registry behind Explorer's "Browse with PhotoReviewRs", but ONLY on a PRIVATE key `HKCU\Software\PhotoReviewRsTests\<unique>\Classes`
 //! (never the user's real `Software\Classes`, never the C# app's `PhotoReview` verb): the whole private tree is deleted by a `Drop` guard.
@@ -382,7 +382,7 @@ fn constructors_reject_a_blank_key_and_the_default_is_the_real_classes_root() {
     assert_eq!(WindowsShellIntegration::new(), WindowsShellIntegration::default());
 }
 
-// new (ST-LOOP28, X-platform-adapters): C# `key.GetValue(null) as string` expands a `REG_EXPAND_SZ` value, so a command stored with `%SystemRoot%` is read expanded.
+// new: C# `key.GetValue(null) as string` expands a `REG_EXPAND_SZ` value, so a command stored with `%SystemRoot%` is read expanded.
 #[test]
 #[ignore = "native: registry"]
 fn a_reg_expand_sz_command_is_read_with_its_variables_expanded() {
@@ -406,7 +406,7 @@ fn a_reg_expand_sz_command_is_read_with_its_variables_expanded() {
     });
 }
 
-// new (ST-LOOP28): C# `GetValue(null) as string` is null for a value that is neither `REG_SZ` nor `REG_EXPAND_SZ`, so a binary value holding a correct command text is not a registration.
+// new: C# `GetValue(null) as string` is null for a value that is neither `REG_SZ` nor `REG_EXPAND_SZ`, so a binary value holding a correct command text is not a registration.
 #[test]
 #[ignore = "native: registry"]
 fn a_command_stored_with_a_non_string_registry_type_is_not_a_registration() {

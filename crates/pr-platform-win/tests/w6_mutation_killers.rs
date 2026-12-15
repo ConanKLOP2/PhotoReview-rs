@@ -1,6 +1,5 @@
-//! Killers for the survivors of the Wave 6 platform mutation runs (2026-10-29, see
-//! `W6-PLATFORM-EVIDENCE-2026-10-29`). Fakes and pure functions only; nothing here touches the
-//! Recycle Bin, a pipe or the shell. Each test names the mutant it kills.
+//! Platform tests with fakes and pure functions only; nothing here touches the
+//! Recycle Bin, a pipe or the shell.
 
 #[allow(dead_code)]
 #[path = "../src/explorer_window_selector.rs"]
@@ -65,14 +64,13 @@ fn no_match_reason(window_count: usize) -> String {
     result.reason.expect("reason")
 }
 
-// Mutant: explorer_window_selector.rs `replace += with *= in select` (inspected counter stays 0).
+// `select` counts the inspected windows.
 #[test]
 fn no_match_reason_counts_each_inspected_window() {
     assert_eq!(no_match_reason(1), "no-matching-window|1");
     assert_eq!(no_match_reason(3), "no-matching-window|3");
 }
 
-// Mutant: explorer_window_selector.rs `replace <impl Display for SelectionReadError>::fmt with Ok(Default::default())`.
 // C# twin: the failure reason text `type|0xHRESULT` is built from the same two fields.
 #[test]
 fn selection_read_error_display_names_type_and_hresult() {
@@ -84,8 +82,7 @@ fn selection_read_error_display_names_type_and_hresult() {
     assert_eq!(error.to_string(), "COMException (HRESULT 0x80004005)");
 }
 
-// Mutant: explorer_window_selector.rs:196 `replace && with || in try_canonicalize_location` (a rooted path without a
-// drive letter lost its leading separator and became relative).
+// a rooted path without a drive letter keeps its leading separator.
 #[test]
 fn rooted_file_url_without_a_drive_keeps_its_leading_separator() {
     let expected = canonicalize_folder(r"\foo\bar").ok();
@@ -109,7 +106,6 @@ fn current_pipe_name_is_the_recipe_over_the_cached_process_identity() {
     assert_eq!(name.len(), "PhotoReviewRs.Forward.".len() + 64);
 }
 
-// Mutants: forward_pipe.rs:52 `replace || with &&` (twice), `delete !`, `replace == with !=` in
 // `PipeSecurityDescriptor::for_sid`: only a canonical `S-<digits and dashes>` string may reach the SDDL parser.
 // C# twin: InstanceForwardPipe.CreateSecurity takes a SecurityIdentifier, so a non-SID cannot be expressed.
 #[cfg(windows)]
@@ -133,7 +129,7 @@ fn security_descriptor_rejects_non_canonical_sid_strings() {
     }
 }
 
-// Mutants: forward_pipe.rs:73 `replace as_ptr with Default::default()` (null descriptor would mean "no security").
+// the descriptor pointer is non-null (a null one would mean "no security").
 #[cfg(windows)]
 #[test]
 fn security_descriptor_pointer_is_non_null() {
@@ -141,7 +137,7 @@ fn security_descriptor_pointer_is_non_null() {
     assert!(!descriptor.as_ptr().0.is_null());
 }
 
-// Mutant: forward_pipe.rs:90 `replace == with != in current_security_descriptor` ("nosid" must be the refused case).
+// "nosid" must be the refused case.
 #[cfg(windows)]
 #[test]
 fn current_security_descriptor_is_built_for_a_real_user_sid() {
@@ -165,7 +161,6 @@ mod eligibility {
         )
     }
 
-    // Mutants: recycle_eligibility.rs:12 `replace can_recycle -> bool with true / false`.
     // Only read-only GetVolumePathName/GetDriveType queries run; nothing is sent anywhere.
     #[test]
     fn can_recycle_uses_the_real_volume_queries() {
@@ -197,8 +192,7 @@ mod eligibility {
         Some(r"C:\".to_owned())
     }
 
-    // Mutant: recycle_eligibility.rs:79 `replace || with && in normalized_full_path` (blank-only or NUL-only
-    // input must each be refused, not just a path that is both).
+    // blank-only or NUL-only input must each be refused, not just a path that is both.
     #[test]
     fn blank_or_nul_paths_are_refused_even_when_the_volume_looks_fixed() {
         assert!(!can_recycle_with("   ", fixed, c_root));
@@ -216,7 +210,6 @@ mod eligibility {
         ));
     }
 
-    // Mutants: recycle_eligibility.rs:86 `delete match arm Component::CurDir` and :87 `... Component::ParentDir`.
     // C# twin: Path.GetFullPath resolves `.` and `..` before the volume is looked up.
     #[test]
     fn dot_and_dotdot_segments_are_resolved_before_the_volume_lookup() {
@@ -254,8 +247,7 @@ mod candidate {
         RecycleCandidate::new(Some(folder.to_owned()), Some("a.jpg".to_owned()), 7, stamp(), None)
     }
 
-    // Mutant: recycle_candidate.rs:97 `replace == with != in trim_ending_separator` (drive-root `C:\` must stay
-    // `C:\`, whereas `C:` is a different location; a non-drive two-character stem loses its separator).
+    // drive-root `C:\` must stay `C:\`, whereas `C:` is a different location; a non-drive two-character stem loses its separator.
     // C# twin: Path.TrimEndingDirectorySeparator keeps a root and trims every other trailing separator.
     #[test]
     fn drive_root_keeps_its_separator_and_other_folders_lose_it() {
@@ -271,8 +263,7 @@ mod candidate {
         assert!(is_match(&from_folder("ab"), stem_file, 7, stamp()));
     }
 
-    // Mutant: recycle_candidate.rs:96 `replace > with >= in trim_ending_separator` (a lone separator must not be
-    // trimmed away, otherwise a slash and a backslash both become empty and compare equal).
+    // a lone separator must not be trimmed away, otherwise a slash and a backslash both become empty and compare equal.
     #[test]
     fn a_lone_separator_is_not_trimmed_to_nothing() {
         assert!(!is_match(&from_folder("/"), Path::new(r"\a.jpg"), 7, stamp()));
@@ -330,8 +321,7 @@ mod capacity {
         }
     }
 
-    // Mutants: recycle_bin_capacity.rs:29 `replace * with + / /` in MEBIBYTE (the tests used the constant on both
-    // sides, so a wrong constant cancelled out).
+    // MEBIBYTE is checked with literal sizes, not through the constant.
     #[test]
     fn mebibyte_and_safety_margin_are_literal_binary_megabytes() {
         assert_eq!(RecycleBinCapacityGuard::MEBIBYTE, 1_048_576);
@@ -339,7 +329,7 @@ mod capacity {
         assert_eq!(RecycleBinCapacityGuard::DEFAULT_CAPACITY_DIVISOR, 20);
     }
 
-    // Mutant: recycle_bin_capacity.rs:82 `replace < with <=` (an empty file is valid and fits).
+    // an empty file is valid and fits.
     #[test]
     fn empty_file_fits() {
         let settings = Settings {
@@ -351,8 +341,7 @@ mod capacity {
         assert_eq!(verdict(&settings, -1), Verdict::Unknown);
     }
 
-    // Mutants: recycle_bin_capacity.rs:87 and :101 `replace > with >= ` on the quota check (a zero quota is unusable)
-    // for the percent-policy branch and the no-volume-entry fallback branch.
+    // a zero quota is unusable, for the percent-policy branch and the no-volume-entry fallback branch.
     #[test]
     fn zero_user_quota_is_unknown_in_both_quota_branches() {
         let with_percent = Settings {
@@ -369,8 +358,7 @@ mod capacity {
         assert_eq!(verdict(&fallback, 1), Verdict::Unknown);
     }
 
-    // Mutant: recycle_bin_capacity.rs:90 `replace * with + in evaluate_core` (percent of the user quota:
-    // `(quota / 100) * percent`, checked at the exact boundary with literal sizes).
+    // percent of the user quota: `(quota / 100) * percent`, checked at the exact boundary with literal sizes.
     #[test]
     fn percent_policy_capacity_is_the_percentage_of_the_user_quota() {
         let settings = Settings {
@@ -382,7 +370,7 @@ mod capacity {
         assert_eq!(verdict(&settings, 2 * 1024 * MIB - MIB + 1), Verdict::TooLarge);
     }
 
-    // Mutants: recycle_bin_capacity.rs:92 `replace * with + / /` (volume MB to bytes inside the percent-policy cap).
+    // volume MB to bytes inside the percent-policy cap.
     #[test]
     fn percent_policy_is_capped_by_the_volume_capacity_in_bytes() {
         let settings = Settings {
@@ -400,7 +388,6 @@ mod capacity {
 mod keys {
     use super::instance_keys::{canonical_key, current_session_id, current_user_sid};
 
-    // Mutants: instance_keys.rs:22/108/172 (`current_user_sid`, `read_user_sid` -> "" / "xyzzy"), :123 Drop, :131, :153,
     // :159, :160 (token buffer arithmetic): the cached SID must be the real token SID, as `whoami` reports it.
     // C# twin: WindowsIdentity.GetCurrent().User (the SID in every mutex and pipe name).
     #[test]
@@ -437,7 +424,6 @@ mod keys {
         );
     }
 
-    // Mutants: instance_keys.rs:84 and :85 `delete match arm Component::CurDir / ParentDir in absolute_lexical_path`.
     // C# twin: Path.GetFullPath resolves `.` and `..` lexically before the key is hashed.
     #[test]
     fn dot_and_dotdot_segments_resolve_lexically_in_the_key() {
@@ -640,7 +626,6 @@ mod pipes {
         }
     }
 
-    // Mutant: forward_server.rs:210 `replace << with >> in retry_delay` (exponential backoff 500 ms, 1 s, 2 s).
     // C# twin: InstanceForwardServer backs off between listener failures with a doubling, capped delay.
     #[test]
     fn creation_retry_delay_doubles_with_each_consecutive_failure() {
@@ -659,8 +644,7 @@ mod pipes {
         );
     }
 
-    // Mutant: forward_server.rs:238 `replace match guard inner.factory.is_canceled() with true in run_server`
-    // (a canceled accept that the factory did not cancel is a failure to retry, not the end of the listener).
+    // a canceled accept that the factory did not cancel is a failure to retry, not the end of the listener.
     #[test]
     fn accept_canceled_without_a_dispose_is_retried_on_a_new_instance() {
         let factory = Factory::with(
@@ -680,8 +664,7 @@ mod pipes {
         assert_eq!(lock(&factory.state).retry_delays.len(), 1);
     }
 
-    // Mutant: forward_server.rs:238 `... with false in run_server` (an accept canceled by dispose ends the loop
-    // quietly: no failure is logged and no retry delay is requested).
+    // an accept canceled by dispose ends the loop quietly: no failure is logged and no retry delay is requested.
     #[test]
     fn accept_canceled_by_dispose_is_not_a_listener_failure() {
         let factory = Factory::with(
@@ -707,8 +690,7 @@ mod pipes {
         assert_eq!(state.create_count, 1);
     }
 
-    // Mutant: forward_server.rs:243 `delete ! in run_server` (after an accept failure the loop continues while the
-    // retry wait reports "not canceled").
+    // after an accept failure the loop continues while the retry wait reports "not canceled".
     #[test]
     fn accept_failure_is_retried_with_a_fresh_instance() {
         let factory = Factory::with(
@@ -727,8 +709,7 @@ mod pipes {
         assert_eq!(lock(&factory.state).replies, vec![b"OK\n".to_vec()]);
     }
 
-    // Mutant: forward_server.rs:259 `replace && with || in handle_request` (a complete request must not trigger
-    // another read: the second scripted read would fail and the reply would be lost).
+    // a complete request must not trigger another read: the second scripted read would fail and the reply would be lost.
     #[test]
     fn complete_request_is_answered_without_a_second_read() {
         let factory = Factory::with(
@@ -827,8 +808,7 @@ mod client {
         client.send_with_timeout(&[r"C:\x.jpg".to_owned()], Duration::from_secs(5), &token)
     }
 
-    // Mutants: forward_client.rs:133 / :144 / :159 `replace match guard cancel.is_canceled() with false in
-    // send_locked`: a failure that happens because the caller canceled is reported as Canceled, not as NoInstance
+    // a failure that happens because the caller canceled is reported as Canceled, not as NoInstance
     // (connect, write) or Unknown (read). C# twin: InstanceForwardClient.SendAsync rethrows OperationCanceledException.
     #[test]
     fn caller_cancellation_during_connect_write_or_read_is_reported_as_canceled() {
@@ -853,8 +833,7 @@ mod settings {
         format!(r"\\?\Volume{guid}\")
     }
 
-    // Mutants: recycle_bin_settings.rs:142 / :143 / :144 `replace || with && in extract_guid`: each of the length, the
-    // braces, the dash positions and the hexadecimal digits is checked on its own.
+    // each of the length, the braces, the dash positions and the hexadecimal digits is checked on its own.
     // C# twin: RecycleBinCapacityGuardTests.ExtractGuid_ParsesVolumeName (strict Guid.TryParseExact "B" format).
     #[test]
     fn extract_guid_rejects_each_kind_of_malformation_on_its_own() {
@@ -907,9 +886,7 @@ mod settings {
         source.get_user_quota_bytes(r"C:\a.jpg")
     }
 
-    // Mutants: recycle_bin_settings.rs:209 `replace || with &&`, `replace > with ==`, `replace > with >=` in
-    // get_user_quota_bytes: a zero total is unusable, the largest representable total is used, anything above
-    // i64::MAX is refused.
+    // a zero total is unusable, the largest representable total is used, anything above i64::MAX is refused.
     #[test]
     fn user_quota_is_the_volume_total_when_positive_and_representable() {
         assert_eq!(quota_for(Some(0)), None);

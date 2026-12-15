@@ -1,4 +1,4 @@
-//! Lane st-dialog-scenarios: C# `ZoomPromptDialogTests` and `DiagnosticsAndListDialogTests` (Diagnostics part) scenarios that had no Rust
+//! C# `ZoomPromptDialogTests` and `DiagnosticsAndListDialogTests` (Diagnostics part) scenarios that had no Rust
 //! twin yet. Hidden owner window, driven from the `ready` callback; the clipboard is a closure that records the text.
 
 #[path = "common/dialogs_dialog_fixture.rs"]

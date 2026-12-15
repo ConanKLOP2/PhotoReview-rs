@@ -1,9 +1,6 @@
-//! Tests of W8-13j: `ShellMainWindow.Viewing.cs` (image changes with crossfade, the hub queue, composer and prefetcher lifetime, GPU cache clear, compare
-//! hit-testing). The pure functions of the unit are tested without a window. The window-level tests are `#[ignore = "native: needs desktop"]`: a real UI
-//! thread, a hidden (never shown, never activated) shell window and a WARP offscreen surface; every wait is bounded, no sleeps.
-//!
-//! The C# `ShellViewingTests` run through the whole startup (W8-17e); the window-level twins are named in `// C#:` comments. `render_now` (the first-image draw)
-//! belongs to 13i: the tests here check the state the viewing glue produces, not the frame.
+//! Tests of `ShellMainWindow.Viewing.cs` (image changes with crossfade, the hub queue, composer and prefetcher lifetime, GPU cache clear, compare
+//! hit-testing). Pure functions run without a window; window-level tests are `#[ignore = "native: needs desktop"]` (hidden window, WARP offscreen surface).
+//! The window-level twins of the C# `ShellViewingTests` are named in `// C#:` comments; the tests check the state the viewing glue produces, not the frame.
 #![cfg(windows)]
 
 #[path = "../../pr-app/tests/file_action_fakes/mod.rs"]
@@ -165,10 +162,7 @@ fn compare_retained_ids_skip_missing_and_disposed_images() {
     assert!(compare_retained_ids([None, None]).is_empty());
 }
 
-// equivalent/native gap: `MainWindowPrefetchHost::path_at` requires a live MainWindowInner and a non-empty
-// ReviewCatalog. The current main_window_fixture builds an empty MainViewModel catalog; fabricating a
-// parallel catalog here would not exercise the real host method, so the surviving path_at mutant needs
-// a fixture extension that can seed the real view model before construction.
+// No test of `MainWindowPrefetchHost::path_at`: it needs a live MainWindowInner and a non-empty catalog, and the fixture builds an empty one.
 
 // ---- native -------------------------------------------------------------------------------------------------------------------------------------
 
@@ -194,7 +188,7 @@ fn composer_and_prefetcher_exist_between_attach_renderer_and_dispose() {
     finish(ui);
 }
 
-// Trap T1: the hub handler runs inside a view-model call (the view model is borrowed): it only queues.
+// the hub handler runs inside a view-model call (the view model is borrowed): it only queues.
 #[test]
 #[ignore = "native: needs desktop"]
 fn hub_callback_during_a_view_model_borrow_only_queues() {
@@ -221,7 +215,7 @@ fn hub_callback_during_a_view_model_borrow_only_queues() {
     finish(ui);
 }
 
-// Trap T2: images are handled FIFO, after the borrow ended; the last one wins.
+// images are handled FIFO, after the borrow ended; the last one wins.
 #[test]
 #[ignore = "native: needs desktop"]
 fn images_are_handled_fifo_and_the_last_one_is_current() {
@@ -287,7 +281,7 @@ fn image_changing_that_is_not_a_file_change_never_starts_a_crossfade() {
     finish(ui);
 }
 
-// C#: ShellViewingTests.Crossfade_Enabled_StartsOnEveryFileChange_AndFinishesByItself (the start half; the fade itself is 16c/16d)
+// C#: ShellViewingTests.Crossfade_Enabled_StartsOnEveryFileChange_AndFinishesByItself (the start half)
 #[test]
 #[ignore = "native: needs desktop"]
 fn image_changing_for_a_file_change_starts_a_crossfade_only_when_the_transition_is_on() {
@@ -362,7 +356,7 @@ fn clearing_the_preview_cache_counts_clears_the_gpu_cache_and_cancels_the_fade()
     finish(ui);
 }
 
-// Trap T4: after dispose the posted clear finds no window.
+// after dispose the posted clear finds no window.
 #[test]
 #[ignore = "native: needs desktop"]
 fn clear_gpu_cache_after_dispose_is_a_no_op() {

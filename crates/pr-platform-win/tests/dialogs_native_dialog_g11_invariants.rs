@@ -1,5 +1,5 @@
-//! Pure invariants for the G11 hardening decided in P-67 (native-dialog L3, L4). No window, no GDI call.
-//! The Rust side deliberately differs from C# `NativeDialog.FirstTabStop` / `ApplyFonts` here (P-67, owner-confirmed).
+//! Pure invariants for the native-dialog hardening (L3, L4). No window, no GDI call.
+//! The Rust side deliberately differs from C# `NativeDialog.FirstTabStop` / `ApplyFonts` here (owner-confirmed).
 
 use pr_platform_win::dialogs::native::dialog::{dpi::plan_font_swap, focus::is_focusable_tab_stop};
 
@@ -7,7 +7,7 @@ const WS_TABSTOP: u32 = 0x0001_0000;
 const WS_VISIBLE: u32 = 0x1000_0000;
 const WS_DISABLED: u32 = 0x0800_0000;
 
-// P-67 (b), L4: whatever creation returns, the dialog never ends with a deleted font and never deletes the handle it keeps.
+// L4: whatever creation returns, the dialog never ends with a deleted font and never deletes the handle it keeps.
 #[test]
 fn plan_font_swap_never_deletes_a_kept_handle_and_never_loses_a_font() {
     for old_font in [0, 10, 11] {
@@ -41,7 +41,7 @@ fn plan_font_swap_never_deletes_a_kept_handle_and_never_loses_a_font() {
     }
 }
 
-// P-67 (b), L3: WS_TABSTOP decides, WS_DISABLED vetoes, other style bits (WS_VISIBLE, class bits) do not matter.
+// L3: WS_TABSTOP decides, WS_DISABLED vetoes, other style bits (WS_VISIBLE, class bits) do not matter.
 #[test]
 fn is_focusable_tab_stop_requires_tabstop_and_rejects_disabled_whatever_the_other_bits() {
     for other in [0, WS_VISIBLE, 0x0000_0003, WS_VISIBLE | 0x0000_00FF] {

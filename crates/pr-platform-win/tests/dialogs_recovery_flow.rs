@@ -1,4 +1,4 @@
-//! W8-18v: C# dismiss golden and retry/dismiss decisions without a native window.
+//! C# dismiss golden and retry/dismiss decisions without a native window.
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;

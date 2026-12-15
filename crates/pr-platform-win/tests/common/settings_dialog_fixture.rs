@@ -1,4 +1,4 @@
-//! Settings-window collaborators (W8-19j..m), no user configuration or real Shell integration.
+//! Settings-window collaborators, no user configuration or real Shell integration.
 #![allow(dead_code)] // Different Settings test binaries consume different fixture parts.
 use pr_app::presenters::settings::SettingsPresenterOptions;
 use pr_core::abstractions::{ShellIntegration, ShellMenuState};

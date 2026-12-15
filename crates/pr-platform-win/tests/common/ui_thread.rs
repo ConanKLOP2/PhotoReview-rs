@@ -1,10 +1,6 @@
-//! Shared helper of the native host tests (W8-13c; 13d and 13e reuse it): a real UI thread that builds a dispatcher and a `MessageLoop` and runs
-//! it until `dispose`. Port of `tests/PhotoReview.Shell.Tests/Hosting/UiThread.cs` (baseline `d92d6aae`), minus what needs `Win32UiDispatcher`.
-//!
-//! Generic over the dispatcher: [`UiThread::start_with`] takes a builder that runs ON the UI thread and returns the `LoopDispatcher` the loop uses
-//! plus a `post` function (callable from any thread) that queues a task on that dispatcher. [`UiThread::start`] uses the small [`TestDispatcher`] of
-//! this file (a queue + `PostThreadMessage` wake); W8-13d passes the real `Win32UiDispatcher` the same way. Every wait is bounded ([`BOUND`]), no
-//! fixed sleeps. Tasks reach the loop through [`ui_loop`] (a thread-local), so no `!Send` value crosses threads.
+//! Shared helper of the native host tests: a real UI thread that builds a dispatcher and a `MessageLoop` and runs it until `dispose`.
+//! Port of `tests/PhotoReview.Shell.Tests/Hosting/UiThread.cs` (baseline `d92d6aae`), minus what needs `Win32UiDispatcher`.
+//! Generic over the dispatcher ([`UiThread::start_with`]); every wait is bounded ([`BOUND`]), no fixed sleeps. Tasks reach the loop through [`ui_loop`] (a thread-local), so no `!Send` value crosses threads.
 #![allow(dead_code)] // shared by several test crates, each of which uses a different part
 
 use std::cell::RefCell;

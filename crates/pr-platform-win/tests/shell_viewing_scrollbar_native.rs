@@ -1,12 +1,7 @@
 #![cfg(windows)]
-//! Tests (W8-16e) for `pr_platform_win::shell_viewing::scrollbar_native`: the port of
-//! `PhotoReview.Shell.Win32/Viewing/ScrollBarNative.cs` (baseline `d92d6aae`).
-//!
+//! Tests for `pr_platform_win::shell_viewing::scrollbar_native`: the port of `PhotoReview.Shell.Win32/Viewing/ScrollBarNative.cs`.
 //! - `repeat_timing_follows_wpf_repeat_button_formulas` ports the theory `RepeatTiming_FollowsWpfRepeatButtonFormulas`
 //!   (`tests/PhotoReview.Shell.Tests/Viewing/ShellScrollBarsTests.cs`, 4 rows).
-//! - `golden_scrollbar_repeat_timing` drives every case of `tests/golden/scrollbar-repeat-timing.json` (145 cases).
-//! - Native tests (`#[ignore]`, run on a desktop with `--include-ignored`) call the OS. They replace the WPF-only
-//!   `RepeatTiming_IsTheDefaultOfAWpfRepeatButton_OnThisMachine` and the mouse-leave call.
 
 use pr_platform_win::shell_viewing::scrollbar_native::{
     WM_CANCEL_MODE, WM_MOUSE_LEAVE, repeat_timing, repeat_timing_for, track_mouse_leave,
@@ -35,7 +30,7 @@ fn repeat_timing_for_is_usable_in_const_context() {
     assert_eq!(repeat_timing_for(0, 31), (250, 33));
 }
 
-// new: golden driver for every case of `tests/golden/scrollbar-repeat-timing.json` (145 cases)
+// new: golden driver for `tests/golden/scrollbar-repeat-timing.json`
 #[test]
 fn golden_scrollbar_repeat_timing() {
     let golden = golden::load("scrollbar-repeat-timing");
@@ -158,9 +153,7 @@ fn take_posted_mouse_leave(hwnd: isize) -> bool {
     .as_bool()
 }
 
-// new (native): C# `ScrollBarNative.TrackMouseLeave(hwnd)` asks Windows for ONE `WM_MOUSELEAVE`. The OS either keeps the request pending
-// (`TME_QUERY` reports `TME_LEAVE`, pointer over the window) or, when the pointer is already outside, posts `WM_MOUSELEAVE` at once; both are
-// independent witnesses that the request reached the OS (the invalid-handle test above only proves "no panic").
+// new (native): the OS keeps the `TrackMouseLeave` request pending (`TME_QUERY` reports `TME_LEAVE`) or posts `WM_MOUSELEAVE` at once; either proves the request reached the OS.
 #[test]
 #[ignore = "native: creates a hidden window and observes its mouse-leave request"]
 fn track_mouse_leave_requests_a_mouse_leave_for_a_real_window() {

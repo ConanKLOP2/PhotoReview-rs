@@ -1,6 +1,6 @@
 //! Port of `tests/PhotoReview.App.Tests/Localization/LocalizationServiceModeTests.cs` and of the service parts of
 //! `LocalizationServiceTests.cs` (C# baseline d92d6aae; I18N L09 translator modes, the reload path, `Apply`).
-//! Each test names its C# twin in a comment (W8-04a).
+//! Each test names its C# twin in a comment.
 //!
 //! Tests that publish the ambient localizer or the ambient UI culture take the process-wide `SERIAL` lock and
 //! restore both on drop (the C# `[Collection("GlobalState")]` and `Dispose` pattern).

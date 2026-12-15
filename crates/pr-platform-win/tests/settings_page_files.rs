@@ -5,7 +5,7 @@ use std::fs;
 #[test]
 fn initial_folder_returns_parent_for_existing_file() {
     // C#: FilesSettingsPage.InitialFolder
-    // Own TempRoot per test: the old nanosecond-stamped dirs collided when the two tests ran in parallel.
+    // Own TempRoot per test: parallel tests must not share a directory.
     let root = TempRoot::new("files-page-parent");
     let directory = root.path().to_path_buf();
     let file = directory.join("editor.exe");

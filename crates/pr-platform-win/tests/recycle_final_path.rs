@@ -1,4 +1,4 @@
-//! FIX-RECYCLE-C1: the volume asked about for a recycle decision is the one that holds the file after links are
+//! The volume asked about for a recycle decision is the one that holds the file after links are
 //! resolved. Fakes only (no Shell, no Recycle Bin); the `#[ignore]` test touches only a junction inside a TempRoot and
 //! calls the read-only volume query.
 

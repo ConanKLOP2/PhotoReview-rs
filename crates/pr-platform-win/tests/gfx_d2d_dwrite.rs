@@ -1,4 +1,4 @@
-//! Tests of `pr_platform_win::gfx::{d2d, dwrite}` (unit W8-11h). C# twins: `Graphics/D2DSmokeTests.cs` (WARP, no window except the
+//! Tests of `pr_platform_win::gfx::{d2d, dwrite}`. C# twins: `Graphics/D2DSmokeTests.cs` (WARP, no window except the
 //! swap chain test) and `Rendering/D2DRenderSurfaceTests.Primitives_FillDrawRoundedClipAndOpacity`.
 //! Pure argument checks of `copy_from_memory` are unit tests inside `gfx/d2d.rs` (`copy_from_memory_argument_checks`).
 #![cfg(windows)]
@@ -775,7 +775,7 @@ fn first_line_is_trimmed_follows_the_ellipsis_helper() {
     assert!(!dwrite::first_line_is_trimmed(&short));
 }
 
-// Smoke leak guard (weak by design, contract open question 3): graphics objects must not pile up process handles.
+// Smoke leak guard (weak by design): graphics objects must not pile up process handles.
 #[test]
 #[ignore = "native: needs the OS graphics stack"]
 fn create_device_and_context_leaves_no_references_after_drop() {

@@ -1,4 +1,4 @@
-//! W8-09b slice S2: `physical_memory` (`GlobalMemoryStatusEx` as `PhysicalMemorySource` / `MemoryInfoSource`).
+//! `physical_memory` (`GlobalMemoryStatusEx` as `PhysicalMemorySource` / `MemoryInfoSource`).
 //!
 //! C# twins: none (`RamBudgetPolicy.GetPhysicalMemoryBytes` and `MemoryHeadroom.ReadGcMemoryInfo` read `GC.GetGCMemoryInfo`); every test is `// new:`.
 #![cfg(windows)]

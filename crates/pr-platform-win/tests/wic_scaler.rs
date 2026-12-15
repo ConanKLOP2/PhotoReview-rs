@@ -1,10 +1,6 @@
-//! Tests for W4-11e: `wic::scaler` (C# `Pixels/WicPixelScaler.cs`, baseline d92d6aae). Port of the `WicPixelScalerTests` class
-//! of `tests/PhotoReview.Imaging.Tests/Pixels/Wp06BridgeSplitTests.cs` (7 tests; `Resize_EqualsWpfScaleTransform` has no Rust
-//! twin: WPF `TransformedBitmap` is dropped, and the golden `fnv` column of `wic-scale-resize` replaces it) plus the golden
-//! tests over `tests/golden/wic-scale-resize.json` (15 cases; inputs in `tests/golden-inputs/wic-scale-resize.json`).
-//!
-//! Native tests (they call WIC) are
-//! `#[ignore = "native: needs WIC"]`; run them with `-- --ignored` on Windows. Pure tests run in the normal suite.
+//! Tests for `wic::scaler` (C# `Pixels/WicPixelScaler.cs`). Port of the `WicPixelScalerTests` class of `Wp06BridgeSplitTests.cs` plus the golden tests over
+//! `tests/golden/wic-scale-resize.json`. `Resize_EqualsWpfScaleTransform` has no Rust twin (WPF is dropped; the golden `fnv` column replaces it).
+//! Native tests (they call WIC) are `#[ignore = "native: needs WIC"]`; run them with `-- --ignored` on Windows.
 #![cfg(windows)]
 
 use pr_imaging::pixel_memory::NativePixelMemory;
@@ -12,9 +8,7 @@ use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_platform_win::wic::scaler::{ResizePlan, ScaleError, plan_resize, resize};
 use pr_test_support::golden::{self, bool_of, i64_of, str_of};
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Helpers (twins of C# `PixelAssert.CreatePattern`; golden pattern of `tools/oracle-cs/Commands/W4-11e.cs`)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// Byte `i` (row-major, no padding) = `(i * 131 + seed * 17 + i / 251) mod 256`, 64-bit arithmetic.
 fn pattern_byte(index: u64, seed: u64) -> u8 {
@@ -106,14 +100,12 @@ fn serial() -> std::sync::MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Pure tests
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn plan_resize_checks_run_in_contract_order() {
     let _serial = serial();
-    // Contract note 2 and the "New Rust tests" list: disposed before width, width before height, byte_count last.
+    // Disposed before width, width before height, byte_count last.
     // C#: WicPixelScaler.Resize check order (ObjectDisposedException, ArgumentOutOfRangeException x2, ArgumentException).
     assert_eq!(
         plan_resize(true, 4, 4, 64, 0, 0),
@@ -154,7 +146,7 @@ fn plan_resize_checks_run_in_contract_order() {
 #[test]
 fn plan_resize_same_size_is_copy_else_wic() {
     let _serial = serial();
-    // Contract note 2: width == source.width && height == source.height is a COPY; everything else, enlargement included, is WIC.
+    // width == source.width && height == source.height is a COPY; everything else, enlargement included, is WIC.
     assert_eq!(plan_resize(false, 17, 9, 17 * 9 * 4, 17, 9), Ok(ResizePlan::Copy));
     assert_eq!(
         plan_resize(false, 17, 9, 17 * 9 * 4, 17, 5),
@@ -244,9 +236,7 @@ fn golden_wic_scale_resize_checks_and_copy_plan_are_pure() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Native tests (WIC). Each one is ignored until run on Windows with `-- --ignored`.
-// ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
 #[ignore = "native: needs WIC"]

@@ -1,6 +1,6 @@
-//! Test rig of W8-15i (`ShellOverlay` input and paint): the Rust twin of the click, key and menu parts of the C# `OverlayRig`.
+//! Test rig (`ShellOverlay` input and paint): the Rust twin of the click, key and menu parts of the C# `OverlayRig`.
 //!
-//! Built on the 15h fixture (`overlay_layout_fixture`: fake frame clock and tooltips, 1 tick = 1 ms). This one adds a `FakeMenuHost`, a command log that can
+//! Built on `overlay_layout_fixture` ( fake frame clock and tooltips, 1 tick = 1 ms). This one adds a `FakeMenuHost`, a command log that can
 //! run a hook while a command is executing, and failure logs. Nothing sleeps and nothing touches the OS.
 
 #![allow(dead_code)] // shared by two test files; each uses a subset

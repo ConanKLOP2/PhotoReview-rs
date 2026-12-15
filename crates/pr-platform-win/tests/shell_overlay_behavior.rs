@@ -1,6 +1,5 @@
-//! Pure tests of W8-15h: `ShellOverlay` options, constructor, data entry points, layout, hover, hit testing, auto-hide and fading.
-//! Port of the click-free half of `ShellOverlayBehaviorTests` and three tests of `OverlayPartsTests` (baseline `d92d6aae`). The fake clock and timestamp
-//! run at 1 tick = 1 ms (`Rig::advance`); no sleeps, no OS.
+//! Pure tests of `ShellOverlay` options, constructor, data entry points, layout, hover, hit testing, auto-hide and fading.
+//! Port of the click-free half of `ShellOverlayBehaviorTests` and three tests of `OverlayPartsTests`. Fake clock: 1 tick = 1 ms; no sleeps, no OS.
 
 #[path = "common/overlay_fakes.rs"]
 mod overlay_fakes;
@@ -292,7 +291,7 @@ fn info_overlay_activity_restarts_the_countdown() {
 }
 
 // C#: ShellOverlayBehaviorTests.InfoOverlay_NavigationAndKeysAreActivity_AndTheyBringItBack
-// (the `KeyDown` line is W8-15i's; a second `note_activity` stands for the key here)
+// (a second `note_activity` stands for the key here)
 #[test]
 fn info_overlay_navigation_and_keys_are_activity_and_they_bring_it_back() {
     let rig = rig();
@@ -558,7 +557,7 @@ fn model_drives_visibility_text_and_font_of_every_panel() {
 
 #[test]
 fn the_info_layer_holds_the_four_panels_in_order_then_the_rust_centre_message() {
-    // new: constructor wiring (C# `InfoLayer.Add(Status).Add(FolderInfo).Add(ZoomIndicator).Add(CapturePair)`, host order layer then toolbar). Rust adds the centre message panel last (UI findings #6/#8), so the C# indices 0 to 3 stay.
+    // new: constructor wiring (C# `InfoLayer.Add(Status).Add(FolderInfo).Add(ZoomIndicator).Add(CapturePair)`, host order layer then toolbar). Rust adds the centre message panel last, so the C# indices 0 to 3 stay.
     let rig = rig();
     let ids: Vec<String> = rig.overlay.with_info_layer(|layer| {
         assert_eq!(layer.base().id(), "InfoOverlayHost");
@@ -692,7 +691,7 @@ fn element_bounds_finds_nested_elements_and_nothing_else() {
 
 #[test]
 fn hit_button_maps_only_the_five_buttons() {
-    // new: T9 identity of buttons; a text or panel hit is not a button
+    // new: identity of buttons; a text or panel hit is not a button
     let rig = rig();
     rig.update(|m| {
         m.zoom_indicator_visible = true;
@@ -764,7 +763,7 @@ fn click_through_hidden_toolbar_and_hidden_info_let_the_image_have_the_click() {
 
 #[test]
 fn a_fading_out_toolbar_is_click_through_from_the_start_of_the_fade() {
-    // new: T2 `Fade` sets `is_hit_test_visible = visible` at once
+    // new: `Fade` sets `is_hit_test_visible = visible` at once
     let rig = rig();
     let fit = button_center(&rig, OverlayButton::Fit);
     rig.move_to(FAR_AWAY);
@@ -898,7 +897,7 @@ fn after_dispose_updates_and_settings_changes_are_ignored() {
 
 #[test]
 fn frame_subscription_exists_only_while_something_runs() {
-    // new: D-W8B4O-8, one subscription while the animator or a timer runs
+    // new: one subscription while the animator or a timer runs
     let rig = Rig::new(|_| {}, false);
     assert!(!rig.overlay.is_frame_subscribed());
     assert_eq!(rig.clock.subscriber_count(), 0);
@@ -932,7 +931,7 @@ fn starting_a_timer_requests_a_frame() {
 
 #[test]
 fn frame_order_is_animator_then_toolbar_timer_then_info_timer() {
-    // new: D-W8B4O-8. Both timers elapse in the same frame (t = 1500); a fade started by a timer gets its start timestamp one frame LATER, because the
+    // new: Both timers elapse in the same frame (t = 1500); a fade started by a timer gets its start timestamp one frame LATER, because the
     // animator already ran in that frame. If the timers ran first, the tween would start at t = 1500 and be finished at t = 1700.
     let rig = Rig::new(|s| s.info_overlay_auto_hide_delay_ms = 1500, true);
     rig.move_to(FAR_AWAY); // starts both countdowns at the same instant, both 1500 ms
@@ -953,7 +952,7 @@ fn frame_order_is_animator_then_toolbar_timer_then_info_timer() {
 
 #[test]
 fn repeated_evaluation_with_the_same_target_requests_no_render() {
-    // new: T2/T6 `FadeTargetGate`: re-evaluating the visibility with an unchanged target starts nothing and requests nothing
+    // new: `FadeTargetGate`: re-evaluating the visibility with an unchanged target starts nothing and requests nothing
     let rig = rig();
     rig.move_to(PointD { x: 20.0, y: 20.0 });
     rig.advance(10);
@@ -985,7 +984,7 @@ fn the_fade_target_is_a_new_value_when_the_setting_changes() {
 
 #[test]
 fn no_borrow_error_when_request_render_reenters() {
-    // new: T1 / D-W8B4O-7. `request_render` calls back into the overlay while an operation is in progress.
+    // new: `request_render` calls back into the overlay while an operation is in progress.
     let rig = rig();
     let slot: Rc<std::cell::RefCell<Weak<ShellOverlay>>> = Rc::new(std::cell::RefCell::new(Weak::new()));
     *slot.borrow_mut() = Rc::downgrade(&rig.overlay);

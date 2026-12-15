@@ -1,6 +1,5 @@
-//! D-10 mutation killers for `dialogs/settings/dialog/frame.rs`, part two: the `DialogContent` forwarders of `SettingsContent`, the `Debug` impl and the thin
-//! `SettingsDialog` wrappers (page creation, paging, key boxes, close). Real Settings window on a desktop, driven synchronously from the `ready` callback; every
-//! test ends the modal loop itself, so nothing can block.
+//! D-10 mutation killers for `dialogs/settings/dialog/frame.rs`, part two: the `DialogContent` forwarders of `SettingsContent`, the `Debug` impl and the thin `SettingsDialog` wrappers.
+//! Real Settings window on a desktop, driven synchronously from the `ready` callback; every test ends the modal loop itself, so nothing can block.
 #![cfg(windows)]
 #[path = "common/dialogs_dialog_fixture.rs"]
 mod desktop;
@@ -62,8 +61,7 @@ fn key_msg(message: u32, wparam: usize) -> Msg {
     }
 }
 
-// Kills 727:9 `on_ok -> true` and `-> false`: the trait entry answers what try_save_all answers: true for valid settings, false (and a refused Save) when a mandatory
-// shortcut box was emptied.
+// The trait entry answers what try_save_all answers: true for valid settings, false (and a refused Save) when a mandatory shortcut box was emptied.
 #[test]
 #[ignore = "native: needs desktop"]
 fn on_ok_forwards_the_save_verdict() {
@@ -80,7 +78,7 @@ fn on_ok_forwards_the_save_verdict() {
     });
 }
 
-// Kills 737:9 `on_scroll -> ()`: the scroll bar id moves the showing page to the bottom and back to the top.
+// The scroll bar id moves the showing page to the bottom and back to the top.
 #[test]
 #[ignore = "native: needs desktop"]
 fn on_scroll_on_the_bar_moves_the_showing_page() {
@@ -101,7 +99,7 @@ fn on_scroll_on_the_bar_moves_the_showing_page() {
     });
 }
 
-// Kills 753:9 `on_dialog_key -> true` and `-> false`: Ctrl+Tab is consumed and cycles the page; a plain Tab is left to the dialog manager.
+// Ctrl+Tab is consumed and cycles the page; a plain Tab is left to the dialog manager.
 #[test]
 #[ignore = "native: needs desktop"]
 fn on_dialog_key_consumes_ctrl_tab_and_leaves_plain_tab() {
@@ -145,8 +143,7 @@ fn debug_names_the_dialog_type() {
     assert_eq!(format!("{dialog:?}"), "SettingsDialog { .. }");
 }
 
-// Kills 906:9 `is_page_created -> true`/`-> false` and 916:9 `ensure_page_created -> ()`: pages are created lazily; the showing page exists, the others do not until
-// ensured, and ensuring creates the real controls.
+// Pages are created lazily: the showing page exists, the others do not until ensured, and ensuring creates the real controls.
 #[test]
 #[ignore = "native: needs desktop"]
 fn pages_are_created_lazily_and_ensure_creates_them() {
@@ -162,8 +159,7 @@ fn pages_are_created_lazily_and_ensure_creates_them() {
     });
 }
 
-// Kills 911:9 `focus_external_editor -> true`/`-> false`: from another showing page the Files page is shown and focused (true); the answer is not a constant: after the
-// Files page was shown the editor box still holds the focus when asked again.
+// From another showing page the Files page is shown and focused (true); the answer is not a constant: after the Files page was shown the editor box still holds the focus when asked again.
 #[test]
 #[ignore = "native: needs desktop"]
 fn focus_external_editor_answers_true_and_focuses() {
@@ -178,7 +174,7 @@ fn focus_external_editor_answers_true_and_focuses() {
     });
 }
 
-// Kills 911:9 `-> true`: with no Files page the wrapper answers false.
+// With no Files page the wrapper answers false.
 #[test]
 #[ignore = "native: needs desktop"]
 fn focus_external_editor_is_false_without_a_files_page() {
@@ -214,7 +210,7 @@ fn focus_external_editor_is_false_without_a_files_page() {
     );
 }
 
-// Kills 931:9 `cycle_page -> ()`: forward moves to the next page, backward from the first wraps to the last, and the nav list follows.
+// Forward moves to the next page, backward from the first wraps to the last, and the nav list follows.
 #[test]
 #[ignore = "native: needs desktop"]
 fn cycle_page_moves_forward_and_wraps_backward() {
@@ -261,8 +257,7 @@ fn key_box_queries_and_capture() {
     });
 }
 
-// Kills 818:9 `close -> ()` (a TIMEOUT before: the modal loop never ends). Detected without waiting: after close() the dialog reports closed at once; the test then ends
-// the loop itself so even the mutant cannot hang it.
+// After close() the dialog reports closed at once (detected without waiting); the test then ends the loop itself so even a broken close cannot hang it.
 #[test]
 #[ignore = "native: needs desktop"]
 fn close_marks_the_dialog_closed_immediately() {

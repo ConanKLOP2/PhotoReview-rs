@@ -1,4 +1,4 @@
-//! Adversarial verification tests for W8-16a (NOT committed). Each asserts the C# d92d6aae behaviour (oracle-confirmed).
+//! Tests asserting the C# d92d6aae behaviour (oracle-confirmed).
 use pr_platform_win::shell_viewing::frame_log::FrameLog;
 use pr_platform_win::shell_viewing::frame_stats::FrameStats;
 

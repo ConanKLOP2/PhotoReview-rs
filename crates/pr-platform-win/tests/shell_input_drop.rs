@@ -1,6 +1,6 @@
-//! Unit W8-14d tests: the OLE drop target (`pr_platform_win::shell_input::drop_target`). Port of
+//! Tests of the OLE drop target (`pr_platform_win::shell_input::drop_target`). Port of
 //! `tests/PhotoReview.Shell.Tests/Input/DropTargetTests.cs` (12 tests, baseline `d92d6aae`; `Drop_Cancellation_IsNotAFailure` and
-//! `Constructor_RejectsNulls` are retired, D-W8B4I-8 / unrepresentable) plus the new tests of the contract.
+//! `Constructor_RejectsNulls` are retired) plus the new tests of the contract.
 //!
 //! Pure tests (not ignored) call the COM object through its own `IDropTarget` interface with a fake `IDataObject` that carries a real `HGLOBAL`
 //! (`FakeDropData`, the Rust twin of the C# helper in `InputTestSupport.cs`). Native tests (`#[ignore = "native: needs desktop"]`) register the target
@@ -33,7 +33,7 @@ const GMEM_LOCKCOUNT: u32 = 0xFF;
 /// Hang guard of the native tests.
 const BOUND: Duration = Duration::from_secs(60);
 
-// ---------------------------------------------------------------- DROPFILES builders (T3: pFiles 0, pt 4, fNC 12, fWide 16, header 20)
+// ---------------------------------------------------------------- DROPFILES builders (pFiles 0, pt 4, fNC 12, fWide 16, header 20)
 
 /// C# `FakeDropData.BuildDropFiles` as bytes: the 20-byte header, then NUL-terminated items and the closing empty item. ANSI is Latin-1 like the C#.
 fn drop_files_bytes(items: &[&str], wide: bool) -> Vec<u8> {
@@ -385,7 +385,7 @@ fn parse_stops_at_the_double_nul_and_honours_the_list_offset() {
 /// Latin-1 `0xE9` is `e acute` only on code page 1252; the test is meaningful (and runs) only there.
 #[test]
 fn parse_ansi_with_a_code_page_character_decodes_with_the_system_code_page() {
-    // new: ACP decode (open question 2)
+    // new: ACP decode
     // SAFETY: no arguments.
     if unsafe { windows::Win32::Globalization::GetACP() } != 1252 {
         return;
@@ -499,7 +499,7 @@ fn parse_drop_files_table() {
         strings(&["x", "y", "x"]),
         "duplicates"
     );
-    // An unpaired surrogate becomes U+FFFD (documented difference T8).
+    // An unpaired surrogate becomes U+FFFD (documented difference).
     let lone = [0x3Du8, 0xD8, 0x00, 0x00, 0x00, 0x00];
     assert_eq!(
         parse_drop_files(&raw_block(20, 1, &lone)),
@@ -535,7 +535,7 @@ fn parse_drop_files_never_reads_out_of_bounds() {
 
 #[test]
 fn files_releases_the_medium_exactly_once_and_unlocks_on_every_path() {
-    // new: T2. The sentinel stands for `pUnkForRelease`: it is dropped (released) exactly once per `GetData` result, and the lock count is back to 0.
+    // new: The sentinel stands for `pUnkForRelease`: it is dropped (released) exactly once per `GetData` result, and the lock count is back to 0.
     let ok = fake_with(Some(&[r"C:\a.jpg", r"C:\b.jpg"]), true, 0, Mode::Sentinel);
     assert_eq!(files(&ok.data), strings(&[r"C:\a.jpg", r"C:\b.jpg"]));
     assert_eq!(ok.counters.sentinels_dropped.load(Ordering::SeqCst), 1);
@@ -643,7 +643,7 @@ fn drop_without_files_opens_nothing_and_shows_none() {
 
 #[test]
 fn drop_when_opening_fails_reports_the_failure_not_a_crash() {
-    // C#: DropTargetTests.Drop_WhenOpeningFails_ReportsTheFailure_NotACrash (T5: the answer is still S_OK)
+    // C#: DropTargetTests.Drop_WhenOpeningFails_ReportsTheFailure_NotACrash (the answer is still S_OK)
     let sink = Rc::new(Sink::default());
     let behaviour: OpenBehaviour = Box::new(|_| Err("gone".into()));
     let target = ShellDropTarget::new(callbacks(&sink, Some(behaviour), None, None));
@@ -700,7 +700,7 @@ fn the_vtable_marshalling_carries_point_by_value_and_the_effect_by_ref() {
 
 #[test]
 fn the_source_allowed_effects_and_the_key_state_are_ignored() {
-    // new: open question 1 default (C# parity): a source that allows only Move still gets Copy
+    // new: default (C# parity): a source that allows only Move still gets Copy
     let sink = Rc::new(Sink::default());
     let target = create(&sink);
     let data = fake(Some(&[r"C:\a.jpg"]));
@@ -717,7 +717,7 @@ fn the_source_allowed_effects_and_the_key_state_are_ignored() {
 
 #[test]
 fn effects_are_written_through_the_pointer_for_enter_over_drop() {
-    // new: T4. The same local is rewritten by each call.
+    // new: The same local is rewritten by each call.
     let target = create(&Rc::new(Sink::default()));
     let com = target.interface();
     let data = fake(Some(&[r"C:\a.jpg"]));
@@ -737,7 +737,7 @@ fn effects_are_written_through_the_pointer_for_enter_over_drop() {
 
 #[test]
 fn null_effect_pointer_is_ignored() {
-    // new: T4
+    // new: a null effect pointer is tolerated.
     let sink = Rc::new(Sink::default());
     let target = create(&sink);
     let com = target.interface();
@@ -756,7 +756,7 @@ fn null_effect_pointer_is_ignored() {
 
 #[test]
 fn a_panic_in_a_callback_answers_e_fail_and_is_resumed_by_the_owner() {
-    // new: D-W8B4I-9. The panic must not unwind through the generated vtable function.
+    // new: The panic must not unwind through the generated vtable function.
     let sink = Rc::new(Sink::default());
     let behaviour: OpenBehaviour = Box::new(|_| panic!("callback boom"));
     let target = ShellDropTarget::new(callbacks(&sink, Some(behaviour), None, None));
@@ -774,7 +774,7 @@ fn a_panic_in_a_callback_answers_e_fail_and_is_resumed_by_the_owner() {
 
 #[test]
 fn dropping_an_unregistered_target_releases_the_callbacks() {
-    // new: T1 (pure part). The callbacks live exactly as long as the COM object.
+    // new: (pure part) The callbacks live exactly as long as the COM object.
     let alive = Rc::new(());
     let sentinel = Rc::clone(&alive);
     let sink = Rc::new(Sink::default());
@@ -916,7 +916,7 @@ mod native {
     #[test]
     #[ignore = "native: needs desktop"]
     fn dispose_revokes_and_releases_the_callbacks() {
-        // new: T1. OLE holds a reference until RevokeDragDrop; after `dispose` and dropping the handle the callbacks' state is gone.
+        // new: OLE holds a reference until RevokeDragDrop; after `dispose` and dropping the handle the callbacks' state is gone.
         run_sta(|| {
             let hwnd = hidden_window();
             let alive = Rc::new(());
@@ -955,7 +955,7 @@ mod native {
     #[test]
     #[ignore = "native: needs desktop"]
     fn register_does_not_uninitialize_ole() {
-        // new: T7. A second window on the same thread still registers after the first target was disposed (no OleUninitialize anywhere).
+        // new: A second window on the same thread still registers after the first target was disposed (no OleUninitialize anywhere).
         run_sta(|| {
             let first = hidden_window();
             let target = create(&Rc::new(Sink::default()));
