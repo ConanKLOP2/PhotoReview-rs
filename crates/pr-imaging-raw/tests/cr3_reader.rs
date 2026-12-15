@@ -1,5 +1,5 @@
-//! Tests for W5-10b (`readers/cr3.rs`): `Cr3ContainerReader` (Canon CR3 container: CMT1/CMT2/CMT3/CMT4 EXIF blocks, PRVW and THMB
-//! previews, the track-1 JPEG; C# baseline d92d6aae, `src/PhotoReview.Imaging.Raw/Bmff/Cr3ContainerReader.cs`).
+//! Tests for `readers/cr3.rs`: `Cr3ContainerReader` (Canon CR3: CMT1..CMT4 EXIF blocks, PRVW and THMB previews, the track-1 JPEG;
+//! C# baseline d92d6aae, `src/PhotoReview.Imaging.Raw/Bmff/Cr3ContainerReader.cs`).
 //!
 //! Every C# test of the contract's list is ported with `// C#: <Class>.<Method>`, plus the golden `raw-cr3-reader`
 //! (321 rows, `golden_raw_cr3_reader`), the two CR3 fuzz families (`Fuzz_Cr3ContainerReader_Robust`,
@@ -8,8 +8,8 @@
 //!
 //! Documented skips and deviations:
 //! - The `Read`-side `Cr3AndRafReaderTests` checks use `can_read` on the first 64 bytes plus `read`; the `RawContainerReaderRegistry`
-//!   lookup (`FindReader`) is W5-11's.
-//! - The `RawExif` / `PreviewSelector` consumer calls of the two fuzz families are W5-11's and are not called here.
+//!   lookup (`FindReader`) is not tested here.
+//! - The `RawExif` / `PreviewSelector` consumer calls of the two fuzz families are not called here.
 //! - The corpus tests skip when the RAW corpus is missing (`PHOTOREVIEW_RS_RAW_CORPUS`, default `tests/fixtures/raw-corpus`), and fail
 //!   when `PHOTOREVIEW_RAW_CORPUS_STRICT` is `1` / `true`. The C# SHA-256 pin of the corpus files is NOT re-checked (no hash crate in the
 //!   workspace): the golden's `file_length` + `file_fnv1a64` already pin the exact bytes of each row.
@@ -1682,7 +1682,7 @@ fn read_more_than_the_child_cap_of_sibling_moov_boxes_still_reads_the_last_one_w
 }
 
 // C#: Cr3ContainerReader.Read (Read_FloodOfTinyTopLevelBoxes_StopsAtTheHeaderBudgetWithAnInvalidDataExceptionNotAnIoFailure)
-// The file-backed variant (`SourceRawHeaderSource`) is W5-12's.
+// The file-backed variant (`SourceRawHeaderSource`) lives in the header-source tests.
 #[test]
 fn read_flood_of_tiny_top_level_boxes_stops_at_the_header_budget_with_an_invalid_data_exception_not_an_io_failure() {
     let file = flood_file(FLOOD_BOXES);
@@ -1767,8 +1767,8 @@ fn read_stsz_payload_between_twelve_and_fifteen_bytes_does_not_read_a_sample_siz
 // ------------------------------------------------------------------ Cr3BmffHardeningTests (15 reader tests)
 
 // C#: Cr3ContainerReader.Read (Read_RealCanonCr3Corpus_ReturnsPrvwPreviewFirstThenThumbnail)
-// Rust twin: the C# `PreviewSelector.TryReadJpegFrame` is W5-11's; `try_read_lossy_frame` stands in (it agrees on real SOF0 previews).
-// The libjpeg-turbo `ReadInfo` agreement belongs to W5-14, so this twin is NOT ignored.
+// Rust twin: the C# `PreviewSelector.TryReadJpegFrame` is not ported; `try_read_lossy_frame` stands in (it agrees on real SOF0 previews).
+// The libjpeg-turbo `ReadInfo` agreement is checked elsewhere, so this twin is NOT ignored.
 #[test]
 fn read_real_canon_cr3_corpus_returns_prvw_preview_first_then_thumbnail() {
     let dir = corpus_dir();
@@ -2076,7 +2076,7 @@ fn read_stco_too_short_falls_back_to_co64() {
 
 // ------------------------------------------------------------------ Cr3AndRafReaderTests / Cr3AndRafCorpusTests (CR3 halves)
 
-// C#: Cr3ContainerReader.Read (Cr3Reader_Synthetic_CanReadPreview; the registry `FindReader` half is W5-11's)
+// C#: Cr3ContainerReader.Read (Cr3Reader_Synthetic_CanReadPreview)
 #[test]
 fn cr3_reader_synthetic_can_read_preview() {
     let jpeg = minimal_jpeg(640, 480);
@@ -2201,7 +2201,7 @@ fn fuzz_cr3_container_reader_robust() {
     );
 }
 
-// C#: Fuzz_Cr3RealLayout_StrictSource_FailsOnlyCleanlyAndConsumersNeverThrow (reader half; the RawExif / PreviewSelector calls are W5-11's)
+// C#: Fuzz_Cr3RealLayout_StrictSource_FailsOnlyCleanlyAndConsumersNeverThrow (reader half; the RawExif / PreviewSelector calls are not ported)
 #[test]
 fn fuzz_cr3_real_layout_strict_source_fails_only_cleanly_and_consumers_never_throw() {
     let seed = build_canon_cr3(None, None, None);

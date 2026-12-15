@@ -1,5 +1,4 @@
-//! Port tests for `pr_imaging::factory` (C# baseline d92d6aae, `PhotoReview.Imaging/Decoding/ImageDecoderFactory.cs`),
-//! contract `contracts/W4-12a.md`.
+//! Port tests for `pr_imaging::factory` (port of `PhotoReview.Imaging/Decoding/ImageDecoderFactory.cs`).
 //!
 //! Fakes replace the WPF/WIC/TurboJPEG decoders (no WIC in these tests). A [`Marker`] is a named decoder: `decode` and
 //! `read_info` succeed with a 64 x 48 image whose platform image carries the marker name (golden `served_by`), or fail with
@@ -16,18 +15,18 @@
 //! registered, non-Wpf backend). Rust has no downcast on `Arc<dyn ImageDecoder>`, so `Assert.IsType<FallbackImageDecoder>`
 //! has no twin.
 //!
-//! Documented skips (not ported here, owned by the units named or with no Rust twin):
+//! Documented skips (not ported here):
 //! - `FactoryTests.PrimarySucceedsReturnsPrimaryBackend`, `FallbackOccursOnSupportedExceptions`, `MissingFileDoesNotFallback`,
-//!   `ReadInfoFallsBack`: W4-12b (`FallbackImageDecoder`), `crates/pr-imaging/tests/fallback.rs`.
-//! - `FactoryTests.ImageCacheKeyDistinguishesBackends`: W4-01a (`cache_key`).
-//! - `FactoryTests.PreviewImageServiceIntegratesDecoderFactory`: W4-14 (`PreviewImageService`).
-//! - `Wp06WpfFreeExceptionMappingTests`: W4-12b / W4-09 (exception mapping and cache-entry failure).
-//! - `DecodingHelpersMutationTests` other tests (FallbackImageDecoder, MemoryHeadroom): W4-12b and W4-03a/b.
-//! - `DecoderRegistrationTests.Release_RegistersEveryBackendOfferedInSettings`: App composition, W8 (needs the real provider list).
+//!   `ReadInfoFallsBack`: covered by `fallback.rs`.
+//! - `FactoryTests.ImageCacheKeyDistinguishesBackends`: covered by the `cache_key` tests.
+//! - `FactoryTests.PreviewImageServiceIntegratesDecoderFactory`: covered by the preview service tests.
+//! - `Wp06WpfFreeExceptionMappingTests`: covered by `fallback.rs` and `golden_disk_cache.rs`.
+//! - `DecodingHelpersMutationTests` other tests (FallbackImageDecoder, MemoryHeadroom): covered elsewhere.
+//! - `DecoderRegistrationTests.Release_RegistersEveryBackendOfferedInSettings`: App composition (needs the real provider list).
 //! - `DecoderRegistrationTests.ImageDecoderFactory_HasNoReflectionLoading`: source scan of C# `Type.GetType`/`Activator`;
 //!   Rust has no dynamic loading to scan (the factory only calls the supplied closures).
 //! - `WebpHeicNativeTests`, `DecoderQualityGateTests`, `WicColorProfileTests`, `PreviewBackendIdentityTests`, `SoakLeakTests`:
-//!   they only USE the factory (W4-12c, W4-11c, W4-16b, W4-14, W8).
+//!   they only USE the factory.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -587,7 +586,7 @@ fn factory_passes_metrics_to_the_fallback_wrapper() {
     );
 }
 
-// Rust-only: contract note 4. The map lock is not held while a provider or decorator runs: a decorator that creates ANOTHER
+// Rust-only: The map lock is not held while a provider or decorator runs: a decorator that creates ANOTHER
 // backend (as the App's routing decorator may) must not deadlock (C# `ConcurrentDictionary` + `Lazy` allows it).
 #[test]
 fn decorator_may_create_another_backend_without_deadlock() {

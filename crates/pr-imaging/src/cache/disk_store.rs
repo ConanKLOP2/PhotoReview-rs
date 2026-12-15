@@ -1,17 +1,7 @@
-//! Port of `PhotoReview.Imaging/Caching/DiskCacheStore.cs` (C# baseline d92d6aae; PARITY I-08, I-09, C-05, INV-2).
-//!
-//! The on-disk cache directory primitive shared by the preview cache (`*.pv4`, W4-14c) and the thumbnail cache
-//! (`*.png`, W4-10b): quota prune in least-recently-used order (last access, then creation time), an access touch on
-//! cache hits (F-IMG-3, at most once per [`ACCESS_TOUCH_INTERVAL`] per entry), incremental size tracking so a pass
-//! under quota does not re-list the directory (IMG-10, a full scan at least every [`FULL_SCAN_EVERY`]th pass),
-//! coalesced background prune passes that never wedge, clear, and the sweep of temp files a killed writer left
-//! behind ([`TEMP_FILE_PATTERN`], older than [`STALE_TEMP_FILE_AGE`]).
-//!
-//! The C# class uses `File`/`Directory`/`DirectoryInfo` directly (no `IFileSystem`), so this module does too:
-//! `std::fs` for listings and times, [`pr_core::io::physical`] for the .NET `File.Exists`/`File.Delete` semantics and
-//! the DOS wildcard matcher. No new dependency; Windows-only calls stay behind `cfg(windows)` with a portable
-//! fallback. The cache file FORMAT is not here (W4-08b `preview_file`, W4-11e PNG): this module only lists, stats,
-//! touches and deletes files.
+//! Port of `PhotoReview.Imaging/Caching/DiskCacheStore.cs`: the on-disk cache directory primitive shared by the preview
+//! cache (`*.pv4`) and the thumbnail cache (`*.png`): LRU quota prune, access touch on hits, incremental size tracking,
+//! coalesced background prune passes that never wedge, clear, and the sweep of stale temp files.
+//! Uses `std::fs` directly like the C# class (no `IFileSystem`); the cache file FORMAT lives elsewhere.
 
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
@@ -47,7 +37,7 @@ pub const MAX_TOUCH_ENTRIES: usize = 8192;
 /// C# private `FullScanEvery`: under quota, the 256th pass since the last full scan scans anyway.
 pub const FULL_SCAN_EVERY: i32 = 256;
 
-/// C# `TempFilePattern`: temp files of the atomic cache writes (`X.png.<guidN>.tmp`, `X.pv4.<guidN>.tmp`, D-05). No
+/// C# `TempFilePattern`: temp files of the atomic cache writes (`X.png.<guidN>.tmp`, `X.pv4.<guidN>.tmp`). No
 /// store pattern matches them; [`DiskCacheStore::clear_directory`] and [`delete_stale_temp_files`] remove them.
 pub const TEMP_FILE_PATTERN: &str = "*.tmp";
 
@@ -90,7 +80,7 @@ impl fmt::Display for InvalidStoreArgument {
 impl std::error::Error for InvalidStoreArgument {}
 
 /// The encoder [`write_pixels_atomically`] uses (C# `WicImageEncoder.EncodePng`: the WIC PNG encoder with WPF's
-/// `PngBitmapEncoder` default options). W4-11e implements it in `pr_platform_win::wic::cache_image`; tests use a fake.
+/// `PngBitmapEncoder` default options). Implemented in `pr_platform_win::wic::cache_image`; tests use a fake.
 pub trait PngEncoder: Send + Sync {
     /// Writes `pixels` as one PNG to `output`. `pixels` is only read.
     fn encode_png(&self, pixels: &PixelBuffer, output: &mut dyn Write) -> Result<(), DecodeError>;
@@ -274,8 +264,7 @@ impl DiskCacheStore {
     }
 
     /// C# `SchedulePrune()`: coalesced background prune. If a loop is already scheduled/running, only marks one pending
-    /// request (however many calls) and returns; else starts the loop on a new named thread (see the contract,
-    /// semantics 6 for the loop, the exit window and the spawn-failure rule). Never blocks on file I/O.
+    /// request (however many calls) and returns; else starts the loop on a new named thread. Never blocks on file I/O.
     pub fn schedule_prune(&self) {
         if self.inner.prune_scheduled.swap(true, Ordering::SeqCst) {
             self.inner.prune_pending.store(true, Ordering::SeqCst);
@@ -348,7 +337,7 @@ impl DiskCacheStore {
 }
 
 impl StoreInner {
-    /// C# private `RunPrunePass()` (contract semantics 4; never holds the size lock across the scan).
+    /// C# private `RunPrunePass()` (never holds the size lock across the scan).
     fn run_prune_pass(&self) -> io::Result<()> {
         {
             let mut size = self.size.lock().unwrap_or_else(PoisonError::into_inner);
@@ -396,12 +385,12 @@ fn start_prune_loop(inner: &Arc<StoreInner>) {
         .spawn(move || run_prune_loop(&for_thread));
     if spawned.is_err() {
         // DIVERGENCE: C# `Task.Run` cannot fail. When no thread can be created, the loop runs inline on the caller's
-        // thread rather than leave `prune_scheduled` stuck at true (the store must never wedge, INV-2).
+        // thread rather than leave `prune_scheduled` stuck at true (the store must never wedge).
         run_prune_loop(inner);
     }
 }
 
-/// The body of the C# `Task.Run` lambda in `RunPruneLoop` (contract semantics 6).
+/// The body of the C# `Task.Run` lambda in `RunPruneLoop`.
 fn run_prune_loop(inner: &Arc<StoreInner>) {
     // C# `try { do { .. } while (pending) } finally { .. }`: the only thing that can escape the loop is a panic of
     // the log itself while it reports `Prune failed` (C# `_log.Error` throwing inside the `catch`).
@@ -471,7 +460,7 @@ pub fn prune_directory(
     if !PhysicalFileSystem.directory_exists(directory) {
         return Ok(-1);
     }
-    // DIVERGENCE: .NET splits a pattern with a separator into sub-folder + pattern; it is rejected here as in W2-14
+    // DIVERGENCE: .NET splits a pattern with a separator into sub-folder + pattern; it is rejected here
     // (every store pattern is a constant `*.ext`).
     validate_search_pattern(search_pattern)?;
     let root = full_listing_root(directory)?;
@@ -541,7 +530,7 @@ pub fn clear_directory_matching(directory: &Path, search_pattern: &str, log: Opt
     if !fs.directory_exists(directory) {
         return Ok(());
     }
-    // The W2-14 call lists eagerly; C# deletes during a lazy listing: same effects.
+    // The listing call is eager; C# deletes during a lazy listing: same effects.
     for path in fs.enumerate_files(directory, search_pattern)? {
         try_delete(&path, log);
     }
@@ -631,7 +620,7 @@ pub fn try_delete(path: &Path, log: Option<&dyn Log>) -> bool {
     if !fs.file_exists(path) {
         return false;
     }
-    // W2-14 `delete` is `DeleteFileW` (.NET `File.Delete`): unlike std `remove_file` it does not clear Read-only.
+    // `delete` is `DeleteFileW` (.NET `File.Delete`): unlike std `remove_file` it does not clear Read-only.
     match fs.delete(path) {
         Ok(()) => !fs.file_exists(path),
         Err(error) => {
@@ -645,7 +634,7 @@ pub fn try_delete(path: &Path, log: Option<&dyn Log>) -> bool {
 
 /// C# internal `IsCacheEntryFailure(ex)`: whether a failure reading/decoding a disk-cache entry means "damaged,
 /// unreadable or foreign entry" (delete it, decode from source) rather than a failure that must propagate
-/// (cancellation, out of memory, busy, programming errors). Mapping per variant: contract, semantics 9.
+/// (cancellation, out of memory, busy, programming errors).
 pub fn is_cache_entry_failure(error: &DecodeError) -> bool {
     // One exhaustive match with no `_` arm: a new variant forces a decision.
     match error {
@@ -670,7 +659,7 @@ pub fn is_cache_entry_failure(error: &DecodeError) -> bool {
         | DecodeError::BadImageFormat { .. }
         | DecodeError::EntryPointNotFound { .. }
         | DecodeError::Other { .. } => false,
-        // Transparent wrapper (A2): the C# exception is the wrapped one.
+        // Transparent wrapper: the C# exception is the wrapped one.
         DecodeError::WithSourceBytes { error, .. } | DecodeError::Localized { error, .. } => {
             is_cache_entry_failure(error)
         }
@@ -698,7 +687,7 @@ pub fn write_atomically(
     write_pixels_atomically(pixels, encoder, cache_path, log, token)
 }
 
-/// C# internal static `WriteAtomicallyAsync(PixelBuffer, cachePath, log, ct)`: `crate::cache::atomic_file` (W4-08a)
+/// C# internal static `WriteAtomicallyAsync(PixelBuffer, cachePath, log, ct)`: `crate::cache::atomic_file`
 /// with `encoder.encode_png` as the payload. `pixels` is only read.
 pub fn write_pixels_atomically(
     pixels: &PixelBuffer,
@@ -744,7 +733,7 @@ fn check_cache_path(cache_path: &Path) -> Result<(), DecodeError> {
 
 // ---- listing helpers ---------------------------------------------------------------------------------------------
 
-/// The pattern checks of W2-14 `PhysicalFileSystem::enumerate_files`: a NUL, a separator or a drive-rooted pattern is
+/// The pattern checks of `PhysicalFileSystem::enumerate_files`: a NUL, a separator or a drive-rooted pattern is
 /// `InvalidInput` (C# `ArgumentException` for NUL/rooted).
 fn validate_search_pattern(pattern: &str) -> io::Result<()> {
     let mut chars = pattern.chars();
@@ -759,7 +748,7 @@ fn validate_search_pattern(pattern: &str) -> io::Result<()> {
 }
 
 /// The folder .NET lists: `TrimEndingDirectorySeparator(Path.GetFullPath(directory))` (never `std::path::absolute`
-/// directly: §7 item 7).
+/// directly).
 fn full_listing_root(directory: &Path) -> io::Result<String> {
     let text = directory
         .to_str()
@@ -786,7 +775,7 @@ fn join_full(root: &str, name: &OsStr) -> PathBuf {
     PathBuf::from(joined)
 }
 
-/// `Path.Join(directory, name)` as `Directory.EnumerateFiles` spells a result (W2-14 `join_as_spelled`): one `\`
+/// `Path.Join(directory, name)` as `Directory.EnumerateFiles` spells a result (`join_as_spelled`): one `\`
 /// unless `directory` already ends with a separator or is a bare drive spec `X:`.
 fn join_as_spelled(directory: &Path, name: &OsStr) -> PathBuf {
     let spelled = directory.as_os_str().to_string_lossy();

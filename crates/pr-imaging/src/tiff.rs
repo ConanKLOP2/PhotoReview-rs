@@ -1,7 +1,7 @@
-//! Low-level TIFF reader and IFD structure parser (port of `PhotoReview.Imaging.Metadata.TiffStructure`, W4-03a).
+//! Low-level TIFF reader and IFD structure parser (port of `PhotoReview.Imaging.Metadata.TiffStructure`).
 //!
 //! Hostile-input safe: every offset and length is bounds checked and no function panics or allocates on a bad input.
-//! Shared by the EXIF parser (W4-03b) and the RAW container readers (Wave 5). Pure: no I/O, no clock, no `unsafe`.
+//! Shared by the EXIF parser and the RAW container readers. Pure: no I/O, no clock, no `unsafe`.
 
 /// Longest ASCII value returned by [`try_get_value_span`] and by [`read_ascii`], in bytes (C# `MaxAsciiBytes`).
 pub const MAX_ASCII_BYTES: usize = 256;
@@ -25,7 +25,7 @@ pub struct TiffHeader {
 
 /// An unsigned EXIF RATIONAL, kept exact so a shutter speed of 1/250 stays `1/250` (C# `ExifRational`).
 ///
-/// Defined here because [`read_rational`] returns it; `exif_summary` re-exports it (D30).
+/// Defined here because [`read_rational`] returns it; `exif_summary` re-exports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct ExifRational {
     pub numerator: u32,

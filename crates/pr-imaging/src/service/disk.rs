@@ -1,12 +1,6 @@
-//! W4-14c (port of `PreviewImageService.cs`, C# baseline d92d6aae; PARITY I-08, D-06, C-05, INV-2): the preview disk
-//! cache as the service uses it. The PERSISTED file name (`<SHA-256 hex of the identity>.pv4`, identity
-//! `preview-v5-box|...`), the disk-hit read, the bounded persist queue with its two workers (epoch re-checks, the
-//! per-path newest-writer table so a stale worker never deletes a newer epoch's file), the one-shot startup cleanup
-//! (pre-v4 legacy files + stale temp files) and Clear Disk. Contract: `contracts/W4-14c.md`.
-//!
-//! The entry FORMAT is W4-08b (`cache::preview_file`); quota prune, access touch and the temp sweep are W4-09
-//! (`cache::disk_store`). Like the C# class, this file uses the real file system (`std::fs` / W4-09 helpers) for the
-//! cache directory; sources go through the injected `FileSystem` / `SourceReader`.
+//! Port of `PreviewImageService.cs`: the preview disk cache (persisted name `<SHA-256 hex of the identity>.pv4`,
+//! disk-hit read, bounded persist queue with two workers and a per-path newest-writer table so a stale worker never
+//! deletes a newer epoch's file, startup cleanup, Clear Disk). Format: `cache::preview_file`; prune: `cache::disk_store`.
 
 use std::collections::{HashMap, VecDeque};
 use std::error::Error;
@@ -233,7 +227,7 @@ impl PersistState {
     }
 }
 
-/// Decrements `live_workers` when a persist worker leaves its loop, however it leaves (R0003: a worker never dies
+/// Decrements `live_workers` when a persist worker leaves its loop, however it leaves (a worker never dies
 /// silently without the shutdown waiters noticing).
 struct WorkerExitGuard<'a>(&'a PersistState);
 
@@ -324,14 +318,14 @@ impl PreviewImageService {
         *done
     }
 
-    /// C# `ClearDisk()` (Clear Cache, C-05, INV-2): bump the epoch under the lifecycle gate (in-flight decodes and
+    /// C# `ClearDisk()` (Clear Cache): bump the epoch under the lifecycle gate (in-flight decodes and
     /// queued writes of the old epoch are then dropped), then `disk_store.clear_directory()` (entries + temp files) and
     /// the legacy sweep. A failure of the directory clear is logged `Preview disk cache clear failed: {directory}` with
     /// the error and swallowed; the RAM cache, the original dimensions and `CacheCleared` are NOT touched.
     pub fn clear_disk(&self) {
         let inner = &self.inner;
         {
-            // INV-2: the bump comes BEFORE the delete, so a worker that finishes its write after the delete sees a stale
+            // The bump comes BEFORE the delete, so a worker that finishes its write after the delete sees a stale
             // epoch and removes its own file instead of recreating an entry of the cleared generation.
             let _gate = lock(&inner.lifecycle_gate);
             inner.bump_epoch_under_gate();
@@ -364,7 +358,7 @@ impl PreviewImageService {
 }
 
 impl ServiceInner {
-    /// Called once by the constructor (W4-14a) after the struct is built: starts [`PERSIST_WORKER_COUNT`] workers
+    /// Called once by the constructor after the struct is built: starts [`PERSIST_WORKER_COUNT`] workers
     /// ([`DecodeThreadKind::PersistWorker`], each running `run_persist_worker`) and, unless the disk cache is disabled,
     /// the startup cleanup ([`DecodeThreadKind::StartupCleanup`]: `cleanup_legacy_cache_files` then
     /// `delete_stale_temp_files(dir, clock.utc_now(), LEGACY_CLEANUP_MAX_FILES, log)`, then mark it done). Workers are
@@ -408,7 +402,7 @@ impl ServiceInner {
     }
 
     /// The decode path's `cachePath` (C# `if (!_disableDiskCache) cachePath = GetDiskCachePath(key)`): `None` while the
-    /// disk cache is disabled (the key is then never hashed, L02).
+    /// disk cache is disabled (the key is then never hashed).
     pub(crate) fn disk_cache_path_for(&self, key: &ImageCacheKey) -> Option<PathBuf> {
         if self.disable_disk_cache {
             None
@@ -425,7 +419,7 @@ impl ServiceInner {
     /// The disk-hit branch of C# `DecodeAndCache`: `preview_file::read(cache_path, payload_codec)` then
     /// `preview_file::to_decoded_image(entry, platform_codec)`; on success `record_disk_cache_hit`,
     /// `disk_store.note_accessed(cache_path)` and the perf `DiskCacheRead` event (file bytes from the read). The caller
-    /// (W4-14b) handles `Err`: a cache-entry failure deletes the entry (`try_delete` WITH the log) and decodes the source;
+    /// handles `Err`: a cache-entry failure deletes the entry (`try_delete` WITH the log) and decodes the source;
     /// any other error (`OutOfMemory`, `Canceled`) propagates as `PreviewError::DiskEntry`.
     pub(crate) fn try_read_disk_entry(&self, cache_path: &Path) -> Result<PreviewImage, PreviewCacheError> {
         if let Some(observe) = &self.before_disk_read_for_tests {
@@ -434,7 +428,7 @@ impl ServiceInner {
         let perf_log = PhotoReviewPerf::log();
         let perf_on = perf_log.is_enabled();
         let started = if perf_on { perf::timestamp() } else { 0 };
-        // perf(cache) v4: one file open, one header read, one decode. The header's backend (not the key's) is the
+        // One file open, one header read, one decode. The header's backend (not the key's) is the
         // image's: a fallback-decoded preview is stored under the requested backend's path.
         let entry = preview_file::read(cache_path, self.payload_codec.as_ref())?;
         let file_bytes = entry.file_bytes;
@@ -464,7 +458,7 @@ impl ServiceInner {
         });
     }
 
-    /// C# `RunPersistWorkerAsync` loop (W4-14c semantics 5): one request at a time until the queue is completed and
+    /// C# `RunPersistWorkerAsync` loop: one request at a time until the queue is completed and
     /// drained; every failure is logged `Preview disk cache write failed: {cache_path}` and the loop goes on (a worker
     /// never dies: the 2 workers are never restarted). Decrements `live_workers` on exit.
     pub(crate) fn run_persist_worker(self: &Arc<Self>) {
@@ -485,15 +479,15 @@ impl ServiceInner {
         }
     }
 
-    /// One request of the loop (semantics 5, steps 1-9). `Ok` covers the skips (stale epoch, foreign platform image,
+    /// One request of the loop (steps 1-9). `Ok` covers the skips (stale epoch, foreign platform image,
     /// transparent pixels, went stale mid-write); `Err` is logged by the loop.
     pub(crate) fn persist_one(&self, request: &PersistRequest) -> Result<(), PersistFailure> {
-        // 1. The folder/cache may have moved on since this was queued: re-check before any I/O (INV-2).
+        // 1. The folder/cache may have moved on since this was queued: re-check before any I/O.
         if request.epoch != self.current_epoch() {
             return Ok(());
         }
         let image = &request.image;
-        // 2. WP-04: borrow (or copy) the pixels only now that the write really happens.
+        // 2. Borrow (or copy) the pixels only now that the write really happens.
         let lease = match self.platform_codec.to_pixels(image.platform_image()) {
             Ok(lease) => lease,
             // C# `catch (ArgumentException) { continue; }`: a foreign platform image is simply not persisted.
@@ -503,7 +497,7 @@ impl ServiceInner {
         let Some(pixels) = lease.pixels() else {
             return Err(PersistFailure::Pixels(None));
         };
-        // 3. IMG-01/Q-R7: JPEG would flatten transparency; alpha previews persist only when no pixel is transparent.
+        // 3. JPEG would flatten transparency; alpha previews persist only when no pixel is transparent.
         if !is_fully_opaque(pixels).map_err(PersistFailure::Opacity)? {
             return Ok(());
         }
@@ -513,7 +507,7 @@ impl ServiceInner {
             inner: self,
             cache_path: &request.cache_path,
         };
-        // 5. C# passes no cancellation token to the write. Rust-only (ST-IMAGING-INV M1 / G26): the commit gate re-checks
+        // 5. C# passes no cancellation token to the write. Rust-only: the commit gate re-checks
         // the epoch and the newest claim UNDER the owner mutex right before the rename, and keeps the mutex through it.
         // Without it a writer that was stuck in the encode while Clear Cache and a newer writer ran renamed its old
         // payload over the newer one, and step 7 below could not delete it (a newer claim exists).
@@ -556,7 +550,7 @@ impl ServiceInner {
             self.delete_stale_persist_file(&request.cache_path, request.epoch);
             return Ok(());
         }
-        // 8. Release, then the store bookkeeping (coalesced prune, W4-09).
+        // 8. Release, then the store bookkeeping (coalesced prune).
         drop(claim);
         self.disk_store.note_written(&request.cache_path);
         self.disk_store.schedule_prune();
@@ -590,7 +584,7 @@ impl ServiceInner {
     /// C# `DeleteStalePersistFile(path, epoch)`: under the owner lock, return when the entry's epoch is NEWER than
     /// `epoch`; else `try_delete(cache_path, None)` (no log, like C#).
     pub(crate) fn delete_stale_persist_file(&self, cache_path: &Path, epoch: i64) {
-        // R0003 exception (documented in the contract): the delete runs UNDER the owner mutex so the check and the delete
+        // The delete runs UNDER the owner mutex so the check and the delete
         // are atomic against a newer worker's claim; only the two persist workers take this mutex, for one file.
         let owners = lock(&self.persist.owner_epochs);
         if owners
@@ -675,7 +669,7 @@ pub(crate) fn cleanup_legacy_cache_files(directory: &Path, log: &dyn Log) {
     }
     let max_files = usize::try_from(LEGACY_CLEANUP_MAX_FILES).unwrap_or(0);
     for pattern in LEGACY_PATTERNS {
-        // W2-14 `enumerate_files`: .NET `Directory.EnumerateFiles` (Win32 wildcard over the long name, files only,
+        // `enumerate_files`: .NET `Directory.EnumerateFiles` (Win32 wildcard over the long name, files only,
         // listing order); the eager listing then deletes, the lazy C# one deletes while listing: same effects.
         match fs.enumerate_files(directory, pattern) {
             Ok(files) => {
@@ -694,11 +688,9 @@ pub(crate) fn cleanup_legacy_cache_files(directory: &Path, log: &dyn Log) {
     }
 }
 
-/// White-box tests (W4-14c): the persist queue, the workers, the owner table and the disk-hit read are crate-internal,
-/// and the public path that queues a write (`get_preview` -> `queue_persist`) is W4-14b's. The C# twins that go through
-/// `GetPreviewAsync` are in `tests/preview_service_disk.rs`; here the persist hand-off is driven directly with
-/// `queue_persist(image, disk_cache_path_for(key), current_epoch())`, exactly what the decode path does after a source
-/// decode.
+/// White-box tests: the persist queue, workers, owner table and disk-hit read are crate-internal. The C# twins that go
+/// through `GetPreviewAsync` are in `tests/preview_service_disk.rs`; here the persist hand-off is driven directly with
+/// `queue_persist(image, disk_cache_path_for(key), current_epoch())`.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1107,7 +1099,7 @@ mod tests {
 
     // ---- identity ---------------------------------------------------------------------------------------------------
 
-    // Rust-only: the exact identity text of a standard key and of a RAW-preview key (D-06; the golden pins the hashes).
+    // Rust-only: the exact identity text of a standard key and of a RAW-preview key (the golden pins the hashes).
     #[test]
     fn disk_cache_identity_text_examples() {
         let standard = key("A.jpg");
@@ -1172,7 +1164,7 @@ mod tests {
 
     // ---- disabled disk cache ----------------------------------------------------------------------------------------
 
-    // Rust-only (semantics 2): disabled = no path (no hashing), no probe, no startup cleanup, workers still started.
+    // Rust-only: disabled = no path (no hashing), no probe, no startup cleanup, workers still started.
     #[test]
     fn disabled_disk_cache_has_no_path_and_no_startup_cleanup() {
         let fx = Fixture::with(
@@ -1288,7 +1280,7 @@ mod tests {
         assert!(fx.owners().is_empty());
     }
 
-    // Rust-only (ST-IMAGING-INV M1 / G26): a persist worker of an old epoch that is still encoding while Clear Cache and a
+    // Rust-only: a persist worker of an old epoch that is still encoding while Clear Cache and a
     // newer worker (same path) run must not rename its stale payload over the newer worker's file. (No C# twin: C# has
     // the same ordering; this is a Different row.)
     #[test]
@@ -1336,7 +1328,7 @@ mod tests {
         assert!(fx.owners().is_empty());
     }
 
-    // Rust-only (ST-IMAGING-INV M1 / G26, T9 review 2026-11-03): the commit gate's second condition. A writer whose epoch is
+    // Rust-only: the commit gate's second condition. A writer whose epoch is
     // still current but that finds a NEWER claim on the same path (owner epoch > its epoch) publishes nothing and leaves
     // no temp file. Pins the `owner_epoch > request.epoch` arm on its own (the sibling test above reaches the epoch arm).
     #[test]
@@ -1520,7 +1512,7 @@ mod tests {
     }
 
     // C#: PreviewImageServiceFaultTests.BrokenEntry_IsAMiss (the read half: every broken shape is a cache-entry failure
-    // and no hit; the delete + source decode is W4-14b's and is pinned by the decode-path twin)
+    // and no hit; the delete + source decode belongs to the decode path and is pinned by the decode-path twin)
     #[test]
     fn broken_entries_are_cache_entry_failures() {
         let fx = Fixture::new("w414c-broken");
@@ -1572,7 +1564,7 @@ mod tests {
     }
 
     // C#: PreviewImageServiceFaultTests.DamagedExifSegment_PixelsIntact_IsAHit (read half). The C# damages the APP1
-    // segment inside the JPEG payload (WIC, W4-11e); here the entry's own EXIF block is damaged (same length): the pixels
+    // segment inside the JPEG payload (WIC); here the entry's own EXIF block is damaged (same length): the pixels
     // are intact, so the read is a hit with the clean pixels and no EXIF.
     #[test]
     fn damaged_exif_block_pixels_intact_is_a_hit() {
@@ -1625,7 +1617,7 @@ mod tests {
     // ---- persist: Rust-only ------------------------------------------------------------------------------------------
 
     // Rust-only: both workers blocked after their write, 16 more requests fill the queue, 2 more are DROPPED; after the
-    // release exactly 2 + 16 = 18 writes happen (C# `PersistQueueBound_IsPinnedAt18`, R06).
+    // release exactly 2 + 16 = 18 writes happen (C# `PersistQueueBound_IsPinnedAt18`).
     #[test]
     fn persist_queue_drops_requests_beyond_16_while_workers_are_busy() {
         let fx = Fixture::new("w414c-bound");
@@ -1825,7 +1817,7 @@ mod tests {
         assert!(fx.owners().is_empty(), "no claim before the opacity scan");
     }
 
-    // Rust-only (INV-2): a request whose epoch went stale while queued does no I/O and is not logged.
+    // Rust-only: a request whose epoch went stale while queued does no I/O and is not logged.
     #[test]
     fn persist_one_with_a_stale_epoch_does_nothing() {
         let fx = Fixture::new("w414c-stale-queued");
@@ -1845,7 +1837,7 @@ mod tests {
         assert_eq!(fx.payload.encodes.load(Ordering::SeqCst), 0);
     }
 
-    // Rust-only (INV-2): `queue_persist` with an epoch that is no longer current queues nothing.
+    // Rust-only: `queue_persist` with an epoch that is no longer current queues nothing.
     #[test]
     fn queue_persist_with_a_stale_epoch_queues_nothing() {
         let fx = Fixture::new("w414c-queue-stale");
@@ -1884,7 +1876,7 @@ mod tests {
         assert!(!fx.path("stale.jpg").exists());
     }
 
-    // Rust-only: white-box on claim / release / delete-stale (C1 fix): the entry keeps the NEWEST epoch while an older
+    // Rust-only: white-box on claim / release / delete-stale: the entry keeps the NEWEST epoch while an older
     // writer is in flight, so the older one's stale cleanup keeps the newer file; once alone it deletes.
     #[test]
     fn release_keeps_the_newest_epoch_while_an_older_writer_is_in_flight() {
@@ -1957,7 +1949,7 @@ mod tests {
         assert!(fx.owners().is_empty());
     }
 
-    // Rust-only (C-05): Clear Disk bumps the epoch only: the RAM cache, the original dimensions and the CacheCleared
+    // Rust-only: Clear Disk bumps the epoch only: the RAM cache, the original dimensions and the CacheCleared
     // subscribers are untouched.
     #[test]
     fn clear_disk_does_not_touch_the_ram_cache_or_raise_cache_cleared() {
@@ -1976,7 +1968,7 @@ mod tests {
         assert!(fx.service.try_get_cached_preview(&k).is_some());
         assert_eq!(fx.service.try_get_known_original_dimensions(&k), Some((6000, 4000)));
         assert_eq!(raised.load(Ordering::SeqCst), 0);
-        // The epoch wraps (D3).
+        // The epoch wraps.
         inner.cache_epoch.store(i64::MAX, Ordering::SeqCst);
         fx.service.clear_disk();
         assert_eq!(inner.current_epoch(), i64::MIN);

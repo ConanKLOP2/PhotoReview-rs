@@ -10,12 +10,12 @@
 //! - `ExifOrientationPureTests.ReadFromWic_ThrowingQuery_IsOne_ButOutOfMemoryPropagates`: only the `InvalidCastException`
 //!   assert is ported (as `Err(QueryFailed)` => 1). The OOM assert has no twin: Rust aborts on allocation failure.
 //!   The `ArgumentNullException` assert has no twin: Rust has no null closure.
-//! - `ExifOrientationPureTests.WicDecode_OrientationAndExifSummary_EqualTheWpfMetadataRead`: needs the WIC decoder (W4-11c/d).
-//! - `ExifOrientationTests.Apply_OrientationOutsideTwoToEight_ReturnsTheSameFrozenInstanceUntouched`: W4-16a
+//! - `ExifOrientationPureTests.WicDecode_OrientationAndExifSummary_EqualTheWpfMetadataRead`: needs the WIC decoder.
+//! - `ExifOrientationTests.Apply_OrientationOutsideTwoToEight_ReturnsTheSameFrozenInstanceUntouched`:
 //!   (`apply_orientation` returns the source); frozen-ness has no twin.
 //! - `PixelOpsOrientationTests.ApplyOrientation_ThenInverse_IsIdentity_Property` and
-//!   `ApplyOrientation_ComposesLikeTheDihedralGroup_Property`: W4-16a.
-//! - `OrientationTests.ImageInfoDimensionSwap`: W4-01b (`ImageInfo`).
+//!   `ApplyOrientation_ComposesLikeTheDihedralGroup_Property`: covered by the pixels tests.
+//! - `OrientationTests.ImageInfoDimensionSwap`: covered by the `ImageInfo` tests.
 
 use pr_imaging::orientation::{
     EXIF_ORIENTATION_QUERY, OrientationTransform, QueryFailed, WINDOWS_ORIENTATION_QUERY, create_transform,
@@ -112,7 +112,7 @@ fn read_from_wic_exif_tag_first_then_the_windows_policy() {
 }
 
 // C#: ExifOrientationPureTests.ReadFromWic_ArrayValue_UsesTheFirstElement
-// The array rule belongs to W4-04b `as_integer`; here the closure already gives `Ok(Some(5))` (first element of `[5, 2]`),
+// The array rule belongs to `as_integer`; here the closure already gives `Ok(Some(5))` (first element of `[5, 2]`),
 // and the test keeps the C# name so the row stays traceable.
 #[test]
 fn read_from_wic_array_value_uses_the_first_element() {
@@ -143,7 +143,7 @@ fn read_from_wic_the_windows_query_is_only_asked_when_the_exif_tag_is_unusable()
 }
 
 // C#: ExifOrientationTests.Apply_NonSquareImage_PutsEverySourcePixelWhereTheExifOrientationDefinesIt
-// Port: the 3x2 Bgra32 image is replaced by the coordinate arithmetic, which is what `apply_orientation` (W4-16a) moves pixels by.
+// Port: the 3x2 Bgra32 image is replaced by the coordinate arithmetic, which is what `apply_orientation` moves pixels by.
 // Every source pixel must land where the EXIF definition puts it, and the output size must be swapped for 5..=8.
 #[test]
 fn apply_non_square_image_puts_every_source_pixel_where_the_exif_orientation_defines_it() {
@@ -190,7 +190,7 @@ fn create_transform_orientation_outside_one_to_eight_is_the_identity() {
 }
 
 // C#: PixelOpsOrientationTests.ApplyOrientation_MovesKnownPixel
-// Port against `map_pixel` (W4-16a ports the same rows against the buffer loop). Source 3x2, row = (orientation, srcX, srcY, dstX, dstY).
+// Port against `map_pixel` (`pixels.rs` ports the same rows against the buffer loop). Source 3x2, row = (orientation, srcX, srcY, dstX, dstY).
 #[test]
 fn apply_orientation_moves_known_pixel() {
     let rows: [(i32, u32, u32, u32, u32); 7] = [
@@ -263,8 +263,8 @@ fn golden_orientation_values_match_csharp() {
 }
 
 // Golden: tests/golden/orientation-read-wic.json (oracle-cs orientation-read-wic)
-// The oracle goes through the real C# `AsInteger`. The Rust closure receives the already-reduced integer (contract
-// semantics note 4), so the case's managed type is mapped to the `as_integer` result here: byte/short/ushort/int/uint
+// The oracle goes through the real C# `AsInteger`. The Rust closure receives the already-reduced integer,
+// so the case's managed type is mapped to the `as_integer` result here: byte/short/ushort/int/uint
 // give the value, `ushort[]` its first element (`None` when empty), `string` and `long` are not integers (`None`),
 // `null` is absent, and `throw` is `Err(QueryFailed)`.
 #[test]

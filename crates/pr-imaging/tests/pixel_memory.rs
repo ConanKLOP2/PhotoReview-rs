@@ -1,7 +1,6 @@
-//! Tests for `pr_imaging::pixel_memory` (W4-16b). Ports of C# `PixelBufferLifetimeTests` (live count and finalizer),
+//! Tests for `pr_imaging::pixel_memory`. Ports of C# `PixelBufferLifetimeTests` (live count and finalizer),
 //! the alignment line of `PixelBufferTests.Allocate_ReportsGeometryAndLayout`, the `PixelBufferImageCodecTests` codec
 //! part, and the goldens `native-memory`, `readonly-memory-stream` and `pixel-codec` (C# baseline d92d6aae).
-//! Contract: `contracts/W4-16b.md`.
 //!
 //! The live count is process-wide and the test harness runs tests on several threads: every test that allocates holds
 //! [`guard`], so counts read as deltas are exact. Helpers never take the guard (no re-entrant locking).
@@ -706,7 +705,7 @@ fn disposed_messages_match_dotnet_text() {
     }
 }
 
-// Rust-only: contract note 2, the block is zero-initialised (readers hold `&[u8]` over it).
+// Rust-only: the block is zero-initialised (readers hold `&[u8]` over it).
 #[test]
 fn allocated_block_is_zeroed() {
     let _guard = guard();
@@ -719,7 +718,7 @@ fn allocated_block_is_zeroed() {
     assert!(bytes.iter().all(|&b| b == 0));
 }
 
-// Rust-only: kills the `alloc_zeroed` -> `alloc` mutant. Small blocks come back from the allocator's free lists, so
+// Rust-only: the block is zeroed. Small blocks come back from the allocator's free lists, so
 // a dirtied-and-freed block is reused with its old bytes unless the allocation zeroes it.
 #[test]
 fn reused_small_block_is_zeroed() {
@@ -741,7 +740,7 @@ fn reused_small_block_is_zeroed() {
 }
 
 // Accepted difference from C#: after `Dispose`, .NET `SafeHandle` keeps `IsInvalid == false` and a non-zero
-// `DangerousGetHandle()` (the dangling value). Contract note 7 pins the safer Rust behaviour: a released block reads
+// `DangerousGetHandle()` (the dangling value). Rust pins the safer behaviour: a released block reads
 // as invalid with a null pointer, so no consumer can be handed a dangling address. `byte_count` is kept, as in C#.
 #[test]
 fn after_dispose_block_is_invalid_with_null_pointer_by_contract() {

@@ -1,18 +1,8 @@
-//! Port of `PhotoReview.Imaging/Caching/PreviewImageService.cs` (C# baseline d92d6aae, 924 lines; PARITY I-04, I-07,
-//! I-08, I-16, INV-1, INV-2). Contracts: `contracts/W4-14a.md` (this file: state, policy, keys, RAM cache, epoch),
-//! `W4-14b.md` (`handle.rs`, `decode.rs`: in-flight de-duplication, viewer slots, decode, original decode),
-//! `W4-14c.md` (`disk.rs`: disk-cache path, persist workers, startup cleanup, clear disk).
-//!
-//! Owns preview decode, the byte-bounded RAM cache, in-flight decode de-duplication and the cache invalidation epoch
-//! (INV-2). The current loading mode and the target decode box are supplied by the caller (UI/settings state).
-//!
-//! Concurrency (docs/adr/R0003): no async runtime. The C# `Task`-returning entry points return a
-//! [`handle::PreviewHandle`] at once (a cache hit or an immediate failure is `Ready`); the work runs on a thread started
-//! by the [`DecodeThreadSpawner`] (C# `Task.Run` / `TaskCreationOptions.LongRunning`) and the caller blocks in
-//! `PreviewHandle::wait`. Joining an in-flight decode is decided synchronously, like the C# `GetOrAdd`.
-//!
-//! The service is a handle over shared state (`ServiceInner`): worker threads hold an `Arc` of it. Dropping the
-//! [`PreviewImageService`] completes the persist queue (the workers drain it and exit) without waiting.
+//! Port of `PhotoReview.Imaging/Caching/PreviewImageService.cs`: state, policy, keys, RAM cache and the cache
+//! invalidation epoch (INV-2); `handle.rs` / `decode.rs` hold in-flight de-duplication and decoding, `disk.rs` the disk cache.
+//! No async runtime: entry points return a [`handle::PreviewHandle`] at once and the work runs on a thread from the
+//! [`DecodeThreadSpawner`]; the caller blocks in `PreviewHandle::wait`. Dropping the [`PreviewImageService`] completes
+//! the persist queue (the workers drain it and exit) without waiting.
 
 pub mod decode;
 pub mod deps;
@@ -56,11 +46,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 // ---- Constants (C# values; tests pin them) ----------------------------------------------------------------------
 
-/// C# `DefaultOriginalDimensionsCapacity`: entry cap of the original-dimensions cache (IMG-02).
+/// C# `DefaultOriginalDimensionsCapacity`: entry cap of the original-dimensions cache.
 pub const DEFAULT_ORIGINAL_DIMENSIONS_CAPACITY: i32 = 200_000;
 /// C# constructor default `capacityBytes` (16 GiB) before the RAM clamp.
 pub const DEFAULT_CAPACITY_BYTES: i64 = 16 * 1024 * 1024 * 1024;
-/// C# constructor default `diskCacheCapacityBytes` (4 GiB; PARITY S-15: not the persisted setting).
+/// C# constructor default `diskCacheCapacityBytes` (4 GiB: not the persisted setting).
 pub const DEFAULT_DISK_CACHE_CAPACITY_BYTES: i64 = 4 * 1024 * 1024 * 1024;
 /// C# `ViewerDecodeSlots`: concurrent viewer decodes (the current image plus one spare).
 pub const VIEWER_DECODE_SLOTS: i32 = 2;
@@ -108,7 +98,7 @@ impl SourceChangePhase {
     }
 }
 
-/// Why a request failed. One variant per C# exception path a caller distinguishes (R0003: never collapse them).
+/// Why a request failed. One variant per C# exception path a caller distinguishes (never collapse them).
 /// `Display` is the C# `Exception.Message` (English, for logs); UI text comes from [`Self::catalog_key`] or the inner
 /// error.
 #[derive(Debug, Clone)]
@@ -142,7 +132,7 @@ pub enum PreviewError {
     RawFullDecodeKey,
     /// A worker thread could not be started (no C# twin: `Task.Run` cannot fail this way).
     Spawn(Arc<io::Error>),
-    /// The work panicked (R0003: a worker reports a panic as an error; C# a faulted task). The text of the panic.
+    /// The work panicked (a worker reports a panic as an error; C# a faulted task). The text of the panic.
     Panicked(String),
 }
 
@@ -238,7 +228,7 @@ impl std::error::Error for PreviewError {
 #[derive(Debug)]
 pub enum PreviewServiceBuildError {
     /// Neither `decoder` nor `decoder_factory` was given. C# then builds `new WicDirectDecoder(codec, reader)`; that type
-    /// lives in `pr_platform_win` (W4-11c), so the composition root passes it explicitly (see the contract).
+    /// lives in `pr_platform_win`, so the composition root passes it explicitly.
     NoDecoder,
     /// `original_dimensions_capacity <= 0` (C# `BoundedLruCache` constructor, parameter `capacity`).
     OriginalDimensionsCapacity(i32),
@@ -323,13 +313,13 @@ pub struct PreviewServiceConfig {
     pub is_original_loading_mode: BoolSource,
     /// C# `targetDecodeBox` (required); for the width-only overload use [`PreviewServiceConfig::width_only`].
     pub target_decode_box: DecodeBoxSource,
-    /// C# `platformCodec` (required, WP-04/WP-06): pixels <-> the platform image the presenter shows.
+    /// C# `platformCodec` (required): pixels <-> the platform image the presenter shows.
     pub platform_codec: Arc<dyn PlatformImageCodec>,
-    /// The JPEG payload codec of the `.pv4` entries (C# static `WicImageEncoder` / `WicCacheImageReader`, W4-11e).
+    /// The JPEG payload codec of the `.pv4` entries (C# static `WicImageEncoder` / `WicCacheImageReader`).
     pub payload_codec: Arc<dyn PreviewPayloadCodec>,
     /// C# `capacityBytes` (default [`DEFAULT_CAPACITY_BYTES`]); clamped by [`resolve_capacity`].
     pub capacity_bytes: i64,
-    /// C# `diskCacheDirectory`; `None` = `AppPaths::from_environment().preview_cache_dir` (R0002: the Rust app's own
+    /// C# `diskCacheDirectory`; `None` = `AppPaths::from_environment().preview_cache_dir` (the Rust app's own
     /// `%LOCALAPPDATA%\PhotoReviewRs\cache`, never the C# app's `PhotoReview\cache`).
     pub disk_cache_directory: Option<PathBuf>,
     /// C# `diskCacheCapacityBytes` (default [`DEFAULT_DISK_CACHE_CAPACITY_BYTES`]); `<= 0` turns the disk cache off.
@@ -443,7 +433,7 @@ pub type LoadKey = (ImageCacheKey, i64);
 /// Shared state (the C# instance fields). The types of the in-flight/gate and disk-cache fields live in `handle.rs` /
 /// `disk.rs`.
 pub(crate) struct ServiceInner {
-    // ---- configuration (W4-14a) ----
+    // ---- configuration ----
     pub(crate) metrics: Arc<ReviewMetrics>,
     pub(crate) is_original_loading_mode: BoolSource,
     pub(crate) target_decode_box: DecodeBoxSource,
@@ -460,7 +450,7 @@ pub(crate) struct ServiceInner {
     pub(crate) before_disk_read_for_tests: Option<TestHook>,
     /// Effective (post-clamp) RAM budget, C# `CapacityBytes`.
     pub(crate) capacity_bytes: i64,
-    // ---- decoders (W4-14a builds, W4-14b uses) ----
+    // ---- decoders ----
     /// C# `_decoder`: `decoder` or `decoder_factory.create(current_backend())` (called once at construction).
     pub(crate) decoder: Arc<dyn ImageDecoder>,
     pub(crate) decoder_factory: Option<Arc<dyn ImageDecoderFactory>>,
@@ -468,7 +458,7 @@ pub(crate) struct ServiceInner {
     pub(crate) decoders_by_backend: Mutex<HashMap<DecoderBackend, Arc<dyn ImageDecoder>>>,
     pub(crate) raw_full_decoder: Option<Arc<dyn ImageDecoder>>,
     pub(crate) is_raw_full_decode_enabled: BoolSource,
-    // ---- RAM cache and epoch (W4-14a; INV-2) ----
+    // ---- RAM cache and epoch (INV-2) ----
     /// C# `_cache`: size of an entry = `estimated_bytes()`.
     pub(crate) cache: BoundedLruCache<ImageCacheKey, PreviewImage>,
     /// C# `_originalDimensions` (entry-count LRU: each entry has size 1).
@@ -476,30 +466,30 @@ pub(crate) struct ServiceInner {
     /// C# `_cacheLifecycleGate`: makes "epoch still current -> set" atomic against "bump -> clear" and holds
     /// `evict_cached_path`'s removal + callback. Never held across a decode or file I/O.
     pub(crate) lifecycle_gate: Mutex<()>,
-    /// C# `long _cacheEpoch` (D3: `AtomicI64`, wrapping increments, written only under `lifecycle_gate`).
+    /// C# `long _cacheEpoch` (`AtomicI64`, wrapping increments, written only under `lifecycle_gate`).
     pub(crate) cache_epoch: AtomicI64,
     /// C# `CacheCleared` subscribers, in subscription order.
     pub(crate) cache_cleared: Mutex<Vec<(u64, CacheClearedListener)>>,
     pub(crate) next_listener_id: AtomicU64,
-    // ---- in-flight and viewer/original gates (W4-14b) ----
+    // ---- in-flight and viewer/original gates ----
     /// C# `_previewLoads`.
     pub(crate) in_flight: Mutex<HashMap<LoadKey, Arc<handle::LoadCell>>>,
     /// C# `_viewerSlots` ([`VIEWER_DECODE_SLOTS`] tokens).
     pub(crate) viewer_slots: handle::SlotGate,
     /// C# `_activeViewerDecodes`.
     pub(crate) active_viewer_decodes: AtomicI32,
-    /// C# `_originalDecodeGate` (1 token, R2-F-13); Rust: waiters give up on a hung holder.
+    /// C# `_originalDecodeGate` (1 token); Rust: waiters give up on a hung holder.
     pub(crate) original_gate: handle::HolderGate,
-    // ---- disk cache (W4-14c) ----
+    // ---- disk cache ----
     pub(crate) disk_directory: PathBuf,
-    /// C# `_disableDiskCache` (resolved once, see the contract semantics 3).
+    /// C# `_disableDiskCache` (resolved once).
     pub(crate) disable_disk_cache: bool,
     pub(crate) disk_store: DiskCacheStore,
     pub(crate) persist: disk::PersistState,
 }
 
-/// C# `PreviewImageService` (also C# `IPreloadTarget`; the W4-15 trait impl delegates to the inherent methods, see the
-/// W4-14a contract). `Send + Sync`; every method takes `&self`.
+/// C# `PreviewImageService` (also C# `IPreloadTarget`; the trait impl delegates to the inherent methods).
+/// `Send + Sync`; every method takes `&self`.
 pub struct PreviewImageService {
     pub(crate) inner: Arc<ServiceInner>,
 }
@@ -540,9 +530,9 @@ impl Drop for CacheClearedSubscription {
 impl PreviewImageService {
     /// C# constructor (both overloads). Order (C#): codec/reader/raw decoder/metrics/sources; disk directory (default
     /// see [`PreviewServiceConfig::disk_cache_directory`]); log; the disk store (`*.pv4`, the disk capacity, the log,
-    /// the clock); `disable_disk_cache` (semantics 3); the decoder (`decoder`, else `factory.create(current_backend())`,
+    /// the clock); `disable_disk_cache`; the decoder (`decoder`, else `factory.create(current_backend())`,
     /// else [`PreviewServiceBuildError::NoDecoder`]); the original-dimensions cache; [`resolve_capacity`] with
-    /// `source_bytes_cache.capacity_bytes()`, then ONE `log.info(line)`; the RAM cache; then W4-14c starts the persist
+    /// `source_bytes_cache.capacity_bytes()`, then ONE `log.info(line)`; the RAM cache; then it starts the persist
     /// workers and the startup cleanup (`ServiceInner::start_background`, disk.rs).
     pub fn new(config: PreviewServiceConfig) -> Result<Self, PreviewServiceBuildError> {
         let PreviewServiceConfig {
@@ -579,7 +569,7 @@ impl PreviewImageService {
         let source_reader = source_reader.unwrap_or_else(|| Arc::new(PhysicalSourceReader));
         let is_raw_full_decode_enabled = is_raw_full_decode_enabled.unwrap_or_else(|| Arc::new(|| false));
         let current_backend: BackendSource = current_backend.unwrap_or_else(|| Arc::new(|| DecoderBackend::Wpf));
-        // R0002: the Rust app's own cache directory, never the C# app's `%LOCALAPPDATA%\PhotoReview\cache`.
+        // The Rust app's own cache directory, never the C# app's `%LOCALAPPDATA%\PhotoReview\cache`.
         let disk_directory = disk_cache_directory.unwrap_or_else(|| AppPaths::from_environment().preview_cache_dir);
         let log: Arc<dyn Log> = log.unwrap_or_else(|| Arc::new(NullLog));
         let clock: Arc<dyn Clock> = clock.unwrap_or_else(|| Arc::new(SystemClock));
@@ -592,12 +582,12 @@ impl PreviewImageService {
             Some(clock.clone()),
         )
         .map_err(PreviewServiceBuildError::DiskDirectory)?;
-        // F-IMG-4 / D10: resolved ONCE; the decode and persist paths only read the stored bool.
+        // Resolved ONCE; the decode and persist paths only read the stored bool.
         let diag = diag.unwrap_or_else(DiagOptions::current);
         let disable_disk_cache =
             disable_disk_cache_override.unwrap_or(disk_cache_capacity_bytes <= 0 || diag.disable_disk_cache);
         // C# `_decoder = decoder ?? (factory?.Create(currentBackend()) ?? new WicDirectDecoder(..))`: the WIC default
-        // lives in the composition root (P-22: this crate is OS-free).
+        // lives in the composition root (this crate is OS-free).
         let decoder: Arc<dyn ImageDecoder> = match (decoder, &decoder_factory) {
             (Some(decoder), _) => decoder,
             (None, Some(factory)) => factory.create(current_backend()),
@@ -605,7 +595,7 @@ impl PreviewImageService {
         };
         let original_dimensions = BoundedLruCache::new(i64::from(original_dimensions_capacity), |_| 1)
             .map_err(|_| PreviewServiceBuildError::OriginalDimensionsCapacity(original_dimensions_capacity))?;
-        // IMG-11: clamp to the user's share of physical RAM (or half of it without a percent), log what is in effect.
+        // Clamp to the user's share of physical RAM (or half of it without a percent), log what is in effect.
         let (capacity, budget_line) = resolve_capacity(
             capacity_bytes,
             cache_ram_percent,
@@ -653,7 +643,7 @@ impl PreviewImageService {
             disk_store,
             persist: disk::PersistState::new(),
         });
-        // W4-14c: the persist workers and the startup cleanup.
+        // The persist workers and the startup cleanup.
         if let Err(error) = inner.start_background() {
             // Workers that did start drain the (empty) queue and exit instead of holding the state forever.
             inner.persist.complete();
@@ -704,7 +694,7 @@ impl PreviewImageService {
         self.get_current_cache_key_for_box(path, target_box)
     }
 
-    /// C# `GetCurrentCacheKey(string path, DecodeBox targetBox)` (P-1 startup): reads the loading mode ONCE; Original =>
+    /// C# `GetCurrentCacheKey(string path, DecodeBox targetBox)`: reads the loading mode ONCE; Original =>
     /// box `UNBOUNDED` and `is_original = true` (the given box is ignored); options: orientation applied, the CURRENT
     /// backend (one call), source kind [`source_kind_for`]`(path)`. One stat through the file system.
     pub fn get_current_cache_key_for_box(
@@ -747,7 +737,7 @@ impl PreviewImageService {
     /// current key; ANY key failure (missing file, bad path) is a quiet miss (`None`), like the C# `catch (IOException)`
     /// / `catch (UnauthorizedAccessException)`. A hit makes the entry most recently used.
     pub fn try_get_cached_preview_path(&self, path: &str) -> Option<PreviewImage> {
-        // DIVERGENCE (contract open question 3): every `CacheKeyError` is a miss, including the ones C# lets escape as
+        // DIVERGENCE: every `CacheKeyError` is a miss, including the ones C# lets escape as
         // `ArgumentException`: a blank path (empty or only spaces) and a path with a NUL or another character
         // `Path.GetFullPath` / `new FileInfo` rejects (`CacheKeyError::InvalidPath(PathError::Argument)`).
         let key = self.get_current_cache_key(path).ok()?;
@@ -774,7 +764,7 @@ impl PreviewImageService {
     /// full path + `ToUpperInvariant`; a bad path is `Err(InvalidPath)` BEFORE anything is evicted), evicts the
     /// source-bytes cache for `path` (as given; an error is `Err(SourceBytes)` and stops here, like the C# exception),
     /// then under the lifecycle gate removes every RAM and original-dimensions entry whose key path equals the normalized path (ORDINAL) and
-    /// calls `also_invalidate(normalized)`. NO epoch bump (R2-F-02). `also_invalidate` runs under a non-reentrant
+    /// calls `also_invalidate(normalized)`. NO epoch bump. `also_invalidate` runs under a non-reentrant
     /// mutex: it must not call back into this service.
     pub fn evict_cached_path(&self, path: &str, also_invalidate: Option<&dyn Fn(&str)>) -> Result<(), PreviewError> {
         // Trap 1: the key's own normalization (full path + ToUpperInvariant), never a local `to_uppercase`.
@@ -783,7 +773,7 @@ impl PreviewImageService {
         if let Some(source_bytes) = &self.inner.source_bytes_cache {
             source_bytes.evict(Path::new(path)).map_err(PreviewError::SourceBytes)?;
         }
-        // No epoch bump (R2-F-02): bumping would also drop every OTHER path's in-flight decode.
+        // No epoch bump: bumping would also drop every OTHER path's in-flight decode.
         let _gate = lock(&self.inner.lifecycle_gate);
         self.inner.cache.remove_where(|key| key.path() == normalized);
         self.inner
@@ -795,7 +785,7 @@ impl PreviewImageService {
         Ok(())
     }
 
-    /// C# `CacheCleared += handler` (WP-21, INV-2): `listener` runs on the thread that called [`Self::clear_cache`],
+    /// C# `CacheCleared += handler` (INV-2): `listener` runs on the thread that called [`Self::clear_cache`],
     /// after the RAM cache and the original dimensions were cleared, outside every service lock.
     pub fn subscribe_cache_cleared(&self, listener: CacheClearedListener) -> CacheClearedSubscription {
         let id = self.inner.next_listener_id.fetch_add(1, Ordering::SeqCst);
@@ -815,7 +805,7 @@ impl PreviewImageService {
             self.inner.cache.clear();
         }
         self.inner.original_dimensions.clear();
-        // Snapshot, then call with no lock held: a listener may clear again or unsubscribe (R0003).
+        // Snapshot, then call with no lock held: a listener may clear again or unsubscribe.
         let listeners: Vec<CacheClearedListener> = lock(&self.inner.cache_cleared)
             .iter()
             .map(|(_, listener)| listener.clone())
@@ -891,7 +881,7 @@ pub fn source_kind_for(path: &str) -> u8 {
 }
 
 /// C# internal static `ResolveCapacity(requestedBytes, ramPercent, physicalBytes, sourceBytesCapacity, out logLine,
-/// preloadWindow)`: the effective preview-cache capacity and the start-up "Memory budgets" line (IMG-11, R2-A-06, Q-R31).
+/// preloadWindow)`: the effective preview-cache capacity and the start-up "Memory budgets" line.
 /// Text, integer division by MiB and the branch order are byte-identical to C# (golden `preview-budget-line`):
 ///
 /// * percent given AND `physical_bytes > 0`: `percent = clamp_cache_percent(requested, physical, window)`,
@@ -923,7 +913,7 @@ pub fn resolve_capacity(
     if let Some(requested_percent) = ram_percent
         && physical_bytes > 0
     {
-        // Q-R31: the percent floor follows the configured preload window.
+        // The percent floor follows the configured preload window.
         let window = preload_window.unwrap_or(PreloadWindow::DEFAULT);
         let percent = ram_budget::clamp_cache_percent(requested_percent, physical_bytes, window);
         // Cannot fail (physical > 0); an impossible error takes the byte branch instead of panicking.
@@ -964,7 +954,7 @@ pub fn resolve_capacity(
     (clamped, line)
 }
 
-/// White-box tests (W4-14a): the epoch (INV-2) and the in-flight table are `pub(crate)`, so integration tests cannot
+/// White-box tests: the epoch (INV-2) and the in-flight table are `pub(crate)`, so integration tests cannot
 /// reach them. The public-API twins live in `tests/preview_service_state.rs`.
 #[cfg(test)]
 mod white_box_tests {
@@ -1070,7 +1060,7 @@ mod white_box_tests {
         Arc::new(image)
     }
 
-    // Regression (CI239): an earlier decode publishes/removes its registration after this caller's
+    // Regression : an earlier decode publishes/removes its registration after this caller's
     // optimistic RAM miss but before it acquires the in-flight lock.
     #[test]
     fn completed_preview_between_ram_miss_and_registration_is_reused() {
@@ -1119,7 +1109,7 @@ mod white_box_tests {
         assert_eq!(service.cache_count(), 1);
     }
 
-    // Rust-only: INV-2 (R2-F-02), evicting one path never bumps the epoch, so no other path's in-flight decode is dropped.
+    // Rust-only: INV-2, evicting one path never bumps the epoch, so no other path's in-flight decode is dropped.
     #[test]
     fn evict_cached_path_does_not_bump_the_epoch() {
         let root = TempRoot::new("preview-white-box-evict-epoch");
@@ -1333,7 +1323,7 @@ mod white_box_tests {
     }
 
     // INV-2 with a local image: publish under the current epoch stores, every clear bumps by one and empties the cache,
-    // an old epoch is refused, and the epoch wraps at `i64::MAX` (D3).
+    // an old epoch is refused, and the epoch wraps at `i64::MAX`.
     #[test]
     fn publish_if_current_and_clear_cache_follow_the_epoch() {
         let root = TempRoot::new("preview-white-box-epoch-fake");
@@ -1366,7 +1356,7 @@ mod white_box_tests {
         assert_eq!(service.cache_count(), 0);
     }
 
-    // C# `ActiveViewerDecodes` reads the counter W4-14b maintains.
+    // C# `ActiveViewerDecodes` reads the counter the decode path maintains.
     #[test]
     fn active_viewer_decodes_reads_the_counter() {
         let root = TempRoot::new("preview-white-box-active");
@@ -1499,12 +1489,12 @@ mod white_box_tests {
     }
 }
 
-// ---- PreloadTarget adapter (W4-14d; contract semantics 13 of W4-14a) ------------------------------------------------
+// ---- PreloadTarget adapter ------------------------------------------------
 
 /// C# `IPreloadTarget` implemented by `PreviewImageService`: an ADAPTER over the inherent methods, not a pure
 /// delegation (the trait is blocking and maps errors by kind, see `preview_error_to_decode_error`). Where a trait
 /// method and an inherent method share a name the call is written `PreviewImageService::name(self, ..)`, so the
-/// inherent (W4-14a/b/c) body is always the one called.
+/// inherent body is always the one called.
 impl PreloadTarget for PreviewImageService {
     /// C# `TryGetCachedPreview(string path)`: `try_get_cached_preview_path(path).is_some()`.
     fn try_get_cached_preview_for_path(&self, path: &str) -> bool {
@@ -1559,7 +1549,7 @@ impl PreloadTarget for PreviewImageService {
         PreviewImageService::cached_preview_bytes(self, key)
     }
 
-    /// C# `HasDiskCachedPreview(key)` (W4-14c).
+    /// C# `HasDiskCachedPreview(key)`.
     fn has_disk_cached_preview(&self, key: &ImageCacheKey) -> bool {
         PreviewImageService::has_disk_cached_preview(self, key)
     }
@@ -1654,7 +1644,7 @@ fn rebuild_decode_error_kind(error: &DecodeError) -> DecodeError {
 }
 
 /// Maps the service's [`PreviewError`] to the blocking trait's [`DecodeError`] by kind, so the scheduler's catch arms
-/// (W4-15b: `Busy`, `Canceled`, `MissingCodec`, `Io`, anything else) still match (semantics 13 of W4-14a):
+/// (`Busy`, `Canceled`, `MissingCodec`, `Io`, anything else) still match:
 /// `is_canceled()` -> `Canceled`; `is_busy()` -> `Busy` (same message); `Decode(d)` -> the same variant and message;
 /// every other `is_io_exception()` error -> `Io` with the `Display` text; `RawFullDecodeKey` -> `InvalidOperation`;
 /// argument errors -> `InvalidArgument`; `DiskEntry(OutOfMemory)` -> `OutOfMemory`; the rest -> `Other` (their message).

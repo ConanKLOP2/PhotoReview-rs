@@ -5,7 +5,7 @@
 //! * [`is_raw_extension`]: the 8 supported RAW extensions (`NRW` and `PEF` are deliberately NOT accepted).
 //! * [`RawContainerInfo`]: what a container reader returns (sensor size, orientation, previews, EXIF blocks).
 //! * [`limits`]: hostile-input caps shared by all readers (values are part of the hardening tests).
-//! * `EmbeddedPreview`, `ExifBlock` and the header error type live in [`crate::contracts`] (D45); `is_io_failure` is
+//! * `EmbeddedPreview`, `ExifBlock` and the header error type live in [`crate::contracts`]; `is_io_failure` is
 //!   `RawHeaderError::is_io_failure` there.
 //!
 //! No unsafe, no I/O, no Windows dependency. All sizes keep the C# `int`/`long` width (`i32`/`i64`).

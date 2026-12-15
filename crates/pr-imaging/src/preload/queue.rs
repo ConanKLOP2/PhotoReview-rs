@@ -1,11 +1,8 @@
-//! The queue/priority half of C# `PreloadScheduler.RunPreloadSchedulerAsync` (C# baseline d92d6aae, lines 475-688):
-//! the order pass (rebuilt when the navigation, the direction/lead or the size calibration changed) and the per-candidate
-//! decision (window on the caller's thread, memory headroom, whole-folder fill limit, already queued, key lookup,
-//! already cached, busy back-off). Contract: `contracts/W4-15a.md`.
+//! The queue/priority half of C# `PreloadScheduler.RunPreloadSchedulerAsync`: the order pass and the per-candidate
+//! decision (window, headroom, fill limit, already queued, key lookup, already cached, busy back-off).
 //!
-//! [`RunQueue`] is one run's state. It is single-threaded (`&mut self`) and `Send`: the run loop of W4-15b drives it,
-//! first on the caller's thread and then on the run's own thread. It never waits, never starts a worker and never
-//! touches the scheduler's locks; the shell (W4-15b) owns workers, the running set, wake-ups, cancellation and exit.
+//! [`RunQueue`] is one run's single-threaded (`&mut self`), `Send` state. It never waits, starts a worker or touches the
+//! scheduler's locks; the scheduler shell owns workers, the running set, wake-ups, cancellation and exit.
 
 use std::collections::HashSet;
 use std::error::Error;
@@ -90,7 +87,7 @@ pub enum QueueStep {
     /// The lifetime token was cancelled (C# `ThrowIfCancellationRequested` right after `MoveNext`): the run drains and
     /// ends. The candidate is consumed.
     Canceled,
-    /// C# perf(Q-R26) `ForceYielding`: on the caller's thread and the candidate is outside the preload window. The
+    /// C# `ForceYielding`: on the caller's thread and the candidate is outside the preload window. The
     /// candidate is KEPT; the shell moves the run off the caller's thread and calls `next(ctx, false, ..)`, which
     /// resumes with this same candidate at the headroom check (no second cancellation check, as in C#).
     LeaveCallerThread,
@@ -156,7 +153,7 @@ pub struct RunQueue {
     seen_whole_folder: bool,
     estimate_cache: FolderEstimateCache,
     order_center: i32,
-    /// The current order (C# lazy `IEnumerator<int>`; `None` before the first build). `build_preload_order` (W4-05b)
+    /// The current order (C# lazy `IEnumerator<int>`; `None` before the first build). `build_preload_order`
     /// returns an eager `Vec<i32>`.
     order: Option<std::vec::IntoIter<i32>>,
     /// The candidate held back by [`QueueStep::LeaveCallerThread`].
@@ -311,7 +308,7 @@ impl RunQueue {
             if cancel.is_canceled() {
                 return Ok(QueueStep::Canceled);
             }
-            // 3. perf(Q-R26): only the window is examined on the caller's thread.
+            // 3. Only the window is examined on the caller's thread.
             if on_caller_thread && !in_preload_window(index, self.order_center, self.seen_shape, window) {
                 self.pending = Some(index);
                 return Ok(QueueStep::LeaveCallerThread);
@@ -421,7 +418,7 @@ impl RunQueue {
     }
 
     /// The version the current order was built for (C# `seenVersion`, `-1` before the first build): the shell's exit
-    /// check compares it with the live priority version (RV-I12).
+    /// check compares it with the live priority version.
     pub fn seen_version(&self) -> i64 {
         self.seen_version
     }
@@ -442,7 +439,7 @@ impl RunQueue {
     }
 
     /// C# line 644: `(sizes.mean_bytes(seen_box).is_some()) != seen_calibrated`. The shell takes one more pass instead
-    /// of exiting when this is true, the run is not paused and nothing is running (Q-R17).
+    /// of exiting when this is true, the run is not paused and nothing is running.
     pub fn calibration_changed(&self, sizes: &PreviewSizeSampler) -> bool {
         sizes.mean_bytes(self.seen_box).is_some() != self.seen_calibrated
     }

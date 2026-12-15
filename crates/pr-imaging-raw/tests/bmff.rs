@@ -1,4 +1,4 @@
-//! Tests for W5-10a (`bmff.rs`): `BmffBoxNavigator` (C# baseline d92d6aae, `src/PhotoReview.Imaging.Raw/Bmff/BmffBoxNavigator.cs`).
+//! Tests for `bmff.rs`: `BmffBoxNavigator` (C# baseline d92d6aae, `src/PhotoReview.Imaging.Raw/Bmff/BmffBoxNavigator.cs`).
 //! Each ported test carries `// C#: <Class>.<Method>` naming its C# twin. Golden: `tests/golden/bmff-navigator.json` (127 cases,
 //! inputs in `tests/golden-inputs/bmff-navigator.json`), plus a deterministic fuzz of the walker over the two synthetic seeds.
 //!
@@ -575,7 +575,7 @@ fn bmff_box_new_leaves_uuid_none() {
 }
 
 // No C# twin: source errors propagate unchanged from both functions; `is_io_failure()` tells the two kinds apart
-// (W5-10b relies on it to keep disk errors visible).
+// (the CR3 reader relies on it to keep disk errors visible).
 #[test]
 fn source_errors_propagate_and_io_failures_are_distinguishable() {
     let file = bx("moov", &bx("free", &[]));
@@ -940,7 +940,7 @@ fn fuzz_bmff_box_navigator_fails_only_cleanly() {
     }
 }
 
-// Kills the `limit - current >= 8` mutant: no header read once the parent payload is exhausted,
+// Pins `limit - current >= 8`: no header read once the parent payload is exhausted,
 // even when a valid sibling box follows the parent in the file.
 #[test]
 fn read_child_boxes_issues_no_read_past_the_parent_payload() {

@@ -1,6 +1,5 @@
-//! Port of the decode-path tests of `PhotoReview.Imaging.Tests` for `PreviewImageService` (C# baseline d92d6aae; PARITY
-//! I-04, I-07, I-10, I-15, I-16, INV-1, INV-2, INV-8), plus the golden check against
-//! `tests/golden/preview-service-sequence.json` (33 sequential scenarios). Contract: `contracts/W4-14b.md`.
+//! Port of the decode-path tests of `PhotoReview.Imaging.Tests` for `PreviewImageService` (C# baseline d92d6aae), plus the
+//! golden check against `tests/golden/preview-service-sequence.json` (33 sequential scenarios).
 //!
 //! Port of `PhotoReview.Imaging/Caching/PreviewImageService.cs` lines 401-662, 749-787, 800-875, 919-923.
 //!
@@ -170,7 +169,7 @@ impl Default for ImageSpec {
     }
 }
 
-/// A decoded image over opaque pixels (persistable by W4-14c).
+/// A decoded image over opaque pixels (persistable).
 struct TestImage {
     spec: ImageSpec,
     downscaled: bool,
@@ -1376,7 +1375,7 @@ fn catalog(language: &str) -> Value {
 }
 
 /// The UI sentences (English, Vietnamese) of `error` with `{path}` filled in (the App's `UserFacingError` port does the
-/// rendering in W8; here the catalog key and the catalog texts are pinned).
+/// rendering in the app; here the catalog key and the catalog texts are pinned).
 fn localized(error: &PreviewError) -> (String, String) {
     let (key, path) = error.catalog_key().expect("a localized error");
     let render = |language: &str| str_of(&catalog(language), key).replace("{path}", path);
@@ -1594,7 +1593,7 @@ fn diag_pre_read_off_reads_nothing_itself() {
     assert!(decoder.calls().pop().expect("one decode").request.bytes.is_none());
 }
 
-/// RAW sources are never pre-read, neither by the source-bytes cache nor by the diagnostic switch (I-10).
+/// RAW sources are never pre-read, neither by the source-bytes cache nor by the diagnostic switch.
 #[test]
 fn raw_source_is_never_pre_read() {
     let root = TempRoot::new("decode-raw-no-preread");
@@ -1864,7 +1863,7 @@ fn standard_original_decode_feeds_the_decode_ewma() {
 // ---- DecodeOriginalTests --------------------------------------------------------------------------------------------
 
 // C#: DecodeOriginalTests.DecodeOriginal_ExifRotated_ReturnsFullSizeAfterOrientation_AndSkipsTheRamCache (fake decoder
-// returning the rotated size; the real-JPEG variant is W4-11c)
+// returning the rotated size; the real-JPEG variant is a native test)
 #[test]
 fn decode_original_exif_rotated_returns_full_size_after_orientation_and_skips_the_ram_cache() {
     let root = TempRoot::new("decode-original-rotated");
@@ -2061,7 +2060,7 @@ fn decode_original_raw_cancellable_decoder_gets_the_token() {
     );
 }
 
-/// An original decode that the source-change check refuses seeds nothing and records no read (INV-1).
+/// An original decode that the source-change check refuses seeds nothing and records no read.
 #[test]
 fn decode_original_source_changed_seeds_nothing() {
     let root = TempRoot::new("decode-original-changed");
@@ -2392,7 +2391,7 @@ fn eviction_forces_fresh_source_read_on_next_request() {
 }
 
 // C#: PreviewImageServiceTests.OriginalDimensionsAreReadFromRealSourceHeader (fake `read_info`; the real-PNG variant is
-// W4-11c)
+// a native test)
 #[test]
 fn original_dimensions_are_read_from_real_source_header() {
     let root = TempRoot::new("decode-pis-header");

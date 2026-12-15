@@ -1,8 +1,7 @@
-//! W4-14b part 2 of 2 (port of `PreviewImageService.cs`, C# baseline d92d6aae): preview requests with in-flight
-//! de-duplication (C# `GetPreviewCoreAsync` / `GetPreviewOnceAsync`), the viewer lane (start delay, 2 viewer slots,
-//! dedicated thread), `DecodeAndCache` (disk hit via W4-14c, source decode, INV-1 verify, epoch-checked publish,
-//! original-dimension seeding, persist hand-off), the full-resolution original decode (1-slot gate, never cached) and
-//! the original-dimension read. Contract: `contracts/W4-14b.md`.
+//! Port of `PreviewImageService.cs`: preview requests with in-flight de-duplication, the viewer lane (start delay,
+//! 2 viewer slots, dedicated thread), `DecodeAndCache` (disk hit, source decode, source verify, epoch-checked
+//! publish, persist hand-off), the full-resolution original decode (1-slot gate, never cached) and the
+//! original-dimension read.
 
 use std::any::Any;
 use std::collections::hash_map::Entry;
@@ -81,11 +80,11 @@ impl PreviewImageService {
         self.get_preview_path(path)
     }
 
-    /// C# `DecodeOriginalAsync(path, sourceKey, token)` (feat(zoom), R2-F-13): full-resolution decode for the zoomed
+    /// C# `DecodeOriginalAsync(path, sourceKey, token)`: full-resolution decode for the zoomed
     /// viewer, NEVER stored in the RAM or disk cache. Sequence: token check (`Ready(Err(Canceled))`); `use_raw =
     /// is_raw_full_decode_request(path)`; `key = create_original_with_kind(source_key, RAW_FULL_DECODE if use_raw else
     /// source_key.source_kind())`; a RAM hit on `key` is returned as is; otherwise ONE [`DecodeThreadKind::Original`]
-    /// thread waits for the 1-slot original gate (cancellable), re-checks the token, decodes (W4-14b semantics 8),
+    /// thread waits for the 1-slot original gate (cancellable), re-checks the token, decodes,
     /// verifies the source (INV-1), seeds the original dimensions under `key`, records the source read
     /// (`include_in_decode_ewma = kind != RAW_FULL_DECODE`) and returns the slot. Not de-duplicated, never retried.
     /// Rust only: a request that waits for a holder past `handle::ORIGINAL_HOLDER_HANG_LIMIT` fails with
@@ -120,7 +119,7 @@ impl PreviewImageService {
         let job = move || {
             PhotoReviewPerf::set_nav_context(perf_nav);
             let result = run_catching(|| {
-                // R2-F-13: one full-resolution decode at a time; a superseded request waits here and is dropped.
+                // One full-resolution decode at a time; a superseded request waits here and is dropped.
                 let _permit = inner.acquire_original_slot(&token)?;
                 // Last point where a superseded request can be dropped.
                 token.check().map_err(|_| PreviewError::Canceled)?;
@@ -180,7 +179,7 @@ pub(crate) struct LoadJob {
     pub(crate) perf_nav: i64,
 }
 
-/// Runs `work`, turning a panic into `Err(Panicked(text))` (R0003: a worker reports a panic as an error).
+/// Runs `work`, turning a panic into `Err(Panicked(text))`.
 fn run_catching(work: impl FnOnce() -> PreviewResult) -> PreviewResult {
     panic::catch_unwind(AssertUnwindSafe(work))
         .unwrap_or_else(|payload| Err(PreviewError::Panicked(panic_text(&*payload))))
@@ -219,7 +218,7 @@ impl ServiceInner {
     /// 1. `token` already cancelled -> `Ready(Err(Canceled))` (C# `ThrowIfCancellationRequested` at the loop top).
     /// 2. RAM hit -> `record_cache_hit`, `Ready(Ok)`.
     /// 3. `epoch = current_epoch()`; under the in-flight lock: fetch `(key, epoch)`, or recheck RAM before inserting
-    ///    a NEW cell (creator). The recheck closes a completed-load registration race (ADR-I-07).
+    ///    a NEW cell (creator). The recheck closes a completed-load registration race.
     ///    Creator -> `record_cache_miss`, then (outside the lock) start the load (`start_load`); a start failure
     ///    completes the cell with `Err(Spawn)` and removes it. Joiner -> `record_inflight_join` (+ perf `JoinStart`).
     /// 4. Return `PreviewHandle::load(cell, Some(retry context))`.
@@ -286,13 +285,13 @@ impl ServiceInner {
                 perf_nav: PhotoReviewPerf::nav_context(),
             };
             if let Err(error) = self.start_load(Arc::clone(&cell), job) {
-                // The job was not run: unregister first, then fail every waiter (semantics 3 order).
+                // The job was not run: unregister first, then fail every waiter.
                 self.remove_in_flight(&load_key, &cell);
                 cell.complete(Err(PreviewError::Spawn(Arc::new(error))));
             }
         } else {
             self.metrics.record_inflight_join();
-            // D04 perf: a joiner records JoinStart/JoinEnd under its own nav.
+            // A joiner records JoinStart/JoinEnd under its own nav.
             let log = PhotoReviewPerf::log();
             if log.is_enabled() {
                 let nav = PhotoReviewPerf::nav_context();
@@ -348,7 +347,7 @@ impl ServiceInner {
                     if job.viewer {
                         inner.run_viewer_load(&job.path, &job.key, job.cache_epoch, job.start_delay, &job.token)
                     } else {
-                        // Q-R29 option C-2: the preload / compare path tags its own source open `Preload`.
+                        // The preload / compare path tags its own source open `Preload`.
                         inner.decode_and_cache(
                             &job.path,
                             &job.key,
@@ -387,8 +386,8 @@ impl ServiceInner {
         self.decode_and_cache(path, key, key.target_box(), cache_epoch, SourceReadPriority::Viewer)
     }
 
-    /// C# `DecodeAndCache` (W4-14b semantics 6, in this order): RAW-full-decode guard; disk path (W4-14c
-    /// `disk_cache_path_for`, `None` when the disk cache is off); disk hit (`try_read_disk_entry`) or source decode;
+    /// C# `DecodeAndCache` (in this order): RAW-full-decode guard; disk path
+    /// `disk_cache_path_for` (`None` when the disk cache is off); disk hit (`try_read_disk_entry`) or source decode;
     /// INV-1 verify; degraded check; epoch-checked publish; original-dimension seeding; persist hand-off
     /// (`queue_persist`, only for a source decode that is not degraded and IS downscaled); `record_source_read` for a
     /// source decode.
@@ -411,7 +410,7 @@ impl ServiceInner {
         let perf_path_id = if perf_on { perf::path_id(path) } else { String::new() };
         let stopwatch = Instant::now();
         let mut source_read = false;
-        // L02: `None` while the disk cache is disabled (the key is then never hashed).
+        // `None` while the disk cache is disabled (the key is then never hashed).
         let cache_path = self.disk_cache_path_for(key);
 
         let image = match &cache_path {
@@ -471,7 +470,7 @@ impl ServiceInner {
         Ok(image)
     }
 
-    /// C# `DecodeFromSource` (semantics 7): optional pre-read (source-bytes cache when it can hold `source_length` and
+    /// C# `DecodeFromSource`: optional pre-read (source-bytes cache when it can hold `source_length` and
     /// the file is not RAW; else the diagnostic pre-read when `diag.pre_read` and not RAW), `record_source_open(path)`,
     /// then `get_decoder(backend).decode(DecodeRequest::with_box(path, target_box)[.with_bytes].with_priority(priority))`
     /// plus the perf `Decode` event.

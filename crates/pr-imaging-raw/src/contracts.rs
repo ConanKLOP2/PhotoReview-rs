@@ -2,10 +2,10 @@
 //! IRawPreviewFallback}.cs` (C# baseline d92d6aae) plus the shared header-error type and the in-memory header source
 //! (`tests/PhotoReview.TestSupport.Windows/Fixtures/InMemoryRawHeaderSource.cs`) that nearly every RAW test uses.
 //!
-//! Shapes only: the container readers (W5-03..10), `PreviewSelector`/`RawExif` (W5-11) and `SourceRawHeaderSource`/
-//! `RawDecoder` (W5-12) plug into these. The C# exception contract of `IRawHeaderSource`/`IRawContainerReader`
+//! Shapes only: the container readers, `PreviewSelector`/`RawExif` and `SourceRawHeaderSource`/
+//! `RawDecoder` plug into these. The C# exception contract of `IRawHeaderSource`/`IRawContainerReader`
 //! ("`InvalidDataException` only, `OperationCanceledException` never wrapped") becomes ONE error enum,
-//! [`RawHeaderError`]; the C# `RawHeaderErrors.IsIoFailure` helper (W5-01a) is a method on it
+//! [`RawHeaderError`]; the C# `RawHeaderErrors.IsIoFailure` helper is a method on it
 //! ([`RawHeaderError::is_io_failure`]) so both units share the type without a cycle.
 
 use std::collections::HashSet;
@@ -18,7 +18,7 @@ use pr_imaging::decoder_traits::DecodeError;
 use crate::formats::{RawContainerInfo, RawFormat, limits};
 
 /// `SourceRawHeaderSource.BlockSize`: header reads are charged to the budget in whole 64 KiB-aligned blocks.
-/// Defined here (not in W5-12) so the in-memory source below needs no dependency on the file-backed one.
+/// Defined here (not in `SourceRawHeaderSource`) so the in-memory source below needs no dependency on the file-backed one.
 pub const RAW_HEADER_BLOCK_SIZE: usize = 64 * 1024;
 
 /// `EmbeddedPreviewKind`. Only JPEG exists; the enum is kept so `kind` checks in `PreviewSelector`/`RawDecoder` port 1:1.
@@ -186,7 +186,7 @@ impl From<Canceled> for RawHeaderError {
 /// `read` takes `&mut self` and returns a slice borrowed from `self`: the borrow checker enforces the C# rule "the returned
 /// span is valid only until the next `Read` on the same source" (a multi-block read is assembled in a shared buffer that
 /// the next multi-block read reuses), so copy the bytes you need to keep. Implementations buffer block-aligned segments
-/// and enforce `RawContainerLimits::MAX_HEADER_BYTES` (W5-01a); all failures are `RawHeaderError::InvalidData`
+/// and enforce `RawContainerLimits::MAX_HEADER_BYTES`; all failures are `RawHeaderError::InvalidData`
 /// (range outside the source, exhausted budget, truncated or unreadable data; an I/O failure is `io`).
 pub trait RawHeaderSource {
     /// Total byte length of the underlying source.
@@ -212,7 +212,7 @@ pub trait RawContainerReader: Send + Sync {
 /// `IRawPreviewFallback`: an alternate encoded JPEG preview when a supported RAW container's embedded preview cannot be
 /// decoded. The returned length is an estimate of thumbnail source bytes consumed; a native provider may do more reads.
 /// Errors are `DecodeError` (C# throws `NotSupportedException` for a format the provider does not handle, or the LibRaw
-/// exceptions); `RawDecoder`'s recoverable-failure test (W5-12) classifies them with the W4-12b whitelist.
+/// exceptions); `RawDecoder`'s recoverable-failure test classifies them.
 pub trait RawPreviewFallback: Send + Sync {
     /// Reads a bounded JPEG thumbnail from `path` for `format`.
     fn read_jpeg_thumbnail(&self, path: &str, format: RawFormat) -> Result<Vec<u8>, DecodeError>;

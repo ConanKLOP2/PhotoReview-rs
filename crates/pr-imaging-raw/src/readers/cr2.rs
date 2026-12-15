@@ -1,4 +1,4 @@
-//! Canon CR2 container reader (port of `PhotoReview.Imaging.Raw/Tiff/Cr2ContainerReader.cs`, W5-03, ADR 0009).
+//! Canon CR2 container reader (port of `PhotoReview.Imaging.Raw/Tiff/Cr2ContainerReader.cs`).
 //!
 //! CR2 is a little-endian TIFF with the two bytes `CR` at offset 8 (the Canon marker sits where classic TIFF has the
 //! first IFD entry count, so IFD0 is normally at offset 16):

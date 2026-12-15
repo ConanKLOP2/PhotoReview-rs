@@ -1,4 +1,4 @@
-//! C# parity tests for `FormatRoutingDecoder` (W5-12c), including the 116-case routing golden.
+//! C# parity tests for `FormatRoutingDecoder`, including the 116-case routing golden.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};

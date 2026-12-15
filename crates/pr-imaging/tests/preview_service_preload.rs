@@ -1,11 +1,11 @@
-//! Port tests for `impl PreloadTarget for PreviewImageService` (W4-14d, D43) and of the 8 tests of the C# class
+//! Port tests for `impl PreloadTarget for PreviewImageService` and of the 8 tests of the C# class
 //! `PreloadSchedulerTests` (`tests/PhotoReview.Imaging.Tests/PreviewImageServiceTests.cs`, C# baseline d92d6aae, lines
 //! 216-426). The scheduler is driven through the trait object `Arc<dyn PreloadTarget>`, so the adapter is on the path.
 //!
 //! Adaptations (C# -> Rust, no behaviour change intended):
 //! - The C# tests decode a real PNG (`TestImages.PreviewPng`) through WPF. Here the decoder is `FakeDecoder` (a 64 x 48
 //!   opaque `Bgr32` buffer) and the platform codec is `PixelBufferImageCodec`; the files on disk only need to exist (the key
-//!   stats them). The real-codec variants are native WIC tests (W4-11c / W4-11e).
+//!   stats them). The real-codec variants are native WIC tests.
 //! - `FakeMemoryProbe(true)` of C# becomes `DelegateMemoryProbe::new(|_| true)` (the same "always headroom" probe).
 //! - C# `DisposeAsync` (shut down the persist workers, wait for the prune, delete the temp root) is `Fixture::drop`.
 //! - C# `PreloadAroundAsync` (awaited) is `preload_around(..)` plus `run_to_completion`, a bounded wait (10 s guard).
@@ -13,7 +13,7 @@
 //! - Test names mirror the C# `[Fact(DisplayName)]` method names in snake case; each has a comment naming its C# test.
 //!
 //! Documented skips (not ported here):
-//! - Persist-related behaviour of the service (disk cache files, workers) is owned by W4-14c; the fixture only shuts the
+//! - Persist-related behaviour of the service (disk cache files, workers) is tested elsewhere; the fixture only shuts the
 //!   workers down so the temp root can be deleted.
 
 use std::path::Path;
@@ -348,7 +348,7 @@ fn preloaded_key_is_reported_once_then_consumed() {
 }
 
 // C# `PreloadSchedulerTests.PreloadWithoutDispatcherContinuesBeyondFirstBatchAndLoadsAllFiles` ("Preload without
-// Dispatcher continues beyond first batch and loads all files"). Regression D10: no UI scheduler may stop the run after
+// Dispatcher continues beyond first batch and loads all files"). Regression: no UI scheduler may stop the run after
 // the first batch of workers.
 #[test]
 fn preload_without_dispatcher_continues_beyond_first_batch_and_loads_all_files() {

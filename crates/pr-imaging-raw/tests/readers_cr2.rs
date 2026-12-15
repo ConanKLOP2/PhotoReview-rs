@@ -1,12 +1,12 @@
-//! Tests for W5-03 (`readers/cr2.rs`): `Cr2ContainerReader` (C# baseline d92d6aae, `Cr2ContainerReader.cs`).
+//! Tests for `readers/cr2.rs`: `Cr2ContainerReader` (C# baseline d92d6aae, `Cr2ContainerReader.cs`).
 //!
 //! Ported (CR2 rows only, the other readers' rows belong to their own units):
-//! - `tests/PhotoReview.Imaging.Tests/Raw/Tiff/Cr2ArwRafMutationGapTests.cs` (CR2 tests; the ARW half is W5-07)
+//! - `tests/PhotoReview.Imaging.Tests/Raw/Tiff/Cr2ArwRafMutationGapTests.cs` (CR2 tests)
 //! - `Raw/Tiff/TiffReaderRegressionTests.cs` (`Cr2Reader_*`, `Readers_ArrayEntryCountAboveInt32Max_*` `.cr2` row)
 //! - `Raw/Tiff/TiffFamilyReaderTests.cs` (`Cr2Reader_Synthetic_CanReadAndParsePreview`)
 //! - `Raw/Tiff/TiffStripPreviewTests.cs` (`cr2` row + `Read_Cr2StripLengthAboveIntMaxValue...`)
 //! - `Raw/Tiff/TiffPreviewHardeningTests.cs` (`cr2` rows)
-//! - `Raw/Tiff/TiffExifBlockPlacementTests.cs` (`cr2` rows, block assertions only; the `RawExif` line is W5-11)
+//! - `Raw/Tiff/TiffExifBlockPlacementTests.cs` (`cr2` rows, block assertions only)
 //! - `Raw/RawErrorHandlingReviewTests.cs` (`Cr2_ManyIfdsWithExifPointer_YieldsOneExifBlock`)
 //! - `Robustness/RawContainerFuzzTests.cs` (`Fuzz_Cr2ContainerReader_Robust`, without the p95 assert)
 //! - `Robustness/BinaryReaderFuzzTests.cs` (the CR2 target of `Fuzz_RawContainerReaders_FailOnlyCleanly`)
@@ -14,10 +14,10 @@
 //! - Golden: `tests/golden/cr2-container.json` (153 cases) and `tests/golden/cr2-container-corpus.json` (0 cases).
 //!
 //! The golden spec interpreter (`file` objects of the golden, port of `W503Build` in `tools/oracle-cs/Commands/W5-03.cs`)
-//! lives in this file. Shared byte builders come from `pr_test_support::raw` (D48).
+//! lives in this file. Shared byte builders come from `pr_test_support::raw`.
 //!
 //! DIVERGENCE: `Fuzz_Cr2ContainerReader_Robust` asserts a p95 parse time in C#; AGENTS.md forbids timing asserts, so the
-//! port keeps the 10 000-iteration loop, the header budget assert and the clean-failure assert (contract Open question 5).
+//! port keeps the 10 000-iteration loop, the header budget assert and the clean-failure assert.
 //! DIVERGENCE: the fuzz mutator uses [`XorShift64`] instead of `System.Random` (same families, not the same bytes).
 //! DIVERGENCE: corpus tests read whole files into `InMemoryRawHeaderSource`, not `SourceRawHeaderSource` over a file
 //! stream, so they do not assert `bytes_read` (the golden corpus has zero cases here).
@@ -657,7 +657,7 @@ fn read_preview_jpeg_exhausting_header_budget_container_still_parses_and_keeps_d
 
 // ---------------------------------------------------------------- TiffExifBlockPlacementTests (cr2 rows, block assertions)
 
-// C#: TiffExifBlockPlacementTests.TryReadExif_IfdsAfter128KiB_StillYieldsSummary (cr2 row; the RawExif half is W5-11)
+// C#: TiffExifBlockPlacementTests.TryReadExif_IfdsAfter128KiB_StillYieldsSummary (cr2 row)
 #[test]
 fn try_read_exif_ifds_after_128_kib_still_yields_summary_cr2() {
     let info = read_ok(exif_placement_file(310_000, 300_000, 200_100));
@@ -865,7 +865,7 @@ fn fuzz_raw_container_readers_fail_only_cleanly_cr2_target() {
     }
 }
 
-// Extra (contract "Done when": "the every-truncation test proves it"): no prefix of the seed panics.
+// Extra: no prefix of the seed panics.
 #[test]
 fn cr2_every_truncation_of_the_seed_fails_cleanly() {
     let seed = cr2_fuzz_seed();
@@ -1006,7 +1006,7 @@ fn golden_cr2_container_read_matches_csharp() {
     }
 }
 
-// C#: oracle `cr2-container-corpus` (zero cases until the RAW corpus is fetched, D49 / P-30)
+// C#: oracle `cr2-container-corpus` (zero cases until the RAW corpus is fetched)
 #[test]
 fn golden_cr2_container_corpus_matches_csharp() {
     let path = golden::repo_root()
@@ -1018,7 +1018,7 @@ fn golden_cr2_container_corpus_matches_csharp() {
     let cases = doc["cases"].as_array().expect("cases array");
 
     if cases.is_empty() {
-        // No corpus means no cases (D49 / P-30).
+        // No corpus means no cases.
         return;
     }
     panic!(
@@ -1027,7 +1027,7 @@ fn golden_cr2_container_corpus_matches_csharp() {
     );
 }
 
-// ---------------------------------------------------------------- Corpus (skips when the RAW corpus is absent, D49 / P-30)
+// ---------------------------------------------------------------- Corpus (skips when the RAW corpus is absent)
 
 /// `PHOTOREVIEW_RAW_CORPUS_DIR`, else `<repo>/tests/fixtures/raw-corpus`. `None` (skip) when absent, a panic when
 /// `PHOTOREVIEW_RAW_CORPUS_STRICT` is `1` or `true`.
@@ -1109,7 +1109,7 @@ fn cr2_corpus_sensor_size_is_the_image_size_not_the_ifd0_preview_size_sraw() {
     check_cr2_corpus_sensor_size("sRAW", 2592, 1728);
 }
 
-// C#: TiffCorpusTests.AllCorpusTiffSamples_CanBeParsed (the .cr2 part; the registry lookup is W5-11)
+// C#: TiffCorpusTests.AllCorpusTiffSamples_CanBeParsed (the .cr2 part)
 #[test]
 fn all_corpus_tiff_samples_can_be_parsed_cr2() {
     let Some(dir) = corpus_dir() else { return };

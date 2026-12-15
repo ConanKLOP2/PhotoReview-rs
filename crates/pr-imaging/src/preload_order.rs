@@ -1,5 +1,4 @@
 //! Port of `PhotoReview.Imaging/PreloadWindow.cs`, `PreloadOrderService.cs` and `Preload/PreloadOptions.cs`
-//! (C# baseline d92d6aae, PARITY I-11).
 //!
 //! The preload window (how many images are decoded ahead of / behind the current one), the order in which the
 //! scheduler queues image indices around the current one, and the scheduler's fallback options. Pure computation:

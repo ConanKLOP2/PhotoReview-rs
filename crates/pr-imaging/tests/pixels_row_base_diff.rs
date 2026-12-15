@@ -1,4 +1,4 @@
-//! P-pixels-468: `copy_transposed` computes the per-row source base `origin -/+ y` once per row instead of
+//! `copy_transposed` computes the per-row source base `origin -/+ y` once per row instead of
 //! `y * step_y` per pixel. Differential test against the OLD formula `origin + x * step_x + y * step_y`
 //! (copied below as a reference) through the public `apply_orientation`.
 //!

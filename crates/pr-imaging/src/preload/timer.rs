@@ -1,9 +1,6 @@
-//! One-shot timer seam of the preload memory re-check (C# `TimeProvider.CreateTimer(callback, null, due,
-//! Timeout.InfiniteTimeSpan)` + `ITimer.Dispose`, used by `PreloadScheduler.ArmResumeCheckLocked`, C# baseline d92d6aae).
-//! Contract: `contracts/W4-15b.md`.
-//!
-//! Tests inject a manual factory whose timers record their due time and fire only when the test says so (the C#
-//! `ManualTime`/`ManualTimer` fakes); production uses [`ThreadTimerFactory`].
+//! One-shot timer seam of the preload memory re-check (C# `TimeProvider.CreateTimer` + `ITimer.Dispose`, used by
+//! `PreloadScheduler.ArmResumeCheckLocked`). Tests inject a manual factory whose timers fire only when the test says so;
+//! production uses [`ThreadTimerFactory`].
 
 use std::fmt;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};

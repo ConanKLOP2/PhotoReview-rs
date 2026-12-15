@@ -1,10 +1,9 @@
 //! Port of `PhotoReview.Imaging/ImageCacheKey.cs` (C# baseline d92d6aae): [`ImageCacheKey`] (identity of a decoded
 //! bitmap: normalized full path, source length and write time, decode mode and box, orientation, backend, source kind)
-//! and [`ImageSourceKind`] (named values of `SourceKind`). Contract: `contracts/W4-01a.md`.
-//! W9-R4 ports the `ImageCacheKey.WithPath` delta from the same C# source at baseline `7eaee2a2`.
+//! and [`ImageSourceKind`] (named values of `SourceKind`).
 //!
 //! The key is a value type used as a map key (RAM cache, source-bytes cache, preload set) and its FIELDS feed the
-//! persisted disk-cache file name (`PreviewImageService.GetDiskCachePath`, unit W4-14c): the field values, the
+//! persisted disk-cache file name (`PreviewImageService.GetDiskCachePath`): the field values, the
 //! upper-cased path and the `u8` source kind are therefore part of an on-disk format. The key has NO text form of
 //! its own; do not add one here.
 
@@ -312,7 +311,7 @@ impl ImageCacheKey {
 }
 
 /// The key's own path normalisation: `Path.GetFullPath(path)` then `ToUpperInvariant` (the text `ImageCacheKey` stores
-/// in `path`). `evict_cached_path` uses it so an eviction normalises exactly like the key (W4-14a OQ2, D34).
+/// in `path`). `evict_cached_path` uses it so an eviction normalises exactly like the key.
 ///
 /// # Errors
 /// [`PathError`] when the path is blank or contains NUL (C# `ArgumentException`).

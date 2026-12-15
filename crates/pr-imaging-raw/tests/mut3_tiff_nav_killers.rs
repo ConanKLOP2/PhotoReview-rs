@@ -1,7 +1,5 @@
-//! MUT3 / P1 (2026-11-06): killers and class runs for the `tiff_nav.rs` survivors of the whole-file mutation run:
-//! `read_ifd_entries` 78:38, `read_tag_unsigned_array` 172:18, `compute_exif_block` 215:25, `has_square_default_scale` 355:19 and
-//! 362:16 / 362:27 / 362:38, `clamp_to_int` 494:22, `collect_items` 513:15.
-//! Inline bytes only: no golden file, no corpus, no sleep, no production change. Evidence: `P1-MUT-2026-11-06`.
+//! Killers and class runs for `tiff_nav.rs` survivors (`read_ifd_entries`, `read_tag_unsigned_array`, `compute_exif_block`,
+//! `has_square_default_scale`, `clamp_to_int`, `collect_items`). Inline bytes only: no golden file, no corpus, no sleep.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -55,10 +53,8 @@ impl RawHeaderSource for GenerousSource {
     }
 }
 
-/// tiff_nav.rs:355:19 `span.len() < 16` -> `> 16`. A 16-byte read is answered with exactly 16 bytes by the two in-crate sources,
-/// so for them the condition is false in both versions; the mutant differs for a source that answers with MORE bytes (it would
-/// reject a perfectly good 1:1 scale) and, for a SHORTER answer, both versions end in `false` (the reads past the end give 0).
-/// Original: the first 16 bytes decide.
+/// `has_square_default_scale` with a source that answers a 16-byte read with MORE bytes: the first 16 bytes decide and a good 1:1
+/// scale is not rejected. A SHORTER answer ends in `false` in both versions.
 #[test]
 fn a_default_scale_read_answered_with_extra_bytes_is_judged_on_its_first_sixteen() {
     for little in [true, false] {
@@ -77,13 +73,9 @@ fn a_default_scale_read_answered_with_extra_bytes_is_judged_on_its_first_sixteen
     }
 }
 
-/// tiff_nav.rs:362:16, 362:27, 362:38 (`hn == 0 || hd == 0 || vn == 0 || vd == 0`, each `||` -> `&&`). The result for four
-/// values depends on them only through "is it zero" (the 16 patterns) as long as one is zero: the equation
-/// `hn * vd == vn * hd` is then decided by the pattern alone (`hn * vd` is 0 exactly when `hn == 0 || vd == 0`, `vn * hd` exactly
-/// when `vn == 0 || hd == 0`), and with no zero all four mutants and the original are the same code path. Run: all 12^4 =
-/// 20 736 combinations of {0..=7, 2^16, 2^31 - 1, 2^31, 2^32 - 1} (every zero pattern with twelve magnitudes per
-/// non-zero slot) in both byte orders against the contract "any zero is not square, else cross-multiplied equality in u64".
-/// 362:38 is killed by the 0/0 and 0/x-and-0/y rows; 362:16 and 362:27 pass on all of them.
+/// `hn == 0 || hd == 0 || vn == 0 || vd == 0`: the result depends on the values only through "is it zero" as long as one is zero.
+/// Run all 12^4 = 20 736 combinations of {0..=7, 2^16, 2^31 - 1, 2^31, 2^32 - 1} in both byte orders against the contract "any zero
+/// is not square, else cross-multiplied equality in u64".
 #[test]
 fn a_default_scale_with_a_zero_numerator_or_denominator_is_never_square() {
     let values: Vec<u32> = (0..=7).chain([1 << 16, (1 << 31) - 1, 1 << 31, u32::MAX]).collect();
@@ -130,12 +122,10 @@ impl RawHeaderSource for Tripwire {
     }
 }
 
-/// tiff_nav.rs:78:38 `ifd_offset + 2 + clamped * 12 > len` -> `>=`. The two differ only when the entries end EXACTLY at the end
-/// of the source. For `entry_count >= 1` the clamp `(len - ifd - 2) / 12` returns the same count, so the result is the same
-/// (run: every IFD offset 8..=40 and every count 1..=300 plus 4096 and 4097, both byte orders). For `entry_count == 0` the
-/// original goes on and asks for the empty entry span (C# `source.Read(ifdOffset + 2, 0)`, then finds no room for the next
-/// pointer), the mutant returns early without that call: the results are equal (no entries, no next IFD), the call sequence is
-/// not, and the sequence is what this test pins.
+/// `read_ifd_entries` when the entries end EXACTLY at the end of the source. For `entry_count >= 1` the clamp returns the same count
+/// (every IFD offset 8..=40 and every count 1..=300 plus 4096 and 4097, both byte orders). For `entry_count == 0` the original asks for
+/// the empty entry span (C# `source.Read(ifdOffset + 2, 0)`): the results are equal, the call sequence is not, and the sequence is
+/// what this test pins.
 #[test]
 fn an_ifd_that_ends_exactly_at_the_end_of_the_source_is_read_as_the_original_reads_it() {
     for little in [true, false] {
@@ -191,7 +181,7 @@ fn an_empty_ifd_whose_count_word_ends_the_source_still_asks_for_the_empty_entry_
     }
 }
 
-// ============================================================================ tiff_nav.rs 172:18
+// tiff_nav.rs read_tag_unsigned_array
 
 fn array_entry(field_type: u16, count: u32, value: u32) -> TiffEntry {
     TiffEntry {
@@ -202,13 +192,9 @@ fn array_entry(field_type: u16, count: u32, value: u32) -> TiffEntry {
     }
 }
 
-/// tiff_nav.rs:172:18 `size == 0 || entry.count == 0 || max_u32 == 0` -> `(size == 0 && entry.count == 0) || max_u32 == 0`.
-/// The two differ for `size == 0` with a non-zero count, and for a non-zero `size` with `count == 0` (and `max_items > 0`).
-/// Case 1: `size == 0` is a field type unknown to `type_size`; `collect_items` then runs its loop with `size == 0`, every
-/// iteration looks at the same `span[0..]` and `read_unsigned` answers `None` for every such type, so no item is ever produced.
-/// Run: EVERY u16 field type with `type_size == 0` (65 523 of them) x both byte orders x counts 1, 2, 7, 70 000 x four value
-/// words: the list is empty. Case 2: a known type with count 0 has `n == 0` and `total == 0` (inline, zero iterations): every
-/// known type 1..=13 x both byte orders x five value words x three `max_items`: empty.
+/// `size == 0 || entry.count == 0 || max_u32 == 0`: case 1, every u16 field type with `type_size == 0` (65 523) x both byte orders x
+/// counts 1, 2, 7, 70 000 x four value words gives an empty list. Case 2, every known type 1..=13 x both byte orders x five value words x
+/// three `max_items` with count 0 gives an empty list.
 #[test]
 fn an_array_entry_of_unknown_type_or_of_zero_count_reads_as_an_empty_list() {
     use pr_imaging::tiff::type_size;
@@ -257,11 +243,10 @@ fn an_array_entry_of_unknown_type_or_of_zero_count_reads_as_an_empty_list() {
     }
 }
 
-// ============================================================================ tiff_nav.rs 494:22
+// tiff_nav.rs clamp_to_int
 
-/// tiff_nav.rs:494:22 `Some(v) if v > 0` -> `v >= 0` (`clamp_to_int`). The two guards differ only for `v == 0`, one value; the
-/// mutant then answers `i32::try_from(0)`, which is 0, the same as the fallback arm. The whole divergent domain is run, with the
-/// neighbours and the saturation edges.
+/// `clamp_to_int` guard `Some(v) if v > 0` vs `>= 0` differs only for 0, which gives the same result as the fallback arm. The whole
+/// divergent domain is run, with the neighbours and the saturation edges.
 #[test]
 fn clamp_to_int_of_zero_is_zero_and_the_neighbours_keep_their_meaning() {
     assert_eq!(clamp_to_int(Some(0)), 0);
@@ -274,20 +259,16 @@ fn clamp_to_int_of_zero_is_zero_and_the_neighbours_keep_their_meaning() {
     assert_eq!(clamp_to_int(Some(i64::MAX)), i32::MAX);
 }
 
-// ============================================================================ tiff_nav.rs 215:25
+// tiff_nav.rs compute_exif_block
 
 /// A file of `len` bytes with IFD0 at 16 holding the given entries; everything else zero.
 fn exif_block_file(little: bool, len: usize, entries: &[Entry]) -> Vec<u8> {
     TiffBytes::new(little, len).header(16).ifd(16, 0, entries).into_vec()
 }
 
-/// tiff_nav.rs:215:25 `exif_pointer > 0` -> `>= 0` (`compute_exif_block`). The mutant differs only for an Exif pointer of 0 (an
-/// entry 0x8769 whose value is 0, or no such entry), where it runs one more `exif_summary_extent(source, 0, ..)`. That call asks
-/// `read_ifd_entries` for offset 0, which reads nothing and answers "no entries" whatever the source (run with a panicking
-/// source and the i64 length edges in `mut3_raw_selector_proofs`), so it contributes `(0, 0)` and `needed.max(0)` keeps `needed`.
-/// Run: the block length for pointer 0 / no pointer in both byte orders and four sizes of `needed` (nothing, below the 128 KiB
-/// default, above it, above `min(len, 4 MiB)`), against the documented rule: `max(min(len, 128 KiB), needed)` when `needed` fits
-/// `min(len, 4 MiB)`, else `min(len, 128 KiB)`.
+/// An Exif pointer of 0 (entry 0x8769 with value 0, or none) must not change the block length: `exif_summary_extent(source, 0, ..)`
+/// reads nothing and answers "no entries" whatever the source. Run in both byte orders and four sizes of `needed` against the rule
+/// `max(min(len, 128 KiB), needed)` when `needed` fits `min(len, 4 MiB)`, else `min(len, 128 KiB)`.
 #[test]
 fn an_exif_pointer_of_zero_adds_nothing_to_the_exif_block_length() {
     const DEFAULT: i64 = 128 * 1024;
@@ -321,7 +302,7 @@ fn an_exif_pointer_of_zero_adds_nothing_to_the_exif_block_length() {
     }
 }
 
-// ============================================================================ tiff_nav.rs 513:15
+// tiff_nav.rs collect_items
 
 /// Answers every read with only the first `keep` bytes it was asked for (a source may hand back less than it was asked for).
 struct ShortSource {
@@ -343,13 +324,9 @@ impl RawHeaderSource for ShortSource {
     }
 }
 
-/// tiff_nav.rs:513:15 `(i + 1) * size > span_len` -> `(i * 1) * size > span_len` (`collect_items`). With a source that answers
-/// complete spans (both in-crate sources, and the inline buffer) the loop never reaches the condition with an item that does
-/// not fit, so the two are the same there. They differ only when the span is SHORTER than `n * size` (a short answer): the
-/// original stops before the first partial item, the mutant steps once into it, and the partial item decodes to nothing for
-/// every known type (`read_unsigned` and the RATIONAL branch need the whole item). Run: all 13 known types x both byte orders x
-/// counts 1..=6 x every short answer 0..=count*size bytes of a 0xA5-filled and a 0xFF-filled array: the decoded list is the
-/// whole items that exist. The contents of the partial item are two fills, not every value, hence "run-supported" in the report.
+/// `collect_items` with a source that answers fewer bytes than `n * size`: the loop stops before the first partial item. All 13 known
+/// types x both byte orders x counts 1..=6 x every short answer 0..=count*size bytes of a 0xA5-filled and a 0xFF-filled array: the
+/// decoded list is the whole items that exist.
 #[test]
 fn a_short_answer_yields_exactly_the_whole_items_it_contains() {
     use pr_imaging::tiff::type_size;

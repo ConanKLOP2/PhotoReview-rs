@@ -1,10 +1,6 @@
-//! MUT3 / P1 (2026-11-06): proofs and killers for the survivors that N4 left "run-supported, open":
-//! `preview_selector.rs` 376:22 and `readers/arw.rs` 124:32, 172:21, 243:15, `readers/cr2.rs` 145:32.
-//! Inline bytes only: no golden file, no corpus, no sleep, no production change. Evidence: `P1-MUT-2026-11-06`.
-//!
-//! Rule B (strict): a mutant is closed only by a run over the WHOLE domain in which mutant and original differ, or over
-//! every input class. Where the divergence is the value of one comparison, the test says which values form the divergent set
-//! and runs all of them.
+//! Proofs and killers for comparison survivors in `preview_selector.rs`, `readers/arw.rs` and `readers/cr2.rs`.
+//! Inline bytes only: no golden file, no corpus, no sleep.
+//! A mutant is closed only by a run over the whole domain in which mutant and original differ, or over every input class.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -22,7 +18,7 @@ use pr_imaging_raw::{
 };
 use pr_test_support::raw::{TiffBytes, at, long, short};
 
-// ============================================================================ preview_selector.rs 376:22
+// ============================================================================ is_adobe_rgb_exif
 
 const PREFIX: &[u8; 6] = b"Exif\0\0";
 
@@ -36,11 +32,9 @@ fn payload14(prefix: &[u8; 6], order: [u8; 2], magic: [u8; 2], ifd0: [u8; 4]) ->
     p
 }
 
-/// `payload.len() < 14` -> `<= 14` (376:22). The two differ ONLY for payloads of exactly 14 bytes. The original answers `false`
-/// for all of them, in three classes that together are every 14-byte payload:
-/// P1 the prefix is not `Exif\0\0` (second operand of the `||`), P2 the prefix matches and the TIFF header is invalid, P3 the
-/// prefix matches and the header is `II*\0` / `MM\0*` (only then does the IFD0 pointer matter).
-/// Fast part: P1 by every single-byte deviation of the prefix (6 x 255) and the extreme prefixes; P2 and P3 by edges.
+/// Payloads of exactly 14 bytes always answer `false`, in three classes that together are every 14-byte payload:
+/// P1 the prefix is not `Exif\0\0`, P2 the prefix matches and the TIFF header is invalid, P3 the prefix matches and the header is
+/// `II*\0` / `MM\0*`. Fast part: P1 by every single-byte deviation of the prefix and the extreme prefixes; P2 and P3 by edges.
 #[test]
 fn a_fourteen_byte_payload_is_never_adobe_rgb_fast_classes() {
     for position in 0..6 {
@@ -78,9 +72,8 @@ fn a_fourteen_byte_payload_is_never_adobe_rgb_fast_classes() {
     }
 }
 
-/// The same two classes P2 and P3 over their WHOLE domains (the prefix class P1 is decided by the first operand of the `||` and
-/// is covered above): P3 = 2 byte orders x all 2^32 IFD0 pointers, P2 = every `(b0, b1, m0, m1)` of 2^32 header words except the
-/// two valid ones (IFD0 pointer 8). Spread over worker threads; about 13e9 calls of the real function. Run explicitly:
+/// P2 and P3 over their whole domains: P3 = 2 byte orders x all 2^32 IFD0 pointers, P2 = every 2^32 header word except the two
+/// valid ones. About 13e9 calls of the real function over worker threads. Run explicitly:
 /// `cargo test -p pr-imaging-raw --test mut3_raw_selector_proofs -- --include-ignored`.
 #[test]
 #[ignore = "slow: exhaustive 2^33 + 2^32 calls of is_adobe_rgb_exif (about 10 min in a debug build on a loaded machine); run it with --include-ignored"]
@@ -189,14 +182,11 @@ fn run_arw(data: Vec<u8>) -> (RawContainerInfo, Vec<Call>) {
     (info, calls)
 }
 
-// ============================================================================ arw.rs 124:32
+// ============================================================================ arw.rs exif_offset == 0
 
-/// `exif_offset > 0` -> `>= 0` (arw.rs 124:32, same shape at cr2.rs 145:32 for the Exif pixel size part). Mutant and original
-/// differ ONLY for `exif_offset == 0`; the mutant then runs `read_ifd_entries(source, 0, ..)` and
-/// `try_read_exif_pixel_dimensions(source, 0, ..)`, and loops over their (empty) results. The two functions are run here with a
-/// source whose `read` panics and whose `length` sweeps the i64 edge classes: they give "no entries, next 0" and `None` without
-/// reading anything, so for EVERY source (the only channel through which content could matter is `read`) the mutant block is a
-/// no-op. `length` is consulted by no branch at offset 0 (`ifd_offset < 8` short-circuits before `len - 2`).
+/// `exif_offset > 0` vs `>= 0` (arw.rs, same shape in cr2.rs) differ only for offset 0, where the extra calls read nothing: run with
+/// a source whose `read` panics and whose `length` sweeps the i64 edge classes, they give "no entries, next 0" and `None`, so the
+/// block is a no-op for every source.
 #[test]
 fn ifd_reads_at_offset_zero_touch_no_source_content_whatever_the_length() {
     let lengths = [
@@ -232,7 +222,7 @@ fn ifd_reads_at_offset_zero_touch_no_source_content_whatever_the_length() {
     }
 }
 
-// ============================================================================ arw.rs 172:21
+// ============================================================================ arw.rs maker note offset 0
 
 /// A synthetic ARW: IFD0 at 100 holds the raw size and an Exif pointer to 200; the Exif IFD holds one MakerNote entry
 /// (`count`, offset `note`); a Sony IFD with a 0x2001 PreviewImage entry sits at 8 and a JPEG at 300.
@@ -248,12 +238,8 @@ fn arw_with_maker_note(little: bool, count: u32, note: u32) -> Vec<u8> {
         .into_vec()
 }
 
-/// `note > 0` -> `>= 0` (arw.rs 172:21). The mutant differs only for a latched maker note offset 0, where it calls
-/// `parse_sony_maker_note_preview(source, 0, ..)`. A function that can only observe the source through `length()` and `read()`
-/// is independent of the source when it makes no such call. The call log of the file with a latched note offset 0 (count 10) is
-/// compared with the log of the same file whose MakerNote entry is NOT latched (count 4, the filter needs `count > 4`): they
-/// are equal, so the call at offset 0 made no source call, listed no preview, and changed nothing. The control (note offset 8,
-/// the Sony IFD) shows the tripwire does see the call of the parse: more calls, one more preview.
+/// A latched maker note offset 0 makes no source call and lists no preview: its call log equals that of the same file whose
+/// MakerNote entry is not latched (count 4). Control: note offset 8 (the Sony IFD) shows more calls and one more preview.
 #[test]
 fn a_latched_maker_note_offset_zero_makes_no_source_call_and_lists_nothing() {
     for little in [true, false] {
@@ -278,14 +264,10 @@ fn a_latched_maker_note_offset_zero_makes_no_source_call_and_lists_nothing() {
     }
 }
 
-// ============================================================================ arw.rs 243:15
+// ============================================================================ arw.rs count <= 4
 
-/// `length < 4` -> `== 4` / `<= 4` (arw.rs 243:15). `length` is the entry `count`, and line 238 has already returned for
-/// `count <= 4`. The mutated and the original condition differ only for `length <= 4` (`<= 4` at 4; `== 4` at 0..=4) and every
-/// such count is refused two statements earlier; for `count >= 5` all three conditions are false. Run: every count in the whole
-/// divergent set 0..=4, both byte orders, with a valid JPEG waiting at the entry's offset. Nothing is listed AND the log has no
-/// read at the JPEG offset (the SOI read only comes after line 243, so the mutated line is never reached). Control: count 5 and
-/// 100 do reach it.
+/// Every entry count 0..=4, both byte orders, with a valid JPEG at the entry's offset: nothing is listed and the log has no read
+/// at the JPEG offset (such counts are refused before the SOI read). Control: counts 5 and 100 do reach it.
 #[test]
 fn sony_preview_counts_zero_to_four_never_reach_the_length_check() {
     let build = |little: bool, count: u32| {
@@ -319,7 +301,7 @@ fn sony_preview_counts_zero_to_four_never_reach_the_length_check() {
     }
 }
 
-// ============================================================================ cr2.rs 145:32
+// ============================================================================ cr2.rs exif_offset == 0 under a read budget
 
 /// A source with a block budget: bytes in memory, `block` bytes per block, at most `max_blocks` distinct blocks may ever be
 /// touched; a read that would touch one more fails with `InvalidData` (no I/O cause), the contract of every
@@ -374,11 +356,9 @@ fn cr2_with_zero_exif_pointer_in_ifd1(little: bool) -> Vec<u8> {
         .into_vec()
 }
 
-/// `exif_offset > 0` -> `>= 0` (cr2.rs 145:32). N4 called this equivalent ("same call, only the time differs"); the time matters
-/// when the source has a budget. With an Exif pointer of 0 in IFD1 the original builds the Exif block AFTER the loop (C#
-/// `Cr2ContainerReader.cs` line 135), the mutant inside it, at IFD1. `compute_exif_block` reads the Exif IFD that IFD0's pointer
-/// names (far block), so the mutant spends the last budget block there and the read of IFD2 fails, while the original finishes
-/// the loop and only the (swallowed) Exif block growth hits the budget. Budget 3 blocks of 256 bytes: header+IFD0, IFD1, IFD2.
+/// `exif_offset > 0` vs `>= 0` (cr2.rs) matters when the source has a budget. With an Exif pointer of 0 in IFD1 the original builds
+/// the Exif block AFTER the loop (C# `Cr2ContainerReader.cs` line 135), the mutant inside it, at IFD1, where it spends the last budget
+/// block and the read of IFD2 fails. Budget 3 blocks of 256 bytes: header+IFD0, IFD1, IFD2.
 #[test]
 fn an_exif_pointer_of_zero_in_a_later_ifd_builds_the_exif_block_after_the_loop() {
     for little in [true, false] {
@@ -417,7 +397,7 @@ fn the_same_file_with_a_generous_budget_reads_the_same_sensor_size() {
     }
 }
 
-// ============================================================================ preview_selector.rs 160:25
+// ============================================================================ preview_selector.rs partial box
 
 fn known_size_jpeg(index: i32, length: i64, width: i32, height: i32) -> EmbeddedPreview {
     let mut preview = EmbeddedPreview::new(
@@ -466,10 +446,8 @@ fn select_with(box_width: i32, box_height: i32, orientation: i32) -> Option<Embe
     select_in(&mut source, &selector_fixture(), box_width, box_height, orientation)
 }
 
-/// `else if req_h > 0` -> `>= 0` (preview_selector.rs 160:25, the `fits` chain for the partial box). The branch is reached for
-/// `req_w <= 0` only, and an unbounded box (`width <= 0 && height <= 0`) returns before the loop, so `req_h` is positive there
-/// and the `else { true }` arm is unreachable; the mutant differs from the original only for `req_w <= 0 && req_h == 0`, which is
-/// the unbounded box. Fast part: the whole square -300..=300 x -300..=300 plus the i32 edges, both orientations.
+/// The `else if req_h > 0` branch of the `fits` chain differs from `>= 0` only for `req_w <= 0 && req_h == 0`, the unbounded box,
+/// which returns before the loop. Fast part: the whole square -300..=300 x -300..=300 plus the i32 edges, both orientations.
 #[test]
 fn a_box_with_a_zero_side_and_no_positive_side_selects_like_the_unbounded_box() {
     for orientation in [1, 6] {
@@ -494,9 +472,8 @@ fn a_box_with_a_zero_side_and_no_positive_side_selects_like_the_unbounded_box() 
     }
 }
 
-/// The whole divergent domain of 160:25: every `req_w` in `i32::MIN..=0` with `req_h == 0` (2^31 + 1 boxes) through the real
-/// selector; each must select exactly what the unbounded box selects. The orientation does not matter on this path (the
-/// unbounded return comes before it is read); orientation 6 is covered by the fast test. Run explicitly with `--include-ignored`.
+/// The whole divergent domain: every `req_w` in `i32::MIN..=0` with `req_h == 0` (2^31 + 1 boxes) through the real selector; each
+/// must select what the unbounded box selects. Run explicitly with `--include-ignored`.
 #[test]
 #[ignore = "slow: 2^31 selector runs; run it with --include-ignored"]
 fn every_box_with_a_non_positive_width_and_zero_height_selects_like_the_unbounded_box() {

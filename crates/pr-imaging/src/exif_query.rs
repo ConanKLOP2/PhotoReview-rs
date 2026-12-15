@@ -1,7 +1,7 @@
 //! Port of `PhotoReview.Imaging/Metadata/ExifQueryInterpreter.cs` (C# baseline d92d6aae).
 //!
 //! Maps the results of WIC metadata queries (`/app1/ifd/{ushort=271}` ...) to an [`ExifSummary`]. Shared by the
-//! WIC decoders (W4-11c, W4-11d) so every decode path reads the same tags the same way. The C# `object?` query
+//! WIC decoders so every decode path reads the same tags the same way. The C# `object?` query
 //! result is modelled by the closed enum [`QueryValue`]; WIC value types: ASCII = string, SHORT = u16 (array for
 //! several), LONG = u32, RATIONAL = u64 (low 32 bits numerator, high 32 bits denominator), SRATIONAL = i64.
 //!
@@ -101,7 +101,7 @@ pub(crate) fn exif_path(ifd_root: &str, tag: u16) -> String {
 
 /// `ExifQueryInterpreter.AsString`: `Text` as is, `Chars` as the string of those code units, anything else `None`.
 // DIVERGENCE: a lone surrogate becomes U+FFFD here, where C# keeps it. Both end up as U+FFFD once the persisted
-// cache codec (W4-04a) writes UTF-8, so the stored bytes match.
+// cache codec writes UTF-8, so the stored bytes match.
 pub(crate) fn as_string(value: Option<&QueryValue>) -> Option<String> {
     match value? {
         QueryValue::Text(text) => Some(text.clone()),

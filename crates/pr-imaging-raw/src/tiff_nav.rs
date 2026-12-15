@@ -1,4 +1,4 @@
-//! TIFF IFD navigation over a random-access header source (port of `PhotoReview.Imaging.Raw.Tiff.TiffHeaderNavigator`, W5-02a).
+//! TIFF IFD navigation over a random-access header source (port of `PhotoReview.Imaging.Raw.Tiff.TiffHeaderNavigator`).
 //!
 //! Shared base of the TIFF-family container readers (CR2, NEF, ORF, DNG, ARW, RW2). Every offset and count in the file is
 //! hostile: no function here may panic, wrap an integer, or allocate more than a bounded amount. A read that the header
@@ -457,11 +457,11 @@ pub fn starts_with_soi(source: &mut dyn RawHeaderSource, offset: i64, length: i6
 }
 
 /// A declared IFD size is only a hint for an embedded JPEG: when BOTH `width` and `height` are positive, the JPEG's own
-/// frame header (found by `read_frame(source, offset, length)`, in practice `PreviewSelector::try_read_jpeg_frame`, W5-11)
+/// frame header (found by `read_frame(source, offset, length)`, in practice `PreviewSelector::try_read_jpeg_frame`)
 /// wins if it returns `Some((w, h))`. Otherwise both stay untouched. A non-I/O header error from `read_frame` keeps the
 /// declared size.
 ///
-/// `read_frame` is a parameter so W5-02a does not depend on W5-11 (the registry in W5-11 depends on the readers).
+/// `read_frame` is a parameter so this module does not depend on the preview selector.
 ///
 /// # Errors
 /// Only an I/O failure of the source.

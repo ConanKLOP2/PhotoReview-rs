@@ -1,4 +1,4 @@
-//! Tests for W5-04 (`readers/nef.rs`): `NefContainerReader` (port of `PhotoReview.Imaging.Raw/Tiff/NefContainerReader.cs`,
+//! Tests for `readers/nef.rs`: `NefContainerReader` (port of `PhotoReview.Imaging.Raw/Tiff/NefContainerReader.cs`,
 //! C# baseline d92d6aae).
 //!
 //! Ports the NEF rows of: `Raw/Tiff/NefOrfRw2MutationGapTests.cs`, `Raw/Tiff/MakerNoteGapTests.cs` (Nikon part),
@@ -13,8 +13,8 @@
 //! least the property its C# test asserts. The golden patch DSL (`header`, `ifd`, `u32`, `jpeg`, `budget_jpeg`, `hex`,
 //! `fit`, `clip`) is materialised here exactly as `tools/oracle-cs/Commands/W5-04.cs` does (`nef_bytes`).
 //!
-//! `NefContainerReader` is implemented. Corpus tests skip when the RAW corpus is absent (P-30); `PHOTOREVIEW_RS_RAW_CORPUS_STRICT=1` makes an
-//! absent corpus a failure. Native tests: none (this unit is pure bytes).
+//! Corpus tests skip when the RAW corpus is absent; `PHOTOREVIEW_RS_RAW_CORPUS_STRICT=1` makes an absent corpus a failure.
+//! Native tests: none (this unit is pure bytes).
 
 // C# unchecked casts of golden numbers (16/32-bit fields, `(ushort)`, `(uint)`, `(byte)`): the truncation is the point.
 #![allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_possible_wrap)]
@@ -434,7 +434,7 @@ fn check_case(name: &str) {
     assert_case(&golden_case(name));
 }
 
-// ---------------------------------------------------------------- RAW corpus (P-30: not downloaded, corpus tests skip)
+// ---------------------------------------------------------------- RAW corpus (not downloaded, corpus tests skip)
 
 /// `PHOTOREVIEW_RS_RAW_CORPUS` or `tests/fixtures/raw-corpus/`: the first `*.nef` (OrdinalIgnoreCase order) whose name contains `contains`.
 fn corpus_file(contains: &str) -> Option<PathBuf> {
@@ -529,7 +529,7 @@ fn read_source_shorter_than_sixteen_bytes_is_invalid_data() {
 }
 
 /// The cancellation check runs once per dequeued IFD, so a pre-cancelled token maps to `Canceled` for any file that gets
-/// past the header (contract "Cancellation granularity"; a Rust-side check of the error mapping).
+/// past the header.
 #[test]
 fn read_pre_cancelled_token_returns_canceled_past_the_header() {
     let case = golden_case("queue-order-subifds-before-next-ifd");
@@ -623,7 +623,7 @@ fn read_maker_note_exactly_eighteen_bytes_before_eof_reads_its_header() {
     );
 }
 
-/// `RawExif` is W5-11: the EXIF block of this reader is checked through `raw_exif::try_read_exif`.
+/// The EXIF block of this reader is checked through `raw_exif::try_read_exif`.
 #[test]
 fn read_ifds_after_128_kib_still_yields_exif_summary_via_raw_exif() {
     let case = golden_case("exif-block-ifds-after-128kib-grow-the-block");
@@ -967,7 +967,7 @@ golden_test!(
 
 /// C#: TiffCorpusTests.NefCorpus_SensorSizeIsActiveAreaOfFullSizeJpegAndMakerNotePreviewIsListed
 /// D40X 3872x2592 / preview 13508, D800 7360x4912 / 25336, Z 7 8256x5504 / 76188. Every listed preview starts with SOI.
-/// Corpus-gated: skipped while the sample is absent (P-30).
+/// Corpus-gated: skipped while the sample is absent.
 #[test]
 fn nef_corpus_sensor_size_is_active_area_of_full_size_jpeg_and_maker_note_preview_is_listed() {
     let samples = [

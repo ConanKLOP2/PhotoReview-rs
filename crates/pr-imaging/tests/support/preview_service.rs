@@ -1,8 +1,8 @@
-//! Shared fakes of the W4-14 preview service tests.
+//! Shared fakes of the preview service tests.
 //! Included from each test crate with `mod support { pub mod preview_service; }`.
 //!
 //! Never WIC and never a real decoder: [`FakeDecoder`] scripts every answer per file name, [`PixelsCodec`] is the
-//! `pixels` platform codec (C-02), [`FakePayloadCodec`] stands in for the JPEG payload codec of the `.pv4` entries
+//! `pixels` platform codec, [`FakePayloadCodec`] stands in for the JPEG payload codec of the `.pv4` entries
 //! (W4-08b), [`RecordingSpawner`] records the thread kinds the service starts and delegates to `StdThreadSpawner`.
 //! Every wait a test does on these fakes is bounded: [`TIMEOUT`] (hang guard, AGENTS.md "Tests").
 
@@ -313,7 +313,7 @@ impl PlatformImageCodec for PixelsCodec {
     }
 }
 
-/// Stand-in for the `.pv4` JPEG payload codec (W4-08b). Layout of a payload: `FF D8`, width (i32 LE), height (i32 LE),
+/// Stand-in for the `.pv4` JPEG payload codec. Layout of a payload: `FF D8`, width (i32 LE), height (i32 LE),
 /// layout byte, `FF D9`. `decode_jpeg` rebuilds a buffer of the expected size and fails `InvalidData` on a short or
 /// mismatched payload.
 #[derive(Debug, Default)]

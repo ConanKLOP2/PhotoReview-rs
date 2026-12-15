@@ -1,4 +1,4 @@
-//! Canon CR3 container reader (W5-10b). Port of `PhotoReview.Imaging.Raw/Bmff/Cr3ContainerReader.cs` (383 lines, baseline d92d6aae).
+//! Canon CR3 container reader. Port of `PhotoReview.Imaging.Raw/Bmff/Cr3ContainerReader.cs` (383 lines, baseline d92d6aae).
 //!
 //! CR3 is ISO-BMFF with the `crx ` brand. Where the data lives (verified by the C# author against real EOS R6 / EOS M50 files):
 //! - `moov/uuid(85c0b687-..)`: boxes `CMT1` (a standalone TIFF with IFD0: orientation, sensor size, make/model), `CMT2` (a standalone

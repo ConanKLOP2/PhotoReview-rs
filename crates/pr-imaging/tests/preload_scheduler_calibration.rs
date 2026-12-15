@@ -1,7 +1,7 @@
-//! Port of `tests/PhotoReview.Imaging.Tests/PreloadEstimateCalibrationTests.cs` (C# baseline d92d6aae, 156 lines), Q-R17:
+//! Port of `tests/PhotoReview.Imaging.Tests/PreloadEstimateCalibrationTests.cs` (C# baseline d92d6aae, 156 lines):
 //! whole-folder estimate from the decode box, then from measured preview sizes.
 //!
-//! `Sampler_NeedsMinimumSamples_AndRestartsOnBoxChange` is W4-06b (`PreviewSizeSampler`), not here.
+//! `Sampler_NeedsMinimumSamples_AndRestartsOnBoxChange` is not here (`PreviewSizeSampler`).
 
 mod common;
 
@@ -257,7 +257,7 @@ fn whole_folder_stops_at_cache_fill_limit() {
 
 #[test]
 fn calibration_completed_by_another_lifetime_during_the_last_pass_takes_one_more_pass() {
-    // C# line 644 (Q-R17): `if (!paused && running.Count == 0 && (_sizes.MeanBytes(seenBox) is not null) != seenCalibrated)
+    // C# line 644: `if (!paused && running.Count == 0 && (_sizes.MeanBytes(seenBox) is not null) != seenCalibrated)
     // continue;`. The sampler is shared by every lifetime: here the 8th sample (MINIMUM_SAMPLES) comes from a draining
     // older run while the new run's only pass examines its window, so the window runs out uncalibrated and the extra
     // pass finds the whole folder affordable (200 x 100 KB x 1.25 = 25 MB < 100 MB; the box bound says 800 MB).

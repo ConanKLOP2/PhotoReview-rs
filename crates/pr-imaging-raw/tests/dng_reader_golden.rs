@@ -1,4 +1,4 @@
-//! Golden `raw-dng-synthetic` (tests/golden/raw-dng-synthetic.json, 258 cases) for W5-06 `DngContainerReader`.
+//! Golden `raw-dng-synthetic` (tests/golden/raw-dng-synthetic.json, 258 cases) for `DngContainerReader`.
 //!
 //! The byte layouts are rebuilt here from the case language documented in `tools/oracle-cs/Commands/W5-06.cs`, with the
 //! oracle's builder (header, ifds, u32, u16, jpegs, puts, in that order; later writes win). Every reported field is

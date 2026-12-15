@@ -1,8 +1,8 @@
-//! Synthetic-byte regressions for CX-RAWMUT1; no RAW corpus or golden files.
+//! Synthetic-byte regressions for the RAW registry and CR2 reader; no RAW corpus or golden files.
 
 use pr_imaging_raw::registry::{adobe_rgb_profile, ensure_adobe_rgb_profile, has_embedded_icc};
 
-// registry.rs:135:19, `<` -> `<=`: a bare SOI must receive the complete ICC segment.
+// registry.rs: a bare SOI must receive the complete ICC segment.
 #[test]
 fn ensure_adobe_rgb_profile_bare_soi_receives_complete_profile() {
     let result = ensure_adobe_rgb_profile(vec![0xff, 0xd8]).expect("bare SOI is accepted");
@@ -17,7 +17,7 @@ fn icc_segment(marker: u8, length: u16, identifier: &[u8]) -> Vec<u8> {
     bytes
 }
 
-// registry.rs:204:27, `||` -> `&&`: bytes after SOS/EOI must never be scanned as APP2.
+// registry.rs: bytes after SOS/EOI must never be scanned as APP2.
 #[test]
 fn has_embedded_icc_does_not_scan_length_shaped_data_after_sos_or_eoi() {
     for marker in [0xda, 0xd9] {
@@ -27,8 +27,8 @@ fn has_embedded_icc_does_not_scan_length_shaped_data_after_sos_or_eoi() {
     }
 }
 
-// registry.rs:196-227: progress arithmetic, standalone-marker ||/==, segment bounds,
-// APP2 &&/==/>= and identifier equality. Inline bytes keep these checks independent of goldens.
+// registry.rs: progress arithmetic, standalone markers, segment bounds, APP2 and identifier equality. Inline bytes keep these
+// checks independent of goldens.
 #[test]
 fn has_embedded_icc_walks_standalone_markers_and_validates_segment_bounds() {
     let (send, receive) = std::sync::mpsc::channel();
@@ -71,7 +71,7 @@ fn has_embedded_icc_walks_standalone_markers_and_validates_segment_bounds() {
         .expect("ICC walker must terminate and all byte cases must pass");
 }
 
-// readers/cr2.rs:123:34, `>` -> `>=`: zero ends the chain before cancellation is checked.
+// readers/cr2.rs: zero ends the chain before cancellation is checked.
 #[test]
 fn cr2_zero_first_ifd_offset_ends_the_chain_before_cancellation_check() {
     use pr_core::sync::CancelToken;

@@ -1,4 +1,4 @@
-//! W5-12b1 core tests. The golden driver executes `read_info` and decode steps that fail before an inner image decoder
+//! Core tests. The golden driver executes `read_info` and decode steps that fail before an inner image decoder
 //! is needed. Image-producing decode cases need the scripted decoder seam; physical identity and stateful-hook cases
 //! also need the C# fixture behavior and stay explicitly gated. Physical cache goldens keep a counting reader on
 //! RawDecoder while SourceBytesCache uses its default PhysicalSourceReader, matching the C# fixture composition.

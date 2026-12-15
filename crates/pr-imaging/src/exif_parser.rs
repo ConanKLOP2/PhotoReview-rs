@@ -5,7 +5,6 @@
 //! construction: every offset and length is bounds-checked against the block, entry counts are capped at
 //! [`MAX_IFD_ENTRIES`], and nothing here panics or returns an error: bad EXIF yields `None` (or fewer fields).
 //!
-//! Depends on W4-03a (`crate::tiff`) and W4-04a (`crate::exif_summary`).
 //! Pinned by `tests/golden/exif-parser.json`.
 
 use crate::exif_summary::{ExifRational, ExifSummary, RawExifTags};

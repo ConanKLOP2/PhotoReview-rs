@@ -360,7 +360,7 @@ fn fit_stored_is_fit_on_the_displayed_size() {
     }
 }
 
-// PixelBufferImageCodecTests: the DecodedImage and PixelLease part (the codec tests are W4-16b)
+// PixelBufferImageCodecTests: the DecodedImage and PixelLease part
 
 // C#: PixelBufferImageCodecTests.DecodedImage_CarriesEveryArgument
 #[test]
@@ -497,7 +497,7 @@ fn decoded_image_defaults() {
 
 // C#: PixelBufferImageCodecTests.Lease_Owned_DisposesItsPixels
 // Partial port: the owned lease, its pixels and `is_owned` are asserted. The C# `pixels.IsDisposed` after `Dispose` has no Rust
-// twin: the buffer is moved into the lease, and its free happens in `PixelBuffer`'s own `Drop` (W4-16a) with nothing left to
+// twin: the buffer is moved into the lease, and its free happens in `PixelBuffer`'s own `Drop` with nothing left to
 // observe. Documented skip for that single assertion.
 #[test]
 fn lease_owned_is_owned_and_holds_its_pixels() {

@@ -1,7 +1,7 @@
 //! Port of `PhotoReview.Imaging.Raw/RawExif.cs` (C# baseline d92d6aae).
 //!
 //! Builds one [`ExifSummary`] from the EXIF blocks a container reader found ([`RawContainerInfo::exif_blocks`]), reading the
-//! block bytes through the bounded [`RawHeaderSource`] (no whole-file read, RAW-15). Never panics and never returns an error:
+//! block bytes through the bounded [`RawHeaderSource`] (no whole-file read). Never panics and never returns an error:
 //! a block that cannot be read only clears the `complete` flag, so the caller does not remember a `None` summary as
 //! "this file has no EXIF".
 //!
@@ -30,7 +30,7 @@ pub struct RawExifRead {
 
 /// `RawExif.TryReadExif(source, containerInfo, out complete)`: extracts an [`ExifSummary`] from the container's EXIF blocks.
 ///
-/// Walks `container_info.exif_blocks` in order (see the contract, "Semantics notes", for the exact merge rules):
+/// Walks `container_info.exif_blocks` in order:
 /// - a block is skipped (no read, `complete` untouched) when `offset < 0`, `offset >= source.length()` or `length <= 0`;
 /// - otherwise `to_read = min(block.length, MAX_BLOCK_READ_BYTES, source.length() - block.offset)` bytes are read;
 ///   `Err(_)` from `source.read` sets `complete = false` and goes on with the next block; an empty slice is skipped;

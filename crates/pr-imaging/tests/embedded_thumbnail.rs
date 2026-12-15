@@ -1,21 +1,21 @@
-//! Port of the EmbeddedThumbnailReader tests (W4-02b). C# baseline d92d6aae:
+//! Port of the EmbeddedThumbnailReader tests. C# baseline d92d6aae:
 //! - `tests/PhotoReview.Imaging.Tests/Decoding/EmbeddedThumbnailReaderGapTests.cs`
 //! - `tests/PhotoReview.Imaging.Tests/Decoding/EmbeddedThumbnailReaderTests.cs`
 //! - `tests/PhotoReview.Imaging.Tests/Decoding/DecodingHelpersMutationTests.cs` (section `EmbeddedThumbnailReader`)
-//! - `tests/PhotoReview.Imaging.Tests/Robustness/EmbeddedThumbnailMutationTests.cs` (`MutatedApp1_NeverThrows`, D42)
+//! - `tests/PhotoReview.Imaging.Tests/Robustness/EmbeddedThumbnailMutationTests.cs` (`MutatedApp1_NeverThrows`)
 //! - goldens `embedded-thumbnail-size` (pure), `embedded-thumbnail-read` (native, `#[ignore]`),
 //!   `embedded-thumbnail-fixtures` (manifest of the committed fixtures).
 //!
 //! Native twins live in pr-platform-win/tests/wic_imaging_twins_embedded.rs (dependency direction).
 //!
 //! DOCUMENTED SKIPS (C# test not portable):
-//! - `EmbeddedThumbnailReaderWicParityTests` (WP-03) compares against the pre-WP-03 WPF reader (`LegacyTryRead`,
-//!   `BitmapFrame.Thumbnail`, `WpfExifOrientation`). WPF is gone (P-21), so there is no legacy oracle. Its orientation
+//! - `EmbeddedThumbnailReaderWicParityTests` compares against the legacy WPF reader (`LegacyTryRead`,
+//!   `BitmapFrame.Thumbnail`, `WpfExifOrientation`). WPF is gone, so there is no legacy oracle. Its orientation
 //!   matrix is pinned by the goldens instead (`quad-orientation-*` in `embedded-thumbnail-read`).
 //! - `TryRead_OneArgumentBridge_IsTheWpfCodec`: a WPF codec overload with no Rust counterpart.
-//! - `EmbeddedThumbnailReaderTests.ManagedIStream_*` (W4-11a), `ExifOrientation.Read*` and `WpfDecodedImage` (W4-02a),
-//!   `ThumbnailCache*` (W4-10b): owned by other units.
-//! - `MutatedCachedPng_IsRegeneratedNotThrown` (W4-10b, `ThumbnailCache`): not this reader.
+//! - `EmbeddedThumbnailReaderTests.ManagedIStream_*`, `ExifOrientation.Read*` and `WpfDecodedImage`,
+//!   `ThumbnailCache*`: owned by other units.
+//! - `MutatedCachedPng_IsRegeneratedNotThrown` (`ThumbnailCache`): not this reader.
 
 use std::io::{Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -55,8 +55,8 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Reads a committed fixture and checks length and sha256 against the manifest before any test uses it (contract
-/// wiring note 4: JPEG encoder output is not bit-stable between Windows builds, so the committed bytes are the truth).
+/// Reads a committed fixture and checks length and sha256 against the manifest before any test uses it:
+/// JPEG encoder output is not bit-stable between Windows builds, so the committed bytes are the truth.
 fn fixture_bytes(name: &str) -> Vec<u8> {
     let manifest = golden::load("embedded-thumbnail-fixtures");
     let entry = manifest
@@ -251,7 +251,7 @@ impl EmbeddedThumbnailBitmap for FakeBitmap {
 }
 
 /// Pixel codec for the fake-backend twins: the platform image is the `PixelBuffer` itself. Kept local so the fake twins
-/// depend only on the reader (W4-16b's `PixelBufferImageCodec` is used by the native twins).
+/// depend only on the reader (the native twins use `PixelBufferImageCodec`).
 struct TestPixelsCodec;
 
 impl PlatformImageCodec for TestPixelsCodec {
@@ -396,7 +396,6 @@ fn fixture_manifest_matches_committed_files() {
 #[test]
 fn try_read_no_orientation_is_converted_to_correct_bgra_pixels() {
     // C#: EmbeddedThumbnailReaderTests / DecodingHelpersMutationTests.TryRead_Thumbnail_IsConvertedToCorrectBgraPixels
-    // (the contract calls it `TryRead_NoOrientation...`: it is the first fact of the section, no orientation tag).
     let run = read_fake(thumb(16, 8, 1), fake_bytes());
     let image = expect_image(run.result);
     assert_eq!((image.pixel_width(), image.pixel_height()), (16, 8));
@@ -566,7 +565,7 @@ fn try_read_with_writer_delete_share_opens_the_file_shared_exactly_once() {
 
 #[test]
 fn try_read_releases_the_stream_before_returning() {
-    // C#: EmbeddedThumbnailReader (INV-8: the decode handle is closed right after the decode)
+    // C#: EmbeddedThumbnailReader (the decode handle is closed right after the decode)
     let run = read_fake(thumb(16, 8, 1), fake_bytes());
     let _ = expect_image(run.result);
     assert_eq!(
@@ -578,7 +577,7 @@ fn try_read_releases_the_stream_before_returning() {
 
 #[test]
 fn try_read_blank_path_is_error_before_any_io() {
-    // Rust-only (contract note 2): C# ArgumentException.ThrowIfNullOrWhiteSpace(path) runs before the try block.
+    // Rust-only: C# ArgumentException.ThrowIfNullOrWhiteSpace(path) runs before the try block.
     let fs = FakeFileSystem::new();
     let trace = Arc::new(Trace::default());
     let backend = FakeBackend {
@@ -597,7 +596,7 @@ fn try_read_blank_path_is_error_before_any_io() {
 
 #[test]
 fn try_read_zero_frames_is_none() {
-    // Rust-only (contract note 4a): a container with no frames is "no thumbnail".
+    // Rust-only: a container with no frames is "no thumbnail".
     let run = read_fake(Container::NoFrames, fake_bytes());
     assert!(matches!(run.result, Ok(None)));
     assert_eq!(run.trace.steps(), vec!["open"]);
@@ -605,7 +604,7 @@ fn try_read_zero_frames_is_none() {
 
 #[test]
 fn try_read_main_side_above_i32_max_is_none_before_thumbnail() {
-    // Rust-only (contract note 4b): a main side above i32::MAX is refused before the thumbnail is fetched.
+    // Rust-only: a main side above i32::MAX is refused before the thumbnail is fetched.
     let run = read_fake(
         Container::Frame(FrameSpec {
             main: Ok((2_147_483_648, 1)),
@@ -624,7 +623,7 @@ fn try_read_main_side_above_i32_max_is_none_before_thumbnail() {
 
 #[test]
 fn try_read_thumbnail_side_above_i32_max_is_none_before_copy() {
-    // Rust-only (contract note 4d): a thumbnail side above i32::MAX is refused before any copy.
+    // Rust-only: a thumbnail side above i32::MAX is refused before any copy.
     let run = read_fake(thumb(3_000_000_000, 1, 1), fake_bytes());
     assert!(matches!(run.result, Ok(None)));
     assert_eq!(run.trace.copies.load(Ordering::SeqCst), 0);
@@ -654,7 +653,7 @@ fn try_read_thumbnail_exactly_4mp_is_copied() {
 
 #[test]
 fn try_read_copy_failure_is_none() {
-    // Rust-only (contract note 1): any backend failure while copying is "no thumbnail".
+    // Rust-only: any backend failure while copying is "no thumbnail".
     let run = read_fake(
         Container::Frame(FrameSpec {
             main: Ok((48, 32)),
@@ -672,7 +671,7 @@ fn try_read_copy_failure_is_none() {
 
 #[test]
 fn try_read_step_order_follows_the_contract() {
-    // Rust-only (contract note 4): the orientation is read AFTER the copy, like C#; the order is fixed.
+    // Rust-only: the orientation is read AFTER the copy, like C#; the order is fixed.
     let run = read_fake(thumb(16, 8, 6), fake_bytes());
     let _ = expect_image(run.result);
     assert_eq!(

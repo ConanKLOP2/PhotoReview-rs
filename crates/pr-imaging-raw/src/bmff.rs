@@ -1,13 +1,7 @@
 //! Port of `PhotoReview.Imaging.Raw/Bmff/BmffBoxNavigator.cs` (C# baseline d92d6aae): parser and walker for ISO-BMFF boxes.
-//! Hostile-input safe: overflow-free size arithmetic, a cap on the children returned per box ([`MAX_CHILD_BOXES`]) and bounds
-//! checks against the source length. The CR3 reader (W5-10b) walks a fixed, shallow `moov/uuid/trak` path with these two
-//! functions; it never recurses.
-//!
-//! The C# class is static with `bool TryReadBox(source, offset, out box, containerEnd = -1)` and
-//! `List<BmffBox> ReadChildBoxes(source, in parent, payloadSkip = 0)`. The Rust twins return `Result<Option<_>, _>` /
-//! `Result<Vec<_>, _>`: `Ok(None)` is C# `false` (EOF or invalid structure), `Err` is an exception that escaped the C# method, which
-//! can only come from `source.read` (budget exhausted, I/O failure, `InvalidDataException` of `IRawHeaderSource`). Neither function
-//! panics, whatever the bytes or the (even hostile) `BmffBox` handed to [`read_child_boxes`].
+//! Hostile-input safe: overflow-free size arithmetic, a cap on children per box ([`MAX_CHILD_BOXES`]) and bounds checks
+//! against the source length. `Ok(None)` is C# `false` (EOF or invalid structure); `Err` only comes from `source.read`.
+//! Neither function panics, whatever the bytes or the (even hostile) `BmffBox` handed to [`read_child_boxes`].
 
 use crate::contracts::{RawHeaderError, RawHeaderSource};
 

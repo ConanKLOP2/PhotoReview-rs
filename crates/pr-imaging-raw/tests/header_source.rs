@@ -1,15 +1,15 @@
-//! Tests for W5-12a (`header_source.rs`): `SourceRawHeaderSource`, the file-backed 64 KiB block header source with a hard
+//! Tests for `header_source.rs`: `SourceRawHeaderSource`, the file-backed 64 KiB block header source with a hard
 //! read budget (C# baseline d92d6aae, `src/PhotoReview.Imaging.Raw/SourceRawHeaderSource.cs`). Ports `RawContractsAndHeaderSourceTests`,
 //! `SourceRawHeaderSourceMutationGapTests`, `RawHeaderSourceIoTests`, the `SourceRawHeaderSource` section of
 //! `RawJpegFrameAndHeaderSourceGapTests`, the file-backed tests of `RawHeaderHostileInputTests` and the production half of
 //! `RawReadInfoAndHeaderSourceParityTests`. Every ported test names its C# test in a `// C#:` comment.
 //!
-//! Goldens: `raw-header-budget` (12 cases: the W5-01b runner replayed over `SourceRawHeaderSource`) and `raw-header-source-io`
+//! Goldens: `raw-header-budget` (12 cases: the in-memory runner replayed over `SourceRawHeaderSource`) and `raw-header-source-io`
 //! (27 cases; the stream shape and fault plan of each come from `tests/golden-inputs/raw-header-source-io.json`).
 //!
 //! Not ported here (contract W5-12a): `Read_Cancellation_IsNotWrapped` (no Rust twin: `ReadSeek` can only fail with `io::Error`,
-//! and `RawHeaderSource::read` takes no `CancelToken`); `TryReadExif_FailingSource_ReturnsNullInsteadOfThrowing` (W5-11 `RawExif`);
-//! `Decode_HeaderIoFailure_SurfacesTheRealIoErrorNotACorruptRawError` (W5-12b `RawDecoder`). The `ObjectDisposedException` row of
+//! and `RawHeaderSource::read` takes no `CancelToken`); `TryReadExif_FailingSource_ReturnsNullInsteadOfThrowing` (`RawExif`);
+//! `Decode_HeaderIoFailure_SurfacesTheRealIoErrorNotACorruptRawError` (`RawDecoder`). The `ObjectDisposedException` row of
 //! `Read_StreamIoFailure_...` has no twin of its own: it runs a second time with a closed-stream `io::ErrorKind`.
 //! `GC.GetAllocatedBytesForCurrentThread` has no twin: `ZeroStream` counts the calls it receives instead.
 
@@ -644,7 +644,7 @@ fn source_raw_header_source_read_exactly_max_header_bytes_is_not_rejected_up_fro
 }
 
 // C#: RawHeaderHostileInputTests.InMemoryRawHeaderSource_TotalBytesRead_MatchesSourceRawHeaderSourceForTheSameReads
-// Run here because this unit is the one that has both source types in scope (contract W5-12a).
+// Run here because this unit is the one that has both source types in scope.
 #[test]
 fn in_memory_raw_header_source_total_bytes_read_matches_source_raw_header_source_for_the_same_reads() {
     let bytes = vec![0_u8; 300_000];

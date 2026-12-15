@@ -1,9 +1,8 @@
-//! CX-MUTW4 pure error-contract mutation regressions; no files or clocks.
+//! Pure error-contract mutation regressions; no files or clocks.
 use pr_imaging::embedded_thumbnail::{BlankPath, ThumbnailBackendError};
 
 #[test]
 fn embedded_reader_errors_keep_their_diagnostic_text() {
-    // Mutants embedded_thumbnail.rs:47:9 and 60:9, Display body -> Ok(Default::default()).
     // C#: EmbeddedThumbnailReader keeps backend detail for debug logging and rejects blank paths.
     assert_eq!(
         ThumbnailBackendError("fake decoder detail".into()).to_string(),
@@ -49,7 +48,6 @@ impl pr_imaging::embedded_thumbnail::EmbeddedThumbnailBitmap for TinyBitmap {
 
 #[test]
 fn acceptable_embedded_thumbnail_copies_exact_stride_and_oriented_metadata() {
-    // Mutants embedded_thumbnail.rs:165:8 (delete !), 170:53 (* to + or /).
     // C#: EmbeddedThumbnailReader.TryRead applies orientation after the eager copy.
     use pr_core::model::enums::DecoderBackend;
     use pr_imaging::decode_types::DecodedImageView;
@@ -73,14 +71,12 @@ fn acceptable_embedded_thumbnail_copies_exact_stride_and_oriented_metadata() {
 
 #[test]
 fn embedded_thumbnail_pixel_cap_is_exactly_four_mebipixels() {
-    // Mutants embedded_thumbnail.rs:30:41/48, * to + or / in MaxThumbnailPixels.
     // C#: EmbeddedThumbnailReader.MaxThumbnailPixels is 4 * 1024 * 1024.
     assert_eq!(pr_imaging::embedded_thumbnail::MAX_THUMBNAIL_PIXELS, 4_194_304);
 }
 
 #[test]
 fn thumbnail_cache_defaults_keep_one_gib_ram_and_disk_quotas() {
-    // Mutants cache/thumbnails.rs:78:46/53 and 80:45/52 (* to + or /).
     // C#: ThumbnailCache constructor defaults and DefaultMaxDiskBytes are 1 GiB.
     use pr_imaging::cache::thumbnails::{DEFAULT_MAX_DISK_BYTES, DEFAULT_MAX_RAM_BYTES};
     assert_eq!(DEFAULT_MAX_DISK_BYTES, 1_073_741_824);
@@ -89,7 +85,7 @@ fn thumbnail_cache_defaults_keep_one_gib_ram_and_disk_quotas() {
 
 #[test]
 fn thumbnail_key_handles_zero_length_and_maximum_timestamp_without_worker_waits() {
-    // Mutants cache/thumbnails.rs:674:5, return empty/xyzzy; key collisions must fail immediately.
+    // Key collisions must fail immediately.
     // C#: ThumbnailCache.BuildKey hashes the invariant stamp as UTF-8 using SHA-256.
     use pr_imaging::cache::thumbnails::{build_key, build_stamp};
     assert_eq!(
@@ -104,7 +100,6 @@ fn thumbnail_key_handles_zero_length_and_maximum_timestamp_without_worker_waits(
 
 #[test]
 fn thumbnail_cache_path_preserves_directory_and_opaque_key() {
-    // Mutant cache/thumbnails.rs:686:5, cache_file_path -> Default::default().
     // C#: ThumbnailCache combines the disk directory and key + .png.
     use pr_imaging::cache::thumbnails::cache_file_path;
     let root = pr_test_support::TempRoot::new("mutw4-path");
@@ -134,7 +129,6 @@ impl pr_imaging::cache::thumbnails::CacheImageReader for UnusedDiskReader {
 
 #[test]
 fn inline_thumbnail_load_publishes_result_before_spawner_returns() {
-    // Mutants cache/thumbnails.rs:841:5 (finish_load -> ()), 865:5 (load_or_create -> default).
     // C#: shared ThumbnailCache load publishes its outcome before awaiters observe it.
     // Synchronous seam: try_result observes completed work, with no timed waits or workers.
     use pr_imaging::cache::thumbnails::{
@@ -218,7 +212,6 @@ impl pr_imaging::cache::thumbnails::CacheImageReader for MetadataDiskReader {
 
 #[test]
 fn disk_thumbnail_keeps_original_dimensions_and_downscaled_metadata() {
-    // Mutants cache/thumbnails.rs:732:13, 735:13, 736:13, delete metadata fields.
     // C#: ThumbnailCache.DecodeDiskThumbnail preserves WicCacheImageInfo after shrinking.
     use pr_core::model::enums::DecoderBackend;
     use pr_imaging::cache::thumbnails::decode_disk_thumbnail;
@@ -240,7 +233,6 @@ fn disk_thumbnail_keeps_original_dimensions_and_downscaled_metadata() {
 
 #[test]
 fn thumbnail_errors_keep_diagnostics_and_underlying_source() {
-    // Mutants cache/thumbnails.rs:136:9 (Display -> Ok), 156:9 (source -> None).
     // C#: ThumbnailCache preserves source exception diagnostics when loads fail.
     use pr_imaging::cache::thumbnails::ThumbnailError;
     use std::error::Error;
@@ -254,7 +246,6 @@ fn thumbnail_errors_keep_diagnostics_and_underlying_source() {
 
 #[test]
 fn thumbnail_quota_configuration_errors_keep_parameter_and_actual_value() {
-    // Mutant cache/thumbnails.rs:181:9, config Display -> Ok(Default::default()).
     // C#: ArgumentOutOfRangeException.ThrowIfNegativeOrZero reports parameter and actual value.
     use pr_imaging::cache::thumbnails::ThumbnailCacheConfigError;
     for (error, parameter) in [

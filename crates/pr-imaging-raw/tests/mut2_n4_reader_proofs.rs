@@ -1,9 +1,6 @@
-//! N4 (2026-11-05): run-based equivalence proofs for the five survivors of the ARW + CR2 mutation run
-//! (`readers/arw.rs` 124:32, 172:21, 243:15 twice; `readers/cr2.rs` 145:32). Inline bytes only: no golden file, no corpus.
-//!
-//! Each test passes on the unmutated code AND under the mutant it is named after (the harness reports that mutant as
-//! MISSED, which for these tests is the proof: the observable result is identical on the whole domain on which the mutant
-//! and the original differ). The domain is stated in each test comment.
+//! Run-based equivalence proofs for five survivors of the ARW + CR2 mutation run (`readers/arw.rs` 124:32, 172:21, 243:15
+//! twice; `readers/cr2.rs` 145:32). Each test passes on the original AND under its mutant: the observable result is
+//! identical on the whole domain where they differ (stated in each test comment). Inline bytes only.
 
 use pr_core::sync::CancelToken;
 use pr_imaging_raw::readers::arw::ArwContainerReader;
@@ -124,7 +121,7 @@ fn arw_maker_note_offset_zero_lists_no_preview() {
 /// arw.rs:243:15 `length < 4` -> `== 4` / `<= 4` (after the guard `entry.count <= 4`). The mutants differ from the original only
 /// for `length <= 4`, and `length` is `count`, which the guard has already sent away for `count <= 4`. Run over every `count`
 /// in 0..=70 000 and the edges 2^17, 2^20, 2^24, 2^31, u32::MAX: counts 0..=4 list nothing, count 5..=100 with a valid JPEG
-/// that long lists the preview, and no count panics. (The full u32 range is not enumerated; see the evidence file.)
+/// that long lists the preview, and no count panics. (The full u32 range is not enumerated.)
 #[test]
 fn arw_sony_preview_entry_counts_up_to_four_list_nothing() {
     let mut jpeg = vec![0xFF, 0xD8];

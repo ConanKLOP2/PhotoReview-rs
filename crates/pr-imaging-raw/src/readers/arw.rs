@@ -1,9 +1,9 @@
-//! Sony ARW container reader (W5-07). Port of `PhotoReview.Imaging.Raw/Tiff/ArwContainerReader.cs` (170 lines, baseline d92d6aae).
+//! Sony ARW container reader. Port of `PhotoReview.Imaging.Raw/Tiff/ArwContainerReader.cs` (170 lines, baseline d92d6aae).
 //!
 //! ARW is a little-endian TIFF (`II*\0`): IFD0 carries the large JPEG preview in 0x0201/0x0202, IFD1 the thumbnail, the
 //! SubIFDs (0x014A) the raw image (sometimes a JPEG), and the Exif MakerNote the Sony `PreviewImage` (0x2001).
 //!
-//! Hostile-input rules (hardening tests in C#): never panics, every offset/length goes through the W5-02 navigator's
+//! Hostile-input rules (hardening tests in C#): never panics, every offset/length goes through the navigator's
 //! bounds checks, at most [`MAX_IFD_COUNT`] IFDs are read, a repeated IFD offset is read once. The only errors are the
 //! ones the header source raises (`RawHeaderError::InvalidData`, budget exhausted, I/O) and `RawHeaderError::Canceled`.
 //! Pure: no file system access of its own (all bytes come through the `RawHeaderSource`), no `unsafe`.
@@ -63,7 +63,7 @@ impl RawContainerReader for ArwContainerReader {
             && matches!(first_64_bytes.first_chunk::<4>(), Some(&[0x49, 0x49, 0x2A, 0x00]))
     }
 
-    /// C# `Read`. See contract.md "Algorithm" for the exact step order; the order of the IFD queue decides the order of
+    /// C# `Read`. The order of the IFD queue decides the order of
     /// `previews`, so it is part of the behaviour.
     fn read(&self, source: &mut dyn RawHeaderSource, ct: &CancelToken) -> Result<RawContainerInfo, RawHeaderError> {
         if source.length() < MIN_FILE_LENGTH {
@@ -214,7 +214,7 @@ fn add_preview(previews: &mut Vec<EmbeddedPreview>, offset: i64, length: i64, wi
 }
 
 /// C# `ParseSonyMakerNotePreview`: finds the 0x2001 `PreviewImage` entry of the Sony MakerNote at `note_offset` and lists
-/// it with width/height 0 (the W5-11 `PreviewSelector` resolves them lazily). Anything wrong with the note (offset out of
+/// it with width/height 0 (the `PreviewSelector` resolves them lazily). Anything wrong with the note (offset out of
 /// range, no 0x2001 entry, count <= 4, range outside the file, not SOI) returns `Ok(())` without a preview; only errors
 /// raised by the source propagate.
 fn parse_sony_maker_note_preview(

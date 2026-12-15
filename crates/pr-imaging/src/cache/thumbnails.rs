@@ -1,20 +1,14 @@
 //! Port of `PhotoReview.Imaging/Caching/ThumbnailCache.cs` (C# baseline d92d6aae).
 //!
-//! Thread-safe thumbnail cache for the Preview-mode first frame (PARITY I-09, D-07). The source image is never
-//! modified and never fully decoded here: a hit comes from RAM (byte-bounded LRU, 1 GiB) or from a PNG already in the
-//! disk cache (`<dir>\<sha256 hex>.png`, written by someone else: this type only READS the disk cache); a miss reads the
-//! JPEG's embedded EXIF thumbnail (W4-02b) and nothing else. RAW sources skip the embedded reader.
+//! Thread-safe thumbnail cache for the Preview-mode first frame. The source image is never modified or fully decoded:
+//! a hit comes from RAM (byte-bounded LRU) or a PNG already in the disk cache (this type only READS it); a miss reads
+//! the JPEG's embedded EXIF thumbnail. RAW sources skip the embedded reader.
 //!
-//! Concurrency (docs/adr/R0003): no async runtime. [`ThumbnailCache::get`] returns at once with a
-//! [`ThumbnailRequest`]: `Ready` (RAM hit or a failed key build, C# `Task.FromResult` / `Task.FromException`) or
-//! `Pending` (a shared load, C# `Lazy<Task>` in `_inFlight`). The shared load runs on a worker started by the
-//! [`LoadSpawner`]; every caller that asks for the same key while it runs joins it. C# "the caller cancels its wait"
-//! is "the caller drops its [`PendingThumbnail`]": the shared load goes on for the others (INV-2: clear/dispose bumps
-//! the generation so a late result is returned but never cached).
+//! No async runtime: [`ThumbnailCache::get`] returns a [`ThumbnailRequest`], `Ready` or `Pending` (a shared load on a
+//! worker from the [`LoadSpawner`]; callers of the same key join it, and dropping a [`PendingThumbnail`] cancels only
+//! that caller's wait). `clear`/dispose bumps the generation so a late result is returned but never cached.
 //!
-//! Layering (P-22): pure. The WIC PNG decode of a disk entry (`WicCacheImageReader.Decode`) is the
-//! [`CacheImageReader`] seam (implemented in `pr_platform_win::wic::cache_image`, W4-11e); the embedded thumbnail
-//! backend is W4-02b's [`EmbeddedThumbnailBackend`] (implemented by W4-11c).
+//! Pure layer: the WIC PNG decode is the [`CacheImageReader`] seam and the embedded reader is [`EmbeddedThumbnailBackend`].
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -41,7 +35,7 @@ use crate::embedded_thumbnail::{BlankPath, EmbeddedThumbnailBackend, try_read};
 use crate::pixels::{PixelBuffer, PixelLayout};
 use pr_core::model::enums::DecoderBackend;
 
-// D32: the seam of C# `WicCacheImageReader.Decode`. Its WIC implementation is W4-11e (`pr_platform_win::wic::cache_image`).
+// The seam of C# `WicCacheImageReader.Decode`; implemented in `pr_platform_win::wic::cache_image`.
 /// C# `WicCacheImageInfo(int SourceWidth, int SourceHeight, bool Downscaled)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CacheImageInfo {
@@ -67,7 +61,7 @@ pub trait CacheImageReader: Send + Sync {
 
 pub use pr_core::session::store::sha256;
 
-// ---- Constants (C# values; mutation-tested at their boundaries) -------------------------------------------------
+// ---- Constants (C# values) -------------------------------------------------
 
 /// C# `MaxThumbnailWidth`: the decode box width of a disk entry (`DecodeBox(800, 0)`) and the `|800|` in the key stamp.
 pub const MAX_THUMBNAIL_WIDTH: i32 = 800;
@@ -195,7 +189,7 @@ impl Error for ThumbnailCacheConfigError {}
 
 /// Required collaborators (C# `platformCodec` plus the statics the C# class reaches directly).
 pub struct ThumbnailCacheServices {
-    /// C-02 codec (required, WP-06): makes the platform image of a disk/embedded thumbnail.
+    /// C-02 codec (required): makes the platform image of a disk/embedded thumbnail.
     pub platform_codec: Arc<dyn PlatformImageCodec>,
     /// WIC PNG decode of a disk entry (C# `WicCacheImageReader`).
     pub cache_image_reader: Arc<dyn CacheImageReader>,
@@ -225,7 +219,7 @@ pub struct ThumbnailCacheOptions {
     pub log: Arc<dyn Log>,
     /// `DateTime.UtcNow` of the startup temp sweep (and the disk store's access stamps).
     pub clock: Arc<dyn Clock>,
-    /// C# `embeddedThumbnailReader`; `None` = the default (W4-02b `try_read` on the load worker).
+    /// C# `embeddedThumbnailReader`; `None` = the default (`try_read` on the load worker).
     pub embedded_reader: Option<EmbeddedThumbnailReaderFn>,
     /// Worker starter; `None` = one named thread per job.
     pub spawner: Option<LoadSpawner>,
@@ -394,7 +388,7 @@ pub struct ThumbnailCache {
 
 impl ThumbnailCache {
     /// C# constructor: validates `max_ram_bytes` then `max_disk_bytes` (`> 0`), builds the disk store
-    /// (`*.png`, `max_disk_bytes`), starts the stale temp sweep (W4-09 `delete_stale_temp_files(dir,
+    /// (`*.png`, `max_disk_bytes`), starts the stale temp sweep (`delete_stale_temp_files(dir,
     /// clock.utc_now(), 5000, log)`) on a worker (off the caller's thread), and builds the RAM LRU (capacity
     /// `max_ram_bytes`, size = `estimated_bytes`).
     ///
@@ -453,7 +447,7 @@ impl ThumbnailCache {
             let _done = sweep_done;
             delete_stale_temp_files(&sweep_directory, now, STARTUP_TEMP_CLEANUP_MAX_FILES, Some(&*sweep_log));
         });
-        // A failed spawn drops `sweep` (and so marks the signal done); OQ8: logged, not run inline.
+        // A failed spawn drops `sweep` (and so marks the signal done): logged, not run inline.
         if let Err(error) = cleanup_spawner(sweep) {
             log.error(
                 &format!("Stale temp file cleanup failed: {}", disk_directory.display()),
@@ -900,7 +894,7 @@ fn thumb_end(perf: &LoadPerf, source: &str) {
 }
 
 /// The default embedded reader (C# `DefaultReadEmbeddedThumbnailAsync`): `token.check()` (C# `Task.Run(..., token)`
-/// + `ThrowIfCancellationRequested`) then W4-02b `try_read(path, fs, backend, codec)`.
+/// + `ThrowIfCancellationRequested`) then `try_read(path, fs, backend, codec)`.
 fn default_embedded_reader(
     fs: Arc<dyn FileSystem>,
     backend: Arc<dyn EmbeddedThumbnailBackend>,

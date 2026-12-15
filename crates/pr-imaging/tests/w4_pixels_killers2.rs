@@ -1,10 +1,8 @@
-//! Mutation killers for `pixels.rs::copy_transposed` (lane cl-pixels, W4-16a).
+//! Tests for `pixels.rs::copy_transposed`.
 //!
-//! Targets the six identities of CX-IMAGING2 that were never run (`470:33` `*` to `+` / `/`, `471:35` and `471:75`
-//! `+` to `-` / `*`) and the four hang-only detections (`461:18` and `464:22` `<` to `<=`, `462:29` and `465:33` `+` to
-//! `*`). Images are small and asymmetric (every pixel unique), the expected bytes come from the closed formulas in the
-//! `copy_transposed` doc comment, not from the implementation. The loop mutants never advance a tile, so each
-//! conversion runs on a worker thread and the test fails by assertion after a bounded wait instead of hanging.
+//! Images are small and asymmetric (every pixel unique), the expected bytes come from the closed formulas in the
+//! `copy_transposed` doc comment, not from the implementation. Loop bugs never advance a tile, so each conversion
+//! runs on a worker thread and fails by assertion after a bounded wait instead of hanging.
 
 use std::sync::mpsc;
 use std::time::Duration;
@@ -69,8 +67,7 @@ fn check(w: i32, h: i32, orientation: i32) {
     }
 }
 
-// pixels.rs:470:33 (`x as i64 * step_x`: `*` to `+` / `/`), 471:35 and 471:75 (`+` to `-` / `*` in the index sum),
-// 468/469 index arithmetic: any wrong source index changes a unique pixel.
+// Index arithmetic: any wrong source index changes a unique pixel.
 #[test]
 fn transpose_3x2_every_pixel_for_each_orientation() {
     for orientation in 5..=8 {
@@ -93,7 +90,7 @@ fn transpose_70x37_spans_several_tiles_for_each_orientation() {
     }
 }
 
-// Exact tile multiples: 461:18 / 464:22 (`<` to `<=`) enter an extra empty tile and never advance.
+// Exact tile multiples must not enter an extra empty tile.
 #[test]
 fn transpose_32x64_exact_tile_multiples_terminate() {
     for orientation in 5..=8 {

@@ -1,4 +1,4 @@
-//! W5-10b read-parity tests: CMT1 admission bounds and the zero-chunk-offset probe (kill tests for boundary mutants in cr3.rs).
+//! Read-parity tests: CMT1 admission bounds and the zero-chunk-offset probe.
 use std::io;
 
 use pr_core::sync::CancelToken;

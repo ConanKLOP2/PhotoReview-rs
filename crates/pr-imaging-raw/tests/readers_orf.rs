@@ -1,4 +1,4 @@
-//! Tests for W5-05 (`readers/orf.rs`): `OrfContainerReader` (Olympus / OM System ORF; C# baseline d92d6aae,
+//! Tests for `readers/orf.rs`: `OrfContainerReader` (Olympus / OM System ORF; C# baseline d92d6aae,
 //! `src/PhotoReview.Imaging.Raw/Tiff/OrfContainerReader.cs`).
 //!
 //! Ported from `tests/PhotoReview.Imaging.Tests/Raw/Tiff/NefOrfRw2MutationGapTests.cs` (ORF rows only), `Raw/Tiff/OrfRw2HeaderTests.cs`
@@ -6,9 +6,9 @@
 //! `Raw/Tiff/TiffFamilyReaderTests.cs` (`OrfReader_Synthetic_CanReadHeader`), the `orf` rows of `Raw/Tiff/TiffPreviewHardeningTests.cs`
 //! and `Raw/Tiff/TiffExifBlockPlacementTests.cs` (reader half only), `Raw/OrfDisplayedSizeTests.cs` (reader half of the synthetic rows),
 //! the ORF target of `Robustness/RawContainerFuzzTests.cs` and `Robustness/BinaryReaderFuzzTests.cs`, and the golden
-//! `tests/golden/orf-container.json` (inputs in `tests/golden-inputs/orf-container.json`). Shared byte builders: `pr_test_support::raw` (D48).
+//! `tests/golden/orf-container.json` (inputs in `tests/golden-inputs/orf-container.json`). Shared byte builders: `pr_test_support::raw`.
 //!
-//! The reader implementation and synthetic/golden tests are active. Corpus golden rows are not populated until the external RAW corpus is available (P-30); a future `present: true` row intentionally fails until its reader check is ported.
+//! The reader implementation and synthetic/golden tests are active. Corpus golden rows are not populated until the external RAW corpus is available; a future `present: true` row intentionally fails until its reader check is ported.
 
 use std::panic::AssertUnwindSafe;
 

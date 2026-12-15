@@ -1,4 +1,4 @@
-//! SECURITY-REVIEW-2026-12-03 media-1 (Rust-only hardening): the shared JPEG header walk and coefficient admission.
+//! Rust-only hardening: the shared JPEG header walk and coefficient admission.
 
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::sync::atomic::{AtomicUsize, Ordering};
