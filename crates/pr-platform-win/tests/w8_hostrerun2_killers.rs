@@ -1,4 +1,4 @@
-//! Mutation killers of lane cl-hostrerun2 (2026-10-31): `host/shell_window/dpi.rs` `apply_dpi_change` (`SWP_NOZORDER | SWP_NOACTIVATE`).
+//! Tests for `host/shell_window/dpi.rs` `apply_dpi_change` (`SWP_NOZORDER | SWP_NOACTIVATE`).
 //! A hidden window on a private UI thread, never shown or activated. No sleeps, no wall clock.
 #![cfg(windows)]
 
@@ -33,8 +33,7 @@ impl WindowMessageHandler for PosFlagsProbe {
     }
 }
 
-/// dpi.rs:58:30 `| -> &` (flags 0 would re-order and activate the window; `| -> ^` is equivalent because the two flags are disjoint bits):
-/// the `SetWindowPos` of a suggested DPI rect carries both `SWP_NOZORDER` and `SWP_NOACTIVATE`.
+/// the `SetWindowPos` of a suggested DPI rect carries both `SWP_NOZORDER` and `SWP_NOACTIVATE` (flags 0 would re-order and activate the window).
 #[test]
 #[ignore = "native: needs desktop"]
 fn dpi_change_set_window_pos_keeps_the_z_order_and_does_not_activate() {
@@ -53,8 +52,7 @@ fn dpi_change_set_window_pos_keeps_the_z_order_and_does_not_activate() {
     ui.invoke(dispose_window);
 }
 
-/// ui_dispatcher.rs:256/261/266 `is_shut_down`, `has_high_priority_work`, `has_background_work` replaced by constants (the `-> true` ones only timed out
-/// in the old suite, `-> false` survived): the three flags follow the queues on the test thread itself, with no loop running and no helper thread.
+/// the flags `is_shut_down`, `has_high_priority_work`, `has_background_work` follow the queues on the test thread itself, with no loop running and no helper thread.
 #[test]
 #[ignore = "native: needs desktop"]
 fn dispatcher_flags_follow_the_queues_and_the_shutdown() {

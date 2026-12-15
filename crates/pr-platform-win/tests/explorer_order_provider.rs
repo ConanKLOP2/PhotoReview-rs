@@ -1,4 +1,4 @@
-//! W8-09b slice S2: `explorer_order_provider::production_explorer_order` (the pump thread starts, answers and is joined on drop).
+//! `explorer_order_provider::production_explorer_order` (the pump thread starts, answers and is joined on drop).
 //!
 //! C# twin: none (the DI container called `new ExplorerOrderService()`); every test is `// new:`. Native: it starts the real STA pump and asks the shell about the open Explorer windows
 //! (read-only); it never touches the user's files (the folder asked about is a `TempRoot`).

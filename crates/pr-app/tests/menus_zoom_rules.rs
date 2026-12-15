@@ -1,4 +1,4 @@
-//! Tests (W8-01d) for `pr_app::menus::zoom_rules` (C# `Menus/ZoomMenuRules.cs`, baseline `d92d6aae`).
+//! Tests for `pr_app::menus::zoom_rules` (C# `Menus/ZoomMenuRules.cs`, baseline `d92d6aae`).
 //!
 //! Ported from `tests/PhotoReview.Shell.Tests/Menus/ContextMenuModelBuilderTests.cs` (the theory and the NaN case) and
 //! `tests/PhotoReview.App.Tests/ViewModels/ViewerStateTests.cs` (the four click-level tests, which reach the same rule through

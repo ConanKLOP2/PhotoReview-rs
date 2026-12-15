@@ -1,5 +1,4 @@
-//! cl-fsrerun: kills the share-mode mutants of `PhysicalFileSystem::open_read_shared_file` that the flush killers
-//! (`w2_fs_flush_killers`) do not cover (`FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE`, `|` -> `&`).
+//! Share modes of `PhysicalFileSystem::open_read_shared_file` (`FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE`).
 //! INV-8: while a stream from `open_read_shared` is open, another handle can read, write, rename and delete the file.
 //! Real disk in a private `TempRoot`; run with `-- --include-ignored --test-threads=1`.
 #![cfg(windows)]

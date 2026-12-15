@@ -1,4 +1,4 @@
-//! Desktop contract tests for W8-18i. Run explicitly on an interactive desktop.
+//! Desktop layout contract tests. Run explicitly on an interactive desktop.
 #[path = "common/dialogs_dialog_fixture.rs"]
 mod fixture;
 
@@ -256,7 +256,7 @@ fn dpi_change_of_a_resizable_dialog_takes_the_suggested_rectangle() {
         c.resizable.set(true);
         let d = NativeDialog::new(c);
         show_on_owner(&d, |d, _| {
-            // 700 px high: Windows caps a window at about the screen height (788 px on the nightly runner), and a
+            // 700 px high: Windows caps a window at about the screen height, and a
             // taller suggestion comes back clipped.
             let mut suggested = Rect {
                 left: 200,

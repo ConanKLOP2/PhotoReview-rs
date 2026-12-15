@@ -66,7 +66,7 @@ fn send_accepts_same_user_server_and_delivers_empty_front_request() {
 #[test]
 #[ignore = "native named-pipe integration; requires Windows pipe runtime"]
 fn rejected_request_reaches_the_client_as_rejected_not_unknown() {
-    // ST-WIN32 L2: the server used to disconnect its pipe right after writing `ERR\n`, which could discard the unread reply and turn a refusal
+    // the server used to disconnect its pipe right after writing `ERR\n`, which could discard the unread reply and turn a refusal
     // into `Unknown` (treated as "handed off", so the second instance exited silently). Repeated to cover the race.
     let name = unique_pipe_name();
     let server = pr_platform_win::forward_server::InstanceForwardServer::new(

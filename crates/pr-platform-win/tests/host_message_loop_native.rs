@@ -1,8 +1,6 @@
-//! Tests of W8-13c (N): the real `MessageLoop` on a real UI thread with the real OS (`Win32LoopOs`), real waitable timers, a semaphore and a message-only
-//! test window. Ports of `MessageLoopFrameClockTests` (5) and `MessageLoopFilterTests` (4) of the C# repo (baseline `d92d6aae`). All `#[ignore]`d
-//! ("native: needs desktop"): they need a message queue and timers, but only hidden/message-only windows are created. Every wait is bounded.
-//!
-//! The UI thread comes from `common/ui_thread.rs` with its own tiny dispatcher until W8-13d provides `Win32UiDispatcher`.
+//! Tests of the real `MessageLoop` on a real UI thread with the real OS (`Win32LoopOs`), real waitable timers, a semaphore and a message-only
+//! test window. Ports of `MessageLoopFrameClockTests` (5) and `MessageLoopFilterTests` (4) of the C# repo. All `#[ignore]`d ("native: needs desktop").
+//! The UI thread comes from `common/ui_thread.rs` with its own tiny dispatcher.
 #![cfg(windows)]
 
 #[path = "common/ui_thread.rs"]

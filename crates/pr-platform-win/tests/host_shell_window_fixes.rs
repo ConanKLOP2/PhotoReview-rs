@@ -1,5 +1,4 @@
-//! Regression tests of lane `fix-shellwindow` (ST-WIN32 M1 and M2) on a real UI thread with a hidden, never shown window. The native tests are
-//! `#[ignore]`d ("native: needs desktop"). Every wait is bounded; no sleeps.
+//! Regression tests on a real UI thread with a hidden, never shown window; the native tests are `#[ignore]`d ("native: needs desktop"). Every wait is bounded; no sleeps.
 //!
 //! * M1: the owner `ShellWindow` is dropped from a `Closed` subscriber, i.e. between `WM_DESTROY` and `WM_NCDESTROY`. `GWLP_USERDATA` still points at the
 //!   cookie then, so the cookie must stay alive until `WM_NCDESTROY` frees it. Observed without reading freed memory: a `WH_CALLWNDPROC` hook sees
@@ -65,7 +64,7 @@ unsafe extern "system" fn nc_destroy_hook(code: i32, wparam: WPARAM, lparam: LPA
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
-// ST-WIN32 M1: dropping the owner between WM_DESTROY and WM_NCDESTROY must not free the cookie the window still points at.
+// dropping the owner between WM_DESTROY and WM_NCDESTROY must not free the cookie the window still points at.
 #[test]
 #[ignore = "native: needs desktop"]
 fn owner_dropped_from_closed_keeps_the_cookie_alive_until_wm_ncdestroy() {
@@ -128,7 +127,7 @@ fn owner_dropped_from_closed_keeps_the_cookie_alive_until_wm_ncdestroy() {
     ui.invoke(|| ());
 }
 
-// ST-WIN32 M2: a WM_CLOSE sent while a Closing handler still runs is ignored; the next close works again.
+// a WM_CLOSE sent while a Closing handler still runs is ignored; the next close works again.
 #[test]
 #[ignore = "native: needs desktop"]
 fn nested_wm_close_during_a_closing_handler_does_not_destroy_the_window() {

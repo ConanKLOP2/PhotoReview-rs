@@ -1,4 +1,4 @@
-//! Shared deterministic overlay fakes for W8-15f and its downstream units.
+//! Shared deterministic overlay fakes.
 //!
 //! Port of `PhotoReview.Shell.Tests/Overlay/OverlayTestSupport.cs` (baseline `d92d6aae`):
 //! - [`FakeTextRenderer`] measures deterministically: width = characters x (size / 2), height = size x 1.5. With

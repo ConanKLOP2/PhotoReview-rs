@@ -1,4 +1,4 @@
-//! Fixture of the W8-16i tests (`shell_viewing_presentation_sink.rs`): a recording fake perf log and an opaque test image.
+//! Fixture of the viewing presentation sink tests (`shell_viewing_presentation_sink.rs`): a recording fake perf log and an opaque test image.
 #![allow(dead_code)]
 
 use std::cell::{Cell, RefCell};

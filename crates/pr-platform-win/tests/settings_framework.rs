@@ -1,4 +1,4 @@
-//! Pure tests for the settings page framework contract (W8-19a: `page_view`, `catalog`, `context`). Contract: `contracts/W8-19a.md`, "Test plan".
+//! Pure tests for the settings page framework contract (`page_view`, `catalog`, `context`).
 //!
 //! No C# test targets `SettingsPageContext` directly (the dialog tests need a window), so most of these are new (`// new:`); the catalog tests port the catalog
 //! half of `SettingsDialogTests.ARealPageIsBuilt_ForEveryNavigationEntry_AndPendingOnesAreAnnounced` and `SettingsFilesPageTests` line 546. The golden is
@@ -146,7 +146,6 @@ fn title_can_be_overridden() {
 
 #[test]
 fn context_slot_is_detached_until_attach() {
-    // new: D-W8B5-705 (C# `Context` is `null!` before Attach).
     let slot = PageContextSlot::new();
     assert!(!slot.is_attached());
     let context = slot.context();
@@ -160,7 +159,6 @@ fn context_slot_is_detached_until_attach() {
 
 #[test]
 fn context_slot_returns_the_attached_context_and_attach_twice_replaces_it() {
-    // new
     let first = RecordingHost::new();
     let second = RecordingHost::new();
     let mut slot = PageContextSlot::new();
@@ -203,7 +201,7 @@ fn golden_page_title_rows() {
 
 #[test]
 fn each_forwarder_calls_the_matching_host_method_with_the_same_arguments() {
-    // new: the 29 one-line forwarders (contract semantic 6), exact call lines in order.
+    // the 29 one-line forwarders, exact call lines in order.
     let host = RecordingHost::new();
     let context = host.context();
     host.texts.borrow_mut().insert(3, "stored".to_owned());
@@ -308,7 +306,7 @@ fn set_tooltip_text_passes_a_fixed_provider() {
 
 #[test]
 fn radio_index_is_the_first_checked_or_minus_one() {
-    // new: C# RadioIndex(ids)
+    // C# RadioIndex(ids)
     let host = RecordingHost::new();
     let context = host.context();
     let ids = [10, 11, 12];
@@ -332,7 +330,7 @@ fn radio_index_stops_reading_at_the_first_checked() {
 
 #[test]
 fn set_radio_index_writes_every_radio_in_order() {
-    // new: C# SetRadioIndex (BM_SETCHECK does not clear the siblings, so every id is written)
+    // C# SetRadioIndex (BM_SETCHECK does not clear the siblings, so every id is written)
     let host = RecordingHost::new();
     host.context().set_radio_index(&[10, 11, 12], 1);
     assert_eq!(
@@ -370,7 +368,7 @@ fn open_failed_title() -> String {
 
 #[test]
 fn run_explorer_with_an_error_message_warns_and_does_not_start() {
-    // new: C# RunExplorer, ErrorMessage branch
+    // C# RunExplorer, ErrorMessage branch
     let _english = english();
     let host = RecordingHost::new();
     let request = SettingsExplorerRequest {
@@ -428,7 +426,7 @@ fn run_explorer_success_shows_nothing() {
 
 #[test]
 fn edit_action_profiles_returns_the_edited_list_and_passes_owner_and_list() {
-    // new: C# EditActionProfiles, Options.ShowActionProfiles result
+    // C# EditActionProfiles, Options.ShowActionProfiles result
     let host = RecordingHost::new();
     host.hwnd.set(0x99);
     let edited = vec![ReviewAction::new("edited")];
@@ -491,7 +489,6 @@ fn commit_actions_json_passes_the_source_key() {
 
 #[test]
 fn detached_context_reads_neutral_values_and_writes_nothing() {
-    // new: contract semantic 5
     let _english = english();
     let context = SettingsPageContext::detached();
     assert_eq!(context.owner(), 0);
@@ -547,7 +544,6 @@ fn detached_post_to_ui_drops_the_action() {
 
 #[test]
 fn with_field_context_uses_the_current_language() {
-    // new: D-W8B5-710
     let english = english();
     let key = "settings.nav.general";
     assert_eq!(with_field_context(|ctx| ctx.texts.get(key)), "General");
@@ -670,7 +666,7 @@ fn create_pages_with_never_calls_a_factory_whose_key_is_not_in_the_nav() {
 
 #[test]
 fn pending_page_declares_one_unaligned_note_with_the_pending_text() {
-    // new: PendingSettingsPage.Declare
+    // PendingSettingsPage.Declare
     let _english = english();
     let mut builder = SettingsPageBuilder::new(1000);
     PendingSettingsPage::new("Mouse").declare(&mut builder);

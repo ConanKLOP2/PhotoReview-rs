@@ -1,6 +1,5 @@
-//! Pure tests of W8-15i input: press/release, wheel, keyboard, button clicks and the Tools menu of `ShellOverlay`.
-//! Port of the click, key and menu half of `ShellOverlayBehaviorTests` and three tests of `OverlayPartsTests` (baseline `d92d6aae`). The fake clock runs at
-//! 1 tick = 1 ms; the Tools menu is a `FakeMenuHost`. No sleeps, no OS. The four C# tests about faulting commands live in W8-15j (contract item 6).
+//! Pure tests of `ShellOverlay` input: press/release, wheel, keyboard, button clicks and the Tools menu.
+//! Port of the click, key and menu half of `ShellOverlayBehaviorTests` and three tests of `OverlayPartsTests`. Fake clock (1 tick = 1 ms) and a `FakeMenuHost`; no sleeps, no OS.
 
 #[path = "common/overlay_fakes.rs"]
 mod overlay_fakes;
@@ -253,7 +252,7 @@ fn keyboard_tab_walks_the_buttons_and_leaves_after_the_last() {
     assert!(!rig.overlay.has_keyboard_focus());
 }
 
-// new (P-XX, UI finding #3): was tab_always_swallows_unless_repeating (C# quirk, contract Q4); now the Tab that leaves the toolbar goes to the image.
+// new: was tab_always_swallows_unless_repeating (C# quirk); now the Tab that leaves the toolbar goes to the image.
 #[test]
 fn tab_is_swallowed_only_while_the_focus_stays_in_the_toolbar() {
     let rig = rig();
@@ -431,7 +430,7 @@ fn tools_menu_without_a_host_the_button_does_nothing() {
     assert!(!overlay.with_toolbar(|t| t.tools().is_checked));
 }
 
-// C#: ShellOverlayBehaviorTests.ToolsMenu_ReentrantClickIsIgnoredWhileOpen (T2)
+// C#: ShellOverlayBehaviorTests.ToolsMenu_ReentrantClickIsIgnoredWhileOpen
 #[test]
 fn tools_menu_reentrant_click_is_ignored_while_open() {
     let rig = rig();
@@ -451,7 +450,7 @@ fn tools_menu_reentrant_click_is_ignored_while_open() {
     assert!(!rig.overlay.is_tools_menu_open());
 }
 
-// new: show_tools_menu_does_not_hold_a_borrow (T2)
+// new: show_tools_menu_does_not_hold_a_borrow
 #[test]
 fn show_tools_menu_does_not_hold_a_borrow() {
     let rig = rig();
@@ -541,7 +540,7 @@ fn show_tools_menu_menu_error_falls_back_to_on_command_failed() {
     assert!(!rig.overlay.is_tools_menu_open());
 }
 
-// C#: ShellOverlayBehaviorTests.ToolsMenu_WhenACommandThrowsSynchronously_ReportsItInsteadOfPropagating (retargeted, contract item 6)
+// C#: ShellOverlayBehaviorTests.ToolsMenu_WhenACommandThrowsSynchronously_ReportsItInsteadOfPropagating (retargeted)
 #[test]
 fn tools_menu_executes_the_chosen_command_and_reports_nothing_itself() {
     let rig = rig();
@@ -622,7 +621,7 @@ fn impl_overlay_input_forwards_every_method() {
     assert!(!input.key_down(VK_A, false, false));
 }
 
-// new (P3 killer for `match guard element.is_enabled -> true` in `pointer_down`): a disabled button swallows the press like a panel,
+// new: a disabled button swallows the press like a panel,
 // but is not pressed, and its release does not click.
 #[test]
 fn pointer_down_on_a_disabled_button_is_swallowed_without_pressing_it() {
@@ -647,7 +646,7 @@ fn pointer_down_on_a_disabled_button_is_swallowed_without_pressing_it() {
     assert_eq!(rig.overlay.pressed_button(), Some(OverlayButton::Fit));
 }
 
-// new (P-XX, UI finding #3): Escape gives the keyboard back to the image, so Space/Enter are not trapped by a focused toolbar button.
+// new: Escape gives the keyboard back to the image, so Space/Enter are not trapped by a focused toolbar button.
 #[test]
 fn escape_releases_the_toolbar_focus_and_space_then_reaches_the_image() {
     let rig = rig();

@@ -1,7 +1,4 @@
-//! Tests of `pr_platform_win::shell_viewing::scrollbars::{input, paint}` (W8-16g): the mouse handling, the page repeat and the painting of
-//! `PhotoReview.Shell.Win32/Viewing/ScrollBars.cs` (baseline `d92d6aae`). Ported from `ShellScrollBarsTests.cs` (the part that needs messages and
-//! painting), plus the new tests of `contracts/W8-16g.md` and the tests that kill the 16f mutation survivors (`to_dip`, `is_over_page_region`, the
-//! `dragging || paging` guard of `hovered_thumb_axis`, `is_dragging`, `is_paging`, `drawn_frames`).
+//! Tests of `pr_platform_win::shell_viewing::scrollbars::{input, paint}`: mouse handling, page repeat and painting of `PhotoReview.Shell.Win32/Viewing/ScrollBars.cs`, ported from `ShellScrollBarsTests.cs`.
 //! Test kind F: fake window with a handler chain, real `ViewportController` over a fake poster and frame clock, recording draw context. No sleeps.
 //! Messages go through `ScrollWindow::dispatch` as packed pixel `lparam` values and the queue is drained after each (C# `ScrollBarRig.Mouse`).
 
@@ -266,7 +263,7 @@ fn leaving_the_region_while_holding_suspends_the_repeat_and_coming_back_restarts
     close(rig.viewport.vertical_offset(), 1180.0, 1e-9);
 }
 
-// New (kills `is_over_page_region` mutants of 16f): paging UP keeps repeating while the pointer stays on the track BEFORE the thumb.
+// New: paging UP keeps repeating while the pointer stays on the track BEFORE the thumb.
 #[test]
 fn holding_above_the_thumb_pages_up_again_after_the_delay() {
     let rig = ScrollBarRig::new();
@@ -278,7 +275,7 @@ fn holding_above_the_thumb_pages_up_again_after_the_delay() {
     close(rig.viewport.vertical_offset(), 0.0, 1e-9);
 }
 
-// New (kills `&&` -> `||` and the axis comparison in `is_over_page_region`): the pointer on the HORIZONTAL track-after is not the vertical page region.
+// New: the pointer on the HORIZONTAL track-after is not the vertical page region.
 #[test]
 fn the_other_axis_track_is_not_the_page_region() {
     let rig = ScrollBarRig::new();
@@ -297,7 +294,7 @@ fn the_other_axis_track_is_not_the_page_region() {
     close(rig.viewport.vertical_offset(), 1180.0, 1e-9);
 }
 
-// New (kills the `==` -> `!=` mutant): the same part kind on the right axis is the region; the wanted part of the OTHER direction is not.
+// New: the same part kind on the right axis is the region; the wanted part of the OTHER direction is not.
 #[test]
 fn the_track_on_the_other_side_of_the_thumb_is_not_the_page_region() {
     let rig = ScrollBarRig::new();
@@ -311,7 +308,7 @@ fn the_track_on_the_other_side_of_the_thumb_is_not_the_page_region() {
 
 // ---- swallowing ----
 
-// C#: ShellScrollBarsTests.PressesOnTheBarBackgroundAndCorner_AreSwallowed_NeverPanningTheImageUnderneath (the bars half; the no-bars half is W8-14c)
+// C#: ShellScrollBarsTests.PressesOnTheBarBackgroundAndCorner_AreSwallowed_NeverPanningTheImageUnderneath (the bars half)
 #[test]
 fn presses_on_the_bar_background_and_corner_are_swallowed_never_panning_the_image_underneath() {
     let rig = ScrollBarRig::new();
@@ -346,7 +343,7 @@ fn right_and_middle_buttons_are_not_taken_by_the_bars() {
     assert!(!rig.bars().is_dragging() && !rig.bars().is_paging());
 }
 
-// C#: ShellScrollBarsTests.TheWheelOverABar_StillGoesToTheInputLayer (reduced: the bars answer `None`; the full path needs ShellInput, W8-14c)
+// C#: ShellScrollBarsTests.TheWheelOverABar_StillGoesToTheInputLayer (reduced: the bars answer `None`)
 #[test]
 fn the_wheel_over_a_bar_is_not_taken_by_the_bars() {
     let rig = ScrollBarRig::new();
@@ -414,7 +411,7 @@ fn compare_panel_covers_the_bars_except_the_strips_outside_its_margin() {
     assert_eq!(rig.bars().drawn_frames(), 1);
 }
 
-// New (T7): `pop_clip` runs for every strip even when it fails; the error is returned after both strips.
+// New: `pop_clip` runs for every strip even when it fails; the error is returned after both strips.
 #[test]
 fn a_failing_pop_clip_still_pops_every_strip_and_the_error_is_returned() {
     let rig = ScrollBarRig::new();
@@ -470,7 +467,7 @@ fn only_the_bar_that_is_shown_is_drawn_and_no_corner_for_a_single_bar() {
     assert_eq!(draw.rounded.len(), 1);
 }
 
-// New (kills `drawn_frames` mutants): the counter counts the frames in which a bar was drawn, nothing else.
+// New: the counter counts the frames in which a bar was drawn, nothing else.
 #[test]
 fn drawn_frames_counts_the_frames_with_a_visible_bar() {
     let rig = ScrollBarRig::new();
@@ -528,7 +525,7 @@ fn while_the_track_is_held_a_thumb_that_arrives_under_the_cursor_is_not_hovered_
     assert_eq!(color_of_vertical(&rig.draw()), ScrollBarColors::THUMB_HOVER);
 }
 
-// New (kills the `dragging || paging` guard mutants of `hovered_thumb_axis`, drag half): the pointer is on the dragged thumb but nothing is hovered.
+// New: the pointer is on the dragged thumb but nothing is hovered.
 #[test]
 fn hover_is_none_while_dragging_even_over_the_thumb() {
     let rig = ScrollBarRig::new();
@@ -620,10 +617,10 @@ fn the_capture_is_not_released_when_the_window_no_longer_holds_it() {
     assert_eq!(rig.window.inner.releases.get(), 0);
 }
 
-// ---- DPI 150 (kills the `to_dip` survivors of 16f) ----
+// ---- DPI 150 ----
 
 // C#: ShellScrollBarsTests.Dpi150_PixelCoordinatesAreConvertedToDip_ForPressAndDrag
-// Kills `to_dip`: `/` -> `%`, `/` -> `*` (x and y) and the constant result. At DPI 1.0 the three are indistinguishable.
+// At DPI 1.0 `/`, `%` and `*` are indistinguishable; DPI 150 tells them apart.
 #[test]
 fn dpi150_pixel_coordinates_are_converted_to_dip_for_press_and_drag() {
     let rig = ScrollBarRig::with(RigConfig {
@@ -647,7 +644,7 @@ fn dpi150_pixel_coordinates_are_converted_to_dip_for_press_and_drag() {
     assert!(rig.viewport.vertical_offset() > start_offset);
 }
 
-// New (kills the same `to_dip` mutants through the horizontal axis and a hit test): the point is converted on BOTH coordinates.
+// New: the point is converted on BOTH coordinates.
 #[test]
 fn dpi150_a_press_on_the_horizontal_thumb_hits_and_drags_in_dip() {
     let rig = ScrollBarRig::with(RigConfig {
@@ -671,7 +668,7 @@ fn dpi150_a_press_on_the_horizontal_thumb_hits_and_drags_in_dip() {
 
 // ---- contract extras ----
 
-// New: `lparam` words are signed 16-bit; a zero-extended and a sign-extended (64-bit) negative value give the same point (T3).
+// New: `lparam` words are signed 16-bit; a zero-extended and a sign-extended (64-bit) negative value give the same point.
 #[test]
 fn negative_words_zero_and_sign_extended_give_the_same_point() {
     let rig = ScrollBarRig::new();
@@ -727,7 +724,7 @@ fn move_without_hwnd_does_not_track() {
     assert_eq!(*rig.tracked_leave.borrow(), vec![0x77]);
 }
 
-// New (T5): one hook while paging, however often the press is repeated, and released on every exit path.
+// New: one hook while paging, however often the press is repeated, and released on every exit path.
 #[test]
 fn frame_hook_is_registered_once_and_released_on_every_exit_path() {
     let page = |rig: &ScrollBarRig| {
@@ -828,9 +825,8 @@ fn drop_is_dispose() {
     assert_eq!(rig.clock.subscriber_count(), 0);
 }
 
-// New (T2, open question 5): a window whose `capture_pointer` re-dispatches `WM_CAPTURECHANGED` does not panic (no borrow is held across the
-// call). With the C# order (flags first, then capture) the nested message ends the drag at once: that is the observed behaviour, and the
-// real OS sends the message only to the window that LOSES the capture.
+// New: a window whose `capture_pointer` re-dispatches `WM_CAPTURECHANGED` does not panic (no borrow is held across the call). With the C# order the nested message ends the drag at once;
+// the real OS sends the message only to the window that LOSES the capture.
 #[test]
 fn a_reentrant_capture_changed_during_capture_pointer_is_survived() {
     let rig = ScrollBarRig::new();

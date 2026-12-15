@@ -1,9 +1,6 @@
-//! Tests of W8-13i (N): the frame loop of `MainWindow` (`present`, `render_now`, first-present events) and the scroll-bar glue. Ports of the window-level
-//! twins of `ShellStartupTests` / `ShellWindowingTests` / `ShellScrollBarEndToEndTests` (baseline `d92d6aae`) plus the new tests of the contract.
-//!
-//! The pure tests need no window. The native tests are `#[ignore = "native: needs desktop"]`: a real UI thread with a `Win32UiDispatcher` and a hidden
-//! (never shown, never activated) shell window with a WARP surface (an offscreen one, or a swap chain on the hidden window for the present seam).
-//! Every wait is bounded; no sleeps.
+//! Tests of the `MainWindow` frame loop (`present`, `render_now`, first-present events) and the scroll-bar glue. Ports of the window-level
+//! twins of `ShellStartupTests` / `ShellWindowingTests` / `ShellScrollBarEndToEndTests` plus new tests.
+//! Native tests are `#[ignore = "native: needs desktop"]` (hidden, never shown window with a WARP surface); every wait is bounded; no sleeps.
 #![cfg(windows)]
 
 #[path = "../../pr-app/tests/file_action_fakes/mod.rs"]
@@ -84,7 +81,7 @@ fn present_note_text_for_slow_frames() {
     );
 }
 
-// T3: the surface reports `Duration`s; the frame statistics take milliseconds (`as_secs_f64() * 1000.0`).
+// the surface reports `Duration`s; the frame statistics take milliseconds (`as_secs_f64() * 1000.0`).
 #[test]
 fn duration_converts_to_milliseconds() {
     assert_eq!(duration_ms(std::time::Duration::ZERO), 0.0);
@@ -200,7 +197,7 @@ fn frame_before_attach_is_a_no_op() {
     finish(ui);
 }
 
-// T2: a hook that asks for a frame from inside a frame gets nothing (a nested BeginDraw would be an error anyway).
+// a hook that asks for a frame from inside a frame gets nothing (a nested BeginDraw would be an error anyway).
 #[test]
 #[ignore = "native: needs desktop"]
 fn render_now_from_inside_a_frame_returns_at_once() {
@@ -227,7 +224,7 @@ fn render_now_from_inside_a_frame_returns_at_once() {
 
 // ---- native: draw order and borrows -------------------------------------------------------------------------------------------------------------
 
-// New: the overlay hooks run after the content, in registration order, once per frame; T1: the surface is busy while they draw.
+// New: the overlay hooks run after the content, in registration order, once per frame; the surface is busy while they draw.
 #[test]
 #[ignore = "native: needs desktop"]
 fn draw_order_is_clear_content_bars_overlay_and_the_surface_is_busy_while_drawing() {
@@ -414,7 +411,7 @@ fn failed_end_draw_is_not_counted_as_presented() {
     finish(ui);
 }
 
-// New (T7): an occluded present was drawn and submitted; it counts so the cloak lifts and the startup marks advance.
+// New: an occluded present was drawn and submitted; it counts so the cloak lifts and the startup marks advance.
 #[test]
 #[ignore = "native: needs desktop"]
 fn occluded_frame_counts_as_presented() {
@@ -498,7 +495,7 @@ fn scroll_bars_are_registered_by_the_constructor() {
     finish(ui);
 }
 
-// New: the bars are in the window's handler chain only until `Closed`; they are disposed once and do not keep the window alive (16g: the cycle
+// New: the bars are in the window's handler chain only until `Closed`; they are disposed once and do not keep the window alive (the cycle
 // handlers -> bars -> viewport -> window).
 #[test]
 #[ignore = "native: needs desktop (green on a desktop 2026-11-01, G1; stays ignored like the other hidden-window tests of this file)"]

@@ -1,11 +1,6 @@
-//! W8-13d, the native half (kind N): the real `Win32UiDispatcher` on a real UI thread (message-only windows, nothing is shown).
-//! 14 ports of `Win32UiDispatcherTests` plus the new tests of the contract. All `#[ignore = "native: needs desktop"]`.
-//!
-//! The UI thread runs `PumpLoop`, a test-local twin of the `MessageLoop` pass order (drain high priority, pump at most 32 messages and stop when new
-//! high-priority work appears, with the queue empty run one Background item, else block). It talks to the dispatcher only through the public
-//! `LoopDispatcher` seam, the same one `MessageLoop` uses. The real `MessageLoop` (W8-13c) is not used here, so the one place where the C# test goes
-//! through it (`Quit`: `MessageLoop.Quit`) uses `PostQuitMessage` directly. `tests/common/ui_thread.rs` is created by 13c; this file carries its own
-//! small helper so the unit does not depend on it.
+//! The native half of the UI dispatcher tests: the real `Win32UiDispatcher` on a real UI thread (message-only windows, nothing is shown).
+//! 14 ports of `Win32UiDispatcherTests` plus new tests. All `#[ignore = "native: needs desktop"]`.
+//! The UI thread runs `PumpLoop`, a test-local twin of the `MessageLoop` pass order, and talks to the dispatcher only through the public `LoopDispatcher` seam.
 #![cfg(windows)]
 
 use std::cell::RefCell;
@@ -621,7 +616,7 @@ fn background_with_more_queued_messages_than_one_pump_pass_yields_to_every_queue
 #[test]
 #[ignore = "native: needs desktop"]
 fn quit_ends_the_loop_with_its_exit_code() {
-    // C#: Win32UiDispatcherTests.Quit_EndsTheLoopWithItsExitCode (PostQuitMessage directly: MessageLoop::quit is W8-13c)
+    // C#: Win32UiDispatcherTests.Quit_EndsTheLoopWithItsExitCode (PostQuitMessage directly)
     let mut ui = UiThread::start();
 
     // SAFETY: runs on the UI thread, where it posts WM_QUIT to that thread's own queue.
@@ -718,7 +713,7 @@ fn wake_message_dispatched_by_a_foreign_modal_loop_still_runs_queued_work() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
-// new tests of the contract
+// new tests
 // ---------------------------------------------------------------------------------------------------------------------------------------------
 
 #[test]

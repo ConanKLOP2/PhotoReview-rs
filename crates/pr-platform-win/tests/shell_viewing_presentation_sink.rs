@@ -1,5 +1,4 @@
-//! W8-16i: `Win32PresentationSink` + `ShellPresentationHub` (C# `Win32PresentationSinkTests`, `ShellPresentationHubTests`). Test kind F: recording
-//! callbacks and a fake perf log; no native window.
+//! `Win32PresentationSink` + `ShellPresentationHub` (C# `Win32PresentationSinkTests`, `ShellPresentationHubTests`). Recording callbacks and a fake perf log; no native window.
 
 #[path = "common/viewing_guard_fixture.rs"]
 mod viewing_guard_fixture;

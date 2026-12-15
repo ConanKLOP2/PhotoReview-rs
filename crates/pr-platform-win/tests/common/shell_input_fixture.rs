@@ -1,4 +1,4 @@
-//! Shared helpers of the shell-input tests (W8-14a creates it, W8-14b extends it): the Rust twin of the message senders of
+//! Shared helpers of the shell-input tests: the Rust twin of the message senders of
 //! `tests/PhotoReview.Shell.Tests/Input/InputTestSupport.cs` (baseline `d92d6aae`), reduced to what the three message handlers need.
 //!
 //! [`RecordingInput`] implements the three port traits (`KeyInputPort`, `PointerInputPort`, `WheelInputPort`) and records every call, so the

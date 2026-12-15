@@ -1,4 +1,4 @@
-//! Test rig of W8-15h (`ShellOverlay` part 1): the Rust twin of the C# `OverlayRig` without the click, key and menu parts (those belong to W8-15i).
+//! Test rig (`ShellOverlay` part 1): the Rust twin of the C# `OverlayRig` without the click, key and menu parts.
 //!
 //! The clock is deterministic: 1 tick = 1 ms (`ticks_per_second = 1000`), `Rig::advance(ms)` bumps the fake timestamp by one and raises one frame per
 //! millisecond (the C# `Advance` idiom). Nothing sleeps and nothing touches the OS.
@@ -78,7 +78,7 @@ impl OverlayFrameClock for FakeFrameClock {
     }
 }
 
-/// C# `FakeOverlayCommands` (names only: the command parts are W8-15i's).
+/// C# `FakeOverlayCommands` (names only).
 pub struct FakeCommands {
     pub calls: Rc<RefCell<Vec<&'static str>>>,
 }

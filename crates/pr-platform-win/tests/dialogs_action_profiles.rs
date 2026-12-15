@@ -234,7 +234,7 @@ fn filter_and_geometry_cases_match_the_csharp_golden() {
     assert_eq!(compared, 51);
 }
 
-// Rust only (UI finding 102, P-493): the badge shows the key as a person reads it; an empty shortcut has no badge.
+// Rust only: the badge shows the key as a person reads it; an empty shortcut has no badge.
 #[test]
 fn row_badge_shows_the_readable_key_name() {
     for (stored, badge) in [

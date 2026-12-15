@@ -1,4 +1,4 @@
-//! Port of SettingsUi/SettingsDialogTests.cs frame tests (W8-19j).
+//! Port of SettingsUi/SettingsDialogTests.cs frame tests.
 #![cfg(windows)]
 #[path = "common/dialogs_dialog_fixture.rs"]
 mod desktop;
@@ -284,7 +284,7 @@ fn modal_disables_the_owner_and_restores_it_on_close() {
 
 /// True when the per-cycle samples of a GUI resource count keep growing: the lowest value of the second half is above the highest value of the first half.
 /// A real leak adds at least one object per open/close cycle, so over `n` cycles the second-half minimum exceeds the first-half maximum. A plateau, or a
-/// count that one lazily freed object makes oscillate by one (observed 4, 5, 4, 5 in Q5), does not.
+/// count that one lazily freed object makes oscillate by one, does not.
 fn keeps_growing(samples: &[u32]) -> bool {
     let (first, second) = samples.split_at(samples.len() / 2);
     match (first.iter().max(), second.iter().min()) {
@@ -293,7 +293,7 @@ fn keeps_growing(samples: &[u32]) -> bool {
     }
 }
 
-// Root cause of the Q5 flake: the old assertion compared one sample after 5 cycles with one before, but the process USER count oscillates by one object
+// Earlier flake: the old assertion compared one sample after 5 cycles with one before, but the process USER count oscillates by one object
 // (a lazily freed object), so `after <= before` failed on the high phase. Judge the trend of a series instead.
 #[test]
 fn keeps_growing_ignores_a_plateau_and_a_one_object_oscillation_but_sees_a_leak() {

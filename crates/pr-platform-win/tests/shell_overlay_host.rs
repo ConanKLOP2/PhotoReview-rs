@@ -1,4 +1,4 @@
-//! Pure tests for W8-15f overlay host and message handling.
+//! Pure tests for the overlay host and message handling.
 
 #[path = "common/overlay_fakes.rs"]
 mod overlay_fakes;

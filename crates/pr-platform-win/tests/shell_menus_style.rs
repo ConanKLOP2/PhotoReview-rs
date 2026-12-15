@@ -1,4 +1,4 @@
-//! Tests of W8-14e `shell_menus::{mapping, owner_draw_style}` (C# `NativeMenuMappingTests`, `MenuOwnerDrawTests`, baseline `d92d6aae`). Pure: no OS call.
+//! Tests of `shell_menus::{mapping, owner_draw_style}` (C# `NativeMenuMappingTests`, `MenuOwnerDrawTests`). Pure: no OS call.
 
 use pr_app::menus::model::{MenuItemKind, MenuItemModel};
 use pr_app::overlay::palette;

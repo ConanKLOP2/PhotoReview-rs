@@ -1,4 +1,4 @@
-//! Golden tests (W8-05f) for `pr_app::input::kinetic_pan`.
+//! Golden tests for `pr_app::input::kinetic_pan`.
 //!
 //! Reads `tests/golden/<command>.json` (written by `oracle-cs` at baseline `d92d6aae`, `KineticPan.cs`) and the
 //! matching inputs in `tests/golden-inputs/<command>.json` (joined by case `name`). Every case is checked; mismatches

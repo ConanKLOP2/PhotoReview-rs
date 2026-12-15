@@ -1,4 +1,4 @@
-//! G9 (settings-ui M1) twins of C# `FilesSettingsPage` Load/Collect/ManageEditors/ShowEditorSummary at baseline e7c2fcd8.
+//! Twins of C# `FilesSettingsPage` Load/Collect/ManageEditors/ShowEditorSummary (baseline e7c2fcd8).
 //! The nested editors dialog itself is a native test (`settings_external_editors_native.rs`); here the host answers
 //! `show_external_editors` with a canned result so the page logic runs without a window.
 #![allow(dead_code)]
@@ -292,7 +292,7 @@ fn manage_button_ignores_other_notifications() {
     assert!(host.seen.borrow().is_empty());
 }
 
-// UI review 2026-12-07 (Rust only): a name without spaces cannot wrap, so the summary shows at most 40 characters of it.
+// Rust only: a name without spaces cannot wrap, so the summary shows at most 40 characters of it.
 #[test]
 fn summary_cuts_a_very_long_default_editor_name() {
     let (mut page, host) = attached(None);

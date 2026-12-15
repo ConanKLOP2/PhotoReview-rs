@@ -1,4 +1,4 @@
-//! CX-SETUI: pure Settings builder mutation checks; no desktop, user data or clock.
+//! Pure Settings builder checks; no desktop, user data or clock.
 #![cfg(windows)]
 
 // Keep the established placement assertions in this ONE integration binary.
@@ -18,8 +18,6 @@ fn text(value: &'static str) -> TextFn {
 #[test]
 fn nested_group_visibility_search_preserves_siblings_and_rejects_unknown_ids() {
     // C# SettingsPageBuilder Flatten / frame group lookup.
-    // inputs.rs:164,174,543,544,554,557: return true/false/None/Some and == -> !=.
-    // groups.rs:90,93: as_group/as_group_mut -> None.
     let mut builder = SettingsPageBuilder::new(7000);
     let before = builder.check(text("before"), 0);
     let mut nested = 0;
@@ -51,7 +49,6 @@ fn nested_group_visibility_search_preserves_siblings_and_rejects_unknown_ids() {
 #[test]
 fn flatten_visits_every_descendant_in_preorder_even_when_parent_hidden() {
     // C# SettingsPageBuilder Flatten: parents before descendants, hidden included.
-    // inputs.rs:181,534: flatten -> vec![] / delete flatten_element.
     let mut builder = SettingsPageBuilder::new(4000);
     builder.check(text("first"), 0);
     let outer = builder.group(text("outer"), |builder| {
@@ -122,7 +119,7 @@ impl SettingsLayoutSurface for WrapSurface {
 #[test]
 fn check_flow_exact_right_edge_stays_on_row_and_one_pixel_less_wraps() {
     // C# SettingsCheckFlowElement.PlaceVisible: cursorX + itemWidth > right.
-    // groups.rs:234:41 `>` -> `>=` was MISSED; pin equality and both sides.
+    // Pin equality and both sides.
     let flow = CheckFlowElement::new(vec![1, 2], 0);
     for width in [50, 51] {
         let mut surface = WrapSurface::default();

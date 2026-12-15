@@ -49,7 +49,7 @@ fn dialog() -> SettingsDialog {
 
 #[test]
 fn build_items_frame_styles_and_order_match_csharp_declaration() {
-    // C# SettingsDialog.BuildItems. frame.rs:462 return Default; 464/484/502 | -> &/^; 502 == -> !=.
+    // C# SettingsDialog.BuildItems.
     let dialog = dialog();
     assert_eq!(dialog.hwnd(), 0);
     let items = DialogContent::items(dialog.content().as_ref());
@@ -84,7 +84,7 @@ fn build_items_frame_styles_and_order_match_csharp_declaration() {
 
 #[test]
 fn detached_host_reads_return_neutral_values_without_native_calls() {
-    // Rust detached contract D-W8B5-705. host.rs:202/237/280/285 return substitutions.
+    // Rust detached-host contract.
     let host = PageHost::new(std::rc::Weak::new());
     assert_eq!(host.combo_selected_index(9001), -1);
     assert!(host.current_shortcut_texts().is_empty());

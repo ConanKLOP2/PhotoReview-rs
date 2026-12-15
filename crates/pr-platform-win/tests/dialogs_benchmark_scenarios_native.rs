@@ -1,4 +1,4 @@
-//! Lane st-dialog-scenarios: C# `BenchmarkDialogTests` scenarios that had no Rust twin yet (QuickCheck, a second run clears the old rows,
+//! C# `BenchmarkDialogTests` scenarios that had no Rust twin yet (QuickCheck, a second run clears the old rows,
 //! header sort ascending then descending, sorting keeps the selected row). Fake sessions and a fake scan: no codec, no disk benchmark.
 #![cfg(windows)]
 

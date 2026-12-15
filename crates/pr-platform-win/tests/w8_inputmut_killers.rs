@@ -1,4 +1,4 @@
-//! Independent pure-input mutation probes for CX-INPUTMUT.
+//! Pure input probes.
 //! C# oracle: InputNativeTests.SignedLowWord_ReadsAnInt16,
 //! SignedHighWord_ReadsAnInt16, LowWord_IsUnsigned, and InputNative's key bit helpers.
 #![cfg(windows)]
@@ -29,8 +29,7 @@ fn signed_words_preserve_each_boundary_independently_of_the_other_word_and_upper
     }
 }
 
-// Mutants: shell_input/native.rs:155 and :160 (true/false return, != -> ==,
-// & -> | / ^). The unrelated sign, scan-code and repeat-count bits must not win.
+// Key bit helpers: the unrelated sign, scan-code and repeat-count bits must not win.
 #[test]
 fn extended_and_repeat_flags_are_independent_of_each_other_and_unrelated_message_bits() {
     for (flags, extended, repeat) in [

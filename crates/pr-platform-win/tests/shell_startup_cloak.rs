@@ -294,7 +294,7 @@ fn startup_cloak_golden_replays() {
     assert!(text.contains("hide"));
 }
 
-// ---- P-342 / P-170: the deadline thread cannot be started ----------------------------------------------------------------------------------------------------
+// ---- the deadline thread cannot be started ----------------------------------------------------------------------------------------------------
 
 use pr_core::abstractions::Log;
 use pr_platform_win::shell_startup::cloak::schedule_with_spawner;

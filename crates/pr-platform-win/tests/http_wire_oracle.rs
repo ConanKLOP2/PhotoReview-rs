@@ -1,10 +1,7 @@
 #![cfg(windows)]
-//! Q8 (X-http-transport): the request that `WinHttpTransport` puts on the wire, compared with what the .NET 10
-//! `HttpClient` that `UpdateChecker.cs` uses sends for the same request (runtime oracle run on this machine,
-//! 2026-11-04, probe in `Q8-PARITY-CLOSE-2026-11-03`): `GET /x HTTP/1.1`, then exactly `Host`,
-//! `User-Agent`, `Accept` (no `Accept-Encoding`, no `Cookie` on the first request) and a cookie
-//! set by a redirect is returned on the next request. ONE benign difference is pinned on purpose: WinHTTP also sends
-//! `Connection: Keep-Alive`, which HTTP/1.1 implies and .NET leaves out. Loopback only, no Internet.
+//! The request that `WinHttpTransport` puts on the wire, compared with what the .NET 10 `HttpClient` of `UpdateChecker.cs` sends: `GET /x HTTP/1.1`, then exactly
+//! `Host`, `User-Agent`, `Accept` (no `Accept-Encoding`, no `Cookie` on the first request); a cookie set by a redirect is returned on the next request.
+//! ONE benign difference is pinned: WinHTTP also sends `Connection: Keep-Alive`. Loopback only, no Internet.
 #[allow(dead_code)] // the shared fixture also exposes helpers used by other binaries
 #[path = "common/http_loopback_fixture.rs"]
 mod http_loopback_fixture;

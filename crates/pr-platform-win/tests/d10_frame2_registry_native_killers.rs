@@ -13,8 +13,7 @@ use pr_platform_win::dialogs::settings::dialog::frame::subclass_registry_len;
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
-// Kills 670:9 `Drop::drop -> ()` (also 655:9 and 656:16): a content that is created and dropped without ever being shown never reaches `on_closed`, so the Drop impl is
-// the only thing that can remove its entry.
+// A content that is created and dropped without ever being shown never reaches `on_closed`, so the Drop impl is the only thing that can remove its entry.
 #[test]
 #[ignore = "native: needs desktop"]
 fn dropping_a_dialog_that_was_never_shown_removes_its_registry_entry() {
@@ -45,8 +44,7 @@ fn dropping_a_dialog_that_was_never_shown_removes_its_registry_entry() {
     });
 }
 
-// Kills 655:9 `forget_subclass_key -> ()` and 656:16 `!=` -> `==`: after the modal loop ended `on_closed` has run, so the entry is gone while the dialog (and its
-// content `Rc`) is STILL ALIVE; the Drop impl cannot be what removed it.
+// After the modal loop ended `on_closed` has run, so the entry is gone while the dialog (and its content `Rc`) is STILL ALIVE; the Drop impl cannot be what removed it.
 #[test]
 #[ignore = "native: needs desktop"]
 fn closing_the_dialog_removes_the_registry_entry_while_the_content_is_alive() {

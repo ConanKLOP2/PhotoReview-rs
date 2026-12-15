@@ -1,4 +1,4 @@
-//! W8-09b slice S2: `wic::cache_adapters` (`WicPreviewPayloadCodec`, `WicCacheImageReader`).
+//! `wic::cache_adapters` (`WicPreviewPayloadCodec`, `WicCacheImageReader`).
 //!
 //! C# twins: none (C# called the static `WicImageEncoder` / `WicCacheImageReader`); every test is `// new:`. The error mapping is pure; the round trips use WIC and are
 //! `#[ignore = "native: needs WIC"]`, each on its own thread bounded by 30 s.

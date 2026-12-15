@@ -1,7 +1,5 @@
-//! Killers for the survivors of the whole-file native mutation run of `shell_input/dispatch.rs` (lines 1..821, lane E): the `Debug` of `ShellInputDeps`, the
-//! registry removal (P-431 seam `registered_input_count`), the `SurfaceFitAdapter` / `VersionAdapter` forwarders (the fixture's `FitSpy` records what the
-//! Fit driver asked of the surface), `rebuild_shortcuts`, `note_current_index_changed`, `pointer_press_tunnel`, the pointer-activity subscription ids,
-//! the `is_inside_viewport` edges and the invalidation of `run_pointer`. Test kind F, no sleeps.
+//! Native tests for `shell_input/dispatch.rs`: the `Debug` of `ShellInputDeps`, registry removal, the `SurfaceFitAdapter` / `VersionAdapter` forwarders, `rebuild_shortcuts`,
+//! `note_current_index_changed`, `pointer_press_tunnel`, pointer-activity subscription ids, the `is_inside_viewport` edges and the invalidation of `run_pointer`. Test kind F, no sleeps.
 #![cfg(windows)]
 
 #[path = "common/shell_input_dispatch_fixture.rs"]
@@ -43,7 +41,7 @@ fn kinetic_rig() -> Rig {
     rig
 }
 
-// dispatch.rs 141:9: `Debug for ShellInputDeps` prints the type name and elides the Rc fields.
+// `Debug for ShellInputDeps` prints the type name and elides the Rc fields.
 #[test]
 fn shell_input_deps_debug_names_the_type_and_elides_the_fields() {
     let rig = Rig::new();
@@ -62,7 +60,7 @@ fn shell_input_deps_debug_names_the_type_and_elides_the_fields() {
     assert_eq!("ShellInputDeps { .. }", format!("{deps:?}"));
 }
 
-// dispatch.rs 215:5 (`unregister_input -> ()`) and 656:9 (`Drop for InputCore -> ()`): the registry entry goes away with `dispose` and with the last drop.
+// the registry entry goes away with `dispose` and with the last drop.
 #[test]
 fn dispose_removes_the_registry_entry() {
     let before = registered_input_count();
@@ -81,7 +79,7 @@ fn dropping_an_undisposed_input_removes_its_registry_entry() {
     assert_eq!(before, registered_input_count());
 }
 
-// dispatch.rs 276..296 (`SurfaceFitAdapter`) and 351/356 (`VersionAdapter`): the Fit driver's order and its answers reach the surface.
+// the Fit driver's order and its answers reach the surface.
 #[test]
 fn apply_fit_runs_the_pass_in_order_with_the_surface_size() {
     let rig = Rig::new();
@@ -148,7 +146,7 @@ fn every_fit_gets_a_fresh_version_that_stays_current() {
     }
 }
 
-// dispatch.rs 509:9: `rebuild_shortcuts` installs the table of the given settings.
+// `rebuild_shortcuts` installs the table of the given settings.
 #[test]
 fn rebuild_shortcuts_binds_the_keys_of_the_given_settings() {
     let rig = Rig::new();
@@ -162,7 +160,7 @@ fn rebuild_shortcuts_binds_the_keys_of_the_given_settings() {
     assert_eq!(vec![ReviewCommand::REFRESH], rig.host.commands_snapshot());
 }
 
-// dispatch.rs 518:9: a changed index stops a glide, the same index does not.
+// a changed index stops a glide, the same index does not.
 #[test]
 fn note_current_index_changed_stops_a_glide_only_for_a_new_index() {
     let rig = kinetic_rig();
@@ -179,7 +177,7 @@ fn note_current_index_changed_stops_a_glide_only_for_a_new_index() {
     assert_eq!(0, rig.clock.subscriber_count(), "navigation stops the glide");
 }
 
-// dispatch.rs 543:9: the window-level press tunnel stops a glide.
+// the window-level press tunnel stops a glide.
 #[test]
 fn pointer_press_tunnel_stops_a_glide() {
     let rig = kinetic_rig();
@@ -189,7 +187,6 @@ fn pointer_press_tunnel_stops_a_glide() {
     assert_eq!(0, rig.clock.subscriber_count());
 }
 
-// dispatch.rs 620:43 (`id + 1`) and 630:47 (`!=` in `retain`).
 #[test]
 fn pointer_activity_subscriptions_get_distinct_ids_and_unsubscribe_only_themselves() {
     let rig = Rig::new();
@@ -213,7 +210,7 @@ fn pointer_activity_subscriptions_get_distinct_ids_and_unsubscribe_only_themselv
     assert_eq!(vec![1, 3, 3], counters.iter().map(|c| c.get()).collect::<Vec<_>>());
 }
 
-// dispatch.rs 686:53 and 686:91: `0 <= x < viewport_width`, `0 <= y < viewport_height` (the far edge is outside).
+// `0 <= x < viewport_width`, `0 <= y < viewport_height` (the far edge is outside).
 #[test]
 fn a_horizontal_wheel_is_taken_inside_the_viewport_and_not_on_its_far_edges() {
     let rig = Rig::new();
@@ -234,7 +231,7 @@ fn a_horizontal_wheel_is_taken_inside_the_viewport_and_not_on_its_far_edges() {
     );
 }
 
-// dispatch.rs 756:12 (`delete !` in `run_pointer`): only a pointer call that changed the viewer invalidates the window.
+// only a pointer call that changed the viewer invalidates the window.
 #[test]
 fn a_zoom_invalidates_the_window_and_a_plain_move_does_not() {
     let rig = Rig::new();
@@ -255,7 +252,7 @@ fn a_zoom_invalidates_the_window_and_a_plain_move_does_not() {
     );
 }
 
-// ---- pointer move / release routing (dispatch.rs 1030, 1033, 1045) ----
+// ---- pointer move / release routing ----
 
 fn pan_rig() -> Rig {
     let rig = Rig::configured(|settings| settings.kinetic_pan_enabled = false);
@@ -264,7 +261,7 @@ fn pan_rig() -> Rig {
     rig
 }
 
-// dispatch.rs 1030:40 (`&&` -> `||`) and 1030:43 (`delete !`): a pan that holds the capture goes on over an overlay element.
+// a pan that holds the capture goes on over an overlay element.
 #[test]
 fn a_captured_pan_continues_over_an_overlay_element() {
     let rig = pan_rig();
@@ -277,7 +274,7 @@ fn a_captured_pan_continues_over_an_overlay_element() {
     assert_ne!(before, rig.offsets(), "the pan follows the pointer over the overlay");
 }
 
-// dispatch.rs 1033:84 (`delete !` on the compare check): without a capture the move is routed only over the image while the compare view is hidden.
+// without a capture the move is routed only over the image while the compare view is hidden.
 #[test]
 fn a_pan_move_without_the_capture_is_routed_over_the_image_unless_compare_is_visible() {
     let rig = pan_rig();
@@ -302,7 +299,7 @@ fn release_resets_the_pan_cursor(rig: &Rig, x: i32, y: i32) -> bool {
     rig.window.cursor.get() == Some(ShellCursor::Arrow)
 }
 
-// dispatch.rs 1045:43, 1045:46, 1045:75, 1045:78: without a capture a release reaches the pan controller only over the image, not over an overlay element
+// without a capture a release reaches the pan controller only over the image, not over an overlay element
 // and not while the compare view is visible (the controller's `cancel_pan` resets the pan cursor, which shows that it ran).
 #[test]
 fn a_release_without_the_capture_reaches_the_controller_only_over_the_bare_image() {
@@ -327,9 +324,8 @@ fn a_release_without_the_capture_reaches_the_controller_only_over_the_bare_image
     assert!(release_resets_the_pan_cursor(&rig, 500, 300), "back to the bare image");
 }
 
-// ---- the public port handles (dispatch.rs 1133..1173): the window talks to the core through `WeakPorts`, the main window through these ----
+// ---- the public port handles: the window talks to the core through `WeakPorts`, the main window through these ----
 
-// dispatch.rs 1133:9 and 1137:9.
 #[test]
 fn the_key_port_answers_for_bound_and_unbound_keys_and_reads_the_message_time() {
     let rig = Rig::new();
@@ -347,7 +343,6 @@ fn the_key_port_answers_for_bound_and_unbound_keys_and_reads_the_message_time() 
     );
 }
 
-// dispatch.rs 1143:9, 1147:9, 1151:9, 1155:9.
 #[test]
 fn the_pointer_port_presses_pans_releases_and_loses_the_capture() {
     let rig = pan_rig();
@@ -379,7 +374,6 @@ fn the_pointer_port_presses_pans_releases_and_loses_the_capture() {
     );
 }
 
-// dispatch.rs 1169:9 and 1173:9.
 #[test]
 fn the_wheel_port_handles_the_wheel_over_the_viewport_only() {
     let rig = Rig::new();
@@ -402,7 +396,7 @@ fn layouts(rig: &Rig) -> usize {
     calls(rig).iter().filter(|call| **call == "update_layout").count()
 }
 
-// dispatch.rs `VersionAdapter::next -> 0` (a constant never supersedes anything): a second Fit started before the first one resumed ends the first one
+// a second Fit started before the first one resumed ends the first one
 // at its next version check, so the first pass adds only its start layout.
 #[test]
 fn a_newer_fit_supersedes_the_pending_one() {

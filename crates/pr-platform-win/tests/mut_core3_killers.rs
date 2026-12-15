@@ -1,5 +1,4 @@
-//! cl-mut-core3 (2026-11-01): killers for MISSED mutants of `host/main_window/core.rs` that the existing binaries did not pin: the `Debug` impls of
-//! the public option/poster types and `UiLocalPoster::post_render`. Hidden, never shown windows; every wait is bounded, no sleeps.
+//! Tests for `host/main_window/core.rs`: the `Debug` impls of the public option/poster types and `UiLocalPoster::post_render`. Hidden windows; every wait is bounded.
 #![cfg(windows)]
 
 #[path = "../../pr-app/tests/file_action_fakes/mod.rs"]
@@ -27,7 +26,7 @@ use pr_platform_win::host::contracts::ShellWindowApi;
 use pr_platform_win::host::main_window::core::{FeatureOptions, MainWindowOptions, UiLocalPoster};
 use pr_platform_win::shell_viewing::viewport_controller::RenderPoster;
 
-// core.rs:94 `Debug for FeatureOptions -> Ok(Default::default())`: the text names the type and counts the stored entries.
+// the text names the type and counts the stored entries.
 #[test]
 fn feature_options_debug_names_the_type_and_counts_entries() {
     let mut options = FeatureOptions::default();
@@ -38,7 +37,7 @@ fn feature_options_debug_names_the_type_and_counts_entries() {
     assert!(text.contains("entries: 1"), "{text}");
 }
 
-// core.rs:145 `Debug for MainWindowOptions -> Ok(Default::default())`: the text names the type and its three plain fields.
+// the text names the type and its three plain fields.
 #[test]
 fn main_window_options_debug_names_the_type_and_its_fields() {
     let options = MainWindowOptions {
@@ -53,7 +52,6 @@ fn main_window_options_debug_names_the_type_and_its_fields() {
     assert!(text.contains("placement_file"), "{text}");
 }
 
-// core.rs:522 `Debug for UiLocalPoster -> Ok(Default::default())`.
 #[test]
 #[ignore = "native: needs desktop"]
 fn ui_local_poster_debug_names_the_type() {
@@ -63,7 +61,7 @@ fn ui_local_poster_debug_names_the_type() {
     finish(ui);
 }
 
-// core.rs:563 `RenderPoster::post_render -> ()`: the job posted through the render seam really runs on the UI thread, not inline.
+// the job posted through the render seam really runs on the UI thread, not inline.
 #[test]
 #[ignore = "native: needs desktop"]
 fn post_render_runs_the_job_later_on_the_ui_thread() {
@@ -85,8 +83,8 @@ fn post_render_runs_the_job_later_on_the_ui_thread() {
     finish(ui);
 }
 
-// core.rs:1097 `Debug for MainWindow -> Ok(Default::default())`: the text names the type and the window id.
-// core.rs:1142 `MainWindow::hwnd -> Default::default()`: the handle is the real, non-zero handle of the native shell window.
+// the text names the type and the window id.
+// the handle is the real, non-zero handle of the native shell window.
 #[test]
 #[ignore = "native: needs desktop"]
 fn main_window_debug_names_the_id_and_hwnd_is_the_shell_handle() {

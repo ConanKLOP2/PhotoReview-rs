@@ -1,10 +1,6 @@
 //! Native twin (real WIC JPEG payload codec) of C# `PreviewImageServiceFaultTests.BrokenEntry_IsAMiss` row `jpeg-header-mangled-eoi`.
-//!
-//! The pr-imaging twin cannot run this row: its `FakePayloadCodec` payload is 13 bytes, so zeroing from offset 40 changes nothing. Here the
-//! `.pv4` entry is written by the real `WicPreviewPayloadCodec` (a real JPEG payload), its header is zeroed from file offset 40 up to the
-//! two-byte EOI (which stays), and a fresh `PreviewImageService` must treat the entry as a miss: decode from source once, no disk hit, and
-//! replace the broken file.
-//! Unit native-test-gaps (D). All `#[ignore = "native: needs WIC"]`.
+//! The pr-imaging twin cannot run this row (its 13-byte fake payload makes zeroing from offset 40 a no-op), so the `.pv4` entry is written by the real
+//! `WicPreviewPayloadCodec`, zeroed from offset 40 up to the EOI, and a fresh `PreviewImageService` must treat it as a miss and replace the file. All `#[ignore = "native: needs WIC"]`.
 #![cfg(windows)]
 
 use std::path::{Path, PathBuf};

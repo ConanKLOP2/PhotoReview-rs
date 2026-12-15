@@ -1,4 +1,4 @@
-//! Mutant killers for `shell_input/surface.rs` (CL-MUT-SURF4): the production `ViewportControllerApi` forwarders of the real `ViewportController`.
+//! Killers for `shell_input/surface.rs`: the production `ViewportControllerApi` forwarders of the real `ViewportController`.
 #![cfg(windows)]
 
 #[path = "../../pr-app/tests/file_action_fakes/mod.rs"]
@@ -21,7 +21,7 @@ mod viewing_fakes;
 use input_feature_fixture::FeatureRig;
 use pr_platform_win::shell_input::surface::ViewportControllerApi;
 
-// C#: ViewportController.ViewportSize forwarded by the production ViewportControllerApi impl (surface.rs:241-243):
+// C#: ViewportController.ViewportSize forwarded by the production ViewportControllerApi impl:
 // constant (0|1, 0|-1|1) tuples are killed by two distinct non-trivial client sizes.
 #[test]
 fn controller_api_viewport_size_forwards_the_live_client_size() {
@@ -32,7 +32,7 @@ fn controller_api_viewport_size_forwards_the_live_client_size() {
     assert_eq!(api.viewport_size(), (812.5, 377.25));
 }
 
-// C#: ViewportController.IsLoaded = window.IsLoaded && !disposed, forwarded by surface.rs:244-246 (`-> true` mutant).
+// C#: ViewportController.IsLoaded = window.IsLoaded && !disposed (`-> true` mutant).
 #[test]
 fn controller_api_is_loaded_follows_the_window_and_dispose() {
     let rig = FeatureRig::new();
@@ -63,7 +63,6 @@ fn scrollable_rig() -> FeatureRig {
 }
 
 // C#: ViewportController.InvalidateLayout / ScrollHome / ScrollTo / HorizontalOffset / VerticalOffset through the production forwarders
-// (surface.rs:250-258, 262-269): `-> ()` mutants leave the posted flag, the offsets and the scroll untouched.
 #[test]
 fn controller_api_scroll_and_invalidate_forwarders_reach_the_controller() {
     let rig = scrollable_rig();
@@ -85,7 +84,7 @@ fn controller_api_scroll_and_invalidate_forwarders_reach_the_controller() {
     assert_eq!((api.horizontal_offset(), api.vertical_offset()), (0.0, 0.0));
 }
 
-// C#: ViewportController.UpdateFitSize (surface.rs:247-249): the callback pushes the client size into the viewer's max image size.
+// C#: ViewportController.UpdateFitSize: the callback pushes the client size into the viewer's max image size.
 #[test]
 fn controller_api_update_fit_size_pushes_the_client_size_to_the_viewer() {
     let rig = FeatureRig::new();
@@ -100,7 +99,7 @@ fn controller_api_update_fit_size_pushes_the_client_size_to_the_viewer() {
     assert_eq!(rig.viewer.borrow().max_image_height(), 411.0);
 }
 
-// C#: ViewportController geometry members, DragThreshold and SourceSize through the production forwarders (surface.rs:270-290).
+// C#: ViewportController geometry members, DragThreshold and SourceSize through the production forwarders.
 #[test]
 fn controller_api_geometry_members_match_the_controller_and_are_not_trivial() {
     let rig = scrollable_rig();
@@ -127,7 +126,7 @@ fn controller_api_geometry_members_match_the_controller_and_are_not_trivial() {
     assert_ne!((mapped.x, mapped.y), (probe.x, probe.y), "the origin offsets the point");
 }
 
-// C#: CaptureMouse / ReleaseMouseCapture / SetPanCursor (surface.rs:291-299).
+// C#: CaptureMouse / ReleaseMouseCapture / SetPanCursor.
 #[test]
 fn controller_api_capture_and_cursor_forwarders_reach_the_window() {
     let rig = FeatureRig::new();
@@ -142,7 +141,7 @@ fn controller_api_capture_and_cursor_forwarders_reach_the_window() {
     assert_eq!(rig.window.cursor.get(), Some(ShellCursor::Arrow));
 }
 
-// C#: Hook/UnhookRenderFrame, Timestamp, DisplayTiming, PointerPosition, YieldToRender (surface.rs:300-320).
+// C#: Hook/UnhookRenderFrame, Timestamp, DisplayTiming, PointerPosition, YieldToRender.
 #[test]
 fn controller_api_frame_hooks_timing_and_yield_forwarders_reach_the_controller() {
     let rig = FeatureRig::new();

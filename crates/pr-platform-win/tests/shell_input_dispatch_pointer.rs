@@ -1,4 +1,4 @@
-//! Tests of W8-14b: the pointer and wheel half of `ShellInput` (C# `PointerInputTests`, baseline `d92d6aae`): mouse regions, press / move / release, wheel, glide.
+//! Tests of the pointer and wheel half of `ShellInput` (C# `PointerInputTests`, baseline `d92d6aae`): mouse regions, press / move / release, wheel, glide.
 //!
 //! Test kind F: the pure controllers of `pr_app` run for real, the window, the host, the frame clock and the dispatcher are fakes
 //! (`common/shell_input_dispatch_fixture.rs`, the Rust twin of `InputTestSupport.cs`); the viewport is the REAL `ViewportController`.
@@ -326,7 +326,7 @@ fn compare_visible_takes_press_and_wheel_away_from_the_image() {
 }
 
 // C#: ShellViewingTests.Compare_TogglesShowsBothImages_AndClicksSelectTheCellUnderThePoint (the click half) / WPF MainWindow.CompareLeft_Click + CompareRight_Click.
-// The Win32 baseline never wired the press to TrySelectCompareAt, so "click to select" did nothing in the exe (walkthrough 3).
+// The Win32 baseline never wired the press to TrySelectCompareAt, so "click to select" did nothing in the exe.
 #[test]
 fn compare_visible_left_press_on_a_cell_selects_that_cell() {
     let rig = Rig::configured(|s| s.click_to_zoom_enabled = true);
@@ -340,7 +340,7 @@ fn compare_visible_left_press_on_a_cell_selects_that_cell() {
     assert!(rig.viewer.borrow().is_fit(), "the press never reaches the image");
 }
 
-// new (PARITY D-ui-compare-status-room): the press hits the panel on screen, which ends higher under a tall status panel.
+// new: the press hits the panel on screen, which ends higher under a tall status panel.
 #[test]
 fn compare_press_below_a_raised_panel_selects_nothing() {
     let rig = Rig::new();
@@ -453,7 +453,7 @@ fn middle_click_repeated_within_double_click_time_runs_once() {
 
 // ---- extra buttons ----
 
-// UI/UX finding #27 (deliberate divergence from C#, whose X buttons did nothing): Back = previous photo, Forward = next photo.
+// Deliberate divergence from C#: Back = previous photo, Forward = next photo.
 #[test]
 fn x_buttons_step_to_the_previous_and_next_photo_and_are_swallowed() {
     for msg in [WM_XBUTTONDOWN, WM_XBUTTONDBLCLK] {
@@ -469,7 +469,7 @@ fn x_buttons_step_to_the_previous_and_next_photo_and_are_swallowed() {
     }
 }
 
-// UI/UX finding #27: no images, over the overlay or a scroll bar, and the compare view run nothing and are not swallowed.
+// No images, over the overlay or a scroll bar, and the compare view run nothing and are not swallowed.
 #[test]
 fn x_buttons_do_nothing_without_images_over_the_overlay_a_scroll_bar_or_the_compare_view() {
     let rig = Rig::new();
@@ -494,7 +494,7 @@ fn x_buttons_do_nothing_without_images_over_the_overlay_a_scroll_bar_or_the_comp
 // C#: PointerInputTests.Wheel_ZoomsAtThePointer_KeepingThePointUnderTheCursor
 #[test]
 fn wheel_zooms_at_the_pointer_keeping_the_point_under_the_cursor() {
-    // UI/UX finding #4: the step is relative. A 10 % step from Fit 0.3 (0.33) leaves the image smaller than the viewport on one axis, where no point can be
+    // The step is relative. A 10 % step from Fit 0.3 (0.33) leaves the image smaller than the viewport on one axis, where no point can be
     // kept; a 34 % step reaches 0.402, as the C# additive 0.1 did (0.4), so the pointer keeping works on both axes as in the C# test.
     let rig = Rig::configured(|s| s.keyboard_zoom_step_percent = 34);
     rig.fit();

@@ -371,7 +371,7 @@ fn canonical_verb_is_the_shell_undelete_name() {
 
 #[test]
 fn production_verb_bytes_are_the_nul_terminated_canonical_verb() {
-    // ST-COM-RECYCLE T4: the bytes `invoke_restore` passes to the Shell come from this const, so this test covers them.
+    // the bytes `invoke_restore` passes to the Shell come from this const, so this test covers them.
     assert_eq!(CANONICAL_VERB_Z.last(), Some(&0));
     assert_eq!(
         &CANONICAL_VERB_Z[..CANONICAL_VERB_Z.len() - 1],

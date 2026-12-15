@@ -1,6 +1,5 @@
-//! Tests of `PresentationComposer` (W8-16c, kind F): ports of `PresentationComposerTests.cs` and `PresentationStaleOrderTests.cs` (baseline
-//! `d92d6aae`) plus the trap tests of `contracts/W8-16c.md`. The composer runs on a probe GPU cache whose background stripes the test finishes by hand,
-//! a fake frame clock, a manual deadline scheduler and a settable timestamp (1 tick = 1 ms). No GPU, no sleeps.
+//! Tests of `PresentationComposer`: ports of `PresentationComposerTests.cs` and `PresentationStaleOrderTests.cs` plus extra trap tests.
+//! The composer runs on a probe GPU cache whose background stripes the test finishes by hand, a fake frame clock, a manual deadline scheduler and a settable timestamp (1 tick = 1 ms). No GPU, no sleeps.
 #![cfg(windows)]
 
 #[path = "common/viewing_composer_fixture.rs"]
@@ -490,7 +489,7 @@ fn stale_deadline_of_a_superseded_upgrade_does_nothing() {
     assert!(same(&rig.composer.current(), &second));
 }
 
-// New (T1): the token guards a re-armed pending of the SAME buffer.
+// New: the token guards a re-armed pending of the SAME buffer.
 #[test]
 fn deadline_token_guards_a_rearmed_pending_of_the_same_buffer() {
     let rig = Rig::new();
@@ -511,7 +510,7 @@ fn deadline_token_guards_a_rearmed_pending_of_the_same_buffer() {
     assert_eq!(rig.composer.promotion_count(), 1);
 }
 
-// New (T1): the id check of UploadCompleted. The pending upgrade is overdue, so only the id can stop an unrelated completion from promoting it.
+// New: the id check of UploadCompleted. The pending upgrade is overdue, so only the id can stop an unrelated completion from promoting it.
 #[test]
 fn upload_completed_of_another_buffer_is_ignored() {
     let rig = Rig::new();
@@ -544,7 +543,7 @@ fn upload_completed_without_a_pending_upgrade_is_ignored() {
     assert_eq!(rig.composer.promotion_count(), 0);
 }
 
-// New (T2): `prefetch` raises UploadCompleted from inside the call, while `set_incoming` is mid-way.
+// New: `prefetch` raises UploadCompleted from inside the call, while `set_incoming` is mid-way.
 #[test]
 fn set_incoming_with_a_prefetch_that_completes_synchronously_is_not_lost() {
     let rig = Rig::new();
@@ -941,7 +940,7 @@ fn the_same_box_is_not_motion() {
     assert!(!frame.degraded);
 }
 
-// New (contract: `set_settle_armed(degraded)` also when nothing is drawn: unarms).
+// New: `set_settle_armed(degraded)` also when nothing is drawn: unarms.
 #[test]
 fn settle_clock_is_unarmed_when_nothing_is_drawn() {
     let rig = Rig::new();
@@ -1392,7 +1391,7 @@ fn composer_device_lost_during_pending_upgrade_deadline_promotes_and_draws_the_u
 
 #[test]
 fn compare_panel_is_drawn_above_the_bottom_margin_the_window_sets() {
-    // new (PARITY D-ui-compare-status-room): the composer draws the panel with the room the window asked for.
+    // new: the composer draws the panel with the room the window asked for.
     let rig = Rig::new();
     let input = compare_inputs(CompareFrame::empty(), ScalingQuality::Linear);
     let lowest = |rig: &Rig| {

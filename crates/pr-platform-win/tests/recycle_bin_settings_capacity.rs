@@ -513,7 +513,7 @@ fn evaluate_blank_path_is_rejected() {
     );
 }
 
-// FIX-G30 (recycle-policy M1): the type/length of the SECOND registry query are validated as well.
+// the type/length of the SECOND registry query are validated as well.
 
 const REG_DWORD: u32 = 4;
 const REG_BINARY: u32 = 3;

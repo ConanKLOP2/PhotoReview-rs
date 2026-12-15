@@ -1,10 +1,5 @@
-//! MUT9 (2026-11-06): killers for the survivors of `dialogs/native/painter/widgets.rs` (check box, radio, combo box, progress bar, trackbar).
-//!
-//! Pure tests (no window) pin the layout functions; the native tests paint real offscreen child windows with `PrintWindow` (the fixture of the other
-//! painter tests; the owner is shown far outside every monitor, nothing flashes) and read pixels. Where the drawing reads a control state that cannot be
-//! produced reliably by a real control (`BM_GETSTATE` focus bit, trackbar rectangles and tick table, `WM_QUERYUISTATE`) a subclass installed AFTER the painter
-//! answers those messages itself and logs every message it sees, so a mutated condition is detected by the pixels or by the messages that were (not) sent.
-//! Evidence: `P9-PAINTER-WIDGETS-MUT-2026-11-06`.
+//! Tests for `dialogs/native/painter/widgets.rs` (check box, radio, combo box, progress bar, trackbar): pure layout tests plus native tests that paint offscreen child windows with `PrintWindow` and read pixels.
+//! Where a control state cannot be produced by a real control, a subclass installed AFTER the painter answers those messages and logs every message it sees.
 #![cfg(windows)]
 
 mod common {
@@ -156,7 +151,7 @@ fn combo_arrow_pen_is_one_pixel_wide_when_two_scales_to_one() {
     }
 }
 
-/// `widgets.rs` 641:56 (`span / gaps` -> `span * gaps`, a TIMEOUT in the P9 run A: the step becomes 1 and a count of `i32::MAX` loops 2^31 times). Bounded killer:
+/// `widgets.rs` 641:56 (`span / gaps` -> `span * gaps`: the step becomes 1 and a count of `i32::MAX` loops 2^31 times). Bounded killer:
 /// count 1000 over a 10 px span has `span / gaps = 0.01001` (floored to 0.01 by the max), a step of 600 and 3 ticks; the mutant has a step of 1 and 1000 ticks.
 #[test]
 fn tick_xs_step_follows_the_span_per_gap_with_a_bounded_count() {

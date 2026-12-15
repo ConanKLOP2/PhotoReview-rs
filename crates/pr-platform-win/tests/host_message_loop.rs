@@ -1,7 +1,6 @@
-//! Tests of W8-13c (F): the pass structure of `host::message_loop::MessageLoop` driven through a fake dispatcher, a fake `LoopOs` and fake clocks
-//! (D-W8B3H-7), plus `wait_timeout_ms` and `host::pending_panic`. Nothing here touches the OS message queue; the real loop is in
-//! `host_message_loop_native.rs`. The C# had no way to test the pass order without a thread; the expectations below are hand-written from
-//! `MessageLoop.cs` (baseline `d92d6aae`) and the traps T1 to T10 of the contract.
+//! Tests of the pass structure of `host::message_loop::MessageLoop` driven through a fake dispatcher, a fake `LoopOs` and fake clocks,
+//! plus `wait_timeout_ms` and `host::pending_panic`. Nothing here touches the OS message queue; the real loop is in `host_message_loop_native.rs`.
+//! The C# had no way to test the pass order without a thread; the expectations are hand-written from `MessageLoop.cs`.
 #![cfg(windows)]
 
 use std::cell::{Cell, RefCell};
@@ -284,7 +283,7 @@ fn rig() -> Rig {
 
 // ---- pass structure ----
 
-// new (T6): high-priority drain, then the clocks, then the pump
+// new: high-priority drain, then the clocks, then the pump
 #[test]
 fn pass_order_is_dispatcher_then_clocks_then_messages() {
     let rig = rig();
@@ -304,7 +303,7 @@ fn pass_order_is_dispatcher_then_clocks_then_messages() {
     assert_eq!(rig.message_loop.pass_count(), 1);
 }
 
-// new (T6): Normal work that a message posts runs before the next input message
+// new: Normal work that a message posts runs before the next input message
 #[test]
 fn high_priority_work_posted_by_a_message_runs_before_the_next_message() {
     let rig = rig();
@@ -325,7 +324,7 @@ fn high_priority_work_posted_by_a_message_runs_before_the_next_message() {
     );
 }
 
-// new: a message flood cannot starve the clocks (T6, `>=` 32)
+// new: a message flood cannot starve the clocks
 #[test]
 fn pump_stops_after_32_messages_and_polls_the_clocks_again() {
     let rig = rig();
@@ -347,7 +346,7 @@ fn pump_stops_after_32_messages_and_polls_the_clocks_again() {
     assert_eq!(rig.message_loop.wait_count(), 0);
 }
 
-// new (T5, C# mutant M7): Background runs only with an empty queue, and a message posted during it is pumped before the next item
+// new: Background runs only with an empty queue, and a message posted during it is pumped before the next item
 #[test]
 fn background_runs_only_when_no_message_is_pending() {
     let rig = rig();
@@ -397,7 +396,7 @@ fn background_runs_one_item_per_pass() {
     assert_eq!(rig.message_loop.pass_count(), 4); // three items, then the pass that sees WM_QUIT
 }
 
-// new (T4): a pending message means the pass repeats instead of blocking
+// new: a pending message means the pass repeats instead of blocking
 #[test]
 fn wait_is_skipped_when_a_message_is_pending() {
     let rig = rig();
@@ -411,7 +410,7 @@ fn wait_is_skipped_when_a_message_is_pending() {
     assert_eq!(rig.message_loop.pass_count(), 2);
 }
 
-// new: the idle loop sleeps forever and keeps the pass count tiny (T8)
+// new: the idle loop sleeps forever and keeps the pass count tiny
 #[test]
 fn idle_loop_waits_infinitely_without_armed_clocks() {
     let rig = rig();
@@ -455,7 +454,7 @@ fn wait_uses_the_nearest_deadline_and_only_armed_handles() {
     assert_eq!(*rig.os.waits.borrow(), vec![(vec![10, 11], 500)]);
 }
 
-// new (T1): the 64th armed clock counts for the deadline but is not waited on
+// new: the 64th armed clock counts for the deadline but is not waited on
 #[test]
 fn wait_collects_at_most_63_handles() {
     let rig = rig();
@@ -507,7 +506,6 @@ fn wait_handle_result_signals_its_owner() {
     assert!(log.contains(&"clock:B:signaled".to_owned()));
 }
 
-// new
 #[test]
 fn wait_failure_is_an_error() {
     let rig = rig();
@@ -545,7 +543,6 @@ fn a_failing_clock_ends_run_with_its_error() {
     );
 }
 
-// new (T3)
 #[test]
 fn quit_message_ends_run_with_wparam_as_exit_code() {
     for (wparam, expected) in [
@@ -563,7 +560,7 @@ fn quit_message_ends_run_with_wparam_as_exit_code() {
     }
 }
 
-// new (T2, T9): a second `run` from inside a callback is an error, and `running` is cleared after an `Ok`, an `Err` and a resumed panic
+// new: a second `run` from inside a callback is an error, and `running` is cleared after an `Ok`, an `Err` and a resumed panic
 #[test]
 fn run_is_not_reentrant() {
     let rig = rig();
@@ -617,7 +614,6 @@ fn a_dispatcher_that_denies_access_fails_new() {
     );
 }
 
-// new (T3, lesson #486)
 #[test]
 fn run_nested_ends_when_done_and_reposts_quit() {
     let rig = rig();
@@ -641,7 +637,6 @@ fn run_nested_ends_when_done_and_reposts_quit() {
     );
 }
 
-// new
 #[test]
 fn run_nested_done_returns_true() {
     let rig = rig();
@@ -680,7 +675,6 @@ fn run_nested_done_returns_true() {
     assert_eq!(nested_result.get(), Some(true));
 }
 
-// new
 #[test]
 fn nested_claim_sees_the_message_before_the_filters_and_blocks_dispatch() {
     let rig = rig();
@@ -711,7 +705,7 @@ fn nested_claim_sees_the_message_before_the_filters_and_blocks_dispatch() {
     );
 }
 
-// new (T9): a panic captured while the claim handled the message is resumed
+// new: a panic captured while the claim handled the message is resumed
 #[test]
 fn nested_claim_resumes_a_captured_panic() {
     let rig = rig();
@@ -867,7 +861,7 @@ fn filters_raw_preferred_over_plain_first_true_wins_and_remove_works() {
     assert_eq!(rig.message_loop.message_filter_count(), 0);
 }
 
-// new (T2): a filter may remove itself while the list is being walked; the snapshot still reaches the filters behind it
+// new: a filter may remove itself while the list is being walked; the snapshot still reaches the filters behind it
 #[test]
 fn a_filter_removing_itself_does_not_disturb_the_walk() {
     let rig = rig();
@@ -894,7 +888,6 @@ fn a_filter_removing_itself_does_not_disturb_the_walk() {
     assert_eq!(rig.message_loop.message_filter_count(), 1);
 }
 
-// new
 #[test]
 fn clocks_add_is_idempotent_remove_works_and_unarmed_clocks_are_skipped() {
     let rig = rig();
@@ -931,7 +924,6 @@ fn poll_clocks_signaled_does_not_also_fire_the_deadline() {
     assert_eq!(entries(&rig.log), strs(&["poll:5", "clock:A:signaled"]));
 }
 
-// new (T7)
 #[test]
 fn poll_clocks_deadline_fires_at_exactly_zero() {
     for (until, fires) in [(-1i64, true), (0, true), (1, false)] {
@@ -948,7 +940,7 @@ fn poll_clocks_deadline_fires_at_exactly_zero() {
     }
 }
 
-// new (T9): a panic captured in a window procedure is resumed right after dispatch; the loop stops there
+// new: a panic captured in a window procedure is resumed right after dispatch; the loop stops there
 #[test]
 fn a_dispatched_panic_is_resumed_after_dispatch() {
     let rig = rig();
@@ -988,7 +980,7 @@ fn quit_with_posts_through_the_loop_os() {
 
 // ---- pure helpers ----
 
-// new (T7): INFINITE, 0, ceil to whole milliseconds, capped below INFINITE, `i128` arithmetic
+// new: INFINITE, 0, ceil to whole milliseconds, capped below INFINITE, `i128` arithmetic
 #[test]
 fn wait_timeout_ms_table() {
     let freq = 10_000_000;
@@ -1014,7 +1006,6 @@ fn wait_timeout_ms_table() {
     assert_eq!(wait_timeout_ms(1, 3), 334);
 }
 
-// new (T9)
 #[test]
 fn pending_panic_first_wins_take_clears_and_guard_returns_default() {
     // Nothing pending: a no-op.
@@ -1064,7 +1055,7 @@ fn pending_panic_is_thread_local() {
     let _ = catch_unwind(pending_panic::rethrow_pending);
 }
 
-// The loop is `!Send` (D-W8B3H-4, T10). Compile-time proof: if `MessageLoop` were `Send` this path would be ambiguous.
+// The loop is `!Send`. Compile-time proof: if `MessageLoop` were `Send` this path would be ambiguous.
 trait AmbiguousIfSend<A> {
     fn some_item() {}
 }

@@ -9,7 +9,7 @@ use pr_platform_win::shell_startup::locale::{
     number_culture_for_locale, user_number_culture,
 };
 
-// New (P-489): C# `CultureInfo.GetCultureInfo(name).NumberFormat`; comma-decimal locales answer a comma whatever the machine is set to.
+// New: C# `CultureInfo.GetCultureInfo(name).NumberFormat`; comma-decimal locales answer a comma whatever the machine is set to.
 #[test]
 fn number_culture_for_locale_reads_the_comma_decimal_of_de_de_and_vi_vn() {
     for name in ["de-DE", "vi-VN"] {
@@ -17,7 +17,7 @@ fn number_culture_for_locale_reads_the_comma_decimal_of_de_de_and_vi_vn() {
     }
 }
 
-// New (P-489): en-US keeps the point and the plain signs (NLS answers an empty positive sign, .NET says "+").
+// New: en-US keeps the point and the plain signs (NLS answers an empty positive sign, .NET says "+").
 #[test]
 fn number_culture_for_locale_of_en_us_has_a_point_and_plain_signs() {
     let culture = number_culture_for_locale("en-US");
@@ -29,13 +29,13 @@ fn number_culture_for_locale_of_en_us_has_a_point_and_plain_signs() {
     assert_eq!(culture.negative_infinity_symbol, "-\u{221e}");
 }
 
-// New (P-489): the NaN symbol is read from the locale; en-US, de-DE and vi-VN answer "NaN", which the invariant fallback also gives, so lv-LV ("NS") pins the query.
+// New: the NaN symbol is read from the locale; en-US, de-DE and vi-VN answer "NaN", which the invariant fallback also gives, so lv-LV ("NS") pins the query.
 #[test]
 fn number_culture_for_locale_reads_the_nan_symbol_of_lv_lv() {
     assert_eq!(number_culture_for_locale("lv-LV").nan_symbol, "NS");
 }
 
-// New (P-489): a name that is not a locale name (an unknown but well-formed one may get generic data from Windows) gives the invariant culture.
+// New: a name that is not a locale name (an unknown but well-formed one may get generic data from Windows) gives the invariant culture.
 #[test]
 fn number_culture_for_locale_with_a_malformed_name_is_invariant() {
     for name in ["", "!!!"] {
@@ -43,7 +43,7 @@ fn number_culture_for_locale_with_a_malformed_name_is_invariant() {
     }
 }
 
-// New (P-489): the user culture comes from the same locale as the group separator, so the two never use the same character.
+// New: the user culture comes from the same locale as the group separator, so the two never use the same character.
 #[test]
 fn user_number_culture_has_a_decimal_separator_that_differs_from_the_group_separator() {
     let culture = user_number_culture();
@@ -127,7 +127,7 @@ fn locale_local_long_time_text_has_digits() {
     assert!(text.chars().any(|character| character.is_ascii_digit()), "{text:?}");
 }
 
-// New native (fix-g10-g13, BACKLOG G3 L1): C# `ToString("T")` is the long time pattern WITH seconds (hour, minute and second groups).
+// New native: C# `ToString("T")` is the long time pattern WITH seconds (hour, minute and second groups).
 #[test]
 #[ignore = "native: queries the Windows user locale"]
 fn locale_local_long_time_text_includes_seconds() {
@@ -181,7 +181,7 @@ fn machine_zone_is_utc() -> bool {
     false
 }
 
-// New (exe walkthrough 3): .NET ticks (since 0001) were passed to FileTimeToSystemTime as a FILETIME (since 1601), so every Recovery time showed year +1600
+// New: .NET ticks (since 0001) were passed to FileTimeToSystemTime as a FILETIME (since 1601), so every Recovery time showed year +1600
 // ("10/29/3626"). 2020-07-01 12:00:00 UTC is the same calendar year in every time zone; the culture's short date has a four-digit year.
 #[test]
 fn locale_recovery_time_formatter_uses_the_dotnet_tick_epoch_not_the_filetime_epoch() {
@@ -191,7 +191,7 @@ fn locale_recovery_time_formatter_uses_the_dotnet_tick_epoch_not_the_filetime_ep
     assert!(!formatted.contains("3620"), "FILETIME epoch confusion: {formatted:?}");
 }
 
-// New (exe walkthrough 3): an instant before 1601 cannot be a FILETIME; the formatter returns an empty text instead of a wrapped date.
+// New: an instant before 1601 cannot be a FILETIME; the formatter returns an empty text instead of a wrapped date.
 #[test]
 fn locale_recovery_time_formatter_returns_empty_before_the_filetime_epoch() {
     let instant = DateTimeUtc::from_ticks(1_000_000_000_i64).expect("valid ticks in year 1");

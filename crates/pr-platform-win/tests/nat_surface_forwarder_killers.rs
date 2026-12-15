@@ -1,6 +1,5 @@
-//! Killers for `shell_input/surface.rs` 305:9 (`display_timing -> None`) and 308:9 (`pointer_position -> None`): the
-//! `ViewportControllerApi` forwarders of the real `ViewportController`. `w8_surfmut4_killers` only asserted `is_none()` (a controller
-//! without a display clock and without a cursor), which a constant `None` also satisfies. Test kind F: fake window, poster and clock.
+//! Tests for the `ViewportControllerApi` forwarders `display_timing` and `pointer_position` of the real `ViewportController` (`shell_input/surface.rs`): they must return the controller's
+//! clock and cursor, not a constant `None`. Test kind F: fake window, poster and clock.
 #![cfg(windows)]
 
 #[path = "common/viewing_fakes.rs"]
@@ -89,7 +88,7 @@ fn controller_api_pointer_position_forwards_the_cursor_in_viewport_dips() {
     assert_eq!(api.pointer_position(), Some(PointD { x: 10.0, y: 20.0 }));
 }
 
-// ---- shell_input/native.rs `current_wheel_device` (P-430 seam) ----
+// ---- shell_input/native.rs `current_wheel_device` ----
 
 // C#: WheelMessageSource.Current(): IMDT_TOUCHPAD (0x10) is the only device type that says "touchpad"; an unavailable source or any other type is Unknown.
 #[test]

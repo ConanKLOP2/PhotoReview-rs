@@ -1,4 +1,4 @@
-//! Settings Save/Apply on a real window with config isolated under TempRoot (W8-19l).
+//! Settings Save/Apply on a real window with config isolated under TempRoot.
 #[path = "common/dialogs_dialog_fixture.rs"]
 mod desktop;
 #[path = "common/settings_dialog_fixture.rs"]
@@ -107,7 +107,7 @@ fn invalid_shortcut_writes_nothing_then_apply_persists_and_cancel_keeps_saved_st
     });
 }
 
-// UI finding 59 (Rust only): a key box shows the name printed on the key and keeps the stored name for Save.
+// Rust only: a key box shows the name printed on the key and keeps the stored name for Save.
 #[test]
 #[ignore = "native: needs desktop"]
 fn key_boxes_show_readable_names_and_save_the_stored_ones() {

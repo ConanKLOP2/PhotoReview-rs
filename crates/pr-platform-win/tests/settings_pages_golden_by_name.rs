@@ -1,7 +1,5 @@
-//! Lane `st-painter-tests` (ST-GAPMAP2 section 6, task 9): loads the golden of EACH Settings page BY NAME (`settings-pages-diag-perf`, `settings-page-display`,
-//! `-files`, `-general`, `-mouse`, `-shortcuts`) and compares the page declaration of the Rust page with the C# dump, case by case. The older `golden_*` tests in
-//! `settings_pages_diag_perf.rs` / `settings_page_*.rs` build the page and call `dump` but never read the JSON, so a drift in ids, styles or texts passed unseen.
-//!
+//! Loads the golden of EACH Settings page BY NAME and compares the page declaration of the Rust page with the C# dump, case by case.
+//! The older `golden_*` tests build the page and call `dump` but never read the JSON, so a drift in ids, styles or texts passed unseen.
 //! Pure: no window, no GDI. Page declaration only needs a `SettingsPageBuilder`.
 
 use std::collections::BTreeSet;
@@ -225,8 +223,8 @@ fn the_mouse_page_matches_the_golden_settings_page_mouse() {
 
 #[test]
 fn the_shortcuts_page_structure_matches_the_golden_settings_page_shortcuts() {
-    // Structure only (classes, ids, styles, id sets, element tree), texts excluded, so a structural drift is reported apart from a text drift (PARITY
-    // X-settings-ui-pages notes English action names until `settings_texts()` exists, D-W8B5-806; the texts test below compares them against the golden).
+    // Structure only (classes, ids, styles, id sets, element tree), texts excluded, so a structural drift is reported apart from a text drift
+    // (the Shortcuts page names English actions by design; the texts test below compares them against the golden).
     let case = declare_case("settings-page-shortcuts");
     let mut page = ShortcutsSettingsPage::new();
     check_declaration(&mut page, &case, false);

@@ -1,4 +1,4 @@
-//! Fakes of the viewing tests (W8-16h; 16f and 16g reuse them): a fake shell window (port of the `FakeWindow` of C# `ViewportControllerTests`), a FIFO
+//! Fakes of the viewing tests: a fake shell window (port of the `FakeWindow` of C# `ViewportControllerTests`), a FIFO
 //! render poster (the `FakeDispatcher`), a fake host frame clock (the `FakeFrameClock`) and a fake display clock. UI-thread fakes: `Rc`/`Cell`, no sleeps.
 #![allow(dead_code)] // shared by several test crates, each of which uses a different part
 
@@ -345,7 +345,7 @@ impl DisplayClock for FakeDisplayClock {
     }
 }
 
-// ---- W8-16b compare/crossfade fakes (draw context recorder, GPU image, cache, frame clock) ----
+// ---- compare/crossfade fakes (draw context recorder, GPU image, cache, frame clock) ----
 
 #[derive(Default)]
 pub struct FakeClock {

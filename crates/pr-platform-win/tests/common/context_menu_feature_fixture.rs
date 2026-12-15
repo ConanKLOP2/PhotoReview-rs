@@ -1,8 +1,7 @@
-//! Fixture of the W8-14f tests (`tests/shell_menus_main_window.rs`): fake `MainWindowMenuServices` over the REAL `MainViewModel` and the REAL
-//! `MainWindowInput` of the W8-14c fixture (`common/input_feature_fixture.rs`), plus a scripted `PopupMenuHost`.
+//! Fixture of the context-menu tests (`tests/shell_menus_main_window.rs`): fake `MainWindowMenuServices` over the REAL `MainViewModel` and the REAL
+//! `MainWindowInput` (`common/input_feature_fixture.rs`), plus a scripted `PopupMenuHost`.
 //!
-//! The including test crate declares at its root everything `input_feature_fixture.rs` needs (`file_action_fakes`, `support::{main_env, presenter_fakes,
-//! preview_fakes}`, `fixture` = `common/shell_input_dispatch_fixture.rs`, `viewing_fakes`) and `input_feature_fixture` itself.
+//! The including test crate declares everything `input_feature_fixture.rs` needs at its root, then `input_feature_fixture` itself.
 #![allow(dead_code)] // shared by the tests of one crate, each of which uses a different part
 
 use std::cell::{Cell, RefCell};

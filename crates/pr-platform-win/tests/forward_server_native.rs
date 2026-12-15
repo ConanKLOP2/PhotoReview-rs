@@ -467,7 +467,7 @@ fn server_callback_failure_rejects_one_request_and_keeps_listening() {
         receive_reply(factory.submit(valid_message(r"C:\first.jpg"), true)),
         "ERR\n"
     );
-    // Mutant forward_server.rs:210 `Display for CallbackPanic -> Ok(Default::default())`: the logged error text names the panic.
+    // The logged error text names the panic.
     log.wait_for("handler failed instance forward callback panicked");
     assert_eq!(
         receive_reply(factory.submit(valid_message(r"C:\second.jpg"), true)),
@@ -651,7 +651,7 @@ mod native {
     #[test]
     #[ignore = "native: creates uniquely named test pipes"]
     fn server_recreates_its_pipe_while_the_previous_client_still_holds_its_handle() {
-        // The risk FIX-WIN32-LOW L3 named for the first-instance flag: a lingering client must not block the next accept.
+        // First-instance flag: a lingering client must not block the next accept.
         let name = unique_name("lingering");
         let factory = native_factory_for_tests().expect("native factory");
         let mut first = factory.clone().create(&name).expect("first instance");
@@ -668,7 +668,7 @@ mod native {
 
 #[test]
 fn server_waits_for_reply_delivery_after_writing_ok_and_err_but_not_after_a_timeout() {
-    // ST-WIN32 L2: the native pipe is disconnected on drop, which discards an unread reply; the loop must give the client time to read it first.
+    // the native pipe is disconnected on drop, which discards an unread reply; the loop must give the client time to read it first.
     let server = RunningServer::new(|_| {}, |path| path == r"C:\ok.jpg", Duration::from_millis(200));
     assert_eq!(
         receive_reply(server.factory.submit(valid_message(r"C:\ok.jpg"), true)),
@@ -705,7 +705,7 @@ fn server_waits_for_reply_delivery_after_writing_ok_and_err_but_not_after_a_time
 
 #[test]
 fn server_reply_delivery_wait_is_bounded_by_a_deadline_in_the_future() {
-    // Mutant forward_server.rs:307:58 `+` -> `-`: the delivery deadline would lie one second in the past and the wait would give up at once.
+    // The delivery deadline lies one second ahead; the wait must not give up at once.
     let server = RunningServer::new(|_| {}, |_| true, Duration::from_secs(2));
     assert_eq!(
         receive_reply(server.factory.submit(valid_message(r"C:\ok.jpg"), true)),
@@ -720,7 +720,7 @@ fn server_reply_delivery_wait_is_bounded_by_a_deadline_in_the_future() {
 
 #[test]
 fn server_logs_a_listener_failure_with_its_error_and_the_consecutive_count() {
-    // Mutant forward_server.rs:222 `log_listener_failure -> ()`: the first failure (count 1, a power of two) is logged.
+    // The first failure (count 1, a power of two) is logged.
     let log = Arc::new(EventLog::default());
     let factory = Arc::new(FakeFactory::default());
     factory.fail_next_creates(1);
@@ -739,7 +739,7 @@ fn server_logs_a_listener_failure_with_its_error_and_the_consecutive_count() {
 
 #[test]
 fn dropping_a_started_server_cancels_its_factory() {
-    // Mutant forward_server.rs:201 `Drop for InstanceForwardServer -> ()`: a dropped server would leave its listener running.
+    // A dropped server stops its listener.
     let (factory, accepting) = FakeFactory::with_accept_signal();
     let server =
         InstanceForwardServer::with_factory("PhotoReview.Test.fake", |_| {}, None, |_| true, None, factory.clone());

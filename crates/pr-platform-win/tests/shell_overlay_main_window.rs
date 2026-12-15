@@ -1,12 +1,6 @@
-//! Tests of W8-15j: `MainWindowOverlay` (`ShellMainWindow.Overlay.cs`, baseline `d92d6aae`) and `ViewModelOverlayCommands`.
-//!
-//! The C# file has no unit test of its own; `ShellOverlayIntegrationTests` (a whole shell on WARP) covers it. Their LOGIC is ported here with fakes of the
-//! window, the view model, the poster and the wake (every test is marked `// new:` with the C# test it stands in for); two of them also run against a real
-//! hidden `ShellWindow` (`#[ignore = "native: needs desktop"]`). The other integration tests need the full shell and belong to W8-20b.
-//!
-//! The four C# tests about commands that THROW (`ToolsMenu_WhenACommandThrowsSynchronously_...`, `FailedAsyncCommand_...`, `SynchronouslyThrowingCommand_...`)
-//! have no Rust twin: the command methods are infallible (contract W8-15j item 7, "none caught here"); the failure channel that remains is the Tools menu
-//! (`menu_error_reaches_report_menu_failed_as_toolsmenu`) and `on_command_failed`.
+//! Tests of `MainWindowOverlay` (`ShellMainWindow.Overlay.cs`) and `ViewModelOverlayCommands`.
+//! The C# file has no unit test of its own; the logic of `ShellOverlayIntegrationTests` is ported with fakes (each test is marked `// new:` with the C# test it stands in for); two also run on a hidden `ShellWindow` (`#[ignore]`).
+//! The C# tests about commands that THROW have no Rust twin: the command methods are infallible; the remaining failure channels are the Tools menu and `on_command_failed`.
 #![cfg(windows)]
 
 #[path = "common/overlay_fakes.rs"]
@@ -477,7 +471,7 @@ fn dispose_is_idempotent() {
     );
 }
 
-// new: Close_UnsubscribesTheOverlayFromTheStaticLocalizerEvent (T6: dropping without dispose still unsubscribes)
+// new: Close_UnsubscribesTheOverlayFromTheStaticLocalizerEvent (dropping without dispose still unsubscribes)
 #[test]
 fn dropping_without_dispose_still_unsubscribes_the_localizer() {
     let rig = Rig::new();
@@ -548,7 +542,7 @@ fn tools_menu_anchor_adds_the_client_origin_in_dips() {
     );
 }
 
-// new: (T2: the mouse lParam pixels are divided by the DPI of the moment of the message)
+// new: (the mouse lParam pixels are divided by the DPI of the moment of the message)
 #[test]
 fn message_pixels_follow_the_window_dpi_between_two_messages() {
     let rig = Rig::new();
@@ -624,7 +618,7 @@ fn fit_command_runs_the_injected_closure() {
     );
 }
 
-// new: ToolsMenu_WhenTheHostThrows_ReportsTheFailure (C# `OnMenuFailed = ex => ReportMenuFailed("ToolsMenu", ex)`, P-491)
+// new: ToolsMenu_WhenTheHostThrows_ReportsTheFailure (C# `OnMenuFailed = ex => ReportMenuFailed("ToolsMenu", ex)`)
 #[test]
 fn menu_error_reaches_report_menu_failed_as_toolsmenu() {
     let rig = Rig::new();
@@ -816,7 +810,7 @@ fn tools_menu_anchor_is_in_screen_dips_of_the_current_dpi() {
     );
 }
 
-// new (PARITY D-ui-compare-status-room, UI finding #78): the room below the Compare panel follows the laid-out status panel.
+// new: the room below the Compare panel follows the laid-out status panel.
 #[test]
 fn compare_bottom_margin_follows_the_rows_of_the_status_panel() {
     use pr_app::overlay::model::OverlayModel;

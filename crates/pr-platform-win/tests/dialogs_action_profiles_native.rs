@@ -1,4 +1,4 @@
-//! Desktop checks for the W8-18q action profiles dialog. Other C# native
+//! Desktop checks for the action profiles dialog. Other C# native
 //! scenarios remain open in the parity row until they have real Rust twins.
 
 #[path = "common/dialogs_dialog_fixture.rs"]
@@ -236,7 +236,7 @@ fn apply_valid_list_closes_with_ok_and_keeps_edits() {
 }
 
 // C#: ActionProfilesDialogTests.Apply_WithABlankName_WarnsAndKeepsTheDialogOpen
-// Different from C# (P-470, UI b3 #16): the warning names the first refused action instead of the generic
+// Different from C#: the warning names the first refused action instead of the generic
 // `dialog_action_profiles_invalid_message`, and its row is selected after the box closes.
 #[test]
 #[ignore = "native: needs desktop"]
@@ -316,7 +316,7 @@ fn with_keys(first: &str, second: &str) -> Vec<ReviewAction> {
     actions
 }
 
-// Rust only (UI finding 102, P-493): the box and the badge show readable key names, the stored names come back unchanged.
+// Rust only: the box and the badge show readable key names, the stored names come back unchanged.
 #[test]
 #[ignore = "native: needs desktop"]
 fn readable_key_names_round_trip_to_the_stored_names() {
@@ -343,7 +343,7 @@ fn readable_key_names_round_trip_to_the_stored_names() {
     });
 }
 
-// Rust only (UI finding 102).
+// Rust only.
 #[test]
 #[ignore = "native: needs desktop"]
 fn a_typed_readable_key_name_is_saved_as_the_stored_name() {
@@ -361,7 +361,7 @@ fn a_typed_readable_key_name_is_saved_as_the_stored_name() {
     });
 }
 
-// Rust only (UI finding 102): the duplicate warning shows the key as the box does.
+// Rust only: the duplicate warning shows the key as the box does.
 #[test]
 #[ignore = "native: needs desktop"]
 fn the_duplicate_warning_names_the_key_as_the_box_shows_it() {

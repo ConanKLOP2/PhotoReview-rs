@@ -1,5 +1,4 @@
-//! D-10 mutation killers for `dialogs/settings/dialog/frame.rs`, driven on the real Settings dialog inside the real modal loop (no person, no foreground
-//! dependence). Every test names the mutant line:col of `frame.rs` it kills (or, for equivalents, documents why none can).
+//! D-10 mutation killers for `dialogs/settings/dialog/frame.rs`, driven on the real Settings dialog inside the real modal loop (no person, no foreground dependence).
 #![cfg(windows)]
 #[path = "common/dialogs_dialog_fixture.rs"]
 mod desktop;
@@ -99,8 +98,7 @@ fn no_files_args() -> SettingsDialogArgs {
     args
 }
 
-// Kills 576:32 `==` -> `!=` (initialize): with the ExternalEditor target the posted action must run and focus the Files page's editor path box; with any other
-// target nothing is posted, so the remembered page stays showing.
+// With the ExternalEditor target the posted action must run and focus the Files page's editor path box; with any other target nothing is posted, so the remembered page stays showing.
 #[test]
 #[ignore = "native: needs desktop"]
 fn external_editor_target_posts_the_focus_and_other_targets_do_not() {
@@ -134,8 +132,7 @@ fn external_editor_target_posts_the_focus_and_other_targets_do_not() {
     });
 }
 
-// Kills 589:9 `-> false`, 589:81 `==` -> `!=`, 593:35 `!=` -> `==` (focus_external_editor): from another showing page it returns true, shows Files and focuses the
-// editor path box.
+// From another showing page it returns true, shows Files and focuses the editor path box.
 #[test]
 #[ignore = "native: needs desktop"]
 fn focus_external_editor_shows_the_files_page_and_focuses_the_path_box() {
@@ -163,7 +160,7 @@ fn focus_external_editor_shows_the_files_page_and_focuses_the_path_box() {
     });
 }
 
-// Kills 589:9 `-> true`: with no Files page nothing handles it, the answer is false and the showing page is unchanged.
+// With no Files page nothing handles it, the answer is false and the showing page is unchanged.
 #[test]
 #[ignore = "native: needs desktop"]
 fn focus_external_editor_without_a_files_page_is_false_and_changes_nothing() {
@@ -174,8 +171,7 @@ fn focus_external_editor_without_a_files_page_is_false_and_changes_nothing() {
     });
 }
 
-// 593:69 and 594:71 (`-` of `unwrap_or(-1)`): EQUIVALENT. `i32::try_from(index)` with `index` a position in a seven-element Vec never fails, so the fallback
-// literal is never evaluated; deleting its sign changes only dead code. Nothing to observe; this test pins that the conversion indeed succeeds for every page.
+// EQUIVALENT mutant (`unwrap_or(-1)` sign): `i32::try_from(index)` on a seven-element Vec never fails, so the fallback is never evaluated. This test pins that the conversion succeeds for every page.
 #[test]
 #[ignore = "native: needs desktop"]
 fn page_index_conversion_never_reaches_the_fallback() {
@@ -187,7 +183,7 @@ fn page_index_conversion_never_reaches_the_fallback() {
     });
 }
 
-// Kills 702:9 `default_button_id -> 1`: EQUIVALENT, SAVE_ID is ID_OK is 1. Pinned so the day SAVE_ID changes the mutant becomes killable.
+// EQUIVALENT mutant (`default_button_id -> 1`): SAVE_ID is ID_OK is 1. Pinned so the day SAVE_ID changes the mutant becomes killable.
 #[test]
 #[ignore = "native: needs desktop"]
 fn default_button_is_save_which_is_ok_which_is_one() {
@@ -206,8 +202,7 @@ fn dlu_y(d: &SettingsDialog, units: i32) -> i32 {
     (units * d.native().line_height() + 4) / 8
 }
 
-// Kills 707:9 `preferred_client_size -> (0,0)/(0,1)/(0,-1)/(1,0)/(1,1)/(1,-1)/(-1,0)/(-1,1)/(-1,-1)`: exact pair (540 x 330 dialog units), and the live window
-// was sized from it.
+// `preferred_client_size`: exact pair (540 x 330 dialog units), and the live window was sized from it.
 #[test]
 #[ignore = "native: needs desktop"]
 fn preferred_client_size_is_540_by_330_dialog_units() {
@@ -227,8 +222,7 @@ fn preferred_client_size_is_540_by_330_dialog_units() {
     });
 }
 
-// Kills 712:9 `minimum_client_size -> (0,0)/(0,1)/(0,-1)/(1,0)/(1,1)/(1,-1)/(-1,0)/(-1,1)/(-1,-1)`: exact pair re-derived from the real button texts, and the real
-// WM_GETMINMAXINFO answer is the frame of that pair.
+// `minimum_client_size`: exact pair re-derived from the real button texts, and the real WM_GETMINMAXINFO answer is the frame of that pair.
 #[test]
 #[ignore = "native: needs desktop"]
 fn minimum_client_size_is_derived_from_the_button_rows() {
@@ -264,9 +258,7 @@ fn minimum_client_size_is_derived_from_the_button_rows() {
     });
 }
 
-// 464:46, 484:26, 484:40, 502:36, 502:42 (`|` -> `^` in build_items): EQUIVALENT. The OR-ed constants are pairwise disjoint bit sets, so `|` and `^` agree:
-// CHILD = 0x4000_0000 | 0x1000_0000, 0x80, TAB = 0x0001_0000, WS_CLIPSIBLINGS 0x0200_0000, WS_CLIPCHILDREN 0x0400_0000, default push button 1 (or 0). The one reachable
-// constant (DIALOG_STYLE_CHILD) is asserted disjoint, and the real controls carry exactly those bits.
+// EQUIVALENT mutants (`|` -> `^` in build_items): the OR-ed constants are pairwise disjoint bit sets, so `|` and `^` agree. The one reachable constant (DIALOG_STYLE_CHILD) is asserted disjoint, and the real controls carry exactly those bits.
 #[test]
 #[ignore = "native: needs desktop"]
 fn declared_style_bits_are_disjoint_and_present() {
@@ -297,6 +289,4 @@ fn declared_style_bits_are_disjoint_and_present() {
     });
 }
 
-// 655:9 forget_subclass_key -> (), 656:16 `!=` -> `==`, 670:9 Drop::drop -> (): NOT KILLED. The only effect is the removal of a dead `Weak` from the private
-// thread-local SUBCLASS_REGISTRY; the subclass procedures also require `with_native` (the `link`, taken in the same `on_closed`), a dropped content's `Weak` no
-// longer upgrades, and keys are never reused. Observing the registry size needs a test-only seam in src/, which is not allowed here.
+// NOT KILLED (forget_subclass_key, Drop::drop): the only effect is the removal of a dead `Weak` from the private thread-local SUBCLASS_REGISTRY; observing the registry size needs a test-only seam in src/, which is not allowed here.

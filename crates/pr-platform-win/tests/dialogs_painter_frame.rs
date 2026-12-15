@@ -1,4 +1,4 @@
-//! Unit W8-18n, part 2 (contract `contracts/W8-18n.md`): border thickness and flat borders, group box, etched lines, list view header filler and the wiring of
+//! Border thickness and flat borders, group box, etched lines, list view header filler and the wiring of
 //! the whole painter through `DarkDialogChrome`, `painter::frame`. Pure tests run everywhere; the native tests are `#[ignore = "native: needs desktop"]` and
 //! measure real offscreen windows with `PrintWindow`.
 

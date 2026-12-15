@@ -1,9 +1,5 @@
-//! P8 (2026-11-06): killers for the `host/main_window/core.rs` mutants that survived the P3 lib run and the first native run of P8:
-//! `publish_viewport_size` (996), `register_keep_warm` (1003), `set_keep_warm` (1103), `MainWindow::strong_count` (1166), the zero-client-area guards of
-//! `attach_renderer` (1258) and `open_initial` (1293), and the dpi division of `open_initial` (1295).
-//!
-//! The window is a real hidden shell window; the client size and the dpi are driven with `WM_SIZE` / `WM_DPICHANGED` messages (the shell window stores
-//! the numbers of the message), so no minimised window and no desktop interaction are needed. Every wait is bounded or a direct call, no sleeps.
+//! Tests for `host/main_window/core.rs`: viewport publishing, keep-warm registration, `strong_count`, the zero-client-area guards and the dpi division of `open_initial`.
+//! Uses a real hidden shell window driven with `WM_SIZE` / `WM_DPICHANGED`; every wait is bounded, no sleeps.
 //! Native tests are `#[ignore]`; run with `--include-ignored --test-threads=1`.
 #![cfg(windows)]
 
@@ -51,7 +47,7 @@ fn set_client_size(b: &main_window_fixture::Built, width: i32, height: i32) {
     assert_eq!(b.shell.client_size_pixels(), (width, height));
 }
 
-// core.rs 996:9 `publish_viewport_size -> ()`: the layout-updated subscription publishes the NEW viewport size for worker threads. Without it the
+// the layout-updated subscription publishes the NEW viewport size for worker threads. Without it the
 // accessor keeps answering the size of the constructor.
 #[test]
 #[ignore = "native: needs desktop"]
@@ -85,8 +81,7 @@ fn frame_log_registration(path: std::path::PathBuf) -> KeepWarmRegistration {
     }
 }
 
-// core.rs 1003:9 `register_keep_warm -> ()` (the registration is never taken, no frame log file is created) and 1103:9 `set_keep_warm -> ()` (the setup is
-// dropped at once: the file exists but the frames of the window are never recorded). The frame log of the registration records the frames the window draws.
+// `register_keep_warm` takes the registration and creates the frame log; `set_keep_warm` keeps the setup alive so the frames the window draws are recorded.
 #[test]
 #[ignore = "native: needs desktop"]
 fn keep_warm_registration_is_stored_and_its_frame_log_records_the_window_frames() {
@@ -140,7 +135,7 @@ fn without_a_registration_no_frame_log_is_written() {
     finish(ui);
 }
 
-// core.rs 1166:9 `strong_count -> 1`: while a window event closure holds its upgraded `Weak` the count is above one (here: inside a frame delivered by the
+// while a window event closure holds its upgraded `Weak` the count is above one (here: inside a frame delivered by the
 // shell window's render tick), and it is exactly one again afterwards.
 #[test]
 #[ignore = "native: needs desktop"]
@@ -173,7 +168,7 @@ fn strong_count_sees_the_upgrade_held_by_a_window_event() {
     finish(ui);
 }
 
-// core.rs 1258:18 and 1258:32 (`width > 0`, `height > 0` -> `>=`): a client area with a zero side does not resize the surface (the surface keeps the size
+// a client area with a zero side does not resize the surface (the surface keeps the size
 // the factory gave it and the attach succeeds). With `>=` the zero side is passed to `resize`.
 #[test]
 #[ignore = "native: needs desktop"]
@@ -213,7 +208,7 @@ fn expected_box(client: (i32, i32), dpi: f64) -> DecodeBox {
     .unwrap()
 }
 
-// core.rs 1293:25, 1293:29, 1293:46 (`client_width > 0 && client_height > 0` with `>=` / `||`): a zero client side leaves the decode box alone.
+// a zero client side leaves the decode box alone.
 #[test]
 #[ignore = "native: needs desktop"]
 fn open_initial_keeps_the_decode_box_for_a_zero_client_side() {
@@ -238,7 +233,7 @@ fn open_initial_keeps_the_decode_box_for_a_zero_client_side() {
     finish(ui);
 }
 
-// core.rs 1295:74 and 1295:106 (`client / dpi` -> `client * dpi`): at 150 % the DIP size is the pixel size divided by the scale. At 100 % both
+// at 150 % the DIP size is the pixel size divided by the scale. At 100 % both
 // operators agree, so the window is first given a 144 dpi (WM_DPICHANGED) and a 960 x 720 pixel client.
 #[test]
 #[ignore = "native: needs desktop"]
@@ -274,7 +269,7 @@ fn open_initial_divides_the_client_pixels_by_the_dpi_scale() {
     finish(ui);
 }
 
-// core.rs 792:9 `Debug for MainWindowInner -> Ok(Default::default())` (P-397): `MainWindow`'s `Debug` now prints the inner state through `{:?}`, so the
+// `MainWindow`'s `Debug` now prints the inner state through `{:?}`, so the
 // text shows the type name and the window id; the mutant prints nothing for it.
 #[test]
 #[ignore = "native: needs desktop"]

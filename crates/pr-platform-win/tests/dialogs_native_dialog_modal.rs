@@ -1,4 +1,4 @@
-//! Desktop contract tests for W8-18h. Run explicitly with --ignored on a desktop.
+//! Desktop contract tests. Run explicitly with --ignored on a desktop.
 #[path = "common/dialogs_dialog_fixture.rs"]
 mod fixture;
 #[path = "common/ui_thread.rs"]
@@ -194,7 +194,7 @@ fn a_dialog_closed_in_ready_skips_the_loop() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn wm_quit_is_posted_again_and_the_dialog_closes_as_cancel() {
-    // C#: NativeDialog.RunLoop WM_QUIT lesson #486.
+    // C#: NativeDialog.RunLoop WM_QUIT.
     on_sta(|| {
         let c = content();
         let d = dialog(&c);

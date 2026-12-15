@@ -1,10 +1,8 @@
-//! Unit W8-11c tests: common controls, TaskDialog and activation context (`pr_platform_win::win32::{comctl, control_constants, activation_context}`).
-//! Pure tests: constants against the `win32-constants` golden (written by W8-11a), byte sizes against the `windows` structs, the shell manifest.
+//! Tests of common controls, TaskDialog and activation context (`pr_platform_win::win32::{comctl, control_constants, activation_context}`).
+//! Pure tests: constants against the `win32-constants` golden, byte sizes against the `windows` structs, the shell manifest.
 //! Native tests (`#[ignore = "native: needs desktop"]`): wrappers on hidden windows and a memory DC created by the test and destroyed by a drop guard.
-//!
 //! Twins of `ShellAssemblyTests.EmbeddedManifest_*` and `NativeDialogTestKit.ActivateComctl32V6`. No test calls `task_dialog_indirect` with a valid
 //! configuration (it would block on a visible modal dialog) and none enters a message loop.
-//!
 //! Process-wide state: the loaded comctl32 version and the GDI object count are shared by the whole test process, so every native test takes
 //! `NATIVE_LOCK`, and the tests that need a process that never loaded comctl32 v6 run the test executable again as a child (`run_child`).
 
@@ -296,7 +294,7 @@ fn golden_comctl_constants_equal_the_csharp_constants() {
             .unwrap_or_else(|| panic!("golden has no {name}"));
         assert_eq!(str_of(case, "value"), value, "ControlConstants.{name}");
     }
-    // Trap T2/T3: the negative notification codes and the `isize` custom-draw results.
+    // the negative notification codes and the `isize` custom-draw results.
     assert_eq!(cc::NM_CUSTOMDRAW, -12);
     assert_eq!(cc::CDRF_NOTIFYITEMDRAW, cc::CDRF_NOTIFYSUBITEMDRAW);
     // `WM_USER`, `WM_NCDESTROY`, `WM_MOUSEMOVE` are the single definitions of `messages`.
@@ -332,7 +330,7 @@ fn control_constants_byte_sizes_match_the_windows_structs() {
     assert_eq!(cc::COMBOBOXINFO_HWNDLIST_OFFSET, 56);
     assert_eq!(size_of::<DRAWITEMSTRUCT>() as i32, cc::DRAWITEMSTRUCT_SIZE);
     assert_eq!(size_of::<MEASUREITEMSTRUCT>() as i32, cc::MEASUREITEMSTRUCT_SIZE);
-    // The v5-compatible `TTTOOLINFOW` ends after `lParam` (trap T5: the v6 struct is 72 bytes with `lpReserved`).
+    // The v5-compatible `TTTOOLINFOW` ends after `lParam` (the v6 struct is 72 bytes with `lpReserved`).
     assert_eq!(
         (offset_of!(TTTOOLINFOW, lParam) + size_of::<LPARAM>()) as i32,
         cc::TTTOOLINFOW_V2_SIZE
@@ -342,7 +340,7 @@ fn control_constants_byte_sizes_match_the_windows_structs() {
     assert_eq!(size_of::<NMHDR>() as i32, cc::NMHDR_SIZE);
     assert_eq!(size_of::<NMCUSTOMDRAW>() as i32, cc::NMCUSTOMDRAW_SIZE);
     assert_eq!(size_of::<HDITEMW>() as i32, cc::HDITEMW_SIZE);
-    // The two documented C# slips (trap T7): the constants keep the C# value because the golden says so; the structs are 64 and 136 bytes.
+    // The two documented C# slips: the constants keep the C# value because the golden says so; the structs are 64 and 136 bytes.
     assert_eq!(cc::NMLISTVIEW_SIZE, 88);
     assert_eq!(size_of::<NMLISTVIEW>(), 64);
     assert_eq!(cc::NMLVCUSTOMDRAW_SIZE, 104);
@@ -351,7 +349,7 @@ fn control_constants_byte_sizes_match_the_windows_structs() {
 
 #[test]
 fn task_dialog_icons_differ_from_the_windows_rs_resource_ids_on_purpose() {
-    // Note 3 of the contract: the C# values are -1..-4 (`nint`); the SDK resource ids (`MAKEINTRESOURCEW(-1)`) are 0xFFFF..0xFFFC.
+    // The C# values are -1..-4 (`nint`); the SDK resource ids (`MAKEINTRESOURCEW(-1)`) are 0xFFFF..0xFFFC.
     assert_eq!(comctl::TD_WARNING_ICON, -1);
     assert_eq!(windows::Win32::UI::Controls::TD_WARNING_ICON.0 as usize, 0xFFFF);
     assert_eq!(comctl::TD_ERROR_ICON, -2);
@@ -538,7 +536,7 @@ fn child_probe() {
                 eprintln!("CHILD-SKIP: this test executable already runs with a comctl32 v6 manifest");
                 return;
             }
-            // `is_available` loaded the comctl32 of a manifest-less process (v5.82): it has no `TaskDialogIndirect` (note 1 of the contract).
+            // `is_available` loaded the comctl32 of a manifest-less process (v5.82): it has no `TaskDialogIndirect`.
             let before = task_dialog::is_available();
             assert!(!before);
             eprintln!("CHILD-OK-v5");
@@ -567,7 +565,7 @@ fn child_probe() {
                 assert!(task_dialog::is_available(), "comctl32 v6 is active inside the scope");
                 drop(scope);
             }
-            // The v6 module stays loaded and the successful lookup stays cached: still resolvable (contract correction, see the report).
+            // The v6 module stays loaded and the successful lookup stays cached: still resolvable.
             assert!(task_dialog::is_available());
             eprintln!("CHILD-OK-lifecycle");
         }
@@ -708,7 +706,7 @@ fn init_common_controls_ex_accepts_the_shell_classes() {
     let _guard = lock();
     // The three classes every comctl32 version knows. `ICC_STANDARD_CLASSES` (0x4000) is comctl32 v6 only, and a test executable without a
     // manifest binds the v5 module at load time (an `ActivationScope` cannot change an already bound import), so it is not asserted here; the
-    // application exe embeds the manifest (W8-20a) and the C# callers pass all four.
+    // application exe embeds the manifest and the C# callers pass all four.
     assert!(common_controls::init_common_controls_ex(
         cc::ICC_LISTVIEW_CLASSES | cc::ICC_PROGRESS_CLASS | cc::ICC_BAR_CLASSES
     ));

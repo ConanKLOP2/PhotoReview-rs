@@ -1,4 +1,4 @@
-//! Native W9-E3 checks, confined to test windows and a TempRoot file.
+//! Native checks, confined to test windows and a TempRoot file.
 #[path = "common/dialogs_dialog_fixture.rs"]
 mod fixture;
 use fixture::{command, item, on_sta, show_on_owner, text_of};

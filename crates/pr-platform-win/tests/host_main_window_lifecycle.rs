@@ -1,8 +1,6 @@
-//! Tests of W8-13h (N): `MainWindow` change fan-out, layout helpers, closing, closed, `release_renderer` and `dispose`. Ports of the window-level twins of
-//! `ShellStartupTests` / `ShellWindowingTests` (baseline `d92d6aae`) plus the new tests of the contract. The fan-out order is pinned without a window through
-//! `fan_out_changes` (pure); everything else runs a real `MainWindow` on a real UI thread with a hidden (never shown, never activated) shell window.
-//!
-//! The native tests are `#[ignore = "native: needs desktop"]`. Every wait is bounded; no sleeps.
+//! Tests of `MainWindow` change fan-out, layout helpers, closing, closed, `release_renderer` and `dispose`. Ports of the window-level twins of
+//! `ShellStartupTests` / `ShellWindowingTests` plus new tests; the fan-out order is pinned without a window through `fan_out_changes` (pure).
+//! Native tests are `#[ignore = "native: needs desktop"]` (hidden, never shown window). Every wait is bounded; no sleeps.
 #![cfg(windows)]
 
 #[path = "../../pr-app/tests/file_action_fakes/mod.rs"]
@@ -211,7 +209,7 @@ fn apply_viewer_changes_runs_the_viewer_step_only() {
     assert_eq!(steps.log(), ["viewer", "fullscreen", "viewer"]);
 }
 
-// T1 (re-entrancy): a feature that applies an (empty) change set from its hook does not recurse for ever or panic.
+// Re-entrancy: a feature that applies an (empty) change set from its hook does not recurse for ever or panic.
 #[test]
 fn apply_changes_reentered_by_a_feature_does_not_recurse() {
     let steps = Steps::new();
@@ -234,7 +232,7 @@ fn decode_box_uses_the_fallbacks_below_one_dip() {
         pr_imaging::adaptive_preview::calculate_target_decode_box(2200.0, 1400.0, 1.0, 1.15).unwrap();
     assert_eq!(target_decode_box_for(1.0, 1.0, 1.0).unwrap(), expected_fallback);
     assert_eq!(target_decode_box_for(0.0, -5.0, 1.0).unwrap(), expected_fallback);
-    // Strictly greater than 1 DIP is measured (T8): 1.5 is used as it is, not replaced.
+    // Strictly greater than 1 DIP is measured: 1.5 is used as it is, not replaced.
     let measured = pr_imaging::adaptive_preview::calculate_target_decode_box(1.5, 1400.0, 1.0, 1.15).unwrap();
     assert_eq!(target_decode_box_for(1.5, 1.0, 1.0).unwrap(), measured);
     assert_ne!(measured, expected_fallback);
@@ -282,7 +280,7 @@ fn resource_counts() -> (u32, u32, u32) {
 
 // ---- native: the change entry point -------------------------------------------------------------------------------------------------------
 
-// D-W8B4M-2: `update_view_model` releases the view-model borrow before the fan-out (a feature that borrows the view model in its hook does not panic).
+// `update_view_model` releases the view-model borrow before the fan-out (a feature that borrows the view model in its hook does not panic).
 #[test]
 #[ignore = "native: needs desktop"]
 fn update_view_model_releases_the_borrow_before_the_fan_out() {
@@ -312,7 +310,7 @@ fn update_view_model_releases_the_borrow_before_the_fan_out() {
     finish(ui);
 }
 
-// Forwarded open while a modal command holds the view model (review ST-SHELL M1): `open_path` used to `borrow_mut` and panic (the dispatcher swallowed
+// Forwarded open while a modal command holds the view model: `open_path` used to `borrow_mut` and panic (the dispatcher swallowed
 // it, the image never opened). Now the path is queued and opened when the command returns. C# has no equivalent (its view model is not a RefCell).
 #[test]
 #[ignore = "native: needs desktop"]
@@ -342,9 +340,9 @@ fn open_path_during_a_modal_command_is_queued_and_opened_after_it_returns() {
     finish(ui);
 }
 
-// BACKLOG G1: a close that arrives while a modal command holds the view model used to panic (`borrow` in `on_closing`, swallowed by the window procedure
+// A close that arrives while a modal command holds the view model used to panic (`borrow` in `on_closing`, swallowed by the window procedure
 // or fatal). Now `Closing` is cancelled and remembered, and the window closes once the command returns. C# re-enters (`Window.Close()` inside the nested
-// loop); a `RefCell` cannot, so the close is replayed after the command (documented in P-69).
+// loop); a `RefCell` cannot, so the close is replayed after the command.
 #[test]
 #[ignore = "native: needs desktop"]
 fn close_during_a_modal_command_is_cancelled_then_replayed_when_the_command_returns() {
@@ -372,7 +370,7 @@ fn close_during_a_modal_command_is_cancelled_then_replayed_when_the_command_retu
     finish(ui);
 }
 
-// BACKLOG G1: a command refused because the view model is busy leaves a visible state (counter + log) instead of vanishing.
+// a command refused because the view model is busy leaves a visible state (counter + log) instead of vanishing.
 #[test]
 #[ignore = "native: needs desktop"]
 fn update_view_model_during_a_modal_command_is_counted_not_a_panic() {
@@ -398,7 +396,7 @@ fn update_view_model_during_a_modal_command_is_counted_not_a_panic() {
     finish(ui);
 }
 
-// T1 (re-entrancy) through the real window: a feature applies an empty set from its hook.
+// Re-entrancy through the real window: a feature applies an empty set from its hook.
 #[test]
 #[ignore = "native: needs desktop"]
 fn apply_changes_on_the_window_reentered_by_a_feature_does_not_recurse() {
@@ -449,7 +447,7 @@ fn title_follows_the_view_model_and_carries_the_instance_label() {
     finish(ui);
 }
 
-// D-W8B4M-6: the inbox wake of the view model reaches the window; two wakes while one is queued give one pump.
+// the inbox wake of the view model reaches the window; two wakes while one is queued give one pump.
 #[test]
 #[ignore = "native: needs desktop"]
 fn view_model_wake_coalesces_and_drops_when_no_window() {
@@ -559,7 +557,7 @@ fn close_while_a_file_action_holds_the_gate_keeps_the_window_until_the_action_is
         assert!(b.window.view_model().borrow().is_file_action_in_progress());
         TURN.with(|cell| *cell.borrow_mut() = turn.borrow_mut().take());
         b.shell.close(); // WM_CLOSE equivalent: Closing is raised, the handler cancels
-        // UI finding 40: the deferred close is visible in the status line (it was silent before).
+        // the deferred close is visible in the status line (it was silent before).
         assert!(
             !b.window.view_model().borrow().status_text().is_empty(),
             "a deferred close tells the user an operation is still running"
@@ -663,7 +661,7 @@ fn dpi_change_with_the_same_dip_size_still_updates_the_viewer_scale_and_decode_b
     finish(ui);
 }
 
-// T7 and the C# `_disposed` rule: dispose twice, drop after dispose.
+// The C# `_disposed` rule: dispose twice, drop after dispose.
 #[test]
 #[ignore = "native: needs desktop"]
 fn dispose_is_idempotent_and_unsubscribes_everything() {
@@ -768,7 +766,7 @@ fn closed_stops_the_cloak_and_closes_the_session_and_stops_the_preload() {
     finish(ui);
 }
 
-// C#: SavePlacement runs in Closing BEFORE the renderer is released (the R7-10 geometry of F11 is 13k)
+// C#: SavePlacement runs in Closing BEFORE the renderer is released
 #[test]
 #[ignore = "native: needs desktop"]
 fn closing_saves_the_placement_through_the_port_before_the_renderer_is_released() {
@@ -814,7 +812,7 @@ fn activate_on_a_destroyed_window_is_an_error() {
     finish(ui);
 }
 
-// T5: handlers subscribed after the window's own run after it (Closing), and the core's Closed runs before a later one.
+// handlers subscribed after the window's own run after it (Closing), and the core's Closed runs before a later one.
 #[test]
 #[ignore = "native: needs desktop"]
 fn closing_handlers_run_in_subscription_order() {
@@ -869,14 +867,13 @@ fn bare_window_cycle() {
 }
 
 fn end_fixture_window() {
-    // The fixture's timer clock owns a kernel handle: dispose it like the 13f leak test does.
+    // The fixture's timer clock owns a kernel handle: dispose it.
     shell_window_fixture::clock().dispose();
     shell_window_fixture::dispose_window();
 }
 
 // Twin of the window half of `Startup_ShutdownIsClean_NoWindowDispatcherOrGuiObjectLeak`: 20 build/close cycles keep the GUI and handle counts bounded.
-// The kernel handle count is compared with 20 cycles of a BARE shell window (the 13e/13f window and clock cost one handle per cycle on their own, which is
-// not this unit's): the main window must add nothing on top. The process handle count is noisy (runs differed by up to 7 over 20 cycles), so the bound is
+// The kernel handle count is compared with 20 cycles of a BARE shell window (its window and clock cost one handle per cycle on their own): the main window must add nothing on top. The process handle count is noisy (runs differed by up to 7 over 20 cycles), so the bound is
 // loose: it catches a leak of a handle or more per cycle only when it comes ON TOP of the bare window's; the strict checks are the USER and GDI counts.
 #[test]
 #[ignore = "native: needs desktop"]

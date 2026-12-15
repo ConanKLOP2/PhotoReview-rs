@@ -1,4 +1,4 @@
-//! W10-H2 only: bounded local socket server; no Internet, global proxy or trust changes.
+//! Bounded local socket server; no Internet, global proxy or trust changes.
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::{

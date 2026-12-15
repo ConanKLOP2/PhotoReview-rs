@@ -1,7 +1,6 @@
-//! Unit W8-11e tests: key capture, Settings scrolling, start-up calls and the Shell COM interop
+//! Tests of key capture, Settings scrolling, start-up calls and the Shell COM interop
 //! (`pr_platform_win::win32::{key_capture, settings_native, startup, shell_native}`).
-//! Pure tests: constants and enums against the `win32-constants` golden (written by W8-11a), the Shell GUIDs against the `windows` IIDs, the shape of the
-//! drop target vtable (a `#[implement(IDropTarget)]` recorder called through the interface), the documented signatures.
+//! Pure tests: constants and enums against the `win32-constants` golden, the Shell GUIDs against the `windows` IIDs, the drop target vtable shape, the documented signatures.
 //! Native tests (`#[ignore = "native: needs desktop"]`): each COM test runs on its own STA thread (`run_sta`, bounded by 60 s like the C# `RunSta`); no
 //! dialog is ever shown, no test enters a message loop. Port of `ShellComInteropGraphicsTests` (category `Native`); the C# has no test for
 //! `KeyCaptureNative`, `SettingsDialogNative` or `StartupAdditions`, so those native tests are new (`// new:`).
@@ -113,7 +112,7 @@ fn golden_shell_constants_equal_the_csharp_constants() {
         2,
         &[row!(Get, shell::DATADIR_GET), row!(Set, shell::DATADIR_SET)],
     );
-    // Trap T1: both HRESULTs have the high bit set, so they are negative as `i32` (the C# `unchecked((int)0x80040064)`).
+    // both HRESULTs have the high bit set, so they are negative as `i32` (the C# `unchecked((int)0x80040064)`).
     assert_class(
         "OleErrors",
         2,
@@ -129,7 +128,7 @@ fn golden_shell_constants_equal_the_csharp_constants() {
         shell::HRESULT_ERROR_CANCELLED,
         windows::Win32::Foundation::ERROR_CANCELLED.to_hresult().0
     );
-    // `User32.DpiAwarenessContextPerMonitorAwareV2` is the one `User32` constant of this unit (the other eight belong to 11b).
+    // `User32.DpiAwarenessContextPerMonitorAwareV2` is the one `User32` constant of this unit (the others are in win32_api.rs).
     let user32 = golden_class("User32");
     let case = user32
         .iter()
@@ -167,7 +166,7 @@ fn assert_enum(name: &str, expected_count: usize, table: &[(&str, i64)]) {
 
 #[test]
 fn shell_enums_equal_the_windows_rs_values() {
-    // Trap T5: compare through the typed windows-rs constants; `SIGDN` is an `i32` and `DROPEFFECT` a `u32`, the golden has the unsigned value.
+    // compare through the typed windows-rs constants; `SIGDN` is an `i32` and `DROPEFFECT` a `u32`, the golden has the unsigned value.
     assert_enum(
         "Tymed",
         5,
@@ -618,7 +617,7 @@ fn file_open_dialog_configure_and_read_back_without_showing() {
         let dialog = shell::create_file_open_dialog().expect("create_file_open_dialog");
         let folder = shell::create_item_from_path(&windows).expect("folder item");
 
-        // The file-type filter comes BEFORE the switch to folder-picking mode (afterwards `E_UNEXPECTED`); the strings stay alive until the dialog is dropped (trap T3).
+        // The file-type filter comes BEFORE the switch to folder-picking mode (afterwards `E_UNEXPECTED`); the strings stay alive until the dialog is dropped.
         let name = to_utf16z("Ảnh JPEG");
         let spec = to_utf16z("*.jpg;*.jpeg");
         let filter = COMDLG_FILTERSPEC {
@@ -789,7 +788,7 @@ fn release_stg_medium_frees_the_hglobal_of_a_get_data_result() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn take_co_task_string_null_is_none_and_frees_the_allocation() {
-    // new: ShellNative.TakeCoTaskString; trap T2: null is `None`, an empty string is `Some("")`. The test cannot observe the free; it checks the text and
+    // new: ShellNative.TakeCoTaskString; null is `None`, an empty string is `Some("")`. The test cannot observe the free; it checks the text and
     // takes each allocation exactly once.
     // SAFETY: null is allowed.
     assert_eq!(unsafe { shell::take_co_task_string(std::ptr::null_mut()) }, None);
@@ -950,7 +949,7 @@ fn set_parent_moves_a_child_and_returns_the_previous_parent() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn get_key_state_of_an_unpressed_key_has_no_high_bit() {
-    // new: SettingsDialogNative.GetKeyState (high bit negative = pressed). Trap T7: VK_OEM_CLEAR (0xFE) is a key nobody presses.
+    // new: SettingsDialogNative.GetKeyState (high bit negative = pressed). VK_OEM_CLEAR (0xFE) is a key nobody presses.
     assert!(sn::get_key_state(0xFE) >= 0);
 }
 

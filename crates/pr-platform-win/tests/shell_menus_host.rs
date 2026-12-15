@@ -1,4 +1,4 @@
-//! Tests of W8-14f `shell_menus::popup_host` (C# `NativePopupMenuHostTests`, `NativeContextMenuHostTests`, the two popup-capture tests of
+//! Tests of `shell_menus::popup_host` (C# `NativePopupMenuHostTests`, `NativeContextMenuHostTests`, the two popup-capture tests of
 //! `ShellMenuRenderingTests`, baseline `d92d6aae`).
 //!
 //! Pure: `command_ids`, `to_screen_pixels`, "no items / no owner makes no OS call". Native (`#[ignore = "native: needs desktop"]`): the host on a hidden

@@ -1,12 +1,6 @@
-//! P6 mutation evidence for `wic/cache_image.rs`: the survivors of the first full run (no production change).
-//!
-//! * `cache_image.rs:293:14` (`bytes > MAX` -> `>=` in `plan_decode`) and `:466:28` (`byte_count > u32::MAX` -> `>=` in
-//!   `validate_pixels`): the two operands can never be equal. The left side is `4 * w * h` (a literal factor 4, also
-//!   modulo 2^64), the right side is odd. The tests execute that argument over every residue class of `w` and `h`
-//!   modulo 4 and pin its premises on the real code.
-//! * `cache_image.rs:679:13` / `:680:13` (delete `dwType` / `vt` of the `PROPBAG2` in `write_image_quality`): the real
-//!   WIC JPEG encoder reads the option by NAME and takes the type from the VARIANT. The test re-implements the encode with
-//!   the four field variants and compares the bytes for EVERY quality 1..=100 and several pixel-content classes.
+//! Proofs for `wic/cache_image.rs`: `bytes > MAX` (`plan_decode`) and `byte_count > u32::MAX` (`validate_pixels`) never compare equal (a multiple of 4 vs an odd limit), checked over every
+//! residue class of `w`, `h` modulo 4; and `write_image_quality` bytes are compared across the four `PROPBAG2` field variants for every quality 1..=100
+//! (the WIC JPEG encoder reads the option by NAME and takes the type from the VARIANT).
 #![cfg(windows)]
 
 use std::io::Cursor;

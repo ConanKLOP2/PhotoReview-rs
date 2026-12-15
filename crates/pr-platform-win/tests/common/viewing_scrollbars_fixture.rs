@@ -1,7 +1,5 @@
-//! Fixture of the scroll-bar tests (W8-16f; 16g extends it): port of the C# `ScrollBarRig` (`ScrollBarTestSupport.cs`) without `ShellInput` and without the
-//! draw recorder (both belong to later units). A fake window that keeps the message-handler chain (the shared `FakeWindow` ignores
-//! `add_message_handler`), a real `ViewportController` over a fake render poster and a fake frame clock, a real `ViewerState`, the real
-//! `ShellScrollBars`. UI-thread fakes, no sleeps.
+//! Fixture of the scroll-bar tests: port of the C# `ScrollBarRig` (`ScrollBarTestSupport.cs`) without `ShellInput` and the draw recorder. A fake window that keeps the message-handler chain
+//! (the shared `FakeWindow` ignores `add_message_handler`), a real `ViewportController` over a fake render poster and frame clock, a real `ViewerState`, the real `ShellScrollBars`. UI-thread fakes, no sleeps.
 #![allow(dead_code)] // shared by the test crates of 16f and 16g
 
 use std::cell::{Cell, RefCell};
@@ -29,9 +27,9 @@ use super::viewing_fakes::{FakeHostClock, FakeRenderPoster, FakeWindow};
 pub struct ScrollWindow {
     pub inner: Rc<FakeWindow>,
     handlers: RefCell<Vec<Rc<dyn WindowMessageHandler>>>,
-    /// 16g: replaces the window handle the bars see (`Some(0)` = no handle yet, C# `Hwnd == 0`).
+    /// Replaces the window handle the bars see (`Some(0)` = no handle yet, C# `Hwnd == 0`).
     pub hwnd_override: Cell<Option<Hwnd>>,
-    /// 16g: runs inside `capture_pointer` after the fake captured (a window whose capture re-dispatches `WM_CAPTURECHANGED`, contract T2).
+    /// Runs inside `capture_pointer` after the fake captured (a window whose capture re-dispatches `WM_CAPTURECHANGED`, contract T2).
     pub on_capture: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
@@ -45,7 +43,7 @@ impl ScrollWindow {
         })
     }
 
-    /// 16g: forgets every registered handler (the bars then have no owner but the test).
+    /// Forgets every registered handler (the bars then have no owner but the test).
     pub fn clear_handlers(&self) {
         self.handlers.borrow_mut().clear();
     }
@@ -333,7 +331,7 @@ impl ScrollBarRig {
     }
 }
 
-// ---- 16g additions (mouse helpers, the fill recorder) ----
+// ---- (mouse helpers, the fill recorder) ----
 
 /// C# `FillRecorder` (`ScrollBarTestSupport.cs`): `Rects` / `Rounded` / `Clips` / `ClipDepth`; `pop_failures` makes `pop_clip` return an error.
 #[derive(Default)]

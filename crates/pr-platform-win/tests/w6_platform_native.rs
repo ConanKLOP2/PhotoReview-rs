@@ -1,4 +1,4 @@
-//! Native evidence for P-04 (named-mutex ownership) and P-05 (named-pipe forwarding), run by hand on a desktop:
+//! Native tests for named-mutex ownership and named-pipe forwarding, run by hand on a desktop:
 //! `cargo test -p pr-platform-win --locked --test w6_platform_native -- --include-ignored --test-threads=1`.
 //! Names carry a unique prefix, so nothing here can collide with a running PhotoReviewRs; no Recycle Bin is touched.
 
@@ -110,8 +110,7 @@ fn send(client: &dyn InstanceForwardClient, paths: &[String]) -> ForwardOutcome 
         .expect("send returns an outcome")
 }
 
-// P-11 native evidence and killers for the FFI-struct survivors of the vblank_driver mutation run
-// (`delete field size from struct DwmTimingInfo / MonitorInfoExW`, `delete field hdc from struct OpenAdapterFromHdc`):
+// Native evidence for the FFI structs of the vblank_driver:
 // on a desktop with a WDDM adapter the real chain must produce a positive grid and an adapter, and any wrong
 // struct size or missing HDC makes the corresponding system call fail. C# twin: DisplayClockTests
 // (DwmTiming_Static_ReturnsNullOrAPositiveGrid) plus the D3DKMT open path of WindowsDisplayClock.

@@ -1,21 +1,9 @@
-//! Tests of W4-11a: `pr_platform_win::wic::interop` (C# `WicInterop.cs` at d92d6aae, plus the factory and
-//! HRESULT-to-exception rules it hosts).
-//!
-//! Ported C# tests (`tests/PhotoReview.Imaging.Tests/Decoding/`), each with `// C#: <Class>.<Method>`:
-//! - `ManagedIStreamTests` (7 methods; most run both through the safe methods and through the COM vtable, see the `_via_vtable`
-//!   twins; `Clone`/`CopyTo` have no safe Rust method, so they are vtable-only);
-//! - `DecodingHelpersMutationTests` write side (3 methods);
-//! - `WicInteropVtableTests` (1 method);
-//! - `WicGeneratedComTests` (7 methods);
-//! - `WicDirectFactoryFailureTests` (5 methods, `ThrowIfFactoryFailed` is `check_factory_result` here).
-//!
+//! Port of the C# tests of `pr_platform_win::wic::interop` (`WicInterop.cs`, plus the factory and HRESULT-to-exception rules it hosts), each with `// C#: <Class>.<Method>`:
+//! `ManagedIStreamTests` (also through the COM vtable, the `_via_vtable` twins; `Clone`/`CopyTo` are vtable-only), `DecodingHelpersMutationTests` write side,
+//! `WicInteropVtableTests`, `WicGeneratedComTests`, `WicDirectFactoryFailureTests` (`ThrowIfFactoryFailed` is `check_factory_result`).
 //! Golden-driven tests: `wic-interop-constants`, `wic-hresult-exception`, `wic-managed-istream`.
-//!
-//! Skips (documented, not ported): `WicGeneratedComTests.EnumerateDecoders_*` and `CollectDecoders_*` (W4-11b),
-//! `ReadColorContexts_*` (W4-11c), `WicLifetimeBalanceTests` and `WicDirectDecoderPixelParityTests` (their units).
-//! The `preserve_sig` flag of the `wic-interop-constants` golden is not checked: a Rust method returns
-//! `windows_core::Result`, nothing to port (interop notes, item 10). `Commit`/`Stat` flag values are passed as 0/1 only.
-//!
+//! Not ported: `WicGeneratedComTests.EnumerateDecoders_*`, `CollectDecoders_*`, `ReadColorContexts_*`, `WicLifetimeBalanceTests`, `WicDirectDecoderPixelParityTests`.
+//! The `preserve_sig` flag of the `wic-interop-constants` golden is not checked: a Rust method returns `windows_core::Result`.
 //! Tests that create real WIC or COM objects are `#[ignore = "native: needs WIC"]` or `"native: needs COM"`.
 
 #![cfg(windows)]
@@ -56,9 +44,7 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Ole::CreateErrorInfo;
 use windows_core::{BSTR, GUID, HRESULT, Interface};
 
-// ---------------------------------------------------------------------------------------------------------------
 // Shared helpers
-// ---------------------------------------------------------------------------------------------------------------
 
 const DATA: [u8; 8] = [10, 11, 12, 13, 14, 15, 16, 17];
 const SENTINEL_U32: u32 = 0xCDCD_CDCD;
@@ -205,9 +191,7 @@ impl Drop for StaleErrorInfo {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // ManagedIStreamTests (C#: ManagedIStreamTests.*): safe methods, then the same through the COM vtable
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: ManagedIStreamTests.Read_ReportsBytesReadThroughPointer_IncludingShortReadAtEof
 #[test]
@@ -379,9 +363,7 @@ fn clone_and_copy_to_not_supported() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // DecodingHelpersMutationTests: ManagedIStream write side (C#: DecodingHelpersMutationTests.*)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: DecodingHelpersMutationTests.ManagedIStream_Write_WritesAndReportsTheCountThroughThePointer
 #[test]
@@ -429,9 +411,7 @@ fn managed_istream_set_size_commit_and_no_ops_behave_like_a_stream() {
     assert_eq!(take_bytes(&com), vec![0u8; 7]);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // WicInteropVtableTests (C#: WicInteropVtableTests.IWICBitmapSourceTransform_MethodOrder_MatchesWincodecHeader)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: WicInteropVtableTests.IWICBitmapSourceTransform_MethodOrder_MatchesWincodecHeader
 #[test]
@@ -449,9 +429,7 @@ fn iwic_bitmap_source_transform_method_order_matches_wincodec_header() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // WicGeneratedComTests (C#: WicGeneratedComTests.*)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: WicGeneratedComTests.Release_DropsTheWrappersReferenceImmediately
 #[test]
@@ -640,9 +618,7 @@ fn stat_stg_native_matches_the_native_layout() {
     assert_eq!(offset_of!(STATSTG, grfStateBits), 72);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // WicDirectFactoryFailureTests (C#: ...; ThrowIfFactoryFailed is check_factory_result here)
-// ---------------------------------------------------------------------------------------------------------------
 
 // C#: WicDirectFactoryFailureTests.ThrowIfFactoryFailed_FailureHresultWithNoFactory_ThrowsComExceptionWithThatHresult
 #[test]
@@ -698,9 +674,7 @@ fn check_factory_result_stale_error_info_on_thread_is_ignored() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // New Rust tests (no C# twin)
-// ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn com_adopt_maps_code_zero_error_to_e_fail() {
@@ -929,9 +903,7 @@ fn create_factory_succeeds_on_a_fresh_bare_thread_and_counts_its_reference() {
     .expect("thread");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Golden-driven tests
-// ---------------------------------------------------------------------------------------------------------------
 
 /// The `windows` crate enum constant of a C# enum member, `None` when the member has no Rust mapping.
 fn wic_enum_value(enum_name: &str, member: &str) -> Option<i64> {
@@ -1368,7 +1340,7 @@ fn golden_wic_hresult_exception_maps_every_hresult() {
                 continue;
             }
             let Some(kind) = kind else { continue };
-            // Exception HResult and the type of a bare WicError::Com with the same code agree (INV-12 input).
+            // Exception HResult and the type of a bare WicError::Com with the same code agree.
             let via_error = WicError::Com { hresult }.exception_kind();
             if via_error != kind {
                 failures.push(format!(
@@ -1635,13 +1607,10 @@ fn golden_wic_managed_istream_scripts_match_the_csharp_managed_stream() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Repair round 1 (verifier findings): .NET sweep of the HRESULT table, FileStream semantics of the `File`
-// backend, and tests that kill the surviving mutants of the write path.
-// ---------------------------------------------------------------------------------------------------------------
+// .NET sweep of the HRESULT table, FileStream semantics of the `File` backend, and write-path boundaries.
 
 /// Every HRESULT in 20 facilities x 65 536 codes for which .NET 10 `Marshal.GetExceptionForHR(hr, -1)` creates a
-/// type other than `COMException` (oracle sweep run by the W4-11a verifier; every other code is a COMException).
+/// type other than `COMException` (oracle sweep; every other code is a COMException).
 const DOTNET_SPECIFIC_EXCEPTION_TYPES: &str = "
 8000000F System.TypeLoadException
 80000013 System.ObjectDisposedException
@@ -1789,7 +1758,7 @@ const DOTNET_SPECIFIC_EXCEPTION_TYPES: &str = "
 80131622 System.ObjectDisposedException
 ";
 
-/// Facility prefixes the oracle swept in full (`hr = base | low16`); round 2 adds FACILITY_INTERNET (0x800C, the
+/// Facility prefixes the oracle swept in full (`hr = base | low16`); also FACILITY_INTERNET (0x800C, the
 /// INET_E_* codes .NET maps to FileNotFoundException).
 const SWEPT_FACILITIES: [u32; 20] = [
     0x800C_0000,
@@ -2295,10 +2264,7 @@ fn stream_fault_display_and_source() {
     assert_eq!(faults[7].hresult(), COR_E_ARGUMENTOUTOFRANGE);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Repair round 2 (verifier findings): .NET `MemoryStream` int.MaxValue limits, `FileStream.SetLength` too big,
-// INET_E_* -> FileNotFoundException (table above). Expected values from the .NET 10 oracle.
-// ---------------------------------------------------------------------------------------------------------------
+// .NET `MemoryStream` int.MaxValue limits, `FileStream.SetLength` too big, INET_E_* -> FileNotFoundException. Expected values from the .NET 10 oracle.
 
 const FOUR: [u8; 4] = [1, 2, 3, 4];
 
@@ -2485,12 +2451,8 @@ fn inet_codes_are_file_not_found() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Repair round 3 (verdict FAIL, docs/PARITY.md "Wave 4 open verdicts"): a growable `MemoryStream` cannot grow its
-// buffer past .NET `Array.MaxLength` (0x7FFFFFC7): `EnsureCapacity` -> `new byte[n]` throws
-// `OutOfMemoryException` (E_OUTOFMEMORY 0x8007000E) for any length in 0x7FFFFFC8..=int.MaxValue, nothing changed.
+// A growable `MemoryStream` cannot grow past .NET `Array.MaxLength` (0x7FFFFFC7): `EnsureCapacity` throws OutOfMemoryException (E_OUTOFMEMORY 0x8007000E) for lengths 0x7FFFFFC8..=int.MaxValue, nothing changed.
 // Expected values from the .NET 10 oracle (`new MemoryStream()`, `SetLength` / `Position` + `Write`).
-// ---------------------------------------------------------------------------------------------------------------
 
 const E_OUTOFMEMORY: i32 = 0x8007_000E_u32 as i32;
 

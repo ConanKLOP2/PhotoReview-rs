@@ -1,5 +1,5 @@
-//! P-320: a nested `EN_CHANGE` raised by a page's own `set_text` while `load_all` runs must neither re-enter the page (`BorrowMutError`) nor run `refresh` twice.
-//! Host branch under test: `SettingsContent::handle_command` (`view.loading` -> `true`, a borrowed page -> `true`, D-W8B5-805).
+//! A nested `EN_CHANGE` raised by a page's own `set_text` while `load_all` runs must neither re-enter the page (`BorrowMutError`) nor run `refresh` twice.
+//! Host branch under test: `SettingsContent::handle_command` (`view.loading` -> `true`, a borrowed page -> `true`).
 #[path = "common/dialogs_dialog_fixture.rs"]
 mod desktop;
 #[path = "common/settings_dialog_fixture.rs"]

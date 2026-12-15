@@ -1,7 +1,6 @@
 #![cfg(windows)]
-//! W10-H2/H3 wire level: the real `UpdateChecker` over the real `WinHttpTransport`, routed to a bounded
-//! loopback server. Pins the HTTP status -> `UpdateFailure` mapping end to end (DV-22: a repository without a
-//! release answers 404 and must be a failure, never an update). No Internet, no proxy/TLS/trust changes.
+//! Wire level: the real `UpdateChecker` over the real `WinHttpTransport`, routed to a bounded loopback server. Pins the HTTP status -> `UpdateFailure`
+//! mapping end to end (a repository without a release answers 404 and must be a failure, never an update). No Internet, no proxy/TLS/trust changes.
 #[allow(dead_code)] // the shared fixture also exposes request capture used by other binaries
 #[path = "common/http_loopback_fixture.rs"]
 mod http_loopback_fixture;
@@ -48,7 +47,7 @@ fn failure_of(head: &str, body: &str) -> UpdateFailure {
 
 #[test]
 fn not_found_404_over_the_wire_is_bad_response_not_an_update() {
-    // DV-22 / P-61: a repository with no release answers 404 on releases/latest.
+    // A repository with no release answers 404 on releases/latest.
     assert_eq!(
         failure_of("404 Not Found", r#"{"message":"Not Found"}"#),
         UpdateFailure::BadResponse

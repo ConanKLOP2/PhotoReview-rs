@@ -1,4 +1,4 @@
-//! W9-E8 source-derived routing tests, C# Win32SecondaryWindowPort.cs at7eaee2a2.
+//! Source-derived routing tests, C# Win32SecondaryWindowPort.cs at7eaee2a2.
 #[path = "common/dialogs_dialog_fixture.rs"]
 mod native;
 use pr_core::{

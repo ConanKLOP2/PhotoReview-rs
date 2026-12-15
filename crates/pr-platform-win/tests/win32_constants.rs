@@ -1,6 +1,6 @@
-//! Unit W8-11a tests: Win32 constants, struct layouts, handle and error types (`pr_platform_win::win32::{messages, structs}`).
+//! Tests of Win32 constants, struct layouts, handle and error types (`pr_platform_win::win32::{messages, structs}`).
 //! Ports `InteropSignatureTests` (HotPath part, 11 layout methods) and compares against `tests/golden/win32-constants.json`
-//! (oracle command `win32-constants`; class `WindowMessages` and the 16 `layout` cases; 11b..11e assert their own classes).
+//! (oracle command `win32-constants`; class `WindowMessages` and the 16 `layout` cases; the other classes are asserted in sibling files).
 //! Pure tests: the only OS call is `SetLastError`/`GetLastError` on the test thread.
 
 use core::mem::{offset_of, size_of};
@@ -301,7 +301,7 @@ fn golden_window_messages_equal_the_csharp_constants() {
         let got = table.iter().find(|(n, _)| *n == name).map(|(_, v)| *v);
         assert_eq!(got, Some(want), "WindowMessages.{name}");
     }
-    // Trap T1: WS_POPUP is only representable as u32.
+    // WS_POPUP is only representable as u32.
     assert_eq!(WS_POPUP as i64, 2_147_483_648);
     assert_eq!(WAIT_FAILED, 0xFFFF_FFFF);
     assert_eq!(INFINITE, 0xFFFF_FFFF);

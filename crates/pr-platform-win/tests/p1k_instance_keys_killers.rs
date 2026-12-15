@@ -1,5 +1,4 @@
-//! Killers for the pr-platform-win P1 mutation survivors in `instance_keys.rs`
-//! (see `PLATFORM-P1-MUT-2026-11-19`). Real token reads; no desktop needed.
+//! Tests for `instance_keys.rs`: real token reads; no desktop needed.
 #[path = "../src/instance_keys.rs"]
 mod instance_keys;
 
@@ -14,8 +13,7 @@ fn handle_count() -> u32 {
 
 #[test]
 fn user_sid_reader_returns_a_real_sid() {
-    // Kills read_user_sid -> String::new()/"xyzzy"?, `+=` -> `*=` (length never grows), and the
-    // size/err guards turned into the "nosid" path.
+    // `read_user_sid` returns the real SID string (it grows with every sub authority); the size/err guards do not fall to the "nosid" path.
     let sid = instance_keys::read_user_sid_for_tests();
     assert!(sid.starts_with("S-1-5-"), "unexpected SID {sid:?}");
     assert!(sid.len() > "S-1-5-18".len() - 1);
@@ -25,7 +23,7 @@ fn user_sid_reader_returns_a_real_sid() {
 
 #[test]
 fn user_sid_reader_closes_its_token_handle() {
-    // Kills `impl Drop for Token::drop -> ()`: every uncached read would leak one process-token handle.
+    // `Token::drop` closes the handle; otherwise every uncached read would leak one process-token handle.
     let _warm = instance_keys::read_user_sid_for_tests();
     let before = handle_count();
     for _ in 0..400 {

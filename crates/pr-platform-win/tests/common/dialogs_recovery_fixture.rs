@@ -1,4 +1,4 @@
-//! Shared test collaborators for W8-18t/u/v. Native safety checks use injected services and TempRoot.
+//! Shared test collaborators for the recovery dialog tests. Native safety checks use injected services and TempRoot.
 #![allow(dead_code)] // Each recovery test binary uses a different subset of these collaborators.
 
 use pr_app::coordinators::zoom_detail::ThreadRunner;

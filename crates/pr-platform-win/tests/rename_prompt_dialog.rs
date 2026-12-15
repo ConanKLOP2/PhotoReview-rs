@@ -1,6 +1,6 @@
-//! W9-R11 (FEAT-RENAME, native part): the Win32 name box of "Rename..." / F2 on a REAL window (modal, STA thread, hidden behind a test-owned owner).
+//! The Win32 name box of "Rename..." / F2 on a REAL window (modal, STA thread, hidden behind a test-owned owner).
 //! Port of `tests/PhotoReview.Shell.Tests/Dialogs/Native/RenamePromptDialogTests.cs` at C# `7eaee2a2` (the pixel/menu theory `ContextMenu_RenameEntry_IsPaintedAndTakesARow`
-//! lives in `rename_shell_e2e.rs`, which owns a main window). Contract: `contracts/W9-R11.md`.
+//! lives in `rename_shell_e2e.rs`, which owns a main window).
 //!
 //! The real policy is wired through `RenamePromptPresenter`, so the tables below are the user's view of `RenameNamePolicy`. The user is simulated with `WM_COMMAND`,
 //! `SetWindowText` and `IsDialogMessage`; nothing moves the real cursor or takes the focus. Every test is `#[ignore = "native: ..."]` and owns its windows.

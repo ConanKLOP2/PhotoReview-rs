@@ -1,4 +1,4 @@
-//! Test rig of W8-15j (`MainWindowOverlay`, the Rust twin of `ShellMainWindow.Overlay.cs`): fakes of the window port, the view model, the poster, the
+//! Test rig (`MainWindowOverlay`, the Rust twin of `ShellMainWindow.Overlay.cs`): fakes of the window port, the view model, the poster, the
 //! wake, the frame clock, the OS seam, the tooltip control and the Tools menu host, and a `Rig` that attaches an overlay to them.
 //!
 //! The including test crate must declare `overlay_fakes` (`FakeTextRenderer`, `RecordingDrawContext`) next to this module. Nothing here sleeps or

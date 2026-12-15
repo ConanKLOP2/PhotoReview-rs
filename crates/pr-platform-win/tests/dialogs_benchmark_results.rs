@@ -24,7 +24,7 @@ fn row_color_key_table() {
     assert_eq!(row_color_key(true, true, 1), "Dark.SuccessBackground");
 }
 
-// C#: BenchmarkDialog golden cases from W8-18s oracle.
+// C#: BenchmarkDialog golden cases from the oracle.
 #[test]
 fn every_benchmark_results_case_matches_the_csharp_golden() {
     let _language = fixture::LanguageGuard::english();

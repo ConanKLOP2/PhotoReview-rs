@@ -1,5 +1,5 @@
 #![cfg(windows)]
-//! Tests of `render::keep_alive` (unit W8-12h, test kinds F + N). C# twins: `GpuKeepAliveTests` (14 tests, fake work and fake clock) and
+//! Tests of `render::keep_alive`. C# twins: `GpuKeepAliveTests` (14 tests, fake work and fake clock) and
 //! `DeviceKeepAliveNativeTests` (baseline `d92d6aae`). No sleep polling: the fakes publish events through `std::sync::mpsc` and the tests
 //! wait with `recv_timeout(60 s)` (a hang bound, not a speed budget); "parked on the event" is observed with `wait_blocked`, "disabled"
 //! with `wait_disabled`, "work dropped" through a `Condvar` the fake signals in `Drop`.
@@ -223,7 +223,7 @@ fn monotonic_ticks_never_decreases() {
 
 #[test]
 fn monotonic_ticks_advances_with_real_time_in_nanoseconds() {
-    // Kills `monotonic_ticks -> 0 / 1`: a clock that is a constant never advances. Busy-wait (no sleep) until 2 ms of the real
+    // a clock that is a constant never advances. Busy-wait (no sleep) until 2 ms of the real
     // monotonic clock passed; the tick delta must then be at least 2 ms in nanoseconds (the unit is TICKS_PER_SECOND).
     let first = monotonic_ticks();
     let wall = Instant::now();
@@ -390,7 +390,7 @@ fn after_the_deadline_the_thread_sleeps_instead_of_spinning() {
     assert_eq!(keep_alive.idle_waits(), 2);
     assert!(keep_alive.is_blocked());
     let touches = harness.touches();
-    // A stale activation: one wake-up, no touch (T1).
+    // A stale activation: one wake-up, no touch.
     keep_alive.activate(1500);
     assert!(keep_alive.wait_blocked(3, HANG));
     assert_eq!(keep_alive.idle_waits(), 3);
@@ -505,7 +505,6 @@ fn dispose_before_any_activation_does_nothing() {
 // New
 // ---------------------------------------------------------------------------------------------------------------------
 
-// T5, T6
 #[test]
 fn dispose_returns_within_the_join_bound_even_if_the_work_blocks() {
     let (release_tx, release_rx) = mpsc::channel::<()>();
@@ -530,7 +529,6 @@ fn dispose_returns_within_the_join_bound_even_if_the_work_blocks() {
     assert!(harness.wait_dropped());
 }
 
-// T6
 #[test]
 fn a_panicking_work_disables_instead_of_unwinding() {
     let harness = Harness::new();
@@ -600,7 +598,7 @@ fn open_hardware_work_is_none_without_a_real_gpu_otherwise_a_runnable_device() {
     }
 }
 
-// Mutation killer: `<Rc<DeviceResources> as KeepAliveDevice>::is_warp` must report the real adapter kind.
+// `<Rc<DeviceResources> as KeepAliveDevice>::is_warp` must report the real adapter kind.
 #[test]
 #[ignore = "native: needs the OS graphics stack"]
 fn rc_device_resources_is_warp_follows_the_adapter() {
@@ -609,9 +607,9 @@ fn rc_device_resources_is_warp_follows_the_adapter() {
     assert!(KeepAliveDevice::is_warp(&warp));
     let preferred =
         pr_platform_win::render::device::DeviceResources::create_offscreen(16, 16, 1.0, false).expect("device");
-    // On a machine with a hardware GPU this is false (kills the `-> true` mutant); on WARP-only machines it is true either way.
+    // On a machine with a hardware GPU this is false; on WARP-only machines it is true either way.
     assert_eq!(KeepAliveDevice::is_warp(&preferred), preferred.is_warp());
-    // `open_offscreen_hardware_work` is `None` exactly when that adapter is WARP (kills `-> Ok(None)` on a hardware GPU).
+    // `open_offscreen_hardware_work` is `None` exactly when that adapter is WARP.
     let opened = open_offscreen_hardware_work().expect("factory ok");
     assert_eq!(opened.is_none(), preferred.is_warp());
 }

@@ -1,4 +1,4 @@
-//! Fixture of the W8-14g native tests: a hidden `STATIC` owner window and a memory bitmap canvas to paint into with the real GDI.
+//! Fixture of the native owner-draw tests: a hidden `STATIC` owner window and a memory bitmap canvas to paint into with the real GDI.
 #![allow(dead_code)] // each test crate that includes this file uses a different part
 
 use std::sync::{Mutex, MutexGuard};

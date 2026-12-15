@@ -1,4 +1,4 @@
-//! Tests of `pr_platform_win::gfx::{com, extras}` (unit W8-11f; the IID table test lives in `gfx/guids.rs`).
+//! Tests of `pr_platform_win::gfx::{com, extras}` (the IID table test lives in `gfx/guids.rs`).
 //! C# twins: `D2DSmokeTests.ComInterop_Release_ReturnsEveryWrapperReferenceImmediately`,
 //! `DWriteTextRendererTests.LongText_WithEllipsis_FitsMaxWidthAndIsMarkedTrimmed` (helper level).
 #![cfg(windows)]

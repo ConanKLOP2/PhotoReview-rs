@@ -65,7 +65,7 @@ fn rect_in_parent(control: Hwnd) -> (i32, i32, i32, i32) {
     (p.x, p.y, r.right - r.left, r.bottom - r.top)
 }
 
-// surface.rs:61:9 static_text_color -> 0 / -> 1: a note gets the muted colour, an undeclared id the text colour (both are neither 0 nor 1).
+// static_text_color: a note gets the muted colour, an undeclared id the text colour (both are neither 0 nor 1).
 #[test]
 #[ignore = "native: needs desktop"]
 fn static_text_color_returns_the_declared_kind_colour() {
@@ -112,14 +112,14 @@ fn static_text_color_returns_the_declared_kind_colour() {
     });
 }
 
-// surface.rs:85:9 Debug fmt -> Ok(Default::default()) writes nothing.
+// Debug fmt writes something.
 #[test]
 #[ignore = "native: needs desktop"]
 fn page_surface_debug_names_the_type() {
     modal(1, |_, s| assert_eq!(format!("{s:?}"), "PageSurface { .. }"));
 }
 
-// surface.rs:103:9 dx, 108:9 dy, 113:9 line_height, 118:9 field_height -> 0 / 1 / -1.
+// dx, dy, line_height, field_height are real metrics, not 0 / 1 / -1.
 #[test]
 #[ignore = "native: needs desktop"]
 fn metric_queries_forward_the_dialog_values() {
@@ -141,7 +141,7 @@ fn metric_queries_forward_the_dialog_values() {
     });
 }
 
-// surface.rs:123:9 text_of -> String::new() / "xyzzy".
+// text_of returns the real text.
 #[test]
 #[ignore = "native: needs desktop"]
 fn text_of_reads_the_live_control_text() {
@@ -155,7 +155,7 @@ fn text_of_reads_the_live_control_text() {
     });
 }
 
-// surface.rs:128:9 text_height, 133:9 text_width -> 0 / 1 / -1.
+// text_height and text_width are real measurements, not 0 / 1 / -1.
 #[test]
 #[ignore = "native: needs desktop"]
 fn text_measures_forward_the_dialog_measures() {
@@ -181,7 +181,7 @@ fn text_measures_forward_the_dialog_measures() {
     });
 }
 
-// surface.rs:138:9 is_hidden -> false (the `true` variant is already caught); also keeps place() from showing a hidden id.
+// is_hidden answers true for a hidden id; also keeps place() from showing a hidden id.
 #[test]
 #[ignore = "native: needs desktop"]
 fn is_hidden_follows_the_page_visibility_and_place_leaves_hidden_controls_hidden() {
@@ -200,7 +200,7 @@ fn is_hidden_follows_the_page_visibility_and_place_leaves_hidden_controls_hidden
     });
 }
 
-// surface.rs:144:9 combo_drop_height -> 0 / 1 / -1 and 145:18 `==` -> `!=` (absent id must give 0, a real combo its drop height).
+// combo_drop_height: an absent id gives 0, a real combo its drop height.
 #[test]
 #[ignore = "native: needs desktop"]
 fn combo_drop_height_uses_the_live_combo_count_and_item_height() {
@@ -223,7 +223,7 @@ fn combo_drop_height_uses_the_live_combo_count_and_item_height() {
     });
 }
 
-// surface.rs:163:9 place -> (), 164:20 `==` -> `!=`, 182:29 / 182:20 `|` -> `&` (SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW lost).
+// place moves and shows the window (SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW must all apply).
 #[test]
 #[ignore = "native: needs desktop"]
 fn place_moves_the_control_keeps_the_z_order_and_shows_it() {
@@ -263,8 +263,7 @@ fn place_moves_the_control_keeps_the_z_order_and_shows_it() {
     });
 }
 
-// surface.rs:194:9 hide -> (), 195:20 `==` -> `!=`, 199:105 `!=` -> `==`, 199:91 `&` -> `|`/`^`, 199:79 delete `-`, 200:19 `||` -> `&&`.
-// Equivalent, no test: 182:29 / 182:20 `|` -> `^` (disjoint bits) and 199:91 `&` -> `|` / `^` (hide() of an already hidden control is a no-op).
+// hide() hides a placed control and drops its cache entry. Equivalent, no test: `|` -> `^` on disjoint SWP bits and `&` -> `|` / `^` (hide() of an already hidden control is a no-op).
 #[test]
 #[ignore = "native: needs desktop"]
 fn hide_hides_placed_controls_and_never_placed_visible_controls() {

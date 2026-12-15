@@ -1,10 +1,7 @@
 #![cfg(windows)]
-//! Q8 (X-http-transport): WinHTTP certificate validation is NOT disabled. A local TLS server (a `powershell.exe`
-//! child started and killed by the test, in-memory self-signed certificate `CN=localhost`, no certificate store is
-//! touched, nothing is trusted) must make `WinHttpTransport::get` fail with a secure-connection error and never hand
-//! out a response. The positive half (a locally TRUSTED certificate: HTTPS to HTTP downgrade, TLS happy path) needs a
-//! root added to the Windows trust store, a security setting this test never changes: it stays an attended rig.
-//! C#: `HttpClient` default `SslOptions` validates the chain (no `ServerCertificateCustomValidationCallback`).
+//! WinHTTP certificate validation is NOT disabled: a local TLS server (a `powershell.exe` child started and killed by the test, in-memory self-signed
+//! certificate, no certificate store touched) must make `WinHttpTransport::get` fail with a secure-connection error and never hand out a response.
+//! The positive half needs a root added to the Windows trust store, which this test never changes. C#: `HttpClient` default `SslOptions` validates the chain.
 use pr_core::sync::CancelToken;
 use pr_core::updates::checker::{ACCEPT, HttpError, HttpRequest, HttpRequestError, HttpTransport, USER_AGENT};
 use pr_platform_win::http::WinHttpTransport;

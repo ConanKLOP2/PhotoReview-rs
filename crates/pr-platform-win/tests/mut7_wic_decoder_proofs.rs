@@ -1,13 +1,6 @@
-//! MUT7 (2026-11-06) rule B proofs for `wic/decoder.rs` mutants that no test can tell from the original, each run over the WHOLE set of inputs on which
-//! mutant and original differ. No WIC, no window station.
-//!
-//! * `674:61` `buffer_length < 0` -> `<= 0` in `ensure_output_fits`. The branch is reached only after `(0..GUARD_THRESHOLD_BYTES).contains(&buffer_length)`
-//!   returned `false`; `0` is in that range (the guard threshold is positive), so `buffer_length == 0`, the only value on which `< 0` and `<= 0` differ, never
-//!   reaches the condition. Run over that one input (and a memory source that panics when read).
-//! * `803:75` and `805:75` `FlipHorizontal.0 | Rotate270.0` / `FlipHorizontal.0 | Rotate90.0` -> `^`: `a | b == a ^ b` exactly when `a & b == 0`. Both
-//!   operands are constants, so the whole domain is the two pairs checked here.
-//! * `232:53` `orientation > 1` -> `>= 1`: the two differ only at `orientation == 1`, where `map_to_transform_options` is `Rotate0` (no rotator is created).
-//!   The whole divergence domain is the single value 1. (The all-`i32` version is `mut3_wic_decoder_proofs`, run with `MUT3_EXHAUSTIVE=1`.)
+//! Exhaustive proofs for `wic/decoder.rs` branches no input can tell apart, each run over the whole divergence domain; no WIC, no window station.
+//! `ensure_output_fits` `buffer_length < 0` (0 never reaches it); `FlipHorizontal.0 | Rotate270.0` and `| Rotate90.0` (disjoint constants, so `|` equals `^`);
+//! `orientation > 1` (differs only at 1, where the transform is `Rotate0`; the all-`i32` version is `mut3_wic_decoder_proofs`, run with `MUT3_EXHAUSTIVE=1`).
 
 use pr_imaging::memory_headroom::{GUARD_THRESHOLD_BYTES, MemoryInfo};
 use pr_platform_win::wic::decoder::{ensure_output_fits, map_to_transform_options};

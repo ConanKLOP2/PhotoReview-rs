@@ -66,7 +66,7 @@ fn text_keys(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Sorted by UTF-16 code units (T2: not `String` byte order).
+/// Sorted by UTF-16 code units (not `String` byte order).
 fn utf16_sorted(mut keys: Vec<String>) -> Vec<String> {
     keys.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
     keys
@@ -435,7 +435,7 @@ fn build_json_ends_with_one_newline_and_no_bom() {
 }
 
 #[test]
-// new: T1 and T11. The backup name appends `.bak` to the whole file name (`xx.todo.json.bak`, never `xx.todo.bak` or
+// new: and T11. The backup name appends `.bak` to the whole file name (`xx.todo.json.bak`, never `xx.todo.bak` or
 // `xx.bak`) and the next free name is `.bak2`, `.bak3`, ... (there is no `.bak1`). Checked through `export`, since
 // `free_backup_path` is `pub(crate)`.
 fn free_backup_path_appends_suffix_and_never_replaces_json() {

@@ -1,7 +1,6 @@
-//! Tests of `pr_platform_win::shell_viewing::viewport_controller` (W8-16h): the port of `PhotoReview.Shell.Win32/Viewing/ViewportController.cs`
-//! (baseline `d92d6aae`). Ported from `tests/PhotoReview.Shell.Tests/Viewport/ViewportControllerTests.cs` (23 of the 24 tests; `Constructor_RejectsNulls`
-//! is unrepresentable in Rust), plus the new tests listed in `contracts/W8-16h.md`. Test kind F: fake window, fake render poster, fake frame clock,
-//! the real `ViewportState` and layout engine. No sleeps, no native calls.
+//! Tests of `pr_platform_win::shell_viewing::viewport_controller`: the port of `PhotoReview.Shell.Win32/Viewing/ViewportController.cs`, from `ViewportControllerTests.cs`
+//! (23 of the 24 tests; `Constructor_RejectsNulls` is unrepresentable in Rust).
+//! Fakes: window, render poster, frame clock; real `ViewportState` and layout engine. No sleeps, no native calls.
 
 #[path = "common/viewing_fakes.rs"]
 mod viewing_fakes;
@@ -401,7 +400,7 @@ fn render_frames_reach_hooked_handlers_with_their_rendering_time_until_unhooked(
     assert_eq!(rig.clock.subscriber_count(), 0);
 }
 
-// new: 16.5 ms is 165_000 TimeSpan ticks (100 ns), not QPC ticks (T4); the cast saturates
+// new: 16.5 ms is 165_000 TimeSpan ticks (100 ns), not QPC ticks; the cast saturates
 #[test]
 fn rendering_time_ticks_for_16_5_ms_is_165_000() {
     let rig = Rig::new();
@@ -659,7 +658,7 @@ fn engine_matches_viewport_layout_functions() {
     }
 }
 
-// new: the closed interval 0.25..=16 (T6)
+// new: the closed interval 0.25..=16
 #[test]
 fn normalized_dpi_table() {
     let rows: [(f64, f64); 11] = [
@@ -680,7 +679,7 @@ fn normalized_dpi_table() {
     }
 }
 
-// new: the options defaults (the WPF values at 96 DPI) and the single scroll bar thickness source (D-W8B4X-7)
+// new: the options defaults (the WPF values at 96 DPI) and the single scroll bar thickness source
 #[test]
 fn options_defaults_and_scroll_bar_thickness_accessor() {
     let options = ViewportControllerOptions::default();
@@ -716,7 +715,7 @@ fn scroll_bar_policy_reaches_the_layout() {
     assert_eq!(controller.viewport_width(), 1000.0); // overlay bars do not subtract
 }
 
-// new (T4/INV): a content callback that changes the Fit size on every call stops after MAX_LAYOUT_ITERATIONS passes
+// new: a content callback that changes the Fit size on every call stops after MAX_LAYOUT_ITERATIONS passes
 #[test]
 fn layout_loop_is_capped_at_eight_iterations() {
     assert_eq!(MAX_LAYOUT_ITERATIONS, 8);
@@ -792,7 +791,7 @@ fn fit_size_change_on_one_side_only_runs_update_fit_size() {
     }
 }
 
-// new (T1): the fit callback may call back into the controller (invalidate, scroll_to, getters) without a double borrow
+// new: the fit callback may call back into the controller (invalidate, scroll_to, getters) without a double borrow
 #[test]
 fn update_fit_size_may_reenter_the_controller() {
     let rig = Rig::new();
@@ -826,12 +825,12 @@ fn update_fit_size_may_reenter_the_controller() {
     rig.poster.drain();
     assert!(rig.fit_updates.get() >= 1);
     assert!(seen.get() > 0.0);
-    // The invalidation made inside the pass posted a new job (T3: the posted flag is cleared before the pass), which drained too.
+    // The invalidation made inside the pass posted a new job (the posted flag is cleared before the pass), which drained too.
     assert!(!controller.is_layout_posted());
     assert_eq!(rig.poster.pending(), 0);
 }
 
-// new (T3): an invalidate_layout made inside a posted pass posts a new job
+// new: an invalidate_layout made inside a posted pass posts a new job
 #[test]
 fn invalidate_inside_the_posted_pass_posts_a_new_job() {
     let rig = Rig::new();
@@ -864,7 +863,7 @@ fn invalidate_inside_the_posted_pass_posts_a_new_job() {
     assert!(!controller.is_layout_posted());
 }
 
-// new (T1): a LayoutUpdated handler may call update_layout (a nested pass with its own cap) and scroll_to; the chain terminates
+// new: a LayoutUpdated handler may call update_layout (a nested pass with its own cap) and scroll_to; the chain terminates
 #[test]
 fn layout_updated_handler_may_call_update_layout() {
     let rig = Rig::new();
@@ -920,7 +919,7 @@ fn unsubscribe_layout_updated_stops_the_notifications() {
     assert_eq!([calls[0].get(), calls[1].get(), calls[2].get()], [2, 1, 2]);
 }
 
-// new (T8): no strong cycle; dropping the owner disposes the controller (window and clock subscriptions gone, a queued job is a no-op)
+// new: no strong cycle; dropping the owner disposes the controller (window and clock subscriptions gone, a queued job is a no-op)
 #[test]
 fn controller_is_freed_after_the_owner_drops_it() {
     let rig = Rig::new();

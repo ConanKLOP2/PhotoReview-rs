@@ -95,7 +95,7 @@ fn focus_target_maps_the_two_preload_fields() {
     }
 }
 
-// UI review 2026-12-07 (Rust only): when the allowed RAM range is one value (90 % to 90 %) the slider is disabled.
+// Rust only: when the allowed RAM range is one value (90 % to 90 %) the slider is disabled.
 #[test]
 fn a_ram_range_of_one_value_disables_the_slider() {
     for (memory, enabled) in [(16 * settings_page_fixture::GIB, true), (1 << 20, false)] {

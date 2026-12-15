@@ -133,7 +133,7 @@ fn compare_draws_borders_canvas_and_uniform_images_in_their_cells() {
         2
     );
     let pixels = context.try_read_pixels().unwrap().unwrap();
-    // The panel is 48 x 16 at (8, 8) (40 DIP free below, P-493): each image is 4 x 4 in the middle of its cell.
+    // The panel is 48 x 16 at (8, 8) (40 DIP free below): each image is 4 x 4 in the middle of its cell.
     let row = pixels.get_row(16).unwrap();
     assert_eq!(&row[20 * 4..20 * 4 + 4], &[0, 0, 255, 255]);
     assert_eq!(&row[44 * 4..44 * 4 + 4], &[255, 0, 0, 255]);

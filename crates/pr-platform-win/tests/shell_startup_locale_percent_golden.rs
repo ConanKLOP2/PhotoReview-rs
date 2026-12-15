@@ -1,11 +1,6 @@
-//! Oracle golden `percent-one-decimal` against `WindowsNumberFormatting::percent_one_decimal` (BACKLOG G3 L6 / G15 L6).
-//!
-//! C# source: `DiagnosticsPresenter.Build`, `SecondaryDialogPresenters.cs:56`, `$"{ratio:P1}"` under `CultureInfo.CurrentCulture`.
-//! The golden holds `ratio.ToString("P1")` for 37 cultures (every language code of the Rust shape table in
-//! `shell_startup/locale.rs`, plus `en`, `vi` and a few default-shape languages) and 12 ratios.
-//! The Rust function reads the Windows USER locale, which a test cannot change, so only the machine's own locale can be compared.
-//! `percent_one_decimal` reads the percent pattern and symbol from the OS (P-92 option A, decided 2026-11-03). Cultures where Windows NLS data differs from the .NET ICU
-//! data the golden came from are listed in `NLS_DIFFERENT_CULTURES` / `NLS_DIFFERENT_NEGATIVE_CULTURES` and are not asserted (recorded in D4-IMPL-2026-11-03).
+//! Oracle golden `percent-one-decimal` against `WindowsNumberFormatting::percent_one_decimal`.
+//! C# source: `SecondaryDialogPresenters.cs:56`, `$"{ratio:P1}"`. The golden holds `ratio.ToString("P1")` for 37 cultures and 12 ratios.
+//! Rust reads the Windows USER locale, so only the machine's own locale can be compared; cultures where NLS differs from the .NET ICU data are listed in `NLS_DIFFERENT_CULTURES` / `NLS_DIFFERENT_NEGATIVE_CULTURES` and not asserted.
 use pr_app::presenters::secondary::NumberFormatting;
 use pr_platform_win::shell_startup::locale::{WindowsNumberFormatting, percent_one_decimal_for_locale};
 use pr_test_support::golden::{self, str_of};
@@ -23,7 +18,7 @@ const NLS_DIFFERENT_CULTURES: [&str; 4] = ["fa", "fa-IR", "ar", "ru"];
 const NLS_DIFFERENT_NEGATIVE_CULTURES: [&str; 5] = ["tr", "sv", "fi", "nb", "he"];
 
 /// Newer Windows NLS builds use U+202F (narrow no-break space) as the French group separator where the .NET ICU data of the golden has U+00A0; the number part is produced by
-/// GetNumberFormatEx and is not part of P-92, so the two are compared as equal (seen on the windows-latest runner for fr and fr-CH with ratios of 1000% and more).
+/// GetNumberFormatEx, so the two are compared as equal (seen on the windows-latest runner for fr and fr-CH with ratios of 1000% and more).
 fn same_text(actual: &str, expected: &str) -> bool {
     actual.replace('\u{202f}', "\u{a0}") == expected.replace('\u{202f}', "\u{a0}")
 }
@@ -43,7 +38,7 @@ fn cases_of(culture: &str) -> Vec<Value> {
         .collect()
 }
 
-/// The one ratio that differs in every locale (P-92 part 2): C# keeps the sign of a negative value that rounds to zero (`-0.0%`), Rust prints `0.0%`.
+/// The one ratio that differs in every locale: C# keeps the sign of a negative value that rounds to zero (`-0.0%`), Rust prints `0.0%`.
 const NEGATIVE_ZERO_RATIO: f64 = -0.000_049;
 
 fn mismatches(culture: &str) -> Vec<String> {
@@ -107,7 +102,7 @@ fn percent_one_decimal_matches_csharp_golden_when_the_user_locale_is_en_us() {
     assert!(mismatches("en-US").is_empty());
 }
 
-// P-92 option A: every golden culture, formatted by explicit locale name (NLS knows all of them whatever the user locale is), equals C# for all 12 ratios.
+// every golden culture, formatted by explicit locale name (NLS knows all of them whatever the user locale is), equals C# for all 12 ratios.
 #[test]
 fn percent_one_decimal_matches_csharp_for_every_golden_ratio() {
     let golden = golden::load("percent-one-decimal");
@@ -132,7 +127,7 @@ fn percent_one_decimal_matches_csharp_for_every_golden_ratio() {
     assert!(diffs.is_empty(), "{diffs:#?}");
 }
 
-// P-92 part 2: a negative ratio that rounds to zero keeps its sign in C# (`-0.0%`), as does negative zero itself.
+// a negative ratio that rounds to zero keeps its sign in C# (`-0.0%`), as does negative zero itself.
 #[test]
 fn percent_one_decimal_keeps_the_sign_of_a_negative_value_that_rounds_to_zero() {
     assert_eq!(percent_one_decimal_for_locale("en-US", NEGATIVE_ZERO_RATIO), "-0.0%");

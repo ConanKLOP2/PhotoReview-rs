@@ -1,4 +1,4 @@
-//! Hidden native controls used by W8-18f tests.
+//! Hidden native controls for the dialog tests.
 #![allow(dead_code)]
 
 use pr_platform_win::dialogs::native::controls::basic::CommonControlsInit;

@@ -1,8 +1,8 @@
-//! Tests of W8-14e `shell_menus::{controller, message_handler}` (C# `ContextMenuControllerTests`, `ContextMenuMessageHandlerTests`, baseline
+//! Tests of `shell_menus::{controller, message_handler}` (C# `ContextMenuControllerTests`, `ContextMenuMessageHandlerTests`, baseline
 //! `d92d6aae`). Pure: fake actions, fake popup host, fake shell window. No native call, no real menu.
 //!
-//! Rust notes: no `Task`/cancellation (`ACancelledCommand_IsNotAnError` is retired, D-W8B4I-8); the G-MENU golden of the C# repo
-//! (`context-menu.v1.json`) is not synced, so the golden-driven test replays the W8-02a golden `menu-model` through the controller (contract Q2) and the
+//! Rust notes: no `Task`/cancellation (`ACancelledCommand_IsNotAnError` is retired); the G-MENU golden of the C# repo
+//! (`context-menu.v1.json`) is not synced, so the golden-driven test replays the golden `menu-model` through the controller and the
 //! C# 12-configuration test skips with a message until the file exists.
 
 use std::cell::{Cell, RefCell};
@@ -735,7 +735,7 @@ fn a_nested_show_from_inside_the_host_is_ignored() {
 // new
 #[test]
 fn the_host_can_be_replaced_from_inside_a_show() {
-    // No `RefCell` borrow of the host may be held across `host.show` (D-W8B4I-1): a borrow_mut inside would panic.
+    // No `RefCell` borrow of the host may be held across `host.show`: a borrow_mut inside would panic.
     let env = create(default_settings());
     env.host.set(Behavior::ReplaceHost(Some("Refresh".to_owned())));
 
@@ -896,7 +896,7 @@ fn external_editor_dispatch_constants_match_model_builder() {
     );
 }
 
-/// A pre-W9 implementer: deliberately leaves all three new interface members at defaults.
+/// An implementer that deliberately leaves all three new interface members at defaults.
 struct LegacyActions(FakeActions);
 macro_rules! legacy_query {
     ($name:ident, $result:ty) => {
@@ -1202,7 +1202,7 @@ fn screen_coordinates_left_of_the_primary_monitor_are_signed_not_wrapped() {
     assert_eq!(h.env.host.last_point.get(), Some(pt(-1200.0, 200.0)));
 }
 
-// new: T3, the words of a 64-bit lparam with high bits are masked first
+// new: the words of a 64-bit lparam with high bits are masked first
 #[test]
 fn the_words_of_a_64_bit_lparam_are_masked_first() {
     let h = handler_env(1.0, (0.0, 0.0));
@@ -1232,7 +1232,7 @@ fn keyboard_invocation_opens_at_the_centre_of_the_client() {
     }
 }
 
-// UI/UX finding #30 (deliberate divergence from C#): the Menu key / Shift+F10 open the menu at the pointer when it is over the client.
+// Deliberate divergence from C#: the Menu key / Shift+F10 open the menu at the pointer when it is over the client.
 #[test]
 fn keyboard_invocation_opens_at_the_pointer_when_it_is_over_the_client() {
     for dpi in [1.0, 1.5] {
@@ -1250,7 +1250,7 @@ fn keyboard_invocation_opens_at_the_pointer_when_it_is_over_the_client() {
     }
 }
 
-// UI/UX finding #30: a pointer outside the client (or unreadable) keeps the C# centre placement.
+// A pointer outside the client (or unreadable) keeps the C# centre placement.
 #[test]
 fn keyboard_invocation_falls_back_to_the_centre_when_the_pointer_is_outside_or_unknown() {
     for anchor in [Some(PointD { x: 5.0, y: 5.0 }), None] {
@@ -1346,7 +1346,7 @@ fn the_controller_is_closed_again_after_the_handler_returns() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Golden `menu-model` through the controller (contract Q2) and the C# G-MENU golden (skipped until synced)
+// Golden `menu-model` through the controller and the C# G-MENU golden (skipped until synced)
 // ---------------------------------------------------------------------------------------------------------------------
 
 fn id_by_name(name: &str) -> Id {
@@ -1366,7 +1366,7 @@ fn kind_name(kind: MenuItemKind) -> &'static str {
     }
 }
 
-/// UI/UX finding #24: the oracle tree holds the raw WPF key names as accelerator text; the Rust menu shows `display_key_name` of them (the ONLY
+/// The oracle tree holds the raw WPF key names as accelerator text; the Rust menu shows `display_key_name` of them (the ONLY
 /// divergence of the golden, so only the `shortcut` fields are rewritten, recursively).
 fn friendly_shortcuts(tree: &Value) -> Value {
     match tree {
@@ -1461,7 +1461,7 @@ fn load_inputs() -> Value {
     serde_json::from_str(&text).expect("parse inputs")
 }
 
-// C# GMenu_EveryGoldenCase_MatchesTheWpfMenu_ThroughTheController, over the W8-02a golden (contract Q2): every `build` case, driven through the
+// C# GMenu_EveryGoldenCase_MatchesTheWpfMenu_ThroughTheController, over the `menu-model` golden: every `build` case, driven through the
 // controller (actions -> `build_model` -> host), must show exactly the oracle's tree.
 #[test]
 fn golden_menu_model_every_case_matches_through_the_controller() {

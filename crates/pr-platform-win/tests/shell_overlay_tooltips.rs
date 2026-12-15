@@ -1,11 +1,6 @@
-//! Unit W8-15g tests: `pr_platform_win::shell_overlay::tooltips` (`NativeTooltipHost`, `DeferredTooltips`, the pure rectangle and "unchanged" rules).
-//!
-//! Twins of `NativeTooltipHostTests.cs` (6 tests, trait Native) and of `DeferredTooltipsTests` in `OverlayPartsTests.cs` (3 tests, pure with `FakeTooltips`).
-//! Pure tests run everywhere. Native tests (`#[ignore = "native: needs desktop"]`) use a hidden message-less `STATIC` popup owner that is never shown; the
-//! tooltip control is never activated by a pump (the tests run no message loop), so it never pops, and the tests that relay the mouse send
-//! `TTM_ACTIVATE(false)` afterwards and assert the control is not visible. The real cursor is never touched.
-//!
-//! The fakes `FakeTooltips` and `FakeLocalPoster` are private to this file; the shared `tests/common/overlay_fakes.rs` does not define them.
+//! Tests of `pr_platform_win::shell_overlay::tooltips` (`NativeTooltipHost`, `DeferredTooltips`, the pure rectangle and "unchanged" rules).
+//! Twins of `NativeTooltipHostTests.cs` (6 native tests) and of `DeferredTooltipsTests` in `OverlayPartsTests.cs` (3 pure tests with `FakeTooltips`).
+//! Native tests (`#[ignore = "native: needs desktop"]`) use a hidden `STATIC` owner and no message loop, so the control never pops and the real cursor is never touched.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -165,7 +160,7 @@ fn constants_match_the_windows_crate() {
     assert_eq!(cc::TTM_SETDELAYTIME, wc::TTM_SETDELAYTIME);
     assert_eq!(cc::TTS_ALWAYSTIP, wc::TTS_ALWAYSTIP);
     assert_eq!(cc::TTS_NOPREFIX, wc::TTS_NOPREFIX);
-    // T1: the C# `IccWin95Classes` of this unit is the value 4 (`ICC_BAR_CLASSES`), not 0xFF.
+    // the C# `IccWin95Classes` of this unit is the value 4 (`ICC_BAR_CLASSES`), not 0xFF.
     assert_eq!(cc::ICC_BAR_CLASSES, 4);
     assert_eq!(size_of::<wc::TTTOOLINFOW>(), 72, "the comctl32 v6 TOOLINFOW");
     assert_eq!(TOOLTIP_CLASS, "tooltips_class32");
@@ -281,7 +276,7 @@ fn creation_failure_leaves_no_tooltips_without_throwing() {
 
 #[test]
 fn a_dropped_deferred_tooltips_makes_the_posted_job_a_no_op() {
-    // T7: the job holds only a Weak.
+    // the job holds only a Weak.
     let poster = FakeLocalPoster::default();
     let fake = Rc::new(FakeTooltips::default());
     let runs = Rc::new(Cell::new(0));
@@ -294,7 +289,7 @@ fn a_dropped_deferred_tooltips_makes_the_posted_job_a_no_op() {
 
 #[test]
 fn the_factory_runs_once_and_later_syncs_forward_to_the_control() {
-    // The contract's "posted twice" case cannot be built through the public API (the job is `FnOnce` and posted once): the observable rule is that
+    // The "posted twice" case cannot be built through the public API (the job is `FnOnce` and posted once): the observable rule is that
     // the factory runs exactly once and a second sync reaches the same control instead of creating another.
     let poster = FakeLocalPoster::default();
     let fake = Rc::new(FakeTooltips::default());
@@ -311,7 +306,7 @@ fn the_factory_runs_once_and_later_syncs_forward_to_the_control() {
 
 static NATIVE_LOCK: Mutex<()> = Mutex::new(());
 
-/// Comctl32 v6 active on this thread (T5) plus a hidden `STATIC` popup owner, destroyed on drop (the scope is released after the owner).
+/// Comctl32 v6 active on this thread plus a hidden `STATIC` popup owner, destroyed on drop (the scope is released after the owner).
 struct Env {
     owner: Hwnd,
     _scope: ActivationScope,

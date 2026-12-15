@@ -1,5 +1,5 @@
 //! Native killers for the survivors of mutation lane J (`forward_pipe.rs`, `forward_server.rs`, `forward_client.rs`).
-//! Evidence: PLATFORM-NATIVE-J-MUT-2026-11-21. Every test uses a uniquely named pipe of its own.
+//! Every test uses a uniquely named pipe of its own.
 //! The few `sleep` calls make a deliberately slow or late client (test fixture), they are never used to wait for a result.
 #![cfg(windows)]
 
@@ -109,8 +109,7 @@ fn send_promptly(name: &str) -> ForwardOutcome {
 #[test]
 #[ignore = "native: starts a uniquely named test pipe server"]
 fn a_slow_client_still_receives_the_reply_the_server_wrote() {
-    // Mutants forward_server.rs:611 `written == 0` -> `!=`, :621 `wait_reply_delivered -> Ok(())`: the server would drop (disconnect) its pipe
-    // right after writing, which discards the unread `OK` (ST-WIN32 L2). A client that reads late makes that race deterministic.
+    // The server must not drop its pipe right after writing: that discards the unread `OK` (ST-WIN32 L2); a late reader makes the race deterministic.
     let name = unique_pipe_name("slow_reader");
     let server = start_server(&name, None);
     let transport = connect(&name);
@@ -130,8 +129,7 @@ fn a_slow_client_still_receives_the_reply_the_server_wrote() {
 #[test]
 #[ignore = "native: starts a uniquely named test pipe server"]
 fn the_listener_takes_the_next_client_promptly_after_a_delivered_request() {
-    // Mutant forward_server.rs:623 `read == 0` -> `!=` in `wait_reply_delivered`: the loop would not end at the client's hang-up and would
-    // spin until its one second delivery bound, so the next client (0.6 s budget) would find no free pipe instance.
+    // The delivery wait ends at the client's hang-up, so the next client finds a free pipe instance.
     let name = unique_pipe_name("prompt_next");
     let server = start_server(&name, None);
     assert_eq!(send_promptly(&name), ForwardOutcome::Delivered);
@@ -142,7 +140,7 @@ fn the_listener_takes_the_next_client_promptly_after_a_delivered_request() {
 #[test]
 #[ignore = "native: starts a uniquely named test pipe server"]
 fn a_client_that_vanishes_after_sending_does_not_stall_the_listener() {
-    // Mutant forward_server.rs:603 `write_all` guard -> true: a failed reply write would be awaited as if pending until the 2 s request deadline.
+    // A failed reply write is not awaited as pending until the 2 s request deadline.
     let name = unique_pipe_name("vanished");
     let server = start_server(&name, None);
     let transport = connect(&name);
@@ -161,8 +159,7 @@ fn a_client_that_vanishes_after_sending_does_not_stall_the_listener() {
 #[test]
 #[ignore = "native: starts a uniquely named test pipe server"]
 fn a_client_that_hangs_up_mid_request_is_a_rejected_request_not_a_read_failure() {
-    // Mutants forward_server.rs:584 (`read`, hang-up seen at once) and :414 (`wait_operation`, hang-up seen by a pending read): a broken pipe
-    // ends the read like end of input (ST-WIN32 L5), so the partial frame is rejected instead of logged as a failed read.
+    // A broken pipe ends the read like end of input (ST-WIN32 L5): the partial frame is rejected, not logged as a failed read.
     let name = unique_pipe_name("hangup");
     let log = Arc::new(EventLog::default());
     let server = start_server(&name, Some(log.clone()));
@@ -198,8 +195,7 @@ fn a_client_that_hangs_up_mid_request_is_a_rejected_request_not_a_read_failure()
 #[test]
 #[ignore = "native: creates and cancels one event-backed native pipe factory"]
 fn native_factory_cancel_wakes_the_retry_wait_and_reports_canceled() {
-    // Mutants forward_server.rs:500 `is_canceled -> false`, :504 `wait_retry -> true/false`, :507 (`==` -> `!=`, delete `!`), :493 `delete !` is
-    // argued unobservable (P-458); :507 `&&` -> `||` differs only inside the cancel race window (P-457).
+    // Cancelling the factory wakes the retry wait and reports canceled.
     let factory = native_factory_for_tests().expect("native factory");
     assert!(!factory.is_canceled());
     let started = Instant::now();
@@ -226,7 +222,7 @@ fn native_factory_cancel_wakes_the_retry_wait_and_reports_canceled() {
 #[test]
 #[ignore = "native: uses an unconnected transport only"]
 fn write_with_an_already_expired_deadline_times_out_before_any_byte_is_written() {
-    // Mutants forward_client.rs:475:61 (`offset == 0` -> false) and :475:68 (`==` -> `!=`): at offset 0 a timeout is `TimedOut`, not the
+    // At offset 0 a timeout is `TimedOut`, not the
     // "bytes may have reached the server" failure.
     let transport = WindowsForwardTransport::default();
     assert_eq!(
@@ -245,7 +241,7 @@ fn write_with_an_already_expired_deadline_times_out_before_any_byte_is_written()
 #[test]
 #[ignore = "native: starts a uniquely named test pipe server"]
 fn foreground_permission_for_a_same_process_server_is_granted() {
-    // Mutant forward_client.rs:436:20 `pid == 0` -> `!=`: every real server pid would be refused as invalid.
+    // Every real server pid is accepted, not refused as invalid.
     let name = unique_pipe_name("foreground");
     let server = start_server(&name, None);
     let transport = connect(&name);
@@ -257,8 +253,6 @@ fn foreground_permission_for_a_same_process_server_is_granted() {
 #[test]
 #[ignore = "native: connects read-only to well-known system pipes; fails when none accepts this client"]
 fn a_system_owned_pipe_server_is_not_recognised_as_the_current_user() {
-    // Mutants forward_client.rs:243 `process_user_sid -> Some(vec![..])`: a server whose token cannot be read would compare equal to ours
-    // (the same-process test below kills them too, through the seam P-459).
     // Services such as `srvsvc` run as SYSTEM or NETWORK SERVICE, so opening their token fails for a normal user (None, fails closed).
     let mut checked = 0;
     for name in [
@@ -287,8 +281,7 @@ fn a_system_owned_pipe_server_is_not_recognised_as_the_current_user() {
 #[test]
 #[ignore = "native: starts a uniquely named test pipe server"]
 fn a_client_that_hangs_up_before_sending_anything_is_a_rejected_empty_request() {
-    // Mutants forward_server.rs:584:31 `read` guard -> false and :584:46 `==` -> `!=`: a connect-and-close client makes the server's first
-    // `ReadFile` fail at once with a broken pipe, which must end the read like end of input (ST-WIN32 L5), not log a failed read.
+    // A connect-and-close client makes the first `ReadFile` fail with a broken pipe, which ends the read like end of input (ST-WIN32 L5), not a failed read.
     let name = unique_pipe_name("silent");
     let log = Arc::new(EventLog::default());
     let server = start_server(&name, Some(log.clone()));
@@ -305,10 +298,7 @@ fn a_client_that_hangs_up_before_sending_anything_is_a_rejected_empty_request() 
 #[test]
 #[ignore = "native: starts a uniquely named test pipe server"]
 fn the_server_keeps_its_pipe_until_the_client_hangs_up_and_a_busy_pipe_makes_the_next_client_wait() {
-    // Mutants forward_server.rs:611:28 (`written == 0` -> `!=`, the reply write is reported as failed) and :621:13 (`wait_reply_delivered`
-    // -> `Ok(())`): the server would release its single pipe instance right after the reply instead of holding it until the client hangs
-    // up (bounded by `REPLY_DELIVERY_TIMEOUT`, 1 s). forward_client.rs:400:50 (`ERROR_PIPE_BUSY` check `==` -> `!=`): a busy pipe would be
-    // reported as `NoServer` at once instead of being waited for.
+    // The server holds its single pipe instance until the client hangs up (bounded by `REPLY_DELIVERY_TIMEOUT`, 1 s); a busy pipe makes the next client wait instead of reporting `NoServer`.
     let name = unique_pipe_name("busy");
     let server = start_server(&name, None);
     let first = connect(&name);
@@ -341,7 +331,6 @@ fn the_server_keeps_its_pipe_until_the_client_hangs_up_and_a_busy_pipe_makes_the
 #[test]
 #[ignore = "native: reads the current process token"]
 fn the_current_process_user_sid_is_a_well_formed_sid() {
-    // Mutants forward_client.rs:212:9 `sid_bytes -> Some(vec![])/Some(vec![0])/Some(vec![1])` and :243:9 `process_user_sid -> Some(..)`:
     // a real SID is revision 1, a sub-authority count n (1..=15) and 8 + 4 * n bytes (S-1-5-21-... has at least 12 bytes, usually 28).
     let sid = current_user_sid_for_tests().expect("the current process token is readable");
     assert_eq!(sid[0], 1, "SID revision");

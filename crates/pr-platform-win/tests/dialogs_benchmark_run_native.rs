@@ -1,4 +1,4 @@
-//! Selected W8-18s desktop command checks. Other C# run scenarios remain open in PARITY.md.
+//! Selected desktop command checks. Other C# run scenarios remain open in PARITY.md.
 #![cfg(windows)]
 
 use std::cell::RefCell;

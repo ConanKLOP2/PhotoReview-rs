@@ -1,5 +1,4 @@
-//! SECURITY-REVIEW-2026-12-03 `files-1` / `files-2`: the Settings and the Actions dialogs ask before an import adds an external
-//! editor or a network destination. No window is created, the file picker and the message boxes are fakes.
+//! The Settings and the Actions dialogs ask before an import adds an external editor or a network destination. No window is created, the file picker and the message boxes are fakes.
 #[path = "common/settings_dialog_fixture.rs"]
 mod fixture;
 

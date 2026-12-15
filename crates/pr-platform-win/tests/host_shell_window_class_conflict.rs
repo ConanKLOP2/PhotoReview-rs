@@ -1,6 +1,5 @@
-//! Test of W8-13e (open question 4 of the contract): `ShellWindow::create` reports `RegisterClassEx (shell window) failed` when the class name is
-//! already taken. The class registration is process-wide state, so this is the only test of its own test binary (any other shell-window test in the
-//! same process would see the conflicting class). No window is created and no desktop is needed.
+//! `ShellWindow::create` reports `RegisterClassEx (shell window) failed` when the class name is already taken. The class registration is
+//! process-wide state, so this is the only test of its own test binary. No window is created and no desktop is needed.
 #![cfg(windows)]
 
 use std::rc::Rc;
