@@ -1,4 +1,4 @@
-//! W8-20a: the pure `.res` writer used by `build.rs` (new tests, no C# twin).
+//! the pure `.res` writer used by `build.rs` (new tests, no C# twin).
 #[path = "../build_support/res_writer.rs"]
 mod res_writer;
 
@@ -137,8 +137,7 @@ fn release_version_is_type_16_id_1_en_us_without_changing_manifest() {
     assert_eq!(u16_at(&res, header + 22), 0x0409);
 }
 
-// Q6 (X-exe-entry, linked icon): killers for the `parse_ico` mutants that no assertion above reached (every directory field of every entry; the exact
-// size boundaries of the 6 byte header and of the directory). New tests, no C# twin.
+// `parse_ico` boundaries: every directory field of every entry; the exact size boundaries of the 6 byte header and of the directory. New tests, no C# twin.
 #[test]
 fn parse_ico_returns_every_directory_field_of_every_entry() {
     // Three entries with different, non-zero values in every field so that a wrong offset or index cannot read the same byte.

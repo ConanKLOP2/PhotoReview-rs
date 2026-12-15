@@ -1,4 +1,4 @@
-//! ST-STARTUP-GOLDEN: the golden `shell-startup-texts` (W8-17e) and the texts/constants of `shell-startup-options` (W8-17d) loaded by name, plus the option/env
+//! The golden `shell-startup-texts` and the texts/constants of `shell-startup-options` loaded by name, plus the option/env
 //! matrix of `ShellStartupOptions::from_env`. No window, GPU or process-environment mutation: the environment is a fake `EnvSource`.
 #![cfg(windows)]
 use pr_app::startup::forwarded_open::FORWARD_COALESCE_WINDOW;

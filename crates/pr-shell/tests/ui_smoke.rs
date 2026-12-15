@@ -1,9 +1,8 @@
-//! Slice S1 of unit W8-20b (`contracts/W8-20b.md`): the UI parity smoke named by the plan row, whole shell, hidden window, fakes. NEW tests (no C# twin; the C# whole-shell tests are in the other
+//! The UI parity smoke named by the plan row, whole shell, hidden window, fakes. NEW tests (no C# twin; the C# whole-shell tests are in the other
 //! `ui_smoke_*.rs` files). Each test starts `ShellStartup::run` through `ui_smoke_fixture::UiSmokeRun` over a temp folder of 3 to 6 copies of one fixture JPEG, drives it with real
 //! window messages posted from the test thread, waits for conditions (never sleeps) and checks what the window reported after the frame.
 //!
-//! Native: every test is `#[ignore = "native: needs desktop"]` (a window, WARP, a message loop). The lead runs them once with `--include-ignored` on an interactive session before any row they
-//! prove becomes `Done`.
+//! Native: every test is `#[ignore = "native: needs desktop"]` (a window, WARP, a message loop).
 #![cfg(windows)]
 use std::sync::Mutex;
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -17,7 +16,7 @@ use ui_smoke_fixture::{OpenTarget, SmokeConfig, UiSmokeRun, isolated_test, vk};
 #[test]
 #[ignore = "native: needs desktop"]
 fn smoke_open_folder_shows_the_first_image_and_the_folder_title() {
-    // new: no C# twin (plan row W8-20b)
+    // new: no C# twin
     let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     isolated_test("smoke_open_folder_shows_the_first_image_and_the_folder_title", || {
         let run = UiSmokeRun::start(SmokeConfig {
@@ -50,7 +49,7 @@ fn smoke_open_folder_shows_the_first_image_and_the_folder_title() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn smoke_arrow_keys_home_and_end_navigate_and_clamp_at_the_ends() {
-    // new: no C# twin (plan row W8-20b)
+    // new: no C# twin
     let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     isolated_test("smoke_arrow_keys_home_and_end_navigate_and_clamp_at_the_ends", || {
         let run = UiSmokeRun::start(SmokeConfig {
@@ -88,7 +87,7 @@ fn smoke_arrow_keys_home_and_end_navigate_and_clamp_at_the_ends() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn smoke_plus_minus_and_wheel_zoom_and_f_returns_to_fit() {
-    // new: no C# twin (plan row W8-20b)
+    // new: no C# twin
     let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     isolated_test("smoke_plus_minus_and_wheel_zoom_and_f_returns_to_fit", || {
         let run = UiSmokeRun::start(SmokeConfig {
@@ -122,7 +121,7 @@ fn smoke_plus_minus_and_wheel_zoom_and_f_returns_to_fit() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn smoke_delete_sends_the_image_to_the_bin_and_shows_the_next_one() {
-    // new: no C# twin (plan row W8-20b)
+    // new: no C# twin
     let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     isolated_test("smoke_delete_sends_the_image_to_the_bin_and_shows_the_next_one", || {
         let run = UiSmokeRun::start(SmokeConfig {
@@ -153,7 +152,7 @@ fn smoke_delete_sends_the_image_to_the_bin_and_shows_the_next_one() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn smoke_space_skips_to_the_next_image() {
-    // new: no C# twin (plan row W8-20b)
+    // new: no C# twin
     let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     isolated_test("smoke_space_skips_to_the_next_image", || {
         let run = UiSmokeRun::start(SmokeConfig::default()).unwrap();
@@ -176,7 +175,7 @@ fn smoke_space_skips_to_the_next_image() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn smoke_escape_closes_the_window_and_the_run_returns_zero() {
-    // new: no C# twin (plan row W8-20b)
+    // new: no C# twin
     let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     isolated_test("smoke_escape_closes_the_window_and_the_run_returns_zero", || {
         let run = UiSmokeRun::start(SmokeConfig::default()).unwrap();

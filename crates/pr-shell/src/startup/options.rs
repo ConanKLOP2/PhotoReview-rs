@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.Shell.Win32/Startup/ShellStartup.cs` lines 20-82 (`ShellStartupOptions`, baseline `7eaee2a2`). Unit W8-17d. Contract: `contracts/W8-17d.md`.
+//! Port of `PhotoReview.Shell.Win32/Startup/ShellStartup.cs` lines 20-82 (`ShellStartupOptions`, baseline `7eaee2a2`).
 //!
 //! Start-up options: the defaults are the real run, a test replaces one seam at a time and never touches the user's data. The window-free members (`EnvOptions`, constants) are `pr_app::startup::options`; this record adds the seams that name `pr-platform-win` types. Every `Option` seam is
 //! `None` in production. The `Action<IServiceCollection>? ServiceOverrides` of the C# is [`ShellStartupOptions::graph_builder`] + [`ShellStartupOptions::services`] (there is no container).
@@ -38,9 +38,9 @@ pub struct ShellStartupOptions {
     pub instance_name_prefix: String,
     /// C# `SetCloaked`: the DWM cloak seam; `None` = `try_set_cloaked`.
     pub set_cloaked: Option<SetCloakedFn>,
-    /// C# `Windowing` (WP-25): the F11 / monitor / DWM seams of the main window; `None` = real Win32.
+    /// C# `Windowing`: the F11 / monitor / DWM seams of the main window; `None` = real Win32.
     pub windowing: Option<ShellWindowingSeams>,
-    /// C# `KeepWarm` (WP21-STALL): keep-warm options; `None` = environment (`PHOTOREVIEW_RS_GPU_KEEPWARM*`), enabled by default.
+    /// C# `KeepWarm`: keep-warm options; `None` = environment (`PHOTOREVIEW_RS_GPU_KEEPWARM*`), enabled by default.
     pub keep_warm: Option<KeepWarmOptions>,
     /// C# `FrameLogPath`: the frame log file (tests); `None` = environment `PHOTOREVIEW_RS_FRAME_LOG`.
     pub frame_log_path: Option<PathBuf>,
@@ -48,11 +48,11 @@ pub struct ShellStartupOptions {
     pub keep_warm_work: Option<OpenKeepAliveWork>,
     /// C# `KeepWarmTimestamp`: the clock of the keep-warm policy; `None` = the monotonic clock.
     pub keep_warm_timestamp: Option<TickClock>,
-    /// C# `ServiceOverrides`, first half: builds the service graph; `None` = `graph::production_graph_builder()` (W8-09b).
+    /// C# `ServiceOverrides`, first half: builds the service graph; `None` = `graph::production_graph_builder()`.
     pub graph_builder: Option<GraphBuilder>,
-    /// C# `ServiceOverrides`, second half: the replaceable parts of the host services (dialogs, pickers) of W8-17c.
+    /// C# `ServiceOverrides`, second half: the replaceable parts of the host services (dialogs, pickers).
     pub services: ShellServicesOptions,
-    /// C# `Mark`: the start-up mark sink (C-18); `None` = `pr_core::diagnostics::perf::startup_mark`. `Send + Sync`: workers mark too.
+    /// C# `Mark`: the start-up mark sink; `None` = `pr_core::diagnostics::perf::startup_mark`. `Send + Sync`: workers mark too.
     pub mark: Option<MarkFn>,
     /// C# `PreferWarp`: WARP instead of the GPU (env `PHOTOREVIEW_RS_WARP=1`, RDP, tests).
     pub prefer_warp: bool,
@@ -67,7 +67,7 @@ pub struct ShellStartupOptions {
     /// Rust-only: load `appearance.json` and make the resolved theme active before the first window is created (`pr_platform_win::appearance::load_and_apply`).
     /// Default `true`; in-process tests that must keep the classic palette turn it off.
     pub apply_appearance: bool,
-    /// The number format published as the ambient culture (`pr_l10n::localizer::set_number_culture`), the twin of C# `CultureInfo.CurrentCulture` (P-489); `None` = the
+    /// The number format published as the ambient culture (`pr_l10n::localizer::set_number_culture`), the twin of C# `CultureInfo.CurrentCulture`; `None` = the
     /// Windows user locale (`shell_startup::locale::user_number_culture`). Tests pin one so their texts do not depend on the machine.
     pub number_culture: Option<NumberCulture>,
     /// C# `JournalRecovery`: replaces the journal reconcile; `None` = `pr_core::file_actions::startup_recovery::spawn`.

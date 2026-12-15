@@ -89,7 +89,7 @@ fn shell_services_are_the_win32_ones() {
     assert!(format!("{:?}", s.sink_factory).contains("Win32PresentationSinkFactory"));
 }
 
-// W9-R8-wire: the window options carry the dialog service (rename box of F2 / "Rename...") and the zoom prompt, both the shared production services.
+// the window options carry the dialog service (rename box of F2 / "Rename...") and the zoom prompt, both the shared production services.
 #[test]
 fn window_service_extensions_carry_the_dialog_service_and_the_zoom_prompt() {
     use pr_platform_win::shell_input::main_window::{DialogServiceOption, ZoomPromptOption};
@@ -103,7 +103,7 @@ fn window_service_extensions_carry_the_dialog_service_and_the_zoom_prompt() {
     assert!(extensions.get::<ZoomPromptOption>().is_some());
 }
 
-// P-491, C# `ShellStartup.cs:264` + `ShellMainWindow.ReportMenuFailed`: the window options carry the sink of `shell-errors.log` and it writes the configured
+// C# `ShellStartup.cs:264` + `ShellMainWindow.ReportMenuFailed`: the window options carry the sink of `shell-errors.log` and it writes the configured
 // file. `error_log::configure` is process-wide: this is the only test of this binary that may configure it.
 #[test]
 fn window_service_extensions_carry_the_shell_error_sink_that_writes_shell_errors_log() {
@@ -154,7 +154,7 @@ fn registration_resolves_the_real_port_lazily_and_shared_by_dialogs_and_zoom() {
     assert!(!s.secondary_port.is_value_created());
     assert!(Rc::ptr_eq(&s.secondary_port, &s.secondary_port_host.port));
     assert!(s.secondary_port.get().is_none());
-    // Startup review M3: the unbound answer is not kept (the old assertion said the `None` was kept).
+    // the unbound answer is not kept (the old assertion said the `None` was kept).
     assert!(!s.secondary_port.is_value_created());
     assert!(s.bind_dialog_services(dialog_services()));
     assert!(s.secondary_port.get().is_some());
@@ -293,7 +293,7 @@ fn factory_before_the_graph_is_bound_answers_no_port_and_logs() {
             .contains("before the service graph was bound")
     );
 }
-// Review startup M3: an early request (graph not bound yet) answers `None` but must not lock the port at `None` for the whole session. C# resolved the port through DI,
+// an early request (graph not bound yet) answers `None` but must not lock the port at `None` for the whole session. C# resolved the port through DI,
 // where the graph always exists, so there was no "not bound yet" answer to cache.
 #[test]
 fn port_requested_before_the_graph_is_bound_is_built_after_the_bind() {
@@ -310,7 +310,7 @@ fn port_requested_before_the_graph_is_bound_is_built_after_the_bind() {
 #[test]
 fn host_registrations_are_all_mapped() {
     // The goldens live at the repository root; `cargo test` runs in the package directory, so a relative path never found them
-    // and the old test returned early (test-quality M3). Now the files are required.
+    // and the old test returned early. Now the files are required.
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")

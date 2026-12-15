@@ -1,5 +1,5 @@
-//! Q6 (X-composition-factories) mutation killers for `pr_shell::composition::decoders`: the production wrapper `create_decoder_providers`, the
-//! `AppLogCompositionLog` glue and three `Debug` impls that no test reached (cargo-mutants, `composition_decoders` + `composition_factories`).
+//! Mutation killers for `pr_shell::composition::decoders`: the production wrapper `create_decoder_providers`, the
+//! `AppLogCompositionLog` glue and three `Debug` impls that no test reached.
 //! New tests, no C# twin (C# `DecoderProvidersTests` always call the internal overload with fakes). Nothing here opens `libraw.dll`; the real
 //! probes only look the DLLs up. `AppLog::global()` is process-wide, so every test takes `LOCK` and redirects it to a log file in a temp root.
 

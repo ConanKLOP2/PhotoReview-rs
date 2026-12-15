@@ -1,8 +1,5 @@
-//! Port of `PhotoReview.Shell.Win32/Program.cs` (16 lines, baseline `d92d6aae`): `Main(string[] args) => ShellStartup.Run(args)` and the `SmokeArgument` constant. Unit W8-20a.
-//! Contract: `contracts/W8-20a.md`.
-//!
-//! The binary's `main` calls `main_entry`. The logic is split so that everything but the last line is testable without starting a window: `args_from_os` (argument decoding),
-//! `run_main` (decode, run, return the code; the runner is a parameter), `production_run` (`ShellStartup::run` with the default options), `main_entry` (apartment, run, exit).
+//! Port of `PhotoReview.Shell.Win32/Program.cs` (16 lines, baseline `d92d6aae`): `Main(string[] args) => ShellStartup.Run(args)` and the `SmokeArgument` constant.
+//! The logic is split so that everything but the last line is testable without starting a window: `args_from_os`, `run_main` (the runner is a parameter), `production_run`, `main_entry` (apartment, run, exit).
 
 use std::ffi::OsString;
 
@@ -38,7 +35,7 @@ where
 }
 
 /// The production runner: `ShellStartup::run(args, ShellStartupOptions::default())` (the default options read `PHOTOREVIEW_RS_INSTANCE_PREFIX`, `PHOTOREVIEW_RS_WARP`,
-/// `PHOTOREVIEW_RS_NOWARM`, D-W8B6-26).
+/// `PHOTOREVIEW_RS_NOWARM`).
 pub fn production_run(args: &[String]) -> i32 {
     ShellStartup::run(args, ShellStartupOptions::default())
 }

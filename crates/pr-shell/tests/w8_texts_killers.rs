@@ -52,7 +52,6 @@ impl pr_platform_win::dialogs::task_dialog::TaskDialogPort for UnusedTaskDialogs
 
 #[test]
 fn shared_adapters_debug_preserve_names_without_calling_the_ports() {
-    // New: adapters.rs:43,100,118, replace Debug::fmt with Ok(Default::default()).
     use pr_platform_win::dialogs::{
         dialog_service::{LazySecondaryPort, Win32DialogService},
         folder_dialog::FolderPicker,
@@ -80,7 +79,7 @@ fn shared_adapters_debug_preserve_names_without_calling_the_ports() {
 
 #[test]
 fn localized_format_new_and_default_forward_the_locale_separator() {
-    // New: adapters.rs:273, replace with_context with (); construction reads the Windows locale.
+    // New: construction reads the Windows locale.
     let expected = group_separator();
     for format in [LocalizedFormat::new(), LocalizedFormat::default()] {
         let mut calls = 0;
@@ -94,7 +93,6 @@ fn localized_format_new_and_default_forward_the_locale_separator() {
 
 #[test]
 fn localized_format_fixed_separator_is_preserved_exactly() {
-    // New: adapters.rs:261, replace with_group_separator with Default::default().
     for separator in ["", "cx-texts-separator"] {
         let format = LocalizedFormat::with_group_separator(separator.to_owned());
         let mut calls = 0;
@@ -108,7 +106,6 @@ fn localized_format_fixed_separator_is_preserved_exactly() {
 
 #[test]
 fn localized_format_to_local_time_forwards_fixed_instants() {
-    // New: adapters.rs:285, replace to_local_time with Default::default().
     // The platform conversion is the oracle for this forwarding adapter; no wall clock is read.
     let format = LocalizedFormat::new();
     for date in ["2024-01-15T12:34:56Z", "2024-07-15T12:34:56Z"] {
@@ -121,7 +118,6 @@ fn localized_format_to_local_time_forwards_fixed_instants() {
 
 #[test]
 fn lazy_adapters_debug_name_the_wrapper_without_resolving_services() {
-    // New: adapters.rs:153,203,247, replace Debug::fmt with Ok(Default::default()).
     let (services, _root, _) = composition_fixture::shared_services();
     let previews = LazyPrewarmPreviews::new(services.clone());
     let decoders = LazyDecoderFactory::new(services);
@@ -133,7 +129,6 @@ fn lazy_adapters_debug_name_the_wrapper_without_resolving_services() {
 
 #[test]
 fn lazy_previews_forward_cache_key_path_version_and_target_box() {
-    // New: adapters.rs:170, replace current_cache_key with Ok(Default::default()).
     // The file's actual version is compared to the service's result, never to a clock or assumed mtime.
     let (services, root, _) = composition_fixture::shared_services();
     let path = root.join("forwarding.jpg");
@@ -158,7 +153,6 @@ fn lazy_previews_forward_cache_key_path_version_and_target_box() {
 
 #[test]
 fn lazy_previews_forward_the_decoder_error_through_the_returned_handle() {
-    // New: adapters.rs:185, replace start_viewer_preview with Default::default().
     // The timeout is a hang guard, not an assertion about decode speed.
     use pr_core::model::DecoderBackend;
     use pr_imaging::{

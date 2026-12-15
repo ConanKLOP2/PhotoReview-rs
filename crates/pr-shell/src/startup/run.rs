@@ -1,13 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Startup/ShellStartup.cs` lines 84-216 (the class summary, `Run`, `Dispose`, `RunLoop`, `RunStartupGuardedAsync`), 360-392 (the second half of
-//! `StartupCoreAsync`), 596-628 (`OnForwardedOpen`, `ObserveAsync`) and 630-640 (`LogUnhandledForced`) (baseline `d92d6aae`), and `Program.cs` `Main` (16 lines, the call). Unit W8-17e.
-//! Contract: `contracts/W8-17e.md`.
+//! Port of `ShellStartup.cs` lines 84-216 (`Run`, `Dispose`, `RunLoop`, `RunStartupGuardedAsync`), 360-392 (the second half of `StartupCoreAsync`), 596-628 (`OnForwardedOpen`, `ObserveAsync`) and 630-640 (`LogUnhandledForced`) (baseline `d92d6aae`), and `Program.cs` `Main`.
 //!
-//! [`ShellStartup::run`] is what the Rust `main` (W8-20a) calls: it replaces `App.StartupCoreAsync` with a Win32 message loop and no WPF `Application`. Sequence (perf marks keep the names of the
-//! WPF build): `appStartup`; DPI PerMonitorV2; the ambient number culture (P-489); warm the settings parser and the graphics on workers; `ShellLaunch`; dispatcher + `MessageLoop` of the UI thread; everything after that runs as a chain
-//! of UI-thread steps (no async): services (`servicesBuilt`), Explorer prefetch, placement prefetch, settings + language on a worker (`settingsFileLoaded`, `languageLoaded`, `settingsLoaded`),
-//! instance lock + hand-off (`instanceLock`) [W8-17d, `phase_one.rs`]; early decode only AFTER the lock (`earlyDecodeStarted`), hidden window + cloak + placement before `ShowWindow`
-//! (`placementRestoredBeforeShow`, `windowShown`), view model + Direct2D surface (`mainWindowConstructed`), first frame (`firstPresent`, `windowRevealed`), first image; journal reconcile (INV-6) AFTER the
-//! lock and AFTER the window is shown, before the loop takes its first input [W8-17e].
+//! [`ShellStartup::run`] is what the Rust `main` calls: it replaces `App.StartupCoreAsync` with a Win32 message loop and no WPF `Application`; perf marks keep the names of the WPF build. The journal reconcile (INV-6) runs AFTER the lock and the window, before the loop takes its first input.
 
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
@@ -47,25 +40,16 @@ use super::state::StartupState;
 pub struct ShellStartup;
 
 impl ShellStartup {
-    /// C# `Run(args, options)` + `RunLoop()`: runs until the main window closes and returns the process exit code (`0` normal, `EXIT_STARTUP_FAILED` (1) when the start-up failed or the loop faulted
-    /// `MAX_LOOP_FAULTS` times, `EXIT_SMOKE_TIMEOUT` (7) for a smoke run without a frame, the forced code of a smoke close). Call it on the process's MAIN thread: it owns the dispatcher and the loop.
+    /// C# `Run(args, options)` + `RunLoop()`: runs until the main window closes and returns the process exit code (`0` normal, `EXIT_STARTUP_FAILED` (1) when the start-up failed or the loop faulted `MAX_LOOP_FAULTS` times, `EXIT_SMOKE_TIMEOUT` (7) for a smoke run without a frame, the forced code of a smoke close). Call it on the process's MAIN thread: it owns the dispatcher and the loop.
     /// Never panics. In order:
     ///
-    /// 1. `ShellLaunch::parse(args, &PhysicalFileSystem, &*global_log())` (C# `Run`, before the object exists); `options` as given (`ShellStartupOptions::default()` is the real run).
-    /// 2. `process_start = Instant::now()` (the entry of `RunLoop`, C# `Stopwatch.GetTimestamp()`); perf listener: `options.start_perf_listener` -> `PerfCsvListener::try_start_from_environment(Some(version),
-    ///    &|| local_time_parts())` (`shell_startup::local_time`), stored in the state; `mark("appStartup")` (mark = `options.mark` or `startup_mark`).
-    /// 3. `ensure_per_monitor_v2(None)`; `set_number_culture(options.number_culture` or `user_number_culture())` before any thread that formats a text exists (C# `CultureInfo.CurrentCulture`; read
-    ///    once, a later change of the Windows regional settings needs a restart, P-489); `warm_settings_parser(Arc<LocalizerSettingsTexts of the built-in English localizer>, mark)`; `warm_graphics(mark)` only when `options.warm_graphics`. The join
-    ///    handles are dropped (fire and forget, C# `_ =`).
-    /// 4. `Win32UiDispatcher::new(global_log())` and `MessageLoop::new(Rc::new(dispatcher.clone()))`: an `Err(HostError)` BEFORE the loop exists is logged `AppLog::error_forced("Startup failed", ..)` and the
-    ///    run returns `EXIT_STARTUP_FAILED` (no box: nothing can show one yet; the C# `Main` crashed).
-    /// 5. `router = ForwardedOpenRouter::new()` + `attach_to_current_thread()` (D-W8B6-15 e); `hub = Rc::new(ShellPresentationHub::new())`; `StartupState::new(..)`.
-    /// 6. `install_process_hooks(..)` when `options.install_process_hooks`, run BEFORE the warm-up threads of step 3 (see there).
-    /// 7. The FIRST step is posted, not run inline (C# `dispatcher.Post(() => _ = RunStartupGuardedAsync())`): `ui_hop(ui, |_| state.begin())` and `send(())`.
-    /// 8. The loop (C# lines 175-194): `loop { match catch_unwind(AssertUnwindSafe(|| message_loop.run())) { Ok(Ok(code)) => { exit_code = code; break }, Ok(Err(HostError)) => log forced + `exit_code =
-    ///    EXIT_STARTUP_FAILED`, break, Err(payload) => { log_unhandled_forced("UI loop exception", payload); if counter.record(MAX_LOOP_FAULTS) == GiveUp { exit_code = EXIT_STARTUP_FAILED; break } } } }`.
-    ///    The `catch_unwind` around `run` is THE ONE panic catch of the UI thread (D-W8B6-25).
-    /// 9. `forced_exit` (when set) replaces the exit code; `run_shutdown(&mut StateSteps::new(state.clone()))`; then `dispatcher.shutdown()` (C# `using var dispatcher`: LAST, so late posts of workers are dropped, D-W8B6-T9); return the code. Every `ui_hop` continuation of the run captures a `Weak<StartupState>` (an undelivered hop must not keep the state, and through it the dispatcher, alive after `run` returns).
+    /// 1. Parse the launch arguments; record `process_start`; start the perf listener (`appStartup` mark).
+    /// 2. `ensure_per_monitor_v2`; set the number culture before any thread that formats a text exists (read once; a later change of the Windows regional settings needs a restart); warm the settings parser and the graphics on fire-and-forget workers.
+    /// 3. Create the dispatcher and `MessageLoop`: an `Err(HostError)` BEFORE the loop exists is logged forced and the run returns `EXIT_STARTUP_FAILED` (no box: nothing can show one yet; the C# `Main` crashed).
+    /// 4. Create the router and the hub; install the process hooks BEFORE the warm-up threads of step 2 start (see there).
+    /// 5. The FIRST step is posted, not run inline (C# `dispatcher.Post(() => _ = RunStartupGuardedAsync())`).
+    /// 6. The loop (C# lines 175-194): a loop fault is logged and counted; `MAX_LOOP_FAULTS` of them give up with `EXIT_STARTUP_FAILED`. The `catch_unwind` around `run` is THE ONE panic catch of the UI thread.
+    /// 7. `forced_exit` (when set) replaces the exit code; run the shutdown; then `dispatcher.shutdown()` LAST (C# `using var dispatcher`), so late posts of workers are dropped. Every `ui_hop` continuation captures a `Weak<StartupState>` (an undelivered hop must not keep the state, and through it the dispatcher, alive after `run` returns).
     pub fn run<S: AsRef<str>>(args: &[S], options: ShellStartupOptions) -> i32 {
         let log = global_log();
         let launch = ShellLaunch::parse(args, &PhysicalFileSystem, &*log);
@@ -80,11 +64,11 @@ impl ShellStartup {
         let mark: MarkFn = options.mark.take().unwrap_or_else(|| Arc::new(startup_mark));
         mark("appStartup");
         ensure_per_monitor_v2(None);
-        // Before the warm-up threads start (review L1): a panic in a warm-up thread must reach the hook, not the default one (GUI subsystem: nobody sees that).
+        // Before the warm-up threads start : a panic in a warm-up thread must reach the hook, not the default one (GUI subsystem: nobody sees that).
         if options.install_process_hooks {
             install_process_hooks(log.clone());
         }
-        // C# `CultureInfo.CurrentCulture` (P-489): published before any worker, window or dialog formats a number. Display only: files are written invariant.
+        // C# `CultureInfo.CurrentCulture`: published before any worker, window or dialog formats a number. Display only: files are written invariant.
         set_number_culture(options.number_culture.take().unwrap_or_else(user_number_culture));
         let warm_mark = mark.clone();
         drop(warm_settings_parser(
@@ -158,7 +142,7 @@ impl ShellStartup {
                     log_unhandled_forced("UI loop exception", payload.as_ref());
                     if counter.record(MAX_LOOP_FAULTS) == LoopVerdict::GiveUp {
                         exit_code = EXIT_STARTUP_FAILED;
-                        // UI finding 41 (Rust-only): the process is about to leave; say why instead of vanishing. A box that cannot
+                        // Rust-only: the process is about to leave; say why instead of vanishing. A box that cannot
                         // be shown must not block the exit (as in `run_fail_startup`).
                         let message =
                             loop_gave_up_message(counter.faults(), &AppLog::global().file_path().display().to_string());
@@ -182,16 +166,13 @@ impl ShellStartup {
     }
 }
 
-/// C# `AppDomain.CurrentDomain.UnhandledException` (lines 320-321): `std::panic::set_hook` chained to the previous hook, which writes `AppLog::global().error_forced("Unhandled panic", &UnhandledError(info
-/// text))` (payload text through `describe_payload`, plus the location) BEFORE calling the previous hook. Forced = written even when logging is off, flushed (R2-F-12: this is a crash report). A hook that
-/// panics itself is guarded (`catch_unwind`: "a broken logger must not turn a handled error into another one", C# `LogUnhandledForced`). `UnobservedTaskException` (line 322-326) has no Rust twin: a
-/// worker's panic is caught and reported at its own thread (R0003), recorded as a `Different` row (D-W8B6-25). Called ONCE per process; a second call is a no-op (`OnceLock`).
+/// C# `AppDomain.CurrentDomain.UnhandledException` (lines 320-321): `std::panic::set_hook` chained to the previous hook; it writes `AppLog::global().error_forced("Unhandled panic", ..)` (forced = written even when logging is off, flushed: this is a crash report) BEFORE calling the previous hook. A hook that panics itself is guarded (C# `LogUnhandledForced`). `UnobservedTaskException` (line 322-326) has no Rust twin: a worker's panic is caught and reported at its own thread. Called ONCE per process; a second call is a no-op (`OnceLock`).
 pub fn install_process_hooks(log: Arc<dyn Log>) {
     static INSTALLED: OnceLock<()> = OnceLock::new();
     if INSTALLED.set(()).is_err() {
         return;
     }
-    // `log` is kept for the signature; the hook writes through `AppLog::global()` (review L1).
+    // `log` is kept for the signature; the hook writes through `AppLog::global()` .
     let _ = log;
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -215,7 +196,7 @@ pub fn log_unhandled_forced(message: &str, payload: &(dyn std::any::Any + Send))
     });
 }
 
-/// P-343: waits for a [`StartupTask`](pr_app::startup::context::StartupTask) and answers its result; a task that gave none (its thread could not be started or panicked) is written to `log` at
+/// Waits for a [`StartupTask`](pr_app::startup::context::StartupTask) and answers its result; a task that gave none (its thread could not be started or panicked) is written to `log` at
 /// info level (not an error: the callers carry on without the optional result, e.g. no early-decode plan). Behaviour is otherwise the same as `task.join()`.
 #[doc(hidden)]
 pub fn join_logged<T: Send + 'static>(
@@ -271,14 +252,14 @@ impl StartupState {
     ///
     /// 1. **Early decode** (361-364): when the early-decode slot holds a task AND `launch.initial_file` is `Some`: spawn a worker (`PhotoReview.EarlyDecodeStart`) that `join`s the task and runs
     ///    `early_decode::start_early_decode(plan, &graph.size_source, &settings, file, &mark)`. Only HERE, after the lock: a refused second launch never decodes (it returned from phase one).
-    /// 2. **Window** (366-367): [`create_main_window`](Self::create_main_window)`?`; `options.on_main_window_ready.take()` is called with `&main` (an `&Rc<MainWindow>`, D-W8B6-52) (UI thread).
+    /// 2. **Window** (366-367): [`create_main_window`](Self::create_main_window)`?`; `options.on_main_window_ready.take()` is called with `&main` (an `&Rc<MainWindow>`) (UI thread).
     /// 3. **Open the first path** (370-372): `main.open_initial(launch.initial_path(), launch.initial_file.is_some())`. The C# observed the returned task (`"Open initial path failed"`); the Rust call is
     ///    synchronous and infallible, the view model reports its own failures.
     /// 4. **Forwarded request that arrived while starting** (374-381): `router.take_pending()` -> `router.on_forwarded_open(path)` once.
     /// 5. **Journal** (383-386): `start_journal_recovery()` unless smoke.
     /// 6. **Repair notice** (388-391): `settings_load::repair_notice(&store, &LocalizerSettingsTexts::new(Localizer::current()))` -> `services.dialog_service.show_message(app_title, text)` (modal
     ///    information box, once; a valid config shows nothing).
-    /// 7. **First-run import consent** (Rust-only, P-490; not for `--smoke`): when the import held entries back, `settings_load::offer_held_back_import` asks the
+    /// 7. **First-run import consent** (Rust-only; not for `--smoke`): when the import held entries back, `settings_load::offer_held_back_import` asks the
     ///    import question (Yes/No, default No) over the main window and saves them on Yes.
     pub(super) fn phase_two(self: &Rc<Self>) -> Result<(), StartupError> {
         // 1. Early decode, only after the instance lock.
@@ -317,7 +298,7 @@ impl StartupState {
 
         // 3. The first path.
         main.open_initial(self.launch.initial_path(), self.launch.initial_file.is_some());
-        // UI finding 44 (Rust-only): arguments were given but none exists; say so instead of a blank window.
+        // Rust-only: arguments were given but none exists; say so instead of a blank window.
         if let Some(missing) = self.launch.first_missing_argument() {
             let changes = main.view_model().borrow_mut().show_launch_path_missing(missing);
             main.apply_changes(&changes);

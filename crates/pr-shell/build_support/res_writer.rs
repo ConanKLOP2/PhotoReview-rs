@@ -1,13 +1,6 @@
-//! Pure writer of a Win32 `.res` resource file (the format `rc.exe` produces and `link.exe` / `lld-link` accept as an input). Used by `crates/pr-shell/build.rs` through
-//! `#[path = "build_support/res_writer.rs"] mod res_writer;` and by the test `tests/build_res_writer.rs` through the same `#[path]`, so the build script is tested without running it.
-//! Unit W8-20a. Contract: `contracts/W8-20a.md` (decision D-W8B6-42: no resource crate, one hand-written `.res`).
-//!
-//! What the exe needs (C# `PhotoReview.Shell.Win32.csproj`: `ApplicationManifest` + `ApplicationIcon`): the process manifest (`RT_MANIFEST` id 1, the `shell.manifest` of `pr-platform-win`, which
-//! declares PerMonitorV2 and Common-Controls v6) and the application icon as an `RT_GROUP_ICON` with the id `32512` (`IDI_APPLICATION`, which `ShellIcons::load` reads, D-W8B3H-16) plus its
-//! `RT_ICON` images. W10-R2 can append release-only `VERSIONINFO` with `append_version`;
-//! the existing `build_res` API retains the W8 no-version default.
-//!
-//! Pure: no file system, no environment, no `unsafe`. This file must compile in a build script, so it uses `std` only.
+//! Pure writer of a Win32 `.res` resource file, included by `build.rs` and `tests/build_res_writer.rs` through `#[path]`: RT_MANIFEST id 1 plus the application icon
+//! as an `RT_GROUP_ICON` with id `32512` (`IDI_APPLICATION`, read by `ShellIcons::load`) and its `RT_ICON` images; release builds append `VERSIONINFO` with `append_version`.
+//! No file system, environment or `unsafe`; `std` only because it compiles in a build script.
 #![allow(dead_code)] // included by build.rs and by tests with #[path]: each includer uses a different subset of the items
 
 /// `RT_ICON`.
@@ -34,16 +27,9 @@ pub enum ResError {
     TooManyImages,
 }
 
-/// Builds the bytes of a `.res` file, in this order (every resource header is 4-byte aligned and every data block is padded with zeros to a multiple of 4):
-///
-/// 1. The mandatory empty first resource (`DataSize` 0, `HeaderSize` 32, type id 0, name id 0, all other fields 0).
-/// 2. `RT_MANIFEST` id [`PROCESS_MANIFEST_ID`], language [`LANGUAGE_NEUTRAL`], the UTF-8 bytes of `manifest_xml` exactly as given (no BOM added).
-/// 3. When `ico` is `Some`: one `RT_ICON` resource per image of the `.ico` directory, ids `1..=count` in directory order, data = the image bytes (`bytesInRes` bytes at `imageOffset`, copied as
-///    they are: BMP DIBs and PNG-compressed images alike), then ONE `RT_GROUP_ICON` resource with id [`APP_ICON_GROUP_ID`]: `GRPICONDIR { reserved 0, type 1, count }` followed by one 14-byte
-///    `GRPICONDIRENTRY { width, height, colorCount, reserved, planes, bitCount, bytesInRes (u32), id (u16: the RT_ICON id) }` per image (the `.ico` entry with its 4-byte offset replaced by the id).
-///
-/// Header layout of one resource: `DataSize u32`, `HeaderSize u32`, `TYPE` as `0xFFFF` + `u16` id, `NAME` as `0xFFFF` + `u16` id, padding to 4 bytes, `DataVersion u32` 0, `MemoryFlags u16`
-/// (`0x1030` = MOVEABLE | PURE | DISCARDABLE for icons and manifest), `LanguageId u16`, `Version u32` 0, `Characteristics u32` 0. All integers little endian.
+/// Builds the bytes of a `.res` file: the mandatory empty first resource, `RT_MANIFEST` id [`PROCESS_MANIFEST_ID`] (UTF-8 as given, no BOM), and, when `ico` is `Some`,
+/// one `RT_ICON` per image (ids `1..=count`, bytes copied as they are) plus one `RT_GROUP_ICON` with id [`APP_ICON_GROUP_ID`].
+/// Every resource header is 4-byte aligned, every data block is zero padded to 4 bytes, integers are little endian.
 pub fn build_res(manifest_xml: &str, ico: Option<&[u8]>) -> Result<Vec<u8>, ResError> {
     let mut out = Vec::new();
     push_resource(&mut out, 0, 0, 0, 0, &[]);

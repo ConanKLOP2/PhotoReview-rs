@@ -1,11 +1,6 @@
-//! The whole-shell test rig of unit W8-20b (`contracts/W8-20b.md`): the Rust twin of the C# `ShellRun` + `TestJpeg` + `ShellFrames` helpers of `tests/PhotoReview.Shell.Integration.Tests/Startup/`
-//! (baseline `d92d6aae`). It starts `ShellStartup::run` for real on its own STA thread (a hidden desktop when the lead runs the tests through `tools/run-tests-hidden.ps1`, WARP, a temp data
-//! root, a unique instance prefix, no perf listener, no process hooks, no activation) and exposes what a test may do to it: send input messages from OTHER threads, run a closure on the UI
-//! thread, wait for a CONDITION on the state the window reports after every frame (a `Condvar`, never a sleep or a poll), and close it.
+//! The whole-shell test rig: the Rust twin of the C# `ShellRun` + `TestJpeg` + `ShellFrames` helpers of `tests/PhotoReview.Shell.Integration.Tests/Startup/` (baseline `d92d6aae`). It starts `ShellStartup::run` for real on its own STA thread (WARP, a temp data root, a unique instance prefix, no perf listener, no process hooks, no activation) and exposes what a test may do to it: send input messages from OTHER threads, run a closure on the UI thread, wait for a CONDITION on the state the window reports after every frame (a `Condvar`, never a sleep or a poll), and close it.
 //!
-//! Self-contained on purpose (AGENTS.md "Mutation testing and parallel agents": helper files get a name unique to the unit): it does NOT include `startup_fixture.rs` of 17d/17e, which those units
-//! edit; the two rigs only share the public API of `pr_shell::startup` (`ShellStartup::run`, `ShellStartupOptions`, `GraphBuilder`). Included by every `ui_smoke*.rs` with
-//! `#[path = "common/ui_smoke_fixture.rs"] mod ui_smoke_fixture;`.
+//! Self-contained on purpose: it does NOT include `startup_fixture.rs`; the two rigs only share the public API of `pr_shell::startup`. Included by every `ui_smoke*.rs` with `#[path = "common/ui_smoke_fixture.rs"] mod ui_smoke_fixture;`.
 //!
 //! No unsafe code: messages go through ui_driver. Each native test re-executes in an isolated child process.
 #![allow(dead_code)] // Each smoke binary uses a different subset of this shared rig.
@@ -109,7 +104,7 @@ pub type CustomGraphFn = Box<dyn FnOnce(&AppPathsForRig) -> GraphBuilder + Send>
 
 /// The graph the shell runs on.
 pub enum GraphChoice {
-    /// `production_graph_builder()` (W8-09b) over the temp `AppPaths`, with `TempFolderRecycleBin` as the Recycle Bin: the normal choice.
+    /// `production_graph_builder()` over the temp `AppPaths`, with `TempFolderRecycleBin` as the Recycle Bin: the normal choice.
     Production,
     /// A caller's builder (the stale-preview test wraps the decoder factory; the keep-warm test injects the work): built from the temp paths by the closure.
     Custom(CustomGraphFn),
@@ -203,11 +198,9 @@ pub struct UiProbe {
     pub view_model: SharedViewModel,
     /// The viewport controller (scroll offsets, extents, layout).
     pub viewport: Rc<ViewportController>,
-    /// The main window itself (`Rc<MainWindow>`): S2 needs `with_surface` (fault hooks), `render_now`, `image_cache`, `has_surface` and `window().insert_message_handler_first(..)`. It is why
-    /// `ShellStartupOptions::on_main_window_ready` takes `&Rc<MainWindow>`: a `&MainWindow` cannot be kept after the hook returns and `MainWindow` is not `Clone`.
+    /// The main window itself (`Rc<MainWindow>`): needs `with_surface` (fault hooks), `render_now`, `image_cache`, `has_surface` and `window().insert_message_handler_first(..)`. A `&MainWindow` cannot be kept after the hook returns and `MainWindow` is not `Clone`, hence `on_main_window_ready` takes `&Rc<MainWindow>`.
     pub main_window: Rc<pr_platform_win::host::main_window::core::MainWindow>,
-    /// `MainWindow::composer()` read when the window was ready (`None` if the surface was not attached yet; the S2/S3 tests wait for the first image first). Slice S3 reads `pending()`,
-    /// `current()` and `last_drawn()` from it, as the C# helper `IsSettled` does.
+    /// `MainWindow::composer()` read when the window was ready (`None` if the surface was not attached yet: wait for the first image first). Tests read `pending()`, `current()` and `last_drawn()` from it, as the C# helper `IsSettled` does.
     pub composer: Option<Rc<PresentationComposer>>,
 }
 

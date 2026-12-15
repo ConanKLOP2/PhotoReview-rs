@@ -1,4 +1,4 @@
-//! P-343: `join_logged` (the consumer of `StartupTask::join` in `startup::run`) writes a swallowed worker failure to the log at info level and changes nothing else.
+//! `join_logged` (the consumer of `StartupTask::join` in `startup::run`) writes a swallowed worker failure to the log at info level and changes nothing else.
 use std::sync::Mutex;
 
 use pr_app::startup::context::StartupTask;

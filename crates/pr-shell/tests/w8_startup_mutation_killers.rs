@@ -5,8 +5,6 @@ use pr_shell::startup::error::StartupError;
 
 #[test]
 fn localized_settings_texts_match_the_english_oracle_for_every_member() {
-    // Mutants: crates/pr-app/src/startup/settings_load.rs:138,141,144,148,151,155,161,165,169;
-    // replace each SettingsTexts method with String::new() or "xyzzy".into().
     // C#: ShellStartup uses the Tr-backed SettingsTexts; EnglishSettingsTexts is the independent English oracle.
     use pr_core::settings::app_settings::{EnglishSettingsTexts, SettingsTexts};
     let texts =
@@ -65,7 +63,6 @@ fn localized_settings_texts_match_the_english_oracle_for_every_member() {
 
 #[test]
 fn settings_texts_debug_names_the_adapter_without_dumping_the_catalog() {
-    // Mutant: crates/pr-app/src/startup/settings_load.rs:125, replace Debug::fmt with Ok(Default::default()).
     // Rust diagnostic; no C# Debug counterpart.
     let texts =
         pr_app::startup::settings_load::LocalizerSettingsTexts::new(pr_l10n::localizer::built_in_english_localizer());
@@ -74,7 +71,6 @@ fn settings_texts_debug_names_the_adapter_without_dumping_the_catalog() {
 
 #[test]
 fn settings_load_failure_display_preserves_both_io_and_worker_messages() {
-    // Mutant: crates/pr-app/src/startup/settings_load.rs:52, replace Display::fmt with Ok(Default::default()).
     // C#: ShellStartup.RunStartupGuardedAsync -> FailStartup(ex.Message).
     use pr_app::startup::settings_load::StartupLoadError;
     for (error, expected) in [
@@ -94,7 +90,6 @@ fn settings_load_failure_display_preserves_both_io_and_worker_messages() {
 
 #[test]
 fn loaded_settings_debug_names_the_result_without_dumping_user_settings() {
-    // Mutant: crates/pr-app/src/startup/settings_load.rs:36, replace Debug::fmt with Ok(Default::default()).
     // Rust diagnostic of the C# settings/localizer result; no C# Debug counterpart.
     let loaded = pr_app::startup::settings_load::LoadedSettings {
         settings: std::sync::Arc::new(pr_core::settings::app_settings::AppSettings::new(
@@ -129,7 +124,6 @@ impl pr_app::services::prewarm::PrewarmPreviews for UnusedPreviews {
 
 #[test]
 fn early_decode_plan_debug_reports_the_predicted_box_without_resolving_previews() {
-    // Mutant: crates/pr-app/src/startup/early_decode.rs:35, replace Debug::fmt with Ok(Default::default()).
     // Rust diagnostic of the C# EarlyDecodePlan; no C# Debug counterpart.
     let plan = pr_app::startup::early_decode::EarlyDecodePlan {
         previews: std::sync::Arc::new(UnusedPreviews),
@@ -146,7 +140,6 @@ fn early_decode_plan_debug_reports_the_predicted_box_without_resolving_previews(
 
 #[test]
 fn instance_failure_display_preserves_the_lock_failure_message() {
-    // Mutant: crates/pr-app/src/startup/instance.rs:24, replace Display::fmt with Ok(Default::default()).
     // C#: ShellStartup.StartupCoreAsync propagates InstanceScope failures to FailStartup.
     let error = pr_app::startup::instance::InstanceStartError {
         message: "fake mutex acquisition failed".into(),
@@ -156,7 +149,6 @@ fn instance_failure_display_preserves_the_lock_failure_message() {
 
 #[test]
 fn startup_failure_display_preserves_the_cause_for_the_failure_dialog() {
-    // Mutant: crates/pr-shell/src/startup/error.rs:38, replace Display::fmt with Ok(Default::default()).
     // C#: ShellStartup.FailStartup passes ex.Message to Tr.AppStartupFailed.
     for (error, expected) in [
         (StartupError::Graph("graph failure".into()), "graph failure"),

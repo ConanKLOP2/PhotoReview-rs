@@ -357,7 +357,7 @@ fn recovery_retry_takes_the_file_action_gate() {
 
 #[test]
 fn undo_takes_the_same_file_action_gate_as_retry() {
-    // Twin of `recovery_retry_takes_the_file_action_gate` (ST-INVMAP L2): undo and retry must share the ONE gate of the
+    // Twin of `recovery_retry_takes_the_file_action_gate`: undo and retry must share the ONE gate of the
     // file action service (INV-4). While another action holds it, Undo is refused untouched; once released it works.
     let root = composition_fixture::temp_root();
     let source_dir = root.path().join("source");

@@ -1,8 +1,7 @@
-//! Slice S4 of unit W8-20b (`contracts/W8-20b.md`): the six whole-shell tests of C# `ShellOverlayIntegrationTests` that `W8-15j` defers ("Deferred to W8-20b: the other six"). Baseline `d92d6aae`,
-//! `tests/PhotoReview.Shell.Integration.Tests/Startup/ShellOverlayIntegrationTests.cs` (the two others, the real click on Fit and the Tools anchor, are ported by 15j).
+//! Whole-shell overlay tests: six cases of C# `Startup/ShellOverlayIntegrationTests.cs`.
 //!
 //! Native (`#[ignore = "native: needs desktop"]`). The tests that switch the language or the settings serialise on one `static Mutex` and restore `Localizer::set_current` in a guard (the C#
-//! "GlobalState" collection). Remaining unported cases retain explicit pending/blocked ignore reasons.
+//! "GlobalState" collection).
 #![cfg(windows)]
 use pr_app::overlay::element::ElementNode;
 use pr_l10n::localizer::{Localizer, create_pseudo};

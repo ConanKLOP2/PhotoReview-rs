@@ -1,13 +1,6 @@
 //! Port of `PhotoReview.App.Shared/Composition/SharedServiceContracts.cs` (C# baseline `d92d6aae`, 23 lines).
-//! Contract: `contracts/W8-09a.md`.
-//!
-//! C-16: composition shared by the old WPF app and the Win32 shell. The C# `IServiceProvider` is gone (no DI container), so
-//! `Func<IServiceProvider, IImageDecoder>` becomes a plain [`DecoderProvider`] closure. `IPresentationSinkFactory` and
-//! `MainViewModelSinkCallbacks` keep their C# shape (the host builds the sink from five callbacks into the view model) and now live in
-//! `pr_app::coordinators::sink_callbacks`; they are re-exported below.
-//!
-//! Threading: the callbacks and the sink run on the UI thread only (no `Send`/`Sync` bounds), like every sink of
-//! `coordinators::traits`.
+//! The C# `IServiceProvider` is gone, so `Func<IServiceProvider, IImageDecoder>` becomes a plain [`DecoderProvider`] closure; the sink factory types live in `pr_app::coordinators::sink_callbacks`.
+//! Threading: the callbacks and the sink run on the UI thread only (no `Send`/`Sync` bounds).
 use std::fmt;
 use std::sync::Arc;
 
@@ -36,8 +29,7 @@ impl fmt::Debug for SharedServiceOptions {
     }
 }
 
-// Defined in `pr_app::coordinators::sink_callbacks` (D-W8B4X-13, amendment A11) so `pr-platform-win` can implement the
-// factory; re-exported here under the 09a/09b names.
+// Defined in `pr_app::coordinators::sink_callbacks` so `pr-platform-win` can implement the factory; re-exported here.
 pub use pr_app::coordinators::sink_callbacks::{
     MainViewModelSinkCallbacks, PresentationSinkFactory, SetCurrentImageCallback,
 };

@@ -1,11 +1,5 @@
-//! The native seams of the shared service graph, as ONE struct (W8-09b slice S2/S3; `contracts/W8-09b.md`, decision D-W8B6-152).
-//!
-//! C# registered each OS service as its own DI singleton (`WindowsRecycleBin.Instance`, `WindowsLiveOperationRegistry`, `WindowsMemoryProbe`, `WindowsNaturalComparer.Instance`,
-//! `WindowsDisplayClock.Instance`, `ExplorerOrderService`, and the static helpers `RamBudgetPolicy`, `MemoryHeadroom`, `WicImageEncoder`, `WicCacheImageReader`, `EmbeddedThumbnailReader`,
-//! `WicPixelScaler`, `WindowsShellIntegration`, `CultureInfo`) and a test replaced any of them with `services.AddSingleton<..>(fake)`. Rust has no container, so the OS seams are the
-//! fields of [`PlatformServices`]: [`PlatformServices::production`] fills them with the real adapters, a test builds the struct field by field from fakes (no `Default`: a missing seam is a
-//! compile error, the Rust form of C# "fails loudly when missing"). `registry::SharedServices::build` takes one by value and never builds an OS object itself.
-//!
+//! The native seams of the shared service graph, as ONE struct. C# registered each OS service as its own DI singleton and a test replaced any of them; Rust has no container, so the OS seams are the fields of [`PlatformServices`]:
+//! [`PlatformServices::production`] fills them with the real adapters, a test builds the struct field by field from fakes (no `Default`: a missing seam is a compile error). `registry::SharedServices::build` takes one by value and never builds an OS object itself.
 //! Everything here is `Send + Sync` (the preview service, the decoders and the journal run these on workers).
 use std::error::Error;
 use std::fmt;
@@ -27,13 +21,13 @@ use pr_l10n::loader::UiCulture;
 use pr_libraw::decoder::LibRawApi;
 use pr_turbojpeg::decoder::{FineScaleError, FineScaler};
 
-/// The OS seams. Field names are the Rust names of the C# registrations (golden `shell-composition-registrations`, indices 28 to 33, plus the static helpers listed in the module doc).
+/// The OS seams. Field names are the Rust names of the C# registrations.
 #[derive(Clone)]
 pub struct PlatformServices {
-    /// C# `IRecycleBin` = `WindowsRecycleBin.Instance`. Production: `WindowsRecycleBin::new(Arc::new(WindowsRecycleBinRestoreBackend::new(log)))`. Tests (and the `GraphOverrides::recycle_bin`
-    /// of the 20b smoke tests): a fake or `TempFolderRecycleBin`; NEVER the real bin (AGENTS.md).
+    /// C# `IRecycleBin` = `WindowsRecycleBin.Instance`. Production: `WindowsRecycleBin::new(Arc::new(WindowsRecycleBinRestoreBackend::new(log)))`. Tests (and `GraphOverrides::recycle_bin`):
+    /// a fake or `TempFolderRecycleBin`; NEVER the real bin (AGENTS.md).
     pub recycle_bin: Arc<dyn RecycleBin>,
-    /// C# `ILiveOperationRegistry` = `WindowsLiveOperationRegistry(log)`. Production: `WindowsLiveOperationRegistry::new(log, pr_core::identity::INSTANCE_PREFIX)` (`PhotoReviewRs`, R0002:
+    /// C# `ILiveOperationRegistry` = `WindowsLiveOperationRegistry(log)`. Production: `WindowsLiveOperationRegistry::new(log, pr_core::identity::INSTANCE_PREFIX)` (`PhotoReviewRs`:
     /// the C# default prefix `PhotoReview` would make this app's markers collide with the C# app's).
     pub live_operations: Arc<dyn LiveOperationRegistry>,
     /// C# `IMemoryProbe` = `WindowsMemoryProbe(log)`.

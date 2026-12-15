@@ -1,4 +1,4 @@
-//! W8-20a: argument decoding and exit code pass-through of `pr_shell::entry`; no window. Port of `Program.cs` (new tests, no C# twin).
+//! Argument decoding and exit code pass-through of `pr_shell::entry`; no window. Port of `Program.cs` (new tests, no C# twin).
 #![cfg(windows)]
 use std::ffi::OsString;
 

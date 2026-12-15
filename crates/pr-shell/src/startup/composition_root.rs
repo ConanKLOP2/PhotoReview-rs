@@ -1,9 +1,5 @@
-//! Port of `PhotoReview.Shell.Win32/Startup/ShellCompositionRoot.cs` (109 lines, baseline `d92d6aae`): `ShellHostServices` (18), `ShellCompositionRoot` (25-90),
-//! `ShellFolderPickerAdapter` (93-96); `ShellNoticeSink` (102-109) is NOT ported (D-W8B6-8). Unit W8-17c. Contract: `contracts/W8-17c.md`.
-//!
-//! C-16 shell part. The C# builds a DI container (`AddPhotoReviewShared` plus the host services); Rust has none (plan section 09), so the root is a plain function that
-//! returns a struct of the host-provided services. The SHARED graph (settings store, journal, view model...) is W8-09b's `composition::registry`; the two meet through
-//! [`GraphSlot`] (the C# lazy resolution: the dialog port needs the graph, the graph needs the dialog service).
+//! Port of `PhotoReview.Shell.Win32/Startup/ShellCompositionRoot.cs` (109 lines, baseline `d92d6aae`): `ShellHostServices` (18), `ShellCompositionRoot` (25-90), `ShellFolderPickerAdapter` (93-96); `ShellNoticeSink` (102-109) is NOT ported.
+//! The C# builds a DI container; Rust has none, so the root is a plain function that returns a struct of the host-provided services. The SHARED graph is `composition::registry`; the two meet through [`GraphSlot`] (the dialog port needs the graph, the graph needs the dialog service).
 use std::cell::OnceCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -38,7 +34,7 @@ use super::secondary_dialogs::{DialogFactorySeams, DialogHostParts, DialogServic
 pub struct ShellHostServices {
     /// C# `Dispatcher` (also the `IUiScheduler` and `IUiDispatcher` of the graph).
     pub dispatcher: Win32UiDispatcher,
-    /// C# `OwnerWindow`: the owner HWND of the dialogs, `0` while there is no main window or it is destroyed. Evaluated at USE time, never cached (D-W8B5-1).
+    /// C# `OwnerWindow`: the owner HWND of the dialogs, `0` while there is no main window or it is destroyed. Evaluated at USE time, never cached.
     pub owner_window: Rc<dyn Fn() -> Hwnd>,
     /// C# `Loop`: the shell message loop (a modeless Benchmark window and the modal loops run nested in it). `None` = the plain loop of `NativeDialog` (tests).
     pub message_loop: Option<Rc<MessageLoop>>,
@@ -51,14 +47,14 @@ impl std::fmt::Debug for ShellHostServices {
 }
 
 impl ShellHostServices {
-    /// A fresh `Box<dyn Fn() -> Hwnd>` over the same owner provider (one per service, D-W8B5-1).
+    /// A fresh `Box<dyn Fn() -> Hwnd>` over the same owner provider (one per service).
     pub fn owner_closure(&self) -> Box<dyn Fn() -> Hwnd> {
         let owner = self.owner_window.clone();
         Box::new(move || owner())
     }
 }
 
-/// The services of the shared graph that the dialogs need, bound by W8-17e AFTER the graph is built (the factory of the lazy port runs on the first dialog, later).
+/// The services of the shared graph that the dialogs need, bound AFTER the graph is built (the factory of the lazy port runs on the first dialog, later).
 pub type GraphSlot = Rc<OnceCell<Rc<DialogServices>>>;
 
 /// The replaceable parts (the C# `Action<IServiceCollection>? overrides` of the tests and the `ISecondaryWindowPort` registered ahead of time).
@@ -85,7 +81,7 @@ impl std::fmt::Debug for ShellServicesOptions {
 }
 
 /// C# `IFolderPicker` over `FolderPicker` (C# `ShellFolderPickerAdapter`, lines 92-96). `Err` of the folder dialog is logged (`"Folder dialog failed"`) and answers
-/// `None` (D-W8B5-2, D-W8B5-11 a).
+/// `None`.
 pub struct ShellFolderPickerAdapter {
     picker: Rc<FolderPicker>,
     log: Arc<dyn Log>,
@@ -118,7 +114,7 @@ impl IFolderPicker for ShellFolderPickerAdapter {
     }
 }
 
-/// What C# `ShellCompositionRoot.ConfigureServices` registers for the host (its numbered section 1), as fields. The graph services of section 2 are W8-09b.
+/// What C# `ShellCompositionRoot.ConfigureServices` registers for the host (its numbered section 1), as fields. The graph services of section 2 are in `composition::registry`.
 pub struct ShellServices {
     /// C# `ShellPresentationHub` singleton.
     pub hub: Rc<ShellPresentationHub>,
@@ -136,7 +132,7 @@ pub struct ShellServices {
     pub folder_picker: Rc<FolderPicker>,
     /// C# `SecondaryWindowPortHost`'s lazy port (one for `Win32DialogService`, `Win32ZoomPromptService` and the host).
     pub secondary_port: Rc<LazySecondaryPort>,
-    /// C# `SecondaryWindowPortHost`: `dispose()` closes the open secondary windows (call it on the UI thread before the owner window is destroyed, D-W8B5-11 b).
+    /// C# `SecondaryWindowPortHost`: `dispose()` closes the open secondary windows (call it on the UI thread before the owner window is destroyed).
     pub secondary_port_host: Rc<SecondaryWindowPortHost>,
     /// C# `IZoomPromptService` = `Win32ZoomPromptService(host.OwnerWindow, port)`.
     pub zoom_prompt: Rc<Win32ZoomPromptService>,
@@ -225,7 +221,7 @@ impl ShellServices {
             );
             Some(Rc::new(SecondaryWindowRouter::new(native)))
         });
-        // A request before the graph is bound answers `None` and is retried later (review startup M3), instead of being kept for the whole session.
+        // A request before the graph is bound answers `None` and is retried later, instead of being kept for the whole session.
         let ready: Box<dyn Fn() -> bool> = Box::new(move || {
             let ready = overridden || ready_slot.get().is_some();
             if !ready {
@@ -269,9 +265,8 @@ impl ShellServices {
         }
     }
 
-    /// The service entries of `MainWindowOptions::extensions` (C# `ShellMainWindowOptions.ZoomPrompt` and the dialog service): the zoom prompt and, for W9-R8, the
-    /// dialog service that shows the rename box (F2 / "Rename..."; without `DialogServiceOption` both do nothing). P-491: also the sink of `shell-errors.log`
-    /// (C# `ShellErrorLog.Report`), which writes to the file that phase one configured.
+    /// The service entries of `MainWindowOptions::extensions` (C# `ShellMainWindowOptions.ZoomPrompt` and the dialog service): the zoom prompt and the dialog service that shows the rename box (F2 / "Rename..."; without `DialogServiceOption` both do nothing).
+    /// Also the sink of `shell-errors.log` (C# `ShellErrorLog.Report`), which writes to the file that phase one configured.
     pub fn window_service_extensions(&self) -> FeatureOptions {
         let mut extensions = FeatureOptions::default();
         extensions.insert(ZoomPromptOption(self.zoom_prompt.clone()));
@@ -295,7 +290,7 @@ impl ShellServices {
         self.graph_slot.set(services).is_ok()
     }
 
-    /// The `DialogHostParts` this root would give the production dialogs (the host half of the factory; exposed for 17e and the tests).
+    /// The `DialogHostParts` this root would give the production dialogs (the host half of the factory; exposed for the tests).
     pub fn dialog_host_parts(&self, version: Option<String>) -> DialogHostParts {
         make_host_parts(
             self.clipboard.clone(),
@@ -307,7 +302,7 @@ impl ShellServices {
     }
 }
 
-/// The version the Settings window shows and the update check compares when the options carry none (review ST-SHELL M4). C# `SettingsDialog`:
+/// The version the Settings window shows and the update check compares when the options carry none. C# `SettingsDialog`:
 /// `Options.Version ?? BuildInfo.GetVersion(assembly)`; Rust has no assembly attribute, so the running version is the crate version (`env!("CARGO_PKG_VERSION")`,
 /// e.g. `"0.1.0"`, which `AppVersion::try_parse` accepts). DIVERGENCE: the label shows the bare version, not the C# `BuildInfo.Describe` line (`Phiên bản .. · build ..`),
 /// because this one field is also the update-check version; a separate label needs the build time (not stamped yet).

@@ -1,10 +1,7 @@
-//! Slice S5 of unit W8-20b (`contracts/W8-20b.md`): the whole-shell secondary-window tests that no earlier contract owns, plus the one `NativeDialogLoopTests` case that needs the composition root.
-//! Baseline `d92d6aae`: `Startup/ShellNativeDialogsIntegrationTests.cs` (3), `Startup/ShellSecondaryWindowBridgeTests.cs` (2), `Startup/ShellSecondaryWindowFallbackTests.cs` (1),
-//! `Shell.Tests/Dialogs/Native/NativeDialogLoopTests.cs` (1, assigned here by `contracts/W8-18o.md`).
+//! Whole-shell secondary-window tests (Settings, Recovery, Diagnostics, Benchmark, zoom prompt) plus the one `NativeDialogLoopTests` case that needs the composition root.
+//! Ports `Startup/ShellNativeDialogsIntegrationTests.cs`, `ShellSecondaryWindowBridgeTests.cs`, `ShellSecondaryWindowFallbackTests.cs` and `Shell.Tests/Dialogs/Native/NativeDialogLoopTests.cs`.
 //!
-//! Native (`#[ignore = "native: needs desktop"]`). Every dialog is found by its owner (the main HWND) and thread; it is closed by posting `WM_COMMAND` `IDOK`/`IDCANCEL` or `WM_CLOSE`; every
-//! "wait for the dialog" is a bounded wait on a condition the UI thread signals (no sleep). The "no WPF assembly is loaded" assertions of the C# bridge test have no Rust twin (WPF is retired).
-//! Remaining unported cases retain explicit pending/blocked ignore reasons.
+//! Native (`#[ignore = "native: needs desktop"]`). Dialogs are found by owner and thread and closed by posting `WM_COMMAND` or `WM_CLOSE`; every wait is bounded on a condition the UI thread signals (no sleep).
 #![cfg(windows)]
 use pr_core::abstractions::SettingsTarget;
 use pr_platform_win::ui_driver;

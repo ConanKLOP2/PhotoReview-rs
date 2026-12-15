@@ -1,4 +1,4 @@
-//! W10-R2; release-only Win32 VERSIONINFO. Port of the release version resource
+//! Release-only Win32 VERSIONINFO. Port of the release version resource
 //! configured by PhotoReview.Shell.Win32.csproj and Directory.Build.targets.
 //! Layout/constants checked against Windows SDK 10.0.26100.0 um/verrsrc.h.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,7 +59,7 @@ pub fn version_resource(version: &str) -> Result<Vec<u8>, VersionError> {
         .flat_map(u32::to_le_bytes)
         .collect();
     let mut strings = Vec::new();
-    // No unverified company/copyright claim. The application name is project-owned (R0002).
+    // No unverified company/copyright claim. The application name is project-owned.
     for (key, value) in [
         ("FileDescription", "PhotoReviewRs"),
         ("ProductName", "PhotoReviewRs"),

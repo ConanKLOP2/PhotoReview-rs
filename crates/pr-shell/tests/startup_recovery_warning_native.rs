@@ -1,5 +1,5 @@
-//! P-492 (RV-A14): when the operation journal cannot be read, Recovery TELLS the user, through the PRODUCTION start-up (no warning sink is injected).
-//! C# source: `Win32SecondaryWindowPort.ShowRecovery` (baseline `506dbeb0`): `_warnings ?? TaskDialogWarningSink.Instance`.
+//! When the operation journal cannot be read, Recovery TELLS the user, through the PRODUCTION start-up (no warning sink is injected).
+//! C# source: `Win32SecondaryWindowPort.ShowRecovery`: `_warnings ?? TaskDialogWarningSink.Instance`.
 //!
 //! The whole shell on a temp data root. The journal is made unreadable by a handle of this test that shares nothing. The real task dialog is found by its
 //! owner and closed with OK; every wait of the rig is bounded, and the isolated child process is the last guard against a box that stays open.

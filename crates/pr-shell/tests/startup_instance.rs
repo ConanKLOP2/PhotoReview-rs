@@ -1,4 +1,4 @@
-//! W8-17d real named-object guards, no application data or Recycle Bin access.
+//! Real named-object guards, no application data or Recycle Bin access.
 #![cfg(windows)]
 #[path = "common/startup_fixture.rs"]
 mod startup_fixture;

@@ -1,4 +1,4 @@
-//! W8-17d shell defaults and panic boundary; no window, GPU, or process-environment mutation.
+//! Shell defaults and panic boundary; no window, GPU, or process-environment mutation.
 #![cfg(windows)]
 use pr_app::startup::options::EnvSource;
 use pr_shell::startup::{
@@ -24,7 +24,7 @@ fn shell_startup_options_use_environment_and_leave_every_optional_seam_empty() {
     assert!(!options.warm_graphics);
     assert!(options.activate && options.install_process_hooks && options.start_perf_listener);
     assert_eq!(options.smoke_timeout.as_secs(), 30);
-    // P-489: the real run reads the number culture from Windows.
+    // the real run reads the number culture from Windows.
     assert!(options.number_culture.is_none());
     assert!(ShellStartupOptions::default().number_culture.is_none());
     assert!(options.graph_builder.is_none() && options.mark.is_none() && options.journal_recovery.is_none());

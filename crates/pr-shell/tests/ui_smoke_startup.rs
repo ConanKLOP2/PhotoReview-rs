@@ -1,5 +1,4 @@
-//! Slice S2 of unit W8-20b (`contracts/W8-20b.md`): the four whole-shell tests of C# `ShellStartupTests` that `W8-17e` leaves to this unit because they exercise the render path
-//! (`contracts/W8-17e.md` D-W8B6-37 and "NOT here"). Baseline `d92d6aae`, file `tests/PhotoReview.Shell.Integration.Tests/Startup/ShellStartupTests.cs`.
+//! Whole-shell render-path tests: four cases of C# `Startup/ShellStartupTests.cs`.
 //!
 //! Native (`#[ignore = "native: needs desktop"]`), WARP, one isolated `UiSmokeRun` each.
 #![cfg(windows)]

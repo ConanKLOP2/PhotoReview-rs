@@ -1,4 +1,4 @@
-//! Temp-root shell startup fixture for W8-17c native integration checks.
+//! Temp-root shell startup fixture for native integration checks.
 //! The dispatcher creates a private hidden Win32 message window used as the owner; a STATIC HWND cannot be created here because this crate must not contain unsafe FFI.
 use pr_app::coordinators::zoom_detail::ThreadRunner;
 use pr_app::presenters::benchmark::BenchmarkSessionFactory;

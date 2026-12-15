@@ -1,4 +1,4 @@
-//! W10-R2 / W8-20a: linked PE data, never LoadLibrary on the executable.
+//! Linked PE data, never LoadLibrary on the executable.
 //! Ports ShellAssemblyTests manifest/name checks; release version checks are new.
 #![cfg(windows)]
 use std::fs;

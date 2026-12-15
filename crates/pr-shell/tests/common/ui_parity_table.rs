@@ -1,10 +1,7 @@
-//! The PARITY row to test map of unit W8-20b (`contracts/W8-20b.md`, "PARITY map"): every `K-*` (section 1), `C-*` (section 2) and `W-*` (section 4) row of `docs/PARITY.md`, plus the
-//! status row `K-43`, with the Rust test files that prove it. The guard test
+//! The PARITY row to test map (`docs/PARITY.md`): every `K-*` (section 1), `C-*` (section 2) and `W-*` (section 4) row, plus the status row `K-43`, with the Rust test files that prove it. The guard test
 //! `ui_parity_map::every_named_proof_file_exists` names any proof that does not exist; fix the name, never delete the row.
 //!
-//! `proofs` entries are `"<crate>:<test file stem>"` (the file `crates/<crate>/tests/<stem>.rs`, or `crates/<crate>/tests/<stem>/mod.rs`); `smoke` entries are
-//! `"<ui_smoke file stem>::<test fn>"` (a `fn` of that name in `crates/pr-shell/tests/<stem>.rs`). The proofs of a row are the pure/unit proofs of the unit that owns the behaviour; the
-//! `smoke` entries are the whole-shell proofs of this unit. A row is `Done` in `docs/PARITY.md` only when every proof passes AND (for `Gate::Native`) the lead recorded a desktop run.
+//! `proofs` entries are `"<crate>:<test file stem>"`; `smoke` entries are `"<ui_smoke file stem>::<test fn>"` (a `fn` of that name in `crates/pr-shell/tests/<stem>.rs`). A row is `Done` in `docs/PARITY.md` only when every proof passes AND (for `Gate::Native`) a desktop run was recorded.
 #![allow(dead_code)] // each test binary that includes this table uses a different part of it
 
 /// How a row may be closed in `docs/PARITY.md`.
@@ -12,13 +9,13 @@
 pub enum Gate {
     /// Proven by pure tests (fakes, goldens); `Done` as soon as they pass.
     Pure,
-    /// Needs a window: `Partial (W8-..)` until the lead records an `--include-ignored` desktop run (docs/WAVE-8-PLAN.md, Risks).
+    /// Needs a window: `Partial` until an `--include-ignored` desktop run is recorded.
     Native,
     /// An intentional difference: needs a `Different` row (and an ADR for a behaviour change); the text says which.
     Different(&'static str),
     /// The C# behaviour belongs to retired WPF code and has no Rust twin: the row is closed as `N/A` with this reason.
     Retired(&'static str),
-    /// Not contracted yet (P-44, unit group W8-18x after the P-17 sync patch): the row stays `Partial`.
+    /// Not contracted yet: the row stays `Partial`.
     Pending(&'static str),
 }
 
