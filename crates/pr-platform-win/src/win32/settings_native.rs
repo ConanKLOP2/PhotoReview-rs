@@ -1,8 +1,6 @@
 //! Port of `PhotoReview.Shell.Interop/Win32/SettingsDialogNative.cs` (baseline `d92d6aae`, 61 lines): the user32 calls of the scrolling pages of the Settings window
 //! (`SetParent` to move the template controls into the scrolling viewport, `SetScrollInfo`/`GetScrollInfo` for the page's own vertical scroll bar, `GetKeyState` for
 //! Ctrl+Tab), the `SCROLLINFO` struct (`structs::ScrollInfo`) and `ScrollConstants`.
-//!
-//! Unit W8-11e.
 
 use core::ffi::c_void;
 

@@ -1,13 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Input/DropTarget.cs` (249 lines, baseline `d92d6aae`): `DropData` and `ShellDropTarget`. Unit W8-14d.
-//! Contract: `contracts/W8-14d.md`.
-//!
-//! WP-22: drag-and-drop of files onto the window (WPF `AllowDrop` + `Window_PreviewDragOver`/`Window_Drop`) with a real OLE `IDropTarget`: a
-//! drag that carries files shows the Copy effect, anything else None; a drop opens the FIRST file. The COM object is a `#[implement(IDropTarget)]`
-//! struct (the C# `[GeneratedComClass]`); `RegisterDragDrop` AddRefs it until `RevokeDragDrop` (`dispose`). The Shell COM interfaces themselves are the
-//! `windows` crate's (D-W8B3-10); the signatures below are the ones pinned by the W8-11e recorder test.
-//!
-//! Panic rule: a panic must not unwind out of a COM method (Rust aborts). Every method runs under `host::pending_panic::guarded` and answers
-//! `E_FAIL`; the message loop resumes the panic after `DispatchMessage` (D-W8B3H-4).
+//! Port of `PhotoReview.Shell.Win32/Input/DropTarget.cs`: `DropData` and `ShellDropTarget`.
+//! A real OLE `IDropTarget`: a drag that carries files shows the Copy effect, anything else None; a drop opens the FIRST file.
+//! A panic must not unwind out of a COM method: every method runs under `host::pending_panic::guarded` and answers `E_FAIL`; the message loop resumes it.
 
 use std::cell::Cell;
 use std::error::Error;
@@ -283,7 +276,7 @@ fn write_effect(effect: *mut DROPEFFECT, value: DROPEFFECT) {
     }
 }
 
-/// Runs a COM method body under the panic boundary (D-W8B3H-4): a panic is captured for the message loop and the method answers `E_FAIL`.
+/// Runs a COM method body under the panic boundary: a panic is captured for the message loop and the method answers `E_FAIL`.
 fn com_guarded(body: impl FnOnce() -> windows_core::Result<()>) -> windows_core::Result<()> {
     guarded(Err(E_FAIL.into()), AssertUnwindSafe(body))
 }

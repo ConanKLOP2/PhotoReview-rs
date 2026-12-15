@@ -1,15 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Hosting/ShellWindow.cs` `ProcessMessage` (lines 251-314) and the helpers it alone calls (`UpdateClientSize`,
-//! `RaiseClientSizeChangedIfNeeded`, `UpdateActive`, `RaiseClosing`; baseline `d92d6aae`). Unit W8-13f.
+//! Port of `PhotoReview.Shell.Win32/Hosting/ShellWindow.cs` `ProcessMessage` (lines 251-314) and the helpers it alone calls.
 //!
-//! The order inside `ShellWindowInner::process_message` is the contract:
-//! 1. lifecycle messages (`WM_NCCREATE`, `WM_CREATE`, `WM_DESTROY`, `WM_NCDESTROY`) are handled first and never reach the message handlers;
-//! 2. the window updates its OWN state for `WM_SIZE`, `WM_DPICHANGED`, `WM_ACTIVATE` (so handlers see the new client size / dpi / active flag);
-//! 3. the registered handlers run in registration order; the first `Some(result)` wins and ends the processing;
-//! 4. the defaults: `WM_SIZE` invalidate + 0; `WM_DPICHANGED` 0; `WM_GETMINMAXINFO` set the minimum track size + 0; `WM_CLOSE` raise `Closing`
-//!    (destroy unless cancelled) + 0; `WM_SETCURSOR` with hit-test `HTCLIENT` set our cursor + 1; `WM_ERASEBKGND` 1 (no white flash); `WM_PAINT`
-//!    validate + invalidate + 0; anything else `DefWindowProc`.
-//!
-//! 13e and 13f were ported together (D-W8B3H-13 allows it): this file holds the final `process_message`, not the lifecycle-only first version.
+//! The order inside `ShellWindowInner::process_message` is the contract: lifecycle messages first, then own state for `WM_SIZE`/`WM_DPICHANGED`/`WM_ACTIVATE`, then the handlers in registration order (first `Some` wins), then the defaults.
 
 use super::create::{LIST_EVENT, ShellWindowInner, apply_cursor_handle, cursor_handle};
 use super::dpi::{high_word, low_word};
@@ -23,7 +14,7 @@ use crate::win32::messages::{
 };
 use crate::win32::structs::{Hwnd, Lparam, Lresult, Rect, Wparam};
 
-/// The pointer in the `lparam` of `WM_DPICHANGED` / `WM_GETMINMAXINFO`; a null or misaligned value is "no pointer" (D-W8B3H-19).
+/// The pointer in the `lparam` of `WM_DPICHANGED` / `WM_GETMINMAXINFO`; a null or misaligned value is "no pointer".
 fn aligned_pointer<T>(lparam: Lparam) -> Option<*mut T> {
     (lparam != 0 && lparam as usize % align_of::<T>() == 0).then_some(lparam as *mut T)
 }
@@ -238,7 +229,7 @@ mod tests {
         inner
     }
 
-    // P-397: the default `WM_DPICHANGED => 0` arm answers 0 itself; without the arm the message would go to the default window
+    // The default `WM_DPICHANGED => 0` arm answers 0 itself; without the arm the message would go to the default window
     // procedure (here the counting stand-in answers SENTINEL).
     #[test]
     fn default_wm_dpichanged_answers_zero_without_the_default_window_procedure() {

@@ -1,20 +1,6 @@
-//! Port of `PhotoReview.Shell.Rendering/D2DDrawContext.cs` (359 lines, WP-15 / C-09), baseline `d92d6aae`. Unit W8-12e.
-//! Contract: `contracts/W8-12e.md`.
-//!
-//! The drawing half of the renderer: the per-frame state machine (opacity stack, transform stack, clip depth), `DrawImage` over the tiles
-//! of a `TiledGpuImage<ID2D1Bitmap1>`, the primitives, `DrawText` over a DirectWrite layout, and the offscreen read-back. Opacity is a
-//! multiplier on each brush / bitmap call (no layers); transforms are applied to the context at once (`SetTransform`).
-//!
-//! The geometry (intersect, map to destination, pixel-exact snapping, EXIF orientation matrices) is pure and lives in
-//! `pr_app::viewport::render_geometry` (W8-01c). `SetTransform` and `DrawTextLayout` take `windows-numerics` types (`Matrix3x2`,
-//! `Vector2`); they are named `D2dMatrix` here to keep them apart from the `pr_app` matrix.
-//!
-//! Thread affinity: UI thread only, `!Send` (it owns an `Rc<DeviceResources>`).
-//!
-//! Types (the layering PR landed, D-W8B3R-1): [`PointD`], [`RectD`], [`ColorF`] and [`Matrix3x2`] are the `pr_app` types (re-exported
-//! here, so the paths of the contract keep working). `pr_app`'s `Matrix3x2::compose` is the contract's `multiply` (self applied first).
-//! The inherent methods keep the contract signatures (`image: &dyn Any`, `layout: &dyn NativeTextLayout`); `impl DrawContext` /
-//! `OrientedDrawContext` at the end of the file are the adapter to the `pr_app` traits (`&dyn GpuImage`, `&dyn TextLayout`).
+//! Port of `PhotoReview.Shell.Rendering/D2DDrawContext.cs` (359 lines), baseline `d92d6aae`.
+//! Drawing half of the renderer: per-frame state (opacity, transform, clip depth), `DrawImage` over tiles, primitives, `DrawText`, read-back.
+//! Opacity multiplies each brush / bitmap call (no layers). UI thread only, `!Send`. Geometry is pure, in `pr_app::viewport::render_geometry`.
 
 use std::any::Any;
 use std::fmt;
@@ -47,7 +33,7 @@ use crate::gfx::com::{GfxError, ResultExt};
 use crate::gfx::d2d;
 
 /// C# `INativeTextLayout` (D2DDrawContext.cs lines 355 to 359): a text layout that `draw_text` can draw. Implemented by the layout of the
-/// DirectWrite text renderer (W8-12i); the `TextLayout` trait object of `pr_app` reaches it through `as_any().downcast_ref()`.
+/// DirectWrite text renderer; the `TextLayout` trait object of `pr_app` reaches it through `as_any().downcast_ref()`.
 pub trait NativeTextLayout {
     /// C# `NativeLayout`.
     fn native_layout(&self) -> &IDWriteTextLayout;
@@ -75,7 +61,7 @@ pub fn to_d2d_color(color: ColorF, opacity: f32) -> D2D1_COLOR_F {
     }
 }
 
-/// `SetTransform`'s argument: `(m11, m12, m21, m22, dx = m31, dy = m32)`, not transposed (trap T2).
+/// `SetTransform`'s argument: `(m11, m12, m21, m22, dx = m31, dy = m32)`, not transposed.
 fn to_d2d_matrix(matrix: Matrix3x2) -> D2dMatrix {
     D2dMatrix {
         M11: matrix.m11,
@@ -119,7 +105,7 @@ impl FrameState {
     /// C#; NaN stays NaN here, see contract trap).
     pub(crate) fn push_opacity(&mut self, opacity: f32) {
         self.opacity_stack.push(self.current_opacity);
-        // `f32::clamp` returns NaN for a NaN input, like `Math.Clamp` (T9): do not replace it by `max`/`min`.
+        // `f32::clamp` returns NaN for a NaN input, like `Math.Clamp`: do not replace it by `max`/`min`.
         self.current_opacity *= opacity.clamp(0.0, 1.0);
     }
 
@@ -155,7 +141,7 @@ impl FrameState {
     /// C# `PushTransform`: pushes the current matrix, the new current matrix is `transform.multiply(old)`; returns it.
     pub(crate) fn push_transform(&mut self, transform: Matrix3x2) -> Matrix3x2 {
         self.transform_stack.push(self.transform);
-        // Row vectors: `transform` is applied FIRST, then the old matrix (T1).
+        // Row vectors: `transform` is applied FIRST, then the old matrix.
         self.transform = transform.compose(self.transform);
         self.transform
     }
@@ -196,7 +182,7 @@ impl fmt::Debug for D2dDrawContext {
     }
 }
 
-// The `unsafe` Direct2D calls, one small helper each (windows 0.62.2 declares every draw call `unsafe fn`, D-W8B3G-6). All of them are
+// The `unsafe` Direct2D calls, one small helper each (windows 0.62.2 declares every draw call `unsafe fn`). All of them are
 // called only between `BeginDraw` and `EndDraw` of `context` (guaranteed by `D2dDrawContext::active`), with an interface owned by the
 // caller for the duration of the call, and with pointers to locals that live until the call returns.
 
@@ -297,7 +283,7 @@ impl D2dDrawContext {
     }
 
     /// The C# `Context` getter: the device context while the frame is open. A draw call outside a frame cannot happen in Rust (the
-    /// context is only reachable through the borrow of `begin_draw_context`, contract note 10): `debug_assert!`, and in release the
+    /// context is only reachable through the borrow of `begin_draw_context`): `debug_assert!`, and in release the
     /// call is skipped (`None`; also `None` when the device is disposed).
     fn context(&self) -> Option<ID2D1DeviceContext> {
         debug_assert!(
@@ -310,7 +296,7 @@ impl D2dDrawContext {
         self.resources.context().ok()
     }
 
-    /// C# `PrepareBrush`: the shared brush with the colour (straight alpha) AND the current opacity set (T5).
+    /// C# `PrepareBrush`: the shared brush with the colour (straight alpha) AND the current opacity set.
     fn prepare_brush(&self, color: ColorF) -> Option<ID2D1SolidColorBrush> {
         let brush = self.resources.brush().ok()?;
         set_brush(&brush, &to_d2d_color(color, 1.0), self.frame.current_opacity);
@@ -382,7 +368,7 @@ impl D2dDrawContext {
             mode = D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR;
         }
 
-        // `f32::clamp` keeps a NaN opacity NaN, like `Math.Clamp` (T9).
+        // `f32::clamp` keeps a NaN opacity NaN, like `Math.Clamp`.
         let alpha = opacity.clamp(0.0, 1.0) * self.frame.current_opacity;
         let tiles = tiled.tiles();
         let clip_to_core = tiles.len() != 1;
@@ -392,7 +378,7 @@ impl D2dDrawContext {
     }
 
     /// C# `DrawImageOriented`: `push_transform(for_exif_orientation(o, dest))`, `draw_image` into `unoriented_rect(o, dest)`,
-    /// `pop_transform` (the pop also runs if the draw returned early). `o` outside 1..=8 behaves as the C# helpers define it (W8-01c).
+    /// `pop_transform` (the pop also runs if the draw returned early). `o` outside 1..=8 behaves as the C# helpers define it.
     pub fn draw_image_oriented(
         &mut self,
         image: &dyn Any,
@@ -410,8 +396,8 @@ impl D2dDrawContext {
             interpolation,
             opacity,
         );
-        // The C# `finally`: the pop runs on every path (T8) on which the push was applied. A skipped push (released device) must not pop the
-        // CALLER's transform (P-313; Rust-only edge, C# throws instead).
+        // The C# `finally`: the pop runs on every path on which the push was applied. A skipped push (released device) must not pop the
+        // CALLER's transform (Rust-only edge, C# throws instead).
         if pushed {
             let _ = self.pop_transform();
         }
@@ -465,7 +451,7 @@ impl D2dDrawContext {
             return;
         };
         if let Some(brush) = self.prepare_brush(color) {
-            // L2 (WP-27): ENABLE_COLOR_FONT draws colour glyphs (Segoe UI Emoji); ordinary text is identical to NONE.
+            // L2: ENABLE_COLOR_FONT draws colour glyphs (Segoe UI Emoji); ordinary text is identical to NONE.
             let origin = Vector2::new(origin.x as f32, origin.y as f32);
             d2d_draw_text_layout(&context, origin, layout, &brush);
         }
@@ -485,7 +471,7 @@ impl D2dDrawContext {
         if self.frame.clip_depth <= 0 {
             return self.frame.pop_clip();
         }
-        // The depth drops only when the D2D pop is issued (P-313): with a released device the clip stays counted, and `end` unwinds it.
+        // The depth drops only when the D2D pop is issued: with a released device the clip stays counted, and `end` unwinds it.
         if let Some(context) = self.context() {
             self.frame.pop_clip()?;
             d2d_pop_clip(&context);
@@ -546,7 +532,7 @@ impl D2dDrawContext {
         // The sizes are `>= 1` (`clamp_dimension`), so the conversions cannot fail.
         let w = u32::try_from(width).unwrap_or(1);
         let h = u32::try_from(height).unwrap_or(1);
-        // Tight BGRA rows (the mapped pitch can be larger than `width * 4`, T11); the staging bitmap is dropped inside.
+        // Tight BGRA rows (the mapped pitch can be larger than `width * 4`); the staging bitmap is dropped inside.
         let rows = d2d::read_pixels(&context, &target, w, h)?;
         let out_of_memory = GfxError::new("PixelBuffer::allocate", E_OUTOFMEMORY.0);
         let mut buffer = PixelBuffer::allocate(width, height, PixelLayout::Pbgra32).map_err(|_| out_of_memory)?;
@@ -669,7 +655,7 @@ impl DrawContext for D2dDrawContext {
     }
 
     fn draw_text(&mut self, layout: &dyn TextLayout, origin: PointD, color: ColorF) -> Result<(), RenderError> {
-        // C# `layout is not INativeTextLayout`: the layout of the shell's text renderer (W8-12i) is the only native one.
+        // C# `layout is not INativeTextLayout`: the layout of the shell's text renderer is the only native one.
         let native = layout
             .as_any()
             .downcast_ref::<DWriteTextLayoutLease>()
@@ -733,7 +719,7 @@ impl OrientedDrawContext for D2dDrawContext {
     }
 }
 
-/// Test kit shared by the draw-context and surface tests (C# `RenderTestImages`; private to the render module, D-W8B3R-10).
+/// Test kit shared by the draw-context and surface tests (C# `RenderTestImages`; private to the render module).
 #[cfg(test)]
 pub(crate) mod test_kit {
     use pr_app::viewport::render_geometry::compute_tiles;
@@ -994,9 +980,8 @@ pub(crate) mod test_kit {
         (row[i], row[i + 1], row[i + 2], row[i + 3])
     }
 
-    /// Uploads `pixels` as a `TiledGpuImage<ID2D1Bitmap1>` the way the cache will (W8-12g): `compute_tiles` + `create_bitmap` with the
-    /// tile's texture region (gutter included) + `copy_from_memory`; complete (`uploaded_rows == height`), generation of `resources`
-    /// (D-W8B3R-5).
+    /// Uploads `pixels` as a `TiledGpuImage<ID2D1Bitmap1>` the way the cache will: `compute_tiles` + `create_bitmap` with the
+    /// tile's texture region (gutter included) + `copy_from_memory`; complete (`uploaded_rows == height`), generation of `resources`.
     pub(crate) fn upload(
         resources: &DeviceResources,
         pixels: &PixelBuffer,
@@ -1174,7 +1159,7 @@ mod tests {
         assert!(state.is_balanced());
     }
 
-    // C#: `_clipDepth == 0` guard of PopClip (T12)
+    // C#: `_clipDepth == 0` guard of PopClip
     #[test]
     fn clip_depth_never_goes_negative() {
         let mut state = FrameState::new();
@@ -1256,7 +1241,7 @@ mod tests {
         assert_eq!(Matrix3x2::IDENTITY.compose(a), a);
     }
 
-    // C#: D2DDrawContext.ToD2D(RectD) computes Right/Bottom in double (trap T3)
+    // C#: D2DDrawContext.ToD2D(RectD) computes Right/Bottom in double
     #[test]
     fn to_d2d_rect_computes_right_and_bottom_in_f64() {
         let r = to_d2d_rect(rect(0.1, 0.2, 0.2, 0.3));
@@ -1278,7 +1263,7 @@ mod tests {
         assert_eq!(to_d2d_color(color(1.0, 1.0, 1.0, 0.5), 1.0).a, 0.5);
     }
 
-    // C#: D2DDrawContext.SetTransform: Dx = M31, Dy = M32, no transpose (trap T2)
+    // C#: D2DDrawContext.SetTransform: Dx = M31, Dy = M32, no transpose
     #[test]
     fn to_d2d_matrix_maps_fields_without_transposing() {
         let m = to_d2d_matrix(Matrix3x2::new(1.0, 2.0, 3.0, 4.0, 5.0, 6.0));
@@ -1391,7 +1376,7 @@ mod tests {
         assert_eq!(a, 255);
     }
 
-    // C#: D2DRenderSurfaceTests.DrawImage_EmptySourceOrDestination_IsSkipped (native regression for mutant 12e-3)
+    // C#: D2DRenderSurfaceTests.DrawImage_EmptySourceOrDestination_IsSkipped
     #[test]
     #[ignore = "native: needs desktop"]
     fn draw_image_empty_source_or_destination_leaves_target_untouched() {
@@ -1498,7 +1483,7 @@ mod tests {
         assert_eq!(pixel(&pixels, 2, 7).0, 255);
     }
 
-    /// C# `DWriteTestLayout`: a minimal DirectWrite layout for the test (the real text renderer is W8-12i).
+    /// C# `DWriteTestLayout`: a minimal DirectWrite layout for the test.
     struct TestLayout {
         _format: IDWriteTextFormat,
         layout: IDWriteTextLayout,
@@ -1757,7 +1742,7 @@ mod tests {
         assert_eq!(pixel(&pixels, 19, 19), (0, 0, 255, 255));
     }
 
-    // C#: D2DRenderSurfaceTests.TiledImage_ForcedSmallTiles_MatchesSingleTexture (7 rows; the cache-driven twin is W8-12g)
+    // C#: D2DRenderSurfaceTests.TiledImage_ForcedSmallTiles_MatchesSingleTexture (7 rows)
     #[test]
     #[ignore = "native: needs desktop"]
     fn draw_image_with_forced_small_tiles_matches_a_single_texture() {
@@ -1867,7 +1852,7 @@ mod tests {
         assert_eq!(pixel(&pixels, 1, 1), (0, 0, 0, 0));
     }
 
-    // New (T8): the pop of `draw_image_oriented` runs even when `draw_image` returns early
+    // New: the pop of `draw_image_oriented` runs even when `draw_image` returns early
     #[test]
     #[ignore = "native: needs desktop"]
     fn draw_image_oriented_pops_the_transform_even_when_the_image_is_skipped() {
@@ -1977,7 +1962,7 @@ mod tests {
         assert_eq!(pixel(&pixels, 0, 0), (0, 255, 0, 255));
     }
 
-    // C#: D2DDrawContext.End pops dangling clips; EndDrawAndPresent then reports the unbalanced frame (with 12d)
+    // C#: D2DDrawContext.End pops dangling clips; EndDrawAndPresent then reports the unbalanced frame
     #[test]
     #[ignore = "native: needs desktop"]
     fn end_pops_dangling_clips_and_reports_unbalanced() {
@@ -2000,7 +1985,7 @@ mod tests {
         surface.end_draw_and_present().unwrap();
     }
 
-    // Pending opacity/transform pushes are NOT unwound by `end`; `begin` resets them (contract note 1)
+    // Pending opacity/transform pushes are NOT unwound by `end`; `begin` resets them
     #[test]
     #[ignore = "native: needs desktop"]
     fn begin_resets_opacity_and_transform_left_by_an_unbalanced_frame() {
@@ -2017,7 +2002,7 @@ mod tests {
         assert_eq!(pixel(&pixels, 4, 4), (255, 255, 255, 255), "opacity is 1 again");
     }
 
-    // ------------------------------------------------------------------ P-313: released device
+    // ------------------------------------------------------------------ released device
 
     /// An active context over offscreen resources that the test can dispose (the context is then `None` for every draw call).
     fn context_over_disposable_device() -> (Rc<DeviceResources>, D2dDrawContext) {
@@ -2027,7 +2012,7 @@ mod tests {
         (resources, dc)
     }
 
-    // new (P-313): Rust-only edge (C# throws ObjectDisposedException); a skipped push must not be popped
+    // new: Rust-only edge (C# throws ObjectDisposedException); a skipped push must not be popped
     #[test]
     fn draw_image_oriented_on_a_released_device_keeps_the_callers_transform() {
         let (resources, mut dc) = context_over_disposable_device();
@@ -2046,7 +2031,7 @@ mod tests {
         assert_eq!(dc.transform(), outer);
     }
 
-    // new (P-313): the clip depth drops only when the D2D pop was issued
+    // new: the clip depth drops only when the D2D pop was issued
     #[test]
     fn pop_clip_on_a_released_device_keeps_the_depth_and_end_unwinds_it() {
         let (resources, mut dc) = context_over_disposable_device();

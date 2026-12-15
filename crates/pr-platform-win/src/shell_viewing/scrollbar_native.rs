@@ -1,9 +1,5 @@
-//! Port of `PhotoReview.Shell.Win32/Viewing/ScrollBarNative.cs` (WP-26): the two user32 calls the self-drawn scroll bars need
-//! (mouse-leave tracking, the system keyboard repeat timing) plus two message constants. Baseline `d92d6aae`.
-//!
-//! `repeat_timing_for` is pure and golden-tested; `repeat_timing` and `track_mouse_leave` are the only parts that touch the OS.
-//! Decision D-W8-16e-2: window handles are `isize` here (the C# `nint`); the `windows` crate `HWND` stays inside the function
-//! bodies, so `pr_app` can pass a handle it got from a `WindowOps` implementation without depending on the `windows` crate.
+//! Port of `PhotoReview.Shell.Win32/Viewing/ScrollBarNative.cs`: the two user32 calls the self-drawn scroll bars need (mouse-leave tracking, the system keyboard repeat timing) plus two message constants.
+//! `repeat_timing_for` is pure and golden-tested. Window handles are `isize` (the C# `nint`); the `windows` crate `HWND` stays inside the function bodies, so `pr_app` needs no `windows` dependency.
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};

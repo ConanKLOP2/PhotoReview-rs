@@ -1,5 +1,5 @@
 //! Port of `PhotoReview.Shell.Rendering/Text/DWriteTextRenderer.cs` (201 lines, baseline `d92d6aae`): the DirectWrite
-//! `ITextRenderer` and its lease `DWriteTextLayoutLease`. Unit W8-12i (test kinds F + N).
+//! `ITextRenderer` and its lease `DWriteTextLayoutLease`.
 //!
 //! Convention (C# class doc): [`TextTrimming::CharacterEllipsis`] = ONE line, cut by character with an ellipsis when the text is wider than
 //! `max_width` (like `TextBlock TextTrimming=CharacterEllipsis` without wrap); [`TextTrimming::None`] with a finite `max_width` = wrap at word
@@ -7,11 +7,11 @@
 //! (measured in DIP), so a lost Direct2D device never touches the cache.
 //!
 //! The inherent API keeps the contract's interim types ([`TextError`], [`LayoutSize`], the `TextStyle` fields as plain arguments);
-//! `impl TextRenderer for DWriteTextRenderer` and `impl TextLayout for DWriteTextLayoutLease` (layering follow-up, D-W8B1-1) adapt them
+//! `impl TextRenderer for DWriteTextRenderer` and `impl TextLayout for DWriteTextLayoutLease` (layering follow-up) adapt them
 //! to `pr_app::services::render` (`TextError` -> `RenderError`, `LayoutSize` -> `SizeD`). [`TextTrimming`] is the `pr_app` type.
 //!
 //! UI thread only. `DWriteTextRenderer` and its leases are `!Send` (windows-rs 0.62.2 marks the DirectWrite interfaces `Send`, so
-//! `PhantomData<*const ()>` must make the types `!Send`, D-W8B3G-9 d).
+//! `PhantomData<*const ()>` must make the types `!Send`).
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -361,7 +361,7 @@ impl DWriteTextLayoutLease {
         self.is_trimmed
     }
 
-    /// C# `NativeLayout` (the `INativeTextLayout` seam of `D2DDrawContext.DrawText`, W8-12e): a clone (`AddRef`) of the shared native layout.
+    /// C# `NativeLayout` (the `INativeTextLayout` seam of `D2DDrawContext.DrawText`): a clone (`AddRef`) of the shared native layout.
     /// Always `Some` while the lease exists (the lease holds a reference, so the entry cannot have been released).
     #[must_use]
     pub fn native_layout(&self) -> Option<IDWriteTextLayout> {

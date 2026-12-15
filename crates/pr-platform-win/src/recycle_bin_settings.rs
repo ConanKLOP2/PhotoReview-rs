@@ -224,7 +224,7 @@ pub fn query_mount_point(path: &str) -> Option<String> {
         return None;
     }
     let full = absolute_normalized(Path::new(path))?;
-    // FIX-RECYCLE-C1: resolve links of the containing folder first; unresolved links fail closed (None).
+    // resolve links of the containing folder first; unresolved links fail closed (None).
     let full = resolve_final_path_with(&full, |dir| std::fs::canonicalize(dir))?;
     #[cfg(windows)]
     {
@@ -246,7 +246,7 @@ pub fn query_mount_point(path: &str) -> Option<String> {
     }
 }
 
-/// FIX-RECYCLE-C1 (defence in depth): the final path of `full` with every junction/symlink of its containing folders
+/// The final path of `full` with every junction/symlink of its containing folders
 /// resolved, so a volume query sees the volume that really holds the file. The leaf itself is not resolved (a link is
 /// recycled as the link). Missing folders are walked up to the deepest existing one; any other failure (a link loop,
 /// access denied) returns `None`, which callers treat as "no positively known volume". A verbatim input keeps the
@@ -451,7 +451,7 @@ pub fn read_registry_value(hive: RegistryHive, key: &str, name: &str) -> io::Res
 /// Registry type code of `REG_DWORD` (`winnt.h`), kept here so the validation below is platform independent.
 pub const REG_DWORD_KIND: u32 = 4;
 
-/// FIX-G30 (recycle-policy M1): two-phase DWORD read with the type/length of BOTH queries validated.
+/// Two-phase DWORD read with the type/length of BOTH queries validated.
 /// `query(None, count)` probes the type and byte count; `query(Some(value), count)` reads the data, with `count`
 /// holding the capacity in and the bytes actually copied out. `Ok(None)` from the probe means "value absent"; the same
 /// answer from the data query means the value vanished between the calls and fails closed. A kind other than

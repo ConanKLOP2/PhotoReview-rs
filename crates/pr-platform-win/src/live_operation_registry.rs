@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.Platform.Windows/WindowsLiveOperationRegistry.cs` (Q-R27 / D-13).
+//! Port of `PhotoReview.Platform.Windows/WindowsLiveOperationRegistry.cs`.
 //! The named manual-reset event is shared with C# builds using the exact `Local\` name and SID-bound SHA-256 recipe.
 
 use std::sync::Arc;

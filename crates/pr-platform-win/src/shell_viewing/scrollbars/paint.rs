@@ -1,9 +1,5 @@
-//! `ShellScrollBars` part 4 (W8-16g, contract `contracts/W8-16g.md`): painting and disposal, `ScrollBars.cs` lines 403-488 (`Draw`, `DrawBars`, `DrawBox`,
-//! `Dispose`). Baseline `d92d6aae`.
-//!
-//! Drawn after the image and before the overlay: track background `Dark.ScrollTrack`, rounded thumb (radius 4 DIP; colour by hover / drag state), the
-//! corner square when both bars show. While the compare panel is visible it covers everything but the 8 DIP strip right of it and the 40 DIP strip below it, so the bars are
-//! drawn only inside those two clip strips.
+//! `ShellScrollBars` part 4: painting and disposal, `ScrollBars.cs` lines 403-488. Drawn after the image and before the overlay: track background, rounded thumb (colour by hover / drag state), corner square.
+//! While the compare panel is visible it covers everything but the 8 DIP strip right of it and the 40 DIP strip below it, so the bars are drawn only inside those two clip strips.
 
 use pr_app::input::primitives::RectD;
 use pr_app::services::render::{DrawContext, RenderError};

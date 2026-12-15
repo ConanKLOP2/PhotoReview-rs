@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.Imaging/Decoding/Wic/WicExifReader.cs` (C# baseline d92d6aae): EXIF orientation and the
+//! Port of `PhotoReview.Imaging/Decoding/Wic/WicExifReader.cs`: EXIF orientation and the
 //! photo-information fields read through the WIC metadata query reader of a frame the caller already opened.
 //! PARITY: I-18 (orientation baked into pixels), S-30 (the EXIF line is never an extra read). See
 //! contracts/W4-11d.md.
@@ -12,7 +12,7 @@
 //! Only the native seams are `unsafe` (one `// SAFETY:` per block): [`RawMemory`] (raw reads behind a PROPVARIANT)
 //! and [`PropVariant::clear`] (`PropVariantClear`). The frame-level wrappers [`read_frame_metadata`] /
 //! [`read_orientation`] / [`exif_ifd_root_of`] work over the small traits [`FrameMetadata`], [`MetadataQueryReader`],
-//! [`DecoderContainer`]; the W4-11a/W4-11c adapters implement those traits.
+//! [`DecoderContainer`]; the WIC adapters implement those traits.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_char};
@@ -56,7 +56,7 @@ unsafe extern "system" {
     fn PropVariantClear(pvar: *mut u8) -> i32;
 }
 
-/// An HRESULT. Negative = failure (`FAILED`). The W4-11a wrappers define the shared alias; keep in sync.
+/// An HRESULT. Negative = failure (`FAILED`). The WIC wrappers define the shared alias; keep in sync.
 pub type HResult = i32;
 
 /// The 24-byte PROPVARIANT buffer WIC fills for one query (C# `Marshal.AllocHGlobal(24)` + `ZeroPropVariant`).
@@ -332,7 +332,7 @@ where
     MetadataRead { orientation, exif }
 }
 
-// Native seams (implemented by the W4-11a wrappers; the three functions below are the only entry points that touch COM)
+// Native seams (implemented by the WIC wrappers; the three functions below are the only entry points that touch COM)
 
 /// `IWICMetadataQueryReader` as far as this file needs it.
 pub trait MetadataQueryReader {

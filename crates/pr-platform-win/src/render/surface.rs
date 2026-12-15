@@ -1,5 +1,5 @@
-//! Port of `PhotoReview.Shell.Rendering/D2DRenderSurface.cs` (236 lines, WP-15 / C-09) plus the 13-line `D2DRenderSurfaceFactory.cs`,
-//! baseline `d92d6aae`. Unit W8-12d. Contract: `contracts/W8-12d.md`.
+//! Port of `PhotoReview.Shell.Rendering/D2DRenderSurface.cs` (236 lines) plus the 13-line `D2DRenderSurfaceFactory.cs`,
+//! baseline `d92d6aae`.
 //!
 //! One Direct2D 1.1 render surface on D3D11 (BGRA). Window: flip-model `FLIP_DISCARD` swap chain, 2 buffers, frame-latency waitable
 //! object, `SetMaximumFrameLatency(max_frame_latency)` (default 1). Offscreen: premultiplied target bitmap on WARP (tests, G-PIX).
@@ -13,7 +13,7 @@
 //!
 //! Thread affinity: UI thread only; `!Send` (`PhantomData<*const ()>`), so the C# owner-thread check has no Rust twin.
 //!
-//! Types (the layering PR landed, D-W8B3R-1): [`SurfaceOptions`] is `pr_app::services::render::RenderSurfaceOptions` and
+//! Types (the layering PR landed): [`SurfaceOptions`] is `pr_app::services::render::RenderSurfaceOptions` and
 //! [`PresentResult`] / [`DeviceRecreatedHandlerId`] are the `pr_app` types, re-exported under the contract's names. The inherent methods
 //! keep the contract's signatures (`RenderFault`, `D2dDrawContext`); `impl RenderSurface` / `RenderSurfaceFactory` at the end of the
 //! file are the adapter to the `pr_app` traits (`RenderError`, `dyn DrawContext`).
@@ -190,7 +190,7 @@ impl D2dRenderSurface {
         self.resources.max_bitmap_size()
     }
 
-    /// C# `ImmediatePresent` getter (WP-20: sync interval 0 until the first image frame is presented).
+    /// C# `ImmediatePresent` getter (sync interval 0 until the first image frame is presented).
     #[must_use]
     pub fn immediate_present(&self) -> bool {
         self.immediate_present
@@ -207,7 +207,7 @@ impl D2dRenderSurface {
         &self.resources
     }
 
-    /// C# `LastEndDrawTicks` as a duration (WP-21 diagnostics: time inside `ID2D1DeviceContext::EndDraw` of the last frame).
+    /// C# `LastEndDrawTicks` as a duration (time inside `ID2D1DeviceContext::EndDraw` of the last frame).
     #[must_use]
     pub fn last_end_draw(&self) -> Duration {
         self.last_end_draw
@@ -234,7 +234,7 @@ impl D2dRenderSurface {
         self.finish_resize(outcome)
     }
 
-    /// The outcome half of [`Self::resize`] (P-440: split out so a device-loss `ResizeBuffers` result can be injected by a test).
+    /// The outcome half of [`Self::resize`] (split out so a device-loss `ResizeBuffers` result can be injected by a test).
     fn finish_resize(&mut self, outcome: ResizeOutcome) -> Result<(), RenderFault> {
         match outcome {
             ResizeOutcome::Resized => Ok(()),
@@ -652,7 +652,7 @@ mod tests {
         assert_eq!(D2dRenderSurfaceFactory.create_offscreen(-1, 4, 1.0).unwrap_err(), width);
     }
 
-    // C#: D2DRenderSurface.Present `_options.AllowTearing || ImmediatePresent ? 0u : 1u` (trap T5)
+    // C#: D2DRenderSurface.Present `_options.AllowTearing || ImmediatePresent ? 0u : 1u`
     #[test]
     fn sync_interval_selection() {
         assert_eq!(sync_interval(false, false), 1);
@@ -836,7 +836,7 @@ mod tests {
         assert_eq!(pixel(&pixels, 10, 10).0, 0);
     }
 
-    // C#: D2DRenderSurfaceTests.DeviceLost_RecreateTarget_RecreatesDevice_EmptiesCache_NextFrameDraws (surface half; the cache half is W8-12g)
+    // C#: D2DRenderSurfaceTests.DeviceLost_RecreateTarget_RecreatesDevice_EmptiesCache_NextFrameDraws (surface half)
     #[test]
     #[ignore = "native: needs desktop"]
     fn end_draw_device_lost_recreates_and_raises_the_event_once() {
@@ -846,7 +846,7 @@ mod tests {
         assert_eq!(surface.resources().live_bitmap_count(), 1);
         let (recreated, handler) = counter();
         surface.subscribe_device_recreated(handler);
-        // What the GPU image cache does in its handler (W8-12g): give every bitmap back.
+        // What the GPU image cache does in its handler: give every bitmap back.
         let resources = Rc::clone(surface.resources());
         let image = Rc::clone(&before);
         surface.subscribe_device_recreated(Box::new(move || release(&resources, &image)));
@@ -898,7 +898,7 @@ mod tests {
         assert_eq!(surface.device_generation(), 1);
     }
 
-    // C#: D2DRenderSurfaceTests.EndDraw_OtherFailure_ReturnsFailedWithoutRecreating (T1: a result, not an error)
+    // C#: D2DRenderSurfaceTests.EndDraw_OtherFailure_ReturnsFailedWithoutRecreating (a result, not an error)
     #[test]
     #[ignore = "native: needs desktop"]
     fn end_draw_other_failure_returns_failed_without_recreating() {
@@ -918,7 +918,7 @@ mod tests {
         assert_eq!(surface.end_draw_and_present().unwrap(), PresentResult::Presented);
     }
 
-    // C#: D2DRenderSurface.RecreateDevice / DeviceRecreated event (trap T6)
+    // C#: D2DRenderSurface.RecreateDevice / DeviceRecreated event
     #[test]
     #[ignore = "native: needs desktop"]
     fn subscribe_unsubscribe_and_order() {
@@ -1098,7 +1098,7 @@ mod tests {
         assert_eq!(recreated.get(), 1);
     }
 
-    // C#: D2DWindowSurfaceTests.WindowSurface_OccludedStatus_IsReported (T4: a success code)
+    // C#: D2DWindowSurfaceTests.WindowSurface_OccludedStatus_IsReported (a success code)
     #[test]
     #[ignore = "native: needs desktop"]
     fn window_surface_occluded_status_is_reported() {
@@ -1112,7 +1112,7 @@ mod tests {
         assert_eq!(surface.device_generation(), 0);
     }
 
-    // C#: D2DRenderSurface.Present `hr < 0` that is not a loss (T1)
+    // C#: D2DRenderSurface.Present `hr < 0` that is not a loss
     #[test]
     #[ignore = "native: needs desktop"]
     fn window_surface_present_failure_returns_failed_without_recreating() {
@@ -1126,7 +1126,7 @@ mod tests {
         assert_eq!(surface.device_generation(), 0);
     }
 
-    // C#: D2DRenderSurface.Resize `ComInterop.Check(hr)` for a ResizeBuffers failure that is not a device loss (T3: the non-loss branch)
+    // C#: D2DRenderSurface.Resize `ComInterop.Check(hr)` for a ResizeBuffers failure that is not a device loss (the non-loss branch)
     #[test]
     #[ignore = "native: needs desktop"]
     fn window_surface_resize_failure_that_is_not_a_device_loss_is_a_device_error() {
@@ -1242,7 +1242,7 @@ mod tests {
         assert_eq!(count.get(), 0);
     }
 
-    // ---------------------------------------------------------------- P-440
+    // ---------------------------------------------------------------- resize
 
     // `finish_resize` (resize guard `com::is_device_lost`): a device-loss `ResizeBuffers` result rebuilds the device, any other
     // failure is a `Device` error and rebuilds nothing.

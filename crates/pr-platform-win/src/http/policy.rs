@@ -1,4 +1,4 @@
-//! Port of `src/PhotoReview.Core/Updates/UpdateChecker.cs` transport defaults, baseline d92d6aae.
+//! Port of `src/PhotoReview.Core/Updates/UpdateChecker.cs` transport defaults.
 
 use pr_core::updates::checker::HttpRequestError;
 use std::time::Duration;

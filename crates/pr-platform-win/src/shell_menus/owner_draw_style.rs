@@ -1,8 +1,5 @@
-//! Port of `PhotoReview.Shell.Win32/Menus/MenuOwnerDraw.cs` (59 lines, baseline `d92d6aae`). Unit W8-14e. Contract: `contracts/W8-14e.md`.
-//!
-//! The pure half of the owner-draw menu: colours by item state and sizes by DPI. The menu paints itself with the dark palette of the app
-//! (`pr_app::overlay::palette`), so it does not depend on the undocumented uxtheme ordinals 133/135/136 (on Windows 11 build 26300 they give light text
-//! on a white background). The GDI painting is `owner_draw` (W8-14g).
+//! Port of `PhotoReview.Shell.Win32/Menus/MenuOwnerDraw.cs`: the pure half of the owner-draw menu (colours by item state, sizes by DPI), painted with the dark palette of the app so it does
+//! not depend on the undocumented uxtheme ordinals 133/135/136 (light text on white on Windows 11 build 26300). The GDI painting is `owner_draw`.
 
 use pr_app::overlay::palette;
 use pr_app::theme::{self, Theme, ThemeMetrics};

@@ -1,19 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Viewing/FrameLog.cs` (70 lines, WP21-STALL, baseline d92d6aae): per-frame diagnostic log, OFF
-//! by default. When the variable is set to a file path, every drawn frame appends one line:
-//! `F gap=<ms since previous frame> frame=<ms> endDraw=<ms> present=<ms>` (fixed decimals, invariant culture).
-//! The line format is the contract with the stall tooling (`tools/diag/stall-experiment.ps1` in the C# repo counts frames
-//! blocked by `Present`). A write error (disk full, lock) switches the log off; it never affects drawing.
-//!
-//! Rust deviations (contract D-16a-3): the variable is `PHOTOREVIEW_RS_FRAME_LOG` (AGENTS.md: `PHOTOREVIEW_RS_*` env vars);
-//! lines end with CRLF (C# `StreamWriter.WriteLine` on Windows writes `Environment.NewLine`); each line is written with one
-//! unbuffered `write_all` (no `BufWriter`), by a writer thread (P-301, below).
-//!
-//! P-301 (Different from C# `AutoFlush = true`, which writes synchronously on the UI path): [`FrameLog::record`] only does the gap
-//! arithmetic and hands four numbers to a bounded queue; a writer thread formats and writes each line, so measuring does not bias
-//! the frame time. `record` never blocks: when the queue is full the new record is dropped and counted ([`FrameLog::dropped`]);
-//! the count is reported once on stderr when the log closes. [`FrameLog::close`] (and `Drop`) drains the queue and joins the
-//! thread, so no queued record is lost at shutdown and the file is released. [`FrameLog::flush`] is the sync point for readers
-//! that need the records written so far. A panic or a write error in the writer switches the log off; neither reaches the caller.
+//! Port of `PhotoReview.Shell.Win32/Viewing/FrameLog.cs`: per-frame diagnostic log, OFF by default; when `PHOTOREVIEW_RS_FRAME_LOG` is a file path every frame appends `F gap=<ms> frame=<ms> endDraw=<ms> present=<ms>` (the line format is the contract with the C# stall tooling; lines end with CRLF as in C#).
+//! [`FrameLog::record`] only does the gap arithmetic and hands four numbers to a bounded queue; a writer thread formats and writes, so measuring does not bias the frame time. A full queue drops the record and counts it ([`FrameLog::dropped`]).
+//! [`FrameLog::close`] (and `Drop`) drains the queue and joins the thread; a panic or write error in the writer switches the log off without reaching the caller.
 
 use std::fs::OpenOptions;
 use std::io::{self, Write};
@@ -71,12 +58,12 @@ impl FrameLog {
             const FILE_SHARE_READ: u32 = 1;
             options.share_mode(FILE_SHARE_READ);
         }
-        // Opened here, on the caller's thread, so open errors and the sharing mode behave as before P-301.
+        // Opened here, on the caller's thread, so open errors and the sharing mode behave as before.
         let file = options.open(path)?;
         Ok(Self::open_with_sink(file, ticks_per_second, QUEUE_CAPACITY))
     }
 
-    /// P-301: starts the writer thread over any sink with a queue of `capacity` records. [`FrameLog::open`] passes the file; the
+    /// Starts the writer thread over any sink with a queue of `capacity` records. [`FrameLog::open`] passes the file; the
     /// tests pass sinks that block, panic or fail.
     pub fn open_with_sink<W: Write + Send + 'static>(sink: W, ticks_per_second: i64, capacity: usize) -> Self {
         let (sender, receiver) = mpsc::sync_channel::<Message>(capacity);
@@ -153,7 +140,7 @@ impl FrameLog {
     /// C# `Record(frameStart, frameEnd, endDrawMs, presentMs)` with Stopwatch-tick arguments. No-op after `close`. The gap is
     /// `0.0` for the first frame and whenever the previous frame's start tick was `0` (C# `_lastFrame == 0` test, kept as is);
     /// otherwise `ticks_to_ms(frame_start - last_frame)`. `last_frame` becomes `frame_start` before the record is queued.
-    /// Never blocks (P-301): a full queue drops this record and counts it.
+    /// Never blocks: a full queue drops this record and counts it.
     pub fn record(&mut self, frame_start: i64, frame_end: i64, end_draw_ms: f64, present_ms: f64) {
         if self.sender.is_none() {
             return;
@@ -191,12 +178,12 @@ impl FrameLog {
         }
     }
 
-    /// Records dropped because the queue was full (P-301).
+    /// Records dropped because the queue was full.
     pub fn dropped(&self) -> u64 {
         self.dropped.load(Ordering::Relaxed)
     }
 
-    /// P-301 sync point: returns when every record queued before the call was written, or at once when the log is off or the
+    /// Sync point: returns when every record queued before the call was written, or at once when the log is off or the
     /// writer is gone. Blocks the caller until then, so the frame path never calls it; tests and the shutdown path do.
     pub fn flush(&self) {
         let Some(sender) = self.sender.as_ref() else {

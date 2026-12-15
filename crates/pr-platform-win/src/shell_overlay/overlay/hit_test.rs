@@ -1,7 +1,5 @@
-//! `ShellOverlay` part 3, hit testing and hover (PURE). Port of `ShellOverlay.cs` lines 255 to 302 (`PointerMoved`, `PointerLeft`) and 377 to 378
-//! (`HitTest`), baseline `d92d6aae`. Unit W8-15h (contract `contracts/W8-15h.md`). All coordinates are client DIP (the message handler divides pixels
-//! by the DPI scale). The element-level rule (visible, hit-test enabled, opacity above 0, inside the box; click-through otherwise) is
-//! `pr_app::overlay` (`ElementNode::find_at`); this file maps its answer to a button and drives hover.
+//! `ShellOverlay` part 3, hit testing and hover (pure). Port of `ShellOverlay.cs` lines 255 to 302 and 377 to 378. Coordinates are client DIP.
+//! The element-level rule (visible, hit-test enabled, opacity above 0, inside the box) is `pr_app::overlay` (`ElementNode::find_at`); this file maps its answer to a button.
 
 use pr_app::coordinators::autohide::ToolbarAutoHidePolicy;
 use pr_app::input::primitives::PointD;

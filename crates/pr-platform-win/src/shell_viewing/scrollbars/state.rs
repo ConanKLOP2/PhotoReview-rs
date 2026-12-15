@@ -1,13 +1,6 @@
-//! `ShellScrollBars` part 1 (W8-16f, contract `contracts/W8-16f.md`): `ScrollBars.cs` lines 11-142 (colours, options, the class declaration with ALL its
-//! fields, constructor, state accessors). The geometry queries are `layout.rs` (W8-16f too); the message handling is `input.rs` and the painting is
-//! `paint.rs` (W8-16g). Baseline `d92d6aae`.
-//!
-//! WP-26 (NE-3 a): the vertical and horizontal scroll bars of the main window, drawn by the shell instead of the WPF `ScrollBar` of `DarkScrollBars.xaml`.
-//! They take space like WPF (the viewport engine already subtracts the thickness from the viewport) and handle the mouse: thumb drag, track paging with
-//! repeat, and they SWALLOW every left press on a bar or the corner (never a pan of the image underneath). Registered BEFORE `ShellInput` in the window's
-//! handler chain (the earlier handler sees the mouse first; the zoomed image's box covers the bars and would swallow the press).
-//!
-//! UI thread only. The window's handler list owns this object, so it holds the window by `Weak` (no reference cycle, D-W8B4V-7).
+//! `ShellScrollBars` part 1: `ScrollBars.cs` lines 11-142 (colours, options, the class with ALL its fields, constructor, state accessors). Geometry is `layout.rs`, message handling `input.rs`, painting `paint.rs`.
+//! The self-drawn scroll bars replace the WPF `ScrollBar`: they take space like WPF, handle thumb drag and track paging, and SWALLOW every left press on a bar or the corner. Registered BEFORE `ShellInput` in the handler chain (the zoomed image's box covers the bars and would swallow the press).
+//! UI thread only. The window's handler list owns this object, so it holds the window by `Weak` (no reference cycle).
 
 use std::cell::Cell;
 use std::rc::{Rc, Weak};
@@ -73,12 +66,12 @@ impl std::fmt::Debug for ScrollBarOptions {
 }
 
 /// C# `ShellScrollBars`. Share it as `Rc<ShellScrollBars>`; it implements `WindowMessageHandler` (in `input.rs`). Every field is interior-mutable
-/// (a handler can be re-entered by a nested `SendMessage`, D-W8B3H-6) and `pub(super)` so `layout.rs`, `input.rs` and `paint.rs` can use them.
+/// (a handler can be re-entered by a nested `SendMessage`) and `pub(super)` so `layout.rs`, `input.rs` and `paint.rs` can use them.
 pub struct ShellScrollBars {
     pub(super) window: Weak<dyn ShellWindowApi>,
     pub(super) viewport: Rc<ViewportController>,
     pub(super) is_compare_visible: Rc<dyn Fn() -> bool>,
-    /// Rust-only (P-493): the room below the compare panel (`compare::layout::reserve_below`), set by the window each compare frame.
+    /// Rust-only: the room below the compare panel (`compare::layout::reserve_below`), set by the window each compare frame.
     pub(super) compare_bottom: Cell<f64>,
     pub(super) on_press: Option<Rc<dyn Fn()>>,
     pub(super) options: ScrollBarOptions,
@@ -150,7 +143,7 @@ impl ShellScrollBars {
         bars
     }
 
-    /// Rust-only (P-493): the DIP left below the compare panel, so the bars below it stay reachable.
+    /// Rust-only: the DIP left below the compare panel, so the bars below it stay reachable.
     pub fn set_compare_bottom_margin(&self, bottom: f64) {
         self.compare_bottom.set(bottom);
     }

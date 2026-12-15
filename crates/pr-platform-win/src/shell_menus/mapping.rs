@@ -1,7 +1,4 @@
-//! Port of `PhotoReview.Shell.Win32/Menus/NativeMenuMapping.cs` (35 lines, baseline `d92d6aae`). Unit W8-14e. Contract: `contracts/W8-14e.md`.
-//!
-//! The pure half of the native popup host: the display text of an item, its `MF_*` flags, and the command id that `TrackPopupMenuEx` returns back
-//! to a model id.
+//! Port of `PhotoReview.Shell.Win32/Menus/NativeMenuMapping.cs`: the pure half of the native popup host (display text, `MF_*` flags, command id back to a model id).
 use pr_app::menus::model::MenuItemModel;
 
 use crate::win32::messages::{MF_CHECKED, MF_GRAYED, MF_STRING};

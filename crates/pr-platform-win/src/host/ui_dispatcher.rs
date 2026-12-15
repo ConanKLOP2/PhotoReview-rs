@@ -1,21 +1,7 @@
-//! Port of `PhotoReview.Shell.Win32/Hosting/Win32UiDispatcher.cs` (389 lines, baseline `d92d6aae`). Unit W8-13d.
-//! `Win32UiSynchronizationContext.cs` (80 lines) is RETIRED: Rust has no `SynchronizationContext` and no `await` on the UI thread (R0003, D-W8-2); what
-//! it did (continuations back on the UI thread) is `UiScheduler::post`, and `Win32UiDispatcher` here is the one queue behind it.
-//!
-//! C-04 on Win32: priority queues owned by ONE UI thread (the thread that created the dispatcher), woken by `PostMessage(message-only window,
-//! WM_APP + 1)`. Send > Normal > Render run by priority (FIFO inside a level) in a drain pass of `MessageLoop` before the next message and before a
-//! frame; work posted during the drain runs in the same drain (drain to empty, like WPF's priority above Input) but a drain stops after
-//! [`BATCH_SLICE_MS`] so input is not starved. Background runs one item at a time, only when the thread's message queue is empty and nothing of
-//! higher priority waits. In a modal loop that is not ours (resize drag, menu, `MessageBox`) the wake message is still dispatched to the
-//! message-only window, so the queue keeps running ([`Win32UiDispatcher::on_wake_message`]).
-//!
-//! Rust shape (D-W8B3H-8): [`Win32UiDispatcher`] is `Clone + Send + Sync` (an `Arc` of the shared state) and implements
-//! `pr_core::abstractions::{UiScheduler, UiDispatcher}` (the traits C# `IUiDispatcher` became); the UI-thread-only members check the thread id at run time.
-//! A wake-protocol flag (`AtomicBool`) keeps at most one `WM_APP + 1` in the thread's queue (a 10 000-entry limit) however many items are posted.
-//! There is no `Drop` magic: the composition root calls [`Win32UiDispatcher::shutdown`] (C# `Dispose`) on the UI thread.
-//!
-//! Dropped C# members: `InvokeAsync`/`YieldAsync` (`Task`), `TryPost(SendOrPostCallback..)`; `Post` with a null action or an out-of-range
-//! `UiPriority` cannot be written in Rust (the enum is closed).
+//! Port of `PhotoReview.Shell.Win32/Hosting/Win32UiDispatcher.cs`; `Win32UiSynchronizationContext.cs` is retired (`UiScheduler::post` replaces it).
+//! `Win32UiSynchronizationContext.cs` (80 lines) is RETIRED: Rust has no `SynchronizationContext` and no `await` on the UI thread (R0003); what
+//! Priority queues owned by ONE UI thread, woken by `PostMessage(message-only window, WM_APP + 1)`: Send > Normal > Render drain before the next message (a drain stops after [`BATCH_SLICE_MS`]),
+//! Background runs one item at a time when the message queue is empty. An `AtomicBool` wake flag keeps at most one `WM_APP + 1` in the thread's queue. The composition root calls [`Win32UiDispatcher::shutdown`].
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -42,13 +28,13 @@ use crate::win32::structs::{Msg, new_wnd_class_ex, to_utf16z};
 pub const WAKE_MESSAGE: u32 = crate::win32::messages::WM_APP + 1;
 /// C# `BatchSliceMs`.
 pub const BATCH_SLICE_MS: u64 = 50;
-/// Window class of the message-only window. C# `"PhotoReview.Shell.Dispatcher"`; the Rust app uses its own prefix (R0002, D-W8B3H-9).
+/// Window class of the message-only window. C# `"PhotoReview.Shell.Dispatcher"`; the Rust app uses its own prefix (R0002).
 pub const CLASS_NAME: &str = "PhotoReviewRs.Shell.Dispatcher";
 
 /// `HWND_MESSAGE` (`(HWND)-3`): the parent of a message-only window.
 const HWND_MESSAGE: isize = -3;
 
-/// The four priority queues (C# `Queue<WorkItem>[4]` + `_highCount`), pure so the ordering rules are tested without a window (the F half of 13d).
+/// The four priority queues (C# `Queue<WorkItem>[4]` + `_highCount`), pure so the ordering rules are tested without a window.
 /// Index = `UiPriority as usize`: Send 0, Normal 1, Render 2 (the "high" levels) and Background 3.
 #[derive(Debug)]
 pub struct UiQueues<T> {
@@ -67,7 +53,7 @@ impl<T> UiQueues<T> {
 
     /// C# `TryEnqueue` under the gate: FIFO inside a level; a non-Background item raises the high count.
     pub fn enqueue(&mut self, priority: UiPriority, item: T) {
-        // T9: `UiPriority` values are Send 0 .. Background 3, so `as usize` indexes `queues`.
+        // `UiPriority` values are Send 0 .. Background 3, so `as usize` indexes `queues`.
         if let Some(queue) = self.queues.get_mut(priority as usize) {
             queue.push_back(item);
             if priority != UiPriority::Background {
@@ -279,12 +265,12 @@ impl Win32UiDispatcher {
 
     /// C# `RunHighPriorityBatch()` (UI thread): clears the wake flag BEFORE reading the queues, then runs Send, Normal, Render items by priority until
     /// none is left or `BATCH_SLICE_MS` elapsed (checked after each item).
-    /// Called off the UI thread it does nothing (and logs the error): the C# throws, Rust never panics here (contract open question 5).
+    /// Called off the UI thread it does nothing (and logs the error): the C# throws, Rust never panics here.
     pub fn run_high_priority_batch(&self) {
         if self.reject_wrong_thread() {
             return;
         }
-        // T4: clear BEFORE reading the queues, so an item enqueued during the drain either is seen by it or posts a fresh wake.
+        // Clear BEFORE reading the queues, so an item enqueued during the drain either is seen by it or posts a fresh wake.
         self.shared.wake_pending.clear();
         let started = Instant::now();
         let slice = Duration::from_millis(BATCH_SLICE_MS);
@@ -339,7 +325,7 @@ impl Win32UiDispatcher {
             state.shut_down = true;
             state.queues.drain_all()
         };
-        // T7: the items are dropped outside the mutex (their destructors may post).
+        // The items are dropped outside the mutex (their destructors may post).
         drop(abandoned);
 
         // A failure (the window is already gone) is ignored, like the C# call.
@@ -409,9 +395,9 @@ impl Win32UiDispatcher {
 
     /// C# private `Execute(in WorkItem)`: runs the action under `catch_unwind`. With a completion: send `Ok(())` or `Err(UiActionPanicked { message })`
     /// (no log). Without one (`post`): log `"Win32UiDispatcher: a posted UI action threw; the message loop keeps running"` plus the panic text via
-    /// `Log::error` and continue (D-W8B3H-10).
+    /// `Log::error` and continue.
     fn execute(&self, item: WorkItem) {
-        // T3: no lock is held here; the action may post or shut down.
+        // No lock is held here; the action may post or shut down.
         let WorkItem { action, completion } = item;
         let outcome = catch_unwind(AssertUnwindSafe(action)).map_err(|payload| UiActionPanicked {
             message: panic_message(payload.as_ref()),
@@ -521,7 +507,7 @@ impl LoopDispatcher for Win32UiDispatcher {
     }
 }
 
-/// C# `WndProcThunk.DispatcherWndProc` (relocated here from `wndproc.rs` so 13d does not depend on 13e, D-W8B3H-11): the window procedure of the
+/// C# `WndProcThunk.DispatcherWndProc`: the window procedure of the
 /// message-only window. `WAKE_MESSAGE` -> `from_current_thread()` -> `on_wake_message()`, result 0; anything else `DefWindowProcW`. Runs under
 /// `pending_panic::guarded(LRESULT(0), ..)`: it never unwinds into the OS. Declared with the `windows` types so it can be stored in
 /// `WNDCLASSEXW::lpfnWndProc` without a cast.

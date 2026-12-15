@@ -1,13 +1,12 @@
-//! Port of `PhotoReview.Shell.Interop/Win32/{User32, Kernel32, Kernel32Loader, Gdi32, Shell32, Shcore, Dwmapi, Ole32}.cs` (baseline `d92d6aae`,
-//! 298 lines): the P/Invokes the window host, the message loop and the placement code call, as safe wrappers over the `windows` crate.
+//! Port of `PhotoReview.Shell.Interop/Win32/{User32, Kernel32, Kernel32Loader, Gdi32, Shell32, Shcore, Dwmapi, Ole32}.cs`: the P/Invokes the window host, the message loop and the placement code call, as safe wrappers over the `windows` crate.
 //!
-//! Unit W8-11b. One nested module per DLL, function names are the C# names in snake case (`RegisterClassEx` is `user32::register_class_ex`).
-//! Rules (D-W8B3-4, written out in `contracts/W8-11b.md`): handles are `isize`; a C# `SetLastError = true` function that returns `bool`/`nint 0` on
+//! One nested module per DLL, function names are the C# names in snake case (`RegisterClassEx` is `user32::register_class_ex`).
+//! Rules (see `contracts/W8-11b.md`): handles are `isize`; a C# `SetLastError = true` function that returns `bool`/`nint 0` on
 //! failure returns `Result<_, Win32Error>` with the error read immediately after the call; a function that returns an `HRESULT` returns
 //! `Result<_, Hresult>`; a wrapper is `pub fn` only when no integer argument can make the callee read or write memory (message forwarding, window
 //! procedure replacement and clipboard ownership transfer are `pub unsafe fn`); strings are `&str`, converted to NUL-terminated UTF-16 inside.
 //! The functions that C# declares in the other partials of `User32`/`Gdi32` (`CommonControlsNative`, `DialogNative`, `SettingsDialogNative`,
-//! `StartupAdditions`) belong to W8-11c/11d/11e.
+//! `StartupAdditions`) are ported elsewhere.
 use core::ffi::c_void;
 
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HINSTANCE, HMODULE, HWND, LPARAM, WPARAM};
@@ -386,7 +385,7 @@ pub mod user32 {
         unsafe { MonitorFromPoint(point, MONITOR_FROM_FLAGS(flags)) }.0 as isize
     }
 
-    /// C# `GetMonitorInfo`: fills `info`; the wrapper sets `info.cbSize` itself (D-W8B3-6), so a forgotten size cannot make the call fail.
+    /// C# `GetMonitorInfo`: fills `info`; the wrapper sets `info.cbSize` itself, so a forgotten size cannot make the call fail.
     pub fn get_monitor_info(monitor: Hmonitor, info: &mut MonitorInfo) -> Result<(), Win32Error> {
         info.cbSize = size_of::<MonitorInfo>() as u32;
         // SAFETY: `info` is a live `&mut MONITORINFO` whose `cbSize` is set to its size; the OS writes at most that many bytes.
@@ -410,7 +409,7 @@ pub mod user32 {
     }
 
     /// C# `EnumDisplayMonitors(hdc, clip, callback, data)` for the only use the shell has: every monitor, in the OS order, as a list
-    /// (D-W8B3-7: the unmanaged callback and the `data` pointer stay inside this function). `clip` limits to monitors that intersect it.
+    /// (the unmanaged callback and the `data` pointer stay inside this function). `clip` limits to monitors that intersect it.
     pub fn enum_display_monitors(clip: Option<&Rect>) -> Result<Vec<MonitorEnumItem>, Win32Error> {
         let mut items: Vec<MonitorEnumItem> = Vec::new();
         let clip_ptr = clip.map(|r| r as *const Rect);
@@ -748,7 +747,7 @@ pub mod ole32 {
         unsafe { OleUninitialize() }
     }
 
-    /// C# `RegisterDragDrop(hwnd, IDropTarget*)`; the typed `IDropTarget` replaces the raw `nint` (W8-14 implements it with `#[implement]`).
+    /// C# `RegisterDragDrop(hwnd, IDropTarget*)`; the typed `IDropTarget` replaces the raw `nint`.
     pub fn register_drag_drop(hwnd: Hwnd, drop_target: &IDropTarget) -> Result<(), Hresult> {
         // SAFETY: a handle value the OS validates; `drop_target` is a live COM reference that OLE AddRefs.
         unsafe { RegisterDragDrop(to_hwnd(hwnd), drop_target) }.map_err(|e| Hresult(e.code().0))

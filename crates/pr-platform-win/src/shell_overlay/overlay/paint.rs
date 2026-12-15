@@ -1,8 +1,5 @@
-//! `ShellOverlay` part 6, drawing and tooltip regions. Port of `ShellOverlay.cs` lines 233 to 245 (`Render`) and 594 to 627 (`SyncTooltips`), baseline
-//! `d92d6aae`. Unit W8-15i (contract `contracts/W8-15i.md`). Pure over a `DrawContext` (the recording fake in tests, `D2dDrawContext` in the app).
-//!
-//! Z order and timing: the overlay is drawn AFTER the image layer, inside the SAME `BeginDraw`/`EndDraw` frame (15j calls `render` from the frame callback
-//! of the main window). Roots are drawn in host order: `InfoOverlayHost` first, then the toolbar, so the toolbar is on top.
+//! `ShellOverlay` part 6, drawing and tooltip regions. Port of `ShellOverlay.cs` lines 233 to 245 (`Render`) and 594 to 627 (`SyncTooltips`).
+//! The overlay is drawn AFTER the image layer inside the SAME `BeginDraw`/`EndDraw` frame; roots are drawn in host order (info layer first, toolbar on top).
 
 use pr_app::input::primitives::SizeD;
 use pr_app::overlay::capture_badge::{self, CapturePairBadge};

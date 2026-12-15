@@ -1,16 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Overlay/ShellMainWindow.Overlay.cs` (284 lines, baseline `d92d6aae`). Unit W8-15j.
-//!
-//! The overlay's attachment to the main window: building [`ShellOverlay`] from the view model and the window, drawing it after the image layer in the
-//! same frame, feeding it model, settings and language changes, and tearing it down. The C# partial class `ShellMainWindow` becomes [`MainWindowOverlay`],
-//! a field of the main window (W8-13g), which holds `Option<Rc<MainWindowOverlay>>` (C# `_overlay`) and forwards the frame, the view-model change sets
-//! and `dispose` to it.
-//!
-//! The main window itself (W8-13g/13h) is NOT named here: everything the overlay needs from it is a trait or a plain parameter ([`OverlayWindowPort`],
-//! [`OverlayViewModel`], [`UiWake`], [`LocalPoster`]); the main window implements or supplies them (cross-unit assumptions, `contracts/W8-15j.md` Q1 to Q4).
-//!
-//! Threads: `Localizer::CurrentChanged` and `SettingsStore.Changed` may be raised on any thread (`Send + Sync` handlers); everything else is the UI thread.
-//! The cross-thread handlers only record the event in [`OverlayPending`] and call [`UiWake::wake`]; the owner then runs [`MainWindowOverlay::run_pending`] on
-//! the UI thread (D-W8B4O-10).
+//! Port of `PhotoReview.Shell.Win32/Overlay/ShellMainWindow.Overlay.cs`: the overlay's attachment to the main window (build [`ShellOverlay`], draw it after the image layer, feed it model, settings and
+//! language changes, tear it down). The C# partial class becomes [`MainWindowOverlay`], a field of the main window; what it needs from the window is a trait or plain parameter ([`OverlayWindowPort`], [`OverlayViewModel`], [`UiWake`], [`LocalPoster`]).
+//! `Localizer::CurrentChanged` and `SettingsStore.Changed` may fire on any thread: those handlers only record the event in [`OverlayPending`] and call [`UiWake::wake`]; the owner then runs [`MainWindowOverlay::run_pending`] on the UI thread.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -57,9 +47,9 @@ impl OverlayWindowPort for ShellWindow {
 
 /// What the overlay reads from and calls on `MainViewModel` (C# `_viewModel` uses in `ShellMainWindow.Overlay.cs` plus `ViewModelOverlayCommands`). The Rust
 /// view model returns a `ChangeSet` from each mutating method and is not shared, so the main window (which owns it) implements this trait over its own
-/// handle and applies the returned change sets itself (interior mutability, D-W8-1). All methods run on the UI thread.
+/// handle and applies the returned change sets itself (interior mutability). All methods run on the UI thread.
 pub trait OverlayViewModel {
-    /// C# `OverlayModel.From(viewModel)`. The Rust owner of this mapping is `MainViewModel` (cross-unit question Q2 of `contracts/W8-15j.md`).
+    /// C# `OverlayModel.From(viewModel)`. The Rust owner of this mapping is `MainViewModel`.
     fn overlay_model(&self) -> OverlayModel;
     /// C# `_viewModel.Settings`.
     fn settings(&self) -> Arc<AppSettings>;
@@ -91,8 +81,8 @@ pub trait OverlayViewModel {
     fn remove_duplicates(&self, numbered: bool);
 }
 
-/// A thread-safe "something is pending for the overlay" signal (cross-unit assumption Q1). `wake` may be called from any thread and must be cheap and
-/// coalescing; the implementation (main window, W8-13g) posts ONE `Send` job to the UI dispatcher whose body ends in [`MainWindowOverlay::run_pending`].
+/// A thread-safe "something is pending for the overlay" signal. `wake` may be called from any thread and must be cheap and
+/// coalescing; the implementation (main window) posts ONE `Send` job to the UI dispatcher whose body ends in [`MainWindowOverlay::run_pending`].
 pub trait UiWake: Send + Sync {
     /// Asks the UI thread to run `run_pending` soon.
     fn wake(&self);
@@ -112,7 +102,7 @@ pub struct OverlayPending {
 /// C# `ViewModelOverlayCommands(MainViewModel viewModel, Func<Task> fit)`: the toolbar and Tools-menu commands on the view model.
 pub struct ViewModelOverlayCommands {
     view_model: Rc<dyn OverlayViewModel>,
-    /// The Fit command shared with the input group (the same operation counter as `PointerInputController`, cross-unit question Q3).
+    /// The Fit command shared with the input group (the same operation counter as `PointerInputController`).
     fit: Box<dyn FnMut()>,
 }
 
@@ -192,7 +182,7 @@ pub struct OverlayDeps {
     pub poster: Rc<dyn LocalPoster>,
     /// The cross-thread wake (see [`UiWake`]).
     pub wake: Arc<dyn UiWake>,
-    /// The Fit command (C# `FitHandler ?? own FitViewController`; the own-controller fallback is not ported, `contracts/W8-15j.md` Q3).
+    /// The Fit command (C# `FitHandler ?? own FitViewController`; the own-controller fallback is not ported).
     pub fit: Box<dyn FnMut()>,
     /// Factory of the real tooltip control; `None` = `NativeTooltipHost::new(window.hwnd())`. Tests pass a fake control.
     pub tooltip_factory: Option<TooltipFactory>,
@@ -434,7 +424,7 @@ impl MainWindowOverlay {
             .render(dc, self.window.client_size_dip(), self.window.dpi_scale());
     }
 
-    /// Rust-only (P-493): lays the overlay out for the current client size and answers the room the status panel needs below the compare
+    /// Rust-only: lays the overlay out for the current client size and answers the room the status panel needs below the compare
     /// panel (`compare::layout::reserve_below`); `None` after dispose.
     pub fn compare_bottom_margin(&self) -> Option<f64> {
         if self.disposed.get() {
@@ -602,7 +592,7 @@ impl MainWindowFeature for MainWindowOverlay {
     }
 }
 
-/// The production [`UiWake`] (contract Q1): `wake()` posts ONE `Send` job at `Render` priority (coalesced while it is queued) whose body finds the main
+/// The production [`UiWake`]: `wake()` posts ONE `Send` job at `Render` priority (coalesced while it is queued) whose body finds the main
 /// window on the UI thread, takes its registered [`MainWindowOverlay`] feature and runs [`MainWindowOverlay::run_pending`]. A wake that finds no live
 /// window, or a window without the feature, is dropped.
 pub struct WindowUiWake {

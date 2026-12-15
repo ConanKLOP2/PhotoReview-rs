@@ -1,10 +1,8 @@
 //! Port of `PhotoReview.Shell.Interop/Win32/Structs.cs` (137 lines, baseline `d92d6aae`) plus the structs the other Interop files declare
 //! (`ScrollInfo` in `SettingsDialogNative.cs`, `ActivationContext.ActCtx`, `FormatEtc`/`StgMedium`/`PointL`/`ComdlgFilterSpec` in `Shell/*.cs`).
 //!
-//! Unit W8-11a. The C# structs exist because the C# project has no Windows SDK headers; the `windows` crate generates the same x64 layouts, so
-//! each C# struct becomes a type alias of the `windows` type under the C# name (D-W8B3-3) and the layout is pinned by compile-time asserts here
-//! and by `tests/golden/win32-constants.json` (kind `layout`, 16 types). This file also owns what every other Win32 unit shares: the handle
-//! aliases, `Win32Error`/`Hresult`, the window-procedure type and the UTF-16 helpers.
+//! Each C# struct becomes a type alias of the `windows` type under the C# name; the x64 layout is pinned by compile-time asserts and the golden file.
+//! Also owns the shared handle aliases, `Win32Error`/`Hresult`, the window-procedure type and the UTF-16 helpers.
 
 use core::fmt;
 
@@ -17,8 +15,8 @@ use windows::Win32::UI::Input::INPUT_MESSAGE_SOURCE;
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::WindowsAndMessaging::{MSG, SCROLLINFO, WINDOWPLACEMENT, WNDCLASSEXW};
 
-// ---- handles and message parameter types (C# `nint`/`nuint`; D-W8B3-3) ----
-// Plain integers on purpose: `pr_app` and the hosts pass window handles around without the `windows` crate (D-W8-16e-2). The aliases carry no type
+// ---- handles and message parameter types (C# `nint`/`nuint`) ----
+// Plain integers on purpose: `pr_app` and the hosts pass window handles around without the `windows` crate. The aliases carry no type
 // safety; the OS validates a stale or wrong handle and fails the call (that is never undefined behaviour in the wrappers of this module).
 
 /// `HWND`.
@@ -216,7 +214,7 @@ pub fn new_act_ctx() -> ActCtx {
 // ---- UTF-16 helpers shared by the wrappers (C# `StringMarshalling.Utf16` and `fixed (char*)`) ----
 
 /// `text` as UTF-16 code units followed by one NUL. An embedded NUL stays in the buffer (the OS then sees a shorter string, like C#): a title or
-/// path passed through here is silently cut at the first NUL, so callers that build the text from untrusted input must reject NUL themselves (ST-WIN32 L11).
+/// path passed through here is silently cut at the first NUL, so callers that build the text from untrusted input must reject NUL themselves.
 pub fn to_utf16z(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(core::iter::once(0)).collect()
 }

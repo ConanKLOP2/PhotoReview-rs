@@ -1,12 +1,5 @@
-//! Port of `PhotoReview.Shell.Win32/Viewing/CrossfadeLayer.cs` (165 lines, WP-21 Q-R37, baseline `d92d6aae`). Unit W8-16b (contract `contracts/W8-16b.md`).
-//!
-//! The OLD image of an image crossfade (WPF `OutgoingImage`): it keeps the frame the user saw (pixel buffer + the destination box last drawn,
-//! scroll offset included) while the new image is already fully shown underneath; only this layer's opacity runs 1 -> 0 with
-//! `Easing::QuadraticOut` over `ImageTransitionMs`. A new navigation mid-fade CANCELS the running tween and restarts from 1 with the newer outgoing
-//! image (never queued). The frame clock is injected, so tests are deterministic and an idle layer holds no clock subscription.
-//!
-//! The tween maths is `pr_app::overlay::animator::Animator`, which does not subscribe to a clock itself (W8-15b): this layer owns the ONE frame
-//! subscription, forwards each tick, and unsubscribes when the animator is idle. UI thread only; the layer is `!Send`.
+//! Port of `PhotoReview.Shell.Win32/Viewing/CrossfadeLayer.cs`: the OLD image of an image crossfade; it keeps the frame the user saw while the new image is shown underneath, and its opacity runs 1 -> 0 (`Easing::QuadraticOut`).
+//! A new navigation mid-fade CANCELS the running tween and restarts from 1 (never queued). The layer owns the ONE frame subscription of the `Animator` and unsubscribes when idle. UI thread only.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -150,7 +143,6 @@ impl CrossfadeLayer {
         self.inner.start_count.get()
     }
 
-    /// C# `Outgoing`.
     pub fn outgoing(&self) -> Option<Arc<PixelBuffer>> {
         self.inner.outgoing.borrow().clone()
     }

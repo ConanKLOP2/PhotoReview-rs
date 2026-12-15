@@ -1,6 +1,4 @@
-//! `ShellScrollBars` part 2 (W8-16f, contract `contracts/W8-16f.md`): the read-only geometry queries of `ScrollBars.cs` (lines 104-142 `CurrentLayout`,
-//! `HitTest`, `HoveredThumbAxis`; 174-178 `ToDip`; 327-332 `IsOverPageRegion`). Nothing here changes state or touches the window except for reading it.
-//! Baseline `d92d6aae`.
+//! `ShellScrollBars` part 2: the read-only geometry queries of `ScrollBars.cs` (`CurrentLayout`, `HitTest`, `HoveredThumbAxis`, `ToDip`, `IsOverPageRegion`). Nothing here changes state.
 
 use pr_app::input::primitives::{PointD, SizeD};
 use pr_app::viewing::scrollbar_geometry::{self, ScrollAxis, ScrollBarLayout, ScrollBarPart};
@@ -10,7 +8,7 @@ use crate::shell_viewing::compare;
 use crate::shell_viewing::viewport_controller::normalized_dpi;
 
 impl ShellScrollBars {
-    /// The client size in DIP as a `pr_app` `SizeD` (the window API returns the interim host twin, D-W8B3H-1). `None` when the window is gone.
+    /// The client size in DIP as a `pr_app` `SizeD` (the window API returns the interim host twin). `None` when the window is gone.
     pub(super) fn client_size(&self) -> Option<SizeD> {
         let window = self.window.upgrade()?;
         let size = window.client_size_dip();
@@ -68,8 +66,8 @@ impl ShellScrollBars {
         scrollbar_geometry::axis_at(&layout, pointer)
     }
 
-    /// Test seam (no C# twin, W8-16f D-W8B4V-6): sets the remembered pointer (client DIP) and the "pointer inside the window" flag exactly as `on_move`
-    /// does, so the hover query is testable before `input.rs` (W8-16g) is ported. Not used by production code.
+    /// Test seam (no C# twin): sets the remembered pointer (client DIP) and the "pointer inside the window" flag exactly as `on_move`
+    /// does, so the hover query is testable before `input.rs` is ported. Not used by production code.
     #[doc(hidden)]
     pub fn set_pointer_for_tests(&self, point: PointD, inside: bool) {
         self.pointer.set(point);

@@ -1,9 +1,5 @@
-//! Test helper (feature `test-support`): posts input messages to a window that lives on ANOTHER thread (or process) of the same desktop. The Rust twin of what the C# integration tests did with
-//! `User32.PostMessage`/`SendMessage` from the test thread (`ShellRun.RequestClose`, `InputHarness.SendMouse`, `ShellProcessTests.CloseWindow`). Units W8-20a and W8-20b.
-//! Contract: `contracts/W8-20a.md` (`close_main_window_of_process`, `main_window_icons_of_process`), `contracts/W8-20b.md` (the rest).
-//!
-//! Only `PostMessageW`: the caller never blocks on the UI thread. No `SetForegroundWindow`, no `SendInput` (C# N-8: tests never steal the user's focus or move the real cursor). Every function
-//! returns `false` when the OS refused (stale handle, other desktop) and never panics. All `unsafe` is here, each block with a `// SAFETY:` comment.
+//! Test helper (feature `test-support`): posts input messages to a window that lives on ANOTHER thread (or process) of the same desktop. The Rust twin of what the C# integration tests did with `User32.PostMessage`/`SendMessage` from the test thread (`ShellRun.RequestClose`, `InputHarness.SendMouse`, `ShellProcessTests.CloseWindow`).
+//! Only `PostMessageW`: the caller never blocks on the UI thread. No `SetForegroundWindow`, no `SendInput` (tests never steal the user's focus or move the real cursor). Every function returns `false` when the OS refused (stale handle, other desktop) and never panics. All `unsafe` is here, each block with a `// SAFETY:` comment.
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, DIB_RGB_COLORS,
@@ -128,7 +124,7 @@ pub fn main_window_of_process(pid: u32) -> Option<Hwnd> {
     main_window(pid)
 }
 
-/// Unit W8-20a (`exe_process`): finds the main window of process `pid` exactly as [`close_main_window_of_process`] does and asks it for its icons with `SendMessageTimeoutW(WM_GETICON,
+/// finds the main window of process `pid` exactly as [`close_main_window_of_process`] does and asks it for its icons with `SendMessageTimeoutW(WM_GETICON,
 /// ICON_BIG / ICON_SMALL, SMTO_ABORTIFHUNG, 5000 ms)` (called from the TEST thread, which is not the window's thread, so the message is delivered and answered normally). Returns
 /// `Some((big_is_set, small_is_set))` (a non-zero icon handle each); `None` when the process has no such window yet or the call timed out (the caller retries on its own bound).
 pub fn main_window_icons_of_process(pid: u32) -> Option<(bool, bool)> {

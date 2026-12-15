@@ -2,9 +2,7 @@
 //! (`IFileOpenDialog`/`IFileSaveDialog`, `IShellItem`, `IShellItemArray`), the OLE `IDataObject` and `IDropTarget`, the shell GUIDs/flags and the `ShellNative` creation
 //! helpers.
 //!
-//! Unit W8-11e. The COM interfaces and enums come from the `windows` crate (D-W8B3-10): the C# hand-written vtables (`[GeneratedComInterface]`, `ReservedNN` slot
-//! fillers, `ComInterop.Check/Wrap/Release`) have no Rust counterpart; `contracts/W8-11e.md` holds the audit table (C# member -> windows-rs item). What is ported here
-//! is `ShellNative` and the few constants the Rust callers still spell out. `ComInterop` itself belongs to W8-11f.
+//! The COM interfaces come from the `windows` crate, so the C# hand-written vtables have no counterpart; only `ShellNative` and a few constants are ported.
 //!
 //! COM must be initialised on the calling thread (the shell UI thread is an STA); every function returns the failing `HRESULT` as `Hresult`.
 

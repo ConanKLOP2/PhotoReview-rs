@@ -1,9 +1,6 @@
-//! The COM apartment of the process's main thread: the Rust twin of the `[STAThread]` attribute on `Program.Main` (`PhotoReview.Shell.Win32/Program.cs` line 14, baseline `d92d6aae`).
-//! Unit W8-20a. Contract: `contracts/W8-20a.md`.
-//!
-//! Why it exists: the UI thread registers the drop target (`RegisterDragDrop`, `shell_input::drop_target`) and shows the Shell file/folder dialogs, which need an STA. A .NET `Main` marked
-//! `[STAThread]` gets one from the CLR; a Rust `main` gets none, and the first library call that wants COM would put the thread in the MTA (`wic::interop::ensure_com_initialized`), after
-//! which `OleInitialize` fails with `RPC_E_CHANGED_MODE` and the drop target never registers. So `pr_shell::entry::main_entry` enters this apartment FIRST.
+//! The COM apartment of the process's main thread: the Rust twin of `[STAThread]` on `Program.Main` (`PhotoReview.Shell.Win32/Program.cs`).
+//! A Rust `main` gets no STA; the first COM call (`wic::interop::ensure_com_initialized`) would put the thread in the MTA and `OleInitialize` would then fail with
+//! `RPC_E_CHANGED_MODE`, so the drop target never registers. `pr_shell::entry::main_entry` therefore enters this apartment FIRST.
 
 use std::fmt;
 use std::marker::PhantomData;

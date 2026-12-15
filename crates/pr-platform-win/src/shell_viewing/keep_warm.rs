@@ -1,13 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Viewing/KeepWarm.cs` (138 lines), `ShellMainWindow.KeepWarm.cs` (39 lines) and `ShellViewingRegistration.cs`
-//! (24 lines, retired: DI registration), baseline `d92d6aae`. Unit W8-16d (contract `contracts/W8-16d.md`).
-//!
-//! WP21-STALL: decides WHEN the GPU is kept warm. Every user interaction while the window is ACTIVE (key, mouse, wheel, touch, window activation)
-//! extends the warm window by `KeepWarmOptions::window_ms`; nothing runs without interaction. The thread that does the work is
-//! `render::keep_alive::GpuKeepAlive` (W8-12h); this file is its policy ([`KeepWarmController`], a window message handler that only LISTENS and never
-//! claims a message), its configuration ([`KeepWarmOptions`], the `PHOTOREVIEW_RS_GPU_KEEPWARM*` switches, D-W8B3S-7) and the window glue
-//! ([`register_keep_warm`] / [`KeepWarmSetup::dispose`], the C# `RegisterKeepWarm` / `DisposeKeepWarm`).
-//!
-//! Ticks are the nanoseconds of `render::keep_alive::monotonic_ticks` (D-W8B3S-8): the same clock as `GpuKeepAlive`, never `Stopwatch`/QPC units.
+//! Port of `PhotoReview.Shell.Win32/Viewing/KeepWarm.cs` and `ShellMainWindow.KeepWarm.cs` (`ShellViewingRegistration.cs` is a retired DI registration): decides WHEN the GPU is kept warm; every interaction while the window is ACTIVE extends the warm window by `KeepWarmOptions::window_ms`.
+//! The work thread is `render::keep_alive::GpuKeepAlive`; this file is its policy ([`KeepWarmController`], which only LISTENS and never claims a message), its configuration ([`KeepWarmOptions`], the `PHOTOREVIEW_RS_GPU_KEEPWARM*` switches) and the window glue ([`register_keep_warm`]).
+//! Ticks are the nanoseconds of `render::keep_alive::monotonic_ticks`, the same clock as `GpuKeepAlive`, never `Stopwatch`/QPC units.
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -45,7 +38,6 @@ pub const WM_TOUCH: u32 = 0x0240;
 pub const WM_POINTER_UPDATE: u32 = 0x0245;
 pub const WM_POINTER_DOWN: u32 = 0x0246;
 
-/// C# `KeepWarmOptions(Enabled = true, WindowMs = 5000, IntervalMs = 20)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeepWarmOptions {
     pub enabled: bool,
@@ -210,10 +202,8 @@ impl WindowMessageHandler for KeepWarmController {
 
 /// The two window members the glue needs (`ShellWindow` implements it; tests use a fake).
 pub trait KeepWarmWindow {
-    /// C# `IShellWindow.IsActive`.
     fn is_active(&self) -> bool;
 
-    /// C# `InsertMessageHandlerFirst`.
     fn insert_message_handler_first(&self, handler: Rc<dyn WindowMessageHandler>);
 }
 

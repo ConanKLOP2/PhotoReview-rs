@@ -1,13 +1,5 @@
-//! W9-E9 editor forwarding ports the corresponding C# source at baseline `7eaee2a2`.
-//! Port of `PhotoReview.Shell.Win32/Input/ShellMainWindow.Input.cs` (293 lines, baseline `d92d6aae`). Unit W8-14c. Contract: `contracts/W8-14c.md`.
-//!
-//! The input part of the main window (WP-22): `RegisterInput`, the `IShellInputHost` implementation (the `MainViewModel` calls behind the
-//! commands), the drop target registration, and the zoom-menu helpers (`ApplyZoomMenuSelectionAsync`, `ApplyClickZoomLevelAsync`,
-//! `OpenClickZoomCustomDialogAsync`, `RefreshView`, `ToggleKeepZoomAcrossImages`).
-//!
-//! The main window itself is `host::main_window` (W8-13g..13k), so this unit takes what it needs from it as the trait
-//! [`MainWindowInputServices`] (D-W8B4I-6): 13h implements it for its window, tests implement it with a fake. A partial class cannot be ported
-//! as such; the Rust unit is a struct, [`MainWindowInput`], that the window creates in its own `register_features` and owns.
+//! Port of `PhotoReview.Shell.Win32/Input/ShellMainWindow.Input.cs`: `RegisterInput`, the `IShellInputHost` implementation, the drop target registration and the zoom-menu helpers.
+//! The main window is `host::main_window`; this unit takes what it needs from it as the trait [`MainWindowInputServices`]. The Rust unit is a struct, [`MainWindowInput`], that the window creates and owns.
 use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::fmt;
@@ -32,7 +24,7 @@ use super::surface::{ViewportControllerApi, ViewportImageSurface};
 use crate::host::contracts::{EventHandlerId, ShellWindowApi, ShellWindowEvent};
 use crate::host::main_window::core::{MainWindowFeature, MainWindowId, MainWindowInner, with_window};
 
-/// What the input wiring needs from the main window (W8-13h). Everything runs on the UI thread; `&self` because the window is re-entered.
+/// What the input wiring needs from the main window. Everything runs on the UI thread; `&self` because the window is re-entered.
 pub trait MainWindowInputServices {
     /// C# `_window`.
     fn window(&self) -> Rc<dyn ShellWindowApi>;
@@ -40,7 +32,7 @@ pub trait MainWindowInputServices {
     fn viewport(&self) -> Rc<dyn ViewportControllerApi>;
     /// C# `_viewModel.Viewer`.
     fn viewer(&self) -> ViewerHandle;
-    /// Rust-only (P-493): the room below the compare panel on screen.
+    /// Rust-only: the room below the compare panel on screen.
     fn compare_bottom_margin(&self) -> f64 {
         crate::shell_viewing::compare::layout::PANEL_BOTTOM_MARGIN
     }
@@ -49,17 +41,17 @@ pub trait MainWindowInputServices {
     fn presentation_bridge(&self) -> Option<PresentationBridge> {
         None
     }
-    /// C# `_options.SettingsStore` + `_viewModel.Settings`: `current()` for reads, `begin_edit`/`commit_edit` for the saves (R2-F-27).
+    /// C# `_options.SettingsStore` + `_viewModel.Settings`: `current()` for reads, `begin_edit`/`commit_edit` for the saves.
     fn settings(&self) -> SettingsSource;
     /// C# `_options.ZoomPrompt` (null when the window has no prompt).
     fn zoom_prompt(&self) -> Option<Rc<dyn ZoomPromptService>>;
     /// C# `_log`.
     fn log(&self) -> Arc<dyn Log>;
-    /// W9-R8: the dialog service that shows the rename box (C# `MainViewModel._dialogService`); `None` = no dialog, so F2 / "Rename..." does nothing (C# returns null).
+    /// the dialog service that shows the rename box (C# `MainViewModel._dialogService`); `None` = no dialog, so F2 / "Rename..." does nothing (C# returns null).
     fn dialog_service(&self) -> Option<Rc<dyn DialogService>> {
         None
     }
-    /// W9-R8: the file system the confirming call of the rename box asks (C# `MainViewModel._fileSystem`, one `FileExists`). Default: the physical one.
+    /// the file system the confirming call of the rename box asks (C# `MainViewModel._fileSystem`, one `FileExists`). Default: the physical one.
     fn file_system(&self) -> Arc<dyn FileSystem> {
         Arc::new(PhysicalFileSystem)
     }
@@ -70,10 +62,10 @@ pub trait MainWindowInputServices {
     /// `Stopwatch.Frequency / 1000.0` (`pr_core::diagnostics::perf::STOPWATCH_FREQUENCY`).
     fn ticks_per_ms(&self) -> f64;
     /// Runs `f` with the view model, then applies the `ChangeSet` it returns (repaint, events), exactly like the other callers of the view model.
-    /// While `f` runs the window holds its view-model borrow; `f` must not call back into the window (D-W8B4I-1).
+    /// While `f` runs the window holds its view-model borrow; `f` must not call back into the window.
     fn with_view_model(&self, f: &mut dyn FnMut(&mut MainViewModel) -> ChangeSet);
     /// C# `ReportDropFailure` / `ReportActionFailed` status line: `StatusText = ...`. Applied through `with_view_model` by the implementer. Both callers
-    /// report a failure, so the text gets the error look (Rust-only, UI finding 74).
+    /// report a failure, so the text gets the error look (Rust-only).
     fn show_status(&self, text: &str);
     /// C# `StatusFormatter.FolderOpenFailed(UserFacingError.Describe(exception))` for the drop failure.
     fn folder_open_failed_text(&self, error: &dyn std::error::Error) -> String;
@@ -104,7 +96,7 @@ pub struct InputActionNames {
     pub zoom: String,
 }
 
-/// The two hooks C# `CreateViewportOptions` puts into `ViewportControllerOptions` (W8-16h builds the options from them).
+/// The two hooks C# `CreateViewportOptions` puts into `ViewportControllerOptions`.
 pub struct ViewportInputHooks {
     /// C# `DragMetricsPixels`: `SM_CXDRAG/SM_CYDRAG` for the window's CURRENT dpi (read at each call, so a monitor change stays right).
     pub drag_metrics_pixels: Box<dyn Fn() -> (i32, i32)>,
@@ -118,7 +110,7 @@ impl fmt::Debug for ViewportInputHooks {
     }
 }
 
-/// C# `CreateViewportOptions(window, displayClock)` without the display clock (16h owns `ViewportControllerOptions`). T6: the DPI is read from the window at
+/// C# `CreateViewportOptions(window, displayClock)` without the display clock (16h owns `ViewportControllerOptions`). The DPI is read from the window at
 /// EVERY call, never captured.
 pub fn create_viewport_input_hooks(window: Rc<dyn ShellWindowApi>) -> ViewportInputHooks {
     ViewportInputHooks {
@@ -282,7 +274,7 @@ impl ShellInputHost for MainWindowInputHost {
         match command.kind {
             ReviewCommandType::Fullscreen => self.call(|vm| vm.toggle_fullscreen()),
             ReviewCommandType::ExitFullscreen => self.call(|vm| vm.exit_fullscreen()),
-            // Outside `with_view_model`: closing sends messages back into the handler chain (T2).
+            // Outside `with_view_model`: closing sends messages back into the handler chain.
             ReviewCommandType::Close => self.services.close_window(),
             ReviewCommandType::NextFolder => self.guarded(&names.next_folder, || self.navigate_sibling(1)),
             ReviewCommandType::PreviousFolder => self.guarded(&names.previous_folder, || self.navigate_sibling(-1)),
@@ -332,7 +324,7 @@ impl ShellInputHost for MainWindowInputHost {
                     owner.refresh_view();
                 }
             }
-            // W9-E9 (C# `ShellMainWindow.Input.cs`): `_viewModel.OpenInExternalEditor()` = the DEFAULT editor (opens Settings when none is declared); an
+            // `_viewModel.OpenInExternalEditor()` = the DEFAULT editor (opens Settings when none is declared); an
             // `Err(ExternalEditorBug)` is returned as the `Err` of `execute` like the menu path does.
             ReviewCommandType::OpenInDefaultEditor => {
                 let mut failure = None;
@@ -391,8 +383,8 @@ impl fmt::Debug for MainWindowInput {
 
 impl MainWindowInput {
     /// C# `RegisterInput()`: builds the surface and `ShellInput` (host = this wiring), then registers the drop target on the window handle. A failed
-    /// `RegisterDragDrop` logs the warning "Drag and drop is unavailable (RegisterDragDrop failed)." and goes on. The caller (W8-13h) must register
-    /// the scroll bars first and the context menu after (handler order). This function subscribes the window's `Closed` event itself (D-W8B4X-16).
+    /// `RegisterDragDrop` logs the warning "Drag and drop is unavailable (RegisterDragDrop failed)." and goes on. The caller must register
+    /// the scroll bars first and the context menu after (handler order). This function subscribes the window's `Closed` event itself.
     pub fn register(services: Rc<dyn MainWindowInputServices>) -> Rc<MainWindowInput> {
         let this = Rc::new_cyclic(|weak: &Weak<MainWindowInput>| {
             let surface = Rc::new(RefCell::new(ViewportImageSurface::new(
@@ -438,7 +430,7 @@ impl MainWindowInput {
         this
     }
 
-    /// C# `PointerInputController` constructor `ViewerState.SourceSizeSwapping += OnSourceSizeSwapping` (ADR 0008 amendment R4): after a RAW preview is replaced by the
+    /// C# `PointerInputController` constructor `ViewerState.SourceSizeSwapping += OnSourceSizeSwapping`: after a RAW preview is replaced by the
     /// full decode of another size the image point at the viewport centre is re-anchored. The hook runs inside `PresentationBridge::on_set_current_image` while the
     /// viewer is borrowed mutably (the `before` argument is the viewer state) and possibly while the view model is borrowed, so it touches neither: it only needs the
     /// input's own state, and a busy input (`try_borrow_mut` inside) skips the re-anchor instead of panicking. The hook holds a `Weak`, so it
@@ -497,14 +489,14 @@ impl MainWindowInput {
         self.services.show_status(&self.services.folder_open_failed_text(error));
     }
 
-    /// Read-only test seam (P-432): the services the wiring was registered with, so a native test can call the production adapter's forwarders
+    /// Read-only test seam: the services the wiring was registered with, so a native test can call the production adapter's forwarders
     /// (`MainWindowInputAdapter`, private) directly and look at what each one does to the real window and view model.
     #[doc(hidden)]
     pub fn services_for_test(&self) -> Rc<dyn MainWindowInputServices> {
         Rc::clone(&self.services)
     }
 
-    /// Read-only test seam (P-433): `MainWindowInputHost::action_profile_name`. Its only caller names a failure of `RunAction`, which cannot fail (the guarded
+    /// Read-only test seam: `MainWindowInputHost::action_profile_name`. Its only caller names a failure of `RunAction`, which cannot fail (the guarded
     /// closure always returns `Ok`), so no command-level test can read the name.
     #[doc(hidden)]
     pub fn action_profile_name_for_test(&self, index: i32) -> String {
@@ -522,7 +514,7 @@ impl MainWindowInput {
     }
 
     /// The viewer's `ZoomModeChanged`: a zoom or stretch bit of `changes.viewer` stops the glide (also for changes made by the toolbar or the menu).
-    /// The `CurrentIndex` path is the feature hook `on_current_index_changed` of the window (D-W8B4M-7), so it is not repeated here.
+    /// The `CurrentIndex` path is the feature hook `on_current_index_changed` of the window, so it is not repeated here.
     pub fn on_view_model_changes(&self, changes: &ChangeSet) {
         if changes.viewer.contains(ViewerProperty::Zoom) || changes.viewer.contains(ViewerProperty::Stretch) {
             self.input.on_zoom_mode_changed();
@@ -530,7 +522,7 @@ impl MainWindowInput {
     }
 
     /// C# `_onSettingsChangedForInput`: `_viewModel.Settings = settings; _input.RebuildShortcuts(settings)`. Optional: `ShellInput` also rebuilds
-    /// lazily when it sees a different settings object at a key press (D-W8B4I-7).
+    /// lazily when it sees a different settings object at a key press.
     pub fn on_settings_changed(&self, settings: &Arc<AppSettings>) {
         self.input.rebuild_shortcuts(settings);
     }
@@ -543,7 +535,7 @@ impl MainWindowInput {
         if let Some(bridge) = self.services.presentation_bridge() {
             bridge.set_source_size_swapping_hook(None);
         }
-        // Taken out first: the revoke talks to the OS and must not run under the borrow (T2, T3).
+        // Taken out first: the revoke talks to the OS and must not run under the borrow.
         let target = self.drop_target.borrow_mut().take();
         if let Some(target) = target {
             target.dispose();
@@ -613,7 +605,7 @@ impl MainWindowInput {
         );
     }
 
-    /// C# `SaveSettings(settings, failureText)`: the edit is visible at once (a new `Arc` per edit, T5); a failed commit is logged and the provisional
+    /// C# `SaveSettings(settings, failureText)`: the edit is visible at once (a new `Arc` per edit); a failed commit is logged and the provisional
     /// value stays for this session.
     fn save_setting(&self, mutate: impl FnOnce(&mut AppSettings), failure_text: &str) {
         let source = self.services.settings();
@@ -637,7 +629,7 @@ impl fmt::Debug for ZoomPromptOption {
     }
 }
 
-/// W9-R8: the `DialogService` of the window options (the rename box of F2 / "Rename..."), as a typed `FeatureOptions` entry like [`ZoomPromptOption`].
+/// the `DialogService` of the window options (the rename box of F2 / "Rename..."), as a typed `FeatureOptions` entry like [`ZoomPromptOption`].
 #[derive(Clone)]
 pub struct DialogServiceOption(pub Rc<dyn DialogService>);
 
@@ -728,7 +720,7 @@ impl MainWindowInputServices for MainWindowInputAdapter {
     fn ticks_per_ms(&self) -> f64 {
         pr_core::diagnostics::perf::STOPWATCH_FREQUENCY as f64 / 1000.0
     }
-    /// D-W8B4M-2: the view-model borrow ends before the `ChangeSet` is applied; an empty set is not applied (a query changes nothing).
+    /// the view-model borrow ends before the `ChangeSet` is applied; an empty set is not applied (a query changes nothing).
     fn with_view_model(&self, f: &mut dyn FnMut(&mut MainViewModel) -> ChangeSet) {
         with_window(self.id, |inner| {
             let changes = {
@@ -741,7 +733,7 @@ impl MainWindowInputServices for MainWindowInputAdapter {
             if !changes.is_empty() {
                 inner.apply_changes(&changes);
             }
-            // BACKLOG G1: a modal command (Settings, the folder picker) ends here: drain the wake, open the queued paths, replay a recorded close.
+            // a modal command (Settings, the folder picker) ends here: drain the wake, open the queued paths, replay a recorded close.
             inner.after_view_model_call();
         });
     }
@@ -776,7 +768,7 @@ impl MainWindowInputServices for MainWindowInputAdapter {
     }
 }
 
-/// The feature the window holds (C# `RegisterInput` + `OnWindowClosedForInput`), name `"input"` (D-W8B4X-9): the hooks of [`MainWindowFeature`] map to
+/// The feature the window holds (C# `RegisterInput` + `OnWindowClosedForInput`), name `"input"`: the hooks of [`MainWindowFeature`] map to
 /// the input; `MainWindow::with_feature::<MainWindowInputFeature>` gives 14f and 17e the handle.
 pub struct MainWindowInputFeature {
     input: Rc<MainWindowInput>,

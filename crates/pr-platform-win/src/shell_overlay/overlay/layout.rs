@@ -1,8 +1,5 @@
-//! `ShellOverlay` part 2, layout (PURE: sizes in, boxes out; no OS, no drawing). Port of `ShellOverlay.cs` lines 247 to 253 (`Arrange`), baseline `d92d6aae`.
-//! Unit W8-15h (contract `contracts/W8-15h.md`). The element layout itself is `pr_app::overlay` (15a to 15e); this file only builds the layout context
-//! and keeps the last client size and DPI that `paint` and the tooltips use.
-//!
-//! Layout works in DIP and ignores the DPI (C# `OverlayElement` doc): the DPI is stored for drawing and for the DIP-to-pixel conversion of the tooltips.
+//! `ShellOverlay` part 2, layout (pure: sizes in, boxes out). Port of `ShellOverlay.cs` lines 247 to 253 (`Arrange`).
+//! Layout works in DIP and ignores the DPI; the DPI is stored for drawing and for the DIP-to-pixel conversion of the tooltips.
 
 use pr_app::input::primitives::{RectD, SizeD};
 use pr_app::overlay::contracts::OverlayLayoutContext;
@@ -28,7 +25,7 @@ impl ShellOverlay {
         state.host.arrange(&context);
     }
 
-    /// Rust-only (P-493): the top edge (client DIP) of the status panel after the last `arrange`; `None` while the panel is hidden.
+    /// Rust-only: the top edge (client DIP) of the status panel after the last `arrange`; `None` while the panel is hidden.
     pub fn status_panel_top(&self) -> Option<f64> {
         let state = self.state.borrow();
         let element = state.host.find(pr_app::overlay::status::PANEL_ID)?;

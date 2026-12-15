@@ -1,10 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Input/{KeyboardMessageHandler, PointerMessageHandler, WheelMessageHandler}.cs` (60 + 50 + 31 lines, baseline
-//! `d92d6aae`). Unit W8-14a. Contract: `contracts/W8-14a.md`.
-//!
-//! Three `WindowMessageHandler`s that only DECODE messages (virtual key and scan code to `KeyId`, `lParam` words to signed client pixels, `MK_*`
-//! flags, screen to client DIP for the wheel) and call a port trait. The C# handlers hold the concrete `ShellInput`; the Rust handlers hold a port
-//! trait implemented by `dispatch::ShellInput` (W8-14b), which breaks the 14a <-> 14b cycle and lets the decoding be tested with a recording fake.
-//! Handlers are `&self` and re-entrant (D-W8B3H-6): their small state is in `Cell`s.
+//! Port of `PhotoReview.Shell.Win32/Input/{KeyboardMessageHandler, PointerMessageHandler, WheelMessageHandler}.cs`.
+//! Three `WindowMessageHandler`s that only DECODE messages and call a port trait implemented by `dispatch::ShellInput` (the trait breaks a cycle and lets decoding
+//! be tested with a fake). Handlers are `&self` and re-entrant: their small state is in `Cell`s.
 
 use std::cell::Cell;
 use std::fmt;
@@ -110,7 +106,7 @@ impl WindowMessageHandler for KeyboardMessageHandler {
                 let raw = message.wparam as i32;
                 let virtual_key = Self::resolve_virtual_key(raw, message.lparam);
                 let key = key_mapping::from_virtual_key(virtual_key, is_extended_key(message.lparam));
-                // No cell is borrowed across the port call (T1): the port can re-enter this chain.
+                // No cell is borrowed across the port call: the port can re-enter this chain.
                 let handled = self.input.handle_key_down(
                     key,
                     message.msg == WM_SYSKEYDOWN,
@@ -174,7 +170,7 @@ impl WindowMessageHandler for PointerMessageHandler {
                 } else {
                     PointerButton::XButton2
                 };
-                // C# ignored the answer (no extra button was mapped). Now Back / Forward navigate (UI/UX finding #27): a handled press answers
+                // C# ignored the answer (no extra button was mapped). Now Back / Forward navigate: a handled press answers
                 // TRUE as `WM_XBUTTONDOWN` documents, so `DefWindowProc` does not turn it into a `WM_APPCOMMAND` browser back / forward as well.
                 self.input.handle_pointer_down(button, x, y).then_some(1)
             }
@@ -220,7 +216,7 @@ impl WindowMessageHandler for WheelMessageHandler {
         if message.msg != WM_MOUSEWHEEL && message.msg != WM_MOUSEHWHEEL {
             return None;
         }
-        // Same bits as `InputNative.SignedLowWord/HighWord/WheelDelta` (pure helpers of W8-05a).
+        // Same bits as `InputNative.SignedLowWord/HighWord/WheelDelta`.
         let screen = wheel_message::screen_point(message.lparam as i64);
         let client = self.input.screen_to_client_dip(screen);
         let delta = wheel_message::delta(message.wparam as i64);

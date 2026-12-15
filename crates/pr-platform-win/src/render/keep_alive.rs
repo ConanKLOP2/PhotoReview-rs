@@ -1,7 +1,7 @@
-//! Port of `PhotoReview.Shell.Rendering/GpuKeepAlive.cs` (231 lines, baseline `d92d6aae`). Unit W8-12h (test kinds F + N).
+//! Port of `PhotoReview.Shell.Rendering/GpuKeepAlive.cs` (231 lines, baseline `d92d6aae`).
 //!
-//! WP21-STALL: keeps the GPU "awake" with a background thread that submits a tiny draw command every `interval_ms` while an activation
-//! window (`activate(until_ticks)`) is open. Measured root cause (C# `docs/refactoring/perf/2026-10-12-wp21-stall.md`): on the Intel UHD 630
+//! keeps the GPU "awake" with a background thread that submits a tiny draw command every `interval_ms` while an activation
+//! window (`activate(until_ticks)`) is open. Measured root cause: on the Intel UHD 630
 //! the first submission after the GPU has been idle for about 25-33 ms blocks for about 0.47 s in 25-50 % of the cases (in `EndDraw`,
 //! or in `Present` when the frame is drawn on another adapter); swap chain, buffer count, latency, flush and D2D/D3D threading are
 //! unrelated, WARP is not affected. Submissions at most 25 ms apart from a separate thread with its own D3D/D2D device are enough: the
@@ -12,7 +12,7 @@
 //! activation window the thread sleeps on an event (no wake-ups, no CPU, no GPU).
 //!
 //! This file does NOT read the environment: the switches `PHOTOREVIEW_RS_GPU_KEEPWARM`, `..._MS` and `..._INTERVAL_MS` (C#
-//! `PHOTOREVIEW_GPU_KEEPWARM*`, R0002) belong to `KeepWarm.cs` (W8-16d, `KeepWarmOptions`).
+//! `PHOTOREVIEW_GPU_KEEPWARM*`, R0002) belong to `KeepWarm.cs` (`KeepWarmOptions`).
 //!
 //! Threads: `activate`, `dispose` and the getters are callable from any thread. The work object ([`KeepAliveWork`]) is created, used and
 //! dropped on the keep-warm thread only, so it needs no `Send` (a Direct3D / Direct2D device is not shared across threads).
@@ -54,7 +54,7 @@ pub fn monotonic_ticks() -> i64 {
     i64::try_from(epoch.elapsed().as_nanos()).unwrap_or(i64::MAX)
 }
 
-/// `ms * TICKS_PER_SECOND / 1000` in `i64` with saturation (C# `ms * Stopwatch.Frequency / 1000`); W8-16d computes `now + ticks_from_ms(window)`.
+/// `ms * TICKS_PER_SECOND / 1000` in `i64` with saturation (C# `ms * Stopwatch.Frequency / 1000`).
 #[must_use]
 pub fn ticks_from_ms(ms: i64) -> i64 {
     ms.saturating_mul(TICKS_PER_SECOND / 1000)
@@ -158,7 +158,7 @@ pub fn open_hardware_work(
     Ok(Some(Box::new(HardwareWork { device })))
 }
 
-/// The production factory for [`OpenKeepAliveWork`] (W8-16d): [`open_hardware_work`] over
+/// The production factory for [`OpenKeepAliveWork`]: [`open_hardware_work`] over
 /// `DeviceResources::create_offscreen(16, 16, 1.0, false)`. Must run on the keep-warm thread (it does when passed to
 /// [`GpuKeepAlive::new`]).
 pub fn open_offscreen_hardware_work() -> Result<Option<Box<dyn KeepAliveWork>>, GfxError> {
@@ -464,7 +464,7 @@ impl GpuKeepAlive {
             }
             gate.handle.take()
         };
-        // `stop` is set before the wake (T4); the latch makes the wake impossible to lose (T3).
+        // `stop` is set before the wake; the latch makes the wake impossible to lose.
         shared.set_wake();
         let Some(handle) = handle else {
             return;

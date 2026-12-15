@@ -1,4 +1,4 @@
-//! Windows high-contrast detection and system colours (new, no C# counterpart; P-XX, UI finding #35): `SystemParametersInfoW(SPI_GETHIGHCONTRAST)` and
+//! Windows high-contrast detection and system colours (new, no C# counterpart): `SystemParametersInfoW(SPI_GETHIGHCONTRAST)` and
 //! `GetSysColor`. The native dialogs use them (through `dialogs::native::chrome::DialogColors`) to paint with the user's system colours instead of the fixed
 //! `Dark.*` palette while a high-contrast theme is on.
 
