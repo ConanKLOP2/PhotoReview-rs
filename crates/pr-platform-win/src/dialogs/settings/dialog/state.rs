@@ -1,5 +1,5 @@
 //! Port of `SettingsDialog.cs` lines 464 to 564 (`WorkingFields`, `ActionsJson`, `RefreshActionsJsonFromPages`, `SetActionsJson`, `LoadAll`, `CollectAll`), baseline
-//! `d92d6aae`. Unit W8-19k. Contract: `contracts/W8-19k.md`.
+//! `d92d6aae`.
 //!
 //! The working copy of the form: the presenter's `load_fields()` plus the action JSON that the Shortcuts page edits through the nested editor. A page that was never shown
 //! has no controls, so it keeps the loaded values (Save does not lose the settings of a page the user never opened).
@@ -64,7 +64,7 @@ impl SettingsContent {
 
     /// C# `SetActionsJson(json, source)` (`source_key` = the key of the page that made the change, `""` = none): stores `json`; `state = collect_all()` with `state.actions_json =
     /// json` (a page with its own JSON box collected stale text); then, with `loading` set, `page.load(&state)` for every CREATED page whose key is not `source_key` (a page that
-    /// is borrowed is skipped); then `relayout_active_page`. (The C# also marks every page dirty: write-only, not ported, D-W8B5-907.)
+    /// is borrowed is skipped); then `relayout_active_page`. (The C# also marks every page dirty: write-only, not ported.)
     pub fn set_actions_json(&self, dialog: &NativeDialog, json: &str, source_key: &str) {
         *self.view.actions_json.borrow_mut() = Some(json.to_owned());
         let mut state = self.collect_all();
@@ -102,7 +102,7 @@ impl SettingsContent {
     }
 
     /// C# `CollectAll()`: `state = working_fields()`; every CREATED page, in order, `page.collect(&mut state)` (a page that is borrowed is skipped: only the CALLER can be
-    /// borrowed and no page's `collect` writes `actions_json`, D-W8B5-904). Pages never created keep the loaded values.
+    /// borrowed and no page's `collect` writes `actions_json`). Pages never created keep the loaded values.
     pub fn collect_all(&self) -> SettingsFormState {
         let mut state = self.working_fields();
         for (index, page) in self.pages.iter().enumerate() {

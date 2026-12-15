@@ -1,8 +1,8 @@
-//! Port of `PhotoReview.Shell.Win32/Dialogs/SettingsUi/SettingsPageCatalog.cs` (56 lines, baseline `d92d6aae`): the list of Win32 Settings pages that exist, and the
-//! placeholder page for one that does not. Unit W8-19a. Contract: `contracts/W8-19a.md`.
+//! Port of `PhotoReview.Shell.Win32/Dialogs/SettingsUi/SettingsPageCatalog.cs`: the list of Win32 Settings pages that exist, and the
+//! placeholder page for one that does not.
 //!
-//! ADDING A PAGE = one line in [`FACTORIES`], kept in ALPHABETICAL order of the key so merges do not conflict (the C# comment). The seven pages exist in the baseline,
-//! so [`is_complete`] is `true` and the secondary window router (W8-18o) opens Settings through this catalog.
+//! ADDING A PAGE = one line in [`FACTORIES`], kept in ALPHABETICAL order of the key so merges do not conflict (the C# comment). The seven pages exist,
+//! so [`is_complete`] is `true` and the secondary window router opens Settings through this catalog.
 use std::fmt;
 
 use super::builder::inputs::SettingsPageBuilder;
@@ -24,9 +24,9 @@ pub type PageFactory = fn() -> Box<dyn SettingsPageView>;
 
 /// The registered pages: `(key, factory)` in alphabetical key order (the order of the C# `Dictionary` initializer, which is what `ImplementedKeys` enumerates).
 ///
-/// The seven entries (D-W8B5-708) are `Diagnostics`, `Display`, `Files`, `General`, `Mouse`, `Performance`, `Shortcuts`; each factory is
+/// The seven entries are `Diagnostics`, `Display`, `Files`, `General`, `Mouse`, `Performance`, `Shortcuts`; each factory is
 /// `|| Box::new(<Page>::new())` for the page type of the same-named unit (`pages::diagnostics::DiagnosticsSettingsPage` ... `pages::shortcuts::ShortcutsSettingsPage`,
-/// each with `pub fn new() -> Self`). The page constructors are implemented (W8-19d..19i); only `create_pages` calls them.
+/// each with `pub fn new() -> Self`). The page constructors are implemented; only `create_pages` calls them.
 pub const FACTORIES: &[(&str, PageFactory)] = &[
     ("Diagnostics", || Box::new(DiagnosticsSettingsPage::new())),
     ("Display", || Box::new(DisplaySettingsPage::new())),

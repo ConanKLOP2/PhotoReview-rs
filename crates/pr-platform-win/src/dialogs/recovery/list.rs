@@ -1,6 +1,6 @@
 //! Port of `RecoveryDialog.cs` lines 235-381: the filter, the owner-draw multi-select list and its selection (`SelectedRows`, `SingleSelected`, `VisibleRows`,
-//! `SelectRows`, `RowView`, `ListItemText` / `Subtitle` / `BadgeColor`, `ToColorRef`, `RefreshEntries`, `OnSelectionChanged`, `OnRowResultChanged`). Unit W8-18t.
-//! Contract: `contracts/W8-18t.md`. Rows are INDICES into the presenter rows (D-W8B5-604): the visible list is rebuilt in the same UI turn as every mutation of
+//! `SelectRows`, `RowView`, `ListItemText` / `Subtitle` / `BadgeColor`, `ToColorRef`, `RefreshEntries`, `OnSelectionChanged`, `OnRowResultChanged`).
+//! Rows are INDICES into the presenter rows: the visible list is rebuilt in the same UI turn as every mutation of
 //! the rows, selection is carried over by entry id, every access is bounds-checked.
 
 use std::cell::{Cell, RefCell};
@@ -18,7 +18,7 @@ pub struct ListState {
     pub(super) visible: RefCell<Vec<usize>>,
     /// The entry ids of `visible`, snapshotted at the same moment (same length, same order). The presenter indices go stale the instant a row is removed
     /// (`dismiss`, a superseded retry) while the list still shows the old rows until `refresh_entries` runs; the selection carry-over of `refresh_entries` reads
-    /// the selected ids from THIS snapshot, never from `presenter.rows()[visible[i]]` (that would select the neighbours of the removed rows). D-W8B5-604.
+    /// the selected ids from THIS snapshot, never from `presenter.rows()[visible[i]]` (that would select the neighbours of the removed rows).
     pub(super) visible_ids: RefCell<Vec<String>>,
     /// C# `_initialized`: set at the end of `on_initialized`; `Relayout` does nothing before.
     pub(super) initialized: Cell<bool>,
@@ -217,13 +217,7 @@ pub fn list_item_badge_color(content: &RecoveryContent, dialog: &NativeDialog, i
         .flatten()
 }
 
-/// C# `RefreshEntries()` (lines 314-357), in order: nothing when the list window is `0`; remember the selected ENTRY IDS (from the `visible_ids` snapshot, by
-/// list position) and `LB_GETTOPINDEX`; `shown = presenter.shown(current_filter)` (short borrow); `visible = shown` and `visible_ids` = their entry ids (each
-/// `RefCell` borrow is replaced in one statement and released before any control call); clear the list, `LB_INITSTORAGE(count, count * 64)`, add every
-/// `row.title(texts)`; re-select by id (`carried_selection`); restore the top index (`LB_GETTOPINDEX` / `LB_SETTOPINDEX` / `LB_INITSTORAGE` have no
-/// `ListBoxControl` wrapper: `user32::send_message` with value arguments, each call with its own `// SAFETY:`); `SUMMARY_ID` text = `presenter.summary_text(localizer)`; `empty = presenter.filter_empty_visible(count)`;
-/// show / hide `FILTER_EMPTY_ID`; when `empty` and the focus is the list, focus the filter combo box; show `LIST_ID` when not `empty`; then
-/// `path_panel::update_details` and `actions::update_buttons`.
+/// C# `RefreshEntries()` (lines 314-357): rebuilds `visible` and `visible_ids` from the presenter (each `RefCell` borrow replaced in one statement and released before any control call), refills the list, re-selects by entry id and restores the top index (`LB_GETTOPINDEX` / `LB_SETTOPINDEX` / `LB_INITSTORAGE` through `user32::send_message`, each call with its own `// SAFETY:`), updates the summary, the empty-filter static and the focus, then `path_panel::update_details` and `actions::update_buttons`.
 pub fn refresh_entries(content: &RecoveryContent, dialog: &NativeDialog) {
     use crate::dialogs::native::controls::basic::ListBoxControl;
     let hwnd = dialog.item(super::layout::LIST_ID);

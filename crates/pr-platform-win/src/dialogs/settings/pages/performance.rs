@@ -1,6 +1,5 @@
 //! Port of `PhotoReview.Shell.Win32/Dialogs/SettingsUi/Pages/PerformanceSettingsPage.cs` (164 lines, baseline `d92d6aae`): the "Performance" page (WPF
-//! `PerformancePage`): decoder backend, RAM cache share (slider whose range follows the preload window and the machine RAM), preload counts. Unit W8-19d.
-//! Contract: `contracts/W8-19d.md`.
+//! `PerformancePage`): decoder backend, RAM cache share (slider whose range follows the preload window and the machine RAM), preload counts.
 //!
 //! Properties owned: `DecoderBackend` (index), `ImageCacheRamPercent`, `PreloadForwardCount`, `PreloadBackwardCount`. RAW/WebP/HEIC/compare are on the Files page.
 use pr_app::presenters::settings::SettingsPresenter;

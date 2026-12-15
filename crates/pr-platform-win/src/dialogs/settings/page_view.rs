@@ -1,7 +1,7 @@
 //! Port of `PhotoReview.Shell.Win32/Dialogs/SettingsUi/ISettingsPageView.cs` (100 lines, baseline `d92d6aae`): the contract of one Settings page
-//! (`ISettingsPageView`) and its do-nothing base (`SettingsPageBase`). Unit W8-19a. Contract: `contracts/W8-19a.md`.
+//! (`ISettingsPageView`) and its do-nothing base (`SettingsPageBase`).
 //!
-//! WP-35 GD3a: the frame (`SettingsDialog`, W8-19j..19m) owns navigation, scrolling, Save/Apply/Cancel/Defaults/Reset/Import/Export, layout, DPI and language;
+//! The frame (`SettingsDialog`) owns navigation, scrolling, Save/Apply/Cancel/Defaults/Reset/Import/Export, layout, DPI and language;
 //! a page only (1) DECLARES its controls with [`SettingsPageBuilder`], (2) copies values between its controls and [`SettingsFormState`], (3) handles its own
 //! commands and notes. All rules (validation, `AppSettings` mapping) live in the presenter and the field map. The ORDER of combo items is the contract with
 //! `SettingsFormState` (an index), so a page must declare the items in the order of the WPF page.
@@ -32,14 +32,14 @@ pub fn fixed_text(text: impl Into<String>) -> TextFn {
 }
 
 /// C# `SettingsPresenter.PageTitle(key)` with the ambient language: the localized heading of the page `key` (`settings.nav.*`), `""` for a key that is not one of
-/// the seven pages. Uses `Localizer::current()` and the current number culture (D-W8-4).
+/// the seven pages. Uses `Localizer::current()` and the current number culture.
 pub fn page_title(key: &str) -> String {
     with_field_context(|context| SettingsPresenter::page_title(key, context))
 }
 
 /// C# `ISettingsPageView` + the defaults of `SettingsPageBase`. One implementation per page (`pages::*`), plus the catalog's [`PendingSettingsPage`](super::catalog).
 ///
-/// UI-thread only; the frame keeps pages as `Rc<RefCell<dyn SettingsPageView>>` and reaches OTHER pages with `try_borrow_mut` while a page runs (D-W8B5-706).
+/// UI-thread only; the frame keeps pages as `Rc<RefCell<dyn SettingsPageView>>` and reaches OTHER pages with `try_borrow_mut` while a page runs.
 pub trait SettingsPageView {
     /// C# `Key`: the page key, one of `pr_app::presenters::settings::load::PAGES` (`General`, `Display`, `Mouse`, `Performance`, `Shortcuts`, `Files`, `Diagnostics`).
     fn key(&self) -> &str;
@@ -101,7 +101,7 @@ pub trait SettingsPageView {
 /// C# `SettingsPageBase.Context` (`protected SettingsPageContext Context { get; private set; } = null!`): where a page keeps its context.
 ///
 /// Before [`attach`](Self::attach) the C# property is `null!` (a call is a `NullReferenceException`). Rust cannot panic on the UI thread, so [`context`](Self::context)
-/// then answers a DETACHED context whose every read is empty/false/0 and whose every write does nothing (D-W8B5-705).
+/// then answers a DETACHED context whose every read is empty/false/0 and whose every write does nothing.
 #[derive(Clone, Default)]
 pub struct PageContextSlot {
     context: Option<SettingsPageContext>,

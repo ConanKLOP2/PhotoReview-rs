@@ -1,4 +1,4 @@
-//! Port of `SettingsDialog.cs` lines 440 to 462 (`OnClosed`), baseline `d92d6aae`. Unit W8-19m. Contract: `contracts/W8-19m.md`.
+//! Port of `SettingsDialog.cs` lines 440 to 462 (`OnClosed`).
 //!
 //! What ends with the window: the language subscription, the update check, the pages, the key box brush, and (Rust only) the `Rc` cycle, the subclass registry entry, the
 //! poster and the queues.

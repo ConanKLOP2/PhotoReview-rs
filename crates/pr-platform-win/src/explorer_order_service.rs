@@ -1,5 +1,5 @@
 //! Port of the scheduling/lifecycle part of `PhotoReview.Platform.Windows/Explorer/ExplorerOrderService.cs`
-//! (C# baseline d92d6aae). W6-01d supplies the synchronous native query through [`ExplorerQuery`].
+//! (C# baseline d92d6aae). The native view supplies the synchronous native query through [`ExplorerQuery`].
 
 use std::any::Any;
 use std::error::Error;
@@ -37,8 +37,8 @@ pub(crate) type ExplorerQuery = dyn for<'a> Fn(
     ) -> Result<ExplorerViewSnapshot, QueryError>
     + Send;
 
-/// Failure crossing the narrow W6-01c/W6-01d seam. `shell_open` distinguishes the two shell activation outcomes
-/// handled specially by the C# provider; errors from a selected window remain native-view outcomes in W6-01b.
+/// Failure crossing the narrow native-query seam. `shell_open` distinguishes the two shell activation outcomes
+/// handled specially by the C# provider; errors from a selected window remain native-view outcomes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct QueryError {
     pub(crate) type_name: String,
@@ -387,7 +387,7 @@ impl PrefetchedQuery {
     }
 }
 
-/// The injectable provider seam used by W6-01d. Calls are synchronous at this boundary; all native work runs on one STA.
+/// The injectable provider seam used by the native view. Calls are synchronous at this boundary; all native work runs on one STA.
 pub(crate) struct ExplorerOrderService {
     log: Arc<dyn Log>,
     pump: StaThreadPump,

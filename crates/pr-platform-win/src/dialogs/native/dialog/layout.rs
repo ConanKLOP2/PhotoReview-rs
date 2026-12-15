@@ -1,9 +1,5 @@
-//! Port of `NativeDialog.cs` lines 1147 to 1431 (child registry, `Item`, `Place`, the text and measure helpers, button rows, `WindowSizeForClient`,
-//! `ResizeClient`, `CurrentClientSize`, `RunLayout`, `PlaceInitially`) except `SelfRefData` (1148 to 1150, `self_ref_data` of 18h) and `SetListViewSort` (1209 to 1224, 18j), plus the bodies of the `WM_SIZE` and `WM_GETMINMAXINFO` cases of `HandleMessage` (lines 616 to 633),
-//! baseline `d92d6aae`. Unit W8-18i. Contract: `contracts/W8-18i.md`.
-//!
-//! The layout of a dialog is in dialog units (`dx`/`dy`, `dpi.rs`) except multi-line text, whose height is MEASURED (`measure_text_height`), so long Vietnamese
-//! strings are never clipped. Every helper is the C# `protected` member of the same name (`pub` here: Rust has no `protected`).
+//! Port of `NativeDialog.cs` lines 1147-1431 (child registry, `Item`, `Place`, text and measure helpers, button rows, `WindowSizeForClient`, `ResizeClient`, `RunLayout`, `PlaceInitially`) and the `WM_SIZE` / `WM_GETMINMAXINFO` cases (616-633).
+//! Layout is in dialog units except multi-line text, whose height is MEASURED so long Vietnamese strings are never clipped; helpers are `pub` (Rust has no `protected`).
 use std::cell::RefCell;
 
 use super::core::NativeDialog;
@@ -389,7 +385,7 @@ impl NativeDialog {
     }
 }
 
-/// The base-class members `ListDialog` calls (W8-18e, D-W8B5-208): the real dialog answers with the members above (`measure_text_width(text, 0)`,
+/// The base-class members `ListDialog` calls: the real dialog answers with the members above (`measure_text_width(text, 0)`,
 /// `place_button_row(..)` without its return value).
 impl ListDialogBase for NativeDialog {
     fn item(&self, id: i32) -> Hwnd {

@@ -576,7 +576,7 @@ pub fn border_is_hairline(look: &Look, kind: ChromePaintKind) -> bool {
     look.is_ios() && !matches!(kind, ChromePaintKind::Progress | ChromePaintKind::EditBorder)
 }
 
-// ---- edit box (P-494) -----------------------------------------------------------------------------------------------------------------------------------------
+// ---- edit box -----------------------------------------------------------------------------------------------------------------------------------------
 
 /// The most a multi-line edit box (or a box without side padding) is rounded, in device pixels: the corner must stay inside the 2 px band of `SM_CXEDGE`.
 pub const MULTILINE_EDIT_RADIUS: i32 = 4;
@@ -1415,7 +1415,7 @@ mod tests {
         assert_eq!(hi.fill, DARK.color(keys::SELECTION));
     }
 
-    // ---- contrast of the iOS light theme and of the selected list row (UI review 2026-12-07) ----
+    // ---- contrast of the iOS light theme and of the selected list row ----
 
     fn assert_contrast(look: &Look, text: u32, back: u32, floor: f64, what: &str) {
         let ratio = contrast_ratio(text, back);

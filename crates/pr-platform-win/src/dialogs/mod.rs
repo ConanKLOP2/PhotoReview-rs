@@ -1,4 +1,4 @@
-//! Native dialogs and the settings UI (Wave 8 B5; port of `PhotoReview.Shell.Win32/Dialogs` and `Native`).
+//! Native dialogs and the settings UI (port of `PhotoReview.Shell.Win32/Dialogs` and `Native`).
 
 pub mod action_profiles;
 pub mod benchmark;

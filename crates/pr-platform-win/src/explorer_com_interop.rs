@@ -368,7 +368,7 @@ pub(crate) struct SortColumn {
     pub(crate) direction: i32,
 }
 
-/// Vtable slots used by W6-01a and its dependent W6-01d reader.
+/// Vtable slots used by the shell readers.
 pub(crate) struct ExplorerNativeVtable;
 
 impl ExplorerNativeVtable {

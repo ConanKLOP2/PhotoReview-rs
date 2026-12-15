@@ -1,10 +1,9 @@
 //! Port of `PhotoReview.Shell.Win32/Dialogs/Native/ZoomPromptDialog.cs` (134 lines, baseline `d92d6aae`; the file also holds the `DialogStyles` class, whose
-//! `Child` constant is `template::DIALOG_STYLE_CHILD`, D-W8B5-203). Unit W8-18p (first half). Contract: `contracts/W8-18p.md`.
 //!
 //! The Win32 view of `ClickZoomCustomPresenter` ("Click zoom level > Custom..."): a label, one number box (10..800), an error line that appears under the box, Cancel
 //! and Apply. Modal. An invalid value keeps the dialog open, shows the message under the box and grows the window.
 //!
-//! This file also holds the layout vocabulary the four secondary dialogs of W8-18p..18s share (D-W8B5-501): [`DialogMeasure`] (the C# `protected` helpers the layout
+//! This file also holds the layout vocabulary the four secondary dialogs share: [`DialogMeasure`] (the C# `protected` helpers the layout
 //! code calls, implemented for [`NativeDialog`] and by fakes in the tests), [`Placement`] and [`ButtonRowPlan`] (a recorded `Place` / `PlaceButtonRow` call). The
 //! layout of every dialog is a PURE function from a `&dyn DialogMeasure` to a plan; the `DialogContent` hook only applies the plan, so the arithmetic is tested
 //! without a window.
@@ -19,7 +18,7 @@ use super::native::dialog::{DialogContent, ID_CANCEL, ID_OK, NativeDialog};
 use super::native::painter::frame::ERROR_BORDER_PROP;
 use super::native::template::DialogItem;
 
-/// C# `DialogStyles.Child` (`WS_CHILD | WS_VISIBLE`), declared in `ZoomPromptDialog.cs`; it lives in `native::template` (D-W8B5-203) and is re-exported here under
+/// C# `DialogStyles.Child` (`WS_CHILD | WS_VISIBLE`), declared in `ZoomPromptDialog.cs`; it lives in `native::template` and is re-exported here under
 /// the name every dialog uses.
 pub use super::native::template::DIALOG_STYLE_CHILD;
 
@@ -34,7 +33,7 @@ pub const CANCEL_ID: i32 = ID_CANCEL;
 /// C# `ApplyId` = `IdOk` (the default button).
 pub const APPLY_ID: i32 = ID_OK;
 
-// ---- layout vocabulary shared by W8-18p..18s ------------------------------------------------------------------------------------------------
+// ---- layout vocabulary shared by the secondary dialogs ------------------------------------------------------------------------------------------------
 
 /// The C# `protected` helpers the layout code of the four secondary dialogs calls, plus `GetItemText`. Implemented below for [`NativeDialog`] (a one-line
 /// delegation each) and by `FakeMeasure` in the tests. All numbers are pixels at the current DPI.
@@ -206,7 +205,7 @@ pub fn control_height(m: &dyn DialogMeasure) -> i32 {
 
 /// C# `PreferredClientSize()`: `margin_x = dx(12)`, `margin_y = dy(10)`; `width = max(dx(200), button_row_width([CANCEL_ID, APPLY_ID]) + 2 * margin_x)`;
 /// `content = width - 2 * margin_x`; `height = margin_y + measure_item_height(LABEL_ID, content) + dy(4) + control_height`; with `error_visible`
-/// `height += dy(4) + measure_item_height(ERROR_ID, content)`; `height += dy(10) + control_height + margin_y`. Wrapping `i32` arithmetic (D-W8B5-312).
+/// `height += dy(4) + measure_item_height(ERROR_ID, content)`; `height += dy(10) + control_height + margin_y`. Wrapping `i32` arithmetic.
 pub fn preferred_client_size(m: &dyn DialogMeasure, error_visible: bool) -> (i32, i32) {
     let mx = m.dx(12);
     let my = m.dy(10);
@@ -263,7 +262,7 @@ pub fn layout_plan(m: &dyn DialogMeasure, client_width: i32, error_visible: bool
 }
 
 /// The `DialogContent` of the zoom prompt (C# `ZoomPromptDialog` without the base class). State in `Cell`/`RefCell`; no borrow is held across an OS call or a
-/// hook (D-W8B4I-1). The presenter is borrowed only for `try_accept`.
+/// hook. The presenter is borrowed only for `try_accept`.
 pub struct ZoomPromptContent {
     presenter: RefCell<ClickZoomCustomPresenter>,
     items: Vec<DialogItem>,
@@ -430,7 +429,7 @@ impl DialogContent for ZoomPromptContent {
     }
 }
 
-/// The zoom prompt (C# `ZoomPromptDialog`): the handle plus its content (D-W8B5-301). Show it with `dialog.native().show_modal(owner, ready, loop)`; `Ok(ID_OK)` means
+/// The zoom prompt (C# `ZoomPromptDialog`): the handle plus its content. Show it with `dialog.native().show_modal(owner, ready, loop)`; `Ok(ID_OK)` means
 /// `value()` is `Some`.
 pub struct ZoomPromptDialog {
     native: NativeDialog,

@@ -2,7 +2,7 @@
 //!
 //! This module owns the stable identity and current-user-only security descriptor paired with the instance mutex.
 
-/// Derives the Q-R18 pipe name paired with a mutex, current user SID, and logon session.
+/// Derives the pipe name paired with a mutex, current user SID, and logon session.
 ///
 /// C# twin: `InstanceForwardPipe.NameForMutex`.
 pub fn name_for_mutex(mutex_name: &str, prefix: &str, sid: &str, session_id: u32) -> String {
@@ -16,7 +16,7 @@ pub fn name_for_mutex(mutex_name: &str, prefix: &str, sid: &str, session_id: u32
     format!("{prefix}.Forward.{hex}")
 }
 
-/// Derives the pipe name using the process identity cached by W6-03a.
+/// Derives the pipe name using the process identity cached.
 pub fn current_pipe_name(mutex_name: &str, prefix: &str) -> String {
     name_for_mutex(
         mutex_name,
@@ -83,7 +83,7 @@ impl Drop for PipeSecurityDescriptor {
     }
 }
 
-/// Builds the production descriptor using W6-03a's cached current-user SID.
+/// Builds the production descriptor using the cached current-user SID.
 #[cfg(windows)]
 pub fn current_security_descriptor() -> windows_core::Result<PipeSecurityDescriptor> {
     let sid = crate::instance_keys::current_user_sid();

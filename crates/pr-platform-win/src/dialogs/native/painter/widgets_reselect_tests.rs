@@ -1,4 +1,4 @@
-//! P-394: the drop effect of `Reselect` (`widgets.rs` 48:9 `drop -> ()` and 48:21 `!= -> ==`).
+//! The drop effect of `Reselect` in `widgets.rs`.
 //!
 //! `with_pen` / `with_pen_and_brush` must select the caller's previous pen and brush back into the DC when the draw closure ends. The tests use a
 //! caller-owned memory DC (no window, no desktop): `SelectObject` returns the object that was current, so selecting a stock object reads the state.

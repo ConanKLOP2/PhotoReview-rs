@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.Shell.Win32/Hosting/MessageLoop.cs` (354 lines, baseline `d92d6aae`). Unit W8-13c.
+//! Port of `PhotoReview.Shell.Win32/Hosting/MessageLoop.cs`.
 //!
 //! The UI thread's message loop. Each pass, in this order:
 //! 1. drain the dispatcher's Send/Normal/Render work (before the next input message and before drawing a frame);
@@ -11,9 +11,8 @@
 //!
 //! A panic that escaped a window procedure (captured by `pending_panic`) is resumed right after `DispatchMessage` returns.
 //!
-//! Rust shape (D-W8B3H-7): the loop talks to the dispatcher through [`LoopDispatcher`] (13d implements it for `Win32UiDispatcher`) and to the OS through
-//! [`LoopOs`] ([`Win32LoopOs`] is the real one), so the pass order is testable with fakes. Clocks are `Rc<dyn HostFrameClock>`; filters are `Rc<dyn MessageFilter>`
-//! with `u64` ids; `&self` everywhere (the loop is re-entered by `run_nested`). `!Send`.
+//! Rust shape: the loop talks to the dispatcher through [`LoopDispatcher`] and to the OS through [`LoopOs`] ([`Win32LoopOs`] is the real one), so the pass order is testable with fakes.
+//! Clocks are `Rc<dyn HostFrameClock>`; filters are `Rc<dyn MessageFilter>` with `u64` ids; `&self` everywhere (the loop is re-entered by `run_nested`). `!Send`.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -64,7 +63,7 @@ pub trait RawMessageFilter {
 pub type NestedMessageClaim<'a> = &'a mut dyn FnMut(&mut Msg) -> bool;
 
 /// What the loop needs from the UI dispatcher (C# `Win32UiDispatcher` members `VerifyAccess`, `HasHighPriorityWork`, `RunHighPriorityBatch`,
-/// `HasBackgroundWork`, `TryRunBackground`). Implemented by `ui_dispatcher::Win32UiDispatcher` (13d) and by a fake in the loop tests.
+/// `HasBackgroundWork`, `TryRunBackground`). Implemented by `ui_dispatcher::Win32UiDispatcher` and by a fake in the loop tests.
 pub trait LoopDispatcher {
     /// C# `VerifyAccess()`: `Err(InvalidOperation)` when called off the dispatcher's thread (the loop is `!Send`, so this only guards a wrong dispatcher).
     fn verify_access(&self) -> Result<(), HostError>;
@@ -111,7 +110,7 @@ pub struct Win32LoopOs;
 
 impl LoopOs for Win32LoopOs {
     fn peek_message(&self, msg: &mut Msg, remove: bool) -> bool {
-        // hwnd 0 and range (0, 0): every message of this thread, window and thread messages alike (T10).
+        // hwnd 0 and range (0, 0): every message of this thread, window and thread messages alike.
         user32::peek_message(msg, 0, 0, 0, if remove { PM_REMOVE } else { PM_NOREMOVE })
     }
 
@@ -295,7 +294,7 @@ impl MessageLoop {
 
     /// C# `Run()`: runs to `WM_QUIT`, returns its exit code. Not re-entrant: a second `run` on a running loop is
     /// `Err(InvalidOperation { message: "MessageLoop.Run is not re-entrant." })`. `Err(Win32 "MsgWaitForMultipleObjectsEx failed")` when the wait fails.
-    /// A panic captured from a window procedure is resumed from inside this call (D-W8B3H-4).
+    /// A panic captured from a window procedure is resumed from inside this call.
     pub fn run(&self) -> Result<i32, HostError> {
         self.dispatcher.verify_access()?;
         if self.running.get() {
@@ -319,7 +318,7 @@ impl MessageLoop {
     }
 
     /// C# `RunNested(isDone, claim)`: the loop for a modal Win32 dialog (same pass structure as `run`). `Ok(true)` when it ended because `is_done()`;
-    /// `Ok(false)` when it met `WM_QUIT`, in which case `WM_QUIT` is POSTED AGAIN for the outer loop (lesson #486: a nested loop never swallows it).
+    /// `Ok(false)` when it met `WM_QUIT`, in which case `WM_QUIT` is POSTED AGAIN for the outer loop (a nested loop never swallows it).
     pub fn run_nested(
         &self,
         is_done: &mut dyn FnMut() -> bool,
@@ -394,7 +393,7 @@ impl MessageLoop {
 
     /// C# private `Filtered(in Msg)`: snapshot of the filter list; raw filters get the `Msg`, plain ones the `WindowMessage`.
     fn filtered(&self, msg: &Msg) -> bool {
-        // A snapshot: a filter may add or remove filters (or itself) from inside its callback (T2).
+        // A snapshot: a filter may add or remove filters (or itself) from inside its callback.
         let filters: Vec<Rc<dyn MessageFilter>> = self
             .filters
             .borrow()

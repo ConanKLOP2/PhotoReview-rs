@@ -1,14 +1,12 @@
 //! Port of `PhotoReview.Shell.Win32/ShellMainWindow.cs` lines 1-226 (baseline `d92d6aae`): the options record, the constants, the fields, the constructor,
-//! `RegisterFeatures`, the plain properties, `AttachRenderer` and `OpenInitialAsync`. Unit W8-13g. Contract: `contracts/W8-13g.md`.
+//! `RegisterFeatures`, the plain properties, `AttachRenderer` and `OpenInitialAsync`.
 //!
-//! This file declares [`MainWindowInner`] with ALL fields of all the `ShellMainWindow` partials of units 13g..13k (the per-feature state lives in a small
-//! struct owned by the feature file: `FrameState`, `ScrollBarState`, `ViewingState`, `WindowingState`); the feature files add `impl MainWindowInner`
-//! blocks. Features of OTHER units (input 14c, menus 14f, overlay 15j, keep-warm 16d) plug in through [`MainWindowFeature`] and [`FeatureOptions`]
-//! and use the `pub(crate)` accessors below (D-W8B4M-3, -5).
+//! This file declares [`MainWindowInner`] with ALL fields of all the `ShellMainWindow` partials (per-feature state lives in a small struct
+//! owned by the feature file); the feature files add `impl MainWindowInner` blocks. Input, menus, overlay and keep-warm plug in through
+//! [`MainWindowFeature`] and [`FeatureOptions`] and use the `pub(crate)` accessors below.
 //!
-//! Interim seams (D-W8B4M-4, narrowed by the B4 reconciliation D-W8B4X-2): the collaborators of units that are ported AFTER this one stay behind small traits
-//! ([`PresentationHubPort`] for `ShellPresentationHub` 16i, [`StartupCloakPort`] and [`PlacementSavePort`] for `StartupCloak` and `ShellPlacement.Save` 17b). The
-//! collaborators of units ported BEFORE this one (16h `ViewportController`, 16d `KeepWarmSetup`) are used as the concrete types (D-W8B4X-2).
+//! Collaborators that are not ported yet stay behind small traits ([`PresentationHubPort`], [`StartupCloakPort`], [`PlacementSavePort`]);
+//! `ViewportController` and `KeepWarmSetup` are used as concrete types.
 
 use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
@@ -78,17 +76,17 @@ pub fn canvas_color_of(theme: pr_app::theme::Theme) -> ColorF {
 /// C# `Action<string> mark` (`PhotoReviewPerf.StartupMark`): records a startup phase by name.
 pub type StartupMark = Box<dyn Fn(&str)>;
 
-/// The view model as the window and its features share it. The C# object was a plain reference; `MainViewModel` has `&mut self` methods (D-W8-1), so
-/// the shared handle is `Rc<RefCell<..>>`. RULE (D-W8B4M-2): a borrow is never held across a call that can render, close or re-enter; use
+/// The view model as the window and its features share it. The C# object was a plain reference; `MainViewModel` has `&mut self` methods, so
+/// the shared handle is `Rc<RefCell<..>>`. RULE: a borrow is never held across a call that can render, close or re-enter; use
 /// [`MainWindow::update_view_model`] to run a command and forward its `ChangeSet` with the borrow already released.
 pub type SharedViewModel = Rc<RefCell<MainViewModel>>;
 
-/// Identifies one live main window in the UI-thread registry (D-W8B4M-6). Posted `Send` actions carry the id, never an `Rc`.
+/// Identifies one live main window in the UI-thread registry. Posted `Send` actions carry the id, never an `Rc`.
 pub type MainWindowId = u64;
 
 /// Typed bag for the option records that other units own (`SettingsStore`, `IZoomPromptService`, `ShellInputEnvironment` of 14c; `KeepWarmOptions`,
 /// `KeepWarmWork`, `FrameLogPath`, `KeepWarmTimestamp` of 16d). C# had one record with all of them; the owning unit inserts ONE value of its own type and
-/// reads it back in its `register_*` (D-W8B4M-5). At most one value per type.
+/// reads it back in its `register_*`. At most one value per type.
 #[derive(Default)]
 pub struct FeatureOptions {
     map: RefCell<HashMap<TypeId, Rc<dyn Any>>>,
@@ -114,7 +112,7 @@ impl FeatureOptions {
         entry.downcast::<T>().ok()
     }
 
-    /// Removes and returns the value of type `T` (D-W8B4X-5): for one-shot values that cannot be shared or cloned (16d `KeepWarmRegistration` holds a
+    /// Removes and returns the value of type `T`: for one-shot values that cannot be shared or cloned (16d `KeepWarmRegistration` holds a
     /// `Box<dyn FnOnce>`). `None` when no value was inserted, when it was taken already, or when an `Rc` handed out by [`get`](Self::get) is still alive.
     pub fn take<T: Any>(&self) -> Option<T> {
         let mut map = self.map.borrow_mut();
@@ -139,7 +137,7 @@ pub struct MainWindowOptions {
     pub placement_file: Option<PathBuf>,
     /// `Activate`: take the focus when shown (smoke and tests: false). Also gates the launch keep-warm in `on_frame_presented`.
     pub activate: bool,
-    /// `Windowing` (W8-13k): the F11/monitor/DWM seams; `None` = real Win32.
+    /// `Windowing`: the F11/monitor/DWM seams; `None` = real Win32.
     pub windowing: Option<ShellWindowingSeams>,
     /// Options of the units 14c and 16d (see [`FeatureOptions`]).
     pub extensions: FeatureOptions,
@@ -170,7 +168,7 @@ impl Default for MainWindowOptions {
 
 // ---- seams to other units' types ---------------------------------------------------------------------------------------------------------------
 
-/// `ViewportContent` is owned by 16h (`shell_viewing::viewport_controller`); the window only re-exports it (D-W8B4X-2).
+/// `ViewportContent` is owned by 16h (`shell_viewing::viewport_controller`); the window only re-exports it.
 pub use crate::shell_viewing::viewport_controller::ViewportContent;
 
 /// What the composition root's factory gets to build the `ViewportController`: the window collaborators it needs and the two window-owned callbacks of the C#
@@ -196,16 +194,16 @@ impl fmt::Debug for ViewportCallbacks {
 
 /// Builds the viewport controller from the window callbacks. The composition root writes it as
 /// `|cb| ViewportController::new(cb.window, Rc::new(cb.poster), cb.frame_clock, cb.content, cb.update_fit_size, options_with(create_viewport_input_hooks(..)))`
-/// (the C# constructor called `CreateViewportOptions` of `ShellMainWindow.Input.cs` = 14c itself; the factory removes the edge 13g -> 14c, D-W8B4M-4).
-/// The factory must leave `ViewportControllerOptions::scroll_bar_thickness` at its default (D-W8B4X-7).
+/// (the C# constructor called `CreateViewportOptions` of `ShellMainWindow.Input.cs` = 14c itself; the factory removes the edge 13g -> 14c).
+/// The factory must leave `ViewportControllerOptions::scroll_bar_thickness` at its default.
 pub type ViewportFactory = Box<dyn FnOnce(ViewportCallbacks) -> Rc<ViewportController>>;
 
-/// A hub image handler: the new image (`None` = empty folder or compare) and C# `isFileChange`. The type is 16i's `ImageChangedHandler` (D-W8B4X-2).
+/// A hub image handler: the new image (`None` = empty folder or compare) and C# `isFileChange`. The type is 16i's `ImageChangedHandler`.
 pub type HubImageHandler = ImageChangedHandler;
 
-/// `ShellPresentationHub` (W8-16i, `shell_viewing::presentation_sink`), the members the window calls. The hub calls `ImageChanged` handlers INSIDE
+/// `ShellPresentationHub` (`shell_viewing::presentation_sink`), the members the window calls. The hub calls `ImageChanged` handlers INSIDE
 /// the view model's sink replay, i.e. while the view model is borrowed: the window's handler therefore only QUEUES the image and
-/// `apply_changes` handles it after the borrow is gone (D-W8B4M-7).
+/// `apply_changes` handles it after the borrow is gone.
 pub trait PresentationHubPort {
     /// C# `CurrentImage`.
     fn current_image(&self) -> Option<PlatformImage>;
@@ -217,7 +215,7 @@ pub trait PresentationHubPort {
     fn note_frame_presented(&self, contained_image: bool);
 }
 
-/// `StartupCloak` (W8-17b): the two members the window calls.
+/// `StartupCloak`: the two members the window calls.
 pub trait StartupCloakPort {
     /// C# `Stop()`: idempotent; the safety deadline must not keep the window alive.
     fn stop(&self);
@@ -225,9 +223,9 @@ pub trait StartupCloakPort {
     fn note_first_present(&self);
 }
 
-/// `ShellPlacement.Save(hwnd, file, store, native, restoreState, log, restoreBounds)` (W8-17b) with the store, the native placement and the log bound.
+/// `ShellPlacement.Save(hwnd, file, store, native, restoreState, log, restoreBounds)` with the store, the native placement and the log bound.
 pub trait PlacementSavePort {
-    /// `true` when the placement was written. `restore_state`/`restore_bounds` are the state and Normal rect from BEFORE F11 (R7-10), `None` otherwise.
+    /// `true` when the placement was written. `restore_state`/`restore_bounds` are the state and Normal rect from BEFORE F11, `None` otherwise.
     fn save(
         &self,
         hwnd: Hwnd,
@@ -250,7 +248,7 @@ pub trait MainWindowFeature {
     fn dispose(&self) {}
     /// C# `DrawOverlay(context)` (15j): the HUD, drawn after the scroll bars in the SAME frame.
     fn draw_overlay(&self, _context: &mut dyn pr_app::services::render::DrawContext) {}
-    /// Rust-only (P-493): asked before a compare frame is drawn. The DIP the HUD needs below the compare panel; `None` = no opinion.
+    /// Rust-only: asked before a compare frame is drawn. The DIP the HUD needs below the compare panel; `None` = no opinion.
     fn compare_bottom_margin(&self) -> Option<f64> {
         None
     }
@@ -271,7 +269,7 @@ pub trait RenderSurfaceFactoryHook {
     fn create(&self, hwnd: Hwnd, options: SurfaceOptions) -> Result<D2dRenderSurface, RenderFault>;
 }
 
-/// The GPU image cache of the window: the budgeted policy cache over the Direct2D backend (W8-12f/12g).
+/// The GPU image cache of the window: the budgeted policy cache over the Direct2D backend.
 pub type WindowImageCache = D2dGpuImageCache<ResourcesBitmapDevice>;
 
 /// What the window's own calls can fail with (C# `ObjectDisposedException`, `InvalidOperationException`, and the surface creation errors).
@@ -367,8 +365,8 @@ impl fmt::Debug for MainWindowDeps {
 pub type LocalJob = Box<dyn FnOnce()>;
 
 /// Posts [`LocalJob`]s to the UI thread. The dispatcher only takes `Send` actions, so non-`Send` closures wait in a thread-local FIFO per priority and ONE
-/// `Send` wake job per queued closure runs them (the idea of `StripeScheduler`, D-W8B3S-2). Units 15j (`LocalPoster`), 16c (`ScheduleOnUi`), 16h (`RenderPoster`)
-/// and 16d (`PrefetchHost`) each declared a trait of this shape; one implementation serves them all (D-W8B4M-11).
+/// `Send` wake job per queued closure runs them (the idea of `StripeScheduler`). Units 15j (`LocalPoster`), 16c (`ScheduleOnUi`), 16h (`RenderPoster`)
+/// and 16d (`PrefetchHost`) each declared a trait of this shape; one implementation serves them all.
 pub trait LocalPoster {
     /// Runs `job` on the UI thread after the current message, ordered by `priority`; never inline.
     fn post(&self, priority: UiPriority, job: LocalJob);
@@ -385,7 +383,7 @@ thread_local! {
         const { RefCell::new([VecDeque::new(), VecDeque::new(), VecDeque::new(), VecDeque::new()]) };
     /// The UI thread's delayed jobs, waiting for their timer (token -> job).
     static DELAYED_JOBS: RefCell<HashMap<u64, LocalJob>> = RefCell::new(HashMap::new());
-    /// The live main windows of this thread, oldest first (D-W8B4M-6).
+    /// The live main windows of this thread, oldest first.
     static LIVE: RefCell<Vec<(MainWindowId, Weak<MainWindowInner>)>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -478,7 +476,7 @@ impl TimerQueue {
                     if let Some(Reverse(entry)) = heap.pop() {
                         drop(heap);
                         // A panicking action must not kill the one timer thread of the process (every later `post_after` would never run): the action is only a `Send` wake
-                        // (R0003: a worker runs its job inside `catch_unwind`); the dispatcher already logged what it can.
+                        // The dispatcher already logged what it can.
                         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(entry.action));
                         heap = self.heap.lock().unwrap_or_else(PoisonError::into_inner);
                     }
@@ -515,7 +513,7 @@ fn timer_queue(log: Option<&dyn Log>) -> &'static TimerQueue {
 }
 
 /// Starts the timer thread through `spawn`. A failure leaves delayed jobs unrun (later `post_after` calls still queue): there is no better answer on a UI
-/// thread, but it is logged (P-300) when the caller that creates the queue has a log. Only that first caller can report it: the queue is built once.
+/// thread, but it is logged when the caller that creates the queue has a log. Only that first caller can report it: the queue is built once.
 fn start_timer_thread(
     queue: &'static TimerQueue,
     log: Option<&dyn Log>,
@@ -532,11 +530,11 @@ fn start_timer_thread(
 }
 
 /// The one implementation of [`LocalPoster`] over a [`Win32UiDispatcher`]. `Clone`, `!Send`. FIFO inside one priority. A job that panics unwinds into the
-/// dispatcher's action runner (which catches and logs it, D-W8B3H-10); the jobs behind it still run (each wake job pops one job).
+/// dispatcher's action runner (which catches and logs it); the jobs behind it still run (each wake job pops one job).
 #[derive(Clone)]
 pub struct UiLocalPoster {
     dispatcher: Win32UiDispatcher,
-    /// Where a failure to start the process-wide timer thread is reported (P-300); `None` in tests that do not care.
+    /// Where a failure to start the process-wide timer thread is reported; `None` in tests that do not care.
     log: Option<Arc<dyn Log>>,
     /// `!Send + !Sync`: `post` fills the thread-local queues of the CALLING thread, so a clone used on another thread would lose its jobs.
     not_send: PhantomData<*const ()>,
@@ -558,7 +556,7 @@ impl UiLocalPoster {
         }
     }
 
-    /// The same poster, reporting a failure to start the timer thread to `log` (P-300).
+    /// The same poster, reporting a failure to start the timer thread to `log`.
     #[must_use]
     pub fn with_log(mut self, log: Arc<dyn Log>) -> Self {
         self.log = Some(log);
@@ -589,7 +587,7 @@ impl LocalPoster for UiLocalPoster {
     }
 }
 
-/// 16h's `RenderPoster` seam (D-W8B4X-6): `post_render(job)` = `self.post(UiPriority::Render, job)`. The thread-local queues are per thread, so every clone of the
+/// 16h's `RenderPoster` seam: `post_render(job)` = `self.post(UiPriority::Render, job)`. The thread-local queues are per thread, so every clone of the
 /// poster is FIFO-ordered with the others.
 impl RenderPoster for UiLocalPoster {
     fn post_render(&self, job: Box<dyn FnOnce()>) {
@@ -629,7 +627,7 @@ pub(crate) fn coalesced_wake(
 
 /// Looks up a live window by id on the CURRENT thread (a `thread_local` map of `Weak<MainWindowInner>`) and runs `f` on it; `None` when the window is
 /// gone or the id belongs to another thread. This is how a `Send` action posted to the dispatcher (a stripe job, a cache-cleared notification, the
-/// deferred-close waiter, the view-model pump wake) reaches the `!Send` window (D-W8B4M-6).
+/// deferred-close waiter, the view-model pump wake) reaches the `!Send` window.
 pub(crate) fn with_window<R>(id: MainWindowId, f: impl FnOnce(&MainWindowInner) -> R) -> Option<R> {
     let inner = LIVE.try_with(|live| find_live(&live.borrow(), id)).ok().flatten()?;
     if inner.is_disposed() {
@@ -693,7 +691,7 @@ pub(crate) fn post_to_window(
     );
 }
 
-/// The `StripeScheduler` of the GPU cache (D-W8B3S-2): posts a `Send` job at `UiPriority::Background` that calls `with_window(id, |w| w.run_stripe(token))`.
+/// The `StripeScheduler` of the GPU cache: posts a `Send` job at `UiPriority::Background` that calls `with_window(id, |w| w.run_stripe(token))`.
 pub(crate) struct DispatcherStripeScheduler {
     pub(crate) dispatcher: Win32UiDispatcher,
     pub(crate) window: MainWindowId,
@@ -721,7 +719,7 @@ impl StripeScheduler for DispatcherStripeScheduler {
 }
 
 /// All state of the main window (C# `ShellMainWindow` fields of every partial). `Rc`-shared with the closures of the window events; the closures hold a
-/// `Weak` (same rule as `ShellWindowInner`, D-W8B3H-18). Fields are `pub(super)` for the feature files of this module; other units use the accessors of
+/// `Weak` (same rule as `ShellWindowInner`). Fields are `pub(super)` for the feature files of this module; other units use the accessors of
 /// `impl MainWindow` / `impl MainWindowInner` below.
 pub struct MainWindowInner {
     pub(super) id: MainWindowId,
@@ -749,7 +747,7 @@ pub struct MainWindowInner {
     pub(super) layout_subscription: Cell<Option<u64>>,
     /// Id of the `ImageChanged` subscription on the hub.
     pub(super) hub_subscription: Cell<Option<u64>>,
-    /// C# `_surface`. Borrowed mutably for the whole of one frame (`present`): nothing called while drawing may touch it (D-W8B4M-8).
+    /// C# `_surface`. Borrowed mutably for the whole of one frame (`present`): nothing called while drawing may touch it.
     pub(super) surface: RefCell<Option<D2dRenderSurface>>,
     /// C# `_cache`.
     pub(super) cache: RefCell<Option<Rc<WindowImageCache>>>,
@@ -772,18 +770,18 @@ pub struct MainWindowInner {
     /// Forwarded-open paths that arrived while a modal command held the view model (`open_path` found it borrowed): `update_view_model` opens them, FIFO,
     /// once the borrow ends (otherwise `borrow_mut` would panic and the dispatcher would swallow the open).
     pub(super) pending_opens: RefCell<VecDeque<String>>,
-    /// BACKLOG G1: close / closed / dropped-command intents recorded while a modal command holds the view model; replayed by `replay_modal_intents`.
+    /// close / closed / dropped-command intents recorded while a modal command holds the view model; replayed by `replay_modal_intents`.
     pub(super) modal_intents: super::modal_intents::ModalIntents,
     /// Features of other units (input, menus, overlay, keep-warm), in registration order.
     pub(super) features: RefCell<Vec<Rc<dyn MainWindowFeature>>>,
-    /// C# `_keepAlive` + `_keepWarm` + `_frameLog` as 16d returns them from `register_keep_warm`; `release_renderer` calls `KeepWarmSetup::dispose` FIRST (D-W8B4X-4).
+    /// C# `_keepAlive` + `_keepWarm` + `_frameLog` as 16d returns them from `register_keep_warm`; `release_renderer` calls `KeepWarmSetup::dispose` FIRST.
     pub(super) keep_warm: RefCell<Option<KeepWarmSetup>>,
-    /// W8-13i state (`Present`, first-image events, scroll bars).
+    /// State (`Present`, first-image events, scroll bars).
     pub(super) frame: FrameState,
     pub(super) scroll_bars: ScrollBarState,
-    /// W8-13j state (composer, prefetcher, pacer, stats).
+    /// State (composer, prefetcher, pacer, stats).
     pub(super) viewing: ViewingState,
-    /// W8-13k state (fullscreen, display-change handler).
+    /// State (fullscreen, display-change handler).
     pub(super) windowing: WindowingState,
 }
 
@@ -896,9 +894,9 @@ impl MainWindowInner {
 
     /// Steps 3 to 11 of the constructor (they need the finished `Rc`, which `Rc::new_cyclic` only gives AFTER `new`): size accessor and layout subscription, the
     /// viewer scale, `register_features`, the window subscriptions (ORDER: render, client size, dpi, closing, closed), the hub subscription, the registry,
-    /// the decode box, the title and `initialize_viewing`. Holds no `RefCell` borrow across a call into the window (T3).
+    /// the decode box, the title and `initialize_viewing`. Holds no `RefCell` borrow across a call into the window.
     pub(super) fn wire(&self) {
-        // Step 3: worker threads read the published size (`ViewportSizeFn` is `Send + Sync`, the viewport is not, D-W8B4M-12).
+        // Step 3: worker threads read the published size (`ViewportSizeFn` is `Send + Sync`, the viewport is not).
         let published = Arc::clone(&self.published_viewport);
         self.size_source.set_viewport_size_fn(Arc::new(move || {
             *published.lock().unwrap_or_else(PoisonError::into_inner)
@@ -995,7 +993,7 @@ impl MainWindowInner {
     }
 
     /// C# `RegisterKeepWarm()` (16d), the 5th line of `register_features`: the [`KeepWarmRegistration`] is TAKEN from the options (it holds a `FnOnce`) or built from
-    /// `prefer_warp` alone; `prefer_warp` always comes from the window options. The whole setup is stored: `release_renderer` disposes it FIRST (D-W8B4X-4).
+    /// `prefer_warp` alone; `prefer_warp` always comes from the window options. The whole setup is stored: `release_renderer` disposes it FIRST.
     fn register_keep_warm(&self) {
         let mut registration = self
             .options
@@ -1040,7 +1038,7 @@ impl MainWindowInner {
         &self.view_model
     }
 
-    /// BACKLOG G1: records that a command was refused because the view model was busy (a modal command is running its nested loop). Callers also log.
+    /// records that a command was refused because the view model was busy (a modal command is running its nested loop). Callers also log.
     pub(crate) fn note_dropped_command(&self) {
         self.modal_intents.note_dropped_command();
     }
@@ -1121,7 +1119,7 @@ pub struct MainWindow {
 
 impl fmt::Debug for MainWindow {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Through the inner state's own `Debug`, so that impl is reachable (and tested) from the public type (P-397).
+        // Through the inner state's own `Debug`, so that impl is reachable (and tested) from the public type.
         f.debug_struct("MainWindow")
             .field("inner", &self.inner)
             .finish_non_exhaustive()
@@ -1143,13 +1141,13 @@ impl MainWindow {
         self.inner.id
     }
 
-    /// Read-only probe of the UI-thread registry (cl-mut-zoomcore seam, no behaviour of its own): the id of the live, not disposed window registered under
+    /// Read-only probe of the UI-thread registry (test seam): the id of the live, not disposed window registered under
     /// `id` on THIS thread, via `with_window`; `None` when it is gone or belongs to another thread.
     pub fn registered_id(id: MainWindowId) -> Option<MainWindowId> {
         with_window(id, |window| window.id())
     }
 
-    /// Read-only probe of the UI-thread registry (cl-mut-zoomcore seam): the id `with_current_window` resolves to on THIS thread (the newest live window).
+    /// Read-only probe of the UI-thread registry (test seam): the id `with_current_window` resolves to on THIS thread (the newest live window).
     pub fn current_registered_id() -> Option<MainWindowId> {
         with_current_window(|window| window.id())
     }
@@ -1159,7 +1157,7 @@ impl MainWindow {
         &self.inner.window
     }
 
-    /// Diagnostics for the ownership rule (T1): the number of strong references to the shared state. It is 1 while the owner lives, because every closure the
+    /// Diagnostics for the ownership rule: the number of strong references to the shared state. It is 1 while the owner lives, because every closure the
     /// window gives away holds a `Weak`.
     pub fn strong_count(&self) -> usize {
         Rc::strong_count(&self.inner)
@@ -1221,7 +1219,7 @@ impl MainWindow {
         self.inner.add_feature(feature);
     }
 
-    /// Runs `f` on the registered feature of concrete type `T` (D-W8B4X-9): how the composition root (`pr-shell`, W8-17e) reaches `MainWindowInput` for the Fit
+    /// Runs `f` on the registered feature of concrete type `T`: how the composition root (`pr-shell`) reaches `MainWindowInput` for the Fit
     /// closure of the overlay and for the Tools-menu host.
     pub fn with_feature<T: 'static, R>(&self, f: impl FnOnce(&T) -> R) -> Option<R> {
         self.inner.with_feature(f)
@@ -1260,7 +1258,7 @@ impl MainWindow {
             surface.resize(width, height, inner.window.dpi_scale())?;
         }
 
-        // The cache is built BEFORE anything is stored, so a failure leaves no partial state (T4).
+        // The cache is built BEFORE anything is stored, so a failure leaves no partial state.
         let device = ResourcesBitmapDevice::new(Rc::clone(surface.resources()));
         let scheduler: Rc<dyn StripeScheduler> = Rc::new(DispatcherStripeScheduler {
             dispatcher: inner.dispatcher.clone(),
@@ -1320,7 +1318,7 @@ impl MainWindow {
             }
         }
 
-        // P-1: the first image's frame before the preload.
+        // the first image's frame before the preload.
         inner.view_model.borrow_mut().set_defer_next_preload_kick(true);
         self.open_path(path);
         // The C# `Task` is the view model's step machine: whatever already arrived (including wakes dropped before the window existed) is drained now.
@@ -1377,7 +1375,7 @@ mod tests {
         );
     }
 
-    // P-300: a failed timer thread start is logged (Rust-only edge, C# has no such thread).
+    // a failed timer thread start is logged (Rust-only edge, C# has no such thread).
     #[test]
     fn timer_thread_start_failure_is_logged() {
         use std::sync::Mutex as StdMutex;
@@ -1424,7 +1422,7 @@ mod tests {
         assert!(ok_log.0.lock().unwrap().is_empty());
     }
 
-    // D-W8B4M-6: the registry finds a window by id only while it is alive.
+    // the registry finds a window by id only while it is alive.
     #[test]
     fn registry_with_window_finds_only_live_windows() {
         let first = Rc::new(1_i32);

@@ -1,7 +1,7 @@
-//! Port of `PhotoReview.Shell.Win32/Dialogs/SettingsUi/SettingsPageBuilder.cs` lines 1-74 and 124-201 and 203-240 (baseline `d92d6aae`): the row records, the measuring
-//! surface, the base class of every layout element and the row/slider/text/button-row elements. Unit W8-19b. Contract: `contracts/W8-19b.md`.
+//! Port of `PhotoReview.Shell.Win32/Dialogs/SettingsUi/SettingsPageBuilder.cs` lines 1-74 and 124-201 and 203-240: the row records, the measuring
+//! surface, the base class of every layout element and the row/slider/text/button-row elements.
 //!
-//! Pure: no OS call. Every element places the controls of ONE declared row on a [`SettingsLayoutSurface`] (the real surface is the Settings frame, W8-19j; the tests
+//! Pure: no OS call. Every element places the controls of ONE declared row on a [`SettingsLayoutSurface`] (the real surface is the Settings frame; the tests
 //! use a fake) and returns the height it used, in pixels, including the gap below it. All arithmetic is `i32` and saturating (the C# `int` wraps).
 use super::groups::GroupElement;
 
@@ -122,7 +122,7 @@ pub trait SettingsLayoutElement {
 /// C# `LabelWidth(surface, width)`: the label column of the rows, about 38 % of the width, clamped to 80..=140 dialog units
 /// (`clamp(width * 38 / 100, dx(80), dx(140))`; long Vietnamese labels wrap).
 ///
-/// The clamp must not panic when `dx(80) > dx(140)` (`i32::clamp` does): use `max` then `min` (D-W8B5-703).
+/// The clamp must not panic when `dx(80) > dx(140)` (`i32::clamp` does): use `max` then `min`.
 pub fn label_width(surface: &dyn SettingsLayoutSurface, width: i32) -> i32 {
     clamp(mul(width, 38) / 100, surface.dx(80), surface.dx(140))
 }

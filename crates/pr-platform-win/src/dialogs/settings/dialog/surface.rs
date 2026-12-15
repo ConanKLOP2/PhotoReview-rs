@@ -1,5 +1,4 @@
-//! Port of `SettingsDialog.cs` lines 1412 to 1416 (`StaticTextColor`) and 1424 to 1512 (the nested class `PageSurface`), baseline `d92d6aae`. Unit W8-19m.
-//! Contract: `contracts/W8-19m.md`.
+//! Port of `SettingsDialog.cs` lines 1412 to 1416 (`StaticTextColor`) and 1424 to 1512 (the nested class `PageSurface`), baseline `d92d6aae`.
 //!
 //! `PageSurface` is the real [`SettingsLayoutSurface`] that the layout elements of a page measure and place on: it reads texts and sizes from the dialog, remembers the last
 //! rectangle of every page control (one `SetWindowPos` per control and none when nothing changed: a page of about 80 controls is laid out on every resize, scroll and

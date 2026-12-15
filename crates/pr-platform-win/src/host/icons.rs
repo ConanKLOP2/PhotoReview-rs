@@ -1,11 +1,11 @@
-//! Port of `PhotoReview.Shell.Win32/Hosting/ShellIcons.cs` (68 lines, baseline `d92d6aae`). Unit W8-13b.
+//! Port of `PhotoReview.Shell.Win32/Hosting/ShellIcons.cs`, baseline `d92d6aae`.
 //!
 //! The app icon for the shell windows, loaded from the exe's `RT_GROUP_ICON` resource (id 32512, which is where the C# compiler put
 //! `ApplicationIcon`) with `LoadImage(LR_SHARED)`: the system owns the handle, nothing to destroy. The window class gets the big and small icon for
 //! the SYSTEM dpi; every window gets `WM_SETICON` for ITS dpi (taskbar, Alt-Tab, title bar) and again on `WM_DPICHANGED`. A missing resource sets
 //! nothing (the window keeps the default icon): this module never fails and never panics.
 //!
-//! The Rust exe must embed that resource (W8-20a, build script; see the contract, Q3). The C# fallback to the test assembly's module
+//! The Rust exe must embed that resource (build script). The C# fallback to the test assembly's module
 //! (`Marshal.GetHINSTANCE(typeof(ShellIcons).Module)`) has no Rust twin: a `cargo test` executable has no icon, so the tests use the seams below.
 
 use crate::host::native;

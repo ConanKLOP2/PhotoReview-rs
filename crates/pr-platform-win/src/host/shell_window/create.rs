@@ -1,16 +1,8 @@
-//! Port of `PhotoReview.Shell.Win32/Hosting/ShellWindow.cs` lines 1-250 (baseline `d92d6aae`) plus the helpers its code calls. Unit W8-13e.
+//! Port of `PhotoReview.Shell.Win32/Hosting/ShellWindow.cs` lines 1-250 plus the helpers its code calls (`apply_initial_size`, `to_pixels`, `free_self`, `verify_access`, `cursor_handle`,
+//! `ensure_class_registered`, `is_pointer_over_client`, `on_destroy`, `on_frame`, `on_native_destroyed` and the lifecycle arms of `ProcessMessage`).
 //!
-//! Options, the window class, `CreateWindowEx` with the trampoline cookie, the public API of `IShellWindow` (events, handlers, `Invalidate`, title, cursor,
-//! capture, `ScreenToClientDip`, `Close`, `Show`, `Dispose`) and the lifecycle messages (`WM_NCCREATE`, `WM_CREATE`, `WM_DESTROY`, `WM_NCDESTROY`).
-//!
-//! Cut moved from the plan (D-W8B3H-13): 13e also owns the pieces of C# lines 250-516 that its own code calls, so 13e never calls 13f code:
-//! `apply_initial_size` (319-336), `to_pixels` (450), `free_self` (452-458), `verify_access` (460-466), `cursor_handle`/`SystemCursors` (472-477, 510-515),
-//! `ensure_class_registered` (479-507, called from the constructor), `is_pointer_over_client` (444-448), `on_destroy` (413-429), `on_frame` (431-442),
-//! `on_native_destroyed` (317), and the four lifecycle arms of `ProcessMessage` (`on_nc_create`, `on_create`). 13f owns the rest (see `messages.rs`, `dpi.rs`).
-//!
-//! Rust shape: `ShellWindow` (owner, `Drop` = C# `Dispose`) over `Rc<ShellWindowInner>`; the inner state is `Cell`/`RefCell` because the window procedure
-//! re-enters it. Events are subscribe/unsubscribe lists ([`EventList`]); handlers run with no borrow held, so a handler may subscribe, unsubscribe
-//! or call back into the window. `!Send`. The window class is `PhotoReviewRs.Shell.Window` (R0002, D-W8B3H-9).
+//! Rust shape: `ShellWindow` (owner, `Drop` = C# `Dispose`) over `Rc<ShellWindowInner>`; the inner state is `Cell`/`RefCell` because the window procedure re-enters it. Events are subscribe/unsubscribe lists
+//! ([`EventList`]); handlers run with no borrow held, so a handler may subscribe, unsubscribe or call back into the window. `!Send`. The window class is `PhotoReviewRs.Shell.Window`.
 
 use std::cell::{Cell, RefCell};
 use std::fmt;
@@ -64,7 +56,7 @@ pub struct ShellWindowOptions {
     pub min_width_dip: f64,
     /// Default 240.
     pub min_height_dip: f64,
-    /// `true`: `width_dip`/`height_dip` are the OUTER size (frame included, WPF `Window.Width` semantics, WP-20); `false`: the client size.
+    /// `true`: `width_dip`/`height_dip` are the OUTER size (frame included, WPF `Window.Width` semantics); `false`: the client size.
     pub size_is_outer: bool,
 }
 
@@ -200,7 +192,7 @@ impl<H> Default for EventList<H> {
 }
 
 /// The default window procedure (`DefWindowProc`) that `process_message` falls back to. A seam: production always uses
-/// `user32::def_window_proc`; an in-crate test swaps it to tell the default `WM_DPICHANGED => 0` arm apart from its deletion (P-397).
+/// `user32::def_window_proc`; an in-crate test swaps it to tell the default `WM_DPICHANGED => 0` arm apart from its deletion.
 pub(super) type DefaultWindowProc = unsafe fn(Hwnd, u32, Wparam, Lparam) -> Lresult;
 
 /// A `Render` subscriber.
@@ -615,7 +607,7 @@ impl ShellWindow {
 
     /// Removes `handler` (found by identity) from the handler chain; `false` when it is not registered. The C# window owns its handlers and drops them
     /// with itself; in Rust a handler that holds the window (the scroll bars hold the viewport, which holds the window) would keep the window alive in
-    /// a cycle, so its owner removes it when the window is closed (W8-13i).
+    /// a cycle, so its owner removes it when the window is closed.
     pub fn remove_message_handler(&self, handler: &Rc<dyn WindowMessageHandler>) -> bool {
         let removed = {
             let mut handlers = self.inner.handlers.borrow_mut();
@@ -687,11 +679,11 @@ impl ShellWindowApi for ShellWindow {
     fn add_message_handler(&self, handler: Rc<dyn WindowMessageHandler>) {
         self.inner.handlers.borrow_mut().push(handler);
     }
-    /// Delegates to the inherent [`ShellWindow::insert_message_handler_first`] (reconciliation amendment A7).
+    /// Delegates to the inherent [`ShellWindow::insert_message_handler_first`].
     fn insert_message_handler_first(&self, handler: Rc<dyn WindowMessageHandler>) {
         ShellWindow::insert_message_handler_first(self, handler);
     }
-    /// Delegates to the inherent [`ShellWindow::is_destroyed`] (reconciliation amendment A7).
+    /// Delegates to the inherent [`ShellWindow::is_destroyed`].
     fn is_destroyed(&self) -> bool {
         ShellWindow::is_destroyed(self)
     }

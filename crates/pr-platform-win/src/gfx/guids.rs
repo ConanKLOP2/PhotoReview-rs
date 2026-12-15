@@ -1,8 +1,8 @@
-//! Port of `PhotoReview.Shell.Interop/Graphics/Guids.cs` (52 lines, WP-13b), baseline `d92d6aae`. Unit W8-11f.
+//! Port of `PhotoReview.Shell.Interop/Graphics/Guids.cs`, baseline `d92d6aae`.
 //!
 //! `windows-rs` takes every IID from the interface type (`Interface::IID`), so production code never passes a GUID by hand
 //! (C# needed them for `[Guid]`, `QueryInterface`, `GetBuffer`, `D2D1CreateFactory`). This table keeps the 27 IIDs the C# declared,
-//! as the audit anchor: a test proves each equals `<I as Interface>::IID` of the matching `windows` type, which is the Rust twin of the
+//! as an anchor: a test proves each equals `<I as Interface>::IID` of the matching `windows` type, which is the Rust twin of the
 //! C# rule "every IID is exercised by `D2DSmokeTests`: one wrong character turns a test red".
 
 use windows::core::GUID;

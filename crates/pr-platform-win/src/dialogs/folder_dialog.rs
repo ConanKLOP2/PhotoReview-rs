@@ -1,5 +1,5 @@
-//! Port of `PhotoReview.Shell.Win32/Dialogs/NativeShellFolderDialog.cs` (96 lines) and `FolderPicker.cs` (44 lines, baseline `d92d6aae`). Unit W8-18a.
-//! Contract: `contracts/W8-18a.md`. The WPF `WpfFolderPicker` (23 lines) is retired.
+//! Port of `PhotoReview.Shell.Win32/Dialogs/NativeShellFolderDialog.cs` (96 lines) and `FolderPicker.cs` (44 lines, baseline `d92d6aae`).
+//! The WPF `WpfFolderPicker` (23 lines) is retired.
 //!
 //! The native folder picker: `IFileOpenDialog` with `FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST`, modal on the STA UI thread of the owner window
 //! (the dialog pumps its own messages). Cancel is `Ok(None)`; a real failure is `Err(Hresult)` (the C# `COMException`). `FolderPicker` holds the decision (the initial

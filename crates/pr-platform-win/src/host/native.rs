@@ -1,10 +1,7 @@
-//! Replaces `PhotoReview.Shell.Win32/Hosting/PendingInterop/PendingNativeMethods.cs` (102 lines, baseline `d92d6aae`; plan row W8-13b: "retired
-//! (windows-rs)"). Unit W8-13b.
+//! Replaces `PhotoReview.Shell.Win32/Hosting/PendingInterop/PendingNativeMethods.cs` (retired in favour of windows-rs).
 //!
-//! What the C# file declared and `win32::api` (W8-11b..11d) does NOT wrap: `GetCapture`, `ValidateRect`, `WindowFromPoint`, `LoadImage`, and the
-//! constants/structs the host needs (`HTCLIENT`, `WA_INACTIVE`, `IDC_WAIT`, `IDC_SIZEALL`, `WM_SETICON`, `MINMAXINFO`, `CREATESTRUCTW`). The four calls
-//! go straight to the `windows` crate here (no new C# P/Invoke is ported); everything else the host uses comes from `win32::{api, messages,
-//! dialog_native, comctl}` (see the contract's table). The functions are safe: none lets an integer argument be dereferenced by the callee.
+//! What the C# file declared and `win32::api` does NOT wrap: `GetCapture`, `ValidateRect`, `WindowFromPoint`, `LoadImage`, and the constants/structs the host needs.
+//! The calls go straight to the `windows` crate; the functions are safe: none lets an integer argument be dereferenced by the callee.
 
 use std::ffi::c_void;
 

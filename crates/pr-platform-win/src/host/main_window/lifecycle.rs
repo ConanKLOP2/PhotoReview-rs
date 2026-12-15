@@ -1,11 +1,5 @@
-//! Port of `PhotoReview.Shell.Win32/ShellMainWindow.cs` lines 226-452 (baseline `d92d6aae`): the `IForwardedOpenTarget` members, the layout and
-//! decode-box helpers, the view-model/viewer change handlers, the window event handlers, closing, closed, `ReleaseRenderer` and `Dispose`. Unit W8-13h.
-//! Contract: `contracts/W8-13h.md`.
-//!
-//! The C# window subscribed to `PropertyChanged` of the view model and the viewer. The Rust view models return a `ChangeSet` instead (D-W8-1), so the
-//! subscriptions become ONE entry point, [`MainWindow::apply_changes`], that every caller of a view-model method feeds (D-W8B4M-2). The fan-out order of
-//! one `ChangeSet` is fixed here (see `apply_changes`) and lives in [`fan_out_changes`], a function over the small [`ChangeSteps`] trait, so that the order
-//! can be pinned without a window.
+//! Port of `PhotoReview.Shell.Win32/ShellMainWindow.cs` lines 226-452: forwarded-open members, layout and decode-box helpers, change handlers, window event handlers, closing, closed, `ReleaseRenderer` and `Dispose`.
+//! The Rust view models return a `ChangeSet`, so the C# `PropertyChanged` subscriptions become ONE entry point, [`MainWindow::apply_changes`]; its fan-out order is fixed in [`fan_out_changes`] over the small [`ChangeSteps`] trait, so it can be pinned without a window.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -29,10 +23,8 @@ use crate::win32::api::user32::show_window;
 use crate::win32::messages::SW_RESTORE;
 use crate::win32::startup::{is_iconic, set_foreground_window};
 
-/// The wake function for the view model's `CompletionInbox` (C# resumed `await`s on the UI synchronisation context): `coalesced_wake(dispatcher, None,
-/// UiPriority::Normal, pump_view_model)` (D-W8B4M-6): ONE `Send` action while one is queued, found by "the current main window of the UI thread". The
-/// composition root builds the inbox with it BEFORE the window exists, which is why the window is looked up at run time. A wake that finds no window
-/// (closed or not yet built) is dropped; the first `pump_view_model` after the window exists drains whatever arrived.
+/// The wake function for the view model's `CompletionInbox`: ONE `Send` action while one is queued, found by "the current main window of the UI thread" (the inbox is built BEFORE the window exists).
+/// A wake that finds no window is dropped; the first `pump_view_model` after the window exists drains whatever arrived.
 pub fn view_model_wake(dispatcher: Win32UiDispatcher) -> WakeFn {
     coalesced_wake(dispatcher, None, UiPriority::Normal, MainWindowInner::pump_view_model)
 }
@@ -44,9 +36,9 @@ pub fn view_model_wake(dispatcher: Win32UiDispatcher) -> WakeFn {
 pub trait ChangeSteps {
     /// C# `_disposed`: a disposed window ignores the whole fan-out.
     fn is_disposed(&self) -> bool;
-    /// 13j `on_image_changing(is_file_change)`.
+    /// `on_image_changing(is_file_change)`.
     fn on_image_changing(&self, is_file_change: bool);
-    /// 13j `drain_pending_images()`.
+    /// `drain_pending_images()`.
     fn drain_pending_images(&self);
     /// `viewer.is_fit()` (a short borrow inside).
     fn viewer_is_fit(&self) -> bool;
@@ -54,15 +46,15 @@ pub trait ChangeSteps {
     fn post_update_fit_size(&self);
     /// C# `_window.SetTitle(_viewModel.FolderTitle)`.
     fn refresh_title(&self);
-    /// 13j `on_navigation_changed()`.
+    /// `on_navigation_changed()`.
     fn on_navigation_changed(&self);
     /// The features' `on_current_index_changed(index)` with the current index.
     fn notify_current_index(&self);
-    /// 13k `on_viewer_fullscreen_changed()`.
+    /// `on_viewer_fullscreen_changed()`.
     fn on_viewer_fullscreen_changed(&self);
     /// `on_viewer_changed()` (invalidate layout and frame).
     fn on_viewer_changed(&self);
-    /// 13j `on_compare_changed()`.
+    /// `on_compare_changed()`.
     fn on_compare_changed(&self);
     /// Every feature's `on_changes(changes)`.
     fn notify_features(&self, changes: &ChangeSet);
@@ -247,7 +239,7 @@ impl MainWindow {
         hwnd != 0 && is_iconic(hwnd)
     }
 
-    /// C# `IForwardedOpenTarget.Restore()`: `hwnd != 0` -> `ShowWindow(hwnd, SW_RESTORE)` (back to the pre-minimise state, never forced to Normal, R7-5).
+    /// C# `IForwardedOpenTarget.Restore()`: `hwnd != 0` -> `ShowWindow(hwnd, SW_RESTORE)` (back to the pre-minimise state, never forced to Normal).
     pub fn restore(&self) {
         let hwnd = self.inner.window.hwnd();
         if hwnd != 0 {
@@ -273,19 +265,8 @@ impl MainWindow {
         self.inner.open_path(path);
     }
 
-    /// THE replacement of the C# `PropertyChanged`/`ImageChanging`/`CatalogChanged` subscriptions (D-W8B4M-2). Does nothing when disposed. Fan-out, in this
-    /// order (the C# raise order for one view-model call), see [`fan_out_changes`]:
-    /// 1. `image_changing` -> `on_image_changing` (13j; BEFORE the image itself, C# raised it before the hub told the window about the image);
-    /// 2. `drain_pending_images()` (13j): every image the hub reported during the call, FIFO, each through `handle_image_changed` (this renders the first
-    ///    image in this very call). When `main` contains `CurrentImage` and the viewer is in Fit: `post_to_window(.., UiPriority::Render,
-    ///    update_fit_size_if_alive)` (C# `BeginInvoke(UpdateFitSize, Render)`);
-    /// 3. `main` contains `FolderTitle` -> `window.set_title(vm.folder_title())` (an error is logged);
-    /// 4. `main` contains `CurrentIndex` -> `on_navigation_changed()` (13j) and the features' `on_current_index_changed(index)` (14c);
-    /// 5. `viewer` is not empty -> `IsFullscreen` -> `on_viewer_fullscreen_changed()` (13k), then `on_viewer_changed()` (any viewer property: invalidate layout
-    ///    and frame; the C# windowing handler was subscribed before the core's);
-    /// 6. `compare` is not empty -> `on_compare_changed()` (13j);
-    /// 7. every feature's `on_changes(&ChangeSet)` (overlay refresh, input, menus).
-    ///
+    /// THE replacement of the C# `PropertyChanged`/`ImageChanging`/`CatalogChanged` subscriptions. Does nothing when disposed. The fan-out order is the C# raise order for one view-model call
+    /// (see [`fan_out_changes`]): image changing, queued images, `FolderTitle`, `CurrentIndex`, viewer (fullscreen first, then the generic invalidation), compare, then every feature's `on_changes`.
     /// The view-model borrow is NEVER held while a handler runs.
     pub fn apply_changes(&self, changes: &ChangeSet) {
         self.inner.apply_changes(changes);
@@ -296,7 +277,7 @@ impl MainWindow {
         self.inner.apply_viewer_changes(changes);
     }
 
-    /// Runs `f` with the view model borrowed mutably, RELEASES the borrow, then `apply_changes(&result)`. The way features run commands (D-W8B4M-2).
+    /// Runs `f` with the view model borrowed mutably, RELEASES the borrow, then `apply_changes(&result)`. The way features run commands.
     pub fn update_view_model(&self, f: impl FnOnce(&mut MainViewModel) -> ChangeSet) {
         self.inner.update_view_model(f);
     }
@@ -307,7 +288,7 @@ impl MainWindow {
         self.inner.pump_view_model();
     }
 
-    /// BACKLOG G1: how many commands were refused because a modal command held the view model (input, menu and feature calls; a refused command is also
+    /// how many commands were refused because a modal command held the view model (input, menu and feature calls; a refused command is also
     /// logged). Closes and wakes that arrive meanwhile are not lost: they are replayed when the modal command returns.
     pub fn dropped_busy_commands(&self) -> u32 {
         self.inner.modal_intents.dropped_commands()
@@ -349,7 +330,7 @@ impl MainWindowInner {
         self.after_view_model_call();
     }
 
-    /// BACKLOG G1: a command that needed the view model while a modal command held it is refused (the closure cannot be kept), but never silently: it is
+    /// a command that needed the view model while a modal command held it is refused (the closure cannot be kept), but never silently: it is
     /// counted ([`MainWindow::dropped_busy_commands`]) and logged.
     pub(crate) fn note_busy_drop(&self, what: &str) {
         self.note_dropped_command();
@@ -372,7 +353,7 @@ impl MainWindowInner {
         self.replay_modal_intents();
     }
 
-    /// BACKLOG G1 steps 2 and 3: with the view model free (asserted in debug builds), runs what `on_closed` and `on_closing` recorded while a modal command
+    /// with the view model free (asserted in debug builds), runs what `on_closed` and `on_closing` recorded while a modal command
     /// held it, once each and in this order: the session close (`Closed` already happened), then the close request (`Closing` was cancelled).
     pub(crate) fn replay_modal_intents(&self) {
         debug_assert!(
@@ -509,7 +490,7 @@ impl MainWindowInner {
     }
 
     /// C# `OnDpiChanged` (327-337): unless disposed, `update_target_decode_box(None)`, `viewport.invalidate_layout()`, `window.invalidate()`. Runs AFTER the
-    /// windowing handler (`on_windowing_dpi_changed`, 13k): it was subscribed first (D-W8B4M-3), so the decode box reads the final client size.
+    /// windowing handler (`on_windowing_dpi_changed`): it was subscribed first, so the decode box reads the final client size.
     pub(super) fn on_dpi_changed(&self) {
         if self.disposed.get() {
             return;
@@ -518,12 +499,12 @@ impl MainWindowInner {
         self.invalidate_layout_and_window();
     }
 
-    /// C# `OnClosing(sender, CancelEventArgs)` (341-362). `vm.defer_close_for_file_action()` true (a file action holds the gate, R7-7): `args.cancel = true`;
+    /// C# `OnClosing(sender, CancelEventArgs)` (341-362). `vm.defer_close_for_file_action()` true (a file action holds the gate): `args.cancel = true`;
     /// when `close_when_file_action_done` is not yet set, set it and ask the gate (`vm.when_file_action_idle(waiter)`) whose `Send` waiter posts
     /// `close_when_file_action_done_waiter` to the window; return. Otherwise: `is_closing_or_closed = true`; `save_placement()`; `release_renderer()`
     /// WHILE THE HWND IS ALIVE (a flip-model swap chain with a queued Present released after the window is gone can hang the flush for ever).
     pub(super) fn on_closing(&self, args: &mut CancelEventArgs) {
-        // BACKLOG G1: a close that arrives inside a modal command (the view model is borrowed) is cancelled and remembered; the command's tail asks again.
+        // a close that arrives inside a modal command (the view model is borrowed) is cancelled and remembered; the command's tail asks again.
         let Ok(view_model) = self.view_model.try_borrow() else {
             args.cancel = true;
             self.modal_intents.request_close();
@@ -535,7 +516,7 @@ impl MainWindowInner {
             args.cancel = true;
             if !self.close_when_file_action_done.get() {
                 self.close_when_file_action_done.set(true);
-                // UI finding 40 (Rust-only): the cancelled close shows why the window stays open. The borrow was released above.
+                // Rust-only: the cancelled close shows why the window stays open. The borrow was released above.
                 let changes = match self.view_model.try_borrow_mut() {
                     Ok(mut view_model) => Some(view_model.show_close_deferred_status()),
                     Err(_) => None,
@@ -574,7 +555,7 @@ impl MainWindowInner {
         }
     }
 
-    /// C# `SavePlacement()` (381-388): `placement_file` set -> `placement.save(hwnd, file, windowing.restore_state(), windowing.restore_bounds())` (R7-10:
+    /// C# `SavePlacement()` (381-388): `placement_file` set -> `placement.save(hwnd, file, windowing.restore_state(), windowing.restore_bounds())` (
     /// closing during F11 saves the state and the Normal rect from before F11). The result is ignored; failures are logged by the port.
     pub(super) fn save_placement(&self) {
         let Some(file) = self.options.placement_file.as_deref() else {
@@ -593,7 +574,7 @@ impl MainWindowInner {
     pub(super) fn on_closed(&self) {
         self.is_closing_or_closed.set(true);
         self.cloak.stop();
-        // BACKLOG G1: `Closed` inside a modal command (view model borrowed): the session close runs when the command returns.
+        // `Closed` inside a modal command (view model borrowed): the session close runs when the command returns.
         if self.view_model.try_borrow_mut().is_err() {
             self.modal_intents.note_closed();
             return;
@@ -609,7 +590,7 @@ impl MainWindowInner {
     }
 
     /// C# `ReleaseRenderer()` (409-415), idempotent: the keep-warm setup first (its thread owns a device of its own and stops BEFORE the window's device goes
-    /// away), then the features' `release_renderer` (reverse order), `dispose_viewing()` (13j), `cache.take()` (drops the bitmaps through the device), then
+    /// away), then the features' `release_renderer` (reverse order), `dispose_viewing()`, `cache.take()` (drops the bitmaps through the device), then
     /// `surface.take()`. Reverse of creation. Called from `on_closing` (window alive) and again from `dispose_inner`.
     pub(super) fn release_renderer(&self) {
         if let Ok(mut keep_warm) = self.keep_warm.try_borrow_mut() {
@@ -644,7 +625,7 @@ impl MainWindowInner {
 
     /// C# `Dispose()` body (421-445); `rethrow` = whether a captured panic may be resumed (false while panicking). Idempotent (`disposed`). Order:
     /// `disposed = true`; unsubscribe the hub, the window events (`window_subscriptions`) and the layout subscription; features' `dispose` (overlay, ...,
-    /// reverse order); `size_source.set_viewport_size_fn(|| (0.0, 0.0))`; `cloak.stop()`; `image = None`; `dispose_windowing()` (13k); `release_renderer()`;
+    /// reverse order); `size_source.set_viewport_size_fn(|| (0.0, 0.0))`; `cloak.stop()`; `image = None`; `dispose_windowing()`; `release_renderer()`;
     /// `viewport.dispose()`; unregister from the thread-local registry; `window.dispose()` (destroys the native window if it still exists) only
     /// when `rethrow` (while panicking the `ShellWindow` drop does it without resuming a captured panic).
     pub(super) fn dispose_inner(&self, rethrow: bool) {

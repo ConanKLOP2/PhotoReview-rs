@@ -1,8 +1,8 @@
-//! Port of `PhotoReview.Shell.Win32/Dialogs/Win32ZoomPromptService.cs` (31 lines, baseline `d92d6aae`). Unit W8-18b. Contract: `contracts/W8-18b.md`.
+//! Port of `PhotoReview.Shell.Win32/Dialogs/Win32ZoomPromptService.cs` (31 lines, baseline `d92d6aae`).
 //! The WPF `WpfZoomPromptService` (16 lines) is retired.
 //!
 //! `pr_app::services::contracts::ZoomPromptService` (C-13) for the Win32 shell: the custom click-zoom prompt is run by the lazily created `SecondaryWindowPort`
-//! (W8-18o; the dialog itself is `zoom_prompt`, W8-18p). A missing port is `None`, like the user cancelling (no zoom change).
+//! (the dialog itself is `zoom_prompt`). A missing port is `None`, like the user cancelling (no zoom change).
 use std::rc::Rc;
 
 use pr_app::services::contracts::ZoomPromptService;

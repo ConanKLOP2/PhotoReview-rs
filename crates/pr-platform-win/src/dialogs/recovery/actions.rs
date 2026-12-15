@@ -1,10 +1,10 @@
 //! Port of `RecoveryDialog.cs`: the buttons and commands (`UpdateButtons`, `Enable`, `IsEnabled`, `OnCommand`, lines 544-626), the background check
 //! (`StartChecks`, `IRecoveryCheckView`, lines 628-666), `Confirm` / `Notify` (792-796) and, new in Rust, the completion pump that replaces the C# `await`
-//! continuations (D-W8B5-602). Unit W8-18u. Contract: `contracts/W8-18u.md`.
+//! continuations.
 //!
 //! The presenter calls its view (`RecoveryCheckView`) from INSIDE a `&mut` borrow of the presenter, so the view here only RECORDS [`CheckEffect`]s; the
-//! effects are applied after the borrow ended, in the recorded order (D-W8B5-603). The same rule holds for the `set_busy` / `rows_changed` callbacks of
-//! `finish_retry` (18v).
+//! effects are applied after the borrow ended, in the recorded order. The same rule holds for the `set_busy` / `rows_changed` callbacks of
+//! `finish_retry`.
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -48,7 +48,7 @@ pub struct ActionsState {
     /// Worker-to-UI mailbox (`send` on workers, `drain` on the UI thread); its wake function is [`post_wake`] on `wake_target`.
     pub(super) inbox: CompletionInbox<RecoveryCompletion>,
     /// Completions drained from the inbox and not handled yet, FIFO. `pump` pops ONE at a time, so a nested pump (a message box inside a handler runs a
-    /// nested loop that dispatches the wake message again) continues the same queue and the order is kept (D-W8B5-602).
+    /// nested loop that dispatches the wake message again) continues the same queue and the order is kept.
     pub(super) ready: RefCell<VecDeque<RecoveryCompletion>>,
     /// The dialog window the wake message goes to; `0` before `on_initialized` and after `on_closed` (written on the UI thread, read on workers).
     pub(super) wake_target: Arc<AtomicIsize>,
@@ -232,7 +232,7 @@ pub fn is_enabled(dialog: &NativeDialog, id: i32) -> bool {
     hwnd != 0 && crate::win32::dialog_native::user32::is_window_enabled(hwnd)
 }
 
-/// C# `StartChecks()` (lines 631-635) with the D-W8-2 split: under one short `borrow_mut`, `presenter.begin_checks(&mut CheckEffects, &texts)`; release; apply the
+/// C# `StartChecks()` (lines 631-635) under one short `borrow_mut`, `presenter.begin_checks(&mut CheckEffects, &texts)`; release; apply the
 /// recorded effects; when a run came back: `check_runs += 1` and `runner.run("recovery-check", job)` where the job is `run.run(&|m| inbox.send(Check(m)))`.
 pub fn start_checks(content: &RecoveryContent, dialog: &NativeDialog) {
     let (run, effects) = {

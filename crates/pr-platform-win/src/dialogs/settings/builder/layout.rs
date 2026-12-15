@@ -1,5 +1,5 @@
-//! Port of `PhotoReview.Shell.Win32/Dialogs/SettingsUi/SettingsPageBuilder.cs` lines 309-365 (baseline `d92d6aae`): the key-capture grid of the Shortcuts page
-//! (`SettingsKeyCell`, `SettingsKeyCellSpec`, `SettingsKeyGridElement`). Unit W8-19c. Contract: `contracts/W8-19c.md`.
+//! Port of `PhotoReview.Shell.Win32/Dialogs/SettingsUi/SettingsPageBuilder.cs` lines 309-365: the key-capture grid of the Shortcuts page
+//! (`SettingsKeyCell`, `SettingsKeyCellSpec`, `SettingsKeyGridElement`).
 //!
 //! Pure, same conventions as [`super::rows`]. The grid lays "label + key box (+ clear button)" cells out row by row in one or two columns.
 use std::fmt;

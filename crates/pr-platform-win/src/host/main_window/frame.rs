@@ -1,9 +1,5 @@
-//! Port of `PhotoReview.Shell.Win32/ShellMainWindow.Frame.cs` (169 lines, baseline `d92d6aae`): `RenderFrame`, `RenderNow`, `Present`, `DrawContent`,
-//! `OnFramePresented` and the two first-present events. Unit W8-13i (with `scrollbars`). Contract: `contracts/W8-13i.md`.
-//!
-//! One frame = size check, pacer decision, surface resize (also for a dpi-only change), promote a finished upgrade, run a posted layout, `BeginDraw`,
-//! clear to the canvas colour, draw the presentation (13j), the scroll bars (this unit), the overlay (15j, through `MainWindowFeature::draw_overlay`),
-//! `EndDraw` + `Present`, statistics, device-loss redraw and the first-present marks.
+//! Port of `PhotoReview.Shell.Win32/ShellMainWindow.Frame.cs`: `RenderFrame`, `RenderNow`, `Present`, `DrawContent`, `OnFramePresented` and the two first-present events.
+//! One frame = size check, pacer decision, surface resize, layout, `BeginDraw`, presentation, scroll bars, overlay, `EndDraw` + `Present`, statistics and the first-present marks.
 
 use std::cell::Cell;
 use std::time::Duration;
@@ -32,7 +28,7 @@ pub struct FrameState {
     pub(super) first_presented: EventList<WindowEventHandler>,
     /// C# `FirstImagePresentedEvent` (first frame that contains an image).
     pub(super) first_image_presented: EventList<WindowEventHandler>,
-    /// `present` is running (T2: a hook that calls `render_now` from inside a frame returns at once).
+    /// `present` is running (a hook that calls `render_now` from inside a frame returns at once).
     pub(super) presenting: Cell<bool>,
     /// A drawing step (the scroll bars) failed inside the draw segment: the frame ends like a C# exception would (no overlay, no `on_frame_presented`).
     pub(super) draw_failed: Cell<bool>,
@@ -60,7 +56,7 @@ pub fn slow_frame_note(
     format!("mode={mode:?} result={result:?} img={width}x{height} fade={fade}")
 }
 
-/// `Duration` to milliseconds (T3).
+/// `Duration` to milliseconds.
 pub fn duration_ms(duration: Duration) -> f64 {
     duration.as_secs_f64() * 1000.0
 }
@@ -99,19 +95,9 @@ impl MainWindowInner {
         self.present();
     }
 
-    /// C# `Present()` (lines 26-121). Steps, in this order (the order is behaviour):
-    /// 1. return when disposed, no surface, or the window is destroyed; return when the client size is not positive (minimised);
-    /// 2. `awaiting_first_image = !first_image_drawn`; `mode = pacer.mode_for(viewer.is_fullscreen(), awaiting_first_image)`;
-    /// 3. unless awaiting the first image: when the surface has a frame-latency wait handle and `pacer.should_defer(surface.wait_for_next_frame(0))`,
-    ///    `window.invalidate()` and return (the swap chain has no new frame yet; do not block). A failing wait is logged ("Frame failed") and the frame dropped;
-    /// 4. (not holding the surface borrow across foreign calls) `surface.resize(w, h, dpi_scale)` when the pixel size OR the surface `dpi_scale` differs from
-    ///    the window's; `composer.try_promote_pending()`; `viewport.update_layout()` when `is_layout_posted()`;
-    /// 5. `surface.set_immediate_present(mode == Immediate)`, `begin_draw_context()`, `clear(canvas_color())`, `draw_content`, the features' `draw_overlay`,
-    ///    then ALWAYS `end_draw_and_present()` once begun (C# `finally`); an `Err` from begin/resize/end is logged ("Frame failed") and the frame dropped without
-    ///    `on_frame_presented` (the unbalanced-stack error of `end_draw_and_present` arrives after the present, as in C#);
-    /// 6. `pacer.observe_present(mode, present_ms)`; slow frames (`FrameStats::is_slow(end_draw_ms, present_ms)`) are recorded with the note
-    ///    `mode={mode} result={result} img={w}x{h} fade={active}`; `stats.record(frame_ticks, present_ticks)`; `frame_log.record(..)`;
-    /// 7. `DeviceRecreated` or `Failed` -> `window.invalidate()`; `Failed` -> return; `Presented`, `DeviceRecreated`, `Occluded` -> `on_frame_presented()`.
+    /// C# `Present()` (lines 26-121). The order of the steps is behaviour: guards (disposed, no surface, destroyed, minimised), pacer mode and frame-latency deferral,
+    /// resize / promote / posted layout, `BeginDraw` + clear + draw + overlay, ALWAYS `end_draw_and_present()` once begun (C# `finally`), pacer and statistics, then `invalidate` on
+    /// `DeviceRecreated`/`Failed` and `on_frame_presented()` on `Presented`/`DeviceRecreated`/`Occluded`. An `Err` is logged ("Frame failed") and the frame dropped.
     pub(super) fn present(&self) {
         if self.disposed.get() || self.window.is_destroyed() {
             return;
@@ -123,7 +109,7 @@ impl MainWindowInner {
         self.present_frame();
     }
 
-    /// C# `DrawContent(context)`: `draw_presentation(context)` (13j) then `draw_scroll_bars(context)` (scroll bars lie over the image, under the overlay).
+    /// C# `DrawContent(context)`: `draw_presentation(context)` then `draw_scroll_bars(context)` (scroll bars lie over the image, under the overlay).
     pub(super) fn draw_content(&self, context: &mut dyn DrawContext) {
         self.draw_presentation(context);
         self.draw_scroll_bars(context); // WP-26: the bars lie over the image, under the overlay
@@ -169,7 +155,7 @@ impl MainWindowInner {
 
 impl MainWindowInner {
     /// The body of [`present`](Self::present) once the re-entrancy guard is held. The surface cell is borrowed per step (the draw segment holds it for the
-    /// whole segment, D-W8B4M-8); layout, promotion and every callback run with no surface borrow.
+    /// whole segment); layout, promotion and every callback run with no surface borrow.
     fn present_frame(&self) {
         if self.surface.try_borrow().map_or(true, |surface| surface.is_none()) {
             return;
@@ -179,7 +165,7 @@ impl MainWindowInner {
             return; // minimised: nothing to draw; the frame after the restore draws
         }
 
-        // WP-21: Present must not block the UI thread. The first image is always `Immediate`.
+        // Present must not block the UI thread. The first image is always `Immediate`.
         let awaiting_first_image = !self.frame.first_image_drawn.get();
         let fullscreen = self.viewer.borrow().is_fullscreen();
         let mode = self.viewing.pacer.borrow().mode_for(fullscreen, awaiting_first_image);
@@ -199,7 +185,7 @@ impl MainWindowInner {
                     }
                 }
                 Some(Err(fault)) => {
-                    // C# lets the exception escape; the Rust choice (contract question 1): log and drop the frame.
+                    // C# lets the exception escape; the Rust choice: log and drop the frame.
                     self.log.error("Frame failed", Some(&fault));
                     return;
                 }
@@ -208,7 +194,7 @@ impl MainWindowInner {
         }
 
         let frame_start = timestamp();
-        // WP-25: the dpi can change with the same pixel size (a monitor with another dpi, same suggested rect).
+        // the dpi can change with the same pixel size (a monitor with another dpi, same suggested rect).
         let dpi_scale = self.window.dpi_scale();
         let resize = match self.surface.try_borrow() {
             Ok(surface) => surface.as_ref().is_some_and(|surface| {
@@ -227,7 +213,7 @@ impl MainWindowInner {
             }
         }
 
-        // WP-21: a finished upgrade becomes the main image BEFORE the layout, so this frame measures the new bitmap.
+        // a finished upgrade becomes the main image BEFORE the layout, so this frame measures the new bitmap.
         let composer = self
             .viewing
             .composer
@@ -237,7 +223,7 @@ impl MainWindowInner {
         if let Some(composer) = composer.as_ref() {
             composer.try_promote_pending();
         }
-        // A posted layout runs now, before BeginDraw: the scroll bars of this frame come from this frame's layout (D-W8B4M-8).
+        // A posted layout runs now, before BeginDraw: the scroll bars of this frame come from this frame's layout.
         if self.viewport.is_layout_posted() {
             self.viewport.update_layout();
         }
@@ -330,7 +316,7 @@ impl MainWindowInner {
             }
         }
 
-        // `Occluded` is drawn and submitted: it still counts, so the cloak is lifted and the startup marks advance (T7: no retry, no invalidate).
+        // `Occluded` is drawn and submitted: it still counts, so the cloak is lifted and the startup marks advance (no retry, no invalidate).
         if matches!(
             result,
             PresentResult::Presented | PresentResult::DeviceRecreated | PresentResult::Occluded

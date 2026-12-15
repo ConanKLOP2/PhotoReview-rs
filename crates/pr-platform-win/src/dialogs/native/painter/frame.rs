@@ -1,5 +1,5 @@
 //! Port of `NativeDialogChromePainter.cs` lines 751-775, 899-990 (baseline `d92d6aae`): the group box, the etched lines, the list view header filler and the flat
-//! border painted over edit boxes, list boxes, list views and progress bars at `WM_NCPAINT`. Unit W8-18n. Contract: `contracts/W8-18n.md`.
+//! border painted over edit boxes, list boxes, list views and progress bars at `WM_NCPAINT`.
 //!
 //! Pure core functions (`border_thickness`, `border_layers`, `group_box_layout`, `etched_shape`, `header_filler_rects`) and thin GDI functions around them.
 
@@ -28,10 +28,7 @@ const MAX_BORDER_LAYERS: i32 = 1024;
 
 // ---- border thickness and flat border -------------------------------------------------------------------------------------------------------------------------------
 
-/// The pure core of `BorderThickness(hwnd)` (lines 939-960): `(edge, client_edge)`. `dpi = max(96, dpi)`; `ex_style & WS_EX_CLIENTEDGE (0x200)` -> `(max(2,
-/// metric(SM_CXEDGE (45), dpi)), true)`; else `ex_style & WS_EX_STATICEDGE (0x20000)` -> `(max(1, metric(SM_CXBORDER (5), dpi)), false)`; else `style & WS_BORDER
-/// (0x800000) != 0 && style & WS_DLGFRAME (0x400000) != WS_DLGFRAME` -> `(max(1, metric(SM_CXBORDER, dpi)), false)`; else `(0, false)`. `metric` is
-/// `GetSystemMetricsForDpi`, passed in so the function is pure.
+/// The pure core of `BorderThickness(hwnd)` (lines 939-960): `(edge, client_edge)` from the style, extended style and DPI. `metric` is `GetSystemMetricsForDpi`, passed in so the function is pure.
 pub fn border_thickness(style: u32, ex_style: u32, dpi: u32, metric: &dyn Fn(i32, u32) -> i32) -> (i32, bool) {
     let dpi = dpi.max(96);
     if ex_style & WS_EX_CLIENTEDGE != 0 {
@@ -62,9 +59,7 @@ pub struct BorderLayer {
     pub outer: bool,
 }
 
-/// The layers of `PaintBorder` (lines 962-990) for a window of `width x height` (window coordinates, `GetWindowDC`): `edge <= 0` -> empty; else the outer layer
-/// (inset 0); and, only when `client_edge && edge > 1`, the inner layers `inset = 1 .. edge - 1`. Each layer is a 1 px frame `(inset, inset, width - inset,
-/// height - inset)`.
+/// The layers of `PaintBorder` (lines 962-990) for a window of `width x height`: empty for `edge <= 0`; else the outer layer and, only when `client_edge && edge > 1`, the inner layers `inset = 1 .. edge - 1`. Each layer is a 1 px frame.
 pub fn border_layers(width: i32, height: i32, edge: i32, client_edge: bool) -> Vec<BorderLayer> {
     let _ = (width, height); // every layer is a frame of the window size inset by `inset`: the size is only needed by the caller
     if edge <= 0 {
@@ -85,9 +80,7 @@ pub fn error_border_color(marked: bool, layer: BorderLayer, normal: u32, warning
     if marked && layer.inset <= 1 { warning } else { normal }
 }
 
-/// C# `PaintBorder(hwnd, hdc, kind)`: `border_thickness_of`; `edge <= 0` -> nothing; `get_window_rect` fails -> nothing; layers over `border_layers(width, height,
-/// ..)`; outer layer `Dark.BorderStrong`; inner layers `back` = `LVM_GETBKCOLOR` of the control (a `COLORREF`) for `ListViewBorder`, `Dark.Surface` for `Progress`,
-/// `Dark.Input` otherwise. `frame` with thickness 1 per layer.
+/// C# `PaintBorder(hwnd, hdc, kind)`: paints `border_layers`; outer layer `Dark.BorderStrong`; inner layers in the control background (`LVM_GETBKCOLOR` for list views, `Dark.Surface` for `Progress`, `Dark.Input` otherwise).
 pub(super) fn paint_border(hwnd: Hwnd, hdc: Hdc, kind: ChromePaintKind) {
     let (edge, client_edge) = border_thickness_of(hwnd);
     if edge <= 0 {
@@ -98,7 +91,7 @@ pub(super) fn paint_border(hwnd: Hwnd, hdc: Hdc, kind: ChromePaintKind) {
     };
     let width = window.right.wrapping_sub(window.left);
     let height = window.bottom.wrapping_sub(window.top);
-    // Rust-only (P-494, PARITY `D-ui-edit-rounded-border`): the iOS themes round the edit boxes that have a client edge.
+    // Rust-only: the iOS themes round the edit boxes that have a client edge.
     let look = Look::active();
     if kind == ChromePaintKind::EditBorder && look.is_ios() && client_edge && edge >= 2 {
         paint_rounded_edit(hwnd, hdc, &look, edge, width, height);
@@ -233,8 +226,7 @@ pub struct GroupBoxLabel {
     pub text_flags: u32,
 }
 
-/// The pure part of `DrawGroupBox` (lines 751-775): `pad = S(3)`, `left = S(8)`, `shown = min(max(0, width - left - 2 * pad), text_width)`; `frame` as above;
-/// `label` is `None` when `has_text` is false.
+/// The pure part of `DrawGroupBox` (lines 751-775): the outline, and the caption patch and text rectangle (`None` when `has_text` is false).
 pub fn group_box_layout(
     width: i32,
     height: i32,
@@ -343,8 +335,7 @@ pub enum EtchedShape {
     Frame(Rect),
 }
 
-/// The pure part of `DrawEtched` (lines 899-915); `style_type = style & SS_TYPEMASK`. `SS_ETCHEDHORZ (0x10)` -> `Line(0, height / 2, width, height / 2 + 1)`;
-/// `SS_ETCHEDVERT (0x11)` -> `Line(width / 2, 0, width / 2 + 1, height)`; anything else -> `Frame(0, 0, width, height)`.
+/// The pure part of `DrawEtched` (lines 899-915): a horizontal or vertical 1 px line for `SS_ETCHEDHORZ` / `SS_ETCHEDVERT`, a 1 px frame otherwise.
 pub fn etched_shape(style_type: u32, width: i32, height: i32) -> EtchedShape {
     match style_type {
         SS_ETCHEDHORZ => EtchedShape::Line(Rect {
@@ -386,9 +377,7 @@ pub(super) fn draw_etched(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32) {
 
 // ---- header filler ----------------------------------------------------------------------------------------------------------------------------------------------------
 
-/// The pure part of `PaintHeaderFiller` (lines 917-934): `None` when `last_item.right >= client.right` (no free area); else `[surface, line]`: `surface =
-/// (last_item.right, client.top, client.right, client.bottom)` in `Dark.Surface` and `line = (last_item.right, client.bottom - 1, client.right, client.bottom)` in
-/// `Dark.BorderSubtle`.
+/// The pure part of `PaintHeaderFiller` (lines 917-934): `None` when the last item reaches the right edge; else the surface rectangle and the bottom line right of the last item.
 pub fn header_filler_rects(client: Rect, last_item: Rect) -> Option<[Rect; 2]> {
     if last_item.right >= client.right {
         return None;
@@ -409,8 +398,7 @@ pub fn header_filler_rects(client: Rect, last_item: Rect) -> Option<[Rect; 2]> {
     ])
 }
 
-/// C# `PaintHeaderFiller(header, hdc)`: `count = HDM_GETITEMCOUNT`; `count <= 0` or `get_client_rect` fails -> nothing; `last = HDM_GETITEMRECT(count - 1)` (a
-/// pointer to a local `RECT`, SAFETY comment; the message answers `0` on failure -> nothing); `header_filler_rects`; fill the two rectangles.
+/// C# `PaintHeaderFiller(header, hdc)`: nothing without items or a client rectangle; else fills the `header_filler_rects` after the last item.
 pub(super) fn paint_header_filler(header: Hwnd, hdc: Hdc) {
     // SAFETY: `HDM_GETITEMCOUNT` takes no parameters.
     let count = unsafe { send_message(header, HDM_GETITEMCOUNT, 0, 0) } as i32;

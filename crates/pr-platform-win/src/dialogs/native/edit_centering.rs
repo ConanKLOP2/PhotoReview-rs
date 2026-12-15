@@ -1,16 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Dialogs/Native/EditTextCentering.cs` (167 lines, baseline `d92d6aae`). Unit W8-18e. Contract: `contracts/W8-18e.md`.
-//!
-//! A single-line EDIT draws its text at the TOP of its client area and ignores `EM_SETRECT` (multiline only), so a box taller than one text line (the number and
-//! key boxes, about 44 px at 150 %) had its text stuck to the top edge. The box keeps its full height; its non-client area is enlarged on top (`WM_NCCALCSIZE`)
-//! by the amount that moves the digits and capital letters (cap height = ascent minus internal leading) to the vertical middle, and the extra band is painted
-//! with the control's own background (`WM_NCPAINT`). The caret, the selection and the hit test follow the shrunken client area by themselves.
-//!
-//! Rust-only (P-494, PARITY `D-ui-edit-rounded-border`): in the iOS themes, a box whose chrome painter is attached also gets a wider left and right
-//! non-client area (`side_padding`), so the client area stays clear of the rounded corners that `painter::frame` draws; that painter then fills the whole
-//! non-client area, and this module paints nothing.
-//!
-//! `unsafe` here: the subclass procedure (`extern "system"`, `win32::comctl::common_controls::{set_window_subclass, def_subclass_proc}`) and the two raw
-//! pointers of `WM_NCCALCSIZE`. The procedure runs under `host::pending_panic::guarded` (D-W8B5-207).
+//! Port of `PhotoReview.Shell.Win32/Dialogs/Native/EditTextCentering.cs`: a single-line EDIT draws text at the TOP and ignores `EM_SETRECT`, so `WM_NCCALCSIZE` enlarges the top non-client area to centre the cap height and `WM_NCPAINT` paints that band in the control's background.
+//! Rust-only (PARITY `D-ui-edit-rounded-border`): in the iOS themes the non-client area also gets `side_padding` left and right to clear the rounded corners of `painter::frame`; that painter then fills it and this module paints nothing.
+//! `unsafe`: the `extern "system"` subclass procedure (under `host::pending_panic::guarded`) and the two raw pointers of `WM_NCCALCSIZE`.
 use crate::dialogs::native::painter::NativeDialogChromePainter;
 use crate::dialogs::native::painter::frame::{border_thickness_of, client_origin};
 use crate::dialogs::native::painter::geometry::paint_scale;
@@ -21,7 +11,7 @@ use crate::win32::structs::{Hdc, Hwnd, Rect};
 /// The subclass id, ASCII `"EDCT"` (C# `SubclassId`).
 pub const SUBCLASS_ID: usize = 0x4544_4354;
 
-/// The window property that marks an edit as attached (C# `"PhotoReview.EditCentering"`; the Rust prefix is `PhotoReviewRs.`, D-W8B5-206).
+/// The window property that marks an edit as attached (C# `"PhotoReview.EditCentering"`; the Rust prefix is `PhotoReviewRs.`).
 pub const PROP: &str = "PhotoReviewRs.EditCentering";
 
 /// `WM_CTLCOLORSTATIC` (C# private `WmCtlColorStatic`): the answer for a read-only edit.
@@ -221,7 +211,7 @@ pub fn paint_band_into(hwnd: Hwnd, dc: Hdc) {
 /// first `RECT` at `lParam` is the client area in both forms (`wParam != 0`: `NCCALCSIZE_PARAMS.rgrc[0]`; `wParam == 0`: the `RECT` itself) and, when
 /// `bottom > top`, `top += top_padding(hwnd, bottom - top)` (and the Rust-only `side_padding` on the left and right); returns `result`. `WM_NCPAINT`: `DefSubclassProc`, then `paint_band(hwnd)`, returns the default
 /// result. `WM_NCDESTROY`: `remove_window_subclass(hwnd, subclass_proc, id)` and `remove_prop(hwnd, PROP)`, then falls through to `DefSubclassProc`. Every
-/// other message: `DefSubclassProc`. The switch runs under `pending_panic::guarded(None, ..)` (D-W8B5-207) and yields `Some(result)` only for the two early
+/// other message: `DefSubclassProc`. The switch runs under `pending_panic::guarded(None, ..)` and yields `Some(result)` only for the two early
 /// returns; `None` (other messages, `WM_NCDESTROY`, or a captured panic) falls through to the final `DefSubclassProc` OUTSIDE the guard, as the C# `catch` does.
 unsafe extern "system" fn subclass_proc(
     hwnd: Hwnd,

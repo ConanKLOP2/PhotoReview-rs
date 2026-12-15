@@ -1,8 +1,5 @@
-//! Port of `NativeDialog.cs` lines 427 to 518 (`Cleanup`, `DeleteObject`) and the `WM_CLOSE` case of `HandleMessage` (lines 583 to 589), baseline `d92d6aae`.
-//! Unit W8-18k. Contract: `contracts/W8-18k.md`.
-//!
-//! Closing: every exit of a dialog (normal, from outside, a panic) ends in `cleanup`, once. It re-enables the owner BEFORE destroying the dialog (so the
-//! activation returns to the owner), releases the subclasses, destroys the window, deletes the GDI objects, frees the cookie and finally tells the opener.
+//! Port of `NativeDialog.cs` lines 427-518 (`Cleanup`, `DeleteObject`) and the `WM_CLOSE` case (583-589).
+//! Every exit (normal, from outside, panic) ends in `cleanup`, once: re-enable the owner BEFORE destroying the dialog (so activation returns to it), release subclasses, destroy the window, delete GDI objects, free the cookie, tell the opener.
 use std::cell::Cell;
 use std::panic::AssertUnwindSafe;
 
@@ -45,7 +42,7 @@ impl NativeDialog {
     /// 9. the cookie is freed (`free_cookie(self_cookie)`, then `self_cookie = 0`): safe even from inside the dialog procedure, which holds its own `Rc`.
     /// 10. `closed_callback.take()` runs under `pending_panic::guarded` (`run_closed_callback`).
     ///
-    /// DIVERGENCE (P-67, owner-confirmed): the C# `_closedCallback?.Invoke()` is unguarded, but .NET has no abort on a second exception. Here `CleanupGuard::drop`
+    /// DIVERGENCE (owner-confirmed): the C# `_closedCallback?.Invoke()` is unguarded, but .NET has no abort on a second exception. Here `CleanupGuard::drop`
     /// runs `cleanup` while unwinding, where a panic in the callback would abort the process, so it is captured like `on_closed` and resumed by `rethrow_pending`.
     ///
     /// `child_hosts`, `sorts` and `laid_out` are NOT reset (as the C#).
@@ -142,7 +139,7 @@ mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
 
-    // P-67 (a): the closed callback runs once; no callback is a no-op.
+    // the closed callback runs once; no callback is a no-op.
     #[test]
     fn run_closed_callback_runs_the_callback_and_accepts_none() {
         run_closed_callback(None);
@@ -153,7 +150,7 @@ mod tests {
         assert!(!pending_panic::has_pending());
     }
 
-    // P-67 (a): a panicking callback does not unwind out of the helper (the unguarded form would abort inside CleanupGuard::drop while unwinding); the payload is
+    // a panicking callback does not unwind out of the helper (the unguarded form would abort inside CleanupGuard::drop while unwinding); the payload is
     // captured and `rethrow_pending` resumes it. The abort itself cannot be observed in-process, so this tests the extracted helper (indirect).
     #[test]
     fn run_closed_callback_captures_a_panic_instead_of_unwinding() {
