@@ -1,6 +1,5 @@
-//! W8-15i drawing and tooltip regions of `ShellOverlay`: `render`, `collect_tooltips`, `sync_tooltips`.
-//! Pure tests use the `RecordingDrawContext` and `FakeTooltips`; the native tests (`#[ignore = "native: needs desktop"]`) draw on a WARP offscreen surface
-//! and feed a real tooltip control owned by a hidden `STATIC` popup that is never shown. The manual perf report prints numbers and asserts nothing.
+//! Drawing and tooltip regions of `ShellOverlay`: `render`, `collect_tooltips`, `sync_tooltips`.
+//! Pure tests use `RecordingDrawContext` and `FakeTooltips`; native tests (`#[ignore = "native: needs desktop"]`) draw on a WARP surface with a real tooltip control. The manual perf report asserts nothing.
 #![cfg(windows)]
 
 #[path = "common/overlay_fakes.rs"]

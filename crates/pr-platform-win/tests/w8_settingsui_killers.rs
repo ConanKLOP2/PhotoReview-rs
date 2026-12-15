@@ -1,6 +1,5 @@
-//! Mutation killers of lane cl-settingsui for `dialogs/settings/builder/{groups,rows,inputs}.rs`, `context.rs`, `dialog/{host,frame,surface}.rs`.
+//! Mutation killers for `dialogs/settings/builder/{groups,rows,inputs}.rs`, `context.rs`, `dialog/{host,frame,surface}.rs`.
 //! Pure logic on a fake surface with non-degenerate scale factors (dx = 2n, dy = 3n): no window, no GUI, no sleeps.
-//! Each test names the mutant (file:line, operator) it kills. Evidence: CL-SETTINGSUI-2026-10-30.
 #![cfg(windows)]
 
 use pr_platform_win::dialogs::settings::builder::groups::{CheckElement, CheckFlowElement, GroupElement, RadioElement};
@@ -324,12 +323,12 @@ fn check_family(prefix: &str) {
     assert!(seen > 0);
 }
 
-// groups.rs:10,13,16 `add`/`sub`/`mul` -> 0/1/-1, groups.rs:67-80 `place_visible` of GroupElement (every + - * operator and constant).
+// groups.rs `add`/`sub`/`mul` and `place_visible` of GroupElement.
 #[test]
 fn group_element_places_children_and_frame_exactly() {
     check_family("group");
 }
-// groups.rs:117-126 CheckElement::place_visible operators and hidden branch.
+// CheckElement::place_visible operators and hidden branch.
 #[test]
 fn check_element_places_exactly() {
     check_family("check");
@@ -375,7 +374,7 @@ fn label_width_clamps_between_scaled_bounds() {
     assert_eq!(label_width(&s, 700), 266);
 }
 
-// groups.rs:28 `<Debug for GroupElement>::fmt -> Ok(Default::default())`, groups.rs:44 `title_id`, :49 `children`, `children_mut`.
+// `Debug for GroupElement`, `title_id`, `children`, `children_mut`.
 #[test]
 fn group_element_accessors_and_debug() {
     let mut g = GroupElement::new(

@@ -1,11 +1,6 @@
-//! Port of `PhotoReview.Shell.Interop/Win32/{CommonControlsNative, Comctl32}.cs` (baseline `d92d6aae`; 280 + 39 lines, the constants class `ControlConstants`
-//! of the first file is `control_constants.rs`, `ActivationContext.cs` is `activation_context.rs`): the user32/gdi32/comctl32 calls the native dialog controls
-//! need (combo box info, focus rectangle, class name, rounded rectangle, pens, common-control initialisation, window subclassing) and `TaskDialogIndirect`.
-//!
-//! Unit W8-11c. `TaskDialogIndirect` exists only in comctl32 v6, so it is bound at run time with `GetProcAddress` on the first use (D-W8B3-8): a static import
-//! would stop every test executable without a manifest from starting (checked on this machine: `System32\comctl32.dll`, the v5.82 that a manifest-less process
-//! loads, has 119 named exports and no `TaskDialogIndirect`; it does export `InitCommonControlsEx`, `SetWindowSubclass`, `RemoveWindowSubclass` and
-//! `DefSubclassProc` by name, so those four are imported statically through the `windows` crate). `GetWindowSubclass` is also v6-only (the C# comment) and is not ported.
+//! Port of `PhotoReview.Shell.Interop/Win32/{CommonControlsNative, Comctl32}.cs`: the user32/gdi32/comctl32 calls the native dialog
+//! controls need, and `TaskDialogIndirect`. That export exists only in comctl32 v6, so it is bound at run time with `GetProcAddress`:
+//! a static import would stop every manifest-less test executable from starting. `GetWindowSubclass` is v6-only and not ported.
 use core::ffi::c_void;
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
@@ -36,7 +31,7 @@ pub const TD_INFORMATION_ICON: isize = -3; // TdInformationIcon
 pub const TD_SHIELD_ICON: isize = -4; // TdShieldIcon
 
 /// The Common-Controls v6 + PerMonitorV2 manifest of the shell (`app.manifest` of `PhotoReview.Shell.Win32`, identity renamed to `PhotoReviewRs`). The app
-/// exe embeds it at link time (W8-20a decides how: linker `/MANIFESTINPUT`); the native tests activate it through `activation_context`.
+/// exe embeds it at link time; the native tests activate it through `activation_context`.
 pub const SHELL_MANIFEST: &str = include_str!("shell.manifest");
 
 /// The subclass procedure: C# `delegate* unmanaged<nint, uint, nint, nint, nuint, nuint, nint>` (`hwnd, message, wParam, lParam, subclassId, refData`).
@@ -134,7 +129,7 @@ pub mod gdi32 {
         unsafe { RoundRect(HDC(hdc as *mut c_void), left, top, right, bottom, width, height) }.as_bool()
     }
 
-    /// C# `CreatePen(style, width, colorRef)`: `0` on failure. The caller deletes it with `DeleteObject` (W8-11d `gdi32::delete_object`).
+    /// C# `CreatePen(style, width, colorRef)`: `0` on failure. The caller deletes it with `DeleteObject`.
     pub fn create_pen(style: i32, width: i32, color_ref: u32) -> Hgdi {
         // SAFETY: plain integers; the caller owns (and deletes) the returned pen.
         unsafe { CreatePen(PEN_STYLE(style), width, COLORREF(color_ref)) }.0 as isize
@@ -213,7 +208,7 @@ pub mod task_dialog {
     type TaskDialogIndirectFn =
         unsafe extern "system" fn(*const TaskDialogConfig, *mut i32, *mut i32, *mut BOOL) -> HRESULT;
 
-    /// Set on the first successful lookup only (D-W8B3-8): a lookup that failed before an activation context existed must not poison a later one.
+    /// Set on the first successful lookup only: a lookup that failed before an activation context existed must not poison a later one.
     static RESOLVED: OnceLock<TaskDialogIndirectFn> = OnceLock::new();
 
     /// Resolves `TaskDialogIndirect` under the current thread's activation context.
@@ -234,7 +229,7 @@ pub mod task_dialog {
 
     /// `true` when `TaskDialogIndirect` can be resolved now, that is when comctl32 v6 is the one `LoadLibraryExW("comctl32.dll", .., LOAD_LIBRARY_SEARCH_SYSTEM32)` returns for the current thread (the side-by-side redirection of the activation context applies before the search flags)
     /// (the exe manifest, or an `ActivationScope` on this thread). Only successful lookups are cached: a failure outside an activation scope must not stop a later
-    /// call inside one. New in Rust (D-W8B3-8): C# finds out by an exception.
+    /// call inside one. New in Rust: C# finds out by an exception.
     pub fn is_available() -> bool {
         resolve().is_some()
     }

@@ -1,8 +1,6 @@
 #![cfg(windows)]
-//! Native golden twin of W8-15h: the REAL `ShellOverlay` tree (toolbar, status, folder info, zoom indicator, capture-pair badge) with the real DirectWrite
-//! text renderer and the Vietnamese catalog (the language of the recording) against `tests/fixtures/golden/overlay-boxes.v1.json` within 2 DIP.
-//! Port of `ShellOverlayGoldenTests` (baseline `d92d6aae`, trait Native). Every test needs DirectWrite and the Segoe UI fonts: all are `#[ignore]`d.
-//! The fixed strings are the constants of `OverlayGoldenTests` (lines 20 to 25 of the baseline).
+//! Native golden twin of the `ShellOverlay` tests: the REAL overlay tree with DirectWrite and the Vietnamese catalog against `tests/fixtures/golden/overlay-boxes.v1.json` within 2 DIP.
+//! Port of `ShellOverlayGoldenTests`. Every test needs DirectWrite and the Segoe UI fonts: all are `#[ignore]`d.
 
 #[path = "common/overlay_fakes.rs"]
 mod overlay_fakes;

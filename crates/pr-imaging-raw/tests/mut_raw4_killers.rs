@@ -1,7 +1,6 @@
-//! CL-MUT-RAW4 killers for `decoder/fallback.rs` (`RawDecoder::decode_preview_with_fallbacks`, `select_next_preview`,
-//! `decode_without_preview`, `decode_fallback_thumbnail`). Fakes only: a scripted inner decoder keyed by the first byte of
-//! the preview it receives, a recording `RawPreviewFallback`, an in-memory source reader and a fixed container reader.
-//! No golden files, no RAW corpus, no native code.
+//! Killers for `decoder/fallback.rs` (`RawDecoder::decode_preview_with_fallbacks`, `select_next_preview`, `decode_without_preview`,
+//! `decode_fallback_thumbnail`). Fakes only: a scripted inner decoder keyed by the first byte of the preview it receives, a recording
+//! `RawPreviewFallback`, an in-memory source reader and a fixed container reader. No golden files, no RAW corpus, no native code.
 
 use std::collections::HashMap;
 use std::io::{self, Cursor};
@@ -296,8 +295,7 @@ const B: PreviewSpec = (0xB2, 400, 300, 2000, 1500);
 const OK_A: (u8, Rule) = (0xA1, Rule::Ok(4000, 3000));
 const OK_B: (u8, Rule) = (0xB2, Rule::Ok(2000, 1500));
 
-// fallback.rs:178:36 `>=` -> `<` (the attempt cap makes the very first iteration break) and :191:64 `>` -> `==`/`>=`
-// (first-try success must NOT be flagged degraded).
+// The attempt cap does not break on the first iteration, and a first-try success is NOT flagged degraded.
 #[test]
 fn first_preview_success_is_decoded_once_and_not_degraded() {
     let h = harness(RawFormat::Dng, &[A, B], &[OK_A, OK_B], None, false);
@@ -307,8 +305,7 @@ fn first_preview_success_is_decoded_once_and_not_degraded() {
     assert_eq!(image.embedded_preview_size(), Some((4000, 3000)));
 }
 
-// fallback.rs:191:64 `>` -> `<` (a success after a failure must be flagged degraded), :194:31 guard -> `false`
-// (a recoverable failure must not propagate), :278:9 select_next_preview -> Ok(None) / Ok(Some(default)).
+// A success after a failure is flagged degraded; a recoverable failure does not propagate; `select_next_preview` yields real candidates.
 #[test]
 fn recoverable_failure_moves_to_the_next_best_preview_and_is_degraded() {
     let h = harness(
@@ -331,7 +328,7 @@ fn recoverable_failure_moves_to_the_next_best_preview_and_is_degraded() {
     );
 }
 
-// fallback.rs:194:31 guard -> `true`: a non-recoverable failure (Io) must stop the chain at once.
+// A non-recoverable failure (Io) must stop the chain at once.
 #[test]
 fn non_recoverable_failure_stops_the_chain() {
     let h = harness(
@@ -371,7 +368,7 @@ fn at_most_four_previews_are_tried_and_the_first_failure_propagates() {
     );
 }
 
-// fallback.rs:200:60 `==` -> `!=`: the failed long side comes from the preview that failed (A, 4000), not from another
+// The failed long side comes from the preview that failed (A, 4000), not from another
 // candidate (thumbnail B, 500). With 4000 the thumbnail is not usable and the failure is not corrupt => no retry.
 #[test]
 fn unsupported_failure_does_not_retry_a_smaller_thumbnail() {
@@ -395,7 +392,7 @@ fn unsupported_failure_does_not_retry_a_smaller_thumbnail() {
     );
 }
 
-// A corrupt failure DOES fall back to a thumbnail-sized preview (counterpart of the test above; :278 and the corrupt flag).
+// A corrupt failure DOES fall back to a thumbnail-sized preview (counterpart of the test above).
 #[test]
 fn corrupt_failure_falls_back_to_a_thumbnail_sized_preview() {
     let thumb_preview: PreviewSpec = (0xC3, 1000, 100, 500, 333);
@@ -413,7 +410,6 @@ fn corrupt_failure_falls_back_to_a_thumbnail_sized_preview() {
     assert!(image.is_degraded_fallback());
 }
 
-// fallback.rs:224:24 `==` -> `!=`, :360:13 (field `bytes`), :361:13 (field `source_orientation`), :345:9 (whole function):
 // ORF + fallback present + unsupported preview => LibRaw thumbnail decoded through the inner decoder.
 #[test]
 fn orf_unsupported_preview_uses_the_thumbnail_fallback() {
@@ -451,7 +447,7 @@ fn orf_unsupported_preview_uses_the_thumbnail_fallback() {
     );
 }
 
-// fallback.rs:224:24 and :224:42 `&&` -> `||`: a non-ORF format never uses the thumbnail fallback.
+// A non-ORF format never uses the thumbnail fallback.
 #[test]
 fn thumbnail_fallback_is_not_used_for_non_orf_formats() {
     let h = harness(
@@ -472,7 +468,7 @@ fn thumbnail_fallback_is_not_used_for_non_orf_formats() {
     assert_eq!(h.thumb_calls(), 0);
 }
 
-// fallback.rs:224:77 `&&` -> `||`: the last failure must be "unsupported"; a corrupt one does not trigger the fallback.
+// The last failure must be "unsupported"; a corrupt one does not trigger the fallback.
 #[test]
 fn thumbnail_fallback_needs_an_unsupported_last_failure() {
     let h = harness(
@@ -487,8 +483,7 @@ fn thumbnail_fallback_needs_an_unsupported_last_failure() {
     assert_eq!(h.thumb_calls(), 0);
 }
 
-// fallback.rs:224:42 / :224:77 `&&` -> `||`: ORF with an unsupported failure but NO fallback returns the first failure,
-// not the "thumbnail unavailable" InvalidOperation.
+// ORF with an unsupported failure but NO fallback returns the first failure, not the "thumbnail unavailable" InvalidOperation.
 #[test]
 fn orf_without_a_fallback_returns_the_first_failure() {
     let h = harness(
@@ -505,7 +500,7 @@ fn orf_without_a_fallback_returns_the_first_failure() {
     );
 }
 
-// fallback.rs:242:31 guard -> `false`: a recoverable thumbnail failure falls through to the full decode.
+// A recoverable thumbnail failure falls through to the full decode.
 #[test]
 fn orf_recoverable_thumbnail_failure_falls_through_to_the_full_decode() {
     let h = harness(
@@ -526,7 +521,7 @@ fn orf_recoverable_thumbnail_failure_falls_through_to_the_full_decode() {
     assert!(!image.is_degraded_fallback());
 }
 
-// fallback.rs:242:31 guard -> `true`: a non-recoverable thumbnail failure propagates and the full decode is not tried.
+// A non-recoverable thumbnail failure propagates and the full decode is not tried.
 #[test]
 fn orf_non_recoverable_thumbnail_failure_propagates() {
     let h = harness(
@@ -543,7 +538,7 @@ fn orf_non_recoverable_thumbnail_failure_propagates() {
 
 // ---------------------------------------------------------------- decode_without_preview (no previews in the container)
 
-// fallback.rs:299:9 whole function, :360/:361 on the no-preview path, :345:9.
+// Covers the whole function and the no-preview path.
 #[test]
 fn no_preview_container_uses_the_thumbnail_and_counts_its_bytes() {
     let h = harness(
@@ -572,7 +567,7 @@ fn no_preview_container_uses_the_thumbnail_and_counts_its_bytes() {
     );
 }
 
-// fallback.rs:317:31 guard -> `false`: a recoverable thumbnail failure falls through to the full decode.
+// A recoverable thumbnail failure falls through to the full decode.
 #[test]
 fn no_preview_recoverable_thumbnail_failure_falls_through_to_the_full_decode() {
     let h = harness(RawFormat::Dng, &[], &[], Some(Thumb::Fail(Fail::Corrupt)), true);
@@ -581,7 +576,7 @@ fn no_preview_recoverable_thumbnail_failure_falls_through_to_the_full_decode() {
     assert_eq!(image.embedded_preview_size(), Some((0, 0)));
 }
 
-// fallback.rs:317:31 guard -> `true` and :317:65 `&&` -> `||`: a non-recoverable failure propagates even with a full decoder.
+// A non-recoverable failure propagates even with a full decoder.
 #[test]
 fn no_preview_non_recoverable_thumbnail_failure_propagates_despite_a_full_decoder() {
     let h = harness(RawFormat::Dng, &[], &[], Some(Thumb::Fail(Fail::Io)), true);
@@ -590,8 +585,7 @@ fn no_preview_non_recoverable_thumbnail_failure_propagates_despite_a_full_decode
     assert_eq!(h.full_calls(), 0);
 }
 
-// fallback.rs:317:31 guard -> `true` and :317:65 `&&` -> `||`: a recoverable failure with NO full decoder propagates as it is
-// (not the "full decoder unavailable" InvalidOperation).
+// A recoverable failure with NO full decoder propagates as it is (not the "full decoder unavailable" InvalidOperation).
 #[test]
 fn no_preview_recoverable_thumbnail_failure_without_a_full_decoder_propagates() {
     let h = harness(RawFormat::Dng, &[], &[], Some(Thumb::Fail(Fail::Corrupt)), false);
@@ -599,7 +593,7 @@ fn no_preview_recoverable_thumbnail_failure_without_a_full_decoder_propagates() 
     assert_eq!(error.message(), "corrupt thumb");
 }
 
-// fallback.rs:352:29 `||` -> `&&`: an empty thumbnail is refused (with the "no preview" sentence on the no-preview path).
+// An empty thumbnail is refused (with the "no preview" sentence on the no-preview path).
 #[test]
 fn empty_thumbnail_is_refused_with_the_no_preview_text() {
     let h = harness(
@@ -622,7 +616,7 @@ fn empty_thumbnail_is_refused_with_the_no_preview_text() {
     );
 }
 
-// fallback.rs:352:44 `>` -> `==` / `<` / `>=`: exactly the limit is accepted, one byte more is refused.
+// Exactly the limit is accepted, one byte more is refused.
 #[test]
 fn thumbnail_of_exactly_the_limit_is_accepted_and_one_more_byte_is_refused() {
     let at_limit = harness(
@@ -672,7 +666,7 @@ fn orf_invalid_thumbnail_without_full_decoder_returns_the_first_failure() {
     assert_eq!(h.thumb_calls(), 1);
 }
 
-// ---------------------------------------------------------------- preview_selector.rs (shard 0/2 survivors)
+// ---------------------------------------------------------------- preview_selector.rs
 
 mod selector {
     use pr_imaging::decode_types::DecodeBox;
@@ -691,7 +685,7 @@ mod selector {
         )
     }
 
-    // preview_selector.rs:185:45 `*` -> `+` in `score`: 500x500 (area 250_000, sum 1000) beats 990x30 (area 29_700, sum 1020);
+    // `score` uses the area: 500x500 (area 250_000, sum 1000) beats 990x30 (area 29_700, sum 1020);
     // both are tier 0 (long side < 1000), so only the area decides under an unbounded box.
     #[test]
     fn score_ranks_known_sizes_by_area_not_by_width_plus_height() {
@@ -743,8 +737,8 @@ mod selector {
         jpeg
     }
 
-    // preview_selector.rs:217:33 `!=` -> `==` in `resolve_dimensions`: the colour space found while resolving the size of an
-    // unknown-size preview (Adobe RGB APP1 before the SOF) is kept on the resolved copy.
+    // The colour space found while resolving the size of an unknown-size preview (Adobe RGB APP1 before the SOF) is kept on the
+    // resolved copy.
     #[test]
     fn resolving_an_unknown_size_preview_keeps_the_adobe_rgb_colour_space() {
         let jpeg = jpeg_with_adobe_exif(640, 480);
@@ -757,8 +751,8 @@ mod selector {
         assert_eq!(selection.resolved_previews[0].color_space, PreviewColorSpace::AdobeRgb);
     }
 
-    // preview_selector.rs:290:15 `<` -> `==` / `<=`: a range of exactly 4 bytes is read (2 bytes charged to the header budget);
-    // the result is the same "no frame", so the budget is the observable.
+    // A range of exactly 4 bytes is read (2 bytes charged to the header budget); the result is the same "no frame", so the budget is
+    // the observable.
     #[test]
     fn walk_of_a_four_byte_range_reads_the_soi() {
         let mut source = InMemoryRawHeaderSource::new(vec![0xFF, 0xD8, 0x00, 0x00, 0, 0, 0, 0]);
@@ -767,8 +761,8 @@ mod selector {
         assert!(source.total_bytes_read() > 0, "the SOI of a 4-byte range is read");
     }
 
-    // preview_selector.rs:290:19 `||` -> `&&`: a negative offset with a plausible length returns "no frame" instead of reading
-    // at the negative offset (which would be ArgumentOutOfRange).
+    // A negative offset with a plausible length returns "no frame" instead of reading at the negative offset (which would be
+    // ArgumentOutOfRange).
     #[test]
     fn walk_at_a_negative_offset_is_empty_not_an_error() {
         let mut source = InMemoryRawHeaderSource::new(vec![0xFF, 0xD8, 0, 0, 0, 0, 0, 0]);
@@ -777,7 +771,7 @@ mod selector {
         assert_eq!(source.total_bytes_read(), 0);
     }
 
-    // preview_selector.rs:298:33 `<` -> `<=`: a range clamped by the source length to exactly 4 bytes is still read.
+    // A range clamped by the source length to exactly 4 bytes is still read.
     #[test]
     fn walk_of_a_range_clamped_to_four_bytes_reads_the_soi() {
         let mut source = InMemoryRawHeaderSource::new(vec![0, 0, 0, 0, 0xFF, 0xD8, 0x00, 0x00]);

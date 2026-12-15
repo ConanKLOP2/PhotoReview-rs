@@ -1,4 +1,4 @@
-//! Pure contract tests for W8-18h, port of NativeDialog.cs at d92d6aae.
+//! Pure contract tests, port of NativeDialog.cs.
 
 use std::rc::Rc;
 

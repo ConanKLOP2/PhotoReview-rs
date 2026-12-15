@@ -1,4 +1,4 @@
-//! Mutation-killing regression tests for W5-16c decoder.
+//! Regression tests for the thumbnail trim (`find_end_of_image`) of the decoder.
 mod support;
 
 use std::sync::Arc;

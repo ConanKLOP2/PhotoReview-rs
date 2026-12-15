@@ -1,12 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Viewing/FramePacer.cs` (108 lines, WP-21, baseline d92d6aae): the present policy, so that
-//! `Present` never blocks the UI thread for hundreds of ms.
-//!
-//! Policy: a windowed (not fullscreen) frame uses `Immediate` (`Present(0)`, DWM composes the latest frame, no tearing); only a
-//! fullscreen frame uses `VSync` (`Present(1)`), and the first image is always `Immediate` (C# NOWPF-WP20). A busy swap chain
-//! defers a frame (at most `MAX_DEFERRED_FRAMES` in a row). `VSync` that still blocks for `BLOCK_THRESHOLD_MS` in
-//! `BLOCKED_FRAMES_TO_DEGRADE` consecutive frames degrades the session to `Immediate`, once and for good.
-//!
-//! Single-thread: the C# class is used on the UI thread only.
+//! Port of `PhotoReview.Shell.Win32/Viewing/FramePacer.cs`: the present policy, so that `Present` never blocks the UI thread for hundreds of ms.
+//! A windowed frame uses `Immediate`; only a fullscreen frame uses `VSync`; the first image is always `Immediate`. A busy swap chain defers a frame (at most `MAX_DEFERRED_FRAMES` in a row);
+//! `VSync` that blocks for `BLOCK_THRESHOLD_MS` in `BLOCKED_FRAMES_TO_DEGRADE` consecutive frames degrades the session to `Immediate` for good.
 
 /// C# `PresentMode`: `Immediate = 0` is `Present(0)`, `VSync = 1` is `Present(1)` (same numbers as the C# enum).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,7 +78,7 @@ impl FramePacer {
             self.consecutive_blocked = 0;
             return false;
         }
-        // Keep the C# `<` form: a NaN present is not "fast", so it counts as blocked (trap T4).
+        // Keep the C# `<` form: a NaN present is not "fast", so it counts as blocked.
         if present_ms < BLOCK_THRESHOLD_MS {
             self.consecutive_blocked = 0;
             return false;

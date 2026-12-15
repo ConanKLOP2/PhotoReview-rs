@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.Platform.Windows/InstanceScope.cs` (C# baseline d92d6aae).
+//! Port of `PhotoReview.Platform.Windows/InstanceScope.cs`.
 //!
 //! The scope keeps each named mutex paired with its forwarding listener and follows the folders being opened and shown.
 

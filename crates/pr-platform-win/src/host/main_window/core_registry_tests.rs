@@ -1,6 +1,5 @@
-//! In-crate tests of the crate-private UI-thread registry of `core.rs` (D-W8B4M-6).
-//! A real `MainWindowInner` needs a window, so these tests drive the `LIVE` list with dead `Weak`s and read it back directly; the
-//! live-window cases of `with_current_window` stay a native gap (no seam builds a `MainWindowInner` without Win32).
+//! In-crate tests of the crate-private UI-thread registry of `core.rs`.
+//! A real `MainWindowInner` needs a window, so these tests drive the `LIVE` list with dead `Weak`s and read it back directly.
 
 use super::*;
 
@@ -93,9 +92,7 @@ fn dispatcher_stripe_scheduler_debug_names_the_type_and_the_window() {
     assert!(text.contains("4242"), "{text}");
 }
 
-// BACKLOG G14 (b4 L2): a panicking timer action must not kill the one timer thread. A private queue (the process-wide one is not needed) runs a panicking
-// action and then a normal one; the normal one still runs. The wait is a bounded channel receive, not a sleep. Without the `catch_unwind` in
-// `TimerQueue::run` the thread dies on the first action and the receive times out.
+// A panicking timer action must not kill the one timer thread: a private queue runs a panicking action, then a normal one, which still runs (bounded channel receive, no sleep).
 #[test]
 fn timer_queue_survives_a_panicking_action_and_runs_the_next_one() {
     let queue: &'static TimerQueue = Box::leak(Box::new(TimerQueue {

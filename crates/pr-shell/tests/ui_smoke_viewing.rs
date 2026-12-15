@@ -1,7 +1,6 @@
-//! Slice S3 of unit W8-20b (`contracts/W8-20b.md`): the whole-shell viewing tests that `W8-13i`, `W8-13j` and `W8-16g` leave to this unit. Baseline `d92d6aae`:
-//! `tests/PhotoReview.Shell.Integration.Tests/Startup/ShellViewingTests.cs` (3 of 14), `Startup/ShellStalePreviewTests.cs` (1), `Viewing/ShellScrollBarEndToEndTests.cs` (5 of 7; the other two are 13i).
+//! Whole-shell viewing tests: `Startup/ShellViewingTests.cs` (3 of 14), `Startup/ShellStalePreviewTests.cs` (1), `Viewing/ShellScrollBarEndToEndTests.cs` (5 of 7).
 //!
-//! Native (`#[ignore = "native: needs desktop"]`); the manual one is `#[ignore = "manual: perf report"]`. Remaining unported cases retain explicit pending/blocked ignore reasons.
+//! Native (`#[ignore = "native: needs desktop"]`); the manual one is `#[ignore = "manual: perf report"]`.
 #![cfg(windows)]
 use pr_app::viewing::scrollbar_geometry::{self, ScrollBarBox, ScrollBarMetrics};
 use pr_app::viewmodels::viewer_state::calculate_relative_step_zoom;
@@ -442,8 +441,7 @@ fn thumb_drag_latency_is_measured_at_the_handler_which_applies_the_offset_synchr
                     }
                 };
                 if !applied {
-                    // The drag was lost: press the thumb again where it is now, count it (printed), and measure this sample again. In about half of the runs a posted drag ends by itself after 50 to 80
-                    // moves (cause not established, so neither the shell nor the rig was changed for it); the number is printed so the lead sees it.
+                    // The drag was lost: press the thumb again where it is now, count it (printed), and measure this sample again.
                     re_presses += 1;
                     assert!(
                         re_presses <= 5,

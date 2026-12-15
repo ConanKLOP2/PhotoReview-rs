@@ -1,4 +1,4 @@
-//! Port of Startup/ShellStartupTests.cs (W8-17e), using the bounded isolated whole-shell rig.
+//! Port of Startup/ShellStartupTests.cs, using the bounded isolated whole-shell rig.
 #![cfg(windows)]
 #[path = "common/ui_smoke_fixture.rs"]
 mod rig;

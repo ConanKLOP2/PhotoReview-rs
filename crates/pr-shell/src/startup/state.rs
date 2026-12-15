@@ -1,11 +1,5 @@
-//! Port of the FIELDS of `PhotoReview.Shell.Win32/Startup/ShellStartup.cs` lines 108-135 (baseline `7eaee2a2`): the state that the C# `ShellStartup` object carries through the start-up and the
-//! shutdown. Units W8-17d and W8-17e. Contract:
-//! `contracts/W8-17d.md`.
-//!
-//! One `Rc<StartupState>` lives on the UI thread for the whole run. The C# object had `lock`-free fields touched from the UI thread plus a few `Interlocked.Exchange` ones (`_main`,
-//! `_coalescer`, `_services`, `_instanceScope`, `_perf`: the shutdown may run twice and must dispose each once); here every such field is a `RefCell<Option<..>>` that `take()`s. The
-//! methods of the state are split over the sibling files by unit: `phase_one.rs` (17d: services, settings, instance lock), `window.rs`, `recovery.rs`, `smoke.rs`, `shutdown.rs`,
-//! `run.rs` (17e). Workers never see the state (it is `!Send`); they get a `UiHopSender` or a clone of an `Arc`.
+//! Port of the FIELDS of `ShellStartup.cs` lines 108-135 (baseline `7eaee2a2`): the state that the C# `ShellStartup` object carries through the start-up and the shutdown.
+//! One `Rc<StartupState>` lives on the UI thread for the whole run. Fields the C# shutdown disposed once (`_main`, `_coalescer`, `_services`, `_instanceScope`, `_perf`; it may run twice) are `RefCell<Option<..>>` that `take()`. Workers never see the state (it is `!Send`); they get a `UiHopSender` or a clone of an `Arc`.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -39,7 +33,7 @@ pub type EarlyDecodeSlot = Arc<Mutex<Option<StartupTask<Option<EarlyDecodePlan>>
 
 /// C# `ShellStartup` instance fields. See the module doc.
 pub struct StartupState {
-    // given by `run` (17e)
+    // given by `run`
     /// C# `_args`.
     pub(super) args: Vec<String>,
     /// C# `_launch`.
@@ -62,14 +56,14 @@ pub struct StartupState {
     pub(super) router: Rc<ForwardedOpenRouter>,
     /// C# `_placementStore = new()`: `JsonWindowPlacementStore::new(Arc::new(PhysicalFileSystem), Arc::new(Win32MonitorLayout))`.
     pub(super) placement_store: Arc<JsonWindowPlacementStore>,
-    // phase one (17d)
+    // phase one
     /// C# `_services` (the host half): `None` before `servicesBuilt` and after the shutdown.
     pub(super) services: RefCell<Option<Rc<ShellServices>>>,
     /// C# `_services` (the shared graph half).
     pub(super) graph: RefCell<Option<StartupGraph>>,
     /// The settings the load produced (C# `appSettings`).
     pub(super) settings: RefCell<Option<Arc<AppSettings>>>,
-    /// Rust-only (P-490): what a first-run import left out until the user agrees; phase two takes it.
+    /// Rust-only: what a first-run import left out until the user agrees; phase two takes it.
     pub(super) held_back_import: RefCell<Option<Arc<HeldBackImport>>>,
     /// C# `Context` (C-16), built when the settings arrived.
     pub(super) context: RefCell<Option<ShellStartupContext>>,
@@ -81,10 +75,10 @@ pub struct StartupState {
     pub(super) early_decode: EarlyDecodeSlot,
     /// Shared single-use placement handle: the worker takes it for prediction, otherwise the context takes it.
     pub(super) placement_load: Arc<Mutex<Option<pr_app::windowing::contracts::PrefetchHandle>>>,
-    // phase two, run and shutdown (17e)
+    // phase two, run and shutdown
     /// C# `_main`. A SHARED slot of an `Rc<MainWindow>`: the owner closures of the dialogs, the forwarded-open target and the overlay view model hold a `Weak` of the SLOT, read "no window"
     /// as `0` / "closing", and CLONE the `Rc<MainWindow>` out of it (a short borrow) before they call the window, because a call may open a modal dialog and the window may be closed and the slot
-    /// emptied while it runs (D-W8B6-28). The shutdown calls `MainWindow::dispose()` (idempotent) and then drops the slot's `Rc`.
+    /// emptied while it runs. The shutdown calls `MainWindow::dispose()` (idempotent) and then drops the slot's `Rc`.
     pub(super) main: Rc<RefCell<Option<Rc<MainWindow>>>>,
     /// C# `_cloak`.
     pub(super) cloak: RefCell<Option<Rc<StartupCloak>>>,

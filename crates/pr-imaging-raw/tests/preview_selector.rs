@@ -1,8 +1,8 @@
-//! Tests for W5-11b `PreviewSelector` (`preview_selector.rs`, C# baseline d92d6aae `src/PhotoReview.Imaging.Raw/PreviewSelector.cs`).
+//! Tests for `PreviewSelector` (`preview_selector.rs`, C# baseline d92d6aae `src/PhotoReview.Imaging.Raw/PreviewSelector.cs`).
 //!
-//! Ports every test named in `contracts/W5-11b.md`:
+//! Ports:
 //! * `Raw/PreviewSelectorMutationGapTests.cs` (all), `Raw/PreviewSelectorUnknownSizeTests.cs` (all 7),
-//!   `Raw/PreviewSelectorJpegFrameTests.cs` (all but the RawDecoder RAF test, W5-12),
+//!   `Raw/PreviewSelectorJpegFrameTests.cs` (all but the RawDecoder RAF test),
 //!   `Raw/PreviewSelectorColorSpaceTests.cs` (the non-corpus tests),
 //! * the `PreviewSelector` tests of `RawContainerGapRound2Tests`, `RawHeaderHostileInputTests`, `RawErrorHandlingReviewTests`,
 //!   `RawJpegFrameAndHeaderSourceGapTests` (the `TryReadJpegFrame_*` ones), `Tiff/JpegProbeAndDngChainTests`
@@ -13,10 +13,10 @@
 //!   and `adobe-rgb-exif.json` (61). The golden files carry their inputs; the bytes are rebuilt from `parts`.
 //!
 //! Documented skips (not ported here): `SelectPreview_NoJpegPreviewKind_FallsBackToTheFirstPreview` (the Rust
-//! `EmbeddedPreviewKind` has one variant, contract deviation (c)); the three `Corpus_*` tests (contract Open question 1);
-//! `RawDecoder_ReadInfoOnRafWithSofPastSixtyFourKiB_ReturnsTheJpegDimensions` (W5-12).
+//! `EmbeddedPreviewKind` has one variant); the three `Corpus_*` tests;
+//! `RawDecoder_ReadInfoOnRafWithSofPastSixtyFourKiB_ReturnsTheJpegDimensions`.
 //!
-//! Rust-only tests (no C# twin, contract "New Rust tests") are marked as such.
+//! Rust-only tests (no C# twin) are marked as such.
 
 use std::io;
 
@@ -309,7 +309,7 @@ impl RawHeaderSource for TestSource {
     }
 }
 
-/// Every read returns fewer bytes than asked for (a test double violating the trait; contract Rust-only test, deviation (b)).
+/// Every read returns fewer bytes than asked for (a test double violating the trait).
 struct ShortReadSource {
     data: Vec<u8>,
 }
@@ -750,7 +750,7 @@ fn try_read_jpeg_frame_exif_in_an_app2_segment_is_not_used_for_the_colour_space(
 
 #[test]
 fn walk_jpeg_header_reports_the_colour_space_of_a_walk_that_found_no_frame() {
-    // Rust-only (contract "New Rust tests"): an APP1 with R03 before a lossless SOF3 gives no frame but AdobeRgb.
+    // Rust-only: an APP1 with R03 before a lossless SOF3 gives no frame but AdobeRgb.
     let jpeg = as_lossless_jpeg(&jpeg_with_exif(&adobe_exif(true), 640, 480));
     let mut source = InMemoryRawHeaderSource::new(jpeg.clone());
 
@@ -762,7 +762,7 @@ fn walk_jpeg_header_reports_the_colour_space_of_a_walk_that_found_no_frame() {
 
 #[test]
 fn try_read_jpeg_frame_offset_i64_max_and_length_i64_min_read_nothing() {
-    // Rust-only (contract "New Rust tests"): `offset + length` must never overflow, and both are rejected before any read.
+    // Rust-only: `offset + length` must never overflow, and both are rejected before any read.
     let bytes = minimal_jpeg(640, 480);
     let mut source = TestSource::memory(bytes.clone());
     assert!(
@@ -783,7 +783,7 @@ fn try_read_jpeg_frame_offset_i64_max_and_length_i64_min_read_nothing() {
 
 #[test]
 fn select_preview_resolved_returns_a_list_of_the_input_length_in_the_input_order() {
-    // Rust-only (contract "New Rust tests"): the resolved list mirrors the input slot by slot, and the caller's slice is untouched.
+    // Rust-only: the resolved list mirrors the input slot by slot, and the caller's slice is untouched.
     let jpeg = minimal_jpeg(320, 240);
     let previews = [
         EmbeddedPreview::new(
@@ -823,7 +823,7 @@ fn select_preview_resolved_returns_a_list_of_the_input_length_in_the_input_order
 
 #[test]
 fn walk_a_source_that_returns_fewer_bytes_than_requested_ends_the_walk_instead_of_panicking() {
-    // Rust-only (contract "New Rust tests", deviation (b)): C# would throw IndexOutOfRangeException here.
+    // Rust-only: C# would throw IndexOutOfRangeException here.
     let jpeg = cat(&[&SOI, &sof(0xC0, 640, 480)]);
     let mut source = ShortReadSource { data: jpeg.clone() };
 
@@ -2089,7 +2089,7 @@ fn golden_adobe_rgb_exif() {
 
 // ---------------------------------------------------------------------------------------------- fuzz
 
-/// Deterministic xorshift64 for the mutants (no `rand` crate; the same generator as W5-02b).
+/// Deterministic xorshift64 for the mutants (no `rand` crate).
 struct XorShift64(u64);
 
 impl XorShift64 {
@@ -2166,7 +2166,7 @@ fn fuzz_corpus(seed: &[u8], rng: &mut XorShift64) -> Vec<Vec<u8>> {
     corpus
 }
 
-/// The second fuzz seed: the minimal JPEG with an Exif APP1 and an ICC APP2 segment after SOI (the W5-02b seed).
+/// The second fuzz seed: the minimal JPEG with an Exif APP1 and an ICC APP2 segment after SOI.
 fn jpeg_with_exif_and_icc() -> Vec<u8> {
     let tail = minimal_jpeg(64, 48);
     let mut jpeg = SOI.to_vec();
@@ -2183,8 +2183,7 @@ fn jpeg_with_exif_and_icc() -> Vec<u8> {
 
 #[test]
 fn fuzz_preview_selector_never_panics() {
-    // C#: BinaryReaderFuzzTests.Fuzz_JpegMarkerWalkers_FailOnlyCleanly (the PreviewSelector half; the JpegMarkerProbe half is
-    // W5-02b). A panic is the failure (no catch_unwind).
+    // C#: BinaryReaderFuzzTests.Fuzz_JpegMarkerWalkers_FailOnlyCleanly (the PreviewSelector half). A panic is the failure (no catch_unwind).
     let seeds = [minimal_jpeg(64, 48), jpeg_with_exif_and_icc()];
     for (index, seed) in seeds.iter().enumerate() {
         let mut rng = XorShift64(4500 + u64::try_from(index).expect("seed index fits u64"));

@@ -1,5 +1,5 @@
-//! W9-R8 (FEAT-RENAME shell side): the native rename box, its routing through the secondary-window port and the dialog service, and the menu and settings deltas.
-//! C# baseline `7eaee2a2`. Contract: `contracts/W9-R8.md`. Pure tests run everywhere; `#[ignore = "native: ..."]` tests create test-owned windows on a desktop.
+//! The native rename box, its routing through the secondary-window port and the dialog service, and the menu and settings deltas.
+//! C# baseline `7eaee2a2`. Pure tests run everywhere; `#[ignore = "native: ..."]` tests create test-owned windows on a desktop.
 #[path = "common/dialogs_dialog_fixture.rs"]
 mod fixture;
 

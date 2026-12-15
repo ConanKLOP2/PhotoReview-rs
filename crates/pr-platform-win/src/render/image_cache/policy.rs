@@ -1,7 +1,7 @@
 //! Port of `PhotoReview.Shell.Rendering/GpuImageCache.cs` lines 1-300 (the class `GpuImageCache` and its private `Entry`), baseline
-//! `d92d6aae`. Unit W8-12f (pure, test kind F).
+//! `d92d6aae`.
 //!
-//! WP-15 (C-10): a GPU image cache keyed by `PixelBuffer::id()` (INV-1), LRU by bytes up to `budget_bytes`. The image of the latest
+//! a GPU image cache keyed by `PixelBuffer::id()` (INV-1), LRU by bytes up to `budget_bytes`. The image of the latest
 //! `get_or_upload` and the ids of the latest `retain` are never evicted, even over budget (a 24 MP current image is larger than the
 //! default budget and must still draw). `prefetch` creates empty textures and uploads them in stripes of about
 //! [`DEFAULT_STRIPE_BYTES`], one background job per stripe, so the UI thread is never blocked longer than one stripe. A lost device
@@ -9,8 +9,7 @@
 //!
 //! No `windows` type and no Direct2D call here: the backend ([`GpuImageBackend`]) and the stripe scheduler ([`StripeScheduler`]) are
 //! seams, so the whole policy runs on fakes (the C# tests use `FakeBackend` + `ManualDispatcher`).
-//! `pr_core::caching::lru::BoundedLruCache` is NOT used: it is thread-safe, evicts on insert and has no "protected" entries
-//! (D-W8B3S-3).
+//! `pr_core::caching::lru::BoundedLruCache` is NOT used: it is thread-safe, evicts on insert and has no "protected" entries.
 //!
 //! UI thread only (`Rc`, `RefCell`, no `Send`). The cache is shared as `Rc<BudgetedImageCache<B>>`.
 
@@ -74,7 +73,7 @@ pub trait CachedImage {
 /// mutability because the cache holds the backend by value and also subscribes a handler to it.
 ///
 /// RULE: `release` must never call back into the cache synchronously (the cache holds its state borrowed during it). `upload` and
-/// `upload_rows` run with the state borrow released (P-312), so they may read the cache or even change it; the cache re-checks its
+/// `upload_rows` run with the state borrow released, so they may read the cache or even change it; the cache re-checks its
 /// state afterwards. The device-recreated notification is raised by the surface inside `resize` /
 /// `end_draw_and_present`, never inside these methods.
 pub trait GpuImageBackend {
@@ -115,9 +114,9 @@ pub struct StripeToken {
     pub serial: u64,
 }
 
-/// C# `IUiDispatcher.Post(() => RunStripe(entry), UiPriority.Background)` as a seam (D-W8B3S-2). A
+/// C# `IUiDispatcher.Post(() => RunStripe(entry), UiPriority.Background)` as a seam. A
 /// `pr_core::abstractions::ui::UiAction` is `Send`, the cache is not, so the cache cannot hand a closure to the dispatcher. The
-/// implementation (host, W8-13d) posts a `Send` job at `UiPriority::Background` that, on the UI thread, calls
+/// implementation (host) posts a `Send` job at `UiPriority::Background` that, on the UI thread, calls
 /// `cache.run_stripe(token)` on the cache it can reach (the composition owner).
 pub trait StripeScheduler {
     /// Queue ONE background job for `token`. Must not run it synchronously.
@@ -175,7 +174,7 @@ struct Entry<I> {
     image: Rc<I>,
     /// LRU stamp: key of `State::order`; larger = more recently used (replaces the C# `LinkedListNode`).
     stamp: u64,
-    /// `PendingSource`: the buffer a prefetch still has to upload (an `Arc` clone, D-W8-12a-4). `None` once complete or removed.
+    /// `PendingSource`: the buffer a prefetch still has to upload (an `Arc` clone). `None` once complete or removed.
     pending_source: Option<Arc<PixelBuffer>>,
 }
 
@@ -194,7 +193,7 @@ struct State<I> {
     disposed: bool,
 }
 
-/// The budgeted LRU cache (C# `GpuImageCache`). Implements `pr_app::services::render::GpuImageCache` through the W8-12g adapter.
+/// The budgeted LRU cache (C# `GpuImageCache`). Implements `pr_app::services::render::GpuImageCache` through the adapter.
 pub struct BudgetedImageCache<B: GpuImageBackend> {
     backend: B,
     scheduler: Rc<dyn StripeScheduler>,
@@ -356,7 +355,7 @@ impl<B: GpuImageBackend> BudgetedImageCache<B> {
             }
         };
         if let Some((image, serial)) = cached {
-            // The state borrow is released around the backend call (P-312).
+            // The state borrow is released around the backend call.
             self.write_rows(&image, pixels, image.pixel_height())?;
             let mut state = self.state.borrow_mut();
             Self::finish_rows(&mut state, id, serial, &image);
@@ -366,7 +365,7 @@ impl<B: GpuImageBackend> BudgetedImageCache<B> {
             }
             return Ok(image);
         }
-        // New buffer: the upload runs with the state borrow released (P-312).
+        // New buffer: the upload runs with the state borrow released.
         let image = self.backend.upload(pixels, true)?;
         image.set_uploaded_rows(image.pixel_height());
         let mut state = self.state.borrow_mut();
@@ -411,7 +410,7 @@ impl<B: GpuImageBackend> BudgetedImageCache<B> {
                 return Ok(());
             }
         }
-        // The upload runs with the state borrow released (P-312).
+        // The upload runs with the state borrow released.
         let image = self.backend.upload(pixels, false)?;
         let token = {
             let mut state = self.state.borrow_mut();
@@ -516,7 +515,7 @@ impl<B: GpuImageBackend> BudgetedImageCache<B> {
             let end_row = image.uploaded_rows().saturating_add(rows_per_stripe);
             (source, image, end_row)
         };
-        // The state borrow is released around the backend call (P-312).
+        // The state borrow is released around the backend call.
         self.write_rows(&image, &source, end_row)?;
         let finished = {
             let mut state = self.state.borrow_mut();
@@ -542,7 +541,7 @@ impl<B: GpuImageBackend> BudgetedImageCache<B> {
         Ok(())
     }
 
-    /// C# `event UploadCompleted +=` (WP-21): raised on the UI thread, after the state borrow is released, once per finished prefetch.
+    /// C# `event UploadCompleted +=`: raised on the UI thread, after the state borrow is released, once per finished prefetch.
     /// Returns an id for [`unsubscribe_upload_completed`](Self::unsubscribe_upload_completed).
     pub fn subscribe_upload_completed(&self, handler: UploadCompletedHandler) -> u64 {
         let id = self.next_handler_id.get();
@@ -644,7 +643,7 @@ impl<B: GpuImageBackend> BudgetedImageCache<B> {
     }
 
     /// C# `UploadRows`, first half: writes the rows `[uploaded_rows, min(end_row, height))` and then advances `uploaded_rows`. Takes NO state
-    /// borrow: the backend may call back into the cache (P-312).
+    /// borrow: the backend may call back into the cache.
     fn write_rows(&self, image: &B::Image, pixels: &PixelBuffer, end_row: i32) -> Result<(), CacheError> {
         let start = image.uploaded_rows();
         let end = end_row.min(image.pixel_height());

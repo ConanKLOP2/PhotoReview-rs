@@ -7,7 +7,6 @@ use pr_platform_win::dialogs::settings::dialog::surface::{
 
 #[test]
 fn page_id_base_negative_and_wrapping_indices_preserve_contract() {
-    // frame.rs:98:5 replace page_id_base -> i32 with -1 (unfinished prior lane).
     // C# SettingsDialog.PageIdBase / ViewportId, unchecked Int32 arithmetic.
     for (index, base, viewport) in [
         (-2, -1000, 108),
@@ -24,7 +23,6 @@ fn page_id_base_negative_and_wrapping_indices_preserve_contract() {
 
 #[test]
 fn combo_drop_height_count_bounds_and_fallback_are_independent() {
-    // surface.rs:36,38: return 0/1/-1, <= -> ==/</>/!=/>=.
     // C# SettingsDialog.PageSurface.ComboDropHeight.
     for (count, expected) in [
         (i32::MIN, 25),
@@ -46,7 +44,6 @@ fn combo_drop_height_count_bounds_and_fallback_are_independent() {
 
 #[test]
 fn placement_change_preserves_coordinates_and_clamps_each_size() {
-    // surface.rs:54,55: return None/default rectangle; != -> ==.
     // C# SettingsDialog.PageSurface.Place cache and rectangle contract.
     let old = (7, -13, 31, 47);
     assert_eq!(placement_change(None, 7, -13, 31, 47), Some(old));
@@ -61,7 +58,6 @@ fn placement_change_preserves_coordinates_and_clamps_each_size() {
 
 #[test]
 fn static_text_kind_note_precedes_warning_and_normal_remains_distinct() {
-    // surface.rs:25: replace static_text_kind with Default::default().
     // C# SettingsDialog.StaticTextColor.
     assert_eq!(static_text_kind(false, false), StaticTextKind::Normal);
     assert_eq!(static_text_kind(false, true), StaticTextKind::Warning);
@@ -71,7 +67,6 @@ fn static_text_kind_note_precedes_warning_and_normal_remains_distinct() {
 
 #[test]
 fn is_web_url_requires_nonempty_http_authority_and_rejects_injection() {
-    // host.rs:61-68: return bool, ||/&& substitutions and length comparisons.
     // Rust-only URL hardening seam; no C# twin.
     for url in ["http://a", "https://b", " HTTPS://example.test/x ", "http://é"] {
         assert!(is_web_url(url), "{url:?}");

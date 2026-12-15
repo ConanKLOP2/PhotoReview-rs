@@ -1,4 +1,4 @@
-//! W9-E2 native message tests from ExternalEditorsUiTests (7eaee2a2).
+//! Native message tests from ExternalEditorsUiTests (7eaee2a2).
 #[path = "common/w9_e2_capture.rs"]
 mod capture;
 #[path = "common/dialogs_dialog_fixture.rs"]

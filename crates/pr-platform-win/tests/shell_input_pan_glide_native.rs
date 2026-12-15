@@ -1,9 +1,6 @@
-//! Native twins for the gap of `X-pointer-click-pan` (cl-misc): a REAL `MainWindow` (hidden shell window, WARP surface, real view model) driven with a mouse
-//! DRAG through real messages (`WM_LBUTTONDOWN`, `WM_MOUSEMOVE` with `MK_LBUTTON`, `WM_LBUTTONUP`) whose release STARTS a kinetic glide.
-//! `shell_input_e2e.rs` covers click-to-zoom, arrow impulses and the navigation stop; none of them drives a drag release. `SendMessage` does not describe the
-//! fake message through `GetMessageTime`, so the window gets a `ShellInputEnvironment` whose `message_time` is a test-owned clock (as the G-INPUT replay does);
-//! nothing sleeps. The window also gets a test-owned `FakeHostClock`: a glide frame only happens when the test ticks it, so the position after the release is
-//! a function of the fake frame times (lane `st-pointer-pan` adds the glide-after-release, double-click and lost-capture tests). Every test is `#[ignore = "native: needs desktop"]`; nothing is shown or activated.
+//! Native twins: a REAL `MainWindow` (hidden shell window, WARP surface, real view model) driven with a mouse DRAG through real messages whose release STARTS a kinetic glide.
+//! `SendMessage` does not stamp `GetMessageTime`, so the window gets a `ShellInputEnvironment` with a test-owned message clock and a test-owned `FakeHostClock`: a glide frame only happens when the test ticks it.
+//! Every test is `#[ignore = "native: needs desktop"]`; nothing is shown or activated.
 #![cfg(windows)]
 
 #[path = "../../pr-app/tests/file_action_fakes/mod.rs"]

@@ -1,11 +1,11 @@
-//! Port of `PhotoReview.Shell.Win32/Dialogs/Native/DialogTemplate.cs` (127 lines, baseline `d92d6aae`). Unit W8-18d. Contract: `contracts/W8-18d.md`.
+//! Port of `PhotoReview.Shell.Win32/Dialogs/Native/DialogTemplate.cs` (127 lines, baseline `d92d6aae`).
 //!
-//! WP-35 GD1: builds a `DLGTEMPLATE` (not the `Ex` form) in memory for `CreateDialogIndirectParam`: a header plus one `DLGITEMTEMPLATE` per control, each aligned
+//! Builds a `DLGTEMPLATE` (not the `Ex` form) in memory for `CreateDialogIndirectParam`: a header plus one `DLGITEMTEMPLATE` per control, each aligned
 //! to a DWORD. The template declares only class, id, text and style; every coordinate is 0 (the layout is computed at `WM_INITDIALOG`, it depends on DPI, font
 //! and string length). Pure: no OS call. The wrapper `win32::dialog_native::user32::create_dialog_indirect_param` copies the bytes into a 4-aligned buffer.
 //!
 //! Also here: the `DialogControlClass` enum and `DialogItem` of the same C# file, and `DIALOG_STYLE_CHILD`, which C# keeps in `DialogStyles` inside
-//! `ZoomPromptDialog.cs` (W8-18p re-exports it, D-W8B5-203).
+//! `ZoomPromptDialog.cs`.
 use std::fmt;
 
 use crate::win32::messages::{WS_CHILD, WS_VISIBLE};
@@ -16,7 +16,7 @@ pub const ATOM_MARKER: u16 = 0xFFFF;
 /// Size of the fixed header: style 4 + exStyle 4 + cdit 2 + 4 x short + menu 2 + class 2 = 22 (C# `HeaderBytes`).
 pub const HEADER_BYTES: usize = 4 + 4 + 2 + 8 + 2 + 2;
 
-/// `WS_CHILD | WS_VISIBLE` (C# `DialogStyles.Child`, declared in `ZoomPromptDialog.cs`; D-W8B5-203).
+/// `WS_CHILD | WS_VISIBLE` (C# `DialogStyles.Child`, declared in `ZoomPromptDialog.cs`).
 pub const DIALOG_STYLE_CHILD: u32 = WS_CHILD | WS_VISIBLE;
 
 /// The standard control classes of a dialog (the atoms of `DLGITEMTEMPLATE`) plus the three common-control classes (C# `DialogControlClass : ushort`).

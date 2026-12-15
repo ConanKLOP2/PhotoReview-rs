@@ -15,7 +15,7 @@ use std::sync::{
 
 #[test]
 fn dialog_services_fills_the_fourteen_fields_as_documented() {
-    // new: D-W8B6-153 maps each registered service into the secondary-dialog graph.
+    // new: the registry maps each registered service into the secondary-dialog graph.
     let (services, _root, _) = composition_fixture::shared_services();
     let dialog = dialog_services_of(&services);
     assert!(Arc::ptr_eq(
@@ -26,7 +26,7 @@ fn dialog_services_fills_the_fourteen_fields_as_documented() {
         dialog.localization.as_ref().unwrap(),
         &services.localization()
     ));
-    // W10-H3: the production graph now injects the manual update checker (it was None while the HTTP transport was unwired).
+    // The production graph injects the manual update checker.
     assert!(dialog.update_checker.is_some());
     assert!(dialog.decoder_factory.is_some());
     assert!(Arc::ptr_eq(dialog.journal.as_ref().unwrap(), &services.journal()));
@@ -106,7 +106,7 @@ fn graph_previews_are_lazy_until_the_early_decode_asks() {
 #[test]
 #[ignore = "native: creates a dispatcher and shell message loop on an isolated UI thread"]
 fn production_graph_defers_the_view_model_until_loaded_settings_are_available() {
-    // new: D-W8B6-160 closes the eager-view-model/cache-policy ordering regression.
+    // new: the eager-view-model/cache-policy ordering regression.
     use std::{rc::Rc, sync::mpsc, time::Duration};
     let (sent, received) = mpsc::channel();
     let worker = std::thread::spawn(move || {
@@ -164,7 +164,7 @@ fn production_graph_defers_the_view_model_until_loaded_settings_are_available() 
                 0,
                 "graph must not eagerly resolve the decoder"
             );
-            // P-490: replaced paths never reach the real C# config.
+            // Replaced paths never reach the real C# config.
             assert_eq!(graph.csharp_config, None);
             let mut settings = (*graph.settings_store.current()).clone();
             settings.image_cache_capacity_bytes = 8_i64 << 30;
@@ -190,7 +190,7 @@ fn production_graph_defers_the_view_model_until_loaded_settings_are_available() 
 #[test]
 #[ignore = "native: creates a dispatcher and shell message loop on an isolated UI thread"]
 fn dispose_graph_flushes_the_session_writer_while_another_arc_of_it_is_alive() {
-    // new: review ST-SHELL M5. C# `ServiceProvider.Dispose()` always disposes the session writer; in Rust other threads can hold the services, so the
+    // new: C# `ServiceProvider.Dispose()` always disposes the session writer; in Rust other threads can hold the services, so the
     // shutdown disposes the writer explicitly. `extra` plays that thread: the last-Arc `Drop` cannot run, only the explicit dispose can write the session.
     use std::{rc::Rc, sync::mpsc, time::Duration};
     let (sent, received) = mpsc::channel();

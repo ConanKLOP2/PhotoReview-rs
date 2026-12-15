@@ -94,7 +94,7 @@ fn direction_follows_last_move() {
     assert_eq!(pace.direction(), -1);
 }
 
-// C#: NavigationPaceTests.Jump_KeepsPreviousDirection (RV-I09)
+// C#: NavigationPaceTests.Jump_KeepsPreviousDirection
 #[test]
 fn jump_keeps_previous_direction() {
     let clock = FakeClock::new();

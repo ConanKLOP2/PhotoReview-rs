@@ -1,19 +1,6 @@
-//! Port of `PhotoReview.Imaging.TurboJpeg/Native/TurboJpegNative.cs` and `Native/SafeTurboJpegHandle.cs` (W5-13a).
-//!
-//! The libjpeg-turbo 3.x boundary: the `tj3*` entry points (resolved at run time from `turbojpeg.dll`, which is never
-//! linked at build time), the `TJINIT`/`TJPARAM`/`TJPF` values, the by-value `tjscalingfactor` struct and an owning
-//! instance handle (C# `SafeTurboJpegHandle`) that releases through `tj3Destroy` exactly once.
-//!
-//! Loading follows the C# `[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]` rule: the
-//! DLL is only ever loaded by absolute path from the application folder (`current_exe()`'s directory), never through
-//! the default search order (working directory, `PATH`), so a planted `turbojpeg.dll` is not picked up. A missing or
-//! incompatible DLL is an error value (`NativeError::DllNotFound` / `BadImageFormat`), never a panic, so the
-//! availability probe (W5-13b) reports "unavailable" exactly like the C# probe.
-//!
-//! Safety design (see contract W5-13a, "Semantics" 6..9): every `tj3*` call goes through a method of
-//! [`TurboJpegHandle`] that refuses closed or invalid handles, and [`TurboJpegHandle::decompress8`] re-parses the header
-//! of the very slice it is given and checks the destination length before the native call writes into it. This is the
-//! only file of the crate with `unsafe`; every block has a `// SAFETY:` comment.
+//! Port of `PhotoReview.Imaging.TurboJpeg/Native/TurboJpegNative.cs` and `Native/SafeTurboJpegHandle.cs`: the libjpeg-turbo 3.x boundary (`tj3*` entry points resolved at run time from `turbojpeg.dll`, never linked, plus an owning handle that releases through `tj3Destroy` exactly once).
+//! The DLL is only loaded by absolute path from the application folder (C# `DefaultDllImportSearchPaths(AssemblyDirectory)`), never through the default search order, so a planted `turbojpeg.dll` is not picked up; a missing or incompatible DLL is an error value, never a panic.
+//! This is the only file of the crate with `unsafe`; every block has a `// SAFETY:` comment. [`TurboJpegHandle::decompress8`] re-parses the header of the slice it is given and checks the destination length before the native call writes into it.
 
 use std::ffi::{CStr, c_char, c_int, c_uchar, c_void};
 use std::fmt;
@@ -34,7 +21,7 @@ pub const COMPRESSOR_INIT_FAILED_MESSAGE: &str = "Failed to initialize TurboJPEG
 /// .NET `ObjectDisposedException` message for a closed `SafeHandle` passed to a P/Invoke.
 pub const HANDLE_CLOSED_MESSAGE: &str = "Safe handle has been closed.";
 
-/// Rust-only guard message: a handle whose raw value is 0 or -1 is never passed to `tj3*` (DIVERGENCE, contract trap T6).
+/// Rust-only guard message: a handle whose raw value is 0 or -1 is never passed to `tj3*` (DIVERGENCE).
 pub const HANDLE_INVALID_MESSAGE: &str = "TurboJPEG handle is invalid.";
 
 /// C# `TjInit` (`TJINIT_*`).
@@ -185,7 +172,7 @@ pub enum NativeError {
     /// .NET `ObjectDisposedException`: a call on a closed handle ([`HANDLE_CLOSED_MESSAGE`]).
     Disposed { message: String },
     /// Rust-only precondition guards that keep the FFI sound (invalid raw handle, non-absolute DLL path, `pitch <= 0`,
-    /// destination buffer too small). Unreachable from the C#-shaped call sequences of W5-14b (contract trap T6/T7).
+    /// destination buffer too small). Unreachable from the C#-shaped call sequences.
     InvalidArgument { message: String },
 }
 
@@ -274,7 +261,7 @@ type Tj3Compress8 = unsafe extern "C" fn(
 type Tj3Free = unsafe extern "C" fn(buffer: *mut c_void);
 
 /// Every export this layer uses, resolved once at load. A missing export is `None` and surfaces as
-/// `EntryPointNotFound` only when it is first CALLED (C# P/Invoke binds lazily per entry point; contract trap T4).
+/// `EntryPointNotFound` only when it is first CALLED (C# P/Invoke binds lazily per entry point).
 #[derive(Clone, Copy, Default)]
 struct Symbols {
     init: Option<Tj3Init>,
@@ -292,7 +279,7 @@ struct Symbols {
 
 impl Symbols {
     /// Every export the decode path calls. A build missing one of them would load and pass `tj3Init`, then fail every decode
-    /// with `EntryPointNotFound` (FIX-FFI-HARDENING L2). The test-only `compress8`/`free` are not required.
+    /// with `EntryPointNotFound`. The test-only `compress8`/`free` are not required.
     fn has_decode_exports(&self) -> bool {
         self.init.is_some()
             && self.destroy.is_some()
@@ -315,7 +302,7 @@ mod win32 {
     pub(super) const LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR: u32 = 0x0000_0100;
     /// `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`: application dir + System32 + AddDllDirectory dirs; never cwd or `PATH`.
     pub(super) const LOAD_LIBRARY_SEARCH_DEFAULT_DIRS: u32 = 0x0000_1000;
-    /// The `LoadLibraryExW` flags (C# AssemblyDirectory): never 0, which would mean the default search order (T1).
+    /// The `LoadLibraryExW` flags (C# AssemblyDirectory): never 0, which would mean the default search order.
     pub(super) const LOAD_FLAGS: u32 = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS;
     /// `ERROR_FILE_NOT_FOUND`, `ERROR_PATH_NOT_FOUND`, `ERROR_MOD_NOT_FOUND`: map to `DllNotFound`.
     pub(super) const ERROR_FILE_NOT_FOUND: i32 = 2;
@@ -502,7 +489,7 @@ impl TurboJpegLibrary {
     }
 
     /// The process-wide library from [`default_library_path`], loaded on first use and cached in a `OnceLock`
-    /// (success AND failure are cached: the C# probe result is cached too, and W5-14b only runs when it succeeded).
+    /// (success AND failure are cached: the C# probe result is cached too, and only runs when it succeeded).
     pub fn shared() -> Result<Arc<TurboJpegLibrary>, NativeError> {
         SHARED
             .get_or_init(|| match default_library_path() {
@@ -685,7 +672,7 @@ impl TurboJpegHandle {
         if self.closed {
             return Ok(());
         }
-        // Closed BEFORE the release runs: a failing or panicking seam can never lead to a second destroy (trap T5).
+        // Closed BEFORE the release runs: a failing or panicking seam can never lead to a second destroy.
         self.closed = true;
         if !self.owns || self.is_invalid() {
             return Ok(());
@@ -713,7 +700,7 @@ impl TurboJpegHandle {
             });
         }
         if self.is_invalid() {
-            // DIVERGENCE (trap T6): C# would marshal 0/-1 into the native call; Rust refuses before any load.
+            // DIVERGENCE: C# would marshal 0/-1 into the native call; Rust refuses before any load.
             return Err(invalid_argument(HANDLE_INVALID_MESSAGE.to_owned()));
         }
         Ok(())
@@ -857,7 +844,7 @@ impl TurboJpegHandle {
             )));
         };
         if width <= 0 || height <= 0 {
-            // Trap T11: a tables-only stream leaves the dimensions at -1; refuse instead of decoding blind.
+            // a tables-only stream leaves the dimensions at -1; refuse instead of decoding blind.
             return Err(invalid_argument(format!(
                 "TurboJPEG image dimensions are invalid: {width}x{height}."
             )));
@@ -1033,9 +1020,9 @@ mod tests {
         repo.join("native").join("x64").join(DLL_NAME)
     }
 
-    // Trap T1: 0 would mean the default search order (working directory, PATH); the exact flags are the C#
+    // 0 would mean the default search order (working directory, PATH); the exact flags are the C#
     // AssemblyDirectory equivalent.
-    // FIX-FFI-HARDENING L2: pure; no DLL.
+    // pure; no DLL.
     #[test]
     fn decode_exports_are_all_required() {
         assert!(!Symbols::default().has_decode_exports());

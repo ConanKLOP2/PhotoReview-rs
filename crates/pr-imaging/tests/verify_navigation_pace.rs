@@ -1,4 +1,4 @@
-//! Adversarial verification tests for W4-06a.
+//! Adversarial verification tests for the navigation pace.
 use pr_imaging::navigation_pace::NavigationPace;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};

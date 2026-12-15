@@ -1,4 +1,4 @@
-//! Review fixes L4 and L8 of `ST-SHELL-REVIEW-2026-10-31`. New tests, no C# twin.
+//! Regression tests for two shell fixes. New tests, no C# twin.
 #![cfg(windows)]
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -20,7 +20,7 @@ fn failed() -> Result<Arc<dyn ImageDecoderFactory>, RegistryError> {
 
 #[test]
 fn decoder_factory_error_is_logged_and_answered_with_an_unavailable_factory() {
-    // review L4: used to log and then panic on the UI thread inside the Settings dialog loop.
+    // Used to log and then panic on the UI thread inside the Settings dialog loop.
     let log = RecordingLog::new();
     let factory = factory_or_unavailable(failed(), &log);
     assert!(log.contains(LogLevel::Error, "The decoder factory could not be created"));
@@ -45,7 +45,7 @@ fn shipped_languages_dir_uses_the_exe_directory() {
 
 #[test]
 fn shipped_languages_dir_falls_back_to_argv0_with_a_warning_when_current_exe_fails() {
-    // review L8: used to become the relative `Languages` (cwd dependent).
+    // Used to become the relative `Languages` (cwd dependent).
     let log = RecordingLog::new();
     let error = std::io::Error::other("no exe");
     let dir = shipped_languages_dir(Err(error), Some(OsString::from(r"D:\tools\PhotoReviewRs.exe")), &log);

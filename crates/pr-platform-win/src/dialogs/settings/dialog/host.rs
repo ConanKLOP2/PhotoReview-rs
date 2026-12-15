@@ -1,9 +1,8 @@
 //! Rust only (no C# twin): the adapter that makes the Settings window a [`SettingsPageHost`]. In C# `SettingsPageContext` holds the `SettingsDialog` itself; here the context
-//! holds a [`PageHost`] that holds a `Weak<SettingsContent>` (D-W8B5-901), so the pages (owned by the content) and the content never form an `Rc` cycle. Unit W8-19k.
-//! Contract: `contracts/W8-19k.md`.
+//! holds a [`PageHost`] that holds a `Weak<SettingsContent>`, so the pages (owned by the content) and the content never form an `Rc` cycle.
 //!
 //! After the window closed (`upgrade()` fails, or `with_native` answers `None`) every read answers the neutral value of the DETACHED context (`""`, `false`, `0`, `-1`, empty,
-//! `None`; D-W8B5-705) and every write does nothing, so a late callback of a page never panics. Every method is ONE delegation to the method of `SettingsContent` named in its doc.
+//! `None`) and every write does nothing, so a late callback of a page never panics. Every method is ONE delegation to the method of `SettingsContent` named in its doc.
 //!
 //! `unsafe` here: [`default_open_url`] (`ShellExecuteExW`).
 

@@ -1,5 +1,5 @@
-//! Q5 (D-10): Settings Export and Import inside the REAL modal loop (real window, real command routing), with the Shell file picker faked.
-//! C# `SettingsDialog.ExportSettings` / `ImportSettings` / `ImportSettingsFrom` (lines 856 to 905). The real `IFileDialog` itself needs a person (see the Q5 report).
+//! Settings Export and Import inside the REAL modal loop (real window, real command routing), with the Shell file picker faked.
+//! C# `SettingsDialog.ExportSettings` / `ImportSettings` / `ImportSettingsFrom` (lines 856 to 905). The real `IFileDialog` itself needs a person.
 #[path = "common/dialogs_dialog_fixture.rs"]
 mod desktop;
 #[path = "common/settings_dialog_fixture.rs"]

@@ -677,7 +677,7 @@ impl Drop for TestOwnedFile {
 
 #[test]
 fn with_log_routes_production_refusals_to_the_supplied_log() {
-    // ST-COM-RECYCLE T5: `WindowsRecycleBin::new` used NullLog, so "Recycle refused" never reached the app log. This
+    // `WindowsRecycleBin::new` used NullLog, so "Recycle refused" never reached the app log. This
     // uses the production adapters but only read-only queries (drive type, file length) and a path that does not exist:
     // the size read fails before any Shell call, so nothing is recycled, deleted or restored.
     let path = std::env::temp_dir().join(format!("pr-recycle-with-log-{}-missing.jpg", std::process::id()));
@@ -720,7 +720,7 @@ fn bin_with_shell_outcome(
 }
 
 #[test]
-// ST-COM-RECYCLE C2 (no C# twin: C# trusts the Shell). Only a positive "moved" report with a vanished source is Ok.
+// No C# twin (C# trusts the Shell). Only a positive "moved" report with a vanished source is Ok.
 fn send_to_recycle_bin_succeeds_only_for_moved_to_recycle_bin_with_source_gone() {
     let (bin, log) = bin_with_shell_outcome(ShellRecycleOutcome::MovedToRecycleBin, false);
     bin.send_to_recycle_bin(Path::new(PHOTO)).unwrap();
@@ -728,7 +728,7 @@ fn send_to_recycle_bin_succeeds_only_for_moved_to_recycle_bin_with_source_gone()
 }
 
 #[test]
-// ST-COM-RECYCLE C2: the Shell says moved but the source is still there -> error, as before.
+// the Shell says moved but the source is still there -> error, as before.
 fn send_to_recycle_bin_moved_but_source_still_present_is_an_error() {
     let (bin, _) = bin_with_shell_outcome(ShellRecycleOutcome::MovedToRecycleBin, true);
     let error = bin.send_to_recycle_bin(Path::new(PHOTO)).unwrap_err();
@@ -736,7 +736,7 @@ fn send_to_recycle_bin_moved_but_source_still_present_is_an_error() {
 }
 
 #[test]
-// ST-COM-RECYCLE C2: a permanent delete is an error that says so (journal must not record Recycle), and is logged.
+// a permanent delete is an error that says so (journal must not record Recycle), and is logged.
 fn send_to_recycle_bin_deleted_permanently_is_a_distinct_fail_closed_error() {
     let (bin, log) = bin_with_shell_outcome(ShellRecycleOutcome::DeletedPermanently, false);
     let error = bin.send_to_recycle_bin(Path::new(PHOTO)).unwrap_err();
@@ -750,7 +750,7 @@ fn send_to_recycle_bin_deleted_permanently_is_a_distinct_fail_closed_error() {
 }
 
 #[test]
-// ST-COM-RECYCLE C2: even if the (fake) source still exists, a permanent-delete report stays the permanent-delete error.
+// even if the (fake) source still exists, a permanent-delete report stays the permanent-delete error.
 fn send_to_recycle_bin_deleted_permanently_wins_over_the_exists_check() {
     let (bin, _) = bin_with_shell_outcome(ShellRecycleOutcome::DeletedPermanently, true);
     let error = bin.send_to_recycle_bin(Path::new(PHOTO)).unwrap_err();
@@ -758,7 +758,7 @@ fn send_to_recycle_bin_deleted_permanently_wins_over_the_exists_check() {
 }
 
 #[test]
-// ST-COM-RECYCLE C2: no per-item report and the file is gone -> unconfirmed error (never Ok).
+// no per-item report and the file is gone -> unconfirmed error (never Ok).
 fn send_to_recycle_bin_unknown_with_source_gone_is_unconfirmed_error() {
     let (bin, log) = bin_with_shell_outcome(ShellRecycleOutcome::Unknown, false);
     let error = bin.send_to_recycle_bin(Path::new(PHOTO)).unwrap_err();
@@ -767,7 +767,7 @@ fn send_to_recycle_bin_unknown_with_source_gone_is_unconfirmed_error() {
 }
 
 #[test]
-// ST-COM-RECYCLE C2: no per-item report and the file is still there -> nothing was lost, "left in place".
+// no per-item report and the file is still there -> nothing was lost, "left in place".
 fn send_to_recycle_bin_unknown_with_source_present_reports_left_in_place() {
     let (bin, _) = bin_with_shell_outcome(ShellRecycleOutcome::Unknown, true);
     let error = bin.send_to_recycle_bin(Path::new(PHOTO)).unwrap_err();
@@ -775,7 +775,7 @@ fn send_to_recycle_bin_unknown_with_source_present_reports_left_in_place() {
 }
 
 #[test]
-// ST-COM-RECYCLE C2 / L6: a failed HRESULT is reported with its value; a surviving source keeps the old message.
+// a failed HRESULT is reported with its value; a surviving source keeps the old message.
 fn send_to_recycle_bin_failed_hresult_is_an_error_carrying_the_code() {
     let hr = 0x8007_0005u32 as i32;
     let (bin, _) = bin_with_shell_outcome(ShellRecycleOutcome::Failed(hr), false);
@@ -788,7 +788,7 @@ fn send_to_recycle_bin_failed_hresult_is_an_error_carrying_the_code() {
 }
 
 #[test]
-// ST-COM-RECYCLE C2: a seam error is propagated unchanged.
+// a seam error is propagated unchanged.
 fn send_to_recycle_bin_propagates_a_shell_seam_error() {
     let bin = healthy_bin(
         Some(DriveType::Fixed),
@@ -810,7 +810,7 @@ fn long_path(total_units: usize) -> PathBuf {
 }
 
 #[test]
-// ST-COM-RECYCLE C2: a path over MAX_PATH-1 units is refused before the size read and the Shell call.
+// a path over MAX_PATH-1 units is refused before the size read and the Shell call.
 fn send_to_recycle_bin_refuses_a_path_longer_than_259_units_before_shell() {
     let size_reads = Arc::new(AtomicUsize::new(0));
     let shell_calls = Arc::new(AtomicUsize::new(0));
@@ -850,7 +850,7 @@ fn send_to_recycle_bin_refuses_a_path_longer_than_259_units_before_shell() {
 }
 
 #[test]
-// ST-COM-RECYCLE C2: boundary: exactly 259 units is still handed to the Shell seam.
+// boundary: exactly 259 units is still handed to the Shell seam.
 fn send_to_recycle_bin_accepts_a_path_of_exactly_259_units() {
     let shell_calls = Arc::new(AtomicUsize::new(0));
     let seen_shell = Arc::clone(&shell_calls);
@@ -872,7 +872,7 @@ fn send_to_recycle_bin_accepts_a_path_of_exactly_259_units() {
 }
 
 #[test]
-// ST-COM-RECYCLE C2: the limit counts UTF-16 units, not bytes or scalar values.
+// the limit counts UTF-16 units, not bytes or scalar values.
 fn send_to_recycle_bin_counts_utf16_units_for_the_length_limit() {
     // U+1F4F7 is 2 UTF-16 units: 130 of them plus the 10-unit prefix and ".jpg" = 274 > 259, but only 144 chars.
     let name = "\u{1F4F7}".repeat(130);
@@ -894,7 +894,7 @@ fn send_to_recycle_bin_counts_utf16_units_for_the_length_limit() {
 
 #[test]
 #[ignore = "attended: needs a human watching, sends a temp file to the real Recycle Bin"]
-// ST-COM-RECYCLE C2 native check (skeleton, never run by agents or CI). Creates its OWN temp file, sends it through the
+// Native check (skeleton, never run by agents or CI). Creates its OWN temp file, sends it through the
 // production Shell path and asserts the sink reported a recycle. Afterwards the human must restore or delete ONLY that
 // item (name `photoreview-rs-w6-02c-<pid>-<n>.tmp`) from the Recycle Bin by hand; this test never touches the bin.
 fn native_attended_recycle_of_own_temp_file_reports_moved_to_recycle_bin() {
@@ -906,7 +906,7 @@ fn native_attended_recycle_of_own_temp_file_reports_moved_to_recycle_bin() {
     assert!(!owned.path.exists());
 }
 
-/// Backend that answers `contains` only (P-331); `try_restore` must never be reached by a read-only question.
+/// Backend that answers `contains` only; `try_restore` must never be reached by a read-only question.
 struct ContainsBackend {
     answer: Result<bool, (io::ErrorKind, String)>,
     calls: Mutex<Vec<(PathBuf, u64, DateTimeUtc)>>,
@@ -945,7 +945,7 @@ fn bin_over(restore: Arc<dyn RecycleBinRestoreBackend>) -> recycle_bin::WindowsR
 }
 
 #[test]
-// P-331: the facade passes the recorded identity to the backend and returns its answer unchanged.
+// the facade passes the recorded identity to the backend and returns its answer unchanged.
 fn contains_recycled_item_delegates_to_the_backend_and_keeps_its_answer() {
     let stamp = DateTimeUtc::from_ticks(638_000_000_000_000_000).unwrap();
     for answer in [true, false] {
@@ -963,7 +963,7 @@ fn contains_recycled_item_delegates_to_the_backend_and_keeps_its_answer() {
 }
 
 #[test]
-// INV-5: a backend error (or a backend that cannot ask) is an error, never `Ok(false)`.
+// a backend error (or a backend that cannot ask) is an error, never `Ok(false)`.
 fn contains_recycled_item_reports_backend_errors_and_unsupported_backends() {
     let stamp = DateTimeUtc::from_ticks(638_000_000_000_000_000).unwrap();
     let failing = Arc::new(ContainsBackend {

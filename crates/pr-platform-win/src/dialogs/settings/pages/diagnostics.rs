@@ -1,5 +1,5 @@
 //! Port of `PhotoReview.Shell.Win32/Dialogs/SettingsUi/Pages/DiagnosticsSettingsPage.cs` (41 lines, baseline `d92d6aae`): the "Diagnostics" page (WPF
-//! `DiagnosticsPage`): the diagnostic-log switch and the "open the log location" button. Unit W8-19d. Contract: `contracts/W8-19d.md`.
+//! `DiagnosticsPage`): the diagnostic-log switch and the "open the log location" button.
 //!
 //! Property owned: `LoggingEnabled` (`SettingsFormState::logging_enabled`). Everything else (defaults, validation) is the presenter's.
 use pr_app::presenters::settings::SettingsPresenter;

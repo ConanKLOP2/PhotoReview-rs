@@ -1,12 +1,6 @@
 //! Port of `PhotoReview.App.Shared/Composition/ServiceFactories.cs` (C# baseline `d92d6aae`, 80 lines).
-//! Contract: `contracts/W8-09a.md`.
-//!
-//! Testable seams for four wirings of the service graph that no other test observes: the Recovery retry's live permanent-delete
-//! setting, the RAW decoder's LibRaw last-resort wiring, the WebP/HEIC decoder chain and the preload's source-bytes prefetch.
-//! `SharedServiceRegistration` (W8-09b) calls these. No DI container: plain functions with explicit arguments.
-//!
-//! C# overload pairs (public production overload + internal seam overload) become two functions each where a seam exists.
-//! Everything here is synchronous (D-W8-2): the prefetch closure BLOCKS on the worker thread that calls it.
+//! Testable seams for four wirings no other test observes: the Recovery retry's live permanent-delete setting, the RAW decoder's LibRaw last-resort wiring, the WebP/HEIC decoder chain and the preload's source-bytes prefetch.
+//! Synchronous: the prefetch closure BLOCKS on the worker thread that calls it. C# overload pairs become two functions where a seam exists.
 
 use std::io;
 use std::path::Path;
@@ -33,11 +27,8 @@ use pr_platform_win::wic::decoder::WicDirectDecoder;
 
 use super::decoders::{DecoderDeps, LibRawPreviewFallback, ProbeFn};
 
-/// C# `CreateRecoveryRetryService(journal, fileSystem, clock, recycleBin, settingsStore, fileActionGate = null)`.
-/// The retry re-reads `AppSettings::allow_permanent_delete_without_recycle_bin` from `settings_store.current()` on EVERY call
-/// (a setting changed after construction applies; Q-R8): the closure given to `with_allow_permanent_delete` captures the store,
-/// never a copy of the value. `file_action_gate` = the app's single `FileActionService` (INV-4 gate, RV-C08). `texts` = the UI
-/// sentences C# takes from `Tr` (production: the `pr_l10n` adapter, tests: `EnglishRecoveryRetryTexts`).
+/// C# `CreateRecoveryRetryService(journal, fileSystem, clock, recycleBin, settingsStore, fileActionGate = null)`. The retry re-reads `allow_permanent_delete_without_recycle_bin` from `settings_store.current()`
+/// on EVERY call: the closure given to `with_allow_permanent_delete` captures the store, never a copy of the value. `file_action_gate` = the app's single `FileActionService` (INV-4 gate).
 pub fn create_recovery_retry_service(
     journal: Arc<OperationJournal>,
     file_system: Arc<dyn FileSystem>,
@@ -49,7 +40,7 @@ pub fn create_recovery_retry_service(
 ) -> RecoveryRetryService {
     let service = RecoveryRetryService::new(journal, file_system, clock, texts)
         .with_recycle_bin(recycle_bin)
-        // Q-R8: read the live setting at every retry, never a copy taken now.
+        // Read the live setting at every retry, never a copy taken now.
         .with_allow_permanent_delete(Arc::new(move || {
             settings_store.current().allow_permanent_delete_without_recycle_bin
         }));
@@ -59,13 +50,8 @@ pub fn create_recovery_retry_service(
     }
 }
 
-/// The RAW wiring of C# `CreateRawDecoder` as plain data, so a test can inspect which seams were set (the C# test reads the
-/// private fields `_previewFallback` and `_noPreviewDecoder` by reflection; `RawDecoder` has no accessors, `RawDecoderOptions`
-/// has public fields). `libraw_probe` is called exactly ONCE. Available => `create_preview_fallback()` is called once and
-/// stored in `preview_fallback`, and `create_libraw_decoder()` is called once and stored in `no_preview_decoder` (a RAW with
-/// no embedded JPEG, e.g. a Leica M8 DNG, is then decoded by LibRaw instead of failing). Unavailable => NEITHER closure is
-/// called and both options stay `None`. `source_reader` and `source_bytes_cache` are always passed through; `registry` and
-/// `texts` stay `None` (defaults).
+/// The RAW wiring of C# `CreateRawDecoder` as plain data, so a test can inspect which seams were set. `libraw_probe` is called exactly ONCE. Available => `create_preview_fallback()` and
+/// `create_libraw_decoder()` are each called once and stored (a RAW with no embedded JPEG is then decoded by LibRaw instead of failing); unavailable => neither is called and both options stay `None`.
 pub fn raw_decoder_options(
     source_reader: Arc<dyn SourceReader>,
     source_bytes_cache: Option<Arc<SourceBytesCache>>,
@@ -73,7 +59,7 @@ pub fn raw_decoder_options(
     create_preview_fallback: &dyn Fn() -> Arc<dyn RawPreviewFallback>,
     create_libraw_decoder: &dyn Fn() -> Arc<dyn ImageDecoder>,
 ) -> RawDecoderOptions {
-    // T2: the probe runs exactly once; T1: the creators run only when it says available.
+    // The probe runs exactly once; the creators run only when it says available.
     let available = (libraw_probe)().available;
     let preview_fallback = available.then(create_preview_fallback);
     // Both or neither: a RAW with no embedded JPEG (Leica M8 DNG, some phone DNGs) is decoded by LibRaw instead of failing.
@@ -146,10 +132,8 @@ pub fn create_raw_decoder(
     )
 }
 
-/// C# `CreateWebpHeicDecoder(sourceReader, codec, wpfFallback, log, metrics)` (Q-FMT-WEBP-HEIC): the decoder chain every
-/// WebP/HEIC path takes whatever backend the user picked. `WicDirectDecoder::new(deps.codec, Some(deps.source_reader),
-/// deps.memory_info)` alone when `wpf_fallback` is `None` (Win32 host, NE-8), else
-/// `FallbackImageDecoder::new(wic, DecoderBackend::WicDirect, wpf_fallback, log or NullLog, metrics)`.
+/// C# `CreateWebpHeicDecoder(sourceReader, codec, wpfFallback, log, metrics)`: the decoder chain every WebP/HEIC path takes whatever backend the user picked: `WicDirectDecoder` alone when
+/// `wpf_fallback` is `None` (Win32 host), else `FallbackImageDecoder::new(wic, DecoderBackend::WicDirect, wpf_fallback, log or NullLog, metrics)`.
 pub fn create_webp_heic_decoder(
     deps: &DecoderDeps,
     wpf_fallback: Option<Arc<dyn ImageDecoder>>,
@@ -188,7 +172,7 @@ pub fn create_source_prefetch(
     codecs: Arc<dyn Fn() -> WicCodecSupport + Send + Sync>,
 ) -> PrefetchSourceBytesFn {
     Arc::new(move |path, cancel| {
-        // T6/T7: the refusal test comes first (INV-8: no read for a path no decode could use), then the cancel check.
+        // The refusal test comes first (INV-8: no read for a path no decode could use), then the cancel check.
         if WebpHeicRoutingDecoder::will_refuse(Some(path), &*is_webp_heic_enabled, &*codecs) {
             return Ok(());
         }
@@ -203,7 +187,7 @@ pub fn create_source_prefetch(
     })
 }
 
-/// T8: `SourceBytesError::Io` holds an `Arc<io::Error>` (not `Clone`), so rebuild an `io::Error` with the same kind and text.
+/// `SourceBytesError::Io` holds an `Arc<io::Error>` (not `Clone`), so rebuild an `io::Error` with the same kind and text.
 fn decode_error_of(error: &SourceBytesError) -> DecodeError {
     match error {
         SourceBytesError::Io(io_error) => DecodeError::Io(io::Error::new(io_error.kind(), io_error.to_string())),

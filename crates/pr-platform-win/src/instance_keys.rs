@@ -16,15 +16,11 @@ static CURRENT_USER_SID: OnceLock<String> = OnceLock::new();
 static CURRENT_SESSION_ID: OnceLock<u32> = OnceLock::new();
 
 /// Returns the process SID, read once and cached for the lifetime of the process.
-///
-/// This value is also consumed by W6-03b when deriving the paired pipe name.
 pub fn current_user_sid() -> &'static str {
     CURRENT_USER_SID.get_or_init(read_user_sid).as_str()
 }
 
 /// Returns the process session id, read once and cached for the lifetime of the process.
-///
-/// This value is also consumed by W6-03b when deriving the paired pipe name.
 pub fn current_session_id() -> u32 {
     *CURRENT_SESSION_ID.get_or_init(read_session_id)
 }
@@ -58,7 +54,7 @@ pub fn mutex_name_for(mode: InstanceMode, folder: Option<&str>, prefix: &str) ->
     Ok(format!("Local\\{prefix}{suffix}{hex}"))
 }
 
-/// R2-F-08 key: resolve to an absolute path, trim its ending separator, and uppercase invariantly.
+/// Key: resolve to an absolute path, trim its ending separator, and uppercase invariantly.
 ///
 /// Null, empty, and whitespace-only paths share the fixed C# canonical `PhotoReview` key. Invalid Windows path text falls back
 /// to its original uppercased spelling, so lock lookup itself does not reject the launch.

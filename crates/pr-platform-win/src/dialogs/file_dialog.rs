@@ -1,6 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Dialogs/NativeShellFileDialog.cs` (181 lines, baseline `d92d6aae`). Unit W8-18a. Contract: `contracts/W8-18a.md`.
+//! Port of `PhotoReview.Shell.Win32/Dialogs/NativeShellFileDialog.cs` (181 lines, baseline `d92d6aae`).
 //!
-//! WP-35 G1 seam: open-file and save-file dialogs (`IFileOpenDialog` / `IFileSaveDialog`), for Import/Export Settings and the JSON action list. Modal on the STA
+//! Open-file and save-file dialogs (`IFileOpenDialog` / `IFileSaveDialog`), for Import/Export Settings and the JSON action list. Modal on the STA
 //! UI thread of the owner window. Cancel is `Ok(None)`; a real failure is `Err(Hresult)` (the C# `COMException`).
 use std::ffi::c_void;
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;

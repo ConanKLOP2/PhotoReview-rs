@@ -1,9 +1,6 @@
-//! Tests of W8-13k: `ShellFullscreen`, `apply_title_bar`, the real `Win32WindowOps` / `Win32FullscreenNative` / `Win32MonitorLayout` and the window glue
-//! (`apply_fullscreen`, `WM_DISPLAYCHANGE`, `DpiChanged`). Ports of `ShellFullscreenTests` (3), `TitleBarTests` (6) and the window-level twins of
-//! `ShellWindowingTests` (baseline `d92d6aae`), plus the hand-written tests of `contracts/W8-13k.md`.
-//!
-//! The F tests (fakes, no window) always run. The N tests are `#[ignore = "native: needs desktop"]`: they use hidden (never shown, never activated) windows only;
-//! no test shows a window, F11 included. The tests that build a whole `MainWindow` also run the constructor of 13i/13j.
+//! Tests of `ShellFullscreen`, `apply_title_bar`, the real `Win32WindowOps` / `Win32FullscreenNative` / `Win32MonitorLayout` and the window glue
+//! (`apply_fullscreen`, `WM_DISPLAYCHANGE`, `DpiChanged`). Ports of `ShellFullscreenTests` (3), `TitleBarTests` (6) and the window-level twins of `ShellWindowingTests`.
+//! The F tests (fakes, no window) always run; the N tests are `#[ignore = "native: needs desktop"]` and use hidden windows only; no test shows a window, F11 included.
 #![cfg(windows)]
 
 #[path = "../../pr-app/tests/file_action_fakes/mod.rs"]
@@ -134,7 +131,7 @@ fn fullscreen_set_window_pos_flags_contain_each_required_bit() {
     assert_eq!(ops.ops()[3], Op::SetPos(WINDOW, 4 | 0x10 | 0x20));
 }
 
-// T2: a second enter must not overwrite the state from before the first one.
+// a second enter must not overwrite the state from before the first one.
 #[test]
 fn second_enter_does_not_overwrite_the_state_before_the_first() {
     let (ops, native, fullscreen) = baseline();
@@ -163,7 +160,7 @@ fn exit_when_not_fullscreen_is_a_no_op() {
     assert_eq!(ops.ops().len(), calls);
 }
 
-// F11 on a minimised window: the controller restores it first (T8), `show` is not called again.
+// F11 on a minimised window: the controller restores it first, `show` is not called again.
 #[test]
 fn enter_while_minimized_restores_first_and_counts_as_normal() {
     let mut fake = FakeOps::baseline();
@@ -232,7 +229,7 @@ fn refit_in_the_maximise_fallback_is_false() {
     assert!(native.calls().is_empty());
 }
 
-// D-W8B4M-10: `SetWindowPos` inside enter/exit re-enters through the window procedure; a nested refit must not panic and must do nothing.
+// `SetWindowPos` inside enter/exit re-enters through the window procedure; a nested refit must not panic and must do nothing.
 #[test]
 fn refit_during_enter_or_exit_is_a_no_op() {
     let ops = Rc::new(FakeOps::baseline());
@@ -523,7 +520,7 @@ fn real_shell_fullscreen_covers_the_monitor_and_exit_restores_the_exact_rect() {
     ui.dispose().expect("ui ends");
 }
 
-// ---- N: the window glue (a whole MainWindow: also runs the constructor of 13i/13j) -------------------------------------------------------------
+// ---- N: the window glue (a whole MainWindow) -------------------------------------------------------------
 
 thread_local! {
     /// The `FakeNative` of the test on this UI thread (`Rc` is not `Send`, so it lives here instead of crossing into the `run` closures).
@@ -703,7 +700,7 @@ fn display_change_in_f11_posts_one_render_priority_refit() {
     finish(ui);
 }
 
-// T7: the window closes between the post and the run: the job does nothing and does not panic.
+// the window closes between the post and the run: the job does nothing and does not panic.
 #[test]
 #[ignore = "native: needs desktop"]
 fn display_change_job_after_the_window_closed_does_nothing() {

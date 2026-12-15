@@ -1,11 +1,10 @@
-//! Port of `PhotoReview.Imaging/Decoding/ImageDecoderFactory.cs` (C# baseline d92d6aae, 99 lines). Contract:
-//! `contracts/W4-12a.md`.
+//! Port of `PhotoReview.Imaging/Decoding/ImageDecoderFactory.cs` (C# baseline d92d6aae).
 //!
 //! INV-12: a non-Wpf backend is wrapped in the WPF fallback; the `Wpf` slot is always served; an unregistered backend
 //! still decodes (warning + Wpf slot). Each backend's decoder is built ONCE (providers and decorator run once, even under
 //! 16 racing threads).
 //!
-//! The interface trait (`ImageDecoderFactory`) is W4-01c; the concrete C# class `ImageDecoderFactory` is
+//! The interface trait (`ImageDecoderFactory`) is a separate trait; the concrete C# class `ImageDecoderFactory` is
 //! [`DefaultImageDecoderFactory`] here (the trait took the unprefixed name).
 
 use std::collections::HashMap;

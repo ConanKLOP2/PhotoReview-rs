@@ -1,6 +1,5 @@
-//! Q7 (PARITY row `X-w9r11-rename-dialog-e2e`, gap "the E2E drives a fixture window, not the real `ShellStartup` process"): F2 on the REAL shell (`UiSmokeRun`, the production graph
-//! over a temp root and a temp-folder Recycle Bin), the real Win32 rename box over the real secondary-window port, the real file rename and the real view following it.
-//! Port target: C# `ShellRenameEndToEndTests.F2AndTheMenuItem_...` (the user steps), now through `ShellStartup::run` instead of a `main_window_fixture` window.
+//! F2 on the REAL shell (`UiSmokeRun`, production graph over a temp root and a temp-folder Recycle Bin): the real Win32 rename box, the real file rename and the view following it.
+//! Port target: C# `ShellRenameEndToEndTests.F2AndTheMenuItem_...`, now through `ShellStartup::run`.
 //!
 //! Native (`#[ignore = "native: needs desktop"]`). Every wait is bounded and signalled by the UI thread (no sleep). The name typed contains Vietnamese diacritics so the Unicode path
 //! (`SetDlgItemTextW` -> `EN_CHANGE` -> policy -> `File.Move`) is exercised end to end; real IME composition still needs a person.

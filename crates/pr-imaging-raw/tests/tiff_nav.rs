@@ -1,10 +1,10 @@
-//! Tests for W5-02a (`tiff_nav.rs`): `TiffHeaderNavigator` (C# baseline d92d6aae).
+//! Tests for `tiff_nav.rs`: `TiffHeaderNavigator` (C# baseline d92d6aae).
 //!
 //! Ported from `tests/PhotoReview.Imaging.Tests/Raw/Tiff/TiffHeaderNavigatorMutationGapTests.cs` (every row),
 //! the TIFF section of `Raw/Tiff/TiffReaderRegressionTests.cs`, `Raw/RawErrorHandlingReviewTests.cs` (2 rows),
 //! `Raw/Tiff/TiffPreviewHardeningTests.cs` (1), `Raw/Tiff/TiffSensorSizeTests.cs` (1), the navigator fuzz of
 //! `Robustness/BinaryReaderFuzzTests.cs` and the golden `tests/golden/tiff-navigator.json` (inputs in
-//! `tests/golden-inputs/tiff-navigator.json`). Shared byte builders: `pr_test_support::raw` (D48).
+//! `tests/golden-inputs/tiff-navigator.json`). Shared byte builders: `pr_test_support::raw`.
 //!
 //! The round-trip test only uses builders and `pr_imaging::tiff::try_read_header`.
 
@@ -342,7 +342,7 @@ fn is_range_in_file_boundaries() {
     }
 }
 
-// C#: Rust-only addition (contract): the i64 extremes must not overflow or panic.
+// Rust-only addition: the i64 extremes must not overflow or panic.
 #[test]
 fn is_range_in_file_handles_i64_extremes_without_overflow() {
     assert!(is_range_in_file(1, i64::MAX - 1, i64::MAX));
@@ -531,7 +531,7 @@ fn choose_active_sensor_size_prefers_crop_then_exif_then_raw() {
 // ---------------------------------------------------------------- reconcile_jpeg_size (mutation gap, C# twins)
 
 // C#: TiffHeaderNavigatorMutationGapTests.ReconcileJpegSize_OnlyOneDeclaredDimension_LeavesBothUntouched (rows (100, 0), (0, 100))
-// The C# walker is replaced by a fake `read_frame` that must NOT be called (note 12 of the contract).
+// The C# walker is replaced by a fake `read_frame` that must NOT be called.
 #[test]
 fn reconcile_jpeg_size_only_one_declared_dimension_leaves_both_untouched() {
     for (declared_w, declared_h) in [(100, 0), (0, 100)] {
@@ -576,7 +576,7 @@ fn reconcile_jpeg_size_both_declared_the_frame_header_wins() {
     assert_eq!((width, height), (640, 480));
 }
 
-// Rust-only (contract): a non-I/O header error from read_frame keeps the declared sizes and gives Ok(()).
+// Rust-only: a non-I/O header error from read_frame keeps the declared sizes and gives Ok(()).
 #[test]
 fn reconcile_jpeg_size_non_io_error_keeps_declared_size_and_succeeds() {
     let (mut width, mut height) = (100, 50);
@@ -589,7 +589,7 @@ fn reconcile_jpeg_size_non_io_error_keeps_declared_size_and_succeeds() {
     assert_eq!((width, height), (100, 50));
 }
 
-// Rust-only (contract): an I/O failure from read_frame is returned as Err.
+// Rust-only: an I/O failure from read_frame is returned as Err.
 #[test]
 fn reconcile_jpeg_size_io_error_is_returned() {
     let (mut width, mut height) = (100, 50);
@@ -601,7 +601,7 @@ fn reconcile_jpeg_size_io_error_is_returned() {
     assert!(result.is_err_and(|e| e.is_io_failure()));
 }
 
-// Rust-only (contract): Ok(None) from read_frame leaves both sizes untouched.
+// Rust-only: Ok(None) from read_frame leaves both sizes untouched.
 #[test]
 fn reconcile_jpeg_size_none_from_the_walker_leaves_both_untouched() {
     let (mut width, mut height) = (100, 50);
@@ -614,7 +614,7 @@ fn reconcile_jpeg_size_none_from_the_walker_leaves_both_untouched() {
     assert_eq!((width, height), (100, 50));
 }
 
-// Rust-only (contract): a width or height <= 0 never calls read_frame.
+// Rust-only: a width or height <= 0 never calls read_frame.
 #[test]
 fn reconcile_jpeg_size_non_positive_side_never_calls_read_frame() {
     for (declared_w, declared_h) in [(0, 50), (50, 0), (-1, 50)] {
@@ -820,9 +820,9 @@ fn try_read_single_strip_multiple_strips_is_rejected() {
     assert_eq!(strip, None);
 }
 
-// ---------------------------------------------------------------- Rust-only additions (contract)
+// ---------------------------------------------------------------- Rust-only additions
 
-// Rust-only (contract): read_tag_unsigned_array with max_items = i32::MAX and count = u32::MAX stays bounded by the source.
+// Rust-only: read_tag_unsigned_array with max_items = i32::MAX and count = u32::MAX stays bounded by the source.
 #[test]
 fn read_tag_unsigned_array_max_items_int32_max_with_count_uint32_max_is_bounded() {
     let data = TiffBytes::new(LE, 512).header(8).into_vec();
@@ -830,7 +830,7 @@ fn read_tag_unsigned_array_max_items_int32_max_with_count_uint32_max_is_bounded(
 
     let values = read_tag_unsigned_array(&mut src(data), &entry, LE, i32::MAX).expect("source read");
 
-    // DIVERGENCE: C# overflows int here and throws; the port never overflows (contract open question 4).
+    // DIVERGENCE: C# overflows int here and throws; the port never overflows (C# overflow is not reproduced).
     assert!(values.len() <= 128, "{} items from a 512-byte file", values.len());
 }
 
@@ -1309,7 +1309,7 @@ fn edit_mutants(base: &[u8], count: usize) -> Vec<Case> {
 }
 
 // C#: BinaryReaderFuzzTests.Fuzz_TiffHeaderNavigator_FailsOnlyCleanly (+ the walk-base family and the 2000 byte-edit
-// mutants of the contract). Each family yields more than 500 cases; both byte orders accept at least one mutant.
+// mutants). Each family yields more than 500 cases; both byte orders accept at least one mutant.
 #[test]
 fn fuzz_tiff_navigator_never_panics() {
     let mut accepted_per_order = [0usize; 2];
@@ -1339,7 +1339,7 @@ fn fuzz_tiff_navigator_never_panics() {
     );
 }
 
-// ---------------------------------------------------------------- builder round trip (D48, green by design)
+// ---------------------------------------------------------------- builder round trip
 
 // C#: RawContractsAndHeaderSourceTests.SyntheticRawBuilder_RoundTripsMinimalContainers
 #[test]

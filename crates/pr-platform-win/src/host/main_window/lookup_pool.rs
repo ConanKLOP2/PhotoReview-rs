@@ -1,11 +1,5 @@
-//! The small pool of named I/O lanes of the prefetch cache lookups (BACKLOG G14 L3, review `main-window-input-overlay-viewing.md` L3, R0003: lanes are fixed
-//! named threads, never one thread per request; owner decision P-74 option C, 2026-11-03).
-//! `MainWindowPrefetchHost::start_lookup` used to spawn an OS thread per `navigated()` and a panic inside it was not caught; now every window submits a job
-//! here. A panicking job is caught, logged as an error and counted, so the lane survives and the next lookup still runs.
-//!
-//! Lane count: `min(max(cpus / 2, 1), 4)` with `cpus = std::thread::available_parallelism()` ([`lane_count_for`]). Lookups are short cache reads, so a few
-//! lanes are enough, and half the CPUs stay free for the decoders and the UI thread. Lookups of a rapid photo switch therefore run concurrently (up to
-//! the lane count) instead of one after another. The workers are started once, on the first lookup, so no later navigation pays a thread start.
+//! The small pool of named I/O lanes of the prefetch cache lookups: lanes are fixed named threads, never one thread per request.
+//! A panicking job is caught, logged as an error and counted, so the lane survives. Lane count: `min(max(cpus / 2, 1), 4)` ([`lane_count_for`]); the workers start once, on the first lookup.
 //! Not in C# (C# used the thread pool); the observable behaviour (a lookup result is posted to the UI thread at `Background` priority) is unchanged.
 
 use std::io;

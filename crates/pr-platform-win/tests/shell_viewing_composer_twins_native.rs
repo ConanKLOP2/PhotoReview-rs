@@ -1,7 +1,5 @@
-//! Offscreen WARP twins of the three `PresentationRenderingTests.cs` rows that `shell_viewing_composer_native.rs` did not carry (cl-misc, X-viewing-composer):
-//! `Orientation_RawBufferDrawsLikeApplyOrientation` (2, 3, 6, 8), `LargeImage_SplitIntoTiles_HasNoSeamAtFit` and
-//! `DeviceLostDuringACrossfade_ReuploadsBothImagesAndTheFadeContinues`. No window or desktop state is changed; every test is `#[ignore]` (run with
-//! `--include-ignored`). No sleeps: the frame clock is a fake.
+//! Offscreen WARP twins of the three `PresentationRenderingTests.cs` rows that `shell_viewing_composer_native.rs` did not carry: `Orientation_RawBufferDrawsLikeApplyOrientation`, `LargeImage_SplitIntoTiles_HasNoSeamAtFit`, `DeviceLostDuringACrossfade_ReuploadsBothImagesAndTheFadeContinues`.
+//! No desktop state is changed; every test is `#[ignore]`; no sleeps.
 #![cfg(windows)]
 
 #[path = "common/viewing_fakes.rs"]

@@ -1,22 +1,22 @@
 //! Port tests for `pr_imaging::fallback` (C# baseline d92d6aae, `PhotoReview.Imaging/Decoding/FallbackImageDecoder.cs`):
 //! the INV-12 whitelist (`IsFallbackable`), the `Decode` / `ReadInfo` fallback flow, backend relabelling, the warning
-//! text, the decoder-fallback metric and the source-bytes hand-over. Contract: `contracts/W4-12b.md`.
+//! text, the decoder-fallback metric and the source-bytes hand-over.
 //! Goldens: `tests/golden/fallback-is-fallbackable.json` and `tests/golden/fallback-decoder.json` (inputs in
-//! `tests/golden-inputs/`, oracle `tools/oracle-cs/Commands/W4-12b.cs`).
+//! `tests/golden-inputs/`).
 //!
-//! Documented skips (not ported here; owned by the units named):
+//! Documented skips (not ported here):
 //! - `FallbackBackendLabelTests.Constructor_NullDecoders_Throw`: an `Arc` cannot be null, so there is no Rust twin.
-//! - `FactoryTests.FactoryWrapsRegisteredBackendInFallbackDecoder`, `FactoryReturnsWpfDecoderDirectly`: W4-12a.
-//! - `DecoderBusyFallbackTests.DecoderBusyException_IsNotAFallbackableExceptionType_...`: W4-01c (`decoder_traits` test).
-//! - `DecoderAdmissionFallbackTests` (the two real `WicDirectDecoder` / `TurboJpegDecoder` admission tests): W4-11c / W5.
+//! - `FactoryTests.FactoryWrapsRegisteredBackendInFallbackDecoder`, `FactoryReturnsWpfDecoderDirectly`: see `factory.rs`.
+//! - `DecoderBusyFallbackTests.DecoderBusyException_IsNotAFallbackableExceptionType_...`: see the `decoder_traits` test.
+//! - `DecoderAdmissionFallbackTests` (the two real `WicDirectDecoder` / `TurboJpegDecoder` admission tests): need real decoders.
 //!   The scripted twin is ported below.
 //! - `DecoderContractRegressionTests.TurboSuccessReportsActualBackendAndOrientation`,
-//!   `WpfSuccessReportsOrientationMetadata`: real decoders, W5.
-//! - `FallbackSourceBytesTests.IccJpeg_FallbackDecodesFromBytesTurboJpegAlreadyRead`: real TurboJpeg, W5.
-//! - `DecoderExifTests.FallbackDecoderKeepsExif`: real WPF/WIC decode (W4-04b / W5). The exif part is asserted by the
+//!   `WpfSuccessReportsOrientationMetadata`: real decoders.
+//! - `FallbackSourceBytesTests.IccJpeg_FallbackDecodesFromBytesTurboJpegAlreadyRead`: real TurboJpeg.
+//! - `DecoderExifTests.FallbackDecoderKeepsExif`: real WPF/WIC decode. The exif part is asserted by the
 //!   scripted relabel tests (`exif()` is the inner image's object).
-//! - `Wp06WpfFreeExceptionMappingTests`: only the two `IsFallbackable` lines are ported here (the rest is W4-10).
-//! - `PreviewBackendIdentityTests`, `Robustness/*`, `Quality/*`: real decoders, W4-14 / W4-11c / W5.
+//! - `Wp06WpfFreeExceptionMappingTests`: only the two `IsFallbackable` lines are ported here (the rest is the cache-entry half).
+//! - `PreviewBackendIdentityTests`, `Robustness/*`, `Quality/*`: real decoders.
 
 use std::io;
 use std::path::PathBuf;
@@ -38,7 +38,7 @@ const COM_HRESULT: i32 = -2_003_292_336;
 
 /// Golden cases whose `bytes_len` disagrees with the C# source (`DecodeFailureSourceBytes.TryGet` hands the attached
 /// buffer over, so the fallback request must carry it). The committed golden says 0 for these two. Their hand-over is
-/// asserted through the attached length here until the goldens are regenerated; see the open report item.
+/// asserted through the attached length here until the goldens are regenerated.
 const GOLDEN_BYTES_LEN_CONTRADICTS_CSHARP: &[&str] = &[
     "source-bytes-handed-to-fallback-when-request-has-none",
     "fallback-request-keeps-box-orientation-and-source-orientation",
@@ -888,7 +888,7 @@ fn read_info_primary_fails_fallbackable_returns_the_fallback_info() {
 
 // C#: FallbackBackendLabelTests.Constructor_NullDecoders_Throw has NO twin: `Arc<dyn ImageDecoder>` cannot be null.
 
-// The fallback is a plain decoder: C# `FallbackImageDecoder` is not an `ICancellableImageDecoder` (contract open question 1).
+// The fallback is a plain decoder: C# `FallbackImageDecoder` is not an `ICancellableImageDecoder`.
 #[test]
 fn fallback_decoder_is_not_cancellable_like_the_csharp_wrapper() {
     let h = harness(
@@ -900,7 +900,7 @@ fn fallback_decoder_is_not_cancellable_like_the_csharp_wrapper() {
     assert!(h.decoder.as_cancellable().is_none());
 }
 
-// FactoryTests (the decoder-level half; the factory itself is W4-12a).
+// FactoryTests (the decoder-level half).
 
 // C#: FactoryTests.PrimarySucceedsReturnsPrimaryBackend
 #[test]
@@ -1053,7 +1053,7 @@ fn decode_corrupt_image_invalid_data_still_falls_back() {
 }
 
 // Scripted twin of the two C# `Decode_*OutputAdmissionRefusal_PropagatesWithoutUsingTheFallback` tests (the real
-// `EnsureOutputFits` / TurboJpeg versions are W4-11c / W5).
+// `EnsureOutputFits` / TurboJpeg versions need real decoders).
 #[test]
 fn decode_memory_admission_refusal_propagates_without_fallback_or_metric() {
     let primary = always_fail(|| make_error("MemoryAdmission", "too large for the available memory", 0));
@@ -1132,7 +1132,7 @@ fn non_fallbackable_failures_are_not_retried() {
     }
 }
 
-// DecodingHelpersMutationTests: FallbackDecoder identity and logging (lines 400-485).
+// DecodingHelpersMutationTests: FallbackDecoder identity and logging.
 
 // C#: DecodingHelpersMutationTests.FallbackDecoder_FallbackImageAlreadyOnTheFallbackBackend_IsReturnedAsIs
 #[test]
@@ -1198,7 +1198,7 @@ fn fallback_decoder_warns_through_the_injected_log_when_it_falls_back() {
     assert_eq!(h.log.entries().len(), 1, "no other log entry");
 }
 
-// Wp06WpfFreeExceptionMappingTests: the two `IsFallbackable` lines only (the cache-entry half is W4-10).
+// Wp06WpfFreeExceptionMappingTests: the two `IsFallbackable` lines only.
 
 // C#: Wp06WpfFreeExceptionMappingTests.FormatException_IsFallbackable_AndACacheEntryFailure (IsFallbackable part)
 #[test]
@@ -1267,7 +1267,7 @@ fn non_fallbackable_types_propagate() {
 }
 
 // FallbackSourceBytesTests (`fallbackable_failure_bytes_are_handed_to_the_fallback` is the scripted twin of the C#
-// `IccJpeg_FallbackDecodesFromBytesTurboJpegAlreadyRead`; the real TurboJpeg part is W5).
+// `IccJpeg_FallbackDecodesFromBytesTurboJpegAlreadyRead`).
 
 // C#: FallbackSourceBytesTests.CallerBytes_ReachFallbackUnchanged
 #[test]
@@ -1373,7 +1373,7 @@ fn source_bytes_are_not_used_for_non_fallbackable_failures() {
     assert_eq!(fallback.decode_calls(), 0);
 }
 
-// Relabel forwarding of boolean properties with BOTH values (kills "always true" wrapper mutants).
+// Relabel forwarding of boolean properties with BOTH values.
 
 /// Image whose `downscaled` / `is_degraded_fallback` are configurable, so a wrapper that hard-codes `true` is caught.
 struct FlagImage {

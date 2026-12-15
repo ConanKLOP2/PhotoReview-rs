@@ -12,7 +12,7 @@ fn mouse_page_constructor_is_implemented() {
     let _ = MouseSettingsPage::new();
 }
 
-// UI review 2026-12-07 (Rust only): the zoom shortcut list names the keys as the menus do, not by the stored enum names.
+// Rust only: the zoom shortcut list names the keys as the menus do, not by the stored enum names.
 #[test]
 fn zoom_shortcut_summary_shows_the_names_printed_on_the_keys() {
     let host = settings_page_fixture::PageHost::new();

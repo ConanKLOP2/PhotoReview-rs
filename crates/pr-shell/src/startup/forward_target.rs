@@ -1,8 +1,5 @@
-//! Port of the `IForwardedOpenTarget` implementation of `ShellMainWindow` (C# members `IsClosingOrClosed`, `IsMinimized`, `Restore`, `Activate`, `OpenPathAsync`; baseline `d92d6aae`, the window
-//! side of `Startup/ForwardedOpenHandler.cs`, D-W8B4X-23). Unit W8-17e. Contract: `contracts/W8-17e.md`.
-//!
-//! `ForwardedOpenTarget` is `pr_app::startup::forwarded_open` (W8-17a), `MainWindow` is `pr_platform_win::host::main_window` (13g..13k): neither is local to `pr-shell`, so the impl is on this
-//! newtype (orphan rule, D-W8B6-28). It holds a `Weak` of the window SLOT, so the handler (which `ForwardedOpenRouter` keeps) never keeps the window alive.
+//! Port of the `IForwardedOpenTarget` implementation of `ShellMainWindow` (C# members `IsClosingOrClosed`, `IsMinimized`, `Restore`, `Activate`, `OpenPathAsync`; baseline `d92d6aae`, the window side of `Startup/ForwardedOpenHandler.cs`).
+//! `ForwardedOpenTarget` and `MainWindow` are not local to `pr-shell`, so the impl is on this newtype (orphan rule). It holds a `Weak` of the window SLOT, so the handler (which `ForwardedOpenRouter` keeps) never keeps the window alive.
 
 use std::cell::RefCell;
 use std::error::Error;
@@ -47,7 +44,7 @@ impl ForwardedOpenTarget for MainWindowForwardTarget {
             .ok_or_else(window_gone)
     }
 
-    /// `window.restore()` (SC_RESTORE: back to the state before minimising, R7-5); no window: `Err(WindowGone)`.
+    /// `window.restore()` (SC_RESTORE: back to the state before minimising); no window: `Err(WindowGone)`.
     fn restore(&self) -> Result<(), WindowGone> {
         let window = self.window().ok_or_else(window_gone)?;
         window.restore();

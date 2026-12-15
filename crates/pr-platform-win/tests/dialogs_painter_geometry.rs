@@ -1,4 +1,4 @@
-//! Unit W8-18l, pure part (contract `contracts/W8-18l.md`): the classification, the predicates, the message table, the scale and colour helpers and the
+//! Pure part of the painter geometry: the classification, the predicates, the message table, the scale and colour helpers and the
 //! custom-draw decision of `painter::geometry`, compared with the oracle golden `painter-kinds` (C# `NativeDialogChromePainter`) and with hand-written rows.
 //! No window is created here; the native twins are in `dialogs_painter_attach.rs`.
 
@@ -98,7 +98,7 @@ fn golden_painter_kinds_matches_csharp() {
                 if bool_of(case, "found") {
                     assert_eq!(i64::from(color(key)), i64_of(case, "value"), "{name}");
                 } else {
-                    // The C# throws KeyNotFoundException; Rust answers the magenta (D-W8B5-405).
+                    // The C# throws KeyNotFoundException; Rust answers the magenta.
                     assert_eq!(color(key), MISSING_COLOR, "{name}");
                 }
             }
@@ -129,7 +129,7 @@ fn golden_painter_kinds_matches_csharp() {
             "constants" => {
                 assert_eq!(CONTROL_SUBCLASS_ID as i64, i64_of(case, "control_subclass_id"));
                 assert_eq!(DIALOG_SUBCLASS_ID as i64, i64_of(case, "dialog_subclass_id"));
-                // The Rust prefix is `PhotoReviewRs.` instead of `PhotoReview.` (D-W8B5-206).
+                // The Rust prefix is `PhotoReviewRs.` instead of `PhotoReview.`.
                 assert_eq!(
                     CONTROL_PROP.replacen("PhotoReviewRs.", "PhotoReview.", 1),
                     str_of(case, "control_prop")
@@ -396,7 +396,7 @@ fn message_table_matches_the_c_switch() {
 
 #[test]
 fn message_table_named_rows() {
-    // The consequences listed in the contract.
+    // The consequences of the table.
     assert_eq!(
         control_message_action(K::PushButton, WM_ERASEBKGND, 0),
         A::EraseBackgroundHandled

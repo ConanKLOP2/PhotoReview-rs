@@ -2,8 +2,7 @@
 //! chrome needs (`WM_PAINT`/`WM_NCPAINT` of buttons, check boxes, progress bars, trackbars and edit borders): `BeginPaint`/`EndPaint`, `TrackMouseEvent`, a memory DC
 //! and `BitBlt` for flicker-free drawing, `Ellipse`/`Polyline`, and the window-property calls that mark a control as attached.
 //!
-//! Unit W8-11d (plan: `win32::dialog_native`; D-W8B3-5 keeps this class in its own file because C# keeps it in its own class). The C# comment "window property
-//! instead of `GetWindowSubclass`: the test host loads comctl32 v5" is why the attached flag is a window property; the Rust port keeps that.
+//! The attached flag is a window property (not `GetWindowSubclass`) because the test host loads comctl32 v5, as in C#.
 
 use core::ffi::c_void;
 

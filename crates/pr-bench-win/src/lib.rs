@@ -1,11 +1,6 @@
-//! The Windows [`EngineHost`] of the benchmark CLI.
-//!
-//! C# counterpart: the composition done by `tools/PhotoReview.Benchmark.Cli/Program.cs` (WIC Direct decoder over
-//! `WpfBitmapSourceCodec`, `WindowsMemoryProbe`, `WindowsRecycleBin.Instance` behind `BenchmarkRecycleBin`, `FileLog.Default`).
-//!
-//! `pr-bench` cannot name these types (`pr-platform-win -> pr-app -> pr-bench`, D-W8B1-1), so the host lives in this leaf crate,
-//! which nothing depends on. The real Recycle Bin is opt-in exactly as in C# (`PHOTOREVIEW_RS_BENCH_REAL_RECYCLE_BIN=1`): the
-//! factory below is only invoked then. No `unsafe` here.
+//! The Windows [`EngineHost`] of the benchmark CLI. C# counterpart: the composition in `tools/PhotoReview.Benchmark.Cli/Program.cs`.
+//! `pr-bench` cannot name these types (`pr-platform-win -> pr-app -> pr-bench`), so the host lives in this leaf crate. The real
+//! Recycle Bin is opt-in as in C# (`PHOTOREVIEW_RS_BENCH_REAL_RECYCLE_BIN=1`). No `unsafe` here.
 
 use std::error::Error;
 use std::sync::Arc;

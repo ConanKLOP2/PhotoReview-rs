@@ -1,11 +1,5 @@
-//! Port of `PhotoReview.Shell.Win32/Input/ViewportImageSurface.cs` (87 lines, baseline `d92d6aae`). Unit W8-14c. Contract: `contracts/W8-14c.md`.
-//!
-//! WP-22: `IImageSurface` + `IFitSurface` of the viewport controller (W8-16h). A thin forwarder plus `Capture()`, the snapshot the Fit loop compares
-//! between two passes (T89). The WPF `WpfImageSurface` (135 lines) is retired.
-//!
-//! The viewport controller is taken as the trait [`ViewportControllerApi`] (its members are the C# `ViewportController` members this adapter
-//! forwards); W8-16h implements it for its controller, tests implement it with a fake (D-W8B4I-6). The surface never holds a `ViewerHandle` borrow
-//! across a call into the controller: `capture` borrows the viewer immutably for the duration of reading five numbers.
+//! Port of `PhotoReview.Shell.Win32/Input/ViewportImageSurface.cs`: `IImageSurface` + `IFitSurface` of the viewport controller, a thin forwarder plus `Capture()`.
+//! The controller is taken as the trait [`ViewportControllerApi`] so tests use a fake. The surface never holds a `ViewerHandle` borrow across a call into the controller.
 use std::fmt;
 use std::rc::Rc;
 
@@ -56,7 +50,7 @@ pub trait ViewportControllerApi {
     fn source_size(&self) -> Option<SizeD>;
     /// C# `CaptureMouse()` (window `capture_pointer`).
     fn capture_mouse(&self);
-    /// C# `ReleaseMouseCapture()`: releases only when the window holds the capture. It may send `WM_CAPTURECHANGED` synchronously (D-W8B4I-4).
+    /// C# `ReleaseMouseCapture()`: releases only when the window holds the capture. It may send `WM_CAPTURECHANGED` synchronously.
     fn release_mouse_capture(&self);
     /// C# `SetPanCursor(panning)`.
     fn set_pan_cursor(&self, panning: bool);
@@ -156,7 +150,7 @@ impl ImageSurface for ViewportImageSurface {
     fn set_pan_cursor(&mut self, panning: bool) {
         self.viewport.set_pan_cursor(panning);
     }
-    /// D-W8B4I-5: the router is captured at hook time and called after the controller's own handler, once per frame.
+    /// the router is captured at hook time and called after the controller's own handler, once per frame.
     fn hook_render_frame(&mut self, mut handler: RenderFrameHandler) -> RenderHookId {
         let router = self.router.clone();
         self.viewport.hook_render_frame(Box::new(move |ticks| {
@@ -193,7 +187,7 @@ impl FitSurface for ViewportImageSurface {
     fn update_fit_size(&mut self) {
         self.viewport.update_fit_size();
     }
-    /// C# `Capture()` (T1): the viewer is borrowed immutably for the four reads only and released before the controller is read.
+    /// C# `Capture()`: the viewer is borrowed immutably for the four reads only and released before the controller is read.
     fn capture(&self) -> ViewportSnapshot {
         let layout = self.viewport.layout();
         let (zoom, stretch, max_image_width, max_image_height) = {
@@ -233,7 +227,7 @@ impl InputSurface for ViewportImageSurface {
     }
 }
 
-/// Plain forwarders (D-W8B4I-6, D-W8B4X-2): the real controller is the production [`ViewportControllerApi`].
+/// Plain forwarders: the real controller is the production [`ViewportControllerApi`].
 impl ViewportControllerApi for ViewportController {
     fn layout(&self) -> ViewportLayout {
         ViewportController::layout(self)

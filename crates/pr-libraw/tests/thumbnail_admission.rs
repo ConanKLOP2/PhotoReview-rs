@@ -1,4 +1,4 @@
-//! SECURITY-REVIEW-2026-12-03 media-3 (Rust-only hardening): the embedded thumbnail passes a memory admission before
+//! Rust-only hardening: the embedded thumbnail passes a memory admission before
 //! `unpack_thumb` allocates it. Fakes only (no `libraw.dll`).
 
 mod support;

@@ -1,5 +1,5 @@
-//! Tests of W8-13a: `host::frame_clock::{base, timer}` and `host::error`. Port of the 12 timer-clock tests of
-//! `tests/PhotoReview.Shell.Tests/Hosting/FrameClockTests.cs` (baseline `d92d6aae`) with a fake timestamp function and a fixed display clock.
+//! Tests of `host::frame_clock::{base, timer}` and `host::error`. Port of the 12 timer-clock tests of
+//! `tests/PhotoReview.Shell.Tests/Hosting/FrameClockTests.cs` with a fake timestamp function and a fixed display clock.
 //! The waitable-timer handle is real but nobody waits on it, except the one `#[ignore]`d test.
 #![cfg(windows)]
 
@@ -290,7 +290,7 @@ fn timer_clock_with_display_timing_frame_after_an_idle_gap_is_immediate_again_bu
 }
 
 // C#: FrameClockTests.FrameClock_UsedOffItsUiThread_Throws
-// The Rust clock is `!Send`: a call from another thread does not compile (D-W8B3H-4, T10). Compile-time proof:
+// The Rust clock is `!Send`: a call from another thread does not compile. Compile-time proof:
 trait AmbiguousIfSend<A> {
     fn some_item() {}
 }
@@ -399,7 +399,6 @@ fn rendering_time_ms_matches_the_formula() {
     assert!((rendering_time_ms(i64::MAX, 0, 1_000_000_000) - i64::MAX as f64 / 1_000_000.0).abs() < 1e6);
 }
 
-// new
 #[test]
 fn qpc_frequency_is_positive() {
     assert!(qpc_frequency() > 0);
@@ -415,14 +414,13 @@ fn qpc_frequency_is_positive() {
     assert!(first > 1 && next > first);
 }
 
-// new
 #[test]
 fn early_tolerance_is_a_five_hundredth_of_a_second() {
     assert_eq!(early_tolerance(), qpc_frequency() / 500);
     assert!(early_tolerance() > 0);
 }
 
-// new: ArmTimer arithmetic (T1)
+// new: ArmTimer arithmetic
 #[test]
 fn relative_due_100ns_table() {
     assert_eq!(relative_due_100ns(500, 500, 10_000_000), -1); // "now" still fires
@@ -547,7 +545,6 @@ fn compute_next_due_table() {
 
 // ---- new: clock behaviour ----
 
-// new: T4
 #[test]
 fn snapshot_semantics_unsubscribed_later_handler_still_runs_this_tick() {
     let time = FakeTime::new(0);
@@ -573,7 +570,6 @@ fn snapshot_semantics_unsubscribed_later_handler_still_runs_this_tick() {
     assert_eq!(*log.borrow(), vec!["a", "c"]); // but not from the next tick on
 }
 
-// new: T4
 #[test]
 fn handler_added_during_a_tick_is_called_from_the_next_tick() {
     let time = FakeTime::new(0);
@@ -597,7 +593,6 @@ fn handler_added_during_a_tick_is_called_from_the_next_tick() {
     assert_eq!(*log.borrow(), vec!["first", "first", "late"]);
 }
 
-// new
 #[test]
 fn unsubscribe_inside_own_handler_and_unknown_id_is_a_noop() {
     let time = FakeTime::new(0);
@@ -621,7 +616,6 @@ fn unsubscribe_inside_own_handler_and_unknown_id_is_a_noop() {
     assert_eq!(calls.get(), 1);
 }
 
-// new
 #[test]
 fn ids_are_distinct_increasing_and_never_reused() {
     let time = FakeTime::new(0);
@@ -698,7 +692,6 @@ fn unsubscribed_handlers_are_dropped_not_kept_as_tombstones() {
     assert_eq!(Rc::strong_count(&witness), 1);
 }
 
-// new: T3
 #[test]
 fn a_panicking_handler_does_not_stop_the_clock_bookkeeping() {
     let time = FakeTime::new(1_000);
@@ -728,7 +721,7 @@ fn a_panicking_handler_does_not_stop_the_clock_bookkeeping() {
     assert_eq!(later_calls.get(), 1);
 }
 
-// new: the failing request inside a handler also keeps `requested` cleared before the handlers (T9)
+// new: the failing request inside a handler also keeps `requested` cleared before the handlers
 #[test]
 fn a_request_made_before_the_tick_is_cleared_by_the_tick() {
     let time = FakeTime::new(1_000);
@@ -739,7 +732,6 @@ fn a_request_made_before_the_tick_is_cleared_by_the_tick() {
     assert!(!clock.is_armed());
 }
 
-// new
 #[test]
 fn dispose_cancels_the_timer_and_zeroes_the_wait_handle() {
     let time = FakeTime::new(1_000);
@@ -823,7 +815,6 @@ fn disarm_cancels_the_timer() {
     assert!(!clock.is_armed());
 }
 
-// new
 #[test]
 fn constructor_rejects_non_positive_fixed_period() {
     for bad in [0, -1, i64::MIN] {
@@ -833,7 +824,6 @@ fn constructor_rejects_non_positive_fixed_period() {
     assert!(TimerFrameClock::with_seams(None, 0, None, Some(1)).is_ok());
 }
 
-// new
 #[test]
 fn create_uses_real_qpc_and_a_sixtieth_of_a_second() {
     let clock = TimerFrameClock::create(None, 0).unwrap();
@@ -842,7 +832,6 @@ fn create_uses_real_qpc_and_a_sixtieth_of_a_second() {
     assert_ne!(clock.wait_handle(), 0);
 }
 
-// new
 #[test]
 fn timer_clock_follows_the_display_period_when_known() {
     let time = FakeTime::new(0);
@@ -856,7 +845,6 @@ fn timer_clock_follows_the_display_period_when_known() {
     assert_eq!(clock.period(), 123_456);
 }
 
-// new
 #[test]
 fn host_error_display_texts() {
     let win32 = HostError::Win32 {
@@ -893,7 +881,6 @@ fn host_error_display_texts() {
     let _: &dyn std::error::Error = &range;
 }
 
-// new
 #[test]
 fn host_frame_clock_is_object_safe() {
     let time = FakeTime::new(10);
@@ -984,7 +971,6 @@ fn scripted(time: &FakeTime, timing: Option<DisplayTiming>) -> (FrameClockBase<S
     (clock, script)
 }
 
-// new
 #[test]
 fn tick_algorithm_calls_the_policy_in_c_sharp_order() {
     let time = FakeTime::new(100);
@@ -1027,7 +1013,6 @@ fn tick_algorithm_calls_the_policy_in_c_sharp_order() {
     assert!(ticks[0].rendering_time_ms > 0.0);
 }
 
-// new
 #[test]
 fn clock_env_debug_names_the_window() {
     let time = FakeTime::new(0);
@@ -1039,7 +1024,6 @@ fn clock_env_debug_names_the_window() {
     assert!(text.contains("ClockEnv") && text.contains("window: 5"), "{text}");
 }
 
-// new
 #[test]
 fn on_deadline_passes_signaled_false_and_none_means_no_tick() {
     let time = FakeTime::new(0);
@@ -1063,7 +1047,6 @@ fn on_deadline_passes_signaled_false_and_none_means_no_tick() {
     assert!(!script.borrow().log.iter().any(|line| line.starts_with("ticked"))); // not armed any more: no on_ticked
 }
 
-// new
 #[test]
 fn policy_errors_propagate_out_of_the_tick() {
     let time = FakeTime::new(0);
@@ -1082,7 +1065,6 @@ fn policy_errors_propagate_out_of_the_tick() {
     assert!(clock.is_armed());
 }
 
-// new: D-W8B3H-2
 #[test]
 fn arming_failure_is_an_error_from_try_and_a_panic_from_the_trait_methods() {
     let time = FakeTime::new(0);
@@ -1125,7 +1107,6 @@ fn on_armed_changed_is_called_only_when_the_state_changes() {
     assert_eq!(script.borrow().log.len(), 3);
 }
 
-// new
 #[test]
 fn deadline_and_ticks_until_deadline_follow_the_policy() {
     let time = FakeTime::new(1_000);
@@ -1149,7 +1130,6 @@ fn deadline_and_ticks_until_deadline_follow_the_policy() {
     assert!(script.borrow().disposed);
 }
 
-// new
 #[test]
 fn default_policy_members_are_no_ops() {
     struct Bare;

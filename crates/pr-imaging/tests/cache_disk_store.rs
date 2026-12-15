@@ -1,4 +1,4 @@
-//! Tests of W4-09 `cache::disk_store` (port of `PhotoReview.Imaging/Caching/DiskCacheStore.cs`, C# baseline
+//! Tests of `cache::disk_store` (port of `PhotoReview.Imaging/Caching/DiskCacheStore.cs`, C# baseline
 //! d92d6aae). Every test names the C# test it ports in a `// C#:` comment.
 //!
 //! Conventions: real temp folders ([`TempRoot`]) and real file times. Tests that lock a file (share none), set a
@@ -330,7 +330,7 @@ impl PlatformImageCodec for RejectingCodec {
     }
 }
 
-/// A PNG encoder that writes fixed bytes, so the final file's content is known (the real WIC encoder is W4-11e's).
+/// A PNG encoder that writes fixed bytes, so the final file's content is known.
 struct FixedEncoder {
     bytes: Vec<u8>,
 }
@@ -396,8 +396,7 @@ fn prune_directory_tolerates_missing_directory() {
 #[test]
 fn write_atomically_produces_only_the_final_file() {
     // C#: DiskCacheStoreTests.WriteAtomicallyAsyncProducesOnlyTheFinalFile
-    // The C# test decodes a real PNG; here a fake encoder writes fixed bytes and the pixel overload is used. The real
-    // WIC twin is W4-11e's.
+    // The C# test decodes a real PNG; here a fake encoder writes fixed bytes and the pixel overload is used.
     let root = TempRoot::new("disk-cache-store");
     let dir = dir_of(&root, "write-atomic");
     let cache_path = dir.join("out.png");
@@ -447,7 +446,7 @@ fn instance_schedule_prune_and_wait_for_prune_complete() {
 #[cfg(windows)]
 #[test]
 fn prune_pass_under_quota_skips_full_scan() {
-    // C#: DiskCacheStoreTests.PrunePassUnderQuotaSkipsFullScan (IMG-10)
+    // C#: DiskCacheStoreTests.PrunePassUnderQuotaSkipsFullScan
     let root = TempRoot::new("disk-cache-store");
     let dir = dir_of(&root, "incremental-under");
     write_file(&dir, "a.png", 100, mins(30));
@@ -474,7 +473,7 @@ fn prune_pass_under_quota_skips_full_scan() {
 #[cfg(windows)]
 #[test]
 fn noted_writes_over_quota_evict_oldest() {
-    // C#: DiskCacheStoreTests.NotedWritesOverQuotaEvictOldest (IMG-10)
+    // C#: DiskCacheStoreTests.NotedWritesOverQuotaEvictOldest
     let root = TempRoot::new("disk-cache-store");
     let dir = dir_of(&root, "incremental-over");
     let oldest = write_file(&dir, "oldest.png", 100, mins(30));
@@ -1104,7 +1103,7 @@ fn write_atomically_invalid_image_throws() {
 #[test]
 fn write_atomically_writes_a_decodable_png() {
     // C#: DiskCacheStoreMutationTests.WriteAtomicallyAsync_WritesADecodablePng
-    // The decode-back half (PngBitmapDecoder) is W4-11e's; here the fake encoder's bytes must be the file's content
+    // The decode-back half (PngBitmapDecoder) is native-only; here the fake encoder's bytes must be the file's content
     // and the only file left.
     let root = TempRoot::new("DiskCacheMut");
     let dir = dir_of(&root, "png");
@@ -1400,7 +1399,7 @@ fn note_accessed_clears_when_the_table_holds_exactly_the_cap() {
 
 #[test]
 fn empty_or_garbage_payload_is_entry_failure() {
-    // C#: WicCacheImageIoTests.EmptyOrGarbagePayload_IsEntryFailure (the WIC decode halves are W4-11e's; here the
+    // C#: WicCacheImageIoTests.EmptyOrGarbagePayload_IsEntryFailure (the WIC decode halves are native; here the
     // classification of the two failures it expects: InvalidDataException and a COM error)
     let empty = DecodeError::InvalidData {
         message: "empty payload".to_owned(),
@@ -1427,7 +1426,7 @@ fn is_out_of_memory_only_for_e_outofmemory() {
 #[test]
 fn format_exception_is_a_cache_entry_failure() {
     // C#: Wp06BridgeSplitTests.FormatException_IsFallbackable_AndACacheEntryFailure (the IsCacheEntryFailure lines only;
-    // the IsFallbackable lines are W4-12b's)
+    // the IsFallbackable lines are ported elsewhere)
     let format = DecodeError::Format {
         message: "bad entry".to_owned(),
     };
@@ -1435,7 +1434,7 @@ fn format_exception_is_a_cache_entry_failure() {
     assert!(pr_imaging::cache::disk_store::is_cache_entry_failure(&format));
 }
 
-/// Contract semantics note 1 (no C# test of its own: the C# constructor's `ArgumentException.ThrowIfNullOrWhiteSpace`).
+/// No C# test of its own; the C# constructor's `ArgumentException.ThrowIfNullOrWhiteSpace`.
 /// A blank directory or pattern is `Err` naming the parameter, checked directory first.
 #[test]
 fn new_rejects_blank_directory_and_pattern() {

@@ -4,10 +4,9 @@
 //! The two outputs must be BYTE-IDENTICAL to the C# files (golden-tested), so nothing here may use `serde_json`
 //! for output or a `{:?}`/`{}` float format: the JSON is written by a small hand-written writer that reproduces
 //! `System.Text.Json` with `WriteIndented = true` and the default encoder (CRLF newlines, two-space indent,
-//! `\u00XX`-style escapes for non-ASCII and HTML-sensitive characters, .NET number text). See the contract.
+//! `\u00XX`-style escapes for non-ASCII and HTML-sensitive characters, .NET number text).
 //!
-//! Unit W1-20. Contract: contracts/W1-20.md. Depends on `crate::analyze` (AnalysisResult), `crate::stats`
-//! (GroupSummary).
+//! Depends on `crate::analyze` (AnalysisResult), `crate::stats` (GroupSummary).
 
 use std::cmp::Ordering;
 use std::collections::HashMap;

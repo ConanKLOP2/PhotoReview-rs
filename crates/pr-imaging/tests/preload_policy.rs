@@ -8,9 +8,9 @@
 //!
 //! Documented skips and substitutions:
 //! - `PreloadSchedulerGapTests.DiagWorkerEnvironmentVariable_OverridesTheOption` reads the environment and builds a
-//!   scheduler: constructor concern, W4-15b.
+//!   scheduler: constructor concern.
 //! - The end-to-end `ViewerDecodeActive_*` start counts and `NoViewerDecode_StartsEveryWorker` count starts of a live
-//!   scheduler: W4-15b. Only the worker-limit rule itself is pinned here.
+//!   scheduler. Only the worker-limit rule itself is pinned here.
 //! - The golden `constants` section is checked inside the golden test, not in its own test.
 //! - JSON has no negative zero: golden case `f0/negative-zero` stores `0`; this test takes the sign from the case name.
 
@@ -490,7 +490,7 @@ fn viewer_decode_active_link_at_threshold_is_not_slow() {
     );
 }
 
-// Contract semantics 4 (unit rows, no golden section).
+// Unit rows, no golden section).
 #[test]
 fn worker_limit_follows_the_viewer_rules() {
     assert_eq!(
@@ -505,7 +505,7 @@ fn worker_limit_follows_the_viewer_rules() {
     assert_eq!(policy::worker_limit(16, 1, 0.0, 20), 16);
 }
 
-// ---- Rust-only rules (contract semantics 5, 8, 12 and the outcome helper) -------------------------------------------
+// ---- Rust-only rules (and the outcome helper) -------------------------------------------
 
 #[test]
 fn forget_unless_failed_keeps_only_failed_paths_queued() {
@@ -589,7 +589,7 @@ fn log_texts_without_a_golden_section_match_the_csharp_interpolations() {
     );
 }
 
-// ---- target seam (contract semantics 1 and 14; Rust-only) -----------------------------------------------------------
+// ---- target seam (Rust-only) -----------------------------------------------------------
 
 #[test]
 fn key_error_maps_io_path_failures_to_io_and_argument_errors_to_other() {

@@ -1,7 +1,7 @@
 //! Port of `RecoveryDialog.cs` lines 702-788 and 792-796: Retry (the Restore decision, INV-5 on screen). `RetryAsync`, `SetBusy`, `OnRowsChangedByPresenter`,
-//! `Alive`, the wait cursor. Unit W8-18v. Contract: `contracts/W8-18v.md`.
+//! `Alive`, the wait cursor.
 //!
-//! The C# `async Task RetryAsync()` is split in two UI-thread steps around ONE worker job (D-W8B5-602): [`retry`] (start: conditions, question, `begin_retry`,
+//! The C# `async Task RetryAsync()` is split in two UI-thread steps around ONE worker job: [`retry`] (start: conditions, question, `begin_retry`,
 //! worker launch) and [`on_retry_finished`] (the continuation, called by the pump). The file work is NEVER here: it runs in the `RetryFn` the caller gave to the
 //! presenter (`RecoveryRetryService`); this file only asks the user and reports.
 
@@ -80,7 +80,7 @@ pub fn is_busy(content: &RecoveryContent) -> bool {
     content.restore.busy.get()
 }
 
-/// P-XX (ui b3 #15): the cue of a refused close while a retry runs (X, Esc, Alt+F4 or Close). C# refused silently, so the user clicked again and may have
+/// The cue of a refused close while a retry runs (X, Esc, Alt+F4 or Close). C# refused silently, so the user clicked again and may have
 /// taken the dialog for frozen. Returns `true` when the close is refused; `beep` is called then and only then (the system sound in the dialog, a recorder in
 /// the test).
 pub fn feedback_if_close_refused(can_close: bool, beep: impl FnOnce()) -> bool {
@@ -90,7 +90,7 @@ pub fn feedback_if_close_refused(can_close: bool, beep: impl FnOnce()) -> bool {
     !can_close
 }
 
-/// C# `SetBusy(busy)` (lines 769-780), called AFTER the presenter call returned (never inside its callback, D-W8B5-603): `busy` flag; nothing more when the
+/// C# `SetBusy(busy)` (lines 769-780), called AFTER the presenter call returned (never inside its callback): `busy` flag; nothing more when the
 /// window is `0`; `actions::update_buttons`; `win32::api::set_cursor(load_system_cursor(cursor_id(busy)))` (an `Err` of the load is ignored, nothing to free) so the cursor changes at once, not at the next `WM_SETCURSOR`.
 pub fn apply_busy(content: &RecoveryContent, dialog: &NativeDialog, busy: bool) {
     content.restore.busy.set(busy);
@@ -277,7 +277,7 @@ mod tests {
 
     #[test]
     fn refused_close_while_a_retry_runs_gives_feedback_once() {
-        // New test (ui b3 #15, P-XX): C# refused the close silently.
+        // C# refused the close silently; the port beeps.
         let beeps = Cell::new(0);
         assert!(feedback_if_close_refused(false, || beeps.set(beeps.get() + 1)));
         assert_eq!(beeps.get(), 1);

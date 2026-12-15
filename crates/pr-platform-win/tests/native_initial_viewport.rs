@@ -77,7 +77,7 @@ fn check_default_size() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn probe_work_areas_are_not_empty_on_a_desktop() {
-    // New: the native implementation of the W8-04c MonitorProbe seam.
+    // New: the native implementation of the MonitorProbe seam.
     on_desktop(|| {
         let areas = Win32MonitorProbe.work_areas();
         assert!(!areas.is_empty());

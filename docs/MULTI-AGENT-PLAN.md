@@ -1,8 +1,6 @@
 # Plan port bằng nhiều agent (ưu tiên Haiku)
 
-> **Trạng thái: lịch sử và tham chiếu quy trình (viết 2026-10-14; bảng wave đã bị thay một phần).** Kiểm lại 2026-10-26 trên `origin/master` 8b93fbf.
-> Điều cần biết: bảng Wave 4 trong mục 3 bị WAVE-4-PLAN.md thay (P-20), khung Wave 8 bị [WAVE-8-PLAN.md](WAVE-8-PLAN.md) thay (P-38), mọi dòng Opus nay là Sonnet (P-34), và phân vai model ở mục 1 nay theo AGENTS.md mục "Codex lanes (optional, no routing rule)" (quy tắc Codex-first P-40, P-42 đã bị gỡ ở #692). Wave 1 đến 7 đã có PR port trên master (xem [PLAN.md](PLAN.md)). Mục 5 đến 7 và các mục bài học (10 đến 17) vẫn là tham chiếu quy trình. File hợp đồng là `contracts/W<wave>-<n>.md` (đọc `contracts/WU-xxx.md` trong các mẫu như vậy); pipeline Codex hiện tại được mô tả trong [RUNBOOK-AUTOPILOT.md](RUNBOOK-AUTOPILOT.md).
-> Văn bản bên dưới giữ nguyên như đã viết; đọc nó như lịch sử, không như trạng thái hiện tại.
+> **Trạng thái: lịch sử và tham chiếu quy trình (bảng wave đã bị thay một phần).** Khung Wave 8 bị [WAVE-8-PLAN.md](WAVE-8-PLAN.md) thay (P-38), mọi dòng Opus nay là Sonnet (P-34), phân vai model theo AGENTS.md mục "Codex lanes (optional, no routing rule)". Wave 1 đến 7 đã có PR port trên master (xem [PLAN.md](PLAN.md)). Mục 5 đến 7 và các mục bài học (10 đến 17) vẫn là tham chiếu quy trình. File hợp đồng là `contracts/W<wave>-<n>.md` (đọc `contracts/WU-xxx.md` trong các mẫu như vậy); pipeline Codex: [RUNBOOK-AUTOPILOT.md](RUNBOOK-AUTOPILOT.md).
 
 **Ngày:** 2026-10-14 · **Phạm vi:** Phase 1–6 trong [PLAN.md](PLAN.md) · **Spec:** C# baseline trong [SYNC-LEDGER.md](SYNC-LEDGER.md)
 
@@ -389,34 +387,27 @@ Sau mỗi lượt merge vào `integration/wave-N` và trước khi mở PR vào 
 
 ## 10. Bài học từ Wave 1 (2026-10-14)
 
-- **Số vòng:** 22 WU cần 1 vòng port + 4 vòng sửa (khoảng 9 triệu token). 10/22 pass ngay vòng 1; phần còn lại chủ yếu là lỗ hổng test do verifier tìm bằng mutation, không phải lỗi hành vi (hành vi thật chỉ có ở W1-10, W1-14, W1-18, W1-21).
-- **Thư mục build dùng chung giữa các worktree là lỗi nặng nhất:** agent thấy test panic ở dòng `todo!()` cũ, port đúng vẫn fail gate. Mỗi worktree một `CARGO_TARGET_DIR` (đã vào `wave.ps1`).
-- **Phụ thuộc chéo:** hợp đồng nói "chỉ gọi hàm của unit mình" nhưng test của W1-03/17/19/21 gọi hàm unit khác. Chạy wave theo thứ tự phụ thuộc, hoặc tích hợp từng đợt rồi rebase nhánh còn lại (đã làm).
-- **Verifier có harness .NET thật là thứ giá trị nhất:** nó tìm ra sai lệch mà không ai đọc code C# thấy được (junction, double BOM, ký tự bidi trong host, độ sâu JSON).
-- **Mutation-testing vô tận:** mỗi vòng verifier tìm mutant mới. Quy tắc dừng: mutant tương đương không tính; còn lại là lỗ hổng test hoặc khác biệt hành vi thì phải đóng; sau 3 vòng cho phép lead tự thêm test nhỏ.
-- **Nên sinh golden từ harness .NET khi hợp đồng nghi ngờ** (làm ở vòng 5 cho W1-21 và W1-10): hợp đồng viết tay có chỗ sai ("C# không đi theo junction").
-- **Haiku:** làm tốt unit thuần dữ liệu và parser nhỏ; fail ở nơi có nhiều nhánh biên (W1-14, W1-18) hoặc phụ thuộc quirks .NET. Hợp đồng nên đánh dấu "quirk .NET" để chuyển Sonnet ngay từ đầu.
+- **Thư mục build dùng chung giữa các worktree là lỗi nặng nhất:** mỗi worktree một `CARGO_TARGET_DIR` (đã vào `wave.ps1`).
+- **Phụ thuộc chéo:** chạy wave theo thứ tự phụ thuộc, hoặc tích hợp từng đợt rồi rebase nhánh còn lại.
+- **Verifier có harness .NET thật là thứ giá trị nhất:** nó tìm ra sai lệch không ai đọc code C# thấy (junction, double BOM, ký tự bidi, độ sâu JSON). Sinh golden từ harness .NET khi hợp đồng nghi ngờ.
+- **Mutation-testing vô tận:** mutant tương đương không tính; lỗ hổng test hoặc khác biệt hành vi phải đóng; sau 3 vòng lead được tự thêm test nhỏ.
+- **Haiku:** tốt với unit thuần dữ liệu và parser nhỏ; fail ở nhiều nhánh biên hoặc quirk .NET. Hợp đồng nên đánh dấu "quirk .NET" để chuyển Sonnet từ đầu.
 
 ## 11. Bài học từ Wave 2 (2026-10-14)
 
-- **Kết quả:** 21 WU (W2-00..W2-20), 3 đợt tích hợp, 21 nhánh đều merge. Verdict PASS chỉ có W2-15, W2-16; các unit còn lại FAIL do mutant sống hoặc khác biệt hành vi nhỏ và được merge kèm danh sách vấn đề mở (xem PR).
-- **Test của chính unit có thể sai:** `numeric_path_trailing_whitespace_rules` (W2-20) khẳng định `"3 "` không parse được, trong khi .NET `Enum.TryParse` chấp nhận khoảng trắng cuối. Code đúng, test sai; gate workspace đỏ cho tới khi sửa test. Verifier phải chạy test của porter trên harness .NET, không chỉ đọc.
-- **Test `#[ignore]` che lỗi:** 42 test io_physical bị ignore trong lần chạy workspace (cần W2-00 và chạy `--include-ignored`). Gate phải chạy thêm `--include-ignored` cho các unit native hoặc phụ thuộc.
-- **Lỗi lặp lại ở quirk đường dẫn Windows:** dấu cách/chấm cuối đoạn đường dẫn (W2-14, W2-17), tiền tố NT `\??`, root UNC (W2-00). Hợp đồng nên liệt kê các case này và golden phải có chúng.
-- **Mutant sống tập trung ở hằng số thời gian và nhánh cổng:** flush timer, dung lượng kênh, quy tắc năm nhuận, chặn 403 (W2-17, W2-18, W2-12, W2-13, W2-19). Cần test đúng giá trị biên của hằng số, không chỉ hành vi chung.
-- **Xung đột chỉ ở `docs/PARITY.md`:** mọi nhánh cùng sửa file này. Giữ cả hai phía là đủ; lead nên sở hữu file và porter chỉ báo dòng cần thêm.
-- **Thứ tự phụ thuộc:** W2-00 -> W2-01/W2-20 -> W2-02/03 vẫn đúng; W2-03 cần normalizer của W2-02 và W2-14 resolve cần W2-00 để test không ignored.
+- **Test của chính unit có thể sai:** `numeric_path_trailing_whitespace_rules` (W2-20) khẳng định `"3 "` không parse được, trong khi .NET `Enum.TryParse` chấp nhận. Verifier phải chạy test của porter trên harness .NET, không chỉ đọc.
+- **Test `#[ignore]` che lỗi:** gate phải chạy thêm `--include-ignored` cho các unit native hoặc phụ thuộc.
+- **Quirk đường dẫn Windows lặp lại:** dấu cách/chấm cuối đoạn, tiền tố NT `\??`, root UNC. Hợp đồng liệt kê các case này và golden phải có chúng.
+- **Mutant sống tập trung ở hằng số thời gian và nhánh cổng** (flush timer, dung lượng kênh, năm nhuận, chặn 403): test đúng giá trị biên của hằng số.
+- **Xung đột chỉ ở `docs/PARITY.md`:** giữ cả hai phía; lead sở hữu file, porter chỉ báo dòng cần thêm.
 
 ## 12. Bài học từ Wave 3 (2026-10-16)
 
-- **Kết quả:** 9 WU (W3-01..W3-09) merge trên `integration/wave-3` theo 4 đợt (i1: W3-02/07/08; i2: W3-01/03; i3: W3-04; i4: W3-05/06) cộng W3-09 (chỉ test). Verdict PASS: W3-03, W3-04, W3-06. FAIL: W3-01 (mutation chưa chạy, 228/231 mutant chưa kiểm) và W3-05 (verifier chưa chạy xong cargo-mutants, 0/195). Hai unit này ghi `Partial` trong PARITY.md.
-- **Seam do lead làm trước (P-11..P-15) cứu cả wave:** `AppendStream`, `try_get_file_stat`, `try_restore -> io::Result<bool>`, `FaultInjectionFileSystem`, fixture đồng bộ. Không unit nào phải tự bịa seam; nhưng W3-07 phải thu hẹp P-12 trên `PhysicalFileSystem` (file do lead sở hữu), nên seam cần có test golden vật lý ngay từ đầu.
-- **Phụ thuộc vòng giữa các unit:** W3-01 cần W3-03 (reconcile), W3-04 cần W3-05 (undo). Test đỏ chỉ xanh sau khi cả cặp merge; thứ tự tích hợp đúng là 02/07/08 -> 01/03 -> 04 -> 05/06 -> 09. Hợp đồng nên ghi rõ "test X đỏ cho đến khi unit Y merge" thay vì để porter tự phát hiện.
-- **Xung đột chỉ ở `docs/PARITY.md`** (lại như Wave 2): mọi merge đều giữ hàng Done mới, bỏ hàng Todo cũ. Lead nên sở hữu file này.
-- **Mutation gate là nút thắt:** `cargo-mutants` trên `undo.rs` chạy khoảng 3 giờ (198 mutant); verifier không kịp. Cần ngân sách thời gian cho verifier hoặc chạy mutation theo file, song song, ngay trong vòng port.
-- **Test `#[ignore]` vẫn nhiều:** journal 19, compaction 15, journal_reconcile 2, startup_recovery 6, 5 test INV-6 chờ D24; chưa chạy `--include-ignored` toàn bộ. Gate Wave 3 phải chạy thêm các binary native.
-- **Flake dưới tải:** `diagnostics_file_log::flush_drained_set_while_entry_queued_waits_until_written` (W2) rớt ở một lần chạy workspace đầy đủ, xanh khi chạy riêng; đã có bản sửa giới hạn 10 s (e689f26 trên nhánh fix/w4-flaky).
-- **Đồng bộ C# trôi:** `origin/master` của C# đi tiếp `d92d6aae` (trình sửa ngoài). Ghi vào SYNC-LEDGER và P-17; patch W2-S1 sau khi Wave 3 merge.
+- **Kết quả:** W3-03, W3-04, W3-06 PASS; W3-01 và W3-05 chưa chạy xong mutation, ghi `Partial` trong PARITY.md.
+- **Seam do lead làm trước (P-11..P-15) cứu cả wave** (`AppendStream`, `try_get_file_stat`, `try_restore -> io::Result<bool>`, `FaultInjectionFileSystem`, fixture đồng bộ): seam cần test golden vật lý ngay từ đầu.
+- **Phụ thuộc vòng giữa các unit** (W3-01 cần W3-03, W3-04 cần W3-05): hợp đồng ghi rõ "test X đỏ cho đến khi unit Y merge".
+- **Mutation gate là nút thắt:** `cargo-mutants` trên `undo.rs` chạy khoảng 3 giờ (198 mutant); cần ngân sách thời gian hoặc chạy mutation theo file, song song, trong vòng port.
+- **Test `#[ignore]` vẫn nhiều:** gate Wave 3 phải chạy thêm các binary native.
 
 ## 13. Granularity rule (P-18, 2026-10-15)
 
@@ -436,32 +427,27 @@ unit. A failed unit blocks only its dependents.
 
 ## 15. Lessons from Wave 4 (2026-10-16)
 
-- **Result:** 11 (imaging core) + 6 (cache/IO) + 5 (WIC) + 3 (service/preload) units merged on `integration/wave-4`; 11 units were first blocked and not merged (W4-01b, 02b, 03b, 04a, 04b, 06b, 10b, 12a, 14b, 14c, 14d); the finish round merged all of them together with 13 repair branches.
-- **Blocked units leave red tests:** merged tests depend on `todo!()` stubs of unmerged units (decode_types, exif_summary, exif_query, preload_backoff, service/disk). The workspace test gate cannot be green until the blocked units land; contracts must state "test red until unit Y merges", and the integration order should merge the foundation units (W4-01b, W4-04a/b, W4-06b) first.
-- **FAIL verdicts merged anyway:** several units merged with FAIL verdicts or unfinished mutation runs (W4-15a 8 of 194 mutants). Mutation budget remains the bottleneck (same as Wave 3).
-- **PARITY.md conflicts again:** every integrator resolved by hand and left duplicate or stale Todo rows. The lead should own this file, or rows should be generated from per-unit status files.
-- **Cross-unit visibility:** `pub(crate)` helper (`exif_query::as_integer`) used by another crate broke `pr-platform-win`; contracts must list cross-crate symbols as `pub` up front.
-- **Verifier hygiene:** one verifier deleted other units' `%TEMP%/cargo-mutants-*` dirs; verifiers must use a unique temp dir. W4-15a-verify worktree and target dirs still need manual cleanup.
-- **Merge messages:** conflicted merges lacked the Co-Authored-By trailer.
-- **Main lesson, blocked by tier stubs:** units of one tier (W4-14a/b/c/d, W4-10b, W4-02b) share `todo!()` stubs, so each unit's tests were red until its neighbours landed and several could only report Partial. Use P-28 graph scheduling: start a unit only when its direct dependencies are merged and run its gate against the merged tree.
-- **Native seams across crates:** pr-imaging tests that need pr-platform-win (WIC) cannot dev-depend on it (cycle), so about 30 native tests stay red on `todo!()`. Put native twins in pr-platform-win or a separate test crate from the contract stage.
-- **Shared temp dirs:** agents using a shared scratchpad `mtmp` or `%TEMP%\cargo-mutants-*` globs deleted each other's runs; every agent needs a unique TMP and must delete only its own.
+- **Blocked units leave red tests:** merged tests depend on `todo!()` stubs of unmerged units. Contracts must state "test red until unit Y merges"; merge the foundation units first.
+- **PARITY.md conflicts again:** the lead owns this file.
+- **Cross-unit visibility:** a `pub(crate)` helper used by another crate broke `pr-platform-win`; contracts list cross-crate symbols as `pub` up front.
+- **Main lesson:** units of one tier share `todo!()` stubs, so tests stay red until neighbours land. Use P-28 graph scheduling: start a unit only when its direct dependencies are merged and run its gate against the merged tree.
+- **Native seams across crates:** `pr-imaging` tests that need `pr-platform-win` (WIC) cannot dev-depend on it (cycle); put native twins in `pr-platform-win` or a separate test crate from the contract stage.
+- **Shared temp dirs:** every agent needs a unique TMP and deletes only its own (`%TEMP%\cargo-mutants-*` globs deleted other runs).
 
 ## 16. Lessons from Wave 5 (2026-10-17)
 
-- **Result:** 15 units merged with PASS or FAIL verdicts (W5-01ab, 02a, 02b, 10a, 10b, 11b, 12a, 13a, 13b, 14a, 15ab, 16a, 16b, 16c, 17); W5-02a/03/04..09/11a/11c/12b1/12b2/12c/14b were reported as blocked ("dependency not merged" or "red tests blocked") by the final reports even where git history shows an earlier merge. Reports and branch history disagree: the lead must reconcile them before writing PARITY.
-- **Graph scheduling helped but not enough:** dependency edges between reader units and the registry/decoder units were missed, so the RawDecoder chain (12b1, 12b2, 12c), registry and the NEF/ORF/DNG readers did not land. List cross-unit dependencies in the contract, not only tiers.
-- **Mutation tooling is flaky on shared state:** cargo-mutants runs died on `-j2` path errors or hung on a stale mutated test binary in a shared target dir; batch results were spurious (W5-17 M01/M04/M24 survived in the batch, killed on a clean rerun). Give each verifier its own target dir and TMP, and rerun survivors on a clean tree before reporting.
-- **A FAIL verdict can still merge:** W5-16c merged with 10 surviving mutants; the killing tests were left in a scratch file. The unit should not be Done until those tests are committed.
-- **Equivalent mutants dominate:** bound checks and `|` to `^` on disjoint bits make up most survivors; record them with a one-line reason so verifiers stop re-deriving them.
-- **Native tests skip:** the corpus (P-30) is not on this machine and `#[ignore = native]` tests need the pinned DLLs staged; parity for those is unproven.
-- **Process:** unique `CARGO_TARGET_DIR` per agent; remove it when the unit is done. A background job started with a trailing `&` is killed when the tool call ends; use `run_in_background`.
+- **Reports and branch history disagree:** the lead reconciles them before writing PARITY.
+- **List cross-unit dependencies in the contract, not only tiers** (the RawDecoder chain 12b1, 12b2, 12c and readers missed edges).
+- **Mutation tooling is flaky on shared state:** give each verifier its own target dir and TMP, and rerun survivors on a clean tree before reporting.
+- **A FAIL verdict can still merge** (W5-16c, 10 survivors, killing tests left in a scratch file): the unit is not Done until those tests are committed.
+- **Equivalent mutants dominate** (bound checks, `|` to `^` on disjoint bits): record them with a one-line reason.
+- **Native tests skip:** the corpus (P-30) and pinned DLLs are needed; parity for those is unproven until run.
+- **Process:** unique `CARGO_TARGET_DIR` per agent, removed when the unit is done. A background job started with a trailing `&` is killed when the tool call ends; use `run_in_background`.
 
 ## 17. Lessons from Wave 7 (2026-10-18)
 
-- **Result:** 8 units merged on `integration/wave-7` (W7-01a, 01b, 02a, 02b, 03a, 03b, 03c, 03d). W7-01a/01b/03a passed; W7-02a, 02b, 03b and 03d had FAIL verdicts and were merged anyway because they build; W7-03c was blocked with no verdict.
-- **Integration breakage:** W7-03b re-exported `models::BenchmarkProfile`, breaking a field-by-field stand-in in `pr-bench/tests/workload_runner.rs` (E0063); fixed in the integration branch. Tests must not rebuild shared types by hand.
-- **Verifier probes stay behind:** the W7-03b worktree kept an untracked verifier probe and could not be removed without `--force`; probes belong in a scratch dir outside the worktree.
-- **Fix branches not re-verified:** `wu/W7-02a` got a fix after the FAIL verdict and was not merged or re-verified; the lead must re-run verification after repair commits.
-- **Data-safety finding:** `claim_cache_directory("")` writes a marker into the current directory (W7-03d); empty-path guards need a dedicated test from the contract stage.
-- **Unverified units merged:** a unit reported blocked with no verdict (W7-03c) still merged; PARITY marks it Partial.
+- **Tests must not rebuild shared types by hand** (a re-export broke a field-by-field stand-in in `pr-bench/tests/workload_runner.rs`).
+- **Verifier probes belong in a scratch dir outside the worktree.**
+- **The lead re-runs verification after repair commits.**
+- **Data-safety finding:** `claim_cache_directory("")` writes a marker into the current directory; empty-path guards need a dedicated test from the contract stage.
+- A unit merged without a verdict is `Partial` in PARITY.

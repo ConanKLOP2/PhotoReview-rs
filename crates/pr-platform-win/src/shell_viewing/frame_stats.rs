@@ -1,10 +1,5 @@
-//! Port of `PhotoReview.Shell.Win32/Viewing/FrameStats.cs` (104 lines, WP-21, baseline d92d6aae): frame and `EndDrawAndPresent`
-//! times of the last `CAPACITY` drawn frames (ring), plus the count of blocked presents and up to `SLOW_CAPACITY` slow-frame
-//! breakdowns. Always on (two timestamps per frame). UI thread only (C# comment), so no internal locking.
-//!
-//! Time units: C# converts `Stopwatch` ticks with `Stopwatch.Frequency`. The Rust type takes the tick frequency explicitly
-//! (`new(ticks_per_second)`); production passes the QueryPerformanceFrequency value (W8-13 host), tests and the golden pass a
-//! fixed one. The math is identical: `ms = ticks * 1000.0 / ticks_per_second`.
+//! Port of `PhotoReview.Shell.Win32/Viewing/FrameStats.cs`: frame and `EndDrawAndPresent` times of the last `CAPACITY` frames (ring), the count of blocked presents and up to `SLOW_CAPACITY` slow-frame breakdowns. UI thread only, no locking.
+//! The type takes the tick frequency explicitly (`ms = ticks * 1000.0 / ticks_per_second`), as C# does with `Stopwatch.Frequency`.
 
 /// C# `FrameStats.Capacity`: ring size (frames kept for percentiles).
 pub const CAPACITY: usize = 2048;
@@ -17,7 +12,7 @@ pub const SLOW_CAPACITY: usize = 64;
 
 /// C# `ToMs(long ticks)` with an explicit frequency: `ticks * 1000.0 / ticks_per_second`.
 pub fn ticks_to_ms(ticks: i64, ticks_per_second: i64) -> f64 {
-    // Same operation order as C# (`ticks * 1000.0 / Stopwatch.Frequency`); precomputing `1000.0 / freq` rounds differently (T7).
+    // Same operation order as C# (`ticks * 1000.0 / Stopwatch.Frequency`); precomputing `1000.0 / freq` rounds differently.
     ticks as f64 * 1000.0 / ticks_per_second as f64
 }
 
@@ -147,7 +142,7 @@ fn percentile_of(samples: &[f64], count: usize, percentile: f64) -> f64 {
         return 0.0;
     }
     let mut sorted: Vec<f64> = samples[..count].to_vec();
-    // Samples come from integer ticks, so they are always finite (T17): `total_cmp` is plain ascending order here.
+    // Samples come from integer ticks, so they are always finite: `total_cmp` is plain ascending order here.
     sorted.sort_by(f64::total_cmp);
     let raw = (percentile.clamp(0.0, 100.0) / 100.0 * count as f64).ceil();
     // A NaN percentile gives a NaN `raw`: rank 0 (the smallest sample), as the C# `Math.Clamp` path would with a NaN too.

@@ -1,15 +1,6 @@
-//! Port of `NativeDialog.cs` lines 1 to 188 (class declaration, fields, constructor, properties, the virtual hooks) and 535 to 677 (`DialogProc`,
-//! `RethrowPending`, `HandleMessage`), baseline `d92d6aae`. Unit W8-18h. Contract: `contracts/W8-18h.md`.
-//!
-//! The C# `abstract class NativeDialog` becomes a trait ([`DialogContent`], the abstract and virtual members) plus a handle ([`NativeDialog`]) that every hook
-//! receives, so a hook calls the C# `protected` helpers (`Place`, `Item`, `SetItemText`...) on the handle (D-W8B5-301). The shared state sits in ONE
-//! `DialogInner` (all fields declared here, precedent D-W8B4M-1); each feature file owns a small `*State` struct and adds an `impl NativeDialog` block.
-//!
-//! Re-entrancy: the dialog procedure is re-entered by every `SendMessage` a hook makes. State is `Cell`/`RefCell`; a `RefCell` borrow is NEVER held across an OS
-//! call, a hook or a callback (D-W8B4I-1: decide under the borrow, act after it).
-//!
-//! `unsafe` here: the cookie (a `Box<Rc<DialogInner>>` pointer given to `CreateDialogIndirectParam` as `lParam` and stored in `DWLP_USER`, the C# `GCHandle`) and
-//! the `extern "system"` dialog procedure.
+//! Port of `NativeDialog.cs` lines 1-188 and 535-677: the `abstract class` becomes the trait [`DialogContent`] plus the handle [`NativeDialog`]; shared state is ONE `DialogInner`.
+//! Re-entrancy: every `SendMessage` re-enters the dialog procedure; a `RefCell` borrow is NEVER held across an OS call, a hook or a callback.
+//! `unsafe`: the cookie (`Box<Rc<DialogInner>>` pointer stored in `DWLP_USER`, the C# `GCHandle`) and the `extern "system"` dialog procedure.
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fmt;
@@ -36,7 +27,7 @@ pub const WS_DEFAULT_DIALOG: u32 = 0x8000_0000 | 0x00C0_0000 | 0x0008_0000;
 
 /// What `show_modal` / `show_modeless` can fail with (the C# exceptions: `InvalidOperationException`, `ArgumentException` of `DialogTemplate.Build`,
 /// `Win32Exception` of `CreateDialogIndirectParam`, and what `MessageLoop.RunNested` throws). A panic inside a hook is NOT an error: it is carried across
-/// the OS frames by `host::pending_panic` and resumed by the caller of `show_*` (D-W8B5-207).
+/// the OS frames by `host::pending_panic` and resumed by the caller of `show_*`.
 #[derive(Debug)]
 pub enum DialogError {
     /// C# `InvalidOperationException("A NativeDialog instance can be shown once.")`.
@@ -85,7 +76,7 @@ pub struct ListItemText {
     pub badge: Option<String>,
 }
 
-/// The abstract and virtual members of the C# `NativeDialog` (D-W8B5-301). Every method is `&self` (a hook can be re-entered by a nested `SendMessage`), so an
+/// The abstract and virtual members of the C# `NativeDialog`. Every method is `&self` (a hook can be re-entered by a nested `SendMessage`), so an
 /// implementor keeps its state in `Cell`/`RefCell`; `dialog` is the C# `this` for the `protected` helpers. An implementor must NOT store a [`NativeDialog`]
 /// (the handle owns the content: a stored handle would be a cycle); a dialog type that needs external methods is `struct X { native: NativeDialog, content:
 /// Rc<XContent> }`. A hook must not panic (R0003); a panic is captured by `pending_panic` and the dialog closes as Cancel.
@@ -379,11 +370,9 @@ pub(super) unsafe fn free_cookie(cookie: isize) {
     }
 }
 
-/// The `DLGPROC` of every native dialog (C# `[UnmanagedCallersOnly] DialogProc`, lines 535 to 560). Algorithm: `WM_INITDIALOG`: `SetWindowLongPtr(hwnd,
-/// DWLP_USER, lparam)` and the dialog is `from_cookie(lparam)`; any other message: `from_cookie(GetWindowLongPtr(hwnd, DWLP_USER))` (`0` -> `None`). `None` ->
-/// `0`. Else `dialog.handle_message(..)` inside `catch_unwind`; a panic is `pending_panic::capture`d, the dialog ends as Cancel (`end_modal(ID_CANCEL)`) and the
-/// result is `0` (C# `catch { s_pending ??= ...; dialog?.EndModal(IdCancel); return 0; }`). The `end_modal` of that error arm runs outside the `catch_unwind` (for a modeless
-/// dialog it reaches the `closed` callback through `cleanup`), so it is wrapped in `pending_panic::guarded` too. Never unwinds.
+/// The `DLGPROC` of every native dialog (C# `[UnmanagedCallersOnly] DialogProc`, lines 535 to 560): `WM_INITDIALOG` stores the cookie in `DWLP_USER`; other messages recover the dialog from it (`0` -> result `0`).
+/// `handle_message` runs inside `catch_unwind`; a panic is `pending_panic::capture`d, the dialog ends as Cancel and the result is `0` (C# `catch { s_pending ??= ...; dialog?.EndModal(IdCancel); return 0; }`).
+/// That `end_modal` runs outside the `catch_unwind` (for a modeless dialog it reaches the `closed` callback), so it is wrapped in `pending_panic::guarded` too. Never unwinds.
 ///
 /// # Safety
 /// Only the OS calls it, as a `DLGPROC`, with a window of a dialog created by `show_modal` / `show_modeless` on this thread.
@@ -416,13 +405,8 @@ pub(super) unsafe extern "system" fn dialog_proc(hwnd: Hwnd, message: u32, wpara
 }
 
 impl NativeDialog {
-    /// C# `HandleMessage(hwnd, message, wParam, lParam)` (lines 572 to 677): the router. Cases, in the C# order (each calls the member of the unit that owns it):
-    /// `WM_INITDIALOG` -> `initialize_dialog(hwnd)` (18j), result `0` (FALSE: the focus is set by hand); `WM_COMMAND` -> `handle_command(wparam & 0xFFFF,
-    /// (wparam >> 16) & 0xFFFF)` (18j), `1`/`0`; `WM_CLOSE` -> `on_close_request()` (18k), `1`; `WM_SETCURSOR` -> `on_set_cursor(hwnd)` (18k); `WM_NOTIFY` ->
-    /// `handle_notify(hwnd, lparam)` (18j); `WM_DRAWITEM` -> `draw_owner_item(lparam)` (18k), `1`/`0`; `WM_HSCROLL` and `WM_VSCROLL` -> `on_scroll_message(wparam,
-    /// lparam)` (18j), `0`; `WM_SIZE` -> `on_size(wparam)` (18i), `1`; `WM_GETMINMAXINFO` -> `on_get_min_max_info(lparam)` (18i), `1`; `WM_DPICHANGED` ->
-    /// `on_dpi_changed_message(wparam, lparam)` (18i; it takes the low word of `wparam`), `1`; the six `WM_CTLCOLOR*` -> `on_ctl_color(message, wparam, lparam)` (18k, `Some` = the brush);
-    /// anything else -> `content.on_window_message(..)`: `Some(r)` -> `SetWindowLongPtr(hwnd, DWLP_MSGRESULT, r)` and `1`, `None` -> `0`.
+    /// C# `HandleMessage(hwnd, message, wParam, lParam)` (lines 572 to 677): the router, in the C# order; each case calls the member of the file that owns it.
+    /// `WM_INITDIALOG` returns `0` (FALSE: the focus is set by hand); a message nobody handles goes to `content.on_window_message(..)` (`Some(r)` -> `DWLP_MSGRESULT = r`, `1`; `None` -> `0`).
     pub(super) fn handle_message(&self, hwnd: Hwnd, message: u32, wparam: Wparam, lparam: Lparam) -> Lresult {
         match message {
             dialog_native::WM_INITDIALOG => {

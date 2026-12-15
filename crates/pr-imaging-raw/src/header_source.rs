@@ -1,10 +1,10 @@
 //! Port of `PhotoReview.Imaging.Raw/SourceRawHeaderSource.cs` (C# baseline d92d6aae, 159 lines): the production
 //! [`RawHeaderSource`] over a seekable source stream. Reads 64 KiB-aligned blocks on demand, caches every block read for the
-//! lifetime of the source and charges them to the header budget (`RawContainerLimits::MAX_HEADER_BYTES`, W5-01a) so a
+//! lifetime of the source and charges them to the header budget (`RawContainerLimits::MAX_HEADER_BYTES`) so a
 //! hostile or circular container fails closed.
 //!
-//! The in-memory twin (`InMemoryRawHeaderSource`, W5-01b) copies these budget rules; the shared golden `raw-header-budget`
-//! (W5-01b) runs against both.
+//! The in-memory twin (`InMemoryRawHeaderSource`) copies these budget rules; the shared golden `raw-header-budget`
+//! runs against both.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -102,7 +102,7 @@ impl SourceRawHeaderSource {
     /// 3. seek to the block start, then read until `bytes_to_read` bytes or a 0-byte read; `io::ErrorKind::Interrupted` is
     ///    retried (std `read_exact` behaviour); any other `io::Error` (from seek or read, or a closed stream) =>
     ///    `invalid_data_io("Unable to read RAW header block at {block_start}: {io error Display}", err)`. (Deviation: C# wraps only
-    ///    `IOException`/`ObjectDisposedException`; every Rust `io::Error` is wrapped, see contract Semantics 5b.)
+    ///    `IOException`/`ObjectDisposedException`; every Rust `io::Error` is wrapped.)
     /// 4. fewer bytes than `bytes_to_read` => `InvalidData` (no inner) "Unexpected EOF while reading block at {block_start}."
     /// 5. only now `total_bytes_read += bytes_to_read` and the block is inserted (a failed read charges and caches nothing).
     fn ensure_block(&mut self, block_index: i64) -> Result<(), RawHeaderError> {

@@ -1,8 +1,5 @@
-//! Port of the `InstanceScope` creation of `PhotoReview.Shell.Win32/Startup/ShellStartup.cs` lines 329-335 and 339-340 (baseline `7eaee2a2`): the real [`InstanceGate`]. Unit W8-17d.
-//! Contract: `contracts/W8-17d.md`.
-//!
-//! `pr_platform_win::instance_scope::InstanceScope` (W2-19) owns the mutex and the forward pipe; `pr_core::instance::handoff::try_forward` (W2-19) does the hand-off. This file only
-//! creates the scope with the start-up's options and adapts both to the pure [`InstanceGate`] of `pr_app::startup::instance`.
+//! Port of the `InstanceScope` creation of `PhotoReview.Shell.Win32/Startup/ShellStartup.cs` lines 329-335 and 339-340 (baseline `7eaee2a2`): the real [`InstanceGate`].
+//! `InstanceScope` owns the mutex and the forward pipe and `pr_core::instance::handoff::try_forward` does the hand-off; this file creates the scope and adapts both to the pure [`InstanceGate`] of `pr_app::startup::instance`.
 
 use std::sync::Arc;
 

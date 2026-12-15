@@ -1,4 +1,4 @@
-//! Tests of `pr_platform_win::gfx::{d3d11, dxgi}` (unit W8-11g). C# twins: `Graphics/D2DSmokeTests.cs`
+//! Tests of `pr_platform_win::gfx::{d3d11, dxgi}`. C# twins: `Graphics/D2DSmokeTests.cs`
 //! (`Warp_Device_IsCreatedWithFeatureLevelAndAlive`, `SwapChain_ForComposition_PresentsAndResizesWithWaitableObject`,
 //! `Dxgi_CreateFactory2_ReturnsFactory2`, `StructLayouts_MatchWin32Sdk`).
 #![cfg(windows)]
@@ -257,12 +257,12 @@ fn window_swap_chain_on_a_hidden_window_presents_and_resizes() {
         "{outcome:?}"
     );
 
-    // Trap T1: flush while the swap chain is alive, then release it, then the device and the window.
+    // flush while the swap chain is alive, then release it, then the device and the window.
     d3d11::clear_state_and_flush(&created.device);
     drop(chain);
 }
 
-// Trap T1 (measured in WP-13b): ResizeBuffers needs every back-buffer reference gone.
+// ResizeBuffers needs every back-buffer reference gone.
 #[test]
 #[ignore = "native: needs desktop"]
 fn resize_buffers_fails_while_a_back_buffer_reference_is_alive_and_works_after_it_is_dropped() {
@@ -280,7 +280,7 @@ fn resize_buffers_fails_while_a_back_buffer_reference_is_alive_and_works_after_i
     drop(chain);
 }
 
-// Trap T2: a waitable swap chain needs the same flags on every ResizeBuffers.
+// a waitable swap chain needs the same flags on every ResizeBuffers.
 #[test]
 #[ignore = "native: needs desktop"]
 fn resize_buffers_with_the_wrong_flags_is_rejected() {

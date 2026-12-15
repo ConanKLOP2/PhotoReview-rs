@@ -1,4 +1,4 @@
-//! W8-13d, the pure half (kind F): `UiQueues` (ordering and counts) and `WakeFlag` (the flag protocol). No window, no thread but the test's own.
+//! The pure half of the UI dispatcher tests: `UiQueues` (ordering and counts) and `WakeFlag` (the flag protocol). No window, no thread but the test's own.
 //! The real dispatcher on a real UI thread is in `host_ui_dispatcher_native.rs`.
 #![cfg(windows)]
 
@@ -146,7 +146,7 @@ fn wake_flag_allows_exactly_one_poster_among_eight_threads() {
 
 #[test]
 fn wake_flag_clear_before_read_protocol() {
-    // T4. Scripted interleaving of one drain and one poster, on the same pure pieces the dispatcher uses.
+    // Scripted interleaving of one drain and one poster, on the same pure pieces the dispatcher uses.
     // Correct drain: clear the flag, THEN read the queues. A poster that enqueues after the read finds the flag clear and wakes again.
     let flag = WakeFlag::default();
     let mut queues: UiQueues<u32> = UiQueues::new();
@@ -197,7 +197,7 @@ fn post_is_normal_priority_before_background_queued_earlier() {
 
 #[test]
 fn priority_numeric_values_are_the_csharp_ones() {
-    // T9: `UiQueues` indexes its levels with `priority as usize`.
+    // `UiQueues` indexes its levels with `priority as usize`.
     assert_eq!(UiPriority::Send as usize, 0);
     assert_eq!(UiPriority::Normal as usize, 1);
     assert_eq!(UiPriority::Render as usize, 2);

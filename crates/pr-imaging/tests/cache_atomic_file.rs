@@ -1,6 +1,6 @@
 //! Port of the C# `AtomicCacheFile` tests (`tests/PhotoReview.Imaging.Tests/Caching/`, baseline d92d6aae):
-//! `CacheTempFileAndDiskProbeTests`, `ErrorHandlingReviewCachingTests` and the two `WP-04` tests of
-//! `WicCacheImageIoTests` that only use `AtomicCacheFile`. The WIC tests of that file are W4-11e, not here.
+//! `CacheTempFileAndDiskProbeTests`, `ErrorHandlingReviewCachingTests` and two tests of
+//! `WicCacheImageIoTests` that only use `AtomicCacheFile`.
 //! Golden checks run against `tests/golden/atomic-cache-file.json` (oracle command `atomic-cache-file`, 17 cases) with
 //! the setup steps read from `tests/golden-inputs/atomic-cache-file.json`.
 //!
@@ -8,7 +8,7 @@
 //!
 //! The tests use real files inside a `TempRoot` (removed on drop), so none is `#[ignore]`d.
 //!
-//! Documented mappings (contract W4-08a, "Type mapping"):
+//! Documented mappings:
 //! - C# `OperationCanceledException` is `AtomicWriteError::Canceled`.
 //! - C# `IOException` (and `UnauthorizedAccessException`) is any `AtomicWriteError::Io`.
 //! - C# `InvalidOperationException("boom")` from the payload is `Io` with a message of `boom`; the Rust payload returns
@@ -283,7 +283,7 @@ fn write_atomic_cancelled_before_move_does_not_publish() {
     assert!(snapshot(root.path()).is_empty(), "the folder is empty");
 }
 
-// C#: WicCacheImageIoTests.AtomicWrite_ReplacesExistingEntry (WP-04)
+// C#: WicCacheImageIoTests.AtomicWrite_ReplacesExistingEntry
 #[test]
 fn write_atomic_replaces_existing_entry() {
     let root = TempRoot::new("replaces-existing");
@@ -300,7 +300,7 @@ fn write_atomic_replaces_existing_entry() {
     );
 }
 
-// C#: WicCacheImageIoTests.AtomicWrite_CancelledDuringPayload_PublishesNothing (WP-04)
+// C#: WicCacheImageIoTests.AtomicWrite_CancelledDuringPayload_PublishesNothing
 #[test]
 fn write_atomic_cancelled_during_payload_publishes_nothing() {
     let root = TempRoot::new("cancelled-during-payload");
@@ -357,7 +357,7 @@ fn golden_atomic_cache_file_every_case_matches_csharp() {
     }
 }
 
-// Extra tests (contract W4-08a, "Done when")
+// Extra tests
 
 #[test]
 fn temporary_path_for_appends_guid_and_tmp_suffix() {
@@ -515,7 +515,7 @@ fn write_atomic_overwrite_fails_while_target_is_open_with_share_delete() {
     assert_eq!(tmp_files(root.path()), 0);
 }
 
-// Kills the "relative file name without directory" guard mutant: nothing may be written in the current folder.
+// A relative file name without a directory: nothing may be written in the current folder.
 #[test]
 fn write_atomic_relative_file_name_without_directory_is_an_error() {
     let name = "w408a_rel_name_check.bin";

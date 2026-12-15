@@ -1,6 +1,5 @@
-//! CL-P01: killers for glue mutants left by CX-HOST2 (P-03 settings adapters, P-05 descriptor drop, P-11 display
-//! clock). C# oracle: 7eaee2a2. Only read-only OS queries, fakes and in-memory objects; the real Recycle Bin is
-//! never touched and no window is opened.
+//! Glue tests for the settings adapters, descriptor drop and display clock. C# oracle: 7eaee2a2. Only read-only OS queries, fakes and in-memory
+//! objects; the real Recycle Bin is never touched and no window is opened.
 #![cfg(windows)]
 
 #[path = "../src/display_clock.rs"]
@@ -37,11 +36,10 @@ unsafe extern "system" {
 
 const DEADLINE: Duration = Duration::from_secs(20);
 
-// ---------------------------------------------------------------- P-11 display_clock.rs QPC wrappers
+// ---- display_clock.rs QPC wrappers ----
 
 #[test]
 fn qpc_frequency_is_the_value_reported_by_the_os() {
-    // Mutants display_clock.rs:393 (-> 0/1/-1), 397:65 (!= -> ==), 397:83 (> -> ==, <).
     // C# WindowsDisplayClock uses Stopwatch.Frequency, the QueryPerformanceFrequency value.
     let mut expected = 0_i64;
     // SAFETY: valid writable i64 for the synchronous call.
@@ -52,7 +50,6 @@ fn qpc_frequency_is_the_value_reported_by_the_os() {
 
 #[test]
 fn qpc_timestamp_is_positive_and_advances() {
-    // Mutants display_clock.rs:407 (-> 0/1/-1) and 409:57 (!= -> ==, which yields 0 on success).
     let first = display_clock::qpc_timestamp();
     assert!(first > 1, "QPC counter is a large positive tick count, got {first}");
     let start = Instant::now();
@@ -69,13 +66,12 @@ fn qpc_timestamp_is_positive_and_advances() {
 #[test]
 #[ignore = "native: requires a Windows desktop with DWM composition"]
 fn static_dwm_timing_returns_a_positive_grid() {
-    // Mutants display_clock.rs:110 (dwm_timing -> None / Some(Default)).
     // C# DwmTiming_Static_ReturnsNullOrAPositiveGrid; on a composed desktop it is a positive grid.
     let timing = WindowsDisplayClock::dwm_timing().expect("DWM reports a timing grid on a composed desktop");
     assert!(timing.refresh_period > 0 && timing.last_vblank > 0);
 }
 
-// ---------------------------------------------------------------- P-11 worker bookkeeping and priority
+// ---- worker bookkeeping and priority ----
 
 struct GateDriver {
     waiting: Sender<(u32, i32)>,
@@ -147,7 +143,7 @@ fn rig(failing_adapter: u32) -> Rig {
 
 #[test]
 fn clock_worker_runs_at_highest_priority() {
-    // Mutant display_clock.rs:321: set_clock_worker_priority -> Ok(()). THREAD_PRIORITY_HIGHEST == 2.
+    // set_clock_worker_priority sets THREAD_PRIORITY_HIGHEST == 2.
     // C# WindowsDisplayClock.Run sets Thread.Priority = ThreadPriority.Highest.
     let rig = rig(0);
     assert_eq!(rig.clock.get_timing(0xA1), None);
@@ -161,9 +157,7 @@ fn clock_worker_runs_at_highest_priority() {
 
 #[test]
 fn stopped_worker_leaves_the_active_slot() {
-    // Mutant display_clock.rs:357: retire_worker -> (). After a stop-requested exit the handle must move out of
-    // the active slot (C# `_thread = null` in the thread's finally), otherwise a later request could never
-    // start a fresh worker.
+    // after a stop-requested exit the handle must move out of the active slot (C# `_thread = null` in the thread's finally), otherwise a later request could never start a fresh worker.
     let rig = rig(0);
     assert_eq!(rig.clock.get_timing(0xC1), None);
     rig.waiting.recv_timeout(DEADLINE).expect("worker waits");
@@ -181,8 +175,7 @@ fn stopped_worker_leaves_the_active_slot() {
 
 #[test]
 fn finished_retired_workers_are_reaped_on_the_next_request() {
-    // Mutant display_clock.rs:368: reap_finished_workers -> (). A failed worker is retired; once its thread has
-    // finished, the next get_timing must join and drop the handle instead of retaining it until shutdown.
+    // a failed worker is retired; once its thread has finished, the next get_timing must join and drop the handle instead of retaining it until shutdown.
     let rig = rig(0xA1);
     assert_eq!(rig.clock.get_timing(0xA1), None);
     rig.clock.await_failed_monitor(0xA1);
@@ -203,11 +196,11 @@ fn finished_retired_workers_are_reaped_on_the_next_request() {
     rig.clock.shutdown_and_join();
 }
 
-// ---------------------------------------------------------------- P-03 recycle_bin_settings.rs adapters
+// ---- recycle_bin_settings.rs adapters ----
 
 #[test]
 fn drive_type_codes_map_to_the_c_sharp_enum_order() {
-    // Mutants recycle_bin_settings.rs query_drive_type match arms (now drive_type_from_win32).
+    // query_drive_type match arms (now drive_type_from_win32).
     // DRIVE_* values from fileapi.h; C# System.IO.DriveType uses the same numbering.
     let expected = [
         (0, DriveType::Unknown),
@@ -231,7 +224,7 @@ fn system_root() -> String {
 
 #[test]
 fn query_drive_type_classifies_the_system_drive_and_appends_the_separator() {
-    // Mutants query_drive_type: `ends_with('\\')` negation (a bare "C:" must still resolve), NUL guard, windows arm.
+    // query_drive_type: a bare "C:" must still resolve; NUL guard; windows arm.
     let with_separator = system_root();
     let without_separator = with_separator.trim_end_matches('\\').to_owned();
     assert_eq!(query_drive_type(&with_separator), Some(DriveType::Fixed));
@@ -252,7 +245,7 @@ fn temp_is_on_fixed_volume(test: &str) -> bool {
 
 #[test]
 fn query_mount_point_returns_the_volume_root_of_a_real_directory() {
-    // Mutants query_mount_point: -> None / Some(empty) / Some("xyzzy"), blank and NUL guards, buffer handling.
+    // query_mount_point: blank and NUL guards, buffer handling.
     if !temp_is_on_fixed_volume("query_mount_point_returns_the_volume_root_of_a_real_directory") {
         return;
     }
@@ -270,8 +263,7 @@ fn query_mount_point_returns_the_volume_root_of_a_real_directory() {
 
 #[test]
 fn default_source_resolves_guid_drive_type_and_quota_from_the_real_volume() {
-    // Mutants query_volume_name (-> None/empty/"xyzzy"), query_total_bytes (-> None/Some(0)/Some(1)),
-    // and the mount-point plumbing in get_volume_guid/get_volume_drive_type/get_user_quota_bytes.
+    // query_volume_name, query_total_bytes and the mount-point plumbing in get_volume_guid/get_volume_drive_type/get_user_quota_bytes.
     if !temp_is_on_fixed_volume("default_source_resolves_guid_drive_type_and_quota_from_the_real_volume") {
         return;
     }
@@ -294,8 +286,7 @@ const NT_VERSION_KEY: &str = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
 
 #[test]
 fn registry_reader_distinguishes_dword_other_and_missing_values() {
-    // Mutants read_registry_value: -> Ok(None)/Ok(Some(Dword(0|1)))/Ok(Some(Other)), status comparisons,
-    // hive mapping, REG_DWORD/size check. Read-only reads of the OS version key (no Recycle Bin keys).
+    // read_registry_value: status comparisons, hive mapping, REG_DWORD/size check. Read-only reads of the OS version key (no Recycle Bin keys).
     match read_registry_value(RegistryHive::LocalMachine, NT_VERSION_KEY, "CurrentMajorVersionNumber") {
         Ok(Some(RegistryValue::Dword(major))) => assert!(major >= 10, "Windows 10 or newer, got {major}"),
         other => panic!("expected a DWORD, got {other:?}"),
@@ -341,8 +332,8 @@ fn process_handle_count() -> u32 {
 
 #[test]
 fn registry_reader_closes_every_key_handle() {
-    // Mutant recycle_bin_settings.rs: `RegistryKey::drop` -> () leaks one HKEY per read.
-    // 400 reads would add 400 handles; unrelated concurrent tests add far fewer.
+    // `RegistryKey::drop` must close the HKEY: 400 reads would add 400 handles;
+    // unrelated concurrent tests add far fewer.
     let before = process_handle_count();
     for _ in 0..400 {
         let _ = read_registry_value(RegistryHive::LocalMachine, NT_VERSION_KEY, "CurrentMajorVersionNumber");
@@ -354,7 +345,7 @@ fn registry_reader_closes_every_key_handle() {
     );
 }
 
-// ---------------------------------------------------------------- P-05 PipeSecurityDescriptor::drop
+// ---- PipeSecurityDescriptor::drop ----
 
 fn private_bytes() -> usize {
     use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
@@ -378,8 +369,7 @@ fn private_bytes() -> usize {
 #[test]
 #[ignore = "process-wide private-bytes probe: other parallel tests skew it; run with --test-threads=1 --include-ignored"]
 fn dropping_a_pipe_security_descriptor_frees_its_allocation() {
-    // Mutant forward_pipe.rs:Drop for PipeSecurityDescriptor -> (): the LocalAlloc'd descriptor leaks.
-    // Observed through the process private-byte count over many create/drop cycles (growth stays far below
+    // the LocalAlloc'd descriptor must be freed: observed through the process private-byte count over many create/drop cycles (growth stays far below
     // the several MiB a per-iteration leak would add).
     const CYCLES: usize = 60_000;
     // Warm the allocator so the baseline includes its steady-state working set.

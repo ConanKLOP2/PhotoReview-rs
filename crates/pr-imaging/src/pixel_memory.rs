@@ -1,11 +1,9 @@
 //! Port of `PhotoReview.Imaging/Pixels/NativePixelMemory.cs`, `Decoding/PixelBufferImageCodec.cs` and
-//! `Decoding/ReadOnlyMemoryStreamFactory.cs` (C# baseline d92d6aae). Contract: `contracts/W4-16b.md`.
+//! `Decoding/ReadOnlyMemoryStreamFactory.cs`.
 //!
-//! Three small pieces that sit under `PixelBuffer` (W4-16a) and the decoders:
-//! - [`NativePixelMemory`]: one 64-byte aligned block, freed exactly once (`Dispose`/`Drop`), with a process-wide live
-//!   count. The only `unsafe` of this unit lives here (`std::alloc`, one `// SAFETY:` per block).
-//! - [`PixelBufferImageCodec`]: the "pixels" platform image codec (the platform image IS the `PixelBuffer`).
-//! - [`ReadOnlyMemoryStreamFactory`]: a non-owning, read-only, seekable stream over the source bytes, no copy.
+//! [`NativePixelMemory`] (64-byte aligned block, freed exactly once, process-wide live count; the only `unsafe` here, one
+//! `// SAFETY:` per block), [`PixelBufferImageCodec`] (the platform image IS the `PixelBuffer`) and
+//! [`ReadOnlyMemoryStreamFactory`] (non-owning, read-only, seekable stream over the source bytes, no copy).
 //!
 use std::alloc::{Layout, alloc_zeroed, dealloc};
 use std::error::Error;
@@ -151,7 +149,7 @@ impl NativePixelMemory {
     }
 
     /// `DangerousGetHandle()`: the block address, null when unallocated or released. The block stays valid only while this
-    /// value (or the `PixelBuffer` that owns it) is alive and not disposed; W4-16a builds its `&[u8]` rows from it.
+    /// value (or the `PixelBuffer` that owns it) is alive and not disposed; `PixelBuffer` builds its `&[u8]` rows from it.
     #[must_use]
     pub fn as_mut_ptr(&self) -> *mut u8 {
         self.ptr.load(Ordering::Acquire)
@@ -192,7 +190,7 @@ impl Drop for NativePixelMemory {
     }
 }
 
-/// `PixelBufferImageCodec` (C-02): the Win32 build's platform image codec, where the "platform image" is the
+/// `PixelBufferImageCodec`: the Win32 build's platform image codec, where the "platform image" is the
 /// `PixelBuffer` itself. Stateless, so `Send + Sync`. C# `Instance` is [`PixelBufferImageCodec::INSTANCE`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct PixelBufferImageCodec(());

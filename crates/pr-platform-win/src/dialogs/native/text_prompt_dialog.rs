@@ -1,6 +1,6 @@
-//! W9-E3: port of `PhotoReview.Shell.Win32/Dialogs/Native/TextPromptDialog.cs` (99 lines, baseline `7eaee2a2`): a one-line text box (the display name of a newly added
-//! editor): a label, an edit box, Cancel and Apply. A blank text is refused (the dialog stays open). Contract: `contracts/W9-E3.md`. Same shape as
-//! `dialogs::zoom_prompt` (W8-18p); the layout vocabulary (`DialogMeasure`, `Placement`, `ButtonRowPlan`) is imported from there.
+//! Port of `PhotoReview.Shell.Win32/Dialogs/Native/TextPromptDialog.cs` (99 lines, baseline `7eaee2a2`): a one-line text box (the display name of a newly added
+//! editor): a label, an edit box, Cancel and Apply. A blank text is refused (the dialog stays open). Same shape as
+//! `dialogs::zoom_prompt`; the layout vocabulary (`DialogMeasure`, `Placement`, `ButtonRowPlan`) is imported from there.
 
 use std::cell::RefCell;
 use std::fmt;

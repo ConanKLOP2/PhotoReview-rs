@@ -1,4 +1,4 @@
-﻿//! W1-20: tests for `pr_perf::report` (port of `PerfAnalyzeReport`). The golden `perf-report` pins the full
+﻿//! Tests for `pr_perf::report` (port of `PerfAnalyzeReport`). The golden `perf-report` pins the full
 //! `summary.md` / `summary.json` text produced by the C# code.
 
 use pr_perf::analyze::{AnalysisResult, GroupResult};

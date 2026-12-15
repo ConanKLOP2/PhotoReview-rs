@@ -1,7 +1,5 @@
-//! Port of `PhotoReview.Imaging/Decoding/MemoryHeadroom.cs` (C# baseline d92d6aae): the RAM-budget check shared by the
-//! decoders' upfront output-size guards. An estimated peak must fit into the memory the process can still use, so a
-//! legitimately huge original (100+ MP) decodes on a machine that has the RAM for it, while a header claiming more than
-//! the machine can hold is refused before anything big is allocated. PARITY: I-12 (contract `contracts/W4-07b.md`).
+//! Port of `PhotoReview.Imaging/Decoding/MemoryHeadroom.cs`: the RAM-budget check shared by the decoders' upfront
+//! output-size guards. An estimated peak must fit the memory the process can still use. PARITY: I-12.
 //!
 //! Pure arithmetic only. The OS query (C# `GC.GetGCMemoryInfo`) is the [`MemoryInfoSource`] seam; the Windows
 //! implementation (GlobalMemoryStatusEx) lives in `pr-platform-win`.

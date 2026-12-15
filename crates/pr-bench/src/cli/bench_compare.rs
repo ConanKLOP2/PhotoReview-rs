@@ -1,4 +1,4 @@
-//! W10-B1/B3 CLI composition; vocabulary from C# PerfCompare/PerfCompareCommand.cs.
+//! CLI composition; vocabulary from C# PerfCompare/PerfCompareCommand.cs.
 //! Reads only explicitly supplied summaries; never invokes the benchmark backend.
 
 use super::ToolEnvironment;

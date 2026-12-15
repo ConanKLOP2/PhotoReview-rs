@@ -1,26 +1,6 @@
-//! Port of `PhotoReview.Imaging.LibRaw/FullDecodeGate.cs` (C# baseline d92d6aae, 156 lines).
-//!
-//! Single-slot gate serialising LibRaw full decodes (each holds hundreds of MB), with two lanes: waiting
-//! [`SourceReadPriority::Viewer`] decodes are served before waiting [`SourceReadPriority::Preload`] decodes, except that the
-//! OLDEST preload waiter that has seen [`MAX_PRELOAD_AGE_COMPLETIONS`] worked decodes finish since it queued (and since the
-//! last aged promotion) is promoted ahead of newer viewer waiters. Only leases marked with
-//! [`FullDecodeLease::mark_worked`] advance that clock (no wall time). A running decode is never interrupted, the number of
-//! queued preload waiters is bounded (extra preload requests fail fast with [`GateError::Busy`]), and a queued waiter is
-//! cancellable without disturbing the slot. Every acquisition returns a lease that releases exactly once.
-//!
-//! DIVERGENCE (security hardening, review item `media-3`; C# waits forever): once the current holder has held the slot for
-//! more than [`HOLDER_HANG_LIMIT`], a queued waiter (and every later one) gives up with [`GateError::Busy`] and the gate
-//! logs one warning per holder. The holder is not touched (a hung native call cannot be killed safely): the slot stays
-//! taken until it releases, after which the gate works as before.
-//!
-//! Thread model (docs/adr/R0003): blocking, no async. One `Mutex<GateState>` replaces the C# `lock (_sync)`; one `Condvar`
-//! replaces the per-waiter `SemaphoreSlim`. [`CancelToken`] is only a flag (contracts/README.md A7/A10 not applicable yet:
-//! `CancelToken::wait_timeout` does not exist in `pr-core`), so a queued waiter re-checks it every [`CANCEL_POLL_INTERVAL`].
-//! DIVERGENCE: C# wakes a cancelled waiter at once; here it notices within 10 ms. Grants are never delayed (condvar).
-//! The waiter-queued hook and every lease release run OUTSIDE the lock's critical section of the waiter that calls them;
-//! nothing here does file I/O.
-//!
-//! No `unsafe`, no FFI: this file is plain Rust although it lives in the LibRaw decoder crate.
+//! Port of `PhotoReview.Imaging.LibRaw/FullDecodeGate.cs`: single-slot gate serialising full decodes; viewers go before preloads, with aged preload promotion.
+//! DIVERGENCE: once a holder exceeds [`HOLDER_HANG_LIMIT`] queued waiters give up with [`GateError::Busy`] (C# waits forever); a cancelled waiter is noticed within [`CANCEL_POLL_INTERVAL`] (C# wakes at once).
+//! Blocking, no async (docs/adr/R0003); no `unsafe`, no FFI.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -102,7 +82,7 @@ impl From<Canceled> for GateError {
 
 impl From<GateError> for DecodeError {
     /// `Canceled` => `DecodeError::Canceled`; `Busy { message }` => `DecodeError::busy_with(message)` (never fallbackable:
-    /// W4-12b `is_fallbackable`, INV-12); `WaiterHook { message }` => `DecodeError::InvalidOperation { message }` (test seam only).
+    /// see `is_fallbackable`); `WaiterHook { message }` => `DecodeError::InvalidOperation { message }` (test seam only).
     fn from(error: GateError) -> Self {
         match error {
             GateError::Canceled => DecodeError::Canceled,
@@ -113,7 +93,7 @@ impl From<GateError> for DecodeError {
 }
 
 /// C# `internal sealed class FullDecodeGate`. Cloning shares the same gate (like passing the C# reference); the process-wide
-/// instance of `LibRawDecoder` (W5-16c) is a `static LazyLock<FullDecodeGate>` built with `new(MAX_QUEUED_PRELOAD_DECODES)`.
+/// instance of `LibRawDecoder` is a `static LazyLock<FullDecodeGate>` built with `new(MAX_QUEUED_PRELOAD_DECODES)`.
 #[derive(Clone)]
 pub struct FullDecodeGate {
     inner: Arc<GateInner>,

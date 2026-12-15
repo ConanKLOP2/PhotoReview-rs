@@ -1,9 +1,9 @@
-//! Port of `PhotoReview.Shell.Win32/Hosting/TimerFrameClock.cs` (149 lines, baseline `d92d6aae`). Unit W8-13a.
+//! Port of `PhotoReview.Shell.Win32/Hosting/TimerFrameClock.cs`, baseline `d92d6aae`.
 //!
-//! The fallback C-05 clock (no waitable swap chain: WARP, RDP, before the surface exists, tests): a high-resolution waitable timer that is
+//! The fallback clock (no waitable swap chain: WARP, RDP, before the surface exists, tests): a high-resolution waitable timer that is
 //! armed once per frame. Period = the monitor's refresh period when `DisplayClock` knows it, else 60 Hz; frames anchor to the vblank grid when
 //! known. A late timer drops the missed frames (no burst), so there is never more than one tick per period. Not armed = timer cancelled = no
-//! wake-up. The timer is `gfx::extras::WaitableTimer` (D-W8B3G-4; the host copy `PendingKernel32` is not ported).
+//! wake-up. The timer is `gfx::extras::WaitableTimer`.
 
 use std::sync::Arc;
 
@@ -19,7 +19,7 @@ pub fn early_tolerance() -> i64 {
 }
 
 /// C# `ArmTimer` arithmetic: the relative due time in 100 ns units, negative (= relative) and at least `-1`:
-/// `-max(1, (due - now) * 10_000_000 / frequency)`. The product is computed in `i128` and clamped, so a huge `due - now` cannot wrap (T7).
+/// `-max(1, (due - now) * 10_000_000 / frequency)`. The product is computed in `i128` and clamped, so a huge `due - now` cannot wrap.
 pub fn relative_due_100ns(due: i64, now: i64, frequency: i64) -> i64 {
     let ticks = (i128::from(due) - i128::from(now)) * 10_000_000 / i128::from(frequency.max(1));
     -i64::try_from(ticks.max(1)).unwrap_or(i64::MAX)
@@ -36,7 +36,7 @@ pub struct NextDue {
 
 /// C# `Schedule` (lines 109-138) minus the timer call. Rules, in this order:
 /// 1. `fixed_period.is_none()` and `timing.refresh_period > 0`: the period becomes `refresh_period`.
-/// 2. no fixed period, known timing, and (`!has_last_frame` or `now - last_frame >= period`): `due = now` (idle display: draw at once, gate-3 perf rule).
+/// 2. no fixed period, known timing, and (`!has_last_frame` or `now - last_frame >= period`): `due = now` (idle display: draw at once).
 /// 3. no fixed period, known timing: `earliest = if !has_last_frame { now } else { max(now, last_frame + period / 2) }`, `due = next_grid_point(timing, earliest)`.
 /// 4. otherwise: `due = if !has_last_frame { now } else { max(now, last_frame + period) }`.
 pub fn compute_next_due(
@@ -53,7 +53,7 @@ pub fn compute_next_due(
         _ => period,
     };
     let due = match (fixed_period, known) {
-        // Idle display (no frame within the last period): draw at once (perf gate 3).
+        // Idle display (no frame within the last period): draw at once.
         (None, Some(_)) if !has_last_frame || now.wrapping_sub(last_frame) >= period => now,
         (None, Some(grid)) => {
             let earliest = if has_last_frame {

@@ -1,5 +1,5 @@
-//! Port of `PhotoReview.Imaging/Decoding/Wic/WicCodecAvailability.cs` (C# baseline d92d6aae): which optional Windows
-//! codecs this PC has for the WIC-decoded extra formats (Q-FMT-WEBP-HEIC). PARITY: see contracts/W4-11b.md.
+//! Port of `PhotoReview.Imaging/Decoding/Wic/WicCodecAvailability.cs`: which optional Windows
+//! codecs this PC has for the WIC-decoded extra formats.
 //!
 //! The decision logic ([`probe`], [`WicCodecSupport`]) is pure and has no `unsafe`. Only the two native seams in
 //! [`native`] (`IWICImagingFactory::CreateComponentEnumerator` walk and `MFTEnumEx`) are `unsafe`; they are written
@@ -43,7 +43,7 @@ pub const WIC_DECODER_COMPONENT: u32 = 0x1;
 /// `WICComponentEnumerateDefault`.
 pub const WIC_COMPONENT_ENUMERATE_DEFAULT: u32 = 0x0;
 
-// D35: one home for the probe result, `pr_imaging::webp_heic` (the pure router needs it; pr-platform-win depends on pr-imaging).
+// One home for the probe result, `pr_imaging::webp_heic` (the pure router needs it; pr-platform-win depends on pr-imaging).
 pub use pr_imaging::webp_heic::WicCodecSupport;
 
 /// C# `DecoderEntry`: one registered WIC decoder (container format plus, for diagnostics, name and extensions).
@@ -118,7 +118,7 @@ pub mod native {
         WIC_DECODER_COMPONENT,
     };
 
-    /// `WINCODEC_SDK_VERSION1` (W4-11a's `interop::WINCODEC_SDK_VERSION1`, `WicInterop.cs:496`).
+    /// `WINCODEC_SDK_VERSION1` (`interop::WINCODEC_SDK_VERSION1`, `WicInterop.cs:496`).
     const WINCODEC_SDK_VERSION1: u32 = 0x0236;
     /// `E_FAIL`, the result for a null factory with a non-negative HRESULT.
     const E_FAIL: u32 = 0x8000_4005;
@@ -143,8 +143,7 @@ pub mod native {
     }
 
     /// `LOAD_LIBRARY_SEARCH_SYSTEM32`: a bare name resolves in System32 only. On an edition without `mfplat.dll` the
-    /// default search order would go on to the working directory (often the photo folder) and `PATH` (DLL planting,
-    /// SECURITY-REVIEW-2026-12-03 unsafe-supply-1 / ipc-net-2).
+    /// default search order would go on to the working directory (often the photo folder) and `PATH` (DLL planting).
     const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
 
     /// `MFTEnumEx` (mfapi.h).

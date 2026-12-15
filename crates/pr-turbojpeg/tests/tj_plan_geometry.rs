@@ -1,7 +1,6 @@
-//! TJ-PLAN (2026-11-11): direct tests of `plan_geometry`, the pure size part of `FinishPlan` that used to sit inline in
-//! `TurboJpegDecoder::decode_bytes` (P2-MUT row 81, mutant 1129:34). No `turbojpeg.dll`, no golden file, no sleep.
-//!
-//! The reference function below is the OLD inline expression set copied verbatim; the lattice covers the `i32` boundaries.
+//! Direct tests of `plan_geometry`, the pure size part of `FinishPlan` (formerly inline in `TurboJpegDecoder::decode_bytes`).
+//! No `turbojpeg.dll`, no golden file, no sleep. The reference function below is the old inline expression set; the lattice
+//! covers the `i32` boundaries.
 
 use pr_imaging::decode_types::DecodeBox;
 use pr_turbojpeg::decoder::{

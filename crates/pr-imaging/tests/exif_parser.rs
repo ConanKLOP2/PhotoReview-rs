@@ -1,16 +1,16 @@
-//! Tests for W4-03b `pr_imaging::exif_parser` (port of `PhotoReview.Imaging/Metadata/ExifParser.cs`, C# baseline d92d6aae).
+//! Tests for `pr_imaging::exif_parser` (port of `PhotoReview.Imaging/Metadata/ExifParser.cs`).
 //!
 //! Every ported test's first comment line is `// C#: <Class>.<Method>`. Theory rows become separate `#[test]` functions.
 //! The golden test replays `tests/golden/exif-parser.json` (146 cases, oracle `exif-parser`).
 //!
-//! Documented skips (not portable to this unit, see contracts/W4-03b.md):
+//! Documented skips (not portable to this unit):
 //! - `Bounded(...)` 10 s hang guards of `ExifParserTests` and `ExifParserHostilePointerTests`: the one-level rule makes a
 //!   loop impossible to write, so there is no twin; plain asserts only (AGENTS.md: no sleep polling).
 //! - `ExifTestData.EncodeJpegWithExif` / `EncodeJpegWithPartialExif` (WPF `JpegBitmapEncoder`): replaced by `jpeg_with_app1`.
 //! - `OrfExifMagicTests.TryReadExif_*`, `CorpusOrfFiles_ExposeExif` and `Cr3ExifMergeTests` other than the `IfdIsExif` test
-//!   (they go through `RawExif`, W5-RAW). The `UnknownMagic` rows are covered by the goldens `tiff-magic-*`.
-//! - `ExifMetadataMutationGapTests` TiffStructure sections (W4-03a) and ExifQueryInterpreter sections (W4-04b).
-//! - `CombinedHeaderScanTests.ScanHeader_*`, `OrientationParityTests`, `DecoderExifTests` (TurboJpeg, W5).
+//!   (they go through `RawExif`). The `UnknownMagic` rows are covered by the goldens `tiff-magic-*`.
+//! - `ExifMetadataMutationGapTests` TiffStructure sections and ExifQueryInterpreter sections.
+//! - `CombinedHeaderScanTests.ScanHeader_*`, `OrientationParityTests`, `DecoderExifTests` (TurboJpeg decoder).
 //! - `ExifParser_MakeStoredAsOutOfLineUndefined_IsRead`: covered by golden `jpeg-make-undefined-type-7`.
 
 use pr_imaging::exif_parser as ep;
@@ -1327,7 +1327,7 @@ fn golden_exif_parser_matches_csharp_oracle() {
     );
 }
 
-// ---------------------------------------------------------------- extra guards (no C# twin; found by manual mutation)
+// ---------------------------------------------------------------- extra guards (no C# twin)
 
 /// SOI plus `prefix` plus a real Exif APP1 segment holding a full camera.
 fn jpeg_with_prefix_then_exif(soi: [u8; 2], prefix: &[u8]) -> Vec<u8> {

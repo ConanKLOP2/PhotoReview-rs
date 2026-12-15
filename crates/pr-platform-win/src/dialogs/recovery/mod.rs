@@ -1,20 +1,19 @@
 //! Port of `PhotoReview.Shell.Win32/Dialogs/Native/RecoveryDialog.cs` (986 lines, baseline `d92d6aae`): the modal Recovery window, the Win32 view of
 //! `RecoveryWindowPresenter` (INV-5 on screen: every Restore (Retry) and Dismiss (Clear) decision is asked here and decided by the presenter and by the
-//! delegates the caller passes in; this module never writes a file). Units W8-18t, W8-18u, W8-18v. Contracts: `contracts/W8-18t.md` .. `contracts/W8-18v.md`;
-//! decisions D-W8B5-601 .. D-W8B5-616.
+//! delegates the caller passes in; this module never writes a file).
 //!
-//! The C# `RecoveryDialog : NativeDialog, IRecoveryCheckView` becomes a content object (`RecoveryContent`, implements [`DialogContent`], D-W8B5-301) held by the
-//! handle [`RecoveryDialog`] together with the [`NativeDialog`]. The slices follow METHOD boundaries (D-W8B5-601), not the plan's line numbers:
+//! The C# `RecoveryDialog : NativeDialog, IRecoveryCheckView` becomes a content object (`RecoveryContent`, implements [`DialogContent`]) held by the
+//! handle [`RecoveryDialog`] together with the [`NativeDialog`]. The slices follow METHOD boundaries, not the plan's line numbers:
 //!
-//! | file | unit | C# members |
-//! |---|---|---|
-//! | `mod` | 18t | fields, constructor, seams, `Title`..`WaitCursor` overrides, `OnInitialized`, `OnClosed`, `OnCancel`, the public test surface |
-//! | `layout` | 18t | the control ids, `BuildItems`, `Margin`, `FieldHeight`, `ButtonHeight`, `PreferredClientSize`, `MinimumClientSize`, `LayoutControls` |
-//! | `list` | 18t | `SelectedRows`, `SingleSelected`, `VisibleRows`, `SelectRows`, `RowView`, `ListItemText` / `Subtitle` / `BadgeColor`, `ToColorRef`, `RefreshEntries`, `OnSelectionChanged`, `OnRowResultChanged` |
-//! | `path_panel` | 18u | `BuildDetailsText`, `AppendPath`, `UpdateDetails`, `Relayout`, `StaticTextColor`, `LayoutDetails`, `PlacePathGroup`, `Copy`, `ShowInExplorer`, `StartExplorer` |
-//! | `actions` | 18u | `UpdateButtons`, `Enable`, `IsEnabled`, `OnCommand`, `StartChecks`, `IRecoveryCheckView`, the completion pump (new), `Confirm`, `Notify` |
-//! | `restore` | 18v | `RetryAsync`, `SetBusy`, `OnRowsChangedByPresenter`, `Alive` |
-//! | `dismiss` | 18v | `Dismiss` |
+//! | file | C# members |
+//! |---|---|
+//! | `mod` | fields, constructor, seams, `Title`..`WaitCursor` overrides, `OnInitialized`, `OnClosed`, `OnCancel`, the public test surface |
+//! | `layout` | the control ids, `BuildItems`, `Margin`, `FieldHeight`, `ButtonHeight`, `PreferredClientSize`, `MinimumClientSize`, `LayoutControls` |
+//! | `list` | `SelectedRows`, `SingleSelected`, `VisibleRows`, `SelectRows`, `RowView`, `ListItemText` / `Subtitle` / `BadgeColor`, `ToColorRef`, `RefreshEntries`, `OnSelectionChanged`, `OnRowResultChanged` |
+//! | `path_panel` | `BuildDetailsText`, `AppendPath`, `UpdateDetails`, `Relayout`, `StaticTextColor`, `LayoutDetails`, `PlacePathGroup`, `Copy`, `ShowInExplorer`, `StartExplorer` |
+//! | `actions` | `UpdateButtons`, `Enable`, `IsEnabled`, `OnCommand`, `StartChecks`, `IRecoveryCheckView`, the completion pump (new), `Confirm`, `Notify` |
+//! | `restore` | `RetryAsync`, `SetBusy`, `OnRowsChangedByPresenter`, `Alive` |
+//! | `dismiss` | `Dismiss` |
 
 pub mod actions;
 pub mod dismiss;
@@ -44,11 +43,11 @@ use crate::dialogs::task_dialog::TaskDialogPort;
 use crate::host::message_loop::MessageLoop;
 use crate::win32::structs::{Hwnd, Lparam, Lresult, Wparam};
 
-/// The WM_APP message the worker threads post to the dialog window after they put a completion into the inbox (D-W8B5-602). Handled by
+/// The WM_APP message the worker threads post to the dialog window after they put a completion into the inbox. Handled by
 /// `actions::on_window_message`.
 pub const WM_RECOVERY_COMPLETIONS: u32 = crate::win32::messages::WM_APP + 1;
 
-/// Everything the dialog says comes from the catalog, never from an ambient `Tr` (D-W8B5-606): the localizer, the local-time formatter and the digit group
+/// Everything the dialog says comes from the catalog, never from an ambient `Tr`: the localizer, the local-time formatter and the digit group
 /// separator of `N0` that `RecoveryTexts` needs. Built once per dialog.
 pub struct RecoveryTextSource {
     localizer: Arc<Localizer>,
@@ -96,7 +95,7 @@ impl RecoveryTextSource {
     }
 }
 
-/// The non-presenter collaborators of the dialog (composition root: 17e / 15j / 18o).
+/// The non-presenter collaborators of the dialog (composition root).
 pub struct RecoveryDialogServices {
     /// Texts (see [`RecoveryTextSource`]).
     pub texts: RecoveryTextSource,
@@ -122,7 +121,7 @@ pub struct RecoveryDialogSeams {
     pub messages: Option<Rc<dyn TaskDialogPort>>,
     /// C# `Copy`: puts a path on the clipboard, `true` = success (the result is ignored). `None` = `|_| false`.
     pub copy: Option<CopySeam>,
-    /// C# `Explorer`: starts Explorer with an argument string. `Err(message)` is the C# `Win32Exception` / `InvalidOperationException` (D-W8B5-605). `None` =
+    /// C# `Explorer`: starts Explorer with an argument string. `Err(message)` is the C# `Win32Exception` / `InvalidOperationException`. `None` =
     /// `path_panel::start_explorer`.
     pub explorer: Option<ExplorerSeam>,
     /// C# `AutoCheck`: start the background check when the dialog is created (default `true`); tests switch it off to drive each step.
@@ -150,7 +149,7 @@ impl Default for RecoveryDialogSeams {
 /// The abstract / virtual members and ALL state of the dialog (the C# fields of `RecoveryDialog`). Every method of the slices takes `&RecoveryContent` and the
 /// `&NativeDialog` that the hook received. Fields are private to this module tree: the slices (children) read them, nobody else does.
 pub struct RecoveryContent {
-    /// C# `_presenter`. A borrow is NEVER held across an OS call, a hook, `confirm` or `notify` (D-W8B5-603).
+    /// C# `_presenter`. A borrow is NEVER held across an OS call, a hook, `confirm` or `notify`.
     presenter: RefCell<RecoveryWindowPresenter>,
     texts: RecoveryTextSource,
     /// C# `_messages`.
@@ -239,7 +238,7 @@ impl DialogContent for RecoveryContent {
         layout::layout_controls(dialog, self.details.layout(), client_width, client_height);
         path_panel::update_details_scroll_bar(dialog);
     }
-    /// C# `OnInitialized` (lines 183-218): see the contract 18t, rule 3.
+    /// C# `OnInitialized` (lines 183-218).
     fn on_initialized(&self, dialog: &NativeDialog) {
         use crate::dialogs::native::controls::basic::{ComboBoxControl, ListBoxControl};
         let filter = dialog.item(layout::FILTER_ID);
@@ -294,7 +293,7 @@ impl DialogContent for RecoveryContent {
         let _ = ListBoxControl::count(dialog.item(layout::LIST_ID));
     }
     /// C# `OnCancel() => !_presenter.CanClose`: `true` (handled, stay open) while a retry runs. `presenter.try_borrow()`; when the presenter is borrowed (a
-    /// re-entrant call from inside a presenter method) answer `true`: refusing to close is the safe default (R2-A-01), and a hook never panics.
+    /// re-entrant call from inside a presenter method) answer `true`: refusing to close is the safe default, and a hook never panics.
     fn on_cancel(&self, _dialog: &NativeDialog) -> bool {
         let can_close = self.presenter.try_borrow().map(|p| p.can_close()).unwrap_or(false);
         restore::feedback_if_close_refused(can_close, crate::win32::api::user32::message_beep)
@@ -325,7 +324,7 @@ impl DialogContent for RecoveryContent {
     fn wait_cursor(&self) -> bool {
         restore::is_busy(self)
     }
-    /// C# `OnClosed` (lines 220-230): see the contract 18t, rule 4.
+    /// C# `OnClosed` (lines 220-230).
     fn on_closed(&self, _dialog: &NativeDialog) {
         self.presenter.borrow_mut().cancel_check();
         self.actions.closed.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -354,7 +353,7 @@ impl DialogContent for RecoveryContent {
     }
 }
 
-/// The Recovery window (C# `RecoveryDialog`): the handle the caller (W8-18o, `Win32SecondaryWindowPort`) and the tests use.
+/// The Recovery window (C# `RecoveryDialog`): the handle the caller and the tests use.
 pub struct RecoveryDialog {
     native: NativeDialog,
     content: Rc<RecoveryContent>,
@@ -395,7 +394,7 @@ impl RecoveryDialog {
         self.native.show_modal(owner, None, message_loop)
     }
 
-    /// `native.show_modeless(owner, message_loop, None, closed)` (what the tests and W8-18o use).
+    /// `native.show_modeless(owner, message_loop, None, closed)`.
     pub fn show_modeless(
         &self,
         owner: Hwnd,

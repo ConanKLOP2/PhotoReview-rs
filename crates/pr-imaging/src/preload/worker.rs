@@ -1,11 +1,9 @@
 //! Worker slots and run events of the preload scheduler: the Rust twin of C# `SemaphoreSlim _preloadSlots`, the
-//! `Task<PreloadOutcome>` set a run waits on (`Task.WhenAny(running.Keys.Append(wake))`) and the `_wake`
-//! `TaskCompletionSource` (C# baseline d92d6aae, `Preload/PreloadScheduler.cs`). Contract: `contracts/W4-15b.md`.
+//! `Task<PreloadOutcome>` set a run waits on and the `_wake` `TaskCompletionSource`.
 //!
-//! Rules W1..W8 of the contract hold here: one slot per running item shared by every lifetime (W1), FIFO waiters (W2),
-//! waiting items of a cancelled lifetime end at once without a slot (W3), and every item reports exactly once (W7: a
-//! job that is dropped without running reports [`WorkerEnd::Canceled`]). A pool thread gives its slot back BEFORE the
-//! item reports, as the C# `finally { _preloadSlots.Release(); }` runs before the item's task completes.
+//! One slot per running item shared by every lifetime, FIFO waiters, waiting items of a cancelled lifetime end at once
+//! without a slot, every item reports exactly once (a dropped job reports [`WorkerEnd::Canceled`]). A pool thread gives
+//! its slot back BEFORE the item reports, as the C# `finally { _preloadSlots.Release(); }` does.
 
 use std::any::Any;
 use std::collections::{HashMap, VecDeque};

@@ -1,4 +1,4 @@
-//! W8-18k regression tests for the native dialog's colour, close and cleanup paths.
+//! Regression tests for the native dialog's colour, close and cleanup paths.
 
 #[path = "common/dialogs_dialog_fixture.rs"]
 mod fixture;
@@ -672,7 +672,7 @@ fn on_closed_runs_once_before_the_window_is_destroyed() {
 }
 
 // C#: NativeDialog.Cleanup invokes the modeless closed callback once, with its panic rethrown.
-// Different from C# (P-67 a, owner-confirmed): `close()` does not throw. `cleanup` also runs while unwinding, where a
+// Different from C# (owner-confirmed): `close()` does not throw. `cleanup` also runs while unwinding, where a
 // panic would abort the process, so the payload is held and the message loop resumes it after its next dispatch.
 #[test]
 #[ignore = "native: needs desktop"]

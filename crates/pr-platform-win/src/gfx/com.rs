@@ -1,10 +1,9 @@
-//! Port of `PhotoReview.Shell.Interop/Graphics/ComInterop.cs` (70 lines, WP-13b), baseline `d92d6aae`. Unit W8-11f.
+//! Port of `PhotoReview.Shell.Interop/Graphics/ComInterop.cs`, baseline `d92d6aae`.
 //!
-//! The C# class existed to turn raw COM pointers into `[GeneratedComInterface]` wrappers and to release a wrapper's COM
-//! reference immediately (`ComInterop.Release`), because the .NET wrapper cache kept references alive and `ResizeBuffers` then failed.
-//! `windows-rs` interfaces are reference counted Rust values: `Drop` releases at once, `Interface::cast` is `QueryInterface`,
-//! `Clone` is `AddRef`. So `Wrap`, `QueryInterface` and `Release` are retired; what remains is the HRESULT side (`Check`,
-//! `DeviceLoss`, `Describe`), the error type shared by all `gfx` helpers and the `isize` to `HWND` conversion.
+//! The C# class turned raw COM pointers into wrappers and released a wrapper's COM reference immediately (`ComInterop.Release`), because the
+//! .NET wrapper cache kept references alive and `ResizeBuffers` then failed. `windows-rs` interfaces are reference counted: `Drop` releases at once,
+//! `Interface::cast` is `QueryInterface`. What remains is the HRESULT side (`Check`, `DeviceLoss`, `Describe`), the shared error type and the
+//! `isize` to `HWND` conversion.
 
 use core::fmt;
 
@@ -16,13 +15,13 @@ pub const D2DERR_RECREATE_TARGET_HRESULT: i32 = 0x8899_000Cu32 as i32;
 pub const DXGI_ERROR_DEVICE_REMOVED_HRESULT: i32 = 0x887A_0005u32 as i32;
 /// `DXGI_ERROR_DEVICE_RESET` (C# `DxgiConstants.ErrorDeviceReset`).
 pub const DXGI_ERROR_DEVICE_RESET_HRESULT: i32 = 0x887A_0007u32 as i32;
-/// `DXGI_ERROR_WAS_STILL_DRAWING` (C# `DxgiConstants.ErrorWasStillDrawing`; unused by the C# renderer, kept for the audit).
+/// `DXGI_ERROR_WAS_STILL_DRAWING` (C# `DxgiConstants.ErrorWasStillDrawing`; unused by the C# renderer).
 pub const DXGI_ERROR_WAS_STILL_DRAWING_HRESULT: i32 = 0x887A_000Au32 as i32;
 /// `DXGI_STATUS_OCCLUDED` (C# `DxgiConstants.StatusOccluded`), a SUCCESS code: `Present` returns it when the window is not visible.
 pub const DXGI_STATUS_OCCLUDED_HRESULT: i32 = 0x087A_0001;
 
 /// A failed graphics call: the HRESULT plus the name of the call (the first argument of every `gfx` helper). Replaces the
-/// `COMException` that `ComInterop.Check` threw. `W8-12*` convert it one to one into `RenderError::Device { hresult, operation }`.
+/// `COMException` that `ComInterop.Check` threw. Maps one to one to `RenderError::Device { hresult, operation }`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GfxError {
     /// The failing HRESULT (negative).
@@ -101,7 +100,7 @@ impl<T> ResultExt<T> for windows::core::Result<T> {
     }
 }
 
-/// The `isize` window handle of the `pr_app` contracts (`RenderSurface::hwnd`, C# `nint`) as a `windows` `HWND` (D-W8-16e-2 precedent).
+/// The `isize` window handle of the `pr_app` contracts (`RenderSurface::hwnd`, C# `nint`) as a `windows` `HWND`.
 #[must_use]
 pub fn hwnd(raw: isize) -> HWND {
     HWND(raw as *mut core::ffi::c_void)

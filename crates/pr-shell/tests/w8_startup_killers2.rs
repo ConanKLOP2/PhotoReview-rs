@@ -1,4 +1,4 @@
-//! cl-startup mutation regressions for `pr-shell` startup files. Fakes only; no window, no real log file, no user data.
+//! Startup regression tests for `pr-shell`. Fakes only; no window, no real log file, no user data.
 #![cfg(windows)]
 
 use std::error::Error;
@@ -58,7 +58,6 @@ impl Error for Boom {}
 /// One test owns the process-wide `AppLog` instance of this binary (no other test here touches it).
 #[test]
 fn global_log_forwards_every_member_to_the_process_wide_app_log() {
-    // Mutants: crates/pr-shell/src/startup/graph.rs:111 `enabled` -> true/false, :116 `info`, :121 `warn`, :126 `error` -> ().
     let memory = Arc::new(MemoryLog::default());
     let previous = AppLog::global().instance();
     AppLog::global().set_instance(Some(memory.clone()));
@@ -84,7 +83,6 @@ fn global_log_forwards_every_member_to_the_process_wide_app_log() {
 
 #[test]
 fn diag_options_is_the_process_wide_snapshot_not_a_fresh_default() {
-    // Mutant: crates/pr-shell/src/startup/graph.rs:137 `diag_options` -> `Arc::new(Default::default())`.
     // The snapshot is one cached Arc (C# `Lazy<Snapshot>`): a fresh Arc is a different allocation.
     assert!(Arc::ptr_eq(&diag_options(), &DiagOptions::current()));
     assert!(Arc::ptr_eq(&diag_options(), &diag_options()));
@@ -99,7 +97,6 @@ impl EnvSource for Env {
 
 #[test]
 fn shell_startup_options_debug_names_the_type_and_its_scalar_members() {
-    // Mutant: crates/pr-shell/src/startup/options.rs:76 `<Debug for ShellStartupOptions>::fmt` -> Ok(Default::default()).
     let text = format!("{:?}", ShellStartupOptions::from_env(&Env));
     assert!(text.contains("ShellStartupOptions"), "{text}");
     assert!(text.contains("activate: true"), "{text}");

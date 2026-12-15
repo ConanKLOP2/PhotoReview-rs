@@ -1,11 +1,5 @@
-//! MUT10 (2026-11-06): the default arms of `ShellWindowInner::process_message` (`host/shell_window/messages.rs`).
-//!
-//! * `84:13` (delete the default `WM_SIZE => { invalidate(); 0 }` arm): with no handler the message falls to `DefWindowProc`, which gives `0` too, so
-//!   the only visible difference is that no frame is requested. `is_render_requested()` shows it.
-//! * `88:13` (delete the default `WM_DPICHANGED => 0` arm): the message falls to `DefWindowProc`. No test can tell the two apart if `DefWindowProc`
-//!   gives `0` and changes nothing the arm did not; `dpi_changed_default_arm_is_indistinguishable_from_def_window_proc` records the observation over
-//!   the input classes of `wParam` and `lParam` (it passes under the mutant; see `P10-HOST-SMALL-MUT-2026-11-06`).
-//!
+//! The default arms of `ShellWindowInner::process_message` (`host/shell_window/messages.rs`): the default `WM_SIZE` arm requests a frame (`is_render_requested()` shows it);
+//! the default `WM_DPICHANGED => 0` arm is indistinguishable from `DefWindowProc`, which `dpi_changed_default_arm_is_indistinguishable_from_def_window_proc` records.
 //! Native tests (hidden real window, a UI thread): `#[ignore = "native: needs desktop"]`. Every wait is bounded; no sleeps.
 #![cfg(windows)]
 

@@ -1,11 +1,8 @@
-//! Tests for W5-14a (`pr_turbojpeg::area_resampler`): port of `PhotoReview.Imaging.TurboJpeg/PixelAreaResampler.cs`
-//! (C# baseline d92d6aae), tests from `tests/PhotoReview.Imaging.Tests/Pixels/PixelAreaResamplerTests.cs`, plus the
-//! golden-driven test over `tests/golden/pixel-area-resample.json` (inputs in `tests/golden-inputs/`).
+//! Tests for `pr_turbojpeg::area_resampler`: port of `PhotoReview.Imaging.TurboJpeg/PixelAreaResampler.cs`
+//! (tests from `PixelAreaResamplerTests.cs`) plus the golden test over `tests/golden/pixel-area-resample.json`.
 //!
-//! Documented skips (not portable to Rust, see the contract W5-14a): the null half of
-//! `Resize_RejectsBadArguments_AndDoesNotLeak` (`ArgumentNullException` has no Rust twin: `src` is a reference), and the
-//! golden case `error-null-source` (`rust: false` in the inputs). The `PixelAssert`/`Fill` helpers of the C# test support
-//! are re-implemented locally (the pr-test-support crate has no pixel helpers).
+//! Skips: the null half of `Resize_RejectsBadArguments_AndDoesNotLeak` (`src` is a reference) and the golden case
+//! `error-null-source`. The `PixelAssert`/`Fill` helpers are re-implemented locally.
 
 use std::collections::HashMap;
 
@@ -151,7 +148,7 @@ fn check_all(label: &str, failures: &[String]) {
     );
 }
 
-/// Line port of the C# `W514aBuild` (tools/oracle-cs/Commands/W5-14a.cs): the source buffer described by a golden input.
+/// Line port of the C# `W514aBuild`: the source buffer described by a golden input.
 /// Kinds: `formula`, `const`, `lcg`, `checker`, `bytes`; `src_alpha` (default 255) is the fourth byte of every pixel.
 fn build_source(input: &Value) -> PixelBuffer {
     let sw = i32_of(input, "sw");
@@ -453,7 +450,7 @@ fn golden_pixel_area_resample_slow_12m_pixel_case() {
     check_all("golden pixel-area-resample (slow)", &failures);
 }
 
-// New tests that pin what the C# only implies (not in the C# suite; see the contract W5-14a, section 4)
+// New tests that pin what the C# only implies (not in the C# suite)
 
 /// Deterministic per-column table invariants: every column's overlaps sum to `sw`, `first` and `offset` are monotone,
 /// every overlap is in `1..=tw`.

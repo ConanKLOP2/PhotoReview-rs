@@ -1,13 +1,5 @@
-//! Lane `st-painter-tests` (ST-GAPMAP2 section 6, task 9; PARITY rows X-chrome-painter-controls and X-chrome-painter-frame): the three gaps those rows still list.
-//!
-//! 1. The 144 dpi variant of the painter geometry (W8-18m open question 2). A real 144 dpi window cannot be made on an arbitrary machine (the window dpi is the
-//!    dpi of its monitor), so the whole 144 dpi chain `paint_scale(144)` -> `scaled` -> `push_button_draw` / `group_box_layout` is pinned as pure data, with the
-//!    worked values of the C# rounding (`Math.Round`, to even).
-//! 2. `Fill` with an empty rectangle draws nothing (C# `if (right <= left || bottom <= top) return;`). `fill` is `pub(super)` and there is no recording DC, so the
-//!    pure tests classify the rectangles the public geometry hands to `fill` with the same predicate, and the native test paints a control whose client area is
-//!    empty and checks that no pixel outside it changed.
-//! 3. `SS_ETCHEDHORZ` / `SS_ETCHEDVERT` fixtures with a NON-empty client area. The system makes a freshly created etched line window 2 px thin with an empty client
-//!    area, so `dialogs_painter_frame.rs` could only measure `SS_ETCHEDFRAME`; here the control is resized after creation and the painted line is measured.
+//! Painter gaps: the 144 dpi geometry as pure data (C# `Math.Round`, to even), `Fill` with an empty rectangle draws nothing, and etched lines with a
+//! non-empty client area (a fresh etched line window is 2 px thin with an empty client, so the control is resized before measuring).
 //!
 //! Pure tests run everywhere; native tests are `#[ignore = "native: needs desktop"]` (hidden/offscreen window + `PrintWindow`, like the sibling files).
 

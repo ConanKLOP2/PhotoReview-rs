@@ -1,4 +1,4 @@
-//! Tests for W4-10b: `pr_imaging::cache::thumbnails` (port of C# `ThumbnailCache`, baseline d92d6aae), plus the golden
+//! Tests for `pr_imaging::cache::thumbnails` (port of C# `ThumbnailCache`, baseline d92d6aae), plus the golden
 //! packages `thumbnail-cache-key` (pure, not ignored) and `thumbnail-disk-decode` (native, ignored).
 //!
 //! Native twins live in pr-platform-win/tests/wic_imaging_twins_thumbnail.rs (dependency direction).
@@ -216,7 +216,7 @@ impl EmbeddedThumbnailBackend for NoThumbnailBackend {
     }
 }
 
-/// Fake W4-02b backend: one frame with a main size, an embedded thumbnail size and an orientation of 1.
+/// Fake embedded-thumbnail backend: one frame with a main size, an embedded thumbnail size and an orientation of 1.
 struct FakeEmbeddedBackend {
     main: (u32, u32),
     thumbnail: (u32, u32),
@@ -958,7 +958,7 @@ fn clear_disk_tolerates_locked_file() {
 #[test]
 fn thumbnail_cache_embedded_thumbnail_uses_the_injected_codec() {
     // C#: Pixels/Wp06BridgeSplitTests.ThumbnailCache_EmbeddedThumbnail_UsesTheInjectedCodec
-    // Default reader + a fake W4-02b backend; the platform image is the injected codec's Opaque image.
+    // Default reader + a fake embedded-thumbnail backend; the platform image is the injected codec's Opaque image.
     let root = TempRoot::new("wp06");
     let fs_fake = Arc::new(FakeFileSystem::new());
     fs_fake.add_file(SOURCE, b"jpeg-with-exif-thumbnail");
@@ -1036,7 +1036,7 @@ fn pending_wait_timeout_and_try_result_do_not_consume_the_outcome() {
 
 #[test]
 fn dropped_caller_then_load_fails_removes_in_flight_entry() {
-    // C#: RV-I10 (replaced). Rust has no unobserved task exceptions; drop the only handle, let the reader fail, then a
+    // Replaces a C# test: Rust has no unobserved task exceptions; drop the only handle, let the reader fail, then a
     // new get must start a NEW load (reader calls 2) and nothing panics.
     let fx = Fixture::new(FakeCacheReader::failing(|| DecodeError::Canceled));
     let (embedded, calls, gate) = gate_first_call(|index| {
@@ -1061,11 +1061,11 @@ fn dropped_caller_then_load_fails_removes_in_flight_entry() {
     assert_eq!(calls.load(Ordering::SeqCst), 2, "the second get started a new load");
 }
 
-// ---- Rust-only adversarial checks (finish pass): INV-2, perf, error classes, seams -----------------------------------
+// ---- Rust-only adversarial checks -----------------------------------
 
 #[test]
 fn clear_disk_during_load_result_is_not_cached() {
-    // Rust-only: semantics 7 (ClearDisk bumps the generation like ClearMemory; INV-2)
+    // Rust-only: semantics 7 (ClearDisk bumps the generation like ClearMemory)
     let fx = Fixture::new(FakeCacheReader::failing(|| DecodeError::Canceled));
     let (embedded, calls, gate) = gate_first_call(|_| Ok(Some(decoded_image(16, 16, (64, 64)))));
     let cache = fx.cache(embedded);
@@ -1226,7 +1226,7 @@ fn panicking_reader_reports_panicked_and_is_not_cached() {
 #[test]
 fn failed_spawn_reports_spawn_error_and_is_not_cached() {
     // Rust-only: semantics 3 and 9 (a spawn failure publishes Err(Spawn) and forgets the entry; the start-up sweep's
-    // spawn failure is logged and its signal is done, OQ8)
+    // spawn failure is logged and its signal is done)
     let fx = Fixture::new(FakeCacheReader::failing(|| DecodeError::Canceled));
     let spawns = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&spawns);
@@ -1360,7 +1360,7 @@ fn disk_hit_notes_the_access_with_the_injected_clock() {
 
 #[test]
 fn non_cache_entry_disk_failure_propagates_and_keeps_the_entry() {
-    // Rust-only: semantics 4 / trap 7.9 (out of memory is not a damaged entry: no delete, no fall-through)
+    // Rust-only: semantics 4 (out of memory is not a damaged entry: no delete, no fall-through)
     let root = TempRoot::new("disk-oom");
     let source = root.join("a.jpg");
     fs::write(&source, SOURCE_BYTES).expect("write source");
@@ -1456,7 +1456,7 @@ fn decode_disk_thumbnail_refuses_an_empty_entry_and_passes_the_exact_bytes() {
 #[test]
 fn abandoned_load_is_forgotten_before_it_ends() {
     // Rust-only (DIVERGENCE in PendingThumbnail::drop): once the last handle is dropped, a new get starts a new load
-    // at once instead of joining the abandoned one (deterministic twin of the RV-I10 replacement)
+    // at once instead of joining the abandoned one
     let fx = Fixture::new(FakeCacheReader::failing(|| DecodeError::Canceled));
     let (embedded, calls, gate) = gate_first_call(|index| {
         if index == 0 {

@@ -1,4 +1,4 @@
-//! Unit W8-18n, part 1 (contract `contracts/W8-18n.md`): check box, radio button, combo box, progress bar and trackbar of the chrome painter,
+//! Check box, radio button, combo box, progress bar and trackbar of the chrome painter,
 //! `painter::widgets`. Pure layout tests run everywhere (worked examples hand-computed from the C# `DrawCheckOrRadio`, `DrawComboBox`, `DrawProgress`,
 //! `DrawTrackbar`); the native pixel tests are `#[ignore = "native: needs desktop"]` and measure real offscreen windows with `PrintWindow`.
 
@@ -416,7 +416,7 @@ fn tick_xs_degenerate_inputs() {
             }
         }
     }
-    // Bounded guard (MUT9, widgets.rs 641:56): the step is `ceil(min_gap / max(0.01, span / gaps))`; with `span * gaps` the step would be 1 and the call below
+    // Bounded guard: the step is `ceil(min_gap / max(0.01, span / gaps))`; with `span * gaps` the step would be 1 and the call below
     // would loop 2^31 times (a timeout, not a failure). Count 1000 shows the same step rule in 1000 iterations, so the mutant fails here by assertion first.
     assert_eq!(tick_xs(0, 11, 1000, 0, 1000, true, None, 1.0), [0, 6, 10]);
     // A huge count with a tiny span: the step grows (600), so the loop is a few million iterations at most.

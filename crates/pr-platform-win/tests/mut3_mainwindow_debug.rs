@@ -1,6 +1,5 @@
-//! MUT3-HOST (2026-11-06): the `Debug` impls of `host/main_window/core.rs` (`FeatureOptions`, `MainWindowOptions`, `ViewportCallbacks`,
-//! `MainWindowDeps`) were never read by a test, so `fmt -> Ok(Default::default())` (prints nothing) survived. `FeatureOptions` and `MainWindowOptions`
-//! are plain values; the other two are captured by the fixture while it builds a real hidden window.
+//! Tests the `Debug` impls of `host/main_window/core.rs` (`FeatureOptions`, `MainWindowOptions`, `ViewportCallbacks`, `MainWindowDeps`): each must print its fields.
+//! The first two are plain values; the other two are captured by the fixture while it builds a real hidden window.
 #![cfg(windows)]
 
 #[path = "../../pr-app/tests/file_action_fakes/mod.rs"]

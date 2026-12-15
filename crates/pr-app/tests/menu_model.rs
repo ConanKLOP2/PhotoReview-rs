@@ -1,6 +1,6 @@
-//! Tests for `pr_app::menus::{model, builder}` (C# `Menus/ContextMenuModelBuilder.cs`).
-//! Ported from `ContextMenuModelBuilderTests.cs`; the two `CalculateClickLevel...` cases live in
-//! `menus_zoom_rules.rs`. Tests marked "new" have no C# twin.
+//! Tests for `pr_app::menus::{model, builder}` (C# `Menus/ContextMenuModelBuilder.cs`,
+//! baseline `d92d6aae`). Ported from `ContextMenuModelBuilderTests.cs`; the two `CalculateClickLevel...` cases live in
+//! `menus_zoom_rules.rs`. Tests marked "new" have no C# twin (contract section "C# tests to port").
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -151,7 +151,7 @@ fn layout_hiding_the_entry_removes_the_whole_submenu() {
     );
 }
 
-// C#: ExternalEditorsMenuModelTests (all eight scenarios).
+// C#: ExternalEditorsMenuModelTests (all eight scenarios), oracle W9-E6.cs at 7eaee2a2.
 #[test]
 fn external_editor_menu_replays_all_18_oracle_cases() {
     use pr_core::settings::external_editors::ExternalEditor;
@@ -551,7 +551,7 @@ fn build_text_shortcut_and_automation_name_are_read_from_settings_and_tr() {
         zoom_to.automation_name.as_deref(),
         Some(tr::main_menu_zoom_to_level_automation_name(150).as_str())
     );
-    // The accelerator text is what a person reads on the key ("D3" is the WPF name of the digit 3).
+    // UI/UX finding #24: the accelerator text is what a person reads on the key ("D3" is the WPF name of the digit 3).
     assert_eq!(zoom_to.shortcut_text.as_deref(), Some("3"));
     assert_eq!(find(&items, "Refresh").shortcut_text, None);
     assert_eq!(
@@ -726,7 +726,7 @@ fn build_all_ids_are_unique_across_the_whole_tree() {
 // New tests
 
 // new: a NaN effective zoom is "Fit" through zoom_rules, so Zoom.SetCurrentAsClickLevel is disabled
-// (builder-level twin of the zoom_rules NaN case; NaN cannot come from JSON, so no golden case).
+// (builder-level twin of W8-01d's NaN case; NaN cannot come from JSON, so no golden case).
 #[test]
 fn build_non_finite_zoom_disables_set_current() {
     let _en = english();
@@ -792,7 +792,7 @@ fn tree_json(items: &[MenuItemModel]) -> Value {
     )
 }
 
-/// The oracle tree holds the raw WPF key names as accelerator text; the Rust menu shows `display_key_name` of them (the ONLY
+/// UI/UX finding #24: the oracle tree holds the raw WPF key names as accelerator text; the Rust menu shows `display_key_name` of them (the ONLY
 /// divergence of the golden, so only the `shortcut` fields are rewritten, recursively).
 fn friendly_shortcuts(tree: &Value) -> Value {
     match tree {

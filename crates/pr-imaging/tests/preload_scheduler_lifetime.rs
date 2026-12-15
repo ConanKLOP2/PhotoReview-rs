@@ -1,5 +1,5 @@
 //! Port of `tests/PhotoReview.Imaging.Tests/PreloadLateNavigationTests.cs` (79 lines) and
-//! `PreloadLifetimeTrackingTests.cs` (46 lines) (C# baseline d92d6aae), Q-R26 / RV-I13: a navigation that lands during an
+//! `PreloadLifetimeTrackingTests.cs` (46 lines) (C# baseline d92d6aae): a navigation that lands during an
 //! all-cached pass is served by the same scheduler, and many navigations keep the lifetime bookkeeping bounded.
 //!
 //! Test notes: the C# re-entrant `PreloadAroundAsync` from `OnCheck` runs inside the target's cache lookup; the scheduler

@@ -1,7 +1,7 @@
-//! The production constructor of the Explorer order provider (W8-09b slice S2, `contracts/W8-09b.md`, decision D-W8B6-151).
+//! The production constructor of the Explorer order provider.
 //!
 //! C# `services.AddSingleton<IExplorerOrderProvider, ExplorerOrderService>()` (`SharedServiceRegistration.cs` line 110, baseline `d92d6aae`): the DI container used the public constructor `ExplorerOrderService(ILog? log = null)` (the other, with a query seam, is `internal`),
-//! which wires `ExplorerNativeView.Query` when no query is given. The Rust port (W6-01c/d) kept `ExplorerOrderService` and `explorer_native_view::query_shell`
+//! which wires `ExplorerNativeView.Query` when no query is given. The Rust port kept `ExplorerOrderService` and `explorer_native_view::query_shell`
 //! `pub(crate)` and gave the service only `with_query(query, log)`, so no code OUTSIDE this crate can build the production provider. This module is the missing public door:
 //! one function, no new behaviour. The two `pub(crate)` modules stay as they are (their tests `#[path]`-include the files, so they must not name `crate::` siblings that the test crates lack;
 //! this file is NOT included by any test).

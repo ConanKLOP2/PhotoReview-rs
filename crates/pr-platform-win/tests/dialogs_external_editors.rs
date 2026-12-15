@@ -1,4 +1,4 @@
-//! All committed W9-E2 dialog-external-editors oracle cases; no window created.
+//! All committed dialog-external-editors oracle cases; no window created.
 #[path = "common/dialogs_secondary_fixture.rs"]
 mod fixture;
 use fixture::{FakeMeasure, LanguageGuard};

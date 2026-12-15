@@ -1,9 +1,6 @@
-//! Tests for `pr_shell::composition::factories` (contract W8-09a). Port of the `ServiceFactoriesTests` slice of the C# baseline
-//! d92d6aae (`tests/PhotoReview.App.Tests/Composition/ServiceFactoriesTests.cs`); `AppDecoderFactory_EveryBackendGoesThroughTheWebpHeicSwitch`
-//! belongs to W8-09b (it resolves the whole service graph).
+//! Tests for `pr_shell::composition::factories`. Port of the `ServiceFactoriesTests` slice of the C# baseline d92d6aae (`tests/PhotoReview.App.Tests/Composition/ServiceFactoriesTests.cs`); `AppDecoderFactory_EveryBackendGoesThroughTheWebpHeicSwitch` is in `composition_registry.rs`.
 //!
-//! The recovery tests run on `FakeFileSystem` and `FakeRecycleBin` (never the real Recycle Bin, AGENTS.md). The prefetch tests use
-//! real temp files (the cache stats the file) and a counting `SourceReader`.
+//! The recovery tests run on `FakeFileSystem` and `FakeRecycleBin` (never the real Recycle Bin, AGENTS.md). The prefetch tests use real temp files (the cache stats the file) and a counting `SourceReader`.
 
 use std::io::{self, Cursor};
 use std::path::{Path, PathBuf};
@@ -38,7 +35,7 @@ use pr_shell::composition::factories::{
 use pr_test_support::{FakeClock, FakeFileSystem, FakeRecycleBin, RecordingLog, TempRoot};
 use pr_turbojpeg::decoder::{EnglishTurboJpegTexts, FineScaleError};
 
-// Recovery retry: the live permanent-delete setting (Q-R8)
+// Recovery retry: the live permanent-delete setting
 
 const STAMP_TICKS: i64 = 639_253_296_000_000_000; // 2026-09-18T12:00:00Z
 const JPG: &str = r"C:\photos\a.jpg";
@@ -303,7 +300,7 @@ fn create_raw_decoder_lib_raw_missing_wires_neither_and_never_creates_them() {
     assert_eq!(probes.load(Ordering::SeqCst), 1);
 }
 
-// Source prefetch (Q-FMT-WEBP-HEIC)
+// Source prefetch
 
 /// C# `CountingSourceReader`: serves four bytes and records every opened path.
 #[derive(Default)]
@@ -381,7 +378,7 @@ fn source_prefetch_skips_the_read_only_for_files_the_router_would_refuse() {
     }
 }
 
-// New test: T7, the refusal is decided before the cancel check; a cancelled token never reads.
+// New test: the refusal is decided before the cancel check; a cancelled token never reads.
 #[test]
 fn source_prefetch_cancelled_token_gives_canceled_and_reads_nothing() {
     let root = TempRoot::new("webp-heic-prefetch-cancel");
@@ -429,7 +426,7 @@ fn source_prefetch_reads_the_switch_at_call_time() {
     assert_eq!(reader.opened(), [webp]);
 }
 
-// New test: T8, a failing read comes back as a DecodeError (a missing file is not a panic and not a success).
+// New test: a failing read comes back as a DecodeError (a missing file is not a panic and not a success).
 #[test]
 fn source_prefetch_maps_a_missing_file_to_a_decode_error() {
     let root = TempRoot::new("webp-heic-prefetch-missing");
@@ -518,7 +515,7 @@ fn webp_deps(reader: Arc<dyn SourceReader>) -> DecoderDeps {
     }
 }
 
-// New test: Win32 host (NE-8): WicDirect stands alone, over the shared reader, and no fallback decoder exists to catch its failure.
+// New test: Win32 host: WicDirect stands alone, over the shared reader, and no fallback decoder exists to catch its failure.
 #[test]
 fn webp_heic_decoder_without_wpf_fallback_is_wic_alone() {
     let reader = Arc::new(GarbageSourceReader::default());

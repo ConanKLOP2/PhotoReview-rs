@@ -1,7 +1,7 @@
 //! Port of `BenchmarkDialog.cs` lines 21 to 42 (the ids), 105 to 136 (`BuildItems`) and 566 to 660 (the whole layout: `Margin`, `FieldHeight`, `ButtonHeight`,
-//! `PreferredClientSize`, `MinimumClientSize`, `LayoutControls`, `FitColumns`), baseline `d92d6aae`. Unit W8-18r. Contract: `contracts/W8-18r.md`.
+//! `PreferredClientSize`, `MinimumClientSize`, `LayoutControls`, `FitColumns`), baseline `d92d6aae`.
 //!
-//! Everything arithmetic is a pure function of a `&dyn DialogMeasure` (D-W8B5-501) that returns a plan; `apply_layout` executes the plan on a real dialog. The
+//! Everything arithmetic is a pure function of a `&dyn DialogMeasure` that returns a plan; `apply_layout` executes the plan on a real dialog. The
 //! status-line height of the last layout is the only state ([`LayoutState`], C# `_statusHeight`).
 use std::cell::Cell;
 
@@ -61,16 +61,7 @@ pub const FIXED_COLUMN_UNITS: [i32; COLUMN_COUNT] = [16, 0, 54, 62, 40, 36, 36, 
 /// `compact_columns_show_their_texts_with_the_real_font`).
 pub const COMPACT_COLUMN_UNITS: [i32; COLUMN_COUNT] = [14, 0, 54, 39, 34, 33, 33, 33, 33, 0];
 
-/// C# `BuildItems()` (static), pure: the 19 controls in Tab order. `child = DIALOG_STYLE_CHILD`, `tab = WS_TABSTOP`, `text = child | SS_NOPREFIX`, `edit = child | tab |
-/// ES_AUTOHSCROLL`: Static `HEADER_ID` (`tr::benchmark_header()`, `text`); Static `DESCRIPTION_ID` (`benchmark_description`, `text`); Edit `FOLDER_ID` (`""`, `edit`, ex
-/// `WS_EX_CLIENTEDGE`); Button `BROWSE_ID` (`benchmark_browse`, `child | tab | BS_PUSHBUTTON`); Static `LIMIT_LABEL_ID` (`benchmark_image_limit_label`, `text`); Edit
-/// `LIMIT_ID` (`edit`, ex `WS_EX_CLIENTEDGE`); Static `PROFILES_LABEL_ID` (`benchmark_profiles_label`, `text`); Button `SELECT_ALL_ID` (`benchmark_select_all`) and
-/// `SELECT_NONE_ID` (`benchmark_select_none`), `child | tab | BS_PUSHBUTTON`; ListBox `PROFILES_ID` (`""`, `child | tab | WS_VSCROLL | LBS_NOTIFY |
-/// LBS_NOINTEGRALHEIGHT | LBS_MULTIPLESEL | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS`, ex `WS_EX_CLIENTEDGE`); Button `RUN_ID` (`benchmark_run`, `child | tab |
-/// BS_DEFPUSHBUTTON`); Button `QUICK_CHECK_ID` (`benchmark_quick_check`, `child | tab | BS_PUSHBUTTON`); Button `CANCEL_RUN_ID` (`common_cancel`, `child | tab |
-/// BS_PUSHBUTTON | WS_DISABLED`); Progress `PROGRESS_ID` (`""`, `child | ProgressControl::DEFAULT_STYLE`); Static `STATUS_ID` (`""`, `text`); ListView `RESULTS_ID`
-/// (`""`, `child | ListViewControl::DEFAULT_STYLE`); Button `OPEN_REPORT_ID` (`benchmark_open_report`), `OPEN_FOLDER_ID` (`benchmark_open_result_folder`), `CLOSE_ID`
-/// (`common_close`), each `child | tab | BS_PUSHBUTTON`. Texts are the ambient language at the call.
+/// C# `BuildItems()` (static), pure: the 19 controls in Tab order (styles as in the C#); texts are the ambient language at the call.
 pub fn build_items() -> Vec<DialogItem> {
     use crate::dialogs::native::controls::{custom::ProgressControl, list_tree::ListViewControl};
     use crate::dialogs::native::template::{DIALOG_STYLE_CHILD as child, DialogControlClass as C, DialogItem as I};
@@ -243,20 +234,8 @@ pub struct BenchmarkLayoutPlan {
     pub column_widths: [i32; COLUMN_COUNT],
 }
 
-/// C# `LayoutControls(clientWidth, clientHeight)` (lines 579 to 639), the whole body: `m = margin`; `content = max(1, client_width - 2 * m)`; `y = m`. Header: `h =
-/// measure_item_height(HEADER_ID, content)`, place `(m, y, content, h)`, `y += h + dy(2)`. Description the same with `y += h + dy(8)`. Folder row: `browse =
-/// button_width([BROWSE_ID])`; `Place(FOLDER_ID, m, y, max(dx(40), content - browse - dx(4)), fh)`; `Place(BROWSE_ID, m + content - browse, y, browse, fh)`; `y += fh +
-/// dy(6)` (`fh = field_height`). Limit row: `lw = measure_text_width(item_text(LIMIT_LABEL_ID))`; `Place(LIMIT_LABEL_ID, m, y + (fh - line_height) / 2, lw + dx(2),
-/// line_height)`; `Place(LIMIT_ID, m + lw + dx(8), y, dx(40), fh)`; `y += fh + dy(6)`. Profiles label row: `buttons = button_width([SELECT_ALL_ID, SELECT_NONE_ID])`;
-/// `label_width = max(dx(60), content - 2 * buttons - dx(12))`; `label = measure_item_height(PROFILES_LABEL_ID, label_width)`; `row = max(label, fh)`;
-/// `Place(PROFILES_LABEL_ID, m, y + (row - label) / 2, label_width, label)`; `Place(SELECT_ALL_ID, m + content - 2 * buttons - dx(4), y + (row - fh) / 2, buttons, fh)`;
-/// `Place(SELECT_NONE_ID, m + content - buttons, same y, buttons, fh)`; `y += row + dy(3)`. Profile list: `profiles_item_height = line_height + dy(5)`, `list_height =
-/// dy(64)`, `Place(PROFILES_ID, m, y, content, dy(64))`, `y += dy(64) + dy(6)`. Run row: `run = button_width([RUN_ID, QUICK_CHECK_ID, CANCEL_RUN_ID])`; `Place(RUN_ID, m, y,
-/// run, fh)`; `Place(QUICK_CHECK_ID, m + run + dx(6), y, run, fh)`; `Place(CANCEL_RUN_ID, m + 2 * (run + dx(6)), y, run, fh)`; `y += fh + dy(8)`. Progress:
-/// `Place(PROGRESS_ID, m, y, content, max(dy(4), dy(5)))`, `y += dy(5) + dy(4)`. Status: `status = 0` when `item_text(STATUS_ID)` is empty, else
-/// `measure_item_height(STATUS_ID, content)`; `Place(STATUS_ID, m, y, content, status)`; `y += status + dy(6)`. Bottom: `bottom_top = client_height - m - fh`; the button row at
-/// `bottom_top` (right margin `m`, height `fh`); `results = max(dy(30), bottom_top - dy(8) - y)`; `Place(RESULTS_ID, m, y, content, results)`; `column_widths(m, content)`.
-/// Wrapping `i32` arithmetic and truncating division (D-W8B5-312).
+/// C# `LayoutControls(clientWidth, clientHeight)` (lines 579 to 639), the whole body: header, description, folder row, limit row, profiles label row, profile list, run row, progress, status, the bottom button row and the results grid, in the C# order and with its dx / dy constants.
+/// Wrapping `i32` arithmetic and truncating division.
 pub fn layout_plan(m: &dyn DialogMeasure, client_width: i32, client_height: i32) -> BenchmarkLayoutPlan {
     let x = margin(m);
     let content = client_width.wrapping_sub(x.wrapping_mul(2)).max(1);

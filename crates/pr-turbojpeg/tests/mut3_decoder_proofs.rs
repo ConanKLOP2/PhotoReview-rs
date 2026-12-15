@@ -1,9 +1,7 @@
-//! MUT3 (2026-11-06), task P2: killers and whole-domain proofs for the pr-turbojpeg `decoder.rs` survivors that N4 left open
-//! (382:27, 580:23, 580:55, 698:28, 698:57, 1126:47, 1126:62). No `turbojpeg.dll`, no golden file, no sleep. One test is
-//! `#[ignore]`d because it reserves 2 GiB of address space (lazily zeroed pages).
+//! Whole-domain proofs for `pr-turbojpeg` `decoder.rs`. No `turbojpeg.dll`, no golden file, no sleep. One test is `#[ignore]`d
+//! because it reserves 2 GiB of address space (lazily zeroed pages).
 //!
-//! Vocabulary used in the evidence file: a mutant is PROVEN when the test passes under it and the divergent state is enumerated
-//! (value by value, or class by class where the code only branches on the class), KILLED when the test fails under it.
+//! "Proven" means the test passes under the alternative and the divergent state is enumerated (value by value, or class by class).
 
 use std::io::{self, Read};
 use std::sync::{Arc, Mutex};

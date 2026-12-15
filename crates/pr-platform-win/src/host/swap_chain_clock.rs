@@ -1,13 +1,7 @@
-//! Port of `PhotoReview.Shell.Win32/Hosting/SwapChainFrameClock.cs` (100 lines, baseline `d92d6aae`). Unit W8-13b.
+//! Port of `PhotoReview.Shell.Win32/Hosting/SwapChainFrameClock.cs`.
 //!
-//! The main C-05 clock: ticks come from the swap chain's frame-latency waitable object (`IDXGISwapChain2::GetFrameLatencyWaitableObject`, reached
-//! through `RenderSurface::frame_latency_wait_handle()` of W8-12d). The handle belongs to the swap chain; this clock NEVER closes it. The object
-//! signals when the swap chain can take a new frame, that is "once per frame about to be presented" when the `Frame` handler presents on every tick.
-//! - A signal that arrives within half a period of the previous tick (frame latency > 1, first frames) is deferred to the end of the period.
-//! - A handler that does not present (nothing to draw) makes the object stop signalling: a fallback deadline of two periods keeps the clock running.
-//!
-//! Only the native smoke test needs a real surface: the clock takes the handle as an `isize` and every other test uses a semaphore handle or
-//! none (D-W8B3H-5).
+//! Ticks come from the swap chain's frame-latency waitable object; its handle belongs to the swap chain, so this clock NEVER closes it. A signal within half a period of the previous tick is deferred to the end of the period;
+//! a handler that does not present stops the signal, so a fallback deadline of two periods keeps the clock running.
 
 use std::sync::Arc;
 
@@ -75,7 +69,7 @@ impl ClockPolicy for SwapChainPolicy {
     }
 
     /// C# `DeadlineTimestamp`: not armed -> `i64::MAX`; deferred -> `last_tick + period`; else `max(last_tick, armed_at) + 2 * period`.
-    /// Saturating additions (a huge fixed period must not wrap, T7).
+    /// Saturating additions (a huge fixed period must not wrap).
     fn deadline_timestamp(&self, armed: bool) -> i64 {
         if !armed {
             return i64::MAX;

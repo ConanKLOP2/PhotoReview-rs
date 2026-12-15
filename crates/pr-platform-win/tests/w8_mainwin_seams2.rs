@@ -1,14 +1,5 @@
-//! Lane `st-mainwin-seams2`: native killers for the main-window survivors that the earlier rounds left open
-//! (`X-main-window-windowing`, `X-main-window-lifecycle`, `X-host-shell-window-messages`).
-//!
-//! - `DisplayChangeHandler` (`WM_DISPLAYCHANGE` observer): reached directly through the accessor `MainWindow::display_change_handler()` (the only production
-//!   change of the lane, no behaviour change): returns `None` for EVERY message, posts a refit for `WM_DISPLAYCHANGE` only, `Debug` names the type;
-//! - `on_viewer_fullscreen_changed` guard (`windowing_disposed || is_destroyed`): a viewer `IsFullscreen` change that reaches a destroyed window touches nothing;
-//! - `update_fit_size_if_alive`: the posted `Render` job of a `CurrentImage` change in Fit mode really refits the decode box;
-//! - the F11 placement pair (`SavePlacement` hands `restore_state()` AND `restore_bounds()` of the F11 state to the placement port);
-//! - `WM_DPICHANGED` in the shell window procedure: the dpi is the LOW word of `wParam`, handlers see the change already applied, the default result is 0,
-//!   the change invalidates (one frame) even when the rectangle does not change.
-//!
+//! Native killers for the main-window survivors (`DisplayChangeHandler`, `on_viewer_fullscreen_changed`, `update_fit_size_if_alive`,
+//! the F11 placement pair and `WM_DPICHANGED` in the shell window procedure).
 //! Every test is `#[ignore = "native: needs desktop"]`: hidden windows (never shown or activated), fake windowing seams, no sleeps (every wait is bounded or a
 //! direct call). Run with `--include-ignored --test-threads=1`.
 #![cfg(windows)]
@@ -101,7 +92,6 @@ fn message(hwnd: isize, msg: u32) -> WindowMessage {
 
 // ---- DisplayChangeHandler -------------------------------------------------------------------------------------------------------------------
 
-// Kills `DisplayChangeHandler::try_handle` `==` -> `!=` (a refit for every other message), `-> Some(..)`, and `<DisplayChangeHandler as Debug>::fmt -> Ok(Default)`.
 #[test]
 #[ignore = "native: needs desktop"]
 fn display_change_handler_never_handles_and_refits_for_wm_displaychange_only() {
@@ -195,7 +185,7 @@ fn display_change_handler_after_the_window_is_gone_does_nothing() {
 
 // ---- on_viewer_fullscreen_changed -----------------------------------------------------------------------------------------------------------
 
-// Kills `on_viewer_fullscreen_changed`: `windowing_disposed || is_destroyed` -> `&&`. The shell window is destroyed (here by a plain close) while the main window is not
+// The shell window is destroyed (here by a plain close) while the main window is not
 // disposed: the viewer's `IsFullscreen` change reaches `on_viewer_fullscreen_changed` through `apply_changes` and must stop at the destroyed-window guard.
 #[test]
 #[ignore = "native: needs desktop"]
@@ -226,7 +216,7 @@ fn a_viewer_fullscreen_change_on_a_destroyed_window_touches_nothing() {
 
 // ---- update_fit_size_if_alive ---------------------------------------------------------------------------------------------------------------
 
-// Kills `update_fit_size_if_alive -> ()`: a `CurrentImage` change in Fit mode posts ONE `Render` job that refits (decode box from the live viewport and dpi).
+// `update_fit_size_if_alive`: a `CurrentImage` change in Fit mode posts ONE `Render` job that refits (decode box from the live viewport and dpi).
 #[test]
 #[ignore = "native: needs desktop"]
 fn a_current_image_change_in_fit_posts_a_render_job_that_refits_the_decode_box() {
@@ -400,7 +390,7 @@ fn stop(ui: &UiThread) {
     ui.invoke(dispose_window);
 }
 
-// The new dpi is the LOW word of `wParam` (the high word is the y dpi, equal to it in practice): kills `low_word` -> `high_word` in the `WM_DPICHANGED` arm.
+// The new dpi is the LOW word of `wParam` (the high word is the y dpi, equal to it in practice).
 #[test]
 #[ignore = "native: needs desktop"]
 fn dpi_changed_takes_the_new_dpi_from_the_low_word_of_wparam() {

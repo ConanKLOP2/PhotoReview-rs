@@ -3,7 +3,7 @@
 //! Q-FMT-WEBP-HEIC router: a WebP/HEIC/HEIF path goes to the WIC decoder chain whatever backend the user picked, every
 //! other path to the inner decoder unchanged. Before any disk read it refuses (a) these formats while the
 //! `WebpHeicSupportEnabled` switch is off and (b) a format whose Windows codec is missing (logged ONCE per format per
-//! process). Contract: `contracts/W4-12c.md`.
+//! process).
 
 use std::fmt;
 use std::sync::Arc;
@@ -61,7 +61,7 @@ impl WicCodecSupport {
 
 /// The three UI sentences the router attaches (C# `Tr.ImageErrorWebpHeicDisabled` / `ImageErrorWebpCodecMissing` /
 /// `ImageErrorHeifCodecMissing`, keys `image.error.webpHeicDisabled`, `image.error.webpCodecMissing`,
-/// `image.error.heifCodecMissing`). Injected instead of a static `Tr` (same idea as `SettingsTexts`, D13). Each call
+/// `image.error.heifCodecMissing`). Injected instead of a static `Tr`. Each call
 /// renders in the language current NOW: the router stores `Arc<dyn WebpHeicTexts>` + the file name in the error's
 /// `UserText` closure, so a language switch applies at display time.
 pub trait WebpHeicTexts: Send + Sync {
@@ -79,8 +79,7 @@ pub type EnabledSource = Arc<dyn Fn() -> bool + Send + Sync>;
 pub type CodecSource = Arc<dyn Fn() -> WicCodecSupport + Send + Sync>;
 
 /// `WebpHeicRoutingDecoder`. Implements [`ImageDecoder`] but NOT `CancellableImageDecoder`: the C# class does not
-/// implement `ICancellableImageDecoder` either, so `as_cancellable()` keeps the trait default `None` (parity trap, see
-/// the contract).
+/// implement `ICancellableImageDecoder` either, so `as_cancellable()` keeps the trait default `None`.
 pub struct WebpHeicRoutingDecoder {
     inner: Arc<dyn ImageDecoder>,
     wic_decoder: Arc<dyn ImageDecoder>,

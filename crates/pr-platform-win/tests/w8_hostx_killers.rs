@@ -1,4 +1,4 @@
-//! cl-hostx lane killers: the real `Win32LoopOs` seam (no window is created, only the calling thread's message queue and semaphores).
+//! Tests for the real `Win32LoopOs` seam (no window is created, only the calling thread's message queue and semaphores).
 #![cfg(windows)]
 
 use pr_platform_win::host::message_loop::{LoopOs, WaitOutcome, Win32LoopOs};
@@ -36,7 +36,7 @@ fn raw(handle: HANDLE) -> isize {
     handle.0 as isize
 }
 
-// message_loop.rs:115 `peek_message -> bool with true/false`; remove flag `if remove {PM_REMOVE} else {PM_NOREMOVE}` (:117).
+// `peek_message` honours the remove flag `if remove {PM_REMOVE} else {PM_NOREMOVE}`.
 #[test]
 fn win32_loop_os_peek_message_reports_and_removes_only_when_asked() {
     on_fresh_thread(|| {
@@ -60,7 +60,7 @@ fn win32_loop_os_peek_message_reports_and_removes_only_when_asked() {
     });
 }
 
-// message_loop.rs:120 `is_message_pending -> bool with true/false`; must not consume the message.
+// `is_message_pending` must not consume the message.
 #[test]
 fn win32_loop_os_is_message_pending_does_not_consume() {
     on_fresh_thread(|| {
@@ -75,7 +75,7 @@ fn win32_loop_os_is_message_pending_does_not_consume() {
     });
 }
 
-// message_loop.rs:132 `poll_handle -> bool with true/false`: a signaled semaphore is consumed, an empty one is not signaled.
+// `poll_handle`: a signaled semaphore is consumed, an empty one is not signaled.
 #[test]
 fn win32_loop_os_poll_handle_is_true_only_for_a_signaled_handle_and_consumes_it() {
     let empty = semaphore(0);
@@ -90,7 +90,7 @@ fn win32_loop_os_poll_handle_is_true_only_for_a_signaled_handle_and_consumes_it(
     }
 }
 
-// message_loop.rs:136-146 `wait`: result decoding (`result < count` -> Handle, `== count` -> Messages, else Timeout, WAIT_FAILED -> Failed).
+// `wait` result decoding (`result < count` -> Handle, `== count` -> Messages, else Timeout, WAIT_FAILED -> Failed).
 #[test]
 fn win32_loop_os_wait_decodes_handle_messages_timeout_and_failure() {
     on_fresh_thread(|| {
@@ -136,7 +136,7 @@ fn win32_loop_os_wait_decodes_handle_messages_timeout_and_failure() {
     });
 }
 
-// message_loop.rs:152 `post_quit -> ()`: PostQuitMessage makes the thread's next PeekMessage return WM_QUIT with the exit code in wParam.
+// `post_quit`: PostQuitMessage makes the thread's next PeekMessage return WM_QUIT with the exit code in wParam.
 #[test]
 fn win32_loop_os_post_quit_queues_wm_quit_with_the_exit_code() {
     on_fresh_thread(|| {
@@ -149,7 +149,7 @@ fn win32_loop_os_post_quit_queues_wm_quit_with_the_exit_code() {
     });
 }
 
-// message_loop.rs:280 `MessageLoop::quit -> ()`.
+// `MessageLoop::quit`.
 #[test]
 fn message_loop_quit_posts_wm_quit_for_the_calling_thread() {
     on_fresh_thread(|| {
@@ -162,7 +162,7 @@ fn message_loop_quit_posts_wm_quit_for_the_calling_thread() {
     });
 }
 
-// message_loop.rs:290 `MessageLoop::is_message_pending -> bool with true/false`.
+// `MessageLoop::is_message_pending`.
 #[test]
 fn message_loop_is_message_pending_follows_the_thread_queue() {
     on_fresh_thread(|| {
@@ -174,7 +174,7 @@ fn message_loop_is_message_pending_follows_the_thread_queue() {
     });
 }
 
-// message_loop.rs:168:72 `- with /` in `wait_timeout_ms` (the `frequency - 1` of the ceiling division) and the neighbouring operators.
+// `wait_timeout_ms` ceiling division (the `frequency - 1`) and the neighbouring operators.
 #[test]
 fn wait_timeout_ms_rounds_up_exactly() {
     use pr_platform_win::host::message_loop::wait_timeout_ms;
@@ -191,7 +191,7 @@ fn wait_timeout_ms_rounds_up_exactly() {
     assert_eq!(wait_timeout_ms(i64::MAX - 1, 1), 0xFFFF_FFFE, "capped below INFINITE");
 }
 
-// message_loop.rs:195 `<impl Debug for MessageLoop>::fmt -> Ok(Default::default())` (empty output).
+// `Debug for MessageLoop` prints something.
 #[test]
 fn message_loop_debug_names_the_type() {
     use pr_platform_win::host::error::HostError;
@@ -217,7 +217,7 @@ fn message_loop_debug_names_the_type() {
     assert!(format!("{message_loop:?}").starts_with("MessageLoop"));
 }
 
-// message_loop.rs:285 `MessageLoop::quit_with -> ()`: goes through the loop's own `LoopOs`.
+// `MessageLoop::quit_with` goes through the loop's own `LoopOs`.
 #[test]
 fn message_loop_quit_with_posts_wm_quit_through_the_os_seam() {
     on_fresh_thread(|| {

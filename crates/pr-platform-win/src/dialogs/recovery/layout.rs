@@ -1,5 +1,5 @@
-//! Port of `RecoveryDialog.cs`: the control ids and `BuildItems` (lines 41-68, 137-179), the sizes and `LayoutControls` (861-923, 863-876). Unit W8-18t.
-//! Contract: `contracts/W8-18t.md`. The arithmetic is pure over the narrow trait [`RecoveryLayoutBase`] (D-W8B5-607, the precedent of `ListDialogBase`), so it is
+//! Port of `RecoveryDialog.cs`: the control ids and `BuildItems` (lines 41-68, 137-179), the sizes and `LayoutControls` (861-923, 863-876).
+//! The arithmetic is pure over the narrow trait [`RecoveryLayoutBase`], so it is
 //! tested with a recording fake and needs no window; `impl RecoveryLayoutBase for NativeDialog` (below) is the thin delegation to the base-class helpers.
 
 use super::RecoveryTextSource;
@@ -98,7 +98,7 @@ pub const ALL_CONTROL_IDS: [i32; 28] = [
     CLOSE_ID,
 ];
 
-/// C# `BuildItems()` (lines 137-179): the 28 children in Z / Tab order, texts from `texts` (the key of each C# `Tr.*` property is listed in the contract),
+/// C# `BuildItems()` (lines 137-179): the 28 children in Z / Tab order, texts from `texts`,
 /// styles exactly as the C# (`child`, `tab`, `text`, `readOnlyLine`, the list box and combo box words, `WS_EX_CLIENTEDGE` where the C# has it).
 pub fn build_items(texts: &RecoveryTextSource) -> Vec<DialogItem> {
     use crate::dialogs::native::template::DialogControlClass::{Button, ComboBox, Edit, ListBox, Static};
@@ -261,7 +261,7 @@ pub struct DetailsLayout {
 }
 
 /// The members of the C# base class `NativeDialog` that the Recovery layout calls (C# names in the docs). Implemented below for [`NativeDialog`] and by a
-/// recording fake in the tests; the same trait serves `path_panel::{layout_details, place_path_group}` (18u).
+/// recording fake in the tests; the same trait serves `path_panel::{layout_details, place_path_group}`.
 pub trait RecoveryLayoutBase {
     /// C# `Dx(units)`: `(units * avg_char_width + 2) / 4`.
     fn dx(&self, dialog_units: i32) -> i32;

@@ -1,15 +1,6 @@
-//! `ShellOverlay` part 1: options, seams, state, constructor, accessors, data entry points and `dispose`. Port of `ShellOverlay.cs` lines 12 to 229 and 586
-//! to 592 (`ApplyModel`) and 660 to 674 (`Dispose`), baseline `d92d6aae`. Unit W8-15h (contract `contracts/W8-15h.md`).
-//!
-//! This file declares the struct with ALL fields (the W8-13e `create.rs` precedent); the other files of this module add `impl ShellOverlay` blocks.
-//!
-//! Ownership (D-W8B4O-4): C# kept `Toolbar`, `Status`, ... as properties AND inside the host's roots. Rust owns the elements ONCE, inside the
-//! [`OverlayHost`]: roots `InfoOverlayHost` (a `LayerElement` holding `StatusPanel`, `FolderInfoPanel`, `ZoomIndicatorPanel`, `CapturePairBadge` in that
-//! order) and `ToolbarPanel` (added last = on top). The typed properties become the closure accessors `with_toolbar`, `with_status`, ... (the state is in
-//! a `RefCell`, so a plain `&ToolbarPanel` cannot be returned). Mutation goes through `OverlayHost::root_mut` and `LayerElement::child_mut`.
-//!
-//! No borrow across a callback (D-W8B4O-7): every method reads the settings and the window flag BEFORE it borrows the state, mutates under a short
-//! `borrow_mut`, releases it, and only then calls `request_render`, the clock or any other injected function.
+//! `ShellOverlay` part 1: options, seams, state, constructor, accessors, data entry points and `dispose`. Port of `ShellOverlay.cs` lines 12 to 229, 586 to 592 and 660 to 674.
+//! The elements are owned ONCE, inside the [`OverlayHost`] (roots `InfoOverlayHost`, then `ToolbarPanel` on top); typed accessors are closures (`with_toolbar`, ...) because the state is in a `RefCell`.
+//! No borrow across a callback: every method reads settings and the window flag BEFORE it borrows, mutates under a short `borrow_mut`, releases it, and only then calls injected functions.
 
 use std::cell::{Cell, RefCell};
 use std::fmt;
@@ -41,21 +32,17 @@ use crate::shell_overlay::tooltips::OverlayTooltips;
 
 /// C# `ShellOverlay.HotZoneMargin`: the toolbar's hot zone is its box inflated by this many DIP on every side.
 pub const HOT_ZONE_MARGIN: f64 = 24.0;
-/// C# `ShellOverlay.FadeInMs`.
 pub const FADE_IN_MS: i64 = 150;
-/// C# `ShellOverlay.FadeOutMs`.
 pub const FADE_OUT_MS: i64 = 200;
 /// Id of the info overlay layer (C# `new LayerElement("InfoOverlayHost")`).
 pub const INFO_LAYER_ID: &str = "InfoOverlayHost";
 
 /// The frame clock as the overlay uses it: three members of `HostFrameClock`. `overlay_clock` adapts the window's `Rc<dyn HostFrameClock>` for production and
-/// tests use a 20-line fake (D-W8B4O-5). `FrameHandler`/`FrameTick` are the host twins of `pr_app::input::frame_clock`.
+/// tests use a 20-line fake. `FrameHandler`/`FrameTick` are the host twins of `pr_app::input::frame_clock`.
 pub trait OverlayFrameClock {
-    /// C# `Frame +=`.
     fn subscribe(&self, handler: FrameHandler) -> FrameHandlerId;
     /// C# `Frame -=`; an unknown id is a no-op; safe from inside a handler.
     fn unsubscribe(&self, id: FrameHandlerId);
-    /// C# `RequestFrame()`.
     fn request_frame(&self);
 }
 
@@ -80,11 +67,11 @@ pub fn overlay_clock(clock: Rc<dyn HostFrameClock>) -> Rc<dyn OverlayFrameClock>
 }
 
 /// What `OverlayMenuHost::show` ends with: the chosen item id, `None` when the user dismissed the menu, `Err` when the menu could not be built or shown
-/// (C# any exception except `OutOfMemoryException`). Same shape as `shell_menus::controller::PopupMenuHost::show` of W8-14e (D-W8B4O-6).
+/// (C# any exception except `OutOfMemoryException`). Same shape as `shell_menus::controller::PopupMenuHost::show`.
 pub type MenuShowResult = Result<Option<String>, Box<dyn std::error::Error>>;
 
-/// The popup menu service the Tools button uses (C# `IPopupMenuHost`): the trait is OWNED by W8-14e (`shell_menus::controller::PopupMenuHost`, same
-/// `show(&self, &[MenuItemModel], PointD) -> Result<Option<String>, Box<dyn Error>>`) and renamed on import (D-W8B4X-3); there is no twin. `show` is MODAL: it
+/// The popup menu service the Tools button uses (C# `IPopupMenuHost`): the trait is owned by `shell_menus::controller::PopupMenuHost` (same
+/// `show(&self, &[MenuItemModel], PointD) -> Result<Option<String>, Box<dyn Error>>`) and renamed on import; there is no twin. `show` is MODAL: it
 /// returns when the menu closes. `&self`: the window keeps receiving messages while it is open. `screen_point_dip` is in SCREEN DIP of the window's DPI (the menu's
 /// top-left anchor).
 pub use crate::shell_menus::controller::PopupMenuHost as OverlayMenuHost;
@@ -92,7 +79,6 @@ pub use crate::shell_menus::controller::PopupMenuHost as OverlayMenuHost;
 /// C# `OnCommandFailed(name, exception)` as `(name, message)`.
 pub type CommandFailedHandler = Box<dyn Fn(&str, &str)>;
 
-/// C# `OnMenuFailed(exception)`.
 pub type MenuFailedHandler = Box<dyn Fn(&(dyn std::error::Error + 'static))>;
 
 /// The five buttons of the overlay (C# `_hot`/`_pressed` held `ButtonElement` references; Rust holds this id, the element lives in the host).
@@ -130,28 +116,22 @@ impl OverlayButton {
     }
 }
 
-/// C# `ShellOverlayOptions` (no hidden defaults: every dependency is given). Command failures: see `contracts/W8-15i.md` (the command methods are
-/// synchronous and report through their implementation; `on_command_failed` is kept for the Tools menu).
+/// C# `ShellOverlayOptions` (no hidden defaults: every dependency is given). Command failures: the command methods are
+/// synchronous and report through their implementation; `on_command_failed` is kept for the Tools menu.
 pub struct ShellOverlayOptions {
-    /// C# `Text`.
     pub text: Rc<dyn TextRenderer>,
-    /// Identity of `text` for the layout caches (`OverlayLayoutContext::text_renderer_id`, contract W8-15c O2): a fresh id per renderer instance.
+    /// Identity of `text` for the layout caches (`OverlayLayoutContext::text_renderer_id`): a fresh id per renderer instance.
     pub text_renderer_id: u64,
     /// The localizer used to build the panels (C# read the static `Tr`/`Localizer.Current`); `apply_localization` takes the current one later.
     pub texts: Arc<Localizer>,
-    /// C# `Clock`.
     pub clock: Rc<dyn OverlayFrameClock>,
     /// C# `Settings`: read at every evaluation, never cached.
     pub settings: Box<dyn Fn() -> Arc<AppSettings>>,
-    /// C# `Commands`.
     pub commands: Box<dyn OverlayCommands>,
-    /// C# `RequestRender`.
     pub request_render: Box<dyn Fn()>,
-    /// C# `IsWindowActive`.
     pub is_window_active: Box<dyn Fn() -> bool>,
     /// C# `Menus` (`None`: the Tools button does nothing).
     pub menus: Option<Rc<dyn OverlayMenuHost>>,
-    /// C# `Tooltips`.
     pub tooltips: Option<Rc<dyn OverlayTooltips>>,
     /// C# `ClientOriginOnScreenDip` (default `(0, 0)`).
     pub client_origin_on_screen_dip: Option<Box<dyn Fn() -> PointD>>,
@@ -179,47 +159,34 @@ impl fmt::Debug for ShellOverlayOptions {
     }
 }
 
-/// The mutable state (C# private fields). One `RefCell`; no borrow is held across a call to an injected callback, a seam or the OS (D-W8B4O-7).
+/// The mutable state (C# private fields). One `RefCell`; no borrow is held across a call to an injected callback, a seam or the OS.
 pub(super) struct OverlayState {
     /// C# `_host`: roots `InfoOverlayHost` then `ToolbarPanel`.
     pub(super) host: OverlayHost,
-    /// C# `_animator`.
     pub(super) animator: Animator,
-    /// C# `_toolbarTimer`.
     pub(super) toolbar_timer: FrameDelayTimer,
-    /// C# `_infoTimer`.
     pub(super) info_timer: FrameDelayTimer,
-    /// C# `_toolbarGate`.
     pub(super) toolbar_gate: FadeTargetGate,
-    /// C# `_infoGate`.
     pub(super) info_gate: FadeTargetGate,
     /// C# `_tooltipScratch` (reused list).
     pub(super) tooltip_scratch: Vec<crate::shell_overlay::tooltips::OverlayTooltip>,
-    /// C# `_model`.
     pub(super) model: OverlayModel,
-    /// C# `_hot`.
     pub(super) hot: Option<OverlayButton>,
-    /// C# `_pressed`.
     pub(super) pressed: Option<OverlayButton>,
-    /// C# `_pointerDown`.
     pub(super) pointer_down: bool,
     /// C# `_toolbarMouseInsideHotZone` (initially `true`: "inside" until the mouse says otherwise, as WPF).
     pub(super) toolbar_mouse_inside_hot_zone: bool,
     /// C# `_toolbarWasKeptVisible` (initially `true`).
     pub(super) toolbar_was_kept_visible: bool,
-    /// C# `_toolsOpen`.
     pub(super) tools_open: bool,
-    /// C# `_infoIdleElapsed`.
     pub(super) info_idle_elapsed: bool,
     /// C# `_infoWasKeptVisible` (initially `true`).
     pub(super) info_was_kept_visible: bool,
-    /// C# `_lastClient`.
     pub(super) last_client: SizeD,
     /// C# `_lastDpi` (initially `1`).
     pub(super) last_dpi: f64,
-    /// C# `_disposed`.
     pub(super) disposed: bool,
-    /// The single frame-clock subscription (D-W8B4O-8): present while the animator runs or either timer runs.
+    /// The single frame-clock subscription: present while the animator runs or either timer runs.
     pub(super) frame_subscription: Option<FrameHandlerId>,
 }
 
@@ -437,7 +404,6 @@ impl ShellOverlay {
         self.state.borrow().model.clone()
     }
 
-    /// C# `IsToolsMenuOpen`.
     pub fn is_tools_menu_open(&self) -> bool {
         self.state.borrow().tools_open
     }

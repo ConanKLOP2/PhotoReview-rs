@@ -1,4 +1,4 @@
-//! Pure routing and constant checks for W8-18j (NativeDialog.cs, baseline d92d6aae).
+//! Pure routing and constant checks (NativeDialog.cs).
 
 use pr_platform_win::dialogs::native::dialog::{
     events::{CommandRoute, LIST_VIEW_SUBCLASS_ID, class_name_is, command_route, split_command_wparam},

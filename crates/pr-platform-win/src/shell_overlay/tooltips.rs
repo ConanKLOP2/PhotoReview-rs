@@ -1,14 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Overlay/NativeTooltipHost.cs` (191 lines) and `DeferredTooltips.cs` (79 lines), baseline `d92d6aae`. Unit W8-15g.
-//!
-//! - [`OverlayTooltip`] / [`OverlayTooltips`]: where the overlay's tooltips are shown (C# `OverlayTooltip`, `IOverlayTooltips`). Production is
-//!   [`NativeTooltipHost`]; tests use a recording fake.
-//! - [`NativeTooltipHost`]: the system tooltip control (`tooltips_class32`, `TTS_ALWAYSTIP | TTS_NOPREFIX`), one tool per rectangle (DIP bounds converted
-//!   to physical pixels). It does not subclass the owner window: mouse messages are relayed with `TTM_RELAYEVENT` by the message handler (W8-15f).
-//! - [`DeferredTooltips`]: creates the real control later, through a [`LocalPoster`] at `Background` priority, so loading comctl32 v6 and creating the
-//!   window (about 3 to 4 ms) is not on the path to the first frame. A creation failure means "no tooltips", never a crash.
-//!
-//! [`LocalPoster`] is the one cross-unit seam of this file: `pr_core`'s `UiAction` is `Send`, but the deferred creation must reach `!Send` state, so the
-//! main window (W8-13g) supplies a UI-thread poster for non-`Send` jobs (contract `contracts/W8-15g.md`, question Q1).
+//! Port of `PhotoReview.Shell.Win32/Overlay/NativeTooltipHost.cs` and `DeferredTooltips.cs`.
+//! [`NativeTooltipHost`] is the system tooltip control (`tooltips_class32`), one tool per rectangle (DIP bounds converted to pixels); mouse messages are relayed with `TTM_RELAYEVENT`.
+//! [`DeferredTooltips`] creates it later through a [`LocalPoster`] at `Background` priority (loading comctl32 v6 takes about 3 to 4 ms); a creation failure means "no tooltips".
 
 use core::ffi::c_void;
 use std::cell::{Cell, RefCell};
@@ -36,19 +28,15 @@ use crate::win32::structs::{Hwnd, Lparam, Msg, Win32Error, Wparam, to_utf16z, ut
 
 /// C# `NativeTooltipHost.MaxWidthDip`: the width in DIP at which a tooltip line wraps.
 pub const MAX_WIDTH_DIP: f64 = 420.0;
-/// C# `OverlayNative.TooltipClass`.
 pub const TOOLTIP_CLASS: &str = "tooltips_class32";
 /// C# `TtmDelTool` (`TTM_DELTOOLW`); absent from `win32::control_constants`.
 pub const TTM_DELTOOL: u32 = 0x0433;
-/// C# `TtmRelayEvent`.
 pub const TTM_RELAYEVENT: u32 = 0x0407;
 /// C# `TtmGetText` (`TTM_GETTEXTW`).
 pub const TTM_GETTEXT: u32 = 0x0438;
 /// `TTM_GETTOOLINFOW` (used by the C# test `Sync_ConvertsDipBoundsToPhysicalPixelsWithTheDpiScale`).
 pub const TTM_GETTOOLINFO: u32 = 0x0435;
-/// C# `TtdtInitial`.
 pub const TTDT_INITIAL: usize = 3;
-/// C# `TtdtAutoPop`.
 pub const TTDT_AUTOPOP: usize = 2;
 
 /// C# `OverlayTooltip(string Id, RectD Bounds, string Text)`: one tooltip region (DIP, client coordinates). Record equality.
@@ -178,7 +166,6 @@ impl NativeTooltipHost {
         Ok(host)
     }
 
-    /// C# `Handle`.
     pub fn handle(&self) -> Hwnd {
         self.tip.get()
     }
@@ -265,7 +252,7 @@ impl OverlayTooltips for NativeTooltipHost {
         }
         // `dpi_scale <= 0` (NaN is not `<= 0`, like in C#).
         let dpi = if dpi_scale <= 0.0 { 1.0 } else { dpi_scale };
-        // No `RefCell` borrow is held across a `send_message`: the control can notify the owner while a tool is added (T6).
+        // No `RefCell` borrow is held across a `send_message`: the control can notify the owner while a tool is added.
         let old_count = {
             let current = self.tools.borrow();
             if tools_unchanged(&current, self.dpi.get(), tools, dpi) {
@@ -384,8 +371,8 @@ pub fn tools_unchanged(old: &[OverlayTooltip], old_dpi: f64, new: &[OverlayToolt
     new_dpi == old_dpi && new.len() == old.len() && new.iter().zip(old).all(|(a, b)| a == b)
 }
 
-/// The one poster seam for non-`Send` UI-thread jobs is owned by W8-13g (`host::main_window::core`: the trait `LocalPoster`, the alias `LocalJob` and the
-/// implementation `UiLocalPoster` over `Win32UiDispatcher` plus a UI-thread mailbox); this file re-exports it (D-W8B4X-3) instead of declaring a twin. Tests
+/// The one poster seam for non-`Send` UI-thread jobs lives in `host::main_window::core` (the trait `LocalPoster`, the alias `LocalJob` and the
+/// implementation `UiLocalPoster` over `Win32UiDispatcher` plus a UI-thread mailbox); this file re-exports it instead of declaring a twin. Tests
 /// implement it with a recording fake that runs jobs on demand.
 pub use crate::host::main_window::core::{LocalJob, LocalPoster};
 
@@ -396,11 +383,8 @@ pub type TooltipFactory = Box<dyn FnOnce() -> Result<Rc<dyn OverlayTooltips>, Ho
 struct DeferredState {
     /// C# `_create`: taken by the first `create_now`.
     create: RefCell<Option<TooltipFactory>>,
-    /// C# `_inner`.
     inner: RefCell<Option<Rc<dyn OverlayTooltips>>>,
-    /// C# `_failed`.
     failed: Cell<bool>,
-    /// C# `_disposed`.
     disposed: Cell<bool>,
     /// C# `_pending`: the latest list given before the control existed.
     pending: RefCell<Vec<OverlayTooltip>>,
@@ -410,7 +394,6 @@ struct DeferredState {
     pending_theme: Cell<Option<Theme>>,
 }
 
-/// C# `DeferredTooltips`.
 pub struct DeferredTooltips {
     state: Rc<DeferredState>,
 }

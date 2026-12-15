@@ -2,13 +2,11 @@
 //! model (profile, workload and status enums, phase result with its statistics, report, dataset manifest, batch
 //! summary), the profile validation and the per-image ranking.
 //!
-//! Unit W7-01a. Contract: `contracts/W7-01a.md`.
-//!
 //! Seams that the C# file reaches through other classes (so this module stays free of cycles):
-//! * `BenchmarkProfiles.Find` + `BenchmarkWorkloadRunner.ImagesPerSample` (W7-01b / W7-03) are reached through the
+//! * `BenchmarkProfiles.Find` + `BenchmarkWorkloadRunner.ImagesPerSample` are reached through the
 //!   [`ImagesPerSampleLookup`] callback that every function needing the derived image count takes.
-//! * `BenchmarkStatistics.Percentile` is `pr_core::diagnostics::bench_stats::percentile` (W1-15).
-//! * The `ReviewMetricsSnapshot` JSON is the `serde::Serialize` impl of W2-17.
+//! * `BenchmarkStatistics.Percentile` is `pr_core::diagnostics::bench_stats::percentile`.
+//! * The `ReviewMetricsSnapshot` JSON is the `serde::Serialize` impl.
 
 use std::cmp::Ordering;
 use std::fmt::{self, Write as _};
@@ -155,7 +153,7 @@ impl BenchmarkProfile {
 pub enum BenchmarkProfileProblem {
     MissingIdOrMode = 0,
     InvalidSettings = 1,
-    /// The profile has no real check yet and refuses to run (raised by the runner, W7-03, not by [`validate_profile`]).
+    /// The profile has no real check yet and refuses to run (raised by the runner, not by [`validate_profile`]).
     NotImplemented = 2,
 }
 
@@ -258,7 +256,7 @@ impl std::error::Error for ExecutorError {}
 pub type MeasureStep = Box<dyn FnOnce() -> Result<IterationOutcome, ExecutorError> + Send>;
 
 /// C# `BenchmarkPreparedWorkloadExecutor` delegate: `prepare` does the untimed setup of one iteration (copy a scratch
-/// file, evict caches) and returns the measure step; only that step is timed (R2-F-14).
+/// file, evict caches) and returns the measure step; only that step is timed.
 pub trait BenchmarkPreparedWorkloadExecutor: Send + Sync {
     fn prepare(
         &self,
@@ -334,7 +332,7 @@ impl BenchmarkPhaseResult {
         )
     }
 
-    /// `phase with { ImagesPerSample = images }` (the runner's stamp, W7-03).
+    /// `phase with { ImagesPerSample = images }` (the runner's stamp).
     pub fn with_images_per_sample(&self, images_per_sample: Option<i32>) -> Self {
         Self::new(
             self.profile_id.clone(),
@@ -531,8 +529,8 @@ impl fmt::Display for NonFiniteNumber {
 impl std::error::Error for NonFiniteNumber {}
 
 impl BenchmarkReport {
-    /// C# `ToJson()` (source-generated, `WriteIndented = true`). Byte layout: see contract "Semantics notes" 6-8.
-    /// Newlines are CRLF (what System.Text.Json writes on Windows, README D9).
+    /// C# `ToJson()` (source-generated, `WriteIndented = true`).
+    /// Newlines are CRLF (what System.Text.Json writes on Windows).
     pub fn to_json(&self, lookup: ImagesPerSampleLookup<'_>) -> Result<String, NonFiniteNumber> {
         Ok(render(&report_node(self, lookup)?))
     }

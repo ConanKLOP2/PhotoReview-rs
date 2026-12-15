@@ -1,7 +1,6 @@
-//! P-487: the window's GPU image cache clears itself when the surface recreates its device (C# `GpuImageCache` ctor: `surface.DeviceRecreated +=
-//! OnDeviceRecreated`, `GpuImageCache.cs` 60 and 290). Every test goes through `MainWindow::attach_renderer` and never forwards the event itself, so
-//! it fails when the production wiring is missing. Native: a real UI thread, a hidden (never shown) shell window and a WARP offscreen surface; the
-//! loss is the `EndDraw` fault seam or `recreate_device`. `render_now` is synchronous; no sleeps.
+//! The window's GPU image cache clears itself when the surface recreates its device (C# `GpuImageCache` ctor: `surface.DeviceRecreated +=
+//! OnDeviceRecreated`, `GpuImageCache.cs` 60 and 290). Every test goes through `MainWindow::attach_renderer`, so it fails when the production wiring is missing.
+//! Native: a real UI thread, a hidden shell window and a WARP offscreen surface; `render_now` is synchronous; no sleeps.
 #![cfg(windows)]
 
 #[path = "../../pr-app/tests/file_action_fakes/mod.rs"]

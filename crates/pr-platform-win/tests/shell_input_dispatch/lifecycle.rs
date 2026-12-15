@@ -1,5 +1,4 @@
-//! The tests new to Rust (contract W8-14b, test plan): borrow discipline (T1, T2), click counting (T3), the lazy router rebuild (D-W8B4I-7),
-//! continuations (T9), subscriptions (T8), the perf row and the error report (T10).
+//! The tests new to Rust: borrow discipline, click counting, the lazy router rebuild, continuations, subscriptions, the perf row and the error report.
 use std::sync::{Arc, Mutex};
 
 use pr_app::input::key_id::KeyId;
@@ -42,7 +41,7 @@ fn the_input_registers_three_handlers_and_one_deactivated_subscription() {
     assert_eq!(1, rig.window.subscriber_count(ShellWindowEvent::Deactivated));
 }
 
-// new: T1. `ReleaseCapture` sends WM_CAPTURECHANGED to our own window synchronously, while the release still holds the controller state.
+// new: `ReleaseCapture` sends WM_CAPTURECHANGED to our own window synchronously, while the release still holds the controller state.
 #[test]
 fn capture_changed_during_release_does_not_panic_and_cancels_the_pan() {
     let mut offsets = Vec::new();
@@ -71,7 +70,7 @@ fn capture_changed_during_release_does_not_panic_and_cancels_the_pan() {
     assert!(releases >= 1);
 }
 
-// new: T1. A capture loss that arrives while the press is cancelled by a Fit is replayed after the borrows are gone.
+// new: A capture loss that arrives while the press is cancelled by a Fit is replayed after the borrows are gone.
 #[test]
 fn capture_changed_during_fit_does_not_panic() {
     let rig = Rig::new();
@@ -83,7 +82,7 @@ fn capture_changed_during_fit_does_not_panic() {
     assert!(!rig.window.captured.get());
 }
 
-// new: T2. The surface reads the viewer in `capture()` (Fit) while the wheel zoom holds it; a double borrow would panic.
+// new: The surface reads the viewer in `capture()` (Fit) while the wheel zoom holds it; a double borrow would panic.
 #[test]
 fn fit_and_wheel_zoom_with_a_viewer_reading_surface_do_not_double_borrow() {
     let rig = Rig::new();
@@ -99,7 +98,7 @@ fn fit_and_wheel_zoom_with_a_viewer_reading_surface_do_not_double_borrow() {
     assert!(rig.viewer.borrow().is_fit());
 }
 
-// new: T3. The click counter is fed by every press, also by one the routing rejects (compare view visible).
+// new: The click counter is fed by every press, also by one the routing rejects (compare view visible).
 #[test]
 fn rejected_presses_still_feed_the_click_counter() {
     let rig = Rig::new();
@@ -115,7 +114,7 @@ fn rejected_presses_still_feed_the_click_counter() {
     assert!(handled);
 }
 
-// new: D-W8B4I-7. A different settings `Arc` rebuilds the table at the next key; the same `Arc` does not.
+// new: A different settings `Arc` rebuilds the table at the next key; the same `Arc` does not.
 #[test]
 fn settings_object_change_rebuilds_the_router_at_the_next_key() {
     let rig = Rig::new();
@@ -129,7 +128,7 @@ fn settings_object_change_rebuilds_the_router_at_the_next_key() {
     assert!(!rig.key_down(KeyId::F8, false, false).0);
 }
 
-// new: T9. A continuation posted before `dispose` and run after it is dropped, not resumed on a dead core.
+// new: A continuation posted before `dispose` and run after it is dropped, not resumed on a dead core.
 #[test]
 fn a_continuation_after_dispose_is_dropped() {
     let rig = Rig::new();
@@ -143,7 +142,7 @@ fn a_continuation_after_dispose_is_dropped() {
     assert_eq!(0, rig.dispatcher.pending());
 }
 
-// new: D-W8-2. A Fit that is not converged after a render yield posts again.
+// new: A Fit that is not converged after a render yield posts again.
 #[test]
 fn resume_posts_again_when_the_controller_returns_another_await() {
     let rig = Rig::new();
@@ -153,7 +152,7 @@ fn resume_posts_again_when_the_controller_returns_another_await() {
     assert!(render_posts(&rig) - before >= 2, "Fit needs at least two render yields");
 }
 
-// new: T6. `Deactivated` stops a glide but does not end a pan.
+// new: `Deactivated` stops a glide but does not end a pan.
 #[test]
 fn deactivated_stops_the_glide_but_keeps_the_pan() {
     let rig = Rig::new();
@@ -168,7 +167,7 @@ fn deactivated_stops_the_glide_but_keeps_the_pan() {
     assert!(rig.offsets() != panned, "the pan goes on");
 }
 
-// new: T8. `dispose` removes the `Deactivated` subscription, is idempotent, and leaves no frame hook.
+// new: `dispose` removes the `Deactivated` subscription, is idempotent, and leaves no frame hook.
 #[test]
 fn dispose_removes_every_window_subscription_and_the_registry_entry() {
     let rig = Rig::new();
@@ -215,7 +214,7 @@ fn key_input_perf_row_is_written_when_a_listener_is_subscribed() {
     );
 }
 
-// new: T10. The host error is reported once, with the command name; the log has the error.
+// new: The host error is reported once, with the command name; the log has the error.
 #[test]
 fn host_error_is_reported_with_the_command_name_once() {
     let rig = Rig::new();

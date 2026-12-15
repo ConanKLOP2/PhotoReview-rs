@@ -1,4 +1,4 @@
-//! Golden twin of `LibRawDecoder` (W5-16c): every case of `tests/golden/libraw-decoder.json` (155, pure, NOT ignored) plus the
+//! Golden twin of `LibRawDecoder`: every case of `tests/golden/libraw-decoder.json` (155, pure, NOT ignored) plus the
 //! non-native rows of `tests/golden/libraw-decoder-native.json` that only need the `FormatError` table (`failure` 12 rows,
 //! `check-result` 5 rows). Inputs are read from `tests/golden-inputs/<same file>.json` by case name; each trim input is checked
 //! against the golden `input_length` / `input_sha256` first, so a drifted recipe fails loudly.
@@ -476,7 +476,7 @@ fn unpadded_jpeg_comes_back_as_the_same_allocation() {
 }
 
 // C#: LibRawThumbnailTrimTests.ZeroPaddedJpeg_TrimsToEoiAndStaysDecodable (non-native; the WPF decode is dropped, only the
-// byte equality with the unpadded stream is kept, see W5-16c notes).
+// byte equality with the unpadded stream is kept).
 #[test]
 fn zero_padded_jpeg_trims_to_the_unpadded_stream() {
     let padded = trim_input_bytes(&golden_input(FILE, "trim-zero-padded-37"));

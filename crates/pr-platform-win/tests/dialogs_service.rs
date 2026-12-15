@@ -132,7 +132,7 @@ impl SecondaryWindowPort for FakePort {
     }
 }
 
-// W9-E8 source-derived Win32DialogService forwarding; the service has no manager method in C#.
+// Source-derived Win32DialogService forwarding; the service has no manager method in C#.
 #[test]
 fn editor_prompts_forward_owner_and_arguments_and_no_port_returns_none() {
     use pr_core::settings::external_editors::ExternalEditor;
@@ -261,7 +261,7 @@ fn zoom_prompt_does_not_load_the_bridge_until_first_use() {
 
 #[test]
 fn lazy_secondary_port_get_answers_none_when_the_factory_panics_and_does_not_retry() {
-    // new (P-341): C# `Port()` answers null when the factory throws. A panic must not unwind out of `get` (the dialog service runs it on the UI thread); the
+    // New: C# `Port()` answers null when the factory throws. A panic must not unwind out of `get` (the dialog service runs it on the UI thread); the
     // answer `None` is kept, so the factory is NOT run a second time.
     let runs = Rc::new(Cell::new(0));
     let r = Rc::clone(&runs);
@@ -431,7 +431,7 @@ fn common_buttons_and_main_icon_per_kind() {
     assert_eq!(common_buttons(TaskDialogKind::Error), TDCBF_OK_BUTTON);
     assert_eq!(main_icon(TaskDialogKind::Confirmation), 0);
     assert_eq!(main_icon(TaskDialogKind::Information), 0xFFFD);
-    // P-XX (ui b3 #21): a failure has the error icon; the yellow triangle is the new `Warning` kind (it was `Error`).
+    // a failure has the error icon; the yellow triangle is the new `Warning` kind (it was `Error`).
     assert_eq!(main_icon(TaskDialogKind::Error), 0xFFFE);
     assert_eq!(main_icon(TaskDialogKind::Warning), 0xFFFF);
     assert_eq!(common_buttons(TaskDialogKind::Warning), TDCBF_OK_BUTTON);
@@ -439,7 +439,7 @@ fn common_buttons_and_main_icon_per_kind() {
 
 #[test]
 fn default_button_is_no_for_confirmations_only() {
-    // New test (ui b3 #14, P-XX): C# set no default button, so Enter answered "Yes" to a permanent-delete question.
+    // New test: C# set no default button, so Enter answered "Yes" to a permanent-delete question.
     assert_eq!(default_button(TaskDialogKind::Confirmation), IDNO);
     for kind in [
         TaskDialogKind::Information,
@@ -452,7 +452,7 @@ fn default_button_is_no_for_confirmations_only() {
 
 #[test]
 fn failure_log_text_names_the_kind_the_reason_and_the_lost_message() {
-    // New test (ui b3 #22, P-XX): the text of a dialog that could not be shown reaches the log instead of vanishing.
+    // New test: the text of a dialog that could not be shown reaches the log instead of vanishing.
     let text = failure_log_text(
         TaskDialogKind::Error,
         "Move failed",

@@ -1,6 +1,6 @@
-//! W9-R11 (FEAT-RENAME, end to end): "Rename..." in a REAL `MainWindow` (hidden shell window, WARP surface, real `MainViewModel`, real `Win32DialogService` over the real
+//! End to end: "Rename..." in a REAL `MainWindow` (hidden shell window, WARP surface, real `MainViewModel`, real `Win32DialogService` over the real
 //! `Win32SecondaryWindowPort`), plus the painted context-menu entry. Ports of `ShellRenameEndToEndTests.cs` (1 test) and of
-//! `RenamePromptDialogTests.ContextMenu_RenameEntry_IsPaintedAndTakesARow` (4 rows), C# `7eaee2a2`. Contract: `contracts/W9-R11.md`.
+//! `RenamePromptDialogTests.ContextMenu_RenameEntry_IsPaintedAndTakesARow` (4 rows), C# `7eaee2a2`.
 //!
 //! Differences from the C# harness (`ShellRun` starts the real process through `ShellStartup`): the window is the
 //! `main_window_fixture` window (no `ShellStartup`), the user is a scripted `ready` hook of the port that runs INSIDE the modal loop of the box (the hook plays the

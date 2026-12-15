@@ -1,13 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Viewing/Win32PresentationSink.cs` (103 lines, C-16, baseline `d92d6aae`) and `PhotoReview.Shell.Win32/Startup/ShellPresentationSink.cs`
-//! (89 lines: the `ShellPresentationHub`). Unit W8-16i (contract `contracts/W8-16i.md`). WPF `WpfPresentationSink` (116) and `WpfPresentationSinkFactory`
-//! (23) are retired.
-//!
-//! [`Win32PresentationSink`] is the `IPresentationSink` the `ImagePresenter` calls; it forwards each result to the view model's callbacks FIRST (the viewer
-//! state learns the new source size and raises `ImageChanging`) and only then to the [`ShellPresentationHub`], which hands the image to the main window
-//! (`PresentationComposer`) and emits the perf marks `Rendered` / `Presented` / `RenderedFrame` when the frame that CONTAINS that image is presented (C-18).
-//!
-//! Not ported: the C# cross-thread marshalling (`InvokeUi`: post to the dispatcher, FIFO guard, `CrossThreadPresentCount`). The Rust sink and hub are
-//! `!Send` (`Rc`), so a call from another thread does not compile (D-W8B4V-10). UI thread only.
+//! Port of `PhotoReview.Shell.Win32/Viewing/Win32PresentationSink.cs` and `PhotoReview.Shell.Win32/Startup/ShellPresentationSink.cs` (the `ShellPresentationHub`). The WPF sink and factory are retired.
+//! [`Win32PresentationSink`] forwards each result to the view model's callbacks FIRST (the viewer state learns the new source size and raises `ImageChanging`), then to the [`ShellPresentationHub`], which hands the image to the main window and emits the perf marks `Rendered` / `Presented` / `RenderedFrame` when the frame that CONTAINS that image is presented.
+//! Not ported: the C# cross-thread marshalling (`InvokeUi`); the sink and hub are `!Send` (`Rc`), so a call from another thread does not compile. UI thread only.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -187,7 +180,7 @@ impl ShellPresentationHub {
     }
 }
 
-/// The window sees the hub through this port (W8-13g).
+/// The window sees the hub through this port.
 impl PresentationHubPort for ShellPresentationHub {
     fn current_image(&self) -> Option<PlatformImage> {
         ShellPresentationHub::current_image(self)
@@ -209,11 +202,11 @@ impl Default for ShellPresentationHub {
     }
 }
 
-/// C# `Action<object?, bool>` of `MainViewModelSinkCallbacks`, extended with the presenter facts (W8-07h).
+/// C# `Action<object?, bool>` of `MainViewModelSinkCallbacks`, extended with the presenter facts.
 pub type SetCurrentImageCallback = Box<dyn FnMut(Option<PlatformImage>, bool, &ImageChange<'_>)>;
 
 /// Field-for-field twin of `pr_shell::composition::contracts::MainViewModelSinkCallbacks` PLUS the pull of the viewer zoom
-/// (`take_viewer_zoom_change`, W8-08a O1): `pr-platform-win` cannot name `pr-shell` types (D-W8B4V-11); the composition root converts one into the other.
+/// (`take_viewer_zoom_change`): `pr-platform-win` cannot name `pr-shell` types; the composition root converts one into the other.
 pub struct SinkCallbacks {
     /// View model: the image changed (viewer state, `ImageChanging`, source size).
     pub set_current_image: SetCurrentImageCallback,
@@ -288,7 +281,7 @@ impl IPresentationSink for Win32PresentationSink {
 }
 
 /// C# `Win32PresentationSinkFactory(hub, dispatcher, metrics)`. The `pr_shell` `PresentationSinkFactory` impl is a one-line adapter over
-/// [`Win32PresentationSinkFactory::create`] in the composition root (W8-09b / W8-17c).
+/// [`Win32PresentationSinkFactory::create`] in the composition root.
 #[derive(Debug, Clone)]
 pub struct Win32PresentationSinkFactory {
     hub: Rc<ShellPresentationHub>,

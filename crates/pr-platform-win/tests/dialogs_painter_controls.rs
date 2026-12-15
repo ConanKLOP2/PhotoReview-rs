@@ -1,6 +1,6 @@
-//! Unit W8-18m (contract `contracts/W8-18m.md`): the shared drawing of the chrome painter and the push button, `painter::controls`.
+//! The shared drawing of the chrome painter and the push button, `painter::controls`.
 //! Pure tests run everywhere; the native tests are `#[ignore = "native: needs desktop"]`, measure real hidden windows with `PrintWindow` and paint push
-//! buttons only (the other kinds belong to W8-18n). Every native test of this file takes `SERIAL` (the GDI handle counts are per process).
+//! buttons only. Every native test of this file takes `SERIAL` (the GDI handle counts are per process).
 //!
 //! The comctl32 v5 and v6 legs are separate tests whose names sort v5 first: run with `--test-threads=1` the classic leg really runs before the manifest is
 //! activated in the process.
@@ -606,7 +606,7 @@ fn selected_list_view_row_uses_the_selection_colour_focused_or_not_v6_manifest()
 #[test]
 #[ignore = "native: needs desktop"]
 fn dialog_subclass_corrects_a_selected_list_view_row() {
-    // The test of 18l that needs `controls::adjust_list_view_custom_draw`: a real list view with one selected row, an NM_CUSTOMDRAW of stage 0x10001 sent to
+    // The test that needs `controls::adjust_list_view_custom_draw`: a real list view with one selected row, an NM_CUSTOMDRAW of stage 0x10001 sent to
     // the subclassed parent.
     run(false, || {
         let owner = OwnerWindow::hidden();

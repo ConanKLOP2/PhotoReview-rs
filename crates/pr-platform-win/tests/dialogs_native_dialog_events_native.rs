@@ -1,4 +1,4 @@
-//! Desktop event checks for W8-18j. Run explicitly on an interactive Windows desktop.
+//! Desktop event checks. Run explicitly on an interactive Windows desktop.
 
 #[path = "common/dialogs_dialog_fixture.rs"]
 mod fixture;

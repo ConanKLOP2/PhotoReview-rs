@@ -1,9 +1,6 @@
-//! Port of `PhotoReview.Core/Localization/LanguageLoader.cs` (C# baseline d92d6aae, 144 lines): finds and loads
-//! translation files from the shipped folder (`<app>\Languages`) and the user folder
-//! (`%LOCALAPPDATA%\PhotoReviewRs\Languages`, docs/adr/R0002; the C# app uses `...\PhotoReview\Languages`).
-//! Files are untrusted: a broken or oversized file is skipped with a warning, never a panic.
-//!
-//! Contract: `contracts/W2-04.md`.
+//! Port of `PhotoReview.Core/Localization/LanguageLoader.cs` (C# baseline d92d6aae, 144 lines): loads translation files from the shipped
+//! folder (`<app>\Languages`) and the user folder (`%LOCALAPPDATA%\PhotoReviewRs\Languages`, docs/adr/R0002; the C# app uses `...\PhotoReview\Languages`).
+//! Files are untrusted: a broken or oversized file is skipped with a warning, never a panic. Contract: `contracts/W2-04.md`.
 
 use std::cmp::Ordering;
 use std::collections::HashSet;

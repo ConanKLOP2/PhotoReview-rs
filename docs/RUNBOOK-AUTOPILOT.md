@@ -6,7 +6,7 @@
 
 Run from Git Bash in the main Rust checkout. The pipeline changes Git branches, worktrees, claims, and remote PR state; `--dry-run` only reports the planned order. Its `--jobs` range is `1..4`, default `2` (the operating limit is two Codex lanes, see [LESSONS.md](LESSONS.md#a-codex-runs)). Do not run a second pipeline while `state/pipeline.lock` is held. On several machines, use the ownership table in [MULTI-MACHINE.md](MULTI-MACHINE.md), set `PR_MACHINE`, and claim units before manual edits. State is local to each machine; claims are refs on `origin`.
 
-The driver was written for Wave 8 batches and also runs Wave 9 lanes (`wave9-<lane>` tags, `--plan`, W9 external dependencies); it is not a general contract writer. [PROPOSED-DECISIONS.md](PROPOSED-DECISIONS.md) records the Codex routing proposals; [AGENTS.md](../AGENTS.md) sets the current mutation and PR rules. Review the generated diff and mutation gaps before treating a `done` or `partial` state as a port verdict.
+The driver was written for Wave 8 batches (and Wave 9 lanes); it is not a general contract writer. [AGENTS.md](../AGENTS.md) sets the mutation and PR rules. Review the generated diff and mutation gaps before treating a `done` or `partial` state as a port verdict.
 
 ## 2. Prerequisites and environment
 
@@ -20,7 +20,7 @@ These are the operator-controlled environment variables read by the pipeline or 
 | `CODEX_MODEL`, `CODEX_EFFORT` | `gpt-6.1-sol`, `medium`; passed by `codex-run.sh` for fresh and resumed sessions |
 | `CODEX_USAGE_SH` | `tools/autopilot/codex-usage.sh` |
 | `CODEX_TIMEOUT` | `2400` seconds per Codex call |
-| `PLAN_REL` | unset: `--plan`, else looked up by tag with `lib/codex-lib.py planfor` (`docs/WAVE-8-PLAN.md` for Wave 8 tags, the unique the wave 9 plan files (git history) holding the lane's rows for `wave9-<lane>`); a set `PLAN_REL` wins over the lookup |
+| `PLAN_REL` | unset: `--plan`, else looked up by tag with `lib/codex-lib.py planfor` (`docs/WAVE-8-PLAN.md` for Wave 8 tags); a set `PLAN_REL` wins over the lookup |
 | `CS_REPO`, `CS_BASELINE` | `C:/MyProjects/PhotoReview`; contract baseline if present, otherwise `d92d6aae` |
 | `PACK_FILE_CAP` | `24000` bytes per C# file in the pack |
 | `SKIP_MUTANTS`, `PIPELINE_NO_PR` | `0` by behavior; `1` skips mutation or skips push/PR respectively |
@@ -56,7 +56,7 @@ These are the operator-controlled environment variables read by the pipeline or 
 
 `codex-run.sh <worktree> <prompt-file> [last-message-file] [session-id]` starts `codex exec --json` in workspace-write mode. With a session ID it uses `codex exec resume` from that worktree; the driver gets the ID and token totals from JSONL. A failed resume falls back to a new call with the pack. `CODEX_MODEL` and `CODEX_EFFORT` select the model and effort.
 
-The default is `gpt-6.1-sol` / `medium` (owner choice 2026-10-23); luna/low was cheaper but gave wrong reports and stopped early. sol/medium costs more quota per call, so run at most two Codex lanes at the same time, through `tools/dev/codex-sched.sh` (see [SCHED.md](../tools/dev/SCHED.md)).
+The default is `gpt-6.1-sol` / `medium`; it costs more quota per call, so run at most two Codex lanes at the same time, through `tools/dev/codex-sched.sh` (see [SCHED.md](../tools/dev/SCHED.md)).
 
 `codex-usage.sh [threshold_percent]` asks the Codex app server for the five-hour and weekly usage percentages and reset times. It returns JSON and exit `0` only when ordinary use is allowed, no rate limit is reported, and five-hour use is below the passed threshold; otherwise exit `1`. `QUOTA_MAX=95` is the pipeline's five-hour ceiling. [MULTI-MACHINE.md](MULTI-MACHINE.md) also sets a 95 percent weekly operator limit: the helper reports weekly use, but its exit condition does **not** compare weekly percent with `QUOTA_MAX`. Watch that field across machines. The driver estimates the next unit's cost from completed units times `QUOTA_MARGIN`, waits when capacity is insufficient, and sleeps until a reset rather than busy polling.
 
@@ -99,20 +99,12 @@ Read [Lessons from the parallel Codex port](LESSONS.md) before launching lanes o
 | Red tests compile but the unit is rejected as invalid | The red guard requires failures through a stub `todo!()`/`unimplemented!()`, not a wrong assertion, missing API, crash, or timeout. The [selftest](../tools/autopilot/test/pipeline-selftest.sh) covers those cases. | Read `logs/<unit>.red.out` and the red-repair prompt; correct only owned test files against the contract/stub. After three failed red repairs, inspect `needs-claude/<unit>.md`. See [lessons](LESSONS.md#d-verification). |
 | Gate rejects otherwise passing tests on formatting | `lib/fmtcheck.sh` checks the whole crate, including tests; long Windows command lines can produce os error 206. [fmtcheck.sh](../tools/autopilot/lib/fmtcheck.sh) has a batched rustfmt fallback. | Run `cargo fmt -p <crate>` in the unit worktree, then rerun the gate; use `FMT_FORCE_BATCH=1` if the single-package check itself hits the command-line limit. See [lessons](LESSONS.md#c-safety-and-windows). |
 | `STATUS_DLL_INIT_FAILED` under load | [MULTI-MACHINE.md](MULTI-MACHINE.md) identifies this as a build-blocking machine condition; a specific root cause is not documented there. | Stop adding concurrent work, retry with fewer `--jobs` and lower `CARGO_BUILD_JOBS`; report the problem in the claim note and release the claims if the machine cannot build. Do not classify the affected test as a code pass. See [lessons](LESSONS.md#c-safety-and-windows). |
-| Windows reports “Filename too long” while removing a worktree | A removal-specific incident is **not verified** in the checked repo. [README](../tools/autopilot/README.md) documents Windows long-path setup, and [fmtcheck.sh](../tools/autopilot/lib/fmtcheck.sh) documents a separate long-command failure. | Enable Git long paths (`git config --global core.longpaths true`) and the Windows `LongPathsEnabled` setting as the README directs, then retry `git worktree remove` for the verified worktree. Check `git worktree list --porcelain` and preserve dirty or unmerged work before any manual cleanup. See [lessons](LESSONS.md#c-safety-and-windows). |
-| `misc_app_log` or `cache_preview_file` fails during heavy parallel runs | Both test binaries exist at `crates/pr-app/tests/misc_app_log.rs` and `crates/pr-imaging/tests/cache_preview_file.rs`. Their *flakiness under load is not verified* in the checked sources. [AGENTS.md](../AGENTS.md) requires root cause first for a failing check. | Preserve the failing output, inspect the test and host/resource condition, reduce build pressure if indicated, and fix the cause in its own PR. Do not blindly rerun until green. See [lessons](LESSONS.md#d-verification). |
+| Windows reports “Filename too long” while removing a worktree | Not verified as a removal-specific incident; [README](../tools/autopilot/README.md) documents Windows long-path setup. | Enable Git long paths (`git config --global core.longpaths true`) and the Windows `LongPathsEnabled` setting as the README directs, then retry `git worktree remove` for the verified worktree. Check `git worktree list --porcelain` and preserve dirty or unmerged work before any manual cleanup. See [lessons](LESSONS.md#c-safety-and-windows). |
+| `misc_app_log` or `cache_preview_file` fails during heavy parallel runs | Tests `crates/pr-app/tests/misc_app_log.rs` and `crates/pr-imaging/tests/cache_preview_file.rs`; flakiness under load is not verified. [AGENTS.md](../AGENTS.md) requires root cause first. | Preserve the failing output, inspect the test and host/resource condition, reduce build pressure if indicated, and fix the cause in its own PR. Do not blindly rerun until green. See [lessons](LESSONS.md#d-verification). |
 | Mutant run consumes large disk/time or reports suspicious survivors | [README](../tools/autopilot/README.md) records that cargo-mutants copies the tree; [AGENTS.md](../AGENTS.md) records rebuild cost and false `MISSED` with shared-target parallel runs. | Keep the mutation target separate and inside the unit worktree for sandbox access, use `MUT_JOBS=1`, narrow to owned risky logic, and time-box. Report tested/total and untested mutants; never turn a budgeted `partial` into a full pass. See [lessons](LESSONS.md#a-codex-runs). |
 | A retry says `worktree add failed` or a target build lock is inaccessible | A stale `wu/<unit>` worktree/branch or an outlived Cargo process can block reuse. The [driver](../tools/autopilot/codex-pipeline.sh) resets unit worktrees and probes target locks; the [selftest](../tools/autopilot/test/pipeline-selftest.sh) covers moved worktrees. | Rerun the same unit so reset runs; inspect retained `refs/pipeline-old/<unit>` before removing it. For a locked target, let the driver choose its alternate directory and stop only processes you own. See [lessons](LESSONS.md#c-safety-and-windows). |
 
-Additional operator pointers (details live in LESSONS.md):
-
-- Model selection, live command-line evidence, long-round lifetime and lane-local resume IDs: [Codex runs](LESSONS.md#a-codex-runs).
-- Shared quota, the two-lane operating limit, independent gates and encoding checks: [Codex runs](LESSONS.md#a-codex-runs).
-- Missing integration PRs, squash ancestry, FIXUP guard propagation and unit-range expansion: [Pipeline](LESSONS.md#b-pipeline).
-- Exact-PID ownership, denied actions, shared scratch paths and abandoned worktree locks: [Safety and Windows](LESSONS.md#c-safety-and-windows).
-- Local settings encoding, PowerShell invocation and command-aware hooks: [Safety and Windows](LESSONS.md#c-safety-and-windows).
-- Status reconciliation, ignored native tests, cursor-dependent tooltip checks and oracle-backed test corrections: [Verification](LESSONS.md#d-verification).
-- Read the resume instructions and newest dated status before expanding into history: [Cost](LESSONS.md#e-cost).
+Operating rules for these rows are in [LESSONS.md](LESSONS.md).
 
 ## 8. Quick commands
 
@@ -129,4 +121,4 @@ bash tools/dev/status.sh
 bash tools/autopilot/unit-pr.sh W8-06f --ibr integration/wave8-b2 --dry-run
 ```
 
-These are syntax examples from the scripts, not a claim that the example units are pending in the current branch. Read `tools/autopilot/state/<tag>.json`, its logs, the integration diff, and the PR checks before declaring completion.
+Syntax examples only. Read `tools/autopilot/state/<tag>.json`, its logs, the integration diff and the PR checks before declaring completion.

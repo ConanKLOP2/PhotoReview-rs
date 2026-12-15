@@ -1,4 +1,4 @@
-//! Tests of W8-14a (F): `ClickCounter`, the pure helpers of `InputNative`, `ShellInputEnvironment`, and the three message handlers decoded against a
+//! Tests of `ClickCounter`, the pure helpers of `InputNative`, `ShellInputEnvironment`, and the three message handlers decoded against a
 //! recording port (`tests/common/shell_input_fixture.rs`). C# tests: `ClickCounterTests`, `InputNativeTests`, and the decoding tests of
 //! `KeyboardInputTests` / `PointerInputTests` (baseline `d92d6aae`). The few tests that call the OS are `#[ignore = "native: needs desktop"]`:
 //! they only read the keyboard state of their own thread, never show a window and never move the cursor.
@@ -254,7 +254,7 @@ fn signed_low_word_reads_an_int16() {
     ] {
         assert_eq!(expected, signed_low_word(value), "{value:#x}");
     }
-    // The high word is ignored, also when the whole value is negative (mask first, T2).
+    // The high word is ignored, also when the whole value is negative (mask first).
     assert_eq!(100, signed_low_word(0x1234_0064));
     assert_eq!(-1, signed_low_word(-1));
     assert_eq!(-2, signed_low_word(-2));
@@ -437,7 +437,7 @@ fn resolve_virtual_key_takes_the_shift_side_from_the_scan_code() {
         VK_RSHIFT,
         KeyboardMessageHandler::resolve_virtual_key(VK_SHIFT, (0xC136_0001_u32 as i32) as isize)
     );
-    // Only VK_SHIFT is rewritten: a synthetic VK_LSHIFT / VK_RSHIFT is kept (T5).
+    // Only VK_SHIFT is rewritten: a synthetic VK_LSHIFT / VK_RSHIFT is kept.
     assert_eq!(
         VK_LSHIFT,
         KeyboardMessageHandler::resolve_virtual_key(VK_LSHIFT, 0x36 << 16)
@@ -575,7 +575,7 @@ fn key_down_decodes_virtual_key_extended_bit_repeat_bit_and_message_time() {
         key_lparam(0x1D, false, false),
     );
     send(&handler, WM_KEYDOWN, VK_MENU as usize, key_lparam(0x38, true, true));
-    // A sign-extended (negative) lParam still decodes (T2).
+    // A sign-extended (negative) lParam still decodes.
     send(&handler, WM_KEYDOWN, 0x41, 0xC100_0000_u32 as i32 as isize);
     port.message_time.set(-7);
     send(&handler, WM_KEYDOWN, 0x41, 0);
@@ -709,7 +709,7 @@ fn mouse_move_decodes_coordinates_and_the_left_button_flag() {
     }
 }
 
-// C#: PointerInputTests.RightAndExtraButtons_AreNotHandled_ButStopAGlide (the handler half). UI/UX finding #27 changes the answer: C# ignored it
+// C#: PointerInputTests.RightAndExtraButtons_AreNotHandled_ButStopAGlide (the handler half). Deliberate divergence: C# ignored it
 // (no extra button was mapped); now a handled press answers TRUE (1) so `DefWindowProc` sends no `WM_APPCOMMAND`, an unhandled one still falls through.
 #[test]
 fn x_buttons_pick_xbutton1_or_xbutton2_from_the_high_word_and_answer_true_only_when_handled() {
@@ -985,7 +985,7 @@ mod native_tests {
         }
     }
 
-    // New: `message_time` and `tick_count` are the same clock (D-W8B4I-15): a message posted to this thread is stamped with `GetMessageTime`
+    // New: `message_time` and `tick_count` are the same clock: a message posted to this thread is stamped with `GetMessageTime`
     // right now, and the tick count read right after differs by (wrap-aware) a small amount, never by a different origin.
     #[test]
     #[ignore = "native: needs desktop"]

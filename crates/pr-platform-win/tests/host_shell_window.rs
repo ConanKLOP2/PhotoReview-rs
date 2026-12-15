@@ -1,8 +1,6 @@
-//! Tests of W8-13f (N): `ShellWindow` message processing and DPI on a real UI thread with real (hidden, never shown or activated) windows. Ports of
-//! 11 tests of `ShellWindowTests` and of `ShellWindowLifecycleLeakTests` (baseline `d92d6aae`), the `WM_SETCURSOR` half of
-//! `SetCursor_IsAppliedForClientHitTests`, and the `new:` tests of the contract. Messages are sent straight to the window (no foreground APIs).
-//! The native tests are `#[ignore]`d ("native: needs desktop"); the pure helpers (`low_word`, `high_word`, `min_track_size`) are not.
-//! Every wait is bounded; no sleeps.
+//! Tests of `ShellWindow` message processing and DPI on a real UI thread with real (hidden, never shown or activated) windows. Ports of
+//! 11 tests of `ShellWindowTests` and of `ShellWindowLifecycleLeakTests`, the `WM_SETCURSOR` half of `SetCursor_IsAppliedForClientHitTests`, and new tests.
+//! The native tests are `#[ignore]`d ("native: needs desktop"); the pure helpers (`low_word`, `high_word`, `min_track_size`) are not. Every wait is bounded; no sleeps.
 #![cfg(windows)]
 
 #[path = "common/shell_window_fixture.rs"]
@@ -81,7 +79,6 @@ fn min_track_size_grows_by_the_frame_and_scales_the_minimum() {
     assert_eq!(min_track_size(400.0, 300.0, 1.25, &frame), Some((516, 414)));
 }
 
-// new
 #[test]
 fn min_track_size_returns_none_when_the_grow_call_fails() {
     assert_eq!(min_track_size(400.0, 300.0, 1.25, &|_| None), None);
@@ -512,7 +509,7 @@ fn set_cursor_is_applied_for_client_hit_tests() {
     finish(&ui);
 }
 
-// new (T6): only HTCLIENT is "processed"; the frame keeps its resize cursors
+// new: only HTCLIENT is "processed"; the frame keeps its resize cursors
 #[test]
 #[ignore = "native: needs desktop"]
 fn wm_setcursor_outside_the_client_area_falls_through() {
@@ -601,7 +598,7 @@ fn handler_exception_during_synchronous_close_is_rethrown_to_the_caller() {
     finish(&ui);
 }
 
-// new (T4): a panicking Closing handler leaves the chain without default processing; the next close works
+// new: a panicking Closing handler leaves the chain without default processing; the next close works
 #[test]
 #[ignore = "native: needs desktop"]
 fn wm_close_with_a_panicking_closing_handler_keeps_the_window_and_resumes_the_panic() {
@@ -654,7 +651,7 @@ fn wm_close_with_a_panicking_closing_handler_keeps_the_window_and_resumes_the_pa
     finish(&ui);
 }
 
-// new (T3): a handler added while a message is processed is seen from the next message
+// new: a handler added while a message is processed is seen from the next message
 #[test]
 #[ignore = "native: needs desktop"]
 fn a_handler_added_during_a_message_runs_from_the_next_message() {
@@ -698,7 +695,7 @@ fn a_handler_added_during_a_message_runs_from_the_next_message() {
     finish(&ui);
 }
 
-// new (T3): a handler may call back into the window while a message is processed
+// new: a handler may call back into the window while a message is processed
 #[test]
 #[ignore = "native: needs desktop"]
 fn a_handler_may_set_the_title_and_close_from_inside() {
@@ -734,7 +731,7 @@ fn a_handler_may_set_the_title_and_close_from_inside() {
     finish(&ui);
 }
 
-// new (T1): wParam = 0 keeps the old dpi (the suggested rect is still applied)
+// new: wParam = 0 keeps the old dpi (the suggested rect is still applied)
 #[test]
 #[ignore = "native: needs desktop"]
 fn dpi_changed_with_zero_dpi_keeps_the_old_dpi() {
@@ -749,7 +746,7 @@ fn dpi_changed_with_zero_dpi_keeps_the_old_dpi() {
     finish(&ui);
 }
 
-// new (T1, D-W8B3H-19): a null lParam is "no suggested rect"
+// new: a null lParam is "no suggested rect"
 #[test]
 #[ignore = "native: needs desktop"]
 fn dpi_changed_with_a_null_rect_skips_set_window_pos() {
@@ -759,7 +756,7 @@ fn dpi_changed_with_a_null_rect_skips_set_window_pos() {
         let result = call_window_proc(hwnd, WM_DPICHANGED, (144 << 16) | 144, 0);
         rethrow_pending();
         assert_eq!(result, 0);
-        // a misaligned pointer is ignored as well (D-W8B3H-19)
+        // a misaligned pointer is ignored as well
         assert_eq!(call_window_proc(hwnd, WM_DPICHANGED, (144 << 16) | 144, 1), 0);
         rethrow_pending();
         (window().dpi_scale(), before, window_rect(hwnd))
@@ -769,7 +766,6 @@ fn dpi_changed_with_a_null_rect_skips_set_window_pos() {
     finish(&ui);
 }
 
-// new (D-W8B3H-19)
 #[test]
 #[ignore = "native: needs desktop"]
 fn get_min_max_info_with_a_null_pointer_is_ignored() {
@@ -794,7 +790,6 @@ impl WindowMessageHandler for SwallowActivate {
     }
 }
 
-// new (T8)
 #[test]
 #[ignore = "native: needs desktop"]
 fn wm_activate_click_activate_counts_as_active() {
@@ -819,7 +814,7 @@ fn wm_activate_click_activate_counts_as_active() {
     finish(&ui);
 }
 
-// new (T7): the erase is swallowed and a paint request re-arms the frame clock. (A hidden window has an empty update region, so the validation
+// new: the erase is swallowed and a paint request re-arms the frame clock. (A hidden window has an empty update region, so the validation
 // itself cannot be observed with GetUpdateRect.)
 #[test]
 #[ignore = "native: needs desktop"]
@@ -837,7 +832,6 @@ fn wm_erasebkgnd_returns_one_and_wm_paint_requests_a_frame() {
     finish(&ui);
 }
 
-// new
 #[test]
 #[ignore = "native: needs desktop"]
 fn insert_message_handler_first_sees_messages_before_earlier_handlers() {
@@ -864,7 +858,7 @@ fn insert_message_handler_first_sees_messages_before_earlier_handlers() {
     finish(&ui);
 }
 
-// new (amendment A7): the trait method `ShellWindowApi::insert_message_handler_first` puts the handler at the head, through a trait object
+// new: the trait method `ShellWindowApi::insert_message_handler_first` puts the handler at the head, through a trait object
 #[test]
 #[ignore = "native: needs desktop"]
 fn trait_insert_message_handler_first_sees_messages_before_earlier_handlers() {
@@ -902,7 +896,7 @@ fn trait_insert_message_handler_first_sees_messages_before_earlier_handlers() {
     finish(&ui);
 }
 
-// new (amendment A7): `ShellWindowApi::is_destroyed` is false while the window lives and true after `close` / `dispose`
+// new: `ShellWindowApi::is_destroyed` is false while the window lives and true after `close` / `dispose`
 #[test]
 #[ignore = "native: needs desktop"]
 fn trait_is_destroyed_turns_true_after_close() {
@@ -918,7 +912,7 @@ fn trait_is_destroyed_turns_true_after_close() {
     finish(&ui);
 }
 
-// new (Q3 of W8-13b): the test executable has no icon resource, so the re-application can only be asserted where one exists
+// new: the test executable has no icon resource, so the re-application can only be asserted where one exists
 #[test]
 #[ignore = "native: needs desktop"]
 fn icons_are_reapplied_on_dpi_change() {

@@ -1,7 +1,6 @@
-//! Tests of `pr_shell::composition::adapters` (W8-09b slice S1, `contracts/W8-09b.md`, decision D-W8B6-153).
+//! Tests of `pr_shell::composition::adapters`.
 //!
-//! The adapters have no C# twin (the C# container needed none), so every test is `new:`. The one exception is the Rust twin of the C# test
-//! `WpfPresentationSinkFactory_BuildsAWpfSinkThatForwardsTheCallbacks_AndKeepsTheMetrics`, which the contract names `win32_sink_factory_adapter_forwards_every_callback_and_the_zoom_pull`.
+//! The adapters have no C# twin, so every test is `new:`. The one exception is the Rust twin of the C# test `WpfPresentationSinkFactory_BuildsAWpfSinkThatForwardsTheCallbacks_AndKeepsTheMetrics`, named `win32_sink_factory_adapter_forwards_every_callback_and_the_zoom_pull`.
 //!
 //! `LazyPrewarmPreviews` forwarding, `LazyDecoderFactory` laziness and `LocalizedFormat::to_local_time` are in `composition_texts_adapters.rs` and `w8_texts_killers.rs`.
 
@@ -129,7 +128,7 @@ impl SecondaryWindowPort for FakePort {
         None
     }
 
-    // P-340: the three members that have a default body on the port too; the fake records them so a dropped forward is visible.
+    // The three members that have a default body on the port too; the fake records them so a dropped forward is visible.
     fn prompt_add_external_editor(&self, owner: Hwnd, initial_folder: Option<&Path>) -> Option<ExternalEditor> {
         self.calls.borrow_mut().push(format!(
             "editor-add:{owner}:{}",
@@ -313,7 +312,7 @@ fn shared_dialog_service_forwards_every_method_including_show_settings_at() {
 }
 
 /// Every member of `DialogService`, by name. A new trait member must be added here AND exercised in the test below; the test fails when a member
-/// of this list reaches the port without being recorded (P-340: the trait defaults of `prompt_*` answer `None` and hide a missing forward).
+/// of this list reaches the port without being recorded (the trait defaults of `prompt_*` answer `None` and hide a missing forward).
 const DIALOG_SERVICE_MEMBERS: [&str; 14] = [
     "prompt_rename",
     "show_confirmation",
@@ -333,7 +332,7 @@ const DIALOG_SERVICE_MEMBERS: [&str; 14] = [
 
 #[test]
 fn shared_dialog_service_forwards_the_three_defaulted_prompts() {
-    // new (P-340): `prompt_add_external_editor`, `prompt_default_external_editor` and `prompt_rename` have trait defaults (`None`), so a missing forward compiles
+    // new: `prompt_add_external_editor`, `prompt_default_external_editor` and `prompt_rename` have trait defaults (`None`), so a missing forward compiles
     // and silently answers `None`; here the port answers `Some(..)` and records the owner and the arguments.
     let h = dialog_harness();
     let dialog: &dyn DialogService = &h.adapter;
@@ -375,7 +374,7 @@ fn shared_dialog_service_forwards_the_three_defaulted_prompts() {
 
 #[test]
 fn shared_dialog_service_every_member_reaches_the_port_or_a_fake_of_the_service() {
-    // new (P-340): calls EVERY member of `DIALOG_SERVICE_MEMBERS` once and checks that each produced at least one recorded call, by prefix. The prefix of
+    // new: calls EVERY member of `DIALOG_SERVICE_MEMBERS` once and checks that each produced at least one recorded call, by prefix. The prefix of
     // each member is what its fake (port, task dialog or folder dialog) writes.
     let _ambient = ambient();
     let h = dialog_harness();

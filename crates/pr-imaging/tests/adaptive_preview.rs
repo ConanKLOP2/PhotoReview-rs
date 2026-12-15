@@ -1,4 +1,4 @@
-//! Port of `tests/PhotoReview.Imaging.Tests/AdaptivePreviewPolicyTests.cs` (C# baseline d92d6aae, PARITY I-05)
+//! Port of `tests/PhotoReview.Imaging.Tests/AdaptivePreviewPolicyTests.cs` (C# baseline d92d6aae)
 //! plus golden checks against `tests/golden/adaptive-preview-box.json` (38 cases) and
 //! `tests/golden/adaptive-preview-quantize.json` (24 cases), generated from .NET by `tools/oracle-cs`.
 //!

@@ -1,8 +1,5 @@
-//! Killers for the survivors of the whole-file native mutation run of `shell_input/main_window.rs` (lane F, 33 open identities) that sit in the PRODUCTION
-//! adapter `MainWindowInputAdapter` (private): `ticks_per_ms`, `with_view_model` (the apply guard), `show_status`, `folder_open_failed_text`,
-//! `action_failed_text`, `action_names`, `invalidate_layout_and_window`. The adapter is reached through the P-432 seam `MainWindowInput::services_for_test`
-//! over a REAL hidden `MainWindow` (the same rig as `shell_input_e2e.rs`). The host side of the file is in `nat_main_window_input_host_killers.rs`.
-//!
+//! Native tests for `MainWindowInputAdapter` (private, in `shell_input/main_window.rs`): `ticks_per_ms`, `with_view_model`, `show_status`, `folder_open_failed_text`, `action_failed_text`,
+//! `action_names`, `invalidate_layout_and_window`, reached through `MainWindowInput::services_for_test` over a REAL hidden `MainWindow` (the rig of `shell_input_e2e.rs`).
 //! Every test is `#[ignore = "native: needs desktop"]`; every wait is bounded, no sleeps.
 #![cfg(windows)]
 
@@ -56,7 +53,7 @@ impl MainWindowFeature for CountingFeature {
     }
 }
 
-// main_window.rs 702:9 (`ticks_per_ms -> 0.0 / 1.0 / -1.0`) and 702:63 (`/` -> `%` / `*`): `Stopwatch.Frequency / 1000.0`, with the frequency of 10 MHz.
+// `Stopwatch.Frequency / 1000.0`, with the frequency of 10 MHz.
 #[test]
 #[ignore = "native: needs desktop"]
 fn ticks_per_ms_is_the_stopwatch_frequency_over_one_thousand() {
@@ -72,7 +69,7 @@ fn ticks_per_ms_is_the_stopwatch_frequency_over_one_thousand() {
     finish(ui);
 }
 
-// main_window.rs 725:9, 728:9, 731:9: the adapter's localized texts are the catalog's, with the error text and the action name in them.
+// the adapter's localized texts are the catalog's, with the error text and the action name in them.
 #[test]
 #[ignore = "native: needs desktop"]
 fn the_adapter_texts_are_the_catalog_texts() {
@@ -125,7 +122,7 @@ fn the_adapter_texts_are_the_catalog_texts() {
     finish(ui);
 }
 
-// main_window.rs 721:9 (`show_status -> ()`) and 714:16 (`delete !` of `with_view_model`): a status goes through the view model and is applied to the window; a query
+// a status goes through the view model and is applied to the window; a query
 // that changes nothing is not.
 #[test]
 #[ignore = "native: needs desktop"]
@@ -141,7 +138,7 @@ fn show_status_reaches_the_view_model_and_only_a_real_change_is_applied() {
 
         services.show_status("nat-g status");
         assert_eq!("nat-g status", built().window.view_model().borrow().status_text());
-        // Rust-only (UI finding 74): both callers of `show_status` report a failure.
+        // Rust-only: both callers of `show_status` report a failure.
         assert!(built().window.view_model().borrow().overlay_model().status_is_error);
         assert_eq!(1, counter.changes.get(), "the status change is applied to the window");
 
@@ -167,7 +164,7 @@ fn show_status_reaches_the_view_model_and_only_a_real_change_is_applied() {
     finish(ui);
 }
 
-// main_window.rs 747:9 (`invalidate_layout_and_window -> ()`): the viewport layout is invalidated (and a frame asked for).
+// the viewport layout is invalidated (and a frame asked for).
 #[test]
 #[ignore = "native: needs desktop"]
 fn invalidate_layout_and_window_invalidates_the_viewport_layout() {

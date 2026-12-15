@@ -1,13 +1,12 @@
-//! Port of the disk-cache tests of `PhotoReview.Imaging.Tests` for `PreviewImageService` (C# baseline d92d6aae; PARITY
-//! I-08, D-06, C-05, INV-2), plus the golden check against `tests/golden/preview-disk-cache-path.json` (36 cases).
+//! Port of the disk-cache tests of `PhotoReview.Imaging.Tests` for `PreviewImageService` (C# baseline d92d6aae), plus the golden check against `tests/golden/preview-disk-cache-path.json` (36 cases).
 //!
 //! Port of `PhotoReview.Imaging/Caching/PreviewImageService.cs` (persist queue and workers, startup cleanup, Clear
-//! Disk, disk-cache path): `contracts/W4-14c.md`.
+//! Disk, disk-cache path).
 //!
 //! Layout:
-//! - the top level holds the tests that need only W4-14a + W4-14c (keys, constants, startup cleanup, Clear Disk, the
+//! - the top level holds the tests that need no decode path (keys, constants, startup cleanup, Clear Disk, the
 //!   probe, the worker lifecycle, the golden);
-//! - `decode_path` holds the C# twins that go through `GetPreviewAsync` (`get_preview_path` / `get_preview`, W4-14b).
+//! - `decode_path` holds the C# twins that go through `GetPreviewAsync` (`get_preview_path` / `get_preview`).
 //!   Their persist-side halves are also white-box tests in `src/service/disk.rs` (`queue_persist` hand-off).
 //!
 //! The C# tests decode real PNG/JPEG files through WPF/WIC; here the decoder is fake and transparency comes from the
@@ -127,7 +126,7 @@ fn persist_queue_bound_is_pinned_at_18() {
     assert_eq!(PERSIST_QUEUE_CAPACITY + PERSIST_WORKER_COUNT, 18);
 }
 
-// Rust-only: the persisted names (D-06) and the cleanup bounds are the C# literals.
+// Rust-only: the persisted names and the cleanup bounds are the C# literals.
 #[test]
 fn disk_cache_constants_are_the_csharp_literals() {
     assert_eq!(DISK_CACHE_IDENTITY_PREFIX, "preview-v5-box");
@@ -137,7 +136,7 @@ fn disk_cache_constants_are_the_csharp_literals() {
     assert_eq!(LEGACY_PATTERNS, ["*.png", "*.png.meta"]);
 }
 
-// Identity, file name, path (D-06) and the golden
+// Identity, file name, path and the golden
 
 // Rust-only: the exact identity text of a standard and of a RAW-preview key (contract example strings).
 #[test]
@@ -183,7 +182,7 @@ fn i32_of(value: &Value, key: &str) -> i32 {
     i32::try_from(i64_of(value, key)).unwrap_or_else(|_| panic!("'{key}' does not fit an i32: {value}"))
 }
 
-// C#: golden `preview-disk-cache-path` (oracle W4-14c: the private `GetDiskCachePath` through reflection; 36 cases)
+// C#: golden `preview-disk-cache-path` (oracle: the private `GetDiskCachePath` through reflection; 36 cases)
 #[test]
 fn golden_preview_disk_cache_path_matches_csharp() {
     let golden = golden::load("preview-disk-cache-path");
@@ -676,7 +675,7 @@ fn persist_worker_spawn_failure_fails_the_constructor() {
     assert!(tracker.wait_finished(DecodeThreadKind::PersistWorker, PERSIST_WORKER_COUNT));
 }
 
-// Rust-only (semantics 2): with the disk cache disabled the workers are still started, no startup cleanup is.
+// Rust-only: with the disk cache disabled the workers are still started, no startup cleanup is.
 #[test]
 fn disabled_disk_cache_starts_the_workers_but_no_cleanup() {
     let root = TempRoot::new("w414c-disabled-threads");
@@ -1587,7 +1586,7 @@ mod decode_path {
     }
 
     // C#: PreviewImageServiceFaultTests.DamagedExifSegment_PixelsIntact_IsAHit. The C# damages the APP1 segment inside
-    // the JPEG payload (a WIC concern, W4-11e); the Rust twin damages the entry's own EXIF block (same length, garbage
+    // the JPEG payload (a WIC concern); the Rust twin damages the entry's own EXIF block (same length, garbage
     // bytes): the pixels are intact, so it is a disk hit with the clean entry's pixels and no EXIF.
     #[test]
     fn damaged_exif_segment_pixels_intact_is_a_hit() {

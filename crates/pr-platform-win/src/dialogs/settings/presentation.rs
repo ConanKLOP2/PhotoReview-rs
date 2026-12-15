@@ -1,4 +1,4 @@
-//! Display-only text rules of the Settings window (UI review 2026-12-07, [ADR](../../../../../docs/adr/ADR-D-2026-12-07-settings-ui-divergences.md)): no C# source,
+//! Display-only text rules of the Settings window ([ADR](../../../../../docs/adr/ADR-D-2026-12-07-settings-ui-divergences.md)): no C# source,
 //! these are intentional divergences. Declarations, settings and catalogs keep the original strings; only what a control shows changes. Pure.
 
 use pr_l10n::tr;

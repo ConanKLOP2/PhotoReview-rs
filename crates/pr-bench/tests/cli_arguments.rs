@@ -3,8 +3,7 @@
 //! (`SurplusBenchmarkArguments_AreRejected`, `IsExpectedToolFailure_Classifies`) and the golden checks over
 //! `tests/golden/cli-arguments.json` (inputs in `tests/golden-inputs/cli-arguments.json`; oracle `oracle/W7-03d.cs`).
 //!
-//! Port of `tools/PhotoReview.Benchmark.Cli/BenchmarkCliArguments.cs` (C# baseline d92d6aae). Unit W7-03d, contract
-//! `contracts/W7-03d.md`.
+//! Port of `tools/PhotoReview.Benchmark.Cli/BenchmarkCliArguments.cs` (C# baseline d92d6aae).
 //!
 //! Documented skips (not ported here): `RawDecoderBenchmark_IterationsValid/Invalid` (RawDecoderBenchmark) and
 //! `PerfSession_SourceBytesCache_*` (PerfSession): other tools of the C# project (contract, "NOT here").
@@ -431,7 +430,7 @@ fn surplus_benchmark_arguments_are_rejected() {
     }
 }
 
-// C#: BenchmarkCliHardeningTests.IsExpectedToolFailure_Classifies (T-B-06; the type names are the .NET exception names)
+// C#: BenchmarkCliHardeningTests.IsExpectedToolFailure_Classifies (the type names are the .NET exception names)
 #[test]
 fn is_expected_tool_failure_classifies() {
     assert!(is_expected_tool_failure("DirectoryNotFoundException"));
@@ -439,7 +438,7 @@ fn is_expected_tool_failure_classifies() {
     assert!(is_expected_tool_failure("NotSupportedException"));
     assert!(is_expected_tool_failure("ArgumentException"));
     assert!(!is_expected_tool_failure("OperationCanceledException"));
-    // APP-T18: the OOM case was a duplicated cancellation line; the reserved runtime exception is NOT an expected failure.
+    // The reserved runtime exception is NOT an expected failure.
     assert!(!is_expected_tool_failure("OutOfMemoryException"));
 }
 
@@ -450,7 +449,7 @@ fn invalid_numbers_are_argument_errors_not_format_errors() {
     assert_eq!(err.type_name, "ArgumentException");
 }
 
-// ---- .NET number parsing inside Enum.TryParse (differential findings) ----------------------------------------------------------------
+// ---- .NET number parsing inside Enum.TryParse ----------------------------------------------------------------
 
 const ENUM_MEMBERS: [(&str, i32); 5] = [("Zero", 0), ("One", 1), ("Two", 2), ("Three", 3), ("Five", 5)];
 

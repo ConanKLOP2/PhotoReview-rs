@@ -1,5 +1,4 @@
-//! Port of `IVBlankDriver` and `NativeVBlankDriver` from
-//! `PhotoReview.Platform.Windows/WindowsDisplayClock.cs` (C# baseline `d92d6aae`).
+//! Port of `IVBlankDriver` and `NativeVBlankDriver` from `PhotoReview.Platform.Windows/WindowsDisplayClock.cs`.
 //!
 //! This module owns the narrow Win32, D3DKMT, and DWM boundary used by the Windows display clock.
 
@@ -363,7 +362,7 @@ unsafe extern "system" {
     fn GetProcAddress(module: *mut core::ffi::c_void, name: *const u8) -> *mut core::ffi::c_void;
 }
 
-/// `LOAD_LIBRARY_SEARCH_SYSTEM32`: resolve the bare DLL name in System32 only, never in the application directory (ST-WIN32 L6, DLL planting).
+/// `LOAD_LIBRARY_SEARCH_SYSTEM32`: resolve the bare DLL name in System32 only, never in the application directory (DLL planting).
 #[cfg(windows)]
 const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
 
@@ -372,7 +371,7 @@ const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
 type CachedModule = Result<usize, String>;
 
 /// Loads `name` (NUL-terminated UTF-16) from System32 once; the module stays loaded for the process lifetime (system DLLs, never freed), so the
-/// per-vblank calls do no `LoadLibrary`/`FreeLibrary` and never take the loader lock (ST-WIN32 L6).
+/// per-vblank calls do no `LoadLibrary`/`FreeLibrary` and never take the loader lock.
 #[cfg(windows)]
 fn load_system_module(name: &[u16]) -> CachedModule {
     debug_assert_eq!(name.last(), Some(&0));

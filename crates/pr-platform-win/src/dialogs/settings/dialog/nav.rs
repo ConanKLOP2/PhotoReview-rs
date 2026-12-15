@@ -1,5 +1,4 @@
-//! Port of `SettingsDialog.cs` lines 566 to 631 (`ActivatePage`, `CyclePage`, `HandleKeyForTest`, `OnDialogKey`) and 778 (`PageOf`), baseline `d92d6aae`. Unit W8-19j.
-//! Contract: `contracts/W8-19j.md`.
+//! Port of `SettingsDialog.cs` lines 566 to 631 (`ActivatePage`, `CyclePage`, `HandleKeyForTest`, `OnDialogKey`) and 778 (`PageOf`), baseline `d92d6aae`.
 
 use super::frame::SettingsContent;
 use crate::dialogs::native::dialog::NativeDialog;

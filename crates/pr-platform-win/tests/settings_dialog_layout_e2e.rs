@@ -1,4 +1,4 @@
-//! Real page scrolling and combo-wheel ownership, SettingsDialogTests (W8-19m).
+//! Real page scrolling and combo-wheel ownership, SettingsDialogTests.
 #[path = "common/dialogs_dialog_fixture.rs"]
 mod desktop;
 #[path = "common/settings_dialog_fixture.rs"]

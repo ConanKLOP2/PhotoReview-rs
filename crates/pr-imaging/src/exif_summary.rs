@@ -3,7 +3,7 @@
 //! * [`ExifSummary`] / [`ExifRational`]: the handful of EXIF fields the photo information line shows. Every field is
 //!   optional and already sanitised (trimmed, length-capped, zero or invalid values dropped). [`ExifSummary::create`] is
 //!   the only sanitising entry point; it never fails and returns `None` when nothing usable is left.
-//! * [`codec`]: the compact binary form stored in the preview disk-cache entry (PreviewCacheFile v7, PARITY D-06).
+//! * [`codec`]: the compact binary form stored in the preview disk-cache entry (PreviewCacheFile v7).
 //!   It is a PERSISTED FORMAT: byte-identical to C#, little-endian, version byte 1.
 //!
 //! `DateTaken` is a .NET `DateTime` of kind Unspecified (a camera wall-clock time, no zone). It is carried as
@@ -20,7 +20,7 @@ pub const MAX_TEXT_LENGTH: usize = 64;
 /// Largest value accepted for ISO (`Create`: `iso is > 0 and <= 10_000_000`).
 pub const MAX_ISO: i64 = 10_000_000;
 
-// D30: `ExifRational` lives in `crate::tiff` (W4-03a, `read_rational` returns it); re-exported here for W4-04a users.
+// `ExifRational` lives in `crate::tiff` (`read_rational` returns it); re-exported here.
 pub use crate::tiff::ExifRational;
 
 /// Raw tag values handed to [`ExifSummary::create`] (the C# method has eight positional parameters; a struct keeps

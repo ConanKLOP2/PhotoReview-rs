@@ -1,5 +1,4 @@
-//! W8-09b slice S2: `culture` (installed UI culture, culture lookup, `utc_to_local`, `WindowsDateText`).
-//!
+//! `culture` (installed UI culture, culture lookup, `utc_to_local`, `WindowsDateText`).
 //! C# twins: none directly (the C# code called `CultureInfo.InstalledUICulture`, `CultureInfo.GetCultureInfo`, `DateTime.ToLocalTime` and `ToString("g")` of the CLR); every test is `// new:`.
 //! The calendar arithmetic and the invariant pattern are pure and run everywhere; the Win32 locale and time-zone calls are `#[ignore = "native: ..."]`, each on its own thread bounded by 30 s.
 #![cfg(windows)]

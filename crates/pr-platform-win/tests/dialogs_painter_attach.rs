@@ -1,6 +1,6 @@
-//! Unit W8-18l, native part (contract `contracts/W8-18l.md`): `attach`, `is_attached`, `attach_dialog`, the cleanup at `WM_NCDESTROY` and the dialog subclass.
+//! Native part of the painter attach: `attach`, `is_attached`, `attach_dialog`, the cleanup at `WM_NCDESTROY` and the dialog subclass.
 //! Every test is `#[ignore = "native: needs desktop"]`, runs on its own STA thread through the fixture and creates only hidden windows: no message loop is pumped
-//! and nothing is painted (the drawing of 18m and 18n is not reached, trap T6).
+//! and nothing is painted (no drawing is reached).
 //!
 //! `live_state_count` and `GetGuiResources` are process-wide, so every test of this file takes `SERIAL` for its whole body.
 
@@ -195,7 +195,7 @@ fn attach_dialog_is_idempotent_and_marks_the_dialog() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn default_chrome_paints_with_the_real_painter() {
-    // C#: DarkDialogChrome.Instance uses the real NativeDialogChromePainter (the base class default). Rust had a NoPainter until PR claude/dialog-painter-wire.
+    // C#: DarkDialogChrome.Instance uses the real NativeDialogChromePainter (the base class default).
     on_sta(|| {
         let _serial = serial();
         let owner = OwnerWindow::hidden();

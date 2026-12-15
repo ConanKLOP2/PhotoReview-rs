@@ -1,10 +1,10 @@
 //! Port of `PhotoReview.Imaging.Raw/Tiff/DngContainerReader.cs` (C# baseline d92d6aae, 217 lines).
 //!
-//! Adobe DNG container reader (I-13). Walks IFD0, the IFD chain and the SubIFDs, lists the lossy-JPEG previews
+//! Adobe DNG container reader. Walks IFD0, the IFD chain and the SubIFDs, lists the lossy-JPEG previews
 //! (IFD JPEG-interchange pointer, or a single compression-6/7 strip whose first frame is SOF0/1/2) and picks the
 //! sensor size from the raw IFD (CFA / LinearRaw first, then the largest), honouring `DefaultCropSize`.
 //!
-//! Uses the shared W5-01 contracts and W5-02 TIFF/JPEG navigators; behavior follows the W5-06 contract and C# baseline.
+//! Uses the shared contracts and TIFF/JPEG navigators; behavior follows the C# baseline.
 use std::collections::HashSet;
 
 use pr_core::sync::CancelToken;
@@ -64,7 +64,7 @@ impl RawContainerReader for DngContainerReader {
     ///
     /// Errors: `RawHeaderError::InvalidData("File too short for DNG container.")` below 16 bytes,
     /// `InvalidData("Invalid DNG TIFF header.")` for a bad byte order or magic != 42, `Canceled` between IFDs, and every
-    /// error of the header source / W5-02 helpers unchanged (an I/O failure stays an I/O failure).
+    /// error of the header source / helpers unchanged (an I/O failure stays an I/O failure).
     fn read(&self, source: &mut dyn RawHeaderSource, ct: &CancelToken) -> Result<RawContainerInfo, RawHeaderError> {
         if source.length() < 16 {
             return Err(RawHeaderError::invalid_data("File too short for DNG container."));

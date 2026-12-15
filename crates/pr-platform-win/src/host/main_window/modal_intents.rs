@@ -1,11 +1,8 @@
-//! BACKLOG G1: what the main window records while a modal command holds the view model.
+//! What the main window records while a modal command holds the view model.
 //!
-//! A command that runs a modal dialog (Settings, the folder picker) keeps `&mut MainViewModel` for the whole nested message loop. In C# the dispatcher
-//! simply re-enters (`Window.Close()`, paint, size and timer messages run on the same thread against the same object); a `RefCell` cannot allow that, so
-//! the re-entrant paths used to either drop the request silently (`try_borrow_mut`) or panic (`borrow`/`borrow_mut`). Now they RECORD the intent here and
-//! [`super::core::MainWindowInner::replay_modal_intents`] runs it once, when the borrow has ended.
-//!
-//! These are small `Cell`s outside the big `RefCell` on purpose (BACKLOG G1 step 1): the window procedure can always read and write them.
+//! A command that runs a modal dialog (Settings, the folder picker) keeps `&mut MainViewModel` for the whole nested message loop. In C# the dispatcher simply re-enters; a `RefCell` cannot allow that,
+//! so the re-entrant paths RECORD the intent here and [`super::core::MainWindowInner::replay_modal_intents`] runs it once, when the borrow has ended.
+//! These are small `Cell`s outside the big `RefCell` on purpose: the window procedure can always read and write them.
 
 use std::cell::Cell;
 

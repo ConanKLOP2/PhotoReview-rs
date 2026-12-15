@@ -3,7 +3,7 @@ use pr_imaging_raw::readers::rw2::{ifd0_orientation, image_extent};
 
 #[test]
 fn libraw_handoff_keeps_downscale_backend_and_original_dimensions() {
-    // Mutants: pr-libraw/src/decoder.rs:506-510, hand_off option field deletions.
+    // `hand_off` option fields must not be dropped.
     use pr_core::model::DecoderBackend;
     use pr_imaging::decode_types::{PixelLease, PlatformImage};
     use pr_imaging::decoder_traits::{DecodeError, PlatformImageCodec};
@@ -56,7 +56,7 @@ fn libraw_handoff_keeps_downscale_backend_and_original_dimensions() {
 
 #[test]
 fn libraw_jpeg_structure_handles_standalone_fill_and_truncated_segments() {
-    // Mutants: pr-libraw/src/decoder.rs:694/701/704/708/712/716, comparisons and marker/segment arithmetic.
+    // Comparisons and marker/segment arithmetic of the JPEG repair walk.
     // A channel timeout is a hang guard, not a performance assertion: malformed progress mutants must fail the test.
     fn find_end_of_image(bytes: &[u8]) -> Result<usize, pr_imaging::decoder_traits::DecodeError> {
         let bytes = bytes.to_vec();
@@ -80,14 +80,14 @@ fn libraw_jpeg_structure_handles_standalone_fill_and_truncated_segments() {
         ];
         assert_eq!(find_end_of_image(&bytes).unwrap(), 8);
     }
-    // Mutants: decoder.rs:708 + -> * and segment/progress arithmetic after a long standalone prefix.
+    // Segment/progress arithmetic after a long standalone prefix.
     let mut prefixed = vec![0xFF, 0xD8];
     for _ in 0..10 {
         prefixed.extend_from_slice(&[0xFF, 0x01]);
     }
     prefixed.extend_from_slice(&[0xFF, 0xE0, 0, 2, 0xFF, 0xD9, 0x12, 0xFF, 0xD9, 0x44, 0xFF, 0xDA, 0, 2]);
     assert_eq!(find_end_of_image(&prefixed).unwrap(), 28);
-    // Mutants: decoder.rs:711 << -> >> and :712 < -> >, high length byte and a nonempty APP segment.
+    // High length byte and a nonempty APP segment.
     let mut long_segment = vec![0xFF, 0xD8, 0xFF, 0xE0, 1, 0];
     long_segment.extend_from_slice(&[0x11; 254]);
     long_segment.extend_from_slice(&[0xFF, 0xD9, 0x12, 0xFF, 0xD9, 0x44, 0xFF, 0xDA, 0, 2]);
@@ -99,9 +99,8 @@ fn libraw_jpeg_structure_handles_standalone_fill_and_truncated_segments() {
         .unwrap(),
         9
     );
-    // Mutants: decoder.rs:751-762, fallback window/marker/tail comparisons and arithmetic.
+    // Fallback window/marker/tail comparisons and arithmetic.
     assert_eq!(find_end_of_image(&[0xFF, 0xD8, 0x11, 0xFF, 0xD9, 0x44]).unwrap(), 5);
-    // Mutants: decoder.rs:752:27 - -> /; :757:29 + -> - or *; :757:38 - -> /.
     assert_eq!(
         find_end_of_image(&[0xFF, 0xD8, 0x11, 0x11, 0x11, 0x11, 0xFF, 0xD9, 0x44]).unwrap(),
         8
@@ -124,7 +123,7 @@ fn libraw_jpeg_structure_handles_standalone_fill_and_truncated_segments() {
             5
         );
     }
-    // Mutants: decoder.rs:724-739, entropy marker guards, byte progress and stuffed/restart match arms.
+    // Entropy marker guards, byte progress and stuffed/restart match arms.
     // C#: LibRawThumbnailTrimMutationGapTests (the same adversarial streams as decoder_repair).
     for (hex, expected) in [
         ("FFD8FFDA0002FFFF0011FFD92233FFD944", 12),
@@ -167,7 +166,7 @@ fn libraw_jpeg_structure_handles_standalone_fill_and_truncated_segments() {
 
 #[test]
 fn container_recognition_requires_matching_extension_and_complete_magic() {
-    // Mutants: readers/{nef,orf,dng,rw2,raf}.rs can_read, bool replacement and &&/|| changes.
+    // `can_read` of the nef/orf/dng/rw2/raf readers.
     use pr_imaging_raw::RawContainerReader;
     use pr_imaging_raw::readers::{
         dng::DngContainerReader, nef::NefContainerReader, orf::OrfContainerReader, raf::RafContainerReader,
@@ -192,7 +191,7 @@ fn container_recognition_requires_matching_extension_and_complete_magic() {
 
 #[test]
 fn raf_sensor_choice_keeps_priority_and_rejects_oversized_candidates() {
-    // Mutants: readers/raf.rs:259-267 choose_sensor_size, bool and comparison changes.
+    // raf.rs `choose_sensor_size`.
     use pr_imaging_raw::readers::raf::{CfaSizes, choose_sensor_size};
     for (full, cropped, image_size, expected) in [
         ((100, 80), (90, 70), (80, 60), (90, 70)),
@@ -218,7 +217,7 @@ fn raf_sensor_choice_keeps_priority_and_rejects_oversized_candidates() {
 
 #[test]
 fn rw2_exif_lengths_are_bounded_by_block_and_remaining_file() {
-    // Mutants: readers/rw2.rs:101/108, return replacement.
+    // rw2.rs return values.
     use pr_imaging_raw::readers::rw2::{exif_block_length, exif_read_length};
     assert_eq!(exif_block_length(200_000), 131_072);
     assert_eq!(exif_block_length(17), 17);
@@ -229,7 +228,7 @@ fn rw2_exif_lengths_are_bounded_by_block_and_remaining_file() {
 
 #[test]
 fn rw2_extent_prefers_valid_borders_and_falls_back_to_size() {
-    // Mutants: readers/rw2.rs:74-84, comparisons, && -> ||, subtraction and return replacement.
+    // rw2.rs comparisons and return values.
     let max = i64::from(i32::MAX);
     for (start, end, size, expected) in [
         (Some(2), Some(9), Some(99), 7),
@@ -251,7 +250,7 @@ fn rw2_extent_prefers_valid_borders_and_falls_back_to_size() {
 
 #[test]
 fn rw2_orientation_accepts_only_one_through_eight() {
-    // Mutants: readers/rw2.rs:92-96, Option return replacement and range boundary changes.
+    // rw2.rs Option return and range boundaries.
     for value in [-1, 0, 1, 4, 8, 9, i64::MAX] {
         let expected = if (1..=8).contains(&value) {
             Some(value as i32)

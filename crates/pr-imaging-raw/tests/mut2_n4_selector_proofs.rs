@@ -1,12 +1,6 @@
-//! N4 (2026-11-05): run-based equivalence proofs for the nine survivors of `preview_selector.rs` shard 1/2:
-//! `walk_jpeg_header` 336:49, 347:51, 348:50 (`|` -> `^`), `is_adobe_rgb_exif` 376:22 (`<` -> `<=`), 400:18 (`+` -> `-`),
-//! `try_find_entry` 421:37 (`+` -> `-`), 421:41 (`>` -> `==` and `>=`), 427:18 (`+` -> `-`).
-//! Inline bytes only: no golden file, no corpus, no sleep. Each test passes on the original and under the mutant it names.
-//!
-//! Domains: the three `|` -> `^` mutants are proven over their WHOLE domain (all 65 536 high/low byte pairs, through the real
-//! walk). The six comparison mutants are proven against an independent reference implementation over a structured
-//! enumeration (every truncation length, every pointer value 0..=len+4 and the u32 edges, every entry count 0..=8, seeded
-//! random edits); the full byte domain of an arbitrary payload is not enumerable, so those six are "run-supported" only.
+//! Run-based equivalence proofs for `preview_selector.rs` survivors (JPEG header walk, Adobe RGB EXIF detection, `try_find_entry`).
+//! Inline bytes only: no golden file, no corpus, no sleep. The `|` -> `^` mutants are proven over their whole domain; the comparison
+//! mutants against an independent reference implementation over a structured enumeration ("run-supported").
 
 use pr_imaging_raw::InMemoryRawHeaderSource;
 use pr_imaging_raw::preview_selector::{is_adobe_rgb_exif, walk_jpeg_header};
@@ -29,9 +23,8 @@ fn frame_of(jpeg: Vec<u8>) -> Option<(i32, i32)> {
         .frame
 }
 
-/// preview_selector.rs:347:51 and 348:50 (`(h1 << 8) | h0`, `(w1 << 8) | w0`, `|` -> `^`): the operands occupy disjoint bits, so
-/// the two operators agree. Proven over every 16-bit height (width fixed) and every 16-bit width (height fixed) through the
-/// real frame walk: the frame size is exactly the written size, and a zero side gives no frame.
+/// The `(h1 << 8) | h0` and `(w1 << 8) | w0` operands occupy disjoint bits. Proven over every 16-bit height and width through the
+/// real frame walk: the frame size is the written size, and a zero side gives no frame.
 #[test]
 fn every_sixteen_bit_frame_height_and_width_is_read_back_exactly() {
     for height in 0..=u16::MAX {
@@ -52,9 +45,8 @@ fn every_sixteen_bit_frame_height_and_width_is_read_back_exactly() {
     }
 }
 
-/// preview_selector.rs:336:49 (`(head[2] << 8) | head[3]`, `|` -> `^`): disjoint bits again. Proven over every segment length
-/// 0..=65 535 of an APP0 segment that precedes the SOF0: the frame is found exactly when the segment length is at least 2, at
-/// the position the length says.
+/// `(head[2] << 8) | head[3]` has disjoint bits. Proven over every APP0 segment length 0..=65 535 before the SOF0: the frame is
+/// found exactly when the length is at least 2, at the position the length says.
 #[test]
 fn every_sixteen_bit_segment_length_is_followed_to_the_next_marker() {
     let tail = sof0_jpeg(480, 640);
@@ -187,9 +179,8 @@ fn the_reference_accepts_the_genuine_payloads_so_the_differential_below_is_not_v
     }
 }
 
-/// 376:22 `payload.len() < 14` -> `<= 14`. At exactly 14 bytes the TIFF part is the 8-byte header; every IFD pointer then lies at
-/// `>= 8`, and `ifd + 2 > 8` ends `try_find_entry`, so the original is `false` too. Run for both byte orders over every IFD0
-/// pointer 0..=2^20 and the u32 edges (the whole 2^32 pointer range is not enumerated).
+/// Payloads of exactly 14 bytes: the TIFF part is the bare header, so the result is `false`. Run for both byte orders over every
+/// IFD0 pointer 0..=2^20 and the u32 edges.
 #[test]
 fn a_fourteen_byte_payload_is_never_adobe_rgb() {
     for le in [true, false] {
@@ -205,7 +196,7 @@ fn a_fourteen_byte_payload_is_never_adobe_rgb() {
     }
 }
 
-/// 400:18, 421:37, 421:41, 427:18: every truncation length of the genuine payloads.
+/// Every truncation length of the genuine payloads.
 #[test]
 fn every_truncation_of_a_genuine_payload_agrees_with_the_reference() {
     for le in [true, false] {
@@ -216,8 +207,7 @@ fn every_truncation_of_a_genuine_payload_agrees_with_the_reference() {
     }
 }
 
-/// 421:37, 421:41: every IFD pointer (IFD0 at tiff 4, Exif pointer at 8+2+8, interop pointer at 26+2+8) set to every value in
-/// 0..=len+4 and to the u32 edges, for every truncation length of the TIFF tail past the pointer.
+/// Every IFD pointer set to every value in 0..=len+4 and to the u32 edges, for every truncation length of the TIFF tail past the pointer.
 #[test]
 fn every_ifd_pointer_value_near_the_end_of_the_payload_agrees_with_the_reference() {
     for le in [true, false] {
@@ -241,7 +231,7 @@ fn every_ifd_pointer_value_near_the_end_of_the_payload_agrees_with_the_reference
     }
 }
 
-/// 400:18, 427:18: every entry count 0..=8 and 0xFFFF of the three IFDs, at every truncation length.
+/// Every entry count 0..=8 and 0xFFFF of the three IFDs, at every truncation length.
 #[test]
 fn every_small_entry_count_agrees_with_the_reference() {
     for le in [true, false] {
@@ -262,7 +252,7 @@ fn every_small_entry_count_agrees_with_the_reference() {
     }
 }
 
-/// All mutants of this group: 200 000 seeded random byte edits (1 to 3 bytes) of the genuine payloads, cut at a random length.
+/// 200 000 seeded random byte edits (1 to 3 bytes) of the genuine payloads, cut at a random length.
 #[test]
 fn seeded_random_edits_of_a_genuine_payload_agree_with_the_reference() {
     let mut rng = XorShift64::new(0x4E34_5E1E);

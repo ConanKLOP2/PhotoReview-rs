@@ -1,8 +1,8 @@
-//! Tests of W8-14c (F): `ViewportImageSurface` (C# `ViewportImageSurface`), the viewport hooks (C# `CreateViewportOptions`, `InputNativeTests`) and
+//! Tests of `ViewportImageSurface` (C# `ViewportImageSurface`), the viewport hooks (C# `CreateViewportOptions`, `InputNativeTests`) and
 //! `MainWindowInput` (C# `ShellMainWindow.Input.cs`), baseline `d92d6aae`.
 //!
 //! The surface tests run on a scripted `ViewportControllerApi`. The wiring tests run a REAL `MainViewModel` (`pr-app/tests/support/main_env.rs`), a REAL
-//! `ViewportController` and a REAL `ShellInput`, over the fake window, clock and dispatcher of the W8-14b fixture; only the services trait is a fake
+//! `ViewportController` and a REAL `ShellInput`, over the fake window, clock and dispatcher of the shared fixture; only the services trait is a fake
 //! (`common/input_feature_fixture.rs`). Nothing here needs a desktop. The fake window has no real HWND, so the drop target registration is refused and
 //! logged: that is the expected path of these tests.
 #![cfg(windows)]
@@ -102,7 +102,7 @@ fn input_host_forwards_profile_and_boolean_queries() {
     // The view model exposes these states through its real compare/fullscreen actions.
     execute(&rig, ReviewCommandType::Fullscreen);
     assert!(host.is_fullscreen());
-    // is_compare_visible -> false (main_window.rs:185) stays unkilled: ToggleCompare needs a compare pair the fake rig does not provide.
+    // is_compare_visible stays false: ToggleCompare needs a compare pair the fake rig does not provide.
 }
 
 #[test]
@@ -178,7 +178,7 @@ fn capture_builds_the_snapshot_from_the_viewer_and_the_controller() {
     assert!(!snapshot.vertical_scroll_bar_visible);
 }
 
-// new: T1. The viewer is borrowed for the four reads only; the controller is read with no borrow held.
+// new: The viewer is borrowed for the four reads only; the controller is read with no borrow held.
 #[test]
 fn capture_does_not_hold_the_viewer_borrow_while_reading_the_controller() {
     let controller = FakeController::new();
@@ -298,7 +298,7 @@ fn surface_forwards_every_member() {
     );
 }
 
-// new: D-W8B4I-5. The router runs after the controller-side handler, with the same ticks; a router set AFTER the hook does not reach that hook
+// new: The router runs after the controller-side handler, with the same ticks; a router set AFTER the hook does not reach that hook
 // (it is captured at hook time).
 #[test]
 fn frame_router_is_called_after_the_controller_handler_with_the_ticks() {
@@ -558,7 +558,7 @@ fn run_action_with_an_index_outside_the_list_is_one_view_model_call() {
     assert!(!host.cancel_duplicate_check());
 }
 
-// new: T2. `Close` calls the services with the view model free (a real window sends messages back into the handler chain).
+// new: `Close` calls the services with the view model free (a real window sends messages back into the handler chain).
 #[test]
 fn close_runs_outside_the_view_model_borrow() {
     let rig = FeatureRig::new();
@@ -777,7 +777,7 @@ fn a_dropped_path_opens_through_the_view_model() {
 
 // ---- lifecycle ----------------------------------------------------------------------------------------------------------------------------------
 
-// new: idempotent; the Closed subscription is the unit's own (D-W8B4X-16) and is removed by the first close.
+// new: idempotent; the Closed subscription is the unit's own and is removed by the first close.
 #[test]
 fn on_window_closed_is_idempotent_and_revokes_the_drop_target() {
     let rig = FeatureRig::new();
@@ -812,7 +812,7 @@ fn on_window_closed_is_idempotent_and_revokes_the_drop_target() {
     assert!(!rig.input.drop_target_registered());
 }
 
-// new: R2-F-27 / D-W8B4I-7. An edit installs a new settings object; the shortcut table follows without an explicit call.
+// new: An edit installs a new settings object; the shortcut table follows without an explicit call.
 #[test]
 fn settings_changed_rebuilds_the_shortcut_table_lazily_and_eagerly() {
     let rig = FeatureRig::new();
@@ -851,7 +851,7 @@ fn settings_changed_rebuilds_the_shortcut_table_lazily_and_eagerly() {
     let _ = ReviewCommand::NEXT;
 }
 
-// new: the production `ViewportControllerApi` (the real controller) forwards the capture calls to the window (mutation: the forwarders did nothing).
+// new: the production `ViewportControllerApi` (the real controller) forwards the capture calls to the window.
 #[test]
 fn the_real_controller_forwards_capture_and_release_to_the_window() {
     let rig = FeatureRig::new();
@@ -920,7 +920,7 @@ fn publish_swap(rig: &FeatureRig, width: i32, height: i32) {
 
 // new (C# PointerInputController ctor `_viewer.SourceSizeSwapping += OnSourceSizeSwapping`; golden checkpoint swap-raw-size-at-100pct): the real window
 // registration points the bridge's swap hook at `ShellInput::on_source_size_swapping`, so a RAW-size swap at 100% keeps the image point at the viewport
-// centre. Without the hook the offsets would stay where they were (the zoomed view jumps by half the size change). Mutation: do not install the hook.
+// centre. Without the hook the offsets would stay where they were (the zoomed view jumps by half the size change).
 #[test]
 fn source_size_swap_at_100_percent_re_anchors_the_centre_point_through_the_bridge() {
     let (rig, _) = images_rig(&["a.jpg"]);

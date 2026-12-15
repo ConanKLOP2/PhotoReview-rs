@@ -1,5 +1,5 @@
 #![cfg(windows)]
-//! Pure tests of `render::text::layout_cache` and of the pure helpers of `render::text::renderer` (unit W8-12i, test kind F).
+//! Pure tests of `render::text::layout_cache` and of the pure helpers of `render::text::renderer`.
 //! C# source: the cache assertions of `DWriteTextRendererTests` (baseline `d92d6aae`); no test file targets `TextLayoutCache`
 //! directly, so the C# names are noted per test. Hand-written expectations, no DirectWrite, no sleeps.
 
@@ -195,7 +195,6 @@ fn a_hit_makes_the_entry_the_most_recent() {
     assert!(Rc::ptr_eq(&a, &a3));
 }
 
-// T3
 #[test]
 fn a_new_entry_is_never_the_victim_with_capacity_one() {
     let drops = Rc::new(Cell::new(0));
@@ -220,7 +219,6 @@ fn new_rejects_capacity_below_one() {
     assert!(Cache::new(1).is_ok());
 }
 
-// T2
 #[test]
 fn a_failing_build_counts_a_miss_and_caches_nothing() {
     let drops = Rc::new(Cell::new(0));
@@ -271,7 +269,6 @@ fn clear_makes_leased_entries_pending_and_drops_unleased_ones() {
     assert_eq!(drops.get(), 2);
 }
 
-// T8
 #[test]
 fn release_is_idempotent_below_zero() {
     let drops = Rc::new(Cell::new(0));
@@ -293,7 +290,6 @@ fn release_is_idempotent_below_zero() {
     assert_eq!(drops.get(), 1);
 }
 
-// T1
 #[test]
 fn layout_key_equality_covers_every_field() {
     let base = key("abc");
@@ -367,11 +363,11 @@ fn resolve_locale_prefers_the_explicit_name() {
     assert_eq!(resolve_locale(None, "fr-FR"), "fr-FR");
     assert_eq!(resolve_locale(Some("  "), "de-DE"), "de-DE");
     assert_eq!(resolve_locale(Some(""), ""), "en-us");
-    // T10: a blank UI culture name is not trimmed.
+    // a blank UI culture name is not trimmed.
     assert_eq!(resolve_locale(None, " "), " ");
 }
 
-// Mutation killers (W8-12i): getters and Debug output of the key, the entry and the cache.
+// Mutation killers: getters and Debug output of the key, the entry and the cache.
 #[test]
 fn bold_key_and_entry_accessors_report_the_stored_values() {
     let bold_key = TextLayoutKey::new("hello", "Consolas", 14.5, true, 80.0, TextTrimming::None);

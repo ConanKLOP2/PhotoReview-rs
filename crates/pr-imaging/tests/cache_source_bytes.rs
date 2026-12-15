@@ -17,12 +17,12 @@
 //! - Files live in `pr_test_support::TempRoot`, removed on drop.
 //!
 //! Skipped parts (documented, not silently dropped):
-//! - D41 / P-24: `pr-imaging` has no `pr-l10n` dependency. The UI sentences come from the injected
+//! - `pr-imaging` has no `pr-l10n` dependency. The UI sentences come from the injected
 //!   `SourceBytesTexts` (default `EnglishSourceBytesTexts`); the Vietnamese check uses a test double that renders the
 //!   `vi.json` template, and `is_localized` / `describe` are the `SourceBytesError` methods, not the pr-l10n helpers.
 //! - `Caching/SourceBytesCacheGapTests.TryGetRange_CacheMiss_OutValueIsEmptyNotNull`: the Rust `Option` has no
 //!   "empty array, not null" twin. Only the miss check (`Ok(None)`) is kept.
-//! - The C# `Debug.Assert(SynchronizationContext.Current is null)` has no Rust twin (contract trap 11).
+//! - The C# `Debug.Assert(SynchronizationContext.Current is null)` has no Rust twin.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
@@ -1419,7 +1419,7 @@ mod decoder_error_localization {
 
     /// The two cache sentences rendered from `assets/languages/{en,vi}.json` (`{path}` substituted). The language is
     /// read when the sentence is rendered, so switching it changes an error that already exists (C# `Tr` at display
-    /// time). Stands in for the catalog-backed texts of the composition root (D41).
+    /// time). Stands in for the catalog-backed texts of the composition root.
     struct CatalogTexts {
         english: Value,
         vietnamese: Value,
@@ -1480,7 +1480,7 @@ mod decoder_error_localization {
     #[test]
     fn source_bytes_cache_file_changed_while_reading_is_localized() {
         // C#: DecoderErrorLocalizationTests.SourceBytesCache_FileChangedWhileReading_IsLocalized
-        // Rust: `is_localized` / `describe` are the `SourceBytesError` methods (D41: no pr-l10n here); the
+        // Rust: `is_localized` / `describe` are the `SourceBytesError` methods (no pr-l10n here); the
         // Vietnamese sentence comes from injected texts that render `vi.json`.
         let root = TempRoot::new("src-bytes-localized");
         let path = write_file(&root, "big.bin", &[0u8; 1024]);
@@ -1527,7 +1527,7 @@ mod decoder_error_localization {
 
     #[test]
     fn default_texts_are_the_english_catalog() {
-        // Rust-only (D41): without `with_texts`, the sentences are the `en.json` templates (C# `Tr` in English).
+        // Rust-only: without `with_texts`, the sentences are the `en.json` templates (C# `Tr` in English).
         let catalog = CatalogTexts::load();
         let path = r"C:\x\a.bin";
         assert_eq!(
@@ -1744,7 +1744,7 @@ fn run_step(cache: &SourceBytesCache, root: &TempRoot, step: &Value) -> Result<O
             let previous = fs::metadata(&path).ok().and_then(|meta| meta.modified().ok());
             fs::write(&path, case_content(step)).expect("write case file");
             if let Some(minutes) = field_i64(step, "add_minutes") {
-                // Moves the new write time relative to the previous version's time (deterministic, D19/D27).
+                // Moves the new write time relative to the previous version's time (deterministic).
                 let base = previous.unwrap_or_else(|| {
                     fs::metadata(&path)
                         .and_then(|meta| meta.modified())
@@ -1815,7 +1815,7 @@ fn check_bytes(at: &str, bytes: &SourceBytes, want: &Value, returned: &[Option<S
 fn check_error(at: &str, err: &SourceBytesError, want: &Value) {
     let ty = golden::str_of(want, "type");
     let param = want.get("param").and_then(Value::as_str);
-    // `localized` <=> the injected UI sentence is attached (D41: `SourceBytesError::is_localized`).
+    // `localized` <=> the injected UI sentence is attached (`SourceBytesError::is_localized`).
     let localized = want.get("localized").and_then(Value::as_bool).unwrap_or(false);
     assert_eq!(err.is_localized(), localized, "{at}: localized ({want}, got {err:?})");
     let same = match (ty, err) {
@@ -1972,7 +1972,7 @@ mod golden_source_bytes_scenarios {
     }
 }
 
-// ---- Rust-only probes (W4-10a) that kill surviving mutants ----
+// ---- Rust-only probes of edge cases ----
 
 mod verifier_probes {
     use super::*;

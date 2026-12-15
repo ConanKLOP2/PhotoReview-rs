@@ -1,18 +1,17 @@
 //! Port of `BenchmarkDialog.cs` lines 398 to 564 (`OnCommand`, `OnCancel`, `Browse`, `Run`, `Observe`, `StartExplorer`'s call site, the `IBenchmarkView`
-//! implementation and `Enable`), baseline `d92d6aae`, plus the run driver that replaces the C# `async` presenter (D-W8B5-505). Unit W8-18s. Contract:
-//! `contracts/W8-18s.md`.
+//! implementation and `Enable`), baseline `d92d6aae`, plus the run driver that replaces the C# `async` presenter.
 //!
-//! The C# `BenchmarkPresenter` awaits a scan, one session per profile and a save. `pr_app::presenters::benchmark` (W8-10i) is a step machine instead: each press of
+//! The C# `BenchmarkPresenter` awaits a scan, one session per profile and a save. `pr_app::presenters::benchmark` is a step machine instead: each press of
 //! Run / Quick check gives a [`BenchmarkStep`] (a `Send` job), the job runs on a worker, and its outcome comes back to the UI thread to be fed to the matching `on_*`
 //! method, which returns the next step. Here:
 //! - a job is handed to a [`BackgroundRunner`] by [`dispatch_step`]; its outcome (and every progress message of a profile job) is sent to a
 //!   `CompletionInbox<BenchmarkEvent>` whose wake-up posts `WM_BENCHMARK_WAKE` to the dialog window (`post_wake`);
 //! - the dialog procedure receives the message and `BenchmarkContent::drain_inbox` applies the events in arrival order ([`apply_event`]), dispatching each next step;
 //! - the presenter writes to a `DialogView` that applies `set_status`, `set_progress` and `set_running` to the controls at once and only RECORDS `refresh_rows`
-//!   (`rows_dirty`); the grid is rebuilt after the presenter call returns, because the rebuild reads the presenter (D-W8B5-504).
+//!   (`rows_dirty`); the grid is rebuilt after the presenter call returns, because the rebuild reads the presenter.
 //!
 //! A window closed in the middle of a run cancels the token; the job still ends through its own cancel path and disposes its session on the worker; its late event finds
-//! no window to wake and is dropped (no Fail row, nothing applied; D-W8B5-506).
+//! no window to wake and is dropped (no Fail row, nothing applied).
 use std::cell::Cell;
 use std::fmt;
 use std::sync::Arc;
@@ -91,9 +90,7 @@ pub fn post_wake(hwnd: Hwnd) {
     let _ = unsafe { crate::win32::api::user32::post_message(hwnd, super::state::WM_BENCHMARK_WAKE, 0, 0) };
 }
 
-/// Hands the next job to the runner (C# `Observe(Task)` for the part that starts work): `Idle` does nothing; `Scan(job)` runs `inbox.send(Scan(job.run()))` on the
-/// runner (name `"benchmark-scan"`); `Profile(job)` runs `job.run(&|m| inbox.send(Progress(m)))` and then `inbox.send(Profile(outcome))` (name `"benchmark-profile"`);
-/// `Save(job)` runs `inbox.send(Save(job.run()))` (name `"benchmark-save"`). The jobs catch their own panics (W8-10i), so no closure here can unwind.
+/// Hands the next job to the runner (C# `Observe(Task)` for the part that starts work): `Scan`, `Profile` and `Save` jobs send their outcome to the inbox (named threads `"benchmark-scan"`, `"benchmark-profile"`, `"benchmark-save"`). The jobs catch their own panics, so no closure here can unwind.
 pub fn dispatch_step(runner: &dyn BackgroundRunner, inbox: &CompletionInbox<BenchmarkEvent>, step: BenchmarkStep) {
     match step {
         BenchmarkStep::Idle => {}
@@ -188,9 +185,7 @@ pub(super) struct DialogView<'a> {
 }
 
 impl BenchmarkView for DialogView<'_> {
-    /// C# `SetStatus(text)`: nothing when the window is gone (`hwnd == 0`); `set_item_text(STATUS_ID, text)`; `height = status_line_height(dialog, text,
-    /// current_client_size().0, layout::margin(dialog))`; `run_layout()` only when `height != layout.status_height` (progress arrives often; a full layout erases and
-    /// repaints the window).
+    /// C# `SetStatus(text)`: nothing when the window is gone; sets the status text and runs the layout only when the needed height changed (progress arrives often; a full layout erases and repaints the window).
     fn set_status(&mut self, text: &str) {
         if self.dialog.hwnd() == 0 {
             return;
@@ -214,8 +209,7 @@ impl BenchmarkView for DialogView<'_> {
         }
     }
 
-    /// C# `SetRunning(running)`: nothing without a window. `focus = get_focus()`; `enable_window(item(id), enabled)` for each pair of `enabled_flags(running)` whose
-    /// control exists; then `focus_target(running, focus != 0 && !is_window_enabled(focus))` -> `set_focus(item(target))`.
+    /// C# `SetRunning(running)`: nothing without a window. Enables / disables the controls of `enabled_flags(running)`, then moves the focus off a disabled control (`focus_target`).
     fn set_running(&mut self, running: bool) {
         if self.dialog.hwnd() == 0 {
             return;
@@ -245,10 +239,7 @@ impl BenchmarkView for DialogView<'_> {
 }
 
 impl BenchmarkContent {
-    /// C# `OnCommand(id, notification)`: `notification != BN_CLICKED` -> `false`. `BROWSE_ID` -> `browse`; `SELECT_ALL_ID` / `SELECT_NONE_ID` ->
-    /// `ListBoxControl::select_all(item(PROFILES_ID), true / false)`; `RUN_ID` -> `run_click`; `QUICK_CHECK_ID` -> `quick_check_click`; `CANCEL_RUN_ID` -> `presenter.cancel()`;
-    /// `OPEN_REPORT_ID` -> `presenter.open_report(view)`; `OPEN_FOLDER_ID` -> `presenter.open_result_folder(view)`; `CLOSE_ID` -> `dialog.close()`; each returns `true`.
-    /// Anything else `false`. Every presenter call that gets a view is followed by `flush_view_effects`.
+    /// C# `OnCommand(id, notification)`: `notification != BN_CLICKED` -> `false`; each button id calls its method (`browse`, `run_click`, `quick_check_click`, `presenter.cancel()`, open report / folder, `dialog.close()`) and returns `true`; anything else `false`. Every presenter call that gets a view is followed by `flush_view_effects`.
     pub(super) fn command(&self, dialog: &NativeDialog, id: i32, notification: i32) -> bool {
         use crate::dialogs::native::dialog::ID_CANCEL;
         if notification != crate::win32::dialog_native::BN_CLICKED as i32 {
@@ -305,9 +296,7 @@ impl BenchmarkContent {
         }
     }
 
-    /// C# `Run()`: the selected indices of the profile list (`ListBoxControl::selected_indices`) map to profiles (`profile_items()[i].profile.clone()`, an index out of
-    /// range is skipped); folder and limit texts are read BEFORE the borrow; `with_field_context(|ctx| presenter.borrow_mut().run_selected(&profiles, &folder,
-    /// Some(&limit), &mut view, ctx))`; borrow released; `flush_view_effects`; `dispatch_step(runner, inbox, step)`.
+    /// C# `Run()`: maps the selected list indices to profiles (out-of-range skipped); folder and limit texts are read BEFORE the borrow; the borrow is released before `flush_view_effects` and `dispatch_step`.
     pub(super) fn run_click(&self, dialog: &NativeDialog) {
         use super::state::with_field_context;
         use crate::dialogs::native::controls::basic::ListBoxControl;
@@ -347,10 +336,7 @@ impl BenchmarkContent {
         dispatch_step(self.run.runner.as_ref(), &self.run.inbox, step);
     }
 
-    /// Applies every queued event in arrival order (the `WM_BENCHMARK_WAKE` handler): for each event `with_field_context` + `presenter.borrow_mut()` +
-    /// [`apply_event`] with a [`DialogView`]; the borrow is released; the returned step is dispatched; after the last event `flush_view_effects`. The events are
-    /// taken out of the inbox first (`drain()`); a presenter that is already borrowed (cannot happen: no presenter call pumps messages) makes `try_borrow_mut` fail:
-    /// that event is logged with `AppLog` and dropped (never a panic, R0003).
+    /// Applies every queued event in arrival order (the `WM_BENCHMARK_WAKE` handler) through `apply_event`, dispatching each next step and flushing the view effects at the end. The events are taken out of the inbox first (`drain()`); a presenter that is already borrowed (cannot happen: no presenter call pumps messages) is logged with `AppLog` and the event dropped (never a panic, R0003).
     pub(super) fn drain_inbox(&self, dialog: &NativeDialog) {
         use super::state::with_field_context;
         for event in self.run.inbox.drain() {

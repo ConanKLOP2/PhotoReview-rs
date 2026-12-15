@@ -1,4 +1,4 @@
-//! Tests of W8-14b: the keyboard half of `ShellInput` (C# `KeyboardInputTests`, baseline `d92d6aae`): decision order of `HandleKeyDown`, command execution.
+//! Tests of the keyboard half of `ShellInput` (C# `KeyboardInputTests`, baseline `d92d6aae`): decision order of `HandleKeyDown`, command execution.
 //!
 //! Test kind F: the pure controllers of `pr_app` run for real, the window, the host, the frame clock and the dispatcher are fakes
 //! (`common/shell_input_dispatch_fixture.rs`, the Rust twin of `InputTestSupport.cs`); the viewport is the REAL `ViewportController`.
@@ -85,7 +85,7 @@ fn viewport_commands_run_on_the_controller_not_the_host() {
     assert!(rig.host.commands_snapshot().is_empty());
 }
 
-// New test (zoom-detail-wire): C# `ViewerState.ZoomModeChanged -> presenter.SetViewerZoom` reached the zoom detail loader for every zoom the user made; the
+// New test: C# `ViewerState.ZoomModeChanged -> presenter.SetViewerZoom` reached the zoom detail loader for every zoom the user made; the
 // Rust viewer has no event, so ShellInput must tell the host, once per zoom command, after its own borrows are gone.
 #[test]
 fn zoom_commands_tell_the_host_that_the_zoom_mode_changed_so_the_presenter_can_load_the_original() {

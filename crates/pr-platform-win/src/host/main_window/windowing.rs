@@ -1,15 +1,8 @@
-//! Port of `PhotoReview.Shell.Win32/Windowing/{ShellFullscreen.cs (163), TitleBar.cs (52), ShellMainWindow.Windowing.cs (127)}` (baseline `d92d6aae`) and of
-//! `PhotoReview.App.Shared/Windowing/MonitorLayout.cs` lines 25-80 (`Win32MonitorLayout`, owner decided by W8-03a note 21). Unit W8-13k.
-//! Contract: `contracts/W8-13k.md`.
+//! Port of `PhotoReview.Shell.Win32/Windowing/{ShellFullscreen.cs, TitleBar.cs, ShellMainWindow.Windowing.cs}` and of `PhotoReview.App.Shared/Windowing/MonitorLayout.cs` lines 25-80 (`Win32MonitorLayout`).
 //!
-//! The pure state machine of F11 is `pr_app::windowing::fullscreen::FullscreenController` (W8-03b); this file adds what C# put around it: the real
-//! `WindowOps` ([`Win32WindowOps`], the `LibraryImport` block of `FullscreenController`), the `IFullscreenNative` seam ([`FullscreenNative`] and
-//! [`Win32FullscreenNative`]), the idempotent wrapper [`ShellFullscreen`] (active flag, maximise fallback, `Refit` onto the monitor after a display or dpi
-//! change), the dark title bar ([`apply_title_bar`] over the [`DwmWindowAttributes`] seam), the real [`Win32MonitorLayout`], and the window glue
-//! (`register_windowing`, `apply_fullscreen`, `on_windowing_dpi_changed`, `on_display_changed`, [`DisplayChangeHandler`]).
-//!
-//! The WPF `FullscreenWindowPlacer` (63 lines) is retired (the WPF window is gone). `dark_title_bar::WindowsDarkTitleBar` (Platform.Windows) is left as is:
-//! dialogs keep using it; the shell title bar goes through the seam so that its six C# tests port (D-W8B4M-9).
+//! The pure F11 state machine is `pr_app::windowing::fullscreen::FullscreenController`; this file adds the real `WindowOps`, the `IFullscreenNative` seam, the idempotent [`ShellFullscreen`] wrapper,
+//! the dark title bar ([`apply_title_bar`] over the [`DwmWindowAttributes`] seam), [`Win32MonitorLayout`] and the window glue. `dark_title_bar::WindowsDarkTitleBar` is left as is (dialogs use it);
+//! the shell title bar goes through the seam so that its six C# tests port.
 
 use core::ffi::c_void;
 use std::cell::{Cell, RefCell};
@@ -189,7 +182,7 @@ pub trait FullscreenNative {
 pub struct Win32FullscreenNative;
 
 impl FullscreenNative for Win32FullscreenNative {
-    /// `is_iconic` -> Minimized; `IsZoomed` (the `windows` crate, one `unsafe` call; `win32::api` has no wrapper, D-W8B4M-9) -> Maximized; else Normal.
+    /// `is_iconic` -> Minimized; `IsZoomed` (the `windows` crate, one `unsafe` call; `win32::api` has no wrapper) -> Maximized; else Normal.
     fn current_state(&self, hwnd: Hwnd) -> WindowShowState {
         if startup::is_iconic(hwnd) {
             return WindowShowState::Minimized;
@@ -274,7 +267,7 @@ impl MonitorLayout for SharedLayout {
 
 /// C# `ShellFullscreen`: F11 on the shell's HWND. All methods take `&self` (the window procedure re-enters while `apply` runs: `SetWindowPos` raises
 /// `WM_SIZE`, possibly `WM_DPICHANGED`), the controller sits in a `RefCell` that is borrowed ONLY around `enter`/`exit`, and `refit` uses `try_borrow`
-/// (D-W8B4M-10): a re-entrant `refit` during `enter`/`exit` returns `false`.
+///: a re-entrant `refit` during `enter`/`exit` returns `false`.
 pub struct ShellFullscreen {
     controller: RefCell<FullscreenController>,
     ops: Rc<dyn WindowOps>,
@@ -306,7 +299,7 @@ impl ShellFullscreen {
         self.active.get()
     }
 
-    /// C# `RestoreState`: `controller.state_before()` while active, else `None` (R7-10).
+    /// C# `RestoreState`: `controller.state_before()` while active, else `None`.
     pub fn restore_state(&self) -> Option<WindowShowState> {
         if !self.active.get() {
             return None;
@@ -403,7 +396,7 @@ pub struct ShellWindowingSeams {
     pub native: Option<Rc<dyn FullscreenNative>>,
     /// The controller's user32 calls.
     pub ops: Option<Rc<dyn WindowOps>>,
-    /// The monitor layout of `FullscreenController::exit` (work areas for the saved rect). An `Arc` (the contract said `Box`): the options stay in the window,
+    /// The monitor layout of `FullscreenController::exit` (work areas for the saved rect). An `Arc`: the options stay in the window,
     /// so the layout cannot be moved out of them into the controller.
     pub monitor_layout: Option<Arc<dyn MonitorLayout>>,
     /// `DwmSetWindowAttribute`.

@@ -1,6 +1,4 @@
-//! Mutation killers of lane cl-host2 (2026-10-30): `host/wndproc.rs` (`make_cookie`, `creation_cookie`). The `ui_dispatcher.rs` and `dpi.rs` mutants
-//! were all caught by the existing suites, so they need no killer here. No window is shown: only a message-only window of a private class.
-//! No sleeps, no wall clock.
+//! Tests for `host/wndproc.rs` (`make_cookie`, `creation_cookie`). No window is shown: only a message-only window of a private class. No sleeps, no wall clock.
 #![cfg(windows)]
 
 use std::cell::{Cell, RefCell};
@@ -89,7 +87,6 @@ fn call_nc_create(hwnd: Hwnd, lparam: isize) -> isize {
     .0
 }
 
-/// wndproc.rs:117:5 `creation_cookie -> 0/1/-1`, 117:15 `lparam == 0` `== -> !=`, 117:20 `|| -> &&`, 45:5 `make_cookie -> 0/1/-1`:
 /// an aligned CREATESTRUCTW whose `lpCreateParams` is a real cookie binds exactly that cookie and reaches the target.
 #[test]
 fn nc_create_with_an_aligned_createstruct_binds_the_cookie_and_reaches_the_target() {
@@ -118,7 +115,7 @@ fn nc_create_with_an_aligned_createstruct_binds_the_cookie_and_reaches_the_targe
     user32::destroy_window(hwnd).unwrap();
 }
 
-/// wndproc.rs:117:20 `|| -> &&` and 117:15 `== -> !=`: a null `lparam` cancels creation and is never dereferenced (a mutant would read address 0).
+/// a null `lparam` cancels creation and is never dereferenced.
 #[test]
 fn nc_create_with_a_null_lparam_cancels_creation_without_reading_it() {
     let hwnd = plain_window();
@@ -127,7 +124,7 @@ fn nc_create_with_a_null_lparam_cancels_creation_without_reading_it() {
     user32::destroy_window(hwnd).unwrap();
 }
 
-/// wndproc.rs:117:69 `!= -> ==`, 117:39 `% -> /` and `% -> +`: a misaligned (but readable) pointer is rejected with 0 before the cookie inside it is
+/// a misaligned (but readable) pointer is rejected with 0 before the cookie inside it is
 /// read, so the slot stays empty and the target is never called.
 #[test]
 fn nc_create_with_a_misaligned_lparam_is_rejected_and_binds_nothing() {

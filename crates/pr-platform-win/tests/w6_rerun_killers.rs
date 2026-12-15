@@ -1,8 +1,6 @@
-//! CL-W6RERUN: killers for mutants that the corrected mutation flag form exposed as missed in
-//! `recycle_bin_settings.rs`. Read-only OS queries only; the real Recycle Bin is never touched.
+//! Tests for `recycle_bin_settings.rs`. Read-only OS queries only; the real Recycle Bin is never touched.
 //!
-//! Mutants proven equivalent on Windows (no input changes the observable result, probed with
-//! verbatim, UNC, relative and `..` spellings and recorded in CL-W6RERUN-2026-10-30):
+//! Equivalent on Windows (no input changes the observable result):
 //! `||` -> `&&` in `query_mount_point` (`std::path::absolute` already fails on blank and NUL input),
 //! `delete !` in `query_drive_type` (`GetDriveTypeW` accepts a path with or without a trailing
 //! separator), and `delete match arm Component::CurDir` / `Component::ParentDir` in
@@ -33,9 +31,8 @@ fn backslash() -> String {
 
 #[test]
 fn mount_point_of_a_verbatim_path_keeps_the_verbatim_prefix_of_the_input() {
-    // Mutant absolute_normalized -> Some("xyzzy"): a bogus relative path resolves to the current
-    // volume ("C:\"), so only a path whose spelling is carried through can tell the real function
-    // from the constant. A verbatim path comes back with its `\?\` prefix.
+    // absolute_normalized must carry the spelling through: a bogus relative path resolves to the current volume ("C:\"), so only a path whose spelling is carried through can tell
+    // the real function from a constant. A verbatim path comes back with its `\?\` prefix.
     let bs = backslash();
     let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned());
     let verbatim = format!("{bs}{bs}?{bs}{drive}{bs}Windows");
@@ -52,7 +49,7 @@ fn mount_point_of_a_verbatim_path_keeps_the_verbatim_prefix_of_the_input() {
     );
 }
 
-// ---------------------------------------------------------------- P-05 forward_client.rs native transfer
+// ---- forward_client.rs native transfer ----
 /// A private test pipe server (no application pipe name, unique per process and test).
 struct FakeServer(HANDLE);
 
@@ -104,8 +101,7 @@ fn connected(test: &str) -> (FakeServer, WindowsForwardTransport) {
 
 #[test]
 fn reply_read_that_times_out_is_a_timeout_not_a_write_failure() {
-    // Mutant forward_client.rs:346 `match guard write` -> true: a timed-out READ would be reported as a
-    // partial WRITE. The server never replies.
+    // a timed-out READ must not be reported as a partial WRITE. The server never replies.
     let (_server, transport) = connected("read_timeout");
     let cancel = CancelToken::none();
     let result = transport.read_reply(16, Instant::now() + Duration::from_millis(300), &cancel);
@@ -115,7 +111,7 @@ fn reply_read_that_times_out_is_a_timeout_not_a_write_failure() {
 
 #[test]
 fn write_that_times_out_midway_may_have_reached_the_server() {
-    // Mutant forward_client.rs:346 `match guard write` -> false: a timed-out WRITE would be a plain TimedOut.
+    // a timed-out WRITE must not be a plain TimedOut.
     // The server never reads, so a 1 MiB frame pends until the deadline.
     let (_server, transport) = connected("write_timeout");
     let cancel = CancelToken::none();
@@ -132,9 +128,7 @@ fn write_that_times_out_midway_may_have_reached_the_server() {
 
 #[test]
 fn write_to_a_closed_server_fails_at_once_without_waiting_for_the_deadline() {
-    // Mutant forward_client.rs:344 `match guard error == ERROR_IO_PENDING` -> true: an immediate failure
-    // would be waited on (and cancelled) as if it were pending and be reported as a possibly delivered
-    // timeout, or hang. The write runs on a worker so that a hanging mutant fails this test instead of
+    // an immediate failure must not be waited on (and cancelled) as if it were pending. The write runs on a worker so that a hanging implementation fails this test instead of
     // stalling it.
     let (mut server, transport) = connected("closed_server");
     server.close();
@@ -158,12 +152,11 @@ fn write_to_a_closed_server_fails_at_once_without_waiting_for_the_deadline() {
     assert!(elapsed < Duration::from_secs(9));
 }
 
-// ---------------------------------------------------------------- P-11 vblank_driver.rs try_open
+// ---- vblank_driver.rs try_open ----
 #[test]
 #[ignore = "native: requires a display adapter and the D3DKMT runtime"]
 fn try_open_returns_the_adapter_and_source_that_the_vblank_wait_accepts() {
-    // Mutants vblank_driver.rs:122 `try_open` -> Ok(Some((1, 0))) / Ok(Some((1, 1))): a made-up adapter handle
-    // is answered with STATUS_INVALID_PARAMETER by D3DKMTWaitForVerticalBlankEvent, the real one is not.
+    // a made-up adapter handle is answered with STATUS_INVALID_PARAMETER by D3DKMTWaitForVerticalBlankEvent, the real one is not.
     let driver = NativeVBlankDriver::INSTANCE;
     let monitor = driver.monitor_from_window(0);
     let (adapter, source) = driver
@@ -184,7 +177,7 @@ fn try_open_returns_the_adapter_and_source_that_the_vblank_wait_accepts() {
     );
 }
 
-// ---------------------------------------------------------------- recycle_bin_settings.rs registry reader, 4-byte non-DWORD values
+// ---- recycle_bin_settings.rs registry reader, 4-byte non-DWORD values ----
 use pr_platform_win::recycle_bin_settings::{RegistryHive, RegistryValue, read_registry_value};
 use std::process::Command;
 
@@ -222,9 +215,7 @@ impl Drop for ScratchKey {
 
 #[test]
 fn registry_reader_reports_four_byte_non_dword_values_as_other() {
-    // Mutant read_registry_value `kind != REG_DWORD || byte_count != 4` -> `&&`: a REG_SZ "a" and a
-    // REG_BINARY of four bytes are exactly four bytes long but are not DWORDs, so they must be `Other`;
-    // the mutant reads them as `Dword`. A real REG_DWORD still reads as `Dword`.
+    // a REG_SZ "a" and a REG_BINARY of four bytes are exactly four bytes long but are not DWORDs, so they must be `Other`. A real REG_DWORD still reads as `Dword`.
     let scratch = ScratchKey::create();
     scratch.set("Text", "REG_SZ", "a");
     scratch.set("Blob", "REG_BINARY", "01020304");

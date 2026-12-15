@@ -1,4 +1,4 @@
-//! Q5 (D-10 / C-28 / X-startup-settings-load): the repaired-settings notice reaches the PRODUCTION dialog service during a real startup.
+//! The repaired-settings notice reaches the PRODUCTION dialog service during a real startup.
 //! Port of the C# `App.StartupCoreAsync` lines 388-391 (`SettingsLoadRepairText` -> information dialog, once; a valid config shows nothing).
 //! Real exe-less shell rig: real `phase_two` step 6, real `TaskDialogIndirect` (comctl32 v6 activated by `task_dialogs`), no fake dialog service.
 #![cfg(windows)]
@@ -23,7 +23,7 @@ fn startup_with_a_repaired_config_shows_the_notice_once_through_the_production_d
             let notice = run.wait_for_owned_window("repaired-settings notice").unwrap();
             let title = pr_platform_win::win32::dialog_native::user32::get_window_text(notice);
             assert_eq!(title, "Photo Review");
-            // C-28 box text read back (ST-LOOP28): the content is the catalog sentence `settings.load.repaired` with the repaired field name filled in.
+            // Box text read back: the content is the catalog sentence `settings.load.repaired` with the repaired field name filled in.
             let texts = dialog_texts(notice);
             let catalog = built_in_english_localizer().get("settings.load.repaired");
             let (head, tail) = catalog

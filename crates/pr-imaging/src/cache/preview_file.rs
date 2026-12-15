@@ -1,8 +1,8 @@
-//! Port of `PhotoReview.Imaging/Caching/PreviewCacheFile.cs` (C# baseline d92d6aae; PARITY D-06, I-08; INV-1, INV-2).
+//! Port of `PhotoReview.Imaging/Caching/PreviewCacheFile.cs`.
 //!
 //! The `.pv4` preview disk-cache entry: ONE file with a fixed 24-byte little-endian header, an optional EXIF block
 //! (v7) and a JPEG payload to end of file. It is a PERSISTED FORMAT shared with the C# build (both read each other's
-//! caches, D-06): every byte written here must equal what C# writes.
+//! caches): every byte written here must equal what C# writes.
 //!
 //! ```text
 //! 0  "PRVC"          4  version (7; 6 still READ, no EXIF block)   5  DecoderBackend byte (0..=3)
@@ -11,13 +11,9 @@
 //! 24 u16 EXIF length N (v7 only; N <= 1024)    26 N bytes `exif_summary::codec` data    then JPEG bytes
 //! ```
 //!
-//! Split of the C# static class:
-//! * the PURE half (this file, no OS): header build/parse, validation order, EXIF block bounds, the JPEG end-marker
-//!   check ([`parse_entry`], [`build_entry_prefix`]);
-//! * file I/O ([`read`], [`write_atomically`]): `std::fs` here; the temp-file-then-rename primitive is W4-08a
-//!   (`cache::atomic_file`);
-//! * the JPEG encode/decode is behind [`PreviewPayloadCodec`]; the WIC implementation is W4-11e
-//!   (`pr_platform_win::wic::cache_image`, `WicImageEncoder` + `WicCacheImageReader`). `pr-imaging` stays OS-free.
+//! The pure half (header build/parse, validation order, EXIF bounds, JPEG end-marker check) is [`parse_entry`] and
+//! [`build_entry_prefix`]; file I/O is `std::fs` plus `cache::atomic_file`; JPEG encode/decode is behind
+//! [`PreviewPayloadCodec`] (WIC implementation in `pr_platform_win::wic::cache_image`), so `pr-imaging` stays OS-free.
 //!
 //! Exceptions become [`PreviewCacheError`]; `InvalidDataException` is `InvalidData` (the cache layer deletes such an
 //! entry and re-decodes the source), `IOException` and friends are `Io`; `OperationCanceledException` is `Canceled` and
@@ -47,7 +43,7 @@ pub const DEFAULT_JPEG_QUALITY: i32 = 95;
 pub const HEADER_SIZE: usize = 24;
 /// Header magic (C# `"PRVC"u8`).
 pub const MAGIC: [u8; 4] = *b"PRVC";
-/// Largest EXIF block a v7 entry may declare (`ExifSummaryCodec.MaxEncodedLength`, W4-04a `codec::MAX_ENCODED_LENGTH`).
+/// Largest EXIF block a v7 entry may declare (`ExifSummaryCodec.MaxEncodedLength`).
 pub const MAX_EXIF_BLOCK: usize = 1024;
 
 /// What can go wrong reading or writing an entry. The C# exception type decides how the caller reacts
@@ -143,10 +139,10 @@ pub struct ReadResult {
     pub exif: Option<ExifSummary>,
 }
 
-/// JPEG encode/decode of the payload (W4-11e implements it with WIC; tests use a fake). Thread-safe.
+/// JPEG encode/decode of the payload (tests use a fake). Thread-safe.
 pub trait PreviewPayloadCodec: Send + Sync {
     /// `WicImageEncoder.EncodeJpeg(pixels, stream, quality)`: writes a complete JPEG (SOI..EOI) of `pixels`
-    /// (never modified) to `out`; byte-identical to the WPF `JpegBitmapEncoder` output for the same pixels (D-06).
+    /// (never modified) to `out`; byte-identical to the WPF `JpegBitmapEncoder` output for the same pixels.
     fn encode_jpeg(&self, pixels: &PixelBuffer, quality: i32, out: &mut dyn std::io::Write) -> std::io::Result<()>;
 
     /// `WicCacheImageReader.Decode(payload, layout, DecodeBox.Unbounded, expected_width, expected_height)`: a NEW buffer
@@ -173,7 +169,7 @@ pub fn backend_from_byte(value: u8) -> Option<DecoderBackend> {
 }
 
 /// Validates and splits the bytes of an entry file; no JPEG decoding, no pixel allocation. The check order and the
-/// message texts are those of C# `Read` (see the contract, "Validation order").
+/// message texts are those of C# `Read`.
 ///
 /// # Errors
 /// `Io(UnexpectedEof)` when `bytes.len() < 24`; otherwise [`PreviewCacheError::InvalidData`].
@@ -336,7 +332,7 @@ fn read_entry_bytes(source: &mut dyn Read, declared: u64) -> Result<Vec<u8>, Pre
     let mut bytes = try_entry_buffer(usize::try_from(declared).unwrap_or(0))?;
     match source.read_to_end(&mut bytes) {
         Ok(_) => {}
-        // P-150 option A (deviates from C#, where `FileStream.Read` raises `IOException`): like the write path, an OS
+        // Deviates from C# where `FileStream.Read` raises `IOException`): like the write path, an OS
         // out-of-memory is not a corrupt entry; the entry is kept and the error propagates.
         Err(e) if e.kind() == io::ErrorKind::OutOfMemory => return Err(PreviewCacheError::OutOfMemory(e.to_string())),
         Err(e) => return Err(e.into()),
@@ -359,7 +355,7 @@ pub fn read(cache_path: &Path, codec: &dyn PreviewPayloadCodec) -> Result<ReadRe
         options.share_mode(0x1 | 0x4);
     }
     let mut file = options.open(cache_path)?;
-    // ST-IMAGING-INV M2 (G29): judge the size BEFORE any allocation (C# validates the header stream-wise first), and
+    // Judge the size BEFORE any allocation (C# validates the header stream-wise first), and
     // never abort the process on a huge or hostile file: too large is a corrupt entry, no memory is an error.
     let declared = file.metadata().map_or(0, |meta| meta.len());
     check_entry_file_len(declared)?;
@@ -386,14 +382,14 @@ pub fn read(cache_path: &Path, codec: &dyn PreviewPayloadCodec) -> Result<ReadRe
     })
 }
 
-/// C# `WriteAtomicallyAsync(PixelBuffer, ...)`: validates, then writes `prefix + JPEG` through W4-08a's atomic
+/// C# `WriteAtomicallyAsync(PixelBuffer, ...)`: validates, then writes `prefix + JPEG` through the atomic
 /// temp-file-then-rename (random temp name matching `DiskCacheStore.TempFilePattern`; the temp file is removed on any
 /// failure or cancellation; `cancel` is checked before the temp file is created and again right before the rename).
 /// Blocking: persist workers call it. `pixels` is only read.
 ///
 /// Validation order (C#): blank path, then `!opacity_verified && !is_fully_opaque(pixels)` (InvalidArgument,
 /// `"Bitmaps with transparent pixels cannot be stored in the JPEG preview cache."`), then the orientation range.
-/// An `Err(PixelBufferError::Disposed)` from W4-16a's `is_fully_opaque` is `InvalidArgument` (C# `ObjectDisposedException`
+/// An `Err(PixelBufferError::Disposed)` from `is_fully_opaque` is `InvalidArgument` (C# `ObjectDisposedException`
 /// is an `InvalidOperationException`: a cache-entry failure).
 ///
 /// # Errors
@@ -426,7 +422,7 @@ pub fn write_atomically(
     )
 }
 
-/// [`write_atomically`] with a Rust-only [`CommitGate`] consulted right before the rename (ST-IMAGING-INV M1): a gate
+/// [`write_atomically`] with a Rust-only [`CommitGate`] consulted right before the rename (Rust-only): a gate
 /// that answers `None` makes the write end as [`PreviewCacheError::Canceled`] without publishing.
 ///
 /// # Errors
@@ -452,7 +448,7 @@ pub fn write_atomically_gated(
                 .to_owned(),
         ));
     }
-    // IMG-01: JPEG cannot carry alpha. `opacity_verified` skips the scan (the caller already did it).
+    // JPEG cannot carry alpha. `opacity_verified` skips the scan (the caller already did it).
     if !opacity_verified {
         match is_fully_opaque(pixels) {
             Ok(true) => {}
@@ -504,7 +500,7 @@ fn map_codec_error(error: crate::decoder_traits::DecodeError) -> PreviewCacheErr
     }
 }
 
-/// C# `WriteAtomicallyAsync(IDecodedImage, IPlatformImageCodec, ...)` (C-02): `platform.to_pixels(image.platform_image())`
+/// C# `WriteAtomicallyAsync(IDecodedImage, IPlatformImageCodec, ...)`: `platform.to_pixels(image.platform_image())`
 /// (the lease is dropped afterwards), then [`write_atomically`] with the image's backend, orientation, original size and
 /// EXIF; `opacity_verified = false`.
 ///
@@ -584,7 +580,7 @@ pub fn to_decoded_image(
 mod tests {
     use super::*;
 
-    // Rust-only (ST-IMAGING-INV M2 / G29): the size verdict needs no allocation, so a declared length beyond the
+    // Rust-only (Rust-only): the size verdict needs no allocation, so a declared length beyond the
     // format's maximum is testable without a huge file.
     #[test]
     fn entry_file_longer_than_the_format_allows_is_invalid_data_before_any_allocation() {
@@ -596,7 +592,7 @@ mod tests {
         }
     }
 
-    // Rust-only (G29): an allocation that cannot succeed is an error value, not the abort of `Vec::reserve`.
+    // Rust-only: an allocation that cannot succeed is an error value, not the abort of `Vec::reserve`.
     struct FailingReader(io::ErrorKind);
     impl Read for FailingReader {
         fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
@@ -604,7 +600,7 @@ mod tests {
         }
     }
 
-    // Rust-only (P-150 option A, deviates from C# `IOException`): an OS out-of-memory while reading the entry is
+    // Rust-only (deviates from C# `IOException`): an OS out-of-memory while reading the entry is
     // `OutOfMemory` (entry kept, error propagates), like the write path; any other read error stays `Io`.
     #[test]
     fn read_failing_with_out_of_memory_is_out_of_memory_not_a_cache_entry_failure() {

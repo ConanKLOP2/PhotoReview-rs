@@ -1,14 +1,12 @@
-//! Port of `PhotoReview.Shell.Win32/Hosting/FrameClockBase.cs` (184 lines, baseline `d92d6aae`). Unit W8-13a.
+//! Port of `PhotoReview.Shell.Win32/Hosting/FrameClockBase.cs`, baseline `d92d6aae`.
 //!
-//! The part of the C-05 frame clock that is the same on every source: the "armed" state (a `Frame` subscriber or a pending `request_frame`),
-//! at most one tick per `on_signaled`/`on_deadline`, and the `FrameTick` that is raised. The tick source (a waitable handle plus an optional
-//! deadline) is a [`ClockPolicy`]: [`super::timer::TimerPolicy`] (13a) and `swap_chain_clock::SwapChainPolicy` (13b). `MessageLoop` waits only on
-//! armed clocks, so no subscriber means no wake-up and no CPU.
+//! The part of the frame clock that is the same on every source: the "armed" state (a `Frame` subscriber or a pending `request_frame`),
+//! at most one tick per `on_signaled`/`on_deadline`, and the `FrameTick` that is raised. The tick source is a [`ClockPolicy`]:
+//! [`super::timer::TimerPolicy`] and `swap_chain_clock::SwapChainPolicy`. `MessageLoop` waits only on armed clocks, so no subscriber means no wake-up.
 //!
-//! Rust shape (D-W8B3H-2): a clock is shared (the message loop polls it, windows and presenters subscribe), so [`FrameClockBase`] has `&self` methods
+//! Rust shape: a clock is shared (the message loop polls it, windows and presenters subscribe), so [`FrameClockBase`] has `&self` methods
 //! over interior mutability and is used as `Rc<dyn HostFrameClock>`; it is `!Send` (UI thread only). `FrameTick`, `FrameHandler` and
-//! `FrameHandlerId` are re-exports of `pr_app::input::frame_clock` (amendment A10); the `impl pr_app::input::frame_clock::FrameClock for` a newtype
-//! around `Rc<dyn HostFrameClock>` is still to be written by its unit.
+//! `FrameHandlerId` are re-exports of `pr_app::input::frame_clock`.
 
 use std::cell::RefCell;
 use std::fmt;
@@ -20,7 +18,6 @@ use pr_core::abstractions::{DisplayClock, DisplayTiming};
 
 use crate::host::error::HostError;
 
-// `FrameTick`, `FrameHandler` and `FrameHandlerId` are the `pr_app` types (reconciliation amendment A10; they were field-for-field twins).
 pub use pr_app::input::frame_clock::{FrameHandler, FrameHandlerId, FrameTick};
 
 /// Clock seam for tests (C# `Func<long>? timestamp`): Stopwatch ticks, that is QueryPerformanceCounter ticks.
@@ -39,7 +36,7 @@ pub fn qpc_now() -> i64 {
 
 /// C# `NextGridPoint(timing, at)`: the first vblank grid point `>= at`. `refresh_period <= 0` or `at <= last_vblank` gives `max(at, last_vblank)`;
 /// else `last_vblank + ceil((at - last_vblank) / refresh_period) * refresh_period`. The arithmetic does not overflow (C# unchecked `long`): use
-/// `i128` or `checked_*` with a saturating fallback (trap T7).
+/// `i128` or `checked_*` with a saturating fallback.
 pub fn next_grid_point(timing: DisplayTiming, at: i64) -> i64 {
     if timing.refresh_period <= 0 || at <= timing.last_vblank {
         return at.max(timing.last_vblank);
@@ -109,7 +106,7 @@ pub trait ClockPolicy {
 /// The object-safe view of a clock that the other host parts hold (`Rc<dyn HostFrameClock>`): subscribers (`ShellWindow`), the message loop
 /// (`add_frame_clock`) and the layering adapter. All `&self`, UI thread only.
 pub trait HostFrameClock {
-    /// C# `Frame += handler`. The id unsubscribes. Panics with the `HostError` text when arming the source fails (D-W8B3H-2, same as the C#
+    /// C# `Frame += handler`. The id unsubscribes. Panics with the `HostError` text when arming the source fails (same as the C#
     /// `Win32Exception` escaping `Frame +=`); [`FrameClockBase::try_subscribe`] is the `Result` form.
     fn subscribe(&self, handler: FrameHandler) -> FrameHandlerId;
     /// C# `Frame -= handler`; an unknown id is a no-op. Safe to call from inside a handler.
@@ -256,7 +253,7 @@ impl<P: ClockPolicy> FrameClockBase<P> {
         read(&self.state.borrow().policy)
     }
 
-    /// C# private `TryTick(signaled)`: the whole tick algorithm (see the contract, "Tick algorithm").
+    /// C# private `TryTick(signaled)`: the whole tick algorithm.
     fn try_tick(&self, signaled: bool) -> Result<bool, HostError> {
         if !self.state.borrow().armed {
             return Ok(false);
@@ -356,7 +353,7 @@ impl<P: ClockPolicy> FrameClockBase<P> {
     }
 }
 
-/// D-W8B3H-2: the C# `Win32Exception` escapes `Frame +=` / `RequestFrame()` to the caller; the infallible trait methods panic with its text.
+/// The C# `Win32Exception` escapes `Frame +=` / `RequestFrame()` to the caller; the infallible trait methods panic with its text.
 #[allow(clippy::panic)]
 fn expect_ok<T>(result: Result<T, HostError>) -> T {
     match result {

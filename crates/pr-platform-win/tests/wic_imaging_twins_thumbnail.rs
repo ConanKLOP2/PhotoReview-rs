@@ -146,7 +146,7 @@ fn base64_decode(text: &str) -> Vec<u8> {
 #[test]
 #[ignore = "native: needs WIC"]
 fn get_async_returns_embedded_thumbnail_on_miss_native() {
-    // C#: ThumbnailCacheTests.GetAsyncReturnsEmbeddedThumbnailOnMiss (native twin: real W4-02b reader)
+    // C#: ThumbnailCacheTests.GetAsyncReturnsEmbeddedThumbnailOnMiss (native twin: real reader)
     let root = TempRoot::new("embedded-native");
     let source = fixture_path("embedded-thumbnail/thumb-main480-thumb160.jpg");
     let source_text = source.to_str().expect("utf-8 fixture path");
@@ -163,7 +163,7 @@ fn get_async_returns_embedded_thumbnail_on_miss_native() {
 #[test]
 #[ignore = "native: needs WIC"]
 fn get_async_returns_null_when_source_has_no_embedded_thumbnail_native() {
-    // C#: ThumbnailCacheTests.GetAsyncReturnsNullWhenSourceHasNoEmbeddedThumbnail (native twin: real W4-02b reader)
+    // C#: ThumbnailCacheTests.GetAsyncReturnsNullWhenSourceHasNoEmbeddedThumbnail (native twin: real reader)
     let root = TempRoot::new("no-embedded-native");
     let source = fixture_path("embedded-thumbnail/plain-main64.jpg");
     let log: Arc<dyn Log> = Arc::new(RecordingLog::new());
@@ -182,7 +182,7 @@ fn get_async_returns_null_when_source_has_no_embedded_thumbnail_native() {
 #[test]
 #[ignore = "native: needs WIC"]
 fn get_async_returns_null_for_non_jpeg_source_native() {
-    // C#: ThumbnailCacheTests.GetAsyncReturnsNullForNonJpegSource (native twin: real W4-02b reader)
+    // C#: ThumbnailCacheTests.GetAsyncReturnsNullForNonJpegSource (native twin: real reader)
     let root = TempRoot::new("non-jpeg-native");
     let source = fixture_path("embedded-thumbnail/not-jpeg.png");
     let log: Arc<dyn Log> = Arc::new(RecordingLog::new());
@@ -252,7 +252,7 @@ fn mutated_cached_png_is_regenerated_not_thrown() {
 #[ignore = "native"]
 fn disk_thumbnail_fits_to_max_width_and_reports_backend_and_orientation_native() {
     // C#: WicCacheImageIoTests.DiskThumbnail_FitsToMaxWidth_AndReportsBackendAndOrientation (real-WIC twin; both PNGs are
-    // written with W4-09 write_pixels_atomically)
+    // written with write_pixels_atomically)
     let root = TempRoot::new("disk-fit-native");
     let encoder = native_png_encoder();
     let reader = native_cache_image_reader();

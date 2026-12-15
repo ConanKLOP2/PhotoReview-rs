@@ -1,4 +1,4 @@
-//! Rust-only process-wide DLL search hardening (SECURITY-REVIEW-2026-12-03, unsafe-supply-2). The C# app has no such call.
+//! Rust-only process-wide DLL search hardening. The C# app has no such call.
 //!
 //! Only the safe subset: `SetDllDirectoryW("")` takes the CURRENT DIRECTORY (with a double click or "Open with" usually the
 //! photo folder) out of the DLL search order of this process, for our own loads and for the loads of in-process codecs and

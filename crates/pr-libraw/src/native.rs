@@ -1,23 +1,6 @@
-//! Port of `PhotoReview.Imaging.LibRaw/LibRawNativeMethods.cs` and `PhotoReview.Imaging.LibRaw/SafeLibRawHandle.cs`
-//! (C# baseline d92d6aae): the LibRaw C API binding of the Rust app.
-//!
-//! `libraw.dll` stays dynamically linked (LGPL/CDDL) and is loaded at RUN time, only from the folder of the running
-//! executable (C# `[assembly: DefaultDllImportSearchPaths(AssemblyDirectory)]`): never from the working directory or
-//! PATH, so a planted `libraw.dll` is never loaded. A missing or wrong DLL is not an error of this module: [`api`] reports
-//! it as a [`LoadError`] and everything above it (W5-15b availability probe, W5-16 decoder) degrades to "LibRaw
-//! unavailable".
-//!
-//! Every `unsafe` of this unit lives in this file (FFI only, each block with a `// SAFETY:` comment; the progress callback
-//! lives here too, and only the W5-15b probe adapter in `availability.rs` has other `unsafe` in `pr-libraw`). The pure parts
-//! (layout proof, iparams plausibility check, error text, cancellation verdict, handle ownership) are safe functions over
-//! plain data so they are tested without the DLL.
-//!
-//! PARITY: I-15 (`libraw.dll` loaded only from the app folder), I-14 (LibRaw is the RAW preview fallback), S-09.
-//!
-//! DIVERGENCE (unreachable, documented): [`api`] caches a failed load for the process lifetime, while C# P/Invoke re-attempts
-//! a failed load on every call; harmless because the W5-15b probe caches its answer too and nothing calls LibRaw when the
-//! probe failed. After [`LibRawHandle::close`] every method returns a neutral value instead of throwing
-//! `ObjectDisposedException` (W5-16 never calls after close).
+//! Port of `PhotoReview.Imaging.LibRaw/LibRawNativeMethods.cs` and `SafeLibRawHandle.cs`: the LibRaw C API binding; every FFI `unsafe` lives here (each with a `// SAFETY:` comment) except the probe adapter in `availability.rs`.
+//! `libraw.dll` stays dynamically linked (LGPL/CDDL), loaded at run time only from the executable's folder (C# `DefaultDllImportSearchPaths(AssemblyDirectory)`), never from the working directory or PATH; a missing or wrong DLL is a [`LoadError`] from [`api`]. PARITY: I-15, I-14, S-09.
+//! DIVERGENCE: [`api`] caches a failed load for the process lifetime (C# retries per call); after [`LibRawHandle::close`] methods return neutral values instead of throwing `ObjectDisposedException`.
 
 use std::error::Error;
 use std::ffi::{CStr, OsStr, c_char, c_int, c_uint, c_void};
@@ -40,9 +23,9 @@ pub const IMAGE_BITMAP: i32 = 2;
 /// `LIBRAW_IMAGE_JPEG`. C# `ImageJpeg`.
 pub const IMAGE_JPEG: i32 = 1;
 
-/// Every `libraw_*` entry point this module binds (C# `EntryPoints`, WP-34), in the C# order. [`LibRawApi`] has exactly
+/// Every `libraw_*` entry point this module binds (C# `EntryPoints`), in the C# order. [`LibRawApi`] has exactly
 /// one field per name (the test `entry_points_match_the_api_table_declarations` scans this file's source between the
-/// `BEGIN ENTRY POINTS` / `END ENTRY POINTS` markers). W5-15b builds `RequiredExports` from this list.
+/// `BEGIN ENTRY POINTS` / `END ENTRY POINTS` markers). The availability probe builds `RequiredExports` from this list.
 pub const ENTRY_POINTS: [&str; 23] = [
     "libraw_init",
     "libraw_close",
@@ -75,10 +58,10 @@ pub const LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR: u32 = 0x0000_0100;
 pub const LOAD_LIBRARY_SEARCH_DEFAULT_DIRS: u32 = 0x0000_1000;
 /// `LoadLibraryExW` flags used for the app-folder load (same set as `pr-turbojpeg`): the path is absolute, the DLL's
 /// dependencies are searched in its own folder and the safe default dirs only. The old `LOAD_WITH_ALTERED_SEARCH_PATH` (0x8)
-/// also searched the working directory and `PATH` for a missing dependency (FIX-FFI-HARDENING M1).
+/// also searched the working directory and `PATH` for a missing dependency.
 pub const APP_FOLDER_LOAD_FLAGS: u32 = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS;
 
-/// `LoadLibraryExW` flag for [`LibraryHandle::load_system`] (System32 only; used by the W5-15b kernel32 probe test).
+/// `LoadLibraryExW` flag for [`LibraryHandle::load_system`] (System32 only; used by the kernel32 probe test).
 pub const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
 
 // libraw_iparams_t (LibRaw 0.22.x, x64 MSVC, libraw_types.h of 0.22.2; ints 4 B, no packing pragma). libraw_get_iparams
@@ -129,7 +112,7 @@ const SENTINEL_NO_AUTO_BRIGHT: i32 = 0x5EA1_0C03;
 // ------------------------------------------------------------------------------------------------ pure logic
 
 /// The file's sampling structure read from `libraw_iparams_t` (C# `DecodeMemoryGuard.RawStructure(int Colors, uint
-/// Filters)` + `IsBayer`). Defined by W5-16b in `crate::memory_guard` (where C# defines it; pure data, no FFI layout);
+/// Filters)` + `IsBayer`). Defined in `crate::memory_guard` (where C# defines it; pure data, no FFI layout);
 /// re-exported here so callers of the native reader can name it as `native::RawStructure` too. One type, two paths.
 pub use crate::memory_guard::RawStructure;
 
@@ -364,7 +347,7 @@ impl fmt::Debug for NativeOwner {
 
 // ------------------------------------------------------------------------------------------------ dynamic library
 
-/// Why the library (or one export) could not be used. `Display` is diagnostic only; W5-15b writes its own reason texts.
+/// Why the library (or one export) could not be used. `Display` is diagnostic only; the availability probe writes its own reason texts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadError {
     /// `current_exe()` failed or has no parent folder.
@@ -393,7 +376,7 @@ impl fmt::Display for LoadError {
 impl Error for LoadError {}
 
 /// An `HMODULE` from `LoadLibraryExW`, freed with `FreeLibrary` on drop (C# `NativeLibrary.TryLoad` / `Free`). Used by
-/// the W5-15b probe (load, check exports, call version/init/close, free) and, leaked into a `static`, by [`api`].
+/// the availability probe (load, check exports, call version/init/close, free) and, leaked into a `static`, by [`api`].
 pub struct LibraryHandle {
     module: NonNull<c_void>,
 }
@@ -428,7 +411,7 @@ impl LibraryHandle {
         Self::load_with_flags(path.as_os_str(), APP_FOLDER_LOAD_FLAGS)
     }
 
-    /// Loads a system DLL by name from System32 only ([`LOAD_LIBRARY_SEARCH_SYSTEM32`]); for the W5-15b
+    /// Loads a system DLL by name from System32 only ([`LOAD_LIBRARY_SEARCH_SYSTEM32`]); for the
     /// "library without LibRaw exports" test (`kernel32.dll`).
     pub fn load_system(name: &str) -> Result<Self, LoadError> {
         Self::load_with_flags(OsStr::new(name), LOAD_LIBRARY_SEARCH_SYSTEM32)
@@ -578,7 +561,7 @@ unsafe extern "system" {
 
 /// `libraw_processed_image_t` header (C# `LibRawDecoder.ProcessedImageHeader`, `LayoutKind.Sequential`):
 /// `int type; ushort height, width, colors, bits; uint data_size; uchar data[]` at [`PROCESSED_IMAGE_DATA_OFFSET`].
-/// Defined here (FFI layout); W5-16 uses it instead of declaring its own.
+/// Defined here (FFI layout); the decoder uses it instead of declaring its own.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ProcessedImageHeader {
@@ -591,7 +574,7 @@ pub struct ProcessedImageHeader {
 }
 
 impl ProcessedImageHeader {
-    /// C# `ProcessedImageHeader.DataOffset`: byte offset of `data[]` from the start of the block (the name W5-16c uses).
+    /// C# `ProcessedImageHeader.DataOffset`: byte offset of `data[]` from the start of the block.
     pub const DATA_OFFSET: usize = 16;
 }
 
@@ -657,7 +640,7 @@ impl LibRawApi {
         }
         // SAFETY: each field's fn-pointer type is the LibRaw 0.22 prototype of that export from `libraw.h` (cdecl = "C" on
         // x64; `libraw_data_t *` as `*mut c_void`, `libraw_processed_image_t *` as `*mut ProcessedImageHeader`); `api()`
-        // checks nothing itself: only the composition root (W5-15b probe) rejects a non-LibRaw `libraw.dll` first.
+        // checks nothing itself: only the composition root (availability probe) rejects a non-LibRaw `libraw.dll` first.
         let api = unsafe {
             resolve_all!(
                 library;
@@ -712,7 +695,7 @@ impl fmt::Debug for LibRawApi {
 
 /// The process-wide C API: on first call `LibraryHandle::load_next_to_exe(LIBRARY_NAME)` + [`LibRawApi::load`], cached
 /// in a `static OnceLock` for the process lifetime (success AND failure; the library is never freed, like P/Invoke).
-/// Independent of the W5-15b probe's own load/free, exactly as C# P/Invoke resolves independently of `NativeLibrary`.
+/// Independent of the availability probe's own load/free, exactly as C# P/Invoke resolves independently of `NativeLibrary`.
 pub fn api() -> Result<&'static LibRawApi, LoadError> {
     API.get_or_init(|| LibraryHandle::load_next_to_exe(LIBRARY_NAME).and_then(LibRawApi::load))
         .as_ref()
@@ -728,7 +711,7 @@ static API: OnceLock<Result<LibRawApi, LoadError>> = OnceLock::new();
 pub enum NativeError {
     /// [`api`] failed (DLL missing, wrong, or non-Windows build).
     Unavailable(LoadError),
-    /// `libraw_init` returned null (W5-16 maps it to `"LibRaw could not initialize its decoder."`).
+    /// `libraw_init` returned null (the decoder maps it to `"LibRaw could not initialize its decoder."`).
     InitReturnedNull,
 }
 
@@ -761,7 +744,7 @@ pub struct LibRawHandle<'buf> {
 }
 
 impl<'buf> LibRawHandle<'buf> {
-    /// `libraw_init(flags)` through [`api`]. C# `new SafeLibRawHandle(LibRawInit(0))` (+ W5-16's null check).
+    /// `libraw_init(flags)` through [`api`]. C# `new SafeLibRawHandle(LibRawInit(0))`.
     pub fn init(flags: u32) -> Result<Self, NativeError> {
         let api = api().map_err(NativeError::Unavailable)?;
         // SAFETY: `libraw_data_t *libraw_init(unsigned int)` (resolved by `LibRawApi::load`).
@@ -857,7 +840,7 @@ impl<'buf> LibRawHandle<'buf> {
             return -1;
         };
         if has_interior_nul(path) {
-            // Refuse instead of opening the truncated path (FIX-FFI-HARDENING L1).
+            // Refuse instead of opening the truncated path.
             return -1;
         }
         let wide = wide_nul(path);
@@ -879,7 +862,7 @@ impl<'buf> LibRawHandle<'buf> {
         unsafe { (self.api.libraw_open_buffer)(data, buffer.as_ptr().cast(), buffer.len()) }
     }
 
-    /// `libraw_open_buffer` over a shared buffer the handle keeps alive itself (for W5-16c's `'static` session, which
+    /// `libraw_open_buffer` over a shared buffer the handle keeps alive itself (for the decoder's `'static` session, which
     /// receives a `SourceBytes = Arc<[u8]>`; C# pins the array before creating the handle). The `Arc` is stored after the
     /// call (an earlier one is dropped then: LibRaw's open recycles the previous datastream first) and freed only after
     /// `libraw_close` (field order).
@@ -910,7 +893,7 @@ impl<'buf> LibRawHandle<'buf> {
 
     /// `libraw_dcraw_make_mem_image`: `Err(error_code)` when it returned null (the code may be 0), else the image whose
     /// header is copied at creation. The image does not borrow the handle (it is `malloc`ed and freed with
-    /// `libraw_dcraw_clear_mem`), so W5-16 can close the handle first.
+    /// `libraw_dcraw_clear_mem`), so the decoder can close the handle first.
     pub fn dcraw_make_mem_image(&mut self) -> Result<LibRawImage, i32> {
         self.make_mem(self.api.libraw_dcraw_make_mem_image)
     }
@@ -962,7 +945,7 @@ impl<'buf> LibRawHandle<'buf> {
     }
 
     /// C# `TryGetRawStructure` (production): `raw_structure_with` gated by
-    /// `crate::availability::is_exact_pinned_version` (W5-15b).
+    /// `crate::availability::is_exact_pinned_version`.
     pub fn raw_structure(&self) -> Option<RawStructure> {
         self.raw_structure_impl(crate::availability::is_exact_pinned_version)
     }
@@ -1023,7 +1006,7 @@ impl<'buf> LibRawHandle<'buf> {
     }
 
     /// C# production `TrySetUseCameraWb(handle, outputColor, outputBps, noAutoBright)`: `try_set_use_camera_wb_with`
-    /// with `crate::availability::is_exact_pinned_version` (W5-15b) and [`PINNED_WHITE_BALANCE_LAYOUT`].
+    /// with `crate::availability::is_exact_pinned_version` and [`PINNED_WHITE_BALANCE_LAYOUT`].
     pub fn try_set_use_camera_wb(&mut self, output_color: i32, output_bps: i32, no_auto_bright: i32) -> bool {
         try_set_use_camera_wb_core(
             &mut ProbeTarget(self),
@@ -1162,7 +1145,7 @@ impl LibRawImage {
         self.owner.close();
     }
 
-    /// C# `image.IsClosed` (W5-16's "source-released" stage).
+    /// C# `image.IsClosed`.
     pub fn is_closed(&self) -> bool {
         self.owner.is_closed()
     }
@@ -1181,7 +1164,7 @@ impl fmt::Debug for LibRawImage {
 mod tests {
     use super::{DATA_PROBE_LIMIT, LibRawHandle};
 
-    // Kills the `probe_window` boundary mutants without the DLL: the window is exactly `0 <= offset` and
+    // The `probe_window` window is exactly `0 <= offset` and
     // `offset + 4 <= DATA_PROBE_LIMIT`, and an `offset + 4` overflow fails closed.
     #[test]
     fn probe_window_accepts_exactly_the_in_window_offsets() {

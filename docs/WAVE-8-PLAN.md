@@ -1,15 +1,8 @@
 # Wave 8 plan: App/UI (proposed 2026-10-18, baseline C# `d92d6aae`)
 
-> **Status: active (roster of the remaining Wave 8 units; the plan is acted on as P-38, still listed PROPOSED there).** Last verified 2026-10-26 against `origin/master` 8b93fbf.
-> Wave 8 is 150/151 units on master (`bash tools/dev/dashboard.sh`, counted from commit subjects and bodies of `origin/master`); only the conditional W8-12j (swap-chain latency experiment, PARITY.md X-swapchain-latency-experiment) is not started.
-> Per-batch counts: B1 35/35, B2 26/26, B3 22/23, B4 24/24, B5 35/35, B6 8/8. The count is a heuristic over commit subjects, not a parity claim; native, attended and GPU evidence stay in `docs/PARITY.md`. Dated per-unit table: WAVE-8-REPORT.md (snapshot of 2026-10-22).
+> **Status: active (the plan is acted on as P-38, still listed PROPOSED there).** Wave 8 is 150/151 units on master (`bash tools/dev/dashboard.sh`, a heuristic over commit subjects, not a parity claim); only the conditional W8-12j (swap-chain latency experiment, PARITY.md X-swapchain-latency-experiment) is not started. Per-batch counts: B1 35/35, B2 26/26, B3 22/23, B4 24/24, B5 35/35, B6 8/8.
 
-Supersedes the Wave 8 sketch in `MULTI-AGENT-PLAN.md` section 3 (nine coarse WUs written before R0001 and before the C# move to
-Win32 + Direct2D, C# ADR 0010). Exemplar: `WAVE-4-PLAN.md`. Granularity: P-18 (about 400 C# lines per sub-unit). Scheduling:
-P-28 dependency graph (the `Depends on` column), not tier barriers. Models: Haiku or Sonnet only (P-34). Line counts are C# lines
-at `d92d6aae` (`git show d92d6aae:<path> | wc -l`); a split of one file gives approximate line ranges, the contract writer fixes
-the cut at method boundaries. Direction (R0001, P-06): Win32 window + Direct2D/DirectWrite through `windows-rs`; status of the ADR
-is still Proposed because of the unresolved windowed p95 `EndDraw` stall (see "Risks").
+Supersedes the Wave 8 sketch in `MULTI-AGENT-PLAN.md` section 3. Granularity: P-18 (about 400 C# lines per sub-unit). Scheduling: P-28 dependency graph (the `Depends on` column), not tier barriers. Models: Haiku or Sonnet only (P-34). Line counts are C# lines at `d92d6aae`; a split of one file gives approximate ranges. Direction (R0001, P-06): Win32 window + Direct2D/DirectWrite through `windows-rs`; the ADR is still Proposed because of the unresolved windowed p95 `EndDraw` stall (see "Risks").
 
 ## Scope
 In scope: 289 C# files, about 47 900 lines, in `PhotoReview.App.Shared`, `PhotoReview.App`,
@@ -328,8 +321,6 @@ Pure and covered by golden/oracle (**G**, **G+N**, **G+F**, constants): 24 units
 
 Check: 35 + 26 + 23 + 24 + 35 + 8 = 151. Reading rule: a unit in batch Bn may start before Bn-1 is fully merged if its `Depends on` units are
 merged (P-28); the batch only fixes the order in which contracts (stubs, goldens, `Depends on`) are written.
-
-**B4 port order (reconciliation D-W8B4X-1, `contracts/README.md` section "Wave 8 batch B4 reconciliation").** (0) One prerequisite PR first: the amendments to merged `pr-app` / host code listed there (A1 and A3 to A12), no unit work. (1) Pure and F units: 16h, 16b, 16c, 16d, 16f, 14a, 16g (after 14a: it uses the shared `signed_*_word`), 14b, 14e. (2) After PR #112 (the 15d/15e panels): 15f (`host.rs` and `messages.rs` with fakes; its native tests later), then 15h, 15i, 15j (the seam part). (3) Native units: 13g and 13h in one PR, 13i, 13k, 13j, 14d, 14c, 14g, 14f, 15g, the native tests of 15f, 16i. (4) Final wiring once 13g/13h are on master: the `MainWindowFeature` and `OverlayViewModel` impls of 15j and the production adapters of 14c/14f. A unit that is ported before its consumer is used as the concrete type by the consumer (interim ports remain only for 16i and 17b).
 
 ## Per-unit gate
 Contract (stub, goldens/fakes, `Depends on`), red tests (Haiku), port, adversarial verifier (Sonnet), time-boxed mutation on pure files only

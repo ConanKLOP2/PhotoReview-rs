@@ -1,6 +1,6 @@
 //! Port of `tests/PhotoReview.Imaging.Tests/PreloadSchedulerGapTests.cs` (C# baseline d92d6aae, 105 lines), the two tests
 //! that need the scheduler shell: the diagnostic worker environment variable and the pause log. (`InPreloadWindow_Boundaries`
-//! is the pure rule of W4-15a, `policy::in_preload_window`.)
+//! is the pure rule `policy::in_preload_window`.)
 //!
 //! Test notes: the C# reflection read of `_workerCount` becomes [`PreloadScheduler::worker_count`]; the process
 //! environment is never mutated: the variable is injected through `PreloadSchedulerDeps::env_lookup` (`Setup::env`).

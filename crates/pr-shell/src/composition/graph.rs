@@ -1,9 +1,6 @@
-//! The production `GraphBuilder` of W8-17d: `SharedServices` + the view model factory + `DialogServices` over the
-//! host services of W8-17c. Unit W8-09b. Contract: `contracts/W8-09b.md`. C# counterparts: `ShellCompositionRoot.Build(host, hub, overrides)` (the graph half, section 2) and
-//! `AppHost.BuildServices(overrides)` (`PhotoReview.App/Composition/AppHost.cs`, folded in), baseline `7eaee2a2`.
-//!
-//! `startup/graph.rs` (W8-17d, which declares `StartupGraph`, `GraphInputs`, `GraphBuilder`) re-exports `GraphOverrides` and `production_graph_builder_with`, so the public paths are
-//! `pr_shell::startup::graph::{GraphOverrides, production_graph_builder_with}` as D-W8B6-47 (W8-20b) requires.
+//! The production `GraphBuilder`: `SharedServices` + the view model factory + `DialogServices` over the host services. C# counterparts: `ShellCompositionRoot.Build(host, hub, overrides)` (the graph half) and
+//! `AppHost.BuildServices(overrides)`, baseline `7eaee2a2`. `startup/graph.rs` re-exports `GraphOverrides` and `production_graph_builder_with`, so the public paths are
+//! `pr_shell::startup::graph::{GraphOverrides, production_graph_builder_with}`.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -17,12 +14,11 @@ use super::registry::{DecoderFactoryWrapper, RegistryError, SharedServices};
 use crate::startup::graph::{GraphBuilder, GraphInputs};
 use crate::startup::secondary_dialogs::DialogServices;
 
-/// The Rust twin of C# `ShellStartupOptions.ServiceOverrides` (`Action<IServiceCollection>`: `services.AddSingleton<IAppPaths>(..)`, `ILog`, `IRecycleBin`, ...), restricted to the six
-/// overrides the integration tests use (D-W8B6-47). `None` = the production service. Shape fixed by the W8-20b contract; P-490 added a seventh,
-/// `csharp_config`, because the first-run import source must be replaceable (a test with its own paths must never reach the real C# file).
+/// The Rust twin of C# `ShellStartupOptions.ServiceOverrides`, restricted to the overrides the integration tests use. `None` = the production service. `csharp_config` is replaceable
+/// because the first-run import source must be (a test with its own paths must never reach the real C# file).
 #[derive(Default)]
 pub struct GraphOverrides {
-    /// Replaces `AppPaths::from_environment()` (a test points every file under a temp root; R0002).
+    /// Replaces `AppPaths::from_environment()` (a test points every file under a temp root).
     pub paths: Option<AppPaths>,
     /// Replaces the process log given in `GraphInputs::log`.
     pub log: Option<Arc<dyn Log>>,
@@ -34,7 +30,7 @@ pub struct GraphOverrides {
     pub clock: Option<Arc<dyn Clock>>,
     /// Wraps the registry's decoder factory (`ShellStalePreviewTests` decorates `IImageDecoderFactory`).
     pub decoder_wrapper: Option<DecoderFactoryWrapper>,
-    /// The C# `config.json` a first run imports (Rust-only, R0002). `None` = the environment's source, or NO source when `paths` is replaced.
+    /// The C# `config.json` a first run imports (Rust-only). `None` = the environment's source, or NO source when `paths` is replaced.
     pub csharp_config: Option<PathBuf>,
 }
 
@@ -52,7 +48,7 @@ impl std::fmt::Debug for GraphOverrides {
     }
 }
 
-/// The first-run import source of the graph (P-490): `explicit` wins; otherwise replaced paths (a test) mean none, and `environment` is not
+/// The first-run import source of the graph `explicit` wins; otherwise replaced paths (a test) mean none, and `environment` is not
 /// even asked; otherwise `environment` (`app_paths::csharp_import_source_from_environment`).
 pub fn select_import_source(
     paths_overridden: bool,
@@ -66,19 +62,9 @@ pub fn select_import_source(
     }
 }
 
-/// The production builder with `overrides` applied (C# `ShellCompositionRoot.Build(host, hub, overrides)` + `AppHost.BuildServices`). The returned closure runs on the UI thread, once:
-///
-/// 1. `log = overrides.log.unwrap_or(inputs.log)`; `csharp_config = select_import_source(overrides.paths.is_some(), overrides.csharp_config, ..)`;
-///    `paths = overrides.paths.unwrap_or_else(AppPaths::from_environment)`; `clock = overrides.clock.unwrap_or(SystemClock)`.
-/// 2. `platform = PlatformServices::production(log, PlatformOverrides { recycle_bin: overrides.recycle_bin, explorer_order: overrides.explorer_order })?` (an overridden adapter is NOT
-///    created: no Explorer pump thread, no real Recycle Bin facade).
-/// 3. `services = SharedServices::build(SharedServiceInputs { options: SharedServiceOptions { codec: PixelBufferImageCodec::shared(), wpf_fallback_decoder: None, thumbnail_decoder:
-///    WicDirectDecoder provider }, paths, log, clock, source_reader: PhysicalSourceReader, platform, decoder_wrapper: overrides.decoder_wrapper, move_override: None })`.
-/// 4. `StartupGraph { log, csharp_config, config_file: paths.config_file, window_placement_file: paths.window_placement_file, explorer_order, settings_store, localization, previews:
-///    Arc::new(LazyPrewarmPreviews::new(services.clone())), size_source: viewport_size_source(), display_clock, view_model: build_shared_view_model(..)?, journal, clock,
-///    dialog_services: dialog_services_of(&services) }`. D-W8B6-160 makes `view_model` a factory the window step calls after loaded settings have been applied.
-///
-/// An `Err` becomes `StartupError::Graph(text)` in 17d. Nothing here reads `%LOCALAPPDATA%` when `overrides.paths` is `Some` (R0002; 17c/09b note of the B6 reconciliation).
+/// The production builder with `overrides` applied (C# `ShellCompositionRoot.Build(host, hub, overrides)` + `AppHost.BuildServices`). The returned closure runs on the UI thread, once: it resolves log, import source, paths and clock
+/// from the overrides, builds `PlatformServices::production` (an overridden adapter is NOT created: no Explorer pump thread, no real Recycle Bin facade), then `SharedServices::build`, then the `StartupGraph`;
+/// `view_model` is a factory the window step calls after loaded settings have been applied. An `Err` becomes `StartupError::Graph(text)`. Nothing here reads `%LOCALAPPDATA%` when `overrides.paths` is `Some`.
 pub fn production_graph_builder_with(overrides: GraphOverrides) -> GraphBuilder {
     Box::new(move |inputs| {
         use super::adapters::LazyPrewarmPreviews;
@@ -150,11 +136,7 @@ pub fn production_graph_builder_with(overrides: GraphOverrides) -> GraphBuilder 
     })
 }
 
-/// C# `MainViewModelCompositionRoot.Create` + the shell's registrations, wrapped as the `Rc<RefCell<MainViewModel>>` the window shares (`SharedViewModel`):
-/// `MainViewModelHost { ui_scheduler: inputs.services.ui_scheduler.clone(), dialog_service: Arc::new(SharedDialogService(inputs.services.dialog_service.clone())), folder_picker:
-/// Some(inputs.services.new_folder_picker()), clipboard: Box::new(SharedClipboard(inputs.services.clipboard.clone())), sink_factory:
-/// Box::new(Win32SinkFactoryAdapter(inputs.services.sink_factory.clone())), observer: Rc::new(NullPresentationObserver), wake: view_model_wake(inputs.dispatcher.clone()),
-/// preload_controller: None, runner: Arc::new(ThreadRunner) }`, then `Rc::new(RefCell::new(create_main_view_model(services, host)?))`.
+/// C# `MainViewModelCompositionRoot.Create` + the shell's registrations, wrapped as the `Rc<RefCell<MainViewModel>>` the window shares (`SharedViewModel`), built from a `MainViewModelHost` of the shell's UI-thread services.
 /// The `Arc::new(SharedDialogService(..))` line carries `#[allow(clippy::arc_with_non_send_sync)]` (justification in `adapters.rs`).
 pub fn build_shared_view_model(
     services: &SharedServices,
@@ -185,13 +167,8 @@ pub fn build_shared_view_model(
     Ok(Rc::new(RefCell::new(create_main_view_model(services, host)?)))
 }
 
-/// The 14 fields of W8-17c's `DialogServices` from the registry (D-W8B6-10, filled HERE and not by 17e: 17d's `StartupGraph::dialog_services` is the seam that exists):
-/// `settings_store: Some(settings_store())`, `localization: Some(localization())`, `update_checker: Some(update_http::update_checker())` (inert factory replacing the C# presenter's
-/// default checker fallback), `decoder_factory: Some(Arc::new(LazyDecoderFactory::new(services.clone())))`, `journal: Some(journal())`, `recovery_retry: Some(recovery_retry())`,
-/// `file_system: file_system()`, `metrics: Some(metrics())`, `explorer_snapshot: Some(explorer_snapshot())`, `settings_texts: Arc::new(LocalizedTexts)`, `shell_integration:
-/// platform().shell_integration`, `physical_memory_bytes: physical_memory_bytes()`, `runner: Arc::new(ThreadRunner)`, `benchmark_sessions: production_session_factory(
-/// BenchmarkSessionDeps { platform_codec: PixelBufferImageCodec::shared(), payload_codec: platform().payload_codec, decoder_factory: Arc::new(|| WicDirectDecoder::new(codec, None,
-/// memory_info)), real_recycle_bin: Arc::new(move || recycle_bin()), physical_memory_bytes, memory_probe: Some(memory_probe()) })`.
+/// The 14 fields of `DialogServices` from the registry, filled HERE (`StartupGraph::dialog_services` is the seam that exists). `update_checker` is the inert factory replacing the C# presenter's default checker fallback;
+/// `benchmark_sessions` is `production_session_factory(..)` over the shared codec, a WIC decoder factory and the real Recycle Bin.
 pub fn dialog_services_of(services: &SharedServices) -> Rc<DialogServices> {
     use super::{adapters::LazyDecoderFactory, texts::LocalizedTexts};
     use pr_app::{
@@ -207,8 +184,8 @@ pub fn dialog_services_of(services: &SharedServices) -> Rc<DialogServices> {
     Rc::new(DialogServices {
         settings_store: Some(services.settings_store()),
         localization: Some(services.localization()),
-        // D-W10release-5 (option B until the Rust feed URL is verified): the checker is built without a feed URL (`None`), so a manual check
-        // fails without any network access or download URL; never register the C# feed here (W10-H3 supplies the transport).
+        // The Rust feed URL is not verified yet: the checker is built without a feed URL (`None`), so a manual check
+        // fails without any network access or download URL; never register the C# feed here.
         update_checker: Some(super::update_http::update_checker()),
         decoder_factory: Some(Arc::new(LazyDecoderFactory::new(services.clone()))),
         journal: Some(services.journal()),
@@ -240,7 +217,7 @@ pub fn dialog_services_of(services: &SharedServices) -> Rc<DialogServices> {
 
 #[cfg(test)]
 mod tests {
-    //! Rust-only (R0002, P-490): the guard that keeps a graph with replaced paths away from the real C# config.
+    //! Rust-only: the guard that keeps a graph with replaced paths away from the real C# config.
     use super::select_import_source;
     use std::path::PathBuf;
 

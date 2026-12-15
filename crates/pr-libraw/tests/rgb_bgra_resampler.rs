@@ -1,10 +1,10 @@
-//! Tests for `pr_libraw::resampler` (W5-17, contract `contracts/W5-17.md`). Ports of the C# `RgbBgraResampler` tests of
+//! Tests for `pr_libraw::resampler`. Ports of the C# `RgbBgraResampler` tests of
 //! `RgbBgraResamplerTests` and `RgbBgraResamplerEdgeShapeTests`, the resampler parts of `LibRawManagedLogicTests`,
 //! `RgbBgraResamplerMutationGapTests`, `LibRawDecodeMemoryTests`, `LibRawPixelBufferHandOffTests` and `RawErrorHandlingReviewTests`
 //! (C# baseline d92d6aae), plus the golden-driven tests over `tests/golden/rgb-bgra-resample.json` and
 //! `tests/golden/rgb-bgra-validate.json` (inputs in `tests/golden-inputs/`).
 //!
-//! Documented skips (non-portable): `LibRawCorruptFileHandleTests` (native, W5-16); the managed allocation budget of
+//! Documented skips (non-portable): `LibRawCorruptFileHandleTests` (native); the managed allocation budget of
 //! `ResizeToBuffer_FourMegapixelFullSize_DoesNotAllocateAManagedBgraCopy` (no managed GC in Rust, only the functional half is
 //! ported); the WPF `BitmapSource` reads (replaced by `take_pixels` and `PixelBuffer::bytes`).
 //!
@@ -850,11 +850,11 @@ fn resize_to_buffer_non_positive_source_throws_invalid_data() {
     assert!(matches!(result, Err(ResampleError::InvalidData(_))));
 }
 
-// ---- Rust-only contract points (contracts/W5-17.md, semantics 1, 5, 6, 9 and "Different") ----------------------------
+// ---- Rust-only contract points ----------------------------
 
 #[test]
 fn select_path_is_the_resize_dispatch_chain() {
-    // Contract semantics 1: strict `> 2.0` on either axis, BoxAverage for the whole image; equal sizes are Convert.
+    // strict `> 2.0` on either axis, BoxAverage for the whole image; equal sizes are Convert.
     let _guard = guard();
     assert_eq!(BOX_AVERAGE_RATIO_THRESHOLD, 2.0);
     assert_eq!(select_path(4, 4, 4, 4), ResamplePath::Convert);
@@ -890,7 +890,7 @@ fn select_path_is_the_resize_dispatch_chain() {
 
 #[test]
 fn resize_rejects_non_positive_sizes_and_short_slices_as_invalid_data_without_writing() {
-    // Contract "Different": argument errors are InvalidData (no panic) and a failing call leaves bgra untouched.
+    // Argument errors are InvalidData (no panic) and a failing call leaves bgra untouched.
     let _guard = guard();
     let mut bgra = [7u8; 4];
     assert!(matches!(
@@ -913,7 +913,7 @@ fn resize_rejects_non_positive_sizes_and_short_slices_as_invalid_data_without_wr
 
 #[test]
 fn resize_unsupported_channels_is_invalid_data_before_any_size_check() {
-    // Contract semantic 5 and the `source-unsupported-channels-before-bad-size` golden case.
+    // The `source-unsupported-channels-before-bad-size` golden case.
     let _guard = guard();
     let mut bgra = [0u8; 4];
     let result = resize(&[0u8; 4], 0, 0, &mut bgra, 1, 1, &CancelToken::none(), 2);
@@ -928,7 +928,7 @@ fn resize_unsupported_channels_is_invalid_data_before_any_size_check() {
 
 #[test]
 fn validate_source_length_bad_buffer_length_message_is_the_contract_text() {
-    // Contract semantic 6: every failure after the channel check carries this text.
+    // Every failure after the channel check carries this text.
     let _guard = guard();
     let result = validate_source_length(10, 10, 299, 3);
 
@@ -942,7 +942,7 @@ fn validate_source_length_bad_buffer_length_message_is_the_contract_text() {
 
 #[test]
 fn max_array_length_is_dotnet_array_max() {
-    // Contract semantic 7: `Array.MaxLength` is 0x7FFFFFC7; 536870897 x 1 (2147483588 bytes) is accepted, 536870898 x 1 is not.
+    // `Array.MaxLength` is 0x7FFFFFC7; 536870897 x 1 (2147483588 bytes) is accepted, 536870898 x 1 is not.
     let _guard = guard();
     assert_eq!(MAX_ARRAY_LENGTH, 0x7FFF_FFC7);
     assert_eq!(validate_target_length(536_870_897, 1), Ok(2_147_483_588));
@@ -954,7 +954,7 @@ fn max_array_length_is_dotnet_array_max() {
 
 #[test]
 fn bgra_buffer_new_checks_the_stride_and_length_overflow_before_the_pixel_buffer() {
-    // Contract semantic 9: stride and length overflow come first (`Overflow`), then the PixelBuffer range errors.
+    // Stride and length overflow come first (`Overflow`), then the PixelBuffer range errors.
     let _guard = guard();
     assert_eq!(BgraBuffer::new(-536_870_912, -1).err(), Some(ResampleError::Overflow));
     let error = BgraBuffer::new(-1, -1).expect_err("negative geometry is refused");
@@ -963,7 +963,7 @@ fn bgra_buffer_new_checks_the_stride_and_length_overflow_before_the_pixel_buffer
 
 #[test]
 fn bgra_buffer_pointer_is_null_after_dispose() {
-    // Contract semantic 10: pointer() is null after dispose and after take_pixels.
+    // Pointer() is null after dispose and after take_pixels.
     let _guard = guard();
     let mut buffer = BgraBuffer::new(2, 2).unwrap_or_else(|error| panic!("new failed: {error}"));
     assert!(!buffer.pointer().is_null());
@@ -1243,7 +1243,7 @@ fn rgb_bgra_validate_golden_matches_csharp() {
 }
 
 // C# Resize -> Convert uses rgb.Length / channels pixels and ignores sourceWidth/sourceHeight: a source shorter than
-// sw*sh*channels is converted partially without error. Contract "Different" lists the short-source check for the
+// sw*sh*channels is converted partially without error. The short-source check exists for the
 // box and bilinear paths only.
 #[test]
 fn convert_short_rgb_converts_available_pixels_like_csharp() {

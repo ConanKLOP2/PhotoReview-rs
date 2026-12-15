@@ -1,4 +1,4 @@
-//! Lane E mutation killers for `pr_shell::composition::{contracts, graph, main_view_model, registry}` (cargo-mutants survivors of the whole-directory run).
+//! Mutation killers for `pr_shell::composition::{contracts, graph, main_view_model, registry}` (cargo-mutants survivors).
 //! New tests, no C# twin. Public API only; the registry fixture of `composition_registry.rs` is reused. Nothing here opens a window.
 #[allow(dead_code)]
 #[path = "common/composition_fixture.rs"]

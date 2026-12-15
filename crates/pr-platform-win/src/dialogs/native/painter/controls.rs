@@ -1,9 +1,9 @@
 //! Port of `NativeDialogChromePainter.cs` lines 335-657 (baseline `d92d6aae`): the part of the painter that is shared by all kinds (double buffering, the
-//! drawing helpers, the list view row correction) and the push button. Unit W8-18m. Contract: `contracts/W8-18m.md`.
+//! drawing helpers, the list view row correction) and the push button.
 //!
 //! The pure decisions (which colour, which rectangle) are plain functions with plain inputs ([`push_button_draw`]); the GDI part only reads the window state and
-//! calls them. Every GDI object created here (pens, brushes, memory DC, bitmap) is released on every path by a guard (trap T1); a font selected into the DC is
-//! restored. The drawing of the other kinds is `painter::{widgets, frame}` (W8-18n) and is reached through `draw`.
+//! calls them. Every GDI object created here (pens, brushes, memory DC, bitmap) is released on every path by a guard; a font selected into the DC is
+//! restored. The drawing of the other kinds is `painter::{widgets, frame}` and is reached through `draw`.
 
 use windows::Win32::Foundation::COLORREF;
 use windows::Win32::UI::Controls::{NMCUSTOMDRAW_DRAW_STATE_FLAGS, NMLVCUSTOMDRAW};
@@ -34,7 +34,7 @@ use crate::win32::dialog_native::{
 use crate::win32::messages::GWL_STYLE;
 use crate::win32::structs::{Hdc, Hgdi, Hwnd, Rect};
 
-// ---- guards (trap T1: every GDI object is released on every path, also when a drawing panics) -------------------------------------------------------------------
+// ---- guards (every GDI object is released on every path, also when a drawing panics) -------------------------------------------------------------------
 
 /// Deletes a GDI object (pen, brush, bitmap) when dropped; `0` is ignored.
 struct Owned(Hgdi);
@@ -103,7 +103,7 @@ impl Drop for DcGuard {
 /// `CLR_NONE`: a list view text background colour that means "do not fill".
 const LIST_VIEW_CLR_NONE: u32 = 0xFFFF_FFFF;
 
-/// C# `AdjustListViewCustomDraw(customDraw, result)` (lines 340-366) on the typed structure (D-W8B5-406): reads `dwDrawStage`, `dwItemSpec` (the row),
+/// C# `AdjustListViewCustomDraw(customDraw, result)` (lines 340-366) on the typed structure: reads `dwDrawStage`, `dwItemSpec` (the row),
 /// `hdr.hwndFrom` (the list view), writes `uItemState` (clears `CDIS_SELECTED`), `clrText` and `clrTextBk`; the decision is
 /// `geometry::adjust_custom_draw(stage, result, selected)` with `selected` = `(send_message(list, LVM_GETITEMSTATE, row, LVIS_SELECTED) as u32 & LVIS_SELECTED)
 /// != 0` (the system flag is not trusted in the classic look: the C# comment saw `0x201` for an unselected row). Applies the decision and returns its `result`.
@@ -170,10 +170,7 @@ pub(super) fn paint_window(hwnd: Hwnd, state: &PaintState) {
     paint_to(hwnd, session.hdc, state);
 }
 
-/// C# `PaintTo(hwnd, hdc, state)` (lines 434-479): double buffering. `get_client_rect` fails or the client is empty (`width <= 0 || height <= 0`) -> nothing.
-/// A memory DC compatible with `hdc` and a bitmap of the client size are created; when either fails everything created is released and the control is drawn
-/// DIRECTLY on `hdc` (`draw(hwnd, hdc, w, h, state)`); else the bitmap is selected, `draw(.., memory, ..)`, `bit_blt(hdc, 0, 0, w, h, memory, 0, 0, SRCCOPY)`, the
-/// old bitmap is selected back, the bitmap and the DC are deleted (a guard, also on panic).
+/// C# `PaintTo(hwnd, hdc, state)` (lines 434-479): double buffering. Nothing for an empty client; when the memory DC or bitmap cannot be made, everything is released and the control is drawn DIRECTLY on `hdc`.
 pub(super) fn paint_to(hwnd: Hwnd, hdc: Hdc, state: &PaintState) {
     let Ok(client) = get_client_rect(hwnd) else {
         return;
@@ -209,11 +206,7 @@ pub(super) fn paint_to(hwnd: Hwnd, hdc: Hdc, state: &PaintState) {
     bit_blt(hdc, 0, 0, width, height, buffer.dc, 0, 0, SRCCOPY);
 }
 
-/// C# `Draw(hwnd, hdc, width, height, state)` (lines 481-523): `scale = geometry::paint_scale(get_dpi_for_window(hwnd))`; the control's font
-/// (`send_message(hwnd, WM_GETFONT)`) is selected into the DC when non-zero and selected back at the end; the whole client is filled with `Dark.Window`
-/// (`DialogColors::window()`); then by `state.kind`: `PushButton` -> [`draw_push_button`]; `CheckBox` and `RadioButton` -> `widgets::draw_check_or_radio(..,
-/// radio, hot)`; `GroupBox` -> `frame::draw_group_box`; `ComboBox` -> `widgets::draw_combo_box`; `Progress` -> `widgets::draw_progress`; `Trackbar` ->
-/// `widgets::draw_trackbar`; `EtchedStatic` -> `frame::draw_etched`; every other kind draws nothing more.
+/// C# `Draw(hwnd, hdc, width, height, state)` (lines 481-523): selects the control font, fills the client with `Dark.Window`, then draws by `state.kind` (push button here, the other kinds in `widgets` and `frame`).
 pub(super) fn draw(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32, state: &PaintState) {
     let scale = paint_scale(get_dpi_for_window(hwnd));
     // SAFETY: `WM_GETFONT` takes no parameters; the answer is the font handle of the control (or 0).
@@ -265,7 +258,7 @@ pub(super) fn fill(hdc: Hdc, left: i32, top: i32, right: i32, bottom: i32, color
 }
 
 /// The four rectangles of `Frame` in the C# order (top, bottom, left, right): `(l, t, r, t + k)`, `(l, b - k, r, b)`, `(l, t, l + k, b)`, `(r - k, t, r, b)`
-/// with plain `i32` arithmetic. `pub` (not `pub(super)`) because the pure test lives in `tests/` and `pub(super)` items are invisible there (D-W8B5-420).
+/// with plain `i32` arithmetic. `pub` (not `pub(super)`) because the pure test lives in `tests/` and `pub(super)` items are invisible there.
 pub fn frame_rects(left: i32, top: i32, right: i32, bottom: i32, thickness: i32) -> [Rect; 4] {
     [
         Rect {
@@ -380,11 +373,7 @@ pub struct PushButtonDraw {
     pub focus_rect: Option<Rect>,
 }
 
-/// The pure part of `DrawPushButton`. `back_key`: `!enabled` -> `Dark.Button`; `pressed || latched` -> `Dark.ButtonPressed`; `hot` -> `Dark.ButtonHover`; else
-/// `Dark.Button`. `border_key`: `!enabled` -> `Dark.Border`; `is_default` -> `Dark.TextSoft`; `focused` -> `Dark.Accent`; else `Dark.BorderStrong`. `radius =
-/// scaled(scale, 6)`. `offset = pressed ? 1 : 0`; `text_rect = { left: S(4) + offset, top: offset, right: width - S(4) + offset, bottom: height + offset }`.
-/// `text_flags`: multiline `DT_CENTER | DT_VCENTER | DT_WORDBREAK`, else `DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS`; `| DT_HIDEPREFIX` when
-/// `hide_accel`. `focus_rect = { S(3), S(3), width - S(3), height - S(3) }` when `focused && !hide_focus && enabled`.
+/// The pure part of `DrawPushButton`: fill, border and text keys, radius, text rectangle (shifted one pixel when pressed), text flags and focus rectangle from the button state.
 pub fn push_button_draw(input: PushButtonInput, width: i32, height: i32, scale: f64) -> PushButtonDraw {
     let PushButtonInput {
         enabled,
@@ -450,9 +439,7 @@ pub fn push_button_draw(input: PushButtonInput, width: i32, height: i32, scale: 
     }
 }
 
-/// C# `DrawPushButton(hwnd, hdc, width, height, scale, hot)` (lines 614-657): decode the input, `push_button_draw`, then GDI: a 1 px pen of `border_key` and a
-/// solid brush of `back_key` selected into the DC, `RoundRect(0, 0, width, height, radius, radius)`, the old pen and brush selected back and the new ones deleted;
-/// `draw_text(window_text(hwnd), text_rect, text colour, text_flags)`; `draw_focus_rect` when `focus_rect` is `Some`.
+/// C# `DrawPushButton(hwnd, hdc, width, height, scale, hot)` (lines 614-657): decode the state, `push_button_draw`, then the round rectangle, the text and the focus rectangle through GDI.
 pub(super) fn draw_push_button(hwnd: Hwnd, hdc: Hdc, width: i32, height: i32, scale: f64, hot: bool) {
     let style = get_window_long_ptr(hwnd, GWL_STYLE) as u32;
     let enabled = is_window_enabled(hwnd);

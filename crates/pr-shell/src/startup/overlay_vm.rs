@@ -1,10 +1,5 @@
-//! New (no 1:1 C# twin; the C# `ViewModelOverlayCommands` forwarded to the view model directly): the PRODUCTION `OverlayViewModel` of W8-15j over the main window. Unit W8-17e. Contract:
-//! `contracts/W8-17e.md`.
-//!
-//! The batch-B4 reconciliation (D-W8B4X-23, "15j open question: the 17e contract must name the owner of these seven calls") leaves the owner of `show_settings`, `show_skipped_files`,
-//! `show_recovery`, `show_diagnostics`, `show_benchmark`, `clear_cache` and `remove_duplicates` open. DECISION D-W8B6-27: THIS file. The merged 15j has the trait and the test fixture only; the
-//! view model already owns the dialogs (`MainViewModel` holds the `Arc<dyn DialogService>` of the shell and runs `show_*` itself), so each command is one `MainWindow::update_view_model` call, exactly the
-//! way the context menu (14f) and the input (14c) run theirs.
+//! New (no 1:1 C# twin; the C# `ViewModelOverlayCommands` forwarded to the view model directly): the PRODUCTION `OverlayViewModel` over the main window.
+//! The view model already owns the dialogs (`MainViewModel` holds the `Arc<dyn DialogService>` of the shell and runs `show_*` itself), so each command is one `MainWindow::update_view_model` call, exactly the way the context menu and the input run theirs.
 
 use std::cell::RefCell;
 use std::error::Error;
@@ -53,7 +48,7 @@ impl std::fmt::Debug for MainWindowOverlayViewModel {
 
 impl MainWindowOverlayViewModel {
     /// Runs the read-only dialog command `run` under a SHARED borrow. While another command holds the view model mutably (a modal in its nested message loop) the request is dropped and
-    /// logged instead of panicking on `RefCell` (review L6, same class as `overlay_model` / `settings`).
+    /// logged instead of panicking on `RefCell` (same class as `overlay_model` / `settings`).
     fn with_shared_view_model(&self, command: &str, run: impl FnOnce(&pr_app::viewmodels::main::MainViewModel)) {
         match self.view_model.try_borrow() {
             Ok(view_model) => run(&view_model),
@@ -84,9 +79,8 @@ impl MainWindowOverlayViewModel {
         self.view_model.try_borrow_mut().is_err()
     }
 
-    /// Applies the settings and the language refresh that were asked for while the view model was busy (the last settings win). Called after every modal
-    /// command and before the next write; a no-op when nothing is pending or the view model is still busy. Found by the exe walkthrough 2 2026-10-29: Apply in
-    /// Settings panicked here with "already borrowed" and the main window kept its old language until the next change.
+    /// Applies the settings and the language refresh asked for while the view model was busy (the last settings win). Called after every modal command and before the next write;
+    /// a no-op when nothing is pending or the view model is still busy.
     pub fn apply_deferred(&self) {
         if self.view_model_busy() {
             return;
@@ -104,7 +98,7 @@ impl MainWindowOverlayViewModel {
 impl OverlayViewModel for MainWindowOverlayViewModel {
     /// `view_model.borrow().overlay_model()` (a short shared borrow). While a modal command holds the view model mutably (nested message loop inside
     /// `update_view_model`), the last model read is returned instead: nothing can change in the view model meanwhile, and the changes of the command are
-    /// applied (and the overlay refreshed) when it returns. Found by the exe walkthrough 2026-10-29: the gear click panicked here and never opened Settings.
+    /// applied (and the overlay refreshed) when it returns.
     fn overlay_model(&self) -> OverlayModel {
         if let Ok(view_model) = self.view_model.try_borrow() {
             let model = view_model.overlay_model();
@@ -154,7 +148,7 @@ impl OverlayViewModel for MainWindowOverlayViewModel {
 
     /// C# `OnOverlayCommandFailed` (without the thread post: the overlay calls it on the UI thread): `log.error(&format!("{action_name} failed"), None)` and
     /// `window.update_view_model(|vm| vm.set_failure_status(&pr_l10n::tr::status_action_failed(action_name, message.to_owned())))` (the error look is
-    /// Rust-only, UI finding 74).
+    /// Rust-only).
     fn report_action_failed(&self, action_name: &str, message: &str) {
         if let Some(window) = self.window() {
             self.log.error(&format!("{action_name} failed"), None);

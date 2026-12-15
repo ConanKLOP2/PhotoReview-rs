@@ -1,7 +1,5 @@
-//! Tests of W8-14g `shell_menus::owner_draw::OwnerDrawMenuSession` (C# `OwnerDrawMenuSession`, baseline `d92d6aae`; no C# unit test exists, the behaviour
-//! is proved by `ShellMenuRenderingTests`). The painting goes into a memory bitmap through `measure_item`/`draw_item` with the real GDI; the subclass is
-//! tested on a hidden `STATIC` owner that is never shown. All native: `#[ignore = "native: needs desktop"]`. The popup capture ports of
-//! `ShellMenuRenderingTests` need `NativePopupMenuHost::show` (W8-14f) and are not part of this unit.
+//! Tests of `shell_menus::owner_draw::OwnerDrawMenuSession` (C# `OwnerDrawMenuSession`; no C# unit test exists, `ShellMenuRenderingTests` proves it).
+//! Painting goes into a memory bitmap with the real GDI; the subclass runs on a hidden `STATIC` owner. All native: `#[ignore = "native: needs desktop"]`.
 
 #[path = "common/owner_draw_fixture.rs"]
 mod fixture;

@@ -1,5 +1,4 @@
-//! Offscreen WARP twins of `PresentationRenderingTests.cs` / `PixelGoldenCrossfadeTests.cs` that need the `PresentationComposer` (W8-16c). No window or
-//! desktop state is changed; every test is `#[ignore]` (run with `--include-ignored`). No sleeps: the frame clock is a fake.
+//! Offscreen WARP twins of `PresentationRenderingTests.cs` / `PixelGoldenCrossfadeTests.cs` that need the `PresentationComposer`. No desktop state is changed; every test is `#[ignore]`; no sleeps.
 #![cfg(windows)]
 
 #[path = "common/viewing_fakes.rs"]

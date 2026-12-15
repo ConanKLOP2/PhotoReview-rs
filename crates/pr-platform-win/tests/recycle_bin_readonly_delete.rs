@@ -1,4 +1,4 @@
-//! Lane fix-readonly-delete (ST-INVMAP M2, user decision Q2): the production permanent-delete seam must refuse a
+//! The production permanent-delete seam must refuse a
 //! read-only file like C# `File.Delete` (UnauthorizedAccessException) instead of deleting it like `std::fs::remove_file`.
 //! Real-disk but confined to a `TempRoot`; no Recycle Bin is touched.
 #[allow(dead_code)]

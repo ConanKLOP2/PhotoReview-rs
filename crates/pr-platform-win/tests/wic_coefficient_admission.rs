@@ -1,5 +1,5 @@
 #![cfg(windows)]
-//! SECURITY-REVIEW-2026-12-03 media-1 (Rust-only hardening): the WIC decoder admits the full-size coefficient buffers of
+//! Rust-only hardening: the WIC decoder admits the full-size coefficient buffers of
 //! a progressive JPEG. The decode tests need real WIC; the memory is a double, the JPEG is synthetic.
 
 use std::io::{self, Cursor, Read, Seek, SeekFrom};

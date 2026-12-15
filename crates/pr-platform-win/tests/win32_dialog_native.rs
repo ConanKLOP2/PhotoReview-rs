@@ -1,10 +1,9 @@
-//! Unit W8-11d tests: native dialog and dark-chrome Win32 calls (`pr_platform_win::win32::{dialog_native, dialog_chrome}`).
-//! Pure tests: the 65 + 57 constants against the `win32-constants` golden (written by W8-11a), the byte sizes against the `windows` structs, the
+//! Tests of native dialog and dark-chrome Win32 calls (`pr_platform_win::win32::{dialog_native, dialog_chrome}`).
+//! Pure tests: the 65 + 57 constants against the `win32-constants` golden, the byte sizes against the `windows` structs, the
 //! `DT_MODIFYSTRING` mask, the documented signatures and an audit table against the `windows` constants.
 //! Native tests (`#[ignore = "native: needs desktop"]`): the wrappers on hidden windows created by the test, a memory DC and a dialog built from an
 //! in-memory template. Every window and GDI object is created and destroyed by the test; none of them enters a message loop (only `SendMessageW` to a
-//! window of the test thread), none shows a modal dialog. The C# has no test for these declarations (the callers are `NativeDialog*Tests`, W8-13c/W8-18*),
-//! so the native tests are new (`// new:`), written from the C# comments and the contract.
+//! window of the test thread), none shows a modal dialog. The C# has no test for these declarations, so the native tests are new (`// new:`).
 //!
 //! Process-wide state: the GDI object count is shared by the whole test process, so every native test takes `NATIVE_LOCK`.
 
@@ -201,7 +200,7 @@ fn golden_dialog_constants_equal_the_csharp_constants() {
     // The re-exports are the very same values as `messages`.
     assert_eq!(dc::WM_PAINT, msgs::WM_PAINT);
     assert_eq!(dc::WM_NCDESTROY, msgs::WM_NCDESTROY);
-    // Trap T5: the x64 values of the window-extra offsets of a dialog.
+    // the x64 values of the window-extra offsets of a dialog.
     assert_eq!((dn::DWLP_MSGRESULT, dn::DWLP_USER), (0, 16));
 }
 
@@ -231,7 +230,7 @@ fn dialog_byte_sizes_match_the_windows_structs() {
 
 #[test]
 fn draw_text_format_without_modify_string_clears_only_that_bit() {
-    // Trap T3: DT_MODIFYSTRING would make DrawText write into the immutable text.
+    // DT_MODIFYSTRING would make DrawText write into the immutable text.
     assert_eq!(dn::DT_MODIFYSTRING, 0x10000);
     assert_eq!(
         dn::draw_text_format_without_modify_string(0x10000 | 0x8000 | 0x10),
@@ -640,7 +639,7 @@ fn warm_up_gdi() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn create_dialog_indirect_param_from_a_minimal_template_delivers_init_param() {
-    // new: DialogNative.CreateDialogIndirectParam (callers: NativeDialog, W8-13c).
+    // new: DialogNative.CreateDialogIndirectParam (callers: NativeDialog).
     let _lock = native_lock();
     let record = InitRecord::default();
     let template = build_template(WS_POPUP | WS_CAPTION, &[]);
@@ -662,7 +661,7 @@ fn create_dialog_indirect_param_from_a_minimal_template_delivers_init_param() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn create_dialog_indirect_param_with_an_unaligned_vec_still_works() {
-    // new: trap T4, the template slice does not start on a DWORD boundary.
+    // new: the template slice does not start on a DWORD boundary.
     let _lock = native_lock();
     let template = build_template(
         WS_POPUP | WS_CAPTION,
@@ -731,7 +730,7 @@ fn set_window_text_then_get_window_text_round_trips_unicode() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn get_window_text_of_a_textless_window_is_empty() {
-    // new: trap T2, no text is "", never an error; a stale handle is "" too.
+    // new: no text is "", never an error; a stale handle is "" too.
     let _lock = native_lock();
     let window = hidden_window("");
     assert_eq!(user32::get_window_text(window.0), "");
@@ -779,7 +778,7 @@ fn move_window_changes_the_rectangle() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn get_dlg_item_and_get_dlg_ctrl_id_are_inverse() {
-    // new: DialogNative.GetDlgItem/GetDlgCtrlID; trap T2: an unknown id is 0, not an error.
+    // new: DialogNative.GetDlgItem/GetDlgCtrlID; an unknown id is 0, not an error.
     let _lock = native_lock();
     let (dialog, _record) = dialog_with_static_item_7();
     let item = user32::get_dlg_item(dialog.0, 7);
@@ -867,7 +866,7 @@ fn send_message_reaches_the_window_procedure_of_a_window_of_this_thread() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn draw_text_calc_rect_measures_a_wider_rect_for_longer_text_and_never_modifies_the_input() {
-    // new: DialogNative.DrawText with DT_CALCRECT | DT_SINGLELINE; D-W8B3-9: DT_MODIFYSTRING in `format` changes nothing.
+    // new: DialogNative.DrawText with DT_CALCRECT | DT_SINGLELINE; DT_MODIFYSTRING in `format` changes nothing.
     let _lock = native_lock();
     let dc = dc::create_compatible_dc(0);
     assert_ne!(dc, 0);
@@ -913,7 +912,7 @@ fn get_dc_release_dc_round_trip() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn gdi_color_and_object_round_trips_do_not_leak() {
-    // new: trap T6 (reselect before delete) and the GR_GDIOBJECTS leak check of NativeDialogTestKit.
+    // new: reselect before delete and the GR_GDIOBJECTS leak check of NativeDialogTestKit.
     let _lock = native_lock();
     warm_up_gdi();
     let process = kernel32::get_current_process();
@@ -947,7 +946,7 @@ fn gdi_color_and_object_round_trips_do_not_leak() {
     assert!(gdi32::delete_object(bitmap));
     assert!(dc::delete_dc(dc));
     assert_eq!(user32::get_gui_resources(process, dn::GR_GDIOBJECTS as u32), before);
-    // Trap T1: CLR_INVALID is 0xFFFFFFFF, an unsigned value.
+    // CLR_INVALID is 0xFFFFFFFF, an unsigned value.
     assert_eq!(gdi32::set_text_color(0, 1), 0xFFFF_FFFF);
     assert_eq!(gdi32::set_bk_color(0, 1), 0xFFFF_FFFF);
     assert_eq!(gdi32::select_object(0, brush), 0);
@@ -1280,7 +1279,7 @@ fn track_mouse_event_leave_succeeds_on_a_visible_window() {
 #[test]
 #[ignore = "native: needs desktop"]
 fn set_prop_get_prop_remove_prop_round_trip() {
-    // new: DialogChromeNative.SetProp/GetProp/RemoveProp (the "chrome attached" flag), trap T8: one fixed spelling.
+    // new: DialogChromeNative.SetProp/GetProp/RemoveProp (the "chrome attached" flag); one fixed spelling.
     let _lock = native_lock();
     let window = hidden_window("w");
     let name = "PhotoReviewRs.TestChromeAttached";

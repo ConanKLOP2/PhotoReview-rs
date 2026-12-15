@@ -1,15 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Viewing/PresentationPrefetcher.cs` (181 lines, WP-21, baseline `d92d6aae`). Unit W8-16d (contract `contracts/W8-16d.md`).
-//!
-//! `GpuImageCache::prefetch` of the NEXT images in the direction of travel. The preview of a neighbour is decoded into the RAM cache by the preload
-//! controller (not in step with navigation), so each navigation runs one pass at once and three retry passes (`RETRY_DELAYS_MS`) until the buffers
-//! exist; a pass of an older navigation is dropped (generation). The RAM-cache lookup (it stats files) runs OFF the UI thread; only `prefetch` (UI
-//! affine) runs on it, and that uploads stripe by stripe at Background priority (WP-15), so it never blocks the UI. The ids it planned feed
-//! `GpuImageCache::retain` so the LRU does not evict them.
-//!
-//! Threading shape (D-W8B4V-5): the prefetcher is `!Send` and never touches a thread or a timer. The C# `IPrefetchHost.RunBackground` / `PostToUi` /
-//! `ScheduleOnUi` become two requests the HOST fulfils ([`PrefetchHost::start_lookup`], [`PrefetchHost::schedule_retry`]) and two calls the host makes back
-//! on the UI thread ([`PresentationPrefetcher::apply_lookup`], [`PresentationPrefetcher::run_retry`]); the data crossing threads are plain `Send` values
-//! ([`LookupRequest`], `Vec<Option<Arc<PixelBuffer>>>`).
+//! Port of `PhotoReview.Shell.Win32/Viewing/PresentationPrefetcher.cs`: prefetches the NEXT images in the direction of travel into `GpuImageCache`, with retry passes (`RETRY_DELAYS_MS`) until the previews are decoded; a pass of an older navigation is dropped (generation).
+//! The RAM-cache lookup (it stats files) runs OFF the UI thread; only `prefetch` (UI affine, uploads stripe by stripe at Background priority) runs on it. The planned ids feed `GpuImageCache::retain` so the LRU does not evict them.
+//! The prefetcher is `!Send` and owns no thread or timer: the host fulfils [`PrefetchHost::start_lookup`] / [`PrefetchHost::schedule_retry`] and calls back [`PresentationPrefetcher::apply_lookup`] / [`PresentationPrefetcher::run_retry`] on the UI thread.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};

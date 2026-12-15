@@ -1,5 +1,4 @@
-//! Port of `PhotoReview.Benchmarking/BenchmarkMetrics.cs` (C# baseline d92d6aae): `BenchmarkMetrics.Since`. Unit W7-01b,
-//! contract `contracts/W7-01b.md`. There is no C# test for `Since`: the golden cases come from `tests/golden/benchmark-metrics-since.json`
+//! Port of `PhotoReview.Benchmarking/BenchmarkMetrics.cs` (C# baseline d92d6aae): `BenchmarkMetrics.Since`. There is no C# test for `Since`: the golden cases come from `tests/golden/benchmark-metrics-since.json`
 //! (oracle `tools/oracle-cs/Commands/W7-01b.cs`, which reaches the internal class by reflection), the `// new:` tests are hand-written.
 
 use pr_bench::metrics::{BenchmarkMetricsError, since};

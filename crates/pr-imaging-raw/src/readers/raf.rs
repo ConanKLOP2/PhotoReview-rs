@@ -1,4 +1,4 @@
-//! Fujifilm RAF container reader (port of `PhotoReview.Imaging.Raw.Raf.RafContainerReader`, W5-09, C# baseline d92d6aae).
+//! Fujifilm RAF container reader (port of `PhotoReview.Imaging.Raw.Raf.RafContainerReader`, C# baseline d92d6aae).
 //!
 //! RAF is NOT a TIFF container. Fixed big-endian pointer table: magic `"FUJIFILMCCD-RAW "` (16 bytes), embedded JPEG
 //! offset/length at 84/88, CFA header offset/length at 92/96. The embedded JPEG carries its own EXIF (orientation); the CFA

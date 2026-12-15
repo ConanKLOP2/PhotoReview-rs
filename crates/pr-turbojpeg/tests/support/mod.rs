@@ -1,9 +1,5 @@
-//! Shared helpers for the W5-14b decoder tests (`contracts/W5-14b.md`, "Native tests" and "Golden package").
-//!
-//! Contents: hex and xorshift, a test-local SHA-256 (the workspace has no digest crate),
-//! `ProgressiveGray` (port of the C# helper of `TurboJpegHardeningTests.cs`), the byte transforms of the golden package
-//! (`source.transforms`, applied in order), fakes for the seams (memory, codec, fine scaler, decompressor factory), and
-//! the native decoder builder that loads `native/x64/turbojpeg.dll` by absolute path.
+//! Shared helpers for the decoder tests: hex and xorshift, a test-local SHA-256, `ProgressiveGray` (port of the C# helper of
+//! `TurboJpegHardeningTests.cs`), the golden byte transforms, fakes for the seams, and the native decoder builder.
 //!
 //! Each test binary includes this module with `mod support;` and uses a different subset, hence the allow below.
 #![allow(dead_code, unused_imports)]

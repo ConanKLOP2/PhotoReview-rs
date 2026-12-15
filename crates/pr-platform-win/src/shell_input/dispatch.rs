@@ -1,13 +1,12 @@
-//! Port of `PhotoReview.Shell.Win32/Input/ShellInput.cs` (420 lines, baseline `d92d6aae`): `IShellInputHost` and `ShellInput`. Unit W8-14b.
-//! Contract: `contracts/W8-14b.md`.
+//! Port of `PhotoReview.Shell.Win32/Input/ShellInput.cs` (420 lines, baseline `d92d6aae`): `IShellInputHost` and `ShellInput`.
 //!
 //! `ShellInput` owns the pointer controller, the shortcut router, the click counter and the operation counter, registers the keyboard, pointer
 //! and wheel handlers (14a) on the window, and holds the decision order of `MainWindow.Window_KeyDown` (arrow pan, Esc, button Space/Enter, router,
 //! command) and the mouse-region rules. The pure controllers are in `pr_app::input` (`PointerInputController`, `ShortcutRouter`) and are driven here
-//! through `PointerContext` (D-W8-1, D-W8-2): no `await`; a render-pass wait is a `PointerStep::AwaitRender` that this unit posts through the
+//! through `PointerContext`: no `await`; a render-pass wait is a `PointerStep::AwaitRender` that this unit posts through the
 //! `UiDispatcher` at Render priority.
 //!
-//! Rust shape (D-W8B4I-1): `ShellInput` is a handle over an `Rc` core; the three handlers hold the core through the port traits of `handlers`.
+//! Rust shape: `ShellInput` is a handle over an `Rc` core; the three handlers hold the core through the port traits of `handlers`.
 //! The core's mutable state is in `RefCell`s that are borrowed only while a pure controller call runs; commands the controller asks for
 //! (`next`, `previous`, `apply_fit`) and commands the router resolves are recorded and performed AFTER the borrows are released, because the host
 //! can re-enter the handler chain (`SendMessage`, `WM_CAPTURECHANGED` from `ReleaseCapture`).
@@ -68,14 +67,14 @@ pub type FrameRouter = Rc<dyn Fn(Option<i64>)>;
 
 /// `IImageSurface` plus `IFitSurface` of one object (C# `ViewportImageSurface`), plus the frame router the pure pointer controller cannot use itself:
 /// it hooks a no-op render handler (`ImageSurface::hook_render_frame`), so the shell routes the frames to
-/// `PointerInputController::on_kinetic_frame` (D-W8B4I-5).
+/// `PointerInputController::on_kinetic_frame`.
 pub trait InputSurface: ImageSurface + FitSurface {
     /// Installs (or clears) the router; the surface calls it once per frame of the viewport's frame clock while at least one hook is registered.
     fn set_frame_router(&mut self, router: Option<FrameRouter>);
 }
 
 /// C# `IShellInputHost`: what `ShellInput` needs from the main window besides the viewport. `&self` everywhere: the host is re-entered (a command can
-/// close the window, which sends messages back into the handler chain). Commands run synchronously on the UI thread (D-W8-2); the C# `Task` results
+/// close the window, which sends messages back into the handler chain). Commands run synchronously on the UI thread; the C# `Task` results
 /// are gone.
 pub trait ShellInputHost {
     /// C# `HasImages`.
@@ -84,7 +83,7 @@ pub trait ShellInputHost {
     fn is_fullscreen(&self) -> bool;
     /// C# `IsCompareVisible`.
     fn is_compare_visible(&self) -> bool;
-    /// Rust-only (P-493): the room below the compare panel on screen (`compare::layout::reserve_below`).
+    /// Rust-only: the room below the compare panel on screen (`compare::layout::reserve_below`).
     fn compare_bottom_margin(&self) -> f64 {
         compare_layout::PANEL_BOTTOM_MARGIN
     }
@@ -111,7 +110,7 @@ pub trait ShellInputHost {
     /// detail loader starts the full-resolution decode from it. Default: nothing (hosts that have no presenter).
     fn on_viewer_zoom_mode_changed(&self) {}
     /// C# `ShellMainWindow.TrySelectCompareAt` -> `Compare.SelectLeft()` / `SelectRight()` (the WPF `CompareLeft_Click` / `CompareRight_Click`): a left press on a compare cell
-    /// selects it (`left` = the left cell). The Win32 baseline never wired the press to it (WP-22 left it open), so the status line "click to select" did nothing (exe walkthrough 3).
+    /// selects it (`left` = the left cell). The Win32 baseline never wired the press to it , so the status line "click to select" did nothing.
     /// Default: nothing (hosts without a compare view).
     fn select_compare_side(&self, _left: bool) {}
 }
@@ -120,7 +119,7 @@ pub trait ShellInputHost {
 pub struct ShellInputDeps {
     /// C# `window`.
     pub window: Rc<dyn ShellWindowApi>,
-    /// C# `viewport` wrapped as `ViewportImageSurface` (W8-14c), shared with the main window's own use (Fit, refresh).
+    /// C# `viewport` wrapped as `ViewportImageSurface`, shared with the main window's own use (Fit, refresh).
     pub surface: Rc<RefCell<dyn InputSurface>>,
     /// C# `viewer`.
     pub viewer: ViewerHandle,
@@ -129,7 +128,7 @@ pub struct ShellInputDeps {
     /// C# `host`.
     pub host: Rc<dyn ShellInputHost>,
     /// The UI dispatcher: `Render` priority for the continuation of a zoom or Fit pass, `Normal` for the rest. The actions are `Send`, so they carry
-    /// the id of this `ShellInput` and a plain-data continuation and find the `!Send` core again through a UI-thread registry (D-W8B4I-3, the technique
+    /// the id of this `ShellInput` and a plain-data continuation and find the `!Send` core again through a UI-thread registry (the technique
     /// of `host::main_window::core::with_window`).
     pub dispatcher: Arc<dyn UiDispatcher>,
     /// C# `environment` (default: the real Win32 reads).
@@ -164,7 +163,7 @@ struct InputCore {
     id: u64,
     deps: ShellInputDeps,
     state: RefCell<InputState>,
-    /// The settings object the router was last built from (D-W8B4I-7: a different `Arc` at a key press rebuilds the table).
+    /// The settings object the router was last built from (a different `Arc` at a key press rebuilds the table).
     router_settings: RefCell<Arc<AppSettings>>,
     /// C# `OverlayHitTest`.
     overlay_hit_test: RefCell<Option<PointTest>>,
@@ -177,7 +176,7 @@ struct InputCore {
     next_activity_id: Cell<EventHandlerId>,
     /// C# `LastPointerPosition`.
     last_pointer_position: Cell<Option<PointD>>,
-    /// A pure pointer call is running: a nested `WM_CAPTURECHANGED` (from our own `ReleaseCapture`) is remembered instead of re-entering (D-W8B4I-4).
+    /// A pure pointer call is running: a nested `WM_CAPTURECHANGED` (from our own `ReleaseCapture`) is remembered instead of re-entering.
     in_pointer_call: Cell<bool>,
     capture_lost_while_busy: Cell<bool>,
     /// The `Deactivated` subscription, removed by `dispose`.
@@ -198,7 +197,7 @@ impl fmt::Debug for ShellInput {
     }
 }
 
-/// A process-wide counter of input ids; the id travels in the `Send` continuation actions (D-W8B4I-3).
+/// A process-wide counter of input ids; the id travels in the `Send` continuation actions.
 static NEXT_INPUT_ID: AtomicU64 = AtomicU64::new(1);
 
 thread_local! {
@@ -214,7 +213,7 @@ fn with_input<R>(id: u64, f: impl FnOnce(&InputCore) -> R) -> Option<R> {
     Some(f(&core))
 }
 
-/// P-431 test seam (read only, no behaviour change): how many inputs the calling thread's registry still holds. A stale entry is a dead `Weak` under an id
+/// Test seam (read only, no behaviour change): how many inputs the calling thread's registry still holds. A stale entry is a dead `Weak` under an id
 /// that is never issued again, so without this the removal done by `dispose` and by `Drop` of the core has no other observable effect.
 #[doc(hidden)]
 pub fn registered_input_count() -> usize {
@@ -238,7 +237,7 @@ enum PointerEffect {
     ApplyFit,
 }
 
-/// C# `PointerCommands`: `has_images` is the one query allowed inside a call; the rest only records (D-W8-2 "posts the request").
+/// C# `PointerCommands`: `has_images` is the one query allowed inside a call; the rest only records.
 struct ShellPointerCommands<'a> {
     host: &'a dyn ShellInputHost,
     effects: Vec<PointerEffect>,
@@ -368,7 +367,7 @@ impl OperationVersion for VersionAdapter<'_> {
     }
 }
 
-/// The handle the window's message handlers hold: a `Weak` of the core, so the window never keeps the input alive (trap T8). A dead core answers
+/// The handle the window's message handlers hold: a `Weak` of the core, so the window never keeps the input alive. A dead core answers
 /// "not handled" and does nothing.
 struct WeakPorts(Weak<InputCore>);
 
@@ -464,7 +463,7 @@ impl ShellInput {
         });
         INPUTS.with(|inputs| inputs.borrow_mut().insert(id, Rc::downgrade(&core)));
 
-        // The frame router (D-W8B4I-5): a Weak, so the surface never keeps the input alive.
+        // The frame router: a Weak, so the surface never keeps the input alive.
         let weak = Rc::downgrade(&core);
         let router: FrameRouter = Rc::new(move |ticks| {
             if let Some(core) = weak.upgrade() {
@@ -547,7 +546,7 @@ impl ShellInput {
         core.post_pointer_step(step);
     }
 
-    /// C# `Pointer.OnWindowPreviewMouseDown()` (D-W8B4X-8): the window-level press tunnel without a mouse message, called by the main window's scroll-bar press hook
+    /// C# `Pointer.OnWindowPreviewMouseDown()`: the window-level press tunnel without a mouse message, called by the main window's scroll-bar press hook
     /// (`MainWindowFeature::on_scroll_bar_press`, 14c's `InputFeature`). Runs `pointer.on_window_preview_mouse_down(surface)` (stops a kinetic glide and cancels a
     /// pending fit), under the same borrow discipline as `handle_pointer_down`.
     pub fn pointer_press_tunnel(&self) {
@@ -610,7 +609,7 @@ impl ShellInput {
         self.core.stop_kinetic_impl()
     }
 
-    /// C# `OverlayHitTest` setter (WP-23 hook): true when the DIP point is over an overlay element that takes the mouse.
+    /// C# `OverlayHitTest` setter: true when the DIP point is over an overlay element that takes the mouse.
     pub fn set_overlay_hit_test(&self, test: Option<PointTest>) {
         *self.core.overlay_hit_test.borrow_mut() = test;
     }
@@ -723,7 +722,7 @@ impl InputCore {
         }
     }
 
-    /// Runs one controller call with scoped state/surface borrows and per-operation viewer access (D-W8B4I-1). In this order: settings read, `f`, state/surface borrows released, a
+    /// Runs one controller call with scoped state/surface borrows and per-operation viewer access. In this order: settings read, `f`, state/surface borrows released, a
     /// `WM_CAPTURECHANGED` remembered during the call replayed, then the recorded effects (`next`, `previous`, `apply_fit`), then the viewer update
     /// (`zoom_mode_changed` stops the glide, C# `OnZoomModeChanged`). The caller posts the returned `PointerStep`, if any.
     fn run_pointer<R>(&self, f: impl FnOnce(&mut PointerInputController, &mut PointerContext<'_>) -> R) -> R {
@@ -783,8 +782,8 @@ impl InputCore {
         result
     }
 
-    /// A `WM_CAPTURECHANGED` that arrived while a pure call was running (from our own `ReleaseCapture`) is replayed ONCE after the borrows are gone
-    /// (D-W8B4I-4): the outer call already cancelled the pan, so this second `cancel_pan` is idempotent. It is not replayed again if that call
+    /// A `WM_CAPTURECHANGED` that arrived while a pure call was running (from our own `ReleaseCapture`) is replayed ONCE after the borrows are gone:
+    /// the outer call already cancelled the pan, so this second `cancel_pan` is idempotent. It is not replayed again if that call
     /// provokes another message (`release_mouse_capture` only releases a capture it holds).
     fn replay_capture_lost(&self) {
         if self.capture_lost_while_busy.replace(false) {
@@ -969,7 +968,7 @@ impl InputCore {
         true
     }
 
-    /// D-W8B4I-7: the settings object changed since the router was built: rebuild lazily at the next key.
+    /// the settings object changed since the router was built: rebuild lazily at the next key.
     fn rebuild_router_if_settings_changed(&self) {
         let current = (self.deps.settings)();
         let mut last = self.router_settings.borrow_mut();
@@ -988,7 +987,7 @@ impl InputCore {
         let time = (environment.message_time)();
         let (slop_width, slop_height) = (environment.double_click_size_pixels)(dpi_of(self.deps.window.dpi_scale()));
         let double_click_time = (environment.double_click_time_ms)();
-        // Registered before the routing, so a rejected press still counts toward a later double click (trap T3).
+        // Registered before the routing, so a rejected press still counts toward a later double click.
         let click_count = self.state.borrow_mut().clicks.register(
             button,
             pixel_x,
@@ -1074,7 +1073,7 @@ impl InputCore {
         }
     }
 
-    /// C# `HandleCaptureLost`: `Pointer.on_lost_capture`, or remembered when a pointer call is running (D-W8B4I-4).
+    /// C# `HandleCaptureLost`: `Pointer.on_lost_capture`, or remembered when a pointer call is running.
     fn handle_capture_lost_impl(&self) {
         // `try_borrow_mut` so a missed flag can never panic: a state that is borrowed is by definition inside a call.
         if self.in_pointer_call.get() || self.state.try_borrow_mut().is_err() {
@@ -1146,7 +1145,7 @@ impl InputCore {
         self.post_pointer_step(step);
     }
 
-    /// The host-point twin conversion (`host::contracts::PointD` to `pr_app` `PointD`) until the layering follow-up removes the twin (D-W8B3H-1).
+    /// The host-point twin conversion (`host::contracts::PointD` to `pr_app` `PointD`) until the layering follow-up removes the twin.
     fn from_host_point(point: HostPointD) -> PointD {
         PointD { x: point.x, y: point.y }
     }

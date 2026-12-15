@@ -1,4 +1,4 @@
-//! Desktop checks for W8-18p. Further C# native scenarios remain open in PARITY.md.
+//! Desktop checks for the zoom prompt and diagnostics dialogs. Further C# native scenarios remain open in PARITY.md.
 
 #[path = "common/dialogs_dialog_fixture.rs"]
 mod fixture;

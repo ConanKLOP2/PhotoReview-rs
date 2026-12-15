@@ -11,7 +11,7 @@
 //! - `PropertyRunner.Check` has no Rust twin: [`Rng`] is a deterministic xorshift64 (no `rand` crate), the iteration
 //!   counts are kept (8000 and 3000).
 //! - The golden `file` case `file-directory-is-not-a-source` and `file-unicode-name` run over the real file system only
-//!   (the native twin); the fake twin skips them, as the contract requires.
+//!   (the native twin); the fake twin skips them.
 
 use std::collections::HashMap;
 use std::fs::OpenOptions;
@@ -159,7 +159,7 @@ fn cache_key_original_ignores_box() {
     assert!(ImageCacheKey::create_original(&preview) == original);
 }
 
-/// Deterministic xorshift64 (no `rand` crate; the rule of W2-05). Stands in for C# `PropertyRunner`.
+/// Deterministic xorshift64 (no `rand` crate). Stands in for C# `PropertyRunner`.
 struct Rng(u64);
 
 impl Rng {

@@ -1,7 +1,7 @@
 use pr_platform_win::dialogs::settings::builder::inputs::SettingsPageBuilder;
 use serde_json::{Value, json};
 
-/// Runs the builder operation vocabulary used by the W8-19c oracle.
+/// Runs the builder operation vocabulary used by the oracle.
 pub fn run_ops(builder: &mut SettingsPageBuilder, ops: &[Value]) -> Vec<Value> {
     let mut output = Vec::new();
     for op in ops {

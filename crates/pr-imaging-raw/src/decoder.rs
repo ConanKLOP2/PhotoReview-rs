@@ -1,20 +1,15 @@
-//! Port of `PhotoReview.Imaging.Raw/RawDecoder.cs` (C# baseline d92d6aae), W5-12b1 half: construction, the
+//! Port of `PhotoReview.Imaging.Raw/RawDecoder.cs` (C# baseline d92d6aae): construction, the
 //! container-info cache keyed by file identity (TOCTOU checks), `read_info`, the `decode` composition (EXIF summary,
 //! preview selection, sensor size, downscaled flag, source-bytes accounting, the `RawDecodedImage` wrapper) and the
 //! single-preview read (`decode_preview` / `read_preview_range`, never a whole-file read).
 //!
 //! The fallback chain (next-best preview, ORF thumbnail fallback, no-preview path, full-decode last resort, failure
-//! classification) is W5-12b2 and lives in the child module `fallback` (`decoder/fallback.rs`), which sees the private
+//! classification) lives in the child module `fallback` (`decoder/fallback.rs`), which sees the private
 //! fields of [`RawDecoder`] because it is a descendant module.
 //!
-//! RAW-21/22 steps (C# class summary):
-//! 1. read the RAW container header through a `RawContainerReader` over a `SourceRawHeaderSource` (bounded reads);
-//! 2. select the JPEG preview with `PreviewSelector`;
-//! 3. read ONLY that preview's byte range (through the `SourceReader`, optionally the `SourceBytesCache` range cache);
-//! 4. decode it with the inner decoder, passing the container orientation as `source_orientation`;
-//! 5. wrap the result with the sensor size, the container EXIF and the inner decoder's backend.
-//!
-//! Localized sentences are injected ([`RawDecoderTexts`], D41: no `pr-l10n` dependency). No `unsafe`, no Windows-only API.
+//! Steps: read the container header (bounded), select the JPEG preview with `PreviewSelector`, read ONLY that preview's byte
+//! range, decode it with the inner decoder (container orientation as `source_orientation`), wrap the result.
+//! Localized sentences are injected ([`RawDecoderTexts`]: no `pr-l10n` dependency). No `unsafe`, no Windows-only API.
 
 mod fallback;
 
@@ -51,8 +46,8 @@ pub const UNSUPPORTED_FORMAT_PREFIX: &str = "Unsupported RAW format: ";
 
 /// The four UI sentences of the decoder (C# `Tr.ImageErrorRawCorrupt`, `Tr.ImageErrorRawUnsupported`,
 /// `Tr.ImageErrorRawNoPreview`, `Tr.ErrIoFileChangedWhileReading(path)`; catalog keys `image.error.rawCorrupt`,
-/// `image.error.rawUnsupported`, `image.error.rawNoPreview`, `err.io.fileChangedWhileReading`). Injected (D41/P-24, the
-/// D13 pattern): the decoder stores `Arc<dyn RawDecoderTexts>` (plus the path) in each error's [`UserText`] closure, so a
+/// `image.error.rawUnsupported`, `image.error.rawNoPreview`, `err.io.fileChangedWhileReading`). Injected (the
+/// pattern): the decoder stores `Arc<dyn RawDecoderTexts>` (plus the path) in each error's [`UserText`] closure, so a
 /// language switch applies at display time.
 pub trait RawDecoderTexts: Send + Sync {
     /// `image.error.rawCorrupt`: "Corrupt or invalid RAW file."
@@ -89,12 +84,12 @@ impl RawDecoderTexts for EnglishRawDecoderTexts {
 }
 
 /// The optional constructor arguments of C# `RawDecoder(innerDecoder, sourceReader = null, registry = null,
-/// sourceBytesCache = null, previewFallback = null, noPreviewDecoder = null)`, plus the injected texts (D41).
+/// sourceBytesCache = null, previewFallback = null, noPreviewDecoder = null)`, plus the injected texts.
 /// `Default` = every C# default: `PhysicalSourceReader`, `new RawContainerReaderRegistry()`, no cache, no fallbacks,
 /// [`EnglishRawDecoderTexts`].
 #[derive(Default)]
 pub struct RawDecoderOptions {
-    /// `sourceReader ?? PhysicalSourceReader.Instance`: every header and preview open goes through it (INV-8).
+    /// `sourceReader ?? PhysicalSourceReader.Instance`: every header and preview open goes through it.
     pub source_reader: Option<Arc<dyn SourceReader>>,
     /// `registry ?? new RawContainerReaderRegistry()`.
     pub registry: Option<Arc<RawContainerReaderRegistry>>,
@@ -155,8 +150,8 @@ struct ContainerLookup {
     key: RawInfoKey,
 }
 
-/// The `out` parameters of C# `DecodePreviewWithFallbacks` / `DecodeWithoutPreview`, as one value (W5-12b2 produces it,
-/// W5-12b1's `decode` consumes it). The byte counters are already in their FINAL places: when the no-preview path ends in
+/// The `out` parameters of C# `DecodePreviewWithFallbacks` / `DecodeWithoutPreview`, as one value (the fallback module produces it,
+/// `decode` consumes it). The byte counters are already in their FINAL places: when the no-preview path ends in
 /// the full decode, the whole-file length is in `full_decode_bytes_read` and `fallback_thumbnail_bytes_read` is 0 (C#
 /// does that move in `Decode`; here `decode_without_preview` returns it moved).
 struct PreviewOutcome {
@@ -279,7 +274,7 @@ impl RawDecoder {
     }
 
     /// The full C# constructor. The cache is built with [`CONTAINER_INFO_CACHE_CAPACITY`] and a size of 1 per entry
-    /// (`BoundedLruCache::new` cannot fail for a positive constant; see the contract for the allowed `expect`).
+    /// (`BoundedLruCache::new` cannot fail for a positive constant).
     pub fn with_options(inner_decoder: Arc<dyn ImageDecoder>, options: RawDecoderOptions) -> Self {
         let source_reader = options
             .source_reader
@@ -333,9 +328,9 @@ impl RawDecoder {
         Ok(ImageInfo::with_orientation(width, height, info.orientation))
     }
 
-    /// C# `Decode` (see the contract, "Decode composition"): EXIF (cached once complete), preview selection, the
-    /// no-preview branch (`decode_without_preview`, W5-12b2) or the preview chain (`decode_preview_with_fallbacks`,
-    /// W5-12b2), then the sensor size / downscaled / byte-count rules and the [`RawDecodedImage`] wrapper.
+    /// C# `Decode`: EXIF (cached once complete), preview selection, the
+    /// no-preview branch (`decode_without_preview`) or the preview chain (`decode_preview_with_fallbacks`,
+    /// then the sensor size / downscaled / byte-count rules and the [`RawDecodedImage`] wrapper.
     fn decode_impl(&self, request: &DecodeRequest) -> Result<Arc<dyn DecodedImageView>, DecodeError> {
         let mut lookup = self.get_container_info(request.path.to_string_lossy().as_ref(), request.priority)?;
         let mut info = lookup.cached.info.clone();
@@ -422,7 +417,7 @@ impl RawDecoder {
         Ok(image)
     }
 
-    /// C# `GetContainerInfo` (TOCTOU rules in the contract): stat BEFORE the open, open the header source (open errors
+    /// C# `GetContainerInfo` (TOCTOU): stat BEFORE the open, open the header source (open errors
     /// propagate as they are), compare lengths, build the key, cache hit (re-stat) or probe + `find_reader` + `read` +
     /// re-stat + `set`. A header-source I/O failure (`RawHeaderError::InvalidData { io: Some(_) }`) surfaces as that
     /// I/O error (`DecodeError::from(io)`); a reader's malformed-container error is `InvalidData` localized `raw_corrupt`.
@@ -521,7 +516,7 @@ impl RawDecoder {
     /// reading), the range cache or [`Self::read_preview_range`], the Adobe RGB ICC injection, then the inner decode with
     /// `bytes = preview`, the request's box/orientation flag/priority and `source_orientation = info.orientation`.
     /// Every `InvalidData` raised before the inner decode that is not localized yet gets `raw_corrupt`. Returns the image
-    /// and the bytes read from the SOURCE (0 for a range-cache hit). Called by the W5-12b2 chain.
+    /// and the bytes read from the SOURCE (0 for a range-cache hit). Called by the fallback chain.
     fn decode_preview(
         &self,
         request: &DecodeRequest,
@@ -604,7 +599,7 @@ impl RawDecoder {
     /// `count < 0 || offset < 0 || offset > length - count` => `Io(UnexpectedEof)` "Embedded preview range is outside
     /// {path}" (checked BEFORE allocating and BEFORE seeking to `offset`: a negative offset must give this error, not a
     /// seek `InvalidInput`); then seek to `offset` and read until full or a 0-byte read; short => `Io(UnexpectedEof)`
-    /// "Truncated embedded preview in {path}". The stream is dropped before returning (INV-8: closed early).
+    /// "Truncated embedded preview in {path}". The stream is dropped before returning (closed early).
     fn read_preview_range(
         &self,
         path: &str,
@@ -722,7 +717,7 @@ impl ImageDecoder for RawDecoder {
 
 /// `new FileInfo(path)`: `Some((length, last_write_utc_ticks))` when a FILE exists at `path` (relative paths resolve
 /// against the current directory like .NET), `None` for a missing path, a directory or a virtual/test path. Uses
-/// `pr_core::io::physical::PhysicalFileSystem::get_file_stat` (the same stat W4-10a uses); `length` saturates at `i64::MAX`.
+/// `pr_core::io::physical::PhysicalFileSystem::get_file_stat`; `length` saturates at `i64::MAX`.
 fn stat_file(path: &str) -> Option<(i64, i64)> {
     use pr_core::abstractions::FileSystem;
     let stat = pr_core::io::physical::PhysicalFileSystem.get_file_stat(std::path::Path::new(path))?;
@@ -905,7 +900,7 @@ mod tests {
 
     #[test]
     fn decode_preview_identity_change_detects_length_or_mtime_independently() {
-        // Rust-only mutation killer for C# RawDecoder.DecodePreview's file length OR last-write-time check.
+        // Guards C# RawDecoder.DecodePreview's file length OR last-write-time check.
         let key = RawInfoKey {
             path: r"C:\photos\sample.dng".to_owned(),
             length: 128,
@@ -958,7 +953,7 @@ mod tests {
 
     #[test]
     fn read_preview_range_opens_source_with_one_mib_buffer() {
-        // Rust-only contract guard for C# RawDecoder.ReadPreviewRange's default source buffer size.
+        // Rust-only guard for C# RawDecoder.ReadPreviewRange's default source buffer size.
         let (decoder, reader) = decoder_with_memory_reader(b"preview", ReadFault::None);
         let bytes = decoder
             .read_preview_range("memory.dng", 0, 7, 7, SourceReadPriority::Viewer)

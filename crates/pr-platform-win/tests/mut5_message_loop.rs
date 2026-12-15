@@ -1,9 +1,6 @@
-//! MUT5 (2026-11-06): bounded killers for `host/message_loop.rs` (`MessageLoop` over fakes). P3 left 31 mutants of this file NOT RUN and caught the
-//! two `add_frame_clock` mutants (240, 241) only by a runaway 25 GB allocation ABORT of `host_message_loop`.
-//!
-//! Every fake here counts its calls against one shared budget ([`BUDGET`]): a mutated loop that no longer ends (or no longer blocks) runs into
-//! `budget exceeded` after a few hundred passes, which is an ordinary assertion failure with a tiny log, never an unbounded allocation or a timeout.
-//! The expected values are hand-written from `MessageLoop.cs` (baseline `d92d6aae`) and the pass order documented in `message_loop.rs`.
+//! Bounded tests for `host/message_loop.rs` (`MessageLoop` over fakes). Every fake counts its calls against one shared budget ([`BUDGET`]): a mutated loop that no longer ends
+//! runs into `budget exceeded` after a few hundred passes, an ordinary assertion failure instead of an unbounded allocation or a timeout.
+//! Expected values are hand-written from `MessageLoop.cs` and the pass order documented in `message_loop.rs`.
 #![cfg(windows)]
 
 use std::cell::{Cell, RefCell};
@@ -295,9 +292,9 @@ fn quit_on_wait(rig: &Rig, code: usize, outcome: WaitOutcome) {
     }));
 }
 
-// ---- add_frame_clock (message_loop.rs 240, 241; same_clock 478) ----
+// ---- add_frame_clock ----
 
-// Killer of 240 (`add_frame_clock -> ()`) and 241 (`delete !`): with no clock registered a signaled failing clock is never polled, the idle loop
+// with no clock registered a signaled failing clock is never polled, the idle loop
 // blocks once, the hook posts WM_QUIT and `run` returns `Ok(9)` instead of the clock's error. The assertion fails; the budget bounds the loop.
 #[test]
 fn a_registered_failing_clock_ends_run_with_its_error_and_an_unregistered_one_cannot() {
@@ -324,7 +321,7 @@ fn a_registered_failing_clock_ends_run_with_its_error_and_an_unregistered_one_ca
     );
 }
 
-// Killer of same_clock 478 (`-> true`, `-> false`): identity decides who is registered.
+// identity decides who is registered.
 #[test]
 fn clocks_are_registered_once_per_identity() {
     let rig = rig();
@@ -344,9 +341,9 @@ fn clocks_are_registered_once_per_identity() {
     );
 }
 
-// ---- run_nested (327, 328) ----
+// ---- run_nested ----
 
-// Killer of 327 (`-> Ok(true)`, `-> Ok(false)`) and 328 (`delete !` of `while !is_done()`): the body runs while `is_done` is false.
+// the body runs while `is_done` is false.
 #[test]
 fn run_nested_pumps_until_is_done_and_returns_true() {
     let rig = rig();
@@ -367,7 +364,7 @@ fn run_nested_pumps_until_is_done_and_returns_true() {
     assert!(rig.os.quits.borrow().is_empty());
 }
 
-// Killer of 328: an already-done nested loop runs no pass at all (`while is_done()` would enter the body once).
+// an already-done nested loop runs no pass at all (`while is_done()` would enter the body once).
 #[test]
 fn run_nested_with_is_done_already_true_runs_no_pass() {
     let rig = rig();
@@ -381,7 +378,7 @@ fn run_nested_with_is_done_already_true_runs_no_pass() {
     assert_eq!(rig.os.queue.borrow().len(), 1, "nothing was taken from the queue");
 }
 
-// Killer of 327 `-> Ok(true)`: WM_QUIT ends a nested loop with Ok(false) and is posted again for the outer loop.
+// WM_QUIT ends a nested loop with Ok(false) and is posted again for the outer loop.
 #[test]
 fn run_nested_meets_wm_quit_returns_false_and_reposts_it() {
     let rig = rig();
@@ -401,9 +398,9 @@ fn run_nested_meets_wm_quit_returns_false_and_reposts_it() {
     assert_eq!(*rig.os.dispatched.borrow(), vec![1]);
 }
 
-// ---- after_pump (349, 353, 358) ----
+// ---- after_pump ----
 
-// Killer of 349 (`after_pump -> Ok(())`) and 353 (`delete !` of `!is_message_pending()` before the Background item): with an empty queue the
+// with an empty queue the
 // Background item runs; its hook posts WM_QUIT.
 #[test]
 fn background_item_runs_when_the_queue_is_empty() {
@@ -418,7 +415,7 @@ fn background_item_runs_when_the_queue_is_empty() {
     assert_eq!(rig.message_loop.wait_count(), 0);
 }
 
-// Killer of 353: with a message still pending after a full pump (33 queued, 32 per pass) the Background item waits for the pump to empty the queue.
+// with a message still pending after a full pump (33 queued, 32 per pass) the Background item waits for the pump to empty the queue.
 #[test]
 fn background_item_waits_for_the_pending_message() {
     let rig = rig();
@@ -436,7 +433,7 @@ fn background_item_waits_for_the_pending_message() {
     assert_eq!(log.iter().filter(|entry| *entry == "bg").count(), 1);
 }
 
-// Killer of 358 (`delete !` of `!is_message_pending()` before the wait): a pending message skips the wait, an empty queue blocks exactly once.
+// a pending message skips the wait, an empty queue blocks exactly once.
 #[test]
 fn wait_is_skipped_with_a_pending_message_and_taken_with_an_empty_queue() {
     let rig = rig();
@@ -458,9 +455,9 @@ fn rig_with_quit_on_wait() -> Rig {
     rig
 }
 
-// ---- pump_messages (368, 370, 373, 383, 397) ----
+// ---- pump_messages ----
 
-// Killer of 368 (`-> None`, `Some(0)`, `Some(1)`, `Some(-1)`), 370 (`delete !` of `!peek_message`) and 373 (`== -> !=` of WM_QUIT): messages are
+// messages are
 // dispatched in order, then WM_QUIT's wParam (5, none of 0, 1, -1) is the exit code.
 #[test]
 fn pump_dispatches_in_order_and_returns_the_quit_code() {
@@ -476,7 +473,7 @@ fn pump_dispatches_in_order_and_returns_the_quit_code() {
     assert_eq!(entries(&rig.log), strs(&["dispatch:1", "dispatch:2"]));
 }
 
-// Killer of 383 (`delete !` of `!self.filtered(..)`) and 397 (`filtered -> true`, `-> false`): with no filter every message is dispatched.
+// with no filter every message is dispatched.
 #[test]
 fn without_filters_every_message_is_dispatched() {
     let rig = rig();
@@ -489,7 +486,7 @@ fn without_filters_every_message_is_dispatched() {
     assert_eq!(rig.message_loop.message_filter_count(), 0);
 }
 
-// Killer of 383 and 397: a filter that handles one message keeps exactly that one from the window procedure.
+// a filter that handles one message keeps exactly that one from the window procedure.
 #[test]
 fn a_filter_that_handles_a_message_stops_its_dispatch() {
     let rig = rig();
@@ -508,9 +505,9 @@ fn a_filter_that_handles_a_message_stops_its_dispatch() {
     assert_eq!(*filter.seen.borrow(), vec![1, 2, 3]);
 }
 
-// ---- poll_clocks (426, 428, 432, 434) ----
+// ---- poll_clocks ----
 
-// Killer of 426 (`poll_clocks -> Ok(())`): a signaled armed clock gets `on_signaled` (and not `on_deadline`) before the pump.
+// a signaled armed clock gets `on_signaled` (and not `on_deadline`) before the pump.
 #[test]
 fn a_signaled_clock_raises_its_frame_and_not_its_deadline() {
     let rig = rig();
@@ -524,7 +521,7 @@ fn a_signaled_clock_raises_its_frame_and_not_its_deadline() {
     assert_eq!(entries(&rig.log), strs(&["poll:5", "clock:A:signaled"]));
 }
 
-// Killer of 428 (`delete !` of `!clock.is_armed()`): an unarmed clock is not touched at all; the armed one is.
+// an unarmed clock is not touched at all; the armed one is.
 #[test]
 fn an_unarmed_clock_is_skipped_and_an_armed_one_is_polled() {
     let rig = rig();
@@ -541,7 +538,7 @@ fn an_unarmed_clock_is_skipped_and_an_armed_one_is_polled() {
     assert_eq!(entries(&rig.log), strs(&["poll:5"]));
 }
 
-// Killer of 432:23 (`!= -> ==`) and 434 (`<= -> >`): handle 0 means "no handle": it is never polled, and a deadline of 0 ticks raises `on_deadline`.
+// handle 0 means "no handle": it is never polled, and a deadline of 0 ticks raises `on_deadline`.
 #[test]
 fn a_clock_without_handle_is_never_polled_and_a_passed_deadline_raises_the_deadline() {
     let rig = rig();
@@ -554,7 +551,7 @@ fn a_clock_without_handle_is_never_polled_and_a_passed_deadline_raises_the_deadl
     assert_eq!(entries(&rig.log), strs(&["clock:Z:deadline"]));
 }
 
-// Killer of 432:28 (`&& -> ||`) and 434: a handle that is not signaled and a deadline in the future raises nothing; a negative deadline does.
+// a handle that is not signaled and a deadline in the future raises nothing; a negative deadline does.
 #[test]
 fn an_unsignaled_clock_with_a_future_deadline_raises_nothing() {
     let rig = rig();
@@ -569,9 +566,9 @@ fn an_unsignaled_clock_with_a_future_deadline_raises_nothing() {
     assert_eq!(entries(&rig.log), strs(&["poll:5", "poll:6", "clock:L:deadline"]));
 }
 
-// ---- wait (444, 449, 454) ----
+// ---- wait ----
 
-// Killer of 444 (`wait -> Ok(())`), 449 (`delete !` of `!clock.is_armed()`), 454:23 (`!= -> ==`) and 454:28 (`&& -> ||`): the wait gets the handles of the
+// the wait gets the handles of the
 // ARMED clocks with a handle, in order, and the nearest deadline of the armed clocks (2 s = 2000 ms), and `Handle(0)` signals its owner.
 #[test]
 fn wait_gets_the_handles_and_the_nearest_deadline_of_the_armed_clocks() {
@@ -596,7 +593,7 @@ fn wait_gets_the_handles_and_the_nearest_deadline_of_the_armed_clocks() {
     );
 }
 
-// Killer of 454:45 (`< -> ==`, `>`, `<=`) and of the owner mapping: with 70 armed clocks the list holds the first MAX_WAIT_HANDLES (63) handles,
+// with 70 armed clocks the list holds the first MAX_WAIT_HANDLES (63) handles,
 // and `Handle(62)` signals the 63rd clock.
 #[test]
 fn wait_takes_at_most_63_handles_in_registration_order() {

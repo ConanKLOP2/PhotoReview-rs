@@ -1,4 +1,4 @@
-//! P-490 (Rust-only, R0002): the first run imports the C# `config.json`, read-only, through the PRODUCTION start-up.
+//! Rust-only: the first run imports the C# `config.json`, read-only, through the PRODUCTION start-up.
 //!
 //! The process tests start the real exe with `LOCALAPPDATA` pointing into a `TempRoot`, so the "C#" folder and the Rust folder are
 //! both temporary; they run `--smoke` (no question, no lock). The shell tests run `ShellStartup::run` with temp paths and a temp C#

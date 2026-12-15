@@ -1,10 +1,6 @@
-//! Port of `PhotoReview.Platform.Windows/WindowsShellIntegration.cs` (77 lines, baseline `d92d6aae`): `ShellIntegration` over `HKEY_CURRENT_USER\Software\Classes`
-//! (W8-09b slice S2, `contracts/W8-09b.md`, decision D-W8B6-151; no earlier unit owned it: `pr_core::abstractions::shell_integration` holds only the trait and the pure
-//! `shell_menu_command` values).
-//!
-//! Writes only `Directory\shell\<VERB>` and `Directory\Background\shell\<VERB>` below the classes root, where `<VERB>` is `shell_menu_command::VERB_KEY_NAME` (`PhotoReviewRs`,
-//! R0002: never the C# app's `PhotoReview` key). The root is a constructor argument so tests use a PRIVATE key (`Software\PhotoReviewRsTests\<guid>\Classes`) instead of the
-//! user's real one. Per user, no administrator rights. UI thread or worker, no thread affinity.
+//! Port of `PhotoReview.Platform.Windows/WindowsShellIntegration.cs`: `ShellIntegration` over `HKEY_CURRENT_USER\Software\Classes`.
+//! Writes only `Directory\shell\<VERB>` and `Directory\Background\shell\<VERB>` below the classes root (`shell_menu_command::VERB_KEY_NAME`, never the C# app's `PhotoReview` key).
+//! The root is a constructor argument so tests use a PRIVATE key (`Software\PhotoReviewRsTests\<guid>\Classes`) instead of the user's real one.
 use std::fmt;
 use std::io;
 
@@ -316,7 +312,7 @@ mod tests {
         assert_eq!(decode_reg_sz(&[]), "");
     }
 
-    // new (ST-LOOP28, X-platform-adapters): the REG_EXPAND_SZ expansion .NET `GetValue` does.
+    // new: the REG_EXPAND_SZ expansion .NET `GetValue` does.
     #[test]
     fn expand_environment_strings_expands_set_variables_and_keeps_unset_ones() {
         let system_root = std::env::var("SystemRoot").expect("SystemRoot is always set on Windows");

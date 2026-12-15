@@ -1,10 +1,8 @@
-//! Port of `PhotoReview.Shell.Win32/ShellMainWindow.Viewing.cs` (336 lines, baseline `d92d6aae`): the glue between the main window, the view model and the
-//! presentation layer (`PresentationComposer`, `PresentationPrefetcher`, W8-16c/16d): image changes with crossfade, upgrade promotion, compare, prefetch,
-//! `GpuImageCache.Retain`, the GPU cache clear (INV-2) and `DrawPresentation`. Unit W8-13j. Contract: `contracts/W8-13j.md`.
+//! Port of `PhotoReview.Shell.Win32/ShellMainWindow.Viewing.cs`: the glue between the main window, the view model and the presentation layer (`PresentationComposer`, `PresentationPrefetcher`):
+//! image changes with crossfade, upgrade promotion, compare, prefetch, `GpuImageCache.Retain`, the GPU cache clear and `DrawPresentation`.
 //!
-//! What is NOT in C#: the hub calls the window's `ImageChanged` handler while the view model is borrowed (the sink replay runs inside a view-model call), so the
-//! handler only QUEUES the image (`MainWindowInner::on_hub_image_changed`) and `apply_changes` (13h) handles the queue after the borrow was released
-//! (`MainWindowInner::drain_pending_images`, D-W8B4M-7). `present` still draws the first image in the same UI turn (`render_now`), as C# does.
+//! Not in C#: the hub calls the window's `ImageChanged` handler while the view model is borrowed, so the handler only QUEUES the image and `apply_changes` handles the queue after the borrow
+//! was released (`MainWindowInner::drain_pending_images`). `present` still draws the first image in the same UI turn (`render_now`), as C# does.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, VecDeque};
@@ -44,7 +42,7 @@ use crate::shell_viewing::prefetcher::{
 /// current one (about 4 MP, 6 ms of synchronous upload); a smaller one replaces at once.
 pub const DEFER_UPLOAD_BYTES: i64 = 16 * 1024 * 1024;
 
-// D-W8B4X-2: the window uses the concrete `PresentationComposer` (16c) and `PresentationPrefetcher` (16d) types. Tests inject fakes through the owners' seams
+// the window uses the concrete `PresentationComposer` and `PresentationPrefetcher` types. Tests inject fakes through the owners' seams
 // (`PrefetchStatus` cache, `HostFrameClock`, `PrefetchCache`, `PrefetchHost`).
 
 /// C# `OnImageChanging`: the crossfade length for the settings, or `None` when the transition is off (`ImageTransition.None`). The setting is clamped to
@@ -104,7 +102,7 @@ impl std::fmt::Debug for MainWindowPrefetchHost {
 impl PrefetchHost for MainWindowPrefetchHost {
     fn path_at(&self, index: i32) -> Option<String> {
         let window = self.window.upgrade()?;
-        // A modal command may hold the view model (BACKLOG G1): no path then, the caller treats it as "not known".
+        // A modal command may hold the view model: no path then, the caller treats it as "not known".
         let view_model = window.view_model.try_borrow().ok()?;
         let catalog = view_model.catalog();
         // `ReviewCatalog::path_at` panics outside the range, so the range test comes first.
@@ -126,8 +124,7 @@ impl PrefetchHost for MainWindowPrefetchHost {
         drop(view_model);
         let dispatcher = window.dispatcher.clone();
         let id = window.id;
-        // T3: the job holds only `Send` data (the service, the request, the dispatcher, the window id). The shared named pool runs all lookups
-        // (G14 L3, R0003, P-74 C); a panic inside a job is caught, logged and counted by the pool.
+        // the job holds only `Send` data (the service, the request, the dispatcher, the window id). The shared named pool runs all lookups; a panic inside a job is caught, logged and counted by the pool.
         let work = lookup_work(
             request,
             move |path| {
@@ -190,7 +187,7 @@ pub struct PendingImage {
 pub struct ViewingState {
     /// C# `_composer`.
     pub(super) composer: RefCell<Option<Rc<PresentationComposer>>>,
-    /// Rust-only (P-493): the room below the compare panel of the last compare frame; the hit tests use what is on screen.
+    /// Rust-only: the room below the compare panel of the last compare frame; the hit tests use what is on screen.
     pub(super) compare_bottom: Cell<f64>,
     /// C# `_prefetcher`.
     pub(super) prefetcher: RefCell<Option<Rc<PresentationPrefetcher>>>,
@@ -240,7 +237,7 @@ impl Default for ViewingState {
 }
 
 impl MainWindowInner {
-    /// The composer, cloned out of its cell (T8: no cell borrow is held across a call into it).
+    /// The composer, cloned out of its cell (no cell borrow is held across a call into it).
     fn current_composer(&self) -> Option<Rc<PresentationComposer>> {
         self.viewing.composer.borrow().clone()
     }
@@ -271,7 +268,7 @@ impl MainWindowInner {
     }
 
     /// C# `InitializeViewing(frameClock)` (lines 46-59), called from the constructor before a surface exists: the pacer `Degraded` event logs
-    /// "Present(1) blocked the UI thread; the shell now presents without waiting for vblank (WP-21)." as a warning (the `FramePacer` of 16a has no event;
+    /// "Present(1) blocked the UI thread; the shell now presents without waiting for vblank (WP-21)." as a warning (the `FramePacer` has no event;
     /// `present` logs once when `observe_present` first returns `true`); subscribes `CacheCleared` on `vm.preview_service()` with a `Send` listener that posts
     /// `clear_gpu_cache` (default priority) through `post_to_window`. (`ImageChanging`, the compare and navigation `PropertyChanged` subscriptions are gone:
     /// they are steps of `apply_changes`.)
@@ -279,7 +276,7 @@ impl MainWindowInner {
         let service = Arc::clone(self.view_model.borrow().preview_service());
         let dispatcher = self.dispatcher.clone();
         let id = self.id;
-        // T3: the listener runs on whatever thread called `clear_cache`; it holds only `Send` data and posts to the UI thread.
+        // the listener runs on whatever thread called `clear_cache`; it holds only `Send` data and posts to the UI thread.
         let subscription = service.subscribe_cache_cleared(Arc::new(move || {
             post_to_window(&dispatcher, id, UiPriority::Normal, MainWindowInner::clear_gpu_cache);
         }));
@@ -289,7 +286,7 @@ impl MainWindowInner {
     /// The hub's `ImageChanged` handler (C# `OnImageChanged` -> `HandleImageChanged`): pushes a [`PendingImage`] and posts a safety-net job at `UiPriority::Render`
     /// that calls `drain_pending_images` (a hub call whose caller forgot `apply_changes` is still handled). Does not touch the view model.
     pub(super) fn on_hub_image_changed(&self, image: Option<&PlatformImage>, is_file_change: bool) {
-        // T1: only the queue; the view model may be borrowed right now.
+        // only the queue; the view model may be borrowed right now.
         self.viewing.pending_images.borrow_mut().push_back(PendingImage {
             buffer: image.and_then(PlatformImage::as_pixels).cloned(),
             is_file_change,
@@ -319,7 +316,7 @@ impl MainWindowInner {
     }
 
     /// C# `AttachViewing()` (62-73): builds `PresentationComposer::new(cache, frame_clock, invalidate, schedule_on_ui, ComposerOptions::default())` (invalidate =
-    /// `window.invalidate`, `schedule_on_ui` = `poster.post_after`) and `PresentationPrefetcher::new(cache, MainWindowPrefetchHost)` (16c/16d), then
+    /// `window.invalidate`, `schedule_on_ui` = `poster.post_after`) and `PresentationPrefetcher::new(cache, MainWindowPrefetchHost)`, then
     /// [`attach_viewing_with`](Self::attach_viewing_with).
     pub(super) fn attach_viewing(&self) {
         let Some(cache) = self.current_cache() else {
@@ -567,7 +564,7 @@ impl MainWindowInner {
             width: self.viewport.image_actual_width(),
             height: self.viewport.image_actual_height(),
         };
-        // D-W8B4X-12: the view model is not lent to the composer; the borrow ends with the clones. A modal command (`show_settings`) holds the mutable
+        // the view model is not lent to the composer; the borrow ends with the clones. A modal command (`show_settings`) holds the mutable
         // borrow for its whole nested message loop and that loop paints (C# has no lock: the paint reads the object as it is): `try_borrow` then
         // falls back to the compare state of the last frame that could read it, instead of panicking on the UI thread.
         let (compare_visible, left, right, left_selected, right_selected) = match self.view_model.try_borrow() {
@@ -625,7 +622,7 @@ impl MainWindowInner {
         }
     }
 
-    /// Rust-only (P-493): before a compare frame, asks the features how much room the status panel needs below the compare panel and gives
+    /// Rust-only: before a compare frame, asks the features how much room the status panel needs below the compare panel and gives
     /// the answer to the composer and the scroll bars. Nothing outside compare (no second overlay layout on the review path).
     pub(super) fn update_compare_bottom(&self, features: &[Rc<dyn MainWindowFeature>]) {
         let compare = self
@@ -649,13 +646,13 @@ impl MainWindowInner {
         }
     }
 
-    /// Rust-only (P-493): the room below the compare panel on screen.
+    /// Rust-only: the room below the compare panel on screen.
     pub(crate) fn compare_bottom_margin(&self) -> f64 {
         self.viewing.compare_bottom.get()
     }
 
-    /// C# `TrySelectCompareAt` (267-285): not disposed and compare visible; `layout::hit_test(client_size_dip, point)` (16b): Left -> select left, Right ->
-    /// select right (through the view model, see the contract: `MainViewModel` has no public selector yet), result `true`; otherwise `false`.
+    /// C# `TrySelectCompareAt` (267-285): not disposed and compare visible; `layout::hit_test(client_size_dip, point)`: Left -> select left, Right ->
+    /// select right (through the view model, `MainViewModel` has no public selector yet), result `true`; otherwise `false`.
     pub(super) fn try_select_compare_at(&self, client_dip: PointD) -> bool {
         if self.disposed.get()
             || !self
@@ -714,7 +711,7 @@ impl MainWindow {
         f(&mut self.inner.viewing.pacer.borrow_mut())
     }
 
-    /// C# `TrySelectCompareAt(PointD clientDip)` (`internal`; the pointer input of 14c calls it).
+    /// C# `TrySelectCompareAt(PointD clientDip)` (`internal`; the pointer input calls it).
     pub fn try_select_compare_at(&self, client_dip: PointD) -> bool {
         self.inner.try_select_compare_at(client_dip)
     }

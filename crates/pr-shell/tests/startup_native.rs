@@ -1,4 +1,4 @@
-//! Port of ShellStartupTests.cs startup-phase-one native tests (W8-17d).
+//! Port of ShellStartupTests.cs startup-phase-one native tests.
 #![cfg(windows)]
 #[path = "common/w8_20_process_fixture.rs"]
 mod fixture;

@@ -1464,8 +1464,6 @@ fn mutated_images_deep_run() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Repair round 1: disk reads (AGENTS priority 1, read each file once)
-// ---------------------------------------------------------------------------------------------------------------
 
 /// `File` that counts the bytes it reads from disk.
 struct CountingFile(File, Arc<std::sync::atomic::AtomicU64>);
@@ -1502,7 +1500,7 @@ impl SourceReader for CountingReader {
     }
 }
 
-// Verifier finding: the .NET oracle (GetProcessIoCounters ReadTransferCount at d92d6aae, PhysicalSourceReader) reads
+// The .NET oracle (GetProcessIoCounters ReadTransferCount at d92d6aae, PhysicalSourceReader) reads
 // exactly the file length on Decode and on ReadInfo for these fixtures (45921, 4174, 468 and 828 bytes).
 #[test]
 #[ignore = "native: needs WIC"]
@@ -1530,8 +1528,6 @@ fn decode_and_read_info_read_each_source_byte_from_disk_once() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Repair round 3 (verifier finding: JPEG XR + ICC was not converted to sRGB)
 // ---------------------------------------------------------------------------------------------------------------
 
 /// Writes a 16x16 JPEG XR (WIC WMP encoder, 24bppBGR, uniform `bgr`) to `path`, with `profile` embedded as its colour
@@ -1587,8 +1583,8 @@ fn first_pixel(view: &dyn DecodedImageView) -> [u8; 4] {
     [bytes[0], bytes[1], bytes[2], bytes[3]]
 }
 
-// Verifier finding (repair round 3): the colour-context count query passed a dangling non-null array, which the JPEG XR
-// codec refuses with E_INVALIDARG; that fault reads as "no colour context", so a Display P3 JPEG XR decoded untransformed.
+// The colour-context count query must not pass a dangling non-null array, which the JPEG XR
+// codec refuses with E_INVALIDARG; that fault would read as "no colour context", leaving a Display P3 JPEG XR untransformed.
 // C# passes `IntPtr.Zero` and converts it to sRGB. The profiled file must now decode differently from the same pixels
 // without a profile (P3 -> sRGB moves an orange well beyond rounding), on the file path and from bytes.
 #[test]

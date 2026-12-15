@@ -427,7 +427,7 @@ fn edit_action_command_reports_unusable_action_json_and_handles_the_click() {
     assert!(!page.on_command(page.ids().edit_actions, EN_CHANGE));
 }
 
-// UI review 2026-12-07 (Rust only): a duplicate warning that lists every action is cut instead of growing without bound.
+// Rust only: a duplicate warning that lists every action is cut instead of growing without bound.
 #[test]
 fn a_duplicate_warning_naming_every_row_is_cut() {
     let (mut page, host, _) = attached_page();

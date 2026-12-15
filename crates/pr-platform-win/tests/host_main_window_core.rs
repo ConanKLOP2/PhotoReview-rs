@@ -1,9 +1,6 @@
-//! Tests of W8-13g (N): `MainWindow` core (options, fields, constructor, `register_features`, `attach_renderer`, `open_initial`, the UI-thread registry
-//! and the local poster). No C# test targets lines 1-226 of `ShellMainWindow.cs` directly (the window is only built by the startup harness, W8-17e), so
-//! these are hand-written on `common/main_window_fixture.rs`; each native test names the `ShellStartupTests` assertion it is the window-level twin of.
-//!
-//! The pure tests need no window. The native tests are `#[ignore = "native: needs desktop"]`: a real UI thread with a `Win32UiDispatcher` and a hidden
-//! (never shown, never activated) shell window with a WARP surface. Every wait is bounded; no sleeps.
+//! Tests of the `MainWindow` core (options, constructor, `register_features`, `attach_renderer`, `open_initial`, the UI-thread registry, the local poster).
+//! No C# test targets `ShellMainWindow.cs` lines 1-226 directly, so these are hand-written on `common/main_window_fixture.rs`.
+//! Native tests are `#[ignore = "native: needs desktop"]` (hidden, never shown window with a WARP surface); every wait is bounded; no sleeps.
 #![cfg(windows)]
 
 #[path = "../../pr-app/tests/file_action_fakes/mod.rs"]
@@ -148,7 +145,7 @@ fn main_window_error_texts() {
     assert_eq!(MainWindowError::Render(fault).to_string(), fault.to_string());
 }
 
-// T2: the window is `!Send` (compile-time): `Send` would make the trait selection below ambiguous and the file would not compile.
+// the window is `!Send` (compile-time): `Send` would make the trait selection below ambiguous and the file would not compile.
 #[test]
 fn main_window_is_not_send() {
     trait AmbiguousIfSend<A> {
@@ -360,7 +357,7 @@ fn constructor_wires_the_window_in_the_documented_order() {
     finish(ui);
 }
 
-// D-W8B4M-12: the viewport is `!Send`; worker threads read the published size.
+// the viewport is `!Send`; worker threads read the published size.
 #[test]
 #[ignore = "native: needs desktop"]
 fn constructor_publishes_the_viewport_size_for_worker_threads() {
@@ -376,7 +373,7 @@ fn constructor_publishes_the_viewport_size_for_worker_threads() {
     finish(ui);
 }
 
-// T1: no strong `Rc` of the window state inside anything the window stores or registers elsewhere.
+// no strong `Rc` of the window state inside anything the window stores or registers elsewhere.
 #[test]
 #[ignore = "native: needs desktop"]
 fn window_drop_releases_every_subscription() {
@@ -617,7 +614,7 @@ fn attach_renderer_with_a_failing_hook_stores_nothing_and_allows_a_retry() {
     finish(ui);
 }
 
-// D-W8B3S-2: the stripe scheduler posts a Background job; it never uploads inline.
+// the stripe scheduler posts a Background job; it never uploads inline.
 #[test]
 #[ignore = "native: needs desktop"]
 fn stripe_scheduler_never_runs_inline_and_runs_on_the_ui_thread_at_background() {
@@ -736,7 +733,7 @@ fn open_initial_with_a_blank_path_does_nothing_more() {
     finish(ui);
 }
 
-// C#: `Presenter.DeferNextPreloadKick = true` before `OpenPathAsync` (P-1)
+// C#: `Presenter.DeferNextPreloadKick = true` before `OpenPathAsync`
 #[test]
 #[ignore = "native: needs desktop"]
 fn open_initial_defers_the_preload_kick_before_opening() {
@@ -761,7 +758,7 @@ fn open_initial_defers_the_preload_kick_before_opening() {
     finish(ui);
 }
 
-// Features: `with_feature` finds the registered feature by its concrete type (D-W8B4X-9).
+// Features: `with_feature` finds the registered feature by its concrete type.
 #[test]
 #[ignore = "native: needs desktop"]
 fn with_feature_finds_a_feature_by_its_concrete_type() {

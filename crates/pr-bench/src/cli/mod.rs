@@ -73,7 +73,7 @@ impl ToolEnvironment for SystemToolEnvironment {
 }
 
 /// The mode a command line selects. The first four variants are implemented by this unit; the others are other tools
-/// of the same C# project (not part of W7-03d) and are handed to [`BenchmarkBackend::run_other_mode`].
+/// of the same C# project and are handed to [`BenchmarkBackend::run_other_mode`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CliMode {
     ListProfiles,
@@ -96,8 +96,8 @@ pub enum CliMode {
     Unknown,
 }
 
-/// Picks the mode exactly like the `if` chain of `Program.cs` (order and arity conditions matter, see the contract
-/// table). Pure.
+/// Picks the mode exactly like the `if` chain of `Program.cs` (order and arity conditions matter).
+/// Pure.
 pub fn classify(args: &[String]) -> CliMode {
     let len = args.len();
     let Some(first) = args.first().map(String::as_str) else {

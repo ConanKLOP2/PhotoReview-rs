@@ -1,6 +1,5 @@
 //! Port of `RecoveryDialog.cs`: the details pane of the selected row (`BuildDetailsText`, `AppendPath`, `UpdateDetails`, `Relayout`, `StaticTextColor`, lines
 //! 383-542), its layout (`LayoutDetails`, `PlacePathGroup`, lines 925-985) and the two path buttons (`Copy`, `ShowInExplorer`, `StartExplorer`, lines 798-839).
-//! Unit W8-18u. Contract: `contracts/W8-18u.md`.
 //! Read-only: the only OS effects are the clipboard seam and Explorer (`/select,"file"` or `"nearest existing folder"`); nothing here writes a file.
 use std::cell::{Cell, RefCell};
 
@@ -117,7 +116,7 @@ pub fn build_details_text(details: &RecoveryDetails, action_label: &str) -> Stri
     text
 }
 
-/// The C# `UpdateDetails()` (lines 437-522), see the contract 18u rule 2: the pane for ONE selected row, or hidden for none / several.
+/// The C# `UpdateDetails()` (lines 437-522): the pane for ONE selected row, or hidden for none / several.
 pub fn update_details(content: &RecoveryContent, dialog: &NativeDialog) {
     use super::layout::*;
     if dialog.item(LIST_ID) == 0 {

@@ -23,11 +23,10 @@ type MountPointQuery = dyn Fn(&str) -> Option<String> + Send + Sync;
 
 /// Longest path (UTF-16 units, without the terminating NUL) the Shell delete is trusted with: `MAX_PATH` is 260 and
 /// includes the NUL. Longer paths are refused before the Shell call because `IFileOperation` may then delete for good
-/// instead of recycling (ST-COM-RECYCLE C2; the Recycle Bin cannot hold a path that long).
+/// instead of recycling (the Recycle Bin cannot hold a path that long).
 pub const MAX_SHELL_RECYCLE_PATH_UNITS: usize = 259;
 
-/// What the Shell reported for the one item of a recycle request (ST-COM-RECYCLE C2). Before this the facade only
-/// knew "the file is gone", which is also true after a permanent delete.
+/// What the Shell reported for the one item of a recycle request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShellRecycleOutcome {
     /// `PostDeleteItem` succeeded and returned a new item (the one now in the Recycle Bin).
@@ -61,7 +60,7 @@ pub fn merge_outcome(existing: Option<ShellRecycleOutcome>, new: ShellRecycleOut
     }
 }
 
-/// Backend seam for restoring one matching Recycle Bin item; W6-02e supplies the Shell implementation.
+/// Backend seam for restoring one matching Recycle Bin item.
 pub trait RecycleBinRestoreBackend: Send + Sync {
     fn try_restore(
         &self,
@@ -70,7 +69,7 @@ pub trait RecycleBinRestoreBackend: Send + Sync {
         expected_last_write_utc: DateTimeUtc,
     ) -> io::Result<bool>;
 
-    /// P-331: read-only twin of [`try_restore`](Self::try_restore): is at least one item matching the recorded path,
+    /// Read-only twin of [`try_restore`](Self::try_restore): is at least one item matching the recorded path,
     /// size and write time in the bin? Default `Unsupported` (a backend that cannot ask never confirms by guess).
     fn contains(
         &self,
@@ -103,7 +102,7 @@ impl std::fmt::Debug for WindowsRecycleBin {
 }
 
 impl WindowsRecycleBin {
-    /// Creates the production facade. Restore is supplied separately so its Shell backend can be added by W6-02e.
+    /// Creates the production facade. Restore is supplied separately.
     ///
     /// Prefer [`Self::with_log`] in the application: this variant discards every "Recycle refused" warning.
     pub fn new(restore_backend: Arc<dyn RecycleBinRestoreBackend>) -> Self {
@@ -205,7 +204,7 @@ impl RecycleBin for WindowsRecycleBin {
             return Err(Self::unsupported_drive(path));
         }
 
-        // Over MAX_PATH the Shell may delete for good instead of recycling and nothing would tell us (C2).
+        // Over MAX_PATH the Shell may delete for good instead of recycling and nothing would tell us.
         if path_text.encode_utf16().count() > MAX_SHELL_RECYCLE_PATH_UNITS {
             self.log
                 .warn(&format!("Recycle refused (path too long): {}", display_name(path)));
@@ -234,7 +233,7 @@ impl RecycleBin for WindowsRecycleBin {
             return Err(Self::cannot_hold(path, &format!("{verdict:?}")));
         }
 
-        // Fail closed (C2): only a positive "moved to the Recycle Bin" report plus a vanished source counts as success,
+        // Fail closed: only a positive "moved to the Recycle Bin" report plus a vanished source counts as success,
         // so the journal never says Recycle for a file the Shell deleted for good or could not confirm.
         match (self.shell_recycle)(path)? {
             ShellRecycleOutcome::MovedToRecycleBin => {
@@ -378,7 +377,7 @@ fn display_name(path: &Path) -> String {
 
 /// Production permanent delete: C# `File.Delete` = `DeleteFileW` through the shared `PhysicalFileSystem::delete`
 /// (already reused by the file-action path). `std::fs::remove_file` also deletes read-only files on Windows, which C#
-/// refuses (`UnauthorizedAccessException`); a missing file stays success. ST-INVMAP M2, user decision Q2 2026-10-31.
+/// refuses (`UnauthorizedAccessException`); a missing file stays success.
 pub fn native_file_delete(path: &Path) -> io::Result<()> {
     pr_core::abstractions::FileSystem::delete(&pr_core::io::physical::PhysicalFileSystem, path)
 }
@@ -400,7 +399,7 @@ fn native_shell_recycle(path: &Path) -> io::Result<ShellRecycleOutcome> {
 
 #[cfg(windows)]
 pub mod delete_sink {
-    //! The `IFileOperationProgressSink` that tells a recycle from a permanent delete (ST-COM-RECYCLE C2). Only
+    //! The `IFileOperationProgressSink` that tells a recycle from a permanent delete. Only
     //! `PostDeleteItem` matters; the other eleven callbacks return `S_OK`. The object lives on the one STA thread
     //! that created it, so a `Cell` behind an `Rc` is enough.
 

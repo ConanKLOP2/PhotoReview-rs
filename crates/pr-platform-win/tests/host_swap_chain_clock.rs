@@ -1,6 +1,5 @@
-//! Tests of W8-13b: `host::swap_chain_clock`. Port of the 5 swap-chain tests of
-//! `tests/PhotoReview.Shell.Tests/Hosting/FrameClockTests.cs` (baseline `d92d6aae`) with a fake timestamp function and a fixed display clock, plus
-//! the `new:` tests of the contract. The handle is `1` (never waited on) except in the semaphore test.
+//! Tests of `host::swap_chain_clock`. Port of the 5 swap-chain tests of `tests/PhotoReview.Shell.Tests/Hosting/FrameClockTests.cs`
+//! with a fake timestamp function and a fixed display clock, plus new tests. The handle is `1` (never waited on) except in the semaphore test.
 #![cfg(windows)]
 
 use std::cell::{Cell, RefCell};
@@ -157,7 +156,7 @@ fn swap_chain_clock_rejects_non_positive_fixed_period_after_the_handle_check() {
     assert_eq!(SwapChainPolicy::new(1, None).unwrap().period(), period());
 }
 
-// new (T4): the early-signal test is strict: exactly half a period later ticks
+// new: the early-signal test is strict: exactly half a period later ticks
 #[test]
 fn swap_chain_clock_signal_exactly_at_half_a_period_ticks() {
     let time = FakeTime::new(1_000);
@@ -176,7 +175,7 @@ fn swap_chain_clock_signal_exactly_at_half_a_period_ticks() {
     assert_eq!(*ticks.borrow(), vec![1_000, 1_050]);
 }
 
-// new (T4): an odd period truncates `period / 2` like the C# integer division
+// new: an odd period truncates `period / 2` like the C# integer division
 #[test]
 fn swap_chain_clock_odd_period_truncates_the_half_period() {
     let time = FakeTime::new(1_000);
@@ -190,7 +189,7 @@ fn swap_chain_clock_odd_period_truncates_the_half_period() {
     assert!(clock.on_signaled().unwrap());
 }
 
-// new (T3): `deferred` is cleared by arming, so a stale `last_tick + period` deadline does not survive a re-arm
+// new: `deferred` is cleared by arming, so a stale `last_tick + period` deadline does not survive a re-arm
 #[test]
 fn swap_chain_clock_deferred_flag_is_cleared_on_rearm() {
     let time = FakeTime::new(1_000);
@@ -209,7 +208,7 @@ fn swap_chain_clock_deferred_flag_is_cleared_on_rearm() {
     assert_eq!(clock.deadline_timestamp(), 5_000 + 2 * 100); // max(last_tick, armed_at) + 2 * period
 }
 
-// new (T3): `deferred` is also cleared by the tick that consumes it
+// new: `deferred` is also cleared by the tick that consumes it
 #[test]
 fn swap_chain_clock_deferred_flag_is_cleared_by_the_deadline_tick() {
     let time = FakeTime::new(1_000);
@@ -225,7 +224,7 @@ fn swap_chain_clock_deferred_flag_is_cleared_by_the_deadline_tick() {
     assert_eq!(clock.deadline_timestamp(), 1_100 + 200);
 }
 
-// new (T2): deadline sums saturate instead of wrapping
+// new: deadline sums saturate instead of wrapping
 #[test]
 fn swap_chain_clock_deadline_saturates() {
     let time = FakeTime::new(10);
@@ -328,7 +327,7 @@ fn swap_chain_clock_does_not_close_the_handle() {
     }
 }
 
-// new (W8-13b smoke, written after W8-12d merged): the real swap-chain frame-latency handle of a window surface drives the clock
+// new: the real swap-chain frame-latency handle of a window surface drives the clock
 #[test]
 #[ignore = "native: needs desktop"]
 fn swap_chain_clock_ticks_from_a_real_surface_handle() {

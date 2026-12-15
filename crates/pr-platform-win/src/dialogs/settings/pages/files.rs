@@ -1,6 +1,6 @@
 //! Port of `PhotoReview.Shell.Win32/Dialogs/SettingsUi/Pages/FilesSettingsPage.cs` (223 lines, baseline `d92d6aae`): the "Files & safety" page (WPF `FilesPage`):
 //! duplicate compare, camera RAW, WebP/HEIC with the machine codec status, delete safety, external editor path with Browse, operation journal (two radios),
-//! "reuse the last Move/Copy folder". Unit W8-19f. Contract: `contracts/W8-19f.md`.
+//! "reuse the last Move/Copy folder".
 //!
 //! W9-E4 adds the declared editor manager, summary and RAW switch from baseline `7eaee2a2`.
 use std::rc::Rc;
@@ -41,7 +41,7 @@ pub struct FilesIds {
     pub reuse_last_folder: i32,
 }
 
-/// C# `EditorIds`: the manager button, RAW switch and summary note (W9-E4).
+/// C# `EditorIds`: the manager button, RAW switch and summary note.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FilesEditorIds {
     pub manage: i32,

@@ -1,8 +1,7 @@
-//! W4-14b part 1 of 2 (port of `PreviewImageService.cs`, C# baseline d92d6aae): the result handle of a preview /
-//! original request, the shared in-flight load cell (C# `Lazy<Task<IDecodedImage>>`) and the cancellable counting gate
-//! (C# "channel pre-filled with tokens" `_viewerSlots` / `_originalDecodeGate`). Contract: `contracts/W4-14b.md`.
+//! Port of `PreviewImageService.cs`: the result handle of a preview / original request, the shared in-flight load
+//! cell (C# `Lazy<Task<IDecodedImage>>`) and the cancellable counting gate (C# `_viewerSlots` / `_originalDecodeGate`).
 //!
-//! DIVERGENCE (security hardening, review item `media-3`; C# waits forever): once the holder of the one-slot original
+//! DIVERGENCE (C# waits forever): once the holder of the one-slot original
 //! gate has held it for more than [`ORIGINAL_HOLDER_HANG_LIMIT`], waiting (and later) original decodes give up with
 //! `DecodeError::Busy` and one warning per holder is logged. The holder is not touched (a hung decode cannot be killed
 //! safely): the slot stays taken until it ends, after which the gate works as before. The viewer slots have no limit.
@@ -18,8 +17,8 @@ use super::deps::ImageCacheKey;
 use super::{PreviewError, PreviewResult, ServiceInner, lock};
 
 /// Longest a cancellable wait (start delay, viewer slot, original gate) sleeps before re-checking its token.
-/// `CancelToken` has no wake-up registration (R0003), so cancellation is noticed within this slice; a slot release wakes
-/// the waiter at once (condvar). See the contract, open question 2 (a waitable token would remove the slice).
+/// `CancelToken` has no wake-up registration, so cancellation is noticed within this slice; a slot release wakes
+/// the waiter at once (condvar). A waitable token would remove the slice.
 pub const CANCEL_POLL_SLICE: Duration = Duration::from_millis(10);
 
 /// How long one original decode may keep the only original slot before waiters give up (Rust only). Far above a real
@@ -312,7 +311,7 @@ pub(crate) struct RetryContext {
     pub(crate) token: CancelToken,
     /// `ReferenceEquals(lazy, candidate)`: this caller created the load (it never retries).
     pub(crate) is_creator: bool,
-    /// D04 perf: `(nav, path_id, start timestamp)` of a joiner when perf tracing was on at join time; `JoinEnd` is
+    /// `(nav, path_id, start timestamp)` of a joiner when perf tracing was on at join time; `JoinEnd` is
     /// emitted when the wait returns.
     pub(crate) perf_join: Option<(i64, String, i64)>,
 }
@@ -343,7 +342,7 @@ enum Step {
     Retry(PreviewHandle),
 }
 
-/// The joiner rules of C# `GetPreviewCoreAsync` / `GetPreviewOnceAsync` (W4-14b semantics 4), applied to the outcome
+/// The joiner rules of C# `GetPreviewCoreAsync` / `GetPreviewOnceAsync`, applied to the outcome
 /// of one attempt.
 fn finish_attempt(result: PreviewResult, retry: Option<Box<RetryContext>>) -> Step {
     let Some(context) = retry else {
@@ -377,7 +376,7 @@ fn finish_attempt(result: PreviewResult, retry: Option<Box<RetryContext>>) -> St
 }
 
 /// The outcome of a preview / original request (C# `Task<IDecodedImage>`). Waiting is blocking; never wait on the UI
-/// thread (R0003). Dropping the handle without waiting abandons only THIS caller's interest: the shared load still
+/// thread. Dropping the handle without waiting abandons only THIS caller's interest: the shared load still
 /// completes, publishes and is removed from the in-flight table (C# a not-awaited task still runs to completion).
 pub struct PreviewHandle {
     state: HandleState,
@@ -423,7 +422,7 @@ impl PreviewHandle {
         }
     }
 
-    /// C# `await task` including the joiner rules of `GetPreviewCoreAsync` (W4-14b semantics 4): waits for the shared
+    /// C# `await task` including the joiner rules of `GetPreviewCoreAsync`: waits for the shared
     /// load; when this caller is NOT the creator and the load failed with a cancellation while this caller's own token
     /// is not cancelled, or failed with `Busy`, starts over (`ServiceInner::get_preview_attempt`) and waits again; emits
     /// the joiner's `JoinEnd` perf event.

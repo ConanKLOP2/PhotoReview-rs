@@ -1,5 +1,5 @@
-//! Fixture of the W8-14c tests (`tests/shell_input_surface.rs`): a scripted `ViewportControllerApi` (for the surface), fake `MainWindowInputServices`
-//! over a REAL `MainViewModel` (`pr-app/tests/support/main_env.rs`) and a REAL `ViewportController` on the fakes of the W8-14b fixture.
+//! Fixture of the shell input surface tests (`tests/shell_input_surface.rs`): a scripted `ViewportControllerApi` (for the surface), fake `MainWindowInputServices`
+//! over a REAL `MainViewModel` (`pr-app/tests/support/main_env.rs`) and a REAL `ViewportController` on the fakes of `shell_input_dispatch_fixture`.
 //!
 //! The including test crate declares at its root: `file_action_fakes`, `support::{main_env, presenter_fakes, preview_fakes}`, `fixture`
 //! (`common/shell_input_dispatch_fixture.rs`) and `viewing_fakes`.

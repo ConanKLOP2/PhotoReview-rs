@@ -174,7 +174,7 @@ fn path(value: &serde_json::Value) -> Option<RecoveryPathView> {
     })
 }
 
-// C#: RecoveryDialog.BuildDetailsText / TextColorOf / Copy / ShowInExplorer oracle (W8-18u).
+// C#: RecoveryDialog.BuildDetailsText / TextColorOf / Copy / ShowInExplorer oracle.
 #[test]
 fn every_recovery_details_case_matches_the_csharp_golden() {
     let golden: serde_json::Value =

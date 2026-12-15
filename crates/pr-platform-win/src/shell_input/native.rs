@@ -1,7 +1,4 @@
-//! Port of `PhotoReview.Shell.Win32/Input/InputNative.cs` (99 lines, baseline `d92d6aae`). Unit W8-14a. Contract: `contracts/W8-14a.md`.
-//!
-//! The user32 reads that W8-11b did not declare (`GetKeyState` is `win32::settings_native::get_key_state`, `GetCursorPos` is
-//! `win32::comctl::user32::get_cursor_pos`, `GetSystemMetricsForDpi` is `win32::api::user32::get_system_metrics_for_dpi`) and the pure bit helpers.
+//! Port of `PhotoReview.Shell.Win32/Input/InputNative.cs`: the user32 reads declared nowhere else and the pure bit helpers.
 //! `InputNative.WheelDelta` is NOT ported: it duplicates `pr_app::input::wheel_message::delta`.
 use pr_app::input::primitives::{KeyModifiers, PointD};
 use pr_app::input::touchpad_gestures::WheelDeviceHint;
@@ -91,7 +88,7 @@ pub fn double_click_time_ms() -> i32 {
 pub fn tick_count() -> i32 {
     // SAFETY: no arguments, reads process-global state.
     let ms = unsafe { GetTickCount64() };
-    // Same clock and the same 32-bit wrap as `GetMessageTime` (D-W8B4I-15).
+    // Same clock and the same 32-bit wrap as `GetMessageTime`.
     ms as u32 as i32
 }
 
@@ -121,7 +118,7 @@ pub fn double_click_size_pixels(dpi: u32) -> (i32, i32) {
 
 /// C# `SignedLowWord(value)`: `LOWORD` as a signed 16-bit value (mouse coordinates are negative while the image holds the capture).
 pub fn signed_low_word(value: isize) -> i32 {
-    // Mask first (T2): the whole value is never narrowed before the mask.
+    // Mask first: the whole value is never narrowed before the mask.
     i32::from(((value as usize) & 0xFFFF) as u16 as i16)
 }
 
@@ -147,7 +144,7 @@ pub fn current_wheel_device() -> WheelDeviceHint {
     wheel_device_from_device_type(user32::get_current_input_message_source().map(|source| source.deviceType.0))
 }
 
-/// The pure half of `current_wheel_device` (P-430 test seam, no behaviour change): `Touchpad` only for a known source of type `IMDT_TOUCHPAD`.
+/// The pure half of `current_wheel_device`: `Touchpad` only for a known source of type `IMDT_TOUCHPAD`.
 /// A real precision touchpad cannot be produced by a test, so the mapping is exercised here.
 pub fn wheel_device_from_device_type(device_type: Option<i32>) -> WheelDeviceHint {
     match device_type {

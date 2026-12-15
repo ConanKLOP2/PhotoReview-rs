@@ -5,7 +5,7 @@ use pr_platform_win::recycle_bin_settings::{
     resolve_final_path_with,
 };
 
-// C# GetDriveType mapping; recycle_bin_settings.rs:356 body and :357-362 arm deletions.
+// C# GetDriveType mapping.
 #[test]
 fn drive_type_mapping_keeps_all_codes_and_unknown_values_distinct() {
     for (code, expected) in [
@@ -23,7 +23,7 @@ fn drive_type_mapping_keeps_all_codes_and_unknown_values_distinct() {
     }
 }
 
-// FIX-RECYCLE-C1 normalization; recycle_bin_settings.rs:258/:269/:286 body and match guards.
+// FIX-RECYCLE-C1 normalization.
 #[test]
 #[cfg(windows)]
 fn normalization_rebuilds_missing_parents_and_preserves_verbatim_or_unc_spelling() {
@@ -91,7 +91,6 @@ fn source(total: Option<u64>) -> WindowsRecycleBinSettingsSource {
     )
 }
 
-// recycle_bin_settings.rs:182/:188/:207 body replacements and :209 quota ==/>/|| operators.
 // C# volume adapters propagate unknown results and reject totals outside positive Int64.
 #[test]
 fn volume_adapters_forward_mount_and_validate_quota_boundaries() {
@@ -124,7 +123,7 @@ fn volume_adapters_forward_mount_and_validate_quota_boundaries() {
     assert_eq!(absent.get_user_quota_bytes("input"), None);
 }
 
-// recycle_bin_settings.rs:131 extract_guid body and :132-147 byte/length guard operators; C# validates brace GUIDs.
+// extract_guid; C# validates brace GUIDs.
 #[test]
 fn extract_guid_accepts_case_insensitive_prefix_and_rejects_each_malformed_component() {
     let guid = "{01234567-89aB-cdef-0123-456789abcdef}";

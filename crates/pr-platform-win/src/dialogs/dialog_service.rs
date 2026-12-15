@@ -1,9 +1,9 @@
 //! Port of `PhotoReview.Shell.Win32/Dialogs/Win32DialogService.cs` (172 lines: the `ISecondaryWindowPort` and `SecondaryWindowKind` declarations and the service) and
-//! `SecondaryWindowPortHost.cs` (19 lines), baseline `d92d6aae`. Unit W8-18b. Contract: `contracts/W8-18b.md`.
+//! `SecondaryWindowPortHost.cs` (19 lines), baseline `d92d6aae`.
 //!
 //! `pr_core::abstractions::DialogService` for the Win32 shell (C-13): confirmations, messages and errors through `task_dialog`, the folder picker through
-//! `folder_dialog::FolderPicker`, every other window through the lazily created `SecondaryWindowPort` (its implementation is `secondary_window_port`, W8-18o).
-//! The WPF `SecondaryWindowFallback` (117 lines) is retired, so a missing port means "false / nothing happens" (D-W8B5-3).
+//! `folder_dialog::FolderPicker`, every other window through the lazily created `SecondaryWindowPort` (its implementation is `secondary_window_port`).
+//! The WPF `SecondaryWindowFallback` (117 lines) is retired, so a missing port means "false / nothing happens".
 use std::cell::{OnceCell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -31,19 +31,18 @@ pub enum SecondaryWindowKind {
     SkippedFiles,
     BatchReview,
     ZoomPrompt,
-    /// WP-35 G2: the Action profiles editor (modal, nestable in Settings).
+    /// The Action profiles editor (modal, nestable in Settings).
     ActionProfiles,
-    /// FEAT-EXTERNAL-EDITORS: the editors list and the two small dialogs of the context menu (not planned in Wave 8, D-W8B5-4).
+    /// FEAT-EXTERNAL-EDITORS: the editors list and the two small dialogs of the context menu.
     ExternalEditors,
-    /// FEAT-RENAME: the one-line box of "Rename..." / F2 (not planned in Wave 8, D-W8B5-4).
+    /// FEAT-RENAME: the one-line box of "Rename..." / F2.
     RenamePrompt,
 }
 
-/// C# `ISecondaryWindowPort` (C-13b): the door to the secondary windows. Implemented by `secondary_window_port::SecondaryWindowRouter` (W8-18o); the tests use fakes.
+/// C# `ISecondaryWindowPort` (C-13b): the door to the secondary windows. Implemented by `secondary_window_port::SecondaryWindowRouter`; the tests use fakes.
 /// Every method runs on the UI thread of the owner window. `owner` is the shell window's `HWND` (0 when it is gone).
 ///
-/// W9-E8 adds `show_external_editors`, `prompt_add_external_editor` and `prompt_default_external_editor` (FEAT-EXTERNAL-EDITORS, defaults `None`, C# default interface
-/// members). `PromptRename` is FEAT-RENAME.
+/// Also `show_external_editors`, `prompt_add_external_editor`, `prompt_default_external_editor` (FEAT-EXTERNAL-EDITORS) and `PromptRename` (FEAT-RENAME): defaults `None`, C# default interface members.
 pub trait SecondaryWindowPort {
     /// `true` when the user saved changes.
     fn show_settings(&self, owner: Hwnd, target: SettingsTarget) -> bool;
@@ -54,13 +53,13 @@ pub trait SecondaryWindowPort {
     fn show_skipped_files(&self, owner: Hwnd, entries: &[SkippedEntry]);
     /// `true` when the user confirmed the batch.
     fn show_batch_review(&self, owner: Hwnd, items: &[BatchReviewItem]) -> bool;
-    /// WP-19b: the custom click-zoom prompt (`IZoomPromptService`); `None` when cancelled.
+    /// The custom click-zoom prompt (`IZoomPromptService`); `None` when cancelled.
     fn prompt_custom_zoom(&self, owner: Hwnd, current_percent: i32) -> Option<i32>;
     /// C# default interface method (`true`): does this port run the window itself? The router asks to choose per window.
     fn supports(&self, _kind: SecondaryWindowKind) -> bool {
         true
     }
-    /// WP-35 G2: the Action profiles editor. The edited list when the user applies, `None` when cancelled or when the port does not have it (C# default `null`).
+    /// The Action profiles editor. The edited list when the user applies, `None` when cancelled or when the port does not have it (C# default `null`).
     fn show_action_profiles(&self, _owner: Hwnd, _actions: &[ReviewAction]) -> Option<Vec<ReviewAction>> {
         None
     }
@@ -86,7 +85,7 @@ pub trait SecondaryWindowPort {
     ) -> Option<String> {
         None
     }
-    /// FEAT-RENAME (C# `PromptRename(nint, RenamePromptRequest)`, W9-R8): the modal one-line rename box over `owner`.
+    /// FEAT-RENAME (C# `PromptRename(nint, RenamePromptRequest)`): the modal one-line rename box over `owner`.
     /// The typed name part when accepted, `None` when cancelled or when the port does not have it (C# default `null`).
     fn prompt_rename(&self, _owner: Hwnd, _request: &RenamePromptRequest) -> Option<String> {
         None
@@ -117,7 +116,7 @@ impl LazySecondaryPort {
         }
     }
 
-    /// Like [`new`](Self::new), but the factory only runs once `ready()` is `true`; an earlier `get` answers `None` and is not kept (startup review M3: the Rust service
+    /// Like [`new`](Self::new), but the factory only runs once `ready()` is `true`; an earlier `get` answers `None` and is not kept (the Rust service
     /// graph is bound after the root is built, and a request in between must not lock the port at `None` for the whole session; C# resolved it through DI where the graph always exists).
     pub fn new_when_ready(ready: Box<dyn Fn() -> bool>, factory: PortFactory) -> Self {
         Self {
@@ -150,7 +149,7 @@ impl LazySecondaryPort {
         }
         let factory = self.factory.borrow_mut().take();
         let factory = factory?;
-        // C# `Port()` answers null when the factory throws (P-341): a panic is kept as `None` and the factory is not retried (it was taken above).
+        // C# `Port()` answers null when the factory throws: a panic is kept as `None` and the factory is not retried (it was taken above).
         let answer = catch_unwind(AssertUnwindSafe(factory)).unwrap_or(None);
         let _ = self.value.set(answer.clone());
         self.value.get().cloned().flatten()
@@ -216,12 +215,12 @@ impl Win32DialogService {
         }
     }
 
-    /// Replaces the localizer source (tests choose the language without global state; D-W8-10c-3).
+    /// Replaces the localizer source (tests choose the language without global state).
     pub fn with_localizer(self, localizer: Box<dyn Fn() -> Arc<Localizer>>) -> Self {
         Self { localizer, ..self }
     }
 
-    /// Where a real `pick_folder` failure (the C# `COMException` escaping `PickFolder`) is written (D-W8B5-2).
+    /// Where a real `pick_folder` failure (the C# `COMException` escaping `PickFolder`) is written.
     pub fn with_log(self, log: Arc<dyn Log>) -> Self {
         Self { log: Some(log), ..self }
     }

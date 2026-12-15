@@ -1,7 +1,5 @@
-//! MUT3-HOST (2026-11-06): direct, bounded tests of the real OS seam `Win32LoopOs` (`host/message_loop.rs`), called on the test thread without
-//! running a `MessageLoop`. The loop-level tests of `host_message_loop_native` spin or block forever when one of these seam methods is mutated
-//! (a cargo-mutants TIMEOUT, which is never "caught"); here every call is a single non-blocking OS call (timeout 0) so a wrong answer is an assertion
-//! failure. Only thread messages and a message-only window are used; no window is ever shown.
+//! Direct, bounded tests of the real OS seam `Win32LoopOs` (`host/message_loop.rs`), called on the test thread without running a `MessageLoop`.
+//! Every call is a single non-blocking OS call (timeout 0), so a wrong answer is an assertion failure, never a hang. Only thread messages and a message-only window are used.
 #![cfg(windows)]
 
 use std::cell::Cell;

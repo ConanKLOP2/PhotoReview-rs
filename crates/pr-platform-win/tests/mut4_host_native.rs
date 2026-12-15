@@ -1,7 +1,5 @@
-//! MUT4 (2026-11-06): killers for the survivors of `host/native.rs` (`HWND_MESSAGE`, `get_capture`, `validate_whole_client`,
-//! `window_from_point`). A tiny `BUTTON` popup window of this test thread stands in for the OS object; nothing outside it is touched.
-//! The tests that need a window are `#[ignore = "native: ..."]` (a window station; the visible one needs an unlocked desktop);
-//! run them with `-- --include-ignored --test-threads=1`.
+//! Tests for `host/native.rs` (`HWND_MESSAGE`, `get_capture`, `validate_whole_client`, `window_from_point`). A tiny `BUTTON` popup window of this test thread stands in for the OS object.
+//! Tests that need a window are `#[ignore = "native: ..."]` (a window station; the visible one needs an unlocked desktop); run with `-- --include-ignored --test-threads=1`.
 #![cfg(windows)]
 
 use pr_platform_win::host::native::{HWND_MESSAGE, get_capture, validate_whole_client, window_from_point};

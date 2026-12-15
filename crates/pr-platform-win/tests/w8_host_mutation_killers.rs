@@ -1,4 +1,4 @@
-//! Host lane regressions: real dispatcher/loop integration and deterministic mutation killers.
+//! Host regressions: real dispatcher/loop integration and deterministic tests.
 #![cfg(windows)]
 
 #[path = "common/viewing_fakes.rs"]
@@ -88,7 +88,6 @@ fn real_message_loop_resumes_pending_panic_after_real_dispatcher_wake() {
 }
 
 // C#: CrossfadeLayerTests.Start_WithNothingToFade_ReturnsFalseAndSubscribesNothing.
-// Mutant shell_viewing/crossfade.rs:191:52, replace > with >= (zero-height outgoing frame).
 #[test]
 fn crossfade_zero_height_is_rejected_without_retaining_pixels_or_requesting_frames() {
     use pr_app::input::primitives::RectD;
@@ -128,8 +127,6 @@ fn crossfade_zero_height_is_rejected_without_retaining_pixels_or_requesting_fram
 }
 
 // C#: WndProcThunk Capture/RethrowPending, first exception wins.
-// Mutants host/pending_panic.rs:23 capture -> (), :40 has_pending -> true/false,
-// :48 rethrow_pending -> (), :57 guarded -> Default::default().
 #[test]
 fn pending_panic_preserves_first_payload_clears_slot_and_guards_return_values() {
     assert!(!pending_panic::has_pending());
@@ -186,7 +183,7 @@ fn shell_window_show_and_show_command_change_real_visibility_and_minimized_state
     });
 }
 
-// Mutant crossfade.rs:150 `CrossfadeLayer::start_count -> i32 with 0`: a started fade must be counted.
+// a started fade must be counted (`CrossfadeLayer::start_count`).
 #[test]
 fn crossfade_start_count_counts_accepted_starts() {
     use pr_app::input::primitives::RectD;

@@ -1,12 +1,8 @@
 ﻿//! Port of `PhotoReview.Imaging.Raw/FormatRoutingDecoder.cs` (C# baseline d92d6aae).
 //!
-//! RAW router: a path whose extension is one of the 8 RAW extensions goes to the RAW decoder while RAW support is on;
-//! with RAW support off it is REFUSED (never handed to the standard chain, which would decode a DNG's tiny IFD0
-//! thumbnail as if it were the photo). Every other path goes to the standard decoder chain unchanged. Container
-//! errors of the RAW decoder propagate as they are: the router never falls back to the standard chain for RAW.
-//! PARITY: I-13, I-02/I-03/INV-12 (routing). See `contracts/W5-12c.md`.
-//!
-//! No unsafe, no I/O, no Windows dependency.
+//! RAW router: a path with one of the 8 RAW extensions goes to the RAW decoder while RAW support is on; with it off the
+//! path is REFUSED (never handed to the standard chain, which would decode a DNG's tiny IFD0 thumbnail as the photo).
+//! Every other path goes to the standard chain unchanged; RAW container errors propagate, no fallback.
 use std::fmt;
 use std::sync::Arc;
 
@@ -16,7 +12,7 @@ use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use crate::formats::is_raw_extension;
 
 /// The UI sentence the router attaches to its refusal (C# `Tr.ImageErrorRawDisabled`, key `image.error.rawDisabled`).
-/// Injected instead of a static `Tr` (same idea as `WebpHeicTexts` in W4-12c, decision D13). Each call renders in the
+/// Injected instead of a static `Tr`. Each call renders in the
 /// language current NOW: the router stores `Arc<dyn RawRoutingTexts>` + the file name in the error's `UserText`
 /// closure, so a language switch applies at display time.
 pub trait RawRoutingTexts: Send + Sync {
@@ -28,8 +24,7 @@ pub trait RawRoutingTexts: Send + Sync {
 pub type RawEnabledSource = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// `FormatRoutingDecoder`. Implements [`ImageDecoder`] but NOT `CancellableImageDecoder`: the C# class does not
-/// implement `ICancellableImageDecoder` either, so `as_cancellable()` keeps the trait default `None` (parity trap, see
-/// the contract, semantics 7).
+/// implement `ICancellableImageDecoder` either, so `as_cancellable()` keeps the trait default `None`.
 pub struct FormatRoutingDecoder {
     standard: Arc<dyn ImageDecoder>,
     raw: Arc<dyn ImageDecoder>,

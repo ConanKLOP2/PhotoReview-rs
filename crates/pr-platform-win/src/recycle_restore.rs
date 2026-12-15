@@ -22,7 +22,7 @@ pub trait RecycleRestoreSession {
 
 /// A single owned shell item. Its wrapper must release its COM reference in `Drop`.
 pub trait RecycleRestoreEntry {
-    /// Reads only the metadata used by the W6-02d selector.
+    /// Reads only the metadata used by the selector.
     fn candidate(&self) -> Result<Option<RecycleCandidate>, RecycleRestoreItemError>;
 
     /// Opens the item's context menu and invokes one restore route.
@@ -65,7 +65,7 @@ type Pause = dyn Fn() + Send + Sync;
 /// an error instead (see `restore_on_worker`). Generous so that a user who answers a real dialog is not cut off.
 pub const SHELL_RESTORE_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Upper bound the startup reconcile waits for ONE read-only Recycle Bin question (P-331); shorter than the restore bound
+/// Upper bound the startup reconcile waits for ONE read-only Recycle Bin question; shorter than the restore bound
 /// because nothing is waiting on a dialog and many pending entries may each ask. On timeout the entry stays Prepared.
 pub const SHELL_CONTAINS_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -187,7 +187,7 @@ impl WindowsRecycleBinRestoreBackend {
         }
     }
 
-    /// P-331: read-only. True when at least one Recycle Bin item matches the recorded path, size and write time. Runs on
+    /// Read-only. True when at least one Recycle Bin item matches the recorded path, size and write time. Runs on
     /// the same kind of detached Shell worker as the restore, with the same bound on waiting; no item is touched.
     fn contains_on_worker(
         &self,
@@ -459,7 +459,7 @@ mod tests {
 
     #[test]
     fn contains_is_true_for_a_matching_item_and_never_restores_or_invokes() {
-        // P-331: read-only; every wrapper and the session are released.
+        // Read-only; every wrapper and the session are released.
         let invokes = Arc::new(AtomicUsize::new(0));
         let entry_drops = Arc::new(AtomicUsize::new(0));
         let session_drops = Arc::new(AtomicUsize::new(0));

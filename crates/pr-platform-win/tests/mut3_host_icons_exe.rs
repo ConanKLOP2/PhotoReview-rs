@@ -1,10 +1,6 @@
-//! MUT3-HOST (2026-11-06): the production `icons::load` path with a REAL `RT_GROUP_ICON` 32512 resource in the running executable.
-//!
-//! A cargo test executable has no icon resource, so every earlier test only reached `load_from(0, ..)` (the system module) and `load -> 0` survived
-//! (`host/icons.rs:30:5`). This test copies its own executable into a temp folder, adds a 16x16 32 bit icon as `RT_ICON` 1 and `RT_GROUP_ICON` 32512 with
-//! `UpdateResource`, and runs the copy with `MUT3_ICON_CHILD=1` so the child test `child_probe` checks `load`, `load_big`, `load_small`, `apply` and the
-//! `LR_SHARED` handle identity against the real resource. No window is shown (a hidden `STATIC` popup of the child only). Nothing outside the temp folder
-//! is touched.
+//! The production `icons::load` path with a REAL `RT_GROUP_ICON` 32512 resource in the running executable. A cargo test executable has no icon resource,
+//! so this test copies its own executable to a temp folder, adds a 16x16 icon with `UpdateResource`, and runs the copy with `MUT3_ICON_CHILD=1`; the child test
+//! `child_probe` checks `load`, `load_big`, `load_small`, `apply` and the `LR_SHARED` handle identity. No window is shown; nothing outside the temp folder is touched.
 #![cfg(windows)]
 
 use std::path::PathBuf;

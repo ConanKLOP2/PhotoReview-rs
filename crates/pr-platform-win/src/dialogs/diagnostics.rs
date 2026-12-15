@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.Shell.Win32/Dialogs/Native/DiagnosticsDialog.cs` (205 lines, baseline `d92d6aae`). Unit W8-18p (second half). Contract: `contracts/W8-18p.md`.
+//! Port of `PhotoReview.Shell.Win32/Dialogs/Native/DiagnosticsDialog.cs` (205 lines, baseline `d92d6aae`).
 //!
 //! The Win32 view of `DiagnosticsPresenter`: a read-only table of 15 label / value pairs (static texts that wrap instead of clipping) and a Copy button that puts the
 //! whole table on the clipboard as `label<TAB>value<CR LF>` lines. Modal; the only way out is Close (`IDCANCEL`: Esc, Enter, the X button and Alt+F4 all close it).
@@ -28,10 +28,8 @@ pub const CLOSE_ID: i32 = ID_CANCEL;
 /// C# `RowCount`.
 pub const ROW_COUNT: usize = 15;
 
-/// C# `LabelText(row)`: the label of row `row`, in the order of the WPF label column: 0 `diagnostics.label.cacheHits`, 1 `cacheMisses`, 2 `cacheHitRate`,
-/// 3 `sourceBytesRead`, 4 `sourceFileReads`, 5 `decodeTime`, 6 `keyToPresentLatency`, 7 `explorerOrder`, 8 `explorerSortGroup`, 9 `sourceOpens`,
-/// 10 `metadataQueries`, 11 `sessionWrites`, 12 `decoderFallbacks`, 13 `presentLatencyHistogram`, 14 `crossThreadPresents` (the `tr::diagnostics_label_*`
-/// functions, ambient language). The C# `ArgumentOutOfRangeException` for `row >= 15` is `None`.
+/// C# `LabelText(row)`: the label of row `row` in the order of the WPF label column (the `tr::diagnostics_label_*` functions, ambient language).
+/// The C# `ArgumentOutOfRangeException` for `row >= 15` is `None`.
 pub fn label_text(row: usize) -> Option<String> {
     Some(match row {
         0 => pr_l10n::tr::diagnostics_label_cache_hits(),
@@ -53,9 +51,7 @@ pub fn label_text(row: usize) -> Option<String> {
     })
 }
 
-/// C# `ValueText(display, row)`: the field of `display` for row `row`, in the order of `DiagnosticsDisplay`'s declaration: `cache_hits`, `cache_misses`,
-/// `hit_rate`, `source_bytes`, `source_reads`, `decode_time`, `present_latency`, `explorer_order`, `explorer_metadata`, `source_opens`, `stat_count`,
-/// `session_writes`, `decoder_fallbacks`, `present_histogram`, `cross_thread_presents`. `None` for `row >= 15`.
+/// C# `ValueText(display, row)`: the field of `display` for row `row`, in the order of `DiagnosticsDisplay`'s declaration.
 pub fn value_text(display: &DiagnosticsDisplay, row: usize) -> Option<&str> {
     Some(match row {
         0 => &display.cache_hits,
@@ -92,10 +88,7 @@ pub fn build_copy_text(display: &DiagnosticsDisplay) -> String {
     out
 }
 
-/// C# `BuildItems()`: Static `HEADER_ID` (`tr::diagnostics_header()`, `DIALOG_STYLE_CHILD | SS_NOPREFIX`), Static `NOTE_ID` (`tr::diagnostics_privacy_note()`, same
-/// style), then for each row Static `FIRST_LABEL_ID + r` (`label_text(r)`) and Static `FIRST_VALUE_ID + r` (`value_text(display, r)`), same style; then Button
-/// `COPY_ID` (`tr::diagnostics_copy()`, `DIALOG_STYLE_CHILD | WS_TABSTOP | BS_PUSHBUTTON`) and Button `CLOSE_ID` (`tr::common_close()`, `DIALOG_STYLE_CHILD |
-/// WS_TABSTOP | BS_DEFPUSHBUTTON`). 34 items; the order is the Tab order.
+/// C# `BuildItems()`: header and privacy note, a label and a value Static per row, then the Copy and Close buttons (34 items; the order is the Tab order).
 pub fn build_items(display: &DiagnosticsDisplay) -> Vec<DialogItem> {
     use super::native::template::{DialogControlClass as C, DialogItem as I};
     use crate::win32::dialog_native as n;
@@ -158,10 +151,7 @@ pub fn button_height(m: &dyn DialogMeasure) -> i32 {
     m.dy(14).max(m.line_height().wrapping_add(m.dy(6)))
 }
 
-/// C# `RowHeights(clientWidth)` + `PreferredClientSize()`: `margin_x = dx(14)`, `margin_y = dy(12)`, `label_width = dx(125)`, `column_gap = dx(6)`; `width =
-/// dx(400)`; `value_width = width - 2 * margin_x - label_width - column_gap`; `row[r] = max(measure_item_height(FIRST_LABEL_ID + r, label_width),
-/// measure_item_height(FIRST_VALUE_ID + r, value_width))`; `height = margin_y + measure_item_height(HEADER_ID, width - 2 * margin_x) + dy(3) +
-/// measure_item_height(NOTE_ID, width - 2 * margin_x) + dy(10) + sum(row[r] + dy(3)) + dy(8) + button_height + margin_y`. Wrapping `i32` arithmetic.
+/// C# `RowHeights(clientWidth)` + `PreferredClientSize()`: fixed margins, a 400-unit width, one wrapped row height per label / value pair. Wrapping `i32` arithmetic.
 pub fn preferred_client_size(m: &dyn DialogMeasure) -> (i32, i32) {
     let mx = m.dx(14);
     let my = m.dy(12);
@@ -190,11 +180,7 @@ pub fn preferred_client_size(m: &dyn DialogMeasure) -> (i32, i32) {
     (width, h)
 }
 
-/// C# `LayoutControls(clientWidth, clientHeight)` (`client_height` unused): `content = client_width - 2 * margin_x`; `y = margin_y`; header `Place(HEADER_ID,
-/// margin_x, y, content, h)`, `y += h + dy(3)`; note the same with `y += h + dy(10)`; `value_x = margin_x + label_width + column_gap`; `value_width = client_width -
-/// margin_x - value_x`; per row `height = max(measure label at label_width, measure value at value_width)`, `Place(label, margin_x, y, label_width, height)`,
-/// `Place(value, value_x, y, value_width, height)`, `y += height + dy(3)`; `y += dy(8)`; the row `[COPY_ID, CLOSE_ID]` at `top = y`, `right_margin = margin_x`,
-/// `height = button_height`.
+/// C# `LayoutControls(clientWidth, clientHeight)` (`client_height` unused): header, note, one row per label / value pair, then the Copy / Close button row.
 pub fn layout_plan(m: &dyn DialogMeasure, client_width: i32) -> DiagnosticsLayoutPlan {
     let mx = m.dx(14);
     let my = m.dy(12);

@@ -3,9 +3,7 @@
 //! button, edit, static, combo box, list box, progress, trackbar, tooltip, list view and header constants, plus the byte sizes of the structures the C# code
 //! fills by hand (`*_SIZE`).
 //!
-//! Unit W8-11c. 181 constants (class `ControlConstants` of `tests/golden/win32-constants.json`). SDK names (D-W8B3-2); the ones the SDK has no name for are
-//! `COMBOBOXINFO_SIZE`-style `<STRUCT>_SIZE` names and are cross-checked against `size_of::<windows type>()` by the tests (they are the x64 sizes).
-//! Three constants repeat `messages` values (`WM_NCDESTROY`, `WM_MOUSEMOVE`, `WM_USER`) and are re-exported.
+//! SDK names; `<STRUCT>_SIZE` constants are the x64 sizes, cross-checked against `size_of` by the tests.
 
 // Repeated in the C# class, same value as `messages`: re-exported, not redefined.
 pub use super::messages::{WM_MOUSEMOVE, WM_NCDESTROY, WM_USER};
@@ -180,10 +178,10 @@ pub const LVNI_SELECTED: i32 = 2; // LvniSelected
 pub const LVCOLUMNW_SIZE: i32 = 56; // LvColumnSize
 pub const LVITEMW_SIZE: i32 = 88; // LvItemSize
 pub const NMHDR_SIZE: i32 = 24; // NmHdrSize
-// C# value, kept for the golden: NOT the x64 size of NMLISTVIEW (64). Unused in C# (found by the W8-11c audit).
+// C# value, kept for the golden: NOT the x64 size of NMLISTVIEW (64). Unused in C#.
 pub const NMLISTVIEW_SIZE: i32 = 88; // NmListViewSize
 pub const NMCUSTOMDRAW_SIZE: i32 = 80; // NmCustomDrawSize
-// C# value, kept for the golden: NOT the x64 size of NMLVCUSTOMDRAW (136). Unused in C# (found by the W8-11c audit).
+// C# value, kept for the golden: NOT the x64 size of NMLVCUSTOMDRAW (136). Unused in C#.
 pub const NMLVCUSTOMDRAW_SIZE: i32 = 104; // NmLvCustomDrawSize
 pub const HDM_GETITEM: u32 = 0x120B; // HdmGetItem
 pub const HDM_SETITEM: u32 = 0x120C; // HdmSetItem

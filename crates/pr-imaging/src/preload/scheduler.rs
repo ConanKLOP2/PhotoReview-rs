@@ -1,19 +1,14 @@
-//! Port of `PhotoReview.Imaging/Preload/PreloadScheduler.cs` (C# baseline d92d6aae, 966 lines, 57 KB): the scheduler
-//! shell. It owns the cancellation lifetimes, the run threads, the worker slots, the wake-up on navigation, the
-//! memory-pause auto-resume, the warmed-key set and disposal. WHAT to preload next is decided by
-//! [`super::queue::RunQueue`] (W4-15a); the pure rules and log texts are in [`super::policy`] (W4-15a). Contract:
-//! `contracts/W4-15b.md`. PARITY I-11, P-16, INV-1 (fresh key after
-//! decode), C-05/C-20 (cleared keys).
+//! Port of `PhotoReview.Imaging/Preload/PreloadScheduler.cs`: the scheduler shell (cancellation lifetimes, run threads,
+//! worker slots, navigation wake-up, memory-pause auto-resume, warmed-key set, disposal). WHAT to preload is decided by
+//! [`super::queue::RunQueue`]; the pure rules and log texts are in [`super::policy`]. PARITY I-11, P-16, INV-1, C-05/C-20.
 //!
-//! Threads (R0003, no async runtime): `preload_around` runs the run's first steps on the CALLER's thread (C# the
-//! synchronous prefix of `RunPreloadSchedulerAsync`: order build, window candidates, first `workers` dispatches) and
-//! moves the rest to one named run thread (`pr-preload-run`) at the first point where C# would yield. Decodes run on
-//! the worker pool (`worker.rs`), never on the caller's thread. No lock is held while calling the target, the probe,
-//! the log, a hook or the prefetch; the only callbacks made under the gate are the entries snapshot (documented: it
-//! must not call the scheduler) and `OneShotTimerFactory::create_timer` (must not call back synchronously).
+//! Threads (no async runtime): `preload_around` runs the first steps on the CALLER's thread and moves the rest to the run
+//! thread `pr-preload-run`; decodes run on the worker pool, never on the caller's thread. No lock is held while calling
+//! the target, the probe, the log, a hook or the prefetch; only the entries snapshot (must not call the scheduler) and
+//! `OneShotTimerFactory::create_timer` (must not call back synchronously) run under the gate.
 //!
-//! `MSG_FAILED_DURING_DISPOSAL` has no Rust path: a run never "faults" (its panics are caught and logged as
-//! `MSG_SCHEDULER_FAILED`), so `dispose` has nothing to report (contract open question 4).
+//! `MSG_FAILED_DURING_DISPOSAL` has no Rust path: a run never "faults" (panics are caught and logged as
+//! `MSG_SCHEDULER_FAILED`).
 
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
@@ -53,15 +48,15 @@ pub type CallbackError = Box<dyn Error + Send + Sync>;
 /// C# `Func<CatalogEntry[]> snapshotEntries`: the current catalog entries, in catalog order. Called on the caller's
 /// thread when a run starts. `Err` (C# a throw while the catalog is being replaced) is logged as
 /// `"Preload kick failed; skipped"` and the kick does nothing (I6). The `Arc` identity is the snapshot identity of the
-/// whole-folder estimate cache (W4-07a).
+/// whole-folder estimate cache.
 pub type EntriesSnapshotFn = Arc<dyn Fn() -> Result<Arc<[CatalogEntry]>, CallbackError> + Send + Sync>;
 
-/// C# `Func<int>? snapshotVersion` (RV-I13, `ReviewCatalog::structural_version`): cheap change counter of the list behind
+/// C# `Func<int>? snapshotVersion` (`ReviewCatalog::structural_version`): cheap change counter of the list behind
 /// the entries callback. `Err` behaves like a throwing entries callback (I6).
 pub type SnapshotVersionFn = Arc<dyn Fn() -> Result<i32, CallbackError> + Send + Sync>;
 
 /// C# `Func<string, CancellationToken, Task>? prefetchSourceBytes` awaited: reads the whole source file into the
-/// source-bytes cache (W4-10a) before the decode. BLOCKING, called on a worker thread. Errors go through the same arms
+/// source-bytes cache before the decode. BLOCKING, called on a worker thread. Errors go through the same arms
 /// as the decode's (`Busy`, `Canceled`, `MissingCodec`, I/O, other).
 pub type PrefetchSourceBytesFn = Arc<dyn Fn(&str, &CancelToken) -> Result<(), DecodeError> + Send + Sync>;
 
@@ -246,7 +241,7 @@ struct Shared {
     seams: Mutex<Seams>,
 }
 
-/// C# `_preloadedKeys` / `_preloadedKeysBox` (RV-I15).
+/// C# `_preloadedKeys` / `_preloadedKeysBox`.
 #[derive(Debug, Default)]
 struct PreloadedKeys {
     keys: HashSet<ImageCacheKey>,
@@ -265,7 +260,7 @@ struct GateState {
     /// C# `_preloadSchedulerTask` / `_preloadSchedulerCts`.
     scheduler_run: Option<RunHandle>,
     scheduler_lifetime_id: Option<u64>,
-    /// C# `_schedulerRunId`, `_schedulerRunExiting`, `_schedulerSnapshotVersion` (RV-I12/RV-I13).
+    /// C# `_schedulerRunId`, `_schedulerRunExiting`, `_schedulerSnapshotVersion`.
     run_id: u64,
     run_exiting: bool,
     snapshot_version: i32,
@@ -609,14 +604,14 @@ impl PreloadScheduler {
         lock(&self.shared.gate).resumes_for_tests
     }
 
-    /// C# `BeforeSchedulerExitForTests` (RV-I12): runs on the loop's exit path, after its final version check, before the
+    /// C# `BeforeSchedulerExitForTests`: runs on the loop's exit path, after its final version check, before the
     /// run completes (on whatever thread the run is on).
     #[doc(hidden)]
     pub fn set_before_scheduler_exit_for_tests(&self, hook: Option<TestHook>) {
         lock(&self.shared.seams).before_scheduler_exit = hook;
     }
 
-    /// C# `PreloadedKeyCountForTests` (RV-I15).
+    /// C# `PreloadedKeyCountForTests`.
     #[doc(hidden)]
     pub fn preloaded_key_count_for_tests(&self) -> usize {
         lock(&self.shared.preloaded_keys).keys.len()
@@ -693,7 +688,7 @@ impl Shared {
         if resume_generation.is_none() {
             self.pace.record(center);
         }
-        // RV-I13: read before the snapshot is taken, so a change in between only costs one extra restart.
+        // Read before the snapshot is taken, so a change in between only costs one extra restart.
         let snapshot_version = match &self.snapshot_version {
             Some(version) => version()?,
             None => 0,
@@ -719,7 +714,7 @@ impl Shared {
         }
     }
 
-    /// The gate part of [`Shared::preload_around_core`]. `retired` receives the lifetime an RV-I13 retire cancelled
+    /// The gate part of [`Shared::preload_around_core`]. `retired` receives the lifetime a retire cancelled
     /// (its waiting jobs are cancelled by the caller, outside the gate).
     fn kick_locked(
         &self,
@@ -747,7 +742,7 @@ impl Shared {
             && gate.scheduler_lifetime_id == Some(current_id)
             && !gate.current.token.is_canceled()
         {
-            // RV-I13: the entries changed without a cancel (e.g. an undo re-inserted a file): the running loop iterates
+            // The entries changed without a cancel (e.g. an undo re-inserted a file): the running loop iterates
             // a stale snapshot whose indices now name other files. Retire it exactly like cancel() does.
             gate.current.token.cancel();
             self.events.wake();
@@ -918,7 +913,7 @@ impl Shared {
         let hit = self.target.try_get_cached_preview(&fresh);
         if hit {
             let mut warmed = lock(&self.preloaded_keys);
-            // RV-I15: a new box makes every key of the old box unmatchable: drop them.
+            // A new box makes every key of the old box unmatchable: drop them.
             if fresh.target_box() != warmed.decode_box {
                 warmed.keys.clear();
                 warmed.decode_box = fresh.target_box();
@@ -972,7 +967,7 @@ impl Shared {
                 WorkerEnd::Done(PreloadOutcome::Failed)
             }
             DecodeError::Canceled if !cancel.is_canceled() => {
-                // RV-I14: cancelled by someone else's token: only this item failed (not retried this lifetime).
+                // Cancelled by someone else's token: only this item failed (not retried this lifetime).
                 self.log.warn(&policy::format_foreign_cancel(path, &error.to_string()));
                 WorkerEnd::Done(PreloadOutcome::Failed)
             }
@@ -987,7 +982,7 @@ impl Shared {
         }
     }
 
-    /// C# `TryExitRun(runId, seenVersion, paused, ct)` (RV-I12), under the gate.
+    /// C# `TryExitRun(runId, seenVersion, paused, ct)`, under the gate.
     fn try_exit_run(self: &Arc<Self>, run_id: u64, seen_version: i64, paused: bool, cancel: &CancelToken) -> bool {
         let mut gate = lock(&self.gate);
         if !paused && !cancel.is_canceled() && self.priority_version.load(Ordering::SeqCst) != seen_version {
@@ -1431,13 +1426,13 @@ impl RunLoop {
     fn after_inner(&mut self) -> Result<(), CallbackError> {
         let shared = Arc::clone(&self.shared);
         let paused = self.queue.is_paused();
-        // Q-R17: the window may run out right as its decodes finish calibrating the estimate: one more pass.
+        // The window may run out right as its decodes finish calibrating the estimate: one more pass.
         if !paused && self.running.is_empty() && self.queue.calibration_changed(&shared.sizes) {
             self.phase = Phase::Top;
             return Ok(());
         }
         if paused || self.running.is_empty() {
-            // RV-I12: a navigation that landed after this pass read the version takes another pass instead of exiting.
+            // A navigation that landed after this pass read the version takes another pass instead of exiting.
             if !shared.try_exit_run(self.run_id, self.queue.seen_version(), paused, &self.lifetime.token) {
                 self.phase = Phase::Top;
                 return Ok(());

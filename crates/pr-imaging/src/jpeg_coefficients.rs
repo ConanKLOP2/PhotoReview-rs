@@ -1,11 +1,9 @@
-//! Rust-only hardening (SECURITY-REVIEW-2026-12-03 media-1), no C# source: the memory a progressive or multi-scan JPEG
-//! needs for its full-size DCT coefficient buffers, whatever the scale of the output. The C# guards only count the
-//! output bitmap. Used by the TurboJPEG decoder and by the WIC decoder (measured: WIC keeps these buffers too, also for
-//! a scaled decode). PARITY: X-sec-turbojpeg-coefficient-admission, X-sec-wic-coefficient-admission.
+//! Rust-only hardening (no C# source): the memory a progressive or multi-scan JPEG needs for its full-size DCT
+//! coefficient buffers, whatever the output scale (the C# guards count only the output bitmap). Used by the TurboJPEG and
+//! WIC decoders. PARITY: X-sec-turbojpeg-coefficient-admission, X-sec-wic-coefficient-admission.
 //!
-//! Pure and safe: a marker walk over any `Read + Seek` that reads only the headers in front of the first scan (segment
-//! payloads other than the frame header are skipped by seeking). A slice already in memory is walked to its end
-//! ([`scan_jpeg_slice`]); a source that still has to be read is walked for at most [`HEADER_SCAN_LIMIT`] bytes
+//! Pure and safe: a marker walk over `Read + Seek` that reads only the headers before the first scan. An in-memory slice
+//! is walked to its end ([`scan_jpeg_slice`]); any other source for at most [`HEADER_SCAN_LIMIT`] bytes
 //! ([`scan_jpeg_source`]), and a walk that ends there assumes the worst case instead of "no frame".
 
 use std::io::{self, BufReader, Cursor, Read, Seek};

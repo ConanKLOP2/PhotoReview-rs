@@ -1,5 +1,5 @@
-//! Shared fake host for the settings framework tests (W8-19a, binding API for W8-19d..19m): `RecordingHost` implements `SettingsPageHost`, records one text line
-//! per call and answers from preset values keyed by control id. Pure: no OS, no window. Contract: `contracts/W8-19a.md`, "Test plan".
+//! Shared fake host for the settings framework tests: `RecordingHost` implements `SettingsPageHost`, records one text line
+//! per call and answers from preset values keyed by control id. Pure: no OS, no window.
 #![allow(dead_code)] // each test crate that includes this file uses a different part
 
 use std::cell::{Cell, RefCell};

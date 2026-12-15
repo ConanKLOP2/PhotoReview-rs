@@ -148,7 +148,7 @@ fn row(value: &serde_json::Value) -> BenchmarkResultRow {
     result
 }
 
-// C#: BenchmarkDialog golden cases from W8-18r oracle.
+// C#: BenchmarkDialog golden cases from the oracle.
 #[test]
 fn every_benchmark_layout_case_matches_the_csharp_golden() {
     let _language = fixture::LanguageGuard::english();

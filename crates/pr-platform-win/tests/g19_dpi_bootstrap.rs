@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.Shell.Tests/Startup/DpiAwarenessBootstrapTests.cs` (baseline 7eaee2a2) for `shell_startup::dpi::ensure_per_monitor_v2` (lane cx-testgaps-g19).
+//! Port of `PhotoReview.Shell.Tests/Startup/DpiAwarenessBootstrapTests.cs` (baseline 7eaee2a2) for `shell_startup::dpi::ensure_per_monitor_v2`.
 //! Fakes only: no process-wide DPI awareness is touched.
 #![cfg(windows)]
 

@@ -4,10 +4,8 @@
 //! cache miss so an open-folder placeholder never forces a second full decode of a source the preview is already
 //! decoding (PARITY I-09, INV-8). Not a general decoder: every failure is "no thumbnail" (`Ok(None)`), never an error.
 //!
-//! Layering (P-22): this file is PURE. The WIC calls (`CreateDecoderFromStream`, `GetFrame`, `GetThumbnail`, the
-//! 32bppPBGRA format converter, the frame metadata query reader) live in `pr_platform_win::wic` behind the three
-//! traits below ([`EmbeddedThumbnailBackend`] -> [`EmbeddedThumbnailFrame`] -> [`EmbeddedThumbnailBitmap`]), implemented
-//! by W4-11c/W4-11d. Tests of this file use a fake backend; the real-WIC differential tests are `#[ignore = "native"]`.
+//! Pure layer: the WIC calls live in `pr_platform_win::wic` behind the three traits below
+//! ([`EmbeddedThumbnailBackend`] -> [`EmbeddedThumbnailFrame`] -> [`EmbeddedThumbnailBitmap`]). Tests use a fake backend.
 
 use std::fmt;
 use std::path::Path;
@@ -93,7 +91,7 @@ pub trait EmbeddedThumbnailFrame {
 
     /// EXIF orientation 1..=8 via the frame's metadata query reader (`/app1/ifd/{ushort=274}` then
     /// `System.Photo.Orientation`); 1 for absent, out of range, or any failure (C# `WicExifReader.ReadOrientation`
-    /// never throws). Pure rule: W4-02a `ExifOrientation::read_from_wic`.
+    /// never throws). Pure rule: `ExifOrientation::read_from_wic`.
     fn orientation(&mut self) -> i32;
 }
 

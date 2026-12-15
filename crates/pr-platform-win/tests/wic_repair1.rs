@@ -1,6 +1,5 @@
-//! Repair round 1 tests for W4-11e: .NET exception classification of raw WIC failures, failing output streams, and the
-//! boundaries/constants the unit tests left unpinned. Pure tests need W4-11a's `exception_kind_for_hresult`; native
-//! tests are `#[ignore]` and only touch memory.
+//! Tests for the .NET exception classification of raw WIC failures, failing output streams, and the boundaries/constants the unit tests left unpinned.
+//! Native tests are `#[ignore]` and only touch memory.
 #![cfg(windows)]
 
 use pr_imaging::decode_types::DecodeBox;
@@ -203,8 +202,6 @@ fn scale_error_display_texts() {
     );
     assert!(ScaleError::TooLarge { byte_count: 5 }.to_string().contains("5 bytes"));
 }
-
-// ---- repair round 2 (W4-11e) ----
 
 const PLATFORM_NOT_SUPPORTED: i32 = 0x8013_1539_u32 as i32;
 const CUSTOM_ATTRIBUTE_FORMAT: i32 = 0x8013_1605_u32 as i32;

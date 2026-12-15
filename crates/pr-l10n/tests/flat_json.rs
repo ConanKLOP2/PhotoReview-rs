@@ -1,8 +1,6 @@
-//! Port of `FlatJsonReaderDifferentialTests` (C# baseline d92d6aae): the compile-time reader (`keygen::read_flat_json`)
-//! and the runtime parser (`LanguageCatalog::try_parse`) must agree on which catalogs are valid and on what they
-//! contain. In C# the reference is `System.Text.Json`; here it is the hand-written runtime parser, whose own
-//! behaviour is pinned against C# by the `l10n-catalog` and `l10n-flat-json` goldens.
-//! Each test names its C# twin in a comment.
+//! Port of `FlatJsonReaderDifferentialTests` (C# baseline d92d6aae): the compile-time reader (`keygen::read_flat_json`) and the runtime parser
+//! (`LanguageCatalog::try_parse`) must agree on which catalogs are valid and on what they contain. The C# reference is `System.Text.Json`; here it is
+//! the hand-written runtime parser, pinned against C# by the `l10n-catalog` and `l10n-flat-json` goldens. Each test names its C# twin in a comment.
 
 #[path = "../build/keygen.rs"]
 #[allow(dead_code)] // the whole generator module is compiled here; the tests use part of it
@@ -232,7 +230,7 @@ fn soup_agrees() {
 
 #[test]
 fn lone_surrogate_in_skipped_meta_agrees_with_runtime() {
-    // C#: FlatJsonReaderDifferentialTests.LoneSurrogateInSkippedMeta_AgreesWithRuntime (R33). The reader must accept
+    // C#: FlatJsonReaderDifferentialTests.LoneSurrogateInSkippedMeta_AgreesWithRuntime. The reader must accept
     // these (it never materialises skipped values); the Rust runtime parser reads `_meta` names (contract §2), so it
     // reports `unreadable text` only for the one text with a lone surrogate NAME inside `_meta`.
     for text in [

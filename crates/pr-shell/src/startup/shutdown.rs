@@ -1,5 +1,4 @@
-//! Port of `PhotoReview.Shell.Win32/Startup/ShellStartup.cs` lines 218-251 (`FailStartup`), 651-665 (`CloseSecondaryWindows`) and 667-684 (`Cleanup`) (baseline `d92d6aae`): the real objects
-//! behind `pr_app::startup::shutdown::{ShutdownSteps, FailureSteps}`. Unit W8-17e. Contract: `contracts/W8-17e.md`. The ORDER is `pr_app`'s; this file only says what each step touches.
+//! Port of `ShellStartup.cs` lines 218-251 (`FailStartup`), 651-665 (`CloseSecondaryWindows`) and 667-684 (`Cleanup`) (baseline `d92d6aae`): the real objects behind `pr_app::startup::shutdown::{ShutdownSteps, FailureSteps}`. The ORDER is `pr_app`'s; this file only says what each step touches.
 
 use std::error::Error;
 use std::rc::Rc;
@@ -37,7 +36,7 @@ impl StateSteps {
 }
 
 /// Disposes the session writer of `graph` explicitly (C# `ServiceProvider.Dispose()` disposes it: flush, bounded 2 s; idempotent), THEN drops the graph. The explicit call matters because
-/// other threads (early decode, preload) can still hold an `Arc` of the services, so the last-`Arc` `Drop` may never run before `process::exit` (review ST-SHELL M5).
+/// other threads (early decode, preload) can still hold an `Arc` of the services, so the last-`Arc` `Drop` may never run before `process::exit`.
 pub fn dispose_graph(graph: StartupGraph) {
     if let Some(writer) = &graph.session_writer {
         writer.dispose();
@@ -46,7 +45,6 @@ pub fn dispose_graph(graph: StartupGraph) {
 }
 
 impl ShutdownSteps for StateSteps {
-    /// `instance.borrow().as_ref().map(|scope| scope.stop_listening())`.
     fn stop_listening(&mut self) {
         let instance = self.state.instance.borrow().clone();
         if let Some(scope) = instance {
@@ -54,7 +52,6 @@ impl ShutdownSteps for StateSteps {
         }
     }
 
-    /// `coalescer.borrow_mut().take()` then `dispose()` (after the borrow ended).
     fn dispose_coalescer(&mut self) {
         let coalescer = self.state.coalescer.borrow_mut().take();
         if let Some(coalescer) = coalescer {
@@ -62,7 +59,6 @@ impl ShutdownSteps for StateSteps {
         }
     }
 
-    /// `state.close_secondary_windows()`.
     fn close_secondary_windows(&mut self) {
         self.state.close_secondary_windows();
     }
@@ -72,7 +68,6 @@ impl ShutdownSteps for StateSteps {
         dispose_main(&self.state);
     }
 
-    /// `cloak.borrow_mut().take()` (the `Drop` of `StartupCloak` is `Dispose`).
     fn dispose_cloak(&mut self) {
         let cloak = self.state.cloak.borrow_mut().take();
         drop(cloak);
@@ -97,12 +92,10 @@ impl ShutdownSteps for StateSteps {
         drop(services);
     }
 
-    /// `AppLog::global().shutdown()`.
     fn shutdown_log(&mut self) {
         AppLog::global().shutdown();
     }
 
-    /// `instance.borrow_mut().take()` then `dispose()` (releases the mutex).
     fn dispose_instance_scope(&mut self) {
         let scope = self.state.instance.borrow_mut().take();
         if let Some(scope) = scope {
@@ -110,7 +103,6 @@ impl ShutdownSteps for StateSteps {
         }
     }
 
-    /// `perf.borrow_mut().take()` (the `Drop` of the listener flushes and stops its writer).
     fn dispose_perf_listener(&mut self) {
         let perf = self.state.perf.borrow_mut().take();
         drop(perf);
@@ -118,7 +110,6 @@ impl ShutdownSteps for StateSteps {
 }
 
 impl FailureSteps for StateSteps {
-    /// `AppLog::global().error_forced("Startup failed", error)`.
     fn log_failure(&mut self, error: &dyn Error) {
         AppLog::global().error_forced("Startup failed", &UnhandledError(error.to_string()));
     }
@@ -147,12 +138,10 @@ impl FailureSteps for StateSteps {
         }
     }
 
-    /// `state.forced_exit.set(Some(code))`.
     fn force_exit_code(&mut self, code: i32) {
         self.state.forced_exit.set(Some(code));
     }
 
-    /// `state.close_secondary_windows()`.
     fn close_secondary_windows(&mut self) {
         self.state.close_secondary_windows();
     }
@@ -162,14 +151,13 @@ impl FailureSteps for StateSteps {
         dispose_main(&self.state);
     }
 
-    /// `MessageLoop::quit(code)`.
     fn quit(&mut self, code: i32) {
         MessageLoop::quit(code);
     }
 }
 
 impl StartupState {
-    /// C# `CloseSecondaryWindows()`: `services.secondary_port_host.dispose()` on the UI thread, BEFORE the owner window is destroyed (D-W8B5-11 b; idempotent, "not loaded when never needed"). A panic is
+    /// C# `CloseSecondaryWindows()`: `services.secondary_port_host.dispose()` on the UI thread, BEFORE the owner window is destroyed (idempotent, "not loaded when never needed"). A panic is
     /// caught and logged `AppLog::error_forced("Could not close the secondary windows", ..)` (the cleanup must not block the exit). No services: nothing.
     pub(super) fn close_secondary_windows(self: &Rc<Self>) {
         let host = self

@@ -1,19 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Viewing/PresentationComposer.cs` (354 lines, WP-21, baseline `d92d6aae`). Unit W8-16c (contract `contracts/W8-16c.md`).
-//!
-//! State and draw order of the "image presentation" part of the main window (replaces `MainImage` + `OutgoingImage` + `ComparePanel` of
-//! `MainWindow.xaml`), separate from the window so it runs on an offscreen surface and a fake frame clock:
-//! - order, bottom to top: main image, crossfade layer ([`CrossfadeLayer`]), compare panel ([`compare::draw`]); the canvas is cleared by the caller;
-//! - same-image upgrade (preview -> full, ADR 0008): the new buffer is uploaded FIRST in stripes at Background priority (`GpuImageCache::prefetch`),
-//!   the old image keeps being drawn into the very same destination box until the new bitmap is complete (or [`MAX_DEFER_MS`] passed), so no
-//!   frame blocks the UI thread for tens of ms and the layout does not jump (the box is decided by layout, not by the buffer);
-//! - filter: `viewing::scaling_policy::choose` (a heavy downscale in motion is drawn `Linear`, then redrawn with the requested filter once still
-//!   for `SETTLE_MS`).
-//!
-//! GPU bitmaps are keyed by `PixelBuffer::id()` (INV-1), never by path. UI thread only; the composer is `!Send`.
-//!
-//! Rust shape: all state lives in one `Rc<Inner>` behind `Cell`/`RefCell`. The callbacks that outlive a call (the `UploadCompleted` handler, the
-//! deadline job given to `schedule_on_ui`, the settle frame handler) hold a `Weak<Inner>`, so a dropped composer is simply ignored. No state borrow
-//! is held while `invalidate`, the clock, the cache, the timestamp function or a `CurrentChanged` handler runs (D-W8B4V-9, trap T2).
+//! Port of `PhotoReview.Shell.Win32/Viewing/PresentationComposer.cs`: state and draw order of the image presentation (main image, crossfade layer, compare panel; the canvas is cleared by the caller).
+//! Same-image upgrade (preview -> full): the new buffer is uploaded FIRST in stripes at Background priority while the old image keeps being drawn into the same destination box until it is complete (or [`MAX_DEFER_MS`] passed).
+//! GPU bitmaps are keyed by `PixelBuffer::id()`. UI thread only (`!Send`); callbacks hold a `Weak<Inner>` and no state borrow is held while `invalidate`, the clock, the cache or a `CurrentChanged` handler runs.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
@@ -69,8 +56,8 @@ pub struct ComposedFrame {
     pub degraded: bool,
 }
 
-/// C# `Action<TimeSpan, Action> scheduleOnUi`: runs the closure on the UI thread after the delay (the host owns the timer and the dispatcher,
-/// D-W8B4V-4). The closure is not `Send`: the host keeps it in a UI-thread queue and posts a `Send` wake job (precedent: `StripeScheduler`, D-W8B3S-2).
+/// C# `Action<TimeSpan, Action> scheduleOnUi`: runs the closure on the UI thread after the delay (the host owns the timer and the dispatcher).
+/// The closure is not `Send`: the host keeps it in a UI-thread queue and posts a `Send` wake job (precedent: `StripeScheduler`).
 pub type ScheduleOnUi = Rc<dyn Fn(Duration, Box<dyn FnOnce()>)>;
 
 /// C# `Func<long> timestamp`: QPC ticks.
@@ -137,7 +124,7 @@ struct Inner {
     has_last_drawn: Cell<bool>,
     last_motion_ticks: Cell<i64>,
     settle_armed: Cell<bool>,
-    /// Rust-only (P-493): the room below the compare panel, set by the window from the status panel before each compare frame.
+    /// Rust-only: the room below the compare panel, set by the window from the status panel before each compare frame.
     compare_bottom: Cell<f64>,
     settle_subscription: Cell<Option<FrameHandlerId>>,
     upload_subscription: Cell<Option<u64>>,
@@ -152,7 +139,6 @@ impl Inner {
         (self.now)()
     }
 
-    /// C# `ArmPendingDeadline(token)`.
     fn arm_pending_deadline(self: &Rc<Self>, token: i64) {
         let weak = Rc::downgrade(self);
         let job: Box<dyn FnOnce()> = Box::new(move || {
@@ -167,7 +153,6 @@ impl Inner {
         (self.schedule_on_ui)(Duration::from_millis(MAX_DEFER_MS.unsigned_abs()), job);
     }
 
-    /// C# `OnUploadCompleted(pixelBufferId)`.
     fn on_upload_completed(&self, pixel_buffer_id: i64) {
         if self.disposed.get() {
             return;
@@ -182,7 +167,6 @@ impl Inner {
         }
     }
 
-    /// C# `TryPromotePending()`.
     fn try_promote_pending(&self) -> bool {
         let Some(pending) = self.pending.borrow().clone() else {
             return false;
@@ -211,7 +195,6 @@ impl Inner {
         true
     }
 
-    /// C# `LastDrawn`.
     fn last_drawn(&self) -> Option<(Arc<PixelBuffer>, RectD, ImageInterpolation)> {
         if !self.has_last_drawn.get() {
             return None;
@@ -223,7 +206,6 @@ impl Inner {
         Some((current, self.last_drawn_rect.get(), self.last_drawn_interpolation.get()))
     }
 
-    /// C# `SetSettleArmed(armed)`.
     fn set_settle_armed(self: &Rc<Self>, armed: bool) {
         if armed == self.settle_armed.get() || (self.disposed.get() && armed) {
             return;
@@ -243,7 +225,6 @@ impl Inner {
         }
     }
 
-    /// C# `OnSettleTick`.
     fn on_settle_tick(&self) {
         if self.now().saturating_sub(self.last_motion_ticks.get()) < self.settle_ticks {
             self.clock.request_frame();
@@ -253,7 +234,6 @@ impl Inner {
         (self.invalidate)();
     }
 
-    /// C# `Dispose()`.
     fn dispose(self: &Rc<Self>) {
         if self.disposed.replace(true) {
             return;
@@ -345,7 +325,6 @@ impl PresentationComposer {
         self.inner.pending.borrow().clone()
     }
 
-    /// C# `Crossfade`.
     pub fn crossfade(&self) -> &CrossfadeLayer {
         &self.inner.crossfade
     }
@@ -558,7 +537,7 @@ impl PresentationComposer {
         })
     }
 
-    /// Rust-only (P-493): the DIP left below the compare panel of the next frames (`compare::layout::reserve_below`).
+    /// Rust-only: the DIP left below the compare panel of the next frames (`compare::layout::reserve_below`).
     pub fn set_compare_bottom_margin(&self, bottom: f64) {
         self.inner.compare_bottom.set(bottom);
     }

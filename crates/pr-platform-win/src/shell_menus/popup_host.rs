@@ -1,8 +1,5 @@
-//! Port of `PhotoReview.Shell.Win32/Menus/NativePopupMenuHost.cs` (149 lines, baseline `d92d6aae`). Unit W8-14f. Contract: `contracts/W8-14f.md`.
-//!
-//! C-12 host (NE-4 = a): a native `CreatePopupMenu` + `TrackPopupMenuEx` with `TPM_RETURNCMD`. Modal: the menu pumps messages itself, so keyboard,
-//! accessibility, submenus and multi-monitor are the system's. The dark look is painted by the app (owner-draw, `owner_draw::OwnerDrawMenuSession`),
-//! not by uxtheme. Runs on the UI thread of the owner window.
+//! Port of `PhotoReview.Shell.Win32/Menus/NativePopupMenuHost.cs`: a native `CreatePopupMenu` + `TrackPopupMenuEx` with `TPM_RETURNCMD`. Modal, on the UI thread of the owner window;
+//! keyboard, accessibility, submenus and multi-monitor are the system's. The dark look is painted by `owner_draw::OwnerDrawMenuSession`, not by uxtheme.
 
 use std::cell::{Cell, RefCell};
 use std::error::Error;
@@ -79,7 +76,7 @@ impl NativePopupMenuHost {
         }
     }
 
-    /// The log the owner-draw session reports a swallowed paint panic to (D-W8B4I-9); none by default.
+    /// The log the owner-draw session reports a swallowed paint panic to; none by default.
     pub fn with_log(mut self, log: Arc<dyn Log>) -> Self {
         self.log = Some(log);
         self
@@ -149,7 +146,7 @@ impl NativePopupMenuHost {
                 let Ok(sub) = user32::create_popup_menu() else {
                     continue;
                 };
-                // Until it is appended the submenu is not owned by `menu`: destroy it ourselves if the append fails (T1).
+                // Until it is appended the submenu is not owned by `menu`: destroy it ourselves if the append fails.
                 let mut sub_guard = MenuGuard(Some(sub));
                 self.populate(sub, &item.children, ids, session);
                 if append_item(menu, flags | MF_POPUP, sub as usize, item, session) {

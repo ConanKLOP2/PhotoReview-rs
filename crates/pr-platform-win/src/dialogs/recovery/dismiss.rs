@@ -1,5 +1,5 @@
-//! Port of `RecoveryDialog.cs` lines 668-700: Clear selected / Clear all (the Dismiss decision, INV-5 on screen). `Dismiss(rows)`. Unit W8-18v.
-//! Contract: `contracts/W8-18v.md`. The journal write is the `DismissFn` the caller gave to the presenter (`OperationJournal::dismiss`); this file asks and reports.
+//! Port of `RecoveryDialog.cs` lines 668-700: Clear selected / Clear all (the Dismiss decision, INV-5 on screen). `Dismiss(rows)`.
+//! The journal write is the `DismissFn` the caller gave to the presenter (`OperationJournal::dismiss`); this file asks and reports.
 
 use pr_app::presenters::recovery_window::RecoveryDismissResult;
 

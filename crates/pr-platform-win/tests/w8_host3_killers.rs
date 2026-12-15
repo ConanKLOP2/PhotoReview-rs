@@ -1,7 +1,6 @@
-//! Mutation killers of lane cl-host3 (2026-10-31): `host/ui_dispatcher.rs` lines 246+ (batch, background, wake protocol, thread checks,
-//! trait impls). Everything runs on the TEST thread (no message loop, no helper thread that a broken mutant could hang): the dispatcher is driven
-//! by hand (`run_high_priority_batch`, `try_run_background`, `on_wake_message`) and the wake message is taken out of the queue with
-//! `PeekMessageW(PM_REMOVE)` WITHOUT dispatching it. Message-only window, never shown. No sleeps; the only wait is a busy spin on `Instant`.
+//! Tests for `host/ui_dispatcher.rs` (batch, background, wake protocol, thread checks, trait impls). Everything runs on the TEST thread (no message loop, no helper thread that a broken
+//! implementation could hang): the dispatcher is driven by hand and the wake message is taken out of the queue with `PeekMessageW(PM_REMOVE)` WITHOUT dispatching it.
+//! Message-only window, never shown. No sleeps; the only wait is a busy spin on `Instant`.
 #![cfg(windows)]
 
 use std::error::Error;
@@ -63,7 +62,6 @@ fn spin_past_the_slice() {
     }
 }
 
-/// 284 `run_high_priority_batch -> ()`, 370 `dequeue_high -> None`, 415 `execute -> ()`, 467/483 `post*`/`post_with_priority -> ()`, 375 `try_enqueue`:
 /// a posted Normal item runs when the batch is called on the UI thread, and Send/Normal/Render run in level order.
 #[test]
 #[ignore = "native: needs desktop"]
@@ -87,7 +85,7 @@ fn batch_runs_posted_items_in_priority_order_on_the_ui_thread() {
     dispatcher.shutdown();
 }
 
-/// 293 `>= -> <` in the slice check: an item that uses the whole slice ends the batch, the next item waits for the next wake.
+/// an item that uses the whole slice ends the batch, the next item waits for the next wake.
 #[test]
 #[ignore = "native: needs desktop"]
 fn batch_stops_after_the_item_that_used_up_the_fifty_millisecond_slice() {
@@ -121,7 +119,7 @@ fn batch_runs_many_fast_items_in_one_pass() {
     dispatcher.shutdown();
 }
 
-/// 301 `try_run_background -> true/false`: one Background item per call, `true` only when one ran; not while high-priority work waits.
+/// one Background item per call, `true` only when one ran; not while high-priority work waits.
 #[test]
 #[ignore = "native: needs desktop"]
 fn try_run_background_runs_one_item_and_reports_whether_it_ran() {
@@ -146,7 +144,7 @@ fn try_run_background_runs_one_item_and_reports_whether_it_ran() {
     dispatcher.shutdown();
 }
 
-/// 317 `on_wake_message -> ()`, 319 (`delete !` x2, `&& -> ||` at col 73), 438 `is_message_pending -> true/false`: with no message pending the wake runs the
+/// With no message pending the wake runs the
 /// high-priority batch AND one Background item; the remaining background item makes it ask for a new wake.
 #[test]
 #[ignore = "native: needs desktop"]
@@ -165,13 +163,13 @@ fn wake_message_runs_high_work_then_one_background_item_when_no_message_is_pendi
         "the Normal item and exactly one Background item"
     );
     assert!(dispatcher.has_background_work());
-    // 322:61 `ran_background && has_background_work`: a Background item ran and another waits -> a new wake is posted.
+    // a Background item ran and another waits -> a new wake is posted.
     assert_eq!(dispatcher.wake_messages_posted(), posted_before + 1);
     discard_wake_messages();
     dispatcher.shutdown();
 }
 
-/// 319 / 438 (the other side) and 322:61 `&& -> ||`: with a message waiting in the thread queue Background must not run, and no wake is requested
+/// with a message waiting in the thread queue Background must not run, and no wake is requested
 /// for it (nothing ran).
 #[test]
 #[ignore = "native: needs desktop"]
@@ -194,7 +192,7 @@ fn wake_message_leaves_background_alone_while_a_message_is_pending() {
     dispatcher.shutdown();
 }
 
-/// 322:42 `|| -> &&`: high-priority work left after the batch (slice used up) requests a new wake.
+/// high-priority work left after the batch (slice used up) requests a new wake.
 #[test]
 #[ignore = "native: needs desktop"]
 fn wake_message_requests_another_wake_while_high_priority_work_remains() {
@@ -212,7 +210,7 @@ fn wake_message_requests_another_wake_while_high_priority_work_remains() {
     dispatcher.shutdown();
 }
 
-/// 390 `request_wake -> ()` / `delete !`: the first enqueue posts exactly one wake, later ones while the flag is set post none.
+/// the first enqueue posts exactly one wake, later ones while the flag is set post none.
 #[test]
 #[ignore = "native: needs desktop"]
 fn request_wake_posts_one_message_until_the_batch_clears_the_flag() {
@@ -231,7 +229,7 @@ fn request_wake_posts_one_message_until_the_batch_clears_the_flag() {
     dispatcher.shutdown();
 }
 
-/// 472/493 `invoke*`, 415 `execute`: an invoked item resolves its completion on the batch; a panic faults it with the message and is not logged;
+/// an invoked item resolves its completion on the batch; a panic faults it with the message and is not logged;
 /// a panicking `post` is logged and the batch continues.
 #[test]
 #[ignore = "native: needs desktop"]
@@ -262,7 +260,7 @@ fn invoke_completes_after_the_batch_and_posted_panics_are_logged() {
     dispatcher.shutdown();
 }
 
-/// 479 `check_access -> true/false`, `== -> !=`; 360 `reject_wrong_thread -> false`; 271/508 `verify_access`; 331 `shutdown -> ()`: from another thread
+/// From another thread
 /// the access check is false, `verify_access` is the exact error, batch / background / shutdown do nothing and log it.
 #[test]
 #[ignore = "native: needs desktop"]
@@ -298,7 +296,7 @@ fn calls_from_another_thread_are_rejected_and_logged() {
     assert!(dispatcher.is_shut_down());
 }
 
-/// 508-520 the `LoopDispatcher` impl forwards to the inherent methods (each `-> true/false/Ok(())/()` mutant).
+/// the `LoopDispatcher` impl forwards to the inherent methods.
 #[test]
 #[ignore = "native: needs desktop"]
 fn loop_dispatcher_seam_forwards_to_the_dispatcher() {
@@ -330,7 +328,7 @@ fn loop_dispatcher_seam_forwards_to_the_dispatcher() {
     dispatcher.shutdown();
 }
 
-/// 331 `shutdown -> ()` / 444 `ensure_class_registered -> Ok(())`: after `shutdown` posts are dropped, an invoke resolves as dropped, a second
+/// after `shutdown` posts are dropped, an invoke resolves as dropped, a second
 /// dispatcher can be created on the same thread again.
 #[test]
 #[ignore = "native: needs desktop"]

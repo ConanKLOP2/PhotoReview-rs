@@ -1,4 +1,4 @@
-//! UI review 2026-12-07, Settings window on the real dialog: captions, hint, row and slider alignment, version label and the minimum width
+//! Settings window on the real dialog: captions, hint, row and slider alignment, version label and the minimum width
 //! (ADR-D-2026-12-07-settings-ui-divergences). Real controls and real fonts; the dialog is closed before each test ends.
 #![cfg(windows)]
 #[path = "common/dialogs_dialog_fixture.rs"]

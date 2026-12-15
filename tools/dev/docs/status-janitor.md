@@ -1,7 +1,5 @@
 # status.sh and janitor.sh
 
-Moved verbatim from `tools/dev/README.md` (2026-10-26, README is now an index of all tools).
-
 `status.sh` shows quota, disk, processes, pipeline state, claims, PRs, and worktrees.
 
 ```bash

@@ -1,4 +1,4 @@
-//! Port of ShellSmokeTests.cs and Startup/ShellProcessTests.cs (contracts/W8-20a.md).
+//! Port of ShellSmokeTests.cs and Startup/ShellProcessTests.cs.
 #![cfg(windows)]
 #[path = "common/w8_20_process_fixture.rs"]
 mod fixture;

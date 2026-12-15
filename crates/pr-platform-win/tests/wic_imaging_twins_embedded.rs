@@ -156,9 +156,7 @@ impl Lcg {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Golden-driven native read (needs WIC; `-- --ignored` on Windows)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// Real WIC adapter for the pure reader, owned by this test binary.
 fn native_backend() -> Box<dyn EmbeddedThumbnailBackend> {
@@ -346,9 +344,7 @@ fn embedded_thumbnail_read_golden_native() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Native twins on the fixtures (`#[ignore = "native: needs WIC"]`)
-// ---------------------------------------------------------------------------------------------------------------------
 
 /// Copies a committed fixture into a scratch folder (native tests never write into `tests/fixtures`).
 fn copy_fixture(root: &TempRoot, fixture: &str, name: &str) -> PathBuf {
@@ -532,7 +528,7 @@ fn every_truncation_of_a_thumbnail_jpeg_native_never_panics() {
 #[test]
 #[ignore = "native: needs WIC"]
 fn mutated_app1_never_throws_native() {
-    // C#: Robustness/EmbeddedThumbnailMutationTests.MutatedApp1_NeverThrows (D42). 250 mutants of the APP1 segment
+    // C#: Robustness/EmbeddedThumbnailMutationTests.MutatedApp1_NeverThrows. 250 mutants of the APP1 segment
     // (1..3 byte writes inside it, plus a JpegBytes.Mutate pass every fifth mutant). A panic fails the test.
     let seed = fixture_bytes("quad-orientation-6.jpg");
     let (app1_start, app1_end) = app1_range(&seed);

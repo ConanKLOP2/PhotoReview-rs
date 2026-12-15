@@ -1,4 +1,4 @@
-//! Lane st-dialog-scenarios: the C# `ActionProfilesDialogTests` scenarios that had no Rust twin yet (Enter in the name box, every cancel
+//! The C# `ActionProfilesDialogTests` scenarios that had no Rust twin yet (Enter in the name box, every cancel
 //! path, Import x3, Export x2). Each opens the dialog on a hidden owner, drives it from the `ready` callback (so nothing blocks) and
 //! the file dialog is a fake: no Explorer, no real picker, files live in a `TempRoot`.
 
@@ -230,7 +230,7 @@ fn import_of_an_invalid_file_warns_and_keeps_the_list() {
     });
 }
 
-// New test (ui b3 #17, P-XX): a picker that fails to open used to be only logged; now the user gets the failed-import / failed-export box.
+// New test: a picker that fails to open used to be only logged; now the user gets the failed-import / failed-export box.
 #[test]
 #[ignore = "native: needs desktop"]
 fn a_failed_file_dialog_is_reported_not_silent() {

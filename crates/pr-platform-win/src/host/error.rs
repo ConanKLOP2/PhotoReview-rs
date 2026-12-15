@@ -1,10 +1,10 @@
-//! Error type of the window host (owned by W8-13a, used by 13a to 13f). Replaces the exceptions of `PhotoReview.Shell.Win32/Hosting`:
+//! Error type of the window host. Replaces the exceptions of `PhotoReview.Shell.Win32/Hosting`:
 //! `Win32Exception` (a failed `CreateWindowEx`, `RegisterClassEx`, `SetWaitableTimer`, `SetWindowText`, `MsgWaitForMultipleObjectsEx`),
 //! `InvalidOperationException` (re-entrant `MessageLoop.Run`, a second dispatcher on one thread), `ArgumentException` and
 //! `ArgumentOutOfRangeException` (zero wait handle, non-positive fixed period). Baseline `d92d6aae`.
 //!
 //! Not an error: a handler or window procedure that panics (see `pending_panic`), and the C# thread-affinity `InvalidOperationException`
-//! (the host types are `!Send`, so a call from another thread does not compile; D-W8B3H-4).
+//! (the host types are `!Send`, so a call from another thread does not compile).
 
 use std::fmt;
 

@@ -1,5 +1,5 @@
 //! Port of `PhotoReview.Shell.Win32/Dialogs/SettingsUi/Pages/DisplaySettingsPage.cs` (247 lines, baseline `d92d6aae`): the "Display" page (WPF `DisplayPage`):
-//! info overlay, toolbar (auto hide, opacity), auto-hiding info, loading/scaling, EXIF line fields, title bar fields. Unit W8-19e. Contract: `contracts/W8-19e.md`.
+//! info overlay, toolbar (auto hide, opacity), auto-hiding info, loading/scaling, EXIF line fields, title bar fields.
 //!
 //! Properties owned: `ShowInfoOverlay`, `ShowFileInfo`, `ShowFolderInfo`, `InfoOverlayFontSize`, `ShowZoomIndicator`, `ToolbarAutoHide(+DelayMs)`,
 //! `InfoOverlayAutoHide(+DelayMs)`, `ToolbarOpacityPercent`, `LoadingMode`, `ScalingQuality`, `ShowExifInfo`, `ExifInfoFields`, `TitleBarFields`.

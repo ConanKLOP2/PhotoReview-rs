@@ -1,7 +1,5 @@
-//! N4 (2026-11-05): killers and proofs for the survivors and timeouts of the `pr_turbojpeg::decoder` mutation run
-//! (`decoder.rs` 172:9, 178:9, 382:27, 492:22, 519:46, 580:23, 580:55, 611:9, 661:27, 992:9). Hand-written, no golden file, no
-//! sleep on the passing path. Loops that a mutant turns into endless loops run on a bounded thread, so such a mutant FAILS in
-//! seconds instead of timing the harness out.
+//! Tests and proofs for `pr_turbojpeg::decoder`. Hand-written, no golden file, no sleep on the passing path. Loops that can
+//! spin run on a bounded thread so they fail in seconds instead of timing out.
 
 use std::io::{self, Read};
 use std::sync::Arc;

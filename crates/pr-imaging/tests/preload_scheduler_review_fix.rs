@@ -1,6 +1,6 @@
 //! Port of `tests/PhotoReview.Imaging.Tests/PreloadSchedulerReviewFixTests.cs` (C# baseline d92d6aae, 224 lines): the
-//! review fixes RV-I12 (exit race), RV-I13 (snapshot change without Cancel), I6 (throwing callbacks), RV-I14 (foreign
-//! cancellation) and RV-I15 (box change drops the old warmed keys).
+//! review fixes: exit race, snapshot change without Cancel, throwing callbacks, foreign cancellation and box change
+//! dropping the old warmed keys.
 
 mod common;
 
@@ -30,7 +30,7 @@ fn slot_with(scheduler: PreloadScheduler) -> (Slot, Weak<OnceLock<PreloadSchedul
 #[test]
 fn navigation_during_scheduler_exit_is_preloaded() {
     // C#: PreloadSchedulerReviewFixTests.NavigationDuringSchedulerExit_IsPreloaded
-    // RV-I12: a navigation landing between the loop's final version check and its completion is still preloaded.
+    // a navigation landing between the loop's final version check and its completion is still preloaded.
     let fs = fake_fs();
     let entries = entries(&fs, 8, "a");
     let target = FakeTarget::new(&fs);
@@ -73,7 +73,7 @@ fn navigation_during_scheduler_exit_is_preloaded() {
 #[test]
 fn entries_changed_without_cancel_next_preload_uses_new_snapshot() {
     // C#: PreloadSchedulerReviewFixTests.EntriesChangedWithoutCancel_NextPreloadUsesNewSnapshot
-    // RV-I13: entries that changed without Cancel restart the running lifetime on the new snapshot.
+    // entries that changed without Cancel restart the running lifetime on the new snapshot.
     let fs = fake_fs();
     let old_entries = entries(&fs, 8, "old");
     let new_entries = entries(&fs, 8, "new");
@@ -121,7 +121,7 @@ fn entries_changed_without_cancel_next_preload_uses_new_snapshot() {
 #[test]
 fn unchanged_snapshot_version_joins_running_lifetime() {
     // C#: PreloadSchedulerReviewFixTests.UnchangedSnapshotVersion_JoinsRunningLifetime
-    // RV-I13: an unchanged snapshot version keeps joining the running lifetime (no restart per navigation).
+    // an unchanged snapshot version keeps joining the running lifetime (no restart per navigation).
     let fs = fake_fs();
     let entries = entries(&fs, 8, "same");
     let target = FakeTarget::new(&fs);
@@ -189,7 +189,7 @@ fn throwing_snapshot_entries_does_not_escape_preload_around() {
 #[test]
 fn foreign_cancellation_skips_only_that_item() {
     // C#: PreloadSchedulerReviewFixTests.ForeignCancellation_SkipsOnlyThatItem
-    // RV-I14: a foreign cancellation from one item fails only that item; later items still preload.
+    // a foreign cancellation from one item fails only that item; later items still preload.
     let fs = fake_fs();
     let entries = entries(&fs, 8, "oce");
     let target = FakeTarget::new(&fs);
@@ -223,7 +223,7 @@ fn foreign_cancellation_skips_only_that_item() {
 #[test]
 fn box_change_drops_old_box_keys() {
     // C#: PreloadSchedulerReviewFixTests.BoxChange_DropsOldBoxKeys
-    // RV-I15: warmed keys of an old target box are dropped when the box changes; items re-preload at the new box.
+    // warmed keys of an old target box are dropped when the box changes; items re-preload at the new box.
     let fs = fake_fs();
     let entries = entries(&fs, 8, "box");
     let target = FakeTarget::new(&fs);

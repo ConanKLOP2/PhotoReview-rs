@@ -1,4 +1,4 @@
-//! Remaining seam-observable W6 glue mutants; C# oracle: 7eaee2a2.
+//! Seam-observable glue tests; C# oracle: 7eaee2a2.
 #![cfg(windows)]
 
 #[path = "../src/display_clock.rs"]
@@ -23,14 +23,12 @@ use vblank_driver::{IVBlankDriver, NativeImportError};
 
 #[test]
 fn settings_debug_names_the_adapter() {
-    // Mutant recycle_bin_settings.rs:74:9: Debug::fmt -> Ok(Default::default()).
     let source = WindowsRecycleBinSettingsSource::with_reader(|_, _, _| panic!("Debug must not read registry"));
     assert_eq!(format!("{source:?}"), "WindowsRecycleBinSettingsSource");
 }
 
 #[test]
 fn settings_with_reader_preserves_the_injected_registry_reader() {
-    // Mutant recycle_bin_settings.rs:92:9: with_reader -> Default::default() (recursive construction).
     // C# RecycleBinCapacity policy: prefer the stricter user/machine quota; no real registry access.
     let source = WindowsRecycleBinSettingsSource::with_reader(|hive, key, name| {
         assert!(key.ends_with("Policies\\Explorer") || key.ends_with("Explorer\\BitBucket"));
@@ -50,14 +48,12 @@ fn settings_with_reader_preserves_the_injected_registry_reader() {
 
 #[test]
 fn display_clock_debug_names_the_clock() {
-    // Mutant display_clock.rs:64:9: Debug::fmt -> Ok(Default::default()).
     let clock = WindowsDisplayClock::new();
     assert_eq!(format!("{clock:?}"), "WindowsDisplayClock { .. }");
 }
 
 #[test]
 fn display_clock_instance_reuses_the_process_singleton() {
-    // Mutant display_clock.rs:82:9: instance -> Box::leak(Box::new(Default::default())).
     // C# WindowsDisplayClock.Instance; constructing the clock does not start its worker.
     assert!(std::ptr::eq(
         WindowsDisplayClock::instance(),
@@ -67,7 +63,7 @@ fn display_clock_instance_reuses_the_process_singleton() {
 
 #[test]
 fn native_import_error_preserves_exception_type_and_loader_message() {
-    // Mutants vblank_driver.rs:29:9,36:9: type_name/message -> empty or xyzzy.
+    // type_name and message are the real values.
     for (error, kind, message) in [
         (
             NativeImportError::dll_not_found("missing library"),
@@ -128,7 +124,6 @@ impl IVBlankDriver for RetargetDriver {
 
 #[test]
 fn clock_retarget_close_failure_blames_the_opened_monitor() {
-    // Mutant display_clock.rs:308:33: opened != 0 -> == 0 in worker_main.
     // C# WindowsDisplayClock.Run catch(Exception): opened != Zero ? opened : target.
     let (waiting_tx, waiting_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();

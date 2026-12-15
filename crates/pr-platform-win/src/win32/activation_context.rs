@@ -1,9 +1,6 @@
-//! Port of `PhotoReview.Shell.Interop/Win32/ActivationContext.cs` (baseline `d92d6aae`, 39 lines): the side-by-side (SxS) activation context calls
-//! (`CreateActCtxW`, `ActivateActCtx`, `DeactivateActCtx`, `ReleaseActCtx`). The C# comment: native tests need comctl32 v6 in a process without its own
-//! manifest (the .NET test host); the real `.exe` has the manifest, so the shell never uses this.
-//!
-//! Unit W8-11c. The C# `NativeDialogTestKit.ActivateComctl32V6()` loads the manifest from resource 1 of `PhotoReview.dll`. A Rust test executable has no
-//! manifest resource, so the Rust twin writes `comctl::SHELL_MANIFEST` to a temp file and activates that (`ActivationScope::from_manifest_text`).
+//! Port of `PhotoReview.Shell.Interop/Win32/ActivationContext.cs`: the side-by-side activation context calls. Native tests need
+//! comctl32 v6 in a process without a manifest; the Rust twin writes `comctl::SHELL_MANIFEST` to a temp file and activates it
+//! (`ActivationScope::from_manifest_text`).
 use core::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
 

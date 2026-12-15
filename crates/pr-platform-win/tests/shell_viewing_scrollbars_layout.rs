@@ -1,8 +1,6 @@
-//! Tests of `pr_platform_win::shell_viewing::scrollbars::{state, layout}` (W8-16f): the declaration, the options and colours, and the read-only geometry
-//! queries of `PhotoReview.Shell.Win32/Viewing/ScrollBars.cs` (baseline `d92d6aae`). Ported from the part of
-//! `tests/PhotoReview.Shell.Tests/Viewing/ShellScrollBarsTests.cs` that needs no message handling (8 tests), plus the new tests of `contracts/W8-16f.md`.
+//! Tests of `pr_platform_win::shell_viewing::scrollbars::{state, layout}`: declaration, options, colours and the read-only geometry queries of `PhotoReview.Shell.Win32/Viewing/ScrollBars.cs`,
+//! ported from the part of `ShellScrollBarsTests.cs` that needs no message handling.
 //! Test kind F: fake window, real `ViewportController` over a fake render poster and frame clock, real `ViewerState`. No sleeps, no native calls.
-//! The tests that need the mouse (drag, paging, press swallowing, hover colours, painting, DPI 150) are W8-16g's.
 
 #[path = "common/viewing_fakes.rs"]
 mod viewing_fakes;
@@ -58,7 +56,7 @@ fn rig_is_as_documented_both_bars_over_an_actual_size_image() {
     assert_eq!(layout.horizontal.bar, rect(0.0, 590.0, 990.0, 10.0));
 }
 
-// C#: ShellScrollBarsTests.WhenTheImageFits_NothingIsDrawnOrHandled (the layout half; the draw and press halves are W8-16g)
+// C#: ShellScrollBarsTests.WhenTheImageFits_NothingIsDrawnOrHandled (the layout half)
 #[test]
 fn when_the_image_fits_no_bar_is_visible_and_nothing_is_hit() {
     let rig = fit_rig();
@@ -93,7 +91,7 @@ fn zooming_in_shrinks_the_thumb_in_proportion_to_the_viewport_over_the_extent() 
     assert!(after.thumb.height < before);
 }
 
-// C#: ShellScrollBarsTests.ComparePanel_CoversTheBars_ExceptTheStripsOutsideItsMargin (the hit-test half; the clip strips are W8-16g)
+// C#: ShellScrollBarsTests.ComparePanel_CoversTheBars_ExceptTheStripsOutsideItsMargin (the hit-test half)
 #[test]
 fn compare_panel_covers_the_bars_except_the_strips_outside_its_margin() {
     let rig = ScrollBarRig::new();
@@ -236,7 +234,7 @@ fn hit_test_with_compare_hides_only_inside_the_panel() {
 
 #[test]
 fn a_taller_room_below_the_compare_panel_uncovers_more_of_the_bars() {
-    // new (PARITY D-ui-compare-status-room): the panel ends at 600 - margin, the bars below it answer.
+    // new: the panel ends at 600 - margin, the bars below it answer.
     let rig = ScrollBarRig::new();
     rig.compare_visible.set(true);
     let bars = rig.bars();
@@ -334,7 +332,7 @@ fn options_default_matches_the_xaml_values() {
     assert_eq!(options.metrics.thumb_radius, 4.0);
     assert_eq!(options.ticks_per_second, qpc_frequency());
     assert!(options.ticks_per_second > 0);
-    // The single thickness source (D-W8B4X-7): the controller's default equals the bars' default.
+    // The single thickness source: the controller's default equals the bars' default.
     let rig = ScrollBarRig::new();
     assert_eq!(rig.viewport.scroll_bar_thickness(), options.metrics.thickness);
     // Debug does not need the closures.

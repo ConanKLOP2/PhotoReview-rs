@@ -1,15 +1,15 @@
 //! Port tests for `pr_imaging::decoder_traits` (C# baseline d92d6aae, `PhotoReview.Imaging/Decoding/`): the three
 //! refusal exceptions (`DecoderBusyException`, `DecoderMemoryAdmissionException`, `MissingImageCodecException`), the
 //! `DecodeError` mapping the fallback whitelist relies on, the decoder seams, and the golden `decoder-exceptions`
-//! (oracle-cs `decoder-exceptions`, contracts/W4-01c.md).
+//! (oracle-cs `decoder-exceptions`).
 //!
 //! Documented skips (not ported here, owned by the units named):
 //! - `IsSealed` in the golden: reflection fact with no Rust equivalent (the enum is closed by construction).
 //! - `DecoderBusyFallbackTests.IsFallbackable_*` and the `IsFallbackable(...)` half of `DecoderAdmissionFallbackTests`
-//!   line 54: W4-12b (`FallbackImageDecoder`). Here only the `IOException` fact of the admission refusal is ported.
-//! - `WebpHeicRoutingDecoderTests.cs`: W4-12c. `FallbackExceptionCoverageTests` / `FactoryTests`: W4-12a/b.
-//! - `PreviewImageServiceBusyJoinTests.cs`: W4-14. `PreloadScheduler` busy back-off: W4-15.
-//! - `PixelBufferImageCodec` tests: W4-16b. `ImagePresenterTests.*` busy tests: App, W8.
+//!   line 54: `FallbackImageDecoder` tests. Here only the `IOException` fact of the admission refusal is ported.
+//! - `WebpHeicRoutingDecoderTests.cs`: other test files. `FallbackExceptionCoverageTests` / `FactoryTests`: other test files.
+//! - `PreviewImageServiceBusyJoinTests.cs`: preview service tests. `PreloadScheduler` busy back-off: preload tests.
+//! - `PixelBufferImageCodec` tests: pixel buffer codec tests. `ImagePresenterTests.*` busy tests: App.
 //! - The trait bodies (`ImageDecoder`, `ImageDecoderFactory`, `PlatformImageCodec`) have no implementation in this unit;
 //!   only their object safety and `Send + Sync` bounds are checked here.
 
@@ -25,8 +25,8 @@ use pr_imaging::decoder_traits::{
 use pr_test_support::golden::{self, bool_of, str_of};
 use serde_json::Value;
 
-/// The fallback whitelist of C# `FallbackImageDecoder.IsFallbackable` (W4-12b implements it as a `match`). Reproduced
-/// here so the refusals can be checked against it without depending on W4-12b. `MissingCodec` is in the whitelist
+/// The fallback whitelist of C# `FallbackImageDecoder.IsFallbackable`. Reproduced
+/// here so the refusals can be checked against it without depending on it. `MissingCodec` is in the whitelist
 /// because C# `MissingImageCodecException` is a `NotSupportedException` (decoder_traits.rs, semantics note 3).
 fn whitelisted_fallbackable(error: &DecodeError) -> bool {
     matches!(
@@ -57,7 +57,7 @@ fn decoder_busy_exception_is_not_a_fallbackable_exception_type_so_the_whitelist_
     }
 }
 
-// C#: DecoderAdmissionFallbackTests line 54, the IOException fact only (`IsFallbackable` half is W4-12b).
+// C#: DecoderAdmissionFallbackTests line 54, the IOException fact only (`IsFallbackable` half is elsewhere).
 // Admission refusals derive IOException in C# so "cannot show this image" handlers keep working.
 #[test]
 fn decoder_memory_admission_exception_derives_io_exception() {
@@ -90,7 +90,7 @@ fn missing_image_codec_exception_is_not_supported_and_not_io() {
 }
 
 /// Builds the error the golden case describes. `inner` cases pass the outer message only: Rust folds the cause into
-/// the message text at the throw site (semantics note 6), so only `message` is compared for them.
+/// the message text at the throw site, so only `message` is compared for them.
 fn construct(case: &Value) -> DecodeError {
     let ctor = str_of(case, "ctor");
     let arg = match ctor {
@@ -161,7 +161,7 @@ fn decoder_exceptions_golden_matches_dotnet() {
     }
 }
 
-// Rust-only tests for the mapping and message rules (contracts/W4-01c.md semantics notes 4, 5, 6).
+// Rust-only tests for the mapping and message rules.
 
 #[test]
 fn default_messages_are_the_three_csharp_constants() {
@@ -231,7 +231,7 @@ fn decode_error_is_a_std_error_whose_source_is_the_io_cause_only() {
     assert!(std::error::Error::source(&DecodeError::busy()).is_none());
 }
 
-// Compile-time seam checks: the traits are object safe and Send + Sync (semantics note 9).
+// Compile-time seam checks: the traits are object safe and Send + Sync.
 
 #[test]
 fn decoder_seams_are_object_safe_and_send_sync() {
@@ -243,9 +243,9 @@ fn decoder_seams_are_object_safe_and_send_sync() {
     assert_send_sync::<DecodeError>();
 }
 
-// Amendment A1 (localized sentence, UI text at display time) and the WithSourceBytes wrapper of A2. Rust-only.
-// The source-bytes round trip (`attach_source_bytes` -> `source_bytes`) needs the W4-01b bodies of
-// `DecodeFailureSourceBytes::attach/try_get` and is tested with W4-01b / W4-12b, not here.
+// Localized sentence (UI text at display time) and the WithSourceBytes wrapper. Rust-only.
+// The source-bytes round trip (`attach_source_bytes` -> `source_bytes`) needs the bodies of
+// `DecodeFailureSourceBytes::attach/try_get` and is tested elsewhere.
 
 #[test]
 fn localized_not_supported_describes_with_the_closure_and_keeps_the_english_message() {
@@ -520,7 +520,7 @@ fn plain_error_has_no_source_bytes() {
     assert!(DecodeError::busy().source_bytes().is_none());
 }
 
-/// A2 round trip (attach replaces, empty buffer is `Some`).
+/// Source-bytes round trip (attach replaces, empty buffer is `Some`).
 #[test]
 fn attach_then_source_bytes_round_trip() {
     let bytes: Arc<[u8]> = Arc::from(vec![1u8, 2, 3]);

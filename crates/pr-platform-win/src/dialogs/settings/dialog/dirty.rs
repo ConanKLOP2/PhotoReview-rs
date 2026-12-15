@@ -1,8 +1,8 @@
 //! Port of `SettingsDialog.cs` lines 1097 to 1181 and 1418 (the control accessors that `SettingsPageContext` calls, `SetControlVisible`, `IsControlVisible`,
-//! `FocusControl`, `RelayoutActivePage`), baseline `d92d6aae`. Unit W8-19k. Contract: `contracts/W8-19k.md`.
+//! `FocusControl`, `RelayoutActivePage`).
 //!
 //! Module name from the plan (`state, dirty`): in the baseline every one of these calls that changes what a page looks like ends in `RelayoutActivePage` (the C# `_dirty`
-//! array they also set is write-only and is NOT ported, D-W8B5-907). Every accessor takes the live `&NativeDialog`; an absent control (`item(id) == 0`) is a no-op / the neutral
+//! array they also set is write-only and is NOT ported). Every accessor takes the live `&NativeDialog`; an absent control (`item(id) == 0`) is a no-op / the neutral
 //! answer, as in C#.
 
 use super::frame::SettingsContent;
@@ -41,7 +41,7 @@ pub fn slider_page_size(min: i32, max: i32) -> i32 {
 impl SettingsContent {
     /// C# `GetControlText(id)` = `dialog.get_item_text(id)`.
     pub fn get_control_text(&self, dialog: &NativeDialog, id: i32) -> String {
-        // Rust-only (UI finding 59): a key box shows a label; its value is the stored key name.
+        // Rust-only: a key box shows a label; its value is the stored key name.
         if let Some(stored) = self.view.key_values.borrow().get(&id) {
             return stored.clone();
         }

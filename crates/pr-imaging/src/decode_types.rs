@@ -1,7 +1,7 @@
 //! Port of `DecodeBox.cs` and `Decoding/{DecodeRequest, DecodedImageSize, ImageInfo, DecodedImage, IDecodedImage, PixelLease,
-//! DecodeFailureSourceBytes}.cs` (baseline d92d6aae). Contract: `contracts/W4-01b.md`.
+//! DecodeFailureSourceBytes}.cs` (baseline d92d6aae).
 //!
-//! Pure data and pure arithmetic: no I/O, no unsafe, no Windows types. The decoder traits are W4-01c, orientation maths is W4-02a.
+//! Pure data and pure arithmetic: no I/O, no unsafe, no Windows types.
 //! C# exceptions of this unit (`ArgumentOutOfRangeException`, `ArgumentException` from the `DecodedImage` constructor) become
 //! [`DecodedImageError`]; "null" arguments cannot occur in Rust.
 
@@ -560,7 +560,7 @@ impl fmt::Debug for PixelLease<'_> {
 
 /// `DecodeFailureSourceBytes`: the whole source file a primary decoder already read, carried on its failure so the fallback decoder
 /// does not read it again. C# stores it in `Exception.Data["PhotoReview.Imaging.SourceBytes"]`; here it is a field of the failure
-/// value (W4-01c's decode error variants that can carry it embed one of these).
+/// value (the decode error variants that can carry it embed one of these).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DecodeFailureSourceBytes {
     bytes: Option<SourceBytes>,

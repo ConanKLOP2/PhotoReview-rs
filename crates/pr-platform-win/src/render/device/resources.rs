@@ -1,9 +1,4 @@
-//! Render target, bitmaps and probes of `DeviceResources` (W8-12c): `CreateBitmap` / `ReleaseBitmap` (lines 124 to 153), `Resize`
-//! (155 to 175), `TouchGpu` (205 to 218), `Synchronize` (220 to 233), `CreateTarget` / `ReleaseTarget` (351 to 395) and
-//! `InterpolationModes` (446 to 456), baseline `d92d6aae`. Contract: `contracts/W8-12c.md`.
-//!
-//! D-W8B3R-2: brushes, caches and text factories are not here (the brush is created in `CreateDevice`, W8-12b; the caches are W8-12f/12g,
-//! the text factories W8-12i).
+//! Render target, bitmaps and probes of `DeviceResources`: `CreateBitmap` / `ReleaseBitmap`, `Resize`, `TouchGpu`, `Synchronize`, `CreateTarget` / `ReleaseTarget`, `InterpolationModes`.
 
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_POINT_2U, D2D_RECT_U, D2D1_ALPHA_MODE, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F,
@@ -19,7 +14,7 @@ use super::{DeviceResources, RenderFault, object_disposed};
 use crate::gfx::com::{GfxError, ResultExt, check};
 use crate::gfx::{d2d, d3d11, dxgi};
 
-/// `ImageInterpolation` of `pr_app` (D-W8B3R-1). Its discriminants are the C#
+/// `ImageInterpolation` of `pr_app`. Its discriminants are the C#
 /// `ImageInterpolation` values (`HighQualityCubic == 2`), NOT the Direct2D constants (see [`to_d2d_interpolation`]).
 pub use pr_app::viewport::render_geometry::ImageInterpolation;
 
@@ -57,7 +52,7 @@ impl DeviceResources {
         alpha_mode: D2D1_ALPHA_MODE,
         options: D2D1_BITMAP_OPTIONS,
     ) -> Result<ID2D1Bitmap1, RenderFault> {
-        // Hardening (D-W8B3R-8): the C# cast a non-positive size to `uint`; here it is an error before any COM call.
+        // Hardening: the C# cast a non-positive size to `uint`; here it is an error before any COM call.
         let width = match u32::try_from(pixel_width) {
             Ok(width) if width >= 1 => width,
             _ => return Err(RenderFault::ArgumentOutOfRange { param: "pixelWidth" }),
@@ -122,7 +117,7 @@ impl DeviceResources {
         Ok(ResizeOutcome::Resized)
     }
 
-    /// C# `TouchGpu` (WP21-STALL keep-warm): `BeginDraw`, `Clear(opaque black)`, `EndDraw` (must be `>= 0`, else `Err(Device)`),
+    /// C# `TouchGpu`: `BeginDraw`, `Clear(opaque black)`, `EndDraw` (must be `>= 0`, else `Err(Device)`),
     /// `d3d11::flush`. Never presents. `Err(Disposed)` after `dispose`.
     pub fn touch_gpu(&self) -> Result<(), RenderFault> {
         if self.state.borrow().disposed {
@@ -268,7 +263,7 @@ mod tests {
         );
     }
 
-    // New (D-W8B3R-8): sizes below 1 are rejected before any COM call
+    // New: sizes below 1 are rejected before any COM call
     #[test]
     fn create_bitmap_rejects_non_positive_sizes_without_com() {
         let resources = DeviceResources::new_unbuilt(0, 8, 8, 1.0, true, 1);
@@ -351,7 +346,7 @@ mod tests {
         assert_ne!(r.frame_latency_wait_handle(), 0);
     }
 
-    // C#: Resize comment "ResizeBuffers fails while a back buffer reference exists" (T1)
+    // C#: Resize comment "ResizeBuffers fails while a back buffer reference exists"
     #[test]
     #[ignore = "native: needs desktop"]
     fn resize_fails_with_buffers_failed_while_a_target_clone_is_alive() {

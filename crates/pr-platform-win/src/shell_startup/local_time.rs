@@ -1,8 +1,5 @@
-//! New (no C# twin): the local wall-clock time that `pr-core` cannot read (decision D16, P-05). C# used `DateTime.Now` in `PerfCsvListener.TryStartFromEnvironment`; the Rust
-//! listener takes the time as an argument (`pr_core::diagnostics::perf_csv::LocalTimeParts`). Unit W8-17d. Contract: `contracts/W8-17d.md`.
-//!
-//! Used for ONE thing in this unit: the `perf-<pid>-<yyyyMMdd-HHmmss>.csv` file name. (The text of the general log still uses `pr_core::diagnostics::file_log::SystemLocalTime`, which reads
-//! UTC; making it local is outside this unit, decision D-W8B6-38.)
+//! New (no C# twin): the local wall-clock time that `pr-core` cannot read. C# used `DateTime.Now` in `PerfCsvListener.TryStartFromEnvironment`; the Rust listener takes `LocalTimeParts`.
+//! Used for the `perf-<pid>-<yyyyMMdd-HHmmss>.csv` file name only.
 
 use pr_core::diagnostics::perf_csv::LocalTimeParts;
 

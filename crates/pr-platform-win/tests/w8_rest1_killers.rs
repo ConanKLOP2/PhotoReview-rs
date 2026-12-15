@@ -1,7 +1,6 @@
-//! Mutation killers of lane cl-rest1 for `shell_startup/{locale,warmup,monitor_probe}.rs`, `shell_menus/popup_host.rs` and the tail of
-//! `host/main_window/windowing.rs`. No window, no GUI, no DWM, no sleeps. Each test names the mutant (file:line, operator) it kills.
+//! Killers for `shell_startup/{locale,warmup,monitor_probe}.rs`, `shell_menus/popup_host.rs` and the tail of
+//! `host/main_window/windowing.rs`. No window, no GUI, no DWM, no sleeps.
 //! Locale tests assert exact text only when the user locale is `en-US` (the CI and development locale) and a weaker shape otherwise.
-//! Evidence: CL-REST1-2026-10-30.
 #![cfg(windows)]
 
 use std::rc::Rc;
@@ -43,8 +42,7 @@ fn is_en_us() -> bool {
 
 // ---- shell_startup/locale.rs ----
 
-// locale.rs:19:5 `locale_name -> [0; N]` / `[1; N]`, :22:15 `> -> ==` / `<`, :27:18 `== -> !=`, :32:8 `> -> ==` / `<`, :32:56 `- -> +` / `/`, :25:5
-// `query_locale -> None / Some("") / Some("xyzzy")`, :159:5 `group_separator -> String::new() / "xyzzy"`: the separator is exactly the locale's ',' without a NUL.
+// locale.rs `locale_name` / `query_locale` / `group_separator`: the separator is exactly the locale's ',' without a NUL.
 #[test]
 fn locale_group_separator_is_exactly_comma_for_en_us() {
     let separator = group_separator();
@@ -55,7 +53,6 @@ fn locale_group_separator_is_exactly_comma_for_en_us() {
     }
 }
 
-// locale.rs:35:5 `format_number -> ""/"xyzzy"`, :58:18 `== -> !=`, :71:10 `> -> ==`/`<`, :72:44 `- -> +`/`/`, :85:9 `grouped_i64 -> ""/"xyzzy"`.
 #[test]
 fn locale_grouped_i64_formats_exact_en_us_text() {
     if !is_en_us() {
@@ -70,8 +67,6 @@ fn locale_grouped_i64_formats_exact_en_us_text() {
     assert_eq!(formatter.grouped_i64(i64::MAX), "9,223,372,036,854,775,807");
 }
 
-// locale.rs:89:9 `grouped_f64 -> ""/"xyzzy"`, :89:12 `delete !`, :92:32 `>= -> <`, :93:20 `+ -> -`/`*`, :95:20 `- -> +`/`/`, :97:38 `|| -> &&`,
-// :97:20 `< -> ==`/`>`/`<=`, :97:49 `> -> ==`/`<`/`>=`.
 #[test]
 fn locale_grouped_f64_rounds_halves_away_from_zero_and_handles_the_extremes() {
     let formatter = WindowsNumberFormatting;
@@ -106,7 +101,6 @@ fn locale_grouped_f64_rounds_halves_away_from_zero_and_handles_the_extremes() {
     }
 }
 
-// locale.rs:105:9 `percent_one_decimal -> ""/"xyzzy"`, :105:28 `* -> +`/`/`, :106:12 `delete !`, :58:18 (format_number) via the decimal text.
 #[test]
 fn locale_percent_one_decimal_scales_the_ratio_by_one_hundred() {
     let formatter = WindowsNumberFormatting;
@@ -125,8 +119,8 @@ fn locale_percent_one_decimal_scales_the_ratio_by_one_hundred() {
     }
 }
 
-// locale.rs:130:9 `format_local_general -> ""/"xyzzy"`, :170:5 `format_system_time -> ""/"xyzzy"`, :172:18 `== -> !=`, :196:10 `> -> ==`/`<`,
-// :197:44 `- -> +`/`/` (a trailing NUL in the text). The expected local time is computed with the same time zone API in the test.
+// locale.rs `format_local_general` / `format_system_time`:
+// the text has no trailing NUL. The expected local time is computed with the same time zone API in the test.
 #[test]
 fn locale_recovery_time_formatter_formats_the_local_short_date_and_time() {
     use windows::Win32::Foundation::SYSTEMTIME;
@@ -163,7 +157,7 @@ fn locale_recovery_time_formatter_formats_the_local_short_date_and_time() {
     assert_eq!(formatted, expected);
 }
 
-// locale.rs:165:5 `local_long_time_text -> ""/"xyzzy"`, :170:5, :196:10, :197:44: the en-US pattern is `h:mm:ss tt` (C# "T", seconds kept since FIX-G10-G13), no NUL.
+// locale.rs `local_long_time_text`: the en-US pattern is `h:mm:ss tt` (C# "T", seconds kept), no NUL.
 #[test]
 fn locale_local_long_time_text_has_the_en_us_clock_shape() {
     let text = local_long_time_text();
@@ -186,7 +180,7 @@ fn locale_local_long_time_text_has_the_en_us_clock_shape() {
 
 // ---- shell_startup/warmup.rs ----
 
-// warmup.rs:127:5 `warm_graphics -> None`: the worker thread is started and its mark (when the device exists) arrives.
+// warmup.rs `warm_graphics`: the worker thread is started and its mark (when the device exists) arrives.
 #[test]
 fn warm_graphics_starts_a_worker_that_finishes() {
     let marks = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -212,7 +206,6 @@ fn probe_primary_work_area() -> (pr_app::services::initial_viewport::MonitorId, 
     (monitor, area)
 }
 
-// monitor_probe.rs:47:9 `monitor_primary -> None / Some(Default)`, :48:17 `!= -> ==`, :53:9 `monitor_work_area -> None / Some(Default)`, :18:5 `pixel_rect -> Default`.
 #[test]
 fn probe_primary_monitor_has_a_positive_work_area() {
     let (monitor, area) = probe_primary_work_area();
@@ -224,7 +217,6 @@ fn probe_primary_monitor_has_a_positive_work_area() {
     );
 }
 
-// monitor_probe.rs:84:9 `work_areas -> vec![] / vec![Default]`: the primary work area is one of the enumerated areas, and none is empty.
 #[test]
 fn probe_work_areas_contain_the_primary_work_area() {
     let (_, primary) = probe_primary_work_area();
@@ -234,7 +226,7 @@ fn probe_work_areas_contain_the_primary_work_area() {
     assert!(areas.iter().all(|a| a.right > a.left && a.bottom > a.top), "{areas:?}");
 }
 
-// monitor_probe.rs:33:9 `monitor_nearest_rect -> None / Some(Default)`, :42:17 `!= -> ==`: a rect inside the primary work area maps to the primary monitor,
+// monitor_probe.rs `monitor_nearest_rect`: a rect inside the primary work area maps to the primary monitor,
 // and the work area is of that monitor.
 #[test]
 fn probe_nearest_rect_inside_the_primary_work_area_is_the_primary_monitor() {
@@ -252,7 +244,7 @@ fn probe_nearest_rect_inside_the_primary_work_area_is_the_primary_monitor() {
     assert_eq!(probe.monitor_work_area(nearest), Some(area));
 }
 
-// monitor_probe.rs:61:9 `dpi_for -> 0 / 1`: a real monitor has at least 96 dpi.
+// monitor_probe.rs `dpi_for`: a real monitor has at least 96 dpi.
 #[test]
 fn probe_dpi_is_at_least_96_for_the_primary_monitor() {
     let (primary, _) = probe_primary_work_area();
@@ -260,7 +252,7 @@ fn probe_dpi_is_at_least_96_for_the_primary_monitor() {
     assert!((96..=960).contains(&dpi), "{dpi}");
 }
 
-// monitor_probe.rs:76:9 `frame_insets -> None / Some(Default)`: the overlapped window frame has a caption (negative top) and borders at every dpi.
+// monitor_probe.rs `frame_insets`: the overlapped window frame has a caption (negative top) and borders at every dpi.
 #[test]
 fn probe_frame_insets_describe_a_caption_and_borders() {
     let probe = Win32MonitorProbe;
@@ -291,7 +283,7 @@ fn active_shell_fullscreen() -> (Rc<FakeNative>, Rc<ShellFullscreen>) {
     (native, Rc::new(ShellFullscreen::new(controller, ops, native_dyn)))
 }
 
-// windowing.rs:340:31 `refit: !active || hwnd == 0` -> `&&`: a window that is NOT in F11 is never moved, even with a handle and a window off the monitor.
+// windowing.rs `refit: !active || hwnd == 0`: a window that is NOT in F11 is never moved, even with a handle and a window off the monitor.
 #[test]
 fn refit_of_an_inactive_window_off_the_monitor_never_moves_it() {
     let (native, fullscreen) = active_shell_fullscreen();
@@ -300,7 +292,7 @@ fn refit_of_an_inactive_window_off_the_monitor_never_moves_it() {
     assert!(native.calls().is_empty(), "{:?}", native.calls());
 }
 
-// windowing.rs:340:31 `||` -> `&&`: an ACTIVE F11 window with a null handle is never moved either; the same window with a real handle is moved onto the monitor.
+// windowing.rs `refit`: an ACTIVE F11 window with a null handle is never moved either; the same window with a real handle is moved onto the monitor.
 #[test]
 fn refit_with_a_null_handle_while_active_never_moves_and_a_real_handle_does() {
     let (native, fullscreen) = active_shell_fullscreen();
@@ -316,7 +308,7 @@ fn refit_with_a_null_handle_while_active_never_moves_and_a_real_handle_does() {
     assert_eq!(native.calls().last(), Some(&NativeCall::MoveTo(MONITOR)));
 }
 
-// windowing.rs:386:9 `<Debug for ShellWindowingSeams>::fmt -> Ok(Default::default())` and :401:9 `<Debug for WindowingState>::fmt` write nothing.
+// `Debug for ShellWindowingSeams` and `Debug for WindowingState` write something.
 #[test]
 fn windowing_seams_and_state_debug_name_their_types() {
     let seams = format!("{:?}", ShellWindowingSeams::default());

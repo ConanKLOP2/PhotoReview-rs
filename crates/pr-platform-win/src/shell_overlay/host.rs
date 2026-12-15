@@ -1,11 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Overlay/OverlayHost.cs` (101 lines, baseline `d92d6aae`). Unit W8-15f.
-//!
-//! The container of the overlay's root elements in z order (later = on top): layout, drawing, hit testing (hidden and zero-opacity elements are
-//! skipped, so a click falls through to the image) and id lookup for the animator. The elements are `pr_app::overlay` `ElementNode`s (W8-15a); the host owns
-//! them as `Box<dyn ElementNode>` (contract W8-15a, "15f holds `Box<dyn ElementNode>`").
-//!
-//! Rust shape (contract `contracts/W8-15f.md`): the C# `Resolve(id) -> IOpacityTarget` that the `Animator` called becomes [`OverlayHost::opacity_store`], an
-//! `OpacityStore` over the ROOTS (the only elements the overlay animates: `ToolbarPanel` and `InfoOverlayHost`). `Find` still walks the whole tree.
+//! Port of `PhotoReview.Shell.Win32/Overlay/OverlayHost.cs`: the container of the overlay's root elements in z order (later = on top): layout, drawing, hit testing (hidden and zero-opacity
+//! elements are skipped, so a click falls through to the image) and id lookup. The host owns them as `Box<dyn ElementNode>`. The C# `Resolve(id) -> IOpacityTarget` becomes
+//! [`OverlayHost::opacity_store`], an `OpacityStore` over the ROOTS (the only elements the overlay animates); `Find` still walks the whole tree.
 
 use std::fmt;
 

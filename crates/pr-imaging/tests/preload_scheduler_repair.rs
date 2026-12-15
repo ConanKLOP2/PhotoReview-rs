@@ -1,5 +1,4 @@
-//! Scheduler-shell behaviour pinned after the W4-15b verification: rules W3 and W4 of the contract
-//! against C# `PreloadOneAsync` (baseline d92d6aae, `Preload/PreloadScheduler.cs`), lifetime pruning, the convenience
+//! Scheduler-shell behaviour pinned against C# `PreloadOneAsync` (baseline d92d6aae, `Preload/PreloadScheduler.cs`), lifetime pruning, the convenience
 //! constructor's options, `Drop`, `RunHandle::wait`, and runs that must end without hanging the caller.
 //!
 //! No C# twin for most tests here: they pin C# behaviour the ported suite left open (marked `// C# behaviour:`).
@@ -44,7 +43,7 @@ fn on_helper<T: Send + 'static>(body: impl FnOnce() -> T + Send + 'static) -> Op
 #[test]
 fn item_dispatched_after_its_lifetime_was_cancelled_never_starts() {
     // C# behaviour: PreloadOneAsync starts with `await _preloadSlots.WaitAsync(ct)`, which is cancelled at once for a
-    // cancelled token even with a free slot, so the item never reaches the re-check, the prefetch or PreloadAsync (W3).
+    // cancelled token even with a free slot, so the item never reaches the re-check, the prefetch or PreloadAsync.
     let fs = fake_fs();
     let entries = entries(&fs, 6, "w3");
     let target = FakeTarget::new(&fs);
@@ -115,7 +114,7 @@ fn faulted_inline_recheck_does_not_stop_the_rest_of_the_pass() {
 
 #[test]
 fn own_cancellation_ends_the_item_without_a_log_line() {
-    // C# behaviour: `catch (OperationCanceledException) when (!ct.IsCancellationRequested)` (RV-I14) does not match an
+    // C# behaviour: `catch (OperationCanceledException) when (!ct.IsCancellationRequested)` does not match an
     // item cancelled by its own lifetime: the task is cancelled, nothing is logged, the run drains.
     let fs = fake_fs();
     let entries = entries(&fs, 3, "own");
@@ -244,7 +243,7 @@ fn convenience_constructor_uses_its_worker_override_and_load_limit_and_ignores_t
 
 #[test]
 fn dropping_the_scheduler_disposes_it() {
-    // C#: owners call Dispose; Rust's Drop does it (contract semantics 9): the running lifetime is cancelled.
+    // C#: owners call Dispose; Rust's Drop does it the running lifetime is cancelled.
     let fs = fake_fs();
     let entries = entries(&fs, 3, "drop");
     let target = FakeTarget::new(&fs);

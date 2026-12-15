@@ -1,4 +1,4 @@
-//! CX-W4REST deterministic mutation regressions; fakes and TempRoot only.
+//! Deterministic regressions; fakes and TempRoot only.
 use pr_test_support::TempRoot;
 
 struct BufferCheckingFileSystem;
@@ -71,7 +71,6 @@ impl pr_imaging::embedded_thumbnail::EmbeddedThumbnailBackend for NeverOpenedBac
 
 #[test]
 fn embedded_thumbnail_shared_read_requests_the_csharp_64_kib_buffer() {
-    // Mutants embedded_thumbnail.rs:26:38, replace * with + or /.
     // C#: EmbeddedThumbnailReader.TryRead opens with a 64 * 1024 buffer.
     let root = TempRoot::new("w4rest-buffer");
     let image = pr_imaging::embedded_thumbnail::try_read(
@@ -115,10 +114,9 @@ impl pr_core::diagnostics::perf::PerfListener for ThumbnailPerfLog {
 
 #[test]
 fn thumbnail_debug_and_directory_preserve_the_cache_and_pending_identity() {
-    // Mutants cache/thumbnails.rs:214/255/284/384/659 (Debug -> Ok), 489 (directory -> empty).
     // C#: ThumbnailCache.DiskDirectory; Debug is a Rust diagnostic contract.
     let root = TempRoot::new("w4rest-thumbnail-debug");
-    // Mutant cache/thumbnails.rs:902:5 deletes thumb_end; assert event fields, never elapsed time.
+    // Asserts event fields, never elapsed time.
     let perf_log = Arc::new(ThumbnailPerfLog::default());
     let _subscription = pr_core::diagnostics::perf::PhotoReviewPerf::log().subscribe(perf_log.clone());
     let path = root.path().join("fake.jpg");
@@ -209,8 +207,6 @@ impl pr_imaging::decoder_traits::PlatformImageCodec for PersistFailureCodec {
 
 #[test]
 fn persist_failure_log_keeps_error_chain_and_panic_payload() {
-    // Mutants service/disk.rs:583 (Display -> Ok), 594 (source -> None),
-    // 609 (panic payload -> default), 620 (panic Display -> Ok).
     // C#: PreviewImageService persist worker logs the original exception diagnostics.
     use pr_imaging::service::PreviewImageService;
     use support::preview_service::{FakeDecoder, Script, TIMEOUT, config};
@@ -258,12 +254,11 @@ fn persist_failure_log_keeps_error_chain_and_panic_payload() {
 
 #[test]
 fn thumbnail_startup_signal_reports_pending_then_completed_without_waiting() {
-    // Mutants cache/thumbnails.rs:641 (wait_startup_cleanup -> true / false),
-    // 810/820 (delete Signal::set / SetOnDrop::drop). No clock or scheduling dependency.
+    // No clock or scheduling dependency.
     // C#: StartupCleanup completes only after its scheduled cleanup job is completed.
     use std::sync::Mutex;
     let root = TempRoot::new("w4rest-cleanup-signal");
-    // Mutant cache/thumbnails.rs:653:9 deletes ThumbnailCache::drop -> dispose.
+    // Dropping the cache must dispose it.
     let fs = Arc::new(pr_test_support::FakeFileSystem::new());
     let path = root.path().join("fake.jpg");
     fs.add_file(&path, b"fake source");
@@ -338,7 +333,6 @@ impl pr_core::abstractions::SourceReader for DiagnosticSourceReader {
 
 #[test]
 fn diagnostic_pre_read_collects_short_reads_and_stops_exactly_at_declared_length() {
-    // Mutants service/decode.rs:37 (* -> + or /), 564 (< -> <=), 567 (+= -> -= / *=).
     // C#: PreviewImageService diagnostic pre-read reads until the length is filled, then stops.
     use pr_core::diagnostics::diag_options::{DiagOptions, PRE_READ_VAR};
     use support::preview_service::{FakeDecoder, TIMEOUT, config};
@@ -398,7 +392,6 @@ impl pr_core::abstractions::SourceReader for BoundaryReader {
 #[test]
 #[ignore = "slow: allocates the 2 GiB diagnostic pre-read boundary; run explicitly"]
 fn diagnostic_pre_read_accepts_exact_array_max_length_and_refuses_the_next_byte() {
-    // Mutants service/decode.rs:551:23, replace > with >= / == / <.
     // C#: diagnostic pre-read accepts Array.MaxLength, then surfaces a stream read error.
     use pr_core::diagnostics::diag_options::{DiagOptions, PRE_READ_VAR};
     use support::preview_service::{FakeDecoder, config};
@@ -468,7 +461,6 @@ impl pr_imaging::service::DecodeThreadSpawner for InlineDecodeSpawner {
 
 #[test]
 fn failed_inline_preview_is_removed_before_the_next_request_starts_a_fresh_decode() {
-    // Mutant service/decode.rs:321:9 deletes remove_in_flight; old joiner retry tests hang.
     // C#: GetPreview_CreatorBusy_RemovesInflightEntry; inspect synchronous call count before awaiting a joiner.
     use support::preview_service::{Failure, FakeDecoder, Script, TIMEOUT, config};
     let root = TempRoot::new("w4rest-inflight-removal");
@@ -525,7 +517,6 @@ impl pr_imaging::service::DecodeThreadSpawner for QueuedBackgroundSpawner {
 
 #[test]
 fn unbounded_persist_shutdown_completes_waiting_workers_and_is_idempotent() {
-    // Mutants service/disk.rs:270:9 (shutdown body -> ()), 275:59 (> -> == / >=).
     // C#: ShutdownPersistWorkersAsync completes the channel and joins all workers, including a repeated call.
     // recv_timeout is only a hang guard for completion, never an elapsed-time or negative-delay assertion.
     use support::preview_service::{FakeDecoder, config};
@@ -577,7 +568,6 @@ fn unbounded_persist_shutdown_completes_waiting_workers_and_is_idempotent() {
 
 #[test]
 fn guarded_shutdown_reports_queued_workers_then_finished_workers_without_waiting() {
-    // Mutants service/disk.rs:281 (return true/false), 288 (== -> !=).
     // C#: the bounded shutdown reports false until queued workers have actually exited.
     use support::preview_service::{FakeDecoder, config};
     let root = TempRoot::new("w4rest-guarded-shutdown");

@@ -6,7 +6,6 @@ use std::io;
 use std::path::PathBuf;
 
 // C#: mount-point lookup follows containing folders; FIX-RECYCLE-C1 adds the fail-closed seam.
-// recycle_bin_settings.rs:258 body replacements and :269 NotFound guard mutants in resolve_final_path_with.
 #[test]
 fn final_path_rebuilds_missing_components_in_order_and_preserves_leaf() {
     let mut asked = Vec::new();
@@ -29,7 +28,7 @@ fn final_path_rebuilds_missing_components_in_order_and_preserves_leaf() {
     assert_eq!(result.as_deref(), Some(r"R:\target\missing\deeper\photo.jpg"));
 }
 
-// recycle_bin_settings.rs:258 body replacements and :269 NotFound guard; no real drive is queried.
+// no real drive is queried.
 #[test]
 fn final_path_roots_and_relative_leaves_do_not_query_and_errors_fail_closed() {
     for input in [r"Q:\", "photo.jpg"] {
@@ -57,7 +56,7 @@ fn final_path_roots_and_relative_leaves_do_not_query_and_errors_fail_closed() {
     }
 }
 
-// recycle_bin_settings.rs:286 guard true/false and == -> != for the drive-prefix colon.
+// drive-prefix colon handling.
 #[test]
 fn final_path_normalizes_only_drive_and_unc_extended_prefixes() {
     for (input, canonical, expected) in [

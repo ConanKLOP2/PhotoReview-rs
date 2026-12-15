@@ -1,11 +1,11 @@
 //! Port of the state, policy and key tests of `PhotoReview.Imaging.Tests` for `PreviewImageService` (C# baseline
-//! d92d6aae; PARITY I-04, I-06, I-07, S-15, INV-2), plus the golden checks against `tests/golden/preview-budget-line.json`
+//! d92d6aae), plus the golden checks against `tests/golden/preview-budget-line.json`
 //! (49 cases, `resolve_capacity`) and `tests/golden/preview-current-key.json` (32 cases, the entry key).
 //!
 //! Port of `PhotoReview.Imaging/Caching/PreviewImageService.cs` (lines 1-63, 85-225, 370-399, 421-431, 664-723, 747,
-//! 789-798, 916-923): `contracts/W4-14a.md`.
+//! 789-798, 916-923).
 //!
-//! The disk-cache tests of the C# class are W4-14c's; the `PreloadScheduler` tests are the W4-14d step.
+//! The disk-cache and `PreloadScheduler` tests of the C# class are in other files.
 
 mod support {
     pub mod preview_service;
@@ -134,7 +134,7 @@ fn resolve_capacity_out_of_range_percent_logs_clamp() {
     assert!(line.contains("source-bytes cache off"), "{line}");
 }
 
-// C#: RamCachePercentTests.ResolveCapacity_LargeWindow_ClampsToThatWindowsFloor (Q-R31)
+// C#: RamCachePercentTests.ResolveCapacity_LargeWindow_ClampsToThatWindowsFloor
 #[test]
 fn resolve_capacity_large_window_clamps_to_that_windows_floor() {
     // 200 ahead + 50 behind + current = 251 UHD previews: the floor for 32 GiB is 25 %.
@@ -514,7 +514,7 @@ fn width_only_constructor_keeps_height_unconstrained() {
 // does not compile.
 
 // C#: Wp06BridgeSplitTests.PreviewImageService_DefaultDecoder_IsWicDirectWithTheCodec
-// Rust twin: the WIC default moves to the composition root (W8); without a decoder or factory the build fails.
+// Rust twin: the WIC default moves to the composition root; without a decoder or factory the build fails.
 #[test]
 fn new_without_decoder_or_factory_is_an_error() {
     let root = TempRoot::new("preview-state-no-decoder");
@@ -563,9 +563,9 @@ fn constructor_logs_the_budget_line_once() {
     assert_eq!(budget_line_count(&log), 1, "{:?}", log.entries());
 }
 
-// ---- RAM cache, epoch and listeners (new in W4-14a) -----------------------------------------------------------------
+// ---- RAM cache, epoch and listeners -----------------------------------------------------------------
 
-// Rust-only: the CacheCleared listener runs after the RAM cache and the original dimensions are empty (INV-2, WP-21).
+// Rust-only: the CacheCleared listener runs after the RAM cache and the original dimensions are empty.
 #[test]
 fn cache_cleared_listener_runs_after_the_ram_cache_is_empty() {
     let root = TempRoot::new("preview-state-listener");
@@ -629,7 +629,7 @@ fn evict_cached_path_bad_path_evicts_nothing() {
 }
 
 // Rust-only: a lookup by a blank path is a quiet miss (DIVERGENCE from C#: `new FileInfo("")` throws there, see
-// contract Open questions 3).
+// the port notes).
 #[test]
 fn try_get_cached_preview_path_bad_path_is_a_miss() {
     let root = TempRoot::new("preview-state-bad-lookup");
@@ -1166,7 +1166,7 @@ fn original_dimensions_capacity_zero_is_a_build_error() {
     }
 }
 
-// Contract semantics 11: one named, detached thread per job; the job really runs.
+// One named, detached thread per job; the job really runs.
 #[test]
 fn std_thread_spawner_runs_the_job_on_a_named_thread() {
     let cases = [
@@ -1251,7 +1251,7 @@ fn disk_cache_disabled(service: &PreviewImageService) -> bool {
 }
 
 // C# `_disableDiskCache = disableDiskCacheOverride ?? (diskCacheCapacityBytes <= 0 || PHOTOREVIEW_DIAG_DISABLE_DISKCACHE)`
-// (D10, F-IMG-4, trap 8: `Some(false)` beats a zero capacity and the diagnostic switch).
+// (`Some(false)` beats a zero capacity and the diagnostic switch).
 #[test]
 fn disk_cache_switch_follows_override_then_capacity_then_diagnostic_variable() {
     use pr_core::diagnostics::diag_options::DiagOptions;
@@ -1291,7 +1291,7 @@ fn disk_cache_switch_follows_override_then_capacity_then_diagnostic_variable() {
     }
 }
 
-// C# `DiskDirectory`: the configured directory, else the app's own cache directory (R0002: `PhotoReviewRs\cache`).
+// C# `DiskDirectory`: the configured directory, else the app's own cache directory (`PhotoReviewRs\cache`).
 #[test]
 fn disk_directory_is_the_configured_one_or_the_app_cache_directory() {
     let root = TempRoot::new("preview-state-disk-dir");
@@ -1362,7 +1362,7 @@ fn cache_cleared_listeners_run_in_subscription_order_and_unsubscribe_one_by_one(
     assert_eq!(*lock(&order), vec![1, 2, 4]);
 }
 
-// R0003 / semantics 7: the listeners run with no service lock held, so a listener may subscribe, unsubscribe or clear
+// the listeners run with no service lock held, so a listener may subscribe, unsubscribe or clear
 // again. Run on a helper thread with the hang guard: a lock held across the call would deadlock.
 #[test]
 fn cache_cleared_listener_may_reenter_the_service() {

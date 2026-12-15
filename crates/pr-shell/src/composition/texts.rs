@@ -1,11 +1,6 @@
-//! Production localized text adapters (NOT in the plan row of W8-09b; found while writing `contracts/W8-09b.md`, decision D-W8B6-150).
-//!
-//! C# reads every UI sentence of the core and imaging libraries from the ambient `Tr.*` (`Localizer.Current`). In Rust each of those libraries takes an injected
-//! `*Texts` trait (D13/D41: `pr-core`, `pr-imaging`, `pr-imaging-raw`, `pr-turbojpeg` do not see `pr-l10n`) and ships only an English implementation. The composition root
-//! owes the localized one. [`LocalizedTexts`] implements ALL of them over `Localizer::current()` / `number_culture()`, evaluated on EVERY call (a language switch applies at once,
-//! D-W8-4): each method is `Localizer::current().format_with(KEY, &[LocArg::new(NAME, value)], &number_culture())` with the key named in the doc of the trait method
-//! (`English*Texts` of the same trait lists the same keys and is the oracle: a test compares every method of `LocalizedTexts` under the English catalog with `English*Texts`).
-//! Contract: `contracts/W8-09b.md`, slice S1. C# source: the generated `Tr.*` members of `PhotoReview.Core.Localization` (baseline `d92d6aae`).
+//! Production localized text adapters. C# reads every UI sentence of the core and imaging libraries from the ambient `Tr.*`; in Rust each of those libraries takes an injected `*Texts` trait (they do not see `pr-l10n`) and ships only English.
+//! [`LocalizedTexts`] implements ALL of them over `Localizer::current()` / `number_culture()`, evaluated on EVERY call (a language switch applies at once), with the key named in the doc of the trait method;
+//! `English*Texts` lists the same keys and is the oracle (a test compares every method under the English catalog). C# source: the generated `Tr.*` members of `PhotoReview.Core.Localization` (baseline `d92d6aae`).
 
 use std::sync::Arc;
 

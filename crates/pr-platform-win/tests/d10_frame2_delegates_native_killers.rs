@@ -1,5 +1,4 @@
-//! D-10 mutation killers for the `SettingsDialog` delegating methods of `dialogs/settings/dialog/frame.rs` (warn .. relayout_active_page), driven on the real
-//! Settings dialog inside the real modal loop. Every test names the mutants it kills.
+//! D-10 mutation killers for the `SettingsDialog` delegating methods of `dialogs/settings/dialog/frame.rs`, driven on the real Settings dialog inside the real modal loop.
 #![cfg(windows)]
 #[path = "common/dialogs_dialog_fixture.rs"]
 mod desktop;
@@ -79,7 +78,7 @@ fn trackbar_range(d: &SettingsDialog, id: i32) -> (isize, isize) {
     }
 }
 
-// Kills 991:9 `warn -> ()`: the injected warning sink receives the title and message, owned by this dialog's window.
+// The injected warning sink receives the title and message, owned by this dialog's window.
 #[test]
 #[ignore = "native: needs desktop"]
 fn warn_reaches_the_warning_sink_with_the_dialog_window() {
@@ -97,7 +96,7 @@ fn warn_reaches_the_warning_sink_with_the_dialog_window() {
     });
 }
 
-// Kills 996:9 `post_to_ui -> ()`: the posted action runs on the UI thread once the queue is drained.
+// The posted action runs on the UI thread once the queue is drained.
 #[test]
 #[ignore = "native: needs desktop"]
 fn post_to_ui_runs_the_action_on_the_window_thread() {
@@ -112,7 +111,7 @@ fn post_to_ui_runs_the_action_on_the_window_thread() {
     });
 }
 
-// Kills 1001:9 `refresh_localized_texts -> ()`: texts overwritten by the test are rebuilt from the localisation tables.
+// Texts overwritten by the test are rebuilt from the localisation tables.
 #[test]
 #[ignore = "native: needs desktop"]
 fn refresh_localized_texts_rebuilds_header_and_window_title() {
@@ -128,7 +127,7 @@ fn refresh_localized_texts_rebuilds_header_and_window_title() {
     });
 }
 
-// Kills 1006:9 `set_control_tooltip_fn -> ()`: the navigation list gets a per-row provider that is asked on every query.
+// The navigation list gets a per-row provider that is asked on every query.
 #[test]
 #[ignore = "native: needs desktop"]
 fn set_control_tooltip_fn_installs_a_provider_asked_each_time() {
@@ -147,7 +146,7 @@ fn set_control_tooltip_fn_installs_a_provider_asked_each_time() {
     });
 }
 
-// Kills 1011:9 `set_control_tooltip_text -> ()`: a fixed tip registers one more tool with the dialog's tooltip window.
+// A fixed tip registers one more tool with the dialog's tooltip window.
 #[test]
 #[ignore = "native: needs desktop"]
 fn set_control_tooltip_text_registers_a_tool() {
@@ -158,7 +157,7 @@ fn set_control_tooltip_text_registers_a_tool() {
     });
 }
 
-// Kills 1031:9 `set_control_checked -> ()`: both directions are observed on the real check box.
+// Both directions are observed on the real check box.
 #[test]
 #[ignore = "native: needs desktop"]
 fn set_control_checked_changes_the_real_check_box() {
@@ -184,7 +183,7 @@ fn set_combo_selected_index_changes_the_real_selection() {
     });
 }
 
-// Kills 1051:9 `slider_value -> 0 / 1 / -1`, 1056:9 `set_slider_value -> ()`: two distinct in-range values (neither 0, 1 nor -1) are written and read back.
+// Two distinct in-range values (neither 0, 1 nor -1) are written and read back.
 #[test]
 #[ignore = "native: needs desktop"]
 fn slider_value_round_trips_two_distinct_values() {
@@ -199,7 +198,7 @@ fn slider_value_round_trips_two_distinct_values() {
     });
 }
 
-// Kills 1061:9 `set_slider_range -> ()`: a narrower range moves the real trackbar limits and clamps the position.
+// A narrower range moves the real trackbar limits and clamps the position.
 #[test]
 #[ignore = "native: needs desktop"]
 fn set_slider_range_changes_limits_and_clamps_the_position() {
@@ -214,7 +213,7 @@ fn set_slider_range_changes_limits_and_clamps_the_position() {
     });
 }
 
-// Kills 1066:9 `set_control_enabled -> ()` and 1071:9 `is_control_enabled -> true`: disable then enable, observed through a direct window query too.
+// Disable then enable, observed through a direct window query too.
 #[test]
 #[ignore = "native: needs desktop"]
 fn control_enabled_state_round_trips_on_the_real_window() {
@@ -231,7 +230,7 @@ fn control_enabled_state_round_trips_on_the_real_window() {
     });
 }
 
-// Kills 1086:9 `focus_control -> ()`: focus moves from the navigation list to the edit box.
+// Focus moves from the navigation list to the edit box.
 #[test]
 #[ignore = "native: needs desktop"]
 fn focus_control_moves_the_focus() {
@@ -246,7 +245,7 @@ fn focus_control_moves_the_focus() {
     });
 }
 
-// Kills 1091:9 `relayout_active_page -> ()`: a button displaced by hand is put back by the layout pass.
+// A button displaced by hand is put back by the layout pass.
 #[test]
 #[ignore = "native: needs desktop"]
 fn relayout_active_page_restores_displaced_controls() {

@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.Imaging.LibRaw/RgbBgraResampler.cs` (C# baseline d92d6aae): packed 8-bit RGB (or 1-channel gray)
+//! Port of `PhotoReview.Imaging.LibRaw/RgbBgraResampler.cs`: packed 8-bit RGB (or 1-channel gray)
 //! from LibRaw -> BGRA (Bgr32, alpha 255) for the full-decode path. Pure managed pixel code, no native library.
 //!
 //! Three paths, chosen from the ratios `source / target` per axis ([`select_path`]): same size -> plain channel swap

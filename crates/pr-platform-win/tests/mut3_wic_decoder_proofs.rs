@@ -1,15 +1,6 @@
-//! MUT3-HOST (2026-11-06) rule B proofs for equivalent-looking mutants of `wic/decoder.rs`, run over the WHOLE domain in which mutant and original could
-//! differ.
-//!
-//! `decoder.rs:232:38`: `request.apply_orientation && orientation > 1` -> `||`. The two conditions can only differ for
-//! (a) `apply_orientation == true` and `orientation <= 1`: the mutant then calls `map_to_transform_options(orientation)`; it still builds nothing because
-//!     the result is `Rotate0` (the rotator is created only for `options != Rotate0`). Proven by running `map_to_transform_options` over EVERY `i32` that is
-//!     not 2..=8 (all 2^32 - 7 values).
-//! (b) `apply_orientation == false` and `orientation > 1`: impossible, because with `apply_orientation == false` the orientation is read through
-//!     `read_frame_metadata(.., false, ..)`, which is `read_metadata_values(.., read_orientation = false, ..)`; that gives orientation 1 without a single
-//!     query (checked here with a query that counts its calls and one that panics if it is called), so no stored tag value (a 16 bit short, or any other
-//!     encoding) can reach the condition.
-//! The `Some(given)` arm of `decode_from_stream` requires `apply_orientation == true`, so it cannot produce case (b) either.
+//! Exhaustive proofs for equivalent-looking branches of `wic/decoder.rs`, run over the whole domain in which they could differ.
+//! `decoder.rs:232:38` `apply_orientation && orientation > 1`: with `orientation <= 1` the transform is `Rotate0` (checked over every `i32` outside 2..=8);
+//! with `apply_orientation == false` the orientation is read without a single query, so it is 1.
 
 use pr_platform_win::wic::decoder::map_to_transform_options;
 use pr_platform_win::wic::exif_reader::read_metadata_values;
@@ -72,10 +63,8 @@ fn without_apply_orientation_the_orientation_is_one_and_no_tag_is_queried() {
     assert!(read.exif.is_none());
 }
 
-// `decoder.rs:654:15`: `pixels > i64::MAX / 4` -> `>=` in `output_byte_length`. The two differ only when `width * height == i64::MAX / 4 == 2^61 - 1`.
-// `2^61 - 1` is a Mersenne prime, so its only factorisations are `1 * (2^61 - 1)` and `(2^61 - 1) * 1`, and `2^61 - 1` does not fit an `i32`. This test runs
-// the check over EVERY `i32` side: for each `1..=i32::MAX` no integer quotient fits an `i32`; a side of 0 gives product 0 and a negative side gives a
-// negative product, so neither can equal the constant.
+// `decoder.rs:654:15` `pixels > i64::MAX / 4` vs `>=`: differ only at `width * height == 2^61 - 1`, a Mersenne prime with no `i32` factorisation;
+// the check runs over EVERY `i32` side (a side of 0 or a negative side cannot reach the constant).
 #[test]
 fn no_pair_of_i32_sides_multiplies_to_i64_max_over_four() {
     if std::env::var_os("MUT3_EXHAUSTIVE").is_none() {

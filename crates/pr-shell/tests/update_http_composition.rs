@@ -1,5 +1,5 @@
 #![cfg(windows)]
-//! W10-H3 F: production graph wiring and Settings presenter/job boundary, with fake checker/HTTP.
+//! Production graph wiring and Settings presenter/job boundary, with fake checker/HTTP.
 //! These assertions do not establish native control rendering, ShellExecute or dialog lifetime.
 // Fixture also exposes registry/decoder helpers used by other integration test binaries.
 #[allow(dead_code)]
@@ -250,7 +250,7 @@ impl SettingsUiPost for Post {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).push(action);
     }
 }
-/// Runs the delayed re-post at once (P-321): the page waits 20 ms in production, the test needs no clock.
+/// Runs the delayed re-post at once: the page waits 20 ms in production, the test needs no clock.
 struct ImmediateRetry;
 impl UpdateRetryScheduler for ImmediateRetry {
     fn after(&self, _: Duration, job: Box<dyn FnOnce() + Send + 'static>) {
@@ -403,7 +403,7 @@ fn general_page_click_guard_completion_visibility_and_open_revalidation_match_cs
             queued.borrow_mut().push(job);
             true
         }));
-        // P-321: a busy answer is re-posted after a delay; run the delayed job at once so the test stays deterministic.
+        // A busy answer is re-posted after a delay; run the delayed job at once so the test stays deterministic.
         page.set_retry_scheduler(Arc::new(ImmediateRetry));
         page.declare(&mut SettingsPageBuilder::new(1000));
         let context = SettingsPageContext::new(host.clone());

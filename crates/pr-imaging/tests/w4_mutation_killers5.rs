@@ -20,7 +20,6 @@ impl DecodeThreadSpawner for QueuedSpawner {
 
 #[test]
 fn bounded_shutdown_observer_tracks_queued_then_completed_workers() {
-    // Mutants service/disk.rs:299:50 (> -> == / < / >=), 281/293 (bool bodies), 304 (== -> !=).
     // C#: TryComplete precedes Task.WhenAll; captured workers remain live until explicitly executed.
     let root = TempRoot::new("w4c-queued-shutdown");
     let spawner = Arc::new(QueuedSpawner::default());
@@ -55,7 +54,6 @@ fn bounded_shutdown_observer_tracks_queued_then_completed_workers() {
 
 #[test]
 fn decode_and_cache_reads_only_existing_entries_before_source_fallback() {
-    // Mutant service/decode.rs:417:33: replace disk_entry_exists match guard with true.
     // C#: File.Exists precedes TryReadDiskEntry. Observe the read attempt before opening an absent file.
     use std::sync::atomic::{AtomicUsize, Ordering};
     for present in [false, true] {

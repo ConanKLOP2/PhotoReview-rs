@@ -1,13 +1,10 @@
-//! Tests of W8-14c (N): the input of a REAL `MainWindow` (hidden shell window, WARP surface, real `MainViewModel`), a port of
+//! Tests of the input of a REAL `MainWindow` (hidden shell window, WARP surface, real `MainViewModel`), a port of
 //! `ShellInputEndToEndTests.cs` (16 tests, baseline `d92d6aae`). Messages are sent to the HWND (`SendMessage`), go through the three input handlers, the
 //! real pointer/Fit/shortcut controllers and reach the view model.
 //!
-//! Every test is `#[ignore = "native: needs desktop"]`: it builds a whole `MainWindow`, whose constructor also runs the units 13i (frame and scroll bars),
-//! 13j (viewing) and 13k (windowing) and `MainWindowInner::register_input` of this unit. They cannot run before those units are merged; until a desktop
-//! run is recorded the PARITY rows stay `Partial`. Nothing is shown or activated; every wait is bounded, no sleeps.
+//! Every test is `#[ignore = "native: needs desktop"]`: it builds a whole `MainWindow`. Nothing is shown or activated; every wait is bounded, no sleeps.
 //!
-//! Real PNG/JPEG files are decoded by WIC to pixel buffers and rendered on a WARP surface. The fixture's `FakeHub` is not connected to the presenter,
-//! so [`present_current`] forwards `ImageChanged`; the sink applies the real bridge's initial-view callback. Full startup composition is separate evidence.
+//! Real PNG/JPEG files are decoded by WIC and rendered on a WARP surface; the fixture's `FakeHub` is not connected to the presenter, so [`present_current`] forwards `ImageChanged`.
 #![cfg(windows)]
 
 #[path = "../../pr-app/tests/file_action_fakes/mod.rs"]
@@ -327,7 +324,7 @@ fn screen_pixels(x_dip: f64, y_dip: f64) -> (i32, i32) {
 fn wheel_zooms_at_the_cursor_through_real_messages_keeping_the_point_under_it() {
     let ui = start_ui();
     // The point can only stay under the cursor on an axis the zoomed image overflows (a smaller one is centred). One notch is only x1.1 here
-    // (relative steps, UI/UX finding #4; the C# additive step of its 3000x2000 case is larger), so the image has the 4:3 shape of the window.
+    // (relative steps; the C# additive step of its 3000x2000 case is larger), so the image has the 4:3 shape of the window.
     start_with_sized_images(&ui, &["big.png"], 3000, 2250);
     let (x, y, fraction_before, zoom_before) = run(&ui, || {
         let b = built();
@@ -749,7 +746,7 @@ fn navigation_stops_a_kinetic_glide() {
     finish(ui);
 }
 
-// New test (zoom-detail-wire; no C# twin: the C# viewer raises `ZoomModeChanged` itself): D1 through a real key message must reach the presenter, which starts
+// New test (no C# twin: the C# viewer raises `ZoomModeChanged` itself): D1 through a real key message must reach the presenter, which starts
 // the full-resolution decode of the downscaled preview and swaps the original in. Before the wiring `ShellInput` only stopped the glide.
 #[test]
 #[ignore = "native: needs desktop"]
@@ -772,7 +769,7 @@ fn zoom_to_100_percent_through_a_real_key_loads_the_original_and_shows_it() {
             .zoom_detail()
             .is_showing_original()
     });
-    // Navigation drops the held original (I-16).
+    // Navigation drops the held original.
     run(&ui, || built().window.update_view_model(|vm| vm.next()));
     wait(&ui, "the second image shows without the first one's original", |b| {
         index() == 1

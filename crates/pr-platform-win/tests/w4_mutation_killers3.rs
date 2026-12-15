@@ -1,4 +1,4 @@
-//! CX-W4REST deterministic decoder and cache mutation regressions.
+//! Deterministic decoder and cache regression tests.
 #![cfg(windows)]
 
 use pr_core::abstractions::{ReadSeek, SourceReadPriority, SourceReader};
@@ -29,7 +29,6 @@ impl SourceReader for RefusingReader {
 
 #[test]
 fn decode_blank_path_rejects_before_open_and_nonblank_path_reaches_source_reader() {
-    // Mutants wic/decoder.rs:390:5, replace is_blank_path with true / false.
     // C#: WicDirectDecoder.Decode rejects blank request.Path before opening the source.
     let reader = Arc::new(RefusingReader(AtomicUsize::new(0)));
     let decoder = WicDirectDecoder::new(
@@ -61,7 +60,6 @@ fn decode_blank_path_rejects_before_open_and_nonblank_path_reaches_source_reader
 
 #[test]
 fn wic_argument_hresult_preserves_invalid_argument_before_outer_relabel() {
-    // Mutant wic/decoder.rs:828:9 deletes Argument / ArgumentOutOfRange mapping.
     // C#: Marshal.GetExceptionForHR retains these exception types before Decode's outer catch.
     for hresult in [0x8007_0057_u32, 0x8013_1502, 0x8007_0459] {
         let mapped =
@@ -80,7 +78,6 @@ fn wic_argument_hresult_preserves_invalid_argument_before_outer_relabel() {
 
 #[test]
 fn cache_diagnostics_retain_hresult_geometry_and_underlying_error() {
-    // Mutants wic/cache_image.rs:219:9, 352:9, 404:9: Display body -> Ok(Default::default()).
     // C#: cache codec exceptions preserve failure details for diagnostics.
     use pr_platform_win::wic::cache_image::{CacheImageError, DestinationTooShort, EncodeError};
     assert_eq!(
@@ -117,16 +114,12 @@ fn cache_diagnostics_retain_hresult_geometry_and_underlying_error() {
 
 #[test]
 fn cache_band_budget_is_exactly_256_kib() {
-    // Mutants wic/cache_image.rs:113:35, replace * with + or /.
     // C#: WicImageEncoder uses 256 * 1024 bytes for BGR conversion bands.
     assert_eq!(pr_platform_win::wic::cache_image::BAND_BYTES, 262_144);
 }
 
 #[test]
 fn source_stream_preserves_initial_cursor_across_length_and_seek_and_is_read_only() {
-    // Mutants wic/decoder.rs:64/67 (* -> + or /), 450 (position -> 0/1),
-    // 470 (move_inner_to -> Ok / != -> ==), 563 (write_all -> Ok),
-    // 329/529 (Debug -> Ok) and 605 (into_any -> default).
     // C#: source FileStream buffering preserves its logical cursor across Length and Seek.
     use pr_platform_win::wic::decoder::{DECODE_SOURCE_BUFFER_SIZE, READ_INFO_SOURCE_BUFFER_SIZE, SourceStreamBackend};
     use pr_platform_win::wic::interop::StreamBackend;
@@ -155,7 +148,6 @@ fn source_stream_preserves_initial_cursor_across_length_and_seek_and_is_read_onl
 
 #[test]
 fn cache_entry_failure_accepts_each_dotnet_base_class_and_rejects_resource_failures() {
-    // Mutants wic/cache_image.rs:195:5 (return true), 202-205 (|| -> &&).
     // C#: DiskCacheStore.IsCacheEntryFailure accepts Argument/IO/NotSupported/InvalidOperation subclasses.
     use pr_platform_win::wic::cache_image::com_is_entry_failure;
     for hresult in [

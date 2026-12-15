@@ -1,5 +1,5 @@
-//! Port of ShellStartupTests.Startup_EarlyDecode_StartsOnlyAfterTheInstanceLockIsHeld (X-startup-early-decode), in its own binary so
-//! the native-nightly job can run it without `startup_native`, whose `startup_with_logging_off_writes_no_log_file` is red (see ST-EARLY-STJ).
+//! Port of ShellStartupTests.Startup_EarlyDecode_StartsOnlyAfterTheInstanceLockIsHeld, in its own binary so
+//! the native-nightly job can run it without `startup_native`, whose `startup_with_logging_off_writes_no_log_file` is red.
 //! `rig::isolated_test` re-executes this one test in a child process with a unique per-run instance prefix (named pipe / mutex),
 //! `PHOTOREVIEW_RS_DATA_ROOT` + `PHOTOREVIEW_RS_ISOLATE_CONFIG=1` in a temp root, WARP and NOWARM. No fixed sleeps: the rig waits on a condvar.
 #![cfg(windows)]

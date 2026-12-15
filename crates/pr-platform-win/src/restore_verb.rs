@@ -1,9 +1,9 @@
 //! Port of `PhotoReview.Platform.Windows/WindowsRecycleBin.cs`: localized Shell restore-verb selection.
 //!
-//! Production (`recycle_bin_shell::invoke_restore`) calls only [`CANONICAL_VERB_Z`] with no `QueryContextMenu`
-//! (ST-COM-RECYCLE T4). The localized-label helpers below (`is_restore_name`, `find_index`, `invoke`) are the C# policy
+//! Production (`recycle_bin_shell::invoke_restore`) calls only [`CANONICAL_VERB_Z`] with no `QueryContextMenu`.
+//! The localized-label helpers below (`is_restore_name`, `find_index`, `invoke`) are the C# policy
 //! kept under test but NOT wired into production: that needs an HMENU + `QueryContextMenu` pass that can only be
-//! proven against the real Shell. See `FIX-RECYCLE-TRUNG-2026-10-31`.
+//! proven against the real Shell.
 
 use pr_core::text::eq_ignore_case;
 

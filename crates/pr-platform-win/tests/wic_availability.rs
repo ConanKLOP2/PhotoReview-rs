@@ -302,7 +302,7 @@ fn golden_wic_codec_probe_constants_match_textual_guids() {
     assert_eq!(guid_text(&MEDIA_SUBTYPE_HEVC), row["hevc"].as_str().expect("hevc text"));
 }
 
-// Pins the MFT flag set (SYNCMFT|ASYNCMFT|HARDWARE|LOCALMFT|SORTANDFILTER) against |->&/^ mutants.
+// Pins the MFT flag set (SYNCMFT|ASYNCMFT|HARDWARE|LOCALMFT|SORTANDFILTER).
 #[test]
 fn mft_enum_flags_match_csharp() {
     assert_eq!(pr_platform_win::wic::availability::MFT_ENUM_FLAGS, 0x57);

@@ -1,4 +1,4 @@
-//! Panasonic RW2 container reader (port of `PhotoReview.Imaging.Raw/Tiff/Rw2ContainerReader.cs`, W5-08).
+//! Panasonic RW2 container reader (port of `PhotoReview.Imaging.Raw/Tiff/Rw2ContainerReader.cs`).
 //!
 //! Magic `II` + `0x55 0x00` (little-endian only; the TIFF magic field is 0x0055 instead of 42). The embedded JPEG preview is
 //! tag 0x002E (`JpgFromRaw`) of IFD0: unlike every other TIFF tag the entry's *offset* field is the JPEG's file offset and its
@@ -7,7 +7,7 @@
 //! The image size comes from the border tags 4 to 7 (right - left, bottom - top), else from the sensor size tags 2 and 3.
 //!
 //! Reads only through the bounded [`RawHeaderSource`]: never the whole file, never past `MAX_HEADER_BYTES`. A hostile file
-//! is an `Err` (invalid data) or a result with fewer fields; nothing here may panic, overflow or loop (INV-12 spirit: a RAW
+//! is an `Err` (invalid data) or a result with fewer fields; nothing here may panic, overflow or loop (a RAW
 //! container error never falls back to another decoder).
 use pr_core::sync::CancelToken;
 use pr_core::text::eq_ignore_case;

@@ -1,6 +1,5 @@
-//! cl-mut-zoomcore (2026-10-31): native killers for the live-window cases of the `core.rs` UI-thread registry (`with_window`, `with_current_window`,
-//! `find_live`, `newest_live`, `register_window`, `unregister_window`). They were MISSED in CL-MAINWIN because no seam reached a live `MainWindowInner`;
-//! `MainWindow::{id, registered_id, current_registered_id}` are read-only probes. Hidden, never shown windows; every wait is bounded, no sleeps.
+//! Native tests for the live-window cases of the `core.rs` UI-thread registry (`with_window`, `with_current_window`, `find_live`, `newest_live`, `register_window`, `unregister_window`).
+//! `MainWindow::{id, registered_id, current_registered_id}` are read-only probes. Hidden windows; every wait is bounded, no sleeps.
 #![cfg(windows)]
 
 #[path = "../../pr-app/tests/file_action_fakes/mod.rs"]
@@ -23,8 +22,7 @@ mod ui_thread;
 use main_window_fixture::{BuildOptions, build, finish, run, start_ui, take_built};
 use pr_platform_win::host::main_window::core::MainWindow;
 
-// `with_window` finds the live window by id and not another id (kills `-> None`, `-> Some(default)`, `find_live -> None`, `find_live ==` -> `!=`);
-// `with_current_window` resolves to the live window (kills `-> None`, `delete !`, `newest_live -> None`).
+// `with_window` finds the live window by id and not another id; `with_current_window` resolves to the live window.
 #[test]
 #[ignore = "native: needs desktop"]
 fn registry_resolves_a_live_window_by_id_and_as_current() {
@@ -46,7 +44,7 @@ fn registry_resolves_a_live_window_by_id_and_as_current() {
     finish(ui);
 }
 
-// `register_window` keeps live entries when the next window registers (kills `> -> <`, `> -> ==`), the newest live window is the current one, and a
+// `register_window` keeps live entries when the next window registers, the newest live window is the current one, and a
 // dropped window leaves the registry (`unregister_window` / dead weak) so the older one is current again.
 #[test]
 #[ignore = "native: needs desktop"]

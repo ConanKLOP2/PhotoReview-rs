@@ -1,23 +1,23 @@
 //! Port of `PhotoReview.Shell.Win32/Dialogs/Native/NativeDialogChromePainter.cs` (991 lines, baseline `d92d6aae`): the hand-painted dark look of the dialog
-//! controls. Units W8-18l, W8-18m, W8-18n. Contracts: `contracts/W8-18l.md`, `W8-18m.md`, `W8-18n.md`; decisions D-W8B5-401 .. D-W8B5-416.
+//! controls.
 //!
 //! The control theme is removed by `DarkDialogChrome` (`SetWindowTheme("", "")`, classic look); this painter then draws each control itself with the `Dark.*`
 //! palette through a window subclass (`SetWindowSubclass`): buttons, check boxes, radio buttons, group boxes, the closed part of a combo box, progress bars,
 //! trackbars and etched lines are painted whole on `WM_PAINT` (double buffered), edit boxes, list boxes and list views only get a flat border
 //! (`WM_NCPAINT`, `WM_PRINT`), the header of a list view gets its right-hand filler repainted, and a subclass of the DIALOG corrects the selected-row colours
 //! of the list views (`NM_CUSTOMDRAW`). Nothing here depends on the system theme, nor on an undocumented uxtheme ordinal; the one exception to "no theme" is the
-//! scroll bar theme that `DarkDialogChrome` applies (`chrome::scroll_theme_for`, Rust-only). Rust-only (P-494): in the iOS themes an edit box with a client
+//! scroll bar theme that `DarkDialogChrome` applies (`chrome::scroll_theme_for`, Rust-only). Rust-only: in the iOS themes an edit box with a client
 //! edge gets a rounded frame (`frame::paint_border`), also repainted on focus and enable changes (`repaints_edit_frame`).
 //!
-//! The C# class is one static class; the Rust twin is split by C# line ranges (D-W8B5-401, D-W8B5-402):
+//! The C# class is one static class; the Rust twin is split by C# line ranges:
 //!
-//! | file | unit | C# members |
-//! |---|---|---|
-//! | `geometry` | 18l | `ChromePaintKind`, `KindFor`, the predicates, `RepaintsAfterSystemPaint`, `S`, `Key`, the decision of `AdjustListViewCustomDraw`, the `switch` of `ControlProc` as a pure function |
-//! | `mod` (this file) | 18l | `Attach`, `IsAttached`, `AttachDialog`, `ControlProc`, `DialogProc`, `IsListView`, the `ChromePainter` implementation |
-//! | `controls` | 18m | `AdjustListViewCustomDraw` (memory part), `RepaintNow`, `PaintWindow`, `PaintTo`, `Draw`, `Fill`, `Frame`, `WindowText`, `DrawText`, `TextWidth`, `TextHeight`, `UiState`, `DrawPushButton` |
-//! | `widgets` | 18n | `DrawCheckOrRadio`, `DrawComboBox`, `DrawProgress`, `DrawTrackbar` |
-//! | `frame` | 18n | `DrawGroupBox`, `DrawEtched`, `PaintHeaderFiller`, `BorderThickness`, `PaintBorder` |
+//! | file | C# members |
+//! |---|---|
+//! | `geometry` | `ChromePaintKind`, `KindFor`, the predicates, `RepaintsAfterSystemPaint`, `S`, `Key`, the decision of `AdjustListViewCustomDraw`, the `switch` of `ControlProc` as a pure function |
+//! | `mod` (this file) | `Attach`, `IsAttached`, `AttachDialog`, `ControlProc`, `DialogProc`, `IsListView`, the `ChromePainter` implementation |
+//! | `controls` | `AdjustListViewCustomDraw` (memory part), `RepaintNow`, `PaintWindow`, `PaintTo`, `Draw`, `Fill`, `Frame`, `WindowText`, `DrawText`, `TextWidth`, `TextHeight`, `UiState`, `DrawPushButton` |
+//! | `widgets` | `DrawCheckOrRadio`, `DrawComboBox`, `DrawProgress`, `DrawTrackbar` |
+//! | `frame` | `DrawGroupBox`, `DrawEtched`, `PaintHeaderFiller`, `BorderThickness`, `PaintBorder` |
 
 use std::cell::Cell;
 use std::panic::AssertUnwindSafe;
@@ -52,7 +52,7 @@ use geometry::{ControlMessageAction, control_message_action};
 pub const CONTROL_SUBCLASS_ID: usize = 0x4348_4D50;
 /// C# `DialogSubclassId` = `0x43484D44` ("CHMD").
 pub const DIALOG_SUBCLASS_ID: usize = 0x4348_4D44;
-/// C# `ControlProp` = `"PhotoReview.ChromePaint"` with the Rust prefix (D-W8B5-206): the window property that marks a control as attached; its value is the
+/// C# `ControlProp` = `"PhotoReview.ChromePaint"` with the Rust prefix: the window property that marks a control as attached; its value is the
 /// address of the `PaintState`.
 pub const CONTROL_PROP: &str = "PhotoReviewRs.ChromePaint";
 /// C# `DialogProp` = `"PhotoReview.ChromeDialog"` with the Rust prefix: marks a dialog as subclassed (value `1`).
@@ -62,7 +62,7 @@ pub const DIALOG_PROP: &str = "PhotoReviewRs.ChromeDialog";
 /// control: boxed by `attach`, its address is the `ref_data` of the subclass and the value of [`CONTROL_PROP`], freed by `WM_NCDESTROY`. `hot` is a `Cell`
 /// because the control procedure is re-entered by the `SendMessage` calls of the drawing code.
 ///
-/// `non_exhaustive` + `new` + `Drop`: the number of live states is counted (D-W8B5-419) so a native test can prove that `WM_NCDESTROY` frees the box exactly
+/// `non_exhaustive` + `new` + `Drop`: the number of live states is counted so a native test can prove that `WM_NCDESTROY` frees the box exactly
 /// once (a heap box is invisible to `GetGuiResources`); a struct literal outside this module would unbalance the counter.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -73,7 +73,7 @@ pub struct PaintState {
     pub hot: Cell<bool>,
 }
 
-/// The number of `PaintState` values alive (test hook, D-W8B5-419).
+/// The number of `PaintState` values alive (test hook).
 static LIVE_STATES: AtomicUsize = AtomicUsize::new(0);
 
 impl PaintState {
@@ -94,8 +94,7 @@ impl Drop for PaintState {
     }
 }
 
-/// How many `PaintState` boxes are alive now: `attach` adds one, the `WM_NCDESTROY` of the control (or a refused `set_window_subclass`) removes it. Test hook
-/// (D-W8B5-419).
+/// How many `PaintState` boxes are alive now: `attach` adds one, the `WM_NCDESTROY` of the control (or a refused `set_window_subclass`) removes it. Test hook.
 #[doc(hidden)]
 pub fn live_state_count() -> usize {
     LIVE_STATES.load(Ordering::Relaxed)
@@ -110,7 +109,7 @@ pub fn edit_frame_repaint_count() -> usize {
     EDIT_FRAME_REPAINTS.load(Ordering::Relaxed)
 }
 
-/// Rust-only (P-494): whether the frame of an edit box must be painted again after `message`: the iOS look, and focus gained or lost, or enabled changed.
+/// Rust-only: whether the frame of an edit box must be painted again after `message`: the iOS look, and focus gained or lost, or enabled changed.
 pub fn repaints_edit_frame(kind: ChromePaintKind, message: u32, ios: bool) -> bool {
     const WM_ENABLE: u32 = 0x000A;
     ios && kind == ChromePaintKind::EditBorder && matches!(message, WM_SETFOCUS | WM_KILLFOCUS | WM_ENABLE)
@@ -127,10 +126,7 @@ impl NativeDialogChromePainter {
         geometry::kind_for(hwnd, class)
     }
 
-    /// C# `Attach(hwnd, kind)` (lines 129-153): `false` when `hwnd == 0`, `kind == None`, or `!is_window(hwnd)`. Already attached (`get_prop(hwnd,
-    /// CONTROL_PROP) != 0`) -> `true` without doing anything (idempotent). Else: box `PaintState::new(kind)`, `set_window_subclass(hwnd,
-    /// control_proc, CONTROL_SUBCLASS_ID, ptr)`; on failure drop the box and answer `false`; else `set_prop(hwnd, CONTROL_PROP, ptr)`, `invalidate_rect(hwnd,
-    /// None, true)` (erase: the first paint is ours) and `true`.
+    /// C# `Attach(hwnd, kind)` (lines 129-153): `false` for a dead window or `kind == None`; already attached -> `true` (idempotent); else box a `PaintState`, install the subclass (a refusal drops the box and answers `false`), set the property and invalidate with erase.
     pub fn attach(hwnd: Hwnd, kind: ChromePaintKind) -> bool {
         if hwnd == 0 || kind == ChromePaintKind::None || !is_window(hwnd) {
             return false;
@@ -157,8 +153,7 @@ impl NativeDialogChromePainter {
         hwnd != 0 && get_prop(hwnd, CONTROL_PROP) != 0
     }
 
-    /// C# `AttachDialog(dialog)` (lines 162-181): `false` for `0` or a dead window; already marked (`DIALOG_PROP`) -> `true`; else `set_window_subclass(dialog,
-    /// dialog_proc, DIALOG_SUBCLASS_ID, 0)` (failure -> `false`), `set_prop(dialog, DIALOG_PROP, 1)`, `true`.
+    /// C# `AttachDialog(dialog)` (lines 162-181): `false` for a dead window; already marked -> `true`; else install `dialog_proc` and set `DIALOG_PROP`.
     pub fn attach_dialog(dialog: Hwnd) -> bool {
         if dialog == 0 || !is_window(dialog) {
             return false;
@@ -197,18 +192,9 @@ pub fn production_painter() -> Rc<dyn ChromePainter> {
     Rc::new(NativeDialogChromePainter)
 }
 
-/// C# `[UnmanagedCallersOnly] ControlProc` (lines 186-295) as a `SubclassProc`. Algorithm: `state = &*(ref_data as *const PaintState)`; the body runs inside
-/// `pending_panic::guarded` (D-W8B5-207 and D-W8B5-410: a panic is captured and resumed by the owner of the native call; the message still goes to
-/// `def_subclass_proc`, as the C# `catch (Exception) {}` followed by `DefSubclassProc`); `match geometry::control_message_action(state.kind, message, lparam)`:
-/// `EraseBackgroundHandled` -> `1`; `PaintWindow` -> `controls::paint_window(hwnd, state)`, `0`; `PrintClient` -> `controls::paint_to(hwnd, wparam as Hdc, state)`,
-/// `0`; `TrackHover` -> when `!state.hot`: `hot = true`, `track_mouse_event(TME_LEAVE, hwnd, 0)` (result ignored), `invalidate_rect(hwnd, None, false)`; then
-/// default; `LeaveHover` -> `hot = false`, `invalidate_rect(.., false)`; default; `PaintNonClientBorder` -> `r = def`, `dc = get_window_dc(hwnd)`, when `dc != 0`
-/// `frame::paint_border(hwnd, dc, state.kind)` and `release_dc(hwnd, dc)`; `r`; `PrintNonClientBorder` -> `r = def`, `frame::paint_border(hwnd, wparam as Hdc,
-/// kind)`, `r`; `PaintHeaderFiller` -> `r = def`, `dc = get_dc(hwnd)`, `frame::paint_header_filler(hwnd, dc)`, `release_dc`, `r`; `PrintHeaderFiller` -> `r =
-/// def`, `frame::paint_header_filler(hwnd, wparam as Hdc)`, `r`; `InvalidateAfterDefault` -> `r = def`, `invalidate_rect(.., false)`, `r`; `RepaintAfterDefault`
-/// -> `r = def`, `controls::repaint_now(hwnd, state)`, `r`; `Destroy` -> `remove_window_subclass(hwnd, control_proc, id)`, `remove_prop(hwnd, CONTROL_PROP)`,
-/// `drop(Box::from_raw(ref_data as *mut PaintState))` and NOTHING touches `state` afterwards, then default; `PassThrough` -> default. `def` is
-/// `def_subclass_proc(hwnd, message, wparam, lparam)`.
+/// C# `[UnmanagedCallersOnly] ControlProc` (lines 186-295) as a `SubclassProc`. The body runs inside `pending_panic::guarded` (a panic is captured and resumed by the owner of the native call; the message still goes to
+/// `def_subclass_proc`, as the C# `catch (Exception) {}` followed by `DefSubclassProc`); the action comes from `geometry::control_message_action`. `Destroy` removes the subclass and the
+/// property and frees the state; NOTHING touches `state` afterwards.
 ///
 /// # Safety
 /// Only the OS calls it, as the subclass procedure installed by [`NativeDialogChromePainter::attach`], with `ref_data` the address of that call's `PaintState`.
@@ -229,7 +215,7 @@ pub(crate) unsafe extern "system" fn control_proc(
     // before any message is handled (T3: nothing reads the state after `Destroy` freed it).
     let kind = unsafe { (*state_ptr).kind };
     let action = control_message_action(kind, message, lparam);
-    // `None` = the message goes to `def_subclass_proc` (also after a captured panic, D-W8B5-410); `Some(r)` = answer `r`.
+    // `None` = the message goes to `def_subclass_proc` (also after a captured panic); `Some(r)` = answer `r`.
     let answer = pending_panic::guarded(
         None,
         AssertUnwindSafe(|| {
@@ -241,7 +227,7 @@ pub(crate) unsafe extern "system" fn control_proc(
             };
             match action {
                 ControlMessageAction::PassThrough => {
-                    // Rust-only (P-494): the iOS edit frame shows focus and the disabled state, which no default message repaints.
+                    // Rust-only: the iOS edit frame shows focus and the disabled state, which no default message repaints.
                     if !repaints_edit_frame(kind, message, look::Look::active().is_ios()) {
                         return None;
                     }
@@ -332,10 +318,7 @@ pub(crate) unsafe extern "system" fn control_proc(
     }
 }
 
-/// C# `[UnmanagedCallersOnly] DialogProc` (lines 298-321) as a `SubclassProc`. Inside `pending_panic::guarded` (the same rule as `control_proc`):
-/// `WM_NOTIFY` with `lparam != 0`, the `NMHDR` at `lparam` having `code == NM_CUSTOMDRAW (-12)` and `is_list_view(hwndFrom)` -> `r = def_subclass_proc(..)`, then
-/// `controls::adjust_list_view_custom_draw(&mut *(lparam as *mut NMLVCUSTOMDRAW), r)`; `WM_NCDESTROY` -> `remove_window_subclass(hwnd, dialog_proc, id)`,
-/// `remove_prop(hwnd, DIALOG_PROP)`, then default; everything else default.
+/// C# `[UnmanagedCallersOnly] DialogProc` (lines 298-321) as a `SubclassProc`, inside `pending_panic::guarded`: the `NM_CUSTOMDRAW` of a list view is corrected by `controls::adjust_list_view_custom_draw`; `WM_NCDESTROY` removes the subclass and the property; everything else is default.
 ///
 /// # Safety
 /// Only the OS calls it, as the subclass procedure installed by [`NativeDialogChromePainter::attach_dialog`]. For `WM_NOTIFY` the `lparam` is a pointer to a

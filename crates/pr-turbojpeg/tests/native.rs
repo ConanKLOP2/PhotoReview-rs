@@ -1,12 +1,8 @@
-//! Tests for W5-13a (`contracts/W5-13a.md`): the TurboJPEG native layer `pr_turbojpeg::native`.
+//! Tests for the TurboJPEG native layer `pr_turbojpeg::native`.
 //!
-//! Ports of `PhotoReview.Imaging.Tests/Decoding/TurboJpegNativeSeamTests.cs` (handle and wrap half),
-//! `TurboJpegAvailabilityProbeTests.cs` (the two handle tests; the `Probe_*` ones belong to W5-13b) and
-//! `TurboJpegGuardMutationTests.cs` (the three native-layer tests; the rest belongs to W5-14b), all at baseline d92d6aae.
-//! Rust-only guard tests are marked `// Rust-only:`. Golden-driven tests live in `native_golden.rs`.
-//!
-//! Native tests are `#[ignore = "native: ..."]` and load `native/x64/turbojpeg.dll` by absolute path
-//! (`tools/dev/stage-native.ps1`); the loader tests use temp files or `version.dll` and need no `turbojpeg.dll`.
+//! Ports of `TurboJpegNativeSeamTests.cs` (handle and wrap half), `TurboJpegAvailabilityProbeTests.cs` (the two handle tests) and
+//! `TurboJpegGuardMutationTests.cs` (the three native-layer tests). Rust-only guards are marked `// Rust-only:`; golden tests are in
+//! `native_golden.rs`. Native tests are `#[ignore = "native: ..."]` and load `native/x64/turbojpeg.dll` by absolute path.
 
 use std::collections::hash_map::DefaultHasher;
 use std::fmt::Debug;
@@ -498,7 +494,7 @@ fn default_library_path_is_next_to_the_current_exe() {
     assert_eq!(default_library_path(), Some(folder.join(DLL_NAME)));
 }
 
-// ---- OS loader without the real DLL (contract "Native tests", W5-13a) ----
+// ---- OS loader without the real DLL ----
 
 #[cfg(windows)]
 #[test]

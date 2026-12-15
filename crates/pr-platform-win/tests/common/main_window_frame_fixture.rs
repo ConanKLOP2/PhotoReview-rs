@@ -1,5 +1,5 @@
-//! Fixture of the frame-loop tests (W8-13i): a window surface on the hidden test window (WARP, a real swap chain, so the present seam is reachable), a
-//! feature whose `draw_overlay` runs a closure, and the fault seams of the surface. Built ON TOP of `main_window_fixture.rs` (13g); nothing there changes.
+//! Fixture of the frame-loop tests: a window surface on the hidden test window (WARP, a real swap chain, so the present seam is reachable), a
+//! feature whose `draw_overlay` runs a closure, and the fault seams of the surface. Built ON TOP of `main_window_fixture.rs`.
 #![allow(dead_code)] // each test crate of the frame tests uses a different part
 
 use std::any::Any;

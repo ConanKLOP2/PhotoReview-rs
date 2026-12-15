@@ -1,6 +1,5 @@
-//! Slice S6 of unit W8-20b (`contracts/W8-20b.md`): the MANUAL measurement that decides whether the Phase 0 spike (`ui-spike`, `r0001-spike`) can be deleted (slice S7). It runs the real shell
-//! over a generated folder and PRINTS the numbers `docs/adr/R0001-ui-framework.md` lists for the spike: first frame, switch p50/p95 and idle CPU. It asserts only invariants (every frame
-//! presented, no UI-thread block longer than the C# bound), never a time against a fixed limit: the lead compares the printed numbers with the spike's by hand on an attended machine.
+//! Manual measurement over a generated folder: prints first frame, switch p50/p95 and idle CPU, to compare by hand with the spike numbers in `docs/adr/R0001-ui-framework.md`.
+//! Asserts only invariants (every frame presented, no UI-thread block longer than the C# bound), never a time against a fixed limit.
 //! C# twins: `PresentationPerfReportTests.Frames_AfterTheFirstImage_DoNotBlockTheUiThreadInPresent` (line 28) and `Hosting/ShellIdleCpuReportTests.EmptyWindow_Idle_UsesLessThanHalfAPercentOfOneCore`.
 //!
 //! `#[ignore = "manual: perf report"]`. STUB: the bodies are `todo!()`.

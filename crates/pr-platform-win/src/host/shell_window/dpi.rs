@@ -1,12 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Hosting/ShellWindow.cs` `ApplyDpiChange` (lines 357-375), `ApplyMinTrackSize` (388-401), `LowWord`/`HighWord`
-//! (468, 470) (baseline `d92d6aae`). Unit W8-13f.
+//! Port of `PhotoReview.Shell.Win32/Hosting/ShellWindow.cs` `ApplyDpiChange`, `ApplyMinTrackSize`, `LowWord`/`HighWord`.
 //!
-//! Per-monitor v2 DPI handling. `WM_DPICHANGED`: `LowWord(wParam)` is the new dpi, `lParam` points to the RECT the OS suggests for the window at that
-//! dpi. The window stores the dpi, applies the suggested rectangle with ONE `SetWindowPos` (no z-order change, no activation), raises
-//! `ClientSizeChanged` if the DIP size changed (the `WM_SIZE` that `SetWindowPos` provoked already raised it when the pixel size changed; with the same
-//! pixel size and a different dpi the DIP size still changes) and ONLY THEN raises `DpiChanged`, invalidates, and re-applies the window icons for the new dpi.
-//! `WM_GETMINMAXINFO`: the minimum track size is `(min_width_dip, min_height_dip)` scaled to the current dpi and grown by the window frame
-//! (`AdjustWindowRectExForDpi`).
+//! `WM_DPICHANGED` stores the dpi, applies the suggested RECT with ONE `SetWindowPos`, raises `ClientSizeChanged` if the DIP size changed and ONLY THEN `DpiChanged`; `WM_GETMINMAXINFO` grows the minimum track size by the window frame.
 
 use super::create::{ShellWindowInner, dpi_scale_of, to_pixels};
 use crate::host::contracts::{ShellWindowEvent, new_rect, rect_height, rect_width};

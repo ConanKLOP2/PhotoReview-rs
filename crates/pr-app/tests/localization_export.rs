@@ -1,5 +1,5 @@
-//! Port tests for `TranslationExport` (I18N L08 "Export strings to translate"), C# `PhotoReview.App/Localization/
-//! TranslationExport.cs`. C# twins are marked `// C#: TranslationExportTests.<Method>`, the tests with
+//! Port tests for W8-04b: `TranslationExport` (I18N L08 "Export strings to translate"), C# `PhotoReview.App/Localization/
+//! TranslationExport.cs` at baseline d92d6aae. C# twins are marked `// C#: TranslationExportTests.<Method>`, the tests with
 //! no C# twin are marked `// new:`. The golden-driven test replays `tests/golden/translation-export.json` (written by the
 //! oracle, never edited here).
 //!
@@ -421,7 +421,7 @@ fn export_rejects_invalid_code() {
 // new tests (no C# twin)
 
 #[test]
-// new: the file is UTF-8 without BOM, LF only, exactly one trailing newline.
+// new: the file is UTF-8 without BOM, LF only, exactly one trailing newline (rule T12).
 fn build_json_ends_with_one_newline_and_no_bom() {
     let text = build(&[], "xx", &BTreeMap::new());
 
@@ -435,7 +435,7 @@ fn build_json_ends_with_one_newline_and_no_bom() {
 }
 
 #[test]
-// new: The backup name appends `.bak` to the whole file name (`xx.todo.json.bak`, never `xx.todo.bak` or
+// new: and T11. The backup name appends `.bak` to the whole file name (`xx.todo.json.bak`, never `xx.todo.bak` or
 // `xx.bak`) and the next free name is `.bak2`, `.bak3`, ... (there is no `.bak1`). Checked through `export`, since
 // `free_backup_path` is `pub(crate)`.
 fn free_backup_path_appends_suffix_and_never_replaces_json() {
@@ -463,7 +463,7 @@ fn free_backup_path_appends_suffix_and_never_replaces_json() {
 }
 
 #[test]
-// new: Blank `code` (empty or whitespace) and blank `user_dir` are errors, checked before any file access.
+// new: T13. Blank `code` (empty or whitespace) and blank `user_dir` are errors, checked before any file access.
 fn export_blank_arguments_are_errors_and_write_nothing() {
     let temp = TempRoot::new("translation-export");
     let shipped = temp.join("shipped");
@@ -494,7 +494,7 @@ fn export_blank_arguments_are_errors_and_write_nothing() {
 }
 
 #[test]
-// new: An invalid code is refused before the user folder is created.
+// new: T13. An invalid code is refused before the user folder is created.
 fn export_invalid_code_creates_no_folder() {
     let temp = TempRoot::new("translation-export");
     let shipped = temp.join("shipped");
@@ -508,7 +508,7 @@ fn export_invalid_code_creates_no_folder() {
 }
 
 #[test]
-// new: A user folder that is a file is an `Io` error, and nothing else is written.
+// new: T7. A user folder that is a file is an `Io` error, and nothing else is written.
 fn export_fails_with_io_when_user_dir_is_a_file() {
     let temp = TempRoot::new("translation-export");
     let shipped = temp.join("shipped");
@@ -530,7 +530,7 @@ fn export_fails_with_io_when_user_dir_is_a_file() {
 }
 
 #[test]
-// new: `read_catalogs`, checked through `export`: a dotted name, a broken file and an
+// new: items 8 to 10 of the contract (`read_catalogs`), checked through `export`: a dotted name, a broken file and an
 // oversized file are skipped, a file of another code is skipped, and the one valid `xx.json` is read.
 fn read_catalogs_skips_dotted_broken_and_oversized_files() {
     let temp = TempRoot::new("translation-export");
@@ -576,7 +576,7 @@ fn read_catalogs_skips_dotted_broken_and_oversized_files() {
 }
 
 #[test]
-// new: `read_notes`: a missing file, a file longer than MAX_FILE_BYTES and a folder named
+// new: item 11 of the contract (`read_notes`): a missing file, a file longer than MAX_FILE_BYTES and a folder named
 // like the notes file all give an EMPTY map, never an error.
 fn read_notes_missing_and_oversized_files_are_empty() {
     let temp = TempRoot::new("translation-export");

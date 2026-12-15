@@ -1,9 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Input/ShellInputEnvironment.cs` (30 lines, baseline `d92d6aae`). Unit W8-14a. Contract: `contracts/W8-14a.md`.
-//!
-//! Everything `ShellInput` reads from the system besides the message itself (modifier keys, message time stamp, tick count, wheel device,
-//! double-click thresholds). The default is the real Win32; tests (the G-INPUT replay with synthetic `SendMessage`, where `GetKeyState`,
-//! `GetMessageTime` and `GetCurrentInputMessageSource` do not describe the fake message) replace single members. DPI-dependent functions take the
-//! window's whole DPI.
+//! Port of `PhotoReview.Shell.Win32/Input/ShellInputEnvironment.cs`.
+//! Everything `ShellInput` reads from the system besides the message itself; the default is the real Win32, tests replace single members
+//! (synthetic `SendMessage` messages do not describe `GetKeyState` or `GetMessageTime`). DPI-dependent functions take the window's whole DPI.
 
 use std::fmt;
 

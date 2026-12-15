@@ -1,4 +1,4 @@
-//! Deterministic follow-up for Wave 4 mutation gaps; no native codec or user data.
+//! Deterministic regression tests; no native codec or user data.
 mod support {
     pub mod preview_service;
 }
@@ -16,8 +16,6 @@ use support::preview_service::{FakeDecoder, Script, TIMEOUT, config};
 
 #[test]
 fn thumbnail_size_guard_rejects_invalid_sizes_before_any_allocation() {
-    // Mutants embedded_thumbnail.rs:36: body -> true (initial timeout), positivity
-    // comparisons, && -> ||, product * -> / or +, and <= -> < or ==.
     // C#: EmbeddedThumbnailReader.IsAcceptableSize; test only the predicate.
     use pr_imaging::embedded_thumbnail::is_acceptable_size;
     for (width, height, expected) in [
@@ -38,7 +36,6 @@ fn thumbnail_size_guard_rejects_invalid_sizes_before_any_allocation() {
 
 #[test]
 fn span_boundary_accepts_exact_maximum_without_allocation() {
-    // Mutant pixels.rs:141: <= -> <, >, ==; fits_in_span -> true/false.
     assert!(fits_in_span(i64::from(i32::MAX)));
     assert!(fits_in_span(0));
     assert!(!fits_in_span(i64::from(i32::MAX) + 1));
@@ -46,8 +43,7 @@ fn span_boundary_accepts_exact_maximum_without_allocation() {
 
 #[test]
 fn seeded_preload_adapter_observes_ram_and_disk_and_cancellation() {
-    // Mutants service/mod.rs:1507-1554: cached lookup -> false/true, bytes -> None,
-    // preload cancellation delete/negate, has_disk_cached_preview -> false/true.
+    // Cached lookup, preload cancellation and disk-cached preview checks.
     let root = TempRoot::new("w4-seeded-preload");
     let source = root.path().join("source.jpg");
     std::fs::write(&source, [1, 2, 3, 4]).unwrap();
@@ -88,7 +84,6 @@ struct LocalizedFailure;
 
 #[test]
 fn preload_adapter_reports_active_viewer_while_decoder_is_blocked() {
-    // MISSED mutant service/mod.rs:1546:9: active_viewer_decodes -> 0.
     // C#: IPreloadTarget.ActiveViewerDecodes; a fake gate observes the active
     // state without elapsed-time assertions, sleep, or polling.
     let root = TempRoot::new("w4-active-viewer-adapter");
@@ -126,7 +121,7 @@ impl ImageDecoder for LocalizedFailure {
 
 #[test]
 fn preload_rebuild_preserves_localized_sentence_and_kind_but_discards_bytes() {
-    // Mutant service/mod.rs:1563: rebuild_decode_error loses user_text; no C# twin
+    // rebuild_decode_error keeps user_text; no C# twin
     // for rebuilding the Rust non-Clone enum (C# propagates the exception object).
     let root = TempRoot::new("w4-localized-rebuild");
     let source = root.path().join("source.jpg");

@@ -1,8 +1,5 @@
-//! Port of the `Localizer` tests of `PhotoReview.Core.Tests/Localization` (C# baseline d92d6aae): `LocalizerTests`
-//! (the non-template half), `LocalizerPartialOverlayTests`, `TranslatorModesTests`, `MutationGapLocalizationTests`,
-//! `FormatPluralResolutionTests`, `LocalizerConcurrencyTests` and the localizer parts of
-//! `LocalizationFuzzTests`. Each test names its C# twin in a comment.
-//!
+//! Port of the `Localizer` tests of `PhotoReview.Core.Tests/Localization` (C# baseline d92d6aae): `LocalizerTests`, `LocalizerPartialOverlayTests`, `TranslatorModesTests`,
+//! `MutationGapLocalizationTests`, `FormatPluralResolutionTests`, `LocalizerConcurrencyTests` and the localizer parts of `LocalizationFuzzTests`. Each test names its C# twin in a comment.
 //! `Localizer::current()` is process-wide: every test that reads or replaces it holds [`serial`].
 
 use std::path::PathBuf;

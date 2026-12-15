@@ -1,10 +1,5 @@
-//! Lane `st-mainwin-tests` (ST-GAPMAP2 section 6, items 7 and 8): window-level tests of `MainWindow` that the earlier rounds left open.
-//!
-//! - the 7 end-to-end scroll-bar tests of `ShellScrollBarEndToEndTests` (real window messages through the real handler chain, real viewport controller);
-//! - a minimised window (`is_minimized`, `restore`, a frame with a zero client size);
-//! - `update_retained` (observed through the GPU cache's retained set), `on_compare_changed`, `on_navigation_changed` (observed through the prefetcher's
-//!   direction memory), and `MainWindow::prefetch_host()` (`path_at` range over a real catalog).
-//!
+//! Window-level tests of `MainWindow`: the end-to-end scroll-bar tests of `ShellScrollBarEndToEndTests`, a minimised window,
+//! `update_retained`, `on_compare_changed`, `on_navigation_changed` and `MainWindow::prefetch_host()`.
 //! Every test is `#[ignore = "native: needs desktop"]`: a real UI thread, a hidden shell window (the minimise test shows it minimised, without activating it)
 //! and a WARP offscreen surface. No sleeps; every wait is bounded or a direct call. Run with `--include-ignored --test-threads=1`.
 //!
@@ -379,7 +374,7 @@ fn thumb_drag_latency_is_measured_at_the_handler_which_applies_the_offset_synchr
 // ---- minimised -----------------------------------------------------------------------------------------------------------------------------------
 
 // C#: MinimizeThenRestore_KeepsTheViewerStateAndTheWindowRect (the frame half) + IForwardedOpenTarget.IsMinimized / Restore.
-// Kills the MISSED mutants `is_minimized -> false`, `is_minimized !=` -> `==`, `restore -> ()`, `restore !=` -> `==` of CL-MAINWIN.
+// Kills `is_minimized` / `restore` mutants.
 #[test]
 #[ignore = "native: needs desktop (shows the window minimised, without activating it)"]
 fn a_minimised_window_draws_nothing_and_restore_brings_the_frame_back() {
@@ -447,7 +442,7 @@ fn shrink_and_probe(b: &Built, x: &PixelBuffer, z: &PixelBuffer) -> (bool, bool)
 }
 
 // C#: UpdateRetained() after a handled image: ids = composer.CollectRetainedIds (+ planned + compare); cache.Retain(ids). The current image survives a
-// shrinking budget, an image nobody retains does not. Kills `update_retained -> ()` and the retained-id plumbing.
+// shrinking budget, an image nobody retains does not.
 #[test]
 #[ignore = "native: needs desktop"]
 fn handling_an_image_retains_it_so_that_a_shrinking_budget_keeps_it() {
@@ -465,7 +460,6 @@ fn handling_an_image_retains_it_so_that_a_shrinking_budget_keeps_it() {
 }
 
 // C#: OnCompareChanged(): unless disposed, UpdateRetained() + Invalidate(). A stale retained set is rebuilt by a compare change.
-// Kills `on_compare_changed -> ()` (CL-MAINWIN: no observer).
 #[test]
 #[ignore = "native: needs desktop"]
 fn a_compare_change_rebuilds_the_retained_set() {
@@ -516,7 +510,6 @@ fn a_change_set_without_compare_leaves_the_retained_set_alone() {
 
 // C#: OnNavigationChanged(): prefetcher.Navigated(vm.CurrentIndex, vm.TotalFiles). The view model of the fixture has an empty catalog, so the call clears
 // the plan and forgets the last index: the next `navigated` keeps the old direction instead of deriving one from the stale index.
-// Kills `on_navigation_changed -> ()`.
 #[test]
 #[ignore = "native: needs desktop"]
 fn a_current_index_change_tells_the_prefetcher_and_forgets_its_last_index() {
@@ -561,7 +554,7 @@ fn a_change_set_without_current_index_does_not_touch_the_prefetcher() {
 
 // ---- PrefetchHost --------------------------------------------------------------------------------------------------------------------------------
 
-// C#: PrefetchHost.PathAt(index): the catalog entry, null outside the catalog. Kills `path_at -> None` and the range-test operators of CL-MAINWIN.
+// C#: PrefetchHost.PathAt(index): the catalog entry, null outside the catalog.
 #[test]
 #[ignore = "native: needs desktop"]
 fn prefetch_host_path_at_reads_the_catalog_and_is_none_outside_it() {

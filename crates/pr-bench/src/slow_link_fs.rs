@@ -1,9 +1,9 @@
-//! Port of `PhotoReview.Benchmarking/SlowLinkFileSystem.cs` (C# baseline d92d6aae, Q-R29 measurement harness).
+//! Port of `PhotoReview.Benchmarking/SlowLinkFileSystem.cs` (C# baseline d92d6aae).
 //!
 //! NOT a production default: only the benchmark CLI wires it in. Three types, in C# file order:
 //! [`SlowLinkFileSystem`] (a [`FileSystem`] decorator that sleeps a fixed latency before every metadata query and
 //! meters `open_read_shared` bytes), [`SharedBandwidthLimiter`] (token bucket shared by every reader handed the same
-//! `Arc`) and [`ThrottledReadStream`] (C# `internal`; `pub` here because `SlowLinkSourceReader`, W7-02b, and the
+//! `Arc`) and [`ThrottledReadStream`] (C# `internal`; `pub` here because `SlowLinkSourceReader`, and the
 //! integration tests use it).
 //!
 //! Time and sleeping go through [`TimeSource`] so tests can run on a fake clock; production code uses
@@ -301,7 +301,7 @@ impl FileSystem for SlowLinkFileSystem {
         self.inner.get_file_stat(path)
     }
 
-    /// P-12: not in the C# baseline; a metadata query like `get_file_stat` (delay once, then the INNER typed-error stat so
+    /// Not in the C# baseline; a metadata query like `get_file_stat` (delay once, then the INNER typed-error stat so
     /// a denied stat is never folded into `Ok(None)`).
     fn try_get_file_stat(&self, path: &Path) -> io::Result<Option<FileStat>> {
         self.delay_metadata();

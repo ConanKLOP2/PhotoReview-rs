@@ -1,4 +1,4 @@
-//! UI review 2026-12-07, Settings window: the Rust-only display rules (ADR-D-2026-12-07-settings-ui-divergences). Pure: no window.
+//! Settings window: the Rust-only display rules (ADR-D-2026-12-07-settings-ui-divergences). Pure: no window.
 use pr_l10n::tr;
 use pr_platform_win::dialogs::settings::builder::groups::{CheckElement, CheckFlowElement, GroupElement};
 use pr_platform_win::dialogs::settings::builder::rows::{

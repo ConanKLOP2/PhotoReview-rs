@@ -1,7 +1,5 @@
 //! Port of `PhotoReview.Shell.Interop/Win32/KeyCaptureNative.cs` (baseline `d92d6aae`, 20 lines): the two `imm32.dll` calls the key capture box of the Shortcuts
 //! page needs, to switch the IME off for that box and to read the real virtual key when an IME reports `VK_PROCESSKEY` (0xE5).
-//!
-//! Unit W8-11e. `windows::Win32::UI::Input::Ime::{ImmAssociateContext, ImmGetVirtualKey}`.
 
 use core::ffi::c_void;
 

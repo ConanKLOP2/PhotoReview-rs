@@ -1,13 +1,6 @@
-//! Port of `PhotoReview.Shell.Win32/Dialogs/Native/ListDialog.cs` at baseline `d92d6aae` (183 lines).
-//! The choice-list additions (`ForChoice`, `InitialSelectedIndex`, `SelectedIndex`, `OnOk`) are ported from `7eaee2a2` in W9-E3.
-//! Unit W8-18e. Contract: `contracts/W8-18e.md`.
-//!
-//! The Win32 view of `SkippedFilesPresenter` and `BatchReviewPresenter`: a read-only list box plus one or two buttons. Resizable, vertical and horizontal
-//! scroll (long paths). Returns `IDOK` only for the confirm button (BatchReview).
-//!
-//! C# `ListDialog : NativeDialog` overrides virtual members of the base class. The Rust base (W8-18h..18k, `dialog::core`) does not exist yet, so this file holds
-//! the base-independent parts (content, item list, constants, sizes and the layout arithmetic) behind the narrow trait `ListDialogBase`, which lists exactly the
-//! base members the C# class calls. W8-18h/18k implement `ListDialogBase` for the real dialog and add `impl <their content trait> for ListDialog` (D-W8B5-208).
+//! Port of `PhotoReview.Shell.Win32/Dialogs/Native/ListDialog.cs` at baseline `d92d6aae` (183 lines); the choice-list additions (`ForChoice`, `InitialSelectedIndex`, `SelectedIndex`, `OnOk`) come from `7eaee2a2`.
+//! The Win32 view of `SkippedFilesPresenter` and `BatchReviewPresenter`: a read-only resizable list box with one or two buttons; `IDOK` only for the confirm button.
+//! Base-independent parts (content, items, sizes, layout arithmetic) sit behind the narrow trait `ListDialogBase`, which lists exactly the base members the C# class calls.
 use pr_app::presenters::secondary::NumberFormatting;
 use pr_app::presenters::secondary::{BatchReviewPresenter, SkippedFilesPresenter};
 use pr_core::abstractions::{BatchReviewItem, SkippedEntry};
@@ -158,7 +151,7 @@ pub const CONFIRM_ID: i32 = 1;
 pub const CANCEL_ID: i32 = 2;
 
 /// The members of the C# base class `NativeDialog` that `ListDialog` calls (names and meaning of the C# protected helpers). Implemented by the real dialog
-/// (W8-18h..18k) and by a recording fake in the tests.
+/// and by a recording fake in the tests.
 pub trait ListDialogBase {
     /// C# `Item(id)`: the control window, `0` when absent.
     fn item(&self, id: i32) -> Hwnd;
@@ -199,7 +192,7 @@ pub struct ListDialog {
 }
 
 impl ListDialog {
-    /// C# constructor (the `chrome` argument belongs to the base class `NativeDialog`, W8-18h): builds `items` with `build_items`.
+    /// C# constructor (the `chrome` argument belongs to the base class `NativeDialog`): builds `items` with `build_items`.
     pub fn new(content: ListDialogContent) -> Self {
         let items = Self::build_items(&content);
         Self {
@@ -511,8 +504,8 @@ impl ListDialog {
     }
 }
 
-/// The plug into the Rust base class (D-W8B5-208, D-W8B5-316): `NativeDialog::new(Rc::new(list_dialog))`. Every method forwards to the inherent method of the
-/// same name; `dialog` is the `NativeDialog`, which is a [`ListDialogBase`] (W8-18i, `dialog/layout.rs`). `static_text_color`'s base answer is
+/// The plug into the Rust base class: `NativeDialog::new(Rc::new(list_dialog))`. Every method forwards to the inherent method of the
+/// same name; `dialog` is the `NativeDialog`, which is a [`ListDialogBase`] (`dialog/layout.rs`). `static_text_color`'s base answer is
 /// `DialogColors::text()` (C# `NativeDialog.StaticTextColor` default).
 impl DialogContent for ListDialog {
     fn title(&self) -> String {

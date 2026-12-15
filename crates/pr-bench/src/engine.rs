@@ -1,13 +1,11 @@
 //! Port of `PhotoReview.Benchmarking/BenchmarkEngine.cs` (C# baseline d92d6aae, 104 lines): the shared benchmark loop.
 //! `run_prepared` runs `warmup_count` untimed warm-ups and then `iterations` timed samples. Each iteration is
-//! prepared first (untimed) and only the returned measure step is timed (R2-F-14).
+//! prepared first (untimed) and only the returned measure step is timed.
 //!
 //! R0003 mapping: `Task`/`async` -> blocking calls on the caller's thread (the executor does its own threading),
 //! `CancellationToken` -> [`CancelToken`], exceptions -> [`BenchmarkError`], `IProgress<T>` -> [`BenchmarkProgressSink`]
 //! (called synchronously on the calling thread), `TimeProvider` -> [`TimeSource`], `DateTimeOffset.UtcNow` ->
 //! [`Clock`], `Environment.MachineName` -> `COMPUTERNAME`.
-//!
-//! Unit W7-03a. Contract: `contracts/W7-03a.md`. Depends on W7-01 (`crate::models`, `crate::metrics`).
 
 use std::error::Error;
 use std::fmt;
@@ -26,7 +24,7 @@ use crate::models::{
     BenchmarkTimestamp, BenchmarkWorkload, validate_profile,
 };
 
-/// C# `BenchmarkEngine.ProgressOk`. Fixed English (Q-L4): also goes to the CLI.
+/// C# `BenchmarkEngine.ProgressOk`. Fixed English: also goes to the CLI.
 pub const PROGRESS_OK: &str = "OK";
 /// C# `BenchmarkEngine.ProgressCorrectnessFailed`.
 pub const PROGRESS_CORRECTNESS_FAILED: &str = "Correctness failed";
@@ -217,7 +215,7 @@ impl<'a> RunPreparedOptions<'a> {
 
 /// C# `BenchmarkEngine.RunPreparedAsync(folder, profile, operation, progress, timeProvider, log, cancellationToken)`.
 ///
-/// Order of effects (see the contract for the exact log lines): validate folder text, folder exists, profile
+/// Order of effects: validate folder text, folder exists, profile
 /// (`validate_profile`) -> `started = clock.utc_now()`, run id -> `Benchmark start` log -> warm-ups -> timed
 /// iterations -> metrics baseline subtraction -> one-phase report.
 pub fn run_prepared(

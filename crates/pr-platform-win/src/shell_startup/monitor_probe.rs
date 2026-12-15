@@ -1,9 +1,5 @@
-//! Port of the Win32 half of `PhotoReview.App.Shared/Services/InitialViewportPredictor.cs` lines 64-131 (`PredictDecodeBox` P/Invokes, `DpiFor`, `VisibleAreas`, baseline `7eaee2a2`):
-//! the real [`MonitorProbe`]. Unit W8-17d. Contract: `contracts/W8-17d.md`. (The pure rule is `pr_app::services::initial_viewport::predict_decode_box`, W8-04c, merged; its contract
-//! D-04c-5 says the real probe belongs to the start-up unit.)
-//!
-//! Every call goes through the safe wrappers of `win32::api` (W8-11b); this file adds NO `unsafe`. The probe is a unit value: it keeps no handle and may be used from any thread
-//! (the C# prediction runs on a pool thread).
+//! Port of the Win32 half of `PhotoReview.App.Shared/Services/InitialViewportPredictor.cs` (`PredictDecodeBox` P/Invokes, `DpiFor`, `VisibleAreas`): the real [`MonitorProbe`].
+//! The pure rule is `pr_app::services::initial_viewport::predict_decode_box`. Every call goes through the safe wrappers of `win32::api` (no `unsafe` here); the probe is a unit value usable from any thread.
 
 use crate::win32::api::{shcore, user32};
 use crate::win32::structs::{Point, Rect, new_monitor_info};

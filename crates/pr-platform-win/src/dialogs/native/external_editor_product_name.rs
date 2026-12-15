@@ -1,5 +1,4 @@
-//! W9-E3: port of `PhotoReview.Shell.Win32/Dialogs/Native/ExternalEditorProductName.cs` (34 lines, baseline `7eaee2a2`): the suggested menu name of an editor program =
-//! the `ProductName`, else the `FileDescription`, of the executable's version resource. Contract: `contracts/W9-E3.md`.
+//! Port of `PhotoReview.Shell.Win32/Dialogs/Native/ExternalEditorProductName.cs`: the suggested menu name of an editor = the `ProductName`, else the `FileDescription`, of the executable's version resource.
 use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 use windows::core::PCWSTR;
 

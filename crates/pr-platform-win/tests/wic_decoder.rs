@@ -838,8 +838,6 @@ fn wic_icc_transform_failure_carries_the_localized_sentence() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Repair round 1 (verifier findings): every decode_error_from_wic arm, and the SourceStreamBackend contract
-// ---------------------------------------------------------------------------------------------------------------
 
 /// Oracle: .NET 10 `Marshal.GetExceptionForHR(hr, -1)` types (verifier sweep); each row pins one arm of
 /// `decode_error_from_wic` and its INV-12 fallback verdict (C# `FallbackImageDecoder.IsFallbackable`).
@@ -933,7 +931,7 @@ fn read_exact_at(backend: &mut SourceStreamBackend, position: u64, len: usize) -
     out
 }
 
-// Verifier finding (AGENTS priority 1, read each file once): C# `FileStream` keeps its buffer on `Length` and on seeks
+// C# `FileStream` keeps its buffer on `Length` and on seeks
 // that stay inside it, so a source below the buffer size is read from disk exactly once whatever WIC seeks.
 #[test]
 fn source_stream_backend_reads_a_small_source_once_whatever_the_seeks() {
@@ -1002,7 +1000,7 @@ fn source_stream_backend_seek_before_begin_fails_and_keeps_the_position() {
     assert_eq!(backend.read(&mut one).expect("eof"), 0);
 }
 
-// Verifier finding: C# `NotSupportedException` of a read-only stream; `Length` keeps the position.
+// C# `NotSupportedException` of a read-only stream; `Length` keeps the position.
 #[test]
 fn source_stream_backend_len_keeps_position_and_is_read_only() {
     let mut backend = SourceStreamBackend::new(Box::new(std::io::Cursor::new(vec![1u8, 2, 3, 4, 5, 6, 7])));
@@ -1036,14 +1034,12 @@ fn source_stream_backend_starts_at_the_source_position() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Repair round 2 (verifier mutants on SourceStreamBackend: read_inner_at position, partial-copy fault, i64 seek cap)
-// ---------------------------------------------------------------------------------------------------------------
 
 fn ramp() -> Vec<u8> {
     (0u8..64).collect()
 }
 
-// Kills `position + read` -> `position * read` in `read_inner_at`: the remembered source position after a direct
+// `read_inner_at`: the remembered source position after a direct
 // read must be its end, otherwise a later direct read at `position * read` skips its seek and returns wrong bytes.
 #[test]
 fn source_stream_backend_direct_read_after_direct_read_returns_the_target_bytes() {
@@ -1083,7 +1079,7 @@ impl std::io::Seek for FailsAfterFirstRead {
     }
 }
 
-// Kills the `copied > 0` guard mutants in `read`: a read that copies the rest of the window and then meets a source
+// `read`: a read that copies the rest of the window and then meets a source
 // fault reports the copied bytes; with nothing copied the fault surfaces.
 #[test]
 fn source_stream_backend_fault_after_a_partial_window_copy_reports_the_copied_bytes() {
@@ -1103,7 +1099,7 @@ fn source_stream_backend_fault_after_a_partial_window_copy_reports_the_copied_by
     assert_eq!(error.to_string(), "disk fault");
 }
 
-// Kills the `i64::try_from(target).is_ok()` guard -> `true` mutant in `seek`: a target past `i64::MAX` is refused
+// `seek`: a target past `i64::MAX` is refused
 // with `InvalidInput` and the position is unchanged; `i64::MAX` itself is accepted.
 #[test]
 fn source_stream_backend_seek_past_i64_max_is_refused() {
@@ -1125,13 +1121,11 @@ fn source_stream_backend_seek_past_i64_max_is_refused() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Repair round 3 (verifier finding: SourceStreamBackend seek-before-begin HRESULT)
-// ---------------------------------------------------------------------------------------------------------------
 
 // Oracle (.NET 10, `new FileStream(path, Open, Read, ReadWrite | Delete, 1 MiB, SequentialScan)`, the C#
 // `PhysicalSourceReader` stream): `Seek(-1, Begin)`, `Seek(-5, Current)`, `Seek(-101, End)` on 100 bytes and
 // `Seek(long.MaxValue, End)` all throw `IOException` HResult 0x80070057 and keep the position; the COM caller (WIC) sees
-// that HRESULT. The memory default (`COR_E_IO`) was wrong for the file source.
+// that HRESULT.
 #[test]
 fn source_stream_backend_seek_before_begin_is_the_filestream_hresult() {
     use pr_platform_win::wic::interop::ComStream;

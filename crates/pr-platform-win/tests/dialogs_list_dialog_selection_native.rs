@@ -1,4 +1,4 @@
-//! Rust-only (PARITY `D-ui-list-dialog-selection`, UI review 2026-12-07 finding 9): the list of the list dialogs (default editor, skipped files, batch review) draws
+//! Rust-only (PARITY `D-ui-list-dialog-selection`): the list of the list dialogs (default editor, skipped files, batch review) draws
 //! its rows itself, so the selected row has the theme's look instead of the system blue rectangle. Real dialogs and pixels; type-ahead, the keyboard, the
 //! sideways scroll and the batch review columns keep working. Native: needs a desktop.
 

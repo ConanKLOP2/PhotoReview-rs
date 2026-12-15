@@ -1,11 +1,6 @@
-//! Port of `NativeDialog.cs` lines 679 to 800 (`HandleCommand`, `HandleNotify`, `HookListView`, `ListViewSubclassProc`, `IsEdit`, `IsButton`), 607 to 614 (the scroll
-//! case of `HandleMessage`) and 1209 to 1224 (`SetListViewSort`), baseline `d92d6aae`. Unit W8-18j. Contract: `contracts/W8-18j.md`.
-//!
-//! Control events: `WM_COMMAND` (OK, Cancel, anything else to the hook), `WM_NOTIFY` (tooltip text, the dark text colour of themed buttons, everything else to
-//! the hook), `WM_HSCROLL` / `WM_VSCROLL` of trackbars, and the subclass of a list view that draws its header (the header sends `NM_CUSTOMDRAW` to the LIST
-//! VIEW, which does not forward it to the dialog).
-//!
-//! `unsafe` here: reading the structures behind the `lParam` of `WM_NOTIFY` and the subclass procedure (`extern "system"`, under `pending_panic::guarded`).
+//! Port of `NativeDialog.cs` lines 679-800 (`HandleCommand`, `HandleNotify`, `HookListView`, `ListViewSubclassProc`, `IsEdit`, `IsButton`), 607-614 (scroll) and 1209-1224 (`SetListViewSort`).
+//! Control events: `WM_COMMAND`, `WM_NOTIFY`, trackbar scrolls, and the list view subclass that draws its header (the header sends `NM_CUSTOMDRAW` to the LIST VIEW, which does not forward it).
+//! `unsafe`: the structures behind the `lParam` of `WM_NOTIFY` and the `extern "system"` subclass procedure (under `pending_panic::guarded`).
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
@@ -193,7 +188,7 @@ impl NativeDialog {
 }
 
 /// C# `ListViewSubclassProc` (lines 749 to 773), installed by `hook_list_view`. Runs under `pending_panic::guarded`: a panic is captured (the owner of the
-/// native call resumes it) and the message goes on to `def_subclass_proc` (D-W8B5-207; the C# swallowed it: "the header is only cosmetic").
+/// native call resumes it) and the message goes on to `def_subclass_proc` (the C# swallowed it: "the header is only cosmetic").
 /// `WM_NOTIFY` with `lParam != 0`, `code == NM_CUSTOMDRAW`, `hwndFrom != 0 && hwndFrom == ListViewControl::header(hwnd)` and a live dialog from `ref_data`
 /// (`NativeDialog::from_cookie`): `(column, direction) = sorts[hwnd]` or `(-1, 0)`, return `ListViewControl::draw_header_item(&NMCUSTOMDRAW, dialog.dx(3), column,
 /// direction)`. `WM_NCDESTROY` -> `remove_window_subclass(hwnd, list_view_subclass_proc, id)`. Everything else, and the cases above that did not return:

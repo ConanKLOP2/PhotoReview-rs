@@ -1,4 +1,4 @@
-//! Platform expansion of the shared CX-IMAGING3 killers; no reverse crate dependency.
+//! Platform expansion of the shared imaging killers; no reverse crate dependency.
 #![cfg(windows)]
 #[path = "../../pr-imaging/tests/w4_embedded_killers.rs"]
 mod shared_killers;

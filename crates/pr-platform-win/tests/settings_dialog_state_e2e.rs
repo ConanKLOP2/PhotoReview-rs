@@ -1,4 +1,4 @@
-//! Real Settings controls and lazy-page lifetime (C# SettingsDialogTests; W8-19j/k).
+//! Real Settings controls and lazy-page lifetime (C# SettingsDialogTests).
 #[path = "common/dialogs_dialog_fixture.rs"]
 mod desktop;
 #[path = "common/settings_dialog_fixture.rs"]

@@ -1,4 +1,4 @@
-//! Olympus / OM System ORF container reader (port of `PhotoReview.Imaging.Raw/Tiff/OrfContainerReader.cs`, W5-05).
+//! Olympus / OM System ORF container reader (port of `PhotoReview.Imaging.Raw/Tiff/OrfContainerReader.cs`).
 //!
 //! Reads an ORF through bounded header reads: orientation (IFD0 only), the raw frame size (IFD0 ImageWidth/ImageLength, with the
 //! one hard-coded 4080 -> 4056 LibRaw rule), every JPEG preview of the IFD chain (JPEGInterchangeFormat 0x0201/0x0202), and the
