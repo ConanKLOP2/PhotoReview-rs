@@ -30,7 +30,7 @@ You write ONE contract for the PhotoReviewRs port (Rust rewrite of the C# PhotoR
 For every unit named in "Depends on", prove the edge twice: in the plan row, and in the code (`grep -rn` the Rust symbols the unit will call and the C# symbols it uses). List a code edge that the plan lacks as "Added". Never invent an API: every Rust type you name must exist (grep `crates/`) or be declared by a contract you cite.
 
 ## Rules
-- Write only under `contracts/<id>.md` and `docs/drafts/`. Stub files (`todo!()` bodies, signatures only) go to the exact paths of "Owned files" only when the lead asks for compiled stubs; otherwise put the stub text in `docs/drafts/<id>-stubs.md`. Never touch `docs/INDEX.md`, `AGENTS.md`, `task_on_progress.md`, `docs/PARITY.md`, `contracts/README.md`, `mod.rs`, `lib.rs` or any `Cargo.toml`: propose their changes in the contract text.
+- Write only under `contracts/<id>.md`. Stub files (`todo!()` bodies, signatures only) go to the exact paths of "Owned files" only when the lead asks for compiled stubs; otherwise put the stub text in `docs/drafts/<id>-stubs.md`. Never touch `docs/INDEX.md`, `AGENTS.md`, `task_on_progress.md`, `docs/PARITY.md`, `contracts/README.md`, `mod.rs`, `lib.rs` or any `Cargo.toml`: propose their changes in the contract text.
 - No async runtime (R0003): C# `Task` becomes a blocking fn on a named lane; nothing awaits on the UI thread; panics are bugs and the UI thread does not catch them.
 - Never plan a test that touches the real Recycle Bin, `%LOCALAPPDATA%` or the C# app's data.
 - Do not run cargo. Do not claim anything you did not grep or read.
