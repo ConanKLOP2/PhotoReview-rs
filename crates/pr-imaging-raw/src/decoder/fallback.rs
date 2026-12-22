@@ -208,7 +208,7 @@ impl RawDecoder {
                         .ok_or_else(byte_count_overflow)?;
                     largest_failed_long_side = largest_failed_long_side.max(failed_long_side);
                     // C# selects the next candidate after every recoverable failure, including the fourth.
-                    current = self.select_next_preview(
+                    current = Self::select_next_preview(
                         header_source,
                         info,
                         request,
@@ -267,7 +267,6 @@ impl RawDecoder {
     /// &candidates, request.decode_box(), info.orientation)` (no `resolved` list is kept: C# discards it here). A
     /// header-source I/O failure of that walk propagates (C# lets it escape the `catch` block).
     fn select_next_preview(
-        &self,
         header_source: &mut dyn RawHeaderSource,
         info: &RawContainerInfo,
         request: &DecodeRequest,
