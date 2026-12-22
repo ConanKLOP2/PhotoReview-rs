@@ -2193,10 +2193,24 @@ fn group_copy_rollback_keeps_an_in_flight_copy_that_was_never_observed() {
             && !failed_once.swap(true, Ordering::SeqCst))
         .then(|| io::Error::other("fault"))
     })));
+    // Proof that the JPG copy existed: looked at when the RAW copy (the second member) starts.
+    let jpg_copied = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (seen, watched) = (jpg_copied.clone(), fx.disk.clone());
+    fx.hooks.set_copy_hook(Some(Arc::new(move |source: &Path, _: &Path| {
+        if source.to_string_lossy().ends_with("IMG_0001.CR3") {
+            let copy = Path::new(r"C:\photos\sel\IMG_0001.JPG");
+            seen.store(watched.file_exists(copy), std::sync::atomic::Ordering::SeqCst);
+        }
+        None
+    })));
     let result = fx.run_group(&group(JPEG, RAW, None, Copy, Some("sel")));
     assert!(!result.succeeded);
     assert_eq!(result.error.as_deref(), Some(rollback_failed_text("fault", 1).as_str()));
     assert!(fx.file_exists(COPIED_RAW), "a never-observed file is not deleted");
+    assert!(
+        jpg_copied.load(std::sync::atomic::Ordering::SeqCst),
+        "the JPG was copied before the failure"
+    );
     assert!(
         !fx.file_exists(r"C:\photos\sel\IMG_0001.JPG"),
         "own observed copy removed"

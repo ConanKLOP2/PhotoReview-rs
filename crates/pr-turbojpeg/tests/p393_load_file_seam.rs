@@ -106,6 +106,21 @@ fn any_other_open_failure_stays_an_io_error_of_its_own_kind() {
     }
 }
 
+/// Exclusive byte-range lock, released when the handle closes. `std::fs::File::lock` is newer than the workspace MSRV.
+#[cfg(windows)]
+fn lock_all_bytes(file: &File) {
+    use std::os::windows::io::{AsRawHandle, RawHandle};
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LockFile(file: RawHandle, offset_low: u32, offset_high: u32, length_low: u32, length_high: u32) -> i32;
+    }
+
+    // SAFETY: the handle is open for the lifetime of `file`; the call takes no pointers.
+    let locked = unsafe { LockFile(file.as_raw_handle(), 0, 0, u32::MAX, u32::MAX) };
+    assert_ne!(locked, 0, "lock the fixture: {}", io::Error::last_os_error());
+}
+
 /// A read that fails after a successful open (Windows: the file's bytes are locked by another handle) keeps its OS error
 /// as `DecodeError::Io`, for both `decode` and `read_info`.
 #[cfg(windows)]
@@ -119,7 +134,7 @@ fn a_read_failure_after_the_open_stays_an_io_error_for_decode_and_read_info() {
         .write(true)
         .open(&path)
         .expect("open the holder");
-    holder.lock().expect("lock the fixture");
+    lock_all_bytes(&holder);
     let decoder = decoder(|path| File::open(path));
 
     let decode = failure(&decoder, &path);

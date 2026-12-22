@@ -3704,3 +3704,45 @@ fn register_group_with_empty_or_missing_members_registers_nothing() {
         "a succeeded group without an entry must not become undoable"
     );
 }
+
+/// Panics on the first read once armed: the outcome-line stamp of an undo whose reverse move already ran.
+struct PanickingClock(Arc<AtomicBool>);
+
+impl pr_core::abstractions::Clock for PanickingClock {
+    fn utc_now(&self) -> DateTimeUtc {
+        assert!(!self.0.swap(false, Ordering::SeqCst), "simulated clock failure");
+        clock_now()
+    }
+}
+
+// C#: UndoService.UndoMoveAsync `catch` (`moveReturned` and the file is back at Source): the entry is dropped, not pushed back.
+#[test]
+fn undo_move_that_panics_after_the_reverse_move_drops_the_dead_entry() {
+    let f = Fixture::new();
+    let armed = Arc::new(AtomicBool::new(false));
+    let mut undo = f.undo_with_clock(Arc::new(PanickingClock(armed.clone())));
+    let destination = r"C:\photos\selected\a.jpg";
+    f.disk.add_file_at(destination, b"xxxxx", write_time());
+    undo.register(&single_result(
+        true,
+        FileOperationType::Move,
+        JPEG,
+        Some(destination),
+        5,
+        write_time(),
+    ));
+    let arm = armed.clone();
+    f.fs.after_move(
+        1,
+        vec![Action::Run(Arc::new(move |_: &FakeFileSystem| {
+            arm.store(true, Ordering::SeqCst)
+        }))],
+    );
+
+    let outcome = catch_unwind(AssertUnwindSafe(|| undo.undo_last()));
+
+    assert!(outcome.is_err(), "the panic propagates");
+    assert!(f.disk.file_exists(Path::new(JPEG)), "the reverse move had run");
+    assert!(undo.move_history().is_empty(), "nothing is left at Destination to undo");
+    assert!(!undo.has_last_undo_action());
+}

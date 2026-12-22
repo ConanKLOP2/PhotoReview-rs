@@ -2943,7 +2943,7 @@ fn a_refused_action_and_a_refused_duplicate_batch_show_the_error_look() {
     assert!(cancelled.status_is_error, "{cancelled:?}");
 }
 
-// New test (C# `UndoMoveAsync` pushes the Move back on ANY exception, so the next Ctrl+Z retries it, never an older one)
+// New test (C# `UndoMoveAsync` pushes the Move back on an exception before the move ran, so the next Ctrl+Z retries it)
 #[test]
 fn undo_that_panics_on_the_worker_keeps_the_move_and_the_next_undo_retries_the_same_photo() {
     let panic_next_restore = Arc::new(AtomicUsize::new(0));

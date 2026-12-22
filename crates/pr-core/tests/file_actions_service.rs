@@ -1862,6 +1862,16 @@ fn group_copy_foreign_same_size_file_after_preflight_fails_and_removes_only_the_
     on_first_append(&fx, move || {
         disk.add_file_at(destination, &[b'f'; 60], stamp(LAST_WRITE_TICKS));
     });
+    // Proof that the JPG copy existed: looked at when the RAW copy (the second member) starts.
+    let jpg_copied = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (seen, watched) = (jpg_copied.clone(), fx.disk.clone());
+    fx.hooks.set_copy_hook(Some(Arc::new(move |source: &Path, _: &Path| {
+        if source.to_string_lossy().ends_with("IMG_0001.CR3") {
+            let copy = Path::new(r"C:\photos\sel\IMG_0001.JPG");
+            seen.store(watched.file_exists(copy), std::sync::atomic::Ordering::SeqCst);
+        }
+        None
+    })));
     let result = fx.run_group(&group(GROUP_JPEG, GROUP_RAW, None, Copy, Some("sel")));
     assert!(!result.succeeded);
     assert_eq!(
@@ -1873,6 +1883,10 @@ fn group_copy_foreign_same_size_file_after_preflight_fails_and_removes_only_the_
         )
     );
     assert_eq!(fx.content(destination).as_deref(), Some(&[b'f'; 60][..]));
+    assert!(
+        jpg_copied.load(std::sync::atomic::Ordering::SeqCst),
+        "the JPG was copied before the failure"
+    );
     assert!(!fx.file_exists(r"C:\photos\sel\IMG_0001.JPG"), "own copy removed");
     assert!(fx.file_exists(GROUP_JPEG) && fx.file_exists(GROUP_RAW));
     assert_group_failed_with(&fx, None);
