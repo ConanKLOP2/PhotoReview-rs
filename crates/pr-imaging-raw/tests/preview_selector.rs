@@ -1212,7 +1212,7 @@ fn select_preview_two_unknown_size_jpegs_picks_the_larger_by_bytes() {
     let smaller = EmbeddedPreview {
         index: 2,
         length: 50_000,
-        ..unknown.clone()
+        ..unknown
     };
 
     let chosen = select_preview(&mut source, &[smaller, unknown], DecodeBox::UNBOUNDED, 1)
@@ -1615,7 +1615,7 @@ fn select_preview_two_previews_resolves_the_colour_space_of_the_chosen_one() {
 fn select_preview_declared_size_reads_only_headers_and_the_exif_segment_not_the_whole_jpeg() {
     // C#: PreviewSelectorColorSpaceTests.SelectPreview_DeclaredSize_ReadsOnlyHeadersAndTheExifSegmentNotTheWholeJpeg
     let jpeg = jpeg_with_exif(&exif_with_interop_index("R03", true, &[]), 640, 480);
-    let mut padded = jpeg.clone();
+    let mut padded = jpeg;
     padded.extend(std::iter::repeat_n(0u8, 200_000));
     let len = len_i64(&padded);
     let mut source = InMemoryRawHeaderSource::new(padded);

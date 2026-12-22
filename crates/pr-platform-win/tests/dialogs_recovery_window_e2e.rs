@@ -279,7 +279,7 @@ fn a_long_path_is_shown_whole_in_its_box() {
         let native = dialog.native();
         for (id, path) in [
             (SOURCE_PATH_ID, entry.source.clone()),
-            (DESTINATION_PATH_ID, entry.destination.clone().unwrap()),
+            (DESTINATION_PATH_ID, entry.destination.unwrap()),
         ] {
             let edit = native.item(id);
             assert_eq!(desktop::text_of(edit), path);
@@ -341,7 +341,7 @@ fn at_the_minimum_window_two_line_paths_are_whole_and_a_longer_path_scrolls() {
             user32::set_window_pos(native.hwnd(), 0, 0, 0, min.x, min.y, 0x0016).unwrap();
             for (id, path) in [
                 (SOURCE_PATH_ID, source.clone()),
-                (DESTINATION_PATH_ID, entry.destination.clone().unwrap()),
+                (DESTINATION_PATH_ID, entry.destination.unwrap()),
             ] {
                 let edit = native.item(id);
                 let last = path.encode_utf16().count() - 1;

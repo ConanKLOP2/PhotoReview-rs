@@ -586,7 +586,6 @@ fn try_compact_concurrent_append_between_snapshot_and_lock_survives_once() {
     let late = prepared_entry(999_999, at(86_400));
     let hooks = Hooks {
         before_lock: Some(Box::new({
-            let other = other.clone();
             let late = late.clone();
             move || other.append(&late).expect("late append")
         })),
@@ -809,7 +808,7 @@ fn try_compact_changed_between_snapshot_and_lock_reports_exact_content() {
         &paths,
         Hooks {
             before_lock: Some(Box::new(move || {
-                std::fs::write(&path, &bytes_for_hook).expect("rewrite")
+                std::fs::write(&path, &bytes_for_hook).expect("rewrite");
             })),
             ..Hooks::default()
         },
@@ -1064,7 +1063,6 @@ fn try_compact_lines_appended_meanwhile_are_kept_and_bytes_after_counts_them() {
     let late = boundary_entry(900_001, JournalState::Prepared);
     let hooks = Hooks {
         before_lock: Some(Box::new({
-            let other = other.clone();
             let late = late.clone();
             move || other.append(&late).expect("append meanwhile")
         })),
@@ -1592,7 +1590,7 @@ fn before_lock_hook(input: &Value, fs: Arc<dyn FileSystem>, path: PathBuf) -> Ho
     } else if input.get("before_lock_rewrite").is_some_and(Value::is_object) {
         let replacement = String::from_utf8(build_generated(&input["before_lock_rewrite"])).expect("text journal");
         hooks.before_lock = Some(Box::new(move || {
-            fs.write_all_text_atomic(&path, &replacement, true).expect("rewrite")
+            fs.write_all_text_atomic(&path, &replacement, true).expect("rewrite");
         }));
     }
     hooks
@@ -1745,7 +1743,7 @@ fn deny_writers_result(code: i32) -> (JournalCompactionResult, Vec<u8>, Vec<u8>)
     let journal = OperationJournal::with_options(
         &fake_paths(),
         fs.clone(),
-        clock.clone(),
+        clock,
         OperationJournalOptions {
             compaction_files: Some(Arc::new(DenyWritersFails {
                 inner: MemoryCompactionFiles { fs: fs.clone() },
@@ -1862,7 +1860,7 @@ fn try_compact_stale_sweep_deletes_only_names_ending_in_the_compaction_suffix() 
     let journal = OperationJournal::with_options(
         &fake_paths(),
         view,
-        clock.clone(),
+        clock,
         OperationJournalOptions {
             compaction_files: Some(Arc::new(MemoryCompactionFiles { fs: fs.clone() })),
             ..OperationJournalOptions::default()

@@ -245,7 +245,11 @@ fn keyboard_tab_walks_the_buttons_and_leaves_after_the_last() {
     let rig = rig();
     for (index, _) in TOOLBAR_BUTTONS.iter().enumerate() {
         assert!(rig.overlay.key_down(VK_TAB, false, false));
-        assert_eq!(rig.overlay.with_toolbar(|t| t.focused_index()), Some(index));
+        assert_eq!(
+            rig.overlay
+                .with_toolbar(pr_app::overlay::toolbar::ToolbarPanel::focused_index),
+            Some(index)
+        );
         assert!(rig.overlay.has_keyboard_focus());
     }
     rig.overlay.key_down(VK_TAB, false, false); // the return value of the last Tab is a C# quirk, not pinned
@@ -271,9 +275,17 @@ fn tab_is_swallowed_only_while_the_focus_stays_in_the_toolbar() {
 fn keyboard_shift_tab_starts_from_the_last_button() {
     let rig = rig();
     assert!(rig.overlay.key_down(VK_TAB, true, false));
-    assert_eq!(rig.overlay.with_toolbar(|t| t.focused_index()), Some(3));
+    assert_eq!(
+        rig.overlay
+            .with_toolbar(pr_app::overlay::toolbar::ToolbarPanel::focused_index),
+        Some(3)
+    );
     assert!(rig.overlay.key_down(VK_TAB, true, false));
-    assert_eq!(rig.overlay.with_toolbar(|t| t.focused_index()), Some(2));
+    assert_eq!(
+        rig.overlay
+            .with_toolbar(pr_app::overlay::toolbar::ToolbarPanel::focused_index),
+        Some(2)
+    );
 }
 
 // C#: OverlayPartsTests.Tab_AutoRepeatDoesNotMoveTheFocus
@@ -284,7 +296,11 @@ fn tab_auto_repeat_does_not_move_the_focus() {
     assert!(!rig.overlay.has_keyboard_focus());
     assert!(rig.overlay.key_down(VK_TAB, false, false));
     assert!(rig.overlay.key_down(VK_TAB, false, true)); // focus held: swallowed, not moved
-    assert_eq!(rig.overlay.with_toolbar(|t| t.focused_index()), Some(0));
+    assert_eq!(
+        rig.overlay
+            .with_toolbar(pr_app::overlay::toolbar::ToolbarPanel::focused_index),
+        Some(0)
+    );
 }
 
 // C#: ShellOverlayBehaviorTests.Keyboard_SpaceAndEnterActivateTheFocusedButton_AutoRepeatIgnored

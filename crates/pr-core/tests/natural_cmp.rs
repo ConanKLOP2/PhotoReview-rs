@@ -341,7 +341,7 @@ fn comparer_turkish_i_consistent() {
     sorted.sort_by(|x, y| c.compare(Some(x), Some(y)));
     let i_names: Vec<&str> = sorted
         .into_iter()
-        .filter(|x| matches!(x.chars().next(), Some('i') | Some('I')))
+        .filter(|x| matches!(x.chars().next(), Some('i' | 'I')))
         .collect();
     assert_eq!(i_names, vec!["i1.jpg", "i2.jpg", "I10.jpg"]);
 }

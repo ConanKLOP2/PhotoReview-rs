@@ -308,7 +308,10 @@ fn run_case(case: &Value) -> (Value, Value) {
         // C# `ResetHooks`, then the step's hooks.
         f.fs.reset_step();
         f.bin.clear_calls();
-        overrides.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        overrides
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
         if let Some(hooks) = step.get("hooks") {
             if let Some(moves) = hooks["move_fail"].as_object() {
                 for (path, message) in moves {
@@ -365,7 +368,7 @@ fn run_case(case: &Value) -> (Value, Value) {
 
         let overrides_now: Vec<Value> = overrides
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .map(|(from, to)| json!([from, to]))
             .collect();

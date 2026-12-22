@@ -1347,7 +1347,7 @@ mod white_box_tests {
 
         service.clear_cache();
         assert_eq!(service.inner.current_epoch(), 2);
-        assert!(service.inner.publish_if_current(key.clone(), fake(40), 2));
+        assert!(service.inner.publish_if_current(key, fake(40), 2));
         assert_eq!(service.cache_count(), 1);
 
         service.inner.cache_epoch.store(i64::MAX, Ordering::SeqCst);

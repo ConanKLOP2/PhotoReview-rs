@@ -372,7 +372,7 @@ fn backend_of(value: i64) -> DecoderBackend {
 }
 
 fn count_files(dir: &Path) -> usize {
-    fs::read_dir(dir).map(|entries| entries.count()).unwrap_or(0)
+    fs::read_dir(dir).map(std::iter::Iterator::count).unwrap_or(0)
 }
 
 /// Head of a C# message: the text before the .NET `(Parameter '...')` suffix and its extra lines.
@@ -720,7 +720,7 @@ fn read_no_payload_is_rejected() {
     for (name, bytes) in [("v7 empty", v7_empty), ("v6 empty", v6_empty)] {
         match parse_entry(&bytes) {
             Err(PreviewCacheError::InvalidData(message)) => {
-                assert!(message.contains("no payload"), "{name}: {message}")
+                assert!(message.contains("no payload"), "{name}: {message}");
             }
             other => panic!("{name} must be 'no payload', got {other:?}"),
         }
@@ -1426,7 +1426,10 @@ fn concurrent_replace_and_read_never_yields_a_torn_entry() {
             });
         }
         // Readers spin until every writer is done; joining the writers first keeps the readers from running forever.
-        let writer_results: Vec<_> = writer_threads.into_iter().map(|handle| handle.join()).collect();
+        let writer_results: Vec<_> = writer_threads
+            .into_iter()
+            .map(std::thread::ScopedJoinHandle::join)
+            .collect();
         // Stop the readers before reporting a writer panic, so a failing writer cannot hang the scope.
         stop.store(true, Ordering::SeqCst);
         for result in writer_results {

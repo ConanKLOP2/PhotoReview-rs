@@ -27,12 +27,12 @@ fn rename_entries_identity_map_on_a_capture_group_is_a_no_op() {
     let root = TempRoot::new("killer2-group-noop");
     let mut catalog = paired_catalog(&root);
     let version = catalog.structural_version();
-    let before = catalog.entries_snapshot().to_vec();
+    let before = catalog.entries_snapshot();
     let identity: PathKeyMap = ["a.jpg", "a.cr2", "a.xmp"]
         .into_iter()
         .map(|name| (p(&root, name), p(&root, name)))
         .collect();
     assert!(!catalog.rename_entries(&identity));
     assert_eq!(version, catalog.structural_version());
-    assert_eq!(before, catalog.entries_snapshot().to_vec());
+    assert_eq!(before, catalog.entries_snapshot());
 }

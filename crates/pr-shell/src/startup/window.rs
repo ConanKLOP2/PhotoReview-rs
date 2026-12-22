@@ -461,7 +461,7 @@ mod tests {
                 assert!(index("mainWindowConstructed") < index("windowRevealed"));
                 assert!(main.has_surface());
                 assert!(main.with_feature::<MainWindowOverlay, _>(|_| ()).is_some());
-            })
+            });
         });
     }
 
@@ -482,7 +482,7 @@ mod tests {
                     (data.normal_left, data.normal_top, data.normal_right, data.normal_bottom),
                     (120, 90, 920, 590)
                 );
-            })
+            });
         });
     }
 
@@ -493,7 +493,7 @@ mod tests {
         on_ui(|| {
             with_startup(Some(placement(3)), |main, _| {
                 assert_eq!(NativeWindowPlacement.try_get(main.hwnd()).unwrap().show_command, 3);
-            })
+            });
         });
     }
     #[test]
@@ -506,7 +506,7 @@ mod tests {
                 let scale = main.window().dpi_scale();
                 assert!((f64::from(rect.right - rect.left) - DEFAULT_WIDTH_DIP * scale).abs() <= 1.0);
                 assert!((f64::from(rect.bottom - rect.top) - DEFAULT_HEIGHT_DIP * scale).abs() <= 1.0);
-            })
+            });
         });
     }
 
@@ -522,7 +522,7 @@ mod tests {
             let root = TempRoot::new("p491-tools-menu");
             let file = root.path().join(error_log::FILE_NAME);
             error_log::configure(Some(file.clone()));
-            let read = file.clone();
+            let read = file;
             with_startup(None, move |main, _| {
                 let slot = Rc::new(std::cell::RefCell::new(Some(main.clone())));
                 let vm = MainWindowOverlayViewModel::new(main.view_model().clone(), &slot, Arc::new(NullLog));

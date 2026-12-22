@@ -397,7 +397,7 @@ fn undo_move_async_journals_reverse_move_prepared_before_mutation_then_committed
     let captured = pending_at_mutation.clone();
     let journal = f.journal.clone();
     f.fs.on_move(move |_, _| {
-        *captured.lock().unwrap_or_else(|e| e.into_inner()) = Some(read_pending_operations(&journal));
+        *captured.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(read_pending_operations(&journal));
         None
     });
 
@@ -407,7 +407,7 @@ fn undo_move_async_journals_reverse_move_prepared_before_mutation_then_committed
     // A crash during the move would leave exactly this pending entry for startup reconcile / Recovery.
     let pending_list = pending_at_mutation
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .take()
         .expect("the move hook ran");
     assert_eq!(pending_list.len(), 1);
@@ -1315,7 +1315,7 @@ fn register_group_recycle_failed_part_way_registers_only_the_completed_non_perma
     let jpeg = member(JPEG, None, 4, s, false);
     let raw = member(RAW, None, 8, s, false);
     let xmp = member(XMP, None, 3, s, true);
-    let mut raw_failed = CaptureGroupMemberResult::new(raw.clone(), false, false);
+    let mut raw_failed = CaptureGroupMemberResult::new(raw, false, false);
     raw_failed.error = Some("boom".to_owned());
     raw_failed.source_exists = true;
     let failed = CaptureGroupActionResult::new(
@@ -1380,7 +1380,7 @@ fn undo_last_async_failed_group_delete_part_way_restored_member_leaves_the_faile
     assert!(f.exists(JPEG));
     let still_failed = read_failed_operations(&f.journal);
     assert_eq!(still_failed.len(), 1);
-    assert_eq!(members_of(&still_failed[0]), vec![raw.clone()]);
+    assert_eq!(members_of(&still_failed[0]), vec![raw]);
     // Recovery would retry only the RAW; the restored JPEG is no longer part of the retry.
     let check = RecoveryFileCheck::new(f.fs.clone()).check(&still_failed[0]);
     assert_eq!(check.verdict, RecoveryVerdict::CanRetry);
@@ -1425,12 +1425,7 @@ fn undo_last_async_failed_group_delete_undo_fails_after_restoring_some_members_r
     let mut undo = undo_for(&f);
     let (jpeg, raw) = jpeg_and_raw();
     // Both reached the bin; restoring the JPEG works, the RAW then fails.
-    register_failed_delete(
-        &f,
-        &mut undo,
-        &[jpeg.clone(), raw.clone()],
-        &[jpeg.clone(), raw.clone()],
-    );
+    register_failed_delete(&f, &mut undo, &[jpeg.clone(), raw.clone()], &[jpeg, raw.clone()]);
     f.bin.set_mode_for(RAW, BinMode::Fail);
 
     let result = undo.undo_last();
@@ -1478,7 +1473,7 @@ fn undo_last_async_failed_group_delete_settle_append_throws_unexpected_exception
     register_failed_delete(&f, &mut undo, &[jpeg.clone(), raw.clone()], &[jpeg, raw]);
     // The undo's own Prepared and Committed lines are appended first; the settle is the third append.
     let appends = Arc::new(AtomicUsize::new(0));
-    let counter = appends.clone();
+    let counter = appends;
     f.fs.on_open_append(move |_| {
         let nth = counter.fetch_add(1, Ordering::SeqCst) + 1;
         (nth >= 3).then(|| io::Error::other("simulated journal failure"))
@@ -1506,7 +1501,7 @@ fn undo_last_async_failed_group_delete_where_the_recycled_member_was_restored_an
     let mut undo = undo_for(&f);
     let s = group_stamp();
     let (jpeg, raw) = jpeg_and_raw();
-    let line = register_failed_delete(&f, &mut undo, &[jpeg.clone(), raw.clone()], &[jpeg]);
+    let line = register_failed_delete(&f, &mut undo, &[jpeg.clone(), raw], &[jpeg]);
     // Put back by hand, then edited: same size, other write time.
     f.add_bytes(JPEG, b"jpeg", plus_hours(s, 2));
     f.add_bytes(RAW, b"raw data", s);
@@ -1618,7 +1613,7 @@ fn undo_last_async_failed_group_delete_undo_fails_then_retry_succeeds_leaves_no_
         &f,
         &mut undo,
         &[jpeg.clone(), raw.clone(), xmp.clone()],
-        &[jpeg.clone(), raw.clone(), xmp.clone()],
+        &[jpeg, raw.clone(), xmp.clone()],
     );
     f.bin.set_mode_for(RAW, BinMode::Fail);
 
@@ -1731,7 +1726,7 @@ fn undo_last_async_failed_group_delete_settle_append_cancelled_undo_still_succee
     register_failed_delete(&f, &mut undo, &[jpeg.clone(), raw.clone()], &[jpeg, raw]);
     // Prepared, Committed, then the settle.
     let appends = Arc::new(AtomicUsize::new(0));
-    let counter = appends.clone();
+    let counter = appends;
     f.fs.on_open_append(move |_| {
         let nth = counter.fetch_add(1, Ordering::SeqCst) + 1;
         (nth >= 3).then(|| io::Error::other(Canceled))
@@ -1760,7 +1755,7 @@ fn undo_last_async_failed_group_delete_catch_path_settle_cancelled_returns_the_f
     f.bin.set_mode_for(RAW, BinMode::Fail);
     // Prepared, the undo's own Failed line, then the catch-path settle.
     let appends = Arc::new(AtomicUsize::new(0));
-    let counter = appends.clone();
+    let counter = appends;
     f.fs.on_open_append(move |_| {
         let nth = counter.fetch_add(1, Ordering::SeqCst) + 1;
         (nth >= 3).then(|| io::Error::other(Canceled))
@@ -1807,7 +1802,7 @@ fn undo_last_async_failed_group_delete_stale_reconcile_failed_after_foreign_comm
         state: JournalState::Failed,
         error: Some("stale".to_owned()),
         error_code: Some(PENDING_UNCONFIRMED.to_owned()),
-        ..retry.clone()
+        ..retry
     });
     f.bin.clear_modes();
     let before = journal_lines_mentioning(&f, "delete-group");
@@ -2080,7 +2075,7 @@ fn undo_move_async_uses_the_move_override_for_the_reverse_move() {
 
     assert_succeeded(&result);
     assert_eq!(
-        *calls.lock().unwrap_or_else(|e| e.into_inner()),
+        *calls.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
         vec![(MOVED_JPEG.to_owned(), JPEG.to_owned())]
     );
     assert!(f.exists(JPEG));
@@ -2943,7 +2938,7 @@ impl RecordingRegistry {
 
     /// The ids that were begun and are live right now.
     fn live_now(&self) -> HashSet<String> {
-        let begun = self.begun.lock().unwrap_or_else(|e| e.into_inner());
+        let begun = self.begun.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         begun.iter().filter(|id| self.inner.is_live(id)).cloned().collect()
     }
 }
@@ -2952,7 +2947,7 @@ impl LiveOperationRegistry for RecordingRegistry {
     fn begin(&self, operation_id: &str) -> LiveMarker {
         self.begun
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(operation_id.to_owned());
         self.inner.begin(operation_id)
     }
@@ -2973,7 +2968,7 @@ fn undo_move_marker_covers_prepared_to_outcome() {
         f.fs.on_open_append(move |_| {
             appended
                 .lock()
-                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .push(snapshot_registry.live_now());
             None
         });
@@ -3000,7 +2995,7 @@ fn undo_move_marker_covers_prepared_to_outcome() {
             assert_eq!(pending.len(), 1, "one pending undo line during the move");
             let id = pending[0].id.clone();
             let live = live_registry.is_live(&id);
-            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((id, live));
+            *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((id, live));
             move_fails.then(|| io::Error::other("locked"))
         });
 
@@ -3009,7 +3004,7 @@ fn undo_move_marker_covers_prepared_to_outcome() {
         assert_eq!(result.succeeded, !move_fails, "move_fails={move_fails}");
         let (id, live) = during
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()
             .expect("the move hook ran");
         assert!(live, "the undo's Id is live during the move");
@@ -3021,7 +3016,10 @@ fn undo_move_marker_covers_prepared_to_outcome() {
             .filter(|line| !line.is_empty())
             .map(|line| journal_line::try_parse(line).expect("journal line parses"))
             .collect();
-        let at_append = live_at_append.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let at_append = live_at_append
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         assert_eq!(lines.len(), 2, "Prepared and the outcome");
         assert_eq!(at_append.len(), lines.len());
         for (index, line) in lines.iter().enumerate() {
@@ -3133,7 +3131,7 @@ fn repair_second_settle_anchors_on_own_previous_line_without_reanchor_read() {
         &f,
         &mut undo,
         &[jpeg.clone(), raw.clone(), xmp.clone()],
-        &[jpeg.clone(), raw.clone(), xmp.clone()],
+        &[jpeg, raw, xmp],
     );
     f.bin.set_mode_for(RAW, BinMode::Fail);
     assert!(!undo.undo_last().succeeded);
@@ -3168,7 +3166,7 @@ fn repair_resolve_partial_undo_committed_line_has_clock_now_and_no_error_code() 
     undo.register_group(&group_result_of(FileOperationType::Move, &members));
     assert!(!undo.undo_last().succeeded);
     let failed = read_failed_operations(&f.journal);
-    assert_eq!(failed.len(), 1, "{:?}", failed);
+    assert_eq!(failed.len(), 1, "{failed:?}");
     let failed = failed[0].clone();
     f.fs.reset_step();
     f.clock.advance_seconds(60);
@@ -3199,13 +3197,13 @@ fn repair_settle_does_not_reanchor_on_a_newer_prepared_line() {
         &f,
         &mut undo,
         &[jpeg.clone(), raw.clone(), xmp.clone()],
-        &[jpeg.clone(), raw.clone(), xmp.clone()],
+        &[jpeg, raw.clone(), xmp.clone()],
     );
     f.bin.set_mode_for(RAW, BinMode::Fail);
     assert!(!undo.undo_last().succeeded);
     let newer = JournalEntry {
         group_id: Some("g".to_owned()),
-        group_members: Some(vec![raw.clone(), xmp.clone()]),
+        group_members: Some(vec![raw.clone(), xmp]),
         ..entry(
             "delete-group",
             FileOperationType::Recycle,
@@ -3599,7 +3597,7 @@ fn repair_settle_narrowed_failed_line_takes_destination_and_write_time_of_the_fi
     let still_failed = read_failed_operations(&f.journal);
     assert_eq!(still_failed.len(), 1);
     let narrowed = &still_failed[0];
-    assert_eq!(members_of(narrowed), vec![raw.clone()]);
+    assert_eq!(members_of(narrowed), vec![raw]);
     assert_eq!(narrowed.source, RAW);
     assert_eq!(narrowed.destination.as_deref(), Some(r"C:\photos\elsewhere\a.cr2"));
     assert_eq!(narrowed.size, 8);

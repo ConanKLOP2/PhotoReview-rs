@@ -632,7 +632,7 @@ fn assert_load_invalid(root: &TempRoot, name: &str, bytes: &[u8]) {
             assert!(
                 msg.starts_with(&format!("Invalid rules file '{path_text}': ")),
                 "{name}: {msg}"
-            )
+            );
         }
         other => panic!("{name}: expected InvalidData, got {other:?}"),
     }
@@ -657,7 +657,7 @@ fn rules_config_load_strips_exactly_one_bom_like_read_all_text() {
         &[utf8_bom, format!("\u{feff}{json}").as_bytes()].concat(),
     );
     // UTF-16 LE with one BOM: accepted; with two BOMs: rejected.
-    let utf16: Vec<u8> = json.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+    let utf16: Vec<u8> = json.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let cfg = load_bytes(&root, "utf16-one.json", &[&[0xFF, 0xFE][..], &utf16].concat()).expect("UTF-16 one BOM");
     assert_eq!(cfg.get("R", "k", 7.0), 1.0);
     assert_load_invalid(

@@ -173,7 +173,7 @@ impl MainViewModel {
         let initial_path = choose_reload_path(
             presented.as_deref(),
             entry.and_then(|entry| entry.capture_group.as_ref()),
-            entry.map(|entry| entry.path()),
+            entry.map(pr_core::catalog::types::CatalogEntry::path),
             settings.raw_support_enabled,
             settings.raw_pair_mode,
         )

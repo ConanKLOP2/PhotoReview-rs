@@ -1610,7 +1610,7 @@ fn undo_last_async_while_another_action_runs_is_rejected_and_keeps_the_undo_acti
     let mut undo = UndoService::new(
         fx.journal.clone(),
         fx.hooks.clone(),
-        fx.bin.clone(),
+        fx.bin,
         Arc::new(pr_core::file_actions::undo::EnglishUndoTexts),
     )
     .with_gate(shared.clone());

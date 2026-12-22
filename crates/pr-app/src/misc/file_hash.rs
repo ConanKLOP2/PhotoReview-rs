@@ -277,7 +277,10 @@ impl FileHashService {
     /// C# `Clear()`: bumps the generation and empties the cache. A computation already in flight still returns its hash but does
     /// not publish it (C# `generation == Volatile.Read(ref _generation)` check in `CompleteIfUnchanged`).
     pub fn clear(&self) {
-        *self.generation.lock().unwrap_or_else(|p| p.into_inner()) += 1;
+        *self
+            .generation
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
         self.cache.clear();
     }
 
@@ -292,10 +295,10 @@ impl FileHashService {
         let key = ignore_case_key(&path.to_string_lossy());
         self.in_flight
             .lock()
-            .unwrap_or_else(|p| p.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&key)
             .and_then(|v| {
-                let state = v.state.lock().unwrap_or_else(|p| p.into_inner());
+                let state = v.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 state.started.then_some(state.waiters)
             })
     }
@@ -407,10 +410,10 @@ impl FileHasher for FileHashService {
         cancel.check().map_err(|_| FileHashError::Canceled)?;
         loop {
             let (flight, owner) = {
-                let mut map = self.in_flight.lock().unwrap_or_else(|p| p.into_inner());
+                let mut map = self.in_flight.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 if let Some(existing) = map.get(&key) {
                     let existing = existing.clone();
-                    let mut state = existing.state.lock().unwrap_or_else(|p| p.into_inner());
+                    let mut state = existing.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     // A finished flight is never joined: its worker may not have unregistered it yet, and its result
                     // belongs to the file as it was then (the cache already holds it when it is still valid).
                     if state.result.is_some() {
@@ -438,7 +441,10 @@ impl FileHasher for FileHashService {
                 }
             };
             if owner {
-                let generation = *self.generation.lock().unwrap_or_else(|p| p.into_inner());
+                let generation = *self
+                    .generation
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let fs = self.fs.clone();
                 let reader = self.reader.clone();
                 let source_bytes = self.source_bytes.clone();
@@ -455,7 +461,10 @@ impl FileHasher for FileHashService {
                 let spawn_map = self.in_flight.clone();
                 let spawned = (self.spawner)(Box::new(move || {
                     {
-                        let mut state = worker_flight.state.lock().unwrap_or_else(|p| p.into_inner());
+                        let mut state = worker_flight
+                            .state
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
                         state.started = true;
                         worker_flight.done.notify_all();
                     }
@@ -495,7 +504,10 @@ impl FileHasher for FileHashService {
                     } else {
                         result
                     };
-                    let mut state = worker_flight.state.lock().unwrap_or_else(|p| p.into_inner());
+                    let mut state = worker_flight
+                        .state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     if worker_flight.cancel.is_canceled() {
                         state.result = Some(Err(FileHashError::Canceled));
                     } else {
@@ -503,7 +515,7 @@ impl FileHasher for FileHashService {
                     }
                     worker_flight.done.notify_all();
                     drop(state);
-                    let mut map = worker_map.lock().unwrap_or_else(|p| p.into_inner());
+                    let mut map = worker_map.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     // Also for a cancelled flight (C# `TryRemove` runs on every completion): its entry would otherwise stay
                     // until the same path is hashed again. `ptr_eq` never removes a newer flight for the same path.
                     if map.get(&worker_key).is_some_and(|f| Arc::ptr_eq(f, &worker_flight)) {
@@ -513,23 +525,26 @@ impl FileHasher for FileHashService {
                 if let Err(error) = spawned {
                     // No worker will ever run: complete the flight as failed and unregister it, so this caller and any
                     // joined waiter get the error and the next call starts a fresh flight instead of joining a dead one.
-                    let mut state = spawn_flight.state.lock().unwrap_or_else(|p| p.into_inner());
+                    let mut state = spawn_flight
+                        .state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     state.result = Some(Err(FileHashError::Io(Arc::new(error))));
                     spawn_flight.done.notify_all();
                     drop(state);
-                    let mut map = spawn_map.lock().unwrap_or_else(|p| p.into_inner());
+                    let mut map = spawn_map.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     if map.get(&spawn_key).is_some_and(|f| Arc::ptr_eq(f, &spawn_flight)) {
                         map.remove(&spawn_key);
                     }
                 }
             }
-            let mut state = flight.state.lock().unwrap_or_else(|p| p.into_inner());
+            let mut state = flight.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             while state.result.is_none() && !cancel.is_canceled() {
                 // `CancelToken` has no callback, so a cancel does not wake this waiter by itself: wake periodically and look.
                 state = flight
                     .done
                     .wait_timeout(state, CANCEL_POLL_INTERVAL)
-                    .unwrap_or_else(|p| p.into_inner())
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .0;
             }
             state.waiters = state.waiters.saturating_sub(1);
@@ -613,7 +628,11 @@ fn compute_and_cache_parts(
     if cancel.is_canceled() {
         return Err(FileHashError::Canceled);
     }
-    if *generation_counter.lock().unwrap_or_else(|p| p.into_inner()) == generation {
+    if *generation_counter
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        == generation
+    {
         cache.set(
             ignore_case_key(path),
             HashEntry {

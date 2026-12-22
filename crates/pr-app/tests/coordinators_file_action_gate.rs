@@ -308,7 +308,7 @@ fn is_held_from_other_thread_while_queued_work_in_sync_prefix_does_not_block() {
     });
     entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     let (probe_tx, probe_rx) = mpsc::channel();
-    let probe_gate = gate.clone();
+    let probe_gate = gate;
     let probe = thread::spawn(move || {
         let held = probe_gate.is_held();
         let entered = probe_gate.try_enter();

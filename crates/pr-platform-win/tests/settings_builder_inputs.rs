@@ -274,7 +274,7 @@ fn elements_mut_allows_toggling_visibility() {
 #[test]
 fn text_provider_is_called_again_on_each_use() {
     let calls = Rc::new(std::cell::Cell::new(0));
-    let observed = calls.clone();
+    let observed = calls;
     let provider: TextFn = Rc::new(move || {
         observed.set(observed.get() + 1);
         observed.get().to_string()

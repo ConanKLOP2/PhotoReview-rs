@@ -1119,7 +1119,7 @@ fn current_changed_handlers_may_resubscribe() {
     let weak: Weak<PresentationComposer> = Rc::downgrade(&rig.composer);
 
     let first = {
-        let (log, ids, weak) = (Rc::clone(&log), Rc::clone(&ids), weak.clone());
+        let (log, ids, weak) = (Rc::clone(&log), Rc::clone(&ids), weak);
         rig.composer.subscribe_current_changed(Rc::new(move || {
             log.borrow_mut().push("first");
             let composer = weak.upgrade().unwrap();
@@ -1351,7 +1351,7 @@ fn composer_older_upgrade_uploading_first_is_never_promoted_over_the_newer_one()
     let weak = Rc::downgrade(&order.rig.composer);
     let sink = Rc::clone(&shown);
     order.rig.composer.subscribe_current_changed(Rc::new(move || {
-        sink.borrow_mut().push(weak.upgrade().unwrap().current())
+        sink.borrow_mut().push(weak.upgrade().unwrap().current());
     }));
 
     order.rig.probe.finish_all(); // the FIRST upgrade's stripes run (and complete) before the second's

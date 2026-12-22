@@ -217,10 +217,10 @@ fn golden_wic_scale_resize_checks_and_copy_plan_are_pure() {
         let plan = plan_resize(disposed, sw, sh, byte_count, w, h);
         match case["throws"].as_str() {
             Some("ArgumentOutOfRangeException") if w < 1 => {
-                assert_eq!(plan, Err(ScaleError::WidthOutOfRange { width: w }), "{name}")
+                assert_eq!(plan, Err(ScaleError::WidthOutOfRange { width: w }), "{name}");
             }
             Some("ArgumentOutOfRangeException") => {
-                assert_eq!(plan, Err(ScaleError::HeightOutOfRange { height: h }), "{name}")
+                assert_eq!(plan, Err(ScaleError::HeightOutOfRange { height: h }), "{name}");
             }
             Some("ObjectDisposedException") => assert_eq!(plan, Err(ScaleError::Disposed), "{name}"),
             Some(other) => panic!("{name}: unexpected golden throw {other}"),

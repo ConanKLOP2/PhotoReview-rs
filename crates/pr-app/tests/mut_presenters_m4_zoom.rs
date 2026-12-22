@@ -119,7 +119,7 @@ fn refresh_with_a_nan_zoom_reports_preview_sufficient_and_decodes_nothing() {
 // `LoadAsync` continuation, success: the log line carries the elapsed milliseconds of the load that owns the slot.
 #[test]
 fn original_ready_log_reports_the_elapsed_time_of_the_owning_load() {
-    let _guard = LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = LOG_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let capture = Arc::new(CaptureLog::default());
     AppLog::global().set_instance(Some(capture.clone()));
     let mut r = rig("slow.jpg");
@@ -151,7 +151,7 @@ fn original_ready_log_reports_the_elapsed_time_of_the_owning_load() {
 // `LoadAsync` continuation, failure of a superseded target: token -1 and an empty path are logged.
 #[test]
 fn decode_failure_of_a_replaced_target_is_logged_with_token_minus_one_and_no_path() {
-    let _guard = LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = LOG_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let capture = Arc::new(CaptureLog::default());
     AppLog::global().set_instance(Some(capture.clone()));
     let mut r = rig("old.jpg");

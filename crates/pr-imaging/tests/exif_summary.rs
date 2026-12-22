@@ -366,7 +366,7 @@ fn malformed_decodes_to_null() {
     let mut trailing = bytes.clone();
     trailing.push(0);
     assert_eq!(codec::decode(&trailing), None, "one trailing byte");
-    let mut other_version = bytes.clone();
+    let mut other_version = bytes;
     other_version[0] = 99;
     assert_eq!(codec::decode(&other_version), None, "version 99");
 }

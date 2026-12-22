@@ -485,7 +485,7 @@ fn admit_decode_dng_with_a_non_mosaic_structure_is_refused_but_an_unrelated_deco
         raw_height: FULL_H,
         decoder_name: Some("lossless_dng_load_raw()".to_owned()),
         structure: Some(no_mosaic),
-        log: log.clone(),
+        log,
     };
     let dng_lease = free_lease(&gate);
     assert!(

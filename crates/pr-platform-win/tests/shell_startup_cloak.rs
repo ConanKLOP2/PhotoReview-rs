@@ -235,10 +235,7 @@ fn deadline_job_posts_reveal_to_scheduler_instead_of_running_on_timer_thread() {
     });
     let m = Arc::new(Manual::default());
     let shown = Arc::new(Mutex::new(0));
-    let c = StartupCloak::new(
-        scheduler.clone(),
-        opts(r.clone(), m.clone(), shown.clone(), SAFETY_TIMEOUT),
-    );
+    let c = StartupCloak::new(scheduler.clone(), opts(r, m.clone(), shown.clone(), SAFETY_TIMEOUT));
     c.hide(9);
     m.job.lock().unwrap().take().unwrap()();
     assert!(c.is_hidden());

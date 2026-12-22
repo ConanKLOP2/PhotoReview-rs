@@ -50,7 +50,7 @@ pub fn format_custom_fixed(value: f64, max_decimals: u8, numbers: &NumberCulture
     let (mut kept, round_up): (Vec<u8>, bool) = if keep < 0 {
         (Vec::new(), false)
     } else if keep >= len {
-        (digits.clone(), false)
+        (digits, false)
     } else {
         let cut = usize::try_from(keep).unwrap_or(0);
         (digits[..cut].to_vec(), digits[cut] >= 5)

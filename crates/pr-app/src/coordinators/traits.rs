@@ -32,7 +32,7 @@ pub trait IDuplicateCleanupSink {
     /// C# default: `SetStatusText(status)`. A batch that finished after the user left its folder. The view model
     /// drops it unless the status line is idle, so an implementation overrides this to keep the new folder's status.
     fn show_late_action_status(&mut self, status: &str) {
-        self.set_status_text(status)
+        self.set_status_text(status);
     }
 
     /// Rust-only: `set_status_text` for a failure. No default: a default would lose the error look without any test failing.
@@ -208,7 +208,7 @@ pub trait IFolderLoadSink {
     /// C# default `OnEmptyWithSubfolders(folder, session, subfolderCount)`: forwards to `on_empty`. An implementation
     /// overrides it to show the "subfolders, but no images here" message.
     fn on_empty_with_subfolders(&mut self, folder: &str, session: &SessionState, _subfolder_count: i32) {
-        self.on_empty(folder, session)
+        self.on_empty(folder, session);
     }
 
     /// C# `OnOrderApplied(count, currentIndex, currentKept)`: the Explorer natural order is in the catalog. When

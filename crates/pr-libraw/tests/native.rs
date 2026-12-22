@@ -53,7 +53,7 @@ fn require_native(available: bool, reason: Option<&str>) -> bool {
     }
     let strict = matches!(
         std::env::var("PHOTOREVIEW_RS_RAW_CORPUS_STRICT").as_deref(),
-        Ok("1") | Ok("true")
+        Ok("1" | "true")
     );
     let reason = reason.unwrap_or("libraw.dll unavailable");
     assert!(!strict, "native test skipped under strict mode: {reason}");
@@ -493,7 +493,7 @@ fn api_unavailable_degrades() {
 fn check_cancellation_reports_the_token_state() {
     let token = CancelToken::new();
     assert_eq!(progress_verdict(Some(&token)), 0);
-    token.clone().cancel();
+    token.cancel();
     assert_eq!(progress_verdict(Some(&token)), 1);
 }
 
@@ -510,7 +510,7 @@ fn recorder() -> (Arc<Mutex<Vec<usize>>>, impl FnOnce(usize) + Send + 'static) {
     let released = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&released);
     (released, move |raw: usize| {
-        sink.lock().expect("recorder lock").push(raw)
+        sink.lock().expect("recorder lock").push(raw);
     })
 }
 

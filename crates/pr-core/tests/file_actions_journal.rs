@@ -1180,7 +1180,7 @@ fn large_move_sparse_journal_read_committed_moves_parses_each_byte_once() {
     std::fs::write(&path, &text).expect("write sparse journal");
     let file_length = std::fs::metadata(&path).expect("stat").len();
     let paths = AppPaths {
-        journal_file: path.clone(),
+        journal_file: path,
         ..native_paths(&root)
     };
     let counting = CountingFs::new(Arc::new(PhysicalFileSystem));
@@ -1209,8 +1209,8 @@ fn small_move_sparse_journal_read_committed_moves_reads_each_byte_once() {
         file_length > 1024 * 1024,
         "fixture must exceed the full-scan threshold (is {file_length} bytes)"
     );
-    let counting = CountingFs::new(fs.clone());
-    let journal = OperationJournal::new(&fake_paths(), Arc::new(counting.clone()), clock.clone());
+    let counting = CountingFs::new(fs);
+    let journal = OperationJournal::new(&fake_paths(), Arc::new(counting.clone()), clock);
 
     let moves = committed(&journal);
 
@@ -1275,8 +1275,8 @@ fn read_pending_and_failed_operations_parses_journal_once() {
     seed.append(&entry_of("broken", JournalState::Failed)).expect("append");
     let file_length = fs.get_file_stat(&fake_journal_path()).expect("stat").length;
 
-    let counting = CountingFs::new(fs.clone());
-    let journal = OperationJournal::new(&fake_paths(), Arc::new(counting.clone()), clock.clone());
+    let counting = CountingFs::new(fs);
+    let journal = OperationJournal::new(&fake_paths(), Arc::new(counting.clone()), clock);
     let list = journal.read_pending_and_failed_operations().expect("read");
 
     let ids: Vec<&str> = list.iter().map(|e| e.id.as_str()).collect();
@@ -1462,7 +1462,7 @@ fn append_sharing_violation_never_released_throws_after_bounded_attempts() {
     let journal = OperationJournal::with_options(
         &fake_paths(),
         fs.clone(),
-        clock.clone(),
+        clock,
         OperationJournalOptions {
             append_retry_delay: Some(Arc::new(move |delay| recorder.lock().expect("delays").push(delay))),
             ..OperationJournalOptions::default()
@@ -1497,7 +1497,7 @@ fn append_other_io_error_is_not_retried() {
     let journal = OperationJournal::with_options(
         &fake_paths(),
         fs.clone(),
-        clock.clone(),
+        clock,
         OperationJournalOptions {
             append_retry_delay: Some(Arc::new(move |_| {
                 counter.fetch_add(1, Ordering::Relaxed);
@@ -1574,7 +1574,7 @@ fn read_skips_corrupt_trailing_line(mode: JournalDurability) {
     let journal = OperationJournal::with_options(
         &fake_paths(),
         fs.clone(),
-        clock.clone(),
+        clock,
         OperationJournalOptions {
             durability: Some(Arc::new(move || mode)),
             append_retry_delay: Some(Arc::new(|_| {})),
@@ -1751,7 +1751,7 @@ fn append_power_loss_safe_on_a_stream_that_is_not_a_file_stream_falls_back_to_a_
     let journal = OperationJournal::with_options(
         &fake_paths(),
         fs.clone(),
-        clock.clone(),
+        clock,
         OperationJournalOptions {
             durability: Some(Arc::new(|| JournalDurability::PowerLossSafe)),
             flush_to_disk: Some(Arc::new(move |_| {
@@ -1889,7 +1889,7 @@ fn dismiss_prepared_snapshot_marked_live_by_another_process_is_dismissed_and_the
         ..OperationJournalOptions::default()
     };
     let recovery = OperationJournal::with_options(&fake_paths(), fs.clone(), clock.clone(), options());
-    let owner = OperationJournal::with_options(&fake_paths(), fs.clone(), clock.clone(), options());
+    let owner = OperationJournal::with_options(&fake_paths(), fs, clock, options());
     let prepared = JournalEntry {
         size: 10,
         ..entry(
@@ -2147,7 +2147,7 @@ fn append_flushes_the_append_stream(mode: JournalDurability) {
     let journal = OperationJournal::with_options(
         &fake_paths(),
         spy.clone(),
-        clock.clone(),
+        clock,
         OperationJournalOptions {
             durability: Some(Arc::new(move || mode)),
             append_retry_delay: Some(Arc::new(|_| {})),
@@ -2268,7 +2268,7 @@ fn group_prepared(members: Vec<JournalGroupMember>) -> JournalEntry {
         size: first.size,
         last_write_utc: first.last_write_utc,
         group_id: Some("capture-a".into()),
-        group_members: Some(members.clone()),
+        group_members: Some(members),
         ..entry(
             "group-op",
             FileOperationType::Move,
@@ -3099,7 +3099,7 @@ fn replay_ops_case(case: &Value) {
     let name = str_of(case, "name");
     let (clock, fs) = new_fake();
     let paths = fake_paths();
-    let path = paths.journal_file.clone();
+    let path = paths.journal_file;
     fs.add_dir(path.parent().expect("parent"));
     if case["initial"].is_array() {
         fs.add_file(&path, &specs_bytes(&case["initial"]));
@@ -3249,7 +3249,7 @@ fn replay_committed_moves_case(case: &Value) {
     let path = fake_journal_path();
     fs.add_dir(path.parent().expect("parent"));
     fs.add_file(&path, &bytes);
-    let journal = OperationJournal::new(&fake_paths(), fs.clone(), clock.clone());
+    let journal = OperationJournal::new(&fake_paths(), fs, clock);
     check_committed_moves(case, &journal, &bytes);
 }
 
@@ -3382,7 +3382,7 @@ fn gate_is_released_for_another_thread_after_each_call() {
 
     let (done_tx, done_rx) = mpsc::channel();
     let worker = journal.clone();
-    let worker_entry = second.clone();
+    let worker_entry = second;
     // Detached on purpose: a gate that is never released blocks this thread forever.
     std::thread::spawn(move || {
         let appended = worker.append(&worker_entry).is_ok();
@@ -3571,8 +3571,8 @@ fn durability_returns_the_providers_current_mode() {
     let safe = Arc::new(AtomicBool::new(true));
     let journal = OperationJournal::with_options(
         &fake_paths(),
-        fs.clone(),
-        clock.clone(),
+        fs,
+        clock,
         OperationJournalOptions {
             durability: Some(Arc::new({
                 let safe = safe.clone();

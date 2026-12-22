@@ -399,7 +399,7 @@ fn current_client_size_matches_get_client_rect() {
         assert_eq!(
             d.current_client_size(),
             size(api::user32::get_client_rect(d.hwnd()).unwrap())
-        )
+        );
     });
 }
 

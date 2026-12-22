@@ -823,7 +823,7 @@ fn closing_handlers_run_in_subscription_order() {
         b.window.add_feature(RecordingFeature::new("f", Rc::clone(&b.order)));
         let closing_log = Rc::clone(&b.order);
         b.shell.subscribe_closing(Box::new(move |_args| {
-            closing_log.borrow_mut().push("startup.closing".to_owned())
+            closing_log.borrow_mut().push("startup.closing".to_owned());
         }));
         let closed_log = Rc::clone(&b.order);
         b.shell.subscribe(

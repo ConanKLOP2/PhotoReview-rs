@@ -106,7 +106,7 @@ fn default_methods_do_nothing_and_answer_false_or_none() {
 fn title_defaults_to_the_localized_page_title() {
     // C#: SettingsPageBase.Title => SettingsPresenter.PageTitle(Key)
     let _english = english();
-    for page_def in PAGES.iter() {
+    for page_def in &PAGES {
         let page = MinimalPage {
             key: page_def.key.to_owned(),
         };

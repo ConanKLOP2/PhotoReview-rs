@@ -330,7 +330,7 @@ impl IExplorerWindow for ShellWebBrowser {
     }
 
     fn dispose(&self) {
-        ShellWebBrowser::dispose(self)
+        ShellWebBrowser::dispose(self);
     }
 }
 

@@ -53,7 +53,7 @@ fn require_native(available: bool, reason: Option<&str>) -> bool {
     }
     let strict = matches!(
         std::env::var("PHOTOREVIEW_RS_RAW_CORPUS_STRICT").as_deref(),
-        Ok("1") | Ok("true")
+        Ok("1" | "true")
     );
     let reason = reason.unwrap_or("libraw.dll unavailable");
     assert!(!strict, "native test skipped under strict mode: {reason}");

@@ -371,7 +371,7 @@ fn reference_grow(mut buffer: Vec<u8>, mut tail: &[u8], length: i64, cap: i64) -
 #[test]
 fn growing_the_header_area_equals_the_documented_loop_on_a_small_exhaustive_domain() {
     let head = jpeg_head();
-    let mut file = head.clone();
+    let mut file = head;
     file.extend((0..200u32).map(|i| (i % 7) as u8));
     let caps = [0i64, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 16, 17, 20, 33, 41, 100];
     let mut cases = 0usize;

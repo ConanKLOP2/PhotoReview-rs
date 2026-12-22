@@ -390,10 +390,10 @@ fn the_clock_and_poster_fakes_are_not_needed_by_the_queries() {
     // The queries read only the controller's last layout: a rig whose queued layout pass never ran has no bars yet.
     let window = ScrollWindow::new(FakeWindow::new());
     let poster = FakeRenderPoster::new();
-    let api: Rc<dyn ShellWindowApi> = window.clone();
+    let api: Rc<dyn ShellWindowApi> = window;
     let viewport = ViewportController::new(
         Rc::clone(&api),
-        poster.clone(),
+        poster,
         FakeHostClock::new(),
         Rc::new(pr_platform_win::shell_viewing::viewport_controller::ViewportContent::empty),
         Rc::new(|| {}),

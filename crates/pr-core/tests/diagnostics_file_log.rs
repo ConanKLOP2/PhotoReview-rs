@@ -450,7 +450,7 @@ fn partial_batch_failure_does_not_duplicate_flushed_entries() {
     let log = new_log(&file);
     let gated = Arc::new(AtomicBool::new(false));
     {
-        let (gate, gated) = (gate.clone(), gated.clone());
+        let (gate, gated) = (gate.clone(), gated);
         log.set_drain_hook(Some(Arc::new(move || {
             if !gated.swap(true, Ordering::SeqCst) {
                 gate.wait(Duration::from_secs(30));
@@ -493,7 +493,7 @@ fn throwing_exception_to_string_does_not_repeat_earlier_lines_nor_block_later_on
     let log = new_log(&file);
     let gated = Arc::new(AtomicBool::new(false));
     {
-        let (gate, gated) = (gate.clone(), gated.clone());
+        let (gate, gated) = (gate.clone(), gated);
         log.set_drain_hook(Some(Arc::new(move || {
             if !gated.swap(true, Ordering::SeqCst) {
                 gate.wait(Duration::from_secs(30));
@@ -529,7 +529,7 @@ fn drain_keeps_unwritten_entries_when_the_producer_trims_during_the_write() {
     let log = Arc::new(new_log(&file));
     let gated = Arc::new(AtomicBool::new(false));
     {
-        let (gate, gated) = (gate.clone(), gated.clone());
+        let (gate, gated) = (gate.clone(), gated);
         log.set_drain_hook(Some(Arc::new(move || {
             if !gated.swap(true, Ordering::SeqCst) {
                 gate.wait(Duration::from_secs(30));
@@ -985,7 +985,7 @@ fn enabled_but_idle_creates_nothing_on_disk() {
     let drains = Arc::new(AtomicUsize::new(0));
     let twice = Arc::new(Event::default());
     {
-        let (drains, twice) = (drains.clone(), twice.clone());
+        let (drains, twice) = (drains, twice.clone());
         log.set_drain_hook(Some(Arc::new(move || {
             if drains.fetch_add(1, Ordering::SeqCst) + 1 >= 2 {
                 twice.set();

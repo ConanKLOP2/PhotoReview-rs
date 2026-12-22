@@ -513,7 +513,7 @@ fn zoomed_without_click_zoom(ui: &UiThread) {
         edit_settings(|s| {
             s.click_to_zoom_enabled = false;
             s.kinetic_pan_enabled = false;
-        })
+        });
     });
     zoom_to_actual_size(ui);
     run(ui, own_the_frames);

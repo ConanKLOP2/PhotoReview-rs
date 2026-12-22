@@ -210,7 +210,7 @@ fn mutation_gap_swap_while_zoomed_announces_the_swap_before_the_size_changes() {
     let mut width_at_event = -1;
 
     state.swap_source_size(60, 60, &mut |seen: &ViewerState| {
-        width_at_event = seen.source_pixel_width()
+        width_at_event = seen.source_pixel_width();
     });
 
     assert_eq!(width_at_event, 50);

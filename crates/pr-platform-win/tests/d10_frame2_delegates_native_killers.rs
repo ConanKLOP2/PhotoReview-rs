@@ -133,7 +133,7 @@ fn refresh_localized_texts_rebuilds_header_and_window_title() {
 fn set_control_tooltip_fn_installs_a_provider_asked_each_time() {
     run(|d| {
         let calls = Arc::new(AtomicUsize::new(0));
-        let c = calls.clone();
+        let c = calls;
         d.set_control_tooltip_fn(
             NAV_ID,
             Rc::new(move || {

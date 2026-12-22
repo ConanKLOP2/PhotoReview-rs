@@ -116,7 +116,7 @@ impl WindowsRecycleBin {
             log,
             crate::recycle_bin_settings::query_drive_type,
             crate::recycle_bin_settings::query_mount_point,
-            |path| path.exists(),
+            std::path::Path::exists,
             |path| std::fs::metadata(path).map(|metadata| metadata.len()),
             native_shell_recycle,
             native_file_delete,

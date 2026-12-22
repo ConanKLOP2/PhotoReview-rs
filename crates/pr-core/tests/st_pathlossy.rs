@@ -115,7 +115,7 @@ fn listing_returns_the_lone_surrogate_path_losslessly() {
     let h = Harness::new("pathlossy-list");
     let (folder, lone, _) = make_files(&h, false);
     let listed = PhysicalFileSystem.enumerate_files(&folder, "*").expect("enumerate");
-    assert_eq!(listed, vec![lone.clone()]);
+    assert_eq!(listed, vec![lone]);
     assert!(listed[0].exists());
     assert!(listed[0].to_str().is_none(), "the path is not valid Unicode");
 }

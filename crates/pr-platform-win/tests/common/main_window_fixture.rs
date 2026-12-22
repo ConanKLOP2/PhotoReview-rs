@@ -486,7 +486,7 @@ pub fn build_with_env(build_options: BuildOptions, env: MainEnv) -> Rc<Built> {
     let viewport_probe: Rc<RefCell<Option<Rc<ViewportController>>>> = Rc::new(RefCell::new(None));
     if let Some(hook) = on_hub_subscribe {
         let probe = Rc::clone(&viewport_probe);
-        let (size_source, viewer, shell) = (Arc::clone(&size_source), viewer.clone(), Rc::clone(&shell));
+        let (size_source, viewer, shell) = (Arc::clone(&size_source), viewer, Rc::clone(&shell));
         *hub.on_subscribe.borrow_mut() = Some(Box::new(move || {
             if let Some(viewport) = probe.borrow().as_ref() {
                 hook(&HubProbe {

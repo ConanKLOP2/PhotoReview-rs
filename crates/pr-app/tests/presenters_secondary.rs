@@ -76,7 +76,7 @@ fn vietnamese() -> Localizer {
 fn explorer(status: ExplorerOrderStatus, reason: Option<String>, ordered: &[&str]) -> ExplorerViewSnapshot {
     ExplorerViewSnapshot {
         folder: "C:\\p".to_string(),
-        ordered_paths: ordered.iter().map(|s| s.to_string()).collect(),
+        ordered_paths: ordered.iter().map(std::string::ToString::to_string).collect(),
         sort_columns: Vec::new(),
         group_state: ExplorerGroupState::Active,
         status,

@@ -342,7 +342,7 @@ fn counting_file_system_forwards_every_method_to_the_inner_file_system() {
         fs.open_append(&a, true).unwrap();
     });
     check("write_all_text_atomic", &|| {
-        fs.write_all_text_atomic(&a, "x", true).unwrap()
+        fs.write_all_text_atomic(&a, "x", true).unwrap();
     });
     check("read_all_text", &|| {
         fs.read_all_text(&a).unwrap();

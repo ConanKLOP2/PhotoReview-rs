@@ -21,7 +21,7 @@ use pr_platform_win::win32::structs::{Hwnd, Rect};
 static SERIAL: Mutex<()> = Mutex::new(());
 
 fn serial() -> std::sync::MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn r(left: i32, top: i32, right: i32, bottom: i32) -> Rect {

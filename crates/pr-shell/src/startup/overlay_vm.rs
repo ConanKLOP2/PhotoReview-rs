@@ -142,7 +142,7 @@ impl OverlayViewModel for MainWindowOverlayViewModel {
             return;
         }
         if let Some(window) = self.window() {
-            window.update_view_model(|vm| vm.refresh_localized_text());
+            window.update_view_model(pr_app::viewmodels::main::MainViewModel::refresh_localized_text);
         }
     }
 
@@ -180,7 +180,7 @@ impl OverlayViewModel for MainWindowOverlayViewModel {
     /// `window.update_view_model(|vm| vm.pick_and_open_folder())`.
     fn pick_and_open_folder(&self) {
         if let Some(window) = self.window() {
-            window.update_view_model(|vm| vm.pick_and_open_folder());
+            window.update_view_model(pr_app::viewmodels::main::MainViewModel::pick_and_open_folder);
             self.apply_deferred();
         }
     }
@@ -188,7 +188,7 @@ impl OverlayViewModel for MainWindowOverlayViewModel {
     /// `window.update_view_model(|vm| vm.show_settings())`: modal; the view model applies the new settings itself.
     fn show_settings(&self) {
         if let Some(window) = self.window() {
-            window.update_view_model(|vm| vm.show_settings());
+            window.update_view_model(pr_app::viewmodels::main::MainViewModel::show_settings);
             self.apply_deferred();
         }
     }
@@ -196,35 +196,44 @@ impl OverlayViewModel for MainWindowOverlayViewModel {
     /// `view_model.borrow().show_skipped_files()` (`&self` on the view model: a SHARED borrow, so the nested loop of the dialog can still paint).
     fn show_skipped_files(&self) {
         if let Some(_window) = self.window() {
-            self.with_shared_view_model("show_skipped_files", |vm| vm.show_skipped_files());
+            self.with_shared_view_model(
+                "show_skipped_files",
+                pr_app::viewmodels::main::MainViewModel::show_skipped_files,
+            );
         }
     }
 
     /// `view_model.borrow().show_recovery()` (shared borrow, as above).
     fn show_recovery(&self) {
         if let Some(_window) = self.window() {
-            self.with_shared_view_model("show_recovery", |vm| vm.show_recovery());
+            self.with_shared_view_model("show_recovery", pr_app::viewmodels::main::MainViewModel::show_recovery);
         }
     }
 
     /// `view_model.borrow().show_diagnostics()` (shared borrow).
     fn show_diagnostics(&self) {
         if let Some(_window) = self.window() {
-            self.with_shared_view_model("show_diagnostics", |vm| vm.show_diagnostics());
+            self.with_shared_view_model(
+                "show_diagnostics",
+                pr_app::viewmodels::main::MainViewModel::show_diagnostics,
+            );
         }
     }
 
     /// `view_model.borrow().show_benchmark()` (shared borrow).
     fn show_benchmark(&self) {
         if let Some(_window) = self.window() {
-            self.with_shared_view_model("show_benchmark", |vm| vm.show_benchmark());
+            self.with_shared_view_model(
+                "show_benchmark",
+                pr_app::viewmodels::main::MainViewModel::show_benchmark,
+            );
         }
     }
 
     /// `window.update_view_model(|vm| vm.clear_cache())`.
     fn clear_cache(&self) {
         if let Some(window) = self.window() {
-            window.update_view_model(|vm| vm.clear_cache());
+            window.update_view_model(pr_app::viewmodels::main::MainViewModel::clear_cache);
             self.apply_deferred();
         }
     }

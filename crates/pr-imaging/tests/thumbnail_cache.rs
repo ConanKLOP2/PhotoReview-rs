@@ -970,7 +970,7 @@ fn thumbnail_cache_embedded_thumbnail_uses_the_injected_codec() {
             main: (64, 64),
             thumbnail: (16, 16),
         }),
-        fs: fs_fake.clone(),
+        fs: fs_fake,
     };
     let log: Arc<dyn Log> = Arc::new(RecordingLog::new());
     let cache = ThumbnailCache::new(services, default_reader_options(root.path(), log)).expect("valid options");
@@ -1335,7 +1335,7 @@ fn disk_hit_notes_the_access_with_the_injected_clock() {
     ));
     let services = ThumbnailCacheServices {
         platform_codec: Arc::new(TagCodec::default()),
-        cache_image_reader: reader.clone(),
+        cache_image_reader: reader,
         embedded_backend: Arc::new(NoThumbnailBackend),
         fs: Arc::new(PhysicalFileSystem),
     };

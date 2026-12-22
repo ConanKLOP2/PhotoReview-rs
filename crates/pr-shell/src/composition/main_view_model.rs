@@ -240,7 +240,7 @@ pub fn create_main_view_model(
     let observer = host.observer;
     let sink = host.sink_factory.create(MainViewModelSinkCallbacks {
         set_current_image: Box::new(move |_, is_file_change, change| {
-            image_bridge.on_set_current_image(change, is_file_change)
+            image_bridge.on_set_current_image(change, is_file_change);
         }),
         set_status_text: Box::new(move |_| status_bridge.on_set_status_text()),
         apply_initial_view_mode: Box::new(move || {
@@ -315,7 +315,7 @@ pub fn create_main_view_model(
         get_settings: Box::new(move || action_settings.current()),
         file_system: Some(fs.clone()),
         remember_folder: Some(Box::new(move |operation, folder| {
-            remember_move_copy_folder(&remember_settings, remember_log.as_ref(), operation, folder)
+            remember_move_copy_folder(&remember_settings, remember_log.as_ref(), operation, folder);
         })),
         worker: Arc::new(MainWorkerPort::new(
             host.runner.clone(),

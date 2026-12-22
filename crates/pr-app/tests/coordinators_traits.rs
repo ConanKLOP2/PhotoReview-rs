@@ -303,7 +303,7 @@ fn file_action_service_executor_forwards_busy_and_recycle_bin_checks() {
     let journal = Arc::new(OperationJournal::new(&paths, fs.clone(), clock.clone()));
     let bin = Arc::new(FakeRecycleBin::new(fs.clone()));
     bin.set_can_recycle(false);
-    let service = Arc::new(FileActionService::new(journal, fs.clone(), clock.clone(), bin.clone()));
+    let service = Arc::new(FileActionService::new(journal, fs, clock, bin.clone()));
     let executor = FileActionServiceExecutor::new(Arc::clone(&service));
 
     assert!(!executor.is_busy());

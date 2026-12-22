@@ -204,7 +204,7 @@ fn move_to_selection_changes_while_picker_open_reports_state_changed_and_keeps_t
     let mut picker = FixedPicker::new(Some(&f.target));
     let calls = Rc::new(Cell::new(0));
     let (a, b) = (f.photo("a.jpg"), f.photo("b.jpg"));
-    let counter = calls.clone();
+    let counter = calls;
     let get_source = move || {
         let n = counter.get();
         counter.set(n + 1);

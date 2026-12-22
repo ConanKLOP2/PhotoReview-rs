@@ -561,7 +561,7 @@ fn dispose_while_timer_holds_drained_batch_still_writes_it() {
     wait_event(&drained, "the timer never drained its batch");
 
     writer.set_after_drain_for_tests(None);
-    let p = proceed.clone();
+    let p = proceed;
     writer.set_before_shutdown_wait_for_tests(Some(Box::new(move || p.complete())));
     writer.dispose();
 
@@ -580,7 +580,7 @@ fn dispose_while_timer_holds_drained_batch_returns_only_after_the_write_landed()
         d.complete();
         w.wait_timeout(Duration::from_secs(10));
     })));
-    let w = dispose_waiting.clone();
+    let w = dispose_waiting;
     writer.set_before_shutdown_wait_for_tests(Some(Box::new(move || w.complete())));
     update(&writer, r"C:\photos", "a");
     f.timer.fire_all();
@@ -932,7 +932,7 @@ fn dispose_when_the_drained_batch_is_written_while_waiting_returns_without_timeo
         d.complete();
         w.wait_timeout(Duration::from_secs(10));
     })));
-    let w = dispose_waiting.clone();
+    let w = dispose_waiting;
     writer.set_before_shutdown_wait_for_tests(Some(Box::new(move || w.complete())));
     update(&writer, r"C:\photos", "a");
     f.timer.fire_all();
@@ -1500,7 +1500,7 @@ fn bounded_flush_one_budget_covers_lock_wait_and_save() {
     let (entered2, release2) = (Event::new(), Event::new());
     f.fs.set_hook(Some(blocking_hook(&entered2, &release2)));
     update(&writer, r"C:\photos", "two");
-    let first_release = release.clone();
+    let first_release = release;
     let releaser = thread::spawn(move || {
         thread::sleep(Duration::from_millis(1400));
         first_release.complete();

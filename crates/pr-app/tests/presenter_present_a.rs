@@ -389,7 +389,7 @@ fn present_stat_io_error_keeps_photo_in_catalog_and_reports_error() {
 
     present(&mut f, 0);
 
-    assert_eq!(&*f.catalog.paths(), &[flaky.clone(), other][..]);
+    assert_eq!(&*f.catalog.paths(), &[flaky, other][..]);
     assert_eq!(f.catalog.current_index(), 0);
     let last = statuses(&f).last().cloned().unwrap_or_default();
     assert!(last.contains("share hiccup"), "{last}");
@@ -460,7 +460,7 @@ fn present_stat_mismatch_refreshes_the_catalog_entry_before_the_key_is_built() {
     let mut f = PresenterFixture::new(Arc::clone(&decoder) as _, &["edited.png"]);
     let path = f.path("edited.png");
     let stale = scanned_entry(&path);
-    f.catalog.reset(vec![stale.clone()], RawPairMode::Separate, None);
+    f.catalog.reset(vec![stale], RawPairMode::Separate, None);
     std::fs::write(&path, [1u8; 9]).unwrap_or_else(|error| panic!("write: {error}"));
     set_mtime(&path, scan_time() + Duration::from_secs(3600));
     let new_stat = real_stat(&path);
@@ -743,7 +743,7 @@ fn present_returns_while_the_stat_is_held_and_the_stat_never_runs_on_the_calling
     fs.release(&photo);
     f.pump_until_idle();
 
-    assert_eq!(presented_paths(&f), vec![photo.clone()]);
+    assert_eq!(presented_paths(&f), vec![photo]);
     assert!(fs.stats_on_caller_thread().is_empty());
     assert!(
         fs.stats().iter().all(|(_, thread)| *thread != caller),

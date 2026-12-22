@@ -241,7 +241,7 @@ impl RenameEnv {
             UndoService::new(journal, fs_dyn.clone(), bin, Arc::new(EnglishUndoTexts))
                 .with_move_override({
                     let inner = move_override("UndoIO");
-                    let calls = undo_moves.clone();
+                    let calls = undo_moves;
                     let fail_at = undo_fail_at.clone();
                     Arc::new(move |source: &Path, destination: &Path| {
                         let call = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -267,7 +267,7 @@ impl RenameEnv {
             actions,
             ..AppSettings::default()
         });
-        let settings_for_controller = settings.clone();
+        let settings_for_controller = settings;
         let tweaks = Arc::new(Tweaks::default());
         let executor: Arc<dyn pr_app::coordinators::traits::IFileActionExecutor + Send + Sync> = Arc::new(TweakExec {
             inner: FileActionServiceExecutor::new(service),

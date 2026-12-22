@@ -43,7 +43,7 @@ impl StartupDialogsFixture {
         let owner_for_closure = owner;
         let services = ShellServices::build(
             ShellHostServices {
-                dispatcher: dispatcher.clone(),
+                dispatcher,
                 owner_window: Rc::new(move || owner_for_closure),
                 message_loop: Some(message_loop.clone()),
             },

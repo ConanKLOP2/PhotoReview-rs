@@ -138,7 +138,7 @@ fn event_ids_unique_and_informational() {
 fn ms_since_process_start_plausible_under_contention() {
     let mut values = [0.0f64; 64];
     std::thread::scope(|scope| {
-        for slot in values.iter_mut() {
+        for slot in &mut values {
             scope.spawn(move || *slot = ms_since_process_start());
         }
     });

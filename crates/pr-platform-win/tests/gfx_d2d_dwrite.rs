@@ -219,7 +219,7 @@ fn draw_bitmap_1to1(rig: &Rig, target: &ID2D1Bitmap1, bitmap: &ID2D1Bitmap1, wid
                 D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
                 Some(&rect),
                 None,
-            )
+            );
         };
     });
 }
@@ -366,7 +366,7 @@ fn draw_bitmap_scales_from_source_to_destination() {
                 D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
                 Some(&src),
                 None,
-            )
+            );
         };
     });
     let pixels = rig.pixels(&target, 4, 4);

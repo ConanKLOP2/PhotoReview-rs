@@ -1141,7 +1141,7 @@ fn failed_service_provider_query_releases_a_non_null_partial_output() {
     table[2] = release as *const c_void;
     let object = Box::into_raw(Box::new(table.as_ptr()));
     let pointer = std::ptr::NonNull::new(object.cast::<c_void>()).unwrap();
-    views().lock().unwrap().insert(object as usize, data.clone());
+    views().lock().unwrap().insert(object as usize, data);
     let snapshot = read_native_view(pointer, r"C:\photos", None, usize::MAX, &CancelToken::new()).unwrap();
     assert_eq!(snapshot.status, ExplorerOrderStatus::NativeViewUnavailable);
     assert_eq!(views().lock().unwrap()[&(object as usize)].refs, 1);

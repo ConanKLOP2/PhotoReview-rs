@@ -147,12 +147,14 @@ impl<T: ForwardClientTransport> ForwardPipeClient<T> {
             }) => {
                 return Ok(ForwardOutcome::Unknown);
             }
-            Err(ForwardTransportError::WriteFailed {
-                bytes_may_have_reached_server: false,
-            })
-            | Err(ForwardTransportError::Failed)
-            | Err(ForwardTransportError::NoServer)
-            | Err(ForwardTransportError::TimedOut) => return Ok(ForwardOutcome::NoInstance),
+            Err(
+                ForwardTransportError::WriteFailed {
+                    bytes_may_have_reached_server: false,
+                }
+                | ForwardTransportError::Failed
+                | ForwardTransportError::NoServer
+                | ForwardTransportError::TimedOut,
+            ) => return Ok(ForwardOutcome::NoInstance),
         }
         let reply = match self.transport.read_reply(REPLY_LIMIT, deadline, cancel) {
             Ok(reply) => reply,

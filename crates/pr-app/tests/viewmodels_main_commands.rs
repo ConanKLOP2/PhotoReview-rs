@@ -1307,7 +1307,7 @@ fn zoom_mode_change_asks_the_presenter_for_the_new_effective_zoom() {
     let decoder = SizedDecoder::new();
     let gate = decoder.gate("a.jpg");
     let mut env = MainEnv::with_options(EnvOptions {
-        decoder: decoder.clone(),
+        decoder,
         ..EnvOptions::default()
     });
     album(&mut env, "zoom_detail", &["a.jpg"]);

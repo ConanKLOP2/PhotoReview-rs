@@ -153,7 +153,7 @@ impl StartupState {
                                 let previews = previews.clone();
                                 let log = log.clone();
                                 let task = StartupTask::spawn("PhotoReview.EarlyDecodePlan", move || {
-                                    let placement = handle.and_then(|h| h.join());
+                                    let placement = handle.and_then(pr_app::windowing::contracts::PrefetchHandle::join);
                                     early_decode::prepare_early_decode(
                                         placement.as_ref(),
                                         previews,

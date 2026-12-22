@@ -335,7 +335,7 @@ fn reconcile_one(
                         recycled_item_in_bin(journal, &pending.source, pending.size, pending.last_write_utc.value)
                     };
                     match answer {
-                        Ok(Some(true)) | Ok(None) => with_outcome(
+                        Ok(Some(true) | None) => with_outcome(
                             journal,
                             pending,
                             JournalState::Committed,

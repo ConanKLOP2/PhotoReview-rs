@@ -780,7 +780,7 @@ pub(crate) fn parse_thresholds(text: &str) -> Result<Thresholds, CompareError> {
             "absoluteFloorMs" => result.absolute_floor_ms = num_f64(Some(&value)),
             "minimumRepeats" => {
                 result.minimum_repeats = usize::try_from(num_i64(Some(&value), &key)?)
-                    .map_err(|_| CompareError::new("invalid minimumRepeats"))?
+                    .map_err(|_| CompareError::new("invalid minimumRepeats"))?;
             }
             _ => return Err(CompareError::new(format!("unknown threshold: {key}"))),
         }

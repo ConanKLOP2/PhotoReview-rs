@@ -27,7 +27,7 @@ fn settings_source(values: RegistryMap) -> WindowsRecycleBinSettingsSource {
     WindowsRecycleBinSettingsSource::with_adapters(
         move |hive, key, name| Ok(values.get(&(hive, key.to_owned(), name.to_owned())).copied()),
         |_| Some(r"C:\".to_owned()),
-        |_| Some(format!(r"\\?\Volume{}\", VOLUME_GUID)),
+        |_| Some(format!(r"\\?\Volume{VOLUME_GUID}\")),
         |_| Some(DriveType::Fixed),
         |_| Some((100 * GIB) as u64),
     )
@@ -272,7 +272,7 @@ fn injected_volume_adapters_supply_mount_point_guid_drive_type_and_quota() {
         },
         move |mount| {
             name_seen.lock().unwrap().push(mount.to_owned());
-            Some(format!(r"\\?\Volume{}\", VOLUME_GUID))
+            Some(format!(r"\\?\Volume{VOLUME_GUID}\"))
         },
         move |mount| {
             drive_seen.lock().unwrap().push(mount.to_owned());
@@ -605,7 +605,7 @@ fn changed_second_query_blocks_the_capacity_guard_through_the_settings_source() 
             }
         },
         |_| Some(r"C:\".to_owned()),
-        |_| Some(format!(r"\?\Volume{}\", VOLUME_GUID)),
+        |_| Some(format!(r"\?\Volume{VOLUME_GUID}\")),
         |_| Some(DriveType::Fixed),
         |_| Some((100 * GIB) as u64),
     );

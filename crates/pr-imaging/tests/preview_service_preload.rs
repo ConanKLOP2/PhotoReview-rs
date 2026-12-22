@@ -221,7 +221,7 @@ fn preload_target_adapter_is_object_safe_and_shared() {
     let mut fixture = Fixture::new();
     let metrics = Arc::new(ReviewMetrics::new());
     let service = fixture.service(&metrics, "disk-cache-adapter");
-    let target: Arc<dyn PreloadTarget> = service.clone();
+    let target: Arc<dyn PreloadTarget> = service;
     let path = fixture.preload_files[0].clone();
     assert!(
         !target.try_get_cached_preview_for_path(&path),

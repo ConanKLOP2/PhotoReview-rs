@@ -310,7 +310,10 @@ fn settings_snapshot(settings: &AppSettings) -> Value {
         "Actions".to_owned(),
         json!(action_list_json::serialize(&settings.actions)),
     );
-    let mut hidden: Vec<&str> = effective_hidden(settings).into_iter().map(|i| i.name()).collect();
+    let mut hidden: Vec<&str> = effective_hidden(settings)
+        .into_iter()
+        .map(pr_core::settings::context_menu::ContextMenuItemId::name)
+        .collect();
     hidden.sort_unstable();
     m.insert("EffectiveHiddenContextMenuItems".to_owned(), json!(hidden));
     Value::Object(m)

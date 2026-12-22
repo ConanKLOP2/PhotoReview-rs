@@ -917,7 +917,7 @@ fn encode_jpeg_and_decode_are_pinned_by_golden_hash() {
                 assert!(
                     matches!(result, Err(CacheImageError::InvalidData(_))),
                     "{name}: {result:?}"
-                )
+                );
             }
             Some("COMException") => assert!(matches!(result, Err(CacheImageError::Com { .. })), "{name}: {result:?}"),
             Some(other) => panic!("{name}: unexpected golden decodeThrows {other}"),

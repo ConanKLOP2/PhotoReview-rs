@@ -762,7 +762,6 @@ fn sleep_happens_outside_the_lock() {
     time.ticks.fetch_add(TICKS_PER_SECOND, Ordering::SeqCst); // one second passes while the first reader sleeps
     let (done_tx, done_rx) = mpsc::channel();
     let other = {
-        let bandwidth = bandwidth.clone();
         thread::spawn(move || {
             bandwidth.consume(10);
             let _ = done_tx.send(());
@@ -784,7 +783,7 @@ fn limiter_is_shared_between_streams() {
     let bandwidth = limiter(1000, &time);
     let data = pattern(100);
     let mut first = ThrottledReadStream::new(Box::new(Cursor::new(data.clone())), bandwidth.clone());
-    let mut second = ThrottledReadStream::new(Box::new(Cursor::new(data.clone())), bandwidth.clone());
+    let mut second = ThrottledReadStream::new(Box::new(Cursor::new(data)), bandwidth);
     let mut buf = [0u8; 10];
     assert_eq!(first.read(&mut buf).expect("first read"), 10);
     assert_eq!(second.read(&mut buf).expect("second read"), 10);
@@ -940,7 +939,7 @@ fn empty_listing_sleeps_nothing() {
     // NEW: zero entries means zero charges (both enumerate overloads).
     let log = new_log();
     let time = FakeTime::new(log.clone());
-    let fs = SlowLinkFileSystem::with_time_source(Arc::new(RecordingFs::new(log.clone())), ms(250), None, time.clone());
+    let fs = SlowLinkFileSystem::with_time_source(Arc::new(RecordingFs::new(log)), ms(250), None, time.clone());
     let plain = fs
         .enumerate_files_with_stat(Path::new("folder"), &|_: &Path| true, &mut |_: SkippedEntry| {})
         .expect("listing");
@@ -994,7 +993,7 @@ fn delayed_methods_return_inner_values_and_errors_unchanged() {
     // NEW: values and errors pass through; a denied stat is never folded into `Ok(None)`.
     let log = new_log();
     let time = FakeTime::new(log.clone());
-    let fs = SlowLinkFileSystem::with_time_source(Arc::new(RecordingFs::new(log.clone())), ms(5), None, time.clone());
+    let fs = SlowLinkFileSystem::with_time_source(Arc::new(RecordingFs::new(log)), ms(5), None, time);
     assert!(fs.file_exists(Path::new("a.jpg")));
     assert!(fs.directory_exists(Path::new("a.jpg")));
     assert_eq!(fs.get_file_stat(Path::new("a.jpg")).map(|stat| stat.length), Some(7));
@@ -1015,7 +1014,7 @@ fn delayed_methods_return_inner_values_and_errors_unchanged() {
     let denied = SlowLinkFileSystem::with_time_source(
         Arc::new(RecordingFs {
             fail_stat: true,
-            ..RecordingFs::new(denied_log.clone())
+            ..RecordingFs::new(denied_log)
         }),
         ms(5),
         None,
@@ -1036,7 +1035,7 @@ fn delayed_methods_return_inner_values_and_errors_unchanged() {
     let failing = SlowLinkFileSystem::with_time_source(
         Arc::new(RecordingFs {
             fail_resolve: true,
-            ..RecordingFs::new(failing_log.clone())
+            ..RecordingFs::new(failing_log)
         }),
         ms(5),
         None,
@@ -1124,7 +1123,7 @@ fn try_copy_new_with_proof_forwards_the_same_proof() {
     let log = new_log();
     let time = FakeTime::new(log.clone());
     let inner = Arc::new(RecordingFs::new(log.clone()));
-    let fs = SlowLinkFileSystem::with_time_source(inner.clone(), Duration::ZERO, None, time.clone());
+    let fs = SlowLinkFileSystem::with_time_source(inner.clone(), Duration::ZERO, None, time);
     let proof = CopyCreationProof::new();
     assert!(
         fs.try_copy_new_with_proof(Path::new("a.jpg"), Path::new("b.jpg"), &proof)
@@ -1144,7 +1143,7 @@ fn open_read_shared_wraps_only_with_a_limiter() {
     // NEW: no limiter: the inner stream is returned as is (free); with a limiter: 100 bytes at 1000 B/s take 100 ms.
     let log = new_log();
     let time = FakeTime::new(log.clone());
-    let inner = Arc::new(RecordingFs::new(log.clone()));
+    let inner = Arc::new(RecordingFs::new(log));
     let plain = SlowLinkFileSystem::with_time_source(inner.clone(), Duration::ZERO, None, time.clone());
     let mut stream = plain.open_read_shared(Path::new("a.jpg"), 4096).expect("open");
     let mut buf = vec![0u8; 100];

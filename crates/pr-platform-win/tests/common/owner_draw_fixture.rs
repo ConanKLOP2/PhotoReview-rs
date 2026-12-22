@@ -120,5 +120,5 @@ static SERIAL: Mutex<()> = Mutex::new(());
 
 /// Native tests count the GDI objects of the whole process, so they must not overlap: every native test holds this guard.
 pub fn serial() -> MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }

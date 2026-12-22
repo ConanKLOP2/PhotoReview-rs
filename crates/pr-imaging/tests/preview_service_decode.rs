@@ -1126,7 +1126,7 @@ fn source_replaced_during_decode(disk: bool) {
     }
 
     // The failure is not sticky: the next request keys on the new identity and succeeds.
-    let (service2, _) = service_over(&root, decoder.clone());
+    let (service2, _) = service_over(&root, decoder);
     assert!(finish_ok(service2.get_preview_path(&path)).pixel_width() > 0);
     assert!(!service.has_inflight_preview(&service.get_current_cache_key(&path).expect("key")));
 }

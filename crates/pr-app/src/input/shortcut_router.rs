@@ -251,7 +251,7 @@ impl ShortcutRouter {
             (b.previous, ReviewCommand::PREVIOUS),
         ];
         // Zoom in and out and toggle fit keep every chord.
-        for (binding, command) in simple.iter() {
+        for (binding, command) in &simple {
             let exempt = matches!(
                 *command,
                 ReviewCommand::ZOOM_IN | ReviewCommand::ZOOM_OUT | ReviewCommand::TOGGLE_FIT

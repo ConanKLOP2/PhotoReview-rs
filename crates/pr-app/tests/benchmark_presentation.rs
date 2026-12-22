@@ -459,7 +459,7 @@ fn cell_texts_are_ten_cells_in_column_order() {
     let en = english();
     let profile = registry("fast-sequential");
     let mut row = BenchmarkResultRow::new(
-        profile.clone(),
+        profile,
         default_phase("fast-sequential", BenchmarkResultStatus::Pass, None),
         None,
     );

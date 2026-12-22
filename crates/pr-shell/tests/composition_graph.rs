@@ -254,7 +254,7 @@ fn dispose_graph_flushes_the_session_writer_while_another_arc_of_it_is_alive() {
             let mut state = SessionState::new(root.path().to_string_lossy().into_owned());
             state.current_path = Some("a.jpg".to_owned());
             extra.update(&state).unwrap();
-            let count_files = || std::fs::read_dir(&sessions_dir).map_or(0, |entries| entries.count());
+            let count_files = || std::fs::read_dir(&sessions_dir).map_or(0, std::iter::Iterator::count);
             assert_eq!(count_files(), 0, "the write is debounced, nothing on disk yet");
             dispose_graph(graph);
             assert!(

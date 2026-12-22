@@ -344,7 +344,11 @@ fn golden_items() {
     for (row, info) in rows.iter().zip(ITEMS.iter()) {
         assert_eq!(str_of(row, "id"), info.id.name());
         assert_eq!(row["value"].as_i64().unwrap(), info.id as i64);
-        assert_eq!(row["parent"].as_str(), info.parent.map(|p| p.name()));
+        assert_eq!(
+            row["parent"].as_str(),
+            info.parent
+                .map(pr_core::settings::context_menu::ContextMenuItemId::name)
+        );
         assert_eq!(row["group"].as_i64().unwrap(), i64::from(info.group));
         assert_eq!(bool_of(row, "locked"), info.locked);
         assert_eq!(bool_of(row, "needs_photo"), info.needs_photo);

@@ -448,7 +448,7 @@ fn keyboard_zoom_never_presents_a_frame_at_the_new_size_with_the_old_scroll_offs
                     viewport.image_actual_width(),
                     viewport.horizontal_offset(),
                     viewport.vertical_offset(),
-                ))
+                ));
             });
         }))
     });
@@ -519,7 +519,11 @@ fn keep_zoom_across_images(keep: bool) {
         let _ = b.window.view_model().borrow().viewer().borrow_mut().set_zoom(2.0);
     });
     assert!(!run(&ui, is_fit));
-    run(&ui, || built().window.update_view_model(|vm| vm.next()));
+    run(&ui, || {
+        built()
+            .window
+            .update_view_model(pr_app::viewmodels::main::MainViewModel::next);
+    });
     wait(&ui, "the second image shows", |_| index() == 1);
     if keep {
         wait(&ui, "the zoom is kept", |b| {
@@ -735,7 +739,11 @@ fn navigation_stops_a_kinetic_glide() {
             key(KeyId::RIGHT, i > 0); // the impulses add up: a long glide
         }
     });
-    run(&ui, || built().window.update_view_model(|vm| vm.next()));
+    run(&ui, || {
+        built()
+            .window
+            .update_view_model(pr_app::viewmodels::main::MainViewModel::next);
+    });
     wait(&ui, "the second image shows", |_| index() == 1);
     // The glide stops when the view is reset for the new image (a zoom-mode change): wait until then.
     wait(&ui, "the next image is back at Fit", |_| zoom_percent() != 100);
@@ -770,7 +778,11 @@ fn zoom_to_100_percent_through_a_real_key_loads_the_original_and_shows_it() {
             .is_showing_original()
     });
     // Navigation drops the held original.
-    run(&ui, || built().window.update_view_model(|vm| vm.next()));
+    run(&ui, || {
+        built()
+            .window
+            .update_view_model(pr_app::viewmodels::main::MainViewModel::next);
+    });
     wait(&ui, "the second image shows without the first one's original", |b| {
         index() == 1
             && !b

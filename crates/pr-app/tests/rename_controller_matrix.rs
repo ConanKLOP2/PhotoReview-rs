@@ -203,7 +203,7 @@ impl RenameEnv {
             actions,
             ..AppSettings::default()
         });
-        let settings_for_controller = settings.clone();
+        let settings_for_controller = settings;
         let executor: Arc<dyn pr_app::coordinators::traits::IFileActionExecutor + Send + Sync> =
             executor_override.unwrap_or_else(|| Arc::new(FileActionServiceExecutor::new(service.clone())));
         let log = Arc::new(RecordingLog::default());
@@ -514,7 +514,7 @@ fn rename_async_target_taken_by_another_file_fails_keeps_everything_and_dismisse
     let paths = env.load(&["a.jpg", "b.jpg", "c.jpg"], 1);
     let result = env.rename_to_end(&paths[1], "c");
     assert_eq!(result.status, FileRenameStatus::Failed);
-    let error = result.error.clone().expect("the failure text");
+    let error = result.error.expect("the failure text");
     assert_eq!(env.catalog.paths().as_ref(), paths.as_slice());
     assert_eq!(env.catalog.current_index(), 1);
     assert!(env.exists(&paths[1]) && env.exists(&paths[2]));

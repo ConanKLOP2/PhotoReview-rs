@@ -158,7 +158,7 @@ fn a_recreate_outside_present_also_clears_the_cache() {
         );
 
         b.window
-            .with_surface(|surface| surface.recreate_device())
+            .with_surface(pr_platform_win::render::surface::D2dRenderSurface::recreate_device)
             .expect("a surface that is not being drawn")
             .expect("recreate");
 

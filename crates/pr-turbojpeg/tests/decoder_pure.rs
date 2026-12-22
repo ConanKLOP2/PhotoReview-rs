@@ -1529,7 +1529,7 @@ fn huge_claimed_size_is_admission_refusal_not_overflow_and_allocates_nothing() {
             height: 65_535,
             ..FakeDecompressor::default()
         }),
-        mem.clone(),
+        mem,
     );
     let error = decode_error(
         &decoder,
@@ -2076,10 +2076,7 @@ mod repair {
         let _lock = OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
         let log = Arc::new(Log::default());
         let decoder = probe_decoder(&log, 8, 8, false);
-        let error = decoder
-            .decode(&DecodeRequest::new(path.clone(), 0))
-            .err()
-            .expect("locked");
+        let error = decoder.decode(&DecodeRequest::new(path, 0)).err().expect("locked");
         assert!(matches!(error.kind(), DecodeError::Io(_)), "{error:?}");
     }
 }

@@ -42,6 +42,6 @@ fn path_id_matches_independent_sha256_across_padding_boundaries() {
     ];
     for (n, expected) in cases {
         let path = format!("C:{}{}", char::from(92), "a".repeat(*n));
-        assert_eq!(path_id(&path), *expected, "path of {} chars after the drive root", n);
+        assert_eq!(path_id(&path), *expected, "path of {n} chars after the drive root");
     }
 }

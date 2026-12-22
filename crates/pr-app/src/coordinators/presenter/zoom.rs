@@ -82,7 +82,10 @@ impl ImagePresenter {
                 && !held.embedded_preview_size().is_some_and(|(width, _)| width > 0)
         });
         if showing_original {
-            self.info_while_original_shown = self.current_photo_info.clone().filter(|info| info.has_raw_preview());
+            self.info_while_original_shown = self
+                .current_photo_info
+                .clone()
+                .filter(super::photo_info::PhotoInfo::has_raw_preview);
             if let Some(saved) = &self.info_while_original_shown {
                 self.current_photo_info = Some(saved.without_raw_preview());
                 self.changes |= PresenterChanges::PHOTO_INFO;

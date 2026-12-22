@@ -662,7 +662,7 @@ fn reconcile_single_file_committed_move_is_not_touched_by_the_guard() {
     journal
         .append(&JournalEntry {
             state: JournalState::Committed,
-            ..single_move.clone()
+            ..single_move
         })
         .expect("append");
     let before = w.journal_bytes();
@@ -1019,7 +1019,7 @@ fn race(type_: FileOperationType) {
     let committed = JournalEntry {
         state: JournalState::Committed,
         timestamp_utc: jdt(at(0)),
-        ..prepared.clone()
+        ..prepared
     };
     let writer_for_hook = Arc::clone(&writer);
     let check = CheckFs::new(w.fs(), &[]).with_first_exists(r"C:\photos\a.jpg", move || {
@@ -1292,7 +1292,7 @@ fn reconcile_retry_becomes_live_during_judgement_not_appended() {
         (Arc::clone(&retry_marker), Arc::clone(&owner), Arc::clone(&registry));
     let retry_entry = JournalEntry {
         timestamp_utc: jdt(at(-60)),
-        ..prepared.clone()
+        ..prepared
     };
     let check = CheckFs::new(w.fs(), &[]).with_first_exists(r"C:\photos\a.jpg", move || {
         *marker_slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(registry_for_hook.begin("op1"));

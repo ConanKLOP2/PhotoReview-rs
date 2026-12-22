@@ -990,10 +990,10 @@ fn tiled_image_forced_small_tiles_matches_single_texture() {
 
         let dest = rect(0.0, 0.0, f64::from(width), f64::from(height));
         let expected = render(&mut rig.surface, |dc| {
-            dc.draw_image(&*single, dest, None, interpolation, 1.0)
+            dc.draw_image(&*single, dest, None, interpolation, 1.0);
         });
         let actual = render(&mut rig.surface, |dc| {
-            dc.draw_image(&*tiles, dest, None, interpolation, 1.0)
+            dc.draw_image(&*tiles, dest, None, interpolation, 1.0);
         });
 
         let value = psnr(&expected, &actual);

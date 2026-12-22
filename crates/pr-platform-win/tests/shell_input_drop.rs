@@ -424,7 +424,7 @@ fn parse_drop_files_table() {
         parse_drop_files(&raw_block(5000, 1, &utf16("a\0\0"))[..30]).is_empty(),
         "offset past the end"
     );
-    let mut huge = wide_two.clone();
+    let mut huge = wide_two;
     huge[..4].copy_from_slice(&u32::MAX.to_le_bytes());
     assert!(parse_drop_files(&huge).is_empty(), "offset u32::MAX");
     // A non-default pFiles offset (24): the list starts after 4 bytes of padding.

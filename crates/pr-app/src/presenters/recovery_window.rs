@@ -281,7 +281,7 @@ impl RecoveryCheckRun {
         }
         post(RecoveryCheckMessage {
             event: RecoveryCheckEvent::Finished,
-            token: self.token.clone(),
+            token: self.token,
         });
     }
 }

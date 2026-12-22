@@ -598,7 +598,7 @@ impl DecodeThreadSpawner for SharedSpawner {
         if tracker.refuse == Some((kind, nth)) {
             return Err(std::io::Error::other("scripted spawn failure"));
         }
-        let finisher = tracker.clone();
+        let finisher = tracker;
         StdThreadSpawner.spawn(
             kind,
             Box::new(move || {

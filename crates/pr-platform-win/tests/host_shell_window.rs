@@ -231,7 +231,7 @@ fn posted_wm_close_like_the_close_button_raises_closing_then_closed() {
             let w = create_window(default_options());
             let closing_log = Arc::clone(&events);
             w.subscribe_closing(Box::new(move |_| {
-                closing_log.lock().unwrap().push("closing".to_owned())
+                closing_log.lock().unwrap().push("closing".to_owned());
             }));
             w.subscribe(
                 ShellWindowEvent::Closed,

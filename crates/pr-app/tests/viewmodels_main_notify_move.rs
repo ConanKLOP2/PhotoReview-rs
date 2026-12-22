@@ -210,7 +210,7 @@ fn opening_another_folder_clears_the_skipped_files_warning_of_the_previous_one()
     let mut env = MainEnv::new();
     album(&mut env, "skipped_first", &["1.png"]);
     let entry = skipped(&env.photos.join("x.jpg"));
-    let shown = entry.clone();
+    let shown = entry;
     env.vm
         .replay_sink_calls_for_tests(|sink| sink.on_files_skipped("folder", std::slice::from_ref(&shown)));
     assert!(env.vm.has_skipped_entries());
@@ -1791,7 +1791,7 @@ mod exif_line {
         });
         assert!(!env.vm.is_exif_line_visible(), "no text");
         update_settings(&env.store, |settings| {
-            settings.exif_info_fields = ExifInfoFields::CAMERA
+            settings.exif_info_fields = ExifInfoFields::CAMERA;
         });
         assert!(env.vm.is_exif_line_visible());
     }

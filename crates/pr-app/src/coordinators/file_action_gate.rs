@@ -127,7 +127,7 @@ impl GateInner {
 
     fn release(self: &Arc<Self>, kind: TurnKind) {
         let (next, waiters) = {
-            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let next = match kind {
                 TurnKind::Exclusive => {
                     state.held = false;
@@ -192,14 +192,22 @@ impl FileActionGate {
 
     /// C# `IsHeld`: an exclusive holder exists, or a queued action is pending or running. Never blocks behind user work.
     pub fn is_held(&self) -> bool {
-        let state = self.inner.state.lock().unwrap_or_else(|error| error.into_inner());
+        let state = self
+            .inner
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.held || state.queue_length != 0
     }
 
     /// C# `TryEnter()`: takes the gate exclusively. `false` when it is held by either mechanism (exclusive holder, or any
     /// queued action pending or running). Exactly one of N simultaneous callers wins.
     pub fn try_enter(&self) -> bool {
-        let mut state = self.inner.state.lock().unwrap_or_else(|error| error.into_inner());
+        let mut state = self
+            .inner
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.held || state.queue_length != 0 {
             false
         } else {
@@ -212,7 +220,11 @@ impl FileActionGate {
     /// gate is now completely free (no exclusive holder, empty queue), posts every `when_released` waiter through the scheduler.
     pub fn exit(&self) {
         let waiters = {
-            let mut state = self.inner.state.lock().unwrap_or_else(|error| error.into_inner());
+            let mut state = self
+                .inner
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.held = false;
             if state.queue_length == 0 {
                 std::mem::take(&mut state.released_waiters)
@@ -231,7 +243,11 @@ impl FileActionGate {
     /// loop re-checks `is_held` in the waiter.
     pub fn when_released(&self, waiter: UiAction) -> bool {
         {
-            let mut state = self.inner.state.lock().unwrap_or_else(|error| error.into_inner());
+            let mut state = self
+                .inner
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.held || state.queue_length != 0 {
                 state.released_waiters.push(waiter);
                 return false;
@@ -274,7 +290,11 @@ impl FileActionGate {
         F: FnOnce(GateTurn) + Send + 'static,
     {
         {
-            let mut state = self.inner.state.lock().unwrap_or_else(|error| error.into_inner());
+            let mut state = self
+                .inner
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.held {
                 return QueuedOutcome::Rejected;
             }

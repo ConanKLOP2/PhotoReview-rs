@@ -80,55 +80,55 @@ impl SettingsPageHost for EditorHost {
         self.inner.control_text(id)
     }
     fn set_control_text(&self, id: i32, text: &str) {
-        self.inner.set_control_text(id, text)
+        self.inner.set_control_text(id, text);
     }
     fn is_control_checked(&self, id: i32) -> bool {
         self.inner.is_control_checked(id)
     }
     fn set_control_checked(&self, id: i32, value: bool) {
-        self.inner.set_control_checked(id, value)
+        self.inner.set_control_checked(id, value);
     }
     fn combo_selected_index(&self, id: i32) -> i32 {
         self.inner.combo_selected_index(id)
     }
     fn set_combo_selected_index(&self, id: i32, index: i32) {
-        self.inner.set_combo_selected_index(id, index)
+        self.inner.set_combo_selected_index(id, index);
     }
     fn set_combo_items(&self, id: i32, items: &[String], selected: i32) {
-        self.inner.set_combo_items(id, items, selected)
+        self.inner.set_combo_items(id, items, selected);
     }
     fn slider_value(&self, id: i32) -> i32 {
         SettingsPageHost::slider_value(&*self.inner, id)
     }
     fn set_slider_value(&self, id: i32, value: i32) {
-        self.inner.set_slider_value(id, value)
+        self.inner.set_slider_value(id, value);
     }
     fn set_slider_range(&self, id: i32, min: i32, max: i32) {
-        self.inner.set_slider_range(id, min, max)
+        self.inner.set_slider_range(id, min, max);
     }
     fn set_control_tooltip(&self, id: i32, text: TextFn) {
-        self.inner.set_control_tooltip(id, text)
+        self.inner.set_control_tooltip(id, text);
     }
     fn current_shortcut_texts(&self) -> BTreeMap<String, String> {
         BTreeMap::new()
     }
     fn set_control_enabled(&self, id: i32, enabled: bool) {
-        self.inner.set_control_enabled(id, enabled)
+        self.inner.set_control_enabled(id, enabled);
     }
     fn is_control_enabled(&self, id: i32) -> bool {
         self.inner.is_control_enabled(id)
     }
     fn set_control_visible(&self, id: i32, visible: bool) {
-        self.inner.set_control_visible(id, visible)
+        self.inner.set_control_visible(id, visible);
     }
     fn focus_control(&self, id: i32) {
-        self.inner.focus_control(id)
+        self.inner.focus_control(id);
     }
     fn relayout_active_page(&self) {
-        self.inner.relayout_active_page()
+        self.inner.relayout_active_page();
     }
     fn warn(&self, title: &str, message: &str) {
-        self.inner.warn(title, message)
+        self.inner.warn(title, message);
     }
     fn ui_post(&self) -> Arc<dyn SettingsUiPost> {
         self.inner.ui_post()

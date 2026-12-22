@@ -507,11 +507,11 @@ fn details_checked_group() {
     let dest1 = RecoveryPathCheck::new(r"D:\b\1.jpg", RecoveryPathStatus::Missing, None, None, true);
     let checks = vec![
         RecoveryGroupMemberCheck {
-            member: m1.clone(),
+            member: m1,
             check: check_with(&e, RecoveryVerdict::CanRetry, Some(dest1), None),
         },
         RecoveryGroupMemberCheck {
-            member: m2.clone(),
+            member: m2,
             check: check(&e, RecoveryVerdict::AlreadyDone),
         },
     ];

@@ -453,7 +453,7 @@ fn overlay_row() -> SettingsFieldBinding {
 }
 fn load_transition(s: &AppSettings, f: &mut SettingsFormState) {
     f.image_transition_index = (s.image_transition == ImageTransition::Fade) as i32;
-    f.image_transition_ms_text = s.image_transition_ms.to_string()
+    f.image_transition_ms_text = s.image_transition_ms.to_string();
 }
 fn apply_transition(f: &SettingsFormState, s: &mut AppSettings, c: &FieldContext<'_>) -> Option<SettingsFieldError> {
     s.image_transition = if f.image_transition_index == 1 {
@@ -475,7 +475,7 @@ fn apply_transition(f: &SettingsFormState, s: &mut AppSettings, c: &FieldContext
 }
 fn load_touchpad(s: &AppSettings, f: &mut SettingsFormState) {
     f.touchpad_swipe_enabled = s.touchpad_swipe_enabled;
-    f.touchpad_swipe_distance_text = s.touchpad_swipe_distance_per_image.to_string()
+    f.touchpad_swipe_distance_text = s.touchpad_swipe_distance_per_image.to_string();
 }
 fn apply_touchpad(f: &SettingsFormState, s: &mut AppSettings, c: &FieldContext<'_>) -> Option<SettingsFieldError> {
     s.touchpad_swipe_enabled = f.touchpad_swipe_enabled;
@@ -493,7 +493,7 @@ fn apply_touchpad(f: &SettingsFormState, s: &mut AppSettings, c: &FieldContext<'
 }
 fn load_preload(s: &AppSettings, f: &mut SettingsFormState) {
     f.preload_forward_text = s.preload_forward_count.to_string();
-    f.preload_backward_text = s.preload_backward_count.to_string()
+    f.preload_backward_text = s.preload_backward_count.to_string();
 }
 fn apply_preload(f: &SettingsFormState, s: &mut AppSettings, c: &FieldContext<'_>) -> Option<SettingsFieldError> {
     let Some(a) = try_int(&f.preload_forward_text, 1, 500) else {
@@ -522,7 +522,7 @@ fn load_overlay(s: &AppSettings, f: &mut SettingsFormState) {
     f.info_overlay_auto_hide = s.info_overlay_auto_hide;
     f.info_overlay_auto_hide_delay_text = s.info_overlay_auto_hide_delay_ms.to_string();
     f.toolbar_opacity_value = s.toolbar_opacity_percent.clamp(20, 100) as f64;
-    f.info_overlay_font_size_text = dotnet_load_double_text(s.info_overlay_font_size)
+    f.info_overlay_font_size_text = dotnet_load_double_text(s.info_overlay_font_size);
 }
 fn apply_overlay(f: &SettingsFormState, s: &mut AppSettings, c: &FieldContext<'_>) -> Option<SettingsFieldError> {
     let Some(td) = try_int(&f.toolbar_auto_hide_delay_text, 0, 10000) else {
@@ -559,14 +559,14 @@ fn apply_overlay(f: &SettingsFormState, s: &mut AppSettings, c: &FieldContext<'_
     None
 }
 fn load_shortcuts_row(s: &AppSettings, f: &mut SettingsFormState) {
-    load_shortcuts(&s.shortcuts, f)
+    load_shortcuts(&s.shortcuts, f);
 }
 fn apply_shortcuts(f: &SettingsFormState, s: &mut AppSettings, _: &FieldContext<'_>) -> Option<SettingsFieldError> {
     s.shortcuts = canonicalize_shortcuts(&read_shortcuts(f), &s.shortcuts);
     None
 }
 fn load_actions(s: &AppSettings, f: &mut SettingsFormState) {
-    f.actions_json = serialize_actions(&s.actions)
+    f.actions_json = serialize_actions(&s.actions);
 }
 fn json_quote(s: &str) -> String {
     let mut out = String::from("\"");
@@ -591,7 +591,7 @@ fn serialize_actions(actions: &[pr_core::settings::shortcuts::ReviewAction]) -> 
     let mut out = String::from("[");
     for (i, a) in actions.iter().enumerate() {
         if i > 0 {
-            out.push(',')
+            out.push(',');
         }
         out.push_str("\r\n  {\r\n");
         out.push_str(&format!("    \"Name\": {},\r\n    \"Shortcut\": {},\r\n    \"Operation\": {},\r\n    \"Destination\": {},\r\n    \"Confirm\": {}\r\n  }}",json_quote(&a.name),json_quote(&a.shortcut),json_quote(match a.operation{FileOperationType::Move=>"Move",FileOperationType::Copy=>"Copy",FileOperationType::Recycle=>"Recycle"}),json_quote(&a.destination),a.confirm));
@@ -612,28 +612,28 @@ fn apply_actions(f: &SettingsFormState, s: &mut AppSettings, c: &FieldContext<'_
                     match k.as_deref()? {
                         "Name" => {
                             if let J::String(Some(x)) = v {
-                                a.name = x
+                                a.name = x;
                             } else {
                                 return None;
                             }
                         }
                         "Shortcut" => {
                             if let J::String(Some(x)) = v {
-                                a.shortcut = x
+                                a.shortcut = x;
                             } else {
                                 return None;
                             }
                         }
                         "Destination" => {
                             if let J::String(Some(x)) = v {
-                                a.destination = x
+                                a.destination = x;
                             } else {
                                 return None;
                             }
                         }
                         "Confirm" => {
                             if let J::Bool(x) = v {
-                                a.confirm = x
+                                a.confirm = x;
                             } else {
                                 return None;
                             }
@@ -659,7 +659,7 @@ fn apply_actions(f: &SettingsFormState, s: &mut AppSettings, c: &FieldContext<'_
                         _ => {}
                     }
                 }
-                out.push(a)
+                out.push(a);
             }
             Some(out)
         }
@@ -698,28 +698,28 @@ fn apply_actions(f: &SettingsFormState, s: &mut AppSettings, c: &FieldContext<'_
 }
 
 fn load_view_mode(s: &AppSettings, f: &mut SettingsFormState) {
-    f.view_mode_index = view_mode_to_index(s.initial_view_mode)
+    f.view_mode_index = view_mode_to_index(s.initial_view_mode);
 }
 fn apply_view_mode(f: &SettingsFormState, s: &mut AppSettings, _: &FieldContext<'_>) -> Option<SettingsFieldError> {
     s.initial_view_mode = index_to_view_mode(f.view_mode_index);
     None
 }
 fn load_anchor(s: &AppSettings, f: &mut SettingsFormState) {
-    f.fit_width_anchor_index = anchor_to_index(s.fit_width_anchor)
+    f.fit_width_anchor_index = anchor_to_index(s.fit_width_anchor);
 }
 fn apply_anchor(f: &SettingsFormState, s: &mut AppSettings, _: &FieldContext<'_>) -> Option<SettingsFieldError> {
     s.fit_width_anchor = index_to_anchor(f.fit_width_anchor_index, FitWidthAnchor::Centre);
     None
 }
 fn load_anchor2(s: &AppSettings, f: &mut SettingsFormState) {
-    f.fit_width_anchor2_index = s.fit_width_anchor2.map(anchor_to_index).unwrap_or(2)
+    f.fit_width_anchor2_index = s.fit_width_anchor2.map(anchor_to_index).unwrap_or(2);
 }
 fn apply_anchor2(f: &SettingsFormState, s: &mut AppSettings, _: &FieldContext<'_>) -> Option<SettingsFieldError> {
     s.fit_width_anchor2 = Some(index_to_anchor(f.fit_width_anchor2_index, FitWidthAnchor::BottomThird));
     None
 }
 fn load_middle(s: &AppSettings, f: &mut SettingsFormState) {
-    f.middle_click_action_index = s.middle_click_action.map(|v| v as i32).unwrap_or(2)
+    f.middle_click_action_index = s.middle_click_action.map(|v| v as i32).unwrap_or(2);
 }
 fn apply_middle(f: &SettingsFormState, s: &mut AppSettings, _: &FieldContext<'_>) -> Option<SettingsFieldError> {
     s.middle_click_action = Some(match f.middle_click_action_index {
@@ -734,7 +734,7 @@ fn apply_middle(f: &SettingsFormState, s: &mut AppSettings, _: &FieldContext<'_>
     None
 }
 fn load_sort(s: &AppSettings, f: &mut SettingsFormState) {
-    f.sort_mode_tag = s.image_sort_mode.map(|v| v.name().to_owned())
+    f.sort_mode_tag = s.image_sort_mode.map(|v| v.name().to_owned());
 }
 fn apply_sort(f: &SettingsFormState, s: &mut AppSettings, _: &FieldContext<'_>) -> Option<SettingsFieldError> {
     s.image_sort_mode = Some(match f.sort_mode_tag.as_deref().map(str::trim) {
@@ -800,7 +800,7 @@ fn apply_loading(f: &SettingsFormState, s: &mut AppSettings, _: &FieldContext<'_
     None
 }
 fn load_instance(s: &AppSettings, f: &mut SettingsFormState) {
-    f.instance_mode_index = (s.instance_mode == InstanceMode::PerFolder) as i32
+    f.instance_mode_index = (s.instance_mode == InstanceMode::PerFolder) as i32;
 }
 fn apply_instance(f: &SettingsFormState, s: &mut AppSettings, _: &FieldContext<'_>) -> Option<SettingsFieldError> {
     s.instance_mode = if f.instance_mode_index == 1 {
@@ -839,7 +839,7 @@ simple_row!(load_reuse_folder, apply_reuse_folder, move_copy_reuse_last_folder);
 simple_row!(load_show_exif, apply_show_exif, show_exif_info);
 simple_row!(load_zoom_indicator, apply_zoom_indicator, show_zoom_indicator);
 fn load_raw_decode(s: &AppSettings, f: &mut SettingsFormState) {
-    f.raw_full_decode_index = (s.raw_full_decode == RawFullDecode::OnZoom) as i32
+    f.raw_full_decode_index = (s.raw_full_decode == RawFullDecode::OnZoom) as i32;
 }
 fn apply_raw_decode(f: &SettingsFormState, s: &mut AppSettings, _: &FieldContext<'_>) -> Option<SettingsFieldError> {
     s.raw_full_decode = if f.raw_full_decode_index == 1 {
@@ -850,7 +850,7 @@ fn apply_raw_decode(f: &SettingsFormState, s: &mut AppSettings, _: &FieldContext
     None
 }
 fn load_raw_pair(s: &AppSettings, f: &mut SettingsFormState) {
-    f.raw_pair_mode_index = s.raw_pair_mode as i32
+    f.raw_pair_mode_index = s.raw_pair_mode as i32;
 }
 fn apply_raw_pair(f: &SettingsFormState, s: &mut AppSettings, _: &FieldContext<'_>) -> Option<SettingsFieldError> {
     s.raw_pair_mode = match f.raw_pair_mode_index {
@@ -861,7 +861,7 @@ fn apply_raw_pair(f: &SettingsFormState, s: &mut AppSettings, _: &FieldContext<'
     None
 }
 fn load_delete(s: &AppSettings, f: &mut SettingsFormState) {
-    f.allow_permanent_delete = s.allow_permanent_delete_without_recycle_bin
+    f.allow_permanent_delete = s.allow_permanent_delete_without_recycle_bin;
 }
 fn apply_delete(f: &SettingsFormState, s: &mut AppSettings, _: &FieldContext<'_>) -> Option<SettingsFieldError> {
     s.allow_permanent_delete_without_recycle_bin = f.allow_permanent_delete;
@@ -884,7 +884,7 @@ fn apply_editor(f: &SettingsFormState, s: &mut AppSettings, _: &FieldContext<'_>
     None
 }
 fn load_journal(s: &AppSettings, f: &mut SettingsFormState) {
-    f.journal_safe = s.journal_durability == JournalDurability::PowerLossSafe
+    f.journal_safe = s.journal_durability == JournalDurability::PowerLossSafe;
 }
 fn apply_journal(f: &SettingsFormState, s: &mut AppSettings, _: &FieldContext<'_>) -> Option<SettingsFieldError> {
     s.journal_durability = if f.journal_safe {
@@ -900,7 +900,7 @@ fn apply_ram(f: &SettingsFormState, s: &mut AppSettings, _: &FieldContext<'_>) -
     None
 }
 fn load_wheel(s: &AppSettings, f: &mut SettingsFormState) {
-    f.mouse_wheel_action_index = (s.mouse_wheel_action == MouseWheelAction::Navigate) as i32
+    f.mouse_wheel_action_index = (s.mouse_wheel_action == MouseWheelAction::Navigate) as i32;
 }
 fn apply_wheel(f: &SettingsFormState, s: &mut AppSettings, _: &FieldContext<'_>) -> Option<SettingsFieldError> {
     s.mouse_wheel_action = if f.mouse_wheel_action_index == 1 {
@@ -911,7 +911,7 @@ fn apply_wheel(f: &SettingsFormState, s: &mut AppSettings, _: &FieldContext<'_>)
     None
 }
 fn load_glide(s: &AppSettings, f: &mut SettingsFormState) {
-    f.kinetic_glide_smoothing_index = (s.kinetic_glide_smoothing == Some(KineticGlideSmoothing::Predict)) as i32
+    f.kinetic_glide_smoothing_index = (s.kinetic_glide_smoothing == Some(KineticGlideSmoothing::Predict)) as i32;
 }
 fn apply_glide(f: &SettingsFormState, s: &mut AppSettings, _: &FieldContext<'_>) -> Option<SettingsFieldError> {
     s.kinetic_glide_smoothing = Some(if f.kinetic_glide_smoothing_index == 1 {
@@ -930,7 +930,7 @@ fn apply_context(f: &SettingsFormState, s: &mut AppSettings, _: &FieldContext<'_
     None
 }
 fn load_keyboard_anchor(s: &AppSettings, f: &mut SettingsFormState) {
-    f.keyboard_zoom_anchor_index = (s.keyboard_zoom_anchor == Some(KeyboardZoomAnchor::ViewportCentre)) as i32
+    f.keyboard_zoom_anchor_index = (s.keyboard_zoom_anchor == Some(KeyboardZoomAnchor::ViewportCentre)) as i32;
 }
 fn apply_keyboard_anchor(
     f: &SettingsFormState,

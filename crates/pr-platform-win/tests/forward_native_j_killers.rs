@@ -75,7 +75,7 @@ impl Log for EventLog {
     fn error(&self, message: &str, error: Option<&(dyn std::error::Error + 'static)>) {
         self.push(format!(
             "{message} {}",
-            error.map_or_else(String::new, |e| e.to_string())
+            error.map_or_else(String::new, std::string::ToString::to_string)
         ));
     }
 }

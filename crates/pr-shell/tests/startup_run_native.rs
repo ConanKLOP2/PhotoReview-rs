@@ -192,7 +192,7 @@ fn startup_core_dispatcher_exception_is_logged_as_crash_report_and_marked_handle
             run.on_ui(|p| {
                 p.main_window
                     .window()
-                    .insert_message_handler_first(std::rc::Rc::new(PanicOnce(std::cell::Cell::new(true))))
+                    .insert_message_handler_first(std::rc::Rc::new(PanicOnce(std::cell::Cell::new(true))));
             })
             .unwrap();
             run.key(0x27).unwrap();
@@ -729,7 +729,7 @@ fn startup_journal_reconcile_runs_after_the_lock_and_show_and_before_any_queued_
         || {
             let (tx, rx) = std::sync::mpsc::channel();
             let marks = Arc::new(Mutex::new(Vec::new()));
-            let captured = marks.clone();
+            let captured = marks;
             let run = UiSmokeRun::start(SmokeConfig {
                 configure: Some(Box::new(move |o| {
                     let recorded = captured.clone();

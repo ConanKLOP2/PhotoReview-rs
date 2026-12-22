@@ -439,7 +439,7 @@ fn source_prefetch_maps_a_missing_file_to_a_decode_error() {
     );
 
     assert!(
-        matches!(result, Err(DecodeError::FileNotFound { .. }) | Err(DecodeError::Io(_))),
+        matches!(result, Err(DecodeError::FileNotFound { .. } | DecodeError::Io(_))),
         "{result:?}"
     );
     assert!(reader.opened().is_empty());

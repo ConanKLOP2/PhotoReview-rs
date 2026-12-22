@@ -29,7 +29,7 @@ use windows::Win32::UI::Controls::NMHDR;
 static SERIAL: Mutex<()> = Mutex::new(());
 
 fn serial() -> std::sync::MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 const WM_NOTIFY: u32 = 0x004E;

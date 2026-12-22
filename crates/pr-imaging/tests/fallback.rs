@@ -906,7 +906,7 @@ fn fallback_decoder_is_not_cancellable_like_the_csharp_wrapper() {
 #[test]
 fn primary_succeeds_returns_primary_backend() {
     let scripted = always_ok(DecoderBackend::WicDirect, 0);
-    let h = harness(scripted.clone(), DecoderBackend::WicDirect, scripted.clone());
+    let h = harness(scripted.clone(), DecoderBackend::WicDirect, scripted);
 
     let decoded = h.decoder.decode(&request(r"C:\a.jpg")).expect("primary succeeds");
 

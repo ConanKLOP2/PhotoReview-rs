@@ -434,7 +434,7 @@ fn instance_schedule_prune_and_wait_for_prune_complete() {
     let dir = dir_of(&root, "instance-prune");
     let oldest = write_file(&dir, "oldest.png", 100, mins(30));
     let newest = write_file(&dir, "newest.png", 100, mins(10));
-    let store = DiskCacheStore::new(dir.clone(), "*.png", 150, None, None).expect("store");
+    let store = DiskCacheStore::new(dir, "*.png", 150, None, None).expect("store");
 
     store.schedule_prune();
     let finished = store.wait_for_prune(WAIT);
@@ -501,7 +501,7 @@ fn instance_clear_directory_removes_files() {
     let dir = dir_of(&root, "instance-clear");
     let a = write_file(&dir, "a.png", 10, Duration::ZERO);
     let b = write_file(&dir, "b.png", 10, Duration::ZERO);
-    let store = DiskCacheStore::new(dir.clone(), "*.png", 1_000, None, None).expect("store");
+    let store = DiskCacheStore::new(dir, "*.png", 1_000, None, None).expect("store");
 
     let result = store.clear_directory();
 
@@ -536,7 +536,7 @@ fn note_accessed_is_throttled_per_entry() {
     let start = DateTimeUtc::now();
     let clock = clock_at(start);
     let path = write_file(&dir, "a.png", 10, hours(1));
-    let store = DiskCacheStore::new(dir.clone(), "*.png", 1_000, None, as_clock(&clock)).expect("store");
+    let store = DiskCacheStore::new(dir, "*.png", 1_000, None, as_clock(&clock)).expect("store");
 
     store.note_accessed(&path);
     assert!(touched(&path, start), "first hit stamps the clock time");
@@ -653,7 +653,7 @@ fn schedule_prune_during_running_pass_runs_exactly_one_extra_pass() {
         release: Mutex::new(release_rx),
         released: Mutex::new(false),
     });
-    let store = DiskCacheStore::new(dir.clone(), "*.pv4", 10, Some(log.clone() as Arc<dyn Log>), None).expect("store");
+    let store = DiskCacheStore::new(dir, "*.pv4", 10, Some(log as Arc<dyn Log>), None).expect("store");
     let _exclusive = lock_exclusive(&locked);
 
     store.schedule_prune();
@@ -680,7 +680,7 @@ fn note_accessed_uses_injected_clock() {
     let path = write_file(&dir, "a.png", 10, hours(5));
     let t0 = utc("2020-01-02T03:04:05Z");
     let clock = clock_at(t0);
-    let store = DiskCacheStore::new(dir.clone(), "*.png", 1_000, None, as_clock(&clock)).expect("store");
+    let store = DiskCacheStore::new(dir, "*.png", 1_000, None, as_clock(&clock)).expect("store");
 
     store.note_accessed(&path);
 
@@ -697,7 +697,7 @@ fn note_accessed_throttle_boundaries() {
     let t0 = utc("2020-01-02T03:04:05Z");
     let sentinel = utc("2010-06-07T08:09:10Z");
     let clock = clock_at(t0);
-    let store = DiskCacheStore::new(dir.clone(), "*.png", 1_000, None, as_clock(&clock)).expect("store");
+    let store = DiskCacheStore::new(dir, "*.png", 1_000, None, as_clock(&clock)).expect("store");
 
     store.note_accessed(&path);
     assert!(touched(&path, t0));
@@ -813,7 +813,7 @@ fn run_prune_pass_exactly_at_quota_next_pass_skipped() {
     let root = TempRoot::new("DiskCacheMut");
     let dir = dir_of(&root, "at-quota");
     let file = write_file(&dir, "a.png", 100, mins(5));
-    let store = DiskCacheStore::new(dir.clone(), "*.png", 100, None, None).expect("store");
+    let store = DiskCacheStore::new(dir, "*.png", 100, None, None).expect("store");
 
     store.run_prune_pass().expect("pass");
     store.run_prune_pass().expect("pass");
@@ -843,7 +843,7 @@ fn run_prune_pass_forces_a_full_scan_every_256th_pass() {
     let root = TempRoot::new("DiskCacheMut");
     let dir = dir_of(&root, "forced");
     write_file(&dir, "a.png", 10, mins(5));
-    let store = DiskCacheStore::new(dir.clone(), "*.png", 1_000, None, None).expect("store");
+    let store = DiskCacheStore::new(dir, "*.png", 1_000, None, None).expect("store");
     store.run_prune_pass().expect("pass");
     assert_eq!(store.full_scan_count(), 1);
 
@@ -877,7 +877,7 @@ fn run_prune_pass_writes_noted_during_scan_are_added_to_the_tracked_size() {
     let extra = write_file(&extra_dir, "x.png", 50, Duration::ZERO);
     let slot: Arc<OnceLock<Arc<DiskCacheStore>>> = Arc::new(OnceLock::new());
     let hook_slot = Arc::clone(&slot);
-    let extra_for_hook = extra.clone();
+    let extra_for_hook = extra;
     let log = Arc::new(HookLog::new(move |message: &str| {
         if message.starts_with("Delete failed") {
             if let Some(store) = hook_slot.get() {
@@ -885,9 +885,8 @@ fn run_prune_pass_writes_noted_during_scan_are_added_to_the_tracked_size() {
             }
         }
     }));
-    let store = Arc::new(
-        DiskCacheStore::new(dir.clone(), "*.png", 100, Some(log.clone() as Arc<dyn Log>), None).expect("store"),
-    );
+    let store =
+        Arc::new(DiskCacheStore::new(dir, "*.png", 100, Some(log.clone() as Arc<dyn Log>), None).expect("store"));
     slot.set(Arc::clone(&store)).expect("store set once");
 
     {
@@ -909,7 +908,7 @@ fn clear_directory_forgets_tracked_size() {
     let root = TempRoot::new("DiskCacheMut");
     let dir = dir_of(&root, "clear-forget");
     write_file(&dir, "a.png", 100, mins(5));
-    let store = DiskCacheStore::new(dir.clone(), "*.png", 1_000, None, None).expect("store");
+    let store = DiskCacheStore::new(dir, "*.png", 1_000, None, None).expect("store");
     store.run_prune_pass().expect("pass");
     store.run_prune_pass().expect("pass");
     assert_eq!(store.full_scan_count(), 1);
@@ -1056,10 +1055,7 @@ fn delete_stale_temp_files_unlistable_directory_logs_and_returns_zero() {
         .status()
         .expect("icacls deny");
     assert!(deny.success(), "icacls /deny failed");
-    let _restore = DenyListGuard {
-        dir: dir.clone(),
-        sid: sid.clone(),
-    };
+    let _restore = DenyListGuard { dir: dir.clone(), sid };
     let log = KindLog::default();
 
     let removed = delete_stale_temp_files(&dir, DateTimeUtc::now(), 10, Some(&log));
@@ -1129,7 +1125,7 @@ fn schedule_prune_requested_inside_exit_window_is_serviced() {
     let root = TempRoot::new("DiskCachePruneRace");
     let dir = dir_of(&root, "race");
     let late = dir.join("late.pv4");
-    let store = Arc::new(DiskCacheStore::new(dir.clone(), "*.pv4", 10, None, None).expect("store"));
+    let store = Arc::new(DiskCacheStore::new(dir, "*.pv4", 10, None, None).expect("store"));
     let hook_calls = Arc::new(AtomicUsize::new(0));
     let hook_store = Arc::clone(&store);
     let hook_late = late.clone();
@@ -1167,7 +1163,7 @@ fn unexpected_exception_in_prune_pass_does_not_wedge_the_store() {
     let root = TempRoot::new("DiskCacheRobust");
     let dir = dir_of(&root, "wedge");
     let log = Arc::new(KindLog::default());
-    let store = DiskCacheStore::new(dir.clone(), "a\0b", 1, Some(log.clone() as Arc<dyn Log>), None).expect("store");
+    let store = DiskCacheStore::new(dir, "a\0b", 1, Some(log.clone() as Arc<dyn Log>), None).expect("store");
 
     store.schedule_prune();
     let finished = store.wait_for_prune(Duration::from_secs(3));

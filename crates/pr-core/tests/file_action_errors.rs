@@ -338,8 +338,7 @@ fn golden_path_root_matches_every_case() {
         assert_eq!(
             get_path_root(path).as_deref(),
             expected,
-            "get_path_root({:?}) (case {case})",
-            path
+            "get_path_root({path:?}) (case {case})"
         );
     }
 }

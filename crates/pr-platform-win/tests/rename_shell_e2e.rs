@@ -318,7 +318,7 @@ fn f2_and_the_menu_item_rename_the_real_file_the_view_follows_undo_restores_inva
     });
     let renamed_path = renamed.to_string_lossy().into_owned();
     {
-        let (a, b, renamed) = (a.clone(), b.clone(), renamed.clone());
+        let (a, b, renamed) = (a.clone(), b, renamed.clone());
         let expected = renamed_path.clone();
         wait_until(&ui, "the file renamed on disk and the catalog following", move || {
             settle_step();
@@ -326,7 +326,7 @@ fn f2_and_the_menu_item_rename_the_real_file_the_view_follows_undo_restores_inva
             renamed.exists() && current_path().as_deref() == Some(expected.as_str()) && !a.exists() && b.exists()
         });
     }
-    let (a_after, b_after, renamed_after, expected) = (a.clone(), b_check, renamed.clone(), renamed_path.clone());
+    let (a_after, b_after, renamed_after, expected) = (a.clone(), b_check, renamed.clone(), renamed_path);
     run(&ui, move || {
         let seen = SEEN.with(|all| std::mem::take(&mut *all.borrow_mut()));
         assert_eq!(seen.len(), 1, "exactly one box opened: {seen:?}");
@@ -381,7 +381,7 @@ fn f2_and_the_menu_item_rename_the_real_file_the_view_follows_undo_restores_inva
         b.window.apply_changes(&changes);
     });
     {
-        let (a, renamed) = (a.clone(), renamed.clone());
+        let (a, renamed) = (a.clone(), renamed);
         let expected = a.to_string_lossy().into_owned();
         wait_until(&ui, "Undo restored the name", move || {
             settle_step();
@@ -391,7 +391,7 @@ fn f2_and_the_menu_item_rename_the_real_file_the_view_follows_undo_restores_inva
     }
 
     // 5. The menu item (controller dispatch) opens the same box; Cancel changes nothing.
-    let (a_menu, never) = (a.clone(), folder.join("never.jpg"));
+    let (a_menu, never) = (a, folder.join("never.jpg"));
     run(&ui, move || {
         SCRIPTS.with(|scripts| {
             scripts.borrow_mut().push_back(Box::new(|dialog, seen| {

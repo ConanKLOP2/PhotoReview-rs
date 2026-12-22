@@ -44,7 +44,7 @@ fn overlay_vm_commands_without_a_window_do_not_panic() {
     let env = MainEnv::new();
     let view_model = Rc::new(RefCell::new(env.vm));
     let slot = Rc::new(RefCell::new(None));
-    let vm = MainWindowOverlayViewModel::new(view_model.clone(), &slot, Arc::new(NullLog));
+    let vm = MainWindowOverlayViewModel::new(view_model, &slot, Arc::new(NullLog));
     let status = vm.overlay_model().status_text;
     no_window_commands(&vm);
     drop(slot);
@@ -87,7 +87,7 @@ fn overlay_vm_writes_while_a_modal_command_holds_the_view_model_are_applied_afte
     });
     assert_ne!(original.ui_language, changed.ui_language);
     let modal = view_model.borrow_mut();
-    vm.set_settings(changed.clone());
+    vm.set_settings(changed);
     vm.refresh_localized_text();
     vm.apply_deferred(); // still busy: nothing happens, nothing panics
     drop(modal);
@@ -117,7 +117,7 @@ fn overlay_vm_read_only_dialogs_allow_a_shared_view_model_borrow() {
             assert_eq!(dialog.diagnostics_shown.load(Ordering::SeqCst), 1);
             assert_eq!(dialog.skipped_shown.lock().unwrap().len(), 1);
             assert_eq!(dialog.benchmark_folders.lock().unwrap().len(), 1);
-        })
+        });
     });
 }
 
@@ -138,7 +138,7 @@ fn overlay_vm_read_only_dialogs_are_ignored_while_the_view_model_is_borrowed_mut
             assert_eq!(dialog.diagnostics_shown.load(Ordering::SeqCst), 0);
             assert!(dialog.skipped_shown.lock().unwrap().is_empty());
             assert!(dialog.benchmark_folders.lock().unwrap().is_empty());
-        })
+        });
     });
 }
 
@@ -173,6 +173,6 @@ fn settings_dialog_command_does_not_panic_the_paint() {
                 vm.overlay_model().status_text,
                 pr_l10n::tr::status_action_failed("Open", "injected".to_owned())
             );
-        })
+        });
     });
 }
