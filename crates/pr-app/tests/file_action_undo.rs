@@ -946,3 +946,38 @@ fn undo_without_its_journal_line_latches_the_warning_and_logs_it() {
     env.undo_deliver(ticket, undo);
     assert_eq!(env.sink.journal_notices, 1);
 }
+
+// Rust-only (docs/LIGHTROOM-PLAN.md L2): under a view an undone Move returns to its place in the unfiltered order.
+#[test]
+fn undo_move_under_a_view_returns_to_the_base_order_place() {
+    let mut env = move_env(&["a.jpg", "b.jpg", "c.jpg", "d.jpg"]);
+    env.catalog.apply_view(&[p("b.jpg"), p("d.jpg")]);
+    do_move(&mut env, "d.jpg");
+    // The visible neighbour is b, the unfiltered one is c.
+    assert_eq!(env.catalog_paths(), vec![p("b.jpg")]);
+    let undo = result(true, Move, &p("d.jpg"), None, None);
+    let step = undo_and_finish(&mut env, undo, Some(FOLDER));
+    assert!(undone_ok(&step));
+    assert_eq!(env.catalog_paths(), vec![p("b.jpg"), p("d.jpg")]);
+    env.catalog.clear_view();
+    assert_eq!(
+        env.catalog_paths(),
+        vec![p("a.jpg"), p("b.jpg"), p("c.jpg"), p("d.jpg")]
+    );
+}
+
+// Rust-only: a Move made before the view has no base place yet; it follows its remembered (now hidden) predecessor.
+#[test]
+fn undo_of_a_move_made_before_the_view_follows_the_hidden_predecessor() {
+    let mut env = move_env(&["z.jpg", "a.jpg", "b.jpg", "c.jpg"]);
+    do_move(&mut env, "a.jpg");
+    env.catalog.apply_view(&[p("c.jpg")]);
+    let undo = result(true, Move, &p("a.jpg"), None, None);
+    let step = undo_and_finish(&mut env, undo, Some(FOLDER));
+    assert!(undone_ok(&step));
+    env.catalog.clear_view();
+    assert_eq!(
+        env.catalog_paths(),
+        vec![p("z.jpg"), p("a.jpg"), p("b.jpg"), p("c.jpg")]
+    );
+}

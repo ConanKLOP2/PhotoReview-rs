@@ -86,7 +86,8 @@ jobs:
             'pr-platform-win' = @('w2_fs_flush_killers', 'w4_mutation_killers2', 'w6_platform_native', 'physical_memory', 'recycle_final_path',
               'wic_decoder_native', 'wic_cache_image', 'wic_scaler', 'wic_exif_reader', 'wic_availability', 'wic_coefficient_admission',
               'forward_pipe_native', 'forward_server_native', 'forward_client_native', 'forward_native_j_killers',
-              'dialogs_recovery_data_safety')
+              'dialogs_recovery_data_safety',
+              'file_replacer_native')
             # Added 2026-10-31 (fix-test-hygiene): green locally with --include-ignored --test-threads=1, no DLL staged. The ACL tests use icacls
             # /deny; a run killed midway can leave an undeletable folder under %TEMP%\pr-rs-tests (hygiene review F12).
             'pr-imaging' = @('cache_disk_store', 'cache_key', 'preview_service_disk', 'thumbnail_cache')
