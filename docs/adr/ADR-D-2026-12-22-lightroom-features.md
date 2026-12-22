@@ -11,7 +11,7 @@ These are Rust-only additions with no C# counterpart. This is the shared decisio
 ### Compatibility
 
 - `config.json` (including `ShortcutMappings`), journal, session and preview-cache formats and all goldens stay unchanged.
-- Where the new settings are stored (rating on or off, sidecar carrying, JPEG XMP, label names) is open. Plan PR R2 decides and records it here; it adds no key to `config.json`.
+- The new settings (rating on or off, sidecar carrying, JPEG XMP, label names, backup cap) are in their own file and add no key to `config.json` (see "Settings and sidecar writer").
 - With the features off, or their keys unused, behaviour is the same as today. The one planned exception is carrying sidecars with file actions (plan PR R4c).
 
 ### Default states
@@ -72,7 +72,26 @@ Nothing in this table was checked on a real Lightroom Classic (LrC); do not clai
 - Proprietary RAW uses `base.xmp`. JPEG needs embedded XMP (opt-in, plan PR R7); until then rating a lone JPEG is refused with a reason. DNG, TIFF, PNG and HEIC are read-only.
 - A photo already imported in LrC needs Metadata > Read Metadata from File. LrC auto-write can overwrite the app's value.
 - LrC collections live in its catalog; the app's collections are not exchanged with LrC (assumed, unverified).
-- A sidecar is changed by patching the one property in the bytes on disk, never by re-serialising the document. Before a write the old bytes are backed up per edited content hash under `PhotoReviewRs\xmp-backup` (default cap 200 MB, oldest removed first). Plan PR R2 designs the file naming and records the restore steps here.
+- A sidecar is changed by patching the one property in the bytes on disk, never by re-serialising the document. Before a write the old bytes are backed up per edited content hash under `PhotoReviewRs\xmp-backup` (default cap 200 MB, oldest removed first). Naming and restore steps are below.
+
+### Settings and sidecar writer (plan PR R2)
+
+Settings file: `metadata-settings.json` next to `window-placement.json` (normally `%LOCALAPPDATA%\PhotoReviewRs\`; it moves with the data root only when the config is isolated). Fields: `version` (1), `ratingEnabled` (false), `carrySidecars` (false until plan PR R4c changes the default), `jpegXmp` (false), `labelNames` (`red`, `yellow`, `green`, `blue`), `backupCapBytes` (200 MB, at least 4 MB). A missing file means the defaults. A damaged file or a newer version also means the defaults and is never overwritten; unknown fields are kept. Alternative rejected: keys in `config.json`, which would change a format shared with C#.
+
+Writing (`pr-core` `metadata/writer.rs`):
+
+- The change is patched into the bytes on disk now. Before the swap the file is read again; if it changed, the write starts over once and then fails.
+- A new flushed temp file in the same folder is swapped in with `ReplaceFileW` (no ignore flags), which keeps ACL, creation time, attributes and alternate data streams. Where the file system cannot do that, the write fails and the old file stays. A link to a sidecar is followed, so the link itself stays. The letter case of the existing name is kept.
+- A read-only sidecar, a sidecar whose photo is gone and a document the parser refuses are not written. A change that only clears (rating 0, unflagged, no label) does not create a sidecar.
+- Remaining race: a save by another program between the last read and the swap is swapped out. The writer checks the swapped-out file, backs it up, puts it back and starts over; the other program can see the app's version for that moment. A process that dies exactly there leaves the other content in `<name>.xmp.<32 hex>.old` next to the sidecar; one that dies earlier can leave a `<name>.xmp.<32 hex>.tmp`, with the sidecar untouched. If `ReplaceFileW` fails half way and the old name cannot be restored, the error names the file that holds the content.
+
+Backups: before a sidecar is changed its bytes are copied to `PhotoReviewRs\xmp-backup\<32 hex of their SHA-256>-<sidecar name, at most 80 characters>.xmp`, and the same name with `.path` lists the full paths that had this content. No backup, no write. Above the cap the oldest files (by last write) are removed, never the one just made.
+
+Restore a backup by hand:
+
+1. Close Lightroom Classic's auto-write for that photo and close this app.
+2. In `%LOCALAPPDATA%\PhotoReviewRs\xmp-backup`, search the `.path` files for the sidecar's full path; of the matching `.xmp` files take the one with the wanted date modified.
+3. Copy it over the sidecar (keep the sidecar's own name, for example `IMG_0001.xmp`). In LrC then use Metadata > Read Metadata from File.
 
 ### Ownership of `base.xmp` (P-498)
 
