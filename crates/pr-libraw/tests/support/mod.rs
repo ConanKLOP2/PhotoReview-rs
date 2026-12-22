@@ -315,6 +315,8 @@ pub struct Script {
     pub decoder_name: Option<String>,
     pub structure: Option<RawStructure>,
     pub camera_wb_ok: bool,
+    /// Canceled inside `make_mem_image`, before it returns (a cancel that lands during the native call).
+    pub cancel_in_make_mem_image: Option<CancelToken>,
 }
 
 impl Default for Script {
@@ -336,6 +338,7 @@ impl Default for Script {
             decoder_name: Some("unpacked_load_raw()".to_owned()),
             structure: Some(RawStructure::new(3, 0)),
             camera_wb_ok: true,
+            cancel_in_make_mem_image: None,
         }
     }
 }
@@ -489,6 +492,9 @@ impl LibRawSession for FakeSession {
 
     fn make_mem_image(&mut self) -> Result<Box<dyn ProcessedImage>, i32> {
         self.log.push("make_mem_image");
+        if let Some(token) = self.with_script(|s| s.cancel_in_make_mem_image.clone()) {
+            token.cancel();
+        }
         self.with_script(|s| s.image.clone())
             .map(|image| Box::new(image) as Box<dyn ProcessedImage>)
     }

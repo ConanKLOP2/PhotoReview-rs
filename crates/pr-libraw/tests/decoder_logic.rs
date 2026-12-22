@@ -20,7 +20,7 @@ use pr_core::abstractions::SourceReadPriority;
 use pr_core::model::enums::DecoderBackend;
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{DecodeRequest, DecodedImageView};
-use pr_imaging::decoder_traits::DecodeError;
+use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::fallback::FallbackImageDecoder;
 use pr_imaging::memory_headroom::{MemoryInfoSource, has_headroom};
 use pr_imaging::pixel_memory::NativePixelMemory;
@@ -41,9 +41,9 @@ use pr_libraw::native::{LoadError, NativeError};
 use pr_libraw::resampler::ResampleError;
 
 use support::{
-    ExpectError, FakeApi, FakeCodec, FakeProbe, FakeStaged, Log, Script, WAIT_LIMIT, global_gate_lock, kind_name,
-    memory_source, memory_source_never_read, pixel_memory_exclusive, pixel_memory_shared, request, select_corpus_files,
-    stage_logger, trim_case_bytes, xorshift32_bytes,
+    ExpectError, FakeApi, FakeCodec, FakeImage, FakeProbe, FakeStaged, Log, Script, WAIT_LIMIT, global_gate_lock,
+    kind_name, memory_source, memory_source_never_read, pixel_memory_exclusive, pixel_memory_shared, request,
+    select_corpus_files, stage_logger, trim_case_bytes, xorshift32_bytes,
 };
 
 // ------------------------------------------------------------------------------------------------ helpers
@@ -1393,3 +1393,183 @@ fn hand_off_reports_source_released_while_the_staging_buffer_is_still_owned() {
 }
 
 // ------------------------------------------------------------------------------------------------ golden inputs (named)
+
+// ------------------------------------------------------------------------------------------------ decode_core failure paths
+
+/// A decoder over a fake whose script the test can change between two calls.
+fn scripted_decoder(script: Script, log: &Log) -> (LibRawDecoder, Arc<Mutex<Script>>) {
+    let api = FakeApi::new(script, log);
+    let shared = Arc::clone(&api.script);
+    (private_decoder(Arc::new(api), memory_source(64 * GIB, 0), log), shared)
+}
+
+fn set_script(shared: &Mutex<Script>, script: Script) {
+    *shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = script;
+}
+
+#[test]
+fn decode_refuses_an_invalid_or_short_processed_image_and_stays_usable() {
+    let _pixels = pixel_memory_shared();
+    let with_header = |change: fn(&mut ProcessedImageHeader)| {
+        let mut image = FakeImage::bitmap(2, 2, 3);
+        change(&mut image.header);
+        image
+    };
+    let mut short = FakeImage::bitmap(2, 2, 3);
+    short.data.truncate(11); // the header still declares 12 bytes
+    let unsupported = "LibRaw returned an unsupported processed image format.";
+    let cases = [
+        ("bits 16", with_header(|h| h.bits = 16), unsupported),
+        ("colors 4", with_header(|h| h.colors = 4), unsupported),
+        ("width 0", with_header(|h| h.width = 0), unsupported),
+        (
+            "short data",
+            short,
+            "LibRaw returned an invalid processed image buffer length.",
+        ),
+    ];
+    for (name, image, message) in cases {
+        let log = Log::default();
+        let (decoder, script) = scripted_decoder(
+            Script {
+                image: Ok(image),
+                ..Script::default()
+            },
+            &log,
+        );
+        let error = decoder.decode(&request("C:\\x.raw")).expect_error(name);
+        assert_eq!(kind_name(&error), "InvalidData", "{name}: {error:?}");
+        assert_eq!(error.message(), message, "{name}");
+        assert!(!log.lines().iter().any(|l| l.starts_with("codec:")), "{name}");
+
+        set_script(&script, Script::default());
+        decoder.decode(&request("C:\\x.raw")).expect("the slot was released");
+    }
+}
+
+#[test]
+fn decode_maps_a_make_mem_image_failure_with_cancel_first_and_closes_the_session() {
+    let _pixels = pixel_memory_shared();
+    let canceled = CancelToken::new();
+    let cases = [
+        (
+            LIBRAW_UNSUFFICIENT_MEMORY,
+            None,
+            "InvalidOperation",
+            NOT_ENOUGH_MEMORY_MESSAGE,
+        ),
+        (
+            -4,
+            None,
+            "InvalidData",
+            "LibRaw could not create decoded image: LibRaw error -4",
+        ),
+        (-4, Some(canceled), "Canceled", ""),
+    ];
+    for (code, cancel_during, kind, message) in cases {
+        let log = Log::default();
+        let token = cancel_during.clone().unwrap_or_else(CancelToken::none);
+        let (decoder, script) = scripted_decoder(
+            Script {
+                image: Err(code),
+                cancel_in_make_mem_image: cancel_during,
+                ..Script::default()
+            },
+            &log,
+        );
+        let error = decoder
+            .decode_with_cancel(&request("C:\\x.raw"), &token)
+            .expect_error("make_mem_image failed");
+        assert_eq!(kind_name(&error), kind, "code {code}: {error:?}");
+        if kind != "Canceled" {
+            assert_eq!(error.message(), message);
+        }
+        assert_eq!(log.lines().last().map(String::as_str), Some("libraw_close"));
+        assert_eq!(
+            decoder.gate().slots_available(),
+            FullDecodeGate::new(1).slots_available()
+        );
+
+        set_script(&script, Script::default());
+        decoder.decode(&request("C:\\x.raw")).expect("the next decode runs");
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ request bytes
+
+// C#: LibRawDecoderTests (native): a request that carries bytes is opened from them, never by path.
+#[test]
+fn decode_opens_the_request_bytes_and_never_the_path() {
+    let _pixels = pixel_memory_shared();
+    let log = Log::default();
+    let (decoder, script) = scripted_decoder(Script::default(), &log);
+    let with_bytes = request("C:\\missing.raw").with_bytes(Arc::from(vec![1_u8; 7]));
+    decoder.decode(&with_bytes).expect("decoded from the bytes");
+    let lines = log.lines();
+    assert!(lines.iter().any(|l| l == "open_buffer:7"), "{lines:?}");
+    assert!(!lines.iter().any(|l| l.starts_with("open_wfile")), "{lines:?}");
+
+    set_script(
+        &script,
+        Script {
+            open_codes: VecDeque::from([-2]),
+            ..Script::default()
+        },
+    );
+    let error = decoder.decode(&with_bytes).expect_error("open_buffer failed");
+    assert_eq!(error.message(), "LibRaw could not open RAW buffer: LibRaw error -2");
+}
+
+// ------------------------------------------------------------------------------------------------ read_info
+
+#[test]
+fn read_info_reports_the_adjusted_size_with_orientation_one() {
+    let log = Log::default();
+    let (decoder, _) = scripted_decoder(
+        Script {
+            width: 4000,
+            height: 6000,
+            raw_width: 6016,
+            raw_height: 4016,
+            ..Script::default()
+        },
+        &log,
+    );
+    let info = decoder.read_info("C:\\x.raw").expect("info");
+    assert_eq!((info.pixel_width, info.pixel_height, info.orientation), (4000, 6000, 1));
+    assert!(log.lines().iter().any(|l| l == "adjust_sizes_info_only"));
+}
+
+#[test]
+fn read_info_maps_open_and_adjust_failures_and_refuses_invalid_sizes() {
+    let cases = [
+        (
+            Script {
+                open_codes: VecDeque::from([-2]),
+                ..Script::default()
+            },
+            "LibRaw could not open RAW file: LibRaw error -2",
+        ),
+        (
+            Script {
+                adjust_code: -4,
+                ..Script::default()
+            },
+            "LibRaw could not read RAW dimensions: LibRaw error -4",
+        ),
+        (
+            Script {
+                width: 0,
+                ..Script::default()
+            },
+            INVALID_DIMENSIONS_MESSAGE,
+        ),
+    ];
+    for (script, message) in cases {
+        let log = Log::default();
+        let (decoder, _) = scripted_decoder(script, &log);
+        let error = decoder.read_info("C:\\x.raw").expect_err("read_info fails");
+        assert_eq!(kind_name(&error), "InvalidData", "{error:?}");
+        assert_eq!(error.message(), message);
+    }
+}
