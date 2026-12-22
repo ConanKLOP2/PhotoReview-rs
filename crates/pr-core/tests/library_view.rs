@@ -365,6 +365,42 @@ fn sort_and_filter_together_and_count_unread_sort_values() {
 }
 
 #[test]
+fn text_sort_uses_the_same_order_as_the_facet_lists() {
+    let camera = |name: &str| read(Some(exif(name, name, 100, at(1, 0))), XmpMeta::default());
+    let folder = Folder::new(vec![("1.jpg", camera("A_")), ("2.jpg", camera("Aa"))]);
+    let counts = facet_counts(&folder.entries, |e| folder.meta.get(e.path()));
+    assert_eq!(counts.cameras, [("Aa".to_owned(), 1), ("A_".to_owned(), 1)]);
+    assert_eq!(folder.sorted(SortKey::Camera, false), ["2.jpg", "1.jpg"]);
+    assert_eq!(folder.sorted(SortKey::Lens, false), ["2.jpg", "1.jpg"]);
+}
+
+#[test]
+fn a_hidden_photo_does_not_count_as_an_unread_sort_value() {
+    let exif_unread = |flag| {
+        Some(PhotoMeta {
+            exif: Loaded::Pending,
+            xmp: Loaded::Ready(xmp(0, flag, None)),
+        })
+    };
+    let folder = Folder::new(vec![
+        ("yes.jpg", exif_unread(FlagValue::Pick)),
+        ("no.jpg", exif_unread(FlagValue::Reject)),
+    ]);
+    let filter = Filter {
+        flags: vec![FlagValue::Pick],
+        ..Filter::default()
+    };
+    let sort = Some(SortSpec {
+        key: SortKey::Iso,
+        descending: false,
+    });
+    let plan = folder.plan(&filter, sort);
+    assert_eq!(folder.names(&plan.visible), ["yes.jpg"]);
+    assert_eq!(folder.names(&plan.hidden), ["no.jpg"]);
+    assert_eq!(plan.sort_pending, 1);
+}
+
+#[test]
 fn facet_counts_merge_case_and_count_pending_and_missing() {
     let mut folder = sample();
     folder.entries.push(CatalogEntry::new("C:\\p\\unread.jpg").unwrap());

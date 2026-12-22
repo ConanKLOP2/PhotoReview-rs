@@ -139,11 +139,22 @@ pub struct ViewPlan {
 }
 
 /// A sort value; all values of one sort have the same variant.
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum SortValue {
     Number(i64),
     /// Natural key.
     Text(String),
+}
+
+impl SortValue {
+    /// Text is compared like `compare_natural` (OrdinalIgnoreCase), so it agrees with the facet lists.
+    fn compare(&self, other: &SortValue) -> Ordering {
+        match (self, other) {
+            (SortValue::Number(a), SortValue::Number(b)) => a.cmp(b),
+            (SortValue::Text(a), SortValue::Text(b)) => cmp_ignore_case(a, b),
+            (SortValue::Number(_), SortValue::Text(_)) => Ordering::Less,
+            (SortValue::Text(_), SortValue::Number(_)) => Ordering::Greater,
+        }
+    }
 }
 
 /// The sort value of one photo and whether it is still unread.
@@ -193,7 +204,7 @@ fn order<'m>(
             return directed(by_name(a, b));
         }
         match (&values[a], &values[b]) {
-            (Some(x), Some(y)) => directed(x.cmp(y)),
+            (Some(x), Some(y)) => directed(x.compare(y)),
             (Some(_), None) => Ordering::Less,
             (None, Some(_)) => Ordering::Greater,
             (None, None) => Ordering::Equal,
