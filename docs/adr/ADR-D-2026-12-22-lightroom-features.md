@@ -11,6 +11,7 @@ These are Rust-only additions with no C# counterpart. This is the shared decisio
 ### Compatibility
 
 - `config.json` (including `ShortcutMappings`), journal, session and preview-cache formats and all goldens stay unchanged.
+- Where the new settings are stored (rating on or off, sidecar carrying, JPEG XMP, label names) is open. Plan PR R2 decides and records it here; it adds no key to `config.json`.
 - With the features off, or their keys unused, behaviour is the same as today. The one planned exception is carrying sidecars with file actions (plan PR R4c).
 
 ### Default states
@@ -83,7 +84,7 @@ Nothing in this table was checked on a real Lightroom Classic (LrC); do not clai
 
 ### Rust-only JSON stores
 
-`collections.json` and `edits.json` can be open in several processes, one per folder. Every change takes a lock file (`std::fs::File::lock`), reloads the file, applies that one change and writes it with `FileSystem::write_all_text_atomic(.., durable = true)`. A damaged file or a file of a newer version is read-only and never overwritten. Unknown fields are kept.
+`collections.json` and `edits.json` can be open in several processes, one per folder. Every change takes a lock file (opened with `OpenOptionsExt::share_mode(0)`, retried for a bounded time on a sharing violation; closing the handle or ending the process releases it), reloads the file, applies that one change and writes it with `FileSystem::write_all_text_atomic(.., durable = true)`. A damaged file or a file of a newer version is read-only and never overwritten. Unknown fields are kept. Alternative rejected: `std::fs::File::lock`, stable only from Rust 1.89, above the declared `rust-version` 1.86.
 
 ### Scope
 
