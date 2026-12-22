@@ -584,7 +584,7 @@ fn case_only_helper_reports_stat_and_listing_errors_and_hook_wrapper_forwards_na
     );
     assert!(CaseOnlyRename::probe_target(&*rig.fs, &source, &target).is_err());
     rig.fs.clear_faults();
-    let wrapped = pr_test_support::HookFileSystem::new(rig.fs.clone());
+    let wrapped = pr_test_support::HookFileSystem::new(rig.fs);
     assert_eq!(
         wrapped.get_stored_file_names(std::path::Path::new(&source)).unwrap(),
         ["a.jpg"]

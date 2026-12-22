@@ -319,7 +319,7 @@ fn prefetch_then_take_prefetched_is_taken_once_and_the_next_call_reads_nothing()
 #[test]
 fn take_prefetched_other_path_keeps_the_slot() {
     let fs = Arc::new(FakeFileSystem::new());
-    let store = store_with(fs.clone());
+    let store = store_with(fs);
     let first = r"C:\pr-test\placement\first.json";
     let second = r"C:\pr-test\placement\second.json";
     store.save(first, &SAMPLE).expect("save");
@@ -338,7 +338,7 @@ fn take_prefetched_other_path_keeps_the_slot() {
 #[test]
 fn take_prefetched_matches_the_path_ignoring_case() {
     let fs = Arc::new(FakeFileSystem::new());
-    let store = store_with(fs.clone());
+    let store = store_with(fs);
     let path = r"C:\pr-test\placement\case.json";
     store.save(path, &SAMPLE).expect("save");
 
@@ -351,7 +351,7 @@ fn take_prefetched_matches_the_path_ignoring_case() {
 #[test]
 fn prefetch_of_a_missing_file_joins_to_none_and_take_prefetched_is_none() {
     let fs = Arc::new(FakeFileSystem::new());
-    let store = store_with(fs.clone());
+    let store = store_with(fs);
     let missing = r"C:\pr-test\placement\missing.json";
 
     assert_eq!(store.prefetch(missing).join(), None);
@@ -374,7 +374,7 @@ fn prefetch_damaged_file_yields_none_and_nothing_to_take() {
 #[test]
 fn prefetch_handle_join_returns_the_value() {
     let fs = Arc::new(FakeFileSystem::new());
-    let store = store_with(fs.clone());
+    let store = store_with(fs);
     let path = r"C:\pr-test\placement\join.json";
     store.save(path, &SAMPLE).expect("save");
 
@@ -388,7 +388,7 @@ fn take_prefetched_before_the_read_finished_is_none() {
     let disk = Arc::new(FakeFileSystem::new());
     let path = r"C:\pr-test\placement\gated.json";
     disk.add_file(path, JsonWindowPlacementStore::serialize(&SAMPLE).as_bytes());
-    let hooked = Arc::new(HookFileSystem::new(disk.clone()));
+    let hooked = Arc::new(HookFileSystem::new(disk));
     let (release, gate) = mpsc::channel::<()>();
     let gate = Mutex::new(gate);
     hooked.set_open_read_hook(Some(Arc::new(move |_path: &Path| -> Option<io::Error> {
@@ -396,7 +396,7 @@ fn take_prefetched_before_the_read_finished_is_none() {
         let _ = gate.lock().expect("gate").recv_timeout(Duration::from_secs(10));
         None
     })));
-    let store = JsonWindowPlacementStore::new(hooked.clone(), layout_primary());
+    let store = JsonWindowPlacementStore::new(hooked, layout_primary());
 
     let handle = store.prefetch(path);
     assert_eq!(store.take_prefetched(path), None, "the read has not finished");
@@ -409,7 +409,7 @@ fn take_prefetched_before_the_read_finished_is_none() {
 #[test]
 fn second_prefetch_replaces_the_first() {
     let fs = Arc::new(FakeFileSystem::new());
-    let store = store_with(fs.clone());
+    let store = store_with(fs);
     let first = r"C:\pr-test\placement\first.json";
     let second = r"C:\pr-test\placement\second.json";
     store.save(first, &SAMPLE).expect("save first");
@@ -559,12 +559,12 @@ fn read_never_reads_the_csharp_app_folder() {
 
     let reads = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
     let recorder = Arc::clone(&reads);
-    let hooked = Arc::new(HookFileSystem::new(disk.clone()));
+    let hooked = Arc::new(HookFileSystem::new(disk));
     hooked.set_open_read_hook(Some(Arc::new(move |path: &Path| -> Option<io::Error> {
         recorder.lock().expect("reads").push(path.to_path_buf());
         None
     })));
-    let store = JsonWindowPlacementStore::new(hooked.clone(), layout_primary());
+    let store = JsonWindowPlacementStore::new(hooked, layout_primary());
 
     assert_eq!(store.read(rs), Some(SAMPLE));
 

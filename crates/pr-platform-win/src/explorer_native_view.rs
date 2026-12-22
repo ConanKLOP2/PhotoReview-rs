@@ -98,7 +98,7 @@ impl ExplorerSelectionWindow for Box<dyn ExplorerSelectionWindow + '_> {
         (**self).read(folder, cancellation)
     }
     fn release(&self) {
-        (**self).release()
+        (**self).release();
     }
 }
 

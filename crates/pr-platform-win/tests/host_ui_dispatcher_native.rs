@@ -281,7 +281,7 @@ fn create_recording_window(order: Arc<Mutex<Vec<String>>>, post_normal_on_first:
         *recorder.borrow_mut() = Some(Recorder {
             order,
             post_normal_on_first,
-        })
+        });
     });
     // SAFETY: a registered class, a message-only parent, no creation data.
     let hwnd = unsafe {
@@ -750,7 +750,7 @@ fn post_after_shutdown_is_dropped_and_invoke_resolves_as_dropped() {
 fn wake_post_failure_clears_the_flag_and_logs() {
     let log = Arc::new(RecordingLog::default());
     let log_in = Arc::clone(&log);
-    let (warns, posted, high) = on_loopless_thread(log.clone(), move |dispatcher| {
+    let (warns, posted, high) = on_loopless_thread(log, move |dispatcher| {
         // Destroy the window behind the dispatcher's back: PostMessage now fails with ERROR_INVALID_WINDOW_HANDLE (1400).
         // SAFETY: the window was created on this thread.
         unsafe { DestroyWindow(hwnd_of(dispatcher.message_window())) }.expect("DestroyWindow");

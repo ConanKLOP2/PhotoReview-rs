@@ -147,7 +147,7 @@ fn equals_same_paths_ignoring_case_are_equal_with_same_hash_code() {
     assert_eq!(left, right);
     assert_eq!(hash_of(&left), hash_of(&right));
     let mut set = HashSet::new();
-    set.insert(left.clone());
+    set.insert(left);
     set.insert(right);
     assert_eq!(set.len(), 1);
 }
@@ -542,7 +542,7 @@ fn format_replaces_a_pipe_in_the_code_too() {
 fn current_query_still_running_is_none() {
     let latest = LatestExplorerSnapshot::new();
     let handle = ExplorerQueryHandle::new();
-    latest.set(Some(handle.clone()));
+    latest.set(Some(handle));
 
     assert!(latest.current().is_none());
 }

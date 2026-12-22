@@ -386,7 +386,7 @@ fn recording_rule(before: &ViewportSnapshot, after: &ViewportSnapshot) -> bool {
     RULE_ARGUMENTS.with(|recorded| {
         recorded
             .borrow_mut()
-            .push((before.viewport_width, after.viewport_width))
+            .push((before.viewport_width, after.viewport_width));
     });
     false
 }

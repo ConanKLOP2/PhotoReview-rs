@@ -192,7 +192,7 @@ impl RenameEnv {
             actions,
             ..AppSettings::default()
         });
-        let settings_for_controller = settings.clone();
+        let settings_for_controller = settings;
         let executor: Arc<dyn pr_app::coordinators::traits::IFileActionExecutor + Send + Sync> =
             Arc::new(FileActionServiceExecutor::new(service));
         let controller = FileActionController::new(FileActionDeps {

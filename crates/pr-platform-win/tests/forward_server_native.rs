@@ -297,7 +297,7 @@ impl Log for EventLog {
         self.changed.notify_all();
     }
     fn error(&self, message: &str, error: Option<&(dyn std::error::Error + 'static)>) {
-        let detail = error.map_or_else(String::new, |error| error.to_string());
+        let detail = error.map_or_else(String::new, std::string::ToString::to_string);
         lock(&self.events).push(format!("{message} {detail}"));
         self.changed.notify_all();
     }
@@ -730,7 +730,7 @@ fn server_logs_a_listener_failure_with_its_error_and_the_consecutive_count() {
         Some(log.clone()),
         |_| true,
         Some(Duration::from_secs(1)),
-        factory.clone(),
+        factory,
     );
     server.start().expect("fake server thread starts");
     log.wait_for("Instance forward listener error: synthetic create failure (consecutive failures: 1)");

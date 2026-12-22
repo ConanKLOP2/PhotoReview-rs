@@ -577,7 +577,7 @@ fn cache_cleared_listener_runs_after_the_ram_cache_is_empty() {
     // A weak handle: the service keeps its listeners, so a strong one here would be a cycle.
     let weak = Arc::downgrade(&service);
     let sink = observed.clone();
-    let listener_key = key.clone();
+    let listener_key = key;
     let subscription = service.subscribe_cache_cleared(Arc::new(move || {
         if let Some(service) = weak.upgrade() {
             let dims_known = service.try_get_known_original_dimensions(&listener_key).is_some();
@@ -1216,7 +1216,7 @@ fn is_raw_full_decode_request_needs_decoder_switch_and_raw_extension() {
     assert_eq!(calls.load(Ordering::SeqCst), 3);
 
     let calls = Arc::new(AtomicUsize::new(0));
-    let service = build(true, false, calls.clone());
+    let service = build(true, false, calls);
     assert!(!service.is_raw_full_decode_request("C:\\p\\a.nef"));
     assert!(!service.is_raw_full_decode_request("C:\\p\\a.jpg"));
 

@@ -595,7 +595,7 @@ fn task_dialog_is_not_available_without_activation_and_failed_lookups_are_not_ca
 static NATIVE_LOCK: Mutex<()> = Mutex::new(());
 
 fn lock() -> std::sync::MutexGuard<'static, ()> {
-    NATIVE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    NATIVE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// A window destroyed on drop (children die with their parent).

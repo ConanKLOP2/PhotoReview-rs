@@ -26,7 +26,7 @@ fn worker_post_runs_on_the_ui_thread_and_posts_after_close_are_dropped() {
             std::thread::spawn(move || {
                 worker_poster.post(Box::new(move |_| {
                     *seen.lock().unwrap() = Some(std::thread::current().id());
-                }))
+                }));
             })
             .join()
             .unwrap();

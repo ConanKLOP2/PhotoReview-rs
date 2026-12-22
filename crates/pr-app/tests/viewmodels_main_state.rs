@@ -824,7 +824,7 @@ fn capture_pair_tooltip_uses_only_a_valid_nonblank_binding() {
             env.text_with("main.capturePair.badge.tooltipBound", &[LocArg::new("key", "F4")]),
         ),
         ("", unbound.clone()),
-        (" ", unbound.clone()),
+        (" ", unbound),
     ] {
         let mut settings = (*env.store.current()).clone();
         settings.shortcuts.toggle_capture_member = configured.to_owned();

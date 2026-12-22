@@ -24,7 +24,7 @@ fn no_stripe_scheduler_does_nothing() {
         NoStripeScheduler.schedule_stripe(StripeToken {
             pixel_buffer_id: 10,
             serial: 20,
-        })
+        });
     });
     assert!(result.is_ok(), "no-stripe scheduling must be a no-op");
 }

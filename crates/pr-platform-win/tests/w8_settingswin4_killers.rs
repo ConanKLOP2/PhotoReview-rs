@@ -1060,7 +1060,7 @@ fn nav_key_messages_reach_the_key_box_without_asking_for_the_control_key() {
             args.options.control_key_down = Some(Rc::new(move || {
                 counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 false
-            }))
+            }));
         },
         move |d| {
             d.activate_page(SHORTCUTS_PAGE, false, true);

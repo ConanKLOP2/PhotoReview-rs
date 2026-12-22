@@ -44,7 +44,7 @@ static SERIAL: Mutex<()> = Mutex::new(());
 
 fn run(test: impl FnOnce() + Send + 'static) {
     on_sta(move || {
-        let _serial = SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         test();
     });
 }

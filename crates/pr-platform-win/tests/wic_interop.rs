@@ -1332,7 +1332,7 @@ fn golden_wic_hresult_exception_maps_every_hresult() {
             let hresult = hex_i32(golden::str_of(result, "hresult"));
             let kind = exception_kind_for_hresult(hresult);
             let expected_type = result["type"].as_str();
-            let got_type = kind.map(|k| k.type_name());
+            let got_type = kind.map(pr_platform_win::wic::interop::DotnetExceptionKind::type_name);
             if got_type != expected_type {
                 failures.push(format!(
                     "{group}[{index}] {hresult:#010x}: golden type {expected_type:?}, port {got_type:?}"

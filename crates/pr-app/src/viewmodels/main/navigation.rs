@@ -692,7 +692,7 @@ impl MainViewModel {
     /// `MainEvent::SiblingFound`.
     pub fn navigate_sibling_folder(&mut self, direction: i32) -> Result<ChangeSet, SiblingNavError> {
         let session_folder = self.current_session.as_ref().map(|session| session.folder.as_str());
-        let current_path = self.catalog.current().map(|entry| entry.path());
+        let current_path = self.catalog.current().map(pr_core::catalog::types::CatalogEntry::path);
         let Some(search) = self
             .sibling_navigator
             .begin_navigate(direction, session_folder, current_path)?

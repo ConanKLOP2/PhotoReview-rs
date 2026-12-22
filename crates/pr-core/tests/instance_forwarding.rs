@@ -891,7 +891,7 @@ fn coalescer_submit_after_dispose_does_not_even_start_a_window() {
         let spawned = Arc::clone(&spawned);
         Arc::new(move |f| {
             spawned.fetch_add(1, Ordering::SeqCst);
-            f()
+            f();
         })
     };
     let delay: DelayFn = {

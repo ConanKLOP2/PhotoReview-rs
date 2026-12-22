@@ -1602,11 +1602,7 @@ fn jpeg_xr_with_display_p3_profile_is_transformed_to_srgb() {
     write_jxr(&plain, orange, None);
     write_jxr(&profiled, orange, Some(&profile));
     let decoder = physical_decoder();
-    let untagged = first_pixel(
-        &*decoder
-            .decode(&DecodeRequest::new(plain.clone(), 0))
-            .expect("plain JXR"),
-    );
+    let untagged = first_pixel(&*decoder.decode(&DecodeRequest::new(plain, 0)).expect("plain JXR"));
     for (b, o) in untagged[..3].iter().zip(orange) {
         assert!(
             b.abs_diff(o) <= 3,

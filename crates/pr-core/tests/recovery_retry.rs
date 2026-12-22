@@ -1769,7 +1769,7 @@ fn retry_move_or_copy_cancelled_group_copy_without_confirmation_is_refused_and_n
     assert_eq!(result.message, english().core_recovery_cancelled_needs_confirm());
     assert!(!rig.fs.has_file(CANCEL_OUT_JPG));
     assert!(!rig.fs.has_file(CANCEL_OUT_RAW));
-    assert_eq!(rig.failed(), vec![failed.clone()]); // untouched: still the same Failed line
+    assert_eq!(rig.failed(), vec![failed]); // untouched: still the same Failed line
 }
 
 // C#: RecoveryRetryCancelledTests.RetryMoveOrCopyAsync_CancelledGroupCopyExplicitlyConfirmed_FinishesTheCopy
@@ -2102,7 +2102,7 @@ fn retry_group_recycle_undo_foreign_file_appears_at_pending_member_after_the_pre
     // A foreign file takes the JPEG's original path right after the Prepared line (the first append of the retry).
     let fs = rig.fs.clone();
     once_on(&rig.fs, "append", move || {
-        fs.seed_text(IDENT_JPEG, "fff", ts(STAMP_OTHER))
+        fs.seed_text(IDENT_JPEG, "fff", ts(STAMP_OTHER));
     });
 
     // C# `NewRetry()` passes `_bin`: without a bin the Delete-undo retry is refused before the Prepared append.
@@ -2171,7 +2171,7 @@ fn retry_move_or_copy_source_replaced_after_the_pre_check_is_refused_and_nothing
     // A different photo takes over the path right after the Prepared line.
     let fs = rig.fs.clone();
     once_on(&rig.fs, "append", move || {
-        fs.seed_text(IDENT_JPEG, "rrrrrrrrr", ts(STAMP_OTHER))
+        fs.seed_text(IDENT_JPEG, "rrrrrrrrr", ts(STAMP_OTHER));
     });
 
     let result = retry(&rig.service(), &failed);
@@ -2401,7 +2401,7 @@ fn retry_member_replaced_after_prepared_was_journaled(permanent: bool) {
     // The pre-check passed; while Prepared is written another program replaces the file (25 bytes, an hour later).
     let fs = rig.fs.clone();
     once_on(&rig.fs, "append", move || {
-        fs.add_file_at_ticks(DEL_RAW, bytes_of(&"x".repeat(25)), STAMP + 3600 * TICKS_PER_SECOND_RR)
+        fs.add_file_at_ticks(DEL_RAW, bytes_of(&"x".repeat(25)), STAMP + 3600 * TICKS_PER_SECOND_RR);
     });
     let service = rig
         .service()
@@ -2683,7 +2683,7 @@ fn recovery_retry_group_undo_move_preflights_all_pending_targets_before_mutation
     let failed = JournalEntry {
         undo: Some(true),
         group_id: Some("undo".to_owned()),
-        group_members: Some(members.clone()),
+        group_members: Some(members),
         ..entry(
             "undo-conflict",
             FileOperationType::Move,
@@ -2775,7 +2775,7 @@ fn retry_group_permanent_member_whose_drive_gained_a_recycle_bin_after_the_pre_c
     // The pre-checks are done once Prepared is appended: the drive "gets" a Recycle Bin right then.
     let hook_bin = bin.clone();
     once_on(&rig.fs, "append", move || {
-        hook_bin.update(|config| config.no_bin.clear())
+        hook_bin.update(|config| config.no_bin.clear());
     });
     let service = rig
         .service()

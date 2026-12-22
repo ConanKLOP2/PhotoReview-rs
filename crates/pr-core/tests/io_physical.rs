@@ -1218,7 +1218,7 @@ fn physical_non_durable_write_failed_rename_cleans_up_temp_file() {
     let target = dir_in(&dir, "target");
 
     // Bounded: a retry loop that never gives up on the denied rename must fail the test, not hang the binary.
-    let to_write = target.clone();
+    let to_write = target;
     let err = bounded("write over a directory", move || {
         phys().write_all_text_atomic(&to_write, "x", false)
     })
@@ -1958,7 +1958,7 @@ fn check_error(name: &str, err: &io::Error, exception: &str, win32: i64) {
     }
     match exception {
         "FileNotFoundException" | "DirectoryNotFoundException" => {
-            assert_eq!(err.kind(), io::ErrorKind::NotFound, "{name}")
+            assert_eq!(err.kind(), io::ErrorKind::NotFound, "{name}");
         }
         "UnauthorizedAccessException" => assert_eq!(err.kind(), io::ErrorKind::PermissionDenied, "{name}"),
         "ArgumentException" => assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{name}"),
@@ -2210,7 +2210,6 @@ fn create_directory_on_a_dangling_junction_is_ok() {
 
     // Bounded: a `create_directory` walk that never ends must fail the test, not hang the binary.
     let (on_junction, under, write) = {
-        let jd = jd.clone();
         bounded("create_directory on a dangling junction", move || {
             let on_junction = phys().create_directory(&jd);
             let under = phys().create_directory(&jd.join("x"));

@@ -19,7 +19,7 @@ impl MainViewModel {
             .presenter
             .compare()
             .selected_path()
-            .or_else(|| self.catalog.current().map(|entry| entry.path()))
+            .or_else(|| self.catalog.current().map(pr_core::catalog::types::CatalogEntry::path))
             .filter(|path| !path.is_empty())
             .map(str::to_owned)
         else {
@@ -47,7 +47,7 @@ impl MainViewModel {
             .presenter
             .compare()
             .selected_path()
-            .or_else(|| self.catalog.current().map(|entry| entry.path()))
+            .or_else(|| self.catalog.current().map(pr_core::catalog::types::CatalogEntry::path))
         else {
             return ChangeSet::default();
         };

@@ -605,7 +605,7 @@ impl MainViewModel {
         result.merge(self.update_folder_title(Some(folder)));
         result.merge(self.set_overlay_folder(folder));
         result.merge(self.set_status_text(status_text));
-        let changes = self.with_presenter(|presenter, env| presenter.clear_presentation(env));
+        let changes = self.with_presenter(crate::coordinators::presenter::state::ImagePresenter::clear_presentation);
         result.merge(self.finish_presenter_call(changes));
         result.catalog_changed = true;
         result.merge(self.notify_navigation_state_changed());
@@ -634,7 +634,8 @@ impl MainViewModel {
                 self.event_status = EventStatus::default();
                 result.merge(self.present_request(PresentRequest::new(self.catalog.current_index())));
             } else {
-                let changes = self.with_presenter(|presenter, env| presenter.clear_presentation(env));
+                let changes =
+                    self.with_presenter(crate::coordinators::presenter::state::ImagePresenter::clear_presentation);
                 result.merge(self.finish_presenter_call(changes));
                 let text = self.with_ctx(status::no_images_remaining);
                 result.merge(self.set_status_text(&text));

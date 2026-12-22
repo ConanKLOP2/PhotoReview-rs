@@ -208,7 +208,7 @@ fn every_external_editor_rule_matches_the_csharp_golden() {
                         arguments: ExternalEditor::DEFAULT_ARGUMENTS.to_owned()
                     }
                     .display_name()
-                )
+                );
             }
             "arguments" => {
                 match ExternalEditors::build_arguments(input["template"].as_str(), input["path"].as_str().unwrap_or(""))

@@ -327,7 +327,7 @@ impl SettingsPresenter {
             return Err("The file does not contain a settings object.".to_owned());
         }
         let repairs = parsed.repairs();
-        self.settings = parsed.settings.clone();
+        self.settings = parsed.settings;
         refresh_view(self)?;
         Ok(if repairs.is_empty() {
             None

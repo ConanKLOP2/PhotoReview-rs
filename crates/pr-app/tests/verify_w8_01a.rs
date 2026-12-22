@@ -66,7 +66,7 @@ fn oracle_snapshot_text() {
             vertical_scroll_bar_visible: p[13] == "1",
         };
         if s.to_string() != text {
-            bad.push(format!("rust={} cs={}", s, text));
+            bad.push(format!("rust={s} cs={text}"));
         }
     }
     assert!(

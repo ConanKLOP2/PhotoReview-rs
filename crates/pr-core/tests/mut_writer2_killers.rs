@@ -494,7 +494,7 @@ fn dispose_waits_for_the_write_the_timer_thread_already_drained() {
         w.wait_timeout(BOUND);
     })));
     let hook_calls = Arc::new(AtomicUsize::new(0));
-    let (counter, w) = (Arc::clone(&hook_calls), dispose_waiting.clone());
+    let (counter, w) = (Arc::clone(&hook_calls), dispose_waiting);
     f.writer.set_before_shutdown_wait_for_tests(Some(Box::new(move || {
         counter.fetch_add(1, SeqCst);
         w.complete();

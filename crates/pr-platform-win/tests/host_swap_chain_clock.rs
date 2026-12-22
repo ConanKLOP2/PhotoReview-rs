@@ -167,10 +167,10 @@ fn swap_chain_clock_signal_exactly_at_half_a_period_ticks() {
 
     time.set(1_049);
     assert!(!clock.on_signaled().unwrap()); // 49 < 50: deferred
-    assert!(clock.with_policy(|policy| policy.deferred()));
+    assert!(clock.with_policy(pr_platform_win::host::swap_chain_clock::SwapChainPolicy::deferred));
     time.set(1_050);
     assert!(clock.on_signaled().unwrap()); // 50 < 50 is false: ticks
-    assert!(!clock.with_policy(|policy| policy.deferred()));
+    assert!(!clock.with_policy(pr_platform_win::host::swap_chain_clock::SwapChainPolicy::deferred));
 
     assert_eq!(*ticks.borrow(), vec![1_000, 1_050]);
 }
@@ -204,7 +204,7 @@ fn swap_chain_clock_deferred_flag_is_cleared_on_rearm() {
     time.set(5_000);
     clock.subscribe(Box::new(|_| {})); // arm again at 5000
 
-    assert!(!clock.with_policy(|policy| policy.deferred()));
+    assert!(!clock.with_policy(pr_platform_win::host::swap_chain_clock::SwapChainPolicy::deferred));
     assert_eq!(clock.deadline_timestamp(), 5_000 + 2 * 100); // max(last_tick, armed_at) + 2 * period
 }
 
@@ -220,7 +220,7 @@ fn swap_chain_clock_deferred_flag_is_cleared_by_the_deadline_tick() {
     time.set(1_100);
     assert!(clock.on_deadline().unwrap());
 
-    assert!(!clock.with_policy(|policy| policy.deferred()));
+    assert!(!clock.with_policy(pr_platform_win::host::swap_chain_clock::SwapChainPolicy::deferred));
     assert_eq!(clock.deadline_timestamp(), 1_100 + 200);
 }
 
@@ -257,14 +257,23 @@ fn swap_chain_clock_period_follows_the_display_unless_fixed() {
     let time = FakeTime::new(10_050);
     let following = clock_with(&time, Some(timing), None);
     following.subscribe(Box::new(|_| {}));
-    assert_eq!(following.with_policy(|policy| policy.period()), period());
+    assert_eq!(
+        following.with_policy(pr_platform_win::host::swap_chain_clock::SwapChainPolicy::period),
+        period()
+    );
     assert!(following.on_signaled().unwrap());
-    assert_eq!(following.with_policy(|policy| policy.period()), 100);
+    assert_eq!(
+        following.with_policy(pr_platform_win::host::swap_chain_clock::SwapChainPolicy::period),
+        100
+    );
 
     let fixed = clock_with(&time, Some(timing), Some(777));
     fixed.subscribe(Box::new(|_| {}));
     assert!(fixed.on_signaled().unwrap());
-    assert_eq!(fixed.with_policy(|policy| policy.period()), 777);
+    assert_eq!(
+        fixed.with_policy(pr_platform_win::host::swap_chain_clock::SwapChainPolicy::period),
+        777
+    );
 
     // A timing with a refresh period of 0 is "unknown": the period stays.
     let unknown = DisplayTiming {
@@ -274,7 +283,10 @@ fn swap_chain_clock_period_follows_the_display_unless_fixed() {
     let unknown_clock = clock_with(&time, Some(unknown), None);
     unknown_clock.subscribe(Box::new(|_| {}));
     assert!(unknown_clock.on_signaled().unwrap());
-    assert_eq!(unknown_clock.with_policy(|policy| policy.period()), period());
+    assert_eq!(
+        unknown_clock.with_policy(pr_platform_win::host::swap_chain_clock::SwapChainPolicy::period),
+        period()
+    );
 }
 
 // new: the frame time is the vblank grid point but `last_tick` is the wall time `now`
@@ -292,7 +304,10 @@ fn swap_chain_clock_next_tick_frame_is_the_grid_point_but_last_tick_is_now() {
     assert!(clock.on_signaled().unwrap());
 
     assert_eq!(*ticks.borrow(), vec![10_100]);
-    assert_eq!(clock.with_policy(|policy| policy.last_tick()), 10_050);
+    assert_eq!(
+        clock.with_policy(pr_platform_win::host::swap_chain_clock::SwapChainPolicy::last_tick),
+        10_050
+    );
     assert_eq!(clock.deadline_timestamp(), 10_050 + 2 * 100);
 }
 

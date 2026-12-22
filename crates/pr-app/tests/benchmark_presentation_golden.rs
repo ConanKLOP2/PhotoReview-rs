@@ -121,7 +121,7 @@ fn run_case(case: &Value, en: &Localizer, failures: &mut Vec<String>) {
                 &profile_description(&profile, en),
                 str_of(expected, "description"),
             );
-            let item = BenchmarkProfileItem::new(profile.clone());
+            let item = BenchmarkProfileItem::new(profile);
             check(failures, name, "itemName", &item.name(en), str_of(expected, "itemName"));
             check(
                 failures,

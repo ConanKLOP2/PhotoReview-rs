@@ -279,9 +279,9 @@ fn calibration_completed_by_another_lifetime_during_the_last_pass_takes_one_more
     scheduler.cancel();
     // Lifetime 2: while its pass examines img-8 (the last window candidate), release img-8 and wait until the first run
     // drained (its sample is recorded before its report); img-8's key then fails, so the window runs out.
-    let draining = first.clone();
+    let draining = first;
     let release = Arc::clone(&gate);
-    let eighth_hook = eighth.clone();
+    let eighth_hook = eighth;
     *lock(&target.key_hook) = Some(Arc::new(move |path: &str| {
         if !path.eq_ignore_ascii_case(&eighth_hook) {
             return None;

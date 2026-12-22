@@ -256,7 +256,7 @@ impl JsonWindowPlacementStore {
 
     fn slot(&self) -> MutexGuard<'_, Option<PrefetchSlot>> {
         // A poisoned lock only means a panic elsewhere; the slot data is still consistent.
-        self.prefetch.lock().unwrap_or_else(|e| e.into_inner())
+        self.prefetch.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 

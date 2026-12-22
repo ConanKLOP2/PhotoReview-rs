@@ -131,7 +131,7 @@ fn case_only_rename_file_stored_under_a_third_spelling_is_never_lost_or_done() {
     rig.fs.set_stored_file_names_override(Some(vec!["a.JPG".into()]));
     let entry = rig.prepared(&rig.path("a.jpg"), &rig.path("A.jpg"), JournalState::Prepared);
     assert_eq!(
-        RecoveryFileCheck::new(rig.fs.clone()).check(&entry).verdict,
+        RecoveryFileCheck::new(rig.fs).check(&entry).verdict,
         RecoveryVerdict::Conflict
     );
 }
@@ -144,7 +144,7 @@ fn case_only_rename_two_entries_differing_by_case_are_two_files_conflict() {
         .set_stored_file_names_override(Some(vec!["a.jpg".into(), "A.jpg".into()]));
     let entry = rig.prepared(&rig.path("a.jpg"), &rig.path("A.jpg"), JournalState::Prepared);
     assert_eq!(
-        RecoveryFileCheck::new(rig.fs.clone()).check(&entry).verdict,
+        RecoveryFileCheck::new(rig.fs).check(&entry).verdict,
         RecoveryVerdict::Conflict
     );
 }
@@ -539,8 +539,7 @@ fn case_only_rename_native_move_undo_reconcile_uses_temp_root() {
     let fake_bin_fs = Arc::new(FakeFileSystem::new());
     let bin = Arc::new(FakeRecycleBin::new(fake_bin_fs));
     let service = FileActionService::new(journal.clone(), fs.clone(), clock.clone(), bin.clone());
-    let mut undo =
-        UndoService::new(journal.clone(), fs.clone(), bin, Arc::new(EnglishUndoTexts)).with_clock(clock.clone());
+    let mut undo = UndoService::new(journal.clone(), fs.clone(), bin, Arc::new(EnglishUndoTexts)).with_clock(clock);
     let source_text = source.to_string_lossy().into_owned();
     let before = fs.get_file_stat(&source).expect("source stat");
     let renamed = service.rename(
@@ -567,7 +566,7 @@ fn case_only_rename_native_move_undo_reconcile_uses_temp_root() {
         id: "native-reconcile".into(),
         op_type: FileOperationType::Move,
         state: JournalState::Prepared,
-        source: source_text.clone(),
+        source: source_text,
         destination: Some(photos.join("A.jpg").to_string_lossy().into_owned()),
         size: i64::try_from(before.length).expect("native size"),
         last_write_utc: JournalDateTime::utc(before.last_write_utc),

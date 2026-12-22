@@ -959,8 +959,12 @@ fn file_action_scenarios_golden_all_cases_match_the_oracle() {
             if observed.get(field) != expected.get(field) {
                 mismatches.push(format!(
                     "{name}: {field}\n  expected {}\n  observed {}",
-                    expected.get(field).map_or_else(String::new, |v| v.to_string()),
-                    observed.get(field).map_or_else(String::new, |v| v.to_string())
+                    expected
+                        .get(field)
+                        .map_or_else(String::new, std::string::ToString::to_string),
+                    observed
+                        .get(field)
+                        .map_or_else(String::new, std::string::ToString::to_string)
                 ));
             }
         }

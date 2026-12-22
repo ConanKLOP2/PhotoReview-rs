@@ -445,7 +445,7 @@ fn prefetch_for_other_folder_is_cancelled() {
     thread::spawn(move || {
         done_tx
             .send(get(&request_service, &folder("B"), LONG, &CancelToken::none()))
-            .unwrap()
+            .unwrap();
     });
     release_tx.send(()).unwrap();
     assert_eq!(

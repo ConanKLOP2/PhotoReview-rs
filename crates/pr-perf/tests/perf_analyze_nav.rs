@@ -545,7 +545,12 @@ fn key_input_matching_agrees_with_the_brute_force_definition() {
                 _ => expected = Some(k),
             }
         }
-        assert_eq!(nav.t_input_ms, expected.and_then(|k| k.a_num()), "nav {}", nav.nav);
+        assert_eq!(
+            nav.t_input_ms,
+            expected.and_then(pr_perf::csv::PerfRow::a_num),
+            "nav {}",
+            nav.nav
+        );
         if expected.is_some() {
             matched += 1;
         }

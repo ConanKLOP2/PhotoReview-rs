@@ -651,7 +651,7 @@ fn golden_render_geometry() {
         "snap",
     ]
     .iter()
-    .map(|s| s.to_string())
+    .map(std::string::ToString::to_string)
     .collect();
     assert_eq!(expected_kinds, kinds_seen, "golden kinds exercised");
 }

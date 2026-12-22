@@ -241,7 +241,7 @@ fn a_failed_file_dialog_is_reported_not_silent() {
             ..FakeFiles::default()
         });
         let warnings = Rc::new(RecordingWarnings::default());
-        let dialog = ActionProfilesDialog::new(&sample(), Some(files.clone()), Some(warnings.clone()), None);
+        let dialog = ActionProfilesDialog::new(&sample(), Some(files), Some(warnings.clone()), None);
         show_on_owner(dialog.native(), |d, _| {
             command(d, IMPORT_ID, 0);
             command(d, EXPORT_ID, 0);

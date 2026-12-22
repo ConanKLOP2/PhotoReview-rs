@@ -433,7 +433,7 @@ fn raw_on_zoom_shows_delayed_indicator_and_uses_raw_full_decoder() {
     assert!(delays.wait_calls(1));
     assert!(!fixture.loader.is_raw_decode_indicator_visible());
     delays.open(0); // the 300 ms have "elapsed"
-    fixture.pump_until(|loader| loader.is_raw_decode_indicator_visible());
+    fixture.pump_until(pr_app::coordinators::zoom_detail::ZoomDetailLoader::is_raw_decode_indicator_visible);
     assert_eq!(fixture.indicator_changes(), vec![true]);
 
     gate.open();
@@ -551,7 +551,7 @@ fn raw_on_zoom_superseded_load_finishing_late_does_not_clear_the_newer_loads_ind
     assert!(delays.is_cancelled(0), "A's indicator was stopped when B superseded it");
     assert_eq!(delays.wait_returned(0), Some(false));
     delays.open(1); // B's indicator delay elapses while A's decode is still blocked on its gate
-    fixture.pump_until(|loader| loader.is_raw_decode_indicator_visible());
+    fixture.pump_until(pr_app::coordinators::zoom_detail::ZoomDetailLoader::is_raw_decode_indicator_visible);
 
     gate_a.open(); // the superseded load finishes late
     fixture.pump_next();
@@ -575,7 +575,7 @@ fn raw_on_zoom_stale_indicator_elapsed_event_of_a_superseded_slot_does_not_show_
     let _gate_b = raw_decoder.gate("b.cr2");
     let delays = IndicatorGates::new();
     let options = raw_options(&raw_decoder, true, false);
-    let mut fixture = Fixture::build_over(raw_decoder.clone(), SizedDecoder::new(), options, Some(delays.delay()));
+    let mut fixture = Fixture::build_over(raw_decoder, SizedDecoder::new(), options, Some(delays.delay()));
     fixture.set_zoom(Some(1.0));
     fixture.present("a.cr2");
     assert!(delays.wait_calls(1), "A's indicator delay must have started");
@@ -772,12 +772,7 @@ fn raw_full_decode_never_changes_the_previews_recorded_dimensions() {
     let ordinary = SizedDecoder::new();
     ordinary.set_original(6720, 4480);
     let options = raw_options(&raw_decoder, true, false);
-    let mut fixture = Fixture::build_over(
-        raw_decoder.clone(),
-        ordinary,
-        options,
-        Some(IndicatorGates::new().delay()),
-    );
+    let mut fixture = Fixture::build_over(raw_decoder, ordinary, options, Some(IndicatorGates::new().delay()));
     let preview = preview_6720();
     let (_, path) = fixture.present_preview("dims.cr2", &preview);
     let key = fixture
@@ -930,7 +925,7 @@ fn reset_cancels_a_queued_decode_so_it_never_starts_once_the_slot_frees() {
 
     gate_a.open(); // the slot frees: a cancelled B must be dropped before it reaches the decoder
     gate_c.open();
-    fixture.pump_until(|loader| loader.is_showing_original());
+    fixture.pump_until(pr_app::coordinators::zoom_detail::ZoomDetailLoader::is_showing_original);
     fixture.settle(3); // A's, B's and C's completions were all sent and applied
 
     assert_eq!(fixture.decoder.original_decodes("b.jpg"), 0);

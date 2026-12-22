@@ -64,7 +64,7 @@ fn export_then_import_round_trip_and_a_repaired_import_notice_inside_the_modal_l
             *picker.0.borrow_mut() = None;
             desktop::command(d.native(), EXPORT_ID, 0);
             // Import of a valid file refreshes the values and shows nothing.
-            let mut changed = written.clone();
+            let mut changed = written;
             changed["LoggingEnabled"] = serde_json::json!(false);
             changed["Shortcuts"]["Next"] = serde_json::json!("F9");
             std::fs::write(&file, serde_json::to_string(&changed).unwrap()).unwrap();

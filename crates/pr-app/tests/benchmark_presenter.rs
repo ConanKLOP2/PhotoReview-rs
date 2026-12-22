@@ -1228,7 +1228,7 @@ fn row_cell_texts_ten_columns_in_order() {
     let empty = BenchmarkResultRow::new(
         profile.clone(),
         BenchmarkPhaseResult::new(
-            profile.id.clone(),
+            profile.id,
             BenchmarkWorkload::Sequential,
             Vec::new(),
             BenchmarkResultStatus::InsufficientData,

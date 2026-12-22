@@ -59,31 +59,31 @@ impl SettingsPageHost for TooltipHost {
         self.inner.control_text(id)
     }
     fn set_control_text(&self, id: i32, text: &str) {
-        self.inner.set_control_text(id, text)
+        self.inner.set_control_text(id, text);
     }
     fn is_control_checked(&self, id: i32) -> bool {
         self.inner.is_control_checked(id)
     }
     fn set_control_checked(&self, id: i32, checked: bool) {
-        self.inner.set_control_checked(id, checked)
+        self.inner.set_control_checked(id, checked);
     }
     fn combo_selected_index(&self, id: i32) -> i32 {
         self.inner.combo_selected_index(id)
     }
     fn set_combo_selected_index(&self, id: i32, index: i32) {
-        self.inner.set_combo_selected_index(id, index)
+        self.inner.set_combo_selected_index(id, index);
     }
     fn set_combo_items(&self, id: i32, items: &[String], selected: i32) {
-        self.inner.set_combo_items(id, items, selected)
+        self.inner.set_combo_items(id, items, selected);
     }
     fn slider_value(&self, id: i32) -> i32 {
         self.inner.slider_value(id)
     }
     fn set_slider_value(&self, id: i32, value: i32) {
-        self.inner.set_slider_value(id, value)
+        self.inner.set_slider_value(id, value);
     }
     fn set_slider_range(&self, id: i32, min: i32, max: i32) {
-        self.inner.set_slider_range(id, min, max)
+        self.inner.set_slider_range(id, min, max);
     }
     fn set_control_tooltip(&self, id: i32, text: TextFn) {
         self.tooltips.borrow_mut().push((id, text()));
@@ -92,22 +92,22 @@ impl SettingsPageHost for TooltipHost {
         self.inner.current_shortcut_texts()
     }
     fn set_control_enabled(&self, id: i32, enabled: bool) {
-        self.inner.set_control_enabled(id, enabled)
+        self.inner.set_control_enabled(id, enabled);
     }
     fn is_control_enabled(&self, id: i32) -> bool {
         self.inner.is_control_enabled(id)
     }
     fn set_control_visible(&self, id: i32, visible: bool) {
-        self.inner.set_control_visible(id, visible)
+        self.inner.set_control_visible(id, visible);
     }
     fn focus_control(&self, id: i32) {
-        self.inner.focus_control(id)
+        self.inner.focus_control(id);
     }
     fn relayout_active_page(&self) {
-        self.inner.relayout_active_page()
+        self.inner.relayout_active_page();
     }
     fn warn(&self, title: &str, message: &str) {
-        self.inner.warn(title, message)
+        self.inner.warn(title, message);
     }
     fn ui_post(&self) -> Arc<dyn SettingsUiPost> {
         self.inner.ui_post()
@@ -119,7 +119,7 @@ impl SettingsPageHost for TooltipHost {
         self.inner.refresh_actions_json_from_pages()
     }
     fn set_actions_json(&self, json: &str, source: &str) {
-        self.inner.set_actions_json(json, source)
+        self.inner.set_actions_json(json, source);
     }
 }
 

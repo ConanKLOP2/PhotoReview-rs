@@ -312,7 +312,7 @@ fn embedded_preview_new_defaults_header_resolved_to_false() {
     assert!(!preview.header_resolved);
     let resolved = EmbeddedPreview {
         header_resolved: true,
-        ..preview.clone()
+        ..preview
     };
     assert_ne!(resolved, preview);
 }

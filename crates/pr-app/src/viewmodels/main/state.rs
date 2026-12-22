@@ -1090,11 +1090,7 @@ impl MainViewModel {
         if !self.journal_warning {
             return line;
         }
-        let warning = self.with_ctx(|ctx| {
-            ctx.texts
-                .get(pr_l10n::keys::STATUS_ACTION_JOURNAL_NOT_SAVED)
-                .to_string()
-        });
+        let warning = self.with_ctx(|ctx| ctx.texts.get(pr_l10n::keys::STATUS_ACTION_JOURNAL_NOT_SAVED));
         if line.is_empty() {
             warning
         } else if line.contains(&warning) {
@@ -1324,7 +1320,7 @@ impl MainViewModel {
                 result.merge(self.dispatch(event));
             }
         }
-        let presenter = self.with_presenter(|presenter, env| presenter.pump(env));
+        let presenter = self.with_presenter(crate::coordinators::presenter::state::ImagePresenter::pump);
         result.merge(self.finish_presenter_call(presenter));
         if !self.sink.is_empty() || self.controller_present_outstanding {
             result.merge(self.apply_sink_actions());

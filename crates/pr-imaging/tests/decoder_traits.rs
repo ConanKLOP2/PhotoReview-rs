@@ -442,7 +442,7 @@ fn text_and_source_bytes_wrappers_compose_in_either_order() {
         .with_user_text(text("loc"))
         .attach_source_bytes(bytes.clone());
     let b = DecodeError::InvalidData { message: "m".into() }
-        .attach_source_bytes(bytes.clone())
+        .attach_source_bytes(bytes)
         .with_user_text(text("loc"));
     for error in [a, b] {
         assert_eq!(error.describe(), "loc");

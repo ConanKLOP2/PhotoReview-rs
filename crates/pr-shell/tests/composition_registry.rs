@@ -206,7 +206,7 @@ fn host_without_wpf_resolves_the_shared_graph_with_the_production_defaults() {
     assert!(Arc::ptr_eq(&settings, &services.settings_store()));
     assert!(Arc::ptr_eq(
         &services.log(),
-        &(log.clone() as Arc<dyn pr_core::abstractions::Log>)
+        &(log as Arc<dyn pr_core::abstractions::Log>)
     ));
     assert!(services.key_names().is_valid_key_name("F5"));
     assert!(!services.key_names().is_valid_key_name("NotAKey"));
@@ -676,7 +676,7 @@ fn build_creates_nothing_and_singleton_cells_share_instances() {
     assert!(!services.paths().config_file.exists());
     assert!(Arc::ptr_eq(
         &services.log(),
-        &(log.clone() as Arc<dyn pr_core::abstractions::Log>)
+        &(log as Arc<dyn pr_core::abstractions::Log>)
     ));
     assert!(Arc::ptr_eq(&services.metrics(), &services.metrics()));
     assert!(Arc::ptr_eq(&services.settings_store(), &services.settings_store()));

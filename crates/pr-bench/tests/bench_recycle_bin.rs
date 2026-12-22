@@ -290,7 +290,7 @@ mod adv {
         let f = r.join("a.bin");
         fs::write(&f, [1]).unwrap();
         let res = del(&r.join("*.bin"));
-        assert!(res.is_err(), "oracle IOException, got {:?}", res);
+        assert!(res.is_err(), "oracle IOException, got {res:?}");
         assert!(f.exists());
     }
     #[test]
@@ -465,7 +465,7 @@ mod adv {
         let res = del(&f);
         let mut b = [0u8; 1];
         let _ = h.read(&mut b);
-        assert!(res.is_err(), "oracle IOException got {:?}", res);
+        assert!(res.is_err(), "oracle IOException got {res:?}");
         drop(h);
         assert!(f.exists());
     }

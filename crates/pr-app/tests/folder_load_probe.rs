@@ -156,7 +156,7 @@ fn probe_non_current_removed_keeps_current_path_at_new_index() {
     assert_eq!(env.paths(), vec![b, c.clone()]);
     assert_eq!(env.current_path(), Some(c));
     assert_eq!(env.catalog.current_index(), 1);
-    assert_eq!(env.sink.removals(), vec![(vec![a.clone()], false)]);
+    assert_eq!(env.sink.removals(), vec![(vec![a], false)]);
 }
 
 // C#: FolderLoadCoordinatorTests.Probe_CurrentUnreadable_AdvancesLikeDelete

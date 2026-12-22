@@ -315,7 +315,7 @@ struct Env {
 
 impl Env {
     fn new() -> Self {
-        let guard = NATIVE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let guard = NATIVE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let scope = ActivationScope::from_manifest_text(SHELL_MANIFEST).expect("activation scope");
         let module = kernel32::get_module_handle().expect("module");
         // SAFETY: the system `STATIC` class has no creation parameter (`param` 0); the window is a hidden popup that is never shown.

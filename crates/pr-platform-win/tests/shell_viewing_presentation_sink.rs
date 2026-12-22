@@ -36,7 +36,7 @@ fn cap(b: bool) -> &'static str {
 fn callbacks(log: &Log) -> SinkCallbacks {
     let l = Rc::clone(log);
     let set_current_image: SetCurrentImageCallback = Box::new(move |_image, is_file_change, _change| {
-        l.borrow_mut().push(format!("viewmodel:{}", cap(is_file_change)))
+        l.borrow_mut().push(format!("viewmodel:{}", cap(is_file_change)));
     });
     let l = Rc::clone(log);
     let set_status_text: Box<dyn FnMut(&str)> = Box::new(move |s| l.borrow_mut().push(format!("status:{s}")));
@@ -57,7 +57,7 @@ fn hub_with_log(log: &Log) -> Rc<ShellPresentationHub> {
     let hub = Rc::new(ShellPresentationHub::with_perf(FakePerfMarks::new(true)));
     let l = Rc::clone(log);
     hub.subscribe_image_changed(Rc::new(move |_image, is_file_change| {
-        l.borrow_mut().push(format!("surface:{}", cap(is_file_change)))
+        l.borrow_mut().push(format!("surface:{}", cap(is_file_change)));
     }));
     hub
 }

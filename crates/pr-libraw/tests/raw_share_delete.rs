@@ -38,7 +38,7 @@ fn plenty() -> Arc<dyn MemoryInfoSource> {
 fn strict() -> bool {
     matches!(
         std::env::var("PHOTOREVIEW_RS_SYNTHETIC_STRICT").as_deref(),
-        Ok("1") | Ok("true")
+        Ok("1" | "true")
     )
 }
 

@@ -98,7 +98,7 @@ fn window_service_extensions_carry_the_dialog_service_and_the_zoom_prompt() {
     let dialogs = extensions
         .get::<DialogServiceOption>()
         .expect("DialogServiceOption is present");
-    assert!(format!("{:?}", dialogs).contains("DialogServiceOption"));
+    assert!(format!("{dialogs:?}").contains("DialogServiceOption"));
     assert!(std::ptr::addr_eq(Rc::as_ptr(&dialogs.0), Rc::as_ptr(&s.dialog_service)));
     assert!(extensions.get::<ZoomPromptOption>().is_some());
 }

@@ -471,7 +471,7 @@ mod source_bytes_cache {
         let cache = Arc::new(new_cache(1024));
         let (sent, received) = mpsc::channel::<(ThreadId, bool)>();
         let worker_cache = Arc::clone(&cache);
-        let worker_path = path.clone();
+        let worker_path = path;
         let _worker = thread::spawn(move || {
             let id = thread::current().id();
             let ok = worker_cache.get_or_read(&worker_path).is_ok();
@@ -926,7 +926,7 @@ mod source_bytes_cache_robustness {
         let (started_tx, started_rx) = mpsc::channel::<()>();
         let (evictor_done_tx, evictor_done_rx) = mpsc::channel::<()>();
         let evictor_cache = Arc::clone(&cache);
-        let evictor_path = path.clone();
+        let evictor_path = path;
         let _evictor = thread::spawn(move || {
             let _ = started_tx.send(());
             if clear {
@@ -987,7 +987,7 @@ mod source_bytes_cache_robustness {
         })));
         let (result_tx, result_rx) = mpsc::channel();
         let reader_cache = Arc::clone(&cache);
-        let reader_path = racing.clone();
+        let reader_path = racing;
         let _reader = thread::spawn(move || {
             let _ = result_tx.send(reader_cache.get_or_read(&reader_path).is_ok());
         });
@@ -1185,7 +1185,6 @@ mod source_bytes_cache_robustness {
             let cache = Arc::clone(&cache);
             let barrier = Arc::clone(&barrier);
             let stop = Arc::clone(&stop);
-            let paths = paths.clone();
             let _ = thread::spawn(move || {
                 let mut rng = XorShift::new(99);
                 barrier.wait();

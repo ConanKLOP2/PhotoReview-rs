@@ -162,7 +162,7 @@ fn fail_retry_superseded_by_another_writer_returns_null_and_appends_nothing() {
             state: JournalState::Committed,
             error: None,
             error_code: None,
-            ..failed.clone()
+            ..failed
         })
         .expect("other process commits");
 
@@ -199,7 +199,7 @@ fn begin_retry_superseded_before_prepared_returns_the_csharp_superseded_message(
             state: JournalState::Prepared,
             ..failed.clone()
         },
-        Some(failed.clone()),
+        Some(failed),
     );
 
     let err = tx.begin().expect_err("superseded retry must not begin");
@@ -233,7 +233,7 @@ fn fail_retry_whose_prepared_append_threw_still_journals_the_failure() {
             state: JournalState::Prepared,
             ..failed.clone()
         },
-        Some(failed.clone()),
+        Some(failed),
     );
     fs.fail(FsOp::OpenAppend, journal_file(), io::ErrorKind::Other); // "disk full"
     assert!(tx.try_begin().is_err());
@@ -285,7 +285,7 @@ fn fail_retry_still_current_returns_the_failed_record() {
             state: JournalState::Prepared,
             ..failed.clone()
         },
-        Some(failed.clone()),
+        Some(failed),
     );
     assert!(tx.try_begin().expect("try_begin"));
 
@@ -515,7 +515,7 @@ fn replay_transaction_case(case: &Value) {
     let other = OperationJournal::with_options(
         &paths,
         fs.clone(),
-        clock.clone(),
+        clock,
         OperationJournalOptions {
             append_retry_delay: Some(Arc::new(|_| {})),
             ..OperationJournalOptions::default()
@@ -690,7 +690,7 @@ fn verify_moved_source_still_present_is_move_source_not_removed_without_a_stat_o
     let (disk, journal) = fake_journal(&clock);
     disk.add_file(r"C:\photos\op.jpg", &[7u8; 10]);
     disk.add_file(r"C:\sel\op.jpg", &[7u8; 10]);
-    let hooked = HookFileSystem::new(disk.clone());
+    let hooked = HookFileSystem::new(disk);
     let stats = Arc::new(AtomicUsize::new(0));
     hooked.set_stat_hook(Some(Arc::new({
         let stats = stats.clone();
@@ -789,7 +789,7 @@ fn verify_destination_stat_failure_is_returned_unchanged() {
     let clock = Arc::new(FakeClock::at(base()));
     let (disk, journal) = fake_journal(&clock);
     disk.add_file(r"C:\sel\op.jpg", &[1u8; 10]);
-    let hooked = HookFileSystem::new(disk.clone());
+    let hooked = HookFileSystem::new(disk);
     hooked.set_stat_hook(Some(Arc::new(|_| {
         Some(io::Error::new(io::ErrorKind::PermissionDenied, "stat denied"))
     })));

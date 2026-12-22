@@ -458,7 +458,10 @@ fn catalog_feed_entries_and_version_fns_read_the_published_state() {
     let worker = std::thread::spawn(move || (entries().unwrap(), version().unwrap()));
     let (snapshot, observed) = worker.join().unwrap();
     assert_eq!(
-        snapshot.iter().map(|entry| entry.path()).collect::<Vec<_>>(),
+        snapshot
+            .iter()
+            .map(pr_core::catalog::types::CatalogEntry::path)
+            .collect::<Vec<_>>(),
         ["first.jpg", "second.jpg"]
     );
     assert_eq!(observed, expected);

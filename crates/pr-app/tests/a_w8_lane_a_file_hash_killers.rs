@@ -363,7 +363,7 @@ fn service_on(d: &Disk, gate: Option<mpsc::Receiver<()>>) -> Arc<FileHashService
 fn get_returns_with_a_token_that_never_fires() {
     let d = disk();
     let service = service_on(&d, None);
-    let path = d.path.clone();
+    let path = d.path;
     let hash = bounded("get with CancelToken::none()", move || {
         service.get(&path, &CancelToken::none())
     });
@@ -375,7 +375,7 @@ fn get_returns_with_a_token_that_never_fires() {
 fn get_unregisters_the_flight_after_success() {
     let d = disk();
     let service = service_on(&d, None);
-    let path = d.path.clone();
+    let path = d.path;
     let s2 = service.clone();
     let p2 = path.clone();
     let hash = bounded("get", move || s2.get(&p2, &CancelToken::none()));

@@ -65,7 +65,7 @@ fn report_writes_configured_file_and_creates_directory() {
     assert!(text.contains("[ToolsMenu] Other 0x00000007: two"));
     assert_eq!(text.matches("[ContextMenu]").count(), 1);
     assert_eq!(text.matches("[ToolsMenu]").count(), 1);
-    assert_eq!(error_log::current_path(), Some(path.clone()));
+    assert_eq!(error_log::current_path(), Some(path));
     error_log::configure(None);
 }
 

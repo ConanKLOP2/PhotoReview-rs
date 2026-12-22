@@ -38,7 +38,7 @@ impl FakeShell {
         *self.state.lock().unwrap()
     }
     pub fn set_state(&self, s: ShellMenuState) {
-        *self.state.lock().unwrap() = s
+        *self.state.lock().unwrap() = s;
     }
     pub fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap().clone()
@@ -145,7 +145,7 @@ impl PageHost {
         self.calls.borrow().clone()
     }
     pub fn clear_calls(&self) {
-        self.calls.borrow_mut().clear()
+        self.calls.borrow_mut().clear();
     }
     pub fn warnings(&self) -> Vec<(String, String)> {
         self.warnings.borrow().clone()

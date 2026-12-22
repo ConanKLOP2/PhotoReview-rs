@@ -174,7 +174,7 @@ fn decodes(executor: &BenchmarkImageExecutor, path: &str) -> bool {
 
 /// Number of entries in a directory; 0 when it does not exist.
 fn entries(dir: &Path) -> usize {
-    fs::read_dir(dir).map(|items| items.count()).unwrap_or(0)
+    fs::read_dir(dir).map(std::iter::Iterator::count).unwrap_or(0)
 }
 
 fn written() -> DateTimeUtc {

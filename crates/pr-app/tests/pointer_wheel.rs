@@ -229,7 +229,7 @@ fn on_wheel_does_not_feed_the_touchpad_classifier_when_the_feature_is_off() {
 fn zoom_in_without_images_does_nothing() {
     let mut f = Fixture::new();
     f.commands.has_images = false;
-    f.run(|c, ctx| c.zoom_in(ctx));
+    f.run(pr_app::input::pointer::PointerInputController::zoom_in);
     assert!(f.viewer.is_fit());
     assert!(f.surface.scrolls.is_empty());
 }
@@ -239,7 +239,7 @@ fn zoom_in_without_images_does_nothing() {
 fn zoom_out_without_images_does_nothing() {
     let mut f = Fixture::new();
     f.commands.has_images = false;
-    f.run(|c, ctx| c.zoom_out(ctx));
+    f.run(pr_app::input::pointer::PointerInputController::zoom_out);
     assert!(f.viewer.is_fit());
     assert!(f.surface.scrolls.is_empty());
 }
@@ -248,9 +248,9 @@ fn zoom_out_without_images_does_nothing() {
 #[test]
 fn zoom_in_increases_zoom_zoom_out_decreases_it_back() {
     let mut f = Fixture::new();
-    f.run(|c, ctx| c.zoom_in(ctx));
+    f.run(pr_app::input::pointer::PointerInputController::zoom_in);
     let up = f.viewer.zoom();
-    f.run(|c, ctx| c.zoom_out(ctx));
+    f.run(pr_app::input::pointer::PointerInputController::zoom_out);
     assert!(up > f.viewer.zoom());
 }
 
@@ -280,7 +280,7 @@ fn zoom_in_pointer_over_the_viewport_zooms_at_the_pointer_not_the_centre() {
         KeyboardZoomAnchor::Pointer,
         Some(point(100.0, 200.0)),
         point(100.0, 200.0),
-        |c, ctx| c.zoom_in(ctx),
+        pr_app::input::pointer::PointerInputController::zoom_in,
     );
 }
 // C#: PointerInputControllerTests.ZoomInAsync_PointerOutsideTheViewport_FallsBackToTheCentre
@@ -297,7 +297,7 @@ fn zoom_in_viewport_centre_setting_ignores_the_pointer_even_when_it_is_over_the_
         KeyboardZoomAnchor::ViewportCentre,
         Some(point(100.0, 200.0)),
         point(400.0, 300.0),
-        |c, ctx| c.zoom_in(ctx),
+        pr_app::input::pointer::PointerInputController::zoom_in,
     );
 }
 // C#: PointerInputControllerTests.ZoomOutAsync_PointerOverTheViewport_ZoomsAtThePointer_NotTheCentre
@@ -307,7 +307,7 @@ fn zoom_out_pointer_over_the_viewport_zooms_at_the_pointer_not_the_centre() {
         KeyboardZoomAnchor::Pointer,
         Some(point(100.0, 200.0)),
         point(100.0, 200.0),
-        |c, ctx| c.zoom_out(ctx),
+        pr_app::input::pointer::PointerInputController::zoom_out,
     );
 }
 // C#: PointerInputControllerTests.ZoomActualSizeAsync_PointerOverTheViewport_ZoomsAtThePointer_NotTheCentre
@@ -317,7 +317,7 @@ fn zoom_actual_size_pointer_over_the_viewport_zooms_at_the_pointer_not_the_centr
         KeyboardZoomAnchor::Pointer,
         Some(point(100.0, 200.0)),
         point(100.0, 200.0),
-        |c, ctx| c.zoom_actual_size(ctx),
+        pr_app::input::pointer::PointerInputController::zoom_actual_size,
     );
 }
 

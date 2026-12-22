@@ -860,7 +860,7 @@ fn run_combo(out: &Path, surface: &str, combo: &Combo, build: &dyn Fn(&Combo) ->
             } else {
                 with_record(|r| {
                     r.geometry_only
-                        .push(format!("{key}: {found} violation(s), window {w}x{h} px"))
+                        .push(format!("{key}: {found} violation(s), window {w}x{h} px"));
                 });
             }
         };

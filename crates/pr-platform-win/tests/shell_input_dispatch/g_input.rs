@@ -219,7 +219,7 @@ fn command(rig: &Rig, step: &Value, index: usize) -> Result<(), String> {
                 .viewer
                 .borrow_mut()
                 .swap_source_size(x as i32, y as i32, &mut |before| {
-                    rig.input.on_source_size_swapping(before)
+                    rig.input.on_source_size_swapping(before);
                 });
             rig.content.suspended.set(false);
             viewer_changed(rig);

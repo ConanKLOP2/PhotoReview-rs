@@ -1605,7 +1605,7 @@ pub mod json {
                 c => {
                     let mut buf = [0u16; 2];
                     for unit in c.encode_utf16(&mut buf) {
-                        let _ = write!(out, "\\u{:04X}", unit);
+                        let _ = write!(out, "\\u{unit:04X}");
                     }
                 }
             }

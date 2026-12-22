@@ -205,7 +205,7 @@ impl FileActionController {
                 error: None,
             }));
         }
-        let group = entry.capture_group.clone();
+        let group = entry.capture_group;
         let check = if let Some(group) = &group {
             CaptureGroupRenamePlan::build(group, Some(typed_name), false).check
         } else {
@@ -252,7 +252,7 @@ impl FileActionController {
         let cancel = CancelToken::none();
         let source_owned = source.to_owned();
         let request = RenameRequest {
-            source: source_owned.clone(),
+            source: source_owned,
             new_file_name: check.new_file_name,
         };
         let typed_stem = typed_name.to_owned();
@@ -342,7 +342,7 @@ impl FileActionController {
                                 new_path: None,
                                 problem: pr_core::file_actions::rename::RenameNameProblem::None,
                                 invalid_character: None,
-                                error: Some(error.clone()),
+                                error: Some(error),
                             },
                             status_text: Some(text),
                             status_failed: true,
@@ -456,15 +456,12 @@ impl FileActionController {
             .is_some_and(|result| result.succeeded && result.no_change)
             || (grouped.as_ref().is_some_and(|result| result.succeeded) && renames.is_empty() && !conflict);
         let status = if no_change {
-            self.status_of(
-                "status.renameUnchanged",
-                &[LocArg::new("fileName", source_name.clone())],
-            )
+            self.status_of("status.renameUnchanged", &[LocArg::new("fileName", source_name)])
         } else if succeeded {
             self.status_of(
                 "status.renamed",
                 &[
-                    LocArg::new("oldName", source_name.clone()),
+                    LocArg::new("oldName", source_name),
                     LocArg::new("newName", get_file_name(&new_shown_path)),
                 ],
             )
@@ -472,7 +469,7 @@ impl FileActionController {
             self.status_of(
                 "status.renameFailed",
                 &[
-                    LocArg::new("fileName", source_name.clone()),
+                    LocArg::new("fileName", source_name),
                     LocArg::new("message", error.clone().unwrap_or_default()),
                 ],
             )
@@ -514,7 +511,7 @@ impl FileActionController {
                         new_path: succeeded.then(|| new_shown_path.clone()),
                         problem: pr_core::file_actions::rename::RenameNameProblem::None,
                         invalid_character: None,
-                        error: error.clone(),
+                        error,
                     },
                 }));
                 return FileActionStep::Pending;
@@ -530,11 +527,7 @@ impl FileActionController {
         let new_path = if !succeeded {
             None
         } else {
-            Some(if no_change {
-                flight.source.clone()
-            } else {
-                new_shown_path
-            })
+            Some(if no_change { flight.source } else { new_shown_path })
         };
         FileActionStep::Done(FileActionDone::Renamed(FileRenameResult {
             status: if no_change {

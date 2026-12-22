@@ -1527,7 +1527,7 @@ fn toggle_capture_group_member_when_the_other_member_fails_to_decode_keeps_the_p
     let decoder = support::preview_fakes::SizedDecoder::new();
     decoder.fail("a.cr2");
     let mut env = MainEnv::with_options(EnvOptions {
-        decoder: decoder.clone(),
+        decoder,
         settings: Box::new(|settings| {
             pair_settings(settings);
             // The full decode is the one the fake can fail: Original mode decodes without a box.

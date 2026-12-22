@@ -237,7 +237,7 @@ fn resolve_real_path_follows_live_and_dangling_private_junctions() {
             .arg(target)
             .output()
             .unwrap();
-        assert!(output.status.success(), "junction failed: {:?}", output);
+        assert!(output.status.success(), "junction failed: {output:?}");
         link
     };
     let live = junction("live", &target);

@@ -120,7 +120,7 @@ fn middle_click_row_maps_every_index_and_defaults_to_actual_size() {
     ] {
         let mut target = settings();
         apply("MiddleClickAction", &mut target, |f| {
-            f.middle_click_action_index = index
+            f.middle_click_action_index = index;
         });
         assert_eq!(target.middle_click_action, Some(action));
         let mut s = settings();
@@ -134,7 +134,7 @@ fn middle_click_row_maps_every_index_and_defaults_to_actual_size() {
         let mut target = settings();
         target.middle_click_action = Some(MiddleClickAction::Fit);
         apply("MiddleClickAction", &mut target, |f| {
-            f.middle_click_action_index = index
+            f.middle_click_action_index = index;
         });
         assert_eq!(
             target.middle_click_action,
@@ -321,7 +321,7 @@ fn raw_wheel_glide_anchor_journal_and_delete_rows_round_trip() {
         let mut target = settings();
         target.kinetic_glide_smoothing = None;
         apply("KineticGlideSmoothing", &mut target, |f| {
-            f.kinetic_glide_smoothing_index = index
+            f.kinetic_glide_smoothing_index = index;
         });
         assert_eq!(target.kinetic_glide_smoothing, Some(smoothing));
     }
@@ -338,7 +338,7 @@ fn raw_wheel_glide_anchor_journal_and_delete_rows_round_trip() {
         let mut target = settings();
         target.keyboard_zoom_anchor = None;
         apply("KeyboardZoomAnchor", &mut target, |f| {
-            f.keyboard_zoom_anchor_index = index
+            f.keyboard_zoom_anchor_index = index;
         });
         assert_eq!(target.keyboard_zoom_anchor, Some(anchor));
     }
@@ -376,7 +376,7 @@ fn raw_wheel_glide_anchor_journal_and_delete_rows_round_trip() {
         let mut target = settings();
         target.allow_permanent_delete_without_recycle_bin = !value;
         apply("AllowPermanentDeleteWithoutRecycleBin", &mut target, |f| {
-            f.allow_permanent_delete = value
+            f.allow_permanent_delete = value;
         });
         assert_eq!(target.allow_permanent_delete_without_recycle_bin, value);
     }

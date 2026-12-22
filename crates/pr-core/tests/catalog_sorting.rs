@@ -271,7 +271,7 @@ fn name_descending_is_exact_reverse_of_ascending_including_ties() {
     let input = out_of_order_entries();
     let asc = sort_entries(&input, ImageSortMode::NameAscending, None);
     let desc = sort_entries(&input, ImageSortMode::NameDescending, None);
-    let mut reversed = asc.clone();
+    let mut reversed = asc;
     reversed.reverse();
     // Whole entries: the two img10.jpg entries differ by length, so the tie reversal is visible.
     assert_eq!(reversed, desc);

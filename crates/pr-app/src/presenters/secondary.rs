@@ -221,7 +221,7 @@ impl DiagnosticsPresenter {
         };
 
         let present_histogram = if snapshot.present_histogram.is_empty() {
-            not_available.clone()
+            not_available
         } else {
             snapshot
                 .present_histogram

@@ -1031,7 +1031,7 @@ fn status_error_takes_the_error_background_and_a_message_to_read_wraps() {
     let error_fill = palette::get("Dark.ErrorBackground").expect("Dark.ErrorBackground");
     let long = "Could not decode a-very-long-file-name.cr3: the file is damaged or truncated ".repeat(3);
     let error = OverlayModel {
-        status_text: long.clone(),
+        status_text: long,
         exif_visible: false,
         status_is_error: true,
         status_wraps: true,
@@ -1070,7 +1070,7 @@ fn status_error_shown_only_in_the_centre_does_not_tint_the_skipped_row() {
         status_panel_visible: true,
         file_info_visible: true,
         status_text: text.clone(),
-        center_message_text: text.clone(),
+        center_message_text: text,
         has_skipped_entries: true,
         status_is_error: true,
         status_wraps: true,

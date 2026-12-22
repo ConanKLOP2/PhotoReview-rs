@@ -626,7 +626,7 @@ impl MainViewModel {
             .catalog
             .find(&shown)
             .and_then(|entry| entry.capture_group.as_ref())
-            .map(|group| group.raw_path());
+            .map(pr_core::catalog::types::CaptureGroup::raw_path);
         let path = ExternalEditors::resolve_file_to_send(
             &shown,
             paired,
@@ -673,7 +673,7 @@ impl MainViewModel {
             .compare()
             .selected_path()
             .or_else(|| self.presenter.current_presented_path())
-            .or_else(|| self.catalog.current().map(|entry| entry.path()))
+            .or_else(|| self.catalog.current().map(pr_core::catalog::types::CatalogEntry::path))
             .filter(|path| !path.is_empty())
             .map(str::to_owned)
     }

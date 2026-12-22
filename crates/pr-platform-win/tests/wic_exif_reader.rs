@@ -738,7 +738,7 @@ fn read_metadata_values_windows_fallback_is_accepted_only_in_one_to_eight_when_t
     let exif_shapes: [Option<QueryValue>; 3] = [None, Some(QueryValue::U16(0)), Some(QueryValue::U16(9))];
 
     for (tag, expected) in rows {
-        for exif in exif_shapes.iter() {
+        for exif in &exif_shapes {
             let windows = Some(QueryValue::U16(tag));
             assert_eq!(
                 orientation_with(exif.clone(), windows, true),

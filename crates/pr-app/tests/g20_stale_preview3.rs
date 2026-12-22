@@ -668,7 +668,10 @@ fn post_present_stat_of_a_superseded_navigation_finishing_late_applies_nothing()
         "a's catalog entry was not touched by the late stat"
     );
     assert_eq!(f.catalog.current_index(), 1);
-    assert_eq!(f.catalog.current().map(|entry| entry.path()), Some(b.as_str()));
+    assert_eq!(
+        f.catalog.current().map(pr_core::catalog::types::CatalogEntry::path),
+        Some(b.as_str())
+    );
     assert_eq!(
         f.metrics.snapshot().presented_images,
         1,
@@ -750,7 +753,10 @@ fn header_read_returns_late(b_settled_first: bool) {
     assert_eq!(presented_paths(&f), vec![a, b.clone()]);
     assert_eq!(images_shown(&f), 2, "a's image, then b's image: nothing else");
     assert_eq!(f.catalog.current_index(), 1);
-    assert_eq!(f.catalog.current().map(|entry| entry.path()), Some(b.as_str()));
+    assert_eq!(
+        f.catalog.current().map(pr_core::catalog::types::CatalogEntry::path),
+        Some(b.as_str())
+    );
     assert_eq!(f.metrics.snapshot().presented_images, 1);
     let on_screen = f.presenter.current_image().expect("an image is shown");
     assert!(same_platform_image(

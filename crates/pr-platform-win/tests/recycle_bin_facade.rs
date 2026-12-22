@@ -483,7 +483,7 @@ fn send_to_recycle_bin_accepts_fake_shell_removal_of_test_owned_temp_file() {
     let shell_path = path.clone();
     let bin = healthy_bin(
         Some(DriveType::Fixed),
-        |candidate| candidate.exists(),
+        std::path::Path::exists,
         |candidate| fs::metadata(candidate).map(|metadata| metadata.len()),
         move |_| fs::remove_file(&shell_path).map(|()| ShellRecycleOutcome::MovedToRecycleBin),
         |_| panic!("recycle test must not call permanent delete"),

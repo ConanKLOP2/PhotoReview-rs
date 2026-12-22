@@ -372,7 +372,10 @@ fn part_journal_warning(rec: &mut Rec) {
         .on_ui(|p| p.view_model.borrow().compare().is_visible())
         .unwrap_or(false)
     {
-        let _ = run.on_ui(|p| p.main_window.update_view_model(|vm| vm.toggle_compare()));
+        let _ = run.on_ui(|p| {
+            p.main_window
+                .update_view_model(pr_app::viewmodels::main::MainViewModel::toggle_compare);
+        });
     }
     if wait_for(&run, 20, |p| {
         let vm = p.view_model.borrow();
@@ -380,7 +383,10 @@ fn part_journal_warning(rec: &mut Rec) {
     }) {
         latch_journal_warning(rec, &run, "journal-warning-compare");
         journal_shots(rec, &run, "journal-warning-compare", "Compare", &|_| true);
-        let _ = run.on_ui(|p| p.main_window.update_view_model(|vm| vm.toggle_compare()));
+        let _ = run.on_ui(|p| {
+            p.main_window
+                .update_view_model(pr_app::viewmodels::main::MainViewModel::toggle_compare);
+        });
         wait_for(&run, 10, |p| !p.view_model.borrow().compare().is_visible());
     } else {
         rec.not_possible("journal-warning-compare: Compare never showed two images within the bound");
@@ -689,7 +695,10 @@ fn part_compare_and_fullscreen(rec: &mut Rec) {
             .unwrap_or(false);
         if !visible {
             rec.not_possible("Compare: the key C posted to the window did not toggle Compare; the picture uses the view-model command `toggle_compare` instead");
-            let _ = run.on_ui(|p| p.main_window.update_view_model(|vm| vm.toggle_compare()));
+            let _ = run.on_ui(|p| {
+                p.main_window
+                    .update_view_model(pr_app::viewmodels::main::MainViewModel::toggle_compare);
+            });
         }
         ready = wait_for(&run, 20, compare_ready);
     }
@@ -710,7 +719,10 @@ fn part_compare_and_fullscreen(rec: &mut Rec) {
             }
         }
         // No status panel at all: the compare panel keeps only its normal margin below.
-        let _ = run.on_ui(|p| p.main_window.update_view_model(|vm| vm.toggle_info_overlay()));
+        let _ = run.on_ui(|p| {
+            p.main_window
+                .update_view_model(pr_app::viewmodels::main::MainViewModel::toggle_info_overlay);
+        });
         for combo in two_theme_combos() {
             look(&run, combo);
             shoot_sizes(
@@ -721,8 +733,14 @@ fn part_compare_and_fullscreen(rec: &mut Rec) {
                 "Compare with the info panels turned off",
             );
         }
-        let _ = run.on_ui(|p| p.main_window.update_view_model(|vm| vm.toggle_info_overlay()));
-        let _ = run.on_ui(|p| p.main_window.update_view_model(|vm| vm.toggle_compare()));
+        let _ = run.on_ui(|p| {
+            p.main_window
+                .update_view_model(pr_app::viewmodels::main::MainViewModel::toggle_info_overlay);
+        });
+        let _ = run.on_ui(|p| {
+            p.main_window
+                .update_view_model(pr_app::viewmodels::main::MainViewModel::toggle_compare);
+        });
         wait_for(&run, 10, |p| !p.view_model.borrow().compare().is_visible());
     } else {
         let state = run
@@ -795,7 +813,10 @@ fn part_compare_skipped(rec: &mut Rec) {
         .on_ui(|p| p.view_model.borrow().compare().is_visible())
         .unwrap_or(false)
     {
-        let _ = run.on_ui(|p| p.main_window.update_view_model(|vm| vm.toggle_compare()));
+        let _ = run.on_ui(|p| {
+            p.main_window
+                .update_view_model(pr_app::viewmodels::main::MainViewModel::toggle_compare);
+        });
     }
     let ready = wait_for(&run, 20, |p| {
         let vm = p.view_model.borrow();
@@ -1087,14 +1108,20 @@ fn settle(run: &UiSmokeRun) {
 /// The next frame the window draws, read back from its render surface: `(width, height, bgra)` of the client area. A render tick that the pacer defers draws nothing, so each
 /// round asks for a frame and waits for the render count (a `Condvar`) until one kept a picture; the deadline is only the hang guard.
 fn capture_frame(run: &UiSmokeRun) -> Option<(u32, u32, Vec<u8>)> {
-    run.on_ui(|p| p.main_window.with_surface(|s| s.arm_frame_capture()))
-        .ok()??;
+    run.on_ui(|p| {
+        p.main_window
+            .with_surface(pr_platform_win::render::surface::D2dRenderSurface::arm_frame_capture)
+    })
+    .ok()??;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while std::time::Instant::now() < deadline {
         let before = run.snapshot().frames;
         run.on_ui(|p| p.main_window.window().invalidate()).ok()?;
         run.wait_until("the captured frame", move |s| s.frames > before).ok()?;
-        let kept = run.on_ui(|p| p.main_window.with_surface(|s| s.take_captured_frame()));
+        let kept = run.on_ui(|p| {
+            p.main_window
+                .with_surface(pr_platform_win::render::surface::D2dRenderSurface::take_captured_frame)
+        });
         if let Some(frame) = kept.ok()?? {
             return Some(frame);
         }

@@ -28,7 +28,7 @@ pub fn theme_recorder(events: &Events) -> pr_platform_win::dialogs::native::chro
     Box::new(move |hwnd, app, ids| {
         events
             .borrow_mut()
-            .push(Event::Theme(hwnd, app.to_owned(), ids.map(str::to_owned)))
+            .push(Event::Theme(hwnd, app.to_owned(), ids.map(str::to_owned)));
     })
 }
 

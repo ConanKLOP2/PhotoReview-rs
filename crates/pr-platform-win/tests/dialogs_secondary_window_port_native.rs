@@ -97,7 +97,7 @@ fn queued_callback_can_dispose_the_port_from_inside_its_modal_loop() {
                     assert_eq!(port.open_count(), 1);
                     port.dispose();
                     QUEUED_RAN.with(|ran| ran.set(true));
-                }))
+                }));
             })),
             message_loop: Some(loop_),
             ..Default::default()
@@ -393,7 +393,7 @@ fn dispose_from_the_inner_modal_closes_inner_before_outer_and_rejects_later_comm
     let outer = Rc::new(Cell::new(0));
     let hook_slot = slot.clone();
     let hook_count = count.clone();
-    let hook_outer = outer.clone();
+    let hook_outer = outer;
     let hook = Rc::new(move |dialog: &NativeDialog| {
         let port = hook_slot.borrow().as_ref().unwrap().clone();
         hook_count.set(hook_count.get() + 1);

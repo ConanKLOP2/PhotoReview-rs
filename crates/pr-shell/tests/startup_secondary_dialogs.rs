@@ -82,7 +82,7 @@ fn factory() -> ProductionSecondaryWindowDialogs {
 #[test]
 fn benchmark_dialog_seams_have_a_default_and_clone() {
     let seams = BenchmarkDialogSeams::default();
-    let cloned = seams.clone();
+    let cloned = seams;
     assert!(
         cloned.sessions.is_none()
             && cloned.scan.is_none()

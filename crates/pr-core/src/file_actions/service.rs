@@ -1528,7 +1528,7 @@ fn combine(first: &str, second: &str) -> String {
 /// True when `err` is a cancellation: an `io::Error` wrapping `crate::sync::Canceled` (look through `get_ref()`, the
 /// same rule as `errors::for_journal`). C# `ex is OperationCanceledException`.
 fn is_canceled(err: &io::Error) -> bool {
-    err.get_ref().is_some_and(|inner| inner.is::<Canceled>())
+    err.get_ref().is_some_and(<dyn std::error::Error + Send + Sync>::is::<Canceled>)
 }
 
 /// One failure of an action: the C# `catch (Exception ex)` value, split in two because Rust cannot have both halves in

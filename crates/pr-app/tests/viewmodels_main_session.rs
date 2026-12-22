@@ -237,7 +237,7 @@ fn show_settings_reports_the_capture_pair_tooltip() {
     let mut env = MainEnv::new();
     let before = env.vm.capture_pair_badge_tool_tip();
     dialog_saves(&env, |settings| {
-        settings.shortcuts.toggle_capture_member = "F4".to_owned()
+        settings.shortcuts.toggle_capture_member = "F4".to_owned();
     });
 
     let changes = env.vm.show_settings();
@@ -395,7 +395,7 @@ fn show_settings_when_the_image_sort_mode_changed_reloads_the_folder_at_the_curr
     let ownership = RecordingOwnership::new();
     env.vm.set_folder_ownership(Some(ownership.clone()));
     dialog_saves(&env, |settings| {
-        settings.image_sort_mode = Some(ImageSortMode::SizeAscending)
+        settings.image_sort_mode = Some(ImageSortMode::SizeAscending);
     });
 
     env.vm.show_settings();
@@ -426,7 +426,7 @@ fn webp_heic_switch(enabled_before: bool, expected_after: usize) {
     env.open(&folder);
     assert_eq!(env.vm.total_files(), if enabled_before { 3 } else { 1 });
     dialog_saves(&env, move |settings| {
-        settings.webp_heic_support_enabled = !enabled_before
+        settings.webp_heic_support_enabled = !enabled_before;
     });
 
     env.vm.show_settings();
@@ -586,7 +586,7 @@ fn show_settings_reload_failure_is_observed_and_does_not_fault_the_refresh_task(
     let (mut env, _, _) = raw_env(RawPairMode::Separate, true);
     let ownership = RecordingOwnership::new();
     *lock(&ownership.fail_with) = Some(FolderOwnershipError::InvalidFolder);
-    env.vm.set_folder_ownership(Some(ownership.clone()));
+    env.vm.set_folder_ownership(Some(ownership));
     dialog_saves(&env, |settings| settings.raw_pair_mode = RawPairMode::PreferJpeg);
 
     env.vm.show_settings();

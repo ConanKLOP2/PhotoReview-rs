@@ -385,7 +385,7 @@ fn wheel_stops_a_running_glide() {
 fn zoom_in_stops_a_running_glide() {
     let mut f = fixture();
     start_glide(&mut f);
-    f.run(|c, ctx| c.zoom_in(ctx));
+    f.run(pr_app::input::pointer::PointerInputController::zoom_in);
     assert!(!f.controller.is_kinetic_hooked());
     assert_eq!(f.surface.unhooks, 1);
 }

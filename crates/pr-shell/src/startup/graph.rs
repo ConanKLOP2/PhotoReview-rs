@@ -115,17 +115,17 @@ impl Log for GlobalLog {
 
     /// `AppLog::global().info(message)`.
     fn info(&self, message: &str) {
-        pr_app::misc::app_log::AppLog::global().info(message)
+        pr_app::misc::app_log::AppLog::global().info(message);
     }
 
     /// `AppLog::global().warn(message)`.
     fn warn(&self, message: &str) {
-        pr_app::misc::app_log::AppLog::global().warn(message)
+        pr_app::misc::app_log::AppLog::global().warn(message);
     }
 
     /// `AppLog::global().error(message, error)`.
     fn error(&self, message: &str, error: Option<&(dyn Error + 'static)>) {
-        pr_app::misc::app_log::AppLog::global().error(message, error)
+        pr_app::misc::app_log::AppLog::global().error(message, error);
     }
 }
 

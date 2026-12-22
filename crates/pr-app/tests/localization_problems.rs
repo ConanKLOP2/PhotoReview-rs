@@ -21,7 +21,7 @@ fn vietnamese() -> Localizer {
     let fs = Arc::new(FakeFileSystem::new());
     fs.add_dir(SHIPPED);
     fs.add_file(Path::new(SHIPPED).join("vi.json"), VI_CATALOG.as_bytes());
-    let fs_dyn: Arc<dyn FileSystem> = fs.clone();
+    let fs_dyn: Arc<dyn FileSystem> = fs;
     LanguageLoader::new(fs_dyn, SHIPPED, Some(PathBuf::from(USER))).load(Some("vi"), Some(&UiCulture::from_name("vi")))
 }
 

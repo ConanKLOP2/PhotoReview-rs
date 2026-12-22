@@ -474,7 +474,7 @@ fn windows_rs_has_the_same_dialog_message_values() {
 static NATIVE_LOCK: Mutex<()> = Mutex::new(());
 
 fn native_lock() -> MutexGuard<'static, ()> {
-    NATIVE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    NATIVE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// A window destroyed on drop (on the creating thread).

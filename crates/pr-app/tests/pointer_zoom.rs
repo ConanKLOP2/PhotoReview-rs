@@ -9,7 +9,7 @@ fn fit_width(f: &mut Fixture, anchor: FitWidthAnchor) {
     f.run(|c, ctx| c.fit_width(ctx, anchor));
 }
 fn fit_height(f: &mut Fixture) {
-    f.run(|c, ctx| c.fit_height(ctx));
+    f.run(pr_app::input::pointer::PointerInputController::fit_height);
 }
 fn initial(f: &mut Fixture, mode: InitialViewMode, percent: i32) {
     f.run(|c, ctx| c.apply_initial_view(ctx, mode, percent));
@@ -49,12 +49,12 @@ fn zoom_at_point_superseded_by_a_later_operation_does_not_scroll_after_it() {
 #[test]
 fn zoom_at_point_places_the_scroll_before_the_render_pass_and_only_again_if_the_layout_changed() {
     let mut f = Fixture::new();
-    let step = f.call(|c, ctx| c.zoom_in(ctx));
+    let step = f.call(pr_app::input::pointer::PointerInputController::zoom_in);
     assert!(matches!(step, PointerStep::AwaitRender(_)));
     assert_eq!(f.surface.scrolls.len(), 1);
     f.drive(step);
     assert_eq!(f.surface.scrolls.len(), 1);
-    let step = f.call(|c, ctx| c.zoom_in(ctx));
+    let step = f.call(pr_app::input::pointer::PointerInputController::zoom_in);
     assert_eq!(f.surface.scrolls.len(), 2);
     f.surface.extent_width += 40.0;
     f.drive(step);
@@ -163,7 +163,7 @@ fn fit_height_horizontal_scrollbar_appears_as_side_effect_reapplies_once_more() 
     let mut f = Fixture::new();
     source(&mut f, 4000, 2000);
     f.surface.extent_height = 600.0;
-    let step = f.call(|c, ctx| c.fit_height(ctx));
+    let step = f.call(pr_app::input::pointer::PointerInputController::fit_height);
     f.surface.viewport_height = 580.0;
     f.drive(step);
     assert_eq!(f.yields, 2);
@@ -282,7 +282,7 @@ fn fit_width_superseded_during_first_pass_correction_does_not_reapply_fit() {
 // C#: PointerInputControllerTests.FitHeightAsync_SupersededDuringFirstPass_CorrectionDoesNotReapplyFit
 #[test]
 fn fit_height_superseded_during_first_pass_correction_does_not_reapply_fit() {
-    superseded_fit(|c, ctx| c.fit_height(ctx));
+    superseded_fit(pr_app::input::pointer::PointerInputController::fit_height);
 }
 // C#: PointerInputControllerTests.ApplyInitialViewAsync_FitWidth_SupersededDuringFirstPass_CorrectionDoesNotReapplyFit
 #[test]
@@ -306,7 +306,7 @@ fn source_size_swap_superseded_by_a_later_viewport_operation_does_not_scroll() {
 fn source_size_swap_while_a_zoom_awaits_its_layout_leaves_the_scroll_to_that_zoom() {
     let mut f = Fixture::new();
     f.zoomed_with_source(2000, 1000);
-    let step = f.call(|c, ctx| c.zoom_in(ctx));
+    let step = f.call(pr_app::input::pointer::PointerInputController::zoom_in);
     pending_swap(&mut f, 2002, 1001);
     assert!(f.controller.take_pending_continuation().is_none());
     f.drive(step);
@@ -339,7 +339,7 @@ fn source_size_swap_while_zoomed_reanchors_once_after_the_render_pass() {
 fn source_size_swap_after_a_completed_zoom_gesture_still_reanchors() {
     let mut f = Fixture::new();
     f.zoomed_with_source(2000, 1000);
-    f.run(|c, ctx| c.zoom_in(ctx));
+    f.run(pr_app::input::pointer::PointerInputController::zoom_in);
     let scrolls = f.surface.scrolls.len();
     let yields = f.yields;
     pending_swap(&mut f, 2002, 1001);
@@ -440,7 +440,7 @@ fn source_size_swap_keeps_the_viewport_centre_on_the_same_image_point() {
 fn resume_balances_the_awaiting_layout_counter_on_every_exit() {
     let mut f = Fixture::new();
     f.zoomed_with_source(2000, 1000);
-    let step = f.call(|c, ctx| c.zoom_in(ctx));
+    let step = f.call(pr_app::input::pointer::PointerInputController::zoom_in);
     f.versions.next_version();
     f.drive(step);
     pending_swap(&mut f, 2002, 1001);
@@ -451,7 +451,7 @@ fn resume_balances_the_awaiting_layout_counter_on_every_exit() {
 #[test]
 fn take_viewer_update_unions_and_resets() {
     let mut f = Fixture::new();
-    f.run(|c, ctx| c.zoom_in(ctx));
+    f.run(pr_app::input::pointer::PointerInputController::zoom_in);
     let first = f.controller.take_viewer_update();
     assert!(!first.changes.is_empty());
     let second = f.controller.take_viewer_update();
@@ -473,7 +473,7 @@ fn changed_viewport_after_render_requires_second_scroll_placement() {
 fn continuation_version_matches_each_operation_and_swap() {
     let mut f = Fixture::new();
     for expected in [1, 2, 3] {
-        let step = f.call(|c, ctx| c.zoom_in(ctx));
+        let step = f.call(pr_app::input::pointer::PointerInputController::zoom_in);
         let PointerStep::AwaitRender(continuation) = step else {
             panic!("zoom must await render")
         };

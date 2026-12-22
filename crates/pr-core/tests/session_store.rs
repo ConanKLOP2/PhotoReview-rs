@@ -358,7 +358,7 @@ fn save_and_load_while_startup_sweep_still_running_are_unaffected() {
     // Save and load run while the sweep sits on its first stat; a regression fails by timeout instead of hanging.
     let (tx, rx) = mpsc::channel();
     let worker_store = Arc::clone(&store);
-    let worker_state = state.clone();
+    let worker_state = state;
     std::thread::spawn(move || {
         let saved = worker_store.save(&worker_state);
         let loaded = worker_store.load(&worker_state.folder);

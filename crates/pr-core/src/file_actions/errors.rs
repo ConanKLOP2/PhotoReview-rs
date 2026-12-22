@@ -227,7 +227,7 @@ pub const ERROR_ALREADY_EXISTS: i32 = 183;
 /// (fakes build the error from a kind only). Every other error -- access denied (5), sharing violation (32), disk
 /// full (112), no OS code -- is false.
 pub fn is_destination_exists(err: &io::Error) -> bool {
-    matches!(err.raw_os_error(), Some(ERROR_FILE_EXISTS) | Some(ERROR_ALREADY_EXISTS))
+    matches!(err.raw_os_error(), Some(ERROR_FILE_EXISTS | ERROR_ALREADY_EXISTS))
         || err.kind() == io::ErrorKind::AlreadyExists
 }
 

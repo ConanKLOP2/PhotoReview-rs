@@ -329,7 +329,7 @@ fn frame_router_is_called_after_the_controller_handler_with_the_ticks() {
     let _ = other.hook_render_frame(Box::new(move |_| late_handler.borrow_mut().push("handler".to_owned())));
     let late_router = Rc::clone(&late);
     other.set_frame_router(Some(Rc::new(move |_| {
-        late_router.borrow_mut().push("router".to_owned())
+        late_router.borrow_mut().push("router".to_owned());
     })));
     order.borrow_mut().clear();
     surface.unhook_render_frame(id);

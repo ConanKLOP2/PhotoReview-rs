@@ -87,7 +87,8 @@ impl std::error::Error for ProcessCrashed {}
 
 /// True when `err` is the simulated process death.
 pub fn is_process_crash(err: &io::Error) -> bool {
-    err.get_ref().is_some_and(|inner| inner.is::<ProcessCrashed>())
+    err.get_ref()
+        .is_some_and(<dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<ProcessCrashed>)
 }
 
 fn crashed() -> io::Error {

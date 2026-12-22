@@ -71,7 +71,7 @@ fn mismatches_where(culture: &str, include_negative_zero: bool) -> Vec<String> {
 #[test]
 fn percent_golden_covers_every_language_of_the_rust_table() {
     let golden = golden::load("percent-one-decimal");
-    for language in GOLDEN_LANGUAGES.iter() {
+    for language in &GOLDEN_LANGUAGES {
         let count = golden
             .cases
             .iter()

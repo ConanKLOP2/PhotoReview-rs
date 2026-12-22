@@ -78,7 +78,7 @@ fn forward_target_clones_the_window_out_of_the_slot_before_calling_it() {
             target.open_path(&root.path().to_string_lossy()).unwrap();
             assert!(slot.borrow().is_none());
             assert_gone(&target);
-        })
+        });
     });
 }
 
@@ -97,6 +97,6 @@ fn activate_destroyed_window_returns_window_destroyed_message() {
                 target.activate().unwrap_err().message,
                 "The main window is already destroyed."
             );
-        })
+        });
     });
 }

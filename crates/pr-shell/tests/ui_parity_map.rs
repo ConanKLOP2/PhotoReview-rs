@@ -103,7 +103,7 @@ fn gates_are_consistent_with_the_proofs() {
                 row.id
             ),
             Gate::Different(reason) | Gate::Retired(reason) | Gate::Pending(reason) => {
-                assert!(!reason.trim().is_empty(), "{} needs a reason", row.id)
+                assert!(!reason.trim().is_empty(), "{} needs a reason", row.id);
             }
         }
     }

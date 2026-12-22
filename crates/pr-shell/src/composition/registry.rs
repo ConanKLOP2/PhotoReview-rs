@@ -292,7 +292,7 @@ impl SharedServices {
                     Arc::new(super::texts::LocalizedTexts),
                 )
                 .with_startup_error_callback(Box::new(|message, error| {
-                    pr_app::misc::app_log::AppLog::global().error_forced(message, error)
+                    pr_app::misc::app_log::AppLog::global().error_forced(message, error);
                 }))
                 .with_key_name_validator(self.key_names()),
             )

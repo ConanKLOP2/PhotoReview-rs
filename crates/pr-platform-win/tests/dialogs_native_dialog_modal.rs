@@ -449,8 +449,8 @@ fn closing_from_a_queued_callback_ends_the_dialog() {
                 0,
                 Some(&|_| {
                     poster(Box::new(|| {
-                        QUEUED_DIALOG.with(|slot| slot.borrow().as_ref().unwrap().close())
-                    }))
+                        QUEUED_DIALOG.with(|slot| slot.borrow().as_ref().unwrap().close());
+                    }));
                 }),
                 Some(&loop_),
             )

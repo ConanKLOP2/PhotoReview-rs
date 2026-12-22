@@ -1011,7 +1011,7 @@ mod mutation {
     fn is_group_with_members_is_true() {
         let group = group_entry(FileOperationType::Recycle, None, vec![member(JPG, None, 10, false)]);
         let member_check = RecoveryGroupMemberCheck {
-            member: group.group_members.clone().expect("a group entry has members")[0].clone(),
+            member: group.group_members.expect("a group entry has members")[0].clone(),
             check: result_with_members(None),
         };
 

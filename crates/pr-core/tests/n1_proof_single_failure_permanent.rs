@@ -71,7 +71,7 @@ fn every_failing_exit_of_the_permanent_delete_arm_reports_permanently_deleted_fa
     // 5. the source vanished between the first stat and the re-stat
     let fx = permanent_fixture();
     let calls = Arc::new(AtomicUsize::new(0));
-    let seen = calls.clone();
+    let seen = calls;
     fx.faulty
         .set_stat_filter(Some(Arc::new(move |path: &std::path::Path, stat| {
             if path.to_string_lossy().eq_ignore_ascii_case(SOURCE) && seen.fetch_add(1, Ordering::SeqCst) >= 1 {

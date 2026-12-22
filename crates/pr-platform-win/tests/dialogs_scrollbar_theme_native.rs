@@ -53,7 +53,7 @@ impl ChromeOs for FixedOs {
         Win32ChromeOs.window_style(hwnd)
     }
     fn keep_list_view_body(&self, list_view: Hwnd) {
-        Win32ChromeOs.keep_list_view_body(list_view)
+        Win32ChromeOs.keep_list_view_body(list_view);
     }
     fn scroll_theme(&self) -> Option<&'static str> {
         self.0
@@ -284,7 +284,7 @@ fn a_theme_change_rethemes_the_template_and_late_controls_before_the_content_hoo
             Rc::new(LoggingContent(log.clone())),
             Some(Rc::new(LoggingChrome(log.clone()))),
         );
-        let seen = log.clone();
+        let seen = log;
         desktop::show_on_owner(&dialog, move |d, _| {
             d.apply_chrome(&[DialogChromeControl {
                 hwnd: d.hwnd(),

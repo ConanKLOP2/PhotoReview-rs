@@ -175,7 +175,7 @@ fn all_external_editors_dialog_cases_match_the_csharp_golden() {
                 );
             }
             "constants" => {
-                actual["values"] = json!({"list_header_id":ed::LIST_HEADER_ID,"list_id":ed::LIST_ID,"add_id":ed::ADD_ID,"remove_id":ed::REMOVE_ID,"set_default_id":ed::SET_DEFAULT_ID,"details_header_id":ed::DETAILS_HEADER_ID,"name_label_id":ed::NAME_LABEL_ID,"name_id":ed::NAME_ID,"path_label_id":ed::PATH_LABEL_ID,"path_id":ed::PATH_ID,"browse_id":ed::BROWSE_ID,"arguments_label_id":ed::ARGUMENTS_LABEL_ID,"arguments_id":ed::ARGUMENTS_ID,"hint_id":ed::HINT_ID,"cancel_id":ed::CANCEL_ID,"apply_id":ed::APPLY_ID})
+                actual["values"] = json!({"list_header_id":ed::LIST_HEADER_ID,"list_id":ed::LIST_ID,"add_id":ed::ADD_ID,"remove_id":ed::REMOVE_ID,"set_default_id":ed::SET_DEFAULT_ID,"details_header_id":ed::DETAILS_HEADER_ID,"name_label_id":ed::NAME_LABEL_ID,"name_id":ed::NAME_ID,"path_label_id":ed::PATH_LABEL_ID,"path_id":ed::PATH_ID,"browse_id":ed::BROWSE_ID,"arguments_label_id":ed::ARGUMENTS_LABEL_ID,"arguments_id":ed::ARGUMENTS_ID,"hint_id":ed::HINT_ID,"cancel_id":ed::CANCEL_ID,"apply_id":ed::APPLY_ID});
             }
             other => panic!("unknown oracle kind {other}"),
         }

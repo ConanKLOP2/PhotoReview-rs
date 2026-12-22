@@ -49,7 +49,7 @@ fn device_lost_during_present_recreates_the_device_and_redraws_the_image() {
                             } else {
                                 hr
                             }
-                        })))
+                        })));
                     });
                     for _ in 0..50 {
                         p.main_window.render_now();
@@ -101,7 +101,7 @@ fn device_lost_requests_its_own_redraw_even_when_the_os_sends_no_paint() {
                             } else {
                                 hr
                             }
-                        })))
+                        })));
                     });
                     for _ in 0..50 {
                         p.main_window.render_now();
@@ -237,7 +237,7 @@ fn context_menu_that_fails_to_show_writes_shell_errors_log_and_a_menu_error_stat
                     controller.show(PointD { x: 10.0, y: 10.0 });
                     // Read in the same UI turn, so that no later status line can replace it.
                     (
-                        p.view_model.borrow().status_text().to_owned(),
+                        p.view_model.borrow().status_text(),
                         pr_l10n::tr::status_menu_failed("context menu boom".to_owned()),
                         pr_app::startup::error_log::current_path(),
                     )

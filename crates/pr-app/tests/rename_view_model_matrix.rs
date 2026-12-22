@@ -221,7 +221,10 @@ fn rename_current_async_a_new_view_model_over_the_same_folder_starts_at_the_rena
 
     let renamed = join(&folder, "zz.jpg");
     assert_eq!(
-        env.vm.catalog().current().map(|entry| entry.path()),
+        env.vm
+            .catalog()
+            .current()
+            .map(pr_core::catalog::types::CatalogEntry::path),
         Some(renamed.as_str())
     );
     assert_eq!(
@@ -438,7 +441,10 @@ fn prompt_rename_current_async_asks_with_the_stem_and_the_fixed_extension_then_r
     assert!(exists(&renamed));
     assert!(!exists(&files[1]));
     assert_eq!(
-        env.vm.catalog().current().map(|entry| entry.path()),
+        env.vm
+            .catalog()
+            .current()
+            .map(pr_core::catalog::types::CatalogEntry::path),
         Some(renamed.as_str())
     );
     assert_eq!(env.vm.catalog().current_index(), 1);
@@ -449,7 +455,10 @@ fn prompt_rename_current_async_asks_with_the_stem_and_the_fixed_extension_then_r
     assert!(exists(&files[1]));
     assert!(!exists(&renamed));
     assert_eq!(
-        env.vm.catalog().current().map(|entry| entry.path()),
+        env.vm
+            .catalog()
+            .current()
+            .map(pr_core::catalog::types::CatalogEntry::path),
         Some(files[1].as_str())
     );
 }

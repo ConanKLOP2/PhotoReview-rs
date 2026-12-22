@@ -1426,7 +1426,7 @@ fn file_action_fake_mutation_error_preserves_raw_error_and_waits_before_cleanup(
     let (allow_decode_complete_tx, allow_decode_complete_rx) = mpsc::channel();
     let worker_root = TempRoot::new("bench-action-gated-worker");
     let worker_files: Arc<[String]> = Arc::from(source_files(&worker_root, "gated-source", 1));
-    let worker_profile = profile.clone();
+    let worker_profile = profile;
     let worker_decoder = Arc::clone(&decoder);
     let worker_decoder: Arc<dyn ImageDecoder> = Arc::new(CompletionGatedDecoder {
         inner: worker_decoder,

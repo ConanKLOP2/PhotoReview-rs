@@ -46,7 +46,7 @@ fn bin_with_production_delete() -> recycle_bin::WindowsRecycleBin {
         Arc::new(NullLog),
         |_| Some(DriveType::Removable),
         |_| Some("X:\\".to_owned()),
-        |path| path.exists(),
+        std::path::Path::exists,
         |_| Ok(0),
         |_| panic!("permanent delete is not a recycle"),
         recycle_bin::native_file_delete,

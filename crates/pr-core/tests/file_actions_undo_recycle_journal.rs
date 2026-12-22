@@ -36,7 +36,7 @@ fn open_lines(f: &Fixture) -> Vec<JournalEntry> {
     f.journal
         .read_entries(&mut |entry| {
             latest.retain(|known| known.id != entry.id);
-            latest.push(entry.clone());
+            latest.push(entry);
         })
         .expect("read journal");
     latest.retain(|entry| matches!(entry.state, JournalState::Prepared | JournalState::Failed));
@@ -51,7 +51,7 @@ fn undo_writes_a_prepared_undo_line_before_the_bin_is_touched() {
     let (journal, disk, sink) = (Arc::clone(&f.journal), Arc::clone(f.fs.disk()), Arc::clone(&seen));
     f.bin.plant_instead_of_restore(Some(Arc::new(move |path, size, stamp| {
         journal
-            .read_entries(&mut |entry| sink.lock().expect("lock").push(entry.clone()))
+            .read_entries(&mut |entry| sink.lock().expect("lock").push(entry))
             .expect("read journal");
         disk.add_file_at(path, &vec![b'x'; usize::try_from(size).expect("size")], stamp);
     })));

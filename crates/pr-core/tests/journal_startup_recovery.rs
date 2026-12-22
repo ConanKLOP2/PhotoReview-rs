@@ -311,7 +311,7 @@ fn run_async_completed_pending_move_committed_but_not_undoable() {
     let disk = Arc::new(FakeFileSystem::new());
     put(&disk, r"C:\photos\sel\a.jpg", 5, at(-86_400));
     let paths = paths_at(JOURNAL);
-    let journal = journal_with(disk.clone(), &paths, at(3600), None);
+    let journal = journal_with(disk, &paths, at(3600), None);
     journal
         .append(&pending(
             "m1",
@@ -346,7 +346,7 @@ fn run_async_journal_has_committed_moves_undo_stack_empty_until_session_register
     let disk = Arc::new(FakeFileSystem::new());
     put(&disk, r"C:\photos\sel\old.jpg", 5, at(-86_400));
     let paths = paths_at(JOURNAL);
-    let journal = journal_with(disk.clone(), &paths, at(3600), None);
+    let journal = journal_with(disk, &paths, at(3600), None);
     // Simulates a previous session/run: already Committed before this process's startup began.
     journal
         .append(&JournalEntry {
@@ -375,7 +375,7 @@ fn run_async_unconfirmed_pending_returns_failed() {
     let disk = Arc::new(FakeFileSystem::new());
     put(&disk, r"C:\photos\b.jpg", 1, at(-86_400)); // recycle never happened
     let paths = paths_at(JOURNAL);
-    let journal = journal_with(disk.clone(), &paths, at(3600), None);
+    let journal = journal_with(disk, &paths, at(3600), None);
     journal
         .append(&pending(
             "r1",
@@ -408,7 +408,7 @@ fn run_async_entry_prepared_after_start_left_pending() {
     let disk = Arc::new(FakeFileSystem::new());
     put(&disk, r"C:\photos\c.jpg", 1, at(-86_400));
     let paths = paths_at(JOURNAL);
-    let journal = journal_with(disk.clone(), &paths, at(3600), None);
+    let journal = journal_with(disk, &paths, at(3600), None);
     // Prepared exactly at the startup moment: not judged mid-flight.
     journal
         .append(&pending(
@@ -652,7 +652,7 @@ fn run_async_compaction_throws_still_returns_failed() {
     )));
     disk.add_file_at(&paths.journal_file, &bytes, at(0));
     put(&disk, r"C:\photos\still-there2.jpg", 1, at(0));
-    let journal = journal_with(disk.clone(), &paths, at(3600), compaction(ThrowingCompaction));
+    let journal = journal_with(disk, &paths, at(3600), compaction(ThrowingCompaction));
 
     let failed = startup_recovery::run(&journal, &startup_clock(), None);
 
@@ -891,7 +891,7 @@ fn run_async_compaction_changed_logs_skipped_info() {
     let changing = Hooked::new(Arc::new(MemCompaction { fs: Arc::clone(&disk) })).before_lock(move || {
         writer.add_file_at(&journal_path, &rewritten, at(0));
     });
-    let journal = journal_with(disk.clone(), &paths, at(3600), compaction(changing));
+    let journal = journal_with(disk, &paths, at(3600), compaction(changing));
     let log = RecordingLog::new();
 
     startup_recovery::run(&journal, &startup_clock(), Some(&log));
@@ -997,7 +997,7 @@ fn startup_repair_append_fails_compaction_keeps_evidence_next_start_surfaces_fai
         timestamp_utc: jdt(at(30)),
         group_id: None,
         group_members: None,
-        ..prepared.clone()
+        ..prepared
     }));
     disk.add_file_at(&paths.journal_file, &bytes, at(0));
     let size_before = disk.peek_stat(&paths.journal_file).expect("journal").length;
@@ -1168,7 +1168,7 @@ fn spawn_reads_the_clock_on_the_calling_thread_and_names_the_worker() {
     // C#: JournalStartupRecoveryTests.RunAsync_DoesNotBlockCaller (cutoff side); RECOVERY_THREAD_NAME is the thread name
     let disk = Arc::new(FakeFileSystem::new());
     let paths = paths_at(JOURNAL);
-    let journal = Arc::new(journal_with(disk.clone(), &paths, at(3600), None));
+    let journal = Arc::new(journal_with(disk, &paths, at(3600), None));
     assert_eq!(RECOVERY_THREAD_NAME, "PhotoReview.JournalRecovery");
 
     let handle = startup_recovery::spawn(journal, &startup_clock(), None);

@@ -212,8 +212,7 @@ fn dismiss_closure_writes_only_journal_lines_and_reports_resolved_entries_as_ski
         .into_iter()
         .filter(|p| p.starts_with(r"C:\photos"))
         .collect();
-    let outcome =
-        (rig.options().dismiss.unwrap())(&[a.clone(), b.clone(), c.clone()]).expect("the journal accepts the lines");
+    let outcome = (rig.options().dismiss.unwrap())(&[a, b, c]).expect("the journal accepts the lines");
     assert_eq!(
         outcome.dismissed.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
         ["a", "b"]

@@ -97,7 +97,7 @@ fn double_click_always_fits_and_its_release_is_not_a_click() {
 fn toggle_click_zoom_in_fit_zooms_to_click_zoom_percent_at_the_viewport_centre() {
     let mut f = fixture();
     f.settings.click_to_zoom_enabled = false; // the shortcut must work even when the mouse click feature is off
-    f.run(|c, ctx| c.toggle_click_zoom(ctx));
+    f.run(pr_app::input::pointer::PointerInputController::toggle_click_zoom);
     assert!(!f.viewer.is_fit());
     assert!((f.viewer.zoom() - 2.0).abs() < 1e-6);
     assert_eq!(f.surface.scrolls.len(), 1);
@@ -114,8 +114,8 @@ fn toggle_click_zoom_in_fit_zooms_to_click_zoom_percent_at_the_viewport_centre()
 fn toggle_click_zoom_at_the_click_zoom_level_with_toggles_fit_returns_to_fit() {
     let mut f = fixture();
     f.settings.click_zoom_key_toggles_fit = true;
-    f.run(|c, ctx| c.toggle_click_zoom(ctx)); // Fit -> click zoom
-    f.run(|c, ctx| c.toggle_click_zoom(ctx)); // click zoom -> Fit
+    f.run(pr_app::input::pointer::PointerInputController::toggle_click_zoom); // Fit -> click zoom
+    f.run(pr_app::input::pointer::PointerInputController::toggle_click_zoom); // click zoom -> Fit
     assert_eq!(f.commands.fits, 1);
 }
 
@@ -126,7 +126,7 @@ fn toggle_click_zoom_at_the_click_zoom_level_by_default_does_nothing() {
     assert!(!pr_core::settings::app_settings::AppSettings::default().click_zoom_key_toggles_fit);
     f.viewer.set_zoom(2.0);
     let scrolls = f.surface.scrolls.len();
-    f.run(|c, ctx| c.toggle_click_zoom(ctx));
+    f.run(pr_app::input::pointer::PointerInputController::toggle_click_zoom);
     assert_eq!(f.commands.fits, 0);
     assert!(!f.viewer.is_fit());
     assert!((f.viewer.zoom() - 2.0).abs() < 1e-6);
@@ -140,7 +140,7 @@ fn toggle_click_zoom_at_another_zoom_goes_to_the_click_zoom_level_whatever_the_s
         let mut f = fixture();
         f.settings.click_zoom_key_toggles_fit = toggles_fit;
         f.viewer.set_zoom(0.5); // e.g. Fit width
-        f.run(|c, ctx| c.toggle_click_zoom(ctx));
+        f.run(pr_app::input::pointer::PointerInputController::toggle_click_zoom);
         assert_eq!(f.commands.fits, 0, "toggles_fit={toggles_fit}");
         assert!((f.viewer.zoom() - 2.0).abs() < 1e-6, "toggles_fit={toggles_fit}");
     }
@@ -151,7 +151,7 @@ fn toggle_click_zoom_at_another_zoom_goes_to_the_click_zoom_level_whatever_the_s
 fn toggle_click_zoom_without_images_does_nothing() {
     let mut f = fixture();
     f.commands.has_images = false;
-    f.run(|c, ctx| c.toggle_click_zoom(ctx));
+    f.run(pr_app::input::pointer::PointerInputController::toggle_click_zoom);
     assert!(f.viewer.is_fit());
     assert!(f.surface.scrolls.is_empty());
     // Nothing at all: not even the cancel_pan / stop_kinetic side effects.
@@ -163,7 +163,7 @@ fn toggle_click_zoom_without_images_does_nothing() {
 fn toggle_click_zoom_pointer_over_the_viewport_zooms_at_the_pointer_not_the_centre() {
     let mut f = fixture();
     f.surface.pointer = Some(point(120.0, 80.0));
-    f.run(|c, ctx| c.toggle_click_zoom(ctx));
+    f.run(pr_app::input::pointer::PointerInputController::toggle_click_zoom);
     assert_eq!(
         f.surface.to_image_element_calls.borrow().last(),
         Some(&point(120.0, 80.0))
@@ -226,7 +226,7 @@ fn toggle_click_zoom_cancels_a_tracked_press() {
     let mut f = fixture();
     assert!(press(&mut f, 1, 50.0, 50.0, 0));
     let releases = f.surface.releases;
-    f.run(|c, ctx| c.toggle_click_zoom(ctx));
+    f.run(pr_app::input::pointer::PointerInputController::toggle_click_zoom);
     assert_eq!(f.surface.releases, releases + 1);
     // The press is no longer tracked: its release is not a click.
     assert!(!release(&mut f, 50.0, 50.0, 10).handled);
@@ -250,7 +250,7 @@ fn toggle_click_zoom_stops_a_running_glide_even_when_it_does_nothing_more() {
     let mut f = fixture();
     f.viewer.set_zoom(2.0); // already at the click zoom, key does not toggle Fit
     start_arrow_glide(&mut f);
-    f.run(|c, ctx| c.toggle_click_zoom(ctx));
+    f.run(pr_app::input::pointer::PointerInputController::toggle_click_zoom);
     assert!(!f.controller.is_kinetic_hooked());
     assert_eq!(f.surface.unhooks, 1);
 }

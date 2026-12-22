@@ -329,7 +329,7 @@ fn export_merges_shipped_and_user_files_writes_todo_file_the_loader_ignores() {
     assert_eq!(root["_notes"]["common.save"].as_str(), Some("Save button."));
 
     // The dotted name keeps the half-done file out of the language list and out of the loaded text.
-    let loader = LanguageLoader::new(Arc::new(PhysicalFileSystem), shipped.clone(), Some(user.clone()));
+    let loader = LanguageLoader::new(Arc::new(PhysicalFileSystem), shipped, Some(user));
     let xx_count = loader.discover_languages().iter().filter(|l| l.code == "xx").count();
     assert_eq!(xx_count, 1);
     let loaded = loader.load(Some("xx"), None);
