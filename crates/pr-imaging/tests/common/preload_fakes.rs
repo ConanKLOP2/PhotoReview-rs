@@ -380,6 +380,7 @@ pub struct FakeTarget {
     on_preload: Mutex<Option<PreloadHook>>,
     key_failure: Mutex<Option<KeyFailureHook>>,
     cached_lookup: Mutex<Option<CachedLookupHook>>,
+    path_key_failure: Mutex<Option<KeyFailureHook>>,
     active_viewer: AtomicI32,
     bytes: AtomicI64,
 }
@@ -400,6 +401,7 @@ impl FakeTarget {
             on_preload: Mutex::new(None),
             key_failure: Mutex::new(None),
             cached_lookup: Mutex::new(None),
+            path_key_failure: Mutex::new(None),
             active_viewer: AtomicI32::new(0),
             bytes: AtomicI64::new(0),
         })
@@ -413,6 +415,11 @@ impl FakeTarget {
     /// C# `KeyFailure`.
     pub fn set_key_failure(&self, hook: impl Fn(&str) -> Option<KeyError> + Send + Sync + 'static) {
         *lock(&self.key_failure) = Some(Arc::new(hook));
+    }
+
+    /// Fails `get_current_cache_key_for_path` (the scheduler's fresh key after a decode) when `hook` returns an error.
+    pub fn set_path_key_failure(&self, hook: impl Fn(&str) -> Option<KeyError> + Send + Sync + 'static) {
+        *lock(&self.path_key_failure) = Some(Arc::new(hook));
     }
 
     /// Runs `hook(key.path())` at the start of every `try_get_cached_preview(key)`.
@@ -558,6 +565,10 @@ impl PreloadTarget for FakeTarget {
     }
 
     fn get_current_cache_key_for_path(&self, path: &str) -> Result<ImageCacheKey, KeyError> {
+        let failure = lock(&self.path_key_failure).clone();
+        if let Some(error) = failure.and_then(|hook| hook(path)) {
+            return Err(error);
+        }
         Ok(ImageCacheKey::create(
             &*self.fs,
             path,
