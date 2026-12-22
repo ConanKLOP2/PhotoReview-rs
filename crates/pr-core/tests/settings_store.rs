@@ -247,6 +247,8 @@ struct ProxyFs {
     copies: Mutex<Vec<PathBuf>>,
     calls: Mutex<Vec<&'static str>>,
     atomic_writes: Mutex<Vec<(PathBuf, bool)>>,
+    /// `enumerate_files` fails for exactly this pattern.
+    failing_pattern: Mutex<Option<String>>,
 }
 
 impl ProxyFs {
@@ -258,6 +260,7 @@ impl ProxyFs {
             copies: Mutex::new(Vec::new()),
             calls: Mutex::new(Vec::new()),
             atomic_writes: Mutex::new(Vec::new()),
+            failing_pattern: Mutex::new(None),
         })
     }
 
@@ -318,6 +321,14 @@ impl FileSystem for ProxyFs {
         self.inner.read_all_text(path)
     }
     fn enumerate_files(&self, directory: &Path, pattern: &str) -> io::Result<Vec<PathBuf>> {
+        let failing = self
+            .failing_pattern
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if failing.as_deref() == Some(pattern) {
+            return Err(io::Error::other("listing failed"));
+        }
         self.inner.enumerate_files(directory, pattern)
     }
     fn enumerate_directories(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
@@ -1061,6 +1072,38 @@ fn load_mistyped_value_salvages_and_reports() {
     assert_eq!(loaded.click_zoom_percent, defaults().click_zoom_percent);
     assert!(store.last_load_repairs().contains(&"ClickZoomPercent".to_owned()));
     assert_eq!(r.listing("config.json.corrupt-*").len(), 1);
+}
+
+// A non-object, non-null editor element is unreadable data, never silently dropped (a later save would lose it).
+#[test]
+fn load_non_object_editor_element_salvages_the_list_only_and_backs_up() {
+    for bad in ["5", r#""C:\\stray.exe""#] {
+        let r = Rig::new();
+        let original = format!(
+            r#"{{"ConfigVersion":4,"UiLanguage":"en","Actions":[{{"Name":"Mine","Shortcut":"F9"}}],"ExternalEditors":[{{"Id":"x","Name":"Ok","Path":"C:\\ok.exe"}},{bad}]}}"#
+        );
+        r.put(&original);
+        let store = r.store();
+
+        let loaded = store.load(None).expect("load");
+
+        assert_eq!(loaded.actions.len(), 1, "{bad}");
+        assert_eq!(loaded.actions[0].name, "Mine", "{bad}");
+        assert!(loaded.external_editors.is_empty(), "{bad}");
+        assert!(
+            store.last_load_repairs().contains(&"ExternalEditors".to_owned()),
+            "{bad}"
+        );
+        assert!(
+            r.startup_messages()
+                .iter()
+                .any(|m| m.starts_with("config.json has unreadable values (ExternalEditors)")),
+            "{bad}"
+        );
+        let backups = r.listing("config.json.corrupt-*");
+        assert_eq!(backups.len(), 1, "{bad}");
+        assert_eq!(r.text_of(&backups[0]), original, "{bad}");
+    }
 }
 
 // C#: SettingsStoreFailureTests.Load_SalvageBackupFails_ConfigNeverOverwritten
@@ -2049,6 +2092,27 @@ fn newer_backup_prune_failures_are_logged_and_never_block_the_save() {
         "Could not back up the newer-build config.json; the Save is refused and config.json is left untouched: "
     ));
     assert_eq!(r.read(), NEWER);
+}
+
+// The backup already exists when pruning starts, so a failing prune listing must not refuse the save.
+#[test]
+fn newer_backup_prune_listing_failure_is_logged_and_the_save_still_writes() {
+    let r = Rig::new();
+    for stamp in ["20200101000001", "20200101000002", "20200101000003", "20200101000004"] {
+        r.fs.add_file(format!("{}.newer-{stamp}", r.cfg().display()), b"old");
+    }
+    r.put(NEWER);
+    let proxy = ProxyFs::new(Arc::clone(&r.fs));
+    let store = r.store_on(Arc::clone(&proxy) as Arc<dyn FileSystem>);
+    let loaded = store.load(None).expect("load");
+    // Only the prune listing uses this exact pattern; the name picker's pattern carries the stamp.
+    *proxy.failing_pattern.lock().unwrap_or_else(PoisonError::into_inner) = Some(format!("{CONFIG_FILE_NAME}.newer-*"));
+
+    store.save((*loaded).clone()).expect("save");
+
+    assert!(r.has(Lv::Warn, "Could not prune old newer-build config backups: "));
+    assert!(r.read().contains("\"ConfigVersion\": 4"));
+    assert_eq!(r.newer_backups().len(), 5);
 }
 
 // SessionWritePolicyTests.SettingsSave_UsesDurableAtomicWrite
