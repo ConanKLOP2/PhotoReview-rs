@@ -1105,6 +1105,37 @@ fn read_frame_exif_without_a_root_is_absent_and_not_queried() {
 }
 
 #[test]
-fn read_frame_exif_without_a_metadata_reader_is_absent() {
-    assert_eq!(read_frame_exif(&NoReaderFrame, Some(TIFF_IFD_ROOT)), ExifRead::Absent);
+fn read_frame_exif_without_a_metadata_reader_is_failed() {
+    assert_eq!(read_frame_exif(&NoReaderFrame, Some(TIFF_IFD_ROOT)), ExifRead::Failed);
+}
+
+/// A frame whose every query answers `HRESULT`.
+struct AnswerFrame(u32);
+
+struct AnswerReader(u32);
+
+impl MetadataQueryReader for AnswerReader {
+    fn get_metadata_by_name(&self, _: &str, _: &mut PropVariant) -> HResult {
+        self.0 as HResult
+    }
+}
+
+impl FrameMetadata for AnswerFrame {
+    type Reader = AnswerReader;
+
+    fn metadata_query_reader(&self) -> Result<Self::Reader, HResult> {
+        Ok(AnswerReader(self.0))
+    }
+}
+
+#[test]
+fn read_frame_exif_tells_a_damaged_block_from_a_missing_tag() {
+    // WINCODEC_ERR_PROPERTYNOTFOUND
+    let missing = read_frame_exif(&AnswerFrame(0x8898_2F40), Some(TIFF_IFD_ROOT));
+    assert_eq!(missing, ExifRead::Absent);
+    // VALUEOUTOFRANGE, BADMETADATAHEADER, STREAMREAD, STREAMNOTAVAILABLE
+    for hr in [0x8898_2F05, 0x8898_2F63, 0x8898_2F72, 0x8898_2F73] {
+        let damaged = read_frame_exif(&AnswerFrame(hr), Some(TIFF_IFD_ROOT));
+        assert_eq!(damaged, ExifRead::Failed, "{hr:#x}");
+    }
 }

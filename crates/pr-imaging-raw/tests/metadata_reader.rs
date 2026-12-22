@@ -11,7 +11,9 @@ use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::metadata_reader::{ExifRead, ExifReader, exif_from_jpeg_bytes};
 use pr_imaging_raw::decoder::RawDecoder;
 use pr_test_support::TempRoot;
-use pr_test_support::raw::{build_raf, build_tiff, camera_exif_tiff, create_minimal_jpeg, jpeg_with_exif};
+use pr_test_support::raw::{
+    TiffBytes, build_raf, build_tiff, camera_exif_tiff, create_minimal_jpeg, jpeg_with_exif, long,
+};
 
 /// The inner decoder of a preview: reports the EXIF of the preview bytes it was given, as the real decoders do.
 struct PreviewExif;
@@ -104,4 +106,43 @@ fn a_cut_raw_never_panics_and_never_invents_exif() {
             assert_eq!(Some(summary), whole.summary(), "cut at {cut}");
         }
     }
+}
+
+/// A TIFF container without EXIF of its own and two previews: a 1620x1080 one with EXIF, a 6000x4000 one without.
+fn two_previews() -> Vec<u8> {
+    let small = jpeg_with_exif(&create_minimal_jpeg(1620, 1080), &camera_exif_tiff());
+    let large = [create_minimal_jpeg(6000, 4000), vec![0; 2048]].concat();
+    let small_at = 128;
+    let large_at = small_at + small.len();
+    let as_u32 = |n: usize| u32::try_from(n).expect("fits u32");
+    TiffBytes::new(true, large_at + large.len())
+        .header(8)
+        .ifd(
+            8,
+            62,
+            &[long(0x0201, as_u32(small_at)), long(0x0202, as_u32(small.len()))],
+        )
+        .ifd(
+            62,
+            0,
+            &[long(0x0201, as_u32(large_at)), long(0x0202, as_u32(large.len()))],
+        )
+        .put(small_at, &small)
+        .put(large_at, &large)
+        .into_vec()
+}
+
+#[test]
+fn exif_of_a_smaller_preview_is_found_when_the_largest_has_none() {
+    let root = TempRoot::new("raw-exif-two");
+    let (read, path) = read(&root, "a.dng", &two_previews());
+    assert_eq!(read.summary().and_then(|s| s.iso), Some(400));
+    // The screen-sized decode takes the small preview, the full one the large preview without EXIF.
+    let decode = |side| {
+        let request = DecodeRequest::new(&path, side);
+        let image = RawDecoder::new(Arc::new(PreviewExif)).decode(&request).expect("decode");
+        image.exif().cloned()
+    };
+    assert_eq!(read.summary().cloned(), decode(1000));
+    assert_eq!(decode(0), None);
 }

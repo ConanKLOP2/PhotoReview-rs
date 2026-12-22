@@ -412,8 +412,14 @@ impl ExifReader for WicDirectDecoder {
             source,
             READ_INFO_SOURCE_BUFFER_SIZE,
         )));
+        let read = Self::read_exif_core(&stream).unwrap_or(ExifRead::Failed);
+        // WIC answers a failed source read like a missing tag: a lost share must not look like "no EXIF".
         // INV-8: the stream (and the file handle) is dropped when this returns, after every WIC object.
-        Self::read_exif_core(&stream).unwrap_or(ExifRead::Failed)
+        if matches!(stream.take_last_fault(), Some(StreamFault::Io(_))) {
+            ExifRead::Failed
+        } else {
+            read
+        }
     }
 }
 

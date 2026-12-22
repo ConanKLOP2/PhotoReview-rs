@@ -1682,3 +1682,82 @@ fn read_exif_of_a_tiff_matches_the_decode_and_a_damaged_file_fails() {
         ExifRead::Failed
     );
 }
+
+/// A file whose reads at or behind `limit` fail, as on a share lost after the header was read.
+struct LostAt(File, u64);
+
+impl Read for LostAt {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.0.stream_position()? >= self.1 {
+            return Err(io::Error::other("share lost"));
+        }
+        self.0.read(buf)
+    }
+}
+
+impl Seek for LostAt {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.0.seek(pos)
+    }
+}
+
+struct LosingReader(u64);
+
+impl SourceReader for LosingReader {
+    fn open_source(&self, path: &Path, _: SourceReadPriority, _: usize) -> io::Result<Box<dyn ReadSeek>> {
+        Ok(Box::new(LostAt(File::open(path)?, self.0)))
+    }
+}
+
+/// Where the Exif IFD of [`far_exif_tiff`] sits: behind the first read window.
+const FAR_EXIF_IFD: usize = 200_000;
+
+fn far_exif_tiff() -> Vec<u8> {
+    TiffBytes::new(true, FAR_EXIF_IFD + 100)
+        .header(8)
+        .ifd(
+            8,
+            0,
+            &[
+                short(256, 1),
+                short(257, 1),
+                short(258, 8),
+                short(259, 1),
+                short(262, 1),
+                at(271, 2, 9, 160),
+                long(273, 230),
+                short(277, 1),
+                short(278, 1),
+                long(279, 1),
+                long(34665, FAR_EXIF_IFD as u32),
+            ],
+        )
+        .put(160, b"TestMake\0")
+        .ifd(FAR_EXIF_IFD, 0, &[short(34855, 400)])
+        .into_vec()
+}
+
+#[test]
+#[ignore = "native: needs WIC"]
+fn read_exif_of_a_cut_or_lost_tiff_is_failed_not_partial() {
+    let root = TempRoot::new("wic-read-exif-cut");
+    let path = root.join("far.tif");
+    let text = path.to_string_lossy().into_owned();
+    let whole = far_exif_tiff();
+    fs::write(&path, &whole).expect("write fixture");
+    let read = physical_decoder().read_exif(&text, SourceReadPriority::Preload);
+    assert_eq!(read.summary().and_then(|s| s.iso), Some(400));
+
+    let lost = WicDirectDecoder::new(
+        PixelBufferImageCodec::shared(),
+        Some(Arc::new(LosingReader(100_000)) as Arc<dyn SourceReader>),
+        memory(),
+    );
+    assert_eq!(lost.read_exif(&text, SourceReadPriority::Preload), ExifRead::Failed);
+
+    for cut in [100_000, FAR_EXIF_IFD, FAR_EXIF_IFD + 2] {
+        fs::write(&path, &whole[..cut]).expect("write cut");
+        let read = physical_decoder().read_exif(&text, SourceReadPriority::Preload);
+        assert_eq!(read, ExifRead::Failed, "cut at {cut}");
+    }
+}

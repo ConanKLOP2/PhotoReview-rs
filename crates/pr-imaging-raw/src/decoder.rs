@@ -33,7 +33,7 @@ use pr_imaging::metadata_reader::{ExifRead, ExifReader, JPEG_HEADER_LIMIT, exif_
 
 use crate::header_source::SourceRawHeaderSource;
 use crate::registry::RawContainerReaderRegistry;
-use crate::{EmbeddedPreview, RawContainerInfo, RawHeaderError, RawPreviewFallback};
+use crate::{EmbeddedPreview, EmbeddedPreviewKind, RawContainerInfo, RawHeaderError, RawPreviewFallback};
 
 /// C# `MaxThumbnailLongSide`: a JPEG whose long side is at most this many pixels is a thumbnail, never a viewable
 /// photo (marked downscaled even when the container declares no sensor size).
@@ -348,8 +348,9 @@ impl RawDecoder {
         (read.summary, read.complete)
     }
 
-    /// The header-only EXIF (`ExifReader`), with the values [`Self::decode_impl`] reports: the container's blocks, else
-    /// the EXIF of the largest embedded preview, of which at most [`JPEG_HEADER_LIMIT`] bytes are read.
+    /// The header-only EXIF (`ExifReader`): the container's blocks, else the EXIF of the embedded previews, largest
+    /// first. A decode takes it from the preview its box selects, so a smaller preview that alone carries EXIF must be
+    /// found too. At most [`MAX_PREVIEW_ATTEMPTS`] previews and [`JPEG_HEADER_LIMIT`] bytes of each are read.
     fn read_exif_impl(&self, path: &str, priority: SourceReadPriority) -> ExifRead {
         let Ok(mut lookup) = self.get_container_info(path, priority) else {
             return ExifRead::Failed;
@@ -370,21 +371,34 @@ impl RawDecoder {
             return ExifRead::Failed;
         };
         lookup.cached = self.remember_resolved_previews(&lookup.key, lookup.cached, selection.resolved_previews);
-        let Some(preview) = selection.chosen else {
+        let Some(chosen) = selection.chosen else {
             return none;
         };
-        let available = lookup.header_source.length().saturating_sub(preview.offset);
-        let wanted = preview.length.min(available).min(JPEG_HEADER_LIMIT as i64);
-        let Some(count) = i32::try_from(wanted).ok().filter(|count| *count > 0) else {
-            return none;
-        };
-        match lookup.header_source.read(preview.offset, count) {
-            Ok(bytes) => match exif_from_jpeg_bytes(bytes) {
-                ExifRead::Found(summary) => ExifRead::Found(summary),
-                ExifRead::Absent | ExifRead::Failed => none,
-            },
-            Err(_) => ExifRead::Failed,
+        let mut others: Vec<EmbeddedPreview> = lookup
+            .cached
+            .info
+            .previews
+            .iter()
+            .filter(|p| p.kind == EmbeddedPreviewKind::Jpeg && p.offset != chosen.offset)
+            .cloned()
+            .collect();
+        others.sort_by_key(|p| std::cmp::Reverse(p.length));
+        for preview in std::iter::once(chosen).chain(others).take(MAX_PREVIEW_ATTEMPTS) {
+            let available = lookup.header_source.length().saturating_sub(preview.offset);
+            let wanted = preview.length.min(available).min(JPEG_HEADER_LIMIT as i64);
+            let Some(count) = i32::try_from(wanted).ok().filter(|count| *count > 0) else {
+                continue;
+            };
+            match lookup.header_source.read(preview.offset, count) {
+                Ok(bytes) => {
+                    if let ExifRead::Found(summary) = exif_from_jpeg_bytes(bytes) {
+                        return ExifRead::Found(summary);
+                    }
+                }
+                Err(_) => return ExifRead::Failed,
+            }
         }
+        none
     }
 
     /// C# `Decode`: EXIF (cached once complete), preview selection, the
