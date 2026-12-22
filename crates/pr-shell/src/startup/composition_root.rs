@@ -289,17 +289,6 @@ impl ShellServices {
     pub fn bind_dialog_services(&self, services: Rc<DialogServices>) -> bool {
         self.graph_slot.set(services).is_ok()
     }
-
-    /// The `DialogHostParts` this root would give the production dialogs (the host half of the factory; exposed for the tests).
-    pub fn dialog_host_parts(&self, version: Option<String>) -> DialogHostParts {
-        make_host_parts(
-            self.clipboard.clone(),
-            self.file_dialog.clone(),
-            self.folder_dialog.clone(),
-            self.log.clone(),
-            version,
-        )
-    }
 }
 
 /// The version the Settings window shows and the update check compares when the options carry none. C# `SettingsDialog`:

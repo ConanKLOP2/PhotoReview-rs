@@ -208,7 +208,6 @@ impl ProductionSecondaryWindowDialogs {
         presenter.store = Some(store.clone());
         presenter.localization = self.services.localization.clone();
         presenter.update_checker = self.services.update_checker.clone();
-        let opener = show_action_profiles.clone();
         let editors = show_external_editors.map(|open| -> ShowExternalEditorsFn {
             Rc::new(move |owner, list, default| Ok(open(owner, list, default)))
         });
@@ -221,7 +220,7 @@ impl ProductionSecondaryWindowDialogs {
                 warnings: self.seams.warnings.clone(),
                 target,
                 version: self.host.version.clone(),
-                show_action_profiles: Some(Rc::new(move |owner, actions| Ok(opener(owner, actions)))),
+                show_action_profiles: Some(Rc::new(move |owner, actions| Ok(show_action_profiles(owner, actions)))),
                 show_external_editors: editors,
                 // Rust-only: the Appearance combo on the General page, applied live.
                 appearance: Some(Rc::new(
