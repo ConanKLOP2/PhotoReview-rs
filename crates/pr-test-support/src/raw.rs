@@ -246,6 +246,42 @@ pub fn build_raf(jpeg: Option<&[u8]>) -> Vec<u8> {
     out
 }
 
+// Synthetic EXIF
+
+/// A little-endian Exif TIFF block: Make `TestMake`, Model `TestModel`, and an Exif IFD with ISO 400,
+/// `DateTimeOriginal` 2024:05:01 10:20:30 and `LensModel` `TestLens 50mm`.
+#[must_use]
+pub fn camera_exif_tiff() -> Vec<u8> {
+    TiffBytes::new(true, 146)
+        .header(8)
+        .ifd(8, 0, &[at(0x010F, 2, 9, 50), at(0x0110, 2, 10, 59), long(0x8769, 70)])
+        .put(50, b"TestMake\0")
+        .put(59, b"TestModel\0")
+        .ifd(
+            70,
+            0,
+            &[short(0x8827, 400), at(0x9003, 2, 20, 112), at(0xA434, 2, 14, 132)],
+        )
+        .put(112, b"2024:05:01 10:20:30\0")
+        .put(132, b"TestLens 50mm\0")
+        .into_vec()
+}
+
+/// `jpeg` with `tiff` as an Exif APP1 segment right after SOI.
+///
+/// # Panics
+/// When the segment does not fit a JPEG segment or `jpeg` has no SOI (test input only).
+#[must_use]
+pub fn jpeg_with_exif(jpeg: &[u8], tiff: &[u8]) -> Vec<u8> {
+    let length = u16::try_from(tiff.len() + 8).expect("APP1 fits one segment");
+    let mut out = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    out.extend_from_slice(&length.to_be_bytes());
+    out.extend_from_slice(b"Exif\0\0");
+    out.extend_from_slice(tiff);
+    out.extend_from_slice(&jpeg[2..]);
+    out
+}
+
 // golden spec nodes
 
 /// Decodes a golden input byte node: `{"hex": "..."}` or `{"len": n, "patches": [{"at": i, "hex": "..."}]}` (zero filled).

@@ -20,6 +20,7 @@ use std::ffi::{CStr, c_char};
 use pr_core::catalog::explorer_types::Guid;
 use pr_imaging::exif_query::{self, JPEG_IFD_ROOT, QueryValue, TIFF_IFD_ROOT};
 use pr_imaging::exif_summary::ExifSummary;
+use pr_imaging::metadata_reader::ExifRead;
 use pr_imaging::orientation::{self, QueryFailed};
 
 /// `GUID_ContainerFormatJpeg` (wincodec.h) `19e4a5aa-5662-4fc5-a0c0-1758028e1057`, in .NET `Guid.ToByteArray()` order.
@@ -382,6 +383,15 @@ pub fn read_frame_metadata<F: FrameMetadata>(
             exif: None,
         };
     };
+    read_reader_metadata(&reader, read_orientation, exif_ifd_root)
+}
+
+/// The queries of [`read_frame_metadata`] through an already opened reader.
+fn read_reader_metadata<R: MetadataQueryReader>(
+    reader: &R,
+    read_orientation: bool,
+    exif_ifd_root: Option<&str>,
+) -> MetadataRead {
     let mut variant = PropVariant::zeroed();
     let result = read_metadata_values(
         |name| {
@@ -402,11 +412,63 @@ pub fn read_frame_metadata<F: FrameMetadata>(
         exif_ifd_root,
     );
     variant.clear();
-    drop(reader);
     result
 }
 
 /// C# `ReadOrientation(frame)`: `read_frame_metadata(frame, true, None).orientation`.
 pub fn read_orientation<F: FrameMetadata>(frame: &F) -> i32 {
     read_frame_metadata(frame, true, None).orientation
+}
+
+/// `HRESULT`s that mean the metadata could not be read, not that a tag is absent: `WINCODEC_ERR_VALUEOUTOFRANGE` (an
+/// IFD offset behind the end of a cut file), `BADIMAGE`, `BADHEADER`, `BADMETADATAHEADER` (a cut IFD),
+/// `BADSTREAMDATA`, `STREAMREAD` (an offset exactly at the end) and `STREAMNOTAVAILABLE`.
+const DAMAGED_METADATA: [u32; 7] = [
+    0x8898_2F05,
+    0x8898_2F60,
+    0x8898_2F61,
+    0x8898_2F63,
+    0x8898_2F70,
+    0x8898_2F72,
+    0x8898_2F73,
+];
+
+/// Records whether any query met a damaged or unreadable block.
+struct Watched<'a, R> {
+    reader: &'a R,
+    damaged: Cell<bool>,
+}
+
+impl<R: MetadataQueryReader> MetadataQueryReader for Watched<'_, R> {
+    fn get_metadata_by_name(&self, name: &str, value: &mut PropVariant) -> HResult {
+        let hr = self.reader.get_metadata_by_name(name, value);
+        // intentional `as u32`: the HRESULT bit pattern.
+        if DAMAGED_METADATA.contains(&(hr as u32)) {
+            self.damaged.set(true);
+        }
+        hr
+    }
+}
+
+/// The header-only EXIF of one frame (`ExifReader`): the same queries a decode makes, without the orientation and
+/// without pixels. A container without an EXIF root (`None`) is not queried at all. Unlike a decode, which shows what
+/// it could read, a damaged block or a missing metadata reader is [`ExifRead::Failed`]: an index must not remember a
+/// partial answer.
+pub fn read_frame_exif<F: FrameMetadata>(frame: &F, exif_ifd_root: Option<&str>) -> ExifRead {
+    let Some(root) = exif_ifd_root else {
+        return ExifRead::Absent;
+    };
+    let Ok(reader) = frame.metadata_query_reader() else {
+        return ExifRead::Failed;
+    };
+    let watched = Watched {
+        reader: &reader,
+        damaged: Cell::new(false),
+    };
+    let read = read_reader_metadata(&watched, false, Some(root));
+    if watched.damaged.get() {
+        ExifRead::Failed
+    } else {
+        ExifRead::from_summary(read.exif)
+    }
 }
