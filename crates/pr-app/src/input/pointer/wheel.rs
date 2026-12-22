@@ -213,7 +213,7 @@ impl PointerInputController {
             TouchpadWheelAction::Pan => {
                 self.wheel_gestures.reset();
                 self.swipe_navigator.reset();
-                self.pan_by_touchpad(ctx, input);
+                Self::pan_by_touchpad(ctx, input);
                 return PointerStep::Done;
             }
             TouchpadWheelAction::Navigate => {
@@ -232,7 +232,7 @@ impl PointerInputController {
                         input.hint
                     ));
                 }
-                self.navigate(ctx, swipe);
+                Self::navigate(ctx, swipe);
                 return PointerStep::Done;
             }
             TouchpadWheelAction::MouseWheel => {}
@@ -244,14 +244,14 @@ impl PointerInputController {
         if outcome == WheelOutcomeKind::Zoom {
             self.zoom_at_point(ctx, position, ZoomAction::WheelZoom(input.delta))
         } else {
-            self.navigate(ctx, outcome);
+            Self::navigate(ctx, outcome);
             PointerStep::Done
         }
     }
 
     /// C# `NavigateAsync(outcome)`: `Next` calls `commands.next()` and `Previous` calls `commands.previous()`, each only when
     /// `commands.has_images()`; every other outcome does nothing. Same path as the Next/Previous keys.
-    fn navigate(&mut self, ctx: &mut PointerContext<'_>, outcome: crate::input::mouse_gestures::WheelOutcomeKind) {
+    fn navigate(ctx: &mut PointerContext<'_>, outcome: crate::input::mouse_gestures::WheelOutcomeKind) {
         match outcome {
             WheelOutcomeKind::Next if ctx.commands.has_images() => ctx.commands.next(),
             WheelOutcomeKind::Previous if ctx.commands.has_images() => ctx.commands.previous(),
@@ -262,7 +262,7 @@ impl PointerInputController {
     /// C# `PanByTouchpad(input)`: `(h, v) = touchpad_gestures::pan_offset_delta(input)`, then
     /// `window_helpers::calculate_pan_offsets(current offsets, delta = (-h, -v), extent, viewport)` (the helper takes a POINTER
     /// movement, so the OFFSET change is passed negated, `-0.0` included) and one `surface.scroll_to(offsets)`.
-    fn pan_by_touchpad(&mut self, ctx: &mut PointerContext<'_>, input: WheelInput) {
+    fn pan_by_touchpad(ctx: &mut PointerContext<'_>, input: WheelInput) {
         let (horizontal, vertical) = touchpad_gestures::pan_offset_delta(input);
         let offsets = calculate_pan_offsets(
             PointD {

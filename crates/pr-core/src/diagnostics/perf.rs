@@ -320,7 +320,7 @@ impl PhotoReviewPerf {
 
     /// Delivers one event to every listener on the calling thread. The listener list is cloned under the read lock and
     /// called after releasing it: a listener may subscribe or unsubscribe without deadlocking.
-    fn emit(&self, id: u32, name: &'static str, payload_names: &'static [&'static str], payload: Vec<PerfValue>) {
+    fn emit(id: u32, name: &'static str, payload_names: &'static [&'static str], payload: Vec<PerfValue>) {
         let listeners: Vec<Arc<dyn PerfListener>> = {
             let guard = LISTENERS.read().unwrap_or_else(PoisonError::into_inner);
             guard.iter().map(|(_, listener)| Arc::clone(listener)).collect()
@@ -357,7 +357,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             1,
             "KeyInput",
             &["nav", "key", "inputDelayMs"],
@@ -374,7 +374,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             2,
             "ShowStart",
             &["nav", "index", "mode"],
@@ -391,7 +391,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             3,
             "Stat",
             &["nav", "ms"],
@@ -404,7 +404,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             4,
             "Lookup",
             &["nav", "pathId", "result"],
@@ -421,7 +421,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             5,
             "ThumbStart",
             &["nav", "pathId"],
@@ -434,7 +434,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             6,
             "ThumbEnd",
             &["nav", "pathId", "source", "ms"],
@@ -452,7 +452,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             7,
             "JoinStart",
             &["nav", "pathId"],
@@ -465,7 +465,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             8,
             "JoinEnd",
             &["nav", "pathId", "ms"],
@@ -482,7 +482,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             9,
             "DiskCacheRead",
             &["nav", "pathId", "ms", "bytes"],
@@ -500,7 +500,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             11,
             "SourceRead",
             &["nav", "pathId", "ms", "bytes"],
@@ -518,7 +518,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             12,
             "Decode",
             &["nav", "pathId", "ms", "targetWidth", "downscaled", "fallback"],
@@ -538,7 +538,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             13,
             "Verify",
             &["nav", "pathId", "ms"],
@@ -555,7 +555,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             14,
             "Assign",
             &["nav", "ms", "pixelWidth", "pixelHeight"],
@@ -573,7 +573,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             15,
             "Rendered",
             &["nav", "msSinceAssign"],
@@ -586,7 +586,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             16,
             "Presented",
             &["nav", "kind"],
@@ -599,7 +599,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             17,
             "PostStart",
             &["nav", "part"],
@@ -612,7 +612,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             18,
             "PostEnd",
             &["nav", "part", "ms"],
@@ -629,7 +629,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             19,
             "PreloadItem",
             &["slot", "pathId", "queueWaitMs", "kind", "ms"],
@@ -648,7 +648,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             20,
             "PreloadPaused",
             &["loadPercent", "availableMb"],
@@ -661,7 +661,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             21,
             "PreloadCancel",
             &["reason"],
@@ -674,7 +674,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             22,
             "DispatcherLongOp",
             &["ms", "priority", "name"],
@@ -691,7 +691,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             23,
             "Folder",
             &["gen", "phase", "ms"],
@@ -708,7 +708,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(24, "DiagMode", &["flags"], vec![PerfValue::Str(flags.to_owned())]);
+        Self::emit(24, "DiagMode", &["flags"], vec![PerfValue::Str(flags.to_owned())]);
     }
 
     /// Event 25. Payload `nav, msSinceAssign`.
@@ -716,7 +716,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             25,
             "RenderedFrame",
             &["nav", "msSinceAssign"],
@@ -729,7 +729,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             26,
             "Startup",
             &["phase", "msSinceProcessStart"],
@@ -745,7 +745,7 @@ impl PhotoReviewPerf {
         if !self.is_enabled() {
             return;
         }
-        self.emit(
+        Self::emit(
             27,
             "FolderInfo",
             &["gen", "phase", "value", "detail"],

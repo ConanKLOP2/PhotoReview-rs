@@ -195,17 +195,14 @@ pub(crate) fn read_native_view_with(
             }
             paths
         }
-        Ok(None) => match read_per_item(folder_view.pointer(), folder, count, batch_size, progress, cancellation) {
-            Ok(paths) => paths,
-            Err(error) if error.canceled => return Err(error),
-            Err(error) => return Ok(com_failure(folder, &error.type_name, error.hresult)),
-        },
         Err(error) if error.canceled => return Err(error),
-        Err(_) => match read_per_item(folder_view.pointer(), folder, count, batch_size, progress, cancellation) {
-            Ok(paths) => paths,
-            Err(error) if error.canceled => return Err(error),
-            Err(error) => return Ok(com_failure(folder, &error.type_name, error.hresult)),
-        },
+        Ok(None) | Err(_) => {
+            match read_per_item(folder_view.pointer(), folder, count, batch_size, progress, cancellation) {
+                Ok(paths) => paths,
+                Err(error) if error.canceled => return Err(error),
+                Err(error) => return Ok(com_failure(folder, &error.type_name, error.hresult)),
+            }
+        }
     };
     let sort_columns = read_sort_columns(folder_view.pointer());
     let group_state = read_group_state(folder_view.pointer());

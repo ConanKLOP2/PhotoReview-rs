@@ -8,15 +8,10 @@ use std::ffi::c_void;
 use windows::Win32::Foundation::{HINSTANCE, HWND};
 use windows::Win32::Graphics::Gdi::ValidateRect;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetCapture;
-use windows::Win32::UI::WindowsAndMessaging::{
-    CREATESTRUCTW, GDI_IMAGE_TYPE, IMAGE_FLAGS, LoadImageW, MINMAXINFO, WindowFromPoint,
-};
+use windows::Win32::UI::WindowsAndMessaging::{GDI_IMAGE_TYPE, IMAGE_FLAGS, LoadImageW, MINMAXINFO, WindowFromPoint};
 use windows::core::PCWSTR;
 
 use crate::win32::structs::{Hinstance, Hwnd, Point};
-
-/// `CREATESTRUCTW` (`lParam` of `WM_NCCREATE`/`WM_CREATE`; C# `PendingCreateStruct`).
-pub type CreateStruct = CREATESTRUCTW;
 /// `MINMAXINFO` (`lParam` of `WM_GETMINMAXINFO`; C# `PendingMinMaxInfo`).
 pub type MinMaxInfo = MINMAXINFO;
 

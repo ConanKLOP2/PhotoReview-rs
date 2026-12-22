@@ -238,12 +238,6 @@ impl FileActionController {
         }
     }
 
-    /// C# `FileActionsOverride` test seam (`internal`): replaces the executor. `#[doc(hidden)]`.
-    #[doc(hidden)]
-    pub fn set_file_actions_override(&mut self, executor: Option<Arc<dyn IFileActionExecutor + Send + Sync>>) {
-        self.deps.file_actions = executor;
-    }
-
     /// True while an action or an undo is between its start and its `Done` (the caller's gate normally prevents a second one).
     pub fn is_in_flight(&self) -> bool {
         self.in_flight.is_some()

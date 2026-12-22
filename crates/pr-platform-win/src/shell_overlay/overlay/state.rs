@@ -66,10 +66,6 @@ pub fn overlay_clock(clock: Rc<dyn HostFrameClock>) -> Rc<dyn OverlayFrameClock>
     Rc::new(clock)
 }
 
-/// What `OverlayMenuHost::show` ends with: the chosen item id, `None` when the user dismissed the menu, `Err` when the menu could not be built or shown
-/// (C# any exception except `OutOfMemoryException`). Same shape as `shell_menus::controller::PopupMenuHost::show`.
-pub type MenuShowResult = Result<Option<String>, Box<dyn std::error::Error>>;
-
 /// The popup menu service the Tools button uses (C# `IPopupMenuHost`): the trait is owned by `shell_menus::controller::PopupMenuHost` (same
 /// `show(&self, &[MenuItemModel], PointD) -> Result<Option<String>, Box<dyn Error>>`) and renamed on import; there is no twin. `show` is MODAL: it
 /// returns when the menu closes. `&self`: the window keeps receiving messages while it is open. `screen_point_dip` is in SCREEN DIP of the window's DPI (the menu's

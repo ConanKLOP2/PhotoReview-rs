@@ -27,9 +27,6 @@ pub use super::layout_cache::TextTrimming;
 use super::layout_cache::{AcquireError, NewLayoutEntry, TextLayoutCache, TextLayoutEntry, TextLayoutKey};
 use crate::gfx::com::{GfxError, ResultExt};
 use crate::gfx::{dwrite, extras};
-
-/// C# `DefaultCacheCapacity`: layouts kept in the LRU cache.
-pub const DEFAULT_CACHE_CAPACITY: i32 = 256;
 /// C# `Unbounded` (`1_000_000f`): the width that stands for "no limit" (DirectWrite needs a finite number). Equals `gfx::dwrite::UNBOUNDED`.
 pub const UNBOUNDED: f32 = 1_000_000.0;
 /// C# `style.FontFamily` replacement when it is null / empty / white space.

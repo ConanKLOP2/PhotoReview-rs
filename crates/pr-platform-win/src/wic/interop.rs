@@ -52,9 +52,6 @@ pub const E_FAIL: i32 = 0x8000_4005_u32 as i32;
 pub const E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;
 /// `E_INVALIDARG` (= .NET `COR_E_ARGUMENT`): HRESULT of a C# `ArgumentException` crossing the `IStream` CCW.
 pub const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
-/// `WINCODEC_ERR_PROPERTYNOTFOUND`: a missing metadata tag (`IWICMetadataQueryReader::GetMetadataByName`, which
-/// C# declares `[PreserveSig]` so that a missing tag is not an exception).
-pub const WINCODEC_ERR_PROPERTYNOTFOUND: i32 = 0x8898_2F40_u32 as i32;
 /// `WINCODEC_ERR_NOTINITIALIZED` (used by the factory-failure tests).
 pub const WINCODEC_ERR_NOTINITIALIZED: i32 = 0x8898_2F0C_u32 as i32;
 /// `COR_E_IO`: HRESULT of a plain C# `IOException` (e.g. `MemoryStream` seek before the beginning).

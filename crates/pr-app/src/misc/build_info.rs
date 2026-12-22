@@ -14,9 +14,6 @@ use pr_l10n::template::LocArg;
 /// C# `BuildInfo.PartSeparator` text: `" · "` (U+0020 U+00B7 U+0020), language-neutral.
 pub const PART_SEPARATOR: &str = " · ";
 
-/// The `BuildTime` metadata format (C# `DateTimeOffset.TryParseExact` format string, invariant culture).
-pub const BUILD_TIME_FORMAT: &str = "yyyy-MM-dd HH:mm:ss zzz";
-
 /// The attributes that `Directory.Build.targets` writes into the binary (C# `AssemblyInformationalVersionAttribute` and
 /// `AssemblyMetadataAttribute("BuildTime")`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

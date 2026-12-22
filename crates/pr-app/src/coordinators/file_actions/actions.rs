@@ -588,15 +588,6 @@ impl FileActionController {
         FileActionStep::Done(tail.done.unwrap_or(FileActionDone::Renamed(result)))
     }
 
-    /// Apply the catalog and sink half of a same-folder rename undo.
-    pub(in crate::coordinators) fn rename_undo(
-        &mut self,
-        cx: &mut FileActionCx<'_>,
-        renames: &PathKeyMap,
-    ) -> FileActionStep {
-        self.apply_rename_undo(cx, renames, true)
-    }
-
     /// C# TryHandleRenameUndoAsync: forget remembered names only after this listing re-keyed.
     /// Partial failed undo results can restore members too; overall success is not the criterion.
     pub(super) fn apply_rename_undo(

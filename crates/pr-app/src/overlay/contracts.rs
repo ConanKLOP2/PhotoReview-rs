@@ -2,12 +2,10 @@
 //! `IOpacityTarget` declared in `Overlay/Animator.cs` (moved here: elements implement it, the animator uses it).
 //!
 //! - `IOverlayElement` -> trait [`OverlayElement`] (object-safe host surface; implemented by a blanket impl over `ElementNode`).
-//! - `IAnimator` -> trait [`OverlayAnimator`] (the name avoids the struct `animator::Animator`).
 //! - `IOpacityTarget` -> trait [`OpacityTarget`], supertrait of `OverlayElement` (the C# `IOverlayElement.Opacity`).
 //! - `OverlayLayoutContext` (C# `readonly record struct`) and `Easing`.
 
 use std::fmt;
-use std::time::Duration;
 
 use crate::input::primitives::{PointD, RectD, SizeD};
 use crate::services::render::{DrawContext, TextRenderer};
@@ -91,16 +89,6 @@ pub trait OverlayElement: OpacityTarget {
 
     /// C# `HitTest(PointD)`: visible, hit-test enabled, opacity `> 0`, and inside `Bounds` (click-through otherwise).
     fn hit_test(&self, point: PointD) -> bool;
-}
-
-/// C# `IAnimator`: tweens an element's opacity by element id.
-pub trait OverlayAnimator {
-    /// C# `FadeTo(elementId, target, duration, easing)`. Same target as the running tween: keep it. Other target: cancel it
-    /// and start from the current opacity.
-    fn fade_to(&mut self, element_id: &str, target: f32, duration: Duration, easing: Easing);
-
-    /// C# `IsAnimating`: at least one tween is running.
-    fn is_animating(&self) -> bool;
 }
 
 /// C# `Easing`. Discriminants match C# (`Linear = 0`, `QuadraticOut = 1`). `IosOut` is Rust-only (the iOS themes' spring-like ease-out).

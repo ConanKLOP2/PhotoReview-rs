@@ -1,6 +1,5 @@
 //! Port of `PhotoReview.App.Shared/Coordinators/{FileActionController,FileRenameResult}.cs` rename slices at 7eaee2a2.
 use super::file_actions::recycle::{FileActionController, FileActionCx, FileActionStep};
-use pr_core::file_actions::rename::PathKeyMap;
 
 /// C# `FileRenameStatus`, in declaration order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,9 +33,5 @@ impl FileActionController {
         typed_name: &str,
     ) -> FileActionStep {
         self.rename_action(cx, compare_selected_path, current_path, typed_name)
-    }
-    /// Re-key a successful same-folder rename undo without reinserting the catalog entry.
-    pub fn handle_rename_undo(&mut self, cx: &mut FileActionCx<'_>, renames: &PathKeyMap) -> FileActionStep {
-        self.rename_undo(cx, renames)
     }
 }

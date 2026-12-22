@@ -444,11 +444,6 @@ impl RecoveryDialog {
         crate::win32::dialog_native::user32::is_window_enabled(self.native.item(id))
     }
 
-    /// C# `TextColorOf(id)`.
-    pub fn text_color_of(&self, id: i32) -> u32 {
-        path_panel::static_text_color(&self.content, &self.native, id)
-    }
-
     /// C# `StartChecks()`.
     pub fn start_checks(&self) {
         actions::start_checks(&self.content, &self.native)

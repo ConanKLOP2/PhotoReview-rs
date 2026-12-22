@@ -160,11 +160,6 @@ impl NativeDialog {
         child
     }
 
-    /// C# `ControlHandle(id)` (`internal`): `item(id)`, for tests and composed views.
-    pub fn control_handle(&self, id: i32) -> Hwnd {
-        self.item(id)
-    }
-
     /// C# `Place(id, x, y, width, height)`: `move_window(item(id), x, y, max(0, width), max(0, height), true)`; an absent control or a failed move is ignored.
     pub fn place(&self, id: i32, x: i32, y: i32, width: i32, height: i32) {
         let child = self.item(id);

@@ -24,9 +24,7 @@ use pr_imaging::decode_types::{
 };
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder, ImageDecoderFactory, PlatformImageCodec};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
-use pr_imaging::service::{
-    DecodeThreadKind, DecodeThreadSpawner, PreviewImage, PreviewServiceConfig, StdThreadSpawner,
-};
+use pr_imaging::service::{DecodeThreadKind, DecodeThreadSpawner, PreviewServiceConfig, StdThreadSpawner};
 
 /// Hang guard for every blocking wait in a test.
 pub const TIMEOUT: Duration = Duration::from_secs(10);
@@ -377,41 +375,6 @@ impl DecodeThreadSpawner for RecordingSpawner {
         lock(&self.kinds).push(kind);
         StdThreadSpawner.spawn(kind, job)
     }
-}
-
-// ---- images ---------------------------------------------------------------------------------------------------------
-
-/// A fully opaque `w x h` image over pixel data (`Bgr32`, every byte 255).
-pub fn opaque_image(width: i32, height: i32) -> PreviewImage {
-    image_with_layout(width, height, PixelLayout::Bgr32, 255)
-}
-
-/// A `w x h` image with alpha 0 everywhere (`Pbgra32`, all bytes 0).
-pub fn transparent_image(width: i32, height: i32) -> PreviewImage {
-    image_with_layout(width, height, PixelLayout::Pbgra32, 0)
-}
-
-fn image_with_layout(width: i32, height: i32, layout: PixelLayout, fill: u8) -> PreviewImage {
-    let mut pixels = PixelBuffer::allocate(width, height, layout).expect("test image buffer");
-    pixels.bytes_mut().expect("test image bytes").fill(fill);
-    let estimated = i64::from(width) * i64::from(height) * 4;
-    let image = DecodedImage::new(
-        PlatformImage::Pixels(Arc::new(pixels)),
-        width,
-        height,
-        estimated,
-        DecodedImageOptions {
-            downscaled: false,
-            orientation: 1,
-            actual_backend: DecoderBackend::Wpf,
-            original_width: 0,
-            original_height: 0,
-            exif: None,
-            is_degraded_fallback: false,
-        },
-    )
-    .expect("test image");
-    Arc::new(image)
 }
 
 // ---- configuration --------------------------------------------------------------------------------------------------
