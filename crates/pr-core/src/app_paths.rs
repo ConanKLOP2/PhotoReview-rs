@@ -56,6 +56,21 @@ impl AppPaths {
         }
     }
 
+    /// Rust-only: settings of the Lightroom-style features (not part of `config.json`).
+    pub fn metadata_settings_file(&self) -> PathBuf {
+        self.user_root().join("metadata-settings.json")
+    }
+
+    /// Rust-only: copies of XMP sidecars taken before they are changed.
+    pub fn xmp_backup_dir(&self) -> PathBuf {
+        self.user_root().join("xmp-backup")
+    }
+
+    /// The folder of the per-user files (`<app>`, or the data root when isolated).
+    fn user_root(&self) -> &Path {
+        self.window_placement_file.parent().unwrap_or(Path::new(""))
+    }
+
     /// The paths of this process (`LOCALAPPDATA`, [`DATA_ROOT_ENV`], [`ISOLATE_CONFIG_ENV`]).
     pub fn from_environment() -> Self {
         let (local, data_root, isolate) = environment();
@@ -205,6 +220,16 @@ mod tests {
         assert_eq!(p.preview_cache_dir, PathBuf::from(r"D:\data\cache"));
         assert_eq!(p.thumbnail_cache_dir, PathBuf::from(r"D:\data\thumbnails"));
         assert_eq!(p.window_placement_file, PathBuf::from(r"D:\data\window-placement.json"));
+    }
+
+    #[test]
+    fn metadata_files_follow_the_user_root() {
+        let p = AppPaths::new(&local(), None, false);
+        let app = local().join("PhotoReviewRs");
+        assert_eq!(p.metadata_settings_file(), app.join("metadata-settings.json"));
+        assert_eq!(p.xmp_backup_dir(), app.join("xmp-backup"));
+        let isolated = AppPaths::new(&local(), Some(r"D:\data"), true);
+        assert_eq!(isolated.xmp_backup_dir(), PathBuf::from(r"D:\data\xmp-backup"));
     }
 
     #[test]

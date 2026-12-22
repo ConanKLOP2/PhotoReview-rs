@@ -1,0 +1,187 @@
+//! Sidecar files on disk: the document a new one starts from, byte I/O and the backup store.
+//!
+//! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, R2).
+
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use crate::abstractions::{FileReplacer, FileSystem};
+use crate::io::physical::new_guid_n;
+use crate::session::store::sha256;
+
+use super::xmp_read::MAX_XMP_BYTES;
+
+/// What a new sidecar starts from; the change is then patched into it like into any other document.
+pub(super) const TEMPLATE: &str = "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\r
+<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\r
+ <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\r
+  <rdf:Description rdf:about=\"\"\r
+    xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"\r
+    xmlns:xmpDM=\"http://ns.adobe.com/xmp/1.0/DynamicMedia/\"\r
+    xmp:MetadataDate=\"1970-01-01T00:00:00Z\">\r
+  </rdf:Description>\r
+ </rdf:RDF>\r
+</x:xmpmeta>\r
+<?xpacket end=\"w\"?>";
+
+/// Only `.xmp` files are ever written.
+pub fn is_sidecar_path(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("xmp"))
+}
+
+/// The bytes of a file, `None` when there is none. Reads at most one byte more than [`MAX_XMP_BYTES`], so an
+/// oversized file is refused by the parser and never loaded whole.
+pub(super) fn read_bytes(file_system: &dyn FileSystem, path: &Path) -> io::Result<Option<Vec<u8>>> {
+    let stream = match file_system.open_read_shared(path, 64 * 1024) {
+        Ok(stream) => stream,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut bytes = Vec::new();
+    stream.take(MAX_XMP_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
+}
+
+/// `<path>.<32 hex>.<extension>`: a new name in the same folder.
+pub(super) fn side_path(path: &Path, extension: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".{}.{extension}", new_guid_n()));
+    PathBuf::from(name)
+}
+
+/// Delete a file this module created; one retry, then it is left behind.
+pub(super) fn discard(file_system: &dyn FileSystem, path: &Path) {
+    if file_system.delete(path).is_err() {
+        let _ = file_system.delete(path);
+    }
+}
+
+/// Create `path` (which must not exist) with `bytes`, flushed to disk. Nothing is left behind on failure.
+pub(super) fn write_new(file_system: &dyn FileSystem, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let result = (|| {
+        let mut stream = file_system.open_append(path, true)?;
+        stream.write_all(bytes)?;
+        stream.flush()?;
+        if let Some(file) = stream.as_file_mut() {
+            file.sync_all()?;
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        discard(file_system, path);
+    }
+    result
+}
+
+/// Longest part of the sidecar name kept in a backup name (in characters).
+const BACKUP_STEM_CHARS: usize = 80;
+
+/// Copies of sidecars as they were before a change, one per content hash and sidecar name:
+/// `<32 hex of SHA-256>-<name>.xmp`, with `<same>.path` listing where that content came from.
+pub struct BackupStore {
+    file_system: Arc<dyn FileSystem>,
+    directory: PathBuf,
+    cap_bytes: u64,
+}
+
+impl std::fmt::Debug for BackupStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BackupStore")
+            .field("directory", &self.directory)
+            .field("cap_bytes", &self.cap_bytes)
+            .finish_non_exhaustive()
+    }
+}
+
+impl BackupStore {
+    pub fn new(file_system: Arc<dyn FileSystem>, directory: PathBuf, cap_bytes: u64) -> Self {
+        Self {
+            file_system,
+            directory,
+            cap_bytes,
+        }
+    }
+
+    /// Store `bytes`, the content of `original`, then drop the oldest backups above the cap (never this one).
+    pub fn save(&self, replacer: &dyn FileReplacer, original: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+        let file_system = self.file_system.as_ref();
+        file_system.create_directory(&self.directory)?;
+        let hash: String = sha256(bytes).iter().take(16).map(|b| format!("{b:02x}")).collect();
+        let stem: String = original
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().chars().take(BACKUP_STEM_CHARS).collect())
+            .unwrap_or_default();
+        let backup = self.directory.join(format!("{hash}-{stem}.xmp"));
+
+        // Written again when it exists, so that its age is that of the latest edit. An existing copy is swapped, never
+        // deleted first: it may be the only old content of another sidecar.
+        let temp = side_path(&backup, "tmp");
+        write_new(file_system, &temp, bytes)?;
+        let moved = if file_system.file_exists(&backup) {
+            let displaced = side_path(&backup, "old");
+            let swapped = replacer.replace(&backup, &temp, &displaced);
+            if swapped.is_ok() {
+                discard(file_system, &displaced);
+            } else if !file_system.file_exists(&backup) {
+                // On failure it stays under `displaced`, which is not deleted.
+                let _ = file_system.move_file(&displaced, &backup);
+            }
+            swapped
+        } else {
+            file_system.move_file(&temp, &backup)
+        };
+        if let Err(error) = moved {
+            discard(file_system, &temp);
+            // The same content is stored already (an earlier edit, or another process).
+            if read_bytes(file_system, &backup)?.as_deref() != Some(bytes) {
+                return Err(error);
+            }
+        }
+
+        self.note_origin(&backup, original)?;
+        // A full folder that cannot be pruned must not stop an edit whose backup is already safe.
+        let _ = self.prune(&backup);
+        Ok(backup)
+    }
+
+    fn note_origin(&self, backup: &Path, original: &Path) -> io::Result<()> {
+        let list = backup.with_extension("path");
+        let original = original.to_string_lossy();
+        let mut text = match self.file_system.read_all_text(&list) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+            Err(error) => return Err(error),
+        };
+        if text.lines().any(|line| line == original) {
+            return Ok(());
+        }
+        text.push_str(&original);
+        text.push('\n');
+        self.file_system.write_all_text_atomic(&list, &text, true)
+    }
+
+    fn prune(&self, keep: &Path) -> io::Result<()> {
+        let mut backups =
+            self.file_system
+                .enumerate_files_with_stat(&self.directory, &|path| is_sidecar_path(path), &mut |_| {})?;
+        let length = |stat: &Option<crate::abstractions::FileStat>| stat.map_or(0, |stat| stat.length);
+        let mut total = backups
+            .iter()
+            .fold(0u64, |total, (_, stat)| total.saturating_add(length(stat)));
+        backups.sort_by(|a, b| (a.1.map(|s| s.last_write_utc), &a.0).cmp(&(b.1.map(|s| s.last_write_utc), &b.0)));
+        for (path, stat) in backups {
+            if total <= self.cap_bytes {
+                break;
+            }
+            if path.file_name() == keep.file_name() {
+                continue;
+            }
+            self.file_system.delete(&path)?;
+            self.file_system.delete(&path.with_extension("path"))?;
+            total = total.saturating_sub(length(&stat));
+        }
+        Ok(())
+    }
+}
