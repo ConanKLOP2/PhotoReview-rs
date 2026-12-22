@@ -1785,3 +1785,95 @@ fn recycle_bin_error_with_source_gone_sets_source_removed() {
     assert!(result.source_removed);
     assert!(!fx.file_exists(SOURCE));
 }
+
+// C#: FileActionMutationAuditBTests (permanent group member; the group re-check, no exact single C# twin). The bin
+// appears on the drive after the Prepared line: the planned permanent delete must be refused.
+#[test]
+fn group_permanent_delete_member_whose_drive_gained_a_bin_after_prepared_is_not_deleted() {
+    let fx = Fixture::new();
+    fx.add_file(GROUP_JPEG, 40);
+    fx.add_file(GROUP_RAW, 60);
+    fx.bin.set_no_bin_roots(&[r"C:\"]);
+    let bin = fx.bin.clone();
+    on_first_append(&fx, move || bin.set_no_bin_roots(&[]));
+    let mut request = group(GROUP_JPEG, GROUP_RAW, None, Recycle, None);
+    request.allow_permanent_delete = true;
+    let result = fx.run_group(&request);
+    assert!(!result.succeeded);
+    assert!(fx.bin.permanently_deleted().is_empty());
+    assert!(fx.bin.recycled().is_empty());
+    assert!(fx.file_exists(GROUP_JPEG) && fx.file_exists(GROUP_RAW));
+    assert_group_failed_with(&fx, Some(VERIFY_SIZE_CHANGED));
+}
+
+// Group twin of `execute_async_relative_destination_through_junction_escapes_folder_fails_without_journal_or_move`
+// (C#: FileActionServiceTests, SEC-01).
+#[test]
+fn group_relative_destination_through_junction_escapes_folder_fails_without_journal_or_move() {
+    for op in [Move, Copy] {
+        let fx = Fixture::new();
+        fx.add_file(GROUP_JPEG, 40);
+        fx.add_file(GROUP_RAW, 60);
+        fx.hooks.add_reparse_point(r"C:\photos\link", r"C:\outside");
+        let result = fx.run_group(&group(GROUP_JPEG, GROUP_RAW, None, op, Some(r"link\sub")));
+        assert!(!result.succeeded, "{op:?}");
+        assert_eq!(result.error.as_deref(), Some(outside_text().as_str()), "{op:?}");
+        assert!(fx.file_exists(GROUP_JPEG) && fx.file_exists(GROUP_RAW), "{op:?}");
+        assert!(!fx.dir_exists(r"C:\photos\link\sub"), "{op:?}");
+        assert!(fx.events_of(&["move", "copy", "append"]).is_empty(), "{op:?}");
+        assert!(!fx.file_exists(&journal_path()), "{op:?}");
+    }
+}
+
+// C#: FileActionService.ExecuteAsync (`TryCopyNew` answered false). A foreign file of the SAME size appears after the
+// preflight: it is never taken for this operation's copy.
+#[test]
+fn execute_async_copy_foreign_same_size_file_after_preflight_is_reported_as_destination_exists() {
+    let fx = Fixture::new();
+    fx.add_file(SOURCE, 11);
+    let disk = fx.disk.clone();
+    let destination = r"C:\photos\sel\a.jpg";
+    on_first_append(&fx, move || {
+        disk.add_file_at(destination, b"foreign one", stamp(LAST_WRITE_TICKS));
+    });
+    let result = fx.run(&single(SOURCE, Copy, Some("sel")));
+    assert!(!result.succeeded);
+    assert_eq!(
+        result.error.as_deref(),
+        Some(
+            english_texts()
+                .core_file_action_destination_exists(destination)
+                .as_str()
+        )
+    );
+    assert_eq!(fx.content(destination).as_deref(), Some(&b"foreign one"[..]));
+    assert!(fx.file_exists(SOURCE));
+    assert_eq!(states(&fx).pop(), Some(JournalState::Failed));
+}
+
+// C#: FileActionService.ExecuteGroupAsync (`TryCopyNew` answered false).
+#[test]
+fn group_copy_foreign_same_size_file_after_preflight_fails_and_removes_only_the_own_copy() {
+    let fx = Fixture::new();
+    fx.add_file(GROUP_JPEG, 40);
+    fx.add_file(GROUP_RAW, 60);
+    let disk = fx.disk.clone();
+    let destination = r"C:\photos\sel\IMG_0001.CR3";
+    on_first_append(&fx, move || {
+        disk.add_file_at(destination, &[b'f'; 60], stamp(LAST_WRITE_TICKS));
+    });
+    let result = fx.run_group(&group(GROUP_JPEG, GROUP_RAW, None, Copy, Some("sel")));
+    assert!(!result.succeeded);
+    assert_eq!(
+        result.error.as_deref(),
+        Some(
+            english_texts()
+                .core_file_action_destination_exists(destination)
+                .as_str()
+        )
+    );
+    assert_eq!(fx.content(destination).as_deref(), Some(&[b'f'; 60][..]));
+    assert!(!fx.file_exists(r"C:\photos\sel\IMG_0001.JPG"), "own copy removed");
+    assert!(fx.file_exists(GROUP_JPEG) && fx.file_exists(GROUP_RAW));
+    assert_group_failed_with(&fx, None);
+}

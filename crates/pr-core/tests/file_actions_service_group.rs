@@ -2177,3 +2177,30 @@ fn group_destination_stat_failure_is_journaled_as_the_stat_error() {
         assert_eq!(last.error.as_deref(), Some("fault"), "{operation:?}");
     }
 }
+
+// C#: FileActionService.RemoveCreatedCopies (in-flight branch, no stat observed). The first stat of the finished RAW
+// copy fails, so the copy is proven ours but was never observed: rollback keeps it and counts it as stuck.
+#[test]
+fn group_copy_rollback_keeps_an_in_flight_copy_that_was_never_observed() {
+    const COPIED_RAW: &str = r"C:\photos\sel\IMG_0001.CR3";
+    let fx = Fixture::new();
+    add_pair(&fx);
+    let disk = fx.disk.clone();
+    let failed_once = AtomicBool::new(false);
+    fx.hooks.set_stat_hook(Some(Arc::new(move |path: &Path| {
+        (path.to_string_lossy().eq_ignore_ascii_case(COPIED_RAW)
+            && disk.file_exists(path)
+            && !failed_once.swap(true, Ordering::SeqCst))
+        .then(|| io::Error::other("fault"))
+    })));
+    let result = fx.run_group(&group(JPEG, RAW, None, Copy, Some("sel")));
+    assert!(!result.succeeded);
+    assert_eq!(result.error.as_deref(), Some(rollback_failed_text("fault", 1).as_str()));
+    assert!(fx.file_exists(COPIED_RAW), "a never-observed file is not deleted");
+    assert!(
+        !fx.file_exists(r"C:\photos\sel\IMG_0001.JPG"),
+        "own observed copy removed"
+    );
+    assert!(fx.file_exists(JPEG) && fx.file_exists(RAW));
+    assert_eq!(last_state(&fx), Some(JournalState::Failed));
+}

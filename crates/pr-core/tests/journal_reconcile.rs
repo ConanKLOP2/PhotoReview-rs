@@ -23,7 +23,7 @@ use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::model::{FileOperationType, JournalState};
 use pr_core::time::{DateTimeUtc, TICKS_PER_SECOND};
 use pr_test_support::golden::{self, i64_of, str_of};
-use pr_test_support::{FakeClock, FakeFileSystem, FsOp, HookFileSystem, PathHook, RecordingLog, TempRoot};
+use pr_test_support::{FakeClock, FakeFileSystem, FsOp, HookFileSystem, LogLevel, PathHook, RecordingLog, TempRoot};
 use serde_json::Value;
 
 /// The C# `Stamp` of these tests: `2026-09-29T00:00:00Z` plus `secs` (C# `Stamp.AddSeconds`).
@@ -2394,4 +2394,110 @@ fn reconcile_live_entry_is_skipped_before_any_file_check() {
 
     assert!(out.is_empty());
     assert!(diagnostics.entries().is_empty(), "{:?}", diagnostics.entries());
+}
+
+// A file check that fails with an I/O error is no verdict (C#: ReconcileOne catch -> "skipped").
+
+/// Reconciles over `fs` and returns the captured warnings' log.
+fn reconcile_logged(w: &World, fs: Arc<dyn FileSystem>) -> (Vec<JournalEntry>, Arc<RecordingLog>) {
+    let log = Arc::new(RecordingLog::new());
+    let sink: Arc<dyn Log> = log.clone();
+    let options = OperationJournalOptions {
+        log: Some(sink),
+        ..quiet()
+    };
+    let journal = OperationJournal::with_options(&w.paths, fs, Arc::new(FakeClock::at(at(60))), options);
+    (reconcile(&journal), log)
+}
+
+fn fail_on(target: &'static str) -> Option<PathHook> {
+    Some(Arc::new(move |path: &Path| {
+        path.to_string_lossy()
+            .eq_ignore_ascii_case(target)
+            .then(|| io::Error::other("drive not ready"))
+    }))
+}
+
+#[test]
+fn reconcile_leaves_a_move_prepared_when_the_destination_cannot_be_read() {
+    let w = World::new();
+    w.put(r"C:\selected\b.jpg", 10, at(0));
+    let prepared = entry(
+        "unread-destination",
+        FileOperationType::Move,
+        JournalState::Prepared,
+        r"C:\photos\b.jpg",
+        Some(r"C:\selected\b.jpg"),
+        10,
+        at(0),
+    );
+    w.journal(at(60)).append(&prepared).expect("append");
+    let before = w.journal_bytes();
+    let hooks = Arc::new(HookFileSystem::new(w.disk.clone()));
+    hooks.set_stat_hook(fail_on(r"C:\selected\b.jpg"));
+
+    let (outcomes, log) = reconcile_logged(&w, hooks.clone());
+
+    assert!(outcomes.is_empty());
+    assert_eq!(w.journal_bytes(), before);
+    assert!(log.contains(LogLevel::Warn, "skipped unread-destination"));
+
+    hooks.set_stat_hook(None);
+    let (outcomes, _) = reconcile_logged(&w, hooks);
+    assert_eq!(single(outcomes).state, JournalState::Committed);
+}
+
+#[test]
+fn reconcile_leaves_a_case_only_move_prepared_when_the_stored_spelling_cannot_be_read() {
+    let w = World::new();
+    w.put(r"C:\photos\A.jpg", 10, at(0));
+    let prepared = entry(
+        "unread-source",
+        FileOperationType::Move,
+        JournalState::Prepared,
+        r"C:\photos\a.jpg",
+        Some(r"C:\photos\A.jpg"),
+        10,
+        at(0),
+    );
+    w.journal(at(60)).append(&prepared).expect("append");
+    let before = w.journal_bytes();
+    let hooks = Arc::new(HookFileSystem::new(w.disk.clone()));
+    // `CheckFs` keeps the trait's default `get_stored_file_names`, which lists the folder through the hook. Only the
+    // FIRST listing (the source check) fails: the later destination check would otherwise cover for it.
+    let failed_once = AtomicUsize::new(0);
+    hooks.set_enumerate_files_hook(Some(Arc::new(move |_: &Path| {
+        (failed_once.fetch_add(1, Ordering::SeqCst) == 0).then(|| io::Error::other("drive not ready"))
+    })));
+    let fs: Arc<dyn FileSystem> = Arc::new(CheckFs::new(hooks.clone(), &[]));
+
+    let (outcomes, log) = reconcile_logged(&w, fs.clone());
+
+    assert!(outcomes.is_empty());
+    assert_eq!(w.journal_bytes(), before);
+    assert!(log.contains(LogLevel::Warn, "skipped unread-source"));
+
+    let (outcomes, _) = reconcile_logged(&w, fs);
+    assert_eq!(single(outcomes).state, JournalState::Committed);
+}
+
+#[test]
+fn reconcile_skips_the_older_build_group_repair_when_a_member_cannot_be_read() {
+    let w = World::new();
+    w.put(r"C:\selected\a.jpg", 10, at(0));
+    w.put(r"C:\selected\a.cr2", 100, at(0));
+    let journal = w.journal(at(60));
+    journal.append(&downgrade_prepared()).expect("append");
+    journal
+        .append(&older_build_outcome(&downgrade_prepared(), JournalState::Committed))
+        .expect("append");
+    let before = w.journal_bytes();
+    let hooks = Arc::new(HookFileSystem::new(w.disk.clone()));
+    hooks.set_stat_hook(fail_on(r"C:\selected\a.cr2"));
+
+    let (outcomes, log) = reconcile_logged(&w, hooks);
+
+    assert!(outcomes.is_empty());
+    assert_eq!(w.journal_bytes(), before);
+    assert!(log.contains(LogLevel::Warn, "skipped group repair of group-op"));
 }

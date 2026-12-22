@@ -827,3 +827,58 @@ fn rename_group_case_only_member_failure_rolls_back_prior_members_and_dismisses(
     rig.journal.read_entries(&mut |e| entries.push(e)).unwrap();
     assert_eq!(entries.last().unwrap().state, JournalState::Dismissed);
 }
+
+#[test]
+fn rename_that_leaves_the_source_behind_fails_and_is_not_committed() {
+    // C#: FileActionService.ExecuteAsync rename check `MOVE_SOURCE_NOT_REMOVED`.
+    let rig = setup(&["a.jpg"]);
+    let fs = rig.fs.clone();
+    let service = FileActionService::new(
+        rig.journal.clone(),
+        rig.fs.clone(),
+        rig.clock.clone(),
+        Arc::new(FakeRecycleBin::new(rig.fs.clone())),
+    )
+    .with_move_override(Arc::new(move |from, to| fs.copy_file(from, to)));
+    let result = service.rename(&rig.request(&rig.file("a.jpg"), "x.jpg"), &CancelToken::new());
+    assert!(!result.succeeded);
+    assert!(rig.fs.file_exists(std::path::Path::new(&rig.file("a.jpg"))));
+    assert!(rig.fs.file_exists(std::path::Path::new(&rig.file("x.jpg"))));
+    let mut entries = Vec::new();
+    rig.journal.read_entries(&mut |e| entries.push(e)).unwrap();
+    let last = entries.last().unwrap();
+    assert_eq!(last.state, JournalState::Failed);
+    assert_eq!(
+        last.error_code.as_deref(),
+        Some(pr_core::file_actions::errors::MOVE_SOURCE_NOT_REMOVED)
+    );
+}
+
+#[test]
+fn rename_whose_target_has_another_size_fails_and_is_not_committed() {
+    // C#: FileActionService.ExecuteAsync rename check `VERIFY_SIZE_CHANGED`.
+    let rig = setup(&["a.jpg"]);
+    let fs = rig.fs.clone();
+    let service = FileActionService::new(
+        rig.journal.clone(),
+        rig.fs.clone(),
+        rig.clock.clone(),
+        Arc::new(FakeRecycleBin::new(rig.fs.clone())),
+    )
+    .with_move_override(Arc::new(move |from, to| {
+        fs.move_file(from, to)?;
+        fs.add_file(to, b"cut");
+        Ok(())
+    }));
+    let result = service.rename(&rig.request(&rig.file("a.jpg"), "x.jpg"), &CancelToken::new());
+    assert!(!result.succeeded);
+    assert!(rig.fs.file_exists(std::path::Path::new(&rig.file("x.jpg"))));
+    let mut entries = Vec::new();
+    rig.journal.read_entries(&mut |e| entries.push(e)).unwrap();
+    let last = entries.last().unwrap();
+    assert_eq!(last.state, JournalState::Failed);
+    assert_eq!(
+        last.error_code.as_deref(),
+        Some(pr_core::file_actions::errors::VERIFY_SIZE_CHANGED)
+    );
+}

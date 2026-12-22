@@ -2764,10 +2764,10 @@ fn retry_group_permanent_member_whose_drive_gained_a_recycle_bin_after_the_pre_c
     let failed = failed_recycle_group(
         None,
         vec![
-            member(JPG, None, 10, stamp()),
+            member(JPG, None, 4, stamp()),
             JournalGroupMember {
                 permanent: true,
-                ..member(RAW, None, 10, stamp())
+                ..member(RAW, None, 8, stamp())
             },
         ],
     );
@@ -2788,6 +2788,10 @@ fn retry_group_permanent_member_whose_drive_gained_a_recycle_bin_after_the_pre_c
     assert!(!result.succeeded);
     assert!(bin_calls(&rig, "bin.delete-permanently ").is_empty());
     assert!(rig.fs.has_file(RAW));
+    // The execution loop was reached: the first member did go to the bin before the second was refused.
+    assert_eq!(bin_calls(&rig, "bin.recycle ").len(), 1);
+    assert_eq!(rig.fs.journal_lines().len(), 3, "original, Prepared, outcome");
+    assert_eq!(rig.failed()[0].state, JournalState::Failed);
 }
 
 /// C# `Move(id, from, to, state, undo)` of `FileActionSafetyEdgeTests`: a 5-byte Move stamped `MARKER_START`.
