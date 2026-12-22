@@ -171,6 +171,12 @@ impl DateTimeUtc {
         Some((Self::from_ticks(utc)?, kind))
     }
 
+    /// Calendar `(year, month, day)` of the ticks as they are (no time-zone conversion).
+    pub fn date(self) -> (i64, u32, u32) {
+        let (year, month, day, ..) = self.fields();
+        (year, month, day)
+    }
+
     fn fields(self) -> (i64, u32, u32, i64, i64, i64, i64) {
         let days = self.ticks.div_euclid(TICKS_PER_DAY);
         let rem = self.ticks.rem_euclid(TICKS_PER_DAY);
