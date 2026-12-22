@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use pr_core::abstractions::{ReadSeek, SourceReadPriority, SourceReader};
 use pr_core::sync::CancelToken;
+use pr_imaging::cache::source_bytes::SourceBytesCache;
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest, DecodedImageView, ImageInfo, PlatformImage};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging_raw::decoder::{RawDecoder, RawDecoderOptions};
@@ -669,4 +670,201 @@ fn full_decode_with_physical_file_counts_file_length_once() {
     );
     assert_eq!(image.source_bytes_read(), Some(FILE_LENGTH as i64));
     assert_eq!(decoder_stats.full_calls.load(Ordering::SeqCst), 1);
+}
+
+// ---- I/O failures must stay I/O failures ---------------------------------------------------------------------------------
+
+/// Inner decoder that counts its calls and never produces an image.
+#[derive(Default)]
+struct CountingFailDecoder(AtomicUsize);
+
+impl ImageDecoder for CountingFailDecoder {
+    fn decode(&self, _: &DecodeRequest) -> Result<Arc<dyn DecodedImageView>, DecodeError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Err(DecodeError::Canceled)
+    }
+
+    fn read_info(&self, _: &str) -> Result<ImageInfo, DecodeError> {
+        unreachable!("these tests only decode")
+    }
+}
+
+/// Container info with one already-resolved JPEG preview at bytes 16..48.
+fn one_preview_info() -> RawContainerInfo {
+    let mut preview = EmbeddedPreview::new(0, 16, 32, EmbeddedPreviewKind::Jpeg, 100, 100, PreviewColorSpace::Srgb);
+    preview.header_resolved = true;
+    RawContainerInfo {
+        format: RawFormat::Dng,
+        sensor_width: 100,
+        sensor_height: 100,
+        orientation: 1,
+        previews: vec![preview],
+        exif_blocks: Vec::<ExifBlock>::new(),
+    }
+}
+
+fn single_reader(reader: impl RawContainerReader + 'static) -> Option<Arc<RawContainerReaderRegistry>> {
+    Some(Arc::new(RawContainerReaderRegistry::with_readers([
+        Box::new(reader) as Box<dyn RawContainerReader>
+    ])))
+}
+
+fn fixed_preview_reader() -> FixedReader {
+    FixedReader {
+        info: Some(one_preview_info()),
+        stats: Arc::default(),
+    }
+}
+
+/// Reports the full length on a seek to the end, but the preview open (1 MiB buffer) hits EOF at byte 30.
+struct ShortPreviewReader;
+
+struct ShortStream {
+    cursor: Cursor<Vec<u8>>,
+}
+
+impl Read for ShortStream {
+    fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+        self.cursor.read(output)
+    }
+}
+
+impl Seek for ShortStream {
+    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+        match position {
+            SeekFrom::End(0) => Ok(64),
+            other => self.cursor.seek(other),
+        }
+    }
+}
+
+impl SourceReader for ShortPreviewReader {
+    fn open_source(&self, _: &Path, _: SourceReadPriority, buffer_size: usize) -> io::Result<Box<dyn ReadSeek>> {
+        let available = if buffer_size == 1024 * 1024 { 30 } else { 64 };
+        Ok(Box::new(ShortStream {
+            cursor: Cursor::new(vec![7; available]),
+        }))
+    }
+}
+
+// C#: RawDecoder.ReadPreviewRange ("Truncated embedded preview").
+#[test]
+fn a_preview_cut_short_is_an_unexpected_eof_and_never_reaches_the_inner_decoder() {
+    let inner = Arc::new(CountingFailDecoder::default());
+    let decoder = RawDecoder::with_options(
+        inner.clone(),
+        RawDecoderOptions {
+            source_reader: Some(Arc::new(ShortPreviewReader)),
+            registry: single_reader(fixed_preview_reader()),
+            ..Default::default()
+        },
+    );
+    let path = r"C:\raw-fallback-fixtures\short.dng";
+
+    let error = decoder
+        .decode(&DecodeRequest::with_box(path, DecodeBox::UNBOUNDED))
+        .map(|_| ())
+        .expect_err("the preview is truncated");
+
+    let DecodeError::Io(io_error) = error.kind() else {
+        panic!("expected an I/O error: {error:?}");
+    };
+    assert_eq!(io_error.kind(), io::ErrorKind::UnexpectedEof);
+    assert_eq!(io_error.to_string(), format!("Truncated embedded preview in {path}"));
+    assert_eq!(inner.0.load(Ordering::SeqCst), 0);
+}
+
+/// A container reader whose source read failed (card pulled, share gone) after the probe succeeded.
+struct LostDeviceReader(Arc<AtomicUsize>);
+
+impl RawContainerReader for LostDeviceReader {
+    fn can_read(&self, _: &[u8], _: &str) -> bool {
+        true
+    }
+
+    fn read(&self, _: &mut dyn RawHeaderSource, _: &CancelToken) -> Result<RawContainerInfo, RawHeaderError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Err(RawHeaderError::invalid_data_io(
+            "header read failed",
+            io::Error::new(io::ErrorKind::NotConnected, "device gone"),
+        ))
+    }
+}
+
+// C#: RawDecoder.GetContainerInfo unwraps an inner IOException.
+#[test]
+fn a_container_read_io_failure_is_not_reported_as_a_corrupt_raw_and_is_not_cached() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let decoder = RawDecoder::with_options(
+        Arc::new(CountingFailDecoder::default()),
+        RawDecoderOptions {
+            source_reader: Some(Arc::new(MemoryReader {
+                bytes: vec![0; 64].into(),
+                stats: Arc::default(),
+            })),
+            registry: single_reader(LostDeviceReader(Arc::clone(&reads))),
+            ..Default::default()
+        },
+    );
+
+    for attempt in 1..=2 {
+        let error = decoder
+            .read_info(r"C:\raw-fallback-fixtures\lost.dng")
+            .expect_err("the read failed");
+        assert!(
+            matches!(&error, DecodeError::Io(io) if io.kind() == io::ErrorKind::NotConnected),
+            "{error:?}"
+        );
+        assert!(!error.is_localized(), "no raw_corrupt sentence");
+        assert_eq!(reads.load(Ordering::SeqCst), attempt);
+    }
+}
+
+struct DeniedReader;
+
+impl SourceReader for DeniedReader {
+    fn open_source(&self, _: &Path, _: SourceReadPriority, _: usize) -> io::Result<Box<dyn ReadSeek>> {
+        Err(io::Error::new(io::ErrorKind::PermissionDenied, "locked"))
+    }
+}
+
+// C#: RawDecoder.DecodePreview lets the SourceBytesCache IOException propagate.
+#[test]
+fn a_source_bytes_cache_read_failure_keeps_its_io_kind_and_sentence() {
+    let root = TempRoot::new("raw-cache-read-failure");
+    let path = root.join("locked.dng");
+    fs::write(&path, [0_u8; 64]).expect("write the RAW fixture");
+    // (cache reader, expected kind, whether the cache attaches its own UI sentence)
+    let cases: [(Arc<dyn SourceReader>, io::ErrorKind, bool); 2] = [
+        (Arc::new(DeniedReader), io::ErrorKind::PermissionDenied, false),
+        (Arc::new(ShortPreviewReader), io::ErrorKind::UnexpectedEof, true),
+    ];
+    for (cache_reader, kind, has_sentence) in cases {
+        let cache = SourceBytesCache::new(1024 * 1024, 0, Some(cache_reader)).expect("cache");
+        let inner = Arc::new(CountingFailDecoder::default());
+        let decoder = RawDecoder::with_options(
+            inner.clone(),
+            RawDecoderOptions {
+                registry: single_reader(fixed_preview_reader()),
+                source_bytes_cache: Some(Arc::new(cache)),
+                ..Default::default()
+            },
+        );
+
+        let error = decoder
+            .decode(&DecodeRequest::with_box(&path, DecodeBox::UNBOUNDED))
+            .map(|_| ())
+            .expect_err("the cache read failed");
+
+        assert!(
+            matches!(error.kind(), DecodeError::Io(io) if io.kind() == kind),
+            "{error:?}"
+        );
+        // A sentence only when the cache made one: never the "RAW corrupt" text of the decoder.
+        assert_eq!(error.is_localized(), has_sentence, "{error:?}");
+        if let Some(text) = error.user_text() {
+            assert!(text().starts_with("The file ended unexpectedly"), "{}", text());
+        }
+        assert_eq!(inner.0.load(Ordering::SeqCst), 0);
+    }
 }

@@ -939,3 +939,50 @@ impl ImagePresenter {
         self.begin_missing_run(env, &nav.path, token, true);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Error, ErrorKind};
+
+    use super::*;
+
+    fn io(kind: ErrorKind) -> Arc<Error> {
+        Arc::new(Error::from(kind))
+    }
+
+    // C#: `ex is FileNotFoundException || ex is DirectoryNotFoundException` in `PresentCoreAsync`.
+    #[test]
+    fn is_not_found_covers_key_io_and_source_bytes_failures_and_nothing_else() {
+        let missing = || CacheKeyError::SourceNoLongerExists {
+            full_name: "a.jpg".to_owned(),
+        };
+        let cases = [
+            (PresentFailure::Preview(PreviewError::Key(missing())), true),
+            (PresentFailure::CacheKey(missing()), true),
+            (PresentFailure::Preview(PreviewError::Io(io(ErrorKind::NotFound))), true),
+            (
+                PresentFailure::Preview(PreviewError::SourceBytes(SourceBytesError::Io(io(ErrorKind::NotFound)))),
+                true,
+            ),
+            (
+                PresentFailure::Preview(PreviewError::Io(io(ErrorKind::PermissionDenied))),
+                false,
+            ),
+            (
+                PresentFailure::Preview(PreviewError::SourceBytes(SourceBytesError::Io(io(ErrorKind::TimedOut)))),
+                false,
+            ),
+            (
+                PresentFailure::Preview(PreviewError::Key(CacheKeyError::InvalidPath(PathError::Argument))),
+                false,
+            ),
+            (
+                PresentFailure::CacheKey(CacheKeyError::InvalidPath(PathError::TooLong)),
+                false,
+            ),
+        ];
+        for (failure, expected) in cases {
+            assert_eq!(failure.is_not_found(), expected, "{failure:?}");
+        }
+    }
+}

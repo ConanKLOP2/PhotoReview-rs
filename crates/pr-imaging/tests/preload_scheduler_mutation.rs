@@ -887,3 +887,61 @@ fn queued_item_already_cached_meanwhile_is_not_decoded_again() {
 
     assert_eq!(1, target.started_count(entries[1].path()));
 }
+
+// ---- per-item failures after the slot is taken ---------------------------------------------------------------------------
+
+#[test]
+fn a_panicking_decode_and_a_failing_fresh_key_fail_only_their_own_image() {
+    let fs = fake_fs();
+    let entries = entries(&fs, 8, "img");
+    let target = FakeTarget::new(&fs);
+    let panics = entries[2].path().to_owned();
+    let no_key = entries[3].path().to_owned();
+    let panics_hook = panics.clone();
+    target.set_on_preload(move |path, _| {
+        assert!(path != panics_hook, "boom in preload");
+        Ok(())
+    });
+    let no_key_hook = no_key.clone();
+    target.set_path_key_failure(move |path| {
+        (path == no_key_hook).then(|| KeyError::Io(io_error(std::io::ErrorKind::NotFound, "moved away")))
+    });
+    let log = CaptureLog::new();
+    let scheduler = create(&target, &entries, Setup::new(1, PreloadWindow::new(6, 0)).log(&log));
+
+    assert!(finished(&scheduler.preload_around(0)));
+
+    for i in [4usize, 5, 6] {
+        assert_eq!(1, target.started_count(entries[i].path()), "index {i} preloaded");
+    }
+    let errors = log.errors();
+    assert_eq!(2, errors.len(), "{errors:?}");
+    for path in [&panics, &no_key] {
+        let line = format_preload_failed(path);
+        assert!(errors.iter().any(|e| e.starts_with(&line)), "{errors:?}");
+    }
+
+    assert!(finished(&scheduler.preload_around(6)));
+    assert_eq!(1, target.started_count(entries[7].path()), "the next kick still works");
+}
+
+#[test]
+fn an_item_cached_between_the_queue_check_and_the_slot_gives_the_slot_back() {
+    let fs = fake_fs();
+    let entries = entries(&fs, 7, "img");
+    let target = FakeTarget::new(&fs);
+    let scheduler = create(&target, &entries, Setup::new(2, PreloadWindow::new(6, 0)));
+    let last = entries[6].path().to_owned();
+    // Runs after the queue's cache check and before the slot is reserved: every item but the last is now cached.
+    let racing = Arc::clone(&target);
+    let last_hook = last.clone();
+    scheduler.set_dispatched_for_tests(Some(Arc::new(move |path: &str| {
+        if path != last_hook {
+            racing.mark_cached(path);
+        }
+    })));
+
+    assert!(finished(&scheduler.preload_around(0)), "no slot leaked");
+
+    assert_eq!(vec![last], target.started());
+}

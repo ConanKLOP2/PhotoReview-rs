@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::io;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -607,7 +608,15 @@ impl UndoService {
         // drop it, otherwise every later Ctrl+Z hits the same dead entry.
         let mut permanently_broken = false;
         let mut move_returned = false;
-        let outcome = self.try_undo_single_move(&source, &destination, &mut permanently_broken, &mut move_returned);
+        // C# `catch (Exception)` settles the popped entry on any failure; a panic is settled the same way before it resumes,
+        // or the next Ctrl+Z would undo an older Move.
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            self.try_undo_single_move(&source, &destination, &mut permanently_broken, &mut move_returned)
+        }))
+        .unwrap_or_else(|payload| {
+            self.settle_failed_undo_move(&source, &destination, permanently_broken, move_returned);
+            resume_unwind(payload)
+        });
         match outcome {
             Ok(journal_error) => {
                 // The fingerprint no longer describes anything at Destination: drop it (no unbounded growth).
@@ -631,30 +640,7 @@ impl UndoService {
                 }
             }
             Err(ex) => {
-                // The move itself ran and the file is at Source (only the verification failed): nothing is left at
-                // Destination, so the entry can never be undone again. Report once and drop it.
-                if move_returned
-                    && !permanently_broken
-                    && self.safe_file_exists_as(&source, &destination)
-                    && !self.safe_file_exists_as(&destination, &source)
-                {
-                    permanently_broken = true;
-                }
-                if permanently_broken {
-                    self.move_fingerprints.remove(&ignore_case_key(&destination));
-                    let is_move_to_destination = self.last_undo_action.as_ref().is_some_and(|last| {
-                        last.operation == FileOperationType::Move
-                            && last
-                                .destination
-                                .as_deref()
-                                .is_some_and(|last_destination| eq_ignore_case(last_destination, &destination))
-                    });
-                    if is_move_to_destination {
-                        self.last_undo_action = None;
-                    }
-                } else {
-                    self.move_history.push((source.clone(), destination.clone()));
-                }
+                self.settle_failed_undo_move(&source, &destination, permanently_broken, move_returned);
                 let message = self.texts.core_undo_failed(&ex.to_string());
                 UndoResult::new(
                     false,
@@ -664,6 +650,40 @@ impl UndoService {
                     Some(message),
                 )
             }
+        }
+    }
+
+    /// The C# `catch` of `UndoMoveAsync`: drops the popped entry when it can never be undone again, else pushes it back.
+    fn settle_failed_undo_move(
+        &mut self,
+        source: &str,
+        destination: &str,
+        mut permanently_broken: bool,
+        move_returned: bool,
+    ) {
+        // The move itself ran and the file is at Source (only the verification failed): nothing is left at
+        // Destination, so the entry can never be undone again. Report once and drop it.
+        if move_returned
+            && !permanently_broken
+            && self.safe_file_exists_as(source, destination)
+            && !self.safe_file_exists_as(destination, source)
+        {
+            permanently_broken = true;
+        }
+        if permanently_broken {
+            self.move_fingerprints.remove(&ignore_case_key(destination));
+            let is_move_to_destination = self.last_undo_action.as_ref().is_some_and(|last| {
+                last.operation == FileOperationType::Move
+                    && last
+                        .destination
+                        .as_deref()
+                        .is_some_and(|last_destination| eq_ignore_case(last_destination, destination))
+            });
+            if is_move_to_destination {
+                self.last_undo_action = None;
+            }
+        } else {
+            self.move_history.push((source.to_owned(), destination.to_owned()));
         }
     }
 

@@ -114,6 +114,17 @@ fn compare_status_mismatch_is_incomparable() {
     assert_eq!(one(vec![c], vec![r]).verdict, Verdict::Incomparable);
 }
 
+// new: compare_workload_mismatch_is_incomparable
+#[test]
+fn compare_workload_mismatch_is_incomparable() {
+    let mut r = row("preview-light", 5.0);
+    r.workload = 2;
+    let report = one(vec![row("preview-light", 5.0)], vec![r]);
+    assert_eq!(report.profiles[0].verdict, Verdict::Incomparable);
+    assert_eq!(report.profiles[0].reason, "workload differs");
+    assert_eq!(report.verdict, Verdict::Incomparable);
+}
+
 // new: compare_extra_or_missing_profile_is_incomparable
 #[test]
 fn compare_extra_or_missing_profile_is_incomparable() {
