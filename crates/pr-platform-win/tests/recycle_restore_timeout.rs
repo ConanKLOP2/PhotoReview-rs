@@ -65,3 +65,31 @@ fn try_restore_worker_panics_returns_panicked_error() {
         .expect_err("panic is an error");
     assert!(error.to_string().contains("panicked"));
 }
+
+// INV-5: an unanswerable Recycle Bin is an error, never "not there".
+#[test]
+fn contains_worker_stuck_in_shell_returns_timed_out_error_not_false() {
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
+    let backend = backend(
+        move || {
+            let _ = gate.lock().expect("gate lock").recv();
+            Ok(None)
+        },
+        Duration::from_millis(50),
+    );
+    let error = backend
+        .contains(Path::new(r"C:\photos\a.jpg"), 1, stamp())
+        .expect_err("a stuck Shell must not answer");
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    let _ = release.send(()); // lets the detached worker end
+}
+
+#[test]
+fn contains_worker_panics_returns_panicked_error() {
+    let backend = backend(|| panic!("fake shell panic"), Duration::from_secs(30));
+    let error = backend
+        .contains(Path::new(r"C:\photos\a.jpg"), 1, stamp())
+        .expect_err("panic is an error");
+    assert!(error.to_string().contains("panicked"));
+}

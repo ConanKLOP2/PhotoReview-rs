@@ -587,6 +587,67 @@ mod tests {
     }
 
     #[test]
+    fn restore_that_never_proves_returns_false_after_polling_with_the_recorded_identity() {
+        // The Shell verb succeeded but the file never shows up: poll the proof (2 attempts + final), then `false`.
+        let invokes = Arc::new(AtomicUsize::new(0));
+        let entry_drops = Arc::new(AtomicUsize::new(0));
+        let session_drops = Arc::new(AtomicUsize::new(0));
+        let proofs = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::clone(&proofs);
+        let spec = FakeEntrySpec::from_metadata(
+            Ok(Some(candidate("photo.jpg"))),
+            Arc::clone(&invokes),
+            Arc::clone(&entry_drops),
+        );
+        let drops = Arc::clone(&session_drops);
+        let backend = WindowsRecycleBinRestoreBackend::with_adapters(
+            move || {
+                Ok(Some(Box::new(FakeSession {
+                    entries: Some(vec![spec.build()]),
+                    drops: Arc::clone(&drops),
+                })))
+            },
+            move |path, size, write| {
+                seen.lock().expect("proof lock").push((path.to_owned(), size, write));
+                false
+            },
+            || {},
+            2,
+            Arc::new(NullLog),
+        );
+
+        assert!(!restore(&backend).expect("an unproven restore is not an error"));
+        assert_eq!(invokes.load(Ordering::SeqCst), 1);
+        let expected = (std::path::PathBuf::from(r"C:\photos\photo.jpg"), 123, stamp());
+        assert_eq!(*proofs.lock().expect("proof lock"), vec![expected; 3]);
+        assert_eq!(entry_drops.load(Ordering::SeqCst), 1);
+        assert_eq!(session_drops.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn native_restore_proof_reads_the_size_and_last_write_time_of_the_real_file() {
+        // Temp file only: no Shell, no Recycle Bin.
+        let root = pr_test_support::TempRoot::new("restore-proof");
+        let path = root.join("photo.jpg");
+        std::fs::write(&path, b"12345").expect("write");
+        // A fixed old time with a sub-second part, so it differs from the creation and access times.
+        let modified = std::time::UNIX_EPOCH + Duration::new(1_600_000_000, 123_456_700);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .expect("open")
+            .set_modified(modified)
+            .expect("set mtime");
+        let written = DateTimeUtc::from_system_time(modified).expect("in range");
+        let second_later = DateTimeUtc::from_ticks(written.ticks() + 10_000_000).expect("in range");
+
+        assert!(native_restore_proof(&path, 5, written));
+        assert!(!native_restore_proof(&path, 4, written));
+        assert!(!native_restore_proof(&path, 5, second_later));
+        assert!(!native_restore_proof(&root.join("missing.jpg"), 5, written));
+    }
+
+    #[test]
     fn one_matching_candidate_invokes_once_and_disposes_all_wrappers() {
         let invokes = Arc::new(AtomicUsize::new(0));
         let entry_drops = Arc::new(AtomicUsize::new(0));
