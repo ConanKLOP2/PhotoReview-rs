@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 use pr_core::diagnostics::metrics::ReviewMetricsSnapshot;
 use pr_core::model::enums::LoadingMode;
 use pr_core::model::serde_ext::LenientEnum;
-use pr_core::sync::{CancelToken, Canceled};
+use pr_core::sync::Canceled;
 use pr_core::time::DateTimeUtc;
 use pr_perf::report::json_string_literal;
 use pr_perf::rules::fmt_double;
@@ -220,13 +220,6 @@ pub fn validate_profile(profile: &BenchmarkProfile) -> Result<(), BenchmarkProfi
     Ok(())
 }
 
-/// C# `Func<Task<(bool Correct, ReviewMetricsSnapshot? Metrics)>>` result: what one measure step returns.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IterationOutcome {
-    pub correct: bool,
-    pub metrics: Option<ReviewMetricsSnapshot>,
-}
-
 /// Failure of a prepare or measure step. `Canceled` stands for `OperationCanceledException` (the engine logs it as a
 /// cancellation and rethrows); `Failed` is any other exception (the engine records a Fail phase with this text).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -251,21 +244,6 @@ impl fmt::Display for ExecutorError {
 }
 
 impl std::error::Error for ExecutorError {}
-
-/// The timed half of one iteration (C# `Func<Task<(bool, ReviewMetricsSnapshot?)>>`). Invoked exactly once.
-pub type MeasureStep = Box<dyn FnOnce() -> Result<IterationOutcome, ExecutorError> + Send>;
-
-/// C# `BenchmarkPreparedWorkloadExecutor` delegate: `prepare` does the untimed setup of one iteration (copy a scratch
-/// file, evict caches) and returns the measure step; only that step is timed.
-pub trait BenchmarkPreparedWorkloadExecutor: Send + Sync {
-    fn prepare(
-        &self,
-        profile: &BenchmarkProfile,
-        workload: BenchmarkWorkload,
-        iteration: i32,
-        cancel: &CancelToken,
-    ) -> Result<MeasureStep, ExecutorError>;
-}
 
 /// C# `BenchmarkPhaseResult` record. `samples` is private so the sorted cache can never go stale; every "with" copy
 /// goes through a `with_*` method that starts with an EMPTY cache (the C# explicit copy constructor exists for exactly
@@ -329,18 +307,6 @@ impl BenchmarkPhaseResult {
             self.status,
             self.message.clone(),
             self.images_per_sample,
-        )
-    }
-
-    /// `phase with { ImagesPerSample = images }` (the runner's stamp).
-    pub fn with_images_per_sample(&self, images_per_sample: Option<i32>) -> Self {
-        Self::new(
-            self.profile_id.clone(),
-            self.workload,
-            self.samples.clone(),
-            self.status,
-            self.message.clone(),
-            images_per_sample,
         )
     }
 
