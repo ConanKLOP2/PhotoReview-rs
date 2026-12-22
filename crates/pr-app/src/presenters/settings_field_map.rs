@@ -738,18 +738,12 @@ fn load_sort(s: &AppSettings, f: &mut SettingsFormState) {
 }
 fn apply_sort(f: &SettingsFormState, s: &mut AppSettings, _: &FieldContext<'_>) -> Option<SettingsFieldError> {
     s.image_sort_mode = Some(match f.sort_mode_tag.as_deref().map(str::trim) {
-        Some("Name") => ImageSortMode::Name,
-        Some("SizeDescending") => ImageSortMode::SizeDescending,
-        Some("SizeAscending") => ImageSortMode::SizeAscending,
-        Some("Default") => ImageSortMode::Default,
-        Some("NameAscending") => ImageSortMode::NameAscending,
-        Some("NameDescending") => ImageSortMode::NameDescending,
-        Some("0") => ImageSortMode::Name,
-        Some("1") => ImageSortMode::SizeDescending,
-        Some("2") => ImageSortMode::SizeAscending,
-        Some("3") => ImageSortMode::Default,
-        Some("4") => ImageSortMode::NameAscending,
-        Some("5") => ImageSortMode::NameDescending,
+        Some("Name" | "0") => ImageSortMode::Name,
+        Some("SizeDescending" | "1") => ImageSortMode::SizeDescending,
+        Some("SizeAscending" | "2") => ImageSortMode::SizeAscending,
+        Some("Default" | "3") => ImageSortMode::Default,
+        Some("NameAscending" | "4") => ImageSortMode::NameAscending,
+        Some("NameDescending" | "5") => ImageSortMode::NameDescending,
         _ => ImageSortMode::Name,
     });
     None

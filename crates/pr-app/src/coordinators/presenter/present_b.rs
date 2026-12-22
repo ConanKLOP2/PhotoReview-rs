@@ -117,8 +117,9 @@ impl PresentFailure {
                     )
                 }
                 PreviewError::Key(CacheKeyError::SourceNoLongerExists { .. }) => true,
-                PreviewError::Io(error) => error.kind() == std::io::ErrorKind::NotFound,
-                PreviewError::SourceBytes(SourceBytesError::Io(error)) => error.kind() == std::io::ErrorKind::NotFound,
+                PreviewError::Io(error) | PreviewError::SourceBytes(SourceBytesError::Io(error)) => {
+                    error.kind() == std::io::ErrorKind::NotFound
+                }
                 _ => false,
             },
             Self::CacheKey(CacheKeyError::SourceNoLongerExists { .. }) => true,

@@ -261,7 +261,7 @@ impl FileActionController {
                         }));
                         return FileActionStep::Pending;
                     }
-                    self.failed_partial_session(cx, &result);
+                    Self::failed_partial_session(cx, &result);
                 }
             }
             return self.failed_status(cx, folder_gen, result, failed);
@@ -286,7 +286,7 @@ impl FileActionController {
         {
             // A Recycle undone in the folder it was made in: the photo goes back to its remembered review position without
             // reloading, and the photo on screen stays the one the user is reviewing. Only an empty catalog presents.
-            let restored = self.in_folder_paths(&result, current_folder);
+            let restored = Self::in_folder_paths(&result, current_folder);
             let was_empty = cx.catalog.count() == 0;
             self.insert_restored_move(cx, &result.source, restored.as_deref(), false);
             cx.sink.on_catalog_changed(None);
@@ -316,7 +316,7 @@ impl FileActionController {
             && !result.source.is_empty()
             && Self::is_in_folder(&result.source, current_folder)
         {
-            let restored = self.in_folder_paths(&result, current_folder);
+            let restored = Self::in_folder_paths(&result, current_folder);
             self.insert_restored_move(cx, &result.source, restored.as_deref(), false);
             cx.sink.on_catalog_changed(None);
             let index = cx.catalog.index_of(&result.source);
@@ -329,11 +329,11 @@ impl FileActionController {
             cx.sink.update_session_path(&result.source);
         }
 
-        self.finish_undo(cx, result)
+        Self::finish_undo(cx, result)
     }
 
     /// The restored paths of a capture undo that are in the current folder (`None` when the result lists none).
-    fn in_folder_paths(&self, result: &UndoResult, current_folder: Option<&str>) -> Option<Vec<String>> {
+    fn in_folder_paths(result: &UndoResult, current_folder: Option<&str>) -> Option<Vec<String>> {
         result.restored_paths.as_ref().filter(|p| !p.is_empty()).map(|paths| {
             paths
                 .iter()
@@ -344,7 +344,7 @@ impl FileActionController {
     }
 
     /// `UpdateSessionPath(current ?? source)` + `NotifyNavigationStateChanged` of the failed-undo branch.
-    fn failed_partial_session(&mut self, cx: &mut FileActionCx<'_>, result: &UndoResult) {
+    fn failed_partial_session(cx: &mut FileActionCx<'_>, result: &UndoResult) {
         let session = cx
             .catalog
             .current()
@@ -372,7 +372,7 @@ impl FileActionController {
     }
 
     /// The common end of a succeeded undo: a capture restored only in part succeeds with a note, then the navigation refresh.
-    fn finish_undo(&mut self, cx: &mut FileActionCx<'_>, result: UndoResult) -> FileActionStep {
+    fn finish_undo(cx: &mut FileActionCx<'_>, result: UndoResult) -> FileActionStep {
         if let Some(message) = result.error_message.as_deref().filter(|m| !m.is_empty()) {
             super::actions::show_status(cx, message, undo_is_failure(&result));
         }
@@ -387,7 +387,7 @@ impl FileActionController {
                 if !self.deps.clock.is_folder_current(folder_gen) {
                     return undone(result);
                 }
-                self.failed_partial_session(cx, &result);
+                Self::failed_partial_session(cx, &result);
                 // A panicked undo restores nothing, so it is never parked here.
                 let failed = undo_is_failure(&result);
                 self.failed_status(cx, folder_gen, result, failed)
@@ -402,14 +402,14 @@ impl FileActionController {
                     .current()
                     .map_or_else(|| result.source.clone(), |e| e.path().to_string());
                 cx.sink.update_session_path(&session);
-                self.finish_undo(cx, result)
+                Self::finish_undo(cx, result)
             }
             UndoTail::MovePresented { folder_gen, result } => {
                 if !self.deps.clock.is_folder_current(folder_gen) {
                     return undone(result);
                 }
                 cx.sink.update_session_path(&result.source);
-                self.finish_undo(cx, result)
+                Self::finish_undo(cx, result)
             }
         }
     }
