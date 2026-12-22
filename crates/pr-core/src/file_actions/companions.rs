@@ -1,0 +1,200 @@
+//! Finds the `.xmp` and `.acr` files that sit beside one photo (Rust-only: no C# counterpart, `docs/LIGHTROOM-PLAN.md` R3).
+//!
+//! The folder is read when the action runs, never taken from the catalog. Ownership of the base-named files
+//! (`<base>.xmp`, `<base>.acr`):
+//!
+//! - a RAW owns them; a JPEG or other image with a same-name RAW in the folder never carries them;
+//! - with no RAW, the images with that base name own them: one image carries them, two or more share them;
+//! - two RAWs with one base name share them.
+//!
+//! `<file>.<ext>.xmp` (for example `IMG_1.CR2.xmp`) belongs to that one photo, and is never the base-named sidecar of an image
+//! whose base name is `IMG_1.CR2` while the RAW `IMG_1.CR2` exists. A shared companion is reported with
+//! `shared = true` and is never carried.
+
+use std::io;
+use std::path::Path;
+
+use crate::abstractions::FileSystem;
+use crate::catalog::types::{get_extension, is_raw_path, is_supported_with};
+use crate::text::dotnet_path::{get_directory_name, get_file_name, get_file_name_without_extension};
+use crate::text::eq_ignore_case;
+
+use super::types::{Companion, CompanionKind, PhotoCompanions};
+
+/// What one directory entry is, relative to the photo.
+enum Role {
+    /// `<base>.xmp` or `<base>.acr`.
+    Base(CompanionKind),
+    /// `<file>.<ext>.xmp` of the photo itself.
+    Qualified,
+    /// A RAW with the same base name.
+    Raw,
+    /// Another supported image with the same base name.
+    Image,
+}
+
+/// The `.xmp` and `.acr` companions of `photo`, probed on `fs` now. `Err` when the folder cannot be listed, or when a file the
+/// answer depends on cannot be inspected (the caller must then not move the photo alone: it cannot tell what would be left behind).
+pub fn find_companions(fs: &dyn FileSystem, photo: &str) -> io::Result<PhotoCompanions> {
+    let directory = match get_directory_name(photo) {
+        Some(directory) if !directory.is_empty() => directory,
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the photo path has no folder",
+            ));
+        }
+    };
+    let file_name = get_file_name(photo);
+    let base = get_file_name_without_extension(photo);
+    if file_name.is_empty() || base.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the photo path has no file name",
+        ));
+    }
+
+    let listing = fs.enumerate_files(Path::new(&directory), &format!("{base}.*"))?;
+    let mut result = PhotoCompanions {
+        photo: photo.to_owned(),
+        ..PhotoCompanions::default()
+    };
+
+    let mut base_xmp = Vec::new();
+    let mut base_acr = Vec::new();
+    let mut qualified = Vec::new();
+    // Distinct files that could own the base-named companions; the photo counts even if it is gone from the listing.
+    let mut raws: Vec<String> = Vec::new();
+    let mut images: Vec<String> = Vec::new();
+    let mut own_seen = false;
+
+    for entry in &listing {
+        let Some(path) = entry.to_str() else {
+            result.unresolved.push(entry.to_string_lossy().into_owned());
+            continue;
+        };
+        let Some(role) = classify(path, base, file_name) else {
+            continue;
+        };
+        match role {
+            Role::Base(CompanionKind::Xmp) => base_xmp.push(path.to_owned()),
+            Role::Base(CompanionKind::Acr) => base_acr.push(path.to_owned()),
+            Role::Qualified => qualified.push(path.to_owned()),
+            Role::Raw => {
+                own_seen |= eq_ignore_case(get_file_name(path), file_name);
+                raws.push(path.to_owned());
+            }
+            Role::Image => {
+                own_seen |= eq_ignore_case(get_file_name(path), file_name);
+                images.push(path.to_owned());
+            }
+        }
+    }
+    // `<file>.<ext>.xmp` of ANOTHER image is not our `<base>.xmp`: with a photo `IMG_1.cr2.jpg` the file `IMG_1.cr2.xmp` is the
+    // sidecar of the image `IMG_1.cr2` when that image exists. It is probed by name (a wildcard listing of `IMG_1.cr2.*` finds
+    // `IMG_1.cr2` on disk, an in-memory file system does not). When the other image cannot be inspected (access denied, a sharing
+    // violation) the answer is `Err`: guessing would either carry a sidecar of another photo or leave our own behind.
+    // Only `.xmp` has a `<file>.<ext>` form; `IMG_1.cr2.acr` is the `<base>.acr` of `IMG_1.cr2.jpg` and nothing else.
+    if (is_raw_path(base) || is_supported_with(base, false, true))
+        && fs.try_get_file_stat(&Path::new(&directory).join(base))?.is_some()
+    {
+        base_xmp.clear();
+    }
+    if !own_seen {
+        if is_raw_path(photo) {
+            raws.push(photo.to_owned());
+        } else if is_supported_with(photo, false, true) {
+            images.push(photo.to_owned());
+        }
+    }
+
+    // Who owns the base-named files: every RAW of that name, else every other image of that name.
+    let (carries_base, shared) = if is_raw_path(photo) {
+        (true, raws.len() > 1)
+    } else if raws.is_empty() {
+        (is_supported_with(photo, false, true), images.len() > 1)
+    } else {
+        (false, false)
+    };
+
+    if carries_base {
+        push_resolved(&mut result, base_xmp, CompanionKind::Xmp, shared, photo);
+        push_resolved(&mut result, base_acr, CompanionKind::Acr, shared, photo);
+    }
+    push_resolved(&mut result, qualified, CompanionKind::Xmp, false, photo);
+    Ok(result)
+}
+
+/// Adds the one file of a kind; two spellings of the same name are ambiguous and go to `unresolved`.
+fn push_resolved(result: &mut PhotoCompanions, paths: Vec<String>, kind: CompanionKind, shared: bool, photo: &str) {
+    let mut paths: Vec<String> = paths.into_iter().filter(|path| !eq_ignore_case(path, photo)).collect();
+    match paths.len() {
+        0 => {}
+        1 => result.companions.push(Companion {
+            path: paths.remove(0),
+            kind,
+            shared,
+        }),
+        _ => result.unresolved.append(&mut paths),
+    }
+}
+
+fn classify(path: &str, base: &str, file_name: &str) -> Option<Role> {
+    let name = get_file_name(path);
+    let stem = get_file_name_without_extension(path);
+    let extension = get_extension(path);
+    let kind = if eq_ignore_case(extension, ".xmp") {
+        Some(CompanionKind::Xmp)
+    } else if eq_ignore_case(extension, ".acr") {
+        Some(CompanionKind::Acr)
+    } else {
+        None
+    };
+    match kind {
+        Some(kind) if eq_ignore_case(stem, base) => Some(Role::Base(kind)),
+        Some(CompanionKind::Xmp) if eq_ignore_case(stem, file_name) => Some(Role::Qualified),
+        Some(_) => None,
+        None if !eq_ignore_case(stem, base) => None,
+        None if is_raw_path(name) => Some(Role::Raw),
+        None if is_supported_with(name, false, true) => Some(Role::Image),
+        None => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A case-sensitive folder can hold `a.xmp` and `A.XMP`; the in-memory file system cannot, so the resolver is tested directly.
+    #[test]
+    fn push_resolved_two_spellings_are_unresolved_not_carried() {
+        let mut result = PhotoCompanions::default();
+        let paths = vec![r"C:\f\a.xmp".to_owned(), r"C:\f\A.XMP".to_owned()];
+        push_resolved(&mut result, paths, CompanionKind::Xmp, false, r"C:\f\a.cr2");
+        assert!(result.companions.is_empty());
+        assert_eq!(result.unresolved, [r"C:\f\a.xmp", r"C:\f\A.XMP"]);
+    }
+
+    #[test]
+    fn push_resolved_one_path_is_kept_and_the_photo_itself_is_dropped() {
+        let mut result = PhotoCompanions::default();
+        push_resolved(
+            &mut result,
+            vec![r"C:\f\a.xmp".to_owned()],
+            CompanionKind::Xmp,
+            true,
+            r"C:\f\a.cr2",
+        );
+        assert_eq!(result.companions.len(), 1);
+        assert!(result.companions[0].shared);
+        let mut own = PhotoCompanions::default();
+        push_resolved(
+            &mut own,
+            vec![r"C:\f\A.CR2".to_owned()],
+            CompanionKind::Xmp,
+            false,
+            r"C:\f\a.cr2",
+        );
+        assert!(own.companions.is_empty());
+    }
+}

@@ -2,6 +2,7 @@
 
 pub mod case_only_rename;
 pub mod compaction;
+pub mod companions;
 pub mod destination_policy;
 pub mod duplicates;
 pub mod errors;

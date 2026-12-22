@@ -745,7 +745,7 @@ impl FileActionController {
     /// C# `ExecuteFileActionCoreAsync` from `sourceIndex` on after `prepare_core` returned `Ready`:
     /// 1. `isRemove` -> `clock.stop_for_action()` and `preload.cancel()` (a Copy does neither).
     /// 2. `folder_gen = clock.current_folder()`; remember it as `last_action_folder_gen`.
-    /// 3. `previous_path` = the catalog neighbour before the source (remove only).
+    /// 3. `previous_path` = the neighbour before the source in the unfiltered order (remove only).
     /// 4. remove only: `next = catalog.remove(source)`, `sink.on_catalog_changed(Some(source))`, evict the other members of a
     ///    capture (`sink.evict_cached_paths`), then `sink.present(next)` (state `Running`) or, when nothing is left, status
     ///    `AllImagesProcessed` (INV-3: BEFORE the I/O).
@@ -781,10 +781,8 @@ impl FileActionController {
         let folder_gen = self.deps.clock.current_folder();
         self.last_action_folder_gen = folder_gen;
         // Neighbour that precedes the source in the review order: Undo of a Move puts the photo back after it.
-        let previous_path = if is_remove && source_index > 0 {
-            usize::try_from(source_index - 1)
-                .ok()
-                .map(|i| cx.catalog.path_at(i).to_string())
+        let previous_path = if is_remove {
+            cx.catalog.previous_path_in_order(&source)
         } else {
             None
         };

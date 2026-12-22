@@ -16,7 +16,7 @@ impl ReviewCatalog {
     /// Atomically rekey every listed path and capture-group member; C# `RenameEntries`.
     pub fn rename_entries(&mut self, renames: &PathKeyMap) -> bool {
         self.assert_owner_thread("RenameEntries");
-        if renames.is_empty() || self.entries.is_empty() {
+        if renames.is_empty() || (self.entries.is_empty() && self.view.hidden.is_empty()) {
             return false;
         }
 
@@ -31,16 +31,24 @@ impl ReviewCatalog {
 
         // IndexOf deliberately chooses the first entry for duplicate keys. Stage at most one replacement per public
         // catalog index; RenameInEntry sees the full map so every listed group member and sidecar travels together.
+        // Slots at or after `visible` address the hidden entries of a view.
+        let visible = self.entries.len();
         let mut staged = BTreeMap::<usize, CatalogEntry>::new();
         for (from, _) in renames.iter() {
-            let index = self.index_of(from);
-            let Ok(index) = usize::try_from(index) else {
+            let index = usize::try_from(self.index_of(from))
+                .ok()
+                .or_else(|| self.view.hidden_position(from).map(|at| visible + at));
+            let Some(index) = index else {
                 continue;
             };
             if staged.contains_key(&index) {
                 continue;
             }
-            if let Some(entry) = self.entries.get(index) {
+            let entry = match index.checked_sub(visible) {
+                Some(at) => self.view.hidden.get(at),
+                None => self.entries.get(index),
+            };
+            if let Some(entry) = entry {
                 if let Some(renamed) = rename_in_entry(entry, renames) {
                     staged.insert(index, renamed);
                 }
@@ -53,7 +61,7 @@ impl ReviewCatalog {
         // Keep all names belonging to untouched entries. Existing duplicate keys are tolerated here, matching the
         // C# HashSet.Add behavior: only collisions introduced by staged entries reject the operation.
         let mut taken = HashSet::new();
-        for (index, entry) in self.entries.iter().enumerate() {
+        for (index, entry) in self.entries.iter().chain(&self.view.hidden).enumerate() {
             if staged.contains_key(&index) {
                 continue;
             }
@@ -77,11 +85,21 @@ impl ReviewCatalog {
             }
         }
 
+        let mut old_paths: Vec<String> = Vec::new();
         for (index, renamed) in staged {
-            if let Some(entry) = self.entries.get_mut(index) {
+            let entry = match index.checked_sub(visible) {
+                Some(at) => self.view.hidden.get_mut(at),
+                None => self.entries.get_mut(index),
+            };
+            if let Some(entry) = entry {
+                old_paths.push(entry.path().to_owned());
+                if let Some(group) = &entry.capture_group {
+                    old_paths.extend(group.image_paths().iter().cloned());
+                }
                 *entry = renamed;
             }
         }
+        self.view.rekey(renames, &old_paths);
         self.invalidate_index();
         true
     }
