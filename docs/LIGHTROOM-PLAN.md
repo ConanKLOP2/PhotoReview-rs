@@ -81,7 +81,7 @@ None of this was checked on a real LrC. Do not claim support before the manual c
 
 ### Rust-only JSON stores
 
-`collections.json` and `edits.json` can be open in several processes, one per folder. Every change takes a lock file (`std::fs::File::lock`),
+`collections.json` and `edits.json` can be open in several processes, one per folder. Every change takes a lock file (`share_mode(0)`, since `File::lock` needs Rust 1.89),
 reloads the file, applies that one change and writes it with `FileSystem::write_all_text_atomic(.., durable = true)`. A damaged file or a newer
 version is read-only and never overwritten. Unknown fields are kept.
 
