@@ -2942,3 +2942,37 @@ fn a_refused_action_and_a_refused_duplicate_batch_show_the_error_look() {
     assert_eq!(cancelled.status_text, env.text("status.batchCanceled"));
     assert!(cancelled.status_is_error, "{cancelled:?}");
 }
+
+// New test (C# `UndoMoveAsync` pushes the Move back on ANY exception, so the next Ctrl+Z retries it, never an older one)
+#[test]
+fn undo_that_panics_on_the_worker_keeps_the_move_and_the_next_undo_retries_the_same_photo() {
+    let panic_next_restore = Arc::new(AtomicUsize::new(0));
+    let armed = Arc::clone(&panic_next_restore);
+    let mut env = MainEnv::with_options(EnvOptions {
+        move_override: Some(Arc::new(move |from: &Path, to: &Path| {
+            assert!(armed.swap(0, Ordering::SeqCst) == 0, "the restore failed (test)");
+            std::fs::rename(from, to)
+        })),
+        ..EnvOptions::default()
+    });
+    let (folder, files) = album(&mut env, "undo_panic", &["1.jpg", "2.jpg", "3.jpg"]);
+    env.vm.run_action(0);
+    env.settle();
+    env.vm.run_action(0);
+    env.settle();
+    panic_next_restore.store(1, Ordering::SeqCst);
+
+    env.vm.undo();
+    env.settle();
+
+    assert!(env.vm.overlay_model().status_is_error, "{:?}", env.vm.status_text());
+    assert!(!env.vm.is_file_action_in_progress());
+    assert!(!exists(&files[1]), "the failed undo restored nothing");
+
+    env.vm.undo();
+    env.settle();
+
+    assert!(exists(&files[1]), "the second undo retries the Move that panicked");
+    assert!(!exists(&files[0]), "the older Move is untouched");
+    assert!(sorted(&folder, "1.jpg").exists());
+}

@@ -670,6 +670,37 @@ fn rename_current_async_rekeys_the_skipped_list() {
     );
 }
 
+// New test (extends C#: MainViewModelRenameTests.RenameCurrentAsync_RekeysTheSkippedList to the stored session and the undo)
+#[test]
+fn renaming_a_skipped_photo_persists_the_skipped_list_in_order_and_undo_persists_it_back() {
+    let mut env = MainEnv::new();
+    let (folder, files) = env.images("rename_skipped_stored", &["a.jpg", "b.jpg", "c.jpg", "d.jpg"]);
+    env.open_at(&folder, &files[0]);
+    for _ in 0..3 {
+        env.vm.skip();
+        env.settle();
+    }
+    env.vm.first();
+    env.settle();
+    env.vm.next();
+    env.settle();
+    env.vm.rename_current("renamed");
+    env.settle();
+    let renamed = std::path::Path::new(&folder)
+        .join("renamed.jpg")
+        .to_string_lossy()
+        .into_owned();
+    env.session_writer.flush();
+    let stored = env.sessions.load(&folder).unwrap_or_default();
+    assert_eq!(stored.skipped, [files[0].clone(), renamed, files[2].clone()]);
+
+    env.vm.undo();
+    env.settle();
+    env.session_writer.flush();
+    let stored = env.sessions.load(&folder).unwrap_or_default();
+    assert_eq!(stored.skipped, files[..3].to_vec());
+}
+
 #[test]
 fn rename_current_async_while_an_explorer_order_is_pending_waits_for_it_then_renames() {
     // C#: MainViewModelRenameTests.RenameCurrentAsync_WhileAnExplorerOrderIsPending_WaitsForItThenRenames

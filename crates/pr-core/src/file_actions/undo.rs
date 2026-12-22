@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::io;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -528,7 +529,13 @@ impl UndoService {
                 Some(self.texts.core_undo_no_move_to_undo()),
             );
         };
-        self.undo_single_move(source, destination)
+        // C# `catch (Exception)` pushes the Move back on any failure; a panic must not drop it either, or the next Ctrl+Z
+        // would undo an older Move.
+        let entry = (source.clone(), destination.clone());
+        catch_unwind(AssertUnwindSafe(|| self.undo_single_move(source, destination))).unwrap_or_else(|payload| {
+            self.move_history.push(entry);
+            resume_unwind(payload)
+        })
     }
 
     /// C# `UndoLastAsync`: undoes the last registered action (Move, Recycle, group Move, group Recycle). Blocking.

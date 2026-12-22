@@ -645,3 +645,44 @@ fn compute_and_cache_parts(
     }
     Ok(hash)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pr_test_support::TempRoot;
+
+    // New test (C# `GetAsync` never returns a completed in-flight computation to a later caller)
+    #[test]
+    fn get_replaces_a_finished_flight_that_is_still_registered_instead_of_joining_it() {
+        let root = TempRoot::new("file-hash-finished-flight");
+        let path = root.join("a.jpg");
+        std::fs::write(&path, b"abc").unwrap_or_else(|error| panic!("write: {error}"));
+        let service = FileHashService::new(None).unwrap_or_else(|error| panic!("service: {error:?}"));
+        let full = pr_core::text::dotnet_path::get_full_path(&path.to_string_lossy())
+            .unwrap_or_else(|error| panic!("full path: {error}"));
+        let finished = Arc::new(InFlight {
+            state: Mutex::new(InFlightState {
+                waiters: 0,
+                started: true,
+                result: Some(Ok("0".repeat(64))),
+            }),
+            done: Condvar::new(),
+            cancel: CancelToken::new(),
+        });
+        service
+            .in_flight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(ignore_case_key(&full), finished);
+
+        let hash = service
+            .get(&path, &CancelToken::new())
+            .map_err(|error| error.to_string());
+
+        assert_eq!(
+            hash.as_deref(),
+            Ok("BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD")
+        );
+        assert_eq!(service.in_flight_waiters_for_tests(Path::new(&full)), None);
+    }
+}
