@@ -423,3 +423,24 @@ fn unknown_explorer_event_is_ignored() {
     assert_eq!(update.step, FolderLoadStep::Ignored);
     assert_eq!(env.coordinator.phase(), LoadPhase::Scanning);
 }
+
+// New test (C#: awaiting a faulted Explorer task throws before the first image is requested)
+#[test]
+fn failed_explorer_query_delivered_before_the_scan_fails_the_load_without_presenting() {
+    let mut env = Env::new();
+    let [_, b, _] = env.three_images("C:\\photos");
+    env.explorer
+        .panic_on_query
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    env.open("C:\\photos", Some(&b));
+    env.run(WorkerLane::Explorer);
+
+    let update = env.run(WorkerLane::Scan);
+
+    assert_eq!(update.step, FolderLoadStep::Finished);
+    assert!(!update.order_gate_released);
+    assert_eq!(env.sink.failures(), vec![("C:\\photos".to_owned(), false)]);
+    assert!(presented_indexes(&env).is_empty());
+    assert!(!env.coordinator.pending_order());
+    assert_eq!(env.coordinator.phase(), LoadPhase::Idle);
+}

@@ -12,7 +12,7 @@ use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
 use harness::*;
-use pr_app::coordinators::folder_load::state::{FolderLoadEvent, FolderLoadStep, WorkerLane};
+use pr_app::coordinators::folder_load::state::{FolderLoadEvent, FolderLoadStep, LoadPhase, WorkerLane};
 use pr_core::model::RawPairMode;
 
 fn unreadable(env: &Env, path: &str, reason: &str) {
@@ -432,4 +432,34 @@ fn probe_canceled_by_a_newer_load_returns_canceled_and_applies_nothing() {
         env.fs.probes().is_empty(),
         "a canceled probe checks the token before every file"
     );
+}
+
+// New test (a probe that really panics is turned into a logged failure, not left running)
+#[test]
+fn panicking_probe_job_is_logged_keeps_every_file_and_the_load_finishes() {
+    let mut env = Env::new();
+    let paths = env.three_images("C:\\photos");
+    *env.fs
+        .probe_hook
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+        Some(std::sync::Arc::new(|_: &str| panic!("the probe failed (test)")));
+    env.open("C:\\photos", None);
+    env.run(WorkerLane::Explorer);
+    env.run(WorkerLane::Scan);
+
+    let update = env.run(WorkerLane::Probe);
+
+    assert_eq!(update.step, FolderLoadStep::Finished);
+    assert_eq!(env.paths(), paths.to_vec());
+    assert!(env.sink.skipped_calls().is_empty());
+    assert_eq!(removals(&env), 0);
+    assert!(
+        env.log
+            .contains(pr_test_support::LogLevel::Error, "Readability probe failed"),
+        "{:?}",
+        env.log.entries()
+    );
+    assert!(!env.coordinator.probe_pending());
+    assert_eq!(env.coordinator.phase(), LoadPhase::Idle);
 }

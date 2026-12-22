@@ -10,9 +10,10 @@ mod support {
 }
 
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
+use pr_app::coordinators::file_action_gate::GateTurn;
 use pr_app::viewmodels::main::MainProperty;
 use pr_core::abstractions::SettingsTarget;
 use pr_core::instance::ownership::FolderOwnershipError;
@@ -1050,4 +1051,35 @@ fn refresh_localized_text_keeps_the_event_status_text() {
     env.vm.refresh_localized_text();
 
     assert_eq!(env.vm.status_text(), "Action failed: boom");
+}
+
+#[test]
+fn settings_reload_waits_again_when_another_action_took_the_gate_first() {
+    // New test (the C# `while (IsHeld) await WhenReleasedAsync()` loop of ReloadFolderAfterSettingsAsync)
+    let (mut env, _, _) = raw_env(RawPairMode::Separate, true);
+    env.vm.recycle();
+    env.settle_holding("the recycle to be in flight", &["FileAction"], |_| false);
+    // Registered before the reload's own waiter, so it takes the gate first when the recycle ends.
+    let turn = Arc::new(Mutex::new(None::<GateTurn>));
+    let (gate, slot) = (env.gate.clone(), Arc::clone(&turn));
+    let ran_now = env.gate.when_released(Box::new(move || {
+        gate.run_exclusive(|held| *lock(&slot) = Some(held));
+    }));
+    assert!(!ran_now, "the recycle holds the gate");
+    let epoch = env.vm.folder_load_epoch();
+    dialog_saves(&env, |settings| settings.raw_pair_mode = RawPairMode::PreferJpeg);
+    env.vm.show_settings();
+
+    // A hold that matches no tag: every job runs, and settling does not require the view model to be idle.
+    env.settle_holding("the gate to be taken again", &["no such tag"], |_| false);
+
+    assert!(lock(&turn).is_some(), "the other action holds the gate");
+    assert_eq!(env.vm.folder_load_epoch(), epoch, "no reload while the gate is held");
+    assert!(!env.vm.is_idle(), "the reload still waits");
+
+    lock(&turn).take().expect("held turn").finish();
+    env.settle();
+
+    assert_eq!(env.vm.folder_load_epoch(), epoch + 1, "reloaded exactly once");
+    assert!(env.vm.is_idle());
 }
