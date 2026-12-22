@@ -792,7 +792,7 @@ impl FitViewer for ViewerState {
 }
 
 /// C# `NormalizeDpi`: `dpi_scale` when it is in `[MIN_PLAUSIBLE_DPI_SCALE, MAX_PLAUSIBLE_DPI_SCALE]`, else 1.0 (NaN too).
-fn normalize_dpi(dpi_scale: f64) -> f64 {
+pub(crate) fn normalize_dpi(dpi_scale: f64) -> f64 {
     if (MIN_PLAUSIBLE_DPI_SCALE..=MAX_PLAUSIBLE_DPI_SCALE).contains(&dpi_scale) {
         dpi_scale
     } else {
