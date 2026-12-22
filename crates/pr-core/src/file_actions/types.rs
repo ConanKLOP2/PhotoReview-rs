@@ -248,3 +248,70 @@ impl UndoResult {
         }
     }
 }
+
+// Companions of one photo (Rust-only: no C# counterpart, `docs/LIGHTROOM-PLAN.md` R3)
+
+/// The kind of a companion file that sits beside a photo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompanionKind {
+    /// An XMP sidecar (`.xmp`).
+    Xmp,
+    /// An Adobe Camera Raw settings file (`.acr`).
+    Acr,
+}
+
+/// One `.xmp` or `.acr` file found beside a photo, with the exact spelling stored on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Companion {
+    pub path: String,
+    pub kind: CompanionKind,
+    /// More than one photo of the folder owns this file (two RAWs with one base name, or two non-RAW images with one base
+    /// name and no RAW). It is not carried with either: the caller leaves it where it is and says so.
+    pub shared: bool,
+}
+
+/// One photo and the companions found for it. Built by `companions::find_companions`; this is NOT a [`CaptureGroup`] and
+/// triggers no group prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PhotoCompanions {
+    pub photo: String,
+    /// Order: `<base>.xmp`, `<base>.acr`, then `<file>.<ext>.xmp`.
+    pub companions: Vec<Companion>,
+    /// Paths that could not be resolved to one file: two spellings of one name in a case-sensitive folder, or a name that is
+    /// not valid UTF-8. They are never carried; the caller reports them.
+    pub unresolved: Vec<String>,
+}
+
+impl PhotoCompanions {
+    /// The companions that travel with the photo (not shared).
+    pub fn carried(&self) -> impl Iterator<Item = &Companion> {
+        self.companions.iter().filter(|companion| !companion.shared)
+    }
+
+    /// The companions that stay where they are because another photo owns them too.
+    pub fn left_behind(&self) -> impl Iterator<Item = &Companion> {
+        self.companions.iter().filter(|companion| companion.shared)
+    }
+}
+
+/// A Move, Copy or Recycle of one photo plus its companions. The companions were probed when the action was built.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompanionActionRequest {
+    pub request: FileActionRequest,
+    pub companions: PhotoCompanions,
+}
+
+impl CompanionActionRequest {
+    /// `companions` is the lookup for `request.source`.
+    pub fn new(request: FileActionRequest, companions: PhotoCompanions) -> Self {
+        Self { request, companions }
+    }
+
+    /// The paths that travel with the photo, in lookup order.
+    pub fn carried_paths(&self) -> Vec<&str> {
+        self.companions
+            .carried()
+            .map(|companion| companion.path.as_str())
+            .collect()
+    }
+}
