@@ -33,6 +33,8 @@ pr-test-support = { path = "crates/pr-test-support" }
 
 # External crates: only the lead adds entries here (docs/MULTI-AGENT-PLAN.md §2.1). Planned ones: docs/adr/R0003.
 indexmap = "2"
+# Lightroom plan R1: read-only XML tree with byte ranges for the XMP patcher (MIT OR Apache-2.0).
+roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }
 # raw_value: W1-14 reads journal numbers token-by-token, since serde_json parses `-0` as a float where
 # System.Text.Json accepts it as integer 0.
