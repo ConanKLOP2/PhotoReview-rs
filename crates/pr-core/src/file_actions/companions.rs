@@ -7,7 +7,8 @@
 //! - with no RAW, the images with that base name own them: one image carries them, two or more share them;
 //! - two RAWs with one base name share them.
 //!
-//! `<file>.<ext>.xmp` (for example `IMG_1.CR2.xmp`) belongs to that one photo. A shared companion is reported with
+//! `<file>.<ext>.xmp` (for example `IMG_1.CR2.xmp`) belongs to that one photo, and is never the base-named sidecar of an image
+//! whose base name is `IMG_1.CR2` while the RAW `IMG_1.CR2` exists. A shared companion is reported with
 //! `shared = true` and is never carried.
 
 use std::io;
@@ -32,8 +33,8 @@ enum Role {
     Image,
 }
 
-/// The `.xmp` and `.acr` companions of `photo`, probed on `fs` now. `Err` when the folder cannot be listed (the caller must
-/// then not move the photo alone: it cannot tell what would be left behind).
+/// The `.xmp` and `.acr` companions of `photo`, probed on `fs` now. `Err` when the folder cannot be listed, or when a file the
+/// answer depends on cannot be inspected (the caller must then not move the photo alone: it cannot tell what would be left behind).
 pub fn find_companions(fs: &dyn FileSystem, photo: &str) -> io::Result<PhotoCompanions> {
     let directory = match get_directory_name(photo) {
         Some(directory) if !directory.is_empty() => directory,
@@ -88,6 +89,16 @@ pub fn find_companions(fs: &dyn FileSystem, photo: &str) -> io::Result<PhotoComp
                 images.push(path.to_owned());
             }
         }
+    }
+    // `<file>.<ext>.xmp` of ANOTHER image is not our `<base>.xmp`: with a photo `IMG_1.cr2.jpg` the file `IMG_1.cr2.xmp` is the
+    // sidecar of the image `IMG_1.cr2` when that image exists. It is probed by name (a wildcard listing of `IMG_1.cr2.*` finds
+    // `IMG_1.cr2` on disk, an in-memory file system does not). When the other image cannot be inspected (access denied, a sharing
+    // violation) the answer is `Err`: guessing would either carry a sidecar of another photo or leave our own behind.
+    // Only `.xmp` has a `<file>.<ext>` form; `IMG_1.cr2.acr` is the `<base>.acr` of `IMG_1.cr2.jpg` and nothing else.
+    if (is_raw_path(base) || is_supported_with(base, false, true))
+        && fs.try_get_file_stat(&Path::new(&directory).join(base))?.is_some()
+    {
+        base_xmp.clear();
     }
     if !own_seen {
         if is_raw_path(photo) {

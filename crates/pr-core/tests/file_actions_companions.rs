@@ -8,7 +8,7 @@ use pr_core::file_actions::types::{
     Companion, CompanionActionRequest, CompanionKind, FileActionRequest, PhotoCompanions,
 };
 use pr_core::model::FileOperationType;
-use pr_test_support::FakeFileSystem;
+use pr_test_support::{FakeFileSystem, FsOp};
 
 fn fs_with(files: &[&str]) -> FakeFileSystem {
     let fs = FakeFileSystem::new();
@@ -185,6 +185,112 @@ fn the_probe_sees_a_photo_that_is_already_gone() {
 fn a_sidecar_given_as_the_photo_has_no_companions() {
     let fs = fs_with(&[r"C:\shots\IMG_9.xmp", r"C:\shots\IMG_9.cr2"]);
     assert!(found(&fs, r"C:\shots\IMG_9.xmp").companions.is_empty());
+}
+
+#[test]
+fn a_jpeg_named_after_a_raw_does_not_carry_the_raws_qualified_sidecar() {
+    // IMG_1.cr2.jpg has the base name "IMG_1.cr2": the file IMG_1.cr2.xmp is the sidecar of the RAW IMG_1.cr2.
+    let fs = fs_with(&[
+        r"C:\shots\IMG_1.cr2",
+        r"C:\shots\IMG_1.cr2.xmp",
+        r"C:\shots\IMG_1.cr2.jpg",
+    ]);
+    assert!(found(&fs, r"C:\shots\IMG_1.cr2.jpg").companions.is_empty());
+    assert_eq!(
+        paths(&found(&fs, r"C:\shots\IMG_1.cr2")),
+        [(r"C:\shots\IMG_1.cr2.xmp", CompanionKind::Xmp, false)]
+    );
+}
+
+#[test]
+fn a_jpeg_named_after_a_missing_raw_owns_the_base_sidecar_and_the_acr() {
+    let fs = fs_with(&[
+        r"C:\shots\IMG_1.cr2.jpg",
+        r"C:\shots\IMG_1.cr2.xmp",
+        r"C:\shots\IMG_1.cr2.acr",
+    ]);
+    assert_eq!(
+        paths(&found(&fs, r"C:\shots\IMG_1.cr2.jpg")),
+        [
+            (r"C:\shots\IMG_1.cr2.xmp", CompanionKind::Xmp, false),
+            (r"C:\shots\IMG_1.cr2.acr", CompanionKind::Acr, false),
+        ]
+    );
+}
+
+#[test]
+fn a_gone_photo_with_another_raw_of_the_same_base_shares_the_sidecar() {
+    let fs = fs_with(&[r"C:\shots\IMG_4.dng", r"C:\shots\IMG_4.xmp"]);
+    assert_eq!(
+        paths(&found(&fs, r"C:\shots\IMG_4.cr2")),
+        [(r"C:\shots\IMG_4.xmp", CompanionKind::Xmp, true)]
+    );
+}
+
+#[test]
+fn a_gone_image_with_another_image_of_the_same_base_shares_the_sidecar() {
+    let fs = fs_with(&[r"C:\shots\IMG_4b.png", r"C:\shots\IMG_4b.xmp"]);
+    assert_eq!(
+        paths(&found(&fs, r"C:\shots\IMG_4b.jpg")),
+        [(r"C:\shots\IMG_4b.xmp", CompanionKind::Xmp, true)]
+    );
+}
+
+#[test]
+fn a_file_with_a_longer_name_is_not_another_owner_of_the_base_sidecar() {
+    // IMG_7.copy.jpg and IMG_7.v2.dng only start with the base name; they do not share IMG_7.xmp.
+    let fs = fs_with(&[r"C:\shots\IMG_7.jpg", r"C:\shots\IMG_7.xmp", r"C:\shots\IMG_7.copy.jpg"]);
+    assert_eq!(
+        paths(&found(&fs, r"C:\shots\IMG_7.jpg")),
+        [(r"C:\shots\IMG_7.xmp", CompanionKind::Xmp, false)]
+    );
+    let raw = fs_with(&[r"C:\shots\IMG_7.cr2", r"C:\shots\IMG_7.xmp", r"C:\shots\IMG_7.v2.dng"]);
+    assert_eq!(
+        paths(&found(&raw, r"C:\shots\IMG_7.cr2")),
+        [(r"C:\shots\IMG_7.xmp", CompanionKind::Xmp, false)]
+    );
+}
+
+#[test]
+fn a_file_that_is_not_an_image_does_not_share_the_base_sidecar() {
+    let fs = fs_with(&[
+        r"C:\shots\IMG_8.jpg",
+        r"C:\shots\IMG_8.xmp",
+        r"C:\shots\IMG_8.txt",
+        r"C:\shots\IMG_8.mov",
+    ]);
+    assert_eq!(
+        paths(&found(&fs, r"C:\shots\IMG_8.jpg")),
+        [(r"C:\shots\IMG_8.xmp", CompanionKind::Xmp, false)]
+    );
+}
+
+#[test]
+fn a_path_whose_name_is_only_an_extension_is_an_error() {
+    let fs = fs_with(&[]);
+    let error = find_companions(&fs, r"C:\shots\.cr2").expect_err("no base name");
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+}
+
+#[test]
+fn a_file_that_cannot_be_inspected_makes_the_answer_an_error() {
+    // IMG_1.cr2.xmp is the sidecar of IMG_1.cr2 or the base sidecar of IMG_1.cr2.jpg: without a stat of IMG_1.cr2 nobody can tell.
+    let fs = fs_with(&[
+        r"C:\shots\IMG_1.cr2",
+        r"C:\shots\IMG_1.cr2.xmp",
+        r"C:\shots\IMG_1.cr2.jpg",
+    ]);
+    fs.fail(FsOp::Stat, r"C:\shots\IMG_1.cr2", io::ErrorKind::PermissionDenied);
+    let error = find_companions(&fs, r"C:\shots\IMG_1.cr2.jpg").expect_err("cannot inspect IMG_1.cr2");
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+}
+
+#[test]
+fn a_photo_whose_base_cannot_be_an_image_name_never_stats_it() {
+    // "IMG_1" has no image extension, so nothing is probed and a failing stat of that name changes nothing.
+    let fs = fs_with(&[r"C:\shots\IMG_1.cr2", r"C:\shots\IMG_1.xmp"]);
+    fs.fail(FsOp::Stat, r"C:\shots\IMG_1", io::ErrorKind::PermissionDenied);
+    assert_eq!(found(&fs, r"C:\shots\IMG_1.cr2").carried().count(), 1);
 }
 
 #[test]
