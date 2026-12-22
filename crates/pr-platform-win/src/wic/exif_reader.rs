@@ -20,6 +20,7 @@ use std::ffi::{CStr, c_char};
 use pr_core::catalog::explorer_types::Guid;
 use pr_imaging::exif_query::{self, JPEG_IFD_ROOT, QueryValue, TIFF_IFD_ROOT};
 use pr_imaging::exif_summary::ExifSummary;
+use pr_imaging::metadata_reader::ExifRead;
 use pr_imaging::orientation::{self, QueryFailed};
 
 /// `GUID_ContainerFormatJpeg` (wincodec.h) `19e4a5aa-5662-4fc5-a0c0-1758028e1057`, in .NET `Guid.ToByteArray()` order.
@@ -409,4 +410,13 @@ pub fn read_frame_metadata<F: FrameMetadata>(
 /// C# `ReadOrientation(frame)`: `read_frame_metadata(frame, true, None).orientation`.
 pub fn read_orientation<F: FrameMetadata>(frame: &F) -> i32 {
     read_frame_metadata(frame, true, None).orientation
+}
+
+/// The header-only EXIF of one frame (`ExifReader`): the same queries a decode makes, without the orientation and
+/// without pixels. A container without an EXIF root (`None`) is not queried at all.
+pub fn read_frame_exif<F: FrameMetadata>(frame: &F, exif_ifd_root: Option<&str>) -> ExifRead {
+    let Some(root) = exif_ifd_root else {
+        return ExifRead::Absent;
+    };
+    ExifRead::from_summary(read_frame_metadata(frame, false, Some(root)).exif)
 }

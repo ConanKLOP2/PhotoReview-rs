@@ -26,9 +26,10 @@ use pr_core::abstractions::{SourceReadPriority, SourceReader};
 use pr_core::caching::lru::BoundedLruCache;
 use pr_core::model::enums::DecoderBackend;
 use pr_imaging::cache::source_bytes::{SourceBytesCache, SourceBytesError};
-use pr_imaging::decode_types::{DecodeRequest, DecodedImageView, ImageInfo, PlatformImage};
+use pr_imaging::decode_types::{DecodeBox, DecodeRequest, DecodedImageView, ImageInfo, PlatformImage};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder, UserText};
 use pr_imaging::exif_summary::ExifSummary;
+use pr_imaging::metadata_reader::{ExifRead, ExifReader, JPEG_HEADER_LIMIT, exif_from_jpeg_bytes};
 
 use crate::header_source::SourceRawHeaderSource;
 use crate::registry::RawContainerReaderRegistry;
@@ -328,27 +329,71 @@ impl RawDecoder {
         Ok(ImageInfo::with_orientation(width, height, info.orientation))
     }
 
+    /// The container's EXIF of an opened lookup and whether the read was complete; a complete read is remembered.
+    fn container_exif(&self, lookup: &mut ContainerLookup) -> (Option<ExifSummary>, bool) {
+        if lookup.cached.exif_read {
+            return (lookup.cached.exif.clone(), true);
+        }
+        let info = lookup.cached.info.clone();
+        let read = crate::raw_exif::try_read_exif(&mut lookup.header_source, &info);
+        if read.complete {
+            let cached = Arc::new(CachedRaw {
+                info,
+                exif: read.summary.clone(),
+                exif_read: true,
+            });
+            self.container_info_cache.set(lookup.key.clone(), cached.clone());
+            lookup.cached = cached;
+        }
+        (read.summary, read.complete)
+    }
+
+    /// The header-only EXIF (`ExifReader`), with the values [`Self::decode_impl`] reports: the container's blocks, else
+    /// the EXIF of the largest embedded preview, of which at most [`JPEG_HEADER_LIMIT`] bytes are read.
+    fn read_exif_impl(&self, path: &str, priority: SourceReadPriority) -> ExifRead {
+        let Ok(mut lookup) = self.get_container_info(path, priority) else {
+            return ExifRead::Failed;
+        };
+        let (summary, complete) = self.container_exif(&mut lookup);
+        if let Some(summary) = summary {
+            return ExifRead::Found(summary);
+        }
+        // No EXIF in an incomplete read is not "this file has none".
+        let none = if complete { ExifRead::Absent } else { ExifRead::Failed };
+        let info = lookup.cached.info.clone();
+        let Ok(selection) = crate::preview_selector::select_preview_resolved(
+            &mut lookup.header_source,
+            &info.previews,
+            DecodeBox::UNBOUNDED,
+            info.orientation,
+        ) else {
+            return ExifRead::Failed;
+        };
+        lookup.cached = self.remember_resolved_previews(&lookup.key, lookup.cached, selection.resolved_previews);
+        let Some(preview) = selection.chosen else {
+            return none;
+        };
+        let available = lookup.header_source.length().saturating_sub(preview.offset);
+        let wanted = preview.length.min(available).min(JPEG_HEADER_LIMIT as i64);
+        let Some(count) = i32::try_from(wanted).ok().filter(|count| *count > 0) else {
+            return none;
+        };
+        match lookup.header_source.read(preview.offset, count) {
+            Ok(bytes) => match exif_from_jpeg_bytes(bytes) {
+                ExifRead::Found(summary) => ExifRead::Found(summary),
+                ExifRead::Absent | ExifRead::Failed => none,
+            },
+            Err(_) => ExifRead::Failed,
+        }
+    }
+
     /// C# `Decode`: EXIF (cached once complete), preview selection, the
     /// no-preview branch (`decode_without_preview`) or the preview chain (`decode_preview_with_fallbacks`,
     /// then the sensor size / downscaled / byte-count rules and the [`RawDecodedImage`] wrapper.
     fn decode_impl(&self, request: &DecodeRequest) -> Result<Arc<dyn DecodedImageView>, DecodeError> {
         let mut lookup = self.get_container_info(request.path.to_string_lossy().as_ref(), request.priority)?;
         let mut info = lookup.cached.info.clone();
-        let exif = if lookup.cached.exif_read {
-            lookup.cached.exif.clone()
-        } else {
-            let read = crate::raw_exif::try_read_exif(&mut lookup.header_source, &info);
-            if read.complete {
-                let cached = Arc::new(CachedRaw {
-                    info: info.clone(),
-                    exif: read.summary.clone(),
-                    exif_read: true,
-                });
-                self.container_info_cache.set(lookup.key.clone(), cached.clone());
-                lookup.cached = cached;
-            }
-            read.summary
-        };
+        let (exif, _) = self.container_exif(&mut lookup);
         let selection = crate::preview_selector::select_preview_resolved(
             &mut lookup.header_source,
             &info.previews,
@@ -693,6 +738,12 @@ impl RawDecoder {
     fn user_text(&self, text: fn(&dyn RawDecoderTexts) -> String) -> UserText {
         let texts = Arc::clone(&self.texts);
         Arc::new(move || text(texts.as_ref()))
+    }
+}
+
+impl ExifReader for RawDecoder {
+    fn read_exif(&self, path: &str, priority: SourceReadPriority) -> ExifRead {
+        self.read_exif_impl(path, priority)
     }
 }
 

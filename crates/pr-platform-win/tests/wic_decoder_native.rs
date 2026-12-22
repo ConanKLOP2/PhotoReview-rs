@@ -31,10 +31,12 @@ use pr_imaging::decoder_traits::{DecodeError, ImageDecoder, PlatformImageCodec};
 use pr_imaging::exif_summary::codec::encode as encode_exif;
 use pr_imaging::fallback::FallbackImageDecoder;
 use pr_imaging::memory_headroom::{MemoryInfo, MemoryInfoSource};
+use pr_imaging::metadata_reader::{ExifRead, ExifReader};
 use pr_imaging::pixel_memory::PixelBufferImageCodec;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_platform_win::wic::decoder::WicDirectDecoder;
 use pr_platform_win::wic::interop::outstanding_on_this_thread;
+use pr_test_support::raw::{TiffBytes, at, long, short};
 use pr_test_support::{TempRoot, golden};
 use serde_json::Value;
 
@@ -1626,5 +1628,57 @@ fn jpeg_xr_with_display_p3_profile_is_transformed_to_srgb() {
     assert!(
         moved >= 8,
         "P3 JXR is converted to sRGB: {from_file:?} vs untagged {untagged:?}"
+    );
+}
+
+// Rust-only: `WicDirectDecoder` as `ExifReader` (header-only EXIF).
+
+/// A 1x1 gray TIFF with Make, Model and an Exif IFD (ISO, `DateTimeOriginal`).
+fn exif_tiff_image() -> Vec<u8> {
+    TiffBytes::new(true, 240)
+        .header(8)
+        .ifd(
+            8,
+            0,
+            &[
+                short(256, 1),
+                short(257, 1),
+                short(258, 8),
+                short(259, 1),
+                short(262, 1),
+                at(271, 2, 9, 160),
+                at(272, 2, 10, 170),
+                long(273, 230),
+                short(277, 1),
+                short(278, 1),
+                long(279, 1),
+                long(34665, 180),
+            ],
+        )
+        .put(160, b"TestMake\0")
+        .put(170, b"TestModel\0")
+        .ifd(180, 0, &[short(34855, 400), at(36867, 2, 20, 210)])
+        .put(210, b"2024:05:01 10:20:30\0")
+        .into_vec()
+}
+
+#[test]
+#[ignore = "native: needs WIC"]
+fn read_exif_of_a_tiff_matches_the_decode_and_a_damaged_file_fails() {
+    let root = TempRoot::new("wic-read-exif");
+    let path = root.join("photo.tif");
+    fs::write(&path, exif_tiff_image()).expect("write fixture");
+    let decoder = physical_decoder();
+    let read = decoder.read_exif(&path.to_string_lossy(), SourceReadPriority::Preload);
+    let decoded = decoder
+        .decode(&DecodeRequest::new(&path, 0))
+        .expect("decode the fixture");
+    assert_eq!(read.summary(), decoded.exif());
+    assert_eq!(read.summary().and_then(|s| s.iso), Some(400));
+
+    fs::write(&path, &exif_tiff_image()[..6]).expect("write damaged");
+    assert_eq!(
+        decoder.read_exif(&path.to_string_lossy(), SourceReadPriority::Preload),
+        ExifRead::Failed
     );
 }

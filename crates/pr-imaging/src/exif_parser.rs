@@ -135,17 +135,38 @@ pub fn try_read_orientation(tiff_block: &[u8]) -> Option<u8> {
 /// header scan but its tests and the RAW readers compare against this walk).
 #[must_use]
 pub fn find_exif_tiff_block(jpeg: &[u8]) -> &[u8] {
-    const EMPTY: &[u8] = &[];
-    if jpeg.len() < 4 || jpeg.first() != Some(&0xFF) || jpeg.get(1) != Some(&0xD8) {
-        return EMPTY;
+    match scan_exif(jpeg) {
+        ExifScan::Block(block) => block,
+        ExifScan::Absent | ExifScan::Truncated | ExifScan::Corrupt => &[],
+    }
+}
+
+/// How the walk of [`find_exif_tiff_block`] ended (Rust-only: a header-only reader has to tell these apart).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExifScan<'a> {
+    /// The bytes after `Exif\0\0` of the first Exif-headed APP1 (possibly empty).
+    Block(&'a [u8]),
+    /// The image data or the end was reached without an Exif APP1.
+    Absent,
+    /// The bytes ended first: a longer prefix of the same file may still hold the block.
+    Truncated,
+    /// Not a JPEG, or a broken marker structure.
+    Corrupt,
+}
+
+/// The marker walk over a JPEG, or over a prefix of one.
+#[must_use]
+pub fn scan_exif(jpeg: &[u8]) -> ExifScan<'_> {
+    if !jpeg.starts_with(&[0xFF, 0xD8]) {
+        return ExifScan::Corrupt;
     }
     let mut offset: usize = 2;
     while offset.checked_add(4).is_some_and(|end| end <= jpeg.len()) {
         if jpeg.get(offset) != Some(&0xFF) {
-            return EMPTY;
+            return ExifScan::Corrupt;
         }
         let Some(&marker) = jpeg.get(offset + 1) else {
-            return EMPTY;
+            return ExifScan::Truncated;
         };
         match marker {
             0xFF => {
@@ -154,36 +175,36 @@ pub fn find_exif_tiff_block(jpeg: &[u8]) -> &[u8] {
                 continue;
             }
             // 0xFF00 is a stuffed byte, not a marker: the header area is corrupt.
-            0x00 => return EMPTY,
+            0x00 => return ExifScan::Corrupt,
             // Standalone markers: SOI, TEM, RST0..RST7.
             0xD8 | 0x01 | 0xD0..=0xD7 => {
                 offset += 2;
                 continue;
             }
             // Image data / end: EXIF must come before.
-            0xDA | 0xD9 => return EMPTY,
+            0xDA | 0xD9 => return ExifScan::Absent,
             _ => {}
         }
         let length = match (jpeg.get(offset + 2), jpeg.get(offset + 3)) {
             (Some(&hi), Some(&lo)) => (usize::from(hi) << 8) | usize::from(lo),
-            _ => return EMPTY,
+            _ => return ExifScan::Truncated,
         };
-        let Some(segment_end) = offset.checked_add(2).and_then(|v| v.checked_add(length)) else {
-            return EMPTY;
-        };
-        if length < 2 || segment_end > jpeg.len() {
-            return EMPTY;
+        if length < 2 {
+            return ExifScan::Corrupt;
         }
+        let Some(segment_end) = offset.checked_add(2).and_then(|v| v.checked_add(length)) else {
+            return ExifScan::Corrupt;
+        };
         let Some(payload) = jpeg.get(offset + 4..segment_end) else {
-            return EMPTY;
+            return ExifScan::Truncated;
         };
         // The first Exif-headed APP1 wins even when its TIFF part is empty/garbage.
         if marker == 0xE1 && payload.len() >= 6 && payload.get(..6) == Some(b"Exif\0\0".as_slice()) {
-            return payload.get(6..).unwrap_or(EMPTY);
+            return ExifScan::Block(payload.get(6..).unwrap_or_default());
         }
         offset = segment_end;
     }
-    EMPTY
+    ExifScan::Truncated
 }
 
 /// Parses a TIFF-structured EXIF block. C#: `TryParseTiff` (internal). The caller (`try_parse_*`) already turned an
