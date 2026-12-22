@@ -1,7 +1,9 @@
 //! Tests for `pr_imaging::develop` (Rust-only feature, `docs/LIGHTROOM-PLAN.md` E2): there is no C# test to port.
 
 use pr_imaging::develop::lut::ToneLut;
-use pr_imaging::develop::render::{render_tone, render_with_lut};
+use pr_imaging::develop::render::{
+    MAX_THREADS, PARALLEL_MIN_PIXELS, premultiply, render_tone, render_with_lut, unpremultiply, worker_count,
+};
 use pr_imaging::develop::{EXPOSURE_LIMIT, SLIDER_LIMIT, ToneRecipe};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
 
@@ -59,12 +61,18 @@ fn render_tone_returns_none_exactly_when_the_table_is_the_identity() {
         recipe(0, 0, 0, 1),
         recipe(-1, 1, -1, 1),
     ] {
-        let identity = ToneLut::from_recipe(&tiny).is_identity();
-        assert_eq!(
-            render_tone(&source, &tiny).expect("render").is_none(),
-            identity,
-            "{tiny:?}"
-        );
+        let lut = ToneLut::from_recipe(&tiny);
+        match render_tone(&source, &tiny).expect("render") {
+            None => assert!(lut.is_identity(), "{tiny:?}"),
+            Some(edited) => {
+                assert!(!lut.is_identity(), "{tiny:?}");
+                assert_eq!(
+                    bytes_of(&edited),
+                    bytes_of(&render_with_lut(&source, &lut).expect("render")),
+                    "{tiny:?}"
+                );
+            }
+        }
     }
     assert!(!ToneLut::from_recipe(&recipe(100, 0, 0, 0)).is_identity());
 }
@@ -166,21 +174,45 @@ fn recipe_values_outside_their_range_are_clamped() {
 }
 
 #[test]
-fn extreme_recipes_render_valid_images_of_the_same_size() {
-    for layout in [PixelLayout::Bgr32, PixelLayout::Pbgra32] {
-        for extreme in [
-            recipe(EXPOSURE_LIMIT, SLIDER_LIMIT, SLIDER_LIMIT, SLIDER_LIMIT),
-            recipe(-EXPOSURE_LIMIT, -SLIDER_LIMIT, -SLIDER_LIMIT, -SLIDER_LIMIT),
-            recipe(i32::MAX, i32::MIN, i32::MAX, i32::MIN),
-        ] {
-            let source = patterned(11, 5, layout);
-            let edited = render_tone(&source, &extreme).expect("render").expect("edited");
-            assert_eq!((edited.width(), edited.height()), (11, 5));
-            assert_eq!(
-                edited.bytes().expect("bytes").len(),
-                source.bytes().expect("bytes").len()
-            );
-        }
+fn extreme_recipes_render_the_table_of_their_clamped_recipe() {
+    for extreme in [
+        recipe(EXPOSURE_LIMIT, SLIDER_LIMIT, SLIDER_LIMIT, SLIDER_LIMIT),
+        recipe(-EXPOSURE_LIMIT, -SLIDER_LIMIT, -SLIDER_LIMIT, -SLIDER_LIMIT),
+        recipe(i32::MAX, i32::MIN, i32::MAX, i32::MIN),
+    ] {
+        let lut = ToneLut::from_recipe(&extreme);
+        let source = patterned(11, 5, PixelLayout::Bgr32);
+        let edited = render_tone(&source, &extreme).expect("render").expect("edited");
+        assert_eq!(
+            (edited.width(), edited.height(), edited.layout()),
+            (11, 5, PixelLayout::Bgr32)
+        );
+        let expected: Vec<u8> = source
+            .bytes()
+            .expect("bytes")
+            .chunks_exact(4)
+            .flat_map(|p| {
+                [
+                    lut.blue[usize::from(p[0])],
+                    lut.green[usize::from(p[1])],
+                    lut.red[usize::from(p[2])],
+                    p[3],
+                ]
+            })
+            .collect();
+        assert_eq!(edited.bytes().expect("bytes"), expected.as_slice(), "{extreme:?}");
+
+        let pbgra = patterned(11, 5, PixelLayout::Pbgra32);
+        let rendered = render_tone(&pbgra, &extreme).expect("render").expect("edited");
+        let before = pbgra.bytes().expect("bytes");
+        let after = rendered.bytes().expect("bytes");
+        assert_eq!(before.len(), after.len());
+        assert!(
+            before
+                .chunks_exact(4)
+                .zip(after.chunks_exact(4))
+                .all(|(a, b)| a[3] == b[3] && b[..3].iter().all(|&c| c <= b[3]))
+        );
     }
 }
 
@@ -323,4 +355,170 @@ fn bright_exposure_on_a_solid_image_gives_a_solid_brighter_image() {
             .chunks_exact(4)
             .all(|p| p[0] == first && p[1] == first && p[2] == first)
     );
+}
+
+fn table_at(table: &[u8; 256]) -> [u8; 6] {
+    [0usize, 16, 64, 128, 192, 255].map(|input| table[input])
+}
+
+/// Values worked out independently of the Rust code with the formulas of `lut.rs` (sRGB curve, `2^stops`, contrast slope), at the inputs
+/// 0, 16, 64, 128, 192 and 255.
+#[test]
+fn tables_match_hand_computed_anchor_values() {
+    let cases = [
+        (
+            recipe(100, 0, 0, 0),
+            [0, 26, 90, 176, 255, 255],
+            [0, 26, 90, 176, 255, 255],
+            [0, 26, 90, 176, 255, 255],
+        ),
+        (
+            recipe(-150, 0, 0, 0),
+            [0, 6, 37, 78, 120, 160],
+            [0, 6, 37, 78, 120, 160],
+            [0, 6, 37, 78, 120, 160],
+        ),
+        (
+            recipe(0, 60, 0, 0),
+            [0, 14, 58, 116, 175, 233],
+            [0, 16, 64, 128, 192, 255],
+            [0, 19, 71, 141, 211, 255],
+        ),
+        (
+            recipe(0, 0, -40, 0),
+            [0, 16, 64, 128, 192, 255],
+            [0, 17, 67, 133, 199, 255],
+            [0, 16, 64, 128, 192, 255],
+        ),
+        (
+            recipe(0, 0, 0, 50),
+            [0, 0, 32, 128, 224, 255],
+            [0, 0, 32, 128, 224, 255],
+            [0, 0, 32, 128, 224, 255],
+        ),
+        (
+            recipe(0, 0, 0, -30),
+            [38, 49, 83, 128, 173, 217],
+            [38, 49, 83, 128, 173, 217],
+            [38, 49, 83, 128, 173, 217],
+        ),
+        (
+            recipe(50, 20, -10, 15),
+            [0, 4, 65, 148, 231, 255],
+            [0, 5, 69, 155, 241, 255],
+            [0, 6, 71, 159, 247, 255],
+        ),
+    ];
+    for (adjust, blue, green, red) in cases {
+        let lut = ToneLut::from_recipe(&adjust);
+        assert_eq!(table_at(&lut.blue), blue, "blue {adjust:?}");
+        assert_eq!(table_at(&lut.green), green, "green {adjust:?}");
+        assert_eq!(table_at(&lut.red), red, "red {adjust:?}");
+    }
+}
+
+#[test]
+fn a_table_is_the_identity_only_when_all_three_channels_are() {
+    let mut blue = ToneLut::identity();
+    blue.blue[10] = 11;
+    let mut green = ToneLut::identity();
+    green.green[200] = 199;
+    let mut red = ToneLut::identity();
+    red.red[0] = 1;
+    for changed in [blue, green, red] {
+        assert!(!changed.is_identity());
+    }
+}
+
+#[test]
+fn worker_count_follows_the_size_the_stride_and_the_hardware() {
+    assert_eq!(worker_count(PARALLEL_MIN_PIXELS - 1, 4096, 8), 1);
+    assert_eq!(worker_count(PARALLEL_MIN_PIXELS, 4096, 8), 8);
+    assert_eq!(worker_count(PARALLEL_MIN_PIXELS, 4096, 3), 3);
+    assert_eq!(worker_count(PARALLEL_MIN_PIXELS, 4096, 64), MAX_THREADS);
+    assert_eq!(worker_count(PARALLEL_MIN_PIXELS, 4096, 0), 1);
+    assert_eq!(worker_count(PARALLEL_MIN_PIXELS, 0, 8), 1);
+    assert_eq!(worker_count(i64::MAX, 4096, 4), 4);
+    assert_eq!(worker_count(0, 4096, 8), 1);
+}
+
+#[test]
+fn unpremultiply_and_premultiply_round_as_documented() {
+    for (colour, alpha, expected) in [
+        (0, 1, 0),
+        (1, 1, 255),
+        (100, 200, 128),
+        (50, 100, 128),
+        (64, 128, 128),
+        (255, 10, 255),
+        (200, 254, 201),
+        (7, 3, 255),
+        (1, 254, 1),
+        (128, 129, 253),
+    ] {
+        assert_eq!(
+            unpremultiply(colour, alpha),
+            expected,
+            "unpremultiply({colour}, {alpha})"
+        );
+    }
+    for (colour, alpha, expected) in [
+        (255, 128, 128),
+        (128, 128, 64),
+        (200, 100, 78),
+        (1, 254, 1),
+        (0, 50, 0),
+        (255, 1, 1),
+        (255, 254, 254),
+        (37, 77, 11),
+    ] {
+        assert_eq!(premultiply(colour, alpha), expected, "premultiply({colour}, {alpha})");
+    }
+}
+
+fn pbgra_pixels(pixels: &[[u8; 4]]) -> PixelBuffer {
+    let mut buffer =
+        PixelBuffer::allocate(i32::try_from(pixels.len()).expect("width"), 1, PixelLayout::Pbgra32).expect("allocate");
+    for (to, from) in buffer.bytes_mut().expect("bytes").chunks_exact_mut(4).zip(pixels) {
+        to.copy_from_slice(from);
+    }
+    buffer
+}
+
+#[test]
+fn partial_alpha_goes_through_unpremultiply_table_premultiply() {
+    let source = pbgra_pixels(&[
+        [64, 32, 16, 128],
+        [10, 20, 30, 60],
+        [200, 100, 50, 250],
+        [9, 8, 7, 0],
+        [5, 6, 7, 255],
+    ]);
+    let identity = render_with_lut(&source, &ToneLut::identity()).expect("render");
+    assert_eq!(identity.bytes().expect("bytes"), source.bytes().expect("bytes"));
+
+    let mut invert = ToneLut::identity();
+    for table in [&mut invert.blue, &mut invert.green, &mut invert.red] {
+        table.reverse();
+    }
+    let inverted = render_with_lut(&source, &invert).expect("render");
+    assert_eq!(
+        inverted.bytes().expect("bytes"),
+        [
+            64, 96, 112, 128, 50, 40, 30, 60, 50, 150, 200, 250, 9, 8, 7, 0, 250, 249, 248, 255
+        ]
+    );
+}
+
+#[test]
+fn only_the_all_zero_recipe_is_neutral() {
+    assert!(ToneRecipe::default().is_neutral());
+    for changed in [
+        recipe(1, 0, 0, 0),
+        recipe(0, -1, 0, 0),
+        recipe(0, 0, 1, 0),
+        recipe(0, 0, 0, -1),
+    ] {
+        assert!(!changed.is_neutral(), "{changed:?}");
+    }
 }

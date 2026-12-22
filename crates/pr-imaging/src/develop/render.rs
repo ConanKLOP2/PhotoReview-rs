@@ -10,10 +10,10 @@ use super::ToneRecipe;
 use super::lut::ToneLut;
 
 /// An image of at least this many pixels is split between threads.
-const PARALLEL_MIN_PIXELS: i64 = 1 << 20;
+pub const PARALLEL_MIN_PIXELS: i64 = 1 << 20;
 
 /// Most threads used for one image.
-const MAX_THREADS: usize = 8;
+pub const MAX_THREADS: usize = 8;
 
 /// A new buffer holding `src` adjusted by `recipe`, or `None` when the recipe changes nothing (the caller keeps using `src`:
 /// no copy, same object). `Err` only for a disposed source or when the new buffer cannot be allocated.
@@ -33,13 +33,8 @@ pub fn render_with_lut(src: &PixelBuffer, lut: &ToneLut) -> Result<PixelBuffer, 
     let pixels = i64::from(src.width()) * i64::from(src.height());
     let target = dst.bytes_mut()?;
     let stride = usize::try_from(src.stride()).unwrap_or(0);
-    let threads = if pixels >= PARALLEL_MIN_PIXELS && stride > 0 {
-        std::thread::available_parallelism()
-            .map_or(1, std::num::NonZeroUsize::get)
-            .min(MAX_THREADS)
-    } else {
-        1
-    };
+    let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    let threads = worker_count(pixels, stride, available);
     if threads <= 1 {
         tone_rows(layout, lut, source, target);
     } else {
@@ -52,6 +47,16 @@ pub fn render_with_lut(src: &PixelBuffer, lut: &ToneLut) -> Result<PixelBuffer, 
         });
     }
     Ok(dst)
+}
+
+/// Threads for an image of `pixels` pixels whose rows are `stride` bytes, on a machine with `available` hardware threads: 1 below
+/// [`PARALLEL_MIN_PIXELS`] or without a stride, else `available` limited to `1..=`[`MAX_THREADS`].
+pub fn worker_count(pixels: i64, stride: usize, available: usize) -> usize {
+    if pixels >= PARALLEL_MIN_PIXELS && stride > 0 {
+        available.clamp(1, MAX_THREADS)
+    } else {
+        1
+    }
 }
 
 fn tone_rows(layout: PixelLayout, lut: &ToneLut, source: &[u8], target: &mut [u8]) {
@@ -97,15 +102,15 @@ fn tone_premultiplied(lut: &ToneLut, from: &[u8], to: &mut [u8]) {
     }
 }
 
-/// `min(255, round(colour * 255 / alpha))` for `alpha` in `1..=254`.
-fn unpremultiply(colour: u8, alpha: u8) -> u8 {
+/// `min(255, round(colour * 255 / alpha))` for `alpha` in `1..=254` (`alpha` 0 is never passed: such a pixel is copied).
+pub fn unpremultiply(colour: u8, alpha: u8) -> u8 {
     let alpha = u32::from(alpha);
     let value = (u32::from(colour) * 255 + alpha / 2) / alpha;
     u8::try_from(value.min(255)).unwrap_or(u8::MAX)
 }
 
 /// `round(colour * alpha / 255)`; never above `alpha`.
-fn premultiply(colour: u8, alpha: u8) -> u8 {
+pub fn premultiply(colour: u8, alpha: u8) -> u8 {
     let value = (u32::from(colour) * u32::from(alpha) + 127) / 255;
     u8::try_from(value).unwrap_or(alpha)
 }
