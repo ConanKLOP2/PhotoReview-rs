@@ -111,6 +111,7 @@ fn any_other_open_failure_stays_an_io_error_of_its_own_kind() {
 fn lock_all_bytes(file: &File) {
     use std::os::windows::io::{AsRawHandle, RawHandle};
 
+    // SAFETY: the signature matches the Win32 `LockFile` declaration (HANDLE, four DWORDs, BOOL).
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn LockFile(file: RawHandle, offset_low: u32, offset_high: u32, length_low: u32, length_high: u32) -> i32;
