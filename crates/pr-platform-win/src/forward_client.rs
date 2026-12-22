@@ -268,7 +268,6 @@ mod native {
         }
 
         fn wait_io(
-            &self,
             handle: HANDLE,
             event: HANDLE,
             deadline: Instant,
@@ -350,7 +349,7 @@ mod native {
             let count = match result {
                 Ok(()) => Ok(transferred),
                 Err(error) if error.code().0 as u32 == 0x8007_03E5 => {
-                    match self.wait_io(handle, event, deadline, cancel, &overlapped) {
+                    match Self::wait_io(handle, event, deadline, cancel, &overlapped) {
                         Err(ForwardTransportError::TimedOut) if write => Err(ForwardTransportError::WriteFailed {
                             bytes_may_have_reached_server: true,
                         }),

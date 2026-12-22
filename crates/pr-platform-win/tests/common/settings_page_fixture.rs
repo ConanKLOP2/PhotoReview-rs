@@ -167,12 +167,6 @@ impl PageHost {
     pub fn put_combo_index(&self, i: i32, v: i32) {
         self.combos.borrow_mut().insert(i, v);
     }
-    pub fn put_slider_value(&self, i: i32, v: i32) {
-        self.sliders.borrow_mut().insert(i, v);
-    }
-    pub fn put_visible(&self, i: i32, v: bool) {
-        self.visible.borrow_mut().insert(i, v);
-    }
     /// URLs handed to `open_url`.
     pub fn opened_urls(&self) -> Vec<String> {
         self.opened_urls.borrow().clone()
@@ -184,7 +178,6 @@ impl PageHost {
     pub fn put_open_url_result(&self, r: Result<(), String>) {
         *self.open_url_result.borrow_mut() = Some(r);
     }
-    pub fn put_explorer_error(&self, _: Option<String>) {}
 }
 impl SettingsPageHost for PageHost {
     fn presenter(&self) -> SharedSettingsPresenter {

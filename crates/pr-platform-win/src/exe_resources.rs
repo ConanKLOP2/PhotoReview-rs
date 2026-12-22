@@ -9,24 +9,10 @@ use windows::core::PCWSTR;
 
 use std::io;
 use std::path::Path;
-
-/// `RT_GROUP_ICON` resource type id.
-pub const RT_GROUP_ICON: u16 = 14;
 /// `RT_MANIFEST` resource type id.
 pub const RT_MANIFEST: u16 = 24;
 /// `CREATEPROCESS_MANIFEST_RESOURCE_ID`: the id of the process manifest.
 pub const CREATEPROCESS_MANIFEST_RESOURCE_ID: u16 = 1;
-
-/// One image of an icon group (`GRPICONDIRENTRY`): the stored width and height in pixels (`0` in the file means 256, already mapped here) and the bit depth.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GroupIconImage {
-    /// Width in pixels (1..=256).
-    pub width: u32,
-    /// Height in pixels (1..=256).
-    pub height: u32,
-    /// Bits per pixel as stored.
-    pub bit_count: u16,
-}
 
 /// A module loaded as a data file (never executed). `Drop` is `FreeLibrary`.
 #[derive(Debug)]
@@ -59,13 +45,6 @@ impl ExeResources {
     pub fn manifest_xml(&self) -> Option<String> {
         let bytes = self.resource(RT_MANIFEST, CREATEPROCESS_MANIFEST_RESOURCE_ID)?;
         String::from_utf8(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes).to_vec()).ok()
-    }
-
-    /// The images of the `RT_GROUP_ICON` group with numeric id `group_id` (parsed from `GRPICONDIR`: `idReserved` 0, `idType` 1, `idCount`, then 14-byte entries); `None` when the group does
-    /// not exist or its header is malformed.
-    pub fn group_icon_images(&self, group_id: u16) -> Option<Vec<GroupIconImage>> {
-        let bytes = self.resource(RT_GROUP_ICON, group_id)?;
-        parse_group_icon(&bytes)
     }
 }
 
@@ -102,26 +81,4 @@ impl ExeResources {
             Some(std::slice::from_raw_parts(data as *const u8, size).to_vec())
         }
     }
-}
-
-fn parse_group_icon(bytes: &[u8]) -> Option<Vec<GroupIconImage>> {
-    let word = |offset: usize| Some(u16::from_le_bytes(bytes.get(offset..offset + 2)?.try_into().ok()?));
-    if word(0)? != 0 || word(2)? != 1 {
-        return None;
-    }
-    let count = usize::from(word(4)?);
-    if count == 0 || bytes.len() < 6 + count * 14 {
-        return None;
-    }
-    (0..count)
-        .map(|index| {
-            let offset = 6 + index * 14;
-            let dimension = |value: u8| if value == 0 { 256 } else { u32::from(value) };
-            Some(GroupIconImage {
-                width: dimension(bytes[offset]),
-                height: dimension(bytes[offset + 1]),
-                bit_count: word(offset + 6)?,
-            })
-        })
-        .collect()
 }

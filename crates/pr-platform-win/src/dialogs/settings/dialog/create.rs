@@ -156,8 +156,3 @@ pub fn is_group_box_style(style: u32) -> bool {
 pub fn page_control_style(item_style: u32) -> u32 {
     item_style | 0x0400_0000
 }
-
-/// Is `hwnd` a control that was created for a page? Test helper used by the e2e tests: `dialog.item(id) != 0` (kept here so the tests need no OS knowledge).
-pub fn control_exists(dialog: &NativeDialog, id: i32) -> bool {
-    dialog.item(id) != 0
-}

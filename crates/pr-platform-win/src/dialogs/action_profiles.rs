@@ -497,7 +497,7 @@ impl ActionProfilesContent {
 
     /// C# `CurrentFields()`: name, shortcut, `max(0, combo selected index)`, destination, check state, read from the controls. Rust only (UI
     /// the shortcut box holds the readable key name, mapped back with `shortcut_from_box_text`.
-    fn current_fields(&self, dialog: &NativeDialog) -> pr_app::presenters::action_profiles::ActionProfileForm {
+    fn current_fields(dialog: &NativeDialog) -> pr_app::presenters::action_profiles::ActionProfileForm {
         use pr_app::presenters::action_profiles::ActionProfileForm;
         ActionProfileForm {
             name: dialog.get_item_text(NAME_ID),
@@ -510,7 +510,7 @@ impl ActionProfilesContent {
 
     /// C# `SaveCurrent()`: `presenter.save_current(&current_fields)` and, when it returned `true`, `refresh_list`.
     fn save_current(&self, dialog: &NativeDialog) {
-        let fields = self.current_fields(dialog);
+        let fields = Self::current_fields(dialog);
         let changed = self
             .presenter
             .try_borrow_mut()

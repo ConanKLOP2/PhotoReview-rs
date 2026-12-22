@@ -86,7 +86,7 @@ impl NativeVBlankDriver {
     }
 
     #[cfg(windows)]
-    fn dwm_timing_impl(&self) -> Option<DisplayTiming> {
+    fn dwm_timing_impl() -> Option<DisplayTiming> {
         let mut info = DwmTimingInfo {
             size: Self::timing_info_size() as u32,
             ..DwmTimingInfo::default()
@@ -178,7 +178,7 @@ impl IVBlankDriver for NativeVBlankDriver {
     }
 
     fn dwm_timing(&self) -> Option<DisplayTiming> {
-        self.dwm_timing_impl()
+        Self::dwm_timing_impl()
     }
 }
 

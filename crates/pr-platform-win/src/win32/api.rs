@@ -664,18 +664,6 @@ pub mod gdi32 {
     }
 }
 
-/// `shell32.dll` (`Shell32.cs`).
-pub mod shell32 {
-    use super::*;
-    use windows::Win32::UI::Shell::DragAcceptFiles;
-
-    /// C# `DragAcceptFiles(hwnd, accept)`: the legacy `WM_DROPFILES` switch (the window also needs `WS_EX_ACCEPTFILES`).
-    pub fn drag_accept_files(hwnd: Hwnd, accept: bool) {
-        // SAFETY: a handle value; the OS validates it.
-        unsafe { DragAcceptFiles(to_hwnd(hwnd), accept) }
-    }
-}
-
 /// `shcore.dll` (`Shcore.cs`).
 pub mod shcore {
     use super::*;

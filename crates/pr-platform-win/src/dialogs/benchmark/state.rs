@@ -285,7 +285,7 @@ impl BenchmarkContent {
     }
 
     /// C# `AddColumns()`: for `i` in `0..10`, `ListViewControl::add_column(results, i, column_headers(texts)[i], dialog.dx(40), right_aligned = 4 <= i <= 8)`.
-    fn add_columns(&self, dialog: &NativeDialog) {
+    fn add_columns(dialog: &NativeDialog) {
         use crate::dialogs::native::controls::list_tree::ListViewControl;
         for (i, header) in column_headers(&Localizer::current()).iter().enumerate() {
             ListViewControl::add_column(
@@ -486,7 +486,7 @@ impl DialogContent for BenchmarkContent {
                 .unwrap_or_else(crate::dialogs::native::chrome::DialogColors::window),
             crate::dialogs::native::chrome::DialogColors::text(),
         );
-        self.add_columns(dialog);
+        Self::add_columns(dialog);
         ProgressControl::configure(dialog.item(PROGRESS_ID));
         let presenter = Rc::clone(&self.presenter);
         dialog.set_item_tooltips(

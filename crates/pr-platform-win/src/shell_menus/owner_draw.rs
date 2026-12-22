@@ -533,7 +533,7 @@ impl SessionInner {
 
         if state & ODS_CHECKED != 0 {
             let cx = rc.left + check_center_x_in(theme, dpi);
-            self.stroke_lines(
+            Self::stroke_lines(
                 dc,
                 color,
                 glyph_stroke_in(theme, dpi),
@@ -548,7 +548,7 @@ impl SessionInner {
             let ax = rc.right - chevron_tip_inset_in(theme, dpi);
             let h = chevron_half_in(theme, dpi);
             // The system still draws its own black arrow after WM_DRAWITEM (cannot be disabled): black on dark, almost invisible.
-            self.stroke_lines(
+            Self::stroke_lines(
                 dc,
                 color,
                 glyph_stroke_in(theme, dpi),
@@ -558,7 +558,7 @@ impl SessionInner {
     }
 
     /// Two segments a-b-c with a GDI pen `width` pixels thick (classic `scale(1)`, iOS about 1.5 dip).
-    fn stroke_lines(&self, dc: Hdc, color: u32, width: i32, points: [(i32, i32); 3]) {
+    fn stroke_lines(dc: Hdc, color: u32, width: i32, points: [(i32, i32); 3]) {
         let pen = create_pen(PS_SOLID, width.max(1), color);
         let old = select_object(dc, pen);
         move_to_ex(dc, points[0].0, points[0].1);

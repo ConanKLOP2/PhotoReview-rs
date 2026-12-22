@@ -593,7 +593,7 @@ impl ExplorerOrderService {
         }
     }
 
-    fn invalid_folder(&self, folder: &str) -> ExplorerViewSnapshot {
+    fn invalid_folder(folder: &str) -> ExplorerViewSnapshot {
         unavailable(
             folder,
             ExplorerOrderStatus::Failed,
@@ -627,7 +627,7 @@ impl ExplorerOrderProvider for ExplorerOrderService {
             if let Some(prefetch) = prefetch {
                 prefetch.cancel();
             }
-            return self.invalid_folder(&folder_text);
+            return Self::invalid_folder(&folder_text);
         };
         if let Some(prefetch) = prefetch {
             let equivalent = same_path(&prefetch.folder, &canonical).unwrap_or(false);
