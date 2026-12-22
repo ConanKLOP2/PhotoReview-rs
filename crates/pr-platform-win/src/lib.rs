@@ -150,3 +150,7 @@ pub mod shell_startup;
 pub mod exe_resources;
 #[cfg(all(windows, feature = "test-support"))]
 pub mod ui_driver;
+
+// Rust-only: replace a file keeping its NTFS metadata (XMP sidecars).
+#[cfg(windows)]
+pub mod file_replacer;

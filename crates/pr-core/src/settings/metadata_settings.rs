@@ -1,0 +1,144 @@
+//! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, R2): settings of the Lightroom-style features.
+//!
+//! They live in their own file ([`AppPaths::metadata_settings_file`](crate::app_paths::AppPaths)), never in
+//! `config.json`, whose format stays the C# one. A damaged file or a newer version gives the defaults and is never
+//! overwritten; unknown fields survive a save.
+
+use std::io;
+use std::path::Path;
+
+use serde_json::{Map, Value};
+
+use crate::abstractions::FileSystem;
+use crate::metadata::LabelNames;
+
+const VERSION: u64 = 1;
+
+/// Default size limit of the XMP backup folder.
+pub const DEFAULT_BACKUP_CAP_BYTES: u64 = 200 * 1024 * 1024;
+/// A smaller limit would not keep a single large sidecar.
+pub const MIN_BACKUP_CAP_BYTES: u64 = 4 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MetadataSettings {
+    /// Rating keys, badge and menu (P-496).
+    pub rating_enabled: bool,
+    /// Carry `.xmp` and `.acr` with file actions (P-497). Off until R4c turns the default on.
+    pub carry_sidecars: bool,
+    /// Write XMP into JPEG files (P-502).
+    pub jpeg_xmp: bool,
+    pub label_names: LabelNames,
+    pub backup_cap_bytes: u64,
+}
+
+impl Default for MetadataSettings {
+    fn default() -> Self {
+        Self {
+            rating_enabled: false,
+            carry_sidecars: false,
+            jpeg_xmp: false,
+            label_names: LabelNames::default(),
+            backup_cap_bytes: DEFAULT_BACKUP_CAP_BYTES,
+        }
+    }
+}
+
+/// The settings as loaded, with what is needed to save them without losing anything.
+#[derive(Debug, Clone)]
+pub struct MetadataSettingsFile {
+    pub settings: MetadataSettings,
+    writable: bool,
+    fields: Map<String, Value>,
+}
+
+impl MetadataSettingsFile {
+    pub fn load(file_system: &dyn FileSystem, path: &Path) -> Self {
+        let mut loaded = Self {
+            settings: MetadataSettings::default(),
+            writable: false,
+            fields: Map::new(),
+        };
+        let text = match file_system.read_all_text(path) {
+            Ok(text) => text,
+            Err(error) => {
+                loaded.writable = error.kind() == io::ErrorKind::NotFound;
+                return loaded;
+            }
+        };
+        let Ok(Value::Object(fields)) = serde_json::from_str(&text) else {
+            return loaded;
+        };
+        match fields.get("version") {
+            None => {}
+            Some(version) if version.as_u64().is_some_and(|v| v <= VERSION) => {}
+            Some(_) => return loaded,
+        }
+
+        let settings = &mut loaded.settings;
+        let flag = |name: &str, target: &mut bool| {
+            if let Some(value) = fields.get(name).and_then(Value::as_bool) {
+                *target = value;
+            }
+        };
+        flag("ratingEnabled", &mut settings.rating_enabled);
+        flag("carrySidecars", &mut settings.carry_sidecars);
+        flag("jpegXmp", &mut settings.jpeg_xmp);
+        if let Some(names) = fields.get("labelNames") {
+            let name = |key: &str, target: &mut String| {
+                if let Some(value) = names.get(key).and_then(Value::as_str)
+                    && !value.is_empty()
+                    && value.trim() == value
+                {
+                    value.clone_into(target);
+                }
+            };
+            name("red", &mut settings.label_names.red);
+            name("yellow", &mut settings.label_names.yellow);
+            name("green", &mut settings.label_names.green);
+            name("blue", &mut settings.label_names.blue);
+        }
+        if let Some(cap) = fields.get("backupCapBytes").and_then(Value::as_u64) {
+            settings.backup_cap_bytes = cap.max(MIN_BACKUP_CAP_BYTES);
+        }
+        loaded.writable = true;
+        loaded.fields = fields;
+        loaded
+    }
+
+    /// False when the file on disk must be left as it is.
+    pub fn is_writable(&self) -> bool {
+        self.writable
+    }
+
+    pub fn save(&self, file_system: &dyn FileSystem, path: &Path) -> io::Result<()> {
+        if !self.writable {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "metadata settings file is damaged or newer and is not overwritten",
+            ));
+        }
+        let mut fields = self.fields.clone();
+        let settings = &self.settings;
+        fields.insert("version".into(), VERSION.into());
+        fields.insert("ratingEnabled".into(), settings.rating_enabled.into());
+        fields.insert("carrySidecars".into(), settings.carry_sidecars.into());
+        fields.insert("jpegXmp".into(), settings.jpeg_xmp.into());
+        let mut names = match fields.remove("labelNames") {
+            Some(Value::Object(names)) => names,
+            _ => Map::new(),
+        };
+        let labels = &settings.label_names;
+        for (key, value) in [
+            ("red", &labels.red),
+            ("yellow", &labels.yellow),
+            ("green", &labels.green),
+            ("blue", &labels.blue),
+        ] {
+            names.insert(key.into(), value.clone().into());
+        }
+        fields.insert("labelNames".into(), names.into());
+        fields.insert("backupCapBytes".into(), settings.backup_cap_bytes.into());
+        let text = serde_json::to_string_pretty(&Value::Object(fields)).map_err(io::Error::other)?;
+        file_system.write_all_text_atomic(path, &text, true)
+    }
+}

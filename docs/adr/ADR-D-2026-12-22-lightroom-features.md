@@ -1,0 +1,123 @@
+# ADR-D-2026-12-22: Lightroom-style features (rating, filtering, multi-photo compare, quick edit)
+
+Status: Proposed (2026-12-22, standing "run end to end" instruction; no user confirmation of the defaults of P-495..P-508 yet; nothing implemented or measured).
+
+## Context
+
+These are Rust-only additions with no C# counterpart. This is the shared decision record of the PRs of the Lightroom plan (`LIGHTROOM-PLAN.md`, stages F, R, L, C, E), written from a code read. The open choices are rows P-495..P-508 of [`PROPOSED-DECISIONS.md`](../PROPOSED-DECISIONS.md); each default below is acted on until the owner reverses it. A PR that changes behaviour adds its own `Different` rows to [`PARITY.md`](../PARITY.md) and, where it decides something not covered here, extends this record.
+
+## Decision
+
+### Compatibility
+
+- `config.json` (including `ShortcutMappings`), journal, session and preview-cache formats and all goldens stay unchanged.
+- The new settings (rating on or off, sidecar carrying, JPEG XMP, label names, backup cap) are in their own file and add no key to `config.json` (see "Settings and sidecar writer").
+- With the features off, or their keys unused, behaviour is the same as today. The one planned exception is carrying sidecars with file actions (plan PR R4c).
+
+### Default states
+
+| Setting | Default |
+|---|---|
+| Rating (keys, badge, menu) | Off (P-496) |
+| Carry `.xmp` and `.acr` with file actions | Its own setting, independent of rating; on once R4c merges (P-497), off until then |
+| Write XMP into JPEG files | Off, opt-in, merged only after the owner check (P-502) |
+| Label names | English: Red, Yellow, Green, Blue, Purple; changeable (P-501) |
+| Filter and sort | None; lasts for the session only, not saved; reload clears it (P-503) |
+| Photo without an edit recipe | Shown and exported as today, at no extra cost |
+| Export | New JPEG files in `<folder>\Export`, EXIF kept, GPS removed, never overwrites (P-507) |
+
+### Key table
+
+All keys are fixed and Rust-only (P-495). A shortcut or action the user bound always wins.
+
+| Key | Normal view | Survey | Edit mode |
+|---|---|---|---|
+| `0`-`5`, `6`-`9` | rating; red, yellow, green, blue | same, on the selected cell | inactive |
+| `P`, `X`, `U` | pick, reject, clear flag | same, on the selected cell | inactive |
+| Shift + a key above | assign, then next photo | assign, then next cell | inactive |
+| `B` | toggle Quick Collection | same, on the selected cell | inactive |
+| `S` | mark for survey | inactive | inactive |
+| `N` | open survey | close survey | inactive |
+| Left, Right | previous, next photo | select cell | previous, next photo |
+| Backspace | nothing | drop the cell from the survey (no disk change) | reset the parameter (Shift: all) |
+| `E` | open edit mode | inactive | close edit mode |
+| Up, Down, `[`, `]` | as today | inactive | choose a parameter, change it (Shift: large step) |
+| Ctrl+E | export the current photo | inactive | same |
+| Esc | as today | close survey | close edit mode |
+
+- Rating keys work only when rating is enabled. They then win over the `D1`-`D4` zoom keys only where that zoom key still has its default value.
+- Leaving a survey keeps the selected cell as the current photo, so choosing the winner needs no key of its own.
+- The router resolves Esc to Close (or exit full screen), and arrow panning runs before the router (`shell_input/dispatch.rs`). Survey and edit mode are checked before both.
+- Every new command ignores auto-repeat, except `[` and `]`.
+
+### One filter
+
+`ReviewCatalog.entries` stays the visible list; filtered-out photos move to a `hidden` store inside the catalog, so preload, counters, navigation and file actions keep working on `entries`. There is no second, predicate-based filter: rating, flag, label and collections are facets of the same filter (P-503, P-504). Alternative rejected: a navigation predicate, which touches every index user.
+
+### One metadata index
+
+One lazy index holds the EXIF and XMP values, with one worker, one cancel token and a folder generation. A folder open reads nothing extra: only the shown photo's sidecar is read, after the photo is on screen. The rest is read when a filter or sort first needs it, after preload, and from bytes already in RAM where possible. A scan never overwrites a newer rating.
+
+### XMP and Lightroom Classic
+
+Nothing in this table was checked on a real Lightroom Classic (LrC); do not claim support before the owner check below.
+
+| Data | Read | Write | Confidence |
+|---|---|---|---|
+| `xmp:Rating` 0..5 | yes; any other value (such as -1 from Bridge) is kept in the file and shown as unrated | 0..5, never -1 | good |
+| `xmp:Label` | matched to the configured names; other text is kept as a custom label | the configured name; clearing removes the property | the name must match the LrC label set (unverified) |
+| `xmpDM:pick` | -1, 0, 1; absent means unknown, not "no flag" | same values | community reports, LrC 13.2 or later |
+| `xmpDM:good` | ignored | `true` with pick 1, `false` with -1, removed with 0 | mapping unverified |
+
+- Proprietary RAW uses `base.xmp`. JPEG needs embedded XMP (opt-in, plan PR R7); until then rating a lone JPEG is refused with a reason. DNG, TIFF, PNG and HEIC are read-only.
+- A photo already imported in LrC needs Metadata > Read Metadata from File. LrC auto-write can overwrite the app's value.
+- LrC collections live in its catalog; the app's collections are not exchanged with LrC (assumed, unverified).
+- A sidecar is changed by patching the one property in the bytes on disk, never by re-serialising the document. Before a write the old bytes are backed up per edited content hash under `PhotoReviewRs\xmp-backup` (default cap 200 MB, oldest removed first). Naming and restore steps are below.
+
+### Settings and sidecar writer (plan PR R2)
+
+Settings file: `metadata-settings.json` next to `window-placement.json` (normally `%LOCALAPPDATA%\PhotoReviewRs\`; it moves with the data root only when the config is isolated). Fields: `version` (1), `ratingEnabled` (false), `carrySidecars` (false until plan PR R4c changes the default), `jpegXmp` (false), `labelNames` (`red`, `yellow`, `green`, `blue`), `backupCapBytes` (200 MB, at least 4 MB). A missing file means the defaults. A damaged file or a newer version also means the defaults and is never overwritten; unknown fields are kept. Alternative rejected: keys in `config.json`, which would change a format shared with C#.
+
+Writing (`pr-core` `metadata/writer.rs`):
+
+- The change is patched into the bytes on disk now. Before the swap the file is read again; if it changed, the write starts over once and then fails.
+- A new flushed temp file in the same folder is swapped in with `ReplaceFileW` (no ignore flags), which keeps ACL, creation time, attributes and alternate data streams. Where the file system cannot do that, the write fails and the old file stays. A link to a sidecar is followed, so the link itself stays. The letter case of the existing name is kept.
+- A read-only sidecar, a sidecar whose photo is gone and a document the parser refuses are not written. A change that only clears (rating 0, unflagged, no label) does not create a sidecar.
+- Remaining race: a save by another program between the last read and the swap is swapped out. The writer checks the swapped-out file, backs it up, puts it back and starts over; the other program can see the app's version for that moment. A save that lands while the older one is put back is newer and goes back the same way; after three rounds the write fails and the error names the file that holds the newest content. A content over 4 MiB is moved back but not copied to the backup folder. A process that dies exactly there leaves the other content in `<name>.xmp.<32 hex>.old` next to the sidecar; one that dies earlier can leave a `<name>.xmp.<32 hex>.tmp`, with the sidecar untouched. If `ReplaceFileW` fails half way and the old name cannot be restored, the error names the file that holds the content.
+
+Backups: before a sidecar is changed its bytes are copied to `PhotoReviewRs\xmp-backup\<32 hex of their SHA-256>-<sidecar name, at most 80 characters>.xmp`, and the same name with `.path` lists the full paths that had this content. No backup, no write. A backup of the same content is written again by swapping the files, so the existing copy is never deleted first. Above the cap the oldest files (by last write) are removed, never the one just made.
+
+Restore a backup by hand:
+
+1. Close Lightroom Classic's auto-write for that photo and close this app.
+2. In `%LOCALAPPDATA%\PhotoReviewRs\xmp-backup`, search the `.path` files for the sidecar's full path; of the matching `.xmp` files take the one with the wanted date modified.
+3. Copy it over the sidecar (keep the sidecar's own name, for example `IMG_0001.xmp`). In LrC then use Metadata > Read Metadata from File.
+
+### Ownership of `base.xmp` (P-498)
+
+- The RAW owns it. Rating a JPEG that has a same-name RAW on disk writes the RAW's sidecar, also when RAW support is off, and both badges change.
+- A JPEG moved on its own never carries the RAW's sidecar.
+- Two RAWs with one base name share the sidecar. Moving or recycling one leaves the sidecar and says so.
+- Companions are looked up on disk when the action runs; "one photo plus companions" is not a `CaptureGroup` and raises no group prompt.
+- A sidecar already at the destination is skipped when identical (the source one stays) and stops the whole action when different (P-499). Undo of Move returns the photo even if its sidecar changed, and returns the changed sidecar; undo of Copy never deletes a changed sidecar (P-500).
+
+### Rust-only JSON stores
+
+`collections.json` and `edits.json` can be open in several processes, one per folder. Every change takes a lock file (opened with `OpenOptionsExt::share_mode(0)`, retried for a bounded time on a sharing violation; closing the handle or ending the process releases it), reloads the file, applies that one change and writes it with `FileSystem::write_all_text_atomic(.., durable = true)`. A damaged file or a file of a newer version is read-only and never overwritten. Unknown fields are kept. Alternative rejected: `std::fs::File::lock`, stable only from Rust 1.89, above the declared `rust-version` 1.86.
+
+### Scope
+
+- Quick edit works on an 8-bit sRGB image (exposure ±2 EV, white balance, contrast, crop), is stored by the app only and never writes `crs:` data; LrC does not see it (P-506).
+- A file action in survey targets the cell selected at key press and is refused if that cell is gone; no batch reject (P-505). Compare keeps its C# behaviour.
+- Not planned: grid or filmstrip, smart or cross-folder collections, saved filters, batch reject, GPS or keyword filters, sliders and mouse crop, rotation, histogram, 16-bit RAW editing, `crs:` or batch export, file watching.
+- New `unsafe` only in `pr-platform-win`. Code may be adapted, with attribution, from MIT OR Apache-2.0 sources only; AGPL, GPL and proprietary projects are for ideas only.
+- XMP is read with `roxmltree`, or `quick-xml` if its licence or byte ranges do not fit (P-508, licences not checked yet).
+- UI text of these features comes from one shared Rust-only en/vi table, not from `assets/languages`.
+
+## Owner check (by hand, not in CI)
+
+After plan PR R6, on a real LrC with test photos: import RAW + `.xmp`; Read Metadata on an imported photo; rating, label, pick and reject in both directions; clearing each; a `.acr` file. Before R7 merges: JPEG with embedded XMP, and a RAW+JPEG pair under both LrC import options. Record the results here. If flags fail, keep them app-to-file only and say so in the UI text.
+
+## Consequences
+
+The plan PRs share one set of rules instead of restating them. Behaviour of the Rust app will differ from C# once rating, filters, survey, edit or sidecar carrying are used; C# leaves the sidecar of a single RAW behind. Proof: none yet, this record changes documentation only. Undo: revert the commit.

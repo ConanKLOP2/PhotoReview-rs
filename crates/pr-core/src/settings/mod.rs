@@ -3,6 +3,7 @@
 pub mod app_settings;
 pub mod appearance;
 pub mod context_menu;
+pub mod metadata_settings;
 pub mod normalizer;
 pub mod perf_options;
 pub mod shortcuts;
