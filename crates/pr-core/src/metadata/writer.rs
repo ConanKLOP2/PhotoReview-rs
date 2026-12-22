@@ -20,9 +20,12 @@ use crate::abstractions::{Clock, FileReplacer, FileSystem};
 use super::model::{Flag, LabelNames, Rating, XmpChange, XmpError};
 use super::sidecar::{BackupStore, TEMPLATE, discard, is_sidecar_path, read_bytes, side_path, write_new};
 use super::xmp_patch::patch;
+use super::xmp_read::MAX_XMP_BYTES;
 
 /// One write, plus one retry when another program changed the file meanwhile.
 const ATTEMPTS: u32 = 2;
+/// Swaps spent on putting another program's newest save back.
+const PUT_BACK_ROUNDS: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WriteOutcome {
@@ -212,7 +215,9 @@ impl SidecarWriter {
         let Some(new) = patch(old, change, names, date)? else {
             return Ok(Some(WriteOutcome::Unchanged));
         };
-        self.backups.save(target, old).map_err(SidecarError::Backup)?;
+        self.backups
+            .save(self.replacer.as_ref(), target, old)
+            .map_err(SidecarError::Backup)?;
 
         let file_system = self.file_system.as_ref();
         let temp = side_path(target, "tmp");
@@ -234,10 +239,10 @@ impl SidecarWriter {
             }
             // Another program saved between the last read and the swap: put its file back.
             Ok(Some(theirs)) => {
-                if let Err(error) = self.backups.save(target, &theirs) {
+                if let Err(error) = self.keep_copy(target, &theirs) {
                     return Err(SidecarError::Stranded { error, kept: displaced });
                 }
-                self.put_back(target, &displaced, &new)?;
+                self.put_back(target, displaced, theirs, new)?;
                 Ok(None)
             }
             // Not checkable: keep the old file next to the sidecar.
@@ -251,7 +256,11 @@ impl SidecarWriter {
             return Ok(());
         };
         let file_system = self.file_system.as_ref();
-        if !file_system.file_exists(target) && file_system.move_file(displaced, target).is_err() {
+        // Nothing under `displaced`: another program removed or renamed the sidecar, so nothing is stranded.
+        if !file_system.file_exists(target)
+            && file_system.move_file(displaced, target).is_err()
+            && file_system.file_exists(displaced)
+        {
             // Both files stay where they are.
             return Err(SidecarError::Stranded {
                 error,
@@ -262,26 +271,99 @@ impl SidecarWriter {
         Err(error.into())
     }
 
-    fn put_back(&self, target: &Path, theirs: &Path, ours: &[u8]) -> Result<(), SidecarError> {
-        let file_system = self.file_system.as_ref();
-        let removed = side_path(target, "old");
-        if let Err(error) = self.replacer.replace(target, theirs, &removed) {
-            // `theirs` must not be deleted, wherever it is now.
-            if !file_system.file_exists(target) {
-                let _ = file_system.move_file(theirs, target);
-            }
-            return Err(SidecarError::Stranded {
-                error,
-                kept: theirs.to_path_buf(),
-            });
-        }
-        if let Ok(Some(bytes)) = read_bytes(file_system, &removed) {
-            // A third save landed on the app's version: keep it.
-            if bytes != ours && self.backups.save(target, &bytes).is_err() {
-                return Ok(());
-            }
-            discard(file_system, &removed);
+    /// Back another program's content up. An oversized file is read only in part, so no copy is made of it; it is
+    /// never deleted either.
+    fn keep_copy(&self, target: &Path, bytes: &[u8]) -> io::Result<()> {
+        if bytes.len() <= MAX_XMP_BYTES {
+            self.backups.save(self.replacer.as_ref(), target, bytes)?;
         }
         Ok(())
+    }
+
+    /// Delete a file holding `bytes`, unless they are only the start of it.
+    fn discard_read(&self, path: &Path, bytes: &[u8]) {
+        if bytes.len() <= MAX_XMP_BYTES {
+            discard(self.file_system.as_ref(), path);
+        }
+    }
+
+    /// Give `target`, which holds `expected`, the content of `incoming` (another program's, `incoming_bytes`). A save
+    /// that lands meanwhile is newer and goes back the same way.
+    fn put_back(
+        &self,
+        target: &Path,
+        mut incoming: PathBuf,
+        mut incoming_bytes: Vec<u8>,
+        mut expected: Vec<u8>,
+    ) -> Result<(), SidecarError> {
+        let file_system = self.file_system.as_ref();
+        for _ in 0..PUT_BACK_ROUNDS {
+            let removed = side_path(target, "old");
+            if let Err(error) = self.replacer.replace(target, &incoming, &removed) {
+                return Err(self.recover(target, &incoming, &removed, &expected, error));
+            }
+            let bytes = match read_bytes(file_system, &removed) {
+                Ok(Some(bytes)) => bytes,
+                Ok(None) => return Ok(()),
+                Err(error) => return Err(SidecarError::Stranded { error, kept: removed }),
+            };
+            if bytes == expected {
+                self.discard_read(&removed, &bytes);
+                return Ok(());
+            }
+            if let Err(error) = self.keep_copy(target, &bytes) {
+                return Err(SidecarError::Stranded { error, kept: removed });
+            }
+            expected = std::mem::replace(&mut incoming_bytes, bytes);
+            incoming = removed;
+        }
+        Err(SidecarError::Stranded {
+            error: io::Error::other("another program keeps saving the XMP file"),
+            kept: incoming,
+        })
+    }
+
+    /// The swap of [`put_back`](Self::put_back) failed: leave the newest external content as `target`.
+    fn recover(
+        &self,
+        target: &Path,
+        incoming: &Path,
+        removed: &Path,
+        expected: &[u8],
+        error: io::Error,
+    ) -> SidecarError {
+        let file_system = self.file_system.as_ref();
+        if file_system.file_exists(target) {
+            return if file_system.file_exists(incoming) {
+                SidecarError::Stranded {
+                    error,
+                    kept: incoming.to_path_buf(),
+                }
+            } else {
+                error.into()
+            };
+        }
+        // `target` was renamed to `removed`, or another program took it away.
+        let renamed = file_system.file_exists(removed);
+        let newer = renamed && !matches!(read_bytes(file_system, removed), Ok(Some(ref now)) if now == expected);
+        let source = if newer { removed } else { incoming };
+        if file_system.move_file(source, target).is_err()
+            && let Some(kept) = [source, incoming, removed]
+                .into_iter()
+                .find(|path| file_system.file_exists(path))
+        {
+            return SidecarError::Stranded {
+                error,
+                kept: kept.to_path_buf(),
+            };
+        }
+        if newer {
+            if let Ok(Some(older)) = read_bytes(file_system, incoming) {
+                self.discard_read(incoming, &older);
+            }
+        } else if renamed {
+            self.discard_read(removed, expected);
+        }
+        error.into()
     }
 }

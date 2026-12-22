@@ -60,6 +60,11 @@ impl FileReplacer for FakeReplacer {
     }
 
     fn replace(&self, target: &Path, replacement: &Path, displaced: &Path) -> io::Result<()> {
+        // Backups are swapped too; hooks and failures are about the sidecar.
+        if target.starts_with(BACKUPS) {
+            self.disk.move_file(target, displaced)?;
+            return self.disk.move_file(replacement, target);
+        }
         let call = self.calls.fetch_add(1, Ordering::SeqCst);
         if let Some(hook) = self.before.lock().unwrap().as_mut() {
             hook(&self.disk);
@@ -587,9 +592,63 @@ fn a_save_that_lands_while_the_other_one_is_put_back_is_backed_up() {
     let rig = Rig::with_sidecar(&document(1, "0"));
     save_before_swaps(&rig, vec![document(2, "+1"), document(3, "+2")]);
     assert_eq!(rig.write(stars(4)).unwrap(), WriteOutcome::Updated);
-    assert_eq!(rig.sidecar().unwrap(), document(4, "+1"));
+    assert_eq!(rig.sidecar().unwrap(), document(4, "+2"), "the newest save wins");
+    assert!(rig.backup_contents().contains(&document(2, "+1")));
     assert!(rig.backup_contents().contains(&document(3, "+2")));
     assert_eq!(rig.photo_files(), both());
+}
+
+#[test]
+fn an_oversized_save_during_the_put_back_stays_whole() {
+    let rig = Rig::with_sidecar(&document(1, "0"));
+    let mut big = document(3, "+2");
+    big.resize(MAX_XMP_BYTES + 10, b' ');
+    save_before_swaps(&rig, vec![document(2, "+1"), big.clone()]);
+    let result = rig.write(stars(4));
+    assert!(
+        matches!(result, Err(SidecarError::Xmp(XmpError::TooLarge))),
+        "{result:?}"
+    );
+    assert_eq!(rig.sidecar().unwrap(), big);
+    assert!(rig.backup_contents().iter().all(|bytes| bytes.len() <= MAX_XMP_BYTES));
+    assert_eq!(rig.photo_files(), both());
+}
+
+#[test]
+fn a_program_that_keeps_saving_during_the_put_back_loses_nothing() {
+    let rig = Rig::with_sidecar(&document(1, "0"));
+    let saves: Vec<_> = (2..=5).map(|n| document(n, "+1")).collect();
+    save_before_swaps(&rig, saves);
+    let result = rig.write(stars(4));
+    let Err(SidecarError::Stranded { kept, .. }) = result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(rig.disk.file_content(kept).unwrap(), document(5, "+1"));
+    assert!(rig.backup_contents().contains(&document(5, "+1")));
+}
+
+#[test]
+fn a_sidecar_taken_away_before_the_swap_is_not_reported_as_stranded() {
+    let rig = Rig::with_sidecar(&document(1, "0"));
+    *rig.replacer.before.lock().unwrap() = Some(Box::new(|disk: &FakeFileSystem| {
+        disk.delete(Path::new(SIDECAR)).unwrap();
+    }));
+    let result = rig.write(stars(4));
+    assert!(matches!(result, Err(SidecarError::Io(_))), "{result:?}");
+    assert_eq!(rig.photo_files(), ["a.cr3".to_owned()].into());
+}
+
+#[test]
+fn a_backup_that_cannot_be_rewritten_is_kept() {
+    let old = document(1, "0");
+    let rig = Rig::with_sidecar(&old);
+    rig.write(stars(4)).unwrap();
+    rig.disk.add_file(SIDECAR, &old);
+    let backup = rig.backups("xmp")[0].clone();
+    rig.disk.fail_locked(FsOp::Move, &backup);
+    assert_eq!(rig.write(stars(5)).unwrap(), WriteOutcome::Updated);
+    assert_eq!(rig.backup_contents(), std::slice::from_ref(&old));
+    assert!(rig.backups("tmp").is_empty());
 }
 
 #[test]
@@ -599,6 +658,32 @@ fn a_put_back_that_fails_leaves_the_other_programs_file_in_place() {
     *rig.replacer.failure.lock().unwrap() = Failure::Renamed;
     rig.replacer.sound_calls.store(1, Ordering::SeqCst);
     let result = rig.write(stars(4));
-    assert!(matches!(result, Err(SidecarError::Stranded { .. })), "{result:?}");
+    assert!(matches!(result, Err(SidecarError::Io(_))), "{result:?}");
     assert_eq!(rig.sidecar().unwrap(), document(2, "+1"));
+    assert_eq!(rig.photo_files(), both());
+}
+
+#[test]
+fn a_put_back_that_fails_keeps_a_save_newer_than_the_one_put_back() {
+    let rig = Rig::with_sidecar(&document(1, "0"));
+    save_before_swaps(&rig, vec![document(2, "+1"), document(3, "+2")]);
+    *rig.replacer.failure.lock().unwrap() = Failure::Renamed;
+    rig.replacer.sound_calls.store(1, Ordering::SeqCst);
+    let result = rig.write(stars(4));
+    assert!(matches!(result, Err(SidecarError::Io(_))), "{result:?}");
+    assert_eq!(rig.sidecar().unwrap(), document(3, "+2"));
+    assert_eq!(rig.photo_files(), both());
+}
+
+#[test]
+fn a_put_back_that_does_nothing_says_where_the_other_file_is() {
+    let rig = Rig::with_sidecar(&document(1, "0"));
+    save_before_swaps(&rig, vec![document(2, "+1")]);
+    *rig.replacer.failure.lock().unwrap() = Failure::Untouched;
+    rig.replacer.sound_calls.store(1, Ordering::SeqCst);
+    let result = rig.write(stars(4));
+    let Err(SidecarError::Stranded { kept, .. }) = result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(rig.disk.file_content(kept).unwrap(), document(2, "+1"));
 }

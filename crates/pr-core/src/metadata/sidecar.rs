@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::abstractions::FileSystem;
+use crate::abstractions::{FileReplacer, FileSystem};
 use crate::io::physical::new_guid_n;
 use crate::session::store::sha256;
 
@@ -105,7 +105,7 @@ impl BackupStore {
     }
 
     /// Store `bytes`, the content of `original`, then drop the oldest backups above the cap (never this one).
-    pub fn save(&self, original: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+    pub fn save(&self, replacer: &dyn FileReplacer, original: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
         let file_system = self.file_system.as_ref();
         file_system.create_directory(&self.directory)?;
         let hash: String = sha256(bytes).iter().take(16).map(|b| format!("{b:02x}")).collect();
@@ -115,16 +115,26 @@ impl BackupStore {
             .unwrap_or_default();
         let backup = self.directory.join(format!("{hash}-{stem}.xmp"));
 
-        // Written again when it exists, so that its age is that of the latest edit. The original is still on disk
-        // while the old copy is gone.
+        // Written again when it exists, so that its age is that of the latest edit. An existing copy is swapped, never
+        // deleted first: it may be the only old content of another sidecar.
         let temp = side_path(&backup, "tmp");
         write_new(file_system, &temp, bytes)?;
-        let moved = file_system
-            .delete(&backup)
-            .and_then(|()| file_system.move_file(&temp, &backup));
+        let moved = if file_system.file_exists(&backup) {
+            let displaced = side_path(&backup, "old");
+            let swapped = replacer.replace(&backup, &temp, &displaced);
+            if swapped.is_ok() {
+                discard(file_system, &displaced);
+            } else if !file_system.file_exists(&backup) {
+                // On failure it stays under `displaced`, which is not deleted.
+                let _ = file_system.move_file(&displaced, &backup);
+            }
+            swapped
+        } else {
+            file_system.move_file(&temp, &backup)
+        };
         if let Err(error) = moved {
             discard(file_system, &temp);
-            // Another process may have stored the same content.
+            // The same content is stored already (an earlier edit, or another process).
             if read_bytes(file_system, &backup)?.as_deref() != Some(bytes) {
                 return Err(error);
             }
