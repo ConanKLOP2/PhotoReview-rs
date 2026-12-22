@@ -325,7 +325,7 @@ fn refuses_bad_documents() {
         (format!("{}{}", wrap(""), " ".repeat(MAX_XMP_BYTES)), XmpError::TooLarge),
         (wrap(&"<a xmlns:p=\"u\"/>".repeat(1_001)), XmpError::TooComplex),
         (
-            wrap(&format!("<a b=\"{}\"/>", "=".repeat(50_001))),
+            wrap(&format!("<a b=\"{}\"/>", "=".repeat(20_001))),
             XmpError::TooComplex,
         ),
     ];
@@ -355,12 +355,45 @@ fn patch_refuses_what_it_cannot_write() {
         Ok(None)
     );
     let text = wrap("<rdf:Description/>");
-    for label in ["", "a\u{1}b"] {
+    for label in ["", "a\u{1}b", "  ", "Review ", " Review", "\u{a0}Review"] {
         let change = XmpChange::Label(Some(Label::Custom(label.to_owned())));
         assert_eq!(
             patch(text.as_bytes(), &change, &names(), DATE),
             Err(XmpError::InvalidText)
         );
+    }
+    // A configured name with surrounding white space would read back as a custom label.
+    let spaced = LabelNames {
+        red: "Red ".to_owned(),
+        ..names()
+    };
+    assert_eq!(
+        patch(text.as_bytes(), &XmpChange::Label(Some(Label::Red)), &spaced, DATE),
+        Err(XmpError::InvalidText)
+    );
+    // Structured values that a change would overwrite, whichever field is changed.
+    for (body, name) in [
+        (
+            "<xmpDM:good><rdf:Bag><rdf:li>keep</rdf:li></rdf:Bag></xmpDM:good>",
+            "xmpDM:good",
+        ),
+        (
+            "<xmp:MetadataDate rdf:parseType=\"Resource\"><rdf:value>d</rdf:value></xmp:MetadataDate>",
+            "xmp:MetadataDate",
+        ),
+    ] {
+        let structured = wrap(&format!("<rdf:Description {XMP} {DM}>{body}</rdf:Description>"));
+        for change in [
+            stars(1),
+            XmpChange::Flag(Flag::Picked),
+            XmpChange::Flag(Flag::Unflagged),
+        ] {
+            assert_eq!(
+                patch(structured.as_bytes(), &change, &names(), DATE),
+                Err(XmpError::UnsupportedValue(name)),
+                "{change:?} {body}"
+            );
+        }
     }
     // Adding a property must not push a document over the limit.
     let head = wrap("<rdf:Description/>");

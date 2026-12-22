@@ -146,7 +146,7 @@ pub enum XmpError {
     Contradictory(&'static str),
     /// The named property has a structured value.
     UnsupportedValue(&'static str),
-    /// The new text is empty or has characters XML cannot hold.
+    /// The new text is empty, has surrounding white space or has characters XML cannot hold.
     InvalidText,
 }
 

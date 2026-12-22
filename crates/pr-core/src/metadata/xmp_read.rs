@@ -10,7 +10,7 @@ pub const MAX_XMP_BYTES: usize = 4 * 1024 * 1024;
 
 // The parser is quadratic in the attributes of one element and in nested namespace
 // declarations, so hostile input is bounded before it is parsed.
-const MAX_EQUALS_SIGNS: usize = 50_000;
+const MAX_EQUALS_SIGNS: usize = 20_000;
 const MAX_NAMESPACE_DECLARATIONS: usize = 1_000;
 const MAX_NODES: u32 = 200_000;
 

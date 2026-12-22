@@ -24,6 +24,15 @@ pub fn patch(
     let descriptions = xmp_read::descriptions(&document)?;
     // Refuse a contradicting or structured document whichever field is changed.
     xmp_read::metadata(&descriptions, names)?;
+    // `read` ignores these two, but a change overwrites them.
+    for property in [GOOD, METADATA_DATE] {
+        if xmp_read::find(&descriptions, property)
+            .iter()
+            .any(|found| found.value().is_none())
+        {
+            return Err(XmpError::UnsupportedValue(property.name));
+        }
+    }
 
     let targets: Vec<(Property, Option<String>)> = match change {
         XmpChange::Rating(rating) => vec![(RATING, Some(rating.stars().to_string()))],
@@ -89,8 +98,10 @@ fn same_value(property: Property, current: Option<&str>, new: &str) -> bool {
     }
 }
 
+/// Reading trims white space, so text with surrounding white space would never compare equal.
 fn is_writable(text: &str) -> bool {
     !text.is_empty()
+        && text.trim() == text
         && text
             .chars()
             .all(|c| matches!(c, '\t' | '\n' | '\r') || (c >= ' ' && !matches!(c, '\u{fffe}' | '\u{ffff}')))
