@@ -33,7 +33,7 @@ pub(super) struct MissingRun {
 ///
 /// Steps: `index = catalog.index_of(path)`; `survivor` = the first of `catalog.find(path)?.capture_group.image_paths()` that is NOT equal to `path`
 /// under `OrdinalIgnoreCase` (`pr_core::text::eq_ignore_case`), only when `index >= 0`; no survivor: `return catalog.remove(path)`;
-/// else `catalog.remove(path)`, `catalog.restore(survivor, index)`, `catalog.set_current(index)`, return `index`.
+/// else `catalog.degrade_entry(path, survivor)` (C# remove + restore), `catalog.set_current(index)`, return `index`.
 pub fn remove_or_degrade(catalog: &mut ReviewCatalog, path: &str) -> i32 {
     let index = catalog.index_of(path);
     let survivor = if index >= 0 {
@@ -48,14 +48,10 @@ pub fn remove_or_degrade(catalog: &mut ReviewCatalog, path: &str) -> i32 {
     let Some(survivor) = survivor else {
         return catalog.remove(path);
     };
-    // Remove BEFORE restore (restoring first would collide with the existing group entry), restore BEFORE set_current.
-    catalog.remove(path);
-    catalog.restore(&survivor, index);
-    // With a view (Rust-only) the survivor may not land on `index`.
-    let index = match catalog.index_of(&survivor) {
-        at if at >= 0 => at,
-        _ => index,
-    };
+    // In place: a remove + restore would empty a one-photo view in between and drop it (Rust-only view).
+    if !catalog.degrade_entry(path, &survivor) {
+        return catalog.remove(path);
+    }
     catalog.set_current(index);
     index
 }

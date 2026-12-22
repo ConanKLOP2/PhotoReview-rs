@@ -85,16 +85,21 @@ impl ReviewCatalog {
             }
         }
 
+        let mut old_paths: Vec<String> = Vec::new();
         for (index, renamed) in staged {
             let entry = match index.checked_sub(visible) {
                 Some(at) => self.view.hidden.get_mut(at),
                 None => self.entries.get_mut(index),
             };
             if let Some(entry) = entry {
+                old_paths.push(entry.path().to_owned());
+                if let Some(group) = &entry.capture_group {
+                    old_paths.extend(group.image_paths().iter().cloned());
+                }
                 *entry = renamed;
             }
         }
-        self.view.rekey(renames);
+        self.view.rekey(renames, &old_paths);
         self.invalidate_index();
         true
     }

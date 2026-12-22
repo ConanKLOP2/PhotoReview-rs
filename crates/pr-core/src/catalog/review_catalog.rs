@@ -321,6 +321,24 @@ impl ReviewCatalog {
         true
     }
 
+    /// Replaces the visible entry at `path` with a standalone `survivor` entry, in place (the survivor of a capture
+    /// whose other member is gone). The list is never empty in between, so a view stays. False when `path` is not
+    /// visible or `survivor` is blank.
+    pub fn degrade_entry(&mut self, path: &str, survivor: &str) -> bool {
+        self.assert_owner_thread("DegradeEntry");
+        let Ok(at) = usize::try_from(self.index_of(path)) else {
+            return false;
+        };
+        let Ok(mut entry) = CatalogEntry::new(survivor) else {
+            return false;
+        };
+        self.view.record_removed(&self.entries[at]);
+        self.view.fill_stats(&mut entry);
+        self.entries[at] = entry;
+        self.invalidate_index();
+        true
+    }
+
     /// Visible or hidden.
     fn is_listed(&self, path: &str) -> bool {
         self.index_of(path) >= 0 || self.view.hidden_position(path).is_some()
@@ -514,6 +532,7 @@ impl ReviewCatalog {
         } else {
             match CatalogEntry::new(representative) {
                 Ok(mut fresh) => {
+                    self.view.fill_stats(&mut fresh);
                     fresh.capture_group = Some(group.clone());
                     fresh
                 }

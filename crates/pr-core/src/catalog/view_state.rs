@@ -5,7 +5,7 @@
 //! returns a photo to its place in that order and not to a visible index. Before the first view nothing here changes
 //! any behaviour.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::review_catalog::ReviewCatalog;
 use crate::catalog::types::CatalogEntry;
@@ -104,7 +104,17 @@ impl ViewState {
         }
     }
 
-    pub(super) fn rekey(&mut self, renames: &PathKeyMap) {
+    /// `old_paths`: the image paths the renamed entries had. A removed photo that held one of their new names loses its
+    /// slot, else the order would list that name twice.
+    pub(super) fn rekey(&mut self, renames: &PathKeyMap, old_paths: &[String]) {
+        let targets: HashSet<String> = old_paths
+            .iter()
+            .filter_map(|old| renames.get(old))
+            .map(|new| ignore_case_key(new))
+            .collect();
+        for order in self.base_order.iter_mut().chain(self.view_order.iter_mut()) {
+            order.retain(|path| renames.get(path).is_some() || !targets.contains(&ignore_case_key(path)));
+        }
         let orders = self.base_order.iter_mut().chain(self.view_order.iter_mut());
         for path in orders.flatten() {
             if let Some(new) = renames.get(path) {
@@ -201,6 +211,8 @@ impl ReviewCatalog {
     /// current photo stays when it is shown; else the next shown one in the unfiltered order, else the previous one.
     pub fn apply_view(&mut self, visible: &[String]) -> ViewOutcome {
         self.assert_owner_thread("ApplyView");
+        // An unread "dropped" notice is stale once the caller applies a new view.
+        self.view.dropped = false;
         if self.entries.is_empty() && self.view.hidden.is_empty() {
             return ViewOutcome::Applied { shown: 0, hidden: 0 };
         }

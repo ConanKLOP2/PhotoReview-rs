@@ -213,6 +213,57 @@ fn rename_reaches_hidden_photos_and_refuses_their_names() {
 }
 
 #[test]
+fn renaming_to_a_removed_photos_name_keeps_the_renamed_photos_place() {
+    let mut c = catalog(&["a.jpg", "b.jpg", "c.jpg"]);
+    c.apply_view(&ps(&["a.jpg", "b.jpg", "c.jpg"]));
+    c.remove(&p("a.jpg"));
+    assert!(c.rename_entry(&p("c.jpg"), &p("A.jpg")));
+    assert_eq!(c.base_paths(), ps(&["b.jpg", "A.jpg"]));
+    c.clear_view();
+    assert_eq!(shown(&c), ps(&["b.jpg", "A.jpg"]));
+    // A case-only rename keeps its slot.
+    assert!(c.rename_entry(&p("b.jpg"), &p("B.jpg")));
+    assert_eq!(c.base_paths(), ps(&["B.jpg", "A.jpg"]));
+}
+
+#[test]
+fn a_new_view_clears_an_unread_dropped_notice() {
+    let mut c = catalog(&["a.jpg", "b.jpg", "c.jpg"]);
+    c.apply_view(&ps(&["b.jpg"]));
+    c.remove(&p("b.jpg"));
+    c.apply_view(&ps(&["a.jpg"]));
+    assert!(!c.take_view_dropped());
+}
+
+#[test]
+fn a_reformed_capture_gets_back_the_size_and_time_of_its_representative() {
+    let mut c = ReviewCatalog::new();
+    let entries = ["a.jpg", "a.cr2", "b.jpg"]
+        .iter()
+        .map(|n| {
+            let mut entry = CatalogEntry::new(p(n)).unwrap();
+            entry.length = Some(7);
+            entry.last_write_utc = DateTimeUtc::from_ticks(5);
+            entry.width = Some(3);
+            entry.height = Some(2);
+            entry
+        })
+        .collect();
+    c.reset(entries, RawPairMode::PreferJpeg, None);
+    let group = c.find(&p("a.jpg")).unwrap().capture_group.clone().unwrap();
+    c.apply_view(&ps(&["a.jpg", "b.jpg"]));
+    c.remove(&p("a.jpg"));
+    assert!(c.restore_members(&ps(&["a.cr2"]), 0, Some(&group), true));
+    assert!(c.restore_members(&ps(&["a.jpg"]), 0, Some(&group), true));
+    let entry = c.find(&p("a.jpg")).unwrap();
+    assert_eq!(entry.path(), p("a.jpg"));
+    assert_eq!(
+        (entry.length, entry.last_write_utc, entry.width, entry.height),
+        (Some(7), DateTimeUtc::from_ticks(5), Some(3), Some(2))
+    );
+}
+
+#[test]
 fn reset_forgets_the_view() {
     let mut c = catalog(&["a.jpg", "b.jpg"]);
     c.apply_view(&ps(&["a.jpg"]));
@@ -299,7 +350,14 @@ fn random_operations_keep_every_file_listed_once_and_in_base_order() {
                 5 if !existing.is_empty() => {
                     let from = existing[rng.below(existing.len())].clone();
                     renamed += 1;
-                    let to = p(&format!("r{renamed}.jpg"));
+                    // Sometimes the name of a removed photo, which is then gone for good.
+                    let to = if !removed.is_empty() && rng.below(2) == 0 {
+                        let to = removed.swap_remove(rng.below(removed.len()));
+                        base.retain(|path| *path != to);
+                        to
+                    } else {
+                        p(&format!("r{renamed}.jpg"))
+                    };
                     let mut map = PathKeyMap::new();
                     map.insert(from.clone(), to.clone());
                     assert!(c.rename_entries(&map));
