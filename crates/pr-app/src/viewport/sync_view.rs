@@ -35,12 +35,16 @@ impl SyncCell {
         if !(positive(content.width) && positive(content.height) && content.x.is_finite() && content.y.is_finite()) {
             return None;
         }
+        // Two negative sides would give a positive size, so the bitmap is checked too.
+        if !(positive(self.bitmap.width) && positive(self.bitmap.height)) {
+            return None;
+        }
         let scale = (content.width / self.bitmap.width).min(content.height / self.bitmap.height);
         let size = SizeD {
             width: self.bitmap.width * scale,
             height: self.bitmap.height * scale,
         };
-        // Also rejects a missing or non-finite bitmap: it makes one of the sides non-positive or non-finite.
+        // Extreme aspect ratios can still underflow a side to zero.
         (positive(size.width) && positive(size.height)).then_some(size)
     }
 
@@ -128,13 +132,17 @@ impl SyncView {
 
     /// Sets the shared zoom through `cell`, keeping the image point under `anchor` where it is (the cell centre when
     /// `anchor` is `None` or not finite), as far as the pan clamp allows. The zoom is limited to the range of `cell`
-    /// without ever moving against the request. Returns whether the view changed.
+    /// without ever moving against the request. A zoom that stays the same changes nothing. Returns whether the view changed.
     pub fn zoom_to(&mut self, cell: &SyncCell, zoom: f64, anchor: Option<PointD>) -> bool {
         if zoom.is_nan() || zoom <= 0.0 || cell.fit_size().is_none() {
             return false;
         }
         let (low, high) = cell.zoom_range();
         let zoom = zoom.clamp(low.min(self.zoom), high.max(self.zoom));
+        if zoom == self.zoom {
+            // Nothing to anchor: recomputing would only write this cell's own clamp into the shared centre.
+            return false;
+        }
         let before = *self;
         if zoom <= 1.0 {
             // Nothing overflows any cell, so a later zoom starts from the middle again.
@@ -181,7 +189,7 @@ impl SyncView {
     }
 
     /// Drags the photos by `delta` DIP (the image follows the pointer). Only the axes on which `cell` overflows move, and
-    /// they stop at its edges. Returns whether the view changed.
+    /// they stop at its edges; an axis already at the edge in the drag direction keeps the shared centre. Returns whether the view changed.
     pub fn pan(&mut self, cell: &SyncCell, delta: PointD) -> bool {
         let Some(fit) = cell.fit_size() else {
             return false;
@@ -194,7 +202,10 @@ impl SyncView {
                 return current;
             }
             // Start from what this cell shows, so a centre clamped for it has no dead zone.
-            clamp_centre(clamp_centre(current, length, room) - delta / length, length, room)
+            let shown = clamp_centre(current, length, room);
+            let next = clamp_centre(shown - delta / length, length, room);
+            // A cell that does not move must not pull the others to its own clamp.
+            if next == shown { current } else { next }
         };
         let before = *self;
         self.centre = PointD {

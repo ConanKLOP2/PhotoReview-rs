@@ -190,6 +190,19 @@ fn zoom_never_moves_against_the_request_when_another_cell_set_it() {
 }
 
 #[test]
+fn a_zoom_that_leaves_the_zoom_unchanged_keeps_the_shared_centre() {
+    let large = landscape();
+    let small = cell_at(420.0, 75.0, 100.0);
+    let mut view = zoomed(&large, 5.0);
+    assert!(view.pan(&large, point(1e12, 0.0)));
+    let before = view;
+    // Past the small photo's own limit: the zoom stays 5x, so the clamp of that cell must not leak to the others.
+    assert!(!view.zoom_by(&small, 1.25, Some(point(430.0, 30.0))));
+    assert!(!view.zoom_to(&small, 5.0, None));
+    assert_eq!(view, before);
+}
+
+#[test]
 fn zoom_to_ignores_a_zoom_that_is_not_a_positive_number() {
     let cell = landscape();
     let mut view = zoomed(&cell, 4.0);
@@ -269,11 +282,30 @@ fn pan_leaves_an_axis_the_acting_cell_cannot_scroll() {
     let mut view = zoomed(&tall, 3.0);
     view.pan(&tall, point(0.0, 100.0));
     let centre = view.centre();
-    // At 3x the wide photo is 225 DIP high in a 300 DIP cell: a vertical drag there must not move the others.
+    // At 3x the wide photo is exactly 300 DIP high in a 300 DIP cell: a vertical drag there must not move the others.
     assert!(view.pan(&flat, point(10.0, 40.0)));
     assert_eq!(view.centre().y, centre.y);
     assert!(view.centre().x < centre.x);
     assert!(!view.pan(&flat, point(0.0, 40.0)));
+}
+
+#[test]
+fn pan_never_jumps_other_cells_from_an_axis_already_at_the_acting_cells_edge() {
+    let (flat, tall) = (landscape(), portrait());
+    let mut view = zoomed(&flat, 2.0);
+    assert!(view.pan(&flat, point(1e12, 0.0)));
+    close(view.centre().x, 0.25);
+    // The tall photo scrolls less far: it already shows its own left edge, so dragging further right moves nothing.
+    let before = view;
+    assert!(!view.pan(&tall, point(5.0, 0.0)));
+    assert_eq!(view, before);
+    // The other axis of the same drag still moves, without touching the stuck one.
+    assert!(view.pan(&tall, point(5.0, 10.0)));
+    assert_eq!(view.centre().x, before.centre().x);
+    assert!(view.centre().y < before.centre().y);
+    // Dragging the other way moves the tall photo, so the shared centre follows what it shows.
+    assert!(view.pan(&tall, point(-5.0, 0.0)));
+    close(view.centre().x, 400.0 / 900.0 + 5.0 / 450.0);
 }
 
 #[test]
@@ -305,6 +337,8 @@ fn empty_cells_give_an_empty_rectangle_and_change_nothing() {
     nan_origin.content.x = f64::NAN;
     let mut infinite_bitmap = good;
     infinite_bitmap.bitmap = size(f64::INFINITY, 10.0);
+    let mut negative_bitmap = good;
+    negative_bitmap.bitmap = size(-4000.0, -3000.0);
     let mut sliver = good;
     sliver.bitmap = size(f64::MAX, f64::MIN_POSITIVE);
 
@@ -315,6 +349,7 @@ fn empty_cells_give_an_empty_rectangle_and_change_nothing() {
         negative_room,
         nan_origin,
         infinite_bitmap,
+        negative_bitmap,
         sliver,
     ];
     for cell in cells {
