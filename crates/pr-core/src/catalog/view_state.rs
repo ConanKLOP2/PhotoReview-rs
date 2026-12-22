@@ -1,0 +1,331 @@
+//! Rust-only (no C# counterpart, docs/LIGHTROOM-PLAN.md L2): a filtered or sorted view inside [`ReviewCatalog`].
+//!
+//! `ReviewCatalog::entries` stays the visible list; filtered-out entries live in `hidden`. From the first `apply_view`
+//! until `reset` or `replace_order`, `base_order` remembers the unfiltered order, removed photos included, so an undo
+//! returns a photo to its place in that order and not to a visible index. Before the first view nothing here changes
+//! any behaviour.
+
+use std::collections::HashMap;
+
+use super::review_catalog::ReviewCatalog;
+use crate::catalog::types::CatalogEntry;
+use crate::file_actions::rename::PathKeyMap;
+use crate::text::{eq_ignore_case, ignore_case_key};
+
+/// Removed entries whose size and time are kept for a later restore; the map is cleared when it is full.
+const MAX_REMEMBERED_REMOVED: usize = 256;
+
+/// What [`ReviewCatalog::apply_view`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewOutcome {
+    Applied {
+        shown: usize,
+        hidden: usize,
+    },
+    /// Nothing would be visible: the view was not applied (an earlier one is cleared) and every photo is shown.
+    Dropped,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct ViewState {
+    /// Every image path (capture-group members adjacent) in unfiltered order; `None` before the first view.
+    pub(super) base_order: Option<Vec<String>>,
+    /// The order of the visible list as applied; `Some` while a view is active.
+    pub(super) view_order: Option<Vec<String>>,
+    /// Filtered-out entries; non-empty only while a view is active.
+    pub(super) hidden: Vec<CatalogEntry>,
+    /// Removed entries by `ignore_case_key(path)`.
+    removed: HashMap<String, CatalogEntry>,
+    /// The view was dropped because a removal emptied the visible list; read once.
+    dropped: bool,
+}
+
+/// The entry path, then the other image members of its capture group.
+fn entry_paths(entry: &CatalogEntry) -> impl Iterator<Item = &str> {
+    std::iter::once(entry.path()).chain(
+        entry
+            .capture_group
+            .iter()
+            .flat_map(|group| group.image_paths())
+            .map(String::as_str)
+            .filter(|member| !eq_ignore_case(member, entry.path())),
+    )
+}
+
+fn expanded(entries: &[CatalogEntry]) -> Vec<String> {
+    entries.iter().flat_map(entry_paths).map(str::to_owned).collect()
+}
+
+/// `ignore_case_key(path)` -> first position in `order`.
+fn ranks(order: &[String]) -> HashMap<String, usize> {
+    let mut map = HashMap::with_capacity(order.len());
+    for (rank, path) in order.iter().enumerate() {
+        map.entry(ignore_case_key(path)).or_insert(rank);
+    }
+    map
+}
+
+fn rank_of(map: &HashMap<String, usize>, entry: &CatalogEntry) -> Option<usize> {
+    entry_paths(entry).find_map(|path| map.get(&ignore_case_key(path)).copied())
+}
+
+/// Position of the first entry ranked after `rank`, else the end.
+fn position_after(entries: &[CatalogEntry], map: &HashMap<String, usize>, rank: usize) -> usize {
+    entries
+        .iter()
+        .position(|entry| rank_of(map, entry).is_some_and(|other| other > rank))
+        .unwrap_or(entries.len())
+}
+
+impl ViewState {
+    pub(super) fn hidden_position(&self, path: &str) -> Option<usize> {
+        self.hidden
+            .iter()
+            .position(|entry| entry_paths(entry).any(|p| eq_ignore_case(p, path)))
+    }
+
+    pub(super) fn record_removed(&mut self, entry: &CatalogEntry) {
+        if self.removed.len() >= MAX_REMEMBERED_REMOVED {
+            self.removed.clear();
+        }
+        self.removed.insert(ignore_case_key(entry.path()), entry.clone());
+    }
+
+    /// A restored entry gets back the size, time and dimensions it had when it was removed. Only with a base order.
+    pub(super) fn fill_stats(&self, entry: &mut CatalogEntry) {
+        if self.base_order.is_none() {
+            return;
+        }
+        if let Some(old) = self.removed.get(&ignore_case_key(entry.path())) {
+            entry.length = old.length;
+            entry.last_write_utc = old.last_write_utc;
+            entry.width = old.width;
+            entry.height = old.height;
+        }
+    }
+
+    pub(super) fn rekey(&mut self, renames: &PathKeyMap) {
+        let orders = self.base_order.iter_mut().chain(self.view_order.iter_mut());
+        for path in orders.flatten() {
+            if let Some(new) = renames.get(path) {
+                path.clone_from(new);
+            }
+        }
+        for (from, to) in renames.iter() {
+            if let Some(entry) = self.removed.remove(&ignore_case_key(from)) {
+                if let Ok(entry) = entry.with_path(to.clone()) {
+                    self.removed.insert(ignore_case_key(to), entry);
+                }
+            }
+        }
+    }
+}
+
+impl ReviewCatalog {
+    pub fn view_active(&self) -> bool {
+        self.view.view_order.is_some()
+    }
+
+    /// True once a view was applied since the last `reset`/`replace_order`: restores then follow the base order.
+    pub fn tracks_base_order(&self) -> bool {
+        self.view.base_order.is_some()
+    }
+
+    pub fn hidden_count(&self) -> usize {
+        self.view.hidden.len()
+    }
+
+    pub fn hidden_entries(&self) -> &[CatalogEntry] {
+        &self.view.hidden
+    }
+
+    /// True once after a removal emptied the visible list and so dropped the view (the caller tells the user).
+    pub fn take_view_dropped(&mut self) -> bool {
+        std::mem::take(&mut self.view.dropped)
+    }
+
+    /// Visible and hidden entries in unfiltered order (the planner's input).
+    pub fn base_entries(&self) -> Vec<CatalogEntry> {
+        let mut all: Vec<CatalogEntry> = self.entries.iter().chain(&self.view.hidden).cloned().collect();
+        if let Some(base) = &self.view.base_order {
+            let map = ranks(base);
+            // Stable: entries unknown to the base order keep their place at the end.
+            all.sort_by_key(|entry| rank_of(&map, entry).unwrap_or(usize::MAX));
+        }
+        all
+    }
+
+    /// The remembered base order, removed photos included; empty before the first view.
+    pub fn base_paths(&self) -> &[String] {
+        self.view.base_order.as_deref().unwrap_or_default()
+    }
+
+    pub fn in_base_order(&self, path: &str) -> bool {
+        self.base_paths().iter().any(|p| eq_ignore_case(p, path))
+    }
+
+    /// The path of the listed entry before `path` in the unfiltered order (hidden ones count).
+    pub fn previous_path_in_order(&self, path: &str) -> Option<String> {
+        if self.view.base_order.is_none() {
+            let index = usize::try_from(self.index_of(path)).ok()?;
+            return Some(self.entries.get(index.checked_sub(1)?)?.path().to_owned());
+        }
+        let all = self.base_entries();
+        let index = all
+            .iter()
+            .position(|entry| entry_paths(entry).any(|p| eq_ignore_case(p, path)))?;
+        Some(all.get(index.checked_sub(1)?)?.path().to_owned())
+    }
+
+    /// Gives photos the base order does not know (removed before the first view) a place: next to a known one of
+    /// `paths`, else after `after`, else (`None`) at the front. No-op without a base order.
+    pub fn remember_base_position(&mut self, paths: &[String], after: Option<&str>) {
+        self.assert_owner_thread("RememberBasePosition");
+        let Some(base) = self.view.base_order.as_mut() else {
+            return;
+        };
+        let find = |base: &[String], path: &str| base.iter().position(|p| eq_ignore_case(p, path));
+        let mut at = match paths.iter().find_map(|path| find(base, path)) {
+            Some(known) => known + 1,
+            None => after.map_or(0, |after| find(base, after).map_or(base.len(), |i| i + 1)),
+        };
+        for path in paths {
+            if find(base, path).is_none() {
+                base.insert(at, path.clone());
+                at += 1;
+            }
+        }
+    }
+
+    /// Shows the listed photos in that order and hides all the others. Unknown paths and repeats are ignored. The
+    /// current photo stays when it is shown; else the next shown one in the unfiltered order, else the previous one.
+    pub fn apply_view(&mut self, visible: &[String]) -> ViewOutcome {
+        self.assert_owner_thread("ApplyView");
+        if self.entries.is_empty() && self.view.hidden.is_empty() {
+            return ViewOutcome::Applied { shown: 0, hidden: 0 };
+        }
+        let all = self.base_entries();
+        let mut by_path: HashMap<String, usize> = HashMap::new();
+        for (i, entry) in all.iter().enumerate() {
+            for path in entry_paths(entry) {
+                by_path.entry(ignore_case_key(path)).or_insert(i);
+            }
+        }
+        let mut taken = vec![false; all.len()];
+        let mut picked: Vec<usize> = Vec::new();
+        for path in visible {
+            if let Some(&i) = by_path.get(&ignore_case_key(path))
+                && !std::mem::replace(&mut taken[i], true)
+            {
+                picked.push(i);
+            }
+        }
+        if picked.is_empty() {
+            self.clear_view();
+            return ViewOutcome::Dropped;
+        }
+
+        let current = self
+            .current()
+            .and_then(|entry| by_path.get(&ignore_case_key(entry.path())).copied())
+            .unwrap_or(0);
+        let target = (current..all.len())
+            .chain((0..current).rev())
+            .find(|&i| taken[i])
+            .and_then(|i| picked.iter().position(|&p| p == i))
+            .unwrap_or(0);
+
+        if self.view.base_order.is_none() {
+            self.view.base_order = Some(expanded(&all));
+        }
+        self.view.hidden = all
+            .iter()
+            .zip(&taken)
+            .filter(|(_, taken)| !**taken)
+            .map(|(entry, _)| entry.clone())
+            .collect();
+        self.entries = picked.iter().map(|&i| all[i].clone()).collect();
+        self.view.view_order = Some(expanded(&self.entries));
+        self.current_index = target as i32;
+        self.invalidate_index();
+        ViewOutcome::Applied {
+            shown: self.entries.len(),
+            hidden: self.view.hidden.len(),
+        }
+    }
+
+    /// Shows every photo again in the unfiltered order; the current photo stays. False when no view is active.
+    pub fn clear_view(&mut self) -> bool {
+        self.assert_owner_thread("ClearView");
+        if !self.view_active() {
+            return false;
+        }
+        let current = self.current().map(|entry| entry.path().to_owned());
+        self.entries = self.base_entries();
+        self.view.hidden.clear();
+        self.view.view_order = None;
+        self.invalidate_index();
+        let index = current.map_or(-1, |path| self.index_of(&path));
+        self.current_index = if index >= 0 {
+            index
+        } else if self.entries.is_empty() {
+            -1
+        } else {
+            0
+        };
+        true
+    }
+
+    /// A removal emptied the visible list while photos are hidden: show everything, standing at the photo that
+    /// followed `gone` in the unfiltered order (else the last one).
+    pub(super) fn drop_emptied_view(&mut self, gone: Option<&CatalogEntry>) {
+        if !self.entries.is_empty() || self.view.hidden.is_empty() {
+            return;
+        }
+        let map = ranks(self.base_paths());
+        let rank = gone.and_then(|entry| rank_of(&map, entry));
+        self.clear_view();
+        self.view.dropped = true;
+        let next = rank.map_or(0, |rank| position_after(&self.entries, &map, rank));
+        self.current_index = next.min(self.entries.len().saturating_sub(1)) as i32;
+    }
+
+    /// Where a restored entry goes: `fallback` (clamped) without a base order; else by the applied view order, else
+    /// by the base order. An entry neither knows goes to `fallback` and joins the base order there.
+    pub(super) fn restore_position(&mut self, entry: &CatalogEntry, fallback: i32) -> usize {
+        let clamped = fallback.clamp(0, self.entries.len() as i32) as usize;
+        let Some(base) = &self.view.base_order else {
+            return clamped;
+        };
+        if let Some(order) = &self.view.view_order {
+            let map = ranks(order);
+            if let Some(rank) = rank_of(&map, entry) {
+                return position_after(&self.entries, &map, rank);
+            }
+        }
+        let map = ranks(base);
+        if let Some(rank) = rank_of(&map, entry) {
+            return position_after(&self.entries, &map, rank);
+        }
+        let after = clamped
+            .checked_sub(1)
+            .and_then(|i| self.entries.get(i))
+            .map(|previous| previous.path().to_owned());
+        let paths: Vec<String> = entry_paths(entry).map(str::to_owned).collect();
+        self.remember_base_position(&paths, after.as_deref());
+        clamped
+    }
+
+    /// Inserts one entry at its restore position and keeps the current photo current.
+    pub(super) fn insert_restored(&mut self, mut entry: CatalogEntry, fallback: i32) {
+        self.view.fill_stats(&mut entry);
+        let at = self.restore_position(&entry, fallback);
+        self.entries.insert(at, entry);
+        let at = at as i32;
+        if self.current_index < 0 {
+            self.current_index = at;
+        } else if at <= self.current_index {
+            self.current_index += 1;
+        }
+    }
+}

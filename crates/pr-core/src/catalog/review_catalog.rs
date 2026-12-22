@@ -10,6 +10,7 @@ use crate::catalog::capture_groups;
 use crate::catalog::types::{
     CaptureGroup, CatalogEntry, RAW_EXTENSIONS, SUPPORTED_EXTENSIONS, WEBP_HEIC_EXTENSIONS, extension_in, get_extension,
 };
+use crate::catalog::view_state::ViewState;
 use crate::model::RawPairMode;
 use crate::text::{eq_ignore_case, ignore_case_key};
 use crate::time::DateTimeUtc;
@@ -38,7 +39,9 @@ pub struct ReviewCatalog {
     index_rebuild_count: Cell<u32>,
     paths_cache: RefCell<Option<Arc<[String]>>>,
     structural_version: i32,
-    current_index: i32,
+    pub(super) current_index: i32,
+    /// Rust-only filtered/sorted view (`catalog::view_state`).
+    pub(super) view: ViewState,
 }
 
 impl Default for ReviewCatalog {
@@ -63,6 +66,7 @@ impl ReviewCatalog {
             paths_cache: RefCell::new(None),
             structural_version: 0,
             current_index: -1,
+            view: ViewState::default(),
         }
     }
 
@@ -192,6 +196,7 @@ impl ReviewCatalog {
         let fresh: Vec<CatalogEntry> = entries.into_iter().filter(|e| !e.path().trim().is_empty()).collect();
         self.entries = capture_groups::group_entries(&fresh, raw_pair_mode, sidecar_paths);
         self.raw_pair_mode = raw_pair_mode;
+        self.view = ViewState::default();
         self.current_index = if self.entries.is_empty() { -1 } else { 0 };
         self.invalidate_index();
     }
@@ -215,6 +220,11 @@ impl ReviewCatalog {
     ) -> bool {
         self.assert_owner_thread("UpdateMetadata");
         let Ok(index) = usize::try_from(self.index_of(path)) else {
+            // A photo the view hides still gets its stat.
+            if let Some(entry) = self.view.hidden.iter_mut().find(|e| eq_ignore_case(e.path(), path)) {
+                *entry = entry.with_metadata(length, last_write_utc, width, height);
+                return true;
+            }
             return false;
         };
         if !eq_ignore_case(self.entries[index].path(), path) {
@@ -244,8 +254,14 @@ impl ReviewCatalog {
         self.assert_owner_thread("Remove");
         let removed = self.index_of(path);
         let Ok(removed_at) = usize::try_from(removed) else {
+            if let Some(at) = self.view.hidden_position(path) {
+                let gone = self.view.hidden.remove(at);
+                self.view.record_removed(&gone);
+            }
             return self.current_index;
         };
+        let gone = self.entries[removed_at].clone();
+        self.view.record_removed(&gone);
 
         let stored = if !self.index_has_duplicate_keys.get()
             && self.removed_positions.borrow().len() < MAX_REMOVED_BEFORE_REBUILD
@@ -270,7 +286,8 @@ impl ReviewCatalog {
 
         if self.entries.is_empty() {
             self.current_index = -1;
-            return -1;
+            self.drop_emptied_view(Some(&gone));
+            return self.current_index;
         }
 
         let current = self.current_index;
@@ -286,27 +303,45 @@ impl ReviewCatalog {
         next
     }
 
-    /// `Restore(path, index)`: false for a blank path or an already listed one; else insert at `clamp(index, 0, count)`.
+    /// `Restore(path, index)`: false for a blank path or an already listed one (hidden included); else insert at
+    /// `clamp(index, 0, count)`, or at the base-order place once a view was applied.
     pub fn restore(&mut self, path: &str, index: i32) -> bool {
         self.assert_owner_thread("Restore");
         if path.trim().is_empty() {
             return false;
         }
-        if self.index_of(path) >= 0 {
+        if self.is_listed(path) {
             return false;
         }
         let Ok(entry) = CatalogEntry::new(path) else {
             return false;
         };
-        let clamped = index.clamp(0, self.entries.len() as i32);
-        self.entries.insert(clamped as usize, entry);
+        self.insert_restored(entry, index);
         self.invalidate_index();
-        if self.current_index == -1 {
-            self.current_index = clamped;
-        } else if clamped <= self.current_index {
-            self.current_index += 1;
-        }
         true
+    }
+
+    /// Visible or hidden.
+    fn is_listed(&self, path: &str) -> bool {
+        self.index_of(path) >= 0 || self.view.hidden_position(path).is_some()
+    }
+
+    /// A capture that is being put back together must see its members: show the hidden ones.
+    fn unhide_members(&mut self, group: &CaptureGroup) {
+        for member in group.image_paths() {
+            if let Some(at) = self.view.hidden_position(member) {
+                let entry = self.view.hidden.remove(at);
+                let end = self.entries.len() as i32;
+                let at = self.restore_position(&entry, end);
+                self.entries.insert(at, entry);
+                if self.current_index < 0 {
+                    self.current_index = at as i32;
+                } else if at as i32 <= self.current_index {
+                    self.current_index += 1;
+                }
+                self.invalidate_index();
+            }
+        }
     }
 
     /// `RestoreMembers(paths, index, group, rawEnabled)` (undo of a recycle/move of a plain photo or a whole capture).
@@ -330,6 +365,9 @@ impl ReviewCatalog {
                 all.push(path.clone());
             }
         }
+        if let Some(group) = group {
+            self.unhide_members(group);
+        }
         let reformed = self.try_reform_group(&all, group);
         if reformed {
             if let Some(group) = group {
@@ -339,7 +377,7 @@ impl ReviewCatalog {
         let unique: Vec<String> = all
             .iter()
             .filter(|path| Self::is_restorable_image(path, raw_enabled))
-            .filter(|path| self.index_of(path) < 0)
+            .filter(|path| !self.is_listed(path))
             .cloned()
             .collect();
         if unique.is_empty() {
@@ -408,6 +446,13 @@ impl ReviewCatalog {
             }
         }
 
+        if self.tracks_base_order() {
+            for entry in restored {
+                self.insert_restored(entry, index);
+            }
+            self.invalidate_index();
+            return true;
+        }
         let insert_at = index.clamp(0, self.entries.len() as i32);
         let restored_count = restored.len() as i32;
         let tail = self.entries.split_off(insert_at as usize);
@@ -501,6 +546,9 @@ impl ReviewCatalog {
     /// permutation of the entry paths (after collapsing a member order in a pairing mode).
     pub fn replace_order(&mut self, new_order: &[String]) -> bool {
         self.assert_owner_thread("ReplaceOrder");
+        if self.view_active() {
+            return false;
+        }
         let collapsed = if self.raw_pair_mode != RawPairMode::Separate {
             self.try_collapse_member_order(new_order)
         } else {
@@ -535,6 +583,8 @@ impl ReviewCatalog {
             }
         }
         self.entries = reordered;
+        // The old unfiltered order is gone.
+        self.view.base_order = None;
         self.invalidate_index();
 
         let fallback = if self.entries.is_empty() { -1 } else { 0 };
@@ -610,48 +660,26 @@ impl ReviewCatalog {
         let mut removed: Vec<String> = Vec::new();
         let mut kept: Vec<CatalogEntry> = Vec::with_capacity(self.entries.len());
         let old_current = self.current_index;
+        let gone = self.current().cloned();
         let mut next_current: i32 = -1;
         for (i, original) in self.entries.iter().enumerate() {
-            let mut entry = original.clone();
-            let mut entry_doomed = is_doomed(entry.path());
-            if let Some(group) = &original.capture_group {
-                let members = group.image_paths();
-                let bad: Vec<&String> = members.iter().filter(|p| is_doomed(p)).collect();
-                if bad.len() == members.len() {
-                    removed.push(entry.path().to_owned());
-                    removed.extend(
-                        bad.iter()
-                            .filter(|p| !eq_ignore_case(p, entry.path()))
-                            .map(|p| (*p).clone()),
-                    );
-                    continue;
-                }
-                if !bad.is_empty() {
-                    // Degrade in place: the readable partner stays reachable as a standalone entry.
-                    let survivor = members.iter().find(|p| !is_doomed(p));
-                    removed.extend(bad.iter().map(|p| (*p).clone()));
-                    if let Some(survivor) = survivor {
-                        if eq_ignore_case(entry.path(), survivor) {
-                            entry.capture_group = None;
-                        } else if let Ok(fresh) = CatalogEntry::new(survivor.as_str()) {
-                            entry = fresh;
-                        } else {
-                            entry.capture_group = None;
-                        }
-                    }
-                    entry_doomed = false;
-                }
-            }
-
-            if entry_doomed {
-                removed.push(entry.path().to_owned());
+            let Some(entry) = prune_entry(original, &is_doomed, &mut removed) else {
+                self.view.record_removed(original);
                 continue;
-            }
+            };
             if next_current < 0 && old_current >= 0 && i as i32 >= old_current {
                 next_current = kept.len() as i32;
             }
             kept.push(entry);
         }
+        let mut kept_hidden: Vec<CatalogEntry> = Vec::with_capacity(self.view.hidden.len());
+        for original in std::mem::take(&mut self.view.hidden) {
+            match prune_entry(&original, &is_doomed, &mut removed) {
+                Some(entry) => kept_hidden.push(entry),
+                None => self.view.record_removed(&original),
+            }
+        }
+        self.view.hidden = kept_hidden;
 
         if removed.is_empty() {
             return Vec::new();
@@ -667,6 +695,7 @@ impl ReviewCatalog {
         } else {
             self.entries.len() as i32 - 1
         };
+        self.drop_emptied_view(gone.as_ref());
         removed
     }
 
@@ -680,6 +709,49 @@ impl ReviewCatalog {
     pub fn index_rebuild_count_for_tests(&self) -> u32 {
         self.index_rebuild_count.get()
     }
+}
+
+/// The entry that stays after `RemovePaths`, or `None` when it goes; the removed paths are appended to `removed`.
+fn prune_entry(
+    original: &CatalogEntry,
+    is_doomed: &impl Fn(&str) -> bool,
+    removed: &mut Vec<String>,
+) -> Option<CatalogEntry> {
+    let mut entry = original.clone();
+    let mut entry_doomed = is_doomed(entry.path());
+    if let Some(group) = &original.capture_group {
+        let members = group.image_paths();
+        let bad: Vec<&String> = members.iter().filter(|p| is_doomed(p)).collect();
+        if bad.len() == members.len() {
+            removed.push(entry.path().to_owned());
+            removed.extend(
+                bad.iter()
+                    .filter(|p| !eq_ignore_case(p, entry.path()))
+                    .map(|p| (*p).clone()),
+            );
+            return None;
+        }
+        if !bad.is_empty() {
+            // Degrade in place: the readable partner stays reachable as a standalone entry.
+            let survivor = members.iter().find(|p| !is_doomed(p));
+            removed.extend(bad.iter().map(|p| (*p).clone()));
+            if let Some(survivor) = survivor {
+                if eq_ignore_case(entry.path(), survivor) {
+                    entry.capture_group = None;
+                } else if let Ok(fresh) = CatalogEntry::new(survivor.as_str()) {
+                    entry = fresh;
+                } else {
+                    entry.capture_group = None;
+                }
+            }
+            entry_doomed = false;
+        }
+    }
+    if entry_doomed {
+        removed.push(entry.path().to_owned());
+        return None;
+    }
+    Some(entry)
 }
 
 /// `Dictionary.TryAdd` with the OrdinalIgnoreCase key: returns true when the key ALREADY existed (nothing added).

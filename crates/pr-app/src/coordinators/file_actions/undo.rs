@@ -461,6 +461,9 @@ impl FileActionController {
             }) if cx.catalog.index_of(previous) >= 0 => cx.catalog.index_of(previous) + 1,
             _ => self.sorted_insert_index(cx, source),
         };
+        if cx.catalog.tracks_base_order() {
+            self.remember_base_place(cx, source, restored_paths, position.as_ref());
+        }
         match restored_paths.filter(|p| !p.is_empty()) {
             Some(paths) => {
                 let raw = (self.deps.get_settings)().raw_support_enabled;
@@ -471,6 +474,36 @@ impl FileActionController {
                 cx.catalog.restore(source, index);
             }
         }
+    }
+
+    /// Rust-only (a view was applied, docs/LIGHTROOM-PLAN.md L2): the catalog puts a restored photo at its place in the
+    /// unfiltered order. A photo removed before the view has none yet: after the remembered predecessor (the front
+    /// when it was first), else by natural name.
+    fn remember_base_place(
+        &self,
+        cx: &mut FileActionCx<'_>,
+        source: &str,
+        restored_paths: Option<&[String]>,
+        position: Option<&MovePosition>,
+    ) {
+        let after = match position.map(|p| p.previous_path.as_deref()) {
+            Some(None) => None,
+            Some(Some(previous)) if cx.catalog.in_base_order(previous) => Some(previous.to_owned()),
+            _ => {
+                let wanted = get_file_name(source);
+                cx.catalog
+                    .base_paths()
+                    .iter()
+                    .take_while(|p| {
+                        self.deps.natural_comparer.compare(Some(get_file_name(p)), Some(wanted)) == Ordering::Less
+                    })
+                    .last()
+                    .cloned()
+            }
+        };
+        let own = [source.to_owned()];
+        let paths = restored_paths.filter(|p| !p.is_empty()).unwrap_or(&own);
+        cx.catalog.remember_base_position(paths, after.as_deref());
     }
 
     /// C# `PeekMovePosition`.

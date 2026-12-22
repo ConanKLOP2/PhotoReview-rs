@@ -515,3 +515,20 @@ fn remove_missing_waits_for_pending_next_then_presents_it() {
     assert!(f.presenter.is_idle(), "the pending stat was consumed");
     assert_eq!(presented_paths(&f), vec![next]);
 }
+
+// Rust-only (docs/LIGHTROOM-PLAN.md L2): with a view the survivor of a capture is current wherever it lands.
+#[test]
+fn remove_or_degrade_under_a_view_makes_the_survivor_current() {
+    let mut catalog = ReviewCatalog::new();
+    let entries = ["C:\\p\\a.jpg", "C:\\p\\a.cr2", "C:\\p\\b.jpg", "C:\\p\\c.jpg"]
+        .iter()
+        .map(|path| CatalogEntry::new(*path).expect("path"))
+        .collect();
+    catalog.reset(entries, RawPairMode::PreferJpeg, None);
+    catalog.apply_view(&["C:\\p\\c.jpg".to_owned(), "C:\\p\\a.jpg".to_owned()]);
+
+    let next = remove_or_degrade(&mut catalog, "C:\\p\\a.jpg");
+
+    assert_eq!(next, catalog.current_index());
+    assert_eq!(catalog.current().map(CatalogEntry::path), Some("C:\\p\\a.cr2"));
+}

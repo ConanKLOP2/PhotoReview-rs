@@ -51,6 +51,11 @@ pub fn remove_or_degrade(catalog: &mut ReviewCatalog, path: &str) -> i32 {
     // Remove BEFORE restore (restoring first would collide with the existing group entry), restore BEFORE set_current.
     catalog.remove(path);
     catalog.restore(&survivor, index);
+    // With a view (Rust-only) the survivor may not land on `index`.
+    let index = match catalog.index_of(&survivor) {
+        at if at >= 0 => at,
+        _ => index,
+    };
     catalog.set_current(index);
     index
 }
