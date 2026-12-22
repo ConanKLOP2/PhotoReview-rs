@@ -11,6 +11,7 @@ pub mod file_actions;
 pub mod identity;
 pub mod instance;
 pub mod io;
+pub mod library;
 pub mod metadata;
 pub mod model;
 pub mod session;
