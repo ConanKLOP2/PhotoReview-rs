@@ -10,6 +10,7 @@ use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::viewmodels::compare::CompareViewModel;
 use pr_app::viewmodels::format::context::{DateText, FormatContext};
 use pr_app::viewport::render_geometry::{ImageInterpolation, dark_canvas};
+use pr_app::viewport::sync_view::{SyncCell, SyncView};
 use pr_core::time::DateTimeUtc;
 use pr_imaging::decode_types::{DecodedImage, DecodedImageOptions, PlatformImage};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
@@ -693,4 +694,53 @@ fn reserve_below_is_the_margin_without_a_panel_40_for_one_row_and_the_panel_heig
     let below = PointD { x: 50.0, y: 180.0 };
     assert_eq!(layout::hit_test_above(client, below, 40.0), Some(CompareSide::Left));
     assert_eq!(layout::hit_test_above(client, below, 72.0), None);
+}
+
+/// Rust-only (C3): at Fit the synced draw puts both images exactly where the C# layout does; zoomed, they grow.
+#[test]
+fn draw_synced_at_fit_is_unchanged_and_zoom_grows_the_image_inside_the_cell() {
+    let image = pixels();
+    let frame = CompareFrame {
+        left: Some(&image),
+        right: Some(&image),
+        left_selected: true,
+        right_selected: false,
+    };
+    let calls = |view: SyncView| {
+        let mut context = RecordingContext::default();
+        compare::draw_synced(
+            &FakeCache::default(),
+            &mut context,
+            client(),
+            &frame,
+            ImageInterpolation::Linear,
+            layout::PANEL_BOTTOM_MARGIN,
+            view,
+        )
+        .unwrap();
+        context.image_rects
+    };
+    let expected = [CompareSide::Left, CompareSide::Right]
+        .map(|side| layout::image(client(), side, image.width(), image.height()));
+    assert_eq!(calls(SyncView::fit()), expected);
+
+    let mut zoomed = SyncView::fit();
+    let cell = SyncCell {
+        content: layout::content(client(), CompareSide::Left),
+        bitmap: SizeD {
+            width: f64::from(image.width()),
+            height: f64::from(image.height()),
+        },
+        source: SizeD {
+            width: 0.0,
+            height: 0.0,
+        },
+        dpi_scale: 1.0,
+    };
+    assert!(zoomed.zoom_to(&cell, 2.0, None));
+    let rects = calls(zoomed);
+    assert_eq!(rects.len(), 2);
+    for (rect, fitted) in rects.iter().zip(expected) {
+        assert_eq!((rect.width, rect.height), (fitted.width * 2.0, fitted.height * 2.0));
+    }
 }
