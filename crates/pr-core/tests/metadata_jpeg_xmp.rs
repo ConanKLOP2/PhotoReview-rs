@@ -449,7 +449,7 @@ fn put32(bytes: &mut [u8], at: usize, value: u32, little: bool) {
 }
 
 fn get32(bytes: &[u8], at: usize, little: bool) -> u32 {
-    let value = bytes[at..at + 4].try_into().unwrap();
+    let value: [u8; 4] = bytes[at..at + 4].try_into().unwrap();
     if little {
         u32::from_le_bytes(value)
     } else {
