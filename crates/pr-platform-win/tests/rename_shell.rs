@@ -318,6 +318,10 @@ struct Actions {
     log: RefCell<Vec<String>>,
 }
 impl ContextMenuActions for Actions {
+    fn file_target(&self) -> Option<(String, Option<String>)> {
+        Some(("a.jpg".to_owned(), None))
+    }
+    fn report_file_command_not_run(&self) {}
     fn settings(&self) -> Arc<AppSettings> {
         Arc::new(AppSettings::default())
     }

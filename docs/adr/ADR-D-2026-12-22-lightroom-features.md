@@ -140,7 +140,14 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - A requested view waits until the index has every value it needs and no folder load, Explorer order or file action runs; it is applied once. A change of values afterwards (a new rating, a failed write) does not apply it again.
 - Opening or reloading a folder, also after a settings change, drops the request, the applied view and the values read.
 - Clearing a view, or a removal that leaves no visible photo, discards the file commands and keys that still wait; the action that already runs goes on. Alternative rejected: running them on the photo then shown.
-- The window has no control that applies a view yet (plan PR L6).
+- The control is the submenu "Filter and sort" at the end of the right-click menu (plan PR L6), present whenever a photo is shown. Undo: revert plan PR L6.
+
+### The "Filter and sort" menu (plan PR L6)
+
+- Opening the menu reads nothing. It lists the values read so far, with counts over the whole folder (not narrowed by the filter); "Read photo information", or applying a filter or sort, reads the rest, and the menu opened again shows the progress. Alternative rejected: reading every photo when the menu opens, which costs one open per file on every first right-click.
+- The rating, flag and label facets and the rating sort are offered only with rating on (a ticked one stays listed, so it can be unticked).
+- A facet lists at most 100 values and says how many it left out; ticked values are always listed. A choice made in a menu of a folder that was replaced meanwhile does nothing.
+- Duplicate cleanup under a filter checks and recycles shown photos only; its status lines say how many of the folder's photos were checked.
 
 ### Synced zoom and pan in Compare (plan PR C3)
 

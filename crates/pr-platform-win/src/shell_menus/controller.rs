@@ -11,6 +11,7 @@ use std::sync::Arc;
 use pr_app::input::primitives::PointD;
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::menus::builder::{self, MenuBuildError};
+use pr_app::menus::library::{self, LibraryAction, LibraryMenu, LibraryMenuState};
 use pr_app::menus::model::{ContextMenuBuildContext, MenuItemModel};
 use pr_app::menus::{rating, zoom_rules};
 use pr_core::abstractions::Log;
@@ -22,6 +23,9 @@ pub const ZOOM_PRESET_PREFIX: &str = "Zoom.Preset.";
 
 /// What a command can end with: `Err` is reported with the command name and never escapes `show`.
 pub type ActionResult = Result<(), Box<dyn Error>>;
+
+/// Rust-only (L6): what the file commands of the menu act on (`MainViewModel::menu_file_target`). Only compared.
+pub type MenuFileTarget = (String, Option<String>);
 
 /// C# `IPopupMenuHost` (C-12 host): shows the model modally and returns the chosen id, or `None` when the user dismissed it. `Err` means the menu
 /// could not be built or shown (the controller reports it as a menu failure).
@@ -36,6 +40,10 @@ pub trait ContextMenuActions {
     fn settings(&self) -> Arc<AppSettings>;
     /// C# `HasImage`.
     fn has_image(&self) -> bool;
+    /// Rust-only (L6): the photo a file command chosen now would act on; `None` when that is not certain.
+    fn file_target(&self) -> Option<MenuFileTarget>;
+    /// Rust-only (L6): a file command was dropped because its photo changed while the menu was open.
+    fn report_file_command_not_run(&self);
     /// C# `CanCopyPath` (`MainViewModel.CanCopyCurrentFilePath`).
     fn can_copy_path(&self) -> bool;
     /// C# `CanUndo` (always true in the window: an empty history is a no-op).
@@ -88,6 +96,14 @@ pub trait ContextMenuActions {
     fn apply_metadata(&self, _photo: &str, _change: XmpChange) -> ActionResult {
         Ok(())
     }
+    /// Rust-only (L6): `MainViewModel::library_menu_state`; `None` adds nothing to the menu.
+    fn library_menu(&self) -> Option<LibraryMenuState> {
+        None
+    }
+    /// Rust-only (L6): `MainViewModel::apply_library_action` for the folder the menu was opened on.
+    fn apply_library_action(&self, _folder_epoch: i64, _action: &LibraryAction) -> ActionResult {
+        Ok(())
+    }
     /// C# `ReportActionFailed(actionName, exception)`.
     fn report_action_failed(&self, action_name: &str, error: &dyn Error);
     /// C# `ReportMenuFailed(exception)`: `shell-errors.log` + the "Menu error" status line. C# default: `ReportActionFailed("Menu", exception)`.
@@ -112,8 +128,12 @@ pub struct ContextMenuController {
     menu_host: RefCell<Rc<dyn PopupMenuHost>>,
     log: Option<Arc<dyn Log>>,
     is_open: Cell<bool>,
+    /// What the file commands of the last built model were offered for.
+    file_target: RefCell<Option<MenuFileTarget>>,
     /// The photo the rating submenu of the last built model was made for.
     rating_target: RefCell<Option<String>>,
+    /// The "Filter and sort" submenu of the last built model and the folder it was made for.
+    library_target: RefCell<Option<(i64, LibraryMenu)>>,
 }
 
 impl ContextMenuController {
@@ -128,7 +148,9 @@ impl ContextMenuController {
             menu_host: RefCell::new(menu_host),
             log,
             is_open: Cell::new(false),
+            file_target: RefCell::new(None),
             rating_target: RefCell::new(None),
+            library_target: RefCell::new(None),
         }
     }
 
@@ -163,17 +185,27 @@ impl ContextMenuController {
             is_compare_visible: self.actions.is_compare_visible(),
         };
         let mut items = builder::build(&context)?;
+        // Read before the menu shows: the one the user sees under the pointer.
+        let file_target = self.actions.file_target();
+        *self.file_target.borrow_mut() = file_target;
         let rating_menu = self.actions.rating_menu();
         if let Some((values, language, _)) = &rating_menu {
             items.extend(rating::entries(values, language, &settings));
         }
         *self.rating_target.borrow_mut() = rating_menu.map(|(_, _, photo)| photo);
+        let library_menu = self.actions.library_menu().map(|state| {
+            let menu = library::entries(&state);
+            items.extend(menu.items.iter().cloned());
+            (state.folder_epoch, menu)
+        });
+        *self.library_target.borrow_mut() = library_menu;
         Ok(items)
     }
 
     /// C# `ShowAsync(screenPointDip)`: already open: nothing. Else `is_open = true`; build and (when not empty) show; a build or host error clears the
     /// choice and goes to `report_menu_failed`; `is_open = false` in every case; THEN the command of the chosen id runs, guarded, with the menu closed.
     /// No `RefCell` borrow is held while the host runs.
+    /// Rust-only (L6): a file command is dropped when [`ContextMenuActions::file_target`] is no longer what it was at open.
     pub fn show(&self, screen_point_dip: PointD) {
         if self.is_open.get() {
             return;
@@ -201,14 +233,34 @@ impl ContextMenuController {
             }
         };
         if let Some(id) = chosen {
+            if acts_on_a_file(&id) && !self.is_same_file_target() {
+                self.actions.report_file_command_not_run();
+                return;
+            }
             self.guarded(&id, || self.execute(&id));
         }
+    }
+
+    /// Messages run while the menu is modal, so a waiting filter or a folder change can put another photo on screen.
+    fn is_same_file_target(&self) -> bool {
+        // Cloned out first: the action re-enters the window.
+        let at_open = self.file_target.borrow().clone();
+        at_open.is_some() && self.actions.file_target() == at_open
     }
 
     /// C# `ExecuteAsync(id)`: the command of a model id (names as in `ContextMenuModelBuilder`). Unknown ids and separators do nothing (`Ok`).
     /// Commands marked guarded in the C# switch report their own failure (`report_action_failed(zoom_action_name, error)`) and return `Ok`.
     pub fn execute(&self, id: &str) -> ActionResult {
         let actions = &*self.actions;
+        // Cloned out first: the action re-enters the window.
+        let library = self
+            .library_target
+            .borrow()
+            .as_ref()
+            .and_then(|(epoch, menu)| menu.action(id).map(|action| (*epoch, action.clone())));
+        if let Some((epoch, action)) = library {
+            return self.run(|| actions.apply_library_action(epoch, &action));
+        }
         match id {
             "Undo" => actions.execute(ReviewCommand::UNDO),
             "MoveToRecycleBin" => actions.execute(ReviewCommand::RECYCLE),
@@ -279,6 +331,14 @@ impl ContextMenuController {
         self.guarded("", action);
         Ok(())
     }
+}
+
+/// The ids whose command takes the current photo as its file.
+fn acts_on_a_file(id: &str) -> bool {
+    matches!(
+        id,
+        "MoveToRecycleBin" | "RenameFile" | "CopyFileName" | "CopyFullPath" | "ExternalEditor"
+    ) || id.starts_with(EXTERNAL_EDITOR_OPEN_PREFIX)
 }
 
 /// Sets the open flag and clears it again when dropped (C# `try`/`finally`).
