@@ -1138,6 +1138,203 @@ fn a_delete_left_behind_by_a_folder_change_drops_the_keys_behind_it() {
     assert!(rig.writer.calls().is_empty());
 }
 
+// ---- a command reaches only the photo it was meant for -----------------------------------------------------------------------
+
+fn advance_held() -> String {
+    feature_texts::english(FeatureText::AdvanceHeld)
+}
+
+#[test]
+fn shift_rating_stays_while_a_move_is_queued_behind_a_copy() {
+    let mut rig = Rig::new();
+    rig.env.vm.run_action(1); // Copy to Backup
+    rig.settle_holding_action();
+    rig.env.vm.run_action(0); // Move to Sorted, queued
+
+    rig.rate_and_next(3);
+
+    assert_eq!(rig.current(), "1.jpg");
+    assert_eq!(rig.env.vm.status_text(), advance_held());
+    rig.env.settle();
+    assert!(
+        !rig.exists("1.jpg") && rig.exists("2.jpg"),
+        "the move took its own photo"
+    );
+    assert_eq!(rig.writer.calls(), vec![("1.jpg".to_owned(), rating(3))]);
+}
+
+#[test]
+fn shift_rating_stays_while_a_move_waits_for_writes() {
+    let mut rig = Rig::new();
+    rig.rate(5);
+    rig.env.vm.run_action(0); // Move to Sorted
+
+    rig.rate_and_next(3);
+
+    assert_eq!(rig.current(), "1.jpg");
+    assert_eq!(rig.env.vm.status_text(), advance_held());
+    rig.env.settle();
+    assert!(
+        !rig.exists("1.jpg") && rig.exists("2.jpg"),
+        "the move took its own photo"
+    );
+    assert_eq!(rig.stars("1.xmp"), Some(3), "the sidecar stays with the RAW");
+    assert_eq!(rig.stars("2.xmp"), None);
+}
+
+#[test]
+fn shift_rating_moves_on_while_only_a_running_command_holds_its_own_path() {
+    let mut rig = Rig::new();
+    rig.env.vm.run_action(1); // Copy to Backup
+    rig.settle_holding_action();
+
+    rig.rate_and_next(3);
+
+    assert_eq!(rig.current(), "2.jpg");
+    assert_ne!(rig.env.vm.status_text(), advance_held());
+}
+
+#[test]
+fn shift_rating_moves_on_past_a_command_of_a_folder_that_was_left() {
+    let mut rig = Rig::new();
+    let (other, _) = rig.env.images("other", &["x.jpg", "y.jpg"]);
+    rig.env.vm.run_action(1); // Copy to Backup
+    rig.settle_holding_action();
+    rig.env.vm.run_action(0); // queued for the folder that is left
+    rig.env.vm.open_folder(&other, None).unwrap();
+    rig.settle_holding_action();
+    assert_eq!(rig.current(), "x.jpg");
+
+    rig.rate_and_next(3);
+
+    assert_eq!(rig.current(), "y.jpg");
+}
+
+/// F2 on the photo on screen, `name` typed, OK.
+fn rename_by_prompt(rig: &mut Rig, name: &str) {
+    let source = rig.env.vm.catalog().current().unwrap().path().to_owned();
+    rig.env.vm.prompt_rename_current();
+    assert!(rig.env.vm.take_rename_prompt().is_some());
+    rig.env.vm.finish_rename_prompt(&source, Some(name));
+}
+
+#[test]
+fn a_queued_prompt_rename_is_refused_after_the_selection_moved() {
+    let mut rig = Rig::new();
+    rig.env.vm.run_action(1); // Copy to Backup
+    rig.settle_holding_action();
+    rename_by_prompt(&mut rig, "9");
+    rig.env.vm.next();
+
+    rig.env.settle();
+
+    assert!(rig.exists("1.jpg") && rig.exists("2.jpg") && !rig.exists("9.jpg"));
+    assert_eq!(rig.env.vm.status_text(), not_run());
+    assert!(!rig.env.vm.is_file_action_in_progress());
+}
+
+#[test]
+fn a_queued_prompt_rename_runs_on_the_photo_it_was_typed_for() {
+    let mut rig = Rig::new();
+    rig.env.vm.run_action(1); // Copy to Backup
+    rig.settle_holding_action();
+    rename_by_prompt(&mut rig, "9");
+
+    rig.env.settle();
+
+    assert!(rig.exists("9.jpg") && !rig.exists("1.jpg"));
+}
+
+#[test]
+fn a_second_queued_prompt_rename_follows_the_photo_the_first_one_renamed() {
+    let mut rig = Rig::new();
+    rig.env.vm.run_action(1); // Copy to Backup
+    rig.settle_holding_action();
+    rename_by_prompt(&mut rig, "9");
+    rename_by_prompt(&mut rig, "8"); // Still shown as 1.jpg.
+
+    rig.env.settle();
+
+    assert!(rig.exists("8.jpg") && !rig.exists("9.jpg") && !rig.exists("1.jpg"));
+    assert_ne!(rig.env.vm.status_text(), not_run());
+    assert!(!rig.env.vm.is_file_action_in_progress());
+}
+
+#[test]
+fn a_prompt_rename_behind_a_held_navigation_is_refused_and_drops_the_keys_behind_it() {
+    let mut rig = pending_order();
+    rig.env.vm.next();
+    rename_by_prompt(&mut rig, "9");
+    rig.rate(3);
+
+    rig.env.settle();
+
+    assert!(rig.exists("1.jpg") && rig.exists("2.jpg") && !rig.exists("9.jpg"));
+    assert!(rig.writer.calls().is_empty());
+    assert_eq!(rig.env.vm.status_text(), not_run());
+}
+
+/// A second folder, `x.jpg` and `y.jpg`, each with a same-name RAW.
+fn other_pairs(rig: &Rig) -> (String, Vec<String>) {
+    let (other, files) = rig.env.images("other", &["x.jpg", "y.jpg"]);
+    rig.env.add_image(&other, "x.cr3");
+    rig.env.add_image(&other, "y.cr3");
+    (other, files)
+}
+
+#[test]
+fn a_move_of_a_left_folder_keeps_the_keys_of_the_new_one() {
+    let mut rig = Rig::new();
+    let (other, files) = other_pairs(&rig);
+    rig.rate(5);
+    rig.env.vm.run_action(0); // waits for the write
+    rig.settle_holding_writes();
+    rig.env.explorer.set_order(files.clone());
+    rig.env.vm.open_folder(&other, Some(&files[0])).unwrap();
+    rig.env
+        .settle_holding("the opened file to be presented", &["Explorer", WRITE], |_| false);
+    rig.env.vm.next();
+    rig.rate(3);
+
+    // The write ends while the new folder still waits for its order.
+    rig.env
+        .settle_holding("the write to be reported", &["Explorer"], |_| false);
+    assert_ne!(rig.env.vm.status_text(), not_run());
+    rig.env.settle();
+
+    assert!(rig.exists("1.jpg"), "the move was for the folder that was left");
+    assert_eq!(rig.current(), "y.jpg");
+    assert!(
+        Path::new(&other).join("y.xmp").exists(),
+        "the held key rated the photo of the new folder"
+    );
+}
+
+#[test]
+fn a_parked_command_of_a_left_folder_drops_the_held_keys_but_not_a_later_one() {
+    let mut rig = pending_order();
+    let (other, files) = other_pairs(&rig);
+    rig.env.vm.next();
+    rig.env.vm.recycle();
+    rig.rate(3);
+    rig.env.explorer.set_order(files.clone());
+    // The new load releases the old order gate: the held keys run now, on the folder still on screen.
+    rig.env.vm.open_folder(&other, Some(&files[0])).unwrap();
+    assert_eq!(rig.current(), "2.jpg", "the new folder is not shown yet");
+    assert_eq!(rig.env.vm.status_text(), not_run());
+    rig.rate(4);
+
+    rig.env.settle();
+
+    assert!(rig.exists("2.jpg"), "the delete was for the folder that was left");
+    assert_eq!(
+        rig.writer.calls(),
+        vec![("2.jpg".to_owned(), rating(4))],
+        "the held key was dropped, the later one is for the photo on screen at its press"
+    );
+    assert_eq!(rig.current(), "x.jpg", "no held key moved the new folder");
+}
+
 // ---- R5b: the sidecar of the photo on screen, the badge and the switch ----------------------------------------------------
 
 /// A minimal XMP sidecar as Lightroom would leave it.

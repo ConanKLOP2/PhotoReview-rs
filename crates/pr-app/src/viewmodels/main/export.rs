@@ -67,7 +67,13 @@ impl MainViewModel {
         if !self.deferred.is_empty() {
             return self.show_action_not_run();
         }
-        let Some(source) = self.action_source() else {
+        // What is on screen: the selected cell, else the shown member of a capture pair (the RAW after a toggle).
+        let shown = self
+            .presenter
+            .multi_selected_path()
+            .map(str::to_owned)
+            .or_else(|| self.presented_path_of_current_entry());
+        let Some(source) = shown.or_else(|| self.action_source()) else {
             return ChangeSet::default();
         };
         self.export.next_id = self.export.next_id.wrapping_add(1);

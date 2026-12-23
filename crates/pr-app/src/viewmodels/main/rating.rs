@@ -269,7 +269,10 @@ impl MainViewModel {
             ..ChangeSet::default()
         };
         if advance {
-            changes.merge(if self.presenter.survey().is_open() {
+            changes.merge(if self.file_command_follows_selection() {
+                // Rust-only: moving on would hand the waiting command the next photo.
+                self.show_advance_held()
+            } else if self.presenter.survey().is_open() {
                 // Rust-only (C8): the next cell; the survey stays open.
                 self.survey_step(1)
             } else {
@@ -505,6 +508,33 @@ impl MainViewModel {
         self.queued_file_commands
             .iter()
             .any(|(ticket, record)| *ticket < pressed_at && record.epoch == self.folder_load_epoch)
+    }
+
+    /// A queued file command of the folder on screen takes the live selection when its turn comes. A survey command
+    /// keeps its cell (C7), and a running command already has its path.
+    fn file_command_follows_selection(&self) -> bool {
+        self.queued_file_commands
+            .values()
+            .any(|record| record.epoch == self.folder_load_epoch && record.survey.is_none())
+    }
+
+    /// The value was accepted, but the view stays for the file command that waits for this photo.
+    fn show_advance_held(&mut self) -> ChangeSet {
+        let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::AdvanceHeld));
+        self.set_status_text(&text)
+    }
+
+    /// A file command of a folder that was left is dropped, and with it the keys held since before the current load;
+    /// newer keys belong to the folder on screen and stay.
+    pub(super) fn drop_keys_of_left_folder(&mut self) -> ChangeSet {
+        let held = self.deferred.len();
+        let first = self.load_first_ticket;
+        self.deferred.retain(|(pressed_at, _)| *pressed_at >= first);
+        if self.deferred.len() == held {
+            ChangeSet::default()
+        } else {
+            self.show_action_not_run()
+        }
     }
 
     /// A file command ended without doing its work: the keys held behind it were meant for what it would have shown,
