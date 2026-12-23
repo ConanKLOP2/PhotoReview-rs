@@ -13,6 +13,7 @@ use pr_app::overlay::animator::Animator;
 use pr_app::overlay::button::ButtonElement;
 use pr_app::overlay::capture_badge::CapturePairBadge;
 use pr_app::overlay::center_message::CenterMessagePanel;
+use pr_app::overlay::edit_panel::EditPanel;
 use pr_app::overlay::element::ElementNode;
 use pr_app::overlay::folder_info::FolderInfoPanel;
 use pr_app::overlay::frame_delay::FrameDelayTimer;
@@ -307,7 +308,8 @@ fn build_roots(texts: &Localizer) -> (ToolbarPanel, LayerElement) {
         .add(Box::new(ZoomIndicatorPanel::new(texts)))
         .add(Box::new(CapturePairBadge::new()))
         .add(Box::new(CenterMessagePanel::new()))
-        .add(Box::new(MetadataBadge::new()));
+        .add(Box::new(MetadataBadge::new()))
+        .add(Box::new(EditPanel::new()));
     (toolbar_panel, info_layer)
 }
 
@@ -457,6 +459,16 @@ impl ShellOverlay {
         let panel = state
             .info_layer()
             .and_then(|layer| layer.child::<CapturePairBadge>(3))
+            .expect("ShellOverlay is disposed");
+        read(panel)
+    }
+
+    /// Rust-only (E5): the panel of edit mode (same rules as [`ShellOverlay::with_toolbar`]).
+    pub fn with_edit_panel<R>(&self, read: impl FnOnce(&EditPanel) -> R) -> R {
+        let state = self.state.borrow();
+        let panel = state
+            .info_layer()
+            .and_then(|layer| layer.child::<EditPanel>(6))
             .expect("ShellOverlay is disposed");
         read(panel)
     }
@@ -683,6 +695,9 @@ impl ShellOverlay {
             panel.apply(model);
         }
         if let Some(panel) = layer.child_mut::<MetadataBadge>(5) {
+            panel.apply(model);
+        }
+        if let Some(panel) = layer.child_mut::<EditPanel>(6) {
             panel.apply(model);
         }
     }

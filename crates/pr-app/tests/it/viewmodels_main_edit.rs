@@ -1,18 +1,23 @@
-//! Edit mode on `MainViewModel` (`docs/LIGHTROOM-PLAN.md`, E4), with a fake edit source, a fake renderer and a save
+//! Edit mode on `MainViewModel` (`docs/LIGHTROOM-PLAN.md`, E4 and E5), with a fake edit source, a fake renderer and a save
 //! delay the test runs by hand. Rust-only, no C# counterpart.
 
 use crate::support;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditSource, ToneRenderer, photo_changed};
 use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter};
+use pr_app::menus::edit::{EditAction, EditMenuState};
 use pr_app::viewmodels::edit::EditParam;
-use pr_core::edit::recipe::EditRecipe;
+use pr_app::viewmodels::main::ChangeSet;
+use pr_core::edit::preset::{Preset, PresetStore, PresetValues};
+use pr_core::edit::recipe::{Crop, EditRecipe};
 use pr_core::edit::store::Fingerprint;
+use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::PlatformImage;
@@ -443,6 +448,380 @@ fn leaving_the_mode_before_the_delay_renders_the_zoomed_original() {
     settle(&mut env);
 
     assert_eq!(store.renders.load(Ordering::SeqCst), 2);
+}
+
+// ---- E5: the panel, the "Quick edit" submenu, presets and copy/paste --------------------------------------------------------
+
+const PRESETS: &str = "PhotoReviewRs.Presets";
+
+/// Edit mode open on the first photo, with `presets.json` under the test root; `prepare` runs before the mode opens.
+fn editing_with_presets(prepare: impl FnOnce(&FakeStore, &PresetStore)) -> (MainEnv, Arc<FakeStore>, Arc<PresetStore>) {
+    let (mut env, store) = album();
+    let presets = Arc::new(PresetStore::new(Arc::new(PhysicalFileSystem), presets_file(&env)));
+    env.vm.set_preset_store(Arc::clone(&presets));
+    prepare(&store, &presets);
+    env.vm.toggle_edit_mode();
+    settle(&mut env);
+    (env, store, presets)
+}
+
+fn presets_file(env: &MainEnv) -> PathBuf {
+    env.root.join("data").join("presets.json")
+}
+
+fn menu(env: &MainEnv) -> EditMenuState {
+    env.vm.edit_menu_state().expect("a quick edit menu")
+}
+
+/// An entry of the submenu, opened now.
+fn choose(env: &mut MainEnv, action: &EditAction) -> ChangeSet {
+    let state = menu(env);
+    env.vm.apply_edit_action(&state.photo, state.folder_epoch, action)
+}
+
+fn values(exposure: i32, temperature: i32) -> PresetValues {
+    PresetValues {
+        exposure,
+        temperature,
+        ..PresetValues::default()
+    }
+}
+
+fn preset(name: &str, values: PresetValues) -> Preset {
+    Preset {
+        name: name.to_owned(),
+        values,
+    }
+}
+
+fn answer_name(env: &MainEnv, name: Option<&str>) {
+    *lock(&env.dialog.text_answer) = name.map(str::to_owned);
+}
+
+fn confirmations(env: &MainEnv) -> Vec<(String, String)> {
+    lock(&env.dialog.confirmations).clone()
+}
+
+fn crop() -> Crop {
+    Crop {
+        left: 10,
+        top: 20,
+        width: 500,
+        height: 600,
+    }
+}
+
+#[test]
+fn copy_on_one_photo_and_paste_on_the_next_saves_the_four_values_and_keeps_the_crop() {
+    let (mut env, store, _) = editing_with_presets(|store, _| {
+        let cropped = EditRecipe {
+            exposure: 30,
+            crop: Some(crop()),
+            ..EditRecipe::default()
+        };
+        lock(&store.recipes).insert("b.jpg".to_owned(), cropped);
+    });
+    env.vm.edit_adjust(1, false);
+    env.vm.edit_select(1);
+    env.vm.edit_adjust(1, false);
+    choose(&mut env, &EditAction::Copy);
+    env.vm.next();
+    settle(&mut env);
+
+    let changes = choose(&mut env, &EditAction::Paste);
+    assert!(changes.metadata, "the panel repaints");
+    settle(&mut env);
+
+    let pasted = EditRecipe {
+        exposure: 10,
+        temperature: 5,
+        crop: Some(crop()),
+        ..EditRecipe::default()
+    };
+    assert_eq!(lock(&store.recipes).get("b.jpg").copied(), Some(pasted));
+    assert_eq!(store.saves(), [saved("a.jpg", 10), saved("b.jpg", 10)]);
+}
+
+#[test]
+fn paste_is_offered_only_after_a_copy_and_the_copy_survives_leaving_edit_mode() {
+    let (mut env, _, _) = editing_with_presets(|_, _| {});
+    assert!(menu(&env).ready);
+    assert!(!menu(&env).can_paste);
+
+    choose(&mut env, &EditAction::Copy);
+    assert_eq!(env.vm.status_text(), "Edit settings copied.");
+    choose(&mut env, &EditAction::Toggle);
+    assert!(!env.vm.is_edit_mode());
+    assert!(!menu(&env).editing && !menu(&env).can_paste);
+    assert_ne!(env.vm.status_text(), "Edit settings copied.");
+    choose(&mut env, &EditAction::Toggle);
+    settle(&mut env);
+
+    assert!(menu(&env).editing && menu(&env).can_paste);
+}
+
+#[test]
+fn applying_a_preset_sets_all_four_values_and_never_the_crop() {
+    let (mut env, store, _) = editing_with_presets(|store, presets| {
+        let cropped = EditRecipe {
+            tint: 40,
+            crop: Some(crop()),
+            ..EditRecipe::default()
+        };
+        lock(&store.recipes).insert("a.jpg".to_owned(), cropped);
+        presets.save("Warm", values(20, 15), None).expect("save");
+    });
+    assert_eq!(menu(&env).presets, [preset("Warm", values(20, 15))]);
+
+    choose(&mut env, &EditAction::ApplyPreset(values(20, 15)));
+    settle(&mut env);
+
+    let applied = EditRecipe {
+        exposure: 20,
+        temperature: 15,
+        crop: Some(crop()),
+        ..EditRecipe::default()
+    };
+    assert_eq!(env.vm.edit_recipe(), Some(applied));
+    assert_eq!(lock(&store.recipes).get("a.jpg").copied(), Some(applied));
+}
+
+#[test]
+fn saving_a_preset_writes_it_and_it_is_in_the_menu() {
+    let (mut env, _, presets) = editing_with_presets(|_, _| {});
+    env.vm.edit_adjust(1, false);
+    answer_name(&env, Some("  Warm  "));
+
+    choose(&mut env, &EditAction::SavePreset);
+    settle(&mut env);
+
+    let expected = [preset("Warm", values(10, 0))];
+    assert_eq!(presets.load().expect("load"), expected);
+    assert_eq!(menu(&env).presets, expected);
+    assert_eq!(env.vm.status_text(), "Preset \"Warm\" saved.");
+    assert_eq!(
+        *lock(&env.dialog.text_prompts),
+        [("Save preset".to_owned(), String::new())]
+    );
+    assert!(confirmations(&env).is_empty());
+}
+
+fn replace_warm(agree: bool) -> (MainEnv, Arc<PresetStore>) {
+    let (mut env, _, presets) = editing_with_presets(|_, presets| {
+        presets.save("Warm", values(50, 0), None).expect("save");
+    });
+    env.vm.edit_adjust(1, false);
+    answer_name(&env, Some("warm"));
+    env.dialog.confirm_answer.store(agree, Ordering::SeqCst);
+    choose(&mut env, &EditAction::SavePreset);
+    settle(&mut env);
+    assert_eq!(
+        confirmations(&env),
+        [("Save preset".to_owned(), "Replace the preset \"Warm\"?".to_owned())]
+    );
+    (env, presets)
+}
+
+#[test]
+fn replacing_a_name_asks_and_no_keeps_the_stored_values() {
+    let (_env, presets) = replace_warm(false);
+
+    assert_eq!(presets.load().expect("load"), [preset("Warm", values(50, 0))]);
+}
+
+#[test]
+fn replacing_a_name_asks_and_yes_writes_the_new_values() {
+    let (env, presets) = replace_warm(true);
+
+    assert_eq!(presets.load().expect("load"), [preset("warm", values(10, 0))]);
+    assert_eq!(menu(&env).presets, [preset("warm", values(10, 0))]);
+}
+
+#[test]
+fn a_preset_changed_while_the_question_was_open_is_asked_about_again() {
+    let (mut env, _, presets) = editing_with_presets(|_, presets| {
+        presets.save("Warm", values(50, 0), None).expect("save");
+    });
+    env.vm.edit_adjust(1, false);
+    answer_name(&env, Some("Warm"));
+    let other = Arc::clone(&presets);
+    let mut changed = false;
+    *lock(&env.dialog.on_confirm) = Some(Box::new(move || {
+        if !std::mem::replace(&mut changed, true) {
+            let old = preset("Warm", values(50, 0));
+            other.save("Warm", values(70, 0), Some(&old)).expect("other window");
+        }
+    }));
+
+    choose(&mut env, &EditAction::SavePreset);
+    settle(&mut env);
+
+    assert_eq!(confirmations(&env).len(), 2);
+    assert_eq!(presets.load().expect("load"), [preset("Warm", values(10, 0))]);
+}
+
+#[test]
+fn a_cancelled_or_invalid_name_writes_nothing() {
+    let (mut env, _, _) = editing_with_presets(|_, _| {});
+
+    answer_name(&env, None);
+    choose(&mut env, &EditAction::SavePreset);
+    assert_eq!(env.runner.count_of(PRESETS), 0);
+    answer_name(&env, Some("   "));
+    choose(&mut env, &EditAction::SavePreset);
+    assert_eq!(env.runner.count_of(PRESETS), 0);
+    assert_eq!(env.vm.status_text(), "A preset name has 1 to 64 characters.");
+
+    assert!(!presets_file(&env).exists());
+}
+
+#[test]
+fn a_damaged_presets_file_is_reported_on_save_and_left_as_it_is() {
+    let (mut env, _) = album();
+    let file = presets_file(&env);
+    std::fs::create_dir_all(env.root.join("data")).expect("folder");
+    std::fs::write(&file, "not json").expect("write");
+    env.vm
+        .set_preset_store(Arc::new(PresetStore::new(Arc::new(PhysicalFileSystem), file.clone())));
+    env.vm.toggle_edit_mode();
+    settle(&mut env);
+    answer_name(&env, Some("Warm"));
+
+    choose(&mut env, &EditAction::SavePreset);
+    settle(&mut env);
+
+    let status = env.vm.status_text();
+    assert!(status.starts_with("The preset \"Warm\" was not saved"), "{status}");
+    assert_eq!(std::fs::read_to_string(&file).expect("read"), "not json");
+}
+
+#[test]
+fn a_presets_file_that_cannot_be_read_is_told_when_edit_mode_opens() {
+    // The presets read finishes before the recipe read, then after it.
+    for hold in [&[][..], &[PRESETS][..]] {
+        let (mut env, _) = album();
+        let file = presets_file(&env);
+        std::fs::create_dir_all(env.root.join("data")).expect("folder");
+        std::fs::write(&file, "not json").expect("write");
+        env.vm
+            .set_preset_store(Arc::new(PresetStore::new(Arc::new(PhysicalFileSystem), file)));
+        env.vm.toggle_edit_mode();
+        env.settle_holding("the held jobs", hold, |_| false);
+        settle(&mut env);
+
+        assert!(menu(&env).ready);
+        assert_eq!(
+            env.vm.status_text(),
+            "The presets could not be read (the file is damaged and is left as it is)."
+        );
+    }
+}
+
+#[test]
+fn a_window_close_waits_for_a_preset_save_and_does_not_ask_to_replace() {
+    let (mut env, _, presets) = editing_with_presets(|_, presets| {
+        presets.save("Warm", values(50, 0), None).expect("save");
+    });
+    answer_name(&env, Some("Warm"));
+    choose(&mut env, &EditAction::SavePreset);
+    let ran = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&ran);
+
+    assert!(env.vm.defer_close_for_file_action());
+    assert!(
+        !env.vm
+            .when_file_action_idle(Box::new(move || flag.store(true, Ordering::SeqCst)))
+    );
+    env.settle_holding("the preset save to be held", &[PRESETS], |_| true);
+    assert!(!ran.load(Ordering::SeqCst));
+    settle(&mut env);
+
+    assert!(ran.load(Ordering::SeqCst));
+    assert!(confirmations(&env).is_empty());
+    let errors = lock(&env.dialog.errors).clone();
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].1.contains("Warm"), "{errors:?}");
+    assert!(errors[0].1.contains("(the name is already used)"), "{errors:?}");
+    assert_eq!(presets.load().expect("load"), [preset("Warm", values(50, 0))]);
+}
+
+#[test]
+fn an_action_of_a_menu_opened_on_another_photo_or_folder_does_nothing() {
+    let (mut env, store, _) = editing_with_presets(|_, _| {});
+    let old = menu(&env);
+    env.vm.next();
+    settle(&mut env);
+
+    env.vm
+        .apply_edit_action(&old.photo, old.folder_epoch, &EditAction::ApplyPreset(values(20, 0)));
+    assert!(
+        env.vm.status_text().starts_with("Not done:"),
+        "{}",
+        env.vm.status_text()
+    );
+    assert_eq!(exposure(&env), Some(0));
+
+    let old = menu(&env);
+    let (other, _) = env.images("other", &["x.jpg"]);
+    env.open(&other);
+    env.vm
+        .apply_edit_action(&old.photo, old.folder_epoch, &EditAction::Toggle);
+    settle(&mut env);
+
+    assert!(!env.vm.is_edit_mode());
+    assert!(store.saves().is_empty());
+}
+
+#[test]
+fn the_menu_is_absent_without_edits_and_in_the_survey() {
+    let mut env = MainEnv::new();
+    let (folder, _) = env.images("album", &NAMES);
+    env.open(&folder);
+    assert!(env.vm.edit_menu_state().is_none(), "no edits connected");
+
+    let (mut env, _) = album();
+    let state = menu(&env);
+    assert!(!state.editing && !state.ready && !state.presets_enabled);
+    env.vm.open_survey();
+    settle(&mut env);
+    assert!(env.vm.edit_menu_state().is_none());
+}
+
+#[test]
+fn the_panel_model_follows_the_parameter_and_values_and_is_gone_outside_edit_mode() {
+    let (mut env, _) = album();
+    assert_eq!(env.vm.overlay_model().edit_panel, None);
+    env.vm.toggle_edit_mode();
+    assert_eq!(env.vm.overlay_model().edit_panel, None, "not read yet");
+    settle(&mut env);
+    let panel = env.vm.overlay_model().edit_panel.expect("panel");
+    assert_eq!(panel.title, "Quick edit");
+    assert_eq!(panel.rows, ["▸ Exposure 0.00", "Temperature 0", "Tint 0", "Contrast 0"]);
+
+    env.vm.edit_adjust(1, true);
+    env.vm.edit_select(1);
+    env.vm.edit_adjust(-1, false);
+    env.format.use_language(true);
+    let panel = env.vm.overlay_model().edit_panel.expect("panel");
+    assert_eq!(panel.title, "Chỉnh nhanh");
+    assert_eq!(
+        panel.rows,
+        ["Phơi sáng +0.50", "▸ Nhiệt độ màu -5", "Sắc độ 0", "Tương phản 0"]
+    );
+
+    env.vm.toggle_edit_mode();
+    assert_eq!(env.vm.overlay_model().edit_panel, None);
+}
+
+#[test]
+fn edit_mode_keeps_the_status_needing_attention() {
+    let (mut env, _) = editing();
+    env.vm.set_status_text("");
+    assert!(env.vm.status_needs_attention());
+
+    env.vm.toggle_edit_mode();
+
+    assert!(!env.vm.status_needs_attention());
 }
 
 /// Records the exposure of every export.

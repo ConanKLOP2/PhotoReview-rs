@@ -208,6 +208,39 @@ pub enum FeatureText<'a> {
     CollectionsNotSaved {
         detail: &'a str,
     },
+    /// The submenu and the panel of quick edit.
+    QuickEdit,
+    /// One row of the edit panel.
+    EditPanelRow {
+        param: EditParam,
+        value: i32,
+    },
+    /// Menu entry that opens and closes edit mode.
+    EditModeEntry,
+    CopyEdit,
+    PasteEdit,
+    SavePreset,
+    /// The title of the name box of [`SavePreset`](Self::SavePreset) and of the replace question.
+    SavePresetTitle,
+    ApplyPreset,
+    PresetNameLabel,
+    ReplacePresetQuestion {
+        name: &'a str,
+    },
+    EditCopied,
+    PresetSaved {
+        name: &'a str,
+    },
+    PresetNotSaved {
+        name: &'a str,
+        detail: &'a str,
+    },
+    PresetNameInvalid,
+    /// Why a preset was not saved when the replace question cannot be asked.
+    PresetNameTaken,
+    PresetsNotRead {
+        detail: &'a str,
+    },
     /// The JPEG export (plan PR E6).
     Export(ExportText<'a>),
 }
@@ -358,6 +391,24 @@ fn edit_number(param: EditParam, value: i32) -> String {
     }
 }
 
+fn english_param(param: EditParam) -> &'static str {
+    match param {
+        EditParam::Exposure => "Exposure",
+        EditParam::Temperature => "Temperature",
+        EditParam::Tint => "Tint",
+        EditParam::Contrast => "Contrast",
+    }
+}
+
+fn vietnamese_param(param: EditParam) -> &'static str {
+    match param {
+        EditParam::Exposure => "Phơi sáng",
+        EditParam::Temperature => "Nhiệt độ màu",
+        EditParam::Tint => "Sắc độ",
+        EditParam::Contrast => "Tương phản",
+    }
+}
+
 fn english_value(value: ValueText) -> &'static str {
     match value {
         ValueText::Rating => "Rating",
@@ -457,13 +508,7 @@ pub fn english(text: FeatureText<'_>) -> String {
             "A survey needs two photos: mark them with S, or go to a photo that has one after it.".to_owned()
         }
         FeatureText::EditValue { param, value } => {
-            let name = match param {
-                EditParam::Exposure => "Exposure",
-                EditParam::Temperature => "Temperature",
-                EditParam::Tint => "Tint",
-                EditParam::Contrast => "Contrast",
-            };
-            format!("Edit: {name} {}", edit_number(param, value))
+            format!("Edit: {} {}", english_param(param), edit_number(param, value))
         }
         FeatureText::EditUnavailable { file, detail } => format!("{file} cannot be edited now ({detail})."),
         FeatureText::EditNotSaved { file, detail } => format!("The edit of {file} was not saved ({detail})."),
@@ -484,6 +529,24 @@ pub fn english(text: FeatureText<'_>) -> String {
         FeatureText::CollectionAdded { name, file } => format!("{file} was added to {name}."),
         FeatureText::CollectionRemoved { name, file } => format!("{file} was removed from {name}."),
         FeatureText::CollectionsNotSaved { detail } => format!("Collections were not saved: {detail}."),
+        FeatureText::QuickEdit => "Quick edit".to_owned(),
+        FeatureText::EditPanelRow { param, value } => {
+            format!("{} {}", english_param(param), edit_number(param, value))
+        }
+        FeatureText::EditModeEntry => "Edit mode".to_owned(),
+        FeatureText::CopyEdit => "Copy edit settings".to_owned(),
+        FeatureText::PasteEdit => "Paste edit settings".to_owned(),
+        FeatureText::SavePreset => "Save as preset…".to_owned(),
+        FeatureText::SavePresetTitle => "Save preset".to_owned(),
+        FeatureText::ApplyPreset => "Apply preset".to_owned(),
+        FeatureText::PresetNameLabel => "Preset name:".to_owned(),
+        FeatureText::ReplacePresetQuestion { name } => format!("Replace the preset \"{name}\"?"),
+        FeatureText::EditCopied => "Edit settings copied.".to_owned(),
+        FeatureText::PresetSaved { name } => format!("Preset \"{name}\" saved."),
+        FeatureText::PresetNotSaved { name, detail } => format!("The preset \"{name}\" was not saved ({detail})."),
+        FeatureText::PresetNameInvalid => "A preset name has 1 to 64 characters.".to_owned(),
+        FeatureText::PresetNameTaken => "the name is already used".to_owned(),
+        FeatureText::PresetsNotRead { detail } => format!("The presets could not be read ({detail})."),
         FeatureText::Export(text) => export_english(text),
     }
 }
@@ -571,13 +634,7 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
                 .to_owned()
         }
         FeatureText::EditValue { param, value } => {
-            let name = match param {
-                EditParam::Exposure => "Phơi sáng",
-                EditParam::Temperature => "Nhiệt độ màu",
-                EditParam::Tint => "Sắc độ",
-                EditParam::Contrast => "Tương phản",
-            };
-            format!("Chỉnh ảnh: {name} {}", edit_number(param, value))
+            format!("Chỉnh ảnh: {} {}", vietnamese_param(param), edit_number(param, value))
         }
         FeatureText::EditUnavailable { file, detail } => format!("Hiện không chỉnh được {file} ({detail})."),
         FeatureText::EditNotSaved { file, detail } => format!("Chưa lưu được chỉnh sửa của {file} ({detail})."),
@@ -598,6 +655,24 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::CollectionAdded { name, file } => format!("Đã thêm {file} vào {name}."),
         FeatureText::CollectionRemoved { name, file } => format!("Đã bỏ {file} khỏi {name}."),
         FeatureText::CollectionsNotSaved { detail } => format!("Không lưu được bộ sưu tập: {detail}."),
+        FeatureText::QuickEdit => "Chỉnh nhanh".to_owned(),
+        FeatureText::EditPanelRow { param, value } => {
+            format!("{} {}", vietnamese_param(param), edit_number(param, value))
+        }
+        FeatureText::EditModeEntry => "Chế độ chỉnh sửa".to_owned(),
+        FeatureText::CopyEdit => "Sao chép thông số chỉnh".to_owned(),
+        FeatureText::PasteEdit => "Dán thông số chỉnh".to_owned(),
+        FeatureText::SavePreset => "Lưu thành mẫu…".to_owned(),
+        FeatureText::SavePresetTitle => "Lưu mẫu".to_owned(),
+        FeatureText::ApplyPreset => "Áp dụng mẫu".to_owned(),
+        FeatureText::PresetNameLabel => "Tên mẫu:".to_owned(),
+        FeatureText::ReplacePresetQuestion { name } => format!("Thay mẫu \"{name}\" đã có?"),
+        FeatureText::EditCopied => "Đã sao chép thông số chỉnh.".to_owned(),
+        FeatureText::PresetSaved { name } => format!("Đã lưu mẫu \"{name}\"."),
+        FeatureText::PresetNotSaved { name, detail } => format!("Chưa lưu được mẫu \"{name}\" ({detail})."),
+        FeatureText::PresetNameInvalid => "Tên mẫu cần từ 1 đến 64 ký tự.".to_owned(),
+        FeatureText::PresetNameTaken => "tên này đã được dùng".to_owned(),
+        FeatureText::PresetsNotRead { detail } => format!("Không đọc được danh sách mẫu ({detail})."),
         FeatureText::Export(text) => export_vietnamese(text),
     }
 }
@@ -775,6 +850,29 @@ mod tests {
                 file: "F.cr3",
             },
             FeatureText::CollectionsNotSaved { detail: "D" },
+            FeatureText::QuickEdit,
+            FeatureText::EditPanelRow {
+                param: EditParam::Exposure,
+                value: -5,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::Tint,
+                value: 20,
+            },
+            FeatureText::EditModeEntry,
+            FeatureText::CopyEdit,
+            FeatureText::PasteEdit,
+            FeatureText::SavePreset,
+            FeatureText::SavePresetTitle,
+            FeatureText::ApplyPreset,
+            FeatureText::PresetNameLabel,
+            FeatureText::ReplacePresetQuestion { name: "N" },
+            FeatureText::EditCopied,
+            FeatureText::PresetSaved { name: "N" },
+            FeatureText::PresetNotSaved { name: "N", detail: "D" },
+            FeatureText::PresetNameInvalid,
+            FeatureText::PresetNameTaken,
+            FeatureText::PresetsNotRead { detail: "D" },
         ]
         .into_iter()
         .chain(export_texts().map(FeatureText::Export))
@@ -801,11 +899,17 @@ mod tests {
                     | FeatureText::SwitchNotSaved { detail }
                     | FeatureText::NoBackup { detail }
                     | FeatureText::Failed { detail }
-                    | FeatureText::CollectionsNotSaved { detail } => assert!(sentence.contains(detail), "{sentence}"),
+                    | FeatureText::CollectionsNotSaved { detail }
+                    | FeatureText::PresetsNotRead { detail } => assert!(sentence.contains(detail), "{sentence}"),
                     FeatureText::DeleteCollectionQuestion { name }
                     | FeatureText::CollectionExists { name }
-                    | FeatureText::CollectionGone { name } => {
+                    | FeatureText::CollectionGone { name }
+                    | FeatureText::ReplacePresetQuestion { name }
+                    | FeatureText::PresetSaved { name } => {
                         assert!(sentence.contains(name), "{sentence}");
+                    }
+                    FeatureText::PresetNotSaved { name, detail } => {
+                        assert!(sentence.contains(name) && sentence.contains(detail), "{sentence}");
                     }
                     FeatureText::CollectionAdded { name, file } | FeatureText::CollectionRemoved { name, file } => {
                         assert!(sentence.contains(name) && sentence.contains(file), "{sentence}");

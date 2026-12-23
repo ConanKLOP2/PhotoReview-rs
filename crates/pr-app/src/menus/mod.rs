@@ -2,6 +2,7 @@
 
 pub mod builder;
 pub mod collections;
+pub mod edit;
 pub mod export;
 pub mod library;
 pub mod model;

@@ -1163,6 +1163,8 @@ impl MainViewModel {
             || !self.event_status.text.is_empty()
             || !self.folder_open_error.is_empty()
             || self.presenter.status_needs_attention()
+            // Rust-only (E4): the info layer, which holds the edit panel (E5), does not fade while editing.
+            || self.is_edit_mode()
     }
 
     /// C# `FolderTitle`.
@@ -1657,6 +1659,7 @@ impl MainViewModel {
                 String::new()
             },
             metadata_badge_text: self.metadata_badge_text(),
+            edit_panel: self.edit_panel_model(),
             center_message_text: self.center_message_text(),
             status_is_error,
             status_wraps: status_is_error || !self.event_status.text.is_empty(),

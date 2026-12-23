@@ -16,6 +16,7 @@ use pr_app::viewmodels::main::MainViewModel;
 use pr_core::abstractions::{DialogService, UiScheduler};
 use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::catalog::types::CatalogEntry;
+use pr_core::edit::preset::PresetStore;
 use pr_core::library::collections::CollectionStore;
 use pr_imaging::cache_key::ImageCacheKey;
 use pr_imaging::preload::scheduler::{EntriesSnapshotFn, RunHandle, SnapshotVersionFn};
@@ -392,6 +393,11 @@ pub fn create_main_view_model(
     )));
     // Rust-only (E3): edited photos are shown with their edit. Without `edits.json` this costs one stat per folder.
     view_model.set_develop(services.edit_source()?, Arc::new(render_platform_image));
+    // Rust-only (E5): read when edit mode opens, not here.
+    view_model.set_preset_store(Arc::new(PresetStore::new(
+        services.file_system(),
+        services.paths().presets_file(),
+    )));
     // Rust-only (E6): Ctrl+E and the "Export" menu.
     view_model.set_exporter(services.jpeg_exporter()?);
     if let Some(gate) = index_gate {
