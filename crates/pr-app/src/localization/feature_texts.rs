@@ -144,6 +144,51 @@ pub enum FeatureText<'a> {
         shown: usize,
         total: usize,
     },
+    /// The photo was marked for the next survey; `count` marks now.
+    SurveyMarked {
+        count: usize,
+    },
+    /// The survey mark was taken away; `count` marks are left.
+    SurveyUnmarked {
+        count: usize,
+    },
+    /// Four photos are marked already.
+    SurveyMarksFull,
+    /// The survey cannot open: fewer than two photos to show.
+    SurveyNeedsTwo,
+    /// The submenu of collections.
+    Collections,
+    /// The collection of the `B` key.
+    QuickCollection,
+    AddOrRemove,
+    ShowOnly,
+    NewCollection,
+    /// The title of the name box of [`NewCollection`](Self::NewCollection).
+    NewCollectionTitle,
+    RenameCollection,
+    DeleteCollection,
+    CollectionNameLabel,
+    DeleteCollectionQuestion {
+        name: &'a str,
+    },
+    /// A toggle of a collection another window deleted or renamed.
+    CollectionGone {
+        name: &'a str,
+    },
+    CollectionExists {
+        name: &'a str,
+    },
+    CollectionAdded {
+        name: &'a str,
+        file: &'a str,
+    },
+    CollectionRemoved {
+        name: &'a str,
+        file: &'a str,
+    },
+    CollectionsNotSaved {
+        detail: &'a str,
+    },
     /// The JPEG export (plan PR E6).
     Export(ExportText<'a>),
 }
@@ -278,51 +323,6 @@ fn export_vietnamese(text: ExportText<'_>) -> String {
         ExportText::ProcessFailed { detail } => format!("không xử lý được ảnh ({detail})."),
         ExportText::WriteFailed { detail } => format!("không ghi được tệp ({detail})."),
     }
-    /// The photo was marked for the next survey; `count` marks now.
-    SurveyMarked {
-        count: usize,
-    },
-    /// The survey mark was taken away; `count` marks are left.
-    SurveyUnmarked {
-        count: usize,
-    },
-    /// Four photos are marked already.
-    SurveyMarksFull,
-    /// The survey cannot open: fewer than two photos to show.
-    SurveyNeedsTwo,
-    /// The submenu of collections.
-    Collections,
-    /// The collection of the `B` key.
-    QuickCollection,
-    AddOrRemove,
-    ShowOnly,
-    NewCollection,
-    /// The title of the name box of [`NewCollection`](Self::NewCollection).
-    NewCollectionTitle,
-    RenameCollection,
-    DeleteCollection,
-    CollectionNameLabel,
-    DeleteCollectionQuestion {
-        name: &'a str,
-    },
-    /// A toggle of a collection another window deleted or renamed.
-    CollectionGone {
-        name: &'a str,
-    },
-    CollectionExists {
-        name: &'a str,
-    },
-    CollectionAdded {
-        name: &'a str,
-        file: &'a str,
-    },
-    CollectionRemoved {
-        name: &'a str,
-        file: &'a str,
-    },
-    CollectionsNotSaved {
-        detail: &'a str,
-    },
 }
 
 fn english_value(value: ValueText) -> &'static str {
@@ -416,7 +416,6 @@ pub fn english(text: FeatureText<'_>) -> String {
         FeatureText::CleanupShownOnly { shown, total } => {
             format!("Only the {shown} of {total} photos the filter shows were checked.")
         }
-        FeatureText::Export(text) => export_english(text),
         FeatureText::SurveyMarked { count } => format!("Marked for survey ({count} of 4)."),
         FeatureText::SurveyUnmarked { count } => format!("Survey mark removed ({count} of 4)."),
         FeatureText::SurveyMarksFull => "Four photos are marked already.".to_owned(),
@@ -440,6 +439,7 @@ pub fn english(text: FeatureText<'_>) -> String {
         FeatureText::CollectionAdded { name, file } => format!("{file} was added to {name}."),
         FeatureText::CollectionRemoved { name, file } => format!("{file} was removed from {name}."),
         FeatureText::CollectionsNotSaved { detail } => format!("Collections were not saved: {detail}."),
+        FeatureText::Export(text) => export_english(text),
     }
 }
 
@@ -517,7 +517,6 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::CleanupShownOnly { shown, total } => {
             format!("Chỉ kiểm tra {shown}/{total} ảnh mà bộ lọc đang hiện.")
         }
-        FeatureText::Export(text) => export_vietnamese(text),
         FeatureText::SurveyMarked { count } => format!("Đã đánh dấu để xem nhiều ảnh ({count}/4)."),
         FeatureText::SurveyUnmarked { count } => format!("Đã bỏ đánh dấu xem nhiều ảnh ({count}/4)."),
         FeatureText::SurveyMarksFull => "Đã đánh dấu đủ 4 ảnh.".to_owned(),
@@ -542,6 +541,7 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::CollectionAdded { name, file } => format!("Đã thêm {file} vào {name}."),
         FeatureText::CollectionRemoved { name, file } => format!("Đã bỏ {file} khỏi {name}."),
         FeatureText::CollectionsNotSaved { detail } => format!("Không lưu được bộ sưu tập: {detail}."),
+        FeatureText::Export(text) => export_vietnamese(text),
     }
 }
 
