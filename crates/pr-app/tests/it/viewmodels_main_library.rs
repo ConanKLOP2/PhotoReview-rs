@@ -1,11 +1,12 @@
 //! Applying and clearing the filtered view of `MainViewModel` (`docs/LIGHTROOM-PLAN.md`, L5) on files under a
 //! `TempRoot`, with a fake metadata source, preload gate and sidecar writer. Rust-only, no C# counterpart. A held
-//! "metadata-index" job is a scan still on its way.
+//! "metadata-index" job is a scan still on its way. Also the collection members that follow file actions (L7).
 
 use crate::support;
 
 use std::collections::HashMap;
 use std::io;
+use std::io::Write as _;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -14,9 +15,13 @@ use std::time::Duration;
 use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter};
 use pr_app::coordinators::metadata_index::{MetadataSource, PreloadGate};
 use pr_app::localization::feature_texts::{self, FeatureText};
+use pr_app::menus::library::{self, LibraryAction};
+use pr_core::io::physical::PhysicalFileSystem;
+use pr_core::library::collections::CollectionStore;
 use pr_core::library::meta::{ExifMeta, FlagValue, Stars, XmpMeta};
 use pr_core::library::view::{Filter, SortKey, SortSpec};
-use pr_core::metadata::{Label, LabelNames, Rating, XmpChange};
+use pr_core::metadata::{Label, LabelNames, Rating, Replaced, XmpChange};
+use pr_core::model::RawPairMode;
 use support::main_env::{EnvOptions, MainEnv};
 use support::preview_fakes::lock;
 
@@ -75,11 +80,16 @@ struct Writer {
 }
 
 impl MetadataWriter for Writer {
-    fn write(&self, _photo: &str, _change: &XmpChange) -> Result<(), MetadataFailure> {
+    fn write(
+        &self,
+        _photo: &str,
+        _change: &XmpChange,
+        _expected: Option<&XmpChange>,
+    ) -> Result<Replaced, MetadataFailure> {
         if self.fail.load(Ordering::SeqCst) {
             return Err(MetadataFailure::Folder(io::Error::other("scripted failure")));
         }
-        Ok(())
+        Ok(Replaced::Nothing)
     }
 }
 
@@ -93,7 +103,11 @@ struct Rig {
 impl Rig {
     /// A folder of `files` with the given stars, opened, rating on.
     fn with(files: &[(&str, u8)]) -> Self {
-        let mut env = MainEnv::with_options(EnvOptions::default());
+        Self::with_options(EnvOptions::default(), files)
+    }
+
+    fn with_options(options: EnvOptions, files: &[(&str, u8)]) -> Self {
+        let mut env = MainEnv::with_options(options);
         let source = Arc::new(Source::default());
         lock(&source.stars).extend(files.iter().map(|(name, stars)| ((*name).to_owned(), *stars)));
         let writer = Arc::new(Writer::default());
@@ -458,4 +472,400 @@ fn a_label_key_reads_no_settings_on_the_ui_thread_and_the_written_text_is_read_b
     rig.env.settle();
 
     assert_eq!(rig.listed(), ["1.jpg"]);
+}
+
+fn choose(rig: &mut Rig, id: &str) {
+    let state = rig.env.vm.library_menu_state().expect("menu state");
+    let menu = library::entries(&state);
+    let action = menu.action(id).unwrap_or_else(|| panic!("no {id}"));
+    rig.env.vm.apply_library_action(state.folder_epoch, action);
+    rig.env.settle();
+}
+
+#[test]
+fn the_menu_reads_on_request_counts_filters_sorts_and_clears() {
+    let mut rig = Rig::new();
+    let state = rig.env.vm.library_menu_state().expect("menu state");
+    rig.env.settle();
+    assert_eq!(rig.source.reads(), 0, "opening the menu reads nothing");
+    assert_eq!(state.counts.xmp_pending, 4);
+
+    choose(&mut rig, "Library.Read");
+    let state = rig.env.vm.library_menu_state().unwrap();
+    assert_eq!((state.counts.ratings[5], state.reading), (2, 0));
+    assert_eq!(rig.listed().len(), 4, "reading hides nothing");
+
+    // Values in the submenu: unrated, one star, five stars.
+    choose(&mut rig, "Library.Rating.2");
+    assert_eq!(rig.listed(), ["1.jpg", "3.jpg"]);
+    let state = rig.env.vm.library_menu_state().unwrap();
+    assert_eq!((state.shown, state.total), (2, 4));
+
+    choose(&mut rig, "Library.Sort.Name");
+    choose(&mut rig, "Library.Sort.Descending");
+    assert_eq!(rig.listed(), ["3.jpg", "1.jpg"], "the filter stays");
+
+    choose(&mut rig, "Library.Clear");
+    assert_eq!(rig.listed().len(), 4);
+    assert_eq!(rig.env.vm.library_view(), None);
+}
+
+#[test]
+fn a_choice_of_a_menu_of_another_folder_does_nothing() {
+    let mut rig = Rig::new();
+    let state = rig.env.vm.library_menu_state().unwrap();
+    let (other, _) = rig.env.images("other", &["8.jpg", "9.jpg"]);
+    rig.env.open(&other);
+
+    let sort = LibraryAction::Sort(Some(SortKey::Name));
+    rig.env.vm.apply_library_action(state.folder_epoch, &sort);
+
+    assert_eq!(rig.env.vm.library_view(), None);
+}
+
+#[test]
+fn duplicate_cleanup_under_a_filter_checks_the_shown_photos_only_and_says_so() {
+    let mut rig = Rig::with(&[("a.jpg", 5), ("a (1).jpg", 5), ("a (2).jpg", 0)]);
+    rig.apply_stars(5);
+    rig.env.settle();
+
+    rig.env.vm.remove_duplicates(true);
+    rig.env.settle();
+
+    assert!(rig.exists("a.jpg") && !rig.exists("a (1).jpg"));
+    assert!(rig.exists("a (2).jpg"), "hidden by the filter");
+    let notice = feature_texts::english(FeatureText::CleanupShownOnly { shown: 2, total: 3 });
+    let status = rig.env.vm.status_text();
+    assert!(status.ends_with(&notice), "{status}");
+}
+
+#[test]
+fn a_filter_that_hides_the_photo_changes_the_target_of_the_menu() {
+    let mut rig = Rig::new();
+    rig.env.vm.next(); // 2.jpg, one star
+    rig.env.settle();
+    let at_open = rig.env.vm.menu_file_target();
+    assert!(at_open.is_some());
+
+    rig.apply_stars(5);
+    rig.env.settle();
+
+    assert_ne!(rig.env.vm.menu_file_target(), at_open);
+}
+
+#[test]
+fn duplicate_cleanup_under_a_filter_does_not_claim_a_check_that_has_not_finished() {
+    let mut rig = Rig::with(&[("a.jpg", 5), ("a (1).jpg", 5), ("a (2).jpg", 0)]);
+    rig.apply_stars(5);
+    rig.env.settle();
+    let notice = feature_texts::english(FeatureText::CleanupShownOnly { shown: 2, total: 3 });
+
+    rig.env.vm.remove_duplicates(true);
+    let running = rig.env.vm.status_text();
+    assert!(!running.contains(&notice), "{running}");
+
+    assert!(rig.env.vm.cancel_duplicate_check());
+    rig.env.settle();
+    let canceled = rig.env.vm.status_text();
+    assert!(!canceled.contains(&notice), "{canceled}");
+    assert!(rig.exists("a (1).jpg"));
+}
+
+/// Deletes (or moves) 1.jpg after this window rated it, then gives 2.jpg that name.
+fn rate_remove_and_reuse_the_name(remove: fn(&mut Rig)) {
+    let mut rig = Rig::with(&[("1.jpg", 0), ("2.jpg", 0)]);
+    rig.apply_stars(0); // connects the index to the values of both
+    rig.env.settle();
+    rig.rate(5); // 1.jpg
+    rig.env.settle();
+
+    remove(&mut rig);
+    rig.env.settle();
+    assert!(!rig.exists("1.jpg"));
+    rig.env.vm.rename_current("1");
+    rig.env.settle();
+    assert!(rig.exists("1.jpg") && !rig.exists("2.jpg"));
+
+    rig.apply_stars(5);
+    rig.env.settle();
+
+    assert_eq!(rig.env.vm.library_view(), None, "the new 1.jpg has no stars");
+    assert_eq!(rig.env.vm.status_text(), dropped_text());
+}
+
+#[test]
+fn a_recycled_photo_leaves_no_rating_to_the_next_owner_of_its_name() {
+    rate_remove_and_reuse_the_name(|rig| {
+        rig.env.vm.recycle();
+    });
+}
+
+#[test]
+fn a_moved_photo_leaves_no_rating_to_the_next_owner_of_its_name() {
+    rate_remove_and_reuse_the_name(|rig| {
+        rig.env.vm.run_action(0);
+    });
+}
+
+#[test]
+fn a_photo_recycled_by_the_duplicate_cleanup_leaves_no_rating_to_the_next_owner_of_its_name() {
+    let mut rig = Rig::with(&[("a.jpg", 0), ("a (1).jpg", 0)]);
+    let folder = Path::new(&rig.folder);
+    std::fs::write(
+        folder.join("a (1).jpg"),
+        std::fs::read(folder.join("a.jpg")).expect("read"),
+    )
+    .expect("copy");
+    rig.env.open(&rig.folder.clone());
+    while rig.current() != "a (1).jpg" {
+        rig.env.vm.next();
+        rig.env.settle();
+    }
+    rig.rate(5);
+    rig.env.settle();
+
+    rig.env.vm.remove_duplicates(true);
+    rig.env.settle();
+    assert!(!rig.exists("a (1).jpg"), "the numbered copy went");
+    rig.env.vm.rename_current("a (1)");
+    rig.env.settle();
+    assert!(rig.exists("a (1).jpg") && !rig.exists("a.jpg"));
+
+    rig.apply_stars(5);
+    rig.env.settle();
+
+    assert_eq!(rig.env.vm.library_view(), None);
+}
+
+#[test]
+fn a_photo_that_an_undo_brings_back_has_its_values_read_again() {
+    let mut rig = Rig::with(&[("1.jpg", 0), ("2.jpg", 0)]);
+    rig.rate(5); // 1.jpg
+    rig.env.settle();
+    rig.env.vm.recycle();
+    rig.env.settle();
+    // The restored file says something else than what this window saved before.
+    lock(&rig.source.stars).insert("1.jpg".to_owned(), 3);
+
+    rig.env.vm.undo();
+    rig.env.settle();
+    rig.apply_stars(3);
+    rig.env.settle();
+
+    assert_eq!(rig.listed(), ["1.jpg"]);
+}
+
+#[test]
+fn removing_a_jpeg_keeps_the_rating_that_still_waits_for_its_raw() {
+    let mut rig = Rig::with(&[("1.cr3", 0), ("1.jpg", 0), ("2.jpg", 0)]);
+    while rig.current() != "1.jpg" {
+        rig.env.vm.next();
+        rig.env.settle();
+    }
+    rig.env.vm.recycle();
+    rig.env.vm.previous(); // 1.cr3, while the delete runs
+    assert_eq!(rig.current(), "1.cr3");
+    rig.rate(5); // held until the delete is over
+    rig.env.settle();
+    assert!(!rig.exists("1.jpg") && rig.exists("1.cr3"));
+
+    rig.apply_stars(5);
+    rig.env.settle();
+
+    assert_eq!(rig.listed(), ["1.cr3"]);
+}
+
+/// L7: a collection of the photos of the rig, connected to the view model.
+fn collect(rig: &mut Rig, names: &[&str]) -> Arc<CollectionStore> {
+    let file = Path::new(&rig.folder).join("..").join("data").join("collections.json");
+    let store = Arc::new(CollectionStore::new(Arc::new(PhysicalFileSystem), file));
+    let members: Vec<String> = names.iter().map(|name| path_of(rig, name)).collect();
+    store.add("trip", &members).expect("add");
+    rig.env.vm.set_collection_store(Arc::clone(&store));
+    store
+}
+
+fn path_of(rig: &Rig, name: &str) -> String {
+    Path::new(&rig.folder).join(name).to_string_lossy().into_owned()
+}
+
+/// The members, relative to the folder of the rig.
+fn members(rig: &Rig, store: &CollectionStore) -> Vec<String> {
+    let folder = path_of(rig, "");
+    store
+        .load()
+        .expect("load")
+        .into_iter()
+        .flat_map(|collection| collection.members)
+        .map(|member| {
+            // TempRoot may print short names: compare the tail.
+            member.get(folder.len()..).map_or_else(|| member.clone(), str::to_owned)
+        })
+        .collect()
+}
+
+#[test]
+fn a_collection_member_follows_a_move_and_its_undo() {
+    let mut rig = Rig::new();
+    let store = collect(&mut rig, &["1.jpg", "2.jpg"]);
+
+    rig.env.vm.run_action(0); // move 1.jpg
+    rig.env.settle();
+    assert_eq!(members(&rig, &store), [r"Sorted\1.jpg", "2.jpg"]);
+
+    rig.env.vm.undo();
+    rig.env.settle();
+    assert_eq!(members(&rig, &store), ["1.jpg", "2.jpg"]);
+}
+
+#[test]
+fn a_collection_member_follows_a_rename_and_its_undo() {
+    let mut rig = Rig::new();
+    let store = collect(&mut rig, &["1.jpg"]);
+
+    rig.env.vm.rename_current("9");
+    rig.env.settle();
+    assert_eq!(members(&rig, &store), ["9.jpg"]);
+
+    rig.env.vm.undo();
+    rig.env.settle();
+    assert!(rig.exists("1.jpg"));
+    assert_eq!(members(&rig, &store), ["1.jpg"]);
+}
+
+#[test]
+fn a_copy_a_delete_and_their_undo_leave_the_collection_as_it_is() {
+    let mut rig = Rig::new();
+    let store = collect(&mut rig, &["1.jpg"]);
+
+    rig.env.vm.run_action(1); // copy
+    rig.env.settle();
+    rig.env.vm.undo();
+    rig.env.settle();
+    assert_eq!(members(&rig, &store), ["1.jpg"]);
+
+    rig.env.vm.recycle();
+    rig.env.settle();
+    assert!(!rig.exists("1.jpg"));
+    assert_eq!(members(&rig, &store), ["1.jpg"], "a recycled member is kept");
+
+    rig.env.vm.undo();
+    rig.env.settle();
+    assert_eq!(members(&rig, &store), ["1.jpg"]);
+}
+
+#[test]
+fn a_failed_move_changes_no_collection() {
+    let mut rig = Rig::new();
+    let store = collect(&mut rig, &["1.jpg"]);
+    let sorted = Path::new(&rig.folder).join("Sorted");
+    std::fs::create_dir_all(&sorted).expect("folder");
+    std::fs::write(sorted.join("1.jpg"), b"another file of this name").expect("write");
+
+    rig.env.vm.run_action(0);
+    rig.env.settle();
+
+    assert!(rig.exists("1.jpg"), "the move was refused");
+    assert_eq!(members(&rig, &store), ["1.jpg"]);
+}
+
+#[test]
+fn both_files_of_a_capture_follow_its_move_and_undo() {
+    let mut rig = Rig::with(&[("1.cr3", 0), ("1.jpg", 0), ("2.jpg", 0)]);
+    rig.env.update_settings(|settings| {
+        settings.raw_support_enabled = true;
+        settings.raw_pair_mode = RawPairMode::PreferJpeg;
+    });
+    let folder = rig.folder.clone();
+    rig.env.open(&folder);
+    let store = collect(&mut rig, &["1.cr3", "1.jpg"]);
+    assert_eq!(rig.env.vm.catalog().count(), 2, "one capture and one photo");
+
+    rig.env.vm.run_action(0);
+    rig.env.settle();
+    assert_eq!(members(&rig, &store), [r"Sorted\1.cr3", r"Sorted\1.jpg"]);
+
+    rig.env.vm.undo();
+    rig.env.settle();
+    assert_eq!(members(&rig, &store), ["1.cr3", "1.jpg"]);
+}
+
+#[test]
+fn a_collection_file_that_cannot_be_read_does_not_stop_the_move() {
+    let mut rig = Rig::new();
+    let store = collect(&mut rig, &["1.jpg"]);
+    let file = Path::new(&rig.folder).join("..").join("data").join("collections.json");
+    std::fs::write(&file, b"damaged").expect("write");
+
+    rig.env.vm.run_action(0);
+    rig.env.settle();
+
+    assert!(!rig.exists("1.jpg"), "the move went through");
+    assert!(!rig.env.vm.is_file_action_in_progress());
+    assert_eq!(std::fs::read(&file).expect("read"), b"damaged");
+    assert!(store.load().is_err());
+}
+
+/// Moves as asked, but a file that comes back from `Sorted` under the name `changed` grows while it does: the undo then
+/// fails its size check although the file is where it was.
+fn changes_on_the_way_back(changed: &'static str) -> EnvOptions {
+    EnvOptions {
+        move_override: Some(Arc::new(move |from: &Path, to: &Path| {
+            std::fs::rename(from, to)?;
+            let back = from.parent().is_some_and(|folder| folder.ends_with("Sorted"));
+            if back && to.file_name().is_some_and(|name| name == changed) {
+                std::fs::OpenOptions::new().append(true).open(to)?.write_all(b"+")?;
+            }
+            Ok(())
+        })),
+        ..EnvOptions::default()
+    }
+}
+
+#[test]
+fn a_collection_member_follows_an_undo_that_fails_only_its_check() {
+    let mut rig = Rig::with_options(changes_on_the_way_back("1.jpg"), &[("1.jpg", 0), ("2.jpg", 0)]);
+    let store = collect(&mut rig, &["1.jpg"]);
+    rig.env.vm.run_action(0);
+    rig.env.settle();
+    assert_eq!(members(&rig, &store), [r"Sorted\1.jpg"]);
+
+    rig.env.vm.undo();
+    rig.env.settle();
+
+    assert!(rig.exists("1.jpg") && !rig.exists(r"Sorted\1.jpg"), "the file is back");
+    assert_eq!(members(&rig, &store), ["1.jpg"]);
+}
+
+#[test]
+fn both_files_of_a_capture_follow_an_undo_that_fails_only_its_check() {
+    for changed in ["1.cr3", "1.jpg"] {
+        let mut rig = Rig::with_options(
+            changes_on_the_way_back(changed),
+            &[("1.cr3", 0), ("1.jpg", 0), ("2.jpg", 0)],
+        );
+        rig.env.update_settings(|settings| {
+            settings.raw_support_enabled = true;
+            settings.raw_pair_mode = RawPairMode::PreferJpeg;
+        });
+        let folder = rig.folder.clone();
+        rig.env.open(&folder);
+        let store = collect(&mut rig, &["1.cr3", "1.jpg"]);
+        rig.env.vm.run_action(0);
+        rig.env.settle();
+
+        rig.env.vm.undo();
+        rig.env.settle();
+
+        // Whatever came back before the failure: every member names where its file is.
+        assert!(rig.exists(changed), "{changed} is back");
+        for (name, member) in ["1.cr3", "1.jpg"].into_iter().zip(members(&rig, &store)) {
+            let expected = if rig.exists(name) {
+                name.to_owned()
+            } else {
+                format!(r"Sorted\{name}")
+            };
+            assert_eq!(member, expected, "{changed} changed");
+        }
+    }
 }

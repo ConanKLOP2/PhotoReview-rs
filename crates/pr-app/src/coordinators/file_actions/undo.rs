@@ -95,6 +95,7 @@ impl FileActionController {
                 None
             }
         };
+        let is_rename = rename_identity.is_some();
         let folder_gen = self.deps.clock.current_folder();
         let ticket = self.next_ticket;
         self.next_ticket += 1;
@@ -104,6 +105,9 @@ impl FileActionController {
             current_folder: current_folder.map(str::to_string),
             rename_identity,
         });
+        // Rust-only (L7): the names a rename undo goes back from are known here only.
+        let follower = self.collection_follower();
+        let renamed_to = (follower.is_some() && is_rename).then(|| self.renamed_to.clone());
         let job = Box::new(move || {
             let run = catch_unwind(AssertUnwindSafe(|| {
                 let mut guard = undo.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -113,6 +117,13 @@ impl FileActionController {
                 Ok(result) => UndoOutcome::Result(result),
                 Err(payload) => UndoOutcome::Panicked(describe_panic(payload.as_ref())),
             };
+            if let Some(follower) = &follower
+                && let UndoOutcome::Result(result) = &outcome
+                // The undo of a Copy removes the copy; its source never left.
+                && result.operation != Some(FileOperationType::Copy)
+            {
+                follower.follow(&restored_from(&with_unverified(result), renamed_to.as_ref()));
+            }
             FileActionEvent::Undone { ticket, outcome }
         });
         self.deps.worker.submit(WorkerLane::FileAction, job);
@@ -165,7 +176,7 @@ impl FileActionController {
         // C# TryHandleRenameUndoAsync returns false for a successful restore outside this folder;
         // continue through the generic path below so its move-position/session handling still runs.
         if rename_undo && (in_folder || !result.succeeded) {
-            let renames = self.restored_from(&result, true);
+            let renames = restored_from(&result, Some(&self.renamed_to));
             let _ = self.apply_rename_undo(cx, &renames, in_folder);
             if self.present == PresentState::Running {
                 self.parked = Some(ParkedTail::Rename(super::actions::RenameTail {
@@ -329,40 +340,7 @@ impl FileActionController {
             .undo_in_flight
             .as_ref()
             .is_some_and(|flight| flight.rename_identity.is_some());
-        self.restored_from(result, rename)
-    }
-
-    /// `old path -> restored path` of an undo. A `rename` of several files is looked up in the remembered new names; a
-    /// Move keeps the file names, so its files were in the folder of `destination`.
-    fn restored_from(&self, result: &UndoResult, rename: bool) -> PathKeyMap {
-        let mut paths = PathKeyMap::new();
-        let destination = result.destination.as_deref().filter(|path| !path.is_empty());
-        match result.restored_paths.as_ref().filter(|restored| !restored.is_empty()) {
-            Some(restored) => {
-                let folder = destination.and_then(get_directory_name);
-                for path in restored {
-                    let was = if rename {
-                        self.renamed_to.get(path).cloned()
-                    } else {
-                        folder.as_deref().map(|folder| {
-                            Path::new(folder)
-                                .join(get_file_name(path))
-                                .to_string_lossy()
-                                .into_owned()
-                        })
-                    };
-                    if let Some(was) = was {
-                        paths.insert(was, path.clone());
-                    }
-                }
-            }
-            None => {
-                if let Some(destination) = destination.filter(|_| result.succeeded && !result.source.is_empty()) {
-                    paths.insert(destination.to_owned(), result.source.clone());
-                }
-            }
-        }
-        paths
+        restored_from(result, rename.then_some(&self.renamed_to))
     }
 
     /// The restored paths of a capture undo that are in the current folder (`None` when the result lists none).
@@ -581,4 +559,55 @@ impl FileActionController {
         }
         i32::try_from(index).unwrap_or(i32::MAX)
     }
+}
+
+/// Rust-only (L7): `result` with the files that are back although their check failed counted as restored, for what
+/// records where files are. The catalog keeps the C# handling of the failed undo.
+fn with_unverified(result: &UndoResult) -> UndoResult {
+    let mut moved = result.clone();
+    if moved.returned_unverified.is_empty() {
+        return moved;
+    }
+    if moved.restored_paths.is_none() && moved.returned_unverified == [moved.source.as_str()] {
+        // A single file (also the undo of a rename): `destination -> source`.
+        moved.succeeded = true;
+    } else {
+        moved
+            .restored_paths
+            .get_or_insert_with(Vec::new)
+            .append(&mut moved.returned_unverified);
+    }
+    moved
+}
+
+/// `old path -> restored path` of an undo. `renamed_to` is given for a rename: its files are looked up in the remembered
+/// new names; a Move keeps the file names, so its files were in the folder of `destination`.
+fn restored_from(result: &UndoResult, renamed_to: Option<&PathKeyMap>) -> PathKeyMap {
+    let mut paths = PathKeyMap::new();
+    let destination = result.destination.as_deref().filter(|path| !path.is_empty());
+    match result.restored_paths.as_ref().filter(|restored| !restored.is_empty()) {
+        Some(restored) => {
+            let folder = destination.and_then(get_directory_name);
+            for path in restored {
+                let was = match renamed_to {
+                    Some(renamed_to) => renamed_to.get(path).cloned(),
+                    None => folder.as_deref().map(|folder| {
+                        Path::new(folder)
+                            .join(get_file_name(path))
+                            .to_string_lossy()
+                            .into_owned()
+                    }),
+                };
+                if let Some(was) = was {
+                    paths.insert(was, path.clone());
+                }
+            }
+        }
+        None => {
+            if let Some(destination) = destination.filter(|_| result.succeeded && !result.source.is_empty()) {
+                paths.insert(destination.to_owned(), result.source.clone());
+            }
+        }
+    }
+    paths
 }

@@ -282,3 +282,21 @@ fn capture_groups_golden_matches_dotnet() {
     }
     assert_eq!((builds, grouped_cases), (28, 11));
 }
+
+// New test: a list with only one of JPEG and RAW comes back unchanged (the shortcut), and one of each still groups
+// wherever the second kind sits.
+#[test]
+fn group_entries_single_kind_is_unchanged_and_mixed_still_groups() {
+    for names in [
+        ["C:\\p\\a.jpg", "C:\\p\\a.jpeg", "C:\\p\\b.png"],
+        ["C:\\p\\a.cr2", "C:\\p\\a.nef", "C:\\p\\b.png"],
+    ] {
+        let entries: Vec<CatalogEntry> = names.iter().map(|name| entry(name)).collect();
+        assert_eq!(group_entries(&entries, RawPairMode::PreferJpeg, None), entries);
+    }
+
+    let entries = [entry("C:\\p\\a.JPG"), entry("C:\\p\\b.png"), entry("C:\\p\\a.CR2")];
+    let grouped = group_entries(&entries, RawPairMode::PreferJpeg, None);
+    assert_eq!(grouped.len(), 2);
+    assert!(grouped[0].capture_group.is_some());
+}

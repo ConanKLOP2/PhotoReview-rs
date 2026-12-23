@@ -1,6 +1,9 @@
 //! Port of `PhotoReview.Core/Localization/LanguageLoader.cs` (C# baseline d92d6aae, 144 lines): loads translation files from the shipped
 //! folder (`<app>\Languages`) and the user folder (`%LOCALAPPDATA%\PhotoReviewRs\Languages`, docs/adr/R0002; the C# app uses `...\PhotoReview\Languages`).
 //! Files are untrusted: a broken or oversized file is skipped with a warning, never a panic. Contract: `contracts/W2-04.md`.
+//!
+//! Rust-only: the shipped folder's `en.json` is not opened (ADR-D-2026-12-24-startup-skip-redundant-work): the same catalog is
+//! embedded, English is always listed with the built-in names and a shipped English file is never an overlay.
 
 use std::cmp::Ordering;
 use std::collections::HashSet;
@@ -262,21 +265,22 @@ impl LanguageLoader {
     /// C# `ReadAll`: the shipped folder, then the user folder; warnings of every folder and file are appended in order.
     fn read_all(&self, warnings: &mut Vec<String>) -> Vec<ReadCatalog> {
         let mut all = Vec::new();
-        for catalog in self.read_folder(&self.shipped_dir, warnings) {
+        for catalog in self.read_folder(&self.shipped_dir, Some(ENGLISH_CODE), warnings) {
             all.push(ReadCatalog {
                 catalog,
                 is_user: false,
             });
         }
         if let Some(user_dir) = &self.user_dir {
-            for catalog in self.read_folder(user_dir, warnings) {
+            for catalog in self.read_folder(user_dir, None, warnings) {
                 all.push(ReadCatalog { catalog, is_user: true });
             }
         }
         all
     }
 
-    fn read_folder(&self, dir: &Path, warnings: &mut Vec<String>) -> Vec<LanguageCatalog> {
+    /// `skip_stem`: the file `<skip_stem>.json` (ignoring case) is neither stat-ed nor read.
+    fn read_folder(&self, dir: &Path, skip_stem: Option<&str>, warnings: &mut Vec<String>) -> Vec<LanguageCatalog> {
         let mut catalogs = Vec::new();
         if !self.file_system.directory_exists(dir) {
             return catalogs;
@@ -296,7 +300,8 @@ impl LanguageLoader {
 
         for (name, file) in files {
             // Translator notes (en.notes.json) and other dotted names are not catalogs.
-            if get_file_name_without_extension(&name).contains('.') {
+            let stem = get_file_name_without_extension(&name);
+            if stem.contains('.') || skip_stem.is_some_and(|skip| eq_ignore_case(stem, skip)) {
                 continue;
             }
             if let Some(stat) = self.file_system.get_file_stat(&file)

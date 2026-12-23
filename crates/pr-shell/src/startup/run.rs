@@ -19,13 +19,13 @@ use pr_core::abstractions::{DialogService, Log};
 use pr_core::diagnostics::perf::startup_mark;
 use pr_core::diagnostics::perf_csv::PerfCsvListener;
 use pr_core::io::physical::PhysicalFileSystem;
-use pr_l10n::localizer::{Localizer, built_in_english_localizer, set_number_culture};
+use pr_l10n::localizer::{Localizer, set_number_culture};
 use pr_platform_win::host::message_loop::MessageLoop;
 use pr_platform_win::host::ui_dispatcher::Win32UiDispatcher;
 use pr_platform_win::shell_startup::dpi::ensure_per_monitor_v2;
 use pr_platform_win::shell_startup::local_time::local_time_parts;
 use pr_platform_win::shell_startup::locale::user_number_culture;
-use pr_platform_win::shell_startup::warmup::{warm_graphics, warm_settings_parser};
+use pr_platform_win::shell_startup::warmup::warm_graphics;
 use pr_platform_win::shell_viewing::presentation_sink::ShellPresentationHub;
 
 use super::error::{StartupError, catch_step};
@@ -44,9 +44,9 @@ impl ShellStartup {
     /// Never panics. In order:
     ///
     /// 1. Parse the launch arguments; record `process_start`; start the perf listener (`appStartup` mark).
-    /// 2. `ensure_per_monitor_v2`; set the number culture before any thread that formats a text exists (read once; a later change of the Windows regional settings needs a restart); warm the settings parser and the graphics on fire-and-forget workers.
+    /// 2. `ensure_per_monitor_v2`; set the number culture before any thread that formats a text exists (read once; a later change of the Windows regional settings needs a restart); warm the graphics on a fire-and-forget worker (C# also warms the settings parser; native code has no JIT to warm).
     /// 3. Create the dispatcher and `MessageLoop`: an `Err(HostError)` BEFORE the loop exists is logged forced and the run returns `EXIT_STARTUP_FAILED` (no box: nothing can show one yet; the C# `Main` crashed).
-    /// 4. Create the router and the hub; install the process hooks BEFORE the warm-up threads of step 2 start (see there).
+    /// 4. Create the router and the hub; install the process hooks BEFORE the warm-up thread of step 2 starts (see there).
     /// 5. The FIRST step is posted, not run inline (C# `dispatcher.Post(() => _ = RunStartupGuardedAsync())`).
     /// 6. The loop (C# lines 175-194): a loop fault is logged and counted; `MAX_LOOP_FAULTS` of them give up with `EXIT_STARTUP_FAILED`. The `catch_unwind` around `run` is THE ONE panic catch of the UI thread.
     /// 7. `forced_exit` (when set) replaces the exit code; run the shutdown; then `dispatcher.shutdown()` LAST (C# `using var dispatcher`), so late posts of workers are dropped. Every `ui_hop` continuation captures a `Weak<StartupState>` (an undelivered hop must not keep the state, and through it the dispatcher, alive after `run` returns).
@@ -64,17 +64,12 @@ impl ShellStartup {
         let mark: MarkFn = options.mark.take().unwrap_or_else(|| Arc::new(startup_mark));
         mark("appStartup");
         ensure_per_monitor_v2(None);
-        // Before the warm-up threads start : a panic in a warm-up thread must reach the hook, not the default one (GUI subsystem: nobody sees that).
+        // Before the warm-up thread starts: a panic in a warm-up thread must reach the hook, not the default one (GUI subsystem: nobody sees that).
         if options.install_process_hooks {
             install_process_hooks(log.clone());
         }
         // C# `CultureInfo.CurrentCulture`: published before any worker, window or dialog formats a number. Display only: files are written invariant.
         set_number_culture(options.number_culture.take().unwrap_or_else(user_number_culture));
-        let warm_mark = mark.clone();
-        drop(warm_settings_parser(
-            Arc::new(LocalizerSettingsTexts::new(built_in_english_localizer())),
-            Box::new(move |phase| warm_mark(phase)),
-        ));
         if options.warm_graphics {
             let warm_mark = mark.clone();
             drop(warm_graphics(Box::new(move |phase| warm_mark(phase))));

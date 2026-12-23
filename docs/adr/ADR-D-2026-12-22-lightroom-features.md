@@ -135,12 +135,28 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - With rating on, the right-click menu gets a "Rating" submenu after the C# items (stars, flag, colour label, and their removal), and a badge at the top right shows the stars, flag and label of the photo on screen (the selected cell in Compare). It fades with the other overlay panels.
 - The badge shows what the sidecar already says (for example from Lightroom): the sidecar of the photo on screen only is read by the write worker, once per photo and folder load. A value still waiting to be written stays on top of what was read. A photo without a sidecar, a lone JPEG, a read-only format and a sidecar the parser refuses show no badge; XMP inside JPEG or DNG files is not read.
 
+### Undo of rating changes (plan PR R6)
+
+- One level, in memory only, never in the journal. It holds the newest write that changed a file; a key that changed nothing leaves it.
+- Ctrl+Z, the undo key and the menu entry take the newer of this change and the undoable file action, by key press order. The other one stays for the next Undo.
+- Undo waits for accepted writes. If one of them fails, the Undo is dropped, so it never reverts something older than what was asked for. While a rating key still waits for the Explorer order, Undo says another operation is running.
+- The undo is an ordinary queued write that is made only if the property still holds the text the app wrote, checked against the bytes that are patched; else the file is left as it is and read again. A label is compared and restored by its exact text, so renaming the labels in the settings does not stop the Undo.
+- A failed Undo is always told in the status line. It is over when a retry cannot cure it: the value was changed since, the photo is gone or gets no sidecar, the parser refuses the sidecar (also as too large), or the settings file is not understood. Any other failure (read-only, being written, I/O, backup) keeps the change for one more Undo; when that one fails too, the next Undo takes the older file action. Alternative rejected: keeping it until it succeeds, which blocks the older file Undo for good.
+- An absent rating or flag comes back as `0`; a sidecar the app created stays. An old value the app never writes (such as rating -1) is not replaced by another one: Undo says so.
+
 ### Applying and clearing a view (plan PR L5)
 
 - A requested view waits until the index has every value it needs and no folder load, Explorer order or file action runs; it is applied once. A change of values afterwards (a new rating, a failed write) does not apply it again.
 - Opening or reloading a folder, also after a settings change, drops the request, the applied view and the values read.
 - Clearing a view, or a removal that leaves no visible photo, discards the file commands and keys that still wait; the action that already runs goes on. Alternative rejected: running them on the photo then shown.
-- The window has no control that applies a view yet (plan PR L6).
+- The control is the submenu "Filter and sort" at the end of the right-click menu (plan PR L6), present whenever a photo is shown. Undo: revert plan PR L6.
+
+### The "Filter and sort" menu (plan PR L6)
+
+- Opening the menu reads nothing. It lists the values read so far, with counts over the whole folder (not narrowed by the filter); "Read photo information", or applying a filter or sort, reads the rest, and the menu opened again shows the progress. Alternative rejected: reading every photo when the menu opens, which costs one open per file on every first right-click.
+- The rating, flag and label facets and the rating sort are offered only with rating on (a ticked one stays listed, so it can be unticked).
+- A facet lists at most 100 values and says how many it left out; ticked values are always listed. A choice made in a menu of a folder that was replaced meanwhile does nothing.
+- Duplicate cleanup under a filter checks and recycles shown photos only; its status lines say how many of the folder's photos were checked.
 
 ### Synced zoom and pan in Compare (plan PR C3)
 
@@ -176,10 +192,33 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - The survey does not open while the Explorer order, a held key or a file action is pending.
 - No keys and no drawing yet (plan PR C8); file actions on a cell are plan PR C7.
 - Undo: revert plan PR C6.
+### Crop geometry (plan PR E7a)
+
+- The crop is five integers on the upright image (orientation applied first): ratio width and height `0..=10000` (either 0 = the image's own ratio), size `1..=1000` (thousandths of the largest rectangle of that ratio that fits), offsets `-1000..=1000` (position in the free space, 0 centred). Out-of-range values are clamped, never an error. The result is at least 1x1.
+- Values are relative, so preview, full size and export keep the same part, to within a pixel of rounding. Alternative rejected: pixel rectangles, which depend on the resolution they were set at.
+- Crop comes before tone, in one pass with one new buffer. A crop that keeps the whole image with a neutral tone makes no buffer.
+- This step is the renderer only (`pr-imaging` `develop`); the window does not crop yet.
 
 ### Rust-only JSON stores
 
 `collections.json` and `edits.json` can be open in several processes, one per folder. Every change takes a lock file (opened with `OpenOptionsExt::share_mode(0)`, retried for a bounded time on a sharing violation; closing the handle or ending the process releases it), reloads the file, applies that one change and writes it with `FileSystem::write_all_text_atomic(.., durable = true)`. A damaged file or a file of a newer version is read-only and never overwritten. Unknown fields are kept. Alternative rejected: `std::fs::File::lock`, stable only from Rust 1.89, above the declared `rust-version` 1.86.
+
+### Collection store (plan PR L7)
+
+- `collections.json` sits next to `metadata-settings.json`: `{"version": 1, "collections": [{"name": "...", "members": ["<full path>"]}]}`. The lock file is `collections.json.lock`; reading takes it too. The wait is 2 s. A file over 16 MiB, one that is not strict UTF-8 JSON, has no number as `version` or has another shape counts as damaged.
+- Members follow what a Move, a Rename and their Undo really moved, in the file-action job after the files. A failed or rolled-back action changes nothing; Copy and Delete change nothing; a missing member is kept. A move onto the path of a missing member merges the two, and the Undo then takes that one entry back.
+- Nothing is created while there is no file. A store that cannot be written is logged and the file action still succeeds; that membership then stays at the old path.
+- Not followed: a Recovery retry, startup recovery, and moves made by other programs.
+
+### Edit recipes (plan PR E1)
+
+- `edits.json` sits next to `collections.json` and follows the store rules above: `{"version": 1, "edits": [{"path", "hash", "length", "exposure", "temperature", "tint", "contrast", "crop": {"left", "top", "width", "height"}, "gone"}]}`. `exposure` is in hundredths of an EV (-200..200), the three others -100..100, all integers, clamped on load. A crop is in 100 000 units per side of the oriented image; an empty or full-frame crop is none. A missing value means no change.
+- A photo is its path (OrdinalIgnoreCase) plus the SHA-256 of the first 64 KiB of its image data and, beyond the plan, the length of the image data to the end of the file, so burst frames that start alike stay apart. A JPEG's image data starts at its first DQT or SOF marker; anything else, a broken JPEG included, starts at byte 0. BMP and TIFF are hashed whole, not only their first 64 KiB: uncompressed, pictures of one size share their length and can start alike. A JPEG with more than 64 KiB of fill bytes counts as broken.
+- Lookup: the live entry of the same path and picture; else, for a `gone` entry there (the picture is back), the live entries of the picture whose file is missing (moved back; if they disagree, no edit), else the `gone` entry itself; else the entries of other paths with the same picture, where live entries win over `gone` ones and candidates with equal recipes count as one (different recipes: no edit); else, for a format other than JPEG, the live entry of the same path, reported as changed. An unrelated photo is not hashed: no entry at its path and none of its length.
+- A recipe found on another path is copied to the new one, never moved, so an offline volume keeps its edit. The old entry, and every other one of this picture with the same recipe, is marked `gone` when its file is not there, which lets a later rename follow the newer entry.
+- A save or a copy never drops the entry of another picture that was at the same path; it is marked `gone`. A reset removes the entry, except while the same picture is edited elsewhere: then a neutral entry stays, or the next lookup would copy the other recipe back.
+- A write that would pass 16 MiB fails and leaves the file (for `collections.json` too); entries are never pruned.
+- Not followed: the file-action hooks collections use; the fingerprint covers renames and copies.
 
 ### Scope
 
@@ -189,6 +228,12 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - New `unsafe` only in `pr-platform-win`. Code may be adapted, with attribution, from MIT OR Apache-2.0 sources only; AGPL, GPL and proprietary projects are for ideas only.
 - XMP is read with `roxmltree`, or `quick-xml` if its licence or byte ranges do not fit (P-508, licences not checked yet).
 - UI text of these features comes from one shared Rust-only en/vi table, not from `assets/languages`.
+
+### JPEG export core (plan PR E6, core part)
+
+- Names: `<folder>\Export\<stem>.jpg`, then `<stem> (2).jpg` and so on; the stem is cut so the name fits 255 UTF-16 units. A file or folder with a name is never replaced.
+- Publishing: temp file in `Export`, flushed to disk, read back and compared, then renamed without overwrite. A failure or cancel removes the temp file and an `Export` folder this export created. A process that dies mid-export can leave a `.export-*.tmp` there.
+- EXIF is built from a whitelist (camera, lens, exposure, capture date and time zone), not copied: GPS, maker note, thumbnail, serial numbers, author and copyright text do not get through. Orientation is 1, colour space sRGB. Only JPEG and TIFF-structured sources (TIFF and TIFF-based RAW) give camera tags; PNG, RAF, CR3 and HEIC export without them. No ICC profile is embedded: the pixels handed in must already be sRGB.
 
 ## Owner check (by hand, not in CI)
 

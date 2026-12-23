@@ -111,6 +111,8 @@ pub(super) enum Deferred {
     Metadata {
         change: XmpChange,
         advance: bool,
+        /// The `next_ticket` of the key press (R6).
+        pressed_at: u64,
     },
 }
 
@@ -712,8 +714,12 @@ impl MainViewModel {
             Deferred::ToggleCaptureMember => self.toggle_capture_group_member_core(),
             Deferred::Skip => self.skip_core(),
             Deferred::FileTurn { ticket } => self.resume_file_turn(ticket),
-            Deferred::Metadata { change, advance } => {
-                if self.submit_metadata(change) && advance {
+            Deferred::Metadata {
+                change,
+                advance,
+                pressed_at,
+            } => {
+                if self.submit_metadata(change, pressed_at) && advance {
                     // Not `next()`: it would queue behind the keys that are still parked.
                     self.step_core(&Deferred::Next)
                 } else {

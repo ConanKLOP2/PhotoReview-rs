@@ -11,7 +11,10 @@
 //! - [`MetadataCoordinator::value`] is what the last keys asked for over what is known to be saved, so a failed write
 //!   falls back to the saved value by itself;
 //! - the sidecar of the photo on screen is read by the same worker (R5b, [`MetadataCoordinator::request_read`]): only the
-//!   newest request waits, writes go first, and a hold stops it like a write, so an answer never replaces a newer value.
+//!   newest request waits, writes go first, and a hold stops it like a write, so an answer never replaces a newer value;
+//! - the newest write that changed a file can be undone once ([`MetadataCoordinator::take_undo`], R6): an ordinary
+//!   queued write that is made only while the file still holds what that write left there; one that fails and may
+//!   succeed later is offered once more. Memory only, no journal.
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -23,8 +26,8 @@ use pr_core::abstractions::{Clock, FileReplacer, FileSystem, UiAction};
 use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::metadata::{
-    BackupStore, LabelNames, MAX_XMP_BYTES, SidecarError, SidecarWriter, TargetRefusal, XmpChange, XmpMetadata,
-    metadata_key, read, sidecar_target,
+    BackupStore, LabelNames, MAX_XMP_BYTES, Replaced, SidecarError, SidecarWriter, TargetRefusal, XmpChange,
+    XmpMetadata, metadata_key, read, sidecar_target,
 };
 use pr_core::settings::metadata_settings::{MetadataSettings, MetadataSettingsFile};
 use pr_core::text::dotnet_path::get_file_name;
@@ -50,7 +53,10 @@ pub enum MetadataFailure {
 
 /// Saves one change of one photo. Called on the worker thread only.
 pub trait MetadataWriter: Send + Sync {
-    fn write(&self, photo: &str, change: &XmpChange) -> Result<(), MetadataFailure>;
+    /// Returns what was replaced. With `expected` (an undo: the `written` of [`Replaced::Value`]), nothing is changed
+    /// unless the field still holds what writing `expected` left there ([`SidecarError::NotExpected`]).
+    fn write(&self, photo: &str, change: &XmpChange, expected: Option<&XmpChange>)
+    -> Result<Replaced, MetadataFailure>;
 
     /// What the sidecar of `photo` says now; empty for a photo without one or with one the parser refuses, `None` when
     /// it cannot be read just now (the values already known then stay).
@@ -89,13 +95,18 @@ impl fmt::Debug for SidecarMetadataWriter {
 }
 
 impl MetadataWriter for SidecarMetadataWriter {
-    fn write(&self, photo: &str, change: &XmpChange) -> Result<(), MetadataFailure> {
+    fn write(
+        &self,
+        photo: &str,
+        change: &XmpChange,
+        expected: Option<&XmpChange>,
+    ) -> Result<Replaced, MetadataFailure> {
         let target = sidecar_target(self.file_system.as_ref(), photo)
             .map_err(MetadataFailure::Folder)?
             .map_err(MetadataFailure::Refused)?;
         self.writer
-            .write(&target.image, &target.sidecar, change, &(self.label_names)())
-            .map(|_| ())
+            .write_replacing(&target.image, &target.sidecar, change, &(self.label_names)(), expected)
+            .map(|(_, replaced)| replaced)
             .map_err(MetadataFailure::Sidecar)
     }
 
@@ -202,7 +213,12 @@ impl fmt::Debug for SettingsMetadataWriter {
 }
 
 impl MetadataWriter for SettingsMetadataWriter {
-    fn write(&self, photo: &str, change: &XmpChange) -> Result<(), MetadataFailure> {
+    fn write(
+        &self,
+        photo: &str,
+        change: &XmpChange,
+        expected: Option<&XmpChange>,
+    ) -> Result<Replaced, MetadataFailure> {
         // Taken before the load: a save that ends in between has then already reached the file.
         let choice = *self.own_choice();
         let file = self.load();
@@ -212,7 +228,7 @@ impl MetadataWriter for SettingsMetadataWriter {
         if choice == OwnChoice::None && !file.settings.rating_enabled {
             return Err(MetadataFailure::SwitchedOff);
         }
-        self.sidecars(file.settings).write(photo, change)
+        self.sidecars(file.settings).write(photo, change, expected)
     }
 
     fn read(&self, photo: &str) -> Option<XmpMetadata> {
@@ -262,7 +278,10 @@ enum Done {
         seq: u64,
         photo: String,
         change: XmpChange,
-        result: Result<(), MetadataFailure>,
+        stamp: u64,
+        /// Set for an undo.
+        expected: Option<XmpChange>,
+        result: Result<Replaced, MetadataFailure>,
     },
     Read {
         seq: u64,
@@ -278,7 +297,7 @@ impl MetadataEvent {
             Done::Write {
                 photo,
                 change: change @ XmpChange::Label(_),
-                result: Ok(()),
+                result: Ok(_),
                 ..
             } => Some((photo.clone(), change.clone())),
             _ => None,
@@ -286,12 +305,45 @@ impl MetadataEvent {
     }
 }
 
-/// A change that was not saved and that nothing newer replaces: what to tell the user.
+impl MetadataEvent {
+    /// The photo and restored value of an undo that succeeded.
+    pub fn undone(&self) -> Option<(&str, &XmpChange)> {
+        match &self.0 {
+            Done::Write {
+                photo,
+                change,
+                expected: Some(_),
+                result: Ok(_),
+                ..
+            } => Some((photo, change)),
+            _ => None,
+        }
+    }
+}
+
+/// The one change that can be undone.
+#[derive(Debug, Clone)]
+pub struct UndoRecord {
+    seq: u64,
+    /// The `stamp` the change was submitted with.
+    pub stamp: u64,
+    pub photo: String,
+    /// What this window wrote, a label by its exact text.
+    pub written: XmpChange,
+    /// What puts the file back; `None` when the old value cannot be written.
+    pub previous: Option<XmpChange>,
+    /// An Undo of this change has failed once: it is not offered again when it fails again.
+    retry: bool,
+}
+
+/// A change that was not saved and that nothing newer replaces, or an undo that failed: what to tell the user.
 #[derive(Debug)]
 pub struct NotSaved {
     pub photo: String,
     pub change: XmpChange,
     pub failure: MetadataFailure,
+    /// The change was an undo.
+    pub undo: bool,
 }
 
 impl NotSaved {
@@ -309,6 +361,7 @@ impl NotSaved {
             MetadataFailure::Sidecar(SidecarError::ReadOnly) => FeatureText::ReadOnlySidecar,
             MetadataFailure::Sidecar(SidecarError::Ambiguous) => FeatureText::AmbiguousSidecar,
             MetadataFailure::Sidecar(SidecarError::Changed) => FeatureText::SidecarBusy,
+            MetadataFailure::Sidecar(SidecarError::NotExpected) => FeatureText::ChangedSince,
             MetadataFailure::Sidecar(SidecarError::Xmp(error)) => {
                 detail = error.to_string();
                 FeatureText::BadSidecar { detail: &detail }
@@ -336,18 +389,20 @@ impl NotSaved {
             MetadataFailure::Panicked(text) => FeatureText::Failed { detail: text },
         };
         let reason = text_for(language_code, reason);
+        let (value, file) = (field(&self.change), get_file_name(&self.photo));
+        let reason = &reason;
         text_for(
             language_code,
-            FeatureText::NotSaved {
-                value: field(&self.change),
-                file: get_file_name(&self.photo),
-                reason: &reason,
+            if self.undo {
+                FeatureText::NotUndone { value, file, reason }
+            } else {
+                FeatureText::NotSaved { value, file, reason }
             },
         )
     }
 }
 
-fn field(change: &XmpChange) -> ValueText {
+pub(crate) fn field(change: &XmpChange) -> ValueText {
     match change {
         XmpChange::Rating(_) => ValueText::Rating,
         XmpChange::Flag(_) => ValueText::Flag,
@@ -363,6 +418,32 @@ fn apply(values: &mut XmpMetadata, change: &XmpChange) {
     }
 }
 
+/// A retry cannot cure an undo that failed this way: the field was changed since, no sidecar is written for the photo,
+/// the parser refuses the sidecar (also as too large) or the settings file is not understood.
+fn is_final(failure: &MetadataFailure) -> bool {
+    matches!(
+        failure,
+        MetadataFailure::Refused(_)
+            | MetadataFailure::SettingsNotUnderstood
+            | MetadataFailure::Sidecar(SidecarError::NotExpected | SidecarError::ImageMissing | SidecarError::Xmp(_))
+    )
+}
+
+/// The path that reaches the sidecar of `photo` after `renames`; `None` to keep `photo`. The sidecar of a JPEG is its
+/// RAW's: a JPEG renamed alone leaves it behind, and its old name still leads there.
+fn sidecar_moved_to(renames: &PathKeyMap, photo: &str) -> Option<String> {
+    let renamed = renames.get(photo);
+    if !extension_in(JPEG_EXTENSIONS, get_extension(photo)) {
+        return renamed.cloned();
+    }
+    let key = metadata_key(photo);
+    let (_, raw) = renames
+        .iter()
+        .find(|(old, _)| !extension_in(JPEG_EXTENSIONS, get_extension(old)) && metadata_key(old) == key)?;
+    let together = renamed.filter(|jpeg| metadata_key(jpeg) == metadata_key(raw));
+    Some(together.unwrap_or(raw).clone())
+}
+
 /// Folder and base name: the photos a file action moves or renames together, and the owners of `<base>.xmp`.
 fn base_key(photo: &str) -> String {
     ignore_case_key(&photo[..photo.len() - get_extension(photo).len()])
@@ -373,6 +454,9 @@ struct Change {
     seq: u64,
     photo: String,
     change: XmpChange,
+    stamp: u64,
+    /// Set for an undo: see [`MetadataWriter::write`].
+    expected: Option<XmpChange>,
 }
 
 impl Change {
@@ -432,6 +516,9 @@ pub struct MetadataCoordinator {
     report: Report,
     queue: Arc<Mutex<Queue>>,
     next_seq: u64,
+    undo: Option<UndoRecord>,
+    /// The sequence number of the newest undo that was a second attempt.
+    retrying: Option<u64>,
     /// Accepted, not reported back and not replaced by a newer key, in key order.
     unsaved: Vec<Change>,
     /// What the sidecars held at the last read, plus what this window saved since, by `metadata_key`.
@@ -463,6 +550,8 @@ impl MetadataCoordinator {
             report: Arc::new(report),
             queue: Arc::new(Mutex::new(Queue::default())),
             next_seq: 0,
+            undo: None,
+            retrying: None,
             unsaved: Vec::new(),
             saved: HashMap::new(),
             reading: None,
@@ -472,11 +561,41 @@ impl MetadataCoordinator {
 
     /// Accept one change of `photo`. A waiting change of the same photo and field is replaced.
     pub fn submit(&mut self, photo: &str, change: XmpChange) {
+        self.submit_stamped(photo, change, 0);
+    }
+
+    /// [`submit`](Self::submit) with the caller's mark of when the key was pressed, kept in the [`UndoRecord`].
+    pub fn submit_stamped(&mut self, photo: &str, change: XmpChange, stamp: u64) {
+        self.enqueue(photo, change, stamp, None);
+    }
+
+    /// The `stamp` of the change that can be undone.
+    pub fn undo_stamp(&self) -> Option<u64> {
+        self.undo.as_ref().map(|record| record.stamp)
+    }
+
+    /// Takes the change that can be undone: one level.
+    pub fn take_undo(&mut self) -> Option<UndoRecord> {
+        self.undo.take()
+    }
+
+    /// Write `previous` for the photo of `record`, but only while the file still holds what `record` wrote. The first
+    /// attempt that fails and may succeed later gives the record back ([`complete`](Self::complete)).
+    pub fn submit_undo(&mut self, record: &UndoRecord, previous: XmpChange) {
+        self.enqueue(&record.photo, previous, record.stamp, Some(record.written.clone()));
+        if record.retry {
+            self.retrying = Some(self.next_seq);
+        }
+    }
+
+    fn enqueue(&mut self, photo: &str, change: XmpChange, stamp: u64, expected: Option<XmpChange>) {
         self.next_seq = self.next_seq.wrapping_add(1);
         let accepted = Change {
             seq: self.next_seq,
             photo: photo.to_owned(),
             change,
+            stamp,
+            expected,
         };
         self.unsaved
             .retain(|other| !other.same_slot(&accepted.photo, &accepted.change));
@@ -506,13 +625,15 @@ impl MetadataCoordinator {
 
     /// Apply a worker report. `Some` when the user must be told.
     pub fn complete(&mut self, event: MetadataEvent) -> Option<NotSaved> {
-        let (seq, photo, change, result) = match event.0 {
+        let (seq, photo, change, stamp, expected, result) = match event.0 {
             Done::Write {
                 seq,
                 photo,
                 change,
+                stamp,
+                expected,
                 result,
-            } => (seq, photo, change, result),
+            } => (seq, photo, change, stamp, expected, result),
             Done::Read { seq, photo, values } => {
                 if self.reading == Some(seq) {
                     self.reading = None;
@@ -526,15 +647,55 @@ impl MetadataCoordinator {
         };
         self.unsaved.retain(|other| other.seq != seq);
         match result {
-            Ok(()) => {
+            Ok(replaced) => {
                 apply(self.saved.entry(metadata_key(&photo)).or_default(), &change);
+                let (previous, written) = match replaced {
+                    Replaced::Nothing => return None,
+                    Replaced::Value { previous, written } => (Some(previous), written),
+                    Replaced::Unknown => (None, change),
+                };
+                if expected.is_none() && self.undo.as_ref().is_none_or(|record| record.seq < seq) {
+                    self.undo = Some(UndoRecord {
+                        seq,
+                        stamp,
+                        photo,
+                        written,
+                        previous,
+                        retry: false,
+                    });
+                }
                 None
             }
-            Err(failure) => (!self.unsaved.iter().any(|other| other.same_slot(&photo, &change))).then_some(NotSaved {
-                photo,
-                change,
-                failure,
-            }),
+            Err(failure) => {
+                // The known value is not the file's any more.
+                if matches!(failure, MetadataFailure::Sidecar(SidecarError::NotExpected)) {
+                    self.saved.remove(&metadata_key(&photo));
+                }
+                let undo = expected.is_some();
+                // Rust-only (R6): an undo that may succeed later stays on offer for one more attempt, so the next Undo
+                // does not revert something older instead; after that it must not block the older one.
+                if let Some(written) = expected
+                    && !is_final(&failure)
+                    && self.retrying != Some(seq)
+                    && self.undo.as_ref().is_none_or(|record| record.seq < seq)
+                {
+                    self.undo = Some(UndoRecord {
+                        seq,
+                        stamp,
+                        photo: photo.clone(),
+                        written,
+                        previous: Some(change.clone()),
+                        retry: true,
+                    });
+                }
+                // A failed undo is always told: the next Undo may revert a file action.
+                (undo || !self.unsaved.iter().any(|other| other.same_slot(&photo, &change))).then_some(NotSaved {
+                    photo,
+                    change,
+                    failure,
+                    undo,
+                })
+            }
         }
     }
 
@@ -586,11 +747,16 @@ impl MetadataCoordinator {
     /// Files were renamed: waiting changes and known values follow them.
     pub fn retarget(&mut self, renames: &PathKeyMap) {
         let renamed = |change: &mut Change| {
-            if let Some(path) = renames.get(&change.photo) {
-                change.photo.clone_from(path);
+            if let Some(path) = sidecar_moved_to(renames, &change.photo) {
+                change.photo = path;
             }
         };
         self.unsaved.iter_mut().for_each(renamed);
+        if let Some(record) = self.undo.as_mut()
+            && let Some(path) = sidecar_moved_to(renames, &record.photo)
+        {
+            record.photo = path;
+        }
         lock(&self.queue).waiting.iter_mut().for_each(renamed);
         for (old, new) in renames.iter() {
             // The known values are the sidecar's, which moves with its RAW: a JPEG renamed alone leaves them there.
@@ -663,15 +829,23 @@ fn drain(queue: &Mutex<Queue>, writer: &dyn MetadataWriter, report: &(dyn Fn(Met
         };
         let done = match next {
             None => return,
-            Some(Job::Write(Change { seq, photo, change })) => {
+            Some(Job::Write(Change {
+                seq,
+                photo,
+                change,
+                stamp,
+                expected,
+            })) => {
                 let result = catch_job(
-                    || writer.write(&photo, &change),
+                    || writer.write(&photo, &change, expected.as_ref()),
                     |text| Err(MetadataFailure::Panicked(text)),
                 );
                 Done::Write {
                     seq,
                     photo,
                     change,
+                    stamp,
+                    expected,
                     result,
                 }
             }

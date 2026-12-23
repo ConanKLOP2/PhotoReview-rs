@@ -9,11 +9,18 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use pr_core::abstractions::{AppendStream, FileStat, FileSystem, ReadSeek};
-use pr_core::file_actions::duplicates::{DuplicateGroup, HashFailure, find, find_groups, has_numbered_suffix};
+use pr_core::file_actions::duplicates::{
+    DuplicateGroup, HashFailure, PREFIX_BYTES, find, find_groups, has_numbered_suffix,
+};
 use pr_core::sync::{CancelToken, Canceled};
 use pr_test_support::golden;
 use pr_test_support::{FakeFileSystem, FsOp};
 use serde_json::Value;
+
+/// A prefix closure that tells no two files apart, so every candidate is hashed.
+fn no_split(_: &str, _: &CancelToken) -> Result<Vec<u8>, HashFailure> {
+    Ok(Vec::new())
+}
 
 fn s(items: &[&str]) -> Vec<String> {
     items.iter().map(|x| (*x).to_owned()).collect()
@@ -36,6 +43,7 @@ fn run(
     find(
         &s(files),
         remove_numbered,
+        &mut no_split,
         &mut |p: &str, _c: &CancelToken| hash(p),
         fs,
         &CancelToken::none(),
@@ -166,6 +174,7 @@ fn find_when_cancelled_returns_canceled() {
     let r = find(
         &s(&[r"C:\photos\a.jpg", r"C:\photos\a (1).jpg"]),
         true,
+        &mut no_split,
         &mut |_p: &str, _c: &CancelToken| Ok("hash".to_owned()),
         &fs,
         &token,
@@ -302,6 +311,7 @@ fn find_cancelled_during_size_scan_stops_at_the_next_path() {
     let r = find(
         &files,
         true,
+        &mut no_split,
         &mut |_p: &str, _c: &CancelToken| Ok("h".to_owned()),
         &fs,
         &token,
@@ -422,7 +432,7 @@ fn find_groups_keeps_the_copies_that_stay_and_find_is_its_flattening() {
         let mut calls = constant("same");
         move |p: &str, _c: &CancelToken| calls(p)
     };
-    let groups = find_groups(&s(&names), true, &mut hash(), &fs, &CancelToken::none()).unwrap();
+    let groups = find_groups(&s(&names), true, &mut no_split, &mut hash(), &fs, &CancelToken::none()).unwrap();
     assert_eq!(
         groups,
         vec![DuplicateGroup {
@@ -430,7 +440,7 @@ fn find_groups_keeps_the_copies_that_stay_and_find_is_its_flattening() {
             remove: s(&[r"C:\photos\img (1).jpg", r"C:\photos\img (2).jpg"]),
         }]
     );
-    let flat = find(&s(&names), true, &mut hash(), &fs, &CancelToken::none()).unwrap();
+    let flat = find(&s(&names), true, &mut no_split, &mut hash(), &fs, &CancelToken::none()).unwrap();
     assert_eq!(flat, groups[0].remove);
 }
 
@@ -441,6 +451,7 @@ fn find_groups_when_every_member_matches_the_first_one_is_kept() {
     let groups = find_groups(
         &s(&names),
         true,
+        &mut no_split,
         &mut |p: &str, _c: &CancelToken| constant("same")(p),
         &fs,
         &CancelToken::none(),
@@ -462,6 +473,7 @@ fn find_groups_has_no_entry_for_a_group_with_nothing_to_remove() {
     let groups = find_groups(
         &s(&names),
         true,
+        &mut no_split,
         &mut |p: &str, _c: &CancelToken| constant("same")(p),
         &fs,
         &CancelToken::none(),
@@ -519,6 +531,7 @@ fn duplicates_golden() {
         let result = find(
             &files,
             input["remove_numbered"].as_bool().unwrap(),
+            &mut no_split,
             &mut |p: &str, _c: &CancelToken| {
                 let n = file_name(p);
                 hashed.borrow_mut().push(n.clone());
@@ -542,5 +555,140 @@ fn duplicates_golden() {
         let removed: Vec<String> = result.iter().map(|p| file_name(p)).collect();
         assert_eq!(removed, names_of(&expected["removed"]), "{name}: removed");
         assert_eq!(hashed.into_inner(), names_of(&expected["hashed"]), "{name}: hashed");
+    }
+}
+
+// Rust-only: the prefix split (ADR-D-2026-12-24-duplicate-prefix-split). No C# twin.
+
+/// `names` as files of `size` zero bytes each.
+fn sized(names: &[String], size: u64) -> FakeFileSystem {
+    let fs = FakeFileSystem::new();
+    let data = vec![0u8; usize::try_from(size).unwrap()];
+    for name in names {
+        fs.add_file(name, &data);
+    }
+    fs
+}
+
+/// Runs `find` with "remove numbered", a prefix answered by `head` (`None` = unreadable) and one hash for every file.
+/// Returns the result, the paths whose prefix was read and the paths that were hashed.
+fn run_split(
+    names: &[String],
+    fs: &FakeFileSystem,
+    head: impl Fn(&str) -> Option<String>,
+) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let mut read = Vec::new();
+    let mut hashed = Vec::new();
+    let removed = find(
+        names,
+        true,
+        &mut |p: &str, _c: &CancelToken| {
+            read.push(p.to_owned());
+            head(p)
+                .map(String::into_bytes)
+                .ok_or_else(|| HashFailure::Unreadable(io::Error::other("no prefix")))
+        },
+        &mut |p: &str, _c: &CancelToken| {
+            hashed.push(p.to_owned());
+            Ok("same".to_owned())
+        },
+        fs,
+        &CancelToken::none(),
+    )
+    .unwrap();
+    (removed, read, hashed)
+}
+
+#[test]
+fn a_thousand_same_size_files_with_different_prefixes_are_never_hashed() {
+    let names: Vec<String> = (0..1000).map(|i| format!(r"C:\p\img ({i}).raw")).collect();
+    let fs = sized(&names, PREFIX_BYTES + 1);
+    let (removed, read, hashed) = run_split(&names, &fs, |p| Some(p.to_owned()));
+    assert!(removed.is_empty());
+    assert_eq!(read, names);
+    assert!(hashed.is_empty(), "{} files hashed", hashed.len());
+}
+
+#[test]
+fn only_files_that_share_a_prefix_with_a_removable_one_are_hashed_in_input_order() {
+    // Prefix "x": a removable pair. Prefix "y": two originals only. Prefix "z": alone.
+    let names = s(&[
+        r"C:\p\a.jpg",
+        r"C:\p\c.jpg",
+        r"C:\p\lonely (1).jpg",
+        r"C:\p\a (1).jpg",
+        r"C:\p\d.jpg",
+    ]);
+    let fs = sized(&names, PREFIX_BYTES + 1);
+    let (removed, read, hashed) = run_split(&names, &fs, |p| {
+        let head = if p.contains("lonely") {
+            "z"
+        } else if p.contains(r"\a") {
+            "x"
+        } else {
+            "y"
+        };
+        Some(head.to_owned())
+    });
+    assert_eq!(read, names);
+    assert_eq!(hashed, vec![names[0].clone(), names[3].clone()]);
+    assert_eq!(removed, vec![names[3].clone()]);
+}
+
+#[test]
+fn identical_large_files_give_the_same_result_as_without_the_split() {
+    let names = s(&[r"C:\p\a (1).jpg", r"C:\p\a (2).jpg", r"C:\p\a (3).jpg"]);
+    let fs = sized(&names, PREFIX_BYTES + 1);
+    let (removed, _, hashed) = run_split(&names, &fs, |_| Some("x".to_owned()));
+    assert_eq!(hashed, names);
+    assert_eq!(removed, names[1..].to_vec());
+}
+
+#[test]
+fn files_of_at_most_the_prefix_size_are_hashed_without_reading_a_prefix() {
+    let names = s(&[r"C:\p\a.jpg", r"C:\p\a (1).jpg"]);
+    for (size, reads) in [(PREFIX_BYTES, 0), (PREFIX_BYTES + 1, 2)] {
+        let fs = sized(&names, size);
+        let (removed, read, hashed) = run_split(&names, &fs, |_| Some("x".to_owned()));
+        assert_eq!((read.len(), hashed.len()), (reads, 2), "{size}");
+        assert_eq!(removed, vec![names[1].clone()], "{size}");
+    }
+}
+
+#[test]
+fn a_file_whose_prefix_cannot_be_read_is_skipped_and_not_hashed() {
+    let names = s(&[r"C:\p\a.jpg", r"C:\p\bad (1).jpg", r"C:\p\a (2).jpg"]);
+    let fs = sized(&names, PREFIX_BYTES + 1);
+    let (removed, _, hashed) = run_split(&names, &fs, |p| (!p.contains("bad")).then(|| "x".to_owned()));
+    assert_eq!(hashed, vec![names[0].clone(), names[2].clone()]);
+    assert_eq!(removed, vec![names[2].clone()]);
+}
+
+#[test]
+fn cancel_while_reading_prefixes_stops_before_the_next_file() {
+    let names = s(&[r"C:\p\a.jpg", r"C:\p\a (1).jpg", r"C:\p\a (2).jpg"]);
+    let fs = sized(&names, PREFIX_BYTES + 1);
+    // `true`: the token fires during the first read. `false`: the closure itself reports the cancel.
+    for by_token in [true, false] {
+        let token = CancelToken::new();
+        let mut reads = 0;
+        let result = find(
+            &names,
+            true,
+            &mut |_p: &str, c: &CancelToken| {
+                reads += 1;
+                if by_token {
+                    c.cancel();
+                    Ok(Vec::new())
+                } else {
+                    Err(HashFailure::Canceled)
+                }
+            },
+            &mut |_p: &str, _c: &CancelToken| panic!("nothing is hashed after a cancel"),
+            &fs,
+            &token,
+        );
+        assert_eq!(result, Err(Canceled), "{by_token}");
+        assert_eq!(reads, 1, "{by_token}");
     }
 }

@@ -171,6 +171,18 @@ fn get_compare_pair_invalid_catalog_path_is_an_error() {
     );
 }
 
+// New test: removing the last numbered variant drops the cached pair.
+#[test]
+fn get_compare_pair_is_gone_after_the_last_numbered_variant_is_removed() {
+    let mut f = fixture(&[]);
+    let mut catalog = catalog_of(&["C:\\p\\photo.jpg", "C:\\p\\photo (1).jpg", "C:\\p\\lone.jpg"]);
+    assert_eq!(f.presenter.has_compare_pair(&catalog, "C:\\p\\photo.jpg"), Ok(true));
+
+    assert!(catalog.remove("C:\\p\\photo (1).jpg") >= 0);
+
+    assert_eq!(f.presenter.has_compare_pair(&catalog, "C:\\p\\photo.jpg"), Ok(false));
+}
+
 // ---- LoadComparePreview -----------------------------------------------------------------------------------------------------------
 
 /// A service whose decoder is busy for the first `busy_calls` decodes of `shot.png`, over a real file in a scratch folder.
