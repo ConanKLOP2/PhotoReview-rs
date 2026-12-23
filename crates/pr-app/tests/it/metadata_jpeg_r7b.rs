@@ -466,8 +466,8 @@ fn a_rating_written_into_the_photo_keeps_its_preview_and_updates_the_catalog() {
 #[test]
 fn a_rating_of_the_other_compare_cell_keeps_that_cell_selected() {
     let (mut env, current, _) = window_of(true, &["photo.jpg", "photo (1).jpg"]);
-    env.vm.toggle_compare();
-    env.settle();
+    // A photo with a numbered copy opens in Compare.
+    assert!(env.vm.compare().is_visible());
     let left = env.vm.compare().left_path().expect("left").to_owned();
     let right = env.vm.compare().right_path().expect("right").to_owned();
     // The cell that is not the current photo of the catalog.
