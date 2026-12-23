@@ -225,6 +225,7 @@ mod viewing_scrollbar_geometry;
 mod viewing_scrollbar_geometry_kills;
 mod viewmodels_compare;
 mod viewmodels_info_overlay;
+mod viewmodels_main_c7_survey_mutants;
 mod viewmodels_main_collections;
 mod viewmodels_main_commands;
 mod viewmodels_main_edit;
