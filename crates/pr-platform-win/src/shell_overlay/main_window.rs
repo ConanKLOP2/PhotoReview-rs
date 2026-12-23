@@ -79,6 +79,12 @@ pub trait OverlayViewModel {
     fn clear_cache(&self);
     /// C# `RemoveDuplicatesAsync(numbered)`.
     fn remove_duplicates(&self, numbered: bool);
+    /// Rust-only (R5b): `MainViewModel::rating_switch_state`.
+    fn rating_switch(&self) -> Option<(bool, String)> {
+        None
+    }
+    /// Rust-only (R5b): `MainViewModel::toggle_rating`.
+    fn toggle_rating(&self) {}
 }
 
 /// A thread-safe "something is pending for the overlay" signal. `wake` may be called from any thread and must be cheap and
@@ -156,6 +162,14 @@ impl OverlayCommands for ViewModelOverlayCommands {
 
     fn remove_duplicates(&mut self, numbered: bool) {
         self.view_model.remove_duplicates(numbered);
+    }
+
+    fn rating_switch(&mut self) -> Option<(bool, String)> {
+        self.view_model.rating_switch()
+    }
+
+    fn toggle_rating(&mut self) {
+        self.view_model.toggle_rating();
     }
 }
 
@@ -448,10 +462,14 @@ impl MainWindowOverlay {
         if self.disposed.get() {
             return;
         }
-        if changes.main.contains(MainProperty::CurrentIndex) || changes.main.contains(MainProperty::CurrentImage) {
+        // Rust-only: a changed rating shows the info layer, like a navigation does.
+        if changes.main.contains(MainProperty::CurrentIndex)
+            || changes.main.contains(MainProperty::CurrentImage)
+            || changes.metadata
+        {
             self.overlay.note_activity();
         }
-        if !changes.main.is_empty() || !changes.overlay.is_empty() || !changes.compare.is_empty() {
+        if !changes.main.is_empty() || !changes.overlay.is_empty() || !changes.compare.is_empty() || changes.metadata {
             self.mark_model_dirty();
         }
     }

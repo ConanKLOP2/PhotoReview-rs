@@ -21,7 +21,11 @@ run_gate() {
   ( cd "$DIR" || exit 1
     cargo clippy -p pr-app --all-targets --locked -- -D warnings || exit 1
     for t in ${TARGETS//,/ }; do
-      cargo test -p pr-app --locked --test "$t" || exit 1
+      if [ -f "crates/pr-app/tests/it/$t.rs" ]; then
+        cargo test -p pr-app --locked --test it -- "$t::" || exit 1
+      else
+        cargo test -p pr-app --locked --test "$t" || exit 1
+      fi
     done ) > "$GATE_OUT" 2>&1
 }
 

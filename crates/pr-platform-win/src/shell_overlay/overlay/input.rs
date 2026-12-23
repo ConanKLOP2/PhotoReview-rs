@@ -241,7 +241,16 @@ impl ShellOverlay {
         };
         self.apply_toolbar_visibility();
 
-        let chosen = match menus.show(&tools_menu::build(has_images), anchor) {
+        let mut items = tools_menu::build(has_images);
+        let switch = self
+            .commands
+            .try_borrow_mut()
+            .ok()
+            .and_then(|mut commands| commands.rating_switch());
+        if let Some((enabled, language)) = switch {
+            items.extend(tools_menu::rating_entries(enabled, &language));
+        }
+        let chosen = match menus.show(&items, anchor) {
             Ok(chosen) => chosen,
             Err(error) => {
                 if let Some(on_menu_failed) = &self.on_menu_failed {

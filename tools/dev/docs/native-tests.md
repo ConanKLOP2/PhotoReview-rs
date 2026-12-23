@@ -4,7 +4,7 @@ Purpose: list and run the native (`#[ignore = "native...`) integration tests of 
 
 Usage:
 - `bash tools/dev/native-tests.sh --list` : default crate `pr-platform-win`; per-file counts, desktop check, no cargo call.
-- `bash tools/dev/native-tests.sh [crate]` : runs `cargo test -p <crate> --locked --test <name> -- --include-ignored --test-threads=1` per file, prints pass/fail per binary and a final table. Exit 1 if any binary fails.
+- `bash tools/dev/native-tests.sh [crate]` : runs `cargo test -p <crate> --locked --test <name> -- --include-ignored --test-threads=1` per file (a module of the merged binary `tests/it/` runs as `--test it -- <module>::`), prints pass/fail per binary and a final table. Exit 1 if any binary fails.
 
 The desktop check calls `SetCursorPos` to the current cursor position through PowerShell. Without an interactive input desktop the tests that move the real cursor (the two NativeDialog tooltip tests) cannot pass; a warning is printed.
 

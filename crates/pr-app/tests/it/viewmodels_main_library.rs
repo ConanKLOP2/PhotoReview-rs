@@ -1,0 +1,461 @@
+//! Applying and clearing the filtered view of `MainViewModel` (`docs/LIGHTROOM-PLAN.md`, L5) on files under a
+//! `TempRoot`, with a fake metadata source, preload gate and sidecar writer. Rust-only, no C# counterpart. A held
+//! "metadata-index" job is a scan still on its way.
+
+use crate::support;
+
+use std::collections::HashMap;
+use std::io;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter};
+use pr_app::coordinators::metadata_index::{MetadataSource, PreloadGate};
+use pr_app::localization::feature_texts::{self, FeatureText};
+use pr_core::library::meta::{ExifMeta, FlagValue, Stars, XmpMeta};
+use pr_core::library::view::{Filter, SortKey, SortSpec};
+use pr_core::metadata::{Label, LabelNames, Rating, XmpChange};
+use support::main_env::{EnvOptions, MainEnv};
+use support::preview_fakes::lock;
+
+const INDEX: &str = "metadata-index";
+
+/// Stars by file name (0 when not listed), and every sidecar read.
+#[derive(Default)]
+struct Source {
+    stars: Mutex<HashMap<String, u8>>,
+    reads: Mutex<Vec<String>>,
+    /// Label by file name, as the sidecar has it.
+    labels: Mutex<HashMap<String, String>>,
+    name_loads: Mutex<usize>,
+}
+
+impl Source {
+    fn reads(&self) -> usize {
+        lock(&self.reads).len()
+    }
+}
+
+impl MetadataSource for Source {
+    fn exif(&self, _photo: &str) -> Option<ExifMeta> {
+        None
+    }
+
+    fn label_names(&self) -> LabelNames {
+        *lock(&self.name_loads) += 1;
+        LabelNames::default()
+    }
+
+    fn xmp(&self, photo: &str, _names: &LabelNames) -> XmpMeta {
+        let name = MainEnv::leaf(photo);
+        let stars = lock(&self.stars).get(&name).copied().unwrap_or(0);
+        let label = lock(&self.labels).get(&name).cloned();
+        lock(&self.reads).push(name);
+        XmpMeta {
+            rating: Stars::from_value(i64::from(stars)),
+            flag: FlagValue::Unflagged,
+            label,
+        }
+    }
+}
+
+struct IdleGate;
+
+impl PreloadGate for IdleGate {
+    fn wait_idle(&self, _timeout: Duration) -> bool {
+        true
+    }
+}
+
+#[derive(Default)]
+struct Writer {
+    fail: AtomicBool,
+}
+
+impl MetadataWriter for Writer {
+    fn write(&self, _photo: &str, _change: &XmpChange) -> Result<(), MetadataFailure> {
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(MetadataFailure::Folder(io::Error::other("scripted failure")));
+        }
+        Ok(())
+    }
+}
+
+struct Rig {
+    env: MainEnv,
+    source: Arc<Source>,
+    writer: Arc<Writer>,
+    folder: String,
+}
+
+impl Rig {
+    /// A folder of `files` with the given stars, opened, rating on.
+    fn with(files: &[(&str, u8)]) -> Self {
+        let mut env = MainEnv::with_options(EnvOptions::default());
+        let source = Arc::new(Source::default());
+        lock(&source.stars).extend(files.iter().map(|(name, stars)| ((*name).to_owned(), *stars)));
+        let writer = Arc::new(Writer::default());
+        env.vm.set_metadata_index(source.clone(), Arc::new(IdleGate));
+        env.vm.set_metadata_writer(writer.clone(), true);
+        let names: Vec<&str> = files.iter().map(|(name, _)| *name).collect();
+        let (folder, _) = env.images("album", &names);
+        env.open(&folder);
+        Self {
+            env,
+            source,
+            writer,
+            folder,
+        }
+    }
+
+    /// 1.jpg and 3.jpg have five stars.
+    fn new() -> Self {
+        Self::with(&[("1.jpg", 5), ("2.jpg", 1), ("3.jpg", 5), ("4.jpg", 0)])
+    }
+
+    fn apply_stars(&mut self, stars: u8) {
+        self.env.vm.apply_library_view(stars_filter(stars), None);
+    }
+
+    fn listed(&self) -> Vec<String> {
+        let catalog = self.env.vm.catalog();
+        (0..catalog.count())
+            .map(|at| MainEnv::leaf(catalog.path_at(at)))
+            .collect()
+    }
+
+    fn current(&self) -> String {
+        self.env
+            .vm
+            .catalog()
+            .current()
+            .map(|entry| MainEnv::leaf(entry.path()))
+            .unwrap_or_default()
+    }
+
+    fn exists(&self, name: &str) -> bool {
+        Path::new(&self.folder).join(name).exists()
+    }
+
+    fn rate(&mut self, stars: u8) {
+        self.env
+            .vm
+            .apply_metadata(XmpChange::Rating(Rating::new(stars).unwrap()), false);
+    }
+}
+
+fn stars_filter(stars: u8) -> Filter {
+    Filter {
+        ratings: vec![Stars::from_value(i64::from(stars))],
+        ..Filter::default()
+    }
+}
+
+fn dropped_text() -> String {
+    feature_texts::english(FeatureText::FilterDropped)
+}
+
+#[test]
+fn a_view_is_applied_when_the_index_is_ready_and_the_current_photo_stays_or_moves_on() {
+    let mut rig = Rig::new();
+    rig.env.vm.next(); // 2.jpg
+    rig.env.settle();
+
+    rig.apply_stars(5);
+    assert!(rig.env.vm.is_library_view_pending());
+    assert_eq!(rig.listed().len(), 4, "nothing is hidden before the values are read");
+
+    rig.env.settle();
+    assert_eq!(rig.listed(), ["1.jpg", "3.jpg"]);
+    assert_eq!(rig.current(), "3.jpg", "the next match");
+    assert!(!rig.env.vm.is_library_view_pending());
+    assert_eq!(rig.env.vm.library_view(), Some((&stars_filter(5), None)));
+}
+
+#[test]
+fn a_sort_alone_reorders_the_photos_and_keeps_the_current_one() {
+    let mut rig = Rig::new();
+    let sort = SortSpec {
+        key: SortKey::Rating,
+        descending: false,
+    };
+    rig.env.vm.apply_library_view(Filter::default(), Some(sort));
+    rig.env.settle();
+
+    assert_eq!(rig.listed(), ["2.jpg", "1.jpg", "3.jpg", "4.jpg"], "unrated last");
+    assert_eq!(rig.current(), "1.jpg");
+}
+
+#[test]
+fn a_photo_rated_out_of_the_view_stays_until_it_is_applied_again() {
+    let mut rig = Rig::new();
+    rig.apply_stars(5);
+    rig.env.settle();
+
+    rig.rate(2); // 1.jpg
+    rig.env.settle();
+    assert_eq!(rig.listed(), ["1.jpg", "3.jpg"]);
+
+    rig.apply_stars(5);
+    rig.env.settle();
+    assert_eq!(rig.listed(), ["3.jpg"]);
+}
+
+#[test]
+fn a_view_without_a_match_is_dropped_and_says_so() {
+    let mut rig = Rig::new();
+    rig.apply_stars(3);
+    rig.env.settle();
+
+    assert_eq!(rig.listed().len(), 4);
+    assert_eq!(rig.env.vm.library_view(), None);
+    assert_eq!(rig.env.vm.status_text(), dropped_text());
+}
+
+#[test]
+fn a_delete_right_after_apply_recycles_the_visible_photo() {
+    let mut rig = Rig::new();
+    rig.env.vm.next();
+    rig.env.settle();
+    rig.apply_stars(5);
+    rig.env.settle();
+
+    rig.env.vm.recycle(); // 3.jpg
+    rig.env.settle();
+
+    assert!(!rig.exists("3.jpg"));
+    assert!(rig.exists("2.jpg"));
+    assert_eq!(rig.listed(), ["1.jpg"]);
+}
+
+#[test]
+fn recycling_the_last_visible_photo_shows_all_and_discards_the_waiting_command() {
+    let mut rig = Rig::with(&[("1.jpg", 1), ("2.jpg", 5), ("3.jpg", 1)]);
+    rig.apply_stars(5);
+    rig.env.settle();
+    assert_eq!(rig.listed(), ["2.jpg"]);
+
+    rig.env.vm.run_action(1); // copy 2.jpg: the two deletes wait behind it, both pressed on the filtered view
+    rig.env.vm.recycle();
+    rig.env.vm.recycle();
+    rig.env.settle();
+
+    assert!(!rig.exists("2.jpg"));
+    assert!(
+        rig.exists("1.jpg") && rig.exists("3.jpg"),
+        "the second key was discarded"
+    );
+    assert_eq!(rig.listed(), ["1.jpg", "3.jpg"]);
+    assert_eq!(rig.current(), "3.jpg");
+    assert_eq!(rig.env.vm.library_view(), None);
+    assert_eq!(rig.env.vm.status_text(), dropped_text());
+    assert!(!rig.env.vm.is_file_action_in_progress());
+}
+
+#[test]
+fn undo_under_a_view_puts_the_photo_back_and_keeps_the_view() {
+    let mut rig = Rig::new();
+    rig.apply_stars(5);
+    rig.env.settle();
+    rig.env.vm.recycle(); // 1.jpg
+    rig.env.settle();
+
+    rig.env.vm.undo();
+    rig.env.settle();
+
+    assert!(rig.exists("1.jpg"));
+    assert_eq!(rig.listed(), ["1.jpg", "3.jpg"]);
+    assert!(rig.env.vm.library_view().is_some());
+    rig.env.vm.clear_library_view();
+    rig.env.settle();
+    assert_eq!(rig.listed(), ["1.jpg", "2.jpg", "3.jpg", "4.jpg"]);
+}
+
+#[test]
+fn a_view_waits_for_the_file_action_that_runs() {
+    let mut rig = Rig::new();
+    rig.env.vm.run_action(0); // move 1.jpg
+    rig.apply_stars(5);
+    rig.env
+        .settle_holding("everything but the file operation", &["FileAction"], |_| false);
+    assert!(rig.env.vm.is_library_view_pending());
+    assert_eq!(
+        rig.listed(),
+        ["2.jpg", "3.jpg", "4.jpg"],
+        "only the move took a photo off"
+    );
+
+    rig.env.settle();
+
+    assert!(!rig.exists("1.jpg"));
+    assert_eq!(rig.listed(), ["3.jpg"]);
+}
+
+#[test]
+fn clearing_discards_the_waiting_command_and_reads_nothing_again() {
+    let mut rig = Rig::new();
+    rig.apply_stars(5);
+    rig.env.settle();
+    let reads = rig.source.reads();
+    assert_eq!(reads, 4);
+
+    rig.env.vm.run_action(0); // move 1.jpg
+    rig.env.vm.recycle(); // waits for the move
+    rig.env.vm.clear_library_view();
+    rig.env.settle();
+
+    assert!(!rig.exists("1.jpg"), "the running action goes on");
+    assert_eq!(rig.listed(), ["2.jpg", "3.jpg", "4.jpg"], "nothing was recycled");
+
+    rig.apply_stars(5);
+    rig.env.settle();
+    assert_eq!(rig.listed(), ["3.jpg"]);
+    assert_eq!(rig.source.reads(), reads);
+}
+
+#[test]
+fn another_folder_while_indexing_drops_the_request_and_the_old_report() {
+    let mut rig = Rig::new();
+    let (other, _) = rig.env.images("other", &["8.jpg", "9.jpg"]);
+    rig.apply_stars(5);
+    assert_eq!(rig.env.runner.count_of(INDEX), 1);
+
+    rig.env.open(&other);
+
+    assert_eq!(rig.listed(), ["8.jpg", "9.jpg"]);
+    assert_eq!(rig.env.vm.library_view(), None);
+    assert!(!rig.env.vm.is_library_view_pending());
+    assert_eq!(rig.source.reads(), 0, "the cancelled worker read nothing");
+}
+
+#[test]
+fn a_reload_clears_the_view() {
+    let mut rig = Rig::new();
+    rig.apply_stars(5);
+    rig.env.settle();
+    let folder = rig.folder.clone();
+
+    rig.env.open(&folder);
+
+    assert_eq!(rig.listed().len(), 4);
+    assert_eq!(rig.env.vm.library_view(), None);
+}
+
+#[test]
+fn a_failed_write_is_forgotten_and_the_sidecar_read_again() {
+    let mut rig = Rig::new();
+    rig.apply_stars(5);
+    rig.env.settle();
+    let reads = rig.source.reads();
+
+    rig.writer.fail.store(true, Ordering::SeqCst);
+    rig.rate(2); // 1.jpg
+    rig.env.settle();
+    rig.apply_stars(5);
+    rig.env.settle();
+
+    assert_eq!(rig.listed(), ["1.jpg", "3.jpg"], "the sidecar still has five stars");
+    assert_eq!(rig.source.reads(), reads + 1);
+}
+
+#[test]
+fn a_rating_noted_by_this_window_follows_a_rename() {
+    let mut rig = Rig::with(&[("1.cr3", 0), ("2.cr3", 0)]);
+    rig.rate(5);
+    rig.env.settle();
+    rig.env.vm.rename_current("9");
+    rig.env.settle();
+    assert!(rig.exists("9.cr3"));
+
+    rig.apply_stars(5);
+    rig.env.settle();
+
+    assert_eq!(rig.listed(), ["9.cr3"]);
+}
+
+#[test]
+fn a_renamed_photo_is_read_again_and_not_judged_by_the_old_owner_of_its_name() {
+    let mut rig = Rig::with(&[("1.jpg", 5), ("2.jpg", 0)]);
+    rig.apply_stars(5);
+    rig.env.settle();
+    rig.env.vm.clear_library_view();
+    rig.env.settle();
+
+    rig.env.vm.rename_current("9"); // 1.jpg
+    rig.env.settle();
+    rig.env.vm.next(); // 2.jpg
+    rig.env.settle();
+    rig.env.vm.rename_current("1");
+    rig.env.settle();
+    assert!(rig.exists("9.jpg") && rig.exists("1.jpg") && !rig.exists("2.jpg"));
+    *lock(&rig.source.stars) = HashMap::from([("9.jpg".to_owned(), 5), ("1.jpg".to_owned(), 0)]);
+
+    rig.apply_stars(5);
+    rig.env.settle();
+
+    assert_eq!(rig.listed(), ["9.jpg"]);
+}
+
+#[test]
+fn a_waiting_view_survives_the_view_before_it_running_empty() {
+    let mut rig = Rig::with(&[("1.jpg", 1), ("2.jpg", 5), ("3.jpg", 1)]);
+    rig.apply_stars(5);
+    rig.env.settle();
+    let sort = SortSpec {
+        key: SortKey::Iso,
+        descending: false,
+    };
+    rig.env.vm.apply_library_view(stars_filter(1), Some(sort)); // waits for the EXIF
+
+    rig.env.vm.recycle(); // 2.jpg, the only photo of the applied view
+    rig.env.settle_holding("everything but the index", &[INDEX], |_| false);
+
+    assert!(!rig.exists("2.jpg"));
+    assert!(rig.env.vm.is_library_view_pending());
+    assert_eq!(rig.env.vm.library_view(), Some((&stars_filter(1), Some(sort))));
+    assert_ne!(rig.env.vm.status_text(), dropped_text());
+
+    rig.env.settle();
+    assert!(!rig.env.vm.is_library_view_pending());
+    assert_eq!(rig.listed(), ["1.jpg", "3.jpg"]);
+}
+
+#[test]
+fn a_folder_that_cannot_be_opened_leaves_no_photo_hidden() {
+    let mut rig = Rig::new();
+    rig.apply_stars(5);
+    rig.env.settle();
+    let missing = format!("{}-missing", rig.folder);
+
+    rig.env.vm.open_folder(&missing, None).expect("open");
+    assert_eq!(rig.listed().len(), 4, "while the scan runs");
+    assert_eq!(rig.env.vm.library_view(), None);
+
+    rig.env.settle();
+    assert_eq!(rig.listed().len(), 4);
+    assert_eq!(rig.env.vm.library_view(), None);
+}
+
+#[test]
+fn a_label_key_reads_no_settings_on_the_ui_thread_and_the_written_text_is_read_back() {
+    let mut rig = Rig::new();
+
+    rig.env.vm.apply_metadata(XmpChange::Label(Some(Label::Red)), false); // 1.jpg
+    assert_eq!(*lock(&rig.source.name_loads), 0);
+    // What the writer wrote: the other program's name for red changed meanwhile.
+    lock(&rig.source.labels).insert("1.jpg".to_owned(), "Rouge".to_owned());
+    rig.env.settle();
+
+    rig.env.vm.apply_library_view(
+        Filter {
+            labels: vec![Some("Rouge".to_owned())],
+            ..Filter::default()
+        },
+        None,
+    );
+    rig.env.settle();
+
+    assert_eq!(rig.listed(), ["1.jpg"]);
+}
