@@ -733,6 +733,72 @@ fn a_save_that_leaves_the_shown_copy_unedited_drops_the_old_edit() {
 }
 
 #[test]
+fn a_save_keeps_the_prepared_edit_of_the_next_photo() {
+    let mut rig = Rig::new(&[A, B]);
+    rig.source.edit(B);
+    rig.show(0);
+
+    rig.save_of(A);
+    rig.settle();
+    let before = rig.images().len();
+    rig.show(1);
+
+    assert!(edit_of(&rig.images()[before]).is_some(), "edited at once");
+    assert_eq!(rig.source.lookups(B), 2, "asked again");
+    assert_eq!(rig.renders.count(), 1, "the same tone is not rendered again");
+}
+
+#[test]
+fn a_save_starts_the_running_prefetch_again() {
+    let mut rig = Rig::new(&[A, B]);
+    rig.source.edit(B);
+    let gate = rig.source.gate(B);
+    rig.present_only(0);
+
+    rig.save_of(A);
+    gate.open();
+    rig.settle();
+    let before = rig.images().len();
+    rig.show(1);
+
+    assert!(edit_of(&rig.images()[before]).is_some(), "edited at once");
+}
+
+#[test]
+fn a_prepared_edit_that_the_save_removed_ends_unedited() {
+    let mut rig = Rig::new(&[A, B]);
+    rig.source.edit(B);
+    rig.show(0);
+    lock(&rig.source.answers).remove(B);
+
+    rig.save_of(A);
+    rig.show(1);
+
+    let shown = rig.last().image.expect("an image");
+    assert!(same_platform_image(&shown, &rig.cached_preview(B)));
+}
+
+#[test]
+fn zooming_while_a_save_is_looked_up_never_shows_the_unedited_original() {
+    let mut rig = Rig::new(&[A]);
+    rig.source.edit(A);
+    rig.show(0);
+    let preview_edit = edit_of(&rig.last()).expect("edited").base;
+    let gate = rig.source.gate(A);
+    let before = rig.images().len();
+
+    rig.save_of(B);
+    rig.f.presenter.set_viewer_zoom(Some(1.0));
+    rig.f.pump_until(|f| f.presenter.is_idle());
+    assert!(rig.images()[before..].iter().all(|call| edit_of(call).is_some()));
+    gate.open();
+    rig.settle();
+
+    assert!(rig.images()[before..].iter().all(|call| edit_of(call).is_some()));
+    assert_ne!(edit_of(&rig.last()).expect("edited original").base, preview_edit);
+}
+
+#[test]
 fn a_stored_tone_is_shown_and_forgotten_with_the_folder() {
     let mut rig = Rig::new(&[A]);
     rig.show(0);
