@@ -37,6 +37,7 @@ use pr_imaging::service::PreviewImageService;
 
 use super::contracts::SharedServiceOptions;
 use super::decoders::DecoderDeps;
+use super::exporter::{WicJpegExporter, full_raw_decode};
 use super::platform::PlatformServices;
 
 /// The Rust form of C# `AppHost.BuildServices(Action<IServiceCollection> overrides)` for ONE decoder-related override the integration tests use: receives the factory the registry built and returns the one to share.
@@ -767,6 +768,25 @@ impl SharedServices {
         Ok(Arc::new(StoreEditSource::new(
             self.file_system(),
             self.paths().edits_file(),
+            cached,
+        )))
+    }
+
+    /// Rust-only (plan PR E6): the JPEG exporter. It decodes with `WicDirect` (which converts to sRGB) and, for a RAW
+    /// with full decode on, through the preview service. Resolving it builds the preview service: call it only after the
+    /// settings are loaded. A new value per call (one per window).
+    pub fn jpeg_exporter(&self) -> Result<Arc<WicJpegExporter>, RegistryError> {
+        let decoder = self
+            .decoder_factory()?
+            .create(pr_core::model::enums::DecoderBackend::WicDirect);
+        let source_bytes = self.source_bytes_policy()?.cache().cloned();
+        let cached = Box::new(move |photo: &str| -> Option<SourceBytes> {
+            source_bytes.as_ref()?.peek_file(std::path::Path::new(photo))
+        });
+        Ok(Arc::new(WicJpegExporter::new(
+            self.file_system(),
+            decoder,
+            full_raw_decode(self.preview_service()?),
             cached,
         )))
     }

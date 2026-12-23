@@ -232,6 +232,14 @@ impl ShellInputHost for MainWindowInputHost {
         self.services.compare_bottom_margin()
     }
 
+    fn survey_cells(&self) -> Option<usize> {
+        self.query(|vm| vm.survey().cells().len())
+    }
+
+    fn select_survey_cell(&self, index: usize) {
+        self.call(|vm| vm.survey_select(index));
+    }
+
     fn current_has_compare_pair(&self) -> bool {
         self.query(|vm| vm.current_has_compare_pair()).unwrap_or(false)
     }
@@ -262,6 +270,10 @@ impl ShellInputHost for MainWindowInputHost {
 
     fn cancel_duplicate_check(&self) -> bool {
         self.query(|vm| vm.cancel_duplicate_check()).unwrap_or(false)
+    }
+
+    fn cancel_export(&self) -> bool {
+        self.query(|vm| vm.cancel_export()).unwrap_or(false)
     }
 
     /// The viewer's `ZoomModeChanged` for a change made by the input: forwards the effective zoom to the presenter (zoom detail loader). `with_view_model`
@@ -371,6 +383,14 @@ impl ShellInputHost for MainWindowInputHost {
             }
             // Rust-only (L8): written by a worker; the view model reports a failure itself.
             ReviewCommandType::ToggleQuickCollection => self.call(|vm| vm.toggle_quick_collection()),
+            // Rust-only (C8).
+            ReviewCommandType::MarkForSurvey => self.call(|vm| vm.mark_for_survey()),
+            ReviewCommandType::ToggleSurvey => self.call(|vm| vm.toggle_survey()),
+            ReviewCommandType::SurveyPrevious => self.call(|vm| vm.survey_step(-1)),
+            ReviewCommandType::SurveyNext => self.call(|vm| vm.survey_step(1)),
+            ReviewCommandType::SurveyDrop => self.call(|vm| vm.survey_drop()),
+            // Rust-only (E6): the view model starts a worker and reports the result itself.
+            ReviewCommandType::ExportJpeg => self.call(|vm| vm.export_current()),
             // Rust-only (E4).
             ReviewCommandType::ToggleEdit
             | ReviewCommandType::EditSelect

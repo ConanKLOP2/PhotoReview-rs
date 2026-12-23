@@ -199,6 +199,8 @@ impl MainViewModel {
         let mut result = self.leave_edit_mode();
         self.is_closed = true;
         self.library.reset();
+        // Rust-only (E6): a closed window wants no export.
+        self.cancel_export();
         let update = self.folder_coordinator.dispose();
         // C# `Dispose` completes the order gate: the parked commands resume.
         result.merge(self.resume_deferred(update));

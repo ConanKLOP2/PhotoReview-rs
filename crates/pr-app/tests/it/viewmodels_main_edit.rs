@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditSource, ToneRenderer, photo_changed};
+use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter};
 use pr_app::viewmodels::edit::EditParam;
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
@@ -442,4 +443,46 @@ fn leaving_the_mode_before_the_delay_renders_the_zoomed_original() {
     settle(&mut env);
 
     assert_eq!(store.renders.load(Ordering::SeqCst), 2);
+}
+
+/// Records the exposure of every export.
+#[derive(Default)]
+struct Exposures(Mutex<Vec<i32>>);
+
+impl JpegExporter for Exposures {
+    fn export(
+        &self,
+        request: &ExportRequest,
+        _cancel: &CancelToken,
+        _stage: &dyn Fn(ExportStage),
+    ) -> Result<Exported, ExportFailure> {
+        lock(&self.0).push(request.edit.tone.exposure);
+        Err(ExportFailure::Canceled)
+    }
+}
+
+#[test]
+fn an_export_uses_the_edit_that_is_not_saved_yet() {
+    let (mut env, store) = editing();
+    let exporter = Arc::new(Exposures::default());
+    env.vm.set_exporter(exporter.clone());
+
+    // Before the save delay.
+    env.vm.edit_adjust(1, true);
+    let shown = exposure(&env).expect("recipe");
+    assert!(shown != 0);
+    env.vm.export_current();
+    settle(&mut env);
+    assert_eq!(*lock(&exporter.0), [shown]);
+
+    // After a save that failed.
+    store.fail_save.store(true, Ordering::SeqCst);
+    env.vm.edit_adjust(1, true);
+    let newer = exposure(&env).expect("recipe");
+    settle(&mut env);
+    env.vm.toggle_edit_mode();
+    settle(&mut env);
+    env.vm.export_current();
+    settle(&mut env);
+    assert_eq!(*lock(&exporter.0), [shown, newer]);
 }

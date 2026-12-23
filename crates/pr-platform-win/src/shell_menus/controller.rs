@@ -12,6 +12,7 @@ use pr_app::input::primitives::PointD;
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::menus::builder::{self, MenuBuildError};
 use pr_app::menus::collections::{self, CollectionAction, CollectionMenu, CollectionMenuState};
+use pr_app::menus::export::{self, ExportMenuAction, ExportMenuState};
 use pr_app::menus::library::{self, LibraryAction, LibraryMenu, LibraryMenuState};
 use pr_app::menus::model::{ContextMenuBuildContext, MenuItemModel};
 use pr_app::menus::{rating, zoom_rules};
@@ -111,6 +112,14 @@ pub trait ContextMenuActions {
     }
     /// Rust-only (L8): `MainViewModel::apply_collection_action` for the photo and folder the menu was opened on.
     fn apply_collection_action(&self, _photo: &str, _folder_epoch: i64, _action: &CollectionAction) -> ActionResult {
+        Ok(())
+    }
+    /// Rust-only (E6): `MainViewModel::export_menu_state`; `None` adds nothing to the menu.
+    fn export_menu(&self) -> Option<ExportMenuState> {
+        None
+    }
+    /// Rust-only (E6): `MainViewModel::apply_export_action`, for every entry but the export itself.
+    fn apply_export_action(&self, _action: ExportMenuAction) -> ActionResult {
         Ok(())
     }
     /// C# `ReportActionFailed(actionName, exception)`.
@@ -217,6 +226,9 @@ impl ContextMenuController {
             (state.photo, state.folder_epoch, menu)
         });
         *self.collection_target.borrow_mut() = collection_menu;
+        if let Some(state) = self.actions.export_menu() {
+            items.extend(export::entries(&state));
+        }
         Ok(items)
     }
 
@@ -286,6 +298,12 @@ impl ContextMenuController {
             .and_then(|(photo, epoch, menu)| menu.action(id).map(|action| (photo.clone(), *epoch, action.clone())));
         if let Some((photo, epoch, action)) = collection {
             return self.run(|| actions.apply_collection_action(&photo, epoch, &action));
+        }
+        if let Some(action) = export::action(id) {
+            return match action {
+                ExportMenuAction::Run => actions.execute(ReviewCommand::EXPORT_JPEG),
+                other => self.run(|| actions.apply_export_action(other)),
+            };
         }
         match id {
             "Undo" => actions.execute(ReviewCommand::UNDO),
@@ -363,7 +381,7 @@ impl ContextMenuController {
 fn acts_on_a_file(id: &str) -> bool {
     matches!(
         id,
-        "MoveToRecycleBin" | "RenameFile" | "CopyFileName" | "CopyFullPath" | "ExternalEditor"
+        "MoveToRecycleBin" | "RenameFile" | "CopyFileName" | "CopyFullPath" | "ExternalEditor" | export::RUN_ID
     ) || id.starts_with(EXTERNAL_EDITOR_OPEN_PREFIX)
 }
 

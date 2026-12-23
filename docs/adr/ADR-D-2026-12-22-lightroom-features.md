@@ -180,7 +180,7 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 
 - The cell count alone picks the layout, whatever the window shape: 2 is 1x2 (the Compare rectangles, unchanged), 3 is 1x3, 4 is 2x2, in reading order. Any other count draws nothing.
 - Every cell is inset by 4 DIP, so neighbours are 8 DIP apart on both axes; a click in a gap selects nothing.
-- Compare still shows two cells; nothing in the app draws three or four yet.
+- Compare still shows two cells; only the survey draws three or four (plan PR C8).
 - Undo: revert plan PR C5.
 
 ### Survey view model (plan PR C6)
@@ -190,7 +190,7 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - Selecting a cell makes it the current photo, so leaving the survey stays on it. Anything that presents a photo (navigation, a filter, a settings change, a folder open) ends the survey; a settings change does not turn it into Compare.
 - Dropping a cell removes its mark and changes no file; with one cell left the survey closes on it. A cell whose file leaves the catalog is removed the same way; if it was the selected one the survey ends on the current photo. Marks follow a rename.
 - The survey does not open while the Explorer order, a held key or a file action is pending.
-- No keys and no drawing yet (plan PR C8); file actions on a cell: plan PR C7.
+- Keys, drawing and texts: plan PR C8; file actions on a cell: plan PR C7.
 - Undo: revert plan PR C6.
 ### Crop geometry (plan PR E7a)
 
@@ -207,6 +207,17 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - A rename (also one that fails on disk) and Undo (also with nothing to undo) end the survey; a name that is refused before any file work does not.
 - A capture group asks before a Move or Recycle as it does in Compare. Compare is unchanged.
 - Undo: revert plan PR C7.
+
+### Survey keys (plan PR C8)
+
+- The keys are those of the key table: `S` marks (status line: how many of the four), `N` opens and closes, Left and Right select a cell, Backspace drops it, Esc closes. `N` and `S` also work in Compare; `S` marks its selected cell. Where `N` cannot open a survey the status line says why: fewer than two photos, or a file action still runs. While the Explorer order or a held key is pending it does nothing.
+- `S`, `N`, Backspace, Left and Right lose to any command or action the user bound to them. In a survey the Next and Previous keys, rebound or not (and Ctrl+Right), select a cell too; a Next or Previous that does not come from a key still leaves the survey.
+- A rating key with Shift assigns to the selected cell and selects the next one; on the last cell it stays there and the survey stays open.
+- Esc closes the survey also in full screen, and the repeats of that held Esc are swallowed, so it never reaches Close.
+- A left click selects a cell. The cells are always drawn at Fit: zoom, wheel and pan do nothing.
+- `C`, Skip, Home, End, a folder change and Undo leave the survey (the C6 and C7 rules). Undo of a rating given in a survey therefore leaves it too.
+- A marked photo has no sign on screen, only the status line.
+- Undo: revert plan PR C8.
 
 ### Rust-only JSON stores
 
@@ -263,6 +274,7 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - Steps (Shift): exposure 0.10 EV (0.50), the others 5 (20). Up and Down stop at the first and last parameter.
 - A recipe is saved 500 ms after the last change, and at once when the photo, the folder or the mode is left. Saves run one at a time, latest value per photo; a save never reads the photo, so file actions need no hook (a renamed photo is found by its fingerprint). A window close waits for them, and a failure during that wait is shown in a dialog. A failed save gives the stored edit back on screen.
 - While adjusting, the cached preview is rendered, one render at a time, the latest tone winning; a full-resolution image on screen is rendered again after the save delay. The tone set in a window wins there over what was read, until the next folder load after it was saved.
+- An export takes the values on screen: a recipe that is not stored yet, or whose save failed, wins over the stored one. The survey and collection keys (`S`, `N`, `B`) do nothing in edit mode.
 - Not guarded: an edit of the same photo saved by another window between reading and saving is overwritten; a close that skips the window's closing (end of the Windows session, a killed process) can lose the last 500 ms.
 - Undo: revert plan PR E4; recipes written meanwhile stay valid E1 entries.
 
@@ -280,6 +292,15 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - Names: `<folder>\Export\<stem>.jpg`, then `<stem> (2).jpg` and so on; the stem is cut so the name fits 255 UTF-16 units. A file or folder with a name is never replaced.
 - Publishing: temp file in `Export`, flushed to disk, read back and compared, then renamed without overwrite. A failure or cancel removes the temp file and an `Export` folder this export created. A process that dies mid-export can leave a `.export-*.tmp` there.
 - EXIF is built from a whitelist (camera, lens, exposure, capture date and time zone), not copied: GPS, maker note, thumbnail, serial numbers, author and copyright text do not get through. Orientation is 1, colour space sRGB. Only JPEG and TIFF-structured sources (TIFF and TIFF-based RAW) give camera tags; PNG, RAF, CR3 and HEIC export without them. No ICC profile is embedded: the pixels handed in must already be sRGB.
+
+### JPEG export command (plan PR E6)
+
+- Ctrl+E or the "Export" submenu of the right-click menu exports the current photo (in Compare the selected one) with its saved edit. A shortcut of the user that keeps Ctrl (fit, zoom in, zoom out, undo, open folder, full screen) still wins. A photo whose edit cannot be read is not exported without it.
+- One export at a time, on its own worker; a second request is refused with a message. Esc cancels it, before it leaves full screen or closes. File commands do not wait for it. A window close cancels it and waits until the worker has removed its temp file; a decode that cannot be interrupted is waited for.
+- Quality (100, 92, 85, 75; default 92) and longest side (original, 4096, 2560, 2048, 1600; never enlarged) are chosen in the menu and last for the session only: `config.json` keeps the C# format. Alternative rejected: an options dialog before every export.
+- Pixels come from the `WicDirect` backend whatever backend shows the photo, because it converts an ICC profile or EXIF colour space to sRGB. A RAW uses the full decode when that setting is on, else its embedded preview; the status line shows the size written and, for a preview, says that it is not the full picture. A degraded stand-in is refused.
+- The `Export` folder needs no special handling when a folder is opened: listing is not recursive.
+- The crop (E7) enters at `pr_app::coordinators::export::saved_edit`. Undo: revert the PR; exported files stay.
 
 ## Owner check (by hand, not in CI)
 

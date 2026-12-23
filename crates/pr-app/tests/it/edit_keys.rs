@@ -5,7 +5,7 @@ use pr_app::coordinators::develop::EditHandle;
 use pr_app::input::key_id::KeyId;
 use pr_app::input::primitives::KeyModifiers;
 use pr_app::input::review_command::ReviewCommand;
-use pr_app::input::shortcut_router::{RouteState, ShortcutRouter};
+use pr_app::input::shortcut_router::{RouteState, ShortcutRouter, SurveyKeys};
 use pr_app::viewmodels::edit::{EditParam, PendingSave, SaveQueue};
 use pr_core::edit::recipe::{Crop, EditRecipe};
 use pr_core::edit::store::Fingerprint;
@@ -47,6 +47,23 @@ fn e_opens_edit_mode_only_in_the_single_view_with_a_photo() {
     };
     assert_eq!(bare(KeyId::E, compare), None);
     assert_eq!(bare(KeyId::E, RouteState::new(false, false)), None);
+}
+
+#[test]
+fn survey_and_collection_keys_are_off_in_edit_mode_and_ctrl_e_exports() {
+    let connected = |state| RouteState {
+        survey: SurveyKeys::Closed,
+        collections_enabled: true,
+        ..state
+    };
+    for key in [KeyId::S, KeyId::N, KeyId::B] {
+        assert!(bare(key, connected(viewing())).is_some(), "{key:?}");
+        assert_eq!(bare(key, connected(editing())), None, "{key:?}");
+    }
+    assert_eq!(
+        route(KeyId::E, KeyModifiers::CONTROL, connected(editing())),
+        Some(ReviewCommand::EXPORT_JPEG)
+    );
 }
 
 #[test]

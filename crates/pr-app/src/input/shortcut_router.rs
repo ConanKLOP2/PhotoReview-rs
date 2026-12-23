@@ -10,8 +10,31 @@ use crate::input::primitives::KeyModifiers;
 use crate::input::review_command::ReviewCommand;
 use crate::services::shortcut_key_name::try_parse;
 
+/// Rust-only (C8): which survey keys are on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SurveyKeys {
+    /// The host has no survey: the router behaves as C#.
+    #[default]
+    Off,
+    /// The survey is closed: `S` marks, `N` opens.
+    Closed,
+    /// The survey is open.
+    Open,
+}
+
+impl SurveyKeys {
+    /// `cells`: the cells of the open survey, `Some(0)` while it is closed, `None` without a survey.
+    pub fn of(cells: Option<usize>) -> Self {
+        match cells {
+            None => Self::Off,
+            Some(0) => Self::Closed,
+            Some(_) => Self::Open,
+        }
+    }
+}
+
 /// The per-event flags of C# `TryResolve`: `isFullscreen`, `hasImage`, `hasComparePair`, `isCompareVisible`,
-/// `hasCapturePair`, plus the Rust-only `rating_enabled` and `is_edit_mode`. Built with [`RouteState::new`], which applies the C# defaults of the
+/// `hasCapturePair`, plus the Rust-only flags. Built with [`RouteState::new`], which applies the C# defaults of the
 /// optional flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RouteState {
@@ -24,6 +47,8 @@ pub struct RouteState {
     pub rating_enabled: bool,
     /// Rust-only (L8): there is a collection store, so `B` toggles the Quick Collection.
     pub collections_enabled: bool,
+    /// Rust-only (C8): the survey keys.
+    pub survey: SurveyKeys,
     /// Rust-only (E4): edit mode is open: its keys act, the rating keys do not, Esc closes it.
     pub is_edit_mode: bool,
 }
@@ -40,6 +65,7 @@ impl RouteState {
             has_capture_pair: false,
             rating_enabled: false,
             collections_enabled: false,
+            survey: SurveyKeys::Off,
             is_edit_mode: false,
         }
     }
@@ -197,6 +223,10 @@ impl ShortcutRouter {
             return Some(ReviewCommand::TOGGLE_EDIT);
         }
         if key == KeyId::ESCAPE {
+            // Rust-only (C8): the survey closes first, also in full screen.
+            if state.survey == SurveyKeys::Open {
+                return Some(ReviewCommand::TOGGLE_SURVEY);
+            }
             return Some(if state.is_fullscreen {
                 ReviewCommand::EXIT_FULLSCREEN
             } else {
@@ -236,6 +266,14 @@ impl ShortcutRouter {
         {
             return Some(command);
         }
+        // Rust-only (E6): Ctrl+E is a fixed key; a binding of the user that keeps every chord still wins. Not in a survey.
+        if key == KeyId::E
+            && state.survey != SurveyKeys::Open
+            && modifiers == KeyModifiers::CONTROL
+            && !(is(b.toggle_fit) || is(b.zoom_in) || is(b.zoom_out))
+        {
+            return Some(ReviewCommand::EXPORT_JPEG);
+        }
         // Rust-only (R5a).
         if state.rating_enabled
             && let Some(command) = self.rating_command(key, modifiers)
@@ -244,13 +282,20 @@ impl ShortcutRouter {
             return (!state.is_edit_mode).then_some(command);
         }
         // Rust-only (L8): a key the user bound to a command or an action keeps that meaning.
-        if state.collections_enabled
-            && bare
-            && key == KeyId::B
-            && !self.bindings.claims(key)
-            && !self.actions.iter().any(|action| action.key == key)
-        {
+        if state.collections_enabled && !state.is_edit_mode && bare && key == KeyId::B && self.is_free(key) {
             return Some(ReviewCommand::TOGGLE_QUICK_COLLECTION);
+        }
+        // Rust-only (C8). A key the user bound to a command or an action keeps that meaning.
+        if state.survey != SurveyKeys::Off && !state.is_edit_mode && bare && self.is_free(key) {
+            let open = state.survey == SurveyKeys::Open;
+            match key {
+                KeyId::N => return Some(ReviewCommand::TOGGLE_SURVEY),
+                KeyId::S if !open => return Some(ReviewCommand::MARK_FOR_SURVEY),
+                KeyId::BACK if open => return Some(ReviewCommand::SURVEY_DROP),
+                KeyId::LEFT if open => return Some(ReviewCommand::SURVEY_PREVIOUS),
+                KeyId::RIGHT if open => return Some(ReviewCommand::SURVEY_NEXT),
+                _ => {}
+            }
         }
         if !chord && is(b.compare) {
             let nothing_to_toggle = !state.is_compare_visible && !state.has_compare_pair;
@@ -294,7 +339,12 @@ impl ShortcutRouter {
                 ReviewCommand::ZOOM_IN | ReviewCommand::ZOOM_OUT | ReviewCommand::TOGGLE_FIT
             );
             if is(*binding) && (!chord || exempt) {
-                return Some(*command);
+                // Rust-only (C8): in the survey the next and previous keys select a cell.
+                return Some(match *command {
+                    ReviewCommand::NEXT if state.survey == SurveyKeys::Open => ReviewCommand::SURVEY_NEXT,
+                    ReviewCommand::PREVIOUS if state.survey == SurveyKeys::Open => ReviewCommand::SURVEY_PREVIOUS,
+                    other => other,
+                });
             }
         }
         // the main-row `+` / `-` zoom like the numpad keys, with Ctrl or Shift but not with Alt or the Windows key.
@@ -323,7 +373,7 @@ impl ShortcutRouter {
     fn edit_command(&self, key: KeyId, modifiers: KeyModifiers, editing: bool) -> Option<ReviewCommand> {
         let bare = modifiers == KeyModifiers::NONE;
         let shift = modifiers == KeyModifiers::SHIFT;
-        if !(bare || shift) || self.bindings.claims(key) || self.actions.iter().any(|action| action.key == key) {
+        if !(bare || shift) || !self.is_free(key) {
             return None;
         }
         if bare && key == KeyId::E {
@@ -340,6 +390,11 @@ impl ShortcutRouter {
             KeyId::BACK => Some(ReviewCommand::edit_reset(shift)),
             _ => None,
         }
+    }
+
+    /// Rust-only (C8): no command and no action of the user is bound to `key`.
+    fn is_free(&self, key: KeyId) -> bool {
+        !self.bindings.claims(key) && !self.actions.iter().any(|action| action.key == key)
     }
 
     /// Rust-only (R5a): `0`-`5` stars, `6`-`9` colour labels, `P` / `X` / `U` flag; with Shift the next photo follows.
