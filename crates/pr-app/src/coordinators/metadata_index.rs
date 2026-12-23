@@ -402,6 +402,11 @@ impl MetadataIndex {
         self.entries.values().any(|entry| entry.asked.any())
     }
 
+    /// How many photos still wait for a requested value.
+    pub fn pending_count(&self) -> usize {
+        self.entries.values().filter(|entry| entry.asked.any()).count()
+    }
+
     /// A rating, flag or label key was accepted for `photo`.
     pub fn note_change(&mut self, photo: &str, change: &XmpChange) {
         let changed = self.changed.entry(metadata_key(photo)).or_default();

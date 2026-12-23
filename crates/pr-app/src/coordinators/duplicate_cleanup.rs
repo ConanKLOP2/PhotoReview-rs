@@ -27,6 +27,7 @@ use pr_l10n::template::LocArg;
 use crate::coordinators::file_actions::recycle::TextSource;
 use crate::coordinators::folder_load::state::{WorkerLane, WorkerPort};
 use crate::coordinators::traits::{IDuplicateCleanupSink, IFileActionExecutor, IPreloadController};
+use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::misc::file_hash::{FileHashError, FileHasher};
 
 /// What every call needs from the shell, borrowed per call.
@@ -223,6 +224,8 @@ pub struct DuplicateCleanupController {
     pub(crate) active_ticket: Option<u64>,
     /// Ticket of the "Clear cache" disk job in progress.
     cache_ticket: Option<u64>,
+    /// Rust-only (L6): the sentence every status of this check ends with while a filter hides photos.
+    scope_notice: Option<String>,
     /// Runs replaced by a newer check while hashing: `(ticket, pre_hash_generation)`. Their (canceled) result is dropped quietly.
     superseded: Vec<(u64, i64)>,
 }
@@ -286,6 +289,7 @@ impl DuplicateCleanupController {
             next_ticket: 0,
             active_ticket: None,
             cache_ticket: None,
+            scope_notice: None,
             superseded: Vec::new(),
         }
     }
@@ -309,14 +313,21 @@ impl DuplicateCleanupController {
     }
 
     fn status(&self, cx: &mut DuplicateCleanupCx<'_>, key: &str, args: &[LocArg]) {
-        let text = self.deps.texts.format(key, args);
+        let text = self.with_scope_notice(self.deps.texts.format(key, args));
         cx.sink.set_status_text(&text);
     }
 
     /// Rust-only: `status` for a failure.
     fn failure_status(&self, cx: &mut DuplicateCleanupCx<'_>, key: &str, args: &[LocArg]) {
-        let text = self.deps.texts.format(key, args);
+        let text = self.with_scope_notice(self.deps.texts.format(key, args));
         cx.sink.set_failure_status(&text);
+    }
+
+    fn with_scope_notice(&self, status: String) -> String {
+        match &self.scope_notice {
+            Some(notice) => format!("{status} {notice}"),
+            None => status,
+        }
     }
 
     /// Rust-only (R4c): `status` followed by what the batch has to say about sidecars.
@@ -332,13 +343,13 @@ impl DuplicateCleanupController {
     }
 
     fn late_status(&self, cx: &mut DuplicateCleanupCx<'_>, succeeded: i32, failed: usize) {
-        let text = self.with_sidecar_notice(self.deps.texts.format(
+        let text = self.with_scope_notice(self.with_sidecar_notice(self.deps.texts.format(
             keys::STATUS_LATE_BATCH_RECYCLED,
             &[
                 LocArg::new("done", succeeded),
                 LocArg::new("failed", i32::try_from(failed).unwrap_or(i32::MAX)),
             ],
-        ));
+        )));
         if failed > 0 {
             cx.sink.show_late_failure_status(&text);
         } else {
@@ -394,6 +405,16 @@ impl DuplicateCleanupController {
             });
         }
         self.active_ticket = Some(ticket);
+        // `candidates` are the shown photos only: a filter's hidden ones are never checked or recycled.
+        let hidden = cx.catalog.hidden_count();
+        self.scope_notice = (hidden > 0).then(|| {
+            let shown = cx.catalog.count();
+            let text = FeatureText::CleanupShownOnly {
+                shown,
+                total: shown.saturating_add(hidden),
+            };
+            text_for(self.deps.texts.localizer().code(), text)
+        });
         self.status(cx, keys::STATUS_DUPLICATE_CHECK_RUNNING, &[]);
 
         let clock = self.deps.clock.clone();
@@ -545,6 +566,7 @@ impl DuplicateCleanupController {
         if self.active_ticket.is_some() || self.batch.is_some() || self.cache_ticket.is_some() {
             return DuplicateCleanupStep::Done;
         }
+        self.scope_notice = None;
         if let Some(dialog) = &self.deps.dialog_service {
             let confirmed = dialog.show_confirmation(
                 &self.deps.texts.get(keys::DIALOG_CLEAR_CACHE_TITLE),
@@ -999,7 +1021,8 @@ impl DuplicateCleanupController {
             LocArg::new("succeeded", succeeded),
             LocArg::new("failures", i32::try_from(failures).unwrap_or(i32::MAX)),
         ];
-        let text = self.with_sidecar_notice(self.deps.texts.format(keys::STATUS_BATCH_DONE, &args));
+        let text = self.deps.texts.format(keys::STATUS_BATCH_DONE, &args);
+        let text = self.with_scope_notice(self.with_sidecar_notice(text));
         if failures == 0 {
             cx.sink.set_status_text(&text);
         } else {

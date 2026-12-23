@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use pr_app::input::review_command::ReviewCommand;
+use pr_app::menus::library::{LibraryAction, LibraryMenuState};
 use pr_app::viewmodels::main::{ChangeSet, MainViewModel, SettingsSource};
 use pr_core::abstractions::Log;
 use pr_core::metadata::{XmpChange, XmpMetadata};
@@ -250,6 +251,14 @@ impl ContextMenuActions for MainWindowMenuActions {
     fn apply_metadata(&self, photo: &str, change: XmpChange) -> ActionResult {
         self.services
             .with_view_model(&mut |vm| vm.apply_metadata_from_menu(photo, change.clone()));
+        Ok(())
+    }
+    fn library_menu(&self) -> Option<LibraryMenuState> {
+        self.read(MainViewModel::library_menu_state)
+    }
+    fn apply_library_action(&self, folder_epoch: i64, action: &LibraryAction) -> ActionResult {
+        self.services
+            .with_view_model(&mut |vm| vm.apply_library_action(folder_epoch, action));
         Ok(())
     }
     fn report_action_failed(&self, action_name: &str, error: &dyn Error) {

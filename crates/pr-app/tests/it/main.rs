@@ -95,6 +95,7 @@ mod localization_export_verify_5;
 mod localization_export_verify_6;
 mod localization_options;
 mod localization_problems;
+mod menus_library;
 mod menus_zoom_rules;
 mod metadata_index;
 mod misc_app_log;

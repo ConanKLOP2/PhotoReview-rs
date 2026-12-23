@@ -83,6 +83,48 @@ pub enum FeatureText<'a> {
     NoLabel,
     /// No photo matches the filter (any more), so it was dropped.
     FilterDropped,
+    /// The submenu of filtering and sorting.
+    LibraryMenu,
+    /// How many photos of the folder the filter shows.
+    Shown {
+        shown: usize,
+        total: usize,
+    },
+    /// Progress of reading the values the menu lists.
+    Reading {
+        read: usize,
+        total: usize,
+    },
+    ReadValues,
+    ClearFilter,
+    /// Values a facet submenu does not list.
+    MoreValues {
+        count: usize,
+    },
+    Camera,
+    Lens,
+    Iso,
+    CaptureDate,
+    MissingExif,
+    Flag,
+    ColourLabel,
+    /// Facet value: no stars.
+    Unrated,
+    /// Facet value: marked as neither pick nor reject.
+    NotFlagged,
+    /// Facet value: the file says nothing about the flag.
+    FlagNotRecorded,
+    /// Facet value: no colour label.
+    NotLabeled,
+    SortMenu,
+    FolderOrder,
+    FileName,
+    Descending,
+    /// Duplicate cleanup under a filter looked at the shown photos only.
+    CleanupShownOnly {
+        shown: usize,
+        total: usize,
+    },
 }
 
 /// The English sentence.
@@ -134,6 +176,30 @@ pub fn english(text: FeatureText<'_>) -> String {
         FeatureText::Blue => "Blue".to_owned(),
         FeatureText::NoLabel => "No colour label".to_owned(),
         FeatureText::FilterDropped => "No photo matches the filter, so all photos are shown.".to_owned(),
+        FeatureText::LibraryMenu => "Filter and sort".to_owned(),
+        FeatureText::Shown { shown, total } => format!("{shown}/{total} shown"),
+        FeatureText::Reading { read, total } => format!("Reading photo information: {read}/{total}"),
+        FeatureText::ReadValues => "Read photo information".to_owned(),
+        FeatureText::ClearFilter => "Clear filter and sort".to_owned(),
+        FeatureText::MoreValues { count } => format!("{count} more not listed"),
+        FeatureText::Camera => "Camera".to_owned(),
+        FeatureText::Lens => "Lens".to_owned(),
+        FeatureText::Iso => "ISO".to_owned(),
+        FeatureText::CaptureDate => "Capture date".to_owned(),
+        FeatureText::MissingExif => "Without EXIF".to_owned(),
+        FeatureText::Flag => "Flag".to_owned(),
+        FeatureText::ColourLabel => "Colour label".to_owned(),
+        FeatureText::Unrated => "Unrated".to_owned(),
+        FeatureText::NotFlagged => "Unflagged".to_owned(),
+        FeatureText::FlagNotRecorded => "Flag not recorded".to_owned(),
+        FeatureText::NotLabeled => "Without label".to_owned(),
+        FeatureText::SortMenu => "Sort by".to_owned(),
+        FeatureText::FolderOrder => "Folder order".to_owned(),
+        FeatureText::FileName => "File name".to_owned(),
+        FeatureText::Descending => "Descending".to_owned(),
+        FeatureText::CleanupShownOnly { shown, total } => {
+            format!("Only the {shown} of {total} photos the filter shows were checked.")
+        }
     }
 }
 
@@ -185,6 +251,30 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::Blue => "Xanh dương".to_owned(),
         FeatureText::NoLabel => "Bỏ nhãn màu".to_owned(),
         FeatureText::FilterDropped => "Không ảnh nào khớp bộ lọc nên đang hiện tất cả ảnh.".to_owned(),
+        FeatureText::LibraryMenu => "Lọc và sắp xếp".to_owned(),
+        FeatureText::Shown { shown, total } => format!("Đang hiện {shown}/{total}"),
+        FeatureText::Reading { read, total } => format!("Đang đọc thông tin ảnh: {read}/{total}"),
+        FeatureText::ReadValues => "Đọc thông tin ảnh".to_owned(),
+        FeatureText::ClearFilter => "Bỏ lọc và sắp xếp".to_owned(),
+        FeatureText::MoreValues { count } => format!("Còn {count} giá trị không liệt kê"),
+        FeatureText::Camera => "Máy ảnh".to_owned(),
+        FeatureText::Lens => "Ống kính".to_owned(),
+        FeatureText::Iso => "Độ nhạy ISO".to_owned(),
+        FeatureText::CaptureDate => "Ngày chụp".to_owned(),
+        FeatureText::MissingExif => "Không có EXIF".to_owned(),
+        FeatureText::Flag => "Cờ".to_owned(),
+        FeatureText::ColourLabel => "Nhãn màu".to_owned(),
+        FeatureText::Unrated => "Chưa xếp sao".to_owned(),
+        FeatureText::NotFlagged => "Không gắn cờ".to_owned(),
+        FeatureText::FlagNotRecorded => "Chưa ghi cờ".to_owned(),
+        FeatureText::NotLabeled => "Không có nhãn".to_owned(),
+        FeatureText::SortMenu => "Sắp xếp theo".to_owned(),
+        FeatureText::FolderOrder => "Thứ tự thư mục".to_owned(),
+        FeatureText::FileName => "Tên tệp".to_owned(),
+        FeatureText::Descending => "Giảm dần".to_owned(),
+        FeatureText::CleanupShownOnly { shown, total } => {
+            format!("Chỉ kiểm tra {shown}/{total} ảnh mà bộ lọc đang hiện.")
+        }
     }
 }
 
@@ -243,6 +333,28 @@ mod tests {
             FeatureText::Blue,
             FeatureText::NoLabel,
             FeatureText::FilterDropped,
+            FeatureText::LibraryMenu,
+            FeatureText::Shown { shown: 34, total: 500 },
+            FeatureText::Reading { read: 34, total: 500 },
+            FeatureText::ReadValues,
+            FeatureText::ClearFilter,
+            FeatureText::MoreValues { count: 34 },
+            FeatureText::Camera,
+            FeatureText::Lens,
+            FeatureText::Iso,
+            FeatureText::CaptureDate,
+            FeatureText::MissingExif,
+            FeatureText::Flag,
+            FeatureText::ColourLabel,
+            FeatureText::Unrated,
+            FeatureText::NotFlagged,
+            FeatureText::FlagNotRecorded,
+            FeatureText::NotLabeled,
+            FeatureText::SortMenu,
+            FeatureText::FolderOrder,
+            FeatureText::FileName,
+            FeatureText::Descending,
+            FeatureText::CleanupShownOnly { shown: 34, total: 500 },
         ]
     }
 

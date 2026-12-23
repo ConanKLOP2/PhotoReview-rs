@@ -11,6 +11,7 @@ use std::sync::Arc;
 use pr_app::input::primitives::PointD;
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::menus::builder::{self, MenuBuildError};
+use pr_app::menus::library::{self, LibraryAction, LibraryMenu, LibraryMenuState};
 use pr_app::menus::model::{ContextMenuBuildContext, MenuItemModel};
 use pr_app::menus::{rating, zoom_rules};
 use pr_core::abstractions::Log;
@@ -88,6 +89,14 @@ pub trait ContextMenuActions {
     fn apply_metadata(&self, _photo: &str, _change: XmpChange) -> ActionResult {
         Ok(())
     }
+    /// Rust-only (L6): `MainViewModel::library_menu_state`; `None` adds nothing to the menu.
+    fn library_menu(&self) -> Option<LibraryMenuState> {
+        None
+    }
+    /// Rust-only (L6): `MainViewModel::apply_library_action` for the folder the menu was opened on.
+    fn apply_library_action(&self, _folder_epoch: i64, _action: &LibraryAction) -> ActionResult {
+        Ok(())
+    }
     /// C# `ReportActionFailed(actionName, exception)`.
     fn report_action_failed(&self, action_name: &str, error: &dyn Error);
     /// C# `ReportMenuFailed(exception)`: `shell-errors.log` + the "Menu error" status line. C# default: `ReportActionFailed("Menu", exception)`.
@@ -114,6 +123,8 @@ pub struct ContextMenuController {
     is_open: Cell<bool>,
     /// The photo the rating submenu of the last built model was made for.
     rating_target: RefCell<Option<String>>,
+    /// The "Filter and sort" submenu of the last built model and the folder it was made for.
+    library_target: RefCell<Option<(i64, LibraryMenu)>>,
 }
 
 impl ContextMenuController {
@@ -129,6 +140,7 @@ impl ContextMenuController {
             log,
             is_open: Cell::new(false),
             rating_target: RefCell::new(None),
+            library_target: RefCell::new(None),
         }
     }
 
@@ -168,6 +180,12 @@ impl ContextMenuController {
             items.extend(rating::entries(values, language, &settings));
         }
         *self.rating_target.borrow_mut() = rating_menu.map(|(_, _, photo)| photo);
+        let library_menu = self.actions.library_menu().map(|state| {
+            let menu = library::entries(&state);
+            items.extend(menu.items.iter().cloned());
+            (state.folder_epoch, menu)
+        });
+        *self.library_target.borrow_mut() = library_menu;
         Ok(items)
     }
 
@@ -209,6 +227,15 @@ impl ContextMenuController {
     /// Commands marked guarded in the C# switch report their own failure (`report_action_failed(zoom_action_name, error)`) and return `Ok`.
     pub fn execute(&self, id: &str) -> ActionResult {
         let actions = &*self.actions;
+        // Cloned out first: the action re-enters the window.
+        let library = self
+            .library_target
+            .borrow()
+            .as_ref()
+            .and_then(|(epoch, menu)| menu.action(id).map(|action| (*epoch, action.clone())));
+        if let Some((epoch, action)) = library {
+            return self.run(|| actions.apply_library_action(epoch, &action));
+        }
         match id {
             "Undo" => actions.execute(ReviewCommand::UNDO),
             "MoveToRecycleBin" => actions.execute(ReviewCommand::RECYCLE),
