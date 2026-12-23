@@ -5,6 +5,7 @@
 //!   it), retried for a bounded time;
 //! - a change reloads the file, applies that one change and writes it with a durable atomic replace;
 //! - a damaged file or a file of a newer version is read-only and never overwritten;
+//! - a change that would make the file larger than it reads back is refused;
 //! - unknown fields are kept: the caller gets the whole object and changes only what it knows.
 
 use std::fmt;
@@ -33,6 +34,8 @@ pub enum StoreError {
     Damaged,
     /// Written by a newer version of the app; it is left as it is.
     Newer,
+    /// The change would make a file that could not be read back; nothing is written.
+    TooLarge,
     Io(io::Error),
 }
 
@@ -42,6 +45,7 @@ impl fmt::Display for StoreError {
             Self::Busy => f.write_str("another window kept the file locked"),
             Self::Damaged => f.write_str("the file is damaged and is left as it is"),
             Self::Newer => f.write_str("the file is from a newer version and is left as it is"),
+            Self::TooLarge => f.write_str("the change would make the file too large and is not written"),
             Self::Io(error) => write!(f, "{error}"),
         }
     }
@@ -111,9 +115,8 @@ impl JsonStore {
         }
         fields.insert("version".into(), self.version.into());
         let text = serde_json::to_string_pretty(&Value::Object(fields)).map_err(io::Error::other)?;
-        // Written larger, the file would read as damaged from then on.
         if text.len() as u64 > MAX_BYTES {
-            return Err(StoreError::Io(io::Error::other("the file would be too large")));
+            return Err(StoreError::TooLarge);
         }
         self.file_system.write_all_text_atomic(&self.path, &text, true)?;
         Ok(())
