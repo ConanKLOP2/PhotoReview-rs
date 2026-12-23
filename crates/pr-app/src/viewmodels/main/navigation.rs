@@ -260,13 +260,23 @@ impl MainViewModel {
     /// The mark key: [`toggle_survey_mark`](Self::toggle_survey_mark) and a status line that says what happened.
     pub fn mark_for_survey(&mut self) -> ChangeSet {
         let outcome = self.toggle_survey_mark();
-        let count = self.survey_marks.paths().len();
+        let count = self.live_survey_marks();
         self.show_survey_text(match outcome {
             MarkOutcome::Marked => FeatureText::SurveyMarked { count },
             MarkOutcome::Unmarked => FeatureText::SurveyUnmarked { count },
             MarkOutcome::Full => FeatureText::SurveyMarksFull,
             MarkOutcome::Refused => return ChangeSet::default(),
         })
+    }
+
+    /// The marks of photos still in the catalog (a filtered-out one counts). The others are kept for an Undo.
+    fn live_survey_marks(&self) -> usize {
+        let entries = self.catalog.base_entries();
+        self.survey_marks
+            .paths()
+            .iter()
+            .filter(|marked| entries.iter().any(|entry| eq_ignore_case(entry.path(), marked)))
+            .count()
     }
 
     /// The survey key: closes the open survey, else opens one and says why it cannot when the reason lasts (a file

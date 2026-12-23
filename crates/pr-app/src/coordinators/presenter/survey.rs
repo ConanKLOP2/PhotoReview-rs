@@ -68,6 +68,7 @@ impl ImagePresenter {
         let effects = self.zoom_detail.reset();
         self.apply_zoom_effects(effects);
         self.multi_detail.reset();
+        self.develop.leave_photo(); // Rust-only (E3): the survey shows unedited previews, nothing is rendered beside it
         if !self.compare.clear(&env.format).is_empty() {
             self.changes |= PresenterChanges::COMPARE;
         }
