@@ -15,10 +15,7 @@ mod format_support;
 mod presenters_support;
 #[path = "../support"]
 mod support {
-    pub mod main_env;
     pub mod main_vm;
-    pub mod present_helpers;
-    pub mod presenter_fakes;
     pub mod preview_fakes;
 }
 mod overlay_fakes;

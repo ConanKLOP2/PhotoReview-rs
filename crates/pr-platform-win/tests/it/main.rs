@@ -102,6 +102,7 @@ mod wic_cache_adapters;
 mod wic_coefficient_admission;
 mod wic_decoder;
 mod wic_exif_reader;
+mod wic_export;
 mod wic_imaging_twins_embedded;
 mod wic_imaging_twins_preview;
 mod wic_imaging_twins_thumbnail;
