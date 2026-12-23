@@ -151,10 +151,16 @@ pub enum FeatureText<'a> {
     AddOrRemove,
     ShowOnly,
     NewCollection,
+    /// The title of the name box of [`NewCollection`](Self::NewCollection).
+    NewCollectionTitle,
     RenameCollection,
     DeleteCollection,
     CollectionNameLabel,
     DeleteCollectionQuestion {
+        name: &'a str,
+    },
+    /// A toggle of a collection another window deleted or renamed.
+    CollectionGone {
         name: &'a str,
     },
     CollectionExists {
@@ -269,6 +275,7 @@ pub fn english(text: FeatureText<'_>) -> String {
         FeatureText::AddOrRemove => "Add or remove this photo".to_owned(),
         FeatureText::ShowOnly => "Show only".to_owned(),
         FeatureText::NewCollection => "New collection…".to_owned(),
+        FeatureText::NewCollectionTitle => "New collection".to_owned(),
         FeatureText::RenameCollection => "Rename collection".to_owned(),
         FeatureText::DeleteCollection => "Delete collection".to_owned(),
         FeatureText::CollectionNameLabel => "Name:".to_owned(),
@@ -276,6 +283,7 @@ pub fn english(text: FeatureText<'_>) -> String {
             format!("Delete the collection \"{name}\"? The photos stay.")
         }
         FeatureText::CollectionExists { name } => format!("A collection named \"{name}\" already exists."),
+        FeatureText::CollectionGone { name } => format!("There is no collection named \"{name}\" any more."),
         FeatureText::CollectionAdded { name, file } => format!("{file} was added to {name}."),
         FeatureText::CollectionRemoved { name, file } => format!("{file} was removed from {name}."),
         FeatureText::CollectionsNotSaved { detail } => format!("Collections were not saved: {detail}."),
@@ -361,6 +369,7 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::AddOrRemove => "Thêm hoặc bỏ ảnh này".to_owned(),
         FeatureText::ShowOnly => "Chỉ hiện".to_owned(),
         FeatureText::NewCollection => "Bộ sưu tập mới…".to_owned(),
+        FeatureText::NewCollectionTitle => "Bộ sưu tập mới".to_owned(),
         FeatureText::RenameCollection => "Đổi tên bộ sưu tập".to_owned(),
         FeatureText::DeleteCollection => "Xóa bộ sưu tập".to_owned(),
         FeatureText::CollectionNameLabel => "Tên:".to_owned(),
@@ -368,6 +377,7 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
             format!("Xóa bộ sưu tập \"{name}\"? Ảnh vẫn được giữ.")
         }
         FeatureText::CollectionExists { name } => format!("Đã có bộ sưu tập tên \"{name}\"."),
+        FeatureText::CollectionGone { name } => format!("Không còn bộ sưu tập tên \"{name}\"."),
         FeatureText::CollectionAdded { name, file } => format!("Đã thêm {file} vào {name}."),
         FeatureText::CollectionRemoved { name, file } => format!("Đã bỏ {file} khỏi {name}."),
         FeatureText::CollectionsNotSaved { detail } => format!("Không lưu được bộ sưu tập: {detail}."),
@@ -468,11 +478,13 @@ mod tests {
             FeatureText::AddOrRemove,
             FeatureText::ShowOnly,
             FeatureText::NewCollection,
+            FeatureText::NewCollectionTitle,
             FeatureText::RenameCollection,
             FeatureText::DeleteCollection,
             FeatureText::CollectionNameLabel,
             FeatureText::DeleteCollectionQuestion { name: "N" },
             FeatureText::CollectionExists { name: "N" },
+            FeatureText::CollectionGone { name: "N" },
             FeatureText::CollectionAdded {
                 name: "N",
                 file: "F.cr3",
@@ -506,7 +518,9 @@ mod tests {
                     | FeatureText::NoBackup { detail }
                     | FeatureText::Failed { detail }
                     | FeatureText::CollectionsNotSaved { detail } => assert!(sentence.contains(detail), "{sentence}"),
-                    FeatureText::DeleteCollectionQuestion { name } | FeatureText::CollectionExists { name } => {
+                    FeatureText::DeleteCollectionQuestion { name }
+                    | FeatureText::CollectionExists { name }
+                    | FeatureText::CollectionGone { name } => {
                         assert!(sentence.contains(name), "{sentence}");
                     }
                     FeatureText::CollectionAdded { name, file } | FeatureText::CollectionRemoved { name, file } => {

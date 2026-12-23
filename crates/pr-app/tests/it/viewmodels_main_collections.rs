@@ -272,3 +272,87 @@ fn a_choice_of_an_old_menu_changes_nothing() {
 
     assert!(rig.contents().is_empty());
 }
+
+/// Presses nothing: runs everything but the collection job, so a toggle stays "on its worker".
+fn settle_with_the_toggle_running(rig: &mut Rig) {
+    rig.env
+        .settle_holding("everything but the collections job", &["collections"], |_| false);
+}
+
+#[test]
+fn a_move_waits_for_a_running_toggle_and_the_member_follows() {
+    let mut rig = Rig::new();
+    rig.env.vm.toggle_quick_collection();
+    rig.env.vm.run_action(0); // move 1.jpg
+    settle_with_the_toggle_running(&mut rig);
+    assert!(rig.exists("1.jpg"), "the move must not overtake the toggle");
+
+    rig.env.settle();
+
+    assert!(rig.exists("Sorted/1.jpg"));
+    let members = rig.store.load().expect("load").remove(0).members;
+    assert_eq!(members.len(), 1);
+    assert!(members[0].contains("Sorted"), "{members:?}");
+}
+
+#[test]
+fn a_move_waits_for_a_running_removal_and_the_old_path_is_not_added_back() {
+    let mut rig = Rig::new();
+    rig.env.vm.toggle_quick_collection();
+    rig.env.settle();
+
+    rig.env.vm.toggle_quick_collection();
+    rig.env.vm.run_action(0); // move 1.jpg
+    settle_with_the_toggle_running(&mut rig);
+    assert!(rig.exists("1.jpg"));
+    rig.env.settle();
+
+    assert!(rig.exists("Sorted/1.jpg"));
+    assert_eq!(rig.contents(), ["Quick Collection: "]);
+}
+
+#[test]
+fn an_undo_waits_for_a_running_toggle() {
+    let mut rig = Rig::new();
+    rig.env.vm.run_action(0); // move 1.jpg
+    rig.env.settle();
+
+    rig.env.vm.toggle_quick_collection();
+    rig.env.vm.undo();
+    settle_with_the_toggle_running(&mut rig);
+    assert!(rig.exists("Sorted/1.jpg"), "the undo must not overtake the toggle");
+    rig.env.settle();
+
+    assert!(rig.exists("1.jpg"));
+    assert_eq!(rig.contents(), ["Quick Collection: 2.jpg"]);
+}
+
+#[test]
+fn a_collection_another_window_deleted_is_not_made_again() {
+    let mut rig = Rig::new();
+    rig.answer(Some("Trip"));
+    rig.choose(&CollectionAction::New);
+    assert!(rig.store.delete("Trip").expect("delete"));
+
+    rig.choose(&CollectionAction::Toggle("Trip".to_owned()));
+
+    assert!(rig.contents().is_empty());
+    assert_eq!(
+        rig.env.vm.status_text(),
+        feature_texts::english(FeatureText::CollectionGone { name: "Trip" })
+    );
+    let state = rig.env.vm.collection_menu_state().expect("menu");
+    assert_eq!(state.items.len(), 1, "the list was read again");
+}
+
+#[test]
+fn the_name_box_of_a_new_collection_has_no_menu_ellipsis() {
+    let mut rig = Rig::new();
+    rig.answer(None);
+
+    rig.choose(&CollectionAction::New);
+
+    let title = lock(&rig.env.dialog.text_prompts).last().expect("prompt").0.clone();
+    assert_eq!(title, feature_texts::english(FeatureText::NewCollectionTitle));
+    assert!(!title.ends_with('…'), "{title}");
+}

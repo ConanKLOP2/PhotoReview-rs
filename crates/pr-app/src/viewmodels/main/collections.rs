@@ -1,8 +1,10 @@
 //! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, L8): the collections and the Quick Collection of the view
 //! model. The store is `pr_core::library::collections`; nothing here touches it on the UI thread.
 //!
-//! - One job at a time, in the order of the keys, and none while the file-action gate is held, so a toggle never races
-//!   the action that moves its photo. A waiting toggle follows a move, a rename and their undo.
+//! - One job at a time, in the order of the keys, and none starts while the file-action gate is held. A file action or
+//!   Undo that gets the gate while a toggle is running waits for it, so a toggle never races the action that moves its
+//!   photo. A waiting toggle follows a move, a rename and their undo.
+//! - A toggle makes no collection but the Quick Collection: one that another window deleted or renamed stays gone.
 //! - The list on screen is the one the last job read. It is read again when a folder opens and after a file action.
 //! - Every failed write, the follow of a file action included, is shown to the user; a failed read is only logged.
 //! - A window close waits until nothing is left to write.
@@ -20,6 +22,7 @@ use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 
 use super::navigation::Deferred;
+use super::rating::AfterWrites;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::feature_texts::{self, FeatureText, text_for};
@@ -57,6 +60,8 @@ pub enum CollectionDone {
     Added,
     Removed,
     NameTaken,
+    /// The collection of a toggle is not in the file any more.
+    Gone,
 }
 
 /// Rust-only (L8): what the collection jobs report.
@@ -91,6 +96,11 @@ impl CollectionsState {
 
     pub(super) fn idle(&self) -> bool {
         self.running.is_none() && self.queue.is_empty()
+    }
+
+    /// A toggle is on its worker: a file action must not move its photo until it is over.
+    pub(super) fn toggle_running(&self) -> bool {
+        matches!(self.running, Some(CollectionOp::Toggle { .. }))
     }
 
     /// A change is running or queued.
@@ -153,12 +163,10 @@ fn entry_keys(entry: &CatalogEntry) -> Vec<String> {
 fn run(store: &CollectionStore, op: &CollectionOp) -> (Result<CollectionDone, String>, Option<Vec<Collection>>) {
     let outcome: Result<CollectionDone, StoreError> = match op {
         CollectionOp::Load => Ok(CollectionDone::Nothing),
-        CollectionOp::Toggle { name, paths, .. } => store.toggle(name, paths).map(|added| {
-            if added {
-                CollectionDone::Added
-            } else {
-                CollectionDone::Removed
-            }
+        CollectionOp::Toggle { name, paths, .. } => store.toggle(name, paths).map(|added| match added {
+            Some(true) => CollectionDone::Added,
+            Some(false) => CollectionDone::Removed,
+            None => CollectionDone::Gone,
         }),
         CollectionOp::Create { name } => store.create(name).map(|created| {
             if created {
@@ -329,6 +337,14 @@ impl MainViewModel {
         self.start_collection_job();
         // Before anything can release a waiter: a waiting close must not run under the dialog.
         self.show_close_failures();
+        // A file action or an Undo may have waited for this toggle.
+        if matches!(
+            self.after_writes,
+            Some(AfterWrites::FileTurn { .. } | AfterWrites::Undo { .. })
+        ) {
+            result.merge(self.resume_after_writes());
+            result.merge(self.run_parked());
+        }
         self.release_idle_waiters();
         result
     }
@@ -348,6 +364,10 @@ impl MainViewModel {
                     text_for(code, sentence)
                 });
                 self.set_status_text(&text)
+            }
+            (CollectionOp::Toggle { name, .. }, CollectionDone::Gone) => {
+                let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::CollectionGone { name }));
+                self.set_failure_status(&text)
             }
             (CollectionOp::Create { name } | CollectionOp::Rename { to: name, .. }, CollectionDone::NameTaken) => {
                 self.show_name_taken(name)
@@ -477,7 +497,7 @@ impl MainViewModel {
                 self.toggle_in_collection(name)
             }
             CollectionAction::Show(name) => self.show_collection(name.clone()),
-            CollectionAction::New => match self.ask_collection_name(FeatureText::NewCollection, "") {
+            CollectionAction::New => match self.ask_collection_name(FeatureText::NewCollectionTitle, "") {
                 Some(name) if is_quick_name(&name) => self.show_name_taken(&name),
                 Some(name) => {
                     self.queue_collection_op(CollectionOp::Create { name });

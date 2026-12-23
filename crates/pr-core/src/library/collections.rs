@@ -165,14 +165,21 @@ impl CollectionStore {
     }
 
     /// One photo's files in one locked step: when any of `paths` is in the collection `name` they are all taken out
-    /// (`false`), else they are all added (`true`).
-    pub fn toggle(&self, name: &str, paths: &[String]) -> Result<bool, StoreError> {
-        let mut added = false;
+    /// (`Some(false)`), else they are all added (`Some(true)`). `None`: there is no collection `name` (another window
+    /// deleted or renamed it) and nothing is written; only the [`QUICK_COLLECTION`] is made by a toggle.
+    pub fn toggle(&self, name: &str, paths: &[String]) -> Result<Option<bool>, StoreError> {
+        let key = ignore_case_key(name);
+        let quick = key == ignore_case_key(QUICK_COLLECTION);
+        let mut added = None;
         self.change(|stored| {
+            if !quick && !stored.iter().any(|item| ignore_case_key(&item.collection.name) == key) {
+                return false;
+            }
             if take_out(stored, name, paths) {
+                added = Some(false);
                 return true;
             }
-            added = true;
+            added = Some(true);
             insert(stored, name, paths)
         })?;
         Ok(added)

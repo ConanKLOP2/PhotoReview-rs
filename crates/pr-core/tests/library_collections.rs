@@ -257,22 +257,41 @@ fn toggling_adds_every_file_of_a_photo_or_removes_them_all() {
     let store = f.store();
     let pair = paths(&[r"C:\p\1.jpg", r"C:\p\1.cr3"]);
 
-    assert!(store.toggle("Quick Collection", &pair).expect("add"));
+    assert_eq!(store.toggle("Quick Collection", &pair).expect("add"), Some(true));
     assert_eq!(members(&store), pair);
-    assert!(
-        !store
+    assert_eq!(
+        store
             .toggle("quick collection", &paths(&[r"C:\P\1.CR3", r"C:\p\1.jpg"]))
-            .expect("remove")
+            .expect("remove"),
+        Some(false)
     );
     assert!(members(&store).is_empty());
 
     store.add("Quick Collection", &paths(&[r"C:\p\1.cr3"])).expect("add");
-    assert!(
-        !store
+    assert_eq!(
+        store
             .toggle("Quick Collection", &pair)
-            .expect("one member is enough to remove")
+            .expect("one member is enough to remove"),
+        Some(false)
     );
     assert!(members(&store).is_empty());
+}
+
+#[test]
+fn toggling_does_not_bring_back_a_collection_that_is_gone() {
+    let f = Fixture::new();
+    let store = f.store();
+    let one = paths(&[r"C:\1.jpg"]);
+
+    assert_eq!(store.toggle("Trip", &one).expect("no file"), None);
+    assert!(!f.file.exists());
+
+    assert!(store.create("Trip").expect("create"));
+    assert!(store.rename("Trip", "Trip 2024").expect("rename"));
+    let before = f.text();
+    assert_eq!(store.toggle("Trip", &one).expect("renamed away"), None);
+    assert_eq!(f.text(), before);
+    assert_eq!(store.toggle("trip 2024", &one).expect("there"), Some(true));
 }
 
 #[test]

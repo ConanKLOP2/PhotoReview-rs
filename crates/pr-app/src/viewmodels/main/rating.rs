@@ -503,16 +503,17 @@ impl MainViewModel {
     }
 
     /// Starts what waits for writes, once its writes are done.
-    fn resume_after_writes(&mut self) -> ChangeSet {
+    pub(super) fn resume_after_writes(&mut self) -> ChangeSet {
         let Some(waiting) = self.after_writes.take() else {
             return ChangeSet::default();
         };
         match waiting {
             AfterWrites::FileTurn { ticket, source } => {
-                if self
-                    .metadata
-                    .as_ref()
-                    .is_some_and(|metadata| metadata.has_writes_for(&source))
+                if self.collections.toggle_running()
+                    || self
+                        .metadata
+                        .as_ref()
+                        .is_some_and(|metadata| metadata.has_writes_for(&source))
                 {
                     self.after_writes = Some(AfterWrites::FileTurn { ticket, source });
                     return ChangeSet::default();

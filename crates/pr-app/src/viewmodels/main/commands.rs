@@ -239,14 +239,16 @@ impl MainViewModel {
     /// the catalog and the sink recorder, then `handle_step`.
     ///
     /// Rust-only (R5a): while a rating of that photo (or of a file with its base name) is being written, the command keeps
-    /// its turn and waits (`AfterWrites::FileTurn`); once it runs, later writes of that base name wait for it.
+    /// its turn and waits (`AfterWrites::FileTurn`); once it runs, later writes of that base name wait for it. It waits
+    /// the same way for a running collection toggle (L8), which would else write the path the photo had.
     pub(super) fn run_queued_command(&mut self, ticket: u64, turn: GateTurn) -> ChangeSet {
         let source = self.action_source();
         if let Some(source) = source.as_ref()
-            && self
-                .metadata
-                .as_ref()
-                .is_some_and(|metadata| metadata.has_writes_for(source))
+            && (self.collections.toggle_running()
+                || self
+                    .metadata
+                    .as_ref()
+                    .is_some_and(|metadata| metadata.has_writes_for(source)))
             && let Some(record) = self.queued_file_commands.get_mut(&ticket)
         {
             record.turn = Some(turn);
@@ -448,6 +450,11 @@ impl MainViewModel {
         if let Some(changes) = self.undo_metadata() {
             self.release_active_turn();
             return changes;
+        }
+        // Rust-only (L8): the undo moves files back; a running collection toggle is over first.
+        if self.collections.toggle_running() {
+            self.after_writes = Some(AfterWrites::Undo { undo_epoch });
+            return ChangeSet::default();
         }
         if let Some(metadata) = self.metadata.as_mut() {
             metadata.hold_all();
