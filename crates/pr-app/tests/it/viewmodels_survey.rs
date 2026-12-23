@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use pr_app::viewmodels::survey::{MarkOutcome, SurveyMarks, SurveyViewModel, survey_paths};
+use pr_app::viewmodels::survey::{MarkOutcome, SurveyCell, SurveyMarks, SurveyViewModel, survey_paths};
 use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::catalog::types::CatalogEntry;
 use pr_core::file_actions::rename::PathKeyMap;
@@ -187,4 +187,31 @@ fn retaining_cells_keeps_the_selection_on_its_photo_or_reports_it_lost() {
     assert_eq!(survey.selected_path(), Some(NAMES[2]));
     assert!(!survey.retain_cells(|path| path != NAMES[2]));
     assert_eq!(survey.cells().len(), 2);
+}
+
+#[test]
+fn remove_keeping_place_keeps_a_kept_selection_and_passes_a_removed_one_on() {
+    // (selected, removed, cells left, selected after)
+    for (selected, removed, left, after) in [
+        (2, &[0][..], &[1, 2, 3][..], 1),
+        (1, &[1][..], &[0, 2, 3][..], 1),
+        (3, &[3][..], &[0, 1, 2][..], 2),
+        (1, &[3][..], &[0, 1, 2][..], 1),
+        (2, &[0, 2][..], &[1, 3][..], 1),
+        (1, &[0, 1, 2, 3][..], &[][..], 0),
+    ] {
+        let mut survey = SurveyViewModel::default();
+        assert!(survey.start(owned(&NAMES[..4]), NAMES[selected]));
+
+        survey.remove_keeping_place(|path| !removed.iter().any(|&at| NAMES[at] == path));
+
+        let cells: Vec<&str> = survey.cells().iter().map(SurveyCell::path).collect();
+        let expected: Vec<&str> = left.iter().map(|&at| NAMES[at]).collect();
+        assert_eq!(cells, expected, "selected {selected}, removed {removed:?}");
+        assert_eq!(
+            survey.selected_index(),
+            after,
+            "selected {selected}, removed {removed:?}"
+        );
+    }
 }

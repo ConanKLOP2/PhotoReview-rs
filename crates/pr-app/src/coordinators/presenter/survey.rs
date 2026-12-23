@@ -2,7 +2,8 @@
 //!
 //! Previews load one at a time, the selected cell first, so the disk is read in sequence and closing the survey means
 //! the other files are never read; opening it stops the preload for the same reason. Selecting a cell makes it the current photo without presenting it. Any present and
-//! [`ImagePresenter::clear_presentation`] end the survey.
+//! [`ImagePresenter::clear_presentation`] end the survey, and so does a rename; a Move or Recycle of a cell only takes
+//! that cell away (C7).
 
 use std::sync::Arc;
 
@@ -39,6 +40,11 @@ impl ImagePresenter {
     /// The survey view (no cells while it is closed).
     pub fn survey(&self) -> &SurveyViewModel {
         &self.survey
+    }
+
+    /// Identifies the open survey (a reopen gets another one); `None` while it is closed.
+    pub fn survey_id(&self) -> Option<i64> {
+        self.survey_load.as_ref().map(|load| load.token)
     }
 
     /// Opens a survey of `paths` with `selected` selected: supersedes the present in progress, clears the single and
@@ -124,6 +130,36 @@ impl ImagePresenter {
             self.show_survey_selection(env);
         }
         (selected_kept, self.take_changes())
+    }
+
+    /// A file action took a photo out of the catalog: its cell goes at once (the selection moves to the cell in its
+    /// place) and nothing is presented. The load of a removed cell is cancelled. May leave one cell; the caller then
+    /// closes the survey.
+    pub fn survey_remove_acted(&mut self, env: &mut PresenterEnv<'_>) -> PresenterChanges {
+        if !self.survey.is_open() {
+            return PresenterChanges::NONE;
+        }
+        self.survey.remove_keeping_place(|path| env.catalog.index_of(path) >= 0);
+        self.changes |= PresenterChanges::SURVEY;
+        // The file that is being moved must not be read any further.
+        if let Some(load) = self.survey_load.as_mut()
+            && load.in_flight.as_deref().is_some_and(|loading| {
+                !self
+                    .survey
+                    .cells()
+                    .iter()
+                    .any(|cell| eq_ignore_case(cell.path(), loading))
+            })
+        {
+            load.cancel.cancel();
+            load.cancel = CancelToken::new();
+            load.in_flight = None;
+        }
+        self.show_survey_selection(env);
+        if self.survey.cells().len() >= MIN_SURVEY_CELLS {
+            self.load_next_survey_cell();
+        }
+        self.take_changes()
     }
 
     /// Cancels the loads and closes the survey; nothing when it is not open.
