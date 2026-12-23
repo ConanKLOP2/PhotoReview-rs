@@ -15,9 +15,11 @@ use std::cell::Cell;
 use std::fmt;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
+use std::sync::PoisonError;
 
 use pr_core::abstractions::{SettingsTarget, UiAction};
 use pr_core::file_actions::types::UndoResult;
+use pr_core::file_actions::undo::UndoActionIdentity;
 use pr_core::model::{FileOperationType, ScalingQuality};
 use pr_core::settings::external_editors::{ExternalEditor, ExternalEditors};
 use pr_core::text::dotnet_path::{get_directory_name, get_file_name};
@@ -262,6 +264,7 @@ impl MainViewModel {
         }
         // INV-4: the gate stays held until the controller reports `Done`, i.e. until the catalog update after the file operation.
         self.active_gate_turn = Some(turn);
+        self.active_command = Some((ticket, self.undo_slot()));
         self.sink
             .prepare_rename_keep(!self.presenter.is_compare_visible() && !self.presenter.is_present_in_flight());
         let step = match record.kind {
@@ -353,11 +356,25 @@ impl MainViewModel {
     }
 
     /// Finishes the gate turn of the running file action or undo (C# `finally` of `RunQueuedAsync` / `RunExclusiveAsync`).
-    fn release_active_turn(&mut self) {
+    pub(super) fn release_active_turn(&mut self) {
+        if let Some((ticket, before)) = self.active_command.take() {
+            let after = self.undo_slot();
+            if after.is_some() && after != before {
+                self.file_undo_ticket = Some(ticket);
+            }
+        }
         if let Some(turn) = self.active_gate_turn.take() {
             turn.finish();
             self.release_metadata_hold();
         }
+    }
+
+    /// What the file Undo would take now.
+    fn undo_slot(&self) -> Option<UndoActionIdentity> {
+        self.undo_service
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .last_undo_action_identity()
     }
 
     /// The gate became completely free (`MainEvent::GateReleased`): continues a settings reload that waited for it.
@@ -389,6 +406,14 @@ impl MainViewModel {
     /// With the turn: `current_folder = session.folder`, `undo_epoch = folder_load_epoch`, `file_action_controller.undo_last(cx, current_folder)`,
     /// `handle_step`.
     pub fn undo(&mut self) -> ChangeSet {
+        // Rust-only (R6): a rating key that still waits for its photo is the newest operation and is not there yet.
+        if self
+            .deferred
+            .iter()
+            .any(|(_, command)| matches!(command, Deferred::Metadata { .. }))
+        {
+            return self.show_operation_busy();
+        }
         let gate = self.file_action_gate.clone();
         let mut result = ChangeSet::default();
         let started = gate.run_exclusive(|turn| {
@@ -409,6 +434,11 @@ impl MainViewModel {
         if self.metadata_busy() {
             self.after_writes = Some(AfterWrites::Undo { undo_epoch });
             return ChangeSet::default();
+        }
+        // Rust-only (R6): a newer rating change is undone instead; it is an ordinary write, so the turn ends here.
+        if let Some(changes) = self.undo_metadata() {
+            self.release_active_turn();
+            return changes;
         }
         if let Some(metadata) = self.metadata.as_mut() {
             metadata.hold_all();
@@ -447,7 +477,7 @@ impl MainViewModel {
     }
 
     /// Sets the "another operation is in progress" status line for a command the gate refused.
-    fn show_operation_busy(&mut self) -> ChangeSet {
+    pub(super) fn show_operation_busy(&mut self) -> ChangeSet {
         let text = self.with_ctx(crate::viewmodels::format::status::operation_busy);
         self.set_status_text(&text)
     }

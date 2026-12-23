@@ -15,7 +15,8 @@ use pr_core::abstractions::{FileSystem, UiAction};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::metadata::{
-    BackupStore, Flag, Label, LabelNames, Rating, SidecarError, SidecarWriter, TargetRefusal, XmpChange, XmpError,
+    BackupStore, Flag, Label, LabelNames, Rating, Replaced, SidecarError, SidecarWriter, TargetRefusal, XmpChange,
+    XmpError,
 };
 
 // ---- fixture ----------------------------------------------------------------------------------------------------------------
@@ -73,7 +74,12 @@ impl ScriptedWriter {
 }
 
 impl MetadataWriter for ScriptedWriter {
-    fn write(&self, photo: &str, change: &XmpChange) -> Result<(), MetadataFailure> {
+    fn write(
+        &self,
+        photo: &str,
+        change: &XmpChange,
+        _expected: Option<&XmpChange>,
+    ) -> Result<Replaced, MetadataFailure> {
         self.calls
             .lock()
             .expect("calls")
@@ -82,7 +88,7 @@ impl MetadataWriter for ScriptedWriter {
         if photo.contains("fail") {
             return Err(MetadataFailure::Folder(io::Error::other("scripted failure")));
         }
-        Ok(())
+        Ok(Replaced::Nothing)
     }
 }
 
@@ -698,6 +704,7 @@ fn not_saved(change: XmpChange, failure: MetadataFailure) -> NotSaved {
         photo: "C:/album/IMG_0001.cr3".to_owned(),
         change,
         failure,
+        undo: false,
     }
 }
 

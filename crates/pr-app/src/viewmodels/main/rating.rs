@@ -8,11 +8,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::metadata::{XmpChange, XmpMetadata};
 use pr_core::model::FileOperationType;
+use pr_core::text::dotnet_path::get_file_name;
 
 use super::navigation::Deferred;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::file_actions::recycle::{ExecOutcome, FileActionEvent, UndoOutcome};
-use crate::coordinators::metadata::{MetadataCoordinator, MetadataEvent, MetadataFailure, MetadataWriter, RatingStore};
+use crate::coordinators::metadata::{
+    MetadataCoordinator, MetadataEvent, MetadataFailure, MetadataWriter, RatingStore, field,
+};
 use crate::coordinators::zoom_detail::catch_job;
 use crate::input::review_command::ReviewCommand;
 use crate::localization::feature_texts::{FeatureText, text_for};
@@ -225,17 +228,28 @@ impl MainViewModel {
 
     /// Change the photo on screen (the selected cell of Compare), fixed now; with `advance` show the next one at once.
     /// The write happens later on a worker. While commands wait for the Explorer order the key waits behind them, so it
-    /// changes the photo they lead to.
+    /// changes the photo they lead to. While an Undo waits for writes the key is refused: its change would become the
+    /// one that Undo reverts.
     pub fn apply_metadata(&mut self, change: XmpChange, advance: bool) -> ChangeSet {
         if !self.rating_enabled() {
             return ChangeSet::default();
         }
+        if matches!(self.after_writes, Some(AfterWrites::Undo { .. })) {
+            return self.show_operation_busy();
+        }
         if !self.deferred.is_empty() {
-            self.deferred
-                .push_back((self.next_ticket, Deferred::Metadata { change, advance }));
+            let pressed_at = self.next_ticket;
+            self.deferred.push_back((
+                pressed_at,
+                Deferred::Metadata {
+                    change,
+                    advance,
+                    pressed_at,
+                },
+            ));
             return ChangeSet::default();
         }
-        if !self.submit_metadata(change) {
+        if !self.submit_metadata(change, self.next_ticket) {
             return ChangeSet::default();
         }
         let mut changes = ChangeSet {
@@ -260,8 +274,9 @@ impl MainViewModel {
         self.apply_metadata(change, false)
     }
 
-    /// Queues `change` for the photo on screen. False when there is none.
-    pub(super) fn submit_metadata(&mut self, change: XmpChange) -> bool {
+    /// Queues `change` for the photo on screen. False when there is none. `pressed_at` is the `next_ticket` of the key
+    /// press: a file command with a smaller ticket was pressed before it.
+    pub(super) fn submit_metadata(&mut self, change: XmpChange, pressed_at: u64) -> bool {
         let Some(photo) = self.action_source() else {
             return false;
         };
@@ -269,8 +284,49 @@ impl MainViewModel {
             return false;
         };
         self.library.note_change(&photo, &change);
-        metadata.submit(&photo, change);
+        metadata.submit_stamped(&photo, change, pressed_at);
         true
+    }
+
+    /// Rust-only (R6): Undo takes a rating, flag or label change when it is newer than the file action that could be
+    /// undone, or when there is none. `None`: the file Undo runs as before. Writes must be done (`metadata_busy`).
+    pub(super) fn undo_metadata(&mut self) -> Option<ChangeSet> {
+        if !self.rating_enabled() {
+            return None;
+        }
+        let stamp = self.metadata.as_ref()?.undo_stamp()?;
+        if self.file_undo_ticket.is_some_and(|ticket| ticket >= stamp)
+            && self
+                .undo_service
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .has_last_undo_action()
+        {
+            return None;
+        }
+        let metadata = self.metadata.as_mut()?;
+        let record = metadata.take_undo()?;
+        let Some(previous) = record.previous.clone() else {
+            let text = self.with_ctx(|ctx| {
+                let code = ctx.texts.code();
+                let reason = text_for(code, FeatureText::OldValueUnknown);
+                text_for(
+                    code,
+                    FeatureText::NotUndone {
+                        value: field(&record.written),
+                        file: get_file_name(&record.photo),
+                        reason: &reason,
+                    },
+                )
+            });
+            return Some(self.set_failure_status(&text));
+        };
+        self.library.note_change(&record.photo, &previous);
+        metadata.submit_undo(&record, previous);
+        Some(ChangeSet {
+            metadata: true,
+            ..ChangeSet::default()
+        })
     }
 
     /// [`apply_metadata`](Self::apply_metadata) for a routed `SetRating` / `SetFlag` / `SetLabel` command.
@@ -312,6 +368,13 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let written = event.written_label();
+        let undone = event
+            .undone()
+            .map(|(photo, change)| (get_file_name(photo).to_owned(), field(change)));
+        // An undone label comes back as the text it was: the file says which colour that is now.
+        let reread = event
+            .undone()
+            .is_some_and(|(_, change)| matches!(change, XmpChange::Label(Some(_))));
         let not_saved = metadata.complete(event);
         // Rust-only (L5): the index reads the written text from the file instead of guessing it.
         if let Some((photo, change)) = written
@@ -323,12 +386,37 @@ impl MainViewModel {
             metadata: before != shown.as_deref().map(|photo| self.metadata_value(photo)),
             ..ChangeSet::default()
         };
+        if reread {
+            self.metadata_requested = None;
+            self.refresh_metadata_read();
+        }
+        if let Some((file, value)) = undone {
+            let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::Undone { value, file: &file }));
+            result.merge(self.set_status_text(&text));
+        }
         if let Some(not_saved) = not_saved {
+            // An Undo that waited for this write would now revert something older than what was asked for.
+            if matches!(self.after_writes, Some(AfterWrites::Undo { .. })) {
+                self.after_writes = None;
+                self.release_active_turn();
+            }
+            // The sidecar holds something else than what is shown: read it again.
+            if not_saved.undo {
+                self.metadata_requested = None;
+                self.refresh_metadata_read();
+            }
             // Another window switched rating off: follow the file.
             if matches!(not_saved.failure, MetadataFailure::SwitchedOff) && self.rating_switch.saves == 0 {
                 result.merge(self.set_rating_enabled(false));
             }
-            self.forget_noted_change(&not_saved.photo, &not_saved.change);
+            // A newer key of this value may wait behind a failed undo: what it noted stays.
+            if !self
+                .metadata
+                .as_ref()
+                .is_some_and(|metadata| metadata.has_newer_write(&not_saved.photo, &not_saved.change))
+            {
+                self.forget_noted_change(&not_saved.photo, &not_saved.change);
+            }
             let text = self.with_ctx(|ctx| not_saved.message(ctx.texts.code()));
             self.log.error(&text, None);
             result.merge(self.set_failure_status(&text));
