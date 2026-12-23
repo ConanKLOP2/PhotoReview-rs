@@ -17,8 +17,7 @@ impl MainViewModel {
         }
         let Some(source) = self
             .presenter
-            .compare()
-            .selected_path()
+            .multi_selected_path()
             .or_else(|| self.catalog.current().map(pr_core::catalog::types::CatalogEntry::path))
             .filter(|path| !path.is_empty())
             .map(str::to_owned)
@@ -45,8 +44,7 @@ impl MainViewModel {
         self.pending_rename_prompt = None;
         let Some(current) = self
             .presenter
-            .compare()
-            .selected_path()
+            .multi_selected_path()
             .or_else(|| self.catalog.current().map(pr_core::catalog::types::CatalogEntry::path))
         else {
             return ChangeSet::default();

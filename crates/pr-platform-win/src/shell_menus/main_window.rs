@@ -150,7 +150,7 @@ impl ContextMenuActions for MainWindowMenuActions {
         self.read(MainViewModel::can_open_in_external_editor)
     }
     fn is_compare_visible(&self) -> bool {
-        self.read(|vm| vm.compare().is_visible())
+        self.read(|vm| vm.multi_view_visible())
     }
     fn effective_zoom(&self) -> Option<f64> {
         self.read(|vm| vm.viewer().borrow().effective_zoom())

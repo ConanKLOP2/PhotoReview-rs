@@ -230,7 +230,7 @@ impl MainViewModel {
     }
 
     /// Runs the command body with its turn (after the second epoch check that follows the Explorer wait). Builds the controller call from
-    /// `compare().selected_path()` and `catalog.current().path` read NOW (the live selection when the turn comes), a `FileActionCx` over
+    /// `multi_selected_path()` and `catalog.current().path` read NOW (the live selection when the turn comes), a `FileActionCx` over
     /// the catalog and the sink recorder, then `handle_step`.
     ///
     /// Rust-only (R5a): while a rating of that photo (or of a file with its base name) is being written, the command keeps
@@ -264,7 +264,7 @@ impl MainViewModel {
             .prepare_rename_keep(!self.presenter.is_compare_visible() && !self.presenter.is_present_in_flight());
         let step = match record.kind {
             QueuedKind::Rename { new_name } => {
-                let compare_selected = self.presenter.compare().selected_path().map(str::to_owned);
+                let compare_selected = self.presenter.multi_selected_path().map(str::to_owned);
                 let current = self.catalog.current().map(|entry| entry.path().to_owned());
                 let mut cx = FileActionCx {
                     catalog: &mut self.catalog,
@@ -278,7 +278,7 @@ impl MainViewModel {
                 force_picker,
             } => self.begin_move_copy(operation, force_picker),
             kind => {
-                let compare_selected = self.presenter.compare().selected_path().map(str::to_owned);
+                let compare_selected = self.presenter.multi_selected_path().map(str::to_owned);
                 let current = self.catalog.current().map(|entry| entry.path().to_owned());
                 let mut cx = FileActionCx {
                     catalog: &mut self.catalog,
@@ -726,12 +726,11 @@ impl MainViewModel {
         self.has_images() && self.current_file_path().is_some()
     }
 
-    /// C# `CurrentFilePath()` (line 764): `compare().selected_path() or else presenter.current_presented_path() or else catalog.current().path`,
+    /// C# `CurrentFilePath()` (line 764): `multi_selected_path() or else presenter.current_presented_path() or else catalog.current().path`,
     /// `None` when empty.
     pub(super) fn current_file_path(&self) -> Option<String> {
         self.presenter
-            .compare()
-            .selected_path()
+            .multi_selected_path()
             .or_else(|| self.presenter.current_presented_path())
             .or_else(|| self.catalog.current().map(pr_core::catalog::types::CatalogEntry::path))
             .filter(|path| !path.is_empty())
