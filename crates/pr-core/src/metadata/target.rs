@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::model::{LabelNames, XmpMetadata};
-use super::sidecar::read_bytes;
+use super::sidecar::{read_bytes, read_limited};
 use super::xmp_read::read;
 use crate::abstractions::FileSystem;
 use crate::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_supported_with};
@@ -43,6 +43,24 @@ fn is_jpeg(path: &str) -> bool {
     extension_in(JPEG_EXTENSIONS, get_extension(path))
 }
 
+/// A proprietary RAW or a JPEG: the only photos a sidecar is written for.
+fn may_own_sidecar(photo: &str) -> bool {
+    (is_sidecar_owning_raw(photo) || is_jpeg(photo)) && !is_dng(photo)
+}
+
+/// The folder and base name of `photo`; `None` when it has no folder or no name.
+fn folder_and_base(photo: &str) -> Option<(PathBuf, &str)> {
+    let base = get_file_name_without_extension(photo);
+    match get_directory_name(photo) {
+        Some(directory) if !directory.is_empty() && !base.is_empty() => Some((PathBuf::from(directory), base)),
+        _ => None,
+    }
+}
+
+fn sidecar_path(directory: &Path, base: &str) -> PathBuf {
+    directory.join(format!("{base}.xmp"))
+}
+
 /// The key under which the values of `photo` are remembered: a JPEG and a RAW of one base name share one sidecar, so
 /// they share one key; any other file has its own.
 pub fn metadata_key(photo: &str) -> String {
@@ -55,21 +73,16 @@ pub fn metadata_key(photo: &str) -> String {
 
 /// The sidecar of `photo`, asked of the disk now. `Err` when the folder cannot be listed.
 pub fn sidecar_target(fs: &dyn FileSystem, photo: &str) -> io::Result<Result<SidecarTarget, TargetRefusal>> {
-    let raw = is_sidecar_owning_raw(photo);
-    if (!raw && !is_jpeg(photo)) || is_dng(photo) {
+    if !may_own_sidecar(photo) {
         return Ok(Err(TargetRefusal::ReadOnlyFormat));
     }
-    let base = get_file_name_without_extension(photo);
-    let directory = match get_directory_name(photo) {
-        Some(directory) if !directory.is_empty() && !base.is_empty() => PathBuf::from(directory),
-        _ => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "the photo path has no folder or no name",
-            ));
-        }
+    let Some((directory, base)) = folder_and_base(photo) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the photo path has no folder or no name",
+        ));
     };
-    let image = if raw {
+    let image = if is_sidecar_owning_raw(photo) {
         PathBuf::from(photo)
     } else {
         let mut raws: Vec<PathBuf> = fs
@@ -94,20 +107,39 @@ pub fn sidecar_target(fs: &dyn FileSystem, photo: &str) -> io::Result<Result<Sid
     {
         return Ok(Err(TargetRefusal::SidecarOfAnotherImage));
     }
-    let sidecar: &Path = &directory.join(format!("{base}.xmp"));
     Ok(Ok(SidecarTarget {
         image,
-        sidecar: sidecar.to_path_buf(),
+        sidecar: sidecar_path(&directory, base),
     }))
+}
+
+/// The bytes of the sidecar `photo` shows; `None` when it shows nothing (it has none or gets none). The sidecar is
+/// opened first: without one, the folder is never listed. `Err` when the folder or the sidecar cannot be read.
+pub fn read_photo_sidecar(fs: &dyn FileSystem, photo: &str) -> io::Result<Option<Vec<u8>>> {
+    let mut opened = None;
+    if may_own_sidecar(photo)
+        && let Some((directory, base)) = folder_and_base(photo)
+    {
+        match fs.open_read_shared(&sidecar_path(&directory, base), 64 * 1024) {
+            Ok(stream) => opened = Some(stream),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            // Opened again below, once the target is known: a refused photo shows nothing whatever this error says.
+            Err(_) => {}
+        }
+    }
+    let Ok(target) = sidecar_target(fs, photo)? else {
+        return Ok(None);
+    };
+    match opened {
+        Some(stream) => read_limited(stream).map(Some),
+        None => read_bytes(fs, &target.sidecar),
+    }
 }
 
 /// The values in the sidecar of `photo`, read now. Nothing is set when the photo gets no sidecar, has none or has one
 /// the parser refuses. `Err` when the folder or the sidecar cannot be read.
 pub fn read_photo_xmp(fs: &dyn FileSystem, photo: &str, names: &LabelNames) -> io::Result<XmpMetadata> {
-    let Ok(target) = sidecar_target(fs, photo)? else {
-        return Ok(XmpMetadata::default());
-    };
-    Ok(read_bytes(fs, &target.sidecar)?
+    Ok(read_photo_sidecar(fs, photo)?
         .and_then(|bytes| read(&bytes, names).ok())
         .unwrap_or_default())
 }

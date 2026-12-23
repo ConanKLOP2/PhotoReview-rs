@@ -98,6 +98,7 @@ mod localization_options;
 mod localization_problems;
 mod menus_library;
 mod menus_zoom_rules;
+mod metadata_badge_reads;
 mod metadata_index;
 mod metadata_r5a_mutants;
 mod misc_app_log;
