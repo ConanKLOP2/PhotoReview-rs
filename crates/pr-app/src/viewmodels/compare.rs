@@ -25,6 +25,7 @@ use pr_core::text::{dotnet_path::get_file_name, eq_ignore_case};
 use pr_imaging::decode_types::DecodedImage;
 use pr_l10n::template::LocArg;
 
+use crate::input::primitives::RectD;
 use crate::misc::file_hash::FileHasher;
 use crate::viewmodels::format::context::FormatContext;
 use crate::viewmodels::format::status::{self, CompareStatus};
@@ -375,6 +376,11 @@ pub struct CompareViewModel {
     status_text: String,
     /// Rust-only (C3): the zoom and pan both cells share.
     view: SyncView,
+    /// Rust-only (C4): the full-resolution image a cell is drawn from instead of its preview.
+    pub(super) left_original: Option<Arc<DecodedImage>>,
+    pub(super) right_original: Option<Arc<DecodedImage>>,
+    /// Rust-only (C4): the cell contents and DPI scale of the last gesture (what "zoomed past the preview" is measured on).
+    pub(super) geometry: Option<([RectD; 2], f64)>,
 }
 
 impl CompareViewModel {
@@ -393,6 +399,9 @@ impl CompareViewModel {
             hash_text: status::compare_hash_text(None, ctx),
             status_text: String::new(),
             view: SyncView::fit(),
+            left_original: None,
+            right_original: None,
+            geometry: None,
         }
     }
 
@@ -526,6 +535,7 @@ impl CompareViewModel {
             return CompareChanges::EMPTY;
         }
         self.left_image = value;
+        self.left_original = None;
         change(CompareProperty::LeftImage)
     }
 
@@ -535,6 +545,7 @@ impl CompareViewModel {
             return CompareChanges::EMPTY;
         }
         self.right_image = value;
+        self.right_original = None;
         change(CompareProperty::RightImage)
     }
 
@@ -615,8 +626,10 @@ impl CompareViewModel {
     /// stays for keep-zoom; [`CompareViewModel::start_pair`] resets it otherwise.
     pub fn clear(&mut self, ctx: &FormatContext<'_>) -> CompareChanges {
         let view = self.view;
+        let geometry = self.geometry;
         *self = Self::new(ctx);
         self.view = view;
+        self.geometry = geometry;
         CompareChanges::all()
     }
 
