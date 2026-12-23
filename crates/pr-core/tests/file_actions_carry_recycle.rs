@@ -21,7 +21,7 @@ use pr_core::file_actions::undo::{EnglishUndoTexts, MoveOverride, UndoService};
 use pr_core::model::{FileOperationType, JournalState};
 use pr_core::sync::CancelToken;
 use pr_core::time::DateTimeUtc;
-use pr_test_support::{FakeClock, FakeFileSystem, FakeRecycleBin, FsOp};
+use pr_test_support::{FakeClock, FakeFileSystem, FakeRecycleBin, FsOp, HookFileSystem};
 
 const RAW: &str = r"C:\shots\IMG_1.cr2";
 const XMP: &str = r"C:\shots\IMG_1.xmp";
@@ -504,6 +504,7 @@ fn group_delete_goes_on_without_a_sidecar_that_fails_only_with_carrying_on() {
             assert_eq!(env.binned(), paths(&[JPG, RAW, JPG_XMP, ACR]));
             assert_eq!(result.companions.expect("report").not_recycled, [XMP]);
             assert_eq!(manifest(&env.last_entry()), [JPG, RAW, JPG_XMP, ACR]);
+            assert_eq!(env.last_entry().permanent, None);
             assert_eq!(result.members.len(), 4);
         } else {
             assert_eq!(env.last_entry().state, JournalState::Failed);
@@ -574,6 +575,8 @@ fn group_delete_permanently_never_takes_an_unlisted_sidecar() {
     assert!(env.exists(ACR) && env.exists(JPG_XMP));
     assert_eq!(result.companions.expect("report").not_recycled, [JPG_XMP, ACR]);
     assert_eq!(env.last_entry().permanent, Some(true));
+    // A sidecar without a bin is never part of the plan.
+    assert_eq!(manifest(&env.entries()[0]), [JPG, RAW, XMP]);
 }
 
 #[test]
@@ -587,6 +590,127 @@ fn group_delete_keeps_a_listed_sidecar_that_cannot_be_inspected() {
     assert!(result.succeeded, "{:?}", result.error);
     assert_eq!(env.binned(), paths(&[JPG, RAW, JPG_XMP, ACR]));
     assert_eq!(result.companions.expect("report").not_recycled, [XMP]);
+}
+
+#[test]
+fn group_delete_permanently_with_a_sidecar_that_fails_still_journals_a_permanent_delete() {
+    let env = Env::new();
+    capture(&env);
+    env.bin.set_can_recycle(false);
+    env.bin.set_delete_permanently_hook(Some(Arc::new(|path: &Path| {
+        (path == Path::new(XMP)).then(|| io::Error::other("in use"))
+    })));
+    let mut request = delete_group();
+    request.allow_permanent_delete = true;
+
+    let result = env.service().execute_group(&request, &CancelToken::none());
+
+    assert!(result.succeeded, "{:?}", result.error);
+    let line = env.last_entry();
+    assert_eq!((line.state, line.permanent), (JournalState::Committed, Some(true)));
+    assert_eq!(manifest(&line), [JPG, RAW]);
+    let report = result.companions.expect("report");
+    assert_eq!(report.not_recycled, [JPG_XMP, ACR, XMP]);
+    assert!(report.recycle_unconfirmed.is_empty());
+}
+
+#[test]
+fn group_delete_stops_when_a_file_that_is_not_a_carried_sidecar_cannot_be_inspected() {
+    // A photo with carrying on, and the listed sidecar with carrying off.
+    for (carrying, unreadable) in [(true, JPG), (false, XMP)] {
+        let env = Env::new();
+        capture(&env);
+        env.disk.fail(FsOp::Stat, unreadable, io::ErrorKind::PermissionDenied);
+        let service = if carrying { env.service() } else { env.plain_service() };
+
+        let result = service.execute_group(&delete_group(), &CancelToken::none());
+
+        assert!(!result.succeeded, "{unreadable}");
+        assert!(env.binned().is_empty());
+        assert!(env.entries().is_empty());
+    }
+}
+
+#[test]
+fn delete_of_a_sidecar_file_itself_is_not_lenient_about_it() {
+    let env = Env::new();
+    env.add(XMP, "rating");
+    env.add(r"C:\shots\IMG_1.xmp.xmp", "of the sidecar");
+    refuse(&env, XMP);
+
+    let result = env.delete(&env.service(), XMP);
+
+    assert!(!result.succeeded);
+    assert!(env.binned().is_empty());
+}
+
+/// Makes every later journal append fail.
+fn break_the_journal(disk: &FakeFileSystem, journal: &OperationJournal) {
+    disk.fail(FsOp::OpenAppend, journal.path(), io::ErrorKind::PermissionDenied);
+}
+
+#[test]
+fn delete_and_its_undo_say_when_the_outcome_line_cannot_be_written() {
+    let env = Env::new();
+    env.raw_with_sidecars();
+    let (disk, journal) = (env.disk.clone(), env.journal.clone());
+    env.bin.set_send_hook(Some(Arc::new(move |_: &Path| {
+        break_the_journal(&disk, &journal);
+        None
+    })));
+    let mut undo = env.undo();
+
+    let result = env.delete(&env.service(), RAW);
+    undo.register(&result);
+
+    assert!(result.succeeded);
+    assert!(!result.journal_persisted);
+    assert!(result.journal_error.is_some());
+
+    env.disk.clear_faults();
+    let (disk, journal) = (env.disk.clone(), env.journal.clone());
+    env.bin.set_restore_hook(Some(Arc::new(move |_: &Path| {
+        break_the_journal(&disk, &journal);
+        None
+    })));
+
+    let undone = undo.undo_last();
+
+    assert!(undone.succeeded, "{:?}", undone.error_message);
+    assert!(undone.journal_error.is_some());
+}
+
+#[test]
+fn copy_that_leaves_a_member_it_cannot_inspect_is_still_reported_as_incomplete() {
+    let env = Env::new();
+    env.add(RAW, "raw");
+    env.add(XMP, "x");
+    let hooks = Arc::new(HookFileSystem::new(env.disk.clone()));
+    let disk = env.disk.clone();
+    hooks.set_copy_hook(Some(Arc::new(move |from: &Path, _: &Path| {
+        (from == Path::new(XMP)).then(|| {
+            // The copy of the photo can no longer be looked at.
+            disk.fail(
+                FsOp::Stat,
+                r"C:\shots\Sorted\IMG_1.cr2",
+                io::ErrorKind::PermissionDenied,
+            );
+            io::Error::other("sidecar refused")
+        })
+    })));
+    let service = FileActionService::new(env.journal.clone(), hooks, Arc::new(FakeClock::new()), env.bin.clone())
+        .with_carry_sidecars(Arc::new(|| true));
+    let mut request = FileActionRequest::new(RAW, FileOperationType::Copy);
+    request.destination = Some("Sorted".to_owned());
+
+    let result = service.execute(&request, &CancelToken::none());
+
+    assert!(!result.succeeded);
+    assert!(!result.source_removed);
+    assert!(result.rollback_incomplete);
+    let error = result.error.expect("message");
+    assert!(error.contains("check Recovery"), "{error}");
+    assert!(!error.contains("destination folder"), "{error}");
 }
 
 // Undo of a Delete
@@ -644,6 +768,25 @@ fn undo_of_a_delete_with_a_sidecars_place_taken_returns_the_photo_and_reports_it
     assert_eq!(env.binned(), paths(&[XMP]), "the old one stays in the bin");
     for line in undo_lines(&env) {
         assert_eq!(manifest(&line), [RAW, ACR, QUALIFIED]);
+    }
+}
+
+#[test]
+fn undo_of_a_delete_is_not_held_up_by_a_sidecar_place_that_cannot_be_inspected() {
+    for (unreadable, succeeds) in [(XMP, true), (RAW, false)] {
+        let env = Env::new();
+        let mut undo = deleted(&env);
+        env.disk.fail(FsOp::Stat, unreadable, io::ErrorKind::PermissionDenied);
+
+        let result = undo.undo_last();
+
+        assert_eq!(result.succeeded, succeeds, "{unreadable}: {:?}", result.error_message);
+        if succeeds {
+            assert!(result.error_message.expect("note").contains("IMG_1.xmp"));
+            assert_eq!(env.binned(), paths(&[XMP]));
+        } else {
+            assert_eq!(env.binned(), paths(&ALL_FOUR));
+        }
     }
 }
 

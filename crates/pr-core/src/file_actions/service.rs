@@ -1319,7 +1319,6 @@ impl FileActionService {
         let source = photo.source.clone();
         let destination = photo.destination.clone();
         let (size, last_write) = (photo.size, photo.last_write_utc.value);
-        let permanent = photo.permanent;
         let mut report = plan.report;
         let group_id = new_guid_n();
         let mut run = GroupRun::new();
@@ -1352,7 +1351,6 @@ impl FileActionService {
                 FileActionResult {
                     journal_persisted: journal_error.is_none(),
                     journal_error,
-                    permanently_deleted: permanent,
                     companions: Some(Box::new(report)),
                     ..result(true, None)
                 }
