@@ -41,7 +41,7 @@ impl Default for ScrollBarState {
 
 impl MainWindowInner {
     /// C# `RegisterScrollBars()`: `ShellScrollBars::new(&window_api, viewport.clone(), is_compare_visible, Some(on_press), Some(options))` with `options.metrics.thickness = viewport.scroll_bar_thickness()` (the constructor appends the bars to
-    /// the window's handler chain, so this runs BEFORE `register_input`). `is_compare_visible` reads `vm.compare().is_visible()` (short borrow); `on_press` calls
+    /// the window's handler chain, so this runs BEFORE `register_input`). `is_compare_visible` reads `vm.multi_view_visible()` (short borrow); `on_press` calls
     /// `MainWindowFeature::on_scroll_bar_press` of every feature (the input feature turns it into `OnWindowPreviewMouseDown`, which stops the kinetic glide: a
     /// press on a bar is still a "window preview mouse down"); subscribes `Closed` (id kept in `closed_subscription`).
     pub(super) fn register_scroll_bars(&self) {
@@ -54,7 +54,7 @@ impl MainWindowInner {
                 inner
                     .view_model
                     .try_borrow()
-                    .is_ok_and(|view_model| view_model.compare().is_visible())
+                    .is_ok_and(|view_model| view_model.multi_view_visible())
             })
         });
         let weak = self.weak_self.clone();

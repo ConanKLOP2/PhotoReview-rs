@@ -104,8 +104,7 @@ impl MainViewModel {
     /// The photo a file command or a rating key acts on now.
     pub(super) fn action_source(&self) -> Option<String> {
         self.presenter
-            .compare()
-            .selected_path()
+            .multi_selected_path()
             .or_else(|| self.catalog.current().map(pr_core::catalog::types::CatalogEntry::path))
             .filter(|path| !path.is_empty())
             .map(str::to_owned)

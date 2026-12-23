@@ -647,7 +647,17 @@ impl ImagePresenter {
 
     /// C# `IsCompareVisible` (`compare.is_visible()`).
     pub fn is_compare_visible(&self) -> bool {
+        self.multi_view_visible()
+    }
+
+    /// Rust-only (Lightroom plan C2): several photos are on screen (today: Compare). The only reader of its visibility.
+    pub fn multi_view_visible(&self) -> bool {
         self.compare.is_visible()
+    }
+
+    /// Rust-only (Lightroom plan C2): the selected photo of the multi-photo view; the only reader of the Compare selection.
+    pub fn multi_selected_path(&self) -> Option<&str> {
+        self.compare.selected_path()
     }
 
     /// C# `CurrentPhotoInfo`.
@@ -902,7 +912,7 @@ impl ImagePresenter {
         let is_file_change = ImageTransitionDecision::should_transition(
             self.presented_file_path.as_deref(),
             if has_image { path } else { None },
-            self.compare.is_visible(),
+            self.multi_view_visible(),
         );
         // A same-source swap (no path) keeps the file identity; only clearing the image forgets it.
         if !has_image {
