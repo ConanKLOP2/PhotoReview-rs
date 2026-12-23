@@ -225,7 +225,8 @@ impl SettingsTexts for LocalizerSettingsTexts {
 /// C# `Context = new ShellStartupContext(_launch.Arguments, _launch.InitialPath, _launch.LaunchFolder, ReadSettingsAsync(settingsLoad), placementLoad, _startTimestamp)`.
 /// Built AFTER the load result is at hand: `settings` is `StartupTask::spawn("startup-context-settings", move || (*settings).clone())` (a task that is already
 /// ready), `placement` is the real prefetch handle when `Some`, else an EMPTY handle (`PrefetchHandle { handle: None }`: the early-decode worker consumed the single-use handle).
-/// `process_start` is the `Instant` taken at the entry of `run`. No code reads the context yet.
+/// `process_start` is the `Instant` taken at the entry of `run`. No code reads the context, so the shell does not build it
+/// (ADR-D-2026-12-24-startup-skip-redundant-work); it stays for the feature package that will.
 pub fn build_startup_context(
     launch: &ShellLaunch,
     settings: &Arc<AppSettings>,

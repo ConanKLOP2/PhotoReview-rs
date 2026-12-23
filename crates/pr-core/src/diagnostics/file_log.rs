@@ -33,8 +33,14 @@ pub const MIN_MAX_LOG_BYTES: u64 = 1024;
 /// The whole flush / shutdown budget (C# `Flush(2000)`, `Join(2000)`).
 const FLUSH_BUDGET_MS: i64 = 2000;
 
-/// The writer wakes at least this often even without a signal (C# `_signal.WaitOne(250)`).
-const WRITER_POLL: Duration = Duration::from_millis(250);
+/// How long the writer waits before it retries entries a failed drain left queued (C# `_signal.WaitOne(250)`). With an
+/// empty queue it waits for the signal alone; C# woke every 250 ms then too and found nothing to do.
+const WRITER_RETRY: Duration = Duration::from_millis(250);
+
+/// The longest wait before the writer's next drain; `None` = until signalled. Every enqueue, disable and shutdown signals.
+fn writer_wait(queue_is_empty: bool) -> Option<Duration> {
+    (!queue_is_empty).then_some(WRITER_RETRY)
+}
 
 /// Replaces an error text whose rendering panicked (C# `[exception text unavailable: ...]`; Rust has no type names).
 const ERROR_TEXT_UNAVAILABLE: &str = "[exception text unavailable]";
@@ -128,7 +134,12 @@ struct Hooks {
     drain: Option<Arc<dyn Fn() + Send + Sync>>,
     after_batch_written: Option<Arc<dyn Fn() + Send + Sync>>,
     before_entry_written: Option<Arc<dyn Fn(usize) + Send + Sync>>,
+    before_wait: Option<WriterWaitHook>,
 }
+
+/// Test hook type: gets the timeout the writer is about to wait with (`None` = until signalled).
+#[doc(hidden)]
+pub type WriterWaitHook = Arc<dyn Fn(Option<Duration>) + Send + Sync>;
 
 /// State shared with the writer thread.
 struct Inner {
@@ -142,7 +153,7 @@ struct Inner {
     disposed: AtomicBool,
     dropped: AtomicI64,
     queue: Mutex<VecDeque<Arc<Entry>>>,
-    /// Auto-reset wake-up of the writer (C# `AutoResetEvent _signal`), waited with a 250 ms timeout.
+    /// Auto-reset wake-up of the writer (C# `AutoResetEvent _signal`), see [`writer_wait`] for the timeout.
     signal: (Mutex<bool>, Condvar),
     /// Manual-reset "queue drained" event (C# `ManualResetEventSlim _drained`, initially set).
     drained: (Mutex<bool>, Condvar),
@@ -196,13 +207,20 @@ impl Inner {
         cv.notify_one();
     }
 
-    /// Waits for the signal or the timeout; consumes the signal (auto-reset).
-    fn signal_wait(&self, timeout: Duration) {
+    /// Waits for the signal or the timeout (if any); consumes the signal (auto-reset).
+    fn signal_wait(&self, timeout: Option<Duration>) {
         let (flag, cv) = &self.signal;
         let guard = lock(flag);
-        let (mut guard, _) = cv
-            .wait_timeout_while(guard, timeout, |set| !*set)
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut guard = match timeout {
+            Some(timeout) => {
+                cv.wait_timeout_while(guard, timeout, |set| !*set)
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0
+            }
+            None => cv
+                .wait_while(guard, |set| !*set)
+                .unwrap_or_else(PoisonError::into_inner),
+        };
         *guard = false;
     }
 
@@ -297,7 +315,12 @@ impl Inner {
 
     fn writer_loop(&self) {
         while !self.stopping.load(Ordering::SeqCst) {
-            self.signal_wait(WRITER_POLL);
+            let timeout = writer_wait(self.queue_is_empty());
+            let wait_hook = lock(&self.hooks).before_wait.clone();
+            if let Some(hook) = wait_hook {
+                let _ = catch_unwind(AssertUnwindSafe(|| hook(timeout)));
+            }
+            self.signal_wait(timeout);
             self.drain();
         }
         self.drain();
@@ -652,6 +675,12 @@ impl FileLog {
     #[doc(hidden)]
     pub fn wait_writer_exit(&self, timeout: Duration) -> bool {
         self.inner.wait_exit(timeout)
+    }
+
+    /// Test hook (no C# twin): runs on the writer thread before each wait, with the timeout of that wait.
+    #[doc(hidden)]
+    pub fn set_writer_wait_hook(&self, hook: Option<WriterWaitHook>) {
+        lock(&self.inner.hooks).before_wait = hook;
     }
 
     /// C# `DrainHook`: runs at the start of every drain, ON THE WRITER THREAD.

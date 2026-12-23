@@ -84,8 +84,7 @@ pub trait RunningTimer: Send {
     fn wait(self: Box<Self>) -> Result<TimerOutcome, TimerError>;
 }
 
-/// Production timer: `wait` sleeps in slices of at most 10 ms and checks the token between slices
-/// (a [`CancelToken`] has no wake-up; 10 ms latency on cancel is fine for a 500 ms debounce).
+/// Production timer: `wait` blocks once on the token for what is left of the span; cancelling wakes it.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ThreadTimer;
 
@@ -99,9 +98,6 @@ impl DebounceTimer for ThreadTimer {
     }
 }
 
-/// Longest sleep slice of [`ThreadTimer`] between two looks at the token.
-const TIMER_SLICE: Duration = Duration::from_millis(10);
-
 /// One running [`ThreadTimer`].
 struct ThreadTimerRun {
     started: Instant,
@@ -111,17 +107,13 @@ struct ThreadTimerRun {
 
 impl RunningTimer for ThreadTimerRun {
     fn wait(self: Box<Self>) -> Result<TimerOutcome, TimerError> {
-        loop {
-            if self.cancel.is_canceled() {
-                return Ok(TimerOutcome::Canceled);
-            }
-            // Measured from the start (no `Instant + span`): a span of ~49 days must not overflow.
-            let elapsed = self.started.elapsed();
-            if elapsed >= self.span {
-                return Ok(TimerOutcome::Elapsed);
-            }
-            thread::sleep((self.span - elapsed).min(TIMER_SLICE));
-        }
+        // Measured from the start (no `Instant + span`): a span of ~49 days must not overflow.
+        let remaining = self.span.saturating_sub(self.started.elapsed());
+        Ok(if self.cancel.wait_timeout(remaining) {
+            TimerOutcome::Canceled
+        } else {
+            TimerOutcome::Elapsed
+        })
     }
 }
 
@@ -750,5 +742,20 @@ impl Drop for SessionWriter {
     /// C# `IDisposable`: dropping the writer disposes it (flushes, bounded).
     fn drop(&mut self) {
         self.dispose();
+    }
+}
+
+#[cfg(test)]
+mod thread_timer_tests {
+    use super::*;
+
+    #[test]
+    fn thread_timer_waits_once_for_the_whole_window() {
+        let token = CancelToken::new();
+        let running = ThreadTimer
+            .start(Duration::from_millis(50), &token)
+            .unwrap_or_else(|e| panic!("start: {e}"));
+        assert_eq!(running.wait().ok(), Some(TimerOutcome::Elapsed));
+        assert_eq!(token.wait_calls(), 1);
     }
 }
