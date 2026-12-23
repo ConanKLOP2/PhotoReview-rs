@@ -42,7 +42,7 @@ pub enum FeatureText<'a> {
     Failed { detail: &'a str },
     /// Reason: a failed swap left the content in another file, named by `kept`.
     Stranded { kept: &'a str, detail: &'a str },
-    /// A file action that waited for a write was not run, because another photo is on screen by now.
+    /// A file action or held keys were dropped, because the photo they were meant for is no longer certain.
     ActionNotRun,
     /// Title of the dialog that names the changes that failed while the window was closing.
     NotSavedTitle,
@@ -75,7 +75,7 @@ pub fn english(text: FeatureText<'_>) -> String {
             format!("the sidecar could not be replaced ({detail}). Its content is kept in {kept}.")
         }
         FeatureText::ActionNotRun => {
-            "The action was not done: another photo was shown while a rating was still being saved.".to_owned()
+            "Not done: the photo these keys were meant for could not be told for sure, so they were skipped.".to_owned()
         }
         FeatureText::NotSavedTitle => "Not saved".to_owned(),
     }
@@ -108,7 +108,7 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
             format!("không thay được tệp đi kèm ({detail}). Nội dung của nó đang nằm trong {kept}.")
         }
         FeatureText::ActionNotRun => {
-            "Chưa thực hiện thao tác: ảnh khác đã hiện lên trong lúc đang lưu xếp hạng.".to_owned()
+            "Chưa thực hiện: không chắc các phím này dành cho ảnh nào nên đã bỏ qua.".to_owned()
         }
         FeatureText::NotSavedTitle => "Chưa lưu được".to_owned(),
     }

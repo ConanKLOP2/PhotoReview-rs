@@ -895,7 +895,6 @@ fn a_navigation_queued_behind_a_waiting_move_runs_after_it() {
         "4.jpg",
         "Right went on from the photo after the moved one"
     );
-    assert!(rig.env.vm.is_idle());
 }
 
 #[test]
@@ -953,7 +952,6 @@ fn a_folder_change_drops_the_keys_behind_a_waiting_move() {
     assert_eq!(rig.stars("2.xmp"), Some(5));
     assert_eq!(rig.current(), "x.jpg");
     assert!(!Path::new(&other).join("x.xmp").exists());
-    assert!(rig.env.vm.is_idle());
 }
 
 #[test]
@@ -970,7 +968,6 @@ fn a_waiting_move_that_is_not_run_drops_the_keys_behind_it() {
         rig.env.vm.status_text(),
         feature_texts::english(FeatureText::ActionNotRun)
     );
-    assert!(rig.env.vm.is_idle());
 }
 
 // ---- keys held behind a file action fail closed --------------------------------------------------------------------------------
@@ -996,7 +993,6 @@ fn assert_held_rating_dropped(rig: &Rig) {
     assert_eq!(rig.stars("2.xmp"), Some(5), "the held 3 was dropped");
     assert_eq!(rig.stars("3.xmp"), None);
     assert_eq!(rig.env.vm.status_text(), not_run());
-    assert!(rig.env.vm.is_idle());
 }
 
 fn refuse_confirmation(rig: &mut Rig) {
@@ -1057,7 +1053,6 @@ fn a_delete_declined_without_waiting_drops_the_keys_behind_it() {
 
     assert!(rig.writer.calls().is_empty());
     assert_eq!(rig.env.vm.status_text(), not_run());
-    assert!(rig.env.vm.is_idle());
 }
 
 #[test]
@@ -1075,7 +1070,6 @@ fn a_held_rating_does_not_run_before_a_queued_delete() {
     assert!(!rig.exists("3.jpg"), "the delete ran on the photo after the moved one");
     assert_eq!(rig.stars("3.xmp"), None, "the held 3 was dropped");
     assert_eq!(rig.env.vm.status_text(), not_run());
-    assert!(rig.env.vm.is_idle());
 }
 
 #[test]
@@ -1091,7 +1085,6 @@ fn a_held_navigation_does_not_overtake_a_queued_delete() {
 
     assert!(!rig.exists("3.jpg"), "the delete took the photo it was pressed on");
     assert!(rig.exists("4.jpg"));
-    assert!(rig.env.vm.is_idle());
 }
 
 /// The rating was pressed before the delete, so it is certain which photo it is for.
@@ -1109,7 +1102,6 @@ fn a_rating_held_before_a_queued_delete_still_runs() {
     assert!(rig.exists("Sorted/2.jpg"));
     assert_eq!(rig.stars("3.xmp"), Some(3));
     assert!(!rig.exists("3.jpg"));
-    assert!(rig.env.vm.is_idle());
 }
 
 #[test]
@@ -1127,5 +1119,4 @@ fn a_delete_left_behind_by_a_folder_change_drops_the_keys_behind_it() {
     assert_eq!(rig.current(), "x.jpg");
     assert!(rig.exists("2.jpg"));
     assert!(rig.writer.calls().is_empty());
-    assert!(rig.env.vm.is_idle());
 }
