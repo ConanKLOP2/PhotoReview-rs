@@ -289,6 +289,11 @@ pub struct CompanionReport {
     pub not_recycled: Vec<String>,
     /// R4b: sidecars that are gone although the Delete reported a failure, so they may not be in the Recycle Bin.
     pub recycle_unconfirmed: Vec<String>,
+    /// Move, Copy: sidecars already at the destination that the arriving photo now shares or takes over (their paths
+    /// there).
+    pub adopted: Vec<String>,
+    /// Move, Copy: the photo's own sidecars that a RAW already at the destination shares (their source paths).
+    pub shared_there: Vec<String>,
 }
 
 impl CompanionReport {
@@ -300,6 +305,8 @@ impl CompanionReport {
             && self.already_there.is_empty()
             && self.not_recycled.is_empty()
             && self.recycle_unconfirmed.is_empty()
+            && self.adopted.is_empty()
+            && self.shared_there.is_empty()
     }
 }
 
