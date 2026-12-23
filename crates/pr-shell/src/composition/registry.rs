@@ -5,6 +5,7 @@ use std::error::Error;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use pr_app::coordinators::metadata_index::{ExifReaders, PhotoMetadataSource};
 use pr_app::coordinators::traits::IMoveOverride;
 use pr_app::misc::file_hash::FileHashService;
 use pr_app::presenters::settings::load::SharedLocalization;
@@ -15,18 +16,20 @@ use pr_core::abstractions::{
     NaturalComparer, RecycleBin, SourceReader,
 };
 use pr_core::app_paths::AppPaths;
-use pr_core::catalog::types::LatestExplorerSnapshot;
+use pr_core::catalog::types::{JPEG_EXTENSIONS, LatestExplorerSnapshot, extension_in, get_extension};
 use pr_core::diagnostics::metrics::ReviewMetrics;
 use pr_core::file_actions::journal::OperationJournal;
 use pr_core::file_actions::recovery_retry::RecoveryRetryService;
-use pr_core::file_actions::service::FileActionService;
+use pr_core::file_actions::service::{CarrySidecars, FileActionService};
 use pr_core::file_actions::undo::UndoService;
 use pr_core::session::store::SessionStore;
 use pr_core::session::writer::SessionWriter;
+use pr_core::settings::metadata_settings::MetadataSettingsFile;
 use pr_core::settings::store::SettingsStore;
 use pr_imaging::cache::source_bytes::SourceBytesCachePolicy;
 use pr_imaging::cache::thumbnails::ThumbnailCache;
 use pr_imaging::decoder_traits::ImageDecoderFactory;
+use pr_imaging::metadata_reader::{ExifRead, JpegHeaderExifReader, exif_from_jpeg_bytes};
 use pr_imaging::preload::scheduler::{EntriesSnapshotFn, PreloadScheduler, SnapshotVersionFn};
 use pr_imaging::service::PreviewImageService;
 
@@ -384,13 +387,22 @@ impl SharedServices {
         }))
     }
 
-    /// `FileActionService`: `FileActionService::new(journal(), file_system(), clock(), recycle_bin())` `.with_texts(LocalizedTexts)` and, when `inputs.move_override` is
+    /// Rust-only (R4c): the sidecar switch, `carrySidecars` of `metadata-settings.json`, read from the disk at every use
+    /// (on without the file, off for a file that cannot be understood: see `metadata_settings`).
+    fn carry_sidecars(&self) -> CarrySidecars {
+        let file_system = self.file_system();
+        let path = self.paths().metadata_settings_file();
+        Arc::new(move || MetadataSettingsFile::load(&*file_system, &path).settings.carry_sidecars)
+    }
+
+    /// `FileActionService`: `FileActionService::new(journal(), file_system(), clock(), recycle_bin())` `.with_texts(LocalizedTexts)` `.with_carry_sidecars(carry_sidecars())` and, when `inputs.move_override` is
     /// `Some`, `.with_move_override(into_move_override(over))`.
     pub fn file_action_service(&self) -> Arc<FileActionService> {
         Arc::clone(self.inner.file_action_service.get_or_init(|| {
             let mut service =
                 FileActionService::new(self.journal(), self.file_system(), self.clock(), self.recycle_bin())
-                    .with_texts(Arc::new(super::texts::LocalizedTexts));
+                    .with_texts(Arc::new(super::texts::LocalizedTexts))
+                    .with_carry_sidecars(self.carry_sidecars());
             if let Some(over) = self.inner.inputs.move_override.clone() {
                 service = service.with_move_override(pr_app::coordinators::traits::into_move_override(over));
             }
@@ -420,15 +432,20 @@ impl SharedServices {
     /// Some(file_action_service() as the FileActionGate))` (the retry shares the app's INV-4 gate).
     pub fn recovery_retry(&self) -> Arc<RecoveryRetryService> {
         Arc::clone(self.inner.recovery_retry.get_or_init(|| {
-            Arc::new(super::factories::create_recovery_retry_service(
-                self.journal(),
-                self.file_system(),
-                self.clock(),
-                self.recycle_bin(),
-                self.settings_store(),
-                Arc::new(super::texts::LocalizedTexts),
-                Some(self.file_action_service()),
-            ))
+            let actions = self.file_action_service();
+            Arc::new(
+                super::factories::create_recovery_retry_service(
+                    self.journal(),
+                    self.file_system(),
+                    self.clock(),
+                    self.recycle_bin(),
+                    self.settings_store(),
+                    Arc::new(super::texts::LocalizedTexts),
+                    Some(self.file_action_service()),
+                )
+                // Rust-only (R4b): Recovery follows the sidecar switch of the file actions.
+                .with_carry_sidecars(Arc::new(move || actions.carries_sidecars())),
+            )
         }))
     }
 
@@ -736,6 +753,54 @@ impl SharedServices {
                     message: error.to_string(),
                 })
         })
+    }
+
+    /// Rust-only (plan PR L4): the source of the library metadata index. It takes EXIF from the preview cache or the
+    /// cached source bytes when they have it, else reads the header of the photo. Resolving it builds the preview
+    /// service: call it only after the settings are loaded. A new value per call (one per window index).
+    pub fn metadata_source(&self) -> Result<Arc<PhotoMetadataSource>, RegistryError> {
+        let previews = self.preview_service()?;
+        let source_bytes = self.source_bytes_policy()?.cache().cloned();
+        let cached = Box::new(move |photo: &str| {
+            if let Some(summary) = previews
+                .peek_cached_preview_path(photo)
+                .and_then(|image| image.exif().cloned())
+            {
+                return Some(ExifRead::Found(summary));
+            }
+            if !extension_in(JPEG_EXTENSIONS, get_extension(photo)) {
+                return None;
+            }
+            let bytes = source_bytes.as_ref()?.peek_file(std::path::Path::new(photo))?;
+            Some(exif_from_jpeg_bytes(&bytes))
+        });
+        let deps = self.decoder_deps();
+        let wic = Arc::new(pr_platform_win::wic::decoder::WicDirectDecoder::new(
+            Arc::clone(&deps.codec),
+            Some(Arc::clone(&deps.source_reader)),
+            Arc::clone(&deps.memory_info),
+        ));
+        let standard: Arc<dyn pr_imaging::decoder_traits::ImageDecoder> = wic.clone();
+        let readers = ExifReaders {
+            jpeg: Arc::new(JpegHeaderExifReader::new(self.source_reader())),
+            // Header reads only: no source-bytes cache, so the scan evicts nothing.
+            raw: Arc::new(super::factories::create_raw_decoder(standard, None, &deps)),
+            other: wic,
+        };
+        let file_system = self.file_system();
+        let settings_path = self.paths().metadata_settings_file();
+        let names_file_system = Arc::clone(&file_system);
+        let label_names = Arc::new(move || {
+            MetadataSettingsFile::load(&*names_file_system, &settings_path)
+                .settings
+                .label_names
+        });
+        Ok(Arc::new(PhotoMetadataSource::new(
+            file_system,
+            label_names,
+            cached,
+            readers,
+        )))
     }
 
     /// The scheduler factory (see [`PreloadSchedulerFactory`]). Each call builds `PreloadScheduler::with_thresholds(..)` from the preview service, metrics, memory probe and `s = settings_store().current()` read at THAT call

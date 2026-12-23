@@ -206,7 +206,7 @@ impl ImagePresenter {
         nav.perf_compare_start = if nav.perf { perf::timestamp() } else { 0 };
         // While compare is open every presentation (Next/Previous/undo, not only the toggle) compares the capture pair, otherwise navigation drops the
         // pair yet leaves compare visible.
-        let include_capture_group = nav.request.include_capture_group_in_compare || self.compare.is_visible();
+        let include_capture_group = nav.request.include_capture_group_in_compare || self.multi_view_visible();
         let pair = match self.get_compare_pair(env.catalog, &nav.path, include_capture_group) {
             Ok(pair) => pair,
             Err(error) => {

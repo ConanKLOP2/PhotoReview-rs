@@ -390,6 +390,12 @@ impl SourceBytesCache {
         Ok(self.cache.try_get(&key))
     }
 
+    /// Rust-only: the cached bytes of the whole file as it is on disk now (a stat, never an open or a read); the
+    /// eviction order is unchanged.
+    pub fn peek_file(&self, path: &Path) -> Option<SourceBytes> {
+        self.cache.peek(&Self::create_key(path).ok()?)
+    }
+
     /// C# `TryPrefetch`: caches the file (priority [`SourceReadPriority::Preload`]) unless [`Self::can_cache`] says
     /// it never could, in which case nothing is opened at all and the result is `Ok(false)`.
     pub fn try_prefetch(&self, path: &Path) -> Result<bool, SourceBytesError> {

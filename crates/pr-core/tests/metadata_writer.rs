@@ -469,7 +469,7 @@ fn metadata_settings_keep_unknown_fields_and_never_overwrite_a_newer_file() {
 
     let mut file = MetadataSettingsFile::load(&disk, path);
     assert_eq!(file.settings, MetadataSettings::default());
-    assert!(!file.settings.rating_enabled && !file.settings.carry_sidecars && !file.settings.jpeg_xmp);
+    assert!(!file.settings.rating_enabled && file.settings.carry_sidecars && !file.settings.jpeg_xmp);
     file.settings.rating_enabled = true;
     file.settings.label_names.red = "Rot".to_owned();
     file.save(&disk, path).unwrap();
@@ -489,14 +489,47 @@ fn metadata_settings_keep_unknown_fields_and_never_overwrite_a_newer_file() {
         "{text}"
     );
 
-    for damaged in [&br#"{"version":2,"ratingEnabled":true}"#[..], b"{oops", b"[]"] {
+    // A file that cannot be understood may say "off": the defaults, but with sidecar carrying off.
+    let careful = MetadataSettings {
+        carry_sidecars: false,
+        ..MetadataSettings::default()
+    };
+    for damaged in [&br#"{"version":2,"ratingEnabled":true}"#[..], b"{oops", b"[]", b""] {
         disk.add_file(path, damaged);
         let loaded = MetadataSettingsFile::load(&disk, path);
-        assert_eq!(loaded.settings, MetadataSettings::default());
+        assert_eq!(loaded.settings, careful);
         assert!(!loaded.is_writable());
         assert!(loaded.save(&disk, path).is_err());
         assert_eq!(disk.file_content(path).unwrap(), damaged);
     }
+}
+
+#[test]
+fn metadata_settings_carry_sidecars_is_on_unless_the_file_says_or_may_say_off() {
+    let disk = Arc::new(FakeFileSystem::new());
+    disk.add_dir(r"C:\data");
+    let path = Path::new(r"C:\data\metadata-settings.json");
+    let carries = |fs: &dyn FileSystem| MetadataSettingsFile::load(fs, path).settings.carry_sidecars;
+    assert!(carries(&*disk), "no file");
+
+    for (content, expected) in [
+        (&br#"{"version":1}"#[..], true),
+        (br#"{"version":1,"carrySidecars":true}"#, true),
+        (b"\xEF\xBB\xBF{\"carrySidecars\":false}", false),
+        (br#"{"version":1,"carrySidecars":false}"#, false),
+        (br#"{"version":1,"carrySidecars":"false"}"#, false),
+        (br#"{"version":1,"carrySidecars":0}"#, false),
+    ] {
+        disk.add_file(path, content);
+        assert_eq!(carries(&*disk), expected, "{}", String::from_utf8_lossy(content));
+    }
+
+    // There but unreadable (locked by an editor, no access).
+    disk.add_file(path, br#"{"version":1,"carrySidecars":true}"#);
+    disk.fail(FsOp::ReadText, path, io::ErrorKind::PermissionDenied);
+    let loaded = MetadataSettingsFile::load(&*disk, path);
+    assert!(!loaded.settings.carry_sidecars);
+    assert!(!loaded.is_writable());
 }
 
 #[test]

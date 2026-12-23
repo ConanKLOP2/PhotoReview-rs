@@ -8,10 +8,12 @@
 //! | `commands` | 565 to 854: queued file actions, recycle, undo, zoom, fullscreen, info overlay, refresh, external editor, clipboard, duplicates, dialogs |
 //! | `session` | 855 to 1085: settings dialog entry and its reloads, close, instance label, title bar, folder line, language switch |
 //! | `notify_move` | 1086 to 1385: change notification, the four sink recorders and their replay, move / copy to folder, EXIF line |
+//! | `rating` | Rust-only (R5a): rating, flag and label commands and what waits for their writes |
 
 pub mod commands;
 pub mod navigation;
 pub mod notify_move;
+mod rating;
 pub mod rename;
 pub mod rename_prompt;
 pub mod session;

@@ -8,7 +8,7 @@ use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use pr_core::catalog::types::CaptureGroup;
-use pr_core::file_actions::companion_texts::{self, CompanionText};
+use pr_core::file_actions::companion_texts;
 use pr_core::file_actions::rename::{CaptureGroupRenamePlan, PathKeyMap, RenameNamePolicy, RenameRequest};
 use pr_core::file_actions::types::{
     CaptureGroupActionRequest, CaptureGroupActionResult, CompanionReport, FileActionRequest, FileActionResult,
@@ -405,7 +405,36 @@ impl FileActionController {
             );
             cx.sink.note_journal_not_saved();
         }
+        // Rust-only (R4c): sidecars that did not take the new name, and a failed rename that left files half way.
+        let sidecars = self.sidecar_notice(
+            single
+                .as_ref()
+                .and_then(|r| r.companions.as_deref())
+                .or_else(|| grouped.as_ref().and_then(|r| r.companions.as_deref())),
+        );
+        let incomplete = single.as_ref().is_some_and(|r| r.rollback_incomplete)
+            || grouped.as_ref().is_some_and(|r| r.rollback_incomplete);
+        if incomplete {
+            self.deps.log.error(
+                &format!(
+                    "Rename of {} failed and left files out of place: {}",
+                    flight.source,
+                    error.as_deref().unwrap_or_default()
+                ),
+                None,
+            );
+        }
         if !self.deps.clock.is_folder_current(flight.folder_gen) {
+            if incomplete && !succeeded {
+                let text = self.status_of(
+                    "status.renameFailed",
+                    &[
+                        LocArg::new("fileName", source_name.clone()),
+                        LocArg::new("message", error.clone().unwrap_or_default()),
+                    ],
+                );
+                cx.sink.show_late_failure_status(&text);
+            }
             if succeeded && !renames.is_empty() {
                 self.register_rename(single.as_ref(), grouped.as_ref(), &renames);
                 let new_path = Some(
@@ -421,7 +450,7 @@ impl FileActionController {
                         LocArg::new("newName", new_path.as_deref().map(get_file_name).unwrap_or_default()),
                     ],
                 );
-                cx.sink.show_late_action_status(&text);
+                cx.sink.show_late_action_status(&with_note(text, sidecars.as_deref()));
                 cx.sink.notify_navigation_state_changed();
                 return FileActionStep::Done(FileActionDone::Renamed(FileRenameResult {
                     status: FileRenameStatus::Renamed,
@@ -474,13 +503,14 @@ impl FileActionController {
         let status = if no_change {
             self.status_of("status.renameUnchanged", &[LocArg::new("fileName", source_name)])
         } else if succeeded {
-            self.status_of(
+            let renamed = self.status_of(
                 "status.renamed",
                 &[
                     LocArg::new("oldName", source_name),
                     LocArg::new("newName", get_file_name(&new_shown_path)),
                 ],
-            )
+            );
+            with_note(renamed, sidecars.as_deref())
         } else {
             self.status_of(
                 "status.renameFailed",
@@ -655,25 +685,7 @@ impl FileActionController {
 
     /// Rust-only (R4a): what to tell the user about sidecars that did not travel; `None` when all did or there were none.
     fn sidecar_notice(&self, report: Option<&CompanionReport>) -> Option<String> {
-        let report = report?;
-        let localizer = self.deps.texts.localizer();
-        let names = |paths: &[String]| paths.iter().map(|p| get_file_name(p)).collect::<Vec<_>>().join(", ");
-        let mut parts = Vec::new();
-        if !report.left_behind.is_empty() {
-            let left = names(&report.left_behind);
-            parts.push(companion_texts::text_for(
-                localizer.code(),
-                CompanionText::LeftBehind(&left),
-            ));
-        }
-        if !report.already_there.is_empty() {
-            let there = names(&report.already_there);
-            parts.push(companion_texts::text_for(
-                localizer.code(),
-                CompanionText::AlreadyThere(&there),
-            ));
-        }
-        (!parts.is_empty()).then(|| parts.join(" "))
+        companion_texts::report_notice(self.deps.texts.localizer().code(), report?)
     }
 
     /// `status` followed by a space and `StatusActionJournalNotSaved` when the journal line was not written.
@@ -995,17 +1007,19 @@ impl FileActionController {
             // latched before the folder check and the success statuses, so nothing can drop or replace it.
             cx.sink.note_journal_not_saved();
         }
-        if let IoResult::Single(single) = &result {
-            if single.rollback_incomplete {
-                self.deps.log.error(
-                    &format!(
-                        "File action {operation:?} on {} failed and left files out of place: {}",
-                        flight.source,
-                        single.error.as_deref().unwrap_or_default()
-                    ),
-                    None,
-                );
-            }
+        let (incomplete, left_error) = match &result {
+            IoResult::Single(single) => (single.rollback_incomplete, single.error.as_deref()),
+            IoResult::Group(group) => (group.rollback_incomplete, group.error.as_deref()),
+        };
+        if incomplete {
+            self.deps.log.error(
+                &format!(
+                    "File action {operation:?} on {} failed and left files out of place: {}",
+                    flight.source,
+                    left_error.unwrap_or_default()
+                ),
+                None,
+            );
         }
         let source_removed = match &result {
             IoResult::Group(g) => {
@@ -1130,6 +1144,7 @@ impl FileActionController {
         match result {
             IoResult::Group(group_result) => {
                 self.with_undo(|u| u.register_group(group_result)); // also the completed members of a part-way failed Delete
+                let sidecars = self.sidecar_notice(group_result.companions.as_deref());
                 if group_result.succeeded && journal_not_saved {
                     // More important than "press Ctrl+Z": Undo may not see this action.
                     cx.sink
@@ -1138,10 +1153,11 @@ impl FileActionController {
                     let target = group_result.entry.as_ref().and_then(|e| e.destination.clone());
                     if operation == FileOperationType::Move && target.is_some() {
                         let folder = target.as_deref().and_then(get_directory_name).unwrap_or_default();
-                        cx.sink.show_late_action_status(&self.status_of(
+                        let text = self.status_of(
                             keys::STATUS_LATE_MOVE_UNDOABLE,
                             &[LocArg::new("fileName", name.clone()), LocArg::new("folder", folder)],
-                        ));
+                        );
+                        cx.sink.show_late_action_status(&with_note(text, sidecars.as_deref()));
                     } else if operation == FileOperationType::Recycle {
                         // `permanently_deleted` is true when ANY member went for good: say exactly which ones.
                         let permanent_names: Vec<String> = group_result
@@ -1170,8 +1186,13 @@ impl FileActionController {
                                 &[LocArg::new("fileName", name.clone())],
                             )
                         };
-                        cx.sink.show_late_action_status(&text);
+                        cx.sink.show_late_action_status(&with_note(text, sidecars.as_deref()));
                     }
+                }
+                if !group_result.succeeded && group_result.rollback_incomplete {
+                    // R4a: the switch of folder must not hide files left half way.
+                    let text = self.action_failed_status(&flight.action_name, group_result.error.as_deref());
+                    cx.sink.show_late_failure_status(&text);
                 }
                 let processed = group_result.members.iter().filter(|m| m.completed).count();
                 if !group_result.succeeded && operation == FileOperationType::Recycle && processed > 0 {
@@ -1583,17 +1604,14 @@ impl FileActionController {
                     cx.sink.show_late_action_status(&with_note(text, sidecars.as_deref()));
                 }
             }
-            FileOperationType::Recycle if result.permanently_deleted => {
-                cx.sink.show_late_action_status(&self.status_of(
-                    keys::STATUS_LATE_DELETED_PERMANENTLY,
-                    &[LocArg::new("fileName", file_name)],
-                ));
-            }
             FileOperationType::Recycle => {
-                cx.sink.show_late_action_status(&self.status_of(
-                    keys::STATUS_LATE_RECYCLE_UNDOABLE,
-                    &[LocArg::new("fileName", file_name)],
-                ));
+                let key = if result.permanently_deleted {
+                    keys::STATUS_LATE_DELETED_PERMANENTLY
+                } else {
+                    keys::STATUS_LATE_RECYCLE_UNDOABLE
+                };
+                let text = self.status_of(key, &[LocArg::new("fileName", file_name)]);
+                cx.sink.show_late_action_status(&with_note(text, sidecars.as_deref()));
             }
             FileOperationType::Copy => {}
         }

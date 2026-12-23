@@ -7,9 +7,12 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::abstractions::FileSystem;
+use crate::abstractions::{FileSystem, RecycleBin};
 use crate::file_actions::case_only_rename::CaseOnlyRename;
+use crate::file_actions::companions::is_companion_path;
 use crate::file_actions::journal_line::{JournalEntry, JournalGroupMember};
+use crate::file_actions::recovery_retry::select_pending;
+use crate::file_actions::service::CarrySidecars;
 use crate::model::{FileOperationType, JournalState};
 use crate::text::dotnet_path::get_directory_name;
 use crate::time::DateTimeUtc;
@@ -88,6 +91,9 @@ pub struct RecoveryCheckResult {
     pub verdict: RecoveryVerdict,
     /// `None` for a single entry. A group result always has at least one member.
     pub group_members: Option<Vec<RecoveryGroupMemberCheck>>,
+    /// Rust-only (R4c): a Delete whose retry has only sidecars left and would hold every one of them back, so the
+    /// verdict is `NotRecycled` although no photo is left in its folder. The window says why.
+    pub sidecars_held: bool,
 }
 
 impl RecoveryCheckResult {
@@ -133,6 +139,10 @@ impl RecoveryGroupMemberCheck {
 /// C# `RecoveryFileCheck`.
 pub struct RecoveryFileCheck {
     file_system: Arc<dyn FileSystem>,
+    /// Rust-only (R4b): absent or `false` = the C# rules.
+    carry_sidecars: Option<CarrySidecars>,
+    /// Rust-only (R4b): asked only by the sidecar rules; absent = a retry's hold on lone sidecars is not predicted.
+    recycle_bin: Option<Arc<dyn RecycleBin>>,
 }
 
 impl fmt::Debug for RecoveryFileCheck {
@@ -143,7 +153,29 @@ impl fmt::Debug for RecoveryFileCheck {
 
 impl RecoveryFileCheck {
     pub fn new(file_system: Arc<dyn FileSystem>) -> Self {
-        Self { file_system }
+        Self {
+            file_system,
+            carry_sidecars: None,
+            recycle_bin: None,
+        }
+    }
+
+    /// Rust-only (R4b): while `carry` answers `true`, an `.xmp`/`.acr` file of a Delete line (or of its undo) that
+    /// cannot be acted on does not hold the photo back.
+    pub fn with_carry_sidecars(mut self, carry: CarrySidecars) -> Self {
+        self.carry_sidecars = Some(carry);
+        self
+    }
+
+    /// Rust-only (R4b): the retry's Recycle Bin, so that a Delete retry that would only hold sidecars back is not offered.
+    pub fn with_recycle_bin(mut self, recycle_bin: Arc<dyn RecycleBin>) -> Self {
+        self.recycle_bin = Some(recycle_bin);
+        self
+    }
+
+    /// Rust-only (R4b): whether the sidecar rules apply now.
+    pub fn carries_sidecars(&self) -> bool {
+        self.carry_sidecars.as_ref().is_some_and(|carry| carry())
     }
 
     /// C# `Check(entry)`. Never fails and never mutates: every problem with a path becomes
@@ -162,7 +194,26 @@ impl RecoveryFileCheck {
                 .iter()
                 .map(|member| self.check_group_member(entry, member))
                 .collect();
-            let verdict = aggregate_group_verdict(entry, &checks);
+            // Rust-only (R4b): a sidecar that cannot be acted on has no say (it stays and the retry reports it).
+            let carrying = self.carries_sidecars();
+            let verdict = if carrying {
+                let counted: Vec<RecoveryGroupMemberCheck> = checks
+                    .iter()
+                    .filter(|item| !is_stuck_sidecar(entry, item))
+                    .cloned()
+                    .collect();
+                aggregate_group_verdict(entry, &counted)
+            } else {
+                aggregate_group_verdict(entry, &checks)
+            };
+            // R4c: a sidecar never goes without its photo, whatever the switch says now.
+            let sidecars_held =
+                verdict == RecoveryVerdict::CanRetry && self.retry_holds_everything(entry, &checks, carrying);
+            let verdict = if sidecars_held {
+                RecoveryVerdict::NotRecycled
+            } else {
+                verdict
+            };
             let (source, destination) = match checks.first() {
                 Some(first) => (first.check.source.clone(), first.check.destination.clone()),
                 // Unreachable: `members` is non-empty, so `checks` holds one check per member.
@@ -177,6 +228,7 @@ impl RecoveryFileCheck {
                 destination,
                 verdict,
                 group_members: Some(checks),
+                sidecars_held,
             };
         }
         let source = self.check_path(
@@ -206,7 +258,28 @@ impl RecoveryFileCheck {
             destination,
             verdict,
             group_members: None,
+            sidecars_held: false,
         }
+    }
+
+    /// Rust-only (R4b): a Delete whose retry has only sidecars left to do and would hold every one of them back
+    /// because their photo cannot be found, so it would refuse.
+    fn retry_holds_everything(
+        &self,
+        entry: &JournalEntry,
+        members: &[RecoveryGroupMemberCheck],
+        carrying: bool,
+    ) -> bool {
+        let Some(bin) = self.recycle_bin.as_deref() else {
+            return false;
+        };
+        if entry.op_type != FileOperationType::Recycle || entry.undo == Some(true) {
+            return false;
+        }
+        let mut pending = select_pending(entry, members);
+        pending.retain(|item| !(carrying && is_stuck_sidecar(entry, item)));
+        pending.iter().all(|item| is_delete_sidecar(entry, &item.member))
+            && sidecars_lack_their_photo(entry, &pending, Some(bin))
     }
 
     /// C# `internal static Decide`: the verdict of one non-group entry from the two path checks. Exposed `pub` so the
@@ -369,6 +442,55 @@ impl RecoveryFileCheck {
     }
 }
 
+/// Rust-only (R4b): an `.xmp`/`.acr` member of a Delete line (or of its undo) that travels with a photo, which is the
+/// line's first member. A Delete of a sidecar file itself is not one.
+pub(crate) fn is_delete_sidecar(entry: &JournalEntry, member: &JournalGroupMember) -> bool {
+    entry.op_type == FileOperationType::Recycle
+        && is_companion_path(&member.source)
+        && entry
+            .group_members
+            .as_deref()
+            .and_then(<[JournalGroupMember]>::first)
+            .is_some_and(|first| !is_companion_path(&first.source))
+}
+
+/// Rust-only (R4b): a sidecar of a Delete (or of its undo) that another content holds the place of, or that cannot be
+/// inspected: nothing can be done with it.
+pub(crate) fn is_stuck_sidecar(entry: &JournalEntry, item: &RecoveryGroupMemberCheck) -> bool {
+    is_delete_sidecar(entry, &item.member)
+        && matches!(
+            item.source().status,
+            RecoveryPathStatus::Changed | RecoveryPathStatus::Unreadable
+        )
+}
+
+/// Rust-only (R4b): a sidecar of a Delete only goes after its photo. `true` when `pending` (what a retry still has to
+/// do) holds a sidecar while a photo of the line is neither pending too (it then goes first) nor confirmed in the Recycle
+/// Bin. A bin that is absent or cannot answer confirms nothing. Shared by the check and the retry.
+pub(crate) fn sidecars_lack_their_photo(
+    entry: &JournalEntry,
+    pending: &[RecoveryGroupMemberCheck],
+    recycle_bin: Option<&dyn RecycleBin>,
+) -> bool {
+    let is_in_bin = |photo: &JournalGroupMember| {
+        let (Some(bin), Ok(size)) = (recycle_bin, u64::try_from(photo.size)) else {
+            return false;
+        };
+        matches!(
+            bin.contains_recycled_item(Path::new(&photo.source), size, photo.last_write_utc.value),
+            Ok(true)
+        )
+    };
+    pending.iter().any(|item| is_delete_sidecar(entry, &item.member))
+        && !entry
+            .group_members
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .filter(|member| !is_delete_sidecar(entry, member))
+            .all(|photo| pending.iter().any(|item| item.member.source == photo.source) || is_in_bin(photo))
+}
+
 /// C# `AggregateGroupVerdict(entry, members)`. Rules in this exact order (first match wins; `verdicts` = the member
 /// verdicts, `all`/`contains` as LINQ; the list is never empty):
 ///
@@ -526,6 +648,7 @@ mod tests {
                 destination: None,
                 verdict,
                 group_members: None,
+                sidecars_held: false,
             },
         }
     }

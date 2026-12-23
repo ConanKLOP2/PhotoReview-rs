@@ -13,11 +13,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use pr_core::abstractions::{BatchReviewItem, DialogService, FileStat, FileSystem, Log};
 use pr_core::catalog::generation::GenerationClock;
 use pr_core::catalog::review_catalog::ReviewCatalog;
+use pr_core::file_actions::companion_texts;
 use pr_core::file_actions::duplicates::{self, DuplicateGroup, HashFailure};
-use pr_core::file_actions::types::{FileActionRequest, FileActionResult};
+use pr_core::file_actions::types::{CompanionReport, FileActionRequest, FileActionResult};
 use pr_core::model::FileOperationType;
 use pr_core::sync::{CancelToken, Canceled};
-use pr_core::text::ignore_case_key;
+use pr_core::text::{eq_ignore_case, ignore_case_key};
 use pr_imaging::cache::thumbnails::ThumbnailCache;
 use pr_imaging::service::PreviewImageService;
 use pr_l10n::keys;
@@ -204,6 +205,9 @@ pub(crate) struct Batch {
     pub succeeded: i32,
     /// `"<file name>: <error>"` lines.
     pub failures: Vec<String>,
+    /// Rust-only (R4c): the sidecars of the recycled files that stayed, or are gone unconfirmed (`members` are those
+    /// that went with their photo).
+    pub sidecars: CompanionReport,
     /// Set after a successful `reload_folder`: the final status waits for `on_reload_finished`.
     pub awaiting_reload: bool,
 }
@@ -241,6 +245,23 @@ fn describe_panic(payload: &(dyn Any + Send)) -> String {
     } else {
         "unexpected error".to_string()
     }
+}
+
+/// Rust-only (R4c): adds one recycled file's sidecar report to the batch's. A sidecar that two files of the batch
+/// shared stays while the first goes and leaves with the second: it is then not reported as left behind.
+fn note_sidecars(batch: &mut CompanionReport, file: CompanionReport) {
+    batch.members.extend(file.members);
+    batch.not_recycled.extend(file.not_recycled);
+    batch.recycle_unconfirmed.extend(file.recycle_unconfirmed);
+    for path in file.left_behind {
+        if !batch.left_behind.iter().any(|other| eq_ignore_case(other, &path)) {
+            batch.left_behind.push(path);
+        }
+    }
+    let members = &batch.members;
+    batch
+        .left_behind
+        .retain(|path| !members.iter().any(|member| eq_ignore_case(&member.source, path)));
 }
 
 /// C# `Path.GetFileName`.
@@ -298,14 +319,26 @@ impl DuplicateCleanupController {
         cx.sink.set_failure_status(&text);
     }
 
+    /// Rust-only (R4c): `status` followed by what the batch has to say about sidecars.
+    fn with_sidecar_notice(&self, status: String) -> String {
+        let notice = self
+            .batch
+            .as_ref()
+            .and_then(|batch| companion_texts::report_notice(self.deps.texts.localizer().code(), &batch.sidecars));
+        match notice {
+            Some(notice) => format!("{status} {notice}"),
+            None => status,
+        }
+    }
+
     fn late_status(&self, cx: &mut DuplicateCleanupCx<'_>, succeeded: i32, failed: usize) {
-        let text = self.deps.texts.format(
+        let text = self.with_sidecar_notice(self.deps.texts.format(
             keys::STATUS_LATE_BATCH_RECYCLED,
             &[
                 LocArg::new("done", succeeded),
                 LocArg::new("failed", i32::try_from(failed).unwrap_or(i32::MAX)),
             ],
-        );
+        ));
         if failed > 0 {
             cx.sink.show_late_failure_status(&text);
         } else {
@@ -784,6 +817,7 @@ impl DuplicateCleanupController {
             index: 0,
             succeeded: 0,
             failures: Vec::new(),
+            sidecars: CompanionReport::default(),
             awaiting_reload: false,
         });
         self.submit_recycle()
@@ -848,6 +882,9 @@ impl DuplicateCleanupController {
         match outcome {
             RecycleOutcome::Result(result) if result.succeeded => {
                 batch.succeeded += 1;
+                if let Some(report) = result.companions {
+                    note_sidecars(&mut batch.sidecars, *report);
+                }
                 // C# has no notice here: the file is in the bin but the journal does not say so.
                 if !result.journal_persisted {
                     self.deps.log.error(
@@ -962,10 +999,11 @@ impl DuplicateCleanupController {
             LocArg::new("succeeded", succeeded),
             LocArg::new("failures", i32::try_from(failures).unwrap_or(i32::MAX)),
         ];
+        let text = self.with_sidecar_notice(self.deps.texts.format(keys::STATUS_BATCH_DONE, &args));
         if failures == 0 {
-            self.status(cx, keys::STATUS_BATCH_DONE, &args);
+            cx.sink.set_status_text(&text);
         } else {
-            self.failure_status(cx, keys::STATUS_BATCH_DONE, &args);
+            cx.sink.set_failure_status(&text);
         }
         self.show_failures();
         self.end_batch()

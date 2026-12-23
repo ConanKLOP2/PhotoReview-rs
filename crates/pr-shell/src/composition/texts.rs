@@ -145,6 +145,22 @@ impl FileActionTexts for LocalizedTexts {
     fn file_action_left_in_source(&self, names: &str) -> String {
         companion_text(CompanionText::StillInSource(names))
     }
+
+    fn file_action_sidecar_differs_on_rename(&self, path: &str) -> String {
+        companion_text(CompanionText::RenameDiffers(path))
+    }
+
+    fn file_action_sidecar_unreadable_on_rename(&self, path: &str) -> String {
+        companion_text(CompanionText::RenameUnreadable(path))
+    }
+
+    fn file_action_left_renamed(&self, names: &str) -> String {
+        companion_text(CompanionText::AlreadyRenamed(names))
+    }
+
+    fn file_action_left_not_renamed(&self, names: &str) -> String {
+        companion_text(CompanionText::NotRenamed(names))
+    }
 }
 
 impl UndoTexts for LocalizedTexts {
@@ -222,6 +238,22 @@ impl UndoTexts for LocalizedTexts {
 }
 
 impl RecoveryRetryTexts for LocalizedTexts {
+    fn recovery_sidecars_not_recycled(&self, names: &str) -> String {
+        companion_text(CompanionText::NotRecycled(names))
+    }
+
+    fn recovery_sidecars_unconfirmed(&self, names: &str) -> String {
+        companion_text(CompanionText::RecycleUnconfirmed(names))
+    }
+
+    fn recovery_sidecars_not_returned(&self, names: &str) -> String {
+        companion_text(CompanionText::NotReturned(names))
+    }
+
+    fn recovery_sidecars_without_photo(&self, names: &str) -> String {
+        companion_text(CompanionText::PhotoNotRecycled(names))
+    }
+
     fn core_recovery_busy(&self) -> String {
         ambient_get(keys::CORE_RECOVERY_BUSY)
     }

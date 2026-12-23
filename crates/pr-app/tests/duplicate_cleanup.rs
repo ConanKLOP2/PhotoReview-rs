@@ -30,7 +30,7 @@ use pr_core::catalog::generation::GenerationClock;
 use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::catalog::types::CatalogEntry;
 use pr_core::file_actions::types::{
-    CaptureGroupActionRequest, CaptureGroupActionResult, FileActionRequest, FileActionResult,
+    CaptureGroupActionRequest, CaptureGroupActionResult, CompanionReport, FileActionRequest, FileActionResult,
 };
 use pr_core::model::{FileOperationType, RawPairMode};
 use pr_core::sync::CancelToken;
@@ -1784,5 +1784,130 @@ fn a_recycle_without_a_journal_line_latches_the_warning_also_when_the_batch_ends
             1,
             "{errors:?}"
         );
+    }
+}
+
+// ---- Rust-only (R4c): the sidecars of the recycled files ---------------------------------------------------------------
+
+fn recycled_with(source: &str, report: CompanionReport) -> Scripted {
+    let mut result = FileActionResult::new(
+        true,
+        FileOperationType::Recycle,
+        p(source),
+        None,
+        2048,
+        pr_core::time::DateTimeUtc::MIN,
+        None,
+    );
+    result.companions = Some(Box::new(report));
+    Scripted::Single(result)
+}
+
+/// The first file shares `both.xmp` with the second, which then takes it; `kept.acr` cannot go to the bin and
+/// `gone.xmp` is gone unconfirmed.
+fn script_sidecar_batch(rig: &Rig) {
+    rig.exec.script(recycled_with(
+        "a (1).jpg",
+        CompanionReport {
+            left_behind: vec![p("both.xmp"), p("third.xmp")],
+            not_recycled: vec![p("kept.acr")],
+            ..CompanionReport::default()
+        },
+    ));
+    let mut taken = pr_core::file_actions::journal_line::JournalGroupMember {
+        source: p("a (2).jpg"),
+        destination: None,
+        size: 2048,
+        last_write_utc: pr_core::file_actions::journal_line::JournalDateTime::utc(pr_core::time::DateTimeUtc::MIN),
+        permanent: false,
+    };
+    let photo = taken.clone();
+    taken.source = p("both.xmp");
+    rig.exec.script(recycled_with(
+        "a (2).jpg",
+        CompanionReport {
+            members: vec![photo, taken],
+            left_behind: vec![p("third.xmp")],
+            recycle_unconfirmed: vec![p("gone.xmp")],
+            ..CompanionReport::default()
+        },
+    ));
+}
+
+const SIDECAR_NOTICE: &str = "Sidecar left in place (shared with another photo or ambiguous): third.xmp. \
+     Sidecar left in place (it could not be moved to the Recycle Bin): kept.acr. \
+     Sidecar is gone but may not be in the Recycle Bin: gone.xmp.";
+
+#[test]
+fn batch_status_names_the_sidecars_the_batch_left_behind() {
+    let mut rig = Rig::new(Options::default());
+    rig.load_three();
+    script_sidecar_batch(&rig);
+
+    rig.run_batch(true);
+    assert_eq!(rig.reload_finished(true), DuplicateCleanupStep::Done);
+
+    assert_eq!(rig.sink.current, Some(format!("{} {SIDECAR_NOTICE}", batch_done(2, 0))));
+    assert!(
+        rig.sink.failures.is_empty(),
+        "a note is information: {:?}",
+        rig.sink.failures
+    );
+}
+
+#[test]
+fn late_batch_status_names_the_sidecars_too() {
+    let mut rig = Rig::new(Options::default());
+    rig.load_three();
+    script_sidecar_batch(&rig);
+
+    rig.run_batch(true);
+    assert_eq!(rig.reload_finished(false), DuplicateCleanupStep::Done);
+
+    assert_eq!(rig.sink.late, vec![format!("{} {SIDECAR_NOTICE}", late_recycled(2, 0))]);
+}
+
+/// The cleanup runs the real service over the in-memory disk and a fake bin: the sidecar goes with the recycled copy.
+#[test]
+fn cleanup_recycles_the_sidecar_with_its_copy_only_while_carrying_is_on() {
+    for carrying in [true, false] {
+        let fs = Arc::new(FakeFileSystem::new());
+        let bin = Arc::new(pr_test_support::FakeRecycleBin::new(fs.clone()));
+        let paths = pr_core::app_paths::AppPaths::new(Path::new(r"C:\data"), None, false);
+        let clock = Arc::new(pr_test_support::FakeClock::new());
+        let journal = Arc::new(pr_core::file_actions::journal::OperationJournal::new(
+            &paths,
+            fs.clone(),
+            clock.clone(),
+        ));
+        let service = Arc::new(
+            pr_core::file_actions::service::FileActionService::new(journal, fs.clone(), clock, bin.clone())
+                .with_carry_sidecars(Arc::new(move || carrying)),
+        );
+        let mut rig = Rig::new(Options {
+            executor_override: Some(Arc::new(pr_app::coordinators::traits::FileActionServiceExecutor::new(
+                service,
+            ))),
+            ..Options::default()
+        });
+        rig.load(&["a.cr2", "a (1).cr2"]);
+        for name in ["a.cr2", "a (1).cr2"] {
+            rig.fs.add_file(p(name), &[0u8; 2048]);
+            fs.add_file(p(name), &[0u8; 2048]);
+        }
+        for name in ["a.xmp", "a (1).xmp"] {
+            fs.add_file(p(name), b"rating");
+        }
+
+        rig.run_batch(true);
+
+        assert!(
+            !fs.file_exists(Path::new(&p("a (1).cr2"))),
+            "{carrying}: {:?}",
+            rig.sink.failures
+        );
+        assert_eq!(fs.file_exists(Path::new(&p("a (1).xmp"))), !carrying);
+        assert!(fs.file_exists(Path::new(&p("a.cr2"))) && fs.file_exists(Path::new(&p("a.xmp"))));
+        assert_eq!(bin.binned_paths().len(), if carrying { 2 } else { 1 });
     }
 }

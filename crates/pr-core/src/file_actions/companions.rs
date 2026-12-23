@@ -4,8 +4,11 @@
 //! (`<base>.xmp`, `<base>.acr`):
 //!
 //! - a RAW owns them; a JPEG or other image with a same-name RAW in the folder never carries them;
+//! - a RAW the app cannot open (`OTHER_RAW_EXTENSIONS`) owns them just the same; when no RAW of that name can be opened,
+//!   the image reports them as left behind, as nothing on screen would explain why they stayed;
 //! - with no RAW, the images with that base name own them: one image carries them, two or more share them;
-//! - two RAWs with one base name share them.
+//! - two RAWs with one base name share them;
+//! - except `<base>.ori` beside `<base>.orf` (Olympus high-res shot: the source frame of the ORF), which owns nothing.
 //!
 //! `<file>.<ext>.xmp` (for example `IMG_1.CR2.xmp`) belongs to that one photo, and is never the base-named sidecar of an image
 //! whose base name is `IMG_1.CR2` while the RAW `IMG_1.CR2` exists. A shared companion is reported with
@@ -15,11 +18,34 @@ use std::io;
 use std::path::Path;
 
 use crate::abstractions::FileSystem;
-use crate::catalog::types::{get_extension, is_raw_path, is_supported_with};
+use crate::catalog::types::{extension_in, get_extension, is_raw_path, is_supported_with};
 use crate::text::dotnet_path::{get_directory_name, get_file_name, get_file_name_without_extension};
 use crate::text::eq_ignore_case;
 
 use super::types::{Companion, CompanionKind, PhotoCompanions};
+
+/// RAW formats the app does not open (not in `RAW_EXTENSIONS`, which mirrors C#) whose settings Lightroom and other
+/// converters also write to `<base>.xmp`. Only used to decide who owns a sidecar.
+const OTHER_RAW_EXTENSIONS: &[&str] = &[
+    ".3fr", ".ari", ".arq", ".bay", ".cap", ".crw", ".cs1", ".dcr", ".dcs", ".drf", ".erf", ".fff", ".gpr", ".iiq",
+    ".k25", ".kdc", ".mdc", ".mef", ".mos", ".mrw", ".nrw", ".ori", ".pef", ".ptx", ".pxn", ".raw", ".rwl", ".rwz",
+    ".sr2", ".srf", ".srw", ".x3f",
+];
+
+/// A RAW of any known format, whether or not the app can open it.
+pub(crate) fn is_sidecar_owning_raw(path: &str) -> bool {
+    is_raw_path(path) || extension_in(OTHER_RAW_EXTENSIONS, get_extension(path))
+}
+
+/// Whether `path` is the source frame an Olympus high-res shot keeps beside its `.orf`: a by-product of the ORF, so
+/// it is no owner of its own while the ORF of the same base name is there.
+fn is_orf_by_product(path: &str) -> bool {
+    eq_ignore_case(get_extension(path), ".ori")
+}
+
+fn is_orf(path: &str) -> bool {
+    eq_ignore_case(get_extension(path), ".orf")
+}
 
 /// Whether the path has a companion extension (`.xmp` or `.acr`, any letter case). No image has one.
 pub fn is_companion_path(path: &str) -> bool {
@@ -101,26 +127,34 @@ pub fn find_companions(fs: &dyn FileSystem, photo: &str) -> io::Result<PhotoComp
     // from a stat: `PhysicalFileSystem::try_get_file_stat` answers `Ok(None)` for a file it cannot inspect (access denied), and
     // "not there" would carry the sidecar of another photo. A listing that fails is `Err`.
     // Only `.xmp` has a `<file>.<ext>` form; `IMG_1.cr2.acr` is the `<base>.acr` of `IMG_1.cr2.jpg` and nothing else.
-    if (is_raw_path(base) || is_supported_with(base, false, true))
+    if (is_sidecar_owning_raw(base) || is_supported_with(base, false, true))
         && !fs.get_stored_file_names(&Path::new(&directory).join(base))?.is_empty()
     {
         base_xmp.clear();
     }
     if !own_seen {
-        if is_raw_path(photo) {
+        if is_sidecar_owning_raw(photo) {
             raws.push(photo.to_owned());
         } else if is_supported_with(photo, false, true) {
             images.push(photo.to_owned());
         }
     }
 
+    let orf_owns = raws.iter().any(|raw| is_orf(raw));
+    if orf_owns {
+        raws.retain(|raw| !is_orf_by_product(raw));
+    }
+
     // Who owns the base-named files: every RAW of that name, else every other image of that name.
-    let (carries_base, shared) = if is_raw_path(photo) {
-        (true, raws.len() > 1)
+    let (carries_base, shared) = if is_sidecar_owning_raw(photo) {
+        (!(orf_owns && is_orf_by_product(photo)), raws.len() > 1)
     } else if raws.is_empty() {
         (is_supported_with(photo, false, true), images.len() > 1)
-    } else {
+    } else if raws.iter().any(|raw| is_raw_path(raw)) {
         (false, false)
+    } else {
+        // Listed as shared, so never carried and always reported.
+        (true, true)
     };
 
     if carries_base {
@@ -129,6 +163,40 @@ pub fn find_companions(fs: &dyn FileSystem, photo: &str) -> io::Result<PhotoComp
     }
     push_resolved(&mut result, qualified, CompanionKind::Xmp, false, photo);
     Ok(result)
+}
+
+/// Rust-only (R4c): whether `<base>.xmp` / `<base>.acr` of `photo`, a name about to be taken, would be that photo's
+/// alone. `leaving` are the photos that give up their names in the same action. The ownership rules are those of
+/// [`find_companions`].
+pub fn would_own_base(fs: &dyn FileSystem, photo: &str, leaving: &[String]) -> io::Result<bool> {
+    let directory = get_directory_name(photo).unwrap_or_default();
+    let file_name = get_file_name(photo);
+    let base = get_file_name_without_extension(photo);
+    // `<base>` is itself an image: `<base>.xmp` is its sidecar.
+    if (is_sidecar_owning_raw(base) || is_supported_with(base, false, true))
+        && !fs.get_stored_file_names(&Path::new(&directory).join(base))?.is_empty()
+    {
+        return Ok(false);
+    }
+    let photo_is_raw = is_sidecar_owning_raw(photo);
+    for entry in fs.enumerate_files(Path::new(&directory), &format!("{base}.*"))? {
+        let Some(path) = entry.to_str() else {
+            return Ok(false);
+        };
+        if leaving
+            .iter()
+            .any(|old| eq_ignore_case(get_file_name(old), get_file_name(path)))
+        {
+            continue;
+        }
+        match classify(path, base, file_name) {
+            Some(Role::Raw) if is_orf(photo) && is_orf_by_product(path) => {}
+            Some(Role::Raw) => return Ok(false),
+            Some(Role::Image) if !photo_is_raw => return Ok(false),
+            _ => {}
+        }
+    }
+    Ok(true)
 }
 
 /// Adds the one file of a kind; two spellings of the same name are ambiguous and go to `unresolved`.
@@ -161,7 +229,7 @@ fn classify(path: &str, base: &str, file_name: &str) -> Option<Role> {
         Some(CompanionKind::Xmp) if eq_ignore_case(stem, file_name) => Some(Role::Qualified),
         Some(_) => None,
         None if !eq_ignore_case(stem, base) => None,
-        None if is_raw_path(name) => Some(Role::Raw),
+        None if is_sidecar_owning_raw(name) => Some(Role::Raw),
         None if is_supported_with(name, false, true) => Some(Role::Image),
         None => None,
     }

@@ -25,7 +25,7 @@ use pr_core::file_actions::undo::{EnglishUndoTexts, FileActionGate, MoveOverride
 use pr_core::model::{FileOperationType, RawPairMode};
 use pr_core::settings::app_settings::AppSettings;
 use pr_core::settings::shortcuts::ReviewAction;
-use pr_test_support::{FakeClock, FakeFileSystem, FakeRecycleBin, TempRoot};
+use pr_test_support::{FakeClock, FakeFileSystem, FakeRecycleBin, FsOp, TempRoot};
 
 struct RenamePreload {
     inner: RecordingPreload,
@@ -139,6 +139,11 @@ struct RenameEnv {
 
 impl RenameEnv {
     fn new() -> Self {
+        Self::with_sidecar_switch(false)
+    }
+
+    /// Rust-only (R4c): the service carries the `.xmp`/`.acr` sidecars while `carrying`.
+    fn with_sidecar_switch(carrying: bool) -> Self {
         let root = TempRoot::new("file-action-rename");
         let app = AppPaths::new(&root.join("appdata"), None, false);
         let fake_clock = Arc::new(FakeClock::new());
@@ -171,7 +176,8 @@ impl RenameEnv {
         let bin: Arc<dyn RecycleBin> = Arc::new(FakeRecycleBin::new(fs.clone()));
         let service = Arc::new(
             FileActionService::new(journal.clone(), fs_dyn.clone(), fake_clock.clone(), bin.clone())
-                .with_move_override(move_override("IO")),
+                .with_move_override(move_override("IO"))
+                .with_carry_sidecars(Arc::new(move || carrying)),
         );
         let undo = Arc::new(Mutex::new(
             UndoService::new(journal, fs_dyn.clone(), bin, Arc::new(EnglishUndoTexts))
@@ -940,4 +946,107 @@ fn rename_undo_without_its_journal_line_latches_the_warning_after_a_folder_switc
         "{step:?}"
     );
     assert_eq!(env.sink.journal_notices, 1);
+}
+
+// Rust-only (R4c): a rename carries the sidecars and says which it left
+
+const LEFT_XMP: &str = "Sidecar left in place (shared with another photo or ambiguous): a.xmp.";
+
+#[test]
+fn rename_with_sidecars_takes_them_along_and_undo_brings_them_back() {
+    let mut env = RenameEnv::with_sidecar_switch(true);
+    let paths = env.load(&["a.cr2", "b.jpg"], 0);
+    let xmp = env.make("a.xmp");
+
+    assert_eq!(env.rename_done(&paths[0], "x").0, FileRenameStatus::Renamed);
+
+    assert!(env.exists(&env.path("x.cr2")) && env.exists(&env.path("x.xmp")));
+    assert!(!env.exists(&xmp));
+    assert_eq!(env.sink.status, ["Renamed a.cr2 to x.cr2. Press Ctrl+Z to undo."]);
+    assert_eq!(env.catalog.paths().to_vec(), [env.path("x.cr2"), paths[1].clone()]);
+
+    let folder = env.root.path().to_string_lossy().into_owned();
+    assert!(matches!(
+        env.undo(&folder),
+        FileActionStep::Done(FileActionDone::Undone(Some(_)))
+    ));
+    assert!(env.exists(&paths[0]) && env.exists(&xmp));
+    assert!(!env.exists(&env.path("x.xmp")));
+    assert_eq!(env.catalog.paths().to_vec(), paths);
+}
+
+#[test]
+fn rename_that_leaves_a_shared_sidecar_says_so_also_after_a_folder_change() {
+    for switched_folder in [false, true] {
+        let mut env = RenameEnv::with_sidecar_switch(true);
+        let paths = env.load(&["a.cr2", "b.jpg"], 0);
+        env.make("a.nef");
+        env.make("a.xmp");
+
+        assert_eq!(env.rename(&paths[0], "x"), FileActionStep::Pending);
+        if switched_folder {
+            env.clock.next_folder();
+        }
+        env.deliver_worker();
+
+        let shown = if switched_folder {
+            &env.sink.late
+        } else {
+            &env.sink.status
+        };
+        assert_eq!(
+            shown,
+            &[format!("Renamed a.cr2 to x.cr2. Press Ctrl+Z to undo. {LEFT_XMP}")]
+        );
+        assert!(env.sink.failures.is_empty(), "a note is information");
+        assert!(env.exists(&env.path("a.xmp")));
+    }
+}
+
+#[test]
+fn rename_refused_for_a_different_sidecar_is_a_failure_and_renames_nothing() {
+    let mut env = RenameEnv::with_sidecar_switch(true);
+    let paths = env.load(&["a.cr2"], 0);
+    env.make("a.xmp");
+    env.fs
+        .add_file_at(env.path("x.xmp"), b"someone else's", env.fake_clock.utc_now());
+
+    assert_eq!(env.rename_done(&paths[0], "x").0, FileRenameStatus::Failed);
+
+    assert_eq!(env.sink.failures.len(), 1);
+    assert!(
+        env.sink.failures[0].contains("Nothing was renamed"),
+        "{:?}",
+        env.sink.failures
+    );
+    assert!(env.exists(&paths[0]) && env.exists(&env.path("a.xmp")));
+    assert_eq!(env.catalog.paths().to_vec(), paths);
+}
+
+/// The `.xmp` refuses to move and the photo refuses to come back.
+#[test]
+fn rename_left_half_way_is_reported_even_after_a_folder_change() {
+    for switched_folder in [false, true] {
+        let mut env = RenameEnv::with_sidecar_switch(true);
+        let paths = env.load(&["a.cr2", "b.jpg"], 0);
+        let xmp = env.make("a.xmp");
+        env.fs.fail(FsOp::Move, &xmp, std::io::ErrorKind::PermissionDenied);
+        env.fs
+            .fail(FsOp::Move, env.path("x.cr2"), std::io::ErrorKind::PermissionDenied);
+
+        assert_eq!(env.rename(&paths[0], "x"), FileActionStep::Pending);
+        if switched_folder {
+            env.clock.next_folder();
+        }
+        env.deliver_worker();
+
+        assert!(env.exists(&env.path("x.cr2")) && env.exists(&xmp));
+        assert_eq!(env.sink.failures.len(), 1, "{:?}", env.sink.failures);
+        assert!(
+            env.sink.failures[0].contains("Already under the new name: x.cr2."),
+            "{:?}",
+            env.sink.failures
+        );
+        assert_eq!(env.sink.late.len(), usize::from(switched_folder));
+    }
 }

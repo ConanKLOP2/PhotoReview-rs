@@ -1135,6 +1135,8 @@ fn state_at(inputs: &Value, index: i64) -> RouteState {
         has_compare_pair: golden::bool_of(state, "has_compare_pair"),
         is_compare_visible: golden::bool_of(state, "is_compare_visible"),
         has_capture_pair: golden::bool_of(state, "has_capture_pair"),
+        // Rust-only, off like C#.
+        rating_enabled: false,
     }
 }
 

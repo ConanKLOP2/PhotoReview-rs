@@ -117,6 +117,7 @@ fn check_with(
         destination,
         verdict,
         group_members: members,
+        sidecars_held: false,
     }
 }
 

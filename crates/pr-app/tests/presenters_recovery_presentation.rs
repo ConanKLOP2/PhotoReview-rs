@@ -81,6 +81,7 @@ fn result(entry: JournalEntry, verdict: RecoveryVerdict) -> RecoveryCheckResult 
         destination: None,
         verdict,
         group_members: None,
+        sidecars_held: false,
     }
 }
 

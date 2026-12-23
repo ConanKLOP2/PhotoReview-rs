@@ -680,7 +680,39 @@ fn localized_texts_sidecar_sentences_are_vietnamese_under_a_vietnamese_catalog()
         companion_texts::vietnamese(CompanionText::StillInSource(names))
     );
     assert_eq!(
+        l.file_action_sidecar_differs_on_rename(names),
+        companion_texts::vietnamese(CompanionText::RenameDiffers(names))
+    );
+    assert_eq!(
+        l.file_action_sidecar_unreadable_on_rename(names),
+        companion_texts::vietnamese(CompanionText::RenameUnreadable(names))
+    );
+    assert_eq!(
+        l.file_action_left_renamed(names),
+        companion_texts::vietnamese(CompanionText::AlreadyRenamed(names))
+    );
+    assert_eq!(
+        l.file_action_left_not_renamed(names),
+        companion_texts::vietnamese(CompanionText::NotRenamed(names))
+    );
+    assert_eq!(
         l.undo_sidecars_not_returned(names),
         companion_texts::vietnamese(CompanionText::NotReturned(names))
+    );
+    assert_eq!(
+        l.recovery_sidecars_not_recycled(names),
+        companion_texts::vietnamese(CompanionText::NotRecycled(names))
+    );
+    assert_eq!(
+        l.recovery_sidecars_unconfirmed(names),
+        companion_texts::vietnamese(CompanionText::RecycleUnconfirmed(names))
+    );
+    assert_eq!(
+        l.recovery_sidecars_not_returned(names),
+        companion_texts::vietnamese(CompanionText::NotReturned(names))
+    );
+    assert_eq!(
+        l.recovery_sidecars_without_photo(names),
+        companion_texts::vietnamese(CompanionText::PhotoNotRecycled(names))
     );
 }
