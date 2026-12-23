@@ -10,6 +10,7 @@ impl MainViewModel {
     pub fn rename_current(&mut self, new_name: &str) -> ChangeSet {
         self.submit_queued(QueuedKind::Rename {
             new_name: new_name.to_owned(),
+            typed_for: None,
         })
     }
     /// Re-key session, skipped paths, cache and presenter after disk rename.

@@ -109,7 +109,12 @@ impl std::error::Error for ExternalEditorBug {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum QueuedKind {
     /// W9-R6: same gate/Explorer-order wait as the other file commands.
-    Rename { new_name: String },
+    /// `typed_for` is the photo the name prompt was opened for: the rename is refused for any other (Rust-only).
+    /// `None` (`rename_current`): the live selection, as C#.
+    Rename {
+        new_name: String,
+        typed_for: Option<String>,
+    },
     /// `FileActionController::run_action(index, compare_selected, current)`.
     RunAction { index: i32 },
     /// `FileActionController::recycle(compare_selected, current)`.
@@ -298,8 +303,8 @@ impl MainViewModel {
         if record.epoch != self.folder_load_epoch {
             self.queued_file_commands.remove(&ticket);
             turn.finish();
-            // Rust-only (R5a): the keys behind it belong to the folder that was left.
-            return self.drop_held_keys();
+            // Rust-only (R5a): the keys held since before the current load belong to the folder that was left.
+            return self.drop_keys_of_left_folder();
         }
         self.run_queued_command(ticket, turn)
     }
@@ -309,23 +314,25 @@ impl MainViewModel {
     /// the catalog and the sink recorder, then `handle_step`.
     ///
     /// Rust-only (C7): a command pressed in the survey acts on its cell instead ([`queued_source`](Self::queued_source));
-    /// when that cell is gone it is refused and the keys held behind it are dropped.
+    /// when that cell is gone it is refused and the keys held behind it are dropped. A rename typed in the name prompt is
+    /// refused the same way when its turn finds another photo than the one the name was typed for.
     ///
     /// Rust-only (R5a): while a rating of that photo (or of a file with its base name) is being written, the command keeps
     /// its turn and waits (`AfterWrites::FileTurn`); once it runs, later writes of that base name wait for it. It waits
     /// the same way for a running collection toggle (L8), which would else write the path the photo had.
     pub(super) fn run_queued_command(&mut self, ticket: u64, turn: GateTurn) -> ChangeSet {
         let (source, compare_selected) = match self.queued_source(ticket) {
-            QueuedSource::Gone => {
-                self.queued_file_commands.remove(&ticket);
-                turn.finish();
-                // The keys behind it were meant to follow it: here they would change another photo.
-                self.deferred.clear();
-                return self.show_action_not_run();
-            }
+            QueuedSource::Gone => return self.refuse_queued_command(ticket, turn),
             QueuedSource::Cell(path) => (Some(path.clone()), Some(path)),
             QueuedSource::Live(source) => (source, self.presenter.multi_selected_path().map(str::to_owned)),
         };
+        let renames_another = self.queued_file_commands.get(&ticket).is_some_and(|record| {
+            matches!(&record.kind, QueuedKind::Rename { typed_for: Some(typed), .. }
+                if !source.as_deref().is_some_and(|source| eq_ignore_case(source, typed)))
+        });
+        if renames_another {
+            return self.refuse_queued_command(ticket, turn);
+        }
         if let Some(source) = source.as_ref()
             && (self.collections.toggle_running()
                 || self
@@ -354,7 +361,7 @@ impl MainViewModel {
         self.sink
             .prepare_rename_keep(!self.presenter.is_compare_visible() && !self.presenter.is_present_in_flight());
         let step = match record.kind {
-            QueuedKind::Rename { new_name } => {
+            QueuedKind::Rename { new_name, .. } => {
                 let current = self.catalog.current().map(|entry| entry.path().to_owned());
                 let mut cx = FileActionCx {
                     catalog: &mut self.catalog,
@@ -400,6 +407,15 @@ impl MainViewModel {
             result.merge(self.drop_held_keys());
         }
         result
+    }
+
+    /// The command must not run: its turn ends and the keys behind it are dropped.
+    fn refuse_queued_command(&mut self, ticket: u64, turn: GateTurn) -> ChangeSet {
+        self.queued_file_commands.remove(&ticket);
+        turn.finish();
+        // The keys behind it were meant to follow it: here they would change another photo.
+        self.deferred.clear();
+        self.show_action_not_run()
     }
 
     /// Delivers an executor / undo result: `file_action_controller.handle_event(cx, event)` then `handle_step`.
