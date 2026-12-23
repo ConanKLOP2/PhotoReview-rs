@@ -313,13 +313,25 @@ impl DuplicateCleanupController {
     }
 
     fn status(&self, cx: &mut DuplicateCleanupCx<'_>, key: &str, args: &[LocArg]) {
-        let text = self.with_scope_notice(self.deps.texts.format(key, args));
+        let text = self.deps.texts.format(key, args);
         cx.sink.set_status_text(&text);
     }
 
     /// Rust-only: `status` for a failure.
     fn failure_status(&self, cx: &mut DuplicateCleanupCx<'_>, key: &str, args: &[LocArg]) {
-        let text = self.with_scope_notice(self.deps.texts.format(key, args));
+        let text = self.deps.texts.format(key, args);
+        cx.sink.set_failure_status(&text);
+    }
+
+    /// Rust-only (L6): `status` of a check that finished, so it may say which photos it covered.
+    fn checked_status(&self, cx: &mut DuplicateCleanupCx<'_>, key: &str) {
+        let text = self.with_scope_notice(self.deps.texts.format(key, &[]));
+        cx.sink.set_status_text(&text);
+    }
+
+    /// Rust-only (L6): `checked_status` for a failure.
+    fn checked_failure_status(&self, cx: &mut DuplicateCleanupCx<'_>, key: &str) {
+        let text = self.with_scope_notice(self.deps.texts.format(key, &[]));
         cx.sink.set_failure_status(&text);
     }
 
@@ -714,7 +726,7 @@ impl DuplicateCleanupController {
             return DuplicateCleanupStep::Done;
         }
         if groups.is_empty() {
-            self.status(cx, keys::STATUS_NO_DUPLICATES_FOUND, &[]);
+            self.checked_status(cx, keys::STATUS_NO_DUPLICATES_FOUND);
             return DuplicateCleanupStep::Done;
         }
         let Some(executor) = self.deps.file_actions.clone() else {
@@ -727,7 +739,7 @@ impl DuplicateCleanupController {
             .flat_map(|group| group.remove.iter())
             .find(|path| executor.lacks_recycle_bin(path))
         {
-            self.failure_status(cx, keys::STATUS_BATCH_CANCELED, &[]);
+            self.checked_failure_status(cx, keys::STATUS_BATCH_CANCELED);
             if let Some(dialog) = &self.deps.dialog_service {
                 dialog.show_error(
                     &self.deps.texts.get(keys::DIALOG_BATCH_ERRORS_TITLE),
@@ -757,7 +769,7 @@ impl DuplicateCleanupController {
                 .collect();
             let confirmed = dialog.show_batch_review(&items);
             if !confirmed {
-                self.status(cx, keys::STATUS_BATCH_CANCELED, &[]);
+                self.checked_status(cx, keys::STATUS_BATCH_CANCELED);
                 return DuplicateCleanupStep::Done;
             }
             if !self.deps.clock.is_folder_current(dialog_folder_generation) {
@@ -769,7 +781,7 @@ impl DuplicateCleanupController {
             }
             remove.retain(|path| cx.catalog.index_of(path) >= 0);
             if remove.is_empty() {
-                self.status(cx, keys::STATUS_BATCH_CANCELED, &[]);
+                self.checked_status(cx, keys::STATUS_BATCH_CANCELED);
                 return DuplicateCleanupStep::Done;
             }
         }
@@ -797,7 +809,7 @@ impl DuplicateCleanupController {
             })
             .collect();
         if remove.is_empty() {
-            self.failure_status(cx, keys::STATUS_BATCH_CANCELED, &[]);
+            self.checked_failure_status(cx, keys::STATUS_BATCH_CANCELED);
             if let Some(dialog) = &self.deps.dialog_service {
                 dialog.show_error(
                     &self.deps.texts.get(keys::DIALOG_BATCH_ERRORS_TITLE),

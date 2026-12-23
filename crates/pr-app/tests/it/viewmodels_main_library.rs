@@ -525,3 +525,35 @@ fn duplicate_cleanup_under_a_filter_checks_the_shown_photos_only_and_says_so() {
     let status = rig.env.vm.status_text();
     assert!(status.ends_with(&notice), "{status}");
 }
+
+#[test]
+fn a_filter_that_hides_the_photo_changes_the_target_of_the_menu() {
+    let mut rig = Rig::new();
+    rig.env.vm.next(); // 2.jpg, one star
+    rig.env.settle();
+    let at_open = rig.env.vm.menu_file_target();
+    assert!(at_open.is_some());
+
+    rig.apply_stars(5);
+    rig.env.settle();
+
+    assert_ne!(rig.env.vm.menu_file_target(), at_open);
+}
+
+#[test]
+fn duplicate_cleanup_under_a_filter_does_not_claim_a_check_that_has_not_finished() {
+    let mut rig = Rig::with(&[("a.jpg", 5), ("a (1).jpg", 5), ("a (2).jpg", 0)]);
+    rig.apply_stars(5);
+    rig.env.settle();
+    let notice = feature_texts::english(FeatureText::CleanupShownOnly { shown: 2, total: 3 });
+
+    rig.env.vm.remove_duplicates(true);
+    let running = rig.env.vm.status_text();
+    assert!(!running.contains(&notice), "{running}");
+
+    assert!(rig.env.vm.cancel_duplicate_check());
+    rig.env.settle();
+    let canceled = rig.env.vm.status_text();
+    assert!(!canceled.contains(&notice), "{canceled}");
+    assert!(rig.exists("a (1).jpg"));
+}

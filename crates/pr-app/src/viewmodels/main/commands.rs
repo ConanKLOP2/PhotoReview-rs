@@ -737,6 +737,21 @@ impl MainViewModel {
             .map(str::to_owned)
     }
 
+    /// Rust-only (L6): what a file command of the right-click menu acts on now: the photo of Recycle and Rename, and the
+    /// one of copy and the external editor. The menu compares it at open and at choice, as a filter or a folder change
+    /// can swap the photo while it is modal. `None`: nothing, or keys wait to move on.
+    pub fn menu_file_target(&self) -> Option<(String, Option<String>)> {
+        if !self.deferred.is_empty() {
+            return None;
+        }
+        self.action_source().map(|source| (source, self.current_file_path()))
+    }
+
+    /// Rust-only (L6): a command of the right-click menu was dropped, its photo being no longer certain.
+    pub fn report_menu_action_not_run(&mut self) -> ChangeSet {
+        self.show_action_not_run()
+    }
+
     /// C# `CopyFileName()` (line 771): file name with extension to the clipboard; the event status becomes `status.copiedFileName`
     /// on success or `status.clipboardCopyFailed` on failure. No path -> nothing.
     pub fn copy_file_name(&mut self) -> ChangeSet {

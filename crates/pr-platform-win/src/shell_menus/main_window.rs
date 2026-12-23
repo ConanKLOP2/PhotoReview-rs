@@ -13,7 +13,7 @@ use pr_core::abstractions::Log;
 use pr_core::metadata::{XmpChange, XmpMetadata};
 use pr_core::settings::app_settings::AppSettings;
 
-use super::controller::{ActionResult, ContextMenuActions, ContextMenuController};
+use super::controller::{ActionResult, ContextMenuActions, ContextMenuController, MenuFileTarget};
 use super::message_handler::ContextMenuMessageHandler;
 use super::popup_host::NativePopupMenuHost;
 use crate::host::contracts::ShellWindowApi;
@@ -140,6 +140,12 @@ impl ContextMenuActions for MainWindowMenuActions {
     }
     fn has_image(&self) -> bool {
         self.read(MainViewModel::has_images)
+    }
+    fn file_target(&self) -> Option<MenuFileTarget> {
+        self.read(MainViewModel::menu_file_target)
+    }
+    fn report_file_command_not_run(&self) {
+        self.services.with_view_model(&mut |vm| vm.report_menu_action_not_run());
     }
     fn can_copy_path(&self) -> bool {
         self.read(MainViewModel::can_copy_current_file_path)
