@@ -134,6 +134,15 @@ The keys and the queue are in `pr-app`; the writer is not connected to the windo
 - Clearing a view, or a removal that leaves no visible photo, discards the file commands and keys that still wait; the action that already runs goes on. Alternative rejected: running them on the photo then shown.
 - The window has no control that applies a view yet (plan PR L6).
 
+### Synced zoom and pan in Compare (plan PR C3)
+
+- Both cells share one zoom relative to each cell's own Fit and one normalised centre. At Fit the rectangles are the C# ones.
+- Wheel (when the wheel mode zooms, or with Ctrl), touchpad pan, drag and every zoom command (keys, menu levels, Fit) change that shared view only. The single view's zoom is not touched. Under C# the wheel does nothing in Compare and the zoom commands change the hidden view.
+- The wheel works through the cell under the cursor; commands and 100 % work through the selected cell. A wheel that would navigate stays ignored in Compare.
+- A left click selects the cell, as before. There is no click-to-zoom or double-click Fit on a cell. A drag pans only when the photo is larger than its cell.
+- Another pair starts at Fit unless keep-zoom is on; the same pair keeps its view.
+- Cells are drawn from their previews until plan PR C4, so a zoom past the preview size looks soft. The info overlay and the "set current zoom as click level" menu item still read the single view.
+
 ### Rust-only JSON stores
 
 `collections.json` and `edits.json` can be open in several processes, one per folder. Every change takes a lock file (opened with `OpenOptionsExt::share_mode(0)`, retried for a bounded time on a sharing violation; closing the handle or ending the process releases it), reloads the file, applies that one change and writes it with `FileSystem::write_all_text_atomic(.., durable = true)`. A damaged file or a file of a newer version is read-only and never overwritten. Unknown fields are kept. Alternative rejected: `std::fs::File::lock`, stable only from Rust 1.89, above the declared `rust-version` 1.86.

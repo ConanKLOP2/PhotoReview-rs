@@ -191,6 +191,7 @@ pub(super) struct PresentSettings {
     pub(super) loading_mode: LoadingMode,
     pub(super) compare_size_enabled: bool,
     pub(super) compare_hash_enabled: bool,
+    pub(super) keep_zoom: bool,
 }
 
 /// C# `initialEntry.Length` / `LastWriteUtc` after the catalog refresh (the entry object itself is not kept).

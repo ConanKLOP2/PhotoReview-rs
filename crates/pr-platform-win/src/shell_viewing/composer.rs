@@ -14,6 +14,7 @@ use pr_app::services::render::{DrawContext, RenderError};
 use pr_app::viewing::image_layer::try_draw;
 use pr_app::viewing::scaling_policy::{self, SETTLE_MS};
 use pr_app::viewport::render_geometry::{ImageInterpolation, image_interpolation_from_scaling_quality};
+use pr_app::viewport::sync_view::SyncView;
 use pr_core::model::enums::ScalingQuality;
 use pr_imaging::pixels::PixelBuffer;
 
@@ -126,6 +127,8 @@ struct Inner {
     settle_armed: Cell<bool>,
     /// Rust-only: the room below the compare panel, set by the window from the status panel before each compare frame.
     compare_bottom: Cell<f64>,
+    /// Rust-only: the shared zoom and pan of the compare cells, set by the window before each frame.
+    compare_view: Cell<SyncView>,
     settle_subscription: Cell<Option<FrameHandlerId>>,
     upload_subscription: Cell<Option<u64>>,
     current_changed: RefCell<Vec<(u64, CurrentChangedHandler)>>,
@@ -298,6 +301,7 @@ impl PresentationComposer {
             last_motion_ticks: Cell::new(i64::MIN / 2),
             settle_armed: Cell::new(false),
             compare_bottom: Cell::new(compare::layout::PANEL_BOTTOM_MARGIN),
+            compare_view: Cell::new(SyncView::fit()),
             settle_subscription: Cell::new(None),
             upload_subscription: Cell::new(None),
             current_changed: RefCell::new(Vec::new()),
@@ -517,13 +521,14 @@ impl PresentationComposer {
         state.set_settle_armed(degraded);
         let crossfade_drawn = state.crossfade.draw(&*state.cache, context, viewport)?;
         let compare_images = if input.compare_visible {
-            compare::draw_above(
+            compare::draw_synced(
                 &*state.cache,
                 context,
                 input.viewport,
                 &input.compare,
                 image_interpolation_from_scaling_quality(input.compare_quality),
                 state.compare_bottom.get(),
+                state.compare_view.get(),
             )?
         } else {
             0
@@ -540,6 +545,11 @@ impl PresentationComposer {
     /// Rust-only: the DIP left below the compare panel of the next frames (`compare::layout::reserve_below`).
     pub fn set_compare_bottom_margin(&self, bottom: f64) {
         self.inner.compare_bottom.set(bottom);
+    }
+
+    /// Rust-only: the shared zoom and pan the compare cells are drawn with.
+    pub fn set_compare_view(&self, view: SyncView) {
+        self.inner.compare_view.set(view);
     }
 
     /// Test seam: the value of [`Self::set_compare_bottom_margin`], to check that the window passes it on.
