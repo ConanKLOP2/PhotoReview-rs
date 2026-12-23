@@ -8,6 +8,7 @@ use pr_app::theme::{self, Theme, ThemeMetrics};
 use pr_app::viewing::image_layer::try_draw;
 use pr_app::viewmodels::compare::CompareViewModel;
 use pr_app::viewport::render_geometry::{ColorF, ImageInterpolation, color_from_rgb};
+use pr_app::viewport::sync_view::{SyncCell, SyncView};
 use pr_imaging::decode_types::DecodedImageView;
 use pr_imaging::pixels::PixelBuffer;
 
@@ -274,6 +275,19 @@ pub fn draw_above(
     interpolation: ImageInterpolation,
     bottom: f64,
 ) -> Result<i32, RenderError> {
+    draw_synced(cache, context, client, frame, interpolation, bottom, SyncView::fit())
+}
+
+/// [`draw_above`] with the zoom and pan both cells share (Rust-only); [`SyncView::fit`] draws exactly the Fit rectangles.
+pub fn draw_synced(
+    cache: &dyn GpuImageCache,
+    context: &mut dyn DrawContext,
+    client: SizeD,
+    frame: &CompareFrame<'_>,
+    interpolation: ImageInterpolation,
+    bottom: f64,
+    view: SyncView,
+) -> Result<i32, RenderError> {
     let panel = layout::panel_above(client, bottom);
     if !(panel.width > 0.0 && panel.height > 0.0) {
         return Ok(0);
@@ -294,6 +308,7 @@ pub fn draw_above(
         frame.left_selected,
         interpolation,
         bottom,
+        view,
     )?;
     let right = draw_cell(
         cache,
@@ -304,6 +319,7 @@ pub fn draw_above(
         frame.right_selected,
         interpolation,
         bottom,
+        view,
     )?;
     Ok(left + right)
 }
@@ -318,6 +334,7 @@ fn draw_cell(
     selected: bool,
     interpolation: ImageInterpolation,
     bottom: f64,
+    view: SyncView,
 ) -> Result<i32, RenderError> {
     let border = layout::border_above(client, side, bottom);
     if !(border.width > 0.0 && border.height > 0.0) {
@@ -337,8 +354,21 @@ fn draw_cell(
     let Some(pixels) = pixels.filter(|pixels| !pixels.is_disposed()) else {
         return Ok(0);
     };
-    let image = layout::image_above(client, side, pixels.width(), pixels.height(), bottom);
-    context.push_clip(layout::content_above(client, side, bottom));
+    let content = layout::content_above(client, side, bottom);
+    let image = view.image_rect(&SyncCell {
+        content,
+        bitmap: SizeD {
+            width: f64::from(pixels.width()),
+            height: f64::from(pixels.height()),
+        },
+        // Only the zoom limits and 100 % use these, not the drawn rectangle.
+        source: SizeD {
+            width: 0.0,
+            height: 0.0,
+        },
+        dpi_scale: 1.0,
+    });
+    context.push_clip(content);
     let drawn = try_draw(cache, context, pixels, image, interpolation, 1.0, 1);
     let popped = context.pop_clip();
     let drawn = drawn?;

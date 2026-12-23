@@ -2019,3 +2019,33 @@ fn input_zoom_back_to_fit_before_the_original_lands_does_not_swap_it_in() {
     assert!(!env.vm.presenter().zoom_detail().is_showing_original());
     assert_eq!(env.viewer.borrow().source_pixel_width(), 6720);
 }
+
+#[test]
+fn a_compare_zoom_moves_the_shared_view_and_never_the_single_view() {
+    use pr_app::input::primitives::RectD;
+    use pr_app::viewmodels::compare_view::{CompareGesture, CompareRequest};
+
+    let (mut env, _) = pair_env(false);
+    let cell = RectD {
+        x: 0.0,
+        y: 0.0,
+        width: 400.0,
+        height: 300.0,
+    };
+    let request = CompareRequest {
+        contents: [cell, cell],
+        dpi_scale: 1.0,
+        gesture: CompareGesture::ZoomIn,
+        acting: None,
+        anchor: None,
+    };
+    assert!(!env.vm.compare_gesture(&request), "nothing to zoom without Compare");
+    env.vm.toggle_compare();
+    env.settle();
+    let single = env.vm.viewer().borrow().clone();
+
+    assert!(env.vm.compare_gesture(&request));
+
+    assert!(env.vm.compare().view().zoom() > 1.0);
+    assert_eq!(*env.vm.viewer().borrow(), single);
+}

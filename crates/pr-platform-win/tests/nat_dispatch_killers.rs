@@ -380,10 +380,13 @@ fn the_wheel_port_handles_the_wheel_over_the_viewport_only() {
     let port = rig.input.wheel_port();
     assert!(port.handle_vertical_wheel(120, false, PointD { x: 500.0, y: 300.0 }));
     rig.host.is_compare_visible.set(true);
+    let zoom = rig.viewer.borrow().zoom();
     assert!(
-        !port.handle_vertical_wheel(120, false, PointD { x: 500.0, y: 300.0 }),
-        "compare visible"
+        port.handle_vertical_wheel(120, false, PointD { x: 500.0, y: 300.0 }),
+        "compare visible: the synced compare view takes it"
     );
+    assert_eq!(rig.host.compare_requests.borrow().len(), 1);
+    assert_eq!(rig.viewer.borrow().zoom(), zoom, "the single view keeps its zoom");
     rig.host.is_compare_visible.set(false);
     assert!(port.handle_horizontal_wheel(120, false, PointD { x: 500.0, y: 300.0 }));
     assert!(

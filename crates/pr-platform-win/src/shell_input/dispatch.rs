@@ -22,17 +22,21 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use pr_app::input::key_id::KeyId;
+use pr_app::input::mouse_gestures::resolve_keyboard_zoom_anchor;
 use pr_app::input::mouse_gestures::resolve_middle_click;
 use pr_app::input::operation_version::ViewportOperationVersion;
 use pr_app::input::pointer::PointerInputController;
-use pr_app::input::pointer::{PointerCommands, PointerContext, PointerContinuation, PointerStep, PointerViewer};
+use pr_app::input::pointer::{
+    CompareWheel, PointerCommands, PointerContext, PointerContinuation, PointerStep, PointerViewer,
+};
 use pr_app::input::primitives::{KeyModifiers, PointD, PointerButton, RectD};
 use pr_app::input::review_command::{ReviewCommand, ReviewCommandType};
 use pr_app::input::shortcut_router::{RouteState, ShortcutRouter};
 use pr_app::input::surface::ImageSurface;
 use pr_app::input::touchpad_gestures::WheelInput;
 use pr_app::misc::viewport_convergence::is_stable_viewport;
-use pr_app::misc::window_helpers;
+use pr_app::misc::window_helpers::{self, is_beyond_drag_threshold};
+use pr_app::viewmodels::compare_view::{CompareGesture, CompareRequest};
 use pr_app::viewmodels::main::ViewerHandle;
 use pr_app::viewmodels::viewer_state::{ViewerState, ViewerUpdate};
 use pr_app::viewport::fit::{
@@ -117,6 +121,11 @@ pub trait ShellInputHost {
     /// selects it (`left` = the left cell). The Win32 baseline never wired the press to it , so the status line "click to select" did nothing.
     /// Default: nothing (hosts without a compare view).
     fn select_compare_side(&self, _left: bool) {}
+    /// Rust-only (C3): a zoom or pan of the synced compare view; true when it changed (for `CanPan`, when a drag could move
+    /// it). Default: nothing.
+    fn compare_gesture(&self, _request: &CompareRequest) -> bool {
+        false
+    }
 }
 
 /// Everything `ShellInput::new` needs (the C# constructor arguments plus the services the Rust controllers take per call).
@@ -147,6 +156,16 @@ impl fmt::Debug for ShellInputDeps {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ShellInputDeps").finish_non_exhaustive()
     }
+}
+
+/// Rust-only (C3): a tracked press that pans the compare cells.
+#[derive(Debug, Clone, Copy)]
+struct CompareDrag {
+    side: usize,
+    start: PointD,
+    last: PointD,
+    /// The drag threshold was crossed.
+    moved: bool,
 }
 
 /// The mutable controllers; borrowed only for the duration of one pure call (never across the host or the OS).
@@ -182,6 +201,8 @@ struct InputCore {
     last_pointer_position: Cell<Option<PointD>>,
     /// A pure pointer call is running: a nested `WM_CAPTURECHANGED` (from our own `ReleaseCapture`) is remembered instead of re-entering.
     in_pointer_call: Cell<bool>,
+    /// Rust-only (C3): the drag that pans the compare cells.
+    compare_drag: Cell<Option<CompareDrag>>,
     capture_lost_while_busy: Cell<bool>,
     /// The `Deactivated` subscription, removed by `dispose`.
     deactivated_subscription: Cell<Option<EventHandlerId>>,
@@ -461,6 +482,7 @@ impl ShellInput {
             next_activity_id: Cell::new(1),
             last_pointer_position: Cell::new(None),
             in_pointer_call: Cell::new(false),
+            compare_drag: Cell::new(None),
             capture_lost_while_busy: Cell::new(false),
             deactivated_subscription: Cell::new(None),
             disposed: Cell::new(false),
@@ -560,6 +582,10 @@ impl ShellInput {
     /// C# `ApplyFitAsync()`: `apply_fit_start(.., cancel_pan = Pointer.cancel_pan)`; an `AwaitRender` continuation is posted at Render priority and
     /// resumed with `apply_fit_resume`.
     pub fn apply_fit(&self) {
+        if self.core.deps.host.is_compare_visible() {
+            self.core.compare_apply(CompareGesture::Fit, None, None);
+            return;
+        }
         self.core.apply_fit_impl();
     }
 
@@ -573,6 +599,10 @@ impl ShellInput {
     /// C# `Input.Pointer.SetClickZoomLevelAsync(percent)` (used by the Zoom menu, 14c and 14f): `set_click_zoom_level` plus its continuation.
     pub fn set_click_zoom_level(&self, percent: i32) {
         let core = &self.core;
+        if core.deps.host.is_compare_visible() {
+            core.compare_apply(CompareGesture::Level(percent), None, None);
+            return;
+        }
         let step = core.run_pointer(|pointer, ctx| pointer.set_click_zoom_level(ctx, percent));
         core.post_pointer_step(step);
     }
@@ -878,6 +908,12 @@ impl InputCore {
 
     /// C# `ExecuteAsync(command)`: the viewport commands on the controllers, everything else on the host (after every borrow was released).
     fn execute_command(&self, command: ReviewCommand) -> Result<(), Box<dyn Error>> {
+        if self.deps.host.is_compare_visible()
+            && let Some(gesture) = self.compare_command_gesture(command.kind)
+        {
+            self.compare_apply(gesture, None, Some(self.compare_keyboard_anchor()));
+            return Ok(());
+        }
         match command.kind {
             ReviewCommandType::ZoomActualSize => {
                 let step = self.run_pointer(|pointer, ctx| pointer.zoom_actual_size(ctx));
@@ -911,6 +947,149 @@ impl InputCore {
             _ => return self.deps.host.execute(command),
         }
         Ok(())
+    }
+
+    // ---- synced compare view (Rust-only, C3) ----
+
+    /// The compare gesture of a zoom command; `None` for every other command.
+    fn compare_command_gesture(&self, kind: ReviewCommandType) -> Option<CompareGesture> {
+        let settings = (self.deps.settings)();
+        Some(match kind {
+            ReviewCommandType::ToggleFit => CompareGesture::Fit,
+            ReviewCommandType::ZoomIn => CompareGesture::ZoomIn,
+            ReviewCommandType::ZoomOut => CompareGesture::ZoomOut,
+            ReviewCommandType::ZoomActualSize => CompareGesture::ActualSize,
+            ReviewCommandType::ClickZoom => CompareGesture::ClickZoom {
+                percent: settings.click_zoom_percent,
+                toggles_fit: settings.click_zoom_key_toggles_fit,
+            },
+            ReviewCommandType::FitWidth | ReviewCommandType::FitWidth2 => CompareGesture::FitWidth(
+                window_helpers::fit_width_anchor_for(&settings, kind == ReviewCommandType::FitWidth2),
+            ),
+            ReviewCommandType::FitHeight => CompareGesture::FitHeight,
+            _ => return None,
+        })
+    }
+
+    /// The keyboard zoom anchor; the view model uses it only when it lies in the selected cell.
+    fn compare_keyboard_anchor(&self) -> PointD {
+        let settings = (self.deps.settings)();
+        let client = self.deps.window.client_size_dip();
+        resolve_keyboard_zoom_anchor(
+            settings.keyboard_zoom_anchor_or_default(),
+            self.last_pointer_position.get(),
+            client.width,
+            client.height,
+        )
+    }
+
+    fn compare_request(
+        &self,
+        gesture: CompareGesture,
+        acting: Option<usize>,
+        anchor: Option<PointD>,
+    ) -> CompareRequest {
+        let client = self.deps.window.client_size_dip();
+        let bottom = self.deps.host.compare_bottom_margin();
+        CompareRequest {
+            contents: [CompareSide::Left, CompareSide::Right]
+                .map(|side| compare_layout::content_above(client, side, bottom)),
+            dpi_scale: self.deps.window.dpi_scale(),
+            gesture,
+            acting,
+            anchor,
+        }
+    }
+
+    /// Applies a gesture and repaints when the view changed.
+    fn compare_apply(&self, gesture: CompareGesture, acting: Option<usize>, anchor: Option<PointD>) {
+        let request = self.compare_request(gesture, acting, anchor);
+        if self.deps.host.compare_gesture(&request) {
+            self.deps.window.invalidate();
+        }
+    }
+
+    /// A left press on a compare cell: it is selected as before, and when its photo is larger than the cell the press also
+    /// starts a drag. Returns whether the press was taken.
+    fn compare_press(&self, point: PointD) -> bool {
+        let bottom = self.deps.host.compare_bottom_margin();
+        let Some(side) = compare_layout::hit_test_above(self.deps.window.client_size_dip(), point, bottom) else {
+            return false;
+        };
+        self.deps.host.select_compare_side(side == CompareSide::Left);
+        let side = side as usize;
+        let request = self.compare_request(CompareGesture::CanPan, Some(side), None);
+        if !self.deps.host.compare_gesture(&request) {
+            return false;
+        }
+        self.compare_drag.set(Some(CompareDrag {
+            side,
+            start: point,
+            last: point,
+            moved: false,
+        }));
+        self.with_pointer_surface(|_, surface| {
+            surface.set_pan_cursor(true);
+            surface.capture_mouse();
+        });
+        true
+    }
+
+    fn compare_drag_move(&self, mut drag: CompareDrag, point: PointD, left_button_pressed: bool) {
+        if !left_button_pressed || !self.deps.host.is_compare_visible() {
+            self.end_compare_drag();
+            return;
+        }
+        if !drag.moved {
+            let (horizontal, vertical) = self.deps.surface.borrow().drag_threshold();
+            if !is_beyond_drag_threshold(point.x - drag.start.x, point.y - drag.start.y, horizontal, vertical) {
+                return;
+            }
+            drag.moved = true;
+        }
+        let delta = PointD {
+            x: point.x - drag.last.x,
+            y: point.y - drag.last.y,
+        };
+        drag.last = point;
+        self.compare_drag.set(Some(drag));
+        self.compare_apply(CompareGesture::Pan(delta), Some(drag.side), None);
+    }
+
+    fn end_compare_drag(&self) {
+        // Taken first: releasing the capture sends the capture-lost message at once.
+        if self.compare_drag.take().is_some() {
+            self.with_pointer_surface(|_, surface| {
+                surface.release_mouse_capture();
+                surface.set_pan_cursor(false);
+            });
+        }
+    }
+
+    fn compare_wheel(&self, input: WheelInput, client_dip: PointD) -> bool {
+        let settings = (self.deps.settings)();
+        // The cell under the cursor takes the gesture (outside both cells: the selected one).
+        let bottom = self.deps.host.compare_bottom_margin();
+        let side = compare_layout::hit_test_above(self.deps.window.client_size_dip(), client_dip, bottom)
+            .map(|side| side as usize);
+        // A request that changes nothing: can that cell pan, so that a touchpad swipe moves the photos?
+        let zoomed = self
+            .deps
+            .host
+            .compare_gesture(&self.compare_request(CompareGesture::CanPan, side, None));
+        let action = self
+            .state
+            .borrow_mut()
+            .pointer
+            .route_compare_wheel(input, &settings, zoomed);
+        let gesture = match action {
+            CompareWheel::Ignore => return false,
+            CompareWheel::ZoomIn => CompareGesture::ZoomIn,
+            CompareWheel::ZoomOut => CompareGesture::ZoomOut,
+            CompareWheel::Pan(delta) => CompareGesture::Pan(delta),
+        };
+        self.compare_apply(gesture, side, Some(client_dip));
+        true
     }
 
     /// C# `HandleKeyDown`: the decision order (see the contract), then the command OUTSIDE every borrow.
@@ -1010,16 +1189,9 @@ impl InputCore {
             return false;
         }
         if self.deps.host.is_compare_visible() {
-            // The press still does not reach the image (it is not consumed here, like before); a left press on a cell selects that cell for the file actions.
-            if button == PointerButton::Left {
-                let bottom = self.deps.host.compare_bottom_margin();
-                match compare_layout::hit_test_above(self.deps.window.client_size_dip(), point, bottom) {
-                    Some(CompareSide::Left) => self.deps.host.select_compare_side(true),
-                    Some(CompareSide::Right) => self.deps.host.select_compare_side(false),
-                    None => {}
-                }
-            }
-            return false;
+            // The press never reaches the single image; a left press on a cell selects that cell for the file actions, and
+            // starts a pan when the photo there is larger than the cell (only then is the press consumed).
+            return button == PointerButton::Left && self.compare_press(point);
         }
         match button {
             PointerButton::Left if self.is_over_image(point) => self
@@ -1058,6 +1230,10 @@ impl InputCore {
         if self.is_over_overlay(point) && !self.deps.window.has_pointer_capture() {
             return;
         }
+        if let Some(drag) = self.compare_drag.get() {
+            self.compare_drag_move(drag, point, left_button_pressed);
+            return;
+        }
         if self.deps.window.has_pointer_capture() || (self.is_over_image(point) && !self.deps.host.is_compare_visible())
         {
             let time = (self.deps.environment.message_time)();
@@ -1068,6 +1244,10 @@ impl InputCore {
 
     /// C# `HandleLeftButtonUp`.
     fn handle_left_button_up_impl(&self, pixel_x: i32, pixel_y: i32) {
+        if self.compare_drag.get().is_some() {
+            self.end_compare_drag();
+            return;
+        }
         let point = self.client_dip(pixel_x, pixel_y);
         if self.deps.window.has_pointer_capture()
             || (self.is_over_image(point) && !self.is_over_overlay(point) && !self.deps.host.is_compare_visible())
@@ -1085,18 +1265,24 @@ impl InputCore {
             self.capture_lost_while_busy.set(true);
             return;
         }
+        if self.compare_drag.take().is_some() {
+            self.with_pointer_surface(|_, surface| surface.set_pan_cursor(false));
+        }
         self.with_pointer_surface(|pointer, surface| pointer.on_lost_capture(surface));
     }
 
     /// C# `HandleVerticalWheel`.
     fn handle_vertical_wheel_impl(&self, delta: i32, ctrl: bool, client_dip: PointD) -> bool {
-        if self.is_over_overlay(client_dip) || self.deps.host.is_compare_visible() {
+        if self.is_over_overlay(client_dip) {
             return false;
         }
         let environment = &self.deps.environment;
         let message_time = (environment.message_time)();
         // The device hint is valid only while the message is dispatched: read it here, inside the call.
         let input = WheelInput::new(delta, false, ctrl, message_time).with_hint((environment.wheel_device)());
+        if self.deps.host.is_compare_visible() {
+            return self.compare_wheel(input, client_dip);
+        }
         let step = self.run_pointer(|pointer, ctx| pointer.on_wheel(ctx, input, client_dip));
         self.post_pointer_step(step);
         true
@@ -1104,8 +1290,7 @@ impl InputCore {
 
     /// C# `HandleHorizontalWheel`.
     fn handle_horizontal_wheel_impl(&self, delta: i32, ctrl: bool, client_dip: PointD) -> bool {
-        if !self.deps.window.is_loaded() || self.deps.host.is_compare_visible() || !self.is_inside_viewport(client_dip)
-        {
+        if !self.deps.window.is_loaded() || !self.is_inside_viewport(client_dip) {
             return false;
         }
         self.raise_pointer_activity();
@@ -1113,6 +1298,9 @@ impl InputCore {
         // WM_MOUSEHWHEEL has no message time in the WPF version: the tick count is the time stamp.
         let tick_count = (environment.tick_count)();
         let input = WheelInput::new(delta, true, ctrl, tick_count).with_hint((environment.wheel_device)());
+        if self.deps.host.is_compare_visible() {
+            return self.compare_wheel(input, client_dip);
+        }
         let step = self.run_pointer(|pointer, ctx| pointer.on_wheel(ctx, input, client_dip));
         self.post_pointer_step(step);
         true

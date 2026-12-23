@@ -797,6 +797,16 @@ impl MainViewModel {
         }
     }
 
+    /// Rust-only (C3): a zoom or pan of the Compare view. Changes only its shared view; the single view's zoom stays.
+    /// Returns what [`crate::viewmodels::compare_view::apply_gesture`] returns; false without Compare.
+    pub fn compare_gesture(&mut self, request: &crate::viewmodels::compare_view::CompareRequest) -> bool {
+        if !self.presenter.multi_view_visible() {
+            return false;
+        }
+        let step = self.viewer.borrow().zoom_step();
+        self.presenter.compare_mut().apply_request(request, step)
+    }
+
     /// Test seam: the C# tests hold the `ReviewCatalog` object and move its current index behind the presenter's back
     /// (`_catalog.SetCurrent`, `_catalog.Reset`). The view model owns the catalog here, so those tests use this accessor.
     /// Never called by production code.
