@@ -6,7 +6,8 @@ Cargo links every `crates/<crate>/tests/*.rs` file as its own executable. This s
 example from another branch) still runs as its own binary until the script is run again.
 
 A file stays a separate binary when it changes state that is global to the process (see ISOLATION), because
-the tests of one binary share one process. Detection is textual and cannot see a global that production code
+the tests of one binary share one process. Windows, COM, DPI and object counting are treated the
+same way, as are files that could not compile or would lose tests when moved (path_reasons). Detection is textual and cannot see a global that production code
 writes on a test's behalf: run the merged binary repeatedly and pass such files with --keep.
 
 Usage: python -I tools/dev/merge-tests.py <crate> [--keep a,b] [--dry-run] [--root DIR]
@@ -28,11 +29,41 @@ ISOLATION = [
      "ambient localizer / UI culture"),
     (r"\bAppLog::global\(\)\s*\.\s*set_|\bcaptured_log\(\)", "global AppLog"),
     (r"\berror_log::configure\b", "configured error-log path"),
-    (r"\b(?:set_active|apply_choice)\(|\bchanged_handler_count\b", "active theme"),
+    (r"\b(?:set_active|apply_choice)\(|(?<![.\w])changed_handler_count\b", "active theme"),
     (r"\bremember_page\(", "remembered settings page"),
     (r"\bCreateToolhelp32Snapshot\b|\bGetProcessHandleCount\b", "counts threads or handles of the process"),
+    (r"\bPhotoReviewPerf::log\(\)|\bPerfCsvListener::(?:try_start|start_for_test)", "process-wide perf listeners"),
+    (r"\bDiagOptions::reset_for_tests\b", "process-wide diagnostic options snapshot"),
+    (r"\bcurrent_exe\b|\bCARGO_BIN_EXE_", "spawns its own or a built executable"),
+    (r"\bHWND\b|\bCreateWindowExW\b|\bRegisterClass(?:Ex)?W\b|\b(?:Get|Peek|Dispatch|Send|Post)MessageW\b|MainWindow|ShellWindow"
+     r"|\bUiThread\b|\brun_modal\b|\bmessage_loop\b", "windows / message loop"),
+    (r"\b(?:Co|Ole)(?:Un)?[Ii]nitialize(?:Ex)?\b|\bApartmentGuard\b|\bensure_apartment\b|[Aa]partment", "COM apartment / OLE"),
+    (r"DpiAwareness|SetProcessDpi|SetThreadDpi|dpi_awareness|DpiContext|dpi_bootstrap", "DPI awareness"),
+    (r"\blive_count\b|\b\w*handle_count\b|\bGetGuiResources\b|\blive_(?:state|window|object)\w*count",
+     "counts process-wide objects"),
+    (r"Clipboard|\bSetCursorPos\b|\bSendInput\b|\bSetForegroundWindow\b|\bSetFocus\b|\bSetCapture\b|\bSetKeyboardState\b"
+     r"|\bSetWindowsHookEx\w*\b|\bShell_NotifyIcon\w*\b|\bSHFileOperation\w*\b|\bIFileOperation\b|\btimeBeginPeriod\b"
+     r"|\bSystemParametersInfo\w*\b|\bSetDllDirectory\w*\b|\bSetDefaultDllDirectories\b|\bLoadLibrary\w*\b|\bdll_search\b",
+     "process or desktop-wide Win32 state"),
+    (r"\bwin32::dialog_native\b|\bactivation_context\b", "native dialog windows / activation context"),
+    (r"\bWinHttpTransport\b", "real WinHTTP loopback with wall-clock deadlines"),
     (r"#!\[(?!cfg\(|allow\(|expect\()", "crate attribute"),
 ]
+
+# A file whose name says it drives real windows.
+NATIVE_STEM = re.compile(r"_(?:native|e2e)(?:_|$)")
+
+# Files that need their own process for a reason no pattern can see: {(crate, stem): reason}.
+KEEP = {
+    ("pr-core", "q4_perf_timestamp_first_call"): "asserts the first timestamp call of the process",
+    ("pr-core", "session_writer"): "measures wall-clock budgets; flaky beside thousands of parallel tests",
+    ("pr-platform-win", "host_ui_dispatcher"): "production code creates a message window and registers its class",
+    ("pr-platform-win", "w8_hostrerun_killers"): "production code creates a message window and registers its class",
+    ("pr-platform-win", "host_frame_clock"): "frame clock threads and message delivery",
+    ("pr-platform-win", "render_keep_alive"): "background thread and process-wide epoch",
+    ("pr-platform-win", "shell_startup_warmup"): "warms process-wide graphics state",
+    ("pr-platform-win", "thread_priority"): "process-wide worker thread and priorities",
+}
 
 
 def read(path):
@@ -78,6 +109,80 @@ def helper_dirs(tests):
 ATTRS = r"(?P<attrs>(?:[ \t]*#\[(?!path\b)[^\n]*\]\r?\n)*)"
 
 
+PATH_ATTR = re.compile(r'#\[path\s*=\s*"([^"]+\.rs)"\]')
+
+
+def module_sources(path, seen):
+    """Source of `path` and of every helper module it pulls in from a tests directory."""
+    text = read(path)
+    out = [text]
+    here = os.path.dirname(path)
+    refs = [os.path.join(here, ref) for ref in PATH_ATTR.findall(text)]
+    for name in re.findall(r"(?m)^[ \t]*(?:pub )?mod (\w+);", text):
+        refs += [os.path.join(here, name + ".rs"), os.path.join(here, name, "mod.rs")]
+    for ref in refs:
+        ref = os.path.normpath(ref)
+        if ref not in seen and os.path.isfile(ref) and "tests" in ref.split(os.sep) and os.path.dirname(ref) != here:
+            seen.add(ref)
+            out += module_sources(ref, seen)
+    return out
+
+
+def path_reasons(tests, stem, sources):
+    """Reasons that come from what a file includes by `#[path]`."""
+    out = []
+    for ref in PATH_ATTR.findall(sources[stem]):
+        if ref.startswith("../src/"):
+            code = re.sub(r"(?m)//.*$", "", read(os.path.normpath(os.path.join(tests, ref))))
+            if re.search(r"(?<![\w$])crate::", code):
+                out.append("includes a src module that names `crate::`")
+        elif (ref.startswith("../../") and os.path.isfile(os.path.join(tests, ref))
+              and "macro_export" in read(os.path.join(tests, ref))):
+            out.append("includes an exported macro that expands at the crate root")
+    # Including a file that has tests runs them a second time under this binary; keep both as they are.
+    for other, text in sources.items():
+        for a, b in ((stem, other), (other, stem)):
+            if f'#[path = "{b}.rs"]' in sources[a] and "#[test]" in sources[b]:
+                out.append(f"shares the tests of {b}.rs" if a == stem else f"its tests also run in {a}.rs")
+    return sorted(set(out))
+
+
+def names_module(code, name, sub):
+    """Whether `code` refers to `name::sub`, directly or in a (nested) use list `name::{..., sub::...}`."""
+    for m in re.finditer(r"\b" + name + r"::", code):
+        rest = code[m.end():]
+        if re.match(sub + r"\b", rest):
+            return True
+        if rest.startswith("{"):
+            depth = 0
+            for end, ch in enumerate(rest):
+                depth += (ch == "{") - (ch == "}")
+                if depth == 0:
+                    break
+            if re.search(r"\b" + sub + r"\b", rest[:end]):
+                return True
+    return False
+
+
+def used_helpers(helpers, merged_dir):
+    """The part of `helpers` that the merged files (and the helpers they use) refer to."""
+    texts = [read(os.path.join(merged_dir, f)) for f in os.listdir(merged_dir) if f.endswith(".rs") and f != "main.rs"]
+    used = {}
+    while texts:
+        code = re.sub(r"(?m)//.*$", "", texts.pop())
+        for name, files in helpers.items():
+            for sub in files:
+                if sub == "mod" or files == ["mod"]:
+                    hit = re.search(r"\bcrate::" + name + r"\b", code)
+                else:
+                    # Also `use crate::support;` followed by `support::main_env::...`.
+                    hit = re.search(r"\bcrate::" + name + r"\b", code) and names_module(code, name, sub)
+                if hit and sub not in used.get(name, []):
+                    used.setdefault(name, []).append(sub)
+                    texts.append(read(os.path.join(os.path.dirname(merged_dir), name, sub + ".rs")))
+    return {name: sorted(used[name]) for name in helpers if name in used}
+
+
 def rewrite(text, stem, helpers, shared_files):
     """Point a moved file at the shared modules of main.rs and fix its relative paths."""
     dirs = "|".join(map(re.escape, helpers)) or r"(?!)"
@@ -85,8 +190,10 @@ def rewrite(text, stem, helpers, shared_files):
 
     # #[path = "common/x.rs"] mod y;
     def path_mod(m):
-        alias = "" if m["name"] == m["file"] else " as " + m["name"]
-        return f'{m["attrs"]}use crate::{m["dir"]}::{m["file"]}{alias};'
+        # `dir/mod.rs` is the module `dir` itself.
+        target, last = (m["dir"], m["dir"]) if m["file"] == "mod" else (f'{m["dir"]}::{m["file"]}', m["file"])
+        alias = "" if m["name"] == last else " as " + m["name"]
+        return f'{m["attrs"]}use crate::{target}{alias};'
 
     text = re.sub(
         r'(?m)^#\[path\s*=\s*"(?P<dir>' + dirs + r')/(?P<file>\w+)\.rs"\]\r?\n' + ATTRS + r"mod (?P<name>\w+);",
@@ -117,19 +224,27 @@ def rewrite(text, stem, helpers, shared_files):
         rest = re.sub(r"(?m)//.*$", "", line.sub("", text))
         if not re.search(r"(?<![\w:])" + name + r"\b", rest):
             text = line.sub("", text)
+        for sub in helpers[name]:
+            line = re.compile(r"(?m)^use crate::" + name + "::" + sub + r";\r?\n")
+            rest = re.sub(r"(?m)//.*$", "", line.sub("", text))
+            if not re.search(r"(?<![\w])" + sub + r"\b", rest):
+                text = line.sub("", text)
 
     # The file moved one level down.
     text = re.sub(r'(#\[path\s*=\s*"|\binclude(?:_str|_bytes)?!\(\s*")(?!/|[A-Za-z]:)', r"\1../", text)
     return text
 
 
-def main_rs(helpers, shared_files, modules):
+def main_rs(helpers, shared_files, modules, lints=()):
     out = [
         "//! All integration tests of this crate that can share one process, linked as one binary.",
         "//! Generated by tools/dev/merge-tests.py; run it again instead of editing the module list by hand.",
         "//! A file that changes process-global state stays a binary of its own in `tests/`.",
         "",
     ]
+    if lints:
+        out += ["// Some modules compile their own copy of a `src` file, as they did when each was a binary.",
+                f"#![allow({', '.join(lints)})]", ""]
     for name, files in helpers.items():
         if files == ["mod"]:
             out += [f'#[path = "../{name}/mod.rs"]', f"mod {name};"]
@@ -170,11 +285,16 @@ def main(argv=None):
     no_harness = harness_off(crate_dir)
     separate, move = {}, []
     for stem in stems:
-        reasons = isolation_reasons(sources[stem])
+        closure = module_sources(os.path.join(tests, stem + ".rs"), set())
+        reasons = isolation_reasons("\n".join(closure)) + path_reasons(tests, stem, sources)
+        if NATIVE_STEM.search(stem):
+            reasons.append("native / end-to-end file name")
         if stem in no_harness:
             reasons.append("harness = false")
         if stem in keep:
             reasons.append("--keep")
+        if (a.crate, stem) in KEEP:
+            reasons.append(KEEP[a.crate, stem])
         if reasons:
             separate[stem] = reasons
         else:
@@ -188,9 +308,11 @@ def main(argv=None):
     old_shared = []
     if os.path.isdir(merged_dir):
         main_path = os.path.join(merged_dir, "main.rs")
-        head = read(main_path).split("\n\n")[1] if os.path.isfile(main_path) else ""
-        old_shared = re.findall(r"(?m)^mod (\w+);", re.sub(r"(?m)^#\[path[^\n]*\n[^\n]*\n", "", head))
-    shared_files = sorted(included | set(old_shared))
+        # The shared block is the one before the last (the module list).
+        blocks = read(main_path).strip().split("\n\n") if os.path.isfile(main_path) else []
+        old_shared = [m for b in blocks[:-1]
+                      for m in re.findall(r"(?m)^mod (\w+);", re.sub(r"(?m)^#\[path[^\n]*\n[^\n]*(?:\n|$)", "", b))]
+    shared_files = sorted((included & set(move)) | set(old_shared))
     rewritten = {s: rewrite(sources[s], s, helpers, shared_files) for s in move}
     os.makedirs(merged_dir, exist_ok=True)
     for stem in move:
@@ -213,7 +335,14 @@ def main(argv=None):
     modules = sorted(f[:-3] for f in os.listdir(merged_dir)
                      if f.endswith(".rs") and f != "main.rs" and f[:-3] not in shared_files)
     main_path = os.path.join(merged_dir, "main.rs")
-    write(main_path, main_rs(helpers, shared_files, modules))
+    src_refs = [(f, ref) for f in modules for ref in PATH_ATTR.findall(read(os.path.join(merged_dir, f + ".rs")))
+                if "/src/" in ref]
+    lints = []
+    if len(src_refs) != len({ref for _, ref in src_refs}):
+        lints.append("clippy::duplicate_mod")
+    if any(ref.endswith(f"/{f}.rs") for f, ref in src_refs):
+        lints.append("clippy::module_inception")
+    write(main_path, main_rs(used_helpers(helpers, merged_dir), shared_files, modules, lints))
     # Orders the module list the way `cargo fmt --check` wants it.
     subprocess.run(["rustfmt", "--edition", "2024", main_path], check=True)
     return 0
