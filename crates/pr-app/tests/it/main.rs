@@ -98,6 +98,7 @@ mod localization_options;
 mod localization_problems;
 mod menus_zoom_rules;
 mod metadata_index;
+mod metadata_r5b_mutants;
 mod misc_app_log;
 mod misc_build_info;
 mod misc_launch_args;
