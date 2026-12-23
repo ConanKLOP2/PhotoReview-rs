@@ -362,7 +362,7 @@ fn integer(fields: &Map<String, Value>, key: &str) -> Option<i64> {
     }
 }
 
-fn slider(fields: &Map<String, Value>, key: &str) -> Option<i32> {
+pub(super) fn slider(fields: &Map<String, Value>, key: &str) -> Option<i32> {
     let value = integer(fields, key)?;
     Some(i32::try_from(value).unwrap_or(if value < 0 { i32::MIN } else { i32::MAX }))
 }
