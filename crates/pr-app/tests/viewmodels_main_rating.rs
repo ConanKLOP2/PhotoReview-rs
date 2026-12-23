@@ -1262,7 +1262,152 @@ fn a_switch_made_before_the_load_is_back_wins_and_a_file_left_alone_is_reported(
     env.vm.toggle_rating();
     env.settle();
 
-    assert!(env.vm.rating_enabled(), "the loaded value no longer counts");
+    assert!(
+        !env.vm.rating_enabled(),
+        "a switch on that is not on disk does not stay"
+    );
     assert!(env.vm.status_text().starts_with("The rating switch was not saved ("));
     assert!(std::fs::read_to_string(&file).unwrap().contains("99"));
+}
+
+// ---- R5b review: a close, a settings file that cannot be trusted, a stale badge, the menu target ---------------------------
+
+#[test]
+fn a_failed_write_is_shown_when_the_switch_save_is_what_lets_the_close_go_on() {
+    let mut rig = Rig::new();
+    let store = settings_writer(&rig.env);
+    rig.env.vm.set_rating_store(store);
+    rig.env.settle();
+    rig.env.vm.set_rating_enabled(true);
+    rig.writer.fail.store(true, Ordering::SeqCst);
+    rig.rate(5);
+    rig.env.vm.toggle_rating();
+    assert!(rig.env.vm.defer_close_for_file_action());
+    let shown_at_close = Arc::new(Mutex::new(None));
+    let seen = Arc::clone(&shown_at_close);
+    let dialog = Arc::clone(&rig.env.dialog);
+    rig.env
+        .vm
+        .when_file_action_idle(Box::new(move || *lock(&seen) = Some(lock(&dialog.errors).len())));
+
+    // The write fails first, the save of the switch ends last.
+    rig.env
+        .settle_holding("everything but the switch save", &["rating-switch"], |_| false);
+    assert_eq!(*lock(&shown_at_close), None);
+    rig.env.settle();
+
+    assert_eq!(*lock(&shown_at_close), Some(1), "the dialog comes before the close");
+}
+
+/// The production writer on a settings file of the test root that holds `content`; rating is on in the window.
+fn settings_rig(content: &str) -> (Rig, PathBuf, Arc<SettingsMetadataWriter>) {
+    let mut rig = Rig::new();
+    let file = rig.env.root.join("data").join("metadata-settings.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, content).unwrap();
+    let store = settings_writer(&rig.env);
+    rig.env.vm.set_metadata_writer(store.clone(), true);
+    (rig, file, store)
+}
+
+const ON: &str = r#"{"version":1,"ratingEnabled":true}"#;
+
+#[test]
+fn a_settings_file_that_cannot_be_understood_writes_no_sidecar() {
+    for content in ["{ damaged", r#"{"version":99,"ratingEnabled":true}"#] {
+        let (mut rig, file, _) = settings_rig(content);
+
+        rig.rate(5);
+        rig.env.settle();
+
+        assert!(!rig.exists("1.xmp"), "{content}");
+        assert_eq!(rig.shown_stars("1.jpg"), None);
+        assert!(rig.env.vm.status_text().starts_with("Rating of 1.jpg was not saved: "));
+        assert_eq!(std::fs::read_to_string(file).unwrap(), content);
+    }
+}
+
+#[test]
+fn a_window_does_not_write_after_another_one_switched_rating_off() {
+    let (mut rig, _, _) = settings_rig(ON);
+    rig.rate(2);
+    rig.env.settle();
+    assert_eq!(rig.stars("1.xmp"), Some(2));
+
+    settings_writer(&rig.env).save_enabled(false).unwrap();
+    rig.rate(5);
+    rig.env.settle();
+
+    assert_eq!(rig.stars("1.xmp"), Some(2));
+    assert!(rig.env.vm.status_text().starts_with("Rating of 1.jpg was not saved: "));
+    assert!(!rig.env.vm.rating_enabled(), "the window follows the file");
+}
+
+#[test]
+fn keys_around_an_own_switch_are_written_before_the_save_is_back() {
+    let (mut rig, _, store) = settings_rig(r#"{"version":1,"ratingEnabled":false}"#);
+    rig.env.vm.set_metadata_writer(store.clone(), false);
+    rig.env.vm.set_rating_store(store);
+    rig.env.settle();
+
+    rig.env.vm.toggle_rating();
+    rig.rate(4);
+    rig.env
+        .settle_holding("everything but the switch save", &["rating-switch"], |_| false);
+    assert_eq!(rig.stars("1.xmp"), Some(4), "switched on here");
+    rig.env.settle();
+
+    // Accepted before the switch off: still written.
+    rig.rate(3);
+    rig.env.vm.toggle_rating();
+    rig.env.settle_holding("the switch save first", &[WRITE], |_| false);
+    rig.env.settle();
+    assert_eq!(rig.stars("1.xmp"), Some(3));
+}
+
+#[test]
+fn a_switch_on_that_cannot_be_saved_leaves_rating_off() {
+    let (mut rig, _, store) = settings_rig("{ damaged");
+    rig.env.vm.set_metadata_writer(store.clone(), false);
+    rig.env.vm.set_rating_store(store);
+    rig.env.settle();
+
+    rig.env.vm.toggle_rating();
+    rig.env.settle();
+
+    assert!(!rig.env.vm.rating_enabled());
+    rig.rate(5);
+    rig.env.settle();
+    assert!(!rig.exists("1.xmp"));
+}
+
+#[test]
+fn a_sidecar_the_parser_refuses_drops_the_remembered_badge() {
+    let mut rig = reading_rig(&[("1.xmp", 5)], true);
+    assert_eq!(rig.shown_stars("1.jpg"), Some(5));
+    std::fs::write(rig.path("1.xmp"), "<not xmp").unwrap();
+    let folder = rig.folder.clone();
+    rig.env.open(&folder);
+
+    assert_eq!(rig.shown_stars("1.jpg"), None);
+    assert_eq!(rig.env.vm.overlay_model().metadata_badge_text, "");
+}
+
+#[test]
+fn a_menu_choice_is_dropped_when_another_photo_is_on_screen() {
+    let mut rig = Rig::new();
+    let (_, _, opened_on) = rig.env.vm.rating_menu_state().unwrap();
+    rig.env.vm.next();
+    rig.env.settle();
+
+    rig.env.vm.apply_metadata_from_menu(&opened_on, rating(5));
+    rig.env.settle();
+
+    assert!(rig.writer.calls().is_empty());
+    assert_eq!(rig.env.vm.status_text(), not_run());
+
+    let (_, _, opened_on) = rig.env.vm.rating_menu_state().unwrap();
+    rig.env.vm.apply_metadata_from_menu(&opened_on, rating(4));
+    rig.env.settle();
+    assert_eq!(rig.stars("2.xmp"), Some(4));
 }

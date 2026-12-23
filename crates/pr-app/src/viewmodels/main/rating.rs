@@ -11,7 +11,7 @@ use pr_core::metadata::{XmpChange, XmpMetadata};
 use super::navigation::Deferred;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::file_actions::recycle::{ExecOutcome, FileActionEvent, UndoOutcome};
-use crate::coordinators::metadata::{MetadataCoordinator, MetadataEvent, MetadataWriter, RatingStore};
+use crate::coordinators::metadata::{MetadataCoordinator, MetadataEvent, MetadataFailure, MetadataWriter, RatingStore};
 use crate::coordinators::zoom_detail::catch_job;
 use crate::input::review_command::ReviewCommand;
 use crate::localization::feature_texts::{FeatureText, text_for};
@@ -83,6 +83,7 @@ impl MainViewModel {
         self.rating_switch.chosen = true;
         self.rating_switch.wanted.store(enabled, Ordering::SeqCst);
         if let Some(store) = self.rating_switch.store.clone() {
+            store.announce(enabled);
             self.rating_switch.saves = self.rating_switch.saves.saturating_add(1);
             let inbox = self.inbox.clone();
             let wanted = Arc::clone(&self.rating_switch.wanted);
@@ -120,11 +121,17 @@ impl MainViewModel {
                 self.rating_switch.saves = self.rating_switch.saves.saturating_sub(1);
                 let mut changes = ChangeSet::default();
                 if let Err(detail) = result {
+                    // A switch on that is not on disk would be refused at every write: fail closed.
+                    if self.rating_switch.saves == 0 && self.rating_switch.wanted.load(Ordering::SeqCst) {
+                        changes = self.set_rating_enabled(false);
+                    }
                     let text = self
                         .with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::SwitchNotSaved { detail: &detail }));
                     self.log.error(&text, None);
-                    changes = self.set_failure_status(&text);
+                    changes.merge(self.set_failure_status(&text));
                 }
+                // The save may be the last thing a close waits for: what failed is shown before the window goes.
+                self.show_close_failures();
                 self.release_idle_waiters();
                 changes
             }
@@ -137,23 +144,21 @@ impl MainViewModel {
         Some((self.rating_enabled, self.with_ctx(|ctx| ctx.texts.code().to_owned())))
     }
 
-    /// For the rating submenu: what the photo on screen has and the UI language code; `None` when rating is off or
-    /// there is no photo.
-    pub fn rating_menu_state(&self) -> Option<(XmpMetadata, String)> {
+    /// For the rating submenu: what the photo on screen has, the UI language code and that photo (the target of the
+    /// menu); `None` when rating is off or there is no photo.
+    pub fn rating_menu_state(&self) -> Option<(XmpMetadata, String, String)> {
         if !self.rating_enabled() {
             return None;
         }
         let photo = self.action_source()?;
-        Some((
-            self.metadata_value(&photo),
-            self.with_ctx(|ctx| ctx.texts.code().to_owned()),
-        ))
+        let values = self.metadata_value(&photo);
+        Some((values, self.with_ctx(|ctx| ctx.texts.code().to_owned()), photo))
     }
 
     /// The badge of the photo on screen; empty (hidden) when rating is off or nothing is set.
     pub(super) fn metadata_badge_text(&self) -> String {
         match self.rating_menu_state() {
-            Some((values, code)) => badge_text(&values, &code),
+            Some((values, code, _)) => badge_text(&values, &code),
             None => String::new(),
         }
     }
@@ -242,6 +247,18 @@ impl MainViewModel {
         changes
     }
 
+    /// A choice of the rating submenu: `photo` is the one the menu was opened on. The menu is modal but messages still
+    /// run, so when another photo is on screen by now, or keys wait to move on, nothing is changed.
+    pub fn apply_metadata_from_menu(&mut self, photo: &str, change: XmpChange) -> ChangeSet {
+        if !self.rating_enabled() {
+            return ChangeSet::default();
+        }
+        if !self.deferred.is_empty() || self.action_source().as_deref() != Some(photo) {
+            return self.show_action_not_run();
+        }
+        self.apply_metadata(change, false)
+    }
+
     /// Queues `change` for the photo on screen. False when there is none.
     pub(super) fn submit_metadata(&mut self, change: XmpChange) -> bool {
         let Some(photo) = self.action_source() else {
@@ -299,6 +316,10 @@ impl MainViewModel {
             ..ChangeSet::default()
         };
         if let Some(not_saved) = not_saved {
+            // Another window switched rating off: follow the file.
+            if matches!(not_saved.failure, MetadataFailure::SwitchedOff) && self.rating_switch.saves == 0 {
+                result.merge(self.set_rating_enabled(false));
+            }
             let text = self.with_ctx(|ctx| not_saved.message(ctx.texts.code()));
             self.log.error(&text, None);
             result.merge(self.set_failure_status(&text));

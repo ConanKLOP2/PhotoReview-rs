@@ -129,7 +129,9 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 
 ### Badge, menus and the on/off switch (plan PR R5b)
 
-- The switch is the entry "Rating, flags and labels" of the Tools menu, after the C# items. It is the one thing visible with rating off; keys, the right-click menu, the badge and every file stay as they were. It is saved as `ratingEnabled`; a settings file that is damaged or newer is left alone and the status line says so. The file is read and written on a worker only.
+- The switch is the entry "Rating, flags and labels" of the Tools menu, after the C# items. It is the one thing visible with rating off; keys, the right-click menu, the badge and every file stay as they were. It is saved as `ratingEnabled`; a settings file that is damaged or newer is left alone and the status line says so. The file is read and written on a worker only. A switch on that cannot be saved leaves rating off in that window.
+- The settings file is read again before every sidecar write. Nothing is written when it cannot be understood (its label names and backup cap are unknown), or when it says rating is off because another window switched it off; that window then turns rating off too. Changes accepted before a switch off in the same window are still written.
+- A choice in the right-click menu applies to the photo the menu was opened on; if another photo is on screen by then, nothing is changed.
 - With rating on, the right-click menu gets a "Rating" submenu after the C# items (stars, flag, colour label, and their removal), and a badge at the top right shows the stars, flag and label of the photo on screen (the selected cell in Compare). It fades with the other overlay panels.
 - The badge shows what the sidecar already says (for example from Lightroom): the sidecar of the photo on screen only is read by the write worker, once per photo and folder load. A value still waiting to be written stays on top of what was read. A photo without a sidecar, a lone JPEG, a read-only format and a sidecar the parser refuses show no badge; XMP inside JPEG or DNG files is not read.
 

@@ -244,12 +244,12 @@ impl ContextMenuActions for MainWindowMenuActions {
         self.services.with_view_model(&mut |vm| vm.show_settings());
         Ok(())
     }
-    fn rating_menu(&self) -> Option<(XmpMetadata, String)> {
+    fn rating_menu(&self) -> Option<(XmpMetadata, String, String)> {
         self.read(MainViewModel::rating_menu_state)
     }
-    fn apply_metadata(&self, change: XmpChange) -> ActionResult {
+    fn apply_metadata(&self, photo: &str, change: XmpChange) -> ActionResult {
         self.services
-            .with_view_model(&mut |vm| vm.apply_metadata(change.clone(), false));
+            .with_view_model(&mut |vm| vm.apply_metadata_from_menu(photo, change.clone()));
         Ok(())
     }
     fn report_action_failed(&self, action_name: &str, error: &dyn Error) {

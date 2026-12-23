@@ -26,7 +26,7 @@ use pr_core::metadata::{
     BackupStore, LabelNames, MAX_XMP_BYTES, SidecarError, SidecarWriter, TargetRefusal, XmpChange, XmpMetadata,
     metadata_key, read, sidecar_target,
 };
-use pr_core::settings::metadata_settings::MetadataSettingsFile;
+use pr_core::settings::metadata_settings::{MetadataSettings, MetadataSettingsFile};
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 
@@ -38,6 +38,10 @@ use crate::localization::feature_texts::{FeatureText, ValueText, text_for};
 pub enum MetadataFailure {
     /// The photo gets no sidecar.
     Refused(TargetRefusal),
+    /// `metadata-settings.json` cannot be read, is damaged or is newer: its label names and backup limit are unknown.
+    SettingsNotUnderstood,
+    /// `metadata-settings.json` says rating is off, and this window did not switch it off itself.
+    SwitchedOff,
     Sidecar(SidecarError),
     /// The folder of the photo could not be listed.
     Folder(io::Error),
@@ -48,8 +52,8 @@ pub enum MetadataFailure {
 pub trait MetadataWriter: Send + Sync {
     fn write(&self, photo: &str, change: &XmpChange) -> Result<(), MetadataFailure>;
 
-    /// What the sidecar of `photo` says now; empty for a photo without one, `None` when that cannot be told (the values
-    /// already known then stay).
+    /// What the sidecar of `photo` says now; empty for a photo without one or with one the parser refuses, `None` when
+    /// it cannot be read just now (the values already known then stay).
     fn read(&self, photo: &str) -> Option<XmpMetadata> {
         let _ = photo;
         None
@@ -108,7 +112,8 @@ impl MetadataWriter for SidecarMetadataWriter {
         // One byte over the limit is enough for the parser to refuse it.
         let limit = u64::try_from(MAX_XMP_BYTES).unwrap_or(u64::MAX).saturating_add(1);
         stream.take(limit).read_to_end(&mut bytes).ok()?;
-        read(&bytes, &(self.label_names)()).ok()
+        // A document the parser refuses shows nothing: what it held before is not on disk any more.
+        Some(read(&bytes, &(self.label_names)()).unwrap_or_default())
     }
 }
 
@@ -116,17 +121,35 @@ impl MetadataWriter for SidecarMetadataWriter {
 pub trait RatingStore: Send + Sync {
     /// Whether rating is on.
     fn load_enabled(&self) -> bool;
+    /// The user switched in this window; called on the UI thread, before the save runs. Must not block on I/O.
+    fn announce(&self, enabled: bool) {
+        let _ = enabled;
+    }
     /// Keeps the switch; `Err` when the file must be left as it is or cannot be written.
     fn save_enabled(&self, enabled: bool) -> io::Result<()>;
 }
 
-/// The production writer and switch over `metadata-settings.json`, which is read at every use (label names, backup cap).
+/// What the user last chose in this window, as far as it bears on a write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum OwnChoice {
+    /// The file decides.
+    #[default]
+    None,
+    /// Switched on here and not saved yet: the file may still say off.
+    Switching,
+    /// Switched off here: what still waits was accepted before that and is written.
+    Off,
+}
+
+/// The production writer and switch over `metadata-settings.json`, which is read at every use (switch, label names,
+/// backup cap). It writes no sidecar when the file cannot be understood, or says rating is off because of another window.
 pub struct SettingsMetadataWriter {
     file_system: Arc<dyn FileSystem>,
     replacer: Arc<dyn FileReplacer>,
     clock: Arc<dyn Clock>,
     settings_file: PathBuf,
     backup_dir: PathBuf,
+    own_choice: Mutex<OwnChoice>,
 }
 
 impl SettingsMetadataWriter {
@@ -143,6 +166,7 @@ impl SettingsMetadataWriter {
             clock,
             settings_file,
             backup_dir,
+            own_choice: Mutex::new(OwnChoice::None),
         }
     }
 
@@ -150,8 +174,11 @@ impl SettingsMetadataWriter {
         MetadataSettingsFile::load(self.file_system.as_ref(), &self.settings_file)
     }
 
-    fn sidecars(&self) -> SidecarMetadataWriter {
-        let settings = self.load().settings;
+    fn own_choice(&self) -> MutexGuard<'_, OwnChoice> {
+        self.own_choice.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn sidecars(&self, settings: MetadataSettings) -> SidecarMetadataWriter {
         let store = BackupStore::new(
             Arc::clone(&self.file_system),
             self.backup_dir.clone(),
@@ -176,11 +203,20 @@ impl fmt::Debug for SettingsMetadataWriter {
 
 impl MetadataWriter for SettingsMetadataWriter {
     fn write(&self, photo: &str, change: &XmpChange) -> Result<(), MetadataFailure> {
-        self.sidecars().write(photo, change)
+        // Taken before the load: a save that ends in between has then already reached the file.
+        let choice = *self.own_choice();
+        let file = self.load();
+        if !file.is_writable() {
+            return Err(MetadataFailure::SettingsNotUnderstood);
+        }
+        if choice == OwnChoice::None && !file.settings.rating_enabled {
+            return Err(MetadataFailure::SwitchedOff);
+        }
+        self.sidecars(file.settings).write(photo, change)
     }
 
     fn read(&self, photo: &str) -> Option<XmpMetadata> {
-        self.sidecars().read(photo)
+        self.sidecars(self.load().settings).read(photo)
     }
 }
 
@@ -189,7 +225,23 @@ impl RatingStore for SettingsMetadataWriter {
         self.load().settings.rating_enabled
     }
 
+    fn announce(&self, enabled: bool) {
+        *self.own_choice() = if enabled { OwnChoice::Switching } else { OwnChoice::Off };
+    }
+
     fn save_enabled(&self, enabled: bool) -> io::Result<()> {
+        let saved = self.save_switch(enabled);
+        // Saved or not, the file decides again; a newer switch off stays.
+        let mut choice = self.own_choice();
+        if enabled && *choice == OwnChoice::Switching {
+            *choice = OwnChoice::None;
+        }
+        saved
+    }
+}
+
+impl SettingsMetadataWriter {
+    fn save_switch(&self, enabled: bool) -> io::Result<()> {
         let mut file = self.load();
         file.settings.rating_enabled = enabled;
         // The data folder may not exist yet on a first run.
@@ -233,6 +285,8 @@ impl NotSaved {
         let detail;
         let kept;
         let reason = match &self.failure {
+            MetadataFailure::SettingsNotUnderstood => FeatureText::SettingsNotUnderstood,
+            MetadataFailure::SwitchedOff => FeatureText::SwitchedOff,
             MetadataFailure::Refused(TargetRefusal::LoneJpeg) => FeatureText::LoneJpeg,
             MetadataFailure::Refused(TargetRefusal::ReadOnlyFormat) => FeatureText::ReadOnlyFormat,
             MetadataFailure::Refused(TargetRefusal::SidecarOfAnotherImage) => FeatureText::SidecarOfAnotherImage,

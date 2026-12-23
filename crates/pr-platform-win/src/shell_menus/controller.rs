@@ -81,11 +81,11 @@ pub trait ContextMenuActions {
     /// C# `ShowSettings()`.
     fn show_settings(&self) -> ActionResult;
     /// Rust-only (R5b): `MainViewModel::rating_menu_state`; `None` (rating off) adds nothing to the menu.
-    fn rating_menu(&self) -> Option<(XmpMetadata, String)> {
+    fn rating_menu(&self) -> Option<(XmpMetadata, String, String)> {
         None
     }
-    /// Rust-only (R5b): `MainViewModel::apply_metadata` on the photo on screen.
-    fn apply_metadata(&self, _change: XmpChange) -> ActionResult {
+    /// Rust-only (R5b): `MainViewModel::apply_metadata_from_menu` for the photo the menu was opened on.
+    fn apply_metadata(&self, _photo: &str, _change: XmpChange) -> ActionResult {
         Ok(())
     }
     /// C# `ReportActionFailed(actionName, exception)`.
@@ -112,6 +112,8 @@ pub struct ContextMenuController {
     menu_host: RefCell<Rc<dyn PopupMenuHost>>,
     log: Option<Arc<dyn Log>>,
     is_open: Cell<bool>,
+    /// The photo the rating submenu of the last built model was made for.
+    rating_target: RefCell<Option<String>>,
 }
 
 impl ContextMenuController {
@@ -126,6 +128,7 @@ impl ContextMenuController {
             menu_host: RefCell::new(menu_host),
             log,
             is_open: Cell::new(false),
+            rating_target: RefCell::new(None),
         }
     }
 
@@ -160,9 +163,11 @@ impl ContextMenuController {
             is_compare_visible: self.actions.is_compare_visible(),
         };
         let mut items = builder::build(&context)?;
-        if let Some((values, language)) = self.actions.rating_menu() {
-            items.extend(rating::entries(&values, &language, &settings));
+        let rating_menu = self.actions.rating_menu();
+        if let Some((values, language, _)) = &rating_menu {
+            items.extend(rating::entries(values, language, &settings));
         }
+        *self.rating_target.borrow_mut() = rating_menu.map(|(_, _, photo)| photo);
         Ok(items)
     }
 
@@ -240,7 +245,14 @@ impl ContextMenuController {
             }
             _ => match (try_parse_preset(id), rating::change_of(id)) {
                 (Some(percent), _) => self.guard_zoom(|| actions.apply_zoom_preset(percent)),
-                (None, Some(change)) => self.run(|| actions.apply_metadata(change)),
+                (None, Some(change)) => {
+                    // Cloned out first: the action re-enters the window.
+                    let target = self.rating_target.borrow().clone();
+                    match target {
+                        Some(photo) => self.run(|| actions.apply_metadata(&photo, change)),
+                        None => Ok(()),
+                    }
+                }
                 (None, None) => Ok(()),
             },
         }

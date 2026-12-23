@@ -24,6 +24,10 @@ pub enum FeatureText<'a> {
     LoneJpeg,
     /// Reason: DNG, TIFF, PNG, HEIC and every other format.
     ReadOnlyFormat,
+    /// Reason: the settings file of the feature cannot be trusted.
+    SettingsNotUnderstood,
+    /// Reason: the settings file says rating is off.
+    SwitchedOff,
     /// Reason: `<base>.xmp` belongs to the image `<base>`.
     SidecarOfAnotherImage,
     /// Reason: the sidecar is marked read-only.
@@ -94,6 +98,10 @@ pub fn english(text: FeatureText<'_>) -> String {
             "a JPEG without a RAW file of the same name cannot be rated yet. The photo was not changed.".to_owned()
         }
         FeatureText::ReadOnlyFormat => "this file format is read-only.".to_owned(),
+        FeatureText::SettingsNotUnderstood => {
+            "the rating settings file cannot be read, is damaged or is from a newer version.".to_owned()
+        }
+        FeatureText::SwitchedOff => "rating is switched off.".to_owned(),
         FeatureText::SidecarOfAnotherImage => "the sidecar with this name belongs to another image.".to_owned(),
         FeatureText::ReadOnlySidecar => "the sidecar is read-only.".to_owned(),
         FeatureText::PhotoMissing => "the photo no longer exists.".to_owned(),
@@ -141,6 +149,10 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
             "ảnh JPEG không có tệp RAW cùng tên thì chưa xếp hạng được. Ảnh không bị thay đổi.".to_owned()
         }
         FeatureText::ReadOnlyFormat => "định dạng tệp này chỉ đọc được.".to_owned(),
+        FeatureText::SettingsNotUnderstood => {
+            "không đọc được tệp cài đặt xếp hạng, tệp bị hỏng hoặc thuộc phiên bản mới hơn.".to_owned()
+        }
+        FeatureText::SwitchedOff => "chức năng xếp hạng đang tắt.".to_owned(),
         FeatureText::SidecarOfAnotherImage => "tệp đi kèm mang tên này thuộc về một ảnh khác.".to_owned(),
         FeatureText::ReadOnlySidecar => "tệp đi kèm đang ở chế độ chỉ đọc.".to_owned(),
         FeatureText::PhotoMissing => "ảnh không còn tồn tại.".to_owned(),
@@ -199,6 +211,8 @@ mod tests {
             not_saved(ValueText::Label),
             FeatureText::LoneJpeg,
             FeatureText::ReadOnlyFormat,
+            FeatureText::SettingsNotUnderstood,
+            FeatureText::SwitchedOff,
             FeatureText::SidecarOfAnotherImage,
             FeatureText::ReadOnlySidecar,
             FeatureText::PhotoMissing,
