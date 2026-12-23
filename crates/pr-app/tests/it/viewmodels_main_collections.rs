@@ -182,15 +182,14 @@ fn a_key_during_a_rename_adds_the_new_name() {
 }
 
 #[test]
-fn a_key_during_a_move_adds_the_photo_where_it_went() {
+fn a_key_before_a_waiting_move_adds_the_photo_where_it_went() {
     let mut rig = Rig::new();
-    rig.env.vm.run_action(0);
-    rig.env
-        .settle_holding("everything but the file operation", &["FileAction"], |_| false);
-
+    rig.env.vm.run_action(1); // copy 1.jpg: holds the gate, so the toggle and the move wait
     rig.env.vm.toggle_quick_collection();
+    rig.env.vm.run_action(0); // move 1.jpg
     rig.env.settle();
 
+    assert!(rig.exists("Sorted/1.jpg"));
     let members = rig.store.load().expect("load").remove(0).members;
     assert_eq!(members.len(), 1);
     assert!(members[0].contains("Sorted"), "{members:?}");
