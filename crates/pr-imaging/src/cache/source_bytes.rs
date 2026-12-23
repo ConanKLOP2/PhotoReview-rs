@@ -38,7 +38,8 @@ pub const ARRAY_MAX_LENGTH: i64 = 0x7FFF_FFC7;
 /// global generation bump.
 pub const MAX_TRACKED_PATH_VERSIONS: usize = 4096;
 
-/// C# `ISourceReader.OpenSource` default `bufferSize` (1 MiB): the value this cache passes to the reader.
+/// C# `ISourceReader.OpenSource` default `bufferSize` (1 MiB): the largest buffer this cache asks the reader for. A
+/// smaller request gets a buffer of its own size (ADR-D-2026-12-24-raw-read-size).
 pub const SOURCE_READ_BUFFER_SIZE: usize = 1024 * 1024;
 
 /// A test seam callback (C# `Action?` properties `BeforePublishForTests`, `AfterReadForTests`, `AfterCacheMissForTests`).
@@ -533,9 +534,12 @@ impl SourceBytesCache {
         publish: bool,
     ) -> Result<SourceBytes, SourceBytesError> {
         *lock(&self.last_read_thread_id) = Some(thread::current().id());
-        let mut stream = self
-            .source_reader
-            .open_source(key.path(), priority, SOURCE_READ_BUFFER_SIZE)?;
+        // Never a buffer larger than the request: a read below the buffer size fills the whole buffer from the disk.
+        // `count` is non-negative here; an empty file gets the smallest buffer (ADR-D-2026-12-24-raw-read-size).
+        let buffer_size = usize::try_from(key.count)
+            .unwrap_or(SOURCE_READ_BUFFER_SIZE)
+            .clamp(1, SOURCE_READ_BUFFER_SIZE);
+        let mut stream = self.source_reader.open_source(key.path(), priority, buffer_size)?;
         let stream_length = stream.seek(SeekFrom::End(0))?;
         if i64::try_from(stream_length).ok() != Some(key.source_length) {
             return Err(file_changed_while_reading(&self.texts, key.path()));
