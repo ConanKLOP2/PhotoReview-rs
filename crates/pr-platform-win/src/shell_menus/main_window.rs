@@ -9,8 +9,6 @@ use std::sync::Arc;
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::menus::collections::{CollectionAction, CollectionMenuState};
 use pr_app::menus::edit::{EditAction, EditMenuState};
-        Ok(())
-    }
 use pr_app::menus::export::{ExportMenuAction, ExportMenuState};
 use pr_app::menus::library::{LibraryAction, LibraryMenuState};
 use pr_app::viewmodels::main::{ChangeSet, MainViewModel, SettingsSource};
