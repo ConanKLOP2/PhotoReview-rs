@@ -17,6 +17,7 @@ use pr_app::input::primitives::{PointD, SizeD};
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::menus::model::{MenuItemKind, MenuItemModel};
 use pr_core::abstractions::Log;
+use pr_core::metadata::{Rating, XmpChange, XmpMetadata};
 use pr_core::settings::app_settings::{AppSettings, EnglishSettingsTexts};
 use pr_core::settings::context_menu::{ContextMenuItemId, apply_hidden};
 use pr_l10n::localizer::{Localizer, built_in_english_localizer};
@@ -106,6 +107,8 @@ struct FakeActions {
     controller: RefCell<Weak<ContextMenuController>>,
     /// Every command fails (C# `Failure`).
     failing: Cell<bool>,
+    /// The photo of the rating submenu; `None`: rating off.
+    rated_photo: RefCell<Option<&'static str>>,
 }
 
 impl FakeActions {
@@ -122,6 +125,7 @@ impl FakeActions {
             open_at_command: RefCell::new(Vec::new()),
             controller: RefCell::new(Weak::new()),
             failing: Cell::new(false),
+            rated_photo: RefCell::new(None),
         }
     }
 
@@ -206,6 +210,13 @@ impl ContextMenuActions for FakeActions {
     }
     fn show_settings(&self) -> ActionResult {
         self.record("ShowSettings")
+    }
+    fn rating_menu(&self) -> Option<(XmpMetadata, String, String)> {
+        let photo = (*self.rated_photo.borrow())?;
+        Some((XmpMetadata::default(), "en".to_owned(), photo.to_owned()))
+    }
+    fn apply_metadata(&self, photo: &str, change: XmpChange) -> ActionResult {
+        self.record(&format!("Rate:{photo}:{change:?}"))
     }
     fn report_action_failed(&self, action_name: &str, error: &dyn Error) {
         self.log.borrow_mut().push(format!("failed:{action_name}:{error}"));
@@ -1552,4 +1563,22 @@ fn every_executable_model_id_is_handled_by_the_controller() {
         // `Zoom.SetCurrentAsClickLevel` and `Zoom.AlsoSetClickLevel` write a log line too; every other id runs exactly one action
         assert_eq!(log.len(), 1, "{id} ran no action: {log:?}");
     }
+}
+
+/// Rust-only (R5b): the choice belongs to the photo the menu was opened on, whatever is on screen when it arrives.
+#[test]
+fn a_rating_choice_names_the_photo_the_menu_was_opened_on() {
+    let env = create_with(default_settings(), None);
+    *env.actions.rated_photo.borrow_mut() = Some("a.cr3");
+    env.controller.build_model().unwrap();
+    *env.actions.rated_photo.borrow_mut() = Some("b.cr3");
+    env.controller.execute("Rating.Stars.5").unwrap();
+    env.host.choose("Rating.Stars.5");
+    env.controller.show(PointD::default());
+
+    let change = XmpChange::Rating(Rating::new(5).unwrap());
+    assert_eq!(
+        env.actions.log(),
+        vec![format!("Rate:a.cr3:{change:?}"), format!("Rate:b.cr3:{change:?}")]
+    );
 }

@@ -319,7 +319,9 @@ fn compare_visible_takes_press_and_wheel_away_from_the_image() {
     rig.host.is_compare_visible.set(true);
 
     assert!(!rig.mouse(WM_LBUTTONDOWN, 500, 300, 0).0);
-    assert!(!rig.wheel(WM_MOUSEWHEEL, 120, 500, 300, false).0);
+    // Deliberate divergence from C# (Lightroom C3): the vertical wheel zooms the synced compare view, not the image.
+    assert!(rig.wheel(WM_MOUSEWHEEL, 120, 500, 300, false).0);
+    assert_eq!(rig.host.compare_requests.borrow().len(), 1);
     assert!(!rig.wheel(WM_MOUSEHWHEEL, 120, 500, 300, false).0);
     assert!(!rig.mouse(WM_MBUTTONDOWN, 500, 300, 0).0);
     assert!(rig.viewer.borrow().is_fit());

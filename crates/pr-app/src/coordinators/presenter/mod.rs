@@ -2,6 +2,7 @@
 //! `compare_pair` and `photo_info`, one file per slice.
 
 pub mod compare_pair;
+pub mod detail;
 pub mod missing;
 pub mod photo_info;
 pub mod present_a;

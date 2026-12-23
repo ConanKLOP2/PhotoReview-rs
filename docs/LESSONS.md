@@ -58,7 +58,7 @@ Use repository evidence over recollection; recheck script defaults when they cha
 
 - Reconcile agent reports against local pipeline state, `gh pr list --state merged`, `git log` and the final diff.
   Why: state is machine-local, squash changes ancestry, and commit subjects can describe several units or documentation only.
-- Preserve failures in `crates/pr-app/tests/misc_app_log.rs` and `crates/pr-imaging/tests/cache_preview_file.rs`; reproduce alone to diagnose load effects.
+- Preserve failures in `crates/pr-app/tests/it/misc_app_log.rs` and `crates/pr-imaging/tests/cache_preview_file.rs`; reproduce alone to diagnose load effects.
   Why: both binaries exist, but their alleged timing flakiness is not established by the sources; fix the cause rather than rerun until green.
 - Run ignored native tests explicitly in a desktop session and report them separately from ordinary CI.
   Why: `#[ignore]` tests are skipped by default; `crates/pr-platform-win/tests/shell_overlay_tooltips.rs` marks desktop requirements.

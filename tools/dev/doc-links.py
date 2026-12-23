@@ -137,6 +137,8 @@ def check_link(root, src, lineno, target, files, dirs, errors):
             full = os.path.normpath(path.lstrip("/")).replace(os.sep, "/")
         else:
             full = os.path.normpath(os.path.join(os.path.dirname(src), path)).replace(os.sep, "/")
+        if full not in files and merged_path(full) in files:
+            full = merged_path(full)
         if full.startswith("..") or not (full in files or full in dirs):
             errors.append((src, lineno, "link", target, "target does not exist"))
             return
@@ -159,6 +161,11 @@ def clean_tick(tok):
     return tok.rstrip(".,;")
 
 
+def merged_path(q):
+    """crates/<c>/tests/<x>.rs -> crates/<c>/tests/it/<x>.rs, where tools/dev/merge-tests.py moves it."""
+    return re.sub(r"^((?:crates/[^/]+/)?tests/)([^/]+\.rs)$", r"\1it/\2", q)
+
+
 def classify_missing(src, q, files):
     """Return the category of a missing path: csharp, runtime, placeholder, proposed or None (real error)."""
     if q.startswith("tools/oracle-cs/") is False and CSHARP_RE.match(q):
@@ -173,7 +180,7 @@ def classify_missing(src, q, files):
         return "proposed"  # contract-time draft dirs, removed after the unit merged
     if q.startswith("docs/adr/") and any(f.startswith(q) for f in files):
         return "ok"  # id prefix such as docs/adr/R0002
-    if q.startswith("tests/") and any(f.startswith("crates/") and (f.endswith("/" + q) or ("/" + q + "/") in f)
+    if q.startswith("tests/") and any(f.startswith("crates/") and (f.endswith(("/" + q, "/" + merged_path(q))) or ("/" + q + "/") in f)
                                        for f in files):
         return "ok"  # crate-relative tests path
     if q.startswith("tests/") and q.endswith((".rs", "/")) and not q.startswith(("tests/fixtures", "tests/golden")):
@@ -202,7 +209,7 @@ def check_ticks(src, lineno, line, files, dirs, proposed_ctx, res):
             res[cat or "errors"].append((src, lineno, "path", p, "glob matches nothing"))
             continue
         q = p.rstrip("/")
-        if q in files or q in dirs:
+        if q in files or q in dirs or merged_path(q) in files:
             continue
         cat = classify_missing(src, q, files)
         if cat == "ok":

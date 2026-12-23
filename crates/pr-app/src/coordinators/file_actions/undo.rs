@@ -122,7 +122,7 @@ impl FileActionController {
                 // The undo of a Copy removes the copy; its source never left.
                 && result.operation != Some(FileOperationType::Copy)
             {
-                follower.follow(&restored_from(result, renamed_to.as_ref()));
+                follower.follow(&restored_from(&with_unverified(result), renamed_to.as_ref()));
             }
             FileActionEvent::Undone { ticket, outcome }
         });
@@ -559,6 +559,25 @@ impl FileActionController {
         }
         i32::try_from(index).unwrap_or(i32::MAX)
     }
+}
+
+/// Rust-only (L7): `result` with the files that are back although their check failed counted as restored, for what
+/// records where files are. The catalog keeps the C# handling of the failed undo.
+fn with_unverified(result: &UndoResult) -> UndoResult {
+    let mut moved = result.clone();
+    if moved.returned_unverified.is_empty() {
+        return moved;
+    }
+    if moved.restored_paths.is_none() && moved.returned_unverified == [moved.source.as_str()] {
+        // A single file (also the undo of a rename): `destination -> source`.
+        moved.succeeded = true;
+    } else {
+        moved
+            .restored_paths
+            .get_or_insert_with(Vec::new)
+            .append(&mut moved.returned_unverified);
+    }
+    moved
 }
 
 /// `old path -> restored path` of an undo. `renamed_to` is given for a rename: its files are looked up in the remembered

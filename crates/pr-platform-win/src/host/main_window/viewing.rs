@@ -27,6 +27,8 @@ use super::core::{
     with_window,
 };
 use super::lookup_pool::{LookupPool, lookup_work};
+use pr_app::viewport::sync_view::SyncView;
+
 use crate::host::contracts::ShellWindowApi;
 use crate::shell_viewing::compare::{CompareFrame, CompareSide, layout};
 use crate::shell_viewing::composer::{
@@ -75,7 +77,7 @@ pub fn frame_contains_assigned_image(
 }
 
 /// C# `UpdateRetained` compare part: the ids of the compare bitmaps that exist and are not disposed.
-pub fn compare_retained_ids(images: [Option<&Arc<PixelBuffer>>; 2]) -> Vec<i64> {
+pub fn compare_retained_ids<const N: usize>(images: [Option<&Arc<PixelBuffer>>; N]) -> Vec<i64> {
     images
         .into_iter()
         .flatten()
@@ -208,8 +210,15 @@ pub struct ViewingState {
     pub(super) compare_paint_cache: RefCell<ComparePaintSnapshot>,
 }
 
-/// `(visible, left, right, left selected, right selected)` as `draw_presentation` reads them from the view model.
-pub(super) type ComparePaintSnapshot = (bool, Option<Arc<DecodedImage>>, Option<Arc<DecodedImage>>, bool, bool);
+/// `(visible, left, right, left selected, right selected, synced view)` as `draw_presentation` reads them from the view model.
+pub(super) type ComparePaintSnapshot = (
+    bool,
+    Option<Arc<DecodedImage>>,
+    Option<Arc<DecodedImage>>,
+    bool,
+    bool,
+    SyncView,
+);
 
 impl std::fmt::Debug for ViewingState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -231,7 +240,7 @@ impl Default for ViewingState {
             pacer: RefCell::new(FramePacer::new()),
             stats: RefCell::new(FrameStats::new(STOPWATCH_FREQUENCY)),
             gpu_cache_clear_count: Cell::new(0),
-            compare_paint_cache: RefCell::new((false, None, None, false, false)),
+            compare_paint_cache: RefCell::new((false, None, None, false, false, SyncView::fit())),
         }
     }
 }
@@ -513,8 +522,9 @@ impl MainWindowInner {
                 let pixels = |image: Option<&Arc<DecodedImage>>| {
                     image.and_then(|image| image.platform_image().as_pixels().cloned())
                 };
-                let left = pixels(compare.left_image());
-                let right = pixels(compare.right_image());
+                // What is drawn: an original in use replaces its preview, which may then be evicted (C4).
+                let left = pixels(compare.left_shown());
+                let right = pixels(compare.right_shown());
                 compare_retained_ids([left.as_ref(), right.as_ref()])
             } else {
                 Vec::new()
@@ -567,21 +577,23 @@ impl MainWindowInner {
         // the view model is not lent to the composer; the borrow ends with the clones. A modal command (`show_settings`) holds the mutable
         // borrow for its whole nested message loop and that loop paints (C# has no lock: the paint reads the object as it is): `try_borrow` then
         // falls back to the compare state of the last frame that could read it, instead of panicking on the UI thread.
-        let (compare_visible, left, right, left_selected, right_selected) = match self.view_model.try_borrow() {
-            Ok(view_model) => {
-                let compare = view_model.compare();
-                let snapshot = (
-                    view_model.multi_view_visible(),
-                    compare.left_image().cloned(),
-                    compare.right_image().cloned(),
-                    compare.is_left_selected(),
-                    compare.is_right_selected(),
-                );
-                *self.viewing.compare_paint_cache.borrow_mut() = snapshot.clone();
-                snapshot
-            }
-            Err(_) => self.viewing.compare_paint_cache.borrow().clone(),
-        };
+        let (compare_visible, left, right, left_selected, right_selected, compare_view) =
+            match self.view_model.try_borrow() {
+                Ok(view_model) => {
+                    let compare = view_model.compare();
+                    let snapshot = (
+                        view_model.multi_view_visible(),
+                        compare.left_shown().cloned(),
+                        compare.right_shown().cloned(),
+                        compare.is_left_selected(),
+                        compare.is_right_selected(),
+                        compare.view(),
+                    );
+                    *self.viewing.compare_paint_cache.borrow_mut() = snapshot.clone();
+                    snapshot
+                }
+                Err(_) => self.viewing.compare_paint_cache.borrow().clone(),
+            };
         let client = self.window.client_size_dip();
         let inputs = PresentationInputs {
             viewport: SizeD {
@@ -606,6 +618,7 @@ impl MainWindowInner {
                 right_selected,
             },
         };
+        composer.set_compare_view(compare_view);
         let frame = match composer.draw(context, &inputs) {
             Ok(frame) => frame,
             Err(error) => {
@@ -625,13 +638,16 @@ impl MainWindowInner {
     /// Rust-only: before a compare frame, asks the features how much room the status panel needs below the compare panel and gives
     /// the answer to the composer and the scroll bars. Nothing outside compare (no second overlay layout on the review path).
     pub(super) fn update_compare_bottom(&self, features: &[Rc<dyn MainWindowFeature>]) {
-        let compare = self
+        let Ok(geometry) = self
             .view_model
             .try_borrow()
-            .is_ok_and(|view_model| view_model.multi_view_visible());
-        if !compare {
+            .map(|view_model| view_model.multi_view_visible().then(|| view_model.compare().geometry()))
+        else {
             return;
-        }
+        };
+        let Some(geometry) = geometry else {
+            return;
+        };
         let bottom = features
             .iter()
             .find_map(|feature| feature.compare_bottom_margin())
@@ -644,6 +660,39 @@ impl MainWindowInner {
         if let Some(bars) = bars {
             bars.set_compare_bottom_margin(bottom);
         }
+        // Window size, DPI and status panel height all reach a frame: tell the view model when the cells moved (C4).
+        if self.compare_cells(bottom).is_some_and(|cells| geometry != Some(cells)) {
+            self.post_compare_layout();
+        }
+    }
+
+    /// The contents of the two compare cells and the DPI scale; `None` while the cells have no room (a minimised window
+    /// keeps the originals).
+    fn compare_cells(&self, bottom: f64) -> Option<([RectD; 2], f64)> {
+        let client = self.window.client_size_dip();
+        let contents = [CompareSide::Left, CompareSide::Right].map(|side| layout::content_above(client, side, bottom));
+        contents
+            .iter()
+            .all(|content| content.width > 0.0 && content.height > 0.0)
+            .then(|| (contents, self.window.dpi_scale()))
+    }
+
+    /// Posted: a paint must not change the view model.
+    fn post_compare_layout(&self) {
+        let weak = self.weak_self.clone();
+        let job: LocalJob = Box::new(move || {
+            let Some(window) = weak.upgrade() else {
+                return;
+            };
+            // A modal command holds the view model: a later frame asks again.
+            if window.disposed.get() || window.view_model.try_borrow_mut().is_err() {
+                return;
+            }
+            if let Some((contents, dpi_scale)) = window.compare_cells(window.compare_bottom_margin()) {
+                window.update_view_model(|view_model| view_model.compare_layout_changed(contents, dpi_scale));
+            }
+        });
+        self.poster.post(UiPriority::Render, job);
     }
 
     /// Rust-only: the room below the compare panel on screen.

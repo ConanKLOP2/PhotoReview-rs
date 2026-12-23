@@ -232,3 +232,21 @@ fn a_member_follows_a_change_of_case_and_merges_with_a_missing_one_of_the_new_pa
         .expect("onto a missing member");
     assert_eq!(members(&store), paths(&[r"C:\A.jpg", r"C:\gone.jpg"]));
 }
+
+#[test]
+fn a_change_that_would_make_the_file_too_large_to_read_is_refused() {
+    let f = Fixture::new();
+    let store = f.store();
+    store.add("a", &paths(&[r"C:\1.jpg"])).expect("add");
+    let before = f.text();
+    // The most the store reads back is 16 MiB.
+    let long = format!(r"C:\{}.jpg", "x".repeat(16 * 1024 * 1024));
+
+    let added = store.add("a", std::slice::from_ref(&long));
+    let followed = store.follow(&moves(&[(r"C:\1.jpg", &long)]));
+
+    assert!(matches!(added, Err(StoreError::TooLarge)), "{added:?}");
+    assert!(matches!(followed, Err(StoreError::TooLarge)), "{followed:?}");
+    assert_eq!(f.text(), before);
+    assert_eq!(members(&store), paths(&[r"C:\1.jpg"]));
+}

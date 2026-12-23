@@ -1,4 +1,4 @@
-//! Port of `PhotoReview.Shell.Win32/Viewing/CompareLayer.cs`: the compare panel of the main window. [`layout`] is the pure geometry (DIP, origin at the client corner); [`draw`] paints the panel, the two cell borders and the two uniform images.
+//! Port of `PhotoReview.Shell.Win32/Viewing/CompareLayer.cs`: the compare panel of the main window. [`layout`] is the pure geometry (DIP, origin at the client corner); [`draw`] paints the panel, the cell borders (2 to 4) and the uniform images; [`draw_grid`] is the N-cell form (Rust-only).
 //! Images go through `pr_app::viewing::image_layer::try_draw` and the GPU cache, keyed by `PixelBuffer::id()`. UI thread only. C# `Math.Max`/`Math.Min` keep their .NET NaN semantics via the private `net_max`/`net_min`.
 
 use pr_app::input::primitives::{PointD, RectD, SizeD};
@@ -8,6 +8,7 @@ use pr_app::theme::{self, Theme, ThemeMetrics};
 use pr_app::viewing::image_layer::try_draw;
 use pr_app::viewmodels::compare::CompareViewModel;
 use pr_app::viewport::render_geometry::{ColorF, ImageInterpolation, color_from_rgb};
+use pr_app::viewport::sync_view::{SyncCell, SyncView};
 use pr_imaging::decode_types::DecodedImageView;
 use pr_imaging::pixels::PixelBuffer;
 
@@ -44,17 +45,25 @@ impl CompareFrame<'_> {
     pub fn from_view_model(compare: &CompareViewModel) -> CompareFrame<'_> {
         CompareFrame {
             left: compare
-                .left_image()
+                .left_shown()
                 .and_then(|image| image.platform_image().as_pixels())
                 .map(AsRef::as_ref),
             right: compare
-                .right_image()
+                .right_shown()
                 .and_then(|image| image.platform_image().as_pixels())
                 .map(AsRef::as_ref),
             left_selected: compare.is_left_selected(),
             right_selected: compare.is_right_selected(),
         }
     }
+}
+
+/// Rust-only (C5): the cells of a view of 2 to 4 photos, in reading order; the slice length is the cell count.
+#[derive(Debug, Clone, Copy)]
+pub struct GridFrame<'a> {
+    pub images: &'a [Option<&'a PixelBuffer>],
+    /// The highlighted cell; an index outside `images` highlights nothing.
+    pub selected: Option<usize>,
 }
 
 /// C# `CompareLayer.Canvas` = `#101010`, opaque (classic); the iOS themes read `Dark.CompareCanvas`.
@@ -126,6 +135,10 @@ pub mod layout {
     pub const CELL_MARGIN: f64 = 4.0;
     /// C# `BorderThickness` = 2.
     pub const BORDER_THICKNESS: f64 = 2.0;
+    /// Rust-only (C5): the fewest cells of a multi-photo view.
+    pub const MIN_CELLS: usize = 2;
+    /// Rust-only (C5): the most cells of a multi-photo view.
+    pub const MAX_CELLS: usize = 4;
 
     fn net_max(a: f64, b: f64) -> f64 {
         if a.is_nan() || b.is_nan() { f64::NAN } else { a.max(b) }
@@ -167,16 +180,42 @@ pub mod layout {
         border_above(client, side, PANEL_BOTTOM_MARGIN)
     }
 
-    /// [`border`] for the panel of [`panel_above`].
+    /// [`border`] for the panel of [`panel_above`]: cell 0 (left) or 1 (right) of [`cell_above`] with two cells.
     pub fn border_above(client: SizeD, side: CompareSide, bottom: f64) -> RectD {
+        cell_above(client, MIN_CELLS, side as usize, bottom)
+    }
+
+    /// Rust-only (C5): `(columns, rows)` of `count` cells: 2 is 1x2, 3 is 1x3, 4 is 2x2; `None` for any other count.
+    pub fn grid(count: usize) -> Option<(usize, usize)> {
+        match count {
+            2 => Some((2, 1)),
+            3 => Some((3, 1)),
+            4 => Some((2, 2)),
+            _ => None,
+        }
+    }
+
+    /// Rust-only (C5): the border box of cell `index` (reading order) of `count` cells, each inset by [`CELL_MARGIN`]; an empty
+    /// rectangle at the panel origin for a count without a [`grid`] or an index outside it.
+    pub fn cell_above(client: SizeD, count: usize, index: usize, bottom: f64) -> RectD {
         let panel = panel_above(client, bottom);
-        let column = panel.width / 2.0;
-        let cell_x = panel.x + if side == CompareSide::Right { column } else { 0.0 };
+        let Some((columns, rows)) = grid(count).filter(|_| index < count) else {
+            return RectD {
+                x: panel.x,
+                y: panel.y,
+                width: 0.0,
+                height: 0.0,
+            };
+        };
+        let column = panel.width / columns as f64;
+        let row = panel.height / rows as f64;
+        // The first column and row add nothing, so an infinite or NaN size cannot turn their origin into NaN.
+        let offset = |place: usize, length: f64| if place == 0 { 0.0 } else { place as f64 * length };
         RectD {
-            x: cell_x + CELL_MARGIN,
-            y: panel.y + CELL_MARGIN,
+            x: panel.x + offset(index % columns, column) + CELL_MARGIN,
+            y: panel.y + offset(index / columns, row) + CELL_MARGIN,
             width: net_max(0.0, column - (2.0 * CELL_MARGIN)),
-            height: net_max(0.0, panel.height - (2.0 * CELL_MARGIN)),
+            height: net_max(0.0, row - (2.0 * CELL_MARGIN)),
         }
     }
 
@@ -187,7 +226,16 @@ pub mod layout {
 
     /// [`content`] for the panel of [`panel_above`].
     pub fn content_above(client: SizeD, side: CompareSide, bottom: f64) -> RectD {
-        let border = border_above(client, side, bottom);
+        content_of(border_above(client, side, bottom))
+    }
+
+    /// Rust-only (C5): [`cell_above`] inset by the border thickness.
+    pub fn cell_content_above(client: SizeD, count: usize, index: usize, bottom: f64) -> RectD {
+        content_of(cell_above(client, count, index, bottom))
+    }
+
+    /// `border` inset by [`BORDER_THICKNESS`] on every side.
+    pub(super) fn content_of(border: RectD) -> RectD {
         RectD {
             x: border.x + BORDER_THICKNESS,
             y: border.y + BORDER_THICKNESS,
@@ -234,13 +282,23 @@ pub mod layout {
 
     /// [`hit_test`] for the panel of [`panel_above`].
     pub fn hit_test_above(client: SizeD, point: PointD, bottom: f64) -> Option<CompareSide> {
-        for side in [CompareSide::Left, CompareSide::Right] {
-            let rect = border_above(client, side, bottom);
-            if rect.width > 0.0 && rect.height > 0.0 && rect.contains(point) {
-                return Some(side);
+        hit_test_cells_above(client, MIN_CELLS, point, bottom).map(|index| {
+            if index == 0 {
+                CompareSide::Left
+            } else {
+                CompareSide::Right
             }
-        }
-        None
+        })
+    }
+
+    /// Rust-only (C5): the cell of `count` whose border box (borders included, gaps and margins excluded) contains the point,
+    /// lowest index first.
+    pub fn hit_test_cells_above(client: SizeD, count: usize, point: PointD, bottom: f64) -> Option<usize> {
+        grid(count)?;
+        (0..count).find(|&index| {
+            let rect = cell_above(client, count, index, bottom);
+            rect.width > 0.0 && rect.height > 0.0 && rect.contains(point)
+        })
     }
 }
 
@@ -274,6 +332,62 @@ pub fn draw_above(
     interpolation: ImageInterpolation,
     bottom: f64,
 ) -> Result<i32, RenderError> {
+    draw_synced(cache, context, client, frame, interpolation, bottom, SyncView::fit())
+}
+
+/// [`draw_above`] with the zoom and pan both cells share (Rust-only); [`SyncView::fit`] draws exactly the Fit rectangles.
+pub fn draw_synced(
+    cache: &dyn GpuImageCache,
+    context: &mut dyn DrawContext,
+    client: SizeD,
+    frame: &CompareFrame<'_>,
+    interpolation: ImageInterpolation,
+    bottom: f64,
+    view: SyncView,
+) -> Result<i32, RenderError> {
+    draw_cells(
+        cache,
+        context,
+        client,
+        &[(frame.left, frame.left_selected), (frame.right, frame.right_selected)],
+        interpolation,
+        bottom,
+        view,
+    )
+}
+
+/// Rust-only (C5): [`draw_synced`] for the 2 to 4 cells of `frame` (layout [`layout::grid`]); returns the number of images drawn
+/// (0..=4). Any other number of cells draws nothing, not even the panel.
+pub fn draw_grid(
+    cache: &dyn GpuImageCache,
+    context: &mut dyn DrawContext,
+    client: SizeD,
+    frame: &GridFrame<'_>,
+    interpolation: ImageInterpolation,
+    bottom: f64,
+    view: SyncView,
+) -> Result<i32, RenderError> {
+    let count = frame.images.len();
+    if layout::grid(count).is_none() {
+        return Ok(0);
+    }
+    let mut cells: [(Option<&PixelBuffer>, bool); layout::MAX_CELLS] = [(None, false); layout::MAX_CELLS];
+    for (index, (cell, &image)) in cells.iter_mut().zip(frame.images).enumerate() {
+        *cell = (image, frame.selected == Some(index));
+    }
+    draw_cells(cache, context, client, &cells[..count], interpolation, bottom, view)
+}
+
+/// The panel fill and then every cell in reading order; `cells` holds each cell's image and selection flag.
+fn draw_cells(
+    cache: &dyn GpuImageCache,
+    context: &mut dyn DrawContext,
+    client: SizeD,
+    cells: &[(Option<&PixelBuffer>, bool)],
+    interpolation: ImageInterpolation,
+    bottom: f64,
+    view: SyncView,
+) -> Result<i32, RenderError> {
     let panel = layout::panel_above(client, bottom);
     if !(panel.width > 0.0 && panel.height > 0.0) {
         return Ok(0);
@@ -285,41 +399,23 @@ pub fn draw_above(
     } else {
         context.fill_rectangle(panel, canvas_in(theme));
     }
-    let left = draw_cell(
-        cache,
-        context,
-        client,
-        CompareSide::Left,
-        frame.left,
-        frame.left_selected,
-        interpolation,
-        bottom,
-    )?;
-    let right = draw_cell(
-        cache,
-        context,
-        client,
-        CompareSide::Right,
-        frame.right,
-        frame.right_selected,
-        interpolation,
-        bottom,
-    )?;
-    Ok(left + right)
+    let mut drawn = 0;
+    for (index, &(pixels, selected)) in cells.iter().enumerate() {
+        let border = layout::cell_above(client, cells.len(), index, bottom);
+        drawn += draw_cell(cache, context, border, pixels, selected, interpolation, view)?;
+    }
+    Ok(drawn)
 }
 
-#[allow(clippy::too_many_arguments)] // the C# per-cell arguments plus the bottom margin of this frame
 fn draw_cell(
     cache: &dyn GpuImageCache,
     context: &mut dyn DrawContext,
-    client: SizeD,
-    side: CompareSide,
+    border: RectD,
     pixels: Option<&PixelBuffer>,
     selected: bool,
     interpolation: ImageInterpolation,
-    bottom: f64,
+    view: SyncView,
 ) -> Result<i32, RenderError> {
-    let border = layout::border_above(client, side, bottom);
     if !(border.width > 0.0 && border.height > 0.0) {
         return Ok(0);
     }
@@ -337,8 +433,21 @@ fn draw_cell(
     let Some(pixels) = pixels.filter(|pixels| !pixels.is_disposed()) else {
         return Ok(0);
     };
-    let image = layout::image_above(client, side, pixels.width(), pixels.height(), bottom);
-    context.push_clip(layout::content_above(client, side, bottom));
+    let content = layout::content_of(border);
+    let image = view.image_rect(&SyncCell {
+        content,
+        bitmap: SizeD {
+            width: f64::from(pixels.width()),
+            height: f64::from(pixels.height()),
+        },
+        // Only the zoom limits and 100 % use these, not the drawn rectangle.
+        source: SizeD {
+            width: 0.0,
+            height: 0.0,
+        },
+        dpi_scale: 1.0,
+    });
+    context.push_clip(content);
     let drawn = try_draw(cache, context, pixels, image, interpolation, 1.0, 1);
     let popped = context.pop_clip();
     let drawn = drawn?;

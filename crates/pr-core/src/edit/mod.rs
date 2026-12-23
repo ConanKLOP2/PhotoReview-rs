@@ -1,5 +1,6 @@
-//! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, E1): quick-edit recipes. The app keeps them itself, in
-//! `edits.json`; the photos are never changed.
+//! Rust-only quick edit and export (`docs/LIGHTROOM-PLAN.md`, stage E), no C# counterpart. The app keeps the recipes itself,
+//! in `edits.json`; the photos are never changed.
 
+pub mod export_name;
 pub mod recipe;
 pub mod store;

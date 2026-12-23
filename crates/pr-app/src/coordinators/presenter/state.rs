@@ -32,6 +32,8 @@ use crate::misc::file_hash::{FileHashError, FileHasher};
 use crate::viewmodels::compare::CompareViewModel;
 use crate::viewmodels::format::context::FormatContext;
 
+use crate::coordinators::multi_detail::MultiDetailLoader;
+
 use super::compare_pair::{BusyRetryDelay, ComparePairCache, default_busy_retry_delay};
 use super::missing::MissingRun;
 use super::photo_info::{PhotoInfo, StatResult};
@@ -191,6 +193,7 @@ pub(super) struct PresentSettings {
     pub(super) loading_mode: LoadingMode,
     pub(super) compare_size_enabled: bool,
     pub(super) compare_hash_enabled: bool,
+    pub(super) keep_zoom: bool,
 }
 
 /// C# `initialEntry.Length` / `LastWriteUtc` after the catalog refresh (the entry object itself is not kept).
@@ -459,6 +462,8 @@ pub struct ImagePresenter {
     pub(super) stat_worker: NavigationStatWorker,
     pub(super) inbox: CompletionInbox<PresenterEvent>,
     pub(super) zoom_detail: ZoomDetailLoader,
+    /// Rust-only (C4): the full-resolution images of the Compare cells.
+    pub(super) multi_detail: MultiDetailLoader,
     pub(super) compare_cache: ComparePairCache,
     /// C# `_viewerDecodeCts`: the token of the present in progress; replaced (and the old one cancelled) by every new present.
     pub(super) viewer_decode_cancel: Option<CancelToken>,
@@ -535,6 +540,7 @@ impl ImagePresenter {
             zoom_detail = zoom_detail.with_indicator_delay(delay);
         }
         let file_system: Arc<dyn FileSystem> = file_system.unwrap_or_else(|| Arc::new(PhysicalFileSystem));
+        let multi_detail = MultiDetailLoader::new(Arc::clone(&preview_service), Arc::clone(&runner), Arc::clone(&wake));
         Self {
             clock,
             preview_service,
@@ -555,6 +561,7 @@ impl ImagePresenter {
             stat_worker: stat_worker.unwrap_or_else(|| NavigationStatWorker::shared().clone()),
             inbox: CompletionInbox::new(wake),
             zoom_detail,
+            multi_detail,
             compare_cache: ComparePairCache::new(),
             viewer_decode_cancel: None,
             navigation: None,
@@ -698,6 +705,7 @@ impl ImagePresenter {
         self.info_while_original_shown = None;
         let effects = self.zoom_detail.reset();
         self.apply_zoom_effects(effects);
+        self.multi_detail.reset();
         self.update_current_image(None, 0, 0, None);
         if !self.compare.clear(&env.format).is_empty() {
             self.changes |= PresenterChanges::COMPARE;
@@ -729,13 +737,17 @@ impl ImagePresenter {
         loop {
             let zoom_pending = self.zoom_detail.queued_events() > 0;
             let events = self.inbox.drain();
-            if !zoom_pending && events.is_empty() {
+            let details_done = self.multi_detail.pump();
+            if !zoom_pending && events.is_empty() && !details_done {
                 break;
             }
             let effects = self.zoom_detail.pump();
             self.apply_zoom_effects(effects);
             for event in events {
                 self.dispatch(env, event);
+            }
+            if details_done {
+                self.update_multi_detail(env);
             }
         }
         self.take_changes()
@@ -748,6 +760,7 @@ impl ImagePresenter {
             && self.inbox.is_empty()
             && !self.zoom_detail.pending_load()
             && self.zoom_detail.queued_events() == 0
+            && !self.multi_detail.pending_load()
     }
 
     /// Hang guard for tests: blocks until a worker completion is queued (presenter or zoom loader) or `timeout` elapsed. Never called by production code.
@@ -756,10 +769,13 @@ impl ImagePresenter {
         const SLICE: std::time::Duration = std::time::Duration::from_millis(2);
         let deadline = Instant::now() + timeout;
         loop {
-            if !self.inbox.is_empty() || self.zoom_detail.queued_events() > 0 {
+            if !self.inbox.is_empty() || self.zoom_detail.queued_events() > 0 || self.multi_detail.queued_events() > 0 {
                 return true;
             }
-            if self.inbox.wait_ready(SLICE) || self.zoom_detail.wait_for_event(SLICE) {
+            if self.inbox.wait_ready(SLICE)
+                || self.zoom_detail.wait_for_event(SLICE)
+                || self.multi_detail.wait_for_event(SLICE)
+            {
                 return true;
             }
             if Instant::now() >= deadline {
