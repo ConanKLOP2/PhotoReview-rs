@@ -76,11 +76,14 @@ pub struct FileActionResult {
     pub source_removed: bool,
     /// Source already has the requested exact spelling; no journal line was written.
     pub no_change: bool,
+    /// Rust-only (R4a): what happened to the sidecars of a Move/Copy. `None` (default): carrying is off or there is
+    /// nothing to say.
+    pub companions: Option<Box<CompanionReport>>,
 }
 
 impl FileActionResult {
     /// Defaults: `rejected` false, `journal_persisted` TRUE, `journal_error` None, `permanently_deleted` false,
-    /// `source_removed` false.
+    /// `source_removed` false, `companions` None.
     pub fn new(
         succeeded: bool,
         operation: FileOperationType,
@@ -104,6 +107,7 @@ impl FileActionResult {
             permanently_deleted: false,
             source_removed: false,
             no_change: false,
+            companions: None,
         }
     }
 }
@@ -180,10 +184,14 @@ pub struct CaptureGroupActionResult {
     pub permanently_deleted: bool,
     /// Partner files that were missing and skipped. Default None.
     pub skipped_missing: Option<Vec<String>>,
+    /// Rust-only (R4a): `Some` when a Move/Copy of this capture ran with sidecar carrying on; its sidecar members are
+    /// then undone leniently. Default None.
+    pub companions: Option<Box<CompanionReport>>,
 }
 
 impl CaptureGroupActionResult {
-    /// Defaults: `journal_persisted` TRUE, `journal_error` None, `permanently_deleted` false, `skipped_missing` None.
+    /// Defaults: `journal_persisted` TRUE, `journal_error` None, `permanently_deleted` false, `skipped_missing` None,
+    /// `companions` None.
     pub fn new(
         succeeded: bool,
         rejected: bool,
@@ -205,6 +213,7 @@ impl CaptureGroupActionResult {
             journal_error: None,
             permanently_deleted: false,
             skipped_missing: None,
+            companions: None,
         }
     }
 }
@@ -250,6 +259,25 @@ impl UndoResult {
 }
 
 // Companions of one photo (Rust-only: no C# counterpart, `docs/LIGHTROOM-PLAN.md` R3)
+
+/// What a Move or Copy did with the sidecars (R4a).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CompanionReport {
+    /// One photo only: the journaled manifest, the photo first then its sidecars. Empty when nothing travelled with the
+    /// photo, and for a capture group (whose members are on its result).
+    pub members: Vec<JournalGroupMember>,
+    /// Sidecars that stay because another photo owns them too, or their name is ambiguous.
+    pub left_behind: Vec<String>,
+    /// Sidecars skipped because the destination already holds an identical file; the source one stays.
+    pub already_there: Vec<String>,
+}
+
+impl CompanionReport {
+    /// Nothing travelled and nothing to say.
+    pub fn is_empty(&self) -> bool {
+        self.members.is_empty() && self.left_behind.is_empty() && self.already_there.is_empty()
+    }
+}
 
 /// The kind of a companion file that sits beside a photo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

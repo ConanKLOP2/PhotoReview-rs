@@ -8,9 +8,10 @@ use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use pr_core::catalog::types::CaptureGroup;
+use pr_core::file_actions::companion_texts::{self, CompanionText};
 use pr_core::file_actions::rename::{CaptureGroupRenamePlan, PathKeyMap, RenameNamePolicy, RenameRequest};
 use pr_core::file_actions::types::{
-    CaptureGroupActionRequest, CaptureGroupActionResult, FileActionRequest, FileActionResult,
+    CaptureGroupActionRequest, CaptureGroupActionResult, CompanionReport, FileActionRequest, FileActionResult,
 };
 use pr_core::model::FileOperationType;
 use pr_core::sync::CancelToken;
@@ -73,6 +74,16 @@ pub(super) enum CoreTail {
         /// the journal line was not written; `StatusActionJournalNotSaved` is appended after a space.
         journal_not_saved: bool,
         /// Move-to / Copy-to: what runs after this tail ended the core (C# code after `ExecuteFileActionCoreAsync` returned true).
+        then: Option<MoveCopyTail>,
+        /// Rust-only (R4a): the sidecar note, appended after the warning.
+        sidecars: Option<String>,
+    },
+    /// Rust-only (R4a): a success that left sidecars behind: the note (and the journal notice) after the presenter, only
+    /// while the folder is still current. Result `Finished{true}`.
+    SidecarNotice {
+        folder_gen: i64,
+        notice: String,
+        journal_not_saved: bool,
         then: Option<MoveCopyTail>,
     },
     /// C# `else if (journalNotSaved)` branch: nothing else wrote a status for this success except the
@@ -626,6 +637,29 @@ impl FileActionController {
         self.deps.texts.format(key, args)
     }
 
+    /// Rust-only (R4a): what to tell the user about sidecars that did not travel; `None` when all did or there were none.
+    fn sidecar_notice(&self, report: Option<&CompanionReport>) -> Option<String> {
+        let report = report?;
+        let localizer = self.deps.texts.localizer();
+        let names = |paths: &[String]| paths.iter().map(|p| get_file_name(p)).collect::<Vec<_>>().join(", ");
+        let mut parts = Vec::new();
+        if !report.left_behind.is_empty() {
+            let left = names(&report.left_behind);
+            parts.push(companion_texts::text_for(
+                localizer.code(),
+                CompanionText::LeftBehind(&left),
+            ));
+        }
+        if !report.already_there.is_empty() {
+            let there = names(&report.already_there);
+            parts.push(companion_texts::text_for(
+                localizer.code(),
+                CompanionText::AlreadyThere(&there),
+            ));
+        }
+        (!parts.is_empty()).then(|| parts.join(" "))
+    }
+
     /// `status` followed by a space and `StatusActionJournalNotSaved` when the journal line was not written.
     fn with_journal_notice(&self, status: String, journal_not_saved: bool) -> String {
         if journal_not_saved {
@@ -1166,6 +1200,13 @@ impl FileActionController {
             .map_or_else(|| flight.source.clone(), |e| e.path().to_string());
         cx.sink.update_session_path(&session);
 
+        let sidecars = self.sidecar_notice(match result {
+            IoResult::Group(g) => g.companions.as_deref(),
+            IoResult::Single(s) => s.companions.as_deref(),
+        });
+        // Move-to / Copy-to write their own final status after this one: keep the note in it.
+        self.last_partner_missing_warning.clone_from(&sidecars);
+
         let skipped = match result {
             IoResult::Group(g) => g.skipped_missing.as_deref().filter(|s| !s.is_empty()),
             IoResult::Single(_) => None,
@@ -1187,6 +1228,7 @@ impl FileActionController {
                     is_remove: flight.is_remove,
                     journal_not_saved,
                     then,
+                    sidecars,
                 },
             ));
         }
@@ -1201,7 +1243,7 @@ impl FileActionController {
             };
             show_status(
                 cx,
-                &self.with_journal_notice(text, journal_not_saved),
+                &self.with_journal_notice(with_note(text, sidecars.as_deref()), journal_not_saved),
                 journal_not_saved,
             );
         } else if flight.operation == FileOperationType::Copy {
@@ -1216,9 +1258,24 @@ impl FileActionController {
             );
             show_status(
                 cx,
-                &self.with_journal_notice(copied, journal_not_saved),
+                &self.with_journal_notice(with_note(copied, sidecars.as_deref()), journal_not_saved),
                 journal_not_saved,
             );
+        } else if let Some(notice) = sidecars {
+            // Like the journal notice: the presenter writes its own status, so the note comes after it.
+            let then = match &flight.after {
+                AfterCore::MoveCopyTo(tail) => Some(tail.clone()),
+                AfterCore::Nothing => None,
+            };
+            return SuccessEnd::Step(self.await_present(
+                cx,
+                CoreTail::SidecarNotice {
+                    folder_gen: flight.folder_gen,
+                    notice,
+                    journal_not_saved,
+                    then,
+                },
+            ));
         } else if journal_not_saved {
             // Nothing else wrote a status for this success except the presenter: let it finish first.
             let then = match &flight.after {
@@ -1362,6 +1419,7 @@ impl FileActionController {
                 is_remove,
                 journal_not_saved,
                 then,
+                sidecars,
             } => {
                 follow_up = then;
                 if self.deps.clock.is_folder_current(folder_gen) {
@@ -1369,6 +1427,7 @@ impl FileActionController {
                         keys::STATUS_GROUP_PARTNER_MISSING,
                         &[LocArg::new("fileName", file_name), LocArg::new("missing", missing)],
                     );
+                    let missing_text = with_note(missing_text, sidecars.as_deref());
                     self.last_partner_missing_warning = Some(missing_text.clone());
                     let status = if is_remove && cx.catalog.count() == 0 {
                         format!(
@@ -1381,6 +1440,22 @@ impl FileActionController {
                     show_status(
                         cx,
                         &self.with_journal_notice(status, journal_not_saved),
+                        journal_not_saved,
+                    );
+                }
+                done(true)
+            }
+            CoreTail::SidecarNotice {
+                folder_gen,
+                notice,
+                journal_not_saved,
+                then,
+            } => {
+                follow_up = then;
+                if self.deps.clock.is_folder_current(folder_gen) {
+                    show_status(
+                        cx,
+                        &self.with_journal_notice(notice, journal_not_saved),
                         journal_not_saved,
                     );
                 }
@@ -1455,14 +1530,16 @@ impl FileActionController {
         self.with_undo(|u| u.register(result));
 
         let file_name = get_file_name(&result.source).to_string();
+        let sidecars = self.sidecar_notice(result.companions.as_deref());
         match result.operation {
             FileOperationType::Move => {
                 if let Some(destination) = result.destination_path.as_deref().filter(|d| !d.is_empty()) {
                     let folder = get_directory_name(destination).unwrap_or_default();
-                    cx.sink.show_late_action_status(&self.status_of(
+                    let text = self.status_of(
                         keys::STATUS_LATE_MOVE_UNDOABLE,
                         &[LocArg::new("fileName", file_name), LocArg::new("folder", folder)],
-                    ));
+                    );
+                    cx.sink.show_late_action_status(&with_note(text, sidecars.as_deref()));
                 }
             }
             FileOperationType::Recycle if result.permanently_deleted => {
@@ -1479,6 +1556,14 @@ impl FileActionController {
             }
             FileOperationType::Copy => {}
         }
+    }
+}
+
+/// Rust-only (R4a): `text`, followed by a space and `note` when there is one.
+fn with_note(text: String, note: Option<&str>) -> String {
+    match note {
+        Some(note) => format!("{text} {note}"),
+        None => text,
     }
 }
 

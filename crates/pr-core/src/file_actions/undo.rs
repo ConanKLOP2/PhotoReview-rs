@@ -18,6 +18,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::case_only_rename::CaseOnlyRename;
+use super::companion_texts::{self, CompanionText};
+use super::companions::is_companion_path;
 use super::errors::{self, JournalCodedError};
 use super::journal::OperationJournal;
 use super::journal_line::{JournalDateTime, JournalEntry, JournalGroupMember};
@@ -148,6 +150,10 @@ pub trait UndoTexts: Send + Sync {
     fn core_undo_group_partially_restored(&self, restored: usize, total: usize, names: &str) -> String;
     /// `Tr.CoreRecoveryAlreadyHandled` (`core.recovery.alreadyHandled`).
     fn core_recovery_already_handled(&self) -> String;
+    /// Rust-only (R4a): the photo is back, these sidecars (file names joined with ", ") are not. Default English.
+    fn undo_sidecars_not_returned(&self, names: &str) -> String {
+        companion_texts::english(CompanionText::NotReturned(names))
+    }
 }
 
 /// The built-in English catalog (`en.json` at d92d6aae). A test compares every text with
@@ -223,6 +229,9 @@ struct UndoActionRecord {
     permanent: bool,
     /// `Some` (non-empty) only for a group action.
     group_members: Option<Vec<JournalGroupMember>>,
+    /// Rust-only (R4a): a group Move made with sidecar carrying on. Its `.xmp`/`.acr` members come back even when
+    /// edited since, and one that cannot come back does not hold the photo (`docs/LIGHTROOM-PLAN.md`, P-500).
+    lenient_sidecars: bool,
     /// The Failed Recovery line of a part-way group Delete (C# `FailedEntry`), never changed.
     failed_entry: Option<JournalEntry>,
     /// C# `CurrentFailedEntry { get; set; } = FailedEntry`: the latest Failed line this action put in the journal for
@@ -406,6 +415,27 @@ impl UndoService {
         if !result.succeeded || result.rejected {
             return;
         }
+        // R4a: a Move that carried sidecars is undone as the manifest it was journaled as.
+        let carried = result
+            .companions
+            .as_deref()
+            .map(|report| report.members.as_slice())
+            .filter(|members| !members.is_empty() && result.operation == FileOperationType::Move);
+        if let Some(members) = carried {
+            let mut record = UndoActionRecord::new(
+                FileOperationType::Move,
+                result.source.clone(),
+                result.destination_path.clone(),
+                result.size,
+                result.last_write_utc,
+                false,
+                Some(members.to_vec()),
+                None,
+            );
+            record.lenient_sidecars = true;
+            self.last_undo_action = Some(Arc::new(record));
+            return;
+        }
         match (result.operation, result.destination_path.as_deref()) {
             (FileOperationType::Move, Some(destination)) if !destination.is_empty() => {
                 self.move_history.push((result.source.clone(), destination.to_owned()));
@@ -493,7 +523,7 @@ impl UndoService {
                     && entry.group_members.as_ref().is_some_and(|members| !members.is_empty())
             })
             .cloned();
-        self.last_undo_action = Some(Arc::new(UndoActionRecord::new(
+        let mut record = UndoActionRecord::new(
             result.operation,
             source,
             destination,
@@ -502,7 +532,9 @@ impl UndoService {
             permanent,
             Some(members),
             failed_entry,
-        )));
+        );
+        record.lenient_sidecars = result.operation == FileOperationType::Move && result.companions.is_some();
+        self.last_undo_action = Some(Arc::new(record));
     }
 
     /// C# `UndoMoveAsync`: undoes the Move on TOP of the history (not necessarily the last action). Blocking; takes
@@ -1019,11 +1051,29 @@ impl UndoService {
             });
         }
         let mut pending: Vec<JournalGroupMember> = Vec::new();
+        // R4a: the original paths of the sidecars that stay where they are (never a photo).
+        let mut not_returned: Vec<String> = Vec::new();
         for undo_member in &mut undo_members {
             let original = undo_member.destination.clone().unwrap_or_default();
             let source_stat = CaseOnlyRename::stat_as(self.file_system.as_ref(), &undo_member.source, Some(&original))?;
             let destination_stat =
                 CaseOnlyRename::stat_as(self.file_system.as_ref(), &original, Some(&undo_member.source))?;
+            if action.lenient_sidecars && is_companion_path(&original) {
+                match (source_stat, destination_stat) {
+                    // Its old place is free: it goes back as it is now, edited or not.
+                    (Some(now), None) => {
+                        undo_member.size = i64::try_from(now.length).unwrap_or(i64::MAX);
+                        undo_member.last_write_utc = JournalDateTime::utc(now.last_write_utc);
+                        pending.push(undo_member.clone());
+                    }
+                    // Nothing of it is left to move and its old place holds a file: an earlier try returned it (it may
+                    // have been edited before or after), or the user did.
+                    (None, Some(_)) => restored.push(original),
+                    // The old place is taken, or the moved sidecar is gone: the photo returns without it.
+                    (Some(_), Some(_)) | (None, None) => not_returned.push(original),
+                }
+                continue;
+            }
             if source_stat.is_some() && destination_stat.is_some() {
                 return Err(Self::plain_error(self.texts.core_undo_source_or_destination_changed()));
             }
@@ -1046,12 +1096,18 @@ impl UndoService {
             undo_member.last_write_utc = JournalDateTime::utc(source_stat.last_write_utc);
             pending.push(undo_member.clone());
         }
+        // A sidecar that stays is not part of the journaled undo.
+        undo_members.retain(|member| {
+            !not_returned
+                .iter()
+                .any(|path| member.destination.as_deref() == Some(path.as_str()))
+        });
         if pending.is_empty() {
             // Everything is already back: drop the entry instead of failing the same way on every later Ctrl+Z.
             let resumed = self.resolve_partial_undo(action);
             self.drop_group_undo(members);
             if resumed {
-                return Ok(Self::group_move_success(action, members));
+                return Ok(self.group_move_success(action, members, &not_returned));
             }
             return Err(Self::plain_error(self.texts.core_recovery_already_handled()));
         }
@@ -1107,7 +1163,7 @@ impl UndoService {
         self.drop_group_undo(members);
         Ok(UndoResult {
             journal_error,
-            ..Self::group_move_success(action, members)
+            ..self.group_move_success(action, members, &not_returned)
         })
     }
 
@@ -1125,16 +1181,33 @@ impl UndoService {
         }
     }
 
-    /// The success result of a group Move undo: every member source, in member order.
-    fn group_move_success(action: &UndoActionRecord, members: &[JournalGroupMember]) -> UndoResult {
+    /// The success result of a group Move undo: every member source that came back, in member order, plus (R4a) the
+    /// note naming the sidecars that did not.
+    fn group_move_success(
+        &self,
+        action: &UndoActionRecord,
+        members: &[JournalGroupMember],
+        not_returned: &[String],
+    ) -> UndoResult {
+        let names = not_returned
+            .iter()
+            .map(|path| get_file_name(path))
+            .collect::<Vec<_>>()
+            .join(", ");
         UndoResult {
-            restored_paths: Some(members.iter().map(|member| member.source.clone()).collect()),
+            restored_paths: Some(
+                members
+                    .iter()
+                    .filter(|member| !not_returned.contains(&member.source))
+                    .map(|member| member.source.clone())
+                    .collect(),
+            ),
             ..UndoResult::new(
                 true,
                 Some(FileOperationType::Move),
                 action.source.clone(),
                 action.destination.clone(),
-                None,
+                (!not_returned.is_empty()).then(|| self.texts.undo_sidecars_not_returned(&names)),
             )
         }
     }
@@ -1497,6 +1570,7 @@ impl UndoActionRecord {
             last_write_utc,
             permanent,
             group_members,
+            lenient_sidecars: false,
             current_failed_entry: Mutex::new(failed_entry.clone()),
             failed_entry,
             undo_journal_ids: None,

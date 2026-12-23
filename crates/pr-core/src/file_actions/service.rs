@@ -6,12 +6,14 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
 use std::sync::Arc;
 
 use crate::abstractions::{Clock, CopyCreationProof, FileStat, FileSystem, RecycleBin};
 use crate::file_actions::case_only_rename::CaseOnlyRename;
+use crate::file_actions::companion_texts::{self, CompanionText};
+use crate::file_actions::companions::{find_companions, is_companion_path};
 use crate::file_actions::destination_policy::{self, ActionDestinationCheck};
 use crate::file_actions::errors::{self, JournalCodedError};
 use crate::file_actions::journal::OperationJournal;
@@ -20,8 +22,8 @@ use crate::file_actions::partial_cleanup;
 use crate::file_actions::recovery_retry::same_fingerprint;
 use crate::file_actions::transaction::JournalTransaction;
 use crate::file_actions::types::{
-    CaptureGroupActionRequest, CaptureGroupActionResult, CaptureGroupMemberResult, FileActionRequest, FileActionResult,
-    JournalGroupMember, matches_moved_destination,
+    CaptureGroupActionRequest, CaptureGroupActionResult, CaptureGroupMemberResult, CompanionReport, FileActionRequest,
+    FileActionResult, JournalGroupMember, matches_moved_destination,
 };
 use crate::file_actions::undo::{FileActionGate, GateFlag, GateToken, MoveOverride};
 use crate::io::physical::new_guid_n;
@@ -80,6 +82,14 @@ pub trait FileActionTexts: Send + Sync {
     /// `Tr.CoreGroupActionRollbackFailed(message, count)` (`core.groupAction.rollbackFailed`, placeholders `{message}`,
     /// `{count}`; the number is rendered invariant).
     fn core_group_action_rollback_failed(&self, message: &str, count: usize) -> String;
+    /// Rust-only (R4a): a different file holds a sidecar's name at the destination. Default English.
+    fn file_action_sidecar_differs(&self, path: &str) -> String {
+        companion_texts::english(CompanionText::Differs(path))
+    }
+    /// Rust-only (R4a): a listed sidecar cannot be inspected. Default English.
+    fn file_action_sidecar_unreadable(&self, path: &str) -> String {
+        companion_texts::english(CompanionText::Unreadable(path))
+    }
 }
 
 /// The built-in English catalog (`assets/languages/en.json`). A test compares every text with the asset.
@@ -134,6 +144,9 @@ impl FileActionTexts for EnglishFileActionTexts {
     }
 }
 
+/// Read at use time: whether Move/Copy carry the `.xmp`/`.acr` sidecars (`MetadataSettings::carry_sidecars`).
+pub type CarrySidecars = Arc<dyn Fn() -> bool + Send + Sync>;
+
 /// Test seam type: see [`FileActionService::with_after_mutation_fault`].
 pub type AfterMutationFault = Arc<dyn Fn() -> io::Result<()> + Send + Sync>;
 
@@ -149,6 +162,8 @@ pub struct FileActionService {
     move_override: Option<MoveOverride>,
     /// test seam: runs right after a Recycle marked its mutation completed (always `None` in production).
     after_mutation_fault: Option<AfterMutationFault>,
+    /// Rust-only (R4a); `None` = never carry.
+    carry_sidecars: Option<CarrySidecars>,
     texts: Arc<dyn FileActionTexts>,
     /// C# `private int _inProgress` (free / held) as a [`GateFlag`] that remembers WHICH token holds it; every access is
     /// `SeqCst` (C# `Interlocked.CompareExchange` / `Volatile.Read` / `Volatile.Write`).
@@ -184,6 +199,7 @@ impl FileActionService {
             recycle_bin,
             move_override: None,
             after_mutation_fault: None,
+            carry_sidecars: None,
             texts: Arc::new(EnglishFileActionTexts),
             in_progress: Arc::new(GateFlag::new()),
         }
@@ -200,6 +216,17 @@ impl FileActionService {
     pub fn with_after_mutation_fault(mut self, fault: AfterMutationFault) -> Self {
         self.after_mutation_fault = Some(fault);
         self
+    }
+
+    /// Rust-only (R4a, `docs/LIGHTROOM-PLAN.md`): Move and Copy carry the photo's sidecars while `carry` answers true.
+    /// Without this call (the default) nothing is carried and the journal is byte-identical to C#.
+    pub fn with_carry_sidecars(mut self, carry: CarrySidecars) -> Self {
+        self.carry_sidecars = Some(carry);
+        self
+    }
+
+    fn carries_sidecars(&self) -> bool {
+        self.carry_sidecars.as_ref().is_some_and(|carry| carry())
     }
 
     /// The UI-language catalog (C# reads the ambient `Tr.*`); default [`EnglishFileActionTexts`].
@@ -253,7 +280,7 @@ impl FileActionService {
         let mut run = GroupRun::new();
         let result = match self.run_group(request, cancel, &group_id, &mut run) {
             Ok(result) => result,
-            Err(failure) => self.group_failure(request, &group_id, &mut run, failure),
+            Err(failure) => self.group_failure(request.operation, &group_id, &mut run, failure),
         };
         // C# `finally { tx?.Dispose(); End(); }`: the transaction first, then the gate.
         drop(run);
@@ -437,6 +464,28 @@ impl FileActionService {
                     result.no_change = true;
                     return Ok(result);
                 }
+                // Rust-only (R4a): the photo and its sidecars go together, as ONE manifest line, or not at all.
+                if rename_file_name.is_none() && self.carries_sidecars() {
+                    let plan = self.plan_companions(source, &destination_folder)?;
+                    if !plan.sidecars.is_empty() {
+                        let photo = JournalGroupMember {
+                            source: source.to_owned(),
+                            destination: Some(destination_path),
+                            size: run.source_size,
+                            last_write_utc: JournalDateTime::utc(run.source_last_write),
+                            permanent: false,
+                        };
+                        return Ok(self.run_with_companions(
+                            request.operation,
+                            cancel,
+                            &destination_folder,
+                            photo,
+                            plan,
+                        ));
+                    }
+                    run.companions = (!plan.report.is_empty()).then(|| Box::new(plan.report));
+                }
+
                 // only after every pre-check passed (a missing source never leaves an empty folder).
                 if rename_file_name.is_none() {
                     run.created_folders = self.create_destination_folder(&destination_folder)?;
@@ -500,6 +549,7 @@ impl FileActionService {
                 Ok(FileActionResult {
                     journal_persisted: journal_error.is_none(),
                     journal_error,
+                    companions: run.companions.take(),
                     ..FileActionResult::new(
                         true,
                         request.operation,
@@ -729,6 +779,10 @@ impl FileActionService {
             destination_folder = Some(folder);
         }
 
+        // Rust-only (R4a): only a Move/Copy into a folder carries sidecars; a rename does not.
+        let carrying = destination_folder.is_some() && self.carries_sidecars();
+        let mut report = CompanionReport::default();
+
         // preflight every path, in group order.
         let image_paths = request.group.image_paths();
         let mut members: Vec<JournalGroupMember> = Vec::with_capacity(paths.len());
@@ -750,6 +804,14 @@ impl FileActionService {
                 let target = combine(folder, get_file_name(source));
                 // NOTE: "exists" BEFORE the reparse check here (the single path does it the other way round).
                 if self.fs.file_exists(Path::new(&target)) {
+                    // R4a: an identical sidecar at the destination is skipped, a different one stops the action.
+                    if carrying && is_companion_path(source) {
+                        if self.same_content(source, &stat, &target)? {
+                            report.already_there.push(source.clone());
+                            continue;
+                        }
+                        return Err(io::Error::other(self.texts.file_action_sidecar_differs(&target)).into());
+                    }
                     return Err(io::Error::other(self.texts.core_file_action_destination_exists(&target)).into());
                 }
                 if !rooted
@@ -837,6 +899,34 @@ impl FileActionService {
             return Err(self.source_missing(&gone).into());
         }
 
+        // R4a: the sidecars of the capture's images that the group does not list yet (`.acr`, a second `.xmp`).
+        if let Some(folder) = destination_folder.as_deref().filter(|_| carrying) {
+            let listed = |list: &[String], path: &str| list.iter().any(|other| eq_ignore_case(other, path));
+            for image in image_paths {
+                if !members.iter().any(|member| eq_ignore_case(&member.source, image)) {
+                    continue;
+                }
+                let found = find_companions(&*self.fs, image)?;
+                for companion in found.carried() {
+                    // The group's own sidecar was handled above. Two images never own the same companion.
+                    if listed(paths, &companion.path) {
+                        continue;
+                    }
+                    let target = combine(folder, get_file_name(&companion.path));
+                    members.extend(self.plan_sidecar(&companion.path, target, &mut report)?);
+                }
+                for left in found
+                    .left_behind()
+                    .map(|companion| &companion.path)
+                    .chain(&found.unresolved)
+                {
+                    if !listed(paths, left) {
+                        report.left_behind.push(left.clone());
+                    }
+                }
+            }
+        }
+
         // the bin of each volume must hold all of that volume's members together.
         if operation == FileOperationType::Recycle {
             if let Some(overflow) = errors::first_overflow(&*self.recycle_bin, &members) {
@@ -850,9 +940,42 @@ impl FileActionService {
         if let Some(folder) = &destination_folder {
             run.created_folders = self.create_destination_folder(folder)?;
         }
+        let any_permanent = run.manifest.iter().any(|member| member.permanent);
+        let (committed, journal_error) = self.run_manifest(operation, cancel, group_id, run)?;
+        let complete = run
+            .manifest
+            .iter()
+            .map(|member| CaptureGroupMemberResult::new(member.clone(), true, false))
+            .collect();
+        Ok(CaptureGroupActionResult {
+            journal_persisted: journal_error.is_none(),
+            journal_error,
+            permanently_deleted: operation == FileOperationType::Recycle && any_permanent,
+            skipped_missing: (!run.missing.is_empty()).then(|| run.missing.clone()),
+            companions: carrying.then(|| Box::new(report)),
+            ..CaptureGroupActionResult::new(
+                true,
+                false,
+                operation,
+                group_id,
+                Some(Box::new(committed)),
+                complete,
+                None,
+            )
+        })
+    }
+
+    /// The journaled half of a group action: ONE Prepared manifest line, the members in order, then Committed. An `Err`
+    /// leaves `run` for [`Self::group_failure`].
+    fn run_manifest<'a>(
+        &'a self,
+        operation: FileOperationType,
+        cancel: &CancelToken,
+        group_id: &str,
+        run: &mut GroupRun<'a>,
+    ) -> Result<(JournalEntry, Option<String>), ActionFailure> {
         let Some(first_member) = run.manifest.first() else {
-            // Unreachable: the earlier check guarantees at least one member.
-            return Err(self.source_missing(first_path).into());
+            return Err(io::Error::other(self.texts.core_file_action_group_needs_two_paths()).into());
         };
         let all_permanent = run.manifest.iter().all(|member| member.permanent);
         let any_permanent = run.manifest.iter().any(|member| member.permanent);
@@ -872,10 +995,9 @@ impl FileActionService {
             group_id: Some(group_id.to_owned()),
             group_members: Some(run.manifest.clone()),
         };
-        let tx = run
-            .tx
-            .insert(JournalTransaction::new(&self.journal, &*self.clock, prepared, None));
-        tx.begin()?;
+        run.tx
+            .insert(JournalTransaction::new(&self.journal, &*self.clock, prepared, None))
+            .begin()?;
 
         // members in manifest order.
         for member in &run.manifest {
@@ -954,40 +1076,145 @@ impl FileActionService {
             run.in_flight = None;
         }
 
+        let Some(tx) = run.tx.as_mut() else {
+            // Unreachable: inserted above.
+            return Err(io::Error::other(self.texts.core_file_action_group_needs_two_paths()).into());
+        };
         tx.mark_mutation_completed();
-        let (committed, journal_error) = tx.commit();
-        let complete = run
-            .manifest
-            .iter()
-            .map(|member| CaptureGroupMemberResult::new(member.clone(), true, false))
+        Ok(tx.commit())
+    }
+
+    /// Rust-only (R4a): what carrying means for one photo. Nothing is changed; `Err` stops the action before any
+    /// journal line.
+    fn plan_companions(&self, photo: &str, destination_folder: &str) -> io::Result<CompanionPlan> {
+        let found = find_companions(&*self.fs, photo)?;
+        let mut plan = CompanionPlan::default();
+        plan.report.left_behind = found
+            .left_behind()
+            .map(|companion| companion.path.clone())
+            .chain(found.unresolved.iter().cloned())
             .collect();
-        Ok(CaptureGroupActionResult {
-            journal_persisted: journal_error.is_none(),
-            journal_error,
-            permanently_deleted: operation == FileOperationType::Recycle && any_permanent,
-            skipped_missing: (!run.missing.is_empty()).then(|| run.missing.clone()),
-            ..CaptureGroupActionResult::new(
-                true,
-                false,
+        for companion in found.carried() {
+            let target = combine(destination_folder, get_file_name(&companion.path));
+            plan.sidecars
+                .extend(self.plan_sidecar(&companion.path, target, &mut plan.report)?);
+        }
+        Ok(plan)
+    }
+
+    /// One sidecar: the member to carry; `None` when the destination already holds the identical file (recorded in
+    /// `report`); an error when it holds a different one or the sidecar cannot be inspected.
+    fn plan_sidecar(
+        &self,
+        source: &str,
+        target: String,
+        report: &mut CompanionReport,
+    ) -> io::Result<Option<JournalGroupMember>> {
+        let Some(stat) = self.stat(source)? else {
+            return Err(io::Error::other(self.texts.file_action_sidecar_unreadable(source)));
+        };
+        if self.fs.file_exists(Path::new(&target)) {
+            if self.same_content(source, &stat, &target)? {
+                report.already_there.push(source.to_owned());
+                return Ok(None);
+            }
+            return Err(io::Error::other(self.texts.file_action_sidecar_differs(&target)));
+        }
+        Ok(Some(JournalGroupMember {
+            source: source.to_owned(),
+            destination: Some(target),
+            size: size_of(&stat),
+            last_write_utc: JournalDateTime::utc(stat.last_write_utc),
+            permanent: false,
+        }))
+    }
+
+    /// Byte equality; a target that cannot be inspected is not identical.
+    fn same_content(&self, source: &str, source_stat: &FileStat, target: &str) -> io::Result<bool> {
+        if self.stat(target)?.is_none_or(|stat| stat.length != source_stat.length) {
+            return Ok(false);
+        }
+        let read = |path: &str| -> io::Result<Vec<u8>> {
+            let mut bytes = Vec::new();
+            self.fs
+                .open_read_shared(Path::new(path), 64 * 1024)?
+                .read_to_end(&mut bytes)?;
+            Ok(bytes)
+        };
+        Ok(read(source)? == read(target)?)
+    }
+
+    /// Rust-only (R4a): a single Move/Copy that has sidecars runs as a group manifest (photo first) with the group's
+    /// compensation, and reports as the single action it is for the caller.
+    fn run_with_companions(
+        &self,
+        operation: FileOperationType,
+        cancel: &CancelToken,
+        destination_folder: &str,
+        photo: JournalGroupMember,
+        plan: CompanionPlan,
+    ) -> FileActionResult {
+        let source = photo.source.clone();
+        let destination = photo.destination.clone();
+        let (size, last_write) = (photo.size, photo.last_write_utc.value);
+        let mut report = plan.report;
+        let group_id = new_guid_n();
+        let mut run = GroupRun::new();
+        run.manifest.push(photo);
+        run.manifest.extend(plan.sidecars);
+        let outcome = self
+            .create_destination_folder(destination_folder)
+            .map_err(ActionFailure::from)
+            .and_then(|created| {
+                run.created_folders = created;
+                self.run_manifest(operation, cancel, &group_id, &mut run)
+            });
+        let result = |succeeded: bool, error: Option<String>| {
+            FileActionResult::new(
+                succeeded,
                 operation,
-                group_id,
-                Some(Box::new(committed)),
-                complete,
-                None,
+                source.clone(),
+                destination.clone(),
+                size,
+                last_write,
+                error,
             )
-        })
+        };
+        match outcome {
+            Ok((_, journal_error)) => {
+                report.members = std::mem::take(&mut run.manifest);
+                FileActionResult {
+                    journal_persisted: journal_error.is_none(),
+                    journal_error,
+                    companions: Some(Box::new(report)),
+                    ..result(true, None)
+                }
+            }
+            Err(failure) => {
+                let prepared = run.tx.as_ref().is_some_and(JournalTransaction::is_prepared);
+                let failed = self.group_failure(operation, &group_id, &mut run, failure);
+                // a photo that could not be put back must not return to the review list.
+                let source_removed =
+                    operation == FileOperationType::Move && prepared && !self.fs.file_exists(Path::new(&source));
+                FileActionResult {
+                    journal_persisted: failed.journal_persisted,
+                    journal_error: failed.journal_error,
+                    source_removed,
+                    ..result(false, failed.error)
+                }
+            }
+        }
     }
 
     /// The C# `catch (Exception ex)` of `ExecuteGroupAsync`. The "unexpected exception type" arm has no
     /// twin: see [`Self::execute_group`].
     fn group_failure(
         &self,
-        request: &CaptureGroupActionRequest,
+        operation: FileOperationType,
         group_id: &str,
         run: &mut GroupRun<'_>,
         failure: ActionFailure,
     ) -> CaptureGroupActionResult {
-        let operation = request.operation;
         let prepared = run.tx.as_ref().is_some_and(JournalTransaction::is_prepared);
         if !prepared {
             self.remove_created_empty_folders(&run.created_folders);
@@ -1401,6 +1628,15 @@ struct SingleRun<'a> {
     /// Folders THIS call created for the destination (deepest first).
     created_folders: Vec<String>,
     rename_operation: bool,
+    /// R4a: notes about sidecars that did not travel, for a photo that runs the single path.
+    companions: Option<Box<CompanionReport>>,
+}
+
+/// R4a: the sidecars that travel with one photo, and what to say about the others.
+#[derive(Default)]
+struct CompanionPlan {
+    sidecars: Vec<JournalGroupMember>,
+    report: CompanionReport,
 }
 
 impl SingleRun<'_> {
@@ -1416,6 +1652,7 @@ impl SingleRun<'_> {
             copied_stat: None,
             created_folders: Vec::new(),
             rename_operation: false,
+            companions: None,
         }
     }
 }
