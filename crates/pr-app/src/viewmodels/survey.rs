@@ -115,6 +115,23 @@ impl SurveyViewModel {
         position.is_some()
     }
 
+    /// Keeps the cells whose path `keep` accepts, for a file action that took a photo away. A kept selected cell stays
+    /// selected; a removed one passes the selection to the cell that took its place, or to the new last cell.
+    pub fn remove_keeping_place(&mut self, mut keep: impl FnMut(&str) -> bool) {
+        let selected = self.selected;
+        let mut index = 0;
+        let mut before = 0;
+        self.cells.retain(|cell| {
+            let kept = keep(&cell.path);
+            if kept && index < selected {
+                before += 1;
+            }
+            index += 1;
+            kept
+        });
+        self.selected = before.min(self.cells.len().saturating_sub(1));
+    }
+
     /// The next cell to load: the selected one first, then in reading order. Loaded and failed cells are skipped.
     pub fn next_unloaded(&self) -> Option<&str> {
         self.cells
