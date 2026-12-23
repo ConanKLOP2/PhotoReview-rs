@@ -32,7 +32,7 @@ use pr_imaging::cache_key::{ImageCacheKey, KeyOptions};
 use pr_imaging::decode_types::DecodeBox;
 use pr_imaging::decoder_traits::DecodeError;
 use pr_imaging::preload::policy::{PreloadOutcome, Shape};
-use pr_imaging::preload::queue::{Candidate, PassInputs, QueueStep, RunQueue};
+use pr_imaging::preload::queue::{Candidate, PassInputs, PreloadFailureMemory, QueueStep, RunQueue};
 use pr_imaging::preload::target::{DelegateMemoryProbe, KeyError, PreloadTarget};
 use pr_imaging::preload_backoff::{PreloadBusyBackoff, PreviewSizeSampler};
 use pr_imaging::preload_order::{PreloadOptions, PreloadWindow};
@@ -299,6 +299,7 @@ struct Harness {
     probe: FakeProbe,
     sizes: PreviewSizeSampler,
     backoff: PreloadBusyBackoff,
+    failures: PreloadFailureMemory,
     log: RecordingLog,
     options: PreloadOptions,
     clock: Arc<AtomicI64>,
@@ -319,6 +320,7 @@ impl Harness {
             probe,
             sizes: PreviewSizeSampler::new(),
             backoff: PreloadBusyBackoff::new(),
+            failures: PreloadFailureMemory::default(),
             log: RecordingLog::new(),
             options,
             clock,
@@ -335,6 +337,7 @@ impl Harness {
             memory_probe: &self.probe,
             sizes: &self.sizes,
             busy_backoff: &self.backoff,
+            failures: &self.failures,
             log: &self.log,
             options: &self.options,
             clock_ms: &*self.clock_fn,
@@ -408,6 +411,33 @@ fn indices(seen: &[Seen]) -> Vec<i32> {
 
 fn unique(seen: &[Seen]) -> HashSet<i32> {
     seen.iter().map(|s| s.index).collect()
+}
+
+// ---- remembered failures (Rust-only, ADR-D-2026-12-24-preload-failure-memory) ----------------------------------------
+
+#[test]
+fn a_remembered_failure_is_skipped_until_its_preview_appears() {
+    let harness = Harness::new(
+        3,
+        options(PreloadWindow::new(2, 0), false, 2),
+        FakeProbe::new(Headroom::Fixed(true)),
+        KEY_BOX,
+    );
+    let key = harness.target.get_current_cache_key(&harness.entries[1]).expect("key");
+    let path = harness.entries[1].path();
+    harness.failures.record(path, &key);
+    let pass = || {
+        let mut queue = harness.queue(2);
+        queue.refresh(&harness.ctx(), inputs(1, 0)).expect("refresh");
+        indices(&harness.drain(&mut queue, false).0)
+    };
+    assert_eq!(pass(), [2]);
+
+    // The viewer decoded it after all: the failure is forgotten, so a later eviction preloads it again.
+    harness.target.mark_cached(1);
+    assert!(pass().is_empty());
+    harness.target.evict(1);
+    assert_eq!(pass(), [1]);
 }
 
 // ---- pause log (PreloadSchedulerGapTests.cs) -------------------------------------------------------------------------

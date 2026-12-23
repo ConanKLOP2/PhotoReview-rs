@@ -7,6 +7,7 @@ use std::time::Duration;
 use pr_core::abstractions::{MemoryProbe, MemorySnapshot};
 
 use crate::decode_types::DecodeBox;
+use crate::decoder_traits::DecodeError;
 use crate::preload_order::{PreloadOptions, PreloadWindow};
 
 use super::target::PreloadTarget;
@@ -83,6 +84,38 @@ pub enum PreloadOutcome {
 /// order pass (user turned back, preview evicted meanwhile) can queue it again.
 pub fn forget_unless_failed(outcome: PreloadOutcome) -> bool {
     outcome != PreloadOutcome::Failed
+}
+
+/// WIC HRESULTs that describe the file (or the codecs installed for it), not the moment: `UNKNOWNIMAGEFORMAT`,
+/// `COMPONENTNOTFOUND`, `BADIMAGE`, `BADHEADER`, `FRAMEMISSING`, `BADSTREAMDATA`.
+const PERMANENT_WIC_HRESULTS: [u32; 6] = [
+    0x8898_2F07,
+    0x8898_2F50,
+    0x8898_2F60,
+    0x8898_2F61,
+    0x8898_2F62,
+    0x8898_2F70,
+];
+
+fn is_permanent_wic_hresult(hresult: i32) -> bool {
+    // Bit reinterpretation: HRESULTs are written unsigned and carried signed.
+    PERMANENT_WIC_HRESULTS.contains(&(hresult as u32))
+}
+
+/// Rust-only (ADR-D-2026-12-24-preload-failure-memory): `true` when decoding the same file again would fail the same
+/// way, so a later run need not try. An allow-list: whatever is not named is retried. A `Com` failure, and a COM
+/// failure wrapped in `NotSupported`, count only with a HRESULT about the file (COM also carries device, network and
+/// resource failures).
+pub fn is_permanent_failure(error: &DecodeError) -> bool {
+    match error.kind() {
+        DecodeError::MissingCodec { .. }
+        | DecodeError::Format { .. }
+        | DecodeError::InvalidData { .. }
+        | DecodeError::BadImageFormat { .. } => true,
+        DecodeError::NotSupported { inner_hresult, .. } => inner_hresult.is_none_or(is_permanent_wic_hresult),
+        DecodeError::Com { hresult, .. } => is_permanent_wic_hresult(*hresult),
+        _ => false,
+    }
 }
 
 /// Verdict of one memory re-check (C# private enum `ResumeVerdict`).
