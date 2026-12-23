@@ -149,7 +149,23 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - The wheel works through the cell under the cursor; commands and 100 % work through the selected cell. A wheel that would navigate stays ignored in Compare.
 - A left click selects the cell, as before. There is no click-to-zoom or double-click Fit on a cell. A drag pans only when the photo is larger than its cell.
 - Another pair starts at Fit unless keep-zoom is on; the same pair keeps its view.
-- Cells are drawn from their previews until plan PR C4, so a zoom past the preview size looks soft. The info overlay and the "set current zoom as click level" menu item still read the single view.
+- The info overlay and the "set current zoom as click level" menu item still read the single view.
+
+### Full-resolution cells in Compare (plan PR C4)
+
+- A cell loads its original only when it is zoomed in past Fit and shows more device pixels than its preview has. One decode at a time, the selected cell first; a running decode is not interrupted by a selection change.
+- A cell back under that limit is drawn from its preview again; the decoded original stays held. A new navigation, another pair or leaving Compare cancels the decode that has not started and releases every original.
+- The GPU cache retains the image each cell is drawn from, so a replaced preview can be evicted; at most four originals are held.
+- The status line adds "Preview only: <files>" when a zoomed cell cannot get more pixels (a RAW without the full decoder, a full decode that fell back to the embedded JPEG, or a failed decode). A failure is not retried until the pair is presented again.
+- "Past the preview" is measured on the cell sizes of the last zoom or pan: resizing the window re-evaluates at the next gesture.
+- Undo: revert plan PR C4; Compare then draws previews only.
+
+### Layout for 2 to 4 cells (plan PR C5)
+
+- The cell count alone picks the layout, whatever the window shape: 2 is 1x2 (the Compare rectangles, unchanged), 3 is 1x3, 4 is 2x2, in reading order. Any other count draws nothing.
+- Every cell is inset by 4 DIP, so neighbours are 8 DIP apart on both axes; a click in a gap selects nothing.
+- Compare still shows two cells; nothing in the app draws three or four yet.
+- Undo: revert plan PR C5.
 
 ### Crop geometry (plan PR E7a)
 

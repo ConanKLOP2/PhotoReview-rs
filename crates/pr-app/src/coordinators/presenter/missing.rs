@@ -113,6 +113,7 @@ impl ImagePresenter {
             self.info_while_original_shown = None;
             let effects = self.zoom_detail.reset();
             self.apply_zoom_effects(effects);
+            self.multi_detail.reset();
             self.update_current_image(None, 0, 0, None);
             if !self.compare.clear(&env.format).is_empty() {
                 self.changes |= PresenterChanges::COMPARE;
