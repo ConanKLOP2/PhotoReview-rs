@@ -107,6 +107,9 @@ fn is_permanent_wic_hresult(hresult: i32) -> bool {
 /// failure wrapped in `NotSupported`, count only with a HRESULT about the file (COM also carries device, network and
 /// resource failures).
 pub fn is_permanent_failure(error: &DecodeError) -> bool {
+    if error.is_transient() {
+        return false;
+    }
     match error.kind() {
         DecodeError::MissingCodec { .. }
         | DecodeError::Format { .. }

@@ -422,7 +422,10 @@ impl RunQueue {
             return Ok(QueueStep::Skipped);
         }
         // 9. Busy recently: not retried on every order rebuild. Failed for good: not retried until the file changes.
-        if ctx.busy_backoff.should_skip(path, &key) || ctx.failures.should_skip(path, &key) {
+        // The key is the scan's, so a remembered failure is also checked against the disk (one stat, only for it).
+        if ctx.busy_backoff.should_skip(path, &key)
+            || (ctx.failures.should_skip(path, &key) && ctx.target.source_matches(path, &key))
+        {
             return Ok(QueueStep::Skipped);
         }
         // 10. Dispatch.

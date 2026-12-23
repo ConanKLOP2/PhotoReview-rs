@@ -960,7 +960,8 @@ impl Shared {
     ) -> WorkerEnd {
         let path = candidate.path.as_str();
         // The arms below log and end the item as before; this only keeps later runs away from the file.
-        if policy::is_permanent_failure(&error) {
+        // Only while the disk still matches the scan: a file that changed since (still being copied) is retried.
+        if policy::is_permanent_failure(&error) && self.target.source_matches(path, &candidate.key) {
             self.failures.record(path, &candidate.key);
         }
         match error.kind() {

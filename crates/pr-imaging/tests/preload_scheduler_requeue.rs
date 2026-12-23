@@ -4,7 +4,10 @@
 
 mod common;
 
+use std::path::Path;
+
 use common::preload_fakes::*;
+use pr_core::abstractions::FileSystem;
 use pr_imaging::decoder_traits::DecodeError;
 use pr_imaging::preload::policy::is_permanent_failure;
 use pr_imaging::preload_order::{FORWARD_LOOKAHEAD, PreloadWindow};
@@ -166,6 +169,48 @@ fn changed_file_is_retried_and_remembered_again() {
     broken.fs.add_file(&broken.path, b"a longer image"); // another length: another key
     assert_eq!(2, broken.run());
     assert_eq!(2, broken.run());
+}
+
+#[test]
+fn a_failed_read_reported_as_invalid_data_is_retried_by_the_next_run() {
+    let broken = Broken::new(|| {
+        DecodeError::InvalidData {
+            message: "x".to_owned(),
+        }
+        .transient()
+    });
+    assert_eq!(1, broken.run());
+    assert_eq!(2, broken.run());
+}
+
+// The folder scan's metadata stays as it was: only the disk tells that the file was written since.
+#[test]
+fn a_file_written_after_the_scan_is_retried_although_its_entry_is_stale() {
+    let fs = fake_fs();
+    let entries: Vec<_> = entries(&fs, 8, "img")
+        .iter()
+        .map(|entry| {
+            let stat = fs.get_file_stat(Path::new(entry.path())).expect("fixture file");
+            let length = i64::try_from(stat.length).expect("small fixture");
+            entry.with_metadata(length, stat.last_write_utc, None, None)
+        })
+        .collect();
+    let target = FakeTarget::new(&fs);
+    let path = entries[2].path().to_owned();
+    let failing = path.clone();
+    target.set_on_preload(move |candidate, _| if candidate == failing { Err(corrupt()) } else { Ok(()) });
+    let scheduler = create(&target, &entries, Setup::new(1, PreloadWindow::new(3, 0)));
+    let run = || {
+        assert!(finished(&scheduler.preload_around(0)));
+        target.started_count(&path)
+    };
+
+    assert_eq!(1, run());
+    assert_eq!(1, run());
+    fs.add_file(&path, b"the rest of the copy arrived");
+    assert_eq!(2, run());
+    // The entry no longer describes the file, so this failure is not remembered: retried as before.
+    assert_eq!(3, run());
 }
 
 #[test]

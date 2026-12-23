@@ -794,11 +794,13 @@ fn stat_file(path: &str) -> Option<(i64, i64)> {
 
 /// Maps a header-source / reader / ICC error to the decoder's error: `InvalidData { io: None }` => `DecodeError::InvalidData`
 /// with the same message; `InvalidData { io: Some(e) }` => `DecodeError::InvalidData` too (C# keeps the
-/// `InvalidDataException` type outside `GetContainerInfo`; only `get_container_info` unwraps the inner I/O error itself);
+/// `InvalidDataException` type outside `GetContainerInfo`; only `get_container_info` unwraps the inner I/O error itself),
+/// marked [`DecodeError::transient`] so preload does not remember a failed read as a corrupt file;
 /// `ArgumentOutOfRange` => `InvalidArgument` with the `Display` text; `Canceled` => `Canceled`.
 fn header_error_to_decode_error(error: RawHeaderError) -> DecodeError {
     match error {
-        RawHeaderError::InvalidData { message, .. } => DecodeError::InvalidData { message },
+        RawHeaderError::InvalidData { message, io: None } => DecodeError::InvalidData { message },
+        RawHeaderError::InvalidData { message, io: Some(_) } => DecodeError::InvalidData { message }.transient(),
         RawHeaderError::ArgumentOutOfRange { param, message } => DecodeError::InvalidArgument {
             message: format!("{message} (Parameter '{param}')"),
         },

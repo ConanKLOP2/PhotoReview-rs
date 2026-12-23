@@ -207,6 +207,11 @@ impl PreloadTarget for FakeTarget {
         unreachable!("the queue asks for keys by entry only")
     }
 
+    /// The fixture's files never change on disk.
+    fn source_matches(&self, _path: &str, _key: &ImageCacheKey) -> bool {
+        true
+    }
+
     fn get_current_cache_key(&self, entry: &CatalogEntry) -> Result<ImageCacheKey, KeyError> {
         let index = self.index_of(entry.path());
         *self
