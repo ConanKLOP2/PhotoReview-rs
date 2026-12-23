@@ -1081,6 +1081,7 @@ impl ImagePresenter {
         };
         self.sink.set_current_image(image, is_file_change, &change);
         self.sync_viewer_zoom_from_sink();
+        self.sync_crop_detail();
     }
 
     /// C# `UpdateStatus(status, needsAttention)`: stores both, then `sink.set_status_text(status)`. Marks `STATUS`.

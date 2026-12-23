@@ -722,11 +722,41 @@ fn zoom_after_a_crop_keeps_the_cropped_size_at_every_step() {
     rig.settle();
     rig.f.presenter.set_viewer_zoom(None);
 
-    let after = rig.images()[before..].to_vec();
-    assert_eq!(after.len(), 2, "the cropped original, then the cropped preview");
-    assert!(after.iter().all(|call| size(call) == (4000, 4000)));
-    assert!(after.iter().all(|call| edit_of(call).is_some()));
+    // The cropped original is on screen since Fit: zooming and going back swaps nothing.
+    assert_eq!(rig.images().len(), before);
+    assert_eq!(size(&rig.last()), (4000, 4000));
     assert_eq!(rig.info_size(), (4000, 4000));
+}
+
+#[test]
+fn a_cropped_photo_at_fit_is_shown_from_the_original() {
+    let mut rig = Rig::new(&[A]);
+    rig.source.crop(A);
+
+    rig.show(0);
+
+    let shown = edit_of(&rig.last()).expect("cropped").base;
+    assert_ne!(shown, address(&rig.cached_preview(A)));
+    assert_eq!(size(&rig.last()), (4000, 4000));
+    assert_eq!(rig.renders.count(), 2, "the preview, then the original");
+}
+
+#[test]
+fn a_cached_look_is_not_replaced_by_the_render_it_overtook() {
+    let mut rig = Rig::new(&[A]);
+    rig.show(0);
+    rig.adjust(A, exposure(10));
+    rig.settle();
+    let gate = rig.hold_renders();
+    rig.adjust(A, exposure(20));
+
+    rig.adjust(A, exposure(10));
+    assert_eq!(rig.shown_tone(), Some(exposure(10)));
+    let before = rig.images().len();
+    gate.open();
+    rig.settle();
+
+    assert_eq!(rig.images().len(), before);
 }
 
 #[test]
@@ -751,6 +781,8 @@ fn adjusting_the_crop_resizes_the_photo_and_a_reset_gives_the_size_back() {
     rig.settle();
     assert_eq!(size(&rig.last()), (4000, 4000));
     assert!(rig.last().is_same_source_swap);
+    let shown = edit_of(&rig.last()).expect("cropped").base;
+    assert_ne!(shown, address(&rig.cached_preview(A)), "the original, also at Fit");
 
     rig.adjust_look(A, EditLook::default());
     assert_eq!(size(&rig.last()), (6000, 4000));

@@ -657,6 +657,8 @@ impl DevelopLoader {
         }
         if let Some(entry) = self.entry(&key, &base) {
             let image = entry.image.clone();
+            // A live render of an earlier look must not come back over this one (nor evict it).
+            self.cancel_jobs_where(|job| job.key == key && job.live);
             return Some(Developed::of(look, image, base, width, height));
         }
         self.spawn_live();
