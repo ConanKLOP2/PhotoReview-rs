@@ -202,6 +202,30 @@ impl Drop for ClearOnDrop<'_> {
     }
 }
 
+/// The loop of the window's view-model pump: runs `round` until no nested call asked for another one (`again`), then `tail` with `pumping` clear again,
+/// so that `tail` may pump or close the window. A call while `pumping` only sets `again` and runs neither. `round` returns false to stop at once.
+pub fn run_pump(
+    pumping: &std::cell::Cell<bool>,
+    again: &std::cell::Cell<bool>,
+    mut round: impl FnMut() -> bool,
+    tail: impl FnOnce(),
+) {
+    if pumping.replace(true) {
+        again.set(true);
+        return;
+    }
+    {
+        let _guard = ClearOnDrop(pumping);
+        loop {
+            again.set(false);
+            if !round() || !again.get() {
+                break;
+            }
+        }
+    }
+    tail();
+}
+
 // ---- pure helpers -------------------------------------------------------------------------------------------------------------------------------
 
 /// C# `UpdateTargetDecodeBox`'s calculation: the viewport size in DIP, where a side of 1 DIP or less (not measured yet) is replaced by the fallback (2200 x
@@ -284,8 +308,9 @@ impl MainWindow {
         self.inner.update_view_model(f);
     }
 
-    /// Drains the view model's completions (`vm.pump()`, UI thread; the borrow ends before the changes are applied) and applies their union. Called by the
-    /// wake action of [`view_model_wake`] and by tests; a second call while one is running (re-entry through a nested message loop) returns at once.
+    /// Drains the view model's completions (`vm.pump()`, UI thread; the borrow ends before the changes are applied) and applies their union, then opens the
+    /// queued paths and replays the close intents recorded meanwhile. Called by the wake action of [`view_model_wake`] and by tests; a second call while
+    /// one is running (re-entry through a nested message loop) returns at once.
     pub fn pump_view_model(&self) {
         self.inner.pump_view_model();
     }
@@ -395,26 +420,24 @@ impl MainWindowInner {
         if self.disposed.get() {
             return;
         }
-        if self.pumping.replace(true) {
-            self.pump_again.set(true);
-            return;
-        }
-        let _guard = ClearOnDrop(&self.pumping);
-        loop {
-            self.pump_again.set(false);
-            let changes = {
-                // A modal command (`show_settings`) holds the mutable borrow for its nested loop: defer to `update_view_model`, never panic.
-                let Ok(mut view_model) = self.view_model.try_borrow_mut() else {
-                    self.pump_deferred.set(true);
-                    break;
+        run_pump(
+            &self.pumping,
+            &self.pump_again,
+            || {
+                let changes = {
+                    // A modal command (`show_settings`) holds the mutable borrow for its nested loop: defer to `update_view_model`, never panic.
+                    let Ok(mut view_model) = self.view_model.try_borrow_mut() else {
+                        self.pump_deferred.set(true);
+                        return false;
+                    };
+                    view_model.pump()
                 };
-                view_model.pump()
-            };
-            self.apply_changes(&changes);
-            if self.disposed.get() || !self.pump_again.get() {
-                break;
-            }
-        }
+                self.apply_changes(&changes);
+                !self.disposed.get()
+            },
+            // `vm.pump()` can show a dialog while the view model is borrowed: a close (or an open) that arrived during it is run now.
+            || self.after_view_model_call(),
+        );
     }
 
     /// C# `ContentFromViewer()` (lines 250-258): `ViewportContent { stretch, image_width, image_height, max_image_width, max_image_height, bitmap_width,
