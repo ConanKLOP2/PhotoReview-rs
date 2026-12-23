@@ -20,7 +20,7 @@ use crate::abstractions::{Clock, FileReplacer, FileSystem};
 use super::model::{Flag, LabelNames, Rating, XmpChange, XmpError};
 use super::sidecar::{BackupStore, TEMPLATE, discard, is_sidecar_path, read_bytes, side_path, write_new};
 use super::xmp_patch::patch;
-use super::xmp_read::MAX_XMP_BYTES;
+use super::xmp_read::{LABEL, MAX_XMP_BYTES, PICK, RATING, text_value};
 
 /// One write, plus one retry when another program changed the file meanwhile.
 const ATTEMPTS: u32 = 2;
@@ -35,6 +35,58 @@ pub enum WriteOutcome {
     Updated,
 }
 
+/// What a write replaced, for an undo.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Replaced {
+    /// Nothing was written.
+    Nothing,
+    /// Writing this puts the field back. An absent rating or flag comes back as "0".
+    Value(XmpChange),
+    /// The old text is one this app never writes (such as a rating of -1), so it cannot be put back.
+    Unknown,
+}
+
+/// The property text of `change`, `None` when the change removes the property.
+fn written_text(change: &XmpChange, names: &LabelNames) -> Option<String> {
+    match change {
+        XmpChange::Rating(rating) => Some(rating.stars().to_string()),
+        XmpChange::Flag(flag) => Some(flag.pick_text().to_owned()),
+        XmpChange::Label(label) => label.as_ref().map(|label| names.text_of(label).to_owned()),
+    }
+}
+
+/// The text of the field of `change` in a document; empty is absent.
+fn current_text(bytes: &[u8], change: &XmpChange) -> Result<Option<String>, XmpError> {
+    let property = match change {
+        XmpChange::Rating(_) => RATING,
+        XmpChange::Flag(_) => PICK,
+        XmpChange::Label(_) => LABEL,
+    };
+    Ok(text_value(bytes, property)?.filter(|text| !text.is_empty()))
+}
+
+/// The change that puts back `text`, the old text of the field of `change`.
+fn restoring(change: &XmpChange, text: Option<&str>, names: &LabelNames) -> Replaced {
+    let previous = match change {
+        XmpChange::Rating(_) => match text {
+            None => Some(Rating::UNRATED),
+            Some(text) => text
+                .parse()
+                .ok()
+                .and_then(Rating::new)
+                .filter(|rating| rating.stars().to_string() == text),
+        }
+        .map(XmpChange::Rating),
+        XmpChange::Flag(_) => match text {
+            None => Some(Flag::Unflagged),
+            Some(text) => Flag::from_pick_text(text),
+        }
+        .map(XmpChange::Flag),
+        XmpChange::Label(_) => Some(XmpChange::Label(text.and_then(|text| names.label_of(text)))),
+    };
+    previous.map_or(Replaced::Unknown, Replaced::Value)
+}
+
 #[derive(Debug)]
 pub enum SidecarError {
     /// The target is not an `.xmp` file.
@@ -46,6 +98,8 @@ pub enum SidecarError {
     Ambiguous,
     /// Another program kept changing the file.
     Changed,
+    /// The field no longer holds the value the caller expected, so it is left as it is.
+    NotExpected,
     /// The document is refused and stays as it is.
     Xmp(XmpError),
     /// No backup could be made, so nothing was changed.
@@ -66,6 +120,7 @@ impl std::fmt::Display for SidecarError {
             SidecarError::ReadOnly => f.write_str("the XMP file is read-only"),
             SidecarError::Ambiguous => f.write_str("several XMP files differ only in letter case"),
             SidecarError::Changed => f.write_str("another program is changing the XMP file"),
+            SidecarError::NotExpected => f.write_str("the value in the XMP file has been changed since"),
             SidecarError::Xmp(error) => error.fmt(f),
             SidecarError::Backup(error) => write!(f, "no backup of the XMP file could be made: {error}"),
             SidecarError::Io(error) => error.fmt(f),
@@ -128,6 +183,20 @@ impl SidecarWriter {
         change: &XmpChange,
         names: &LabelNames,
     ) -> Result<WriteOutcome, SidecarError> {
+        self.write_replacing(image, sidecar, change, names, None)
+            .map(|(outcome, _)| outcome)
+    }
+
+    /// [`write`](Self::write) that also says what it replaced. With `expected`, the change is made only while the field
+    /// still holds what writing `expected` left there, checked against the bytes that are patched.
+    pub fn write_replacing(
+        &self,
+        image: &Path,
+        sidecar: &Path,
+        change: &XmpChange,
+        names: &LabelNames,
+        expected: Option<&XmpChange>,
+    ) -> Result<(WriteOutcome, Replaced), SidecarError> {
         if !is_sidecar_path(sidecar) || is_sidecar_path(image) {
             return Err(SidecarError::NotASidecar);
         }
@@ -137,12 +206,26 @@ impl SidecarWriter {
             }
             let target = self.stored_path(sidecar)?;
             let date = self.clock.utc_now().to_json();
-            let done = match read_bytes(self.file_system.as_ref(), &target)? {
+            let old = read_bytes(self.file_system.as_ref(), &target)?;
+            let old_text = match &old {
+                Some(bytes) => current_text(bytes, change)?,
+                None => None,
+            };
+            if let Some(expected) = expected
+                && (old.is_none() || old_text != written_text(expected, names))
+            {
+                return Err(SidecarError::NotExpected);
+            }
+            let done = match old {
                 Some(old) => self.update(image, &target, &old, change, names, &date)?,
                 None => self.create(image, &target, change, names, &date)?,
             };
             if let Some(outcome) = done {
-                return Ok(outcome);
+                let replaced = match outcome {
+                    WriteOutcome::Unchanged => Replaced::Nothing,
+                    WriteOutcome::Created | WriteOutcome::Updated => restoring(change, old_text.as_deref(), names),
+                };
+                return Ok((outcome, replaced));
             }
         }
         Err(SidecarError::Changed)

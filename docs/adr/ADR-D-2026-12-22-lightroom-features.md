@@ -135,6 +135,14 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - With rating on, the right-click menu gets a "Rating" submenu after the C# items (stars, flag, colour label, and their removal), and a badge at the top right shows the stars, flag and label of the photo on screen (the selected cell in Compare). It fades with the other overlay panels.
 - The badge shows what the sidecar already says (for example from Lightroom): the sidecar of the photo on screen only is read by the write worker, once per photo and folder load. A value still waiting to be written stays on top of what was read. A photo without a sidecar, a lone JPEG, a read-only format and a sidecar the parser refuses show no badge; XMP inside JPEG or DNG files is not read.
 
+### Undo of rating changes (plan PR R6)
+
+- One level, in memory only, never in the journal. It holds the newest write that changed a file; a key that changed nothing leaves it.
+- Ctrl+Z, the undo key and the menu entry take the newer of this change and the undoable file action, by key press order. The other one stays for the next Undo.
+- Undo waits for accepted writes. If one of them fails, the Undo is dropped, so it never reverts something older than what was asked for. While a rating key still waits for the Explorer order, Undo says another operation is running.
+- The undo is an ordinary queued write that is made only if the property still holds the text the app wrote, checked against the bytes that are patched; else the file is left as it is and read again.
+- An absent rating or flag comes back as `0`; a sidecar the app created stays. An old value the app never writes (such as rating -1) is not replaced by another one: Undo says so.
+
 ### Applying and clearing a view (plan PR L5)
 
 - A requested view waits until the index has every value it needs and no folder load, Explorer order or file action runs; it is applied once. A change of values afterwards (a new rating, a failed write) does not apply it again.

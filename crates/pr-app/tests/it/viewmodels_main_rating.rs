@@ -13,11 +13,11 @@ use pr_app::coordinators::metadata::{
 };
 use pr_app::coordinators::zoom_detail::{BackgroundJob, BackgroundRunner};
 use pr_app::input::review_command::ReviewCommand;
-use pr_app::localization::feature_texts::{self, FeatureText};
+use pr_app::localization::feature_texts::{self, FeatureText, ValueText};
 use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock, UiAction};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::metadata::{
-    BackupStore, Flag, Label, LabelNames, Rating, SidecarWriter, TargetRefusal, XmpChange, XmpMetadata, read,
+    BackupStore, Flag, Label, LabelNames, Rating, Replaced, SidecarWriter, TargetRefusal, XmpChange, XmpMetadata, read,
 };
 use pr_core::model::RawPairMode;
 use support::main_env::{EnvOptions, MainEnv};
@@ -77,13 +77,18 @@ impl Recorder {
 }
 
 impl MetadataWriter for Recorder {
-    fn write(&self, photo: &str, change: &XmpChange) -> Result<(), MetadataFailure> {
+    fn write(
+        &self,
+        photo: &str,
+        change: &XmpChange,
+        expected: Option<&XmpChange>,
+    ) -> Result<Replaced, MetadataFailure> {
         lock(&self.calls).push((photo.to_owned(), change.clone()));
         assert!(!self.panic_once.swap(false, Ordering::SeqCst), "scripted panic");
         if self.fail.load(Ordering::SeqCst) {
             return Err(MetadataFailure::Folder(io::Error::other("scripted failure")));
         }
-        self.real.write(photo, change)
+        self.real.write(photo, change, expected)
     }
 }
 
@@ -363,7 +368,12 @@ impl BackgroundRunner for Jobs {
 fn an_older_failure_neither_hides_a_newer_key_nor_reports_over_it() {
     struct Refuses;
     impl MetadataWriter for Refuses {
-        fn write(&self, _photo: &str, _change: &XmpChange) -> Result<(), MetadataFailure> {
+        fn write(
+            &self,
+            _photo: &str,
+            _change: &XmpChange,
+            _expected: Option<&XmpChange>,
+        ) -> Result<Replaced, MetadataFailure> {
             Err(MetadataFailure::Refused(TargetRefusal::ReadOnlyFormat))
         }
     }
@@ -522,8 +532,8 @@ fn undo_waits_for_the_writes() {
     assert!(rig.env.vm.is_file_action_in_progress());
 
     rig.env.settle();
-    assert!(rig.exists("1.jpg"));
-    assert_eq!(rig.stars("2.xmp"), Some(5));
+    assert!(!rig.exists("1.jpg"), "the rating is newer than the move");
+    assert_eq!(rig.stars("2.xmp"), Some(0), "written, then undone");
     assert!(!rig.env.vm.is_file_action_in_progress());
 }
 
@@ -717,7 +727,7 @@ fn an_undo_that_waited_does_not_replace_a_folder_opened_meanwhile() {
     let (other, _) = rig.env.images("other", &["x.jpg"]);
     rig.env.vm.run_action(0);
     rig.env.settle();
-    rig.rate(5);
+    rig.rate(0); // Changes nothing, so the Undo still takes the move.
     rig.env.vm.undo();
     rig.env.vm.open_folder(&other, None).unwrap();
     rig.settle_holding_writes();
@@ -1134,8 +1144,13 @@ fn write_sidecar(rig: &Rig, name: &str, stars: u8) {
 struct Reading(Arc<Recorder>);
 
 impl MetadataWriter for Reading {
-    fn write(&self, photo: &str, change: &XmpChange) -> Result<(), MetadataFailure> {
-        self.0.write(photo, change)
+    fn write(
+        &self,
+        photo: &str,
+        change: &XmpChange,
+        expected: Option<&XmpChange>,
+    ) -> Result<Replaced, MetadataFailure> {
+        self.0.write(photo, change, expected)
     }
 
     fn read(&self, photo: &str) -> Option<XmpMetadata> {
@@ -1405,4 +1420,143 @@ fn a_menu_choice_is_dropped_when_another_photo_is_on_screen() {
     rig.env.vm.apply_metadata_from_menu(&opened_on, rating(4));
     rig.env.settle();
     assert_eq!(rig.stars("2.xmp"), Some(4));
+}
+
+// ---- Undo of rating changes (R6) ---------------------------------------------------------------------------------------------
+
+impl Rig {
+    fn undo(&mut self) {
+        self.env.vm.undo();
+        self.env.settle();
+    }
+
+    fn change(&mut self, change: XmpChange) {
+        self.env.vm.apply_metadata(change, false);
+        self.env.settle();
+    }
+
+    fn status(&mut self) -> String {
+        self.env.vm.overlay_model().status_text.clone()
+    }
+}
+
+#[test]
+fn undo_right_after_the_key_puts_the_old_rating_back_once() {
+    let mut rig = Rig::new();
+    write_sidecar(&rig, "1.xmp", 2);
+    rig.rate(5);
+    rig.undo(); // The write is still waiting.
+
+    assert_eq!(rig.stars("1.xmp"), Some(2));
+    assert_eq!(rig.shown_stars("1.jpg"), Some(2));
+    assert!(!rig.env.vm.is_file_action_in_progress());
+    let undone = feature_texts::english(FeatureText::Undone {
+        value: ValueText::Rating,
+        file: "1.jpg",
+    });
+    assert_eq!(rig.status(), undone);
+
+    rig.undo();
+    assert_eq!(rig.stars("1.xmp"), Some(2), "one level");
+    assert_eq!(rig.writer.calls().len(), 2);
+}
+
+#[test]
+fn undo_restores_the_flag_and_the_label_it_replaced() {
+    let mut rig = Rig::new();
+    rig.change(XmpChange::Label(Some(Label::Red)));
+    rig.change(XmpChange::Label(Some(Label::Blue)));
+    rig.undo();
+    assert_eq!(rig.sidecar("1.xmp").unwrap().label, Some(Label::Red));
+
+    rig.change(XmpChange::Flag(Flag::Picked));
+    rig.undo();
+    assert_eq!(rig.sidecar("1.xmp").unwrap().flag, Some(Flag::Unflagged));
+    assert_eq!(rig.sidecar("1.xmp").unwrap().label, Some(Label::Red));
+}
+
+#[test]
+fn a_key_that_changes_nothing_keeps_the_previous_undo() {
+    let mut rig = Rig::new();
+    rig.change(rating(4));
+    rig.change(rating(4));
+    rig.undo();
+    assert_eq!(rig.stars("1.xmp"), Some(0));
+}
+
+#[test]
+fn a_move_after_the_rating_is_undone_first_then_the_rating() {
+    let mut rig = Rig::new();
+    rig.rate(5);
+    rig.env.vm.run_action(0);
+    rig.env.settle();
+    assert!(!rig.exists("1.jpg"));
+
+    rig.undo();
+    assert!(rig.exists("1.jpg"), "the move is newer");
+    assert_eq!(rig.stars("1.xmp"), Some(5));
+
+    rig.undo();
+    assert_eq!(rig.stars("1.xmp"), Some(0));
+}
+
+#[test]
+fn a_rating_after_the_move_is_undone_first_then_the_move() {
+    let mut rig = Rig::new();
+    rig.env.vm.run_action(0);
+    rig.settle_holding_action();
+    rig.rate(4); // 2.jpg, while the move still runs.
+    rig.env.settle();
+
+    rig.undo();
+    assert_eq!(rig.stars("2.xmp"), Some(0));
+    assert!(!rig.exists("1.jpg"), "the move stays");
+
+    rig.undo();
+    assert!(rig.exists("1.jpg"));
+}
+
+#[test]
+fn a_value_changed_by_another_program_is_not_reverted() {
+    let mut rig = Rig::new();
+    rig.change(rating(5));
+    write_sidecar(&rig, "1.xmp", 3);
+
+    rig.undo();
+
+    assert_eq!(rig.stars("1.xmp"), Some(3));
+    let reason = feature_texts::english(FeatureText::ChangedSince);
+    let refused = feature_texts::english(FeatureText::NotUndone {
+        value: ValueText::Rating,
+        file: "1.jpg",
+        reason: &reason,
+    });
+    assert_eq!(rig.status(), refused);
+}
+
+#[test]
+fn an_old_value_the_app_cannot_write_is_not_replaced_by_another() {
+    let mut rig = Rig::new();
+    write_sidecar(&rig, "1.xmp", 9);
+    rig.change(rating(5));
+    let writes = rig.writer.calls().len();
+
+    rig.undo();
+
+    assert_eq!(rig.stars("1.xmp"), Some(5));
+    assert_eq!(rig.writer.calls().len(), writes);
+}
+
+#[test]
+fn an_undo_that_waits_for_a_write_that_fails_reverts_nothing_else() {
+    let mut rig = Rig::new();
+    rig.env.vm.run_action(0);
+    rig.env.settle();
+    rig.writer.fail.store(true, Ordering::SeqCst);
+    rig.rate(5);
+
+    rig.undo();
+
+    assert!(!rig.exists("1.jpg"), "the older move stays");
+    assert!(!rig.env.vm.is_file_action_in_progress());
 }

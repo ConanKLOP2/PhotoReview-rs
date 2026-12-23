@@ -20,6 +20,21 @@ pub enum FeatureText<'a> {
         file: &'a str,
         reason: &'a str,
     },
+    /// The status line of an undone change.
+    Undone {
+        value: ValueText,
+        file: &'a str,
+    },
+    /// A change was not undone; `reason` is one of the sentences below.
+    NotUndone {
+        value: ValueText,
+        file: &'a str,
+        reason: &'a str,
+    },
+    /// Reason: the value in the sidecar is no longer the one the app wrote.
+    ChangedSince,
+    /// Reason: the old value is one the app cannot write.
+    OldValueUnknown,
     /// Reason: a JPEG without a same-name RAW.
     LoneJpeg,
     /// Reason: DNG, TIFF, PNG, HEIC and every other format.
@@ -85,17 +100,34 @@ pub enum FeatureText<'a> {
     FilterDropped,
 }
 
+fn english_value(value: ValueText) -> &'static str {
+    match value {
+        ValueText::Rating => "Rating",
+        ValueText::Flag => "Flag",
+        ValueText::Label => "Colour label",
+    }
+}
+
+fn vietnamese_value(value: ValueText) -> &'static str {
+    match value {
+        ValueText::Rating => "số sao",
+        ValueText::Flag => "cờ",
+        ValueText::Label => "nhãn màu",
+    }
+}
+
 /// The English sentence.
 pub fn english(text: FeatureText<'_>) -> String {
     match text {
         FeatureText::NotSaved { value, file, reason } => {
-            let value = match value {
-                ValueText::Rating => "Rating",
-                ValueText::Flag => "Flag",
-                ValueText::Label => "Colour label",
-            };
-            format!("{value} of {file} was not saved: {reason}")
+            format!("{} of {file} was not saved: {reason}", english_value(value))
         }
+        FeatureText::Undone { value, file } => format!("{} of {file} was undone.", english_value(value)),
+        FeatureText::NotUndone { value, file, reason } => {
+            format!("{} of {file} was not undone: {reason}", english_value(value))
+        }
+        FeatureText::ChangedSince => "the value has been changed since, so it was left as it is.".to_owned(),
+        FeatureText::OldValueUnknown => "the earlier value is not one this app can write.".to_owned(),
         FeatureText::LoneJpeg => {
             "a JPEG without a RAW file of the same name cannot be rated yet. The photo was not changed.".to_owned()
         }
@@ -141,13 +173,14 @@ pub fn english(text: FeatureText<'_>) -> String {
 pub fn vietnamese(text: FeatureText<'_>) -> String {
     match text {
         FeatureText::NotSaved { value, file, reason } => {
-            let value = match value {
-                ValueText::Rating => "số sao",
-                ValueText::Flag => "cờ",
-                ValueText::Label => "nhãn màu",
-            };
-            format!("Chưa lưu được {value} của {file}: {reason}")
+            format!("Chưa lưu được {} của {file}: {reason}", vietnamese_value(value))
         }
+        FeatureText::Undone { value, file } => format!("Đã hoàn tác {} của {file}.", vietnamese_value(value)),
+        FeatureText::NotUndone { value, file, reason } => {
+            format!("Chưa hoàn tác được {} của {file}: {reason}", vietnamese_value(value))
+        }
+        FeatureText::ChangedSince => "giá trị đã bị thay đổi sau đó nên được giữ nguyên.".to_owned(),
+        FeatureText::OldValueUnknown => "giá trị trước đó không phải loại ứng dụng ghi được.".to_owned(),
         FeatureText::LoneJpeg => {
             "ảnh JPEG không có tệp RAW cùng tên thì chưa xếp hạng được. Ảnh không bị thay đổi.".to_owned()
         }
@@ -213,6 +246,17 @@ mod tests {
             not_saved(ValueText::Rating),
             not_saved(ValueText::Flag),
             not_saved(ValueText::Label),
+            FeatureText::Undone {
+                value: ValueText::Rating,
+                file: "F.cr3",
+            },
+            FeatureText::NotUndone {
+                value: ValueText::Flag,
+                file: "F.cr3",
+                reason: "R.",
+            },
+            FeatureText::ChangedSince,
+            FeatureText::OldValueUnknown,
             FeatureText::LoneJpeg,
             FeatureText::ReadOnlyFormat,
             FeatureText::SettingsNotUnderstood,
@@ -258,7 +302,8 @@ mod tests {
             }
             for sentence in [en, vi] {
                 match text {
-                    FeatureText::NotSaved { file, reason, .. } => {
+                    FeatureText::Undone { file, .. } => assert!(sentence.contains(file), "{sentence}"),
+                    FeatureText::NotSaved { file, reason, .. } | FeatureText::NotUndone { file, reason, .. } => {
                         assert!(sentence.contains(file) && sentence.ends_with(reason), "{sentence}");
                     }
                     FeatureText::BadSidecar { detail }

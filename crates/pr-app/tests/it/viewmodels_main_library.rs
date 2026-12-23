@@ -16,7 +16,7 @@ use pr_app::coordinators::metadata_index::{MetadataSource, PreloadGate};
 use pr_app::localization::feature_texts::{self, FeatureText};
 use pr_core::library::meta::{ExifMeta, FlagValue, Stars, XmpMeta};
 use pr_core::library::view::{Filter, SortKey, SortSpec};
-use pr_core::metadata::{Label, LabelNames, Rating, XmpChange};
+use pr_core::metadata::{Label, LabelNames, Rating, Replaced, XmpChange};
 use support::main_env::{EnvOptions, MainEnv};
 use support::preview_fakes::lock;
 
@@ -75,11 +75,16 @@ struct Writer {
 }
 
 impl MetadataWriter for Writer {
-    fn write(&self, _photo: &str, _change: &XmpChange) -> Result<(), MetadataFailure> {
+    fn write(
+        &self,
+        _photo: &str,
+        _change: &XmpChange,
+        _expected: Option<&XmpChange>,
+    ) -> Result<Replaced, MetadataFailure> {
         if self.fail.load(Ordering::SeqCst) {
             return Err(MetadataFailure::Folder(io::Error::other("scripted failure")));
         }
-        Ok(())
+        Ok(Replaced::Nothing)
     }
 }
 

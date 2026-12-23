@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
 use pr_core::metadata::{
-    BackupStore, Flag, LabelNames, MAX_XMP_BYTES, Rating, SidecarError, SidecarWriter, WriteOutcome, XmpChange,
-    XmpError, read,
+    BackupStore, Flag, LabelNames, MAX_XMP_BYTES, Rating, Replaced, SidecarError, SidecarWriter, WriteOutcome,
+    XmpChange, XmpError, read,
 };
 use pr_core::settings::metadata_settings::{MIN_BACKUP_CAP_BYTES, MetadataSettings, MetadataSettingsFile};
 use pr_core::time::DateTimeUtc;
@@ -743,4 +743,42 @@ fn a_put_back_that_does_nothing_says_where_the_other_file_is() {
         panic!("{result:?}");
     };
     assert_eq!(rig.disk.file_content(kept).unwrap(), document(2, "+1"));
+}
+
+#[test]
+fn a_write_says_what_it_replaced_and_an_expected_value_guards_the_next_one() {
+    let rig = Rig::with_sidecar(&document(1, "0"));
+    let writer = rig.writer();
+    let replacing = |change: XmpChange, expected: Option<&XmpChange>| {
+        writer.write_replacing(
+            Path::new(IMAGE),
+            Path::new(SIDECAR),
+            &change,
+            &LabelNames::default(),
+            expected,
+        )
+    };
+
+    assert_eq!(replacing(stars(4), None).unwrap().1, Replaced::Value(stars(1)));
+    assert_eq!(replacing(stars(4), None).unwrap().1, Replaced::Nothing);
+    let changed = rig.sidecar().unwrap();
+    assert!(matches!(
+        replacing(stars(1), Some(&stars(5))),
+        Err(SidecarError::NotExpected)
+    ));
+    assert_eq!(rig.sidecar().unwrap(), changed);
+    assert_eq!(
+        replacing(stars(1), Some(&stars(4))).unwrap().1,
+        Replaced::Value(stars(4))
+    );
+
+    rig.disk.add_file(SIDECAR, &document(9, "0"));
+    assert_eq!(replacing(stars(2), None).unwrap().1, Replaced::Unknown);
+
+    rig.disk.delete(Path::new(SIDECAR)).unwrap();
+    assert!(matches!(
+        replacing(stars(1), Some(&stars(2))),
+        Err(SidecarError::NotExpected)
+    ));
+    assert!(rig.sidecar().is_none());
 }
