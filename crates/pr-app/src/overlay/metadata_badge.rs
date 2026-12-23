@@ -5,6 +5,7 @@ use pr_core::metadata::{Flag, Label, XmpMetadata};
 
 use crate::input::primitives::{PointD, SizeD};
 use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::overlay::capture_badge;
 use crate::overlay::contracts::OverlayLayoutContext;
 use crate::overlay::element::{
     ElementBase, ElementNode, OverlayHorizontalAlignment, OverlayThickness, OverlayVerticalAlignment,
@@ -13,6 +14,7 @@ use crate::overlay::look::{self, PanelShape};
 use crate::overlay::model::OverlayModel;
 use crate::overlay::panel::{PanelElement, text_element};
 use crate::overlay::text::TextElement;
+use crate::overlay::zoom_indicator;
 use crate::services::render::surface::DrawContext;
 use crate::services::render::text::TextStyle;
 
@@ -78,6 +80,8 @@ impl MetadataBadge {
                 look::scale_length(theme, 8.0),
             );
             base.is_visible = false;
+            // A narrow window or a large font: the badge takes the next row instead of covering these.
+            base.stacks_below = &[zoom_indicator::PANEL_ID, capture_badge::PANEL_ID];
         }
         panel.padding = look::scale_padding(theme, OverlayThickness::symmetric(6.0, 4.0));
         panel.corner_radius = look::panel_radius(theme, PanelShape::Pill, 4.0);

@@ -42,10 +42,14 @@ fn find<'a>(menu: &'a CollectionMenu, id: &str) -> Option<&'a MenuItemModel> {
     all(&menu.items).into_iter().find(|entry| entry.id == id)
 }
 
+fn route() -> RouteState {
+    RouteState::new(false, true)
+}
+
 #[test]
 fn the_quick_collection_comes_first_and_cannot_be_renamed_or_deleted() {
     for (language, quick) in [("en", "Quick Collection"), ("vi", "Bộ sưu tập nhanh")] {
-        let menu = collections::entries(&state(language, two()), &AppSettings::default());
+        let menu = collections::entries(&state(language, two()), &AppSettings::default(), route());
 
         let add = find(&menu, "Collections.Add.0").expect("quick");
         assert_eq!(add.text, quick);
@@ -71,7 +75,7 @@ fn the_quick_collection_comes_first_and_cannot_be_renamed_or_deleted() {
 
 #[test]
 fn the_shown_collection_is_ticked_and_choosing_it_shows_all_again() {
-    let menu = collections::entries(&state("en", two()), &AppSettings::default());
+    let menu = collections::entries(&state("en", two()), &AppSettings::default(), route());
 
     assert!(find(&menu, "Collections.Show.1").expect("trip").is_checked);
     assert!(find(&menu, "Collections").expect("root").is_checked);
@@ -87,7 +91,7 @@ fn the_shown_collection_is_ticked_and_choosing_it_shows_all_again() {
 
     let mut without = state("en", two());
     without.can_show = false;
-    let menu = collections::entries(&without, &AppSettings::default());
+    let menu = collections::entries(&without, &AppSettings::default(), route());
     assert_eq!(find(&menu, "Collections.Show"), None);
 }
 
@@ -95,7 +99,7 @@ fn the_shown_collection_is_ticked_and_choosing_it_shows_all_again() {
 fn a_long_name_is_cut_and_no_id_holds_a_name() {
     let name = format!("a\n{}", "x".repeat(200));
     let items = vec![item("Quick Collection", false, 0, false), item(&name, false, 0, false)];
-    let menu = collections::entries(&state("en", items), &AppSettings::default());
+    let menu = collections::entries(&state("en", items), &AppSettings::default(), route());
 
     let text = &find(&menu, "Collections.Add.1").expect("long").text;
     assert!(text.chars().count() <= 61 && !text.contains('\n'), "{text}");
@@ -104,7 +108,7 @@ fn a_long_name_is_cut_and_no_id_holds_a_name() {
 }
 
 fn shortcut(settings: &AppSettings) -> Option<String> {
-    let menu = collections::entries(&state("en", two()), settings);
+    let menu = collections::entries(&state("en", two()), settings, route());
     find(&menu, "Collections.Add.0").and_then(|entry| entry.shortcut_text.clone())
 }
 
@@ -133,4 +137,18 @@ fn b_toggles_the_quick_collection_unless_the_user_bound_it() {
         Some(ReviewCommand::TOGGLE_COMPARE)
     );
     assert_eq!(shortcut(&bound), None);
+}
+
+#[test]
+fn the_quick_key_is_not_named_in_edit_mode() {
+    let editing = RouteState {
+        is_edit_mode: true,
+        ..route()
+    };
+
+    let menu = collections::entries(&state("en", two()), &AppSettings::default(), editing);
+
+    let add = find(&menu, "Collections.Add.0").expect("quick");
+    assert_eq!(add.shortcut_text, None);
+    assert!(add.is_enabled);
 }

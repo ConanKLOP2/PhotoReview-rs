@@ -52,6 +52,7 @@ use crate::coordinators::sibling_navigator::{
 };
 use crate::coordinators::traits::{IFolderPicker, IPreloadController};
 use crate::coordinators::zoom_detail::{BackgroundRunner, CompletionInbox};
+use crate::input::shortcut_router::{RouteState, SurveyKeys};
 use crate::overlay::model::OverlayModel;
 use crate::services::contracts::ClipboardService;
 use crate::services::prewarm::{PrewarmPreviews, PrewarmTask};
@@ -1062,6 +1063,19 @@ impl MainViewModel {
     /// Rust-only (Lightroom plan C2): several photos are on screen (Compare or the survey).
     pub fn multi_view_visible(&self) -> bool {
         self.presenter.multi_view_visible()
+    }
+
+    /// Rust-only: what the shortcut router is told when a menu or a sentence names a key. The compare pair, capture
+    /// pair and full screen flags keep their defaults: nothing that asks names those keys.
+    pub fn route_state(&self) -> RouteState {
+        RouteState {
+            is_compare_visible: self.multi_view_visible(),
+            rating_enabled: self.rating_enabled(),
+            collections_enabled: self.collections_enabled(),
+            survey: SurveyKeys::of(Some(self.survey().cells().len())),
+            is_edit_mode: self.is_edit_mode(),
+            ..RouteState::new(false, self.has_images())
+        }
     }
 
     /// Rust-only (Lightroom plan C2): the selected photo of the multi-photo view.

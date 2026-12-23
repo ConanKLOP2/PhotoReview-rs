@@ -32,6 +32,10 @@ use super::state::{ChangeSet, EventStatus, MainEvent, MainViewModel};
 use crate::coordinators::folder_load::state::{FolderLoadCx, FolderLoadEvent, FolderLoadStep, FolderLoadUpdate};
 use crate::coordinators::presenter::state::PresentRequest;
 use crate::coordinators::sibling_navigator::{SiblingNavError, SiblingSearch};
+use crate::input::key_id::KeyId;
+use crate::input::primitives::KeyModifiers;
+use crate::input::review_command::ReviewCommand;
+use crate::input::shortcut_router::ShortcutRouter;
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::viewmodels::survey::{MAX_SURVEY_CELLS, MIN_SURVEY_CELLS, MarkOutcome, survey_paths};
 
@@ -292,7 +296,11 @@ impl MainViewModel {
             return self.show_operation_busy();
         }
         if survey_paths(&self.catalog, &self.survey_marks, None).is_empty() {
-            return self.show_survey_text(FeatureText::SurveyNeedsTwo);
+            let settings = self.settings();
+            let router = ShortcutRouter::from_settings(&settings.shortcuts, &settings.actions);
+            let routed = router.try_resolve(KeyId::S, KeyId::NONE, KeyModifiers::NONE, self.route_state());
+            let mark_key = routed == Some(ReviewCommand::MARK_FOR_SURVEY);
+            return self.show_survey_text(FeatureText::SurveyNeedsTwo { mark_key });
         }
         self.open_survey()
     }

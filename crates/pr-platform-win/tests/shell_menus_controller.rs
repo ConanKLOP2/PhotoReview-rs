@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use pr_app::coordinators::export::ExportOptions;
 use pr_app::input::primitives::{PointD, SizeD};
 use pr_app::input::review_command::ReviewCommand;
+use pr_app::input::shortcut_router::RouteState;
 use pr_app::menus::collections::{CollectionAction, CollectionItem, CollectionMenuState};
 use pr_app::menus::edit::{EditAction, EditMenuState};
 use pr_app::menus::export::{ExportMenuAction, ExportMenuState};
@@ -122,6 +123,8 @@ struct FakeActions {
     edit: RefCell<Option<EditMenuState>>,
     /// The "Export" submenu is offered.
     export: Cell<bool>,
+    /// The state the router is asked with; `None`: the trait default.
+    route: Cell<Option<RouteState>>,
 }
 
 impl FakeActions {
@@ -143,6 +146,7 @@ impl FakeActions {
             collections: RefCell::new(None),
             edit: RefCell::new(None),
             export: Cell::new(false),
+            route: Cell::new(None),
         }
     }
 
@@ -179,6 +183,9 @@ impl ContextMenuActions for FakeActions {
     }
     fn can_copy_path(&self) -> bool {
         self.can_copy_path.get()
+    }
+    fn route_state(&self) -> RouteState {
+        self.route.get().unwrap_or_else(|| RouteState::new(false, true))
     }
     fn export_menu(&self) -> Option<ExportMenuState> {
         self.export.get().then(|| ExportMenuState {
@@ -1751,4 +1758,33 @@ fn the_quick_edit_submenu_is_appended_and_runs_for_the_photo_it_was_opened_on() 
     assert_eq!(items[..plain.len()], plain[..], "the C# items are as before");
     assert_eq!(items.len(), plain.len() + 2);
     assert_eq!(env.actions.log(), ["Edit:a.jpg:7:Copy"]);
+}
+
+/// Rust-only: with rating on `2` and `4` set stars, so the zoom entries do not name them.
+#[test]
+fn with_rating_on_the_menu_does_not_name_the_keys_that_rate() {
+    fn key_of(items: &[MenuItemModel], id: &str) -> Option<Option<String>> {
+        items.iter().find_map(|item| {
+            if item.id == id {
+                Some(item.shortcut_text.clone())
+            } else {
+                key_of(&item.children, id)
+            }
+        })
+    }
+    let env = create(nothing_hidden());
+    env.actions.export.set(true);
+    let off = env.controller.build_model().expect("model");
+
+    env.actions.route.set(Some(RouteState {
+        rating_enabled: true,
+        ..RouteState::new(false, true)
+    }));
+    let on = env.controller.build_model().expect("model");
+
+    for id in ["ZoomToLevel", "ZoomFitWidth2"] {
+        assert!(key_of(&off, id).expect(id).is_some(), "{id}");
+        assert_eq!(key_of(&on, id), Some(None), "{id}");
+    }
+    assert_eq!(key_of(&on, "Export.Run"), Some(Some("Ctrl+E".to_owned())));
 }
