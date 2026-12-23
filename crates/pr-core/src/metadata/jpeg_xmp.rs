@@ -219,12 +219,28 @@ fn next_marker(jpeg: &[u8], from: usize) -> Option<usize> {
         .map(|offset| from + offset)
 }
 
-/// The position of the trailer of a writable packet (`<?xpacket end="w"`), where its padding ends.
+/// The position of the trailer of a writable packet (`<?xpacket end="w"?>`), where its padding ends.
+///
+/// Only a processing instruction that ends the packet counts: the same text in a comment, CDATA or
+/// another processing instruction is data of the document, which must not be padded.
 fn padding_end(packet: &[u8]) -> Option<usize> {
     const TRAILER: &[u8] = b"<?xpacket end=";
     let at = packet.windows(TRAILER.len()).rposition(|w| w == TRAILER)?;
-    let mode = packet.get(at + TRAILER.len()..at + TRAILER.len() + 3);
-    matches!(mode, Some([b'"', b'w', b'"'] | [b'\'', b'w', b'\''])).then_some(at)
+    let (mode, rest) = packet[at + TRAILER.len()..].split_at_checked(3)?;
+    let close = rest.windows(2).position(|w| w == b"?>")?;
+    if !matches!(mode, b"\"w\"" | b"'w'") || !rest[close + 2..].iter().all(is_space) {
+        return None;
+    }
+    // Behind an unclosed `<?` the trailer would be part of that instruction.
+    let before = &packet[..at];
+    let opened = before.windows(2).rposition(|w| w == b"<?");
+    let closed = before.windows(2).rposition(|w| w == b"?>");
+    (opened <= closed).then_some(at)
+}
+
+/// White space as XML defines it.
+fn is_space(byte: &u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\r' | b'\n')
 }
 
 /// Grow or shrink the padding so that the packet is `length` bytes long. A packet without enough
@@ -238,11 +254,7 @@ fn fit(packet: &mut Vec<u8>, length: usize) {
         packet.splice(at..at, std::iter::repeat_n(b' ', spaces));
     } else {
         let excess = packet.len() - length;
-        let run = packet[..at]
-            .iter()
-            .rev()
-            .take_while(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
-            .count();
+        let run = packet[..at].iter().rev().take_while(|byte| is_space(byte)).count();
         if excess <= run {
             packet.drain(at - excess..at);
         }

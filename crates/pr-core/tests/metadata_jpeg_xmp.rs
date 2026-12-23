@@ -161,6 +161,40 @@ fn patch_jpeg_without_padding_or_read_only_trailer_grows() {
 }
 
 #[test]
+fn patch_jpeg_trailer_text_inside_the_document_is_not_padding() {
+    let spaces = " ".repeat(100);
+    let with_source = |source: &str| {
+        wrap(&format!(
+            "<rdf:Description {XMP} {DM} xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmp:Label=\"Green\">\
+             <dc:source>{source}</dc:source></rdf:Description>"
+        ))
+    };
+    let cases = [
+        with_source(&format!("<![CDATA[x{spaces}<?xpacket end=\"w\" y]]>")),
+        with_source(&format!("<![CDATA[x{spaces}<?xpacket end=\"w\"?> y]]>")),
+        with_source(&format!("<!--{spaces}<?xpacket end='w'?> -->")),
+        // Inside another processing instruction that ends the packet.
+        format!("{}<?note{spaces}<?xpacket end=\"w\"?>", with_source("x")),
+    ];
+    for old in cases {
+        let input = jpeg(&[xmp(old.as_bytes())], b"");
+        // One change shortens the packet, the other lengthens it.
+        for change in [XmpChange::Label(None), picked()] {
+            let out = written(&input, &change);
+            assert_eq!(out, jpeg(&[xmp(&patched(&old, &change))], b""), "{change:?}: {old}");
+        }
+    }
+}
+
+#[test]
+fn patch_jpeg_white_space_after_the_trailer_keeps_it_writable() {
+    let old = format!("{}\r\n \t", packet("xmp:Rating=\"2\"", 100, "'w'"));
+    let input = jpeg(&[xmp(old.as_bytes())], b"");
+
+    assert_eq!(written(&input, &picked()).len(), input.len());
+}
+
+#[test]
 fn patch_jpeg_padding_exactly_used_and_one_byte_short() {
     let bare = packet("xmp:Rating=\"2\"", 0, WRITABLE);
     let growth = patched(&bare, &picked()).len() - bare.len();
