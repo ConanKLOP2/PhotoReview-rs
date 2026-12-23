@@ -21,6 +21,7 @@ use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::catalog::types::CaptureGroup;
 use pr_core::file_actions::types::{CaptureGroupActionResult, FileActionResult, UndoResult};
 use pr_core::file_actions::undo::UndoService;
+use pr_core::library::collections::CollectionStore;
 use pr_core::model::FileOperationType;
 use pr_core::settings::app_settings::AppSettings;
 use pr_l10n::keys;
@@ -29,6 +30,7 @@ use pr_l10n::template::{LocArg, NumberCulture};
 
 use super::actions::{AfterCore, InFlightAction, ParkedTail};
 use super::undo::{InFlightUndo, MovePosition};
+use crate::coordinators::collection_paths::{CollectionFollower, FollowFailures};
 use crate::coordinators::folder_load::state::WorkerPort;
 use crate::coordinators::traits::{IFileActionExecutor, IFileActionSink, IPreloadController};
 
@@ -196,6 +198,10 @@ pub struct FileActionController {
     pub(super) next_ticket: u64,
     pub(super) rename_in_flight: Option<super::actions::InFlightRename>,
     pub(super) renamed_to: pr_core::file_actions::rename::PathKeyMap,
+    /// Rust-only (L7): `None` until [`FileActionController::set_collection_store`].
+    pub(super) collections: Option<Arc<CollectionStore>>,
+    /// Rust-only (L8): what the jobs could not write to that store.
+    follow_failures: FollowFailures,
     pub(super) last_rename_undo_action: Option<pr_core::file_actions::undo::UndoActionIdentity>,
 }
 
@@ -234,8 +240,34 @@ impl FileActionController {
             next_ticket: 1,
             rename_in_flight: None,
             renamed_to: pr_core::file_actions::rename::PathKeyMap::new(),
+            collections: None,
+            follow_failures: FollowFailures::default(),
             last_rename_undo_action: None,
         }
+    }
+
+    /// Rust-only (L7): the collections whose members follow moves, renames and their undo.
+    pub fn set_collection_store(&mut self, store: Arc<CollectionStore>) {
+        self.collections = Some(store);
+    }
+
+    /// For a file-action job: what follows the files it moves.
+    pub(super) fn collection_follower(&self) -> Option<CollectionFollower> {
+        self.collections.as_ref().map(|store| CollectionFollower {
+            store: Arc::clone(store),
+            log: Arc::clone(&self.deps.log),
+            failures: Arc::clone(&self.follow_failures),
+        })
+    }
+
+    /// Rust-only (L8): the follow failures of the jobs since the last call.
+    pub(crate) fn take_collection_failures(&self) -> Vec<String> {
+        std::mem::take(
+            &mut *self
+                .follow_failures
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
     }
 
     /// True while an action or an undo is between its start and its `Done` (the caller's gate normally prevents a second one).

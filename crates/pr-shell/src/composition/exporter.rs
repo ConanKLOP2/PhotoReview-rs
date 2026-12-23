@@ -1,0 +1,267 @@
+//! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, E6): the production [`JpegExporter`].
+//!
+//! Full-resolution pixels in sRGB (the `WicDirect` backend converts embedded profiles; a RAW goes through the full
+//! decoder when that is switched on), then tone and crop (E2/E7a), then the longest side, then encode and publish (E6a).
+//! The source photo is only read.
+
+use std::io::Read;
+use std::path::Path;
+use std::sync::Arc;
+
+use pr_app::coordinators::develop::CachedBytes;
+use pr_app::coordinators::export::{
+    ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter, fit_longest_side,
+};
+use pr_core::abstractions::{FileSystem, SourceReadPriority};
+use pr_core::catalog::types::is_raw_path;
+use pr_core::sync::CancelToken;
+use pr_imaging::decode_types::{DecodeBox, DecodeRequest, PlatformImage, SourceBytes};
+use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
+use pr_imaging::develop::render::render_edit;
+use pr_imaging::develop::{CropRecipe, ToneRecipe};
+use pr_imaging::pixels::{PixelBuffer, PixelBufferError};
+use pr_imaging::service::{PreviewImage, PreviewImageService};
+use pr_platform_win::wic::export::{ExportError, encode_export_jpeg, publish_export};
+use pr_platform_win::wic::scaler::resize;
+
+/// Buffer of the source read.
+const READ_BUFFER: usize = 1024 * 1024;
+
+/// The full decode of a RAW; `None` when the photo is to be decoded like any other (the switch is off).
+pub type FullRawDecode = Box<dyn Fn(&str, &CancelToken) -> Option<Result<PreviewImage, ExportFailure>> + Send + Sync>;
+
+/// Pixels, quality and the bytes of the source (for its EXIF) to a complete JPEG.
+pub type ExportEncoder = Box<dyn Fn(&PixelBuffer, i32, &[u8]) -> Result<Vec<u8>, ExportError> + Send + Sync>;
+
+/// Tone and crop of the full-size picture; `None` when nothing changes.
+pub type ExportRenderer = Box<
+    dyn Fn(&PixelBuffer, &ToneRecipe, Option<&CropRecipe>) -> Result<Option<PixelBuffer>, PixelBufferError>
+        + Send
+        + Sync,
+>;
+
+/// The full RAW decode of the preview service: one at a time, and only when the setting and LibRaw allow it.
+pub fn full_raw_decode(previews: Arc<PreviewImageService>) -> FullRawDecode {
+    Box::new(move |path: &str, cancel: &CancelToken| {
+        if !previews.is_raw_full_decode_request(path) {
+            return None;
+        }
+        Some(
+            previews
+                .get_current_cache_key(path)
+                .map_err(|error| ExportFailure::Decode(error.to_string()))
+                .and_then(|key| {
+                    previews.decode_original(path, &key, cancel).wait().map_err(|error| {
+                        if error.is_canceled() {
+                            ExportFailure::Canceled
+                        } else {
+                            ExportFailure::Decode(error.to_string())
+                        }
+                    })
+                }),
+        )
+    })
+}
+
+/// See the module documentation.
+pub struct WicJpegExporter {
+    file_system: Arc<dyn FileSystem>,
+    decoder: Arc<dyn ImageDecoder>,
+    full_raw: FullRawDecode,
+    cached: CachedBytes,
+    renderer: ExportRenderer,
+    encoder: ExportEncoder,
+}
+
+impl std::fmt::Debug for WicJpegExporter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WicJpegExporter").finish_non_exhaustive()
+    }
+}
+
+fn check(cancel: &CancelToken) -> Result<(), ExportFailure> {
+    if cancel.is_canceled() {
+        Err(ExportFailure::Canceled)
+    } else {
+        Ok(())
+    }
+}
+
+fn decode_failure(error: DecodeError) -> ExportFailure {
+    match error {
+        DecodeError::Canceled => ExportFailure::Canceled,
+        DecodeError::FileNotFound { .. } | DecodeError::DirectoryNotFound { .. } => ExportFailure::PhotoMissing,
+        other => ExportFailure::Decode(other.to_string()),
+    }
+}
+
+fn export_failure(error: ExportError) -> ExportFailure {
+    match error {
+        ExportError::Canceled => ExportFailure::Canceled,
+        ExportError::Encode(_) | ExportError::BadJpeg => ExportFailure::Process(error.to_string()),
+        ExportError::SourcePath => ExportFailure::SourcePath,
+        ExportError::NoFreeName => ExportFailure::NoFreeName,
+        ExportError::Verify | ExportError::Io(_) => ExportFailure::Write(error.to_string()),
+    }
+}
+
+impl WicJpegExporter {
+    /// `decoder` must give sRGB pixels; `cached` returns bytes of a photo that are already in RAM.
+    pub fn new(
+        file_system: Arc<dyn FileSystem>,
+        decoder: Arc<dyn ImageDecoder>,
+        full_raw: FullRawDecode,
+        cached: CachedBytes,
+    ) -> Self {
+        Self {
+            file_system,
+            decoder,
+            full_raw,
+            cached,
+            renderer: Box::new(render_edit),
+            encoder: Box::new(encode_export_jpeg),
+        }
+    }
+
+    /// Replaces the tone and crop renderer (tests).
+    #[must_use]
+    pub fn with_renderer(self, renderer: ExportRenderer) -> Self {
+        Self { renderer, ..self }
+    }
+
+    /// Replaces the WIC encoder (tests).
+    #[must_use]
+    pub fn with_encoder(self, encoder: ExportEncoder) -> Self {
+        Self { encoder, ..self }
+    }
+
+    /// The whole file: from RAM when it is there, else read once.
+    fn source_bytes(&self, path: &str) -> Result<SourceBytes, ExportFailure> {
+        if let Some(bytes) = (self.cached)(path) {
+            return Ok(bytes);
+        }
+        let read_failure = |error: std::io::Error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                ExportFailure::PhotoMissing
+            } else {
+                ExportFailure::Decode(error.to_string())
+            }
+        };
+        let mut stream = self
+            .file_system
+            .open_read_shared(Path::new(path), READ_BUFFER)
+            .map_err(read_failure)?;
+        let mut bytes = Vec::new();
+        stream.read_to_end(&mut bytes).map_err(read_failure)?;
+        Ok(Arc::from(bytes))
+    }
+
+    /// The full-size upright image.
+    fn decode(
+        &self,
+        path: &str,
+        bytes: Option<SourceBytes>,
+        cancel: &CancelToken,
+    ) -> Result<PreviewImage, ExportFailure> {
+        let mut request = DecodeRequest::with_box(path, DecodeBox::UNBOUNDED).with_priority(SourceReadPriority::Viewer);
+        if let Some(bytes) = bytes {
+            request = request.with_bytes(bytes);
+        }
+        match self.decoder.as_cancellable() {
+            Some(cancellable) => cancellable.decode_cancellable(&request, cancel),
+            None => self.decoder.decode(&request),
+        }
+        .map_err(decode_failure)
+    }
+
+    /// The decoded image, the bytes of the file, and whether the image is only the preview of a RAW.
+    fn read(&self, path: &str, cancel: &CancelToken) -> Result<(PreviewImage, SourceBytes, bool), ExportFailure> {
+        // A RAW decoder reads the file itself; its bytes are read afterwards, for the EXIF only.
+        let (image, bytes, without_full_decode) = if is_raw_path(path) {
+            match (self.full_raw)(path, cancel) {
+                Some(image) => (image, None, false),
+                None => (self.decode(path, None, cancel), None, true),
+            }
+        } else {
+            let bytes = self.source_bytes(path)?;
+            let image = self.decode(path, Some(Arc::clone(&bytes)), cancel);
+            (image, Some(bytes), false)
+        };
+        // A cancel wins over whatever the decode ended with.
+        check(cancel)?;
+        let image = image.map_err(|failure| {
+            if matches!(failure, ExportFailure::Decode(_)) && !self.file_system.file_exists(Path::new(path)) {
+                ExportFailure::PhotoMissing
+            } else {
+                failure
+            }
+        })?;
+        let bytes = match bytes {
+            Some(bytes) => bytes,
+            None => self.source_bytes(path)?,
+        };
+        // Without the full decode a RAW gives its embedded preview, also when the container declares no sensor size
+        // and the decoder therefore cannot mark it as downscaled.
+        let preview_only = without_full_decode || (is_raw_path(path) && image.downscaled());
+        Ok((image, bytes, preview_only))
+    }
+}
+
+impl JpegExporter for WicJpegExporter {
+    fn export(
+        &self,
+        request: &ExportRequest,
+        cancel: &CancelToken,
+        stage: &dyn Fn(ExportStage),
+    ) -> Result<Exported, ExportFailure> {
+        stage(ExportStage::Reading);
+        check(cancel)?;
+        let path = request.source.as_str();
+        let (image, source, preview_only) = self.read(path, cancel)?;
+        if image.is_degraded_fallback() {
+            return Err(ExportFailure::ReducedOnly);
+        }
+        let PlatformImage::Pixels(decoded) = image.platform_image() else {
+            return Err(ExportFailure::Process("the decoded image has no pixels".to_owned()));
+        };
+        // Each full-size buffer is released as soon as the next one replaces it.
+        let decoded = Arc::clone(decoded);
+        drop(image);
+
+        stage(ExportStage::Processing);
+        check(cancel)?;
+        let edited = (self.renderer)(&decoded, &request.edit.tone, request.edit.crop.as_ref());
+        // A cancel wins: nothing is resized for an export that is over.
+        check(cancel)?;
+        let edited = edited.map_err(|error| ExportFailure::Process(error.to_string()))?;
+        let current = match edited {
+            Some(edited) => {
+                drop(decoded);
+                Arc::new(edited)
+            }
+            None => decoded,
+        };
+        let output = match fit_longest_side(current.width(), current.height(), request.options.longest_side) {
+            Some((width, height)) => {
+                let resized =
+                    resize(&current, width, height).map_err(|error| ExportFailure::Process(error.to_string()))?;
+                drop(current);
+                Arc::new(resized)
+            }
+            None => current,
+        };
+        check(cancel)?;
+        let jpeg = (self.encoder)(&output, request.options.quality, &source).map_err(export_failure)?;
+        check(cancel)?;
+
+        stage(ExportStage::Writing);
+        let target = publish_export(&*self.file_system, Path::new(path), &jpeg, cancel).map_err(export_failure)?;
+        Ok(Exported {
+            path: target,
+            width: output.width(),
+            height: output.height(),
+            bytes: i64::try_from(jpeg.len()).unwrap_or(i64::MAX),
+            preview_only,
+        })
+    }
+}

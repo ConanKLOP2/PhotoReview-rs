@@ -261,7 +261,9 @@ pub struct RecordingHost {
     pub current_has_compare_pair: Cell<bool>,
     pub current_has_capture_pair: Cell<bool>,
     pub rating_enabled: Cell<bool>,
+    pub edit_mode: Cell<bool>,
     pub duplicate_check_running: Cell<bool>,
+    pub export_running: Cell<bool>,
     /// `"CancelDuplicateCheck"`, `"failed:{name}:{message}"`.
     pub log: RefCell<Vec<String>>,
     pub commands: RefCell<Vec<ReviewCommand>>,
@@ -281,6 +283,10 @@ pub struct RecordingHost {
     pub compare_pannable: Cell<bool>,
     /// When set, `CanPan` is true only for a request acting through this cell.
     pub compare_pannable_side: Cell<Option<usize>>,
+    /// What `survey_cells` answers (`None`: no survey in this host).
+    pub survey_cells: Cell<Option<usize>>,
+    /// Every `select_survey_cell(index)` call in order.
+    pub survey_selections: RefCell<Vec<usize>>,
 }
 
 impl RecordingHost {
@@ -293,7 +299,9 @@ impl RecordingHost {
             current_has_compare_pair: Cell::new(false),
             current_has_capture_pair: Cell::new(false),
             rating_enabled: Cell::new(false),
+            edit_mode: Cell::new(false),
             duplicate_check_running: Cell::new(false),
+            export_running: Cell::new(false),
             log: RefCell::new(Vec::new()),
             commands: RefCell::new(Vec::new()),
             nexts: Cell::new(0),
@@ -305,6 +313,8 @@ impl RecordingHost {
             compare_requests: RefCell::new(Vec::new()),
             compare_pannable: Cell::new(false),
             compare_pannable_side: Cell::new(None),
+            survey_cells: Cell::new(None),
+            survey_selections: RefCell::new(Vec::new()),
         })
     }
 
@@ -339,6 +349,9 @@ impl ShellInputHost for RecordingHost {
     fn rating_enabled(&self) -> bool {
         self.rating_enabled.get()
     }
+    fn is_edit_mode(&self) -> bool {
+        self.edit_mode.get()
+    }
     fn next(&self) {
         self.nexts.set(self.nexts.get() + 1);
         self.calls.borrow_mut().push("next".to_owned());
@@ -353,6 +366,12 @@ impl ShellInputHost for RecordingHost {
     }
     fn select_compare_side(&self, left: bool) {
         self.compare_selections.borrow_mut().push(left);
+    }
+    fn survey_cells(&self) -> Option<usize> {
+        self.survey_cells.get()
+    }
+    fn select_survey_cell(&self, index: usize) {
+        self.survey_selections.borrow_mut().push(index);
     }
     fn compare_gesture(&self, request: &pr_app::viewmodels::compare_view::CompareRequest) -> bool {
         if request.gesture == pr_app::viewmodels::compare_view::CompareGesture::CanPan {
@@ -370,6 +389,14 @@ impl ShellInputHost for RecordingHost {
         }
         self.duplicate_check_running.set(false);
         self.log.borrow_mut().push("CancelDuplicateCheck".to_owned());
+        true
+    }
+    fn cancel_export(&self) -> bool {
+        if !self.export_running.get() {
+            return false;
+        }
+        self.export_running.set(false);
+        self.log.borrow_mut().push("CancelExport".to_owned());
         true
     }
     fn execute(&self, command: ReviewCommand) -> Result<(), Box<dyn Error>> {

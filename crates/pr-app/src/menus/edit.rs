@@ -1,0 +1,178 @@
+//! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, E5; ADR-D-2026-12-22): the "Quick edit" submenu of the
+//! right-click menu. It is appended after the C# items and the other Rust submenus, so the C# menu stays as it is.
+//!
+//! Presets and copy/paste are offered here only, in edit mode: they have no key.
+
+use pr_core::edit::preset::{Preset, PresetValues};
+use pr_core::settings::app_settings::AppSettings;
+
+use crate::input::key_id::KeyId;
+use crate::input::primitives::KeyModifiers;
+use crate::input::review_command::ReviewCommand;
+use crate::input::shortcut_router::{RouteState, ShortcutRouter};
+use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::menus::builder::{display_key_name, separator};
+use crate::menus::library::{MAX_VALUES, shorten};
+use crate::menus::model::{MenuItemKind, MenuItemModel};
+
+/// Id of the submenu; every id inside it starts with this and a dot.
+pub const SUBMENU_ID: &str = "QuickEdit";
+
+/// What the menu is built from, taken when it opens.
+#[derive(Debug, Clone)]
+pub struct EditMenuState {
+    pub language: String,
+    /// The photo of the menu: a choice made after another photo came on screen does nothing.
+    pub photo: String,
+    pub folder_epoch: i64,
+    /// Edit mode is open.
+    pub editing: bool,
+    /// The recipe of the photo is read and can be changed.
+    pub ready: bool,
+    /// The recipe can be changed and something was copied.
+    pub can_paste: bool,
+    /// A preset store is connected.
+    pub presets_enabled: bool,
+    pub presets: Vec<Preset>,
+}
+
+/// What an entry of the submenu does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EditAction {
+    /// Opens or closes edit mode.
+    Toggle,
+    Copy,
+    Paste,
+    SavePreset,
+    /// The values as the menu showed them.
+    ApplyPreset(PresetValues),
+}
+
+/// The entries to append to the right-click menu, and what each command id of them does.
+#[derive(Debug, Default)]
+pub struct EditMenu {
+    pub items: Vec<MenuItemModel>,
+    pub actions: Vec<(String, EditAction)>,
+}
+
+impl EditMenu {
+    pub fn action(&self, id: &str) -> Option<&EditAction> {
+        self.actions
+            .iter()
+            .find_map(|(other, action)| (other == id).then_some(action))
+    }
+}
+
+fn item(id: String, kind: MenuItemKind, text: String, enabled: bool) -> MenuItemModel {
+    MenuItemModel {
+        id,
+        kind,
+        text: text.clone(),
+        shortcut_text: None,
+        is_enabled: enabled,
+        is_checked: false,
+        children: Vec::new(),
+        automation_name: Some(text),
+    }
+}
+
+fn command(
+    menu: &mut EditMenu,
+    name: &str,
+    kind: MenuItemKind,
+    text: String,
+    enabled: bool,
+    action: EditAction,
+) -> MenuItemModel {
+    let id = format!("{SUBMENU_ID}.{name}");
+    menu.actions.push((id.clone(), action));
+    item(id, kind, text, enabled)
+}
+
+/// The presets, at most [`MAX_VALUES`] of them; `None` without one.
+fn apply_menu(menu: &mut EditMenu, state: &EditMenuState) -> Option<MenuItemModel> {
+    if state.presets.is_empty() {
+        return None;
+    }
+    let mut children = Vec::new();
+    for (position, preset) in state.presets.iter().take(MAX_VALUES).enumerate() {
+        children.push(command(
+            menu,
+            &format!("Apply.{position}"),
+            MenuItemKind::Command,
+            shorten(&preset.name),
+            state.ready,
+            EditAction::ApplyPreset(preset.values),
+        ));
+    }
+    let left_out = state.presets.len().saturating_sub(MAX_VALUES);
+    if left_out > 0 {
+        let text = text_for(&state.language, FeatureText::MoreValues { count: left_out });
+        let id = format!("{SUBMENU_ID}.Apply.More");
+        children.push(item(id, MenuItemKind::Command, text, false));
+    }
+    let text = text_for(&state.language, FeatureText::ApplyPreset);
+    let mut submenu = item(format!("{SUBMENU_ID}.Apply"), MenuItemKind::Submenu, text, true);
+    submenu.children = children;
+    Some(submenu)
+}
+
+/// A separator and the submenu. The key is shown only where it still toggles (a key the user bound keeps its meaning).
+pub fn entries(state: &EditMenuState, settings: &AppSettings) -> EditMenu {
+    let router = ShortcutRouter::from_settings(&settings.shortcuts, &settings.actions);
+    let route = RouteState::new(false, true);
+    let routed = router.try_resolve(KeyId::E, KeyId::NONE, KeyModifiers::NONE, route);
+    let key = (routed == Some(ReviewCommand::TOGGLE_EDIT)).then(|| display_key_name("E"));
+
+    let text = |text: FeatureText<'_>| text_for(&state.language, text);
+    let mut menu = EditMenu::default();
+    let mut mode = command(
+        &mut menu,
+        "Mode",
+        MenuItemKind::Toggle,
+        text(FeatureText::EditModeEntry),
+        true,
+        EditAction::Toggle,
+    );
+    mode.shortcut_text = key;
+    mode.is_checked = state.editing;
+    let mut children = vec![mode];
+
+    if state.editing {
+        children.push(separator(format!("Separator.{SUBMENU_ID}.Values")));
+        children.push(command(
+            &mut menu,
+            "Copy",
+            MenuItemKind::Command,
+            text(FeatureText::CopyEdit),
+            state.ready,
+            EditAction::Copy,
+        ));
+        children.push(command(
+            &mut menu,
+            "Paste",
+            MenuItemKind::Command,
+            text(FeatureText::PasteEdit),
+            state.can_paste,
+            EditAction::Paste,
+        ));
+        if state.presets_enabled {
+            children.push(command(
+                &mut menu,
+                "SavePreset",
+                MenuItemKind::Command,
+                text(FeatureText::SavePreset),
+                state.ready,
+                EditAction::SavePreset,
+            ));
+            children.extend(apply_menu(&mut menu, state));
+        }
+    }
+
+    let title = text(FeatureText::QuickEdit);
+    let mut top = item(SUBMENU_ID.to_owned(), MenuItemKind::Submenu, title, true);
+    top.is_checked = state.editing;
+    top.children = children;
+    menu.items = vec![separator(format!("Separator.{SUBMENU_ID}")), top];
+    menu
+}

@@ -1,7 +1,10 @@
 //! Coordinator seams and small coordinators.
 
 pub mod autohide;
+pub(crate) mod collection_paths;
+pub mod develop;
 pub mod duplicate_cleanup;
+pub mod export;
 pub mod fade_gate;
 pub mod file_action_gate;
 pub mod file_actions;

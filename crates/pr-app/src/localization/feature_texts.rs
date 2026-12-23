@@ -3,6 +3,8 @@
 //! current UI language code, English for every other language (like `theme::texts`). A sidecar is called the same as in
 //! `pr_core::file_actions::companion_texts` ("sidecar" / "tệp đi kèm").
 
+use crate::viewmodels::edit::{CROP_RATIOS, EditParam};
+
 /// Which value a key changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValueText {
@@ -20,6 +22,21 @@ pub enum FeatureText<'a> {
         file: &'a str,
         reason: &'a str,
     },
+    /// The status line of an undone change.
+    Undone {
+        value: ValueText,
+        file: &'a str,
+    },
+    /// A change was not undone; `reason` is one of the sentences below.
+    NotUndone {
+        value: ValueText,
+        file: &'a str,
+        reason: &'a str,
+    },
+    /// Reason: the value in the sidecar is no longer the one the app wrote.
+    ChangedSince,
+    /// Reason: the old value is one the app cannot write.
+    OldValueUnknown,
     /// Reason: a JPEG without a same-name RAW.
     LoneJpeg,
     /// Reason: DNG, TIFF, PNG, HEIC and every other format.
@@ -57,6 +74,8 @@ pub enum FeatureText<'a> {
     },
     /// A file action or held keys were dropped, because the photo they were meant for is no longer certain.
     ActionNotRun,
+    /// Shift on a rating, flag or label key did not move on: a file command waits for this photo.
+    AdvanceHeld,
     /// Title of the dialog that names the changes that failed while the window was closing.
     NotSavedTitle,
     /// Compare is zoomed past the preview of `files` and no full-resolution image can be shown.
@@ -87,19 +106,363 @@ pub enum FeatureText<'a> {
     NoLabel,
     /// No photo matches the filter (any more), so it was dropped.
     FilterDropped,
+    /// The submenu of filtering and sorting.
+    LibraryMenu,
+    /// How many photos of the folder the filter shows.
+    Shown {
+        shown: usize,
+        total: usize,
+    },
+    /// Progress of reading the values the menu lists.
+    Reading {
+        read: usize,
+        total: usize,
+    },
+    ReadValues,
+    ClearFilter,
+    /// Values a facet submenu does not list.
+    MoreValues {
+        count: usize,
+    },
+    Camera,
+    Lens,
+    Iso,
+    CaptureDate,
+    MissingExif,
+    Flag,
+    ColourLabel,
+    /// Facet value: no stars.
+    Unrated,
+    /// Facet value: marked as neither pick nor reject.
+    NotFlagged,
+    /// Facet value: the file says nothing about the flag.
+    FlagNotRecorded,
+    /// Facet value: no colour label.
+    NotLabeled,
+    SortMenu,
+    FolderOrder,
+    FileName,
+    Descending,
+    /// Duplicate cleanup under a filter looked at the shown photos only.
+    CleanupShownOnly {
+        shown: usize,
+        total: usize,
+    },
+    /// The photo was marked for the next survey; `count` marks now.
+    SurveyMarked {
+        count: usize,
+    },
+    /// The survey mark was taken away; `count` marks are left.
+    SurveyUnmarked {
+        count: usize,
+    },
+    /// Four photos are marked already.
+    SurveyMarksFull,
+    /// The survey cannot open: fewer than two photos to show.
+    SurveyNeedsTwo,
+    /// The status line of edit mode: the chosen parameter and its value, as
+    /// [`EditParam::value`] gives it.
+    EditValue {
+        param: EditParam,
+        value: i32,
+    },
+    /// Edit mode could not open the photo.
+    EditUnavailable {
+        file: &'a str,
+        detail: &'a str,
+    },
+    /// The edit of `file` could not be stored.
+    EditNotSaved {
+        file: &'a str,
+        detail: &'a str,
+    },
+    /// The submenu of collections.
+    Collections,
+    /// The collection of the `B` key.
+    QuickCollection,
+    AddOrRemove,
+    ShowOnly,
+    NewCollection,
+    /// The title of the name box of [`NewCollection`](Self::NewCollection).
+    NewCollectionTitle,
+    RenameCollection,
+    DeleteCollection,
+    CollectionNameLabel,
+    DeleteCollectionQuestion {
+        name: &'a str,
+    },
+    /// A toggle of a collection another window deleted or renamed.
+    CollectionGone {
+        name: &'a str,
+    },
+    CollectionExists {
+        name: &'a str,
+    },
+    CollectionAdded {
+        name: &'a str,
+        file: &'a str,
+    },
+    CollectionRemoved {
+        name: &'a str,
+        file: &'a str,
+    },
+    CollectionsNotSaved {
+        detail: &'a str,
+    },
+    /// The submenu and the panel of quick edit.
+    QuickEdit,
+    /// One row of the edit panel.
+    EditPanelRow {
+        param: EditParam,
+        value: i32,
+    },
+    /// Menu entry that opens and closes edit mode.
+    EditModeEntry,
+    CopyEdit,
+    PasteEdit,
+    SavePreset,
+    /// The title of the name box of [`SavePreset`](Self::SavePreset) and of the replace question.
+    SavePresetTitle,
+    ApplyPreset,
+    PresetNameLabel,
+    ReplacePresetQuestion {
+        name: &'a str,
+    },
+    EditCopied,
+    PresetSaved {
+        name: &'a str,
+    },
+    PresetNotSaved {
+        name: &'a str,
+        detail: &'a str,
+    },
+    PresetNameInvalid,
+    /// Why a preset was not saved when the replace question cannot be asked.
+    PresetNameTaken,
+    PresetsNotRead {
+        detail: &'a str,
+    },
+    /// The JPEG export (plan PR E6).
+    Export(ExportText<'a>),
+}
+
+/// The sentences of the JPEG export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportText<'a> {
+    /// The submenu.
+    Menu,
+    Run,
+    Cancel,
+    Quality,
+    LongestSide,
+    /// Menu entry that keeps the size of the photo.
+    OriginalSize,
+    Reading {
+        file: &'a str,
+    },
+    Processing {
+        file: &'a str,
+    },
+    Writing {
+        file: &'a str,
+    },
+    /// `name` is the new file, `size` its size with a unit.
+    Done {
+        name: &'a str,
+        width: i32,
+        height: i32,
+        size: &'a str,
+        /// The pixels are only the preview embedded in a RAW.
+        preview_only: bool,
+    },
+    Canceled,
+    /// A second export was asked for.
+    Busy,
+    /// The window close waits for the cancelled export.
+    Closing,
+    /// `reason` is one of the sentences below (or `PhotoMissing`).
+    Failed {
+        file: &'a str,
+        reason: &'a str,
+    },
+    EditUnreadable,
+    ReducedOnly,
+    SourcePath,
+    NoFreeName,
+    DecodeFailed {
+        detail: &'a str,
+    },
+    ProcessFailed {
+        detail: &'a str,
+    },
+    WriteFailed {
+        detail: &'a str,
+    },
+}
+
+fn export_english(text: ExportText<'_>) -> String {
+    match text {
+        ExportText::Menu => "Export".to_owned(),
+        ExportText::Run => "Export as JPEG".to_owned(),
+        ExportText::Cancel => "Cancel export".to_owned(),
+        ExportText::Quality => "JPEG quality".to_owned(),
+        ExportText::LongestSide => "Longest side".to_owned(),
+        ExportText::OriginalSize => "Original size".to_owned(),
+        ExportText::Reading { file } => format!("Exporting {file}: reading..."),
+        ExportText::Processing { file } => format!("Exporting {file}: processing..."),
+        ExportText::Writing { file } => format!("Exporting {file}: writing..."),
+        ExportText::Done {
+            name,
+            width,
+            height,
+            size,
+            preview_only,
+        } => {
+            let note = if preview_only {
+                " Only the RAW's embedded preview was exported, not the full picture."
+            } else {
+                ""
+            };
+            format!("Exported {name} ({width} × {height}, {size}) to the Export folder.{note}")
+        }
+        ExportText::Canceled => "Export cancelled.".to_owned(),
+        ExportText::Busy => "An export is already running. Press Esc to cancel it.".to_owned(),
+        ExportText::Closing => "Cancelling the export before closing...".to_owned(),
+        ExportText::Failed { file, reason } => format!("{file} was not exported: {reason}"),
+        ExportText::EditUnreadable => "the photo or its saved edit could not be read.".to_owned(),
+        ExportText::ReducedOnly => "only a reduced picture of this photo can be decoded.".to_owned(),
+        ExportText::SourcePath => "no file name can be made from the photo's name.".to_owned(),
+        ExportText::NoFreeName => "no free file name is left in the Export folder.".to_owned(),
+        ExportText::DecodeFailed { detail } => format!("the photo could not be decoded ({detail})."),
+        ExportText::ProcessFailed { detail } => format!("the picture could not be prepared ({detail})."),
+        ExportText::WriteFailed { detail } => format!("the file could not be written ({detail})."),
+    }
+}
+
+fn export_vietnamese(text: ExportText<'_>) -> String {
+    match text {
+        ExportText::Menu => "Xuất ảnh".to_owned(),
+        ExportText::Run => "Xuất thành JPEG".to_owned(),
+        ExportText::Cancel => "Hủy xuất ảnh".to_owned(),
+        ExportText::Quality => "Chất lượng JPEG".to_owned(),
+        ExportText::LongestSide => "Cạnh dài nhất".to_owned(),
+        ExportText::OriginalSize => "Kích thước gốc".to_owned(),
+        ExportText::Reading { file } => format!("Đang xuất {file}: đang đọc ảnh..."),
+        ExportText::Processing { file } => format!("Đang xuất {file}: đang xử lý..."),
+        ExportText::Writing { file } => format!("Đang xuất {file}: đang ghi tệp..."),
+        ExportText::Done {
+            name,
+            width,
+            height,
+            size,
+            preview_only,
+        } => {
+            let note = if preview_only {
+                " Đây chỉ là bản xem trước nhúng trong RAW, không phải ảnh đầy đủ."
+            } else {
+                ""
+            };
+            format!("Đã xuất {name} ({width} × {height}, {size}) vào thư mục Export.{note}")
+        }
+        ExportText::Canceled => "Đã hủy xuất ảnh.".to_owned(),
+        ExportText::Busy => "Đang xuất một ảnh. Nhấn Esc để hủy.".to_owned(),
+        ExportText::Closing => "Đang hủy xuất ảnh trước khi đóng...".to_owned(),
+        ExportText::Failed { file, reason } => format!("Chưa xuất được {file}: {reason}"),
+        ExportText::EditUnreadable => "không đọc được ảnh hoặc chỉnh sửa đã lưu.".to_owned(),
+        ExportText::ReducedOnly => "chỉ giải mã được bản thu nhỏ của ảnh này.".to_owned(),
+        ExportText::SourcePath => "không tạo được tên tệp từ tên ảnh.".to_owned(),
+        ExportText::NoFreeName => "thư mục Export không còn tên trống.".to_owned(),
+        ExportText::DecodeFailed { detail } => format!("không giải mã được ảnh ({detail})."),
+        ExportText::ProcessFailed { detail } => format!("không xử lý được ảnh ({detail})."),
+        ExportText::WriteFailed { detail } => format!("không ghi được tệp ({detail})."),
+    }
+}
+
+/// `+0.50` for exposure (stored in hundredths of an EV), `+5` for the other tone values and the crop offsets, `90.0%`
+/// for the crop size, `3:2` for a crop ratio (`original` and `custom` name the two without numbers).
+fn edit_number(param: EditParam, value: i32, original: &str, custom: &str) -> String {
+    let sign = match value {
+        0 => "",
+        1.. => "+",
+        _ => "-",
+    };
+    let magnitude = value.unsigned_abs();
+    match param {
+        EditParam::Exposure => format!("{sign}{}.{:02}", magnitude / 100, magnitude % 100),
+        EditParam::Temperature | EditParam::Tint | EditParam::Contrast | EditParam::CropX | EditParam::CropY => {
+            format!("{sign}{magnitude}")
+        }
+        EditParam::CropSize => format!("{}.{}%", magnitude / 10, magnitude % 10),
+        EditParam::CropRatio => match usize::try_from(value).ok().and_then(|at| CROP_RATIOS.get(at)) {
+            Some(&(0, 0)) => original.to_owned(),
+            Some(&(width, height)) => format!("{width}:{height}"),
+            None => custom.to_owned(),
+        },
+    }
+}
+
+fn english_number(param: EditParam, value: i32) -> String {
+    edit_number(param, value, "Original", "Custom")
+}
+
+fn vietnamese_number(param: EditParam, value: i32) -> String {
+    edit_number(param, value, "Gốc", "Tùy chỉnh")
+}
+
+fn english_param(param: EditParam) -> &'static str {
+    match param {
+        EditParam::Exposure => "Exposure",
+        EditParam::Temperature => "Temperature",
+        EditParam::Tint => "Tint",
+        EditParam::Contrast => "Contrast",
+        EditParam::CropRatio => "Crop ratio",
+        EditParam::CropSize => "Crop size",
+        EditParam::CropX => "Crop left-right",
+        EditParam::CropY => "Crop up-down",
+    }
+}
+
+fn vietnamese_param(param: EditParam) -> &'static str {
+    match param {
+        EditParam::Exposure => "Phơi sáng",
+        EditParam::Temperature => "Nhiệt độ màu",
+        EditParam::Tint => "Sắc độ",
+        EditParam::Contrast => "Tương phản",
+        EditParam::CropRatio => "Tỷ lệ cắt",
+        EditParam::CropSize => "Cỡ khung cắt",
+        EditParam::CropX => "Vị trí cắt ngang",
+        EditParam::CropY => "Vị trí cắt dọc",
+    }
+}
+
+fn english_value(value: ValueText) -> &'static str {
+    match value {
+        ValueText::Rating => "Rating",
+        ValueText::Flag => "Flag",
+        ValueText::Label => "Colour label",
+    }
+}
+
+fn vietnamese_value(value: ValueText) -> &'static str {
+    match value {
+        ValueText::Rating => "số sao",
+        ValueText::Flag => "cờ",
+        ValueText::Label => "nhãn màu",
+    }
 }
 
 /// The English sentence.
 pub fn english(text: FeatureText<'_>) -> String {
     match text {
         FeatureText::NotSaved { value, file, reason } => {
-            let value = match value {
-                ValueText::Rating => "Rating",
-                ValueText::Flag => "Flag",
-                ValueText::Label => "Colour label",
-            };
-            format!("{value} of {file} was not saved: {reason}")
+            format!("{} of {file} was not saved: {reason}", english_value(value))
         }
+        FeatureText::Undone { value, file } => format!("{} of {file} was undone.", english_value(value)),
+        FeatureText::NotUndone { value, file, reason } => {
+            format!("{} of {file} was not undone: {reason}", english_value(value))
+        }
+        FeatureText::ChangedSince => "the value has been changed since, so it was left as it is.".to_owned(),
+        FeatureText::OldValueUnknown => "the earlier value is not one this app can write.".to_owned(),
         FeatureText::LoneJpeg => {
             "a JPEG without a RAW file of the same name cannot be rated yet. The photo was not changed.".to_owned()
         }
@@ -122,6 +485,7 @@ pub fn english(text: FeatureText<'_>) -> String {
         FeatureText::ActionNotRun => {
             "Not done: the photo these keys were meant for could not be told for sure, so they were skipped.".to_owned()
         }
+        FeatureText::AdvanceHeld => "Set. Staying on this photo: a file command is still waiting for it.".to_owned(),
         FeatureText::NotSavedTitle => "Not saved".to_owned(),
         FeatureText::PreviewOnly { files } => format!("Preview only: {files}"),
         FeatureText::RatingSwitch => "Rating, flags and labels".to_owned(),
@@ -139,6 +503,77 @@ pub fn english(text: FeatureText<'_>) -> String {
         FeatureText::Blue => "Blue".to_owned(),
         FeatureText::NoLabel => "No colour label".to_owned(),
         FeatureText::FilterDropped => "No photo matches the filter, so all photos are shown.".to_owned(),
+        FeatureText::LibraryMenu => "Filter and sort".to_owned(),
+        FeatureText::Shown { shown, total } => format!("{shown}/{total} shown"),
+        FeatureText::Reading { read, total } => format!("Reading photo information: {read}/{total}"),
+        FeatureText::ReadValues => "Read photo information".to_owned(),
+        FeatureText::ClearFilter => "Clear filter and sort".to_owned(),
+        FeatureText::MoreValues { count } => format!("{count} more not listed"),
+        FeatureText::Camera => "Camera".to_owned(),
+        FeatureText::Lens => "Lens".to_owned(),
+        FeatureText::Iso => "ISO".to_owned(),
+        FeatureText::CaptureDate => "Capture date".to_owned(),
+        FeatureText::MissingExif => "Without EXIF".to_owned(),
+        FeatureText::Flag => "Flag".to_owned(),
+        FeatureText::ColourLabel => "Colour label".to_owned(),
+        FeatureText::Unrated => "Unrated".to_owned(),
+        FeatureText::NotFlagged => "Unflagged".to_owned(),
+        FeatureText::FlagNotRecorded => "Flag not recorded".to_owned(),
+        FeatureText::NotLabeled => "Without label".to_owned(),
+        FeatureText::SortMenu => "Sort by".to_owned(),
+        FeatureText::FolderOrder => "Folder order".to_owned(),
+        FeatureText::FileName => "File name".to_owned(),
+        FeatureText::Descending => "Descending".to_owned(),
+        FeatureText::CleanupShownOnly { shown, total } => {
+            format!("Only the {shown} of {total} photos the filter shows were checked.")
+        }
+        FeatureText::SurveyMarked { count } => format!("Marked for survey ({count} of 4)."),
+        FeatureText::SurveyUnmarked { count } => format!("Survey mark removed ({count} of 4)."),
+        FeatureText::SurveyMarksFull => "Four photos are marked already.".to_owned(),
+        FeatureText::SurveyNeedsTwo => {
+            "A survey needs two photos: mark them with S, or go to a photo that has one after it.".to_owned()
+        }
+        FeatureText::EditValue { param, value } => {
+            format!("Edit: {} {}", english_param(param), english_number(param, value))
+        }
+        FeatureText::EditUnavailable { file, detail } => format!("{file} cannot be edited now ({detail})."),
+        FeatureText::EditNotSaved { file, detail } => format!("The edit of {file} was not saved ({detail})."),
+        FeatureText::Collections => "Collections".to_owned(),
+        FeatureText::QuickCollection => "Quick Collection".to_owned(),
+        FeatureText::AddOrRemove => "Add or remove this photo".to_owned(),
+        FeatureText::ShowOnly => "Show only".to_owned(),
+        FeatureText::NewCollection => "New collection…".to_owned(),
+        FeatureText::NewCollectionTitle => "New collection".to_owned(),
+        FeatureText::RenameCollection => "Rename collection".to_owned(),
+        FeatureText::DeleteCollection => "Delete collection".to_owned(),
+        FeatureText::CollectionNameLabel => "Name:".to_owned(),
+        FeatureText::DeleteCollectionQuestion { name } => {
+            format!("Delete the collection \"{name}\"? The photos stay.")
+        }
+        FeatureText::CollectionExists { name } => format!("A collection named \"{name}\" already exists."),
+        FeatureText::CollectionGone { name } => format!("There is no collection named \"{name}\" any more."),
+        FeatureText::CollectionAdded { name, file } => format!("{file} was added to {name}."),
+        FeatureText::CollectionRemoved { name, file } => format!("{file} was removed from {name}."),
+        FeatureText::CollectionsNotSaved { detail } => format!("Collections were not saved: {detail}."),
+        FeatureText::QuickEdit => "Quick edit".to_owned(),
+        FeatureText::EditPanelRow { param, value } => {
+            format!("{} {}", english_param(param), english_number(param, value))
+        }
+        FeatureText::EditModeEntry => "Edit mode".to_owned(),
+        FeatureText::CopyEdit => "Copy edit settings".to_owned(),
+        FeatureText::PasteEdit => "Paste edit settings".to_owned(),
+        FeatureText::SavePreset => "Save as preset…".to_owned(),
+        FeatureText::SavePresetTitle => "Save preset".to_owned(),
+        FeatureText::ApplyPreset => "Apply preset".to_owned(),
+        FeatureText::PresetNameLabel => "Preset name:".to_owned(),
+        FeatureText::ReplacePresetQuestion { name } => format!("Replace the preset \"{name}\"?"),
+        FeatureText::EditCopied => "Edit settings copied.".to_owned(),
+        FeatureText::PresetSaved { name } => format!("Preset \"{name}\" saved."),
+        FeatureText::PresetNotSaved { name, detail } => format!("The preset \"{name}\" was not saved ({detail})."),
+        FeatureText::PresetNameInvalid => "A preset name has 1 to 64 characters.".to_owned(),
+        FeatureText::PresetNameTaken => "the name is already used".to_owned(),
+        FeatureText::PresetsNotRead { detail } => format!("The presets could not be read ({detail})."),
+        FeatureText::Export(text) => export_english(text),
     }
 }
 
@@ -146,13 +581,14 @@ pub fn english(text: FeatureText<'_>) -> String {
 pub fn vietnamese(text: FeatureText<'_>) -> String {
     match text {
         FeatureText::NotSaved { value, file, reason } => {
-            let value = match value {
-                ValueText::Rating => "số sao",
-                ValueText::Flag => "cờ",
-                ValueText::Label => "nhãn màu",
-            };
-            format!("Chưa lưu được {value} của {file}: {reason}")
+            format!("Chưa lưu được {} của {file}: {reason}", vietnamese_value(value))
         }
+        FeatureText::Undone { value, file } => format!("Đã hoàn tác {} của {file}.", vietnamese_value(value)),
+        FeatureText::NotUndone { value, file, reason } => {
+            format!("Chưa hoàn tác được {} của {file}: {reason}", vietnamese_value(value))
+        }
+        FeatureText::ChangedSince => "giá trị đã bị thay đổi sau đó nên được giữ nguyên.".to_owned(),
+        FeatureText::OldValueUnknown => "giá trị trước đó không phải loại ứng dụng ghi được.".to_owned(),
         FeatureText::LoneJpeg => {
             "ảnh JPEG không có tệp RAW cùng tên thì chưa xếp hạng được. Ảnh không bị thay đổi.".to_owned()
         }
@@ -175,6 +611,7 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::ActionNotRun => {
             "Chưa thực hiện: không chắc các phím này dành cho ảnh nào nên đã bỏ qua.".to_owned()
         }
+        FeatureText::AdvanceHeld => "Đã gán. Chưa sang ảnh sau vì còn lệnh file đang chờ ảnh này.".to_owned(),
         FeatureText::NotSavedTitle => "Chưa lưu được".to_owned(),
         FeatureText::PreviewOnly { files } => format!("Chỉ có bản xem trước: {files}"),
         FeatureText::RatingSwitch => "Xếp hạng, cờ và nhãn màu".to_owned(),
@@ -191,6 +628,82 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::Blue => "Xanh dương".to_owned(),
         FeatureText::NoLabel => "Bỏ nhãn màu".to_owned(),
         FeatureText::FilterDropped => "Không ảnh nào khớp bộ lọc nên đang hiện tất cả ảnh.".to_owned(),
+        FeatureText::LibraryMenu => "Lọc và sắp xếp".to_owned(),
+        FeatureText::Shown { shown, total } => format!("Đang hiện {shown}/{total}"),
+        FeatureText::Reading { read, total } => format!("Đang đọc thông tin ảnh: {read}/{total}"),
+        FeatureText::ReadValues => "Đọc thông tin ảnh".to_owned(),
+        FeatureText::ClearFilter => "Bỏ lọc và sắp xếp".to_owned(),
+        FeatureText::MoreValues { count } => format!("Còn {count} giá trị không liệt kê"),
+        FeatureText::Camera => "Máy ảnh".to_owned(),
+        FeatureText::Lens => "Ống kính".to_owned(),
+        FeatureText::Iso => "Độ nhạy ISO".to_owned(),
+        FeatureText::CaptureDate => "Ngày chụp".to_owned(),
+        FeatureText::MissingExif => "Không có EXIF".to_owned(),
+        FeatureText::Flag => "Cờ".to_owned(),
+        FeatureText::ColourLabel => "Nhãn màu".to_owned(),
+        FeatureText::Unrated => "Chưa xếp sao".to_owned(),
+        FeatureText::NotFlagged => "Không gắn cờ".to_owned(),
+        FeatureText::FlagNotRecorded => "Chưa ghi cờ".to_owned(),
+        FeatureText::NotLabeled => "Không có nhãn".to_owned(),
+        FeatureText::SortMenu => "Sắp xếp theo".to_owned(),
+        FeatureText::FolderOrder => "Thứ tự thư mục".to_owned(),
+        FeatureText::FileName => "Tên tệp".to_owned(),
+        FeatureText::Descending => "Giảm dần".to_owned(),
+        FeatureText::CleanupShownOnly { shown, total } => {
+            format!("Chỉ kiểm tra {shown}/{total} ảnh mà bộ lọc đang hiện.")
+        }
+        FeatureText::SurveyMarked { count } => format!("Đã đánh dấu để xem nhiều ảnh ({count}/4)."),
+        FeatureText::SurveyUnmarked { count } => format!("Đã bỏ đánh dấu xem nhiều ảnh ({count}/4)."),
+        FeatureText::SurveyMarksFull => "Đã đánh dấu đủ 4 ảnh.".to_owned(),
+        FeatureText::SurveyNeedsTwo => {
+            "Cần ít nhất 2 ảnh để xem nhiều ảnh: đánh dấu bằng phím S, hoặc chuyển đến ảnh còn có ảnh phía sau."
+                .to_owned()
+        }
+        FeatureText::EditValue { param, value } => {
+            format!(
+                "Chỉnh ảnh: {} {}",
+                vietnamese_param(param),
+                vietnamese_number(param, value)
+            )
+        }
+        FeatureText::EditUnavailable { file, detail } => format!("Hiện không chỉnh được {file} ({detail})."),
+        FeatureText::EditNotSaved { file, detail } => format!("Chưa lưu được chỉnh sửa của {file} ({detail})."),
+        FeatureText::Collections => "Bộ sưu tập".to_owned(),
+        FeatureText::QuickCollection => "Bộ sưu tập nhanh".to_owned(),
+        FeatureText::AddOrRemove => "Thêm hoặc bỏ ảnh này".to_owned(),
+        FeatureText::ShowOnly => "Chỉ hiện".to_owned(),
+        FeatureText::NewCollection => "Bộ sưu tập mới…".to_owned(),
+        FeatureText::NewCollectionTitle => "Bộ sưu tập mới".to_owned(),
+        FeatureText::RenameCollection => "Đổi tên bộ sưu tập".to_owned(),
+        FeatureText::DeleteCollection => "Xóa bộ sưu tập".to_owned(),
+        FeatureText::CollectionNameLabel => "Tên:".to_owned(),
+        FeatureText::DeleteCollectionQuestion { name } => {
+            format!("Xóa bộ sưu tập \"{name}\"? Ảnh vẫn được giữ.")
+        }
+        FeatureText::CollectionExists { name } => format!("Đã có bộ sưu tập tên \"{name}\"."),
+        FeatureText::CollectionGone { name } => format!("Không còn bộ sưu tập tên \"{name}\"."),
+        FeatureText::CollectionAdded { name, file } => format!("Đã thêm {file} vào {name}."),
+        FeatureText::CollectionRemoved { name, file } => format!("Đã bỏ {file} khỏi {name}."),
+        FeatureText::CollectionsNotSaved { detail } => format!("Không lưu được bộ sưu tập: {detail}."),
+        FeatureText::QuickEdit => "Chỉnh nhanh".to_owned(),
+        FeatureText::EditPanelRow { param, value } => {
+            format!("{} {}", vietnamese_param(param), vietnamese_number(param, value))
+        }
+        FeatureText::EditModeEntry => "Chế độ chỉnh sửa".to_owned(),
+        FeatureText::CopyEdit => "Sao chép thông số chỉnh".to_owned(),
+        FeatureText::PasteEdit => "Dán thông số chỉnh".to_owned(),
+        FeatureText::SavePreset => "Lưu thành mẫu…".to_owned(),
+        FeatureText::SavePresetTitle => "Lưu mẫu".to_owned(),
+        FeatureText::ApplyPreset => "Áp dụng mẫu".to_owned(),
+        FeatureText::PresetNameLabel => "Tên mẫu:".to_owned(),
+        FeatureText::ReplacePresetQuestion { name } => format!("Thay mẫu \"{name}\" đã có?"),
+        FeatureText::EditCopied => "Đã sao chép thông số chỉnh.".to_owned(),
+        FeatureText::PresetSaved { name } => format!("Đã lưu mẫu \"{name}\"."),
+        FeatureText::PresetNotSaved { name, detail } => format!("Chưa lưu được mẫu \"{name}\" ({detail})."),
+        FeatureText::PresetNameInvalid => "Tên mẫu cần từ 1 đến 64 ký tự.".to_owned(),
+        FeatureText::PresetNameTaken => "tên này đã được dùng".to_owned(),
+        FeatureText::PresetsNotRead { detail } => format!("Không đọc được danh sách mẫu ({detail})."),
+        FeatureText::Export(text) => export_vietnamese(text),
     }
 }
 
@@ -208,6 +721,48 @@ pub fn text_for(language_code: &str, text: FeatureText<'_>) -> String {
 mod tests {
     use super::*;
 
+    fn export_texts() -> [ExportText<'static>; 22] {
+        [
+            ExportText::Menu,
+            ExportText::Run,
+            ExportText::Cancel,
+            ExportText::Quality,
+            ExportText::LongestSide,
+            ExportText::OriginalSize,
+            ExportText::Reading { file: "F.cr3" },
+            ExportText::Processing { file: "F.cr3" },
+            ExportText::Writing { file: "F.cr3" },
+            ExportText::Done {
+                name: "F.jpg",
+                width: 6000,
+                height: 4000,
+                size: "3 MB",
+                preview_only: false,
+            },
+            ExportText::Done {
+                name: "F.jpg",
+                width: 1616,
+                height: 1080,
+                size: "1 MB",
+                preview_only: true,
+            },
+            ExportText::Canceled,
+            ExportText::Busy,
+            ExportText::Closing,
+            ExportText::Failed {
+                file: "F.cr3",
+                reason: "R.",
+            },
+            ExportText::EditUnreadable,
+            ExportText::ReducedOnly,
+            ExportText::SourcePath,
+            ExportText::NoFreeName,
+            ExportText::DecodeFailed { detail: "D" },
+            ExportText::ProcessFailed { detail: "D" },
+            ExportText::WriteFailed { detail: "D" },
+        ]
+    }
+
     /// Every sentence, with arguments that can be searched for.
     fn all() -> Vec<FeatureText<'static>> {
         let not_saved = |value| FeatureText::NotSaved {
@@ -219,6 +774,17 @@ mod tests {
             not_saved(ValueText::Rating),
             not_saved(ValueText::Flag),
             not_saved(ValueText::Label),
+            FeatureText::Undone {
+                value: ValueText::Rating,
+                file: "F.cr3",
+            },
+            FeatureText::NotUndone {
+                value: ValueText::Flag,
+                file: "F.cr3",
+                reason: "R.",
+            },
+            FeatureText::ChangedSince,
+            FeatureText::OldValueUnknown,
             FeatureText::LoneJpeg,
             FeatureText::ReadOnlyFormat,
             FeatureText::SettingsNotUnderstood,
@@ -233,6 +799,7 @@ mod tests {
             FeatureText::Failed { detail: "D" },
             FeatureText::Stranded { kept: "K", detail: "D" },
             FeatureText::ActionNotRun,
+            FeatureText::AdvanceHeld,
             FeatureText::NotSavedTitle,
             FeatureText::PreviewOnly { files: "F.cr3" },
             FeatureText::RatingSwitch,
@@ -250,7 +817,112 @@ mod tests {
             FeatureText::Blue,
             FeatureText::NoLabel,
             FeatureText::FilterDropped,
+            FeatureText::LibraryMenu,
+            FeatureText::Shown { shown: 34, total: 500 },
+            FeatureText::Reading { read: 34, total: 500 },
+            FeatureText::ReadValues,
+            FeatureText::ClearFilter,
+            FeatureText::MoreValues { count: 34 },
+            FeatureText::Camera,
+            FeatureText::Lens,
+            FeatureText::Iso,
+            FeatureText::CaptureDate,
+            FeatureText::MissingExif,
+            FeatureText::Flag,
+            FeatureText::ColourLabel,
+            FeatureText::Unrated,
+            FeatureText::NotFlagged,
+            FeatureText::FlagNotRecorded,
+            FeatureText::NotLabeled,
+            FeatureText::SortMenu,
+            FeatureText::FolderOrder,
+            FeatureText::FileName,
+            FeatureText::Descending,
+            FeatureText::CleanupShownOnly { shown: 34, total: 500 },
+            FeatureText::SurveyMarked { count: 3 },
+            FeatureText::SurveyUnmarked { count: 3 },
+            FeatureText::SurveyMarksFull,
+            FeatureText::SurveyNeedsTwo,
+            FeatureText::EditValue {
+                param: EditParam::Exposure,
+                value: -5,
+            },
+            FeatureText::EditValue {
+                param: EditParam::Contrast,
+                value: 20,
+            },
+            FeatureText::EditUnavailable {
+                file: "F.cr3",
+                detail: "D",
+            },
+            FeatureText::EditNotSaved {
+                file: "F.cr3",
+                detail: "D",
+            },
+            FeatureText::Collections,
+            FeatureText::QuickCollection,
+            FeatureText::AddOrRemove,
+            FeatureText::ShowOnly,
+            FeatureText::NewCollection,
+            FeatureText::NewCollectionTitle,
+            FeatureText::RenameCollection,
+            FeatureText::DeleteCollection,
+            FeatureText::CollectionNameLabel,
+            FeatureText::DeleteCollectionQuestion { name: "N" },
+            FeatureText::CollectionExists { name: "N" },
+            FeatureText::CollectionGone { name: "N" },
+            FeatureText::CollectionAdded {
+                name: "N",
+                file: "F.cr3",
+            },
+            FeatureText::CollectionRemoved {
+                name: "N",
+                file: "F.cr3",
+            },
+            FeatureText::CollectionsNotSaved { detail: "D" },
+            FeatureText::QuickEdit,
+            FeatureText::EditPanelRow {
+                param: EditParam::Exposure,
+                value: -5,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::Tint,
+                value: 20,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::CropRatio,
+                value: 0,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::CropSize,
+                value: 900,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::CropX,
+                value: -50,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::CropY,
+                value: 250,
+            },
+            FeatureText::EditModeEntry,
+            FeatureText::CopyEdit,
+            FeatureText::PasteEdit,
+            FeatureText::SavePreset,
+            FeatureText::SavePresetTitle,
+            FeatureText::ApplyPreset,
+            FeatureText::PresetNameLabel,
+            FeatureText::ReplacePresetQuestion { name: "N" },
+            FeatureText::EditCopied,
+            FeatureText::PresetSaved { name: "N" },
+            FeatureText::PresetNotSaved { name: "N", detail: "D" },
+            FeatureText::PresetNameInvalid,
+            FeatureText::PresetNameTaken,
+            FeatureText::PresetsNotRead { detail: "D" },
         ]
+        .into_iter()
+        .chain(export_texts().map(FeatureText::Export))
+        .collect()
     }
 
     #[test]
@@ -265,21 +937,85 @@ mod tests {
             }
             for sentence in [en, vi] {
                 match text {
-                    FeatureText::NotSaved { file, reason, .. } => {
+                    FeatureText::Undone { file, .. } => assert!(sentence.contains(file), "{sentence}"),
+                    FeatureText::NotSaved { file, reason, .. } | FeatureText::NotUndone { file, reason, .. } => {
                         assert!(sentence.contains(file) && sentence.ends_with(reason), "{sentence}");
                     }
                     FeatureText::BadSidecar { detail }
                     | FeatureText::SwitchNotSaved { detail }
                     | FeatureText::NoBackup { detail }
-                    | FeatureText::Failed { detail } => assert!(sentence.contains(detail), "{sentence}"),
+                    | FeatureText::Failed { detail }
+                    | FeatureText::CollectionsNotSaved { detail }
+                    | FeatureText::PresetsNotRead { detail } => assert!(sentence.contains(detail), "{sentence}"),
+                    FeatureText::DeleteCollectionQuestion { name }
+                    | FeatureText::CollectionExists { name }
+                    | FeatureText::CollectionGone { name }
+                    | FeatureText::ReplacePresetQuestion { name }
+                    | FeatureText::PresetSaved { name } => {
+                        assert!(sentence.contains(name), "{sentence}");
+                    }
+                    FeatureText::PresetNotSaved { name, detail } => {
+                        assert!(sentence.contains(name) && sentence.contains(detail), "{sentence}");
+                    }
+                    FeatureText::CollectionAdded { name, file } | FeatureText::CollectionRemoved { name, file } => {
+                        assert!(sentence.contains(name) && sentence.contains(file), "{sentence}");
+                    }
                     FeatureText::Stranded { kept, detail } => {
                         assert!(sentence.contains(kept) && sentence.contains(detail), "{sentence}");
                     }
                     FeatureText::PreviewOnly { files } => assert!(sentence.ends_with(files), "{sentence}"),
+                    FeatureText::Export(
+                        ExportText::Reading { file } | ExportText::Processing { file } | ExportText::Writing { file },
+                    ) => assert!(sentence.contains(file), "{sentence}"),
+                    FeatureText::Export(ExportText::Done {
+                        name,
+                        width,
+                        height,
+                        size,
+                        ..
+                    }) => {
+                        for part in [name, &width.to_string(), &height.to_string(), size] {
+                            assert!(sentence.contains(part), "{sentence}");
+                        }
+                    }
+                    FeatureText::Export(ExportText::Failed { file, reason }) => {
+                        assert!(sentence.contains(file) && sentence.ends_with(reason), "{sentence}");
+                    }
+                    FeatureText::Export(
+                        ExportText::DecodeFailed { detail }
+                        | ExportText::ProcessFailed { detail }
+                        | ExportText::WriteFailed { detail },
+                    ) => assert!(sentence.contains(&format!("({detail})")), "{sentence}"),
+                    FeatureText::EditUnavailable { file, detail } | FeatureText::EditNotSaved { file, detail } => {
+                        assert!(sentence.contains(file) && sentence.contains(detail), "{sentence}");
+                    }
                     _ => {}
                 }
             }
         }
+    }
+
+    #[test]
+    fn edit_values_carry_a_sign_and_exposure_two_decimals() {
+        let value = |param, value| english(FeatureText::EditValue { param, value });
+        assert_eq!(value(EditParam::Exposure, 0), "Edit: Exposure 0.00");
+        assert_eq!(value(EditParam::Exposure, -5), "Edit: Exposure -0.05");
+        assert_eq!(value(EditParam::Exposure, 150), "Edit: Exposure +1.50");
+        assert_eq!(value(EditParam::Tint, 20), "Edit: Tint +20");
+        assert_eq!(value(EditParam::Temperature, -100), "Edit: Temperature -100");
+        assert_eq!(value(EditParam::CropRatio, 0), "Edit: Crop ratio Original");
+        assert_eq!(value(EditParam::CropRatio, 6), "Edit: Crop ratio 3:2");
+        assert_eq!(value(EditParam::CropRatio, -1), "Edit: Crop ratio Custom");
+        assert_eq!(value(EditParam::CropSize, 1000), "Edit: Crop size 100.0%");
+        assert_eq!(value(EditParam::CropSize, 5), "Edit: Crop size 0.5%");
+        assert_eq!(value(EditParam::CropX, -250), "Edit: Crop left-right -250");
+        assert_eq!(
+            vietnamese(FeatureText::EditValue {
+                param: EditParam::CropRatio,
+                value: 0
+            }),
+            "Chỉnh ảnh: Tỷ lệ cắt Gốc"
+        );
     }
 
     #[test]

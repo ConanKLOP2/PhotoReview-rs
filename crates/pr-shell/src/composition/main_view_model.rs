@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use pr_app::coordinators::develop::render_platform_image;
 use pr_app::coordinators::metadata::SettingsMetadataWriter;
 use pr_app::coordinators::sink_callbacks::PresentationSinkFactory;
 use pr_app::coordinators::traits::{IFolderPicker, IPreloadController};
@@ -15,6 +16,8 @@ use pr_app::viewmodels::main::MainViewModel;
 use pr_core::abstractions::{DialogService, UiScheduler};
 use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::catalog::types::CatalogEntry;
+use pr_core::edit::preset::PresetStore;
+use pr_core::library::collections::CollectionStore;
 use pr_imaging::cache_key::ImageCacheKey;
 use pr_imaging::preload::scheduler::{EntriesSnapshotFn, RunHandle, SnapshotVersionFn};
 
@@ -81,11 +84,11 @@ impl CatalogFeed {
         }
     }
 
-    /// UI thread. `catalog.structural_version() == published version` -> nothing (no copy, same `Arc`); else `entries = Arc::from(catalog.entries_snapshot())` and the new version.
+    /// UI thread. `catalog.structural_version() == published version` -> nothing (no copy, same `Arc`); else `entries = catalog.shared_snapshot()` and the new version.
     pub fn publish_if_changed(&self, catalog: &ReviewCatalog) {
         let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.version != catalog.structural_version() {
-            state.entries = Arc::from(catalog.entries_snapshot());
+            state.entries = catalog.shared_snapshot();
             state.version = catalog.structural_version();
         }
     }
@@ -384,6 +387,19 @@ pub fn create_main_view_model(
         runner: host.runner,
         log,
     });
+    view_model.set_collection_store(Arc::new(CollectionStore::new(
+        services.file_system(),
+        services.paths().collections_file(),
+    )));
+    // Rust-only (E3): edited photos are shown with their edit. Without `edits.json` this costs one stat per folder.
+    view_model.set_develop(services.edit_source()?, Arc::new(render_platform_image));
+    // Rust-only (E5): read when edit mode opens, not here.
+    view_model.set_preset_store(Arc::new(PresetStore::new(
+        services.file_system(),
+        services.paths().presets_file(),
+    )));
+    // Rust-only (E6): Ctrl+E and the "Export" menu.
+    view_model.set_exporter(services.jpeg_exporter()?);
     if let Some(gate) = index_gate {
         view_model.set_metadata_index(services.metadata_source()?, gate);
     }

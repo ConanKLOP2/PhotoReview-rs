@@ -30,6 +30,7 @@ use main_window_fixture::{
     BuildOptions, EventLog, RecordingFeature, WarpHook, build, built, dispatcher, finish, new_order, run, start_ui,
     take_built, wait_until,
 };
+use pr_app::coordinators::presenter::state::PresenterChanges;
 use pr_app::viewmodels::compare::CompareProperty;
 use pr_app::viewmodels::main::{ChangeSet, ImageChangingEventArgs, MainProperty};
 use pr_app::viewmodels::viewer_state::{ViewerChanges, ViewerProperty};
@@ -39,7 +40,7 @@ use pr_platform_win::host::contracts::{ShellWindowApi, ShellWindowEvent, new_rec
 use pr_platform_win::host::frame_clock::base::HostFrameClock;
 use pr_platform_win::host::main_window::core::{MainWindowError, MainWindowOptions};
 use pr_platform_win::host::main_window::lifecycle::{
-    ChangeSteps, bitmap_size, fan_out_changes, fan_out_viewer, target_decode_box_for, view_model_wake,
+    ChangeSteps, bitmap_size, fan_out_changes, fan_out_viewer, run_pump, target_decode_box_for, view_model_wake,
 };
 use pr_platform_win::host::pending_panic;
 use shell_window_fixture::{send_dpi_changed, window_rect};
@@ -155,6 +156,17 @@ fn apply_changes_fans_out_in_the_documented_order() {
 }
 
 #[test]
+fn a_survey_change_runs_the_compare_step() {
+    let steps = Steps::new();
+    let changes = ChangeSet {
+        presenter: PresenterChanges::SURVEY,
+        ..ChangeSet::default()
+    };
+    fan_out_changes(&steps, &changes);
+    assert_eq!(steps.log(), ["drain_images", "compare", "features"]);
+}
+
+#[test]
 fn apply_changes_posts_the_fit_update_only_for_a_current_image_in_fit() {
     let steps = Steps::new();
     steps.fit.set(false);
@@ -255,6 +267,82 @@ fn content_from_viewer_reads_the_bitmap_only_when_alive() {
         (0.0, 0.0),
         "a disposed bitmap counts as none"
     );
+}
+
+// ---- pure: the pump loop -----------------------------------------------------------------------------------------------------------------------
+
+// A dialog inside `vm.pump()` records a close while the view model is borrowed: the tail replays it, so it must run once, after the last round and
+// with the guard clear (the replayed close may pump again).
+#[test]
+fn run_pump_runs_the_tail_once_after_the_last_round_with_the_guard_clear() {
+    let pumping = Cell::new(false);
+    let again = Cell::new(false);
+    let rounds = Cell::new(0_u32);
+    let tails = Cell::new(0_u32);
+
+    run_pump(
+        &pumping,
+        &again,
+        || {
+            assert!(pumping.get());
+            assert_eq!(tails.get(), 0);
+            rounds.set(rounds.get() + 1);
+            // A nested call during the first round only.
+            if rounds.get() == 1 {
+                again.set(true);
+            }
+            true
+        },
+        || {
+            assert!(!pumping.get());
+            tails.set(tails.get() + 1);
+        },
+    );
+
+    assert_eq!((rounds.get(), tails.get()), (2, 1));
+}
+
+#[test]
+fn run_pump_runs_the_tail_after_a_round_that_stops() {
+    let pumping = Cell::new(false);
+    let again = Cell::new(false);
+    let rounds = Cell::new(0_u32);
+    let tails = Cell::new(0_u32);
+
+    run_pump(
+        &pumping,
+        &again,
+        || {
+            rounds.set(rounds.get() + 1);
+            again.set(true);
+            false
+        },
+        || tails.set(tails.get() + 1),
+    );
+
+    assert_eq!((rounds.get(), tails.get()), (1, 1));
+    assert!(!pumping.get());
+}
+
+#[test]
+fn run_pump_while_pumping_only_asks_for_another_round() {
+    let pumping = Cell::new(true);
+    let again = Cell::new(false);
+    let calls = Cell::new(0_u32);
+
+    run_pump(
+        &pumping,
+        &again,
+        || {
+            calls.set(calls.get() + 1);
+            false
+        },
+        || calls.set(calls.get() + 1),
+    );
+
+    assert_eq!(calls.get(), 0);
+    assert!(again.get());
+    assert!(pumping.get(), "the outer pump still owns the guard");
 }
 
 // ---- native helpers -------------------------------------------------------------------------------------------------------------------------------

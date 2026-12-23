@@ -80,8 +80,13 @@ fn choose_sidecar(
 /// `CaptureGroupBuilder.Build(imagePaths, sidecarPaths)`: result order = first sight of each (folder, basename) bucket;
 /// a bucket becomes a group only with exactly one JPEG and one RAW. The sidecar rule is `ChooseSidecar` above.
 pub fn build(image_paths: &[String], sidecar_paths: Option<&[String]>) -> Vec<CaptureGroup> {
+    build_from(image_paths.iter().map(String::as_str), sidecar_paths)
+}
+
+/// [`build`] over borrowed paths, so that [`group_entries`] does not copy every entry path first.
+fn build_from<'a>(image_paths: impl Iterator<Item = &'a str>, sidecar_paths: Option<&[String]>) -> Vec<CaptureGroup> {
     let mut index: HashMap<CaptureKey, usize> = HashMap::new();
-    let mut order: Vec<PathBucket<'_>> = Vec::new();
+    let mut order: Vec<PathBucket<'a>> = Vec::new();
     for path in image_paths {
         if path.trim().is_empty() {
             continue;
@@ -141,7 +146,8 @@ pub fn build(image_paths: &[String], sidecar_paths: Option<&[String]>) -> Vec<Ca
 
 /// `CaptureGroupBuilder.GroupEntries(entries, mode, sidecarPaths)`: replaces each pair's members with ONE entry,
 /// placed where the first member was seen, cloned from the representative's entry with `capture_group` set.
-/// `Separate` or no groups => a plain clone of `entries`.
+/// `Separate` or no groups => a plain clone of `entries`. Entries without both a JPEG and a RAW path cannot form a
+/// group and are cloned without the per-path keys of [`build`].
 pub fn group_entries(
     entries: &[CatalogEntry],
     mode: RawPairMode,
@@ -150,8 +156,17 @@ pub fn group_entries(
     if mode == RawPairMode::Separate {
         return entries.to_vec();
     }
-    let paths: Vec<String> = entries.iter().map(|entry| entry.path().to_owned()).collect();
-    let groups = build(&paths, sidecar_paths);
+    let (mut has_jpeg, mut has_raw) = (false, false);
+    let mixed = entries.iter().any(|entry| {
+        let extension = get_extension(entry.path());
+        has_jpeg |= extension_in(JPEG_EXTENSIONS, extension);
+        has_raw |= extension_in(RAW_EXTENSIONS, extension);
+        has_jpeg && has_raw
+    });
+    if !mixed {
+        return entries.to_vec();
+    }
+    let groups = build_from(entries.iter().map(CatalogEntry::path), sidecar_paths);
     if groups.is_empty() {
         return entries.to_vec();
     }

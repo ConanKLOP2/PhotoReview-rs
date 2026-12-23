@@ -6,12 +6,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use pr_core::file_actions::rename::PathKeyMap;
-use pr_core::metadata::{XmpChange, XmpMetadata};
+use pr_core::metadata::{XmpChange, XmpMetadata, metadata_key};
+use pr_core::model::FileOperationType;
+use pr_core::text::dotnet_path::get_file_name;
+use pr_core::text::eq_ignore_case;
 
 use super::navigation::Deferred;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
+use crate::coordinators::collection_paths::moved_paths;
 use crate::coordinators::file_actions::recycle::{ExecOutcome, FileActionEvent, UndoOutcome};
-use crate::coordinators::metadata::{MetadataCoordinator, MetadataEvent, MetadataFailure, MetadataWriter, RatingStore};
+use crate::coordinators::metadata::{
+    MetadataCoordinator, MetadataEvent, MetadataFailure, MetadataWriter, RatingStore, field,
+};
 use crate::coordinators::zoom_detail::catch_job;
 use crate::input::review_command::ReviewCommand;
 use crate::localization::feature_texts::{FeatureText, text_for};
@@ -155,12 +161,22 @@ impl MainViewModel {
         Some((values, self.with_ctx(|ctx| ctx.texts.code().to_owned()), photo))
     }
 
-    /// The badge of the photo on screen; empty (hidden) when rating is off or nothing is set.
+    /// The badge of the photo on screen: its rating values (with rating on) and the Quick Collection mark (L8); empty
+    /// (hidden) when there is neither.
     pub(super) fn metadata_badge_text(&self) -> String {
-        match self.rating_menu_state() {
+        let mut text = match self.rating_menu_state() {
             Some((values, code, _)) => badge_text(&values, &code),
             None => String::new(),
+        };
+        if self.in_quick_collection() {
+            if !text.is_empty() {
+                text.push_str("  ");
+            }
+            let name = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::QuickCollection));
+            text.push_str("◆ ");
+            text.push_str(&name);
         }
+        text
     }
 
     /// Asks for the sidecar of the photo on screen, once per photo and folder load. Nothing is read with rating off.
@@ -224,17 +240,28 @@ impl MainViewModel {
 
     /// Change the photo on screen (the selected cell of Compare), fixed now; with `advance` show the next one at once.
     /// The write happens later on a worker. While commands wait for the Explorer order the key waits behind them, so it
-    /// changes the photo they lead to.
+    /// changes the photo they lead to. While an Undo waits for writes the key is refused: its change would become the
+    /// one that Undo reverts.
     pub fn apply_metadata(&mut self, change: XmpChange, advance: bool) -> ChangeSet {
         if !self.rating_enabled() {
             return ChangeSet::default();
         }
+        if matches!(self.after_writes, Some(AfterWrites::Undo { .. })) {
+            return self.show_operation_busy();
+        }
         if !self.deferred.is_empty() {
-            self.deferred
-                .push_back((self.next_ticket, Deferred::Metadata { change, advance }));
+            let pressed_at = self.next_ticket;
+            self.deferred.push_back((
+                pressed_at,
+                Deferred::Metadata {
+                    change,
+                    advance,
+                    pressed_at,
+                },
+            ));
             return ChangeSet::default();
         }
-        if !self.submit_metadata(change) {
+        if !self.submit_metadata(change, self.next_ticket) {
             return ChangeSet::default();
         }
         let mut changes = ChangeSet {
@@ -242,7 +269,15 @@ impl MainViewModel {
             ..ChangeSet::default()
         };
         if advance {
-            changes.merge(self.next());
+            changes.merge(if self.file_command_follows_selection() {
+                // Rust-only: moving on would hand the waiting command the next photo.
+                self.show_advance_held()
+            } else if self.presenter.survey().is_open() {
+                // Rust-only (C8): the next cell; the survey stays open.
+                self.survey_step(1)
+            } else {
+                self.next()
+            });
         }
         changes
     }
@@ -259,8 +294,9 @@ impl MainViewModel {
         self.apply_metadata(change, false)
     }
 
-    /// Queues `change` for the photo on screen. False when there is none.
-    pub(super) fn submit_metadata(&mut self, change: XmpChange) -> bool {
+    /// Queues `change` for the photo on screen. False when there is none. `pressed_at` is the `next_ticket` of the key
+    /// press: a file command with a smaller ticket was pressed before it.
+    pub(super) fn submit_metadata(&mut self, change: XmpChange, pressed_at: u64) -> bool {
         let Some(photo) = self.action_source() else {
             return false;
         };
@@ -268,8 +304,49 @@ impl MainViewModel {
             return false;
         };
         self.library.note_change(&photo, &change);
-        metadata.submit(&photo, change);
+        metadata.submit_stamped(&photo, change, pressed_at);
         true
+    }
+
+    /// Rust-only (R6): Undo takes a rating, flag or label change when it is newer than the file action that could be
+    /// undone, or when there is none. `None`: the file Undo runs as before. Writes must be done (`metadata_busy`).
+    pub(super) fn undo_metadata(&mut self) -> Option<ChangeSet> {
+        if !self.rating_enabled() {
+            return None;
+        }
+        let stamp = self.metadata.as_ref()?.undo_stamp()?;
+        if self.file_undo_ticket.is_some_and(|ticket| ticket >= stamp)
+            && self
+                .undo_service
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .has_last_undo_action()
+        {
+            return None;
+        }
+        let metadata = self.metadata.as_mut()?;
+        let record = metadata.take_undo()?;
+        let Some(previous) = record.previous.clone() else {
+            let text = self.with_ctx(|ctx| {
+                let code = ctx.texts.code();
+                let reason = text_for(code, FeatureText::OldValueUnknown);
+                text_for(
+                    code,
+                    FeatureText::NotUndone {
+                        value: field(&record.written),
+                        file: get_file_name(&record.photo),
+                        reason: &reason,
+                    },
+                )
+            });
+            return Some(self.set_failure_status(&text));
+        };
+        self.library.note_change(&record.photo, &previous);
+        metadata.submit_undo(&record, previous);
+        Some(ChangeSet {
+            metadata: true,
+            ..ChangeSet::default()
+        })
     }
 
     /// [`apply_metadata`](Self::apply_metadata) for a routed `SetRating` / `SetFlag` / `SetLabel` command.
@@ -311,7 +388,21 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let written = event.written_label();
+        let saved = event.written_value();
+        let undone = event
+            .undone()
+            .map(|(photo, change)| (get_file_name(photo).to_owned(), field(change)));
+        // An undone label comes back as the text it was: the file says which colour that is now.
+        let reread = event
+            .undone()
+            .is_some_and(|(_, change)| matches!(change, XmpChange::Label(Some(_))));
         let not_saved = metadata.complete(event);
+        // Rust-only (L5): a written value counts until a reload reads the file again.
+        if let Some((photo, change)) = saved
+            && !metadata.has_newer_write(&photo, &change)
+        {
+            self.library.settle_change(&photo, &change);
+        }
         // Rust-only (L5): the index reads the written text from the file instead of guessing it.
         if let Some((photo, change)) = written
             && !metadata.has_newer_write(&photo, &change)
@@ -322,12 +413,37 @@ impl MainViewModel {
             metadata: before != shown.as_deref().map(|photo| self.metadata_value(photo)),
             ..ChangeSet::default()
         };
+        if reread {
+            self.metadata_requested = None;
+            self.refresh_metadata_read();
+        }
+        if let Some((file, value)) = undone {
+            let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::Undone { value, file: &file }));
+            result.merge(self.set_status_text(&text));
+        }
         if let Some(not_saved) = not_saved {
+            // An Undo that waited for this write would now revert something older than what was asked for.
+            if matches!(self.after_writes, Some(AfterWrites::Undo { .. })) {
+                self.after_writes = None;
+                self.release_active_turn();
+            }
+            // The sidecar holds something else than what is shown: read it again.
+            if not_saved.undo {
+                self.metadata_requested = None;
+                self.refresh_metadata_read();
+            }
             // Another window switched rating off: follow the file.
             if matches!(not_saved.failure, MetadataFailure::SwitchedOff) && self.rating_switch.saves == 0 {
                 result.merge(self.set_rating_enabled(false));
             }
-            self.forget_noted_change(&not_saved.photo, &not_saved.change);
+            // A newer key of this value may wait behind a failed undo: what it noted stays.
+            if !self
+                .metadata
+                .as_ref()
+                .is_some_and(|metadata| metadata.has_newer_write(&not_saved.photo, &not_saved.change))
+            {
+                self.forget_noted_change(&not_saved.photo, &not_saved.change);
+            }
             let text = self.with_ctx(|ctx| not_saved.message(ctx.texts.code()));
             self.log.error(&text, None);
             result.merge(self.set_failure_status(&text));
@@ -347,7 +463,11 @@ impl MainViewModel {
     /// The status line goes with the window, so what failed during a deferred close is also shown in a dialog, once
     /// nothing is left to write.
     pub(super) fn show_close_failures(&mut self) {
-        if self.close_failures.is_empty() || self.metadata_outstanding() {
+        if self.close_failures.is_empty()
+            || self.metadata_outstanding()
+            || self.collections_outstanding()
+            || self.edit_outstanding()
+        {
             return;
         }
         let message = std::mem::take(&mut self.close_failures).join("\n");
@@ -357,13 +477,17 @@ impl MainViewModel {
 
     /// Hands the waiters of a window close to the gate once nothing is left to write.
     pub(super) fn release_idle_waiters(&mut self) {
-        if self.metadata_outstanding() {
+        self.release_collection_waiters();
+        if self.metadata_outstanding() || self.collections_outstanding() || self.edit_outstanding() {
             return;
         }
         if let Some(metadata) = self.metadata.as_mut() {
             for waiter in metadata.take_idle_waiters() {
                 self.file_action_gate.when_released(waiter);
             }
+        }
+        for waiter in self.take_edit_waiters() {
+            self.file_action_gate.when_released(waiter);
         }
     }
 
@@ -386,6 +510,33 @@ impl MainViewModel {
             .any(|(ticket, record)| *ticket < pressed_at && record.epoch == self.folder_load_epoch)
     }
 
+    /// A queued file command of the folder on screen takes the live selection when its turn comes. A survey command
+    /// keeps its cell (C7), and a running command already has its path.
+    fn file_command_follows_selection(&self) -> bool {
+        self.queued_file_commands
+            .values()
+            .any(|record| record.epoch == self.folder_load_epoch && record.survey.is_none())
+    }
+
+    /// The value was accepted, but the view stays for the file command that waits for this photo.
+    fn show_advance_held(&mut self) -> ChangeSet {
+        let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::AdvanceHeld));
+        self.set_status_text(&text)
+    }
+
+    /// A file command of a folder that was left is dropped, and with it the keys held since before the current load;
+    /// newer keys belong to the folder on screen and stay.
+    pub(super) fn drop_keys_of_left_folder(&mut self) -> ChangeSet {
+        let held = self.deferred.len();
+        let first = self.load_first_ticket;
+        self.deferred.retain(|(pressed_at, _)| *pressed_at >= first);
+        if self.deferred.len() == held {
+            ChangeSet::default()
+        } else {
+            self.show_action_not_run()
+        }
+    }
+
     /// A file command ended without doing its work: the keys held behind it were meant for what it would have shown,
     /// so none of them runs.
     pub(super) fn drop_held_keys(&mut self) -> ChangeSet {
@@ -402,16 +553,17 @@ impl MainViewModel {
     }
 
     /// Starts what waits for writes, once its writes are done.
-    fn resume_after_writes(&mut self) -> ChangeSet {
+    pub(super) fn resume_after_writes(&mut self) -> ChangeSet {
         let Some(waiting) = self.after_writes.take() else {
             return ChangeSet::default();
         };
         match waiting {
             AfterWrites::FileTurn { ticket, source } => {
-                if self
-                    .metadata
-                    .as_ref()
-                    .is_some_and(|metadata| metadata.has_writes_for(&source))
+                if self.collections.toggle_running()
+                    || self
+                        .metadata
+                        .as_ref()
+                        .is_some_and(|metadata| metadata.has_writes_for(&source))
                 {
                     self.after_writes = Some(AfterWrites::FileTurn { ticket, source });
                     return ChangeSet::default();
@@ -421,7 +573,8 @@ impl MainViewModel {
                     .get(&ticket)
                     .is_some_and(|record| record.epoch == self.folder_load_epoch);
                 // Never act on another photo than the one the command was about to act on.
-                if same_folder && self.action_source().as_deref() != Some(source.as_str()) {
+                // A survey command keeps its cell (C7), wherever the selection went meanwhile.
+                if same_folder && self.queued_source(ticket).path() != Some(source.as_str()) {
                     if let Some(turn) = self.queued_file_commands.remove(&ticket).and_then(|record| record.turn) {
                         turn.finish();
                     }
@@ -476,7 +629,12 @@ impl MainViewModel {
                     metadata.retarget(&restored);
                 }
                 self.library.retarget(&restored);
+                self.collections.retarget(&restored);
                 return;
+            }
+            FileActionEvent::Executed { outcome, .. } => {
+                self.collections.retarget(&moved_paths(outcome));
+                return self.forget_removed_by(outcome);
             }
             _ => return,
         };
@@ -505,5 +663,49 @@ impl MainViewModel {
             metadata.retarget(&renames);
         }
         self.library.retarget(&renames);
+        self.collections.retarget(&renames);
+    }
+
+    /// Rust-only (L5): the files a Move or Delete took out of their folder. An Undo that brings one back reads it anew.
+    fn forget_removed_by(&mut self, outcome: &ExecOutcome) {
+        match outcome {
+            ExecOutcome::Single(result) => {
+                let left = result.succeeded && !result.no_change && result.operation != FileOperationType::Copy;
+                if left || result.source_removed {
+                    self.forget_removed_photo(&result.source);
+                }
+            }
+            ExecOutcome::Group(result) if result.operation != FileOperationType::Copy => {
+                for member in result.members.iter().filter(|member| member.completed) {
+                    self.forget_removed_photo(&member.member.source);
+                }
+            }
+            ExecOutcome::Group(_) | ExecOutcome::Canceled | ExecOutcome::Panicked(_) => {}
+        }
+    }
+
+    /// `photo` is gone from its folder.
+    pub(super) fn forget_removed_photo(&mut self, photo: &str) {
+        // A key pressed while the action ran is for a file that stays under the same base name.
+        let waiting = self
+            .metadata
+            .as_ref()
+            .is_some_and(|metadata| metadata.has_writes_for(photo));
+        self.library.forget_removed(photo, waiting);
+        if let Some(metadata) = self.metadata.as_mut() {
+            metadata.forget_removed(photo);
+        }
+        // What was last asked for under this key is gone: ask again when it, or the other file of its sidecar, shows.
+        let key = metadata_key(photo);
+        if self
+            .metadata_requested
+            .as_ref()
+            .is_some_and(|(_, asked)| metadata_key(asked) == key)
+        {
+            self.metadata_requested = None;
+            if self.action_source().is_some_and(|shown| !eq_ignore_case(&shown, photo)) {
+                self.refresh_metadata_read();
+            }
+        }
     }
 }

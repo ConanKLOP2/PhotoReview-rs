@@ -4,29 +4,40 @@
 //! - A requested view is applied once, when the index has every value it needs and no folder load, Explorer order or
 //!   file action is running. A photo re-rated out of it stays until it is applied again.
 //! - Opening or reloading a folder drops the request and the values read; nothing is saved between sessions.
+//! - A view that a file action emptied comes back when the action ends with the photo still there (it failed).
+//! - A photo an Undo brings back into a sorted view that never ordered it moves to its sorted place.
 //! - File commands and held keys that waited when the view was cleared or dropped are discarded: they were meant for
 //!   the photo of the old view.
+//! - A collection (L8) is one more condition of the view, together with the filter; it is not part of `Filter`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use pr_core::catalog::view_state::ViewOutcome;
 use pr_core::file_actions::rename::PathKeyMap;
+use pr_core::library::collections::CollectionStore;
 use pr_core::library::meta::PhotoMeta;
-use pr_core::library::view::{Filter, SortKey, SortSpec, plan_view};
+use pr_core::library::view::{Filter, SortKey, SortSpec, facet_counts, plan_view};
 use pr_core::metadata::{XmpChange, metadata_key};
+use pr_core::text::eq_ignore_case;
 
 use super::rating::AfterWrites;
-use super::state::{ChangeSet, EventStatus, MainEvent, MainViewModel};
+use super::state::{ChangeSet, EventStatus, MainEvent, MainProperty, MainViewModel};
 use crate::coordinators::metadata_index::{IndexEvent, MetadataIndex, MetadataSource, Needs, PreloadGate};
 use crate::coordinators::presenter::state::PresentRequest;
 use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::menus::library::{LibraryAction, LibraryMenuState};
 
 #[derive(Debug)]
 struct ViewRequest {
     filter: Filter,
     sort: Option<SortSpec>,
+    /// Only the photos of this collection.
+    collection: Option<String>,
     applied: bool,
+    /// Set when the view comes back after a failed action: the photo to stand on when it is applied. The status
+    /// line, which tells the failure, is then kept.
+    restore: Option<String>,
 }
 
 impl ViewRequest {
@@ -48,6 +59,8 @@ impl ViewRequest {
 pub(super) struct LibraryState {
     index: Option<MetadataIndex>,
     view: Option<ViewRequest>,
+    /// The view a running action emptied, with the image paths of the photo it removed.
+    dropped: Option<(Vec<String>, ViewRequest)>,
 }
 
 impl LibraryState {
@@ -58,8 +71,26 @@ impl LibraryState {
     /// Another folder (or a reload, or the window closing): drop the request and stop reading.
     pub(super) fn reset(&mut self) {
         self.view = None;
+        self.dropped = None;
         if let Some(index) = self.index.as_mut() {
             index.reset();
+        }
+    }
+
+    pub(super) fn has_index(&self) -> bool {
+        self.index.is_some()
+    }
+
+    /// The shown collection was renamed: the view keeps showing it.
+    pub(super) fn rename_shown_collection(&mut self, from: &str, to: &str) {
+        let shown = self.view.as_mut();
+        let waiting = self.dropped.as_mut().map(|(_, request)| request);
+        for request in shown.into_iter().chain(waiting) {
+            if let Some(name) = request.collection.as_mut()
+                && eq_ignore_case(name, from)
+            {
+                to.clone_into(name);
+            }
         }
     }
 
@@ -67,6 +98,20 @@ impl LibraryState {
     pub(super) fn note_change(&mut self, photo: &str, change: &XmpChange) {
         if let Some(index) = self.index.as_mut() {
             index.note_change(photo, change);
+        }
+    }
+
+    /// The write of `change` succeeded and nothing newer waits.
+    pub(super) fn settle_change(&mut self, photo: &str, change: &XmpChange) {
+        if let Some(index) = self.index.as_mut() {
+            index.settle_change(photo, change);
+        }
+    }
+
+    /// `photo` was deleted or moved away; see [`MetadataIndex::forget_removed`].
+    pub(super) fn forget_removed(&mut self, photo: &str, keep_changes: bool) {
+        if let Some(index) = self.index.as_mut() {
+            index.forget_removed(photo, keep_changes);
         }
     }
 
@@ -91,6 +136,12 @@ impl MainViewModel {
         ));
     }
 
+    /// Connect the collection store: its members follow moves, renames and their undo (L7). Once, before the first key.
+    pub fn set_collection_store(&mut self, store: Arc<CollectionStore>) {
+        self.collections.connect(Arc::clone(&store));
+        self.file_action_controller.set_collection_store(store);
+    }
+
     /// The filter and sort that are applied or still waiting to be.
     pub fn library_view(&self) -> Option<(&Filter, Option<SortSpec>)> {
         self.library
@@ -100,24 +151,51 @@ impl MainViewModel {
             .map(|request| (&request.filter, request.sort))
     }
 
+    /// The collection the view shows, or waits to show.
+    pub fn library_collection(&self) -> Option<&str> {
+        self.library
+            .view
+            .as_ref()
+            .filter(|request| !request.applied || self.catalog.view_active())
+            .and_then(|request| request.collection.as_deref())
+    }
+
     /// True while a requested view waits for the index, a folder load or a file action.
     pub fn is_library_view_pending(&self) -> bool {
         self.library.view.as_ref().is_some_and(|request| !request.applied)
     }
 
     /// Show the photos that match `filter`, in `sort` order (`None`: folder order). Applied at once when everything it
-    /// needs is known and nothing runs, else later. An empty filter without a sort is [`Self::clear_library_view`].
+    /// needs is known and nothing runs, else later. A shown collection stays; without one, an empty filter without a
+    /// sort is [`Self::clear_library_view`].
     pub fn apply_library_view(&mut self, filter: Filter, sort: Option<SortSpec>) -> ChangeSet {
-        if filter.is_empty() && sort.is_none() {
+        let collection = self.library_collection().map(str::to_owned);
+        self.request_view(filter, sort, collection)
+    }
+
+    /// Show only the photos of the collection `name` (`None`: of any), under the filter and sort of now.
+    pub fn show_collection(&mut self, name: Option<String>) -> ChangeSet {
+        let (filter, sort) = self
+            .library_view()
+            .map(|(filter, sort)| (filter.clone(), sort))
+            .unwrap_or_default();
+        self.request_view(filter, sort, name)
+    }
+
+    fn request_view(&mut self, filter: Filter, sort: Option<SortSpec>, collection: Option<String>) -> ChangeSet {
+        if filter.is_empty() && sort.is_none() && collection.is_none() {
             return self.clear_library_view();
         }
         if self.library.index.is_none() {
             return ChangeSet::default();
         }
+        self.library.dropped = None;
         self.library.view = Some(ViewRequest {
             filter,
             sort,
+            collection,
             applied: false,
+            restore: None,
         });
         self.request_view_values();
         self.try_apply_view()
@@ -126,6 +204,7 @@ impl MainViewModel {
     /// Show every photo again in folder order; the photo on screen stays. What was read stays known.
     pub fn clear_library_view(&mut self) -> ChangeSet {
         self.library.view = None;
+        self.library.dropped = None;
         if !self.catalog.clear_view() {
             return ChangeSet::default();
         }
@@ -135,6 +214,72 @@ impl MainViewModel {
             result.merge(self.show_action_not_run());
         }
         result
+    }
+
+    /// What the "Filter and sort" submenu shows now; `None` without an index or a photo. Reads no file.
+    pub fn library_menu_state(&self) -> Option<LibraryMenuState> {
+        let index = self.library.index.as_ref()?;
+        if self.catalog.count() == 0 {
+            return None;
+        }
+        let entries = self.catalog.base_entries();
+        let values: HashMap<&str, PhotoMeta> = entries
+            .iter()
+            .map(|entry| (entry.path(), index.meta(entry.path())))
+            .collect();
+        let (filter, sort) = self
+            .library_view()
+            .map(|(filter, sort)| (filter.clone(), sort))
+            .unwrap_or_default();
+        Some(LibraryMenuState {
+            total: entries.len(),
+            shown: self.catalog.count(),
+            reading: index.pending_count(),
+            filter,
+            sort,
+            counts: facet_counts(&entries, |entry| values.get(entry.path())),
+            rating: self.rating_enabled(),
+            language: self.with_ctx(|ctx| ctx.texts.code().to_owned()),
+            folder_epoch: self.folder_load_epoch,
+            collection_active: self.library_collection().is_some(),
+        })
+    }
+
+    /// An entry of that submenu was chosen. `folder_epoch` is the one of the state the menu was built from: after
+    /// another folder (or a reload) nothing happens.
+    pub fn apply_library_action(&mut self, folder_epoch: i64, action: &LibraryAction) -> ChangeSet {
+        if folder_epoch != self.folder_load_epoch {
+            return ChangeSet::default();
+        }
+        let (mut filter, mut sort) = self
+            .library_view()
+            .map(|(filter, sort)| (filter.clone(), sort))
+            .unwrap_or_default();
+        match action {
+            LibraryAction::Toggle(value) => value.toggle(&mut filter),
+            LibraryAction::Sort(key) => {
+                let descending = sort.is_some_and(|sort| sort.descending);
+                sort = key.map(|key| SortSpec { key, descending });
+            }
+            LibraryAction::Descending => {
+                if let Some(sort) = sort.as_mut() {
+                    sort.descending = !sort.descending;
+                }
+            }
+            LibraryAction::Clear => return self.clear_library_view(),
+            LibraryAction::Read => {
+                let needs = Needs {
+                    exif: true,
+                    xmp: self.rating_enabled(),
+                };
+                if let Some(index) = self.library.index.as_mut() {
+                    let entries = self.catalog.base_entries();
+                    index.request(entries.iter().map(pr_core::catalog::types::CatalogEntry::path), needs);
+                }
+                return ChangeSet::default();
+            }
+        }
+        self.apply_library_view(filter, sort)
     }
 
     /// Asks the index for what the view needs of every photo, shown or hidden. Known values are not read again.
@@ -157,10 +302,9 @@ impl MainViewModel {
         self.try_apply_view()
     }
 
-    /// Applies the waiting view if it can be applied now.
-    pub(super) fn try_apply_view(&mut self) -> ChangeSet {
-        if !self.is_library_view_pending()
-            || self.is_closed
+    /// Something runs that a change of the visible list must wait for.
+    fn view_blocked(&self) -> bool {
+        self.is_closed
             || self.pending_open.is_some()
             || self.folder_coordinator.pending_order()
             || self.file_action_gate.is_held()
@@ -168,6 +312,84 @@ impl MainViewModel {
             || !self.deferred.is_empty()
             || self.library.index_busy()
             || self.catalog.count() == 0
+    }
+
+    /// The action that emptied a view is over. The photo still there (the action failed): ask for the view again.
+    fn reinstate_dropped_view(&mut self) {
+        if self.file_action_gate.is_held() {
+            return;
+        }
+        let Some((gone, mut request)) = self.library.dropped.take() else {
+            return;
+        };
+        let back = gone.into_iter().find(|path| self.catalog.index_of(path) >= 0);
+        if back.is_some() && self.library.view.is_none() {
+            request.applied = false;
+            request.restore = back;
+            self.library.view = Some(request);
+        }
+    }
+
+    /// Puts the photos an Undo brought back at their place in a sorted view; the others stay as they are.
+    fn place_restored(&mut self) -> ChangeSet {
+        if !self.catalog.has_unplaced() || self.view_blocked() || self.presenter.survey().is_open() {
+            return ChangeSet::default();
+        }
+        let sort = self
+            .library
+            .view
+            .as_ref()
+            .filter(|request| request.applied)
+            .and_then(|request| request.sort);
+        // Without a sort the unfiltered order already placed them.
+        let Some(sort) = sort else {
+            self.catalog.take_unplaced();
+            return ChangeSet::default();
+        };
+        self.request_view_values();
+        if self.library.index_busy() {
+            return ChangeSet::default();
+        }
+        let Some(index) = self.library.index.as_ref() else {
+            return ChangeSet::default();
+        };
+        let entries = self.catalog.base_entries();
+        let values: HashMap<&str, PhotoMeta> = entries
+            .iter()
+            .map(|entry| (entry.path(), index.meta(entry.path())))
+            .collect();
+        let plan = plan_view(
+            &entries,
+            |entry| values.get(entry.path()),
+            &Filter::default(),
+            Some(sort),
+        );
+        let order: Vec<String> = plan.visible.iter().map(|&at| entries[at].path().to_owned()).collect();
+        let paths = self.catalog.take_unplaced();
+        if !self.catalog.place_in_view(&paths, &order) {
+            return ChangeSet::default();
+        }
+        // The status line tells what was undone: keep it.
+        let status = self.event_status.clone();
+        let mut result = self.present_changed_view();
+        self.event_status = status;
+        result.main.insert(MainProperty::StatusText);
+        result
+    }
+
+    /// Applies the waiting view if it can be applied now; without one, places what an Undo brought back.
+    pub(super) fn try_apply_view(&mut self) -> ChangeSet {
+        self.reinstate_dropped_view();
+        if !self.is_library_view_pending() {
+            return self.place_restored();
+        }
+        if self.view_blocked()
+            || (self
+                .library
+                .view
+                .as_ref()
+                .is_some_and(|request| request.collection.is_some())
+                && !self.collections.idle())
         {
             return ChangeSet::default();
         }
@@ -190,9 +412,25 @@ impl MainViewModel {
             &request.filter,
             request.sort,
         );
-        let visible: Vec<String> = plan.visible.iter().map(|&at| entries[at].path().to_owned()).collect();
+        let visible: Vec<String> = plan
+            .visible
+            .iter()
+            .filter(|&&at| {
+                request
+                    .collection
+                    .as_deref()
+                    .is_none_or(|name| self.collections.holds(name, &entries[at]))
+            })
+            .map(|&at| entries[at].path().to_owned())
+            .collect();
         request.applied = true;
-        match self.catalog.apply_view(&visible) {
+        let restore = request.restore.take();
+        let status = restore.is_some().then(|| self.event_status.clone());
+        if let Some(photo) = restore {
+            let at = self.catalog.index_of(&photo);
+            self.catalog.set_current(at);
+        }
+        let mut result = match self.catalog.apply_view(&visible) {
             ViewOutcome::Applied { .. } => self.present_changed_view(),
             ViewOutcome::Dropped => {
                 self.library.view = None;
@@ -200,7 +438,12 @@ impl MainViewModel {
                 result.merge(self.show_filter_dropped());
                 result
             }
+        };
+        if let Some(status) = status {
+            self.event_status = status;
+            result.main.insert(MainProperty::StatusText);
         }
+        result
     }
 
     /// A removal left no visible photo and the catalog showed them all again: drop the request and what waited for the
@@ -217,7 +460,12 @@ impl MainViewModel {
             ..ChangeSet::default()
         };
         if !waiting {
-            self.library.view = None;
+            let request = self.library.view.take();
+            // An action removes the photo before its file work: if that fails, the view comes back.
+            if self.file_action_gate.is_held() {
+                let gone = self.catalog.dropped_paths().to_vec();
+                self.library.dropped = request.map(|request| (gone, request));
+            }
             result.merge(self.show_filter_dropped());
         } else if discarded {
             result.merge(self.show_action_not_run());

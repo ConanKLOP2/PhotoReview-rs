@@ -283,7 +283,7 @@ fn variant_name(error: &DecodeError) -> &'static str {
         DecodeError::Disposed { .. } => "Disposed",
         DecodeError::Io(_) => "Io",
         DecodeError::Other { .. } => "Other",
-        DecodeError::WithSourceBytes { .. } | DecodeError::Localized { .. } => {
+        DecodeError::WithSourceBytes { .. } | DecodeError::Localized { .. } | DecodeError::Transient { .. } => {
             unreachable!("kind() peels the wrappers")
         }
     }

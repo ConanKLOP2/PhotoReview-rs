@@ -17,6 +17,7 @@ use pr_core::file_actions::companion_texts;
 use pr_core::file_actions::duplicates::{self, DuplicateGroup, HashFailure};
 use pr_core::file_actions::types::{CompanionReport, FileActionRequest, FileActionResult};
 use pr_core::model::FileOperationType;
+use pr_core::session::store::sha256;
 use pr_core::sync::{CancelToken, Canceled};
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 use pr_imaging::cache::thumbnails::ThumbnailCache;
@@ -27,6 +28,7 @@ use pr_l10n::template::LocArg;
 use crate::coordinators::file_actions::recycle::TextSource;
 use crate::coordinators::folder_load::state::{WorkerLane, WorkerPort};
 use crate::coordinators::traits::{IDuplicateCleanupSink, IFileActionExecutor, IPreloadController};
+use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::misc::file_hash::{FileHashError, FileHasher};
 
 /// What every call needs from the shell, borrowed per call.
@@ -142,6 +144,11 @@ pub(crate) struct HashSlot {
 /// C# `hashedStats` (`ConcurrentDictionary<string, FileStat?>`, OrdinalIgnoreCase): keyed by `ignore_case_key(path)`.
 pub(crate) type HashedStats = HashMap<String, Option<FileStat>>;
 
+/// Rust-only: the prefix digests of earlier checks, keyed by `ignore_case_key(path)`. An entry counts only while the file
+/// keeps the size and write time it had when its prefix was read (the rule of `FileHashService`'s cache), so a repeated
+/// check opens no file it has already read.
+type PrefixCache = Mutex<HashMap<String, (FileStat, [u8; 32])>>;
+
 /// What the recycle loop checks before every file (C# `groupOf` + `hashedStats`, D2 / #535).
 #[derive(Debug)]
 pub(crate) struct RecycleGuard {
@@ -223,8 +230,12 @@ pub struct DuplicateCleanupController {
     pub(crate) active_ticket: Option<u64>,
     /// Ticket of the "Clear cache" disk job in progress.
     cache_ticket: Option<u64>,
+    /// Rust-only (L6): the sentence every status of this check ends with while a filter hides photos.
+    scope_notice: Option<String>,
     /// Runs replaced by a newer check while hashing: `(ticket, pre_hash_generation)`. Their (canceled) result is dropped quietly.
     superseded: Vec<(u64, i64)>,
+    /// Shared with the hash jobs; lives as long as the controller.
+    prefix_cache: Arc<PrefixCache>,
 }
 
 impl fmt::Debug for DuplicateCleanupController {
@@ -264,6 +275,36 @@ fn note_sidecars(batch: &mut CompanionReport, file: CompanionReport) {
         .retain(|path| !members.iter().any(|member| eq_ignore_case(&member.source, path)));
 }
 
+/// The first [`duplicates::PREFIX_BYTES`] of the file, read without a buffer of its own.
+fn read_prefix(file_system: &dyn FileSystem, path: &str) -> io::Result<Vec<u8>> {
+    let mut stream = file_system.open_read_shared(Path::new(path), 1)?;
+    let mut head = Vec::with_capacity(usize::try_from(duplicates::PREFIX_BYTES).unwrap_or(0));
+    let mut limited = io::Read::take(&mut *stream, duplicates::PREFIX_BYTES);
+    io::Read::read_to_end(&mut limited, &mut head)?;
+    Ok(head)
+}
+
+/// The digest of the file's prefix: from `cache` while the file is unchanged, else read now and remembered.
+fn prefix_digest(cache: &PrefixCache, file_system: &dyn FileSystem, path: &str) -> io::Result<Vec<u8>> {
+    let key = ignore_case_key(path);
+    // Before the read, so a file that changes while it is read no longer matches its entry.
+    let stat = file_system.get_file_stat(Path::new(path));
+    let known = cache.lock().unwrap_or_else(PoisonError::into_inner).get(&key).copied();
+    if let Some((then, digest)) = known
+        && stat == Some(then)
+    {
+        return Ok(digest.to_vec());
+    }
+    let digest = sha256(&read_prefix(file_system, path)?);
+    if let Some(stat) = stat {
+        cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key, (stat, digest));
+    }
+    Ok(digest.to_vec())
+}
+
 /// C# `Path.GetFileName`.
 fn file_name_of(path: &str) -> String {
     Path::new(path)
@@ -286,7 +327,9 @@ impl DuplicateCleanupController {
             next_ticket: 0,
             active_ticket: None,
             cache_ticket: None,
+            scope_notice: None,
             superseded: Vec::new(),
+            prefix_cache: Arc::default(),
         }
     }
 
@@ -319,6 +362,25 @@ impl DuplicateCleanupController {
         cx.sink.set_failure_status(&text);
     }
 
+    /// Rust-only (L6): `status` of a check that finished, so it may say which photos it covered.
+    fn checked_status(&self, cx: &mut DuplicateCleanupCx<'_>, key: &str) {
+        let text = self.with_scope_notice(self.deps.texts.format(key, &[]));
+        cx.sink.set_status_text(&text);
+    }
+
+    /// Rust-only (L6): `checked_status` for a failure.
+    fn checked_failure_status(&self, cx: &mut DuplicateCleanupCx<'_>, key: &str) {
+        let text = self.with_scope_notice(self.deps.texts.format(key, &[]));
+        cx.sink.set_failure_status(&text);
+    }
+
+    fn with_scope_notice(&self, status: String) -> String {
+        match &self.scope_notice {
+            Some(notice) => format!("{status} {notice}"),
+            None => status,
+        }
+    }
+
     /// Rust-only (R4c): `status` followed by what the batch has to say about sidecars.
     fn with_sidecar_notice(&self, status: String) -> String {
         let notice = self
@@ -332,13 +394,13 @@ impl DuplicateCleanupController {
     }
 
     fn late_status(&self, cx: &mut DuplicateCleanupCx<'_>, succeeded: i32, failed: usize) {
-        let text = self.with_sidecar_notice(self.deps.texts.format(
+        let text = self.with_scope_notice(self.with_sidecar_notice(self.deps.texts.format(
             keys::STATUS_LATE_BATCH_RECYCLED,
             &[
                 LocArg::new("done", succeeded),
                 LocArg::new("failed", i32::try_from(failed).unwrap_or(i32::MAX)),
             ],
-        ));
+        )));
         if failed > 0 {
             cx.sink.show_late_failure_status(&text);
         } else {
@@ -349,7 +411,8 @@ impl DuplicateCleanupController {
     /// C# `RemoveDuplicatesAsync(removeNumbered)` up to the hash job: returns `Done` without any status when there is no
     /// executor, the executor is busy, or the catalog is empty. Else `pre_hash_generation = clock.current_folder()`,
     /// `candidates = catalog.paths()`, a new token replaces (and cancels) a previous one, status `DuplicateCheckRunning`, and
-    /// the hash job (`pr_core::file_actions::duplicates::find`, then `token.check()`) is submitted on `WorkerLane::Hashing`.
+    /// the hash job (`pr_core::file_actions::duplicates::find_groups` with a prefix read and the hash, then `token.check()`)
+    /// is submitted on `WorkerLane::Hashing`.
     pub fn remove_duplicates(
         &mut self,
         cx: &mut DuplicateCleanupCx<'_>,
@@ -394,11 +457,22 @@ impl DuplicateCleanupController {
             });
         }
         self.active_ticket = Some(ticket);
+        // `candidates` are the shown photos only: a filter's hidden ones are never checked or recycled.
+        let hidden = cx.catalog.hidden_count();
+        self.scope_notice = (hidden > 0).then(|| {
+            let shown = cx.catalog.count();
+            let text = FeatureText::CleanupShownOnly {
+                shown,
+                total: shown.saturating_add(hidden),
+            };
+            text_for(self.deps.texts.localizer().code(), text)
+        });
         self.status(cx, keys::STATUS_DUPLICATE_CHECK_RUNNING, &[]);
 
         let clock = self.deps.clock.clone();
         let hasher = self.deps.hash_service.clone();
         let file_system = self.deps.file_system.clone();
+        let prefix_cache = self.prefix_cache.clone();
         let job_stats = hashed_stats;
         let job = Box::new(move || {
             let mut service_missing = false;
@@ -408,6 +482,12 @@ impl DuplicateCleanupController {
                 duplicates::find_groups(
                     &candidates,
                     remove_numbered,
+                    &mut |path, _| {
+                        if !clock.is_folder_current(pre_hash_generation) {
+                            return Err(HashFailure::Canceled);
+                        }
+                        prefix_digest(&prefix_cache, file_system.as_ref(), path).map_err(HashFailure::Unreadable)
+                    },
                     &mut |path, hash_token| {
                         // Minimize disk reads: once the folder changed the result is discarded anyway, so stop hashing the
                         // remaining same-size files instead of reading them all.
@@ -545,6 +625,7 @@ impl DuplicateCleanupController {
         if self.active_ticket.is_some() || self.batch.is_some() || self.cache_ticket.is_some() {
             return DuplicateCleanupStep::Done;
         }
+        self.scope_notice = None;
         if let Some(dialog) = &self.deps.dialog_service {
             let confirmed = dialog.show_confirmation(
                 &self.deps.texts.get(keys::DIALOG_CLEAR_CACHE_TITLE),
@@ -692,7 +773,7 @@ impl DuplicateCleanupController {
             return DuplicateCleanupStep::Done;
         }
         if groups.is_empty() {
-            self.status(cx, keys::STATUS_NO_DUPLICATES_FOUND, &[]);
+            self.checked_status(cx, keys::STATUS_NO_DUPLICATES_FOUND);
             return DuplicateCleanupStep::Done;
         }
         let Some(executor) = self.deps.file_actions.clone() else {
@@ -705,7 +786,7 @@ impl DuplicateCleanupController {
             .flat_map(|group| group.remove.iter())
             .find(|path| executor.lacks_recycle_bin(path))
         {
-            self.failure_status(cx, keys::STATUS_BATCH_CANCELED, &[]);
+            self.checked_failure_status(cx, keys::STATUS_BATCH_CANCELED);
             if let Some(dialog) = &self.deps.dialog_service {
                 dialog.show_error(
                     &self.deps.texts.get(keys::DIALOG_BATCH_ERRORS_TITLE),
@@ -735,7 +816,7 @@ impl DuplicateCleanupController {
                 .collect();
             let confirmed = dialog.show_batch_review(&items);
             if !confirmed {
-                self.status(cx, keys::STATUS_BATCH_CANCELED, &[]);
+                self.checked_status(cx, keys::STATUS_BATCH_CANCELED);
                 return DuplicateCleanupStep::Done;
             }
             if !self.deps.clock.is_folder_current(dialog_folder_generation) {
@@ -747,7 +828,7 @@ impl DuplicateCleanupController {
             }
             remove.retain(|path| cx.catalog.index_of(path) >= 0);
             if remove.is_empty() {
-                self.status(cx, keys::STATUS_BATCH_CANCELED, &[]);
+                self.checked_status(cx, keys::STATUS_BATCH_CANCELED);
                 return DuplicateCleanupStep::Done;
             }
         }
@@ -775,7 +856,7 @@ impl DuplicateCleanupController {
             })
             .collect();
         if remove.is_empty() {
-            self.failure_status(cx, keys::STATUS_BATCH_CANCELED, &[]);
+            self.checked_failure_status(cx, keys::STATUS_BATCH_CANCELED);
             if let Some(dialog) = &self.deps.dialog_service {
                 dialog.show_error(
                     &self.deps.texts.get(keys::DIALOG_BATCH_ERRORS_TITLE),
@@ -999,7 +1080,8 @@ impl DuplicateCleanupController {
             LocArg::new("succeeded", succeeded),
             LocArg::new("failures", i32::try_from(failures).unwrap_or(i32::MAX)),
         ];
-        let text = self.with_sidecar_notice(self.deps.texts.format(keys::STATUS_BATCH_DONE, &args));
+        let text = self.deps.texts.format(keys::STATUS_BATCH_DONE, &args);
+        let text = self.with_scope_notice(self.with_sidecar_notice(text));
         if failures == 0 {
             cx.sink.set_status_text(&text);
         } else {

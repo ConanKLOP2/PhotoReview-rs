@@ -19,7 +19,7 @@ use pr_core::abstractions::{DialogService, FileSystem, Log, SkippedEntry};
 use pr_core::catalog::generation::GenerationClock;
 use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::diagnostics::metrics::ReviewMetrics;
-use pr_core::file_actions::undo::UndoService;
+use pr_core::file_actions::undo::{UndoActionIdentity, UndoService};
 use pr_core::instance::ownership::{FolderOpenDecision, FolderOwnership, FolderOwnershipError};
 use pr_core::session::store::SessionState;
 use pr_core::session::writer::SessionWriter;
@@ -30,12 +30,17 @@ use pr_imaging::decode_types::PlatformImage;
 use pr_imaging::service::PreviewImageService;
 use pr_l10n::template::LocArg;
 
+use super::collections::{CollectionsEvent, CollectionsState};
 use super::commands::{ExternalEditorLauncher, QueuedFileCommand, UndoContext};
+use super::edit::{EditEvent, EditMode};
+use super::export::ExportState;
 use super::library::LibraryState;
 use super::navigation::{Deferred, OwnershipRequest, PendingOpen};
 use super::notify_move::SinkLog;
 use super::rating::{AfterWrites, RatingSwitch, RatingSwitchEvent};
+use crate::coordinators::develop::{EditSource, ToneRenderer};
 use crate::coordinators::duplicate_cleanup::{DuplicateCleanupController, DuplicateCleanupEvent};
+use crate::coordinators::export::ExportEvent;
 use crate::coordinators::file_action_gate::{FileActionGate, GateTurn};
 use crate::coordinators::file_actions::recycle::{FileActionController, FileActionEvent, TextSource};
 use crate::coordinators::folder_load::state::{FolderLoadCoordinator, FolderLoadEvent};
@@ -56,6 +61,7 @@ use crate::viewmodels::info_overlay::{
     FolderInfoLabels, InfoOverlayChanges, InfoOverlayRefresh, InfoOverlayViewModel, SearchOutcome,
     SiblingSearch as OverlaySiblingSearch, ViewInputs,
 };
+use crate::viewmodels::survey::{SurveyMarks, SurveyViewModel};
 use crate::viewmodels::viewer_state::{ViewerChanges, ViewerState, ViewerUpdate};
 
 // ---- Change notification ------------------------------------------------------------------------
@@ -660,6 +666,12 @@ pub enum MainEvent {
     RatingSwitch(RatingSwitchEvent),
     /// Rust-only (L5): the metadata index read one photo.
     Index(IndexEvent),
+    /// Rust-only (L8): a collection job finished, or the gate it waited for became free.
+    Collections(CollectionsEvent),
+    /// Rust-only (E6): the running JPEG export moved on or ended.
+    Export(ExportEvent),
+    /// Rust-only (E4): a recipe was read or stored, or the save delay elapsed.
+    Edit(EditEvent),
 }
 
 /// Adapter the composition root uses to build the `WorkerPort<E>` of each coordinator: runs the job on a [`BackgroundRunner`]
@@ -849,6 +861,8 @@ pub struct MainViewModel {
     /// The shell takes this plan after releasing its view-model borrow, before opening the modal.
     pub(super) pending_rename_prompt: Option<super::rename_prompt::PreparedRenamePrompt>,
     pub(super) next_ticket: u64,
+    /// `next_ticket` when the current folder load started: a key held with a smaller one was pressed before it.
+    pub(super) load_first_ticket: u64,
     /// The turn of the file command that is running (released when the controller reports `Done`).
     pub(super) active_gate_turn: Option<GateTurn>,
     /// A `present` requested by a controller sink is outstanding; `on_present_finished` is owed to the file-action controller.
@@ -860,6 +874,10 @@ pub struct MainViewModel {
     pub(super) pending_worker_jobs: u32,
     /// The turn of a running duplicate cleanup (`remove_duplicates`), released when the controller reports `Done` / `Canceled`.
     pub(super) duplicate_gate_turn: Option<GateTurn>,
+    /// Rust-only (R6): ticket of the running file command and the Undo slot as it was before it.
+    pub(super) active_command: Option<(u64, Option<UndoActionIdentity>)>,
+    /// Rust-only (R6): ticket of the file command that filled the Undo slot last.
+    pub(super) file_undo_ticket: Option<u64>,
     /// Set while an undo runs (its turn is `active_gate_turn`).
     pub(super) undo_context: Option<UndoContext>,
     // ---- Rust-only (R5a): rating, flag and label writes (`rating`) ----
@@ -878,6 +896,17 @@ pub struct MainViewModel {
     pub(super) close_failures: Vec<String>,
     // ---- Rust-only (L5): filter and sort (`library`) ----
     pub(super) library: LibraryState,
+    // ---- Rust-only (L8): collections (`collections`) ----
+    pub(super) collections: CollectionsState,
+
+    // ---- Rust-only (C6): the photos marked for a survey (the survey itself lives in the presenter) ----
+    pub(super) survey_marks: SurveyMarks,
+
+    // ---- Rust-only (E6): JPEG export (`export`) ----
+    pub(super) export: ExportState,
+
+    // ---- Rust-only (E4): edit mode and its delayed saves (`edit`) ----
+    pub(super) edit: EditMode,
 }
 
 impl fmt::Debug for MainViewModel {
@@ -963,12 +992,15 @@ impl MainViewModel {
             queued_file_commands: HashMap::new(),
             pending_rename_prompt: None,
             next_ticket: 0,
+            load_first_ticket: 0,
             active_gate_turn: None,
             controller_present_outstanding: false,
             settings_reloads_waiting: 0,
             pending_worker_jobs: 0,
             duplicate_gate_turn: None,
             undo_context: None,
+            active_command: None,
+            file_undo_ticket: None,
             metadata: None,
             rating_enabled: false,
             rating_switch: RatingSwitch::default(),
@@ -977,6 +1009,10 @@ impl MainViewModel {
             close_deferred: Cell::new(false),
             close_failures: Vec::new(),
             library: LibraryState::default(),
+            collections: CollectionsState::default(),
+            survey_marks: SurveyMarks::default(),
+            export: ExportState::default(),
+            edit: EditMode::default(),
         }
     }
 
@@ -997,12 +1033,28 @@ impl MainViewModel {
         self.presenter.set_defer_next_preload_kick(value);
     }
 
+    /// Rust-only (E3): shows edited photos with their edit. Once, before the first photo.
+    pub fn set_develop(&mut self, source: Arc<dyn EditSource>, renderer: ToneRenderer) {
+        self.edit.source = Some(Arc::clone(&source));
+        self.presenter.set_develop(source, renderer);
+    }
+
     /// C# `Compare` (the instance lives in the presenter).
     pub fn compare(&self) -> &CompareViewModel {
         self.presenter.compare()
     }
 
-    /// Rust-only (Lightroom plan C2): several photos are on screen (today: Compare).
+    /// Rust-only (C6): the survey view (no cells while it is closed).
+    pub fn survey(&self) -> &SurveyViewModel {
+        self.presenter.survey()
+    }
+
+    /// Rust-only (C6): the photos marked for the next survey.
+    pub fn survey_marks(&self) -> &SurveyMarks {
+        &self.survey_marks
+    }
+
+    /// Rust-only (Lightroom plan C2): several photos are on screen (Compare or the survey).
     pub fn multi_view_visible(&self) -> bool {
         self.presenter.multi_view_visible()
     }
@@ -1111,6 +1163,8 @@ impl MainViewModel {
             || !self.event_status.text.is_empty()
             || !self.folder_open_error.is_empty()
             || self.presenter.status_needs_attention()
+            // Rust-only (E4): the info layer, which holds the edit panel (E5), does not fade while editing.
+            || self.is_edit_mode()
     }
 
     /// C# `FolderTitle`.
@@ -1349,6 +1403,9 @@ impl MainViewModel {
             && !self.metadata_reading()
             && self.rating_switch.is_idle()
             && !self.library.index_busy()
+            && self.collections.idle()
+            && !self.is_exporting()
+            && !self.edit_busy()
             && self.settings_reloads_waiting == 0
             && self.pending_worker_jobs == 0
             && !self.controller_present_outstanding
@@ -1381,6 +1438,8 @@ impl MainViewModel {
         // Rust-only (L5): a removal by the presenter may have emptied the view; what blocked a view may be over.
         result.merge(self.settle_dropped_view());
         result.merge(self.try_apply_view());
+        // Rust-only (L8): last, so that the status line of the action does not cover it.
+        result.merge(self.report_follow_failures());
         result
     }
 
@@ -1388,7 +1447,8 @@ impl MainViewModel {
     /// `commands::handle_file_action_event`, `Duplicate` -> `commands::handle_duplicate_event`, `SiblingFound` ->
     /// `navigation::on_sibling_found`, `OverlaySiblings` -> `on_overlay_siblings` (this file), `Ownership` ->
     /// `navigation::on_ownership_decided`, `GateTurn` -> `commands::on_gate_turn`, `GateReleased` -> `commands::on_gate_released`, `Metadata` ->
-    /// `rating::handle_metadata_event`, `Index` -> `library::handle_index_event`.
+    /// `rating::handle_metadata_event`, `Index` -> `library::handle_index_event`, `Collections` ->
+    /// `collections::handle_collections_event`, `Export` -> `export::handle_export_event`.
     pub(super) fn dispatch(&mut self, event: MainEvent) -> ChangeSet {
         match event {
             MainEvent::FolderLoad(event) => self.handle_folder_event(event),
@@ -1402,6 +1462,9 @@ impl MainViewModel {
             MainEvent::Metadata(event) => self.handle_metadata_event(event),
             MainEvent::RatingSwitch(event) => self.handle_rating_switch(event),
             MainEvent::Index(event) => self.handle_index_event(event),
+            MainEvent::Collections(event) => self.handle_collections_event(event),
+            MainEvent::Export(event) => self.handle_export_event(event),
+            MainEvent::Edit(event) => self.handle_edit_event(event),
         }
     }
 
@@ -1459,6 +1522,10 @@ impl MainViewModel {
             result.compare = crate::viewmodels::compare::CompareChanges::all();
             self.refresh_metadata_read();
         }
+        // Rust-only (C6): the badge and the rating target follow the selected cell.
+        if changes.contains(PresenterChanges::SURVEY) {
+            self.refresh_metadata_read();
+        }
         if pending.navigation_dirty
             || changes.contains(PresenterChanges::PHOTO_INFO)
             || changes.contains(PresenterChanges::STATUS)
@@ -1472,6 +1539,8 @@ impl MainViewModel {
         {
             result.merge(self.refresh_overlay());
         }
+        // Rust-only (E4): edit mode follows the photo on screen. Every presentation passes here.
+        result.merge(self.sync_edit_mode());
         result
     }
 
@@ -1590,6 +1659,7 @@ impl MainViewModel {
                 String::new()
             },
             metadata_badge_text: self.metadata_badge_text(),
+            edit_panel: self.edit_panel_model(),
             center_message_text: self.center_message_text(),
             status_is_error,
             status_wraps: status_is_error || !self.event_status.text.is_empty(),

@@ -14,7 +14,7 @@ use pr_core::abstractions::SourceReadPriority;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::meta::{ExifMeta, FlagValue, Loaded, Stars, XmpMeta};
-use pr_core::metadata::{Label, LabelNames, Rating, XmpChange};
+use pr_core::metadata::{Flag, Label, LabelNames, Rating, XmpChange};
 use pr_imaging::exif_summary::ExifSummary;
 use pr_imaging::metadata_reader::{ExifRead, ExifReader};
 use pr_test_support::TempRoot;
@@ -504,4 +504,56 @@ fn photo_source_reads_the_sidecar_with_the_configured_label_names() {
         source.xmp(root.join("lone.jpg").to_str().expect("utf-8"), &names),
         XmpMeta::default()
     );
+}
+
+/// Reads `a.cr2`, notes `change`, optionally reports it written, then reloads and reads again.
+fn reread_after(change: &XmpChange, written: bool) -> XmpMeta {
+    let mut f = Fixture::new();
+    f.index.request([r"C:\p\a.cr2"], XMP);
+    f.settle();
+    f.index.note_change(r"C:\p\a.cr2", change);
+    if written {
+        f.index.settle_change(r"C:\p\a.cr2", change);
+    }
+    f.index.reset();
+    f.index.request([r"C:\p\a.cr2"], XMP);
+    f.settle();
+    f.index.meta(r"C:\p\a.cr2").xmp.ready().cloned().expect("read")
+}
+
+#[test]
+fn a_reset_forgets_a_saved_rating_and_flag() {
+    assert_eq!(reread_after(&stars(5), true).rating.value(), 2);
+    let flag = XmpChange::Flag(Flag::Picked);
+    assert_eq!(reread_after(&flag, true).flag, FlagValue::Unflagged);
+}
+
+#[test]
+fn a_reset_keeps_a_rating_and_flag_whose_write_still_waits() {
+    assert_eq!(reread_after(&stars(5), false).rating.value(), 5);
+    let flag = XmpChange::Flag(Flag::Picked);
+    assert_eq!(reread_after(&flag, false).flag, FlagValue::Pick);
+}
+
+#[test]
+fn a_newer_key_after_a_saved_one_is_kept_over_a_reset() {
+    let mut f = Fixture::new();
+    f.index.note_change(r"C:\p\a.cr2", &stars(3));
+    f.index.settle_change(r"C:\p\a.cr2", &stars(3));
+    f.index.note_change(r"C:\p\a.cr2", &stars(4));
+    f.index.reset();
+    f.index.request([r"C:\p\a.cr2"], XMP);
+    f.settle();
+    assert_eq!(f.rating(r"C:\p\a.cr2"), Some(4));
+}
+
+#[test]
+fn a_saved_rating_still_wins_over_a_scan_until_a_reset() {
+    let mut f = Fixture::new();
+    f.index.request([r"C:\p\a.cr2"], XMP);
+    f.runner.run_all();
+    f.index.note_change(r"C:\p\a.cr2", &stars(5));
+    f.index.settle_change(r"C:\p\a.cr2", &stars(5));
+    f.deliver();
+    assert_eq!(f.rating(r"C:\p\a.cr2"), Some(5));
 }
