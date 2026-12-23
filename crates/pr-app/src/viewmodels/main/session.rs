@@ -117,7 +117,8 @@ impl MainViewModel {
             index: self.catalog.current_index(),
             allow_compare: true,
             path_override: self.presented_path_of_current_entry(),
-            include_capture_group_in_compare: self.presenter.multi_view_visible(),
+            // A survey is not Compare: it must not force the capture pair open.
+            include_capture_group_in_compare: self.presenter.multi_view_visible() && !self.presenter.survey().is_open(),
         });
         // The badge names the displayed member; do not rely on the presenter's status hook to refresh it.
         result.main.insert(MainProperty::CapturePairBadge);

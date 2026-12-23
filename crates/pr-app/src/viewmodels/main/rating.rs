@@ -511,7 +511,8 @@ impl MainViewModel {
                     .get(&ticket)
                     .is_some_and(|record| record.epoch == self.folder_load_epoch);
                 // Never act on another photo than the one the command was about to act on.
-                if same_folder && self.action_source().as_deref() != Some(source.as_str()) {
+                // A survey command keeps its cell (C7), wherever the selection went meanwhile.
+                if same_folder && self.queued_source(ticket).path() != Some(source.as_str()) {
                     if let Some(turn) = self.queued_file_commands.remove(&ticket).and_then(|record| record.turn) {
                         turn.finish();
                     }
