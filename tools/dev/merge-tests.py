@@ -147,6 +147,23 @@ def path_reasons(tests, stem, sources):
     return sorted(set(out))
 
 
+def names_module(code, name, sub):
+    """Whether `code` refers to `name::sub`, directly or in a (nested) use list `name::{..., sub::...}`."""
+    for m in re.finditer(r"\b" + name + r"::", code):
+        rest = code[m.end():]
+        if re.match(sub + r"\b", rest):
+            return True
+        if rest.startswith("{"):
+            depth = 0
+            for end, ch in enumerate(rest):
+                depth += (ch == "{") - (ch == "}")
+                if depth == 0:
+                    break
+            if re.search(r"\b" + sub + r"\b", rest[:end]):
+                return True
+    return False
+
+
 def used_helpers(helpers, merged_dir):
     """The part of `helpers` that the merged files (and the helpers they use) refer to."""
     texts = [read(os.path.join(merged_dir, f)) for f in os.listdir(merged_dir) if f.endswith(".rs") and f != "main.rs"]
@@ -158,7 +175,8 @@ def used_helpers(helpers, merged_dir):
                 if sub == "mod" or files == ["mod"]:
                     hit = re.search(r"\bcrate::" + name + r"\b", code)
                 else:
-                    hit = re.search(r"\bcrate::" + name + r"::(?:" + sub + r"\b|\{[^}]*\b" + sub + r"\b)", code)
+                    # Also `use crate::support;` followed by `support::main_env::...`.
+                    hit = re.search(r"\bcrate::" + name + r"\b", code) and names_module(code, name, sub)
                 if hit and sub not in used.get(name, []):
                     used.setdefault(name, []).append(sub)
                     texts.append(read(os.path.join(os.path.dirname(merged_dir), name, sub + ".rs")))

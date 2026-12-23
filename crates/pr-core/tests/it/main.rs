@@ -22,6 +22,8 @@ mod catalog_view;
 mod diagnostics_file_log;
 mod diagnostics_review_metrics;
 mod edit_export_name;
+mod edit_recipe;
+mod edit_store;
 mod external_editor_rules;
 mod file_action_errors;
 mod file_action_types;
