@@ -11,6 +11,7 @@ use crate::abstractions::ReadSeek;
 use super::model::{LabelNames, XmpChange, XmpError};
 use super::sidecar::TEMPLATE;
 use super::xmp_patch::patch;
+use super::xmp_read;
 
 /// The largest XMP packet (without the APP1 header) that is read or written.
 pub const MAX_JPEG_XMP_BYTES: usize = 65_502;
@@ -19,6 +20,8 @@ const XMP_HEADER: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
 const EXTENSION_HEADER: &[u8] = b"http://ns.adobe.com/xmp/extension/\0";
 /// The property that says the packet continues in extension segments.
 const EXTENDED_PROPERTY: &[u8] = b"HasExtendedXMP";
+/// Namespace of `dcterms:provenance`, which points to a C2PA manifest stored outside the file.
+const NS_DCTERMS: &str = "http://purl.org/dc/terms/";
 /// Room for later changes in a packet this module creates.
 const NEW_PADDING: usize = 2048;
 /// Marker, length field and namespace of the XMP segment.
@@ -38,7 +41,7 @@ pub enum JpegXmpError {
     ExtendedXmp,
     /// More than one XMP segment.
     SeveralXmp,
-    /// A JUMBF segment (APP11), which is where C2PA signatures are.
+    /// A JUMBF segment (APP11), which is where C2PA signatures are, or an XMP link to an outside manifest.
     Signed,
     /// The old or new packet is above [`MAX_JPEG_XMP_BYTES`].
     SegmentTooLarge,
@@ -77,6 +80,17 @@ impl From<XmpError> for JpegXmpError {
     }
 }
 
+/// Whether the packet has `dcterms:provenance` anywhere: the signature it links to covers the bytes of this file.
+fn links_a_manifest(packet: &[u8]) -> Result<bool, XmpError> {
+    let document = xmp_read::parse(packet)?;
+    Ok(document.descendants().any(|node| {
+        node.has_tag_name((NS_DCTERMS, "provenance"))
+            || node
+                .attributes()
+                .any(|attribute| attribute.namespace() == Some(NS_DCTERMS) && attribute.name() == "provenance")
+    }))
+}
+
 /// Apply `change` to the XMP of the JPEG in `jpeg`.
 ///
 /// Returns `None` when the file already says so (or it has no XMP and the change only removes).
@@ -99,6 +113,9 @@ pub fn patch_jpeg(
             }
             if old.windows(EXTENDED_PROPERTY.len()).any(|w| w == EXTENDED_PROPERTY) {
                 return Err(JpegXmpError::ExtendedXmp);
+            }
+            if links_a_manifest(old)? {
+                return Err(JpegXmpError::Signed);
             }
             let Some(mut new) = patch(old, change, names, metadata_date)? else {
                 return Ok(None);

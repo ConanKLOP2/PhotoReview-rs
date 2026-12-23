@@ -390,6 +390,26 @@ fn patch_jpeg_jumbf_in_app11_is_signed() {
 }
 
 #[test]
+fn patch_jpeg_link_to_an_outside_manifest_is_signed() {
+    let terms = "xmlns:t=\"http://purl.org/dc/terms/\"";
+    let linked = [
+        format!("<rdf:Description {XMP} {terms} xmp:Rating=\"2\" t:provenance=\"https://example.test/m\"/>"),
+        format!("<rdf:Description {XMP} {terms}><t:provenance>https://example.test/m</t:provenance></rdf:Description>"),
+    ];
+    for body in linked {
+        let input = jpeg(&[xmp(wrap(&body).as_bytes())], b"");
+        // Also for a change that would do nothing.
+        for change in [stars(3), stars(2), stars(0)] {
+            assert_eq!(apply(&input, &change), Err(JpegXmpError::Signed), "{change:?}: {body}");
+        }
+    }
+
+    let other = format!("<rdf:Description {XMP} {terms} xmlns:o=\"urn:other\" t:title=\"a\" o:provenance=\"b\"/>");
+    let input = jpeg(&[xmp(wrap(&other).as_bytes())], b"");
+    assert!(apply(&input, &stars(3)).unwrap().is_some());
+}
+
+#[test]
 fn patch_jpeg_segment_size_limit() {
     let build = |packet: &str| jpeg(&[xmp(packet.as_bytes())], b"");
 

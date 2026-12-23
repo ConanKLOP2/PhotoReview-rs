@@ -425,3 +425,68 @@ fn write_jpeg_failed_put_back_never_deletes_another_programs_photo() {
     assert_eq!(rig.photo(), jpeg(1, 3));
     assert_eq!(rig.disk.file_content(kept).unwrap(), jpeg(1, 2));
 }
+
+#[test]
+fn write_jpeg_swapped_out_file_that_cannot_be_read_is_not_a_success() {
+    let rig = Rig::new(&jpeg(2, 1));
+    rig.save_before_swaps(vec![jpeg(1, 2)]);
+    let hooks = Arc::new(HookFileSystem::new(rig.disk.clone()));
+    hooks.set_open_read_hook(Some(Arc::new(|path: &Path| {
+        path.extension()
+            .is_some_and(|e| e == "old")
+            .then(|| io::Error::other("sharing violation"))
+    })));
+    let result = write(&rig.writer_on(hooks), stars(4));
+    let Err(SidecarError::Stranded { kept, .. }) = result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(rig.disk.file_content(kept).unwrap(), jpeg(1, 2));
+    assert_eq!(rig.photo(), patched(&jpeg(2, 1), &stars(4)));
+}
+
+#[test]
+fn write_jpeg_swapped_out_file_that_disappears_is_not_a_success() {
+    let rig = Rig::new(&jpeg(2, 1));
+    let hooks = Arc::new(HookFileSystem::new(rig.disk.clone()));
+    let disk = rig.disk.clone();
+    hooks.set_open_read_hook(Some(Arc::new(move |path: &Path| {
+        if path.extension().is_some_and(|e| e == "old") {
+            disk.delete(path).unwrap();
+        }
+        None
+    })));
+    let result = write(&rig.writer_on(hooks), stars(4));
+    assert!(matches!(result, Err(SidecarError::Io(_))), "{result:?}");
+}
+
+#[test]
+fn stranded_message_says_when_the_kept_file_is_a_whole_photo() {
+    let message = |kept: &str| {
+        SidecarError::Stranded {
+            error: io::Error::other("failed"),
+            kept: PathBuf::from(kept),
+        }
+        .to_string()
+    };
+    for kept in [r"C:\photos\a.jpg.0f.old", r"C:\photos\A.JPEG.0f.tmp"] {
+        assert!(message(kept).contains("a full copy of the photo"), "{kept}");
+    }
+    for kept in [r"C:\photos\a.xmp.0f.old", r"C:\photos\a.jpg.xmp.0f.old"] {
+        assert!(message(kept).contains("the XMP content"), "{kept}");
+    }
+}
+
+#[test]
+fn write_jpeg_that_would_grow_above_the_limit_is_refused() {
+    let old = jpeg_with(&[], 1);
+    let rig = Rig::new(&old);
+    let writer = rig.writer().with_max_jpeg_bytes(old.len() + 100);
+    let result = write(&writer, stars(3));
+    assert!(
+        matches!(result, Err(SidecarError::Jpeg(JpegXmpError::FileTooLarge))),
+        "{result:?}"
+    );
+    assert_eq!(rig.photo(), old);
+    assert_eq!(rig.photo_files(), alone());
+    assert_eq!(rig.replacer.calls.load(Ordering::SeqCst), 0);
+}

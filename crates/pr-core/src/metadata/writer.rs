@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::abstractions::{Clock, FileReplacer, FileSystem};
+use crate::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension};
 
 use super::jpeg_writer::MAX_JPEG_FILE_BYTES;
 use super::jpeg_xmp::JpegXmpError;
@@ -152,7 +153,8 @@ pub enum SidecarError {
     /// No backup could be made, so nothing was changed.
     Backup(io::Error),
     Io(io::Error),
-    /// The swap failed half way; the old content is in `kept`.
+    /// The swap failed half way or could not be checked; content that may be needed is in `kept` (for a JPEG, a whole
+    /// photo).
     Stranded {
         error: io::Error,
         kept: PathBuf,
@@ -173,13 +175,25 @@ impl std::fmt::Display for SidecarError {
             SidecarError::Backup(error) => write!(f, "no backup of the XMP file could be made: {error}"),
             SidecarError::Io(error) => error.fmt(f),
             SidecarError::Stranded { error, kept } => {
-                write!(f, "{error}; the XMP content is kept in {}", kept.display())
+                let what = if holds_a_photo(kept) {
+                    "a full copy of the photo (not only its metadata)"
+                } else {
+                    "the XMP content"
+                };
+                write!(f, "{error}; {what} is kept in {}", kept.display())
             }
         }
     }
 }
 
 impl std::error::Error for SidecarError {}
+
+/// Whether `kept`, named `<target>.<hex>.<old|tmp>` by [`side_path`], stands beside a JPEG: it is then a whole photo.
+fn holds_a_photo(kept: &Path) -> bool {
+    kept.file_stem()
+        .and_then(|stem| Path::new(stem).file_stem())
+        .is_some_and(|target| extension_in(JPEG_EXTENSIONS, get_extension(&target.to_string_lossy())))
+}
 
 impl From<io::Error> for SidecarError {
     fn from(error: io::Error) -> Self {
@@ -413,7 +427,10 @@ impl SidecarWriter {
                 Ok(None)
             }
             // Not checkable: keep the old file next to the sidecar.
-            Ok(None) | Err(_) => Ok(Some(WriteOutcome::Updated)),
+            Ok(None) | Err(_) if matches!(kind, Kind::Sidecar) => Ok(Some(WriteOutcome::Updated)),
+            // A JPEG that was not compared may be another program's newer photo: not a success.
+            Err(error) => Err(SidecarError::Stranded { error, kept: displaced }),
+            Ok(None) => Err(io::Error::other("the replaced photo disappeared before it could be checked").into()),
         }
     }
 

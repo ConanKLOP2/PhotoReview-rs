@@ -18,7 +18,7 @@ use super::writer::{
     ATTEMPTS, Kind, Replaced, SidecarError, SidecarWriter, WriteOutcome, current_text, restoring, written_text,
 };
 
-/// Larger files are refused: the whole file is held in memory.
+/// Larger files, old or new, are refused: the whole file is held in memory.
 pub const MAX_JPEG_FILE_BYTES: usize = 256 * 1024 * 1024;
 
 impl SidecarWriter {
@@ -66,6 +66,10 @@ impl SidecarWriter {
             let Some(new) = patch_jpeg(&old, change, names, &date)? else {
                 return Ok((WriteOutcome::Unchanged, Replaced::Nothing));
             };
+            // A file over the limit could not be read back, and no later change or undo would take it.
+            if new.len() > self.max_jpeg_bytes {
+                return Err(JpegXmpError::FileTooLarge.into());
+            }
             verify_jpeg_patch(&old, &new)?;
             let new_text = match jpeg_packet(&new)? {
                 Some(packet) => current_text(packet, change)?,
