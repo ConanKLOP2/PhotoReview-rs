@@ -6,6 +6,7 @@ use pr_core::catalog::types::is_raw_path;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_imaging::decode_types::DecodedImageView;
 
+use crate::input::primitives::RectD;
 use crate::localization::feature_texts::{FeatureText, text_for};
 
 use super::state::{ImagePresenter, PresenterChanges, PresenterEnv};
@@ -17,6 +18,20 @@ impl ImagePresenter {
     /// Call after a gesture changed the Compare view. Returns the accumulated changes.
     pub fn refresh_multi_detail(&mut self, env: &mut PresenterEnv<'_>) -> PresenterChanges {
         self.update_multi_detail(env);
+        self.take_changes()
+    }
+
+    /// Call when the Compare cells may have moved without a gesture (window size, DPI, status panel height): what is
+    /// past a preview depends on them. Returns the accumulated changes.
+    pub fn compare_layout_changed(
+        &mut self,
+        env: &mut PresenterEnv<'_>,
+        contents: [RectD; 2],
+        dpi_scale: f64,
+    ) -> PresenterChanges {
+        if self.compare.set_geometry(contents, dpi_scale) {
+            self.update_multi_detail(env);
+        }
         self.take_changes()
     }
 

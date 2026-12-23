@@ -145,3 +145,36 @@ fn a_raw_without_the_full_decoder_is_never_decoded_again_and_says_preview_only()
         f.presenter.status_text()
     );
 }
+
+/// The cells are `width` DIP wide after a resize, a DPI change or a taller status panel; no gesture follows.
+fn resize(f: &mut PresenterFixture, width: f64) {
+    let content = RectD {
+        x: 0.0,
+        y: 0.0,
+        width,
+        height: width,
+    };
+    let mut env = PresenterEnv {
+        catalog: &mut f.catalog,
+        settings: &f.settings,
+        session: f.session.as_mut(),
+        format: f.format.ctx(),
+    };
+    f.presenter.compare_layout_changed(&mut env, [content, content], 1.0);
+}
+
+#[test]
+fn a_layout_change_alone_loads_the_originals_and_releases_them_again() {
+    let decoder = SizedDecoder::new();
+    let mut f = pair(Arc::clone(&decoder), [LEFT, RIGHT]);
+    // 500 DIP wide, still under the 600 pixels of the preview.
+    gesture(&mut f, CompareGesture::ZoomIn);
+    assert!(f.presenter.is_idle());
+
+    resize(&mut f, 800.0);
+    f.pump_until_idle();
+    assert_eq!(shown(&f), [6000, 6000]);
+
+    resize(&mut f, 400.0);
+    assert_eq!(shown(&f), [600, 600]);
+}

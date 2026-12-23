@@ -814,6 +814,20 @@ impl MainViewModel {
         (result, self.finish_presenter_call(changes))
     }
 
+    /// Rust-only (C4): the Compare cells may have moved without a gesture (window size, DPI, status panel height). Loads or
+    /// releases originals accordingly; nothing without Compare or when the geometry is the same.
+    pub fn compare_layout_changed(
+        &mut self,
+        contents: [crate::input::primitives::RectD; 2],
+        dpi_scale: f64,
+    ) -> ChangeSet {
+        if !self.presenter.multi_view_visible() {
+            return ChangeSet::default();
+        }
+        let changes = self.with_presenter(|presenter, env| presenter.compare_layout_changed(env, contents, dpi_scale));
+        self.finish_presenter_call(changes)
+    }
+
     /// Test seam: the C# tests hold the `ReviewCatalog` object and move its current index behind the presenter's back
     /// (`_catalog.SetCurrent`, `_catalog.Reset`). The view model owns the catalog here, so those tests use this accessor.
     /// Never called by production code.

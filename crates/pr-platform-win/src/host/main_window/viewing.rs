@@ -638,13 +638,16 @@ impl MainWindowInner {
     /// Rust-only: before a compare frame, asks the features how much room the status panel needs below the compare panel and gives
     /// the answer to the composer and the scroll bars. Nothing outside compare (no second overlay layout on the review path).
     pub(super) fn update_compare_bottom(&self, features: &[Rc<dyn MainWindowFeature>]) {
-        let compare = self
+        let Ok(geometry) = self
             .view_model
             .try_borrow()
-            .is_ok_and(|view_model| view_model.multi_view_visible());
-        if !compare {
+            .map(|view_model| view_model.multi_view_visible().then(|| view_model.compare().geometry()))
+        else {
             return;
-        }
+        };
+        let Some(geometry) = geometry else {
+            return;
+        };
         let bottom = features
             .iter()
             .find_map(|feature| feature.compare_bottom_margin())
@@ -657,6 +660,39 @@ impl MainWindowInner {
         if let Some(bars) = bars {
             bars.set_compare_bottom_margin(bottom);
         }
+        // Window size, DPI and status panel height all reach a frame: tell the view model when the cells moved (C4).
+        if self.compare_cells(bottom).is_some_and(|cells| geometry != Some(cells)) {
+            self.post_compare_layout();
+        }
+    }
+
+    /// The contents of the two compare cells and the DPI scale; `None` while the cells have no room (a minimised window
+    /// keeps the originals).
+    fn compare_cells(&self, bottom: f64) -> Option<([RectD; 2], f64)> {
+        let client = self.window.client_size_dip();
+        let contents = [CompareSide::Left, CompareSide::Right].map(|side| layout::content_above(client, side, bottom));
+        contents
+            .iter()
+            .all(|content| content.width > 0.0 && content.height > 0.0)
+            .then(|| (contents, self.window.dpi_scale()))
+    }
+
+    /// Posted: a paint must not change the view model.
+    fn post_compare_layout(&self) {
+        let weak = self.weak_self.clone();
+        let job: LocalJob = Box::new(move || {
+            let Some(window) = weak.upgrade() else {
+                return;
+            };
+            // A modal command holds the view model: a later frame asks again.
+            if window.disposed.get() || window.view_model.try_borrow_mut().is_err() {
+                return;
+            }
+            if let Some((contents, dpi_scale)) = window.compare_cells(window.compare_bottom_margin()) {
+                window.update_view_model(|view_model| view_model.compare_layout_changed(contents, dpi_scale));
+            }
+        });
+        self.poster.post(UiPriority::Render, job);
     }
 
     /// Rust-only: the room below the compare panel on screen.

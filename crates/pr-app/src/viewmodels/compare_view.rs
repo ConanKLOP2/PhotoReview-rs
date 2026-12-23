@@ -131,7 +131,7 @@ pub fn apply_gesture(
 impl CompareViewModel {
     /// Applies `request` to the shared view; `step` as in [`apply_gesture`]. Returns what [`apply_gesture`] returns.
     pub fn apply_request(&mut self, request: &CompareRequest, step: f64) -> bool {
-        self.geometry = Some((request.contents, request.dpi_scale));
+        self.set_geometry(request.contents, request.dpi_scale);
         let acting = request
             .acting
             .unwrap_or_else(|| usize::from(self.is_right_selected()))
@@ -158,8 +158,21 @@ impl CompareViewModel {
         self.right_original.as_ref().or(self.right_image())
     }
 
+    /// The cell contents (client DIP) and DPI scale [`Self::is_past_preview`] measures on.
+    pub fn geometry(&self) -> Option<([RectD; 2], f64)> {
+        self.geometry
+    }
+
+    /// Records where the cells are now; returns whether that changed.
+    pub fn set_geometry(&mut self, contents: [RectD; 2], dpi_scale: f64) -> bool {
+        let geometry = Some((contents, dpi_scale));
+        let changed = self.geometry != geometry;
+        self.geometry = geometry;
+        changed
+    }
+
     /// Whether the cell `side` (0 left, 1 right) shows more device pixels than its preview has: zoomed in past Fit, by the
-    /// geometry of the last gesture. False at Fit, without a preview and before any gesture.
+    /// last known geometry. False at Fit, without a preview and before any geometry.
     pub fn is_past_preview(&self, side: usize) -> bool {
         let image = if side == 0 {
             self.left_image()
