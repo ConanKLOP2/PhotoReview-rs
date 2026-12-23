@@ -26,6 +26,7 @@ use super::recycle::{
     PreparedAction, PresentState,
 };
 use super::undo::UndoTail;
+use crate::coordinators::collection_paths::moved_paths;
 use crate::coordinators::folder_load::state::WorkerLane;
 use crate::coordinators::rename::{FileRenameResult, FileRenameStatus};
 
@@ -272,12 +273,16 @@ impl FileActionController {
             new_file_name: check.new_file_name,
         };
         let typed_stem = typed_name.to_owned();
+        let follower = self.collection_follower();
         let job = Box::new(move || {
             let outcome = catch_unwind(AssertUnwindSafe(|| match &group {
                 Some(group) => ExecOutcome::Group(executor.rename_group(group, &typed_stem, &cancel)),
                 None => ExecOutcome::Single(executor.rename(&request, &cancel)),
             }))
             .unwrap_or_else(|payload| ExecOutcome::Panicked(describe_panic(payload.as_ref())));
+            if let Some(follower) = &follower {
+                follower.follow(&moved_paths(&outcome));
+            }
             FileActionEvent::Renamed { ticket, outcome }
         });
         self.deps.worker.submit(WorkerLane::FileAction, job);
@@ -887,6 +892,7 @@ impl FileActionController {
             after,
         });
 
+        let follower = self.collection_follower();
         let job = Box::new(move || {
             let run = catch_unwind(AssertUnwindSafe(|| {
                 let cancel = CancelToken::none();
@@ -913,6 +919,9 @@ impl FileActionController {
                 }
             }));
             let outcome = run.unwrap_or_else(|payload| ExecOutcome::Panicked(describe_panic(payload.as_ref())));
+            if let Some(follower) = &follower {
+                follower.follow(&moved_paths(&outcome));
+            }
             FileActionEvent::Executed { ticket, outcome }
         });
         self.deps.worker.submit(WorkerLane::FileAction, job);

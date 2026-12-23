@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use pr_core::catalog::view_state::ViewOutcome;
 use pr_core::file_actions::rename::PathKeyMap;
+use pr_core::library::collections::CollectionStore;
 use pr_core::library::meta::PhotoMeta;
 use pr_core::library::view::{Filter, SortKey, SortSpec, plan_view};
 use pr_core::metadata::{XmpChange, metadata_key};
@@ -96,6 +97,11 @@ impl MainViewModel {
             Arc::clone(&self.runner),
             move |event| inbox.send(MainEvent::Index(event)),
         ));
+    }
+
+    /// Connect the collection store: its members follow moves, renames and their undo (L7). Once, before the first key.
+    pub fn set_collection_store(&mut self, store: Arc<CollectionStore>) {
+        self.file_action_controller.set_collection_store(store);
     }
 
     /// The filter and sort that are applied or still waiting to be.
