@@ -3,11 +3,13 @@
 
 use crate::support;
 
+use std::any::Any;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditSource, ToneRenderer};
+use pr_app::coordinators::presenter::state::{ImagePresenter, PresenterEnv};
 use pr_app::coordinators::zoom_detail::same_platform_image;
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
@@ -635,4 +637,235 @@ fn a_failed_save_gives_the_stored_edit_back() {
     rig.show(0);
 
     assert_eq!(rig.shown_tone(), Some(tone()));
+}
+
+// ---- a saved recipe, the stored one, and leaving the photo ----
+
+impl Rig {
+    fn with_env(&mut self, run: impl FnOnce(&mut ImagePresenter, &mut PresenterEnv<'_>)) {
+        let mut env = PresenterEnv {
+            catalog: &mut self.f.catalog,
+            settings: &self.f.settings,
+            session: self.f.session.as_mut(),
+            format: self.f.format.ctx(),
+        };
+        run(&mut self.f.presenter, &mut env);
+    }
+
+    fn open_survey(&mut self, names: &[&str]) {
+        let paths: Vec<String> = names.iter().map(|name| self.f.path(name)).collect();
+        let selected = paths[0].clone();
+        self.with_env(|presenter, env| {
+            presenter.open_survey(env, paths, &selected);
+        });
+    }
+
+    /// The edit mode read `tone` as the stored one of `name`.
+    fn read_stored(&mut self, name: &str, tone: ToneRecipe) {
+        let path = self.f.path(name);
+        self.f.presenter.edit_opened(&path, tone);
+    }
+
+    fn save_of(&mut self, name: &str) {
+        let path = self.f.path(name);
+        self.f.presenter.edit_saved(&path, true);
+    }
+
+    /// The edited full-resolution image on screen, watched; nothing of the test keeps it alive.
+    fn watch_full_edit(&mut self) -> Weak<dyn Any + Send + Sync> {
+        self.show(0);
+        self.f.presenter.set_viewer_zoom(Some(1.0));
+        self.settle();
+        assert_eq!(self.renders.count(), 2, "the preview and the original");
+        let Some(PlatformImage::Opaque(edited)) = self.last().image else {
+            panic!("the edited original");
+        };
+        let watched = Arc::downgrade(&edited);
+        drop(edited);
+        lock(&self.f.sink_log).images.clear();
+        watched
+    }
+}
+
+#[test]
+fn a_saved_edit_reaches_a_copy_already_viewed() {
+    let mut rig = Rig::new(&[A, B]);
+    rig.show(0);
+    rig.show(1);
+    rig.adjust(B, tone());
+    rig.settle();
+
+    // The source now finds the recipe for the copy too.
+    rig.source.edit(A);
+    rig.save_of(B);
+    rig.settle();
+    rig.show(0);
+
+    assert_eq!(rig.shown_tone(), Some(tone()));
+    assert_eq!(rig.source.lookups(A), 2);
+}
+
+#[test]
+fn a_save_that_ends_with_the_copy_on_screen_shows_the_edit() {
+    let mut rig = Rig::new(&[A]);
+    rig.show(0);
+    rig.source.edit(A);
+
+    rig.save_of(B);
+    rig.settle();
+
+    assert_eq!(rig.shown_tone(), Some(tone()));
+    assert!(rig.last().is_same_source_swap);
+}
+
+#[test]
+fn a_save_that_leaves_the_shown_copy_unedited_drops_the_old_edit() {
+    let mut rig = Rig::new(&[A]);
+    rig.source.edit(A);
+    rig.show(0);
+    lock(&rig.source.answers).remove(A);
+
+    rig.save_of(B);
+    rig.settle();
+
+    let shown = rig.last().image.expect("an image");
+    assert!(same_platform_image(&shown, &rig.cached_preview(A)));
+}
+
+#[test]
+fn a_save_keeps_the_prepared_edit_of_the_next_photo() {
+    let mut rig = Rig::new(&[A, B]);
+    rig.source.edit(B);
+    rig.show(0);
+
+    rig.save_of(A);
+    rig.settle();
+    let before = rig.images().len();
+    rig.show(1);
+
+    assert!(edit_of(&rig.images()[before]).is_some(), "edited at once");
+    assert_eq!(rig.source.lookups(B), 2, "asked again");
+    assert_eq!(rig.renders.count(), 1, "the same tone is not rendered again");
+}
+
+#[test]
+fn a_save_starts_the_running_prefetch_again() {
+    let mut rig = Rig::new(&[A, B]);
+    rig.source.edit(B);
+    let gate = rig.source.gate(B);
+    rig.present_only(0);
+
+    rig.save_of(A);
+    gate.open();
+    rig.settle();
+    let before = rig.images().len();
+    rig.show(1);
+
+    assert!(edit_of(&rig.images()[before]).is_some(), "edited at once");
+}
+
+#[test]
+fn a_prepared_edit_that_the_save_removed_ends_unedited() {
+    let mut rig = Rig::new(&[A, B]);
+    rig.source.edit(B);
+    rig.show(0);
+    lock(&rig.source.answers).remove(B);
+
+    rig.save_of(A);
+    rig.show(1);
+
+    let shown = rig.last().image.expect("an image");
+    assert!(same_platform_image(&shown, &rig.cached_preview(B)));
+}
+
+#[test]
+fn zooming_while_a_save_is_looked_up_never_shows_the_unedited_original() {
+    let mut rig = Rig::new(&[A]);
+    rig.source.edit(A);
+    rig.show(0);
+    let preview_edit = edit_of(&rig.last()).expect("edited").base;
+    let gate = rig.source.gate(A);
+    let before = rig.images().len();
+
+    rig.save_of(B);
+    rig.f.presenter.set_viewer_zoom(Some(1.0));
+    rig.f.pump_until(|f| f.presenter.is_idle());
+    assert!(rig.images()[before..].iter().all(|call| edit_of(call).is_some()));
+    gate.open();
+    rig.settle();
+
+    assert!(rig.images()[before..].iter().all(|call| edit_of(call).is_some()));
+    assert_ne!(edit_of(&rig.last()).expect("edited original").base, preview_edit);
+}
+
+#[test]
+fn a_stored_tone_is_shown_and_forgotten_with_the_folder() {
+    let mut rig = Rig::new(&[A]);
+    rig.show(0);
+
+    rig.read_stored(A, exposure(10));
+    rig.settle();
+    assert_eq!(rig.shown_tone(), Some(exposure(10)));
+
+    rig.f.presenter.reset_file_identity();
+    rig.show(0);
+    assert_eq!(rig.shown_tone(), None);
+}
+
+#[test]
+fn an_unsaved_tone_wins_over_the_stored_one() {
+    let mut rig = Rig::new(&[A]);
+    rig.show(0);
+    rig.adjust(A, exposure(10));
+    rig.settle();
+
+    rig.read_stored(A, exposure(20));
+    rig.settle();
+
+    assert_eq!(rig.shown_tone(), Some(exposure(10)));
+}
+
+#[test]
+fn the_survey_releases_the_full_resolution_edit() {
+    let mut rig = Rig::new(&[A, B]);
+    rig.source.edit(A);
+    let watched = rig.watch_full_edit();
+
+    rig.open_survey(&[A, B]);
+    rig.settle();
+
+    assert!(watched.upgrade().is_none());
+}
+
+#[test]
+fn clearing_the_view_releases_the_full_resolution_edit() {
+    let mut rig = Rig::new(&[A]);
+    rig.source.edit(A);
+    let watched = rig.watch_full_edit();
+
+    rig.with_env(|presenter, env| {
+        presenter.clear_presentation(env);
+    });
+    lock(&rig.f.sink_log).images.clear();
+    rig.settle();
+
+    assert!(watched.upgrade().is_none());
+}
+
+#[test]
+fn opening_the_survey_drops_the_edit_jobs() {
+    let mut rig = Rig::new(&[A, B]);
+    rig.source.edit(A);
+    rig.source.edit(B);
+    let gate = rig.hold_renders();
+    rig.present_only(0);
+    assert!(rig.f.presenter.is_developing());
+
+    rig.open_survey(&[A, B]);
+
+    // The renders are still held: only dropped jobs let this end. One that had just finished may have left a report.
+    rig.f.pump_until(|f| !f.presenter.is_developing());
+    gate.open();
+    rig.settle();
+    assert!(!rig.any_edited());
 }

@@ -493,3 +493,43 @@ fn the_mark_status_follows_the_ui_language() {
         feature_texts::vietnamese(FeatureText::SurveyMarked { count: 1 })
     );
 }
+
+#[test]
+fn a_recycled_photo_is_not_counted_among_the_marks() {
+    let (mut env, _) = album(&NAMES);
+    env.vm.mark_for_survey();
+    env.vm.recycle();
+    env.settle();
+    assert_eq!(env.names(), ["b.jpg", "c.jpg", "d.jpg"]);
+
+    env.vm.mark_for_survey();
+    assert_eq!(
+        env.vm.status_text(),
+        feature_texts::english(FeatureText::SurveyMarked { count: 1 })
+    );
+    env.vm.mark_for_survey();
+    assert_eq!(
+        env.vm.status_text(),
+        feature_texts::english(FeatureText::SurveyUnmarked { count: 0 })
+    );
+}
+
+#[test]
+fn an_undo_brings_the_mark_back_into_the_count() {
+    let (mut env, _) = album(&NAMES);
+    env.vm.mark_for_survey();
+    env.vm.recycle();
+    env.settle();
+    env.vm.undo();
+    env.settle();
+    assert_eq!(env.names(), NAMES);
+
+    env.vm.last();
+    env.settle();
+    env.vm.mark_for_survey();
+
+    assert_eq!(
+        env.vm.status_text(),
+        feature_texts::english(FeatureText::SurveyMarked { count: 2 })
+    );
+}

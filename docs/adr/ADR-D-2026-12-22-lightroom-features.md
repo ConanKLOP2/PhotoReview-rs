@@ -279,6 +279,8 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - A recipe is saved 500 ms after the last change, and at once when the photo, the folder or the mode is left. Saves run one at a time, latest value per photo; a save never reads the photo, so file actions need no hook (a renamed photo is found by its fingerprint). A window close waits for them, and a failure during that wait is shown in a dialog. A failed save gives the stored edit back on screen.
 - While adjusting, the cached preview is rendered, one render at a time, the latest tone winning; a full-resolution image on screen is rendered again after the save delay. The tone set in a window wins there over what was read, until the next folder load after it was saved.
 - An export takes the values on screen: a recipe that is not stored yet, or whose save failed, wins over the stored one. The survey and collection keys (`S`, `N`, `B`) do nothing in edit mode.
+- The screen follows the store: the recipe read when the mode reaches a photo is shown (unless this window holds a newer one), and after a save the other photos are looked up again, the one on screen at once, so a copy of the edited picture does not stay unedited while an export applies the edit.
+- Opening the survey or clearing the view counts as leaving the photo: its edit jobs and full-resolution edit are dropped. A cancelled export resizes nothing after tone and crop.
 - Not guarded: an edit of the same photo saved by another window between reading and saving is overwritten; a close that skips the window's closing (end of the Windows session, a killed process) can lose the last 500 ms.
 - Undo: revert plan PR E4; recipes written meanwhile stay valid E1 entries.
 

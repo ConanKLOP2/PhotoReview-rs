@@ -486,3 +486,58 @@ fn an_export_uses_the_edit_that_is_not_saved_yet() {
     settle(&mut env);
     assert_eq!(*lock(&exporter.0), [shown, newer]);
 }
+
+// ---- the stored recipe on screen ----
+
+fn store_recipe(store: &FakeStore, name: &str, exposure: i32) {
+    let recipe = EditRecipe {
+        exposure,
+        ..EditRecipe::default()
+    };
+    lock(&store.recipes).insert(name.to_owned(), recipe);
+}
+
+/// The exposure the image on screen was rendered with; `None` for an unedited one.
+fn shown_exposure(env: &MainEnv) -> Option<i32> {
+    match env.vm.current_image()? {
+        PlatformImage::Opaque(any) => any.downcast_ref::<ToneRecipe>().map(|tone| tone.exposure),
+        PlatformImage::Pixels(_) => None,
+    }
+}
+
+#[test]
+fn edit_mode_shows_the_stored_recipe() {
+    let (mut env, store) = album();
+    store_recipe(&store, "a.jpg", 20);
+
+    env.vm.toggle_edit_mode();
+    settle(&mut env);
+
+    assert_eq!(shown_exposure(&env), Some(20));
+    assert_eq!(store.renders.load(Ordering::SeqCst), 1);
+    assert!(store.saves().is_empty());
+}
+
+#[test]
+fn edit_mode_on_an_unedited_photo_renders_nothing() {
+    let (_env, store) = editing();
+
+    assert_eq!(store.renders.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn edit_mode_renders_the_stored_recipe_on_the_zoomed_original() {
+    let (mut env, store) = album();
+    env.viewer.borrow_mut().zoom_to_actual_size();
+    env.vm.on_viewer_zoom_mode_changed();
+    settle(&mut env);
+    assert!(env.vm.presenter().zoom_detail().is_showing_original());
+    store_recipe(&store, "a.jpg", 20);
+
+    env.vm.toggle_edit_mode();
+    settle(&mut env);
+
+    assert_eq!(shown_exposure(&env), Some(20));
+    assert!(env.vm.presenter().zoom_detail().is_showing_original());
+    assert_eq!(store.renders.load(Ordering::SeqCst), 1);
+}

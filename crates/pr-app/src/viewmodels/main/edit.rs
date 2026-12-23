@@ -406,11 +406,15 @@ impl MainViewModel {
         match result {
             Ok(handle) => {
                 session.handle = Some(handle);
-                if std::mem::take(&mut session.keep_status) {
-                    ChangeSet::default()
-                } else {
-                    self.show_edit_status()
+                let keep_status = std::mem::take(&mut session.keep_status);
+                let photo = session.photo.clone();
+                // The recipe may be newer than what is shown (saved by another window, or for a copy of the picture).
+                let changes = self.presenter.edit_opened(&photo, tone_of(&handle.recipe));
+                let mut result = self.finish_presenter_call(changes);
+                if !keep_status {
+                    result.merge(self.show_edit_status());
                 }
+                result
             }
             Err(detail) => {
                 let photo = session.photo.clone();
