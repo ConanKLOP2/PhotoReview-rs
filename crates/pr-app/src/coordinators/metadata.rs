@@ -519,6 +519,8 @@ pub struct MetadataCoordinator {
     unsaved: Vec<Change>,
     /// What the sidecars held at the last read, plus what this window saved since, by `metadata_key`.
     saved: HashMap<String, XmpMetadata>,
+    /// By `metadata_key`: the last sequence number before its photo left; a read up to it saw another file.
+    forgotten: HashMap<String, u64>,
     /// The newest requested read that has not reported back.
     reading: Option<u64>,
     /// Waiters of a window close (registered through a shared borrow).
@@ -550,6 +552,7 @@ impl MetadataCoordinator {
             retrying: None,
             unsaved: Vec::new(),
             saved: HashMap::new(),
+            forgotten: HashMap::new(),
             reading: None,
             idle_waiters: Mutex::new(Vec::new()),
         }
@@ -636,7 +639,10 @@ impl MetadataCoordinator {
                 }
                 // Changes that still wait stay on top (`value`).
                 if let Some(values) = values {
-                    self.saved.insert(metadata_key(&photo), values);
+                    let key = metadata_key(&photo);
+                    if self.forgotten.get(&key).is_none_or(|&left| seq > left) {
+                        self.saved.insert(key, values);
+                    }
                 }
                 return None;
             }
@@ -763,6 +769,14 @@ impl MetadataCoordinator {
                 self.saved.insert(metadata_key(new), values);
             }
         }
+    }
+
+    /// `photo` was deleted or moved out of its folder: forget what its sidecar held, also the answer of a read that
+    /// is still on its way, so another file that gets the name shows its own values. Changes not yet written stay.
+    pub fn forget_removed(&mut self, photo: &str) {
+        let key = metadata_key(photo);
+        self.saved.remove(&key);
+        self.forgotten.insert(key, self.next_seq);
     }
 
     /// Keep `waiter` until nothing is left to write ([`take_idle_waiters`](Self::take_idle_waiters)).

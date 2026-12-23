@@ -6,9 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use pr_core::file_actions::rename::PathKeyMap;
-use pr_core::metadata::{XmpChange, XmpMetadata};
+use pr_core::metadata::{XmpChange, XmpMetadata, metadata_key};
 use pr_core::model::FileOperationType;
 use pr_core::text::dotnet_path::get_file_name;
+use pr_core::text::eq_ignore_case;
 
 use super::navigation::Deferred;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
@@ -623,5 +624,20 @@ impl MainViewModel {
             .as_ref()
             .is_some_and(|metadata| metadata.has_writes_for(photo));
         self.library.forget_removed(photo, waiting);
+        if let Some(metadata) = self.metadata.as_mut() {
+            metadata.forget_removed(photo);
+        }
+        // What was last asked for under this key is gone: ask again when it, or the other file of its sidecar, shows.
+        let key = metadata_key(photo);
+        if self
+            .metadata_requested
+            .as_ref()
+            .is_some_and(|(_, asked)| metadata_key(asked) == key)
+        {
+            self.metadata_requested = None;
+            if self.action_source().is_some_and(|shown| !eq_ignore_case(&shown, photo)) {
+                self.refresh_metadata_read();
+            }
+        }
     }
 }
