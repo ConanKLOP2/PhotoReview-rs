@@ -2,13 +2,16 @@
 //! [`SyncView`] both cells share. The shell gives the content rectangles of the cells; the bitmaps come from
 //! [`CompareViewModel`]. The single view and its `ViewerState` are never touched here.
 
+use std::sync::Arc;
+
 use pr_core::model::enums::FitWidthAnchor;
 use pr_imaging::decode_types::{DecodedImage, DecodedImageView, has_known_original};
 
-use super::compare::CompareViewModel;
+use super::compare::{CompareChanges, CompareProperty, CompareViewModel};
 use crate::input::mouse_gestures::{ClickZoomTarget, click_zoom_factor, decide_click_zoom};
 use crate::input::primitives::{PointD, RectD, SizeD};
 use crate::misc::window_helpers::{IMAGE_CENTRE, calculate_fit_width_anchor_point};
+use crate::viewmodels::viewer_state::normalize_dpi;
 use crate::viewport::sync_view::{SyncCell, SyncView};
 
 /// One zoom or pan request of the Compare view.
@@ -128,6 +131,7 @@ pub fn apply_gesture(
 impl CompareViewModel {
     /// Applies `request` to the shared view; `step` as in [`apply_gesture`]. Returns what [`apply_gesture`] returns.
     pub fn apply_request(&mut self, request: &CompareRequest, step: f64) -> bool {
+        self.geometry = Some((request.contents, request.dpi_scale));
         let acting = request
             .acting
             .unwrap_or_else(|| usize::from(self.is_right_selected()))
@@ -139,5 +143,58 @@ impl CompareViewModel {
         };
         let cell = cell(image, request.contents[acting], request.dpi_scale);
         apply_gesture(self.sync_view_mut(), &cell, request.gesture, request.anchor, step)
+    }
+}
+
+/// Rust-only (C4): which image each cell is drawn from, and when a preview is no longer enough.
+impl CompareViewModel {
+    /// The image the left cell is drawn from: the original when one is in use, else the preview.
+    pub fn left_shown(&self) -> Option<&Arc<DecodedImage>> {
+        self.left_original.as_ref().or(self.left_image())
+    }
+
+    /// [`Self::left_shown`] for the right cell.
+    pub fn right_shown(&self) -> Option<&Arc<DecodedImage>> {
+        self.right_original.as_ref().or(self.right_image())
+    }
+
+    /// Whether the cell `side` (0 left, 1 right) shows more device pixels than its preview has: zoomed in past Fit, by the
+    /// geometry of the last gesture. False at Fit, without a preview and before any gesture.
+    pub fn is_past_preview(&self, side: usize) -> bool {
+        let image = if side == 0 {
+            self.left_image()
+        } else {
+            self.right_image()
+        };
+        let (Some(image), Some((contents, dpi_scale))) = (image, self.geometry) else {
+            return false;
+        };
+        if self.view().zoom() <= 1.0 {
+            return false;
+        }
+        let shown = self
+            .view()
+            .image_rect(&cell(Some(image), contents[side.min(1)], dpi_scale));
+        shown.width * normalize_dpi(dpi_scale) > f64::from(image.pixel_width()) + 0.5
+    }
+
+    /// Puts `originals` (left, right) on the cells; `None` draws the preview. Returns the image bits that changed.
+    pub fn set_originals(&mut self, originals: [Option<Arc<DecodedImage>>; 2]) -> CompareChanges {
+        let same = |a: &Option<Arc<DecodedImage>>, b: &Option<Arc<DecodedImage>>| match (a, b) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        let [left, right] = originals;
+        let mut changes = CompareChanges::EMPTY;
+        if !same(&self.left_original, &left) {
+            self.left_original = left;
+            changes.insert(CompareProperty::LeftImage);
+        }
+        if !same(&self.right_original, &right) {
+            self.right_original = right;
+            changes.insert(CompareProperty::RightImage);
+        }
+        changes
     }
 }

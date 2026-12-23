@@ -138,7 +138,7 @@ pub fn load_compare_preview_blocking(
 }
 
 /// The compare view model keeps `DecodedImage`s: copies the shape of a preview (same platform image, sizes and EXIF).
-fn decoded_image_of(view: &dyn DecodedImageView) -> Result<Arc<DecodedImage>, PreviewError> {
+pub(crate) fn decoded_image_of(view: &dyn DecodedImageView) -> Result<Arc<DecodedImage>, PreviewError> {
     let options = DecodedImageOptions {
         downscaled: view.downscaled(),
         orientation: view.orientation(),

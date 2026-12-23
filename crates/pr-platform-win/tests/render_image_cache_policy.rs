@@ -1301,3 +1301,26 @@ fn write_rows_never_uploads_an_empty_range() {
 
     assert!(fx.backend.row_uploads().is_empty());
 }
+
+/// Lightroom C4: four Compare originals in use are pinned although they exceed the budget; everything else goes first, and
+/// once they are released the cache is back inside its budget.
+#[test]
+fn four_retained_originals_are_pinned_over_budget_and_released_after() {
+    let fx = cache(1000);
+    let previews: Vec<_> = (0..4).map(|_| sized(5, 5)).collect();
+    let originals: Vec<_> = (0..4).map(|_| sized(20, 20)).collect();
+    for preview in &previews {
+        fx.cache.get_or_upload(preview).expect("preview");
+    }
+    let ids: Vec<i64> = originals.iter().map(|image| image.id()).collect();
+    fx.cache.retain(&ids).expect("retain");
+    for original in &originals {
+        fx.cache.get_or_upload(original).expect("original");
+    }
+    assert!(ids.iter().all(|&id| fx.cache.contains(id)));
+    assert!(previews.iter().all(|preview| !fx.cache.contains(preview.id())));
+    assert_eq!(fx.cache.count(), 4);
+
+    fx.cache.retain(&[]).expect("release");
+    assert!(fx.cache.total_gpu_bytes() <= fx.cache.budget_bytes().max(20 * 20 * 4));
+}

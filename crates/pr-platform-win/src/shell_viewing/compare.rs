@@ -45,11 +45,11 @@ impl CompareFrame<'_> {
     pub fn from_view_model(compare: &CompareViewModel) -> CompareFrame<'_> {
         CompareFrame {
             left: compare
-                .left_image()
+                .left_shown()
                 .and_then(|image| image.platform_image().as_pixels())
                 .map(AsRef::as_ref),
             right: compare
-                .right_image()
+                .right_shown()
                 .and_then(|image| image.platform_image().as_pixels())
                 .map(AsRef::as_ref),
             left_selected: compare.is_left_selected(),

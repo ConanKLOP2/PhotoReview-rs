@@ -77,7 +77,7 @@ pub fn frame_contains_assigned_image(
 }
 
 /// C# `UpdateRetained` compare part: the ids of the compare bitmaps that exist and are not disposed.
-pub fn compare_retained_ids(images: [Option<&Arc<PixelBuffer>>; 2]) -> Vec<i64> {
+pub fn compare_retained_ids<const N: usize>(images: [Option<&Arc<PixelBuffer>>; N]) -> Vec<i64> {
     images
         .into_iter()
         .flatten()
@@ -522,8 +522,9 @@ impl MainWindowInner {
                 let pixels = |image: Option<&Arc<DecodedImage>>| {
                     image.and_then(|image| image.platform_image().as_pixels().cloned())
                 };
-                let left = pixels(compare.left_image());
-                let right = pixels(compare.right_image());
+                // What is drawn: an original in use replaces its preview, which may then be evicted (C4).
+                let left = pixels(compare.left_shown());
+                let right = pixels(compare.right_shown());
                 compare_retained_ids([left.as_ref(), right.as_ref()])
             } else {
                 Vec::new()
@@ -582,8 +583,8 @@ impl MainWindowInner {
                     let compare = view_model.compare();
                     let snapshot = (
                         view_model.multi_view_visible(),
-                        compare.left_image().cloned(),
-                        compare.right_image().cloned(),
+                        compare.left_shown().cloned(),
+                        compare.right_shown().cloned(),
                         compare.is_left_selected(),
                         compare.is_right_selected(),
                         compare.view(),

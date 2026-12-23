@@ -591,6 +591,7 @@ impl ImagePresenter {
         }
         let text = self.compare.status_text().to_owned();
         self.update_status(text, false);
+        self.update_multi_detail(env); // keep-zoom: the new pair may already be past its previews
         if nav.perf {
             PhotoReviewPerf::log().post_end(token, "compare", perf::ms(nav.perf_compare_start));
         }

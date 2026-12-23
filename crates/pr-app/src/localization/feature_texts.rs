@@ -46,6 +46,8 @@ pub enum FeatureText<'a> {
     ActionNotRun,
     /// Title of the dialog that names the changes that failed while the window was closing.
     NotSavedTitle,
+    /// Compare is zoomed past the preview of `files` and no full-resolution image can be shown.
+    PreviewOnly { files: &'a str },
 }
 
 /// The English sentence.
@@ -78,6 +80,7 @@ pub fn english(text: FeatureText<'_>) -> String {
             "Not done: the photo these keys were meant for could not be told for sure, so they were skipped.".to_owned()
         }
         FeatureText::NotSavedTitle => "Not saved".to_owned(),
+        FeatureText::PreviewOnly { files } => format!("Preview only: {files}"),
     }
 }
 
@@ -111,6 +114,7 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
             "Chưa thực hiện: không chắc các phím này dành cho ảnh nào nên đã bỏ qua.".to_owned()
         }
         FeatureText::NotSavedTitle => "Chưa lưu được".to_owned(),
+        FeatureText::PreviewOnly { files } => format!("Chỉ có bản xem trước: {files}"),
     }
 }
 
@@ -152,6 +156,7 @@ mod tests {
             FeatureText::Stranded { kept: "K", detail: "D" },
             FeatureText::ActionNotRun,
             FeatureText::NotSavedTitle,
+            FeatureText::PreviewOnly { files: "F.cr3" },
         ]
     }
 
@@ -176,6 +181,7 @@ mod tests {
                     FeatureText::Stranded { kept, detail } => {
                         assert!(sentence.contains(kept) && sentence.contains(detail), "{sentence}");
                     }
+                    FeatureText::PreviewOnly { files } => assert!(sentence.ends_with(files), "{sentence}"),
                     _ => {}
                 }
             }
