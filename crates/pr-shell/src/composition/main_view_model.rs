@@ -398,6 +398,8 @@ pub fn create_main_view_model(
         services.file_system(),
         services.paths().presets_file(),
     )));
+    // Rust-only (E6): Ctrl+E and the "Export" menu.
+    view_model.set_exporter(services.jpeg_exporter()?);
     if let Some(gate) = index_gate {
         view_model.set_metadata_index(services.metadata_source()?, gate);
     }

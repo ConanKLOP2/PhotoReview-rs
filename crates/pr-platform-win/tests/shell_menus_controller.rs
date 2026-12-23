@@ -13,10 +13,12 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use pr_app::coordinators::export::ExportOptions;
 use pr_app::input::primitives::{PointD, SizeD};
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::menus::collections::{CollectionAction, CollectionItem, CollectionMenuState};
 use pr_app::menus::edit::{EditAction, EditMenuState};
+use pr_app::menus::export::{ExportMenuAction, ExportMenuState};
 use pr_app::menus::model::{MenuItemKind, MenuItemModel};
 use pr_core::abstractions::Log;
 use pr_core::metadata::{Rating, XmpChange, XmpMetadata};
@@ -118,6 +120,8 @@ struct FakeActions {
     collections: RefCell<Option<CollectionMenuState>>,
     /// The quick edit submenu; `None`: no edits.
     edit: RefCell<Option<EditMenuState>>,
+    /// The "Export" submenu is offered.
+    export: Cell<bool>,
 }
 
 impl FakeActions {
@@ -138,6 +142,7 @@ impl FakeActions {
             target: RefCell::new(Some("a.jpg")),
             collections: RefCell::new(None),
             edit: RefCell::new(None),
+            export: Cell::new(false),
         }
     }
 
@@ -174,6 +179,16 @@ impl ContextMenuActions for FakeActions {
     }
     fn can_copy_path(&self) -> bool {
         self.can_copy_path.get()
+    }
+    fn export_menu(&self) -> Option<ExportMenuState> {
+        self.export.get().then(|| ExportMenuState {
+            language: "en".to_owned(),
+            options: ExportOptions::default(),
+            running: false,
+        })
+    }
+    fn apply_export_action(&self, action: ExportMenuAction) -> ActionResult {
+        self.record(&format!("Export:{action:?}"))
     }
     fn can_undo(&self) -> bool {
         self.can_undo.get()
@@ -458,6 +473,28 @@ fn a_file_command_is_dropped_when_the_photo_was_not_certain_at_open() {
     env.controller.show(pt(1.0, 1.0));
 
     assert_eq!(env.actions.log(), strs(&["not-run"]));
+}
+
+// Rust-only (E6).
+#[test]
+fn the_export_entry_runs_the_export_command_and_is_dropped_when_the_photo_changed() {
+    let env = create(nothing_hidden());
+    env.actions.export.set(true);
+    env.host.choose("Export.Run");
+    env.controller.show(pt(1.0, 1.0));
+    assert_eq!(env.actions.log(), strs(&["Execute:ExportJpeg"]));
+
+    let env = create(nothing_hidden());
+    env.actions.export.set(true);
+    env.host.set(Behavior::Retarget(Some("b.jpg"), "Export.Run".to_owned()));
+    env.controller.show(pt(1.0, 1.0));
+    assert_eq!(env.actions.log(), strs(&["not-run"]));
+
+    let env = create(nothing_hidden());
+    env.actions.export.set(true);
+    env.host.choose("Export.Quality.75");
+    env.controller.show(pt(1.0, 1.0));
+    assert_eq!(env.actions.log(), strs(&["Export:Quality(75)"]));
 }
 
 #[test]

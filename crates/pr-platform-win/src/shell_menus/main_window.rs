@@ -9,6 +9,9 @@ use std::sync::Arc;
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::menus::collections::{CollectionAction, CollectionMenuState};
 use pr_app::menus::edit::{EditAction, EditMenuState};
+        Ok(())
+    }
+use pr_app::menus::export::{ExportMenuAction, ExportMenuState};
 use pr_app::menus::library::{LibraryAction, LibraryMenuState};
 use pr_app::viewmodels::main::{ChangeSet, MainViewModel, SettingsSource};
 use pr_core::abstractions::Log;
@@ -283,6 +286,13 @@ impl ContextMenuActions for MainWindowMenuActions {
     fn apply_edit_action(&self, photo: &str, folder_epoch: i64, action: &EditAction) -> ActionResult {
         self.services
             .with_view_model(&mut |vm| vm.apply_edit_action(photo, folder_epoch, action));
+        Ok(())
+    }
+    fn export_menu(&self) -> Option<ExportMenuState> {
+        self.read(MainViewModel::export_menu_state)
+    }
+    fn apply_export_action(&self, action: ExportMenuAction) -> ActionResult {
+        self.services.with_view_model(&mut |vm| vm.apply_export_action(action));
         Ok(())
     }
     fn report_action_failed(&self, action_name: &str, error: &dyn Error) {

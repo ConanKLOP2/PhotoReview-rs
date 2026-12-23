@@ -30,6 +30,7 @@ use main_window_fixture::{
     BuildOptions, EventLog, RecordingFeature, WarpHook, build, built, dispatcher, finish, new_order, run, start_ui,
     take_built, wait_until,
 };
+use pr_app::coordinators::presenter::state::PresenterChanges;
 use pr_app::viewmodels::compare::CompareProperty;
 use pr_app::viewmodels::main::{ChangeSet, ImageChangingEventArgs, MainProperty};
 use pr_app::viewmodels::viewer_state::{ViewerChanges, ViewerProperty};
@@ -152,6 +153,17 @@ fn apply_changes_fans_out_in_the_documented_order() {
             "features"
         ]
     );
+}
+
+#[test]
+fn a_survey_change_runs_the_compare_step() {
+    let steps = Steps::new();
+    let changes = ChangeSet {
+        presenter: PresenterChanges::SURVEY,
+        ..ChangeSet::default()
+    };
+    fan_out_changes(&steps, &changes);
+    assert_eq!(steps.log(), ["drain_images", "compare", "features"]);
 }
 
 #[test]

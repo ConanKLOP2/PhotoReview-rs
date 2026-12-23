@@ -5,7 +5,7 @@ use pr_app::coordinators::develop::EditHandle;
 use pr_app::input::key_id::KeyId;
 use pr_app::input::primitives::KeyModifiers;
 use pr_app::input::review_command::ReviewCommand;
-use pr_app::input::shortcut_router::{RouteState, ShortcutRouter};
+use pr_app::input::shortcut_router::{RouteState, ShortcutRouter, SurveyKeys};
 use pr_app::viewmodels::edit::{EditParam, PendingSave, SaveQueue};
 use pr_core::edit::recipe::{Crop, EditRecipe};
 use pr_core::edit::store::Fingerprint;
@@ -50,6 +50,23 @@ fn e_opens_edit_mode_only_in_the_single_view_with_a_photo() {
 }
 
 #[test]
+fn survey_and_collection_keys_are_off_in_edit_mode_and_ctrl_e_exports() {
+    let connected = |state| RouteState {
+        survey: SurveyKeys::Closed,
+        collections_enabled: true,
+        ..state
+    };
+    for key in [KeyId::S, KeyId::N, KeyId::B] {
+        assert!(bare(key, connected(viewing())).is_some(), "{key:?}");
+        assert_eq!(bare(key, connected(editing())), None, "{key:?}");
+    }
+    assert_eq!(
+        route(KeyId::E, KeyModifiers::CONTROL, connected(editing())),
+        Some(ReviewCommand::EXPORT_JPEG)
+    );
+}
+
+#[test]
 fn the_edit_column_chooses_changes_and_resets() {
     let table = [
         (KeyId::UP, false, ReviewCommand::edit_select(-1)),
@@ -72,7 +89,10 @@ fn the_edit_column_chooses_changes_and_resets() {
 fn ctrl_and_alt_chords_are_not_edit_keys() {
     for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT, KeyModifiers::WINDOWS] {
         for key in [KeyId::E, KeyId::UP, KeyId::OEM_CLOSE_BRACKETS, KeyId::BACK] {
-            assert_eq!(route(key, modifiers, editing()), None, "{key:?} {modifiers:?}");
+            // Ctrl+E is the export (E6).
+            let expected =
+                (key == KeyId::E && modifiers == KeyModifiers::CONTROL).then_some(ReviewCommand::EXPORT_JPEG);
+            assert_eq!(route(key, modifiers, editing()), expected, "{key:?} {modifiers:?}");
         }
     }
 }

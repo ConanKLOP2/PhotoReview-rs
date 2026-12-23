@@ -819,6 +819,29 @@ impl MainViewModel {
         }
     }
 
+    /// The newest recipe of `photo` that may not be in the store yet.
+    pub(super) fn unsaved_edit(&self, photo: &str) -> Option<EditRecipe> {
+        let session = self
+            .edit
+            .session
+            .as_ref()
+            .filter(|session| session.dirty && eq_ignore_case(&session.photo, photo))
+            .and_then(|session| session.handle);
+        let failed = || {
+            let save = self
+                .edit
+                .failed
+                .iter()
+                .rev()
+                .find(|save| eq_ignore_case(&save.photo, photo));
+            save.map(|save| save.handle)
+        };
+        session
+            .or_else(|| self.edit.queue.latest(photo))
+            .or_else(failed)
+            .map(|handle| handle.recipe)
+    }
+
     /// A save failed and was not tried again yet.
     pub(super) fn edit_retry_waiting(&self) -> bool {
         !self.edit.failed.is_empty()

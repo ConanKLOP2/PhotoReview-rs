@@ -252,6 +252,20 @@ fn escape_closes_the_tools_popup_first_then_cancels_a_duplicate_check_before_any
     assert_eq!(vec![ReviewCommand::EXIT_FULLSCREEN], rig.host.commands_snapshot());
 }
 
+// Rust-only (E6).
+#[test]
+fn escape_cancels_a_running_export_before_leaving_fullscreen_or_closing() {
+    let rig = Rig::new();
+    rig.host.export_running.set(true);
+    rig.host.is_fullscreen.set(true);
+
+    assert!(rig.key_down(KeyId::ESCAPE, false, false).0);
+    assert!(!rig.host.export_running.get());
+    assert!(rig.host.commands_snapshot().is_empty());
+    assert!(rig.key_down(KeyId::ESCAPE, false, false).0);
+    assert_eq!(vec![ReviewCommand::EXIT_FULLSCREEN], rig.host.commands_snapshot());
+}
+
 // C#: KeyboardInputTests.EscapeInterceptors_AreNotConsultedForOtherKeys
 #[test]
 fn escape_interceptors_are_not_consulted_for_other_keys() {

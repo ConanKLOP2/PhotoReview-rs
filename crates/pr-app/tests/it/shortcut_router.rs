@@ -7,7 +7,7 @@ use std::sync::Arc;
 use pr_app::input::key_id::KeyId;
 use pr_app::input::primitives::KeyModifiers;
 use pr_app::input::review_command::{ReviewCommand, ReviewCommandType};
-use pr_app::input::shortcut_router::{RouteState, ShortcutRouter};
+use pr_app::input::shortcut_router::{RouteState, ShortcutRouter, SurveyKeys};
 use pr_app::services::shortcut_key_name::KeyIdNameValidator;
 use pr_core::model::enums::FileOperationType;
 use pr_core::settings::app_settings::{AppSettings, EnglishSettingsTexts};
@@ -1138,6 +1138,7 @@ fn state_at(inputs: &Value, index: i64) -> RouteState {
         // Rust-only, off like C#.
         rating_enabled: false,
         collections_enabled: false,
+        survey: SurveyKeys::Off,
         is_edit_mode: false,
     }
 }
@@ -1470,5 +1471,65 @@ fn the_main_row_zoom_alias_yields_to_a_rebind_and_to_another_binding() {
     assert_eq!(
         Some(ReviewCommandType::ZoomOut),
         kind_of(route(&router, KeyId::OEM_MINUS, KeyModifiers::NONE, image()))
+    );
+}
+
+// Rust-only (E6): Ctrl+E exports.
+#[test]
+fn ctrl_e_exports_only_with_a_photo() {
+    let router = default_router();
+    assert_eq!(
+        route(&router, KeyId::E, KeyModifiers::CONTROL, image()),
+        Some(ReviewCommand::EXPORT_JPEG)
+    );
+    assert_eq!(route(&router, KeyId::E, KeyModifiers::CONTROL, no_image()), None);
+}
+
+#[test]
+fn e_and_other_chords_of_e_do_not_export() {
+    let router = default_router();
+    for modifiers in [
+        KeyModifiers::NONE,
+        KeyModifiers::SHIFT,
+        KeyModifiers::ALT,
+        KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        KeyModifiers::CONTROL | KeyModifiers::ALT,
+    ] {
+        // Bare E opens edit mode (E4).
+        let expected = (modifiers == KeyModifiers::NONE).then_some(ReviewCommand::TOGGLE_EDIT);
+        assert_eq!(route(&router, KeyId::E, modifiers, image()), expected, "{modifiers:?}");
+    }
+}
+
+#[test]
+fn a_user_binding_that_takes_ctrl_e_wins_over_the_export() {
+    let mut settings = AppSettings::default();
+    settings.shortcuts.toggle_fit = "E".to_owned();
+    assert_eq!(
+        kind_of(route(&router_for(&settings), KeyId::E, KeyModifiers::CONTROL, image())),
+        Some(ReviewCommandType::ToggleFit)
+    );
+    let mut settings = AppSettings::default();
+    settings.shortcuts.undo = "E".to_owned();
+    assert_eq!(
+        kind_of(route(&router_for(&settings), KeyId::E, KeyModifiers::CONTROL, image())),
+        Some(ReviewCommandType::Undo)
+    );
+}
+
+#[test]
+fn a_binding_on_bare_e_leaves_ctrl_e_to_the_export() {
+    let mut settings = AppSettings::default();
+    settings.shortcuts.skip = "E".to_owned();
+    settings.shortcuts.toggle_fit = "F".to_owned();
+    let router = router_for(&settings);
+    // Skip keeps no chord on a letter key.
+    assert_eq!(
+        kind_of(route(&router, KeyId::E, KeyModifiers::NONE, image())),
+        Some(ReviewCommandType::Skip)
+    );
+    assert_eq!(
+        kind_of(route(&router, KeyId::E, KeyModifiers::CONTROL, image())),
+        Some(ReviewCommandType::ExportJpeg)
     );
 }
