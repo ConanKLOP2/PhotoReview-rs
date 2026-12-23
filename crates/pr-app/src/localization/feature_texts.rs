@@ -60,7 +60,9 @@ pub enum FeatureText<'a> {
     /// Title of the dialog that names the changes that failed while the window was closing.
     NotSavedTitle,
     /// Compare is zoomed past the preview of `files` and no full-resolution image can be shown.
-    PreviewOnly { files: &'a str },
+    PreviewOnly {
+        files: &'a str,
+    },
     /// The on/off entry of the menu.
     RatingSwitch,
     /// The on/off switch could not be kept.
