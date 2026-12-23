@@ -151,6 +151,16 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - Another pair starts at Fit unless keep-zoom is on; the same pair keeps its view.
 - Cells are drawn from their previews until plan PR C4, so a zoom past the preview size looks soft. The info overlay and the "set current zoom as click level" menu item still read the single view.
 
+### Embedded XMP for JPEG (plan PR R7a)
+
+`pr_core::metadata::patch_jpeg` turns JPEG bytes and one change into new JPEG bytes. It does no I/O and nothing calls it yet; R7 merges only after the owner check.
+
+- Only the XMP APP1 segment changes. The packet is patched by the same code as a sidecar, and its padding (`<?xpacket end="w"`) grows or shrinks so that the segment keeps its length. A packet without enough padding, or read-only, grows.
+- A file without XMP gets a new segment after the leading APP0 and Exif segments, with 2 KiB of padding. A change that only clears creates nothing.
+- Refused: not a JPEG; a broken segment structure or no end of image; an extension segment or `HasExtendedXMP`; more than one XMP segment; XMP after image data; any APP11 JUMBF segment (counted as signed, so some unsigned files are refused too); an old or new packet over 65,502 bytes; a packet the XMP parser refuses.
+- A file with a multi-picture index (APP2 `MPF`) is written only when its length stays the same, because the index holds file offsets. So a camera JPEG with MPF and no XMP is refused. Alternative rejected for now: rewriting the MPF offsets, which changes a second segment.
+- Bytes after the end of image are copied unread. An Exif or Windows rating is not updated.
+
 ### Rust-only JSON stores
 
 `collections.json` and `edits.json` can be open in several processes, one per folder. Every change takes a lock file (opened with `OpenOptionsExt::share_mode(0)`, retried for a bounded time on a sharing violation; closing the handle or ending the process releases it), reloads the file, applies that one change and writes it with `FileSystem::write_all_text_atomic(.., durable = true)`. A damaged file or a file of a newer version is read-only and never overwritten. Unknown fields are kept. Alternative rejected: `std::fs::File::lock`, stable only from Rust 1.89, above the declared `rust-version` 1.86.

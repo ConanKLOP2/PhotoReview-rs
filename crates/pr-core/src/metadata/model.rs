@@ -128,6 +128,16 @@ pub enum XmpChange {
     Label(Option<Label>),
 }
 
+impl XmpChange {
+    /// True when the change only removes: nothing is created for it.
+    pub(super) fn clears(&self) -> bool {
+        matches!(
+            self,
+            XmpChange::Rating(Rating::UNRATED) | XmpChange::Flag(Flag::Unflagged) | XmpChange::Label(None)
+        )
+    }
+}
+
 /// Why a document is refused. A refused document must be left untouched.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum XmpError {

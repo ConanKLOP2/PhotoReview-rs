@@ -1,0 +1,396 @@
+//! XMP inside JPEG bytes (`pr_core::metadata::patch_jpeg`). Rust-only, no C# test to mirror.
+//! All files are synthetic: the segment structure is real, the image data is not decodable.
+
+use pr_core::metadata::{
+    Flag, JpegXmpError, Label, LabelNames, MAX_JPEG_XMP_BYTES, Rating, XmpChange, XmpError, patch, patch_jpeg, read,
+};
+
+const DATE: &str = "2030-01-02T03:04:05+07:00";
+const HEADER: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
+
+const RDF: &str = "xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"";
+const XMP: &str = "xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"";
+const DM: &str = "xmlns:xmpDM=\"http://ns.adobe.com/xmp/1.0/DynamicMedia/\"";
+const WRITABLE: &str = "\"w\"";
+
+fn wrap(body: &str) -> String {
+    format!("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF {RDF}>{body}</rdf:RDF></x:xmpmeta>")
+}
+
+fn document(attributes: &str) -> String {
+    wrap(&format!("<rdf:Description {XMP} {DM} {attributes}/>"))
+}
+
+/// A packet with `padding` spaces before its trailer.
+fn packet(attributes: &str, padding: usize, end: &str) -> String {
+    format!(
+        "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>{}{}<?xpacket end={end}?>",
+        document(attributes),
+        " ".repeat(padding)
+    )
+}
+
+/// A writable packet of exactly `length` bytes.
+fn packet_of(length: usize) -> String {
+    let empty = packet("xmp:Rating=\"2\"", 0, WRITABLE).len();
+    let packet = packet("xmp:Rating=\"2\"", length - empty, WRITABLE);
+    assert_eq!(packet.len(), length);
+    packet
+}
+
+fn segment(code: u8, payload: &[u8]) -> Vec<u8> {
+    let length = u16::try_from(payload.len() + 2).unwrap();
+    [&[0xFF, code][..], &length.to_be_bytes(), payload].concat()
+}
+
+fn xmp(packet: &[u8]) -> Vec<u8> {
+    segment(0xE1, &[HEADER, packet].concat())
+}
+
+fn app0() -> Vec<u8> {
+    segment(0xE0, b"JFIF\0\x01\x02\0\0\x01\0\x01\0\0")
+}
+
+fn exif() -> Vec<u8> {
+    segment(0xE1, b"Exif\0\0MM\0*\0\0\0\x08\0\0")
+}
+
+fn mpf() -> Vec<u8> {
+    segment(0xE2, b"MPF\0MM\0*\0\0\0\x08\0\0")
+}
+
+fn dqt() -> Vec<u8> {
+    segment(0xDB, &[0; 65])
+}
+
+fn frame(code: u8) -> Vec<u8> {
+    segment(code, &[8, 0, 8, 0, 8, 1, 1, 0x11, 0])
+}
+
+fn dht() -> Vec<u8> {
+    segment(0xC4, &[0; 19])
+}
+
+/// A scan header and data with a stuffed byte and a restart marker.
+fn scan() -> Vec<u8> {
+    let mut bytes = segment(0xDA, &[1, 1, 0, 0, 63, 0]);
+    bytes.extend_from_slice(&[0x12, 0xFF, 0x00, 0x34, 0xFF, 0xD0, 0x56]);
+    bytes
+}
+
+/// Everything from the tables to the end of the image.
+fn image() -> Vec<u8> {
+    [dqt(), frame(0xC0), dht(), scan(), vec![0xFF, 0xD9]].concat()
+}
+
+fn jpeg(segments: &[Vec<u8>], trailer: &[u8]) -> Vec<u8> {
+    [&[0xFF, 0xD8][..], &segments.concat(), &image(), trailer].concat()
+}
+
+fn names() -> LabelNames {
+    LabelNames::default()
+}
+
+fn stars(n: u8) -> XmpChange {
+    XmpChange::Rating(Rating::new(n).unwrap())
+}
+
+fn picked() -> XmpChange {
+    XmpChange::Flag(Flag::Picked)
+}
+
+fn apply(jpeg: &[u8], change: &XmpChange) -> Result<Option<Vec<u8>>, JpegXmpError> {
+    patch_jpeg(jpeg, change, &names(), DATE)
+}
+
+fn written(jpeg: &[u8], change: &XmpChange) -> Vec<u8> {
+    apply(jpeg, change).unwrap().unwrap()
+}
+
+/// What the sidecar patcher makes of a packet.
+fn patched(packet: &str, change: &XmpChange) -> Vec<u8> {
+    patch(packet.as_bytes(), change, &names(), DATE).unwrap().unwrap()
+}
+
+/// The packet of the first XMP segment.
+fn packet_in(jpeg: &[u8]) -> &[u8] {
+    let at = jpeg.windows(HEADER.len()).position(|w| w == HEADER).unwrap();
+    let length = usize::from(u16::from_be_bytes([jpeg[at - 2], jpeg[at - 1]]));
+    &jpeg[at + HEADER.len()..at - 2 + length]
+}
+
+#[test]
+fn patch_jpeg_existing_xmp_changes_only_that_segment() {
+    let old = document("xmp:Rating=\"2\"");
+    let icc = segment(0xE2, b"ICC_PROFILE\0\x01\x01abc");
+    let app13 = segment(0xED, b"Photoshop 3.0\0");
+    let build = |packet: &[u8]| jpeg(&[app0(), exif(), xmp(packet), icc.clone(), app13.clone()], b"trailer");
+
+    let out = written(&build(old.as_bytes()), &stars(4));
+
+    assert_eq!(out, build(&patched(&old, &stars(4))));
+    assert_eq!(read(packet_in(&out), &names()).unwrap().rating, Rating::new(4));
+}
+
+#[test]
+fn patch_jpeg_padding_keeps_segment_and_file_length() {
+    let old = packet("xmp:Rating=\"2\" xmp:Label=\"Green\"", 100, WRITABLE);
+    let input = jpeg(&[app0(), xmp(old.as_bytes())], b"");
+
+    for change in [picked(), XmpChange::Label(None)] {
+        let out = written(&input, &change);
+        assert_eq!(out.len(), input.len(), "{change:?}");
+        assert_eq!(packet_in(&out).len(), old.len(), "{change:?}");
+        let metadata = read(packet_in(&out), &names()).unwrap();
+        assert_eq!(metadata.rating, Rating::new(2));
+        assert_eq!(metadata.label.is_none(), change == XmpChange::Label(None));
+        assert_eq!(metadata.flag == Some(Flag::Picked), change == picked());
+    }
+}
+
+#[test]
+fn patch_jpeg_without_padding_or_read_only_trailer_grows() {
+    for old in [document("xmp:Rating=\"2\""), packet("xmp:Rating=\"2\"", 100, "\"r\"")] {
+        let input = jpeg(&[xmp(old.as_bytes())], b"");
+
+        let out = written(&input, &picked());
+
+        assert!(out.len() > input.len());
+        assert_eq!(out, jpeg(&[xmp(&patched(&old, &picked()))], b""));
+    }
+}
+
+#[test]
+fn patch_jpeg_padding_exactly_used_and_one_byte_short() {
+    let bare = packet("xmp:Rating=\"2\"", 0, WRITABLE);
+    let growth = patched(&bare, &picked()).len() - bare.len();
+
+    let enough = jpeg(&[xmp(packet("xmp:Rating=\"2\"", growth, WRITABLE).as_bytes())], b"");
+    let out = written(&enough, &picked());
+    assert_eq!(out.len(), enough.len());
+    assert!(packet_in(&out).ends_with(b"</x:xmpmeta><?xpacket end=\"w\"?>"));
+
+    let short = packet("xmp:Rating=\"2\"", growth - 1, WRITABLE);
+    let out = written(&jpeg(&[xmp(short.as_bytes())], b""), &picked());
+    assert_eq!(out, jpeg(&[xmp(&patched(&short, &picked()))], b""));
+}
+
+#[test]
+fn patch_jpeg_no_xmp_inserts_after_app0_and_exif() {
+    let cases = [
+        (vec![app0(), exif()], 2 + app0().len() + exif().len()),
+        (vec![], 2),
+        // Exif after a table is not a leading segment.
+        (vec![app0(), dqt(), exif()], 2 + app0().len()),
+    ];
+    for (segments, at) in cases {
+        let input = jpeg(&segments, b"trailer");
+
+        let out = written(&input, &stars(3));
+
+        assert_eq!(out[..at], input[..at]);
+        assert_eq!(out[at..at + 2], [0xFF, 0xE1]);
+        assert!(out.ends_with(&input[at..]));
+        let added = out.len() - input.len();
+        assert_eq!(added, 4 + HEADER.len() + packet_in(&out).len());
+        assert_eq!(read(packet_in(&out), &names()).unwrap().rating, Rating::new(3));
+
+        // The new packet has padding, so the next change moves nothing.
+        let again = written(&out, &XmpChange::Label(Some(Label::Red)));
+        assert_eq!(again.len(), out.len());
+        assert_eq!(read(packet_in(&again), &names()).unwrap().label, Some(Label::Red));
+    }
+}
+
+#[test]
+fn patch_jpeg_same_value_is_none() {
+    let input = jpeg(&[xmp(document("xmp:Rating=\"2\"").as_bytes())], b"");
+    assert_eq!(apply(&input, &stars(2)), Ok(None));
+
+    let out = written(&jpeg(&[app0()], b""), &picked());
+    assert_eq!(apply(&out, &picked()), Ok(None));
+}
+
+#[test]
+fn patch_jpeg_clearing_without_xmp_is_none() {
+    let input = jpeg(&[app0(), exif()], b"");
+    for change in [stars(0), XmpChange::Flag(Flag::Unflagged), XmpChange::Label(None)] {
+        assert_eq!(apply(&input, &change), Ok(None), "{change:?}");
+    }
+}
+
+#[test]
+fn patch_jpeg_keeps_fill_bytes_progressive_scans_and_data_after_eoi() {
+    let old = document("xmp:Rating=\"2\"");
+    let second = jpeg(&[xmp(old.as_bytes())], b"");
+    let build = |packet: &[u8]| {
+        [
+            vec![0xFF, 0xD8],
+            app0(),
+            vec![0xFF, 0xFF],
+            xmp(packet),
+            dqt(),
+            frame(0xC2),
+            dht(),
+            scan(),
+            vec![0xFF, 0xFF],
+            dht(),
+            scan(),
+            vec![0xFF, 0xFF, 0xD9],
+            second.clone(),
+        ]
+        .concat()
+    };
+
+    let out = written(&build(old.as_bytes()), &stars(5));
+
+    assert_eq!(out, build(&patched(&old, &stars(5))));
+}
+
+#[test]
+fn patch_jpeg_mpf_same_length_is_written() {
+    let old = packet("xmp:Rating=\"2\"", 40, WRITABLE);
+    let secondary = jpeg(&[app0()], b"");
+    let build = |packet: &[u8]| jpeg(&[xmp(packet), mpf()], &secondary);
+    let input = build(old.as_bytes());
+
+    let out = written(&input, &stars(5));
+
+    assert_eq!(out.len(), input.len());
+    assert_eq!(out, build(&patched(&old, &stars(5))));
+}
+
+#[test]
+fn patch_jpeg_mpf_that_would_change_length_is_refused() {
+    let without_xmp = jpeg(&[app0(), mpf()], b"");
+    assert_eq!(apply(&without_xmp, &stars(3)), Err(JpegXmpError::MultiPicture));
+
+    let without_padding = jpeg(&[xmp(document("xmp:Rating=\"2\"").as_bytes()), mpf()], b"");
+    assert_eq!(apply(&without_padding, &picked()), Err(JpegXmpError::MultiPicture));
+}
+
+#[test]
+fn patch_jpeg_other_files_are_not_jpeg() {
+    for input in [&b""[..], &[0xFF], b"\x89PNG\r\n\x1a\n"] {
+        assert_eq!(apply(input, &stars(3)), Err(JpegXmpError::NotJpeg));
+    }
+}
+
+#[test]
+fn patch_jpeg_every_truncation_is_refused() {
+    let full = jpeg(&[app0(), xmp(document("xmp:Rating=\"2\"").as_bytes())], b"");
+    assert!(apply(&full, &stars(3)).is_ok());
+    for length in 0..full.len() {
+        assert!(apply(&full[..length], &stars(3)).is_err(), "prefix of {length} bytes");
+    }
+}
+
+#[test]
+fn patch_jpeg_broken_structure_is_damaged() {
+    let after_soi = |bytes: &[u8]| [&[0xFF, 0xD8][..], bytes, &image()].concat();
+    let cases = [
+        ("length 0", after_soi(&[0xFF, 0xE0, 0, 0])),
+        ("length 1", after_soi(&[0xFF, 0xE0, 0, 1])),
+        ("length past the end", vec![0xFF, 0xD8, 0xFF, 0xE0, 0xFF, 0xFF, 0]),
+        ("no marker", after_soi(&[0])),
+        ("restart before the scan", after_soi(&[0xFF, 0xD0])),
+        ("second start of image", after_soi(&[0xFF, 0xD8])),
+        ("stuffed byte as a marker", after_soi(&[0xFF, 0x00])),
+        ("end without a scan", vec![0xFF, 0xD8, 0xFF, 0xD9]),
+        (
+            "scan without a frame",
+            [vec![0xFF, 0xD8], scan(), vec![0xFF, 0xD9]].concat(),
+        ),
+        (
+            "XMP after the scan",
+            [
+                vec![0xFF, 0xD8],
+                frame(0xC0),
+                scan(),
+                xmp(document("xmp:Rating=\"2\"").as_bytes()),
+                vec![0xFF, 0xD9],
+            ]
+            .concat(),
+        ),
+    ];
+    for (case, input) in cases {
+        assert_eq!(apply(&input, &stars(3)), Err(JpegXmpError::Damaged), "{case}");
+    }
+}
+
+#[test]
+fn patch_jpeg_extended_xmp_is_refused() {
+    let extension = segment(0xE1, b"http://ns.adobe.com/xmp/extension/\0part");
+    assert_eq!(
+        apply(&jpeg(&[extension], b""), &stars(3)),
+        Err(JpegXmpError::ExtendedXmp)
+    );
+
+    let announced = document("xmlns:xmpNote=\"http://ns.adobe.com/xmp/note/\" xmpNote:HasExtendedXMP=\"AB\"");
+    let input = jpeg(&[xmp(announced.as_bytes())], b"");
+    assert_eq!(apply(&input, &stars(3)), Err(JpegXmpError::ExtendedXmp));
+}
+
+#[test]
+fn patch_jpeg_several_xmp_segments_are_refused() {
+    let one = xmp(document("xmp:Rating=\"2\"").as_bytes());
+    let input = jpeg(&[one.clone(), one], b"");
+    assert_eq!(apply(&input, &stars(3)), Err(JpegXmpError::SeveralXmp));
+}
+
+#[test]
+fn patch_jpeg_jumbf_in_app11_is_signed() {
+    let jumbf = segment(0xEB, b"JP\0\x01\0\0\0\x01jumb");
+    let packet = xmp(document("xmp:Rating=\"2\"").as_bytes());
+    for segments in [[jumbf.clone(), packet.clone()], [packet.clone(), jumbf]] {
+        let input = jpeg(&segments, b"");
+        assert_eq!(apply(&input, &stars(3)), Err(JpegXmpError::Signed));
+        // Also for a change that would do nothing.
+        assert_eq!(apply(&input, &stars(2)), Err(JpegXmpError::Signed));
+        assert_eq!(apply(&input, &stars(0)), Err(JpegXmpError::Signed));
+    }
+
+    let other = jpeg(&[segment(0xEB, b"other"), packet], b"");
+    assert!(apply(&other, &stars(3)).unwrap().is_some());
+}
+
+#[test]
+fn patch_jpeg_segment_size_limit() {
+    let build = |packet: &str| jpeg(&[xmp(packet.as_bytes())], b"");
+
+    let largest = build(&packet_of(MAX_JPEG_XMP_BYTES));
+    assert_eq!(written(&largest, &picked()).len(), largest.len());
+
+    let too_large = build(&packet_of(MAX_JPEG_XMP_BYTES + 1));
+    assert_eq!(apply(&too_large, &stars(3)), Err(JpegXmpError::SegmentTooLarge));
+
+    // No trailer, so no padding to use.
+    let mut full = document("xmp:Rating=\"2\"");
+    full.push_str(&" ".repeat(MAX_JPEG_XMP_BYTES - full.len()));
+    assert_eq!(apply(&build(&full), &picked()), Err(JpegXmpError::SegmentTooLarge));
+
+    let long = XmpChange::Label(Some(Label::Custom("a".repeat(MAX_JPEG_XMP_BYTES))));
+    assert_eq!(apply(&jpeg(&[], b""), &long), Err(JpegXmpError::SegmentTooLarge));
+}
+
+#[test]
+fn patch_jpeg_refused_packet_is_reported() {
+    let contradicting = wrap(&format!(
+        "<rdf:Description {XMP} xmp:Rating=\"1\"/><rdf:Description {XMP} xmp:Rating=\"2\"/>"
+    ));
+    let cases: [(&[u8], XmpError); 3] = [
+        (b"<!DOCTYPE x><x/>", XmpError::Dtd),
+        (&[0xFF, 0xFE, 0], XmpError::NotUtf8),
+        (contradicting.as_bytes(), XmpError::Contradictory("xmp:Rating")),
+    ];
+    for (packet, error) in cases {
+        let input = jpeg(&[xmp(packet)], b"");
+        assert_eq!(apply(&input, &stars(3)), Err(JpegXmpError::Xmp(error)));
+    }
+
+    let padded = XmpChange::Label(Some(Label::Custom(" x ".to_owned())));
+    assert_eq!(
+        apply(&jpeg(&[], b""), &padded),
+        Err(JpegXmpError::Xmp(XmpError::InvalidText))
+    );
+}

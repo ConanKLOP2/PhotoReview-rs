@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use crate::abstractions::{Clock, FileReplacer, FileSystem};
 
-use super::model::{Flag, LabelNames, Rating, XmpChange, XmpError};
+use super::model::{LabelNames, XmpChange, XmpError};
 use super::sidecar::{BackupStore, TEMPLATE, discard, is_sidecar_path, read_bytes, side_path, write_new};
 use super::xmp_patch::patch;
 use super::xmp_read::MAX_XMP_BYTES;
@@ -170,11 +170,7 @@ impl SidecarWriter {
         names: &LabelNames,
         date: &str,
     ) -> Result<Option<WriteOutcome>, SidecarError> {
-        let clears = matches!(
-            change,
-            XmpChange::Rating(Rating::UNRATED) | XmpChange::Flag(Flag::Unflagged) | XmpChange::Label(None)
-        );
-        if clears {
+        if change.clears() {
             return Ok(Some(WriteOutcome::Unchanged));
         }
         let Some(new) = patch(TEMPLATE.as_bytes(), change, names, date)? else {
