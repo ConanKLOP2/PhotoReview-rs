@@ -3,8 +3,8 @@
 //! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, R1). Reading and patching are pure: bytes in,
 //! values or new bytes out. [`SidecarWriter`] (R2) puts them on disk. A change never re-serialises the document, so data written by other
 //! programs (`crs:` settings, history, padding, BOM, line endings) stays byte for byte.
-//! [`patch_jpeg`] (R7) changes the XMP inside a JPEG's bytes and [`SidecarWriter::write_jpeg_replacing`] puts it on
-//! disk; nothing outside this crate calls it yet.
+//! [`patch_jpeg`] (R7) changes the XMP inside a JPEG's bytes and [`SidecarWriter::write_jpeg_stamped`] puts it on
+//! disk; the app calls it only with its JPEG switch on.
 //! Nothing was checked against a real Lightroom Classic.
 
 mod jpeg_writer;
@@ -16,7 +16,7 @@ mod writer;
 mod xmp_patch;
 mod xmp_read;
 
-pub use jpeg_writer::MAX_JPEG_FILE_BYTES;
+pub use jpeg_writer::{MAX_JPEG_FILE_BYTES, Restamp};
 pub use jpeg_xmp::{JpegXmpError, MAX_JPEG_XMP_BYTES, patch_jpeg, verify_jpeg_patch};
 pub use model::{Flag, Label, LabelNames, Rating, XmpChange, XmpError, XmpMetadata};
 pub use sidecar::{BackupStore, is_sidecar_path};

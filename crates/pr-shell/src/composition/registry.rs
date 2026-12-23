@@ -826,17 +826,21 @@ impl SharedServices {
         let file_system = self.file_system();
         let settings_path = self.paths().metadata_settings_file();
         let names_file_system = Arc::clone(&file_system);
+        let switch_file_system = Arc::clone(&file_system);
+        let switch_path = settings_path.clone();
+        let embedded = Arc::new(move || {
+            MetadataSettingsFile::load(&*switch_file_system, &switch_path)
+                .settings
+                .jpeg_xmp
+        });
         let label_names = Arc::new(move || {
             MetadataSettingsFile::load(&*names_file_system, &settings_path)
                 .settings
                 .label_names
         });
-        Ok(Arc::new(PhotoMetadataSource::new(
-            file_system,
-            label_names,
-            cached,
-            readers,
-        )))
+        Ok(Arc::new(
+            PhotoMetadataSource::new(file_system, label_names, cached, readers).with_embedded_xmp(embedded),
+        ))
     }
 
     /// The scheduler factory (see [`PreloadSchedulerFactory`]). Each call builds `PreloadScheduler::with_thresholds(..)` from the preview service, metrics, memory probe and `s = settings_store().current()` read at THAT call

@@ -115,6 +115,13 @@ impl LibraryState {
         }
     }
 
+    /// Where the sidecar values are read from changed (R7b).
+    pub(super) fn forget_sidecars(&mut self) {
+        if let Some(index) = self.index.as_mut() {
+            index.forget_sidecars();
+        }
+    }
+
     /// Files were renamed: what this window noted follows them.
     pub(super) fn retarget(&mut self, renames: &PathKeyMap) {
         if let Some(index) = self.index.as_mut() {
@@ -292,6 +299,14 @@ impl MainViewModel {
             entries.iter().map(pr_core::catalog::types::CatalogEntry::path),
             request.needs(),
         );
+    }
+
+    /// Rust-only (R7b): where the sidecar values are read from changed: read what a view needs again.
+    pub(super) fn reread_sidecar_values(&mut self) {
+        self.library.forget_sidecars();
+        if self.library.view.as_ref().is_some_and(|request| request.needs().xmp) {
+            self.request_view_values();
+        }
     }
 
     /// The index reported one photo.

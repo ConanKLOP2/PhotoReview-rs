@@ -75,6 +75,14 @@ pub trait OverlayCommands {
 
     /// Rust-only (R5b): switch rating on or off.
     fn toggle_rating(&mut self) {}
+
+    /// Rust-only (R7b): whether ratings are also written into JPEG files; `None` shows no entry.
+    fn jpeg_switch(&mut self) -> Option<bool> {
+        None
+    }
+
+    /// Rust-only (R7b): switch writing into JPEG files on or off.
+    fn toggle_jpeg_xmp(&mut self) {}
 }
 
 /// C# `ToolsMenu.Build(bool hasImages)`: the menu model (`ContextMenuModelBuilder.BuildToolsMenu`). The six
@@ -105,6 +113,24 @@ pub fn rating_entries(enabled: bool, language_code: &str) -> [MenuItemModel; 2] 
     ]
 }
 
+/// Rust-only (R7b): the on/off entry for writing into JPEG files, not one of the C# items.
+pub const TOGGLE_JPEG_XMP: &str = "Tools.RatingJpeg";
+
+/// Rust-only (R7b): the entry that follows [`rating_entries`]; it can be used only while rating is on.
+pub fn jpeg_entry(rating_on: bool, checked: bool, language_code: &str) -> MenuItemModel {
+    let text = text_for(language_code, FeatureText::JpegSwitch);
+    MenuItemModel {
+        id: TOGGLE_JPEG_XMP.to_owned(),
+        kind: MenuItemKind::Toggle,
+        text: text.clone(),
+        shortcut_text: None,
+        is_enabled: rating_on,
+        is_checked: checked,
+        children: Vec::new(),
+        automation_name: Some(text),
+    }
+}
+
 /// C# `ToolsMenu.Execute(string? id, IOverlayCommands commands, bool hasImages)`. Runs the command of item `id`:
 /// - `RECOVERY` -> `commands.show_recovery()`; `DIAGNOSTICS` -> `show_diagnostics()`; `BENCHMARK` -> `show_benchmark()`;
 /// - `CLEAR_CACHE` -> `clear_cache()`;
@@ -130,6 +156,7 @@ pub fn execute(id: Option<&str>, commands: &mut dyn OverlayCommands, has_images:
             }
         }
         Some(TOGGLE_RATING) => commands.toggle_rating(),
+        Some(TOGGLE_JPEG_XMP) => commands.toggle_jpeg_xmp(),
         _ => return false,
     }
     true

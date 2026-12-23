@@ -51,6 +51,8 @@ pub enum JpegXmpError {
     FileTooLarge,
     /// The new bytes, in memory or read back from disk, are not the expected ones.
     Unverified,
+    /// The change would move image data that an edit of the photo is recognised by.
+    WouldChangePicture,
     /// The packet itself is refused.
     Xmp(XmpError),
 }
@@ -67,6 +69,7 @@ impl std::fmt::Display for JpegXmpError {
             JpegXmpError::MultiPicture => f.write_str("JPEG holds several pictures and its index cannot be kept right"),
             JpegXmpError::FileTooLarge => f.write_str("JPEG is too large to rewrite"),
             JpegXmpError::Unverified => f.write_str("the new JPEG did not pass verification"),
+            JpegXmpError::WouldChangePicture => f.write_str("JPEG keeps its XMP inside the image data"),
             JpegXmpError::Xmp(error) => std::fmt::Display::fmt(error, f),
         }
     }

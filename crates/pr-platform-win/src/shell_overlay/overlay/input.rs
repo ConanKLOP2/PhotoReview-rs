@@ -249,6 +249,14 @@ impl ShellOverlay {
             .and_then(|mut commands| commands.rating_switch());
         if let Some((enabled, language)) = switch {
             items.extend(tools_menu::rating_entries(enabled, &language));
+            let jpeg = self
+                .commands
+                .try_borrow_mut()
+                .ok()
+                .and_then(|mut commands| commands.jpeg_switch());
+            if let Some(checked) = jpeg {
+                items.push(tools_menu::jpeg_entry(enabled, checked, &language));
+            }
         }
         let chosen = match menus.show(&items, anchor) {
             Ok(chosen) => chosen,

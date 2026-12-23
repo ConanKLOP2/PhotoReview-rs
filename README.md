@@ -22,9 +22,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## Lightroom-style features (Rust only)
 
-A shortcut or action you bound to one of these keys keeps its own meaning. The app never changes a photo file: ratings go to the `.xmp` next to a RAW, everything else to the app's own data.
+A shortcut or action you bound to one of these keys keeps its own meaning. By default the app does not change a photo file: ratings go to the `.xmp` next to a RAW, everything else to the app's own data. The one exception is a switch you turn on yourself (below).
 
 - **Rating, flags, labels** (off by default, switch at the end of the Tools menu): `0`-`5` stars, `6`-`9` red, yellow, green, blue, `P` pick, `X` reject, `U` no flag; with Shift, then the next photo. Ctrl+Z takes the last change back. A lone JPEG, DNG and other formats without a sidecar cannot be rated. While rating is on, the keys `1` to `4` set stars instead of their default zoom commands.
+- **Ratings inside JPEG files** (off by default, the switch under the rating one in the Tools menu): rating, flag and label are then written into the JPEG file itself, which changes its size and modified date, and for a RAW+JPEG pair shown as one photo into both the `.xmp` and the JPEG. A lone JPEG can then be rated. If one of the two fails, the status line says which one was saved.
 - **Sidecars**: `.xmp` and `.acr` files follow move, copy, delete, rename and undo.
 - **Filter and sort**, **Collections**: in the right-click menu; `B` adds the photo to the Quick Collection or takes it out.
 - **Compare** zooms and pans both photos together.

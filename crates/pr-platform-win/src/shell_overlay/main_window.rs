@@ -85,6 +85,12 @@ pub trait OverlayViewModel {
     }
     /// Rust-only (R5b): `MainViewModel::toggle_rating`.
     fn toggle_rating(&self) {}
+    /// Rust-only (R7b): `MainViewModel::jpeg_switch_state`.
+    fn jpeg_switch(&self) -> Option<bool> {
+        None
+    }
+    /// Rust-only (R7b): `MainViewModel::toggle_jpeg_xmp`.
+    fn toggle_jpeg_xmp(&self) {}
 }
 
 /// A thread-safe "something is pending for the overlay" signal. `wake` may be called from any thread and must be cheap and
@@ -170,6 +176,14 @@ impl OverlayCommands for ViewModelOverlayCommands {
 
     fn toggle_rating(&mut self) {
         self.view_model.toggle_rating();
+    }
+
+    fn jpeg_switch(&mut self) -> Option<bool> {
+        self.view_model.jpeg_switch()
+    }
+
+    fn toggle_jpeg_xmp(&mut self) {
+        self.view_model.toggle_jpeg_xmp();
     }
 }
 

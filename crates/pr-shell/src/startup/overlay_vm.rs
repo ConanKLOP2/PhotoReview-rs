@@ -251,6 +251,17 @@ impl OverlayViewModel for MainWindowOverlayViewModel {
         }
     }
 
+    fn jpeg_switch(&self) -> Option<bool> {
+        self.view_model.try_borrow().ok()?.jpeg_switch_state()
+    }
+
+    fn toggle_jpeg_xmp(&self) {
+        if let Some(window) = self.window() {
+            window.update_view_model(pr_app::viewmodels::main::MainViewModel::toggle_jpeg_xmp);
+            self.apply_deferred();
+        }
+    }
+
     /// `window.update_view_model(|vm| vm.remove_duplicates(numbered))`.
     fn remove_duplicates(&self, numbered: bool) {
         if let Some(window) = self.window() {

@@ -13,6 +13,13 @@ pub enum ValueText {
     Label,
 }
 
+/// Where a change goes: the XMP sidecar or the XMP inside the JPEG.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Sidecar,
+    Jpeg,
+}
+
 /// Which sentence. A `&str` named `detail` is the message of the system or of the XMP parser, in its own language.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FeatureText<'a> {
@@ -39,6 +46,39 @@ pub enum FeatureText<'a> {
     OldValueUnknown,
     /// Reason: a JPEG without a same-name RAW.
     LoneJpeg,
+    /// Reason: writing into JPEG files is switched off.
+    JpegSwitchedOff,
+    /// Reason: the JPEG was not changed.
+    JpegKept {
+        detail: &'a str,
+    },
+    /// Reason: the JPEG is marked read-only.
+    JpegReadOnly,
+    /// Reason: another program kept changing the JPEG.
+    JpegBusy,
+    /// Reason: no backup of the JPEG's metadata, so nothing was changed.
+    JpegNoBackup {
+        detail: &'a str,
+    },
+    /// Reason: a failed swap left a whole copy of the photo in `kept`.
+    JpegStranded {
+        kept: &'a str,
+        detail: &'a str,
+    },
+    /// Of two places only `saved` was written; `reason` is one of the sentences above.
+    PartlySaved {
+        value: ValueText,
+        file: &'a str,
+        saved: Place,
+        reason: &'a str,
+    },
+    /// Of two places only `saved` was undone.
+    PartlyUndone {
+        value: ValueText,
+        file: &'a str,
+        saved: Place,
+        reason: &'a str,
+    },
     /// Reason: DNG, TIFF, PNG, HEIC and every other format.
     ReadOnlyFormat,
     /// Reason: the settings file of the feature cannot be trusted.
@@ -86,6 +126,12 @@ pub enum FeatureText<'a> {
     RatingSwitch,
     /// The on/off switch could not be kept.
     SwitchNotSaved {
+        detail: &'a str,
+    },
+    /// The menu entry that also writes into JPEG files.
+    JpegSwitch,
+    /// That switch could not be kept.
+    JpegSwitchNotSaved {
         detail: &'a str,
     },
     /// The submenu of the rating commands.
@@ -437,6 +483,20 @@ fn vietnamese_param(param: EditParam) -> &'static str {
     }
 }
 
+fn english_place(place: Place) -> &'static str {
+    match place {
+        Place::Sidecar => "the .xmp file",
+        Place::Jpeg => "the JPEG",
+    }
+}
+
+fn vietnamese_place(place: Place) -> &'static str {
+    match place {
+        Place::Sidecar => "tệp .xmp",
+        Place::Jpeg => "tệp ảnh JPEG",
+    }
+}
+
 fn english_value(value: ValueText) -> &'static str {
     match value {
         ValueText::Rating => "Rating",
@@ -453,6 +513,14 @@ fn vietnamese_value(value: ValueText) -> &'static str {
     }
 }
 
+fn capitalized(text: &str) -> String {
+    let mut letters = text.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => String::new(),
+    }
+}
+
 /// The English sentence.
 pub fn english(text: FeatureText<'_>) -> String {
     match text {
@@ -465,9 +533,39 @@ pub fn english(text: FeatureText<'_>) -> String {
         }
         FeatureText::ChangedSince => "the value has been changed since, so it was left as it is.".to_owned(),
         FeatureText::OldValueUnknown => "the earlier value is not one this app can write.".to_owned(),
-        FeatureText::LoneJpeg => {
-            "a JPEG without a RAW file of the same name cannot be rated yet. The photo was not changed.".to_owned()
+        FeatureText::LoneJpeg => "a JPEG without a RAW file of the same name is rated only when \"Write ratings into \
+             JPEG files\" is on in the Tools menu. The photo was not changed."
+            .to_owned(),
+        FeatureText::JpegSwitchedOff => {
+            "writing into JPEG files is switched off, so the photo file was not changed.".to_owned()
         }
+        FeatureText::JpegKept { detail } => format!("the JPEG was left as it is ({detail})."),
+        FeatureText::JpegReadOnly => "the JPEG file is read-only.".to_owned(),
+        FeatureText::JpegBusy => "another program is changing the JPEG file.".to_owned(),
+        FeatureText::JpegNoBackup { detail } => format!("no backup of the JPEG's metadata could be made ({detail})."),
+        FeatureText::JpegStranded { kept, detail } => {
+            format!("the JPEG could not be replaced safely ({detail}). A full copy of the photo is kept in {kept}.")
+        }
+        FeatureText::PartlySaved {
+            value,
+            file,
+            saved,
+            reason,
+        } => format!(
+            "{} of {file} was saved only in {}: {reason}",
+            english_value(value),
+            english_place(saved)
+        ),
+        FeatureText::PartlyUndone {
+            value,
+            file,
+            saved,
+            reason,
+        } => format!(
+            "{} of {file} was undone only in {}: {reason}",
+            english_value(value),
+            english_place(saved)
+        ),
         FeatureText::ReadOnlyFormat => "this file format is read-only.".to_owned(),
         FeatureText::SettingsNotUnderstood => {
             "the rating settings file cannot be read, is damaged or is from a newer version.".to_owned()
@@ -491,6 +589,8 @@ pub fn english(text: FeatureText<'_>) -> String {
         FeatureText::NotSavedTitle => "Not saved".to_owned(),
         FeatureText::PreviewOnly { files } => format!("Preview only: {files}"),
         FeatureText::RatingSwitch => "Rating, flags and labels".to_owned(),
+        FeatureText::JpegSwitch => "Write ratings into JPEG files (changes the photo file)".to_owned(),
+        FeatureText::JpegSwitchNotSaved { detail } => format!("The JPEG rating switch was not saved ({detail})."),
         FeatureText::SwitchNotSaved { detail } => format!("The rating switch was not saved ({detail})."),
         FeatureText::RatingMenu => "Rating".to_owned(),
         FeatureText::NoRating => "No rating".to_owned(),
@@ -594,9 +694,37 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         }
         FeatureText::ChangedSince => "giá trị đã bị thay đổi sau đó nên được giữ nguyên.".to_owned(),
         FeatureText::OldValueUnknown => "giá trị trước đó không phải loại ứng dụng ghi được.".to_owned(),
-        FeatureText::LoneJpeg => {
-            "ảnh JPEG không có tệp RAW cùng tên thì chưa xếp hạng được. Ảnh không bị thay đổi.".to_owned()
-        }
+        FeatureText::LoneJpeg => "ảnh JPEG không có tệp RAW cùng tên chỉ xếp hạng được khi bật \"Ghi xếp hạng vào \
+             tệp JPEG\" trong menu Công cụ. Ảnh không bị thay đổi."
+            .to_owned(),
+        FeatureText::JpegSwitchedOff => "đang tắt ghi vào tệp JPEG nên tệp ảnh không bị thay đổi.".to_owned(),
+        FeatureText::JpegKept { detail } => format!("tệp ảnh JPEG được giữ nguyên ({detail})."),
+        FeatureText::JpegReadOnly => "tệp ảnh JPEG đang ở chế độ chỉ đọc.".to_owned(),
+        FeatureText::JpegBusy => "một chương trình khác đang thay đổi tệp ảnh JPEG.".to_owned(),
+        FeatureText::JpegNoBackup { detail } => format!("không sao lưu được siêu dữ liệu của tệp ảnh ({detail})."),
+        FeatureText::JpegStranded { kept, detail } => format!(
+            "không thay được tệp ảnh một cách an toàn ({detail}). Một bản đầy đủ của ảnh đang nằm trong {kept}."
+        ),
+        FeatureText::PartlySaved {
+            value,
+            file,
+            saved,
+            reason,
+        } => format!(
+            "{} của {file} chỉ được lưu vào {}: {reason}",
+            capitalized(vietnamese_value(value)),
+            vietnamese_place(saved)
+        ),
+        FeatureText::PartlyUndone {
+            value,
+            file,
+            saved,
+            reason,
+        } => format!(
+            "{} của {file} chỉ được hoàn tác trong {}: {reason}",
+            capitalized(vietnamese_value(value)),
+            vietnamese_place(saved)
+        ),
         FeatureText::ReadOnlyFormat => "định dạng tệp này chỉ đọc được.".to_owned(),
         FeatureText::SettingsNotUnderstood => {
             "không đọc được tệp cài đặt xếp hạng, tệp bị hỏng hoặc thuộc phiên bản mới hơn.".to_owned()
@@ -620,6 +748,8 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::NotSavedTitle => "Chưa lưu được".to_owned(),
         FeatureText::PreviewOnly { files } => format!("Chỉ có bản xem trước: {files}"),
         FeatureText::RatingSwitch => "Xếp hạng, cờ và nhãn màu".to_owned(),
+        FeatureText::JpegSwitch => "Ghi xếp hạng vào tệp JPEG (thay đổi chính tệp ảnh)".to_owned(),
+        FeatureText::JpegSwitchNotSaved { detail } => format!("Chưa lưu được công tắc ghi vào tệp JPEG ({detail})."),
         FeatureText::SwitchNotSaved { detail } => format!("Chưa lưu được công tắc xếp hạng ({detail})."),
         FeatureText::RatingMenu => "Xếp hạng".to_owned(),
         FeatureText::NoRating => "Bỏ số sao".to_owned(),
@@ -812,6 +942,26 @@ mod tests {
             FeatureText::PreviewOnly { files: "F.cr3" },
             FeatureText::RatingSwitch,
             FeatureText::SwitchNotSaved { detail: "D" },
+            FeatureText::JpegSwitch,
+            FeatureText::JpegSwitchNotSaved { detail: "D" },
+            FeatureText::JpegSwitchedOff,
+            FeatureText::JpegKept { detail: "D" },
+            FeatureText::JpegReadOnly,
+            FeatureText::JpegBusy,
+            FeatureText::JpegNoBackup { detail: "D" },
+            FeatureText::JpegStranded { kept: "K", detail: "D" },
+            FeatureText::PartlySaved {
+                value: ValueText::Rating,
+                file: "F.cr3",
+                saved: Place::Sidecar,
+                reason: "R.",
+            },
+            FeatureText::PartlyUndone {
+                value: ValueText::Flag,
+                file: "F.cr3",
+                saved: Place::Jpeg,
+                reason: "R.",
+            },
             FeatureText::RatingMenu,
             FeatureText::NoRating,
             FeatureText::Stars(1),
@@ -947,11 +1097,17 @@ mod tests {
             for sentence in [en, vi] {
                 match text {
                     FeatureText::Undone { file, .. } => assert!(sentence.contains(file), "{sentence}"),
-                    FeatureText::NotSaved { file, reason, .. } | FeatureText::NotUndone { file, reason, .. } => {
+                    FeatureText::NotSaved { file, reason, .. }
+                    | FeatureText::NotUndone { file, reason, .. }
+                    | FeatureText::PartlySaved { file, reason, .. }
+                    | FeatureText::PartlyUndone { file, reason, .. } => {
                         assert!(sentence.contains(file) && sentence.ends_with(reason), "{sentence}");
                     }
                     FeatureText::BadSidecar { detail }
                     | FeatureText::SwitchNotSaved { detail }
+                    | FeatureText::JpegSwitchNotSaved { detail }
+                    | FeatureText::JpegKept { detail }
+                    | FeatureText::JpegNoBackup { detail }
                     | FeatureText::NoBackup { detail }
                     | FeatureText::Failed { detail }
                     | FeatureText::CollectionsNotSaved { detail }
@@ -969,7 +1125,7 @@ mod tests {
                     FeatureText::CollectionAdded { name, file } | FeatureText::CollectionRemoved { name, file } => {
                         assert!(sentence.contains(name) && sentence.contains(file), "{sentence}");
                     }
-                    FeatureText::Stranded { kept, detail } => {
+                    FeatureText::Stranded { kept, detail } | FeatureText::JpegStranded { kept, detail } => {
                         assert!(sentence.contains(kept) && sentence.contains(detail), "{sentence}");
                     }
                     FeatureText::PreviewOnly { files } => assert!(sentence.ends_with(files), "{sentence}"),

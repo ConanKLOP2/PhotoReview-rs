@@ -136,7 +136,7 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - The settings file is read again before every sidecar write. Nothing is written when it cannot be understood (its label names and backup cap are unknown), or when it says rating is off because another window switched it off; that window then turns rating off too. Changes accepted before a switch off in the same window are still written.
 - A choice in the right-click menu applies to the photo the menu was opened on; if another photo is on screen by then, nothing is changed.
 - With rating on, the right-click menu gets a "Rating" submenu after the C# items (stars, flag, colour label, and their removal), and a badge at the top right shows the stars, flag and label of the photo on screen (the selected cell in Compare). It fades with the other overlay panels.
-- The badge shows what the sidecar already says (for example from Lightroom): the sidecar of the photo on screen only is read by the write worker, once per photo and folder load. A value still waiting to be written stays on top of what was read. A photo without a sidecar, a lone JPEG, a read-only format and a sidecar the parser refuses show no badge; XMP inside JPEG or DNG files is not read.
+- The badge shows what the sidecar already says (for example from Lightroom): the sidecar of the photo on screen only is read by the write worker, once per photo and folder load. A value still waiting to be written stays on top of what was read. A photo without a sidecar, a lone JPEG, a read-only format and a sidecar the parser refuses show no badge; XMP inside DNG files is not read; XMP inside a JPEG only with the JPEG switch on (R7b).
 
 ### Undo of rating changes (plan PR R6)
 
@@ -355,6 +355,17 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 
 - A right-click entry or a status sentence names a key only where the shortcut router, asked with the state of the window (`MainViewModel::route_state`), still gives that key the named command: the zoom entries on `2` and `4` with rating on, the rating keys and `B` in edit mode, `Ctrl+E` in the survey or with `E` bound to fit, zoom, undo or open folder, and `S` in the "needs two photos" sentence. The entry stays usable. With rating off the C# menu is unchanged.
 - The rating badge moves below the zoom indicator or the capture-pair badge only when their boxes overlap. Alternative rejected: a fixed second row, which would move it in wide windows too.
+
+### JPEG XMP switch in the app (plan PR R7, second half)
+
+- Setting `jpegXmp`, off by default, a Tools menu entry under the rating one, usable only while rating is on. Off: no photo file is written or read for XMP, and a lone JPEG is refused with a sentence that names the switch. The writer changes a photo only when the settings file, or a switch being saved in this window, says so.
+- On: a change on a JPEG goes into the JPEG, and into its RAW's `.xmp` when it has one; a RAW shown as one photo with its JPEG writes both. The sidecar is written first and the JPEG is tried even when the sidecar failed. Each place succeeds or fails alone; the status line names the one that was saved. The shown value follows the sidecar when there is one. Ctrl+Z restores each place to its own old value; a place whose undo cannot be done is named with the reason, and only a place that may succeed later is offered once more. Pressing the same key again after half a failure makes one undo of both.
+- Reading: the sidecar wins; a JPEG without one shows its own XMP, in the badge and in the filter index.
+- After a write the file has another size and write time but the same pixels: the cached previews, the zoom target and the catalog entry move to the new stat, so nothing is decoded again; a decode that meets the change is asked again. Disk cache files are named by the stat and are not renamed: the next session decodes such a photo once, and the old file goes with the cache limit.
+- Undo of a Move or Rename made before the write accepts the new stat, only for a file that held exactly the recorded stat when this app rewrote it (memory only). Anything else is refused as before. A pending Recovery entry of such a photo reports a changed source.
+- A JPEG whose XMP lies inside its image data is refused: the edit store recognises a photo by that data.
+- Byte-identical copies stop being identical once one of them is rated.
+- Not checked on Lightroom Classic; the owner check below is still open (P-502).
 
 ## Owner check (by hand, not in CI)
 

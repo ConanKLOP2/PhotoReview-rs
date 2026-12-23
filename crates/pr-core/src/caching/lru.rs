@@ -183,6 +183,30 @@ impl<K: Eq + Hash + Clone, V: Clone> BoundedLruCache<K, V> {
         doomed.len()
     }
 
+    /// Rust-only: moves every entry `map` gives a new key to that key; it keeps its place in the eviction order and its
+    /// size. An entry that is already under the new key is dropped. Returns how many were moved. `map` runs under the
+    /// lock and must not call back into this cache.
+    pub fn rekey(&self, map: impl Fn(&K) -> Option<K>) -> usize {
+        let mut guard = self.lock();
+        let state = &mut *guard;
+        let moves: Vec<(K, K)> = state
+            .items
+            .keys()
+            .filter_map(|old| map(old).filter(|new| new != old).map(|new| (old.clone(), new)))
+            .collect();
+        let mut moved = 0;
+        for (old, new) in moves {
+            let Some(slot) = state.items.remove(&old) else {
+                continue;
+            };
+            remove_entry(state, &new);
+            state.order.insert(slot.stamp, new.clone());
+            state.items.insert(new, slot);
+            moved += 1;
+        }
+        moved
+    }
+
     /// `Clear`: drops every entry and resets the size to 0.
     pub fn clear(&self) {
         let mut guard = self.lock();

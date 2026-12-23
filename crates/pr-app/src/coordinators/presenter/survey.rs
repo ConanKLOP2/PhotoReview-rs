@@ -10,6 +10,7 @@ use std::sync::Arc;
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::eq_ignore_case;
+use pr_core::text::ignore_case_key;
 use pr_imaging::decode_types::DecodedImage;
 use pr_imaging::service::PreviewError;
 
@@ -22,6 +23,9 @@ use super::compare_pair::load_compare_preview_blocking;
 use super::present_a::catalog_count;
 use super::present_b::PresentFailure;
 use super::state::{ImagePresenter, PresenterChanges, PresenterEnv, PresenterEvent};
+
+/// Rust-only (R7b): see [`ImagePresenter::on_survey_preview`].
+const MAX_REWRITE_RELOADS: u8 = 3;
 
 /// Thread name of the job that loads one survey preview.
 const SURVEY_PREVIEW_THREAD: &str = "PhotoReviewRs.SurveyPreview";
@@ -191,6 +195,15 @@ impl ImagePresenter {
             return;
         }
         load.in_flight = None;
+        // Rust-only (R7b): the photo was rewritten while it was decoded: the cell is asked for again, a few times.
+        if matches!(result, Err(PreviewError::SourceChanged { .. })) && self.is_rewriting(&path) {
+            let reloads = self.survey_reloads.entry(ignore_case_key(&path)).or_default();
+            if *reloads < MAX_REWRITE_RELOADS {
+                *reloads += 1;
+                self.load_next_survey_cell();
+                return;
+            }
+        }
         match result {
             Ok(image) => {
                 if self.survey.set_image(&path, image) {

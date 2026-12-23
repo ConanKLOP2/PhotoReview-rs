@@ -6,10 +6,11 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use pr_core::abstractions::FileStat;
 use pr_core::catalog::generation::GenerationClock;
 use pr_core::catalog::types::is_raw_path;
 use pr_core::sync::CancelToken;
-use pr_imaging::cache_key::ImageCacheKey;
+use pr_imaging::cache_key::{ImageCacheKey, normalize_key_path};
 use pr_imaging::decode_types::PlatformImage;
 use pr_imaging::service::{PreviewImage, PreviewImageService, PreviewResult};
 
@@ -355,6 +356,37 @@ impl ZoomDetailLoader {
         if self.failed_token == previous.token {
             self.failed_token = new_token;
         }
+        self.update(&mut effects);
+        effects
+    }
+
+    /// Rust-only (R7b): the file behind the current target got a new stat but kept its pixels. A target of `path` and
+    /// the stat `before` is re-keyed to `after` with a new `id` (a decode still running reads for the old stat), keeps a
+    /// held original and restarts the decode when zoomed without one.
+    pub fn restat(&mut self, path: &str, before: FileStat, after: FileStat) -> ZoomDetailEffects {
+        let mut effects = ZoomDetailEffects::new();
+        let Some(previous) = self.target.clone() else {
+            return effects;
+        };
+        let identity = |stat: FileStat| {
+            (
+                i64::try_from(stat.length).unwrap_or(i64::MAX),
+                stat.last_write_utc.ticks(),
+            )
+        };
+        let same_path = normalize_key_path(path).is_ok_and(|normalized| previous.key.path() == normalized);
+        if !same_path || (previous.key.length(), previous.key.last_write_utc_ticks()) != identity(before) {
+            return effects;
+        }
+        let (length, ticks) = identity(after);
+        let key = previous.key.with_source_stat(length, ticks);
+        self.cancel_pending();
+        self.stop_raw_decode_indicator(&mut effects);
+        let id = self.next_id();
+        if self.failed_token == previous.token {
+            self.failed_token = -1;
+        }
+        self.target = Some(Target { id, key, ..previous });
         self.update(&mut effects);
         effects
     }

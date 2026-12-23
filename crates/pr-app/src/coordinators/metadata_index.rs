@@ -26,7 +26,10 @@ use pr_core::abstractions::{FileSystem, SourceReadPriority};
 use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_raw_path};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::meta::{ExifMeta, FlagValue, Loaded, PhotoMeta, Stars, XmpMeta};
-use pr_core::metadata::{Flag, Label, LabelNames, XmpChange, XmpMetadata, metadata_key, read_photo_xmp};
+use pr_core::metadata::{
+    Flag, Label, LabelNames, XmpChange, XmpMetadata, metadata_key, read, read_jpeg_xmp, read_photo_sidecar,
+    read_photo_xmp,
+};
 use pr_core::sync::CancelToken;
 use pr_core::text::ignore_case_key;
 use pr_imaging::exif_summary::ExifSummary;
@@ -47,6 +50,15 @@ pub trait MetadataSource: Send + Sync {
     fn label_names(&self) -> LabelNames;
     /// Nothing set when the photo has no sidecar or it cannot be read.
     fn xmp(&self, photo: &str, names: &LabelNames) -> XmpMeta;
+    /// Rust-only (R7b): whether a JPEG without a sidecar shows the XMP inside itself. Asked once per run of the worker.
+    fn embedded_on(&self) -> bool {
+        false
+    }
+    /// [`xmp`](Self::xmp) of a JPEG while [`embedded_on`](Self::embedded_on): its value is its own, not the one of its
+    /// base name.
+    fn xmp_embedded(&self, photo: &str, names: &LabelNames) -> XmpMeta {
+        self.xmp(photo, names)
+    }
 }
 
 /// Lets the preload go first.
@@ -116,7 +128,12 @@ pub struct PhotoMetadataSource {
     label_names: LabelNamesFn,
     cached: CachedExif,
     readers: ExifReaders,
+    /// Rust-only (R7b): the JPEG switch.
+    embedded: Option<EmbeddedXmpFn>,
 }
+
+/// Whether ratings are written into JPEG files, see [`PhotoMetadataSource::with_embedded_xmp`].
+pub type EmbeddedXmpFn = Arc<dyn Fn() -> bool + Send + Sync>;
 
 impl fmt::Debug for PhotoMetadataSource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -136,7 +153,15 @@ impl PhotoMetadataSource {
             label_names,
             cached,
             readers,
+            embedded: None,
         }
+    }
+
+    /// Reads the XMP inside a JPEG without a sidecar while `on` says so (R7b).
+    #[must_use]
+    pub fn with_embedded_xmp(mut self, on: EmbeddedXmpFn) -> Self {
+        self.embedded = Some(on);
+        self
     }
 }
 
@@ -165,6 +190,21 @@ impl MetadataSource for PhotoMetadataSource {
     fn xmp(&self, photo: &str, names: &LabelNames) -> XmpMeta {
         // A folder or sidecar that cannot be read shows as unrated: the file is left as it is.
         let values = read_photo_xmp(self.file_system.as_ref(), photo, names).unwrap_or_default();
+        xmp_meta(&values, names)
+    }
+
+    fn embedded_on(&self) -> bool {
+        self.embedded.as_ref().is_some_and(|on| on())
+    }
+
+    fn xmp_embedded(&self, photo: &str, names: &LabelNames) -> XmpMeta {
+        let file_system = self.file_system.as_ref();
+        // The sidecar wins, as in the badge.
+        let values = match read_photo_sidecar(file_system, photo) {
+            Ok(Some(bytes)) => read(&bytes, names).unwrap_or_default(),
+            Ok(None) => read_jpeg_xmp(file_system, photo, names).unwrap_or_default(),
+            Err(_) => XmpMetadata::default(),
+        };
         xmp_meta(&values, names)
     }
 }
@@ -479,6 +519,25 @@ impl MetadataIndex {
         self.outdate_sidecar(&key);
     }
 
+    /// Rust-only (R7b): where values are read from changed, so forget every sidecar value.
+    pub fn forget_sidecars(&mut self) {
+        let keys: HashSet<String> = self.entries.keys().map(|path| metadata_key(path)).collect();
+        for key in &keys {
+            *self.revisions.entry(key.clone()).or_default() += 1;
+        }
+        let mut waiting = HashSet::new();
+        for job in &mut lock(&self.queue).waiting {
+            if job.needs.xmp {
+                job.revision = revision_of(&self.revisions, &job.photo);
+                waiting.insert(ignore_case_key(&job.photo));
+            }
+        }
+        for (path, entry) in &mut self.entries {
+            entry.meta.xmp = Loaded::Pending;
+            entry.asked.xmp = waiting.contains(path);
+        }
+    }
+
     /// Forget the sidecar values of `key`, also those the worker still holds or reports.
     fn outdate_sidecar(&mut self, key: &str) {
         let revision = self.revisions.entry(key.to_owned()).or_default();
@@ -584,6 +643,7 @@ impl Worker {
         // The sidecars read by this run: a RAW and its JPEG share one.
         let mut sidecars: HashMap<String, (u64, XmpMeta)> = HashMap::new();
         let mut names: Option<LabelNames> = None;
+        let mut embedded: Option<bool> = None;
         loop {
             while !self.cancel.is_canceled() && !self.gate.wait_idle(GATE_SLICE) {}
             let next = {
@@ -610,6 +670,14 @@ impl Worker {
             let had_names = names.is_some();
             let exif = needs.exif.then(|| catch_job(|| self.source.exif(&photo), |_| None));
             let xmp = needs.xmp.then(|| {
+                let own = extension_in(JPEG_EXTENSIONS, get_extension(&photo))
+                    && *embedded.get_or_insert_with(|| catch_job(|| self.source.embedded_on(), |_| false));
+                if own {
+                    let names =
+                        names.get_or_insert_with(|| catch_job(|| self.source.label_names(), |_| LabelNames::default()));
+                    let xmp = catch_job(|| self.source.xmp_embedded(&photo, names), |_| XmpMeta::default());
+                    return (revision, xmp);
+                }
                 let key = metadata_key(&photo);
                 if let Some((read_at, xmp)) = sidecars.get(&key)
                     && *read_at == revision
