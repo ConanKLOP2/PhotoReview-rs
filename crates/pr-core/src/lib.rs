@@ -7,6 +7,7 @@ pub mod caching;
 pub mod catalog;
 pub mod diagnostics;
 pub mod display;
+pub mod edit;
 pub mod file_actions;
 pub mod identity;
 pub mod instance;
