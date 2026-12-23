@@ -18,6 +18,9 @@ use crate::text::ignore_case_key;
 /// How much of a file the prefix closure of [`find`] reads. Files of at most this size are hashed without it.
 pub const PREFIX_BYTES: u64 = 64 * 1024;
 
+/// The prefix closure of [`find`]: the first [`PREFIX_BYTES`] of one file, or bytes that stand for them.
+pub type PrefixFn<'a> = dyn FnMut(&str, &CancelToken) -> Result<Vec<u8>, HashFailure> + 'a;
+
 /// Why the caller's hash (or prefix) function failed for one file.
 #[derive(Debug)]
 pub enum HashFailure {
@@ -56,7 +59,7 @@ pub enum HashFailure {
 pub fn find(
     files: &[String],
     remove_numbered: bool,
-    prefix: &mut dyn FnMut(&str, &CancelToken) -> Result<Vec<u8>, HashFailure>,
+    prefix: &mut PrefixFn<'_>,
     hash: &mut dyn FnMut(&str, &CancelToken) -> Result<String, HashFailure>,
     file_system: &dyn FileSystem,
     cancel: &CancelToken,
@@ -78,7 +81,7 @@ pub struct DuplicateGroup {
 pub fn find_groups(
     files: &[String],
     remove_numbered: bool,
-    prefix: &mut dyn FnMut(&str, &CancelToken) -> Result<Vec<u8>, HashFailure>,
+    prefix: &mut PrefixFn<'_>,
     hash: &mut dyn FnMut(&str, &CancelToken) -> Result<String, HashFailure>,
     file_system: &dyn FileSystem,
     cancel: &CancelToken,
@@ -173,7 +176,7 @@ fn matches_rule(path: &str, remove_numbered: bool) -> bool {
 fn sharing_a_prefix<'a>(
     paths: &[&'a str],
     remove_numbered: bool,
-    prefix: &mut dyn FnMut(&str, &CancelToken) -> Result<Vec<u8>, HashFailure>,
+    prefix: &mut PrefixFn<'_>,
     cancel: &CancelToken,
 ) -> Result<Vec<&'a str>, Canceled> {
     let mut read = Vec::with_capacity(paths.len());
