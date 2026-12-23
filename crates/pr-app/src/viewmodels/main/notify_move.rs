@@ -366,6 +366,8 @@ impl MainViewModel {
     /// and replays what that records. Returns the combined changes.
     pub(super) fn apply_sink_actions(&mut self) -> ChangeSet {
         let mut result = self.replay_recorded();
+        // Rust-only (L5): before `handle_step` releases the turn, so no waiting command runs on the changed view.
+        result.merge(self.settle_dropped_view());
         if self.controller_present_outstanding && self.presenter.is_idle() {
             self.controller_present_outstanding = false;
             let step = {
@@ -376,6 +378,7 @@ impl MainViewModel {
                 self.file_action_controller.on_present_finished(&mut cx, false)
             };
             result.merge(self.replay_recorded());
+            result.merge(self.settle_dropped_view());
             result.merge(self.handle_step(step));
         }
         result
