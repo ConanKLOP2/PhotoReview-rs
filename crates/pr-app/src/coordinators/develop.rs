@@ -6,7 +6,7 @@
 //! what it has, and hands the edited image over in `pump` when it is ready. The unedited image and the caches are never
 //! changed. Without any edit the only work is one job per folder that finds no `edits.json`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -16,6 +16,7 @@ use pr_core::abstractions::FileSystem;
 use pr_core::catalog::generation::GenerationClock;
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::{EditBook, EditStore, Match};
+use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
 use pr_core::sync::CancelToken;
 use pr_core::text::ignore_case_key;
@@ -31,6 +32,11 @@ use crate::misc::app_log::AppLog;
 /// The most edited previews kept (the photo on screen, its neighbours and one more); of full-resolution images only one.
 pub const MAX_PREVIEW_EDITS: usize = 4;
 
+/// The most pixel bytes (unedited and edited) those previews keep alive. In Original loading mode a "preview" is the
+/// full image (45 MP: 360 MB an entry), so the count alone does not bound RAM. The photo on screen and the newest entry
+/// stay even above it.
+const MAX_PREVIEW_EDIT_BYTES: i64 = 512 * 1024 * 1024;
+
 /// Thread name of the lookup and render job.
 const DEVELOP_THREAD: &str = "PhotoReviewRs.Develop";
 
@@ -43,6 +49,8 @@ pub enum EditAnswer {
     Unchanged,
     /// This photo is shown with this tone.
     Tone(ToneRecipe),
+    /// The edits or the photo could not be read now: shown as it is, nothing is remembered.
+    Unreadable,
 }
 
 /// Where the edits come from.
@@ -139,7 +147,7 @@ impl EditSource for StoreEditSource {
     fn lookup(&self, photo: &str) -> EditAnswer {
         let cell = Arc::clone(&self.book.lock().unwrap_or_else(PoisonError::into_inner));
         let Some(book) = self.entries(&cell) else {
-            return EditAnswer::Unchanged;
+            return EditAnswer::Unreadable;
         };
         if book.is_empty() {
             return EditAnswer::NoEditsAtAll;
@@ -156,7 +164,7 @@ impl EditSource for StoreEditSource {
             Ok(lookup) => lookup,
             Err(error) => {
                 AppLog::global().error(&format!("Edit lookup failed path={photo}"), Some(&error));
-                return EditAnswer::Unchanged;
+                return EditAnswer::Unreadable;
             }
         };
         match lookup.found {
@@ -195,7 +203,7 @@ enum Outcome {
     RenderFailed {
         tone: ToneRecipe,
     },
-    /// The preview to edit could not be decoded, or the job panicked: nothing is remembered.
+    /// The edit or the preview could not be read, or the job panicked: nothing is remembered.
     Failed,
 }
 
@@ -516,6 +524,53 @@ impl DevelopLoader {
         }
     }
 
+    /// Files were renamed (same pixels): what is known follows them. Jobs on an old name are replaced, and whatever was
+    /// known under a new name belonged to another file.
+    pub(crate) fn rename(&mut self, renames: &PathKeyMap) {
+        if self.backend.is_none() {
+            return;
+        }
+        // Old key to new key and path, resolved all at once so that a chain or a swap cannot mix two photos.
+        let moved: HashMap<String, (String, &str)> = renames
+            .iter()
+            .map(|(old, new)| (ignore_case_key(old), (ignore_case_key(new), new.as_str())))
+            .collect();
+        let taken: HashSet<&str> = moved.values().map(|(key, _)| key.as_str()).collect();
+        let replaced = |key: &str| taken.contains(key) && !moved.contains_key(key);
+        let interrupted = self.current.as_ref().is_some_and(|current| {
+            moved.contains_key(&current.key) && self.jobs.iter().any(|job| job.key == current.key)
+        });
+        self.cancel_jobs_where(|job| moved.contains_key(&job.key) || taken.contains(job.key.as_str()));
+        self.edits.retain(|entry| !replaced(&entry.key));
+        for entry in &mut self.edits {
+            if let Some((key, _)) = moved.get(&entry.key) {
+                entry.key.clone_from(key);
+            }
+        }
+        self.unchanged = std::mem::take(&mut self.unchanged)
+            .into_iter()
+            .filter(|key| !replaced(key))
+            .map(|key| moved.get(&key).map_or(key, |(new, _)| new.clone()))
+            .collect();
+        let Some(current) = self.current.as_mut() else {
+            return;
+        };
+        let Some((key, path)) = moved.get(&current.key) else {
+            if replaced(&current.key) {
+                self.current = None;
+            }
+            return;
+        };
+        current.key.clone_from(key);
+        (*path).clone_into(&mut current.path);
+        let (base, full) = (current.base.clone(), current.full);
+        // The job that was to replace the image on screen was for the old name: the same work under the new one.
+        if interrupted && !self.unchanged.contains(key) && self.entry(key, &base).is_none() {
+            let tone = self.tone_of_key(key);
+            self.spawn(path, key.clone(), Some(base), full, tone);
+        }
+    }
+
     /// Another folder (or a reload): the edits are read again.
     pub(crate) fn reset(&mut self) {
         self.drop_everything();
@@ -573,12 +628,8 @@ impl DevelopLoader {
             !(entry.full && old.full) && !(old.key == entry.key && same_platform_image(&old.base, &entry.base))
         });
         self.edits.push(entry);
-        let previews = self.edits.iter().filter(|entry| !entry.full).count();
-        if previews > MAX_PREVIEW_EDITS
-            && let Some(oldest) = self.edits.iter().position(|entry| !entry.full)
-        {
-            self.edits.remove(oldest);
-        }
+        let on_screen = self.current.as_ref().map(|current| current.key.as_str());
+        trim_previews(&mut self.edits, on_screen, MAX_PREVIEW_EDIT_BYTES);
     }
 
     fn spawn(&mut self, path: &str, key: String, base: Option<PlatformImage>, full: bool, tone: Option<ToneRecipe>) {
@@ -620,6 +671,37 @@ impl DevelopLoader {
     }
 }
 
+/// The pixel bytes `entry` keeps alive.
+fn entry_bytes(entry: &Entry) -> i64 {
+    let bytes = |image: &PlatformImage| image.as_pixels().map_or(0, |pixels| pixels.byte_count());
+    bytes(&entry.base).saturating_add(entry.image.as_ref().map_or(0, bytes))
+}
+
+/// Drops the oldest preview entries above [`MAX_PREVIEW_EDITS`] or `byte_budget`. The newest entry and those of the
+/// photo `on_screen` stay. The full-resolution entry is not counted: there is at most one.
+fn trim_previews(edits: &mut Vec<Entry>, on_screen: Option<&str>, byte_budget: i64) {
+    loop {
+        let (count, bytes) = edits
+            .iter()
+            .filter(|entry| !entry.full)
+            .fold((0_usize, 0_i64), |(count, bytes), entry| {
+                (count + 1, bytes.saturating_add(entry_bytes(entry)))
+            });
+        if count <= MAX_PREVIEW_EDITS && bytes <= byte_budget {
+            return;
+        }
+        let newest = edits.len().saturating_sub(1);
+        let Some(oldest) = edits
+            .iter()
+            .enumerate()
+            .position(|(at, entry)| !entry.full && at != newest && on_screen != Some(entry.key.as_str()))
+        else {
+            return;
+        };
+        edits.remove(oldest);
+    }
+}
+
 /// The worker job: look the tone up (unless known), get the preview (for a prefetch), render. `None` once canceled.
 #[allow(clippy::too_many_arguments)] // Everything the job owns, passed once from `spawn`.
 fn develop(
@@ -642,6 +724,7 @@ fn develop(
             EditAnswer::NoEditsAtAll => return done(base, Outcome::NoEditsAtAll),
             EditAnswer::Unchanged => return done(base, Outcome::Unchanged),
             EditAnswer::Tone(tone) => tone,
+            EditAnswer::Unreadable => return done(base, Outcome::Failed),
         },
     };
     if cancel.is_canceled() {
@@ -678,4 +761,65 @@ fn develop(
         }
     };
     done(Some(base), outcome)
+}
+
+#[cfg(test)]
+mod tests {
+    use pr_imaging::pixels::{PixelBuffer, PixelLayout};
+
+    use super::*;
+
+    /// 400 bytes.
+    fn image() -> Option<PlatformImage> {
+        let buffer = PixelBuffer::allocate(10, 10, PixelLayout::Bgr32).ok()?;
+        Some(PlatformImage::Pixels(Arc::new(buffer)))
+    }
+
+    /// Base and edit: 800 bytes.
+    fn entry(key: &str, full: bool) -> Option<Entry> {
+        Some(Entry {
+            key: key.to_owned(),
+            base: image()?,
+            full,
+            tone: ToneRecipe::default(),
+            image: image(),
+        })
+    }
+
+    fn keys(edits: &[Entry]) -> Vec<&str> {
+        edits.iter().map(|entry| entry.key.as_str()).collect()
+    }
+
+    fn previews(names: &[&str]) -> Vec<Entry> {
+        names.iter().filter_map(|name| entry(name, false)).collect()
+    }
+
+    #[test]
+    fn trim_previews_over_the_byte_budget_drops_the_oldest_first() {
+        let mut edits = previews(&["a", "b", "c"]);
+        trim_previews(&mut edits, None, 1600);
+        assert_eq!(keys(&edits), ["b", "c"]);
+    }
+
+    #[test]
+    fn trim_previews_keeps_the_photo_on_screen_and_the_newest_above_the_budget() {
+        let mut edits = previews(&["a", "b", "c"]);
+        trim_previews(&mut edits, Some("a"), 1);
+        assert_eq!(keys(&edits), ["a", "c"]);
+    }
+
+    #[test]
+    fn trim_previews_does_not_count_the_full_resolution_entry() {
+        let mut edits = previews(&["a", "b"]);
+        edits.extend(entry("z", true));
+        trim_previews(&mut edits, None, 1600);
+        assert_eq!(keys(&edits), ["a", "b", "z"]);
+    }
+
+    #[test]
+    fn trim_previews_keeps_no_more_than_the_count_limit() {
+        let mut edits = previews(&["a", "b", "c", "d", "e"]);
+        trim_previews(&mut edits, None, i64::MAX);
+        assert_eq!(keys(&edits), ["b", "c", "d", "e"]);
+    }
 }

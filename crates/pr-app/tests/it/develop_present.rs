@@ -91,6 +91,7 @@ struct Edited {
 struct Renders {
     count: AtomicUsize,
     fail: AtomicBool,
+    gate: Mutex<Option<Arc<Gate>>>,
 }
 
 impl Renders {
@@ -110,6 +111,10 @@ fn renderer(renders: &Arc<Renders>) -> ToneRenderer {
     let renders = Arc::clone(renders);
     Arc::new(move |base: &PlatformImage, tone: &ToneRecipe| {
         renders.count.fetch_add(1, Ordering::SeqCst);
+        let gate = lock(&renders.gate).clone();
+        if let Some(gate) = gate {
+            assert!(gate.wait(), "the render gate was never opened");
+        }
         if renders.fail.load(Ordering::SeqCst) {
             return Err(PixelBufferError::Disposed);
         }
@@ -162,6 +167,16 @@ impl Rig {
     fn show(&mut self, index: i32) {
         start(&mut self.f, index);
         self.settle();
+    }
+
+    /// Renames the file and tells the presenter, without presenting again.
+    fn rename(&mut self, from: &str, to: &str) {
+        let (from, to) = (self.f.path(from), self.f.path(to));
+        std::fs::rename(&from, &to).expect("rename");
+        let mut renames = PathKeyMap::new();
+        renames.insert(from, to);
+        let (kept, _) = self.f.presenter.retarget_path(&renames, &self.f.format.ctx());
+        assert!(kept);
     }
 
     fn images(&self) -> Vec<ImageCall> {
@@ -412,4 +427,57 @@ fn an_edited_image_never_enters_the_preview_cache() {
     let edited = edit_of(&rig.last()).expect("edited").base;
 
     assert_eq!(address(&rig.cached_preview(A)), edited);
+}
+
+#[test]
+fn a_renamed_edited_photo_never_shows_unedited_when_zoomed() {
+    let mut rig = Rig::new(&[A]);
+    rig.source.edit(A);
+    rig.show(0);
+    let before = rig.images().len();
+
+    rig.rename(A, B);
+    rig.f.presenter.set_viewer_zoom(Some(1.0));
+    rig.settle();
+
+    let after = rig.images()[before..].to_vec();
+    assert_eq!(after.len(), 1);
+    assert!(edit_of(&after[0]).is_some());
+    assert_eq!(rig.source.total_lookups(), 1, "the tone moved with the name");
+}
+
+#[test]
+fn a_rename_while_the_edited_original_renders_still_shows_it() {
+    let mut rig = Rig::new(&[A]);
+    rig.source.edit(A);
+    rig.show(0);
+    let preview_edit = edit_of(&rig.last()).expect("edited").base;
+    let before = rig.images().len();
+    let gate = Gate::new();
+    *lock(&rig.renders.gate) = Some(Arc::clone(&gate));
+    rig.f.presenter.set_viewer_zoom(Some(1.0));
+    rig.f.pump_until(|f| f.presenter.is_idle());
+    assert_eq!(rig.images().len(), before, "the edited preview is held");
+
+    rig.rename(A, B);
+    gate.open();
+    rig.settle();
+
+    let after = rig.images()[before..].to_vec();
+    assert_eq!(after.len(), 1);
+    assert_ne!(edit_of(&after[0]).expect("edited original").base, preview_edit);
+}
+
+#[test]
+fn an_edit_that_could_not_be_read_is_asked_for_again() {
+    let mut rig = Rig::new(&[A]);
+    lock(&rig.source.answers).insert(A.to_owned(), EditAnswer::Unreadable);
+    rig.show(0);
+    assert!(!rig.any_edited());
+
+    rig.source.edit(A);
+    rig.show(0);
+
+    assert!(edit_of(&rig.last()).is_some());
+    assert_eq!(rig.source.lookups(A), 2);
 }

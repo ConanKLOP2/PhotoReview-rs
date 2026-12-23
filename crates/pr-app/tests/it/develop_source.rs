@@ -172,3 +172,33 @@ fn the_renderer_builds_a_new_image_and_leaves_the_base() {
     let opaque = PlatformImage::Opaque(Arc::new(0_u8));
     assert!(render_platform_image(&opaque, &tone).expect("render").is_none());
 }
+
+#[test]
+fn a_photo_that_cannot_be_opened_is_not_reported_as_unedited() {
+    let root = TempRoot::new("develop-source");
+    let missing = root.join("gone.jpg").to_string_lossy().into_owned();
+    save(&root, &missing, brighter());
+
+    assert_eq!(source(&root, no_cache()).lookup(&missing), EditAnswer::Unreadable);
+}
+
+#[cfg(windows)]
+#[test]
+fn an_edits_file_held_by_another_process_is_read_on_the_next_lookup() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    save(&root, &path, brighter());
+    let source = source(&root, no_cache());
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(root.join("edits.json"))
+        .expect("hold the file");
+
+    assert_eq!(source.lookup(&path), EditAnswer::Unreadable);
+    drop(held);
+
+    assert_eq!(source.lookup(&path), brighter_tone());
+}

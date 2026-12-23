@@ -286,14 +286,6 @@ impl MetadataEvent {
     }
 }
 
-impl MetadataEvent {
-    /// The photo and change of a label that was written: its text in the file is the writer's choice.
-    pub fn written_label(&self) -> Option<(String, XmpChange)> {
-        let written = self.result.is_ok() && matches!(self.change, XmpChange::Label(_));
-        written.then(|| (self.photo.clone(), self.change.clone()))
-    }
-}
-
 /// A change that was not saved and that nothing newer replaces: what to tell the user.
 #[derive(Debug)]
 pub struct NotSaved {
