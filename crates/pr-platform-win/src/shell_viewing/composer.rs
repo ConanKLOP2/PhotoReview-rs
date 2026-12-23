@@ -49,7 +49,7 @@ pub struct ComposedFrame {
     pub main_drawn: bool,
     /// The crossfade layer was drawn (opacity > 0).
     pub crossfade_drawn: bool,
-    /// Compare images drawn (0..=2).
+    /// Compare images drawn (0..=2; up to 4 with [`PresentationComposer::draw_with_grid`]).
     pub compare_images: i32,
     /// The filter used for the main image.
     pub interpolation: ImageInterpolation,
@@ -470,6 +470,17 @@ impl PresentationComposer {
         context: &mut dyn DrawContext,
         input: &PresentationInputs<'_>,
     ) -> Result<ComposedFrame, RenderError> {
+        self.draw_with_grid(context, input, None)
+    }
+
+    /// Rust-only (C5): [`Self::draw`] with the compare panel showing the cells of `grid` in place of `input.compare`. The grid is
+    /// ignored unless `input.compare_visible`; its buffers are only borrowed for this call.
+    pub fn draw_with_grid(
+        &self,
+        context: &mut dyn DrawContext,
+        input: &PresentationInputs<'_>,
+        grid: Option<&compare::GridFrame<'_>>,
+    ) -> Result<ComposedFrame, RenderError> {
         let state = &self.inner;
         let mut main_drawn = false;
         let mut interpolation = image_interpolation_from_scaling_quality(input.effective_quality);
@@ -521,15 +532,20 @@ impl PresentationComposer {
         state.set_settle_armed(degraded);
         let crossfade_drawn = state.crossfade.draw(&*state.cache, context, viewport)?;
         let compare_images = if input.compare_visible {
-            compare::draw_synced(
-                &*state.cache,
-                context,
-                input.viewport,
-                &input.compare,
-                image_interpolation_from_scaling_quality(input.compare_quality),
-                state.compare_bottom.get(),
-                state.compare_view.get(),
-            )?
+            let quality = image_interpolation_from_scaling_quality(input.compare_quality);
+            let (bottom, view) = (state.compare_bottom.get(), state.compare_view.get());
+            match grid {
+                Some(grid) => compare::draw_grid(&*state.cache, context, input.viewport, grid, quality, bottom, view)?,
+                None => compare::draw_synced(
+                    &*state.cache,
+                    context,
+                    input.viewport,
+                    &input.compare,
+                    quality,
+                    bottom,
+                    view,
+                )?,
+            }
         } else {
             0
         };

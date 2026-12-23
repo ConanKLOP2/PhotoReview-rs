@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use pr_core::catalog::view_state::ViewOutcome;
 use pr_core::file_actions::rename::PathKeyMap;
+use pr_core::library::collections::CollectionStore;
 use pr_core::library::meta::PhotoMeta;
 use pr_core::library::view::{Filter, SortKey, SortSpec, facet_counts, plan_view};
 use pr_core::metadata::{XmpChange, metadata_key};
@@ -71,6 +72,13 @@ impl LibraryState {
         }
     }
 
+    /// `photo` was deleted or moved away; see [`MetadataIndex::forget_removed`].
+    pub(super) fn forget_removed(&mut self, photo: &str, keep_changes: bool) {
+        if let Some(index) = self.index.as_mut() {
+            index.forget_removed(photo, keep_changes);
+        }
+    }
+
     /// Files were renamed: what this window noted follows them.
     pub(super) fn retarget(&mut self, renames: &PathKeyMap) {
         if let Some(index) = self.index.as_mut() {
@@ -90,6 +98,11 @@ impl MainViewModel {
             Arc::clone(&self.runner),
             move |event| inbox.send(MainEvent::Index(event)),
         ));
+    }
+
+    /// Connect the collection store: its members follow moves, renames and their undo (L7). Once, before the first key.
+    pub fn set_collection_store(&mut self, store: Arc<CollectionStore>) {
+        self.file_action_controller.set_collection_store(store);
     }
 
     /// The filter and sort that are applied or still waiting to be.

@@ -60,9 +60,9 @@ impl FallbackImageDecoder {
     pub fn is_fallbackable(error: &DecodeError) -> bool {
         // Exhaustive on purpose: a new `DecodeError` variant must be classified here.
         match error {
-            DecodeError::WithSourceBytes { error, .. } | DecodeError::Localized { error, .. } => {
-                Self::is_fallbackable(error)
-            }
+            DecodeError::WithSourceBytes { error, .. }
+            | DecodeError::Localized { error, .. }
+            | DecodeError::Transient { error } => Self::is_fallbackable(error),
             DecodeError::NotSupported { .. }
             | DecodeError::MissingCodec { .. }
             | DecodeError::InvalidCast { .. }
@@ -121,7 +121,14 @@ impl ImageDecoder for FallbackImageDecoder {
                     (None, Some(bytes)) => request.clone().with_bytes(bytes),
                     _ => request.clone(),
                 };
-                let image = self.fallback.decode(&fallback_request)?;
+                // A primary that failed reading may have declined a good file: the fallback's verdict is not final.
+                let image = self.fallback.decode(&fallback_request).map_err(|fallback_error| {
+                    if error.is_transient() {
+                        fallback_error.transient()
+                    } else {
+                        fallback_error
+                    }
+                })?;
                 Ok(relabel_if_needed(image, FALLBACK_BACKEND))
             }
         }

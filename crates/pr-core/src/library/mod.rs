@@ -1,5 +1,7 @@
-//! Rust-only (no C# counterpart): filtering and sorting of the photos of the open folder (docs/LIGHTROOM-PLAN.md, L1).
-//! Pure logic: nothing here reads a file.
+//! Rust-only (no C# counterpart): the library of `docs/LIGHTROOM-PLAN.md`. Filtering and sorting of the photos of the
+//! open folder (L1, pure: nothing there reads a file) and the collection store (L7).
 
+pub mod collections;
+pub mod json_store;
 pub mod meta;
 pub mod view;

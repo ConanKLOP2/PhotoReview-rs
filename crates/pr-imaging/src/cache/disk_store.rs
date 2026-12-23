@@ -660,9 +660,9 @@ pub fn is_cache_entry_failure(error: &DecodeError) -> bool {
         | DecodeError::EntryPointNotFound { .. }
         | DecodeError::Other { .. } => false,
         // Transparent wrapper: the C# exception is the wrapped one.
-        DecodeError::WithSourceBytes { error, .. } | DecodeError::Localized { error, .. } => {
-            is_cache_entry_failure(error)
-        }
+        DecodeError::WithSourceBytes { error, .. }
+        | DecodeError::Localized { error, .. }
+        | DecodeError::Transient { error } => is_cache_entry_failure(error),
     }
 }
 

@@ -716,7 +716,8 @@ fn fixed_preview_reader() -> FixedReader {
     }
 }
 
-/// Reports the full length on a seek to the end, but the preview open (1 MiB buffer) hits EOF at byte 30.
+/// Reports the full length on a seek to the end, but the preview open (a buffer of the 32-byte preview) hits EOF at
+/// byte 30.
 struct ShortPreviewReader;
 
 struct ShortStream {
@@ -740,7 +741,7 @@ impl Seek for ShortStream {
 
 impl SourceReader for ShortPreviewReader {
     fn open_source(&self, _: &Path, _: SourceReadPriority, buffer_size: usize) -> io::Result<Box<dyn ReadSeek>> {
-        let available = if buffer_size == 1024 * 1024 { 30 } else { 64 };
+        let available = if buffer_size == 32 { 30 } else { 64 };
         Ok(Box::new(ShortStream {
             cursor: Cursor::new(vec![7; available]),
         }))
@@ -820,6 +821,68 @@ fn a_container_read_io_failure_is_not_reported_as_a_corrupt_raw_and_is_not_cache
     }
 }
 
+/// 128 KiB whose second header block cannot be read.
+struct LostSecondBlockReader;
+
+struct LostSecondBlock(Cursor<Vec<u8>>);
+
+impl Read for LostSecondBlock {
+    fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+        if self.0.position() >= 65_536 {
+            return Err(io::Error::new(io::ErrorKind::NotConnected, "device gone"));
+        }
+        self.0.read(output)
+    }
+}
+
+impl Seek for LostSecondBlock {
+    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+        self.0.seek(position)
+    }
+}
+
+impl SourceReader for LostSecondBlockReader {
+    fn open_source(&self, _: &Path, _: SourceReadPriority, _: usize) -> io::Result<Box<dyn ReadSeek>> {
+        Ok(Box::new(LostSecondBlock(Cursor::new(vec![0; 131_072]))))
+    }
+}
+
+// Rust-only (ADR-D-2026-12-24-preload-failure-memory): the C# type stays, but preload must not remember the file.
+#[test]
+fn a_preview_header_read_failure_is_invalid_data_marked_transient() {
+    let mut info = one_preview_info();
+    info.sensor_width = 0;
+    info.sensor_height = 0;
+    info.previews[0].offset = 70_000;
+    info.previews[0].length = 1_000;
+    info.previews[0].width = 0;
+    info.previews[0].height = 0;
+    info.previews[0].header_resolved = false;
+    let decoder = RawDecoder::with_options(
+        Arc::new(CountingFailDecoder::default()),
+        RawDecoderOptions {
+            source_reader: Some(Arc::new(LostSecondBlockReader)),
+            registry: single_reader(FixedReader {
+                info: Some(info),
+                stats: Arc::default(),
+            }),
+            ..Default::default()
+        },
+    );
+    let path = r"C:\raw-fallback-fixtures\lost-preview.dng";
+
+    let read_info = decoder.read_info(path).expect_err("the header read failed");
+    let decode = decoder
+        .decode(&DecodeRequest::with_box(path, DecodeBox::UNBOUNDED))
+        .map(|_| ())
+        .expect_err("the header read failed");
+
+    for error in [read_info, decode] {
+        assert!(matches!(error.kind(), DecodeError::InvalidData { .. }), "{error:?}");
+        assert!(error.is_transient(), "{error:?}");
+    }
+}
+
 struct DeniedReader;
 
 impl SourceReader for DeniedReader {
@@ -867,4 +930,40 @@ fn a_source_bytes_cache_read_failure_keeps_its_io_kind_and_sentence() {
         }
         assert_eq!(inner.0.load(Ordering::SeqCst), 0);
     }
+}
+
+// Rust-only: C# remembers 256 containers, so it parses a larger folder's headers again on every pass.
+#[test]
+fn a_second_pass_over_300_raw_files_reads_no_container_header() {
+    let container = Arc::new(IoStats::default());
+    let source = Arc::new(IoStats::default());
+    let decoder = RawDecoder::with_options(
+        Arc::new(CountingFailDecoder::default()),
+        RawDecoderOptions {
+            source_reader: Some(Arc::new(MemoryReader {
+                bytes: vec![0; 64].into(),
+                stats: Arc::clone(&source),
+            })),
+            registry: single_reader(FixedReader {
+                info: Some(one_preview_info()),
+                stats: Arc::clone(&container),
+            }),
+            ..Default::default()
+        },
+    );
+    let read_all = || {
+        for index in 0..300 {
+            let path = format!(r"C:\raw-fallback-fixtures\folder\{index:04}.dng");
+            decoder.read_info(&path).expect("the container declares a sensor size");
+        }
+    };
+
+    read_all();
+    assert_eq!(container.container_reads.load(Ordering::SeqCst), 300);
+    let first_pass_bytes = source.bytes.load(Ordering::SeqCst);
+    assert!(first_pass_bytes > 0, "the first pass probes every header");
+
+    read_all();
+    assert_eq!(container.container_reads.load(Ordering::SeqCst), 300);
+    assert_eq!(source.bytes.load(Ordering::SeqCst), first_pass_bytes);
 }

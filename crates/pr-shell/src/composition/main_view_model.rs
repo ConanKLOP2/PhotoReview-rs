@@ -15,6 +15,7 @@ use pr_app::viewmodels::main::MainViewModel;
 use pr_core::abstractions::{DialogService, UiScheduler};
 use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::catalog::types::CatalogEntry;
+use pr_core::library::collections::CollectionStore;
 use pr_imaging::cache_key::ImageCacheKey;
 use pr_imaging::preload::scheduler::{EntriesSnapshotFn, RunHandle, SnapshotVersionFn};
 
@@ -384,6 +385,10 @@ pub fn create_main_view_model(
         runner: host.runner,
         log,
     });
+    view_model.set_collection_store(Arc::new(CollectionStore::new(
+        services.file_system(),
+        services.paths().collections_file(),
+    )));
     if let Some(gate) = index_gate {
         view_model.set_metadata_index(services.metadata_source()?, gate);
     }
