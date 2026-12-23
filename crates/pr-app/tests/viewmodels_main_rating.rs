@@ -317,6 +317,7 @@ fn a_failed_write_restores_the_value_and_tells_the_user() {
         "Rating of 1.jpg was not saved: scripted failure."
     );
     assert!(rig.env.vm.overlay_model().status_is_error);
+    assert!(lock(&rig.env.dialog.errors).is_empty(), "no window is closing");
 }
 
 #[test]
@@ -570,4 +571,299 @@ fn a_close_waits_for_the_writes() {
     let (ran, waiter) = flag_waiter();
     assert!(rig.env.vm.when_file_action_idle(waiter), "runs at once when idle");
     assert!(ran.load(Ordering::SeqCst));
+}
+
+// ---- keys while the Explorer order is pending --------------------------------------------------------------------------------
+
+/// `Rig::new` opened at `1.jpg` with the Explorer query held back: navigation waits for the order.
+fn pending_order() -> Rig {
+    let mut env = MainEnv::with_options(no_raw());
+    let writer = Recorder::new(env.root.join("xmp-backup"));
+    env.vm.set_metadata_writer(writer.clone(), true);
+    let (folder, files) = env.images("album", &["1.jpg", "2.jpg", "3.jpg"]);
+    for raw in ["1.cr3", "2.cr3", "3.cr3"] {
+        env.add_image(&folder, raw);
+    }
+    env.explorer.set_order(files.clone());
+    env.vm.open_folder(&folder, Some(&files[0])).unwrap();
+    env.settle_holding("the opened file to be presented", &["Explorer"], |_| false);
+    assert_eq!(env.runner.count_of("Explorer"), 1);
+    Rig { env, writer, folder }
+}
+
+#[test]
+fn two_rate_and_next_keys_during_a_pending_order_rate_two_photos() {
+    let mut rig = pending_order();
+    rig.rate_and_next(5);
+    rig.rate_and_next(3);
+
+    rig.env.settle();
+
+    assert_eq!(rig.stars("1.xmp"), Some(5));
+    assert_eq!(rig.stars("2.xmp"), Some(3));
+    assert_eq!(rig.current(), "3.jpg");
+}
+
+#[test]
+fn a_rating_after_a_queued_navigation_rates_the_photo_it_leads_to() {
+    let mut rig = pending_order();
+    rig.env.vm.next();
+    rig.rate(5);
+
+    rig.env.settle();
+
+    assert_eq!(rig.stars("1.xmp"), None);
+    assert_eq!(rig.stars("2.xmp"), Some(5));
+}
+
+#[test]
+fn a_close_waits_for_a_rating_that_waits_for_the_navigation() {
+    let mut rig = pending_order();
+    let (ran, waiter) = flag_waiter();
+    rig.rate(1); // written while the other key still waits
+    rig.env.vm.next();
+    rig.rate(5);
+
+    assert!(
+        rig.env.vm.defer_close_for_file_action(),
+        "a rating is still to be applied"
+    );
+    assert!(!rig.env.vm.when_file_action_idle(waiter));
+    rig.env.settle_holding("nothing new", &["Explorer"], |_| false);
+    assert!(!ran.load(Ordering::SeqCst));
+
+    rig.env.settle();
+    assert!(ran.load(Ordering::SeqCst));
+    assert_eq!(rig.stars("2.xmp"), Some(5));
+}
+
+#[test]
+fn a_waiting_close_goes_on_when_the_parked_rating_finds_no_photo() {
+    let mut rig = pending_order();
+    let (ran, waiter) = flag_waiter();
+    rig.env.vm.next();
+    rig.rate(5);
+    assert!(!rig.env.vm.when_file_action_idle(waiter));
+    rig.env
+        .vm
+        .catalog_mut_for_tests()
+        .reset(Vec::new(), RawPairMode::Separate, None);
+
+    rig.env.settle();
+
+    assert!(ran.load(Ordering::SeqCst));
+    assert!(rig.writer.calls().is_empty());
+}
+
+// ---- what waits for writes, and a folder change or a close meanwhile ----------------------------------------------------------
+
+#[test]
+fn a_waiting_duplicate_cleanup_does_not_run_on_another_folder() {
+    let mut rig = Rig::new();
+    let (other, _) = rig.env.images("other", &["x.jpg", "y.jpg"]);
+    rig.rate(5);
+    rig.env.vm.remove_duplicates(false);
+    rig.env.vm.open_folder(&other, None).unwrap();
+    rig.settle_holding_writes();
+
+    rig.env.settle();
+
+    assert!(
+        lock(&rig.env.dialog.batch_reviews).is_empty(),
+        "nothing offered for deletion"
+    );
+    assert!(Path::new(&other).join("x.jpg").exists() && Path::new(&other).join("y.jpg").exists());
+    assert!(!rig.env.vm.is_file_action_in_progress());
+    assert_eq!(
+        rig.env.vm.status_text(),
+        rig.env.text("status.duplicateCheckCanceledFolderChanged")
+    );
+    assert_eq!(rig.stars("1.xmp"), Some(5));
+}
+
+#[test]
+fn escape_cancels_a_duplicate_cleanup_that_waits_for_writes() {
+    let mut rig = Rig::new();
+    rig.rate(5);
+    rig.env.vm.remove_duplicates(false);
+    rig.settle_holding_writes();
+
+    assert!(rig.env.vm.cancel_duplicate_check(), "Esc is consumed");
+    assert!(!rig.env.vm.cancel_duplicate_check(), "the next Esc is not");
+    rig.env.settle();
+
+    assert!(lock(&rig.env.dialog.batch_reviews).is_empty());
+    assert!(!rig.env.vm.is_file_action_in_progress());
+    assert_eq!(rig.env.vm.status_text(), rig.env.text("status.duplicateCheckCanceled"));
+    assert_eq!(rig.stars("1.xmp"), Some(5));
+}
+
+#[test]
+fn a_close_cancels_a_duplicate_cleanup_that_waits_for_writes() {
+    let mut rig = Rig::new();
+    let (ran, waiter) = flag_waiter();
+    rig.rate(5);
+    rig.env.vm.remove_duplicates(false);
+
+    assert!(rig.env.vm.defer_close_for_file_action());
+    assert!(!rig.env.vm.when_file_action_idle(waiter));
+    rig.env.settle();
+
+    assert!(ran.load(Ordering::SeqCst));
+    assert!(lock(&rig.env.dialog.batch_reviews).is_empty());
+    assert!(rig.exists("2.jpg") && rig.exists("3.jpg"));
+}
+
+#[test]
+fn an_undo_that_waited_does_not_replace_a_folder_opened_meanwhile() {
+    let mut rig = Rig::new();
+    let (other, _) = rig.env.images("other", &["x.jpg"]);
+    rig.env.vm.run_action(0);
+    rig.env.settle();
+    rig.rate(5);
+    rig.env.vm.undo();
+    rig.env.vm.open_folder(&other, None).unwrap();
+    rig.settle_holding_writes();
+
+    rig.env.settle();
+
+    assert!(rig.exists("1.jpg"), "the file is restored either way");
+    assert_eq!(rig.env.vm.shown_folder(), Some(other.as_str()));
+    assert_eq!(rig.current(), "x.jpg");
+    assert!(!rig.env.vm.is_file_action_in_progress());
+}
+
+#[test]
+fn a_write_that_fails_while_the_window_closes_is_shown_before_it_closes() {
+    let mut rig = Rig::new();
+    rig.writer.fail.store(true, Ordering::SeqCst);
+    rig.rate_and_next(5);
+    rig.rate(3);
+    assert!(rig.env.vm.defer_close_for_file_action());
+    let dialog = Arc::clone(&rig.env.dialog);
+    let shown_at_close = Arc::new(Mutex::new(None));
+    let seen = Arc::clone(&shown_at_close);
+    rig.env
+        .vm
+        .when_file_action_idle(Box::new(move || *lock(&seen) = Some(lock(&dialog.errors).clone())));
+
+    rig.env.settle();
+
+    let shown = lock(&shown_at_close).clone().expect("the close went on");
+    assert_eq!(
+        shown,
+        vec![(
+            feature_texts::english(FeatureText::NotSavedTitle),
+            "Rating of 1.jpg was not saved: scripted failure.\nRating of 2.jpg was not saved: scripted failure."
+                .to_owned()
+        )]
+    );
+}
+
+// ---- undo moves the target of a waiting write ---------------------------------------------------------------------------------
+
+#[test]
+fn a_write_follows_the_undo_of_a_rename_whose_folder_was_left() {
+    let mut rig = Rig::with(&["1.jpg", "1.cr3"], grouped_pairs());
+    let (other, _) = rig.env.images("other", &["x.jpg"]);
+    rig.env.vm.rename_current("9");
+    rig.env.settle();
+    rig.env.vm.undo();
+    rig.settle_holding_action();
+    rig.rate(2);
+    rig.env.vm.open_folder(&other, None).unwrap();
+    rig.settle_holding_action();
+
+    rig.env.settle();
+
+    assert_eq!(rig.stars("1.xmp"), Some(2));
+    assert!(!rig.exists("9.xmp"));
+}
+
+#[test]
+fn a_write_follows_the_undo_of_a_move_seen_from_the_destination() {
+    let mut rig = Rig::with(&["1.jpg", "1.cr3", "2.jpg", "2.cr3"], grouped_pairs());
+    rig.env.vm.run_action(0);
+    rig.env.settle();
+    let sorted = rig.path("Sorted");
+    rig.env.open(&sorted);
+    assert_eq!(rig.current(), "1.jpg");
+    rig.env.vm.undo();
+    rig.settle_holding_action();
+    rig.rate(3);
+
+    rig.env.settle();
+
+    assert_eq!(rig.stars("1.xmp"), Some(3));
+    assert!(!rig.exists("Sorted/1.xmp"));
+}
+
+// ---- what is remembered after a rename -----------------------------------------------------------------------------------------
+
+#[test]
+fn saved_values_stay_with_the_raw_when_its_jpeg_is_renamed_alone() {
+    let mut rig = Rig::with(&["1.jpg", "1.cr3"], no_raw());
+    rig.rate(5);
+    rig.env.settle();
+
+    rig.env.vm.rename_current("9");
+    rig.env.settle();
+
+    assert!(rig.exists("9.jpg") && rig.exists("1.cr3") && rig.exists("1.xmp"));
+    assert_eq!(rig.shown_stars("9.jpg"), None);
+    assert_eq!(rig.shown_stars("1.cr3"), Some(5));
+}
+
+#[test]
+fn saved_values_follow_a_renamed_pair() {
+    let mut rig = Rig::with(&["1.jpg", "1.cr3"], grouped_pairs());
+    rig.rate(5);
+    rig.env.settle();
+
+    rig.env.vm.rename_current("9");
+    rig.env.settle();
+
+    assert_eq!(rig.shown_stars("9.jpg"), Some(5));
+    assert_eq!(rig.shown_stars("1.jpg"), None);
+}
+
+// ---- keys while a move runs ---------------------------------------------------------------------------------------------------
+
+#[test]
+fn a_key_during_a_move_rates_the_photo_shown_next_and_not_the_moved_one() {
+    let mut rig = Rig::new();
+    rig.env.vm.run_action(0);
+    rig.settle_holding_action();
+    assert_eq!(rig.current(), "2.jpg");
+    rig.rate(4);
+
+    rig.env.settle();
+
+    assert!(!rig.exists("1.jpg"));
+    assert_eq!(rig.stars("2.xmp"), Some(4));
+    assert_eq!(rig.stars("1.xmp"), None);
+    assert_eq!(rig.stars("Sorted/1.xmp"), None);
+}
+
+#[test]
+fn a_key_on_a_photo_with_the_base_name_of_the_moved_one_waits_for_the_move() {
+    let separate = EnvOptions {
+        settings: Box::new(|settings| {
+            settings.raw_support_enabled = true;
+            settings.raw_pair_mode = RawPairMode::Separate;
+        }),
+        ..EnvOptions::default()
+    };
+    let mut rig = Rig::with(&["1.jpg", "1.raf"], separate);
+    assert_eq!(rig.current(), "1.jpg");
+    rig.env.vm.run_action(0);
+    rig.settle_holding_action();
+    assert_eq!(rig.current(), "1.raf");
+    rig.rate(4);
+    assert_eq!(rig.env.runner.count_of(WRITE), 0, "held while the move runs");
+
+    rig.env.settle();
+
+    assert!(!rig.exists("1.jpg") && rig.exists("1.raf"));
+    assert_eq!(rig.stars("1.xmp"), Some(4));
 }

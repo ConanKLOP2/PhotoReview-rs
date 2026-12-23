@@ -11,6 +11,7 @@
 //!   covers the catalog / undo update that follows the file operation).
 //! - Undo and duplicate cleanup use `run_exclusive`; their turns are kept until their last step.
 
+use std::cell::Cell;
 use std::fmt;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
@@ -358,7 +359,7 @@ impl MainViewModel {
     ///
     /// Rust-only (R5a): while rating writes are outstanding the waiter is kept until they are done, then handed to the gate.
     pub fn when_file_action_idle(&self, waiter: UiAction) -> bool {
-        if let Some(metadata) = self.metadata.as_ref().filter(|metadata| metadata.is_busy()) {
+        if let Some(metadata) = self.metadata.as_ref().filter(|_| self.metadata_outstanding()) {
             metadata.add_idle_waiter(waiter);
             return false;
         }
@@ -375,7 +376,7 @@ impl MainViewModel {
         let mut result = ChangeSet::default();
         let started = gate.run_exclusive(|turn| {
             self.active_gate_turn = Some(turn);
-            result = self.undo_after_writes();
+            result = self.undo_after_writes(self.folder_load_epoch);
         });
         if !started {
             // Rust-only: an Undo refused by the busy gate says so.
@@ -385,10 +386,11 @@ impl MainViewModel {
     }
 
     /// The body of [`undo`](Self::undo) with its turn in `active_gate_turn`. Rust-only (R5a): it first waits for every
-    /// accepted rating write and holds later ones back until it is over.
-    pub(super) fn undo_after_writes(&mut self) -> ChangeSet {
+    /// accepted rating write and holds later ones back until it is over. `undo_epoch` is the folder load at the key
+    /// press: a folder opened during the wait is not replaced by the reopen of [`finish_undo`](Self::finish_undo).
+    pub(super) fn undo_after_writes(&mut self, undo_epoch: i64) -> ChangeSet {
         if self.metadata_busy() {
-            self.after_writes = Some(AfterWrites::Undo);
+            self.after_writes = Some(AfterWrites::Undo { undo_epoch });
             return ChangeSet::default();
         }
         if let Some(metadata) = self.metadata.as_mut() {
@@ -398,7 +400,7 @@ impl MainViewModel {
             .prepare_rename_keep(!self.presenter.is_compare_visible() && !self.presenter.is_present_in_flight());
         let current_folder = self.current_session.as_ref().map(|session| session.folder.clone());
         self.undo_context = Some(UndoContext {
-            undo_epoch: self.folder_load_epoch,
+            undo_epoch,
             current_folder: current_folder.clone(),
         });
         let step = {
@@ -828,7 +830,11 @@ impl MainViewModel {
     /// (R5a): as [`undo_after_writes`](Self::undo_after_writes), it waits for the rating writes and holds later ones back.
     pub(super) fn remove_duplicates_after_writes(&mut self, remove_numbered: bool) -> ChangeSet {
         if self.metadata_busy() {
-            self.after_writes = Some(AfterWrites::Duplicates { remove_numbered });
+            self.after_writes = Some(AfterWrites::Duplicates {
+                remove_numbered,
+                epoch: self.folder_load_epoch,
+                cancelled: Cell::new(false),
+            });
             return ChangeSet::default();
         }
         if let Some(metadata) = self.metadata.as_mut() {
@@ -871,20 +877,27 @@ impl MainViewModel {
         result
     }
 
-    /// C# `CancelDuplicateCheck()` (line 812): true while a check is hashing (Esc is consumed).
+    /// C# `CancelDuplicateCheck()` (line 812): true while a check is hashing (Esc is consumed). Rust-only (R5a): also
+    /// cancels, once, a check that still waits for rating writes.
     pub fn cancel_duplicate_check(&self) -> bool {
+        if let Some(AfterWrites::Duplicates { cancelled, .. }) = &self.after_writes {
+            return !cancelled.replace(true);
+        }
         self.duplicate_controller.cancel_duplicate_check()
     }
 
     /// C# `DeferCloseForFileAction()` (line 818): false when no file action holds the gate; else cancels a hashing duplicate check and
     /// returns true (the window close waits with `when_file_action_idle`). Rust-only (R5a): also true while rating, flag or
-    /// label writes are outstanding, so a close never drops an accepted one.
+    /// label writes are outstanding, so a close never drops an accepted one; a write that then fails is shown in a dialog.
     pub fn defer_close_for_file_action(&self) -> bool {
-        if !self.is_file_action_in_progress() {
-            return self.metadata_busy();
-        }
-        self.cancel_duplicate_check();
-        true
+        let defer = if self.is_file_action_in_progress() {
+            self.cancel_duplicate_check();
+            true
+        } else {
+            self.metadata_outstanding()
+        };
+        self.close_deferred.set(self.close_deferred.get() || defer);
+        defer
     }
 
     /// C# `ClearCacheAsync()` (line 828): `duplicate_controller.clear_cache(cx)` (NOT under the gate, as C#).

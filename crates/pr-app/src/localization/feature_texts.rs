@@ -44,6 +44,8 @@ pub enum FeatureText<'a> {
     Stranded { kept: &'a str, detail: &'a str },
     /// A file action that waited for a write was not run, because another photo is on screen by now.
     ActionNotRun,
+    /// Title of the dialog that names the changes that failed while the window was closing.
+    NotSavedTitle,
 }
 
 /// The English sentence.
@@ -75,6 +77,7 @@ pub fn english(text: FeatureText<'_>) -> String {
         FeatureText::ActionNotRun => {
             "The action was not done: another photo was shown while a rating was still being saved.".to_owned()
         }
+        FeatureText::NotSavedTitle => "Not saved".to_owned(),
     }
 }
 
@@ -107,6 +110,7 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::ActionNotRun => {
             "Chưa thực hiện thao tác: ảnh khác đã hiện lên trong lúc đang lưu xếp hạng.".to_owned()
         }
+        FeatureText::NotSavedTitle => "Chưa lưu được".to_owned(),
     }
 }
 
@@ -147,6 +151,7 @@ mod tests {
             FeatureText::Failed { detail: "D" },
             FeatureText::Stranded { kept: "K", detail: "D" },
             FeatureText::ActionNotRun,
+            FeatureText::NotSavedTitle,
         ]
     }
 

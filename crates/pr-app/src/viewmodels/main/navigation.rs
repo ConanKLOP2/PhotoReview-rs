@@ -19,6 +19,7 @@ use std::sync::Arc;
 use pr_core::catalog::drag_drop::parse;
 use pr_core::file_actions::journal_line::JournalDateTime;
 use pr_core::instance::ownership::{FolderOpenDecision, FolderOwnership, FolderOwnershipError};
+use pr_core::metadata::XmpChange;
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::{get_file_name, trim_ending_directory_separator};
 use pr_core::text::eq_ignore_case;
@@ -103,6 +104,12 @@ pub(super) enum Deferred {
     /// `queued_file_commands[ticket]`.
     FileTurn {
         ticket: u64,
+    },
+    /// Rust-only (R5a): a rating, flag or label key behind a waiting command; its photo is the one on screen when it
+    /// runs.
+    Metadata {
+        change: XmpChange,
+        advance: bool,
     },
 }
 
@@ -497,6 +504,8 @@ impl MainViewModel {
             }
             result.merge(self.run_deferred(command));
         }
+        // Rust-only (R5a): a parked key that changed nothing leaves no write whose report would let a close go on.
+        self.release_idle_waiters();
         result
     }
 
@@ -517,6 +526,14 @@ impl MainViewModel {
             Deferred::ToggleCaptureMember => self.toggle_capture_group_member_core(),
             Deferred::Skip => self.skip_core(),
             Deferred::FileTurn { ticket } => self.resume_file_turn(ticket),
+            Deferred::Metadata { change, advance } => {
+                if self.submit_metadata(change) && advance {
+                    // Not `next()`: it would queue behind the keys that are still parked.
+                    self.step_core(&Deferred::Next)
+                } else {
+                    ChangeSet::default()
+                }
+            }
             step => self.step_core(&step),
         }
     }

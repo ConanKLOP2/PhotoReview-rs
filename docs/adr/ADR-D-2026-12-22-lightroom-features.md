@@ -121,6 +121,9 @@ The keys and the queue are in `pr-app`; the writer is not connected to the windo
 - The target is the photo on screen (the selected cell in Compare) at the key press. A JPEG that is refused (no same-name RAW) is refused by the worker, so Shift has already moved on; the status line names the file.
 - Writes have their own queue: one waiting value per photo and field, the last key wins, one worker. A folder change drops nothing and a window close waits.
 - A file action first waits for the writes of files with its photo's base name, then holds later writes of that base name until it is over; after a rename they go to the new name. Undo and duplicate cleanup wait for every write and hold all of them.
+- A key pressed while commands wait for the Explorer order waits behind them and changes the photo they lead to; a window close waits for it too.
+- A duplicate cleanup that still waits for writes is dropped when another folder is opened, and Esc or a window close cancels it. An Undo that waited still restores the files, but does not reopen its folder over one the user opened meanwhile.
+- A write that waits follows the files an Undo puts back. A write that fails while the window waits to close is also shown in a dialog, then the window closes.
 - If another photo is on screen when the wait ends, the file action is not run and the status line says so. Alternative rejected: acting on the photo then shown, which could delete or move a photo the key was not pressed on.
 - Undo: revert plan PR R5a; with rating off (the default) nothing is queued and file actions never wait.
 

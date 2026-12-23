@@ -17,7 +17,7 @@ use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pr_core::abstractions::{FileSystem, UiAction};
-use pr_core::catalog::types::get_extension;
+use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::metadata::{
     LabelNames, SidecarError, SidecarWriter, TargetRefusal, XmpChange, XmpMetadata, metadata_key, sidecar_target,
@@ -352,6 +352,10 @@ impl MetadataCoordinator {
         self.unsaved.iter_mut().for_each(renamed);
         lock(&self.queue).waiting.iter_mut().for_each(renamed);
         for (old, new) in renames.iter() {
+            // The known values are the sidecar's, which moves with its RAW: a JPEG renamed alone leaves them there.
+            if extension_in(JPEG_EXTENSIONS, get_extension(old)) {
+                continue;
+            }
             if let Some(values) = self.saved.remove(&metadata_key(old)) {
                 self.saved.insert(metadata_key(new), values);
             }

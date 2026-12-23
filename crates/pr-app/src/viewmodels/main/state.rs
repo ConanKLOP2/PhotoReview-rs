@@ -9,7 +9,7 @@
 //! - The presenter owns its sink; the sink callbacks cannot reach the view model, so they go through [`PresentationBridge`]
 //!   (one shared handle: the viewer plus the "last notified image" state), the single sanctioned shared-state exception.
 
-use std::cell::{Ref, RefCell, RefMut};
+use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::rc::Rc;
@@ -857,6 +857,10 @@ pub struct MainViewModel {
     pub(super) rating_enabled: bool,
     /// The gate holder that waits for writes before it starts.
     pub(super) after_writes: Option<AfterWrites>,
+    /// A window close was deferred: the window goes away once the work is done.
+    pub(super) close_deferred: Cell<bool>,
+    /// Writes that failed since then, not shown in a dialog yet.
+    pub(super) close_failures: Vec<String>,
 }
 
 impl fmt::Debug for MainViewModel {
@@ -951,6 +955,8 @@ impl MainViewModel {
             metadata: None,
             rating_enabled: false,
             after_writes: None,
+            close_deferred: Cell::new(false),
+            close_failures: Vec::new(),
         }
     }
 

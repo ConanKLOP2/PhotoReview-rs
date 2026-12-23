@@ -1,13 +1,15 @@
 //! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, R5a): the rating, flag and label commands of the view model,
 //! and what waits for their writes (file actions, Undo, duplicate cleanup, the window close).
 
+use std::cell::Cell;
 use std::sync::Arc;
 
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::metadata::{XmpChange, XmpMetadata};
 
+use super::navigation::Deferred;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
-use crate::coordinators::file_actions::recycle::{ExecOutcome, FileActionEvent};
+use crate::coordinators::file_actions::recycle::{ExecOutcome, FileActionEvent, UndoOutcome};
 use crate::coordinators::metadata::{MetadataCoordinator, MetadataEvent, MetadataWriter};
 use crate::input::review_command::ReviewCommand;
 use crate::localization::feature_texts::{FeatureText, text_for};
@@ -17,10 +19,15 @@ use crate::localization::feature_texts::{FeatureText, text_for};
 pub(super) enum AfterWrites {
     /// A queued file command; its turn is in its record. `source` is the photo it was about to act on.
     FileTurn { ticket: u64, source: String },
-    /// Undo; the turn is `active_gate_turn`.
-    Undo,
-    /// Duplicate cleanup; the turn is `duplicate_gate_turn`.
-    Duplicates { remove_numbered: bool },
+    /// Undo; the turn is `active_gate_turn`. `undo_epoch` is the folder load the key was pressed in.
+    Undo { undo_epoch: i64 },
+    /// Duplicate cleanup; the turn is `duplicate_gate_turn`. It is dropped when the folder load `epoch` is over or Esc
+    /// (or a window close) set `cancelled`.
+    Duplicates {
+        remove_numbered: bool,
+        epoch: i64,
+        cancelled: Cell<bool>,
+    },
 }
 
 impl MainViewModel {
@@ -55,19 +62,33 @@ impl MainViewModel {
     }
 
     /// Change the photo on screen (the selected cell of Compare), fixed now; with `advance` show the next one at once.
-    /// The write happens later on a worker.
+    /// The write happens later on a worker. While commands wait for the Explorer order the key waits behind them, so it
+    /// changes the photo they lead to.
     pub fn apply_metadata(&mut self, change: XmpChange, advance: bool) -> ChangeSet {
-        if !self.rating_enabled {
+        if !self.rating_enabled() {
             return ChangeSet::default();
         }
-        let Some(photo) = self.action_source() else {
+        if !self.deferred.is_empty() {
+            self.deferred.push_back(Deferred::Metadata { change, advance });
             return ChangeSet::default();
+        }
+        if self.submit_metadata(change) && advance {
+            self.next()
+        } else {
+            ChangeSet::default()
+        }
+    }
+
+    /// Queues `change` for the photo on screen. False when there is none.
+    pub(super) fn submit_metadata(&mut self, change: XmpChange) -> bool {
+        let Some(photo) = self.action_source() else {
+            return false;
         };
         let Some(metadata) = self.metadata.as_mut() else {
-            return ChangeSet::default();
+            return false;
         };
         metadata.submit(&photo, change);
-        if advance { self.next() } else { ChangeSet::default() }
+        true
     }
 
     /// [`apply_metadata`](Self::apply_metadata) for a routed `SetRating` / `SetFlag` / `SetLabel` command.
@@ -92,6 +113,15 @@ impl MainViewModel {
         self.metadata.as_ref().is_some_and(MetadataCoordinator::is_busy)
     }
 
+    /// An accepted change is not written yet, or a key still waits for the photo it changes.
+    pub(super) fn metadata_outstanding(&self) -> bool {
+        self.metadata_busy()
+            || self
+                .deferred
+                .iter()
+                .any(|command| matches!(command, Deferred::Metadata { .. }))
+    }
+
     /// A worker report: tell the user about a failure, start what waited, and let a deferred close go on.
     pub(super) fn handle_metadata_event(&mut self, event: MetadataEvent) -> ChangeSet {
         let Some(metadata) = self.metadata.as_mut() else {
@@ -102,14 +132,38 @@ impl MainViewModel {
             let text = self.with_ctx(|ctx| not_saved.message(ctx.texts.code()));
             self.log.error(&text, None);
             result.merge(self.set_failure_status(&text));
+            if self.close_deferred.get() {
+                self.close_failures.push(text);
+            }
         }
+        // Before anything can release a gate: a waiting close must not run under the dialog.
+        self.show_close_failures();
         result.merge(self.resume_after_writes());
+        self.release_idle_waiters();
+        result
+    }
+
+    /// The status line goes with the window, so what failed during a deferred close is also shown in a dialog, once
+    /// nothing is left to write.
+    fn show_close_failures(&mut self) {
+        if self.close_failures.is_empty() || self.metadata_outstanding() {
+            return;
+        }
+        let message = std::mem::take(&mut self.close_failures).join("\n");
+        let title = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::NotSavedTitle));
+        self.dialog_service.show_error(&title, &message);
+    }
+
+    /// Hands the waiters of a window close to the gate once nothing is left to write.
+    pub(super) fn release_idle_waiters(&mut self) {
+        if self.metadata_outstanding() {
+            return;
+        }
         if let Some(metadata) = self.metadata.as_mut() {
             for waiter in metadata.take_idle_waiters() {
                 self.file_action_gate.when_released(waiter);
             }
         }
-        result
     }
 
     /// Starts what waits for writes, once its writes are done.
@@ -141,8 +195,27 @@ impl MainViewModel {
                 }
                 self.resume_file_turn(ticket)
             }
-            AfterWrites::Undo => self.undo_after_writes(),
-            AfterWrites::Duplicates { remove_numbered } => self.remove_duplicates_after_writes(remove_numbered),
+            AfterWrites::Undo { undo_epoch } => self.undo_after_writes(undo_epoch),
+            AfterWrites::Duplicates {
+                remove_numbered,
+                epoch,
+                cancelled,
+            } => {
+                // Never offer to delete the files of a folder the cleanup was not asked for.
+                let key = if epoch != self.folder_load_epoch {
+                    "status.duplicateCheckCanceledFolderChanged"
+                } else if cancelled.get() {
+                    "status.duplicateCheckCanceled"
+                } else {
+                    // Waits again while writes are left; nothing it remembers has changed.
+                    return self.remove_duplicates_after_writes(remove_numbered);
+                };
+                if let Some(turn) = self.duplicate_gate_turn.take() {
+                    turn.finish();
+                }
+                let text = self.with_ctx(|ctx| ctx.texts.get(key));
+                self.set_status_text(&text)
+            }
         }
     }
 
@@ -153,10 +226,22 @@ impl MainViewModel {
         }
     }
 
-    /// Writes that wait for a rename follow the new names, whether or not its folder is still shown.
+    /// Writes that wait for a rename or an undo follow the files to their new names, whether or not their folder is
+    /// still shown.
     pub(super) fn retarget_metadata_for(&mut self, event: &FileActionEvent) {
-        let FileActionEvent::Renamed { outcome, .. } = event else {
-            return;
+        let outcome = match event {
+            FileActionEvent::Renamed { outcome, .. } => outcome,
+            FileActionEvent::Undone {
+                outcome: UndoOutcome::Result(result),
+                ..
+            } => {
+                let restored = self.file_action_controller.undone_paths(result);
+                if let Some(metadata) = self.metadata.as_mut() {
+                    metadata.retarget(&restored);
+                }
+                return;
+            }
+            _ => return,
         };
         let mut renames = PathKeyMap::new();
         match outcome {

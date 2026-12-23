@@ -9,12 +9,14 @@
 
 use std::cmp::{Ordering, max};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 
 use pr_core::catalog::types::CaptureGroup;
 use pr_core::file_actions::companions::is_companion_path;
+use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::file_actions::types::UndoResult;
 use pr_core::model::FileOperationType;
-use pr_core::text::dotnet_path::get_file_name;
+use pr_core::text::dotnet_path::{get_directory_name, get_file_name};
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 use pr_l10n::keys;
 
@@ -163,20 +165,7 @@ impl FileActionController {
         // C# TryHandleRenameUndoAsync returns false for a successful restore outside this folder;
         // continue through the generic path below so its move-position/session handling still runs.
         if rename_undo && (in_folder || !result.succeeded) {
-            let mut renames = pr_core::file_actions::rename::PathKeyMap::new();
-            if result.succeeded && result.restored_paths.as_ref().is_none_or(Vec::is_empty) {
-                if let (Some(new_path), source) = (result.destination.as_deref(), result.source.as_str()) {
-                    if !new_path.is_empty() && !source.is_empty() {
-                        renames.insert(new_path.to_owned(), source.to_owned());
-                    }
-                }
-            } else if let Some(restored) = result.restored_paths.as_ref() {
-                for old_path in restored {
-                    if let Some(new_path) = self.renamed_to.get(old_path) {
-                        renames.insert(new_path.clone(), old_path.clone());
-                    }
-                }
-            }
+            let renames = self.restored_from(&result, true);
             let _ = self.apply_rename_undo(cx, &renames, in_folder);
             if self.present == PresentState::Running {
                 self.parked = Some(ParkedTail::Rename(super::actions::RenameTail {
@@ -331,6 +320,49 @@ impl FileActionController {
         }
 
         Self::finish_undo(cx, result)
+    }
+
+    /// Rust-only (R5a): where the files the running undo put back were, mapped to where they are now, whether or not
+    /// this window still shows their folder.
+    pub(crate) fn undone_paths(&self, result: &UndoResult) -> PathKeyMap {
+        let rename = self
+            .undo_in_flight
+            .as_ref()
+            .is_some_and(|flight| flight.rename_identity.is_some());
+        self.restored_from(result, rename)
+    }
+
+    /// `old path -> restored path` of an undo. A `rename` of several files is looked up in the remembered new names; a
+    /// Move keeps the file names, so its files were in the folder of `destination`.
+    fn restored_from(&self, result: &UndoResult, rename: bool) -> PathKeyMap {
+        let mut paths = PathKeyMap::new();
+        let destination = result.destination.as_deref().filter(|path| !path.is_empty());
+        match result.restored_paths.as_ref().filter(|restored| !restored.is_empty()) {
+            Some(restored) => {
+                let folder = destination.and_then(get_directory_name);
+                for path in restored {
+                    let was = if rename {
+                        self.renamed_to.get(path).cloned()
+                    } else {
+                        folder.as_deref().map(|folder| {
+                            Path::new(folder)
+                                .join(get_file_name(path))
+                                .to_string_lossy()
+                                .into_owned()
+                        })
+                    };
+                    if let Some(was) = was {
+                        paths.insert(was, path.clone());
+                    }
+                }
+            }
+            None => {
+                if let Some(destination) = destination.filter(|_| result.succeeded && !result.source.is_empty()) {
+                    paths.insert(destination.to_owned(), result.source.clone());
+                }
+            }
+        }
+        paths
     }
 
     /// The restored paths of a capture undo that are in the current folder (`None` when the result lists none).
