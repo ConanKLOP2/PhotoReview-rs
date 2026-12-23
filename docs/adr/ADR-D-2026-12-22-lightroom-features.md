@@ -181,6 +181,15 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - A write that would pass 16 MiB fails and leaves the file (for `collections.json` too); entries are never pruned.
 - Not followed: the file-action hooks collections use; the fingerprint covers renames and copies.
 
+### Showing edited photos (plan PR E3)
+
+- The single view shows a photo that has an edit with its tone applied; the crop (E7), thumbnails and the Compare view are not edited. Without any edit the only cost is one job per folder that finds no `edits.json`.
+- The lookup and the render run on a worker. The photo shows unedited first and the edited image swaps in as the same source (no fade, zoom and pan kept), except for the neighbour in the direction of travel, whose edit is prepared ahead. At another size of a photo already shown edited (zoom to 100 %), the edited image on screen stays until the new one is ready, so unedited pixels do not flash in.
+- At most four edited previews and one edited full-resolution image are held, outside the RAM cache budget; edited images never enter the preview or disk cache. Leaving a photo releases its full-resolution edit.
+- File actions do not wait for an edit being rendered.
+- `edits.json` is read once per folder load; an edit written by another window shows after a reload. A damaged or newer file shows no edits. A photo whose content changed since it was edited keeps the recipe, and this is only logged.
+- Undo: revert plan PR E3; `edits.json` is not changed by showing, apart from the copy of a recipe to a renamed or copied photo (see "Edit recipes").
+
 ### Scope
 
 - Quick edit works on an 8-bit sRGB image (exposure ±2 EV, white balance, contrast, crop), is stored by the app only and never writes `crs:` data; LrC does not see it (P-506).

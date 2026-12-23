@@ -1,0 +1,415 @@
+//! Rust-only (Lightroom E3): edited photos are shown with their edit, on the presenter with a fake edit source and a
+//! fake renderer.
+
+use crate::support;
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use pr_app::coordinators::develop::{EditAnswer, EditSource, ToneRenderer};
+use pr_app::coordinators::zoom_detail::same_platform_image;
+use pr_core::file_actions::rename::PathKeyMap;
+use pr_imaging::decode_types::PlatformImage;
+use pr_imaging::develop::ToneRecipe;
+use pr_imaging::pixels::PixelBufferError;
+use support::present_helpers::{GatedDecoder, start};
+use support::presenter_fakes::{FixtureOptions, ImageCall, PresenterFixture, build_thumbnail_cache_with};
+use support::preview_fakes::{Gate, SizedDecoder, lock, sized_image};
+
+const A: &str = "a.jpg";
+const B: &str = "b.jpg";
+const C: &str = "c.jpg";
+
+fn tone() -> ToneRecipe {
+    ToneRecipe {
+        exposure: 50,
+        ..ToneRecipe::default()
+    }
+}
+
+#[derive(Default)]
+struct FakeSource {
+    /// By file name; `Unchanged` when not listed.
+    answers: Mutex<HashMap<String, EditAnswer>>,
+    empty: AtomicBool,
+    lookups: Mutex<Vec<String>>,
+    resets: AtomicUsize,
+    gates: Mutex<HashMap<String, Arc<Gate>>>,
+}
+
+impl FakeSource {
+    fn edit(&self, name: &str) {
+        lock(&self.answers).insert(name.to_owned(), EditAnswer::Tone(tone()));
+    }
+
+    fn gate(&self, name: &str) -> Arc<Gate> {
+        let gate = Gate::new();
+        lock(&self.gates).insert(name.to_owned(), Arc::clone(&gate));
+        gate
+    }
+
+    fn lookups(&self, name: &str) -> usize {
+        lock(&self.lookups).iter().filter(|seen| *seen == name).count()
+    }
+
+    fn total_lookups(&self) -> usize {
+        lock(&self.lookups).len()
+    }
+}
+
+impl EditSource for FakeSource {
+    fn lookup(&self, photo: &str) -> EditAnswer {
+        let name = std::path::Path::new(photo)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        lock(&self.lookups).push(name.clone());
+        let gate = lock(&self.gates).get(&name).cloned();
+        if let Some(gate) = gate {
+            assert!(gate.wait(), "the lookup gate of {name} was never opened");
+        }
+        if self.empty.load(Ordering::SeqCst) {
+            return EditAnswer::NoEditsAtAll;
+        }
+        lock(&self.answers).get(&name).copied().unwrap_or(EditAnswer::Unchanged)
+    }
+
+    fn reset(&self) {
+        self.resets.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// What the fake renderer puts on screen: which image it was built from, and the tone.
+#[derive(Debug)]
+struct Edited {
+    base: usize,
+    tone: ToneRecipe,
+}
+
+#[derive(Default)]
+struct Renders {
+    count: AtomicUsize,
+    fail: AtomicBool,
+}
+
+impl Renders {
+    fn count(&self) -> usize {
+        self.count.load(Ordering::SeqCst)
+    }
+}
+
+fn address(image: &PlatformImage) -> usize {
+    match image {
+        PlatformImage::Opaque(any) => Arc::as_ptr(any).cast::<u8>() as usize,
+        PlatformImage::Pixels(pixels) => Arc::as_ptr(pixels) as usize,
+    }
+}
+
+fn renderer(renders: &Arc<Renders>) -> ToneRenderer {
+    let renders = Arc::clone(renders);
+    Arc::new(move |base: &PlatformImage, tone: &ToneRecipe| {
+        renders.count.fetch_add(1, Ordering::SeqCst);
+        if renders.fail.load(Ordering::SeqCst) {
+            return Err(PixelBufferError::Disposed);
+        }
+        let edited = Edited {
+            base: address(base),
+            tone: *tone,
+        };
+        Ok(Some(PlatformImage::Opaque(Arc::new(edited))))
+    })
+}
+
+fn edit_of(call: &ImageCall) -> Option<&Edited> {
+    match call.image.as_ref()? {
+        PlatformImage::Opaque(any) => any.downcast_ref::<Edited>(),
+        PlatformImage::Pixels(_) => None,
+    }
+}
+
+struct Rig {
+    f: PresenterFixture,
+    source: Arc<FakeSource>,
+    renders: Arc<Renders>,
+}
+
+impl Rig {
+    fn new(names: &[&str]) -> Self {
+        Self::over(PresenterFixture::new(SizedDecoder::new(), names))
+    }
+
+    fn over(mut f: PresenterFixture) -> Self {
+        let source = Arc::new(FakeSource::default());
+        let renders = Arc::new(Renders::default());
+        f.presenter
+            .set_develop(Arc::clone(&source) as Arc<dyn EditSource>, renderer(&renders));
+        Self { f, source, renders }
+    }
+
+    /// Until the present and every edit job are done.
+    fn settle(&mut self) {
+        self.f
+            .pump_until(|f| f.presenter.is_idle() && !f.presenter.is_developing());
+    }
+
+    /// Until the present is done; an edit job may still wait at a gate.
+    fn present_only(&mut self, index: i32) {
+        start(&mut self.f, index);
+        self.f.pump_until(|f| f.presenter.is_idle());
+    }
+
+    fn show(&mut self, index: i32) {
+        start(&mut self.f, index);
+        self.settle();
+    }
+
+    fn images(&self) -> Vec<ImageCall> {
+        lock(&self.f.sink_log).images.clone()
+    }
+
+    fn last(&self) -> ImageCall {
+        self.images().pop().expect("an image call")
+    }
+
+    fn any_edited(&self) -> bool {
+        self.images().iter().any(|call| edit_of(call).is_some())
+    }
+
+    fn cached_preview(&self, name: &str) -> PlatformImage {
+        self.f
+            .service
+            .try_get_cached_preview_path(&self.f.path(name))
+            .expect("a cached preview")
+            .platform_image()
+            .clone()
+    }
+}
+
+#[test]
+fn a_photo_without_an_edit_keeps_the_image_of_the_cache() {
+    let mut rig = Rig::new(&[A]);
+    rig.show(0);
+
+    assert_eq!(rig.renders.count(), 0);
+    let shown = rig.last().image.expect("an image");
+    assert!(same_platform_image(&shown, &rig.cached_preview(A)));
+}
+
+#[test]
+fn an_empty_edit_book_stops_the_lookups_until_the_folder_is_reset() {
+    // One photo, so no prefetch: the number of lookups is exact.
+    let mut rig = Rig::new(&[A]);
+    rig.source.empty.store(true, Ordering::SeqCst);
+    rig.show(0);
+    rig.show(0);
+    assert_eq!(rig.source.total_lookups(), 1);
+
+    rig.f.presenter.reset_file_identity();
+    rig.show(0);
+
+    assert_eq!(rig.source.resets.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.source.total_lookups(), 2);
+}
+
+#[test]
+fn the_preview_shows_first_and_the_edit_swaps_in_as_the_same_source() {
+    let mut rig = Rig::new(&[A]);
+    rig.source.edit(A);
+    let gate = rig.source.gate(A);
+    rig.present_only(0);
+    assert!(!rig.any_edited());
+    let preview = rig.last().image.expect("the preview");
+
+    gate.open();
+    rig.settle();
+
+    let swap = rig.last();
+    let edited = edit_of(&swap).expect("the edited image");
+    assert_eq!(edited.base, address(&preview));
+    assert_eq!(edited.tone, tone());
+    assert!(!swap.is_file_change);
+    assert!(swap.is_same_source_swap);
+    assert_eq!((swap.original_width, swap.original_height), (6000, 4000));
+}
+
+#[test]
+fn the_edit_of_a_photo_the_viewer_left_is_never_shown() {
+    let mut rig = Rig::new(&[A, B]);
+    rig.source.edit(A);
+    let gate = rig.source.gate(A);
+    rig.present_only(0);
+
+    rig.show(1);
+    gate.open();
+    rig.settle();
+
+    assert!(!rig.any_edited());
+}
+
+#[test]
+fn the_edit_of_the_next_photo_is_prepared_ahead() {
+    let mut rig = Rig::new(&[A, B]);
+    rig.source.edit(B);
+    rig.show(0);
+    assert_eq!(rig.renders.count(), 1);
+    let before = rig.images().len();
+
+    rig.show(1);
+
+    assert!(rig.f.presenter.last_present_started_from_ram());
+    assert!(edit_of(&rig.images()[before]).is_some(), "edited at once");
+    assert_eq!(rig.source.lookups(B), 1);
+    assert_eq!(rig.renders.count(), 1);
+}
+
+#[test]
+fn going_back_prepares_the_previous_neighbour() {
+    let mut rig = Rig::new(&[A, B, C]);
+    rig.source.edit(A);
+    rig.show(2);
+    rig.show(1);
+    assert_eq!(rig.source.lookups(A), 1);
+    let before = rig.images().len();
+
+    rig.show(0);
+
+    assert!(edit_of(&rig.images()[before]).is_some(), "edited at once");
+}
+
+#[test]
+fn a_prefetch_still_running_for_the_shown_photo_is_not_doubled_and_applies() {
+    let mut rig = Rig::new(&[A, B]);
+    rig.source.edit(B);
+    let gate = rig.source.gate(B);
+    rig.present_only(0);
+
+    rig.present_only(1);
+    assert!(!rig.any_edited());
+    gate.open();
+    rig.settle();
+
+    assert!(edit_of(&rig.last()).is_some());
+    assert_eq!(rig.source.lookups(B), 1);
+}
+
+#[test]
+fn zoom_never_shows_the_unedited_original_and_held_edits_are_reused() {
+    let mut rig = Rig::new(&[A]);
+    rig.source.edit(A);
+    rig.show(0);
+    let preview_edit = edit_of(&rig.last()).expect("edited").base;
+    let before = rig.images().len();
+
+    rig.f.presenter.set_viewer_zoom(Some(1.0));
+    rig.settle();
+
+    let zoomed = rig.images()[before..].to_vec();
+    assert_eq!(zoomed.len(), 1, "nothing until the edited original is ready");
+    let original_edit = edit_of(&zoomed[0]).expect("edited original").base;
+    assert_ne!(original_edit, preview_edit);
+    assert_eq!(rig.renders.count(), 2);
+
+    rig.f.presenter.set_viewer_zoom(None);
+    assert_eq!(edit_of(&rig.last()).expect("edited preview").base, preview_edit);
+    rig.f.presenter.set_viewer_zoom(Some(1.0));
+    assert_eq!(edit_of(&rig.last()).expect("edited original").base, original_edit);
+    assert_eq!(rig.renders.count(), 2);
+}
+
+#[test]
+fn a_failed_render_leaves_the_photo_unedited_at_every_size() {
+    let mut rig = Rig::new(&[A]);
+    rig.source.edit(A);
+    rig.renders.fail.store(true, Ordering::SeqCst);
+    rig.show(0);
+    assert!(!rig.any_edited());
+
+    rig.f.presenter.set_viewer_zoom(Some(1.0));
+    rig.settle();
+
+    let original = rig.last().image.expect("the original");
+    assert!(!rig.any_edited());
+    assert!(!same_platform_image(&original, &rig.cached_preview(A)), "the original");
+    assert_eq!(rig.renders.count(), 2);
+}
+
+#[test]
+fn a_compare_pair_is_not_edited() {
+    let (left, right) = ("photo.jpg", "photo (1).jpg");
+    let mut rig = Rig::new(&[left, right]);
+    rig.source.edit(left);
+    rig.source.edit(right);
+
+    rig.show(0);
+    rig.show(0);
+
+    assert!(rig.f.presenter.is_compare_visible());
+    assert!(!rig.any_edited());
+}
+
+#[test]
+fn a_thumbnail_placeholder_is_not_edited() {
+    let decoder = GatedDecoder::new(sized_image(600, 400, 6000, 4000, true));
+    let thumbnail = sized_image(160, 120, 6000, 4000, false);
+    let scratch = pr_test_support::TempRoot::new("develop-thumbs");
+    let cache = build_thumbnail_cache_with(
+        &scratch.join("thumbs"),
+        Arc::new(move |_path: &str, _cancel: &pr_core::sync::CancelToken| Ok(Some(Arc::clone(&thumbnail)))),
+    );
+    let mut rig = Rig::over(PresenterFixture::with_options(
+        Arc::clone(&decoder) as _,
+        &[A],
+        FixtureOptions {
+            thumbnails: Some(cache),
+            ..FixtureOptions::default()
+        },
+    ));
+    rig.source.edit(A);
+
+    start(&mut rig.f, 0);
+    rig.f
+        .pump_until(|f| lock(&f.sink_log).images.iter().any(|call| call.image.is_some()));
+    assert_eq!(rig.source.total_lookups(), 0);
+    decoder.release();
+    rig.settle();
+
+    assert_eq!(rig.renders.count(), 1);
+    assert!(edit_of(&rig.last()).is_some());
+}
+
+#[test]
+fn a_renamed_photo_is_looked_up_again() {
+    let mut rig = Rig::new(&[A]);
+    rig.show(0);
+    let mut renames = PathKeyMap::new();
+    renames.insert(rig.f.path(A), rig.f.path(B));
+
+    rig.f.presenter.retarget_path(&renames, &rig.f.format.ctx());
+    rig.show(0);
+
+    assert_eq!(rig.source.lookups(A), 2);
+}
+
+#[test]
+fn a_file_that_changed_is_looked_up_again() {
+    let mut rig = Rig::new(&[A]);
+    rig.show(0);
+    rig.show(0);
+    assert_eq!(rig.source.lookups(A), 1, "the answer is remembered");
+
+    std::fs::write(rig.f.path(A), [0xFF, 0xD8, 0xFF, 0xD9, 0x00]).expect("rewrite");
+    rig.show(0);
+
+    assert_eq!(rig.source.lookups(A), 2);
+}
+
+#[test]
+fn an_edited_image_never_enters_the_preview_cache() {
+    let mut rig = Rig::new(&[A]);
+    rig.source.edit(A);
+    rig.show(0);
+    let edited = edit_of(&rig.last()).expect("edited").base;
+
+    assert_eq!(address(&rig.cached_preview(A)), edited);
+}

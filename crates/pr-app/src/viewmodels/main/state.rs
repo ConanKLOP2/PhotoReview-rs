@@ -35,6 +35,7 @@ use super::library::LibraryState;
 use super::navigation::{Deferred, OwnershipRequest, PendingOpen};
 use super::notify_move::SinkLog;
 use super::rating::{AfterWrites, RatingSwitch, RatingSwitchEvent};
+use crate::coordinators::develop::{EditSource, ToneRenderer};
 use crate::coordinators::duplicate_cleanup::{DuplicateCleanupController, DuplicateCleanupEvent};
 use crate::coordinators::file_action_gate::{FileActionGate, GateTurn};
 use crate::coordinators::file_actions::recycle::{FileActionController, FileActionEvent, TextSource};
@@ -995,6 +996,11 @@ impl MainViewModel {
     /// C# `Presenter.DeferNextPreloadKick = value`.
     pub fn set_defer_next_preload_kick(&mut self, value: bool) {
         self.presenter.set_defer_next_preload_kick(value);
+    }
+
+    /// Rust-only (E3): shows edited photos with their edit. Once, before the first photo.
+    pub fn set_develop(&mut self, source: Arc<dyn EditSource>, renderer: ToneRenderer) {
+        self.presenter.set_develop(source, renderer);
     }
 
     /// C# `Compare` (the instance lives in the presenter).
