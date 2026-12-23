@@ -107,6 +107,7 @@ mod menus_zoom_rules;
 mod metadata_badge_reads;
 mod metadata_index;
 mod metadata_r5a_mutants;
+mod metadata_r5b_mutants;
 mod metadata_r6_mutants;
 mod misc_app_log;
 mod misc_build_info;

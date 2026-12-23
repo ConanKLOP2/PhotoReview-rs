@@ -163,6 +163,9 @@ pub struct ElementBase {
     pub vertical_alignment: OverlayVerticalAlignment,
     /// C# `MaxWidth` (default `+infinity`), the width cap of the box excluding the margin.
     pub max_width: f64,
+    /// Rust-only: ids of siblings in a `LayerElement` that this element moves below when their boxes overlap, listed
+    /// from the top one down.
+    pub stacks_below: &'static [&'static str],
     /// C# `IsHitTestVisible`. Set by the element at construction: `true` by default, `false` for `TextElement`.
     pub is_hit_test_visible: bool,
     bounds: RectD,
@@ -183,6 +186,7 @@ impl ElementBase {
             horizontal_alignment: OverlayHorizontalAlignment::Stretch,
             vertical_alignment: OverlayVerticalAlignment::Stretch,
             max_width: f64::INFINITY,
+            stacks_below: &[],
             is_hit_test_visible,
             bounds: RectD::default(),
             desired_size: SizeD::default(),

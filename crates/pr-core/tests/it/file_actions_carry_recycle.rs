@@ -489,6 +489,30 @@ fn group_delete_takes_the_sidecars_the_group_does_not_list_only_with_carrying_on
 }
 
 #[test]
+fn group_delete_keeps_a_listed_sidecar_shared_with_a_raw_outside_the_group() {
+    for other in [r"C:\shots\IMG_1.dng", r"C:\shots\IMG_1.pef"] {
+        for carrying in [true, false] {
+            let env = Env::new();
+            capture(&env);
+            env.add(other, "a second raw");
+            let service = if carrying { env.service() } else { env.plain_service() };
+
+            let result = service.execute_group(&delete_group(), &CancelToken::none());
+
+            assert!(result.succeeded, "{:?}", result.error);
+            assert_eq!(env.binned().contains(&PathBuf::from(XMP)), !carrying, "{other}");
+            assert_eq!(env.exists(XMP), carrying, "{other}");
+            if carrying {
+                assert_eq!(result.companions.expect("report").left_behind, [XMP, ACR]);
+                for entry in env.entries() {
+                    assert!(!manifest(&entry).contains(&XMP));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn group_delete_goes_on_without_a_sidecar_that_fails_only_with_carrying_on() {
     for carrying in [true, false] {
         let env = Env::new();

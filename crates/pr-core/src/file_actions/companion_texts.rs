@@ -23,6 +23,10 @@ pub enum CompanionText<'a> {
     NameTaken(&'a str),
     /// Note after an action: the destination already holds the identical file, so the source one stays.
     AlreadyThere(&'a str),
+    /// Note after a Move or Copy: the photo now shares or takes over these files that were at the destination.
+    TakenOver(&'a str),
+    /// Note after a Move or Copy: a RAW at the destination shares these sidecars of the photo.
+    SharedThere(&'a str),
     /// Note after an undo: the photo is back, these sidecars are not.
     NotReturned(&'a str),
     /// Note after a failed action: these files are at the destination and could not be taken back.
@@ -63,12 +67,16 @@ pub fn report_notice(language_code: &str, report: &CompanionReport) -> Option<St
     let left = names(&report.left_behind);
     let taken = names(&report.name_taken);
     let there = names(&report.already_there);
+    let adopted = names(&report.adopted);
+    let shared = names(&report.shared_there);
     let kept = names(&report.not_recycled);
     let gone = names(&report.recycle_unconfirmed);
     let parts: Vec<String> = [
         (&left, CompanionText::LeftBehind(&left)),
         (&taken, CompanionText::NameTaken(&taken)),
         (&there, CompanionText::AlreadyThere(&there)),
+        (&adopted, CompanionText::TakenOver(&adopted)),
+        (&shared, CompanionText::SharedThere(&shared)),
         (&kept, CompanionText::NotRecycled(&kept)),
         (&gone, CompanionText::RecycleUnconfirmed(&gone)),
     ]
@@ -115,6 +123,12 @@ pub fn english(text: CompanionText<'_>) -> String {
         }
         CompanionText::AlreadyThere(names) => {
             format!("The destination already has an identical sidecar, so this one stays: {names}.")
+        }
+        CompanionText::TakenOver(names) => {
+            format!("Sidecar already at the destination is now shared or taken over by the photo: {names}.")
+        }
+        CompanionText::SharedThere(names) => {
+            format!("Sidecar now shared with a RAW file at the destination: {names}.")
         }
         CompanionText::NotReturned(names) => {
             format!("The photo is back, but these sidecars could not be returned: {names}.")
@@ -178,6 +192,12 @@ pub fn vietnamese(text: CompanionText<'_>) -> String {
         }
         CompanionText::AlreadyThere(names) => {
             format!("Nơi đến đã có tệp đi kèm giống hệt nên tệp này ở lại: {names}.")
+        }
+        CompanionText::TakenOver(names) => {
+            format!("Tệp đi kèm đã có ở nơi đến nay được ảnh này dùng chung hoặc nhận luôn: {names}.")
+        }
+        CompanionText::SharedThere(names) => {
+            format!("Tệp đi kèm nay dùng chung với một tệp RAW ở nơi đến: {names}.")
         }
         CompanionText::NotReturned(names) => {
             format!("Ảnh đã được trả về, nhưng không trả được các tệp đi kèm: {names}.")
@@ -243,12 +263,16 @@ mod tests {
 
         report.name_taken = vec![r"C:\f\n.xmp".to_owned()];
         report.already_there = vec![r"C:\f\c.xmp".to_owned()];
+        report.adopted = vec![r"D:\g\f.xmp".to_owned()];
+        report.shared_there = vec![r"C:\f\g.xmp".to_owned()];
         report.not_recycled = vec![r"C:\f\d.xmp".to_owned()];
         report.recycle_unconfirmed = vec![r"C:\f\e.xmp".to_owned()];
         let expected = [
             CompanionText::LeftBehind("a.xmp, b.acr"),
             CompanionText::NameTaken("n.xmp"),
             CompanionText::AlreadyThere("c.xmp"),
+            CompanionText::TakenOver("f.xmp"),
+            CompanionText::SharedThere("g.xmp"),
             CompanionText::NotRecycled("d.xmp"),
             CompanionText::RecycleUnconfirmed("e.xmp"),
         ]
@@ -271,6 +295,8 @@ mod tests {
             CompanionText::LeftBehind("x.xmp"),
             CompanionText::NameTaken("x.xmp"),
             CompanionText::AlreadyThere("x.xmp"),
+            CompanionText::TakenOver("x.xmp"),
+            CompanionText::SharedThere("x.xmp"),
             CompanionText::NotReturned("x.xmp"),
             CompanionText::AtDestination("x.xmp"),
             CompanionText::StillInSource("x.xmp"),

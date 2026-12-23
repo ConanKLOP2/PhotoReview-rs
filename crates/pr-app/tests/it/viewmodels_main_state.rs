@@ -310,6 +310,43 @@ fn bridge_zoom_mode_change_is_returned_once_by_take_viewer_zoom_change() {
 }
 
 #[test]
+fn bridge_swap_that_moves_a_fit_height_zoom_reports_it() {
+    let (bridge, viewer) = main_vm::bridge();
+    bridge.on_set_current_image(&main_vm::image_change(Some("A.JPG"), 6000, 4000, false), true);
+    let settings = AppSettings {
+        initial_view_mode: InitialViewMode::FitHeight,
+        ..AppSettings::default()
+    };
+    assert!(bridge.apply_initial_view((800.0, 600.0), &settings));
+    let before = viewer.borrow().effective_zoom();
+    assert_eq!(bridge.take_viewer_zoom_change(), Some(before));
+
+    // The same photo cropped.
+    bridge.on_set_current_image(&main_vm::image_change(Some("A.JPG"), 1800, 1200, true), false);
+
+    let after = viewer.borrow().effective_zoom();
+    assert_ne!(after, before);
+    assert_eq!(bridge.take_viewer_zoom_change(), Some(after));
+}
+
+#[test]
+fn bridge_swap_at_an_explicit_zoom_reports_no_zoom_change() {
+    let (bridge, _viewer) = main_vm::bridge();
+    bridge.on_set_current_image(&main_vm::image_change(Some("A.JPG"), 6000, 4000, false), true);
+    let settings = AppSettings {
+        initial_view_mode: InitialViewMode::ClickZoomLevel,
+        click_zoom_percent: 175,
+        ..AppSettings::default()
+    };
+    assert!(bridge.apply_initial_view((800.0, 600.0), &settings));
+    assert_eq!(bridge.take_viewer_zoom_change(), Some(Some(1.75)));
+
+    bridge.on_set_current_image(&main_vm::image_change(Some("A.JPG"), 1800, 1200, true), false);
+
+    assert_eq!(bridge.take_viewer_zoom_change(), None);
+}
+
+#[test]
 fn apply_initial_view_applies_the_configured_mode_and_click_zoom_percent() {
     // C#: MainViewModelAdvancedTests.ApplyInitialView_AppliesTheConfiguredModeAndClickZoomPercent
     let (bridge, viewer) = main_vm::bridge();

@@ -143,8 +143,8 @@ fn check(cancel: &CancelToken) -> Result<(), ExportFailure> {
     }
 }
 
-/// The whole export job: take the `unsaved` edit of the photo, else look its saved edit up, then let `exporter` do the
-/// rest.
+/// The whole export job: take `unsaved` (the edit of the photo the window holds, which the saved edits looked up here may
+/// not have yet), else look its saved edit up, then let `exporter` do the rest.
 pub fn run_export(
     exporter: &dyn JpegExporter,
     edits: Option<&dyn EditSource>,

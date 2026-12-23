@@ -445,7 +445,24 @@ fn toggle_survey_on_the_last_photo_says_that_two_photos_are_needed() {
     assert!(!env.vm.survey().is_open());
     assert_eq!(
         env.vm.status_text(),
-        feature_texts::english(FeatureText::SurveyNeedsTwo)
+        feature_texts::english(FeatureText::SurveyNeedsTwo { mark_key: true })
+    );
+}
+
+#[test]
+fn the_two_photo_sentence_drops_the_mark_key_when_s_is_bound() {
+    let (mut env, _) = album(&NAMES);
+    let mut settings = (*env.vm.settings()).clone();
+    settings.shortcuts.compare = "S".to_owned();
+    env.vm.set_settings(Arc::new(settings));
+    env.vm.last();
+    env.settle();
+
+    env.vm.toggle_survey();
+
+    assert_eq!(
+        env.vm.status_text(),
+        feature_texts::english(FeatureText::SurveyNeedsTwo { mark_key: false })
     );
 }
 

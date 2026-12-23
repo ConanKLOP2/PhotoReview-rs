@@ -503,8 +503,8 @@ fn raw_original_mode_image_already_at_sensor_size_never_decodes_again() {
     assert_eq!(raw_decoder.total_original_decodes(), 0);
 }
 
-// No C# twin, derived from ZoomDetailLoader.OnPreviewPresented line 142 (a RAW path arms nothing in ANY loading
-// mode when the RAW full decoder is not in use, even with a standard-mode key).
+// No C# twin, derived from ZoomDetailLoader.OnPreviewPresented line 142 (a RAW path loads nothing in ANY loading
+// mode when the RAW full decoder is not in use, even with a standard-mode key; a crop is the Rust-only exception).
 #[test]
 fn raw_preview_with_the_full_decoder_off_arms_nothing_in_preview_mode() {
     let raw_decoder = SizedDecoder::new();
@@ -517,6 +517,36 @@ fn raw_preview_with_the_full_decoder_off_arms_nothing_in_preview_mode() {
     assert!(!fixture.loader.pending_load());
     assert_eq!(raw_decoder.total_original_decodes(), 0);
     assert_eq!(fixture.refresh(1.0), ZoomDetailRefreshResult::AlreadyFullResolution);
+}
+
+// Rust-only (E7).
+#[test]
+fn a_cropped_raw_without_the_full_decoder_loads_the_embedded_jpeg_at_sensor_size() {
+    let raw_decoder = SizedDecoder::new();
+    let options = raw_options(&raw_decoder, false, false);
+    let embedded: Arc<dyn ImageDecoder> = Arc::new(EmbeddedRawDecoder { downscaled: true });
+    let mut fixture = Fixture::build_over(raw_decoder.clone(), embedded, options, None);
+    fixture.present_preview("crop.cr2", &sized_image(600, 400, 6000, 4000, true));
+    fixture.set_zoom(Some(1.0));
+    fixture.set_zoom(None);
+    assert!(!fixture.loader.pending_load());
+    assert!(fixture.effects.is_empty());
+    assert_eq!(fixture.refresh(1.0), ZoomDetailRefreshResult::AlreadyFullResolution);
+
+    let effects = fixture.loader.require_original();
+    fixture.effects.extend(effects);
+    fixture.finish_load();
+
+    assert_eq!(
+        fixture.loader.held_original().map(|held| held.pixel_width()),
+        Some(2000)
+    );
+    let shown = fixture.shown();
+    assert_eq!(
+        shown.last().map(|(_, width, height)| (*width, *height)),
+        Some((6000, 4000))
+    );
+    assert_eq!(raw_decoder.total_original_decodes(), 0);
 }
 
 // C#: ZoomDetailTests.RawOnZoom_SupersededLoadFinishingLate_DoesNotClearTheNewerLoadsIndicator

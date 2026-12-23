@@ -52,6 +52,7 @@ use crate::coordinators::sibling_navigator::{
 };
 use crate::coordinators::traits::{IFolderPicker, IPreloadController};
 use crate::coordinators::zoom_detail::{BackgroundRunner, CompletionInbox};
+use crate::input::shortcut_router::{RouteState, SurveyKeys};
 use crate::overlay::model::OverlayModel;
 use crate::services::contracts::ClipboardService;
 use crate::services::prewarm::{PrewarmPreviews, PrewarmTask};
@@ -490,7 +491,8 @@ impl PresentationBridge {
     /// `set_current_image` sink call. In this order: (1) `is_file_change` records `ImageChangingEventArgs` (first one wins);
     /// (2) `new_image = !eq_ignore_case(change.presented_path, last_notified_image_path)` (`None` equals `None`), then the last
     /// path is replaced; (3) `new_image` resets `ForceHighQualityScaling` to false; (4) `change.is_same_source_swap` ->
-    /// `swap_source_size(w, h, hook)` else `set_source_size(w, h, new_image)`; a `zoom_mode_changed` update stores
+    /// `swap_source_size(w, h, hook)` else `set_source_size(w, h, new_image)`; a `zoom_mode_changed` update, or a swap
+    /// that moved the zoom (Fit width / height on a new size), stores
     /// `Some(viewer.effective_zoom())` for [`take_viewer_zoom_change`](Self::take_viewer_zoom_change); (5) the viewer changes are
     /// accumulated; (6) `navigation_dirty = true` (the view model runs `NotifyNavigationStateChanged` after the call).
     pub fn on_set_current_image(&self, change: &ImageChange<'_>, is_file_change: bool) {
@@ -505,13 +507,14 @@ impl PresentationBridge {
         };
         state.last_notified_image_path = change.presented_path.map(str::to_owned);
         let viewer = state.viewer.clone();
-        let update = {
+        let (update, zoom_moved) = {
             let mut viewer = viewer.borrow_mut();
             if new_image {
                 let changes = viewer.set_force_high_quality_scaling(false);
                 state.pending.changes.viewer = state.pending.changes.viewer.union(changes);
             }
-            if change.is_same_source_swap {
+            let zoom_before = viewer.effective_zoom();
+            let update = if change.is_same_source_swap {
                 viewer.swap_source_size(change.original_width, change.original_height, &mut |before| {
                     if let Some(hook) = state.on_source_size_swapping.as_mut() {
                         hook(before);
@@ -519,10 +522,13 @@ impl PresentationBridge {
                 })
             } else {
                 viewer.set_source_size(change.original_width, change.original_height, new_image)
-            }
+            };
+            // A swap keeps Fit width / height by computing a new zoom: the zoom detail loader must hear of it.
+            let moved = change.is_same_source_swap && viewer.effective_zoom() != zoom_before;
+            (update, moved)
         };
         state.pending.changes.viewer = state.pending.changes.viewer.union(update.changes);
-        if update.zoom_mode_changed {
+        if update.zoom_mode_changed || zoom_moved {
             state.zoom_change = Some(viewer.borrow().effective_zoom());
         }
         state.pending.navigation_dirty = true;
@@ -1057,6 +1063,19 @@ impl MainViewModel {
     /// Rust-only (Lightroom plan C2): several photos are on screen (Compare or the survey).
     pub fn multi_view_visible(&self) -> bool {
         self.presenter.multi_view_visible()
+    }
+
+    /// Rust-only: what the shortcut router is told when a menu or a sentence names a key. The compare pair, capture
+    /// pair and full screen flags keep their defaults: nothing that asks names those keys.
+    pub fn route_state(&self) -> RouteState {
+        RouteState {
+            is_compare_visible: self.multi_view_visible(),
+            rating_enabled: self.rating_enabled(),
+            collections_enabled: self.collections_enabled(),
+            survey: SurveyKeys::of(Some(self.survey().cells().len())),
+            is_edit_mode: self.is_edit_mode(),
+            ..RouteState::new(false, self.has_images())
+        }
     }
 
     /// Rust-only (Lightroom plan C2): the selected photo of the multi-photo view.

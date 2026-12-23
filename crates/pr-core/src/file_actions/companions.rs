@@ -199,6 +199,20 @@ pub fn would_own_base(fs: &dyn FileSystem, photo: &str, leaving: &[String]) -> i
     Ok(true)
 }
 
+/// Rust-only: whether a RAW with the base name of `photo`, other than `photo` itself, is in its folder (`photo` need
+/// not be there yet).
+pub(crate) fn has_other_raw(fs: &dyn FileSystem, photo: &str) -> io::Result<bool> {
+    let directory = get_directory_name(photo).unwrap_or_default();
+    let file_name = get_file_name(photo);
+    let base = get_file_name_without_extension(photo);
+    let listing = fs.enumerate_files(Path::new(&directory), &format!("{base}.*"))?;
+    Ok(listing.iter().filter_map(|entry| entry.to_str()).any(|path| {
+        matches!(classify(path, base, file_name), Some(Role::Raw))
+            && !eq_ignore_case(get_file_name(path), file_name)
+            && !(is_orf(photo) && is_orf_by_product(path))
+    }))
+}
+
 /// Adds the one file of a kind; two spellings of the same name are ambiguous and go to `unresolved`.
 fn push_resolved(result: &mut PhotoCompanions, paths: Vec<String>, kind: CompanionKind, shared: bool, photo: &str) {
     let mut paths: Vec<String> = paths.into_iter().filter(|path| !eq_ignore_case(path, photo)).collect();

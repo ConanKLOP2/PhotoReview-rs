@@ -158,8 +158,10 @@ pub enum FeatureText<'a> {
     },
     /// Four photos are marked already.
     SurveyMarksFull,
-    /// The survey cannot open: fewer than two photos to show.
-    SurveyNeedsTwo,
+    /// The survey cannot open: fewer than two photos to show. `mark_key`: `S` still marks, so the sentence names it.
+    SurveyNeedsTwo {
+        mark_key: bool,
+    },
     /// The status line of edit mode: the chosen parameter and its value, as
     /// [`EditParam::value`] gives it.
     EditValue {
@@ -530,8 +532,11 @@ pub fn english(text: FeatureText<'_>) -> String {
         FeatureText::SurveyMarked { count } => format!("Marked for survey ({count} of 4)."),
         FeatureText::SurveyUnmarked { count } => format!("Survey mark removed ({count} of 4)."),
         FeatureText::SurveyMarksFull => "Four photos are marked already.".to_owned(),
-        FeatureText::SurveyNeedsTwo => {
+        FeatureText::SurveyNeedsTwo { mark_key: true } => {
             "A survey needs two photos: mark them with S, or go to a photo that has one after it.".to_owned()
+        }
+        FeatureText::SurveyNeedsTwo { mark_key: false } => {
+            "A survey needs two photos: go to a photo that has one after it.".to_owned()
         }
         FeatureText::EditValue { param, value } => {
             format!("Edit: {} {}", english_param(param), english_number(param, value))
@@ -655,7 +660,10 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::SurveyMarked { count } => format!("Đã đánh dấu để xem nhiều ảnh ({count}/4)."),
         FeatureText::SurveyUnmarked { count } => format!("Đã bỏ đánh dấu xem nhiều ảnh ({count}/4)."),
         FeatureText::SurveyMarksFull => "Đã đánh dấu đủ 4 ảnh.".to_owned(),
-        FeatureText::SurveyNeedsTwo => {
+        FeatureText::SurveyNeedsTwo { mark_key: false } => {
+            "Cần ít nhất 2 ảnh để xem nhiều ảnh: hãy chuyển đến ảnh còn có ảnh phía sau.".to_owned()
+        }
+        FeatureText::SurveyNeedsTwo { mark_key: true } => {
             "Cần ít nhất 2 ảnh để xem nhiều ảnh: đánh dấu bằng phím S, hoặc chuyển đến ảnh còn có ảnh phía sau."
                 .to_owned()
         }
@@ -842,7 +850,8 @@ mod tests {
             FeatureText::SurveyMarked { count: 3 },
             FeatureText::SurveyUnmarked { count: 3 },
             FeatureText::SurveyMarksFull,
-            FeatureText::SurveyNeedsTwo,
+            FeatureText::SurveyNeedsTwo { mark_key: true },
+            FeatureText::SurveyNeedsTwo { mark_key: false },
             FeatureText::EditValue {
                 param: EditParam::Exposure,
                 value: -5,
