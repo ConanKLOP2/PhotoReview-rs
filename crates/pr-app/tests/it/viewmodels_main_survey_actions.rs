@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter};
 use pr_app::localization::feature_texts::{self, FeatureText};
-use pr_core::metadata::{Rating, XmpChange};
+use pr_core::metadata::{Rating, Replaced, XmpChange};
 use pr_core::model::RawPairMode;
 use pr_imaging::decode_types::{DecodeRequest, DecodedImageView, ImageInfo};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
@@ -228,8 +228,13 @@ fn a_folder_change_drops_the_queued_survey_command() {
 struct Accepts;
 
 impl MetadataWriter for Accepts {
-    fn write(&self, _photo: &str, _change: &XmpChange) -> Result<(), MetadataFailure> {
-        Ok(())
+    fn write(
+        &self,
+        _photo: &str,
+        _change: &XmpChange,
+        _expected: Option<&XmpChange>,
+    ) -> Result<Replaced, MetadataFailure> {
+        Ok(Replaced::Nothing)
     }
 }
 

@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pr_app::input::primitives::{PointD, SizeD};
 use pr_app::input::review_command::ReviewCommand;
+use pr_app::menus::collections::{CollectionAction, CollectionItem, CollectionMenuState};
 use pr_app::menus::model::{MenuItemKind, MenuItemModel};
 use pr_core::abstractions::Log;
 use pr_core::metadata::{Rating, XmpChange, XmpMetadata};
@@ -112,6 +113,8 @@ struct FakeActions {
     rated_photo: RefCell<Option<&'static str>>,
     /// The photo a file command would act on now; `None`: not certain.
     target: RefCell<Option<&'static str>>,
+    /// The collections submenu; `None`: no store.
+    collections: RefCell<Option<CollectionMenuState>>,
 }
 
 impl FakeActions {
@@ -130,6 +133,7 @@ impl FakeActions {
             failing: Cell::new(false),
             rated_photo: RefCell::new(None),
             target: RefCell::new(Some("a.jpg")),
+            collections: RefCell::new(None),
         }
     }
 
@@ -227,6 +231,12 @@ impl ContextMenuActions for FakeActions {
     }
     fn apply_metadata(&self, photo: &str, change: XmpChange) -> ActionResult {
         self.record(&format!("Rate:{photo}:{change:?}"))
+    }
+    fn collection_menu(&self) -> Option<CollectionMenuState> {
+        self.collections.borrow().clone()
+    }
+    fn apply_collection_action(&self, photo: &str, folder_epoch: i64, action: &CollectionAction) -> ActionResult {
+        self.record(&format!("Collection:{photo}:{folder_epoch}:{action:?}"))
     }
     fn report_action_failed(&self, action_name: &str, error: &dyn Error) {
         self.log.borrow_mut().push(format!("failed:{action_name}:{error}"));
@@ -1644,4 +1654,30 @@ fn a_rating_choice_names_the_photo_the_menu_was_opened_on() {
         env.actions.log(),
         vec![format!("Rate:a.cr3:{change:?}"), format!("Rate:b.cr3:{change:?}")]
     );
+}
+
+#[test]
+fn the_collections_submenu_is_appended_and_runs_for_the_photo_it_was_opened_on() {
+    let env = create(nothing_hidden());
+    let plain = env.controller.build_model().expect("model");
+    *env.actions.collections.borrow_mut() = Some(CollectionMenuState {
+        language: "en".to_owned(),
+        photo: "a.jpg".to_owned(),
+        folder_epoch: 7,
+        can_show: true,
+        items: vec![CollectionItem {
+            name: "Quick Collection".to_owned(),
+            member: false,
+            in_folder: 0,
+            shown: false,
+        }],
+    });
+
+    env.host.choose("Collections.Add.0");
+    env.controller.show(PointD::default());
+
+    let items = env.host.last_items();
+    assert_eq!(items[..plain.len()], plain[..], "the C# items are as before");
+    assert_eq!(items.len(), plain.len() + 2);
+    assert_eq!(env.actions.log(), [r#"Collection:a.jpg:7:Toggle("Quick Collection")"#]);
 }

@@ -244,6 +244,10 @@ impl ShellInputHost for MainWindowInputHost {
         self.query(|vm| vm.rating_enabled()).unwrap_or(false)
     }
 
+    fn collections_enabled(&self) -> bool {
+        self.query(|vm| vm.collections_enabled()).unwrap_or(false)
+    }
+
     fn is_edit_mode(&self) -> bool {
         self.query(|vm| vm.is_edit_mode()).unwrap_or(false)
     }
@@ -365,6 +369,8 @@ impl ShellInputHost for MainWindowInputHost {
             ReviewCommandType::SetRating | ReviewCommandType::SetFlag | ReviewCommandType::SetLabel => {
                 self.call(|vm| vm.apply_metadata_command(command));
             }
+            // Rust-only (L8): written by a worker; the view model reports a failure itself.
+            ReviewCommandType::ToggleQuickCollection => self.call(|vm| vm.toggle_quick_collection()),
             // Rust-only (E4).
             ReviewCommandType::ToggleEdit
             | ReviewCommandType::EditSelect

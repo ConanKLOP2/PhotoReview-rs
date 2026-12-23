@@ -50,22 +50,24 @@ pub enum ReviewCommandType {
     SetFlag = 33,
     /// Rust-only (R5a): `action_index` is 0 red, 1 yellow, 2 green, 3 blue.
     SetLabel = 34,
+    /// Rust-only (L8): puts the photo in the Quick Collection, or takes it out.
+    ToggleQuickCollection = 35,
     /// Rust-only (E4): opens or closes edit mode.
-    ToggleEdit = 35,
+    ToggleEdit = 36,
     /// Rust-only (E4): `action_index` is -1 (the parameter above) or 1 (below).
-    EditSelect = 36,
+    EditSelect = 37,
     /// Rust-only (E4): `action_index` is -1 (less) or 1 (more); `force_picker` = Shift, the large step.
-    EditAdjust = 37,
+    EditAdjust = 38,
     /// Rust-only (E4): resets the parameter; `force_picker` = Shift, all of them.
-    EditReset = 38,
+    EditReset = 39,
 }
 
 impl ReviewCommandType {
     /// C# `IgnoresAutoRepeat(this ReviewCommandType)` (`ReviewCommandTypeExtensions`). True for these 16 C# kinds:
     /// Recycle, RunAction, Undo, MoveToFolder, CopyToFolder, ToggleInfoOverlay, Fullscreen, ToggleCompare, ClickZoom,
     /// ToggleKeepZoom, OpenFolder, CustomZoom, ToggleCaptureMember, Refresh, OpenInDefaultEditor, RenameFile; and for the
-    /// Rust-only SetRating, SetFlag, SetLabel, ToggleEdit, EditSelect, EditReset. Every other kind is false, EditAdjust
-    /// included (`[` and `]` repeat).
+    /// Rust-only SetRating, SetFlag, SetLabel, ToggleQuickCollection, ToggleEdit, EditSelect, EditReset. Every other
+    /// kind is false, EditAdjust included (`[` and `]` repeat).
     pub fn ignores_auto_repeat(self) -> bool {
         matches!(
             self,
@@ -88,6 +90,7 @@ impl ReviewCommandType {
                 | Self::SetRating
                 | Self::SetFlag
                 | Self::SetLabel
+                | Self::ToggleQuickCollection
                 | Self::ToggleEdit
                 | Self::EditSelect
                 | Self::EditReset
@@ -249,6 +252,8 @@ impl ReviewCommand {
     pub const OPEN_IN_DEFAULT_EDITOR: Self = Self::new(ReviewCommandType::OpenInDefaultEditor);
     /// FEAT-RENAME command shared by F2 and the Win32 menu.
     pub const RENAME_FILE: Self = Self::new(ReviewCommandType::RenameFile);
+    /// Rust-only (L8): the `B` key.
+    pub const TOGGLE_QUICK_COLLECTION: Self = Self::new(ReviewCommandType::ToggleQuickCollection);
     /// Rust-only (E4).
     pub const TOGGLE_EDIT: Self = Self::new(ReviewCommandType::ToggleEdit);
 }

@@ -1137,6 +1137,7 @@ fn state_at(inputs: &Value, index: i64) -> RouteState {
         has_capture_pair: golden::bool_of(state, "has_capture_pair"),
         // Rust-only, off like C#.
         rating_enabled: false,
+        collections_enabled: false,
         is_edit_mode: false,
     }
 }

@@ -99,6 +99,10 @@ pub trait ShellInputHost {
     fn rating_enabled(&self) -> bool {
         false
     }
+    /// Rust-only (L8): the Quick Collection key is on. Default: off.
+    fn collections_enabled(&self) -> bool {
+        false
+    }
     /// Rust-only (E4): edit mode is open. Default: no.
     fn is_edit_mode(&self) -> bool {
         false
@@ -1152,6 +1156,7 @@ impl InputCore {
             is_compare_visible: host.is_compare_visible(),
             has_capture_pair: host.current_has_capture_pair(),
             rating_enabled: host.rating_enabled(),
+            collections_enabled: host.collections_enabled(),
             is_edit_mode: editing,
         };
         let command = self.state.borrow().router.try_resolve(

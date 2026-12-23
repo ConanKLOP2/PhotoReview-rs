@@ -18,7 +18,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
-use std::io::{self, Read};
+use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -26,8 +26,8 @@ use pr_core::abstractions::{Clock, FileReplacer, FileSystem, UiAction};
 use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::metadata::{
-    BackupStore, LabelNames, MAX_XMP_BYTES, Replaced, SidecarError, SidecarWriter, TargetRefusal, XmpChange,
-    XmpMetadata, metadata_key, read, sidecar_target,
+    BackupStore, LabelNames, Replaced, SidecarError, SidecarWriter, TargetRefusal, XmpChange, XmpMetadata,
+    metadata_key, read, read_photo_sidecar, sidecar_target,
 };
 use pr_core::settings::metadata_settings::{MetadataSettings, MetadataSettingsFile};
 use pr_core::text::dotnet_path::get_file_name;
@@ -63,6 +63,15 @@ pub trait MetadataWriter: Send + Sync {
     fn read(&self, photo: &str) -> Option<XmpMetadata> {
         let _ = photo;
         None
+    }
+}
+
+/// [`MetadataWriter::read`] of both production writers. `names` is asked only when there is a document to parse.
+fn shown_values(file_system: &dyn FileSystem, photo: &str, names: impl FnOnce() -> LabelNames) -> Option<XmpMetadata> {
+    match read_photo_sidecar(file_system, photo).ok()? {
+        None => Some(XmpMetadata::default()),
+        // A document the parser refuses shows nothing: what it held before is not on disk any more.
+        Some(bytes) => Some(read(&bytes, &names()).unwrap_or_default()),
     }
 }
 
@@ -111,20 +120,7 @@ impl MetadataWriter for SidecarMetadataWriter {
     }
 
     fn read(&self, photo: &str) -> Option<XmpMetadata> {
-        let Ok(target) = sidecar_target(self.file_system.as_ref(), photo).ok()? else {
-            return Some(XmpMetadata::default());
-        };
-        let stream = match self.file_system.open_read_shared(&target.sidecar, 64 * 1024) {
-            Ok(stream) => stream,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Some(XmpMetadata::default()),
-            Err(_) => return None,
-        };
-        let mut bytes = Vec::new();
-        // One byte over the limit is enough for the parser to refuse it.
-        let limit = u64::try_from(MAX_XMP_BYTES).unwrap_or(u64::MAX).saturating_add(1);
-        stream.take(limit).read_to_end(&mut bytes).ok()?;
-        // A document the parser refuses shows nothing: what it held before is not on disk any more.
-        Some(read(&bytes, &(self.label_names)()).unwrap_or_default())
+        shown_values(self.file_system.as_ref(), photo, || (self.label_names)())
     }
 }
 
@@ -232,7 +228,7 @@ impl MetadataWriter for SettingsMetadataWriter {
     }
 
     fn read(&self, photo: &str) -> Option<XmpMetadata> {
-        self.sidecars(self.load().settings).read(photo)
+        shown_values(self.file_system.as_ref(), photo, || self.load().settings.label_names)
     }
 }
 
@@ -523,6 +519,8 @@ pub struct MetadataCoordinator {
     unsaved: Vec<Change>,
     /// What the sidecars held at the last read, plus what this window saved since, by `metadata_key`.
     saved: HashMap<String, XmpMetadata>,
+    /// By `metadata_key`: the last sequence number before its photo left; a read up to it saw another file.
+    forgotten: HashMap<String, u64>,
     /// The newest requested read that has not reported back.
     reading: Option<u64>,
     /// Waiters of a window close (registered through a shared borrow).
@@ -554,6 +552,7 @@ impl MetadataCoordinator {
             retrying: None,
             unsaved: Vec::new(),
             saved: HashMap::new(),
+            forgotten: HashMap::new(),
             reading: None,
             idle_waiters: Mutex::new(Vec::new()),
         }
@@ -640,7 +639,10 @@ impl MetadataCoordinator {
                 }
                 // Changes that still wait stay on top (`value`).
                 if let Some(values) = values {
-                    self.saved.insert(metadata_key(&photo), values);
+                    let key = metadata_key(&photo);
+                    if self.forgotten.get(&key).is_none_or(|&left| seq > left) {
+                        self.saved.insert(key, values);
+                    }
                 }
                 return None;
             }
@@ -767,6 +769,14 @@ impl MetadataCoordinator {
                 self.saved.insert(metadata_key(new), values);
             }
         }
+    }
+
+    /// `photo` was deleted or moved out of its folder: forget what its sidecar held, also the answer of a read that
+    /// is still on its way, so another file that gets the name shows its own values. Changes not yet written stay.
+    pub fn forget_removed(&mut self, photo: &str) {
+        let key = metadata_key(photo);
+        self.saved.remove(&key);
+        self.forgotten.insert(key, self.next_seq);
     }
 
     /// Keep `waiter` until nothing is left to write ([`take_idle_waiters`](Self::take_idle_waiters)).
