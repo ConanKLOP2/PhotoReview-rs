@@ -352,12 +352,19 @@ def cmd_used(text):
 
 # ------------------------------------------------------------------ mutation helpers
 def cmd_testargs(wt, contract):
-    """cargo test selectors for the unit's own test binaries: --test <name> per owned tests/*.rs, --lib if a src file has #[cfg(test)]."""
+    """cargo test selectors for the unit's own test binaries: --test <name> per owned tests/*.rs (`--test it` for a file of the merged
+    binary tests/it/), --lib if a src file has #[cfg(test)]."""
     args, lib = [], False
     for f in owned(contract):
         p = os.path.join(wt, f)
-        m = re.match(r"^crates/[^/]+/tests/([^/]+)\.rs$", f)
-        if m and os.path.isfile(p): args += ["--test", m.group(1)]
+        m = re.match(r"^(crates/[^/]+/tests/)(it/)?([^/]+)\.rs$", f)
+        if m:
+            name = m.group(3)
+            if m.group(2) or (not os.path.isfile(p) and os.path.isfile(os.path.join(wt, m.group(1), "it", name + ".rs"))):
+                name = "it"
+            elif not os.path.isfile(p):
+                name = None
+            if name and name not in args: args += ["--test", name]
         if re.match(r"^crates/[^/]+/src/.*\.rs$", f) and os.path.isfile(p) and "#[cfg(test)]" in read(p):
             lib = True
     if lib: args.append("--lib")
