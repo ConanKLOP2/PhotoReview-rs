@@ -141,6 +141,9 @@ impl MainViewModel {
             return ChangeSet::default();
         }
         self.jpeg_xmp = enabled;
+        if let Some(store) = &self.jpeg_switch.store {
+            store.show_jpeg_xmp(enabled);
+        }
         if let Some(metadata) = self.metadata.as_mut() {
             metadata.forget_saved();
         }
@@ -491,7 +494,17 @@ impl MainViewModel {
             && !self.presenter.survey().is_open()
             && !self.presenter.is_present_in_flight()
         {
+            // The selected cell stays: the next key must not act on the other photo.
+            self.presenter.keep_compare_selection(self.catalog.current_index());
             result.merge(self.represent_current_after_settings());
+        }
+        // A cell whose original was being decoded while the file changed is decoded again.
+        if self.presenter.multi_view_visible()
+            && !self.presenter.survey().is_open()
+            && !self.presenter.is_present_in_flight()
+        {
+            let changes = self.with_presenter(|presenter, env| presenter.refresh_multi_detail(env));
+            result.merge(self.finish_presenter_call(changes));
         }
         result
     }
@@ -585,22 +598,24 @@ impl MainViewModel {
         let undone = event
             .undone()
             .map(|(photo, change)| (get_file_name(photo).to_owned(), field(change)));
-        // An undone label comes back as the text it was: the file says which colour that is now.
-        let reread = event
-            .undone()
-            .is_some_and(|(_, change)| matches!(change, XmpChange::Label(Some(_))));
+        // After an undo the disk says what is shown: a sidecar may differ from what went back into the JPEG, and a
+        // label comes back as the text it was.
+        let reread = undone.is_some();
         let rewritten = event.rewritten().cloned();
         let not_saved = metadata.complete(event);
-        // Rust-only (L5): a written value counts until a reload reads the file again.
-        if let Some((photo, change)) = saved
-            && !metadata.has_newer_write(&photo, &change)
-        {
-            self.library.settle_change(&photo, &change);
+        let newest = |(photo, change): &(String, XmpChange)| !metadata.has_newer_write(photo, change);
+        let saved = saved.filter(newest);
+        let written = written.filter(newest);
+        // Rust-only (L5): a written value counts until a reload reads the file again; after an undo it is read now.
+        if let Some((photo, change)) = saved {
+            if reread {
+                self.forget_noted_change(&photo, &change);
+            } else {
+                self.library.settle_change(&photo, &change);
+            }
         }
         // Rust-only (L5): the index reads the written text from the file instead of guessing it.
-        if let Some((photo, change)) = written
-            && !metadata.has_newer_write(&photo, &change)
-        {
+        if let Some((photo, change)) = written {
             self.forget_noted_change(&photo, &change);
         }
         let mut result = ChangeSet {

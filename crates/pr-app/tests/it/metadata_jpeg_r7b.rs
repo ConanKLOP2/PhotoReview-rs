@@ -14,7 +14,9 @@ use pr_app::localization::feature_texts::{FeatureText, text_for};
 use pr_app::overlay::tools_menu;
 use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
 use pr_core::file_actions::rename::PathKeyMap;
-use pr_core::metadata::{LabelNames, Rating, SidecarError, TargetRefusal, XmpChange, read_jpeg_xmp, read_photo_xmp};
+use pr_core::metadata::{
+    LabelNames, Rating, SidecarError, TargetRefusal, XmpChange, patch_jpeg, read_jpeg_xmp, read_photo_xmp,
+};
 use pr_test_support::FakeFileSystem;
 
 use crate::support;
@@ -315,6 +317,67 @@ fn the_menu_entry_follows_both_switches() {
     assert_eq!(entry.text, text_for("vi", FeatureText::JpegSwitch));
 }
 
+#[test]
+fn an_undo_of_the_jpeg_alone_does_not_show_its_value_over_the_sidecar() {
+    let mut rig = Rig::new(true);
+    // Another program rated it: the sidecar says it already, so only the JPEG changes and only the JPEG goes back.
+    rig.disk.add_file(
+        PAIR_SIDECAR,
+        br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="5"/></rdf:RDF></x:xmpmeta>"#,
+    );
+    assert!(rig.rate(RAW, 5, Some(PAIR_JPEG)).is_empty());
+    let record = rig.coordinator.take_undo().expect("record");
+    assert_eq!(record.jpeg_path(), Some(PAIR_JPEG));
+    let previous = record.previous.clone().expect("previous");
+    rig.coordinator.submit_undo(&record, previous);
+    assert!(rig.settle().is_empty());
+
+    assert_eq!((rig.sidecar_stars(), rig.jpeg_stars(PAIR_JPEG)), (Some(5), Some(0)));
+    assert_eq!(rig.coordinator.value(RAW).rating, None, "unknown until it is read");
+    rig.coordinator.request_read(RAW);
+    assert!(rig.settle().is_empty());
+    assert_eq!(rig.coordinator.value(RAW).rating.map(Rating::stars), Some(5));
+}
+
+#[test]
+fn a_dng_shown_for_its_pair_says_that_only_the_jpeg_was_saved() {
+    const DNG: &str = r"C:\photos\d.dng";
+    const DNG_JPEG: &str = r"C:\photos\d.jpg";
+    let mut rig = Rig::new(true);
+    rig.disk.add_file(DNG, b"raw");
+    rig.disk.add_file(DNG_JPEG, &jpeg());
+
+    let failed = rig.rate(DNG, 5, Some(DNG_JPEG));
+
+    assert!(
+        matches!(
+            &failed[0].failure,
+            MetadataFailure::Partly { saved: Place::Jpeg, cause }
+                if matches!(**cause, MetadataFailure::Refused(TargetRefusal::ReadOnlyFormat))
+        ),
+        "{failed:?}"
+    );
+    assert_eq!(rig.jpeg_stars(DNG_JPEG), Some(5));
+    assert_eq!(rig.coordinator.value(DNG).rating, None);
+    assert_eq!(rig.coordinator.value(DNG_JPEG).rating.map(Rating::stars), Some(5));
+    assert!(rig.undo().is_empty());
+    assert_eq!(rig.jpeg_stars(DNG_JPEG), Some(0));
+}
+
+#[test]
+fn a_write_does_not_start_reading_jpegs_in_a_window_whose_switch_is_off() {
+    // Another window switched it on: the file says so, this window never showed it.
+    let mut rig = Rig::new(true);
+    let rated = patch_jpeg(&jpeg(), &stars(3), &LabelNames::default(), "2030-01-01T00:00:00Z")
+        .expect("patch")
+        .expect("changed");
+    rig.disk.add_file(LONE, &rated);
+
+    assert!(rig.rate(RAW, 4, None).is_empty());
+
+    assert_eq!(rig.writer.read(LONE).and_then(|values| values.rating), None);
+}
+
 // ---- view model ---------------------------------------------------------------------------------------------------------------
 
 /// `ReplaceFileW` in miniature (two renames), on files of the test root only.
@@ -333,6 +396,12 @@ impl FileReplacer for RenameReplacer {
 
 /// One lone JPEG on screen, rating on and the JPEG switch as the settings file says.
 fn window(jpeg_on: bool) -> (MainEnv, String) {
+    let (env, shown, _) = window_of(jpeg_on, &["1.jpg"]);
+    (env, shown)
+}
+
+/// [`window`] with these JPEGs in the folder, the first one on screen; also the paths of all.
+fn window_of(jpeg_on: bool, names: &[&str]) -> (MainEnv, String, Vec<String>) {
     let mut env = MainEnv::with_options(EnvOptions {
         settings: Box::new(|settings| settings.raw_support_enabled = false),
         ..EnvOptions::default()
@@ -355,11 +424,13 @@ fn window(jpeg_on: bool) -> (MainEnv, String) {
     env.vm.set_metadata_writer(writer.clone(), true);
     env.vm.set_rating_store(writer);
     env.settle();
-    let (folder, paths) = env.images("album", &["1.jpg"]);
-    std::fs::write(&paths[0], jpeg()).expect("photo");
+    let (folder, paths) = env.images("album", names);
+    for path in &paths {
+        std::fs::write(path, jpeg()).expect("photo");
+    }
     env.open(&folder);
     let shown = env.vm.catalog().current().expect("photo").path().to_owned();
-    (env, shown)
+    (env, shown, paths)
 }
 
 fn stars_in(path: &str) -> Option<u8> {
@@ -388,6 +459,32 @@ fn a_rating_written_into_the_photo_keeps_its_preview_and_updates_the_catalog() {
     env.vm.undo();
     env.settle();
     assert_eq!(stars_in(&photo), Some(0));
+    // Read again from the disk after the undo.
+    assert_eq!(env.vm.metadata_value(&photo).rating.map(Rating::stars), Some(0));
+}
+
+#[test]
+fn a_rating_of_the_other_compare_cell_keeps_that_cell_selected() {
+    let (mut env, current, _) = window_of(true, &["photo.jpg", "photo (1).jpg"]);
+    env.vm.toggle_compare();
+    env.settle();
+    let left = env.vm.compare().left_path().expect("left").to_owned();
+    let right = env.vm.compare().right_path().expect("right").to_owned();
+    // The cell that is not the current photo of the catalog.
+    let (other, unrated) = if left == current {
+        env.vm.select_compare_right();
+        (right, left)
+    } else {
+        env.vm.select_compare_left();
+        (left, right)
+    };
+
+    env.vm.apply_metadata(stars(4), false);
+    env.settle();
+
+    assert_eq!(stars_in(&other), Some(4));
+    assert_eq!(stars_in(&unrated), None);
+    assert_eq!(env.vm.compare().selected_path(), Some(other.as_str()));
 }
 
 #[test]

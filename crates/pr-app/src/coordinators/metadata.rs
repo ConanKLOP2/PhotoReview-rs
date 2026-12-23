@@ -214,6 +214,8 @@ impl MetadataWriter for SidecarMetadataWriter {
                     .map_err(MetadataFailure::Sidecar),
             ),
             Some(Err(error)) => Some(Err(MetadataFailure::Folder(error))),
+            // A pair shown as its RAW: that RAW gets nothing, which must be said.
+            Some(Ok(Err(refusal))) if !eq_ignore_case(photo, jpeg.path) => Some(Err(MetadataFailure::Refused(refusal))),
             // The photo gets no sidecar: the JPEG is the only place.
             Some(Ok(Err(_))) | None => None,
         };
@@ -255,6 +257,11 @@ pub trait RatingStore: Send + Sync {
     /// Rust-only (R7b): whether ratings are also written into JPEG files.
     fn load_jpeg_xmp(&self) -> bool {
         false
+    }
+    /// The window now shows, or stops showing, the XMP inside JPEG files. Called on the UI thread. Must not block on
+    /// I/O.
+    fn show_jpeg_xmp(&self, enabled: bool) {
+        let _ = enabled;
     }
     /// [`announce`](Self::announce) for the JPEG switch.
     fn announce_jpeg(&self, enabled: bool) {
@@ -392,10 +399,7 @@ impl MetadataWriter for SettingsMetadataWriter {
         let allowed = match jpeg_choice {
             OwnChoice::Off => false,
             OwnChoice::Switching => true,
-            OwnChoice::None => {
-                self.embedded.store(file.settings.jpeg_xmp, Ordering::SeqCst);
-                file.settings.jpeg_xmp
-            }
+            OwnChoice::None => file.settings.jpeg_xmp,
         };
         let writer = self.sidecars(file.settings.clone());
         if allowed || request.jpeg.is_none() {
@@ -431,8 +435,16 @@ impl RatingStore for SettingsMetadataWriter {
 
     fn load_jpeg_xmp(&self) -> bool {
         let enabled = self.load().settings.jpeg_xmp;
-        self.embedded.store(enabled, Ordering::SeqCst);
+        // A switch made in this window meanwhile is the newer word on what it shows.
+        let choice = self.jpeg_choice();
+        if *choice == OwnChoice::None {
+            self.embedded.store(enabled, Ordering::SeqCst);
+        }
         enabled
+    }
+
+    fn show_jpeg_xmp(&self, enabled: bool) {
+        self.embedded.store(enabled, Ordering::SeqCst);
     }
 
     fn announce_jpeg(&self, enabled: bool) {
@@ -445,9 +457,6 @@ impl RatingStore for SettingsMetadataWriter {
         let mut choice = self.jpeg_choice();
         if enabled && *choice == OwnChoice::Switching {
             *choice = OwnChoice::None;
-        }
-        if saved.is_err() {
-            self.embedded.store(self.load().settings.jpeg_xmp, Ordering::SeqCst);
         }
         saved
     }
@@ -1065,7 +1074,7 @@ impl MetadataCoordinator {
             change,
             stamp,
             expected,
-            sidecar: _,
+            sidecar: asked_sidecar,
             jpeg,
             skipped,
         } = *written;
@@ -1095,10 +1104,25 @@ impl MetadataCoordinator {
         // The sidecar is what is shown; the JPEG counts when it is the only place.
         match (&sidecar, &embedded) {
             (Some(Ok(_)), _) => apply(self.saved.entry(metadata_key(&photo)).or_default(), &change),
+            // An undo of the JPEG alone: a sidecar may hold another value, so only the disk knows what is shown now.
+            (None, Some(Ok(_))) if undo && !asked_sidecar => {
+                for key in &keys {
+                    self.saved.remove(key);
+                }
+            }
             (None, Some(Ok(_))) => {
                 let value = jpeg.as_ref().map_or(&change, |part| &part.value);
                 for key in &keys {
                     apply(self.saved.entry(key.clone()).or_default(), value);
+                }
+            }
+            // A RAW that gets no sidecar, with a key of its own (DNG): only its JPEG holds the value.
+            (Some(Err(MetadataFailure::Refused(_))), Some(Ok(_))) => {
+                if let Some(part) = jpeg.as_ref() {
+                    let key = metadata_key(&part.path);
+                    if key != metadata_key(&photo) {
+                        apply(self.saved.entry(key).or_default(), &part.value);
+                    }
                 }
             }
             _ => {}

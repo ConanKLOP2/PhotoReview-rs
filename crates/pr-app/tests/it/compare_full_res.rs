@@ -7,6 +7,8 @@ use std::sync::Arc;
 use pr_app::coordinators::presenter::state::PresenterEnv;
 use pr_app::input::primitives::RectD;
 use pr_app::viewmodels::compare_view::{CompareGesture, CompareRequest};
+use pr_core::abstractions::FileStat;
+use pr_core::time::DateTimeUtc;
 use pr_imaging::decode_types::DecodedImageView;
 use support::present_helpers::present;
 use support::presenter_fakes::PresenterFixture;
@@ -173,4 +175,26 @@ fn a_layout_change_alone_loads_the_originals_and_releases_them_again() {
 
     resize(&mut f, 400.0);
     assert_eq!(shown(&f), [600, 600]);
+}
+
+#[test]
+fn a_rewritten_file_forgets_the_failed_decode_and_tries_again() {
+    let decoder = SizedDecoder::new();
+    decoder.fail(LEFT);
+    let mut f = pair(Arc::clone(&decoder), [LEFT, RIGHT]);
+    gesture(&mut f, CompareGesture::ActualSize);
+    f.pump_until_idle();
+    assert_eq!(decoder.original_decodes(LEFT), 1);
+
+    // A write of this photo ended: a failure may only have met the write.
+    let left = f.presenter.compare().left_path().expect("left").to_owned();
+    let stat = FileStat {
+        length: 1,
+        last_write_utc: DateTimeUtc::default(),
+    };
+    f.presenter.restat_cached_path(&left, stat, stat).expect("restat");
+    gesture(&mut f, CompareGesture::ActualSize);
+    f.pump_until_idle();
+
+    assert_eq!(decoder.original_decodes(LEFT), 2);
 }

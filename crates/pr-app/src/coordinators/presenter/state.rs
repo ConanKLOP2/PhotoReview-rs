@@ -479,6 +479,8 @@ pub struct ImagePresenter {
     pub(super) zoom_detail: ZoomDetailLoader,
     /// Rust-only (C4): the full-resolution images of the Compare cells.
     pub(super) multi_detail: MultiDetailLoader,
+    /// Rust-only (R7b): see [`ImagePresenter::keep_compare_selection`].
+    pub(super) keep_selection_at: Option<i32>,
     /// Rust-only (E3): shows edited photos with their edit; idle until [`ImagePresenter::set_develop`].
     pub(super) develop: DevelopLoader,
     pub(super) compare_cache: ComparePairCache,
@@ -590,6 +592,7 @@ impl ImagePresenter {
             inbox: CompletionInbox::new(wake),
             zoom_detail,
             multi_detail,
+            keep_selection_at: None,
             develop,
             compare_cache: ComparePairCache::new(),
             survey: SurveyViewModel::default(),
@@ -818,6 +821,11 @@ impl ImagePresenter {
         )
     }
 
+    /// Rust-only (R7b): the next presentations of the catalog item at `index` keep the selected Compare cell.
+    pub fn keep_compare_selection(&mut self, index: i32) {
+        self.keep_selection_at = Some(index);
+    }
+
     /// Rust-only (R7b): a write of the photo file at `path` is on its way.
     pub fn note_rewriting(&mut self, path: &str) {
         self.rewriting.insert(ignore_case_key(path));
@@ -846,6 +854,7 @@ impl ImagePresenter {
             after,
             Some(&|normalized: &str| preload.remove_preloaded_keys_for_path(normalized)),
         )?;
+        self.multi_detail.restat(path);
         let effects = self.zoom_detail.restat(path, before, after);
         self.apply_zoom_effects(effects);
         Ok(self.take_changes())

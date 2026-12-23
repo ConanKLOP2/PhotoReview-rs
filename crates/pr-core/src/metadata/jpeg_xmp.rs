@@ -47,6 +47,8 @@ pub enum JpegXmpError {
     SegmentTooLarge,
     /// The XMP segment would change length and the multi-picture index (MPF) cannot be proven to stay right.
     MultiPicture,
+    /// The XMP segment would change length, data follows the image, and the camera data (Exif) may point there.
+    MakerNote,
     /// The file is larger than the writer reads.
     FileTooLarge,
     /// The new bytes, in memory or read back from disk, are not the expected ones.
@@ -67,6 +69,7 @@ impl std::fmt::Display for JpegXmpError {
             JpegXmpError::Signed => f.write_str("JPEG is signed"),
             JpegXmpError::SegmentTooLarge => f.write_str("XMP does not fit in one JPEG segment"),
             JpegXmpError::MultiPicture => f.write_str("JPEG holds several pictures and its index cannot be kept right"),
+            JpegXmpError::MakerNote => f.write_str("JPEG camera data may point to what follows the image"),
             JpegXmpError::FileTooLarge => f.write_str("JPEG is too large to rewrite"),
             JpegXmpError::Unverified => f.write_str("the new JPEG did not pass verification"),
             JpegXmpError::WouldChangePicture => f.write_str("JPEG keeps its XMP inside the image data"),
@@ -142,6 +145,9 @@ pub fn patch_jpeg(
         return Err(JpegXmpError::SegmentTooLarge);
     }
     let segment = SEGMENT_OVERHEAD + packet.len();
+    if segment != range.len() && !offsets_stay_right(jpeg, &layout) {
+        return Err(JpegXmpError::MakerNote);
+    }
     // The MPF index says where the pictures are and how long they are. Nothing moves when the length stays.
     let fix = match &layout.mpf {
         Some(_) if segment != range.len() => {
@@ -177,6 +183,9 @@ pub fn verify_jpeg_patch(old: &[u8], new: &[u8]) -> Result<(), JpegXmpError> {
     let removed = before.xmp.clone().unwrap_or(before.insert_at..before.insert_at);
     let added = after.xmp.ok_or(JpegXmpError::Unverified)?;
     if removed.start != added.start || old.get(..removed.start) != new.get(..added.start) {
+        return Err(JpegXmpError::Unverified);
+    }
+    if added.len() != removed.len() && !offsets_stay_right(old, &before) {
         return Err(JpegXmpError::Unverified);
     }
     let (old_rest, new_rest) = (&old[removed.end..], &new[added.end..]);
@@ -367,6 +376,118 @@ fn mpf_fix(jpeg: &[u8], layout: &Layout, xmp: &Range<usize>, segment: usize) -> 
     })
 }
 
+/// Whether a change of length cannot make an offset in the camera data stale: nothing follows the image, or every
+/// Exif block is proven to point only inside itself. Offsets in Exif count from its TIFF header, which stays while
+/// what follows the image moves. A maker note cannot be checked (Sony's preview pointer, tag 2001, points behind the
+/// image), so its presence is enough to refuse.
+fn offsets_stay_right(jpeg: &[u8], layout: &Layout) -> bool {
+    jpeg.len() <= layout.end
+        || layout
+            .exif
+            .iter()
+            .all(|tiff| jpeg.get(tiff.clone()).and_then(self_contained).is_some())
+}
+
+/// The most image file directories looked at in one Exif block.
+const MAX_IFDS: usize = 16;
+
+/// `Some` when the TIFF structure `tiff` holds no maker note and every value and image it points to lies inside it.
+/// Anything not understood is `None`.
+fn self_contained(tiff: &[u8]) -> Option<()> {
+    let little = match tiff.get(..4)? {
+        b"II*\0" => true,
+        b"MM\0*" => false,
+        _ => return None,
+    };
+    let short = |at: usize| -> Option<u16> {
+        let bytes: [u8; 2] = tiff.get(at..at.checked_add(2)?)?.try_into().ok()?;
+        Some(if little {
+            u16::from_le_bytes(bytes)
+        } else {
+            u16::from_be_bytes(bytes)
+        })
+    };
+    let long = |at: usize| -> Option<usize> {
+        let bytes: [u8; 4] = tiff.get(at..at.checked_add(4)?)?.try_into().ok()?;
+        let value = if little {
+            u32::from_le_bytes(bytes)
+        } else {
+            u32::from_be_bytes(bytes)
+        };
+        usize::try_from(value).ok()
+    };
+    let mut waiting = vec![long(4)?];
+    let mut seen = Vec::new();
+    while let Some(ifd) = waiting.pop() {
+        if seen.contains(&ifd) {
+            continue;
+        }
+        if seen.len() >= MAX_IFDS {
+            return None;
+        }
+        seen.push(ifd);
+        let entries = usize::from(short(ifd)?);
+        // Where the pictures of this directory (thumbnail or strips) start and how long they are.
+        let (mut starts, mut lengths) = (Vec::new(), Vec::new());
+        for entry in 0..entries {
+            let at = ifd.checked_add(2 + entry * 12)?;
+            let (tag, kind) = (short(at)?, short(at.checked_add(2)?)?);
+            let count = long(at.checked_add(4)?)?;
+            let width: usize = match kind {
+                1 | 2 | 6 | 7 => 1,
+                3 | 8 => 2,
+                4 | 9 | 11 | 13 => 4,
+                5 | 10 | 12 => 8,
+                _ => return None,
+            };
+            let size = count.checked_mul(width)?;
+            let data = if size > 4 {
+                long(at.checked_add(8)?)?
+            } else {
+                at.checked_add(8)?
+            };
+            tiff.get(data..data.checked_add(size)?)?;
+            // Maker note, and the private data of DNG, which is one too.
+            if matches!(tag, 0x927C | 0xC634) {
+                return None;
+            }
+            // The numbers of a tag that says where something else is.
+            if matches!(
+                tag,
+                0x0111 | 0x0117 | 0x014A | 0x0201 | 0x0202 | 0x8769 | 0x8825 | 0xA005
+            ) {
+                for index in 0..count {
+                    let number = match width {
+                        2 => usize::from(short(data.checked_add(index * 2)?)?),
+                        4 => long(data.checked_add(index * 4)?)?,
+                        _ => return None,
+                    };
+                    match tag {
+                        0x0111 | 0x0201 => starts.push(number),
+                        0x0117 | 0x0202 => lengths.push(number),
+                        _ => waiting.push(number),
+                    }
+                }
+            }
+        }
+        if starts.len() != lengths.len() {
+            return None;
+        }
+        for (start, length) in starts.into_iter().zip(lengths) {
+            tiff.get(start..start.checked_add(length)?)?;
+        }
+        // A block that ends with its last entry has no next directory.
+        let next = ifd.checked_add(2 + entries * 12)?;
+        if next < tiff.len() {
+            let next = long(next)?;
+            if next != 0 {
+                waiting.push(next);
+            }
+        }
+    }
+    Some(())
+}
+
 struct Layout {
     /// The whole XMP segment, from its marker (after any fill bytes) to its end.
     xmp: Option<Range<usize>>,
@@ -378,6 +499,8 @@ struct Layout {
     mpf_unsure: bool,
     /// Just past the end-of-image marker of the first picture.
     end: usize,
+    /// The TIFF structure of every Exif segment of the first picture.
+    exif: Vec<Range<usize>>,
 }
 
 /// Walk every segment and scan up to the end of the image. Bytes after it are not looked at.
@@ -391,6 +514,7 @@ fn scan(jpeg: &[u8]) -> Result<Layout, JpegXmpError> {
         mpf: None,
         mpf_unsure: false,
         end: 0,
+        exif: Vec::new(),
     };
     let mut pos = 2;
     let mut seen_frame = false;
@@ -441,6 +565,7 @@ fn scan(jpeg: &[u8]) -> Result<Layout, JpegXmpError> {
                 layout.xmp = Some(pos..end);
             }
             0xE1 if payload.starts_with(EXTENSION_HEADER) => return Err(JpegXmpError::ExtendedXmp),
+            0xE1 if payload.starts_with(b"Exif\0\0") => layout.exif.push(pos + 10..end),
             // Any JUMBF: the continuation packets of a C2PA manifest do not all name it.
             0xEB if payload.starts_with(b"JP") => return Err(JpegXmpError::Signed),
             0xE2 if payload.starts_with(b"MPF\0") => {

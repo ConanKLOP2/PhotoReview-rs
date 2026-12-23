@@ -249,7 +249,13 @@ impl ImagePresenter {
         self.note_compare(changes);
         let changes = self.compare.set_right_path(Some(pair.1.clone()));
         self.note_compare(changes);
-        let changes = self.compare.select(Some(nav.path.clone()));
+        let kept = self
+            .compare
+            .selected_path()
+            .filter(|_| self.keep_selection_at == Some(nav.request.index))
+            .filter(|selected| eq_ignore_case(selected, &pair.0) || eq_ignore_case(selected, &pair.1))
+            .map(str::to_owned);
+        let changes = self.compare.select(Some(kept.unwrap_or_else(|| nav.path.clone())));
         self.note_compare(changes);
         let changes = self.compare.set_visible(true);
         self.note_compare(changes);
@@ -607,6 +613,7 @@ impl ImagePresenter {
         if nav.perf {
             self.sink.trace_presented(token, "compare", perf::timestamp());
         }
+        self.keep_selection_at = None;
         let text = self.compare.status_text().to_owned();
         self.update_status(text, false);
         self.update_multi_detail(env); // keep-zoom: the new pair may already be past its previews

@@ -635,3 +635,54 @@ fn verify_jpeg_patch_refuses_any_other_difference() {
     let plain = jpeg(&[app0()], b"");
     assert_eq!(verify_jpeg_patch(&plain, &plain), Err(JpegXmpError::Unverified));
 }
+
+/// An Exif segment: IFD0 points to the Exif directory, whose only entry is `tag` with 8 bytes at `at` (both offsets
+/// count from the TIFF header). The block is 52 bytes long.
+fn exif_with(tag: u16, at: u32) -> Vec<u8> {
+    let mut tiff = vec![0; 52];
+    tiff[..4].copy_from_slice(b"II*\0");
+    put32(&mut tiff, 4, 8, true);
+    // IFD0: one entry, the pointer to the Exif directory, and no next directory.
+    put16(&mut tiff, 8, 1, true);
+    put16(&mut tiff, 10, 0x8769, true);
+    put16(&mut tiff, 12, 4, true);
+    put32(&mut tiff, 14, 1, true);
+    put32(&mut tiff, 18, 26, true);
+    put16(&mut tiff, 26, 1, true);
+    put16(&mut tiff, 28, tag, true);
+    put16(&mut tiff, 30, 7, true);
+    put32(&mut tiff, 32, 8, true);
+    put32(&mut tiff, 36, at, true);
+    segment(0xE1, &[&b"Exif\0\0"[..], &tiff].concat())
+}
+
+#[test]
+fn patch_jpeg_camera_data_that_may_point_behind_the_image_is_refused() {
+    let padded = xmp(packet("xmp:Rating=\"2\"", 100, WRITABLE).as_bytes());
+    let cases = [
+        ("maker note", exif_with(0x927C, 44)),
+        ("DNG private data", exif_with(0xC634, 44)),
+        // As Sony's preview pointer: the offset counts from the TIFF header and lies behind the segment.
+        ("value outside the block", exif_with(0x9286, 4000)),
+        ("not understood", segment(0xE1, b"Exif\0\0XX*\0\0\0\0\x08\0\0")),
+    ];
+    for (case, exif) in cases {
+        let input = jpeg(std::slice::from_ref(&exif), b"preview");
+        assert_eq!(apply(&input, &stars(3)), Err(JpegXmpError::MakerNote), "{case}");
+        // Nothing moves behind the image, or nothing follows it: written.
+        let same_length = jpeg(&[exif.clone(), padded.clone()], b"preview");
+        assert_eq!(written(&same_length, &stars(3)).len(), same_length.len(), "{case}");
+        assert!(apply(&jpeg(&[exif], b""), &stars(3)).unwrap().is_some(), "{case}");
+    }
+
+    let inside = jpeg(&[exif_with(0x9286, 44)], b"preview");
+    let out = written(&inside, &stars(3));
+    assert_eq!(verify_jpeg_patch(&inside, &out), Ok(()));
+
+    // The check of the result refuses it on its own too.
+    let marked = jpeg(&[exif_with(0x927C, 44)], b"preview");
+    let at = 2 + exif_with(0x927C, 44).len();
+    let added = &out[2 + exif_with(0x9286, 44).len()..out.len() - (inside.len() - 2 - exif_with(0x9286, 44).len())];
+    let grown = [&marked[..at], added, &marked[at..]].concat();
+    assert_eq!(verify_jpeg_patch(&marked, &grown), Err(JpegXmpError::Unverified));
+}
