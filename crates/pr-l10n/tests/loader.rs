@@ -638,3 +638,32 @@ fn discover_languages_default_native_name_order_folds_accents() {
 
     assert_eq!(codes(&f.loader()), ["en", "cs", "de", "es", "zu"]);
 }
+
+#[test]
+fn load_shipped_english_file_is_neither_stated_nor_read() {
+    // Rust addition (ADR-D-2026-12-24-startup-skip-redundant-work): the shipped en.json is embedded, so only the other
+    // three files (shipped vi, user vi and user en) cost a stat and a read; the user's en.json still overrides.
+    let f = Fixture::new();
+    f.add_simple(SHIPPED_DIR, "EN.json", "en", "English", Some("Shipped English"));
+    f.add_simple(SHIPPED_DIR, "vi.json", "vi", "Tiếng Việt", Some("Shipped title"));
+    f.add_simple(USER_DIR, "vi.json", "vi", "Tiếng Việt", None);
+    f.add_simple(USER_DIR, "en.json", "en", "English", Some("My Review"));
+    let loader = f.loader();
+
+    let english = loader.load(Some("en"), None);
+
+    assert_eq!(english.get(KEY), "My Review");
+    assert_eq!(f.fs.count(FsOp::Stat), 3);
+    assert_eq!(f.fs.count(FsOp::ReadText), 3);
+}
+
+#[test]
+fn discover_languages_shipped_folder_with_only_english_reads_nothing() {
+    // Rust addition: the usual install before any translation is picked.
+    let f = Fixture::new();
+    f.add_simple(SHIPPED_DIR, "en.json", "en", "English", None);
+
+    assert_eq!(codes(&f.loader()), ["en"]);
+    assert_eq!(f.fs.count(FsOp::Stat), 0);
+    assert_eq!(f.fs.count(FsOp::ReadText), 0);
+}
