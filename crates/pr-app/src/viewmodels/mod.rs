@@ -5,4 +5,5 @@ pub mod compare_view;
 pub mod format;
 pub mod info_overlay;
 pub mod main;
+pub mod survey;
 pub mod viewer_state;

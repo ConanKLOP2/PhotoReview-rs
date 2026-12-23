@@ -167,6 +167,16 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - Compare still shows two cells; nothing in the app draws three or four yet.
 - Undo: revert plan PR C5.
 
+### Survey view model (plan PR C6)
+
+- The survey shows the marked photos in folder order when two or more marks are in the catalog, else the current photo and the ones after it, two to four in all. At most four photos can be marked; marks outlive a survey and are forgotten when a folder is opened or reloaded.
+- Previews load one at a time, the selected cell first: the disk is read in sequence and leaving the survey means the other files are not read. A preview that fails keeps its cell and is not tried again.
+- Selecting a cell makes it the current photo, so leaving the survey stays on it. Anything that presents a photo (navigation, a filter, a settings change, a folder open) ends the survey; a settings change does not turn it into Compare.
+- Dropping a cell removes its mark and changes no file; with one cell left the survey closes on it.
+- The survey does not open while the Explorer order, a held key or a file action is pending.
+- No keys and no drawing yet (plan PR C8); file actions on a cell are plan PR C7.
+- Undo: revert plan PR C6.
+
 ### Rust-only JSON stores
 
 `collections.json` and `edits.json` can be open in several processes, one per folder. Every change takes a lock file (opened with `OpenOptionsExt::share_mode(0)`, retried for a bounded time on a sharing violation; closing the handle or ending the process releases it), reloads the file, applies that one change and writes it with `FileSystem::write_all_text_atomic(.., durable = true)`. A damaged file or a file of a newer version is read-only and never overwritten. Unknown fields are kept. Alternative rejected: `std::fs::File::lock`, stable only from Rust 1.89, above the declared `rust-version` 1.86.

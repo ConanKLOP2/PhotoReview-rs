@@ -123,6 +123,7 @@ impl ImagePresenter {
         let effects = self.zoom_detail.reset();
         self.apply_zoom_effects(effects);
         self.multi_detail.reset(); // and the Compare originals of the previous pair
+        self.end_survey(); // Rust-only (C6): whatever is presented replaces the survey
         self.preload.notify_navigation(index);
 
         let perf_path_id = if perf { perf::path_id(&path) } else { String::new() };
