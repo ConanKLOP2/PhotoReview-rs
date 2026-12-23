@@ -174,6 +174,8 @@ pub enum ExportText<'a> {
         width: i32,
         height: i32,
         size: &'a str,
+        /// The pixels are only the preview embedded in a RAW.
+        preview_only: bool,
     },
     Canceled,
     /// A second export was asked for.
@@ -216,7 +218,15 @@ fn export_english(text: ExportText<'_>) -> String {
             width,
             height,
             size,
-        } => format!("Exported {name} ({width} × {height}, {size}) to the Export folder."),
+            preview_only,
+        } => {
+            let note = if preview_only {
+                " Only the RAW's embedded preview was exported, not the full picture."
+            } else {
+                ""
+            };
+            format!("Exported {name} ({width} × {height}, {size}) to the Export folder.{note}")
+        }
         ExportText::Canceled => "Export cancelled.".to_owned(),
         ExportText::Busy => "An export is already running. Press Esc to cancel it.".to_owned(),
         ExportText::Closing => "Cancelling the export before closing...".to_owned(),
@@ -247,7 +257,15 @@ fn export_vietnamese(text: ExportText<'_>) -> String {
             width,
             height,
             size,
-        } => format!("Đã xuất {name} ({width} × {height}, {size}) vào thư mục Export."),
+            preview_only,
+        } => {
+            let note = if preview_only {
+                " Đây chỉ là bản xem trước nhúng trong RAW, không phải ảnh đầy đủ."
+            } else {
+                ""
+            };
+            format!("Đã xuất {name} ({width} × {height}, {size}) vào thư mục Export.{note}")
+        }
         ExportText::Canceled => "Đã hủy xuất ảnh.".to_owned(),
         ExportText::Busy => "Đang xuất một ảnh. Nhấn Esc để hủy.".to_owned(),
         ExportText::Closing => "Đang hủy xuất ảnh trước khi đóng...".to_owned(),
@@ -449,7 +467,7 @@ pub fn text_for(language_code: &str, text: FeatureText<'_>) -> String {
 mod tests {
     use super::*;
 
-    fn export_texts() -> [ExportText<'static>; 21] {
+    fn export_texts() -> [ExportText<'static>; 22] {
         [
             ExportText::Menu,
             ExportText::Run,
@@ -465,6 +483,14 @@ mod tests {
                 width: 6000,
                 height: 4000,
                 size: "3 MB",
+                preview_only: false,
+            },
+            ExportText::Done {
+                name: "F.jpg",
+                width: 1616,
+                height: 1080,
+                size: "1 MB",
+                preview_only: true,
             },
             ExportText::Canceled,
             ExportText::Busy,
@@ -596,6 +622,7 @@ mod tests {
                         width,
                         height,
                         size,
+                        ..
                     }) => {
                         for part in [name, &width.to_string(), &height.to_string(), size] {
                             assert!(sentence.contains(part), "{sentence}");

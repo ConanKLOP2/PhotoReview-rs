@@ -215,6 +215,7 @@ impl MainViewModel {
                     width: exported.width,
                     height: exported.height,
                     size: &size,
+                    preview_only: exported.preview_only,
                 });
                 return self.set_status_text(&text);
             }

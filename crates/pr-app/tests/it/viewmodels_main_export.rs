@@ -51,6 +51,7 @@ impl JpegExporter for Exporter {
                 width: 6000,
                 height: 4000,
                 bytes: 12,
+                preview_only: request.source.ends_with("raw.jpg"),
             }),
         }
     }
@@ -223,6 +224,27 @@ fn successful_export_status_names_the_file_and_the_pixel_size() {
     let status = rig.env.vm.status_text();
     assert!(status.starts_with("Exported 1.jpg (6000 × 4000, "), "{status}");
     assert!(!rig.env.vm.is_exporting());
+}
+
+#[test]
+fn a_preview_only_export_says_so_in_the_status() {
+    // The fake exporter reports `raw.jpg` as preview only.
+    for (file, preview_only) in [("raw.jpg", true), ("1.jpg", false)] {
+        let mut env = MainEnv::new();
+        env.vm.set_exporter(Arc::new(Exporter {
+            requests: Mutex::new(Vec::new()),
+            failure: Mutex::new(None),
+            panics: AtomicBool::new(false),
+        }));
+        let (folder, _) = env.images("album", &[file]);
+        env.open(&folder);
+
+        env.vm.export_current();
+        env.settle();
+
+        let status = env.vm.status_text();
+        assert_eq!(status.contains("embedded preview"), preview_only, "{status}");
+    }
 }
 
 #[test]

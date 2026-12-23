@@ -15,7 +15,7 @@ use pr_app::coordinators::export::{
 use pr_core::abstractions::{FileSystem, SourceReadPriority};
 use pr_core::catalog::types::is_raw_path;
 use pr_core::sync::CancelToken;
-use pr_imaging::decode_types::{DecodeBox, DecodeRequest, SourceBytes};
+use pr_imaging::decode_types::{DecodeBox, DecodeRequest, PlatformImage, SourceBytes};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::develop::render::render_edit;
 use pr_imaging::pixels::PixelBuffer;
@@ -158,15 +158,18 @@ impl WicJpegExporter {
         .map_err(decode_failure)
     }
 
-    /// The decoded image and the bytes of the file.
-    fn read(&self, path: &str, cancel: &CancelToken) -> Result<(PreviewImage, SourceBytes), ExportFailure> {
+    /// The decoded image, the bytes of the file, and whether the image is only the preview of a RAW.
+    fn read(&self, path: &str, cancel: &CancelToken) -> Result<(PreviewImage, SourceBytes, bool), ExportFailure> {
         // A RAW decoder reads the file itself; its bytes are read afterwards, for the EXIF only.
-        let (image, bytes) = if is_raw_path(path) {
-            let image = (self.full_raw)(path, cancel).unwrap_or_else(|| self.decode(path, None, cancel));
-            (image, None)
+        let (image, bytes, without_full_decode) = if is_raw_path(path) {
+            match (self.full_raw)(path, cancel) {
+                Some(image) => (image, None, false),
+                None => (self.decode(path, None, cancel), None, true),
+            }
         } else {
             let bytes = self.source_bytes(path)?;
-            (self.decode(path, Some(Arc::clone(&bytes)), cancel), Some(bytes))
+            let image = self.decode(path, Some(Arc::clone(&bytes)), cancel);
+            (image, Some(bytes), false)
         };
         // A cancel wins over whatever the decode ended with.
         check(cancel)?;
@@ -181,7 +184,10 @@ impl WicJpegExporter {
             Some(bytes) => bytes,
             None => self.source_bytes(path)?,
         };
-        Ok((image, bytes))
+        // Without the full decode a RAW gives its embedded preview, also when the container declares no sensor size
+        // and the decoder therefore cannot mark it as downscaled.
+        let preview_only = without_full_decode || (is_raw_path(path) && image.downscaled());
+        Ok((image, bytes, preview_only))
     }
 }
 
@@ -195,28 +201,39 @@ impl JpegExporter for WicJpegExporter {
         stage(ExportStage::Reading);
         check(cancel)?;
         let path = request.source.as_str();
-        let (image, source) = self.read(path, cancel)?;
+        let (image, source, preview_only) = self.read(path, cancel)?;
         if image.is_degraded_fallback() {
             return Err(ExportFailure::ReducedOnly);
         }
-        let Some(pixels) = image.platform_image().as_pixels() else {
+        let PlatformImage::Pixels(decoded) = image.platform_image() else {
             return Err(ExportFailure::Process("the decoded image has no pixels".to_owned()));
         };
+        // Each full-size buffer is released as soon as the next one replaces it.
+        let decoded = Arc::clone(decoded);
+        drop(image);
 
         stage(ExportStage::Processing);
         check(cancel)?;
-        let edited = render_edit(pixels, &request.edit.tone, request.edit.crop.as_ref())
+        let edited = render_edit(&decoded, &request.edit.tone, request.edit.crop.as_ref())
             .map_err(|error| ExportFailure::Process(error.to_string()))?;
-        let current: &PixelBuffer = edited.as_ref().unwrap_or(pixels);
-        let resized = match fit_longest_side(current.width(), current.height(), request.options.longest_side) {
-            Some((width, height)) => {
-                Some(resize(current, width, height).map_err(|error| ExportFailure::Process(error.to_string()))?)
+        let current = match edited {
+            Some(edited) => {
+                drop(decoded);
+                Arc::new(edited)
             }
-            None => None,
+            None => decoded,
         };
-        let output: &PixelBuffer = resized.as_ref().unwrap_or(current);
+        let output = match fit_longest_side(current.width(), current.height(), request.options.longest_side) {
+            Some((width, height)) => {
+                let resized =
+                    resize(&current, width, height).map_err(|error| ExportFailure::Process(error.to_string()))?;
+                drop(current);
+                Arc::new(resized)
+            }
+            None => current,
+        };
         check(cancel)?;
-        let jpeg = (self.encoder)(output, request.options.quality, &source).map_err(export_failure)?;
+        let jpeg = (self.encoder)(&output, request.options.quality, &source).map_err(export_failure)?;
         check(cancel)?;
 
         stage(ExportStage::Writing);
@@ -226,6 +243,7 @@ impl JpegExporter for WicJpegExporter {
             width: output.width(),
             height: output.height(),
             bytes: i64::try_from(jpeg.len()).unwrap_or(i64::MAX),
+            preview_only,
         })
     }
 }

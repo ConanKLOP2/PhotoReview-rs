@@ -4,7 +4,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use pr_app::coordinators::export::{
     ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter,
@@ -50,6 +50,8 @@ struct Decoder {
     /// Cancelled while decoding.
     cancels: Option<CancelToken>,
     calls: Mutex<usize>,
+    /// The pixels of the last decode.
+    decoded: Mutex<Weak<PixelBuffer>>,
 }
 
 impl ImageDecoder for Decoder {
@@ -60,7 +62,11 @@ impl ImageDecoder for Decoder {
         if let Some(cancel) = &self.cancels {
             cancel.cancel();
         }
-        picture(16, 8, self.degraded)
+        let image = picture(16, 8, self.degraded)?;
+        if let PlatformImage::Pixels(pixels) = image.platform_image() {
+            *lock(&self.decoded) = Arc::downgrade(pixels);
+        }
+        Ok(image)
     }
 
     fn read_info(&self, _path: &str) -> Result<ImageInfo, DecodeError> {
@@ -242,7 +248,49 @@ fn a_raw_uses_the_full_decode_when_it_is_offered() {
     let exported = run(&exporter, &request(raw)).expect("export");
 
     assert_eq!((exported.width, exported.height), (32, 16));
+    assert!(!exported.preview_only);
     assert_eq!(*lock(&decoder.calls), 0);
+}
+
+#[test]
+fn a_raw_without_the_full_decode_is_reported_as_preview_only() {
+    let raw = r"C:\photos\b.cr3";
+    let disk = disk();
+    disk.add_file(raw, b"raw");
+    // The fake decoder does not mark its picture as downscaled, like a RAW without a declared sensor size.
+    let (exporter, _) = exporter(disk, Arc::default());
+
+    assert!(run(&exporter, &request(raw)).expect("raw export").preview_only);
+    assert!(!run(&exporter, &request(SOURCE)).expect("jpeg export").preview_only);
+}
+
+#[test]
+fn the_decoded_buffer_is_released_before_an_edited_picture_is_encoded() {
+    let decoder = Arc::new(Decoder::default());
+    let watched = Arc::clone(&decoder);
+    let alive = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&alive);
+    let exporter = WicJpegExporter::new(
+        disk(),
+        decoder,
+        Box::new(|_: &str, _: &CancelToken| None),
+        Box::new(|_: &str| None),
+    )
+    .with_encoder(Box::new(move |_: &PixelBuffer, _: i32, _: &[u8]| {
+        lock(&seen).push(lock(&watched.decoded).upgrade().is_some());
+        Ok(JPEG.to_vec())
+    }));
+    let mut edited = request(SOURCE);
+    edited.edit.tone = ToneRecipe {
+        exposure: 100,
+        ..ToneRecipe::default()
+    };
+
+    run(&exporter, &edited).expect("edited export");
+    run(&exporter, &request(SOURCE)).expect("neutral export");
+
+    // The neutral export encodes the decoded buffer itself.
+    assert_eq!(*lock(&alive), [false, true]);
 }
 
 #[test]

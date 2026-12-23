@@ -60,6 +60,8 @@ pub struct Exported {
     pub width: i32,
     pub height: i32,
     pub bytes: i64,
+    /// The pixels are only the preview embedded in a RAW, not the photo itself.
+    pub preview_only: bool,
 }
 
 /// How far an export is.
