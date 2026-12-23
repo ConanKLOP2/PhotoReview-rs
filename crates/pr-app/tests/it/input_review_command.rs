@@ -6,7 +6,7 @@ use pr_app::input::review_command::{ReviewCommand, ReviewCommandType};
 use pr_core::metadata::{Flag, Label, Rating, XmpChange};
 
 /// All 32 kinds in C# declaration order (implicit values 0..=31), then the Rust-only ones. Its length is part of the type.
-const ALL_KINDS: [ReviewCommandType; 40] = [
+const ALL_KINDS: [ReviewCommandType; 41] = [
     ReviewCommandType::Fullscreen,
     ReviewCommandType::ExitFullscreen,
     ReviewCommandType::Close,
@@ -42,6 +42,7 @@ const ALL_KINDS: [ReviewCommandType; 40] = [
     ReviewCommandType::SetRating,
     ReviewCommandType::SetFlag,
     ReviewCommandType::SetLabel,
+    ReviewCommandType::ToggleQuickCollection,
     ReviewCommandType::MarkForSurvey,
     ReviewCommandType::ToggleSurvey,
     ReviewCommandType::SurveyPrevious,
@@ -49,8 +50,8 @@ const ALL_KINDS: [ReviewCommandType; 40] = [
     ReviewCommandType::SurveyDrop,
 ];
 
-/// The 16 kinds for which C# `IgnoresAutoRepeat` is true, the three Rust-only metadata commands and the five survey commands.
-const IGNORE_AUTO_REPEAT: [ReviewCommandType; 24] = [
+/// The 16 kinds for which C# `IgnoresAutoRepeat` is true, the three Rust-only metadata commands, the Quick Collection and the five survey commands.
+const IGNORE_AUTO_REPEAT: [ReviewCommandType; 25] = [
     ReviewCommandType::Recycle,
     ReviewCommandType::RunAction,
     ReviewCommandType::Undo,
@@ -70,6 +71,7 @@ const IGNORE_AUTO_REPEAT: [ReviewCommandType; 24] = [
     ReviewCommandType::SetRating,
     ReviewCommandType::SetFlag,
     ReviewCommandType::SetLabel,
+    ReviewCommandType::ToggleQuickCollection,
     ReviewCommandType::MarkForSurvey,
     ReviewCommandType::ToggleSurvey,
     ReviewCommandType::SurveyPrevious,
@@ -124,7 +126,7 @@ fn navigation_commands_keep_auto_repeat() {
 // ExitFullscreen, so every kind is checked here against the full list.
 #[test]
 fn ignore_auto_repeat_is_exactly_the_sixteen_listed_commands() {
-    assert_eq!(IGNORE_AUTO_REPEAT.len(), 24);
+    assert_eq!(IGNORE_AUTO_REPEAT.len(), 25);
     for kind in ALL_KINDS {
         let expected = IGNORE_AUTO_REPEAT.contains(&kind);
         assert_eq!(kind.ignores_auto_repeat(), expected, "{kind:?}");

@@ -90,6 +90,10 @@ pub trait SecondaryWindowPort {
     fn prompt_rename(&self, _owner: Hwnd, _request: &RenamePromptRequest) -> Option<String> {
         None
     }
+    /// Rust-only (L8): the modal one-line text box over `owner`; `None` when cancelled or when the port does not have it.
+    fn prompt_text(&self, _owner: Hwnd, _title: &str, _label: &str, _initial: &str) -> Option<String> {
+        None
+    }
     /// C# `IDisposable.Dispose` of the router (`SecondaryWindowPortHost` calls it when the port was created): closes every secondary dialog that is still open. Default: nothing.
     fn dispose(&self) {}
 }
@@ -323,6 +327,11 @@ impl DialogService for Win32DialogService {
         self.secondary
             .get()?
             .prompt_default_external_editor((self.owner)(), editors, current_id)
+    }
+
+    /// Rust-only (L8).
+    fn prompt_text(&self, title: &str, label: &str, initial: &str) -> Option<String> {
+        self.secondary.get()?.prompt_text((self.owner)(), title, label, initial)
     }
 
     /// C# `PromptRename(request) => Port()?.PromptRename(_ownerProvider(), request)`.

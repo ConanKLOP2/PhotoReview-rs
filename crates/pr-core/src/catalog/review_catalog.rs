@@ -735,6 +735,11 @@ impl ReviewCatalog {
         self.entries.clone()
     }
 
+    /// [`entries_snapshot`](Self::entries_snapshot) as a shared slice, built with one allocation (the preload feed).
+    pub fn shared_snapshot(&self) -> Arc<[CatalogEntry]> {
+        Arc::from(self.entries.as_slice())
+    }
+
     /// `IndexRebuildCountForTests`: how many times the path index was rebuilt from scratch.
     #[doc(hidden)]
     pub fn index_rebuild_count_for_tests(&self) -> u32 {

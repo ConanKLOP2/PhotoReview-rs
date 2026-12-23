@@ -6,6 +6,7 @@
 //! - Opening or reloading a folder drops the request and the values read; nothing is saved between sessions.
 //! - File commands and held keys that waited when the view was cleared or dropped are discarded: they were meant for
 //!   the photo of the old view.
+//! - A collection (L8) is one more condition of the view, together with the filter; it is not part of `Filter`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -16,6 +17,7 @@ use pr_core::library::collections::CollectionStore;
 use pr_core::library::meta::PhotoMeta;
 use pr_core::library::view::{Filter, SortKey, SortSpec, facet_counts, plan_view};
 use pr_core::metadata::{XmpChange, metadata_key};
+use pr_core::text::eq_ignore_case;
 
 use super::rating::AfterWrites;
 use super::state::{ChangeSet, EventStatus, MainEvent, MainViewModel};
@@ -28,6 +30,8 @@ use crate::menus::library::{LibraryAction, LibraryMenuState};
 struct ViewRequest {
     filter: Filter,
     sort: Option<SortSpec>,
+    /// Only the photos of this collection.
+    collection: Option<String>,
     applied: bool,
 }
 
@@ -62,6 +66,19 @@ impl LibraryState {
         self.view = None;
         if let Some(index) = self.index.as_mut() {
             index.reset();
+        }
+    }
+
+    pub(super) fn has_index(&self) -> bool {
+        self.index.is_some()
+    }
+
+    /// The shown collection was renamed: the view keeps showing it.
+    pub(super) fn rename_shown_collection(&mut self, from: &str, to: &str) {
+        if let Some(name) = self.view.as_mut().and_then(|request| request.collection.as_mut())
+            && eq_ignore_case(name, from)
+        {
+            to.clone_into(name);
         }
     }
 
@@ -102,6 +119,7 @@ impl MainViewModel {
 
     /// Connect the collection store: its members follow moves, renames and their undo (L7). Once, before the first key.
     pub fn set_collection_store(&mut self, store: Arc<CollectionStore>) {
+        self.collections.connect(Arc::clone(&store));
         self.file_action_controller.set_collection_store(store);
     }
 
@@ -114,15 +132,39 @@ impl MainViewModel {
             .map(|request| (&request.filter, request.sort))
     }
 
+    /// The collection the view shows, or waits to show.
+    pub fn library_collection(&self) -> Option<&str> {
+        self.library
+            .view
+            .as_ref()
+            .filter(|request| !request.applied || self.catalog.view_active())
+            .and_then(|request| request.collection.as_deref())
+    }
+
     /// True while a requested view waits for the index, a folder load or a file action.
     pub fn is_library_view_pending(&self) -> bool {
         self.library.view.as_ref().is_some_and(|request| !request.applied)
     }
 
     /// Show the photos that match `filter`, in `sort` order (`None`: folder order). Applied at once when everything it
-    /// needs is known and nothing runs, else later. An empty filter without a sort is [`Self::clear_library_view`].
+    /// needs is known and nothing runs, else later. A shown collection stays; without one, an empty filter without a
+    /// sort is [`Self::clear_library_view`].
     pub fn apply_library_view(&mut self, filter: Filter, sort: Option<SortSpec>) -> ChangeSet {
-        if filter.is_empty() && sort.is_none() {
+        let collection = self.library_collection().map(str::to_owned);
+        self.request_view(filter, sort, collection)
+    }
+
+    /// Show only the photos of the collection `name` (`None`: of any), under the filter and sort of now.
+    pub fn show_collection(&mut self, name: Option<String>) -> ChangeSet {
+        let (filter, sort) = self
+            .library_view()
+            .map(|(filter, sort)| (filter.clone(), sort))
+            .unwrap_or_default();
+        self.request_view(filter, sort, name)
+    }
+
+    fn request_view(&mut self, filter: Filter, sort: Option<SortSpec>, collection: Option<String>) -> ChangeSet {
+        if filter.is_empty() && sort.is_none() && collection.is_none() {
             return self.clear_library_view();
         }
         if self.library.index.is_none() {
@@ -131,6 +173,7 @@ impl MainViewModel {
         self.library.view = Some(ViewRequest {
             filter,
             sort,
+            collection,
             applied: false,
         });
         self.request_view_values();
@@ -176,6 +219,7 @@ impl MainViewModel {
             rating: self.rating_enabled(),
             language: self.with_ctx(|ctx| ctx.texts.code().to_owned()),
             folder_epoch: self.folder_load_epoch,
+            collection_active: self.library_collection().is_some(),
         })
     }
 
@@ -246,6 +290,12 @@ impl MainViewModel {
             || !self.queued_file_commands.is_empty()
             || !self.deferred.is_empty()
             || self.library.index_busy()
+            || (self
+                .library
+                .view
+                .as_ref()
+                .is_some_and(|request| request.collection.is_some())
+                && !self.collections.idle())
             || self.catalog.count() == 0
         {
             return ChangeSet::default();
@@ -269,7 +319,17 @@ impl MainViewModel {
             &request.filter,
             request.sort,
         );
-        let visible: Vec<String> = plan.visible.iter().map(|&at| entries[at].path().to_owned()).collect();
+        let visible: Vec<String> = plan
+            .visible
+            .iter()
+            .filter(|&&at| {
+                request
+                    .collection
+                    .as_deref()
+                    .is_none_or(|name| self.collections.holds(name, &entries[at]))
+            })
+            .map(|&at| entries[at].path().to_owned())
+            .collect();
         request.applied = true;
         match self.catalog.apply_view(&visible) {
             ViewOutcome::Applied { .. } => self.present_changed_view(),

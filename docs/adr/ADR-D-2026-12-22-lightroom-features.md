@@ -227,9 +227,18 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 
 - `collections.json` sits next to `metadata-settings.json`: `{"version": 1, "collections": [{"name": "...", "members": ["<full path>"]}]}`. The lock file is `collections.json.lock`; reading takes it too. The wait is 2 s. A file over 16 MiB, one that is not strict UTF-8 JSON, has no number as `version` or has another shape counts as damaged.
 - Members follow what a Move, a Rename and their Undo really moved, in the file-action job after the files. A failed or rolled-back action changes nothing; Copy and Delete change nothing; a missing member is kept. A move onto the path of a missing member merges the two, and the Undo then takes that one entry back.
-- Nothing is created while there is no file. A store that cannot be written is logged and the file action still succeeds; that membership then stays at the old path.
+- Nothing is created while there is no file. A store that cannot be written is logged, told to the user (L8) and the file action still succeeds; that membership then stays at the old path.
 - Not followed: a Recovery retry, startup recovery, and moves made by other programs.
 
+### Collections and Quick Collection UI (plan PR L8)
+
+- `B` (bare, not rebound to a command or action) puts the photo on screen into the "Quick Collection" or takes it out; a capture pair counts as one photo and both image files are members. The badge shows `◆` and the name, also with rating off.
+- The submenu "Collections" after "Filter and sort" adds or removes the photo, shows only one collection, and makes, renames and deletes collections. The Quick Collection keeps its name in the file, is shown in the UI language and cannot be renamed or deleted. Deleting asks first and never touches a photo.
+- "Show only" is one more condition of the library view, combined with the filter and sort; it is applied, dropped and cleared like them.
+- Writes run one at a time on a worker and none starts while the file-action gate is held; a file action or Undo waits for a toggle that is already running, and a waiting toggle follows a move, a rename and their Undo. A window close waits for them.
+- Every failed write, the follow of a file action included, goes to the status line, and also to a dialog during a deferred close. A failed read is only logged.
+- The list on screen is read when a folder opens, after a file action and with each change; another window's change shows then. A toggle is decided by the file, not by that list, and makes no collection but the Quick Collection: one another window deleted or renamed stays gone and the user is told.
+- Ctrl+Z does not undo collection changes. Undo of the feature: revert plan PR L8.
 ### Edit recipes (plan PR E1)
 
 - `edits.json` sits next to `collections.json` and follows the store rules above: `{"version": 1, "edits": [{"path", "hash", "length", "exposure", "temperature", "tint", "contrast", "crop": {"left", "top", "width", "height"}, "gone"}]}`. `exposure` is in hundredths of an EV (-200..200), the three others -100..100, all integers, clamped on load. A crop is in 100 000 units per side of the oriented image; an empty or full-frame crop is none. A missing value means no change.

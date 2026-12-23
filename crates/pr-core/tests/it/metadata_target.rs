@@ -1,13 +1,15 @@
 //! Which sidecar a rating goes to (R5a) over the in-memory disk. Rust-only, no C# counterpart.
 
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::metadata::{
-    Label, LabelNames, Rating, SidecarTarget, TargetRefusal, XmpMetadata, metadata_key, read_photo_xmp, sidecar_target,
+    Label, LabelNames, Rating, SidecarTarget, TargetRefusal, XmpMetadata, metadata_key, read_photo_sidecar,
+    read_photo_xmp, sidecar_target,
 };
-use pr_test_support::{FakeFileSystem, HookFileSystem, TempRoot};
+use pr_test_support::{FakeFileSystem, FsOp, HookFileSystem, TempRoot};
 
 const DIR: &str = r"C:\photos";
 
@@ -138,4 +140,94 @@ fn read_photo_xmp_reads_the_owning_sidecar_and_nothing_for_the_rest() {
     }
     assert_eq!(values("lone.jpg"), XmpMetadata::default());
     assert_eq!(values("b.cr2"), XmpMetadata::default());
+}
+
+// Rust-only: the read path opens the sidecar before it asks which photo owns it (ADR-D-2026-12-24).
+#[test]
+fn a_photo_without_a_sidecar_is_answered_by_one_open() {
+    for (files, photo) in [
+        (&["a.jpg", "a.cr3"][..], "a.jpg"),
+        (&["a.cr3"][..], "a.cr3"),
+        (&["a.jpg"][..], "a.jpg"),
+    ] {
+        let disk = disk(files);
+        assert_eq!(read_photo_sidecar(&disk, &path(photo)).unwrap(), None, "{files:?}");
+        assert_eq!(disk.count(FsOp::OpenRead), 1, "{files:?}");
+        assert_eq!(disk.count(FsOp::EnumerateFiles), 0, "{files:?}");
+    }
+}
+
+#[test]
+fn a_sidecar_is_opened_once_and_read_for_the_raw_and_its_jpeg() {
+    for (photo, listings) in [("a.jpg", 1), ("a.cr3", 0)] {
+        let disk = disk(&["a.jpg", "a.cr3", "a.xmp"]);
+        assert_eq!(
+            read_photo_sidecar(&disk, &path(photo)).unwrap(),
+            Some(b"x".to_vec()),
+            "{photo}"
+        );
+        assert_eq!(disk.count(FsOp::OpenRead), 1, "{photo}");
+        assert_eq!(disk.count(FsOp::EnumerateFiles), listings, "{photo}");
+    }
+}
+
+#[test]
+fn a_refused_photo_shows_nothing_beside_a_sidecar() {
+    for (files, photo) in [
+        (&["a.jpg", "a.xmp"][..], "a.jpg"),
+        (&["a.jpg", "a.dng", "a.xmp"][..], "a.jpg"),
+        (&["a.jpg.cr3", "a.jpg", "a.jpg.xmp"][..], "a.jpg.cr3"),
+    ] {
+        assert_eq!(
+            read_photo_sidecar(&disk(files), &path(photo)).unwrap(),
+            None,
+            "{files:?}"
+        );
+    }
+}
+
+#[test]
+fn a_read_only_format_opens_nothing() {
+    for photo in ["a.dng", "a.png"] {
+        let disk = disk(&[photo, "a.xmp"]);
+        assert_eq!(read_photo_sidecar(&disk, &path(photo)).unwrap(), None, "{photo}");
+        assert_eq!(disk.count(FsOp::OpenRead), 0, "{photo}");
+    }
+}
+
+#[test]
+fn a_sidecar_that_cannot_be_opened_is_an_error_only_for_a_photo_that_owns_it() {
+    let owned = disk(&["a.cr3", "a.xmp"]);
+    owned.fail(FsOp::OpenRead, path("a.xmp"), ErrorKind::PermissionDenied);
+    assert!(read_photo_sidecar(&owned, &path("a.cr3")).is_err());
+
+    let lone = disk(&["a.jpg", "a.xmp"]);
+    lone.fail(FsOp::OpenRead, path("a.xmp"), ErrorKind::PermissionDenied);
+    assert_eq!(read_photo_sidecar(&lone, &path("a.jpg")).unwrap(), None);
+}
+
+#[test]
+fn a_failed_first_open_is_tried_again() {
+    let disk = disk(&["a.cr3", "a.xmp"]);
+    disk.fail_times(FsOp::OpenRead, path("a.xmp"), ErrorKind::PermissionDenied, 1);
+    assert_eq!(read_photo_sidecar(&disk, &path("a.cr3")).unwrap(), Some(b"x".to_vec()));
+}
+
+#[test]
+fn an_unlisted_folder_matters_only_when_there_is_a_sidecar() {
+    let unlisted = |files: &[&str]| {
+        let hooked = HookFileSystem::new(Arc::new(disk(files)));
+        hooked.set_enumerate_files_hook(Some(Arc::new(|_: &std::path::Path| {
+            Some(std::io::Error::from(ErrorKind::PermissionDenied))
+        })));
+        read_photo_sidecar(&hooked, &path("a.jpg"))
+    };
+    assert_eq!(unlisted(&["a.jpg", "a.cr3"]).unwrap(), None);
+    assert!(unlisted(&["a.jpg", "a.cr3", "a.xmp"]).is_err());
+}
+
+#[test]
+fn a_photo_path_without_a_folder_is_still_an_error() {
+    let error = read_photo_sidecar(&disk(&[]), "a.cr3").unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
 }

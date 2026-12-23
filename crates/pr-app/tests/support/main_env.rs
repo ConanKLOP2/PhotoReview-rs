@@ -348,6 +348,10 @@ pub struct TestDialog {
     pub skipped_shown: Mutex<Vec<Vec<SkippedEntry>>>,
     pub recovery_shown: AtomicUsize,
     pub diagnostics_shown: AtomicUsize,
+    /// What the one-line name box answers; `None` is Cancel.
+    pub text_answer: Mutex<Option<String>>,
+    /// `(title, initial)` of each time it was shown.
+    pub text_prompts: Mutex<Vec<(String, String)>>,
 }
 
 impl std::fmt::Debug for TestDialog {
@@ -379,6 +383,8 @@ impl TestDialog {
             skipped_shown: Mutex::new(Vec::new()),
             recovery_shown: AtomicUsize::new(0),
             diagnostics_shown: AtomicUsize::new(0),
+            text_answer: Mutex::new(None),
+            text_prompts: Mutex::new(Vec::new()),
         })
     }
 
@@ -389,6 +395,11 @@ impl TestDialog {
 }
 
 impl DialogService for TestDialog {
+    fn prompt_text(&self, title: &str, _label: &str, initial: &str) -> Option<String> {
+        lock(&self.text_prompts).push((title.to_owned(), initial.to_owned()));
+        lock(&self.text_answer).clone()
+    }
+
     fn prompt_add_external_editor(
         &self,
         initial: Option<&Path>,

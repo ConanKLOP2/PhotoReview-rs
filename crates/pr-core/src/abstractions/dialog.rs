@@ -50,6 +50,11 @@ pub trait DialogService {
         let _ = request;
         None
     }
+    /// Rust-only (L8): one line of text, trimmed and not blank. `None`: cancelled or unsupported.
+    fn prompt_text(&self, title: &str, label: &str, initial: &str) -> Option<String> {
+        let _ = (title, label, initial);
+        None
+    }
     /// Yes/No or OK/Cancel question; `true` = confirmed.
     fn show_confirmation(&self, title: &str, message: &str) -> bool;
     fn show_message(&self, title: &str, message: &str);

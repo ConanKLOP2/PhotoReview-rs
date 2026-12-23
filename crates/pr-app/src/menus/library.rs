@@ -39,6 +39,8 @@ pub struct LibraryMenuState {
     pub language: String,
     /// The folder load the menu was made for: a choice after another folder is opened does nothing.
     pub folder_epoch: i64,
+    /// Only the photos of a collection are asked for (L8): "Clear" takes that back too.
+    pub collection_active: bool,
 }
 
 /// One value of one facet.
@@ -196,7 +198,7 @@ impl Builder<'_> {
 }
 
 /// One line, at most [`MAX_VALUE_CHARS`] characters.
-fn shorten(text: &str) -> String {
+pub(crate) fn shorten(text: &str) -> String {
     let mut chars = text.chars().map(|c| if c.is_control() { ' ' } else { c });
     let mut short: String = chars.by_ref().take(MAX_VALUE_CHARS).collect();
     if chars.next().is_some() {
@@ -361,7 +363,7 @@ pub fn entries(state: &LibraryMenuState) -> LibraryMenu {
     }
     let text = build.text(FeatureText::ClearFilter);
     let mut clear = build.command("Clear", MenuItemKind::Command, text, LibraryAction::Clear);
-    clear.is_enabled = !state.filter.is_empty() || state.sort.is_some();
+    clear.is_enabled = !state.filter.is_empty() || state.sort.is_some() || state.collection_active;
     children.push(clear);
 
     let values = facets(&mut build, state);
@@ -375,7 +377,7 @@ pub fn entries(state: &LibraryMenuState) -> LibraryMenu {
 
     let mut menu = build.submenu("", FeatureText::LibraryMenu, children);
     menu.id = SUBMENU_ID.to_owned();
-    menu.is_checked = !state.filter.is_empty() || state.sort.is_some();
+    menu.is_checked = !state.filter.is_empty() || state.sort.is_some() || state.collection_active;
     LibraryMenu {
         items: vec![separator(format!("Separator.{SUBMENU_ID}")), menu],
         actions: build.actions,

@@ -6,12 +6,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use pr_core::file_actions::rename::PathKeyMap;
-use pr_core::metadata::{XmpChange, XmpMetadata};
+use pr_core::metadata::{XmpChange, XmpMetadata, metadata_key};
 use pr_core::model::FileOperationType;
 use pr_core::text::dotnet_path::get_file_name;
+use pr_core::text::eq_ignore_case;
 
 use super::navigation::Deferred;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
+use crate::coordinators::collection_paths::moved_paths;
 use crate::coordinators::file_actions::recycle::{ExecOutcome, FileActionEvent, UndoOutcome};
 use crate::coordinators::metadata::{
     MetadataCoordinator, MetadataEvent, MetadataFailure, MetadataWriter, RatingStore, field,
@@ -159,12 +161,22 @@ impl MainViewModel {
         Some((values, self.with_ctx(|ctx| ctx.texts.code().to_owned()), photo))
     }
 
-    /// The badge of the photo on screen; empty (hidden) when rating is off or nothing is set.
+    /// The badge of the photo on screen: its rating values (with rating on) and the Quick Collection mark (L8); empty
+    /// (hidden) when there is neither.
     pub(super) fn metadata_badge_text(&self) -> String {
-        match self.rating_menu_state() {
+        let mut text = match self.rating_menu_state() {
             Some((values, code, _)) => badge_text(&values, &code),
             None => String::new(),
+        };
+        if self.in_quick_collection() {
+            if !text.is_empty() {
+                text.push_str("  ");
+            }
+            let name = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::QuickCollection));
+            text.push_str("◆ ");
+            text.push_str(&name);
         }
+        text
     }
 
     /// Asks for the sidecar of the photo on screen, once per photo and folder load. Nothing is read with rating off.
@@ -441,7 +453,7 @@ impl MainViewModel {
     /// The status line goes with the window, so what failed during a deferred close is also shown in a dialog, once
     /// nothing is left to write.
     pub(super) fn show_close_failures(&mut self) {
-        if self.close_failures.is_empty() || self.metadata_outstanding() {
+        if self.close_failures.is_empty() || self.metadata_outstanding() || self.collections_outstanding() {
             return;
         }
         let message = std::mem::take(&mut self.close_failures).join("\n");
@@ -451,7 +463,8 @@ impl MainViewModel {
 
     /// Hands the waiters of a window close to the gate once nothing is left to write.
     pub(super) fn release_idle_waiters(&mut self) {
-        if self.metadata_outstanding() {
+        self.release_collection_waiters();
+        if self.metadata_outstanding() || self.collections_outstanding() {
             return;
         }
         if let Some(metadata) = self.metadata.as_mut() {
@@ -496,16 +509,17 @@ impl MainViewModel {
     }
 
     /// Starts what waits for writes, once its writes are done.
-    fn resume_after_writes(&mut self) -> ChangeSet {
+    pub(super) fn resume_after_writes(&mut self) -> ChangeSet {
         let Some(waiting) = self.after_writes.take() else {
             return ChangeSet::default();
         };
         match waiting {
             AfterWrites::FileTurn { ticket, source } => {
-                if self
-                    .metadata
-                    .as_ref()
-                    .is_some_and(|metadata| metadata.has_writes_for(&source))
+                if self.collections.toggle_running()
+                    || self
+                        .metadata
+                        .as_ref()
+                        .is_some_and(|metadata| metadata.has_writes_for(&source))
                 {
                     self.after_writes = Some(AfterWrites::FileTurn { ticket, source });
                     return ChangeSet::default();
@@ -571,9 +585,13 @@ impl MainViewModel {
                     metadata.retarget(&restored);
                 }
                 self.library.retarget(&restored);
+                self.collections.retarget(&restored);
                 return;
             }
-            FileActionEvent::Executed { outcome, .. } => return self.forget_removed_by(outcome),
+            FileActionEvent::Executed { outcome, .. } => {
+                self.collections.retarget(&moved_paths(outcome));
+                return self.forget_removed_by(outcome);
+            }
             _ => return,
         };
         let mut renames = PathKeyMap::new();
@@ -601,6 +619,7 @@ impl MainViewModel {
             metadata.retarget(&renames);
         }
         self.library.retarget(&renames);
+        self.collections.retarget(&renames);
     }
 
     /// Rust-only (L5): the files a Move or Delete took out of their folder. An Undo that brings one back reads it anew.
@@ -629,5 +648,20 @@ impl MainViewModel {
             .as_ref()
             .is_some_and(|metadata| metadata.has_writes_for(photo));
         self.library.forget_removed(photo, waiting);
+        if let Some(metadata) = self.metadata.as_mut() {
+            metadata.forget_removed(photo);
+        }
+        // What was last asked for under this key is gone: ask again when it, or the other file of its sidecar, shows.
+        let key = metadata_key(photo);
+        if self
+            .metadata_requested
+            .as_ref()
+            .is_some_and(|(_, asked)| metadata_key(asked) == key)
+        {
+            self.metadata_requested = None;
+            if self.action_source().is_some_and(|shown| !eq_ignore_case(&shown, photo)) {
+                self.refresh_metadata_read();
+            }
+        }
     }
 }

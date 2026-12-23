@@ -259,7 +259,18 @@ fn matches_original_on_random_input() {
 // C#: ManagedNaturalComparerEquivalenceTests.EdgeKeys_MatchOriginal (theory, 6 rows)
 #[test]
 fn edge_keys_match_original() {
-    let names: &[&str] = &["", "0", "000", "a0b00c", "007.jpg", "12345678901234567890"];
+    let names: &[&str] = &[
+        "",
+        "0",
+        "000",
+        "a0b00c",
+        "007.jpg",
+        "12345678901234567890",
+        "\u{660}\u{661}.jpg",
+        "00\u{FF12}3a4b5",
+        "a1b2c3d4",
+        "é0012ß7",
+    ];
     for name in names {
         assert_eq!(
             reference_build_natural_key(name),
@@ -267,6 +278,8 @@ fn edge_keys_match_original() {
             "key of {name:?}"
         );
     }
+    // The length prefix counts digits, not their UTF-8 bytes (two bytes each here).
+    assert_eq!(build_natural_key("\u{661}\u{662}"), "0000000002\u{661}\u{662}\0");
 }
 
 /// A strict total order: antisymmetric, transitive, zero only for identical strings.

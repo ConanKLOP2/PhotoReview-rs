@@ -132,6 +132,20 @@ fn unread_values_offer_reading_and_reading_shows_the_progress() {
 }
 
 #[test]
+fn a_shown_collection_can_be_cleared_from_the_filter_menu() {
+    let state = LibraryMenuState {
+        total: 2,
+        shown: 1,
+        language: "en".to_owned(),
+        collection_active: true,
+        ..LibraryMenuState::default()
+    };
+    let menu = library::entries(&state);
+    assert!(child(root(&menu), "Library.Clear").is_enabled);
+    assert!(root(&menu).is_checked);
+}
+
+#[test]
 fn the_sort_menu_marks_the_key_and_the_direction() {
     let state = LibraryMenuState {
         total: 1,
