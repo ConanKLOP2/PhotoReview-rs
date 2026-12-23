@@ -681,16 +681,29 @@ impl UndoService {
             }
             Err(ex) => {
                 self.settle_failed_undo_move(&source, &destination, permanently_broken, move_returned);
+                let returned_unverified = if move_returned && self.is_back(&source, &destination) {
+                    vec![source.clone()]
+                } else {
+                    Vec::new()
+                };
                 let message = self.texts.core_undo_failed(&ex.to_string());
-                UndoResult::new(
-                    false,
-                    Some(FileOperationType::Move),
-                    source,
-                    Some(destination),
-                    Some(message),
-                )
+                UndoResult {
+                    returned_unverified,
+                    ..UndoResult::new(
+                        false,
+                        Some(FileOperationType::Move),
+                        source,
+                        Some(destination),
+                        Some(message),
+                    )
+                }
             }
         }
+    }
+
+    /// The file is at `original` and no longer at `moved_to`.
+    fn is_back(&self, original: &str, moved_to: &str) -> bool {
+        self.safe_file_exists_as(original, moved_to) && !self.safe_file_exists_as(moved_to, original)
     }
 
     /// The C# `catch` of `UndoMoveAsync`: drops the popped entry when it can never be undone again, else pushes it back.
@@ -703,11 +716,7 @@ impl UndoService {
     ) {
         // The move itself ran and the file is at Source (only the verification failed): nothing is left at
         // Destination, so the entry can never be undone again. Report once and drop it.
-        if move_returned
-            && !permanently_broken
-            && self.safe_file_exists_as(source, destination)
-            && !self.safe_file_exists_as(destination, source)
-        {
+        if move_returned && !permanently_broken && self.is_back(source, destination) {
             permanently_broken = true;
         }
         if permanently_broken {
@@ -1004,6 +1013,7 @@ impl UndoService {
         // Original paths that are back in place (restored by this call or earlier), reported even on failure.
         let mut restored: Vec<String> = Vec::new();
         let mut restored_by_this_undo = 0usize;
+        let mut returned_unverified: Vec<String> = Vec::new();
         let outcome = self.try_undo_group_move(
             &action,
             &members,
@@ -1012,6 +1022,7 @@ impl UndoService {
             &mut tx,
             &mut restored,
             &mut restored_by_this_undo,
+            &mut returned_unverified,
         );
         match outcome {
             Ok(result) => result,
@@ -1020,6 +1031,7 @@ impl UndoService {
                 self.remember_partial_undo(&action, restored_by_this_undo, failed);
                 UndoResult {
                     restored_paths: (!restored.is_empty()).then_some(restored),
+                    returned_unverified,
                     ..UndoResult::new(
                         false,
                         Some(FileOperationType::Move),
@@ -1043,6 +1055,7 @@ impl UndoService {
         tx: &mut Option<JournalTransaction<'a>>,
         restored: &mut Vec<String>,
         restored_by_this_undo: &mut usize,
+        returned_unverified: &mut Vec<String>,
     ) -> io::Result<UndoResult> {
         // C# `Select(..).ToArray()`: every undo member is built before the preflight (a missing destination fails first).
         let mut undo_members = Vec::with_capacity(members.len());
@@ -1167,10 +1180,15 @@ impl UndoService {
             self.reverse_move(&member.source, &original)?;
             // C# `FileExists(member.Source) || GetFileStat(original)?.Length != member.Size`: the existence probe runs
             // first and short-circuits, so a file still at its move destination costs no stat of the original path.
-            if CaseOnlyRename::exists_as(self.file_system.as_ref(), &member.source, Some(&original))?
+            let still_there = CaseOnlyRename::exists_as(self.file_system.as_ref(), &member.source, Some(&original))?;
+            if still_there
                 || !CaseOnlyRename::stat_as(self.file_system.as_ref(), &original, Some(&member.source))?
                     .is_some_and(|stat| i64::try_from(stat.length) == Ok(member.size))
             {
+                // Rust-only (L7): the file is back although its size is not the journaled one.
+                if !still_there && self.safe_file_exists_as(&original, &member.source) {
+                    returned_unverified.push(original);
+                }
                 return Err(self.coded_error(errors::VERIFY_SIZE_CHANGED));
             }
             restored.push(original);

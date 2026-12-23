@@ -181,7 +181,7 @@ impl StartupState {
     /// C# lines 300-359 after `await settingsLoad`. `Err(HopLost)` is `StartupError::Worker`, `Ok(Err(e))` is `StartupError::Settings(e)`. Then, in order:
     ///
     /// 1. Apply the loaded settings (mark `settingsLoaded`); keep the held-back import entries for phase two.
-    /// 2. Context (300-303), logging (307-316) and the forward coalescer (329-330, also for smoke).
+    /// 2. Logging (307-316; the C# `Context` of 300-303 has no reader and is not built) and the forward coalescer (329-330, also for smoke).
     /// 3. Instance lock (331-354): smoke takes none. The mode comes from the settings just read, BEFORE any lock. `Ok(true)` -> step 4; `Ok(false)` -> the hand-off: a worker forwards the request to the owner (blocks up to 1.5 s), then `done(Ok(SecondInstanceExit))`, with a message box when `handoff_decision` says so. The scope stays in the state (the shutdown disposes it).
     /// 4. `mark("instanceLock")` when a lock is held, then `done(Ok(Proceed))`.
     ///
@@ -203,17 +203,6 @@ impl StartupState {
             settings_load::apply_loaded_settings(&localization, &loaded, &*self.mark);
             *self.settings.borrow_mut() = Some(loaded.settings.clone());
             *self.held_back_import.borrow_mut() = loaded.held_back.clone();
-            let placement = self
-                .placement_load
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take();
-            *self.context.borrow_mut() = Some(settings_load::build_startup_context(
-                &self.launch,
-                &loaded.settings,
-                placement,
-                self.process_start,
-            ));
             let diag = diag_options();
             AppLog::global().set_enabled(settings_load::logging_enabled(&loaded.settings, &diag));
             let (startup, diag_line) = settings_load::startup_log_lines(&self.args, &diag);

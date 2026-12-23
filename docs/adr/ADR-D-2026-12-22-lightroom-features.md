@@ -114,7 +114,7 @@ The switch is read from the settings file at every use (no restart needed). Turn
 
 ### Rating commands and the write queue (plan PR R5a)
 
-The keys and the queue are in `pr-app`; the writer is not connected to the window yet (plan PR R5b), so no key rates anything.
+The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the window.
 
 - A rating key assigns, it does not toggle: pressing `6` on a red photo keeps it red. No key removes a colour label.
 - A key that any command or action of the user is bound to is never a rating key, with or without Shift, also when that command cannot run right now.
@@ -127,12 +127,36 @@ The keys and the queue are in `pr-app`; the writer is not connected to the windo
 - If another photo is on screen when the wait ends, the file action is not run and the status line says so. Alternative rejected: acting on the photo then shown, which could delete or move a photo the key was not pressed on.
 - Undo: revert plan PR R5a; with rating off (the default) nothing is queued and file actions never wait.
 
+### Badge, menus and the on/off switch (plan PR R5b)
+
+- The switch is the entry "Rating, flags and labels" of the Tools menu, after the C# items. It is the one thing visible with rating off; keys, the right-click menu, the badge and every file stay as they were. It is saved as `ratingEnabled`; a settings file that is damaged or newer is left alone and the status line says so. The file is read and written on a worker only. A switch on that cannot be saved leaves rating off in that window.
+- The settings file is read again before every sidecar write. Nothing is written when it cannot be understood (its label names and backup cap are unknown), or when it says rating is off because another window switched it off; that window then turns rating off too. Changes accepted before a switch off in the same window are still written.
+- A choice in the right-click menu applies to the photo the menu was opened on; if another photo is on screen by then, nothing is changed.
+- With rating on, the right-click menu gets a "Rating" submenu after the C# items (stars, flag, colour label, and their removal), and a badge at the top right shows the stars, flag and label of the photo on screen (the selected cell in Compare). It fades with the other overlay panels.
+- The badge shows what the sidecar already says (for example from Lightroom): the sidecar of the photo on screen only is read by the write worker, once per photo and folder load. A value still waiting to be written stays on top of what was read. A photo without a sidecar, a lone JPEG, a read-only format and a sidecar the parser refuses show no badge; XMP inside JPEG or DNG files is not read.
+
+### Undo of rating changes (plan PR R6)
+
+- One level, in memory only, never in the journal. It holds the newest write that changed a file; a key that changed nothing leaves it.
+- Ctrl+Z, the undo key and the menu entry take the newer of this change and the undoable file action, by key press order. The other one stays for the next Undo.
+- Undo waits for accepted writes. If one of them fails, the Undo is dropped, so it never reverts something older than what was asked for. While a rating key still waits for the Explorer order, Undo says another operation is running.
+- The undo is an ordinary queued write that is made only if the property still holds the text the app wrote, checked against the bytes that are patched; else the file is left as it is and read again. A label is compared and restored by its exact text, so renaming the labels in the settings does not stop the Undo.
+- A failed Undo is always told in the status line. It is over when a retry cannot cure it: the value was changed since, the photo is gone or gets no sidecar, the parser refuses the sidecar (also as too large), or the settings file is not understood. Any other failure (read-only, being written, I/O, backup) keeps the change for one more Undo; when that one fails too, the next Undo takes the older file action. Alternative rejected: keeping it until it succeeds, which blocks the older file Undo for good.
+- An absent rating or flag comes back as `0`; a sidecar the app created stays. An old value the app never writes (such as rating -1) is not replaced by another one: Undo says so.
+
 ### Applying and clearing a view (plan PR L5)
 
 - A requested view waits until the index has every value it needs and no folder load, Explorer order or file action runs; it is applied once. A change of values afterwards (a new rating, a failed write) does not apply it again.
 - Opening or reloading a folder, also after a settings change, drops the request, the applied view and the values read.
 - Clearing a view, or a removal that leaves no visible photo, discards the file commands and keys that still wait; the action that already runs goes on. Alternative rejected: running them on the photo then shown.
-- The window has no control that applies a view yet (plan PR L6).
+- The control is the submenu "Filter and sort" at the end of the right-click menu (plan PR L6), present whenever a photo is shown. Undo: revert plan PR L6.
+
+### The "Filter and sort" menu (plan PR L6)
+
+- Opening the menu reads nothing. It lists the values read so far, with counts over the whole folder (not narrowed by the filter); "Read photo information", or applying a filter or sort, reads the rest, and the menu opened again shows the progress. Alternative rejected: reading every photo when the menu opens, which costs one open per file on every first right-click.
+- The rating, flag and label facets and the rating sort are offered only with rating on (a ticked one stays listed, so it can be unticked).
+- A facet lists at most 100 values and says how many it left out; ticked values are always listed. A choice made in a menu of a folder that was replaced meanwhile does nothing.
+- Duplicate cleanup under a filter checks and recycles shown photos only; its status lines say how many of the folder's photos were checked.
 
 ### Synced zoom and pan in Compare (plan PR C3)
 
@@ -141,11 +165,41 @@ The keys and the queue are in `pr-app`; the writer is not connected to the windo
 - The wheel works through the cell under the cursor; commands and 100 % work through the selected cell. A wheel that would navigate stays ignored in Compare.
 - A left click selects the cell, as before. There is no click-to-zoom or double-click Fit on a cell. A drag pans only when the photo is larger than its cell.
 - Another pair starts at Fit unless keep-zoom is on; the same pair keeps its view.
-- Cells are drawn from their previews until plan PR C4, so a zoom past the preview size looks soft. The info overlay and the "set current zoom as click level" menu item still read the single view.
+- The info overlay and the "set current zoom as click level" menu item still read the single view.
+
+### Full-resolution cells in Compare (plan PR C4)
+
+- A cell loads its original only when it is zoomed in past Fit and shows more device pixels than its preview has. One decode at a time, the selected cell first; a running decode is not interrupted by a selection change.
+- A cell back under that limit is drawn from its preview again; the decoded original stays held. A new navigation, another pair or leaving Compare cancels the decode that has not started and releases every original.
+- The GPU cache retains the image each cell is drawn from, so a replaced preview can be evicted; at most four originals are held.
+- The status line adds "Preview only: <files>" when a zoomed cell cannot get more pixels (a RAW without the full decoder, a full decode that fell back to the embedded JPEG, or a failed decode). A failure is not retried until the pair is presented again.
+- "Past the preview" is measured on the cell sizes of the last zoom or pan: resizing the window re-evaluates at the next gesture.
+- Undo: revert plan PR C4; Compare then draws previews only.
+
+### Layout for 2 to 4 cells (plan PR C5)
+
+- The cell count alone picks the layout, whatever the window shape: 2 is 1x2 (the Compare rectangles, unchanged), 3 is 1x3, 4 is 2x2, in reading order. Any other count draws nothing.
+- Every cell is inset by 4 DIP, so neighbours are 8 DIP apart on both axes; a click in a gap selects nothing.
+- Compare still shows two cells; nothing in the app draws three or four yet.
+- Undo: revert plan PR C5.
+
+### Crop geometry (plan PR E7a)
+
+- The crop is five integers on the upright image (orientation applied first): ratio width and height `0..=10000` (either 0 = the image's own ratio), size `1..=1000` (thousandths of the largest rectangle of that ratio that fits), offsets `-1000..=1000` (position in the free space, 0 centred). Out-of-range values are clamped, never an error. The result is at least 1x1.
+- Values are relative, so preview, full size and export keep the same part, to within a pixel of rounding. Alternative rejected: pixel rectangles, which depend on the resolution they were set at.
+- Crop comes before tone, in one pass with one new buffer. A crop that keeps the whole image with a neutral tone makes no buffer.
+- This step is the renderer only (`pr-imaging` `develop`); the window does not crop yet.
 
 ### Rust-only JSON stores
 
 `collections.json` and `edits.json` can be open in several processes, one per folder. Every change takes a lock file (opened with `OpenOptionsExt::share_mode(0)`, retried for a bounded time on a sharing violation; closing the handle or ending the process releases it), reloads the file, applies that one change and writes it with `FileSystem::write_all_text_atomic(.., durable = true)`. A damaged file or a file of a newer version is read-only and never overwritten. Unknown fields are kept. Alternative rejected: `std::fs::File::lock`, stable only from Rust 1.89, above the declared `rust-version` 1.86.
+
+### Collection store (plan PR L7)
+
+- `collections.json` sits next to `metadata-settings.json`: `{"version": 1, "collections": [{"name": "...", "members": ["<full path>"]}]}`. The lock file is `collections.json.lock`; reading takes it too. The wait is 2 s. A file over 16 MiB, one that is not strict UTF-8 JSON, has no number as `version` or has another shape counts as damaged.
+- Members follow what a Move, a Rename and their Undo really moved, in the file-action job after the files. A failed or rolled-back action changes nothing; Copy and Delete change nothing; a missing member is kept. A move onto the path of a missing member merges the two, and the Undo then takes that one entry back.
+- Nothing is created while there is no file. A store that cannot be written is logged and the file action still succeeds; that membership then stays at the old path.
+- Not followed: a Recovery retry, startup recovery, and moves made by other programs.
 
 ### Scope
 
@@ -155,6 +209,12 @@ The keys and the queue are in `pr-app`; the writer is not connected to the windo
 - New `unsafe` only in `pr-platform-win`. Code may be adapted, with attribution, from MIT OR Apache-2.0 sources only; AGPL, GPL and proprietary projects are for ideas only.
 - XMP is read with `roxmltree`, or `quick-xml` if its licence or byte ranges do not fit (P-508, licences not checked yet).
 - UI text of these features comes from one shared Rust-only en/vi table, not from `assets/languages`.
+
+### JPEG export core (plan PR E6, core part)
+
+- Names: `<folder>\Export\<stem>.jpg`, then `<stem> (2).jpg` and so on; the stem is cut so the name fits 255 UTF-16 units. A file or folder with a name is never replaced.
+- Publishing: temp file in `Export`, flushed to disk, read back and compared, then renamed without overwrite. A failure or cancel removes the temp file and an `Export` folder this export created. A process that dies mid-export can leave a `.export-*.tmp` there.
+- EXIF is built from a whitelist (camera, lens, exposure, capture date and time zone), not copied: GPS, maker note, thumbnail, serial numbers, author and copyright text do not get through. Orientation is 1, colour space sRGB. Only JPEG and TIFF-structured sources (TIFF and TIFF-based RAW) give camera tags; PNG, RAF, CR3 and HEIC export without them. No ICC profile is embedded: the pixels handed in must already be sRGB.
 
 ## Owner check (by hand, not in CI)
 

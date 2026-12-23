@@ -110,6 +110,8 @@ pub(super) enum Deferred {
     Metadata {
         change: XmpChange,
         advance: bool,
+        /// The `next_ticket` of the key press (R6).
+        pressed_at: u64,
     },
 }
 
@@ -548,8 +550,12 @@ impl MainViewModel {
             Deferred::ToggleCaptureMember => self.toggle_capture_group_member_core(),
             Deferred::Skip => self.skip_core(),
             Deferred::FileTurn { ticket } => self.resume_file_turn(ticket),
-            Deferred::Metadata { change, advance } => {
-                if self.submit_metadata(change) && advance {
+            Deferred::Metadata {
+                change,
+                advance,
+                pressed_at,
+            } => {
+                if self.submit_metadata(change, pressed_at) && advance {
                     // Not `next()`: it would queue behind the keys that are still parked.
                     self.step_core(&Deferred::Next)
                 } else {
@@ -783,16 +789,20 @@ impl MainViewModel {
     /// compare cell (`ShellMainWindow.Viewing.cs` `TrySelectCompareAt`). Only the compare view model changes: the returned set holds
     /// the compare bits (`selected_path` when it differs).
     pub fn select_compare_left(&mut self) -> ChangeSet {
+        let compare = self.presenter.compare_mut().select_left();
+        self.refresh_metadata_read();
         ChangeSet {
-            compare: self.presenter.compare_mut().select_left(),
+            compare,
             ..ChangeSet::default()
         }
     }
 
     /// C# `Compare.SelectRight()` (`SelectedPath = RightPath`); see [`MainViewModel::select_compare_left`].
     pub fn select_compare_right(&mut self) -> ChangeSet {
+        let compare = self.presenter.compare_mut().select_right();
+        self.refresh_metadata_read();
         ChangeSet {
-            compare: self.presenter.compare_mut().select_right(),
+            compare,
             ..ChangeSet::default()
         }
     }
@@ -800,11 +810,36 @@ impl MainViewModel {
     /// Rust-only (C3): a zoom or pan of the Compare view. Changes only its shared view; the single view's zoom stays.
     /// Returns what [`crate::viewmodels::compare_view::apply_gesture`] returns; false without Compare.
     pub fn compare_gesture(&mut self, request: &crate::viewmodels::compare_view::CompareRequest) -> bool {
+        self.compare_gesture_with_changes(request).0
+    }
+
+    /// [`Self::compare_gesture`] plus what the window has to apply: the gesture may have started a full-resolution load,
+    /// swapped a cell between preview and original, or changed the "preview only" note of the status line (C4).
+    pub fn compare_gesture_with_changes(
+        &mut self,
+        request: &crate::viewmodels::compare_view::CompareRequest,
+    ) -> (bool, ChangeSet) {
         if !self.presenter.multi_view_visible() {
-            return false;
+            return (false, ChangeSet::default());
         }
         let step = self.viewer.borrow().zoom_step();
-        self.presenter.compare_mut().apply_request(request, step)
+        let result = self.presenter.compare_mut().apply_request(request, step);
+        let changes = self.with_presenter(|presenter, env| presenter.refresh_multi_detail(env));
+        (result, self.finish_presenter_call(changes))
+    }
+
+    /// Rust-only (C4): the Compare cells may have moved without a gesture (window size, DPI, status panel height). Loads or
+    /// releases originals accordingly; nothing without Compare or when the geometry is the same.
+    pub fn compare_layout_changed(
+        &mut self,
+        contents: [crate::input::primitives::RectD; 2],
+        dpi_scale: f64,
+    ) -> ChangeSet {
+        if !self.presenter.multi_view_visible() {
+            return ChangeSet::default();
+        }
+        let changes = self.with_presenter(|presenter, env| presenter.compare_layout_changed(env, contents, dpi_scale));
+        self.finish_presenter_call(changes)
     }
 
     /// Test seam: the C# tests hold the `ReviewCatalog` object and move its current index behind the presenter's back

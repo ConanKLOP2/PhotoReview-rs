@@ -20,10 +20,29 @@ pub enum FeatureText<'a> {
         file: &'a str,
         reason: &'a str,
     },
+    /// The status line of an undone change.
+    Undone {
+        value: ValueText,
+        file: &'a str,
+    },
+    /// A change was not undone; `reason` is one of the sentences below.
+    NotUndone {
+        value: ValueText,
+        file: &'a str,
+        reason: &'a str,
+    },
+    /// Reason: the value in the sidecar is no longer the one the app wrote.
+    ChangedSince,
+    /// Reason: the old value is one the app cannot write.
+    OldValueUnknown,
     /// Reason: a JPEG without a same-name RAW.
     LoneJpeg,
     /// Reason: DNG, TIFF, PNG, HEIC and every other format.
     ReadOnlyFormat,
+    /// Reason: the settings file of the feature cannot be trusted.
+    SettingsNotUnderstood,
+    /// Reason: the settings file says rating is off.
+    SwitchedOff,
     /// Reason: `<base>.xmp` belongs to the image `<base>`.
     SidecarOfAnotherImage,
     /// Reason: the sidecar is marked read-only.
@@ -35,36 +54,134 @@ pub enum FeatureText<'a> {
     /// Reason: another program kept changing the sidecar.
     SidecarBusy,
     /// Reason: the sidecar is refused by the parser and left as it is.
-    BadSidecar { detail: &'a str },
+    BadSidecar {
+        detail: &'a str,
+    },
     /// Reason: no backup, so nothing was changed.
-    NoBackup { detail: &'a str },
+    NoBackup {
+        detail: &'a str,
+    },
     /// Reason: any other failure.
-    Failed { detail: &'a str },
+    Failed {
+        detail: &'a str,
+    },
     /// Reason: a failed swap left the content in another file, named by `kept`.
-    Stranded { kept: &'a str, detail: &'a str },
+    Stranded {
+        kept: &'a str,
+        detail: &'a str,
+    },
     /// A file action or held keys were dropped, because the photo they were meant for is no longer certain.
     ActionNotRun,
     /// Title of the dialog that names the changes that failed while the window was closing.
     NotSavedTitle,
+    /// Compare is zoomed past the preview of `files` and no full-resolution image can be shown.
+    PreviewOnly {
+        files: &'a str,
+    },
+    /// The on/off entry of the menu.
+    RatingSwitch,
+    /// The on/off switch could not be kept.
+    SwitchNotSaved {
+        detail: &'a str,
+    },
+    /// The submenu of the rating commands.
+    RatingMenu,
+    /// Menu entry for a rating of no stars.
+    NoRating,
+    /// Menu entry for `1..=5` stars.
+    Stars(u8),
+    Picked,
+    Rejected,
+    /// Menu entry that clears the flag.
+    Unflagged,
+    Red,
+    Yellow,
+    Green,
+    Blue,
+    /// Menu entry that clears the colour label.
+    NoLabel,
     /// No photo matches the filter (any more), so it was dropped.
     FilterDropped,
+    /// The submenu of filtering and sorting.
+    LibraryMenu,
+    /// How many photos of the folder the filter shows.
+    Shown {
+        shown: usize,
+        total: usize,
+    },
+    /// Progress of reading the values the menu lists.
+    Reading {
+        read: usize,
+        total: usize,
+    },
+    ReadValues,
+    ClearFilter,
+    /// Values a facet submenu does not list.
+    MoreValues {
+        count: usize,
+    },
+    Camera,
+    Lens,
+    Iso,
+    CaptureDate,
+    MissingExif,
+    Flag,
+    ColourLabel,
+    /// Facet value: no stars.
+    Unrated,
+    /// Facet value: marked as neither pick nor reject.
+    NotFlagged,
+    /// Facet value: the file says nothing about the flag.
+    FlagNotRecorded,
+    /// Facet value: no colour label.
+    NotLabeled,
+    SortMenu,
+    FolderOrder,
+    FileName,
+    Descending,
+    /// Duplicate cleanup under a filter looked at the shown photos only.
+    CleanupShownOnly {
+        shown: usize,
+        total: usize,
+    },
+}
+
+fn english_value(value: ValueText) -> &'static str {
+    match value {
+        ValueText::Rating => "Rating",
+        ValueText::Flag => "Flag",
+        ValueText::Label => "Colour label",
+    }
+}
+
+fn vietnamese_value(value: ValueText) -> &'static str {
+    match value {
+        ValueText::Rating => "số sao",
+        ValueText::Flag => "cờ",
+        ValueText::Label => "nhãn màu",
+    }
 }
 
 /// The English sentence.
 pub fn english(text: FeatureText<'_>) -> String {
     match text {
         FeatureText::NotSaved { value, file, reason } => {
-            let value = match value {
-                ValueText::Rating => "Rating",
-                ValueText::Flag => "Flag",
-                ValueText::Label => "Colour label",
-            };
-            format!("{value} of {file} was not saved: {reason}")
+            format!("{} of {file} was not saved: {reason}", english_value(value))
         }
+        FeatureText::Undone { value, file } => format!("{} of {file} was undone.", english_value(value)),
+        FeatureText::NotUndone { value, file, reason } => {
+            format!("{} of {file} was not undone: {reason}", english_value(value))
+        }
+        FeatureText::ChangedSince => "the value has been changed since, so it was left as it is.".to_owned(),
+        FeatureText::OldValueUnknown => "the earlier value is not one this app can write.".to_owned(),
         FeatureText::LoneJpeg => {
             "a JPEG without a RAW file of the same name cannot be rated yet. The photo was not changed.".to_owned()
         }
         FeatureText::ReadOnlyFormat => "this file format is read-only.".to_owned(),
+        FeatureText::SettingsNotUnderstood => {
+            "the rating settings file cannot be read, is damaged or is from a newer version.".to_owned()
+        }
+        FeatureText::SwitchedOff => "rating is switched off.".to_owned(),
         FeatureText::SidecarOfAnotherImage => "the sidecar with this name belongs to another image.".to_owned(),
         FeatureText::ReadOnlySidecar => "the sidecar is read-only.".to_owned(),
         FeatureText::PhotoMissing => "the photo no longer exists.".to_owned(),
@@ -80,7 +197,46 @@ pub fn english(text: FeatureText<'_>) -> String {
             "Not done: the photo these keys were meant for could not be told for sure, so they were skipped.".to_owned()
         }
         FeatureText::NotSavedTitle => "Not saved".to_owned(),
+        FeatureText::PreviewOnly { files } => format!("Preview only: {files}"),
+        FeatureText::RatingSwitch => "Rating, flags and labels".to_owned(),
+        FeatureText::SwitchNotSaved { detail } => format!("The rating switch was not saved ({detail})."),
+        FeatureText::RatingMenu => "Rating".to_owned(),
+        FeatureText::NoRating => "No rating".to_owned(),
+        FeatureText::Stars(1) => "1 star".to_owned(),
+        FeatureText::Stars(stars) => format!("{stars} stars"),
+        FeatureText::Picked => "Pick".to_owned(),
+        FeatureText::Rejected => "Reject".to_owned(),
+        FeatureText::Unflagged => "No flag".to_owned(),
+        FeatureText::Red => "Red".to_owned(),
+        FeatureText::Yellow => "Yellow".to_owned(),
+        FeatureText::Green => "Green".to_owned(),
+        FeatureText::Blue => "Blue".to_owned(),
+        FeatureText::NoLabel => "No colour label".to_owned(),
         FeatureText::FilterDropped => "No photo matches the filter, so all photos are shown.".to_owned(),
+        FeatureText::LibraryMenu => "Filter and sort".to_owned(),
+        FeatureText::Shown { shown, total } => format!("{shown}/{total} shown"),
+        FeatureText::Reading { read, total } => format!("Reading photo information: {read}/{total}"),
+        FeatureText::ReadValues => "Read photo information".to_owned(),
+        FeatureText::ClearFilter => "Clear filter and sort".to_owned(),
+        FeatureText::MoreValues { count } => format!("{count} more not listed"),
+        FeatureText::Camera => "Camera".to_owned(),
+        FeatureText::Lens => "Lens".to_owned(),
+        FeatureText::Iso => "ISO".to_owned(),
+        FeatureText::CaptureDate => "Capture date".to_owned(),
+        FeatureText::MissingExif => "Without EXIF".to_owned(),
+        FeatureText::Flag => "Flag".to_owned(),
+        FeatureText::ColourLabel => "Colour label".to_owned(),
+        FeatureText::Unrated => "Unrated".to_owned(),
+        FeatureText::NotFlagged => "Unflagged".to_owned(),
+        FeatureText::FlagNotRecorded => "Flag not recorded".to_owned(),
+        FeatureText::NotLabeled => "Without label".to_owned(),
+        FeatureText::SortMenu => "Sort by".to_owned(),
+        FeatureText::FolderOrder => "Folder order".to_owned(),
+        FeatureText::FileName => "File name".to_owned(),
+        FeatureText::Descending => "Descending".to_owned(),
+        FeatureText::CleanupShownOnly { shown, total } => {
+            format!("Only the {shown} of {total} photos the filter shows were checked.")
+        }
     }
 }
 
@@ -88,17 +244,22 @@ pub fn english(text: FeatureText<'_>) -> String {
 pub fn vietnamese(text: FeatureText<'_>) -> String {
     match text {
         FeatureText::NotSaved { value, file, reason } => {
-            let value = match value {
-                ValueText::Rating => "số sao",
-                ValueText::Flag => "cờ",
-                ValueText::Label => "nhãn màu",
-            };
-            format!("Chưa lưu được {value} của {file}: {reason}")
+            format!("Chưa lưu được {} của {file}: {reason}", vietnamese_value(value))
         }
+        FeatureText::Undone { value, file } => format!("Đã hoàn tác {} của {file}.", vietnamese_value(value)),
+        FeatureText::NotUndone { value, file, reason } => {
+            format!("Chưa hoàn tác được {} của {file}: {reason}", vietnamese_value(value))
+        }
+        FeatureText::ChangedSince => "giá trị đã bị thay đổi sau đó nên được giữ nguyên.".to_owned(),
+        FeatureText::OldValueUnknown => "giá trị trước đó không phải loại ứng dụng ghi được.".to_owned(),
         FeatureText::LoneJpeg => {
             "ảnh JPEG không có tệp RAW cùng tên thì chưa xếp hạng được. Ảnh không bị thay đổi.".to_owned()
         }
         FeatureText::ReadOnlyFormat => "định dạng tệp này chỉ đọc được.".to_owned(),
+        FeatureText::SettingsNotUnderstood => {
+            "không đọc được tệp cài đặt xếp hạng, tệp bị hỏng hoặc thuộc phiên bản mới hơn.".to_owned()
+        }
+        FeatureText::SwitchedOff => "chức năng xếp hạng đang tắt.".to_owned(),
         FeatureText::SidecarOfAnotherImage => "tệp đi kèm mang tên này thuộc về một ảnh khác.".to_owned(),
         FeatureText::ReadOnlySidecar => "tệp đi kèm đang ở chế độ chỉ đọc.".to_owned(),
         FeatureText::PhotoMissing => "ảnh không còn tồn tại.".to_owned(),
@@ -114,7 +275,45 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
             "Chưa thực hiện: không chắc các phím này dành cho ảnh nào nên đã bỏ qua.".to_owned()
         }
         FeatureText::NotSavedTitle => "Chưa lưu được".to_owned(),
+        FeatureText::PreviewOnly { files } => format!("Chỉ có bản xem trước: {files}"),
+        FeatureText::RatingSwitch => "Xếp hạng, cờ và nhãn màu".to_owned(),
+        FeatureText::SwitchNotSaved { detail } => format!("Chưa lưu được công tắc xếp hạng ({detail})."),
+        FeatureText::RatingMenu => "Xếp hạng".to_owned(),
+        FeatureText::NoRating => "Bỏ số sao".to_owned(),
+        FeatureText::Stars(stars) => format!("{stars} sao"),
+        FeatureText::Picked => "Chọn".to_owned(),
+        FeatureText::Rejected => "Loại".to_owned(),
+        FeatureText::Unflagged => "Bỏ cờ".to_owned(),
+        FeatureText::Red => "Đỏ".to_owned(),
+        FeatureText::Yellow => "Vàng".to_owned(),
+        FeatureText::Green => "Xanh lá".to_owned(),
+        FeatureText::Blue => "Xanh dương".to_owned(),
+        FeatureText::NoLabel => "Bỏ nhãn màu".to_owned(),
         FeatureText::FilterDropped => "Không ảnh nào khớp bộ lọc nên đang hiện tất cả ảnh.".to_owned(),
+        FeatureText::LibraryMenu => "Lọc và sắp xếp".to_owned(),
+        FeatureText::Shown { shown, total } => format!("Đang hiện {shown}/{total}"),
+        FeatureText::Reading { read, total } => format!("Đang đọc thông tin ảnh: {read}/{total}"),
+        FeatureText::ReadValues => "Đọc thông tin ảnh".to_owned(),
+        FeatureText::ClearFilter => "Bỏ lọc và sắp xếp".to_owned(),
+        FeatureText::MoreValues { count } => format!("Còn {count} giá trị không liệt kê"),
+        FeatureText::Camera => "Máy ảnh".to_owned(),
+        FeatureText::Lens => "Ống kính".to_owned(),
+        FeatureText::Iso => "Độ nhạy ISO".to_owned(),
+        FeatureText::CaptureDate => "Ngày chụp".to_owned(),
+        FeatureText::MissingExif => "Không có EXIF".to_owned(),
+        FeatureText::Flag => "Cờ".to_owned(),
+        FeatureText::ColourLabel => "Nhãn màu".to_owned(),
+        FeatureText::Unrated => "Chưa xếp sao".to_owned(),
+        FeatureText::NotFlagged => "Không gắn cờ".to_owned(),
+        FeatureText::FlagNotRecorded => "Chưa ghi cờ".to_owned(),
+        FeatureText::NotLabeled => "Không có nhãn".to_owned(),
+        FeatureText::SortMenu => "Sắp xếp theo".to_owned(),
+        FeatureText::FolderOrder => "Thứ tự thư mục".to_owned(),
+        FeatureText::FileName => "Tên tệp".to_owned(),
+        FeatureText::Descending => "Giảm dần".to_owned(),
+        FeatureText::CleanupShownOnly { shown, total } => {
+            format!("Chỉ kiểm tra {shown}/{total} ảnh mà bộ lọc đang hiện.")
+        }
     }
 }
 
@@ -143,8 +342,21 @@ mod tests {
             not_saved(ValueText::Rating),
             not_saved(ValueText::Flag),
             not_saved(ValueText::Label),
+            FeatureText::Undone {
+                value: ValueText::Rating,
+                file: "F.cr3",
+            },
+            FeatureText::NotUndone {
+                value: ValueText::Flag,
+                file: "F.cr3",
+                reason: "R.",
+            },
+            FeatureText::ChangedSince,
+            FeatureText::OldValueUnknown,
             FeatureText::LoneJpeg,
             FeatureText::ReadOnlyFormat,
+            FeatureText::SettingsNotUnderstood,
+            FeatureText::SwitchedOff,
             FeatureText::SidecarOfAnotherImage,
             FeatureText::ReadOnlySidecar,
             FeatureText::PhotoMissing,
@@ -156,7 +368,44 @@ mod tests {
             FeatureText::Stranded { kept: "K", detail: "D" },
             FeatureText::ActionNotRun,
             FeatureText::NotSavedTitle,
+            FeatureText::PreviewOnly { files: "F.cr3" },
+            FeatureText::RatingSwitch,
+            FeatureText::SwitchNotSaved { detail: "D" },
+            FeatureText::RatingMenu,
+            FeatureText::NoRating,
+            FeatureText::Stars(1),
+            FeatureText::Stars(5),
+            FeatureText::Picked,
+            FeatureText::Rejected,
+            FeatureText::Unflagged,
+            FeatureText::Red,
+            FeatureText::Yellow,
+            FeatureText::Green,
+            FeatureText::Blue,
+            FeatureText::NoLabel,
             FeatureText::FilterDropped,
+            FeatureText::LibraryMenu,
+            FeatureText::Shown { shown: 34, total: 500 },
+            FeatureText::Reading { read: 34, total: 500 },
+            FeatureText::ReadValues,
+            FeatureText::ClearFilter,
+            FeatureText::MoreValues { count: 34 },
+            FeatureText::Camera,
+            FeatureText::Lens,
+            FeatureText::Iso,
+            FeatureText::CaptureDate,
+            FeatureText::MissingExif,
+            FeatureText::Flag,
+            FeatureText::ColourLabel,
+            FeatureText::Unrated,
+            FeatureText::NotFlagged,
+            FeatureText::FlagNotRecorded,
+            FeatureText::NotLabeled,
+            FeatureText::SortMenu,
+            FeatureText::FolderOrder,
+            FeatureText::FileName,
+            FeatureText::Descending,
+            FeatureText::CleanupShownOnly { shown: 34, total: 500 },
         ]
     }
 
@@ -172,15 +421,18 @@ mod tests {
             }
             for sentence in [en, vi] {
                 match text {
-                    FeatureText::NotSaved { file, reason, .. } => {
+                    FeatureText::Undone { file, .. } => assert!(sentence.contains(file), "{sentence}"),
+                    FeatureText::NotSaved { file, reason, .. } | FeatureText::NotUndone { file, reason, .. } => {
                         assert!(sentence.contains(file) && sentence.ends_with(reason), "{sentence}");
                     }
                     FeatureText::BadSidecar { detail }
+                    | FeatureText::SwitchNotSaved { detail }
                     | FeatureText::NoBackup { detail }
                     | FeatureText::Failed { detail } => assert!(sentence.contains(detail), "{sentence}"),
                     FeatureText::Stranded { kept, detail } => {
                         assert!(sentence.contains(kept) && sentence.contains(detail), "{sentence}");
                     }
+                    FeatureText::PreviewOnly { files } => assert!(sentence.ends_with(files), "{sentence}"),
                     _ => {}
                 }
             }

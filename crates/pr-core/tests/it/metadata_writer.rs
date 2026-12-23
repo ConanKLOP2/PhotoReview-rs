@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
 use pr_core::metadata::{
-    BackupStore, Flag, LabelNames, MAX_XMP_BYTES, Rating, SidecarError, SidecarWriter, WriteOutcome, XmpChange,
-    XmpError, read,
+    BackupStore, Flag, Label, LabelNames, MAX_XMP_BYTES, Rating, Replaced, SidecarError, SidecarWriter, WriteOutcome,
+    XmpChange, XmpError, read,
 };
 use pr_core::settings::metadata_settings::{MIN_BACKUP_CAP_BYTES, MetadataSettings, MetadataSettingsFile};
 use pr_core::time::DateTimeUtc;
@@ -504,6 +504,30 @@ fn metadata_settings_keep_unknown_fields_and_never_overwrite_a_newer_file() {
     }
 }
 
+/// A default in place of a lost value could delete backups (the cap) or write another label text, so the file counts as damaged.
+#[test]
+fn metadata_settings_with_a_field_of_the_wrong_type_are_left_alone() {
+    let disk = FakeFileSystem::new();
+    disk.add_dir(r"C:\data");
+    let path = Path::new(r"C:\data\metadata-settings.json");
+    for damaged in [
+        r#"{"version":1,"backupCapBytes":"2000000000"}"#,
+        r#"{"version":1,"backupCapBytes":2.5e9}"#,
+        r#"{"version":1,"backupCapBytes":-1}"#,
+        r#"{"version":1,"labelNames":["Rot"]}"#,
+        r#"{"version":1,"labelNames":{"red":7}}"#,
+        r#"{"version":1,"ratingEnabled":"true"}"#,
+        r#"{"version":1,"carrySidecars":0}"#,
+        r#"{"version":1,"jpegXmp":null}"#,
+    ] {
+        disk.add_file(path, damaged.as_bytes());
+        let loaded = MetadataSettingsFile::load(&disk, path);
+        assert!(!loaded.is_writable(), "{damaged}");
+        assert!(loaded.save(&disk, path).is_err(), "{damaged}");
+        assert_eq!(disk.file_content(path).unwrap(), damaged.as_bytes());
+    }
+}
+
 #[test]
 fn metadata_settings_carry_sidecars_is_on_unless_the_file_says_or_may_say_off() {
     let disk = Arc::new(FakeFileSystem::new());
@@ -719,4 +743,96 @@ fn a_put_back_that_does_nothing_says_where_the_other_file_is() {
         panic!("{result:?}");
     };
     assert_eq!(rig.disk.file_content(kept).unwrap(), document(2, "+1"));
+}
+
+#[test]
+fn a_write_says_what_it_replaced_and_an_expected_value_guards_the_next_one() {
+    let rig = Rig::with_sidecar(&document(1, "0"));
+    let writer = rig.writer();
+    let replacing = |change: XmpChange, expected: Option<&XmpChange>| {
+        writer.write_replacing(
+            Path::new(IMAGE),
+            Path::new(SIDECAR),
+            &change,
+            &LabelNames::default(),
+            expected,
+        )
+    };
+
+    let replaced = |previous: u8, written: u8| Replaced::Value {
+        previous: stars(previous),
+        written: stars(written),
+    };
+
+    assert_eq!(replacing(stars(4), None).unwrap().1, replaced(1, 4));
+    assert_eq!(replacing(stars(4), None).unwrap().1, Replaced::Nothing);
+    let changed = rig.sidecar().unwrap();
+    assert!(matches!(
+        replacing(stars(1), Some(&stars(5))),
+        Err(SidecarError::NotExpected)
+    ));
+    assert_eq!(rig.sidecar().unwrap(), changed);
+    assert_eq!(replacing(stars(1), Some(&stars(4))).unwrap().1, replaced(4, 1));
+
+    rig.disk.add_file(SIDECAR, &document(9, "0"));
+    assert_eq!(replacing(stars(2), None).unwrap().1, Replaced::Unknown);
+
+    rig.disk.delete(Path::new(SIDECAR)).unwrap();
+    assert!(matches!(
+        replacing(stars(1), Some(&stars(2))),
+        Err(SidecarError::NotExpected)
+    ));
+    assert!(rig.sidecar().is_none());
+}
+
+#[test]
+fn a_replaced_label_comes_back_as_its_old_text_after_the_names_change() {
+    let rig = Rig::with_sidecar(&document(1, "0"));
+    let writer = rig.writer();
+    let replacing = |change: &XmpChange, names: &LabelNames, expected: Option<&XmpChange>| {
+        writer
+            .write_replacing(Path::new(IMAGE), Path::new(SIDECAR), change, names, expected)
+            .unwrap()
+            .1
+    };
+    let english = LabelNames::default();
+    let renamed = LabelNames {
+        red: "Rouge".to_owned(),
+        ..LabelNames::default()
+    };
+    replacing(&XmpChange::Label(Some(Label::Red)), &english, None);
+    let Replaced::Value { previous, .. } = replacing(&XmpChange::Label(None), &english, None) else {
+        panic!("the removed label is not reported");
+    };
+
+    replacing(&previous, &renamed, Some(&XmpChange::Label(None)));
+
+    let names = read(&rig.sidecar().unwrap(), &english).unwrap();
+    assert_eq!(names.label, Some(Label::Red), "the text is 'Red' again");
+}
+
+#[test]
+fn a_written_label_is_still_expected_after_the_names_change() {
+    let rig = Rig::with_sidecar(&document(1, "0"));
+    let writer = rig.writer();
+    let replacing = |change: &XmpChange, names: &LabelNames, expected: Option<&XmpChange>| {
+        writer
+            .write_replacing(Path::new(IMAGE), Path::new(SIDECAR), change, names, expected)
+            .unwrap()
+            .1
+    };
+    let english = LabelNames::default();
+    let renamed = LabelNames {
+        red: "Rouge".to_owned(),
+        ..LabelNames::default()
+    };
+    let red = XmpChange::Label(Some(Label::Red));
+    let Replaced::Value { previous, written } = replacing(&red, &english, None) else {
+        panic!("the new label is not reported");
+    };
+    assert_eq!(written, XmpChange::Label(Some(Label::Custom("Red".to_owned()))));
+
+    replacing(&previous, &renamed, Some(&written));
+
+    assert_eq!(read(&rig.sidecar().unwrap(), &english).unwrap().label, None);
 }

@@ -275,7 +275,13 @@ impl ShellInputHost for MainWindowInputHost {
 
     /// Rust-only (C3): the view model applies it; the input repaints when it returns true.
     fn compare_gesture(&self, request: &CompareRequest) -> bool {
-        self.query(|vm| vm.compare_gesture(request)).unwrap_or(false)
+        let mut result = false;
+        self.services.with_view_model(&mut |vm| {
+            let (moved, changes) = vm.compare_gesture_with_changes(request);
+            result = moved;
+            changes
+        });
+        result
     }
 
     fn execute(&self, command: ReviewCommand) -> Result<(), Box<dyn Error>> {

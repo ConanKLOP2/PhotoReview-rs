@@ -1,13 +1,14 @@
 //! The queue/priority half of C# `PreloadScheduler.RunPreloadSchedulerAsync`: the order pass and the per-candidate
-//! decision (window, headroom, fill limit, already queued, key lookup, already cached, busy back-off).
+//! decision (window, headroom, fill limit, already queued, key lookup, already cached, busy back-off, remembered
+//! failure).
 //!
 //! [`RunQueue`] is one run's single-threaded (`&mut self`), `Send` state. It never waits, starts a worker or touches the
 //! scheduler's locks; the scheduler shell owns workers, the running set, wake-ups, cancellation and exit.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pr_core::abstractions::{Log, MemoryProbe};
 use pr_core::catalog::types::CatalogEntry;
@@ -26,6 +27,63 @@ use super::policy::{
     format_policy_log, format_skipped_cannot_stat, in_preload_window,
 };
 use super::target::{KeyError, PreloadTarget};
+
+/// Rust-only (ADR-D-2026-12-24-preload-failure-memory): the files whose preload failed for good
+/// ([`super::policy::is_permanent_failure`]), by the key they failed under. It outlives the run, so that the next
+/// navigation does not read and decode them again. Only preload consults it: the viewer still decodes on demand.
+#[derive(Debug, Default)]
+pub struct PreloadFailureMemory {
+    /// `pr_core::text::ignore_case_key(path)` => the key of the failed candidate.
+    failed: Mutex<HashMap<String, ImageCacheKey>>,
+}
+
+impl PreloadFailureMemory {
+    fn failed(&self) -> MutexGuard<'_, HashMap<String, ImageCacheKey>> {
+        // A poisoned lock cannot leave the map half-written.
+        self.failed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `path` failed for good while its identity was `key`.
+    pub fn record(&self, path: &str, key: &ImageCacheKey) {
+        self.failed().insert(ignore_case_key(path), key.clone());
+    }
+
+    /// `true` while `path` still has the identity it failed under; another identity (length, write time, box, backend)
+    /// forgets the failure.
+    pub fn should_skip(&self, path: &str, key: &ImageCacheKey) -> bool {
+        let mut failed = self.failed();
+        if failed.is_empty() {
+            return false;
+        }
+        let path = ignore_case_key(path);
+        match failed.get(&path) {
+            Some(known) if known == key => true,
+            Some(_) => {
+                failed.remove(&path);
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// `path` decoded after all.
+    pub fn forget(&self, path: &str) {
+        let mut failed = self.failed();
+        if !failed.is_empty() {
+            failed.remove(&ignore_case_key(path));
+        }
+    }
+
+    /// Forgets the failures whose key path equals `normalized_path` ORDINALLY, like the warmed keys.
+    pub fn remove_key_path(&self, normalized_path: &str) {
+        self.failed().retain(|_, key| key.path() != normalized_path);
+    }
+
+    /// Forgets everything.
+    pub fn clear(&self) {
+        self.failed().clear();
+    }
+}
 
 /// What the loop reads at the top of every pass (C# `Interlocked.Read(ref _preloadPriorityVersion)`,
 /// `Volatile.Read(ref _preloadCenter)` and `CurrentShape()`), passed in by the shell. Read order matters: the wake
@@ -49,6 +107,7 @@ pub struct QueueContext<'a> {
     pub memory_probe: &'a dyn MemoryProbe,
     pub sizes: &'a PreviewSizeSampler,
     pub busy_backoff: &'a PreloadBusyBackoff,
+    pub failures: &'a PreloadFailureMemory,
     pub log: &'a dyn Log,
     pub options: &'a PreloadOptions,
     pub clock_ms: &'a (dyn Fn() -> i64 + Sync),
@@ -98,7 +157,7 @@ pub enum QueueStep {
     /// order is NOT reset: the next pass of the same order resumes after this candidate.
     FillLimitStop,
     /// Examined and nothing to do: already queued in this run, key lookup failed with I/O (warning logged), already
-    /// cached (busy history forgotten), or within its busy cooldown.
+    /// cached (busy and failure history forgotten), within its busy cooldown, or failed for good in an earlier run.
     Skipped,
     /// Queue this candidate on a worker now. The path is already in the queued set and the headroom cache knows a
     /// decode was queued.
@@ -284,8 +343,9 @@ impl RunQueue {
     /// 6. path already in `queued` (ignore case) => `Skipped`;
     /// 7. `target.get_current_cache_key(entry)`: `Err(Io)` => Warn `format_skipped_cannot_stat(path)`, `Skipped`;
     ///    `Err(Other)` => `Err(QueueError)`;
-    /// 8. `target.try_get_cached_preview(&key)` => `busy_backoff.record_success(path)`, `Skipped`;
-    /// 9. `busy_backoff.should_skip(path, &key)` => `Skipped`;
+    /// 8. `target.try_get_cached_preview(&key)` => `busy_backoff.record_success(path)`, `failures.forget(path)`,
+    ///    `Skipped`;
+    /// 9. `busy_backoff.should_skip(path, &key)` or `failures.should_skip(path, &key)` => `Skipped`;
     /// 10. insert into `queued`, `headroom.decode_queued_since_check = true`, `examined_since_yield += 1`; when it
     ///     reaches `workers` reset it to 0 and set `batch_yield` => `Dispatch`.
     pub fn next(
@@ -358,10 +418,14 @@ impl RunQueue {
         // 8. Decoded by another route (viewer): its busy history no longer applies.
         if ctx.target.try_get_cached_preview(&key) {
             ctx.busy_backoff.record_success(path);
+            ctx.failures.forget(path);
             return Ok(QueueStep::Skipped);
         }
-        // 9. Busy recently: not retried on every order rebuild.
-        if ctx.busy_backoff.should_skip(path, &key) {
+        // 9. Busy recently: not retried on every order rebuild. Failed for good: not retried until the file changes.
+        // The key is the scan's, so a remembered failure is also checked against the disk (one stat, only for it).
+        if ctx.busy_backoff.should_skip(path, &key)
+            || (ctx.failures.should_skip(path, &key) && ctx.target.source_matches(path, &key))
+        {
             return Ok(QueueStep::Skipped);
         }
         // 10. Dispatch.

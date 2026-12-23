@@ -17,6 +17,7 @@ use pr_app::input::primitives::{PointD, SizeD};
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::menus::model::{MenuItemKind, MenuItemModel};
 use pr_core::abstractions::Log;
+use pr_core::metadata::{Rating, XmpChange, XmpMetadata};
 use pr_core::settings::app_settings::{AppSettings, EnglishSettingsTexts};
 use pr_core::settings::context_menu::{ContextMenuItemId, apply_hidden};
 use pr_l10n::localizer::{Localizer, built_in_english_localizer};
@@ -26,7 +27,8 @@ use pr_platform_win::host::contracts::{
 };
 use pr_platform_win::host::error::HostError;
 use pr_platform_win::shell_menus::controller::{
-    ActionResult, ContextMenuActions, ContextMenuController, PopupMenuHost, ZOOM_PRESET_PREFIX, try_parse_preset,
+    ActionResult, ContextMenuActions, ContextMenuController, MenuFileTarget, PopupMenuHost, ZOOM_PRESET_PREFIX,
+    try_parse_preset,
 };
 use pr_platform_win::shell_menus::message_handler::ContextMenuMessageHandler;
 use pr_platform_win::win32::messages::{WM_CONTEXTMENU, WM_KEYDOWN, WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_RBUTTONUP};
@@ -106,6 +108,10 @@ struct FakeActions {
     controller: RefCell<Weak<ContextMenuController>>,
     /// Every command fails (C# `Failure`).
     failing: Cell<bool>,
+    /// The photo of the rating submenu; `None`: rating off.
+    rated_photo: RefCell<Option<&'static str>>,
+    /// The photo a file command would act on now; `None`: not certain.
+    target: RefCell<Option<&'static str>>,
 }
 
 impl FakeActions {
@@ -122,6 +128,8 @@ impl FakeActions {
             open_at_command: RefCell::new(Vec::new()),
             controller: RefCell::new(Weak::new()),
             failing: Cell::new(false),
+            rated_photo: RefCell::new(None),
+            target: RefCell::new(Some("a.jpg")),
         }
     }
 
@@ -149,6 +157,12 @@ impl ContextMenuActions for FakeActions {
     }
     fn has_image(&self) -> bool {
         self.has_image.get()
+    }
+    fn file_target(&self) -> Option<MenuFileTarget> {
+        self.target.borrow().map(|photo| (photo.to_owned(), None))
+    }
+    fn report_file_command_not_run(&self) {
+        self.log.borrow_mut().push("not-run".to_owned());
     }
     fn can_copy_path(&self) -> bool {
         self.can_copy_path.get()
@@ -207,6 +221,13 @@ impl ContextMenuActions for FakeActions {
     fn show_settings(&self) -> ActionResult {
         self.record("ShowSettings")
     }
+    fn rating_menu(&self) -> Option<(XmpMetadata, String, String)> {
+        let photo = (*self.rated_photo.borrow())?;
+        Some((XmpMetadata::default(), "en".to_owned(), photo.to_owned()))
+    }
+    fn apply_metadata(&self, photo: &str, change: XmpChange) -> ActionResult {
+        self.record(&format!("Rate:{photo}:{change:?}"))
+    }
     fn report_action_failed(&self, action_name: &str, error: &dyn Error) {
         self.log.borrow_mut().push(format!("failed:{action_name}:{error}"));
     }
@@ -224,6 +245,8 @@ enum Behavior {
     Nested(Option<String>),
     /// Replaces the host of the controller from inside `show` (a `RefCell` borrow held across the call would panic).
     ReplaceHost(Option<String>),
+    /// Another photo comes on screen while the menu is open (a filter applied by a wake), then chooses.
+    Retarget(Option<&'static str>, String),
 }
 
 /// C# `FakePopupMenuHost`.
@@ -280,6 +303,11 @@ impl PopupMenuHost for FakeHost {
         let controller = self.controller.borrow().upgrade();
         let take = |b: &Option<String>| b.clone();
         let result = match &*self.behavior.borrow() {
+            Behavior::Retarget(now, id) => {
+                let actions = self.actions.borrow().upgrade().expect("actions");
+                *actions.target.borrow_mut() = *now;
+                Ok(Some(id.clone()))
+            }
             Behavior::Choose(id) => Ok(take(id)),
             Behavior::Fail(text) => Err(boom(text)),
             Behavior::Panic => panic!("host panicked"),
@@ -376,6 +404,50 @@ fn show_when_the_host_fails_reports_a_menu_failure_instead_of_failing_and_can_re
     env.host.set(Behavior::Choose(None));
     env.controller.show(pt(1.0, 1.0));
     assert_eq!(env.host.show_count.get(), 2);
+}
+
+const FILE_COMMANDS: [&str; 6] = [
+    "MoveToRecycleBin",
+    "RenameFile",
+    "CopyFileName",
+    "CopyFullPath",
+    "ExternalEditor",
+    "ExternalEditor.Open.dxo",
+];
+
+#[test]
+fn a_file_command_is_dropped_when_the_photo_changed_while_the_menu_was_open() {
+    for id in FILE_COMMANDS {
+        for now in [Some("b.jpg"), None] {
+            let env = create(nothing_hidden());
+            env.host.set(Behavior::Retarget(now, id.to_owned()));
+
+            env.controller.show(pt(1.0, 1.0));
+
+            assert_eq!(env.actions.log(), strs(&["not-run"]), "{id} {now:?}");
+        }
+    }
+}
+
+#[test]
+fn a_file_command_is_dropped_when_the_photo_was_not_certain_at_open() {
+    let env = create(nothing_hidden());
+    *env.actions.target.borrow_mut() = None;
+    env.host.choose("MoveToRecycleBin");
+
+    env.controller.show(pt(1.0, 1.0));
+
+    assert_eq!(env.actions.log(), strs(&["not-run"]));
+}
+
+#[test]
+fn a_command_that_acts_on_no_file_runs_although_the_photo_changed() {
+    let env = create(nothing_hidden());
+    env.host.set(Behavior::Retarget(Some("b.jpg"), "Undo".to_owned()));
+
+    env.controller.show(pt(1.0, 1.0));
+
+    assert_eq!(env.actions.log(), strs(&["Execute:Undo"]));
 }
 
 // C#: ChoosingAnItem_RunsExactlyTheMatchingCommand (theory over every id)
@@ -914,6 +986,8 @@ macro_rules! legacy_action {
 }
 impl ContextMenuActions for LegacyActions {
     legacy_query!(settings, Arc<AppSettings>);
+    legacy_query!(file_target, Option<MenuFileTarget>);
+    legacy_query!(report_file_command_not_run, ());
     legacy_query!(has_image, bool);
     legacy_query!(can_copy_path, bool);
     legacy_query!(can_undo, bool);
@@ -1552,4 +1626,22 @@ fn every_executable_model_id_is_handled_by_the_controller() {
         // `Zoom.SetCurrentAsClickLevel` and `Zoom.AlsoSetClickLevel` write a log line too; every other id runs exactly one action
         assert_eq!(log.len(), 1, "{id} ran no action: {log:?}");
     }
+}
+
+/// Rust-only (R5b): the choice belongs to the photo the menu was opened on, whatever is on screen when it arrives.
+#[test]
+fn a_rating_choice_names_the_photo_the_menu_was_opened_on() {
+    let env = create_with(default_settings(), None);
+    *env.actions.rated_photo.borrow_mut() = Some("a.cr3");
+    env.controller.build_model().unwrap();
+    *env.actions.rated_photo.borrow_mut() = Some("b.cr3");
+    env.controller.execute("Rating.Stars.5").unwrap();
+    env.host.choose("Rating.Stars.5");
+    env.controller.show(PointD::default());
+
+    let change = XmpChange::Rating(Rating::new(5).unwrap());
+    assert_eq!(
+        env.actions.log(),
+        vec![format!("Rate:a.cr3:{change:?}"), format!("Rate:b.cr3:{change:?}")]
+    );
 }

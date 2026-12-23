@@ -28,6 +28,7 @@ impl ImagePresenter {
     pub fn reset_zoom_detail(&mut self) -> PresenterChanges {
         let effects = self.zoom_detail.reset();
         self.apply_zoom_effects(effects);
+        self.multi_detail.reset();
         self.take_changes()
     }
 

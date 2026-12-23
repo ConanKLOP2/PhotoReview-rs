@@ -144,7 +144,7 @@ pub fn build_shared_view_model(
 ) -> Result<SharedViewModel, RegistryError> {
     use super::{
         adapters::{SharedClipboard, SharedDialogService, Win32SinkFactoryAdapter},
-        main_view_model::{MainViewModelHost, create_main_view_model},
+        main_view_model::{MainViewModelHost, connect_rating, create_main_view_model},
     };
     use pr_app::coordinators::zoom_detail::ThreadRunner;
     use pr_app::services::contracts::NullPresentationObserver;
@@ -164,7 +164,9 @@ pub fn build_shared_view_model(
         preload_controller: None,
         runner: Arc::new(ThreadRunner),
     };
-    Ok(Rc::new(RefCell::new(create_main_view_model(services, host)?)))
+    let mut view_model = create_main_view_model(services, host)?;
+    connect_rating(&mut view_model, services);
+    Ok(Rc::new(RefCell::new(view_model)))
 }
 
 /// The 14 fields of `DialogServices` from the registry, filled HERE (`StartupGraph::dialog_services` is the seam that exists). `update_checker` is the inert factory replacing the C# presenter's default checker fallback;

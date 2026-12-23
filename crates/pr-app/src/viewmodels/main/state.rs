@@ -19,7 +19,7 @@ use pr_core::abstractions::{DialogService, FileSystem, Log, SkippedEntry};
 use pr_core::catalog::generation::GenerationClock;
 use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::diagnostics::metrics::ReviewMetrics;
-use pr_core::file_actions::undo::UndoService;
+use pr_core::file_actions::undo::{UndoActionIdentity, UndoService};
 use pr_core::instance::ownership::{FolderOpenDecision, FolderOwnership, FolderOwnershipError};
 use pr_core::session::store::SessionState;
 use pr_core::session::writer::SessionWriter;
@@ -34,7 +34,7 @@ use super::commands::{ExternalEditorLauncher, QueuedFileCommand, UndoContext};
 use super::library::LibraryState;
 use super::navigation::{Deferred, OwnershipRequest, PendingOpen};
 use super::notify_move::SinkLog;
-use super::rating::AfterWrites;
+use super::rating::{AfterWrites, RatingSwitch, RatingSwitchEvent};
 use crate::coordinators::duplicate_cleanup::{DuplicateCleanupController, DuplicateCleanupEvent};
 use crate::coordinators::file_action_gate::{FileActionGate, GateTurn};
 use crate::coordinators::file_actions::recycle::{FileActionController, FileActionEvent, TextSource};
@@ -207,6 +207,8 @@ pub struct ChangeSet {
     pub image_changing: Option<ImageChangingEventArgs>,
     /// C# `CatalogChanged` event (raised once per sink callback that changed the catalog; here: at least once in the call).
     pub catalog_changed: bool,
+    /// Rust-only (R5b): the rating, flag or label shown may have changed (the badge repaints).
+    pub metadata: bool,
 }
 
 impl ChangeSet {
@@ -219,6 +221,7 @@ impl ChangeSet {
             && self.presenter.is_empty()
             && self.image_changing.is_none()
             && !self.catalog_changed
+            && !self.metadata
     }
 
     /// Adds `other` to `self` (set unions; `image_changing` keeps the first `Some`; `catalog_changed` is or-ed).
@@ -230,6 +233,7 @@ impl ChangeSet {
         }
         self.compare = self.compare.union(other.compare);
         self.presenter.0 |= other.presenter.0;
+        self.metadata |= other.metadata;
         if self.image_changing.is_none() {
             self.image_changing = other.image_changing;
         }
@@ -650,8 +654,10 @@ pub enum MainEvent {
     GateTurn { ticket: u64, turn: GateTurn },
     /// The gate became completely free (`FileActionGate::when_released` waiter).
     GateReleased,
-    /// Rust-only (R5a): one rating, flag or label write finished (`MetadataCoordinator` worker).
+    /// Rust-only (R5a): one rating, flag or label write or read finished (`MetadataCoordinator` worker).
     Metadata(MetadataEvent),
+    /// Rust-only (R5b): the rating switch was loaded or saved.
+    RatingSwitch(RatingSwitchEvent),
     /// Rust-only (L5): the metadata index read one photo.
     Index(IndexEvent),
 }
@@ -854,12 +860,20 @@ pub struct MainViewModel {
     pub(super) pending_worker_jobs: u32,
     /// The turn of a running duplicate cleanup (`remove_duplicates`), released when the controller reports `Done` / `Canceled`.
     pub(super) duplicate_gate_turn: Option<GateTurn>,
+    /// Rust-only (R6): ticket of the running file command and the Undo slot as it was before it.
+    pub(super) active_command: Option<(u64, Option<UndoActionIdentity>)>,
+    /// Rust-only (R6): ticket of the file command that filled the Undo slot last.
+    pub(super) file_undo_ticket: Option<u64>,
     /// Set while an undo runs (its turn is `active_gate_turn`).
     pub(super) undo_context: Option<UndoContext>,
     // ---- Rust-only (R5a): rating, flag and label writes (`rating`) ----
     /// `None` until `set_metadata_writer`.
     pub(super) metadata: Option<MetadataCoordinator>,
     pub(super) rating_enabled: bool,
+    /// Rust-only (R5b): where the switch is kept (`set_rating_store`), and what is on its way.
+    pub(super) rating_switch: RatingSwitch,
+    /// The folder load and photo whose sidecar was last asked for.
+    pub(super) metadata_requested: Option<(i64, String)>,
     /// The gate holder that waits for writes before it starts.
     pub(super) after_writes: Option<AfterWrites>,
     /// A window close was deferred: the window goes away once the work is done.
@@ -959,8 +973,12 @@ impl MainViewModel {
             pending_worker_jobs: 0,
             duplicate_gate_turn: None,
             undo_context: None,
+            active_command: None,
+            file_undo_ticket: None,
             metadata: None,
             rating_enabled: false,
+            rating_switch: RatingSwitch::default(),
+            metadata_requested: None,
             after_writes: None,
             close_deferred: Cell::new(false),
             close_failures: Vec::new(),
@@ -1334,6 +1352,8 @@ impl MainViewModel {
             && self.active_gate_turn.is_none()
             && self.duplicate_gate_turn.is_none()
             && !self.metadata_busy()
+            && !self.metadata_reading()
+            && self.rating_switch.is_idle()
             && !self.library.index_busy()
             && self.settings_reloads_waiting == 0
             && self.pending_worker_jobs == 0
@@ -1386,6 +1406,7 @@ impl MainViewModel {
             MainEvent::GateTurn { ticket, turn } => self.on_gate_turn(ticket, turn),
             MainEvent::GateReleased => self.on_gate_released(),
             MainEvent::Metadata(event) => self.handle_metadata_event(event),
+            MainEvent::RatingSwitch(event) => self.handle_rating_switch(event),
             MainEvent::Index(event) => self.handle_index_event(event),
         }
     }
@@ -1442,6 +1463,7 @@ impl MainViewModel {
         }
         if changes.contains(PresenterChanges::COMPARE) {
             result.compare = crate::viewmodels::compare::CompareChanges::all();
+            self.refresh_metadata_read();
         }
         if pending.navigation_dirty
             || changes.contains(PresenterChanges::PHOTO_INFO)
@@ -1573,6 +1595,7 @@ impl MainViewModel {
             } else {
                 String::new()
             },
+            metadata_badge_text: self.metadata_badge_text(),
             center_message_text: self.center_message_text(),
             status_is_error,
             status_wraps: status_is_error || !self.event_status.text.is_empty(),
