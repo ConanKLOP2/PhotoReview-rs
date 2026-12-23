@@ -144,6 +144,18 @@ pub enum FeatureText<'a> {
         shown: usize,
         total: usize,
     },
+    /// The photo was marked for the next survey; `count` marks now.
+    SurveyMarked {
+        count: usize,
+    },
+    /// The survey mark was taken away; `count` marks are left.
+    SurveyUnmarked {
+        count: usize,
+    },
+    /// Four photos are marked already.
+    SurveyMarksFull,
+    /// The survey cannot open: fewer than two photos to show.
+    SurveyNeedsTwo,
 }
 
 fn english_value(value: ValueText) -> &'static str {
@@ -237,6 +249,12 @@ pub fn english(text: FeatureText<'_>) -> String {
         FeatureText::CleanupShownOnly { shown, total } => {
             format!("Only the {shown} of {total} photos the filter shows were checked.")
         }
+        FeatureText::SurveyMarked { count } => format!("Marked for survey ({count} of 4)."),
+        FeatureText::SurveyUnmarked { count } => format!("Survey mark removed ({count} of 4)."),
+        FeatureText::SurveyMarksFull => "Four photos are marked already.".to_owned(),
+        FeatureText::SurveyNeedsTwo => {
+            "A survey needs two photos: mark them with S, or go to a photo that has one after it.".to_owned()
+        }
     }
 }
 
@@ -313,6 +331,13 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::Descending => "Giảm dần".to_owned(),
         FeatureText::CleanupShownOnly { shown, total } => {
             format!("Chỉ kiểm tra {shown}/{total} ảnh mà bộ lọc đang hiện.")
+        }
+        FeatureText::SurveyMarked { count } => format!("Đã đánh dấu để xem nhiều ảnh ({count}/4)."),
+        FeatureText::SurveyUnmarked { count } => format!("Đã bỏ đánh dấu xem nhiều ảnh ({count}/4)."),
+        FeatureText::SurveyMarksFull => "Đã đánh dấu đủ 4 ảnh.".to_owned(),
+        FeatureText::SurveyNeedsTwo => {
+            "Cần ít nhất 2 ảnh để xem nhiều ảnh: đánh dấu bằng phím S, hoặc chuyển đến ảnh còn có ảnh phía sau."
+                .to_owned()
         }
     }
 }
@@ -406,6 +431,10 @@ mod tests {
             FeatureText::FileName,
             FeatureText::Descending,
             FeatureText::CleanupShownOnly { shown: 34, total: 500 },
+            FeatureText::SurveyMarked { count: 3 },
+            FeatureText::SurveyUnmarked { count: 3 },
+            FeatureText::SurveyMarksFull,
+            FeatureText::SurveyNeedsTwo,
         ]
     }
 

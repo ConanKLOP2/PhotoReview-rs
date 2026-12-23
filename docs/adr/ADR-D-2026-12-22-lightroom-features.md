@@ -180,7 +180,7 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 
 - The cell count alone picks the layout, whatever the window shape: 2 is 1x2 (the Compare rectangles, unchanged), 3 is 1x3, 4 is 2x2, in reading order. Any other count draws nothing.
 - Every cell is inset by 4 DIP, so neighbours are 8 DIP apart on both axes; a click in a gap selects nothing.
-- Compare still shows two cells; nothing in the app draws three or four yet.
+- Compare still shows two cells; only the survey draws three or four (plan PR C8).
 - Undo: revert plan PR C5.
 
 ### Survey view model (plan PR C6)
@@ -190,7 +190,7 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - Selecting a cell makes it the current photo, so leaving the survey stays on it. Anything that presents a photo (navigation, a filter, a settings change, a folder open) ends the survey; a settings change does not turn it into Compare.
 - Dropping a cell removes its mark and changes no file; with one cell left the survey closes on it. A cell whose file leaves the catalog is removed the same way; if it was the selected one the survey ends on the current photo. Marks follow a rename.
 - The survey does not open while the Explorer order, a held key or a file action is pending.
-- No keys and no drawing yet (plan PR C8); file actions on a cell: plan PR C7.
+- Keys, drawing and texts: plan PR C8; file actions on a cell: plan PR C7.
 - Undo: revert plan PR C6.
 ### Crop geometry (plan PR E7a)
 
@@ -207,6 +207,17 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - A rename (also one that fails on disk) and Undo (also with nothing to undo) end the survey; a name that is refused before any file work does not.
 - A capture group asks before a Move or Recycle as it does in Compare. Compare is unchanged.
 - Undo: revert plan PR C7.
+
+### Survey keys (plan PR C8)
+
+- The keys are those of the key table: `S` marks (status line: how many of the four), `N` opens and closes, Left and Right select a cell, Backspace drops it, Esc closes. `N` and `S` also work in Compare; `S` marks its selected cell. Where `N` cannot open a survey the status line says why: fewer than two photos, or a file action still runs. While the Explorer order or a held key is pending it does nothing.
+- `S`, `N`, Backspace, Left and Right lose to any command or action the user bound to them. In a survey the Next and Previous keys, rebound or not (and Ctrl+Right), select a cell too; a Next or Previous that does not come from a key still leaves the survey.
+- A rating key with Shift assigns to the selected cell and selects the next one; on the last cell it stays there and the survey stays open.
+- Esc closes the survey also in full screen, and the repeats of that held Esc are swallowed, so it never reaches Close.
+- A left click selects a cell. The cells are always drawn at Fit: zoom, wheel and pan do nothing.
+- `C`, Skip, Home, End, a folder change and Undo leave the survey (the C6 and C7 rules). Undo of a rating given in a survey therefore leaves it too.
+- A marked photo has no sign on screen, only the status line.
+- Undo: revert plan PR C8.
 
 ### Rust-only JSON stores
 

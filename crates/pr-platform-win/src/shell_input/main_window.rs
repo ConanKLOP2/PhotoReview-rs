@@ -232,6 +232,14 @@ impl ShellInputHost for MainWindowInputHost {
         self.services.compare_bottom_margin()
     }
 
+    fn survey_cells(&self) -> Option<usize> {
+        self.query(|vm| vm.survey().cells().len())
+    }
+
+    fn select_survey_cell(&self, index: usize) {
+        self.call(|vm| vm.survey_select(index));
+    }
+
     fn current_has_compare_pair(&self) -> bool {
         self.query(|vm| vm.current_has_compare_pair()).unwrap_or(false)
     }
@@ -361,6 +369,12 @@ impl ShellInputHost for MainWindowInputHost {
             ReviewCommandType::SetRating | ReviewCommandType::SetFlag | ReviewCommandType::SetLabel => {
                 self.call(|vm| vm.apply_metadata_command(command));
             }
+            // Rust-only (C8).
+            ReviewCommandType::MarkForSurvey => self.call(|vm| vm.mark_for_survey()),
+            ReviewCommandType::ToggleSurvey => self.call(|vm| vm.toggle_survey()),
+            ReviewCommandType::SurveyPrevious => self.call(|vm| vm.survey_step(-1)),
+            ReviewCommandType::SurveyNext => self.call(|vm| vm.survey_step(1)),
+            ReviewCommandType::SurveyDrop => self.call(|vm| vm.survey_drop()),
             // The viewport commands never arrive here: `ShellInput` handled them.
             ReviewCommandType::ToggleFit
             | ReviewCommandType::ZoomIn

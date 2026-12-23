@@ -455,3 +455,19 @@ fn an_action_does_not_wait_for_the_previews_to_load() {
 
     assert!(env.vm.survey().cells().iter().all(|cell| cell.image().is_some()));
 }
+
+#[test]
+fn toggle_survey_while_a_file_action_runs_says_busy() {
+    let mut env = MainEnv::new();
+    let (folder, _) = env.images("album", &NAMES);
+    env.open(&folder);
+    env.vm.run_action(COPY);
+    in_flight(&mut env);
+    assert!(env.vm.is_file_action_in_progress());
+
+    env.vm.toggle_survey();
+
+    assert!(!env.vm.survey().is_open());
+    assert_eq!(env.vm.status_text(), env.text("core.undo.busy"));
+    env.settle();
+}

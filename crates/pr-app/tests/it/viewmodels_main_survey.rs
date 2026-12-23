@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex};
 use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter};
 use pr_app::coordinators::traits::IFolderLoadSink;
 use pr_app::input::primitives::RectD;
+use pr_app::input::review_command::ReviewCommand;
+use pr_app::localization::feature_texts::{self, FeatureText};
 use pr_app::viewmodels::compare_view::{CompareGesture, CompareRequest};
 use pr_app::viewmodels::survey::MarkOutcome;
 use pr_core::metadata::{Rating, XmpChange};
@@ -366,5 +368,123 @@ fn losing_the_selected_cell_alone_ends_the_survey_on_the_current_photo() {
             .map(MainEnv::leaf)
             .as_deref(),
         Some("c.jpg")
+    );
+}
+
+/// A survey of the four photos with rating on; the writer records the targets.
+fn rated_survey() -> (MainEnv, Arc<Targets>) {
+    let mut env = MainEnv::new();
+    let writer = Arc::new(Targets::default());
+    env.vm.set_metadata_writer(writer.clone(), true);
+    let (folder, _) = env.images("album", &NAMES);
+    env.open(&folder);
+    open_survey(&mut env);
+    (env, writer)
+}
+
+fn five_stars_and_on() -> ReviewCommand {
+    Rating::new(5)
+        .and_then(|stars| ReviewCommand::metadata(&XmpChange::Rating(stars), true))
+        .unwrap_or_else(|| panic!("rating command"))
+}
+
+#[test]
+fn shift_rating_writes_the_cell_then_selects_the_next_one_and_keeps_the_survey() {
+    let (mut env, writer) = rated_survey();
+
+    env.vm.apply_metadata_command(five_stars_and_on());
+    env.settle();
+
+    assert_eq!(*lock(&writer.0), ["a.jpg"]);
+    assert!(env.vm.survey().is_open());
+    assert_eq!(selected_name(&env).as_deref(), Some("b.jpg"));
+}
+
+#[test]
+fn shift_rating_on_the_last_cell_stays_there() {
+    let (mut env, writer) = rated_survey();
+    env.vm.survey_select(3);
+
+    env.vm.apply_metadata_command(five_stars_and_on());
+    env.settle();
+
+    assert_eq!(*lock(&writer.0), ["d.jpg"]);
+    assert!(env.vm.survey().is_open());
+    assert_eq!(selected_name(&env).as_deref(), Some("d.jpg"));
+}
+
+#[test]
+fn toggle_survey_opens_and_then_closes_on_the_selected_cell() {
+    let (mut env, _) = album(&NAMES);
+
+    env.vm.toggle_survey();
+    env.settle();
+    assert_eq!(cell_names(&env), NAMES);
+    env.vm.survey_select(2);
+    env.vm.toggle_survey();
+    env.settle();
+
+    assert!(!env.vm.survey().is_open());
+    assert_eq!(env.vm.current_index(), 2);
+    assert!(env.vm.current_image().is_some());
+}
+
+#[test]
+fn toggle_survey_on_the_last_photo_says_that_two_photos_are_needed() {
+    let (mut env, _) = album(&NAMES);
+    env.vm.last();
+    env.settle();
+
+    env.vm.toggle_survey();
+
+    assert!(!env.vm.survey().is_open());
+    assert_eq!(
+        env.vm.status_text(),
+        feature_texts::english(FeatureText::SurveyNeedsTwo)
+    );
+}
+
+#[test]
+fn mark_for_survey_reports_marked_unmarked_and_full() {
+    let (mut env, _) = album(&["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"]);
+    for count in 1..=4 {
+        env.vm.mark_for_survey();
+        assert_eq!(
+            env.vm.status_text(),
+            feature_texts::english(FeatureText::SurveyMarked { count })
+        );
+        env.vm.next();
+        env.settle();
+    }
+
+    env.vm.mark_for_survey();
+    assert_eq!(
+        env.vm.status_text(),
+        feature_texts::english(FeatureText::SurveyMarksFull)
+    );
+    env.vm.first();
+    env.settle();
+    env.vm.mark_for_survey();
+    assert_eq!(
+        env.vm.status_text(),
+        feature_texts::english(FeatureText::SurveyUnmarked { count: 3 })
+    );
+    assert_eq!(env.vm.survey_marks().paths().len(), 3);
+}
+
+#[test]
+fn the_mark_status_follows_the_ui_language() {
+    let mut env = MainEnv::with_options(EnvOptions {
+        vietnamese: true,
+        ..EnvOptions::default()
+    });
+    let (folder, _) = env.images("album", &NAMES);
+    env.open(&folder);
+
+    env.vm.mark_for_survey();
+
+    assert_eq!(
+        env.vm.status_text(),
+        feature_texts::vietnamese(FeatureText::SurveyMarked { count: 1 })
     );
 }
