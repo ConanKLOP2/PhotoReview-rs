@@ -148,6 +148,9 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 
 - A requested view waits until the index has every value it needs and no folder load, Explorer order or file action runs; it is applied once. A change of values afterwards (a new rating, a failed write) does not apply it again.
 - Opening or reloading a folder, also after a settings change, drops the request, the applied view and the values read.
+- A reload also forgets the ratings and flags this window noted and has written, so the file decides again (another program may have changed it). A value whose write still waits is kept: a scan never overwrites it. Labels were already read back from the file after each write.
+- A file action removes the photo before it does its file work. When that empties the view and the action then fails, the filter, sort and collection are applied again, standing on that photo, and the status line keeps the failure. A view chosen, cleared or replaced by a folder load meanwhile wins. Commands and keys discarded with the view stay discarded.
+- A photo an Undo brings back into a sorted view that never ordered it (removed before the view, or before the sort changed) moves to its sorted place once its values are read; the other photos do not move and the view is not filtered again. Alternative rejected: applying the whole view again, which would drop photos re-rated since.
 - Clearing a view, or a removal that leaves no visible photo, discards the file commands and keys that still wait; the action that already runs goes on. Alternative rejected: running them on the photo then shown.
 - The control is the submenu "Filter and sort" at the end of the right-click menu (plan PR L6), present whenever a photo is shown. Undo: revert plan PR L6.
 
