@@ -1,8 +1,7 @@
 //! Rust-only (`docs/LIGHTROOM-PLAN.md`, R5b): the badge, the rating submenu and the on/off entry of the Tools menu,
 //! in English and Vietnamese. No C# counterpart; the C# menu goldens are in `menu_model.rs` and are not touched.
 
-#[path = "overlay_fakes.rs"]
-mod overlay_fakes;
+use crate::overlay_fakes;
 
 use overlay_fakes::FakeTextRenderer;
 use pr_app::input::primitives::SizeD;
