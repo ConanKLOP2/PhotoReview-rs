@@ -126,6 +126,7 @@ impl ImagePresenter {
         self.multi_detail.reset(); // and the Compare originals of the previous pair
         self.end_survey(); // Rust-only (C6): whatever is presented replaces the survey
         self.develop.on_navigation(&path); // Rust-only (E3): and the edits of the previous photo
+        self.shown_crop = None; // Rust-only (E7): the info of this photo must not be cut by it
         self.preload.notify_navigation(index);
 
         let perf_path_id = if perf { perf::path_id(&path) } else { String::new() };
@@ -458,7 +459,8 @@ impl ImagePresenter {
             let (width, height) = known.unwrap_or((thumbnail.original_width(), thumbnail.original_height()));
             // Rust-only (E3): a placeholder is never edited.
             self.develop.clear_current();
-            self.assign_image(Some(thumbnail.platform_image().clone()), width, height, Some(&nav.path));
+            let placeholder = Some(thumbnail.platform_image().clone());
+            self.assign_image(placeholder, width, height, Some(&nav.path), None);
             if nav.perf {
                 self.sink.trace_presented(token, "thumbnail", perf::timestamp());
             }

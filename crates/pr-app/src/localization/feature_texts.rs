@@ -3,7 +3,7 @@
 //! current UI language code, English for every other language (like `theme::texts`). A sidecar is called the same as in
 //! `pr_core::file_actions::companion_texts` ("sidecar" / "tệp đi kèm").
 
-use crate::viewmodels::edit::EditParam;
+use crate::viewmodels::edit::{CROP_RATIOS, EditParam};
 
 /// Which value a key changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,7 +160,8 @@ pub enum FeatureText<'a> {
     SurveyMarksFull,
     /// The survey cannot open: fewer than two photos to show.
     SurveyNeedsTwo,
-    /// The status line of edit mode: the chosen parameter and its value (exposure in hundredths of an EV).
+    /// The status line of edit mode: the chosen parameter and its value, as
+    /// [`EditParam::value`] gives it.
     EditValue {
         param: EditParam,
         value: i32,
@@ -377,8 +378,9 @@ fn export_vietnamese(text: ExportText<'_>) -> String {
     }
 }
 
-/// `+0.50` for exposure (stored in hundredths of an EV), `+5` for the other parameters.
-fn edit_number(param: EditParam, value: i32) -> String {
+/// `+0.50` for exposure (stored in hundredths of an EV), `+5` for the other tone values and the crop offsets, `90.0%`
+/// for the crop size, `3:2` for a crop ratio (`original` and `custom` name the two without numbers).
+fn edit_number(param: EditParam, value: i32, original: &str, custom: &str) -> String {
     let sign = match value {
         0 => "",
         1.. => "+",
@@ -387,8 +389,24 @@ fn edit_number(param: EditParam, value: i32) -> String {
     let magnitude = value.unsigned_abs();
     match param {
         EditParam::Exposure => format!("{sign}{}.{:02}", magnitude / 100, magnitude % 100),
-        EditParam::Temperature | EditParam::Tint | EditParam::Contrast => format!("{sign}{magnitude}"),
+        EditParam::Temperature | EditParam::Tint | EditParam::Contrast | EditParam::CropX | EditParam::CropY => {
+            format!("{sign}{magnitude}")
+        }
+        EditParam::CropSize => format!("{}.{}%", magnitude / 10, magnitude % 10),
+        EditParam::CropRatio => match usize::try_from(value).ok().and_then(|at| CROP_RATIOS.get(at)) {
+            Some(&(0, 0)) => original.to_owned(),
+            Some(&(width, height)) => format!("{width}:{height}"),
+            None => custom.to_owned(),
+        },
     }
+}
+
+fn english_number(param: EditParam, value: i32) -> String {
+    edit_number(param, value, "Original", "Custom")
+}
+
+fn vietnamese_number(param: EditParam, value: i32) -> String {
+    edit_number(param, value, "Gốc", "Tùy chỉnh")
 }
 
 fn english_param(param: EditParam) -> &'static str {
@@ -397,6 +415,10 @@ fn english_param(param: EditParam) -> &'static str {
         EditParam::Temperature => "Temperature",
         EditParam::Tint => "Tint",
         EditParam::Contrast => "Contrast",
+        EditParam::CropRatio => "Crop ratio",
+        EditParam::CropSize => "Crop size",
+        EditParam::CropX => "Crop left-right",
+        EditParam::CropY => "Crop up-down",
     }
 }
 
@@ -406,6 +428,10 @@ fn vietnamese_param(param: EditParam) -> &'static str {
         EditParam::Temperature => "Nhiệt độ màu",
         EditParam::Tint => "Sắc độ",
         EditParam::Contrast => "Tương phản",
+        EditParam::CropRatio => "Tỷ lệ cắt",
+        EditParam::CropSize => "Cỡ khung cắt",
+        EditParam::CropX => "Vị trí cắt ngang",
+        EditParam::CropY => "Vị trí cắt dọc",
     }
 }
 
@@ -508,7 +534,7 @@ pub fn english(text: FeatureText<'_>) -> String {
             "A survey needs two photos: mark them with S, or go to a photo that has one after it.".to_owned()
         }
         FeatureText::EditValue { param, value } => {
-            format!("Edit: {} {}", english_param(param), edit_number(param, value))
+            format!("Edit: {} {}", english_param(param), english_number(param, value))
         }
         FeatureText::EditUnavailable { file, detail } => format!("{file} cannot be edited now ({detail})."),
         FeatureText::EditNotSaved { file, detail } => format!("The edit of {file} was not saved ({detail})."),
@@ -531,7 +557,7 @@ pub fn english(text: FeatureText<'_>) -> String {
         FeatureText::CollectionsNotSaved { detail } => format!("Collections were not saved: {detail}."),
         FeatureText::QuickEdit => "Quick edit".to_owned(),
         FeatureText::EditPanelRow { param, value } => {
-            format!("{} {}", english_param(param), edit_number(param, value))
+            format!("{} {}", english_param(param), english_number(param, value))
         }
         FeatureText::EditModeEntry => "Edit mode".to_owned(),
         FeatureText::CopyEdit => "Copy edit settings".to_owned(),
@@ -634,7 +660,11 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
                 .to_owned()
         }
         FeatureText::EditValue { param, value } => {
-            format!("Chỉnh ảnh: {} {}", vietnamese_param(param), edit_number(param, value))
+            format!(
+                "Chỉnh ảnh: {} {}",
+                vietnamese_param(param),
+                vietnamese_number(param, value)
+            )
         }
         FeatureText::EditUnavailable { file, detail } => format!("Hiện không chỉnh được {file} ({detail})."),
         FeatureText::EditNotSaved { file, detail } => format!("Chưa lưu được chỉnh sửa của {file} ({detail})."),
@@ -657,7 +687,7 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::CollectionsNotSaved { detail } => format!("Không lưu được bộ sưu tập: {detail}."),
         FeatureText::QuickEdit => "Chỉnh nhanh".to_owned(),
         FeatureText::EditPanelRow { param, value } => {
-            format!("{} {}", vietnamese_param(param), edit_number(param, value))
+            format!("{} {}", vietnamese_param(param), vietnamese_number(param, value))
         }
         FeatureText::EditModeEntry => "Chế độ chỉnh sửa".to_owned(),
         FeatureText::CopyEdit => "Sao chép thông số chỉnh".to_owned(),
@@ -859,6 +889,22 @@ mod tests {
                 param: EditParam::Tint,
                 value: 20,
             },
+            FeatureText::EditPanelRow {
+                param: EditParam::CropRatio,
+                value: 0,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::CropSize,
+                value: 900,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::CropX,
+                value: -50,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::CropY,
+                value: 250,
+            },
             FeatureText::EditModeEntry,
             FeatureText::CopyEdit,
             FeatureText::PasteEdit,
@@ -957,6 +1003,19 @@ mod tests {
         assert_eq!(value(EditParam::Exposure, 150), "Edit: Exposure +1.50");
         assert_eq!(value(EditParam::Tint, 20), "Edit: Tint +20");
         assert_eq!(value(EditParam::Temperature, -100), "Edit: Temperature -100");
+        assert_eq!(value(EditParam::CropRatio, 0), "Edit: Crop ratio Original");
+        assert_eq!(value(EditParam::CropRatio, 6), "Edit: Crop ratio 3:2");
+        assert_eq!(value(EditParam::CropRatio, -1), "Edit: Crop ratio Custom");
+        assert_eq!(value(EditParam::CropSize, 1000), "Edit: Crop size 100.0%");
+        assert_eq!(value(EditParam::CropSize, 5), "Edit: Crop size 0.5%");
+        assert_eq!(value(EditParam::CropX, -250), "Edit: Crop left-right -250");
+        assert_eq!(
+            vietnamese(FeatureText::EditValue {
+                param: EditParam::CropRatio,
+                value: 0
+            }),
+            "Chỉnh ảnh: Tỷ lệ cắt Gốc"
+        );
     }
 
     #[test]

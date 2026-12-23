@@ -271,11 +271,11 @@ impl MainViewModel {
 
     /// C# `BuildTitleBarContent(folder, fields)` (line 1044), from data already in memory (no disk read): `format_title_bar(fields,
     /// TitleBarLine { folder_path, index: current_index if >= 0 and count > 0, count: if > 0, file_name/width/height/exif from
-    /// presenter.current_photo_info(), length/last write from the catalog entry (local time through `FormatContextSource::to_local_time`) }, ctx)`.
+    /// presenter.shown_photo_info(), length/last write from the catalog entry (local time through `FormatContextSource::to_local_time`) }, ctx)`.
     /// When the content is empty the folder's last path segment (`get_file_name(trim_ending_directory_separator(folder))`) is used.
     pub(super) fn build_title_bar_content(&self, folder: &str, fields: TitleBarFields) -> String {
         let entry = self.catalog.current();
-        let info = self.presenter.current_photo_info();
+        let info = self.presenter.shown_photo_info();
         let index = self.catalog.current_index();
         let count = i32::try_from(self.catalog.count()).unwrap_or(i32::MAX);
         let modified_local = entry
@@ -285,12 +285,12 @@ impl MainViewModel {
             folder_path: folder,
             index: (index >= 0 && count > 0).then_some(index),
             count: (count > 0).then_some(count),
-            file_name: info.map(|info| info.file_name.as_str()),
+            file_name: info.as_ref().map(|info| info.file_name.as_str()),
             length: entry.and_then(|entry| entry.length),
-            width: info.map_or(0, |info| info.width),
-            height: info.map_or(0, |info| info.height),
+            width: info.as_ref().map_or(0, |info| info.width),
+            height: info.as_ref().map_or(0, |info| info.height),
             modified_local,
-            exif: info.and_then(|info| info.exif.as_ref()),
+            exif: info.as_ref().and_then(|info| info.exif.as_ref()),
         };
         let content = self.with_ctx(|ctx| format_title_bar(fields, &line, ctx));
         if content.is_empty() {

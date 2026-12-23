@@ -1,5 +1,5 @@
 //! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, E5; ADR-D-2026-12-22): the read-only panel of edit mode,
-//! at the right edge: a title and the four values. It takes no mouse input and is hidden outside edit mode.
+//! at the right edge: a title and the values. It takes no mouse input and is hidden outside edit mode.
 
 use crate::input::primitives::{PointD, SizeD};
 use crate::overlay::contracts::OverlayLayoutContext;
@@ -18,11 +18,15 @@ pub const PANEL_ID: &str = "EditPanel";
 /// Element id of its title.
 pub const TITLE_ID: &str = "EditPanelTitle";
 /// Element ids of the value rows, in the order Up and Down walk them.
-pub const ROW_IDS: [&str; 4] = [
+pub const ROW_IDS: [&str; 8] = [
     "EditPanelExposure",
     "EditPanelTemperature",
     "EditPanelTint",
     "EditPanelContrast",
+    "EditPanelCropRatio",
+    "EditPanelCropSize",
+    "EditPanelCropX",
+    "EditPanelCropY",
 ];
 
 /// The panel. `panel` holds the title as child 0 and the rows after it.

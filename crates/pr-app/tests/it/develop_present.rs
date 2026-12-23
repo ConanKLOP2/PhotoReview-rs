@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
-use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditSource, ToneRenderer};
+use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer};
 use pr_app::coordinators::presenter::state::{ImagePresenter, PresenterEnv};
 use pr_app::coordinators::zoom_detail::same_platform_image;
 use pr_core::edit::recipe::EditRecipe;
@@ -16,7 +16,7 @@ use pr_core::edit::store::Fingerprint;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
 use pr_imaging::decode_types::PlatformImage;
-use pr_imaging::develop::ToneRecipe;
+use pr_imaging::develop::{CropRecipe, ToneRecipe};
 use pr_imaging::pixels::PixelBufferError;
 use support::present_helpers::{GatedDecoder, start};
 use support::presenter_fakes::{FixtureOptions, ImageCall, PresenterFixture, build_thumbnail_cache_with};
@@ -33,6 +33,22 @@ fn tone() -> ToneRecipe {
     }
 }
 
+fn look(tone: ToneRecipe) -> EditLook {
+    EditLook { tone, crop: None }
+}
+
+/// The middle square of the 6000 x 4000 photo.
+fn square() -> EditLook {
+    EditLook {
+        tone: ToneRecipe::default(),
+        crop: Some(CropRecipe {
+            ratio_width: 1,
+            ratio_height: 1,
+            ..CropRecipe::default()
+        }),
+    }
+}
+
 #[derive(Default)]
 struct FakeSource {
     /// By file name; `Unchanged` when not listed.
@@ -45,7 +61,11 @@ struct FakeSource {
 
 impl FakeSource {
     fn edit(&self, name: &str) {
-        lock(&self.answers).insert(name.to_owned(), EditAnswer::Tone(tone()));
+        lock(&self.answers).insert(name.to_owned(), EditAnswer::Edit(look(tone())));
+    }
+
+    fn crop(&self, name: &str) {
+        lock(&self.answers).insert(name.to_owned(), EditAnswer::Edit(square()));
     }
 
     fn gate(&self, name: &str) -> Arc<Gate> {
@@ -104,6 +124,7 @@ impl EditSource for FakeSource {
 struct Edited {
     base: usize,
     tone: ToneRecipe,
+    crop: Option<CropRecipe>,
 }
 
 #[derive(Default)]
@@ -128,7 +149,7 @@ fn address(image: &PlatformImage) -> usize {
 
 fn renderer(renders: &Arc<Renders>) -> ToneRenderer {
     let renders = Arc::clone(renders);
-    Arc::new(move |base: &PlatformImage, tone: &ToneRecipe| {
+    Arc::new(move |base: &PlatformImage, look: &EditLook| {
         renders.count.fetch_add(1, Ordering::SeqCst);
         let gate = lock(&renders.gate).clone();
         if let Some(gate) = gate {
@@ -139,7 +160,8 @@ fn renderer(renders: &Arc<Renders>) -> ToneRenderer {
         }
         let edited = Edited {
             base: address(base),
-            tone: *tone,
+            tone: look.tone,
+            crop: look.crop,
         };
         Ok(Some(PlatformImage::Opaque(Arc::new(edited))))
     })
@@ -514,7 +536,7 @@ impl Rig {
     /// Sets the tone like a key of edit mode does, on the photo `name`.
     fn adjust(&mut self, name: &str, tone: ToneRecipe) {
         let path = self.f.path(name);
-        self.f.presenter.edit_preview(&path, tone);
+        self.f.presenter.edit_preview(&path, look(tone));
     }
 
     fn shown_tone(&self) -> Option<ToneRecipe> {
@@ -663,7 +685,7 @@ impl Rig {
     /// The edit mode read `tone` as the stored one of `name`.
     fn read_stored(&mut self, name: &str, tone: ToneRecipe) {
         let path = self.f.path(name);
-        self.f.presenter.edit_opened(&path, tone);
+        self.f.presenter.edit_opened(&path, look(tone));
     }
 
     fn save_of(&mut self, name: &str) {
@@ -684,6 +706,24 @@ impl Rig {
         drop(edited);
         lock(&self.f.sink_log).images.clear();
         watched
+    }
+}
+
+// ---- crop (E7) ----
+
+fn size(call: &ImageCall) -> (i32, i32) {
+    (call.original_width, call.original_height)
+}
+
+impl Rig {
+    fn info_size(&self) -> (i32, i32) {
+        let info = self.f.presenter.shown_photo_info().expect("photo info");
+        (info.width, info.height)
+    }
+
+    fn adjust_look(&mut self, name: &str, look: EditLook) {
+        let path = self.f.path(name);
+        self.f.presenter.edit_preview(&path, look);
     }
 }
 
@@ -867,4 +907,156 @@ fn opening_the_survey_drops_the_edit_jobs() {
     gate.open();
     rig.settle();
     assert!(!rig.any_edited());
+}
+
+#[test]
+fn a_saved_crop_reaches_a_copy_already_viewed() {
+    let mut rig = Rig::new(&[A, B]);
+    rig.show(0);
+    rig.show(1);
+    rig.adjust_look(B, square());
+    rig.settle();
+
+    // The source now finds the recipe for the copy too.
+    rig.source.crop(A);
+    rig.save_of(B);
+    rig.settle();
+    rig.show(0);
+
+    assert_eq!(edit_of(&rig.last()).expect("cropped").crop, square().crop);
+    assert_eq!(size(&rig.last()), (4000, 4000));
+    assert_eq!(rig.info_size(), (4000, 4000));
+    assert_eq!(rig.source.lookups(A), 2);
+}
+
+#[test]
+fn a_save_that_changes_only_the_crop_of_a_copy_replaces_its_edit() {
+    let mut rig = Rig::new(&[A]);
+    rig.source.edit(A);
+    rig.show(0);
+    let cropped = EditLook {
+        crop: square().crop,
+        ..look(tone())
+    };
+    lock(&rig.source.answers).insert(A.to_owned(), EditAnswer::Edit(cropped));
+
+    rig.save_of(B);
+    rig.settle();
+
+    let shown = rig.last();
+    assert_eq!(edit_of(&shown).expect("edited").crop, square().crop);
+    assert_eq!(size(&shown), (4000, 4000));
+    assert_eq!(rig.info_size(), (4000, 4000));
+}
+
+#[test]
+fn a_crop_swaps_in_with_the_cropped_size() {
+    let mut rig = Rig::new(&[A]);
+    rig.source.crop(A);
+    let gate = rig.source.gate(A);
+    rig.present_only(0);
+    assert_eq!(size(&rig.last()), (6000, 4000));
+    assert_eq!(rig.info_size(), (6000, 4000));
+
+    gate.open();
+    rig.settle();
+
+    assert_eq!(edit_of(&rig.last()).expect("cropped").crop, square().crop);
+    assert_eq!(size(&rig.last()), (4000, 4000));
+    assert_eq!(rig.info_size(), (4000, 4000));
+}
+
+#[test]
+fn a_crop_prepared_ahead_is_there_from_the_first_frame_and_stays_with_its_photo() {
+    let mut rig = Rig::new(&[A, B]);
+    rig.source.crop(B);
+    rig.show(0);
+    let before = rig.images().len();
+
+    rig.show(1);
+    assert_eq!(size(&rig.images()[before]), (4000, 4000));
+    assert_eq!(rig.info_size(), (4000, 4000));
+
+    // The previous photo is in RAM: its information must not be cut by the crop of the one just left.
+    rig.show(0);
+    assert_eq!(size(&rig.last()), (6000, 4000));
+    assert_eq!(rig.info_size(), (6000, 4000));
+}
+
+#[test]
+fn zoom_after_a_crop_keeps_the_cropped_size_at_every_step() {
+    let mut rig = Rig::new(&[A]);
+    rig.source.crop(A);
+    rig.show(0);
+    let before = rig.images().len();
+
+    rig.f.presenter.set_viewer_zoom(Some(1.0));
+    rig.settle();
+    rig.f.presenter.set_viewer_zoom(None);
+
+    // The cropped original is on screen since Fit: zooming and going back swaps nothing.
+    assert_eq!(rig.images().len(), before);
+    assert_eq!(size(&rig.last()), (4000, 4000));
+    assert_eq!(rig.info_size(), (4000, 4000));
+}
+
+#[test]
+fn a_cropped_photo_at_fit_is_shown_from_the_original() {
+    let mut rig = Rig::new(&[A]);
+    rig.source.crop(A);
+
+    rig.show(0);
+
+    let shown = edit_of(&rig.last()).expect("cropped").base;
+    assert_ne!(shown, address(&rig.cached_preview(A)));
+    assert_eq!(size(&rig.last()), (4000, 4000));
+    assert_eq!(rig.renders.count(), 2, "the preview, then the original");
+}
+
+#[test]
+fn a_cached_look_is_not_replaced_by_the_render_it_overtook() {
+    let mut rig = Rig::new(&[A]);
+    rig.show(0);
+    rig.adjust(A, exposure(10));
+    rig.settle();
+    let gate = rig.hold_renders();
+    rig.adjust(A, exposure(20));
+
+    rig.adjust(A, exposure(10));
+    assert_eq!(rig.shown_tone(), Some(exposure(10)));
+    let before = rig.images().len();
+    gate.open();
+    rig.settle();
+
+    assert_eq!(rig.images().len(), before);
+}
+
+#[test]
+fn a_failed_render_keeps_the_uncropped_size() {
+    let mut rig = Rig::new(&[A]);
+    rig.source.crop(A);
+    rig.renders.fail.store(true, Ordering::SeqCst);
+
+    rig.show(0);
+
+    assert!(!rig.any_edited());
+    assert_eq!(size(&rig.last()), (6000, 4000));
+    assert_eq!(rig.info_size(), (6000, 4000));
+}
+
+#[test]
+fn adjusting_the_crop_resizes_the_photo_and_a_reset_gives_the_size_back() {
+    let mut rig = Rig::new(&[A]);
+    rig.show(0);
+
+    rig.adjust_look(A, square());
+    rig.settle();
+    assert_eq!(size(&rig.last()), (4000, 4000));
+    assert!(rig.last().is_same_source_swap);
+    let shown = edit_of(&rig.last()).expect("cropped").base;
+    assert_ne!(shown, address(&rig.cached_preview(A)), "the original, also at Fit");
+
+    rig.adjust_look(A, EditLook::default());
+    assert_eq!(size(&rig.last()), (6000, 4000));
+    assert_eq!(rig.info_size(), (6000, 4000));
 }

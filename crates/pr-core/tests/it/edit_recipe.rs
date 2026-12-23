@@ -1,13 +1,14 @@
 //! The quick-edit recipe (`docs/LIGHTROOM-PLAN.md`, E1). Rust-only, no C# counterpart.
 
-use pr_core::edit::recipe::{CROP_UNITS, Crop, EXPOSURE_LIMIT, EditRecipe, SLIDER_LIMIT};
+use pr_core::edit::recipe::{CropRecipe, EXPOSURE_LIMIT, EditRecipe, SLIDER_LIMIT};
 
-fn crop(left: u32, top: u32, width: u32, height: u32) -> Crop {
-    Crop {
-        left,
-        top,
-        width,
-        height,
+fn crop(ratio_width: i32, ratio_height: i32, size: i32, offset_x: i32, offset_y: i32) -> CropRecipe {
+    CropRecipe {
+        ratio_width,
+        ratio_height,
+        size,
+        offset_x,
+        offset_y,
     }
 }
 
@@ -30,30 +31,33 @@ fn values_outside_the_range_are_clamped() {
 }
 
 #[test]
-fn crop_is_clamped_inside_the_frame() {
+fn crop_values_outside_the_range_are_clamped() {
     assert_eq!(
-        crop(90_000, 10, 20_000, 30_000).clamped(),
-        Some(crop(80_000, 10, 20_000, 30_000))
+        crop(i32::MAX, 2, i32::MAX, i32::MIN, i32::MAX).normalized(),
+        Some(crop(10_000, 2, 1000, -1000, 1000))
     );
-    assert_eq!(
-        crop(u32::MAX, u32::MAX, u32::MAX, 1).clamped(),
-        Some(crop(0, CROP_UNITS - 1, CROP_UNITS, 1))
-    );
+    assert_eq!(crop(3, 2, -5, 0, 0).normalized(), Some(crop(3, 2, 1, 0, 0)));
 }
 
 #[test]
-fn empty_or_full_frame_crop_is_no_crop() {
-    assert_eq!(crop(1, 1, 0, 5).clamped(), None);
-    assert_eq!(crop(1, 1, 5, 0).clamped(), None);
-    assert_eq!(crop(0, 0, CROP_UNITS, CROP_UNITS).clamped(), None);
-    assert_eq!(crop(7, 7, u32::MAX, u32::MAX).clamped(), None);
+fn a_ratio_without_one_term_is_the_photos_own() {
+    assert_eq!(crop(0, 5, 500, 7, -7).normalized(), Some(crop(0, 0, 500, 7, -7)));
+    assert_eq!(crop(5, -1, 500, 0, 0).normalized(), Some(crop(0, 0, 500, 0, 0)));
+}
+
+#[test]
+fn the_photos_own_ratio_at_full_size_is_no_crop_wherever_it_is_placed() {
+    assert_eq!(crop(0, 0, 1000, 500, -500).normalized(), None);
+    assert_eq!(crop(0, 4, 2000, 0, 0).normalized(), None);
+    // A chosen ratio stays: whether it cuts anything depends on the photo.
+    assert_eq!(crop(3, 2, 1000, 0, 0).normalized(), Some(crop(3, 2, 1000, 0, 0)));
 }
 
 #[test]
 fn neutral_recipe_is_the_default_after_clamping() {
     assert!(EditRecipe::default().is_neutral());
     let full = EditRecipe {
-        crop: Some(crop(0, 0, CROP_UNITS, CROP_UNITS)),
+        crop: Some(CropRecipe::default()),
         ..EditRecipe::default()
     };
     assert!(full.is_neutral());
@@ -67,7 +71,7 @@ fn neutral_recipe_is_the_default_after_clamping() {
             ..EditRecipe::default()
         },
         EditRecipe {
-            crop: Some(crop(0, 0, 1, 1)),
+            crop: Some(crop(0, 0, 999, 0, 0)),
             ..EditRecipe::default()
         },
     ] {

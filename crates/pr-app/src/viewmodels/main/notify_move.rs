@@ -723,10 +723,10 @@ impl MainViewModel {
     // ---- photo information (EXIF) line ----
 
     /// C# `ExifText` (line 1356): `format_exif(settings().exif_info_fields, ExifLine { file_name, width, height, exif, modified_local, raw preview
-    /// size from presenter.current_photo_info() }, ctx)`; `modified_local` = the catalog current entry's `last_write_utc` converted with
+    /// size from presenter.shown_photo_info() }, ctx)`; `modified_local` = the catalog current entry's `last_write_utc` converted with
     /// `FormatContextSource::to_local_time` (no extra disk read). Empty while loading, in compare mode or with nothing shown.
     pub fn exif_text(&self) -> String {
-        let Some(info) = self.presenter.current_photo_info() else {
+        let Some(info) = self.presenter.shown_photo_info() else {
             return String::new();
         };
         let fields = self.settings.current().exif_info_fields;

@@ -21,7 +21,7 @@ use pr_core::sync::CancelToken;
 use pr_imaging::cache::thumbnails::{ThumbnailCache, ThumbnailResult};
 use pr_imaging::cache_key::ImageCacheKey;
 use pr_imaging::decode_types::{DecodedImage, PlatformImage};
-use pr_imaging::develop::ToneRecipe;
+use pr_imaging::develop::CropRecipe;
 use pr_imaging::service::{PreviewError, PreviewImage, PreviewImageService, PreviewResult};
 
 use crate::coordinators::traits::{IPreloadController, IPresentationSink};
@@ -34,7 +34,7 @@ use crate::viewmodels::compare::CompareViewModel;
 use crate::viewmodels::format::context::FormatContext;
 use crate::viewmodels::survey::SurveyViewModel;
 
-use crate::coordinators::develop::{DevelopLoader, Developed, EditSource, Shown, ToneRenderer};
+use crate::coordinators::develop::{DevelopLoader, Developed, EditLook, EditSource, Shown, ToneRenderer};
 use crate::coordinators::multi_detail::MultiDetailLoader;
 
 use super::compare_pair::{BusyRetryDelay, ComparePairCache, default_busy_retry_delay};
@@ -502,6 +502,8 @@ pub struct ImagePresenter {
     pub(super) current_image: Option<PlatformImage>,
     pub(super) current_original_width: i32,
     pub(super) current_original_height: i32,
+    /// Rust-only (E7): the crop of the image on screen; `current_original_*` are already the cropped size.
+    pub(super) shown_crop: Option<CropRecipe>,
     pub(super) is_same_source_swap: bool,
     pub(super) status_text: String,
     pub(super) status_needs_attention: bool,
@@ -596,6 +598,7 @@ impl ImagePresenter {
             current_image: None,
             current_original_width: 0,
             current_original_height: 0,
+            shown_crop: None,
             is_same_source_swap: false,
             status_text: String::new(),
             status_needs_attention: false,
@@ -695,6 +698,15 @@ impl ImagePresenter {
         self.current_photo_info.as_ref()
     }
 
+    /// Rust-only (E7): [`Self::current_photo_info`] with the sizes of the crop on screen.
+    pub fn shown_photo_info(&self) -> Option<PhotoInfo> {
+        let info = self.current_photo_info.as_ref()?;
+        Some(match &self.shown_crop {
+            Some(crop) => info.cropped(crop),
+            None => info.clone(),
+        })
+    }
+
     /// C# `DeferNextPreloadKick { get; }`.
     pub fn defer_next_preload_kick(&self) -> bool {
         self.defer_next_preload_kick
@@ -721,20 +733,20 @@ impl ImagePresenter {
         self.develop.set_backend(source, renderer);
     }
 
-    /// Rust-only (E4): edit mode set the tone of the photo at `path`; shows what is at hand and renders the rest.
-    pub fn edit_preview(&mut self, path: &str, tone: ToneRecipe) -> PresenterChanges {
+    /// Rust-only (E4): edit mode set the look of the photo at `path`; shows what is at hand and renders the rest.
+    pub fn edit_preview(&mut self, path: &str, look: EditLook) -> PresenterChanges {
         if !self.multi_view_visible()
-            && let Some(developed) = self.develop.adjust(path, tone, &self.clock)
+            && let Some(developed) = self.develop.adjust(path, look, &self.clock)
         {
             self.apply_developed(developed);
         }
         self.take_changes()
     }
 
-    /// Rust-only (E4): edit mode read the stored tone of `path`; shows it when the screen does not.
-    pub fn edit_opened(&mut self, path: &str, tone: ToneRecipe) -> PresenterChanges {
+    /// Rust-only (E4): edit mode read the stored look of `path`; shows it when the screen does not.
+    pub fn edit_opened(&mut self, path: &str, look: EditLook) -> PresenterChanges {
         if !self.multi_view_visible()
-            && let Some(developed) = self.develop.show_stored(path, tone, &self.clock)
+            && let Some(developed) = self.develop.show_stored(path, look, &self.clock)
             && !self
                 .current_image()
                 .is_some_and(|shown| same_platform_image(shown, &developed.image))
@@ -744,12 +756,12 @@ impl ImagePresenter {
         self.take_changes()
     }
 
-    /// Rust-only (E4): the tone stopped changing; a full-resolution image on screen is edited too.
+    /// Rust-only (E4): the look stopped changing; a full-resolution image on screen is edited too.
     pub fn edit_settled(&mut self) {
         self.develop.settle_full(&self.clock);
     }
 
-    /// Rust-only (E4): the save of the tone of `path` ended (`stored` = it succeeded).
+    /// Rust-only (E4): the save of the look of `path` ended (`stored` = it succeeded).
     pub fn edit_saved(&mut self, path: &str, stored: bool) {
         self.develop.saved(path, stored);
     }
@@ -995,6 +1007,7 @@ impl ImagePresenter {
     /// C# `UpdateCurrentImage(image, originalWidth, originalHeight, path)` (lines 800 to 818). Order: dimensions (0 when `image` is `None`), `current_image`, the file-change decision,
     /// `presented_file_path` (None when `image` is `None`, else `path` when given: a same-source swap passes no path and keeps the identity), `sink.set_current_image`, then the zoom sync. Marks `CURRENT_IMAGE`.
     /// Rust-only (E3): the image of an edited photo is replaced by its edited one, or held back while the previous edited one stays.
+    /// A cropped one comes with the cropped size (E7), so the viewer and 100 % zoom never see the uncropped one.
     pub(super) fn update_current_image(
         &mut self,
         image: Option<PlatformImage>,
@@ -1025,8 +1038,10 @@ impl ImagePresenter {
             }
         };
         match shown {
-            Shown::Base => self.assign_image(image, original_width, original_height, path),
-            Shown::Edited(edited) => self.assign_image(Some(edited), original_width, original_height, path),
+            Shown::Base => self.assign_image(image, original_width, original_height, path, None),
+            Shown::Edited(edited) => {
+                self.assign_image(Some(edited.image), edited.width, edited.height, path, edited.crop);
+            }
             Shown::Hold => {}
         }
     }
@@ -1034,20 +1049,29 @@ impl ImagePresenter {
     /// Rust-only (E3): puts the edited image that is now ready in place of the one on screen (same photo).
     fn apply_developed(&mut self, developed: Developed) {
         self.is_same_source_swap = true;
-        self.assign_image(Some(developed.image), developed.width, developed.height, None);
+        self.assign_image(
+            Some(developed.image),
+            developed.width,
+            developed.height,
+            None,
+            developed.crop,
+        );
         self.is_same_source_swap = false;
     }
 
-    /// The assignment of [`Self::update_current_image`], with the image exactly as given.
+    /// The assignment of [`Self::update_current_image`], with the image exactly as given. `original_*` belong to it:
+    /// cropped when `crop` is set.
     pub(super) fn assign_image(
         &mut self,
         image: Option<PlatformImage>,
         original_width: i32,
         original_height: i32,
         path: Option<&str>,
+        crop: Option<CropRecipe>,
     ) {
         // Dimensions first: the sink's image-changed callback reads them to size the element.
         let has_image = image.is_some();
+        self.shown_crop = if has_image { crop } else { None };
         self.current_original_width = if has_image { original_width } else { 0 };
         self.current_original_height = if has_image { original_height } else { 0 };
         self.current_image.clone_from(&image);
@@ -1071,6 +1095,7 @@ impl ImagePresenter {
         };
         self.sink.set_current_image(image, is_file_change, &change);
         self.sync_viewer_zoom_from_sink();
+        self.sync_crop_detail();
     }
 
     /// C# `UpdateStatus(status, needsAttention)`: stores both, then `sink.set_status_text(status)`. Marks `STATUS`.

@@ -9,13 +9,13 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditSource, ToneRenderer, photo_changed};
+use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer, photo_changed};
 use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter};
 use pr_app::menus::edit::{EditAction, EditMenuState};
 use pr_app::viewmodels::edit::EditParam;
 use pr_app::viewmodels::main::ChangeSet;
 use pr_core::edit::preset::{Preset, PresetStore, PresetValues};
-use pr_core::edit::recipe::{Crop, EditRecipe};
+use pr_core::edit::recipe::{CropRecipe, EditRecipe};
 use pr_core::edit::store::Fingerprint;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
@@ -92,9 +92,9 @@ fn album() -> (MainEnv, Arc<FakeStore>) {
     let mut env = MainEnv::new();
     let store = Arc::new(FakeStore::default());
     let renders = Arc::clone(&store.renders);
-    let renderer: ToneRenderer = Arc::new(move |_base: &PlatformImage, tone: &ToneRecipe| {
+    let renderer: ToneRenderer = Arc::new(move |_base: &PlatformImage, look: &EditLook| {
         renders.fetch_add(1, Ordering::SeqCst);
-        Ok::<_, PixelBufferError>(Some(PlatformImage::Opaque(Arc::new(*tone))))
+        Ok::<_, PixelBufferError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
     });
     env.vm.set_develop(Arc::clone(&store) as Arc<dyn EditSource>, renderer);
     env.vm
@@ -502,12 +502,13 @@ fn confirmations(env: &MainEnv) -> Vec<(String, String)> {
     lock(&env.dialog.confirmations).clone()
 }
 
-fn crop() -> Crop {
-    Crop {
-        left: 10,
-        top: 20,
-        width: 500,
-        height: 600,
+fn crop() -> CropRecipe {
+    CropRecipe {
+        ratio_width: 3,
+        ratio_height: 2,
+        size: 900,
+        offset_x: -100,
+        offset_y: 50,
     }
 }
 
@@ -796,7 +797,19 @@ fn the_panel_model_follows_the_parameter_and_values_and_is_gone_outside_edit_mod
     settle(&mut env);
     let panel = env.vm.overlay_model().edit_panel.expect("panel");
     assert_eq!(panel.title, "Quick edit");
-    assert_eq!(panel.rows, ["▸ Exposure 0.00", "Temperature 0", "Tint 0", "Contrast 0"]);
+    assert_eq!(
+        panel.rows,
+        [
+            "▸ Exposure 0.00",
+            "Temperature 0",
+            "Tint 0",
+            "Contrast 0",
+            "Crop ratio Original",
+            "Crop size 100.0%",
+            "Crop left-right 0",
+            "Crop up-down 0"
+        ]
+    );
 
     env.vm.edit_adjust(1, true);
     env.vm.edit_select(1);
@@ -806,7 +819,16 @@ fn the_panel_model_follows_the_parameter_and_values_and_is_gone_outside_edit_mod
     assert_eq!(panel.title, "Chỉnh nhanh");
     assert_eq!(
         panel.rows,
-        ["Phơi sáng +0.50", "▸ Nhiệt độ màu -5", "Sắc độ 0", "Tương phản 0"]
+        [
+            "Phơi sáng +0.50",
+            "▸ Nhiệt độ màu -5",
+            "Sắc độ 0",
+            "Tương phản 0",
+            "Tỷ lệ cắt Gốc",
+            "Cỡ khung cắt 100.0%",
+            "Vị trí cắt ngang 0",
+            "Vị trí cắt dọc 0"
+        ]
     );
 
     env.vm.toggle_edit_mode();
@@ -919,4 +941,84 @@ fn edit_mode_renders_the_stored_recipe_on_the_zoomed_original() {
     assert_eq!(shown_exposure(&env), Some(20));
     assert!(env.vm.presenter().zoom_detail().is_showing_original());
     assert_eq!(store.renders.load(Ordering::SeqCst), 1);
+}
+
+// ---- crop by keyboard (E7) --------------------------------------------------------------------------------------------
+
+/// Edit mode with `param` chosen.
+fn editing_at(param: EditParam) -> (MainEnv, Arc<FakeStore>) {
+    let (mut env, store) = editing();
+    for _ in 0..EditParam::ALL.len() {
+        if env.vm.edit_param() == Some(param) {
+            break;
+        }
+        env.vm.edit_select(1);
+    }
+    assert_eq!(env.vm.edit_param(), Some(param));
+    (env, store)
+}
+
+fn shown_size(env: &MainEnv) -> (i32, i32) {
+    (
+        env.vm.presenter().current_original_width(),
+        env.vm.presenter().current_original_height(),
+    )
+}
+
+fn viewer_size(env: &MainEnv) -> (i32, i32) {
+    let viewer = env.vm.viewer();
+    let viewer = viewer.borrow();
+    (viewer.source_pixel_width(), viewer.source_pixel_height())
+}
+
+#[test]
+fn the_crop_keys_resize_what_the_viewer_and_the_photo_information_see_and_save_it() {
+    let (mut env, store) = editing_at(EditParam::CropSize);
+    let full = shown_size(&env);
+    assert!(full.0 > 1 && full.1 > 1, "{full:?}");
+
+    env.vm.edit_adjust(-1, true);
+    env.vm.edit_adjust(-1, true);
+    assert_eq!(env.vm.status_text(), "Edit: Crop size 80.0%");
+    settle(&mut env);
+
+    let cropped = EditLook {
+        crop: env.vm.edit_recipe().and_then(|recipe| recipe.crop),
+        ..EditLook::default()
+    };
+    let expected = cropped.size(full.0, full.1);
+    assert_ne!(expected, full);
+    assert_eq!(shown_size(&env), expected);
+    assert_eq!(viewer_size(&env), expected);
+    let info = env.vm.presenter().shown_photo_info().expect("photo info");
+    assert_eq!((info.width, info.height), expected);
+    let stored = lock(&store.recipes).get("a.jpg").copied().expect("saved");
+    assert_eq!(stored.crop.map(|crop| crop.size), Some(800));
+
+    env.vm.edit_reset(false);
+    settle(&mut env);
+    assert_eq!(shown_size(&env), full);
+    assert_eq!(viewer_size(&env), full);
+}
+
+#[test]
+fn a_reset_of_all_values_removes_the_crop_and_a_reset_of_one_keeps_it() {
+    let (mut env, _) = editing_at(EditParam::CropRatio);
+    env.vm.edit_adjust(1, false);
+    for _ in 0..EditParam::ALL.len() {
+        env.vm.edit_select(-1);
+    }
+    env.vm.edit_adjust(1, false);
+
+    env.vm.edit_reset(false);
+    let recipe = env.vm.edit_recipe().expect("recipe");
+    assert_eq!(recipe.exposure, 0);
+    assert_eq!(
+        recipe.crop.map(|crop| (crop.ratio_width, crop.ratio_height)),
+        Some((1, 1))
+    );
+
+    env.vm.edit_reset(true);
+    assert_eq!(env.vm.edit_recipe(), Some(EditRecipe::default()));
+    settle(&mut env);
 }
