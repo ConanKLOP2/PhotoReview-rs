@@ -303,7 +303,8 @@ impl RecoveryRetryService {
     }
 
     /// Rust-only (R4b): the app's sidecar switch, read at every retry. While it answers `true`, the `.xmp`/`.acr` files of
-    /// a Delete (or of its undo) never hold up the photo, and a sidecar of a Delete only goes after its own photo.
+    /// a Delete (or of its undo) never hold up the photo. That a sidecar of a Delete only goes after its own photo holds
+    /// whatever it answers (R4c): the line may have been written while it was on.
     pub fn with_carry_sidecars(mut self, carry: CarrySidecars) -> Self {
         self.carry_sidecars = Some(carry);
         self
@@ -450,7 +451,15 @@ impl RecoveryRetryService {
             .check(failed);
         let members = match (check.verdict, check.group_members.as_deref()) {
             (RecoveryVerdict::CanRetry, Some(members)) => members,
-            (verdict, _) => {
+            (verdict, members) => {
+                // Rust-only (R4b): the check does not count a stuck sidecar, so "nothing left to do" may still leave
+                // one behind: name it instead of the C# sentences.
+                if let Some(report) = members
+                    .filter(|_| carrying)
+                    .and_then(|members| self.only_stuck_sidecars_left(failed, verdict, members))
+                {
+                    return Ok(report);
+                }
                 return Ok(match verdict {
                     RecoveryVerdict::AlreadyDone => self.already_handled(),
                     RecoveryVerdict::Conflict => RecoveryRetryResult::new(false, texts.core_recovery_conflict(), None),
@@ -499,7 +508,8 @@ impl RecoveryRetryService {
                 ));
             }
         }
-        if sidecars.active && !is_undo {
+        // R4c: asked whatever the switch says now, since the line may have been written while it was on.
+        if is_recycle && !is_undo {
             if let Some(refusal) = self.hold_sidecars_without_photo(failed, &mut pending, &mut sidecars) {
                 return Ok(RecoveryRetryResult::new(false, refusal, None));
             }
@@ -558,6 +568,29 @@ impl RecoveryRetryService {
         Ok(self.execute_group_retry(failed, prepared, &pending, &mut sidecars, cancel))
     }
 
+    /// Rust-only (R4b): the refusal naming the stuck sidecars of a line whose other files are all done (gone for a
+    /// Delete, back for its undo). `None` = no stuck sidecar, or something else is wrong too.
+    fn only_stuck_sidecars_left(
+        &self,
+        failed: &JournalEntry,
+        verdict: RecoveryVerdict,
+        members: &[RecoveryGroupMemberCheck],
+    ) -> Option<RecoveryRetryResult> {
+        if !matches!(
+            verdict,
+            RecoveryVerdict::AlreadyDone
+                | RecoveryVerdict::RecycleUnverifiable
+                | RecoveryVerdict::PermanentlyDeleted
+                | RecoveryVerdict::PartiallyPermanentlyDeleted
+        ) {
+            return None;
+        }
+        let mut sidecars = SidecarRetry::default();
+        sidecars.set_aside_stuck(failed, members, &mut Vec::new());
+        let notes = self.sidecar_notes(failed, &sidecars);
+        (!notes.is_empty()).then(|| RecoveryRetryResult::new(false, notes.join(" "), None))
+    }
+
     /// Rust-only (R4b): when [`sidecars_lack_their_photo`], every pending sidecar stays. `Some(message)` = nothing else
     /// is pending, so the retry is refused (the Recovery check, given the same bin, does not offer it).
     fn hold_sidecars_without_photo(
@@ -571,7 +604,7 @@ impl RecoveryRetryService {
         }
         let mut held = Vec::new();
         pending.retain(|item| {
-            let sidecar = sidecars.owns(failed, &item.member);
+            let sidecar = is_delete_sidecar(failed, &item.member);
             if sidecar {
                 held.push(item.member.source.clone());
             }
@@ -795,6 +828,11 @@ impl RecoveryRetryService {
                 } else {
                     self.retry_sidecar_delete(failed, member, sidecars);
                 }
+                continue;
+            }
+            // R4c: with the switch off, a sidecar that another photo owns by now still stays where it is.
+            if !is_undo && is_delete_sidecar(failed, member) && !self.still_carried(failed, &member.source) {
+                sidecars.kept.push(member.source.clone());
                 continue;
             }
             if is_recycle {

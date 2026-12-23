@@ -8,7 +8,7 @@ use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use pr_core::catalog::types::CaptureGroup;
-use pr_core::file_actions::companion_texts::{self, CompanionText};
+use pr_core::file_actions::companion_texts;
 use pr_core::file_actions::rename::{CaptureGroupRenamePlan, PathKeyMap, RenameNamePolicy, RenameRequest};
 use pr_core::file_actions::types::{
     CaptureGroupActionRequest, CaptureGroupActionResult, CompanionReport, FileActionRequest, FileActionResult,
@@ -405,7 +405,36 @@ impl FileActionController {
             );
             cx.sink.note_journal_not_saved();
         }
+        // Rust-only (R4c): sidecars that did not take the new name, and a failed rename that left files half way.
+        let sidecars = self.sidecar_notice(
+            single
+                .as_ref()
+                .and_then(|r| r.companions.as_deref())
+                .or_else(|| grouped.as_ref().and_then(|r| r.companions.as_deref())),
+        );
+        let incomplete = single.as_ref().is_some_and(|r| r.rollback_incomplete)
+            || grouped.as_ref().is_some_and(|r| r.rollback_incomplete);
+        if incomplete {
+            self.deps.log.error(
+                &format!(
+                    "Rename of {} failed and left files out of place: {}",
+                    flight.source,
+                    error.as_deref().unwrap_or_default()
+                ),
+                None,
+            );
+        }
         if !self.deps.clock.is_folder_current(flight.folder_gen) {
+            if incomplete && !succeeded {
+                let text = self.status_of(
+                    "status.renameFailed",
+                    &[
+                        LocArg::new("fileName", source_name.clone()),
+                        LocArg::new("message", error.clone().unwrap_or_default()),
+                    ],
+                );
+                cx.sink.show_late_failure_status(&text);
+            }
             if succeeded && !renames.is_empty() {
                 self.register_rename(single.as_ref(), grouped.as_ref(), &renames);
                 let new_path = Some(
@@ -421,7 +450,7 @@ impl FileActionController {
                         LocArg::new("newName", new_path.as_deref().map(get_file_name).unwrap_or_default()),
                     ],
                 );
-                cx.sink.show_late_action_status(&text);
+                cx.sink.show_late_action_status(&with_note(text, sidecars.as_deref()));
                 cx.sink.notify_navigation_state_changed();
                 return FileActionStep::Done(FileActionDone::Renamed(FileRenameResult {
                     status: FileRenameStatus::Renamed,
@@ -474,13 +503,14 @@ impl FileActionController {
         let status = if no_change {
             self.status_of("status.renameUnchanged", &[LocArg::new("fileName", source_name)])
         } else if succeeded {
-            self.status_of(
+            let renamed = self.status_of(
                 "status.renamed",
                 &[
                     LocArg::new("oldName", source_name),
                     LocArg::new("newName", get_file_name(&new_shown_path)),
                 ],
-            )
+            );
+            with_note(renamed, sidecars.as_deref())
         } else {
             self.status_of(
                 "status.renameFailed",
@@ -655,39 +685,7 @@ impl FileActionController {
 
     /// Rust-only (R4a): what to tell the user about sidecars that did not travel; `None` when all did or there were none.
     fn sidecar_notice(&self, report: Option<&CompanionReport>) -> Option<String> {
-        let report = report?;
-        let localizer = self.deps.texts.localizer();
-        let names = |paths: &[String]| paths.iter().map(|p| get_file_name(p)).collect::<Vec<_>>().join(", ");
-        let mut parts = Vec::new();
-        if !report.left_behind.is_empty() {
-            let left = names(&report.left_behind);
-            parts.push(companion_texts::text_for(
-                localizer.code(),
-                CompanionText::LeftBehind(&left),
-            ));
-        }
-        if !report.already_there.is_empty() {
-            let there = names(&report.already_there);
-            parts.push(companion_texts::text_for(
-                localizer.code(),
-                CompanionText::AlreadyThere(&there),
-            ));
-        }
-        if !report.not_recycled.is_empty() {
-            let kept = names(&report.not_recycled);
-            parts.push(companion_texts::text_for(
-                localizer.code(),
-                CompanionText::NotRecycled(&kept),
-            ));
-        }
-        if !report.recycle_unconfirmed.is_empty() {
-            let gone = names(&report.recycle_unconfirmed);
-            parts.push(companion_texts::text_for(
-                localizer.code(),
-                CompanionText::RecycleUnconfirmed(&gone),
-            ));
-        }
-        (!parts.is_empty()).then(|| parts.join(" "))
+        companion_texts::report_notice(self.deps.texts.localizer().code(), report?)
     }
 
     /// `status` followed by a space and `StatusActionJournalNotSaved` when the journal line was not written.

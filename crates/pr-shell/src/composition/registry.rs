@@ -19,10 +19,11 @@ use pr_core::catalog::types::LatestExplorerSnapshot;
 use pr_core::diagnostics::metrics::ReviewMetrics;
 use pr_core::file_actions::journal::OperationJournal;
 use pr_core::file_actions::recovery_retry::RecoveryRetryService;
-use pr_core::file_actions::service::FileActionService;
+use pr_core::file_actions::service::{CarrySidecars, FileActionService};
 use pr_core::file_actions::undo::UndoService;
 use pr_core::session::store::SessionStore;
 use pr_core::session::writer::SessionWriter;
+use pr_core::settings::metadata_settings::MetadataSettingsFile;
 use pr_core::settings::store::SettingsStore;
 use pr_imaging::cache::source_bytes::SourceBytesCachePolicy;
 use pr_imaging::cache::thumbnails::ThumbnailCache;
@@ -384,13 +385,22 @@ impl SharedServices {
         }))
     }
 
-    /// `FileActionService`: `FileActionService::new(journal(), file_system(), clock(), recycle_bin())` `.with_texts(LocalizedTexts)` and, when `inputs.move_override` is
+    /// Rust-only (R4c): the sidecar switch, `carrySidecars` of `metadata-settings.json`, read from the disk at every use
+    /// (on without the file, off for a file that cannot be understood: see `metadata_settings`).
+    fn carry_sidecars(&self) -> CarrySidecars {
+        let file_system = self.file_system();
+        let path = self.paths().metadata_settings_file();
+        Arc::new(move || MetadataSettingsFile::load(&*file_system, &path).settings.carry_sidecars)
+    }
+
+    /// `FileActionService`: `FileActionService::new(journal(), file_system(), clock(), recycle_bin())` `.with_texts(LocalizedTexts)` `.with_carry_sidecars(carry_sidecars())` and, when `inputs.move_override` is
     /// `Some`, `.with_move_override(into_move_override(over))`.
     pub fn file_action_service(&self) -> Arc<FileActionService> {
         Arc::clone(self.inner.file_action_service.get_or_init(|| {
             let mut service =
                 FileActionService::new(self.journal(), self.file_system(), self.clock(), self.recycle_bin())
-                    .with_texts(Arc::new(super::texts::LocalizedTexts));
+                    .with_texts(Arc::new(super::texts::LocalizedTexts))
+                    .with_carry_sidecars(self.carry_sidecars());
             if let Some(over) = self.inner.inputs.move_override.clone() {
                 service = service.with_move_override(pr_app::coordinators::traits::into_move_override(over));
             }

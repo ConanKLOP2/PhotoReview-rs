@@ -1,6 +1,6 @@
 # ADR-D-2026-12-22: Lightroom-style features (rating, filtering, multi-photo compare, quick edit)
 
-Status: Proposed (2026-12-22, standing "run end to end" instruction; no user confirmation of the defaults of P-495..P-508 yet; nothing implemented or measured).
+Status: Proposed (2026-12-22, standing "run end to end" instruction; no user confirmation of the defaults of P-495..P-508 yet; sidecar carrying (plan PRs R3 to R4c) is implemented and on by default, nothing was checked on Lightroom Classic).
 
 ## Context
 
@@ -19,7 +19,7 @@ These are Rust-only additions with no C# counterpart. This is the shared decisio
 | Setting | Default |
 |---|---|
 | Rating (keys, badge, menu) | Off (P-496) |
-| Carry `.xmp` and `.acr` with file actions | Its own setting, independent of rating; on once R4c merges (P-497), off until then |
+| Carry `.xmp` and `.acr` with file actions | On since plan PR R4c (P-497); its own setting `carrySidecars`, independent of rating |
 | Write XMP into JPEG files | Off, opt-in, merged only after the owner check (P-502) |
 | Label names | English: Red, Yellow, Green, Blue, Purple; changeable (P-501) |
 | Filter and sort | None; lasts for the session only, not saved; reload clears it (P-503) |
@@ -76,7 +76,7 @@ Nothing in this table was checked on a real Lightroom Classic (LrC); do not clai
 
 ### Settings and sidecar writer (plan PR R2)
 
-Settings file: `metadata-settings.json` next to `window-placement.json` (normally `%LOCALAPPDATA%\PhotoReviewRs\`; it moves with the data root only when the config is isolated). Fields: `version` (1), `ratingEnabled` (false), `carrySidecars` (false until plan PR R4c changes the default), `jpegXmp` (false), `labelNames` (`red`, `yellow`, `green`, `blue`), `backupCapBytes` (200 MB, at least 4 MB). A missing file means the defaults. A damaged file or a newer version also means the defaults and is never overwritten; unknown fields are kept. Alternative rejected: keys in `config.json`, which would change a format shared with C#.
+Settings file: `metadata-settings.json` next to `window-placement.json` (normally `%LOCALAPPDATA%\PhotoReviewRs\`; it moves with the data root only when the config is isolated). Fields: `version` (1), `ratingEnabled` (false), `carrySidecars` (true since plan PR R4c), `jpegXmp` (false), `labelNames` (`red`, `yellow`, `green`, `blue`), `backupCapBytes` (200 MB, at least 4 MB). A missing file means the defaults. A damaged file or a newer version also means the defaults and is never overwritten; unknown fields are kept. One exception: a file that is there but cannot be understood (unreadable, not a JSON object, a newer version, or a `carrySidecars` that is not `true` or `false`) may hold "off", so `carrySidecars` then reads as false and file actions touch only what C# would (R4c). Alternative rejected: keys in `config.json`, which would change a format shared with C#.
 
 Writing (`pr-core` `metadata/writer.rs`):
 
@@ -93,11 +93,22 @@ Restore a backup by hand:
 2. In `%LOCALAPPDATA%\PhotoReviewRs\xmp-backup`, search the `.path` files for the sidecar's full path; of the matching `.xmp` files take the one with the wanted date modified.
 3. Copy it over the sidecar (keep the sidecar's own name, for example `IMG_0001.xmp`). In LrC then use Metadata > Read Metadata from File.
 
+### Carrying sidecars with file actions (plan PRs R4a to R4c)
+
+The switch is read from the settings file at every use (no restart needed). Turned off, file actions, their journal lines and Recovery texts are the ones from before; the two exceptions are the Recovery safety rules at the end. There is no UI for the switch yet: it is edited in the file.
+
+- Move, Copy, Delete and Rename take the photo and its sidecars as ONE journal line (a `GroupMembers` manifest, photo first, format unchanged) with the group's compensation; a photo without sidecars writes the same line as C#.
+- Duplicate cleanup deletes each file through the same path, so its sidecars go to the Recycle Bin with it. What stayed, or is gone unconfirmed, is named in the batch status; a sidecar shared by two recycled files leaves with the second and is not reported.
+- Rename: `<base>.xmp` and `<base>.acr` take the new base name, `<file>.<ext>.xmp` the new file name. A base-named file stays (and is reported) when the old name shares it, or when the new name would not be the photo's alone: another RAW has it, another image has it (for a photo that is not a RAW), or the new base name is itself an image file. The status line says which of the two it was: shared under the old name, or not free under the new one. A different file under a sidecar's new name refuses the whole rename before anything; an identical one is skipped and reported (P-499). A case-only rename respells the sidecars.
+- Rename of a capture group: the files the group lists (JPEG, RAW and its one XMP) follow the C# rules unchanged, including refusal for any existing target; only the sidecars the group does not list follow the rules above.
+- Recovery, whatever the switch says at retry time (a journal line does not record it): a sidecar of a Delete only goes when its photo is still waiting in the same retry or is confirmed in the Recycle Bin, and only while a photo of the line still owns it. The window then says so instead of the C# "source still exists" sentence. For a line C# would write too (a capture group with its listed XMP) this differs from C# only when a photo left without the Recycle Bin, or another photo owns the sidecar by now: the sidecar is held. With the switch off the other lenient rules (a sidecar that changed or cannot go does not hold the photo back) do not apply, so such a retry is refused instead.
+
 ### Ownership of `base.xmp` (P-498)
 
 - The RAW owns it. Rating a JPEG that has a same-name RAW on disk writes the RAW's sidecar, also when RAW support is off, and both badges change.
 - A JPEG moved on its own never carries the RAW's sidecar.
-- Two RAWs with one base name share the sidecar. Moving or recycling one leaves the sidecar and says so.
+- A RAW the app cannot open (`.pef`, `.nrw`, `.srw`, `.x3f`, `.3fr`, `.iiq` and the rest of `OTHER_RAW_EXTENSIONS` in `file_actions::companions`) owns the sidecar too, for Move, Copy, Delete, Rename and Recovery. When no RAW of that name can be opened, the action on the JPEG leaves the sidecar and says so. A format missing from that list is not seen as an owner.
+- Two RAWs with one base name share the sidecar. Moving or recycling one leaves the sidecar and says so. Exception: `<base>.ori` beside `<base>.orf` (Olympus high-res shot) is the source frame of the ORF, not a second owner; a `.ori` without its `.orf` owns the sidecar like any other RAW.
 - Companions are looked up on disk when the action runs; "one photo plus companions" is not a `CaptureGroup` and raises no group prompt.
 - A sidecar already at the destination is skipped when identical (the source one stays) and stops the whole action when different (P-499). Undo of Move returns the photo even if its sidecar changed, and returns the changed sidecar; undo of Copy never deletes a changed sidecar (P-500).
 
@@ -120,4 +131,4 @@ After plan PR R6, on a real LrC with test photos: import RAW + `.xmp`; Read Meta
 
 ## Consequences
 
-The plan PRs share one set of rules instead of restating them. Behaviour of the Rust app will differ from C# once rating, filters, survey, edit or sidecar carrying are used; C# leaves the sidecar of a single RAW behind. Proof: none yet, this record changes documentation only. Undo: revert the commit.
+The plan PRs share one set of rules instead of restating them. Behaviour of the Rust app differs from C# where sidecar carrying (on by default), rating, filters, survey or edit are used; C# leaves the sidecar of a single RAW behind. Proof of the carrying: `file_actions_carry*`, `metadata_writer` (settings) and the registry composition test. Undo: set `carrySidecars` to false, or revert the plan PRs.

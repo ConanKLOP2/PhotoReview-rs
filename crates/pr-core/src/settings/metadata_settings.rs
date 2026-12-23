@@ -3,6 +3,10 @@
 //! They live in their own file ([`AppPaths::metadata_settings_file`](crate::app_paths::AppPaths)), never in
 //! `config.json`, whose format stays the C# one. A damaged file or a newer version gives the defaults and is never
 //! overwritten; unknown fields survive a save.
+//!
+//! One exception (R4c): a file that is there but cannot be understood (unreadable, not a JSON object, newer version, or
+//! a `carrySidecars` that is not a boolean) may hold "off", so it reads as `carry_sidecars: false`. A missing file or
+//! a file without the field gives the default, on.
 
 use std::io;
 use std::path::Path;
@@ -23,7 +27,7 @@ pub const MIN_BACKUP_CAP_BYTES: u64 = 4 * 1024 * 1024;
 pub struct MetadataSettings {
     /// Rating keys, badge and menu (P-496).
     pub rating_enabled: bool,
-    /// Carry `.xmp` and `.acr` with file actions (P-497). Off until R4c turns the default on.
+    /// Carry `.xmp` and `.acr` with file actions (P-497). On by default.
     pub carry_sidecars: bool,
     /// Write XMP into JPEG files (P-502).
     pub jpeg_xmp: bool,
@@ -35,7 +39,7 @@ impl Default for MetadataSettings {
     fn default() -> Self {
         Self {
             rating_enabled: false,
-            carry_sidecars: false,
+            carry_sidecars: true,
             jpeg_xmp: false,
             label_names: LabelNames::default(),
             backup_cap_bytes: DEFAULT_BACKUP_CAP_BYTES,
@@ -60,18 +64,19 @@ impl MetadataSettingsFile {
         };
         let text = match file_system.read_all_text(path) {
             Ok(text) => text,
-            Err(error) => {
-                loaded.writable = error.kind() == io::ErrorKind::NotFound;
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                loaded.writable = true;
                 return loaded;
             }
+            Err(_) => return loaded.not_understood(),
         };
         let Ok(Value::Object(fields)) = serde_json::from_str(&text) else {
-            return loaded;
+            return loaded.not_understood();
         };
         match fields.get("version") {
             None => {}
             Some(version) if version.as_u64().is_some_and(|v| v <= VERSION) => {}
-            Some(_) => return loaded,
+            Some(_) => return loaded.not_understood(),
         }
 
         let settings = &mut loaded.settings;
@@ -81,8 +86,10 @@ impl MetadataSettingsFile {
             }
         };
         flag("ratingEnabled", &mut settings.rating_enabled);
-        flag("carrySidecars", &mut settings.carry_sidecars);
         flag("jpegXmp", &mut settings.jpeg_xmp);
+        if let Some(value) = fields.get("carrySidecars") {
+            settings.carry_sidecars = value.as_bool().unwrap_or(false);
+        }
         if let Some(names) = fields.get("labelNames") {
             let name = |key: &str, target: &mut String| {
                 if let Some(value) = names.get(key).and_then(Value::as_str)
@@ -103,6 +110,12 @@ impl MetadataSettingsFile {
         loaded.writable = true;
         loaded.fields = fields;
         loaded
+    }
+
+    /// The defaults for a file that is left alone, with sidecar carrying off: see the module doc.
+    fn not_understood(mut self) -> Self {
+        self.settings.carry_sidecars = false;
+        self
     }
 
     /// False when the file on disk must be left as it is.
