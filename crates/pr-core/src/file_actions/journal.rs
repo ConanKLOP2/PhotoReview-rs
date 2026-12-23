@@ -558,6 +558,13 @@ impl OperationJournal {
     /// the gate is held (it may call back into this journal on the same thread: the gate is reentrant).
     /// Also `ReconcileJournal::read_entries`.
     pub fn read_entries(&self, handle: &mut dyn FnMut(JournalEntry)) -> io::Result<()> {
+        self.read_entries_with_lines(&mut |_, entry| handle(entry))
+    }
+
+    /// [`Self::read_entries`], also handing over the text of each accepted line. Public for the test that pins that these
+    /// lines are slices of one copy of the file.
+    #[doc(hidden)]
+    pub fn read_entries_with_lines(&self, handle: &mut dyn FnMut(&str, JournalEntry)) -> io::Result<()> {
         let _gate = self.gate.lock();
         if !self.fs.file_exists(&self.path) {
             return Ok(());
@@ -568,7 +575,7 @@ impl OperationJournal {
         };
         for line in stream_reader_lines(&decode_journal_text(&bytes)) {
             if let Some(entry) = journal_line::try_parse(line) {
-                handle(entry);
+                handle(line, entry);
             }
         }
         Ok(())

@@ -33,6 +33,7 @@ use pr_core::file_actions::types::{
 };
 use pr_core::model::{FileOperationType, RawPairMode};
 use pr_core::sync::CancelToken;
+use pr_core::time::DateTimeUtc;
 use pr_imaging::cache::source_bytes::SourceBytesCache;
 use pr_imaging::cache_key::{ImageCacheKey, normalize_key_path};
 use pr_imaging::preload::scheduler::RunHandle;
@@ -1968,4 +1969,27 @@ fn folder_changes_before_the_prefix_reads_reads_nothing() {
         rig.sink.last(),
         Some(text("status.duplicateCheckCanceledFolderChanged").as_str())
     );
+}
+
+#[test]
+fn a_repeated_check_reads_the_prefix_of_changed_files_only() {
+    let mut rig = Rig::new(Options::default());
+    load_large(&mut rig, &[("a (1).jpg", 1), ("b (1).jpg", 2), ("c (1).jpg", 3)]);
+
+    rig.run_batch(true);
+    rig.run_batch(true);
+
+    assert_eq!(rig.fs.count(FsOp::OpenRead), 3, "the second check reads nothing");
+
+    // `c (1)` now has the content of `b (1)`, at the same size and a new write time.
+    let mut data = vec![0u8; usize::try_from(PREFIX_BYTES).expect("size") + 1];
+    data[0] = 2;
+    let later = DateTimeUtc::from_ticks(638_943_000_000_000_000).expect("fixed stamp");
+    rig.fs.add_file_at(p("c (1).jpg"), &data, later);
+
+    rig.run_batch(true);
+
+    assert_eq!(rig.fs.count(FsOp::OpenRead), 4);
+    assert_eq!(*rig.hasher.calls.lock().unwrap(), vec!["b (1).jpg", "c (1).jpg"]);
+    assert_eq!(rig.recycled_paths(), vec![p("c (1).jpg")]);
 }

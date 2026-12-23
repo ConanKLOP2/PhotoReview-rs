@@ -43,7 +43,8 @@ pub enum HashFailure {
 /// 2. Rust only: in a kept group of files larger than [`PREFIX_BYTES`], for each file in order `cancel.check()?`, then
 ///    `prefix(path, cancel)` (the first [`PREFIX_BYTES`] of the file; failures as for `hash`). Files whose prefixes differ
 ///    cannot be identical, so only files that share their prefix with another file, where at least one of those matches
-///    the naming rule, go on. The prefix only rules files out: nothing is reported without step 3.
+///    the naming rule, go on. The prefix only rules files out: nothing is reported without step 3. `prefix` may return any
+///    bytes that are equal exactly when the prefixes are (the app returns a cached digest for an unchanged file).
 /// 3. For every remaining file (size groups in order, files in order): `cancel.check()?`, then
 ///    `hash(path, cancel)`: `Ok(h)` => file joins the content group keyed `"{size}|{h}"` (size in invariant decimal; the key
 ///    is compared OrdinalIgnoreCase, so hash text `ABC` and `abc` are the same content); `Err(HashFailure::Canceled)` =>

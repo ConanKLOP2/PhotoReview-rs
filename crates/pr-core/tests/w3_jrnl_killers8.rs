@@ -290,3 +290,18 @@ fn journal_text_with_a_bom_or_invalid_utf8_is_decoded() {
         assert_eq!(text, want, "{bytes:?}");
     }
 }
+
+// The read path itself: the accepted lines of a UTF-8 journal lie in one buffer, each one terminator after the last.
+// One `String` per line (`decode_stream_reader_lines`) would not.
+#[test]
+fn read_entries_parses_lines_that_are_slices_of_one_buffer() {
+    let bytes: Vec<u8> = (0..20).flat_map(|i| move_line(&format!("m{i}"))).collect();
+    let mut lines: Vec<(usize, usize)> = Vec::new();
+    fake_with_file(&bytes)
+        .read_entries_with_lines(&mut |line, _| lines.push((line.as_ptr() as usize, line.len())))
+        .expect("read");
+    assert_eq!(lines.len(), 20);
+    for pair in lines.windows(2) {
+        assert_eq!(pair[1].0, pair[0].0 + pair[0].1 + "\r\n".len());
+    }
+}
