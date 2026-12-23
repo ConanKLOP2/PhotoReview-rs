@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter};
+use pr_app::coordinators::traits::IFolderLoadSink;
 use pr_app::input::primitives::RectD;
 use pr_app::viewmodels::compare_view::{CompareGesture, CompareRequest};
 use pr_app::viewmodels::survey::MarkOutcome;
