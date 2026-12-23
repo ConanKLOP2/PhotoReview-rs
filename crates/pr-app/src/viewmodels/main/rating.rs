@@ -388,6 +388,7 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let written = event.written_label();
+        let saved = event.written_value();
         let undone = event
             .undone()
             .map(|(photo, change)| (get_file_name(photo).to_owned(), field(change)));
@@ -396,6 +397,12 @@ impl MainViewModel {
             .undone()
             .is_some_and(|(_, change)| matches!(change, XmpChange::Label(Some(_))));
         let not_saved = metadata.complete(event);
+        // Rust-only (L5): a written value counts until a reload reads the file again.
+        if let Some((photo, change)) = saved
+            && !metadata.has_newer_write(&photo, &change)
+        {
+            self.library.settle_change(&photo, &change);
+        }
         // Rust-only (L5): the index reads the written text from the file instead of guessing it.
         if let Some((photo, change)) = written
             && !metadata.has_newer_write(&photo, &change)

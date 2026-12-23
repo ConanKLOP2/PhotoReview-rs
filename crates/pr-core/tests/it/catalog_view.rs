@@ -411,3 +411,68 @@ fn a_hidden_capture_is_listed_under_both_its_paths() {
     c.clear_view();
     assert_eq!(c.index_of(&p("z.cr2")), 0);
 }
+
+#[test]
+fn a_photo_removed_before_a_sorted_view_is_restored_unplaced_and_placed_by_the_order() {
+    let mut c = catalog(&["a.jpg", "b.jpg", "c.jpg", "d.jpg"]);
+    c.remove(&p("b.jpg"));
+    c.apply_view(&ps(&["d.jpg", "c.jpg", "a.jpg"]));
+    c.set_current(1);
+    assert!(!c.has_unplaced());
+
+    assert!(c.restore(&p("b.jpg"), 1));
+    assert!(c.has_unplaced());
+    let paths = c.take_unplaced();
+    assert_eq!(paths, ps(&["b.jpg"]));
+    assert!(c.place_in_view(&paths, &ps(&["d.jpg", "c.jpg", "b.jpg", "a.jpg"])));
+    assert_eq!(shown(&c), ps(&["d.jpg", "c.jpg", "b.jpg", "a.jpg"]));
+    assert_eq!(current(&c), p("c.jpg"));
+
+    // The view order knows it now.
+    c.remove(&p("b.jpg"));
+    assert!(c.restore(&p("b.jpg"), 0));
+    assert_eq!(shown(&c), ps(&["d.jpg", "c.jpg", "b.jpg", "a.jpg"]));
+    assert!(!c.has_unplaced());
+}
+
+#[test]
+fn place_in_view_places_two_neighbours_in_order() {
+    let mut c = catalog(&["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"]);
+    c.remove(&p("b.jpg"));
+    c.remove(&p("c.jpg"));
+    c.apply_view(&ps(&["e.jpg", "d.jpg", "a.jpg"]));
+    assert!(c.restore(&p("b.jpg"), 1));
+    assert!(c.restore(&p("c.jpg"), 2));
+
+    let paths = c.take_unplaced();
+    c.place_in_view(&paths, &ps(&["e.jpg", "d.jpg", "c.jpg", "b.jpg", "a.jpg"]));
+
+    assert_eq!(shown(&c), ps(&["e.jpg", "d.jpg", "c.jpg", "b.jpg", "a.jpg"]));
+}
+
+#[test]
+fn dropping_an_emptied_view_names_the_removed_photo() {
+    let mut c = catalog_in(RawPairMode::PreferJpeg, &["a.jpg", "a.cr3", "b.jpg"]);
+    c.apply_view(&ps(&["a.jpg"]));
+    c.remove(&p("a.jpg"));
+    assert!(c.take_view_dropped());
+    assert_eq!(c.dropped_paths(), ps(&["a.jpg", "a.cr3"]));
+}
+
+#[test]
+fn a_new_view_and_clear_view_forget_unplaced_photos() {
+    let mut c = catalog(&["a.jpg", "b.jpg", "c.jpg"]);
+    c.remove(&p("b.jpg"));
+    c.apply_view(&ps(&["c.jpg", "a.jpg"]));
+    c.restore(&p("b.jpg"), 1);
+    assert!(c.has_unplaced());
+    c.apply_view(&ps(&["c.jpg", "a.jpg"]));
+    assert!(!c.has_unplaced());
+
+    c.remove(&p("b.jpg"));
+    c.apply_view(&ps(&["c.jpg", "a.jpg"]));
+    c.restore(&p("b.jpg"), 1);
+    assert!(c.has_unplaced());
+    assert!(c.clear_view());
+    assert!(!c.has_unplaced());
+}
