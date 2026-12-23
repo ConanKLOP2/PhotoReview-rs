@@ -18,7 +18,8 @@ use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest, PlatformImage, SourceBytes};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::develop::render::render_edit;
-use pr_imaging::pixels::PixelBuffer;
+use pr_imaging::develop::{CropRecipe, ToneRecipe};
+use pr_imaging::pixels::{PixelBuffer, PixelBufferError};
 use pr_imaging::service::{PreviewImage, PreviewImageService};
 use pr_platform_win::wic::export::{ExportError, encode_export_jpeg, publish_export};
 use pr_platform_win::wic::scaler::resize;
@@ -31,6 +32,13 @@ pub type FullRawDecode = Box<dyn Fn(&str, &CancelToken) -> Option<Result<Preview
 
 /// Pixels, quality and the bytes of the source (for its EXIF) to a complete JPEG.
 pub type ExportEncoder = Box<dyn Fn(&PixelBuffer, i32, &[u8]) -> Result<Vec<u8>, ExportError> + Send + Sync>;
+
+/// Tone and crop of the full-size picture; `None` when nothing changes.
+pub type ExportRenderer = Box<
+    dyn Fn(&PixelBuffer, &ToneRecipe, Option<&CropRecipe>) -> Result<Option<PixelBuffer>, PixelBufferError>
+        + Send
+        + Sync,
+>;
 
 /// The full RAW decode of the preview service: one at a time, and only when the setting and LibRaw allow it.
 pub fn full_raw_decode(previews: Arc<PreviewImageService>) -> FullRawDecode {
@@ -61,6 +69,7 @@ pub struct WicJpegExporter {
     decoder: Arc<dyn ImageDecoder>,
     full_raw: FullRawDecode,
     cached: CachedBytes,
+    renderer: ExportRenderer,
     encoder: ExportEncoder,
 }
 
@@ -109,8 +118,15 @@ impl WicJpegExporter {
             decoder,
             full_raw,
             cached,
+            renderer: Box::new(render_edit),
             encoder: Box::new(encode_export_jpeg),
         }
+    }
+
+    /// Replaces the tone and crop renderer (tests).
+    #[must_use]
+    pub fn with_renderer(self, renderer: ExportRenderer) -> Self {
+        Self { renderer, ..self }
     }
 
     /// Replaces the WIC encoder (tests).
@@ -214,8 +230,10 @@ impl JpegExporter for WicJpegExporter {
 
         stage(ExportStage::Processing);
         check(cancel)?;
-        let edited = render_edit(&decoded, &request.edit.tone, request.edit.crop.as_ref())
-            .map_err(|error| ExportFailure::Process(error.to_string()))?;
+        let edited = (self.renderer)(&decoded, &request.edit.tone, request.edit.crop.as_ref());
+        // A cancel wins: nothing is resized for an export that is over.
+        check(cancel)?;
+        let edited = edited.map_err(|error| ExportFailure::Process(error.to_string()))?;
         let current = match edited {
             Some(edited) => {
                 drop(decoded);

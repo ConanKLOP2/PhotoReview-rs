@@ -15,7 +15,7 @@ use pr_imaging::decode_types::{
     DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo, PlatformImage,
 };
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
-use pr_imaging::develop::ToneRecipe;
+use pr_imaging::develop::{CropRecipe, ToneRecipe};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_shell::composition::exporter::{FullRawDecode, WicJpegExporter};
 use pr_test_support::{FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan};
@@ -190,6 +190,31 @@ fn cancel_during_decode_writes_nothing() {
     let (exporter, encoded) = exporter(disk.clone(), decoder);
 
     let result = exporter.export(&request(SOURCE), &cancel, &|_| {});
+
+    assert_eq!(result, Err(ExportFailure::Canceled));
+    assert!(lock(&encoded).is_empty());
+    assert_eq!(disk.all_files(), vec![PathBuf::from(SOURCE)]);
+}
+
+#[test]
+fn a_cancel_during_processing_resizes_nothing() {
+    let disk = disk();
+    let cancel = CancelToken::new();
+    let during = cancel.clone();
+    let (exporter, encoded) = exporter(disk.clone(), Arc::default());
+    // A disposed picture: resizing it fails, so only a cancel seen before the resize gives `Canceled`.
+    let exporter = exporter.with_renderer(Box::new(
+        move |_: &PixelBuffer, _: &ToneRecipe, _: Option<&CropRecipe>| {
+            during.cancel();
+            let mut pixels = PixelBuffer::allocate(16, 8, PixelLayout::Bgr32).expect("allocate");
+            pixels.dispose();
+            Ok(Some(pixels))
+        },
+    ));
+    let mut small = request(SOURCE);
+    small.options.longest_side = Some(8);
+
+    let result = exporter.export(&small, &cancel, &|_| {});
 
     assert_eq!(result, Err(ExportFailure::Canceled));
     assert!(lock(&encoded).is_empty());

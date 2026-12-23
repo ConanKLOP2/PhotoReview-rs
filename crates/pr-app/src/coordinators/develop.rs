@@ -572,9 +572,33 @@ impl DevelopLoader {
     /// else a render of the preview is started (or, when one is running, follows it).
     pub(crate) fn adjust(&mut self, path: &str, tone: ToneRecipe, clock: &GenerationClock) -> Option<Developed> {
         self.backend.as_ref()?;
+        let set = Override {
+            tone: tone.clamped(),
+            saved: false,
+        };
+        self.apply_override(ignore_case_key(path), set, clock)
+    }
+
+    /// Edit mode read the stored tone of the photo at `path`: the screen shows it. The image to show at once, if there
+    /// is one.
+    pub(crate) fn show_stored(&mut self, path: &str, tone: ToneRecipe, clock: &GenerationClock) -> Option<Developed> {
+        self.backend.as_ref()?;
         let tone = tone.clamped();
         let key = ignore_case_key(path);
-        self.overrides.insert(key.clone(), Override { tone, saved: false });
+        // A tone of this window that is not stored yet wins.
+        if self.overrides.get(&key).is_some_and(|set| !set.saved) {
+            return None;
+        }
+        // Nothing edited is shown or known: an unedited photo does not turn the lookups on.
+        if tone.is_neutral() && self.tone_of_key(&key).is_none() {
+            return None;
+        }
+        self.apply_override(key, Override { tone, saved: true }, clock)
+    }
+
+    fn apply_override(&mut self, key: String, set: Override, clock: &GenerationClock) -> Option<Developed> {
+        let tone = set.tone;
+        self.overrides.insert(key.clone(), set);
         self.unchanged.remove(&key);
         self.no_edits = false;
         self.edited_here = true;
@@ -585,13 +609,19 @@ impl DevelopLoader {
             .as_mut()
             .filter(|current| current.key == key && clock.is_navigation_current(current.token))?;
         current.held = false;
-        let (base, width, height) = (current.base.clone(), current.width, current.height);
+        let (base, full) = (current.base.clone(), current.full);
+        let (width, height) = (current.width, current.height);
         let image = if tone.is_neutral() {
             Some(base)
         } else if let Some(entry) = self.entry(&key, &base) {
             Some(entry.image.clone().unwrap_or(base))
         } else {
-            self.spawn_live();
+            // A tone that is not being adjusted needs no preview first: the image on screen is edited.
+            if set.saved && full {
+                self.settle_full(clock);
+            } else {
+                self.spawn_live();
+            }
             None
         };
         image.map(|image| Developed { image, width, height })
@@ -631,14 +661,39 @@ impl DevelopLoader {
             if let Some(set) = self.overrides.get_mut(&key) {
                 set.saved = true;
             }
-            // Other photos of the same picture get the new recipe.
             if let Some((source, _)) = &self.backend {
                 source.reset();
             }
+            self.ask_again(&key);
         } else if self.overrides.remove(&key).is_some() {
             self.cancel_jobs_where(|job| job.key == key);
             self.edits.retain(|entry| entry.key != key);
         }
+    }
+
+    /// A recipe was stored: other photos of the same picture have it too. What was looked up for photos without a tone
+    /// of this window is forgotten, and the one on screen is looked up again.
+    fn ask_again(&mut self, saved: &str) {
+        let mut keep: HashSet<String> = self.overrides.keys().cloned().collect();
+        keep.insert(saved.to_owned());
+        let shown_edit = self.current.as_ref().is_some_and(|current| {
+            self.entry(&current.key, &current.base)
+                .is_some_and(|entry| entry.image.is_some())
+        });
+        self.cancel_jobs_where(|job| !keep.contains(&job.key));
+        self.edits.retain(|entry| keep.contains(&entry.key));
+        self.unchanged.clear();
+        if !self.is_active() {
+            return;
+        }
+        let Some(current) = self.current.as_mut().filter(|current| !keep.contains(&current.key)) else {
+            return;
+        };
+        // The edited image on screen is replaced by whatever the lookup ends with.
+        current.held |= shown_edit;
+        let (path, key) = (current.path.clone(), current.key.clone());
+        let (base, full) = (current.base.clone(), current.full);
+        self.spawn(&path, key, Some(base), full, None);
     }
 
     /// The tone of this photo was set back to nothing in this window.
@@ -776,6 +831,16 @@ impl DevelopLoader {
         let key = ignore_case_key(next);
         self.current = None;
         self.cancel_jobs_where(|job| job.key != key);
+        self.edits.retain(|entry| !entry.full);
+    }
+
+    /// No single photo is on screen any more (survey, cleared view): its jobs and full-resolution edit go.
+    pub(crate) fn leave_photo(&mut self) {
+        if self.backend.is_none() {
+            return;
+        }
+        self.current = None;
+        self.cancel_jobs_where(|_| true);
         self.edits.retain(|entry| !entry.full);
     }
 

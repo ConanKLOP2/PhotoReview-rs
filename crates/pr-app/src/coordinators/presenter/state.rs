@@ -731,6 +731,19 @@ impl ImagePresenter {
         self.take_changes()
     }
 
+    /// Rust-only (E4): edit mode read the stored tone of `path`; shows it when the screen does not.
+    pub fn edit_opened(&mut self, path: &str, tone: ToneRecipe) -> PresenterChanges {
+        if !self.multi_view_visible()
+            && let Some(developed) = self.develop.show_stored(path, tone, &self.clock)
+            && !self
+                .current_image()
+                .is_some_and(|shown| same_platform_image(shown, &developed.image))
+        {
+            self.apply_developed(developed);
+        }
+        self.take_changes()
+    }
+
     /// Rust-only (E4): the tone stopped changing; a full-resolution image on screen is edited too.
     pub fn edit_settled(&mut self) {
         self.develop.settle_full(&self.clock);
@@ -761,6 +774,7 @@ impl ImagePresenter {
         self.apply_zoom_effects(effects);
         self.multi_detail.reset();
         self.end_survey();
+        self.develop.leave_photo(); // Rust-only (E3): no photo is on screen
         self.update_current_image(None, 0, 0, None);
         if !self.compare.clear(&env.format).is_empty() {
             self.changes |= PresenterChanges::COMPARE;
