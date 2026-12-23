@@ -202,3 +202,55 @@ fn an_edits_file_held_by_another_process_is_read_on_the_next_lookup() {
 
     assert_eq!(source.lookup(&path), brighter_tone());
 }
+
+// ---- edit mode (E4) ----
+
+#[test]
+fn open_of_an_unedited_photo_gives_the_neutral_recipe_and_creates_no_file() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+
+    let handle = source(&root, no_cache()).open(&path).expect("open");
+
+    assert_eq!(handle.recipe, EditRecipe::default());
+    assert_eq!(
+        handle.fingerprint,
+        identify(&mut Cursor::new(BYTES)).expect("identity").fingerprint
+    );
+    assert!(!root.join("edits.json").exists());
+}
+
+#[test]
+fn a_saved_handle_opens_again_with_its_crop_and_a_neutral_one_removes_the_entry() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    let source = source(&root, no_cache());
+    let mut handle = source.open(&path).expect("open");
+    handle.recipe = EditRecipe {
+        crop: Some(Crop {
+            left: 0,
+            top: 0,
+            width: 50_000,
+            height: 50_000,
+        }),
+        ..brighter()
+    };
+
+    source.save(&path, &handle).expect("save");
+    assert_eq!(source.open(&path).expect("open again"), handle);
+
+    handle.recipe = EditRecipe::default();
+    source.save(&path, &handle).expect("save neutral");
+    assert!(store(&root).load().expect("load").entry(&path).is_none());
+}
+
+#[test]
+fn a_damaged_file_refuses_edit_mode_and_stays_as_it_is() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    std::fs::write(root.join("edits.json"), b"not json").expect("write");
+
+    assert!(source(&root, no_cache()).open(&path).is_err());
+
+    assert_eq!(std::fs::read(root.join("edits.json")).expect("read"), b"not json");
+}

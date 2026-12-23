@@ -472,9 +472,14 @@ impl MainViewModel {
     /// waiter ran inline. The window close waits with it (R7-7).
     ///
     /// Rust-only (R5a): while rating writes are outstanding the waiter is kept until they are done, then handed to the gate.
+    /// Rust-only (E4): the same for a quick edit not stored yet.
     pub fn when_file_action_idle(&self, waiter: UiAction) -> bool {
         if let Some(metadata) = self.metadata.as_ref().filter(|_| self.metadata_outstanding()) {
             metadata.add_idle_waiter(waiter);
+            return false;
+        }
+        if self.edit_outstanding() {
+            self.add_edit_waiter(waiter);
             return false;
         }
         self.file_action_gate.when_released(waiter)
@@ -546,6 +551,8 @@ impl MainViewModel {
     /// Rust-only: the window close was deferred because a file action holds the gate; the status line says an operation
     /// is still running, so the window does not look hung. The returned change set goes through the window's `apply_changes`.
     pub fn show_close_deferred_status(&mut self) -> ChangeSet {
+        // Rust-only (E4): the close must not wait for the save delay.
+        self.flush_edit();
         let text = self.with_ctx(crate::viewmodels::format::status::file_action_still_running);
         self.set_status_text(&text)
     }
@@ -1045,7 +1052,7 @@ impl MainViewModel {
             self.cancel_duplicate_check();
             true
         } else {
-            self.metadata_outstanding()
+            self.metadata_outstanding() || self.edit_outstanding()
         };
         self.close_deferred.set(self.close_deferred.get() || defer);
         defer

@@ -246,6 +246,17 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - Replacing a name needs a question, asked by the caller: the first save returns the stored preset and writes nothing; the second names that preset and is refused again if it changed meanwhile. No lock is held while the question is open. Saving identical name and values writes nothing.
 - Not in this step: deleting or renaming a preset, and any UI. Undo: revert the PR; `presets.json` is then ignored.
 
+### Edit mode (plan PR E4)
+
+- Edit mode belongs to the view model and follows the photo on screen: Left and Right stay in it and read the next recipe. `E`, Esc, Compare, survey, a folder load, an empty list and closing the window leave it. It does not open in Compare or survey.
+- The only feedback is the status line ("Edit: Exposure +0.50"); the panel is E5. It keeps the info overlay from hiding while editing. A key that would rate does nothing in edit mode, it does not fall back to a zoom; `[`, `]`, `E` and Backspace give way to a user binding.
+- The recipe and fingerprint of a photo are read when the mode reaches it, fresh from `edits.json`; a damaged, newer, locked or unreadable file refuses the mode, so nothing is overwritten. Until it is read the value keys do nothing. Only the four tone values change; a stored crop is kept.
+- Steps (Shift): exposure 0.10 EV (0.50), the others 5 (20). Up and Down stop at the first and last parameter.
+- A recipe is saved 500 ms after the last change, and at once when the photo, the folder or the mode is left. Saves run one at a time, latest value per photo; a save never reads the photo, so file actions need no hook (a renamed photo is found by its fingerprint). A window close waits for them, and a failure during that wait is shown in a dialog. A failed save gives the stored edit back on screen.
+- While adjusting, the cached preview is rendered, one render at a time, the latest tone winning; a full-resolution image on screen is rendered again after the save delay. The tone set in a window wins there over what was read, until the next folder load after it was saved.
+- Not guarded: an edit of the same photo saved by another window between reading and saving is overwritten; a close that skips the window's closing (end of the Windows session, a killed process) can lose the last 500 ms.
+- Undo: revert plan PR E4; recipes written meanwhile stay valid E1 entries.
+
 ### Scope
 
 - Quick edit works on an 8-bit sRGB image (exposure ±2 EV, white balance, contrast, crop), is stored by the app only and never writes `crs:` data; LrC does not see it (P-506).

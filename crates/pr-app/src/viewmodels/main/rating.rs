@@ -436,7 +436,7 @@ impl MainViewModel {
     /// The status line goes with the window, so what failed during a deferred close is also shown in a dialog, once
     /// nothing is left to write.
     pub(super) fn show_close_failures(&mut self) {
-        if self.close_failures.is_empty() || self.metadata_outstanding() {
+        if self.close_failures.is_empty() || self.metadata_outstanding() || self.edit_outstanding() {
             return;
         }
         let message = std::mem::take(&mut self.close_failures).join("\n");
@@ -446,13 +446,16 @@ impl MainViewModel {
 
     /// Hands the waiters of a window close to the gate once nothing is left to write.
     pub(super) fn release_idle_waiters(&mut self) {
-        if self.metadata_outstanding() {
+        if self.metadata_outstanding() || self.edit_outstanding() {
             return;
         }
         if let Some(metadata) = self.metadata.as_mut() {
             for waiter in metadata.take_idle_waiters() {
                 self.file_action_gate.when_released(waiter);
             }
+        }
+        for waiter in self.take_edit_waiters() {
+            self.file_action_gate.when_released(waiter);
         }
     }
 

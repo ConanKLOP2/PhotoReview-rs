@@ -26,6 +26,7 @@ impl MainViewModel {
         }
         self.library.retarget(renames);
         self.survey_marks.retarget(renames); // Rust-only (C6)
+        self.retarget_edit(renames); // Rust-only (E4)
         if !renames.is_empty() {
             if let Some(session) = self.current_session.as_mut() {
                 let mut changed = false;

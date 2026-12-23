@@ -21,6 +21,7 @@ use pr_core::sync::CancelToken;
 use pr_imaging::cache::thumbnails::{ThumbnailCache, ThumbnailResult};
 use pr_imaging::cache_key::ImageCacheKey;
 use pr_imaging::decode_types::{DecodedImage, PlatformImage};
+use pr_imaging::develop::ToneRecipe;
 use pr_imaging::service::{PreviewError, PreviewImage, PreviewImageService, PreviewResult};
 
 use crate::coordinators::traits::{IPreloadController, IPresentationSink};
@@ -720,6 +721,26 @@ impl ImagePresenter {
         self.develop.set_backend(source, renderer);
     }
 
+    /// Rust-only (E4): edit mode set the tone of the photo at `path`; shows what is at hand and renders the rest.
+    pub fn edit_preview(&mut self, path: &str, tone: ToneRecipe) -> PresenterChanges {
+        if !self.multi_view_visible()
+            && let Some(developed) = self.develop.adjust(path, tone, &self.clock)
+        {
+            self.apply_developed(developed);
+        }
+        self.take_changes()
+    }
+
+    /// Rust-only (E4): the tone stopped changing; a full-resolution image on screen is edited too.
+    pub fn edit_settled(&mut self) {
+        self.develop.settle_full(&self.clock);
+    }
+
+    /// Rust-only (E4): the save of the tone of `path` ended (`stored` = it succeeded).
+    pub fn edit_saved(&mut self, path: &str, stored: bool) {
+        self.develop.saved(path, stored);
+    }
+
     /// Rust-only (E3): an edit is being looked up or rendered. Not part of [`Self::is_idle`]: file actions never wait
     /// for it.
     pub fn is_developing(&self) -> bool {
@@ -969,7 +990,7 @@ impl ImagePresenter {
     ) {
         let photo = path.or(self.presented_file_path.as_deref());
         let shown = match (&image, photo) {
-            (Some(base), Some(photo)) if self.develop.is_active() && !self.multi_view_visible() => {
+            (Some(base), Some(photo)) if self.develop.is_connected() && !self.multi_view_visible() => {
                 let full = self
                     .zoom_detail
                     .held_original()

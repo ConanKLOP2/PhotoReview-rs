@@ -50,13 +50,22 @@ pub enum ReviewCommandType {
     SetFlag = 33,
     /// Rust-only (R5a): `action_index` is 0 red, 1 yellow, 2 green, 3 blue.
     SetLabel = 34,
+    /// Rust-only (E4): opens or closes edit mode.
+    ToggleEdit = 35,
+    /// Rust-only (E4): `action_index` is -1 (the parameter above) or 1 (below).
+    EditSelect = 36,
+    /// Rust-only (E4): `action_index` is -1 (less) or 1 (more); `force_picker` = Shift, the large step.
+    EditAdjust = 37,
+    /// Rust-only (E4): resets the parameter; `force_picker` = Shift, all of them.
+    EditReset = 38,
 }
 
 impl ReviewCommandType {
     /// C# `IgnoresAutoRepeat(this ReviewCommandType)` (`ReviewCommandTypeExtensions`). True for these 16 C# kinds:
     /// Recycle, RunAction, Undo, MoveToFolder, CopyToFolder, ToggleInfoOverlay, Fullscreen, ToggleCompare, ClickZoom,
     /// ToggleKeepZoom, OpenFolder, CustomZoom, ToggleCaptureMember, Refresh, OpenInDefaultEditor, RenameFile; and for the
-    /// Rust-only SetRating, SetFlag, SetLabel. Every other kind is false.
+    /// Rust-only SetRating, SetFlag, SetLabel, ToggleEdit, EditSelect, EditReset. Every other kind is false, EditAdjust
+    /// included (`[` and `]` repeat).
     pub fn ignores_auto_repeat(self) -> bool {
         matches!(
             self,
@@ -79,6 +88,9 @@ impl ReviewCommandType {
                 | Self::SetRating
                 | Self::SetFlag
                 | Self::SetLabel
+                | Self::ToggleEdit
+                | Self::EditSelect
+                | Self::EditReset
         )
     }
 }
@@ -180,6 +192,31 @@ impl ReviewCommand {
         Some((change, self.force_picker))
     }
 
+    /// Rust-only (E4): chooses the parameter above (-1) or below (1).
+    pub fn edit_select(delta: i32) -> Self {
+        Self {
+            action_index: delta,
+            ..Self::new(ReviewCommandType::EditSelect)
+        }
+    }
+
+    /// Rust-only (E4): one step down (-1) or up (1) of the chosen parameter; `large` = the Shift step.
+    pub fn edit_adjust(delta: i32, large: bool) -> Self {
+        Self {
+            action_index: delta,
+            force_picker: large,
+            ..Self::new(ReviewCommandType::EditAdjust)
+        }
+    }
+
+    /// Rust-only (E4): resets the chosen parameter, or all of them.
+    pub fn edit_reset(all: bool) -> Self {
+        Self {
+            force_picker: all,
+            ..Self::new(ReviewCommandType::EditReset)
+        }
+    }
+
     // The C# static properties (`ReviewCommand.Fullscreen`, ...): each is `new(kind)`. Associated constants, not functions.
     pub const FULLSCREEN: Self = Self::new(ReviewCommandType::Fullscreen);
     pub const EXIT_FULLSCREEN: Self = Self::new(ReviewCommandType::ExitFullscreen);
@@ -212,4 +249,6 @@ impl ReviewCommand {
     pub const OPEN_IN_DEFAULT_EDITOR: Self = Self::new(ReviewCommandType::OpenInDefaultEditor);
     /// FEAT-RENAME command shared by F2 and the Win32 menu.
     pub const RENAME_FILE: Self = Self::new(ReviewCommandType::RenameFile);
+    /// Rust-only (E4).
+    pub const TOGGLE_EDIT: Self = Self::new(ReviewCommandType::ToggleEdit);
 }

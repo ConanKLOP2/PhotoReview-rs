@@ -544,7 +544,9 @@ impl MainViewModel {
         // Rust-only (C6): the marks and the survey belong to the folder being left. Closing first keeps a photo on
         // screen when the new scan fails.
         self.survey_marks.clear();
-        let mut unfiltered = self.close_survey();
+        // Rust-only (E4): the edit of the photo being left is saved.
+        let mut unfiltered = self.leave_edit_mode();
+        unfiltered.merge(self.close_survey());
         // Rust-only (L5): a folder open or reload drops the filter and the values read. The photos are all shown again
         // at once: the old list stays when the scan fails.
         unfiltered.merge(self.clear_library_view());

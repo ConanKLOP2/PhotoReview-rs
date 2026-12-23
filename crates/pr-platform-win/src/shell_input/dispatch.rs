@@ -99,6 +99,10 @@ pub trait ShellInputHost {
     fn rating_enabled(&self) -> bool {
         false
     }
+    /// Rust-only (E4): edit mode is open. Default: no.
+    fn is_edit_mode(&self) -> bool {
+        false
+    }
     /// C# `NextAsync()`: show the next image (the view model call, applied by the host).
     fn next(&self);
     /// C# `PreviousAsync()`.
@@ -1097,8 +1101,11 @@ impl InputCore {
         let host = &self.deps.host;
         let modifiers = (self.deps.environment.modifiers)();
 
+        // Rust-only (E4): in edit mode the arrows belong to the router, also when zoomed in.
+        let editing = host.is_edit_mode();
         // An arrow the controller consumes decides about the glide itself; every other key stops it unconditionally.
         let arrow_consumed = modifiers == KeyModifiers::NONE
+            && !editing
             && !host.is_compare_visible()
             && self.run_pointer(|pointer, ctx| pointer.try_pan_by_arrow(ctx, key, is_repeat));
         if !arrow_consumed {
@@ -1135,6 +1142,7 @@ impl InputCore {
             is_compare_visible: host.is_compare_visible(),
             has_capture_pair: host.current_has_capture_pair(),
             rating_enabled: host.rating_enabled(),
+            is_edit_mode: editing,
         };
         let command = self.state.borrow().router.try_resolve(
             if is_system_key { KeyId::SYSTEM } else { key },

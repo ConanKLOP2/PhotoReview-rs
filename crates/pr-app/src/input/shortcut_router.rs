@@ -11,7 +11,7 @@ use crate::input::review_command::ReviewCommand;
 use crate::services::shortcut_key_name::try_parse;
 
 /// The per-event flags of C# `TryResolve`: `isFullscreen`, `hasImage`, `hasComparePair`, `isCompareVisible`,
-/// `hasCapturePair`, plus the Rust-only `rating_enabled`. Built with [`RouteState::new`], which applies the C# defaults of the
+/// `hasCapturePair`, plus the Rust-only `rating_enabled` and `is_edit_mode`. Built with [`RouteState::new`], which applies the C# defaults of the
 /// optional flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RouteState {
@@ -22,6 +22,8 @@ pub struct RouteState {
     pub has_capture_pair: bool,
     /// Rust-only (R5a): the rating, flag and label keys are on. Off: the router behaves as C#.
     pub rating_enabled: bool,
+    /// Rust-only (E4): edit mode is open: its keys act, the rating keys do not, Esc closes it.
+    pub is_edit_mode: bool,
 }
 
 impl RouteState {
@@ -35,6 +37,7 @@ impl RouteState {
             is_compare_visible: false,
             has_capture_pair: false,
             rating_enabled: false,
+            is_edit_mode: false,
         }
     }
 }
@@ -186,6 +189,10 @@ impl ShortcutRouter {
         if b.fullscreen == Some(pressed) {
             return Some(ReviewCommand::FULLSCREEN);
         }
+        // Rust-only (E4).
+        if state.is_edit_mode && key == KeyId::ESCAPE {
+            return Some(ReviewCommand::TOGGLE_EDIT);
+        }
         if key == KeyId::ESCAPE {
             return Some(if state.is_fullscreen {
                 ReviewCommand::EXIT_FULLSCREEN
@@ -220,11 +227,18 @@ impl ShortcutRouter {
         if !state.has_image {
             return None;
         }
+        // Rust-only (E4): not in Compare or the survey.
+        if !state.is_compare_visible
+            && let Some(command) = self.edit_command(key, modifiers, state.is_edit_mode)
+        {
+            return Some(command);
+        }
         // Rust-only (R5a).
         if state.rating_enabled
             && let Some(command) = self.rating_command(key, modifiers)
         {
-            return Some(command);
+            // Rust-only (E4): a key that would rate does nothing in edit mode (it does not fall back to a zoom).
+            return (!state.is_edit_mode).then_some(command);
         }
         if !chord && is(b.compare) {
             let nothing_to_toggle = !state.is_compare_visible && !state.has_compare_pair;
@@ -290,6 +304,30 @@ impl ShortcutRouter {
             }
         }
         None
+    }
+
+    /// Rust-only (E4): `E` opens and closes edit mode; in it Up/Down choose a parameter, `[`/`]` change it (Shift: large
+    /// step) and Backspace resets it (Shift: all). A key the user bound to a command or an action keeps that meaning.
+    fn edit_command(&self, key: KeyId, modifiers: KeyModifiers, editing: bool) -> Option<ReviewCommand> {
+        let bare = modifiers == KeyModifiers::NONE;
+        let shift = modifiers == KeyModifiers::SHIFT;
+        if !(bare || shift) || self.bindings.claims(key) || self.actions.iter().any(|action| action.key == key) {
+            return None;
+        }
+        if bare && key == KeyId::E {
+            return Some(ReviewCommand::TOGGLE_EDIT);
+        }
+        if !editing {
+            return None;
+        }
+        match key {
+            KeyId::UP if bare => Some(ReviewCommand::edit_select(-1)),
+            KeyId::DOWN if bare => Some(ReviewCommand::edit_select(1)),
+            KeyId::OEM_OPEN_BRACKETS => Some(ReviewCommand::edit_adjust(-1, shift)),
+            KeyId::OEM_CLOSE_BRACKETS => Some(ReviewCommand::edit_adjust(1, shift)),
+            KeyId::BACK => Some(ReviewCommand::edit_reset(shift)),
+            _ => None,
+        }
     }
 
     /// Rust-only (R5a): `0`-`5` stars, `6`-`9` colour labels, `P` / `X` / `U` flag; with Shift the next photo follows.

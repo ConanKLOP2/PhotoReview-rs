@@ -3,6 +3,8 @@
 //! current UI language code, English for every other language (like `theme::texts`). A sidecar is called the same as in
 //! `pr_core::file_actions::companion_texts` ("sidecar" / "tệp đi kèm").
 
+use crate::viewmodels::edit::EditParam;
+
 /// Which value a key changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValueText {
@@ -144,6 +146,35 @@ pub enum FeatureText<'a> {
         shown: usize,
         total: usize,
     },
+    /// The status line of edit mode: the chosen parameter and its value (exposure in hundredths of an EV).
+    EditValue {
+        param: EditParam,
+        value: i32,
+    },
+    /// Edit mode could not open the photo.
+    EditUnavailable {
+        file: &'a str,
+        detail: &'a str,
+    },
+    /// The edit of `file` could not be stored.
+    EditNotSaved {
+        file: &'a str,
+        detail: &'a str,
+    },
+}
+
+/// `+0.50` for exposure (stored in hundredths of an EV), `+5` for the other parameters.
+fn edit_number(param: EditParam, value: i32) -> String {
+    let sign = match value {
+        0 => "",
+        1.. => "+",
+        _ => "-",
+    };
+    let magnitude = value.unsigned_abs();
+    match param {
+        EditParam::Exposure => format!("{sign}{}.{:02}", magnitude / 100, magnitude % 100),
+        EditParam::Temperature | EditParam::Tint | EditParam::Contrast => format!("{sign}{magnitude}"),
+    }
 }
 
 fn english_value(value: ValueText) -> &'static str {
@@ -237,6 +268,17 @@ pub fn english(text: FeatureText<'_>) -> String {
         FeatureText::CleanupShownOnly { shown, total } => {
             format!("Only the {shown} of {total} photos the filter shows were checked.")
         }
+        FeatureText::EditValue { param, value } => {
+            let name = match param {
+                EditParam::Exposure => "Exposure",
+                EditParam::Temperature => "Temperature",
+                EditParam::Tint => "Tint",
+                EditParam::Contrast => "Contrast",
+            };
+            format!("Edit: {name} {}", edit_number(param, value))
+        }
+        FeatureText::EditUnavailable { file, detail } => format!("{file} cannot be edited now ({detail})."),
+        FeatureText::EditNotSaved { file, detail } => format!("The edit of {file} was not saved ({detail})."),
     }
 }
 
@@ -314,6 +356,17 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::CleanupShownOnly { shown, total } => {
             format!("Chỉ kiểm tra {shown}/{total} ảnh mà bộ lọc đang hiện.")
         }
+        FeatureText::EditValue { param, value } => {
+            let name = match param {
+                EditParam::Exposure => "Phơi sáng",
+                EditParam::Temperature => "Nhiệt độ màu",
+                EditParam::Tint => "Sắc độ",
+                EditParam::Contrast => "Tương phản",
+            };
+            format!("Chỉnh ảnh: {name} {}", edit_number(param, value))
+        }
+        FeatureText::EditUnavailable { file, detail } => format!("Hiện không chỉnh được {file} ({detail})."),
+        FeatureText::EditNotSaved { file, detail } => format!("Chưa lưu được chỉnh sửa của {file} ({detail})."),
     }
 }
 
@@ -406,6 +459,22 @@ mod tests {
             FeatureText::FileName,
             FeatureText::Descending,
             FeatureText::CleanupShownOnly { shown: 34, total: 500 },
+            FeatureText::EditValue {
+                param: EditParam::Exposure,
+                value: -5,
+            },
+            FeatureText::EditValue {
+                param: EditParam::Contrast,
+                value: 20,
+            },
+            FeatureText::EditUnavailable {
+                file: "F.cr3",
+                detail: "D",
+            },
+            FeatureText::EditNotSaved {
+                file: "F.cr3",
+                detail: "D",
+            },
         ]
     }
 
@@ -433,10 +502,23 @@ mod tests {
                         assert!(sentence.contains(kept) && sentence.contains(detail), "{sentence}");
                     }
                     FeatureText::PreviewOnly { files } => assert!(sentence.ends_with(files), "{sentence}"),
+                    FeatureText::EditUnavailable { file, detail } | FeatureText::EditNotSaved { file, detail } => {
+                        assert!(sentence.contains(file) && sentence.contains(detail), "{sentence}");
+                    }
                     _ => {}
                 }
             }
         }
+    }
+
+    #[test]
+    fn edit_values_carry_a_sign_and_exposure_two_decimals() {
+        let value = |param, value| english(FeatureText::EditValue { param, value });
+        assert_eq!(value(EditParam::Exposure, 0), "Edit: Exposure 0.00");
+        assert_eq!(value(EditParam::Exposure, -5), "Edit: Exposure -0.05");
+        assert_eq!(value(EditParam::Exposure, 150), "Edit: Exposure +1.50");
+        assert_eq!(value(EditParam::Tint, 20), "Edit: Tint +20");
+        assert_eq!(value(EditParam::Temperature, -100), "Edit: Temperature -100");
     }
 
     #[test]

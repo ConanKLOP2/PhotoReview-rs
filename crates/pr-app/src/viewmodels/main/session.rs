@@ -195,10 +195,11 @@ impl MainViewModel {
     /// commands, as C# `TrySetResult`), `session_writer.dispose()` (bounded wait inside the writer). Later opens are
     /// dropped (`open_folder` completes with `None`).
     pub fn close_session(&mut self) -> ChangeSet {
+        // Rust-only (E4): a change not saved yet goes to a worker now.
+        let mut result = self.leave_edit_mode();
         self.is_closed = true;
         self.library.reset();
         let update = self.folder_coordinator.dispose();
-        let mut result = ChangeSet::default();
         // C# `Dispose` completes the order gate: the parked commands resume.
         result.merge(self.resume_deferred(update));
         // The events of the active load are dropped by the disposed coordinator, so its open can never finish by itself.
