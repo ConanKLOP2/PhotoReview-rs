@@ -995,17 +995,19 @@ impl FileActionController {
             // latched before the folder check and the success statuses, so nothing can drop or replace it.
             cx.sink.note_journal_not_saved();
         }
-        if let IoResult::Single(single) = &result {
-            if single.rollback_incomplete {
-                self.deps.log.error(
-                    &format!(
-                        "File action {operation:?} on {} failed and left files out of place: {}",
-                        flight.source,
-                        single.error.as_deref().unwrap_or_default()
-                    ),
-                    None,
-                );
-            }
+        let (incomplete, left_error) = match &result {
+            IoResult::Single(single) => (single.rollback_incomplete, single.error.as_deref()),
+            IoResult::Group(group) => (group.rollback_incomplete, group.error.as_deref()),
+        };
+        if incomplete {
+            self.deps.log.error(
+                &format!(
+                    "File action {operation:?} on {} failed and left files out of place: {}",
+                    flight.source,
+                    left_error.unwrap_or_default()
+                ),
+                None,
+            );
         }
         let source_removed = match &result {
             IoResult::Group(g) => {
@@ -1172,6 +1174,11 @@ impl FileActionController {
                         };
                         cx.sink.show_late_action_status(&text);
                     }
+                }
+                if !group_result.succeeded && group_result.rollback_incomplete {
+                    // R4a: the switch of folder must not hide files left half way.
+                    let text = self.action_failed_status(&flight.action_name, group_result.error.as_deref());
+                    cx.sink.show_late_failure_status(&text);
                 }
                 let processed = group_result.members.iter().filter(|m| m.completed).count();
                 if !group_result.succeeded && operation == FileOperationType::Recycle && processed > 0 {

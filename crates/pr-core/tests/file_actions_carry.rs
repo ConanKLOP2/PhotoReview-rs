@@ -888,3 +888,114 @@ fn undo_last_drops_a_one_photo_move_whose_photo_is_gone() {
     );
     assert_eq!(env.files("Sorted"), ["IMG_1.acr", "IMG_1.cr2.xmp", "IMG_1.xmp"]);
 }
+
+// A cross-volume Move whose source is held open leaves a second copy: it is named
+
+/// What a cross-volume `MoveFileExW` does with a source another program holds open: the copy arrives, the source stays.
+fn copy_but_keep_source(extension: &'static str, report_error: bool) -> MoveOverride {
+    Arc::new(move |from: &Path, to: &Path| {
+        if from.extension().is_some_and(|e| e == extension) && !from.to_string_lossy().contains("Sorted") {
+            std::fs::copy(from, to)?;
+            return if report_error {
+                Err(io::Error::other("the source is in use"))
+            } else {
+                Ok(())
+            };
+        }
+        std::fs::rename(from, to)
+    })
+}
+
+#[test]
+fn execute_move_that_leaves_a_second_copy_of_a_held_sidecar_names_it() {
+    for report_error in [false, true] {
+        let env = Env::new("carry-held-sidecar");
+        env.add("IMG_1.cr2", "raw");
+        env.add("IMG_1.xmp", "x");
+
+        let result = env.run(
+            &env.service()
+                .with_move_override(copy_but_keep_source("xmp", report_error)),
+            "IMG_1.cr2",
+            FileOperationType::Move,
+        );
+
+        assert!(!result.succeeded, "{report_error}");
+        assert!(!result.source_removed, "the photo is back");
+        assert_eq!(env.files(""), ["IMG_1.cr2", "IMG_1.xmp"]);
+        assert_eq!(env.files("Sorted"), ["IMG_1.xmp"]);
+        assert!(result.rollback_incomplete, "{report_error}");
+        let error = result.error.expect("message");
+        assert!(error.contains("Now in the destination folder: IMG_1.xmp."), "{error}");
+        assert!(!error.contains("Still in the source folder"), "{error}");
+        assert_eq!(env.entries().last().map(|e| e.state), Some(JournalState::Failed));
+    }
+}
+
+#[test]
+fn execute_move_does_not_name_a_foreign_file_that_blocked_a_sidecar() {
+    let env = Env::new("carry-foreign-blocker");
+    env.add("IMG_1.cr2", "raw");
+    env.add("IMG_1.xmp", "x");
+    let mover: MoveOverride = Arc::new(move |from: &Path, to: &Path| {
+        if from.extension().is_some_and(|e| e == "xmp") {
+            std::fs::write(to, "another program's file")?;
+            return Err(io::Error::other("exists"));
+        }
+        std::fs::rename(from, to)
+    });
+
+    let result = env.run(
+        &env.service().with_move_override(mover),
+        "IMG_1.cr2",
+        FileOperationType::Move,
+    );
+
+    assert!(!result.succeeded);
+    assert!(!result.rollback_incomplete);
+    let error = result.error.expect("message");
+    assert!(!error.contains("Now in the destination folder"), "{error}");
+}
+
+#[test]
+fn execute_group_move_with_carrying_that_leaves_files_out_of_place_flags_and_names_them() {
+    let env = Env::new("group-held-sidecar");
+    capture(&env);
+
+    let result = env
+        .service()
+        .with_move_override(copy_but_keep_source("acr", false))
+        .execute_group(&group_of(&env, FileOperationType::Move), &CancelToken::none());
+
+    assert!(!result.succeeded);
+    assert!(result.rollback_incomplete);
+    assert_eq!(env.files("Sorted"), ["IMG_1.acr"]);
+    assert_eq!(env.files(""), CAPTURE);
+    let error = result.error.expect("message");
+    assert!(error.contains("Now in the destination folder: IMG_1.acr."), "{error}");
+}
+
+#[test]
+fn execute_group_move_without_carried_sidecars_or_rolled_back_is_not_flagged() {
+    // Carrying off: the result is as before, whatever is left.
+    let env = Env::new("group-held-off");
+    capture(&env);
+    let off = env
+        .plain_service()
+        .with_move_override(copy_but_keep_source("cr2", false))
+        .execute_group(&group_of(&env, FileOperationType::Move), &CancelToken::none());
+    assert!(!off.succeeded);
+    assert!(!off.rollback_incomplete);
+    assert!(!off.error.expect("message").contains("Now in the destination folder"));
+
+    // Carrying on and fully rolled back.
+    let env = Env::new("group-rolled-back");
+    capture(&env);
+    std::fs::create_dir_all(env.root.join(r"Sorted\IMG_1.acr")).expect("blocker");
+    let rolled_back = env
+        .service()
+        .execute_group(&group_of(&env, FileOperationType::Move), &CancelToken::none());
+    assert!(!rolled_back.succeeded);
+    assert!(!rolled_back.rollback_incomplete);
+    assert_eq!(env.files(""), CAPTURE);
+}

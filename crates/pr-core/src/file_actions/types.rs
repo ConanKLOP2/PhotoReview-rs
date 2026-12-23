@@ -192,11 +192,14 @@ pub struct CaptureGroupActionResult {
     /// Rust-only (R4a): `Some` when a Move/Copy of this capture ran with sidecar carrying on; its sidecar members are
     /// then undone leniently. Default None.
     pub companions: Option<Box<CompanionReport>>,
+    /// Rust-only (R4b): a FAILED Move/Copy of a capture that carried sidecars and left files out of place. `error`
+    /// names them; the caller must report it even after a folder change. Default false.
+    pub rollback_incomplete: bool,
 }
 
 impl CaptureGroupActionResult {
     /// Defaults: `journal_persisted` TRUE, `journal_error` None, `permanently_deleted` false, `skipped_missing` None,
-    /// `companions` None.
+    /// `companions` None, `rollback_incomplete` false.
     pub fn new(
         succeeded: bool,
         rejected: bool,
@@ -219,6 +222,7 @@ impl CaptureGroupActionResult {
             permanently_deleted: false,
             skipped_missing: None,
             companions: None,
+            rollback_incomplete: false,
         }
     }
 }

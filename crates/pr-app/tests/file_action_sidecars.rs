@@ -4,7 +4,7 @@
 mod file_action_fakes;
 
 use file_action_fakes::{
-    Env, FixedPicker, Scripted, action, arg, en, group_ok, member, p, single_fail, single_ok, text,
+    Env, FixedPicker, Scripted, action, arg, en, group_failed, group_ok, member, p, single_fail, single_ok, text,
 };
 use pr_app::coordinators::file_actions::recycle::{FileActionDone, FileActionStep};
 use pr_core::file_actions::types::{CompanionReport, FileActionResult, UndoResult};
@@ -284,4 +284,39 @@ fn move_that_cannot_put_the_photo_back_shows_the_real_error_and_not_a_size_misma
     assert_eq!(env.sink.sessions, vec![p("z.jpg")]);
     let logged = env.log.errors.lock().unwrap().clone();
     assert!(logged.iter().any(|line| line.contains("a.xmp is locked")), "{logged:?}");
+}
+
+#[test]
+fn late_group_failure_that_left_files_out_of_place_is_reported() {
+    for (index, op, name) in [(0, Move, "MoveToSub"), (1, Copy, "CopyIt")] {
+        for incomplete in [true, false] {
+            let mut env = Env::new(AppSettings::default());
+            env.load_pair_between_two_photos(false);
+            env.set_actions(
+                AppSettings::default(),
+                vec![
+                    action("MoveToSub", Move, "Sorted", false),
+                    action("CopyIt", Copy, "Copies", false),
+                ],
+            );
+            let mut result = group_failed(
+                op,
+                vec![member(&p("pair.jpg"), Some("Sorted/pair.jpg"), false, false)],
+                "a.xmp is locked. Now in the destination folder: a.xmp.",
+            );
+            result.rollback_incomplete = incomplete;
+            env.exec.script(Scripted::Group(result));
+            env.run_action(index, None, Some(&p("pair.jpg")));
+            env.clock.next_folder();
+            env.run_worker();
+
+            if incomplete {
+                assert_eq!(env.sink.late_statuses, vec![failed_text(name)], "{name}");
+                assert_eq!(env.sink.failures, env.sink.late_statuses);
+            } else {
+                assert!(env.sink.late_statuses.is_empty(), "{:?}", env.sink.late_statuses);
+                assert!(env.sink.failures.is_empty());
+            }
+        }
+    }
 }

@@ -288,7 +288,20 @@ impl FileActionService {
         let mut run = GroupRun::new();
         let result = match self.run_group(request, cancel, &group_id, &mut run) {
             Ok(result) => result,
-            Err(failure) => self.group_failure(request.operation, &group_id, &mut run, failure).0,
+            Err(failure) => {
+                let (mut failed, stuck) = self.group_failure(request.operation, &group_id, &mut run, failure);
+                // Rust-only (R4a): a Move/Copy of a capture that carried sidecars names what it left out of place.
+                if run.carrying
+                    && matches!(request.operation, FileOperationType::Move | FileOperationType::Copy)
+                    && run.manifest.iter().any(|member| is_companion_path(&member.source))
+                {
+                    let message = failed.error.take().unwrap_or_default();
+                    let left = self.leftovers(message, request.operation, &run, &failed.members, stuck);
+                    failed.rollback_incomplete = left.rollback_incomplete;
+                    failed.error = Some(left.message);
+                }
+                failed
+            }
         };
         // C# `finally { tx?.Dispose(); End(); }`: the transaction first, then the gate.
         drop(run);
@@ -789,6 +802,7 @@ impl FileActionService {
 
         // Rust-only (R4a): only a Move/Copy into a folder carries sidecars; a rename does not.
         let carrying = destination_folder.is_some() && self.carries_sidecars();
+        run.carrying = carrying;
         let mut report = CompanionReport::default();
 
         // preflight every path, in group order.
@@ -1199,39 +1213,36 @@ impl FileActionService {
                 }
             }
             Err(failure) => {
-                let prepared = run.tx.as_ref().is_some_and(JournalTransaction::is_prepared);
                 let (failed, stuck) = self.group_failure(operation, &group_id, &mut run, failure);
-                // a photo that could not be put back must not return to the review list.
-                let source_removed =
-                    operation == FileOperationType::Move && prepared && !self.fs.file_exists(Path::new(&source));
-                let rollback_incomplete = stuck > 0 || source_removed;
-                let mut error = failed.error;
-                if rollback_incomplete {
-                    error = error.map(|message| {
-                        self.with_leftover_notes(message, operation, &run, &failed.members, source_removed)
-                    });
-                }
+                let left = self.leftovers(
+                    failed.error.unwrap_or_default(),
+                    operation,
+                    &run,
+                    &failed.members,
+                    stuck,
+                );
                 FileActionResult {
                     journal_persisted: failed.journal_persisted,
                     journal_error: failed.journal_error,
-                    source_removed,
-                    rollback_incomplete,
-                    ..result(false, error)
+                    source_removed: left.source_removed,
+                    rollback_incomplete: left.rollback_incomplete,
+                    ..result(false, Some(left.message))
                 }
             }
         }
     }
 
-    /// Rust-only (R4a): `message` followed by where the files of a one-photo manifest ended up: those this action
-    /// left at the destination and, when the photo left its folder, the sidecars that did not follow it.
-    fn with_leftover_notes(
+    /// Rust-only (R4a): what a failed action that carried sidecars left out of place. When something is, `message` is
+    /// followed by the names: the files this action left at the destination and, when a photo left its folder, the
+    /// files still in the source folder.
+    fn leftovers(
         &self,
         mut message: String,
         operation: FileOperationType,
         run: &GroupRun<'_>,
         states: &[CaptureGroupMemberResult],
-        source_removed: bool,
-    ) -> String {
+        stuck: usize,
+    ) -> Leftovers {
         let names = |wanted: &dyn Fn(&CaptureGroupMemberResult) -> bool| {
             states
                 .iter()
@@ -1247,10 +1258,19 @@ impl FileActionService {
                 && if operation == FileOperationType::Copy {
                     run.proof.destination_created()
                 } else {
-                    !state.source_exists
+                    // Gone from the source, or the copy a move across volumes left beside a source that is held open.
+                    !state.source_exists || self.is_moved_copy(&state.member)
                 };
             state.destination_exists && (done || in_flight)
         });
+        // A photo that could not be put back must not return to the review list.
+        let source_removed = operation == FileOperationType::Move
+            && run.tx.as_ref().is_some_and(JournalTransaction::is_prepared)
+            && run
+                .manifest
+                .iter()
+                .any(|member| !is_companion_path(&member.source) && !self.fs.file_exists(Path::new(&member.source)));
+        let rollback_incomplete = stuck > 0 || source_removed || !at_destination.is_empty();
         if !at_destination.is_empty() {
             message = format!(
                 "{message} {}",
@@ -1263,7 +1283,19 @@ impl FileActionService {
                 message = format!("{message} {}", self.texts.file_action_left_in_source(&in_source));
             }
         }
-        message
+        Leftovers {
+            message,
+            source_removed,
+            rollback_incomplete,
+        }
+    }
+
+    /// Whether the member's destination holds the member's own file (its size and write time).
+    fn is_moved_copy(&self, member: &JournalGroupMember) -> bool {
+        member.destination.as_deref().is_some_and(|destination| {
+            matches!(self.stat(destination), Ok(Some(stat))
+                if matches_moved_destination(&stat, member.size, member.last_write_utc.value))
+        })
     }
 
     /// The C# `catch (Exception ex)` of `ExecuteGroupAsync`. The "unexpected exception type" arm has no
@@ -1674,6 +1706,13 @@ impl FileActionService {
     }
 }
 
+/// R4a: what [`FileActionService::leftovers`] found.
+struct Leftovers {
+    message: String,
+    source_removed: bool,
+    rollback_incomplete: bool,
+}
+
 /// The local state of one `ExecuteAsync` call (the C# locals the `catch` block reads).
 struct SingleRun<'a> {
     operation_id: String,
@@ -1733,6 +1772,8 @@ struct GroupRun<'a> {
     /// destination key -> what it looked like right after this operation created it (lookup only).
     created_copies: HashMap<String, FileStat>,
     created_folders: Vec<String>,
+    /// Rust-only (R4a): this action carries sidecars.
+    carrying: bool,
 }
 
 impl GroupRun<'_> {
@@ -1746,6 +1787,7 @@ impl GroupRun<'_> {
             proof: CopyCreationProof::new(),
             created_copies: HashMap::new(),
             created_folders: Vec::new(),
+            carrying: false,
         }
     }
 }
