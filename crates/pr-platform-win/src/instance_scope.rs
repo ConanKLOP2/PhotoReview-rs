@@ -225,6 +225,11 @@ impl InstanceScope {
         Ok(InstanceClaimResult::AlreadyHeld)
     }
 
+    /// Whether a release worker of this scope may still hold one of its mutexes open.
+    fn releasing(&self) -> bool {
+        *lock(&self.release_state.0) != 0
+    }
+
     fn wait_for_releases(&self, cancel: &CancelToken) -> Result<(), Canceled> {
         let (count, changed) = &*self.release_state;
         let mut active = lock(count);
@@ -347,17 +352,16 @@ impl FolderOwnership for InstanceScope {
         let (mutex, pipe) = self
             .keys_for(Some(folder))
             .map_err(|_| FolderOwnershipError::Canceled)?;
+        // Read before the attempt too: our release can end between a refused attempt and a later read.
+        let releasing = self.releasing();
         let mut claim = self
             .claim_keys(&mutex, &pipe, true)
             .map_err(|_| FolderOwnershipError::Canceled)?;
-        if claim == InstanceClaimResult::OwnedElsewhere {
-            let (active, _) = &*self.release_state;
-            if *lock(active) != 0 {
-                self.wait_for_releases(cancel)?;
-                claim = self
-                    .claim_keys(&mutex, &pipe, true)
-                    .map_err(|_| FolderOwnershipError::Canceled)?;
-            }
+        if claim == InstanceClaimResult::OwnedElsewhere && (releasing || self.releasing()) {
+            self.wait_for_releases(cancel)?;
+            claim = self
+                .claim_keys(&mutex, &pipe, true)
+                .map_err(|_| FolderOwnershipError::Canceled)?;
         }
         if claim != InstanceClaimResult::OwnedElsewhere {
             return Ok(FolderOpenDecision::Proceed);
@@ -608,6 +612,8 @@ mod tests {
         release_barrier: Mutex<Option<Arc<ReleaseBarrier>>>,
         attempts: Mutex<HashMap<String, usize>>,
         attempts_changed: Condvar,
+        /// Runs once, inside the next refused claim attempt.
+        after_refusal: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     }
 
     #[derive(Default)]
@@ -749,6 +755,11 @@ mod tests {
                     .and_then(VecDeque::pop_front);
                 let mut held = lock(&shared.held);
                 if queued.unwrap_or_else(|| held.contains(mutex_name)) {
+                    drop(held);
+                    let hook = lock(&shared.after_refusal).take();
+                    if let Some(hook) = hook {
+                        hook();
+                    }
                     return Ok(None);
                 }
                 held.insert(mutex_name.to_owned());
@@ -1220,6 +1231,46 @@ mod tests {
         wait_for_claim_attempts(&shared, &mutex, 2);
         barrier.release();
         assert_eq!(reopen.join().unwrap(), FolderOpenDecision::Proceed);
+        assert!(
+            lock(&clients.sent).is_empty(),
+            "self-owned pending mutex must not be forwarded to"
+        );
+        scope.dispose();
+    }
+
+    #[test]
+    fn reopen_claims_when_our_release_ends_right_after_the_refused_attempt() {
+        // Rust-only: the release worker finishes between the refused claim and the look at the release count.
+        let shared = Arc::new(FakeClaims::default());
+        let clients = Arc::new(FakeClients::default());
+        *lock(&clients.outcome) = Some(Ok(ForwardOutcome::Delivered));
+        let barrier = Arc::new(ReleaseBarrier::default());
+        *lock(&shared.release_barrier) = Some(Arc::clone(&barrier));
+        let scope = fake_scope(
+            InstanceMode::PerFolder,
+            "ScopeReleaseRace",
+            Arc::clone(&shared),
+            Arc::clone(&clients),
+        );
+        let cancel = CancelToken::none();
+        scope.before_open(r"C:\A", None, &cancel).unwrap();
+        scope.after_open(r"C:\A", Some(r"C:\A"));
+        scope.before_open(r"C:\B", None, &cancel).unwrap();
+        scope.on_folder_shown(r"C:\B");
+        scope.after_open(r"C:\B", Some(r"C:\B"));
+        barrier.wait_started();
+
+        let release_state = Arc::clone(&scope.release_state);
+        *lock(&shared.after_refusal) = Some(Box::new(move || {
+            barrier.release();
+            let (count, changed) = &*release_state;
+            let (active, result) = changed
+                .wait_timeout_while(lock(count), Duration::from_secs(2), |active| *active != 0)
+                .unwrap_or_else(PoisonError::into_inner);
+            assert!(*active == 0 && !result.timed_out(), "release worker did not finish");
+        }));
+        let decision = scope.before_open(r"C:\A", None, &cancel).unwrap();
+        assert_eq!(decision, FolderOpenDecision::Proceed);
         assert!(
             lock(&clients.sent).is_empty(),
             "self-owned pending mutex must not be forwarded to"
