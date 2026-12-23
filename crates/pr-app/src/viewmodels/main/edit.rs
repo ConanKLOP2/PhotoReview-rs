@@ -545,13 +545,9 @@ impl MainViewModel {
                 // The recipe may be newer than what is shown (saved by another window, or for a copy of the picture).
                 let changes = self.presenter.edit_opened(&photo, EditLook::of(&handle.recipe));
                 let mut result = self.finish_presenter_call(changes);
-                if keep_status {
-                    // The panel shows the values that were read.
-                    result.merge(ChangeSet {
-                        metadata: true,
-                        ..ChangeSet::default()
-                    });
-                } else {
+                // The panel shows the values that were read, also when the status line reads the same.
+                result.metadata = true;
+                if !keep_status {
                     result.merge(self.show_edit_status());
                 }
                 result
@@ -575,6 +571,9 @@ impl MainViewModel {
         let changed = matches!(&result, Err(error) if is_photo_changed(error));
         if changed {
             self.reread_edit(&done.photo);
+        }
+        if result.is_ok() {
+            self.refresh_edit(&done.photo);
         }
         let newer = self.edit.queue.has(&done.photo)
             || self
@@ -794,6 +793,34 @@ impl MainViewModel {
         session.keep_status = true;
         session.open_id = id;
         self.read_edit(id, photo.to_owned());
+    }
+
+    /// The recipe of `saved` was stored. A copy of that picture has the same one, so a session on another photo that was
+    /// read, or is being read, before the save ended may hold the old values: it is read again, and the keys change
+    /// nothing until then. A recipe of this window that is not stored yet stays.
+    fn refresh_edit(&mut self, saved: &str) {
+        let Some(photo) = self
+            .edit
+            .session
+            .as_ref()
+            .filter(|session| !eq_ignore_case(&session.photo, saved))
+            .map(|session| session.photo.clone())
+        else {
+            return;
+        };
+        if self.unsaved_edit(&photo).is_some() {
+            return;
+        }
+        // Only the line of edit mode follows the new values.
+        let own_line = !self.edit.shown_status.is_empty() && self.event_status.text == self.edit.shown_status;
+        let id = self.edit.take_id();
+        if let Some(session) = self.edit.session.as_mut() {
+            if session.handle.take().is_some() {
+                session.keep_status = !own_line;
+            }
+            session.open_id = id;
+        }
+        self.read_edit(id, photo);
     }
 
     /// The session and the waiting saves follow renamed files.

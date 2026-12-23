@@ -340,6 +340,38 @@ fn candidates_with_different_recipes_match_nothing_and_equal_ones_count_as_one()
 }
 
 #[test]
+fn a_renamed_photo_keeps_its_recipe_although_a_copy_has_another() {
+    let f = Fixture::new();
+    let bytes = jpeg(b"", b"picture");
+    let (a, copy) = (f.photo("a.jpg", &bytes), f.photo("copy.jpg", &bytes));
+    f.save(&a, &bytes, exposure(50));
+    f.save(&copy, &bytes, exposure(-50));
+    let b = f.path("b.jpg");
+    fs::rename(&a, &b).expect("rename");
+
+    assert_eq!(f.open(&b, &bytes), cloned(50, &a));
+
+    assert_eq!(f.found(&b, &bytes), Match::Exact(exposure(50)));
+    assert_eq!(f.found(&copy, &bytes), Match::Exact(exposure(-50)));
+    assert!(f.store().load().expect("load").entry(&a).expect("old").gone);
+}
+
+#[test]
+fn disagreeing_missing_entries_still_match_nothing() {
+    let f = Fixture::new();
+    let bytes = jpeg(b"", b"picture");
+    let (a, b) = (f.photo("a.jpg", &bytes), f.photo("b.jpg", &bytes));
+    let kept = f.photo("k.jpg", &bytes);
+    f.save(&a, &bytes, exposure(50));
+    f.save(&b, &bytes, exposure(60));
+    f.save(&kept, &bytes, exposure(70));
+    fs::remove_file(&a).expect("delete");
+    fs::remove_file(&b).expect("delete");
+
+    assert_eq!(f.found(&f.path("c.jpg"), &bytes), Match::Ambiguous);
+}
+
+#[test]
 fn a_non_jpeg_changed_in_place_keeps_the_recipe_and_reports_it() {
     let f = Fixture::new();
     let a = f.photo("a.tif", b"before");
