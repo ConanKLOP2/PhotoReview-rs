@@ -31,14 +31,16 @@ use pr_imaging::service::PreviewImageService;
 use pr_l10n::template::LocArg;
 
 use super::commands::{ExternalEditorLauncher, QueuedFileCommand, UndoContext};
+use super::library::LibraryState;
 use super::navigation::{Deferred, OwnershipRequest, PendingOpen};
 use super::notify_move::SinkLog;
-use super::rating::AfterWrites;
+use super::rating::{AfterWrites, RatingSwitch, RatingSwitchEvent};
 use crate::coordinators::duplicate_cleanup::{DuplicateCleanupController, DuplicateCleanupEvent};
 use crate::coordinators::file_action_gate::{FileActionGate, GateTurn};
 use crate::coordinators::file_actions::recycle::{FileActionController, FileActionEvent, TextSource};
 use crate::coordinators::folder_load::state::{FolderLoadCoordinator, FolderLoadEvent};
 use crate::coordinators::metadata::{MetadataCoordinator, MetadataEvent};
+use crate::coordinators::metadata_index::IndexEvent;
 use crate::coordinators::presenter::state::{ImageChange, ImagePresenter, PresenterChanges};
 use crate::coordinators::sibling_navigator::{
     SiblingFolderNavigator, SiblingNavError, SiblingSearch as NavSiblingSearch,
@@ -205,6 +207,8 @@ pub struct ChangeSet {
     pub image_changing: Option<ImageChangingEventArgs>,
     /// C# `CatalogChanged` event (raised once per sink callback that changed the catalog; here: at least once in the call).
     pub catalog_changed: bool,
+    /// Rust-only (R5b): the rating, flag or label shown may have changed (the badge repaints).
+    pub metadata: bool,
 }
 
 impl ChangeSet {
@@ -217,6 +221,7 @@ impl ChangeSet {
             && self.presenter.is_empty()
             && self.image_changing.is_none()
             && !self.catalog_changed
+            && !self.metadata
     }
 
     /// Adds `other` to `self` (set unions; `image_changing` keeps the first `Some`; `catalog_changed` is or-ed).
@@ -228,6 +233,7 @@ impl ChangeSet {
         }
         self.compare = self.compare.union(other.compare);
         self.presenter.0 |= other.presenter.0;
+        self.metadata |= other.metadata;
         if self.image_changing.is_none() {
             self.image_changing = other.image_changing;
         }
@@ -648,8 +654,12 @@ pub enum MainEvent {
     GateTurn { ticket: u64, turn: GateTurn },
     /// The gate became completely free (`FileActionGate::when_released` waiter).
     GateReleased,
-    /// Rust-only (R5a): one rating, flag or label write finished (`MetadataCoordinator` worker).
+    /// Rust-only (R5a): one rating, flag or label write or read finished (`MetadataCoordinator` worker).
     Metadata(MetadataEvent),
+    /// Rust-only (R5b): the rating switch was loaded or saved.
+    RatingSwitch(RatingSwitchEvent),
+    /// Rust-only (L5): the metadata index read one photo.
+    Index(IndexEvent),
 }
 
 /// Adapter the composition root uses to build the `WorkerPort<E>` of each coordinator: runs the job on a [`BackgroundRunner`]
@@ -856,12 +866,18 @@ pub struct MainViewModel {
     /// `None` until `set_metadata_writer`.
     pub(super) metadata: Option<MetadataCoordinator>,
     pub(super) rating_enabled: bool,
+    /// Rust-only (R5b): where the switch is kept (`set_rating_store`), and what is on its way.
+    pub(super) rating_switch: RatingSwitch,
+    /// The folder load and photo whose sidecar was last asked for.
+    pub(super) metadata_requested: Option<(i64, String)>,
     /// The gate holder that waits for writes before it starts.
     pub(super) after_writes: Option<AfterWrites>,
     /// A window close was deferred: the window goes away once the work is done.
     pub(super) close_deferred: Cell<bool>,
     /// Writes that failed since then, not shown in a dialog yet.
     pub(super) close_failures: Vec<String>,
+    // ---- Rust-only (L5): filter and sort (`library`) ----
+    pub(super) library: LibraryState,
 }
 
 impl fmt::Debug for MainViewModel {
@@ -955,9 +971,12 @@ impl MainViewModel {
             undo_context: None,
             metadata: None,
             rating_enabled: false,
+            rating_switch: RatingSwitch::default(),
+            metadata_requested: None,
             after_writes: None,
             close_deferred: Cell::new(false),
             close_failures: Vec::new(),
+            library: LibraryState::default(),
         }
     }
 
@@ -1327,6 +1346,9 @@ impl MainViewModel {
             && self.active_gate_turn.is_none()
             && self.duplicate_gate_turn.is_none()
             && !self.metadata_busy()
+            && !self.metadata_reading()
+            && self.rating_switch.is_idle()
+            && !self.library.index_busy()
             && self.settings_reloads_waiting == 0
             && self.pending_worker_jobs == 0
             && !self.controller_present_outstanding
@@ -1356,6 +1378,9 @@ impl MainViewModel {
         if !self.sink.is_empty() || self.controller_present_outstanding {
             result.merge(self.apply_sink_actions());
         }
+        // Rust-only (L5): a removal by the presenter may have emptied the view; what blocked a view may be over.
+        result.merge(self.settle_dropped_view());
+        result.merge(self.try_apply_view());
         result
     }
 
@@ -1363,7 +1388,7 @@ impl MainViewModel {
     /// `commands::handle_file_action_event`, `Duplicate` -> `commands::handle_duplicate_event`, `SiblingFound` ->
     /// `navigation::on_sibling_found`, `OverlaySiblings` -> `on_overlay_siblings` (this file), `Ownership` ->
     /// `navigation::on_ownership_decided`, `GateTurn` -> `commands::on_gate_turn`, `GateReleased` -> `commands::on_gate_released`, `Metadata` ->
-    /// `rating::handle_metadata_event`.
+    /// `rating::handle_metadata_event`, `Index` -> `library::handle_index_event`.
     pub(super) fn dispatch(&mut self, event: MainEvent) -> ChangeSet {
         match event {
             MainEvent::FolderLoad(event) => self.handle_folder_event(event),
@@ -1375,6 +1400,8 @@ impl MainViewModel {
             MainEvent::GateTurn { ticket, turn } => self.on_gate_turn(ticket, turn),
             MainEvent::GateReleased => self.on_gate_released(),
             MainEvent::Metadata(event) => self.handle_metadata_event(event),
+            MainEvent::RatingSwitch(event) => self.handle_rating_switch(event),
+            MainEvent::Index(event) => self.handle_index_event(event),
         }
     }
 
@@ -1430,6 +1457,7 @@ impl MainViewModel {
         }
         if changes.contains(PresenterChanges::COMPARE) {
             result.compare = crate::viewmodels::compare::CompareChanges::all();
+            self.refresh_metadata_read();
         }
         if pending.navigation_dirty
             || changes.contains(PresenterChanges::PHOTO_INFO)
@@ -1561,6 +1589,7 @@ impl MainViewModel {
             } else {
                 String::new()
             },
+            metadata_badge_text: self.metadata_badge_text(),
             center_message_text: self.center_message_text(),
             status_is_error,
             status_wraps: status_is_error || !self.event_status.text.is_empty(),

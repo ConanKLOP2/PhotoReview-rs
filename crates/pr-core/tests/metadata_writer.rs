@@ -504,6 +504,30 @@ fn metadata_settings_keep_unknown_fields_and_never_overwrite_a_newer_file() {
     }
 }
 
+/// A default in place of a lost value could delete backups (the cap) or write another label text, so the file counts as damaged.
+#[test]
+fn metadata_settings_with_a_field_of_the_wrong_type_are_left_alone() {
+    let disk = FakeFileSystem::new();
+    disk.add_dir(r"C:\data");
+    let path = Path::new(r"C:\data\metadata-settings.json");
+    for damaged in [
+        r#"{"version":1,"backupCapBytes":"2000000000"}"#,
+        r#"{"version":1,"backupCapBytes":2.5e9}"#,
+        r#"{"version":1,"backupCapBytes":-1}"#,
+        r#"{"version":1,"labelNames":["Rot"]}"#,
+        r#"{"version":1,"labelNames":{"red":7}}"#,
+        r#"{"version":1,"ratingEnabled":"true"}"#,
+        r#"{"version":1,"carrySidecars":0}"#,
+        r#"{"version":1,"jpegXmp":null}"#,
+    ] {
+        disk.add_file(path, damaged.as_bytes());
+        let loaded = MetadataSettingsFile::load(&disk, path);
+        assert!(!loaded.is_writable(), "{damaged}");
+        assert!(loaded.save(&disk, path).is_err(), "{damaged}");
+        assert_eq!(disk.file_content(path).unwrap(), damaged.as_bytes());
+    }
+}
+
 #[test]
 fn metadata_settings_carry_sidecars_is_on_unless_the_file_says_or_may_say_off() {
     let disk = Arc::new(FakeFileSystem::new());

@@ -17,6 +17,7 @@ use pr_app::overlay::element::ElementNode;
 use pr_app::overlay::folder_info::FolderInfoPanel;
 use pr_app::overlay::frame_delay::FrameDelayTimer;
 use pr_app::overlay::layer::LayerElement;
+use pr_app::overlay::metadata_badge::MetadataBadge;
 use pr_app::overlay::model::OverlayModel;
 use pr_app::overlay::status::{self, StatusPanel};
 use pr_app::overlay::toolbar::{self, ToolbarPanel};
@@ -305,7 +306,8 @@ fn build_roots(texts: &Localizer) -> (ToolbarPanel, LayerElement) {
         .add(Box::new(FolderInfoPanel::new(texts)))
         .add(Box::new(ZoomIndicatorPanel::new(texts)))
         .add(Box::new(CapturePairBadge::new()))
-        .add(Box::new(CenterMessagePanel::new()));
+        .add(Box::new(CenterMessagePanel::new()))
+        .add(Box::new(MetadataBadge::new()));
     (toolbar_panel, info_layer)
 }
 
@@ -455,6 +457,16 @@ impl ShellOverlay {
         let panel = state
             .info_layer()
             .and_then(|layer| layer.child::<CapturePairBadge>(3))
+            .expect("ShellOverlay is disposed");
+        read(panel)
+    }
+
+    /// Rust-only (R5b): the rating badge (same rules as [`ShellOverlay::with_toolbar`]).
+    pub fn with_metadata_badge<R>(&self, read: impl FnOnce(&MetadataBadge) -> R) -> R {
+        let state = self.state.borrow();
+        let panel = state
+            .info_layer()
+            .and_then(|layer| layer.child::<MetadataBadge>(5))
             .expect("ShellOverlay is disposed");
         read(panel)
     }
@@ -668,6 +680,9 @@ impl ShellOverlay {
             panel.apply(model);
         }
         if let Some(panel) = layer.child_mut::<CenterMessagePanel>(4) {
+            panel.apply(model);
+        }
+        if let Some(panel) = layer.child_mut::<MetadataBadge>(5) {
             panel.apply(model);
         }
     }

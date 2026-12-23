@@ -24,6 +24,10 @@ pub enum FeatureText<'a> {
     LoneJpeg,
     /// Reason: DNG, TIFF, PNG, HEIC and every other format.
     ReadOnlyFormat,
+    /// Reason: the settings file of the feature cannot be trusted.
+    SettingsNotUnderstood,
+    /// Reason: the settings file says rating is off.
+    SwitchedOff,
     /// Reason: `<base>.xmp` belongs to the image `<base>`.
     SidecarOfAnotherImage,
     /// Reason: the sidecar is marked read-only.
@@ -35,19 +39,54 @@ pub enum FeatureText<'a> {
     /// Reason: another program kept changing the sidecar.
     SidecarBusy,
     /// Reason: the sidecar is refused by the parser and left as it is.
-    BadSidecar { detail: &'a str },
+    BadSidecar {
+        detail: &'a str,
+    },
     /// Reason: no backup, so nothing was changed.
-    NoBackup { detail: &'a str },
+    NoBackup {
+        detail: &'a str,
+    },
     /// Reason: any other failure.
-    Failed { detail: &'a str },
+    Failed {
+        detail: &'a str,
+    },
     /// Reason: a failed swap left the content in another file, named by `kept`.
-    Stranded { kept: &'a str, detail: &'a str },
+    Stranded {
+        kept: &'a str,
+        detail: &'a str,
+    },
     /// A file action or held keys were dropped, because the photo they were meant for is no longer certain.
     ActionNotRun,
     /// Title of the dialog that names the changes that failed while the window was closing.
     NotSavedTitle,
     /// Compare is zoomed past the preview of `files` and no full-resolution image can be shown.
-    PreviewOnly { files: &'a str },
+    PreviewOnly {
+        files: &'a str,
+    },
+    /// The on/off entry of the menu.
+    RatingSwitch,
+    /// The on/off switch could not be kept.
+    SwitchNotSaved {
+        detail: &'a str,
+    },
+    /// The submenu of the rating commands.
+    RatingMenu,
+    /// Menu entry for a rating of no stars.
+    NoRating,
+    /// Menu entry for `1..=5` stars.
+    Stars(u8),
+    Picked,
+    Rejected,
+    /// Menu entry that clears the flag.
+    Unflagged,
+    Red,
+    Yellow,
+    Green,
+    Blue,
+    /// Menu entry that clears the colour label.
+    NoLabel,
+    /// No photo matches the filter (any more), so it was dropped.
+    FilterDropped,
 }
 
 /// The English sentence.
@@ -65,6 +104,10 @@ pub fn english(text: FeatureText<'_>) -> String {
             "a JPEG without a RAW file of the same name cannot be rated yet. The photo was not changed.".to_owned()
         }
         FeatureText::ReadOnlyFormat => "this file format is read-only.".to_owned(),
+        FeatureText::SettingsNotUnderstood => {
+            "the rating settings file cannot be read, is damaged or is from a newer version.".to_owned()
+        }
+        FeatureText::SwitchedOff => "rating is switched off.".to_owned(),
         FeatureText::SidecarOfAnotherImage => "the sidecar with this name belongs to another image.".to_owned(),
         FeatureText::ReadOnlySidecar => "the sidecar is read-only.".to_owned(),
         FeatureText::PhotoMissing => "the photo no longer exists.".to_owned(),
@@ -81,6 +124,21 @@ pub fn english(text: FeatureText<'_>) -> String {
         }
         FeatureText::NotSavedTitle => "Not saved".to_owned(),
         FeatureText::PreviewOnly { files } => format!("Preview only: {files}"),
+        FeatureText::RatingSwitch => "Rating, flags and labels".to_owned(),
+        FeatureText::SwitchNotSaved { detail } => format!("The rating switch was not saved ({detail})."),
+        FeatureText::RatingMenu => "Rating".to_owned(),
+        FeatureText::NoRating => "No rating".to_owned(),
+        FeatureText::Stars(1) => "1 star".to_owned(),
+        FeatureText::Stars(stars) => format!("{stars} stars"),
+        FeatureText::Picked => "Pick".to_owned(),
+        FeatureText::Rejected => "Reject".to_owned(),
+        FeatureText::Unflagged => "No flag".to_owned(),
+        FeatureText::Red => "Red".to_owned(),
+        FeatureText::Yellow => "Yellow".to_owned(),
+        FeatureText::Green => "Green".to_owned(),
+        FeatureText::Blue => "Blue".to_owned(),
+        FeatureText::NoLabel => "No colour label".to_owned(),
+        FeatureText::FilterDropped => "No photo matches the filter, so all photos are shown.".to_owned(),
     }
 }
 
@@ -99,6 +157,10 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
             "ảnh JPEG không có tệp RAW cùng tên thì chưa xếp hạng được. Ảnh không bị thay đổi.".to_owned()
         }
         FeatureText::ReadOnlyFormat => "định dạng tệp này chỉ đọc được.".to_owned(),
+        FeatureText::SettingsNotUnderstood => {
+            "không đọc được tệp cài đặt xếp hạng, tệp bị hỏng hoặc thuộc phiên bản mới hơn.".to_owned()
+        }
+        FeatureText::SwitchedOff => "chức năng xếp hạng đang tắt.".to_owned(),
         FeatureText::SidecarOfAnotherImage => "tệp đi kèm mang tên này thuộc về một ảnh khác.".to_owned(),
         FeatureText::ReadOnlySidecar => "tệp đi kèm đang ở chế độ chỉ đọc.".to_owned(),
         FeatureText::PhotoMissing => "ảnh không còn tồn tại.".to_owned(),
@@ -115,6 +177,20 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         }
         FeatureText::NotSavedTitle => "Chưa lưu được".to_owned(),
         FeatureText::PreviewOnly { files } => format!("Chỉ có bản xem trước: {files}"),
+        FeatureText::RatingSwitch => "Xếp hạng, cờ và nhãn màu".to_owned(),
+        FeatureText::SwitchNotSaved { detail } => format!("Chưa lưu được công tắc xếp hạng ({detail})."),
+        FeatureText::RatingMenu => "Xếp hạng".to_owned(),
+        FeatureText::NoRating => "Bỏ số sao".to_owned(),
+        FeatureText::Stars(stars) => format!("{stars} sao"),
+        FeatureText::Picked => "Chọn".to_owned(),
+        FeatureText::Rejected => "Loại".to_owned(),
+        FeatureText::Unflagged => "Bỏ cờ".to_owned(),
+        FeatureText::Red => "Đỏ".to_owned(),
+        FeatureText::Yellow => "Vàng".to_owned(),
+        FeatureText::Green => "Xanh lá".to_owned(),
+        FeatureText::Blue => "Xanh dương".to_owned(),
+        FeatureText::NoLabel => "Bỏ nhãn màu".to_owned(),
+        FeatureText::FilterDropped => "Không ảnh nào khớp bộ lọc nên đang hiện tất cả ảnh.".to_owned(),
     }
 }
 
@@ -145,6 +221,8 @@ mod tests {
             not_saved(ValueText::Label),
             FeatureText::LoneJpeg,
             FeatureText::ReadOnlyFormat,
+            FeatureText::SettingsNotUnderstood,
+            FeatureText::SwitchedOff,
             FeatureText::SidecarOfAnotherImage,
             FeatureText::ReadOnlySidecar,
             FeatureText::PhotoMissing,
@@ -157,6 +235,21 @@ mod tests {
             FeatureText::ActionNotRun,
             FeatureText::NotSavedTitle,
             FeatureText::PreviewOnly { files: "F.cr3" },
+            FeatureText::RatingSwitch,
+            FeatureText::SwitchNotSaved { detail: "D" },
+            FeatureText::RatingMenu,
+            FeatureText::NoRating,
+            FeatureText::Stars(1),
+            FeatureText::Stars(5),
+            FeatureText::Picked,
+            FeatureText::Rejected,
+            FeatureText::Unflagged,
+            FeatureText::Red,
+            FeatureText::Yellow,
+            FeatureText::Green,
+            FeatureText::Blue,
+            FeatureText::NoLabel,
+            FeatureText::FilterDropped,
         ]
     }
 
@@ -176,6 +269,7 @@ mod tests {
                         assert!(sentence.contains(file) && sentence.ends_with(reason), "{sentence}");
                     }
                     FeatureText::BadSidecar { detail }
+                    | FeatureText::SwitchNotSaved { detail }
                     | FeatureText::NoBackup { detail }
                     | FeatureText::Failed { detail } => assert!(sentence.contains(detail), "{sentence}"),
                     FeatureText::Stranded { kept, detail } => {
