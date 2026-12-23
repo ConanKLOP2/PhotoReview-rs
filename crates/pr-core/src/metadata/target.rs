@@ -7,6 +7,9 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use super::model::{LabelNames, XmpMetadata};
+use super::sidecar::read_bytes;
+use super::xmp_read::read;
 use crate::abstractions::FileSystem;
 use crate::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_supported_with};
 use crate::file_actions::companions::is_sidecar_owning_raw;
@@ -96,4 +99,15 @@ pub fn sidecar_target(fs: &dyn FileSystem, photo: &str) -> io::Result<Result<Sid
         image,
         sidecar: sidecar.to_path_buf(),
     }))
+}
+
+/// The values in the sidecar of `photo`, read now. Nothing is set when the photo gets no sidecar, has none or has one
+/// the parser refuses. `Err` when the folder or the sidecar cannot be read.
+pub fn read_photo_xmp(fs: &dyn FileSystem, photo: &str, names: &LabelNames) -> io::Result<XmpMetadata> {
+    let Ok(target) = sidecar_target(fs, photo)? else {
+        return Ok(XmpMetadata::default());
+    };
+    Ok(read_bytes(fs, &target.sidecar)?
+        .and_then(|bytes| read(&bytes, names).ok())
+        .unwrap_or_default())
 }
