@@ -861,6 +861,8 @@ pub struct MainViewModel {
     /// The shell takes this plan after releasing its view-model borrow, before opening the modal.
     pub(super) pending_rename_prompt: Option<super::rename_prompt::PreparedRenamePrompt>,
     pub(super) next_ticket: u64,
+    /// `next_ticket` when the current folder load started: a key held with a smaller one was pressed before it.
+    pub(super) load_first_ticket: u64,
     /// The turn of the file command that is running (released when the controller reports `Done`).
     pub(super) active_gate_turn: Option<GateTurn>,
     /// A `present` requested by a controller sink is outstanding; `on_present_finished` is owed to the file-action controller.
@@ -990,6 +992,7 @@ impl MainViewModel {
             queued_file_commands: HashMap::new(),
             pending_rename_prompt: None,
             next_ticket: 0,
+            load_first_ticket: 0,
             active_gate_turn: None,
             controller_present_outstanding: false,
             settings_reloads_waiting: 0,

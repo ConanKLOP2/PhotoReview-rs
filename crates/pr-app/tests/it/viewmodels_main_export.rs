@@ -17,9 +17,10 @@ use pr_app::localization::feature_texts::{self, ExportText, FeatureText};
 use pr_app::menus::export::ExportMenuAction;
 use pr_core::abstractions::UiAction;
 use pr_core::library::json_store::StoreError;
+use pr_core::model::RawPairMode;
 use pr_core::sync::CancelToken;
 use pr_imaging::develop::ToneRecipe;
-use support::main_env::MainEnv;
+use support::main_env::{EnvOptions, MainEnv};
 use support::preview_fakes::lock;
 
 struct Exporter {
@@ -141,6 +142,34 @@ fn export_without_saved_edit_sends_a_neutral_edit_and_default_options() {
     assert_eq!(MainEnv::leaf(&requests[0].source), "1.jpg");
     assert_eq!(requests[0].edit, ExportEdit::default());
     assert_eq!(requests[0].options, ExportOptions::default());
+}
+
+#[test]
+fn export_of_a_capture_pair_takes_the_member_on_screen() {
+    let mut env = MainEnv::with_options(EnvOptions {
+        settings: Box::new(|settings| {
+            settings.raw_support_enabled = true;
+            settings.raw_pair_mode = RawPairMode::PreferJpeg;
+        }),
+        ..EnvOptions::default()
+    });
+    let exporter = Arc::new(Exporter {
+        requests: Mutex::new(Vec::new()),
+        failure: Mutex::new(None),
+        panics: AtomicBool::new(false),
+    });
+    env.vm.set_exporter(exporter.clone());
+    let (folder, _) = env.images("album", &["1.jpg", "1.cr3"]);
+    env.open(&folder);
+    env.vm.toggle_capture_group_member();
+    env.settle();
+
+    env.vm.export_current();
+    env.settle();
+
+    let requests = exporter.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(MainEnv::leaf(&requests[0].source), "1.cr3");
 }
 
 #[test]

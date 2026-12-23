@@ -74,6 +74,8 @@ pub enum FeatureText<'a> {
     },
     /// A file action or held keys were dropped, because the photo they were meant for is no longer certain.
     ActionNotRun,
+    /// Shift on a rating, flag or label key did not move on: a file command waits for this photo.
+    AdvanceHeld,
     /// Title of the dialog that names the changes that failed while the window was closing.
     NotSavedTitle,
     /// Compare is zoomed past the preview of `files` and no full-resolution image can be shown.
@@ -457,6 +459,7 @@ pub fn english(text: FeatureText<'_>) -> String {
         FeatureText::ActionNotRun => {
             "Not done: the photo these keys were meant for could not be told for sure, so they were skipped.".to_owned()
         }
+        FeatureText::AdvanceHeld => "Set. Staying on this photo: a file command is still waiting for it.".to_owned(),
         FeatureText::NotSavedTitle => "Not saved".to_owned(),
         FeatureText::PreviewOnly { files } => format!("Preview only: {files}"),
         FeatureText::RatingSwitch => "Rating, flags and labels".to_owned(),
@@ -582,6 +585,7 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::ActionNotRun => {
             "Chưa thực hiện: không chắc các phím này dành cho ảnh nào nên đã bỏ qua.".to_owned()
         }
+        FeatureText::AdvanceHeld => "Đã gán. Chưa sang ảnh sau vì còn lệnh file đang chờ ảnh này.".to_owned(),
         FeatureText::NotSavedTitle => "Chưa lưu được".to_owned(),
         FeatureText::PreviewOnly { files } => format!("Chỉ có bản xem trước: {files}"),
         FeatureText::RatingSwitch => "Xếp hạng, cờ và nhãn màu".to_owned(),
@@ -765,6 +769,7 @@ mod tests {
             FeatureText::Failed { detail: "D" },
             FeatureText::Stranded { kept: "K", detail: "D" },
             FeatureText::ActionNotRun,
+            FeatureText::AdvanceHeld,
             FeatureText::NotSavedTitle,
             FeatureText::PreviewOnly { files: "F.cr3" },
             FeatureText::RatingSwitch,

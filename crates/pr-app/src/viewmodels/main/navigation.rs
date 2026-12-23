@@ -595,6 +595,9 @@ impl MainViewModel {
         self.queue_collection_op(CollectionOp::Load);
         self.folder_load_epoch += 1;
         let epoch = self.folder_load_epoch;
+        // Rust-only (R5a): sets the keys pressed from here on apart from the older ones.
+        self.next_ticket += 1;
+        self.load_first_ticket = self.next_ticket;
         self.newest_loaded_request = self.newest_loaded_request.max(number);
         if purpose == OpenPurpose::User {
             self.newest_loaded_open = self.newest_loaded_open.max(number);
