@@ -903,7 +903,8 @@ fn opening_the_survey_drops_the_edit_jobs() {
 
     rig.open_survey(&[A, B]);
 
-    assert!(!rig.f.presenter.is_developing());
+    // The renders are still held: only dropped jobs let this end. One that had just finished may have left a report.
+    rig.f.pump_until(|f| !f.presenter.is_developing());
     gate.open();
     rig.settle();
     assert!(!rig.any_edited());
