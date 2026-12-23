@@ -3,6 +3,7 @@
 
 use pr_core::metadata::{
     Flag, JpegXmpError, Label, LabelNames, MAX_JPEG_XMP_BYTES, Rating, XmpChange, XmpError, patch, patch_jpeg, read,
+    verify_jpeg_patch,
 };
 
 const DATE: &str = "2030-01-02T03:04:05+07:00";
@@ -427,4 +428,190 @@ fn patch_jpeg_refused_packet_is_reported() {
         apply(&jpeg(&[], b""), &padded),
         Err(JpegXmpError::Xmp(XmpError::InvalidText))
     );
+}
+
+fn put16(bytes: &mut [u8], at: usize, value: u16, little: bool) {
+    let value = if little {
+        value.to_le_bytes()
+    } else {
+        value.to_be_bytes()
+    };
+    bytes[at..at + 2].copy_from_slice(&value);
+}
+
+fn put32(bytes: &mut [u8], at: usize, value: u32, little: bool) {
+    let value = if little {
+        value.to_le_bytes()
+    } else {
+        value.to_be_bytes()
+    };
+    bytes[at..at + 4].copy_from_slice(&value);
+}
+
+fn get32(bytes: &[u8], at: usize, little: bool) -> u32 {
+    let value = bytes[at..at + 4].try_into().unwrap();
+    if little {
+        u32::from_le_bytes(value)
+    } else {
+        u32::from_be_bytes(value)
+    }
+}
+
+/// An MPF segment of two pictures. From the byte order field: the IFD at 8, its version, count and entry-table tags
+/// at 10, 22 and 34, and the two 16-byte picture entries at 50 and 66.
+fn mpf_of(little: bool, first_size: u32, second_size: u32, second_offset: u32) -> Vec<u8> {
+    let mut index = vec![0; 82];
+    index[..4].copy_from_slice(if little { b"II*\0" } else { b"MM\0*" });
+    put32(&mut index, 4, 8, little);
+    put16(&mut index, 8, 3, little);
+    for (at, tag, kind, count, value) in [(10, 0xB000, 7, 4, 0), (22, 0xB001, 4, 1, 2), (34, 0xB002, 7, 32, 50)] {
+        put16(&mut index, at, tag, little);
+        put16(&mut index, at + 2, kind, little);
+        put32(&mut index, at + 4, count, little);
+        put32(&mut index, at + 8, value, little);
+    }
+    put32(&mut index, 54, first_size, little);
+    put32(&mut index, 70, second_size, little);
+    put32(&mut index, 74, second_offset, little);
+    segment(0xE2, &[&b"MPF\0"[..], &index].concat())
+}
+
+fn second_picture() -> Vec<u8> {
+    jpeg(&[app0()], b"")
+}
+
+/// A first picture with the segments `before` and `after` its index, `gap` bytes of padding and a second picture.
+fn two_pictures(little: bool, before: &[Vec<u8>], after: &[Vec<u8>], gap: usize) -> Vec<u8> {
+    let (before, after) = (before.concat(), after.concat());
+    let second = second_picture();
+    let first = 2 + before.len() + mpf_of(little, 0, 0, 0).len() + after.len() + image().len() + gap;
+    let base = 2 + before.len() + 8;
+    let number = |value: usize| u32::try_from(value).unwrap();
+    let index = mpf_of(little, number(first), number(second.len()), number(first - base));
+    [vec![0xFF, 0xD8], before, index, after, image(), vec![0; gap], second].concat()
+}
+
+/// Where the byte order field of the index is.
+fn mpf_base(jpeg: &[u8]) -> usize {
+    jpeg.windows(4).position(|w| w == b"MPF\0").unwrap() + 4
+}
+
+/// The index of `out` still finds both pictures and differs from that of `input` only in the first size.
+fn check_index(input: &[u8], out: &[u8], little: bool) {
+    let (old, new) = (mpf_base(input), mpf_base(out));
+    let grown = i64::try_from(out.len()).unwrap() - i64::try_from(input.len()).unwrap();
+    assert_ne!(grown, 0);
+    assert_eq!(
+        i64::from(get32(out, new + 54, little)),
+        i64::from(get32(input, old + 54, little)) + grown
+    );
+    assert_eq!(out[new..new + 54], input[old..old + 54]);
+    assert_eq!(out[new + 58..new + 82], input[old + 58..old + 82]);
+    let second = new + usize::try_from(get32(out, new + 74, little)).unwrap();
+    assert_eq!(out[second..], second_picture()[..]);
+    assert_eq!(verify_jpeg_patch(input, out), Ok(()));
+}
+
+#[test]
+fn patch_jpeg_mpf_change_of_length_updates_only_the_first_size() {
+    let bare = xmp(document("xmp:Rating=\"2\" xmp:Label=\"Green\"").as_bytes());
+    for little in [false, true] {
+        for gap in [0, 7] {
+            // Grows, shrinks, and is inserted.
+            for (before, change) in [
+                (vec![app0(), bare.clone()], picked()),
+                (vec![app0(), bare.clone()], XmpChange::Label(None)),
+                (vec![app0(), exif()], stars(3)),
+            ] {
+                let input = two_pictures(little, &before, &[], gap);
+                let out = written(&input, &change);
+                check_index(&input, &out, little);
+            }
+        }
+    }
+}
+
+#[test]
+fn patch_jpeg_mpf_that_cannot_be_proven_right_is_refused() {
+    let bare = xmp(document("xmp:Rating=\"2\"").as_bytes());
+    let good = two_pictures(false, std::slice::from_ref(&bare), &[], 0);
+    assert!(apply(&good, &picked()).unwrap().is_some());
+
+    let base = mpf_base(&good);
+    let first = get32(&good, base + 54, false);
+    let offset = get32(&good, base + 74, false);
+    for (case, at, value) in [
+        ("byte order", base, 0x5858_002A),
+        ("IFD outside the segment", base + 4, 0xFFFF_FFF0),
+        ("IFD inside the header", base + 4, 4),
+        ("no picture count", base + 22, 0xB004_0004),
+        ("no entry table", base + 34, 0xB004_0007),
+        ("table of another length", base + 38, 31),
+        ("no pictures", base + 30, 0),
+        ("more pictures than entries", base + 30, 3),
+        ("table outside the segment", base + 42, 80),
+        ("first picture elsewhere", base + 58, 1),
+        ("second picture at offset 0", base + 74, 0),
+        ("second picture past the end", base + 70, 0x00FF_FFFF),
+        ("second picture without a start marker", base + 74, offset + 1),
+        ("first size short of its end", base + 54, first - 1),
+        ("first size into the second picture", base + 54, first + 1),
+    ] {
+        let mut input = good.clone();
+        put32(&mut input, at, value, false);
+        assert_eq!(apply(&input, &picked()), Err(JpegXmpError::MultiPicture), "{case}");
+    }
+
+    let cases = [
+        (
+            "XMP behind the index",
+            two_pictures(false, &[], std::slice::from_ref(&bare), 0),
+        ),
+        (
+            "two indexes",
+            two_pictures(false, std::slice::from_ref(&bare), &[mpf()], 0),
+        ),
+        (
+            "index behind the image data",
+            [vec![0xFF, 0xD8], frame(0xC0), scan(), mpf(), vec![0xFF, 0xD9]].concat(),
+        ),
+    ];
+    for (case, input) in cases {
+        assert_eq!(apply(&input, &picked()), Err(JpegXmpError::MultiPicture), "{case}");
+    }
+}
+
+#[test]
+fn verify_jpeg_patch_refuses_any_other_difference() {
+    let bare = xmp(document("xmp:Rating=\"2\"").as_bytes());
+    let input = two_pictures(false, &[app0(), bare], &[], 0);
+    let out = written(&input, &picked());
+    assert_eq!(verify_jpeg_patch(&input, &out), Ok(()));
+
+    let base = mpf_base(&out);
+    let scan_data = out.len() - second_picture().len() - 3;
+    for (case, at) in [
+        ("before the XMP", 8),
+        ("first size", base + 57),
+        ("second offset", base + 77),
+        ("scan data", scan_data),
+        ("second picture", out.len() - 3),
+    ] {
+        let mut wrong = out.clone();
+        wrong[at] ^= 1;
+        assert_eq!(
+            verify_jpeg_patch(&input, &wrong),
+            Err(JpegXmpError::Unverified),
+            "{case}"
+        );
+    }
+
+    // Without a change of length the first size has to stay too.
+    let mut same_length = input.clone();
+    let at = mpf_base(&input) + 57;
+    same_length[at] ^= 1;
+    assert_eq!(verify_jpeg_patch(&input, &same_length), Err(JpegXmpError::Unverified));
+
+    let plain = jpeg(&[app0()], b"");
+    assert_eq!(verify_jpeg_patch(&plain, &plain), Err(JpegXmpError::Unverified));
 }

@@ -235,6 +235,20 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - A file with a multi-picture index (APP2 `MPF`) is written only when its length stays the same, because the index holds file offsets. So a camera JPEG with MPF and no XMP is refused. Alternative rejected for now: rewriting the MPF offsets, which changes a second segment.
 - Bytes after the end of image are copied unread. An Exif or Windows rating is not updated.
 
+### Writing XMP inside a JPEG (plan PR R7, first half)
+
+`SidecarWriter::write_jpeg_replacing` (`pr-core` `metadata/jpeg_writer.rs`). Nothing outside `pr-core` calls it; it merges only after the owner check.
+
+- Same result types and the same swap, put-back and recovery code as for sidecars ("Settings and sidecar writer"): expected-value check for undo, previous value, unchanged without touching the file, read-only refusal, temp file beside the photo, `ReplaceFileW`, one retry. A file without XMP gets a segment, so the outcome is never "created". Files above 256 MiB are refused (the whole file is held in memory).
+- Before the swap the new bytes are checked: apart from the XMP segment they equal the original (`verify_jpeg_patch`), the field reads as written, and the temp file reads back as those bytes.
+- Backup: only the old XMP packet (at most 65,502 bytes) goes to `xmp-backup`, listed with the path of the JPEG; a file without XMP gets none. Copies of whole photos would not fit the cap (200 MB); the rest of the file is protected by the checks before the swap and by the displaced `.old`, which is deleted only after it compared equal to the bytes that were patched. Restoring the packet by hand restores the metadata, not the exact file. Alternative rejected: a full copy per write.
+- A JPEG another program saves in the swap window is put back and never copied; any file of another program is never deleted. Where the sidecar writer would delete a backed-up older save, the write fails and names the file that keeps it. A process that dies can leave `<name>.jpg.<32 hex>.tmp` (photo untouched) or `.old` (the whole old photo); nothing removes them.
+- Multi-picture index (MPF). This replaces "written only when its length stays the same" above, and is the single exception to "only the XMP segment changes": when the XMP segment changes length, the size of the first picture in the index is updated. Offsets count from the MP header, so they stay right when the header and the other pictures both lie after the XMP segment. Allowed only when that is provable: one index, before the image data, behind the XMP segment (or the place of a new one), well formed, first picture at offset 0 with a size that reaches its end of image and no further than the next picture, every other picture behind the first and starting with a JPEG start marker. Every other case is refused. The layout was taken from memory of CIPA DC-007 and not checked on real camera files.
+- Not detectable: a vendor trailer or maker note that holds absolute file offsets goes stale when the length changes. Check this and real MPF files in the owner check.
+- Target (`metadata_target`): embedding happens only when the caller asks. A JPEG then gets its own bytes written, and also its RAW's sidecar when it has one. `sidecar_target` and its answers are unchanged.
+- Reading (`read_jpeg_xmp`) reads the head of the file up to the first XMP segment or the image data.
+- Undo of the feature: revert the PR.
+
 ### Rust-only JSON stores
 
 `collections.json`, `edits.json` and `presets.json` can be open in several processes, one per folder. Every change takes a lock file (opened with `OpenOptionsExt::share_mode(0)`, retried for a bounded time on a sharing violation; closing the handle or ending the process releases it), reloads the file, applies that one change and writes it with `FileSystem::write_all_text_atomic(.., durable = true)`. A damaged file or a file of a newer version is read-only and never overwritten. Unknown fields are kept. Alternative rejected: `std::fs::File::lock`, stable only from Rust 1.89, above the declared `rust-version` 1.86.

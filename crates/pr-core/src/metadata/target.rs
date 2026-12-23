@@ -3,10 +3,13 @@
 //! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, R5a; ADR-D-2026-12-22). A proprietary RAW uses
 //! `<base>.xmp`; a JPEG with a same-name RAW on disk writes that RAW's sidecar (also when RAW support is off, so the
 //! disk is asked, never the catalog); a lone JPEG and every other format are refused.
+//!
+//! [`metadata_target`] (R7) also names the JPEG itself, only when its caller asks for embedded XMP.
 
 use std::io;
 use std::path::{Path, PathBuf};
 
+use super::jpeg_xmp::head_packet;
 use super::model::{LabelNames, XmpMetadata};
 use super::sidecar::{read_bytes, read_limited};
 use super::xmp_read::read;
@@ -111,6 +114,50 @@ pub fn sidecar_target(fs: &dyn FileSystem, photo: &str) -> io::Result<Result<Sid
         image,
         sidecar: sidecar_path(&directory, base),
     }))
+}
+
+/// Where a change goes when XMP inside JPEG files may be asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MetadataTarget {
+    Sidecar(SidecarTarget),
+    /// Into the JPEG's own bytes: it has no sidecar it may write.
+    Embedded(PathBuf),
+    /// A JPEG whose RAW takes the sidecar: both are written.
+    Both {
+        image: PathBuf,
+        sidecar: SidecarTarget,
+    },
+}
+
+/// [`sidecar_target`], or with `embed_in_jpeg` the JPEG itself as well (beside its RAW's sidecar) or instead (when it
+/// gets none: its own bytes are writable whatever the reason). Without it, and for every other file, the answer is
+/// that of [`sidecar_target`].
+pub fn metadata_target(
+    fs: &dyn FileSystem,
+    photo: &str,
+    embed_in_jpeg: bool,
+) -> io::Result<Result<MetadataTarget, TargetRefusal>> {
+    let sidecar = sidecar_target(fs, photo)?;
+    if !embed_in_jpeg || !is_jpeg(photo) {
+        return Ok(sidecar.map(MetadataTarget::Sidecar));
+    }
+    let image = PathBuf::from(photo);
+    Ok(Ok(match sidecar {
+        Ok(sidecar) => MetadataTarget::Both { image, sidecar },
+        Err(_) => MetadataTarget::Embedded(image),
+    }))
+}
+
+/// The values in the XMP inside the JPEG `photo`, reading only the head of the file. Nothing is set for another kind
+/// of file (it is not opened), a JPEG without XMP or one the parser refuses. `Err` when the file cannot be read.
+pub fn read_jpeg_xmp(fs: &dyn FileSystem, photo: &str, names: &LabelNames) -> io::Result<XmpMetadata> {
+    if !is_jpeg(photo) {
+        return Ok(XmpMetadata::default());
+    }
+    let mut stream = fs.open_read_shared(Path::new(photo), 4096)?;
+    Ok(head_packet(stream.as_mut())?
+        .and_then(|packet| read(&packet, names).ok())
+        .unwrap_or_default())
 }
 
 /// The bytes of the sidecar `photo` shows; `None` when it shows nothing (it has none or gets none). The sidecar is

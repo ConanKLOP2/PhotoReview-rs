@@ -1,9 +1,12 @@
 //! XMP embedded in a JPEG: change one field by rewriting only the XMP APP1 segment.
 //!
-//! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, R7; ADR-D-2026-12-22). Pure: bytes in, new bytes out.
-//! Nothing calls it yet, and nothing was checked against a real Lightroom Classic.
+//! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, R7; ADR-D-2026-12-22). Patching is pure: bytes in, new
+//! bytes out; `jpeg_writer.rs` puts them on disk. Nothing was checked against a real Lightroom Classic.
 
+use std::io::{self, Read};
 use std::ops::Range;
+
+use crate::abstractions::ReadSeek;
 
 use super::model::{LabelNames, XmpChange, XmpError};
 use super::sidecar::TEMPLATE;
@@ -20,6 +23,9 @@ const EXTENDED_PROPERTY: &[u8] = b"HasExtendedXMP";
 const NEW_PADDING: usize = 2048;
 /// Marker, length field and namespace of the XMP segment.
 const SEGMENT_OVERHEAD: usize = 4 + XMP_HEADER.len();
+/// Segments (and fill bytes) looked at when only the head of a file is read.
+const MAX_HEAD_SEGMENTS: u32 = 1024;
+const MAX_HEAD_FILL_BYTES: u32 = 65_536;
 
 /// Why a JPEG is refused. A refused file must be left untouched.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,8 +42,12 @@ pub enum JpegXmpError {
     Signed,
     /// The old or new packet is above [`MAX_JPEG_XMP_BYTES`].
     SegmentTooLarge,
-    /// The file has a multi-picture index (MPF) and the XMP segment would change length.
+    /// The XMP segment would change length and the multi-picture index (MPF) cannot be proven to stay right.
     MultiPicture,
+    /// The file is larger than the writer reads.
+    FileTooLarge,
+    /// The new bytes, in memory or read back from disk, are not the expected ones.
+    Unverified,
     /// The packet itself is refused.
     Xmp(XmpError),
 }
@@ -51,7 +61,9 @@ impl std::fmt::Display for JpegXmpError {
             JpegXmpError::SeveralXmp => f.write_str("JPEG has more than one XMP segment"),
             JpegXmpError::Signed => f.write_str("JPEG is signed"),
             JpegXmpError::SegmentTooLarge => f.write_str("XMP does not fit in one JPEG segment"),
-            JpegXmpError::MultiPicture => f.write_str("JPEG holds several pictures and its XMP cannot grow"),
+            JpegXmpError::MultiPicture => f.write_str("JPEG holds several pictures and its index cannot be kept right"),
+            JpegXmpError::FileTooLarge => f.write_str("JPEG is too large to rewrite"),
+            JpegXmpError::Unverified => f.write_str("the new JPEG did not pass verification"),
             JpegXmpError::Xmp(error) => std::fmt::Display::fmt(error, f),
         }
     }
@@ -69,7 +81,8 @@ impl From<XmpError> for JpegXmpError {
 ///
 /// Returns `None` when the file already says so (or it has no XMP and the change only removes).
 /// Otherwise only the XMP APP1 segment differs from the input, or is new. The segment keeps its
-/// length when the packet has enough padding.
+/// length when the packet has enough padding. One exception: in a file with a multi-picture index
+/// whose XMP segment changes length, the size of the first picture in that index changes too.
 pub fn patch_jpeg(
     jpeg: &[u8],
     change: &XmpChange,
@@ -78,7 +91,7 @@ pub fn patch_jpeg(
 ) -> Result<Option<Vec<u8>>, JpegXmpError> {
     // Refusals of the file come first, also for a change that would do nothing.
     let layout = scan(jpeg)?;
-    let (range, packet) = match layout.xmp {
+    let (range, packet) = match layout.xmp.clone() {
         Some(range) => {
             let old = &jpeg[range.start + SEGMENT_OVERHEAD..range.end];
             if old.len() > MAX_JPEG_XMP_BYTES {
@@ -109,10 +122,13 @@ pub fn patch_jpeg(
         return Err(JpegXmpError::SegmentTooLarge);
     }
     let segment = SEGMENT_OVERHEAD + packet.len();
-    // The MPF index holds file offsets of the other pictures.
-    if layout.multi_picture && segment != range.len() {
-        return Err(JpegXmpError::MultiPicture);
-    }
+    // The MPF index says where the pictures are and how long they are. Nothing moves when the length stays.
+    let fix = match &layout.mpf {
+        Some(_) if segment != range.len() => {
+            Some(mpf_fix(jpeg, &layout, &range, segment).ok_or(JpegXmpError::MultiPicture)?)
+        }
+        _ => None,
+    };
     // The length field counts itself but not the marker.
     let length = u16::try_from(segment - 2).map_err(|_| JpegXmpError::SegmentTooLarge)?;
     let mut out = Vec::with_capacity(jpeg.len() - range.len() + segment);
@@ -122,7 +138,213 @@ pub fn patch_jpeg(
     out.extend_from_slice(XMP_HEADER);
     out.extend_from_slice(&packet);
     out.extend_from_slice(&jpeg[range.end..]);
+    if let Some(fix) = fix {
+        // The index lies behind the XMP segment, so its field moved with the change of length.
+        let at = fix.size_at - range.len() + segment;
+        out.get_mut(at..at + 4)
+            .ok_or(JpegXmpError::MultiPicture)?
+            .copy_from_slice(&fix.size);
+    }
     Ok(Some(out))
+}
+
+/// Whether `new` is `old` with nothing but its XMP segment replaced or inserted (and, where the multi-picture index
+/// makes it necessary, the size of the first picture). Looks at both files itself instead of trusting how `new` was
+/// built.
+pub fn verify_jpeg_patch(old: &[u8], new: &[u8]) -> Result<(), JpegXmpError> {
+    let before = scan(old)?;
+    let after = scan(new).map_err(|_| JpegXmpError::Unverified)?;
+    let removed = before.xmp.clone().unwrap_or(before.insert_at..before.insert_at);
+    let added = after.xmp.ok_or(JpegXmpError::Unverified)?;
+    if removed.start != added.start || old.get(..removed.start) != new.get(..added.start) {
+        return Err(JpegXmpError::Unverified);
+    }
+    let (old_rest, new_rest) = (&old[removed.end..], &new[added.end..]);
+    let same = if before.mpf.is_some() && added.len() != removed.len() {
+        let fix = mpf_fix(old, &before, &removed, added.len()).ok_or(JpegXmpError::Unverified)?;
+        let at = fix.size_at - removed.end;
+        old_rest.len() == new_rest.len()
+            && new_rest.get(at..at + 4) == Some(&fix.size[..])
+            && old_rest.get(..at) == new_rest.get(..at)
+            && old_rest.get(at + 4..) == new_rest.get(at + 4..)
+    } else {
+        old_rest == new_rest
+    };
+    if same { Ok(()) } else { Err(JpegXmpError::Unverified) }
+}
+
+/// The XMP packet of a JPEG whose whole bytes are in `jpeg`, after every refusal of the file structure.
+pub(super) fn jpeg_packet(jpeg: &[u8]) -> Result<Option<&[u8]>, JpegXmpError> {
+    let Some(range) = scan(jpeg)?.xmp else {
+        return Ok(None);
+    };
+    let packet = &jpeg[range.start + SEGMENT_OVERHEAD..range.end];
+    if packet.len() > MAX_JPEG_XMP_BYTES {
+        return Err(JpegXmpError::SegmentTooLarge);
+    }
+    Ok(Some(packet))
+}
+
+/// The first XMP packet in the head of a JPEG, reading in sequence and no further than that segment (or the first
+/// scan). `None` when there is none or the structure ends or breaks before it.
+pub(super) fn head_packet(stream: &mut dyn ReadSeek) -> io::Result<Option<Vec<u8>>> {
+    let mut start = [0; 2];
+    if !fill(stream, &mut start)? || start != [0xFF, 0xD8] {
+        return Ok(None);
+    }
+    let mut fill_bytes = 0;
+    for _ in 0..MAX_HEAD_SEGMENTS {
+        let mut marker = [0; 2];
+        if !fill(stream, &mut marker)? || marker[0] != 0xFF {
+            return Ok(None);
+        }
+        let mut code = [marker[1]];
+        while code[0] == 0xFF {
+            fill_bytes += 1;
+            if fill_bytes > MAX_HEAD_FILL_BYTES || !fill(stream, &mut code)? {
+                return Ok(None);
+            }
+        }
+        match code[0] {
+            // TEM has no length.
+            0x01 => continue,
+            // No length either, or the image data starts: XMP does not come after it.
+            0x00 | 0xD0..=0xDA => return Ok(None),
+            _ => {}
+        }
+        let mut length = [0; 2];
+        if !fill(stream, &mut length)? {
+            return Ok(None);
+        }
+        let Some(mut payload) = usize::from(u16::from_be_bytes(length)).checked_sub(2) else {
+            return Ok(None);
+        };
+        if code[0] == 0xE1 && payload >= XMP_HEADER.len() {
+            let mut header = [0; XMP_HEADER.len()];
+            if !fill(stream, &mut header)? {
+                return Ok(None);
+            }
+            payload -= header.len();
+            if header[..] == *XMP_HEADER {
+                let mut packet = vec![0; payload];
+                return Ok(fill(stream, &mut packet)?.then_some(packet));
+            }
+        }
+        // Read, not sought, so that the reads stay in sequence.
+        io::copy(&mut (&mut *stream).take(payload as u64), &mut io::sink())?;
+    }
+    Ok(None)
+}
+
+/// Fill `buffer`; `false` when the stream ends first.
+fn fill(stream: &mut dyn ReadSeek, buffer: &mut [u8]) -> io::Result<bool> {
+    match stream.read_exact(buffer) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// The one field of a multi-picture index that a change of length before it makes stale.
+struct MpfFix {
+    /// Where the size of the first picture is in the old file.
+    size_at: usize,
+    /// Its new value, in the byte order of the index.
+    size: [u8; 4],
+}
+
+/// The new size of the first picture when the XMP segment `xmp` becomes `segment` bytes long, or `None` when the
+/// index cannot be proven to stay right with that one change.
+///
+/// Layout (CIPA DC-007): `FF E2`, segment length, `MPF\0`, then the MP header: byte order (`II*\0` or `MM\0*`) and
+/// the offset of the MP index IFD. The IFD has the number of pictures (tag B001) and points to the MP entries (tag
+/// B002), 16 bytes per picture: attribute, size, data offset and two dependent entry numbers. Every offset counts
+/// from the byte order field, except that the first picture has data offset 0 and its size counts from the start of
+/// the file. So a change of length before the MP header moves the header and the other pictures together: their
+/// offsets stay right and only the first size is stale. That the other pictures really start where header-relative
+/// offsets say is checked by looking for their start marker.
+fn mpf_fix(jpeg: &[u8], layout: &Layout, xmp: &Range<usize>, segment: usize) -> Option<MpfFix> {
+    let mpf = layout.mpf.clone()?;
+    if layout.mpf_unsure || xmp.end > mpf.start {
+        return None;
+    }
+    // Marker, length and `MPF\0`. Nothing of the index is read beyond its segment.
+    let base = mpf.start.checked_add(8)?;
+    let index = jpeg.get(..mpf.end)?;
+    let little = match index.get(base..base.checked_add(4)?)? {
+        b"II*\0" => true,
+        b"MM\0*" => false,
+        _ => return None,
+    };
+    let short = |at: usize| -> Option<u16> {
+        let bytes: [u8; 2] = index.get(at..at.checked_add(2)?)?.try_into().ok()?;
+        Some(if little {
+            u16::from_le_bytes(bytes)
+        } else {
+            u16::from_be_bytes(bytes)
+        })
+    };
+    let long = |at: usize| -> Option<u32> {
+        let bytes: [u8; 4] = index.get(at..at.checked_add(4)?)?.try_into().ok()?;
+        Some(if little {
+            u32::from_le_bytes(bytes)
+        } else {
+            u32::from_be_bytes(bytes)
+        })
+    };
+    let wide = |value: u32| usize::try_from(value).ok();
+    // An offset from the header, behind the header itself.
+    let from_base = |value: u32| -> Option<usize> { base.checked_add(wide(value).filter(|offset| *offset >= 8)?) };
+
+    let ifd = from_base(long(base.checked_add(4)?)?)?;
+    let (mut pictures, mut table) = (None, None);
+    for entry in 0..usize::from(short(ifd)?) {
+        let at = ifd.checked_add(2 + entry * 12)?;
+        let (tag, kind) = (short(at)?, short(at.checked_add(2)?)?);
+        let count = long(at.checked_add(4)?)?;
+        let value = long(at.checked_add(8)?)?;
+        match tag {
+            0xB001 if pictures.is_none() && kind == 4 && count == 1 => pictures = Some(wide(value)?),
+            0xB002 if table.is_none() && kind == 7 => table = Some((wide(count)?, from_base(value)?)),
+            0xB001 | 0xB002 => return None,
+            _ => {}
+        }
+    }
+    let (pictures, (length, table)) = (pictures?, table?);
+    if pictures == 0 || pictures.checked_mul(16)? != length {
+        return None;
+    }
+    // The whole table lies in the segment, which also bounds the number of pictures.
+    index.get(table..table.checked_add(length)?)?;
+    if long(table.checked_add(8)?)? != 0 {
+        return None;
+    }
+    let mut lowest = jpeg.len();
+    for picture in 1..pictures {
+        let at = table.checked_add(picture * 16)?;
+        let size = wide(long(at.checked_add(4)?)?)?;
+        let offset = wide(long(at.checked_add(8)?)?)?;
+        let start = base.checked_add(offset)?;
+        if offset == 0
+            || size < 4
+            || start < layout.end
+            || start.checked_add(size)? > jpeg.len()
+            || jpeg.get(start..start.checked_add(2)?)? != [0xFF, 0xD8]
+        {
+            return None;
+        }
+        lowest = lowest.min(start);
+    }
+    let size_at = table.checked_add(4)?;
+    let size = wide(long(size_at)?)?;
+    if size < layout.end || size > lowest {
+        return None;
+    }
+    let new = u32::try_from(size.checked_add(segment)?.checked_sub(xmp.len())?).ok()?;
+    Some(MpfFix {
+        size_at,
+        size: if little { new.to_le_bytes() } else { new.to_be_bytes() },
+    })
 }
 
 struct Layout {
@@ -130,7 +352,12 @@ struct Layout {
     xmp: Option<Range<usize>>,
     /// Where a new XMP segment goes: after the leading APP0 and Exif segments.
     insert_at: usize,
-    multi_picture: bool,
+    /// The first multi-picture index segment (APP2 `MPF`).
+    mpf: Option<Range<usize>>,
+    /// A second such segment, or one behind image data: the index is not understood.
+    mpf_unsure: bool,
+    /// Just past the end-of-image marker of the first picture.
+    end: usize,
 }
 
 /// Walk every segment and scan up to the end of the image. Bytes after it are not looked at.
@@ -141,7 +368,9 @@ fn scan(jpeg: &[u8]) -> Result<Layout, JpegXmpError> {
     let mut layout = Layout {
         xmp: None,
         insert_at: 2,
-        multi_picture: false,
+        mpf: None,
+        mpf_unsure: false,
+        end: 0,
     };
     let mut pos = 2;
     let mut seen_frame = false;
@@ -158,7 +387,10 @@ fn scan(jpeg: &[u8]) -> Result<Layout, JpegXmpError> {
         let code = *jpeg.get(pos + 1).ok_or(JpegXmpError::Damaged)?;
         match code {
             // End of image.
-            0xD9 if seen_scan => return Ok(layout),
+            0xD9 if seen_scan => {
+                layout.end = pos + 2;
+                return Ok(layout);
+            }
             // TEM has no length.
             0x01 => {
                 pos += 2;
@@ -191,7 +423,10 @@ fn scan(jpeg: &[u8]) -> Result<Layout, JpegXmpError> {
             0xE1 if payload.starts_with(EXTENSION_HEADER) => return Err(JpegXmpError::ExtendedXmp),
             // Any JUMBF: the continuation packets of a C2PA manifest do not all name it.
             0xEB if payload.starts_with(b"JP") => return Err(JpegXmpError::Signed),
-            0xE2 if payload.starts_with(b"MPF\0") => layout.multi_picture = true,
+            0xE2 if payload.starts_with(b"MPF\0") => {
+                layout.mpf_unsure |= seen_scan || layout.mpf.is_some();
+                layout.mpf.get_or_insert(pos..end);
+            }
             // DHT, JPG and DAC share the range of the frame markers.
             0xC4 | 0xC8 | 0xCC => {}
             0xC0..=0xCF => seen_frame = true,

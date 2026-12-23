@@ -31,7 +31,7 @@ fn document(rating: u8, exposure: &str) -> Vec<u8> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
-enum Failure {
+pub(crate) enum Failure {
     #[default]
     None,
     /// Nothing happens (`ReplaceFileW` errors 1175 and 1176).
@@ -40,18 +40,18 @@ enum Failure {
     Renamed,
 }
 
-type Hook = Box<dyn FnMut(&FakeFileSystem) + Send>;
+pub(crate) type Hook = Box<dyn FnMut(&FakeFileSystem) + Send>;
 
 /// `ReplaceFileW` on the in-memory disk.
 #[derive(Default)]
-struct FakeReplacer {
-    disk: Arc<FakeFileSystem>,
-    failure: Mutex<Failure>,
-    read_only: AtomicBool,
-    before: Mutex<Option<Hook>>,
-    calls: AtomicUsize,
+pub(crate) struct FakeReplacer {
+    pub(crate) disk: Arc<FakeFileSystem>,
+    pub(crate) failure: Mutex<Failure>,
+    pub(crate) read_only: AtomicBool,
+    pub(crate) before: Mutex<Option<Hook>>,
+    pub(crate) calls: AtomicUsize,
     /// The failure starts after this many calls.
-    sound_calls: AtomicUsize,
+    pub(crate) sound_calls: AtomicUsize,
 }
 
 impl FileReplacer for FakeReplacer {

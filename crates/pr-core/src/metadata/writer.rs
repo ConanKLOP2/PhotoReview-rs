@@ -10,6 +10,8 @@
 //! detected afterwards and put back, but the program may see the app's version for that moment, and a process that dies
 //! exactly there leaves the other program's content in `<sidecar>.<hex>.old` next to the sidecar. A process that dies
 //! before the swap can leave a `.tmp` file; the sidecar itself is then untouched.
+//!
+//! `jpeg_writer.rs` (R7) writes the XMP inside a JPEG through the same swap, put-back and recovery (`Kind`).
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -17,15 +19,45 @@ use std::sync::Arc;
 
 use crate::abstractions::{Clock, FileReplacer, FileSystem};
 
+use super::jpeg_writer::MAX_JPEG_FILE_BYTES;
+use super::jpeg_xmp::JpegXmpError;
 use super::model::{Flag, Label, LabelNames, Rating, XmpChange, XmpError};
-use super::sidecar::{BackupStore, TEMPLATE, discard, is_sidecar_path, read_bytes, side_path, write_new};
+use super::sidecar::{BackupStore, TEMPLATE, discard, is_sidecar_path, read_bytes, read_up_to, side_path, write_new};
 use super::xmp_patch::patch;
 use super::xmp_read::{LABEL, MAX_XMP_BYTES, PICK, RATING, text_value};
 
 /// One write, plus one retry when another program changed the file meanwhile.
-const ATTEMPTS: u32 = 2;
+pub(super) const ATTEMPTS: u32 = 2;
 /// Swaps spent on putting another program's newest save back.
 const PUT_BACK_ROUNDS: u32 = 3;
+
+/// What kind of file is swapped: it decides how much is read and what may be deleted afterwards.
+#[derive(Clone, Copy)]
+pub(super) enum Kind {
+    /// An `.xmp` file: another program's content is copied to the backup store, so it may be deleted.
+    Sidecar,
+    /// A JPEG: too large to copy, so only a file holding what this call wrote (or the original it patched and
+    /// compared) is ever deleted.
+    Jpeg { max_bytes: usize },
+}
+
+impl Kind {
+    fn limit(self) -> usize {
+        match self {
+            Kind::Sidecar => MAX_XMP_BYTES,
+            Kind::Jpeg { max_bytes } => max_bytes,
+        }
+    }
+
+    /// May a file read back from a swap be deleted? `ours`: it was expected to hold what this call wrote. A file read
+    /// only in part (an oversized sidecar) never is.
+    fn may_discard(self, bytes: &[u8], ours: bool) -> bool {
+        match self {
+            Kind::Sidecar => bytes.len() <= MAX_XMP_BYTES,
+            Kind::Jpeg { .. } => ours,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WriteOutcome {
@@ -48,7 +80,7 @@ pub enum Replaced {
 }
 
 /// The property text of `change`, `None` when the change removes the property.
-fn written_text(change: &XmpChange, names: &LabelNames) -> Option<String> {
+pub(super) fn written_text(change: &XmpChange, names: &LabelNames) -> Option<String> {
     match change {
         XmpChange::Rating(rating) => Some(rating.stars().to_string()),
         XmpChange::Flag(flag) => Some(flag.pick_text().to_owned()),
@@ -57,7 +89,7 @@ fn written_text(change: &XmpChange, names: &LabelNames) -> Option<String> {
 }
 
 /// The text of the field of `change` in a document; empty is absent.
-fn current_text(bytes: &[u8], change: &XmpChange) -> Result<Option<String>, XmpError> {
+pub(super) fn current_text(bytes: &[u8], change: &XmpChange) -> Result<Option<String>, XmpError> {
     let property = match change {
         XmpChange::Rating(_) => RATING,
         XmpChange::Flag(_) => PICK,
@@ -75,7 +107,7 @@ fn as_written(change: &XmpChange, names: &LabelNames) -> XmpChange {
 }
 
 /// What writing `change` over `text`, the old text of its field, replaced.
-fn restoring(change: &XmpChange, text: Option<&str>, names: &LabelNames) -> Replaced {
+pub(super) fn restoring(change: &XmpChange, text: Option<&str>, names: &LabelNames) -> Replaced {
     let previous = match change {
         XmpChange::Rating(_) => match text {
             None => Some(Rating::UNRATED),
@@ -115,6 +147,8 @@ pub enum SidecarError {
     NotExpected,
     /// The document is refused and stays as it is.
     Xmp(XmpError),
+    /// The JPEG is refused and stays as it is (never [`JpegXmpError::Xmp`], which is [`Self::Xmp`]).
+    Jpeg(JpegXmpError),
     /// No backup could be made, so nothing was changed.
     Backup(io::Error),
     Io(io::Error),
@@ -135,6 +169,7 @@ impl std::fmt::Display for SidecarError {
             SidecarError::Changed => f.write_str("another program is changing the XMP file"),
             SidecarError::NotExpected => f.write_str("the value in the XMP file has been changed since"),
             SidecarError::Xmp(error) => error.fmt(f),
+            SidecarError::Jpeg(error) => error.fmt(f),
             SidecarError::Backup(error) => write!(f, "no backup of the XMP file could be made: {error}"),
             SidecarError::Io(error) => error.fmt(f),
             SidecarError::Stranded { error, kept } => {
@@ -158,11 +193,21 @@ impl From<XmpError> for SidecarError {
     }
 }
 
+impl From<JpegXmpError> for SidecarError {
+    fn from(error: JpegXmpError) -> Self {
+        match error {
+            JpegXmpError::Xmp(error) => SidecarError::Xmp(error),
+            other => SidecarError::Jpeg(other),
+        }
+    }
+}
+
 pub struct SidecarWriter {
-    file_system: Arc<dyn FileSystem>,
-    replacer: Arc<dyn FileReplacer>,
-    clock: Arc<dyn Clock>,
-    backups: BackupStore,
+    pub(super) file_system: Arc<dyn FileSystem>,
+    pub(super) replacer: Arc<dyn FileReplacer>,
+    pub(super) clock: Arc<dyn Clock>,
+    pub(super) backups: BackupStore,
+    pub(super) max_jpeg_bytes: usize,
 }
 
 impl std::fmt::Debug for SidecarWriter {
@@ -185,7 +230,15 @@ impl SidecarWriter {
             replacer,
             clock,
             backups,
+            max_jpeg_bytes: MAX_JPEG_FILE_BYTES,
         }
+    }
+
+    /// Refuse JPEG files above `max` bytes instead of [`MAX_JPEG_FILE_BYTES`].
+    #[must_use]
+    pub fn with_max_jpeg_bytes(mut self, max: usize) -> Self {
+        self.max_jpeg_bytes = max;
+        self
     }
 
     /// Apply `change` to the sidecar of `image`, creating it when there is none.
@@ -245,7 +298,7 @@ impl SidecarWriter {
     }
 
     /// The path with links resolved and the letter case the file has on disk.
-    fn stored_path(&self, sidecar: &Path) -> Result<PathBuf, SidecarError> {
+    pub(super) fn stored_path(&self, sidecar: &Path) -> Result<PathBuf, SidecarError> {
         let real = self.file_system.resolve_real_path(sidecar)?;
         let mut names = self.file_system.get_stored_file_names(&real)?;
         if names.len() > 1 {
@@ -310,11 +363,33 @@ impl SidecarWriter {
         self.backups
             .save(self.replacer.as_ref(), target, old)
             .map_err(SidecarError::Backup)?;
+        self.commit(Kind::Sidecar, image, target, old, new)
+    }
 
+    /// Swap `new` in for `target`, which was read as `old`. `None`: the file changed meanwhile, try again.
+    pub(super) fn commit(
+        &self,
+        kind: Kind,
+        image: &Path,
+        target: &Path,
+        old: &[u8],
+        new: Vec<u8>,
+    ) -> Result<Option<WriteOutcome>, SidecarError> {
         let file_system = self.file_system.as_ref();
         let temp = side_path(target, "tmp");
         write_new(file_system, &temp, &new)?;
-        let unchanged = read_bytes(file_system, target).map(|now| now.as_deref() == Some(old));
+        if let Kind::Jpeg { .. } = kind {
+            // The check of the new bytes has to cover what reached the disk, not only what is in memory.
+            match read_up_to(file_system, &temp, kind.limit()) {
+                Ok(Some(written)) if written == new => {}
+                other => {
+                    discard(file_system, &temp);
+                    other?;
+                    return Err(JpegXmpError::Unverified.into());
+                }
+            }
+        }
+        let unchanged = read_up_to(file_system, target, kind.limit()).map(|now| now.as_deref() == Some(old));
         if !matches!(unchanged, Ok(true)) || !file_system.file_exists(image) {
             discard(file_system, &temp);
             unchanged?;
@@ -324,17 +399,17 @@ impl SidecarWriter {
         let displaced = side_path(target, "old");
         self.swap(target, &temp, &displaced)?;
 
-        match read_bytes(file_system, &displaced) {
+        match read_up_to(file_system, &displaced, kind.limit()) {
             Ok(Some(swapped_out)) if swapped_out == old => {
                 discard(file_system, &displaced);
                 Ok(Some(WriteOutcome::Updated))
             }
             // Another program saved between the last read and the swap: put its file back.
             Ok(Some(theirs)) => {
-                if let Err(error) = self.keep_copy(target, &theirs) {
+                if let Err(error) = self.keep_copy(kind, target, &theirs) {
                     return Err(SidecarError::Stranded { error, kept: displaced });
                 }
-                self.put_back(target, displaced, theirs, new)?;
+                self.put_back(kind, target, displaced, theirs, new)?;
                 Ok(None)
             }
             // Not checkable: keep the old file next to the sidecar.
@@ -363,50 +438,60 @@ impl SidecarWriter {
         Err(error.into())
     }
 
-    /// Back another program's content up. An oversized file is read only in part, so no copy is made of it; it is
-    /// never deleted either.
-    fn keep_copy(&self, target: &Path, bytes: &[u8]) -> io::Result<()> {
-        if bytes.len() <= MAX_XMP_BYTES {
+    /// Back another program's sidecar content up. An oversized file is read only in part, so no copy is made of it;
+    /// it is never deleted either. A JPEG is not copied: it is not deleted unless this call wrote it.
+    fn keep_copy(&self, kind: Kind, target: &Path, bytes: &[u8]) -> io::Result<()> {
+        if matches!(kind, Kind::Sidecar) && bytes.len() <= MAX_XMP_BYTES {
             self.backups.save(self.replacer.as_ref(), target, bytes)?;
         }
         Ok(())
     }
 
-    /// Delete a file holding `bytes`, unless they are only the start of it.
-    fn discard_read(&self, path: &Path, bytes: &[u8]) {
-        if bytes.len() <= MAX_XMP_BYTES {
+    /// Delete a file holding `bytes` if [`Kind::may_discard`] allows it, and say whether it did.
+    fn retire(&self, kind: Kind, path: &Path, bytes: &[u8], ours: bool) -> bool {
+        let may = kind.may_discard(bytes, ours);
+        if may {
             discard(self.file_system.as_ref(), path);
         }
+        may
     }
 
-    /// Give `target`, which holds `expected`, the content of `incoming` (another program's, `incoming_bytes`). A save
-    /// that lands meanwhile is newer and goes back the same way.
+    /// Give `target`, which holds `expected` (what this call wrote), the content of `incoming` (another program's,
+    /// `incoming_bytes`). A save that lands meanwhile is newer and goes back the same way.
     fn put_back(
         &self,
+        kind: Kind,
         target: &Path,
         mut incoming: PathBuf,
         mut incoming_bytes: Vec<u8>,
         mut expected: Vec<u8>,
     ) -> Result<(), SidecarError> {
         let file_system = self.file_system.as_ref();
+        let mut ours = true;
         for _ in 0..PUT_BACK_ROUNDS {
             let removed = side_path(target, "old");
             if let Err(error) = self.replacer.replace(target, &incoming, &removed) {
-                return Err(self.recover(target, &incoming, &removed, &expected, error));
+                return Err(self.recover(kind, target, &incoming, &removed, (&expected, ours), error));
             }
-            let bytes = match read_bytes(file_system, &removed) {
+            let bytes = match read_up_to(file_system, &removed, kind.limit()) {
                 Ok(Some(bytes)) => bytes,
                 Ok(None) => return Ok(()),
                 Err(error) => return Err(SidecarError::Stranded { error, kept: removed }),
             };
             if bytes == expected {
-                self.discard_read(&removed, &bytes);
+                if !self.retire(kind, &removed, &bytes, ours) && matches!(kind, Kind::Jpeg { .. }) {
+                    return Err(SidecarError::Stranded {
+                        error: io::Error::other("another program saved twice; its earlier version is kept"),
+                        kept: removed,
+                    });
+                }
                 return Ok(());
             }
-            if let Err(error) = self.keep_copy(target, &bytes) {
+            if let Err(error) = self.keep_copy(kind, target, &bytes) {
                 return Err(SidecarError::Stranded { error, kept: removed });
             }
             expected = std::mem::replace(&mut incoming_bytes, bytes);
+            ours = false;
             incoming = removed;
         }
         Err(SidecarError::Stranded {
@@ -415,15 +500,18 @@ impl SidecarWriter {
         })
     }
 
-    /// The swap of [`put_back`](Self::put_back) failed: leave the newest external content as `target`.
+    /// The swap of [`put_back`](Self::put_back) failed: leave the newest external content as `target`. `expected` is
+    /// what `target` held before that swap and whether this call wrote it.
     fn recover(
         &self,
+        kind: Kind,
         target: &Path,
         incoming: &Path,
         removed: &Path,
-        expected: &[u8],
+        expected: (&[u8], bool),
         error: io::Error,
     ) -> SidecarError {
+        let (expected, ours) = expected;
         let file_system = self.file_system.as_ref();
         if file_system.file_exists(target) {
             return if file_system.file_exists(incoming) {
@@ -437,7 +525,8 @@ impl SidecarWriter {
         }
         // `target` was renamed to `removed`, or another program took it away.
         let renamed = file_system.file_exists(removed);
-        let newer = renamed && !matches!(read_bytes(file_system, removed), Ok(Some(ref now)) if now == expected);
+        let newer =
+            renamed && !matches!(read_up_to(file_system, removed, kind.limit()), Ok(Some(ref now)) if now == expected);
         let source = if newer { removed } else { incoming };
         if file_system.move_file(source, target).is_err()
             && let Some(kept) = [source, incoming, removed]
@@ -449,13 +538,26 @@ impl SidecarWriter {
                 kept: kept.to_path_buf(),
             };
         }
-        if newer {
-            if let Ok(Some(older)) = read_bytes(file_system, incoming) {
-                self.discard_read(incoming, &older);
+        let spare = if newer {
+            if let Ok(Some(older)) = read_up_to(file_system, incoming, kind.limit()) {
+                self.retire(kind, incoming, &older, false);
             }
+            Some(incoming)
         } else if renamed {
-            self.discard_read(removed, expected);
+            self.retire(kind, removed, expected, ours);
+            Some(removed)
+        } else {
+            None
+        };
+        match spare {
+            // A JPEG that stays beside the photo is named, so that it is not forgotten.
+            Some(kept) if matches!(kind, Kind::Jpeg { .. }) && file_system.file_exists(kept) => {
+                SidecarError::Stranded {
+                    error,
+                    kept: kept.to_path_buf(),
+                }
+            }
+            _ => error.into(),
         }
-        error.into()
     }
 }

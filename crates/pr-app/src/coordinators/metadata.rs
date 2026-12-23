@@ -387,7 +387,9 @@ impl NotSaved {
                     detail: &detail,
                 }
             }
-            MetadataFailure::Sidecar(error @ (SidecarError::NotASidecar | SidecarError::Io(_))) => {
+            MetadataFailure::Sidecar(
+                error @ (SidecarError::NotASidecar | SidecarError::Jpeg(_) | SidecarError::Io(_)),
+            ) => {
                 detail = error.to_string();
                 FeatureText::Failed { detail: &detail }
             }
@@ -434,7 +436,9 @@ fn is_final(failure: &MetadataFailure) -> bool {
         failure,
         MetadataFailure::Refused(_)
             | MetadataFailure::SettingsNotUnderstood
-            | MetadataFailure::Sidecar(SidecarError::NotExpected | SidecarError::ImageMissing | SidecarError::Xmp(_))
+            | MetadataFailure::Sidecar(
+                SidecarError::NotExpected | SidecarError::ImageMissing | SidecarError::Xmp(_) | SidecarError::Jpeg(_),
+            )
     )
 }
 
