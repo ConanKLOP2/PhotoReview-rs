@@ -1052,7 +1052,8 @@ impl MainViewModel {
             self.cancel_duplicate_check();
             true
         } else {
-            self.metadata_outstanding() || self.edit_outstanding()
+            // Rust-only (E4): a failed save is tried once more, by `show_close_deferred_status`.
+            self.metadata_outstanding() || self.edit_outstanding() || self.edit_retry_waiting()
         };
         self.close_deferred.set(self.close_deferred.get() || defer);
         defer

@@ -500,3 +500,23 @@ fn a_held_bracket_repeats_but_a_held_e_does_not() {
     assert!(toggle.0, "a held key is swallowed");
     assert_eq!(vec![ReviewCommand::edit_adjust(1, false)], rig.host.commands_snapshot());
 }
+
+#[test]
+fn a_held_escape_that_closed_edit_mode_does_not_close_the_window() {
+    let rig = fitted_rig();
+    rig.host.edit_mode.set(true);
+    assert!(rig.key_down(KeyId::ESCAPE, false, false).0);
+    rig.drain();
+    rig.host.edit_mode.set(false);
+
+    assert!(rig.key_down(KeyId::ESCAPE, true, false).0, "the repeat is swallowed");
+    rig.drain();
+    assert_eq!(vec![ReviewCommand::TOGGLE_EDIT], rig.host.commands_snapshot());
+
+    rig.key_down(KeyId::ESCAPE, false, false);
+    rig.drain();
+    assert_eq!(
+        vec![ReviewCommand::TOGGLE_EDIT, ReviewCommand::CLOSE],
+        rig.host.commands_snapshot()
+    );
+}

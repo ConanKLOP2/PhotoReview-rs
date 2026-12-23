@@ -3,7 +3,9 @@
 use std::io::Cursor;
 use std::sync::Arc;
 
-use pr_app::coordinators::develop::{CachedBytes, EditAnswer, EditSource, StoreEditSource, render_platform_image};
+use pr_app::coordinators::develop::{
+    CachedBytes, EditAnswer, EditSource, StoreEditSource, is_photo_changed, render_platform_image,
+};
 use pr_core::edit::recipe::{Crop, EditRecipe};
 use pr_core::edit::store::{EditStore, identify};
 use pr_core::io::physical::PhysicalFileSystem;
@@ -253,4 +255,50 @@ fn a_damaged_file_refuses_edit_mode_and_stays_as_it_is() {
     assert!(source(&root, no_cache()).open(&path).is_err());
 
     assert_eq!(std::fs::read(root.join("edits.json")).expect("read"), b"not json");
+}
+
+#[test]
+fn a_save_for_a_picture_that_was_replaced_is_refused() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    save(&root, &path, brighter());
+    let source = source(&root, no_cache());
+    let handle = source.open(&path).expect("open");
+    let stored = std::fs::read(root.join("edits.json")).expect("read");
+    std::fs::write(&path, b"another picture at the same path").expect("replace");
+
+    let error = source.save(&path, &handle).expect_err("refused");
+
+    assert!(is_photo_changed(&error), "{error}");
+    assert_eq!(std::fs::read(root.join("edits.json")).expect("read"), stored);
+}
+
+#[test]
+fn a_save_for_a_photo_that_is_gone_is_kept() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    let source = source(&root, no_cache());
+    let mut handle = source.open(&path).expect("open");
+    handle.recipe = brighter();
+    std::fs::remove_file(&path).expect("remove");
+
+    source.save(&path, &handle).expect("save");
+
+    let book = store(&root).load().expect("load");
+    assert_eq!(book.entry(&path).map(|entry| entry.recipe), Some(brighter()));
+}
+
+#[test]
+fn open_reads_the_file_and_not_the_bytes_in_ram() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    let stale: SourceBytes = Arc::from(&b"the picture that was there before"[..]);
+    let source = source(&root, Box::new(move |_photo: &str| Some(Arc::clone(&stale))));
+
+    let handle = source.open(&path).expect("open");
+
+    assert_eq!(
+        handle.fingerprint,
+        identify(&mut Cursor::new(BYTES)).expect("identity").fingerprint
+    );
 }

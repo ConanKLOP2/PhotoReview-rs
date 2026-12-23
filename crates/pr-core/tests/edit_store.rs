@@ -705,3 +705,19 @@ fn a_held_lock_is_reported_as_busy() {
     drop(held);
     assert_eq!(f.text(), before);
 }
+
+#[test]
+fn an_edit_saved_after_a_rename_wins_when_the_photo_is_renamed_back() {
+    let f = Fixture::new();
+    let bytes = jpeg(b"", b"picture");
+    let a = f.photo("a.jpg", &bytes);
+    f.save(&a, &bytes, exposure(50));
+    let b = f.path("b.jpg");
+    fs::rename(&a, &b).expect("rename");
+    // No lookup of the new name in between: the recipe is saved straight away.
+    f.save(&b, &bytes, exposure(80));
+    fs::rename(&b, &a).expect("rename back");
+
+    assert_eq!(f.open(&a, &bytes), cloned(80, &b));
+    assert_eq!(f.found(&a, &bytes), Match::Exact(exposure(80)));
+}

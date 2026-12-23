@@ -4,11 +4,11 @@
 use crate::support;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditSource, ToneRenderer};
+use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditSource, ToneRenderer, photo_changed};
 use pr_app::viewmodels::edit::EditParam;
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
@@ -33,6 +33,9 @@ struct FakeStore {
     saves: Mutex<Vec<(String, i32)>>,
     refuse_open: AtomicBool,
     fail_save: AtomicBool,
+    /// Every save is refused as one for a replaced picture.
+    replaced: AtomicBool,
+    renders: Arc<AtomicUsize>,
 }
 
 impl FakeStore {
@@ -70,6 +73,9 @@ impl EditSource for FakeStore {
         if self.fail_save.load(Ordering::SeqCst) {
             return Err(StoreError::Busy);
         }
+        if self.replaced.load(Ordering::SeqCst) {
+            return Err(photo_changed());
+        }
         lock(&self.recipes).insert(name, handle.recipe);
         Ok(())
     }
@@ -79,7 +85,9 @@ impl EditSource for FakeStore {
 fn album() -> (MainEnv, Arc<FakeStore>) {
     let mut env = MainEnv::new();
     let store = Arc::new(FakeStore::default());
-    let renderer: ToneRenderer = Arc::new(|_base: &PlatformImage, tone: &ToneRecipe| {
+    let renders = Arc::clone(&store.renders);
+    let renderer: ToneRenderer = Arc::new(move |_base: &PlatformImage, tone: &ToneRecipe| {
+        renders.fetch_add(1, Ordering::SeqCst);
         Ok::<_, PixelBufferError>(Some(PlatformImage::Opaque(Arc::new(*tone))))
     });
     env.vm.set_develop(Arc::clone(&store) as Arc<dyn EditSource>, renderer);
@@ -340,4 +348,98 @@ fn a_rename_during_the_read_reads_the_new_name() {
     settle(&mut env);
     assert!(env.vm.is_edit_mode());
     assert_eq!(exposure(&env), Some(0));
+}
+
+#[test]
+fn a_failed_save_is_tried_again_when_the_photo_is_left() {
+    let (mut env, store) = editing();
+    store.fail_save.store(true, Ordering::SeqCst);
+    env.vm.edit_adjust(1, false);
+    settle(&mut env);
+    assert_eq!(store.saves(), [saved("a.jpg", 10)], "no retry on its own");
+
+    store.fail_save.store(false, Ordering::SeqCst);
+    env.vm.next();
+    settle(&mut env);
+
+    assert_eq!(store.saves(), [saved("a.jpg", 10), saved("a.jpg", 10)]);
+}
+
+#[test]
+fn a_failed_save_keeps_its_value_for_the_next_edit_of_the_photo() {
+    let (mut env, store) = editing();
+    store.fail_save.store(true, Ordering::SeqCst);
+    env.vm.edit_adjust(1, false);
+    settle(&mut env);
+    env.vm.toggle_edit_mode();
+    settle(&mut env);
+
+    env.vm.toggle_edit_mode();
+
+    assert_eq!(exposure(&env), Some(10));
+}
+
+#[test]
+fn a_close_after_a_failed_save_tries_again() {
+    let (mut env, store) = editing();
+    store.fail_save.store(true, Ordering::SeqCst);
+    env.vm.edit_adjust(1, false);
+    settle(&mut env);
+    store.fail_save.store(false, Ordering::SeqCst);
+
+    assert!(env.vm.defer_close_for_file_action());
+    env.vm.show_close_deferred_status();
+    settle(&mut env);
+
+    assert_eq!(store.saves(), [saved("a.jpg", 10), saved("a.jpg", 10)]);
+    assert!(!env.vm.defer_close_for_file_action());
+}
+
+#[test]
+fn a_close_does_not_wait_forever_for_a_save_that_keeps_failing() {
+    let (mut env, store) = editing();
+    store.fail_save.store(true, Ordering::SeqCst);
+    env.vm.edit_adjust(1, false);
+    settle(&mut env);
+
+    assert!(env.vm.defer_close_for_file_action());
+    env.vm.show_close_deferred_status();
+    settle(&mut env);
+
+    assert_eq!(lock(&env.dialog.errors).len(), 1);
+    assert!(!env.vm.defer_close_for_file_action());
+}
+
+#[test]
+fn a_save_for_a_replaced_picture_is_dropped_and_the_photo_read_again() {
+    let (mut env, store) = editing();
+    store.replaced.store(true, Ordering::SeqCst);
+    env.vm.edit_adjust(1, false);
+    settle(&mut env);
+
+    assert!(env.vm.is_edit_mode());
+    assert_eq!(exposure(&env), Some(0));
+    assert!(env.vm.status_text().contains("a.jpg"), "{}", env.vm.status_text());
+    env.vm.next();
+    settle(&mut env);
+    assert_eq!(store.saves(), [saved("a.jpg", 10)]);
+}
+
+#[test]
+fn leaving_the_mode_before_the_delay_renders_the_zoomed_original() {
+    let (mut env, store) = editing();
+    env.viewer.borrow_mut().zoom_to_actual_size();
+    env.vm.on_viewer_zoom_mode_changed();
+    settle(&mut env);
+    assert!(env.vm.presenter().zoom_detail().is_showing_original());
+    env.vm.edit_adjust(1, false);
+    env.settle_holding("the preview render", &[DELAY], |env| {
+        !env.vm.presenter().is_developing()
+    });
+    assert_eq!(store.renders.load(Ordering::SeqCst), 1);
+
+    env.vm.toggle_edit_mode();
+    settle(&mut env);
+
+    assert_eq!(store.renders.load(Ordering::SeqCst), 2);
 }

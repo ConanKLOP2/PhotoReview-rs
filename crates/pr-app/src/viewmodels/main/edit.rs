@@ -2,7 +2,9 @@
 //!
 //! The mode follows the photo on screen. Its recipe is read on a worker when the mode reaches the photo; keys change
 //! it, the presenter shows it, and it is saved [`EDIT_SAVE_DELAY`] after the last change, or at once when the photo,
-//! the folder or the mode is left. Saves run one at a time. A deferred window close waits for them.
+//! the folder or the mode is left. Saves run one at a time. A deferred window close waits for them. A failed save is
+//! kept and tried again at the next of these; one for a picture that is not there any more is dropped, and the session
+//! reads the photo anew.
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -16,7 +18,7 @@ use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::eq_ignore_case;
 
 use super::state::{ChangeSet, MainEvent, MainViewModel};
-use crate::coordinators::develop::{EditHandle, EditSource};
+use crate::coordinators::develop::{EditHandle, EditSource, is_photo_changed};
 use crate::coordinators::zoom_detail::{IndicatorDelay, catch_job, default_indicator_delay};
 use crate::input::review_command::{ReviewCommand, ReviewCommandType};
 use crate::localization::feature_texts::{FeatureText, text_for};
@@ -51,6 +53,8 @@ struct Session {
     handle: Option<EditHandle>,
     /// Changed and not queued for saving.
     dirty: bool,
+    /// The read in flight must not replace the status line: it says why the photo is read again.
+    keep_status: bool,
     /// The running save delay.
     timer: Option<(u64, CancelToken)>,
 }
@@ -61,6 +65,8 @@ pub(super) struct EditMode {
     delay: IndicatorDelay,
     session: Option<Session>,
     queue: SaveQueue,
+    /// Saves that failed, to be tried again. Not waited for.
+    failed: Vec<PendingSave>,
     next_id: u64,
     /// The status line edit mode wrote last; only that one is cleared again.
     shown_status: String,
@@ -75,6 +81,7 @@ impl Default for EditMode {
             delay: default_indicator_delay(),
             session: None,
             queue: SaveQueue::default(),
+            failed: Vec::new(),
             next_id: 0,
             shown_status: String::new(),
             waiters: RefCell::new(Vec::new()),
@@ -183,8 +190,12 @@ impl MainViewModel {
         })
     }
 
-    /// Queues a changed recipe for saving now.
+    /// Queues a changed recipe for saving now, and the ones whose save failed again.
     pub fn flush_edit(&mut self) {
+        // Before the change of the session: a newer recipe of the same photo replaces the failed one.
+        for save in std::mem::take(&mut self.edit.failed) {
+            self.edit.queue.push(save);
+        }
         if let Some(session) = self.edit.session.as_mut() {
             session.stop_timer();
             if let Some(handle) = session.handle
@@ -248,7 +259,13 @@ impl MainViewModel {
     /// Edit mode on `photo`: with the recipe still waiting to be saved when there is one, else read on a worker.
     fn open_edit_session(&mut self, photo: String, param: EditParam) -> ChangeSet {
         let open_id = self.edit.take_id();
-        let handle = self.edit.queue.latest(&photo);
+        let handle = self.edit.queue.latest(&photo).or_else(|| {
+            self.edit
+                .failed
+                .iter()
+                .find(|save| eq_ignore_case(&save.photo, &photo))
+                .map(|save| save.handle)
+        });
         if handle.is_none() {
             self.read_edit(open_id, photo.clone());
         }
@@ -258,6 +275,7 @@ impl MainViewModel {
             open_id,
             handle,
             dirty: false,
+            keep_status: false,
             timer: None,
         });
         if handle.is_some() {
@@ -327,11 +345,13 @@ impl MainViewModel {
 
     /// Closes edit mode; a changed recipe is queued for saving.
     pub(super) fn leave_edit_mode(&mut self) -> ChangeSet {
-        if self.edit.session.is_none() {
+        // Also without the mode: a failed save is tried again when the folder or the window is left.
+        self.flush_edit();
+        if self.edit.session.take().is_none() {
             return ChangeSet::default();
         }
-        self.flush_edit();
-        self.edit.session = None;
+        // The save delay may not have run: a full-resolution image on screen would keep showing the preview's edit.
+        self.presenter.edit_settled();
         self.clear_edit_status()
     }
 
@@ -386,7 +406,11 @@ impl MainViewModel {
         match result {
             Ok(handle) => {
                 session.handle = Some(handle);
-                self.show_edit_status()
+                if std::mem::take(&mut session.keep_status) {
+                    ChangeSet::default()
+                } else {
+                    self.show_edit_status()
+                }
             }
             Err(detail) => {
                 let photo = session.photo.clone();
@@ -404,13 +428,21 @@ impl MainViewModel {
         let Some(done) = self.edit.queue.finish() else {
             return ChangeSet::default();
         };
+        let changed = matches!(&result, Err(error) if is_photo_changed(error));
+        if changed {
+            self.reread_edit(&done.photo);
+        }
         let newer = self.edit.queue.has(&done.photo)
             || self
                 .edit
                 .session
                 .as_ref()
                 .is_some_and(|session| session.dirty && eq_ignore_case(&session.photo, &done.photo));
-        if !newer {
+        // Kept to be tried again, and still shown. Not for another picture, and not while a window close waits: that
+        // one reports it and goes on.
+        if !newer && result.is_err() && !changed && !self.close_deferred.get() {
+            self.edit.failed.push(done.clone());
+        } else if !newer {
             self.presenter.edit_saved(&done.photo, result.is_ok());
         }
         let mut changes = ChangeSet::default();
@@ -432,9 +464,31 @@ impl MainViewModel {
         changes
     }
 
+    /// Another picture is at `photo`: a session on it forgets its values and reads them anew.
+    fn reread_edit(&mut self, photo: &str) {
+        let id = self.edit.take_id();
+        let Some(session) = self.edit.session.as_mut() else {
+            return;
+        };
+        if !eq_ignore_case(&session.photo, photo) {
+            return;
+        }
+        session.stop_timer();
+        session.dirty = false;
+        session.handle = None;
+        session.keep_status = true;
+        session.open_id = id;
+        self.read_edit(id, photo.to_owned());
+    }
+
     /// The session and the waiting saves follow renamed files.
     pub(super) fn retarget_edit(&mut self, renames: &PathKeyMap) {
         self.edit.queue.rename(renames);
+        for save in &mut self.edit.failed {
+            if let Some(renamed) = renames.get(&save.photo) {
+                save.photo.clone_from(renamed);
+            }
+        }
         let mut reread = None;
         if let Some(session) = self.edit.session.as_mut()
             && let Some(renamed) = renames.get(&session.photo)
@@ -452,6 +506,11 @@ impl MainViewModel {
             }
             self.read_edit(id, photo);
         }
+    }
+
+    /// A save failed and was not tried again yet.
+    pub(super) fn edit_retry_waiting(&self) -> bool {
+        !self.edit.failed.is_empty()
     }
 
     /// A change is not in the store yet.

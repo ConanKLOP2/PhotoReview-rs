@@ -74,8 +74,30 @@ pub trait EditSource: Send + Sync {
     /// The recipe of the photo at `photo` as the edits hold it now, for edit mode. `Err` says why it cannot be edited
     /// (nothing may then be saved over it). Reads files: call it on a worker only.
     fn open(&self, photo: &str) -> Result<EditHandle, String>;
-    /// Stores the recipe. Does not read the photo. Call it on a worker only.
+    /// Stores the recipe. Refused ([`photo_changed`]) when another picture is at `photo` now. Call it on a worker only.
     fn save(&self, photo: &str, handle: &EditHandle) -> Result<(), StoreError>;
+}
+
+/// The reason inside a [`photo_changed`] error.
+#[derive(Debug)]
+struct PhotoChanged;
+
+impl std::fmt::Display for PhotoChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the photo changed since it was opened")
+    }
+}
+
+impl std::error::Error for PhotoChanged {}
+
+/// The error of a save whose recipe belongs to a picture that is not at the path any more: not to be tried again.
+pub fn photo_changed() -> StoreError {
+    StoreError::Io(io::Error::other(PhotoChanged))
+}
+
+/// `error` is a [`photo_changed`] one.
+pub fn is_photo_changed(error: &StoreError) -> bool {
+    matches!(error, StoreError::Io(error) if error.get_ref().is_some_and(|inner| inner.is::<PhotoChanged>()))
 }
 
 /// Builds the edited image; `Ok(None)` when the base stays as it is. Runs on a worker.
@@ -232,17 +254,25 @@ impl EditSource for StoreEditSource {
         // Read afresh, and refused when it cannot be: a save must not be built on a guess.
         let book = self.store.load().map_err(|error| error.to_string())?;
         let exists = |path: &str| self.file_system.file_exists(Path::new(path));
-        let handle = match (self.cached)(photo) {
-            Some(bytes) => handle_of(&book, photo, &mut Cursor::new(&bytes[..]), &exists),
-            None => self
-                .file_system
-                .open_read_shared(Path::new(photo), 64 * 1024)
-                .and_then(|mut stream| handle_of(&book, photo, &mut *stream, &exists)),
-        };
+        // From the file, not from bytes in RAM: those may still be the picture that was there before.
+        let handle = self
+            .file_system
+            .open_read_shared(Path::new(photo), 64 * 1024)
+            .and_then(|mut stream| handle_of(&book, photo, &mut *stream, &exists));
         handle.map_err(|error| error.to_string())
     }
 
     fn save(&self, photo: &str, handle: &EditHandle) -> Result<(), StoreError> {
+        match self.file_system.open_read_shared(Path::new(photo), 64 * 1024) {
+            Ok(mut stream) => {
+                if identify(&mut *stream)?.fingerprint != handle.fingerprint {
+                    return Err(photo_changed());
+                }
+            }
+            // Recycled or moved since: the recipe stays with the picture it was made for.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
         self.store.save(photo, handle.fingerprint, &handle.recipe)
     }
 }
