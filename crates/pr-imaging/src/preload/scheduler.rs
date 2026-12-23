@@ -37,7 +37,7 @@ use super::policy::{
     self, DEFAULT_DISPOSE_DRAIN_TIMEOUT, MAX_RESUME_CHECKS, MSG_DRAIN_TIMEOUT, MSG_KICK_FAILED, MSG_RECHECK_FAILED,
     MSG_SCHEDULER_FAILED, PreloadOutcome, ResumeVerdict, Shape,
 };
-use super::queue::{Candidate, PassInputs, QueueContext, QueueStep, RunQueue};
+use super::queue::{Candidate, PassInputs, PreloadFailureMemory, QueueContext, QueueStep, RunQueue};
 use super::target::{KeyError, PreloadTarget};
 use super::timer::{OneShotTimer, OneShotTimerFactory, ThreadTimerFactory};
 use super::worker::{Finished, Job, Lifetime, RunEvents, Wakeup, WorkerEnd, WorkerPool, lock, panic_message};
@@ -222,6 +222,8 @@ struct Shared {
     pace: Arc<NavigationPace>,
     sizes: PreviewSizeSampler,
     busy_backoff: PreloadBusyBackoff,
+    /// Rust-only: permanent decode failures, kept across runs.
+    failures: PreloadFailureMemory,
     viewer_busy_worker_limit: i32,
     /// C# `_workerCount = DiagOptionsWorkers() ?? options.WorkerCount` (0 = preload disabled).
     worker_count: i32,
@@ -365,6 +367,7 @@ impl PreloadScheduler {
             pace: deps.pace.unwrap_or_else(|| Arc::new(NavigationPace::new())),
             sizes: PreviewSizeSampler::default(),
             busy_backoff: PreloadBusyBackoff::new(),
+            failures: PreloadFailureMemory::default(),
             viewer_busy_worker_limit: policy::viewer_busy_worker_limit(processor_count),
             worker_count,
             timers: deps.timers.unwrap_or_else(|| Arc::new(ThreadTimerFactory)),
@@ -449,16 +452,18 @@ impl PreloadScheduler {
         }
     }
 
-    /// C# `ClearPreloadedKeys()`: drop every warmed key (folder reload / cache clear, PARITY C-05/C-20) and the busy
-    /// back-off history.
+    /// C# `ClearPreloadedKeys()`: drop every warmed key (folder reload / cache clear, PARITY C-05/C-20), the busy
+    /// back-off history and the remembered failures.
     pub fn clear_preloaded_keys(&self) {
         lock(&self.shared.preloaded_keys).keys.clear();
         self.shared.busy_backoff.clear();
+        self.shared.failures.clear();
     }
 
     /// C# `RemovePreloadedKeysForPath(normalizedPath)`: remove the warmed keys whose `path()` equals `normalized_path`
-    /// ORDINALLY (it is already the full, upper-invariant path of a key).
+    /// ORDINALLY (it is already the full, upper-invariant path of a key). A remembered failure of that path goes too.
     pub fn remove_preloaded_keys_for_path(&self, normalized_path: &str) {
+        self.shared.failures.remove_key_path(normalized_path);
         lock(&self.shared.preloaded_keys)
             .keys
             .retain(|key| key.path() != normalized_path);
@@ -936,6 +941,7 @@ impl Shared {
         let source_read = perf_on && self.metrics.snapshot().source_reads > reads_before;
         if hit {
             self.busy_backoff.record_success(path);
+            self.failures.forget(path);
         }
         Ok(Decoded {
             hit,
@@ -953,6 +959,11 @@ impl Shared {
         start: &SlotStart,
     ) -> WorkerEnd {
         let path = candidate.path.as_str();
+        // The arms below log and end the item as before; this only keeps later runs away from the file.
+        // Only while the disk still matches the scan: a file that changed since (still being copied) is retried.
+        if policy::is_permanent_failure(&error) && self.target.source_matches(path, &candidate.key) {
+            self.failures.record(path, &candidate.key);
+        }
         match error.kind() {
             DecodeError::Busy { .. } => {
                 let elapsed_ms = start.elapsed_ms();
@@ -1111,6 +1122,7 @@ impl Shared {
             memory_probe: &*self.memory_probe,
             sizes: &self.sizes,
             busy_backoff: &self.busy_backoff,
+            failures: &self.failures,
             log: &*self.log,
             options: &self.options,
             clock_ms: &*self.clock_ms,

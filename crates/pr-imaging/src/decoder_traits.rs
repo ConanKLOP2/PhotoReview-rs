@@ -106,6 +106,11 @@ pub enum DecodeError {
     /// like `WithSourceBytes`: every predicate and the message delegate to `error`; only [`DecodeError::describe`] and
     /// [`DecodeError::kind`] look at the wrapper. Build it with [`DecodeError::with_user_text`].
     Localized { error: Box<DecodeError>, text: UserText },
+    /// Rust-only marker (ADR-D-2026-12-24-preload-failure-memory): the wrapped failure came from reading the file, not
+    /// from its content, although C# reports it with the content exception type. Transparent like `Localized` (the
+    /// type, message and fallback rule stay those of `error`); only [`DecodeError::is_transient`] sees it, so preload
+    /// does not remember the file as broken. Build it with [`DecodeError::transient`].
+    Transient { error: Box<DecodeError> },
 }
 
 impl fmt::Debug for DecodeError {
@@ -114,6 +119,7 @@ impl fmt::Debug for DecodeError {
         match self {
             Self::WithSourceBytes { error, .. } => f.debug_tuple("WithSourceBytes").field(error).finish(),
             Self::Localized { error, .. } => f.debug_tuple("Localized").field(error).finish(),
+            Self::Transient { error } => f.debug_tuple("Transient").field(error).finish(),
             other => f
                 .debug_struct(other.variant_name())
                 .field("message", &other.message())
@@ -224,6 +230,9 @@ impl DecodeError {
                 bytes,
             },
             Self::Localized { error, .. } => Self::Localized { error, text },
+            Self::Transient { error } => Self::Transient {
+                error: Box::new(error.with_user_text(text)),
+            },
             other => Self::Localized {
                 error: Box::new(other),
                 text,
@@ -237,7 +246,7 @@ impl DecodeError {
         match self {
             Self::NotSupported { user_text, .. } | Self::MissingCodec { user_text, .. } => user_text.as_ref(),
             Self::Localized { text, .. } => Some(text),
-            Self::WithSourceBytes { error, .. } => error.user_text(),
+            Self::WithSourceBytes { error, .. } | Self::Transient { error } => error.user_text(),
             _ => None,
         }
     }
@@ -262,8 +271,27 @@ impl DecodeError {
     pub fn source_bytes(&self) -> Option<&SourceBytes> {
         match self {
             Self::WithSourceBytes { error, bytes } => bytes.try_get().or_else(|| error.source_bytes()),
-            Self::Localized { error, .. } => error.source_bytes(),
+            Self::Localized { error, .. } | Self::Transient { error } => error.source_bytes(),
             _ => None,
+        }
+    }
+
+    /// Marks a failure as caused by reading the file ([`DecodeError::Transient`]).
+    #[must_use]
+    pub fn transient(self) -> Self {
+        if self.is_transient() {
+            return self;
+        }
+        Self::Transient { error: Box::new(self) }
+    }
+
+    /// True when [`DecodeError::transient`] marked this failure, under any other wrapper.
+    #[must_use]
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Self::Transient { .. } => true,
+            Self::WithSourceBytes { error, .. } | Self::Localized { error, .. } => error.is_transient(),
+            _ => false,
         }
     }
 
@@ -271,7 +299,9 @@ impl DecodeError {
     #[must_use]
     pub fn kind(&self) -> &DecodeError {
         match self {
-            Self::WithSourceBytes { error, .. } | Self::Localized { error, .. } => error.kind(),
+            Self::WithSourceBytes { error, .. } | Self::Localized { error, .. } | Self::Transient { error } => {
+                error.kind()
+            }
             other => other,
         }
     }
@@ -298,7 +328,9 @@ impl DecodeError {
     /// The C# `Exception.Message`.
     pub fn message(&self) -> String {
         match self {
-            Self::WithSourceBytes { error, .. } | Self::Localized { error, .. } => error.message(),
+            Self::WithSourceBytes { error, .. } | Self::Localized { error, .. } | Self::Transient { error } => {
+                error.message()
+            }
             Self::Canceled => "The operation was canceled.".to_owned(),
             Self::Io(error) => error.to_string(),
             Self::Busy { message }
@@ -327,7 +359,9 @@ impl DecodeError {
     /// `DirectoryNotFound` and `Io`. Handlers that treat "failed read/decode" as "cannot show this image" use it.
     pub fn is_io_exception(&self) -> bool {
         match self {
-            Self::WithSourceBytes { error, .. } | Self::Localized { error, .. } => error.is_io_exception(),
+            Self::WithSourceBytes { error, .. } | Self::Localized { error, .. } | Self::Transient { error } => {
+                error.is_io_exception()
+            }
             _ => matches!(
                 self,
                 Self::MemoryAdmission { .. } | Self::FileNotFound { .. } | Self::DirectoryNotFound { .. } | Self::Io(_)
@@ -338,7 +372,9 @@ impl DecodeError {
     /// C# `ex is NotSupportedException`: true for `NotSupported` and `MissingCodec`.
     pub fn is_not_supported(&self) -> bool {
         match self {
-            Self::WithSourceBytes { error, .. } | Self::Localized { error, .. } => error.is_not_supported(),
+            Self::WithSourceBytes { error, .. } | Self::Localized { error, .. } | Self::Transient { error } => {
+                error.is_not_supported()
+            }
             _ => matches!(self, Self::NotSupported { .. } | Self::MissingCodec { .. }),
         }
     }
@@ -369,6 +405,7 @@ impl DecodeError {
             Self::Other { .. } => "Other",
             Self::WithSourceBytes { .. } => "WithSourceBytes",
             Self::Localized { .. } => "Localized",
+            Self::Transient { .. } => "Transient",
         }
     }
 }
@@ -383,7 +420,9 @@ impl std::error::Error for DecodeError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(error) => Some(error),
-            Self::WithSourceBytes { error, .. } | Self::Localized { error, .. } => error.source(),
+            Self::WithSourceBytes { error, .. } | Self::Localized { error, .. } | Self::Transient { error } => {
+                error.source()
+            }
             _ => None,
         }
     }

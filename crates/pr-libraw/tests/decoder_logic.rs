@@ -765,6 +765,15 @@ fn create_failure_other_codes_stay_invalid_data() {
     }
 }
 
+// Rust-only (ADR-D-2026-12-24-preload-failure-memory): a failed read is marked, a rejected content is not.
+#[test]
+fn create_failure_marks_io_and_errno_codes_as_transient() {
+    for (code, transient) in [(LIBRAW_IO_ERROR, true), (13, true), (-2, false), (-100_008, false)] {
+        let error = create_failure(code, "open RAW file", &fake_format);
+        assert_eq!(error.is_transient(), transient, "code {code}");
+    }
+}
+
 // C#: LibRawManagedLogicTests.ReadJpegThumbnail_AndDecode_WithCancelledToken_ThrowOperationCanceledBeforeOpeningTheFile
 #[test]
 fn read_jpeg_thumbnail_and_decode_with_cancelled_token_throw_before_opening_the_file() {
