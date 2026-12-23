@@ -14,7 +14,7 @@ use pr_core::catalog::view_state::ViewOutcome;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::meta::PhotoMeta;
 use pr_core::library::view::{Filter, SortKey, SortSpec, plan_view};
-use pr_core::metadata::{LabelNames, XmpChange, metadata_key};
+use pr_core::metadata::{XmpChange, metadata_key};
 
 use super::rating::AfterWrites;
 use super::state::{ChangeSet, EventStatus, MainEvent, MainViewModel};
@@ -47,9 +47,6 @@ impl ViewRequest {
 #[derive(Default)]
 pub(super) struct LibraryState {
     index: Option<MetadataIndex>,
-    source: Option<Arc<dyn MetadataSource>>,
-    /// Read at the first label key, the only change whose text depends on them.
-    names: Option<LabelNames>,
     view: Option<ViewRequest>,
 }
 
@@ -68,16 +65,9 @@ impl LibraryState {
 
     /// A rating, flag or label key was accepted for `photo`.
     pub(super) fn note_change(&mut self, photo: &str, change: &XmpChange) {
-        let (Some(index), Some(source)) = (self.index.as_mut(), self.source.as_ref()) else {
-            return;
-        };
-        let none = LabelNames::default();
-        let names = if matches!(change, XmpChange::Label(Some(_))) {
-            self.names.get_or_insert_with(|| source.label_names())
-        } else {
-            &none
-        };
-        index.note_change(photo, change, names);
+        if let Some(index) = self.index.as_mut() {
+            index.note_change(photo, change);
+        }
     }
 
     /// Files were renamed: what this window noted follows them.
@@ -94,12 +84,11 @@ impl MainViewModel {
     pub fn set_metadata_index(&mut self, source: Arc<dyn MetadataSource>, gate: Arc<dyn PreloadGate>) {
         let inbox = self.inbox.clone();
         self.library.index = Some(MetadataIndex::new(
-            Arc::clone(&source),
+            source,
             gate,
             Arc::clone(&self.runner),
             move |event| inbox.send(MainEvent::Index(event)),
         ));
-        self.library.source = Some(source);
     }
 
     /// The filter and sort that are applied or still waiting to be.
@@ -220,18 +209,24 @@ impl MainViewModel {
         if !self.catalog.take_view_dropped() {
             return ChangeSet::default();
         }
-        self.library.view = None;
-        self.discard_waiting_commands();
+        // A request that still waits is not the view that ran empty: it stays.
+        let waiting = self.is_library_view_pending();
+        let discarded = self.discard_waiting_commands();
         let mut result = ChangeSet {
             catalog_changed: true,
             ..ChangeSet::default()
         };
-        result.merge(self.show_filter_dropped());
+        if !waiting {
+            self.library.view = None;
+            result.merge(self.show_filter_dropped());
+        } else if discarded {
+            result.merge(self.show_action_not_run());
+        }
         result
     }
 
-    /// Re-reads the sidecar values a failed write made doubtful, if the view uses them.
-    pub(super) fn forget_failed_change(&mut self, photo: &str, change: &XmpChange) {
+    /// Re-reads the sidecar values a finished write made doubtful, if the view uses them.
+    pub(super) fn forget_noted_change(&mut self, photo: &str, change: &XmpChange) {
         let Some(index) = self.library.index.as_mut() else {
             return;
         };

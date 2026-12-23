@@ -93,6 +93,14 @@ pub struct MetadataEvent {
     result: Result<(), MetadataFailure>,
 }
 
+impl MetadataEvent {
+    /// The photo and change of a label that was written: its text in the file is the writer's choice.
+    pub fn written_label(&self) -> Option<(String, XmpChange)> {
+        let written = self.result.is_ok() && matches!(self.change, XmpChange::Label(_));
+        written.then(|| (self.photo.clone(), self.change.clone()))
+    }
+}
+
 /// A change that was not saved and that nothing newer replaces: what to tell the user.
 #[derive(Debug)]
 pub struct NotSaved {
@@ -318,6 +326,14 @@ impl MetadataCoordinator {
     /// True while an accepted change is not reported back.
     pub fn is_busy(&self) -> bool {
         !self.unsaved.is_empty()
+    }
+
+    /// True while a change of the same field and sidecar as `change` of `photo` is not reported back.
+    pub fn has_newer_write(&self, photo: &str, change: &XmpChange) -> bool {
+        let key = metadata_key(photo);
+        self.unsaved
+            .iter()
+            .any(|other| field(&other.change) == field(change) && metadata_key(&other.photo) == key)
     }
 
     /// True while a change of `photo`, or of a file with the same base name, is not reported back.

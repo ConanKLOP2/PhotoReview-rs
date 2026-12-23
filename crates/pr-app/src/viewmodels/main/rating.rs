@@ -130,8 +130,16 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let mut result = ChangeSet::default();
-        if let Some(not_saved) = metadata.complete(event) {
-            self.forget_failed_change(&not_saved.photo, &not_saved.change);
+        let written = event.written_label();
+        let not_saved = metadata.complete(event);
+        // Rust-only (L5): the index reads the written text from the file instead of guessing it.
+        if let Some((photo, change)) = written
+            && !metadata.has_newer_write(&photo, &change)
+        {
+            self.forget_noted_change(&photo, &change);
+        }
+        if let Some(not_saved) = not_saved {
+            self.forget_noted_change(&not_saved.photo, &not_saved.change);
             let text = self.with_ctx(|ctx| not_saved.message(ctx.texts.code()));
             self.log.error(&text, None);
             result.merge(self.set_failure_status(&text));

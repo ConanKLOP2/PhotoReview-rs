@@ -21,7 +21,7 @@ use pr_app::coordinators::metadata_index::{MetadataSource, PreloadGate};
 use pr_app::localization::feature_texts::{self, FeatureText};
 use pr_core::library::meta::{ExifMeta, FlagValue, Stars, XmpMeta};
 use pr_core::library::view::{Filter, SortKey, SortSpec};
-use pr_core::metadata::{LabelNames, Rating, XmpChange};
+use pr_core::metadata::{Label, LabelNames, Rating, XmpChange};
 use support::main_env::{EnvOptions, MainEnv};
 use support::preview_fakes::lock;
 
@@ -32,6 +32,9 @@ const INDEX: &str = "metadata-index";
 struct Source {
     stars: Mutex<HashMap<String, u8>>,
     reads: Mutex<Vec<String>>,
+    /// Label by file name, as the sidecar has it.
+    labels: Mutex<HashMap<String, String>>,
+    name_loads: Mutex<usize>,
 }
 
 impl Source {
@@ -46,17 +49,19 @@ impl MetadataSource for Source {
     }
 
     fn label_names(&self) -> LabelNames {
+        *lock(&self.name_loads) += 1;
         LabelNames::default()
     }
 
     fn xmp(&self, photo: &str, _names: &LabelNames) -> XmpMeta {
         let name = MainEnv::leaf(photo);
         let stars = lock(&self.stars).get(&name).copied().unwrap_or(0);
+        let label = lock(&self.labels).get(&name).cloned();
         lock(&self.reads).push(name);
         XmpMeta {
             rating: Stars::from_value(i64::from(stars)),
             flag: FlagValue::Unflagged,
-            label: None,
+            label,
         }
     }
 }
@@ -373,4 +378,89 @@ fn a_rating_noted_by_this_window_follows_a_rename() {
     rig.env.settle();
 
     assert_eq!(rig.listed(), ["9.cr3"]);
+}
+
+#[test]
+fn a_renamed_photo_is_read_again_and_not_judged_by_the_old_owner_of_its_name() {
+    let mut rig = Rig::with(&[("1.jpg", 5), ("2.jpg", 0)]);
+    rig.apply_stars(5);
+    rig.env.settle();
+    rig.env.vm.clear_library_view();
+    rig.env.settle();
+
+    rig.env.vm.rename_current("9"); // 1.jpg
+    rig.env.settle();
+    rig.env.vm.next(); // 2.jpg
+    rig.env.settle();
+    rig.env.vm.rename_current("1");
+    rig.env.settle();
+    assert!(rig.exists("9.jpg") && rig.exists("1.jpg") && !rig.exists("2.jpg"));
+    *lock(&rig.source.stars) = HashMap::from([("9.jpg".to_owned(), 5), ("1.jpg".to_owned(), 0)]);
+
+    rig.apply_stars(5);
+    rig.env.settle();
+
+    assert_eq!(rig.listed(), ["9.jpg"]);
+}
+
+#[test]
+fn a_waiting_view_survives_the_view_before_it_running_empty() {
+    let mut rig = Rig::with(&[("1.jpg", 1), ("2.jpg", 5), ("3.jpg", 1)]);
+    rig.apply_stars(5);
+    rig.env.settle();
+    let sort = SortSpec {
+        key: SortKey::Iso,
+        descending: false,
+    };
+    rig.env.vm.apply_library_view(stars_filter(1), Some(sort)); // waits for the EXIF
+
+    rig.env.vm.recycle(); // 2.jpg, the only photo of the applied view
+    rig.env.settle_holding("everything but the index", &[INDEX], |_| false);
+
+    assert!(!rig.exists("2.jpg"));
+    assert!(rig.env.vm.is_library_view_pending());
+    assert_eq!(rig.env.vm.library_view(), Some((&stars_filter(1), Some(sort))));
+    assert_ne!(rig.env.vm.status_text(), dropped_text());
+
+    rig.env.settle();
+    assert!(!rig.env.vm.is_library_view_pending());
+    assert_eq!(rig.listed(), ["1.jpg", "3.jpg"]);
+}
+
+#[test]
+fn a_folder_that_cannot_be_opened_leaves_no_photo_hidden() {
+    let mut rig = Rig::new();
+    rig.apply_stars(5);
+    rig.env.settle();
+    let missing = format!("{}-missing", rig.folder);
+
+    rig.env.vm.open_folder(&missing, None).expect("open");
+    assert_eq!(rig.listed().len(), 4, "while the scan runs");
+    assert_eq!(rig.env.vm.library_view(), None);
+
+    rig.env.settle();
+    assert_eq!(rig.listed().len(), 4);
+    assert_eq!(rig.env.vm.library_view(), None);
+}
+
+#[test]
+fn a_label_key_reads_no_settings_on_the_ui_thread_and_the_written_text_is_read_back() {
+    let mut rig = Rig::new();
+
+    rig.env.vm.apply_metadata(XmpChange::Label(Some(Label::Red)), false); // 1.jpg
+    assert_eq!(*lock(&rig.source.name_loads), 0);
+    // What the writer wrote: the other program's name for red changed meanwhile.
+    lock(&rig.source.labels).insert("1.jpg".to_owned(), "Rouge".to_owned());
+    rig.env.settle();
+
+    rig.env.vm.apply_library_view(
+        Filter {
+            labels: vec![Some("Rouge".to_owned())],
+            ..Filter::default()
+        },
+        None,
+    );
+    rig.env.settle();
+
+    assert_eq!(rig.listed(), ["1.jpg"]);
 }
