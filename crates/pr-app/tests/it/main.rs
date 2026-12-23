@@ -40,6 +40,8 @@ mod coordinators_sink_callbacks;
 mod coordinators_traits;
 mod coordinators_traits_q1_killers;
 mod coordinators_transition;
+mod develop_present;
+mod develop_source;
 mod display_name_roots;
 mod duplicate_cleanup;
 mod explorer_command;
