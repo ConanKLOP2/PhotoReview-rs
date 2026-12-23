@@ -14,7 +14,7 @@ use pr_app::coordinators::metadata::{
 };
 use pr_app::coordinators::zoom_detail::{BackgroundJob, BackgroundRunner};
 use pr_core::abstractions::{FileReplacer, FileSystem};
-use pr_core::metadata::{Flag, Label, Rating, XmpChange, XmpMetadata};
+use pr_core::metadata::{Flag, Label, Rating, Replaced, XmpChange, XmpMetadata};
 use pr_test_support::{FakeClock, FakeFileSystem, FsOp};
 use support::main_env::{EnvOptions, MainEnv};
 
@@ -90,7 +90,7 @@ fn xmp(attributes: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-fn is_switched_off(result: Result<(), MetadataFailure>) -> bool {
+fn is_switched_off(result: Result<Replaced, MetadataFailure>) -> bool {
     matches!(result, Err(MetadataFailure::SwitchedOff))
 }
 
@@ -181,11 +181,11 @@ fn the_debug_text_names_the_type_and_hides_the_paths() {
 #[test]
 fn a_write_is_refused_while_the_file_says_off_and_this_window_did_not_switch() {
     let rig = Rig::new();
-    assert!(is_switched_off(rig.writer.write(PHOTO, &stars(3))));
+    assert!(is_switched_off(rig.writer.write(PHOTO, &stars(3), None)));
     assert_eq!(rig.sidecar_text(), None);
 
     rig.disk.add_file(SETTINGS, br#"{"version":1,"ratingEnabled":true}"#);
-    assert!(rig.writer.write(PHOTO, &stars(3)).is_ok());
+    assert!(rig.writer.write(PHOTO, &stars(3), None).is_ok());
     assert_eq!(
         rig.writer.read(PHOTO).and_then(|read| read.rating).map(Rating::stars),
         Some(3)
@@ -197,7 +197,7 @@ fn a_switch_on_made_here_writes_before_the_file_says_on() {
     let rig = Rig::new();
     rig.writer.announce(true);
 
-    assert!(rig.writer.write(PHOTO, &stars(2)).is_ok());
+    assert!(rig.writer.write(PHOTO, &stars(2), None).is_ok());
 
     assert_eq!(
         rig.writer.read(PHOTO).and_then(|read| read.rating).map(Rating::stars),
@@ -212,12 +212,12 @@ fn a_saved_switch_on_hands_the_decision_back_to_the_file() {
     rig.writer.announce(true);
     rig.writer.save_enabled(true).expect("saved");
     assert!(rig.writer.load_enabled());
-    assert!(rig.writer.write(PHOTO, &stars(1)).is_ok());
+    assert!(rig.writer.write(PHOTO, &stars(1), None).is_ok());
 
     // Another window (or a later save) says off: nothing of this window's choice is left.
     rig.writer.save_enabled(false).expect("saved");
 
-    assert!(is_switched_off(rig.writer.write(PHOTO, &stars(5))));
+    assert!(is_switched_off(rig.writer.write(PHOTO, &stars(5), None)));
     assert_eq!(
         rig.writer.read(PHOTO).and_then(|read| read.rating).map(Rating::stars),
         Some(1)
@@ -233,7 +233,7 @@ fn a_saved_switch_off_does_not_end_a_switch_on_that_is_still_on_its_way() {
     rig.writer.save_enabled(false).expect("saved");
 
     assert!(
-        rig.writer.write(PHOTO, &stars(4)).is_ok(),
+        rig.writer.write(PHOTO, &stars(4), None).is_ok(),
         "the newer switch on still counts"
     );
 }
@@ -245,7 +245,7 @@ fn what_was_accepted_before_a_switch_off_is_still_written() {
     rig.writer.save_enabled(false).expect("saved");
 
     assert!(!rig.writer.load_enabled());
-    assert!(rig.writer.write(PHOTO, &stars(3)).is_ok());
+    assert!(rig.writer.write(PHOTO, &stars(3), None).is_ok());
 }
 
 #[test]
@@ -256,7 +256,10 @@ fn a_switch_on_that_lands_after_a_switch_off_keeps_the_switch_off_choice() {
     // The file is switched off from outside meanwhile.
     rig.disk.add_file(SETTINGS, br#"{"version":1,"ratingEnabled":false}"#);
 
-    assert!(rig.writer.write(PHOTO, &stars(3)).is_ok(), "the switch off here stays");
+    assert!(
+        rig.writer.write(PHOTO, &stars(3), None).is_ok(),
+        "the switch off here stays"
+    );
 }
 
 #[test]
@@ -264,7 +267,7 @@ fn a_settings_file_that_cannot_be_understood_writes_nothing_even_after_an_own_sw
     let rig = Rig::with_settings("{ damaged");
     rig.writer.announce(true);
 
-    let result = rig.writer.write(PHOTO, &stars(3));
+    let result = rig.writer.write(PHOTO, &stars(3), None);
 
     assert!(matches!(result, Err(MetadataFailure::SettingsNotUnderstood)));
     assert_eq!(rig.sidecar_text(), None);
@@ -290,11 +293,16 @@ struct Scripted {
 }
 
 impl MetadataWriter for Scripted {
-    fn write(&self, _photo: &str, _change: &XmpChange) -> Result<(), MetadataFailure> {
+    fn write(
+        &self,
+        _photo: &str,
+        _change: &XmpChange,
+        _expected: Option<&XmpChange>,
+    ) -> Result<Replaced, MetadataFailure> {
         if self.fail {
             Err(MetadataFailure::Folder(io::Error::other("scripted")))
         } else {
-            Ok(())
+            Ok(Replaced::Nothing)
         }
     }
 
@@ -432,11 +440,16 @@ struct Flaky {
 }
 
 impl MetadataWriter for Flaky {
-    fn write(&self, _photo: &str, _change: &XmpChange) -> Result<(), MetadataFailure> {
+    fn write(
+        &self,
+        _photo: &str,
+        _change: &XmpChange,
+        _expected: Option<&XmpChange>,
+    ) -> Result<Replaced, MetadataFailure> {
         if self.fail.load(Ordering::SeqCst) {
             Err(MetadataFailure::Folder(io::Error::other("scripted failure")))
         } else {
-            Ok(())
+            Ok(Replaced::Nothing)
         }
     }
 
