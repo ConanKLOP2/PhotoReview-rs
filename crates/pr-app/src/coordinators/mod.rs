@@ -8,6 +8,7 @@ pub mod file_actions;
 pub mod folder_load;
 pub mod metadata;
 pub mod metadata_index;
+pub mod multi_detail;
 pub mod presenter;
 pub mod rename;
 pub mod sibling_navigator;
