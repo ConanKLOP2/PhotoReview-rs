@@ -187,6 +187,12 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - XMP is read with `roxmltree`, or `quick-xml` if its licence or byte ranges do not fit (P-508, licences not checked yet).
 - UI text of these features comes from one shared Rust-only en/vi table, not from `assets/languages`.
 
+### JPEG export core (plan PR E6, core part)
+
+- Names: `<folder>\Export\<stem>.jpg`, then `<stem> (2).jpg` and so on; the stem is cut so the name fits 255 UTF-16 units. A file or folder with a name is never replaced.
+- Publishing: temp file in `Export`, flushed to disk, read back and compared, then renamed without overwrite. A failure or cancel removes the temp file and an `Export` folder this export created. A process that dies mid-export can leave a `.export-*.tmp` there.
+- EXIF is built from a whitelist (camera, lens, exposure, capture date and time zone), not copied: GPS, maker note, thumbnail, serial numbers, author and copyright text do not get through. Orientation is 1, colour space sRGB. Only JPEG and TIFF-structured sources (TIFF and TIFF-based RAW) give camera tags; PNG, RAF, CR3 and HEIC export without them. No ICC profile is embedded: the pixels handed in must already be sRGB.
+
 ## Owner check (by hand, not in CI)
 
 After plan PR R6, on a real LrC with test photos: import RAW + `.xmp`; Read Metadata on an imported photo; rating, label, pick and reject in both directions; clearing each; a `.acr` file. Before R7 merges: JPEG with embedded XMP, and a RAW+JPEG pair under both LrC import options. Record the results here. If flags fail, keep them app-to-file only and say so in the UI text.
