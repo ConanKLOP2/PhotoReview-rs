@@ -5,7 +5,8 @@
 //! on a copy, and a rating written into a JPEG does not lose it. An entry is never moved to another path: a photo found
 //! elsewhere gets its own copy ([`EditStore::adopt`]).
 //!
-//! `gone` marks an entry whose picture was not at its path when last seen; a live entry wins over it.
+//! `gone` marks an entry whose picture was not at its path when last seen; a live entry wins over it. At its own
+//! path again, a `gone` entry counts unless a live entry of the same picture has lost its file (it was moved back).
 //!
 //! ```json
 //! {"version": 1, "edits": [{"path": "D:\\p\\1.jpg", "hash": "<64 hex>", "length": 123,
@@ -25,13 +26,16 @@ use serde_json::{Map, Value};
 use super::recipe::{Crop, EditRecipe};
 use crate::abstractions::FileSystem;
 use crate::library::json_store::{JsonStore, StoreError};
-use crate::session::store::sha256;
+use crate::session::store::Sha256;
 use crate::text::ignore_case_key;
 
-/// How much of the image data the fingerprint hashes.
+/// How much of the image data the fingerprint hashes. BMP and TIFF are hashed whole: uncompressed, pictures of one
+/// size have one length and can start alike.
 pub const HASHED_BYTES: u64 = 64 * 1024;
 /// A JPEG with more segments than this before its image data is not walked further.
 const MAX_SEGMENTS: usize = 4096;
+/// Nor is one with more fill bytes than this, over all segments: each is a read of one byte.
+const MAX_FILL_BYTES: u32 = 64 * 1024;
 
 const VERSION: u64 = 1;
 const EDITS: &str = "edits";
@@ -52,7 +56,7 @@ const GONE: &str = "gone";
 /// What identifies the picture in a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Fingerprint {
-    /// SHA-256 of the first [`HASHED_BYTES`] of the image data.
+    /// SHA-256 of the first [`HASHED_BYTES`] of the image data (all of it for BMP and TIFF).
     pub hash: [u8; 32],
     /// Bytes from the start of the image data to the end of the file; tells apart burst frames that start alike.
     pub length: u64,
@@ -69,6 +73,8 @@ struct ImageSpan {
     start: u64,
     length: u64,
     jpeg: bool,
+    /// The whole image data is hashed (BMP, TIFF).
+    whole: bool,
 }
 
 /// `None` at the end of the file.
@@ -85,6 +91,7 @@ fn read_byte<R: Read + ?Sized>(reader: &mut R) -> io::Result<Option<u8>> {
 /// `None` for anything else than a well-formed run of segments.
 fn jpeg_image_start<R: Read + Seek + ?Sized>(reader: &mut R) -> io::Result<Option<u64>> {
     let mut position: u64 = 2;
+    let mut fill: u32 = 0;
     for _ in 0..MAX_SEGMENTS {
         if read_byte(reader)? != Some(0xFF) {
             return Ok(None);
@@ -97,6 +104,10 @@ fn jpeg_image_start<R: Read + Seek + ?Sized>(reader: &mut R) -> io::Result<Optio
             position = position.saturating_add(1);
             if byte != 0xFF {
                 break byte;
+            }
+            fill = fill.saturating_add(1);
+            if fill > MAX_FILL_BYTES {
+                return Ok(None);
             }
         };
         match marker {
@@ -121,28 +132,42 @@ fn jpeg_image_start<R: Read + Seek + ?Sized>(reader: &mut R) -> io::Result<Optio
     Ok(None)
 }
 
-/// Where the image data is. The content decides, not the extension; only headers are read.
+/// Where the image data is. The content decides, not the extension; only a bounded run of headers is read.
 fn image_span<R: Read + Seek + ?Sized>(reader: &mut R) -> io::Result<ImageSpan> {
     let end = reader.seek(SeekFrom::End(0))?;
     reader.seek(SeekFrom::Start(0))?;
+    let magic = [read_byte(reader)?, read_byte(reader)?];
     let mut start = None;
-    if read_byte(reader)? == Some(0xFF) && read_byte(reader)? == Some(0xD8) {
+    if magic == [Some(0xFF), Some(0xD8)] {
         start = jpeg_image_start(reader)?;
     }
     Ok(ImageSpan {
         start: start.unwrap_or(0),
         length: end.saturating_sub(start.unwrap_or(0)),
         jpeg: start.is_some(),
+        whole: matches!(
+            magic,
+            [Some(b'B'), Some(b'M')] | [Some(b'I'), Some(b'I')] | [Some(b'M'), Some(b'M')]
+        ),
     })
 }
 
 fn identity_of<R: Read + Seek + ?Sized>(reader: &mut R, span: &ImageSpan) -> io::Result<PhotoIdentity> {
     reader.seek(SeekFrom::Start(span.start))?;
-    let mut bytes = Vec::new();
-    (&mut *reader).take(HASHED_BYTES).read_to_end(&mut bytes)?;
+    let mut rest = (&mut *reader).take(if span.whole { u64::MAX } else { HASHED_BYTES });
+    let mut chunk = vec![0; 64 * 1024];
+    let mut hasher = Sha256::new();
+    loop {
+        match rest.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(count) => hasher.update(chunk.get(..count).unwrap_or_default()),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
     Ok(PhotoIdentity {
         fingerprint: Fingerprint {
-            hash: sha256(&bytes),
+            hash: hasher.finalize(),
             length: span.length,
         },
         jpeg: span.jpeg,
@@ -189,7 +214,7 @@ pub struct Lookup {
     pub found: Match,
 }
 
-/// The entries of the file in memory; answers without any disk access of its own.
+/// The entries of the file in memory; answers without any disk access of its own (the caller's `exists` probe aside).
 #[derive(Debug, Clone, Default)]
 pub struct EditBook {
     entries: Vec<EditEntry>,
@@ -232,30 +257,31 @@ impl EditBook {
             .or_else(|| self.at_path(path).next_back())
     }
 
-    pub fn find(&self, path: &str, identity: &PhotoIdentity) -> Match {
+    /// `exists` tells whether a file is at a path. It is asked only for a picture that is back at a path it had left
+    /// and that has live entries elsewhere; it can block on an unreachable share.
+    pub fn find(&self, path: &str, identity: &PhotoIdentity, exists: &dyn Fn(&str) -> bool) -> Match {
         let fingerprint = identity.fingerprint;
         let same = |entry: &&EditEntry| entry.fingerprint == fingerprint;
-        let exact = self
+        if let Some(entry) = self
             .at_path(path)
             .rfind(|entry| !entry.gone && entry.fingerprint == fingerprint)
-            .or_else(|| self.at_path(path).rfind(same));
-        if let Some(entry) = exact {
+        {
             return Match::Exact(entry.recipe);
         }
+        if let Some(own) = self.at_path(path).rfind(same) {
+            // A live entry whose file is missing may be this picture before it was moved back, and then it is newer.
+            // One whose file is there is another copy (a volume that was offline keeps its own recipe).
+            let moved = self
+                .entries
+                .iter()
+                .filter(same)
+                .filter(|entry| !entry.gone && !exists(&entry.path));
+            return agreed(moved).unwrap_or(Match::Exact(own.recipe));
+        }
         let live = self.entries.iter().filter(same).any(|entry| !entry.gone);
-        let mut pool = self.entries.iter().filter(same).filter(|entry| !(live && entry.gone));
-        if let Some(first) = pool.next() {
-            let mut from = first;
-            for entry in pool {
-                if entry.recipe != first.recipe {
-                    return Match::Ambiguous;
-                }
-                from = entry;
-            }
-            return Match::Cloned {
-                recipe: first.recipe,
-                from: from.path.clone(),
-            };
+        let pool = self.entries.iter().filter(same).filter(|entry| !(live && entry.gone));
+        if let Some(found) = agreed(pool) {
+            return found;
         }
         // Other image data in a JPEG is another picture; elsewhere it may be the same one, rewritten.
         match self.at_path(path).rfind(|entry| !entry.gone) {
@@ -266,7 +292,12 @@ impl EditBook {
 
     /// [`Self::find`] that reads no more than it needs: nothing with no entries, only the headers when no entry has
     /// this path or an image of this length.
-    pub fn match_photo<R: Read + Seek + ?Sized>(&self, path: &str, reader: &mut R) -> io::Result<Lookup> {
+    pub fn match_photo<R: Read + Seek + ?Sized>(
+        &self,
+        path: &str,
+        reader: &mut R,
+        exists: &dyn Fn(&str) -> bool,
+    ) -> io::Result<Lookup> {
         let unknown = Lookup {
             identity: None,
             found: Match::None,
@@ -281,9 +312,25 @@ impl EditBook {
         let identity = identity_of(reader, &span)?;
         Ok(Lookup {
             identity: Some(identity),
-            found: self.find(path, &identity),
+            found: self.find(path, &identity, exists),
         })
     }
+}
+
+/// A clone of the last of `pool` when all of it has one recipe; `None` when it is empty.
+fn agreed<'a>(mut pool: impl Iterator<Item = &'a EditEntry>) -> Option<Match> {
+    let first = pool.next()?;
+    let mut from = first;
+    for entry in pool {
+        if entry.recipe != first.recipe {
+            return Some(Match::Ambiguous);
+        }
+        from = entry;
+    }
+    Some(Match::Cloned {
+        recipe: first.recipe,
+        from: from.path.clone(),
+    })
 }
 
 fn hex(hash: &[u8; 32]) -> String {
@@ -477,40 +524,61 @@ impl EditStore {
     }
 
     /// Persists a [`Match::Cloned`]: the picture at `path` gets its own copy of the entry of `from`. That entry stays;
-    /// it is marked `gone` when its file is missing or its volume is offline. Call it off the UI thread: looking for
-    /// `from` can block on an unreachable share.
+    /// it is marked `gone` when its file is missing or its volume is offline, as is every other entry of this picture
+    /// with the same recipe. A `gone` entry at `path` is replaced only by one whose file is missing. Call it off the UI
+    /// thread: looking for the files can block on an unreachable share.
     pub fn adopt(&self, path: &str, fingerprint: Fingerprint, from: &str) -> Result<(), StoreError> {
         if !self.store.exists() {
             return Ok(());
         }
-        // Before the lock: other windows must not wait for an unreachable share.
-        let missing = !self.file_system.file_exists(Path::new(from));
         let key = ignore_case_key(path);
         let source_key = ignore_case_key(from);
+        // Before the lock of the change: other windows must not wait for an unreachable share.
+        let missing: HashSet<String> = self
+            .load()?
+            .entries
+            .iter()
+            .filter(|entry| entry.fingerprint == fingerprint)
+            .filter(|entry| !entry.gone || ignore_case_key(&entry.path) == source_key)
+            .filter(|entry| !self.file_system.file_exists(Path::new(&entry.path)))
+            .map(|entry| ignore_case_key(&entry.path))
+            .collect();
         self.change(|entries, list| {
             let at =
                 |entry: &EditEntry, key: &str| entry.fingerprint == fingerprint && ignore_case_key(&entry.path) == key;
             // Another window was first.
-            if entries.iter().any(|entry| at(entry, &key)) {
+            if entries.iter().any(|entry| !entry.gone && at(entry, &key)) {
                 return;
             }
             let Some(source) = entries.iter().rposition(|entry| at(entry, &source_key)) else {
                 return;
             };
-            let Some(Value::Object(mut copy)) = list.get(source).cloned() else {
+            let Some((Value::Object(mut copy), source_entry)) = list.get(source).cloned().zip(entries.get(source))
+            else {
                 return;
             };
+            let own = entries.iter().rposition(|entry| at(entry, &key));
+            if own.is_some() && (source_entry.gone || !missing.contains(&source_key)) {
+                return;
+            }
             copy.insert(PATH.into(), path.into());
             copy.remove(GONE);
             for (item, entry) in list.iter_mut().zip(&entries) {
-                if !entry.gone && ignore_case_key(&entry.path) == key {
+                if entry.gone {
+                    continue;
+                }
+                let entry_key = ignore_case_key(&entry.path);
+                let left = entry.fingerprint == fingerprint
+                    && missing.contains(&entry_key)
+                    && (entry_key == source_key || entry.recipe == source_entry.recipe);
+                if left || entry_key == key {
                     set_gone(item);
                 }
             }
-            if missing && let Some(item) = list.get_mut(source) {
-                set_gone(item);
+            match own.and_then(|index| list.get_mut(index)) {
+                Some(item) => *item = Value::Object(copy),
+                None => list.push(Value::Object(copy)),
             }
-            list.push(Value::Object(copy));
         })
     }
 

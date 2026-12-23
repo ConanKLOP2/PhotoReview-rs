@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -53,7 +53,8 @@ impl Fixture {
 
     fn lookup(&self, path: &str, bytes: &[u8]) -> Lookup {
         let book = self.store().load().expect("load");
-        book.match_photo(path, &mut Cursor::new(bytes)).expect("match")
+        book.match_photo(path, &mut Cursor::new(bytes), &|other| Path::new(other).exists())
+            .expect("match")
     }
 
     fn found(&self, path: &str, bytes: &[u8]) -> Match {
@@ -245,6 +246,87 @@ fn a_rename_after_an_edited_rename_follows_the_live_entry() {
 }
 
 #[test]
+fn a_rename_undone_after_an_edit_gets_the_newer_recipe() {
+    let f = Fixture::new();
+    let bytes = jpeg(b"", b"picture");
+    let a = f.photo("a.jpg", &bytes);
+    f.save(&a, &bytes, exposure(50));
+    let b = f.path("b.jpg");
+    fs::rename(&a, &b).expect("rename");
+    f.open(&b, &bytes);
+    f.save(&b, &bytes, exposure(80));
+    fs::rename(&b, &a).expect("undo");
+
+    assert_eq!(f.open(&a, &bytes), cloned(80, &b));
+    assert_eq!(f.found(&a, &bytes), Match::Exact(exposure(80)));
+    let book = f.store().load().expect("load");
+    assert!(!book.entry(&a).expect("a").gone);
+    assert!(book.entry(&b).expect("b").gone);
+}
+
+#[test]
+fn a_reconnected_original_keeps_its_recipe_while_the_edited_copy_is_there() {
+    let f = Fixture::new();
+    let bytes = jpeg(b"", b"picture");
+    let away = f.path(r"not-there\a.jpg");
+    f.save(&away, &bytes, exposure(50));
+    let here = f.photo("a.jpg", &bytes);
+    f.open(&here, &bytes);
+    f.save(&here, &bytes, exposure(80));
+
+    assert_eq!(f.found(&away, &bytes), Match::Exact(exposure(50)));
+    f.store().adopt(&away, print(&bytes), &here).expect("adopt");
+    assert_eq!(f.found(&away, &bytes), Match::Exact(exposure(50)));
+}
+
+#[test]
+fn a_returned_picture_with_disagreeing_missing_entries_matches_nothing() {
+    let f = Fixture::new();
+    let bytes = jpeg(b"", b"picture");
+    let (a, b, c) = (f.path("a.jpg"), f.path("b.jpg"), f.path("c.jpg"));
+    f.save(&a, &bytes, exposure(50));
+    f.store().adopt(&b, print(&bytes), &a).expect("adopt");
+    f.save(&b, &bytes, exposure(80));
+    f.save(&c, &bytes, exposure(90));
+
+    assert_eq!(f.found(&a, &bytes), Match::Ambiguous);
+}
+
+#[test]
+fn a_deleted_copy_does_not_outlive_a_rename_of_its_twin() {
+    let f = Fixture::new();
+    let bytes = jpeg(b"", b"picture");
+    let (a, b) = (f.photo("a.jpg", &bytes), f.photo("b.jpg", &bytes));
+    f.save(&a, &bytes, exposure(50));
+    f.save(&b, &bytes, exposure(50));
+    fs::remove_file(&a).expect("delete");
+    let c = f.path("c.jpg");
+    fs::rename(&b, &c).expect("rename");
+    assert_eq!(f.open(&c, &bytes), cloned(50, &b));
+    f.save(&c, &bytes, exposure(80));
+    let d = f.path("d.jpg");
+    fs::rename(&c, &d).expect("rename");
+
+    assert_eq!(f.open(&d, &bytes), cloned(80, &c));
+}
+
+#[test]
+fn bitmaps_and_tiffs_of_one_size_that_start_alike_do_not_match() {
+    let f = Fixture::new();
+    for magic in [&b"BM"[..], b"II", b"MM"] {
+        let mut first = vec![0u8; 200_000];
+        first[..2].copy_from_slice(magic);
+        let mut second = first.clone();
+        second[150_000] = 1;
+        let a = f.photo("a.bmp", &first);
+        f.save(&a, &first, exposure(50));
+        let b = f.path("b.bmp");
+        assert_eq!(f.found(&b, &second), Match::None, "{magic:?}");
+        assert_eq!(f.found(&b, &first), cloned(50, &a), "{magic:?}");
+    }
+}
+
+#[test]
 fn candidates_with_different_recipes_match_nothing_and_equal_ones_count_as_one() {
     let f = Fixture::new();
     let bytes = jpeg(b"", b"picture");
@@ -338,16 +420,31 @@ fn an_empty_book_reads_nothing_and_an_unrelated_photo_is_not_hashed() {
         read: 0,
     };
     let empty = f.store().load().expect("load");
-    let lookup = empty.match_photo("x.jpg", &mut reader).expect("match");
+    let lookup = empty.match_photo("x.jpg", &mut reader, &|_| true).expect("match");
     assert_eq!((lookup.identity, lookup.found, reader.read), (None, Match::None, 0));
 
     let other = jpeg(b"", b"short");
     assert_ne!(image_length(&other), image_length(&bytes));
     f.save(&f.path("other.jpg"), &other, exposure(1));
     let book = f.store().load().expect("load");
-    let lookup = book.match_photo("x.jpg", &mut reader).expect("match");
+    let lookup = book.match_photo("x.jpg", &mut reader, &|_| true).expect("match");
     assert_eq!((lookup.identity, lookup.found), (None, Match::None));
     assert!(reader.read < 100, "only headers: {}", reader.read);
+}
+
+#[test]
+fn an_endless_run_of_fill_bytes_is_not_walked_to_the_end() {
+    let mut bytes = vec![0xFF; 1 << 20];
+    bytes[1] = 0xD8;
+    let mut reader = Counting {
+        inner: Cursor::new(bytes.as_slice()),
+        read: 0,
+    };
+    let identity = identify(&mut reader).expect("identify");
+    assert!(!identity.jpeg);
+    assert_eq!(identity.fingerprint.length, bytes.len() as u64);
+    // At most 64 KiB of fill walked and 64 KiB hashed.
+    assert!(reader.read < 140_000, "{}", reader.read);
 }
 
 #[test]
