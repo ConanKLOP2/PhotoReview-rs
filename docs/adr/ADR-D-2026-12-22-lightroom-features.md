@@ -160,6 +160,13 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - "Past the preview" is measured on the cell sizes of the last zoom or pan: resizing the window re-evaluates at the next gesture.
 - Undo: revert plan PR C4; Compare then draws previews only.
 
+### Layout for 2 to 4 cells (plan PR C5)
+
+- The cell count alone picks the layout, whatever the window shape: 2 is 1x2 (the Compare rectangles, unchanged), 3 is 1x3, 4 is 2x2, in reading order. Any other count draws nothing.
+- Every cell is inset by 4 DIP, so neighbours are 8 DIP apart on both axes; a click in a gap selects nothing.
+- Compare still shows two cells; nothing in the app draws three or four yet.
+- Undo: revert plan PR C5.
+
 ### Rust-only JSON stores
 
 `collections.json` and `edits.json` can be open in several processes, one per folder. Every change takes a lock file (opened with `OpenOptionsExt::share_mode(0)`, retried for a bounded time on a sharing violation; closing the handle or ending the process releases it), reloads the file, applies that one change and writes it with `FileSystem::write_all_text_atomic(.., durable = true)`. A damaged file or a file of a newer version is read-only and never overwritten. Unknown fields are kept. Alternative rejected: `std::fs::File::lock`, stable only from Rust 1.89, above the declared `rust-version` 1.86.

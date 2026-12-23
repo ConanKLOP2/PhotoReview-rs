@@ -17,7 +17,7 @@ use pr_app::viewport::render_geometry::ImageInterpolation;
 use pr_core::model::enums::ScalingQuality;
 use pr_imaging::pixels::PixelBuffer;
 use pr_platform_win::host::frame_clock::base::qpc_frequency;
-use pr_platform_win::shell_viewing::compare::{self, CompareFrame, CompareSide, layout};
+use pr_platform_win::shell_viewing::compare::{self, CompareFrame, CompareSide, GridFrame, layout};
 use pr_platform_win::shell_viewing::composer::{
     ComposerError, ComposerOptions, MAX_DEFER_MS, PresentationComposer, PresentationInputs,
 };
@@ -1403,4 +1403,66 @@ fn compare_panel_is_drawn_above_the_bottom_margin_the_window_sets() {
     rig.composer.set_compare_bottom_margin(90.0);
 
     assert_eq!(lowest(&rig), client().height - 90.0);
+}
+
+// Rust-only (C5): a grid of cells replaces the compare pair.
+
+#[test]
+fn draw_with_grid_shows_the_grid_in_place_of_the_pair() {
+    let rig = Rig::new();
+    let pair = buffer(100, 100);
+    let cells = [buffer(100, 100), buffer(100, 100), buffer(100, 100), buffer(100, 100)];
+    let images = [Some(&*cells[0]), Some(&*cells[1]), Some(&*cells[2]), Some(&*cells[3])];
+    let grid = GridFrame {
+        images: &images,
+        selected: Some(2),
+    };
+    let frame = CompareFrame {
+        left: Some(&pair),
+        right: Some(&pair),
+        left_selected: true,
+        right_selected: false,
+    };
+    let mut rec = Rec::default();
+
+    let composed = rig
+        .composer
+        .draw_with_grid(&mut rec, &compare_inputs(frame, ScalingQuality::Linear), Some(&grid))
+        .unwrap();
+
+    assert_eq!(composed.compare_images, 4);
+    let drawn: Vec<i64> = rec.images().iter().map(|image| image.0).collect();
+    assert_eq!(drawn, cells.iter().map(|cell| cell.id()).collect::<Vec<_>>());
+    assert_eq!(rec.depth, 0);
+    let selected: Vec<_> = rec
+        .fills()
+        .into_iter()
+        .filter(|(_, color)| *color == compare::selected_color())
+        .collect();
+    assert_eq!(selected.len(), 4);
+    let border = layout::cell_above(client(), 4, 2, layout::PANEL_BOTTOM_MARGIN);
+    for (bar, _) in selected {
+        assert!(bar.x >= border.x && bar.right() <= border.right());
+        assert!(bar.y >= border.y && bar.bottom() <= border.bottom());
+    }
+}
+
+#[test]
+fn draw_with_grid_is_ignored_while_compare_is_hidden() {
+    let rig = Rig::new();
+    let cell = buffer(100, 100);
+    let images = [Some(&*cell), Some(&*cell), Some(&*cell)];
+    let grid = GridFrame {
+        images: &images,
+        selected: Some(0),
+    };
+    let mut rec = Rec::default();
+
+    let composed = rig
+        .composer
+        .draw_with_grid(&mut rec, &inputs(the_box()), Some(&grid))
+        .unwrap();
+
+    assert_eq!(composed.compare_images, 0);
+    assert!(rec.calls.is_empty());
 }
