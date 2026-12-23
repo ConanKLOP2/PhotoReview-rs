@@ -266,6 +266,58 @@ fn escape_cancels_a_running_export_before_leaving_fullscreen_or_closing() {
     assert_eq!(vec![ReviewCommand::EXIT_FULLSCREEN], rig.host.commands_snapshot());
 }
 
+// Rust-only: the Esc that cancelled an export or a duplicate check is used up while it is held.
+#[test]
+fn a_held_escape_that_cancelled_an_export_does_nothing_more() {
+    let rig = Rig::new();
+    rig.host.export_running.set(true);
+    rig.host.is_fullscreen.set(true);
+
+    assert!(rig.key_down(KeyId::ESCAPE, false, false).0);
+    assert!(rig.key_down(KeyId::ESCAPE, true, false).0);
+    assert!(rig.key_down(KeyId::ESCAPE, true, false).0);
+    rig.drain();
+    assert!(rig.host.commands_snapshot().is_empty());
+
+    // A new press works as before.
+    assert!(rig.key_down(KeyId::ESCAPE, false, false).0);
+    rig.drain();
+    assert_eq!(vec![ReviewCommand::EXIT_FULLSCREEN], rig.host.commands_snapshot());
+}
+
+#[test]
+fn a_held_escape_that_cancelled_a_duplicate_check_does_not_close_the_window() {
+    let rig = Rig::new();
+    rig.host.duplicate_check_running.set(true);
+
+    assert!(rig.key_down(KeyId::ESCAPE, false, false).0);
+    assert!(rig.key_down(KeyId::ESCAPE, true, false).0);
+    rig.drain();
+    assert!(rig.host.commands_snapshot().is_empty());
+
+    assert!(rig.key_down(KeyId::ESCAPE, false, false).0);
+    rig.drain();
+    assert_eq!(vec![ReviewCommand::CLOSE], rig.host.commands_snapshot());
+}
+
+// Only an Esc that was used is swallowed: one that left full screen keeps repeating (C#).
+#[test]
+fn an_unused_held_escape_still_repeats() {
+    let rig = Rig::new();
+    rig.host.is_fullscreen.set(true);
+
+    assert!(rig.key_down(KeyId::ESCAPE, false, false).0);
+    rig.drain();
+    rig.host.is_fullscreen.set(false);
+    assert!(rig.key_down(KeyId::ESCAPE, true, false).0);
+    rig.drain();
+
+    assert_eq!(
+        vec![ReviewCommand::EXIT_FULLSCREEN, ReviewCommand::CLOSE],
+        rig.host.commands_snapshot()
+    );
+}
+
 // C#: KeyboardInputTests.EscapeInterceptors_AreNotConsultedForOtherKeys
 #[test]
 fn escape_interceptors_are_not_consulted_for_other_keys() {
