@@ -575,13 +575,13 @@ fn a_close_waits_for_the_writes() {
 
 // ---- keys while the Explorer order is pending --------------------------------------------------------------------------------
 
-/// `Rig::new` opened at `1.jpg` with the Explorer query held back: navigation waits for the order.
+/// Four such photos, opened at `1.jpg` with the Explorer query held back: navigation waits for the order.
 fn pending_order() -> Rig {
     let mut env = MainEnv::with_options(no_raw());
     let writer = Recorder::new(env.root.join("xmp-backup"));
     env.vm.set_metadata_writer(writer.clone(), true);
-    let (folder, files) = env.images("album", &["1.jpg", "2.jpg", "3.jpg"]);
-    for raw in ["1.cr3", "2.cr3", "3.cr3"] {
+    let (folder, files) = env.images("album", &["1.jpg", "2.jpg", "3.jpg", "4.jpg"]);
+    for raw in ["1.cr3", "2.cr3", "3.cr3", "4.cr3"] {
         env.add_image(&folder, raw);
     }
     env.explorer.set_order(files.clone());
@@ -866,4 +866,109 @@ fn a_key_on_a_photo_with_the_base_name_of_the_moved_one_waits_for_the_move() {
 
     assert!(!rig.exists("1.jpg") && rig.exists("1.raf"));
     assert_eq!(rig.stars("1.xmp"), Some(4));
+}
+
+// ---- a queued file action that waits for writes holds the keys behind it -----------------------------------------------------
+
+/// `Right, 5, Move` while the order is pending, then `after`.
+fn queued_rate_and_move(after: impl FnOnce(&mut Rig)) -> Rig {
+    let mut rig = pending_order();
+    rig.env.vm.next();
+    rig.rate(5);
+    rig.env.vm.run_action(0); // Move to Sorted
+    after(&mut rig);
+    rig
+}
+
+#[test]
+fn a_navigation_queued_behind_a_waiting_move_runs_after_it() {
+    let mut rig = queued_rate_and_move(|rig| {
+        rig.env.vm.next();
+    });
+
+    rig.env.settle();
+
+    assert!(!rig.exists("2.jpg") && rig.exists("Sorted/2.jpg"), "B was moved");
+    assert_eq!(rig.stars("2.xmp"), Some(5));
+    assert_eq!(
+        rig.current(),
+        "4.jpg",
+        "Right went on from the photo after the moved one"
+    );
+    assert!(rig.env.vm.is_idle());
+}
+
+#[test]
+fn a_rating_queued_behind_a_waiting_move_rates_the_photo_after_it() {
+    let mut rig = queued_rate_and_move(|rig| rig.rate(3));
+
+    rig.env.settle();
+
+    assert!(rig.exists("Sorted/2.jpg"));
+    assert_eq!(rig.stars("2.xmp"), Some(5));
+    assert_eq!(rig.stars("3.xmp"), Some(3));
+}
+
+#[test]
+fn a_key_pressed_while_the_queued_move_waits_lines_up_behind_it() {
+    let mut rig = queued_rate_and_move(|rig| {
+        rig.env.vm.next();
+    });
+    rig.settle_holding_writes();
+    assert_eq!(rig.current(), "2.jpg", "nothing ran past the waiting move");
+    rig.rate(3);
+
+    rig.env.settle();
+
+    assert_eq!(rig.stars("2.xmp"), Some(5));
+    assert_eq!(rig.stars("4.xmp"), Some(3));
+}
+
+#[test]
+fn a_close_waits_for_the_keys_behind_a_waiting_move() {
+    let mut rig = queued_rate_and_move(|rig| rig.rate(3));
+    let (ran, waiter) = flag_waiter();
+    rig.settle_holding_writes();
+
+    assert!(rig.env.vm.defer_close_for_file_action());
+    assert!(!rig.env.vm.when_file_action_idle(waiter));
+    rig.env.settle();
+
+    assert!(ran.load(Ordering::SeqCst));
+    assert!(rig.exists("Sorted/2.jpg"));
+    assert_eq!(rig.stars("3.xmp"), Some(3));
+}
+
+#[test]
+fn a_folder_change_drops_the_keys_behind_a_waiting_move() {
+    let mut rig = queued_rate_and_move(|rig| rig.rate(3));
+    let (other, _) = rig.env.images("other", &["x.jpg"]);
+    rig.env.add_image(&other, "x.cr3");
+    rig.settle_holding_writes();
+
+    rig.env.vm.open_folder(&other, None).unwrap();
+    rig.env.settle();
+
+    assert!(rig.exists("2.jpg"), "the move was for the folder that was left");
+    assert_eq!(rig.stars("2.xmp"), Some(5));
+    assert_eq!(rig.current(), "x.jpg");
+    assert!(!Path::new(&other).join("x.xmp").exists());
+    assert!(rig.env.vm.is_idle());
+}
+
+#[test]
+fn a_waiting_move_that_is_not_run_drops_the_keys_behind_it() {
+    let mut rig = queued_rate_and_move(|rig| rig.rate(3));
+    rig.settle_holding_writes();
+    rig.env.vm.catalog_mut_for_tests().set_current(3);
+
+    rig.env.settle();
+
+    assert!(rig.exists("2.jpg"), "nothing was moved");
+    assert_eq!(rig.stars("4.xmp"), None);
+    assert_eq!(
+        rig.env.vm.status_text(),
+        feature_texts::english(FeatureText::ActionNotRun)
+    );
+    assert!(rig.env.vm.is_idle());
 }

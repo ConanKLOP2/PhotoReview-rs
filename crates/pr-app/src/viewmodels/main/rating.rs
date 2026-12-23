@@ -139,13 +139,15 @@ impl MainViewModel {
         // Before anything can release a gate: a waiting close must not run under the dialog.
         self.show_close_failures();
         result.merge(self.resume_after_writes());
+        // The keys held behind a file command that waited.
+        result.merge(self.run_parked());
         self.release_idle_waiters();
         result
     }
 
     /// The status line goes with the window, so what failed during a deferred close is also shown in a dialog, once
     /// nothing is left to write.
-    fn show_close_failures(&mut self) {
+    pub(super) fn show_close_failures(&mut self) {
         if self.close_failures.is_empty() || self.metadata_outstanding() {
             return;
         }
@@ -164,6 +166,18 @@ impl MainViewModel {
                 self.file_action_gate.when_released(waiter);
             }
         }
+    }
+
+    /// A file command of the folder on screen waits for writes: the parked commands behind it must not overtake it.
+    pub(super) fn file_turn_waiting(&self) -> bool {
+        matches!(
+            &self.after_writes,
+            Some(AfterWrites::FileTurn { ticket, .. })
+                if self
+                    .queued_file_commands
+                    .get(ticket)
+                    .is_some_and(|record| record.epoch == self.folder_load_epoch)
+        )
     }
 
     /// Starts what waits for writes, once its writes are done.
@@ -190,6 +204,8 @@ impl MainViewModel {
                     if let Some(turn) = self.queued_file_commands.remove(&ticket).and_then(|record| record.turn) {
                         turn.finish();
                     }
+                    // The keys behind it were meant to follow it: on this photo they would change the wrong one.
+                    self.deferred.clear();
                     let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::ActionNotRun));
                     return self.set_failure_status(&text);
                 }

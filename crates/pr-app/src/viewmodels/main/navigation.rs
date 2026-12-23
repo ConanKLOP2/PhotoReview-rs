@@ -355,6 +355,11 @@ impl MainViewModel {
         purpose: OpenPurpose,
         number: u64,
     ) -> ChangeSet {
+        // Rust-only (R5a): the keys behind a file command that waits for writes are for the folder being left, where
+        // that command will not run.
+        if self.file_turn_waiting() {
+            self.deferred.clear();
+        }
         self.folder_load_epoch += 1;
         let epoch = self.folder_load_epoch;
         self.newest_loaded_request = self.newest_loaded_request.max(number);
@@ -489,22 +494,29 @@ impl MainViewModel {
         result
     }
 
-    /// Releases the Explorer-order gate effect of an update (`update.order_gate_released`): runs the parked commands in submission
-    /// order (each re-checks `pending_order()`; one that parks again stops the loop).
+    /// Releases the Explorer-order gate effect of an update (`update.order_gate_released`): [`run_parked`](Self::run_parked).
     pub(super) fn resume_deferred(&mut self, update: FolderLoadUpdate) -> ChangeSet {
-        let mut result = ChangeSet::default();
         if !update.order_gate_released {
-            return result;
+            return ChangeSet::default();
         }
+        self.run_parked()
+    }
+
+    /// Runs the parked commands in submission order. It stops, keeping the rest (new keys line up behind them), when a
+    /// newer load waits for its Explorer order or (Rust-only, R5a) a file command waits for rating writes; the report
+    /// of those writes calls this again.
+    pub(super) fn run_parked(&mut self) -> ChangeSet {
+        let mut result = ChangeSet::default();
         while let Some(command) = self.deferred.pop_front() {
-            if self.folder_coordinator.pending_order() {
-                // A newer load opened a new gate: the command waits for it, at the front (submission order).
+            if self.folder_coordinator.pending_order() || self.file_turn_waiting() {
+                // The command waits at the front (submission order).
                 self.deferred.push_front(command);
                 break;
             }
             result.merge(self.run_deferred(command));
         }
         // Rust-only (R5a): a parked key that changed nothing leaves no write whose report would let a close go on.
+        self.show_close_failures();
         self.release_idle_waiters();
         result
     }
