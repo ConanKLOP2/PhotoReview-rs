@@ -222,6 +222,11 @@ pub enum FeatureText<'a> {
         detail: &'a str,
     },
     PresetNameInvalid,
+    /// Why a preset was not saved when the replace question cannot be asked.
+    PresetNameTaken,
+    PresetsNotRead {
+        detail: &'a str,
+    },
 }
 
 /// `+0.50` for exposure (stored in hundredths of an EV), `+5` for the other parameters.
@@ -385,6 +390,8 @@ pub fn english(text: FeatureText<'_>) -> String {
         FeatureText::PresetSaved { name } => format!("Preset \"{name}\" saved."),
         FeatureText::PresetNotSaved { name, detail } => format!("The preset \"{name}\" was not saved ({detail})."),
         FeatureText::PresetNameInvalid => "A preset name has 1 to 64 characters.".to_owned(),
+        FeatureText::PresetNameTaken => "the name is already used".to_owned(),
+        FeatureText::PresetsNotRead { detail } => format!("The presets could not be read ({detail})."),
     }
 }
 
@@ -500,6 +507,8 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::PresetSaved { name } => format!("Đã lưu mẫu \"{name}\"."),
         FeatureText::PresetNotSaved { name, detail } => format!("Chưa lưu được mẫu \"{name}\" ({detail})."),
         FeatureText::PresetNameInvalid => "Tên mẫu cần từ 1 đến 64 ký tự.".to_owned(),
+        FeatureText::PresetNameTaken => "tên này đã được dùng".to_owned(),
+        FeatureText::PresetsNotRead { detail } => format!("Không đọc được danh sách mẫu ({detail})."),
     }
 }
 
@@ -650,6 +659,8 @@ mod tests {
             FeatureText::PresetSaved { name: "N" },
             FeatureText::PresetNotSaved { name: "N", detail: "D" },
             FeatureText::PresetNameInvalid,
+            FeatureText::PresetNameTaken,
+            FeatureText::PresetsNotRead { detail: "D" },
         ]
     }
 
@@ -673,7 +684,8 @@ mod tests {
                     | FeatureText::SwitchNotSaved { detail }
                     | FeatureText::NoBackup { detail }
                     | FeatureText::Failed { detail }
-                    | FeatureText::CollectionsNotSaved { detail } => assert!(sentence.contains(detail), "{sentence}"),
+                    | FeatureText::CollectionsNotSaved { detail }
+                    | FeatureText::PresetsNotRead { detail } => assert!(sentence.contains(detail), "{sentence}"),
                     FeatureText::DeleteCollectionQuestion { name }
                     | FeatureText::CollectionExists { name }
                     | FeatureText::CollectionGone { name }

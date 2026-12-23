@@ -695,6 +695,28 @@ fn a_damaged_presets_file_is_reported_on_save_and_left_as_it_is() {
 }
 
 #[test]
+fn a_presets_file_that_cannot_be_read_is_told_when_edit_mode_opens() {
+    // The presets read finishes before the recipe read, then after it.
+    for hold in [&[][..], &[PRESETS][..]] {
+        let (mut env, _) = album();
+        let file = presets_file(&env);
+        std::fs::create_dir_all(env.root.join("data")).expect("folder");
+        std::fs::write(&file, "not json").expect("write");
+        env.vm
+            .set_preset_store(Arc::new(PresetStore::new(Arc::new(PhysicalFileSystem), file)));
+        env.vm.toggle_edit_mode();
+        env.settle_holding("the held jobs", hold, |_| false);
+        settle(&mut env);
+
+        assert!(menu(&env).ready);
+        assert_eq!(
+            env.vm.status_text(),
+            "The presets could not be read (the file is damaged and is left as it is)."
+        );
+    }
+}
+
+#[test]
 fn a_window_close_waits_for_a_preset_save_and_does_not_ask_to_replace() {
     let (mut env, _, presets) = editing_with_presets(|_, presets| {
         presets.save("Warm", values(50, 0), None).expect("save");
@@ -718,6 +740,7 @@ fn a_window_close_waits_for_a_preset_save_and_does_not_ask_to_replace() {
     let errors = lock(&env.dialog.errors).clone();
     assert_eq!(errors.len(), 1);
     assert!(errors[0].1.contains("Warm"), "{errors:?}");
+    assert!(errors[0].1.contains("(the name is already used)"), "{errors:?}");
     assert_eq!(presets.load().expect("load"), [preset("Warm", values(50, 0))]);
 }
 

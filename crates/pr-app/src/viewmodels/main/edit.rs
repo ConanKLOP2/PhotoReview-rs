@@ -689,12 +689,17 @@ impl MainViewModel {
         let Some(job) = self.edit.preset_running.take() else {
             return ChangeSet::default();
         };
+        let mut changes = ChangeSet::default();
         match list {
             Ok(list) => self.edit.presets = list,
-            // The old list stays. A failed save is told to the user below.
-            Err(error) => self.log.error(&format!("Presets could not be read: {error}"), None),
+            // The old list stays. A failed save is told to the user below, a failed read alone here.
+            Err(error) => {
+                self.log.error(&format!("Presets could not be read: {error}"), None);
+                if saved.is_none() {
+                    changes = self.presets_not_read(&error.to_string());
+                }
+            }
         }
-        let mut changes = ChangeSet::default();
         if let (PresetJob::Save { name, values, .. }, Some(result)) = (job, saved) {
             changes = match result {
                 Ok(SaveOutcome::Saved | SaveOutcome::Unchanged) => {
@@ -717,6 +722,17 @@ impl MainViewModel {
         changes
     }
 
+    fn presets_not_read(&mut self, detail: &str) -> ChangeSet {
+        let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::PresetsNotRead { detail }));
+        // The recipe may still be on its way: its status line must not cover this one.
+        if let Some(session) = self.edit.session.as_mut()
+            && session.handle.is_none()
+        {
+            session.keep_status = true;
+        }
+        self.set_failure_status(&text)
+    }
+
     /// The name is taken by `old`. A closing window is told instead of asked; nothing is replaced then.
     fn ask_to_replace(&mut self, name: String, values: PresetValues, old: Preset) -> ChangeSet {
         let (title, question) = self.with_ctx(|ctx| {
@@ -727,7 +743,8 @@ impl MainViewModel {
             )
         });
         if self.close_deferred.get() || self.is_closed {
-            return self.preset_not_saved(&name, &question);
+            let detail = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::PresetNameTaken));
+            return self.preset_not_saved(&name, &detail);
         }
         if self.dialog_service.show_confirmation(&title, &question) {
             // Refused and asked again when the stored preset changed while the question was open.
