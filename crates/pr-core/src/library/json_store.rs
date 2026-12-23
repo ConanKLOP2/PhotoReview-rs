@@ -115,6 +115,7 @@ impl JsonStore {
         }
         fields.insert("version".into(), self.version.into());
         let text = serde_json::to_string_pretty(&Value::Object(fields)).map_err(io::Error::other)?;
+        // Written larger, the file would read as damaged from then on.
         if text.len() as u64 > MAX_BYTES {
             return Err(StoreError::TooLarge);
         }
