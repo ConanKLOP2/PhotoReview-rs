@@ -243,6 +243,15 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - Publishing: temp file in `Export`, flushed to disk, read back and compared, then renamed without overwrite. A failure or cancel removes the temp file and an `Export` folder this export created. A process that dies mid-export can leave a `.export-*.tmp` there.
 - EXIF is built from a whitelist (camera, lens, exposure, capture date and time zone), not copied: GPS, maker note, thumbnail, serial numbers, author and copyright text do not get through. Orientation is 1, colour space sRGB. Only JPEG and TIFF-structured sources (TIFF and TIFF-based RAW) give camera tags; PNG, RAF, CR3 and HEIC export without them. No ICC profile is embedded: the pixels handed in must already be sRGB.
 
+### JPEG export command (plan PR E6)
+
+- Ctrl+E or the "Export" submenu of the right-click menu exports the current photo (in Compare the selected one) with its saved edit. A shortcut of the user that keeps Ctrl (fit, zoom in, zoom out, undo, open folder, full screen) still wins. A photo whose edit cannot be read is not exported without it.
+- One export at a time, on its own worker; a second request is refused with a message. Esc cancels it, before it leaves full screen or closes. File commands do not wait for it. A window close cancels it and waits until the worker has removed its temp file; a decode that cannot be interrupted is waited for.
+- Quality (100, 92, 85, 75; default 92) and longest side (original, 4096, 2560, 2048, 1600; never enlarged) are chosen in the menu and last for the session only: `config.json` keeps the C# format. Alternative rejected: an options dialog before every export.
+- Pixels come from the `WicDirect` backend whatever backend shows the photo, because it converts an ICC profile or EXIF colour space to sRGB. A RAW uses the full decode when that setting is on, else its embedded preview; the status line shows the size written. A degraded stand-in is refused.
+- The `Export` folder needs no special handling when a folder is opened: listing is not recursive.
+- The crop (E7) enters at `pr_app::coordinators::export::saved_edit`. Undo: revert the PR; exported files stay.
+
 ## Owner check (by hand, not in CI)
 
 After plan PR R6, on a real LrC with test photos: import RAW + `.xmp`; Read Metadata on an imported photo; rating, label, pick and reject in both directions; clearing each; a `.acr` file. Before R7 merges: JPEG with embedded XMP, and a RAW+JPEG pair under both LrC import options. Record the results here. If flags fail, keep them app-to-file only and say so in the UI text.

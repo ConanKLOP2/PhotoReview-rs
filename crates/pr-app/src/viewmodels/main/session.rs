@@ -196,6 +196,8 @@ impl MainViewModel {
     pub fn close_session(&mut self) -> ChangeSet {
         self.is_closed = true;
         self.library.reset();
+        // Rust-only (E6): a closed window wants no export.
+        self.cancel_export();
         let update = self.folder_coordinator.dispose();
         let mut result = ChangeSet::default();
         // C# `Dispose` completes the order gate: the parked commands resume.

@@ -50,13 +50,15 @@ pub enum ReviewCommandType {
     SetFlag = 33,
     /// Rust-only (R5a): `action_index` is 0 red, 1 yellow, 2 green, 3 blue.
     SetLabel = 34,
+    /// Rust-only (E6): exports the current photo as a JPEG.
+    ExportJpeg = 35,
 }
 
 impl ReviewCommandType {
     /// C# `IgnoresAutoRepeat(this ReviewCommandType)` (`ReviewCommandTypeExtensions`). True for these 16 C# kinds:
     /// Recycle, RunAction, Undo, MoveToFolder, CopyToFolder, ToggleInfoOverlay, Fullscreen, ToggleCompare, ClickZoom,
     /// ToggleKeepZoom, OpenFolder, CustomZoom, ToggleCaptureMember, Refresh, OpenInDefaultEditor, RenameFile; and for the
-    /// Rust-only SetRating, SetFlag, SetLabel. Every other kind is false.
+    /// Rust-only SetRating, SetFlag, SetLabel and ExportJpeg. Every other kind is false.
     pub fn ignores_auto_repeat(self) -> bool {
         matches!(
             self,
@@ -79,6 +81,7 @@ impl ReviewCommandType {
                 | Self::SetRating
                 | Self::SetFlag
                 | Self::SetLabel
+                | Self::ExportJpeg
         )
     }
 }
@@ -212,4 +215,6 @@ impl ReviewCommand {
     pub const OPEN_IN_DEFAULT_EDITOR: Self = Self::new(ReviewCommandType::OpenInDefaultEditor);
     /// FEAT-RENAME command shared by F2 and the Win32 menu.
     pub const RENAME_FILE: Self = Self::new(ReviewCommandType::RenameFile);
+    /// Rust-only (E6): Ctrl+E and the right-click menu.
+    pub const EXPORT_JPEG: Self = Self::new(ReviewCommandType::ExportJpeg);
 }

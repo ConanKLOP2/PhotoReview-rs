@@ -1,0 +1,265 @@
+//! Rust-only (Lightroom E6): `WicJpegExporter` with a fake decoder and a fake encoder over an in-memory file system. No
+//! WIC call except in the ignored native test.
+#![cfg(windows)]
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use pr_app::coordinators::export::{
+    ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter,
+};
+use pr_core::abstractions::FileSystem;
+use pr_core::sync::CancelToken;
+use pr_imaging::decode_types::{
+    DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo, PlatformImage,
+};
+use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
+use pr_imaging::develop::ToneRecipe;
+use pr_imaging::pixels::{PixelBuffer, PixelLayout};
+use pr_shell::composition::exporter::{FullRawDecode, WicJpegExporter};
+use pr_test_support::{FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan};
+
+const SOURCE: &str = r"C:\photos\a.jpg";
+const FIRST: &str = r"C:\photos\Export\a.jpg";
+const FOLDER: &str = r"C:\photos\Export";
+/// Every channel of the decoded picture.
+const GREY: u8 = 100;
+const JPEG: [u8; 4] = [0xFF, 0xD8, 0xFF, 0xD9];
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn picture(width: i32, height: i32, degraded: bool) -> Result<Arc<dyn DecodedImageView>, DecodeError> {
+    let mut pixels = PixelBuffer::allocate(width, height, PixelLayout::Bgr32).expect("allocate");
+    pixels.bytes_mut().expect("bytes").fill(GREY);
+    let bytes = pixels.byte_count();
+    let options = DecodedImageOptions {
+        is_degraded_fallback: degraded,
+        ..DecodedImageOptions::default()
+    };
+    let image = DecodedImage::new(PlatformImage::Pixels(Arc::new(pixels)), width, height, bytes, options)
+        .expect("decoded image");
+    Ok(Arc::new(image))
+}
+
+#[derive(Default)]
+struct Decoder {
+    degraded: bool,
+    /// Cancelled while decoding.
+    cancels: Option<CancelToken>,
+    calls: Mutex<usize>,
+}
+
+impl ImageDecoder for Decoder {
+    fn decode(&self, request: &DecodeRequest) -> Result<Arc<dyn DecodedImageView>, DecodeError> {
+        *lock(&self.calls) += 1;
+        assert_eq!((request.target_width, request.target_height), (0, 0), "full resolution");
+        assert!(request.apply_orientation);
+        if let Some(cancel) = &self.cancels {
+            cancel.cancel();
+        }
+        picture(16, 8, self.degraded)
+    }
+
+    fn read_info(&self, _path: &str) -> Result<ImageInfo, DecodeError> {
+        Err(DecodeError::Canceled)
+    }
+}
+
+/// The pixels handed to the fake encoder.
+type Encoded = Arc<Mutex<Vec<Vec<u8>>>>;
+
+fn exporter(file_system: Arc<dyn FileSystem>, decoder: Arc<Decoder>) -> (WicJpegExporter, Encoded) {
+    let encoded = Encoded::default();
+    let seen = Arc::clone(&encoded);
+    let exporter = WicJpegExporter::new(
+        file_system,
+        decoder,
+        Box::new(|_: &str, _: &CancelToken| None),
+        Box::new(|_: &str| None),
+    )
+    .with_encoder(Box::new(move |pixels: &PixelBuffer, _quality: i32, _source: &[u8]| {
+        lock(&seen).push(pixels.bytes().expect("bytes").to_vec());
+        Ok(JPEG.to_vec())
+    }));
+    (exporter, encoded)
+}
+
+fn disk() -> Arc<FakeFileSystem> {
+    let disk = Arc::new(FakeFileSystem::new());
+    disk.add_file(SOURCE, b"original");
+    disk
+}
+
+fn request(source: &str) -> ExportRequest {
+    ExportRequest {
+        source: source.to_owned(),
+        edit: ExportEdit::default(),
+        options: ExportOptions::default(),
+    }
+}
+
+fn run(exporter: &WicJpegExporter, request: &ExportRequest) -> Result<Exported, ExportFailure> {
+    exporter.export(request, &CancelToken::new(), &|_| {})
+}
+
+fn read(disk: &FakeFileSystem, path: &str) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    disk.open_read_shared(Path::new(path), 4096)
+        .expect("open")
+        .read_to_end(&mut bytes)
+        .expect("read");
+    bytes
+}
+
+#[test]
+fn export_publishes_the_file_and_leaves_the_source_unchanged() {
+    let disk = disk();
+    let before = disk
+        .get_file_stat(Path::new(SOURCE))
+        .map(|stat| (stat.length, stat.last_write_utc));
+    let (exporter, _) = exporter(disk.clone(), Arc::default());
+    let stages = Mutex::new(Vec::new());
+
+    let exported = exporter
+        .export(&request(SOURCE), &CancelToken::new(), &|stage| {
+            lock(&stages).push(stage)
+        })
+        .expect("export");
+
+    assert_eq!(exported.path, PathBuf::from(FIRST));
+    assert_eq!((exported.width, exported.height, exported.bytes), (16, 8, 4));
+    assert_eq!(
+        *lock(&stages),
+        [ExportStage::Reading, ExportStage::Processing, ExportStage::Writing]
+    );
+    assert_eq!(read(&disk, SOURCE), b"original");
+    assert_eq!(
+        disk.get_file_stat(Path::new(SOURCE))
+            .map(|stat| (stat.length, stat.last_write_utc)),
+        before
+    );
+}
+
+#[test]
+fn an_existing_target_is_kept_and_the_next_name_is_used() {
+    let disk = disk();
+    disk.add_file(FIRST, b"keep");
+    let (exporter, _) = exporter(disk.clone(), Arc::default());
+
+    let exported = run(&exporter, &request(SOURCE)).expect("export");
+
+    assert_eq!(exported.path, PathBuf::from(r"C:\photos\Export\a (2).jpg"));
+    assert_eq!(read(&disk, FIRST), b"keep");
+}
+
+#[test]
+fn a_disk_failure_reports_write_and_leaves_no_temp_or_new_folder() {
+    let disk = disk();
+    let faulty = Arc::new(FaultInjectionFileSystem::new(disk.clone()));
+    // The first change is the Export folder, the second the temp file.
+    faulty.arm(Some(FaultPlan {
+        at: 2,
+        kind: FaultKind::FailOnce,
+    }));
+    let (exporter, _) = exporter(faulty, Arc::default());
+
+    let result = run(&exporter, &request(SOURCE));
+
+    assert!(matches!(result, Err(ExportFailure::Write(_))), "{result:?}");
+    assert_eq!(disk.all_files(), vec![PathBuf::from(SOURCE)]);
+    assert!(!disk.directory_exists(Path::new(FOLDER)));
+}
+
+#[test]
+fn cancel_during_decode_writes_nothing() {
+    let disk = disk();
+    let cancel = CancelToken::new();
+    let decoder = Arc::new(Decoder {
+        cancels: Some(cancel.clone()),
+        ..Decoder::default()
+    });
+    let (exporter, encoded) = exporter(disk.clone(), decoder);
+
+    let result = exporter.export(&request(SOURCE), &cancel, &|_| {});
+
+    assert_eq!(result, Err(ExportFailure::Canceled));
+    assert!(lock(&encoded).is_empty());
+    assert_eq!(disk.all_files(), vec![PathBuf::from(SOURCE)]);
+}
+
+#[test]
+fn the_saved_tone_is_applied_to_the_pixels_handed_to_the_encoder() {
+    let (exporter, encoded) = exporter(disk(), Arc::default());
+    let mut edited = request(SOURCE);
+    edited.edit.tone = ToneRecipe {
+        exposure: 100,
+        ..ToneRecipe::default()
+    };
+
+    run(&exporter, &request(SOURCE)).expect("neutral export");
+    run(&exporter, &edited).expect("edited export");
+
+    let encoded = lock(&encoded);
+    assert_eq!(encoded[0][0], GREY);
+    assert!(encoded[1][0] > GREY, "{}", encoded[1][0]);
+}
+
+#[test]
+fn a_degraded_decode_is_refused() {
+    let disk = disk();
+    let decoder = Arc::new(Decoder {
+        degraded: true,
+        ..Decoder::default()
+    });
+    let (exporter, _) = exporter(disk.clone(), decoder);
+
+    assert_eq!(run(&exporter, &request(SOURCE)), Err(ExportFailure::ReducedOnly));
+    assert_eq!(disk.all_files(), vec![PathBuf::from(SOURCE)]);
+}
+
+#[test]
+fn a_missing_source_reports_photo_missing() {
+    let (exporter, _) = exporter(Arc::new(FakeFileSystem::new()), Arc::default());
+
+    assert_eq!(run(&exporter, &request(SOURCE)), Err(ExportFailure::PhotoMissing));
+}
+
+#[test]
+fn a_raw_uses_the_full_decode_when_it_is_offered() {
+    let raw = r"C:\photos\b.cr3";
+    let disk = disk();
+    disk.add_file(raw, b"raw");
+    let decoder = Arc::new(Decoder::default());
+    let full: FullRawDecode = Box::new(|_: &str, _: &CancelToken| {
+        Some(picture(32, 16, false).map_err(|error| ExportFailure::Decode(error.to_string())))
+    });
+    let exporter = WicJpegExporter::new(disk, decoder.clone(), full, Box::new(|_: &str| None))
+        .with_encoder(Box::new(|_: &PixelBuffer, _: i32, _: &[u8]| Ok(JPEG.to_vec())));
+
+    let exported = run(&exporter, &request(raw)).expect("export");
+
+    assert_eq!((exported.width, exported.height), (32, 16));
+    assert_eq!(*lock(&decoder.calls), 0);
+}
+
+#[test]
+#[ignore = "native: needs WIC"]
+fn export_resizes_to_the_longest_side_and_survives_damaged_exif() {
+    let disk = disk();
+    let exporter = WicJpegExporter::new(
+        disk.clone(),
+        Arc::new(Decoder::default()),
+        Box::new(|_: &str, _: &CancelToken| None),
+        Box::new(|_: &str| None),
+    );
+    let mut small = request(SOURCE);
+    small.options.longest_side = Some(8);
+
+    let exported = run(&exporter, &small).expect("export");
+
+    assert_eq!((exported.width, exported.height), (8, 4));
+    assert!(read(&disk, FIRST).starts_with(&[0xFF, 0xD8]));
+}

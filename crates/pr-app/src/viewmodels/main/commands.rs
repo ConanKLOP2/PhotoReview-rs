@@ -36,6 +36,7 @@ use crate::coordinators::file_actions::recycle::{
     FileActionController, FileActionCx, FileActionDone, FileActionEvent, FileActionStep,
 };
 use crate::coordinators::rename::FileRenameStatus;
+use crate::localization::feature_texts::ExportText;
 use crate::services::contracts::ClipboardService;
 use crate::viewmodels::viewer_state::{ViewerChanges, ViewerProperty, ViewerUpdate};
 use crate::viewport::fit::{ViewRefreshOutcome, ZoomDetailRefreshResult};
@@ -397,6 +398,11 @@ impl MainViewModel {
             metadata.add_idle_waiter(waiter);
             return false;
         }
+        // Rust-only (E6): a running export holds the waiter until its `Done`.
+        if self.is_exporting() {
+            self.keep_export_waiter(waiter);
+            return false;
+        }
         self.file_action_gate.when_released(waiter)
     }
 
@@ -464,7 +470,12 @@ impl MainViewModel {
     /// Rust-only: the window close was deferred because a file action holds the gate; the status line says an operation
     /// is still running, so the window does not look hung. The returned change set goes through the window's `apply_changes`.
     pub fn show_close_deferred_status(&mut self) -> ChangeSet {
-        let text = self.with_ctx(crate::viewmodels::format::status::file_action_still_running);
+        let only_export = self.is_exporting() && !self.is_file_action_in_progress() && !self.metadata_outstanding();
+        let text = if only_export {
+            self.export_sentence(ExportText::Closing)
+        } else {
+            self.with_ctx(crate::viewmodels::format::status::file_action_still_running)
+        };
         self.set_status_text(&text)
     }
 
@@ -959,12 +970,18 @@ impl MainViewModel {
     /// returns true (the window close waits with `when_file_action_idle`). Rust-only (R5a): also true while rating, flag or
     /// label writes are outstanding, so a close never drops an accepted one; a write that then fails is shown in a dialog.
     pub fn defer_close_for_file_action(&self) -> bool {
+        // Rust-only (E6): a running export is cancelled, and the close waits until it has cleaned up.
+        let exporting = self.is_exporting();
+        if exporting {
+            self.cancel_export();
+        }
         let defer = if self.is_file_action_in_progress() {
             self.cancel_duplicate_check();
             true
         } else {
             self.metadata_outstanding()
         };
+        let defer = defer || exporting;
         self.close_deferred.set(self.close_deferred.get() || defer);
         defer
     }

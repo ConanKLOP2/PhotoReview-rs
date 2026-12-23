@@ -392,6 +392,8 @@ pub fn create_main_view_model(
     )));
     // Rust-only (E3): edited photos are shown with their edit. Without `edits.json` this costs one stat per folder.
     view_model.set_develop(services.edit_source()?, Arc::new(render_platform_image));
+    // Rust-only (E6): Ctrl+E and the "Export" menu.
+    view_model.set_exporter(services.jpeg_exporter()?);
     if let Some(gate) = index_gate {
         view_model.set_metadata_index(services.metadata_source()?, gate);
     }

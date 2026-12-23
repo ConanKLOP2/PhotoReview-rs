@@ -2,6 +2,7 @@
 
 pub mod contracts;
 pub mod decoders;
+pub mod exporter;
 pub mod factories;
 
 // The shared service graph (`registry`, `main_view_model`), the production text/format adapters, the OS seams and the glue to the shell start-up (`graph`).

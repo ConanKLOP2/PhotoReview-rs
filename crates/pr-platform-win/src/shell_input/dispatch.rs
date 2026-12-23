@@ -105,6 +105,11 @@ pub trait ShellInputHost {
     fn previous(&self);
     /// C# `CancelDuplicateCheck()`: Esc during a duplicate check cancels it and swallows the key (Q-R25); false when none runs.
     fn cancel_duplicate_check(&self) -> bool;
+    /// Rust-only (E6): Esc during a JPEG export cancels it and swallows the key; false when none runs or it is already
+    /// cancelled. Default: no export.
+    fn cancel_export(&self) -> bool {
+        false
+    }
     /// C# `ExecuteAsync(command)`: the commands that are not viewport commands (folder navigation, file actions, fullscreen, Close, OpenFolder,
     /// CustomZoom, Refresh ...). `Err` is reported by `ShellInput` through [`ShellInputHost::report_action_failed`].
     fn execute(&self, command: ReviewCommand) -> Result<(), Box<dyn Error>>;
@@ -1120,6 +1125,10 @@ impl InputCore {
         }
         // Q-R25: Esc during a duplicate check cancels it (before leaving fullscreen or closing); the key is swallowed.
         if key == KeyId::ESCAPE && host.cancel_duplicate_check() {
+            return true;
+        }
+        // Rust-only (E6): the same for a running export.
+        if key == KeyId::ESCAPE && host.cancel_export() {
             return true;
         }
         // Space/Enter belong to a focused button or compare cell.

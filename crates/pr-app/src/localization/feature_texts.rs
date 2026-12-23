@@ -144,6 +144,122 @@ pub enum FeatureText<'a> {
         shown: usize,
         total: usize,
     },
+    /// The JPEG export (plan PR E6).
+    Export(ExportText<'a>),
+}
+
+/// The sentences of the JPEG export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportText<'a> {
+    /// The submenu.
+    Menu,
+    Run,
+    Cancel,
+    Quality,
+    LongestSide,
+    /// Menu entry that keeps the size of the photo.
+    OriginalSize,
+    Reading {
+        file: &'a str,
+    },
+    Processing {
+        file: &'a str,
+    },
+    Writing {
+        file: &'a str,
+    },
+    /// `name` is the new file, `size` its size with a unit.
+    Done {
+        name: &'a str,
+        width: i32,
+        height: i32,
+        size: &'a str,
+    },
+    Canceled,
+    /// A second export was asked for.
+    Busy,
+    /// The window close waits for the cancelled export.
+    Closing,
+    /// `reason` is one of the sentences below (or `PhotoMissing`).
+    Failed {
+        file: &'a str,
+        reason: &'a str,
+    },
+    EditUnreadable,
+    ReducedOnly,
+    SourcePath,
+    NoFreeName,
+    DecodeFailed {
+        detail: &'a str,
+    },
+    ProcessFailed {
+        detail: &'a str,
+    },
+    WriteFailed {
+        detail: &'a str,
+    },
+}
+
+fn export_english(text: ExportText<'_>) -> String {
+    match text {
+        ExportText::Menu => "Export".to_owned(),
+        ExportText::Run => "Export as JPEG".to_owned(),
+        ExportText::Cancel => "Cancel export".to_owned(),
+        ExportText::Quality => "JPEG quality".to_owned(),
+        ExportText::LongestSide => "Longest side".to_owned(),
+        ExportText::OriginalSize => "Original size".to_owned(),
+        ExportText::Reading { file } => format!("Exporting {file}: reading..."),
+        ExportText::Processing { file } => format!("Exporting {file}: processing..."),
+        ExportText::Writing { file } => format!("Exporting {file}: writing..."),
+        ExportText::Done {
+            name,
+            width,
+            height,
+            size,
+        } => format!("Exported {name} ({width} × {height}, {size}) to the Export folder."),
+        ExportText::Canceled => "Export cancelled.".to_owned(),
+        ExportText::Busy => "An export is already running. Press Esc to cancel it.".to_owned(),
+        ExportText::Closing => "Cancelling the export before closing...".to_owned(),
+        ExportText::Failed { file, reason } => format!("{file} was not exported: {reason}"),
+        ExportText::EditUnreadable => "the photo or its saved edit could not be read.".to_owned(),
+        ExportText::ReducedOnly => "only a reduced picture of this photo can be decoded.".to_owned(),
+        ExportText::SourcePath => "no file name can be made from the photo's name.".to_owned(),
+        ExportText::NoFreeName => "no free file name is left in the Export folder.".to_owned(),
+        ExportText::DecodeFailed { detail } => format!("the photo could not be decoded ({detail})."),
+        ExportText::ProcessFailed { detail } => format!("the picture could not be prepared ({detail})."),
+        ExportText::WriteFailed { detail } => format!("the file could not be written ({detail})."),
+    }
+}
+
+fn export_vietnamese(text: ExportText<'_>) -> String {
+    match text {
+        ExportText::Menu => "Xuất ảnh".to_owned(),
+        ExportText::Run => "Xuất thành JPEG".to_owned(),
+        ExportText::Cancel => "Hủy xuất ảnh".to_owned(),
+        ExportText::Quality => "Chất lượng JPEG".to_owned(),
+        ExportText::LongestSide => "Cạnh dài nhất".to_owned(),
+        ExportText::OriginalSize => "Kích thước gốc".to_owned(),
+        ExportText::Reading { file } => format!("Đang xuất {file}: đang đọc ảnh..."),
+        ExportText::Processing { file } => format!("Đang xuất {file}: đang xử lý..."),
+        ExportText::Writing { file } => format!("Đang xuất {file}: đang ghi tệp..."),
+        ExportText::Done {
+            name,
+            width,
+            height,
+            size,
+        } => format!("Đã xuất {name} ({width} × {height}, {size}) vào thư mục Export."),
+        ExportText::Canceled => "Đã hủy xuất ảnh.".to_owned(),
+        ExportText::Busy => "Đang xuất một ảnh. Nhấn Esc để hủy.".to_owned(),
+        ExportText::Closing => "Đang hủy xuất ảnh trước khi đóng...".to_owned(),
+        ExportText::Failed { file, reason } => format!("Chưa xuất được {file}: {reason}"),
+        ExportText::EditUnreadable => "không đọc được ảnh hoặc chỉnh sửa đã lưu.".to_owned(),
+        ExportText::ReducedOnly => "chỉ giải mã được bản thu nhỏ của ảnh này.".to_owned(),
+        ExportText::SourcePath => "không tạo được tên tệp từ tên ảnh.".to_owned(),
+        ExportText::NoFreeName => "thư mục Export không còn tên trống.".to_owned(),
+        ExportText::DecodeFailed { detail } => format!("không giải mã được ảnh ({detail})."),
+        ExportText::ProcessFailed { detail } => format!("không xử lý được ảnh ({detail})."),
+        ExportText::WriteFailed { detail } => format!("không ghi được tệp ({detail})."),
+    }
 }
 
 fn english_value(value: ValueText) -> &'static str {
@@ -237,6 +353,7 @@ pub fn english(text: FeatureText<'_>) -> String {
         FeatureText::CleanupShownOnly { shown, total } => {
             format!("Only the {shown} of {total} photos the filter shows were checked.")
         }
+        FeatureText::Export(text) => export_english(text),
     }
 }
 
@@ -314,6 +431,7 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::CleanupShownOnly { shown, total } => {
             format!("Chỉ kiểm tra {shown}/{total} ảnh mà bộ lọc đang hiện.")
         }
+        FeatureText::Export(text) => export_vietnamese(text),
     }
 }
 
@@ -330,6 +448,40 @@ pub fn text_for(language_code: &str, text: FeatureText<'_>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn export_texts() -> [ExportText<'static>; 21] {
+        [
+            ExportText::Menu,
+            ExportText::Run,
+            ExportText::Cancel,
+            ExportText::Quality,
+            ExportText::LongestSide,
+            ExportText::OriginalSize,
+            ExportText::Reading { file: "F.cr3" },
+            ExportText::Processing { file: "F.cr3" },
+            ExportText::Writing { file: "F.cr3" },
+            ExportText::Done {
+                name: "F.jpg",
+                width: 6000,
+                height: 4000,
+                size: "3 MB",
+            },
+            ExportText::Canceled,
+            ExportText::Busy,
+            ExportText::Closing,
+            ExportText::Failed {
+                file: "F.cr3",
+                reason: "R.",
+            },
+            ExportText::EditUnreadable,
+            ExportText::ReducedOnly,
+            ExportText::SourcePath,
+            ExportText::NoFreeName,
+            ExportText::DecodeFailed { detail: "D" },
+            ExportText::ProcessFailed { detail: "D" },
+            ExportText::WriteFailed { detail: "D" },
+        ]
+    }
 
     /// Every sentence, with arguments that can be searched for.
     fn all() -> Vec<FeatureText<'static>> {
@@ -407,6 +559,9 @@ mod tests {
             FeatureText::Descending,
             FeatureText::CleanupShownOnly { shown: 34, total: 500 },
         ]
+        .into_iter()
+        .chain(export_texts().map(FeatureText::Export))
+        .collect()
     }
 
     #[test]
@@ -433,6 +588,27 @@ mod tests {
                         assert!(sentence.contains(kept) && sentence.contains(detail), "{sentence}");
                     }
                     FeatureText::PreviewOnly { files } => assert!(sentence.ends_with(files), "{sentence}"),
+                    FeatureText::Export(
+                        ExportText::Reading { file } | ExportText::Processing { file } | ExportText::Writing { file },
+                    ) => assert!(sentence.contains(file), "{sentence}"),
+                    FeatureText::Export(ExportText::Done {
+                        name,
+                        width,
+                        height,
+                        size,
+                    }) => {
+                        for part in [name, &width.to_string(), &height.to_string(), size] {
+                            assert!(sentence.contains(part), "{sentence}");
+                        }
+                    }
+                    FeatureText::Export(ExportText::Failed { file, reason }) => {
+                        assert!(sentence.contains(file) && sentence.ends_with(reason), "{sentence}");
+                    }
+                    FeatureText::Export(
+                        ExportText::DecodeFailed { detail }
+                        | ExportText::ProcessFailed { detail }
+                        | ExportText::WriteFailed { detail },
+                    ) => assert!(sentence.contains(&format!("({detail})")), "{sentence}"),
                     _ => {}
                 }
             }

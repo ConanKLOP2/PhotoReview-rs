@@ -256,6 +256,10 @@ impl ShellInputHost for MainWindowInputHost {
         self.query(|vm| vm.cancel_duplicate_check()).unwrap_or(false)
     }
 
+    fn cancel_export(&self) -> bool {
+        self.query(|vm| vm.cancel_export()).unwrap_or(false)
+    }
+
     /// The viewer's `ZoomModeChanged` for a change made by the input: forwards the effective zoom to the presenter (zoom detail loader). `with_view_model`
     /// uses `try_borrow_mut`, so a call that arrives while the view model is busy is skipped and logged, never a RefCell panic.
     fn on_viewer_zoom_mode_changed(&self) {
@@ -361,6 +365,8 @@ impl ShellInputHost for MainWindowInputHost {
             ReviewCommandType::SetRating | ReviewCommandType::SetFlag | ReviewCommandType::SetLabel => {
                 self.call(|vm| vm.apply_metadata_command(command));
             }
+            // Rust-only (E6): the view model starts a worker and reports the result itself.
+            ReviewCommandType::ExportJpeg => self.call(|vm| vm.export_current()),
             // The viewport commands never arrive here: `ShellInput` handled them.
             ReviewCommandType::ToggleFit
             | ReviewCommandType::ZoomIn

@@ -10,8 +10,10 @@
 //! | `notify_move` | 1086 to 1385: change notification, the four sink recorders and their replay, move / copy to folder, EXIF line |
 //! | `rating` | Rust-only (R5a): rating, flag and label commands and what waits for their writes |
 //! | `library` | Rust-only (L5): the filtered or sorted view and its metadata index |
+//! | `export` | Rust-only (E6): the JPEG export |
 
 pub mod commands;
+mod export;
 mod library;
 pub mod navigation;
 pub mod notify_move;
