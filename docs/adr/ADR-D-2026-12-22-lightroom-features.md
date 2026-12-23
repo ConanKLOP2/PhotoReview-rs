@@ -127,6 +127,13 @@ The keys and the queue are in `pr-app`; the writer is not connected to the windo
 - If another photo is on screen when the wait ends, the file action is not run and the status line says so. Alternative rejected: acting on the photo then shown, which could delete or move a photo the key was not pressed on.
 - Undo: revert plan PR R5a; with rating off (the default) nothing is queued and file actions never wait.
 
+### Applying and clearing a view (plan PR L5)
+
+- A requested view waits until the index has every value it needs and no folder load, Explorer order or file action runs; it is applied once. A change of values afterwards (a new rating, a failed write) does not apply it again.
+- Opening or reloading a folder, also after a settings change, drops the request, the applied view and the values read.
+- Clearing a view, or a removal that leaves no visible photo, discards the file commands and keys that still wait; the action that already runs goes on. Alternative rejected: running them on the photo then shown.
+- The window has no control that applies a view yet (plan PR L6).
+
 ### Rust-only JSON stores
 
 `collections.json` and `edits.json` can be open in several processes, one per folder. Every change takes a lock file (opened with `OpenOptionsExt::share_mode(0)`, retried for a bounded time on a sharing violation; closing the handle or ending the process releases it), reloads the file, applies that one change and writes it with `FileSystem::write_all_text_atomic(.., durable = true)`. A damaged file or a file of a newer version is read-only and never overwritten. Unknown fields are kept. Alternative rejected: `std::fs::File::lock`, stable only from Rust 1.89, above the declared `rust-version` 1.86.

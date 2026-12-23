@@ -362,6 +362,8 @@ impl MainViewModel {
         }
         self.folder_load_epoch += 1;
         let epoch = self.folder_load_epoch;
+        // Rust-only (L5): a folder open or reload drops the filter and the values read.
+        self.library.reset();
         self.newest_loaded_request = self.newest_loaded_request.max(number);
         if purpose == OpenPurpose::User {
             self.newest_loaded_open = self.newest_loaded_open.max(number);

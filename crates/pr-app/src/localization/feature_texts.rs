@@ -46,6 +46,8 @@ pub enum FeatureText<'a> {
     ActionNotRun,
     /// Title of the dialog that names the changes that failed while the window was closing.
     NotSavedTitle,
+    /// No photo matches the filter (any more), so it was dropped.
+    FilterDropped,
 }
 
 /// The English sentence.
@@ -78,6 +80,7 @@ pub fn english(text: FeatureText<'_>) -> String {
             "Not done: the photo these keys were meant for could not be told for sure, so they were skipped.".to_owned()
         }
         FeatureText::NotSavedTitle => "Not saved".to_owned(),
+        FeatureText::FilterDropped => "No photo matches the filter, so all photos are shown.".to_owned(),
     }
 }
 
@@ -111,6 +114,7 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
             "Chưa thực hiện: không chắc các phím này dành cho ảnh nào nên đã bỏ qua.".to_owned()
         }
         FeatureText::NotSavedTitle => "Chưa lưu được".to_owned(),
+        FeatureText::FilterDropped => "Không ảnh nào khớp bộ lọc nên đang hiện tất cả ảnh.".to_owned(),
     }
 }
 
@@ -152,6 +156,7 @@ mod tests {
             FeatureText::Stranded { kept: "K", detail: "D" },
             FeatureText::ActionNotRun,
             FeatureText::NotSavedTitle,
+            FeatureText::FilterDropped,
         ]
     }
 

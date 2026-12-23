@@ -88,6 +88,7 @@ impl MainViewModel {
         let Some(metadata) = self.metadata.as_mut() else {
             return false;
         };
+        self.library.note_change(&photo, &change);
         metadata.submit(&photo, change);
         true
     }
@@ -130,6 +131,7 @@ impl MainViewModel {
         };
         let mut result = ChangeSet::default();
         if let Some(not_saved) = metadata.complete(event) {
+            self.forget_failed_change(&not_saved.photo, &not_saved.change);
             let text = self.with_ctx(|ctx| not_saved.message(ctx.texts.code()));
             self.log.error(&text, None);
             result.merge(self.set_failure_status(&text));
@@ -277,6 +279,7 @@ impl MainViewModel {
                 if let Some(metadata) = self.metadata.as_mut() {
                     metadata.retarget(&restored);
                 }
+                self.library.retarget(&restored);
                 return;
             }
             _ => return,
@@ -305,5 +308,6 @@ impl MainViewModel {
         if let Some(metadata) = self.metadata.as_mut() {
             metadata.retarget(&renames);
         }
+        self.library.retarget(&renames);
     }
 }
