@@ -26,7 +26,9 @@ use pr_l10n::template::LocArg;
 use super::navigation::{Deferred, OpenPurpose};
 use super::rating::AfterWrites;
 use super::state::{ChangeSet, MainEvent, MainProperty, MainViewModel};
-use crate::coordinators::duplicate_cleanup::{DuplicateCleanupCx, DuplicateCleanupEvent, DuplicateCleanupStep};
+use crate::coordinators::duplicate_cleanup::{
+    DuplicateCleanupCx, DuplicateCleanupEvent, DuplicateCleanupStep, RecycleOutcome,
+};
 use crate::coordinators::file_action_gate::{GateTurn, QueuedOutcome};
 use crate::coordinators::file_actions::recycle::{
     FileActionController, FileActionCx, FileActionDone, FileActionEvent, FileActionStep,
@@ -869,6 +871,14 @@ impl MainViewModel {
     pub(super) fn handle_duplicate_event(&mut self, event: DuplicateCleanupEvent) -> ChangeSet {
         // "Clear cache" is not under the gate: its completion must not release the turn of a duplicate check that runs meanwhile.
         let releases_turn = !matches!(event, DuplicateCleanupEvent::CacheCleared { .. });
+        if let DuplicateCleanupEvent::Recycled {
+            outcome: RecycleOutcome::Result(recycled),
+            ..
+        } = &event
+            && recycled.succeeded
+        {
+            self.forget_removed_photo(&recycled.source);
+        }
         let step = {
             let mut cx = DuplicateCleanupCx {
                 catalog: &mut self.catalog,

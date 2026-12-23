@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::metadata::{XmpChange, XmpMetadata};
+use pr_core::model::FileOperationType;
 
 use super::navigation::Deferred;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
@@ -478,6 +479,7 @@ impl MainViewModel {
                 self.library.retarget(&restored);
                 return;
             }
+            FileActionEvent::Executed { outcome, .. } => return self.forget_removed_by(outcome),
             _ => return,
         };
         let mut renames = PathKeyMap::new();
@@ -505,5 +507,33 @@ impl MainViewModel {
             metadata.retarget(&renames);
         }
         self.library.retarget(&renames);
+    }
+
+    /// Rust-only (L5): the files a Move or Delete took out of their folder. An Undo that brings one back reads it anew.
+    fn forget_removed_by(&mut self, outcome: &ExecOutcome) {
+        match outcome {
+            ExecOutcome::Single(result) => {
+                let left = result.succeeded && !result.no_change && result.operation != FileOperationType::Copy;
+                if left || result.source_removed {
+                    self.forget_removed_photo(&result.source);
+                }
+            }
+            ExecOutcome::Group(result) if result.operation != FileOperationType::Copy => {
+                for member in result.members.iter().filter(|member| member.completed) {
+                    self.forget_removed_photo(&member.member.source);
+                }
+            }
+            ExecOutcome::Group(_) | ExecOutcome::Canceled | ExecOutcome::Panicked(_) => {}
+        }
+    }
+
+    /// `photo` is gone from its folder.
+    pub(super) fn forget_removed_photo(&mut self, photo: &str) {
+        // A key pressed while the action ran is for a file that stays under the same base name.
+        let waiting = self
+            .metadata
+            .as_ref()
+            .is_some_and(|metadata| metadata.has_writes_for(photo));
+        self.library.forget_removed(photo, waiting);
     }
 }

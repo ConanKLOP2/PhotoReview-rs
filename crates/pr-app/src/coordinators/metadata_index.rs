@@ -9,7 +9,9 @@
 //!   photo once, and reads a sidecar once for the photos that share it;
 //! - a failed write ([`MetadataIndex::forget_change`]) outdates every sidecar value read before it, also the one
 //!   the worker still holds or reports;
-//! - a rename forgets what was read under the old and the new names ([`MetadataIndex::retarget`]).
+//! - a rename forgets what was read under the old and the new names ([`MetadataIndex::retarget`]);
+//! - a deleted or moved photo takes what was read and noted with it ([`MetadataIndex::forget_removed`]), so another
+//!   file that gets its name is judged by its own sidecar.
 //!
 //! The view model owns the index on the UI thread and hands the worker's [`IndexEvent`] back to
 //! [`MetadataIndex::complete`] (plan PR L5).
@@ -453,13 +455,7 @@ impl MetadataIndex {
             .iter()
             .flat_map(|(old, new)| [ignore_case_key(old), ignore_case_key(new)])
             .collect();
-        for path in &paths {
-            *self.moves.entry(path.clone()).or_default() += 1;
-            self.entries.remove(path);
-        }
-        lock(&self.queue)
-            .waiting
-            .retain(|job| !paths.contains(&ignore_case_key(&job.photo)));
+        self.forget_paths(&paths);
         // The other photos of a base name read the sidecar that moved.
         let sidecars: HashSet<String> = renames
             .iter()
@@ -477,6 +473,28 @@ impl MetadataIndex {
                 self.changed.insert(metadata_key(new), changed);
             }
         }
+    }
+
+    /// `photo` was deleted or moved out of its folder: forget what was read under its name, also what is still on its
+    /// way. `keep_changes`: a write for its base name still waits, so what this window noted stays until it is over.
+    pub fn forget_removed(&mut self, photo: &str, keep_changes: bool) {
+        self.forget_paths(&HashSet::from([ignore_case_key(photo)]));
+        let key = metadata_key(photo);
+        if !keep_changes {
+            self.changed.remove(&key);
+        }
+        self.outdate_sidecar(&key);
+    }
+
+    /// The files at `paths` (`ignore_case_key`) are not the ones read or asked about any more.
+    fn forget_paths(&mut self, paths: &HashSet<String>) {
+        for path in paths {
+            *self.moves.entry(path.clone()).or_default() += 1;
+            self.entries.remove(path);
+        }
+        lock(&self.queue)
+            .waiting
+            .retain(|job| !paths.contains(&ignore_case_key(&job.photo)));
     }
 
     /// Submit a drain job when something waits and none is running.
