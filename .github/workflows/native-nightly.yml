@@ -100,7 +100,12 @@ jobs:
           foreach ($crate in $plan.Keys) {
             foreach ($bin in $plan[$crate]) {
               Write-Host "::group::$crate $bin"
-              cargo test -p $crate --locked --test $bin -- --include-ignored --test-threads=1
+              # A file folded into the crate's merged binary (tools/dev/merge-tests.py) runs as a module filter of `it`.
+              if (Test-Path "crates/$crate/tests/it/$bin.rs") {
+                cargo test -p $crate --locked --test it -- "${bin}::" --include-ignored --test-threads=1
+              } else {
+                cargo test -p $crate --locked --test $bin -- --include-ignored --test-threads=1
+              }
               if ($LASTEXITCODE -ne 0) { $failed += "$crate/$bin" }
               Write-Host '::endgroup::'
             }
