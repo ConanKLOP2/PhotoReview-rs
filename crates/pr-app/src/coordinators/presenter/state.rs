@@ -26,13 +26,14 @@ use pr_imaging::service::{PreviewError, PreviewImage, PreviewImageService, Previ
 use crate::coordinators::traits::{IPreloadController, IPresentationSink};
 use crate::coordinators::transition::ImageTransitionDecision;
 use crate::coordinators::zoom_detail::{
-    BackgroundRunner, CompletionInbox, IndicatorDelay, ThreadRunner, WakeFn, ZoomDetailLoader,
+    BackgroundRunner, CompletionInbox, IndicatorDelay, ThreadRunner, WakeFn, ZoomDetailLoader, same_platform_image,
 };
 use crate::misc::file_hash::{FileHashError, FileHasher};
 use crate::viewmodels::compare::CompareViewModel;
 use crate::viewmodels::format::context::FormatContext;
 use crate::viewmodels::survey::SurveyViewModel;
 
+use crate::coordinators::develop::{DevelopLoader, Developed, EditSource, Shown, ToneRenderer};
 use crate::coordinators::multi_detail::MultiDetailLoader;
 
 use super::compare_pair::{BusyRetryDelay, ComparePairCache, default_busy_retry_delay};
@@ -475,6 +476,8 @@ pub struct ImagePresenter {
     pub(super) zoom_detail: ZoomDetailLoader,
     /// Rust-only (C4): the full-resolution images of the Compare cells.
     pub(super) multi_detail: MultiDetailLoader,
+    /// Rust-only (E3): shows edited photos with their edit; idle until [`ImagePresenter::set_develop`].
+    pub(super) develop: DevelopLoader,
     pub(super) compare_cache: ComparePairCache,
     /// Rust-only (C6): the survey view and its loads (`None` while it is closed).
     pub(super) survey: SurveyViewModel,
@@ -555,6 +558,7 @@ impl ImagePresenter {
         }
         let file_system: Arc<dyn FileSystem> = file_system.unwrap_or_else(|| Arc::new(PhysicalFileSystem));
         let multi_detail = MultiDetailLoader::new(Arc::clone(&preview_service), Arc::clone(&runner), Arc::clone(&wake));
+        let develop = DevelopLoader::new(Arc::clone(&preview_service), Arc::clone(&runner), Arc::clone(&wake));
         Self {
             clock,
             preview_service,
@@ -576,6 +580,7 @@ impl ImagePresenter {
             inbox: CompletionInbox::new(wake),
             zoom_detail,
             multi_detail,
+            develop,
             compare_cache: ComparePairCache::new(),
             survey: SurveyViewModel::default(),
             survey_load: None,
@@ -710,6 +715,17 @@ impl ImagePresenter {
         self.original_shown_hook = hook;
     }
 
+    /// Rust-only (E3): connects the edits and the renderer that shows them. Once, before the first present.
+    pub fn set_develop(&mut self, source: Arc<dyn EditSource>, renderer: ToneRenderer) {
+        self.develop.set_backend(source, renderer);
+    }
+
+    /// Rust-only (E3): an edit is being looked up or rendered. Not part of [`Self::is_idle`]: file actions never wait
+    /// for it.
+    pub fn is_developing(&self) -> bool {
+        self.develop.busy()
+    }
+
     // ---- commands ----
 
     /// C# `ClearPresentation()`: `current_navigation_path = None`, `current_photo_info = None`, `info_while_original_shown = None`, `zoom_detail.reset()` (apply effects),
@@ -744,6 +760,7 @@ impl ImagePresenter {
     /// C# `ResetFileIdentity()`: `presented_file_path = None` (called once when a folder starts loading, so its first image never fades).
     pub fn reset_file_identity(&mut self) {
         self.presented_file_path = None;
+        self.develop.reset(); // Rust-only (E3): the edits are read again for the new folder
     }
 
     // ---- the pump ----
@@ -756,11 +773,15 @@ impl ImagePresenter {
             let zoom_pending = self.zoom_detail.queued_events() > 0;
             let events = self.inbox.drain();
             let details_done = self.multi_detail.pump();
-            if !zoom_pending && events.is_empty() && !details_done {
+            let develop_pending = self.develop.queued_events() > 0;
+            if !zoom_pending && events.is_empty() && !details_done && !develop_pending {
                 break;
             }
             let effects = self.zoom_detail.pump();
             self.apply_zoom_effects(effects);
+            if let Some(developed) = self.develop.pump(&self.clock) {
+                self.apply_developed(developed);
+            }
             for event in events {
                 self.dispatch(env, event);
             }
@@ -788,12 +809,17 @@ impl ImagePresenter {
         const SLICE: std::time::Duration = std::time::Duration::from_millis(2);
         let deadline = Instant::now() + timeout;
         loop {
-            if !self.inbox.is_empty() || self.zoom_detail.queued_events() > 0 || self.multi_detail.queued_events() > 0 {
+            if !self.inbox.is_empty()
+                || self.zoom_detail.queued_events() > 0
+                || self.multi_detail.queued_events() > 0
+                || self.develop.queued_events() > 0
+            {
                 return true;
             }
             if self.inbox.wait_ready(SLICE)
                 || self.zoom_detail.wait_for_event(SLICE)
                 || self.multi_detail.wait_for_event(SLICE)
+                || self.develop.wait_for_event(SLICE)
             {
                 return true;
             }
@@ -933,7 +959,52 @@ impl ImagePresenter {
 
     /// C# `UpdateCurrentImage(image, originalWidth, originalHeight, path)` (lines 800 to 818). Order: dimensions (0 when `image` is `None`), `current_image`, the file-change decision,
     /// `presented_file_path` (None when `image` is `None`, else `path` when given: a same-source swap passes no path and keeps the identity), `sink.set_current_image`, then the zoom sync. Marks `CURRENT_IMAGE`.
+    /// Rust-only (E3): the image of an edited photo is replaced by its edited one, or held back while the previous edited one stays.
     pub(super) fn update_current_image(
+        &mut self,
+        image: Option<PlatformImage>,
+        original_width: i32,
+        original_height: i32,
+        path: Option<&str>,
+    ) {
+        let photo = path.or(self.presented_file_path.as_deref());
+        let shown = match (&image, photo) {
+            (Some(base), Some(photo)) if self.develop.is_active() && !self.multi_view_visible() => {
+                let full = self
+                    .zoom_detail
+                    .held_original()
+                    .is_some_and(|held| same_platform_image(held.platform_image(), base));
+                self.develop.present(
+                    photo,
+                    base,
+                    full,
+                    self.is_same_source_swap,
+                    self.clock.current_navigation(),
+                    original_width,
+                    original_height,
+                )
+            }
+            _ => {
+                self.develop.clear_current();
+                Shown::Base
+            }
+        };
+        match shown {
+            Shown::Base => self.assign_image(image, original_width, original_height, path),
+            Shown::Edited(edited) => self.assign_image(Some(edited), original_width, original_height, path),
+            Shown::Hold => {}
+        }
+    }
+
+    /// Rust-only (E3): puts the edited image that is now ready in place of the one on screen (same photo).
+    fn apply_developed(&mut self, developed: Developed) {
+        self.is_same_source_swap = true;
+        self.assign_image(Some(developed.image), developed.width, developed.height, None);
+        self.is_same_source_swap = false;
+    }
+
+    /// The assignment of [`Self::update_current_image`], with the image exactly as given.
+    pub(super) fn assign_image(
         &mut self,
         image: Option<PlatformImage>,
         original_width: i32,

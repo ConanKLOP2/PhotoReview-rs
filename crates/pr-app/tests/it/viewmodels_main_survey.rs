@@ -12,7 +12,7 @@ use pr_app::input::review_command::ReviewCommand;
 use pr_app::localization::feature_texts::{self, FeatureText};
 use pr_app::viewmodels::compare_view::{CompareGesture, CompareRequest};
 use pr_app::viewmodels::survey::MarkOutcome;
-use pr_core::metadata::{Rating, XmpChange};
+use pr_core::metadata::{Rating, Replaced, XmpChange};
 use pr_core::model::{LoadingMode, RawPairMode};
 use support::main_env::{EnvOptions, MainEnv, update_settings};
 use support::preview_fakes::lock;
@@ -274,9 +274,14 @@ fn a_settings_re_present_from_a_survey_does_not_force_the_capture_pair_open() {
 struct Targets(Mutex<Vec<String>>);
 
 impl MetadataWriter for Targets {
-    fn write(&self, photo: &str, _change: &XmpChange) -> Result<(), MetadataFailure> {
+    fn write(
+        &self,
+        photo: &str,
+        _change: &XmpChange,
+        _expected: Option<&XmpChange>,
+    ) -> Result<Replaced, MetadataFailure> {
         lock(&self.0).push(MainEnv::leaf(photo));
-        Ok(())
+        Ok(Replaced::Nothing)
     }
 }
 

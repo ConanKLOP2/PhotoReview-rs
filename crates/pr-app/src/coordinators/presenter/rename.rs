@@ -33,6 +33,8 @@ impl ImagePresenter {
     /// flight, so the caller must present the current entry again. An empty map only re-arms the zoom detail.
     pub fn retarget_path(&mut self, renames: &PathKeyMap, format: &FormatContext<'_>) -> (bool, PresenterChanges) {
         let mut changes = PresenterChanges::NONE;
+        // Rust-only (E3): the same pixels under new names, so what is known about their edits follows.
+        self.develop.rename(renames);
         if let Some(path) = self.presented_file_path.as_deref().and_then(|path| renames.get(path)) {
             self.presented_file_path = Some(path.clone());
         }

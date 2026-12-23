@@ -221,7 +221,7 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 
 ### Rust-only JSON stores
 
-`collections.json` and `edits.json` can be open in several processes, one per folder. Every change takes a lock file (opened with `OpenOptionsExt::share_mode(0)`, retried for a bounded time on a sharing violation; closing the handle or ending the process releases it), reloads the file, applies that one change and writes it with `FileSystem::write_all_text_atomic(.., durable = true)`. A damaged file or a file of a newer version is read-only and never overwritten. Unknown fields are kept. Alternative rejected: `std::fs::File::lock`, stable only from Rust 1.89, above the declared `rust-version` 1.86.
+`collections.json`, `edits.json` and `presets.json` can be open in several processes, one per folder. Every change takes a lock file (opened with `OpenOptionsExt::share_mode(0)`, retried for a bounded time on a sharing violation; closing the handle or ending the process releases it), reloads the file, applies that one change and writes it with `FileSystem::write_all_text_atomic(.., durable = true)`. A damaged file or a file of a newer version is read-only and never overwritten. Unknown fields are kept. Alternative rejected: `std::fs::File::lock`, stable only from Rust 1.89, above the declared `rust-version` 1.86.
 
 ### Collection store (plan PR L7)
 
@@ -239,6 +239,23 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - A save or a copy never drops the entry of another picture that was at the same path; it is marked `gone`. A reset removes the entry, except while the same picture is edited elsewhere: then a neutral entry stays, or the next lookup would copy the other recipe back.
 - A write that would pass 16 MiB fails and leaves the file (for `collections.json` too); entries are never pruned.
 - Not followed: the file-action hooks collections use; the fingerprint covers renames and copies.
+
+### Showing edited photos (plan PR E3)
+
+- The single view shows a photo that has an edit with its tone applied; the crop (E7), thumbnails and the Compare view are not edited. Without any edit the only cost is one job per folder that finds no `edits.json`.
+- The lookup and the render run on a worker. The photo shows unedited first and the edited image swaps in as the same source (no fade, zoom and pan kept), except for the neighbour in the direction of travel, whose edit is prepared ahead. At another size of a photo already shown edited (zoom to 100 %), the edited image on screen stays until the new one is ready, so unedited pixels do not flash in.
+- At most four edited previews and one edited full-resolution image are held, outside the RAM cache budget; edited images never enter the preview or disk cache. Leaving a photo releases its full-resolution edit.
+- File actions do not wait for an edit being rendered.
+- `edits.json` is read once per folder load; an edit written by another window shows after a reload. A damaged or newer file shows no edits. A photo whose content changed since it was edited keeps the recipe, and this is only logged.
+- Undo: revert plan PR E3; `edits.json` is not changed by showing, apart from the copy of a recipe to a renamed or copied photo (see "Edit recipes").
+
+### Tone presets and copy/paste (plan PR E5, core part)
+
+- A preset and a copy hold the four sliders only and have no crop field, so neither applying nor pasting changes a crop (the plan says this for presets; copy and paste follow it). Applying sets all four values, it does not add to them; an all-zero preset resets the tone.
+- The copy is kept in memory by the window, not on the Windows clipboard and not in a file.
+- Presets are in `presets.json` next to `edits.json`, under the store rules above: `{"version": 1, "presets": [{"name", "exposure", "temperature", "tint", "contrast"}]}`. A name is trimmed, 1 to 64 characters without control characters, and compared OrdinalIgnoreCase; of two entries of one name the first counts.
+- Replacing a name needs a question, asked by the caller: the first save returns the stored preset and writes nothing; the second names that preset and is refused again if it changed meanwhile. No lock is held while the question is open. Saving identical name and values writes nothing.
+- Not in this step: deleting or renaming a preset, and any UI. Undo: revert the PR; `presets.json` is then ignored.
 
 ### Scope
 
