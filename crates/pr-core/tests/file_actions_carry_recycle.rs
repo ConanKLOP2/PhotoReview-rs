@@ -943,6 +943,7 @@ fn undo_retry_with_a_sidecars_place_taken_does_not_journal_it_as_returned() {
 /// The verdict of the Recovery window for the latest line of `journal`.
 fn check(env: &Env, entry: &JournalEntry) -> RecoveryVerdict {
     RecoveryFileCheck::new(env.disk.clone())
+        .with_recycle_bin(env.bin.clone())
         .with_carry_sidecars(Arc::new(|| true))
         .check(entry)
         .verdict
@@ -1530,4 +1531,92 @@ fn retry_of_an_undo_does_not_count_a_sidecar_that_is_not_back() {
     assert!(result.succeeded, "{}", result.message);
     assert!(result.message.contains("IMG_1.xmp"), "{}", result.message);
     assert_eq!(manifest(&env.last_entry()), [RAW, ACR, QUALIFIED]);
+}
+
+// The Recovery window offers no Retry the sidecar rule would refuse
+
+/// A failed Delete of the RAW whose photo then left the folder by `leaves`: the sidecar is all that remains.
+fn photo_gone_from_the_folder(env: &Env, leaves: &str) -> JournalEntry {
+    env.add(RAW, "raw");
+    env.add(XMP, "rating");
+    let mut failed = failed_delete(env, RAW);
+    match leaves {
+        "moved away" => {
+            env.disk.add_dir(r"C:\elsewhere");
+            env.disk
+                .move_file(Path::new(RAW), Path::new(AWAY))
+                .expect("moved by hand");
+        }
+        "deleted for good" => env.disk.delete(Path::new(RAW)).expect("deleted by hand"),
+        "journaled permanent" => {
+            for member in failed.group_members.iter_mut().flatten() {
+                member.permanent = member.source == RAW;
+            }
+            env.journal.append(&failed).expect("append");
+            env.disk.delete(Path::new(RAW)).expect("deleted for good");
+        }
+        _ => {
+            env.bin.send_to_recycle_bin(Path::new(RAW)).expect("recycled by hand");
+            env.bin
+                .set_contains_hook(Some(Arc::new(|_: &Path| Some(io::Error::other("no answer")))));
+        }
+    }
+    failed
+}
+
+#[test]
+fn check_offers_no_retry_when_only_sidecars_remain_and_the_photo_is_not_in_the_bin() {
+    for leaves in [
+        "moved away",
+        "deleted for good",
+        "journaled permanent",
+        "bin cannot answer",
+    ] {
+        let env = Env::new();
+        let failed = photo_gone_from_the_folder(&env, leaves);
+
+        assert_eq!(check(&env, &failed), RecoveryVerdict::NotRecycled, "{leaves}");
+
+        let result = retry(&env, &failed);
+        assert!(!result.succeeded, "{leaves}: {}", result.message);
+        assert!(env.exists(XMP), "{leaves}");
+    }
+}
+
+#[test]
+fn check_ignores_a_stuck_sidecar_when_deciding_that_the_rest_would_be_held() {
+    let env = Env::new();
+    env.raw_with_sidecars();
+    let failed = failed_delete(&env, RAW);
+    env.disk.delete(Path::new(RAW)).expect("deleted by hand");
+    env.add(XMP, "a newer one");
+
+    assert_eq!(check(&env, &failed), RecoveryVerdict::NotRecycled);
+    assert!(!retry(&env, &failed).succeeded);
+}
+
+#[test]
+fn check_still_offers_the_retry_when_the_photo_is_in_the_bin_or_back_in_its_place() {
+    let env = Env::new();
+    let failed = photo_recycled_by_hand(&env);
+    assert_eq!(check(&env, &failed), RecoveryVerdict::CanRetry);
+
+    let env = Env::new();
+    env.raw_with_sidecars();
+    let failed = failed_delete(&env, RAW);
+    assert_eq!(check(&env, &failed), RecoveryVerdict::CanRetry);
+}
+
+#[test]
+fn check_with_carrying_off_ignores_where_the_photo_went() {
+    let env = Env::new();
+    let failed = photo_gone_from_the_folder(&env, "deleted for good");
+
+    let verdict = RecoveryFileCheck::new(env.disk.clone())
+        .with_recycle_bin(env.bin.clone())
+        .with_carry_sidecars(Arc::new(|| false))
+        .check(&failed)
+        .verdict;
+
+    assert_eq!(verdict, RecoveryVerdict::CanRetry);
 }

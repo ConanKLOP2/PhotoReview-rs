@@ -22,7 +22,7 @@ use crate::file_actions::journal::OperationJournal;
 use crate::file_actions::journal_line::{JournalDateTime, JournalEntry, JournalGroupMember};
 use crate::file_actions::recovery_check::{
     RecoveryFileCheck, RecoveryGroupMemberCheck, RecoveryPathStatus, RecoveryVerdict, is_delete_sidecar,
-    is_stuck_sidecar,
+    is_stuck_sidecar, sidecars_lack_their_photo,
 };
 use crate::file_actions::service::{CarrySidecars, is_inside_folder};
 use crate::file_actions::transaction::JournalTransaction;
@@ -309,6 +309,11 @@ impl RecoveryRetryService {
         self
     }
 
+    /// Rust-only (R4b): the bin the retry asks, for the Recovery window's check.
+    pub fn recycle_bin(&self) -> Option<Arc<dyn RecycleBin>> {
+        self.recycle_bin.clone()
+    }
+
     /// Rust-only (R4b): whether the sidecar rules apply now.
     pub fn carries_sidecars(&self) -> bool {
         self.carry_sidecars.as_ref().is_some_and(|carry| carry())
@@ -553,28 +558,15 @@ impl RecoveryRetryService {
         Ok(self.execute_group_retry(failed, prepared, &pending, &mut sidecars, cancel))
     }
 
-    /// Rust-only (R4b): a sidecar of a Delete only goes after its photo. When a photo of the line is neither on disk
-    /// (it goes first in this retry) nor proven to be in the Recycle Bin, every pending sidecar stays. `Some(message)` =
-    /// nothing else is pending, so the retry is refused.
+    /// Rust-only (R4b): when [`sidecars_lack_their_photo`], every pending sidecar stays. `Some(message)` = nothing else
+    /// is pending, so the retry is refused (the Recovery check, given the same bin, does not offer it).
     fn hold_sidecars_without_photo(
         &self,
         failed: &JournalEntry,
         pending: &mut Vec<RecoveryGroupMemberCheck>,
         sidecars: &mut SidecarRetry,
     ) -> Option<String> {
-        if !pending.iter().any(|item| sidecars.owns(failed, &item.member)) {
-            return None;
-        }
-        let all_photos_accounted = failed
-            .group_members
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .filter(|member| !is_delete_sidecar(failed, member))
-            .all(|photo| {
-                pending.iter().any(|item| item.member.source == photo.source) || self.is_in_recycle_bin(photo)
-            });
-        if all_photos_accounted {
+        if !sidecars_lack_their_photo(failed, pending, self.recycle_bin.as_deref()) {
             return None;
         }
         let mut held = Vec::new();
@@ -590,17 +582,6 @@ impl RecoveryRetryService {
         }
         sidecars.kept.append(&mut held);
         None
-    }
-
-    /// Whether the bin says it holds this very file. A bin that cannot answer proves nothing.
-    fn is_in_recycle_bin(&self, member: &JournalGroupMember) -> bool {
-        let (Some(bin), Ok(size)) = (self.recycle_bin.as_deref(), u64::try_from(member.size)) else {
-            return false;
-        };
-        matches!(
-            bin.contains_recycled_item(Path::new(&member.source), size, member.last_write_utc.value),
-            Ok(true)
-        )
     }
 
     /// Rust-only (R4b): whether one of the line's photos still carries this sidecar, asked of the folder now (a RAW

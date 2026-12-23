@@ -508,9 +508,12 @@ pub fn recovery_window_options(
         Arc::new(move || store.current().allow_permanent_delete_without_recycle_bin)
             as pr_core::file_actions::recovery_retry::AllowPermanentDelete
     });
-    // Rust-only (R4b): the checker follows the same sidecar switch as the retry.
+    // Rust-only (R4b): the checker follows the same sidecar switch and Recycle Bin as the retry.
     let mut checker = RecoveryFileCheck::new(services.file_system.clone());
     if let Some(service) = services.recovery_retry.clone() {
+        if let Some(recycle_bin) = service.recycle_bin() {
+            checker = checker.with_recycle_bin(recycle_bin);
+        }
         checker = checker.with_carry_sidecars(Arc::new(move || service.carries_sidecars()));
     }
     RecoveryWindowOptions {

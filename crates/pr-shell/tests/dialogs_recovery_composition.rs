@@ -1,5 +1,5 @@
 //! The Retry / Clear / permanent-delete closures that the production composition hands to the Recovery window
-//! (C# `Win32SecondaryWindowPort.ShowRecovery` 148-160). Headless: `FakeFileSystem`, a fixed clock, no Recycle Bin, no window.
+//! (C# `Win32SecondaryWindowPort.ShowRecovery` 148-160). Headless: `FakeFileSystem`, a fixed clock, at most a fake Recycle Bin, no window.
 //! C# twins: `RecoveryDialogGapTests.Port_Retry_ConfirmsAUserCancelledEntryExplicitly_SoTheServiceFinishesIt`,
 //! `Port_Clear_WritesTheDismissalToTheRealJournal`, `Port_RetryQuestion_WarnsAboutPermanentDeletion_OnlyWhenTheSettingAllowsIt`,
 //! and the closure side of `RecoveryDialogDataSafetyTests.Retry_*`.
@@ -10,14 +10,15 @@ use pr_core::abstractions::{FileSystem, NullLog, ShellIntegration, ShellMenuStat
 use pr_core::app_paths::AppPaths;
 use pr_core::file_actions::errors::CANCELLED_BY_USER;
 use pr_core::file_actions::journal::OperationJournal;
-use pr_core::file_actions::journal_line::{JournalDateTime, JournalEntry};
+use pr_core::file_actions::journal_line::{JournalDateTime, JournalEntry, JournalGroupMember};
+use pr_core::file_actions::recovery_check::RecoveryVerdict;
 use pr_core::file_actions::recovery_retry::{EnglishRecoveryRetryTexts, RecoveryRetryService};
 use pr_core::model::{FileOperationType, JournalState};
 use pr_core::settings::app_settings::{AppSettings, EnglishSettingsTexts};
 use pr_core::settings::store::SettingsStore;
 use pr_core::time::DateTimeUtc;
 use pr_shell::startup::secondary_dialogs::{DialogServices, recovery_window_options};
-use pr_test_support::{FakeClock, FakeFileSystem};
+use pr_test_support::{FakeClock, FakeFileSystem, FakeRecycleBin};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -253,4 +254,42 @@ fn permanent_delete_warning_reads_the_current_setting_each_time_it_is_asked() {
 fn without_a_settings_store_no_permanent_delete_warning_closure_exists() {
     // C# `settings?.Current.AllowPermanentDeleteWithoutRecycleBin == true`: no store = false; the window treats `None` as false.
     assert!(Rig::new(true, false).options().allow_permanent_delete.is_none());
+}
+
+/// Rust-only (R4b): the window's checker asks the retry's Recycle Bin, so a Delete whose photo is gone for good is not
+/// offered for the sidecar it left behind.
+#[test]
+fn checker_follows_the_retrys_sidecar_rules_and_recycle_bin() {
+    let mut rig = Rig::new(false, false);
+    let bin = Arc::new(FakeRecycleBin::new(rig.fs.clone()));
+    let retry = RecoveryRetryService::new(
+        rig.journal.clone(),
+        rig.fs.clone(),
+        Arc::new(FakeClock::at(stamp())),
+        Arc::new(EnglishRecoveryRetryTexts),
+    )
+    .with_recycle_bin(bin)
+    .with_carry_sidecars(Arc::new(|| true));
+    Rc::get_mut(&mut rig.services).expect("sole owner").recovery_retry = Some(Arc::new(retry));
+    let mut entry = rig.seed("gone", FileOperationType::Recycle, JournalState::Failed);
+    let sidecar = r"C:\photos\gone.xmp";
+    rig.fs.add_file_at(sidecar, b"original bytes", stamp());
+    rig.fs.delete(Path::new(&entry.source)).expect("photo deleted by hand");
+    entry.destination = None;
+    entry.group_id = Some("gone".to_owned());
+    entry.group_members = Some(
+        [entry.source.as_str(), sidecar]
+            .map(|source| JournalGroupMember {
+                source: source.to_owned(),
+                destination: None,
+                size: entry.size,
+                last_write_utc: entry.last_write_utc,
+                permanent: false,
+            })
+            .to_vec(),
+    );
+
+    let verdict = rig.options().checker.check(&entry).expect("checked").verdict;
+
+    assert_eq!(verdict, RecoveryVerdict::NotRecycled);
 }
