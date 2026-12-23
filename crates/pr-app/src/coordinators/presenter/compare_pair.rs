@@ -86,8 +86,7 @@ impl ImagePresenter {
     /// 1. `include_capture_group` and `catalog.find(path)` has a capture group: `Some((group.jpeg_path(), group.raw_path()))` (always JPEG first, RAW second; the
     ///    group is found by ANY member path because `ReviewCatalog::find` resolves members).
     /// 2. else the cached `CompareIndex` (rebuilt first when `catalog.structural_version() != cache.version`): `index.get(path)` cloned (lookup
-    ///    OrdinalIgnoreCase). Without a ` (n)` stem the index is empty and `build_index` is not called, so a rejected path is not
-    ///    reported then (ADR-D-2026-12-24-compare-index-without-variants). Note the cache is consulted for a capture-group entry too when `include_capture_group` is false.
+    ///    OrdinalIgnoreCase). Note the cache is consulted for a capture-group entry too when `include_capture_group` is false.
     pub(super) fn get_compare_pair(
         &mut self,
         catalog: &ReviewCatalog,
@@ -101,8 +100,8 @@ impl ImagePresenter {
         }
         let cache = &mut self.compare_cache;
         if cache.version != catalog.structural_version() || cache.index.is_none() {
-            // No ` (n)` stem means no pair: skip the full-path pass and sort that follow every file action.
-            let index = if catalog.has_numbered_variant_stem() {
+            // Certainly no pair and no error: skip the full-path pass and sort that follow every file action.
+            let index = if catalog.needs_compare_index() {
                 build_index(&catalog.paths())?
             } else {
                 CompareIndex::default()

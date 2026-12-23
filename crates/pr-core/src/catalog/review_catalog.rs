@@ -130,13 +130,19 @@ impl ReviewCatalog {
         built
     }
 
-    /// True when some entry path has a ` (n)` stem ([`numbered_stem_base`]). Without one
-    /// [`compare::build_index`](crate::catalog::compare::build_index) over [`paths`](Self::paths) holds no pair, so the
-    /// caller can skip building it. Looks at the stems only: no allocation, no `get_full_path`.
-    pub fn has_numbered_variant_stem(&self) -> bool {
-        self.entries
-            .iter()
-            .any(|entry| numbered_stem_base(get_file_name_without_extension(entry.path())).is_some())
+    /// False when [`compare::build_index`](crate::catalog::compare::build_index) over [`paths`](Self::paths) is certain to
+    /// return an empty index without an error, so the caller can skip it: no entry has a ` (n)` stem
+    /// ([`numbered_stem_base`]) and no path is one `get_full_path` could reject (only spaces, a NUL, or very long).
+    /// No allocation, no `get_full_path`.
+    pub fn needs_compare_index(&self) -> bool {
+        self.entries.iter().any(|entry| {
+            let path = entry.path();
+            numbered_stem_base(get_file_name_without_extension(path)).is_some()
+                || path.chars().all(|c| c == ' ')
+                || path.contains('\0')
+                // Far below the OS limit of 32 767 UTF-16 units: a longer path is left to `get_full_path`.
+                || path.len() >= 4096
+        })
     }
 
     /// `PathAt(index)`: the path of entry `index`. Panics when out of range (C# `ArgumentOutOfRangeException`: a caller bug).
