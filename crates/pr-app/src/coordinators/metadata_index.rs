@@ -5,6 +5,7 @@
 //! - one worker reads one photo after another, waiting while the preload is busy ([`PreloadGate`]);
 //! - [`MetadataIndex::reset`] (folder change) cancels the worker and drops what it still reports;
 //! - a rating, flag or label noted by [`MetadataIndex::note_change`] wins over any scan, whenever the scan read;
+//!   a rating or flag whose write succeeded ([`MetadataIndex::settle_change`]) is forgotten by the next reset;
 //! - [`PhotoMetadataSource`] takes the EXIF from the decode or the cached bytes when they have it, else opens the
 //!   photo once, and reads a sidecar once for the photos that share it;
 //! - a failed write ([`MetadataIndex::forget_change`]) outdates every sidecar value read before it, also the one
@@ -223,12 +224,25 @@ struct Entry {
     asked: Needs,
 }
 
+/// A value this window noted. `saved`: its write succeeded, so the next reset may forget it.
+#[derive(Debug)]
+struct Noted<T> {
+    value: T,
+    saved: bool,
+}
+
+impl<T> Noted<T> {
+    fn waiting(value: T) -> Self {
+        Self { value, saved: false }
+    }
+}
+
 /// The fields this window changed, newer than anything a scan can report.
 #[derive(Debug, Default)]
 struct Changed {
-    rating: Option<Stars>,
-    flag: Option<FlagValue>,
-    /// `Some(None)`: the label was removed.
+    rating: Option<Noted<Stars>>,
+    flag: Option<Noted<FlagValue>>,
+    /// `Some(None)`: the label was removed. A written label is forgotten, never marked saved.
     label: Option<Option<Label>>,
 }
 
@@ -249,7 +263,7 @@ pub struct MetadataIndex {
     queue: Arc<Mutex<Queue>>,
     /// By the path, OrdinalIgnoreCase.
     entries: HashMap<String, Entry>,
-    /// By `metadata_key`, so a RAW and its JPEG share it. Kept across folders, like the values the write queue knows.
+    /// By `metadata_key`, so a RAW and its JPEG share it. What still waits for its write is kept across folders.
     changed: HashMap<String, Changed>,
     /// By `metadata_key`: counts what made a sidecar value out of date (a written label, a failed write, a rename).
     revisions: HashMap<String, u64>,
@@ -298,7 +312,8 @@ impl MetadataIndex {
         }
     }
 
-    /// Another folder (or a reload): stop reading and forget what was read.
+    /// Another folder (or a reload): stop reading and forget what was read, and the noted values that are written
+    /// (another program may have changed the file since). A value whose write still waits stays.
     pub fn reset(&mut self) {
         self.cancel.cancel();
         self.cancel = CancelToken::new();
@@ -307,6 +322,15 @@ impl MetadataIndex {
         self.entries.clear();
         self.revisions.clear();
         self.moves.clear();
+        self.changed.retain(|_, changed| {
+            if changed.rating.as_ref().is_some_and(|noted| noted.saved) {
+                changed.rating = None;
+            }
+            if changed.flag.as_ref().is_some_and(|noted| noted.saved) {
+                changed.flag = None;
+            }
+            changed.rating.is_some() || changed.flag.is_some() || changed.label.is_some()
+        });
     }
 
     /// Read what `needs` names and is neither known nor already asked for, in the order of `photos`.
@@ -386,11 +410,11 @@ impl MetadataIndex {
             .map(|entry| entry.meta.clone())
             .unwrap_or_default();
         if let (Loaded::Ready(xmp), Some(changed)) = (&mut meta.xmp, self.changed.get(&metadata_key(photo))) {
-            if let Some(rating) = changed.rating {
-                xmp.rating = rating;
+            if let Some(noted) = &changed.rating {
+                xmp.rating = noted.value;
             }
-            if let Some(flag) = changed.flag {
-                xmp.flag = flag;
+            if let Some(noted) = &changed.flag {
+                xmp.flag = noted.value;
             }
             if let Some(label) = &changed.label {
                 xmp.label = label.as_ref().map(|label| self.names.text_of(label).to_owned());
@@ -413,9 +437,31 @@ impl MetadataIndex {
     pub fn note_change(&mut self, photo: &str, change: &XmpChange) {
         let changed = self.changed.entry(metadata_key(photo)).or_default();
         match change {
-            XmpChange::Rating(rating) => changed.rating = Some(Stars::from_value(i64::from(rating.stars()))),
-            XmpChange::Flag(flag) => changed.flag = Some(flag_value(*flag)),
+            XmpChange::Rating(rating) => {
+                changed.rating = Some(Noted::waiting(Stars::from_value(i64::from(rating.stars()))));
+            }
+            XmpChange::Flag(flag) => changed.flag = Some(Noted::waiting(flag_value(*flag))),
             XmpChange::Label(label) => changed.label = Some(label.clone()),
+        }
+    }
+
+    /// The write of `change` succeeded and nothing newer waits: the noted value stays until the next reset.
+    pub fn settle_change(&mut self, photo: &str, change: &XmpChange) {
+        let Some(changed) = self.changed.get_mut(&metadata_key(photo)) else {
+            return;
+        };
+        match change {
+            XmpChange::Rating(_) => {
+                if let Some(noted) = changed.rating.as_mut() {
+                    noted.saved = true;
+                }
+            }
+            XmpChange::Flag(_) => {
+                if let Some(noted) = changed.flag.as_mut() {
+                    noted.saved = true;
+                }
+            }
+            XmpChange::Label(_) => {}
         }
     }
 

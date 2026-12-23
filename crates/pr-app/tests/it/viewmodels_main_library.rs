@@ -940,3 +940,168 @@ fn both_files_of_a_capture_follow_an_undo_that_fails_only_its_check() {
         }
     }
 }
+
+#[test]
+fn a_reload_reads_a_rating_changed_by_another_program_after_it_was_saved() {
+    let mut rig = Rig::new();
+    rig.env.vm.next(); // 2.jpg
+    rig.env.settle();
+    rig.rate(4);
+    rig.env.settle();
+    lock(&rig.source.stars).insert("2.jpg".to_owned(), 3);
+
+    rig.env.open(&rig.folder.clone());
+    rig.apply_stars(3);
+    rig.env.settle();
+
+    assert_eq!(rig.listed(), ["2.jpg"]);
+}
+
+#[test]
+fn a_reload_keeps_a_rating_whose_write_still_waits() {
+    let mut rig = Rig::new();
+    rig.env.vm.next(); // 2.jpg, one star on disk
+    rig.env.settle();
+    rig.rate(5);
+    let folder = rig.folder.clone();
+
+    rig.env.vm.open_folder(&folder, None).expect("open");
+    rig.env
+        .settle_holding("everything but the write", &["metadata-write"], |_| false);
+    rig.apply_stars(5);
+    rig.env
+        .settle_holding("everything but the write", &["metadata-write"], |_| false);
+
+    assert_eq!(rig.listed(), ["1.jpg", "2.jpg", "3.jpg"]);
+}
+
+/// 1.jpg and 3.jpg have one star, 2.jpg has five and is the only photo of the applied view.
+fn only_one_shown() -> Rig {
+    let mut rig = Rig::with(&[("1.jpg", 1), ("2.jpg", 5), ("3.jpg", 1)]);
+    rig.apply_stars(5);
+    rig.env.settle();
+    assert_eq!(rig.listed(), ["2.jpg"]);
+    rig
+}
+
+#[test]
+fn a_failed_delete_of_the_only_shown_photo_keeps_the_filter() {
+    let mut rig = only_one_shown();
+    rig.env.bin.fail_for(&path_of(&rig, "2.jpg"));
+
+    rig.env.vm.recycle();
+    rig.env.settle();
+
+    assert!(rig.exists("2.jpg"));
+    assert_eq!(rig.env.vm.library_view(), Some((&stars_filter(5), None)));
+    assert_eq!(rig.listed(), ["2.jpg"]);
+    assert_eq!(rig.current(), "2.jpg");
+    let status = rig.env.vm.status_text();
+    assert!(status.contains("locked by another process"), "{status}");
+}
+
+#[test]
+fn a_failed_delete_of_the_only_shown_photo_keeps_the_collection() {
+    let mut rig = Rig::new();
+    collect(&mut rig, &["2.jpg"]);
+    rig.env.open(&rig.folder.clone());
+    rig.env.vm.show_collection(Some("trip".to_owned()));
+    rig.env.settle();
+    assert_eq!(rig.listed(), ["2.jpg"]);
+    rig.env.bin.fail_for(&path_of(&rig, "2.jpg"));
+
+    rig.env.vm.recycle();
+    rig.env.settle();
+
+    assert_eq!(rig.env.vm.library_collection(), Some("trip"));
+    assert_eq!(rig.listed(), ["2.jpg"]);
+    assert_eq!(rig.current(), "2.jpg");
+}
+
+#[test]
+fn a_delete_that_succeeds_on_the_only_shown_photo_still_drops_the_filter() {
+    let mut rig = only_one_shown();
+
+    rig.env.vm.recycle();
+    rig.env.settle();
+
+    assert!(!rig.exists("2.jpg"));
+    assert_eq!(rig.env.vm.library_view(), None);
+    assert!(!rig.env.vm.is_library_view_pending());
+    assert_eq!(rig.listed(), ["1.jpg", "3.jpg"]);
+}
+
+#[test]
+fn a_view_chosen_while_the_failing_action_runs_is_not_replaced() {
+    let mut rig = only_one_shown();
+    rig.env.bin.fail_for(&path_of(&rig, "2.jpg"));
+
+    rig.env.vm.recycle();
+    rig.env
+        .settle_holding("everything but the file operation", &["FileAction"], |_| false);
+    rig.apply_stars(1);
+    rig.env.settle();
+
+    assert!(rig.exists("2.jpg"));
+    assert_eq!(rig.env.vm.library_view(), Some((&stars_filter(1), None)));
+    assert_eq!(rig.listed(), ["1.jpg", "3.jpg"]);
+}
+
+/// Moves 2.jpg of 1..4 away before any view, applies `sort`, and leaves the Undo to the test.
+fn moved_then_sorted(sort: SortSpec) -> Rig {
+    let mut rig = Rig::new();
+    rig.env.vm.next(); // 2.jpg
+    rig.env.settle();
+    rig.env.vm.run_action(0);
+    rig.env.settle();
+    rig.env.vm.apply_library_view(Filter::default(), Some(sort));
+    rig.env.settle();
+    rig
+}
+
+const NAME_DESCENDING: SortSpec = SortSpec {
+    key: SortKey::Name,
+    descending: true,
+};
+
+#[test]
+fn undo_of_a_move_made_before_a_sort_goes_to_its_sorted_place() {
+    let mut rig = moved_then_sorted(NAME_DESCENDING);
+    assert_eq!(rig.listed(), ["4.jpg", "3.jpg", "1.jpg"]);
+
+    rig.env.vm.undo();
+    rig.env.settle();
+
+    assert_eq!(rig.listed(), ["4.jpg", "3.jpg", "2.jpg", "1.jpg"]);
+    assert_eq!(rig.current(), "2.jpg");
+    rig.env.vm.next();
+    rig.env.settle();
+    assert_eq!(rig.current(), "1.jpg");
+
+    // Once placed, another move and Undo return to the same place.
+    rig.env.vm.previous();
+    rig.env.settle();
+    rig.env.vm.run_action(0);
+    rig.env.settle();
+    assert_eq!(rig.listed(), ["4.jpg", "3.jpg", "1.jpg"]);
+    rig.env.vm.undo();
+    rig.env.settle();
+    assert_eq!(rig.listed(), ["4.jpg", "3.jpg", "2.jpg", "1.jpg"]);
+}
+
+#[test]
+fn a_photo_an_undo_brings_back_is_placed_by_its_rating_once_it_is_read() {
+    let sort = SortSpec {
+        key: SortKey::Rating,
+        descending: false,
+    };
+    let mut rig = moved_then_sorted(sort);
+    assert_eq!(rig.listed(), ["1.jpg", "3.jpg", "4.jpg"]);
+
+    rig.env.vm.undo();
+    rig.env.settle_holding("everything but the index", &[INDEX], |_| false);
+    assert_eq!(rig.listed(), ["1.jpg", "2.jpg", "3.jpg", "4.jpg"], "not read yet");
+
+    rig.env.settle();
+    assert_eq!(rig.listed(), ["2.jpg", "1.jpg", "3.jpg", "4.jpg"]);
+}
