@@ -1142,3 +1142,42 @@ mod repair_round_2 {
         }
     }
 }
+
+// Rust-only JPEG export (docs/LIGHTROOM-PLAN.md, E6): the real encode. The pure and file tests are in `wic_export`.
+mod export {
+    use pr_imaging::decode_types::DecodeBox;
+    use pr_imaging::exif_parser;
+    use pr_imaging::pixels::{PixelBuffer, PixelLayout};
+    use pr_platform_win::wic::cache_image::{EncodeError, decode};
+    use pr_platform_win::wic::export::{ExportError, encode_export_jpeg};
+    use pr_test_support::raw;
+
+    fn gradient() -> PixelBuffer {
+        super::legacy_pattern_pixels(64, 48, PixelLayout::Bgr32)
+    }
+
+    #[test]
+    #[ignore = "native: needs WIC"]
+    fn export_jpeg_decodes_at_the_same_size_with_camera_exif_and_orientation_1() {
+        let source = raw::jpeg_with_exif(&[0xFF, 0xD8, 0xFF, 0xD9], &raw::camera_exif_tiff());
+
+        let out = encode_export_jpeg(&gradient(), 90, &source).expect("encode");
+
+        let (pixels, _) = decode(&out, None, DecodeBox::UNBOUNDED, 64, 48).expect("decode");
+        assert_eq!((pixels.width(), pixels.height()), (64, 48));
+        assert_eq!(exif_parser::try_read_orientation_from_jpeg(&out), Some(1));
+        assert_eq!(exif_parser::try_parse_jpeg(&out), exif_parser::try_parse_jpeg(&source));
+    }
+
+    #[test]
+    #[ignore = "native: needs WIC"]
+    fn export_quality_changes_the_size_and_out_of_range_quality_is_an_error() {
+        let low = encode_export_jpeg(&gradient(), 10, &[]).expect("low");
+        let high = encode_export_jpeg(&gradient(), 100, &[]).expect("high");
+        assert!(low.len() < high.len(), "{} {}", low.len(), high.len());
+        assert!(matches!(
+            encode_export_jpeg(&gradient(), 0, &[]),
+            Err(ExportError::Encode(EncodeError::QualityOutOfRange { quality: 0 }))
+        ));
+    }
+}

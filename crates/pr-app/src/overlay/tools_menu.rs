@@ -7,8 +7,9 @@
 //! calls nothing; ids are ordinal (case-sensitive); the async C# commands are sync in Rust: the trait method submits
 //! work and returns, the host reports completion through `UiDispatcher`.
 
-use crate::menus::builder::build_tools_menu;
-use crate::menus::model::MenuItemModel;
+use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::menus::builder::{build_tools_menu, separator};
+use crate::menus::model::{MenuItemKind, MenuItemModel};
 
 /// C# `ToolsMenu.Recovery`: `"Tools.Recovery"`.
 pub const RECOVERY: &str = "Tools.Recovery";
@@ -66,6 +67,14 @@ pub trait OverlayCommands {
     /// C# `RemoveDuplicatesAsync(bool numbered)`: remove duplicates; `numbered = true` removes the numbered copies
     /// (`REMOVE_NUMBERED_DUPLICATES`), `false` the originals (`REMOVE_ORIGINAL_DUPLICATES`).
     fn remove_duplicates(&mut self, numbered: bool);
+
+    /// Rust-only (R5b): `(rating on, UI language code)` for the on/off entry; `None` shows no entry.
+    fn rating_switch(&mut self) -> Option<(bool, String)> {
+        None
+    }
+
+    /// Rust-only (R5b): switch rating on or off.
+    fn toggle_rating(&mut self) {}
 }
 
 /// C# `ToolsMenu.Build(bool hasImages)`: the menu model (`ContextMenuModelBuilder.BuildToolsMenu`). The six
@@ -73,6 +82,27 @@ pub trait OverlayCommands {
 /// builder). Ids are exactly `TOOLS_IDS`, in that order.
 pub fn build(has_images: bool) -> Vec<MenuItemModel> {
     build_tools_menu(has_images)
+}
+
+/// Rust-only (R5b): the on/off entry of the rating feature, not one of the C# items.
+pub const TOGGLE_RATING: &str = "Tools.Rating";
+
+/// Rust-only (R5b): a separator and the on/off entry, appended to [`build`] when a rating writer is connected.
+pub fn rating_entries(enabled: bool, language_code: &str) -> [MenuItemModel; 2] {
+    let text = text_for(language_code, FeatureText::RatingSwitch);
+    [
+        separator("Separator.Tools.Rating".to_owned()),
+        MenuItemModel {
+            id: TOGGLE_RATING.to_owned(),
+            kind: MenuItemKind::Toggle,
+            text: text.clone(),
+            shortcut_text: None,
+            is_enabled: true,
+            is_checked: enabled,
+            children: Vec::new(),
+            automation_name: Some(text),
+        },
+    ]
 }
 
 /// C# `ToolsMenu.Execute(string? id, IOverlayCommands commands, bool hasImages)`. Runs the command of item `id`:
@@ -99,6 +129,7 @@ pub fn execute(id: Option<&str>, commands: &mut dyn OverlayCommands, has_images:
                 commands.remove_duplicates(false);
             }
         }
+        Some(TOGGLE_RATING) => commands.toggle_rating(),
         _ => return false,
     }
     true
