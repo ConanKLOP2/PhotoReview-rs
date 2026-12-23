@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use pr_app::coordinators::develop::render_platform_image;
 use pr_app::coordinators::metadata::SettingsMetadataWriter;
 use pr_app::coordinators::sink_callbacks::PresentationSinkFactory;
 use pr_app::coordinators::traits::{IFolderPicker, IPreloadController};
@@ -389,6 +390,8 @@ pub fn create_main_view_model(
         services.file_system(),
         services.paths().collections_file(),
     )));
+    // Rust-only (E3): edited photos are shown with their edit. Without `edits.json` this costs one stat per folder.
+    view_model.set_develop(services.edit_source()?, Arc::new(render_platform_image));
     if let Some(gate) = index_gate {
         view_model.set_metadata_index(services.metadata_source()?, gate);
     }
