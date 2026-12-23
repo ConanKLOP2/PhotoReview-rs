@@ -70,6 +70,13 @@ impl LibraryState {
         }
     }
 
+    /// `photo` was deleted or moved away; see [`MetadataIndex::forget_removed`].
+    pub(super) fn forget_removed(&mut self, photo: &str, keep_changes: bool) {
+        if let Some(index) = self.index.as_mut() {
+            index.forget_removed(photo, keep_changes);
+        }
+    }
+
     /// Files were renamed: what this window noted follows them.
     pub(super) fn retarget(&mut self, renames: &PathKeyMap) {
         if let Some(index) = self.index.as_mut() {

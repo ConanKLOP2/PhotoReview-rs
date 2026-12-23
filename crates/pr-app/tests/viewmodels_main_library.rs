@@ -464,3 +464,107 @@ fn a_label_key_reads_no_settings_on_the_ui_thread_and_the_written_text_is_read_b
 
     assert_eq!(rig.listed(), ["1.jpg"]);
 }
+
+/// Deletes (or moves) 1.jpg after this window rated it, then gives 2.jpg that name.
+fn rate_remove_and_reuse_the_name(remove: fn(&mut Rig)) {
+    let mut rig = Rig::with(&[("1.jpg", 0), ("2.jpg", 0)]);
+    rig.apply_stars(0); // connects the index to the values of both
+    rig.env.settle();
+    rig.rate(5); // 1.jpg
+    rig.env.settle();
+
+    remove(&mut rig);
+    rig.env.settle();
+    assert!(!rig.exists("1.jpg"));
+    rig.env.vm.rename_current("1");
+    rig.env.settle();
+    assert!(rig.exists("1.jpg") && !rig.exists("2.jpg"));
+
+    rig.apply_stars(5);
+    rig.env.settle();
+
+    assert_eq!(rig.env.vm.library_view(), None, "the new 1.jpg has no stars");
+    assert_eq!(rig.env.vm.status_text(), dropped_text());
+}
+
+#[test]
+fn a_recycled_photo_leaves_no_rating_to_the_next_owner_of_its_name() {
+    rate_remove_and_reuse_the_name(|rig| {
+        rig.env.vm.recycle();
+    });
+}
+
+#[test]
+fn a_moved_photo_leaves_no_rating_to_the_next_owner_of_its_name() {
+    rate_remove_and_reuse_the_name(|rig| {
+        rig.env.vm.run_action(0);
+    });
+}
+
+#[test]
+fn a_photo_recycled_by_the_duplicate_cleanup_leaves_no_rating_to_the_next_owner_of_its_name() {
+    let mut rig = Rig::with(&[("a.jpg", 0), ("a (1).jpg", 0)]);
+    let folder = Path::new(&rig.folder);
+    std::fs::write(
+        folder.join("a (1).jpg"),
+        std::fs::read(folder.join("a.jpg")).expect("read"),
+    )
+    .expect("copy");
+    rig.env.open(&rig.folder.clone());
+    while rig.current() != "a (1).jpg" {
+        rig.env.vm.next();
+        rig.env.settle();
+    }
+    rig.rate(5);
+    rig.env.settle();
+
+    rig.env.vm.remove_duplicates(true);
+    rig.env.settle();
+    assert!(!rig.exists("a (1).jpg"), "the numbered copy went");
+    rig.env.vm.rename_current("a (1)");
+    rig.env.settle();
+    assert!(rig.exists("a (1).jpg") && !rig.exists("a.jpg"));
+
+    rig.apply_stars(5);
+    rig.env.settle();
+
+    assert_eq!(rig.env.vm.library_view(), None);
+}
+
+#[test]
+fn a_photo_that_an_undo_brings_back_has_its_values_read_again() {
+    let mut rig = Rig::with(&[("1.jpg", 0), ("2.jpg", 0)]);
+    rig.rate(5); // 1.jpg
+    rig.env.settle();
+    rig.env.vm.recycle();
+    rig.env.settle();
+    // The restored file says something else than what this window saved before.
+    lock(&rig.source.stars).insert("1.jpg".to_owned(), 3);
+
+    rig.env.vm.undo();
+    rig.env.settle();
+    rig.apply_stars(3);
+    rig.env.settle();
+
+    assert_eq!(rig.listed(), ["1.jpg"]);
+}
+
+#[test]
+fn removing_a_jpeg_keeps_the_rating_that_still_waits_for_its_raw() {
+    let mut rig = Rig::with(&[("1.cr3", 0), ("1.jpg", 0), ("2.jpg", 0)]);
+    while rig.current() != "1.jpg" {
+        rig.env.vm.next();
+        rig.env.settle();
+    }
+    rig.env.vm.recycle();
+    rig.env.vm.previous(); // 1.cr3, while the delete runs
+    assert_eq!(rig.current(), "1.cr3");
+    rig.rate(5); // held until the delete is over
+    rig.env.settle();
+    assert!(!rig.exists("1.jpg") && rig.exists("1.cr3"));
+
+    rig.apply_stars(5);
+    rig.env.settle();
+
+    assert_eq!(rig.listed(), ["1.cr3"]);
+}
