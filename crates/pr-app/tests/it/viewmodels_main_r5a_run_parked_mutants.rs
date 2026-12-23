@@ -2,12 +2,7 @@
 //! the keys held behind a queued rename (kept after a rename that ran, dropped after one that did not). The undo tests pin
 //! the present-or-keep behaviour of an undone rename end to end. Rust-only, no C# counterpart.
 
-mod file_action_fakes;
-mod support {
-    pub mod main_env;
-    pub mod presenter_fakes;
-    pub mod preview_fakes;
-}
+use crate::support;
 
 use std::io;
 use std::path::Path;

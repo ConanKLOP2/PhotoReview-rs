@@ -1,12 +1,7 @@
 //! Rust-only: mutation killers for `viewmodels::main::rating` (plan PR R5a). A rating key pressed while a rename of a
 //! single RAW runs (one file, no JPEG partner) must follow the file to its new name.
 
-mod file_action_fakes;
-mod support {
-    pub mod main_env;
-    pub mod presenter_fakes;
-    pub mod preview_fakes;
-}
+use crate::support;
 
 use std::io;
 use std::path::{Path, PathBuf};
