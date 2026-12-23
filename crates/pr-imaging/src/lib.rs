@@ -5,6 +5,7 @@ pub mod cache;
 pub mod cache_key;
 pub mod decode_types;
 pub mod decoder_traits;
+pub mod develop;
 pub mod embedded_thumbnail;
 pub mod exif_parser;
 pub mod exif_query;
