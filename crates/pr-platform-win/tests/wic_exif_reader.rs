@@ -21,12 +21,13 @@ use std::sync::Arc;
 use pr_core::catalog::explorer_types::Guid;
 use pr_imaging::exif_query::{JPEG_IFD_ROOT, QueryValue, TIFF_IFD_ROOT};
 use pr_imaging::exif_summary::ExifSummary;
+use pr_imaging::metadata_reader::ExifRead;
 use pr_imaging::orientation::QueryFailed;
 use pr_imaging::tiff::ExifRational;
 use pr_platform_win::wic::exif_reader::{
     CONTAINER_FORMAT_JPEG, CONTAINER_FORMAT_TIFF, DecoderContainer, FrameMetadata, HResult, MetadataQueryReader,
     MetadataRead, PROP_VARIANT_SIZE, PropVariant, VT_VECTOR, VariantMemory, decode_variant,
-    exif_ifd_root_for_container, exif_ifd_root_of, read_frame_metadata, read_metadata_values,
+    exif_ifd_root_for_container, exif_ifd_root_of, read_frame_exif, read_frame_metadata, read_metadata_values,
 };
 use pr_platform_win::wic::interop::{
     Com, ComStream, create_decoder_from_stream, create_factory, get_frame, get_metadata_query_reader,
@@ -1063,5 +1064,78 @@ mod repair_round_1 {
         assert_eq!(memory.u32_at(u32s.as_ptr() as usize), 0xDEAD_BEEF);
         let u64s = [0x0123_4567_89AB_CDEFu64];
         assert_eq!(memory.u64_at(u64s.as_ptr() as usize), 0x0123_4567_89AB_CDEF);
+    }
+}
+
+// Rust-only: `read_frame_exif` (header-only EXIF).
+
+/// A frame whose metadata reader is missing: nothing can be read from it.
+struct NoReaderFrame;
+
+struct NoReader;
+
+impl MetadataQueryReader for NoReader {
+    fn get_metadata_by_name(&self, _: &str, _: &mut PropVariant) -> HResult {
+        E_FAIL
+    }
+}
+
+impl FrameMetadata for NoReaderFrame {
+    type Reader = NoReader;
+
+    fn metadata_query_reader(&self) -> Result<Self::Reader, HResult> {
+        Err(E_FAIL)
+    }
+}
+
+/// A frame that must not be asked for a metadata reader.
+struct UntouchedFrame;
+
+impl FrameMetadata for UntouchedFrame {
+    type Reader = NoReader;
+
+    fn metadata_query_reader(&self) -> Result<Self::Reader, HResult> {
+        panic!("a container without an EXIF root must not be queried")
+    }
+}
+
+#[test]
+fn read_frame_exif_without_a_root_is_absent_and_not_queried() {
+    assert_eq!(read_frame_exif(&UntouchedFrame, None), ExifRead::Absent);
+}
+
+#[test]
+fn read_frame_exif_without_a_metadata_reader_is_failed() {
+    assert_eq!(read_frame_exif(&NoReaderFrame, Some(TIFF_IFD_ROOT)), ExifRead::Failed);
+}
+
+/// A frame whose every query answers `HRESULT`.
+struct AnswerFrame(u32);
+
+struct AnswerReader(u32);
+
+impl MetadataQueryReader for AnswerReader {
+    fn get_metadata_by_name(&self, _: &str, _: &mut PropVariant) -> HResult {
+        self.0 as HResult
+    }
+}
+
+impl FrameMetadata for AnswerFrame {
+    type Reader = AnswerReader;
+
+    fn metadata_query_reader(&self) -> Result<Self::Reader, HResult> {
+        Ok(AnswerReader(self.0))
+    }
+}
+
+#[test]
+fn read_frame_exif_tells_a_damaged_block_from_a_missing_tag() {
+    // WINCODEC_ERR_PROPERTYNOTFOUND
+    let missing = read_frame_exif(&AnswerFrame(0x8898_2F40), Some(TIFF_IFD_ROOT));
+    assert_eq!(missing, ExifRead::Absent);
+    // VALUEOUTOFRANGE, BADMETADATAHEADER, STREAMREAD, STREAMNOTAVAILABLE
+    for hr in [0x8898_2F05, 0x8898_2F63, 0x8898_2F72, 0x8898_2F73] {
+        let damaged = read_frame_exif(&AnswerFrame(hr), Some(TIFF_IFD_ROOT));
+        assert_eq!(damaged, ExifRead::Failed, "{hr:#x}");
     }
 }
