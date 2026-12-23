@@ -221,6 +221,7 @@ mod viewmodels_main_rating;
 mod viewmodels_main_session;
 mod viewmodels_main_state;
 mod viewmodels_main_survey;
+mod viewmodels_main_survey_actions;
 mod viewmodels_main_zoom_events;
 mod viewmodels_survey;
 mod viewport_arrow_pan;

@@ -174,8 +174,17 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - Selecting a cell makes it the current photo, so leaving the survey stays on it. Anything that presents a photo (navigation, a filter, a settings change, a folder open) ends the survey; a settings change does not turn it into Compare.
 - Dropping a cell removes its mark and changes no file; with one cell left the survey closes on it. A cell whose file leaves the catalog is removed the same way; if it was the selected one the survey ends on the current photo. Marks follow a rename.
 - The survey does not open while the Explorer order, a held key or a file action is pending.
-- No keys and no drawing yet (plan PR C8); file actions on a cell are plan PR C7.
+- No keys and no drawing yet (plan PR C8); file actions on a cell: plan PR C7.
 - Undo: revert plan PR C6.
+
+### File actions in the survey (plan PR C7)
+
+- A Move, Copy, Recycle, Move/Copy to folder or rename is for the cell selected at the key press. When its turn comes it runs on that cell only while the same survey still shows it and the catalog lists it; otherwise it is refused ("action not run", held keys dropped), never run on another photo.
+- A Move or Recycle takes the cell away before the file operation (INV-3): the remaining cells stay, the selection moves to the cell in its place, and with one cell left the survey closes on it. A Copy changes nothing on screen. The action does not wait for previews.
+- A failed action restores the file to the list (INV-5) but not to the survey; the failure is shown as usual.
+- A rename (also one that fails on disk) and Undo (also with nothing to undo) end the survey; a name that is refused before any file work does not.
+- A capture group asks before a Move or Recycle as it does in Compare. Compare is unchanged.
+- Undo: revert plan PR C7.
 
 ### Rust-only JSON stores
 

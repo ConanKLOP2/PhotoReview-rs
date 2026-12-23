@@ -319,11 +319,32 @@ impl MainViewModel {
 
     /// Leaves the survey and presents the selected photo (the current one when that cell is gone).
     pub fn close_survey(&mut self) -> ChangeSet {
-        let survey = self.presenter.survey();
-        if !survey.is_open() {
+        if !self.presenter.survey().is_open() {
             return ChangeSet::default();
         }
-        let selected = survey.selected_path().map(str::to_owned);
+        self.clock.next_interaction();
+        self.clear_event_status_keep_duplicate_hint();
+        self.leave_survey()
+    }
+
+    /// The photo of a cell left the list by a Move or Recycle (C7): the cell goes and the rest stay on screen, before
+    /// the file operation is over. With one cell left the survey closes on it.
+    pub(super) fn keep_survey_after_removal(&mut self) -> ChangeSet {
+        let changes = self.with_presenter(|presenter, env| presenter.survey_remove_acted(env));
+        if let Some(preload) = &self.preload_controller {
+            preload.catalog_changed(&self.catalog);
+        }
+        let mut result = self.finish_presenter_call(changes);
+        if self.presenter.survey().cells().len() < MIN_SURVEY_CELLS {
+            // Not `close_survey`: like any file action, this keeps the status warnings.
+            result.merge(self.leave_survey());
+        }
+        result
+    }
+
+    /// Presents the selected cell, or the current photo, in place of the survey. Works with no cells left too.
+    fn leave_survey(&mut self) -> ChangeSet {
+        let selected = self.presenter.survey().selected_path().map(str::to_owned);
         let mut index = selected.as_deref().map_or(-1, |path| self.catalog.index_of(path));
         let mut path_override = None;
         match (selected, usize::try_from(index)) {
@@ -334,8 +355,6 @@ impl MainViewModel {
             }
             _ => index = self.catalog.current_index(),
         }
-        self.clock.next_interaction();
-        self.clear_event_status_keep_duplicate_hint();
         if index < 0 {
             let changes =
                 self.with_presenter(crate::coordinators::presenter::state::ImagePresenter::clear_presentation);

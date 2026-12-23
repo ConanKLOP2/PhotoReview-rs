@@ -21,6 +21,7 @@ use pr_core::file_actions::types::UndoResult;
 use pr_core::model::{FileOperationType, ScalingQuality};
 use pr_core::settings::external_editors::{ExternalEditor, ExternalEditors};
 use pr_core::text::dotnet_path::{get_directory_name, get_file_name};
+use pr_core::text::eq_ignore_case;
 use pr_l10n::template::LocArg;
 
 use super::navigation::{Deferred, OpenPurpose};
@@ -114,6 +115,35 @@ pub(super) enum QueuedKind {
     },
 }
 
+/// Rust-only (C7): the survey cell a file command was pressed on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SurveyTarget {
+    /// [`ImagePresenter::survey_id`](crate::coordinators::presenter::state::ImagePresenter::survey_id) at the press.
+    pub survey: i64,
+    pub path: String,
+}
+
+/// The photo a queued command acts on when its turn comes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum QueuedSource {
+    /// The live selection (C#); `None` without a photo.
+    Live(Option<String>),
+    /// The survey cell the command was pressed on.
+    Cell(String),
+    /// The cell, or its survey, is gone: the command must not run.
+    Gone,
+}
+
+impl QueuedSource {
+    pub(super) fn path(&self) -> Option<&str> {
+        match self {
+            Self::Live(path) => path.as_deref(),
+            Self::Cell(path) => Some(path),
+            Self::Gone => None,
+        }
+    }
+}
+
 /// A command waiting for, or holding, its gate turn.
 #[derive(Debug)]
 pub(super) struct QueuedFileCommand {
@@ -122,6 +152,8 @@ pub(super) struct QueuedFileCommand {
     pub epoch: i64,
     /// Set while the command is parked behind a pending Explorer order.
     pub turn: Option<GateTurn>,
+    /// Rust-only (C7): set for a command pressed in the survey; it never acts on another photo.
+    pub survey: Option<SurveyTarget>,
 }
 
 /// What `UndoCoreAsync` remembers across the undo's `await` (C# locals `currentFolder`, `undoEpoch`).
@@ -154,12 +186,19 @@ impl MainViewModel {
         self.next_ticket += 1;
         // R02: the identity of the folder load the user was looking at.
         let epoch = self.folder_load_epoch;
+        // Rust-only (C7): in the survey the command is for the cell selected at the key press.
+        let survey = self
+            .presenter
+            .survey_id()
+            .zip(self.presenter.survey().selected_path().map(str::to_owned))
+            .map(|(survey, path)| SurveyTarget { survey, path });
         self.queued_file_commands.insert(
             ticket,
             QueuedFileCommand {
                 kind,
                 epoch,
                 turn: None,
+                survey,
             },
         );
         let inbox = self.inbox.clone();
@@ -172,6 +211,36 @@ impl MainViewModel {
             }
             QueuedOutcome::StartedNow => self.drain_inbox(),
             QueuedOutcome::Queued => ChangeSet::default(),
+        }
+    }
+
+    /// The photo the command `ticket` acts on now. Without a survey target it is the live selection; with one it is that
+    /// cell while the same survey still shows it and the catalog lists it, else nothing (never another photo).
+    pub(super) fn queued_source(&self, ticket: u64) -> QueuedSource {
+        match self
+            .queued_file_commands
+            .get(&ticket)
+            .map(|record| record.survey.as_ref())
+        {
+            None => QueuedSource::Live(self.action_source()),
+            // `open_survey` refuses while commands wait; refuse rather than act on a cell the command never saw.
+            Some(None) if self.presenter.survey().is_open() => QueuedSource::Gone,
+            Some(None) => QueuedSource::Live(self.action_source()),
+            Some(Some(target)) => {
+                let alive = self.presenter.survey_id() == Some(target.survey)
+                    && self
+                        .presenter
+                        .survey()
+                        .cells()
+                        .iter()
+                        .any(|cell| eq_ignore_case(cell.path(), &target.path))
+                    && self.catalog.index_of(&target.path) >= 0;
+                if alive {
+                    QueuedSource::Cell(target.path.clone())
+                } else {
+                    QueuedSource::Gone
+                }
+            }
         }
     }
 
@@ -233,10 +302,23 @@ impl MainViewModel {
     /// `multi_selected_path()` and `catalog.current().path` read NOW (the live selection when the turn comes), a `FileActionCx` over
     /// the catalog and the sink recorder, then `handle_step`.
     ///
+    /// Rust-only (C7): a command pressed in the survey acts on its cell instead ([`queued_source`](Self::queued_source));
+    /// when that cell is gone it is refused and the keys held behind it are dropped.
+    ///
     /// Rust-only (R5a): while a rating of that photo (or of a file with its base name) is being written, the command keeps
     /// its turn and waits (`AfterWrites::FileTurn`); once it runs, later writes of that base name wait for it.
     pub(super) fn run_queued_command(&mut self, ticket: u64, turn: GateTurn) -> ChangeSet {
-        let source = self.action_source();
+        let (source, compare_selected) = match self.queued_source(ticket) {
+            QueuedSource::Gone => {
+                self.queued_file_commands.remove(&ticket);
+                turn.finish();
+                // The keys behind it were meant to follow it: here they would change another photo.
+                self.deferred.clear();
+                return self.show_action_not_run();
+            }
+            QueuedSource::Cell(path) => (Some(path.clone()), Some(path)),
+            QueuedSource::Live(source) => (source, self.presenter.multi_selected_path().map(str::to_owned)),
+        };
         if let Some(source) = source.as_ref()
             && self
                 .metadata
@@ -264,7 +346,6 @@ impl MainViewModel {
             .prepare_rename_keep(!self.presenter.is_compare_visible() && !self.presenter.is_present_in_flight());
         let step = match record.kind {
             QueuedKind::Rename { new_name } => {
-                let compare_selected = self.presenter.multi_selected_path().map(str::to_owned);
                 let current = self.catalog.current().map(|entry| entry.path().to_owned());
                 let mut cx = FileActionCx {
                     catalog: &mut self.catalog,
@@ -276,9 +357,8 @@ impl MainViewModel {
             QueuedKind::MoveCopy {
                 operation,
                 force_picker,
-            } => self.begin_move_copy(operation, force_picker),
+            } => self.begin_move_copy(operation, force_picker, compare_selected),
             kind => {
-                let compare_selected = self.presenter.multi_selected_path().map(str::to_owned);
                 let current = self.catalog.current().map(|entry| entry.path().to_owned());
                 let mut cx = FileActionCx {
                     catalog: &mut self.catalog,
@@ -391,7 +471,9 @@ impl MainViewModel {
         let mut result = ChangeSet::default();
         let started = gate.run_exclusive(|turn| {
             self.active_gate_turn = Some(turn);
-            result = self.undo_after_writes(self.folder_load_epoch);
+            // Rust-only (C7): an Undo changes the list the cells came from, so it leaves the survey first.
+            result = self.close_survey();
+            result.merge(self.undo_after_writes(self.folder_load_epoch));
         });
         if !started {
             // Rust-only: an Undo refused by the busy gate says so.
