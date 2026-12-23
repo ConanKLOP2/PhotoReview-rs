@@ -451,7 +451,15 @@ impl RecoveryRetryService {
             .check(failed);
         let members = match (check.verdict, check.group_members.as_deref()) {
             (RecoveryVerdict::CanRetry, Some(members)) => members,
-            (verdict, _) => {
+            (verdict, members) => {
+                // Rust-only (R4b): the check does not count a stuck sidecar, so "nothing left to do" may still leave
+                // one behind: name it instead of the C# sentences.
+                if let Some(report) = members
+                    .filter(|_| carrying)
+                    .and_then(|members| self.only_stuck_sidecars_left(failed, verdict, members))
+                {
+                    return Ok(report);
+                }
                 return Ok(match verdict {
                     RecoveryVerdict::AlreadyDone => self.already_handled(),
                     RecoveryVerdict::Conflict => RecoveryRetryResult::new(false, texts.core_recovery_conflict(), None),
@@ -558,6 +566,29 @@ impl RecoveryRetryService {
         // The C# `await Task.Run(..., ct)` hand-off.
         cancel.check()?;
         Ok(self.execute_group_retry(failed, prepared, &pending, &mut sidecars, cancel))
+    }
+
+    /// Rust-only (R4b): the refusal naming the stuck sidecars of a line whose other files are all done (gone for a
+    /// Delete, back for its undo). `None` = no stuck sidecar, or something else is wrong too.
+    fn only_stuck_sidecars_left(
+        &self,
+        failed: &JournalEntry,
+        verdict: RecoveryVerdict,
+        members: &[RecoveryGroupMemberCheck],
+    ) -> Option<RecoveryRetryResult> {
+        if !matches!(
+            verdict,
+            RecoveryVerdict::AlreadyDone
+                | RecoveryVerdict::RecycleUnverifiable
+                | RecoveryVerdict::PermanentlyDeleted
+                | RecoveryVerdict::PartiallyPermanentlyDeleted
+        ) {
+            return None;
+        }
+        let mut sidecars = SidecarRetry::default();
+        sidecars.set_aside_stuck(failed, members, &mut Vec::new());
+        let notes = self.sidecar_notes(failed, &sidecars);
+        (!notes.is_empty()).then(|| RecoveryRetryResult::new(false, notes.join(" "), None))
     }
 
     /// Rust-only (R4b): when [`sidecars_lack_their_photo`], every pending sidecar stays. `Some(message)` = nothing else

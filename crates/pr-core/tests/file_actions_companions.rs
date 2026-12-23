@@ -3,7 +3,7 @@
 
 use std::io;
 
-use pr_core::file_actions::companions::find_companions;
+use pr_core::file_actions::companions::{find_companions, would_own_base};
 use pr_core::file_actions::types::{
     Companion, CompanionActionRequest, CompanionKind, FileActionRequest, PhotoCompanions,
 };
@@ -371,6 +371,53 @@ fn a_raw_the_app_cannot_open_shares_the_sidecar_of_an_openable_raw() {
         paths(&found(&fs, r"C:\shots\IMG_1.cr2")),
         [(r"C:\shots\IMG_1.xmp", CompanionKind::Xmp, true)]
     );
+}
+
+// Olympus high-res shot: `P1.ORI` is the source frame the camera keeps beside `P1.ORF`.
+#[test]
+fn an_ori_beside_its_orf_does_not_share_the_sidecar() {
+    let fs = fs_with(&[
+        r"C:\shots\P1.ORF",
+        r"C:\shots\P1.ORI",
+        r"C:\shots\P1.jpg",
+        r"C:\shots\P1.xmp",
+    ]);
+    assert_eq!(
+        paths(&found(&fs, r"C:\shots\P1.ORF")),
+        [(r"C:\shots\P1.xmp", CompanionKind::Xmp, false)]
+    );
+    assert!(found(&fs, r"C:\shots\P1.jpg").companions.is_empty());
+    assert!(found(&fs, r"C:\shots\P1.ORI").companions.is_empty(), "it is the ORF's");
+}
+
+#[test]
+fn an_ori_stays_an_owner_beside_any_other_raw() {
+    let fs = fs_with(&[r"C:\shots\P1.cr2", r"C:\shots\P1.ori", r"C:\shots\P1.xmp"]);
+    assert_eq!(
+        paths(&found(&fs, r"C:\shots\P1.cr2")),
+        [(r"C:\shots\P1.xmp", CompanionKind::Xmp, true)]
+    );
+    // A third RAW still shares the sidecar with the ORF.
+    let fs = fs_with(&[
+        r"C:\shots\P1.orf",
+        r"C:\shots\P1.ori",
+        r"C:\shots\P1.cr2",
+        r"C:\shots\P1.xmp",
+    ]);
+    assert_eq!(
+        paths(&found(&fs, r"C:\shots\P1.orf")),
+        [(r"C:\shots\P1.xmp", CompanionKind::Xmp, true)]
+    );
+}
+
+#[test]
+fn an_ori_does_not_hold_the_base_name_back_from_its_orf() {
+    let fs = fs_with(&[r"C:\shots\P2.ORI"]);
+    let leaving = [r"C:\shots\P1.ORF".to_owned()];
+    let own = |photo| would_own_base(&fs, photo, &leaving).expect("the folder can be listed");
+    assert!(own(r"C:\shots\P2.ORF"));
+    assert!(!own(r"C:\shots\P2.cr2"));
+    assert!(!own(r"C:\shots\P2.jpg"));
 }
 
 #[test]

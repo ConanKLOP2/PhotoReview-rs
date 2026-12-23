@@ -108,7 +108,7 @@ The switch is read from the settings file at every use (no restart needed). Turn
 - The RAW owns it. Rating a JPEG that has a same-name RAW on disk writes the RAW's sidecar, also when RAW support is off, and both badges change.
 - A JPEG moved on its own never carries the RAW's sidecar.
 - A RAW the app cannot open (`.pef`, `.nrw`, `.srw`, `.x3f`, `.3fr`, `.iiq` and the rest of `OTHER_RAW_EXTENSIONS` in `file_actions::companions`) owns the sidecar too, for Move, Copy, Delete, Rename and Recovery. When no RAW of that name can be opened, the action on the JPEG leaves the sidecar and says so. A format missing from that list is not seen as an owner.
-- Two RAWs with one base name share the sidecar. Moving or recycling one leaves the sidecar and says so.
+- Two RAWs with one base name share the sidecar. Moving or recycling one leaves the sidecar and says so. Exception: `<base>.ori` beside `<base>.orf` (Olympus high-res shot) is the source frame of the ORF, not a second owner; a `.ori` without its `.orf` owns the sidecar like any other RAW.
 - Companions are looked up on disk when the action runs; "one photo plus companions" is not a `CaptureGroup` and raises no group prompt.
 - A sidecar already at the destination is skipped when identical (the source one stays) and stops the whole action when different (P-499). Undo of Move returns the photo even if its sidecar changed, and returns the changed sidecar; undo of Copy never deletes a changed sidecar (P-500).
 

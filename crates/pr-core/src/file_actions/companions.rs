@@ -7,7 +7,8 @@
 //! - a RAW the app cannot open (`OTHER_RAW_EXTENSIONS`) owns them just the same; when no RAW of that name can be opened,
 //!   the image reports them as left behind, as nothing on screen would explain why they stayed;
 //! - with no RAW, the images with that base name own them: one image carries them, two or more share them;
-//! - two RAWs with one base name share them.
+//! - two RAWs with one base name share them;
+//! - except `<base>.ori` beside `<base>.orf` (Olympus high-res shot: the source frame of the ORF), which owns nothing.
 //!
 //! `<file>.<ext>.xmp` (for example `IMG_1.CR2.xmp`) belongs to that one photo, and is never the base-named sidecar of an image
 //! whose base name is `IMG_1.CR2` while the RAW `IMG_1.CR2` exists. A shared companion is reported with
@@ -34,6 +35,16 @@ const OTHER_RAW_EXTENSIONS: &[&str] = &[
 /// A RAW of any known format, whether or not the app can open it.
 fn is_sidecar_owning_raw(path: &str) -> bool {
     is_raw_path(path) || extension_in(OTHER_RAW_EXTENSIONS, get_extension(path))
+}
+
+/// Whether `path` is the source frame an Olympus high-res shot keeps beside its `.orf`: a by-product of the ORF, so
+/// it is no owner of its own while the ORF of the same base name is there.
+fn is_orf_by_product(path: &str) -> bool {
+    eq_ignore_case(get_extension(path), ".ori")
+}
+
+fn is_orf(path: &str) -> bool {
+    eq_ignore_case(get_extension(path), ".orf")
 }
 
 /// Whether the path has a companion extension (`.xmp` or `.acr`, any letter case). No image has one.
@@ -129,9 +140,14 @@ pub fn find_companions(fs: &dyn FileSystem, photo: &str) -> io::Result<PhotoComp
         }
     }
 
+    let orf_owns = raws.iter().any(|raw| is_orf(raw));
+    if orf_owns {
+        raws.retain(|raw| !is_orf_by_product(raw));
+    }
+
     // Who owns the base-named files: every RAW of that name, else every other image of that name.
     let (carries_base, shared) = if is_sidecar_owning_raw(photo) {
-        (true, raws.len() > 1)
+        (!(orf_owns && is_orf_by_product(photo)), raws.len() > 1)
     } else if raws.is_empty() {
         (is_supported_with(photo, false, true), images.len() > 1)
     } else if raws.iter().any(|raw| is_raw_path(raw)) {
@@ -174,6 +190,7 @@ pub fn would_own_base(fs: &dyn FileSystem, photo: &str, leaving: &[String]) -> i
             continue;
         }
         match classify(path, base, file_name) {
+            Some(Role::Raw) if is_orf(photo) && is_orf_by_product(path) => {}
             Some(Role::Raw) => return Ok(false),
             Some(Role::Image) if !photo_is_raw => return Ok(false),
             _ => {}
