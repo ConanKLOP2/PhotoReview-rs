@@ -195,6 +195,7 @@ impl MainViewModel {
     /// dropped (`open_folder` completes with `None`).
     pub fn close_session(&mut self) -> ChangeSet {
         self.is_closed = true;
+        self.library.reset();
         let update = self.folder_coordinator.dispose();
         let mut result = ChangeSet::default();
         // C# `Dispose` completes the order gate: the parked commands resume.

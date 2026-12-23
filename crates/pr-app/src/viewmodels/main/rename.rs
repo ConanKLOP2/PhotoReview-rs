@@ -24,6 +24,7 @@ impl MainViewModel {
         if let Some(metadata) = self.metadata.as_mut() {
             metadata.retarget(renames);
         }
+        self.library.retarget(renames);
         if !renames.is_empty() {
             if let Some(session) = self.current_session.as_mut() {
                 let mut changed = false;

@@ -8,7 +8,8 @@
 //! - [`PhotoMetadataSource`] takes the EXIF from the decode or the cached bytes when they have it, else opens the
 //!   photo once, and reads a sidecar once for the photos that share it;
 //! - a failed write ([`MetadataIndex::forget_change`]) outdates every sidecar value read before it, also the one
-//!   the worker still holds or reports.
+//!   the worker still holds or reports;
+//! - a rename forgets what was read under the old and the new names ([`MetadataIndex::retarget`]).
 //!
 //! The view model owns the index on the UI thread and hands the worker's [`IndexEvent`] back to
 //! [`MetadataIndex::complete`] (plan PR L5).
@@ -22,7 +23,7 @@ use pr_core::abstractions::{FileSystem, SourceReadPriority};
 use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_raw_path};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::meta::{ExifMeta, FlagValue, Loaded, PhotoMeta, Stars, XmpMeta};
-use pr_core::metadata::{Flag, LabelNames, XmpChange, XmpMetadata, metadata_key, read_photo_xmp};
+use pr_core::metadata::{Flag, Label, LabelNames, XmpChange, XmpMetadata, metadata_key, read_photo_xmp};
 use pr_core::sync::CancelToken;
 use pr_core::text::ignore_case_key;
 use pr_imaging::exif_summary::ExifSummary;
@@ -186,6 +187,10 @@ pub struct IndexEvent {
     exif: Option<Option<ExifMeta>>,
     /// With the sidecar revision it was asked at.
     xmp: Option<(u64, XmpMeta)>,
+    /// The renames of this path when it was asked, see `MetadataIndex::moves`.
+    moves: u64,
+    /// The label names the worker loaded for this photo.
+    names: Option<LabelNames>,
 }
 
 #[derive(Debug)]
@@ -194,6 +199,7 @@ struct Job {
     needs: Needs,
     /// The sidecar revision, see `MetadataIndex::revisions`.
     revision: u64,
+    moves: u64,
 }
 
 /// Shared with the worker of one folder generation.
@@ -221,7 +227,7 @@ struct Changed {
     rating: Option<Stars>,
     flag: Option<FlagValue>,
     /// `Some(None)`: the label was removed.
-    label: Option<Option<String>>,
+    label: Option<Option<Label>>,
 }
 
 fn revision_of(revisions: &HashMap<String, u64>, photo: &str) -> u64 {
@@ -243,8 +249,12 @@ pub struct MetadataIndex {
     entries: HashMap<String, Entry>,
     /// By `metadata_key`, so a RAW and its JPEG share it. Kept across folders, like the values the write queue knows.
     changed: HashMap<String, Changed>,
-    /// By `metadata_key`: counts the failed writes. A sidecar value of an older revision is out of date.
+    /// By `metadata_key`: counts what made a sidecar value out of date (a written label, a failed write, a rename).
     revisions: HashMap<String, u64>,
+    /// By the path, OrdinalIgnoreCase: counts the renames from or to it. A report asked before one is another file's.
+    moves: HashMap<String, u64>,
+    /// As the worker last loaded them; only used to show a label key that is not written yet.
+    names: LabelNames,
 }
 
 impl fmt::Debug for MetadataIndex {
@@ -281,6 +291,8 @@ impl MetadataIndex {
             entries: HashMap::new(),
             changed: HashMap::new(),
             revisions: HashMap::new(),
+            moves: HashMap::new(),
+            names: LabelNames::default(),
         }
     }
 
@@ -292,6 +304,7 @@ impl MetadataIndex {
         self.queue = Arc::new(Mutex::new(Queue::default()));
         self.entries.clear();
         self.revisions.clear();
+        self.moves.clear();
     }
 
     /// Read what `needs` names and is neither known nor already asked for, in the order of `photos`.
@@ -318,6 +331,7 @@ impl MetadataIndex {
                 entry.asked.exif |= wanted.exif;
                 entry.asked.xmp |= wanted.xmp;
                 let revision = revision_of(&self.revisions, photo);
+                let moves = self.moves.get(&key).copied().unwrap_or(0);
                 if let Some(job) = waiting.get(&key).and_then(|&index| queue.waiting.get_mut(index)) {
                     job.needs.exif |= wanted.exif;
                     job.needs.xmp |= wanted.xmp;
@@ -328,6 +342,7 @@ impl MetadataIndex {
                         photo: photo.to_owned(),
                         needs: wanted,
                         revision,
+                        moves,
                     });
                 }
             }
@@ -340,7 +355,14 @@ impl MetadataIndex {
         if event.generation != self.generation {
             return false;
         }
-        let entry = self.entries.entry(ignore_case_key(&event.photo)).or_default();
+        if let Some(names) = event.names {
+            self.names = names;
+        }
+        let key = ignore_case_key(&event.photo);
+        if event.moves != self.moves.get(&key).copied().unwrap_or(0) {
+            return false;
+        }
+        let entry = self.entries.entry(key).or_default();
         if let Some(exif) = event.exif {
             entry.meta.exif = Loaded::Ready(exif);
             entry.asked.exif = false;
@@ -369,7 +391,7 @@ impl MetadataIndex {
                 xmp.flag = flag;
             }
             if let Some(label) = &changed.label {
-                xmp.label.clone_from(label);
+                xmp.label = label.as_ref().map(|label| self.names.text_of(label).to_owned());
             }
         }
         meta
@@ -381,18 +403,17 @@ impl MetadataIndex {
     }
 
     /// A rating, flag or label key was accepted for `photo`.
-    pub fn note_change(&mut self, photo: &str, change: &XmpChange, names: &LabelNames) {
+    pub fn note_change(&mut self, photo: &str, change: &XmpChange) {
         let changed = self.changed.entry(metadata_key(photo)).or_default();
         match change {
             XmpChange::Rating(rating) => changed.rating = Some(Stars::from_value(i64::from(rating.stars()))),
             XmpChange::Flag(flag) => changed.flag = Some(flag_value(*flag)),
-            XmpChange::Label(label) => {
-                changed.label = Some(label.as_ref().map(|label| names.text_of(label).to_owned()));
-            }
+            XmpChange::Label(label) => changed.label = Some(label.clone()),
         }
     }
 
-    /// The write of `change` failed: drop it and forget the sidecar values, so the next request reads the disk again.
+    /// The write of `change` is over (it failed, or only the file knows the text it wrote): drop it and forget the
+    /// sidecar values, so the next request reads the disk again.
     pub fn forget_change(&mut self, photo: &str, change: &XmpChange) {
         let key = metadata_key(photo);
         if let Some(changed) = self.changed.get_mut(&key) {
@@ -402,7 +423,12 @@ impl MetadataIndex {
                 XmpChange::Label(_) => changed.label = None,
             }
         }
-        let revision = self.revisions.entry(key.clone()).or_default();
+        self.outdate_sidecar(&key);
+    }
+
+    /// Forget the sidecar values of `key`, also those the worker still holds or reports.
+    fn outdate_sidecar(&mut self, key: &str) {
+        let revision = self.revisions.entry(key.to_owned()).or_default();
         *revision += 1;
         // A photo that still waits is read after the write, so its report counts; one already read is asked again.
         let mut waiting = HashSet::new();
@@ -420,8 +446,28 @@ impl MetadataIndex {
         }
     }
 
-    /// Files were renamed: the changes of this window follow their sidecar.
+    /// Files were renamed: the changes of this window follow their sidecar, and what was read under the old and the new
+    /// names is forgotten, so the next request reads it again.
     pub fn retarget(&mut self, renames: &PathKeyMap) {
+        let paths: HashSet<String> = renames
+            .iter()
+            .flat_map(|(old, new)| [ignore_case_key(old), ignore_case_key(new)])
+            .collect();
+        for path in &paths {
+            *self.moves.entry(path.clone()).or_default() += 1;
+            self.entries.remove(path);
+        }
+        lock(&self.queue)
+            .waiting
+            .retain(|job| !paths.contains(&ignore_case_key(&job.photo)));
+        // The other photos of a base name read the sidecar that moved.
+        let sidecars: HashSet<String> = renames
+            .iter()
+            .flat_map(|(old, new)| [metadata_key(old), metadata_key(new)])
+            .collect();
+        for key in &sidecars {
+            self.outdate_sidecar(key);
+        }
         for (old, new) in renames.iter() {
             // As in the write queue: a JPEG renamed alone leaves the sidecar with its RAW.
             if extension_in(JPEG_EXTENSIONS, get_extension(old)) {
@@ -483,9 +529,16 @@ impl Worker {
                 }
                 next
             };
-            let Some(Job { photo, needs, revision }) = next else {
+            let Some(Job {
+                photo,
+                needs,
+                revision,
+                moves,
+            }) = next
+            else {
                 return;
             };
+            let had_names = names.is_some();
             let exif = needs.exif.then(|| catch_job(|| self.source.exif(&photo), |_| None));
             let xmp = needs.xmp.then(|| {
                 let key = metadata_key(&photo);
@@ -508,6 +561,8 @@ impl Worker {
                 photo,
                 exif,
                 xmp,
+                moves,
+                names: names.clone().filter(|_| !had_names),
             });
         }
     }

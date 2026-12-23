@@ -257,25 +257,23 @@ fn a_folder_change_stops_the_reading_and_drops_old_results() {
 
 #[test]
 fn a_scan_never_overwrites_a_newer_rating_in_either_order() {
-    let names = LabelNames::default();
     let mut f = Fixture::new();
     // The key comes while the scan result is on its way.
     f.index.request([r"C:\p\a.cr2"], XMP);
     f.runner.run_all();
-    f.index.note_change(r"C:\p\a.jpg", &stars(5), &names);
+    f.index.note_change(r"C:\p\a.jpg", &stars(5));
     f.deliver();
     assert_eq!(f.rating(r"C:\p\a.cr2"), Some(5));
     // And after it: the newest key wins, other fields stay as read.
-    f.index.note_change(r"C:\p\a.cr2", &stars(1), &names);
-    f.index.note_change(r"C:\p\a.cr2", &XmpChange::Label(None), &names);
+    f.index.note_change(r"C:\p\a.cr2", &stars(1));
+    f.index.note_change(r"C:\p\a.cr2", &XmpChange::Label(None));
     let xmp = f.index.meta(r"C:\p\a.cr2").xmp.ready().cloned().expect("read");
     assert_eq!(
         (xmp.rating.value(), xmp.flag, xmp.label),
         (1, FlagValue::Unflagged, None)
     );
     // A key before the scan.
-    f.index
-        .note_change(r"C:\p\b.cr2", &XmpChange::Label(Some(Label::Red)), &names);
+    f.index.note_change(r"C:\p\b.cr2", &XmpChange::Label(Some(Label::Red)));
     assert_eq!(
         f.index.meta(r"C:\p\b.cr2").xmp,
         Loaded::Pending,
@@ -295,11 +293,10 @@ fn a_scan_never_overwrites_a_newer_rating_in_either_order() {
 
 #[test]
 fn a_failed_write_is_dropped_and_the_sidecar_read_again() {
-    let names = LabelNames::default();
     let mut f = Fixture::new();
     f.index.request([r"C:\p\a.cr2"], BOTH);
     f.settle();
-    f.index.note_change(r"C:\p\a.cr2", &stars(5), &names);
+    f.index.note_change(r"C:\p\a.cr2", &stars(5));
     f.source.reads.take();
     f.index.forget_change(r"C:\p\a.cr2", &stars(5));
     assert_eq!(f.index.meta(r"C:\p\a.cr2").xmp, Loaded::Pending);
@@ -311,7 +308,6 @@ fn a_failed_write_is_dropped_and_the_sidecar_read_again() {
 
 #[test]
 fn a_failed_write_is_read_again_by_the_drain_that_already_read_the_sidecar() {
-    let names = LabelNames::default();
     let mut f = Fixture::new();
     let (reached_tx, reached) = channel();
     let (resume, resume_rx) = channel();
@@ -324,8 +320,8 @@ fn a_failed_write_is_read_again_by_the_drain_that_already_read_the_sidecar() {
     f.deliver();
     // Three stars are written, then five fail.
     *f.source.disk.lock().expect("disk") = Some(3);
-    f.index.note_change(r"C:\p\a.cr2", &stars(3), &names);
-    f.index.note_change(r"C:\p\a.cr2", &stars(5), &names);
+    f.index.note_change(r"C:\p\a.cr2", &stars(3));
+    f.index.note_change(r"C:\p\a.cr2", &stars(5));
     f.index.forget_change(r"C:\p\a.cr2", &stars(5));
     f.index.request([r"C:\p\a.cr2"], XMP);
     resume.send(()).expect("resume");
@@ -366,13 +362,37 @@ fn a_photo_still_waiting_at_a_failed_write_is_reported() {
 #[test]
 fn a_rename_takes_the_change_with_the_raw() {
     let mut f = Fixture::new();
-    f.index.note_change(r"C:\p\a.cr2", &stars(4), &LabelNames::default());
+    f.index.note_change(r"C:\p\a.cr2", &stars(4));
     let mut renames = PathKeyMap::new();
     renames.insert(r"C:\p\a.cr2".to_owned(), r"C:\p\z.cr2".to_owned());
     f.index.retarget(&renames);
     f.index.request([r"C:\p\z.cr2"], XMP);
     f.settle();
     assert_eq!(f.rating(r"C:\p\z.cr2"), Some(4));
+}
+
+#[test]
+fn a_rename_forgets_what_was_read_under_both_names_also_reports_on_their_way() {
+    let mut f = Fixture::new();
+    f.index.request([r"C:\p\a.jpg", r"C:\p\b.jpg"], BOTH);
+    f.settle();
+    let mut renames = PathKeyMap::new();
+    renames.insert(r"C:\p\a.jpg".to_owned(), r"C:\p\c.jpg".to_owned());
+    f.index.retarget(&renames);
+    assert_eq!(f.index.meta(r"C:\p\a.jpg").exif, Loaded::Pending);
+    assert_eq!(f.index.meta(r"C:\p\a.jpg").xmp, Loaded::Pending);
+
+    // Read under the old name, delivered after the rename; and one that still waits.
+    f.index.request([r"C:\p\d.jpg"], BOTH);
+    f.runner.run_all();
+    f.index.request([r"C:\p\e.jpg"], BOTH);
+    let mut renames = PathKeyMap::new();
+    renames.insert(r"C:\p\d.jpg".to_owned(), r"C:\p\f.jpg".to_owned());
+    renames.insert(r"C:\p\e.jpg".to_owned(), r"C:\p\g.jpg".to_owned());
+    f.index.retarget(&renames);
+    assert_eq!(f.settle(), 0);
+    assert_eq!(f.index.meta(r"C:\p\d.jpg").xmp, Loaded::Pending);
+    assert!(!f.index.is_busy());
 }
 
 #[test]
