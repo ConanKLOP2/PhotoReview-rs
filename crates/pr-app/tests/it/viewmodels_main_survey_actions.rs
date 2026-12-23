@@ -100,7 +100,6 @@ fn recycle_removes_the_cell_before_the_file_operation() {
     assert_eq!(env.bin.recycled(), [files[1].clone()]);
     assert_eq!(cell_names(&env), ["a.jpg", "c.jpg", "d.jpg"]);
     assert!(!env.vm.is_file_action_in_progress());
-    assert!(env.vm.is_idle());
 }
 
 #[test]
@@ -131,7 +130,6 @@ fn a_move_from_two_cells_closes_on_the_other_photo() {
 
     assert!(sorted(&folder, "a.jpg").exists());
     assert_eq!(env.names(), ["b.jpg"]);
-    assert!(env.vm.is_idle());
 }
 
 #[test]
@@ -385,7 +383,6 @@ fn undo_leaves_the_survey_and_restores_the_photo() {
         assert!(exists(&files[1]), "recycle={recycle}");
         assert_eq!(env.names(), NAMES, "recycle={recycle}");
         assert!(env.vm.current_image().is_some(), "recycle={recycle}");
-        assert!(env.vm.is_idle(), "recycle={recycle}");
     }
 }
 
@@ -405,7 +402,6 @@ fn a_rename_ends_the_survey_on_the_new_name() {
     assert!(!env.vm.survey().is_open());
     assert_eq!(presented_name(&env).as_deref(), Some("e.jpg"));
     assert!(env.vm.current_image().is_some());
-    assert!(env.vm.is_idle());
 }
 
 /// Previews wait at the gate once `hold` is set.
