@@ -150,12 +150,14 @@ fn parse_preset(item: &Value) -> Option<Preset> {
         contrast: slider(fields, CONTRAST)?,
     };
     Some(Preset {
-        name: fields.get(NAME)?.as_str()?.to_owned(),
+        // As `save` stores it, so a hand-written " Warm " is the preset "Warm" and can be replaced.
+        name: preset_name(fields.get(NAME)?.as_str()?)?,
         values: values.clamped(),
     })
 }
 
-/// `Damaged` for any shape this build does not write. The result is in the order of the file, one for one.
+/// `Damaged` for any shape this build does not write, a name [`preset_name`] refuses included; a name with spaces
+/// around it is read trimmed. The result is in the order of the file, one for one.
 fn parse(fields: &Map<String, Value>) -> Result<Vec<Preset>, StoreError> {
     let Some(list) = fields.get(PRESETS) else {
         return Ok(Vec::new());

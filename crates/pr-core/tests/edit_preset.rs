@@ -307,6 +307,26 @@ fn the_first_of_two_entries_of_one_name_wins() {
 }
 
 #[test]
+fn a_name_in_the_file_is_read_trimmed_and_replaced_in_place() {
+    let f = Fixture::new();
+    f.put(br#"{"version":1,"presets":[{"name":" Warm ","exposure":1}]}"#);
+    let store = f.store();
+    let old = preset("Warm", values(1, 0, 0, 0));
+    assert_eq!(store.load().expect("load"), std::slice::from_ref(&old));
+    assert_eq!(
+        save(&store, " Warm ", values(2, 0, 0, 0)),
+        SaveOutcome::NameTaken(old.clone())
+    );
+
+    store.save(" Warm ", values(2, 0, 0, 0), Some(&old)).expect("replace");
+
+    let value: serde_json::Value = serde_json::from_str(&f.text()).expect("json");
+    assert_eq!(value["presets"].as_array().map(Vec::len), Some(1));
+    assert_eq!(value["presets"][0]["name"], "Warm");
+    assert_eq!(value["presets"][0]["exposure"], 2);
+}
+
+#[test]
 fn a_damaged_or_newer_file_is_never_overwritten() {
     for (content, newer) in [
         (&b"not json"[..], false),
@@ -314,6 +334,9 @@ fn a_damaged_or_newer_file_is_never_overwritten() {
         (br#"{"version":1,"presets":{}}"#, false),
         (br#"{"version":1,"presets":[1]}"#, false),
         (br#"{"version":1,"presets":[{"exposure":1}]}"#, false),
+        (br#"{"version":1,"presets":[{"name":""}]}"#, false),
+        (br#"{"version":1,"presets":[{"name":"  "}]}"#, false),
+        (br#"{"version":1,"presets":[{"name":"a\nb"}]}"#, false),
         (br#"{"version":1,"presets":[{"name":"a","exposure":"1"}]}"#, false),
         (br#"{"version":2,"presets":[{"name":"a"}]}"#, true),
     ] {
