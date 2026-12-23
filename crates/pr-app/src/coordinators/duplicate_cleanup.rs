@@ -17,6 +17,7 @@ use pr_core::file_actions::companion_texts;
 use pr_core::file_actions::duplicates::{self, DuplicateGroup, HashFailure};
 use pr_core::file_actions::types::{CompanionReport, FileActionRequest, FileActionResult};
 use pr_core::model::FileOperationType;
+use pr_core::session::store::sha256;
 use pr_core::sync::{CancelToken, Canceled};
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 use pr_imaging::cache::thumbnails::ThumbnailCache;
@@ -142,6 +143,11 @@ pub(crate) struct HashSlot {
 /// C# `hashedStats` (`ConcurrentDictionary<string, FileStat?>`, OrdinalIgnoreCase): keyed by `ignore_case_key(path)`.
 pub(crate) type HashedStats = HashMap<String, Option<FileStat>>;
 
+/// Rust-only: the prefix digests of earlier checks, keyed by `ignore_case_key(path)`. An entry counts only while the file
+/// keeps the size and write time it had when its prefix was read (the rule of `FileHashService`'s cache), so a repeated
+/// check opens no file it has already read.
+type PrefixCache = Mutex<HashMap<String, (FileStat, [u8; 32])>>;
+
 /// What the recycle loop checks before every file (C# `groupOf` + `hashedStats`, D2 / #535).
 #[derive(Debug)]
 pub(crate) struct RecycleGuard {
@@ -225,6 +231,8 @@ pub struct DuplicateCleanupController {
     cache_ticket: Option<u64>,
     /// Runs replaced by a newer check while hashing: `(ticket, pre_hash_generation)`. Their (canceled) result is dropped quietly.
     superseded: Vec<(u64, i64)>,
+    /// Shared with the hash jobs; lives as long as the controller.
+    prefix_cache: Arc<PrefixCache>,
 }
 
 impl fmt::Debug for DuplicateCleanupController {
@@ -264,6 +272,36 @@ fn note_sidecars(batch: &mut CompanionReport, file: CompanionReport) {
         .retain(|path| !members.iter().any(|member| eq_ignore_case(&member.source, path)));
 }
 
+/// The first [`duplicates::PREFIX_BYTES`] of the file, read without a buffer of its own.
+fn read_prefix(file_system: &dyn FileSystem, path: &str) -> io::Result<Vec<u8>> {
+    let mut stream = file_system.open_read_shared(Path::new(path), 1)?;
+    let mut head = Vec::with_capacity(usize::try_from(duplicates::PREFIX_BYTES).unwrap_or(0));
+    let mut limited = io::Read::take(&mut *stream, duplicates::PREFIX_BYTES);
+    io::Read::read_to_end(&mut limited, &mut head)?;
+    Ok(head)
+}
+
+/// The digest of the file's prefix: from `cache` while the file is unchanged, else read now and remembered.
+fn prefix_digest(cache: &PrefixCache, file_system: &dyn FileSystem, path: &str) -> io::Result<Vec<u8>> {
+    let key = ignore_case_key(path);
+    // Before the read, so a file that changes while it is read no longer matches its entry.
+    let stat = file_system.get_file_stat(Path::new(path));
+    let known = cache.lock().unwrap_or_else(PoisonError::into_inner).get(&key).copied();
+    if let Some((then, digest)) = known
+        && stat == Some(then)
+    {
+        return Ok(digest.to_vec());
+    }
+    let digest = sha256(&read_prefix(file_system, path)?);
+    if let Some(stat) = stat {
+        cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key, (stat, digest));
+    }
+    Ok(digest.to_vec())
+}
+
 /// C# `Path.GetFileName`.
 fn file_name_of(path: &str) -> String {
     Path::new(path)
@@ -287,6 +325,7 @@ impl DuplicateCleanupController {
             active_ticket: None,
             cache_ticket: None,
             superseded: Vec::new(),
+            prefix_cache: Arc::default(),
         }
     }
 
@@ -349,7 +388,8 @@ impl DuplicateCleanupController {
     /// C# `RemoveDuplicatesAsync(removeNumbered)` up to the hash job: returns `Done` without any status when there is no
     /// executor, the executor is busy, or the catalog is empty. Else `pre_hash_generation = clock.current_folder()`,
     /// `candidates = catalog.paths()`, a new token replaces (and cancels) a previous one, status `DuplicateCheckRunning`, and
-    /// the hash job (`pr_core::file_actions::duplicates::find`, then `token.check()`) is submitted on `WorkerLane::Hashing`.
+    /// the hash job (`pr_core::file_actions::duplicates::find_groups` with a prefix read and the hash, then `token.check()`)
+    /// is submitted on `WorkerLane::Hashing`.
     pub fn remove_duplicates(
         &mut self,
         cx: &mut DuplicateCleanupCx<'_>,
@@ -399,6 +439,7 @@ impl DuplicateCleanupController {
         let clock = self.deps.clock.clone();
         let hasher = self.deps.hash_service.clone();
         let file_system = self.deps.file_system.clone();
+        let prefix_cache = self.prefix_cache.clone();
         let job_stats = hashed_stats;
         let job = Box::new(move || {
             let mut service_missing = false;
@@ -408,6 +449,12 @@ impl DuplicateCleanupController {
                 duplicates::find_groups(
                     &candidates,
                     remove_numbered,
+                    &mut |path, _| {
+                        if !clock.is_folder_current(pre_hash_generation) {
+                            return Err(HashFailure::Canceled);
+                        }
+                        prefix_digest(&prefix_cache, file_system.as_ref(), path).map_err(HashFailure::Unreadable)
+                    },
                     &mut |path, hash_token| {
                         // Minimize disk reads: once the folder changed the result is discarded anyway, so stop hashing the
                         // remaining same-size files instead of reading them all.
