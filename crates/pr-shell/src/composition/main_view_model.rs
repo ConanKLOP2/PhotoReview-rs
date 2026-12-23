@@ -224,11 +224,14 @@ pub fn create_main_view_model(
     let texts = Arc::new(LocalizedTexts);
     let format = Arc::new(LocalizedFormat::new());
     let inbox = CompletionInbox::new(host.wake.clone());
+    // Rust-only (L5): the scheduler is also the gate the metadata index yields to.
+    let mut index_gate = None;
     let preload = match host.preload_controller {
         Some(controller) => controller,
         None => {
             let feed = CatalogFeed::new();
             let scheduler = (services.preload_scheduler_factory())(feed.entries_fn(), feed.version_fn())?;
+            index_gate = Some(Arc::clone(&scheduler));
             Arc::new(FeedPreloadController::new(scheduler, feed)) as Arc<dyn IPreloadController>
         }
     };
@@ -352,7 +355,7 @@ pub fn create_main_view_model(
         Some(Arc::new(move || raw_settings.current().raw_support_enabled)),
         Some(Arc::new(move || webp_settings.current().webp_heic_support_enabled)),
     ));
-    Ok(MainViewModel::new(MainViewModelDeps {
+    let mut view_model = MainViewModel::new(MainViewModelDeps {
         catalog,
         clock,
         folder_coordinator,
@@ -380,7 +383,11 @@ pub fn create_main_view_model(
         inbox,
         runner: host.runner,
         log,
-    }))
+    });
+    if let Some(gate) = index_gate {
+        view_model.set_metadata_index(services.metadata_source()?, gate);
+    }
+    Ok(view_model)
 }
 
 /// Rust-only (R5b): connects rating, flag and label to `view_model`. The switch is off until `metadata-settings.json` has

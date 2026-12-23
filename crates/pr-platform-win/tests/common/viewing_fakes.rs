@@ -414,13 +414,16 @@ impl HostFrameClock for FakeClock {
 pub struct RecordingContext {
     pub calls: Vec<String>,
     pub depth: usize,
+    /// The destination of every `draw_image`, in order.
+    pub image_rects: Vec<RectD>,
 }
 
 impl DrawContext for RecordingContext {
     fn clear(&mut self, _: ColorF) {
         self.calls.push("clear".into());
     }
-    fn draw_image(&mut self, _: &dyn GpuImage, _: RectD, _: Option<RectD>, _: ImageInterpolation, opacity: f32) {
+    fn draw_image(&mut self, _: &dyn GpuImage, rect: RectD, _: Option<RectD>, _: ImageInterpolation, opacity: f32) {
+        self.image_rects.push(rect);
         self.calls.push(format!("image:{opacity}"));
     }
     fn fill_rectangle(&mut self, rect: RectD, _: ColorF) {

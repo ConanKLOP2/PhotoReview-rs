@@ -3,8 +3,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use pr_core::metadata::{SidecarTarget, TargetRefusal, metadata_key, sidecar_target};
-use pr_test_support::{FakeFileSystem, HookFileSystem};
+use pr_core::io::physical::PhysicalFileSystem;
+use pr_core::metadata::{
+    Label, LabelNames, Rating, SidecarTarget, TargetRefusal, XmpMetadata, metadata_key, read_photo_xmp, sidecar_target,
+};
+use pr_test_support::{FakeFileSystem, HookFileSystem, TempRoot};
 
 const DIR: &str = r"C:\photos";
 
@@ -99,4 +102,40 @@ fn a_jpeg_and_its_raw_share_one_value_key_and_nothing_else_does() {
         assert_ne!(metadata_key(&path(other)), metadata_key(&path("a.cr3")), "{other}");
     }
     assert_ne!(metadata_key(&path("a.cr3")), metadata_key(&path("b.cr3")));
+}
+
+// Rust-only (L4): the values a JPEG, its RAW and a lone JPEG show are read through the same target rules.
+#[test]
+fn read_photo_xmp_reads_the_owning_sidecar_and_nothing_for_the_rest() {
+    let root = TempRoot::new("read-photo-xmp");
+    let sidecar = concat!(
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">"#,
+        r#"<rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4" xmp:Label="Red"/>"#,
+        "</rdf:RDF></x:xmpmeta>"
+    );
+    for (name, bytes) in [
+        ("a.cr2", ""),
+        ("a.jpg", ""),
+        ("a.xmp", sidecar),
+        ("lone.jpg", ""),
+        ("b.cr2", ""),
+    ] {
+        std::fs::write(root.join(name), bytes).expect("write");
+    }
+    std::fs::write(root.join("b.xmp"), "not xml").expect("write");
+    let values = |name: &str| {
+        let photo = root.join(name);
+        read_photo_xmp(
+            &PhysicalFileSystem,
+            photo.to_str().expect("utf-8"),
+            &LabelNames::default(),
+        )
+        .expect("read")
+    };
+    for name in ["a.cr2", "a.jpg"] {
+        let read = values(name);
+        assert_eq!((read.rating, read.label), (Rating::new(4), Some(Label::Red)), "{name}");
+    }
+    assert_eq!(values("lone.jpg"), XmpMetadata::default());
+    assert_eq!(values("b.cr2"), XmpMetadata::default());
 }

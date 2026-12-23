@@ -31,6 +31,7 @@ use pr_imaging::service::PreviewImageService;
 use pr_l10n::template::LocArg;
 
 use super::commands::{ExternalEditorLauncher, QueuedFileCommand, UndoContext};
+use super::library::LibraryState;
 use super::navigation::{Deferred, OwnershipRequest, PendingOpen};
 use super::notify_move::SinkLog;
 use super::rating::{AfterWrites, RatingSwitch, RatingSwitchEvent};
@@ -39,6 +40,7 @@ use crate::coordinators::file_action_gate::{FileActionGate, GateTurn};
 use crate::coordinators::file_actions::recycle::{FileActionController, FileActionEvent, TextSource};
 use crate::coordinators::folder_load::state::{FolderLoadCoordinator, FolderLoadEvent};
 use crate::coordinators::metadata::{MetadataCoordinator, MetadataEvent};
+use crate::coordinators::metadata_index::IndexEvent;
 use crate::coordinators::presenter::state::{ImageChange, ImagePresenter, PresenterChanges};
 use crate::coordinators::sibling_navigator::{
     SiblingFolderNavigator, SiblingNavError, SiblingSearch as NavSiblingSearch,
@@ -656,6 +658,8 @@ pub enum MainEvent {
     Metadata(MetadataEvent),
     /// Rust-only (R5b): the rating switch was loaded or saved.
     RatingSwitch(RatingSwitchEvent),
+    /// Rust-only (L5): the metadata index read one photo.
+    Index(IndexEvent),
 }
 
 /// Adapter the composition root uses to build the `WorkerPort<E>` of each coordinator: runs the job on a [`BackgroundRunner`]
@@ -872,6 +876,8 @@ pub struct MainViewModel {
     pub(super) close_deferred: Cell<bool>,
     /// Writes that failed since then, not shown in a dialog yet.
     pub(super) close_failures: Vec<String>,
+    // ---- Rust-only (L5): filter and sort (`library`) ----
+    pub(super) library: LibraryState,
 }
 
 impl fmt::Debug for MainViewModel {
@@ -970,6 +976,7 @@ impl MainViewModel {
             after_writes: None,
             close_deferred: Cell::new(false),
             close_failures: Vec::new(),
+            library: LibraryState::default(),
         }
     }
 
@@ -993,6 +1000,16 @@ impl MainViewModel {
     /// C# `Compare` (the instance lives in the presenter).
     pub fn compare(&self) -> &CompareViewModel {
         self.presenter.compare()
+    }
+
+    /// Rust-only (Lightroom plan C2): several photos are on screen (today: Compare).
+    pub fn multi_view_visible(&self) -> bool {
+        self.presenter.multi_view_visible()
+    }
+
+    /// Rust-only (Lightroom plan C2): the selected photo of the multi-photo view.
+    pub fn multi_selected_path(&self) -> Option<&str> {
+        self.presenter.multi_selected_path()
     }
 
     /// C# `Viewer`.
@@ -1331,6 +1348,7 @@ impl MainViewModel {
             && !self.metadata_busy()
             && !self.metadata_reading()
             && self.rating_switch.is_idle()
+            && !self.library.index_busy()
             && self.settings_reloads_waiting == 0
             && self.pending_worker_jobs == 0
             && !self.controller_present_outstanding
@@ -1360,6 +1378,9 @@ impl MainViewModel {
         if !self.sink.is_empty() || self.controller_present_outstanding {
             result.merge(self.apply_sink_actions());
         }
+        // Rust-only (L5): a removal by the presenter may have emptied the view; what blocked a view may be over.
+        result.merge(self.settle_dropped_view());
+        result.merge(self.try_apply_view());
         result
     }
 
@@ -1367,7 +1388,7 @@ impl MainViewModel {
     /// `commands::handle_file_action_event`, `Duplicate` -> `commands::handle_duplicate_event`, `SiblingFound` ->
     /// `navigation::on_sibling_found`, `OverlaySiblings` -> `on_overlay_siblings` (this file), `Ownership` ->
     /// `navigation::on_ownership_decided`, `GateTurn` -> `commands::on_gate_turn`, `GateReleased` -> `commands::on_gate_released`, `Metadata` ->
-    /// `rating::handle_metadata_event`.
+    /// `rating::handle_metadata_event`, `Index` -> `library::handle_index_event`.
     pub(super) fn dispatch(&mut self, event: MainEvent) -> ChangeSet {
         match event {
             MainEvent::FolderLoad(event) => self.handle_folder_event(event),
@@ -1380,6 +1401,7 @@ impl MainViewModel {
             MainEvent::GateReleased => self.on_gate_released(),
             MainEvent::Metadata(event) => self.handle_metadata_event(event),
             MainEvent::RatingSwitch(event) => self.handle_rating_switch(event),
+            MainEvent::Index(event) => self.handle_index_event(event),
         }
     }
 
@@ -1540,7 +1562,7 @@ impl MainViewModel {
         OverlayModel {
             has_images: self.has_images(),
             status_needs_attention: self.status_needs_attention(),
-            compare_visible: self.presenter.compare().is_visible(),
+            compare_visible: self.presenter.multi_view_visible(),
             status_panel_visible: self.is_status_panel_visible(),
             file_info_visible: self.is_status_line_visible(&settings),
             status_text: self.status_text(),
@@ -1580,7 +1602,7 @@ impl MainViewModel {
     /// "Open image folder" label (`main.toolbar.openFolder.toolTip`) and the drop hint (`center_message::drop_hint`) as a hint;
     /// else empty.
     fn center_message_text(&self) -> String {
-        if self.presenter.compare().is_visible() || self.current_image().is_some() {
+        if self.presenter.multi_view_visible() || self.current_image().is_some() {
             return String::new();
         }
         let has_event_message = self.journal_warning

@@ -109,7 +109,7 @@ impl MainViewModel {
     }
 
     /// C# `RepresentCurrentAfterSettingsAsync` (line 924): `present(current_index, allow_compare: true, path_override:
-    /// presented_path_of_current_entry(), include_capture_group_in_compare: compare().is_visible())`; the badge is reported after the
+    /// presented_path_of_current_entry(), include_capture_group_in_compare: multi_view_visible())`; the badge is reported after the
     /// present (the presenter's `CURRENT_PATH` bit). A failure is logged `Re-present after settings change failed`.
     pub(super) fn represent_current_after_settings(&mut self) -> ChangeSet {
         // Keep the displayed JPEG / RAW member and the Compare state (the same rules as `toggle_compare`).
@@ -117,7 +117,7 @@ impl MainViewModel {
             index: self.catalog.current_index(),
             allow_compare: true,
             path_override: self.presented_path_of_current_entry(),
-            include_capture_group_in_compare: self.presenter.compare().is_visible(),
+            include_capture_group_in_compare: self.presenter.multi_view_visible(),
         });
         // The badge names the displayed member; do not rely on the presenter's status hook to refresh it.
         result.main.insert(MainProperty::CapturePairBadge);
@@ -195,6 +195,7 @@ impl MainViewModel {
     /// dropped (`open_folder` completes with `None`).
     pub fn close_session(&mut self) -> ChangeSet {
         self.is_closed = true;
+        self.library.reset();
         let update = self.folder_coordinator.dispose();
         let mut result = ChangeSet::default();
         // C# `Dispose` completes the order gate: the parked commands resume.

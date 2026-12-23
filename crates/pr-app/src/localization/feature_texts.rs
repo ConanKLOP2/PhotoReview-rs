@@ -81,6 +81,8 @@ pub enum FeatureText<'a> {
     Blue,
     /// Menu entry that clears the colour label.
     NoLabel,
+    /// No photo matches the filter (any more), so it was dropped.
+    FilterDropped,
 }
 
 /// The English sentence.
@@ -131,6 +133,7 @@ pub fn english(text: FeatureText<'_>) -> String {
         FeatureText::Green => "Green".to_owned(),
         FeatureText::Blue => "Blue".to_owned(),
         FeatureText::NoLabel => "No colour label".to_owned(),
+        FeatureText::FilterDropped => "No photo matches the filter, so all photos are shown.".to_owned(),
     }
 }
 
@@ -181,6 +184,7 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::Green => "Xanh lá".to_owned(),
         FeatureText::Blue => "Xanh dương".to_owned(),
         FeatureText::NoLabel => "Bỏ nhãn màu".to_owned(),
+        FeatureText::FilterDropped => "Không ảnh nào khớp bộ lọc nên đang hiện tất cả ảnh.".to_owned(),
     }
 }
 
@@ -238,6 +242,7 @@ mod tests {
             FeatureText::Green,
             FeatureText::Blue,
             FeatureText::NoLabel,
+            FeatureText::FilterDropped,
         ]
     }
 

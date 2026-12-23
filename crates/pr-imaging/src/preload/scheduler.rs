@@ -472,6 +472,14 @@ impl PreloadScheduler {
             .is_none_or(RunHandle::is_complete)
     }
 
+    /// Rust-only: waits for the newest run up to `timeout`; `true` when [`Self::is_idle`] (the metadata index yields to
+    /// the preload).
+    pub fn wait_until_idle(&self, timeout: Duration) -> bool {
+        // The handle is cloned so the gate is not held while waiting.
+        let run = lock(&self.shared.gate).scheduler_run.clone();
+        run.is_none_or(|run| run.wait_timeout(timeout)) && self.is_idle()
+    }
+
     /// C# `TryConsumePreloadedKey(key)`: `true` when preload warmed `key`; consumes it (the viewer records a preload hit).
     pub fn try_consume_preloaded_key(&self, key: &ImageCacheKey) -> bool {
         lock(&self.shared.preloaded_keys).keys.remove(key)

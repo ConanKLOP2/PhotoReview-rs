@@ -20,6 +20,15 @@ use crate::input::touchpad_gestures::{
 use crate::misc::window_helpers::calculate_pan_offsets;
 use crate::viewmodels::viewer_state::ViewerUpdate;
 
+/// Rust-only (C3): the result of [`PointerInputController::route_compare_wheel`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CompareWheel {
+    Ignore,
+    ZoomIn,
+    ZoomOut,
+    Pan(PointD),
+}
+
 /// C# `PointerCommands(HasImages, NextAsync, PreviousAsync, ZoomActualSize, ApplyFitAsync)`: what the gestures do outside the
 /// image view. Differences from C#:
 /// - `NextAsync`, `PreviousAsync`, `ApplyFitAsync` return `()`: the call only posts the request. The shell
@@ -181,6 +190,36 @@ impl PointerInputController {
         self.on_wheel(ctx, WheelInput::new(delta, false, ctrl, 0), position)
     }
 
+    /// Rust-only (C3): what a wheel message does over the Compare view, with the same touchpad and wheel-mode rules as
+    /// [`PointerInputController::on_wheel`]. Navigation gestures stay ignored there, as before.
+    pub fn route_compare_wheel(&mut self, input: WheelInput, settings: &AppSettings, zoomed: bool) -> CompareWheel {
+        let is_touchpad = settings.touchpad_swipe_enabled
+            && !input.ctrl
+            && self
+                .touchpad_classifier
+                .is_touchpad(input.delta, input.timestamp, input.hint);
+        match touchpad_gestures::route(input, settings.touchpad_swipe_enabled, is_touchpad, zoomed) {
+            TouchpadWheelAction::Pan => {
+                let (horizontal, vertical) = touchpad_gestures::pan_offset_delta(input);
+                CompareWheel::Pan(PointD {
+                    x: -horizontal,
+                    y: -vertical,
+                })
+            }
+            TouchpadWheelAction::MouseWheel => {
+                // A throwaway interpreter: the partial navigation notch of the single view must not change here.
+                let outcome =
+                    WheelGestureInterpreter::new().handle(input.delta, input.ctrl, settings.mouse_wheel_action);
+                match outcome {
+                    WheelOutcomeKind::Zoom if input.delta > 0 => CompareWheel::ZoomIn,
+                    WheelOutcomeKind::Zoom => CompareWheel::ZoomOut,
+                    _ => CompareWheel::Ignore,
+                }
+            }
+            TouchpadWheelAction::Ignore | TouchpadWheelAction::Navigate => CompareWheel::Ignore,
+        }
+    }
+
     /// C# `OnWheelAsync(WheelInput input, PointD position)` (ImageScroll PreviewMouseWheel and the WM_MOUSEHWHEEL hook; the caller
     /// has already marked the message handled). In this order:
     /// 1. `stop_kinetic` (always, first).
@@ -314,5 +353,31 @@ impl PointerInputController {
             surface.unhook_render_frame(id);
         }
         active
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pr_core::model::enums::MouseWheelAction;
+
+    use super::*;
+
+    #[test]
+    fn the_compare_wheel_leaves_the_single_view_partial_notch_alone() {
+        let settings = AppSettings {
+            mouse_wheel_action: MouseWheelAction::Navigate,
+            touchpad_swipe_enabled: false,
+            ..AppSettings::default()
+        };
+        let mut controller = PointerInputController::new(10_000.0);
+
+        // A partial notch left by the single view.
+        controller.wheel_gestures.handle(-40, false, MouseWheelAction::Navigate);
+        let pending = controller.wheel_gestures.clone();
+
+        for ctrl in [false, false, true] {
+            controller.route_compare_wheel(WheelInput::new(-40, false, ctrl, 0), &settings, false);
+            assert_eq!(controller.wheel_gestures, pending, "ctrl {ctrl}");
+        }
     }
 }

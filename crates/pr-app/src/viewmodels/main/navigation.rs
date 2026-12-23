@@ -140,7 +140,7 @@ impl MainViewModel {
     }
 
     fn toggle_capture_group_member_core(&mut self) -> ChangeSet {
-        if self.presenter.compare().is_visible() {
+        if self.presenter.multi_view_visible() {
             return ChangeSet::default();
         }
         let Some(entry) = self.catalog.current() else {
@@ -168,11 +168,11 @@ impl MainViewModel {
         result
     }
 
-    /// C# `ToggleCompare()` (line 343): `enable = !compare.is_visible()`; `compare.set_visible(enable)`; when `current_index >= 0`:
+    /// C# `ToggleCompare()` (line 343): `enable = !multi_view_visible()`; `compare.set_visible(enable)`; when `current_index >= 0`:
     /// `present(current_index, allow_compare: enable, path_override: presented_path_of_current_entry(), include_capture_group_in_compare:
     /// enable)`. Not parked by the Explorer order (as C#). The returned set holds the compare changes.
     pub fn toggle_compare(&mut self) -> ChangeSet {
-        let enable = !self.presenter.compare().is_visible();
+        let enable = !self.presenter.multi_view_visible();
         let mut result = ChangeSet {
             compare: self.presenter.compare_mut().set_visible(enable),
             ..ChangeSet::default()
@@ -360,6 +360,10 @@ impl MainViewModel {
         if self.file_turn_waiting() {
             self.deferred.clear();
         }
+        // Rust-only (L5): a folder open or reload drops the filter and the values read. The photos are all shown again
+        // at once: the old list stays when the scan fails.
+        let unfiltered = self.clear_library_view();
+        self.library.reset();
         self.folder_load_epoch += 1;
         let epoch = self.folder_load_epoch;
         self.newest_loaded_request = self.newest_loaded_request.max(number);
@@ -385,7 +389,7 @@ impl MainViewModel {
             };
             self.folder_coordinator.load(&mut cx, folder, initial_path)
         };
-        let mut result = ChangeSet::default();
+        let mut result = unfiltered;
         let finished_now = match loaded {
             Ok(update) => {
                 let finished = update.step == FolderLoadStep::Finished;
@@ -795,6 +799,16 @@ impl MainViewModel {
             compare,
             ..ChangeSet::default()
         }
+    }
+
+    /// Rust-only (C3): a zoom or pan of the Compare view. Changes only its shared view; the single view's zoom stays.
+    /// Returns what [`crate::viewmodels::compare_view::apply_gesture`] returns; false without Compare.
+    pub fn compare_gesture(&mut self, request: &crate::viewmodels::compare_view::CompareRequest) -> bool {
+        if !self.presenter.multi_view_visible() {
+            return false;
+        }
+        let step = self.viewer.borrow().zoom_step();
+        self.presenter.compare_mut().apply_request(request, step)
     }
 
     /// Test seam: the C# tests hold the `ReviewCatalog` object and move its current index behind the presenter's back

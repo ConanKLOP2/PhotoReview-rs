@@ -313,6 +313,7 @@ impl ImagePresenter {
             loading_mode: env.settings.loading_mode_or_default(),
             compare_size_enabled: env.settings.compare_size_enabled,
             compare_hash_enabled: env.settings.compare_hash_enabled,
+            keep_zoom: env.settings.keep_zoom_across_images,
         };
         let index = nav.request.index;
         let count = catalog_count(env);

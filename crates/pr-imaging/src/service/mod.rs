@@ -744,6 +744,11 @@ impl PreviewImageService {
         self.try_get_cached_preview(&key)
     }
 
+    /// Rust-only: [`Self::try_get_cached_preview_path`] without changing the eviction order (the metadata index).
+    pub fn peek_cached_preview_path(&self, path: &str) -> Option<PreviewImage> {
+        self.inner.cache.peek(&self.get_current_cache_key(path).ok()?)
+    }
+
     /// C# `TryGetCachedPreview(ImageCacheKey key, out image)`: RAM cache only; no metrics.
     pub fn try_get_cached_preview(&self, key: &ImageCacheKey) -> Option<PreviewImage> {
         self.inner.cache.try_get(key)

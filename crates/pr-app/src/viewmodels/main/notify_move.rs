@@ -367,6 +367,8 @@ impl MainViewModel {
     /// and replays what that records. Returns the combined changes.
     pub(super) fn apply_sink_actions(&mut self) -> ChangeSet {
         let mut result = self.replay_recorded();
+        // Rust-only (L5): before `handle_step` releases the turn, so no waiting command runs on the changed view.
+        result.merge(self.settle_dropped_view());
         if self.controller_present_outstanding && self.presenter.is_idle() {
             self.controller_present_outstanding = false;
             let step = {
@@ -377,6 +379,7 @@ impl MainViewModel {
                 self.file_action_controller.on_present_finished(&mut cx, false)
             };
             result.merge(self.replay_recorded());
+            result.merge(self.settle_dropped_view());
             result.merge(self.handle_step(step));
         }
         result
@@ -670,12 +673,12 @@ impl MainViewModel {
 
     /// The body of a `MoveCopy` command once its turn came (C# lambda of `MoveOrCopyToFolderAsync`, line 1326):
     /// `file_action_controller.move_or_copy_to_folder(cx, folder_picker, operation, force_picker, get_source)` where `get_source` returns the
-    /// SNAPSHOT `(compare().selected_path(), catalog.current().path)` taken just before the call (the picker's nested loop cannot change the
+    /// SNAPSHOT `(multi_selected_path(), catalog.current().path)` taken just before the call (the picker's nested loop cannot change the
     /// state of a view model that is mutably borrowed by this call, so the C# "read again after the picker" cannot differ). An `Err(operation)`
     /// (C# `ArgumentOutOfRangeException`, impossible here) is treated as `Done(Finished { succeeded: false })`.
     pub(super) fn begin_move_copy(&mut self, operation: FileOperationType, force_picker: bool) -> FileActionStep {
         // The snapshot the controller reads (and "reads again after the picker": a view model borrowed by this call cannot change meanwhile).
-        let compare_selected = self.presenter.compare().selected_path().map(str::to_owned);
+        let compare_selected = self.presenter.multi_selected_path().map(str::to_owned);
         let current = self.catalog.current().map(|entry| entry.path().to_owned());
         let get_source = move || (compare_selected.clone(), current.clone());
         let mut cx = FileActionCx {

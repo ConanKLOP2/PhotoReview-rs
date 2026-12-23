@@ -307,3 +307,14 @@ fn concurrent_set_and_try_get_keep_size_within_capacity() {
     assert!(cache.count() <= 32);
     assert!(i64::try_from(cache.count()).unwrap_or(i64::MAX) <= cache.current_size());
 }
+
+// Rust-only: `peek` returns the value and leaves the eviction order as it was.
+#[test]
+fn peek_returns_the_value_without_changing_recency() {
+    let cache = seeded(); // "a" is least recently used
+    assert!(cache.peek(&key("a")).is_some());
+    assert!(cache.peek(&key("zz")).is_none());
+    cache.set(key("c"), key("cc")); // still evicts "a"
+    assert!(cache.try_get(&key("a")).is_none());
+    assert!(cache.try_get(&key("b")).is_some());
+}

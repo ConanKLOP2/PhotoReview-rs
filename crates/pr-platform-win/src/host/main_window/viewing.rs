@@ -27,6 +27,8 @@ use super::core::{
     with_window,
 };
 use super::lookup_pool::{LookupPool, lookup_work};
+use pr_app::viewport::sync_view::SyncView;
+
 use crate::host::contracts::ShellWindowApi;
 use crate::shell_viewing::compare::{CompareFrame, CompareSide, layout};
 use crate::shell_viewing::composer::{
@@ -208,8 +210,15 @@ pub struct ViewingState {
     pub(super) compare_paint_cache: RefCell<ComparePaintSnapshot>,
 }
 
-/// `(visible, left, right, left selected, right selected)` as `draw_presentation` reads them from the view model.
-pub(super) type ComparePaintSnapshot = (bool, Option<Arc<DecodedImage>>, Option<Arc<DecodedImage>>, bool, bool);
+/// `(visible, left, right, left selected, right selected, synced view)` as `draw_presentation` reads them from the view model.
+pub(super) type ComparePaintSnapshot = (
+    bool,
+    Option<Arc<DecodedImage>>,
+    Option<Arc<DecodedImage>>,
+    bool,
+    bool,
+    SyncView,
+);
 
 impl std::fmt::Debug for ViewingState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -231,7 +240,7 @@ impl Default for ViewingState {
             pacer: RefCell::new(FramePacer::new()),
             stats: RefCell::new(FrameStats::new(STOPWATCH_FREQUENCY)),
             gpu_cache_clear_count: Cell::new(0),
-            compare_paint_cache: RefCell::new((false, None, None, false, false)),
+            compare_paint_cache: RefCell::new((false, None, None, false, false, SyncView::fit())),
         }
     }
 }
@@ -509,7 +518,7 @@ impl MainWindowInner {
                 return;
             };
             let compare = view_model.compare();
-            if compare.is_visible() {
+            if view_model.multi_view_visible() {
                 let pixels = |image: Option<&Arc<DecodedImage>>| {
                     image.and_then(|image| image.platform_image().as_pixels().cloned())
                 };
@@ -567,21 +576,23 @@ impl MainWindowInner {
         // the view model is not lent to the composer; the borrow ends with the clones. A modal command (`show_settings`) holds the mutable
         // borrow for its whole nested message loop and that loop paints (C# has no lock: the paint reads the object as it is): `try_borrow` then
         // falls back to the compare state of the last frame that could read it, instead of panicking on the UI thread.
-        let (compare_visible, left, right, left_selected, right_selected) = match self.view_model.try_borrow() {
-            Ok(view_model) => {
-                let compare = view_model.compare();
-                let snapshot = (
-                    compare.is_visible(),
-                    compare.left_image().cloned(),
-                    compare.right_image().cloned(),
-                    compare.is_left_selected(),
-                    compare.is_right_selected(),
-                );
-                *self.viewing.compare_paint_cache.borrow_mut() = snapshot.clone();
-                snapshot
-            }
-            Err(_) => self.viewing.compare_paint_cache.borrow().clone(),
-        };
+        let (compare_visible, left, right, left_selected, right_selected, compare_view) =
+            match self.view_model.try_borrow() {
+                Ok(view_model) => {
+                    let compare = view_model.compare();
+                    let snapshot = (
+                        view_model.multi_view_visible(),
+                        compare.left_image().cloned(),
+                        compare.right_image().cloned(),
+                        compare.is_left_selected(),
+                        compare.is_right_selected(),
+                        compare.view(),
+                    );
+                    *self.viewing.compare_paint_cache.borrow_mut() = snapshot.clone();
+                    snapshot
+                }
+                Err(_) => self.viewing.compare_paint_cache.borrow().clone(),
+            };
         let client = self.window.client_size_dip();
         let inputs = PresentationInputs {
             viewport: SizeD {
@@ -606,6 +617,7 @@ impl MainWindowInner {
                 right_selected,
             },
         };
+        composer.set_compare_view(compare_view);
         let frame = match composer.draw(context, &inputs) {
             Ok(frame) => frame,
             Err(error) => {
@@ -628,7 +640,7 @@ impl MainWindowInner {
         let compare = self
             .view_model
             .try_borrow()
-            .is_ok_and(|view_model| view_model.compare().is_visible());
+            .is_ok_and(|view_model| view_model.multi_view_visible());
         if !compare {
             return;
         }
@@ -658,7 +670,7 @@ impl MainWindowInner {
             || !self
                 .view_model
                 .try_borrow()
-                .is_ok_and(|view_model| view_model.compare().is_visible())
+                .is_ok_and(|view_model| view_model.multi_view_visible())
         {
             return false;
         }
