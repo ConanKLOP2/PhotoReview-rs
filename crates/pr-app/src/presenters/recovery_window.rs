@@ -8,6 +8,7 @@ use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
+use pr_core::file_actions::companion_texts::{self, CompanionText};
 use pr_core::file_actions::errors;
 use pr_core::file_actions::journal::DismissOutcome;
 use pr_core::file_actions::journal_line::JournalEntry;
@@ -21,7 +22,8 @@ use pr_l10n::template::LocArg;
 
 use super::recovery_filter::{RecoveryFilter, RecoveryTone};
 use super::recovery_presentation::{
-    RecoveryGroupMemberView, RecoveryPathView, RecoveryTexts, allows_retry, matches, verdict_tone,
+    RecoveryGroupMemberView, RecoveryPathView, RecoveryTexts, allows_retry, is_photo_with_sidecars, matches,
+    verdict_tone,
 };
 use crate::misc::app_log::AppLog;
 
@@ -496,10 +498,17 @@ impl RecoveryWindowPresenter {
                     })
                     .collect::<Vec<_>>(),
             );
-            heading = Some(texts.loc.format(
-                keys::RECOVERY_GROUP_MEMBERS,
-                &[LocArg::new("count", group.len() as i64)],
-            ));
+            heading = Some(if entry.group_members.as_deref().is_some_and(is_photo_with_sidecars) {
+                companion_texts::text_for(
+                    texts.loc.code(),
+                    CompanionText::PhotoFilesHeading(&group.len().to_string()),
+                )
+            } else {
+                texts.loc.format(
+                    keys::RECOVERY_GROUP_MEMBERS,
+                    &[LocArg::new("count", group.len() as i64)],
+                )
+            });
         }
         let is_group = members.is_some();
         let (source, destination) = if is_group {

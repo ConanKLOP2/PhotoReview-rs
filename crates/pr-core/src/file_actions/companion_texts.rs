@@ -2,7 +2,7 @@
 //! no keys for them. English and Vietnamese by the current UI language code, English for every other language. The plan's
 //! shared table (PR R5a) replaces this one.
 
-/// Which sentence. The `&str` is a path, or file names joined with ", ".
+/// Which sentence. Unless a variant says otherwise, the `&str` is a path, or file names joined with ", ".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompanionText<'a> {
     /// The action stopped: the destination holds another file under a sidecar's name.
@@ -19,6 +19,16 @@ pub enum CompanionText<'a> {
     AtDestination(&'a str),
     /// Note after a failed Move: the photo left, these sidecars did not.
     StillInSource(&'a str),
+    /// Note after a Delete: these sidecars stay, the Recycle Bin could not take them.
+    NotRecycled(&'a str),
+    /// Note after a Delete: these sidecars are gone but may not be in the Recycle Bin.
+    RecycleUnconfirmed(&'a str),
+    /// Recovery window: the heading over one photo and its sidecars. The `&str` is the number of files.
+    PhotoFilesHeading(&'a str),
+    /// Recovery window: the question before a retry of one photo and its sidecars.
+    PhotoFilesRetry { operation: &'a str, count: &'a str },
+    /// Recovery window: the question before restoring one photo and its sidecars. The `&str` is the number of files.
+    PhotoFilesRestore(&'a str),
 }
 
 /// The sentence for a language code (`"vi"`, `"vi-VN"`, any case = Vietnamese; everything else English).
@@ -51,6 +61,20 @@ pub fn english(text: CompanionText<'_>) -> String {
         }
         CompanionText::AtDestination(names) => format!("Now in the destination folder: {names}."),
         CompanionText::StillInSource(names) => format!("Still in the source folder: {names}."),
+        CompanionText::NotRecycled(names) => {
+            format!("Sidecar left in place (it could not be moved to the Recycle Bin): {names}.")
+        }
+        CompanionText::RecycleUnconfirmed(names) => {
+            format!("Sidecar is gone but may not be in the Recycle Bin: {names}.")
+        }
+        CompanionText::PhotoFilesHeading(count) => format!("Photo and sidecar files ({count}):"),
+        CompanionText::PhotoFilesRetry { operation, count } => format!(
+            "Retry {operation} for the photo and its sidecar files ({count} files)? Completed files will be skipped."
+        ),
+        CompanionText::PhotoFilesRestore(count) => format!(
+            "Restore the photo and its sidecar files from the Recycle Bin (up to {count})? Files that are already back \
+             will be skipped."
+        ),
     }
 }
 
@@ -74,6 +98,19 @@ pub fn vietnamese(text: CompanionText<'_>) -> String {
         }
         CompanionText::AtDestination(names) => format!("Hiện đang ở thư mục đích: {names}."),
         CompanionText::StillInSource(names) => format!("Vẫn ở thư mục nguồn: {names}."),
+        CompanionText::NotRecycled(names) => {
+            format!("Giữ nguyên tệp đi kèm (không chuyển được vào Thùng rác): {names}.")
+        }
+        CompanionText::RecycleUnconfirmed(names) => {
+            format!("Tệp đi kèm không còn nhưng có thể không nằm trong Thùng rác: {names}.")
+        }
+        CompanionText::PhotoFilesHeading(count) => format!("Ảnh và các tệp đi kèm ({count}):"),
+        CompanionText::PhotoFilesRetry { operation, count } => {
+            format!("Thử lại {operation} cho ảnh và các tệp đi kèm ({count} tệp)? Tệp đã xong sẽ được bỏ qua.")
+        }
+        CompanionText::PhotoFilesRestore(count) => {
+            format!("Khôi phục ảnh và các tệp đi kèm từ Thùng rác (tối đa {count})? Tệp đã trở lại sẽ được bỏ qua.")
+        }
     }
 }
 
@@ -101,6 +138,14 @@ mod tests {
             CompanionText::NotReturned("x.xmp"),
             CompanionText::AtDestination("x.xmp"),
             CompanionText::StillInSource("x.xmp"),
+            CompanionText::NotRecycled("x.xmp"),
+            CompanionText::RecycleUnconfirmed("x.xmp"),
+            CompanionText::PhotoFilesHeading("x.xmp"),
+            CompanionText::PhotoFilesRetry {
+                operation: "Move",
+                count: "x.xmp",
+            },
+            CompanionText::PhotoFilesRestore("x.xmp"),
         ] {
             assert!(english(text).contains("x.xmp"), "{text:?}");
             assert!(vietnamese(text).contains("x.xmp"), "{text:?}");

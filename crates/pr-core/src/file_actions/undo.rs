@@ -229,11 +229,12 @@ struct UndoActionRecord {
     permanent: bool,
     /// `Some` (non-empty) only for a group action.
     group_members: Option<Vec<JournalGroupMember>>,
-    /// Rust-only (R4a): a group Move made with sidecar carrying on. Its `.xmp`/`.acr` members come back even when
-    /// edited since, and one that cannot come back does not hold the photo (`docs/LIGHTROOM-PLAN.md`, P-500).
+    /// Rust-only (R4a/R4b): a group Move or Delete made with sidecar carrying on. A `.xmp`/`.acr` member of a Move comes
+    /// back even when edited since, and a sidecar that cannot come back does not hold the photo
+    /// (`docs/LIGHTROOM-PLAN.md`, P-500).
     lenient_sidecars: bool,
-    /// Rust-only (R4a): a single Move that carried sidecars (photo first). Like a plain single Move, it is dropped when
-    /// the photo is gone, because it can never be undone.
+    /// Rust-only (R4a): a single Move or Delete that carried sidecars (photo first). Like a plain single Move, a Move is
+    /// dropped when the photo is gone, because it can never be undone.
     single_photo: bool,
     /// The Failed Recovery line of a part-way group Delete (C# `FailedEntry`), never changed.
     failed_entry: Option<JournalEntry>,
@@ -418,15 +419,15 @@ impl UndoService {
         if !result.succeeded || result.rejected {
             return;
         }
-        // R4a: a Move that carried sidecars is undone as the manifest it was journaled as.
+        // R4a/R4b: a Move or Delete that carried sidecars is undone as the manifest it was journaled as.
         let carried = result
             .companions
             .as_deref()
             .map(|report| report.members.as_slice())
-            .filter(|members| !members.is_empty() && result.operation == FileOperationType::Move);
+            .filter(|members| !members.is_empty() && result.operation != FileOperationType::Copy);
         if let Some(members) = carried {
             let mut record = UndoActionRecord::new(
-                FileOperationType::Move,
+                result.operation,
                 result.source.clone(),
                 result.destination_path.clone(),
                 result.size,
@@ -537,7 +538,8 @@ impl UndoService {
             Some(members),
             failed_entry,
         );
-        record.lenient_sidecars = result.operation == FileOperationType::Move && result.companions.is_some();
+        // Only a Move or a Delete reaches this point.
+        record.lenient_sidecars = result.companions.is_some();
         self.last_undo_action = Some(Arc::new(record));
     }
 
@@ -1305,13 +1307,24 @@ impl UndoService {
     ) -> io::Result<UndoResult> {
         let mut pending: Vec<&JournalGroupMember> = Vec::new();
         let mut unrecoverable: Vec<JournalGroupMember> = Vec::new();
+        // R4b: the original paths of the sidecars that stay in the bin (never a photo).
+        let mut not_returned: Vec<String> = Vec::new();
+        let lenient = |member: &JournalGroupMember| action.lenient_sidecars && is_companion_path(&member.source);
         for member in members {
             // A member deleted permanently cannot be restored; the members that reached the bin still can.
             if member.permanent {
                 unrecoverable.push(member.clone());
                 continue;
             }
-            let Some(existing) = self.stat(&member.source)? else {
+            let existing = match self.stat(&member.source) {
+                Ok(existing) => existing,
+                Err(_) if lenient(member) => {
+                    not_returned.push(member.source.clone());
+                    continue;
+                }
+                Err(err) => return Err(err),
+            };
+            let Some(existing) = existing else {
                 pending.push(member);
                 continue;
             };
@@ -1319,6 +1332,11 @@ impl UndoService {
             if i64::try_from(existing.length) != Ok(member.size)
                 || existing.last_write_utc != member.last_write_utc.value
             {
+                // A sidecar's place taken does not hold the photo back.
+                if lenient(member) {
+                    not_returned.push(member.source.clone());
+                    continue;
+                }
                 return Err(Self::plain_error(
                     self.texts
                         .core_undo_recycle_target_exists(get_file_name(&member.source)),
@@ -1328,15 +1346,18 @@ impl UndoService {
         }
         if pending.is_empty() {
             self.last_undo_action = None;
-            if self.resolve_partial_undo(action, &[]) {
+            if self.resolve_partial_undo(action, &not_returned) {
                 self.settle_failed_delete_line(action, restored);
-                return Ok(self.group_recycle_success(action, members, restored, &unrecoverable));
+                return Ok(self.group_recycle_success(action, members, restored, &unrecoverable, &not_returned));
             }
             // The failure path settles the Failed Delete line for members the user put back by hand.
             return Err(Self::plain_error(self.texts.core_recovery_already_handled()));
         }
-        let undo_members: Vec<JournalGroupMember> =
-            members.iter().filter(|member| !member.permanent).cloned().collect();
+        let undo_members: Vec<JournalGroupMember> = members
+            .iter()
+            .filter(|member| !member.permanent && !not_returned.contains(&member.source))
+            .cloned()
+            .collect();
         let Some(first) = undo_members.first() else {
             return Err(Self::plain_error(self.texts.core_recovery_already_handled()));
         };
@@ -1360,51 +1381,77 @@ impl UndoService {
         };
         let tx = tx.insert(JournalTransaction::new(journal, clock, prepared, None));
         tx.begin()?;
+        // R4b: sidecars the bin did not give back; the Committed line must not claim them.
+        let mut kept_in_bin: Vec<String> = Vec::new();
         for member in pending {
-            let restore_failed = || {
-                Self::plain_error(
-                    self.texts
-                        .core_undo_recycle_restore_failed(get_file_name(&member.source)),
-                )
-            };
-            // An `Err` from the bin is the C# throw and fails the undo with its message.
-            if !self.recycle_bin.try_restore(
-                Path::new(&member.source),
-                u64::try_from(member.size).unwrap_or(0),
-                member.last_write_utc.value,
-            )? {
-                return Err(restore_failed());
+            match self.restore_from_bin(member) {
+                Ok(()) => {
+                    restored.push(member.source.clone());
+                    *restored_by_this_undo += 1;
+                }
+                Err(_) if lenient(member) => kept_in_bin.push(member.source.clone()),
+                Err(err) => return Err(err),
             }
-            // R18: the recycled file itself must be back (size and write time), not merely some file at the path.
-            let back = self.stat(&member.source)?.is_some_and(|back| {
-                i64::try_from(back.length) == Ok(member.size) && back.last_write_utc == member.last_write_utc.value
-            });
-            if !back {
-                return Err(restore_failed());
-            }
-            restored.push(member.source.clone());
-            *restored_by_this_undo += 1;
         }
+        tx.drop_members(&kept_in_bin);
+        not_returned.append(&mut kept_in_bin);
         tx.mark_mutation_completed();
         let (_, journal_error) = tx.commit();
-        let _ = self.resolve_partial_undo(action, &[]);
+        let _ = self.resolve_partial_undo(action, &not_returned);
         self.settle_failed_delete_line(action, restored);
         self.last_undo_action = None;
         // Partly restorable capture: success for what came back, plus a note naming what cannot.
         Ok(UndoResult {
             journal_error,
-            ..self.group_recycle_success(action, members, restored, &unrecoverable)
+            ..self.group_recycle_success(action, members, restored, &unrecoverable, &not_returned)
         })
     }
 
-    /// The success result of a group Recycle undo: restored member sources in member order, plus the note.
+    /// One member of a group Recycle undo: restored from the bin and proven back.
+    fn restore_from_bin(&self, member: &JournalGroupMember) -> io::Result<()> {
+        let restore_failed = || {
+            Self::plain_error(
+                self.texts
+                    .core_undo_recycle_restore_failed(get_file_name(&member.source)),
+            )
+        };
+        // An `Err` from the bin is the C# throw and fails the undo with its message.
+        if !self.recycle_bin.try_restore(
+            Path::new(&member.source),
+            u64::try_from(member.size).unwrap_or(0),
+            member.last_write_utc.value,
+        )? {
+            return Err(restore_failed());
+        }
+        // R18: the recycled file itself must be back (size and write time), not merely some file at the path.
+        let back = self.stat(&member.source)?.is_some_and(|back| {
+            i64::try_from(back.length) == Ok(member.size) && back.last_write_utc == member.last_write_utc.value
+        });
+        if back { Ok(()) } else { Err(restore_failed()) }
+    }
+
+    /// The success result of a group Recycle undo: restored member sources in member order, plus the note about the
+    /// files deleted permanently and (R4b) the one naming the sidecars that did not come back.
     fn group_recycle_success(
         &self,
         action: &UndoActionRecord,
         members: &[JournalGroupMember],
         restored: &[String],
         unrecoverable: &[JournalGroupMember],
+        not_returned: &[String],
     ) -> UndoResult {
+        let sidecars = (!not_returned.is_empty()).then(|| {
+            let names = not_returned
+                .iter()
+                .map(|path| get_file_name(path))
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.texts.undo_sidecars_not_returned(&names)
+        });
+        let notes: Vec<String> = unrecoverable_note(self.texts.as_ref(), members, restored, unrecoverable)
+            .into_iter()
+            .chain(sidecars)
+            .collect();
         UndoResult {
             restored_paths: Some(restored_in_order(members, restored)),
             ..UndoResult::new(
@@ -1412,7 +1459,7 @@ impl UndoService {
                 Some(FileOperationType::Recycle),
                 action.source.clone(),
                 None,
-                unrecoverable_note(self.texts.as_ref(), members, restored, unrecoverable),
+                (!notes.is_empty()).then(|| notes.join(" ")),
             )
         }
     }
@@ -1456,12 +1503,13 @@ impl UndoService {
                 error_code: None,
                 ..failed.clone()
             };
-            // The photo is first and never in `not_returned`, so the line's own source/destination stay right.
+            // The photo is first and never in `not_returned`, so the line's own source/destination stay right. An
+            // original path is the destination of a Move undo and the source of a Recycle undo.
             if let Some(members) = committed.group_members.as_mut() {
                 members.retain(|member| {
                     !not_returned
                         .iter()
-                        .any(|path| member.destination.as_deref() == Some(path.as_str()))
+                        .any(|path| member.destination.as_deref() == Some(path.as_str()) || member.source == *path)
                 });
             }
             // Best effort: a journal that cannot be written only leaves the old Recovery item to be dismissed.

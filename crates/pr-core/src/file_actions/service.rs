@@ -226,7 +226,8 @@ impl FileActionService {
         self
     }
 
-    /// Rust-only (R4a, `docs/LIGHTROOM-PLAN.md`): Move and Copy carry the photo's sidecars while `carry` answers true.
+    /// Rust-only (R4a/R4b, `docs/LIGHTROOM-PLAN.md`): Move, Copy and Recycle carry the photo's sidecars while `carry`
+    /// answers true.
     /// Without this call (the default) nothing is carried and the journal is byte-identical to C#.
     pub fn with_carry_sidecars(mut self, carry: CarrySidecars) -> Self {
         self.carry_sidecars = Some(carry);
@@ -499,7 +500,7 @@ impl FileActionService {
                         return Ok(self.run_with_companions(
                             request.operation,
                             cancel,
-                            &destination_folder,
+                            Some(&destination_folder),
                             photo,
                             plan,
                         ));
@@ -607,6 +608,22 @@ impl FileActionService {
                     );
                 }
 
+                // Rust-only (R4b): the sidecars go to the bin with the photo, as ONE manifest line.
+                if self.carries_sidecars() {
+                    let photo = JournalGroupMember {
+                        source: source.to_owned(),
+                        destination: None,
+                        size: run.source_size,
+                        last_write_utc: JournalDateTime::utc(run.source_last_write),
+                        permanent: run.permanent,
+                    };
+                    let plan = self.plan_recycle_companions(&photo)?;
+                    if !plan.sidecars.is_empty() {
+                        return Ok(self.run_with_companions(request.operation, cancel, None, photo, plan));
+                    }
+                    run.companions = (!plan.report.is_empty()).then(|| Box::new(plan.report));
+                }
+
                 let prepared = self.prepared_entry(
                     &run.operation_id,
                     FileOperationType::Recycle,
@@ -651,6 +668,7 @@ impl FileActionService {
                     journal_persisted: journal_error.is_none(),
                     journal_error,
                     permanently_deleted: run.permanent,
+                    companions: run.companions.take(),
                     ..FileActionResult::new(
                         true,
                         FileOperationType::Recycle,
@@ -800,8 +818,9 @@ impl FileActionService {
             destination_folder = Some(folder);
         }
 
-        // Rust-only (R4a): only a Move/Copy into a folder carries sidecars; a rename does not.
-        let carrying = destination_folder.is_some() && self.carries_sidecars();
+        // Rust-only (R4a/R4b): a Move/Copy into a folder and a Delete carry sidecars; a rename does not.
+        let carrying =
+            (destination_folder.is_some() || operation == FileOperationType::Recycle) && self.carries_sidecars();
         run.carrying = carrying;
         let mut report = CompanionReport::default();
 
@@ -813,9 +832,18 @@ impl FileActionService {
             cancel.check()?;
             // A stale group: a partner vanished outside the app. Skipped and reported. A stat that FAILS is not a missing
             // partner: it fails the whole group before any journal line (C# `GetFileStat` throws).
-            let Some(stat) = self.fs.try_get_file_stat(Path::new(source))? else {
-                run.missing.push(source.clone());
-                continue;
+            let stat = match self.fs.try_get_file_stat(Path::new(source)) {
+                Ok(Some(stat)) => stat,
+                Ok(None) => {
+                    run.missing.push(source.clone());
+                    continue;
+                }
+                // R4b: a sidecar that cannot be inspected never holds up a Delete: it stays and is reported.
+                Err(_) if carrying && operation == FileOperationType::Recycle && is_companion_path(source) => {
+                    report.not_recycled.push(source.clone());
+                    continue;
+                }
+                Err(err) => return Err(err.into()),
             };
             let mut destination = None;
             if let Some(folder) = &destination_folder {
@@ -922,7 +950,7 @@ impl FileActionService {
         }
 
         // R4a: the sidecars of the capture's images that the group does not list yet (`.acr`, a second `.xmp`).
-        if let Some(folder) = destination_folder.as_deref().filter(|_| carrying) {
+        if carrying {
             let listed = |list: &[String], path: &str| list.iter().any(|other| eq_ignore_case(other, path));
             for image in image_paths {
                 if !members.iter().any(|member| eq_ignore_case(&member.source, image)) {
@@ -934,8 +962,13 @@ impl FileActionService {
                     if listed(paths, &companion.path) {
                         continue;
                     }
-                    let target = combine(folder, get_file_name(&companion.path));
-                    members.extend(self.plan_sidecar(&companion.path, target, &mut report)?);
+                    members.extend(match destination_folder.as_deref() {
+                        Some(folder) => {
+                            let target = combine(folder, get_file_name(&companion.path));
+                            self.plan_sidecar(&companion.path, target, &mut report)?
+                        }
+                        None => self.plan_recycle_sidecar(&companion.path, &mut report),
+                    });
                 }
                 for left in found
                     .left_behind()
@@ -951,6 +984,9 @@ impl FileActionService {
 
         // the bin of each volume must hold all of that volume's members together.
         if operation == FileOperationType::Recycle {
+            if carrying {
+                members = self.keep_fitting_sidecars(members, &mut report);
+            }
             if let Some(overflow) = errors::first_overflow(&*self.recycle_bin, &members) {
                 return Err(
                     io::Error::other(self.texts.core_recycle_bin_cannot_hold(get_file_name(&overflow.source))).into(),
@@ -962,8 +998,10 @@ impl FileActionService {
         if let Some(folder) = &destination_folder {
             run.created_folders = self.create_destination_folder(folder)?;
         }
-        let any_permanent = run.manifest.iter().any(|member| member.permanent);
         let (committed, journal_error) = self.run_manifest(operation, cancel, group_id, run)?;
+        let any_permanent = run.manifest.iter().any(|member| member.permanent);
+        report.not_recycled.append(&mut run.kept);
+        report.recycle_unconfirmed.append(&mut run.unconfirmed);
         let complete = run
             .manifest
             .iter()
@@ -1022,7 +1060,20 @@ impl FileActionService {
             .begin()?;
 
         // members in manifest order.
-        for member in &run.manifest {
+        for (index, member) in run.manifest.iter().enumerate() {
+            // Rust-only (R4b): a sidecar never fails a Delete; one that cannot go stays and is reported.
+            if run.carrying && operation == FileOperationType::Recycle && index > 0 && is_companion_path(&member.source)
+            {
+                match self.delete_sidecar(member, cancel) {
+                    SidecarDelete::Done => run.done.push(member.clone()),
+                    SidecarDelete::Unconfirmed => {
+                        run.done.push(member.clone());
+                        run.unconfirmed.push(member.source.clone());
+                    }
+                    SidecarDelete::Stays => run.kept.push(member.source.clone()),
+                }
+                continue;
+            }
             cancel.check()?;
             // the manifest holds the preflight fingerprint; a member replaced or removed
             // since then is not moved or copied. Checked before it counts as in flight.
@@ -1102,8 +1153,96 @@ impl FileActionService {
             // Unreachable: inserted above.
             return Err(io::Error::other(self.texts.core_file_action_group_needs_two_paths()).into());
         };
+        // R4b: the Committed line lists only what went.
+        run.manifest.retain(|member| !run.kept.contains(&member.source));
+        tx.drop_members(&run.kept);
         tx.mark_mutation_completed();
         Ok(tx.commit())
+    }
+
+    /// Rust-only (R4b): one sidecar of a Delete. It only goes while it is still the file the preflight saw, and only
+    /// into a bin (permanently only for a capture's own sidecar, confirmed for a drive that still has no bin).
+    fn delete_sidecar(&self, member: &JournalGroupMember, cancel: &CancelToken) -> SidecarDelete {
+        let source = Path::new(&member.source);
+        let unchanged = matches!(self.stat(&member.source), Ok(Some(now))
+            if same_fingerprint(&now, member.size, &member.last_write_utc));
+        if cancel.is_canceled() || !unchanged || member.permanent == self.recycle_bin.can_recycle(source) {
+            return SidecarDelete::Stays;
+        }
+        let outcome = if member.permanent {
+            self.recycle_bin.delete_permanently(source)
+        } else {
+            self.recycle_bin.send_to_recycle_bin(source)
+        };
+        if self.fs.file_exists(source) {
+            SidecarDelete::Stays
+        } else if outcome.is_ok() || member.permanent {
+            SidecarDelete::Done
+        } else {
+            SidecarDelete::Unconfirmed
+        }
+    }
+
+    /// Rust-only (R4b): what a Delete of one photo takes with it. Nothing is changed; `Err` (the folder cannot be
+    /// listed) stops the action before any journal line. A permanently deleted photo takes no sidecar.
+    fn plan_recycle_companions(&self, photo: &JournalGroupMember) -> io::Result<CompanionPlan> {
+        let found = find_companions(&*self.fs, &photo.source)?;
+        let mut report = CompanionReport {
+            left_behind: found
+                .left_behind()
+                .map(|companion| companion.path.clone())
+                .chain(found.unresolved.iter().cloned())
+                .collect(),
+            ..CompanionReport::default()
+        };
+        let mut members = vec![photo.clone()];
+        for companion in found.carried() {
+            if photo.permanent {
+                report.not_recycled.push(companion.path.clone());
+            } else {
+                members.extend(self.plan_recycle_sidecar(&companion.path, &mut report));
+            }
+        }
+        let mut sidecars = self.keep_fitting_sidecars(members, &mut report);
+        sidecars.retain(|member| member.source != photo.source);
+        Ok(CompanionPlan { sidecars, report })
+    }
+
+    /// Rust-only (R4b): one sidecar as a Delete member; `None` (recorded in `report`) when it cannot be inspected or
+    /// has no Recycle Bin.
+    fn plan_recycle_sidecar(&self, source: &str, report: &mut CompanionReport) -> Option<JournalGroupMember> {
+        match self.stat(source) {
+            Ok(Some(stat)) if self.recycle_bin.can_recycle(Path::new(source)) => Some(JournalGroupMember {
+                source: source.to_owned(),
+                destination: None,
+                size: size_of(&stat),
+                last_write_utc: JournalDateTime::utc(stat.last_write_utc),
+                permanent: false,
+            }),
+            _ => {
+                report.not_recycled.push(source.to_owned());
+                None
+            }
+        }
+    }
+
+    /// Rust-only (R4b): `members` without the sidecars the Recycle Bin cannot hold together with the files before
+    /// them (recorded in `report`). Photos are always kept: their own capacity check follows.
+    fn keep_fitting_sidecars(
+        &self,
+        members: Vec<JournalGroupMember>,
+        report: &mut CompanionReport,
+    ) -> Vec<JournalGroupMember> {
+        let (sidecars, mut kept): (Vec<_>, Vec<_>) = members
+            .into_iter()
+            .partition(|member| is_companion_path(&member.source));
+        for sidecar in sidecars {
+            kept.push(sidecar);
+            if errors::first_overflow(&*self.recycle_bin, &kept).is_some() {
+                report.not_recycled.extend(kept.pop().map(|member| member.source));
+            }
+        }
+        kept
     }
 
     /// Rust-only (R4a): what carrying means for one photo. Nothing is changed; `Err` stops the action before any
@@ -1166,26 +1305,29 @@ impl FileActionService {
         Ok(read(source)? == read(target)?)
     }
 
-    /// Rust-only (R4a): a single Move/Copy that has sidecars runs as a group manifest (photo first) with the group's
-    /// compensation, and reports as the single action it is for the caller.
+    /// Rust-only (R4a/R4b): a single Move/Copy/Delete that has sidecars runs as a group manifest (photo first) with the
+    /// group's compensation, and reports as the single action it is for the caller. `destination_folder` is `None` for
+    /// a Delete.
     fn run_with_companions(
         &self,
         operation: FileOperationType,
         cancel: &CancelToken,
-        destination_folder: &str,
+        destination_folder: Option<&str>,
         photo: JournalGroupMember,
         plan: CompanionPlan,
     ) -> FileActionResult {
         let source = photo.source.clone();
         let destination = photo.destination.clone();
         let (size, last_write) = (photo.size, photo.last_write_utc.value);
+        let permanent = photo.permanent;
         let mut report = plan.report;
         let group_id = new_guid_n();
         let mut run = GroupRun::new();
+        run.carrying = true;
         run.manifest.push(photo);
         run.manifest.extend(plan.sidecars);
-        let outcome = self
-            .create_destination_folder(destination_folder)
+        let outcome = destination_folder
+            .map_or_else(|| Ok(Vec::new()), |folder| self.create_destination_folder(folder))
             .map_err(ActionFailure::from)
             .and_then(|created| {
                 run.created_folders = created;
@@ -1205,9 +1347,12 @@ impl FileActionService {
         match outcome {
             Ok((_, journal_error)) => {
                 report.members = std::mem::take(&mut run.manifest);
+                report.not_recycled.append(&mut run.kept);
+                report.recycle_unconfirmed.append(&mut run.unconfirmed);
                 FileActionResult {
                     journal_persisted: journal_error.is_none(),
                     journal_error,
+                    permanently_deleted: permanent,
                     companions: Some(Box::new(report)),
                     ..result(true, None)
                 }
@@ -1263,8 +1408,8 @@ impl FileActionService {
                 };
             state.destination_exists && (done || in_flight)
         });
-        // A photo that could not be put back must not return to the review list.
-        let source_removed = operation == FileOperationType::Move
+        // A photo that could not be put back (or that a Delete took before it failed) must not return to the review list.
+        let source_removed = operation != FileOperationType::Copy
             && run.tx.as_ref().is_some_and(JournalTransaction::is_prepared)
             && run
                 .manifest
@@ -1706,6 +1851,14 @@ impl FileActionService {
     }
 }
 
+/// R4b: what happened to one sidecar of a Delete.
+enum SidecarDelete {
+    Done,
+    /// Gone, although the bin reported a failure.
+    Unconfirmed,
+    Stays,
+}
+
 /// R4a: what [`FileActionService::leftovers`] found.
 struct Leftovers {
     message: String,
@@ -1774,6 +1927,10 @@ struct GroupRun<'a> {
     created_folders: Vec<String>,
     /// Rust-only (R4a): this action carries sidecars.
     carrying: bool,
+    /// Rust-only (R4b): sidecars a Delete left where they are.
+    kept: Vec<String>,
+    /// Rust-only (R4b): sidecars that are gone although the bin reported a failure.
+    unconfirmed: Vec<String>,
 }
 
 impl GroupRun<'_> {
@@ -1788,6 +1945,8 @@ impl GroupRun<'_> {
             created_copies: HashMap::new(),
             created_folders: Vec::new(),
             carrying: false,
+            kept: Vec::new(),
+            unconfirmed: Vec::new(),
         }
     }
 }

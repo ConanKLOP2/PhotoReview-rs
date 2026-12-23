@@ -1,6 +1,8 @@
 //! Port of `PhotoReview.App.Shared/Presenters/RecoveryPresentation.cs`: the pure mapping from `RecoveryCheckResult` / `JournalEntry`
 //! to localized text and colour tones of the Recovery window. No UI type. Texts go through `Localizer::format` with `pr_l10n::keys::*`
 //! (never `tr::` accessors, which read a global localizer). Time: `RecoveryTimeFormatter`; digit grouping of `N0`: `RecoveryTexts::group_separator`.
+use pr_core::file_actions::companion_texts::{self, CompanionText};
+use pr_core::file_actions::companions::is_companion_path;
 use pr_core::file_actions::errors::CANCELLED_BY_USER;
 use pr_core::file_actions::journal_line::{JournalEntry, JournalGroupMember};
 use pr_core::file_actions::recovery_check::{
@@ -287,7 +289,15 @@ impl RecoveryTexts<'_> {
                 ],
             );
         }
+        // Rust-only (R4a/R4b): one photo and its sidecars are not a capture group.
+        let photo_files = is_photo_with_sidecars(members);
         if entry.op_type == FileOperationType::Recycle && entry.undo == Some(true) {
+            if photo_files {
+                return companion_texts::text_for(
+                    self.loc.code(),
+                    CompanionText::PhotoFilesRestore(&count.to_string()),
+                );
+            }
             return self.loc.format(
                 keys::RECOVERY_GROUP_RETRY_CONFIRM_RESTORE,
                 &[LocArg::new("count", count)],
@@ -301,6 +311,15 @@ impl RecoveryTexts<'_> {
                     LocArg::new("count", count),
                     LocArg::new("permanentCount", permanent),
                 ],
+            );
+        }
+        if photo_files {
+            return companion_texts::text_for(
+                self.loc.code(),
+                CompanionText::PhotoFilesRetry {
+                    operation: &self.operation_text(entry.op_type),
+                    count: &count.to_string(),
+                },
             );
         }
         self.loc.format(
@@ -334,6 +353,15 @@ impl RecoveryTexts<'_> {
             JournalState::Dismissed => "Dismissed".to_owned(),
         }
     }
+}
+
+/// Rust-only (R4a/R4b): whether a manifest is one photo followed by its `.xmp`/`.acr` files, as the sidecar-carrying
+/// actions write it, rather than a capture group (two photos).
+pub fn is_photo_with_sidecars(members: &[JournalGroupMember]) -> bool {
+    matches!(members.split_first(), Some((photo, sidecars))
+        if !sidecars.is_empty()
+            && !is_companion_path(&photo.source)
+            && sidecars.iter().all(|member| is_companion_path(&member.source)))
 }
 
 /// C# `Rgb`: the documented hint colour (0xRRGGBB) of a tone. `Neutral` and any other value -> (0xB0, 0xB0, 0xB0).

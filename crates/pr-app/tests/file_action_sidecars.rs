@@ -1,16 +1,26 @@
-//! What the controller does with the sidecar report of a Move/Copy and with an Undo that restored a photo and its sidecars
-//! (`docs/LIGHTROOM-PLAN.md` R4a, Rust-only: no C# test to port). Fake executor, no disk, no Recycle Bin.
+//! What the controller does with the sidecar report of a Move/Copy/Delete and with an Undo that restored a photo and its
+//! sidecars, and what the Recovery window says about their journal line (`docs/LIGHTROOM-PLAN.md` R4a/R4b, Rust-only: no
+//! C# test to port). Fake executor, no disk, no Recycle Bin.
 
 mod file_action_fakes;
 
+use std::sync::Arc;
+
 use file_action_fakes::{
-    Env, FixedPicker, Scripted, action, arg, en, group_failed, group_ok, member, p, single_fail, single_ok, text,
+    Env, FixedPicker, Scripted, action, arg, en, entry, group_failed, group_ok, member, p, single_fail, single_ok, text,
 };
 use pr_app::coordinators::file_actions::recycle::{FileActionDone, FileActionStep};
+use pr_app::presenters::recovery_presentation::{RecoveryTexts, RecoveryTimeFormatter};
+use pr_app::presenters::recovery_window::{RecoveryRowModel, RecoveryWindowPresenter};
+use pr_core::file_actions::journal_line::JournalEntry;
+use pr_core::file_actions::recovery_check::RecoveryFileCheck;
 use pr_core::file_actions::types::{CompanionReport, FileActionResult, UndoResult};
-use pr_core::model::FileOperationType::{self, Copy, Move};
+use pr_core::model::FileOperationType::{self, Copy, Move, Recycle};
+use pr_core::model::JournalState;
 use pr_core::settings::app_settings::AppSettings;
-use pr_test_support::TempRoot;
+use pr_core::time::DateTimeUtc;
+use pr_l10n::localizer::built_in_english_localizer;
+use pr_test_support::{FakeFileSystem, TempRoot};
 
 const DONE_TRUE: FileActionStep = FileActionStep::Done(FileActionDone::Finished { succeeded: true });
 const LEFT: &str = "Sidecar left in place (shared with another photo or ambiguous): a.xmp, b.acr.";
@@ -34,6 +44,7 @@ fn report(left: &[&str], there: &[&str]) -> Box<CompanionReport> {
         members: Vec::new(),
         left_behind: left.iter().map(|name| p(name)).collect(),
         already_there: there.iter().map(|name| p(name)).collect(),
+        ..CompanionReport::default()
     })
 }
 
@@ -318,5 +329,151 @@ fn late_group_failure_that_left_files_out_of_place_is_reported() {
                 assert!(env.sink.failures.is_empty());
             }
         }
+    }
+}
+
+// Delete (R4b): the sidecars that did not go to the Recycle Bin
+
+const KEPT: &str = "Sidecar left in place (it could not be moved to the Recycle Bin): a.xmp.";
+const UNSURE: &str = "Sidecar is gone but may not be in the Recycle Bin: a.acr.";
+
+fn kept_report() -> Box<CompanionReport> {
+    Box::new(CompanionReport {
+        not_recycled: vec![p("a.xmp")],
+        recycle_unconfirmed: vec![p("a.acr")],
+        ..CompanionReport::default()
+    })
+}
+
+fn deleted(permanently: bool) -> FileActionResult {
+    let mut result = single_ok(Recycle, &p("a.jpg"), None);
+    result.companions = Some(kept_report());
+    result.permanently_deleted = permanently;
+    result
+}
+
+#[test]
+fn delete_that_kept_sidecars_says_so_after_the_presenter() {
+    let mut env = env(&["a.jpg", "z.jpg"]);
+    env.exec.script(Scripted::Single(deleted(false)));
+    env.recycle(None, Some(&p("a.jpg")));
+    assert_eq!(env.run_worker(), FileActionStep::Pending);
+    assert_eq!(env.present_finished(false), DONE_TRUE);
+
+    assert_eq!(env.sink.statuses, vec![format!("{KEPT} {UNSURE}")]);
+    assert!(env.sink.failures.is_empty());
+}
+
+#[test]
+fn delete_finished_after_a_folder_change_adds_the_note_to_the_late_status() {
+    for (permanently, key) in [
+        (false, "status.lateRecycleUndoable"),
+        (true, "status.lateDeletedPermanently"),
+    ] {
+        let mut env = env(&["a.jpg", "z.jpg"]);
+        env.exec.script(Scripted::Single(deleted(permanently)));
+        env.recycle(None, Some(&p("a.jpg")));
+        env.clock.next_folder();
+        env.run_worker();
+
+        let late = en(key, &[arg("fileName", "a.jpg")]);
+        assert_eq!(env.sink.late_statuses, vec![format!("{late} {KEPT} {UNSURE}")]);
+    }
+}
+
+#[test]
+fn group_finished_after_a_folder_change_adds_the_note_to_the_late_status() {
+    for (op, destination, key) in [
+        (Recycle, None, "status.lateRecycleUndoable"),
+        (Move, Some("Sorted/pair.jpg"), "status.lateMoveUndoable"),
+    ] {
+        let mut env = Env::new(AppSettings::default());
+        env.load_pair_between_two_photos(false);
+        env.set_actions(AppSettings::default(), vec![action("Go", op, "Sorted", false)]);
+        let mut result = group_ok(op, vec![member(&p("pair.jpg"), destination, true, false)], destination);
+        result.companions = Some(kept_report());
+        env.exec.script(Scripted::Group(result));
+        env.run_action(0, None, Some(&p("pair.jpg")));
+        env.clock.next_folder();
+        env.run_worker();
+
+        let late = match destination {
+            Some(_) => en(key, &[arg("fileName", "pair.jpg"), arg("folder", "Sorted")]),
+            None => en(key, &[arg("fileName", "pair.jpg")]),
+        };
+        assert_eq!(env.sink.late_statuses, vec![format!("{late} {KEPT} {UNSURE}")]);
+    }
+}
+
+// The Recovery window reads a one-photo manifest line
+
+struct FakeTime;
+
+impl RecoveryTimeFormatter for FakeTime {
+    fn format_local_general(&self, _: DateTimeUtc) -> String {
+        "then".to_owned()
+    }
+}
+
+fn manifest_line(op: FileOperationType, undo: Option<bool>, names: &[&str]) -> JournalEntry {
+    let members = names
+        .iter()
+        .map(|name| member(&p(name), None, false, false).member)
+        .collect();
+    let mut line = *entry(op, None);
+    line.state = JournalState::Failed;
+    line.source = p(names[0]);
+    line.undo = undo;
+    line.group_members = Some(members);
+    line
+}
+
+fn heading_and_question(line: JournalEntry) -> (Option<String>, String) {
+    let loc = built_in_english_localizer();
+    let texts = RecoveryTexts {
+        loc: &loc,
+        time: &FakeTime,
+        group_separator: ",",
+    };
+    let checker = RecoveryFileCheck::new(Arc::new(FakeFileSystem::new()));
+    let mut row = RecoveryRowModel::new(line.clone());
+    row.set_result(Some(checker.check(&line)));
+    let details = RecoveryWindowPresenter::details(&row, &texts);
+    let question = texts.retry_confirm_text(&line, row.check(), false);
+    (details.group_heading, question)
+}
+
+#[test]
+fn recovery_does_not_call_one_photo_and_its_sidecars_a_capture_group() {
+    let (heading, question) = heading_and_question(manifest_line(Recycle, None, &["a.cr2", "a.xmp", "a.acr"]));
+    assert_eq!(heading.as_deref(), Some("Photo and sidecar files (3):"));
+    assert_eq!(
+        question,
+        "Retry Move to Recycle Bin for the photo and its sidecar files (3 files)? Completed files will be skipped."
+    );
+
+    let (_, restore) = heading_and_question(manifest_line(Recycle, Some(true), &["a.cr2", "a.xmp"]));
+    assert_eq!(
+        restore,
+        "Restore the photo and its sidecar files from the Recycle Bin (up to 2)? Files that are already back will be skipped."
+    );
+}
+
+#[test]
+fn recovery_keeps_the_capture_group_words_for_other_manifests() {
+    for names in [
+        &["a.jpg", "a.cr2", "a.xmp"][..],
+        &["a.jpg", "a.cr2"],
+        &["a.cr2"],
+        &["a.xmp", "a.acr"],
+    ] {
+        let (heading, question) = heading_and_question(manifest_line(Recycle, None, names));
+        let count = names.len().to_string();
+        assert_eq!(
+            heading,
+            Some(en("recovery.group.members", &[arg("count", &count)])),
+            "{names:?}"
+        );
+        assert!(!question.contains("sidecar"), "{names:?}: {question}");
     }
 }

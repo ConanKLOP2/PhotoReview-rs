@@ -673,6 +673,20 @@ impl FileActionController {
                 CompanionText::AlreadyThere(&there),
             ));
         }
+        if !report.not_recycled.is_empty() {
+            let kept = names(&report.not_recycled);
+            parts.push(companion_texts::text_for(
+                localizer.code(),
+                CompanionText::NotRecycled(&kept),
+            ));
+        }
+        if !report.recycle_unconfirmed.is_empty() {
+            let gone = names(&report.recycle_unconfirmed);
+            parts.push(companion_texts::text_for(
+                localizer.code(),
+                CompanionText::RecycleUnconfirmed(&gone),
+            ));
+        }
         (!parts.is_empty()).then(|| parts.join(" "))
     }
 
@@ -1132,6 +1146,7 @@ impl FileActionController {
         match result {
             IoResult::Group(group_result) => {
                 self.with_undo(|u| u.register_group(group_result)); // also the completed members of a part-way failed Delete
+                let sidecars = self.sidecar_notice(group_result.companions.as_deref());
                 if group_result.succeeded && journal_not_saved {
                     // More important than "press Ctrl+Z": Undo may not see this action.
                     cx.sink
@@ -1140,10 +1155,11 @@ impl FileActionController {
                     let target = group_result.entry.as_ref().and_then(|e| e.destination.clone());
                     if operation == FileOperationType::Move && target.is_some() {
                         let folder = target.as_deref().and_then(get_directory_name).unwrap_or_default();
-                        cx.sink.show_late_action_status(&self.status_of(
+                        let text = self.status_of(
                             keys::STATUS_LATE_MOVE_UNDOABLE,
                             &[LocArg::new("fileName", name.clone()), LocArg::new("folder", folder)],
-                        ));
+                        );
+                        cx.sink.show_late_action_status(&with_note(text, sidecars.as_deref()));
                     } else if operation == FileOperationType::Recycle {
                         // `permanently_deleted` is true when ANY member went for good: say exactly which ones.
                         let permanent_names: Vec<String> = group_result
@@ -1172,7 +1188,7 @@ impl FileActionController {
                                 &[LocArg::new("fileName", name.clone())],
                             )
                         };
-                        cx.sink.show_late_action_status(&text);
+                        cx.sink.show_late_action_status(&with_note(text, sidecars.as_deref()));
                     }
                 }
                 if !group_result.succeeded && group_result.rollback_incomplete {
@@ -1590,17 +1606,14 @@ impl FileActionController {
                     cx.sink.show_late_action_status(&with_note(text, sidecars.as_deref()));
                 }
             }
-            FileOperationType::Recycle if result.permanently_deleted => {
-                cx.sink.show_late_action_status(&self.status_of(
-                    keys::STATUS_LATE_DELETED_PERMANENTLY,
-                    &[LocArg::new("fileName", file_name)],
-                ));
-            }
             FileOperationType::Recycle => {
-                cx.sink.show_late_action_status(&self.status_of(
-                    keys::STATUS_LATE_RECYCLE_UNDOABLE,
-                    &[LocArg::new("fileName", file_name)],
-                ));
+                let key = if result.permanently_deleted {
+                    keys::STATUS_LATE_DELETED_PERMANENTLY
+                } else {
+                    keys::STATUS_LATE_RECYCLE_UNDOABLE
+                };
+                let text = self.status_of(key, &[LocArg::new("fileName", file_name)]);
+                cx.sink.show_late_action_status(&with_note(text, sidecars.as_deref()));
             }
             FileOperationType::Copy => {}
         }

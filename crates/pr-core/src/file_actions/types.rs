@@ -76,11 +76,11 @@ pub struct FileActionResult {
     pub source_removed: bool,
     /// Source already has the requested exact spelling; no journal line was written.
     pub no_change: bool,
-    /// Rust-only (R4a): what happened to the sidecars of a Move/Copy. `None` (default): carrying is off or there is
-    /// nothing to say.
+    /// Rust-only (R4a/R4b): what happened to the sidecars of a Move/Copy/Delete. `None` (default): carrying is off or
+    /// there is nothing to say.
     pub companions: Option<Box<CompanionReport>>,
-    /// Rust-only (R4a): a FAILED Move/Copy that carried sidecars and left files out of place (a member could not be put
-    /// back, or the photo left its folder). `error` names them; the caller must report it even after a folder change.
+    /// Rust-only (R4a): a FAILED action that carried sidecars and left files out of place (a member could not be put
+    /// back, a second copy stayed at the destination, or the photo left its folder). `error` names them; the caller must report it even after a folder change.
     /// Default false.
     pub rollback_incomplete: bool,
 }
@@ -189,8 +189,8 @@ pub struct CaptureGroupActionResult {
     pub permanently_deleted: bool,
     /// Partner files that were missing and skipped. Default None.
     pub skipped_missing: Option<Vec<String>>,
-    /// Rust-only (R4a): `Some` when a Move/Copy of this capture ran with sidecar carrying on; its sidecar members are
-    /// then undone leniently. Default None.
+    /// Rust-only (R4a/R4b): `Some` when a Move/Copy/Delete of this capture ran with sidecar carrying on; its sidecar
+    /// members are then undone leniently. Default None.
     pub companions: Option<Box<CompanionReport>>,
     /// Rust-only (R4b): a FAILED Move/Copy of a capture that carried sidecars and left files out of place. `error`
     /// names them; the caller must report it even after a folder change. Default false.
@@ -269,7 +269,7 @@ impl UndoResult {
 
 // Companions of one photo (Rust-only: no C# counterpart, `docs/LIGHTROOM-PLAN.md` R3)
 
-/// What a Move or Copy did with the sidecars (R4a).
+/// What a Move, Copy or Delete did with the sidecars (R4a, R4b).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CompanionReport {
     /// One photo only: the journaled manifest, the photo first then its sidecars. Empty when nothing travelled with the
@@ -279,12 +279,20 @@ pub struct CompanionReport {
     pub left_behind: Vec<String>,
     /// Sidecars skipped because the destination already holds an identical file; the source one stays.
     pub already_there: Vec<String>,
+    /// R4b: sidecars a Delete left where they are because they could not be moved to the Recycle Bin.
+    pub not_recycled: Vec<String>,
+    /// R4b: sidecars that are gone although the Delete reported a failure, so they may not be in the Recycle Bin.
+    pub recycle_unconfirmed: Vec<String>,
 }
 
 impl CompanionReport {
     /// Nothing travelled and nothing to say.
     pub fn is_empty(&self) -> bool {
-        self.members.is_empty() && self.left_behind.is_empty() && self.already_there.is_empty()
+        self.members.is_empty()
+            && self.left_behind.is_empty()
+            && self.already_there.is_empty()
+            && self.not_recycled.is_empty()
+            && self.recycle_unconfirmed.is_empty()
     }
 }
 

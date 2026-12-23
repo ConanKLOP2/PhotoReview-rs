@@ -29,6 +29,7 @@ struct State {
     delete_permanently_hook: Option<BinHook>,
     restore_hook: Option<BinHook>,
     contains_hook: Option<BinHook>,
+    capacity: Option<u64>,
 }
 
 /// Recycles by removing the file from the fake file system and keeping its bytes so `try_restore` can put it back.
@@ -59,6 +60,11 @@ impl FakeRecycleBin {
     /// Makes `can_recycle` answer `value` for every path.
     pub fn set_can_recycle(&self, value: bool) {
         self.lock().can_recycle = value;
+    }
+
+    /// The largest total `fits_in_recycle_bin` accepts; `None` (default) = no limit.
+    pub fn set_capacity(&self, capacity: Option<u64>) {
+        self.lock().capacity = capacity;
     }
 
     /// C# `SendHook`: runs at the start of every `send_to_recycle_bin`.
@@ -156,8 +162,8 @@ impl RecycleBin for FakeRecycleBin {
         Ok(true)
     }
 
-    fn fits_in_recycle_bin(&self, _path: &Path, _file_size: u64) -> bool {
-        true
+    fn fits_in_recycle_bin(&self, _path: &Path, file_size: u64) -> bool {
+        self.lock().capacity.is_none_or(|capacity| file_size <= capacity)
     }
 
     /// True when a binned file matches path (case-insensitive), size and last write time; the contains hook's error otherwise.
