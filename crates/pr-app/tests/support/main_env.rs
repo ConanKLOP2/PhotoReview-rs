@@ -1338,7 +1338,8 @@ impl MainEnv {
             } else {
                 self.vm.presenter().is_idle() && self.inbox.is_empty()
             };
-            if settled {
+            // Edit renders (E3) run on the presenter's own threads and are not part of `is_idle`.
+            if settled && !self.vm.presenter().is_developing() {
                 return all;
             }
             assert!(Instant::now() < deadline, "timed out waiting for {what}");
