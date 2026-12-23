@@ -89,7 +89,10 @@ fn the_edit_column_chooses_changes_and_resets() {
 fn ctrl_and_alt_chords_are_not_edit_keys() {
     for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT, KeyModifiers::WINDOWS] {
         for key in [KeyId::E, KeyId::UP, KeyId::OEM_CLOSE_BRACKETS, KeyId::BACK] {
-            assert_eq!(route(key, modifiers, editing()), None, "{key:?} {modifiers:?}");
+            // Ctrl+E is the export (E6).
+            let expected =
+                (key == KeyId::E && modifiers == KeyModifiers::CONTROL).then_some(ReviewCommand::EXPORT_JPEG);
+            assert_eq!(route(key, modifiers, editing()), expected, "{key:?} {modifiers:?}");
         }
     }
 }
