@@ -1,7 +1,7 @@
 //! Seams on `PhysicalFileSystem`.
 //!
 //! Every test touches the real disk in a private `TempRoot` and is `#[ignore = "native: real disk"]`; run with
-//! `cargo test -p pr-core --test io_physical_seams -- --ignored` on Windows.
+//! `cargo test -p pr-core --test it -- io_physical_seams:: --ignored` on Windows.
 #![cfg(windows)]
 
 use std::io::{self, Write};

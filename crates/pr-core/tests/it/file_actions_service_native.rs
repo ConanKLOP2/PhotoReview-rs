@@ -3,7 +3,7 @@
 //! `CaptureGroupActionNativeTests.cs`, `CaptureGroupActionSlowTests.cs`, `JournalDurabilityLatencyManualTests.cs`,
 //! `Services/InterleavedFileActionSequenceTests.cs` and `BenchmarkScenarioTests.cs` (baseline d92d6aae).
 //!
-//! Run them on Windows with `cargo test -p pr-core --test file_actions_service_native -- --include-ignored`. They use
+//! Run them on Windows with `cargo test -p pr-core --test it -- file_actions_service_native:: --include-ignored`. They use
 //! [`PhysicalFileSystem`] under a [`TempRoot`] and [`DeletingTempBin`], which deletes the temp file it is given and never
 //! touches the user's Recycle Bin (AGENTS.md, C# 2026-09-24 incident). Nothing here runs in the default test pass.
 

@@ -2,7 +2,7 @@
 //!
 //! Pure tests (pattern matcher, text decoding, retry loop, error classification, listing logic over an injected listing,
 //! FakeFileSystem contract rows) run in the normal run. Every test that touches the real disk through the OS semantics
-//! is `#[ignore = "native"]` (run with `cargo test -p pr-core --test io_physical -- --ignored` on Windows); each one works
+//! is `#[ignore = "native"]` (run with `cargo test -p pr-core --test it -- io_physical:: --ignored` on Windows); each one works
 //! in a private `TempRoot` and removes its junctions before the root is dropped.
 #![cfg(windows)]
 

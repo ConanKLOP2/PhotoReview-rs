@@ -56,6 +56,7 @@ NATIVE_STEM = re.compile(r"_(?:native|e2e)(?:_|$)")
 # Files that need their own process for a reason no pattern can see: {(crate, stem): reason}.
 KEEP = {
     ("pr-core", "q4_perf_timestamp_first_call"): "asserts the first timestamp call of the process",
+    ("pr-core", "session_writer"): "measures wall-clock budgets; flaky beside thousands of parallel tests",
     ("pr-platform-win", "host_ui_dispatcher"): "production code creates a message window and registers its class",
     ("pr-platform-win", "w8_hostrerun_killers"): "production code creates a message window and registers its class",
     ("pr-platform-win", "host_frame_clock"): "frame clock threads and message delivery",

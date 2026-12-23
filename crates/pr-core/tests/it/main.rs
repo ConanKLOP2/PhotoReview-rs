@@ -120,7 +120,6 @@ mod rename_service;
 mod review_catalog_rename;
 mod routing_settings_mutation_killers;
 mod session_store;
-mod session_writer;
 mod settings_app_settings;
 mod settings_context_menu;
 mod settings_journal_durability;
