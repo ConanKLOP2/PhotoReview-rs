@@ -187,7 +187,7 @@ fn a_failed_read_reported_as_invalid_data_is_retried_by_the_next_run() {
 #[test]
 fn a_file_written_after_the_scan_is_retried_although_its_entry_is_stale() {
     let fs = fake_fs();
-    let entries: Vec<_> = entries(&fs, 8, "img")
+    let entries: std::sync::Arc<[_]> = entries(&fs, 8, "img")
         .iter()
         .map(|entry| {
             let stat = fs.get_file_stat(Path::new(entry.path())).expect("fixture file");
