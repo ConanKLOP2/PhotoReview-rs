@@ -11,6 +11,7 @@ mod support {
 
 use std::collections::HashMap;
 use std::io;
+use std::io::Write as _;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -101,7 +102,11 @@ struct Rig {
 impl Rig {
     /// A folder of `files` with the given stars, opened, rating on.
     fn with(files: &[(&str, u8)]) -> Self {
-        let mut env = MainEnv::with_options(EnvOptions::default());
+        Self::with_options(EnvOptions::default(), files)
+    }
+
+    fn with_options(options: EnvOptions, files: &[(&str, u8)]) -> Self {
+        let mut env = MainEnv::with_options(options);
         let source = Arc::new(Source::default());
         lock(&source.stars).extend(files.iter().map(|(name, stars)| ((*name).to_owned(), *stars)));
         let writer = Arc::new(Writer::default());
@@ -701,4 +706,68 @@ fn a_collection_file_that_cannot_be_read_does_not_stop_the_move() {
     assert!(!rig.env.vm.is_file_action_in_progress());
     assert_eq!(std::fs::read(&file).expect("read"), b"damaged");
     assert!(store.load().is_err());
+}
+
+/// Moves as asked, but a file that comes back from `Sorted` under the name `changed` grows while it does: the undo then
+/// fails its size check although the file is where it was.
+fn changes_on_the_way_back(changed: &'static str) -> EnvOptions {
+    EnvOptions {
+        move_override: Some(Arc::new(move |from: &Path, to: &Path| {
+            std::fs::rename(from, to)?;
+            let back = from.parent().is_some_and(|folder| folder.ends_with("Sorted"));
+            if back && to.file_name().is_some_and(|name| name == changed) {
+                std::fs::OpenOptions::new().append(true).open(to)?.write_all(b"+")?;
+            }
+            Ok(())
+        })),
+        ..EnvOptions::default()
+    }
+}
+
+#[test]
+fn a_collection_member_follows_an_undo_that_fails_only_its_check() {
+    let mut rig = Rig::with_options(changes_on_the_way_back("1.jpg"), &[("1.jpg", 0), ("2.jpg", 0)]);
+    let store = collect(&mut rig, &["1.jpg"]);
+    rig.env.vm.run_action(0);
+    rig.env.settle();
+    assert_eq!(members(&rig, &store), [r"Sorted\1.jpg"]);
+
+    rig.env.vm.undo();
+    rig.env.settle();
+
+    assert!(rig.exists("1.jpg") && !rig.exists(r"Sorted\1.jpg"), "the file is back");
+    assert_eq!(members(&rig, &store), ["1.jpg"]);
+}
+
+#[test]
+fn both_files_of_a_capture_follow_an_undo_that_fails_only_its_check() {
+    for changed in ["1.cr3", "1.jpg"] {
+        let mut rig = Rig::with_options(
+            changes_on_the_way_back(changed),
+            &[("1.cr3", 0), ("1.jpg", 0), ("2.jpg", 0)],
+        );
+        rig.env.update_settings(|settings| {
+            settings.raw_support_enabled = true;
+            settings.raw_pair_mode = RawPairMode::PreferJpeg;
+        });
+        let folder = rig.folder.clone();
+        rig.env.open(&folder);
+        let store = collect(&mut rig, &["1.cr3", "1.jpg"]);
+        rig.env.vm.run_action(0);
+        rig.env.settle();
+
+        rig.env.vm.undo();
+        rig.env.settle();
+
+        // Whatever came back before the failure: every member names where its file is.
+        assert!(rig.exists(changed), "{changed} is back");
+        for (name, member) in ["1.cr3", "1.jpg"].into_iter().zip(members(&rig, &store)) {
+            let expected = if rig.exists(name) {
+                name.to_owned()
+            } else {
+                format!(r"Sorted\{name}")
+            };
+            assert_eq!(member, expected, "{changed} changed");
+        }
+    }
 }
