@@ -681,6 +681,23 @@ fn delete_and_its_undo_say_when_the_outcome_line_cannot_be_written() {
 }
 
 #[test]
+fn delete_that_fails_says_when_its_failed_line_cannot_be_written() {
+    let env = Env::new();
+    env.raw_with_sidecars();
+    let (disk, journal) = (env.disk.clone(), env.journal.clone());
+    env.bin.set_send_hook(Some(Arc::new(move |_: &Path| {
+        break_the_journal(&disk, &journal);
+        Some(io::Error::other("in use"))
+    })));
+
+    let result = env.delete(&env.service(), RAW);
+
+    assert!(!result.succeeded);
+    assert!(!result.journal_persisted);
+    assert!(result.journal_error.is_some());
+}
+
+#[test]
 fn copy_that_leaves_a_member_it_cannot_inspect_is_still_reported_as_incomplete() {
     let env = Env::new();
     env.add(RAW, "raw");
