@@ -2,7 +2,8 @@
 //! and what waits for their writes (file actions, Undo, duplicate cleanup, the window close).
 
 use std::cell::Cell;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::metadata::{XmpChange, XmpMetadata};
@@ -10,9 +11,11 @@ use pr_core::metadata::{XmpChange, XmpMetadata};
 use super::navigation::Deferred;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::file_actions::recycle::{ExecOutcome, FileActionEvent, UndoOutcome};
-use crate::coordinators::metadata::{MetadataCoordinator, MetadataEvent, MetadataWriter};
+use crate::coordinators::metadata::{MetadataCoordinator, MetadataEvent, MetadataWriter, RatingStore};
+use crate::coordinators::zoom_detail::catch_job;
 use crate::input::review_command::ReviewCommand;
 use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::overlay::metadata_badge::badge_text;
 
 /// The one holder of the file-action gate that waits for writes before it starts.
 #[derive(Debug, Clone)]
@@ -30,7 +33,154 @@ pub(super) enum AfterWrites {
     },
 }
 
+/// Rust-only (R5b): a load or save of the rating switch finished.
+#[derive(Debug)]
+pub enum RatingSwitchEvent {
+    Loaded(bool),
+    Saved(Result<(), String>),
+}
+
+/// The rating switch on disk, always read and written on a worker.
+#[derive(Default)]
+pub(super) struct RatingSwitch {
+    store: Option<Arc<dyn RatingStore>>,
+    loading: bool,
+    saves: u32,
+    /// The user switched before the load came back, so the loaded value no longer counts.
+    chosen: bool,
+    /// What the newest key or menu asked for; a save writes this, whichever job runs last.
+    wanted: Arc<AtomicBool>,
+    save_lock: Arc<Mutex<()>>,
+}
+
+impl RatingSwitch {
+    pub(super) fn is_idle(&self) -> bool {
+        !self.loading && self.saves == 0
+    }
+}
+
 impl MainViewModel {
+    /// Connect the place the rating switch is kept and load it on a worker. Once, at composition.
+    pub fn set_rating_store(&mut self, store: Arc<dyn RatingStore>) {
+        self.rating_switch.store = Some(Arc::clone(&store));
+        self.rating_switch.loading = true;
+        let inbox = self.inbox.clone();
+        self.runner.run(
+            "rating-switch",
+            Box::new(move || {
+                let enabled = catch_job(|| store.load_enabled(), |_| false);
+                inbox.send(MainEvent::RatingSwitch(RatingSwitchEvent::Loaded(enabled)));
+            }),
+        );
+    }
+
+    /// The user's on/off switch: shows at once, saved on a worker.
+    pub fn toggle_rating(&mut self) -> ChangeSet {
+        if self.metadata.is_none() {
+            return ChangeSet::default();
+        }
+        let enabled = !self.rating_enabled;
+        self.rating_switch.chosen = true;
+        self.rating_switch.wanted.store(enabled, Ordering::SeqCst);
+        if let Some(store) = self.rating_switch.store.clone() {
+            self.rating_switch.saves = self.rating_switch.saves.saturating_add(1);
+            let inbox = self.inbox.clone();
+            let wanted = Arc::clone(&self.rating_switch.wanted);
+            let save_lock = Arc::clone(&self.rating_switch.save_lock);
+            self.runner.run(
+                "rating-switch",
+                Box::new(move || {
+                    let result = catch_job(
+                        || {
+                            let _one_at_a_time = save_lock.lock().unwrap_or_else(PoisonError::into_inner);
+                            store
+                                .save_enabled(wanted.load(Ordering::SeqCst))
+                                .map_err(|error| error.to_string())
+                        },
+                        Err,
+                    );
+                    inbox.send(MainEvent::RatingSwitch(RatingSwitchEvent::Saved(result)));
+                }),
+            );
+        }
+        self.set_rating_enabled(enabled)
+    }
+
+    pub(super) fn handle_rating_switch(&mut self, event: RatingSwitchEvent) -> ChangeSet {
+        match event {
+            RatingSwitchEvent::Loaded(enabled) => {
+                self.rating_switch.loading = false;
+                if self.rating_switch.chosen || enabled == self.rating_enabled {
+                    ChangeSet::default()
+                } else {
+                    self.set_rating_enabled(enabled)
+                }
+            }
+            RatingSwitchEvent::Saved(result) => {
+                self.rating_switch.saves = self.rating_switch.saves.saturating_sub(1);
+                let mut changes = ChangeSet::default();
+                if let Err(detail) = result {
+                    let text = self
+                        .with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::SwitchNotSaved { detail: &detail }));
+                    self.log.error(&text, None);
+                    changes = self.set_failure_status(&text);
+                }
+                self.release_idle_waiters();
+                changes
+            }
+        }
+    }
+
+    /// For the on/off entry of the menu: `(on, UI language code)`; `None` while no writer is connected.
+    pub fn rating_switch_state(&self) -> Option<(bool, String)> {
+        self.metadata.as_ref()?;
+        Some((self.rating_enabled, self.with_ctx(|ctx| ctx.texts.code().to_owned())))
+    }
+
+    /// For the rating submenu: what the photo on screen has and the UI language code; `None` when rating is off or
+    /// there is no photo.
+    pub fn rating_menu_state(&self) -> Option<(XmpMetadata, String)> {
+        if !self.rating_enabled() {
+            return None;
+        }
+        let photo = self.action_source()?;
+        Some((
+            self.metadata_value(&photo),
+            self.with_ctx(|ctx| ctx.texts.code().to_owned()),
+        ))
+    }
+
+    /// The badge of the photo on screen; empty (hidden) when rating is off or nothing is set.
+    pub(super) fn metadata_badge_text(&self) -> String {
+        match self.rating_menu_state() {
+            Some((values, code)) => badge_text(&values, &code),
+            None => String::new(),
+        }
+    }
+
+    /// Asks for the sidecar of the photo on screen, once per photo and folder load. Nothing is read with rating off.
+    pub(super) fn refresh_metadata_read(&mut self) {
+        if !self.rating_enabled() {
+            self.metadata_requested = None;
+            return;
+        }
+        let Some(photo) = self.action_source() else {
+            return;
+        };
+        let wanted = (self.folder_load_epoch, photo);
+        if self.metadata_requested.as_ref() == Some(&wanted) {
+            return;
+        }
+        if let Some(metadata) = self.metadata.as_mut() {
+            metadata.request_read(&wanted.1);
+            self.metadata_requested = Some(wanted);
+        }
+    }
+
+    pub(super) fn metadata_reading(&self) -> bool {
+        self.metadata.as_ref().is_some_and(MetadataCoordinator::is_reading)
+    }
+
     /// Connect the writer of rating, flag and label changes. Once, before the first key.
     pub fn set_metadata_writer(&mut self, writer: Arc<dyn MetadataWriter>, rating_enabled: bool) {
         let inbox = self.inbox.clone();
@@ -43,8 +193,13 @@ impl MainViewModel {
     }
 
     /// Switch the rating feature on or off; accepted changes are still written.
-    pub fn set_rating_enabled(&mut self, enabled: bool) {
+    pub fn set_rating_enabled(&mut self, enabled: bool) -> ChangeSet {
         self.rating_enabled = enabled;
+        self.refresh_metadata_read();
+        ChangeSet {
+            metadata: true,
+            ..ChangeSet::default()
+        }
     }
 
     /// True when the rating keys, badge and menu are on.
@@ -52,8 +207,9 @@ impl MainViewModel {
         self.rating_enabled && self.metadata.is_some()
     }
 
-    /// Rating, flag and label to show for `photo`: what this window saved and what its keys asked for since. `None` in a
-    /// field means "not set by this window" (the sidecar is not read here).
+    /// Rating, flag and label to show for `photo`: what its sidecar held at the last read (the photo on screen is read,
+    /// R5b) or what this window saved since, under what its keys asked for. `None` in a field means "not set" or "not
+    /// read yet".
     pub fn metadata_value(&self, photo: &str) -> XmpMetadata {
         self.metadata
             .as_ref()
@@ -73,11 +229,17 @@ impl MainViewModel {
                 .push_back((self.next_ticket, Deferred::Metadata { change, advance }));
             return ChangeSet::default();
         }
-        if self.submit_metadata(change) && advance {
-            self.next()
-        } else {
-            ChangeSet::default()
+        if !self.submit_metadata(change) {
+            return ChangeSet::default();
         }
+        let mut changes = ChangeSet {
+            metadata: true,
+            ..ChangeSet::default()
+        };
+        if advance {
+            changes.merge(self.next());
+        }
+        changes
     }
 
     /// Queues `change` for the photo on screen. False when there is none.
@@ -114,9 +276,10 @@ impl MainViewModel {
         self.metadata.as_ref().is_some_and(MetadataCoordinator::is_busy)
     }
 
-    /// An accepted change is not written yet, or a key still waits for the photo it changes.
+    /// An accepted change is not written yet (the rating switch included), or a key still waits for the photo it changes.
     pub(super) fn metadata_outstanding(&self) -> bool {
         self.metadata_busy()
+            || self.rating_switch.saves > 0
             || self
                 .deferred
                 .iter()
@@ -125,11 +288,17 @@ impl MainViewModel {
 
     /// A worker report: tell the user about a failure, start what waited, and let a deferred close go on.
     pub(super) fn handle_metadata_event(&mut self, event: MetadataEvent) -> ChangeSet {
+        let shown = self.action_source();
+        let before = shown.as_deref().map(|photo| self.metadata_value(photo));
         let Some(metadata) = self.metadata.as_mut() else {
             return ChangeSet::default();
         };
-        let mut result = ChangeSet::default();
-        if let Some(not_saved) = metadata.complete(event) {
+        let not_saved = metadata.complete(event);
+        let mut result = ChangeSet {
+            metadata: before != shown.as_deref().map(|photo| self.metadata_value(photo)),
+            ..ChangeSet::default()
+        };
+        if let Some(not_saved) = not_saved {
             let text = self.with_ctx(|ctx| not_saved.message(ctx.texts.code()));
             self.log.error(&text, None);
             result.merge(self.set_failure_status(&text));

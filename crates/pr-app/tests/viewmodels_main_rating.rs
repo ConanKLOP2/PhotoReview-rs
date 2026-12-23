@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use pr_app::coordinators::metadata::{MetadataCoordinator, MetadataFailure, MetadataWriter, SidecarMetadataWriter};
+use pr_app::coordinators::metadata::{
+    MetadataCoordinator, MetadataFailure, MetadataWriter, RatingStore, SettingsMetadataWriter, SidecarMetadataWriter,
+};
 use pr_app::coordinators::zoom_detail::{BackgroundJob, BackgroundRunner};
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::localization::feature_texts::{self, FeatureText};
@@ -1119,4 +1121,148 @@ fn a_delete_left_behind_by_a_folder_change_drops_the_keys_behind_it() {
     assert_eq!(rig.current(), "x.jpg");
     assert!(rig.exists("2.jpg"));
     assert!(rig.writer.calls().is_empty());
+}
+
+// ---- R5b: the sidecar of the photo on screen, the badge and the switch ----------------------------------------------------
+
+/// A minimal XMP sidecar as Lightroom would leave it.
+fn write_sidecar(rig: &Rig, name: &str, stars: u8) {
+    let text = format!(
+        "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+         <rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmp:Rating=\"{stars}\"/>\
+         </rdf:RDF></x:xmpmeta>"
+    );
+    std::fs::write(rig.path(name), text).unwrap();
+}
+
+/// A writer that also reads (the production reader), over the recording writer.
+struct Reading(Arc<Recorder>);
+
+impl MetadataWriter for Reading {
+    fn write(&self, photo: &str, change: &XmpChange) -> Result<(), MetadataFailure> {
+        self.0.write(photo, change)
+    }
+
+    fn read(&self, photo: &str) -> Option<XmpMetadata> {
+        self.0.real.read(photo)
+    }
+}
+
+/// `Rig::new` with sidecars on disk before the folder is opened.
+fn reading_rig(sidecars: &[(&str, u8)], enabled: bool) -> Rig {
+    let mut env = MainEnv::with_options(no_raw());
+    let writer = Recorder::new(env.root.join("xmp-backup"));
+    env.vm.set_metadata_writer(Arc::new(Reading(writer.clone())), enabled);
+    let (folder, _) = env.images("album", &["1.jpg", "1.cr3", "2.jpg", "2.cr3"]);
+    let mut rig = Rig { env, writer, folder };
+    for (name, stars) in sidecars {
+        write_sidecar(&rig, name, *stars);
+    }
+    let folder = rig.folder.clone();
+    rig.env.open(&folder);
+    rig
+}
+
+#[test]
+fn the_badge_shows_the_rating_the_sidecar_of_the_photo_on_screen_already_has() {
+    let mut rig = reading_rig(&[("1.xmp", 4), ("2.xmp", 2)], true);
+    assert_eq!(rig.shown_stars("1.jpg"), Some(4));
+    assert_eq!(rig.env.vm.overlay_model().metadata_badge_text, "★★★★");
+    assert_eq!(rig.shown_stars("2.jpg"), None, "only the photo on screen is read");
+
+    let changes = rig.env.vm.next();
+    assert!(!changes.is_empty());
+    rig.env.settle();
+
+    assert_eq!(rig.env.vm.overlay_model().metadata_badge_text, "★★");
+    assert!(rig.writer.calls().is_empty(), "reading writes nothing");
+}
+
+#[test]
+fn a_read_never_replaces_a_value_that_still_waits_to_be_written() {
+    let mut rig = reading_rig(&[("1.xmp", 4)], false);
+    // Switched on and rated before the read has run.
+    rig.env.vm.set_rating_enabled(true);
+    rig.rate(1);
+    assert_eq!(rig.shown_stars("1.jpg"), Some(1));
+
+    rig.env.settle();
+
+    assert_eq!(rig.shown_stars("1.jpg"), Some(1));
+    assert_eq!(rig.stars("1.xmp"), Some(1));
+}
+
+#[test]
+fn a_reopened_folder_reads_the_sidecar_again() {
+    let mut rig = reading_rig(&[("1.xmp", 4)], true);
+    write_sidecar(&rig, "1.xmp", 5);
+    let folder = rig.folder.clone();
+    rig.env.open(&folder);
+    assert_eq!(rig.shown_stars("1.jpg"), Some(5));
+}
+
+#[test]
+fn with_rating_off_there_is_no_badge_and_no_sidecar_is_read() {
+    let mut rig = reading_rig(&[("1.xmp", 4)], false);
+    assert_eq!(rig.shown_stars("1.jpg"), None);
+    assert_eq!(rig.env.vm.overlay_model().metadata_badge_text, "");
+    assert!(rig.env.vm.rating_menu_state().is_none());
+
+    let on = rig.env.vm.set_rating_enabled(true);
+    assert!(on.metadata);
+    rig.env.settle();
+    assert_eq!(rig.env.vm.overlay_model().metadata_badge_text, "★★★★");
+
+    rig.env.vm.set_rating_enabled(false);
+    assert_eq!(rig.env.vm.overlay_model().metadata_badge_text, "");
+}
+
+/// The production switch and writer over files of the test root.
+fn settings_writer(rig: &MainEnv) -> Arc<SettingsMetadataWriter> {
+    Arc::new(SettingsMetadataWriter::new(
+        Arc::new(PhysicalFileSystem),
+        Arc::new(RenameReplacer),
+        Arc::new(SystemClock),
+        rig.root.join("data").join("metadata-settings.json"),
+        rig.root.join("data").join("xmp-backup"),
+    ))
+}
+
+#[test]
+fn the_switch_is_loaded_and_saved_by_worker_jobs() {
+    let mut env = MainEnv::with_options(no_raw());
+    let store = settings_writer(&env);
+    store.save_enabled(true).unwrap();
+    env.vm.set_metadata_writer(store.clone(), false);
+
+    env.vm.set_rating_store(store.clone());
+    assert!(!env.vm.rating_enabled(), "not read on the UI thread");
+    env.settle();
+    assert!(env.vm.rating_enabled());
+
+    let changes = env.vm.toggle_rating();
+    assert!(changes.metadata && !env.vm.rating_enabled(), "shows at once");
+    assert!(store.load_enabled(), "not written on the UI thread");
+    assert!(env.vm.defer_close_for_file_action(), "a close waits for the save");
+    env.settle();
+    assert!(!store.load_enabled());
+    assert_eq!(env.vm.rating_switch_state(), Some((false, "en".to_owned())));
+}
+
+#[test]
+fn a_switch_made_before_the_load_is_back_wins_and_a_file_left_alone_is_reported() {
+    let mut env = MainEnv::with_options(no_raw());
+    let file = env.root.join("data").join("metadata-settings.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, r#"{"version":99,"ratingEnabled":false}"#).unwrap();
+    let store = settings_writer(&env);
+    env.vm.set_metadata_writer(store.clone(), false);
+    env.vm.set_rating_store(store);
+
+    env.vm.toggle_rating();
+    env.settle();
+
+    assert!(env.vm.rating_enabled(), "the loaded value no longer counts");
+    assert!(env.vm.status_text().starts_with("The rating switch was not saved ("));
+    assert!(std::fs::read_to_string(&file).unwrap().contains("99"));
 }

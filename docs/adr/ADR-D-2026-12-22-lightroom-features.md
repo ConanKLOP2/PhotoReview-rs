@@ -114,7 +114,7 @@ The switch is read from the settings file at every use (no restart needed). Turn
 
 ### Rating commands and the write queue (plan PR R5a)
 
-The keys and the queue are in `pr-app`; the writer is not connected to the window yet (plan PR R5b), so no key rates anything.
+The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the window.
 
 - A rating key assigns, it does not toggle: pressing `6` on a red photo keeps it red. No key removes a colour label.
 - A key that any command or action of the user is bound to is never a rating key, with or without Shift, also when that command cannot run right now.
@@ -126,6 +126,12 @@ The keys and the queue are in `pr-app`; the writer is not connected to the windo
 - A write that waits follows the files an Undo puts back. A write that fails while the window waits to close is also shown in a dialog, then the window closes.
 - If another photo is on screen when the wait ends, the file action is not run and the status line says so. Alternative rejected: acting on the photo then shown, which could delete or move a photo the key was not pressed on.
 - Undo: revert plan PR R5a; with rating off (the default) nothing is queued and file actions never wait.
+
+### Badge, menus and the on/off switch (plan PR R5b)
+
+- The switch is the entry "Rating, flags and labels" of the Tools menu, after the C# items. It is the one thing visible with rating off; keys, the right-click menu, the badge and every file stay as they were. It is saved as `ratingEnabled`; a settings file that is damaged or newer is left alone and the status line says so. The file is read and written on a worker only.
+- With rating on, the right-click menu gets a "Rating" submenu after the C# items (stars, flag, colour label, and their removal), and a badge at the top right shows the stars, flag and label of the photo on screen (the selected cell in Compare). It fades with the other overlay panels.
+- The badge shows what the sidecar already says (for example from Lightroom): the sidecar of the photo on screen only is read by the write worker, once per photo and folder load. A value still waiting to be written stays on top of what was read. A photo without a sidecar, a lone JPEG, a read-only format and a sidecar the parser refuses show no badge; XMP inside JPEG or DNG files is not read.
 
 ### Rust-only JSON stores
 

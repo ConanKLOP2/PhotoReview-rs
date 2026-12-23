@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use pr_app::coordinators::metadata::SettingsMetadataWriter;
 use pr_app::coordinators::sink_callbacks::PresentationSinkFactory;
 use pr_app::coordinators::traits::{IFolderPicker, IPreloadController};
 use pr_app::coordinators::zoom_detail::{BackgroundRunner, WakeFn};
@@ -380,4 +381,18 @@ pub fn create_main_view_model(
         runner: host.runner,
         log,
     }))
+}
+
+/// Rust-only (R5b): connects rating, flag and label to `view_model`. The switch is off until `metadata-settings.json` has
+/// been read on a worker; the writer reads the same file at every use.
+pub fn connect_rating(view_model: &mut MainViewModel, services: &SharedServices) {
+    let metadata = Arc::new(SettingsMetadataWriter::new(
+        services.file_system(),
+        Arc::new(pr_platform_win::file_replacer::WindowsFileReplacer),
+        services.clock(),
+        services.paths().metadata_settings_file(),
+        services.paths().xmp_backup_dir(),
+    ));
+    view_model.set_metadata_writer(metadata.clone(), false);
+    view_model.set_rating_store(metadata);
 }

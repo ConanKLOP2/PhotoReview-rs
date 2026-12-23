@@ -12,8 +12,9 @@ use pr_app::input::primitives::PointD;
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::menus::builder::{self, MenuBuildError};
 use pr_app::menus::model::{ContextMenuBuildContext, MenuItemModel};
-use pr_app::menus::zoom_rules;
+use pr_app::menus::{rating, zoom_rules};
 use pr_core::abstractions::Log;
+use pr_core::metadata::{XmpChange, XmpMetadata};
 use pr_core::settings::app_settings::AppSettings;
 
 /// C# `ZoomPresetPrefix`: ids `Zoom.Preset.<percent>` (digits only, invariant culture).
@@ -79,6 +80,14 @@ pub trait ContextMenuActions {
     fn copy_full_pathname(&self) -> ActionResult;
     /// C# `ShowSettings()`.
     fn show_settings(&self) -> ActionResult;
+    /// Rust-only (R5b): `MainViewModel::rating_menu_state`; `None` (rating off) adds nothing to the menu.
+    fn rating_menu(&self) -> Option<(XmpMetadata, String)> {
+        None
+    }
+    /// Rust-only (R5b): `MainViewModel::apply_metadata` on the photo on screen.
+    fn apply_metadata(&self, _change: XmpChange) -> ActionResult {
+        Ok(())
+    }
     /// C# `ReportActionFailed(actionName, exception)`.
     fn report_action_failed(&self, action_name: &str, error: &dyn Error);
     /// C# `ReportMenuFailed(exception)`: `shell-errors.log` + the "Menu error" status line. C# default: `ReportActionFailed("Menu", exception)`.
@@ -150,7 +159,11 @@ impl ContextMenuController {
             can_copy_path: self.actions.can_copy_path(),
             is_compare_visible: self.actions.is_compare_visible(),
         };
-        builder::build(&context)
+        let mut items = builder::build(&context)?;
+        if let Some((values, language)) = self.actions.rating_menu() {
+            items.extend(rating::entries(&values, &language, &settings));
+        }
+        Ok(items)
     }
 
     /// C# `ShowAsync(screenPointDip)`: already open: nothing. Else `is_open = true`; build and (when not empty) show; a build or host error clears the
@@ -225,9 +238,10 @@ impl ContextMenuController {
                 }
                 Ok(())
             }
-            _ => match try_parse_preset(id) {
-                Some(percent) => self.guard_zoom(|| actions.apply_zoom_preset(percent)),
-                None => Ok(()),
+            _ => match (try_parse_preset(id), rating::change_of(id)) {
+                (Some(percent), _) => self.guard_zoom(|| actions.apply_zoom_preset(percent)),
+                (None, Some(change)) => self.run(|| actions.apply_metadata(change)),
+                (None, None) => Ok(()),
             },
         }
     }

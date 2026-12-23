@@ -35,17 +35,48 @@ pub enum FeatureText<'a> {
     /// Reason: another program kept changing the sidecar.
     SidecarBusy,
     /// Reason: the sidecar is refused by the parser and left as it is.
-    BadSidecar { detail: &'a str },
+    BadSidecar {
+        detail: &'a str,
+    },
     /// Reason: no backup, so nothing was changed.
-    NoBackup { detail: &'a str },
+    NoBackup {
+        detail: &'a str,
+    },
     /// Reason: any other failure.
-    Failed { detail: &'a str },
+    Failed {
+        detail: &'a str,
+    },
     /// Reason: a failed swap left the content in another file, named by `kept`.
-    Stranded { kept: &'a str, detail: &'a str },
+    Stranded {
+        kept: &'a str,
+        detail: &'a str,
+    },
     /// A file action or held keys were dropped, because the photo they were meant for is no longer certain.
     ActionNotRun,
     /// Title of the dialog that names the changes that failed while the window was closing.
     NotSavedTitle,
+    /// The on/off entry of the menu.
+    RatingSwitch,
+    /// The on/off switch could not be kept.
+    SwitchNotSaved {
+        detail: &'a str,
+    },
+    /// The submenu of the rating commands.
+    RatingMenu,
+    /// Menu entry for a rating of no stars.
+    NoRating,
+    /// Menu entry for `1..=5` stars.
+    Stars(u8),
+    Picked,
+    Rejected,
+    /// Menu entry that clears the flag.
+    Unflagged,
+    Red,
+    Yellow,
+    Green,
+    Blue,
+    /// Menu entry that clears the colour label.
+    NoLabel,
 }
 
 /// The English sentence.
@@ -78,6 +109,20 @@ pub fn english(text: FeatureText<'_>) -> String {
             "Not done: the photo these keys were meant for could not be told for sure, so they were skipped.".to_owned()
         }
         FeatureText::NotSavedTitle => "Not saved".to_owned(),
+        FeatureText::RatingSwitch => "Rating, flags and labels".to_owned(),
+        FeatureText::SwitchNotSaved { detail } => format!("The rating switch was not saved ({detail})."),
+        FeatureText::RatingMenu => "Rating".to_owned(),
+        FeatureText::NoRating => "No rating".to_owned(),
+        FeatureText::Stars(1) => "1 star".to_owned(),
+        FeatureText::Stars(stars) => format!("{stars} stars"),
+        FeatureText::Picked => "Pick".to_owned(),
+        FeatureText::Rejected => "Reject".to_owned(),
+        FeatureText::Unflagged => "No flag".to_owned(),
+        FeatureText::Red => "Red".to_owned(),
+        FeatureText::Yellow => "Yellow".to_owned(),
+        FeatureText::Green => "Green".to_owned(),
+        FeatureText::Blue => "Blue".to_owned(),
+        FeatureText::NoLabel => "No colour label".to_owned(),
     }
 }
 
@@ -111,6 +156,19 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
             "Chưa thực hiện: không chắc các phím này dành cho ảnh nào nên đã bỏ qua.".to_owned()
         }
         FeatureText::NotSavedTitle => "Chưa lưu được".to_owned(),
+        FeatureText::RatingSwitch => "Xếp hạng, cờ và nhãn màu".to_owned(),
+        FeatureText::SwitchNotSaved { detail } => format!("Chưa lưu được công tắc xếp hạng ({detail})."),
+        FeatureText::RatingMenu => "Xếp hạng".to_owned(),
+        FeatureText::NoRating => "Bỏ số sao".to_owned(),
+        FeatureText::Stars(stars) => format!("{stars} sao"),
+        FeatureText::Picked => "Chọn".to_owned(),
+        FeatureText::Rejected => "Loại".to_owned(),
+        FeatureText::Unflagged => "Bỏ cờ".to_owned(),
+        FeatureText::Red => "Đỏ".to_owned(),
+        FeatureText::Yellow => "Vàng".to_owned(),
+        FeatureText::Green => "Xanh lá".to_owned(),
+        FeatureText::Blue => "Xanh dương".to_owned(),
+        FeatureText::NoLabel => "Bỏ nhãn màu".to_owned(),
     }
 }
 
@@ -152,6 +210,20 @@ mod tests {
             FeatureText::Stranded { kept: "K", detail: "D" },
             FeatureText::ActionNotRun,
             FeatureText::NotSavedTitle,
+            FeatureText::RatingSwitch,
+            FeatureText::SwitchNotSaved { detail: "D" },
+            FeatureText::RatingMenu,
+            FeatureText::NoRating,
+            FeatureText::Stars(1),
+            FeatureText::Stars(5),
+            FeatureText::Picked,
+            FeatureText::Rejected,
+            FeatureText::Unflagged,
+            FeatureText::Red,
+            FeatureText::Yellow,
+            FeatureText::Green,
+            FeatureText::Blue,
+            FeatureText::NoLabel,
         ]
     }
 
@@ -171,6 +243,7 @@ mod tests {
                         assert!(sentence.contains(file) && sentence.ends_with(reason), "{sentence}");
                     }
                     FeatureText::BadSidecar { detail }
+                    | FeatureText::SwitchNotSaved { detail }
                     | FeatureText::NoBackup { detail }
                     | FeatureText::Failed { detail } => assert!(sentence.contains(detail), "{sentence}"),
                     FeatureText::Stranded { kept, detail } => {

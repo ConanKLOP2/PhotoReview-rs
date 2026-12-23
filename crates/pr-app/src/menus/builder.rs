@@ -327,7 +327,7 @@ pub(super) fn command(
 }
 
 /// `Separator(id)`: kind Separator, empty text, disabled, no shortcut, no automation name, no children.
-pub(super) fn separator(id: String) -> MenuItemModel {
+pub(crate) fn separator(id: String) -> MenuItemModel {
     MenuItemModel {
         id,
         kind: MenuItemKind::Separator,
