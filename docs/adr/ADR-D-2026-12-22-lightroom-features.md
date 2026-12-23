@@ -140,7 +140,8 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - One level, in memory only, never in the journal. It holds the newest write that changed a file; a key that changed nothing leaves it.
 - Ctrl+Z, the undo key and the menu entry take the newer of this change and the undoable file action, by key press order. The other one stays for the next Undo.
 - Undo waits for accepted writes. If one of them fails, the Undo is dropped, so it never reverts something older than what was asked for. While a rating key still waits for the Explorer order, Undo says another operation is running.
-- The undo is an ordinary queued write that is made only if the property still holds the text the app wrote, checked against the bytes that are patched; else the file is left as it is and read again.
+- The undo is an ordinary queued write that is made only if the property still holds the text the app wrote, checked against the bytes that are patched; else the file is left as it is and read again. A label is compared and restored by its exact text, so renaming the labels in the settings does not stop the Undo.
+- A failed Undo is always told in the status line. It is over when a retry cannot cure it: the value was changed since, the photo is gone or gets no sidecar, the parser refuses the sidecar (also as too large), or the settings file is not understood. Any other failure (read-only, being written, I/O, backup) keeps the change for one more Undo; when that one fails too, the next Undo takes the older file action. Alternative rejected: keeping it until it succeeds, which blocks the older file Undo for good.
 - An absent rating or flag comes back as `0`; a sidecar the app created stays. An old value the app never writes (such as rating -1) is not replaced by another one: Undo says so.
 
 ### Applying and clearing a view (plan PR L5)

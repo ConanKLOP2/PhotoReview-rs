@@ -408,7 +408,14 @@ impl MainViewModel {
             if matches!(not_saved.failure, MetadataFailure::SwitchedOff) && self.rating_switch.saves == 0 {
                 result.merge(self.set_rating_enabled(false));
             }
-            self.forget_noted_change(&not_saved.photo, &not_saved.change);
+            // A newer key of this value may wait behind a failed undo: what it noted stays.
+            if !self
+                .metadata
+                .as_ref()
+                .is_some_and(|metadata| metadata.has_newer_write(&not_saved.photo, &not_saved.change))
+            {
+                self.forget_noted_change(&not_saved.photo, &not_saved.change);
+            }
             let text = self.with_ctx(|ctx| not_saved.message(ctx.texts.code()));
             self.log.error(&text, None);
             result.merge(self.set_failure_status(&text));

@@ -13,7 +13,8 @@
 //! - the sidecar of the photo on screen is read by the same worker (R5b, [`MetadataCoordinator::request_read`]): only the
 //!   newest request waits, writes go first, and a hold stops it like a write, so an answer never replaces a newer value;
 //! - the newest write that changed a file can be undone once ([`MetadataCoordinator::take_undo`], R6): an ordinary
-//!   queued write that is made only while the file still holds what that write left there. Memory only, no journal.
+//!   queued write that is made only while the file still holds what that write left there; one that fails and may
+//!   succeed later is offered once more. Memory only, no journal.
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -52,8 +53,8 @@ pub enum MetadataFailure {
 
 /// Saves one change of one photo. Called on the worker thread only.
 pub trait MetadataWriter: Send + Sync {
-    /// Returns what was replaced. With `expected` (an undo), nothing is changed unless the field still holds what
-    /// writing `expected` left there ([`SidecarError::NotExpected`]).
+    /// Returns what was replaced. With `expected` (an undo: the `written` of [`Replaced::Value`]), nothing is changed
+    /// unless the field still holds what writing `expected` left there ([`SidecarError::NotExpected`]).
     fn write(&self, photo: &str, change: &XmpChange, expected: Option<&XmpChange>)
     -> Result<Replaced, MetadataFailure>;
 
@@ -327,13 +328,15 @@ pub struct UndoRecord {
     /// The `stamp` the change was submitted with.
     pub stamp: u64,
     pub photo: String,
-    /// What this window wrote.
+    /// What this window wrote, a label by its exact text.
     pub written: XmpChange,
     /// What puts the file back; `None` when the old value cannot be written.
     pub previous: Option<XmpChange>,
+    /// An Undo of this change has failed once: it is not offered again when it fails again.
+    retry: bool,
 }
 
-/// A change that was not saved and that nothing newer replaces: what to tell the user.
+/// A change that was not saved and that nothing newer replaces, or an undo that failed: what to tell the user.
 #[derive(Debug)]
 pub struct NotSaved {
     pub photo: String,
@@ -415,11 +418,14 @@ fn apply(values: &mut XmpMetadata, change: &XmpChange) {
     }
 }
 
-/// An undo that failed this way can never succeed: the field was changed since, or no sidecar is written for the photo.
+/// A retry cannot cure an undo that failed this way: the field was changed since, no sidecar is written for the photo,
+/// the parser refuses the sidecar (also as too large) or the settings file is not understood.
 fn is_final(failure: &MetadataFailure) -> bool {
     matches!(
         failure,
-        MetadataFailure::Refused(_) | MetadataFailure::Sidecar(SidecarError::NotExpected | SidecarError::ImageMissing)
+        MetadataFailure::Refused(_)
+            | MetadataFailure::SettingsNotUnderstood
+            | MetadataFailure::Sidecar(SidecarError::NotExpected | SidecarError::ImageMissing | SidecarError::Xmp(_))
     )
 }
 
@@ -511,6 +517,8 @@ pub struct MetadataCoordinator {
     queue: Arc<Mutex<Queue>>,
     next_seq: u64,
     undo: Option<UndoRecord>,
+    /// The sequence number of the newest undo that was a second attempt.
+    retrying: Option<u64>,
     /// Accepted, not reported back and not replaced by a newer key, in key order.
     unsaved: Vec<Change>,
     /// What the sidecars held at the last read, plus what this window saved since, by `metadata_key`.
@@ -543,6 +551,7 @@ impl MetadataCoordinator {
             queue: Arc::new(Mutex::new(Queue::default())),
             next_seq: 0,
             undo: None,
+            retrying: None,
             unsaved: Vec::new(),
             saved: HashMap::new(),
             reading: None,
@@ -570,10 +579,13 @@ impl MetadataCoordinator {
         self.undo.take()
     }
 
-    /// Write `previous` for the photo of `record`, but only while the file still holds what `record` wrote. A write
-    /// that fails and may succeed later gives the record back ([`complete`](Self::complete)).
+    /// Write `previous` for the photo of `record`, but only while the file still holds what `record` wrote. The first
+    /// attempt that fails and may succeed later gives the record back ([`complete`](Self::complete)).
     pub fn submit_undo(&mut self, record: &UndoRecord, previous: XmpChange) {
         self.enqueue(&record.photo, previous, record.stamp, Some(record.written.clone()));
+        if record.retry {
+            self.retrying = Some(self.next_seq);
+        }
     }
 
     fn enqueue(&mut self, photo: &str, change: XmpChange, stamp: u64, expected: Option<XmpChange>) {
@@ -637,18 +649,19 @@ impl MetadataCoordinator {
         match result {
             Ok(replaced) => {
                 apply(self.saved.entry(metadata_key(&photo)).or_default(), &change);
-                let previous = match replaced {
+                let (previous, written) = match replaced {
                     Replaced::Nothing => return None,
-                    Replaced::Value(previous) => Some(previous),
-                    Replaced::Unknown => None,
+                    Replaced::Value { previous, written } => (Some(previous), written),
+                    Replaced::Unknown => (None, change),
                 };
                 if expected.is_none() && self.undo.as_ref().is_none_or(|record| record.seq < seq) {
                     self.undo = Some(UndoRecord {
                         seq,
                         stamp,
                         photo,
-                        written: change,
+                        written,
                         previous,
+                        retry: false,
                     });
                 }
                 None
@@ -659,10 +672,11 @@ impl MetadataCoordinator {
                     self.saved.remove(&metadata_key(&photo));
                 }
                 let undo = expected.is_some();
-                // Rust-only (R6): an undo that may succeed later stays on offer, so the next Undo does not revert
-                // something older instead.
+                // Rust-only (R6): an undo that may succeed later stays on offer for one more attempt, so the next Undo
+                // does not revert something older instead; after that it must not block the older one.
                 if let Some(written) = expected
                     && !is_final(&failure)
+                    && self.retrying != Some(seq)
                     && self.undo.as_ref().is_none_or(|record| record.seq < seq)
                 {
                     self.undo = Some(UndoRecord {
@@ -671,9 +685,11 @@ impl MetadataCoordinator {
                         photo: photo.clone(),
                         written,
                         previous: Some(change.clone()),
+                        retry: true,
                     });
                 }
-                (!self.unsaved.iter().any(|other| other.same_slot(&photo, &change))).then_some(NotSaved {
+                // A failed undo is always told: the next Undo may revert a file action.
+                (undo || !self.unsaved.iter().any(|other| other.same_slot(&photo, &change))).then_some(NotSaved {
                     photo,
                     change,
                     failure,

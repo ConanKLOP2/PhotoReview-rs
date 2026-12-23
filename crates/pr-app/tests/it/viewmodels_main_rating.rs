@@ -95,7 +95,10 @@ impl MetadataWriter for Recorder {
     }
 
     fn read(&self, photo: &str) -> Option<XmpMetadata> {
-        self.reads.load(Ordering::SeqCst).then(|| self.real.read(photo)).flatten()
+        self.reads
+            .load(Ordering::SeqCst)
+            .then(|| self.real.read(photo))
+            .flatten()
     }
 }
 
@@ -1627,4 +1630,134 @@ fn an_undo_that_fails_for_now_can_be_tried_again() {
 
     assert_eq!(rig.stars("2.xmp"), Some(0));
     assert!(!rig.exists("1.jpg"), "the older move stays");
+}
+
+#[test]
+fn a_label_is_undone_after_the_label_names_change() {
+    let (mut rig, file, _) = settings_rig(ON);
+    rig.change(XmpChange::Label(Some(Label::Blue)));
+    rig.change(XmpChange::Label(Some(Label::Red)));
+    let renamed = r#"{"version":1,"ratingEnabled":true,"labelNames":{"red":"Rouge","blue":"Bleu"}}"#;
+    std::fs::write(file, renamed).unwrap();
+
+    rig.undo();
+
+    assert_eq!(rig.sidecar("1.xmp").unwrap().label, Some(Label::Blue));
+    let undone = feature_texts::english(FeatureText::Undone {
+        value: ValueText::Label,
+        file: "1.jpg",
+    });
+    assert_eq!(rig.status(), undone);
+}
+
+/// The status line of a rating of 2.jpg that could not be undone.
+fn rating_not_undone(reason: &str) -> String {
+    feature_texts::english(FeatureText::NotUndone {
+        value: ValueText::Rating,
+        file: "2.jpg",
+        reason,
+    })
+}
+
+/// 1.jpg moved away, then 2.jpg rated five stars.
+fn move_then_rate(rig: &mut Rig) {
+    rig.env.vm.run_action(0);
+    rig.env.settle();
+    rig.change(rating(5));
+    assert!(!rig.exists("1.jpg"));
+    assert_eq!(rig.stars("2.xmp"), Some(5));
+}
+
+#[test]
+fn an_undo_that_keeps_failing_is_tried_twice_and_then_the_older_move_is_undone() {
+    let mut rig = Rig::new();
+    move_then_rate(&mut rig);
+    rig.writer.fail.store(true, Ordering::SeqCst);
+    let failed = rating_not_undone(&feature_texts::english(FeatureText::Failed {
+        detail: "scripted failure",
+    }));
+
+    for attempt in 1..=2 {
+        rig.undo();
+        assert_eq!(rig.status(), failed, "attempt {attempt}");
+        assert!(!rig.exists("1.jpg"), "the older move stays, attempt {attempt}");
+    }
+    let writes = rig.writer.calls().len();
+
+    rig.undo();
+
+    assert!(rig.exists("1.jpg"));
+    assert_eq!(rig.writer.calls().len(), writes, "no third attempt");
+}
+
+#[test]
+fn an_undo_refused_by_the_parser_does_not_block_the_older_move() {
+    let mut rig = Rig::new();
+    move_then_rate(&mut rig);
+    std::fs::write(rig.path("2.xmp"), "<not xmp").unwrap();
+
+    rig.undo();
+    assert!(rig.status().starts_with("Rating of 2.jpg was not undone: "));
+    assert!(!rig.exists("1.jpg"));
+
+    rig.undo();
+    assert!(rig.exists("1.jpg"));
+}
+
+#[test]
+fn an_undo_under_settings_that_are_not_understood_does_not_block_the_older_move() {
+    let (mut rig, file, _) = settings_rig(ON);
+    move_then_rate(&mut rig);
+    std::fs::write(file, "{ damaged").unwrap();
+
+    rig.undo();
+    let reason = feature_texts::english(FeatureText::SettingsNotUnderstood);
+    assert_eq!(rig.status(), rating_not_undone(&reason));
+    assert!(!rig.exists("1.jpg"));
+
+    rig.undo();
+    assert!(rig.exists("1.jpg"));
+}
+
+#[test]
+fn a_failed_undo_is_told_even_with_a_newer_key_on_its_way() {
+    struct WritesButNeverUndoes;
+    impl MetadataWriter for WritesButNeverUndoes {
+        fn write(
+            &self,
+            _photo: &str,
+            change: &XmpChange,
+            expected: Option<&XmpChange>,
+        ) -> Result<Replaced, MetadataFailure> {
+            if expected.is_some() {
+                return Err(MetadataFailure::Folder(io::Error::other("scripted failure")));
+            }
+            Ok(Replaced::Value {
+                previous: rating(0),
+                written: change.clone(),
+            })
+        }
+    }
+    let jobs = Arc::new(Jobs::default());
+    let reports = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&reports);
+    let mut coordinator = MetadataCoordinator::new(Arc::new(WritesButNeverUndoes), jobs.clone(), move |event| {
+        lock(&sink).push(event);
+    });
+    let run = || {
+        let job = lock(&jobs.0).pop().expect("a drain job");
+        job();
+    };
+    coordinator.submit(r"C:\p\a.cr3", rating(1));
+    run();
+    let written = lock(&reports).remove(0);
+    assert!(coordinator.complete(written).is_none());
+    let record = coordinator.take_undo().expect("the write can be undone");
+    coordinator.submit_undo(&record, rating(0));
+    run();
+    coordinator.submit(r"C:\p\a.cr3", rating(2));
+    let failed = lock(&reports).remove(0);
+
+    let not_saved = coordinator.complete(failed).expect("the failed undo is told");
+    assert!(not_saved.undo);
 }

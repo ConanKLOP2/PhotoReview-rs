@@ -40,8 +40,9 @@ pub enum WriteOutcome {
 pub enum Replaced {
     /// Nothing was written.
     Nothing,
-    /// Writing this puts the field back. An absent rating or flag comes back as "0".
-    Value(XmpChange),
+    /// Writing `previous` puts the field back; an absent rating or flag comes back as "0". `written` is the change as
+    /// it was made, a label by its exact text: the `expected` of that undo.
+    Value { previous: XmpChange, written: XmpChange },
     /// The old text is one this app never writes (such as a rating of -1), so it cannot be put back.
     Unknown,
 }
@@ -65,8 +66,16 @@ fn current_text(bytes: &[u8], change: &XmpChange) -> Result<Option<String>, XmpE
     Ok(text_value(bytes, property)?.filter(|text| !text.is_empty()))
 }
 
-/// The change that puts back `text`, the old text of the field of `change`.
-fn restoring(change: &XmpChange, text: Option<&str>) -> Replaced {
+/// `change` with the label text it writes under `names`, so that it says the same after the names change.
+fn as_written(change: &XmpChange, names: &LabelNames) -> XmpChange {
+    match change {
+        XmpChange::Label(Some(label)) => XmpChange::Label(Some(Label::Custom(names.text_of(label).to_owned()))),
+        other => other.clone(),
+    }
+}
+
+/// What writing `change` over `text`, the old text of its field, replaced.
+fn restoring(change: &XmpChange, text: Option<&str>, names: &LabelNames) -> Replaced {
     let previous = match change {
         XmpChange::Rating(_) => match text {
             None => Some(Rating::UNRATED),
@@ -85,7 +94,10 @@ fn restoring(change: &XmpChange, text: Option<&str>) -> Replaced {
         // The text itself, not the colour it names now: the names may change before the undo.
         XmpChange::Label(_) => Some(XmpChange::Label(text.map(|text| Label::Custom(text.to_owned())))),
     };
-    previous.map_or(Replaced::Unknown, Replaced::Value)
+    previous.map_or(Replaced::Unknown, |previous| Replaced::Value {
+        previous,
+        written: as_written(change, names),
+    })
 }
 
 #[derive(Debug)]
@@ -224,7 +236,7 @@ impl SidecarWriter {
             if let Some(outcome) = done {
                 let replaced = match outcome {
                     WriteOutcome::Unchanged => Replaced::Nothing,
-                    WriteOutcome::Created | WriteOutcome::Updated => restoring(change, old_text.as_deref()),
+                    WriteOutcome::Created | WriteOutcome::Updated => restoring(change, old_text.as_deref(), names),
                 };
                 return Ok((outcome, replaced));
             }
