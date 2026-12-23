@@ -137,7 +137,7 @@ pub fn is_swallowed_as_destination_exists(err: &io::Error) -> bool {
 pub fn matches_win32_expression(expression: &str, name: &str) -> bool {
     let expression: Vec<u16> = expression.encode_utf16().collect();
     let name: Vec<u16> = name.encode_utf16().collect();
-    matches_win32_expression_units(&expression, &name)
+    match_pattern(&translate_search_expression(&expression), &name)
 }
 
 // .NET strings are UTF-16: `FileSystemName` walks UTF-16 code units, so `?` (DOS_QM) consumes ONE surrogate of an astral
@@ -150,17 +150,16 @@ const U_DOS_QM: u16 = b'>' as u16;
 const U_DOS_DOT: u16 = b'"' as u16;
 const U_ESCAPE: u16 = b'\\' as u16;
 
-/// [`matches_win32_expression`] over UTF-16 code units (a listed name may hold a lone surrogate).
-fn matches_win32_expression_units(expression: &[u16], name: &[u16]) -> bool {
+/// `NormalizeInputs` + `TranslateWin32Expression`: the pattern [`match_pattern`] takes, built once per listing and not
+/// once per name.
+fn translate_search_expression(expression: &[u16]) -> Vec<u16> {
     // `FileSystemEnumerableFactory.NormalizeInputs`: "", "." and "*.*" historically mean "*".
     let is_star_star = expression == [U_STAR, U_DOT, U_STAR];
-    let translated: Vec<u16> =
-        if expression.is_empty() || expression == [U_DOT] || expression == [U_STAR] || is_star_star {
-            vec![U_STAR]
-        } else {
-            translate_win32_expression(expression)
-        };
-    match_pattern(&translated, name)
+    if expression.is_empty() || expression == [U_DOT] || expression == [U_STAR] || is_star_star {
+        vec![U_STAR]
+    } else {
+        translate_win32_expression(expression)
+    }
 }
 
 /// `char.ToUpperInvariant` of one UTF-16 unit: a surrogate is returned unchanged.
@@ -528,29 +527,34 @@ fn is_sep(c: char) -> bool {
     c == '\\' || c == '/'
 }
 
-/// The UTF-16 units of a listed name (a Windows name may hold a lone surrogate, which `to_string_lossy` would lose).
+/// Replaces `units` with the UTF-16 units of a listed name (a Windows name may hold a lone surrogate, which
+/// `to_string_lossy` would lose). The caller reuses one buffer for a whole listing.
 #[cfg(windows)]
-fn os_units(name: &std::ffi::OsStr) -> Vec<u16> {
+fn read_os_units(name: &std::ffi::OsStr, units: &mut Vec<u16>) {
     use std::os::windows::ffi::OsStrExt;
-    name.encode_wide().collect()
+    units.clear();
+    units.extend(name.encode_wide());
 }
 
 #[cfg(not(windows))]
-fn os_units(name: &std::ffi::OsStr) -> Vec<u16> {
-    name.to_string_lossy().encode_utf16().collect()
+fn read_os_units(name: &std::ffi::OsStr, units: &mut Vec<u16>) {
+    units.clear();
+    units.extend(name.to_string_lossy().encode_utf16());
 }
 
 /// `FileSystemEntry.ToSpecifiedFullPath` (`Path.Join(originalRoot, name)`): one `\` between them unless `directory`
 /// already ends with a separator or is a bare drive-relative spec `X:` (observed with .NET 10: `Directory.EnumerateFiles("C:")`
 /// yields `C:a.txt`, the current directory of drive C:, while `C:sub` yields `C:sub\b.txt`).
 fn join_as_spelled(directory: &Path, name: &std::ffi::OsStr) -> PathBuf {
-    let mut joined: OsString = directory.as_os_str().to_owned();
     let spelled = directory.as_os_str().to_string_lossy();
     let ends_with_sep = spelled.ends_with(is_sep);
     let bare_drive = {
         let b = spelled.as_bytes();
         b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
     };
+    // Room for the folder, one separator and the name: one allocation per listed entry.
+    let mut joined = OsString::with_capacity(directory.as_os_str().len() + 1 + name.len());
+    joined.push(directory);
     if !directory.as_os_str().is_empty() && !ends_with_sep && !bare_drive {
         joined.push("\\");
     }
@@ -907,6 +911,7 @@ fn open_directory_handle(_root: &str) -> io::Result<()> {
 fn list_entries(directory: &Path, directories: bool, keep: impl Fn(&[u16]) -> bool) -> io::Result<Vec<PathBuf>> {
     let root = listing_root(directory)?;
     let mut found = Vec::new();
+    let mut units = Vec::new();
     for entry in fs::read_dir(&root)? {
         let entry = entry?;
         let attributes = attributes_of(&entry.metadata()?);
@@ -914,7 +919,8 @@ fn list_entries(directory: &Path, directories: bool, keep: impl Fn(&[u16]) -> bo
             continue;
         }
         let name = entry.file_name();
-        if keep(&os_units(&name)) {
+        read_os_units(&name, &mut units);
+        if keep(&units) {
             found.push(join_as_spelled(directory, &name));
         }
     }
@@ -1449,9 +1455,8 @@ impl FileSystem for PhysicalFileSystem {
             ));
         }
         let expression: Vec<u16> = pattern.encode_utf16().collect();
-        list_entries(directory, false, |name| {
-            matches_win32_expression_units(&expression, name)
-        })
+        let translated = translate_search_expression(&expression);
+        list_entries(directory, false, |name| match_pattern(&translated, name))
     }
 
     fn enumerate_files_with_stat(

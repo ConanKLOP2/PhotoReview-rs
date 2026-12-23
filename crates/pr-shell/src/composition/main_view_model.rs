@@ -82,11 +82,11 @@ impl CatalogFeed {
         }
     }
 
-    /// UI thread. `catalog.structural_version() == published version` -> nothing (no copy, same `Arc`); else `entries = Arc::from(catalog.entries_snapshot())` and the new version.
+    /// UI thread. `catalog.structural_version() == published version` -> nothing (no copy, same `Arc`); else `entries = catalog.shared_snapshot()` and the new version.
     pub fn publish_if_changed(&self, catalog: &ReviewCatalog) {
         let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.version != catalog.structural_version() {
-            state.entries = Arc::from(catalog.entries_snapshot());
+            state.entries = catalog.shared_snapshot();
             state.version = catalog.structural_version();
         }
     }
