@@ -4,13 +4,16 @@
 //! The reentrant gate is private, so it is observed through the public API on worker threads; the test thread waits
 //! on a channel with a deadline, so a deadlocked gate (a mutant) fails the test instead of hanging it.
 
+use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::Duration;
 
 use pr_core::app_paths::AppPaths;
-use pr_core::file_actions::journal::{OperationJournal, REVERSE_READ_INITIAL_WINDOW, decode_stream_reader_lines};
+use pr_core::file_actions::journal::{
+    OperationJournal, REVERSE_READ_INITIAL_WINDOW, decode_journal_text, decode_stream_reader_lines, stream_reader_lines,
+};
 use pr_core::file_actions::journal_line::{JournalDateTime, JournalEntry};
 use pr_core::model::{FileOperationType, JournalState};
 use pr_core::time::DateTimeUtc;
@@ -256,4 +259,49 @@ fn decode_stream_reader_lines_advances_past_every_terminator() {
         .recv_timeout(DEADLINE)
         .expect("decode_stream_reader_lines panicked or never finished");
     assert_eq!(lines, ["", "x", "", "y", "z"]);
+}
+
+// Rust-only: the journal reader keeps one copy of the file. UTF-8 text is borrowed and every line is a slice of it.
+#[test]
+fn utf8_journal_text_and_its_lines_are_borrowed_from_the_file_bytes() {
+    let bytes = b"a\r\nb\rc\n\nd";
+    let text = decode_journal_text(bytes);
+    assert!(matches!(text, Cow::Borrowed(_)));
+    assert_eq!(text.as_ptr(), bytes.as_ptr());
+    let offsets: Vec<(usize, &str)> = stream_reader_lines(&text)
+        .map(|line| (line.as_ptr() as usize - bytes.as_ptr() as usize, line))
+        .collect();
+    assert_eq!(offsets, [(0, "a"), (3, "b"), (5, "c"), (7, ""), (8, "d")]);
+}
+
+// A byte-order mark or invalid UTF-8 needs a decoded copy; the text is what the full decoder gives.
+#[test]
+fn journal_text_with_a_bom_or_invalid_utf8_is_decoded() {
+    for (bytes, want) in [
+        (&b"\xEF\xBB\xBFa"[..], "a"),
+        (b"\xFF\xFEa\0", "a"),
+        (b"\xFE\xFF\0a", "a"),
+        (b"\xFF\xFE\0\0a\0\0\0", "a"),
+        (b"\0\0\xFE\xFF\0\0\0a", "a"),
+        (b"a\xFFb", "a\u{FFFD}b"),
+    ] {
+        let text = decode_journal_text(bytes);
+        assert!(matches!(text, Cow::Owned(_)), "{bytes:?}");
+        assert_eq!(text, want, "{bytes:?}");
+    }
+}
+
+// The read path itself: the accepted lines of a UTF-8 journal lie in one buffer, each one terminator after the last.
+// One `String` per line (`decode_stream_reader_lines`) would not.
+#[test]
+fn read_entries_parses_lines_that_are_slices_of_one_buffer() {
+    let bytes: Vec<u8> = (0..20).flat_map(|i| move_line(&format!("m{i}"))).collect();
+    let mut lines: Vec<(usize, usize)> = Vec::new();
+    fake_with_file(&bytes)
+        .read_entries_with_lines(&mut |line, _| lines.push((line.as_ptr() as usize, line.len())))
+        .expect("read");
+    assert_eq!(lines.len(), 20);
+    for pair in lines.windows(2) {
+        assert_eq!(pair[1].0, pair[0].0 + pair[0].1 + "\r\n".len());
+    }
 }

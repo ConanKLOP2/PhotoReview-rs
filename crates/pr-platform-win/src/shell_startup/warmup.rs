@@ -53,6 +53,7 @@ pub fn warm_settings_parser_now(texts: &dyn SettingsTexts, mark: &dyn Fn(&str)) 
 }
 
 /// C# `WarmSettingsParser()`: [`warm_settings_parser_now`] on a named worker thread inside `catch_unwind`; `None` when the thread could not be started.
+/// The shell does not call it (ADR-D-2026-12-24-startup-skip-redundant-work): native code has no JIT to warm.
 pub fn warm_settings_parser(texts: Arc<dyn SettingsTexts>, mark: WarmupMark) -> Option<JoinHandle<()>> {
     thread::Builder::new()
         .name("warm-settings-parser".to_owned())

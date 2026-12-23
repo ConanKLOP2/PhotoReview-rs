@@ -2230,16 +2230,34 @@ mod verifier_probes {
     }
 
     #[test]
-    fn v_buffer_size_is_one_mib() {
-        // C# passes the ISourceReader.OpenSource default bufferSize (1 MiB).
-        assert_eq!(SOURCE_READ_BUFFER_SIZE, 1_048_576);
+    fn v_buffer_size_is_the_requested_count() {
+        // Rust-only: C# opens with its 1 MiB default, and a read below the buffer size fills the whole buffer.
         let root = TempRoot::new("src-bytes-v-buffer");
         let f = fixture(&root, "data.bin", 32);
+        let empty = fixture(&root, "empty.bin", 0);
         let reader = Arc::new(BufferSizeReader(Mutex::new(Vec::new())));
         let cache = new_cache_with(1024, reader.clone());
 
-        // A partial range, then the whole file (a different key, so both are real reads).
+        // A partial range, the whole file (a different key, so both are real reads), then an empty file.
         read_range(&cache, &f, 0, 16).expect("range read");
+        cache.get_or_read(&f.path).expect("whole read");
+        cache.get_or_read(&empty.path).expect("empty read");
+
+        let sizes = reader.0.lock().map(|log| log.clone()).unwrap_or_default();
+        assert_eq!(sizes, vec![16, 32, 1]);
+    }
+
+    #[test]
+    fn v_buffer_size_is_capped_at_one_mib() {
+        // C# `ISourceReader.OpenSource` default bufferSize (1 MiB) stays the upper bound.
+        assert_eq!(SOURCE_READ_BUFFER_SIZE, 1_048_576);
+        let root = TempRoot::new("src-bytes-v-buffer-cap");
+        let f = fixture(&root, "large.bin", 1_048_577);
+        let reader = Arc::new(BufferSizeReader(Mutex::new(Vec::new())));
+        let cache = new_cache_with(1024, reader.clone());
+
+        // Larger than the capacity: both are read straight through.
+        read_range(&cache, &f, 0, 1_048_577).expect("range read");
         cache.get_or_read(&f.path).expect("whole read");
 
         let sizes = reader.0.lock().map(|log| log.clone()).unwrap_or_default();

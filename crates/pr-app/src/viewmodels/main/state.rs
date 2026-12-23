@@ -19,7 +19,7 @@ use pr_core::abstractions::{DialogService, FileSystem, Log, SkippedEntry};
 use pr_core::catalog::generation::GenerationClock;
 use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::diagnostics::metrics::ReviewMetrics;
-use pr_core::file_actions::undo::UndoService;
+use pr_core::file_actions::undo::{UndoActionIdentity, UndoService};
 use pr_core::instance::ownership::{FolderOpenDecision, FolderOwnership, FolderOwnershipError};
 use pr_core::session::store::SessionState;
 use pr_core::session::writer::SessionWriter;
@@ -861,6 +861,10 @@ pub struct MainViewModel {
     pub(super) pending_worker_jobs: u32,
     /// The turn of a running duplicate cleanup (`remove_duplicates`), released when the controller reports `Done` / `Canceled`.
     pub(super) duplicate_gate_turn: Option<GateTurn>,
+    /// Rust-only (R6): ticket of the running file command and the Undo slot as it was before it.
+    pub(super) active_command: Option<(u64, Option<UndoActionIdentity>)>,
+    /// Rust-only (R6): ticket of the file command that filled the Undo slot last.
+    pub(super) file_undo_ticket: Option<u64>,
     /// Set while an undo runs (its turn is `active_gate_turn`).
     pub(super) undo_context: Option<UndoContext>,
     // ---- Rust-only (R5a): rating, flag and label writes (`rating`) ----
@@ -970,6 +974,8 @@ impl MainViewModel {
             pending_worker_jobs: 0,
             duplicate_gate_turn: None,
             undo_context: None,
+            active_command: None,
+            file_undo_ticket: None,
             metadata: None,
             rating_enabled: false,
             rating_switch: RatingSwitch::default(),

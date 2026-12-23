@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
 use pr_core::metadata::{
-    BackupStore, Flag, LabelNames, MAX_XMP_BYTES, Rating, SidecarError, SidecarWriter, WriteOutcome, XmpChange,
-    XmpError, read,
+    BackupStore, Flag, Label, LabelNames, MAX_XMP_BYTES, Rating, Replaced, SidecarError, SidecarWriter, WriteOutcome,
+    XmpChange, XmpError, read,
 };
 use pr_core::settings::metadata_settings::{MIN_BACKUP_CAP_BYTES, MetadataSettings, MetadataSettingsFile};
 use pr_core::time::DateTimeUtc;
@@ -743,4 +743,96 @@ fn a_put_back_that_does_nothing_says_where_the_other_file_is() {
         panic!("{result:?}");
     };
     assert_eq!(rig.disk.file_content(kept).unwrap(), document(2, "+1"));
+}
+
+#[test]
+fn a_write_says_what_it_replaced_and_an_expected_value_guards_the_next_one() {
+    let rig = Rig::with_sidecar(&document(1, "0"));
+    let writer = rig.writer();
+    let replacing = |change: XmpChange, expected: Option<&XmpChange>| {
+        writer.write_replacing(
+            Path::new(IMAGE),
+            Path::new(SIDECAR),
+            &change,
+            &LabelNames::default(),
+            expected,
+        )
+    };
+
+    let replaced = |previous: u8, written: u8| Replaced::Value {
+        previous: stars(previous),
+        written: stars(written),
+    };
+
+    assert_eq!(replacing(stars(4), None).unwrap().1, replaced(1, 4));
+    assert_eq!(replacing(stars(4), None).unwrap().1, Replaced::Nothing);
+    let changed = rig.sidecar().unwrap();
+    assert!(matches!(
+        replacing(stars(1), Some(&stars(5))),
+        Err(SidecarError::NotExpected)
+    ));
+    assert_eq!(rig.sidecar().unwrap(), changed);
+    assert_eq!(replacing(stars(1), Some(&stars(4))).unwrap().1, replaced(4, 1));
+
+    rig.disk.add_file(SIDECAR, &document(9, "0"));
+    assert_eq!(replacing(stars(2), None).unwrap().1, Replaced::Unknown);
+
+    rig.disk.delete(Path::new(SIDECAR)).unwrap();
+    assert!(matches!(
+        replacing(stars(1), Some(&stars(2))),
+        Err(SidecarError::NotExpected)
+    ));
+    assert!(rig.sidecar().is_none());
+}
+
+#[test]
+fn a_replaced_label_comes_back_as_its_old_text_after_the_names_change() {
+    let rig = Rig::with_sidecar(&document(1, "0"));
+    let writer = rig.writer();
+    let replacing = |change: &XmpChange, names: &LabelNames, expected: Option<&XmpChange>| {
+        writer
+            .write_replacing(Path::new(IMAGE), Path::new(SIDECAR), change, names, expected)
+            .unwrap()
+            .1
+    };
+    let english = LabelNames::default();
+    let renamed = LabelNames {
+        red: "Rouge".to_owned(),
+        ..LabelNames::default()
+    };
+    replacing(&XmpChange::Label(Some(Label::Red)), &english, None);
+    let Replaced::Value { previous, .. } = replacing(&XmpChange::Label(None), &english, None) else {
+        panic!("the removed label is not reported");
+    };
+
+    replacing(&previous, &renamed, Some(&XmpChange::Label(None)));
+
+    let names = read(&rig.sidecar().unwrap(), &english).unwrap();
+    assert_eq!(names.label, Some(Label::Red), "the text is 'Red' again");
+}
+
+#[test]
+fn a_written_label_is_still_expected_after_the_names_change() {
+    let rig = Rig::with_sidecar(&document(1, "0"));
+    let writer = rig.writer();
+    let replacing = |change: &XmpChange, names: &LabelNames, expected: Option<&XmpChange>| {
+        writer
+            .write_replacing(Path::new(IMAGE), Path::new(SIDECAR), change, names, expected)
+            .unwrap()
+            .1
+    };
+    let english = LabelNames::default();
+    let renamed = LabelNames {
+        red: "Rouge".to_owned(),
+        ..LabelNames::default()
+    };
+    let red = XmpChange::Label(Some(Label::Red));
+    let Replaced::Value { previous, written } = replacing(&red, &english, None) else {
+        panic!("the new label is not reported");
+    };
+    assert_eq!(written, XmpChange::Label(Some(Label::Custom("Red".to_owned()))));
+
+    replacing(&previous, &renamed, Some(&written));
+
+    assert_eq!(read(&rig.sidecar().unwrap(), &english).unwrap().label, None);
 }

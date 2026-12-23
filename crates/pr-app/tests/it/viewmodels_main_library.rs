@@ -15,11 +15,12 @@ use std::time::Duration;
 use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter};
 use pr_app::coordinators::metadata_index::{MetadataSource, PreloadGate};
 use pr_app::localization::feature_texts::{self, FeatureText};
+use pr_app::menus::library::{self, LibraryAction};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::CollectionStore;
 use pr_core::library::meta::{ExifMeta, FlagValue, Stars, XmpMeta};
 use pr_core::library::view::{Filter, SortKey, SortSpec};
-use pr_core::metadata::{Label, LabelNames, Rating, XmpChange};
+use pr_core::metadata::{Label, LabelNames, Rating, Replaced, XmpChange};
 use pr_core::model::RawPairMode;
 use support::main_env::{EnvOptions, MainEnv};
 use support::preview_fakes::lock;
@@ -79,11 +80,16 @@ struct Writer {
 }
 
 impl MetadataWriter for Writer {
-    fn write(&self, _photo: &str, _change: &XmpChange) -> Result<(), MetadataFailure> {
+    fn write(
+        &self,
+        _photo: &str,
+        _change: &XmpChange,
+        _expected: Option<&XmpChange>,
+    ) -> Result<Replaced, MetadataFailure> {
         if self.fail.load(Ordering::SeqCst) {
             return Err(MetadataFailure::Folder(io::Error::other("scripted failure")));
         }
-        Ok(())
+        Ok(Replaced::Nothing)
     }
 }
 
@@ -466,6 +472,103 @@ fn a_label_key_reads_no_settings_on_the_ui_thread_and_the_written_text_is_read_b
     rig.env.settle();
 
     assert_eq!(rig.listed(), ["1.jpg"]);
+}
+
+fn choose(rig: &mut Rig, id: &str) {
+    let state = rig.env.vm.library_menu_state().expect("menu state");
+    let menu = library::entries(&state);
+    let action = menu.action(id).unwrap_or_else(|| panic!("no {id}"));
+    rig.env.vm.apply_library_action(state.folder_epoch, action);
+    rig.env.settle();
+}
+
+#[test]
+fn the_menu_reads_on_request_counts_filters_sorts_and_clears() {
+    let mut rig = Rig::new();
+    let state = rig.env.vm.library_menu_state().expect("menu state");
+    rig.env.settle();
+    assert_eq!(rig.source.reads(), 0, "opening the menu reads nothing");
+    assert_eq!(state.counts.xmp_pending, 4);
+
+    choose(&mut rig, "Library.Read");
+    let state = rig.env.vm.library_menu_state().unwrap();
+    assert_eq!((state.counts.ratings[5], state.reading), (2, 0));
+    assert_eq!(rig.listed().len(), 4, "reading hides nothing");
+
+    // Values in the submenu: unrated, one star, five stars.
+    choose(&mut rig, "Library.Rating.2");
+    assert_eq!(rig.listed(), ["1.jpg", "3.jpg"]);
+    let state = rig.env.vm.library_menu_state().unwrap();
+    assert_eq!((state.shown, state.total), (2, 4));
+
+    choose(&mut rig, "Library.Sort.Name");
+    choose(&mut rig, "Library.Sort.Descending");
+    assert_eq!(rig.listed(), ["3.jpg", "1.jpg"], "the filter stays");
+
+    choose(&mut rig, "Library.Clear");
+    assert_eq!(rig.listed().len(), 4);
+    assert_eq!(rig.env.vm.library_view(), None);
+}
+
+#[test]
+fn a_choice_of_a_menu_of_another_folder_does_nothing() {
+    let mut rig = Rig::new();
+    let state = rig.env.vm.library_menu_state().unwrap();
+    let (other, _) = rig.env.images("other", &["8.jpg", "9.jpg"]);
+    rig.env.open(&other);
+
+    let sort = LibraryAction::Sort(Some(SortKey::Name));
+    rig.env.vm.apply_library_action(state.folder_epoch, &sort);
+
+    assert_eq!(rig.env.vm.library_view(), None);
+}
+
+#[test]
+fn duplicate_cleanup_under_a_filter_checks_the_shown_photos_only_and_says_so() {
+    let mut rig = Rig::with(&[("a.jpg", 5), ("a (1).jpg", 5), ("a (2).jpg", 0)]);
+    rig.apply_stars(5);
+    rig.env.settle();
+
+    rig.env.vm.remove_duplicates(true);
+    rig.env.settle();
+
+    assert!(rig.exists("a.jpg") && !rig.exists("a (1).jpg"));
+    assert!(rig.exists("a (2).jpg"), "hidden by the filter");
+    let notice = feature_texts::english(FeatureText::CleanupShownOnly { shown: 2, total: 3 });
+    let status = rig.env.vm.status_text();
+    assert!(status.ends_with(&notice), "{status}");
+}
+
+#[test]
+fn a_filter_that_hides_the_photo_changes_the_target_of_the_menu() {
+    let mut rig = Rig::new();
+    rig.env.vm.next(); // 2.jpg, one star
+    rig.env.settle();
+    let at_open = rig.env.vm.menu_file_target();
+    assert!(at_open.is_some());
+
+    rig.apply_stars(5);
+    rig.env.settle();
+
+    assert_ne!(rig.env.vm.menu_file_target(), at_open);
+}
+
+#[test]
+fn duplicate_cleanup_under_a_filter_does_not_claim_a_check_that_has_not_finished() {
+    let mut rig = Rig::with(&[("a.jpg", 5), ("a (1).jpg", 5), ("a (2).jpg", 0)]);
+    rig.apply_stars(5);
+    rig.env.settle();
+    let notice = feature_texts::english(FeatureText::CleanupShownOnly { shown: 2, total: 3 });
+
+    rig.env.vm.remove_duplicates(true);
+    let running = rig.env.vm.status_text();
+    assert!(!running.contains(&notice), "{running}");
+
+    assert!(rig.env.vm.cancel_duplicate_check());
+    rig.env.settle();
+    let canceled = rig.env.vm.status_text();
+    assert!(!canceled.contains(&notice), "{canceled}");
+    assert!(rig.exists("a (1).jpg"));
 }
 
 /// Deletes (or moves) 1.jpg after this window rated it, then gives 2.jpg that name.

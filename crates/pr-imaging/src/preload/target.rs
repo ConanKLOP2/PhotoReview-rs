@@ -98,6 +98,14 @@ pub trait PreloadTarget: Send + Sync {
     /// instead of stat-ing the path (no disk access when both are known).
     fn get_current_cache_key(&self, entry: &CatalogEntry) -> Result<ImageCacheKey, KeyError>;
 
+    /// Rust-only (ADR-D-2026-12-24-preload-failure-memory): the file on disk now has the length and write time of
+    /// `key`. One stat (through [`Self::get_current_cache_key_for_path`]); `false` when it cannot be taken.
+    fn source_matches(&self, path: &str, key: &ImageCacheKey) -> bool {
+        self.get_current_cache_key_for_path(path).is_ok_and(|disk| {
+            disk.length() == key.length() && disk.last_write_utc_ticks() == key.last_write_utc_ticks()
+        })
+    }
+
     /// C# `CacheCount`: previews in the RAM cache (log lines only).
     fn cache_count(&self) -> i32;
 

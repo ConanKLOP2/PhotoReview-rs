@@ -173,6 +173,12 @@ pub(super) fn metadata(descriptions: &[Node<'_, '_>], names: &LabelNames) -> Res
     })
 }
 
+/// The text of one property as the document has it, `None` when absent.
+pub(super) fn text_value(bytes: &[u8], property: Property) -> Result<Option<String>, XmpError> {
+    let document = parse(bytes)?;
+    single_value(&find(&descriptions(&document)?, property), property)
+}
+
 /// Read rating, flag and label. `xmpDM:good` is ignored.
 pub fn read(bytes: &[u8], names: &LabelNames) -> Result<XmpMetadata, XmpError> {
     let document = parse(bytes)?;

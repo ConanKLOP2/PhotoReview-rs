@@ -135,12 +135,28 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - With rating on, the right-click menu gets a "Rating" submenu after the C# items (stars, flag, colour label, and their removal), and a badge at the top right shows the stars, flag and label of the photo on screen (the selected cell in Compare). It fades with the other overlay panels.
 - The badge shows what the sidecar already says (for example from Lightroom): the sidecar of the photo on screen only is read by the write worker, once per photo and folder load. A value still waiting to be written stays on top of what was read. A photo without a sidecar, a lone JPEG, a read-only format and a sidecar the parser refuses show no badge; XMP inside JPEG or DNG files is not read.
 
+### Undo of rating changes (plan PR R6)
+
+- One level, in memory only, never in the journal. It holds the newest write that changed a file; a key that changed nothing leaves it.
+- Ctrl+Z, the undo key and the menu entry take the newer of this change and the undoable file action, by key press order. The other one stays for the next Undo.
+- Undo waits for accepted writes. If one of them fails, the Undo is dropped, so it never reverts something older than what was asked for. While a rating key still waits for the Explorer order, Undo says another operation is running.
+- The undo is an ordinary queued write that is made only if the property still holds the text the app wrote, checked against the bytes that are patched; else the file is left as it is and read again. A label is compared and restored by its exact text, so renaming the labels in the settings does not stop the Undo.
+- A failed Undo is always told in the status line. It is over when a retry cannot cure it: the value was changed since, the photo is gone or gets no sidecar, the parser refuses the sidecar (also as too large), or the settings file is not understood. Any other failure (read-only, being written, I/O, backup) keeps the change for one more Undo; when that one fails too, the next Undo takes the older file action. Alternative rejected: keeping it until it succeeds, which blocks the older file Undo for good.
+- An absent rating or flag comes back as `0`; a sidecar the app created stays. An old value the app never writes (such as rating -1) is not replaced by another one: Undo says so.
+
 ### Applying and clearing a view (plan PR L5)
 
 - A requested view waits until the index has every value it needs and no folder load, Explorer order or file action runs; it is applied once. A change of values afterwards (a new rating, a failed write) does not apply it again.
 - Opening or reloading a folder, also after a settings change, drops the request, the applied view and the values read.
 - Clearing a view, or a removal that leaves no visible photo, discards the file commands and keys that still wait; the action that already runs goes on. Alternative rejected: running them on the photo then shown.
-- The window has no control that applies a view yet (plan PR L6).
+- The control is the submenu "Filter and sort" at the end of the right-click menu (plan PR L6), present whenever a photo is shown. Undo: revert plan PR L6.
+
+### The "Filter and sort" menu (plan PR L6)
+
+- Opening the menu reads nothing. It lists the values read so far, with counts over the whole folder (not narrowed by the filter); "Read photo information", or applying a filter or sort, reads the rest, and the menu opened again shows the progress. Alternative rejected: reading every photo when the menu opens, which costs one open per file on every first right-click.
+- The rating, flag and label facets and the rating sort are offered only with rating on (a ticked one stays listed, so it can be unticked).
+- A facet lists at most 100 values and says how many it left out; ticked values are always listed. A choice made in a menu of a folder that was replaced meanwhile does nothing.
+- Duplicate cleanup under a filter checks and recycles shown photos only; its status lines say how many of the folder's photos were checked.
 
 ### Synced zoom and pan in Compare (plan PR C3)
 

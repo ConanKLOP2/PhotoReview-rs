@@ -12,7 +12,7 @@ use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter, SidecarMet
 use pr_app::localization::feature_texts::{self, FeatureText};
 use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
 use pr_core::io::physical::PhysicalFileSystem;
-use pr_core::metadata::{BackupStore, LabelNames, Rating, SidecarWriter, XmpChange, read};
+use pr_core::metadata::{BackupStore, LabelNames, Rating, Replaced, SidecarWriter, XmpChange, read};
 use pr_core::model::RawPairMode;
 use support::main_env::{EnvOptions, MainEnv};
 use support::preview_fakes::lock;
@@ -40,9 +40,14 @@ struct Recorder {
 }
 
 impl MetadataWriter for Recorder {
-    fn write(&self, photo: &str, change: &XmpChange) -> Result<(), MetadataFailure> {
+    fn write(
+        &self,
+        photo: &str,
+        change: &XmpChange,
+        expected: Option<&XmpChange>,
+    ) -> Result<Replaced, MetadataFailure> {
         lock(&self.calls).push(MainEnv::leaf(photo));
-        self.real.write(photo, change)
+        self.real.write(photo, change, expected)
     }
 }
 

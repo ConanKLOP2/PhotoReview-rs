@@ -15,6 +15,6 @@ mod xmp_read;
 pub use model::{Flag, Label, LabelNames, Rating, XmpChange, XmpError, XmpMetadata};
 pub use sidecar::{BackupStore, is_sidecar_path};
 pub use target::{SidecarTarget, TargetRefusal, metadata_key, read_photo_xmp, sidecar_target};
-pub use writer::{SidecarError, SidecarWriter, WriteOutcome};
+pub use writer::{Replaced, SidecarError, SidecarWriter, WriteOutcome};
 pub use xmp_patch::patch;
 pub use xmp_read::{MAX_XMP_BYTES, read};

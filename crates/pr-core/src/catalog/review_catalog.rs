@@ -7,11 +7,13 @@ use std::sync::Arc;
 use std::thread::ThreadId;
 
 use crate::catalog::capture_groups;
+use crate::catalog::compare::numbered_stem_base;
 use crate::catalog::types::{
     CaptureGroup, CatalogEntry, RAW_EXTENSIONS, SUPPORTED_EXTENSIONS, WEBP_HEIC_EXTENSIONS, extension_in, get_extension,
 };
 use crate::catalog::view_state::ViewState;
 use crate::model::RawPairMode;
+use crate::text::dotnet_path::get_file_name_without_extension;
 use crate::text::{eq_ignore_case, ignore_case_key};
 use crate::time::DateTimeUtc;
 
@@ -126,6 +128,21 @@ impl ReviewCatalog {
         let built: Arc<[String]> = self.entries.iter().map(|e| e.path().to_owned()).collect();
         *cache = Some(Arc::clone(&built));
         built
+    }
+
+    /// False when [`compare::build_index`](crate::catalog::compare::build_index) over [`paths`](Self::paths) is certain to
+    /// return an empty index without an error, so the caller can skip it: no entry has a ` (n)` stem
+    /// ([`numbered_stem_base`]) and no path is one `get_full_path` could reject (only spaces, a NUL, or very long).
+    /// No allocation, no `get_full_path`.
+    pub fn needs_compare_index(&self) -> bool {
+        self.entries.iter().any(|entry| {
+            let path = entry.path();
+            numbered_stem_base(get_file_name_without_extension(path)).is_some()
+                || path.chars().all(|c| c == ' ')
+                || path.contains('\0')
+                // Far below the OS limit of 32 767 UTF-16 units: a longer path is left to `get_full_path`.
+                || path.len() >= 4096
+        })
     }
 
     /// `PathAt(index)`: the path of entry `index`. Panics when out of range (C# `ArgumentOutOfRangeException`: a caller bug).
@@ -578,30 +595,25 @@ impl ReviewCatalog {
             return false;
         }
 
-        let current_set: HashSet<String> = self.entries.iter().map(|e| ignore_case_key(e.path())).collect();
-        let mut seen: HashSet<String> = HashSet::new();
+        // First wins: two entries with one key leave the second unreachable, so no order is a permutation of them.
+        let mut position_by_key: HashMap<String, usize> = HashMap::with_capacity(self.entries.len());
+        for (i, entry) in self.entries.iter().enumerate() {
+            position_by_key.entry(ignore_case_key(entry.path())).or_insert(i);
+        }
+        let mut used = vec![false; self.entries.len()];
+        let mut positions: Vec<usize> = Vec::with_capacity(self.entries.len());
         for path in effective {
-            let key = ignore_case_key(path);
-            if !current_set.contains(&key) || !seen.insert(key) {
-                return false;
+            match position_by_key.get(&ignore_case_key(path)) {
+                Some(&i) if !used[i] => {
+                    used[i] = true;
+                    positions.push(i);
+                }
+                _ => return false,
             }
         }
 
         let current_path = self.current().map(|e| e.path().to_owned());
-
-        // First wins; only reached for a true permutation.
-        let mut entry_map: HashMap<String, usize> = HashMap::new();
-        for (i, entry) in self.entries.iter().enumerate() {
-            entry_map.entry(ignore_case_key(entry.path())).or_insert(i);
-        }
-        let mut reordered = Vec::with_capacity(self.entries.len());
-        for path in effective {
-            match entry_map.get(&ignore_case_key(path)) {
-                Some(&i) => reordered.push(self.entries[i].clone()),
-                None => return false,
-            }
-        }
-        self.entries = reordered;
+        self.entries = positions.iter().map(|&i| self.entries[i].clone()).collect();
         // The old unfiltered order is gone.
         self.view.base_order = None;
         self.invalidate_index();
