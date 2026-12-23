@@ -19,6 +19,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -50,12 +51,8 @@ pub trait MetadataSource: Send + Sync {
     fn label_names(&self) -> LabelNames;
     /// Nothing set when the photo has no sidecar or it cannot be read.
     fn xmp(&self, photo: &str, names: &LabelNames) -> XmpMeta;
-    /// Rust-only (R7b): whether a JPEG without a sidecar shows the XMP inside itself. Asked once per run of the worker.
-    fn embedded_on(&self) -> bool {
-        false
-    }
-    /// [`xmp`](Self::xmp) of a JPEG while [`embedded_on`](Self::embedded_on): its value is its own, not the one of its
-    /// base name.
+    /// Rust-only (R7b): [`xmp`](Self::xmp) of a JPEG while the JPEG switch is on ([`MetadataIndex::set_embedded`]):
+    /// its value is its own, not the one of its base name.
     fn xmp_embedded(&self, photo: &str, names: &LabelNames) -> XmpMeta {
         self.xmp(photo, names)
     }
@@ -128,12 +125,7 @@ pub struct PhotoMetadataSource {
     label_names: LabelNamesFn,
     cached: CachedExif,
     readers: ExifReaders,
-    /// Rust-only (R7b): the JPEG switch.
-    embedded: Option<EmbeddedXmpFn>,
 }
-
-/// Whether ratings are written into JPEG files, see [`PhotoMetadataSource::with_embedded_xmp`].
-pub type EmbeddedXmpFn = Arc<dyn Fn() -> bool + Send + Sync>;
 
 impl fmt::Debug for PhotoMetadataSource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -153,15 +145,7 @@ impl PhotoMetadataSource {
             label_names,
             cached,
             readers,
-            embedded: None,
         }
-    }
-
-    /// Reads the XMP inside a JPEG without a sidecar while `on` says so (R7b).
-    #[must_use]
-    pub fn with_embedded_xmp(mut self, on: EmbeddedXmpFn) -> Self {
-        self.embedded = Some(on);
-        self
     }
 }
 
@@ -191,10 +175,6 @@ impl MetadataSource for PhotoMetadataSource {
         // A folder or sidecar that cannot be read shows as unrated: the file is left as it is.
         let values = read_photo_xmp(self.file_system.as_ref(), photo, names).unwrap_or_default();
         xmp_meta(&values, names)
-    }
-
-    fn embedded_on(&self) -> bool {
-        self.embedded.as_ref().is_some_and(|on| on())
     }
 
     fn xmp_embedded(&self, photo: &str, names: &LabelNames) -> XmpMeta {
@@ -311,6 +291,8 @@ pub struct MetadataIndex {
     moves: HashMap<String, u64>,
     /// As the worker last loaded them; only used to show a label key that is not written yet.
     names: LabelNames,
+    /// Rust-only (R7b): the JPEG switch of the window, shared with the worker.
+    embedded: Arc<AtomicBool>,
 }
 
 impl fmt::Debug for MetadataIndex {
@@ -349,6 +331,7 @@ impl MetadataIndex {
             revisions: HashMap::new(),
             moves: HashMap::new(),
             names: LabelNames::default(),
+            embedded: Arc::default(),
         }
     }
 
@@ -519,8 +502,12 @@ impl MetadataIndex {
         self.outdate_sidecar(&key);
     }
 
-    /// Rust-only (R7b): where values are read from changed, so forget every sidecar value.
-    pub fn forget_sidecars(&mut self) {
+    /// Rust-only (R7b): whether a JPEG without a sidecar shows the XMP inside itself. A change forgets every sidecar
+    /// value, also those still on their way.
+    pub fn set_embedded(&mut self, on: bool) {
+        if self.embedded.swap(on, Ordering::SeqCst) == on {
+            return;
+        }
         let keys: HashSet<String> = self.entries.keys().map(|path| metadata_key(path)).collect();
         for key in &keys {
             *self.revisions.entry(key.clone()).or_default() += 1;
@@ -623,6 +610,7 @@ impl MetadataIndex {
             source: Arc::clone(&self.source),
             gate: Arc::clone(&self.gate),
             report: Arc::clone(&self.report),
+            embedded: Arc::clone(&self.embedded),
         };
         self.runner.run("metadata-index", Box::new(move || worker.drain()));
     }
@@ -635,6 +623,7 @@ struct Worker {
     source: Arc<dyn MetadataSource>,
     gate: Arc<dyn PreloadGate>,
     report: Report,
+    embedded: Arc<AtomicBool>,
 }
 
 impl Worker {
@@ -643,7 +632,6 @@ impl Worker {
         // The sidecars read by this run: a RAW and its JPEG share one.
         let mut sidecars: HashMap<String, (u64, XmpMeta)> = HashMap::new();
         let mut names: Option<LabelNames> = None;
-        let mut embedded: Option<bool> = None;
         loop {
             while !self.cancel.is_canceled() && !self.gate.wait_idle(GATE_SLICE) {}
             let next = {
@@ -670,8 +658,7 @@ impl Worker {
             let had_names = names.is_some();
             let exif = needs.exif.then(|| catch_job(|| self.source.exif(&photo), |_| None));
             let xmp = needs.xmp.then(|| {
-                let own = extension_in(JPEG_EXTENSIONS, get_extension(&photo))
-                    && *embedded.get_or_insert_with(|| catch_job(|| self.source.embedded_on(), |_| false));
+                let own = extension_in(JPEG_EXTENSIONS, get_extension(&photo)) && self.embedded.load(Ordering::SeqCst);
                 if own {
                     let names =
                         names.get_or_insert_with(|| catch_job(|| self.source.label_names(), |_| LabelNames::default()));

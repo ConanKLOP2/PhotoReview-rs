@@ -401,12 +401,13 @@ impl MetadataWriter for SettingsMetadataWriter {
         if allowed || request.jpeg.is_none() {
             return writer.write_places(photo, request);
         }
-        let undo = request.jpeg.and_then(|jpeg| jpeg.expected).is_some();
+        // A switch off in this window is not news to the user; one from another window is, and so is an undo.
+        let tell = jpeg_choice == OwnChoice::None || request.jpeg.and_then(|jpeg| jpeg.expected).is_some();
         WriteReport {
             sidecar: request
                 .sidecar
                 .then(|| writer.write(photo, request.change, request.expected)),
-            jpeg: undo.then_some(Err(MetadataFailure::JpegSwitchedOff)),
+            jpeg: tell.then_some(Err(MetadataFailure::JpegSwitchedOff)),
             rewritten: None,
         }
     }
@@ -1074,6 +1075,16 @@ impl MetadataCoordinator {
             jpeg: embedded,
             rewritten: _,
         } = *report;
+        // A JPEG without a sidecar that was renamed while this waited: the write followed the file, so does its name.
+        let photo = match jpeg.as_ref() {
+            Some(part)
+                if extension_in(JPEG_EXTENSIONS, get_extension(&photo))
+                    && matches!(sidecar, None | Some(Err(MetadataFailure::Refused(_)))) =>
+            {
+                part.path.clone()
+            }
+            _ => photo,
+        };
         let mut keys = vec![metadata_key(&photo)];
         if let Some(part) = jpeg.as_ref() {
             let key = metadata_key(&part.path);

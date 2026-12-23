@@ -56,6 +56,11 @@ impl MetadataSource for FakeSource {
         })
     }
 
+    fn xmp_embedded(&self, photo: &str, _names: &LabelNames) -> XmpMeta {
+        self.reads.add(format!("embedded:{photo}"));
+        XmpMeta::default()
+    }
+
     fn label_names(&self) -> LabelNames {
         *self.name_loads.lock().expect("loads") += 1;
         LabelNames::default()
@@ -556,4 +561,21 @@ fn a_saved_rating_still_wins_over_a_scan_until_a_reset() {
     f.index.settle_change(r"C:\p\a.cr2", &stars(5));
     f.deliver();
     assert_eq!(f.rating(r"C:\p\a.cr2"), Some(5));
+}
+
+#[test]
+fn a_switch_toggle_drops_what_was_read_the_old_way_and_reads_jpegs_from_themselves() {
+    let mut fixture = Fixture::new();
+    fixture.index.request(["a.jpg"], XMP);
+    fixture.runner.run_all();
+    // Toggled before the report of the old way arrives.
+    fixture.index.set_embedded(true);
+    let stale: Vec<IndexEvent> = fixture.events.lock().expect("events").drain(..).collect();
+    for event in stale {
+        fixture.index.complete(event);
+    }
+    assert!(matches!(fixture.index.meta("a.jpg").xmp, Loaded::Pending));
+    fixture.index.request(["a.jpg"], XMP);
+    fixture.runner.run_all();
+    assert_eq!(fixture.source.reads.take(), ["xmp:a.jpg", "embedded:a.jpg"]);
 }

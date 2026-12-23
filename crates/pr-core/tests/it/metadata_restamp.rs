@@ -14,7 +14,7 @@ use pr_core::model::FileOperationType;
 use pr_core::settings::metadata_settings::MIN_BACKUP_CAP_BYTES;
 use pr_test_support::FakeFileSystem;
 
-use crate::undo_support::{Fixture, group_result, member, plus_secs, single_result, write_time};
+use crate::undo_support::{BinMode, Fixture, group_result, member, plus_secs, single_result, write_time};
 
 const IMAGE: &str = r"C:\photos\a.jpg";
 
@@ -206,8 +206,6 @@ fn undo_of_a_move_still_refuses_a_file_the_rewrite_does_not_explain() {
 
 #[test]
 fn undo_of_a_group_move_takes_a_rewritten_member_back_too() {
-    const RAW_FROM: &str = r"C:\photos\a.cr3";
-    const RAW_TO: &str = r"C:\photos\sorted\a.cr3";
     let f = Fixture::new();
     f.disk.add_file_at(TO, &[1; 13], write_time());
     f.disk.add_file_at(RAW_TO, &[3; 13], write_time());
@@ -225,4 +223,71 @@ fn undo_of_a_group_move_takes_a_rewritten_member_back_too() {
     let result = undo.undo_last();
     assert!(result.succeeded, "{result:?}");
     assert!(f.disk.file_content(FROM).is_some() && f.disk.file_content(RAW_FROM).is_some());
+}
+
+const RAW_FROM: &str = r"C:\photos\a.cr3";
+const RAW_TO: &str = r"C:\photos\sorted\a.cr3";
+
+/// A rating written into the returned JPEG at `FROM`.
+fn rate_returned(f: &Fixture, undo: &pr_core::file_actions::undo::UndoService) {
+    let before = f.disk.peek_stat(FROM).unwrap();
+    f.disk.add_file_at(FROM, &[4; 25], plus_secs(write_time(), 120));
+    undo.rewrite_log().note(FROM, before, f.disk.peek_stat(FROM).unwrap());
+}
+
+#[test]
+fn a_retried_group_move_undo_accepts_a_returned_member_rated_since() {
+    // Rated only after the partial undo, or also before it.
+    for rated_before in [false, true] {
+        let f = Fixture::new();
+        f.disk.add_file_at(TO, &[1; 13], write_time());
+        f.disk.add_file_at(RAW_TO, &[3; 13], write_time());
+        let mut undo = f.undo();
+        undo.register_group(&group_result(
+            FileOperationType::Move,
+            "g",
+            &[
+                member(FROM, Some(TO), 13, write_time(), false),
+                member(RAW_FROM, Some(RAW_TO), 13, write_time(), false),
+            ],
+        ));
+        if rated_before {
+            let (before, after) = rewrite(&f, 20, 60);
+            undo.rewrite_log().note(TO, before, after);
+        }
+        f.fs.fail_move_of(RAW_TO, "sharing");
+        assert!(!undo.undo_last().succeeded, "{rated_before}");
+        rate_returned(&f, &undo);
+        f.fs.reset_step();
+
+        let result = undo.undo_last();
+
+        assert!(result.succeeded, "{rated_before}: {result:?}");
+        assert!(f.disk.file_content(RAW_FROM).is_some(), "{rated_before}");
+        assert_eq!(f.disk.file_content(FROM).map(|bytes| bytes.len()), Some(25));
+    }
+}
+
+#[test]
+fn a_retried_group_delete_undo_accepts_a_restored_member_rated_since() {
+    let f = Fixture::new();
+    let mut undo = f.undo();
+    undo.register_group(&group_result(
+        FileOperationType::Recycle,
+        "g",
+        &[
+            member(FROM, None, 13, write_time(), false),
+            member(RAW_FROM, None, 13, write_time(), false),
+        ],
+    ));
+    f.bin.set_mode_for(RAW_FROM, BinMode::Fail);
+    assert!(!undo.undo_last().succeeded);
+    rate_returned(&f, &undo);
+    f.bin.clear_modes();
+
+    let result = undo.undo_last();
+
+    assert!(result.succeeded, "{result:?}");
+    assert!(f.disk.file_content(RAW_FROM).is_some());
+    assert_eq!(f.disk.file_content(FROM).map(|bytes| bytes.len()), Some(25));
 }

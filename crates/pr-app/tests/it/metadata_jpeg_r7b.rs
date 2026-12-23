@@ -13,6 +13,7 @@ use pr_app::coordinators::metadata::{
 use pr_app::localization::feature_texts::{FeatureText, text_for};
 use pr_app::overlay::tools_menu;
 use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
+use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::metadata::{LabelNames, Rating, SidecarError, TargetRefusal, XmpChange, read_jpeg_xmp, read_photo_xmp};
 use pr_test_support::FakeFileSystem;
 
@@ -156,8 +157,17 @@ impl Rig {
 
 #[test]
 fn with_the_switch_off_no_photo_file_is_touched_and_a_lone_jpeg_is_refused() {
+    // The window still believes the switch is on: another one turned it off, so the skipped JPEG is told.
     let mut rig = Rig::new(false);
-    assert!(rig.rate(RAW, 4, Some(PAIR_JPEG)).is_empty());
+    let skipped = rig.rate(RAW, 4, Some(PAIR_JPEG));
+    assert!(
+        matches!(
+            &skipped[0].failure,
+            MetadataFailure::Partly { saved: Place::Sidecar, cause }
+                if matches!(**cause, MetadataFailure::JpegSwitchedOff)
+        ),
+        "{skipped:?}"
+    );
     assert_eq!(rig.sidecar_stars(), Some(4));
     assert_eq!(rig.bytes(PAIR_JPEG), jpeg());
 
@@ -190,6 +200,34 @@ fn with_the_switch_on_a_lone_jpeg_is_written_and_reports_its_new_stat() {
     assert_eq!(Some(rewritten.after), rig.disk.peek_stat(LONE));
     assert_ne!(rewritten.before.length, rewritten.after.length);
     assert_eq!(rig.jpeg_stars(LONE), Some(3));
+}
+
+#[test]
+fn a_switch_off_in_this_window_skips_the_jpeg_without_a_word() {
+    let mut rig = Rig::new(true);
+    rig.writer.announce_jpeg(false);
+    assert!(rig.rate(RAW, 4, Some(PAIR_JPEG)).is_empty());
+    assert_eq!(rig.sidecar_stars(), Some(4));
+    assert_eq!(rig.bytes(PAIR_JPEG), jpeg());
+}
+
+#[test]
+fn a_lone_jpeg_renamed_while_its_rating_waits_is_recorded_under_its_new_name() {
+    const RENAMED: &str = r"C:\photos\x.jpg";
+    let mut rig = Rig::new(true);
+    rig.coordinator.hold_all();
+    rig.coordinator.submit_to(LONE, stars(3), 0, Some(LONE));
+    rig.disk.move_file(Path::new(LONE), Path::new(RENAMED)).expect("rename");
+    let mut renames = PathKeyMap::new();
+    renames.insert(LONE.to_owned(), RENAMED.to_owned());
+    rig.coordinator.retarget(&renames);
+    rig.coordinator.release();
+    assert!(rig.settle().is_empty());
+
+    assert_eq!(rig.jpeg_stars(RENAMED), Some(3));
+    assert_eq!(rig.coordinator.value(RENAMED).rating.map(Rating::stars), Some(3));
+    assert_eq!(rig.coordinator.value(LONE).rating, None);
+    assert_eq!(rig.coordinator.take_undo().expect("record").photo, RENAMED);
 }
 
 #[test]
