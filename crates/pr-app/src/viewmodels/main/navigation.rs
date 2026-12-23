@@ -30,6 +30,7 @@ use super::state::{ChangeSet, EventStatus, MainEvent, MainViewModel};
 use crate::coordinators::folder_load::state::{FolderLoadCx, FolderLoadEvent, FolderLoadStep, FolderLoadUpdate};
 use crate::coordinators::presenter::state::PresentRequest;
 use crate::coordinators::sibling_navigator::{SiblingNavError, SiblingSearch};
+use crate::viewmodels::survey::{MAX_SURVEY_CELLS, MIN_SURVEY_CELLS, MarkOutcome, survey_paths};
 
 /// C# `ArgumentException.ThrowIfNullOrWhiteSpace(folder)` of `OpenFolderCoreAsync`: the only synchronous failure of an open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,6 +175,10 @@ impl MainViewModel {
     /// `present(current_index, allow_compare: enable, path_override: presented_path_of_current_entry(), include_capture_group_in_compare:
     /// enable)`. Not parked by the Explorer order (as C#). The returned set holds the compare changes.
     pub fn toggle_compare(&mut self) -> ChangeSet {
+        // Rust-only (C6): leaving the survey comes first.
+        if self.presenter.survey().is_open() {
+            return self.close_survey();
+        }
         let enable = !self.presenter.multi_view_visible();
         let mut result = ChangeSet {
             compare: self.presenter.compare_mut().set_visible(enable),
@@ -190,6 +195,180 @@ impl MainViewModel {
                 include_capture_group_in_compare: enable,
             }));
         }
+        result
+    }
+
+    // ---- survey (Rust-only, C6; the keys come with C8) ----
+
+    /// Marks the photo on screen (the selected cell of Compare) for the next survey, or takes the mark away.
+    /// Refused when the window is closed, the survey is open, there is no photo, or keys that will change the photo
+    /// still wait.
+    pub fn toggle_survey_mark(&mut self) -> MarkOutcome {
+        if self.is_closed || self.presenter.survey().is_open() || !self.deferred.is_empty() {
+            return MarkOutcome::Refused;
+        }
+        let Some(source) = self.action_source() else {
+            return MarkOutcome::Refused;
+        };
+        let Ok(index) = usize::try_from(self.catalog.index_of(&source)) else {
+            return MarkOutcome::Refused;
+        };
+        let path = self.catalog.path_at(index).to_owned();
+        if !self.survey_marks.contains(&path) && self.survey_marks.paths().len() >= MAX_SURVEY_CELLS {
+            // Marks of photos that are gone (not merely filtered out) must not keep new ones out.
+            let entries = self.catalog.base_entries();
+            self.survey_marks
+                .retain(|marked| entries.iter().any(|entry| eq_ignore_case(entry.path(), marked)));
+        }
+        self.survey_marks.toggle(&path)
+    }
+
+    /// Opens the survey: the marked photos (two or more), else the current one and the ones after it. Nothing happens
+    /// with fewer than two photos, or while the Explorer order, keys or a file action are pending.
+    pub fn open_survey(&mut self) -> ChangeSet {
+        if self.is_closed
+            || self.presenter.survey().is_open()
+            || self.folder_coordinator.pending_order()
+            || !self.deferred.is_empty()
+            || self.file_action_gate.is_held()
+            || !self.queued_file_commands.is_empty()
+        {
+            return ChangeSet::default();
+        }
+        let presented = self.presented_path_of_current_entry();
+        let paths = survey_paths(&self.catalog, &self.survey_marks, presented.as_deref());
+        let current = self.catalog.current_index();
+        let Some(selected) = paths
+            .iter()
+            .find(|path| self.catalog.index_of(path) == current)
+            .or_else(|| paths.first())
+            .cloned()
+        else {
+            return ChangeSet::default();
+        };
+        self.clock.next_interaction();
+        self.clear_event_status_keep_duplicate_hint();
+        let changes = self.with_presenter(|presenter, env| presenter.open_survey(env, paths, &selected));
+        self.finish_presenter_call(changes)
+    }
+
+    /// Selects the cell `index` of the survey; it becomes the current photo.
+    pub fn survey_select(&mut self, index: usize) -> ChangeSet {
+        let survey = self.presenter.survey();
+        if index >= survey.cells().len() || index == survey.selected_index() {
+            return ChangeSet::default();
+        }
+        self.clock.next_interaction();
+        self.clear_event_status_keep_duplicate_hint();
+        let changes = self.with_presenter(|presenter, env| presenter.survey_select(env, index));
+        self.finish_presenter_call(changes)
+    }
+
+    /// Moves the survey selection by `delta` cells, stopping at the first and last one.
+    pub fn survey_step(&mut self, delta: i32) -> ChangeSet {
+        let survey = self.presenter.survey();
+        let Some(last) = survey.cells().len().checked_sub(1) else {
+            return ChangeSet::default();
+        };
+        let step = usize::try_from(delta.unsigned_abs()).unwrap_or(usize::MAX);
+        let target = if delta < 0 {
+            survey.selected_index().saturating_sub(step)
+        } else {
+            survey.selected_index().saturating_add(step).min(last)
+        };
+        self.survey_select(target)
+    }
+
+    /// Takes the selected cell out of the survey and takes its mark away; no file changes. With one cell left the
+    /// survey closes on it.
+    pub fn survey_drop(&mut self) -> ChangeSet {
+        if !self.presenter.survey().is_open() {
+            return ChangeSet::default();
+        }
+        self.clock.next_interaction();
+        self.clear_event_status_keep_duplicate_hint();
+        let (dropped, changes) = self.with_presenter(|presenter, env| presenter.survey_drop_selected(env));
+        let mut result = self.finish_presenter_call(changes);
+        if let Some(path) = dropped {
+            // The cell may show the other member of the entry the mark names.
+            if let Ok(index) = usize::try_from(self.catalog.index_of(&path)) {
+                let entry_path = self.catalog.path_at(index).to_owned();
+                self.survey_marks.remove(&entry_path);
+            }
+            self.survey_marks.remove(&path);
+        }
+        if self.presenter.survey().cells().len() < MIN_SURVEY_CELLS {
+            result.merge(self.close_survey());
+        }
+        result
+    }
+
+    /// The catalog lost files (not the current one) while a survey may be open: their cells go. When the selected cell
+    /// is among them the survey ends on the current photo, never on another cell; with one cell left it closes on it.
+    pub(super) fn drop_unlisted_survey_cells(&mut self) -> ChangeSet {
+        if !self.presenter.survey().is_open() {
+            return ChangeSet::default();
+        }
+        let (selected_kept, changes) = self.with_presenter(|presenter, env| presenter.survey_remove_unlisted(env));
+        let mut result = self.finish_presenter_call(changes);
+        if !selected_kept {
+            result.merge(self.present_request(PresentRequest::new(self.catalog.current_index())));
+        } else if self.presenter.survey().cells().len() < MIN_SURVEY_CELLS {
+            result.merge(self.close_survey());
+        }
+        result
+    }
+
+    /// Leaves the survey and presents the selected photo (the current one when that cell is gone).
+    pub fn close_survey(&mut self) -> ChangeSet {
+        if !self.presenter.survey().is_open() {
+            return ChangeSet::default();
+        }
+        self.clock.next_interaction();
+        self.clear_event_status_keep_duplicate_hint();
+        self.leave_survey()
+    }
+
+    /// The photo of a cell left the list by a Move or Recycle (C7): the cell goes and the rest stay on screen, before
+    /// the file operation is over. With one cell left the survey closes on it.
+    pub(super) fn keep_survey_after_removal(&mut self) -> ChangeSet {
+        let changes = self.with_presenter(|presenter, env| presenter.survey_remove_acted(env));
+        if let Some(preload) = &self.preload_controller {
+            preload.catalog_changed(&self.catalog);
+        }
+        let mut result = self.finish_presenter_call(changes);
+        if self.presenter.survey().cells().len() < MIN_SURVEY_CELLS {
+            // Not `close_survey`: like any file action, this keeps the status warnings.
+            result.merge(self.leave_survey());
+        }
+        result
+    }
+
+    /// Presents the selected cell, or the current photo, in place of the survey. Works with no cells left too.
+    fn leave_survey(&mut self) -> ChangeSet {
+        let selected = self.presenter.survey().selected_path().map(str::to_owned);
+        let mut index = selected.as_deref().map_or(-1, |path| self.catalog.index_of(path));
+        let mut path_override = None;
+        match (selected, usize::try_from(index)) {
+            (Some(path), Ok(slot)) => {
+                if !eq_ignore_case(&path, self.catalog.path_at(slot)) {
+                    path_override = Some(path);
+                }
+            }
+            _ => index = self.catalog.current_index(),
+        }
+        if index < 0 {
+            let changes =
+                self.with_presenter(crate::coordinators::presenter::state::ImagePresenter::clear_presentation);
+            return self.finish_presenter_call(changes);
+        }
+        let mut result = self.present_request(PresentRequest {
+            index,
+            allow_compare: true,
+            path_override,
+            include_capture_group_in_compare: false,
+        });
+        result.main.insert(super::state::MainProperty::CapturePairBadge);
         result
     }
 
@@ -362,9 +541,13 @@ impl MainViewModel {
         if self.file_turn_waiting() {
             self.deferred.clear();
         }
+        // Rust-only (C6): the marks and the survey belong to the folder being left. Closing first keeps a photo on
+        // screen when the new scan fails.
+        self.survey_marks.clear();
+        let mut unfiltered = self.close_survey();
         // Rust-only (L5): a folder open or reload drops the filter and the values read. The photos are all shown again
         // at once: the old list stays when the scan fails.
-        let unfiltered = self.clear_library_view();
+        unfiltered.merge(self.clear_library_view());
         self.library.reset();
         self.folder_load_epoch += 1;
         let epoch = self.folder_load_epoch;
@@ -819,7 +1002,7 @@ impl MainViewModel {
         &mut self,
         request: &crate::viewmodels::compare_view::CompareRequest,
     ) -> (bool, ChangeSet) {
-        if !self.presenter.multi_view_visible() {
+        if !self.presenter.multi_view_visible() || self.presenter.survey().is_open() {
             return (false, ChangeSet::default());
         }
         let step = self.viewer.borrow().zoom_step();
@@ -835,7 +1018,7 @@ impl MainViewModel {
         contents: [crate::input::primitives::RectD; 2],
         dpi_scale: f64,
     ) -> ChangeSet {
-        if !self.presenter.multi_view_visible() {
+        if !self.presenter.multi_view_visible() || self.presenter.survey().is_open() {
             return ChangeSet::default();
         }
         let changes = self.with_presenter(|presenter, env| presenter.compare_layout_changed(env, contents, dpi_scale));

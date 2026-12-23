@@ -5,6 +5,7 @@
 use std::time::Instant;
 
 use pr_core::abstractions::FileStat;
+use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::catalog::types::CatalogEntry;
 use pr_core::diagnostics::perf::{self, PhotoReviewPerf};
 use pr_core::model::LoadingMode;
@@ -123,6 +124,8 @@ impl ImagePresenter {
         let effects = self.zoom_detail.reset();
         self.apply_zoom_effects(effects);
         self.multi_detail.reset(); // and the Compare originals of the previous pair
+        self.end_survey(); // Rust-only (C6): whatever is presented replaces the survey
+        self.develop.on_navigation(&path); // Rust-only (E3): and the edits of the previous photo
         self.preload.notify_navigation(index);
 
         let perf_path_id = if perf { perf::path_id(&path) } else { String::new() };
@@ -245,6 +248,7 @@ impl ImagePresenter {
         if !is_override {
             if let Some(stale) = entry.as_ref().filter(|entry| !entry.matches(&stat)) {
                 if stale.length.is_some() && stale.last_write_utc.is_some() {
+                    self.develop.forget(&path); // Rust-only (E3): another picture, or another edit of it
                     if let Err(error) = self.evict_cached_path(&path) {
                         AppLog::global().error(
                             &format!("ShowImage evict failed token={token} path={path}"),
@@ -452,7 +456,9 @@ impl ImagePresenter {
                 .as_ref()
                 .and_then(|key| self.preview_service.try_get_known_original_dimensions(key));
             let (width, height) = known.unwrap_or((thumbnail.original_width(), thumbnail.original_height()));
-            self.update_current_image(Some(thumbnail.platform_image().clone()), width, height, Some(&nav.path));
+            // Rust-only (E3): a placeholder is never edited.
+            self.develop.clear_current();
+            self.assign_image(Some(thumbnail.platform_image().clone()), width, height, Some(&nav.path));
             if nav.perf {
                 self.sink.trace_presented(token, "thumbnail", perf::timestamp());
             }
@@ -569,6 +575,7 @@ impl ImagePresenter {
                 // Fire and forget: the run continues on the scheduler's own workers.
                 self.preload.catalog_changed(env.catalog);
                 drop(self.preload.preload_around(index));
+                self.prefetch_edit(env.catalog, index, nav.previous_navigation_path.as_deref());
             }
         }
         if nav.perf {
@@ -585,6 +592,26 @@ impl ImagePresenter {
         if self.clock.is_navigation_current(token) {
             self.preload.catalog_changed(env.catalog);
             drop(self.preload.preload_around(index));
+            self.prefetch_edit(env.catalog, index, None);
+        }
+    }
+
+    /// Rust-only (E3): prepares the edit of the neighbour in the direction of travel.
+    fn prefetch_edit(&mut self, catalog: &ReviewCatalog, index: i32, previous: Option<&str>) {
+        if self.multi_view_visible() {
+            return;
+        }
+        let backwards = previous.is_some_and(|previous| catalog.index_of(previous) > index);
+        let next = if backwards {
+            index.checked_sub(1)
+        } else {
+            index.checked_add(1)
+        };
+        let slot = next
+            .and_then(|next| usize::try_from(next).ok())
+            .filter(|slot| *slot < catalog.count());
+        if let Some(slot) = slot {
+            self.develop.prefetch(catalog.path_at(slot));
         }
     }
 }

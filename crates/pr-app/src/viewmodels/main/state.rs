@@ -35,6 +35,7 @@ use super::library::LibraryState;
 use super::navigation::{Deferred, OwnershipRequest, PendingOpen};
 use super::notify_move::SinkLog;
 use super::rating::{AfterWrites, RatingSwitch, RatingSwitchEvent};
+use crate::coordinators::develop::{EditSource, ToneRenderer};
 use crate::coordinators::duplicate_cleanup::{DuplicateCleanupController, DuplicateCleanupEvent};
 use crate::coordinators::file_action_gate::{FileActionGate, GateTurn};
 use crate::coordinators::file_actions::recycle::{FileActionController, FileActionEvent, TextSource};
@@ -56,6 +57,7 @@ use crate::viewmodels::info_overlay::{
     FolderInfoLabels, InfoOverlayChanges, InfoOverlayRefresh, InfoOverlayViewModel, SearchOutcome,
     SiblingSearch as OverlaySiblingSearch, ViewInputs,
 };
+use crate::viewmodels::survey::{SurveyMarks, SurveyViewModel};
 use crate::viewmodels::viewer_state::{ViewerChanges, ViewerState, ViewerUpdate};
 
 // ---- Change notification ------------------------------------------------------------------------
@@ -882,6 +884,9 @@ pub struct MainViewModel {
     pub(super) close_failures: Vec<String>,
     // ---- Rust-only (L5): filter and sort (`library`) ----
     pub(super) library: LibraryState,
+
+    // ---- Rust-only (C6): the photos marked for a survey (the survey itself lives in the presenter) ----
+    pub(super) survey_marks: SurveyMarks,
 }
 
 impl fmt::Debug for MainViewModel {
@@ -983,6 +988,7 @@ impl MainViewModel {
             close_deferred: Cell::new(false),
             close_failures: Vec::new(),
             library: LibraryState::default(),
+            survey_marks: SurveyMarks::default(),
         }
     }
 
@@ -1003,12 +1009,27 @@ impl MainViewModel {
         self.presenter.set_defer_next_preload_kick(value);
     }
 
+    /// Rust-only (E3): shows edited photos with their edit. Once, before the first photo.
+    pub fn set_develop(&mut self, source: Arc<dyn EditSource>, renderer: ToneRenderer) {
+        self.presenter.set_develop(source, renderer);
+    }
+
     /// C# `Compare` (the instance lives in the presenter).
     pub fn compare(&self) -> &CompareViewModel {
         self.presenter.compare()
     }
 
-    /// Rust-only (Lightroom plan C2): several photos are on screen (today: Compare).
+    /// Rust-only (C6): the survey view (no cells while it is closed).
+    pub fn survey(&self) -> &SurveyViewModel {
+        self.presenter.survey()
+    }
+
+    /// Rust-only (C6): the photos marked for the next survey.
+    pub fn survey_marks(&self) -> &SurveyMarks {
+        &self.survey_marks
+    }
+
+    /// Rust-only (Lightroom plan C2): several photos are on screen (Compare or the survey).
     pub fn multi_view_visible(&self) -> bool {
         self.presenter.multi_view_visible()
     }
@@ -1463,6 +1484,10 @@ impl MainViewModel {
         }
         if changes.contains(PresenterChanges::COMPARE) {
             result.compare = crate::viewmodels::compare::CompareChanges::all();
+            self.refresh_metadata_read();
+        }
+        // Rust-only (C6): the badge and the rating target follow the selected cell.
+        if changes.contains(PresenterChanges::SURVEY) {
             self.refresh_metadata_read();
         }
         if pending.navigation_dirty
