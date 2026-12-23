@@ -6,5 +6,7 @@ pub mod cache_image;
 pub mod decoder;
 pub mod embedded_thumbnail;
 pub mod exif_reader;
+pub mod export;
+pub mod export_exif;
 pub mod interop;
 pub mod scaler;
