@@ -10,11 +10,22 @@ use pr_app::overlay::element::ElementNode;
 use pr_app::overlay::metadata_badge::MetadataBadge;
 use pr_app::overlay::model::{EditPanelModel, OverlayModel};
 
+const ROWS: [&str; 8] = [
+    "▸ Exposure +0.50",
+    "Temperature 0",
+    "Tint 0",
+    "Contrast -5",
+    "Crop ratio 3:2",
+    "Crop size 90.0%",
+    "Crop left-right 0",
+    "Crop up-down -250",
+];
+
 fn model() -> OverlayModel {
     OverlayModel {
         edit_panel: Some(EditPanelModel {
             title: "Quick edit".to_owned(),
-            rows: ["▸ Exposure +0.50", "Temperature 0", "Tint 0", "Contrast -5"].map(str::to_owned),
+            rows: ROWS.map(str::to_owned),
         }),
         metadata_badge_text: "★★★★★  ⚑ Pick  ● Green".to_owned(),
         ..OverlayModel::default()
@@ -22,7 +33,7 @@ fn model() -> OverlayModel {
 }
 
 #[test]
-fn the_panel_is_hidden_without_values_and_shows_a_title_and_four_rows_with_them() {
+fn the_panel_is_hidden_without_values_and_shows_a_title_and_its_rows_with_them() {
     let mut panel = EditPanel::new();
     assert_eq!(panel.base().id(), PANEL_ID);
     assert!(!panel.is_visible());
@@ -34,9 +45,9 @@ fn the_panel_is_hidden_without_values_and_shows_a_title_and_four_rows_with_them(
     let rows: Vec<&str> = (0..ROW_IDS.len())
         .map(|at| panel.row(at).expect("row").text())
         .collect();
-    assert_eq!(rows, ["▸ Exposure +0.50", "Temperature 0", "Tint 0", "Contrast -5"]);
-    assert_eq!(panel.row(3).expect("row").base().id(), ROW_IDS[3]);
-    assert!(panel.row(4).is_none());
+    assert_eq!(rows, ROWS);
+    assert_eq!(panel.row(7).expect("row").base().id(), ROW_IDS[7]);
+    assert!(panel.row(8).is_none());
 
     panel.apply(&OverlayModel::default());
     assert!(!panel.is_visible());

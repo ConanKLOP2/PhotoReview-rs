@@ -13,7 +13,7 @@ use crate::input::primitives::f64_same;
 pub struct EditPanelModel {
     pub title: String,
     /// One line per value, the chosen one marked.
-    pub rows: [String; 4],
+    pub rows: [String; 8],
 }
 
 /// C# `OverlayModel` (`internal sealed record`, `init` properties). Strings are never null in Rust; the C# `?? string.Empty`

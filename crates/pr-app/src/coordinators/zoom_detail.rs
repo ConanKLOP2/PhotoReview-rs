@@ -301,6 +301,8 @@ pub struct ZoomDetailLoader {
     zoom: Option<f64>,
     /// C# `_refreshHold`.
     refresh_hold: bool,
+    /// Rust-only (E7): the photo on screen is cropped (see [`ZoomDetailLoader::require_original`]).
+    cropped: bool,
     load: Option<LoadSlot>,
     /// C# `_failedToken`: navigation token whose full-resolution decode failed; -1 = none.
     failed_token: i64,
@@ -376,6 +378,7 @@ impl ZoomDetailLoader {
             showing_original: false,
             zoom: None,
             refresh_hold: false,
+            cropped: false,
             load: None,
             failed_token: -1,
             indicator: None,
@@ -432,6 +435,19 @@ impl ZoomDetailLoader {
         self.original = None;
         self.showing_original = false;
         self.refresh_hold = false;
+        self.cropped = false;
+        effects
+    }
+
+    /// Rust-only (E7): the photo on screen is cropped, so Fit magnifies the part that is kept and "the preview is enough for
+    /// Fit" no longer holds. The viewport is not known here, so the original is wanted at every zoom until the next `reset`.
+    /// (An explicit zoom is relative to the original, so its own preview check stays right.)
+    pub fn require_original(&mut self) -> ZoomDetailEffects {
+        let mut effects = ZoomDetailEffects::new();
+        if !self.cropped {
+            self.cropped = true;
+            self.update(&mut effects);
+        }
         effects
     }
 
@@ -561,7 +577,7 @@ impl ZoomDetailLoader {
             return;
         }
 
-        if self.zoom.is_none() && !self.refresh_hold {
+        if self.zoom.is_none() && !self.refresh_hold && !self.cropped {
             if self.showing_original {
                 self.showing_original = false;
                 effects.push(ZoomDetailEffect::ShowImage {

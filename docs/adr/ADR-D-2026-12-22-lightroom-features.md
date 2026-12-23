@@ -201,7 +201,7 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - The crop is five integers on the upright image (orientation applied first): ratio width and height `0..=10000` (either 0 = the image's own ratio), size `1..=1000` (thousandths of the largest rectangle of that ratio that fits), offsets `-1000..=1000` (position in the free space, 0 centred). Out-of-range values are clamped, never an error. The result is at least 1x1.
 - Values are relative, so preview, full size and export keep the same part, to within a pixel of rounding. Alternative rejected: pixel rectangles, which depend on the resolution they were set at.
 - Crop comes before tone, in one pass with one new buffer. A crop that keeps the whole image with a neutral tone makes no buffer.
-- This step is the renderer only (`pr-imaging` `develop`); the window does not crop yet.
+- E7a is the renderer only (`pr-imaging` `develop`); the window crops since E7b (below).
 
 ### File actions in the survey (plan PR C7)
 
@@ -245,7 +245,7 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - Ctrl+Z does not undo collection changes. Undo of the feature: revert plan PR L8.
 ### Edit recipes (plan PR E1)
 
-- `edits.json` sits next to `collections.json` and follows the store rules above: `{"version": 1, "edits": [{"path", "hash", "length", "exposure", "temperature", "tint", "contrast", "crop": {"left", "top", "width", "height"}, "gone"}]}`. `exposure` is in hundredths of an EV (-200..200), the three others -100..100, all integers, clamped on load. A crop is in 100 000 units per side of the oriented image; an empty or full-frame crop is none. A missing value means no change.
+- `edits.json` sits next to `collections.json` and follows the store rules above: `{"version": 1, "edits": [{"path", "hash", "length", "exposure", "temperature", "tint", "contrast", "crop": {"ratio_width", "ratio_height", "size", "offset_x", "offset_y"}, "gone"}]}`. `exposure` is in hundredths of an EV (-200..200), the three others -100..100, all integers, clamped on load. A crop is the five integers of "Crop geometry" (E7b); the image's own ratio at size 1000 is none. A missing value means no change.
 - A photo is its path (OrdinalIgnoreCase) plus the SHA-256 of the first 64 KiB of its image data and, beyond the plan, the length of the image data to the end of the file, so burst frames that start alike stay apart. A JPEG's image data starts at its first DQT or SOF marker; anything else, a broken JPEG included, starts at byte 0. BMP and TIFF are hashed whole, not only their first 64 KiB: uncompressed, pictures of one size share their length and can start alike. A JPEG with more than 64 KiB of fill bytes counts as broken.
 - Lookup: the live entry of the same path and picture; else, for a `gone` entry there (the picture is back), the live entries of the picture whose file is missing (moved back; if they disagree, no edit), else the `gone` entry itself; else the entries of other paths with the same picture, where live entries win over `gone` ones and candidates with equal recipes count as one (different recipes: no edit); else, for a format other than JPEG, the live entry of the same path, reported as changed. An unrelated photo is not hashed: no entry at its path and none of its length.
 - A recipe found on another path is copied to the new one, never moved, so an offline volume keeps its edit. The old entry, and every other one of this picture with the same recipe, is marked `gone` when its file is not there, which lets a later rename follow the newer entry.
@@ -255,7 +255,7 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 
 ### Showing edited photos (plan PR E3)
 
-- The single view shows a photo that has an edit with its tone applied; the crop (E7), thumbnails and the Compare view are not edited. Without any edit the only cost is one job per folder that finds no `edits.json`.
+- The single view shows a photo that has an edit with its tone and crop (E7b) applied; thumbnails and the Compare view are not edited. Without any edit the only cost is one job per folder that finds no `edits.json`.
 - The lookup and the render run on a worker. The photo shows unedited first and the edited image swaps in as the same source (no fade, zoom and pan kept), except for the neighbour in the direction of travel, whose edit is prepared ahead. At another size of a photo already shown edited (zoom to 100 %), the edited image on screen stays until the new one is ready, so unedited pixels do not flash in.
 - At most four edited previews and one edited full-resolution image are held, outside the RAM cache budget; edited images never enter the preview or disk cache. Leaving a photo releases its full-resolution edit.
 - File actions do not wait for an edit being rendered.
@@ -274,7 +274,7 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 
 - Edit mode belongs to the view model and follows the photo on screen: Left and Right stay in it and read the next recipe. `E`, Esc, Compare, survey, a folder load, an empty list and closing the window leave it. It does not open in Compare or survey.
 - Feedback is the status line ("Edit: Exposure +0.50") and, since E5, the panel. Edit mode keeps the info overlay from hiding while editing. A key that would rate does nothing in edit mode, it does not fall back to a zoom; `[`, `]`, `E` and Backspace give way to a user binding.
-- The recipe and fingerprint of a photo are read when the mode reaches it, fresh from `edits.json`; a damaged, newer, locked or unreadable file refuses the mode, so nothing is overwritten. Until it is read the value keys do nothing. Only the four tone values change; a stored crop is kept.
+- The recipe and fingerprint of a photo are read when the mode reaches it, fresh from `edits.json`; a damaged, newer, locked or unreadable file refuses the mode, so nothing is overwritten. Until it is read the value keys do nothing. The value keys change the four tone values and, since E7b, the crop.
 - Steps (Shift): exposure 0.10 EV (0.50), the others 5 (20). Up and Down stop at the first and last parameter.
 - A recipe is saved 500 ms after the last change, and at once when the photo, the folder or the mode is left. Saves run one at a time, latest value per photo; a save never reads the photo, so file actions need no hook (a renamed photo is found by its fingerprint). A window close waits for them, and a failure during that wait is shown in a dialog. A failed save gives the stored edit back on screen.
 - While adjusting, the cached preview is rendered, one render at a time, the latest tone winning; a full-resolution image on screen is rendered again after the save delay. The tone set in a window wins there over what was read, until the next folder load after it was saved.
@@ -286,7 +286,7 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 
 ### Edit panel, menu and presets (plan PR E5, UI)
 
-- The panel is read-only: the four values at the right edge, the chosen one marked. It takes no mouse input and is hidden outside edit mode and while a recipe is read. The info overlay does not fade while editing.
+- The panel is read-only: the values (four, eight since E7b) at the right edge, the chosen one marked. It takes no mouse input and is hidden outside edit mode and while a recipe is read. The info overlay does not fade while editing.
 - Presets and copy/paste are reached only from a Rust-only "Quick edit" submenu after the other right-click items; no new keys, so the key table stays. Outside edit mode the submenu only opens the mode. A choice made after another photo or folder came on screen does nothing.
 - Copy on one photo, move with Left or Right (edit mode follows), paste on the next. Paste and apply change the recipe like a key does, so they are shown and saved the same way. A preset is applied with the values the menu showed.
 - The preset list is read on a worker each time edit mode opens and after a save, never when the menu opens. Saving a taken name asks; a window close waits for a preset save, and then reports a taken name instead of asking.
@@ -314,7 +314,16 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - Quality (100, 92, 85, 75; default 92) and longest side (original, 4096, 2560, 2048, 1600; never enlarged) are chosen in the menu and last for the session only: `config.json` keeps the C# format. Alternative rejected: an options dialog before every export.
 - Pixels come from the `WicDirect` backend whatever backend shows the photo, because it converts an ICC profile or EXIF colour space to sRGB. A RAW uses the full decode when that setting is on, else its embedded preview; the status line shows the size written and, for a preview, says that it is not the full picture. A degraded stand-in is refused.
 - The `Export` folder needs no special handling when a folder is opened: listing is not recursive.
-- The crop (E7) enters at `pr_app::coordinators::export::saved_edit`. Undo: revert the PR; exported files stay.
+- The export applies the crop on screen (E7b): an export takes the same tone and crop as the view, and the longest side is measured after the crop. Undo: revert the PR; exported files stay.
+
+### Crop by keyboard (plan PR E7b)
+
+- The crop is four more parameters of edit mode after contrast, changed with the same keys; no new key. Ratio walks `original, 1:1, 5:4, 4:5, 4:3, 3:4, 3:2, 2:3, 16:9, 9:16` (another ratio, only possible by editing the file, shows as "Custom"). Size steps 1 % (Shift 10 %); `]` makes the frame larger. The offsets step 50 (Shift 250); `]` moves right and down, and an offset of an uncropped photo does nothing. Alternative rejected: a separate crop mode with its own keys.
+- Backspace resets the chosen parameter; Shift+Backspace resets all of them, the crop included (before E7b it kept a stored crop, which no key could set). Paste and presets still never change the crop.
+- One representation: `pr_core::edit::recipe::CropRecipe` is what `edits.json` stores and what the renderer takes. The `left, top, width, height` form of E1 (no release wrote one) is read as the photo's own ratio when the rectangle is as wide as it is high in its units; any other cannot be converted without the image size, crops nothing and stays in the file until a crop is set. The file version stays 1: an older build reads the new form as no crop instead of calling the file damaged.
+- The crop is applied before `update_current_image`: the viewer, 100 % zoom, fit and the photo information get the cropped size. The loader, the caches and zoom detail keep working on uncropped images. An explicit zoom is relative to the original, so its "preview is enough" test holds for a crop too; Fit does not, because it magnifies the kept part, so a photo shown cropped loads the full-resolution image at every zoom (the loader does not know the viewport; rejected: estimating it, which risks a blurry picture). The cost is one full decode per cropped photo viewed. Displayed size and rendered pixels can differ by a pixel of rounding.
+- Until the edited image is ready, and after a failed render, the photo shows uncropped at its own size.
+- Undo: revert plan PR E7b; a crop in the new form is then read as none.
 
 ## Owner check (by hand, not in CI)
 

@@ -4,9 +4,10 @@ use std::io::Cursor;
 use std::sync::Arc;
 
 use pr_app::coordinators::develop::{
-    CachedBytes, EditAnswer, EditSource, StoreEditSource, is_photo_changed, render_platform_image,
+    CachedBytes, EditAnswer, EditLook, EditSource, StoreEditSource, is_photo_changed, render_platform_image,
 };
-use pr_core::edit::recipe::{Crop, EditRecipe};
+use pr_app::coordinators::zoom_detail::same_platform_image;
+use pr_core::edit::recipe::{CropRecipe, EditRecipe};
 use pr_core::edit::store::{EditStore, identify};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_imaging::decode_types::{PlatformImage, SourceBytes};
@@ -47,10 +48,20 @@ fn brighter() -> EditRecipe {
 }
 
 fn brighter_tone() -> EditAnswer {
-    EditAnswer::Tone(ToneRecipe {
-        exposure: 100,
-        ..ToneRecipe::default()
+    EditAnswer::Edit(EditLook {
+        tone: ToneRecipe {
+            exposure: 100,
+            ..ToneRecipe::default()
+        },
+        crop: None,
     })
+}
+
+fn half() -> CropRecipe {
+    CropRecipe {
+        size: 500,
+        ..CropRecipe::default()
+    }
 }
 
 #[test]
@@ -102,25 +113,76 @@ fn a_damaged_file_means_no_edits_and_is_left_as_it_is() {
 }
 
 #[test]
-fn a_crop_alone_shows_the_photo_as_it_is() {
+fn a_crop_alone_is_an_edit() {
     let root = TempRoot::new("develop-source");
     let path = photo(&root, "a.jpg");
-    let crop = Crop {
-        left: 0,
-        top: 0,
-        width: 50_000,
-        height: 50_000,
-    };
     save(
         &root,
         &path,
         EditRecipe {
-            crop: Some(crop),
+            crop: Some(half()),
             ..EditRecipe::default()
         },
     );
 
-    assert_eq!(source(&root, no_cache()).lookup(&path), EditAnswer::Unchanged);
+    let expected = EditLook {
+        tone: ToneRecipe::default(),
+        crop: Some(half()),
+    };
+    assert_eq!(source(&root, no_cache()).lookup(&path), EditAnswer::Edit(expected));
+}
+
+#[test]
+fn a_look_gives_the_cropped_size_of_the_upright_photo_and_keeps_an_unknown_one() {
+    let look = EditLook {
+        tone: ToneRecipe::default(),
+        crop: Some(CropRecipe {
+            ratio_width: 3,
+            ratio_height: 2,
+            ..CropRecipe::default()
+        }),
+    };
+    // A portrait photo (orientation already applied).
+    assert_eq!(look.size(4000, 6000), (4000, 2667));
+    assert_eq!(look.size(0, 6000), (0, 6000));
+    assert_eq!(EditLook::default().size(4000, 6000), (4000, 6000));
+    let tiny = EditLook {
+        crop: Some(CropRecipe {
+            size: -7,
+            ..CropRecipe::default()
+        }),
+        ..look
+    };
+    assert_eq!(tiny.size(1, 1), (1, 1));
+    assert_eq!(tiny.size(6000, 4000), (6, 4));
+}
+
+#[test]
+fn the_renderer_cuts_the_pixels_and_keeps_a_full_crop_as_the_base() {
+    let mut pixels = PixelBuffer::allocate(4, 2, PixelLayout::Bgr32).expect("buffer");
+    pixels.bytes_mut().expect("bytes").fill(100);
+    let base = PlatformImage::Pixels(Arc::new(pixels));
+    let look = |crop| EditLook {
+        tone: ToneRecipe::default(),
+        crop: Some(crop),
+    };
+
+    let cut = render_platform_image(&base, &look(half()))
+        .expect("render")
+        .expect("a new image");
+    let cut = cut.as_pixels().expect("pixels");
+    assert_eq!((cut.width(), cut.height()), (2, 1));
+
+    // The photo's own 2:1: every pixel stays, and the answer still replaces a smaller crop on screen.
+    let same = CropRecipe {
+        ratio_width: 2,
+        ratio_height: 1,
+        ..CropRecipe::default()
+    };
+    let full = render_platform_image(&base, &look(same))
+        .expect("render")
+        .expect("the base");
+    assert!(same_platform_image(&full, &base));
 }
 
 #[test]
@@ -153,9 +215,12 @@ fn the_renderer_builds_a_new_image_and_leaves_the_base() {
     let mut pixels = PixelBuffer::allocate(2, 2, PixelLayout::Bgr32).expect("buffer");
     pixels.bytes_mut().expect("bytes").fill(100);
     let base = PlatformImage::Pixels(Arc::new(pixels));
-    let tone = ToneRecipe {
-        exposure: 100,
-        ..ToneRecipe::default()
+    let tone = EditLook {
+        tone: ToneRecipe {
+            exposure: 100,
+            ..ToneRecipe::default()
+        },
+        crop: None,
     };
 
     let edited = render_platform_image(&base, &tone)
@@ -167,7 +232,7 @@ fn the_renderer_builds_a_new_image_and_leaves_the_base() {
     let base_bytes = base.as_pixels().expect("pixels").bytes().expect("bytes");
     assert!(base_bytes.iter().all(|byte| *byte == 100));
     assert!(
-        render_platform_image(&base, &ToneRecipe::default())
+        render_platform_image(&base, &EditLook::default())
             .expect("render")
             .is_none()
     );
@@ -229,12 +294,7 @@ fn a_saved_handle_opens_again_with_its_crop_and_a_neutral_one_removes_the_entry(
     let source = source(&root, no_cache());
     let mut handle = source.open(&path).expect("open");
     handle.recipe = EditRecipe {
-        crop: Some(Crop {
-            left: 0,
-            top: 0,
-            width: 50_000,
-            height: 50_000,
-        }),
+        crop: Some(half()),
         ..brighter()
     };
 

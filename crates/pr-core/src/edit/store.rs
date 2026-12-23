@@ -11,8 +11,12 @@
 //! ```json
 //! {"version": 1, "edits": [{"path": "D:\\p\\1.jpg", "hash": "<64 hex>", "length": 123,
 //!   "exposure": 50, "temperature": 0, "tint": 0, "contrast": 0,
-//!   "crop": {"left": 0, "top": 0, "width": 50000, "height": 50000}, "gone": true}]}
+//!   "crop": {"ratio_width": 3, "ratio_height": 2, "size": 900, "offset_x": 0, "offset_y": -200}, "gone": true}]}
 //! ```
+//!
+//! The crop is a [`CropRecipe`]. The first form of it (plan PR E1, written by no release) was a `left`, `top`, `width`,
+//! `height` rectangle in 100 000 units per side. One as wide as it is high keeps the image's ratio and is read as that;
+//! another cannot be converted without the image's size: it crops nothing and stays in the file.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Write as _};
@@ -23,7 +27,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 
-use super::recipe::{Crop, EditRecipe};
+use super::recipe::{CROP_SIZE_FULL, CropRecipe, EditRecipe};
 use crate::abstractions::FileSystem;
 use crate::library::json_store::{JsonStore, StoreError};
 use crate::session::store::Sha256;
@@ -47,6 +51,14 @@ const TEMPERATURE: &str = "temperature";
 const TINT: &str = "tint";
 const CONTRAST: &str = "contrast";
 const CROP: &str = "crop";
+const RATIO_WIDTH: &str = "ratio_width";
+const RATIO_HEIGHT: &str = "ratio_height";
+const SIZE: &str = "size";
+const OFFSET_X: &str = "offset_x";
+const OFFSET_Y: &str = "offset_y";
+const CROP_KEYS: [&str; 5] = [RATIO_WIDTH, RATIO_HEIGHT, SIZE, OFFSET_X, OFFSET_Y];
+/// Units per side of the E1 rectangle.
+const E1_UNITS: u64 = 100_000;
 const LEFT: &str = "left";
 const TOP: &str = "top";
 const WIDTH: &str = "width";
@@ -367,23 +379,75 @@ pub(super) fn slider(fields: &Map<String, Value>, key: &str) -> Option<i32> {
     Some(i32::try_from(value).unwrap_or(if value < 0 { i32::MIN } else { i32::MAX }))
 }
 
-fn crop_side(fields: &Map<String, Value>, key: &str) -> Option<u32> {
-    Some(u32::try_from(integer(fields, key)?.max(0)).unwrap_or(u32::MAX))
+fn crop_side(fields: &Map<String, Value>, key: &str) -> Option<u64> {
+    u64::try_from(integer(fields, key)?.max(0)).ok()
+}
+
+/// The E1 rectangle as a crop. Only one as wide as it is high (the image's own ratio) converts.
+fn from_e1(left: u64, top: u64, width: u64, height: u64) -> Option<CropRecipe> {
+    let side = width.min(E1_UNITS);
+    if side == 0 || side != height.min(E1_UNITS) {
+        return None;
+    }
+    let free = E1_UNITS.saturating_sub(side);
+    // 0..=free becomes -1000..=1000, to the nearest step; a full side has no position.
+    let offset = |at: u64| {
+        let steps = at
+            .min(free)
+            .saturating_mul(2000)
+            .saturating_add(free / 2)
+            .checked_div(free);
+        steps.map_or(0, |steps| i32::try_from(steps).unwrap_or(2000).saturating_sub(1000))
+    };
+    let size = i32::try_from(side.saturating_add(50) / 100).unwrap_or(CROP_SIZE_FULL);
+    Some(CropRecipe {
+        size: size.clamp(1, CROP_SIZE_FULL),
+        offset_x: offset(left),
+        offset_y: offset(top),
+        ..CropRecipe::default()
+    })
+}
+
+/// The `crop` object of an entry: `None` when it is damaged, `Some(None)` when it crops nothing this build can show.
+fn parse_crop(value: &Value) -> Option<Option<CropRecipe>> {
+    let fields = value.as_object()?;
+    if CROP_KEYS.iter().any(|key| fields.contains_key(*key)) {
+        let size = if fields.contains_key(SIZE) {
+            slider(fields, SIZE)?
+        } else {
+            CROP_SIZE_FULL
+        };
+        return Some(Some(CropRecipe {
+            ratio_width: slider(fields, RATIO_WIDTH)?,
+            ratio_height: slider(fields, RATIO_HEIGHT)?,
+            size,
+            offset_x: slider(fields, OFFSET_X)?,
+            offset_y: slider(fields, OFFSET_Y)?,
+        }));
+    }
+    Some(from_e1(
+        crop_side(fields, LEFT)?,
+        crop_side(fields, TOP)?,
+        crop_side(fields, WIDTH)?,
+        crop_side(fields, HEIGHT)?,
+    ))
+}
+
+/// An E1 rectangle that could not be converted: it must survive a save that sets no crop.
+fn is_unconverted(crop: &Value) -> bool {
+    let side = |key: &str| {
+        crop.as_object()
+            .and_then(|fields| crop_side(fields, key))
+            .is_some_and(|side| side > 0)
+    };
+    matches!(parse_crop(crop), Some(None)) && side(WIDTH) && side(HEIGHT)
 }
 
 fn parse_entry(item: &Value) -> Option<EditEntry> {
     let fields = item.as_object()?;
     let crop = match fields.get(CROP) {
         None => None,
-        Some(crop) => {
-            let crop = crop.as_object()?;
-            Some(Crop {
-                left: crop_side(crop, LEFT)?,
-                top: crop_side(crop, TOP)?,
-                width: crop_side(crop, WIDTH)?,
-                height: crop_side(crop, HEIGHT)?,
-            })
-        }
+        Some(crop) => parse_crop(crop)?,
     };
     let recipe = EditRecipe {
         exposure: slider(fields, EXPOSURE)?,
@@ -432,18 +496,25 @@ fn fill(fields: &mut Map<String, Value>, path: &str, fingerprint: Fingerprint, r
     fields.insert(TINT.into(), recipe.tint.into());
     fields.insert(CONTRAST.into(), recipe.contrast.into());
     fields.remove(GONE);
+    let old = fields.remove(CROP);
     let Some(crop) = recipe.crop else {
-        fields.remove(CROP);
+        if let Some(old) = old.filter(is_unconverted) {
+            fields.insert(CROP.into(), old);
+        }
         return;
     };
-    let mut object = match fields.remove(CROP) {
+    let mut object = match old {
         Some(Value::Object(object)) => object,
         _ => Map::new(),
     };
-    object.insert(LEFT.into(), crop.left.into());
-    object.insert(TOP.into(), crop.top.into());
-    object.insert(WIDTH.into(), crop.width.into());
-    object.insert(HEIGHT.into(), crop.height.into());
+    for key in [LEFT, TOP, WIDTH, HEIGHT] {
+        object.remove(key);
+    }
+    object.insert(RATIO_WIDTH.into(), crop.ratio_width.into());
+    object.insert(RATIO_HEIGHT.into(), crop.ratio_height.into());
+    object.insert(SIZE.into(), crop.size.into());
+    object.insert(OFFSET_X.into(), crop.offset_x.into());
+    object.insert(OFFSET_Y.into(), crop.offset_y.into());
     fields.insert(CROP.into(), Value::Object(object));
 }
 

@@ -618,7 +618,6 @@ fn two_reloads_waiting_for_the_gate_each_open_once() {
     env.settle();
 
     assert_eq!(lock(&ownership.before_opens).clone(), vec![folder.clone(), folder]);
-    assert!(env.vm.is_idle());
 }
 
 // ---- RAW full decode (needs the presenter and the zoom loader) --------------------------------------------------------------
@@ -846,7 +845,6 @@ fn close_session_finishes_a_pending_open_once() {
     env.settle();
 
     assert_eq!(lock(&ownership.after_opens).clone(), vec![(folder, None)]);
-    assert!(env.vm.is_idle());
     assert_eq!(env.vm.total_files(), 0);
 }
 

@@ -573,6 +573,7 @@ impl ImagePresenter {
             if let Some(key) = nav.current_key.as_ref() {
                 let effects = self.zoom_detail.on_preview_presented(token, &nav.path, key, image);
                 self.apply_zoom_effects(effects);
+                self.sync_crop_detail();
             }
         }
         let text = status::image_error(
@@ -610,6 +611,7 @@ impl ImagePresenter {
         if let (Some(key), Some(image)) = (nav.current_key.as_ref(), nav.image.as_ref()) {
             let effects = self.zoom_detail.on_preview_presented(token, &nav.path, key, image);
             self.apply_zoom_effects(effects);
+            self.sync_crop_detail();
         }
 
         // Let the frame containing the new image render before the status/session bookkeeping.

@@ -20,6 +20,17 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
+## Lightroom-style features (Rust only)
+
+A shortcut or action you bound to one of these keys keeps its own meaning. The app never changes a photo file: ratings go to the `.xmp` next to a RAW, everything else to the app's own data.
+
+- **Rating, flags, labels** (off by default, switch at the end of the Tools menu): `0`-`5` stars, `6`-`9` red, yellow, green, blue, `P` pick, `X` reject, `U` no flag; with Shift, then the next photo. Ctrl+Z takes the last change back. A lone JPEG, DNG and other formats without a sidecar cannot be rated.
+- **Sidecars**: `.xmp` and `.acr` files follow move, copy, delete, rename and undo.
+- **Filter and sort**, **Collections**: in the right-click menu; `B` adds the photo to the Quick Collection or takes it out.
+- **Compare** zooms and pans both photos together.
+- **Quick edit**: `E` opens it, Up and Down choose a value (exposure, temperature, tint, contrast, crop), `[` and `]` change it (Shift: large step), Backspace resets it (Shift: all). Presets and copy/paste are in the right-click menu. Lightroom does not see these edits.
+- **Export**: Ctrl+E writes a JPEG with the edit to the `Export` folder next to the photo and never overwrites a file.
+
 ## Survey view (Rust only)
 
 Two to four photos side by side. A shortcut or action you bound to one of these keys keeps its own meaning.
