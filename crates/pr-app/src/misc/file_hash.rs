@@ -414,8 +414,8 @@ impl FileHasher for FileHashService {
                 if let Some(existing) = map.get(&key) {
                     let existing = existing.clone();
                     let mut state = existing.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    // A finished flight is never joined: its worker may not have unregistered it yet, and its result
-                    // belongs to the file as it was then (the cache already holds it when it is still valid).
+                    // A finished flight is never joined: its result belongs to the file as it was then (the cache already
+                    // holds it when it is still valid). `complete_flight` never leaves one registered; this is the guard.
                     if state.result.is_some() {
                         drop(state);
                         if map.get(&key).is_some_and(|f| Arc::ptr_eq(f, &existing)) {
@@ -499,43 +499,13 @@ impl FileHasher for FileHashService {
                             "hash computation panicked: {text}"
                         )))))
                     });
-                    let result = if worker_flight.cancel.is_canceled() {
-                        Err(FileHashError::Canceled)
-                    } else {
-                        result
-                    };
-                    let mut state = worker_flight
-                        .state
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    if worker_flight.cancel.is_canceled() {
-                        state.result = Some(Err(FileHashError::Canceled));
-                    } else {
-                        state.result = Some(result);
-                    }
-                    worker_flight.done.notify_all();
-                    drop(state);
-                    let mut map = worker_map.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    // Also for a cancelled flight (C# `TryRemove` runs on every completion): its entry would otherwise stay
-                    // until the same path is hashed again. `ptr_eq` never removes a newer flight for the same path.
-                    if map.get(&worker_key).is_some_and(|f| Arc::ptr_eq(f, &worker_flight)) {
-                        map.remove(&worker_key);
-                    }
+                    complete_flight(&worker_map, &worker_key, &worker_flight, result);
                 }));
                 if let Err(error) = spawned {
                     // No worker will ever run: complete the flight as failed and unregister it, so this caller and any
                     // joined waiter get the error and the next call starts a fresh flight instead of joining a dead one.
-                    let mut state = spawn_flight
-                        .state
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    state.result = Some(Err(FileHashError::Io(Arc::new(error))));
-                    spawn_flight.done.notify_all();
-                    drop(state);
-                    let mut map = spawn_map.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    if map.get(&spawn_key).is_some_and(|f| Arc::ptr_eq(f, &spawn_flight)) {
-                        map.remove(&spawn_key);
-                    }
+                    let error = Err(FileHashError::Io(Arc::new(error)));
+                    complete_flight(&spawn_map, &spawn_key, &spawn_flight, error);
                 }
             }
             let mut state = flight.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -563,6 +533,30 @@ impl FileHasher for FileHashService {
             return result;
         }
     }
+}
+
+/// Unregisters `flight`, publishes its result and wakes every waiter, all under the map lock: a caller that received the
+/// result never finds the flight still registered (C# registers its `TryRemove` continuation before any caller awaits the
+/// task). Lock order map then state, as in `get`. A flight whose last waiter left publishes [`FileHashError::Canceled`].
+fn complete_flight(
+    in_flight: &Mutex<HashMap<String, Arc<InFlight>>>,
+    key: &str,
+    flight: &Arc<InFlight>,
+    result: Result<String, FileHashError>,
+) {
+    let mut map = in_flight.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut state = flight.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Also for a cancelled flight (C# `TryRemove` runs on every completion): its entry would otherwise stay until the
+    // same path is hashed again. `ptr_eq` never removes a newer flight for the same path.
+    if map.get(key).is_some_and(|f| Arc::ptr_eq(f, flight)) {
+        map.remove(key);
+    }
+    state.result = Some(if flight.cancel.is_canceled() {
+        Err(FileHashError::Canceled)
+    } else {
+        result
+    });
+    flight.done.notify_all();
 }
 
 struct ComputeContext<'a> {
@@ -683,6 +677,68 @@ mod tests {
             hash.as_deref(),
             Ok("BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD")
         );
+        assert_eq!(service.in_flight_waiters_for_tests(Path::new(&full)), None);
+    }
+
+    /// Blocks the computation in `start` until the test sends (or drops) the gate.
+    struct GatedSha256(Mutex<std::sync::mpsc::Receiver<()>>);
+
+    impl Sha256Provider for GatedSha256 {
+        fn start(&self) -> io::Result<Box<dyn Sha256Stream>> {
+            let _ = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).recv();
+            PortableSha256Provider.start()
+        }
+    }
+
+    /// Yields until `ready`; the deadline only turns a broken build into a failure instead of a hang.
+    fn spin_until(what: &str, ready: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !ready() {
+            assert!(std::time::Instant::now() < deadline, "timed out waiting for {what}");
+            thread::yield_now();
+        }
+    }
+
+    // New test: a waiter that has the result must not find the flight still registered. Holding the flight's state lock
+    // stops the worker at the publish; by then the flight is unregistered or the worker holds the map lock.
+    #[test]
+    fn a_flight_is_not_visible_as_registered_when_its_result_is_published() {
+        let root = TempRoot::new("file-hash-publish-order");
+        let path = root.join("a.jpg");
+        std::fs::write(&path, b"abc").unwrap_or_else(|error| panic!("write: {error}"));
+        let (gate, opened) = std::sync::mpsc::channel();
+        let service = FileHashService::new(None)
+            .unwrap_or_else(|error| panic!("service: {error:?}"))
+            .with_sha256(Arc::new(GatedSha256(Mutex::new(opened))));
+        let full = pr_core::text::dotnet_path::get_full_path(&path.to_string_lossy())
+            .unwrap_or_else(|error| panic!("full path: {error}"));
+        let key = ignore_case_key(&full);
+
+        thread::scope(|scope| {
+            let caller = scope.spawn(|| service.get(&path, &CancelToken::new()));
+            spin_until("the computation to start", || {
+                service.in_flight_waiters_for_tests(Path::new(&full)) == Some(1)
+            });
+            let flight = service
+                .in_flight
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&key)
+                .cloned()
+                .unwrap_or_else(|| panic!("no flight"));
+            let state = flight.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            drop(gate);
+            spin_until(
+                "the flight to be hidden before its result is published",
+                || match service.in_flight.try_lock() {
+                    Ok(map) => !map.contains_key(&key),
+                    Err(std::sync::TryLockError::WouldBlock) => true,
+                    Err(std::sync::TryLockError::Poisoned(map)) => !map.into_inner().contains_key(&key),
+                },
+            );
+            drop(state);
+            assert!(caller.join().is_ok_and(|result| result.is_ok()));
+        });
         assert_eq!(service.in_flight_waiters_for_tests(Path::new(&full)), None);
     }
 }
