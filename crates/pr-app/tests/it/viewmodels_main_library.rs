@@ -2,12 +2,7 @@
 //! `TempRoot`, with a fake metadata source, preload gate and sidecar writer. Rust-only, no C# counterpart. A held
 //! "metadata-index" job is a scan still on its way.
 
-mod file_action_fakes;
-mod support {
-    pub mod main_env;
-    pub mod presenter_fakes;
-    pub mod preview_fakes;
-}
+use crate::support;
 
 use std::collections::HashMap;
 use std::io;

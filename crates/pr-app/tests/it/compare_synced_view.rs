@@ -157,7 +157,7 @@ fn the_wheel_follows_the_wheel_mode_and_navigation_stays_ignored() {
 #[test]
 fn a_new_pair_starts_at_fit_unless_keep_zoom_is_on() {
     let catalog = LanguageCatalog::try_parse(
-        include_str!("../../../assets/languages/en.json"),
+        include_str!("../../../../assets/languages/en.json"),
         "en.json",
         &mut Vec::new(),
     )
