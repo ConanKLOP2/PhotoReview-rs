@@ -176,8 +176,14 @@ fn run(store: &CollectionStore, op: &CollectionOp) -> (Result<CollectionDone, St
             }
         }),
         CollectionOp::Rename { from, to } => store.rename(from, to).and_then(|renamed| {
-            let taken = !renamed && store.load()?.iter().any(|other| eq_ignore_case(&other.name, to));
-            Ok(if taken {
+            if renamed {
+                return Ok(CollectionDone::Nothing);
+            }
+            let list = store.load()?;
+            let exists = |name: &str| list.iter().any(|other| eq_ignore_case(&other.name, name));
+            Ok(if !exists(from) {
+                CollectionDone::Gone
+            } else if exists(to) {
                 CollectionDone::NameTaken
             } else {
                 CollectionDone::Nothing
@@ -365,7 +371,7 @@ impl MainViewModel {
                 });
                 self.set_status_text(&text)
             }
-            (CollectionOp::Toggle { name, .. }, CollectionDone::Gone) => {
+            (CollectionOp::Toggle { name, .. } | CollectionOp::Rename { from: name, .. }, CollectionDone::Gone) => {
                 let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::CollectionGone { name }));
                 self.set_failure_status(&text)
             }

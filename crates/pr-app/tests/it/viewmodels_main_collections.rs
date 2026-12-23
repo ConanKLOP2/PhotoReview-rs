@@ -346,6 +346,23 @@ fn a_collection_another_window_deleted_is_not_made_again() {
 }
 
 #[test]
+fn a_rename_of_a_collection_another_window_deleted_says_so() {
+    let mut rig = Rig::new();
+    rig.answer(Some("Trip"));
+    rig.choose(&CollectionAction::New);
+    assert!(rig.store.delete("Trip").expect("delete"));
+
+    rig.answer(Some("Holiday"));
+    rig.choose(&CollectionAction::Rename("Trip".to_owned()));
+
+    assert!(rig.contents().is_empty());
+    assert_eq!(
+        rig.env.vm.status_text(),
+        feature_texts::english(FeatureText::CollectionGone { name: "Trip" })
+    );
+}
+
+#[test]
 fn the_name_box_of_a_new_collection_has_no_menu_ellipsis() {
     let mut rig = Rig::new();
     rig.answer(None);
