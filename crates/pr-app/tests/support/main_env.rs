@@ -1294,6 +1294,7 @@ impl MainEnv {
     // ---- driving ----
 
     /// Runs every queued job, pumps the view model, and waits (bounded) for the presenter's worker threads, until nothing is outstanding.
+    /// Its return proves idleness: do not assert `vm.is_idle()` after it, a decode thread may still deliver a late wake.
     pub fn settle(&mut self) -> ChangeSet {
         self.settle_until("the view model to become idle", |_| false)
     }

@@ -984,12 +984,7 @@ fn overlay_sibling_search_job_panic_still_releases_the_pending_count() {
     assert!(!env.vm.is_idle());
 
     assert!(env.runner.run_tagged("overlay-siblings"));
-    env.pump();
-
-    assert!(
-        env.vm.is_idle(),
-        "the panicked job must have released its pending count"
-    );
+    env.settle(); // times out unless the panicked job released its pending count
 }
 
 // A panic in the sibling-folder-search job must still deliver `SiblingFound` (an error), so
@@ -1002,12 +997,7 @@ fn sibling_folder_search_job_panic_still_releases_the_pending_count() {
     assert!(!env.vm.is_idle());
 
     assert!(env.runner.run_tagged("sibling-folder-search"));
-    env.pump();
-
-    assert!(
-        env.vm.is_idle(),
-        "the panicked job must have released its pending count"
-    );
+    env.settle(); // times out unless the panicked job released its pending count
 }
 
 #[test]
