@@ -20,6 +20,21 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
+## Survey view (Rust only)
+
+Two to four photos side by side. A shortcut or action you bound to one of these keys keeps its own meaning.
+
+| Key | Effect |
+|---|---|
+| `S` | mark or unmark the photo for the survey (at most four) |
+| `N` | open the survey (the marked photos, else this one and the next ones), or close it |
+| Left, Right, click | select a photo |
+| Backspace | take the selected photo out of the survey (no file changes) |
+| Esc | close the survey |
+| Rating keys (with rating on) | rate the selected photo; with Shift, then select the next one |
+
+The file actions work on the selected photo. Details: [the ADR](docs/adr/ADR-D-2026-12-22-lightroom-features.md).
+
 ## Shared assets
 
 Language catalogs and test fixtures come from the C# repo:

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use pr_app::input::key_id::KeyId;
 use pr_app::input::primitives::KeyModifiers;
 use pr_app::input::review_command::{ReviewCommand, ReviewCommandType};
-use pr_app::input::shortcut_router::{RouteState, ShortcutRouter};
+use pr_app::input::shortcut_router::{RouteState, ShortcutRouter, SurveyKeys};
 use pr_app::services::shortcut_key_name::KeyIdNameValidator;
 use pr_core::model::enums::FileOperationType;
 use pr_core::settings::app_settings::{AppSettings, EnglishSettingsTexts};
@@ -1138,6 +1138,7 @@ fn state_at(inputs: &Value, index: i64) -> RouteState {
         // Rust-only, off like C#.
         rating_enabled: false,
         collections_enabled: false,
+        survey: SurveyKeys::Off,
     }
 }
 

@@ -32,6 +32,7 @@ use super::state::{ChangeSet, EventStatus, MainEvent, MainViewModel};
 use crate::coordinators::folder_load::state::{FolderLoadCx, FolderLoadEvent, FolderLoadStep, FolderLoadUpdate};
 use crate::coordinators::presenter::state::PresentRequest;
 use crate::coordinators::sibling_navigator::{SiblingNavError, SiblingSearch};
+use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::viewmodels::survey::{MAX_SURVEY_CELLS, MIN_SURVEY_CELLS, MarkOutcome, survey_paths};
 
 /// C# `ArgumentException.ThrowIfNullOrWhiteSpace(folder)` of `OpenFolderCoreAsync`: the only synchronous failure of an open.
@@ -202,7 +203,7 @@ impl MainViewModel {
         result
     }
 
-    // ---- survey (Rust-only, C6; the keys come with C8) ----
+    // ---- survey (Rust-only, C6; the keys and texts are C8) ----
 
     /// Marks the photo on screen (the selected cell of Compare) for the next survey, or takes the mark away.
     /// Refused when the window is closed, the survey is open, there is no photo, or keys that will change the photo
@@ -254,6 +255,41 @@ impl MainViewModel {
         self.clear_event_status_keep_duplicate_hint();
         let changes = self.with_presenter(|presenter, env| presenter.open_survey(env, paths, &selected));
         self.finish_presenter_call(changes)
+    }
+
+    /// The mark key: [`toggle_survey_mark`](Self::toggle_survey_mark) and a status line that says what happened.
+    pub fn mark_for_survey(&mut self) -> ChangeSet {
+        let outcome = self.toggle_survey_mark();
+        let count = self.survey_marks.paths().len();
+        self.show_survey_text(match outcome {
+            MarkOutcome::Marked => FeatureText::SurveyMarked { count },
+            MarkOutcome::Unmarked => FeatureText::SurveyUnmarked { count },
+            MarkOutcome::Full => FeatureText::SurveyMarksFull,
+            MarkOutcome::Refused => return ChangeSet::default(),
+        })
+    }
+
+    /// The survey key: closes the open survey, else opens one and says why it cannot when the reason lasts (a file
+    /// action, fewer than two photos).
+    pub fn toggle_survey(&mut self) -> ChangeSet {
+        if self.presenter.survey().is_open() {
+            return self.close_survey();
+        }
+        if self.is_closed {
+            return ChangeSet::default();
+        }
+        if self.file_action_gate.is_held() || !self.queued_file_commands.is_empty() {
+            return self.show_operation_busy();
+        }
+        if survey_paths(&self.catalog, &self.survey_marks, None).is_empty() {
+            return self.show_survey_text(FeatureText::SurveyNeedsTwo);
+        }
+        self.open_survey()
+    }
+
+    fn show_survey_text(&mut self, sentence: FeatureText<'_>) -> ChangeSet {
+        let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), sentence));
+        self.set_status_text(&text)
     }
 
     /// Selects the cell `index` of the survey; it becomes the current photo.
@@ -745,11 +781,14 @@ impl MainViewModel {
                 advance,
                 pressed_at,
             } => {
-                if self.submit_metadata(change, pressed_at) && advance {
+                if !self.submit_metadata(change, pressed_at) || !advance {
+                    ChangeSet::default()
+                } else if self.presenter.survey().is_open() {
+                    // Rust-only (C8): the next cell, as for a key that did not wait.
+                    self.survey_step(1)
+                } else {
                     // Not `next()`: it would queue behind the keys that are still parked.
                     self.step_core(&Deferred::Next)
-                } else {
-                    ChangeSet::default()
                 }
             }
             step => self.step_core(&step),

@@ -269,7 +269,12 @@ impl MainViewModel {
             ..ChangeSet::default()
         };
         if advance {
-            changes.merge(self.next());
+            changes.merge(if self.presenter.survey().is_open() {
+                // Rust-only (C8): the next cell; the survey stays open.
+                self.survey_step(1)
+            } else {
+                self.next()
+            });
         }
         changes
     }

@@ -4,6 +4,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use pr_app::coordinators::presenter::state::PresenterChanges;
 use pr_app::coordinators::traits::IPreloadController;
 use pr_app::coordinators::zoom_detail::WakeFn;
 use pr_app::viewmodels::main::{ChangeSet, MainProperty, MainViewModel};
@@ -83,7 +84,8 @@ pub fn fan_out_changes(steps: &dyn ChangeSteps, changes: &ChangeSet) {
         steps.notify_current_index();
     }
     fan_out_viewer(steps, changes.viewer);
-    if !changes.compare.is_empty() {
+    // Rust-only (C8): the survey is drawn on the compare panel; its cells and images are reported by the presenter.
+    if !changes.compare.is_empty() || changes.presenter.contains(PresenterChanges::SURVEY) {
         steps.on_compare_changed();
     }
     if !steps.is_disposed() {

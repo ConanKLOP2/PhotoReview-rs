@@ -14,6 +14,7 @@ use std::time::Duration;
 use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::services::render::gpu_image::PrefetchStatus;
 use pr_app::services::render::{DrawContext, GpuImageCache};
+use pr_app::viewmodels::main::MainViewModel;
 use pr_core::abstractions::{UiDispatcher, UiPriority};
 use pr_core::diagnostics::perf::STOPWATCH_FREQUENCY;
 use pr_core::model::enums::ImageTransition;
@@ -30,7 +31,7 @@ use super::lookup_pool::{LookupPool, lookup_work};
 use pr_app::viewport::sync_view::SyncView;
 
 use crate::host::contracts::ShellWindowApi;
-use crate::shell_viewing::compare::{CompareFrame, CompareSide, layout};
+use crate::shell_viewing::compare::{CompareFrame, CompareSide, GridFrame, layout};
 use crate::shell_viewing::composer::{
     ComposedFrame, ComposerOptions, PresentationComposer, PresentationInputs, ScheduleOnUi,
 };
@@ -210,7 +211,32 @@ pub struct ViewingState {
     pub(super) compare_paint_cache: RefCell<ComparePaintSnapshot>,
 }
 
-/// `(visible, left, right, left selected, right selected, synced view)` as `draw_presentation` reads them from the view model.
+/// Rust-only (C8): the survey as one paint needs it.
+#[derive(Debug, Clone)]
+pub(super) struct SurveyPaint {
+    /// The previews by cell; `None` while a cell is loading or when it failed.
+    images: [Option<Arc<PixelBuffer>>; layout::MAX_CELLS],
+    count: usize,
+    selected: usize,
+}
+
+/// `None` while the survey is closed.
+fn survey_paint(view_model: &MainViewModel) -> Option<SurveyPaint> {
+    let survey = view_model.survey();
+    let cells = survey.cells();
+    survey.is_open().then(|| SurveyPaint {
+        images: std::array::from_fn(|index| {
+            cells
+                .get(index)
+                .and_then(|cell| cell.image())
+                .and_then(|image| image.platform_image().as_pixels().cloned())
+        }),
+        count: cells.len().min(layout::MAX_CELLS),
+        selected: survey.selected_index(),
+    })
+}
+
+/// `(visible, left, right, left selected, right selected, synced view, survey)` as `draw_presentation` reads them from the view model.
 pub(super) type ComparePaintSnapshot = (
     bool,
     Option<Arc<DecodedImage>>,
@@ -218,6 +244,7 @@ pub(super) type ComparePaintSnapshot = (
     bool,
     bool,
     SyncView,
+    Option<SurveyPaint>,
 );
 
 impl std::fmt::Debug for ViewingState {
@@ -240,7 +267,7 @@ impl Default for ViewingState {
             pacer: RefCell::new(FramePacer::new()),
             stats: RefCell::new(FrameStats::new(STOPWATCH_FREQUENCY)),
             gpu_cache_clear_count: Cell::new(0),
-            compare_paint_cache: RefCell::new((false, None, None, false, false, SyncView::fit())),
+            compare_paint_cache: RefCell::new((false, None, None, false, false, SyncView::fit(), None)),
         }
     }
 }
@@ -518,7 +545,9 @@ impl MainWindowInner {
                 return;
             };
             let compare = view_model.compare();
-            if view_model.multi_view_visible() {
+            if let Some(paint) = survey_paint(&view_model) {
+                compare_retained_ids(paint.images.each_ref().map(Option::as_ref))
+            } else if view_model.multi_view_visible() {
                 let pixels = |image: Option<&Arc<DecodedImage>>| {
                     image.and_then(|image| image.platform_image().as_pixels().cloned())
                 };
@@ -577,7 +606,7 @@ impl MainWindowInner {
         // the view model is not lent to the composer; the borrow ends with the clones. A modal command (`show_settings`) holds the mutable
         // borrow for its whole nested message loop and that loop paints (C# has no lock: the paint reads the object as it is): `try_borrow` then
         // falls back to the compare state of the last frame that could read it, instead of panicking on the UI thread.
-        let (compare_visible, left, right, left_selected, right_selected, compare_view) =
+        let (compare_visible, left, right, left_selected, right_selected, compare_view, survey) =
             match self.view_model.try_borrow() {
                 Ok(view_model) => {
                     let compare = view_model.compare();
@@ -588,6 +617,7 @@ impl MainWindowInner {
                         compare.is_left_selected(),
                         compare.is_right_selected(),
                         compare.view(),
+                        survey_paint(&view_model),
                     );
                     *self.viewing.compare_paint_cache.borrow_mut() = snapshot.clone();
                     snapshot
@@ -618,8 +648,16 @@ impl MainWindowInner {
                 right_selected,
             },
         };
-        composer.set_compare_view(compare_view);
-        let frame = match composer.draw(context, &inputs) {
+        // Rust-only (C8): the survey cells take the place of the two compare cells, always at Fit.
+        let cells = survey
+            .as_ref()
+            .map(|paint| paint.images.each_ref().map(Option::as_deref));
+        let grid = survey.as_ref().zip(cells.as_ref()).map(|(paint, images)| GridFrame {
+            images: &images[..paint.count],
+            selected: Some(paint.selected),
+        });
+        composer.set_compare_view(if grid.is_some() { SyncView::fit() } else { compare_view });
+        let frame = match composer.draw_with_grid(context, &inputs, grid.as_ref()) {
             Ok(frame) => frame,
             Err(error) => {
                 // The composer popped its clips before reporting, so the frame can still end.
@@ -638,14 +676,14 @@ impl MainWindowInner {
     /// Rust-only: before a compare frame, asks the features how much room the status panel needs below the compare panel and gives
     /// the answer to the composer and the scroll bars. Nothing outside compare (no second overlay layout on the review path).
     pub(super) fn update_compare_bottom(&self, features: &[Rc<dyn MainWindowFeature>]) {
-        let Ok(geometry) = self
-            .view_model
-            .try_borrow()
-            .map(|view_model| view_model.multi_view_visible().then(|| view_model.compare().geometry()))
-        else {
+        let Ok(shown) = self.view_model.try_borrow().map(|view_model| {
+            view_model
+                .multi_view_visible()
+                .then(|| (view_model.survey().is_open(), view_model.compare().geometry()))
+        }) else {
             return;
         };
-        let Some(geometry) = geometry else {
+        let Some((survey_open, geometry)) = shown else {
             return;
         };
         let bottom = features
@@ -661,7 +699,8 @@ impl MainWindowInner {
             bars.set_compare_bottom_margin(bottom);
         }
         // Window size, DPI and status panel height all reach a frame: tell the view model when the cells moved (C4).
-        if self.compare_cells(bottom).is_some_and(|cells| geometry != Some(cells)) {
+        // The survey has no synced view to tell.
+        if !survey_open && self.compare_cells(bottom).is_some_and(|cells| geometry != Some(cells)) {
             self.post_compare_layout();
         }
     }
@@ -712,6 +751,19 @@ impl MainWindowInner {
             return false;
         }
         let client = self.window.client_size_dip();
+        // Rust-only (C8).
+        let survey_cells = self
+            .view_model
+            .try_borrow()
+            .map_or(0, |view_model| view_model.survey().cells().len());
+        if survey_cells > 0 {
+            let bottom = self.viewing.compare_bottom.get();
+            let Some(index) = layout::hit_test_cells_above(client, survey_cells, client_dip, bottom) else {
+                return false;
+            };
+            self.update_view_model(|view_model| view_model.survey_select(index));
+            return true;
+        }
         match layout::hit_test_above(client, client_dip, self.viewing.compare_bottom.get()) {
             Some(CompareSide::Left) => {
                 self.update_view_model(|view_model| view_model.select_compare_left());
