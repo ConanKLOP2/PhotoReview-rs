@@ -213,8 +213,9 @@ struct InputCore {
     activation_key_owned: RefCell<Option<Predicate>>,
     /// C# `EscapeInterceptor`.
     escape_interceptor: RefCell<Option<Predicate>>,
-    /// Rust-only (E4): the Esc held down closed edit mode: its repeats must not go on to close the window.
-    escape_left_edit: Cell<bool>,
+    /// Rust-only: the Esc held down was already used (it left edit mode or the survey, or cancelled a duplicate check or an export): its repeats do
+    /// nothing, so they never go on to leave full screen or close the window.
+    escape_used: Cell<bool>,
     /// C# `PointerActivity` handlers.
     pointer_activity: RefCell<Vec<(EventHandlerId, ActivityHandler)>>,
     next_activity_id: Cell<EventHandlerId>,
@@ -224,8 +225,6 @@ struct InputCore {
     in_pointer_call: Cell<bool>,
     /// Rust-only (C3): the drag that pans the compare cells.
     compare_drag: Cell<Option<CompareDrag>>,
-    /// Rust-only (C8): the Esc that is still held has left the survey, so its repeats must not close the window.
-    escape_left_survey: Cell<bool>,
     capture_lost_while_busy: Cell<bool>,
     /// The `Deactivated` subscription, removed by `dispose`.
     deactivated_subscription: Cell<Option<EventHandlerId>>,
@@ -501,13 +500,12 @@ impl ShellInput {
             overlay_hit_test: RefCell::new(None),
             activation_key_owned: RefCell::new(None),
             escape_interceptor: RefCell::new(None),
-            escape_left_edit: Cell::new(false),
+            escape_used: Cell::new(false),
             pointer_activity: RefCell::new(Vec::new()),
             next_activity_id: Cell::new(1),
             last_pointer_position: Cell::new(None),
             in_pointer_call: Cell::new(false),
             compare_drag: Cell::new(None),
-            escape_left_survey: Cell::new(false),
             capture_lost_while_busy: Cell::new(false),
             deactivated_subscription: Cell::new(None),
             disposed: Cell::new(false),
@@ -1122,12 +1120,12 @@ impl InputCore {
         let host = &self.deps.host;
         let modifiers = (self.deps.environment.modifiers)();
 
-        // Rust-only (E4): see `escape_left_edit`.
+        // Rust-only: see `escape_used`.
         if key == KeyId::ESCAPE {
-            if is_repeat && self.escape_left_edit.get() {
+            if is_repeat && self.escape_used.get() {
                 return true;
             }
-            self.escape_left_edit.set(false);
+            self.escape_used.set(false);
         }
         // Rust-only (E4): in edit mode the arrows belong to the router, also when zoomed in.
         let editing = host.is_edit_mode();
@@ -1149,22 +1147,14 @@ impl InputCore {
         if arrow_consumed {
             return true;
         }
-        // Rust-only (C8): a held Esc that left the survey does nothing more.
-        if !is_repeat {
-            self.escape_left_survey.set(false);
-        } else if key == KeyId::ESCAPE && self.escape_left_survey.get() {
-            return true;
-        }
         // R7-6: Esc closes the Tools popup first, not the application.
         if key == KeyId::ESCAPE && Self::call_predicate(&self.escape_interceptor) {
             return true;
         }
-        // Q-R25: Esc during a duplicate check cancels it (before leaving fullscreen or closing); the key is swallowed.
-        if key == KeyId::ESCAPE && host.cancel_duplicate_check() {
-            return true;
-        }
-        // Rust-only (E6): the same for a running export.
-        if key == KeyId::ESCAPE && host.cancel_export() {
+        // Q-R25: Esc during a duplicate check cancels it (before leaving fullscreen or closing); the key is swallowed. Rust-only (E6): the same for
+        // a running export. Its repeats are swallowed too (`escape_used`).
+        if key == KeyId::ESCAPE && (host.cancel_duplicate_check() || host.cancel_export()) {
+            self.escape_used.set(true);
             return true;
         }
         // Space/Enter belong to a focused button or compare cell.
@@ -1193,13 +1183,13 @@ impl InputCore {
         let Some(command) = command else {
             return false;
         };
-        if !is_repeat && key == KeyId::ESCAPE && command == ReviewCommand::TOGGLE_SURVEY {
-            self.escape_left_survey.set(true);
-        }
         // R2-F-06: a file action never repeats while the key is held; the key is still swallowed.
         if !(is_repeat && command.kind.ignores_auto_repeat()) {
-            if key == KeyId::ESCAPE && command.kind == ReviewCommandType::ToggleEdit {
-                self.escape_left_edit.set(true);
+            // Rust-only: an Esc that leaves edit mode or the survey is used up.
+            if key == KeyId::ESCAPE
+                && (command.kind == ReviewCommandType::ToggleEdit || command == ReviewCommand::TOGGLE_SURVEY)
+            {
+                self.escape_used.set(true);
             }
             self.execute_guarded(command);
         }
