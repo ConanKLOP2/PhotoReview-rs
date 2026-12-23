@@ -28,6 +28,16 @@ impl MainViewModel {
         self.library.retarget(renames);
         self.survey_marks.retarget(renames); // Rust-only (C6)
         self.retarget_edit(renames); // Rust-only (E4)
+        // Rust-only: a name typed for this photo and still waiting for its turn follows it to the new path.
+        for record in self.queued_file_commands.values_mut() {
+            if let QueuedKind::Rename {
+                typed_for: Some(typed), ..
+            } = &mut record.kind
+                && let Some(renamed) = renames.get(typed)
+            {
+                typed.clone_from(renamed);
+            }
+        }
         if !renames.is_empty() {
             if let Some(session) = self.current_session.as_mut() {
                 let mut changed = false;

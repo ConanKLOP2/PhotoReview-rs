@@ -1246,6 +1246,21 @@ fn a_queued_prompt_rename_runs_on_the_photo_it_was_typed_for() {
 }
 
 #[test]
+fn a_second_queued_prompt_rename_follows_the_photo_the_first_one_renamed() {
+    let mut rig = Rig::new();
+    rig.env.vm.run_action(1); // Copy to Backup
+    rig.settle_holding_action();
+    rename_by_prompt(&mut rig, "9");
+    rename_by_prompt(&mut rig, "8"); // Still shown as 1.jpg.
+
+    rig.env.settle();
+
+    assert!(rig.exists("8.jpg") && !rig.exists("9.jpg") && !rig.exists("1.jpg"));
+    assert_ne!(rig.env.vm.status_text(), not_run());
+    assert!(!rig.env.vm.is_file_action_in_progress());
+}
+
+#[test]
 fn a_prompt_rename_behind_a_held_navigation_is_refused_and_drops_the_keys_behind_it() {
     let mut rig = pending_order();
     rig.env.vm.next();
