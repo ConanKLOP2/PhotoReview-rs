@@ -302,6 +302,19 @@ impl MetadataEvent {
 }
 
 impl MetadataEvent {
+    /// The photo and change of a rating or flag that was written, by a key or an undo.
+    pub fn written_value(&self) -> Option<(String, XmpChange)> {
+        match &self.0 {
+            Done::Write {
+                photo,
+                change: change @ (XmpChange::Rating(_) | XmpChange::Flag(_)),
+                result: Ok(_),
+                ..
+            } => Some((photo.clone(), change.clone())),
+            _ => None,
+        }
+    }
+
     /// The photo and restored value of an undo that succeeded.
     pub fn undone(&self) -> Option<(&str, &XmpChange)> {
         match &self.0 {
