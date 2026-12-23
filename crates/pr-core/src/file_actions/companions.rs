@@ -21,6 +21,12 @@ use crate::text::eq_ignore_case;
 
 use super::types::{Companion, CompanionKind, PhotoCompanions};
 
+/// Whether the path has a companion extension (`.xmp` or `.acr`, any letter case). No image has one.
+pub fn is_companion_path(path: &str) -> bool {
+    let extension = get_extension(path);
+    eq_ignore_case(extension, ".xmp") || eq_ignore_case(extension, ".acr")
+}
+
 /// What one directory entry is, relative to the photo.
 enum Role {
     /// `<base>.xmp` or `<base>.acr`.
@@ -33,8 +39,8 @@ enum Role {
     Image,
 }
 
-/// The `.xmp` and `.acr` companions of `photo`, probed on `fs` now. `Err` when the folder cannot be listed, or when a file the
-/// answer depends on cannot be inspected (the caller must then not move the photo alone: it cannot tell what would be left behind).
+/// The `.xmp` and `.acr` companions of `photo`, probed on `fs` now. `Err` when the folder cannot be listed (the caller must then
+/// not move the photo alone: it cannot tell what would be left behind).
 pub fn find_companions(fs: &dyn FileSystem, photo: &str) -> io::Result<PhotoCompanions> {
     let directory = match get_directory_name(photo) {
         Some(directory) if !directory.is_empty() => directory,
@@ -91,12 +97,12 @@ pub fn find_companions(fs: &dyn FileSystem, photo: &str) -> io::Result<PhotoComp
         }
     }
     // `<file>.<ext>.xmp` of ANOTHER image is not our `<base>.xmp`: with a photo `IMG_1.cr2.jpg` the file `IMG_1.cr2.xmp` is the
-    // sidecar of the image `IMG_1.cr2` when that image exists. It is probed by name (a wildcard listing of `IMG_1.cr2.*` finds
-    // `IMG_1.cr2` on disk, an in-memory file system does not). When the other image cannot be inspected (access denied, a sharing
-    // violation) the answer is `Err`: guessing would either carry a sidecar of another photo or leave our own behind.
+    // sidecar of the image `IMG_1.cr2` when that image exists. The answer comes from a folder listing of that exact name, never
+    // from a stat: `PhysicalFileSystem::try_get_file_stat` answers `Ok(None)` for a file it cannot inspect (access denied), and
+    // "not there" would carry the sidecar of another photo. A listing that fails is `Err`.
     // Only `.xmp` has a `<file>.<ext>` form; `IMG_1.cr2.acr` is the `<base>.acr` of `IMG_1.cr2.jpg` and nothing else.
     if (is_raw_path(base) || is_supported_with(base, false, true))
-        && fs.try_get_file_stat(&Path::new(&directory).join(base))?.is_some()
+        && !fs.get_stored_file_names(&Path::new(&directory).join(base))?.is_empty()
     {
         base_xmp.clear();
     }

@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use pr_app::coordinators::file_actions::recycle::TextSource;
 use pr_app::misc::file_hash::FileHashTexts;
+use pr_core::file_actions::companion_texts::{self, CompanionText};
 use pr_core::file_actions::journal::JournalTexts;
 use pr_core::file_actions::recovery_retry::RecoveryRetryTexts;
 use pr_core::file_actions::service::FileActionTexts;
@@ -29,6 +30,11 @@ fn ambient_get(key: &str) -> String {
 /// `Localizer::current().format_with(key, args, &number_culture())` (C# `Tr.X(args)`).
 fn ambient_format(key: &str, args: &[LocArg]) -> String {
     Localizer::current().format_with(key, args, &number_culture())
+}
+
+/// The Rust-only sidecar sentences (no catalog keys) in the current UI language.
+fn companion_text(text: CompanionText<'_>) -> String {
+    companion_texts::text_for(Localizer::current().code(), text)
 }
 
 /// A count as the catalog argument (C# `int`): saturates instead of wrapping for a count that does not fit.
@@ -123,9 +129,29 @@ impl FileActionTexts for LocalizedTexts {
             &[LocArg::new("message", message), LocArg::new("count", count_arg(count))],
         )
     }
+
+    fn file_action_sidecar_differs(&self, path: &str) -> String {
+        companion_text(CompanionText::Differs(path))
+    }
+
+    fn file_action_sidecar_unreadable(&self, path: &str) -> String {
+        companion_text(CompanionText::Unreadable(path))
+    }
+
+    fn file_action_left_at_destination(&self, names: &str) -> String {
+        companion_text(CompanionText::AtDestination(names))
+    }
+
+    fn file_action_left_in_source(&self, names: &str) -> String {
+        companion_text(CompanionText::StillInSource(names))
+    }
 }
 
 impl UndoTexts for LocalizedTexts {
+    fn undo_sidecars_not_returned(&self, names: &str) -> String {
+        companion_text(CompanionText::NotReturned(names))
+    }
+
     fn core_undo_busy(&self) -> String {
         ambient_get(keys::CORE_UNDO_BUSY)
     }

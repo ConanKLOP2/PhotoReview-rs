@@ -8,9 +8,10 @@ use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use pr_core::catalog::types::CaptureGroup;
+use pr_core::file_actions::companion_texts::{self, CompanionText};
 use pr_core::file_actions::rename::{CaptureGroupRenamePlan, PathKeyMap, RenameNamePolicy, RenameRequest};
 use pr_core::file_actions::types::{
-    CaptureGroupActionRequest, CaptureGroupActionResult, FileActionRequest, FileActionResult,
+    CaptureGroupActionRequest, CaptureGroupActionResult, CompanionReport, FileActionRequest, FileActionResult,
 };
 use pr_core::model::FileOperationType;
 use pr_core::sync::CancelToken;
@@ -74,6 +75,16 @@ pub(super) enum CoreTail {
         journal_not_saved: bool,
         /// Move-to / Copy-to: what runs after this tail ended the core (C# code after `ExecuteFileActionCoreAsync` returned true).
         then: Option<MoveCopyTail>,
+        /// Rust-only (R4a): the sidecar note, appended after the warning.
+        sidecars: Option<String>,
+    },
+    /// Rust-only (R4a): a success that left sidecars behind: the note (and the journal notice) after the presenter, only
+    /// while the folder is still current. Result `Finished{true}`.
+    SidecarNotice {
+        folder_gen: i64,
+        notice: String,
+        journal_not_saved: bool,
+        then: Option<MoveCopyTail>,
     },
     /// C# `else if (journalNotSaved)` branch: nothing else wrote a status for this success except the
     /// presenter, so after it finished and only while the folder is still current the status is `StatusActionJournalNotSaved`.
@@ -84,7 +95,12 @@ pub(super) enum CoreTail {
     },
     /// Move failed verification after the source was removed: if still current, `update_session_path`
     /// then status `StatusMoveUnverified(fileName)`. Result `Finished{false}`.
-    UnverifiedMove { folder_gen: i64, source: String },
+    UnverifiedMove {
+        folder_gen: i64,
+        source: String,
+        /// Rust-only (R4a): replaces `StatusMoveUnverified` when the move had sidecars and could not be rolled back.
+        status: Option<String>,
+    },
     /// Failure after a (maybe faulted) present: if still current, status `ActionFailed(name, failure)` and,
     /// for a Recycle that completed no member, the `DialogRecycleFailed*` error dialog. Result `Finished{false}`.
     Failure {
@@ -626,6 +642,40 @@ impl FileActionController {
         self.deps.texts.format(key, args)
     }
 
+    /// `StatusActionFailed(actionName, message)`.
+    fn action_failed_status(&self, action_name: &str, message: Option<&str>) -> String {
+        self.status_of(
+            keys::STATUS_ACTION_FAILED,
+            &[
+                LocArg::new("actionName", action_name.to_string()),
+                LocArg::new("message", message.unwrap_or_default().to_string()),
+            ],
+        )
+    }
+
+    /// Rust-only (R4a): what to tell the user about sidecars that did not travel; `None` when all did or there were none.
+    fn sidecar_notice(&self, report: Option<&CompanionReport>) -> Option<String> {
+        let report = report?;
+        let localizer = self.deps.texts.localizer();
+        let names = |paths: &[String]| paths.iter().map(|p| get_file_name(p)).collect::<Vec<_>>().join(", ");
+        let mut parts = Vec::new();
+        if !report.left_behind.is_empty() {
+            let left = names(&report.left_behind);
+            parts.push(companion_texts::text_for(
+                localizer.code(),
+                CompanionText::LeftBehind(&left),
+            ));
+        }
+        if !report.already_there.is_empty() {
+            let there = names(&report.already_there);
+            parts.push(companion_texts::text_for(
+                localizer.code(),
+                CompanionText::AlreadyThere(&there),
+            ));
+        }
+        (!parts.is_empty()).then(|| parts.join(" "))
+    }
+
     /// `status` followed by a space and `StatusActionJournalNotSaved` when the journal line was not written.
     fn with_journal_notice(&self, status: String, journal_not_saved: bool) -> String {
         if journal_not_saved {
@@ -945,6 +995,18 @@ impl FileActionController {
             // latched before the folder check and the success statuses, so nothing can drop or replace it.
             cx.sink.note_journal_not_saved();
         }
+        if let IoResult::Single(single) = &result {
+            if single.rollback_incomplete {
+                self.deps.log.error(
+                    &format!(
+                        "File action {operation:?} on {} failed and left files out of place: {}",
+                        flight.source,
+                        single.error.as_deref().unwrap_or_default()
+                    ),
+                    None,
+                );
+            }
+        }
         let source_removed = match &result {
             IoResult::Group(g) => {
                 g.members.iter().any(|m| m.completed)
@@ -955,7 +1017,8 @@ impl FileActionController {
 
         // Stale Folder Guard: the user switched folder while the I/O ran. The new folder's catalog, session path, current image
         // and gate state must not be touched. a SUCCESSFUL action is real on disk, so it is registered for Undo
-        // and the user is told. On failure nothing changed on disk (except an unverified Move): no undo, no INV-5 restore.
+        // and the user is told. On failure nothing changed on disk (except an unverified Move, or R4a
+        // `rollback_incomplete`: those two are reported): no undo, no INV-5 restore.
         if !self.deps.clock.is_folder_current(flight.folder_gen) {
             self.report_late(cx, &flight, &result, source_removed, journal_not_saved);
             cx.sink.notify_navigation_state_changed();
@@ -980,12 +1043,19 @@ impl FileActionController {
 
         // a Move that failed verification (size differs) after the source was already removed. It must NOT go back into
         // the catalog; no Undo is registered.
-        if operation == FileOperationType::Move && source_removed && matches!(result, IoResult::Single(_)) {
-            let tail = CoreTail::UnverifiedMove {
-                folder_gen: flight.folder_gen,
-                source: flight.source.clone(),
-            };
-            return self.await_present(cx, tail);
+        if let IoResult::Single(single) = &result {
+            if operation == FileOperationType::Move && source_removed {
+                // R4a: a move with sidecars that could not be undone has its own error; "size differs" would be wrong.
+                let status = single
+                    .rollback_incomplete
+                    .then(|| self.action_failed_status(&flight.action_name, single.error.as_deref()));
+                let tail = CoreTail::UnverifiedMove {
+                    folder_gen: flight.folder_gen,
+                    source: flight.source.clone(),
+                    status,
+                };
+                return self.await_present(cx, tail);
+            }
         }
 
         // A Delete that failed part-way: the members already in the Recycle Bin get a Ctrl+Z (INV-6), BEFORE the catalog restore.
@@ -1032,13 +1102,7 @@ impl FileActionController {
             IoResult::Group(g) => (g.error.clone(), g.members.iter().any(|m| m.completed)),
             IoResult::Single(s) => (s.error.clone(), false),
         };
-        let status = self.status_of(
-            keys::STATUS_ACTION_FAILED,
-            &[
-                LocArg::new("actionName", flight.action_name.clone()),
-                LocArg::new("message", failure.clone().unwrap_or_default()),
-            ],
-        );
+        let status = self.action_failed_status(&flight.action_name, failure.as_deref());
         // Only when nothing at all was deleted: a capture whose members partly reached the Recycle Bin keeps its status text.
         let recycle_failure =
             (operation == FileOperationType::Recycle && !completed_any).then(|| (flight.source.clone(), failure));
@@ -1130,6 +1194,10 @@ impl FileActionController {
                         .show_late_failure_status(&self.deps.texts.get(keys::STATUS_ACTION_JOURNAL_NOT_SAVED));
                 } else if single.succeeded {
                     self.report_late_completion(cx, single);
+                } else if single.rollback_incomplete {
+                    // R4a: the switch of folder must not hide files left half way.
+                    let text = self.action_failed_status(&flight.action_name, single.error.as_deref());
+                    cx.sink.show_late_failure_status(&text);
                 } else if operation == FileOperationType::Move && source_removed {
                     // a Move whose destination could not be verified after the source was removed.
                     cx.sink.show_late_failure_status(
@@ -1166,6 +1234,13 @@ impl FileActionController {
             .map_or_else(|| flight.source.clone(), |e| e.path().to_string());
         cx.sink.update_session_path(&session);
 
+        let sidecars = self.sidecar_notice(match result {
+            IoResult::Group(g) => g.companions.as_deref(),
+            IoResult::Single(s) => s.companions.as_deref(),
+        });
+        // Move-to / Copy-to write their own final status after this one: keep the note in it.
+        self.last_partner_missing_warning.clone_from(&sidecars);
+
         let skipped = match result {
             IoResult::Group(g) => g.skipped_missing.as_deref().filter(|s| !s.is_empty()),
             IoResult::Single(_) => None,
@@ -1187,6 +1262,7 @@ impl FileActionController {
                     is_remove: flight.is_remove,
                     journal_not_saved,
                     then,
+                    sidecars,
                 },
             ));
         }
@@ -1201,7 +1277,7 @@ impl FileActionController {
             };
             show_status(
                 cx,
-                &self.with_journal_notice(text, journal_not_saved),
+                &self.with_journal_notice(with_note(text, sidecars.as_deref()), journal_not_saved),
                 journal_not_saved,
             );
         } else if flight.operation == FileOperationType::Copy {
@@ -1216,9 +1292,24 @@ impl FileActionController {
             );
             show_status(
                 cx,
-                &self.with_journal_notice(copied, journal_not_saved),
+                &self.with_journal_notice(with_note(copied, sidecars.as_deref()), journal_not_saved),
                 journal_not_saved,
             );
+        } else if let Some(notice) = sidecars {
+            // Like the journal notice: the presenter writes its own status, so the note comes after it.
+            let then = match &flight.after {
+                AfterCore::MoveCopyTo(tail) => Some(tail.clone()),
+                AfterCore::Nothing => None,
+            };
+            return SuccessEnd::Step(self.await_present(
+                cx,
+                CoreTail::SidecarNotice {
+                    folder_gen: flight.folder_gen,
+                    notice,
+                    journal_not_saved,
+                    then,
+                },
+            ));
         } else if journal_not_saved {
             // Nothing else wrote a status for this success except the presenter: let it finish first.
             let then = match &flight.after {
@@ -1362,6 +1453,7 @@ impl FileActionController {
                 is_remove,
                 journal_not_saved,
                 then,
+                sidecars,
             } => {
                 follow_up = then;
                 if self.deps.clock.is_folder_current(folder_gen) {
@@ -1369,6 +1461,7 @@ impl FileActionController {
                         keys::STATUS_GROUP_PARTNER_MISSING,
                         &[LocArg::new("fileName", file_name), LocArg::new("missing", missing)],
                     );
+                    let missing_text = with_note(missing_text, sidecars.as_deref());
                     self.last_partner_missing_warning = Some(missing_text.clone());
                     let status = if is_remove && cx.catalog.count() == 0 {
                         format!(
@@ -1386,6 +1479,22 @@ impl FileActionController {
                 }
                 done(true)
             }
+            CoreTail::SidecarNotice {
+                folder_gen,
+                notice,
+                journal_not_saved,
+                then,
+            } => {
+                follow_up = then;
+                if self.deps.clock.is_folder_current(folder_gen) {
+                    show_status(
+                        cx,
+                        &self.with_journal_notice(notice, journal_not_saved),
+                        journal_not_saved,
+                    );
+                }
+                done(true)
+            }
             CoreTail::JournalNotice { folder_gen, then } => {
                 follow_up = then;
                 if self.deps.clock.is_folder_current(folder_gen) {
@@ -1394,7 +1503,11 @@ impl FileActionController {
                 }
                 done(true)
             }
-            CoreTail::UnverifiedMove { folder_gen, source } => {
+            CoreTail::UnverifiedMove {
+                folder_gen,
+                source,
+                status,
+            } => {
                 // the present awaited; a folder opened meanwhile must not get this old Move's session path or status.
                 if self.deps.clock.is_folder_current(folder_gen) {
                     let session = cx
@@ -1402,10 +1515,13 @@ impl FileActionController {
                         .current()
                         .map_or_else(|| source.clone(), |e| e.path().to_string());
                     cx.sink.update_session_path(&session);
-                    cx.sink.set_failure_status(&self.status_of(
-                        keys::STATUS_MOVE_UNVERIFIED,
-                        &[LocArg::new("fileName", get_file_name(&source).to_string())],
-                    ));
+                    let status = status.unwrap_or_else(|| {
+                        self.status_of(
+                            keys::STATUS_MOVE_UNVERIFIED,
+                            &[LocArg::new("fileName", get_file_name(&source).to_string())],
+                        )
+                    });
+                    cx.sink.set_failure_status(&status);
                 }
                 done(false)
             }
@@ -1455,14 +1571,16 @@ impl FileActionController {
         self.with_undo(|u| u.register(result));
 
         let file_name = get_file_name(&result.source).to_string();
+        let sidecars = self.sidecar_notice(result.companions.as_deref());
         match result.operation {
             FileOperationType::Move => {
                 if let Some(destination) = result.destination_path.as_deref().filter(|d| !d.is_empty()) {
                     let folder = get_directory_name(destination).unwrap_or_default();
-                    cx.sink.show_late_action_status(&self.status_of(
+                    let text = self.status_of(
                         keys::STATUS_LATE_MOVE_UNDOABLE,
                         &[LocArg::new("fileName", file_name), LocArg::new("folder", folder)],
-                    ));
+                    );
+                    cx.sink.show_late_action_status(&with_note(text, sidecars.as_deref()));
                 }
             }
             FileOperationType::Recycle if result.permanently_deleted => {
@@ -1479,6 +1597,14 @@ impl FileActionController {
             }
             FileOperationType::Copy => {}
         }
+    }
+}
+
+/// Rust-only (R4a): `text`, followed by a space and `note` when there is one.
+fn with_note(text: String, note: Option<&str>) -> String {
+    match note {
+        Some(note) => format!("{text} {note}"),
+        None => text,
     }
 }
 

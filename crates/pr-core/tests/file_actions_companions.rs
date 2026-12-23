@@ -273,21 +273,21 @@ fn a_path_whose_name_is_only_an_extension_is_an_error() {
 }
 
 #[test]
-fn a_file_that_cannot_be_inspected_makes_the_answer_an_error() {
-    // IMG_1.cr2.xmp is the sidecar of IMG_1.cr2 or the base sidecar of IMG_1.cr2.jpg: without a stat of IMG_1.cr2 nobody can tell.
+fn a_listed_base_that_cannot_be_inspected_still_counts_as_existing() {
+    // `PhysicalFileSystem` answers "not there" for a stat it cannot do; the listing must decide, or the JPEG would take the
+    // RAW's sidecar.
     let fs = fs_with(&[
         r"C:\shots\IMG_1.cr2",
         r"C:\shots\IMG_1.cr2.xmp",
         r"C:\shots\IMG_1.cr2.jpg",
     ]);
     fs.fail(FsOp::Stat, r"C:\shots\IMG_1.cr2", io::ErrorKind::PermissionDenied);
-    let error = find_companions(&fs, r"C:\shots\IMG_1.cr2.jpg").expect_err("cannot inspect IMG_1.cr2");
-    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    assert!(found(&fs, r"C:\shots\IMG_1.cr2.jpg").companions.is_empty());
 }
 
 #[test]
 fn a_photo_whose_base_cannot_be_an_image_name_never_stats_it() {
-    // "IMG_1" has no image extension, so nothing is probed and a failing stat of that name changes nothing.
+    // "IMG_1" has no image extension, so nothing is looked up and a failing stat of that name changes nothing.
     let fs = fs_with(&[r"C:\shots\IMG_1.cr2", r"C:\shots\IMG_1.xmp"]);
     fs.fail(FsOp::Stat, r"C:\shots\IMG_1", io::ErrorKind::PermissionDenied);
     assert_eq!(found(&fs, r"C:\shots\IMG_1.cr2").carried().count(), 1);

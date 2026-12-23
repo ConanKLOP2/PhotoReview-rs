@@ -11,10 +11,11 @@ use std::cmp::{Ordering, max};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use pr_core::catalog::types::CaptureGroup;
+use pr_core::file_actions::companions::is_companion_path;
 use pr_core::file_actions::types::UndoResult;
 use pr_core::model::FileOperationType;
 use pr_core::text::dotnet_path::get_file_name;
-use pr_core::text::ignore_case_key;
+use pr_core::text::{eq_ignore_case, ignore_case_key};
 use pr_l10n::keys;
 
 use super::actions::{ParkedTail, describe_panic};
@@ -461,6 +462,16 @@ impl FileActionController {
             }) if cx.catalog.index_of(previous) >= 0 => cx.catalog.index_of(previous) + 1,
             _ => self.sorted_insert_index(cx, source),
         };
+        // Rust-only (R4a): a lone photo restored with its sidecars is one plain entry again, not a set of members.
+        let grouped = position.as_ref().is_some_and(|p| p.group.is_some());
+        let restored_paths = restored_paths.filter(|paths| {
+            grouped
+                || !(paths.iter().any(|path| is_companion_path(path))
+                    && paths.iter().any(|path| eq_ignore_case(path, source))
+                    && paths
+                        .iter()
+                        .all(|path| is_companion_path(path) || eq_ignore_case(path, source)))
+        });
         if cx.catalog.tracks_base_order() {
             self.remember_base_place(cx, source, restored_paths, position.as_ref());
         }
