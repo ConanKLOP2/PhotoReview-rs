@@ -15,6 +15,10 @@ pub enum CompanionText<'a> {
     AlreadyThere(&'a str),
     /// Note after an undo: the photo is back, these sidecars are not.
     NotReturned(&'a str),
+    /// Note after a failed action: these files are at the destination and could not be taken back.
+    AtDestination(&'a str),
+    /// Note after a failed Move: the photo left, these sidecars did not.
+    StillInSource(&'a str),
 }
 
 /// The sentence for a language code (`"vi"`, `"vi-VN"`, any case = Vietnamese; everything else English).
@@ -45,6 +49,8 @@ pub fn english(text: CompanionText<'_>) -> String {
         CompanionText::NotReturned(names) => {
             format!("The photo is back, but these sidecars could not be returned: {names}.")
         }
+        CompanionText::AtDestination(names) => format!("Now in the destination folder: {names}."),
+        CompanionText::StillInSource(names) => format!("Still in the source folder: {names}."),
     }
 }
 
@@ -66,6 +72,8 @@ pub fn vietnamese(text: CompanionText<'_>) -> String {
         CompanionText::NotReturned(names) => {
             format!("Ảnh đã được trả về, nhưng không trả được các tệp đi kèm: {names}.")
         }
+        CompanionText::AtDestination(names) => format!("Hiện đang ở thư mục đích: {names}."),
+        CompanionText::StillInSource(names) => format!("Vẫn ở thư mục nguồn: {names}."),
     }
 }
 
@@ -91,6 +99,8 @@ mod tests {
             CompanionText::LeftBehind("x.xmp"),
             CompanionText::AlreadyThere("x.xmp"),
             CompanionText::NotReturned("x.xmp"),
+            CompanionText::AtDestination("x.xmp"),
+            CompanionText::StillInSource("x.xmp"),
         ] {
             assert!(english(text).contains("x.xmp"), "{text:?}");
             assert!(vietnamese(text).contains("x.xmp"), "{text:?}");

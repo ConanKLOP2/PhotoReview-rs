@@ -232,6 +232,9 @@ struct UndoActionRecord {
     /// Rust-only (R4a): a group Move made with sidecar carrying on. Its `.xmp`/`.acr` members come back even when
     /// edited since, and one that cannot come back does not hold the photo (`docs/LIGHTROOM-PLAN.md`, P-500).
     lenient_sidecars: bool,
+    /// Rust-only (R4a): a single Move that carried sidecars (photo first). Like a plain single Move, it is dropped when
+    /// the photo is gone, because it can never be undone.
+    single_photo: bool,
     /// The Failed Recovery line of a part-way group Delete (C# `FailedEntry`), never changed.
     failed_entry: Option<JournalEntry>,
     /// C# `CurrentFailedEntry { get; set; } = FailedEntry`: the latest Failed line this action put in the journal for
@@ -433,6 +436,7 @@ impl UndoService {
                 None,
             );
             record.lenient_sidecars = true;
+            record.single_photo = true;
             self.last_undo_action = Some(Arc::new(record));
             return;
         }
@@ -1053,11 +1057,23 @@ impl UndoService {
         let mut pending: Vec<JournalGroupMember> = Vec::new();
         // R4a: the original paths of the sidecars that stay where they are (never a photo).
         let mut not_returned: Vec<String> = Vec::new();
-        for undo_member in &mut undo_members {
+        for (index, undo_member) in undo_members.iter_mut().enumerate() {
             let original = undo_member.destination.clone().unwrap_or_default();
             let source_stat = CaseOnlyRename::stat_as(self.file_system.as_ref(), &undo_member.source, Some(&original))?;
             let destination_stat =
                 CaseOnlyRename::stat_as(self.file_system.as_ref(), &original, Some(&undo_member.source))?;
+            // The moved photo is gone and its old place does not hold it: report once and drop the entry, or every later
+            // Ctrl+Z hits it again (same rule as `undo_single_move`).
+            if action.single_photo
+                && index == 0
+                && source_stat.is_none()
+                && !destination_stat.is_some_and(|stat| {
+                    matches_moved_destination(&stat, undo_member.size, undo_member.last_write_utc.value)
+                })
+            {
+                self.drop_group_undo(members);
+                return Err(Self::plain_error(self.texts.core_undo_source_or_destination_changed()));
+            }
             if action.lenient_sidecars && is_companion_path(&original) {
                 match (source_stat, destination_stat) {
                     // Its old place is free: it goes back as it is now, edited or not.
@@ -1104,7 +1120,7 @@ impl UndoService {
         });
         if pending.is_empty() {
             // Everything is already back: drop the entry instead of failing the same way on every later Ctrl+Z.
-            let resumed = self.resolve_partial_undo(action);
+            let resumed = self.resolve_partial_undo(action, &not_returned);
             self.drop_group_undo(members);
             if resumed {
                 return Ok(self.group_move_success(action, members, &not_returned));
@@ -1159,7 +1175,7 @@ impl UndoService {
         tx.mark_mutation_completed();
         let (_, journal_error) = tx.commit();
         // A retry that really restored the remaining members completes the earlier partial undo: close its Failed lines.
-        let _ = self.resolve_partial_undo(action);
+        let _ = self.resolve_partial_undo(action, &not_returned);
         self.drop_group_undo(members);
         Ok(UndoResult {
             journal_error,
@@ -1312,7 +1328,7 @@ impl UndoService {
         }
         if pending.is_empty() {
             self.last_undo_action = None;
-            if self.resolve_partial_undo(action) {
+            if self.resolve_partial_undo(action, &[]) {
                 self.settle_failed_delete_line(action, restored);
                 return Ok(self.group_recycle_success(action, members, restored, &unrecoverable));
             }
@@ -1371,7 +1387,7 @@ impl UndoService {
         }
         tx.mark_mutation_completed();
         let (_, journal_error) = tx.commit();
-        let _ = self.resolve_partial_undo(action);
+        let _ = self.resolve_partial_undo(action, &[]);
         self.settle_failed_delete_line(action, restored);
         self.last_undo_action = None;
         // Partly restorable capture: success for what came back, plus a note naming what cannot.
@@ -1423,8 +1439,9 @@ impl UndoService {
     }
 
     /// C# `ResolvePartialUndo(action)`: ALWAYS clears the remembered partial undo; `true` (after closing its Failed
-    /// lines, best effort) only when it belonged to `action`.
-    fn resolve_partial_undo(&mut self, action: &Arc<UndoActionRecord>) -> bool {
+    /// lines, best effort) only when it belonged to `action`. `not_returned` (R4a): original paths of sidecars that stayed
+    /// where they are; the closing lines must not claim they came back.
+    fn resolve_partial_undo(&mut self, action: &Arc<UndoActionRecord>, not_returned: &[String]) -> bool {
         let Some(partial) = self.partial_group_undo.take() else {
             return false;
         };
@@ -1432,13 +1449,21 @@ impl UndoService {
             return false;
         }
         for failed in &partial.failed_entries {
-            let committed = JournalEntry {
+            let mut committed = JournalEntry {
                 state: JournalState::Committed,
                 timestamp_utc: JournalDateTime::utc(self.clock.utc_now()),
                 error: None,
                 error_code: None,
                 ..failed.clone()
             };
+            // The photo is first and never in `not_returned`, so the line's own source/destination stay right.
+            if let Some(members) = committed.group_members.as_mut() {
+                members.retain(|member| {
+                    !not_returned
+                        .iter()
+                        .any(|path| member.destination.as_deref() == Some(path.as_str()))
+                });
+            }
             // Best effort: a journal that cannot be written only leaves the old Recovery item to be dismissed.
             let _ = self.journal.append_if_unchanged_since(failed, &[], &committed);
         }
@@ -1571,6 +1596,7 @@ impl UndoActionRecord {
             permanent,
             group_members,
             lenient_sidecars: false,
+            single_photo: false,
             current_failed_entry: Mutex::new(failed_entry.clone()),
             failed_entry,
             undo_journal_ids: None,

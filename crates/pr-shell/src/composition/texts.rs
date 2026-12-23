@@ -137,6 +137,14 @@ impl FileActionTexts for LocalizedTexts {
     fn file_action_sidecar_unreadable(&self, path: &str) -> String {
         companion_text(CompanionText::Unreadable(path))
     }
+
+    fn file_action_left_at_destination(&self, names: &str) -> String {
+        companion_text(CompanionText::AtDestination(names))
+    }
+
+    fn file_action_left_in_source(&self, names: &str) -> String {
+        companion_text(CompanionText::StillInSource(names))
+    }
 }
 
 impl UndoTexts for LocalizedTexts {

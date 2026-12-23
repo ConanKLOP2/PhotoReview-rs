@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pr_app::coordinators::file_actions::recycle::TextSource;
 use pr_app::misc::file_hash::{EnglishFileHashTexts, FileHashTexts};
+use pr_core::file_actions::companion_texts::{self, CompanionText};
 use pr_core::file_actions::journal::{ENGLISH_JOURNAL_TEXTS, EnglishJournalTexts, JournalTexts};
 use pr_core::file_actions::recovery_retry::{EnglishRecoveryRetryTexts, RecoveryRetryTexts};
 use pr_core::file_actions::service::{EnglishFileActionTexts, FileActionTexts};
@@ -648,5 +649,38 @@ fn counts_larger_than_the_catalog_integer_saturate_instead_of_wrapping() {
     assert!(
         l.core_group_action_rollback_failed("m", usize::MAX)
             .contains("9223372036854775807")
+    );
+}
+
+#[test]
+fn localized_texts_sidecar_sentences_are_vietnamese_under_a_vietnamese_catalog() {
+    // new: these have no catalog key (Rust-only, `companion_texts`); a missing override would silently stay English
+    let _ambient = ambient();
+    let mut warnings = Vec::new();
+    let meta = r#"{ "_meta": { "code": "vi", "name": "Vietnamese", "nativeName": "vi", "plural": "none" } }"#;
+    let vi = LanguageCatalog::try_parse(meta, "vi", &mut warnings).expect("catalog");
+    Localizer::set_current(Arc::new(Localizer::create(built_in_english(), &[vi], &warnings)));
+    let l = LocalizedTexts;
+    let names = "a.xmp";
+
+    assert_eq!(
+        l.file_action_sidecar_differs(names),
+        companion_texts::vietnamese(CompanionText::Differs(names))
+    );
+    assert_eq!(
+        l.file_action_sidecar_unreadable(names),
+        companion_texts::vietnamese(CompanionText::Unreadable(names))
+    );
+    assert_eq!(
+        l.file_action_left_at_destination(names),
+        companion_texts::vietnamese(CompanionText::AtDestination(names))
+    );
+    assert_eq!(
+        l.file_action_left_in_source(names),
+        companion_texts::vietnamese(CompanionText::StillInSource(names))
+    );
+    assert_eq!(
+        l.undo_sidecars_not_returned(names),
+        companion_texts::vietnamese(CompanionText::NotReturned(names))
     );
 }

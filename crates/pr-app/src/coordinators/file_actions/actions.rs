@@ -95,7 +95,12 @@ pub(super) enum CoreTail {
     },
     /// Move failed verification after the source was removed: if still current, `update_session_path`
     /// then status `StatusMoveUnverified(fileName)`. Result `Finished{false}`.
-    UnverifiedMove { folder_gen: i64, source: String },
+    UnverifiedMove {
+        folder_gen: i64,
+        source: String,
+        /// Rust-only (R4a): replaces `StatusMoveUnverified` when the move had sidecars and could not be rolled back.
+        status: Option<String>,
+    },
     /// Failure after a (maybe faulted) present: if still current, status `ActionFailed(name, failure)` and,
     /// for a Recycle that completed no member, the `DialogRecycleFailed*` error dialog. Result `Finished{false}`.
     Failure {
@@ -637,6 +642,17 @@ impl FileActionController {
         self.deps.texts.format(key, args)
     }
 
+    /// `StatusActionFailed(actionName, message)`.
+    fn action_failed_status(&self, action_name: &str, message: Option<&str>) -> String {
+        self.status_of(
+            keys::STATUS_ACTION_FAILED,
+            &[
+                LocArg::new("actionName", action_name.to_string()),
+                LocArg::new("message", message.unwrap_or_default().to_string()),
+            ],
+        )
+    }
+
     /// Rust-only (R4a): what to tell the user about sidecars that did not travel; `None` when all did or there were none.
     fn sidecar_notice(&self, report: Option<&CompanionReport>) -> Option<String> {
         let report = report?;
@@ -979,6 +995,18 @@ impl FileActionController {
             // latched before the folder check and the success statuses, so nothing can drop or replace it.
             cx.sink.note_journal_not_saved();
         }
+        if let IoResult::Single(single) = &result {
+            if single.rollback_incomplete {
+                self.deps.log.error(
+                    &format!(
+                        "File action {operation:?} on {} failed and left files out of place: {}",
+                        flight.source,
+                        single.error.as_deref().unwrap_or_default()
+                    ),
+                    None,
+                );
+            }
+        }
         let source_removed = match &result {
             IoResult::Group(g) => {
                 g.members.iter().any(|m| m.completed)
@@ -989,7 +1017,8 @@ impl FileActionController {
 
         // Stale Folder Guard: the user switched folder while the I/O ran. The new folder's catalog, session path, current image
         // and gate state must not be touched. a SUCCESSFUL action is real on disk, so it is registered for Undo
-        // and the user is told. On failure nothing changed on disk (except an unverified Move): no undo, no INV-5 restore.
+        // and the user is told. On failure nothing changed on disk (except an unverified Move, or R4a
+        // `rollback_incomplete`: those two are reported): no undo, no INV-5 restore.
         if !self.deps.clock.is_folder_current(flight.folder_gen) {
             self.report_late(cx, &flight, &result, source_removed, journal_not_saved);
             cx.sink.notify_navigation_state_changed();
@@ -1014,12 +1043,19 @@ impl FileActionController {
 
         // a Move that failed verification (size differs) after the source was already removed. It must NOT go back into
         // the catalog; no Undo is registered.
-        if operation == FileOperationType::Move && source_removed && matches!(result, IoResult::Single(_)) {
-            let tail = CoreTail::UnverifiedMove {
-                folder_gen: flight.folder_gen,
-                source: flight.source.clone(),
-            };
-            return self.await_present(cx, tail);
+        if let IoResult::Single(single) = &result {
+            if operation == FileOperationType::Move && source_removed {
+                // R4a: a move with sidecars that could not be undone has its own error; "size differs" would be wrong.
+                let status = single
+                    .rollback_incomplete
+                    .then(|| self.action_failed_status(&flight.action_name, single.error.as_deref()));
+                let tail = CoreTail::UnverifiedMove {
+                    folder_gen: flight.folder_gen,
+                    source: flight.source.clone(),
+                    status,
+                };
+                return self.await_present(cx, tail);
+            }
         }
 
         // A Delete that failed part-way: the members already in the Recycle Bin get a Ctrl+Z (INV-6), BEFORE the catalog restore.
@@ -1066,13 +1102,7 @@ impl FileActionController {
             IoResult::Group(g) => (g.error.clone(), g.members.iter().any(|m| m.completed)),
             IoResult::Single(s) => (s.error.clone(), false),
         };
-        let status = self.status_of(
-            keys::STATUS_ACTION_FAILED,
-            &[
-                LocArg::new("actionName", flight.action_name.clone()),
-                LocArg::new("message", failure.clone().unwrap_or_default()),
-            ],
-        );
+        let status = self.action_failed_status(&flight.action_name, failure.as_deref());
         // Only when nothing at all was deleted: a capture whose members partly reached the Recycle Bin keeps its status text.
         let recycle_failure =
             (operation == FileOperationType::Recycle && !completed_any).then(|| (flight.source.clone(), failure));
@@ -1164,6 +1194,10 @@ impl FileActionController {
                         .show_late_failure_status(&self.deps.texts.get(keys::STATUS_ACTION_JOURNAL_NOT_SAVED));
                 } else if single.succeeded {
                     self.report_late_completion(cx, single);
+                } else if single.rollback_incomplete {
+                    // R4a: the switch of folder must not hide files left half way.
+                    let text = self.action_failed_status(&flight.action_name, single.error.as_deref());
+                    cx.sink.show_late_failure_status(&text);
                 } else if operation == FileOperationType::Move && source_removed {
                     // a Move whose destination could not be verified after the source was removed.
                     cx.sink.show_late_failure_status(
@@ -1469,7 +1503,11 @@ impl FileActionController {
                 }
                 done(true)
             }
-            CoreTail::UnverifiedMove { folder_gen, source } => {
+            CoreTail::UnverifiedMove {
+                folder_gen,
+                source,
+                status,
+            } => {
                 // the present awaited; a folder opened meanwhile must not get this old Move's session path or status.
                 if self.deps.clock.is_folder_current(folder_gen) {
                     let session = cx
@@ -1477,10 +1515,13 @@ impl FileActionController {
                         .current()
                         .map_or_else(|| source.clone(), |e| e.path().to_string());
                     cx.sink.update_session_path(&session);
-                    cx.sink.set_failure_status(&self.status_of(
-                        keys::STATUS_MOVE_UNVERIFIED,
-                        &[LocArg::new("fileName", get_file_name(&source).to_string())],
-                    ));
+                    let status = status.unwrap_or_else(|| {
+                        self.status_of(
+                            keys::STATUS_MOVE_UNVERIFIED,
+                            &[LocArg::new("fileName", get_file_name(&source).to_string())],
+                        )
+                    });
+                    cx.sink.set_failure_status(&status);
                 }
                 done(false)
             }

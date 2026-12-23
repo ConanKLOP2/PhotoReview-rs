@@ -90,6 +90,14 @@ pub trait FileActionTexts: Send + Sync {
     fn file_action_sidecar_unreadable(&self, path: &str) -> String {
         companion_texts::english(CompanionText::Unreadable(path))
     }
+    /// Rust-only (R4a): files (names joined with ", ") left at the destination by a failed action. Default English.
+    fn file_action_left_at_destination(&self, names: &str) -> String {
+        companion_texts::english(CompanionText::AtDestination(names))
+    }
+    /// Rust-only (R4a): sidecars that stayed behind a photo that left its folder. Default English.
+    fn file_action_left_in_source(&self, names: &str) -> String {
+        companion_texts::english(CompanionText::StillInSource(names))
+    }
 }
 
 /// The built-in English catalog (`assets/languages/en.json`). A test compares every text with the asset.
@@ -280,7 +288,7 @@ impl FileActionService {
         let mut run = GroupRun::new();
         let result = match self.run_group(request, cancel, &group_id, &mut run) {
             Ok(result) => result,
-            Err(failure) => self.group_failure(request.operation, &group_id, &mut run, failure),
+            Err(failure) => self.group_failure(request.operation, &group_id, &mut run, failure).0,
         };
         // C# `finally { tx?.Dispose(); End(); }`: the transaction first, then the gate.
         drop(run);
@@ -1192,29 +1200,81 @@ impl FileActionService {
             }
             Err(failure) => {
                 let prepared = run.tx.as_ref().is_some_and(JournalTransaction::is_prepared);
-                let failed = self.group_failure(operation, &group_id, &mut run, failure);
+                let (failed, stuck) = self.group_failure(operation, &group_id, &mut run, failure);
                 // a photo that could not be put back must not return to the review list.
                 let source_removed =
                     operation == FileOperationType::Move && prepared && !self.fs.file_exists(Path::new(&source));
+                let rollback_incomplete = stuck > 0 || source_removed;
+                let mut error = failed.error;
+                if rollback_incomplete {
+                    error = error.map(|message| {
+                        self.with_leftover_notes(message, operation, &run, &failed.members, source_removed)
+                    });
+                }
                 FileActionResult {
                     journal_persisted: failed.journal_persisted,
                     journal_error: failed.journal_error,
                     source_removed,
-                    ..result(false, failed.error)
+                    rollback_incomplete,
+                    ..result(false, error)
                 }
             }
         }
     }
 
+    /// Rust-only (R4a): `message` followed by where the files of a one-photo manifest ended up: those this action
+    /// left at the destination and, when the photo left its folder, the sidecars that did not follow it.
+    fn with_leftover_notes(
+        &self,
+        mut message: String,
+        operation: FileOperationType,
+        run: &GroupRun<'_>,
+        states: &[CaptureGroupMemberResult],
+        source_removed: bool,
+    ) -> String {
+        let names = |wanted: &dyn Fn(&CaptureGroupMemberResult) -> bool| {
+            states
+                .iter()
+                .filter(|state| wanted(state))
+                .map(|state| get_file_name(&state.member.source))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        // Only what this action may have put there: a file that merely blocked a member is not named.
+        let at_destination = names(&|state| {
+            let done = run.done.contains(&state.member);
+            let in_flight = run.in_flight.as_ref() == Some(&state.member)
+                && if operation == FileOperationType::Copy {
+                    run.proof.destination_created()
+                } else {
+                    !state.source_exists
+                };
+            state.destination_exists && (done || in_flight)
+        });
+        if !at_destination.is_empty() {
+            message = format!(
+                "{message} {}",
+                self.texts.file_action_left_at_destination(&at_destination)
+            );
+        }
+        if source_removed {
+            let in_source = names(&|state| state.source_exists);
+            if !in_source.is_empty() {
+                message = format!("{message} {}", self.texts.file_action_left_in_source(&in_source));
+            }
+        }
+        message
+    }
+
     /// The C# `catch (Exception ex)` of `ExecuteGroupAsync`. The "unexpected exception type" arm has no
-    /// twin: see [`Self::execute_group`].
+    /// twin: see [`Self::execute_group`]. Also returns how many members could not be put back.
     fn group_failure(
         &self,
         operation: FileOperationType,
         group_id: &str,
         run: &mut GroupRun<'_>,
         failure: ActionFailure,
-    ) -> CaptureGroupActionResult {
+    ) -> (CaptureGroupActionResult, usize) {
         let prepared = run.tx.as_ref().is_some_and(JournalTransaction::is_prepared);
         if !prepared {
             self.remove_created_empty_folders(&run.created_folders);
@@ -1265,7 +1325,7 @@ impl FileActionService {
         };
         let permanently_deleted = operation == FileOperationType::Recycle
             && states.iter().any(|state| state.completed && state.member.permanent);
-        CaptureGroupActionResult {
+        let result = CaptureGroupActionResult {
             journal_persisted: journal_error.is_none(),
             journal_error,
             permanently_deleted,
@@ -1279,7 +1339,8 @@ impl FileActionService {
                 states,
                 Some(message),
             )
-        }
+        };
+        (result, stuck)
     }
 
     /// The Prepared line of a single action. TimestampUtc from the SERVICE clock.

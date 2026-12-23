@@ -341,6 +341,7 @@ fn execute_rolls_the_photo_back_when_a_sidecar_cannot_follow() {
 
         assert!(!result.succeeded, "{operation:?}");
         assert!(!result.source_removed);
+        assert!(!result.rollback_incomplete, "{operation:?}");
         assert!(result.companions.is_none());
         assert_eq!(env.files(""), ALL_FOUR, "{operation:?}");
         assert!(env.files("Sorted").is_empty(), "{operation:?}");
@@ -375,11 +376,14 @@ fn execute_move_that_cannot_put_the_photo_back_reports_the_source_removed() {
 
     assert!(!result.succeeded);
     assert!(result.source_removed);
+    assert!(result.rollback_incomplete);
     let error = result.error.expect("message");
     assert!(
         error.contains("sidecar refused") && error.contains("check Recovery"),
         "{error}"
     );
+    assert!(error.contains("Now in the destination folder: IMG_1.cr2."), "{error}");
+    assert!(error.contains("Still in the source folder: IMG_1.xmp."), "{error}");
     assert_eq!(env.entries().last().map(|e| e.state), Some(JournalState::Failed));
 }
 
@@ -576,6 +580,7 @@ fn undo_last_still_refuses_a_changed_photo_and_moves_nothing() {
     let result = undo.undo_last();
 
     assert!(!result.succeeded);
+    assert!(undo.has_last_undo_action(), "the photo is still there: keep the entry");
     assert_eq!(env.files("Sorted"), ALL_FOUR);
     assert!(env.files("").is_empty());
 }
@@ -759,4 +764,127 @@ fn undo_group_move_is_lenient_about_sidecars_only_with_carrying_on() {
             assert_eq!(env.files("Sorted"), ["IMG_1.cr2", "IMG_1.jpg", "IMG_1.xmp"]);
         }
     }
+}
+
+// A failed action that leaves files out of place says so and names them
+
+#[test]
+fn execute_move_whose_moved_sidecar_cannot_come_back_names_it_and_reports_an_incomplete_rollback() {
+    let env = Env::new("carry-stuck-sidecar");
+    env.add("IMG_1.cr2", "raw");
+    env.add("IMG_1.xmp", "x");
+    let mover: MoveOverride = Arc::new(move |from: &Path, to: &Path| {
+        std::fs::rename(from, to)?;
+        if from.extension().is_some_and(|e| e == "xmp") {
+            // Another program rewrites the sidecar right after it arrived.
+            std::fs::write(to, "rewritten at the destination")?;
+        }
+        Ok(())
+    });
+
+    let result = env.run(
+        &env.service().with_move_override(mover),
+        "IMG_1.cr2",
+        FileOperationType::Move,
+    );
+
+    assert!(!result.succeeded);
+    assert!(!result.source_removed, "the photo is back");
+    assert!(result.rollback_incomplete);
+    assert_eq!(env.files("Sorted"), ["IMG_1.xmp"]);
+    let error = result.error.expect("message");
+    assert!(error.contains("Now in the destination folder: IMG_1.xmp."), "{error}");
+    assert!(!error.contains("Still in the source folder"), "{error}");
+}
+
+#[test]
+fn execute_copy_that_cannot_remove_its_copy_names_it_and_reports_an_incomplete_rollback() {
+    let env = Env::new("carry-stuck-copy");
+    let disk = Arc::new(FakeFileSystem::new());
+    disk.add_file(env.path("IMG_1.cr2"), b"raw");
+    disk.add_file(env.path("IMG_1.xmp"), b"x");
+    let hooks = Arc::new(HookFileSystem::new(disk.clone()));
+    hooks.set_copy_hook(Some(Arc::new(|from: &Path, _: &Path| {
+        from.extension()
+            .is_some_and(|e| e == "xmp")
+            .then(|| io::Error::other("sidecar refused"))
+    })));
+    let copied: PathBuf = env.root.join(r"Sorted\IMG_1.cr2");
+    hooks.set_delete_hook(Some(Arc::new(move |path: &Path| {
+        (path == copied).then(|| io::Error::other("locked"))
+    })));
+    let service = FileActionService::new(env.journal.clone(), hooks, Arc::new(FakeClock::new()), env.bin.clone())
+        .with_carry_sidecars(Arc::new(|| true));
+
+    let result = service.execute(&env.request("IMG_1.cr2", FileOperationType::Copy), &CancelToken::none());
+
+    assert!(!result.succeeded);
+    assert!(result.rollback_incomplete);
+    let error = result.error.expect("message");
+    assert!(error.contains("Now in the destination folder: IMG_1.cr2."), "{error}");
+    assert!(!error.contains("Still in the source folder"), "{error}");
+}
+
+// Undo: the journal never claims a sidecar that stayed, and a dead one-photo entry is dropped
+
+#[test]
+fn undo_last_retry_with_the_sidecars_place_taken_does_not_journal_it_as_returned() {
+    for failing in ["xmp", "acr"] {
+        let env = Env::new("undo-retry-taken");
+        env.raw_with_sidecars();
+        let fail = Arc::new(AtomicBool::new(true));
+        let armed = Arc::clone(&fail);
+        let mover: MoveOverride = Arc::new(move |from: &Path, to: &Path| {
+            if from.file_name().is_some_and(|n| n == "IMG_1.xmp") && armed.swap(false, Ordering::SeqCst) {
+                return Err(io::Error::other("sharing violation"));
+            }
+            std::fs::rename(from, to)
+        });
+        let mut undo = env.undo().with_move_override(mover);
+        let result = env.run(&env.service(), "IMG_1.cr2", FileOperationType::Move);
+        undo.register(&result);
+        assert!(!undo.undo_last().succeeded);
+        env.add("IMG_1.xmp", "a newer one");
+        if failing == "acr" {
+            // Nothing is left to move: the retry resolves without a journal line of its own.
+            std::fs::rename(env.root.join(r"Sorted\IMG_1.acr"), env.root.join("IMG_1.acr")).expect("by hand");
+            std::fs::rename(env.root.join(r"Sorted\IMG_1.cr2.xmp"), env.root.join("IMG_1.cr2.xmp")).expect("by hand");
+        }
+
+        let second = undo.undo_last();
+
+        assert!(second.succeeded, "{failing}: {:?}", second.error_message);
+        assert!(second.error_message.expect("note").contains("IMG_1.xmp"), "{failing}");
+        let undo_lines: Vec<JournalEntry> = env.entries().into_iter().filter(|e| e.undo == Some(true)).collect();
+        let committed: Vec<&JournalEntry> = undo_lines
+            .iter()
+            .filter(|e| e.state == JournalState::Committed)
+            .collect();
+        assert!(!committed.is_empty(), "{failing}");
+        for line in committed {
+            assert!(
+                !Env::manifest(line).iter().any(|name| name == "IMG_1.xmp"),
+                "{failing}: {:?}",
+                Env::manifest(line)
+            );
+        }
+    }
+}
+
+#[test]
+fn undo_last_drops_a_one_photo_move_whose_photo_is_gone() {
+    let env = Env::new("undo-dead");
+    let mut undo = moved(&env);
+    std::fs::remove_file(env.root.join(r"Sorted\IMG_1.cr2")).expect("delete");
+
+    let first = undo.undo_last();
+
+    assert!(!first.succeeded);
+    assert!(!undo.has_last_undo_action(), "it can never be undone");
+    let second = undo.undo_last();
+    assert_eq!(
+        second.error_message.as_deref(),
+        Some("There is no recent Move/Delete to undo.")
+    );
+    assert_eq!(env.files("Sorted"), ["IMG_1.acr", "IMG_1.cr2.xmp", "IMG_1.xmp"]);
 }

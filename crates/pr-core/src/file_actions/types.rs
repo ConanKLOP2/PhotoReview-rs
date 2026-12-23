@@ -79,11 +79,15 @@ pub struct FileActionResult {
     /// Rust-only (R4a): what happened to the sidecars of a Move/Copy. `None` (default): carrying is off or there is
     /// nothing to say.
     pub companions: Option<Box<CompanionReport>>,
+    /// Rust-only (R4a): a FAILED Move/Copy that carried sidecars and left files out of place (a member could not be put
+    /// back, or the photo left its folder). `error` names them; the caller must report it even after a folder change.
+    /// Default false.
+    pub rollback_incomplete: bool,
 }
 
 impl FileActionResult {
     /// Defaults: `rejected` false, `journal_persisted` TRUE, `journal_error` None, `permanently_deleted` false,
-    /// `source_removed` false, `companions` None.
+    /// `source_removed` false, `companions` None, `rollback_incomplete` false.
     pub fn new(
         succeeded: bool,
         operation: FileOperationType,
@@ -108,6 +112,7 @@ impl FileActionResult {
             source_removed: false,
             no_change: false,
             companions: None,
+            rollback_incomplete: false,
         }
     }
 }
