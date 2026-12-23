@@ -11,7 +11,7 @@ use file_action_fakes::{
 };
 use pr_app::coordinators::file_actions::recycle::{FileActionDone, FileActionStep};
 use pr_app::presenters::recovery_presentation::{RecoveryTexts, RecoveryTimeFormatter};
-use pr_app::presenters::recovery_window::{RecoveryRowModel, RecoveryWindowPresenter};
+use pr_app::presenters::recovery_window::{RecoveryRowModel, RecoveryWindowOptions, RecoveryWindowPresenter};
 use pr_core::file_actions::journal_line::JournalEntry;
 use pr_core::file_actions::recovery_check::RecoveryFileCheck;
 use pr_core::file_actions::types::{CompanionReport, FileActionResult, UndoResult};
@@ -428,31 +428,43 @@ fn manifest_line(op: FileOperationType, undo: Option<bool>, names: &[&str]) -> J
     line
 }
 
-fn heading_and_question(line: JournalEntry) -> (Option<String>, String) {
+/// The heading and the Retry question of a window opened while the sidecar switch is `carrying`.
+fn heading_and_question(line: JournalEntry, carrying: bool) -> (Option<String>, String) {
     let loc = built_in_english_localizer();
     let texts = RecoveryTexts {
         loc: &loc,
         time: &FakeTime,
         group_separator: ",",
     };
-    let checker = RecoveryFileCheck::new(Arc::new(FakeFileSystem::new()));
-    let mut row = RecoveryRowModel::new(line.clone());
-    row.set_result(Some(checker.check(&line)));
+    let checker =
+        RecoveryFileCheck::new(Arc::new(FakeFileSystem::new())).with_carry_sidecars(Arc::new(move || carrying));
+    let result = checker.check(&line);
+    let window = RecoveryWindowPresenter::new(
+        vec![line],
+        RecoveryWindowOptions {
+            retry: None,
+            dismiss: None,
+            checker: Arc::new(checker),
+            allow_permanent_delete: None,
+            current_time_text: Arc::new(String::new),
+        },
+    );
+    let mut row: RecoveryRowModel = window.rows()[0].clone();
+    row.set_result(Some(result));
     let details = RecoveryWindowPresenter::details(&row, &texts);
-    let question = texts.retry_confirm_text(&line, row.check(), false);
-    (details.group_heading, question)
+    (details.group_heading, window.retry_confirm_text(0, &texts))
 }
 
 #[test]
 fn recovery_does_not_call_one_photo_and_its_sidecars_a_capture_group() {
-    let (heading, question) = heading_and_question(manifest_line(Recycle, None, &["a.cr2", "a.xmp", "a.acr"]));
+    let (heading, question) = heading_and_question(manifest_line(Recycle, None, &["a.cr2", "a.xmp", "a.acr"]), true);
     assert_eq!(heading.as_deref(), Some("Photo and sidecar files (3):"));
     assert_eq!(
         question,
         "Retry Move to Recycle Bin for the photo and its sidecar files (3 files)? Completed files will be skipped."
     );
 
-    let (_, restore) = heading_and_question(manifest_line(Recycle, Some(true), &["a.cr2", "a.xmp"]));
+    let (_, restore) = heading_and_question(manifest_line(Recycle, Some(true), &["a.cr2", "a.xmp"]), true);
     assert_eq!(
         restore,
         "Restore the photo and its sidecar files from the Recycle Bin (up to 2)? Files that are already back will be skipped."
@@ -461,19 +473,24 @@ fn recovery_does_not_call_one_photo_and_its_sidecars_a_capture_group() {
 
 #[test]
 fn recovery_keeps_the_capture_group_words_for_other_manifests() {
-    for names in [
-        &["a.jpg", "a.cr2", "a.xmp"][..],
-        &["a.jpg", "a.cr2"],
-        &["a.cr2"],
-        &["a.xmp", "a.acr"],
+    for (names, carrying) in [
+        (&["a.jpg", "a.cr2", "a.xmp"][..], true),
+        (&["a.jpg", "a.cr2"], true),
+        (&["a.cr2"], true),
+        (&["a.xmp", "a.acr"], true),
+        // With the switch off a RAW+JPEG capture that lost its JPEG looks like this: the C# words stay.
+        (&["a.cr2", "a.xmp"], false),
+        (&["a.cr2", "a.xmp", "a.acr"], false),
     ] {
-        let (heading, question) = heading_and_question(manifest_line(Recycle, None, names));
-        let count = names.len().to_string();
-        assert_eq!(
-            heading,
-            Some(en("recovery.group.members", &[arg("count", &count)])),
-            "{names:?}"
-        );
-        assert!(!question.contains("sidecar"), "{names:?}: {question}");
+        for undo in [None, Some(true)] {
+            let (heading, question) = heading_and_question(manifest_line(Recycle, undo, names), carrying);
+            let count = names.len().to_string();
+            assert_eq!(
+                heading,
+                Some(en("recovery.group.members", &[arg("count", &count)])),
+                "{names:?}"
+            );
+            assert!(!question.contains("sidecar"), "{names:?}: {question}");
+        }
     }
 }

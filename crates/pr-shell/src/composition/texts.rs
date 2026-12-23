@@ -222,6 +222,22 @@ impl UndoTexts for LocalizedTexts {
 }
 
 impl RecoveryRetryTexts for LocalizedTexts {
+    fn recovery_sidecars_not_recycled(&self, names: &str) -> String {
+        companion_text(CompanionText::NotRecycled(names))
+    }
+
+    fn recovery_sidecars_unconfirmed(&self, names: &str) -> String {
+        companion_text(CompanionText::RecycleUnconfirmed(names))
+    }
+
+    fn recovery_sidecars_not_returned(&self, names: &str) -> String {
+        companion_text(CompanionText::NotReturned(names))
+    }
+
+    fn recovery_sidecars_without_photo(&self, names: &str) -> String {
+        companion_text(CompanionText::PhotoNotRecycled(names))
+    }
+
     fn core_recovery_busy(&self) -> String {
         ambient_get(keys::CORE_RECOVERY_BUSY)
     }

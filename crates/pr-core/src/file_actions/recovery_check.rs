@@ -9,7 +9,9 @@ use std::sync::Arc;
 
 use crate::abstractions::FileSystem;
 use crate::file_actions::case_only_rename::CaseOnlyRename;
+use crate::file_actions::companions::is_companion_path;
 use crate::file_actions::journal_line::{JournalEntry, JournalGroupMember};
+use crate::file_actions::service::CarrySidecars;
 use crate::model::{FileOperationType, JournalState};
 use crate::text::dotnet_path::get_directory_name;
 use crate::time::DateTimeUtc;
@@ -133,6 +135,8 @@ impl RecoveryGroupMemberCheck {
 /// C# `RecoveryFileCheck`.
 pub struct RecoveryFileCheck {
     file_system: Arc<dyn FileSystem>,
+    /// Rust-only (R4b): absent or `false` = the C# rules.
+    carry_sidecars: Option<CarrySidecars>,
 }
 
 impl fmt::Debug for RecoveryFileCheck {
@@ -143,7 +147,22 @@ impl fmt::Debug for RecoveryFileCheck {
 
 impl RecoveryFileCheck {
     pub fn new(file_system: Arc<dyn FileSystem>) -> Self {
-        Self { file_system }
+        Self {
+            file_system,
+            carry_sidecars: None,
+        }
+    }
+
+    /// Rust-only (R4b): while `carry` answers `true`, an `.xmp`/`.acr` file of a Delete line (or of its undo) that
+    /// cannot be acted on does not hold the photo back.
+    pub fn with_carry_sidecars(mut self, carry: CarrySidecars) -> Self {
+        self.carry_sidecars = Some(carry);
+        self
+    }
+
+    /// Rust-only (R4b): whether the sidecar rules apply now.
+    pub fn carries_sidecars(&self) -> bool {
+        self.carry_sidecars.as_ref().is_some_and(|carry| carry())
     }
 
     /// C# `Check(entry)`. Never fails and never mutates: every problem with a path becomes
@@ -162,7 +181,17 @@ impl RecoveryFileCheck {
                 .iter()
                 .map(|member| self.check_group_member(entry, member))
                 .collect();
-            let verdict = aggregate_group_verdict(entry, &checks);
+            // Rust-only (R4b): a sidecar that cannot be acted on has no say (it stays and the retry reports it).
+            let verdict = if self.carries_sidecars() {
+                let counted: Vec<RecoveryGroupMemberCheck> = checks
+                    .iter()
+                    .filter(|item| !is_stuck_sidecar(entry, item))
+                    .cloned()
+                    .collect();
+                aggregate_group_verdict(entry, &counted)
+            } else {
+                aggregate_group_verdict(entry, &checks)
+            };
             let (source, destination) = match checks.first() {
                 Some(first) => (first.check.source.clone(), first.check.destination.clone()),
                 // Unreachable: `members` is non-empty, so `checks` holds one check per member.
@@ -367,6 +396,28 @@ impl RecoveryFileCheck {
             folder_exists,
         )
     }
+}
+
+/// Rust-only (R4b): an `.xmp`/`.acr` member of a Delete line (or of its undo) that travels with a photo, which is the
+/// line's first member. A Delete of a sidecar file itself is not one.
+pub(crate) fn is_delete_sidecar(entry: &JournalEntry, member: &JournalGroupMember) -> bool {
+    entry.op_type == FileOperationType::Recycle
+        && is_companion_path(&member.source)
+        && entry
+            .group_members
+            .as_deref()
+            .and_then(<[JournalGroupMember]>::first)
+            .is_some_and(|first| !is_companion_path(&first.source))
+}
+
+/// Rust-only (R4b): a sidecar of a Delete (or of its undo) that another content holds the place of, or that cannot be
+/// inspected: nothing can be done with it.
+pub(crate) fn is_stuck_sidecar(entry: &JournalEntry, item: &RecoveryGroupMemberCheck) -> bool {
+    is_delete_sidecar(entry, &item.member)
+        && matches!(
+            item.source().status,
+            RecoveryPathStatus::Changed | RecoveryPathStatus::Unreadable
+        )
 }
 
 /// C# `AggregateGroupVerdict(entry, members)`. Rules in this exact order (first match wins; `verdicts` = the member

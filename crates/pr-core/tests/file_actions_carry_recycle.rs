@@ -8,13 +8,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use pr_core::abstractions::{FileSystem, RecycleBin};
+use pr_core::abstractions::{Clock, FileSystem, RecycleBin};
 use pr_core::app_paths::AppPaths;
 use pr_core::catalog::types::CaptureGroup;
 use pr_core::file_actions::journal::{OperationJournal, OperationJournalOptions};
 use pr_core::file_actions::journal_line::JournalEntry;
 use pr_core::file_actions::recovery_check::{RecoveryFileCheck, RecoveryVerdict};
-use pr_core::file_actions::recovery_retry::{EnglishRecoveryRetryTexts, RecoveryRetryService};
+use pr_core::file_actions::recovery_retry::{EnglishRecoveryRetryTexts, RecoveryRetryResult, RecoveryRetryService};
 use pr_core::file_actions::service::FileActionService;
 use pr_core::file_actions::types::{CaptureGroupActionRequest, FileActionRequest, FileActionResult};
 use pr_core::file_actions::undo::{EnglishUndoTexts, MoveOverride, UndoService};
@@ -942,7 +942,10 @@ fn undo_retry_with_a_sidecars_place_taken_does_not_journal_it_as_returned() {
 
 /// The verdict of the Recovery window for the latest line of `journal`.
 fn check(env: &Env, entry: &JournalEntry) -> RecoveryVerdict {
-    RecoveryFileCheck::new(env.disk.clone()).check(entry).verdict
+    RecoveryFileCheck::new(env.disk.clone())
+        .with_carry_sidecars(Arc::new(|| true))
+        .check(entry)
+        .verdict
 }
 
 fn retry_service(env: &Env, journal: Arc<OperationJournal>) -> RecoveryRetryService {
@@ -953,6 +956,7 @@ fn retry_service(env: &Env, journal: Arc<OperationJournal>) -> RecoveryRetryServ
         Arc::new(EnglishRecoveryRetryTexts),
     )
     .with_recycle_bin(env.bin.clone())
+    .with_carry_sidecars(Arc::new(|| true))
 }
 
 /// Reconciles as the next start does and returns the only line it judged.
@@ -1075,4 +1079,291 @@ fn undo_of_a_delete_interrupted_between_members_can_be_finished_by_a_retry() {
         .expect("not cancelled");
     assert!(retried.succeeded, "{}", retried.message);
     assert!(ALL_FOUR.iter().all(|path| env.exists(path)));
+}
+
+// Recovery retry: a sidecar never holds up the photo, and never goes without it
+
+const AWAY: &str = r"C:\elsewhere\IMG_1.cr2";
+const JPG_ALONE: &str = r"C:\shots\IMG_1.jpg";
+
+/// Deletes `photo` while the Recycle Bin refuses it and returns the Failed line.
+fn failed_delete(env: &Env, photo: &'static str) -> JournalEntry {
+    refuse(env, photo);
+    assert!(!env.delete(&env.service(), photo).succeeded);
+    env.bin.set_send_hook(None);
+    let failed = env.last_entry();
+    assert_eq!(failed.state, JournalState::Failed);
+    failed
+}
+
+fn retry(env: &Env, failed: &JournalEntry) -> RecoveryRetryResult {
+    retry_service(env, env.journal.clone())
+        .retry_move_or_copy(failed, false, &CancelToken::none())
+        .expect("not cancelled")
+}
+
+#[test]
+fn retry_never_recycles_the_sidecars_of_a_photo_that_left_without_the_recycle_bin() {
+    // Moved by hand, or the bin cannot say whether it holds the photo.
+    for bin_cannot_answer in [false, true] {
+        let env = Env::new();
+        env.raw_with_sidecars();
+        let failed = failed_delete(&env, RAW);
+        env.disk.add_dir(r"C:\elsewhere");
+        if bin_cannot_answer {
+            env.bin.send_to_recycle_bin(Path::new(RAW)).expect("recycled by hand");
+            env.bin
+                .set_contains_hook(Some(Arc::new(|_: &Path| Some(io::Error::other("no answer")))));
+        } else {
+            env.disk
+                .move_file(Path::new(RAW), Path::new(AWAY))
+                .expect("moved by hand");
+        }
+        let lines = env.entries().len();
+
+        let result = retry(&env, &failed);
+
+        assert!(!result.succeeded, "{bin_cannot_answer}: {}", result.message);
+        assert!(
+            result.message.contains("IMG_1.xmp, IMG_1.acr, IMG_1.cr2.xmp"),
+            "{}",
+            result.message
+        );
+        assert!([XMP, ACR, QUALIFIED].iter().all(|path| env.exists(path)));
+        assert_eq!(env.entries().len(), lines, "nothing is journaled");
+    }
+}
+
+#[test]
+fn retry_leaves_a_sidecar_that_belongs_to_another_photo_now() {
+    for newcomer in [RAW, r"C:\shots\IMG_1.png"] {
+        let env = Env::new();
+        env.add(JPG_ALONE, "jpg");
+        env.add(XMP, "rating");
+        let failed = failed_delete(&env, JPG_ALONE);
+        env.add(newcomer, "new");
+
+        let result = retry(&env, &failed);
+
+        assert!(result.succeeded, "{newcomer}: {}", result.message);
+        assert!(result.message.contains("IMG_1.xmp"), "{}", result.message);
+        assert!(env.exists(XMP), "{newcomer}");
+        assert_eq!(env.binned(), paths(&[JPG_ALONE]));
+        let line = env.last_entry();
+        assert_eq!(line.state, JournalState::Committed);
+        assert_eq!(manifest(&line), [JPG_ALONE]);
+    }
+}
+
+#[test]
+fn retry_is_not_held_up_by_a_sidecar_that_cannot_go() {
+    // (what happens to the .xmp, whether it is still there afterwards)
+    for case in [
+        "edited",
+        "locked",
+        "gone but unconfirmed",
+        "too big for the bin",
+        "unreadable",
+    ] {
+        let env = Env::new();
+        env.raw_with_sidecars();
+        let failed = failed_delete(&env, RAW);
+        match case {
+            "edited" => env.add(XMP, "rating 5, edited since"),
+            "locked" => refuse(&env, XMP),
+            "gone but unconfirmed" => {
+                let disk = env.disk.clone();
+                env.bin.set_send_hook(Some(Arc::new(move |sent: &Path| {
+                    (sent == Path::new(XMP)).then(|| {
+                        disk.delete(sent).expect("delete");
+                        io::Error::other("aborted")
+                    })
+                })));
+            }
+            "too big for the bin" => env.bin.set_capacity(Some(10)),
+            _ => env.disk.fail(FsOp::Stat, XMP, io::ErrorKind::PermissionDenied),
+        }
+        assert_eq!(check(&env, &failed), RecoveryVerdict::CanRetry, "{case}");
+
+        let result = retry(&env, &failed);
+
+        assert!(result.succeeded, "{case}: {}", result.message);
+        assert!(result.message.contains("IMG_1.xmp"), "{case}: {}", result.message);
+        env.disk.clear_faults();
+        let line = env.last_entry();
+        assert_eq!(line.state, JournalState::Committed, "{case}");
+        if case == "gone but unconfirmed" {
+            assert!(
+                result.message.contains("may not be in the Recycle Bin"),
+                "{}",
+                result.message
+            );
+            assert_eq!(manifest(&line), ALL_FOUR, "it is gone, so the line keeps it");
+        } else {
+            assert!(env.exists(XMP), "{case}");
+            assert!(!manifest(&line).contains(&XMP), "{case}: {:?}", manifest(&line));
+            assert!(env.binned().contains(&PathBuf::from(RAW)), "{case}");
+            assert!(!env.exists(ACR), "{case}: the other sidecars still go");
+        }
+    }
+}
+
+#[test]
+fn retry_with_carrying_on_keeps_a_group_sidecar_until_every_photo_is_in_the_bin() {
+    for confirmed in [true, false] {
+        let env = Env::new();
+        capture(&env);
+        refuse(&env, RAW);
+        assert!(
+            !env.service()
+                .execute_group(&delete_group(), &CancelToken::none())
+                .succeeded
+        );
+        env.bin.set_send_hook(None);
+        let failed = env.last_entry();
+        if !confirmed {
+            env.disk.add_dir(r"C:\elsewhere");
+            env.disk
+                .move_file(Path::new(RAW), Path::new(AWAY))
+                .expect("moved by hand");
+        }
+
+        let result = retry(&env, &failed);
+
+        assert_eq!(result.succeeded, confirmed, "{}", result.message);
+        assert_eq!(env.exists(XMP), !confirmed);
+        assert_eq!(env.exists(ACR), !confirmed);
+    }
+}
+
+#[test]
+fn retry_of_an_undo_is_not_held_up_by_a_sidecar() {
+    // (the file whose restore the process dies on, what then happens at the .xmp)
+    for (dies_at, case) in [
+        (RAW, "place taken"),
+        (XMP, "place taken"),
+        (RAW, "unreadable"),
+        (RAW, "bin refuses"),
+    ] {
+        let env = Env::new();
+        let mut undo = deleted(&env);
+        env.bin.set_restore_hook(Some(Arc::new(move |path: &Path| {
+            assert!(path != Path::new(dies_at), "process died");
+            None
+        })));
+        assert!(catch_unwind(AssertUnwindSafe(|| undo.undo_last())).is_err());
+        env.bin.set_restore_hook(None);
+        let journal = Env::open_journal(&env.disk, &env.bin);
+        let failed = reconcile(&journal);
+        match case {
+            "place taken" => env.add(XMP, "a newer one"),
+            "unreadable" => env.disk.fail(FsOp::Stat, XMP, io::ErrorKind::PermissionDenied),
+            _ => env.bin.set_restore_hook(Some(Arc::new(|path: &Path| {
+                (path == Path::new(XMP)).then(|| io::Error::other("shell failed"))
+            }))),
+        }
+        assert_eq!(check(&env, &failed), RecoveryVerdict::CanRetry, "{dies_at} {case}");
+
+        let result = retry_service(&env, journal)
+            .retry_move_or_copy(&failed, false, &CancelToken::none())
+            .expect("not cancelled");
+
+        assert!(result.succeeded, "{dies_at} {case}: {}", result.message);
+        assert!(result.message.contains("IMG_1.xmp"), "{case}: {}", result.message);
+        assert!([RAW, ACR, QUALIFIED].iter().all(|path| env.exists(path)), "{case}");
+        env.disk.clear_faults();
+        let line = env.last_entry();
+        assert_eq!(line.state, JournalState::Committed);
+        assert_eq!(manifest(&line), [RAW, ACR, QUALIFIED], "{dies_at} {case}");
+    }
+}
+
+#[test]
+fn retry_with_carrying_off_keeps_the_strict_rules() {
+    let env = Env::new();
+    env.raw_with_sidecars();
+    let failed = failed_delete(&env, RAW);
+    env.add(XMP, "rating 5, edited since");
+
+    let verdict = RecoveryFileCheck::new(env.disk.clone()).check(&failed).verdict;
+    let result = RecoveryRetryService::new(
+        env.journal.clone(),
+        env.disk.clone(),
+        Arc::new(FakeClock::new()),
+        Arc::new(EnglishRecoveryRetryTexts),
+    )
+    .with_recycle_bin(env.bin.clone())
+    .with_carry_sidecars(Arc::new(|| false))
+    .retry_move_or_copy(&failed, false, &CancelToken::none())
+    .expect("not cancelled");
+
+    assert_eq!(verdict, RecoveryVerdict::NotRecycled);
+    assert!(!result.succeeded);
+    assert!(env.binned().is_empty());
+}
+
+// Undo and cancel leave no stray Recovery line
+
+/// The journal Ids whose latest line still waits in the Recovery window.
+fn open_lines(env: &Env) -> Vec<String> {
+    let mut latest: Vec<(String, JournalState)> = Vec::new();
+    for entry in env.entries() {
+        latest.retain(|(id, _)| *id != entry.id);
+        latest.push((entry.id, entry.state));
+    }
+    latest
+        .into_iter()
+        .filter(|(_, state)| matches!(state, JournalState::Failed | JournalState::Prepared))
+        .map(|(id, _)| id)
+        .collect()
+}
+
+#[test]
+fn a_repeated_undo_of_a_delete_reuses_its_failed_line() {
+    let env = Env::new();
+    let mut undo = deleted(&env);
+    env.bin.set_restore_hook(Some(Arc::new(|path: &Path| {
+        (path == Path::new(RAW)).then(|| io::Error::other("shell failed"))
+    })));
+
+    assert!(!undo.undo_last().succeeded);
+    assert!(!undo.undo_last().succeeded);
+    assert_eq!(open_lines(&env).len(), 1, "one open line, not one per try");
+
+    env.bin.set_restore_hook(None);
+    let result = undo.undo_last();
+
+    assert!(result.succeeded, "{:?}", result.error_message);
+    assert_eq!(open_lines(&env), Vec::<String>::new());
+}
+
+/// Cancels `token` when the service stamps a journal line: after every check before the Prepared line.
+struct CancelOnStamp(CancelToken);
+
+impl Clock for CancelOnStamp {
+    fn utc_now(&self) -> DateTimeUtc {
+        self.0.cancel();
+        FakeClock::new().utc_now()
+    }
+}
+
+#[test]
+fn delete_with_sidecars_cancelled_before_any_file_goes_is_dismissed() {
+    let env = Env::new();
+    env.raw_with_sidecars();
+    let cancel = CancelToken::new();
+    let service = FileActionService::new(
+        env.journal.clone(),
+        env.disk.clone(),
+        Arc::new(CancelOnStamp(cancel.clone())),
+        env.bin.clone(),
+    )
+    .with_carry_sidecars(Arc::new(|| true));
+
+    let result = service.execute(&FileActionRequest::new(RAW, FileOperationType::Recycle), &cancel);
+
+    assert!(!result.succeeded);
+    assert!(!result.source_removed);
+    assert!(env.binned().is_empty());
+    assert_eq!(env.last_entry().state, JournalState::Dismissed);
 }

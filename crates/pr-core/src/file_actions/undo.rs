@@ -15,7 +15,7 @@ use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use super::case_only_rename::CaseOnlyRename;
 use super::companion_texts::{self, CompanionText};
@@ -244,6 +244,8 @@ struct UndoActionRecord {
     /// C# `UndoJournalId` / `UndoJournalGroupId` (#547): the journal Ids of a failed single-Recycle undo, reused by
     /// its retry so the later line supersedes the Failed one.
     undo_journal_ids: Option<(String, String)>,
+    /// Rust-only (R4b): the same for a single Delete that carried sidecars, which runs as a group undo.
+    photo_undo_ids: OnceLock<(String, String)>,
 }
 
 impl UndoActionRecord {
@@ -1361,8 +1363,14 @@ impl UndoService {
         let Some(first) = undo_members.first() else {
             return Err(Self::plain_error(self.texts.core_recovery_already_handled()));
         };
-        let id = new_guid_n();
-        let group_id = new_guid_n();
+        // Rust-only (R4b, like C# #547): a retry of one photo's undo supersedes its own Failed line. A capture group
+        // gets new Ids every time, as in C#.
+        let new_ids = || (new_guid_n(), new_guid_n());
+        let (id, group_id) = if action.single_photo {
+            action.photo_undo_ids.get_or_init(new_ids).clone()
+        } else {
+            new_ids()
+        };
         let prepared = JournalEntry {
             id,
             op_type: FileOperationType::Recycle,
@@ -1648,6 +1656,7 @@ impl UndoActionRecord {
             current_failed_entry: Mutex::new(failed_entry.clone()),
             failed_entry,
             undo_journal_ids: None,
+            photo_undo_ids: OnceLock::new(),
         }
     }
 }

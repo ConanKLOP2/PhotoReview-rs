@@ -234,7 +234,8 @@ impl FileActionService {
         self
     }
 
-    fn carries_sidecars(&self) -> bool {
+    /// Rust-only (R4a/R4b): whether the sidecar switch is on now.
+    pub fn carries_sidecars(&self) -> bool {
         self.carry_sidecars.as_ref().is_some_and(|carry| carry())
     }
 
@@ -1323,6 +1324,7 @@ impl FileActionService {
         let group_id = new_guid_n();
         let mut run = GroupRun::new();
         run.carrying = true;
+        run.single_photo = true;
         run.manifest.push(photo);
         run.manifest.extend(plan.sidecars);
         let outcome = destination_folder
@@ -1493,8 +1495,19 @@ impl FileActionService {
                     && state.source_exists
                     && !state.destination_exists
             });
+        // Rust-only (R4b): a Delete of one photo cancelled before any file went leaves no Recovery line, like the plain
+        // single Delete. A capture group keeps the C# Failed line.
+        let cancelled_untouched = run.single_photo
+            && operation == FileOperationType::Recycle
+            && prepared
+            && is_canceled(&failure.error)
+            && run.done.is_empty()
+            && run
+                .manifest
+                .iter()
+                .all(|member| self.is_untouched(&member.source, member.size, member.last_write_utc.value, None));
         let (entry, journal_error) = match run.tx.as_mut() {
-            Some(tx) if rolled_back => tx.dismiss_rolled_back(),
+            Some(tx) if rolled_back || cancelled_untouched => tx.dismiss_rolled_back(),
             Some(tx) => tx.fail(&failure.error),
             None => (None, None),
         };
@@ -1925,6 +1938,8 @@ struct GroupRun<'a> {
     created_folders: Vec<String>,
     /// Rust-only (R4a): this action carries sidecars.
     carrying: bool,
+    /// Rust-only (R4b): the manifest is one photo and its sidecars, not a capture group.
+    single_photo: bool,
     /// Rust-only (R4b): sidecars a Delete left where they are.
     kept: Vec<String>,
     /// Rust-only (R4b): sidecars that are gone although the bin reported a failure.
@@ -1943,6 +1958,7 @@ impl GroupRun<'_> {
             created_copies: HashMap::new(),
             created_folders: Vec::new(),
             carrying: false,
+            single_photo: false,
             kept: Vec::new(),
             unconfirmed: Vec::new(),
         }

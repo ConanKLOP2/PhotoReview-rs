@@ -246,6 +246,18 @@ impl RecoveryTexts<'_> {
         check: Option<&RecoveryCheckResult>,
         allow_permanent_delete: bool,
     ) -> String {
+        self.retry_confirm_text_for(entry, check, allow_permanent_delete, false)
+    }
+
+    /// [`retry_confirm_text`](Self::retry_confirm_text) with the sidecar switch: while `carries_sidecars`, a line of one
+    /// photo and its `.xmp`/`.acr` files is not called a capture group (Rust-only, R4a/R4b).
+    pub fn retry_confirm_text_for(
+        &self,
+        entry: &JournalEntry,
+        check: Option<&RecoveryCheckResult>,
+        allow_permanent_delete: bool,
+        carries_sidecars: bool,
+    ) -> String {
         let members = entry.group_members.as_deref().unwrap_or(&[]);
         let count = if members.is_empty() { 1 } else { members.len() } as i64;
         let candidates: Vec<&JournalGroupMember> = check
@@ -290,7 +302,7 @@ impl RecoveryTexts<'_> {
             );
         }
         // Rust-only (R4a/R4b): one photo and its sidecars are not a capture group.
-        let photo_files = is_photo_with_sidecars(members);
+        let photo_files = carries_sidecars && is_photo_with_sidecars(members);
         if entry.op_type == FileOperationType::Recycle && entry.undo == Some(true) {
             if photo_files {
                 return companion_texts::text_for(

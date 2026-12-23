@@ -23,6 +23,8 @@ pub enum CompanionText<'a> {
     NotRecycled(&'a str),
     /// Note after a Delete: these sidecars are gone but may not be in the Recycle Bin.
     RecycleUnconfirmed(&'a str),
+    /// Recovery retry refused: the photo of these sidecars is not proven to be in the Recycle Bin.
+    PhotoNotRecycled(&'a str),
     /// Recovery window: the heading over one photo and its sidecars. The `&str` is the number of files.
     PhotoFilesHeading(&'a str),
     /// Recovery window: the question before a retry of one photo and its sidecars.
@@ -67,6 +69,12 @@ pub fn english(text: CompanionText<'_>) -> String {
         CompanionText::RecycleUnconfirmed(names) => {
             format!("Sidecar is gone but may not be in the Recycle Bin: {names}.")
         }
+        CompanionText::PhotoNotRecycled(names) => {
+            format!(
+                "The photo is neither in its folder nor found in the Recycle Bin, so these sidecars were left in place: \
+                 {names}."
+            )
+        }
         CompanionText::PhotoFilesHeading(count) => format!("Photo and sidecar files ({count}):"),
         CompanionText::PhotoFilesRetry { operation, count } => format!(
             "Retry {operation} for the photo and its sidecar files ({count} files)? Completed files will be skipped."
@@ -104,6 +112,9 @@ pub fn vietnamese(text: CompanionText<'_>) -> String {
         CompanionText::RecycleUnconfirmed(names) => {
             format!("Tệp đi kèm không còn nhưng có thể không nằm trong Thùng rác: {names}.")
         }
+        CompanionText::PhotoNotRecycled(names) => {
+            format!("Ảnh không còn trong thư mục và không thấy trong Thùng rác nên giữ nguyên tệp đi kèm: {names}.")
+        }
         CompanionText::PhotoFilesHeading(count) => format!("Ảnh và các tệp đi kèm ({count}):"),
         CompanionText::PhotoFilesRetry { operation, count } => {
             format!("Thử lại {operation} cho ảnh và các tệp đi kèm ({count} tệp)? Tệp đã xong sẽ được bỏ qua.")
@@ -140,6 +151,7 @@ mod tests {
             CompanionText::StillInSource("x.xmp"),
             CompanionText::NotRecycled("x.xmp"),
             CompanionText::RecycleUnconfirmed("x.xmp"),
+            CompanionText::PhotoNotRecycled("x.xmp"),
             CompanionText::PhotoFilesHeading("x.xmp"),
             CompanionText::PhotoFilesRetry {
                 operation: "Move",
