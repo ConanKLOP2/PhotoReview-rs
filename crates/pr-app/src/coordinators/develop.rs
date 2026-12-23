@@ -1,14 +1,15 @@
 //! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, E3; ADR-D-2026-12-22): shows a photo that has a quick edit
 //! with that edit applied.
 //!
-//! [`EditSource`] says which tone a photo has ([`StoreEditSource`] reads `edits.json`, E1); the renderer (E2) builds a new
+//! [`EditSource`] says which tone and crop ([`EditLook`]) a photo has ([`StoreEditSource`] reads `edits.json`, E1); the renderer (E2) builds a new
 //! image from the shown one. Both run on a worker. `DevelopLoader` belongs to the presenter: it answers at once from
 //! what it has, and hands the edited image over in `pump` when it is ready. The unedited image and the caches are never
-//! changed. Without any edit the only work is one job per folder that finds no `edits.json`.
+//! changed. An edited image comes with its own original size: the cropped one (E7), so everything behind
+//! `update_current_image` sees the crop as the photo. Without any edit the only work is one job per folder that finds no `edits.json`.
 //!
 //! Edit mode (E4): [`EditSource::open`] and [`EditSource::save`] read and write one photo's recipe for the view model,
-//! and the loader keeps the tone this window set ("override") so that it wins over what was read. While it is being
-//! adjusted the photo is rendered from the preview, one render at a time, the latest tone winning.
+//! and the loader keeps the look this window set ("override") so that it wins over what was read. While it is being
+//! adjusted the photo is rendered from the preview, one render at a time, the latest one winning.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Cursor, Read, Seek};
@@ -25,8 +26,8 @@ use pr_core::library::json_store::StoreError;
 use pr_core::sync::CancelToken;
 use pr_core::text::ignore_case_key;
 use pr_imaging::decode_types::{PlatformImage, SourceBytes};
-use pr_imaging::develop::ToneRecipe;
-use pr_imaging::develop::render::render_tone;
+use pr_imaging::develop::render::render_edit;
+use pr_imaging::develop::{CropRecipe, ToneRecipe};
 use pr_imaging::pixels::PixelBufferError;
 use pr_imaging::service::PreviewImageService;
 
@@ -44,6 +45,45 @@ const MAX_PREVIEW_EDIT_BYTES: i64 = 512 * 1024 * 1024;
 /// Thread name of the lookup and render job.
 const DEVELOP_THREAD: &str = "PhotoReviewRs.Develop";
 
+/// The part of a recipe that changes the picture: its tone and its crop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct EditLook {
+    pub tone: ToneRecipe,
+    pub crop: Option<CropRecipe>,
+}
+
+impl EditLook {
+    /// Of a recipe, with every value inside its range.
+    pub fn of(recipe: &EditRecipe) -> Self {
+        let recipe = recipe.clamped();
+        Self {
+            tone: ToneRecipe {
+                exposure: recipe.exposure,
+                temperature: recipe.temperature,
+                tint: recipe.tint,
+                contrast: recipe.contrast,
+            },
+            crop: recipe.crop,
+        }
+    }
+
+    /// The photo is shown as it is.
+    pub fn is_neutral(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The original size of a `width` x `height` photo shown with this look. An unknown size stays unknown.
+    pub fn size(&self, width: i32, height: i32) -> (i32, i32) {
+        match self.crop {
+            Some(crop) if width > 0 && height > 0 => {
+                let rect = crop.rect(width, height);
+                (rect.width, rect.height)
+            }
+            _ => (width, height),
+        }
+    }
+}
+
 /// What [`EditSource::lookup`] knows about one photo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditAnswer {
@@ -51,8 +91,8 @@ pub enum EditAnswer {
     NoEditsAtAll,
     /// This photo is shown as it is.
     Unchanged,
-    /// This photo is shown with this tone.
-    Tone(ToneRecipe),
+    /// This photo is shown with this look.
+    Edit(EditLook),
     /// The edits or the photo could not be read now: shown as it is, nothing is remembered.
     Unreadable,
 }
@@ -100,34 +140,29 @@ pub fn is_photo_changed(error: &StoreError) -> bool {
     matches!(error, StoreError::Io(error) if error.get_ref().is_some_and(|inner| inner.is::<PhotoChanged>()))
 }
 
-/// Builds the edited image; `Ok(None)` when the base stays as it is. Runs on a worker.
+/// Builds the edited image (tone and crop); `Ok(None)` when the base stays as it is. Runs on a worker.
 pub type ToneRenderer =
-    Arc<dyn Fn(&PlatformImage, &ToneRecipe) -> Result<Option<PlatformImage>, PixelBufferError> + Send + Sync>;
+    Arc<dyn Fn(&PlatformImage, &EditLook) -> Result<Option<PlatformImage>, PixelBufferError> + Send + Sync>;
 
 /// The production [`ToneRenderer`]: the CPU renderer over the pixels. An image without pixels stays as it is.
-pub fn render_platform_image(
-    base: &PlatformImage,
-    tone: &ToneRecipe,
-) -> Result<Option<PlatformImage>, PixelBufferError> {
+pub fn render_platform_image(base: &PlatformImage, look: &EditLook) -> Result<Option<PlatformImage>, PixelBufferError> {
     let Some(pixels) = base.as_pixels() else {
         return Ok(None);
     };
-    Ok(render_tone(pixels, tone)?.map(|buffer| PlatformImage::Pixels(Arc::new(buffer))))
+    Ok(match render_edit(pixels, &look.tone, look.crop.as_ref())? {
+        Some(buffer) => Some(PlatformImage::Pixels(Arc::new(buffer))),
+        // A crop that keeps every pixel still is an answer: it replaces a smaller crop on screen.
+        None => look.crop.is_some().then(|| base.clone()),
+    })
 }
 
-/// The answer for a recipe: its tone (the crop is not shown yet, plan PR E7), or `Unchanged` when that changes nothing.
+/// The answer for a recipe: its look, or `Unchanged` when that changes nothing.
 fn answer_of(recipe: &EditRecipe) -> EditAnswer {
-    let tone = ToneRecipe {
-        exposure: recipe.exposure,
-        temperature: recipe.temperature,
-        tint: recipe.tint,
-        contrast: recipe.contrast,
-    }
-    .clamped();
-    if tone.is_neutral() {
+    let look = EditLook::of(recipe);
+    if look.is_neutral() {
         EditAnswer::Unchanged
     } else {
-        EditAnswer::Tone(tone)
+        EditAnswer::Edit(look)
     }
 }
 
@@ -284,11 +319,11 @@ enum Outcome {
     NoEditsAtAll,
     Unchanged,
     Edited {
-        tone: ToneRecipe,
+        look: EditLook,
         image: PlatformImage,
     },
     RenderFailed {
-        tone: ToneRecipe,
+        look: EditLook,
     },
     /// The edit or the preview could not be read, or the job panicked: nothing is remembered.
     Failed,
@@ -309,14 +344,14 @@ struct Job {
     /// `base` is the full-resolution image.
     full: bool,
     cancel: CancelToken,
-    /// A render of the tone being adjusted: it is left to finish when the tone changes again.
+    /// A render of the look being adjusted: it is left to finish when the look changes again.
     live: bool,
 }
 
-/// The tone this window set for a photo.
+/// The look this window set for a photo.
 #[derive(Debug, Clone, Copy)]
 struct Override {
-    tone: ToneRecipe,
+    look: EditLook,
     /// It is in the store; kept until the next folder so that nothing read earlier can win over it.
     saved: bool,
 }
@@ -327,7 +362,7 @@ struct Entry {
     base: PlatformImage,
     /// `base` is the full-resolution image.
     full: bool,
-    tone: ToneRecipe,
+    look: EditLook,
     /// `None` when the render failed: the base is shown and it is not tried again.
     image: Option<PlatformImage>,
 }
@@ -340,6 +375,7 @@ struct Current {
     full: bool,
     /// The navigation token at that time.
     token: i64,
+    /// The original size of `base`, not cropped.
     width: i32,
     height: i32,
     /// The previous edited image is still on screen instead of `base`.
@@ -350,16 +386,44 @@ struct Current {
 pub(crate) enum Shown {
     /// The image itself.
     Base,
-    Edited(PlatformImage),
+    Edited(Developed),
     /// Nothing yet: keep the edited image that is on screen until `pump` hands over the new one.
     Hold,
 }
 
-/// An image `pump` puts on screen in place of the one shown.
+/// An image to put on screen in place of the unedited one.
 pub(crate) struct Developed {
     pub(crate) image: PlatformImage,
+    /// The original size it stands for: cropped when `crop` is set.
     pub(crate) width: i32,
     pub(crate) height: i32,
+    pub(crate) crop: Option<CropRecipe>,
+}
+
+impl Developed {
+    /// The unedited image at its own size.
+    fn unedited(base: PlatformImage, width: i32, height: i32) -> Self {
+        Self {
+            image: base,
+            width,
+            height,
+            crop: None,
+        }
+    }
+
+    /// `edited` (the render of `look`) of a `width` x `height` photo; `base` uncropped when the render failed.
+    fn of(look: EditLook, edited: Option<PlatformImage>, base: PlatformImage, width: i32, height: i32) -> Self {
+        let Some(image) = edited else {
+            return Self::unedited(base, width, height);
+        };
+        let (width, height) = look.size(width, height);
+        Self {
+            image,
+            width,
+            height,
+            crop: look.crop,
+        }
+    }
 }
 
 /// See the module documentation. UI thread only.
@@ -378,7 +442,7 @@ pub(crate) struct DevelopLoader {
     no_edits: bool,
     /// By photo key. They win over the store and over what was rendered before.
     overrides: HashMap<String, Override>,
-    /// A tone was set in this folder: "no photo has an edit" from a book read earlier is not to be believed.
+    /// A look was set in this folder: "no photo has an edit" from a book read earlier is not to be believed.
     edited_here: bool,
     next_id: u64,
 }
@@ -459,9 +523,12 @@ impl DevelopLoader {
             return Shown::Base;
         }
         if let Some(entry) = self.entry(&key, base) {
-            return entry.image.clone().map_or(Shown::Base, Shown::Edited);
+            return match entry.image.clone() {
+                Some(image) => Shown::Edited(Developed::of(entry.look, Some(image), base.clone(), width, height)),
+                None => Shown::Base,
+            };
         }
-        let tone = self.tone_of_key(&key);
+        let look = self.look_of_key(&key);
         // A pending prefetch may turn out to be for this very image: `pump` starts another job when it is not.
         let pending = self.jobs.iter().any(|job| {
             job.key == key
@@ -471,10 +538,10 @@ impl DevelopLoader {
                     .map_or(!job.live, |other| same_platform_image(other, base))
         });
         if !pending {
-            self.spawn(path, key, Some(base.clone()), full, tone);
+            self.spawn(path, key, Some(base.clone()), full, look);
         }
         // Edited before, at another size: the unedited pixels must not flash in between.
-        if swap && tone.is_some() {
+        if swap && look.is_some() {
             if let Some(current) = self.current.as_mut() {
                 current.held = true;
             }
@@ -531,7 +598,7 @@ impl DevelopLoader {
                     self.no_edits = true;
                     continue;
                 }
-                // Read before a tone of this window was saved: like a failed job, nothing is remembered.
+                // Read before a look of this window was saved: like a failed job, nothing is remembered.
                 Outcome::NoEditsAtAll => {}
                 Outcome::Unchanged => {
                     if !self.overrides.contains_key(&job.key) {
@@ -539,24 +606,24 @@ impl DevelopLoader {
                     }
                     respawn = false;
                 }
-                Outcome::Edited { tone, image } => {
+                Outcome::Edited { look, image } => {
                     if let Some(base) = base {
                         self.remember(Entry {
                             key: job.key.clone(),
                             base,
                             full: job.full,
-                            tone,
+                            look,
                             image: Some(image),
                         });
                     }
                 }
-                Outcome::RenderFailed { tone } => {
+                Outcome::RenderFailed { look } => {
                     if let Some(base) = base {
                         self.remember(Entry {
                             key: job.key.clone(),
                             base,
                             full: job.full,
-                            tone,
+                            look,
                             image: None,
                         });
                     }
@@ -568,17 +635,16 @@ impl DevelopLoader {
         developed
     }
 
-    /// Edit mode set the tone of the photo at `path`: it wins from now on. The image to show at once, if there is one;
+    /// Edit mode set the look of the photo at `path`: it wins from now on. The image to show at once, if there is one;
     /// else a render of the preview is started (or, when one is running, follows it).
-    pub(crate) fn adjust(&mut self, path: &str, tone: ToneRecipe, clock: &GenerationClock) -> Option<Developed> {
+    pub(crate) fn adjust(&mut self, path: &str, look: EditLook, clock: &GenerationClock) -> Option<Developed> {
         self.backend.as_ref()?;
-        let tone = tone.clamped();
         let key = ignore_case_key(path);
-        self.overrides.insert(key.clone(), Override { tone, saved: false });
+        self.overrides.insert(key.clone(), Override { look, saved: false });
         self.unchanged.remove(&key);
         self.no_edits = false;
         self.edited_here = true;
-        // Lookups and full-resolution renders of the earlier tone.
+        // Lookups and full-resolution renders of the earlier look.
         self.cancel_jobs_where(|job| job.key == key && !job.live);
         let current = self
             .current
@@ -586,18 +652,18 @@ impl DevelopLoader {
             .filter(|current| current.key == key && clock.is_navigation_current(current.token))?;
         current.held = false;
         let (base, width, height) = (current.base.clone(), current.width, current.height);
-        let image = if tone.is_neutral() {
-            Some(base)
-        } else if let Some(entry) = self.entry(&key, &base) {
-            Some(entry.image.clone().unwrap_or(base))
-        } else {
-            self.spawn_live();
-            None
-        };
-        image.map(|image| Developed { image, width, height })
+        if look.is_neutral() {
+            return Some(Developed::unedited(base, width, height));
+        }
+        if let Some(entry) = self.entry(&key, &base) {
+            let image = entry.image.clone();
+            return Some(Developed::of(look, image, base, width, height));
+        }
+        self.spawn_live();
+        None
     }
 
-    /// The tone stopped changing: when the full-resolution image is on screen, it is edited too.
+    /// The look stopped changing: when the full-resolution image is on screen, it is edited too.
     pub(crate) fn settle_full(&mut self, clock: &GenerationClock) {
         let Some(current) = self
             .current
@@ -608,10 +674,10 @@ impl DevelopLoader {
         };
         let (path, key) = (current.path.clone(), current.key.clone());
         let (base, full) = (current.base.clone(), current.full);
-        let Some(tone) = self.overrides.get(&key).map(|set| set.tone) else {
+        let Some(look) = self.overrides.get(&key).map(|set| set.look) else {
             return;
         };
-        let covered = tone.is_neutral()
+        let covered = look.is_neutral()
             || self.entry(&key, &base).is_some()
             || self
                 .jobs
@@ -621,10 +687,10 @@ impl DevelopLoader {
             return;
         }
         self.cancel_jobs_where(|job| job.key == key && job.live);
-        self.spawn(&path, key, Some(base), full, Some(tone));
+        self.spawn(&path, key, Some(base), full, Some(look));
     }
 
-    /// The save of the tone of the photo at `path` ended. When it failed, the stored edit counts again.
+    /// The save of the look of the photo at `path` ended. When it failed, the stored edit counts again.
     pub(crate) fn saved(&mut self, path: &str, stored: bool) {
         let key = ignore_case_key(path);
         if stored {
@@ -641,9 +707,9 @@ impl DevelopLoader {
         }
     }
 
-    /// The tone of this photo was set back to nothing in this window.
+    /// The look of this photo was set back to nothing in this window.
     fn is_reset(&self, key: &str) -> bool {
-        self.overrides.get(key).is_some_and(|set| set.tone.is_neutral())
+        self.overrides.get(key).is_some_and(|set| set.look.is_neutral())
     }
 
     /// One render at preview size of the adjusted photo on screen, unless one of it is running: its end starts the next.
@@ -651,19 +717,19 @@ impl DevelopLoader {
         let Some(current) = self.current.as_ref() else {
             return;
         };
-        let Some(tone) = self.overrides.get(&current.key).map(|set| set.tone) else {
+        let Some(look) = self.overrides.get(&current.key).map(|set| set.look) else {
             return;
         };
-        if tone.is_neutral() || self.jobs.iter().any(|job| job.key == current.key) {
+        if look.is_neutral() || self.jobs.iter().any(|job| job.key == current.key) {
             return;
         }
         // With the full-resolution image on screen the worker fetches the preview; else the shown image is the preview.
         let base = (!current.full).then(|| current.base.clone());
         let (path, key) = (current.path.clone(), current.key.clone());
-        self.spawn_job(&path, key, base, false, Some(tone), true);
+        self.spawn_job(&path, key, base, false, Some(look), true);
     }
 
-    /// The end of a live render: shown even when the tone has moved on, and then the latest one is rendered.
+    /// The end of a live render: shown even when the look has moved on, and then the latest one is rendered.
     fn finish_live(
         &mut self,
         job: &Job,
@@ -671,9 +737,9 @@ impl DevelopLoader {
         outcome: Outcome,
         clock: &GenerationClock,
     ) -> Option<Developed> {
-        let (tone, image) = match outcome {
-            Outcome::Edited { tone, image } => (tone, Some(image)),
-            Outcome::RenderFailed { tone } => (tone, None),
+        let (look, image) = match outcome {
+            Outcome::Edited { look, image } => (look, Some(image)),
+            Outcome::RenderFailed { look } => (look, None),
             _ => return self.release_held(clock),
         };
         if let Some(base) = base {
@@ -681,11 +747,11 @@ impl DevelopLoader {
                 key: job.key.clone(),
                 base,
                 full: false,
-                tone,
+                look,
                 image: image.clone(),
             });
         }
-        let wanted = self.overrides.get(&job.key).map(|set| set.tone);
+        let wanted = self.overrides.get(&job.key).map(|set| set.look);
         if wanted.is_some_and(|wanted| wanted.is_neutral()) {
             return None;
         }
@@ -697,17 +763,18 @@ impl DevelopLoader {
         if current.full && self.entry(&job.key, &current.base).is_some() {
             return None;
         }
-        let (width, height) = (current.width, current.height);
+        let (on_screen, width, height) = (current.base.clone(), current.width, current.height);
         let developed = match image {
             Some(image) => {
                 if let Some(current) = self.current.as_mut() {
                     current.held = false;
                 }
-                Some(Developed { image, width, height })
+                // The crop of the render, not the latest one: it belongs to these pixels.
+                Some(Developed::of(look, Some(image), on_screen, width, height))
             }
             None => self.release_held(clock),
         };
-        if wanted.is_some_and(|wanted| wanted != tone) {
+        if wanted.is_some_and(|wanted| wanted != look) {
             self.spawn_live();
         }
         developed
@@ -727,12 +794,8 @@ impl DevelopLoader {
             .filter(|current| current.key == key && clock.is_navigation_current(current.token))?;
         let entry = self.entry(key, &current.base);
         if is_current_base || !respawn {
-            if let Some(image) = entry.and_then(|entry| entry.image.clone()) {
-                let developed = Developed {
-                    image,
-                    width: current.width,
-                    height: current.height,
-                };
+            if let Some((look, image)) = entry.and_then(|entry| entry.image.clone().map(|image| (entry.look, image))) {
+                let developed = Developed::of(look, Some(image), current.base.clone(), current.width, current.height);
                 if let Some(current) = self.current.as_mut() {
                     current.held = false;
                 }
@@ -743,8 +806,8 @@ impl DevelopLoader {
         // The job was a prefetch of another decode of this photo (or could not decode it): edit what is on screen.
         if entry.is_none() && !self.jobs.iter().any(|job| job.key == key) {
             let (path, base, full) = (current.path.clone(), current.base.clone(), current.full);
-            let tone = self.tone_of_key(key);
-            self.spawn(&path, key.to_owned(), Some(base), full, tone);
+            let look = self.look_of_key(key);
+            self.spawn(&path, key.to_owned(), Some(base), full, look);
         }
         None
     }
@@ -756,11 +819,7 @@ impl DevelopLoader {
             .as_mut()
             .filter(|current| current.held && clock.is_navigation_current(current.token))?;
         current.held = false;
-        Some(Developed {
-            image: current.base.clone(),
-            width: current.width,
-            height: current.height,
-        })
+        Some(Developed::unedited(current.base.clone(), current.width, current.height))
     }
 
     /// The image on screen is not one of a photo any more (cleared, a thumbnail, a multi-photo view).
@@ -788,7 +847,7 @@ impl DevelopLoader {
         self.cancel_jobs_where(|job| job.key == key);
         self.edits.retain(|entry| entry.key != key);
         self.unchanged.remove(&key);
-        // A tone still to be saved belongs to the picture that was edited.
+        // A look still to be saved belongs to the picture that was edited.
         if self.overrides.get(&key).is_some_and(|set| set.saved) {
             self.overrides.remove(&key);
         }
@@ -844,8 +903,8 @@ impl DevelopLoader {
         let (base, full) = (current.base.clone(), current.full);
         // The job that was to replace the image on screen was for the old name: the same work under the new one.
         if interrupted && !self.unchanged.contains(key) && self.entry(key, &base).is_none() {
-            let tone = self.tone_of_key(key);
-            self.spawn(path, key.clone(), Some(base), full, tone);
+            let look = self.look_of_key(key);
+            self.spawn(path, key.clone(), Some(base), full, look);
         }
     }
 
@@ -853,7 +912,7 @@ impl DevelopLoader {
     pub(crate) fn reset(&mut self) {
         self.drop_everything();
         self.no_edits = false;
-        // A tone not saved yet stays: the file must not be read over it.
+        // A look not saved yet stays: the file must not be read over it.
         self.overrides.retain(|_, set| !set.saved);
         self.edited_here = !self.overrides.is_empty();
         if let Some((source, _)) = &self.backend {
@@ -895,16 +954,16 @@ impl DevelopLoader {
     fn entry(&self, key: &str, base: &PlatformImage) -> Option<&Entry> {
         let set = self.overrides.get(key);
         self.edits.iter().find(|entry| {
-            entry.key == key && same_platform_image(&entry.base, base) && set.is_none_or(|set| set.tone == entry.tone)
+            entry.key == key && same_platform_image(&entry.base, base) && set.is_none_or(|set| set.look == entry.look)
         })
     }
 
-    /// The tone this photo was edited with before, at any size.
-    fn tone_of_key(&self, key: &str) -> Option<ToneRecipe> {
+    /// The look this photo was edited with before, at any size.
+    fn look_of_key(&self, key: &str) -> Option<EditLook> {
         self.overrides
             .get(key)
-            .map(|set| set.tone)
-            .or_else(|| self.edits.iter().find(|entry| entry.key == key).map(|entry| entry.tone))
+            .map(|set| set.look)
+            .or_else(|| self.edits.iter().find(|entry| entry.key == key).map(|entry| entry.look))
     }
 
     /// Adds `entry` and drops the oldest above the limits.
@@ -917,8 +976,8 @@ impl DevelopLoader {
         trim_previews(&mut self.edits, on_screen, MAX_PREVIEW_EDIT_BYTES);
     }
 
-    fn spawn(&mut self, path: &str, key: String, base: Option<PlatformImage>, full: bool, tone: Option<ToneRecipe>) {
-        self.spawn_job(path, key, base, full, tone, false);
+    fn spawn(&mut self, path: &str, key: String, base: Option<PlatformImage>, full: bool, look: Option<EditLook>) {
+        self.spawn_job(path, key, base, full, look, false);
     }
 
     fn spawn_job(
@@ -927,7 +986,7 @@ impl DevelopLoader {
         key: String,
         base: Option<PlatformImage>,
         full: bool,
-        tone: Option<ToneRecipe>,
+        look: Option<EditLook>,
         live: bool,
     ) {
         let Some((source, renderer)) = self.backend.clone() else {
@@ -937,7 +996,7 @@ impl DevelopLoader {
         let id = self.next_id;
         let cancel = CancelToken::new();
         // A prefetch must not read a recipe this window has since changed.
-        let tone = tone.or_else(|| self.overrides.get(&key).map(|set| set.tone));
+        let look = look.or_else(|| self.overrides.get(&key).map(|set| set.look));
         self.jobs.push(Job {
             id,
             key,
@@ -953,7 +1012,7 @@ impl DevelopLoader {
             DEVELOP_THREAD,
             Box::new(move || {
                 let done = catch_job(
-                    || develop(id, source.as_ref(), &renderer, &service, &path, base, tone, &cancel),
+                    || develop(id, source.as_ref(), &renderer, &service, &path, base, look, &cancel),
                     |text| {
                         AppLog::global().error(&format!("Edit job panicked path={path}: {text}"), None);
                         Some(Done {
@@ -1002,7 +1061,7 @@ fn trim_previews(edits: &mut Vec<Entry>, on_screen: Option<&str>, byte_budget: i
     }
 }
 
-/// The worker job: look the tone up (unless known), get the preview (for a prefetch), render. `None` once canceled.
+/// The worker job: look the edit up (unless known), get the preview (for a prefetch), render. `None` once canceled.
 #[allow(clippy::too_many_arguments)] // Everything the job owns, passed once from `spawn`.
 fn develop(
     id: u64,
@@ -1011,19 +1070,19 @@ fn develop(
     service: &PreviewImageService,
     path: &str,
     base: Option<PlatformImage>,
-    tone: Option<ToneRecipe>,
+    look: Option<EditLook>,
     cancel: &CancelToken,
 ) -> Option<Done> {
     let done = |base, outcome| Some(Done { id, base, outcome });
     if cancel.is_canceled() {
         return None;
     }
-    let tone = match tone {
-        Some(tone) => tone,
+    let look = match look {
+        Some(look) => look,
         None => match source.lookup(path) {
             EditAnswer::NoEditsAtAll => return done(base, Outcome::NoEditsAtAll),
             EditAnswer::Unchanged => return done(base, Outcome::Unchanged),
-            EditAnswer::Tone(tone) => tone,
+            EditAnswer::Edit(look) => look,
             EditAnswer::Unreadable => return done(base, Outcome::Failed),
         },
     };
@@ -1052,12 +1111,12 @@ fn develop(
     if cancel.is_canceled() {
         return None;
     }
-    let outcome = match renderer(&base, &tone) {
-        Ok(Some(image)) => Outcome::Edited { tone, image },
+    let outcome = match renderer(&base, &look) {
+        Ok(Some(image)) => Outcome::Edited { look, image },
         Ok(None) => Outcome::Unchanged,
         Err(error) => {
             AppLog::global().error(&format!("Edit render failed path={path}"), Some(&error));
-            Outcome::RenderFailed { tone }
+            Outcome::RenderFailed { look }
         }
     };
     done(Some(base), outcome)
@@ -1081,7 +1140,7 @@ mod tests {
             key: key.to_owned(),
             base: image()?,
             full,
-            tone: ToneRecipe::default(),
+            look: EditLook::default(),
             image: image(),
         })
     }

@@ -10,7 +10,7 @@ use std::time::Duration;
 use pr_core::edit::preset::{
     EditClipboard, MAX_NAME_CHARS, Preset, PresetStore, PresetValues, SaveOutcome, preset_name,
 };
-use pr_core::edit::recipe::{Crop, EditRecipe};
+use pr_core::edit::recipe::{CropRecipe, EditRecipe};
 use pr_core::edit::store::{EditStore, Fingerprint};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
@@ -42,11 +42,12 @@ impl Fixture {
     }
 }
 
-const CROP: Crop = Crop {
-    left: 10,
-    top: 20,
-    width: 50_000,
-    height: 40_000,
+const CROP: CropRecipe = CropRecipe {
+    ratio_width: 3,
+    ratio_height: 2,
+    size: 900,
+    offset_x: -100,
+    offset_y: 50,
 };
 
 fn values(exposure: i32, temperature: i32, tint: i32, contrast: i32) -> PresetValues {
@@ -58,7 +59,7 @@ fn values(exposure: i32, temperature: i32, tint: i32, contrast: i32) -> PresetVa
     }
 }
 
-fn recipe(exposure: i32, temperature: i32, tint: i32, contrast: i32, crop: Option<Crop>) -> EditRecipe {
+fn recipe(exposure: i32, temperature: i32, tint: i32, contrast: i32, crop: Option<CropRecipe>) -> EditRecipe {
     EditRecipe {
         exposure,
         temperature,
@@ -121,7 +122,7 @@ fn pasting_never_carries_the_crop_of_the_source() {
     assert!(!clipboard.is_empty());
 
     assert_eq!(clipboard.paste(&EditRecipe::default()), Some(recipe(1, 2, 3, 4, None)));
-    let own = Crop { left: 0, ..CROP };
+    let own = CropRecipe { offset_x: 0, ..CROP };
     assert_eq!(
         clipboard.paste(&recipe(0, 0, 0, 0, Some(own))),
         Some(recipe(1, 2, 3, 4, Some(own)))

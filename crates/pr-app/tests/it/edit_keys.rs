@@ -6,8 +6,8 @@ use pr_app::input::key_id::KeyId;
 use pr_app::input::primitives::KeyModifiers;
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::input::shortcut_router::{RouteState, ShortcutRouter, SurveyKeys};
-use pr_app::viewmodels::edit::{EditParam, PendingSave, SaveQueue};
-use pr_core::edit::recipe::{Crop, EditRecipe};
+use pr_app::viewmodels::edit::{CROP_RATIOS, EditParam, PendingSave, SaveQueue};
+use pr_core::edit::recipe::{CropRecipe, EditRecipe};
 use pr_core::edit::store::Fingerprint;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::settings::app_settings::AppSettings;
@@ -140,17 +140,79 @@ fn left_and_right_still_navigate_in_edit_mode() {
 fn the_selection_stops_at_both_ends() {
     assert_eq!(EditParam::Exposure.neighbour(-1), EditParam::Exposure);
     assert_eq!(EditParam::Exposure.neighbour(1), EditParam::Temperature);
-    assert_eq!(EditParam::Contrast.neighbour(1), EditParam::Contrast);
     assert_eq!(EditParam::Contrast.neighbour(-1), EditParam::Tint);
+    // The crop follows the tone: ratio, size, then the two offsets.
+    assert_eq!(EditParam::Contrast.neighbour(1), EditParam::CropRatio);
+    assert_eq!(EditParam::CropRatio.neighbour(1), EditParam::CropSize);
+    assert_eq!(EditParam::CropSize.neighbour(1), EditParam::CropX);
+    assert_eq!(EditParam::CropX.neighbour(1), EditParam::CropY);
+    assert_eq!(EditParam::CropY.neighbour(1), EditParam::CropY);
+}
+
+#[test]
+fn the_crop_ratio_walks_the_list_and_stops_at_both_ends() {
+    let mut recipe = EditRecipe::default();
+    assert_eq!(EditParam::CropRatio.stepped(recipe, -1, false), recipe);
+    for (at, &(width, height)) in CROP_RATIOS.iter().enumerate().skip(1) {
+        recipe = EditParam::CropRatio.stepped(recipe, 1, at > 4);
+        let crop = recipe.crop.expect("a ratio is a crop");
+        assert_eq!((crop.ratio_width, crop.ratio_height), (width, height));
+    }
+    assert_eq!(EditParam::CropRatio.stepped(recipe, 1, false), recipe);
+    assert_eq!(EditParam::CropRatio.cleared(recipe), EditRecipe::default());
+
+    // A ratio only a file edited by hand holds: the keys lead back to the list.
+    let custom = EditRecipe {
+        crop: Some(CropRecipe {
+            ratio_width: 7,
+            ratio_height: 5,
+            ..CropRecipe::default()
+        }),
+        ..EditRecipe::default()
+    };
+    assert_eq!(EditParam::CropRatio.value(&custom), -1);
+    assert_eq!(EditParam::CropRatio.stepped(custom, 1, false), EditRecipe::default());
+}
+
+#[test]
+fn crop_size_and_offsets_step_and_clamp() {
+    let full = EditRecipe::default();
+    assert_eq!(EditParam::CropSize.value(&full), 1000);
+    assert_eq!(EditParam::CropSize.stepped(full, 1, false), full);
+    let mut recipe = EditParam::CropSize.stepped(full, -1, false);
+    assert_eq!(EditParam::CropSize.value(&recipe), 990);
+    recipe = EditParam::CropSize.stepped(recipe, -1, true);
+    assert_eq!(EditParam::CropSize.value(&recipe), 890);
+    recipe = EditParam::CropX.stepped(recipe, 1, false);
+    recipe = EditParam::CropY.stepped(recipe, -1, true);
+    assert_eq!(
+        (EditParam::CropX.value(&recipe), EditParam::CropY.value(&recipe)),
+        (50, -250)
+    );
+    for _ in 0..20 {
+        recipe = EditParam::CropSize.stepped(recipe, -1, true);
+        recipe = EditParam::CropX.stepped(recipe, 1, true);
+        recipe = EditParam::CropY.stepped(recipe, -1, true);
+    }
+    let crop = recipe.crop.expect("cropped");
+    assert_eq!((crop.size, crop.offset_x, crop.offset_y), (1, 1000, -1000));
+    assert_eq!(EditParam::CropX.cleared(recipe).crop.expect("cropped").offset_x, 0);
+    assert_eq!(EditParam::CropY.cleared(recipe).crop.expect("cropped").offset_y, 0);
+    assert_eq!(EditParam::CropSize.cleared(recipe).crop, None);
+}
+
+#[test]
+fn an_offset_of_an_uncropped_photo_changes_nothing() {
+    let recipe = EditRecipe::default();
+    assert_eq!(EditParam::CropX.stepped(recipe, 1, true), recipe);
+    assert_eq!(EditParam::CropY.stepped(recipe, -1, false), recipe);
 }
 
 #[test]
 fn steps_clamp_at_the_limits_and_keep_the_crop() {
-    let crop = Some(Crop {
-        left: 0,
-        top: 0,
-        width: 50_000,
-        height: 50_000,
+    let crop = Some(CropRecipe {
+        size: 500,
+        ..CropRecipe::default()
     });
     let mut recipe = EditRecipe {
         crop,

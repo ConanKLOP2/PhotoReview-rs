@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use pr_core::edit::recipe::{Crop, EditRecipe};
+use pr_core::edit::recipe::{CropRecipe, EditRecipe};
 use pr_core::edit::store::{EditStore, Fingerprint, Lookup, Match, identify};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
@@ -479,11 +479,12 @@ fn a_crop_is_stored_and_removed() {
         temperature: 1,
         tint: 2,
         contrast: 3,
-        crop: Some(Crop {
-            left: 1,
-            top: 2,
-            width: 3,
-            height: 4,
+        crop: Some(CropRecipe {
+            ratio_width: 3,
+            ratio_height: 2,
+            size: 900,
+            offset_x: -100,
+            offset_y: 250,
         }),
         ..exposure(4)
     };
@@ -530,39 +531,122 @@ fn loading_without_a_file_creates_neither_folder_nor_lock() {
 #[test]
 fn values_out_of_range_in_the_file_are_clamped_on_load() {
     let f = Fixture::new();
-    let values = r#","exposure":18446744073709551615,"tint":-5000,"crop":{"left":-4,"width":10,"height":999999}"#;
+    let values = r#","exposure":18446744073709551615,"tint":-5000,"crop":{"ratio_width":-4,"ratio_height":99999999999,"size":500,"offset_x":-99999,"offset_y":18446744073709551615}"#;
     f.put(format!(r#"{{"version":1,"edits":[{}]}}"#, entry(r"C:\a.jpg", b"x", values)).as_bytes());
     let expected = EditRecipe {
         exposure: 200,
         tint: -100,
-        crop: Some(Crop {
-            left: 0,
-            top: 0,
-            width: 10,
-            height: 100_000,
+        crop: Some(CropRecipe {
+            size: 500,
+            offset_x: -1000,
+            offset_y: 1000,
+            ..CropRecipe::default()
         }),
         ..EditRecipe::default()
     };
     assert_eq!(f.found(r"C:\a.jpg", b"x"), Match::Exact(expected));
 }
 
+/// The recipe the file gives for `C:\a.jpg` with `crop` as its crop object.
+fn loaded_with_crop(crop: &str) -> EditRecipe {
+    let f = Fixture::new();
+    let rest = format!(r#","crop":{crop}"#);
+    f.put(format!(r#"{{"version":1,"edits":[{}]}}"#, entry(r"C:\a.jpg", b"x", &rest)).as_bytes());
+    match f.found(r"C:\a.jpg", b"x") {
+        Match::Exact(recipe) => recipe,
+        other => panic!("{other:?}"),
+    }
+}
+
 #[test]
-fn unknown_fields_are_kept_and_other_entries_are_not_rewritten() {
+fn a_crop_without_a_size_fills_the_photo() {
+    let full = CropRecipe {
+        ratio_width: 1,
+        ratio_height: 1,
+        ..CropRecipe::default()
+    };
+    assert_eq!(
+        loaded_with_crop(r#"{"ratio_width":1,"ratio_height":1}"#).crop,
+        Some(full)
+    );
+}
+
+#[test]
+fn a_square_e1_rectangle_is_read_as_the_photos_own_ratio() {
+    for (left, top, x, y) in [
+        (25_000, 25_000, 0, 0),
+        (0, 50_000, -1000, 1000),
+        (50_000, 0, 1000, -1000),
+    ] {
+        let crop = loaded_with_crop(&format!(
+            r#"{{"left":{left},"top":{top},"width":50000,"height":50000}}"#
+        ));
+        let expected = CropRecipe {
+            size: 500,
+            offset_x: x,
+            offset_y: y,
+            ..CropRecipe::default()
+        };
+        assert_eq!(crop.crop, Some(expected), "{left} {top}");
+    }
+    for none in [
+        r#"{"left":1,"top":1,"width":0,"height":0}"#,
+        r#"{"left":7,"top":7,"width":999999,"height":100000}"#,
+        "{}",
+    ] {
+        assert_eq!(loaded_with_crop(none).crop, None, "{none}");
+    }
+}
+
+#[test]
+fn a_converted_e1_rectangle_is_saved_in_the_new_form() {
     let f = Fixture::new();
     let mine = entry(
         r"C:\a.jpg",
         b"x",
-        r#","note":1,"crop":{"width":5,"height":5,"angle":2}"#,
+        r#","crop":{"left":0,"top":0,"width":50000,"height":50000,"angle":2}"#,
     );
+    f.put(format!(r#"{{"version":1,"edits":[{mine}]}}"#).as_bytes());
+    let Match::Exact(recipe) = f.found(r"C:\a.jpg", b"x") else {
+        panic!("no entry");
+    };
+
+    f.save(r"C:\a.jpg", b"x", EditRecipe { exposure: 1, ..recipe });
+
+    let value: serde_json::Value = serde_json::from_str(&f.text()).expect("json");
+    let expected = serde_json::json!({
+        "ratio_width": 0, "ratio_height": 0, "size": 500, "offset_x": -1000, "offset_y": -1000, "angle": 2
+    });
+    assert_eq!(value["edits"][0]["crop"], expected);
+}
+
+#[test]
+fn an_e1_rectangle_of_another_ratio_crops_nothing_and_stays_in_the_file() {
+    let f = Fixture::new();
+    let rectangle = r#"{"left":1,"top":2,"width":50000,"height":40000}"#;
+    let mine = entry(r"C:\a.jpg", b"x", &format!(r#","crop":{rectangle}"#));
+    f.put(format!(r#"{{"version":1,"edits":[{mine}]}}"#).as_bytes());
+    assert_eq!(f.found(r"C:\a.jpg", b"x"), Match::Exact(EditRecipe::default()));
+
+    f.save(r"C:\a.jpg", b"x", exposure(3));
+
+    let value: serde_json::Value = serde_json::from_str(&f.text()).expect("json");
+    let kept: serde_json::Value = serde_json::from_str(rectangle).expect("json");
+    assert_eq!(value["edits"][0]["crop"], kept);
+    assert_eq!(value["edits"][0]["exposure"], 3);
+}
+
+#[test]
+fn unknown_fields_are_kept_and_other_entries_are_not_rewritten() {
+    let f = Fixture::new();
+    let mine = entry(r"C:\a.jpg", b"x", r#","note":1,"crop":{"size":500,"angle":2}"#);
     let other = entry(r"C:\b.jpg", b"y", r#","exposure":9999"#);
     f.put(format!(r#"{{"version":1,"extra":7,"edits":[{mine},{other}]}}"#).as_bytes());
 
     let cropped = EditRecipe {
-        crop: Some(Crop {
-            left: 1,
-            top: 1,
-            width: 5,
-            height: 5,
+        crop: Some(CropRecipe {
+            size: 5,
+            ..CropRecipe::default()
         }),
         ..exposure(3)
     };
@@ -639,6 +723,8 @@ fn a_damaged_file_is_never_overwritten() {
         with(r#""path""#, r#""name""#),
         with("}", r#","exposure":1.5}"#),
         with("}", r#","crop":[]}"#),
+        with("}", r#","crop":{"size":"big"}}"#),
+        with("}", r#","crop":{"width":1.5}}"#),
         with("}", r#","gone":1}"#),
     ] {
         let f = Fixture::new();

@@ -12,6 +12,7 @@ use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
 
 use super::state::{ChangeSet, MainEvent, MainViewModel};
+use crate::coordinators::develop::EditLook;
 use crate::coordinators::export::{
     EXPORT_THREAD, ExportEvent, ExportFailure, ExportOptions, ExportStage, Exported, JpegExporter, LONG_SIDE_CHOICES,
     QUALITY_CHOICES, run_export,
@@ -19,7 +20,6 @@ use crate::coordinators::export::{
 use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::feature_texts::{ExportText, FeatureText, text_for};
 use crate::menus::export::{ExportMenuAction, ExportMenuState};
-use crate::viewmodels::edit::tone_of;
 
 /// The export on its way.
 struct Running {
@@ -80,7 +80,7 @@ impl MainViewModel {
             stage: ExportStage::Reading,
         });
         // What is on screen: a recipe that edit mode has not stored yet wins over the saved one.
-        let unsaved = self.unsaved_edit(&source).map(|recipe| tone_of(&recipe));
+        let unsaved = self.unsaved_edit(&source).map(|recipe| EditLook::of(&recipe));
         let edits = self.edit.source.clone();
         let options = self.export.options;
         let inbox = self.inbox.clone();

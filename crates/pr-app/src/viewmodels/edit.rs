@@ -4,15 +4,28 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use pr_core::edit::recipe::EditRecipe;
+use pr_core::edit::recipe::{CROP_SIZE_FULL, CropRecipe, EditRecipe};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::text::eq_ignore_case;
-use pr_imaging::develop::ToneRecipe;
 
 use crate::coordinators::develop::EditHandle;
 
 /// How long after the last change the recipe is saved.
 pub const EDIT_SAVE_DELAY: Duration = Duration::from_millis(500);
+
+/// The crop ratios `[` and `]` walk, width to height; `(0, 0)` is the photo's own.
+pub const CROP_RATIOS: [(i32, i32); 10] = [
+    (0, 0),
+    (1, 1),
+    (5, 4),
+    (4, 5),
+    (4, 3),
+    (3, 4),
+    (3, 2),
+    (2, 3),
+    (16, 9),
+    (9, 16),
+];
 
 /// A value edit mode changes, in the order Up and Down walk them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,11 +34,28 @@ pub enum EditParam {
     Temperature,
     Tint,
     Contrast,
+    /// The value is the index in [`CROP_RATIOS`], -1 for another ratio (only a file edited by hand has one).
+    CropRatio,
+    /// Thousandths of the largest rectangle of the ratio.
+    CropSize,
+    /// `-1000` left, `1000` right.
+    CropX,
+    /// `-1000` top, `1000` bottom.
+    CropY,
 }
 
 impl EditParam {
     /// In the order of the panel's rows and of Up and Down.
-    pub const ALL: [Self; 4] = [Self::Exposure, Self::Temperature, Self::Tint, Self::Contrast];
+    pub const ALL: [Self; 8] = [
+        Self::Exposure,
+        Self::Temperature,
+        Self::Tint,
+        Self::Contrast,
+        Self::CropRatio,
+        Self::CropSize,
+        Self::CropX,
+        Self::CropY,
+    ];
 
     /// The one above (`delta` below zero) or below; the first and the last stay.
     #[must_use]
@@ -41,11 +71,20 @@ impl EditParam {
 
     /// The value of this parameter in `recipe`.
     pub fn value(self, recipe: &EditRecipe) -> i32 {
+        let crop = recipe.crop.unwrap_or_default();
         match self {
             Self::Exposure => recipe.exposure,
             Self::Temperature => recipe.temperature,
             Self::Tint => recipe.tint,
             Self::Contrast => recipe.contrast,
+            Self::CropRatio => CROP_RATIOS
+                .iter()
+                .position(|&ratio| ratio == (crop.ratio_width, crop.ratio_height))
+                .and_then(|at| i32::try_from(at).ok())
+                .unwrap_or(-1),
+            Self::CropSize => crop.size,
+            Self::CropX => crop.offset_x,
+            Self::CropY => crop.offset_y,
         }
     }
 
@@ -55,39 +94,56 @@ impl EditParam {
             Self::Temperature => recipe.temperature = value,
             Self::Tint => recipe.tint = value,
             Self::Contrast => recipe.contrast = value,
+            Self::CropRatio | Self::CropSize | Self::CropX | Self::CropY => {
+                recipe.crop = Some(self.with_crop(recipe.crop.unwrap_or_default(), value));
+            }
         }
+        // Drops a crop that keeps the whole photo.
         recipe.clamped()
     }
 
-    /// One step in the direction of `delta`: exposure 0.10 EV (`large`: 0.50), the others 5 (`large`: 20).
+    fn with_crop(self, mut crop: CropRecipe, value: i32) -> CropRecipe {
+        match self {
+            Self::CropRatio => {
+                let at = usize::try_from(value).unwrap_or(0).min(CROP_RATIOS.len() - 1);
+                if let Some(&(width, height)) = CROP_RATIOS.get(at) {
+                    crop.ratio_width = width;
+                    crop.ratio_height = height;
+                }
+            }
+            Self::CropSize => crop.size = value,
+            Self::CropX => crop.offset_x = value,
+            Self::CropY => crop.offset_y = value,
+            Self::Exposure | Self::Temperature | Self::Tint | Self::Contrast => {}
+        }
+        crop
+    }
+
+    /// One step in the direction of `delta`. Exposure 0.10 EV (`large`: 0.50), the other tone values 5 (`large`: 20),
+    /// the crop ratio one entry, the crop size 1 % (`large`: 10 %), an offset 50 (`large`: 250).
     #[must_use]
     pub fn stepped(self, recipe: EditRecipe, delta: i32, large: bool) -> EditRecipe {
-        let step: i32 = match (self, large) {
-            (Self::Exposure, false) => 10,
-            (Self::Exposure, true) => 50,
-            (_, false) => 5,
-            (_, true) => 20,
+        let (small_step, large_step): (i32, i32) = match self {
+            Self::Exposure => (10, 50),
+            Self::Temperature | Self::Tint | Self::Contrast => (5, 20),
+            Self::CropRatio => (1, 1),
+            Self::CropSize => (10, 100),
+            Self::CropX | Self::CropY => (50, 250),
         };
+        let step = if large { large_step } else { small_step };
         let change = step.saturating_mul(delta.signum());
         self.with(recipe, self.value(&recipe).saturating_add(change))
     }
 
-    /// `recipe` with this parameter back at zero.
+    /// `recipe` with this parameter back where it changes nothing.
     #[must_use]
     pub fn cleared(self, recipe: EditRecipe) -> EditRecipe {
-        self.with(recipe, 0)
+        let neutral = match self {
+            Self::CropSize => CROP_SIZE_FULL,
+            _ => 0,
+        };
+        self.with(recipe, neutral)
     }
-}
-
-/// The part of a recipe that is shown (the crop is not yet, plan PR E7).
-pub fn tone_of(recipe: &EditRecipe) -> ToneRecipe {
-    ToneRecipe {
-        exposure: recipe.exposure,
-        temperature: recipe.temperature,
-        tint: recipe.tint,
-        contrast: recipe.contrast,
-    }
-    .clamped()
 }
 
 /// A recipe to store.

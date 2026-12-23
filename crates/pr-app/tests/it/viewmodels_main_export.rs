@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditSource, render_platform_image};
+use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, render_platform_image};
 use pr_app::coordinators::export::{
     EXPORT_THREAD, ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter,
     fit_longest_side,
@@ -18,7 +18,7 @@ use pr_app::menus::export::ExportMenuAction;
 use pr_core::abstractions::UiAction;
 use pr_core::library::json_store::StoreError;
 use pr_core::sync::CancelToken;
-use pr_imaging::develop::ToneRecipe;
+use pr_imaging::develop::{CropRecipe, ToneRecipe};
 use support::main_env::MainEnv;
 use support::preview_fakes::lock;
 
@@ -144,19 +144,25 @@ fn export_without_saved_edit_sends_a_neutral_edit_and_default_options() {
 }
 
 #[test]
-fn export_uses_the_saved_tone_of_the_current_photo() {
-    let tone = ToneRecipe {
-        exposure: 50,
-        ..ToneRecipe::default()
+fn export_uses_the_saved_tone_and_crop_of_the_current_photo() {
+    let look = EditLook {
+        tone: ToneRecipe {
+            exposure: 50,
+            ..ToneRecipe::default()
+        },
+        crop: Some(CropRecipe {
+            size: 500,
+            ..CropRecipe::default()
+        }),
     };
-    let mut rig = Rig::with_edit(EditAnswer::Tone(tone));
+    let mut rig = Rig::with_edit(EditAnswer::Edit(look));
 
     rig.env.vm.export_current();
     rig.env.settle();
 
     let requests = rig.exporter.requests();
     assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].edit, ExportEdit { tone, crop: None });
+    assert_eq!(requests[0].edit, look);
 }
 
 #[test]

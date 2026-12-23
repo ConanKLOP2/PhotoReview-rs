@@ -24,13 +24,13 @@ use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::eq_ignore_case;
 
 use super::state::{ChangeSet, MainEvent, MainViewModel};
-use crate::coordinators::develop::{EditHandle, EditSource, is_photo_changed};
+use crate::coordinators::develop::{EditHandle, EditLook, EditSource, is_photo_changed};
 use crate::coordinators::zoom_detail::{IndicatorDelay, catch_job, default_indicator_delay};
 use crate::input::review_command::{ReviewCommand, ReviewCommandType};
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::menus::edit::{EditAction, EditMenuState};
 use crate::overlay::model::EditPanelModel;
-use crate::viewmodels::edit::{EDIT_SAVE_DELAY, EditParam, PendingSave, SaveQueue, tone_of};
+use crate::viewmodels::edit::{EDIT_SAVE_DELAY, EditParam, PendingSave, SaveQueue};
 
 /// Thread names of the three jobs.
 const OPEN_THREAD: &str = "PhotoReviewRs.EditOpen";
@@ -298,14 +298,11 @@ impl MainViewModel {
         self.change_edit(|param, recipe| param.stepped(recipe, delta, large))
     }
 
-    /// Resets the chosen parameter, or all of them. The crop stays.
+    /// Resets the chosen parameter, or all of them, the crop included.
     pub fn edit_reset(&mut self, all: bool) -> ChangeSet {
         self.change_edit(|param, recipe| {
             if all {
-                EditRecipe {
-                    crop: recipe.crop,
-                    ..EditRecipe::default()
-                }
+                EditRecipe::default()
             } else {
                 param.cleared(recipe)
             }
@@ -351,7 +348,7 @@ impl MainViewModel {
         handle.recipe = recipe;
         session.dirty = true;
         let photo = session.photo.clone();
-        let changes = self.presenter.edit_preview(&photo, tone_of(&recipe));
+        let changes = self.presenter.edit_preview(&photo, EditLook::of(&recipe));
         let mut result = self.finish_presenter_call(changes);
         // The panel repaints, also when the status line of the chosen parameter reads the same.
         result.metadata = true;

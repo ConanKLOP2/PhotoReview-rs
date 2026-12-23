@@ -7,9 +7,8 @@
 use std::path::PathBuf;
 
 use pr_core::sync::CancelToken;
-use pr_imaging::develop::{CropRecipe, ToneRecipe};
 
-use super::develop::{EditAnswer, EditSource};
+use super::develop::{EditAnswer, EditLook, EditSource};
 
 /// Thread name of the export job.
 pub const EXPORT_THREAD: &str = "PhotoReviewRs.Export";
@@ -37,13 +36,8 @@ impl Default for ExportOptions {
     }
 }
 
-/// The edit an export applies.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct ExportEdit {
-    pub tone: ToneRecipe,
-    /// `None` until the crop is wired (plan PR E7), see [`saved_edit`].
-    pub crop: Option<CropRecipe>,
-}
+/// The edit an export applies: what the screen shows.
+pub type ExportEdit = EditLook;
 
 /// What the exporter is asked to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,11 +108,11 @@ pub enum ExportEvent {
     },
 }
 
-/// The saved edit of `photo`. This is the one place where the saved crop is to be added (plan PR E7).
+/// The saved edit of `photo`.
 pub fn saved_edit(edits: Option<&dyn EditSource>, photo: &str) -> Result<ExportEdit, ExportFailure> {
     match edits.map(|edits| edits.lookup(photo)) {
         None | Some(EditAnswer::NoEditsAtAll | EditAnswer::Unchanged) => Ok(ExportEdit::default()),
-        Some(EditAnswer::Tone(tone)) => Ok(ExportEdit { tone, crop: None }),
+        Some(EditAnswer::Edit(look)) => Ok(look),
         Some(EditAnswer::Unreadable) => Err(ExportFailure::EditUnreadable),
     }
 }
@@ -149,12 +143,12 @@ fn check(cancel: &CancelToken) -> Result<(), ExportFailure> {
     }
 }
 
-/// The whole export job: take the `unsaved` tone of the photo, else look its saved edit up, then let `exporter` do the
+/// The whole export job: take the `unsaved` edit of the photo, else look its saved edit up, then let `exporter` do the
 /// rest.
 pub fn run_export(
     exporter: &dyn JpegExporter,
     edits: Option<&dyn EditSource>,
-    unsaved: Option<ToneRecipe>,
+    unsaved: Option<EditLook>,
     source: String,
     options: ExportOptions,
     cancel: &CancelToken,
@@ -162,7 +156,7 @@ pub fn run_export(
 ) -> Result<Exported, ExportFailure> {
     check(cancel)?;
     let edit = match unsaved {
-        Some(tone) => Ok(ExportEdit { tone, crop: None }),
+        Some(look) => Ok(look),
         None => saved_edit(edits, &source),
     };
     // A cancel during the lookup wins over what the lookup said.
