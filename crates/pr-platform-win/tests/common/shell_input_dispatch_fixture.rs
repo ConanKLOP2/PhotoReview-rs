@@ -275,6 +275,10 @@ pub struct RecordingHost {
     pub zoom_mode_changes: Cell<u32>,
     /// Every `select_compare_side(left)` call in order.
     pub compare_selections: RefCell<Vec<bool>>,
+    /// Every zoom / pan request on the synced compare view except `CanPan`, in order.
+    pub compare_requests: RefCell<Vec<pr_app::viewmodels::compare_view::CompareRequest>>,
+    /// The answer to `CanPan`: the photos are larger than their cells.
+    pub compare_pannable: Cell<bool>,
 }
 
 impl RecordingHost {
@@ -296,6 +300,8 @@ impl RecordingHost {
             calls: RefCell::new(Vec::new()),
             zoom_mode_changes: Cell::new(0),
             compare_selections: RefCell::new(Vec::new()),
+            compare_requests: RefCell::new(Vec::new()),
+            compare_pannable: Cell::new(false),
         })
     }
 
@@ -344,6 +350,13 @@ impl ShellInputHost for RecordingHost {
     }
     fn select_compare_side(&self, left: bool) {
         self.compare_selections.borrow_mut().push(left);
+    }
+    fn compare_gesture(&self, request: &pr_app::viewmodels::compare_view::CompareRequest) -> bool {
+        if request.gesture == pr_app::viewmodels::compare_view::CompareGesture::CanPan {
+            return self.compare_pannable.get();
+        }
+        self.compare_requests.borrow_mut().push(*request);
+        true
     }
     fn cancel_duplicate_check(&self) -> bool {
         if !self.duplicate_check_running.get() {

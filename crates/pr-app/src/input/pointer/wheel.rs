@@ -20,6 +20,15 @@ use crate::input::touchpad_gestures::{
 use crate::misc::window_helpers::calculate_pan_offsets;
 use crate::viewmodels::viewer_state::ViewerUpdate;
 
+/// Rust-only (C3): the result of [`PointerInputController::route_compare_wheel`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CompareWheel {
+    Ignore,
+    ZoomIn,
+    ZoomOut,
+    Pan(PointD),
+}
+
 /// C# `PointerCommands(HasImages, NextAsync, PreviousAsync, ZoomActualSize, ApplyFitAsync)`: what the gestures do outside the
 /// image view. Differences from C#:
 /// - `NextAsync`, `PreviousAsync`, `ApplyFitAsync` return `()`: the call only posts the request. The shell
@@ -179,6 +188,36 @@ impl PointerInputController {
         position: PointD,
     ) -> PointerStep {
         self.on_wheel(ctx, WheelInput::new(delta, false, ctrl, 0), position)
+    }
+
+    /// Rust-only (C3): what a wheel message does over the Compare view, with the same touchpad and wheel-mode rules as
+    /// [`PointerInputController::on_wheel`]. Navigation gestures stay ignored there, as before.
+    pub fn route_compare_wheel(&mut self, input: WheelInput, settings: &AppSettings, zoomed: bool) -> CompareWheel {
+        let is_touchpad = settings.touchpad_swipe_enabled
+            && !input.ctrl
+            && self
+                .touchpad_classifier
+                .is_touchpad(input.delta, input.timestamp, input.hint);
+        match touchpad_gestures::route(input, settings.touchpad_swipe_enabled, is_touchpad, zoomed) {
+            TouchpadWheelAction::Pan => {
+                let (horizontal, vertical) = touchpad_gestures::pan_offset_delta(input);
+                CompareWheel::Pan(PointD {
+                    x: -horizontal,
+                    y: -vertical,
+                })
+            }
+            TouchpadWheelAction::MouseWheel => {
+                let outcome = self
+                    .wheel_gestures
+                    .handle(input.delta, input.ctrl, settings.mouse_wheel_action);
+                match outcome {
+                    WheelOutcomeKind::Zoom if input.delta > 0 => CompareWheel::ZoomIn,
+                    WheelOutcomeKind::Zoom => CompareWheel::ZoomOut,
+                    _ => CompareWheel::Ignore,
+                }
+            }
+            TouchpadWheelAction::Ignore | TouchpadWheelAction::Navigate => CompareWheel::Ignore,
+        }
     }
 
     /// C# `OnWheelAsync(WheelInput input, PointD position)` (ImageScroll PreviewMouseWheel and the WM_MOUSEHWHEEL hook; the caller
