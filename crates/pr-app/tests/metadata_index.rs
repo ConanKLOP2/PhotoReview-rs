@@ -2,6 +2,7 @@
 //! waits for time or for a thread.
 
 use std::collections::VecDeque;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -39,6 +40,10 @@ impl Reads {
 #[derive(Default)]
 struct FakeSource {
     reads: Reads,
+    /// The stars on disk, when a test changed them from 2.
+    disk: Mutex<Option<u8>>,
+    /// How often the label names were loaded.
+    name_loads: Mutex<usize>,
 }
 
 impl MetadataSource for FakeSource {
@@ -51,26 +56,44 @@ impl MetadataSource for FakeSource {
         })
     }
 
-    fn xmp(&self, photo: &str) -> XmpMeta {
+    fn label_names(&self) -> LabelNames {
+        *self.name_loads.lock().expect("loads") += 1;
+        LabelNames::default()
+    }
+
+    fn xmp(&self, photo: &str, _names: &LabelNames) -> XmpMeta {
         self.reads.add(format!("xmp:{photo}"));
         XmpMeta {
-            rating: Stars::from_value(2),
+            rating: Stars::from_value(i64::from(self.disk.lock().expect("disk").unwrap_or(2))),
             flag: FlagValue::Unflagged,
             label: Some("Old".to_owned()),
         }
     }
 }
 
+/// The number of the wait to stop at, where to say so, and what to block on.
+type Pause = (usize, Sender<()>, Receiver<()>);
+
 /// Answers from a script, then "idle"; counts the waits.
 #[derive(Default)]
 struct FakeGate {
     script: Mutex<VecDeque<bool>>,
     waits: Mutex<usize>,
+    /// Before the wait of this number: says it got there, then blocks until the test answers.
+    pause: Mutex<Option<Pause>>,
 }
 
 impl PreloadGate for FakeGate {
     fn wait_idle(&self, _timeout: Duration) -> bool {
-        *self.waits.lock().expect("waits") += 1;
+        let wait = {
+            let mut waits = self.waits.lock().expect("waits");
+            *waits += 1;
+            *waits
+        };
+        if let Some((_, reached, resume)) = self.pause.lock().expect("pause").take_if(|pause| pause.0 == wait) {
+            reached.send(()).expect("reached");
+            resume.recv().expect("resume");
+        }
         self.script.lock().expect("script").pop_front().unwrap_or(true)
     }
 }
@@ -187,6 +210,22 @@ fn a_raw_and_its_jpeg_read_their_sidecar_once() {
 }
 
 #[test]
+fn the_label_names_are_loaded_once_per_run_and_only_for_sidecars() {
+    let mut f = Fixture::new();
+    let loads = |f: &Fixture| *f.source.name_loads.lock().expect("loads");
+    f.index.request([r"C:\p\a.jpg", r"C:\p\b.jpg"], EXIF);
+    f.settle();
+    assert_eq!(loads(&f), 0);
+    f.index.request([r"C:\p\a.jpg", r"C:\p\b.jpg"], XMP);
+    f.settle();
+    assert_eq!(loads(&f), 1);
+    // The next run sees names configured since.
+    f.index.request([r"C:\p\c.jpg"], XMP);
+    f.settle();
+    assert_eq!(loads(&f), 2);
+}
+
+#[test]
 fn the_worker_waits_for_the_preload_before_each_photo() {
     let mut f = Fixture::new();
     f.gate.script.lock().expect("script").extend([false, false, true]);
@@ -267,6 +306,60 @@ fn a_failed_write_is_dropped_and_the_sidecar_read_again() {
     f.index.request([r"C:\p\a.cr2"], BOTH);
     f.settle();
     assert_eq!(f.source.reads.take(), [r"xmp:C:\p\a.cr2"]);
+    assert_eq!(f.rating(r"C:\p\a.cr2"), Some(2));
+}
+
+#[test]
+fn a_failed_write_is_read_again_by_the_drain_that_already_read_the_sidecar() {
+    let names = LabelNames::default();
+    let mut f = Fixture::new();
+    let (reached_tx, reached) = channel();
+    let (resume, resume_rx) = channel();
+    // The worker stops after `a`, before `b`.
+    *f.gate.pause.lock().expect("pause") = Some((2, reached_tx, resume_rx));
+    f.index.request([r"C:\p\a.cr2", r"C:\p\b.cr2"], XMP);
+    let job = f.runner.0.lock().expect("jobs").pop_front().expect("drain");
+    let worker = std::thread::spawn(job);
+    reached.recv().expect("paused");
+    f.deliver();
+    // Three stars are written, then five fail.
+    *f.source.disk.lock().expect("disk") = Some(3);
+    f.index.note_change(r"C:\p\a.cr2", &stars(3), &names);
+    f.index.note_change(r"C:\p\a.cr2", &stars(5), &names);
+    f.index.forget_change(r"C:\p\a.cr2", &stars(5));
+    f.index.request([r"C:\p\a.cr2"], XMP);
+    resume.send(()).expect("resume");
+    worker.join().expect("worker");
+    f.settle();
+    assert_eq!(f.rating(r"C:\p\a.cr2"), Some(3));
+}
+
+#[test]
+fn a_report_read_before_a_failed_write_is_not_applied() {
+    let mut f = Fixture::new();
+    f.index.request([r"C:\p\a.cr2"], BOTH);
+    f.runner.run_all();
+    *f.source.disk.lock().expect("disk") = Some(3);
+    f.index.forget_change(r"C:\p\a.cr2", &stars(5));
+    f.deliver();
+    assert_eq!(f.index.meta(r"C:\p\a.cr2").xmp, Loaded::Pending);
+    assert!(
+        f.index.meta(r"C:\p\a.cr2").exif.ready().is_some(),
+        "the EXIF still counts"
+    );
+    assert!(!f.index.is_busy());
+    f.index.request([r"C:\p\a.cr2"], BOTH);
+    f.settle();
+    assert_eq!(f.rating(r"C:\p\a.cr2"), Some(3));
+}
+
+#[test]
+fn a_photo_still_waiting_at_a_failed_write_is_reported() {
+    let mut f = Fixture::new();
+    f.index.request([r"C:\p\a.cr2"], XMP);
+    f.index.forget_change(r"C:\p\a.cr2", &stars(5));
+    assert!(f.index.is_busy());
+    f.settle();
     assert_eq!(f.rating(r"C:\p\a.cr2"), Some(2));
 }
 
@@ -377,7 +470,8 @@ fn photo_source_reads_the_sidecar_with_the_configured_label_names() {
             other: reader,
         },
     );
-    let xmp = source.xmp(root.join("a.cr2").to_str().expect("utf-8"));
+    let names = source.label_names();
+    let xmp = source.xmp(root.join("a.cr2").to_str().expect("utf-8"), &names);
     assert_eq!(
         xmp,
         XmpMeta {
@@ -387,7 +481,7 @@ fn photo_source_reads_the_sidecar_with_the_configured_label_names() {
         }
     );
     assert_eq!(
-        source.xmp(root.join("lone.jpg").to_str().expect("utf-8")),
+        source.xmp(root.join("lone.jpg").to_str().expect("utf-8"), &names),
         XmpMeta::default()
     );
 }

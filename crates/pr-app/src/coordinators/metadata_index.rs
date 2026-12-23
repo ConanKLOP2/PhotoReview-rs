@@ -6,12 +6,14 @@
 //! - [`MetadataIndex::reset`] (folder change) cancels the worker and drops what it still reports;
 //! - a rating, flag or label noted by [`MetadataIndex::note_change`] wins over any scan, whenever the scan read;
 //! - [`PhotoMetadataSource`] takes the EXIF from the decode or the cached bytes when they have it, else opens the
-//!   photo once, and reads a sidecar once for the photos that share it.
+//!   photo once, and reads a sidecar once for the photos that share it;
+//! - a failed write ([`MetadataIndex::forget_change`]) outdates every sidecar value read before it, also the one
+//!   the worker still holds or reports.
 //!
 //! The view model owns the index on the UI thread and hands the worker's [`IndexEvent`] back to
 //! [`MetadataIndex::complete`] (plan PR L5).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -37,8 +39,10 @@ const GATE_SLICE: Duration = Duration::from_millis(100);
 pub trait MetadataSource: Send + Sync {
     /// `None` when the file has no usable EXIF or could not be read.
     fn exif(&self, photo: &str) -> Option<ExifMeta>;
+    /// The label names of the other program. Asked once per run of the worker, and only if it reads a sidecar.
+    fn label_names(&self) -> LabelNames;
     /// Nothing set when the photo has no sidecar or it cannot be read.
-    fn xmp(&self, photo: &str) -> XmpMeta;
+    fn xmp(&self, photo: &str, names: &LabelNames) -> XmpMeta;
 }
 
 /// Lets the preload go first.
@@ -84,7 +88,7 @@ fn exif_meta(summary: &ExifSummary) -> ExifMeta {
 /// What a decode or the cached bytes already say about the EXIF, without opening the photo. `None`: they cannot tell.
 pub type CachedExif = Box<dyn Fn(&str) -> Option<ExifRead> + Send + Sync>;
 
-/// The label names of the other program, asked at every sidecar read.
+/// The label names of the other program, see [`MetadataSource::label_names`].
 pub type LabelNamesFn = Arc<dyn Fn() -> LabelNames + Send + Sync>;
 
 /// The header readers, one per kind of file.
@@ -150,11 +154,14 @@ impl MetadataSource for PhotoMetadataSource {
             .map(exif_meta)
     }
 
-    fn xmp(&self, photo: &str) -> XmpMeta {
-        let names = (self.label_names)();
+    fn label_names(&self) -> LabelNames {
+        (self.label_names)()
+    }
+
+    fn xmp(&self, photo: &str, names: &LabelNames) -> XmpMeta {
         // A folder or sidecar that cannot be read shows as unrated: the file is left as it is.
-        let values = read_photo_xmp(self.file_system.as_ref(), photo, &names).unwrap_or_default();
-        xmp_meta(&values, &names)
+        let values = read_photo_xmp(self.file_system.as_ref(), photo, names).unwrap_or_default();
+        xmp_meta(&values, names)
     }
 }
 
@@ -177,13 +184,16 @@ pub struct IndexEvent {
     generation: u64,
     photo: String,
     exif: Option<Option<ExifMeta>>,
-    xmp: Option<XmpMeta>,
+    /// With the sidecar revision it was asked at.
+    xmp: Option<(u64, XmpMeta)>,
 }
 
 #[derive(Debug)]
 struct Job {
     photo: String,
     needs: Needs,
+    /// The sidecar revision, see `MetadataIndex::revisions`.
+    revision: u64,
 }
 
 /// Shared with the worker of one folder generation.
@@ -214,6 +224,10 @@ struct Changed {
     label: Option<Option<String>>,
 }
 
+fn revision_of(revisions: &HashMap<String, u64>, photo: &str) -> u64 {
+    revisions.get(&metadata_key(photo)).copied().unwrap_or(0)
+}
+
 type Report = Arc<dyn Fn(IndexEvent) + Send + Sync>;
 
 /// The index of one window. Owned by the UI thread.
@@ -229,6 +243,8 @@ pub struct MetadataIndex {
     entries: HashMap<String, Entry>,
     /// By `metadata_key`, so a RAW and its JPEG share it. Kept across folders, like the values the write queue knows.
     changed: HashMap<String, Changed>,
+    /// By `metadata_key`: counts the failed writes. A sidecar value of an older revision is out of date.
+    revisions: HashMap<String, u64>,
 }
 
 impl fmt::Debug for MetadataIndex {
@@ -264,6 +280,7 @@ impl MetadataIndex {
             queue: Arc::new(Mutex::new(Queue::default())),
             entries: HashMap::new(),
             changed: HashMap::new(),
+            revisions: HashMap::new(),
         }
     }
 
@@ -274,6 +291,7 @@ impl MetadataIndex {
         self.generation = self.generation.wrapping_add(1);
         self.queue = Arc::new(Mutex::new(Queue::default()));
         self.entries.clear();
+        self.revisions.clear();
     }
 
     /// Read what `needs` names and is neither known nor already asked for, in the order of `photos`.
@@ -299,14 +317,17 @@ impl MetadataIndex {
                 }
                 entry.asked.exif |= wanted.exif;
                 entry.asked.xmp |= wanted.xmp;
+                let revision = revision_of(&self.revisions, photo);
                 if let Some(job) = waiting.get(&key).and_then(|&index| queue.waiting.get_mut(index)) {
                     job.needs.exif |= wanted.exif;
                     job.needs.xmp |= wanted.xmp;
+                    job.revision = revision;
                 } else {
                     waiting.insert(key, queue.waiting.len());
                     queue.waiting.push_back(Job {
                         photo: photo.to_owned(),
                         needs: wanted,
+                        revision,
                     });
                 }
             }
@@ -324,7 +345,9 @@ impl MetadataIndex {
             entry.meta.exif = Loaded::Ready(exif);
             entry.asked.exif = false;
         }
-        if let Some(xmp) = event.xmp {
+        if let Some((revision, xmp)) = event.xmp
+            && revision == revision_of(&self.revisions, &event.photo)
+        {
             entry.meta.xmp = Loaded::Ready(xmp);
             entry.asked.xmp = false;
         }
@@ -379,9 +402,20 @@ impl MetadataIndex {
                 XmpChange::Label(_) => changed.label = None,
             }
         }
+        let revision = self.revisions.entry(key.clone()).or_default();
+        *revision += 1;
+        // A photo that still waits is read after the write, so its report counts; one already read is asked again.
+        let mut waiting = HashSet::new();
+        for job in &mut lock(&self.queue).waiting {
+            if job.needs.xmp && metadata_key(&job.photo) == key {
+                job.revision = *revision;
+                waiting.insert(ignore_case_key(&job.photo));
+            }
+        }
         for (path, entry) in &mut self.entries {
             if metadata_key(path) == key {
                 entry.meta.xmp = Loaded::Pending;
+                entry.asked.xmp = waiting.contains(path);
             }
         }
     }
@@ -433,7 +467,8 @@ impl Worker {
     /// Read until nothing waits or the folder is over.
     fn drain(&self) {
         // The sidecars read by this run: a RAW and its JPEG share one.
-        let mut sidecars: HashMap<String, XmpMeta> = HashMap::new();
+        let mut sidecars: HashMap<String, (u64, XmpMeta)> = HashMap::new();
+        let mut names: Option<LabelNames> = None;
         loop {
             while !self.cancel.is_canceled() && !self.gate.wait_idle(GATE_SLICE) {}
             let next = {
@@ -448,15 +483,22 @@ impl Worker {
                 }
                 next
             };
-            let Some(Job { photo, needs }) = next else {
+            let Some(Job { photo, needs, revision }) = next else {
                 return;
             };
             let exif = needs.exif.then(|| catch_job(|| self.source.exif(&photo), |_| None));
             let xmp = needs.xmp.then(|| {
-                sidecars
-                    .entry(metadata_key(&photo))
-                    .or_insert_with(|| catch_job(|| self.source.xmp(&photo), |_| XmpMeta::default()))
-                    .clone()
+                let key = metadata_key(&photo);
+                if let Some((read_at, xmp)) = sidecars.get(&key)
+                    && *read_at == revision
+                {
+                    return (revision, xmp.clone());
+                }
+                let names =
+                    names.get_or_insert_with(|| catch_job(|| self.source.label_names(), |_| LabelNames::default()));
+                let xmp = catch_job(|| self.source.xmp(&photo, names), |_| XmpMeta::default());
+                sidecars.insert(key, (revision, xmp.clone()));
+                (revision, xmp)
             });
             if self.cancel.is_canceled() {
                 continue;
