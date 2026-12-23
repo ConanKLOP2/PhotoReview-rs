@@ -51,6 +51,8 @@ pub struct OverlayModel {
     pub capture_pair_text: String,
     /// C# `CapturePairToolTip` (`""` when there is no pair).
     pub capture_pair_tool_tip: String,
+    /// Rust only (R5b): the rating, flag and label of the photo on screen; `""` hides the badge (always so with rating off).
+    pub metadata_badge_text: String,
     /// Rust only: the message centred in the image area (image error, no images, failed open, or the
     /// "open a folder" hint); `""` hides it.
     pub center_message_text: String,
@@ -84,6 +86,7 @@ impl Default for OverlayModel {
             capture_pair_visible: false,
             capture_pair_text: String::new(),
             capture_pair_tool_tip: String::new(),
+            metadata_badge_text: String::new(),
             center_message_text: String::new(),
             status_is_error: false,
             status_wraps: false,
@@ -114,6 +117,7 @@ impl PartialEq for OverlayModel {
             && self.capture_pair_visible == other.capture_pair_visible
             && self.capture_pair_text == other.capture_pair_text
             && self.capture_pair_tool_tip == other.capture_pair_tool_tip
+            && self.metadata_badge_text == other.metadata_badge_text
             && self.center_message_text == other.center_message_text
             && self.status_is_error == other.status_is_error
             && self.status_wraps == other.status_wraps

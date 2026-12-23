@@ -238,6 +238,8 @@ impl ImagePresenter {
         if !self.clock.is_navigation_current(token) {
             return;
         }
+        let keep_zoom = nav.settings.is_some_and(|settings| settings.keep_zoom);
+        self.compare.start_pair((&pair.0, &pair.1), keep_zoom);
         let changes = self.compare.set_left_path(Some(pair.0.clone()));
         self.note_compare(changes);
         let changes = self.compare.set_right_path(Some(pair.1.clone()));
@@ -589,6 +591,7 @@ impl ImagePresenter {
         }
         let text = self.compare.status_text().to_owned();
         self.update_status(text, false);
+        self.update_multi_detail(env); // keep-zoom: the new pair may already be past its previews
         if nav.perf {
             PhotoReviewPerf::log().post_end(token, "compare", perf::ms(nav.perf_compare_start));
         }

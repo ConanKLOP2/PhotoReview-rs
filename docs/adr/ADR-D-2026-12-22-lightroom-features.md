@@ -114,7 +114,7 @@ The switch is read from the settings file at every use (no restart needed). Turn
 
 ### Rating commands and the write queue (plan PR R5a)
 
-The keys and the queue are in `pr-app`; the writer is not connected to the window yet (plan PR R5b), so no key rates anything.
+The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the window.
 
 - A rating key assigns, it does not toggle: pressing `6` on a red photo keeps it red. No key removes a colour label.
 - A key that any command or action of the user is bound to is never a rating key, with or without Shift, also when that command cannot run right now.
@@ -127,12 +127,38 @@ The keys and the queue are in `pr-app`; the writer is not connected to the windo
 - If another photo is on screen when the wait ends, the file action is not run and the status line says so. Alternative rejected: acting on the photo then shown, which could delete or move a photo the key was not pressed on.
 - Undo: revert plan PR R5a; with rating off (the default) nothing is queued and file actions never wait.
 
+### Badge, menus and the on/off switch (plan PR R5b)
+
+- The switch is the entry "Rating, flags and labels" of the Tools menu, after the C# items. It is the one thing visible with rating off; keys, the right-click menu, the badge and every file stay as they were. It is saved as `ratingEnabled`; a settings file that is damaged or newer is left alone and the status line says so. The file is read and written on a worker only. A switch on that cannot be saved leaves rating off in that window.
+- The settings file is read again before every sidecar write. Nothing is written when it cannot be understood (its label names and backup cap are unknown), or when it says rating is off because another window switched it off; that window then turns rating off too. Changes accepted before a switch off in the same window are still written.
+- A choice in the right-click menu applies to the photo the menu was opened on; if another photo is on screen by then, nothing is changed.
+- With rating on, the right-click menu gets a "Rating" submenu after the C# items (stars, flag, colour label, and their removal), and a badge at the top right shows the stars, flag and label of the photo on screen (the selected cell in Compare). It fades with the other overlay panels.
+- The badge shows what the sidecar already says (for example from Lightroom): the sidecar of the photo on screen only is read by the write worker, once per photo and folder load. A value still waiting to be written stays on top of what was read. A photo without a sidecar, a lone JPEG, a read-only format and a sidecar the parser refuses show no badge; XMP inside JPEG or DNG files is not read.
+
 ### Applying and clearing a view (plan PR L5)
 
 - A requested view waits until the index has every value it needs and no folder load, Explorer order or file action runs; it is applied once. A change of values afterwards (a new rating, a failed write) does not apply it again.
 - Opening or reloading a folder, also after a settings change, drops the request, the applied view and the values read.
 - Clearing a view, or a removal that leaves no visible photo, discards the file commands and keys that still wait; the action that already runs goes on. Alternative rejected: running them on the photo then shown.
 - The window has no control that applies a view yet (plan PR L6).
+
+### Synced zoom and pan in Compare (plan PR C3)
+
+- Both cells share one zoom relative to each cell's own Fit and one normalised centre. At Fit the rectangles are the C# ones.
+- Wheel (when the wheel mode zooms, or with Ctrl), touchpad pan, drag and every zoom command (keys, menu levels, Fit) change that shared view only. The single view's zoom is not touched. Under C# the wheel does nothing in Compare and the zoom commands change the hidden view.
+- The wheel works through the cell under the cursor; commands and 100 % work through the selected cell. A wheel that would navigate stays ignored in Compare.
+- A left click selects the cell, as before. There is no click-to-zoom or double-click Fit on a cell. A drag pans only when the photo is larger than its cell.
+- Another pair starts at Fit unless keep-zoom is on; the same pair keeps its view.
+- The info overlay and the "set current zoom as click level" menu item still read the single view.
+
+### Full-resolution cells in Compare (plan PR C4)
+
+- A cell loads its original only when it is zoomed in past Fit and shows more device pixels than its preview has. One decode at a time, the selected cell first; a running decode is not interrupted by a selection change.
+- A cell back under that limit is drawn from its preview again; the decoded original stays held. A new navigation, another pair or leaving Compare cancels the decode that has not started and releases every original.
+- The GPU cache retains the image each cell is drawn from, so a replaced preview can be evicted; at most four originals are held.
+- The status line adds "Preview only: <files>" when a zoomed cell cannot get more pixels (a RAW without the full decoder, a full decode that fell back to the embedded JPEG, or a failed decode). A failure is not retried until the pair is presented again.
+- "Past the preview" is measured on the cell sizes of the last zoom or pan: resizing the window re-evaluates at the next gesture.
+- Undo: revert plan PR C4; Compare then draws previews only.
 
 ### Rust-only JSON stores
 

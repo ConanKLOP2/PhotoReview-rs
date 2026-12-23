@@ -12,8 +12,9 @@ use pr_app::input::primitives::PointD;
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::menus::builder::{self, MenuBuildError};
 use pr_app::menus::model::{ContextMenuBuildContext, MenuItemModel};
-use pr_app::menus::zoom_rules;
+use pr_app::menus::{rating, zoom_rules};
 use pr_core::abstractions::Log;
+use pr_core::metadata::{XmpChange, XmpMetadata};
 use pr_core::settings::app_settings::AppSettings;
 
 /// C# `ZoomPresetPrefix`: ids `Zoom.Preset.<percent>` (digits only, invariant culture).
@@ -79,6 +80,14 @@ pub trait ContextMenuActions {
     fn copy_full_pathname(&self) -> ActionResult;
     /// C# `ShowSettings()`.
     fn show_settings(&self) -> ActionResult;
+    /// Rust-only (R5b): `MainViewModel::rating_menu_state`; `None` (rating off) adds nothing to the menu.
+    fn rating_menu(&self) -> Option<(XmpMetadata, String, String)> {
+        None
+    }
+    /// Rust-only (R5b): `MainViewModel::apply_metadata_from_menu` for the photo the menu was opened on.
+    fn apply_metadata(&self, _photo: &str, _change: XmpChange) -> ActionResult {
+        Ok(())
+    }
     /// C# `ReportActionFailed(actionName, exception)`.
     fn report_action_failed(&self, action_name: &str, error: &dyn Error);
     /// C# `ReportMenuFailed(exception)`: `shell-errors.log` + the "Menu error" status line. C# default: `ReportActionFailed("Menu", exception)`.
@@ -103,6 +112,8 @@ pub struct ContextMenuController {
     menu_host: RefCell<Rc<dyn PopupMenuHost>>,
     log: Option<Arc<dyn Log>>,
     is_open: Cell<bool>,
+    /// The photo the rating submenu of the last built model was made for.
+    rating_target: RefCell<Option<String>>,
 }
 
 impl ContextMenuController {
@@ -117,6 +128,7 @@ impl ContextMenuController {
             menu_host: RefCell::new(menu_host),
             log,
             is_open: Cell::new(false),
+            rating_target: RefCell::new(None),
         }
     }
 
@@ -150,7 +162,13 @@ impl ContextMenuController {
             can_copy_path: self.actions.can_copy_path(),
             is_compare_visible: self.actions.is_compare_visible(),
         };
-        builder::build(&context)
+        let mut items = builder::build(&context)?;
+        let rating_menu = self.actions.rating_menu();
+        if let Some((values, language, _)) = &rating_menu {
+            items.extend(rating::entries(values, language, &settings));
+        }
+        *self.rating_target.borrow_mut() = rating_menu.map(|(_, _, photo)| photo);
+        Ok(items)
     }
 
     /// C# `ShowAsync(screenPointDip)`: already open: nothing. Else `is_open = true`; build and (when not empty) show; a build or host error clears the
@@ -225,9 +243,17 @@ impl ContextMenuController {
                 }
                 Ok(())
             }
-            _ => match try_parse_preset(id) {
-                Some(percent) => self.guard_zoom(|| actions.apply_zoom_preset(percent)),
-                None => Ok(()),
+            _ => match (try_parse_preset(id), rating::change_of(id)) {
+                (Some(percent), _) => self.guard_zoom(|| actions.apply_zoom_preset(percent)),
+                (None, Some(change)) => {
+                    // Cloned out first: the action re-enters the window.
+                    let target = self.rating_target.borrow().clone();
+                    match target {
+                        Some(photo) => self.run(|| actions.apply_metadata(&photo, change)),
+                        None => Ok(()),
+                    }
+                }
+                (None, None) => Ok(()),
             },
         }
     }

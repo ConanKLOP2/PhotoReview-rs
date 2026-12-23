@@ -9,6 +9,7 @@ use std::sync::Arc;
 use pr_app::input::primitives::PointD;
 use pr_app::input::review_command::{ReviewCommand, ReviewCommandType};
 use pr_app::services::contracts::ZoomPromptService;
+use pr_app::viewmodels::compare_view::CompareRequest;
 use pr_app::viewmodels::main::{ChangeSet, MainViewModel, PresentationBridge, SettingsSource, ViewerHandle};
 use pr_app::viewmodels::viewer_state::ViewerProperty;
 use pr_core::abstractions::{DialogService, FileSystem, Log, UiDispatcher};
@@ -270,6 +271,17 @@ impl ShellInputHost for MainWindowInputHost {
                 vm.select_compare_right()
             }
         });
+    }
+
+    /// Rust-only (C3): the view model applies it; the input repaints when it returns true.
+    fn compare_gesture(&self, request: &CompareRequest) -> bool {
+        let mut result = false;
+        self.services.with_view_model(&mut |vm| {
+            let (moved, changes) = vm.compare_gesture_with_changes(request);
+            result = moved;
+            changes
+        });
+        result
     }
 
     fn execute(&self, command: ReviewCommand) -> Result<(), Box<dyn Error>> {

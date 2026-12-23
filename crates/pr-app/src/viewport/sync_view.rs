@@ -182,10 +182,36 @@ impl SyncView {
 
     /// 100 % of the selected cell's photo; the other cells take the same relative zoom. Nothing while its size is unknown.
     pub fn actual_size(&mut self, selected: &SyncCell, anchor: Option<PointD>) -> bool {
-        match selected.fit_original_zoom() {
-            Some(fit) => self.zoom_to(selected, ACTUAL_SIZE_ZOOM / fit, anchor),
+        self.original_size_zoom(selected, ACTUAL_SIZE_ZOOM, anchor)
+    }
+
+    /// Zooms so that `cell` shows `target` of its original (`1.0` = 100 %); nothing while its size is unknown.
+    pub fn original_size_zoom(&mut self, cell: &SyncCell, target: f64, anchor: Option<PointD>) -> bool {
+        match cell.fit_original_zoom() {
+            Some(fit) => self.zoom_to(cell, target / fit, anchor),
             None => false,
         }
+    }
+
+    /// Puts the image point `point` (normalised) in the middle of `cell`, as far as the pan clamp allows; only the axes on
+    /// which `cell` overflows move.
+    pub fn centre_on(&mut self, cell: &SyncCell, point: PointD) -> bool {
+        let Some(fit) = cell.fit_size() else {
+            return false;
+        };
+        let axis = |current: f64, point: f64, length: f64, room: f64| {
+            if overflows(length, room) {
+                clamp_centre(point, length, room)
+            } else {
+                current
+            }
+        };
+        let before = *self;
+        self.centre = PointD {
+            x: axis(self.centre.x, point.x, fit.width * self.zoom, cell.content.width),
+            y: axis(self.centre.y, point.y, fit.height * self.zoom, cell.content.height),
+        };
+        before != *self
     }
 
     /// Drags the photos by `delta` DIP (the image follows the pointer). Only the axes on which `cell` overflows move, and

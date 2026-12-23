@@ -347,6 +347,7 @@ impl MainViewModel {
         }
         result.merge(self.notify_exif_line_changed());
         result.merge(self.update_folder_title(None));
+        self.refresh_metadata_read();
         result
     }
 
