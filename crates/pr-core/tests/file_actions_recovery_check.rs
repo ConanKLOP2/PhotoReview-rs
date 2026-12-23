@@ -842,6 +842,7 @@ mod mutation {
             destination: None,
             verdict: RecoveryVerdict::Unknown,
             group_members: members,
+            sidecars_held: false,
         }
     }
 

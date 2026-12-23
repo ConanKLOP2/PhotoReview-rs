@@ -293,3 +293,21 @@ fn checker_follows_the_retrys_sidecar_rules_and_recycle_bin() {
 
     assert_eq!(verdict, RecoveryVerdict::NotRecycled);
 }
+
+/// Rust-only (R4c): the checker asks the retry's switch, so both follow `carrySidecars` together.
+#[test]
+fn checker_answers_the_retrys_sidecar_switch() {
+    for carrying in [true, false] {
+        let mut rig = Rig::new(false, false);
+        let retry = RecoveryRetryService::new(
+            rig.journal.clone(),
+            rig.fs.clone(),
+            Arc::new(FakeClock::at(stamp())),
+            Arc::new(EnglishRecoveryRetryTexts),
+        )
+        .with_carry_sidecars(Arc::new(move || carrying));
+        Rc::get_mut(&mut rig.services).expect("sole owner").recovery_retry = Some(Arc::new(retry));
+
+        assert_eq!(rig.options().checker.carries_sidecars(), carrying);
+    }
+}

@@ -35,6 +35,7 @@ impl RecoveryChecker for CheckedRows {
             } else {
                 RecoveryVerdict::CanRetry
             },
+            sidecars_held: false,
         })
     }
 }

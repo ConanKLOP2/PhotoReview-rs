@@ -303,7 +303,8 @@ impl RecoveryRetryService {
     }
 
     /// Rust-only (R4b): the app's sidecar switch, read at every retry. While it answers `true`, the `.xmp`/`.acr` files of
-    /// a Delete (or of its undo) never hold up the photo, and a sidecar of a Delete only goes after its own photo.
+    /// a Delete (or of its undo) never hold up the photo. That a sidecar of a Delete only goes after its own photo holds
+    /// whatever it answers (R4c): the line may have been written while it was on.
     pub fn with_carry_sidecars(mut self, carry: CarrySidecars) -> Self {
         self.carry_sidecars = Some(carry);
         self
@@ -499,7 +500,8 @@ impl RecoveryRetryService {
                 ));
             }
         }
-        if sidecars.active && !is_undo {
+        // R4c: asked whatever the switch says now, since the line may have been written while it was on.
+        if is_recycle && !is_undo {
             if let Some(refusal) = self.hold_sidecars_without_photo(failed, &mut pending, &mut sidecars) {
                 return Ok(RecoveryRetryResult::new(false, refusal, None));
             }
@@ -571,7 +573,7 @@ impl RecoveryRetryService {
         }
         let mut held = Vec::new();
         pending.retain(|item| {
-            let sidecar = sidecars.owns(failed, &item.member);
+            let sidecar = is_delete_sidecar(failed, &item.member);
             if sidecar {
                 held.push(item.member.source.clone());
             }
@@ -795,6 +797,11 @@ impl RecoveryRetryService {
                 } else {
                     self.retry_sidecar_delete(failed, member, sidecars);
                 }
+                continue;
+            }
+            // R4c: with the switch off, a sidecar that another photo owns by now still stays where it is.
+            if !is_undo && is_delete_sidecar(failed, member) && !self.still_carried(failed, &member.source) {
+                sidecars.kept.push(member.source.clone());
                 continue;
             }
             if is_recycle {

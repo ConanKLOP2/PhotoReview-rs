@@ -152,6 +152,7 @@ fn result_of(v: &Value) -> RecoveryCheckResult {
                 })
                 .collect()
         }),
+        sidecars_held: false,
     }
 }
 

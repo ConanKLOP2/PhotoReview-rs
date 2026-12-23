@@ -145,6 +145,22 @@ impl FileActionTexts for LocalizedTexts {
     fn file_action_left_in_source(&self, names: &str) -> String {
         companion_text(CompanionText::StillInSource(names))
     }
+
+    fn file_action_sidecar_differs_on_rename(&self, path: &str) -> String {
+        companion_text(CompanionText::RenameDiffers(path))
+    }
+
+    fn file_action_sidecar_unreadable_on_rename(&self, path: &str) -> String {
+        companion_text(CompanionText::RenameUnreadable(path))
+    }
+
+    fn file_action_left_renamed(&self, names: &str) -> String {
+        companion_text(CompanionText::AlreadyRenamed(names))
+    }
+
+    fn file_action_left_not_renamed(&self, names: &str) -> String {
+        companion_text(CompanionText::NotRenamed(names))
+    }
 }
 
 impl UndoTexts for LocalizedTexts {

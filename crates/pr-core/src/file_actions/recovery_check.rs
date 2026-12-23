@@ -91,6 +91,9 @@ pub struct RecoveryCheckResult {
     pub verdict: RecoveryVerdict,
     /// `None` for a single entry. A group result always has at least one member.
     pub group_members: Option<Vec<RecoveryGroupMemberCheck>>,
+    /// Rust-only (R4c): a Delete whose retry has only sidecars left and would hold every one of them back, so the
+    /// verdict is `NotRecycled` although no photo is left in its folder. The window says why.
+    pub sidecars_held: bool,
 }
 
 impl RecoveryCheckResult {
@@ -192,20 +195,24 @@ impl RecoveryFileCheck {
                 .map(|member| self.check_group_member(entry, member))
                 .collect();
             // Rust-only (R4b): a sidecar that cannot be acted on has no say (it stays and the retry reports it).
-            let verdict = if self.carries_sidecars() {
+            let carrying = self.carries_sidecars();
+            let verdict = if carrying {
                 let counted: Vec<RecoveryGroupMemberCheck> = checks
                     .iter()
                     .filter(|item| !is_stuck_sidecar(entry, item))
                     .cloned()
                     .collect();
-                match aggregate_group_verdict(entry, &counted) {
-                    RecoveryVerdict::CanRetry if self.retry_holds_everything(entry, &checks) => {
-                        RecoveryVerdict::NotRecycled
-                    }
-                    verdict => verdict,
-                }
+                aggregate_group_verdict(entry, &counted)
             } else {
                 aggregate_group_verdict(entry, &checks)
+            };
+            // R4c: a sidecar never goes without its photo, whatever the switch says now.
+            let sidecars_held =
+                verdict == RecoveryVerdict::CanRetry && self.retry_holds_everything(entry, &checks, carrying);
+            let verdict = if sidecars_held {
+                RecoveryVerdict::NotRecycled
+            } else {
+                verdict
             };
             let (source, destination) = match checks.first() {
                 Some(first) => (first.check.source.clone(), first.check.destination.clone()),
@@ -221,6 +228,7 @@ impl RecoveryFileCheck {
                 destination,
                 verdict,
                 group_members: Some(checks),
+                sidecars_held,
             };
         }
         let source = self.check_path(
@@ -250,12 +258,18 @@ impl RecoveryFileCheck {
             destination,
             verdict,
             group_members: None,
+            sidecars_held: false,
         }
     }
 
     /// Rust-only (R4b): a Delete whose retry has only sidecars left to do and would hold every one of them back
     /// because their photo cannot be found, so it would refuse.
-    fn retry_holds_everything(&self, entry: &JournalEntry, members: &[RecoveryGroupMemberCheck]) -> bool {
+    fn retry_holds_everything(
+        &self,
+        entry: &JournalEntry,
+        members: &[RecoveryGroupMemberCheck],
+        carrying: bool,
+    ) -> bool {
         let Some(bin) = self.recycle_bin.as_deref() else {
             return false;
         };
@@ -263,7 +277,7 @@ impl RecoveryFileCheck {
             return false;
         }
         let mut pending = select_pending(entry, members);
-        pending.retain(|item| !is_stuck_sidecar(entry, item));
+        pending.retain(|item| !(carrying && is_stuck_sidecar(entry, item)));
         pending.iter().all(|item| is_delete_sidecar(entry, &item.member))
             && sidecars_lack_their_photo(entry, &pending, Some(bin))
     }
@@ -634,6 +648,7 @@ mod tests {
                 destination: None,
                 verdict,
                 group_members: None,
+                sidecars_held: false,
             },
         }
     }

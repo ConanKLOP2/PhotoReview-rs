@@ -1301,6 +1301,10 @@ fn retry_with_carrying_off_keeps_the_strict_rules() {
     assert_eq!(verdict, RecoveryVerdict::NotRecycled);
     assert!(!result.succeeded);
     assert!(env.binned().is_empty());
+    assert!(
+        !check_switched_off(&env, &failed).sidecars_held,
+        "the edited sidecar is the reason"
+    );
 }
 
 // Undo and cancel leave no stray Recovery line
@@ -1576,6 +1580,12 @@ fn check_offers_no_retry_when_only_sidecars_remain_and_the_photo_is_not_in_the_b
         let failed = photo_gone_from_the_folder(&env, leaves);
 
         assert_eq!(check(&env, &failed), RecoveryVerdict::NotRecycled, "{leaves}");
+        let held = RecoveryFileCheck::new(env.disk.clone())
+            .with_recycle_bin(env.bin.clone())
+            .with_carry_sidecars(Arc::new(|| true))
+            .check(&failed)
+            .sidecars_held;
+        assert!(held, "{leaves}");
 
         let result = retry(&env, &failed);
         assert!(!result.succeeded, "{leaves}: {}", result.message);
@@ -1607,16 +1617,112 @@ fn check_still_offers_the_retry_when_the_photo_is_in_the_bin_or_back_in_its_plac
     assert_eq!(check(&env, &failed), RecoveryVerdict::CanRetry);
 }
 
-#[test]
-fn check_with_carrying_off_ignores_where_the_photo_went() {
-    let env = Env::new();
-    let failed = photo_gone_from_the_folder(&env, "deleted for good");
+// R4c: a line written while the switch was on, retried after it was turned off
 
-    let verdict = RecoveryFileCheck::new(env.disk.clone())
+fn check_switched_off(env: &Env, failed: &JournalEntry) -> pr_core::file_actions::recovery_check::RecoveryCheckResult {
+    RecoveryFileCheck::new(env.disk.clone())
         .with_recycle_bin(env.bin.clone())
         .with_carry_sidecars(Arc::new(|| false))
-        .check(&failed)
-        .verdict;
+        .check(failed)
+}
 
-    assert_eq!(verdict, RecoveryVerdict::CanRetry);
+fn retry_switched_off(env: &Env, failed: &JournalEntry) -> RecoveryRetryResult {
+    RecoveryRetryService::new(
+        env.journal.clone(),
+        env.disk.clone(),
+        Arc::new(FakeClock::new()),
+        Arc::new(EnglishRecoveryRetryTexts),
+    )
+    .with_recycle_bin(env.bin.clone())
+    .with_carry_sidecars(Arc::new(|| false))
+    .retry_move_or_copy(failed, false, &CancelToken::none())
+    .expect("not cancelled")
+}
+
+#[test]
+fn switched_off_check_and_retry_still_hold_the_sidecars_of_a_photo_that_is_not_in_the_bin() {
+    for leaves in ["moved away", "deleted for good", "bin cannot answer"] {
+        let env = Env::new();
+        let failed = photo_gone_from_the_folder(&env, leaves);
+        let lines = env.entries().len();
+
+        let checked = check_switched_off(&env, &failed);
+        let result = retry_switched_off(&env, &failed);
+
+        assert_eq!(checked.verdict, RecoveryVerdict::NotRecycled, "{leaves}");
+        assert!(checked.sidecars_held, "{leaves}");
+        assert!(!result.succeeded, "{leaves}: {}", result.message);
+        assert!(result.message.contains("IMG_1.xmp"), "{leaves}: {}", result.message);
+        assert!(env.exists(XMP), "{leaves}");
+        assert_eq!(env.entries().len(), lines, "{leaves}: nothing is journaled");
+    }
+}
+
+#[test]
+fn switched_off_retry_finishes_when_the_photo_is_in_the_bin_or_still_in_its_place() {
+    for recycled_by_hand in [true, false] {
+        let env = Env::new();
+        let failed = if recycled_by_hand {
+            photo_recycled_by_hand(&env)
+        } else {
+            env.raw_with_sidecars();
+            failed_delete(&env, RAW)
+        };
+
+        let checked = check_switched_off(&env, &failed);
+        let result = retry_switched_off(&env, &failed);
+
+        assert_eq!(checked.verdict, RecoveryVerdict::CanRetry, "{recycled_by_hand}");
+        assert!(!checked.sidecars_held);
+        assert!(result.succeeded, "{recycled_by_hand}: {}", result.message);
+        assert!(!env.exists(XMP) && !env.exists(ACR) && !env.exists(QUALIFIED));
+    }
+}
+
+#[test]
+fn switched_off_retry_leaves_a_sidecar_that_belongs_to_another_photo_now() {
+    let env = Env::new();
+    env.add(JPG_ALONE, "jpg");
+    env.add(XMP, "rating");
+    let failed = failed_delete(&env, JPG_ALONE);
+    env.add(RAW, "a raw copied in since");
+
+    let result = retry_switched_off(&env, &failed);
+
+    assert!(result.succeeded, "{}", result.message);
+    assert!(result.message.contains("IMG_1.xmp"), "{}", result.message);
+    assert!(env.exists(XMP));
+    assert_eq!(env.binned(), paths(&[JPG_ALONE]));
+    assert_eq!(manifest(&env.last_entry()), [JPG_ALONE]);
+}
+
+/// The one difference for a line that C# writes too (a capture group with its listed sidecar, carrying off): a sidecar
+/// whose photo left some other way than through the Recycle Bin is held.
+#[test]
+fn switched_off_retry_of_a_capture_group_line_holds_its_sidecar_only_when_a_photo_is_unaccounted_for() {
+    for accounted_for in [true, false] {
+        let env = Env::new();
+        env.add(r"C:\shots\IMG_1.jpg", "jpg");
+        env.add(RAW, "raw");
+        env.add(XMP, "rating 1");
+        refuse(&env, RAW);
+        assert!(
+            !env.plain_service()
+                .execute_group(&delete_group(), &CancelToken::none())
+                .succeeded
+        );
+        env.bin.set_send_hook(None);
+        let failed = env.last_entry();
+        if !accounted_for {
+            env.disk.add_dir(r"C:\elsewhere");
+            env.disk
+                .move_file(Path::new(RAW), Path::new(AWAY))
+                .expect("moved by hand");
+        }
+
+        let result = retry_switched_off(&env, &failed);
+
+        assert_eq!(result.succeeded, accounted_for, "{}", result.message);
+        assert_eq!(env.exists(XMP), !accounted_for);
+    }
 }

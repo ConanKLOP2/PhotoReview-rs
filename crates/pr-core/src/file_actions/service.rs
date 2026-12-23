@@ -11,15 +11,17 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::abstractions::{Clock, CopyCreationProof, FileStat, FileSystem, RecycleBin};
+use crate::catalog::types::get_extension;
 use crate::file_actions::case_only_rename::CaseOnlyRename;
 use crate::file_actions::companion_texts::{self, CompanionText};
-use crate::file_actions::companions::{find_companions, is_companion_path};
+use crate::file_actions::companions::{find_companions, is_companion_path, would_own_base};
 use crate::file_actions::destination_policy::{self, ActionDestinationCheck};
 use crate::file_actions::errors::{self, JournalCodedError};
 use crate::file_actions::journal::OperationJournal;
 use crate::file_actions::journal_line::{JournalDateTime, JournalEntry};
 use crate::file_actions::partial_cleanup;
 use crate::file_actions::recovery_retry::same_fingerprint;
+use crate::file_actions::rename::{RenameNamePolicy, RenameNameProblem};
 use crate::file_actions::transaction::JournalTransaction;
 use crate::file_actions::types::{
     CaptureGroupActionRequest, CaptureGroupActionResult, CaptureGroupMemberResult, CompanionReport, FileActionRequest,
@@ -30,7 +32,8 @@ use crate::io::physical::new_guid_n;
 use crate::model::{FileOperationType, JournalState};
 use crate::sync::{CancelToken, Canceled};
 use crate::text::dotnet_path::{
-    PathError, get_directory_name, get_file_name, get_full_path, is_path_rooted, trim_ending_directory_separator,
+    PathError, get_directory_name, get_file_name, get_file_name_without_extension, get_full_path, is_path_rooted,
+    trim_ending_directory_separator,
 };
 use crate::text::{eq_ignore_case, ignore_case_key};
 use crate::time::DateTimeUtc;
@@ -98,6 +101,22 @@ pub trait FileActionTexts: Send + Sync {
     fn file_action_left_in_source(&self, names: &str) -> String {
         companion_texts::english(CompanionText::StillInSource(names))
     }
+    /// Rust-only (R4c): a different file holds a sidecar's new name. Default English.
+    fn file_action_sidecar_differs_on_rename(&self, path: &str) -> String {
+        companion_texts::english(CompanionText::RenameDiffers(path))
+    }
+    /// Rust-only (R4c): a listed sidecar cannot be inspected before a rename. Default English.
+    fn file_action_sidecar_unreadable_on_rename(&self, path: &str) -> String {
+        companion_texts::english(CompanionText::RenameUnreadable(path))
+    }
+    /// Rust-only (R4c): files left under their new names by a failed rename. Default English.
+    fn file_action_left_renamed(&self, names: &str) -> String {
+        companion_texts::english(CompanionText::AlreadyRenamed(names))
+    }
+    /// Rust-only (R4c): files a failed rename left under their old names. Default English.
+    fn file_action_left_not_renamed(&self, names: &str) -> String {
+        companion_texts::english(CompanionText::NotRenamed(names))
+    }
 }
 
 /// The built-in English catalog (`assets/languages/en.json`). A test compares every text with the asset.
@@ -152,7 +171,7 @@ impl FileActionTexts for EnglishFileActionTexts {
     }
 }
 
-/// Read at use time: whether Move/Copy carry the `.xmp`/`.acr` sidecars (`MetadataSettings::carry_sidecars`).
+/// Read at use time: whether file actions carry the `.xmp`/`.acr` sidecars (`MetadataSettings::carry_sidecars`).
 pub type CarrySidecars = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// Test seam type: see [`FileActionService::with_after_mutation_fault`].
@@ -226,15 +245,15 @@ impl FileActionService {
         self
     }
 
-    /// Rust-only (R4a/R4b, `docs/LIGHTROOM-PLAN.md`): Move, Copy and Recycle carry the photo's sidecars while `carry`
-    /// answers true.
+    /// Rust-only (R4a..R4c, `docs/LIGHTROOM-PLAN.md`): Move, Copy, Recycle and Rename carry the photo's sidecars while
+    /// `carry` answers true.
     /// Without this call (the default) nothing is carried and the journal is byte-identical to C#.
     pub fn with_carry_sidecars(mut self, carry: CarrySidecars) -> Self {
         self.carry_sidecars = Some(carry);
         self
     }
 
-    /// Rust-only (R4a/R4b): whether the sidecar switch is on now.
+    /// Rust-only (R4a..R4c): whether the sidecar switch is on now.
     pub fn carries_sidecars(&self) -> bool {
         self.carry_sidecars.as_ref().is_some_and(|carry| carry())
     }
@@ -487,9 +506,13 @@ impl FileActionService {
                     result.no_change = true;
                     return Ok(result);
                 }
-                // Rust-only (R4a): the photo and its sidecars go together, as ONE manifest line, or not at all.
-                if rename_file_name.is_none() && self.carries_sidecars() {
-                    let plan = self.plan_companions(source, &destination_folder)?;
+                // Rust-only (R4a/R4c): the photo and its sidecars go together, as ONE manifest line, or not at all.
+                if self.carries_sidecars() {
+                    let plan = if rename_file_name.is_some() {
+                        self.plan_renamed_companions(source, &destination_path)?
+                    } else {
+                        self.plan_companions(source, &destination_folder)?
+                    };
                     if !plan.sidecars.is_empty() {
                         let photo = JournalGroupMember {
                             source: source.to_owned(),
@@ -498,13 +521,9 @@ impl FileActionService {
                             last_write_utc: JournalDateTime::utc(run.source_last_write),
                             permanent: false,
                         };
-                        return Ok(self.run_with_companions(
-                            request.operation,
-                            cancel,
-                            Some(&destination_folder),
-                            photo,
-                            plan,
-                        ));
+                        // A rename stays in its folder: nothing to create.
+                        let folder = rename_file_name.is_none().then_some(destination_folder.as_str());
+                        return Ok(self.run_with_companions(request.operation, cancel, folder, photo, plan));
                     }
                     run.companions = (!plan.report.is_empty()).then(|| Box::new(plan.report));
                 }
@@ -819,10 +838,10 @@ impl FileActionService {
             destination_folder = Some(folder);
         }
 
-        // Rust-only (R4a/R4b): a Move/Copy into a folder and a Delete carry sidecars; a rename does not.
-        let carrying =
-            (destination_folder.is_some() || operation == FileOperationType::Recycle) && self.carries_sidecars();
+        // Rust-only (R4a..R4c): every action carries sidecars while the switch is on.
+        let carrying = self.carries_sidecars();
         run.carrying = carrying;
+        run.renaming = rename_targets.is_some();
         let mut report = CompanionReport::default();
 
         // preflight every path, in group order.
@@ -954,7 +973,14 @@ impl FileActionService {
         if carrying {
             let listed = |list: &[String], path: &str| list.iter().any(|other| eq_ignore_case(other, path));
             for image in image_paths {
-                if !members.iter().any(|member| eq_ignore_case(&member.source, image)) {
+                let Some(member) = members.iter().find(|member| eq_ignore_case(&member.source, image)) else {
+                    continue;
+                };
+                // R4c: a rename gives them the image's new name.
+                if rename_targets.is_some() {
+                    let new_image = member.destination.clone().unwrap_or_default();
+                    let renamed = self.plan_renamed_sidecars(image, &new_image, image_paths, paths, &mut report)?;
+                    members.extend(renamed);
                     continue;
                 }
                 let found = find_companions(&*self.fs, image)?;
@@ -1264,6 +1290,105 @@ impl FileActionService {
         Ok(plan)
     }
 
+    /// Rust-only (R4c): what carrying means for the rename of one photo. Nothing is changed; `Err` stops the rename
+    /// before any journal line.
+    fn plan_renamed_companions(&self, photo: &str, new_photo: &str) -> io::Result<CompanionPlan> {
+        let mut plan = CompanionPlan::default();
+        let leaving = [photo.to_owned()];
+        plan.sidecars = self.plan_renamed_sidecars(photo, new_photo, &leaving, &leaving, &mut plan.report)?;
+        Ok(plan)
+    }
+
+    /// Rust-only (R4c): the sidecars of `photo` that take its new name along: `<base>.xmp`/`.acr` only while the new
+    /// name would make them this photo's alone, `<file>.<ext>.xmp` always. `leaving` are the photos renamed by this
+    /// action, `listed` the files the caller handles itself.
+    fn plan_renamed_sidecars(
+        &self,
+        photo: &str,
+        new_photo: &str,
+        leaving: &[String],
+        listed: &[String],
+        report: &mut CompanionReport,
+    ) -> io::Result<Vec<JournalGroupMember>> {
+        let found = find_companions(&*self.fs, photo)?;
+        let is_listed = |path: &str| listed.iter().any(|other| eq_ignore_case(other, path));
+        for left in found
+            .left_behind()
+            .map(|companion| &companion.path)
+            .chain(&found.unresolved)
+        {
+            if !is_listed(left) {
+                report.left_behind.push(left.clone());
+            }
+        }
+        let directory = get_directory_name(new_photo).unwrap_or_default();
+        let mut sidecars = Vec::new();
+        for companion in found.carried() {
+            if is_listed(&companion.path) {
+                continue;
+            }
+            let name = get_file_name(&companion.path);
+            let base_named = eq_ignore_case(
+                get_file_name_without_extension(name),
+                get_file_name_without_extension(photo),
+            );
+            if base_named && !would_own_base(&*self.fs, new_photo, leaving)? {
+                report.left_behind.push(companion.path.clone());
+                continue;
+            }
+            let stem = if base_named {
+                get_file_name_without_extension(new_photo)
+            } else {
+                get_file_name(new_photo)
+            };
+            let new_name = format!("{stem}{}", get_extension(name));
+            if RenameNamePolicy::check_file_name(Some(&new_name)) != RenameNameProblem::None
+                || RenameNamePolicy::exceeds_path_budget(&companion.path, &new_name, false)
+            {
+                return Err(io::Error::other(
+                    self.texts.core_file_action_rename_invalid_name(&new_name),
+                ));
+            }
+            sidecars.extend(self.plan_renamed_sidecar(&companion.path, combine(&directory, &new_name), report)?);
+        }
+        Ok(sidecars)
+    }
+
+    /// Rust-only (R4c): like [`Self::plan_sidecar`] for a new name in the same folder (a case-only rename is not a
+    /// file in the way).
+    fn plan_renamed_sidecar(
+        &self,
+        source: &str,
+        target: String,
+        report: &mut CompanionReport,
+    ) -> io::Result<Option<JournalGroupMember>> {
+        let Some(stat) = self.stat(source)? else {
+            return Err(io::Error::other(
+                self.texts.file_action_sidecar_unreadable_on_rename(source),
+            ));
+        };
+        let (conflict, already_named) = CaseOnlyRename::probe_target(&*self.fs, source, &target)?;
+        if already_named {
+            return Ok(None);
+        }
+        if conflict {
+            if self.same_content(source, &stat, &target)? {
+                report.already_there.push(source.to_owned());
+                return Ok(None);
+            }
+            return Err(io::Error::other(
+                self.texts.file_action_sidecar_differs_on_rename(&target),
+            ));
+        }
+        Ok(Some(JournalGroupMember {
+            source: source.to_owned(),
+            destination: Some(target),
+            size: size_of(&stat),
+            last_write_utc: JournalDateTime::utc(stat.last_write_utc),
+            permanent: false,
+        }))
+    }
+
     /// One sidecar: the member to carry; `None` when the destination already holds the identical file (recorded in
     /// `report`); an error when it holds a different one or the sidecar cannot be inspected.
     fn plan_sidecar(
@@ -1306,9 +1431,9 @@ impl FileActionService {
         Ok(read(source)? == read(target)?)
     }
 
-    /// Rust-only (R4a/R4b): a single Move/Copy/Delete that has sidecars runs as a group manifest (photo first) with the
-    /// group's compensation, and reports as the single action it is for the caller. `destination_folder` is `None` for
-    /// a Delete.
+    /// Rust-only (R4a..R4c): a single Move/Copy/Delete/Rename that has sidecars runs as a group manifest (photo first)
+    /// with the group's compensation, and reports as the single action it is for the caller. `destination_folder` is
+    /// `None` for a Delete and for a rename.
     fn run_with_companions(
         &self,
         operation: FileOperationType,
@@ -1325,6 +1450,7 @@ impl FileActionService {
         let mut run = GroupRun::new();
         run.carrying = true;
         run.single_photo = true;
+        run.renaming = destination_folder.is_none() && operation == FileOperationType::Move;
         run.manifest.push(photo);
         run.manifest.extend(plan.sidecars);
         let outcome = destination_folder
@@ -1392,7 +1518,13 @@ impl FileActionService {
             states
                 .iter()
                 .filter(|state| wanted(state))
-                .map(|state| get_file_name(&state.member.source))
+                .map(|state| {
+                    // R4c: a file a rename left half way is known by its new name.
+                    match state.member.destination.as_deref() {
+                        Some(destination) if run.renaming && state.destination_exists => get_file_name(destination),
+                        _ => get_file_name(&state.member.source),
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join(", ")
         };
@@ -1411,21 +1543,29 @@ impl FileActionService {
         // A photo that could not be put back (or that a Delete took before it failed) must not return to the review list.
         let source_removed = operation != FileOperationType::Copy
             && run.tx.as_ref().is_some_and(JournalTransaction::is_prepared)
-            && run
-                .manifest
-                .iter()
-                .any(|member| !is_companion_path(&member.source) && !self.fs.file_exists(Path::new(&member.source)));
+            && run.manifest.iter().any(|member| {
+                !is_companion_path(&member.source)
+                    && !CaseOnlyRename::exists_as(&*self.fs, &member.source, member.destination.as_deref())
+                        .unwrap_or(true)
+            });
         let rollback_incomplete = stuck > 0 || source_removed || !at_destination.is_empty();
         if !at_destination.is_empty() {
-            message = format!(
-                "{message} {}",
+            let left = if run.renaming {
+                self.texts.file_action_left_renamed(&at_destination)
+            } else {
                 self.texts.file_action_left_at_destination(&at_destination)
-            );
+            };
+            message = format!("{message} {left}");
         }
         if source_removed {
             let in_source = names(&|state| state.source_exists);
             if !in_source.is_empty() {
-                message = format!("{message} {}", self.texts.file_action_left_in_source(&in_source));
+                let left = if run.renaming {
+                    self.texts.file_action_left_not_renamed(&in_source)
+                } else {
+                    self.texts.file_action_left_in_source(&in_source)
+                };
+                message = format!("{message} {left}");
             }
         }
         Leftovers {
@@ -1937,6 +2077,8 @@ struct GroupRun<'a> {
     created_folders: Vec<String>,
     /// Rust-only (R4a): this action carries sidecars.
     carrying: bool,
+    /// Rust-only (R4c): a same-folder rename, which words its leftovers by name, not by folder.
+    renaming: bool,
     /// Rust-only (R4b): the manifest is one photo and its sidecars, not a capture group.
     single_photo: bool,
     /// Rust-only (R4b): sidecars a Delete left where they are.
@@ -1957,6 +2099,7 @@ impl GroupRun<'_> {
             created_copies: HashMap::new(),
             created_folders: Vec::new(),
             carrying: false,
+            renaming: false,
             single_photo: false,
             kept: Vec::new(),
             unconfirmed: Vec::new(),

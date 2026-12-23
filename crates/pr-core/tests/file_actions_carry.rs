@@ -449,12 +449,12 @@ fn execute_stops_when_a_listed_sidecar_cannot_be_inspected() {
 }
 
 #[test]
-fn rename_and_recycle_leave_the_sidecars_alone() {
+fn rename_with_carrying_off_leaves_the_sidecars_alone() {
     let env = Env::new("carry-rename");
     env.add("IMG_1.cr2", "raw");
     env.add("IMG_1.xmp", "x");
 
-    let renamed = env.service().rename(
+    let renamed = env.plain_service().rename(
         &RenameRequest {
             source: env.path("IMG_1.cr2"),
             new_file_name: "IMG_2.cr2".to_owned(),

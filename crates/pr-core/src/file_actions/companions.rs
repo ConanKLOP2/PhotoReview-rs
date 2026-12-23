@@ -131,6 +131,39 @@ pub fn find_companions(fs: &dyn FileSystem, photo: &str) -> io::Result<PhotoComp
     Ok(result)
 }
 
+/// Rust-only (R4c): whether `<base>.xmp` / `<base>.acr` of `photo`, a name about to be taken, would be that photo's
+/// alone. `leaving` are the photos that give up their names in the same action. The ownership rules are those of
+/// [`find_companions`].
+pub fn would_own_base(fs: &dyn FileSystem, photo: &str, leaving: &[String]) -> io::Result<bool> {
+    let directory = get_directory_name(photo).unwrap_or_default();
+    let file_name = get_file_name(photo);
+    let base = get_file_name_without_extension(photo);
+    // `<base>` is itself an image: `<base>.xmp` is its sidecar.
+    if (is_raw_path(base) || is_supported_with(base, false, true))
+        && !fs.get_stored_file_names(&Path::new(&directory).join(base))?.is_empty()
+    {
+        return Ok(false);
+    }
+    let photo_is_raw = is_raw_path(photo);
+    for entry in fs.enumerate_files(Path::new(&directory), &format!("{base}.*"))? {
+        let Some(path) = entry.to_str() else {
+            return Ok(false);
+        };
+        if leaving
+            .iter()
+            .any(|old| eq_ignore_case(get_file_name(old), get_file_name(path)))
+        {
+            continue;
+        }
+        match classify(path, base, file_name) {
+            Some(Role::Raw) => return Ok(false),
+            Some(Role::Image) if !photo_is_raw => return Ok(false),
+            _ => {}
+        }
+    }
+    Ok(true)
+}
+
 /// Adds the one file of a kind; two spellings of the same name are ambiguous and go to `unresolved`.
 fn push_resolved(result: &mut PhotoCompanions, paths: Vec<String>, kind: CompanionKind, shared: bool, photo: &str) {
     let mut paths: Vec<String> = paths.into_iter().filter(|path| !eq_ignore_case(path, photo)).collect();

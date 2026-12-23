@@ -4,6 +4,7 @@
 
 mod file_action_fakes;
 
+use std::path::Path;
 use std::sync::Arc;
 
 use file_action_fakes::{
@@ -12,15 +13,16 @@ use file_action_fakes::{
 use pr_app::coordinators::file_actions::recycle::{FileActionDone, FileActionStep};
 use pr_app::presenters::recovery_presentation::{RecoveryTexts, RecoveryTimeFormatter};
 use pr_app::presenters::recovery_window::{RecoveryRowModel, RecoveryWindowOptions, RecoveryWindowPresenter};
-use pr_core::file_actions::journal_line::JournalEntry;
+use pr_core::file_actions::journal_line::{JournalDateTime, JournalEntry};
 use pr_core::file_actions::recovery_check::RecoveryFileCheck;
 use pr_core::file_actions::types::{CompanionReport, FileActionResult, UndoResult};
 use pr_core::model::FileOperationType::{self, Copy, Move, Recycle};
 use pr_core::model::JournalState;
 use pr_core::settings::app_settings::AppSettings;
 use pr_core::time::DateTimeUtc;
-use pr_l10n::localizer::built_in_english_localizer;
-use pr_test_support::{FakeFileSystem, TempRoot};
+use pr_l10n::catalog::LanguageCatalog;
+use pr_l10n::localizer::{Localizer, built_in_english, built_in_english_localizer};
+use pr_test_support::{FakeFileSystem, FakeRecycleBin, TempRoot};
 
 const DONE_TRUE: FileActionStep = FileActionStep::Done(FileActionDone::Finished { succeeded: true });
 const LEFT: &str = "Sidecar left in place (shared with another photo or ambiguous): a.xmp, b.acr.";
@@ -493,4 +495,74 @@ fn recovery_keeps_the_capture_group_words_for_other_manifests() {
             assert!(!question.contains("sidecar"), "{names:?}: {question}");
         }
     }
+}
+
+/// The shipped Vietnamese over the built-in English.
+fn vietnamese_localizer() -> Localizer {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/languages/vi.json");
+    let text = std::fs::read_to_string(&path).expect("assets/languages/vi.json");
+    let mut warnings = Vec::new();
+    let vi = LanguageCatalog::try_parse(&text, &path.to_string_lossy(), &mut warnings).expect("valid vi.json");
+    Localizer::create(built_in_english(), &[vi], &[])
+}
+
+/// R4c: Retry is hidden because only the sidecars are left and their photo is not in the Recycle Bin: the window says
+/// that, not that the source still exists.
+#[test]
+fn recovery_explains_why_lone_sidecars_are_not_offered_for_retry() {
+    let stamp = DateTimeUtc::from_ticks(639_264_384_000_000_000).expect("ticks");
+    let fs = Arc::new(FakeFileSystem::new());
+    fs.add_file_at(p("a.xmp"), b"four", stamp);
+    fs.add_file_at(p("a.acr"), b"four", stamp);
+    let mut line = manifest_line(Recycle, None, &["a.cr2", "a.xmp", "a.acr"]);
+    for item in line.group_members.as_mut().expect("members") {
+        item.size = 4;
+        item.last_write_utc = JournalDateTime::utc(stamp);
+    }
+    for (loc, explain, action) in [
+        (
+            built_in_english_localizer(),
+            "Only sidecar files are left to delete. Their photo is no longer in its folder and is not confirmed to be \
+             in the Recycle Bin, so they stay where they are: a.xmp, a.acr.",
+            "Look for the photo (also in the Recycle Bin), then dismiss; delete a.xmp, a.acr yourself if not needed",
+        ),
+        (
+            Arc::new(vietnamese_localizer()),
+            "Chỉ còn các tệp đi kèm chưa xoá. Ảnh của chúng không còn trong thư mục và không xác nhận được là đang \
+             ở Thùng rác nên chúng được giữ nguyên: a.xmp, a.acr.",
+            "Tìm lại ảnh (kể cả trong Thùng rác) rồi xoá mục này khỏi danh sách; nếu không cần thì tự xoá a.xmp, a.acr",
+        ),
+    ] {
+        let texts = RecoveryTexts {
+            loc: &loc,
+            time: &FakeTime,
+            group_separator: ",",
+        };
+        for carrying in [true, false] {
+            let checker = RecoveryFileCheck::new(fs.clone())
+                .with_recycle_bin(Arc::new(FakeRecycleBin::new(fs.clone())))
+                .with_carry_sidecars(Arc::new(move || carrying));
+            let mut row = RecoveryRowModel::new(line.clone());
+            row.set_result(Some(checker.check(&line)));
+
+            let details = RecoveryWindowPresenter::details(&row, &texts);
+
+            assert_eq!(details.explain_text, explain, "{carrying}");
+            assert_eq!(details.action_text, action, "{carrying}");
+        }
+    }
+
+    // A photo that is still there is an ordinary entry again, with the C# words for what it cannot do.
+    fs.add_file_at(p("a.cr2"), b"changed since", stamp);
+    let checker = RecoveryFileCheck::new(fs.clone()).with_recycle_bin(Arc::new(FakeRecycleBin::new(fs.clone())));
+    let mut row = RecoveryRowModel::new(line.clone());
+    row.set_result(Some(checker.check(&line)));
+    let loc = built_in_english_localizer();
+    let texts = RecoveryTexts {
+        loc: &loc,
+        time: &FakeTime,
+        group_separator: ",",
+    };
+    let details = RecoveryWindowPresenter::details(&row, &texts);
+    assert_eq!(details.explain_text, loc.format("recovery.explain.notRecycled", &[]));
 }

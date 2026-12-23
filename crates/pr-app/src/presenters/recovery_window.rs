@@ -9,10 +9,13 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use pr_core::file_actions::companion_texts::{self, CompanionText};
+use pr_core::file_actions::companions::is_companion_path;
 use pr_core::file_actions::errors;
 use pr_core::file_actions::journal::DismissOutcome;
 use pr_core::file_actions::journal_line::JournalEntry;
-use pr_core::file_actions::recovery_check::{RecoveryCheckResult, RecoveryFileCheck};
+use pr_core::file_actions::recovery_check::{
+    RecoveryCheckResult, RecoveryFileCheck, RecoveryPathStatus, RecoveryVerdict,
+};
 use pr_core::file_actions::recovery_retry::{AllowPermanentDelete, RecoveryRetryResult};
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
@@ -26,6 +29,23 @@ use super::recovery_presentation::{
     verdict_tone,
 };
 use crate::misc::app_log::AppLog;
+
+/// Rust-only (R4c): the names of the sidecars a `sidecars_held` result keeps: those still in their folder as journaled.
+fn held_sidecar_names(result: &RecoveryCheckResult) -> String {
+    result
+        .group_members
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .filter(|item| {
+            item.verdict() == RecoveryVerdict::NotRecycled
+                && item.source().status == RecoveryPathStatus::Exists
+                && is_companion_path(&item.member.source)
+        })
+        .map(|item| get_file_name(&item.member.source))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
 /// The text of a caught panic payload (`&str` / `String`), else a fixed fallback.
 fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
@@ -534,6 +554,16 @@ impl RecoveryWindowPresenter {
                 },
             );
         }
+        // Rust-only (R4c): "the source still exists" would not say why the sidecars are not offered.
+        let (explain_text, action_text) = if result.sidecars_held {
+            let names = held_sidecar_names(result);
+            (
+                companion_texts::text_for(texts.loc.code(), CompanionText::SidecarsHeld(&names)),
+                companion_texts::text_for(texts.loc.code(), CompanionText::SidecarsHeldAction(&names)),
+            )
+        } else {
+            (texts.explain_text(result.verdict), texts.action_text(result.verdict))
+        };
         let is_group = members.is_some();
         let (source, destination) = if is_group {
             (None, None)
@@ -551,8 +581,8 @@ impl RecoveryWindowPresenter {
             error_visible,
             verdict_text: texts.verdict_text(result.verdict),
             verdict_tone: verdict_tone(result.verdict),
-            explain_text: texts.explain_text(result.verdict),
-            action_text: texts.action_text(result.verdict),
+            explain_text,
+            action_text,
             source,
             source_visible: !is_group,
             destination_visible: destination.is_some(),

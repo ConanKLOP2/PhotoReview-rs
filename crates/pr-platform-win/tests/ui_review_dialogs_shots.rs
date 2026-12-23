@@ -1486,6 +1486,7 @@ impl RecoveryChecker for RowChecker {
                 .map(|d| RecoveryPathCheck::new(d.clone(), RecoveryPathStatus::Exists, Some(entry.size), None, true)),
             group_members: None,
             verdict,
+            sidecars_held: false,
         })
     }
 }

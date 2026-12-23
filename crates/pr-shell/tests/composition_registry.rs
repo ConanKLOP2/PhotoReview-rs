@@ -765,3 +765,52 @@ fn production_embedded_thumbnail_registration_reads_real_thumbnail() {
     assert_eq!(image.orientation(), 6);
     assert!(image.platform_image().as_pixels().is_some());
 }
+
+#[test]
+fn file_actions_and_recovery_follow_the_carry_sidecars_setting_read_at_every_use() {
+    // Rust-only (R4c): `carrySidecars` of metadata-settings.json; on without the file, off when it cannot be understood.
+    let photos = composition_fixture::temp_root();
+    let (services, fixture_root, _log) = composition_fixture::shared_services();
+    let settings = services.paths().metadata_settings_file();
+    assert!(settings.starts_with(fixture_root.path()), "{settings:?}");
+    std::fs::create_dir_all(settings.parent().expect("parent")).expect("settings folder");
+    let actions = services.file_action_service();
+    let retry = services.recovery_retry();
+
+    for (index, (content, carried)) in [
+        (None, true),
+        (Some(r#"{"version":1,"carrySidecars":false}"#), false),
+        (Some(r#"{"version":1,"carrySidecars":true}"#), true),
+        (Some("{damaged"), false),
+        (Some(r#"{"version":99}"#), false),
+        (Some(r#"{"version":1}"#), true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if let Some(content) = content {
+            std::fs::write(&settings, content).expect("write settings");
+        }
+        let folder = photos.path().join(index.to_string());
+        std::fs::create_dir_all(&folder).expect("photo folder");
+        std::fs::write(folder.join("a.cr2"), b"raw").expect("photo");
+        std::fs::write(folder.join("a.xmp"), b"rating").expect("sidecar");
+        let request = pr_core::file_actions::types::FileActionRequest {
+            destination: Some("Sorted".to_owned()),
+            ..pr_core::file_actions::types::FileActionRequest::new(
+                folder.join("a.cr2").to_string_lossy(),
+                pr_core::model::FileOperationType::Move,
+            )
+        };
+
+        let result = actions.execute(&request, &pr_core::sync::CancelToken::new());
+
+        assert!(result.succeeded, "{content:?}: {result:?}");
+        assert!(folder.join("Sorted").join("a.cr2").exists(), "{content:?}");
+        assert_eq!(folder.join("Sorted").join("a.xmp").exists(), carried, "{content:?}");
+        assert_eq!(folder.join("a.xmp").exists(), !carried, "{content:?}");
+        assert_eq!(result.companions.is_some(), carried, "{content:?}");
+        assert_eq!(actions.carries_sidecars(), carried, "{content:?}");
+        assert_eq!(retry.carries_sidecars(), carried, "{content:?}");
+    }
+}
