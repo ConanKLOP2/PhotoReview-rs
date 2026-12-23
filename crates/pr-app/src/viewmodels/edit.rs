@@ -24,7 +24,8 @@ pub enum EditParam {
 }
 
 impl EditParam {
-    const ALL: [Self; 4] = [Self::Exposure, Self::Temperature, Self::Tint, Self::Contrast];
+    /// In the order of the panel's rows and of Up and Down.
+    pub const ALL: [Self; 4] = [Self::Exposure, Self::Temperature, Self::Tint, Self::Contrast];
 
     /// The one above (`delta` below zero) or below; the first and the last stay.
     #[must_use]

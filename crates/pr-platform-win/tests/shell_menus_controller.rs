@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use pr_app::input::primitives::{PointD, SizeD};
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::menus::collections::{CollectionAction, CollectionItem, CollectionMenuState};
+use pr_app::menus::edit::{EditAction, EditMenuState};
 use pr_app::menus::model::{MenuItemKind, MenuItemModel};
 use pr_core::abstractions::Log;
 use pr_core::metadata::{Rating, XmpChange, XmpMetadata};
@@ -115,6 +116,8 @@ struct FakeActions {
     target: RefCell<Option<&'static str>>,
     /// The collections submenu; `None`: no store.
     collections: RefCell<Option<CollectionMenuState>>,
+    /// The quick edit submenu; `None`: no edits.
+    edit: RefCell<Option<EditMenuState>>,
 }
 
 impl FakeActions {
@@ -134,6 +137,7 @@ impl FakeActions {
             rated_photo: RefCell::new(None),
             target: RefCell::new(Some("a.jpg")),
             collections: RefCell::new(None),
+            edit: RefCell::new(None),
         }
     }
 
@@ -237,6 +241,12 @@ impl ContextMenuActions for FakeActions {
     }
     fn apply_collection_action(&self, photo: &str, folder_epoch: i64, action: &CollectionAction) -> ActionResult {
         self.record(&format!("Collection:{photo}:{folder_epoch}:{action:?}"))
+    }
+    fn edit_menu(&self) -> Option<EditMenuState> {
+        self.edit.borrow().clone()
+    }
+    fn apply_edit_action(&self, photo: &str, folder_epoch: i64, action: &EditAction) -> ActionResult {
+        self.record(&format!("Edit:{photo}:{folder_epoch}:{action:?}"))
     }
     fn report_action_failed(&self, action_name: &str, error: &dyn Error) {
         self.log.borrow_mut().push(format!("failed:{action_name}:{error}"));
@@ -1680,4 +1690,28 @@ fn the_collections_submenu_is_appended_and_runs_for_the_photo_it_was_opened_on()
     assert_eq!(items[..plain.len()], plain[..], "the C# items are as before");
     assert_eq!(items.len(), plain.len() + 2);
     assert_eq!(env.actions.log(), [r#"Collection:a.jpg:7:Toggle("Quick Collection")"#]);
+}
+
+#[test]
+fn the_quick_edit_submenu_is_appended_and_runs_for_the_photo_it_was_opened_on() {
+    let env = create(nothing_hidden());
+    let plain = env.controller.build_model().expect("model");
+    *env.actions.edit.borrow_mut() = Some(EditMenuState {
+        language: "en".to_owned(),
+        photo: "a.jpg".to_owned(),
+        folder_epoch: 7,
+        editing: true,
+        ready: true,
+        can_paste: false,
+        presets_enabled: true,
+        presets: Vec::new(),
+    });
+
+    env.host.choose("QuickEdit.Copy");
+    env.controller.show(PointD::default());
+
+    let items = env.host.last_items();
+    assert_eq!(items[..plain.len()], plain[..], "the C# items are as before");
+    assert_eq!(items.len(), plain.len() + 2);
+    assert_eq!(env.actions.log(), ["Edit:a.jpg:7:Copy"]);
 }

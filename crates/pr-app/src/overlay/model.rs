@@ -8,6 +8,14 @@
 
 use crate::input::primitives::f64_same;
 
+/// Rust only (E5): what the panel of edit mode shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditPanelModel {
+    pub title: String,
+    /// One line per value, the chosen one marked.
+    pub rows: [String; 4],
+}
+
 /// C# `OverlayModel` (`internal sealed record`, `init` properties). Strings are never null in Rust; the C# `?? string.Empty`
 /// mapping is the caller's job (and is `""` in the defaults).
 #[derive(Debug, Clone)]
@@ -53,6 +61,8 @@ pub struct OverlayModel {
     pub capture_pair_tool_tip: String,
     /// Rust only (R5b): the rating, flag and label of the photo on screen; `""` hides the badge (always so with rating off).
     pub metadata_badge_text: String,
+    /// Rust only (E5): the values of the edited photo; `None` (outside edit mode or while reading) hides the panel.
+    pub edit_panel: Option<EditPanelModel>,
     /// Rust only: the message centred in the image area (image error, no images, failed open, or the
     /// "open a folder" hint); `""` hides it.
     pub center_message_text: String,
@@ -87,6 +97,7 @@ impl Default for OverlayModel {
             capture_pair_text: String::new(),
             capture_pair_tool_tip: String::new(),
             metadata_badge_text: String::new(),
+            edit_panel: None,
             center_message_text: String::new(),
             status_is_error: false,
             status_wraps: false,
@@ -118,6 +129,7 @@ impl PartialEq for OverlayModel {
             && self.capture_pair_text == other.capture_pair_text
             && self.capture_pair_tool_tip == other.capture_pair_tool_tip
             && self.metadata_badge_text == other.metadata_badge_text
+            && self.edit_panel == other.edit_panel
             && self.center_message_text == other.center_message_text
             && self.status_is_error == other.status_is_error
             && self.status_wraps == other.status_wraps

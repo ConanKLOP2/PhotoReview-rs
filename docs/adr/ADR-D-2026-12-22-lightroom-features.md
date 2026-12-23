@@ -253,18 +253,26 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - The copy is kept in memory by the window, not on the Windows clipboard and not in a file.
 - Presets are in `presets.json` next to `edits.json`, under the store rules above: `{"version": 1, "presets": [{"name", "exposure", "temperature", "tint", "contrast"}]}`. A name is trimmed, 1 to 64 characters without control characters, and compared OrdinalIgnoreCase; of two entries of one name the first counts.
 - Replacing a name needs a question, asked by the caller: the first save returns the stored preset and writes nothing; the second names that preset and is refused again if it changed meanwhile. No lock is held while the question is open. Saving identical name and values writes nothing.
-- Not in this step: deleting or renaming a preset, and any UI. Undo: revert the PR; `presets.json` is then ignored.
+- Not in this step: deleting or renaming a preset, and any UI (see the UI section below). Undo: revert the PR; `presets.json` is then ignored.
 
 ### Edit mode (plan PR E4)
 
 - Edit mode belongs to the view model and follows the photo on screen: Left and Right stay in it and read the next recipe. `E`, Esc, Compare, survey, a folder load, an empty list and closing the window leave it. It does not open in Compare or survey.
-- The only feedback is the status line ("Edit: Exposure +0.50"); the panel is E5. It keeps the info overlay from hiding while editing. A key that would rate does nothing in edit mode, it does not fall back to a zoom; `[`, `]`, `E` and Backspace give way to a user binding.
+- Feedback is the status line ("Edit: Exposure +0.50") and, since E5, the panel. Edit mode keeps the info overlay from hiding while editing. A key that would rate does nothing in edit mode, it does not fall back to a zoom; `[`, `]`, `E` and Backspace give way to a user binding.
 - The recipe and fingerprint of a photo are read when the mode reaches it, fresh from `edits.json`; a damaged, newer, locked or unreadable file refuses the mode, so nothing is overwritten. Until it is read the value keys do nothing. Only the four tone values change; a stored crop is kept.
 - Steps (Shift): exposure 0.10 EV (0.50), the others 5 (20). Up and Down stop at the first and last parameter.
 - A recipe is saved 500 ms after the last change, and at once when the photo, the folder or the mode is left. Saves run one at a time, latest value per photo; a save never reads the photo, so file actions need no hook (a renamed photo is found by its fingerprint). A window close waits for them, and a failure during that wait is shown in a dialog. A failed save gives the stored edit back on screen.
 - While adjusting, the cached preview is rendered, one render at a time, the latest tone winning; a full-resolution image on screen is rendered again after the save delay. The tone set in a window wins there over what was read, until the next folder load after it was saved.
 - Not guarded: an edit of the same photo saved by another window between reading and saving is overwritten; a close that skips the window's closing (end of the Windows session, a killed process) can lose the last 500 ms.
 - Undo: revert plan PR E4; recipes written meanwhile stay valid E1 entries.
+
+### Edit panel, menu and presets (plan PR E5, UI)
+
+- The panel is read-only: the four values at the right edge, the chosen one marked. It takes no mouse input and is hidden outside edit mode and while a recipe is read. The info overlay does not fade while editing.
+- Presets and copy/paste are reached only from a Rust-only "Quick edit" submenu after the other right-click items; no new keys, so the key table stays. Outside edit mode the submenu only opens the mode. A choice made after another photo or folder came on screen does nothing.
+- Copy on one photo, move with Left or Right (edit mode follows), paste on the next. Paste and apply change the recipe like a key does, so they are shown and saved the same way. A preset is applied with the values the menu showed.
+- The preset list is read on a worker each time edit mode opens and after a save, never when the menu opens. Saving a taken name asks; a window close waits for a preset save, and then reports a taken name instead of asking.
+- Undo: revert the PR; `presets.json` is then ignored.
 
 ### Scope
 

@@ -1,15 +1,21 @@
-//! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, E4; ADR-D-2026-12-22): edit mode without a panel.
+//! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, E4 and E5; ADR-D-2026-12-22): edit mode, what its panel
+//! shows, and the presets and copy/paste of its right-click submenu.
 //!
 //! The mode follows the photo on screen. Its recipe is read on a worker when the mode reaches the photo; keys change
 //! it, the presenter shows it, and it is saved [`EDIT_SAVE_DELAY`] after the last change, or at once when the photo,
 //! the folder or the mode is left. Saves run one at a time. A deferred window close waits for them. A failed save is
 //! kept and tried again at the next of these; one for a picture that is not there any more is dropped, and the session
 //! reads the photo anew.
+//!
+//! The preset file is read when edit mode opens and after a save, one job at a time on a worker. A window close waits
+//! for a preset save.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use pr_core::abstractions::UiAction;
+use pr_core::edit::preset::{EditClipboard, Preset, PresetStore, PresetValues, SaveOutcome, preset_name};
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
@@ -22,12 +28,27 @@ use crate::coordinators::develop::{EditHandle, EditSource, is_photo_changed};
 use crate::coordinators::zoom_detail::{IndicatorDelay, catch_job, default_indicator_delay};
 use crate::input::review_command::{ReviewCommand, ReviewCommandType};
 use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::menus::edit::{EditAction, EditMenuState};
+use crate::overlay::model::EditPanelModel;
 use crate::viewmodels::edit::{EDIT_SAVE_DELAY, EditParam, PendingSave, SaveQueue, tone_of};
 
 /// Thread names of the three jobs.
 const OPEN_THREAD: &str = "PhotoReviewRs.EditOpen";
 const DELAY_THREAD: &str = "PhotoReviewRs.EditDelay";
 const SAVE_THREAD: &str = "PhotoReviewRs.EditSave";
+const PRESET_THREAD: &str = "PhotoReviewRs.Presets";
+
+/// Work on the preset file.
+#[derive(Debug, Clone)]
+enum PresetJob {
+    Load,
+    Save {
+        name: String,
+        values: PresetValues,
+        /// The preset the user agreed to replace.
+        replacing: Option<Preset>,
+    },
+}
 
 /// What a worker of edit mode reports.
 #[derive(Debug)]
@@ -41,6 +62,13 @@ pub enum EditEvent {
     DelayElapsed { id: u64 },
     /// The running save ended.
     Saved { result: Result<(), StoreError> },
+    /// The running preset job ended.
+    Presets {
+        /// What the save did; `None` for a job that only reads.
+        saved: Option<Result<SaveOutcome, StoreError>>,
+        /// The presets after it.
+        list: Result<Vec<Preset>, StoreError>,
+    },
 }
 
 /// Edit mode on one photo.
@@ -72,6 +100,13 @@ pub(super) struct EditMode {
     shown_status: String,
     /// Window closes that wait for the saves.
     waiters: RefCell<Vec<UiAction>>,
+    /// What was copied from a photo; kept while the window lives.
+    clipboard: EditClipboard,
+    preset_store: Option<Arc<PresetStore>>,
+    /// The presets as last read.
+    presets: Vec<Preset>,
+    preset_queue: VecDeque<PresetJob>,
+    preset_running: Option<PresetJob>,
 }
 
 impl Default for EditMode {
@@ -85,6 +120,11 @@ impl Default for EditMode {
             next_id: 0,
             shown_status: String::new(),
             waiters: RefCell::new(Vec::new()),
+            clipboard: EditClipboard::default(),
+            preset_store: None,
+            presets: Vec::new(),
+            preset_queue: VecDeque::new(),
+            preset_running: None,
         }
     }
 }
@@ -129,6 +169,86 @@ impl MainViewModel {
         self.edit.delay = delay;
     }
 
+    /// Connects `presets.json`. Nothing is read until edit mode opens.
+    pub fn set_preset_store(&mut self, store: Arc<PresetStore>) {
+        self.edit.preset_store = Some(store);
+    }
+
+    /// What the "Quick edit" submenu shows now; `None` without edits connected or one photo on screen. Reads no file.
+    pub fn edit_menu_state(&self) -> Option<EditMenuState> {
+        if self.is_closed || self.edit.source.is_none() || !self.has_images() || self.multi_view_visible() {
+            return None;
+        }
+        let photo = self.presenter.current_presented_path()?.to_owned();
+        let ready = self.deferred.is_empty() && self.edit_recipe().is_some();
+        Some(EditMenuState {
+            language: self.with_ctx(|ctx| ctx.texts.code().to_owned()),
+            photo,
+            folder_epoch: self.folder_load_epoch,
+            editing: self.is_edit_mode(),
+            ready,
+            can_paste: ready && !self.edit.clipboard.is_empty(),
+            presets_enabled: self.edit.preset_store.is_some(),
+            presets: self.edit.presets.clone(),
+        })
+    }
+
+    /// An entry of that submenu was chosen, for the `photo` and the folder load it was built from.
+    pub fn apply_edit_action(&mut self, photo: &str, folder_epoch: i64, action: &EditAction) -> ChangeSet {
+        if folder_epoch != self.folder_load_epoch || self.is_closed {
+            return ChangeSet::default();
+        }
+        let same_photo = self
+            .presenter
+            .current_presented_path()
+            .is_some_and(|shown| eq_ignore_case(shown, photo));
+        if !self.deferred.is_empty() || self.multi_view_visible() || !same_photo {
+            return self.show_action_not_run();
+        }
+        match action {
+            EditAction::Toggle => self.toggle_edit_mode(),
+            EditAction::Copy => {
+                let Some(recipe) = self.edit_recipe() else {
+                    return ChangeSet::default();
+                };
+                self.edit.clipboard.copy(&recipe);
+                let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::EditCopied));
+                self.set_edit_status(text)
+            }
+            EditAction::Paste => {
+                let clipboard = self.edit.clipboard;
+                self.change_edit(move |_, recipe| clipboard.paste(&recipe).unwrap_or(recipe))
+            }
+            EditAction::ApplyPreset(values) => {
+                let values = *values;
+                self.change_edit(move |_, recipe| values.apply_to(&recipe))
+            }
+            // The values are taken before the name box opens.
+            EditAction::SavePreset => match self.edit_recipe() {
+                Some(recipe) => self.save_preset_as(PresetValues::of(&recipe)),
+                None => ChangeSet::default(),
+            },
+        }
+    }
+
+    /// What the panel shows; `None` outside edit mode and while the recipe is read.
+    pub(super) fn edit_panel_model(&self) -> Option<EditPanelModel> {
+        let session = self.edit.session.as_ref()?;
+        let recipe = session.handle?.recipe;
+        let chosen = session.param;
+        Some(self.with_ctx(|ctx| {
+            let code = ctx.texts.code();
+            EditPanelModel {
+                title: text_for(code, FeatureText::QuickEdit),
+                rows: EditParam::ALL.map(|param| {
+                    let value = param.value(&recipe);
+                    let row = text_for(code, FeatureText::EditPanelRow { param, value });
+                    if param == chosen { format!("▸ {row}") } else { row }
+                }),
+            }
+        }))
+    }
+
     /// One command of the edit column of the key table.
     pub fn apply_edit_command(&mut self, command: ReviewCommand) -> ChangeSet {
         match command.kind {
@@ -157,6 +277,8 @@ impl MainViewModel {
         let Some(photo) = self.presenter.current_presented_path().map(str::to_owned) else {
             return ChangeSet::default();
         };
+        // Each time the mode opens: another window may have saved a preset.
+        self.queue_preset_job(PresetJob::Load);
         self.open_edit_session(photo, EditParam::Exposure)
     }
 
@@ -231,6 +353,8 @@ impl MainViewModel {
         let photo = session.photo.clone();
         let changes = self.presenter.edit_preview(&photo, tone_of(&recipe));
         let mut result = self.finish_presenter_call(changes);
+        // The panel repaints, also when the status line of the chosen parameter reads the same.
+        result.metadata = true;
         self.restart_edit_timer();
         result.merge(self.show_edit_status());
         result
@@ -281,7 +405,11 @@ impl MainViewModel {
         if handle.is_some() {
             self.show_edit_status()
         } else {
-            ChangeSet::default()
+            // The panel of the photo left behind goes away.
+            ChangeSet {
+                metadata: true,
+                ..ChangeSet::default()
+            }
         }
     }
 
@@ -331,6 +459,11 @@ impl MainViewModel {
             value: session.param.value(&handle.recipe),
         };
         let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), text));
+        self.set_edit_status(text)
+    }
+
+    /// A status line of edit mode: cleared again when the mode is left.
+    fn set_edit_status(&mut self, text: String) -> ChangeSet {
         self.edit.shown_status.clone_from(&text);
         self.set_status_text(&text)
     }
@@ -352,7 +485,10 @@ impl MainViewModel {
         }
         // The save delay may not have run: a full-resolution image on screen would keep showing the preview's edit.
         self.presenter.edit_settled();
-        self.clear_edit_status()
+        let mut result = self.clear_edit_status();
+        // The panel goes away.
+        result.metadata = true;
+        result
     }
 
     /// Edit mode follows the photo on screen and closes when there is none or several.
@@ -393,6 +529,7 @@ impl MainViewModel {
                 ChangeSet::default()
             }
             EditEvent::Saved { result } => self.on_edit_saved(result),
+            EditEvent::Presets { saved, list } => self.on_presets_done(saved, list),
         }
     }
 
@@ -407,7 +544,10 @@ impl MainViewModel {
             Ok(handle) => {
                 session.handle = Some(handle);
                 if std::mem::take(&mut session.keep_status) {
-                    ChangeSet::default()
+                    ChangeSet {
+                        metadata: true,
+                        ..ChangeSet::default()
+                    }
                 } else {
                     self.show_edit_status()
                 }
@@ -464,6 +604,160 @@ impl MainViewModel {
         changes
     }
 
+    /// Asks for a name and queues the save of `values` under it.
+    fn save_preset_as(&mut self, values: PresetValues) -> ChangeSet {
+        if self.edit.preset_store.is_none() {
+            return ChangeSet::default();
+        }
+        let (title, label) = self.with_ctx(|ctx| {
+            let code = ctx.texts.code();
+            (
+                text_for(code, FeatureText::SavePresetTitle),
+                text_for(code, FeatureText::PresetNameLabel),
+            )
+        });
+        let Some(typed) = self.dialog_service.prompt_text(&title, &label, "") else {
+            return ChangeSet::default();
+        };
+        let Some(name) = preset_name(&typed) else {
+            let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::PresetNameInvalid));
+            return self.set_failure_status(&text);
+        };
+        self.queue_preset_job(PresetJob::Save {
+            name,
+            values,
+            replacing: None,
+        });
+        ChangeSet::default()
+    }
+
+    fn queue_preset_job(&mut self, job: PresetJob) {
+        if self.edit.preset_store.is_none() {
+            return;
+        }
+        // One read that has not started is enough.
+        if matches!(job, PresetJob::Load) && matches!(self.edit.preset_queue.back(), Some(PresetJob::Load)) {
+            return;
+        }
+        self.edit.preset_queue.push_back(job);
+        self.start_preset_job();
+    }
+
+    fn start_preset_job(&mut self) {
+        if self.edit.preset_running.is_some() {
+            return;
+        }
+        let Some(store) = self.edit.preset_store.clone() else {
+            return;
+        };
+        let Some(job) = self.edit.preset_queue.pop_front() else {
+            return;
+        };
+        self.edit.preset_running = Some(job.clone());
+        let is_save = matches!(job, PresetJob::Save { .. });
+        let inbox = self.inbox.clone();
+        self.runner.run(
+            PRESET_THREAD,
+            Box::new(move || {
+                let (saved, list) = catch_job(
+                    || {
+                        let saved = match &job {
+                            PresetJob::Load => None,
+                            PresetJob::Save {
+                                name,
+                                values,
+                                replacing,
+                            } => Some(store.save(name, *values, replacing.as_ref())),
+                        };
+                        (saved, store.load())
+                    },
+                    |text| {
+                        let error = || StoreError::Io(std::io::Error::other(text.clone()));
+                        (is_save.then(|| Err(error())), Err(error()))
+                    },
+                );
+                inbox.send(MainEvent::Edit(EditEvent::Presets { saved, list }));
+            }),
+        );
+    }
+
+    fn on_presets_done(
+        &mut self,
+        saved: Option<Result<SaveOutcome, StoreError>>,
+        list: Result<Vec<Preset>, StoreError>,
+    ) -> ChangeSet {
+        let Some(job) = self.edit.preset_running.take() else {
+            return ChangeSet::default();
+        };
+        match list {
+            Ok(list) => self.edit.presets = list,
+            // The old list stays. A failed save is told to the user below.
+            Err(error) => self.log.error(&format!("Presets could not be read: {error}"), None),
+        }
+        let mut changes = ChangeSet::default();
+        if let (PresetJob::Save { name, values, .. }, Some(result)) = (job, saved) {
+            changes = match result {
+                Ok(SaveOutcome::Saved | SaveOutcome::Unchanged) => {
+                    let text =
+                        self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::PresetSaved { name: &name }));
+                    self.set_edit_status(text)
+                }
+                Ok(SaveOutcome::InvalidName) => {
+                    let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::PresetNameInvalid));
+                    self.set_failure_status(&text)
+                }
+                Ok(SaveOutcome::NameTaken(old)) => self.ask_to_replace(name, values, old),
+                Err(error) => self.preset_not_saved(&name, &error.to_string()),
+            };
+        }
+        self.start_preset_job();
+        // Before anything can release a gate: a waiting close must not run under the dialog.
+        self.show_close_failures();
+        self.release_idle_waiters();
+        changes
+    }
+
+    /// The name is taken by `old`. A closing window is told instead of asked; nothing is replaced then.
+    fn ask_to_replace(&mut self, name: String, values: PresetValues, old: Preset) -> ChangeSet {
+        let (title, question) = self.with_ctx(|ctx| {
+            let code = ctx.texts.code();
+            (
+                text_for(code, FeatureText::SavePresetTitle),
+                text_for(code, FeatureText::ReplacePresetQuestion { name: &old.name }),
+            )
+        });
+        if self.close_deferred.get() || self.is_closed {
+            return self.preset_not_saved(&name, &question);
+        }
+        if self.dialog_service.show_confirmation(&title, &question) {
+            // Refused and asked again when the stored preset changed while the question was open.
+            self.edit.preset_queue.push_front(PresetJob::Save {
+                name,
+                values,
+                replacing: Some(old),
+            });
+        }
+        ChangeSet::default()
+    }
+
+    fn preset_not_saved(&mut self, name: &str, detail: &str) -> ChangeSet {
+        let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::PresetNotSaved { name, detail }));
+        self.log.error(&text, None);
+        if self.close_deferred.get() {
+            self.close_failures.push(text.clone());
+        }
+        self.set_failure_status(&text)
+    }
+
+    /// A preset save waits or runs.
+    fn presets_writing(&self) -> bool {
+        self.edit
+            .preset_running
+            .iter()
+            .chain(&self.edit.preset_queue)
+            .any(|job| matches!(job, PresetJob::Save { .. }))
+    }
+
     /// Another picture is at `photo`: a session on it forgets its values and reads them anew.
     fn reread_edit(&mut self, photo: &str) {
         let id = self.edit.take_id();
@@ -515,7 +809,9 @@ impl MainViewModel {
 
     /// A change is not in the store yet.
     pub(super) fn edit_outstanding(&self) -> bool {
-        !self.edit.queue.is_empty() || self.edit.session.as_ref().is_some_and(|session| session.dirty)
+        !self.edit.queue.is_empty()
+            || self.edit.session.as_ref().is_some_and(|session| session.dirty)
+            || self.presets_writing()
     }
 
     /// A change is not stored or a recipe is being read.
