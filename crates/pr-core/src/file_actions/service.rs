@@ -1501,7 +1501,6 @@ impl FileActionService {
             && operation == FileOperationType::Recycle
             && prepared
             && is_canceled(&failure.error)
-            && run.done.is_empty()
             && run
                 .manifest
                 .iter()

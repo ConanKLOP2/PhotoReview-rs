@@ -1337,33 +1337,197 @@ fn a_repeated_undo_of_a_delete_reuses_its_failed_line() {
     assert_eq!(open_lines(&env), Vec::<String>::new());
 }
 
-/// Cancels `token` when the service stamps a journal line: after every check before the Prepared line.
-struct CancelOnStamp(CancelToken);
+/// Cancels `token` when the service stamps a journal line: after every check before the Prepared line. `meanwhile` is what
+/// another program does at that moment.
+struct CancelOnStamp {
+    token: CancelToken,
+    meanwhile: Box<dyn Fn() + Send + Sync>,
+}
 
 impl Clock for CancelOnStamp {
     fn utc_now(&self) -> DateTimeUtc {
-        self.0.cancel();
+        self.token.cancel();
+        (self.meanwhile)();
         FakeClock::new().utc_now()
     }
 }
 
+/// A carrying service whose token is cancelled right before the Prepared line.
+fn cancelling_service(env: &Env, meanwhile: Box<dyn Fn() + Send + Sync>) -> (FileActionService, CancelToken) {
+    let token = CancelToken::new();
+    let clock = CancelOnStamp {
+        token: token.clone(),
+        meanwhile,
+    };
+    let service = FileActionService::new(env.journal.clone(), env.disk.clone(), Arc::new(clock), env.bin.clone())
+        .with_carry_sidecars(Arc::new(|| true));
+    (service, token)
+}
+
 #[test]
 fn delete_with_sidecars_cancelled_before_any_file_goes_is_dismissed() {
-    let env = Env::new();
-    env.raw_with_sidecars();
-    let cancel = CancelToken::new();
-    let service = FileActionService::new(
-        env.journal.clone(),
-        env.disk.clone(),
-        Arc::new(CancelOnStamp(cancel.clone())),
-        env.bin.clone(),
-    )
-    .with_carry_sidecars(Arc::new(|| true));
+    // Another program takes a sidecar away at that moment: then the line stays for the user to look at.
+    for touched in [false, true] {
+        let env = Env::new();
+        env.raw_with_sidecars();
+        let disk = env.disk.clone();
+        let (service, cancel) = cancelling_service(
+            &env,
+            Box::new(move || {
+                if touched {
+                    let _ = disk.delete(Path::new(XMP));
+                }
+            }),
+        );
 
-    let result = service.execute(&FileActionRequest::new(RAW, FileOperationType::Recycle), &cancel);
+        let result = service.execute(&FileActionRequest::new(RAW, FileOperationType::Recycle), &cancel);
+
+        assert!(!result.succeeded);
+        assert!(!result.source_removed);
+        assert!(env.binned().is_empty());
+        let expected = if touched {
+            JournalState::Failed
+        } else {
+            JournalState::Dismissed
+        };
+        assert_eq!(env.last_entry().state, expected, "{touched}");
+    }
+}
+
+#[test]
+fn capture_group_delete_cancelled_before_any_file_goes_keeps_the_failed_line() {
+    let env = Env::new();
+    capture(&env);
+    let (service, cancel) = cancelling_service(&env, Box::new(|| {}));
+
+    let result = service.execute_group(&delete_group(), &cancel);
 
     assert!(!result.succeeded);
-    assert!(!result.source_removed);
     assert!(env.binned().is_empty());
-    assert_eq!(env.last_entry().state, JournalState::Dismissed);
+    assert_eq!(env.last_entry().state, JournalState::Failed, "as in C#");
+}
+
+#[test]
+fn a_repeated_undo_of_a_capture_group_delete_adds_a_line_each_time_like_the_csharp_app() {
+    let env = Env::new();
+    capture(&env);
+    let mut undo = env.undo();
+    let result = env.service().execute_group(&delete_group(), &CancelToken::none());
+    undo.register_group(&result);
+    env.bin.set_restore_hook(Some(Arc::new(|path: &Path| {
+        (path == Path::new(JPG)).then(|| io::Error::other("shell failed"))
+    })));
+
+    assert!(!undo.undo_last().succeeded);
+    assert!(!undo.undo_last().succeeded);
+
+    assert_eq!(open_lines(&env).len(), 2);
+}
+
+/// A failed Delete of the RAW whose photo the user then recycled by hand: only the sidecars are left to do.
+fn photo_recycled_by_hand(env: &Env) -> JournalEntry {
+    env.add(RAW, "raw");
+    env.add(XMP, "rating");
+    let failed = failed_delete(env, RAW);
+    env.bin.send_to_recycle_bin(Path::new(RAW)).expect("recycled by hand");
+    failed
+}
+
+#[test]
+fn retry_never_sends_a_sidecar_to_a_drive_that_lost_its_recycle_bin() {
+    let env = Env::new();
+    let failed = photo_recycled_by_hand(&env);
+    env.bin.set_can_recycle(false);
+
+    let result = retry(&env, &failed);
+
+    assert!(result.succeeded, "{}", result.message);
+    assert!(env.exists(XMP));
+    assert_eq!(env.binned(), paths(&[RAW]));
+    assert!(env.bin.permanently_deleted().is_empty());
+}
+
+#[test]
+fn retry_deletes_a_permanent_sidecar_only_while_the_setting_allows_it() {
+    for allowed in [false, true] {
+        let env = Env::new();
+        let mut failed = photo_recycled_by_hand(&env);
+        for member in failed.group_members.iter_mut().flatten() {
+            member.permanent = member.source == XMP;
+        }
+        env.journal.append(&failed).expect("append");
+        env.bin.set_can_recycle(false);
+        // The shell deletes the file and still reports a failure: gone for good is what was asked for.
+        let disk = env.disk.clone();
+        env.bin.set_delete_permanently_hook(Some(Arc::new(move |path: &Path| {
+            disk.delete(path).expect("delete");
+            Some(io::Error::other("aborted"))
+        })));
+
+        let result = retry_service(&env, env.journal.clone())
+            .with_allow_permanent_delete(Arc::new(move || allowed))
+            .retry_move_or_copy(&failed, false, &CancelToken::none())
+            .expect("not cancelled");
+
+        assert!(result.succeeded, "{allowed}: {}", result.message);
+        assert_eq!(env.exists(XMP), !allowed);
+        assert_eq!(result.message.contains("IMG_1.xmp"), !allowed, "{}", result.message);
+    }
+}
+
+/// Says a sidecar was restored without restoring it.
+struct LyingBin(Arc<FakeRecycleBin>);
+
+impl RecycleBin for LyingBin {
+    fn send_to_recycle_bin(&self, path: &Path) -> io::Result<()> {
+        self.0.send_to_recycle_bin(path)
+    }
+
+    fn can_recycle(&self, path: &Path) -> bool {
+        self.0.can_recycle(path)
+    }
+
+    fn delete_permanently(&self, path: &Path) -> io::Result<()> {
+        self.0.delete_permanently(path)
+    }
+
+    fn try_restore(&self, path: &Path, size: u64, written: DateTimeUtc) -> io::Result<bool> {
+        if path == Path::new(XMP) {
+            return Ok(true);
+        }
+        self.0.try_restore(path, size, written)
+    }
+
+    fn fits_in_recycle_bin(&self, path: &Path, size: u64) -> bool {
+        self.0.fits_in_recycle_bin(path, size)
+    }
+}
+
+#[test]
+fn retry_of_an_undo_does_not_count_a_sidecar_that_is_not_back() {
+    let env = Env::new();
+    let mut undo = deleted(&env);
+    env.bin.set_restore_hook(Some(Arc::new(|path: &Path| {
+        assert!(path != Path::new(RAW), "process died");
+        None
+    })));
+    assert!(catch_unwind(AssertUnwindSafe(|| undo.undo_last())).is_err());
+    env.bin.set_restore_hook(None);
+    let journal = Env::open_journal(&env.disk, &env.bin);
+    let failed = reconcile(&journal);
+
+    let result = RecoveryRetryService::new(
+        journal,
+        env.disk.clone(),
+        Arc::new(FakeClock::new()),
+        Arc::new(EnglishRecoveryRetryTexts),
+    )
+    .with_recycle_bin(Arc::new(LyingBin(env.bin.clone())))
+    .with_carry_sidecars(Arc::new(|| true))
+    .retry_move_or_copy(&failed, false, &CancelToken::none())
+    .expect("not cancelled");
+
+    assert!(result.succeeded, "{}", result.message);
+    assert!(result.message.contains("IMG_1.xmp"), "{}", result.message);
+    assert_eq!(manifest(&env.last_entry()), [RAW, ACR, QUALIFIED]);
 }
