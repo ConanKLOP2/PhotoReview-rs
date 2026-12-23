@@ -163,12 +163,34 @@ fn get_compare_pair_lookup_is_ordinal_ignore_case() {
 #[test]
 fn get_compare_pair_invalid_catalog_path_is_an_error() {
     let mut f = fixture(&[]);
-    let catalog = catalog_of(&["C:\\p\\ok.jpg", "C:\\p\\bad\0name.jpg"]);
+    let catalog = catalog_of(&["C:\\p\\ok.jpg", "C:\\p\\ok (1).jpg", "C:\\p\\bad\0name.jpg"]);
 
     assert_eq!(
         f.presenter.has_compare_pair(&catalog, "C:\\p\\ok.jpg"),
         Err(PathError::Argument)
     );
+}
+
+// New test (ADR-D-2026-12-24): without a ` (n)` stem the index is not built. `build_index` would reject the NUL path, so
+// `Ok(false)` shows that it was not called.
+#[test]
+fn get_compare_pair_without_a_numbered_stem_does_not_build_the_index() {
+    let mut f = fixture(&[]);
+    let catalog = catalog_of(&["C:\\p\\ok.jpg", "C:\\p\\bad\0name.jpg"]);
+
+    assert_eq!(f.presenter.has_compare_pair(&catalog, "C:\\p\\ok.jpg"), Ok(false));
+}
+
+// New test (ADR-D-2026-12-24): removing the last numbered variant drops the cached pair.
+#[test]
+fn get_compare_pair_is_gone_after_the_last_numbered_variant_is_removed() {
+    let mut f = fixture(&[]);
+    let mut catalog = catalog_of(&["C:\\p\\photo.jpg", "C:\\p\\photo (1).jpg", "C:\\p\\lone.jpg"]);
+    assert_eq!(f.presenter.has_compare_pair(&catalog, "C:\\p\\photo.jpg"), Ok(true));
+
+    assert!(catalog.remove("C:\\p\\photo (1).jpg") >= 0);
+
+    assert_eq!(f.presenter.has_compare_pair(&catalog, "C:\\p\\photo.jpg"), Ok(false));
 }
 
 // ---- LoadComparePreview -----------------------------------------------------------------------------------------------------------

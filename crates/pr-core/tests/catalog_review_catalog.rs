@@ -1523,3 +1523,20 @@ fn golden_review_catalog_traces_match_csharp() {
     let names: HashSet<&str> = g.cases.iter().map(|c| golden::str_of(c, "name")).collect();
     assert_eq!(names.len(), 101);
 }
+
+// New test (ADR-D-2026-12-24): the predicate that lets the presenter skip the compare index.
+#[test]
+fn has_numbered_variant_stem_follows_the_entry_stems() {
+    let mut c = ReviewCatalog::new();
+    assert!(!c.has_numbered_variant_stem());
+
+    // Not a variant: no space, a number in the folder name only, text after the number.
+    reset_paths(&mut c, &["C:\\p (1)\\a.jpg", "C:\\p\\a(1).jpg", "C:\\p\\a (1) x.jpg"]);
+    assert!(!c.has_numbered_variant_stem());
+
+    reset_paths(&mut c, &["C:\\p\\a.jpg", "C:\\p\\b (2).jpg"]);
+    assert!(c.has_numbered_variant_stem());
+
+    assert!(c.remove("C:\\p\\b (2).jpg") >= 0);
+    assert!(!c.has_numbered_variant_stem());
+}
