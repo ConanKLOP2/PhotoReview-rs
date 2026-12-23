@@ -166,3 +166,22 @@ fn a_lost_capture_ends_the_compare_drag() {
 
     assert!(gestures(&rig).is_empty());
 }
+
+#[test]
+fn a_touchpad_swipe_pans_only_when_the_cell_under_the_cursor_can() {
+    for (pannable, over, pans) in [(1, CompareSide::Right, true), (0, CompareSide::Right, false)] {
+        let rig = Rig::configured(|s| s.touchpad_swipe_enabled = true);
+        rig.host.is_compare_visible.set(true);
+        rig.host.compare_pannable_side.set(Some(pannable));
+        let (x, y) = middle(&rig, over);
+
+        rig.wheel(WM_MOUSEWHEEL, 30, x, y, false);
+
+        let requests = requests(&rig);
+        assert_eq!(requests.len(), usize::from(pans), "pannable cell {pannable}");
+        for request in requests {
+            assert!(matches!(request.gesture, CompareGesture::Pan(_)));
+            assert_eq!(request.acting, Some(1));
+        }
+    }
+}

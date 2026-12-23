@@ -279,6 +279,8 @@ pub struct RecordingHost {
     pub compare_requests: RefCell<Vec<pr_app::viewmodels::compare_view::CompareRequest>>,
     /// The answer to `CanPan`: the photos are larger than their cells.
     pub compare_pannable: Cell<bool>,
+    /// When set, `CanPan` is true only for a request acting through this cell.
+    pub compare_pannable_side: Cell<Option<usize>>,
 }
 
 impl RecordingHost {
@@ -302,6 +304,7 @@ impl RecordingHost {
             compare_selections: RefCell::new(Vec::new()),
             compare_requests: RefCell::new(Vec::new()),
             compare_pannable: Cell::new(false),
+            compare_pannable_side: Cell::new(None),
         })
     }
 
@@ -353,7 +356,10 @@ impl ShellInputHost for RecordingHost {
     }
     fn compare_gesture(&self, request: &pr_app::viewmodels::compare_view::CompareRequest) -> bool {
         if request.gesture == pr_app::viewmodels::compare_view::CompareGesture::CanPan {
-            return self.compare_pannable.get();
+            return match self.compare_pannable_side.get() {
+                Some(side) => request.acting == Some(side),
+                None => self.compare_pannable.get(),
+            };
         }
         self.compare_requests.borrow_mut().push(*request);
         true

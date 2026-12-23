@@ -1068,11 +1068,15 @@ impl InputCore {
 
     fn compare_wheel(&self, input: WheelInput, client_dip: PointD) -> bool {
         let settings = (self.deps.settings)();
-        // A request that changes nothing: can the selected cell pan, so that a touchpad swipe moves the photos?
+        // The cell under the cursor takes the gesture (outside both cells: the selected one).
+        let bottom = self.deps.host.compare_bottom_margin();
+        let side = compare_layout::hit_test_above(self.deps.window.client_size_dip(), client_dip, bottom)
+            .map(|side| side as usize);
+        // A request that changes nothing: can that cell pan, so that a touchpad swipe moves the photos?
         let zoomed = self
             .deps
             .host
-            .compare_gesture(&self.compare_request(CompareGesture::CanPan, None, None));
+            .compare_gesture(&self.compare_request(CompareGesture::CanPan, side, None));
         let action = self
             .state
             .borrow_mut()
@@ -1084,9 +1088,7 @@ impl InputCore {
             CompareWheel::ZoomOut => CompareGesture::ZoomOut,
             CompareWheel::Pan(delta) => CompareGesture::Pan(delta),
         };
-        let bottom = self.deps.host.compare_bottom_margin();
-        let side = compare_layout::hit_test_above(self.deps.window.client_size_dip(), client_dip, bottom);
-        self.compare_apply(gesture, side.map(|side| side as usize), Some(client_dip));
+        self.compare_apply(gesture, side, Some(client_dip));
         true
     }
 

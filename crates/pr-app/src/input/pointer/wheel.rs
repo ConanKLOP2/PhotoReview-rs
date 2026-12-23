@@ -207,9 +207,9 @@ impl PointerInputController {
                 })
             }
             TouchpadWheelAction::MouseWheel => {
-                let outcome = self
-                    .wheel_gestures
-                    .handle(input.delta, input.ctrl, settings.mouse_wheel_action);
+                // A throwaway interpreter: the partial navigation notch of the single view must not change here.
+                let outcome =
+                    WheelGestureInterpreter::new().handle(input.delta, input.ctrl, settings.mouse_wheel_action);
                 match outcome {
                     WheelOutcomeKind::Zoom if input.delta > 0 => CompareWheel::ZoomIn,
                     WheelOutcomeKind::Zoom => CompareWheel::ZoomOut,
@@ -353,5 +353,31 @@ impl PointerInputController {
             surface.unhook_render_frame(id);
         }
         active
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pr_core::model::enums::MouseWheelAction;
+
+    use super::*;
+
+    #[test]
+    fn the_compare_wheel_leaves_the_single_view_partial_notch_alone() {
+        let settings = AppSettings {
+            mouse_wheel_action: MouseWheelAction::Navigate,
+            touchpad_swipe_enabled: false,
+            ..AppSettings::default()
+        };
+        let mut controller = PointerInputController::new(10_000.0);
+
+        // A partial notch left by the single view.
+        controller.wheel_gestures.handle(-40, false, MouseWheelAction::Navigate);
+        let pending = controller.wheel_gestures.clone();
+
+        for ctrl in [false, false, true] {
+            controller.route_compare_wheel(WheelInput::new(-40, false, ctrl, 0), &settings, false);
+            assert_eq!(controller.wheel_gestures, pending, "ctrl {ctrl}");
+        }
     }
 }
