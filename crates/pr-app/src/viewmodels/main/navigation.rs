@@ -19,6 +19,7 @@ use std::sync::Arc;
 use pr_core::catalog::drag_drop::parse;
 use pr_core::file_actions::journal_line::JournalDateTime;
 use pr_core::instance::ownership::{FolderOpenDecision, FolderOwnership, FolderOwnershipError};
+use pr_core::library::collections::QUICK_COLLECTION;
 use pr_core::metadata::XmpChange;
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::{get_file_name, trim_ending_directory_separator};
@@ -26,6 +27,7 @@ use pr_core::text::eq_ignore_case;
 use pr_core::time::DateTimeUtc;
 use pr_l10n::template::LocArg;
 
+use super::collections::CollectionOp;
 use super::state::{ChangeSet, EventStatus, MainEvent, MainViewModel};
 use crate::coordinators::folder_load::state::{FolderLoadCx, FolderLoadEvent, FolderLoadStep, FolderLoadUpdate};
 use crate::coordinators::presenter::state::PresentRequest;
@@ -96,6 +98,8 @@ pub struct OwnershipRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Deferred {
     ToggleCaptureMember,
+    /// Rust-only (L8): the `B` key behind a waiting command; its photo is the one on screen when it runs.
+    ToggleQuickCollection,
     Next,
     Previous,
     First,
@@ -549,6 +553,8 @@ impl MainViewModel {
         // at once: the old list stays when the scan fails.
         unfiltered.merge(self.clear_library_view());
         self.library.reset();
+        // Rust-only (L8): another window may have changed the collections.
+        self.queue_collection_op(CollectionOp::Load);
         self.folder_load_epoch += 1;
         let epoch = self.folder_load_epoch;
         self.newest_loaded_request = self.newest_loaded_request.max(number);
@@ -731,6 +737,7 @@ impl MainViewModel {
     pub(super) fn run_deferred(&mut self, command: Deferred) -> ChangeSet {
         match command {
             Deferred::ToggleCaptureMember => self.toggle_capture_group_member_core(),
+            Deferred::ToggleQuickCollection => self.toggle_in_collection(QUICK_COLLECTION),
             Deferred::Skip => self.skip_core(),
             Deferred::FileTurn { ticket } => self.resume_file_turn(ticket),
             Deferred::Metadata {

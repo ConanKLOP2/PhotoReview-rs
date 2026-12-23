@@ -3,9 +3,10 @@
 //! over before a window close that waits for the action.
 //!
 //! Only what really moved is followed, so a failed or rolled-back action changes nothing. Copy keeps the source and
-//! Delete keeps the member. A store that cannot be written is logged and never fails the file action.
+//! Delete keeps the member. A store that cannot be written is logged and never fails the file action; the failure is
+//! kept for the view model, which tells the user once the action is over (L8).
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use pr_core::abstractions::Log;
 use pr_core::file_actions::rename::PathKeyMap;
@@ -37,11 +38,15 @@ pub(crate) fn moved_paths(outcome: &ExecOutcome) -> PathKeyMap {
     moves
 }
 
+/// What the jobs could not write, in order, not told to the user yet.
+pub(crate) type FollowFailures = Arc<Mutex<Vec<String>>>;
+
 /// The store of one window and where its failures are reported.
 #[derive(Clone)]
 pub(crate) struct CollectionFollower {
     pub store: Arc<CollectionStore>,
     pub log: Arc<dyn Log>,
+    pub failures: FollowFailures,
 }
 
 impl CollectionFollower {
@@ -49,6 +54,10 @@ impl CollectionFollower {
         if let Err(error) = self.store.follow(moves) {
             self.log
                 .error(&format!("Collections did not follow a moved file: {error}"), None);
+            self.failures
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(error.to_string());
         }
     }
 }

@@ -99,6 +99,10 @@ pub trait ShellInputHost {
     fn rating_enabled(&self) -> bool {
         false
     }
+    /// Rust-only (L8): the Quick Collection key is on. Default: off.
+    fn collections_enabled(&self) -> bool {
+        false
+    }
     /// C# `NextAsync()`: show the next image (the view model call, applied by the host).
     fn next(&self);
     /// C# `PreviousAsync()`.
@@ -1135,6 +1139,7 @@ impl InputCore {
             is_compare_visible: host.is_compare_visible(),
             has_capture_pair: host.current_has_capture_pair(),
             rating_enabled: host.rating_enabled(),
+            collections_enabled: host.collections_enabled(),
         };
         let command = self.state.borrow().router.try_resolve(
             if is_system_key { KeyId::SYSTEM } else { key },
