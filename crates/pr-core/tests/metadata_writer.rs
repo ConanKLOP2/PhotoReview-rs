@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
 use pr_core::metadata::{
-    BackupStore, Flag, LabelNames, MAX_XMP_BYTES, Rating, Replaced, SidecarError, SidecarWriter, WriteOutcome,
+    BackupStore, Flag, Label, LabelNames, MAX_XMP_BYTES, Rating, Replaced, SidecarError, SidecarWriter, WriteOutcome,
     XmpChange, XmpError, read,
 };
 use pr_core::settings::metadata_settings::{MIN_BACKUP_CAP_BYTES, MetadataSettings, MetadataSettingsFile};
@@ -781,4 +781,30 @@ fn a_write_says_what_it_replaced_and_an_expected_value_guards_the_next_one() {
         Err(SidecarError::NotExpected)
     ));
     assert!(rig.sidecar().is_none());
+}
+
+#[test]
+fn a_replaced_label_comes_back_as_its_old_text_after_the_names_change() {
+    let rig = Rig::with_sidecar(&document(1, "0"));
+    let writer = rig.writer();
+    let replacing = |change: &XmpChange, names: &LabelNames, expected: Option<&XmpChange>| {
+        writer
+            .write_replacing(Path::new(IMAGE), Path::new(SIDECAR), change, names, expected)
+            .unwrap()
+            .1
+    };
+    let english = LabelNames::default();
+    let renamed = LabelNames {
+        red: "Rouge".to_owned(),
+        ..LabelNames::default()
+    };
+    replacing(&XmpChange::Label(Some(Label::Red)), &english, None);
+    let Replaced::Value(previous) = replacing(&XmpChange::Label(None), &english, None) else {
+        panic!("the removed label is not reported");
+    };
+
+    replacing(&previous, &renamed, Some(&XmpChange::Label(None)));
+
+    let names = read(&rig.sidecar().unwrap(), &english).unwrap();
+    assert_eq!(names.label, Some(Label::Red), "the text is 'Red' again");
 }

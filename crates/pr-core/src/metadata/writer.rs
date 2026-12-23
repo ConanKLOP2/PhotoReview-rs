@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use crate::abstractions::{Clock, FileReplacer, FileSystem};
 
-use super::model::{Flag, LabelNames, Rating, XmpChange, XmpError};
+use super::model::{Flag, Label, LabelNames, Rating, XmpChange, XmpError};
 use super::sidecar::{BackupStore, TEMPLATE, discard, is_sidecar_path, read_bytes, side_path, write_new};
 use super::xmp_patch::patch;
 use super::xmp_read::{LABEL, MAX_XMP_BYTES, PICK, RATING, text_value};
@@ -66,7 +66,7 @@ fn current_text(bytes: &[u8], change: &XmpChange) -> Result<Option<String>, XmpE
 }
 
 /// The change that puts back `text`, the old text of the field of `change`.
-fn restoring(change: &XmpChange, text: Option<&str>, names: &LabelNames) -> Replaced {
+fn restoring(change: &XmpChange, text: Option<&str>) -> Replaced {
     let previous = match change {
         XmpChange::Rating(_) => match text {
             None => Some(Rating::UNRATED),
@@ -82,7 +82,8 @@ fn restoring(change: &XmpChange, text: Option<&str>, names: &LabelNames) -> Repl
             Some(text) => Flag::from_pick_text(text),
         }
         .map(XmpChange::Flag),
-        XmpChange::Label(_) => Some(XmpChange::Label(text.and_then(|text| names.label_of(text)))),
+        // The text itself, not the colour it names now: the names may change before the undo.
+        XmpChange::Label(_) => Some(XmpChange::Label(text.map(|text| Label::Custom(text.to_owned())))),
     };
     previous.map_or(Replaced::Unknown, Replaced::Value)
 }
@@ -223,7 +224,7 @@ impl SidecarWriter {
             if let Some(outcome) = done {
                 let replaced = match outcome {
                     WriteOutcome::Unchanged => Replaced::Nothing,
-                    WriteOutcome::Created | WriteOutcome::Updated => restoring(change, old_text.as_deref(), names),
+                    WriteOutcome::Created | WriteOutcome::Updated => restoring(change, old_text.as_deref()),
                 };
                 return Ok((outcome, replaced));
             }

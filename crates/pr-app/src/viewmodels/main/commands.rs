@@ -475,7 +475,7 @@ impl MainViewModel {
     }
 
     /// Sets the "another operation is in progress" status line for a command the gate refused.
-    fn show_operation_busy(&mut self) -> ChangeSet {
+    pub(super) fn show_operation_busy(&mut self) -> ChangeSet {
         let text = self.with_ctx(crate::viewmodels::format::status::operation_busy);
         self.set_status_text(&text)
     }

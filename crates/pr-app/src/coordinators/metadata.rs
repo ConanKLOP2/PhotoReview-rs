@@ -415,6 +415,29 @@ fn apply(values: &mut XmpMetadata, change: &XmpChange) {
     }
 }
 
+/// An undo that failed this way can never succeed: the field was changed since, or no sidecar is written for the photo.
+fn is_final(failure: &MetadataFailure) -> bool {
+    matches!(
+        failure,
+        MetadataFailure::Refused(_) | MetadataFailure::Sidecar(SidecarError::NotExpected | SidecarError::ImageMissing)
+    )
+}
+
+/// The path that reaches the sidecar of `photo` after `renames`; `None` to keep `photo`. The sidecar of a JPEG is its
+/// RAW's: a JPEG renamed alone leaves it behind, and its old name still leads there.
+fn sidecar_moved_to(renames: &PathKeyMap, photo: &str) -> Option<String> {
+    let renamed = renames.get(photo);
+    if !extension_in(JPEG_EXTENSIONS, get_extension(photo)) {
+        return renamed.cloned();
+    }
+    let key = metadata_key(photo);
+    let (_, raw) = renames
+        .iter()
+        .find(|(old, _)| !extension_in(JPEG_EXTENSIONS, get_extension(old)) && metadata_key(old) == key)?;
+    let together = renamed.filter(|jpeg| metadata_key(jpeg) == metadata_key(raw));
+    Some(together.unwrap_or(raw).clone())
+}
+
 /// Folder and base name: the photos a file action moves or renames together, and the owners of `<base>.xmp`.
 fn base_key(photo: &str) -> String {
     ignore_case_key(&photo[..photo.len() - get_extension(photo).len()])
@@ -547,9 +570,10 @@ impl MetadataCoordinator {
         self.undo.take()
     }
 
-    /// Write `previous` for `photo`, but only while the file still holds `written`.
-    pub fn submit_undo(&mut self, photo: &str, previous: XmpChange, written: XmpChange) {
-        self.enqueue(photo, previous, 0, Some(written));
+    /// Write `previous` for the photo of `record`, but only while the file still holds what `record` wrote. A write
+    /// that fails and may succeed later gives the record back ([`complete`](Self::complete)).
+    pub fn submit_undo(&mut self, record: &UndoRecord, previous: XmpChange) {
+        self.enqueue(&record.photo, previous, record.stamp, Some(record.written.clone()));
     }
 
     fn enqueue(&mut self, photo: &str, change: XmpChange, stamp: u64, expected: Option<XmpChange>) {
@@ -634,11 +658,26 @@ impl MetadataCoordinator {
                 if matches!(failure, MetadataFailure::Sidecar(SidecarError::NotExpected)) {
                     self.saved.remove(&metadata_key(&photo));
                 }
+                let undo = expected.is_some();
+                // Rust-only (R6): an undo that may succeed later stays on offer, so the next Undo does not revert
+                // something older instead.
+                if let Some(written) = expected
+                    && !is_final(&failure)
+                    && self.undo.as_ref().is_none_or(|record| record.seq < seq)
+                {
+                    self.undo = Some(UndoRecord {
+                        seq,
+                        stamp,
+                        photo: photo.clone(),
+                        written,
+                        previous: Some(change.clone()),
+                    });
+                }
                 (!self.unsaved.iter().any(|other| other.same_slot(&photo, &change))).then_some(NotSaved {
                     photo,
                     change,
                     failure,
-                    undo: expected.is_some(),
+                    undo,
                 })
             }
         }
@@ -692,15 +731,15 @@ impl MetadataCoordinator {
     /// Files were renamed: waiting changes and known values follow them.
     pub fn retarget(&mut self, renames: &PathKeyMap) {
         let renamed = |change: &mut Change| {
-            if let Some(path) = renames.get(&change.photo) {
-                change.photo.clone_from(path);
+            if let Some(path) = sidecar_moved_to(renames, &change.photo) {
+                change.photo = path;
             }
         };
         self.unsaved.iter_mut().for_each(renamed);
         if let Some(record) = self.undo.as_mut()
-            && let Some(path) = renames.get(&record.photo)
+            && let Some(path) = sidecar_moved_to(renames, &record.photo)
         {
-            record.photo.clone_from(path);
+            record.photo = path;
         }
         lock(&self.queue).waiting.iter_mut().for_each(renamed);
         for (old, new) in renames.iter() {

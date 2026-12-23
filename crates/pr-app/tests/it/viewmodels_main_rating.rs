@@ -47,6 +47,8 @@ struct Recorder {
     calls: Mutex<Vec<(String, XmpChange)>>,
     fail: AtomicBool,
     panic_once: AtomicBool,
+    /// Reads answer from the disk; off, the known values stay.
+    reads: AtomicBool,
 }
 
 impl Recorder {
@@ -64,6 +66,7 @@ impl Recorder {
             calls: Mutex::new(Vec::new()),
             fail: AtomicBool::new(false),
             panic_once: AtomicBool::new(false),
+            reads: AtomicBool::new(false),
         })
     }
 
@@ -89,6 +92,10 @@ impl MetadataWriter for Recorder {
             return Err(MetadataFailure::Folder(io::Error::other("scripted failure")));
         }
         self.real.write(photo, change, expected)
+    }
+
+    fn read(&self, photo: &str) -> Option<XmpMetadata> {
+        self.reads.load(Ordering::SeqCst).then(|| self.real.read(photo)).flatten()
     }
 }
 
@@ -1464,10 +1471,12 @@ fn undo_right_after_the_key_puts_the_old_rating_back_once() {
 #[test]
 fn undo_restores_the_flag_and_the_label_it_replaced() {
     let mut rig = Rig::new();
+    rig.writer.reads.store(true, Ordering::SeqCst);
     rig.change(XmpChange::Label(Some(Label::Red)));
     rig.change(XmpChange::Label(Some(Label::Blue)));
     rig.undo();
     assert_eq!(rig.sidecar("1.xmp").unwrap().label, Some(Label::Red));
+    assert_eq!(rig.env.vm.metadata_value(&rig.path("1.jpg")).label, Some(Label::Red));
 
     rig.change(XmpChange::Flag(Flag::Picked));
     rig.undo();
@@ -1559,4 +1568,63 @@ fn an_undo_that_waits_for_a_write_that_fails_reverts_nothing_else() {
 
     assert!(!rig.exists("1.jpg"), "the older move stays");
     assert!(!rig.env.vm.is_file_action_in_progress());
+}
+
+#[test]
+fn a_key_pressed_while_an_undo_waits_is_refused_and_the_older_change_is_undone() {
+    for move_on in [false, true] {
+        let mut rig = Rig::new();
+        rig.rate(5);
+        rig.env.vm.undo(); // The write is still waiting.
+        if move_on {
+            rig.env.vm.next();
+        }
+
+        rig.env.vm.apply_metadata(rating(3), true);
+        rig.env.settle();
+
+        assert_eq!(rig.stars("1.xmp"), Some(0), "the five stars are undone");
+        assert_eq!(rig.stars("2.xmp"), None, "the refused key wrote nothing");
+        assert_eq!(rig.current(), if move_on { "2.jpg" } else { "1.jpg" });
+        assert_eq!(rig.writer.calls().len(), 2);
+
+        rig.change(rating(3));
+        assert_eq!(rig.writer.calls().len(), 3, "keys run again after the undo");
+    }
+}
+
+#[test]
+fn undo_after_a_jpeg_renamed_alone_reverts_the_sidecar_it_left_behind() {
+    let mut rig = Rig::with(&["1.jpg", "1.cr3", "2.cr3", "3.jpg", "3.cr3"], no_raw());
+    write_sidecar(&rig, "2.xmp", 5);
+    rig.change(rating(5));
+    rig.env.vm.rename_current("2");
+    rig.env.settle();
+    assert!(rig.exists("2.jpg") && rig.exists("1.xmp"));
+    rig.env.vm.next();
+    rig.env.vm.run_action(0); // Takes the file Undo slot of the rename.
+    rig.env.settle();
+
+    rig.undo();
+    rig.undo();
+
+    assert_eq!(rig.stars("1.xmp"), Some(0));
+    assert_eq!(rig.stars("2.xmp"), Some(5), "the sidecar of another photo");
+}
+
+#[test]
+fn an_undo_that_fails_for_now_can_be_tried_again() {
+    let mut rig = Rig::new();
+    rig.env.vm.run_action(0);
+    rig.env.settle();
+    rig.change(rating(5)); // 2.jpg
+    rig.writer.fail.store(true, Ordering::SeqCst);
+    rig.undo();
+    assert_eq!(rig.stars("2.xmp"), Some(5));
+
+    rig.writer.fail.store(false, Ordering::SeqCst);
+    rig.undo();
+
+    assert_eq!(rig.stars("2.xmp"), Some(0));
+    assert!(!rig.exists("1.jpg"), "the older move stays");
 }

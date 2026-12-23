@@ -227,10 +227,14 @@ impl MainViewModel {
 
     /// Change the photo on screen (the selected cell of Compare), fixed now; with `advance` show the next one at once.
     /// The write happens later on a worker. While commands wait for the Explorer order the key waits behind them, so it
-    /// changes the photo they lead to.
+    /// changes the photo they lead to. While an Undo waits for writes the key is refused: its change would become the
+    /// one that Undo reverts.
     pub fn apply_metadata(&mut self, change: XmpChange, advance: bool) -> ChangeSet {
         if !self.rating_enabled() {
             return ChangeSet::default();
+        }
+        if matches!(self.after_writes, Some(AfterWrites::Undo { .. })) {
+            return self.show_operation_busy();
         }
         if !self.deferred.is_empty() {
             let pressed_at = self.next_ticket;
@@ -301,7 +305,7 @@ impl MainViewModel {
         }
         let metadata = self.metadata.as_mut()?;
         let record = metadata.take_undo()?;
-        let Some(previous) = record.previous else {
+        let Some(previous) = record.previous.clone() else {
             let text = self.with_ctx(|ctx| {
                 let code = ctx.texts.code();
                 let reason = text_for(code, FeatureText::OldValueUnknown);
@@ -317,7 +321,7 @@ impl MainViewModel {
             return Some(self.set_failure_status(&text));
         };
         self.library.note_change(&record.photo, &previous);
-        metadata.submit_undo(&record.photo, previous, record.written);
+        metadata.submit_undo(&record, previous);
         Some(ChangeSet {
             metadata: true,
             ..ChangeSet::default()
@@ -366,6 +370,10 @@ impl MainViewModel {
         let undone = event
             .undone()
             .map(|(photo, change)| (get_file_name(photo).to_owned(), field(change)));
+        // An undone label comes back as the text it was: the file says which colour that is now.
+        let reread = event
+            .undone()
+            .is_some_and(|(_, change)| matches!(change, XmpChange::Label(Some(_))));
         let not_saved = metadata.complete(event);
         // Rust-only (L5): the index reads the written text from the file instead of guessing it.
         if let Some((photo, change)) = written
@@ -377,6 +385,10 @@ impl MainViewModel {
             metadata: before != shown.as_deref().map(|photo| self.metadata_value(photo)),
             ..ChangeSet::default()
         };
+        if reread {
+            self.metadata_requested = None;
+            self.refresh_metadata_read();
+        }
         if let Some((file, value)) = undone {
             let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::Undone { value, file: &file }));
             result.merge(self.set_status_text(&text));
