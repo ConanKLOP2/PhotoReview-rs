@@ -82,6 +82,7 @@ mod m5_perf_sha256_killers;
 mod metadata_target;
 mod metadata_target_r5a_mutants;
 mod metadata_writer;
+mod metadata_writer_r6_mutants;
 mod metadata_xmp;
 mod model_enums;
 mod model_fields;
