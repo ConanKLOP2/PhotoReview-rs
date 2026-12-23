@@ -41,6 +41,10 @@ struct FakeStore {
     fail_save: AtomicBool,
     /// Every save is refused as one for a replaced picture.
     replaced: AtomicBool,
+    /// `b.jpg` is a copy of `a.jpg`: saving the latter stores both, and lookups answer from the store.
+    copies: AtomicBool,
+    /// What the next open returns: a read made before a save and delivered after it.
+    stale_open: Mutex<Option<EditRecipe>>,
     renders: Arc<AtomicUsize>,
 }
 
@@ -51,8 +55,12 @@ impl FakeStore {
 }
 
 impl EditSource for FakeStore {
-    fn lookup(&self, _photo: &str) -> EditAnswer {
-        EditAnswer::Unchanged
+    fn lookup(&self, photo: &str) -> EditAnswer {
+        let recipe = lock(&self.recipes).get(&MainEnv::leaf(photo)).copied();
+        match recipe {
+            Some(recipe) if self.copies.load(Ordering::SeqCst) => EditAnswer::Edit(EditLook::of(&recipe)),
+            _ => EditAnswer::Unchanged,
+        }
     }
 
     fn reset(&self) {}
@@ -61,11 +69,14 @@ impl EditSource for FakeStore {
         if self.refuse_open.load(Ordering::SeqCst) {
             return Err("damaged".to_owned());
         }
+        let stale = lock(&self.stale_open).take();
         Ok(EditHandle {
-            recipe: lock(&self.recipes)
-                .get(&MainEnv::leaf(photo))
-                .copied()
-                .unwrap_or_default(),
+            recipe: stale.unwrap_or_else(|| {
+                lock(&self.recipes)
+                    .get(&MainEnv::leaf(photo))
+                    .copied()
+                    .unwrap_or_default()
+            }),
             fingerprint: Fingerprint {
                 hash: [0; 32],
                 length: 1,
@@ -81,6 +92,9 @@ impl EditSource for FakeStore {
         }
         if self.replaced.load(Ordering::SeqCst) {
             return Err(photo_changed());
+        }
+        if name == "a.jpg" && self.copies.load(Ordering::SeqCst) {
+            lock(&self.recipes).insert("b.jpg".to_owned(), handle.recipe);
         }
         lock(&self.recipes).insert(name, handle.recipe);
         Ok(())
@@ -941,6 +955,68 @@ fn edit_mode_renders_the_stored_recipe_on_the_zoomed_original() {
     assert_eq!(shown_exposure(&env), Some(20));
     assert!(env.vm.presenter().zoom_detail().is_showing_original());
     assert_eq!(store.renders.load(Ordering::SeqCst), 1);
+}
+
+// ---- a copy of the picture being saved --------------------------------------------------------------------------------
+
+/// `a.jpg` is changed and left for its copy `b.jpg`; the save and the read of `b.jpg` both still wait.
+fn leaving_for_the_copy() -> (MainEnv, Arc<FakeStore>) {
+    let (mut env, store) = editing();
+    store.copies.store(true, Ordering::SeqCst);
+    env.vm.edit_adjust(1, false);
+    env.vm.next();
+    env.settle_holding("the copy", &[SAVE, OPEN], |env| {
+        env.vm.current_index() == 1 && env.runner.count_of(OPEN) == 1
+    });
+    (env, store)
+}
+
+#[test]
+fn a_read_of_a_copy_made_before_the_save_and_delivered_after_it_is_discarded() {
+    let (mut env, store) = leaving_for_the_copy();
+    let exporter = Arc::new(Exposures::default());
+    env.vm.set_exporter(exporter.clone());
+    *lock(&store.stale_open) = Some(EditRecipe::default());
+
+    assert!(env.runner.run_tagged(SAVE));
+    assert!(env.runner.run_tagged(OPEN));
+    settle(&mut env);
+
+    assert_eq!(exposure(&env), Some(10));
+    assert_eq!(shown_exposure(&env), Some(10));
+    env.vm.export_current();
+    settle(&mut env);
+    assert_eq!(*lock(&exporter.0), [10]);
+}
+
+#[test]
+fn a_copy_read_before_the_save_ended_is_read_again_and_the_keys_start_from_it() {
+    let (mut env, store) = leaving_for_the_copy();
+
+    assert!(env.runner.run_tagged(OPEN));
+    assert!(env.runner.run_tagged(SAVE));
+    settle(&mut env);
+
+    assert_eq!(exposure(&env), Some(10));
+    assert_eq!(shown_exposure(&env), Some(10));
+    assert_eq!(env.vm.status_text(), "Edit: Exposure +0.10");
+    env.vm.edit_adjust(1, false);
+    settle(&mut env);
+    assert_eq!(store.saves(), [saved("a.jpg", 10), saved("b.jpg", 20)]);
+}
+
+#[test]
+fn a_change_of_the_copy_that_is_not_saved_yet_outlives_the_save_of_the_original() {
+    let (mut env, _) = leaving_for_the_copy();
+    assert!(env.runner.run_tagged(OPEN));
+    env.pump();
+    env.vm.edit_adjust(-1, false);
+
+    assert!(env.runner.run_tagged(SAVE));
+    env.pump();
+
+    assert_eq!(env.runner.count_of(OPEN), 0);
+    assert_eq!(exposure(&env), Some(-10));
 }
 
 // ---- crop by keyboard (E7) --------------------------------------------------------------------------------------------
