@@ -20,7 +20,7 @@ use pr_imaging::develop::{CropRecipe, ToneRecipe};
 use pr_imaging::pixels::PixelBufferError;
 use support::present_helpers::{GatedDecoder, start};
 use support::presenter_fakes::{FixtureOptions, ImageCall, PresenterFixture, build_thumbnail_cache_with};
-use support::preview_fakes::{Gate, SizedDecoder, lock, sized_image};
+use support::preview_fakes::{EmbeddedRawDecoder, Gate, SizedDecoder, lock, sized_image};
 
 const A: &str = "a.jpg";
 const B: &str = "b.jpg";
@@ -1060,4 +1060,85 @@ fn adjusting_the_crop_resizes_the_photo_and_a_reset_gives_the_size_back() {
     rig.adjust_look(A, EditLook::default());
     assert_eq!(size(&rig.last()), (6000, 4000));
     assert_eq!(rig.info_size(), (6000, 4000));
+}
+
+// ---- a look only read is not a look set here ----
+
+#[test]
+fn a_look_only_read_is_looked_up_again_after_a_save() {
+    let mut rig = Rig::new(&[A]);
+    rig.source.edit(A);
+    rig.show(0);
+    rig.read_stored(A, tone());
+    rig.settle();
+
+    // A copy of the picture was saved with another tone.
+    lock(&rig.source.answers).insert(A.to_owned(), EditAnswer::Edit(look(exposure(10))));
+    rig.save_of(B);
+    rig.settle();
+
+    assert_eq!(rig.shown_tone(), Some(exposure(10)));
+}
+
+#[test]
+fn a_read_look_of_a_photo_left_is_looked_up_again() {
+    let mut rig = Rig::new(&[A, B]);
+    rig.source.edit(A);
+    rig.show(0);
+    rig.read_stored(A, tone());
+    rig.show(1);
+    let lookups = rig.source.lookups(A);
+
+    lock(&rig.source.answers).insert(A.to_owned(), EditAnswer::Edit(look(exposure(10))));
+    rig.save_of(B);
+    rig.settle();
+    rig.show(0);
+
+    assert_eq!(rig.shown_tone(), Some(exposure(10)));
+    assert!(rig.source.lookups(A) > lookups);
+}
+
+#[test]
+fn a_look_set_in_this_window_wins_over_a_later_lookup() {
+    let mut rig = Rig::new(&[A]);
+    rig.show(0);
+    rig.adjust(A, exposure(10));
+    rig.settle();
+    rig.save_of(A);
+    rig.read_stored(A, exposure(10));
+
+    lock(&rig.source.answers).insert(A.to_owned(), EditAnswer::Edit(look(exposure(20))));
+    rig.save_of(B);
+    rig.settle();
+
+    assert_eq!(rig.shown_tone(), Some(exposure(10)));
+}
+
+#[test]
+fn a_neutral_read_is_looked_up_again_after_a_save() {
+    let mut rig = Rig::new(&[A]);
+    rig.show(0);
+    rig.read_stored(A, ToneRecipe::default());
+    rig.settle();
+
+    rig.source.edit(A);
+    rig.save_of(B);
+    rig.settle();
+
+    assert_eq!(rig.shown_tone(), Some(tone()));
+}
+
+#[test]
+fn a_cropped_raw_at_fit_is_shown_from_the_whole_embedded_jpeg() {
+    let raw = "a.cr2";
+    let decoder = Arc::new(EmbeddedRawDecoder { downscaled: true });
+    let mut rig = Rig::over(PresenterFixture::new(decoder, &[raw]));
+    rig.source.crop(raw);
+
+    rig.show(0);
+
+    let shown = edit_of(&rig.last()).expect("cropped").base;
+    assert_ne!(shown, address(&rig.cached_preview(raw)));
+    assert_eq!(size(&rig.last()), (4000, 4000), "the sensor size, cropped");
+    assert_eq!(rig.renders.count(), 2, "the preview, then the embedded JPEG");
 }

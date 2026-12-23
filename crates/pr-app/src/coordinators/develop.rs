@@ -360,6 +360,9 @@ struct Override {
     look: EditLook,
     /// It is in the store; kept until the next folder so that nothing read earlier can win over it.
     saved: bool,
+    /// The user set this look in this window: it wins until the folder is loaded again. A look only read is looked up
+    /// again after a save.
+    set_here: bool,
 }
 
 /// One edited (or uneditable) image.
@@ -664,7 +667,11 @@ impl DevelopLoader {
     /// else a render of the preview is started (or, when one is running, follows it).
     pub(crate) fn adjust(&mut self, path: &str, look: EditLook, clock: &GenerationClock) -> Option<Developed> {
         self.backend.as_ref()?;
-        let set = Override { look, saved: false };
+        let set = Override {
+            look,
+            saved: false,
+            set_here: true,
+        };
         self.apply_override(ignore_case_key(path), set, clock)
     }
 
@@ -673,15 +680,31 @@ impl DevelopLoader {
     pub(crate) fn show_stored(&mut self, path: &str, look: EditLook, clock: &GenerationClock) -> Option<Developed> {
         self.backend.as_ref()?;
         let key = ignore_case_key(path);
+        let existing = self.overrides.get(&key).copied();
         // A look of this window that is not stored yet wins.
-        if self.overrides.get(&key).is_some_and(|set| !set.saved) {
+        if existing.is_some_and(|set| !set.saved) {
             return None;
         }
-        // Nothing edited is shown or known: an unedited photo does not turn the lookups on.
+        let set = Override {
+            look,
+            saved: true,
+            set_here: existing.is_some_and(|set| set.set_here && set.look == look),
+        };
+        // Nothing edited is shown or known: an unedited photo does not turn the lookups on. The read is still remembered:
+        // an export takes what is on screen, and the book it would look up in may be older.
         if look.is_neutral() && self.look_of_key(&key).is_none() {
+            if self.is_active() {
+                self.cancel_jobs_where(|job| job.key == key);
+                self.overrides.insert(key, set);
+            }
             return None;
         }
-        self.apply_override(key, Override { look, saved: true }, clock)
+        self.apply_override(key, set, clock)
+    }
+
+    /// The look this window read or set for the photo at `path`.
+    pub(crate) fn window_look(&self, path: &str) -> Option<EditLook> {
+        self.overrides.get(&ignore_case_key(path)).map(|set| set.look)
     }
 
     fn apply_override(&mut self, key: String, set: Override, clock: &GenerationClock) -> Option<Developed> {
@@ -761,10 +784,21 @@ impl DevelopLoader {
         }
     }
 
-    /// A recipe was stored: other photos of the same picture have it too. What was looked up for photos without a look
-    /// of this window is asked for again: the one on screen and the running prefetches now, a prepared one when it is
-    /// next shown or prefetched. Until then its edit stays, so that the unedited picture does not flash.
+    /// A recipe was stored: other photos of the same picture have it too. What was looked up (or only read by edit mode)
+    /// for photos without a look set in this window is asked for again: the one on screen and the running prefetches
+    /// now, a prepared one when it is next shown or prefetched. Until then its edit stays, so that the unedited picture does not flash.
     fn ask_again(&mut self, saved: &str) {
+        // A look only read is as old as the edits it was read from.
+        let read: HashMap<String, EditLook> = self
+            .overrides
+            .iter()
+            .filter(|(key, set)| set.saved && !set.set_here && key.as_str() != saved)
+            .map(|(key, set)| (key.clone(), set.look))
+            .collect();
+        self.overrides.retain(|key, _| !read.contains_key(key));
+        // Images of older looks must not come back once the override no longer hides them.
+        self.edits
+            .retain(|entry| read.get(&entry.key).is_none_or(|look| *look == entry.look));
         let mut keep: HashSet<String> = self.overrides.keys().cloned().collect();
         keep.insert(saved.to_owned());
         let shown_edit = self.current.as_ref().is_some_and(|current| {
@@ -795,7 +829,7 @@ impl DevelopLoader {
         }
         if let Some(current) = self.current.as_mut().filter(|current| !keep.contains(&current.key)) {
             // The edited image on screen is replaced by whatever the lookup ends with.
-            current.held |= shown_edit;
+            current.held |= shown_edit || read.get(&current.key).is_some_and(|look| !look.is_neutral());
             let (path, key) = (current.path.clone(), current.key.clone());
             let (base, full) = (current.base.clone(), current.full);
             self.spawn(&path, key, Some(base), full, None);

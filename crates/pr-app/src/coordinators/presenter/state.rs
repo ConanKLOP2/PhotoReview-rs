@@ -761,6 +761,11 @@ impl ImagePresenter {
         self.develop.settle_full(&self.clock);
     }
 
+    /// Rust-only (E4): the look this window read or set for the photo at `path`.
+    pub(crate) fn window_look(&self, path: &str) -> Option<EditLook> {
+        self.develop.window_look(path)
+    }
+
     /// Rust-only (E4): the save of the look of `path` ended (`stored` = it succeeded).
     pub fn edit_saved(&mut self, path: &str, stored: bool) {
         self.develop.saved(path, stored);

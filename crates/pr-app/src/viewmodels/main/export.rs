@@ -85,8 +85,11 @@ impl MainViewModel {
             source: source.clone(),
             stage: ExportStage::Reading,
         });
-        // What is on screen: a recipe that edit mode has not stored yet wins over the saved one.
-        let unsaved = self.unsaved_edit(&source).map(|recipe| EditLook::of(&recipe));
+        // What is on screen: a recipe not stored yet, else the look this window read or set, wins over the saved one.
+        let unsaved = self
+            .unsaved_edit(&source)
+            .map(|recipe| EditLook::of(&recipe))
+            .or_else(|| self.presenter.window_look(&source));
         let edits = self.edit.source.clone();
         let options = self.export.options;
         let inbox = self.inbox.clone();

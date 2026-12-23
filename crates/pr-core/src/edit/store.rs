@@ -270,7 +270,8 @@ impl EditBook {
     }
 
     /// `exists` tells whether a file is at a path. It is asked only for a picture that is back at a path it had left
-    /// and that has live entries elsewhere; it can block on an unreachable share.
+    /// and that has live entries elsewhere, or for a path without the picture's entry when the entries of other paths
+    /// disagree (those whose file is missing are the path it just left); it can block on an unreachable share.
     pub fn find(&self, path: &str, identity: &PhotoIdentity, exists: &dyn Fn(&str) -> bool) -> Match {
         let fingerprint = identity.fingerprint;
         let same = |entry: &&EditEntry| entry.fingerprint == fingerprint;
@@ -291,9 +292,24 @@ impl EditBook {
             return agreed(moved).unwrap_or(Match::Exact(own.recipe));
         }
         let live = self.entries.iter().filter(same).any(|entry| !entry.gone);
-        let pool = self.entries.iter().filter(same).filter(|entry| !(live && entry.gone));
-        if let Some(found) = agreed(pool) {
-            return found;
+        let pool: Vec<&EditEntry> = self
+            .entries
+            .iter()
+            .filter(same)
+            .filter(|entry| !(live && entry.gone))
+            .collect();
+        match agreed(pool.iter().copied()) {
+            Some(Match::Ambiguous) => {
+                // An entry whose file is missing is the path this photo just left; a copy still there keeps its own
+                // recipe.
+                let missing = pool.iter().copied().filter(|entry| !exists(&entry.path));
+                return match agreed(missing) {
+                    Some(found @ Match::Cloned { .. }) => found,
+                    _ => Match::Ambiguous,
+                };
+            }
+            Some(found) => return found,
+            None => {}
         }
         // Other image data in a JPEG is another picture; elsewhere it may be the same one, rewritten.
         match self.at_path(path).rfind(|entry| !entry.gone) {

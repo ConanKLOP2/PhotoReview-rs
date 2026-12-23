@@ -16,6 +16,8 @@ use pr_app::coordinators::export::{
 use pr_app::localization::feature_texts::{self, ExportText, FeatureText};
 use pr_app::menus::export::ExportMenuAction;
 use pr_core::abstractions::UiAction;
+use pr_core::edit::recipe::EditRecipe;
+use pr_core::edit::store::Fingerprint;
 use pr_core::library::json_store::StoreError;
 use pr_core::model::RawPairMode;
 use pr_core::sync::CancelToken;
@@ -77,6 +79,46 @@ impl EditSource for Edits {
     }
 }
 
+/// The book read at folder load says `cached`; edit mode reads `fresh`.
+struct Stale {
+    cached: EditAnswer,
+    fresh: EditRecipe,
+}
+
+impl EditSource for Stale {
+    fn lookup(&self, _photo: &str) -> EditAnswer {
+        self.cached
+    }
+
+    fn reset(&self) {}
+
+    fn open(&self, _photo: &str) -> Result<EditHandle, String> {
+        Ok(EditHandle {
+            recipe: self.fresh,
+            fingerprint: Fingerprint {
+                hash: [0; 32],
+                length: 1,
+            },
+        })
+    }
+
+    fn save(&self, _photo: &str, _handle: &EditHandle) -> Result<(), StoreError> {
+        Ok(())
+    }
+}
+
+/// Edit mode opened on the first photo and its recipe read.
+fn reading(cached: EditAnswer, fresh: EditRecipe) -> Rig {
+    let mut rig = Rig::with_source(Some(Arc::new(Stale { cached, fresh })));
+    rig.env.vm.toggle_edit_mode();
+    rig.env.settle();
+    rig.env.settle_until("the edit renders", |env| {
+        !env.vm.presenter().is_developing() && env.vm.is_idle()
+    });
+    assert!(rig.env.vm.edit_recipe().is_some());
+    rig
+}
+
 struct Rig {
     env: MainEnv,
     exporter: Arc<Exporter>,
@@ -85,7 +127,15 @@ struct Rig {
 impl Rig {
     /// A folder of two photos, opened, with a fake exporter.
     fn new() -> Self {
+        Self::with_source(None)
+    }
+
+    /// `edits` is connected before the folder opens, like in the app.
+    fn with_source(edits: Option<Arc<dyn EditSource>>) -> Self {
         let mut env = MainEnv::new();
+        if let Some(edits) = edits {
+            env.vm.set_develop(edits, Arc::new(render_platform_image));
+        }
         let exporter = Arc::new(Exporter {
             requests: Mutex::new(Vec::new()),
             failure: Mutex::new(None),
@@ -192,6 +242,47 @@ fn export_uses_the_saved_tone_and_crop_of_the_current_photo() {
     let requests = rig.exporter.requests();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].edit, look);
+}
+
+#[test]
+fn export_takes_the_recipe_edit_mode_read_although_the_cached_book_is_older() {
+    let fresh = EditRecipe {
+        exposure: 100,
+        ..EditRecipe::default()
+    };
+    let mut rig = reading(EditAnswer::Unchanged, fresh);
+
+    rig.env.vm.export_current();
+    rig.env.settle();
+    rig.env.vm.toggle_edit_mode();
+    rig.env.settle();
+    rig.env.vm.export_current();
+    rig.env.settle();
+
+    let requests = rig.exporter.requests();
+    assert_eq!(requests.len(), 2);
+    for request in requests {
+        assert_eq!(request.edit, EditLook::of(&fresh));
+    }
+}
+
+#[test]
+fn export_is_unedited_when_edit_mode_read_that_the_edit_was_removed() {
+    let cached = EditLook {
+        tone: ToneRecipe {
+            exposure: 50,
+            ..ToneRecipe::default()
+        },
+        crop: None,
+    };
+    let mut rig = reading(EditAnswer::Edit(cached), EditRecipe::default());
+
+    rig.env.vm.export_current();
+    rig.env.settle();
+
+    let requests = rig.exporter.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].edit, ExportEdit::default());
 }
 
 #[test]
