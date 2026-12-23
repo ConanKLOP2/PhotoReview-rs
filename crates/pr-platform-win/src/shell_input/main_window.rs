@@ -224,7 +224,7 @@ impl ShellInputHost for MainWindowInputHost {
     }
 
     fn is_compare_visible(&self) -> bool {
-        self.query(|vm| vm.compare().is_visible()).unwrap_or(false)
+        self.query(|vm| vm.multi_view_visible()).unwrap_or(false)
     }
 
     fn compare_bottom_margin(&self) -> f64 {

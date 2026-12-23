@@ -983,6 +983,16 @@ impl MainViewModel {
         self.presenter.compare()
     }
 
+    /// Rust-only (Lightroom plan C2): several photos are on screen (today: Compare).
+    pub fn multi_view_visible(&self) -> bool {
+        self.presenter.multi_view_visible()
+    }
+
+    /// Rust-only (Lightroom plan C2): the selected photo of the multi-photo view.
+    pub fn multi_selected_path(&self) -> Option<&str> {
+        self.presenter.multi_selected_path()
+    }
+
     /// C# `Viewer`.
     pub fn viewer(&self) -> &ViewerHandle {
         &self.viewer
@@ -1524,7 +1534,7 @@ impl MainViewModel {
         OverlayModel {
             has_images: self.has_images(),
             status_needs_attention: self.status_needs_attention(),
-            compare_visible: self.presenter.compare().is_visible(),
+            compare_visible: self.presenter.multi_view_visible(),
             status_panel_visible: self.is_status_panel_visible(),
             file_info_visible: self.is_status_line_visible(&settings),
             status_text: self.status_text(),
@@ -1563,7 +1573,7 @@ impl MainViewModel {
     /// "Open image folder" label (`main.toolbar.openFolder.toolTip`) and the drop hint (`center_message::drop_hint`) as a hint;
     /// else empty.
     fn center_message_text(&self) -> String {
-        if self.presenter.compare().is_visible() || self.current_image().is_some() {
+        if self.presenter.multi_view_visible() || self.current_image().is_some() {
             return String::new();
         }
         let has_event_message = self.journal_warning

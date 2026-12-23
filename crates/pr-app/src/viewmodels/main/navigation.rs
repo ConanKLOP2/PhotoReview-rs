@@ -140,7 +140,7 @@ impl MainViewModel {
     }
 
     fn toggle_capture_group_member_core(&mut self) -> ChangeSet {
-        if self.presenter.compare().is_visible() {
+        if self.presenter.multi_view_visible() {
             return ChangeSet::default();
         }
         let Some(entry) = self.catalog.current() else {
@@ -168,11 +168,11 @@ impl MainViewModel {
         result
     }
 
-    /// C# `ToggleCompare()` (line 343): `enable = !compare.is_visible()`; `compare.set_visible(enable)`; when `current_index >= 0`:
+    /// C# `ToggleCompare()` (line 343): `enable = !multi_view_visible()`; `compare.set_visible(enable)`; when `current_index >= 0`:
     /// `present(current_index, allow_compare: enable, path_override: presented_path_of_current_entry(), include_capture_group_in_compare:
     /// enable)`. Not parked by the Explorer order (as C#). The returned set holds the compare changes.
     pub fn toggle_compare(&mut self) -> ChangeSet {
-        let enable = !self.presenter.compare().is_visible();
+        let enable = !self.presenter.multi_view_visible();
         let mut result = ChangeSet {
             compare: self.presenter.compare_mut().set_visible(enable),
             ..ChangeSet::default()
