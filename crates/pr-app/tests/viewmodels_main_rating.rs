@@ -972,3 +972,160 @@ fn a_waiting_move_that_is_not_run_drops_the_keys_behind_it() {
     );
     assert!(rig.env.vm.is_idle());
 }
+
+// ---- keys held behind a file action fail closed --------------------------------------------------------------------------------
+
+fn not_run() -> String {
+    feature_texts::english(FeatureText::ActionNotRun)
+}
+
+/// `Right, 5, <action>, after` while the order is pending, then everything runs.
+fn rate_then_action(setup: impl FnOnce(&mut Rig), action: impl FnOnce(&mut Rig)) -> Rig {
+    let mut rig = pending_order();
+    setup(&mut rig);
+    rig.env.vm.next();
+    rig.rate(5);
+    action(&mut rig);
+    rig.env.settle();
+    rig
+}
+
+/// The action did not run, so `3` must not rate the photo it was about to remove.
+fn assert_held_rating_dropped(rig: &Rig) {
+    assert!(rig.exists("2.jpg"), "the photo is still there");
+    assert_eq!(rig.stars("2.xmp"), Some(5), "the held 3 was dropped");
+    assert_eq!(rig.stars("3.xmp"), None);
+    assert_eq!(rig.env.vm.status_text(), not_run());
+    assert!(rig.env.vm.is_idle());
+}
+
+fn refuse_confirmation(rig: &mut Rig) {
+    rig.env
+        .update_settings(|settings| settings.confirm_before_delete = true);
+    rig.env.dialog.confirm_answer.store(false, Ordering::SeqCst);
+}
+
+#[test]
+fn a_declined_delete_drops_the_keys_behind_it() {
+    let rig = rate_then_action(refuse_confirmation, |rig| {
+        rig.env.vm.recycle();
+        rig.rate(3);
+    });
+
+    assert_eq!(rig.env.dialog.confirmations.lock().unwrap().len(), 1);
+    assert_held_rating_dropped(&rig);
+}
+
+#[test]
+fn a_delete_refused_without_a_recycle_bin_drops_the_keys_behind_it() {
+    let rig = rate_then_action(
+        |rig| rig.env.bin.no_bin_for(&rig.path("2.jpg")),
+        |rig| {
+            rig.env.vm.recycle();
+            rig.rate(3);
+        },
+    );
+
+    assert_eq!(rig.env.dialog.errors.lock().unwrap().len(), 1);
+    assert_held_rating_dropped(&rig);
+}
+
+#[test]
+fn a_cancelled_folder_picker_drops_the_keys_behind_the_move() {
+    let rig = rate_then_action(
+        |_| {},
+        |rig| {
+            rig.env.vm.move_to_folder(true);
+            rig.rate(3);
+        },
+    );
+
+    assert_eq!(rig.env.picker.calls.lock().unwrap().len(), 1);
+    assert_held_rating_dropped(&rig);
+}
+
+/// Without a rating before it, the delete does not wait for a write: it is declined inside the parked-key loop.
+#[test]
+fn a_delete_declined_without_waiting_drops_the_keys_behind_it() {
+    let mut rig = pending_order();
+    refuse_confirmation(&mut rig);
+    rig.env.vm.next();
+    rig.env.vm.recycle();
+    rig.rate(3);
+
+    rig.env.settle();
+
+    assert!(rig.writer.calls().is_empty());
+    assert_eq!(rig.env.vm.status_text(), not_run());
+    assert!(rig.env.vm.is_idle());
+}
+
+#[test]
+fn a_held_rating_does_not_run_before_a_queued_delete() {
+    let rig = rate_then_action(
+        |_| {},
+        |rig| {
+            rig.env.vm.run_action(0); // Move to Sorted
+            rig.env.vm.recycle();
+            rig.rate(3);
+        },
+    );
+
+    assert!(rig.exists("Sorted/2.jpg"));
+    assert!(!rig.exists("3.jpg"), "the delete ran on the photo after the moved one");
+    assert_eq!(rig.stars("3.xmp"), None, "the held 3 was dropped");
+    assert_eq!(rig.env.vm.status_text(), not_run());
+    assert!(rig.env.vm.is_idle());
+}
+
+#[test]
+fn a_held_navigation_does_not_overtake_a_queued_delete() {
+    let rig = rate_then_action(
+        |_| {},
+        |rig| {
+            rig.env.vm.run_action(0);
+            rig.env.vm.recycle();
+            rig.env.vm.next();
+        },
+    );
+
+    assert!(!rig.exists("3.jpg"), "the delete took the photo it was pressed on");
+    assert!(rig.exists("4.jpg"));
+    assert!(rig.env.vm.is_idle());
+}
+
+/// The rating was pressed before the delete, so it is certain which photo it is for.
+#[test]
+fn a_rating_held_before_a_queued_delete_still_runs() {
+    let rig = rate_then_action(
+        |_| {},
+        |rig| {
+            rig.env.vm.run_action(0);
+            rig.rate(3);
+            rig.env.vm.recycle();
+        },
+    );
+
+    assert!(rig.exists("Sorted/2.jpg"));
+    assert_eq!(rig.stars("3.xmp"), Some(3));
+    assert!(!rig.exists("3.jpg"));
+    assert!(rig.env.vm.is_idle());
+}
+
+#[test]
+fn a_delete_left_behind_by_a_folder_change_drops_the_keys_behind_it() {
+    let mut rig = pending_order();
+    let (other, _) = rig.env.images("other", &["x.jpg"]);
+    rig.env.add_image(&other, "x.cr3");
+    rig.env.vm.next();
+    rig.env.vm.recycle();
+    rig.rate(3);
+    rig.env.vm.open_folder(&other, None).unwrap();
+
+    rig.env.settle();
+
+    assert_eq!(rig.current(), "x.jpg");
+    assert!(rig.exists("2.jpg"));
+    assert!(rig.writer.calls().is_empty());
+    assert!(rig.env.vm.is_idle());
+}

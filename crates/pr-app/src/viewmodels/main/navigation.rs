@@ -507,11 +507,17 @@ impl MainViewModel {
     /// of those writes calls this again.
     pub(super) fn run_parked(&mut self) -> ChangeSet {
         let mut result = ChangeSet::default();
-        while let Some(command) = self.deferred.pop_front() {
+        while let Some((pressed_at, command)) = self.deferred.pop_front() {
             if self.folder_coordinator.pending_order() || self.file_turn_waiting() {
                 // The command waits at the front (submission order).
-                self.deferred.push_front(command);
+                self.deferred.push_front((pressed_at, command));
                 break;
+            }
+            // Rust-only (R5a): a file command pressed before this key still waits for the gate and would now run after
+            // it, on another photo or on a changed one. A `FileTurn` is such a command itself and holds its turn.
+            if !matches!(command, Deferred::FileTurn { .. }) && self.file_command_queued_before(pressed_at) {
+                result.merge(self.show_action_not_run());
+                continue;
             }
             result.merge(self.run_deferred(command));
         }
@@ -526,7 +532,7 @@ impl MainViewModel {
     /// queues behind them (FIFO), even when the order was settled in between.
     pub(super) fn park_if_order_pending(&mut self, command: Deferred) -> bool {
         if self.folder_coordinator.pending_order() || !self.deferred.is_empty() {
-            self.deferred.push_back(command);
+            self.deferred.push_back((self.next_ticket, command));
             return true;
         }
         false

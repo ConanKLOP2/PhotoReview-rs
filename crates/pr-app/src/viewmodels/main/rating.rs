@@ -69,7 +69,8 @@ impl MainViewModel {
             return ChangeSet::default();
         }
         if !self.deferred.is_empty() {
-            self.deferred.push_back(Deferred::Metadata { change, advance });
+            self.deferred
+                .push_back((self.next_ticket, Deferred::Metadata { change, advance }));
             return ChangeSet::default();
         }
         if self.submit_metadata(change) && advance {
@@ -119,7 +120,7 @@ impl MainViewModel {
             || self
                 .deferred
                 .iter()
-                .any(|command| matches!(command, Deferred::Metadata { .. }))
+                .any(|(_, command)| matches!(command, Deferred::Metadata { .. }))
     }
 
     /// A worker report: tell the user about a failure, start what waited, and let a deferred close go on.
@@ -180,6 +181,28 @@ impl MainViewModel {
         )
     }
 
+    /// A file command pressed before the key with `pressed_at` has not run yet: it waits for the gate.
+    pub(super) fn file_command_queued_before(&self, pressed_at: u64) -> bool {
+        self.queued_file_commands
+            .iter()
+            .any(|(ticket, record)| *ticket < pressed_at && record.epoch == self.folder_load_epoch)
+    }
+
+    /// A file command ended without doing its work: the keys held behind it were meant for what it would have shown,
+    /// so none of them runs.
+    pub(super) fn drop_held_keys(&mut self) -> ChangeSet {
+        if self.deferred.is_empty() {
+            return ChangeSet::default();
+        }
+        self.deferred.clear();
+        self.show_action_not_run()
+    }
+
+    pub(super) fn show_action_not_run(&mut self) -> ChangeSet {
+        let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::ActionNotRun));
+        self.set_failure_status(&text)
+    }
+
     /// Starts what waits for writes, once its writes are done.
     fn resume_after_writes(&mut self) -> ChangeSet {
         let Some(waiting) = self.after_writes.take() else {
@@ -206,8 +229,7 @@ impl MainViewModel {
                     }
                     // The keys behind it were meant to follow it: on this photo they would change the wrong one.
                     self.deferred.clear();
-                    let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::ActionNotRun));
-                    return self.set_failure_status(&text);
+                    return self.show_action_not_run();
                 }
                 self.resume_file_turn(ticket)
             }

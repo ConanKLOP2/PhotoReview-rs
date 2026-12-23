@@ -31,6 +31,7 @@ use crate::coordinators::file_action_gate::{GateTurn, QueuedOutcome};
 use crate::coordinators::file_actions::recycle::{
     FileActionController, FileActionCx, FileActionDone, FileActionEvent, FileActionStep,
 };
+use crate::coordinators::rename::FileRenameStatus;
 use crate::services::contracts::ClipboardService;
 use crate::viewmodels::viewer_state::{ViewerChanges, ViewerProperty, ViewerUpdate};
 use crate::viewport::fit::{ViewRefreshOutcome, ZoomDetailRefreshResult};
@@ -222,7 +223,8 @@ impl MainViewModel {
         if record.epoch != self.folder_load_epoch {
             self.queued_file_commands.remove(&ticket);
             turn.finish();
-            return ChangeSet::default();
+            // Rust-only (R5a): the keys behind it belong to the folder that was left.
+            return self.drop_held_keys();
         }
         self.run_queued_command(ticket, turn)
     }
@@ -295,7 +297,20 @@ impl MainViewModel {
                 }
             }
         };
-        self.handle_step(step)
+        // Rust-only (R5a): a refusal or a cancel leaves the photo the held keys were not meant for.
+        let not_done = match &step {
+            FileActionStep::Pending | FileActionStep::Done(FileActionDone::Undone(_)) => false,
+            FileActionStep::Done(FileActionDone::Finished { succeeded }) => !succeeded,
+            FileActionStep::Done(FileActionDone::Canceled) => true,
+            FileActionStep::Done(FileActionDone::Renamed(result)) => {
+                !matches!(result.status, FileRenameStatus::Renamed | FileRenameStatus::NoChange)
+            }
+        };
+        let mut result = self.handle_step(step);
+        if not_done {
+            result.merge(self.drop_held_keys());
+        }
+        result
     }
 
     /// Delivers an executor / undo result: `file_action_controller.handle_event(cx, event)` then `handle_step`.

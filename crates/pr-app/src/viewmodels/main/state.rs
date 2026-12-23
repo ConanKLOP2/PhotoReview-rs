@@ -832,7 +832,8 @@ pub struct MainViewModel {
     /// The open whose load is running (`navigation`).
     pub(super) pending_open: Option<PendingOpen>,
     /// Commands that wait for the Explorer order (`WaitForPendingExplorerOrderAsync`), in submission order.
-    pub(super) deferred: VecDeque<Deferred>,
+    /// Each with the `next_ticket` of its key press (Rust-only, R5a): a smaller file-command ticket was pressed before it.
+    pub(super) deferred: VecDeque<(u64, Deferred)>,
     /// File commands waiting for their gate turn, by ticket (`commands`).
     pub(super) queued_file_commands: HashMap<u64, QueuedFileCommand>,
     /// The shell takes this plan after releasing its view-model borrow, before opening the modal.
