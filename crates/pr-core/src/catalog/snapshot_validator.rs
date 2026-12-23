@@ -84,6 +84,10 @@ pub fn canonicalize_folder(folder: &str) -> Result<String, PathError> {
 /// `get_full_path` leaves `\\?\` paths untouched, so `\\?\C:\a\..\b` becomes `C:\a\..\b` (dots NOT resolved).
 pub fn normalize_path(path: &str) -> Result<String, PathError> {
     let full = get_full_path(path)?;
+    // Both prefixes below start with two backslashes: any other path is returned without the UTF-16 copy.
+    if !full.starts_with(r"\\") {
+        return Ok(full);
+    }
     // C# indexes UTF-16 code units, so an astral char at index 4 occupies units 4..6 and unit 5 is a low surrogate.
     let units: Vec<u16> = full.encode_utf16().collect();
     if units.len() >= 8 {

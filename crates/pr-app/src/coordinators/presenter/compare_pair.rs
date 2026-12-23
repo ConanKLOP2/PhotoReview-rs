@@ -100,7 +100,12 @@ impl ImagePresenter {
         }
         let cache = &mut self.compare_cache;
         if cache.version != catalog.structural_version() || cache.index.is_none() {
-            let index = build_index(&catalog.paths())?;
+            // Certainly no pair and no error: skip the full-path pass and sort that follow every file action.
+            let index = if catalog.needs_compare_index() {
+                build_index(&catalog.paths())?
+            } else {
+                CompareIndex::default()
+            };
             cache.index = Some(index);
             cache.version = catalog.structural_version();
         }
@@ -138,7 +143,7 @@ pub fn load_compare_preview_blocking(
 }
 
 /// The compare view model keeps `DecodedImage`s: copies the shape of a preview (same platform image, sizes and EXIF).
-fn decoded_image_of(view: &dyn DecodedImageView) -> Result<Arc<DecodedImage>, PreviewError> {
+pub(crate) fn decoded_image_of(view: &dyn DecodedImageView) -> Result<Arc<DecodedImage>, PreviewError> {
     let options = DecodedImageOptions {
         downscaled: view.downscaled(),
         orientation: view.orientation(),

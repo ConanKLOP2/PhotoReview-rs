@@ -987,13 +987,19 @@ pub fn check_result(
 
 /// C# `CreateFailure`: `LIBRAW_UNSUFFICIENT_MEMORY` or `ERRNO_NO_MEMORY` => `InvalidOperation` [`NOT_ENOUGH_MEMORY_MESSAGE`]
 /// (a resource failure of a healthy file; `format_error` NOT called); any other code => `InvalidData`
-/// `LibRaw could not {operation}: {format_error(code)}`.
+/// `LibRaw could not {operation}: {format_error(code)}`. `LIBRAW_IO_ERROR` and a positive (errno) code are a failed
+/// read (a locked file, a dropped share), so they are also marked [`DecodeError::transient`].
 pub fn create_failure(error_code: i32, operation: &str, format_error: &dyn Fn(i32) -> String) -> DecodeError {
     if error_code == LIBRAW_UNSUFFICIENT_MEMORY || error_code == ERRNO_NO_MEMORY {
         return not_enough_memory();
     }
-    DecodeError::InvalidData {
+    let error = DecodeError::InvalidData {
         message: format!("LibRaw could not {operation}: {}", format_error(error_code)),
+    };
+    if error_code == LIBRAW_IO_ERROR || error_code > 0 {
+        error.transient()
+    } else {
+        error
     }
 }
 

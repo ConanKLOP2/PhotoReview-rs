@@ -239,7 +239,12 @@ impl RawDecoder {
                         degraded_fallback: true,
                     });
                 }
-                Err(error) if is_recoverable_preview_failure(&error) => {}
+                Err(error) if is_recoverable_preview_failure(&error) => {
+                    // The thumbnail might have shown the file: a failed read of it keeps the outcome retryable.
+                    if error.is_transient() {
+                        first_failure = first_failure.map(DecodeError::transient);
+                    }
+                }
                 Err(error) => return Err(error),
             }
         }

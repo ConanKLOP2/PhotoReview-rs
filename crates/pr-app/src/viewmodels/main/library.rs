@@ -12,8 +12,9 @@ use std::sync::Arc;
 
 use pr_core::catalog::view_state::ViewOutcome;
 use pr_core::file_actions::rename::PathKeyMap;
+use pr_core::library::collections::CollectionStore;
 use pr_core::library::meta::PhotoMeta;
-use pr_core::library::view::{Filter, SortKey, SortSpec, plan_view};
+use pr_core::library::view::{Filter, SortKey, SortSpec, facet_counts, plan_view};
 use pr_core::metadata::{XmpChange, metadata_key};
 
 use super::rating::AfterWrites;
@@ -21,6 +22,7 @@ use super::state::{ChangeSet, EventStatus, MainEvent, MainViewModel};
 use crate::coordinators::metadata_index::{IndexEvent, MetadataIndex, MetadataSource, Needs, PreloadGate};
 use crate::coordinators::presenter::state::PresentRequest;
 use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::menus::library::{LibraryAction, LibraryMenuState};
 
 #[derive(Debug)]
 struct ViewRequest {
@@ -70,6 +72,13 @@ impl LibraryState {
         }
     }
 
+    /// `photo` was deleted or moved away; see [`MetadataIndex::forget_removed`].
+    pub(super) fn forget_removed(&mut self, photo: &str, keep_changes: bool) {
+        if let Some(index) = self.index.as_mut() {
+            index.forget_removed(photo, keep_changes);
+        }
+    }
+
     /// Files were renamed: what this window noted follows them.
     pub(super) fn retarget(&mut self, renames: &PathKeyMap) {
         if let Some(index) = self.index.as_mut() {
@@ -89,6 +98,11 @@ impl MainViewModel {
             Arc::clone(&self.runner),
             move |event| inbox.send(MainEvent::Index(event)),
         ));
+    }
+
+    /// Connect the collection store: its members follow moves, renames and their undo (L7). Once, before the first key.
+    pub fn set_collection_store(&mut self, store: Arc<CollectionStore>) {
+        self.file_action_controller.set_collection_store(store);
     }
 
     /// The filter and sort that are applied or still waiting to be.
@@ -135,6 +149,71 @@ impl MainViewModel {
             result.merge(self.show_action_not_run());
         }
         result
+    }
+
+    /// What the "Filter and sort" submenu shows now; `None` without an index or a photo. Reads no file.
+    pub fn library_menu_state(&self) -> Option<LibraryMenuState> {
+        let index = self.library.index.as_ref()?;
+        if self.catalog.count() == 0 {
+            return None;
+        }
+        let entries = self.catalog.base_entries();
+        let values: HashMap<&str, PhotoMeta> = entries
+            .iter()
+            .map(|entry| (entry.path(), index.meta(entry.path())))
+            .collect();
+        let (filter, sort) = self
+            .library_view()
+            .map(|(filter, sort)| (filter.clone(), sort))
+            .unwrap_or_default();
+        Some(LibraryMenuState {
+            total: entries.len(),
+            shown: self.catalog.count(),
+            reading: index.pending_count(),
+            filter,
+            sort,
+            counts: facet_counts(&entries, |entry| values.get(entry.path())),
+            rating: self.rating_enabled(),
+            language: self.with_ctx(|ctx| ctx.texts.code().to_owned()),
+            folder_epoch: self.folder_load_epoch,
+        })
+    }
+
+    /// An entry of that submenu was chosen. `folder_epoch` is the one of the state the menu was built from: after
+    /// another folder (or a reload) nothing happens.
+    pub fn apply_library_action(&mut self, folder_epoch: i64, action: &LibraryAction) -> ChangeSet {
+        if folder_epoch != self.folder_load_epoch {
+            return ChangeSet::default();
+        }
+        let (mut filter, mut sort) = self
+            .library_view()
+            .map(|(filter, sort)| (filter.clone(), sort))
+            .unwrap_or_default();
+        match action {
+            LibraryAction::Toggle(value) => value.toggle(&mut filter),
+            LibraryAction::Sort(key) => {
+                let descending = sort.is_some_and(|sort| sort.descending);
+                sort = key.map(|key| SortSpec { key, descending });
+            }
+            LibraryAction::Descending => {
+                if let Some(sort) = sort.as_mut() {
+                    sort.descending = !sort.descending;
+                }
+            }
+            LibraryAction::Clear => return self.clear_library_view(),
+            LibraryAction::Read => {
+                let needs = Needs {
+                    exif: true,
+                    xmp: self.rating_enabled(),
+                };
+                if let Some(index) = self.library.index.as_mut() {
+                    let entries = self.catalog.base_entries();
+                    index.request(entries.iter().map(pr_core::catalog::types::CatalogEntry::path), needs);
+                }
+                return ChangeSet::default();
+            }
+        }
+        self.apply_library_view(filter, sort)
     }
 
     /// Asks the index for what the view needs of every photo, shown or hidden. Known values are not read again.

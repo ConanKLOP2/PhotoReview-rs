@@ -66,6 +66,11 @@ impl AppPaths {
         self.user_root().join("xmp-backup")
     }
 
+    /// Rust-only: the collections of photos, shared by every window.
+    pub fn collections_file(&self) -> PathBuf {
+        self.user_root().join("collections.json")
+    }
+
     /// The folder of the per-user files (`<app>`, or the data root when isolated).
     fn user_root(&self) -> &Path {
         self.window_placement_file.parent().unwrap_or(Path::new(""))
@@ -228,6 +233,7 @@ mod tests {
         let app = local().join("PhotoReviewRs");
         assert_eq!(p.metadata_settings_file(), app.join("metadata-settings.json"));
         assert_eq!(p.xmp_backup_dir(), app.join("xmp-backup"));
+        assert_eq!(p.collections_file(), app.join("collections.json"));
         let isolated = AppPaths::new(&local(), Some(r"D:\data"), true);
         assert_eq!(isolated.xmp_backup_dir(), PathBuf::from(r"D:\data\xmp-backup"));
     }

@@ -28,7 +28,9 @@ use pr_l10n::template::LocArg;
 use super::navigation::{Deferred, OpenPurpose};
 use super::rating::AfterWrites;
 use super::state::{ChangeSet, MainEvent, MainProperty, MainViewModel};
-use crate::coordinators::duplicate_cleanup::{DuplicateCleanupCx, DuplicateCleanupEvent, DuplicateCleanupStep};
+use crate::coordinators::duplicate_cleanup::{
+    DuplicateCleanupCx, DuplicateCleanupEvent, DuplicateCleanupStep, RecycleOutcome,
+};
 use crate::coordinators::file_action_gate::{GateTurn, QueuedOutcome};
 use crate::coordinators::file_actions::recycle::{
     FileActionController, FileActionCx, FileActionDone, FileActionEvent, FileActionStep,
@@ -767,6 +769,21 @@ impl MainViewModel {
             .map(str::to_owned)
     }
 
+    /// Rust-only (L6): what a file command of the right-click menu acts on now: the photo of Recycle and Rename, and the
+    /// one of copy and the external editor. The menu compares it at open and at choice, as a filter or a folder change
+    /// can swap the photo while it is modal. `None`: nothing, or keys wait to move on.
+    pub fn menu_file_target(&self) -> Option<(String, Option<String>)> {
+        if !self.deferred.is_empty() {
+            return None;
+        }
+        self.action_source().map(|source| (source, self.current_file_path()))
+    }
+
+    /// Rust-only (L6): a command of the right-click menu was dropped, its photo being no longer certain.
+    pub fn report_menu_action_not_run(&mut self) -> ChangeSet {
+        self.show_action_not_run()
+    }
+
     /// C# `CopyFileName()` (line 771): file name with extension to the clipboard; the event status becomes `status.copiedFileName`
     /// on success or `status.clipboardCopyFailed` on failure. No path -> nothing.
     pub fn copy_file_name(&mut self) -> ChangeSet {
@@ -899,6 +916,14 @@ impl MainViewModel {
     pub(super) fn handle_duplicate_event(&mut self, event: DuplicateCleanupEvent) -> ChangeSet {
         // "Clear cache" is not under the gate: its completion must not release the turn of a duplicate check that runs meanwhile.
         let releases_turn = !matches!(event, DuplicateCleanupEvent::CacheCleared { .. });
+        if let DuplicateCleanupEvent::Recycled {
+            outcome: RecycleOutcome::Result(recycled),
+            ..
+        } = &event
+            && recycled.succeeded
+        {
+            self.forget_removed_photo(&recycled.source);
+        }
         let step = {
             let mut cx = DuplicateCleanupCx {
                 catalog: &mut self.catalog,

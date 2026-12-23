@@ -6,11 +6,12 @@ use std::time::Duration;
 
 use pr_app::input::primitives::{RectD, SizeD};
 use pr_app::viewport::render_geometry::{ImageInterpolation, color_from_rgb};
+use pr_app::viewport::sync_view::SyncView;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_platform_win::render::image_cache::policy::{StripeScheduler, StripeToken};
 use pr_platform_win::render::image_cache::upload::{D2dGpuImageCache, ResourcesBitmapDevice};
 use pr_platform_win::render::surface::D2dRenderSurface;
-use pr_platform_win::shell_viewing::compare::{self, CompareFrame};
+use pr_platform_win::shell_viewing::compare::{self, CompareFrame, GridFrame};
 use pr_platform_win::shell_viewing::crossfade::CrossfadeLayer;
 
 // This integration target uses only the clock; the shared drawing fakes serve the pure target.
@@ -304,4 +305,53 @@ fn disposed_buffers_are_skipped_without_throwing() {
         sample(&mut surface, &cache, &solid(255, 0, 0), &layer),
         [255, 0, 0, 255]
     );
+}
+
+// Rust-only (C5): every cell of a 3 and a 4 photo grid shows its own image.
+#[test]
+#[ignore = "native: needs desktop"]
+fn grid_scene_draws_three_and_four_cells_offscreen() {
+    let mut surface = D2dRenderSurface::create_offscreen_surface(200, 160, 1.0, false).unwrap();
+    let device = ResourcesBitmapDevice::new(Rc::clone(surface.resources()));
+    let cache = D2dGpuImageCache::new(device, Rc::new(NoStripes), 200, 160).unwrap();
+    let colors: [[u8; 3]; 4] = [[0, 0, 255], [0, 255, 0], [255, 0, 0], [255, 255, 255]];
+    let buffers = colors.map(|[b, g, r]| solid(b, g, r));
+    let images = [
+        Some(&*buffers[0]),
+        Some(&*buffers[1]),
+        Some(&*buffers[2]),
+        Some(&*buffers[3]),
+    ];
+    // The centres of the cells of a 200 x 160 client with 40 DIP free below the panel.
+    let three: &[(usize, usize)] = &[(38, 64), (100, 64), (161, 64)];
+    let four: &[(usize, usize)] = &[(54, 36), (146, 36), (54, 92), (146, 92)];
+    for centres in [three, four] {
+        let count = centres.len();
+        let context = surface.begin_draw_context().unwrap();
+        context.clear(color_from_rgb(0, 0, 0, 255));
+        let frame = GridFrame {
+            images: &images[..count],
+            selected: Some(0),
+        };
+        let drawn = compare::draw_grid(
+            &cache,
+            context,
+            SizeD {
+                width: 200.0,
+                height: 160.0,
+            },
+            &frame,
+            ImageInterpolation::Linear,
+            40.0,
+            SyncView::fit(),
+        )
+        .unwrap();
+        assert_eq!(drawn as usize, count);
+        let pixels = context.try_read_pixels().unwrap().unwrap();
+        for (&(x, y), [b, g, r]) in centres.iter().zip(colors) {
+            let row = pixels.get_row(y as _).unwrap();
+            assert_eq!(&row[x * 4..x * 4 + 4], &[b, g, r, 255], "cell at {x},{y} of {count}");
+        }
+        surface.end_draw_and_present().unwrap();
+    }
 }

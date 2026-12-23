@@ -1523,3 +1523,27 @@ fn golden_review_catalog_traces_match_csharp() {
     let names: HashSet<&str> = g.cases.iter().map(|c| golden::str_of(c, "name")).collect();
     assert_eq!(names.len(), 101);
 }
+
+// New test: the predicate that lets the presenter skip the compare index.
+#[test]
+fn needs_compare_index_for_a_numbered_stem_or_a_rejectable_path() {
+    let mut c = ReviewCatalog::new();
+    assert!(!c.needs_compare_index());
+
+    // Not a variant: no space, a number in the folder name only, text after the number.
+    reset_paths(&mut c, &["C:\\p (1)\\a.jpg", "C:\\p\\a(1).jpg", "C:\\p\\a (1) x.jpg"]);
+    assert!(!c.needs_compare_index());
+
+    reset_paths(&mut c, &["C:\\p\\a.jpg", "C:\\p\\b (2).jpg"]);
+    assert!(c.needs_compare_index());
+
+    assert!(c.remove("C:\\p\\b (2).jpg") >= 0);
+    assert!(!c.needs_compare_index());
+
+    // Paths `get_full_path` could reject keep the index build, so its error is still reported.
+    let long = format!("C:\\p\\{}.jpg", "a".repeat(4096));
+    for path in ["C:\\p\\bad\0name.jpg", long.as_str()] {
+        reset_paths(&mut c, &["C:\\p\\a.jpg", path]);
+        assert!(c.needs_compare_index(), "{path:?}");
+    }
+}
