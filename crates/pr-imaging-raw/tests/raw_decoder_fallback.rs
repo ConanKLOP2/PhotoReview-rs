@@ -716,7 +716,8 @@ fn fixed_preview_reader() -> FixedReader {
     }
 }
 
-/// Reports the full length on a seek to the end, but the preview open (1 MiB buffer) hits EOF at byte 30.
+/// Reports the full length on a seek to the end, but the preview open (a buffer of the 32-byte preview) hits EOF at
+/// byte 30.
 struct ShortPreviewReader;
 
 struct ShortStream {
@@ -740,7 +741,7 @@ impl Seek for ShortStream {
 
 impl SourceReader for ShortPreviewReader {
     fn open_source(&self, _: &Path, _: SourceReadPriority, buffer_size: usize) -> io::Result<Box<dyn ReadSeek>> {
-        let available = if buffer_size == 1024 * 1024 { 30 } else { 64 };
+        let available = if buffer_size == 32 { 30 } else { 64 };
         Ok(Box::new(ShortStream {
             cursor: Cursor::new(vec![7; available]),
         }))
@@ -867,4 +868,40 @@ fn a_source_bytes_cache_read_failure_keeps_its_io_kind_and_sentence() {
         }
         assert_eq!(inner.0.load(Ordering::SeqCst), 0);
     }
+}
+
+// Rust-only: C# remembers 256 containers, so it parses a larger folder's headers again on every pass.
+#[test]
+fn a_second_pass_over_300_raw_files_reads_no_container_header() {
+    let container = Arc::new(IoStats::default());
+    let source = Arc::new(IoStats::default());
+    let decoder = RawDecoder::with_options(
+        Arc::new(CountingFailDecoder::default()),
+        RawDecoderOptions {
+            source_reader: Some(Arc::new(MemoryReader {
+                bytes: vec![0; 64].into(),
+                stats: Arc::clone(&source),
+            })),
+            registry: single_reader(FixedReader {
+                info: Some(one_preview_info()),
+                stats: Arc::clone(&container),
+            }),
+            ..Default::default()
+        },
+    );
+    let read_all = || {
+        for index in 0..300 {
+            let path = format!(r"C:\raw-fallback-fixtures\folder\{index:04}.dng");
+            decoder.read_info(&path).expect("the container declares a sensor size");
+        }
+    };
+
+    read_all();
+    assert_eq!(container.container_reads.load(Ordering::SeqCst), 300);
+    let first_pass_bytes = source.bytes.load(Ordering::SeqCst);
+    assert!(first_pass_bytes > 0, "the first pass probes every header");
+
+    read_all();
+    assert_eq!(container.container_reads.load(Ordering::SeqCst), 300);
+    assert_eq!(source.bytes.load(Ordering::SeqCst), first_pass_bytes);
 }
