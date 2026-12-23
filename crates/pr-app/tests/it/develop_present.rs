@@ -7,9 +7,12 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use pr_app::coordinators::develop::{EditAnswer, EditSource, ToneRenderer};
+use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditSource, ToneRenderer};
 use pr_app::coordinators::zoom_detail::same_platform_image;
+use pr_core::edit::recipe::EditRecipe;
+use pr_core::edit::store::Fingerprint;
 use pr_core::file_actions::rename::PathKeyMap;
+use pr_core::library::json_store::StoreError;
 use pr_imaging::decode_types::PlatformImage;
 use pr_imaging::develop::ToneRecipe;
 use pr_imaging::pixels::PixelBufferError;
@@ -77,6 +80,20 @@ impl EditSource for FakeSource {
 
     fn reset(&self) {
         self.resets.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn open(&self, _photo: &str) -> Result<EditHandle, String> {
+        Ok(EditHandle {
+            recipe: EditRecipe::default(),
+            fingerprint: Fingerprint {
+                hash: [0; 32],
+                length: 1,
+            },
+        })
+    }
+
+    fn save(&self, _photo: &str, _handle: &EditHandle) -> Result<(), StoreError> {
+        Ok(())
     }
 }
 
@@ -480,4 +497,142 @@ fn an_edit_that_could_not_be_read_is_asked_for_again() {
 
     assert!(edit_of(&rig.last()).is_some());
     assert_eq!(rig.source.lookups(A), 2);
+}
+
+// ---- edit mode (E4) ----
+
+fn exposure(value: i32) -> ToneRecipe {
+    ToneRecipe {
+        exposure: value,
+        ..ToneRecipe::default()
+    }
+}
+
+impl Rig {
+    /// Sets the tone like a key of edit mode does, on the photo `name`.
+    fn adjust(&mut self, name: &str, tone: ToneRecipe) {
+        let path = self.f.path(name);
+        self.f.presenter.edit_preview(&path, tone);
+    }
+
+    fn shown_tone(&self) -> Option<ToneRecipe> {
+        edit_of(&self.last()).map(|edited| edited.tone)
+    }
+
+    fn hold_renders(&self) -> Arc<Gate> {
+        let gate = Gate::new();
+        *lock(&self.renders.gate) = Some(Arc::clone(&gate));
+        gate
+    }
+}
+
+#[test]
+fn the_first_edit_in_a_folder_without_edits_is_shown() {
+    let mut rig = Rig::new(&[A]);
+    rig.source.empty.store(true, Ordering::SeqCst);
+    rig.show(0);
+
+    rig.adjust(A, exposure(10));
+    rig.settle();
+
+    assert_eq!(rig.shown_tone(), Some(exposure(10)));
+    assert!(rig.last().is_same_source_swap);
+}
+
+#[test]
+fn one_live_render_runs_and_the_latest_tone_wins() {
+    let mut rig = Rig::new(&[A]);
+    rig.show(0);
+    let gate = rig.hold_renders();
+
+    rig.adjust(A, exposure(10));
+    rig.adjust(A, exposure(20));
+    rig.adjust(A, exposure(30));
+    gate.open();
+    rig.settle();
+
+    assert_eq!(rig.shown_tone(), Some(exposure(30)));
+    assert_eq!(rig.renders.count(), 2, "the first tone and the latest one");
+}
+
+#[test]
+fn a_reset_shows_the_unedited_image_and_a_late_render_is_ignored() {
+    let mut rig = Rig::new(&[A]);
+    rig.show(0);
+    let gate = rig.hold_renders();
+    rig.adjust(A, exposure(10));
+
+    rig.adjust(A, ToneRecipe::default());
+    gate.open();
+    rig.settle();
+
+    let shown = rig.last().image.expect("an image");
+    assert!(same_platform_image(&shown, &rig.cached_preview(A)));
+}
+
+#[test]
+fn adjusting_while_zoomed_renders_the_preview_and_settling_renders_the_full_image() {
+    let mut rig = Rig::new(&[A]);
+    rig.show(0);
+    rig.f.presenter.set_viewer_zoom(Some(1.0));
+    rig.settle();
+
+    rig.adjust(A, exposure(10));
+    rig.settle();
+    let preview = edit_of(&rig.last()).expect("edited preview").base;
+    assert_eq!(preview, address(&rig.cached_preview(A)));
+
+    rig.f.presenter.edit_settled();
+    rig.settle();
+
+    let full = edit_of(&rig.last()).expect("edited original").base;
+    assert_ne!(full, preview);
+    assert_eq!(rig.renders.count(), 2);
+}
+
+#[test]
+fn the_live_result_of_a_photo_that_was_left_is_never_shown() {
+    let mut rig = Rig::new(&[A, B]);
+    rig.show(0);
+    let gate = rig.hold_renders();
+    rig.adjust(A, exposure(10));
+
+    rig.present_only(1);
+    gate.open();
+    rig.settle();
+
+    assert!(!rig.any_edited());
+}
+
+#[test]
+fn a_saved_tone_outlives_no_folder_but_an_unsaved_one_does() {
+    let mut rig = Rig::new(&[A]);
+    rig.show(0);
+    rig.adjust(A, exposure(10));
+    rig.settle();
+
+    rig.f.presenter.reset_file_identity();
+    rig.show(0);
+    assert_eq!(rig.shown_tone(), Some(exposure(10)), "not saved: still shown");
+
+    let path = rig.f.path(A);
+    rig.f.presenter.edit_saved(&path, true);
+    rig.f.presenter.reset_file_identity();
+    rig.show(0);
+    assert_eq!(rig.shown_tone(), None, "saved: the source answers again");
+}
+
+#[test]
+fn a_failed_save_gives_the_stored_edit_back() {
+    let mut rig = Rig::new(&[A]);
+    rig.source.edit(A);
+    rig.show(0);
+    rig.adjust(A, exposure(10));
+    rig.settle();
+
+    let path = rig.f.path(A);
+    rig.f.presenter.edit_saved(&path, false);
+    rig.show(0);
+
+    assert_eq!(rig.shown_tone(), Some(tone()));
 }

@@ -32,6 +32,7 @@ use pr_l10n::template::LocArg;
 
 use super::collections::{CollectionsEvent, CollectionsState};
 use super::commands::{ExternalEditorLauncher, QueuedFileCommand, UndoContext};
+use super::edit::{EditEvent, EditMode};
 use super::export::ExportState;
 use super::library::LibraryState;
 use super::navigation::{Deferred, OwnershipRequest, PendingOpen};
@@ -669,6 +670,8 @@ pub enum MainEvent {
     Collections(CollectionsEvent),
     /// Rust-only (E6): the running JPEG export moved on or ended.
     Export(ExportEvent),
+    /// Rust-only (E4): a recipe was read or stored, or the save delay elapsed.
+    Edit(EditEvent),
 }
 
 /// Adapter the composition root uses to build the `WorkerPort<E>` of each coordinator: runs the job on a [`BackgroundRunner`]
@@ -896,10 +899,12 @@ pub struct MainViewModel {
 
     // ---- Rust-only (C6): the photos marked for a survey (the survey itself lives in the presenter) ----
     pub(super) survey_marks: SurveyMarks,
+
     // ---- Rust-only (E6): JPEG export (`export`) ----
     pub(super) export: ExportState,
-    /// The saved edits (`set_develop`), for the export.
-    pub(super) edit_source: Option<Arc<dyn EditSource>>,
+
+    // ---- Rust-only (E4): edit mode and its delayed saves (`edit`) ----
+    pub(super) edit: EditMode,
 }
 
 impl fmt::Debug for MainViewModel {
@@ -1004,7 +1009,7 @@ impl MainViewModel {
             collections: CollectionsState::default(),
             survey_marks: SurveyMarks::default(),
             export: ExportState::default(),
-            edit_source: None,
+            edit: EditMode::default(),
         }
     }
 
@@ -1027,7 +1032,7 @@ impl MainViewModel {
 
     /// Rust-only (E3): shows edited photos with their edit. Once, before the first photo.
     pub fn set_develop(&mut self, source: Arc<dyn EditSource>, renderer: ToneRenderer) {
-        self.edit_source = Some(Arc::clone(&source));
+        self.edit.source = Some(Arc::clone(&source));
         self.presenter.set_develop(source, renderer);
     }
 
@@ -1395,6 +1400,7 @@ impl MainViewModel {
             && !self.library.index_busy()
             && self.collections.idle()
             && !self.is_exporting()
+            && !self.edit_busy()
             && self.settings_reloads_waiting == 0
             && self.pending_worker_jobs == 0
             && !self.controller_present_outstanding
@@ -1453,6 +1459,7 @@ impl MainViewModel {
             MainEvent::Index(event) => self.handle_index_event(event),
             MainEvent::Collections(event) => self.handle_collections_event(event),
             MainEvent::Export(event) => self.handle_export_event(event),
+            MainEvent::Edit(event) => self.handle_edit_event(event),
         }
     }
 
@@ -1527,6 +1534,8 @@ impl MainViewModel {
         {
             result.merge(self.refresh_overlay());
         }
+        // Rust-only (E4): edit mode follows the photo on screen. Every presentation passes here.
+        result.merge(self.sync_edit_mode());
         result
     }
 

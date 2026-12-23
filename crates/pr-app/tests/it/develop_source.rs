@@ -3,7 +3,9 @@
 use std::io::Cursor;
 use std::sync::Arc;
 
-use pr_app::coordinators::develop::{CachedBytes, EditAnswer, EditSource, StoreEditSource, render_platform_image};
+use pr_app::coordinators::develop::{
+    CachedBytes, EditAnswer, EditSource, StoreEditSource, is_photo_changed, render_platform_image,
+};
 use pr_core::edit::recipe::{Crop, EditRecipe};
 use pr_core::edit::store::{EditStore, identify};
 use pr_core::io::physical::PhysicalFileSystem;
@@ -201,4 +203,102 @@ fn an_edits_file_held_by_another_process_is_read_on_the_next_lookup() {
     drop(held);
 
     assert_eq!(source.lookup(&path), brighter_tone());
+}
+
+// ---- edit mode (E4) ----
+
+#[test]
+fn open_of_an_unedited_photo_gives_the_neutral_recipe_and_creates_no_file() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+
+    let handle = source(&root, no_cache()).open(&path).expect("open");
+
+    assert_eq!(handle.recipe, EditRecipe::default());
+    assert_eq!(
+        handle.fingerprint,
+        identify(&mut Cursor::new(BYTES)).expect("identity").fingerprint
+    );
+    assert!(!root.join("edits.json").exists());
+}
+
+#[test]
+fn a_saved_handle_opens_again_with_its_crop_and_a_neutral_one_removes_the_entry() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    let source = source(&root, no_cache());
+    let mut handle = source.open(&path).expect("open");
+    handle.recipe = EditRecipe {
+        crop: Some(Crop {
+            left: 0,
+            top: 0,
+            width: 50_000,
+            height: 50_000,
+        }),
+        ..brighter()
+    };
+
+    source.save(&path, &handle).expect("save");
+    assert_eq!(source.open(&path).expect("open again"), handle);
+
+    handle.recipe = EditRecipe::default();
+    source.save(&path, &handle).expect("save neutral");
+    assert!(store(&root).load().expect("load").entry(&path).is_none());
+}
+
+#[test]
+fn a_damaged_file_refuses_edit_mode_and_stays_as_it_is() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    std::fs::write(root.join("edits.json"), b"not json").expect("write");
+
+    assert!(source(&root, no_cache()).open(&path).is_err());
+
+    assert_eq!(std::fs::read(root.join("edits.json")).expect("read"), b"not json");
+}
+
+#[test]
+fn a_save_for_a_picture_that_was_replaced_is_refused() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    save(&root, &path, brighter());
+    let source = source(&root, no_cache());
+    let handle = source.open(&path).expect("open");
+    let stored = std::fs::read(root.join("edits.json")).expect("read");
+    std::fs::write(&path, b"another picture at the same path").expect("replace");
+
+    let error = source.save(&path, &handle).expect_err("refused");
+
+    assert!(is_photo_changed(&error), "{error}");
+    assert_eq!(std::fs::read(root.join("edits.json")).expect("read"), stored);
+}
+
+#[test]
+fn a_save_for_a_photo_that_is_gone_is_kept() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    let source = source(&root, no_cache());
+    let mut handle = source.open(&path).expect("open");
+    handle.recipe = brighter();
+    std::fs::remove_file(&path).expect("remove");
+
+    source.save(&path, &handle).expect("save");
+
+    let book = store(&root).load().expect("load");
+    assert_eq!(book.entry(&path).map(|entry| entry.recipe), Some(brighter()));
+}
+
+#[test]
+fn open_reads_the_file_and_not_the_bytes_in_ram() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    let stale: SourceBytes = Arc::from(&b"the picture that was there before"[..]);
+    let source = source(&root, Box::new(move |_photo: &str| Some(Arc::clone(&stale))));
+
+    let handle = source.open(&path).expect("open");
+
+    assert_eq!(
+        handle.fingerprint,
+        identify(&mut Cursor::new(BYTES)).expect("identity").fingerprint
+    );
 }

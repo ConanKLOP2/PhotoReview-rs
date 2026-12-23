@@ -256,6 +256,10 @@ impl ShellInputHost for MainWindowInputHost {
         self.query(|vm| vm.collections_enabled()).unwrap_or(false)
     }
 
+    fn is_edit_mode(&self) -> bool {
+        self.query(|vm| vm.is_edit_mode()).unwrap_or(false)
+    }
+
     fn next(&self) {
         self.call(|vm| vm.next());
     }
@@ -387,6 +391,11 @@ impl ShellInputHost for MainWindowInputHost {
             ReviewCommandType::SurveyDrop => self.call(|vm| vm.survey_drop()),
             // Rust-only (E6): the view model starts a worker and reports the result itself.
             ReviewCommandType::ExportJpeg => self.call(|vm| vm.export_current()),
+            // Rust-only (E4).
+            ReviewCommandType::ToggleEdit
+            | ReviewCommandType::EditSelect
+            | ReviewCommandType::EditAdjust
+            | ReviewCommandType::EditReset => self.call(|vm| vm.apply_edit_command(command)),
             // The viewport commands never arrive here: `ShellInput` handled them.
             ReviewCommandType::ToggleFit
             | ReviewCommandType::ZoomIn

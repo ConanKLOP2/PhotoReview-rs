@@ -3,6 +3,8 @@
 //! current UI language code, English for every other language (like `theme::texts`). A sidecar is called the same as in
 //! `pr_core::file_actions::companion_texts` ("sidecar" / "tệp đi kèm").
 
+use crate::viewmodels::edit::EditParam;
+
 /// Which value a key changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValueText {
@@ -156,6 +158,21 @@ pub enum FeatureText<'a> {
     SurveyMarksFull,
     /// The survey cannot open: fewer than two photos to show.
     SurveyNeedsTwo,
+    /// The status line of edit mode: the chosen parameter and its value (exposure in hundredths of an EV).
+    EditValue {
+        param: EditParam,
+        value: i32,
+    },
+    /// Edit mode could not open the photo.
+    EditUnavailable {
+        file: &'a str,
+        detail: &'a str,
+    },
+    /// The edit of `file` could not be stored.
+    EditNotSaved {
+        file: &'a str,
+        detail: &'a str,
+    },
     /// The submenu of collections.
     Collections,
     /// The collection of the `B` key.
@@ -325,6 +342,20 @@ fn export_vietnamese(text: ExportText<'_>) -> String {
     }
 }
 
+/// `+0.50` for exposure (stored in hundredths of an EV), `+5` for the other parameters.
+fn edit_number(param: EditParam, value: i32) -> String {
+    let sign = match value {
+        0 => "",
+        1.. => "+",
+        _ => "-",
+    };
+    let magnitude = value.unsigned_abs();
+    match param {
+        EditParam::Exposure => format!("{sign}{}.{:02}", magnitude / 100, magnitude % 100),
+        EditParam::Temperature | EditParam::Tint | EditParam::Contrast => format!("{sign}{magnitude}"),
+    }
+}
+
 fn english_value(value: ValueText) -> &'static str {
     match value {
         ValueText::Rating => "Rating",
@@ -422,6 +453,17 @@ pub fn english(text: FeatureText<'_>) -> String {
         FeatureText::SurveyNeedsTwo => {
             "A survey needs two photos: mark them with S, or go to a photo that has one after it.".to_owned()
         }
+        FeatureText::EditValue { param, value } => {
+            let name = match param {
+                EditParam::Exposure => "Exposure",
+                EditParam::Temperature => "Temperature",
+                EditParam::Tint => "Tint",
+                EditParam::Contrast => "Contrast",
+            };
+            format!("Edit: {name} {}", edit_number(param, value))
+        }
+        FeatureText::EditUnavailable { file, detail } => format!("{file} cannot be edited now ({detail})."),
+        FeatureText::EditNotSaved { file, detail } => format!("The edit of {file} was not saved ({detail})."),
         FeatureText::Collections => "Collections".to_owned(),
         FeatureText::QuickCollection => "Quick Collection".to_owned(),
         FeatureText::AddOrRemove => "Add or remove this photo".to_owned(),
@@ -524,6 +566,17 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
             "Cần ít nhất 2 ảnh để xem nhiều ảnh: đánh dấu bằng phím S, hoặc chuyển đến ảnh còn có ảnh phía sau."
                 .to_owned()
         }
+        FeatureText::EditValue { param, value } => {
+            let name = match param {
+                EditParam::Exposure => "Phơi sáng",
+                EditParam::Temperature => "Nhiệt độ màu",
+                EditParam::Tint => "Sắc độ",
+                EditParam::Contrast => "Tương phản",
+            };
+            format!("Chỉnh ảnh: {name} {}", edit_number(param, value))
+        }
+        FeatureText::EditUnavailable { file, detail } => format!("Hiện không chỉnh được {file} ({detail})."),
+        FeatureText::EditNotSaved { file, detail } => format!("Chưa lưu được chỉnh sửa của {file} ({detail})."),
         FeatureText::Collections => "Bộ sưu tập".to_owned(),
         FeatureText::QuickCollection => "Bộ sưu tập nhanh".to_owned(),
         FeatureText::AddOrRemove => "Thêm hoặc bỏ ảnh này".to_owned(),
@@ -680,6 +733,22 @@ mod tests {
             FeatureText::SurveyUnmarked { count: 3 },
             FeatureText::SurveyMarksFull,
             FeatureText::SurveyNeedsTwo,
+            FeatureText::EditValue {
+                param: EditParam::Exposure,
+                value: -5,
+            },
+            FeatureText::EditValue {
+                param: EditParam::Contrast,
+                value: 20,
+            },
+            FeatureText::EditUnavailable {
+                file: "F.cr3",
+                detail: "D",
+            },
+            FeatureText::EditNotSaved {
+                file: "F.cr3",
+                detail: "D",
+            },
             FeatureText::Collections,
             FeatureText::QuickCollection,
             FeatureText::AddOrRemove,
@@ -762,10 +831,23 @@ mod tests {
                         | ExportText::ProcessFailed { detail }
                         | ExportText::WriteFailed { detail },
                     ) => assert!(sentence.contains(&format!("({detail})")), "{sentence}"),
+                    FeatureText::EditUnavailable { file, detail } | FeatureText::EditNotSaved { file, detail } => {
+                        assert!(sentence.contains(file) && sentence.contains(detail), "{sentence}");
+                    }
                     _ => {}
                 }
             }
         }
+    }
+
+    #[test]
+    fn edit_values_carry_a_sign_and_exposure_two_decimals() {
+        let value = |param, value| english(FeatureText::EditValue { param, value });
+        assert_eq!(value(EditParam::Exposure, 0), "Edit: Exposure 0.00");
+        assert_eq!(value(EditParam::Exposure, -5), "Edit: Exposure -0.05");
+        assert_eq!(value(EditParam::Exposure, 150), "Edit: Exposure +1.50");
+        assert_eq!(value(EditParam::Tint, 20), "Edit: Tint +20");
+        assert_eq!(value(EditParam::Temperature, -100), "Edit: Temperature -100");
     }
 
     #[test]

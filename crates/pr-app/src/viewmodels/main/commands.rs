@@ -480,6 +480,7 @@ impl MainViewModel {
     ///
     /// Rust-only (R5a): while rating writes are outstanding the waiter is kept until they are done, then handed to the gate.
     /// The same for collection writes (L8).
+    /// Rust-only (E4): the same for a quick edit not stored yet.
     pub fn when_file_action_idle(&self, waiter: UiAction) -> bool {
         if self.collections_outstanding() {
             self.hold_for_collections(waiter);
@@ -492,6 +493,10 @@ impl MainViewModel {
         // Rust-only (E6): a running export holds the waiter until its `Done`.
         if self.is_exporting() {
             self.keep_export_waiter(waiter);
+            return false;
+        }
+        if self.edit_outstanding() {
+            self.add_edit_waiter(waiter);
             return false;
         }
         self.file_action_gate.when_released(waiter)
@@ -568,7 +573,12 @@ impl MainViewModel {
     /// Rust-only: the window close was deferred because a file action holds the gate; the status line says an operation
     /// is still running, so the window does not look hung. The returned change set goes through the window's `apply_changes`.
     pub fn show_close_deferred_status(&mut self) -> ChangeSet {
-        let only_export = self.is_exporting() && !self.is_file_action_in_progress() && !self.metadata_outstanding();
+        // Rust-only (E4): the close must not wait for the save delay.
+        self.flush_edit();
+        let only_export = self.is_exporting()
+            && !self.is_file_action_in_progress()
+            && !self.metadata_outstanding()
+            && !self.edit_outstanding();
         let text = if only_export {
             self.export_sentence(ExportText::Closing)
         } else {
@@ -1077,7 +1087,11 @@ impl MainViewModel {
             self.cancel_duplicate_check();
             true
         } else {
-            self.metadata_outstanding() || self.collections_outstanding()
+            // Rust-only (E4): a failed save is tried once more, by `show_close_deferred_status`.
+            self.metadata_outstanding()
+                || self.collections_outstanding()
+                || self.edit_outstanding()
+                || self.edit_retry_waiting()
         };
         let defer = defer || exporting;
         self.close_deferred.set(self.close_deferred.get() || defer);

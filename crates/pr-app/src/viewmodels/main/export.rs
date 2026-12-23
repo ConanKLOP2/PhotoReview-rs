@@ -19,6 +19,7 @@ use crate::coordinators::export::{
 use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::feature_texts::{ExportText, FeatureText, text_for};
 use crate::menus::export::{ExportMenuAction, ExportMenuState};
+use crate::viewmodels::edit::tone_of;
 
 /// The export on its way.
 struct Running {
@@ -78,9 +79,9 @@ impl MainViewModel {
             source: source.clone(),
             stage: ExportStage::Reading,
         });
-        // Only a saved edit is exported. An editor that saves late (plan PR E4) has to save before this point, or hand
-        // its values to the job in place of the saved ones.
-        let edits = self.edit_source.clone();
+        // What is on screen: a recipe that edit mode has not stored yet wins over the saved one.
+        let unsaved = self.unsaved_edit(&source).map(|recipe| tone_of(&recipe));
+        let edits = self.edit.source.clone();
         let options = self.export.options;
         let inbox = self.inbox.clone();
         self.runner.run(
@@ -92,6 +93,7 @@ impl MainViewModel {
                         run_export(
                             exporter.as_ref(),
                             edits.as_deref(),
+                            unsaved,
                             source,
                             options,
                             &cancel,

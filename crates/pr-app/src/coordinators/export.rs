@@ -149,17 +149,22 @@ fn check(cancel: &CancelToken) -> Result<(), ExportFailure> {
     }
 }
 
-/// The whole export job: look the edit up, then let `exporter` do the rest.
+/// The whole export job: take the `unsaved` tone of the photo, else look its saved edit up, then let `exporter` do the
+/// rest.
 pub fn run_export(
     exporter: &dyn JpegExporter,
     edits: Option<&dyn EditSource>,
+    unsaved: Option<ToneRecipe>,
     source: String,
     options: ExportOptions,
     cancel: &CancelToken,
     stage: &dyn Fn(ExportStage),
 ) -> Result<Exported, ExportFailure> {
     check(cancel)?;
-    let edit = saved_edit(edits, &source);
+    let edit = match unsaved {
+        Some(tone) => Ok(ExportEdit { tone, crop: None }),
+        None => saved_edit(edits, &source),
+    };
     // A cancel during the lookup wins over what the lookup said.
     check(cancel)?;
     let request = ExportRequest {

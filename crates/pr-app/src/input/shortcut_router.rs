@@ -34,8 +34,8 @@ impl SurveyKeys {
 }
 
 /// The per-event flags of C# `TryResolve`: `isFullscreen`, `hasImage`, `hasComparePair`, `isCompareVisible`,
-/// `hasCapturePair`, plus the Rust-only `rating_enabled` and `survey`. Built with [`RouteState::new`], which applies the
-/// C# defaults of the optional flags.
+/// `hasCapturePair`, plus the Rust-only flags. Built with [`RouteState::new`], which applies the C# defaults of the
+/// optional flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RouteState {
     pub is_fullscreen: bool,
@@ -49,6 +49,8 @@ pub struct RouteState {
     pub collections_enabled: bool,
     /// Rust-only (C8): the survey keys.
     pub survey: SurveyKeys,
+    /// Rust-only (E4): edit mode is open: its keys act, the rating keys do not, Esc closes it.
+    pub is_edit_mode: bool,
 }
 
 impl RouteState {
@@ -64,6 +66,7 @@ impl RouteState {
             rating_enabled: false,
             collections_enabled: false,
             survey: SurveyKeys::Off,
+            is_edit_mode: false,
         }
     }
 }
@@ -215,6 +218,10 @@ impl ShortcutRouter {
         if b.fullscreen == Some(pressed) {
             return Some(ReviewCommand::FULLSCREEN);
         }
+        // Rust-only (E4).
+        if state.is_edit_mode && key == KeyId::ESCAPE {
+            return Some(ReviewCommand::TOGGLE_EDIT);
+        }
         if key == KeyId::ESCAPE {
             // Rust-only (C8): the survey closes first, also in full screen.
             if state.survey == SurveyKeys::Open {
@@ -253,6 +260,12 @@ impl ShortcutRouter {
         if !state.has_image {
             return None;
         }
+        // Rust-only (E4): not in Compare or the survey.
+        if !state.is_compare_visible
+            && let Some(command) = self.edit_command(key, modifiers, state.is_edit_mode)
+        {
+            return Some(command);
+        }
         // Rust-only (E6): Ctrl+E is a fixed key; a binding of the user that keeps every chord still wins. Not in a survey.
         if key == KeyId::E
             && state.survey != SurveyKeys::Open
@@ -265,14 +278,15 @@ impl ShortcutRouter {
         if state.rating_enabled
             && let Some(command) = self.rating_command(key, modifiers)
         {
-            return Some(command);
+            // Rust-only (E4): a key that would rate does nothing in edit mode (it does not fall back to a zoom).
+            return (!state.is_edit_mode).then_some(command);
         }
         // Rust-only (L8): a key the user bound to a command or an action keeps that meaning.
-        if state.collections_enabled && bare && key == KeyId::B && self.is_free(key) {
+        if state.collections_enabled && !state.is_edit_mode && bare && key == KeyId::B && self.is_free(key) {
             return Some(ReviewCommand::TOGGLE_QUICK_COLLECTION);
         }
         // Rust-only (C8). A key the user bound to a command or an action keeps that meaning.
-        if state.survey != SurveyKeys::Off && bare && self.is_free(key) {
+        if state.survey != SurveyKeys::Off && !state.is_edit_mode && bare && self.is_free(key) {
             let open = state.survey == SurveyKeys::Open;
             match key {
                 KeyId::N => return Some(ReviewCommand::TOGGLE_SURVEY),
@@ -352,6 +366,30 @@ impl ShortcutRouter {
             }
         }
         None
+    }
+
+    /// Rust-only (E4): `E` opens and closes edit mode; in it Up/Down choose a parameter, `[`/`]` change it (Shift: large
+    /// step) and Backspace resets it (Shift: all). A key the user bound to a command or an action keeps that meaning.
+    fn edit_command(&self, key: KeyId, modifiers: KeyModifiers, editing: bool) -> Option<ReviewCommand> {
+        let bare = modifiers == KeyModifiers::NONE;
+        let shift = modifiers == KeyModifiers::SHIFT;
+        if !(bare || shift) || !self.is_free(key) {
+            return None;
+        }
+        if bare && key == KeyId::E {
+            return Some(ReviewCommand::TOGGLE_EDIT);
+        }
+        if !editing {
+            return None;
+        }
+        match key {
+            KeyId::UP if bare => Some(ReviewCommand::edit_select(-1)),
+            KeyId::DOWN if bare => Some(ReviewCommand::edit_select(1)),
+            KeyId::OEM_OPEN_BRACKETS => Some(ReviewCommand::edit_adjust(-1, shift)),
+            KeyId::OEM_CLOSE_BRACKETS => Some(ReviewCommand::edit_adjust(1, shift)),
+            KeyId::BACK => Some(ReviewCommand::edit_reset(shift)),
+            _ => None,
+        }
     }
 
     /// Rust-only (C8): no command and no action of the user is bound to `key`.

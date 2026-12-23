@@ -1139,6 +1139,7 @@ fn state_at(inputs: &Value, index: i64) -> RouteState {
         rating_enabled: false,
         collections_enabled: false,
         survey: SurveyKeys::Off,
+        is_edit_mode: false,
     }
 }
 
@@ -1494,7 +1495,9 @@ fn e_and_other_chords_of_e_do_not_export() {
         KeyModifiers::CONTROL | KeyModifiers::SHIFT,
         KeyModifiers::CONTROL | KeyModifiers::ALT,
     ] {
-        assert_eq!(route(&router, KeyId::E, modifiers, image()), None, "{modifiers:?}");
+        // Bare E opens edit mode (E4).
+        let expected = (modifiers == KeyModifiers::NONE).then_some(ReviewCommand::TOGGLE_EDIT);
+        assert_eq!(route(&router, KeyId::E, modifiers, image()), expected, "{modifiers:?}");
     }
 }
 

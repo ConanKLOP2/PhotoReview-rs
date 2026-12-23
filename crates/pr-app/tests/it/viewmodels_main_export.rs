@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use pr_app::coordinators::develop::{EditAnswer, EditSource, render_platform_image};
+use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditSource, render_platform_image};
 use pr_app::coordinators::export::{
     EXPORT_THREAD, ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter,
     fit_longest_side,
@@ -16,6 +16,7 @@ use pr_app::coordinators::export::{
 use pr_app::localization::feature_texts::{self, ExportText, FeatureText};
 use pr_app::menus::export::ExportMenuAction;
 use pr_core::abstractions::UiAction;
+use pr_core::library::json_store::StoreError;
 use pr_core::sync::CancelToken;
 use pr_imaging::develop::ToneRecipe;
 use support::main_env::MainEnv;
@@ -65,6 +66,14 @@ impl EditSource for Edits {
     }
 
     fn reset(&self) {}
+
+    fn open(&self, _photo: &str) -> Result<EditHandle, String> {
+        Err("not used".to_owned())
+    }
+
+    fn save(&self, _photo: &str, _handle: &EditHandle) -> Result<(), StoreError> {
+        Ok(())
+    }
 }
 
 struct Rig {

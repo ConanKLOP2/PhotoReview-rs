@@ -484,13 +484,29 @@ impl EditStore {
     }
 
     /// The user's recipe for the picture at `path`; a neutral one is a reset. An entry of another picture that was at
-    /// this path is kept, marked `gone`. Unchanged values write nothing.
+    /// this path is kept, marked `gone`. So is an entry of this picture whose file is missing while the one at `path`
+    /// is there: it is this photo before a rename, and must give way if the photo is renamed back. Unchanged values
+    /// write nothing. Call it off the UI thread: looking for the files can block on an unreachable share.
     pub fn save(&self, path: &str, fingerprint: Fingerprint, recipe: &EditRecipe) -> Result<(), StoreError> {
         let recipe = recipe.clamped();
         if recipe.is_neutral() && !self.store.exists() {
             return Ok(());
         }
         let key = ignore_case_key(path);
+        // Before the lock of the change, as in `adopt`. Nothing is concluded about other entries when the photo itself
+        // is not there.
+        let left: HashSet<String> = if self.file_system.file_exists(Path::new(path)) {
+            self.load()?
+                .entries
+                .iter()
+                .filter(|entry| !entry.gone && entry.fingerprint == fingerprint)
+                .filter(|entry| ignore_case_key(&entry.path) != key)
+                .filter(|entry| !self.file_system.file_exists(Path::new(&entry.path)))
+                .map(|entry| ignore_case_key(&entry.path))
+                .collect()
+        } else {
+            HashSet::new()
+        };
         self.change(|entries, list| {
             let own = |entry: &EditEntry| entry.fingerprint == fingerprint && ignore_case_key(&entry.path) == key;
             // A reset of a picture that is also edited elsewhere stays as an entry: without it the next lookup would
@@ -500,7 +516,10 @@ impl EditStore {
                     .iter()
                     .any(|entry| entry.fingerprint == fingerprint && !own(entry) && !entry.recipe.is_neutral());
             for (item, entry) in list.iter_mut().zip(&entries) {
-                if !entry.gone && entry.fingerprint != fingerprint && ignore_case_key(&entry.path) == key {
+                let entry_key = ignore_case_key(&entry.path);
+                let replaced = entry.fingerprint != fingerprint && entry_key == key;
+                let renamed_from = entry.fingerprint == fingerprint && left.contains(&entry_key);
+                if !entry.gone && (replaced || renamed_from) {
                     set_gone(item);
                 }
             }

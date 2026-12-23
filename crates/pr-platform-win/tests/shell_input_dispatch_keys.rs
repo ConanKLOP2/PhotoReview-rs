@@ -475,3 +475,62 @@ fn rating_keys_reach_the_host_only_while_it_says_rating_is_on_and_never_repeat()
     assert_eq!(commands[0].kind, ReviewCommandType::SetRating);
     assert_eq!(commands[0].action_index, 5);
 }
+
+// ---- edit mode (Rust-only, E4) ----
+
+#[test]
+fn arrows_do_not_pan_in_edit_mode_while_zoomed() {
+    let rig = fitted_rig();
+    rig.key_down(KeyId::D1, false, false); // ZoomActualSize
+    rig.drain();
+    rig.host.edit_mode.set(true);
+    let before = rig.offsets();
+
+    assert!(rig.key_down(KeyId::UP, false, false).0);
+    assert!(rig.key_down(KeyId::DOWN, false, false).0);
+    assert!(rig.key_down(KeyId::LEFT, false, false).0);
+    rig.drain();
+
+    assert_eq!(rig.offsets(), before);
+    assert_eq!(
+        vec![
+            ReviewCommand::edit_select(-1),
+            ReviewCommand::edit_select(1),
+            ReviewCommand::PREVIOUS
+        ],
+        rig.host.commands_snapshot()
+    );
+}
+
+#[test]
+fn a_held_bracket_repeats_but_a_held_e_does_not() {
+    let rig = fitted_rig();
+    rig.host.edit_mode.set(true);
+
+    let bracket = rig.key_down(KeyId::OEM_CLOSE_BRACKETS, true, false);
+    let toggle = rig.key_down(KeyId::E, true, false);
+
+    assert!(bracket.0);
+    assert!(toggle.0, "a held key is swallowed");
+    assert_eq!(vec![ReviewCommand::edit_adjust(1, false)], rig.host.commands_snapshot());
+}
+
+#[test]
+fn a_held_escape_that_closed_edit_mode_does_not_close_the_window() {
+    let rig = fitted_rig();
+    rig.host.edit_mode.set(true);
+    assert!(rig.key_down(KeyId::ESCAPE, false, false).0);
+    rig.drain();
+    rig.host.edit_mode.set(false);
+
+    assert!(rig.key_down(KeyId::ESCAPE, true, false).0, "the repeat is swallowed");
+    rig.drain();
+    assert_eq!(vec![ReviewCommand::TOGGLE_EDIT], rig.host.commands_snapshot());
+
+    rig.key_down(KeyId::ESCAPE, false, false);
+    rig.drain();
+    assert_eq!(
+        vec![ReviewCommand::TOGGLE_EDIT, ReviewCommand::CLOSE],
+        rig.host.commands_snapshot()
+    );
+}

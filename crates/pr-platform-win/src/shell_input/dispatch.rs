@@ -103,6 +103,10 @@ pub trait ShellInputHost {
     fn collections_enabled(&self) -> bool {
         false
     }
+    /// Rust-only (E4): edit mode is open. Default: no.
+    fn is_edit_mode(&self) -> bool {
+        false
+    }
     /// C# `NextAsync()`: show the next image (the view model call, applied by the host).
     fn next(&self);
     /// C# `PreviousAsync()`.
@@ -209,6 +213,8 @@ struct InputCore {
     activation_key_owned: RefCell<Option<Predicate>>,
     /// C# `EscapeInterceptor`.
     escape_interceptor: RefCell<Option<Predicate>>,
+    /// Rust-only (E4): the Esc held down closed edit mode: its repeats must not go on to close the window.
+    escape_left_edit: Cell<bool>,
     /// C# `PointerActivity` handlers.
     pointer_activity: RefCell<Vec<(EventHandlerId, ActivityHandler)>>,
     next_activity_id: Cell<EventHandlerId>,
@@ -495,6 +501,7 @@ impl ShellInput {
             overlay_hit_test: RefCell::new(None),
             activation_key_owned: RefCell::new(None),
             escape_interceptor: RefCell::new(None),
+            escape_left_edit: Cell::new(false),
             pointer_activity: RefCell::new(Vec::new()),
             next_activity_id: Cell::new(1),
             last_pointer_position: Cell::new(None),
@@ -1115,8 +1122,18 @@ impl InputCore {
         let host = &self.deps.host;
         let modifiers = (self.deps.environment.modifiers)();
 
+        // Rust-only (E4): see `escape_left_edit`.
+        if key == KeyId::ESCAPE {
+            if is_repeat && self.escape_left_edit.get() {
+                return true;
+            }
+            self.escape_left_edit.set(false);
+        }
+        // Rust-only (E4): in edit mode the arrows belong to the router, also when zoomed in.
+        let editing = host.is_edit_mode();
         // An arrow the controller consumes decides about the glide itself; every other key stops it unconditionally.
         let arrow_consumed = modifiers == KeyModifiers::NONE
+            && !editing
             && !host.is_compare_visible()
             && self.run_pointer(|pointer, ctx| pointer.try_pan_by_arrow(ctx, key, is_repeat));
         if !arrow_consumed {
@@ -1165,6 +1182,7 @@ impl InputCore {
             rating_enabled: host.rating_enabled(),
             collections_enabled: host.collections_enabled(),
             survey: SurveyKeys::of(host.survey_cells()),
+            is_edit_mode: editing,
         };
         let command = self.state.borrow().router.try_resolve(
             if is_system_key { KeyId::SYSTEM } else { key },
@@ -1180,6 +1198,9 @@ impl InputCore {
         }
         // R2-F-06: a file action never repeats while the key is held; the key is still swallowed.
         if !(is_repeat && command.kind.ignores_auto_repeat()) {
+            if key == KeyId::ESCAPE && command.kind == ReviewCommandType::ToggleEdit {
+                self.escape_left_edit.set(true);
+            }
             self.execute_guarded(command);
         }
         true

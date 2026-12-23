@@ -1,0 +1,221 @@
+//! The keys of edit mode in `input::shortcut_router` and the pure state behind them (`docs/LIGHTROOM-PLAN.md`, E4).
+//! No C# counterpart.
+
+use pr_app::coordinators::develop::EditHandle;
+use pr_app::input::key_id::KeyId;
+use pr_app::input::primitives::KeyModifiers;
+use pr_app::input::review_command::ReviewCommand;
+use pr_app::input::shortcut_router::{RouteState, ShortcutRouter, SurveyKeys};
+use pr_app::viewmodels::edit::{EditParam, PendingSave, SaveQueue};
+use pr_core::edit::recipe::{Crop, EditRecipe};
+use pr_core::edit::store::Fingerprint;
+use pr_core::file_actions::rename::PathKeyMap;
+use pr_core::settings::app_settings::AppSettings;
+
+fn router(change: impl FnOnce(&mut AppSettings)) -> ShortcutRouter {
+    let mut settings = AppSettings::default();
+    change(&mut settings);
+    ShortcutRouter::from_settings(&settings.shortcuts, &settings.actions)
+}
+
+fn viewing() -> RouteState {
+    RouteState::new(false, true)
+}
+
+fn editing() -> RouteState {
+    RouteState {
+        is_edit_mode: true,
+        ..viewing()
+    }
+}
+
+fn route(key: KeyId, modifiers: KeyModifiers, state: RouteState) -> Option<ReviewCommand> {
+    router(|_| {}).try_resolve(key, KeyId::NONE, modifiers, state)
+}
+
+fn bare(key: KeyId, state: RouteState) -> Option<ReviewCommand> {
+    route(key, KeyModifiers::NONE, state)
+}
+
+#[test]
+fn e_opens_edit_mode_only_in_the_single_view_with_a_photo() {
+    assert_eq!(bare(KeyId::E, viewing()), Some(ReviewCommand::TOGGLE_EDIT));
+    assert_eq!(bare(KeyId::E, editing()), Some(ReviewCommand::TOGGLE_EDIT));
+    let compare = RouteState {
+        is_compare_visible: true,
+        ..viewing()
+    };
+    assert_eq!(bare(KeyId::E, compare), None);
+    assert_eq!(bare(KeyId::E, RouteState::new(false, false)), None);
+}
+
+#[test]
+fn survey_and_collection_keys_are_off_in_edit_mode_and_ctrl_e_exports() {
+    let connected = |state| RouteState {
+        survey: SurveyKeys::Closed,
+        collections_enabled: true,
+        ..state
+    };
+    for key in [KeyId::S, KeyId::N, KeyId::B] {
+        assert!(bare(key, connected(viewing())).is_some(), "{key:?}");
+        assert_eq!(bare(key, connected(editing())), None, "{key:?}");
+    }
+    assert_eq!(
+        route(KeyId::E, KeyModifiers::CONTROL, connected(editing())),
+        Some(ReviewCommand::EXPORT_JPEG)
+    );
+}
+
+#[test]
+fn the_edit_column_chooses_changes_and_resets() {
+    let table = [
+        (KeyId::UP, false, ReviewCommand::edit_select(-1)),
+        (KeyId::DOWN, false, ReviewCommand::edit_select(1)),
+        (KeyId::OEM_OPEN_BRACKETS, false, ReviewCommand::edit_adjust(-1, false)),
+        (KeyId::OEM_CLOSE_BRACKETS, false, ReviewCommand::edit_adjust(1, false)),
+        (KeyId::OEM_OPEN_BRACKETS, true, ReviewCommand::edit_adjust(-1, true)),
+        (KeyId::OEM_CLOSE_BRACKETS, true, ReviewCommand::edit_adjust(1, true)),
+        (KeyId::BACK, false, ReviewCommand::edit_reset(false)),
+        (KeyId::BACK, true, ReviewCommand::edit_reset(true)),
+    ];
+    for (key, shift, expected) in table {
+        let modifiers = if shift { KeyModifiers::SHIFT } else { KeyModifiers::NONE };
+        assert_eq!(route(key, modifiers, editing()), Some(expected), "{key:?} {shift}");
+        assert_eq!(route(key, modifiers, viewing()), None, "{key:?} outside edit mode");
+    }
+}
+
+#[test]
+fn ctrl_and_alt_chords_are_not_edit_keys() {
+    for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT, KeyModifiers::WINDOWS] {
+        for key in [KeyId::E, KeyId::UP, KeyId::OEM_CLOSE_BRACKETS, KeyId::BACK] {
+            // Ctrl+E is the export (E6).
+            let expected =
+                (key == KeyId::E && modifiers == KeyModifiers::CONTROL).then_some(ReviewCommand::EXPORT_JPEG);
+            assert_eq!(route(key, modifiers, editing()), expected, "{key:?} {modifiers:?}");
+        }
+    }
+}
+
+#[test]
+fn escape_closes_edit_mode_before_it_leaves_full_screen_or_closes() {
+    for is_fullscreen in [false, true] {
+        let state = RouteState {
+            is_fullscreen,
+            ..editing()
+        };
+        assert_eq!(bare(KeyId::ESCAPE, state), Some(ReviewCommand::TOGGLE_EDIT));
+    }
+}
+
+#[test]
+fn a_user_binding_wins_over_an_edit_key() {
+    let router = router(|settings| settings.shortcuts.skip = "E".to_owned());
+
+    assert_eq!(
+        router.try_resolve(KeyId::E, KeyId::NONE, KeyModifiers::NONE, editing()),
+        Some(ReviewCommand::SKIP)
+    );
+}
+
+#[test]
+fn rating_keys_do_nothing_in_edit_mode_and_d1_still_zooms_with_rating_off() {
+    let rating = RouteState {
+        rating_enabled: true,
+        ..editing()
+    };
+    for key in [KeyId::D1, KeyId::D5, KeyId::P, KeyId::X] {
+        assert_eq!(bare(key, rating), None, "{key:?}");
+    }
+    assert_eq!(bare(KeyId::D1, editing()), Some(ReviewCommand::ZOOM_ACTUAL_SIZE));
+}
+
+#[test]
+fn left_and_right_still_navigate_in_edit_mode() {
+    assert_eq!(bare(KeyId::LEFT, editing()), Some(ReviewCommand::PREVIOUS));
+    assert_eq!(bare(KeyId::RIGHT, editing()), Some(ReviewCommand::NEXT));
+}
+
+#[test]
+fn the_selection_stops_at_both_ends() {
+    assert_eq!(EditParam::Exposure.neighbour(-1), EditParam::Exposure);
+    assert_eq!(EditParam::Exposure.neighbour(1), EditParam::Temperature);
+    assert_eq!(EditParam::Contrast.neighbour(1), EditParam::Contrast);
+    assert_eq!(EditParam::Contrast.neighbour(-1), EditParam::Tint);
+}
+
+#[test]
+fn steps_clamp_at_the_limits_and_keep_the_crop() {
+    let crop = Some(Crop {
+        left: 0,
+        top: 0,
+        width: 50_000,
+        height: 50_000,
+    });
+    let mut recipe = EditRecipe {
+        crop,
+        ..EditRecipe::default()
+    };
+    assert_eq!(EditParam::Exposure.stepped(recipe, 1, false).exposure, 10);
+    assert_eq!(EditParam::Exposure.stepped(recipe, -1, true).exposure, -50);
+    assert_eq!(EditParam::Tint.stepped(recipe, 1, false).tint, 5);
+    assert_eq!(EditParam::Tint.stepped(recipe, -1, true).tint, -20);
+    for _ in 0..10 {
+        recipe = EditParam::Exposure.stepped(recipe, 1, true);
+        recipe = EditParam::Contrast.stepped(recipe, -1, true);
+    }
+    assert_eq!((recipe.exposure, recipe.contrast), (200, -100));
+    let cleared = EditParam::Exposure.cleared(recipe);
+    assert_eq!((cleared.exposure, cleared.contrast, cleared.crop), (0, -100, crop));
+}
+
+fn save_of(photo: &str, exposure: i32) -> PendingSave {
+    PendingSave {
+        photo: photo.to_owned(),
+        handle: EditHandle {
+            recipe: EditRecipe {
+                exposure,
+                ..EditRecipe::default()
+            },
+            fingerprint: Fingerprint {
+                hash: [0; 32],
+                length: 1,
+            },
+        },
+    }
+}
+
+#[test]
+fn the_save_queue_runs_one_at_a_time_and_keeps_the_latest_recipe_of_a_photo() {
+    let mut queue = SaveQueue::default();
+    queue.push(save_of("a.jpg", 10));
+    assert_eq!(queue.start(), Some(save_of("a.jpg", 10)));
+    queue.push(save_of("a.jpg", 20));
+    queue.push(save_of("A.JPG", 30));
+    queue.push(save_of("b.jpg", 40));
+
+    assert_eq!(queue.start(), None, "one runs");
+    assert_eq!(queue.latest("a.jpg").map(|handle| handle.recipe.exposure), Some(30));
+    assert_eq!(queue.finish(), Some(save_of("a.jpg", 10)));
+    assert_eq!(queue.start(), Some(save_of("A.JPG", 30)));
+    queue.finish();
+    assert_eq!(queue.start(), Some(save_of("b.jpg", 40)));
+    queue.finish();
+    assert!(queue.is_empty());
+}
+
+#[test]
+fn a_rename_moves_the_waiting_and_the_running_save() {
+    let mut queue = SaveQueue::default();
+    queue.push(save_of("a.jpg", 10));
+    queue.start();
+    queue.push(save_of("b.jpg", 20));
+    let mut renames = PathKeyMap::new();
+    renames.insert("a.jpg".to_owned(), "c.jpg".to_owned());
+    renames.insert("b.jpg".to_owned(), "d.jpg".to_owned());
+
+    queue.rename(&renames);
+
+    assert!(queue.has("c.jpg") && queue.has("d.jpg"));
+    assert!(!queue.has("a.jpg") && !queue.has("b.jpg"));
+}
