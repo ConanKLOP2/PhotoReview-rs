@@ -239,6 +239,10 @@ impl ShellInputHost for MainWindowInputHost {
         self.query(|vm| vm.current_has_capture_pair()).unwrap_or(false)
     }
 
+    fn rating_enabled(&self) -> bool {
+        self.query(|vm| vm.rating_enabled()).unwrap_or(false)
+    }
+
     fn next(&self) {
         self.call(|vm| vm.next());
     }
@@ -341,6 +345,10 @@ impl ShellInputHost for MainWindowInputHost {
                 }
             }
             ReviewCommandType::RenameFile => self.rename_file(),
+            // Rust-only (R5a): accepted now, written by a worker; the view model reports a failure itself.
+            ReviewCommandType::SetRating | ReviewCommandType::SetFlag | ReviewCommandType::SetLabel => {
+                self.call(|vm| vm.apply_metadata_command(command));
+            }
             // The viewport commands never arrive here: `ShellInput` handled them.
             ReviewCommandType::ToggleFit
             | ReviewCommandType::ZoomIn

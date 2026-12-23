@@ -260,6 +260,7 @@ pub struct RecordingHost {
     pub compare_bottom: Cell<f64>,
     pub current_has_compare_pair: Cell<bool>,
     pub current_has_capture_pair: Cell<bool>,
+    pub rating_enabled: Cell<bool>,
     pub duplicate_check_running: Cell<bool>,
     /// `"CancelDuplicateCheck"`, `"failed:{name}:{message}"`.
     pub log: RefCell<Vec<String>>,
@@ -285,6 +286,7 @@ impl RecordingHost {
             compare_bottom: Cell::new(40.0),
             current_has_compare_pair: Cell::new(false),
             current_has_capture_pair: Cell::new(false),
+            rating_enabled: Cell::new(false),
             duplicate_check_running: Cell::new(false),
             log: RefCell::new(Vec::new()),
             commands: RefCell::new(Vec::new()),
@@ -324,6 +326,9 @@ impl ShellInputHost for RecordingHost {
     }
     fn current_has_capture_pair(&self) -> bool {
         self.current_has_capture_pair.get()
+    }
+    fn rating_enabled(&self) -> bool {
+        self.rating_enabled.get()
     }
     fn next(&self) {
         self.nexts.set(self.nexts.get() + 1);

@@ -112,6 +112,18 @@ The switch is read from the settings file at every use (no restart needed). Turn
 - Companions are looked up on disk when the action runs; "one photo plus companions" is not a `CaptureGroup` and raises no group prompt.
 - A sidecar already at the destination is skipped when identical (the source one stays) and stops the whole action when different (P-499). Undo of Move returns the photo even if its sidecar changed, and returns the changed sidecar; undo of Copy never deletes a changed sidecar (P-500).
 
+### Rating commands and the write queue (plan PR R5a)
+
+The keys and the queue are in `pr-app`; the writer is not connected to the window yet (plan PR R5b), so no key rates anything.
+
+- A rating key assigns, it does not toggle: pressing `6` on a red photo keeps it red. No key removes a colour label.
+- A key that any command or action of the user is bound to is never a rating key, with or without Shift, also when that command cannot run right now.
+- The target is the photo on screen (the selected cell in Compare) at the key press. A JPEG that is refused (no same-name RAW) is refused by the worker, so Shift has already moved on; the status line names the file.
+- Writes have their own queue: one waiting value per photo and field, the last key wins, one worker. A folder change drops nothing and a window close waits.
+- A file action first waits for the writes of files with its photo's base name, then holds later writes of that base name until it is over; after a rename they go to the new name. Undo and duplicate cleanup wait for every write and hold all of them.
+- If another photo is on screen when the wait ends, the file action is not run and the status line says so. Alternative rejected: acting on the photo then shown, which could delete or move a photo the key was not pressed on.
+- Undo: revert plan PR R5a; with rating off (the default) nothing is queued and file actions never wait.
+
 ### Rust-only JSON stores
 
 `collections.json` and `edits.json` can be open in several processes, one per folder. Every change takes a lock file (opened with `OpenOptionsExt::share_mode(0)`, retried for a bounded time on a sharing violation; closing the handle or ending the process releases it), reloads the file, applies that one change and writes it with `FileSystem::write_all_text_atomic(.., durable = true)`. A damaged file or a file of a newer version is read-only and never overwritten. Unknown fields are kept. Alternative rejected: `std::fs::File::lock`, stable only from Rust 1.89, above the declared `rust-version` 1.86.

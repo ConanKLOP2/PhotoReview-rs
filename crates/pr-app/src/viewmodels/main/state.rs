@@ -33,10 +33,12 @@ use pr_l10n::template::LocArg;
 use super::commands::{ExternalEditorLauncher, QueuedFileCommand, UndoContext};
 use super::navigation::{Deferred, OwnershipRequest, PendingOpen};
 use super::notify_move::SinkLog;
+use super::rating::AfterWrites;
 use crate::coordinators::duplicate_cleanup::{DuplicateCleanupController, DuplicateCleanupEvent};
 use crate::coordinators::file_action_gate::{FileActionGate, GateTurn};
 use crate::coordinators::file_actions::recycle::{FileActionController, FileActionEvent, TextSource};
 use crate::coordinators::folder_load::state::{FolderLoadCoordinator, FolderLoadEvent};
+use crate::coordinators::metadata::{MetadataCoordinator, MetadataEvent};
 use crate::coordinators::presenter::state::{ImageChange, ImagePresenter, PresenterChanges};
 use crate::coordinators::sibling_navigator::{
     SiblingFolderNavigator, SiblingNavError, SiblingSearch as NavSiblingSearch,
@@ -646,6 +648,8 @@ pub enum MainEvent {
     GateTurn { ticket: u64, turn: GateTurn },
     /// The gate became completely free (`FileActionGate::when_released` waiter).
     GateReleased,
+    /// Rust-only (R5a): one rating, flag or label write finished (`MetadataCoordinator` worker).
+    Metadata(MetadataEvent),
 }
 
 /// Adapter the composition root uses to build the `WorkerPort<E>` of each coordinator: runs the job on a [`BackgroundRunner`]
@@ -847,6 +851,12 @@ pub struct MainViewModel {
     pub(super) duplicate_gate_turn: Option<GateTurn>,
     /// Set while an undo runs (its turn is `active_gate_turn`).
     pub(super) undo_context: Option<UndoContext>,
+    // ---- Rust-only (R5a): rating, flag and label writes (`rating`) ----
+    /// `None` until `set_metadata_writer`.
+    pub(super) metadata: Option<MetadataCoordinator>,
+    pub(super) rating_enabled: bool,
+    /// The gate holder that waits for writes before it starts.
+    pub(super) after_writes: Option<AfterWrites>,
 }
 
 impl fmt::Debug for MainViewModel {
@@ -938,6 +948,9 @@ impl MainViewModel {
             pending_worker_jobs: 0,
             duplicate_gate_turn: None,
             undo_context: None,
+            metadata: None,
+            rating_enabled: false,
+            after_writes: None,
         }
     }
 
@@ -1296,6 +1309,7 @@ impl MainViewModel {
             && self.queued_file_commands.is_empty()
             && self.active_gate_turn.is_none()
             && self.duplicate_gate_turn.is_none()
+            && !self.metadata_busy()
             && self.settings_reloads_waiting == 0
             && self.pending_worker_jobs == 0
             && !self.controller_present_outstanding
@@ -1331,7 +1345,8 @@ impl MainViewModel {
     /// Routes one [`MainEvent`] to its handler: `FolderLoad` -> `navigation::handle_folder_event`, `FileAction` ->
     /// `commands::handle_file_action_event`, `Duplicate` -> `commands::handle_duplicate_event`, `SiblingFound` ->
     /// `navigation::on_sibling_found`, `OverlaySiblings` -> `on_overlay_siblings` (this file), `Ownership` ->
-    /// `navigation::on_ownership_decided`, `GateTurn` -> `commands::on_gate_turn`, `GateReleased` -> `commands::on_gate_released`.
+    /// `navigation::on_ownership_decided`, `GateTurn` -> `commands::on_gate_turn`, `GateReleased` -> `commands::on_gate_released`, `Metadata` ->
+    /// `rating::handle_metadata_event`.
     pub(super) fn dispatch(&mut self, event: MainEvent) -> ChangeSet {
         match event {
             MainEvent::FolderLoad(event) => self.handle_folder_event(event),
@@ -1342,6 +1357,7 @@ impl MainViewModel {
             MainEvent::Ownership { request, result } => self.on_ownership_decided(request, result),
             MainEvent::GateTurn { ticket, turn } => self.on_gate_turn(ticket, turn),
             MainEvent::GateReleased => self.on_gate_released(),
+            MainEvent::Metadata(event) => self.handle_metadata_event(event),
         }
     }
 

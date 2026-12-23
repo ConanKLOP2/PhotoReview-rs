@@ -1,0 +1,573 @@
+//! Rating, flag and label commands of `MainViewModel` over the real sidecar writer on files under a `TempRoot`
+//! (`docs/LIGHTROOM-PLAN.md`, R5a). Rust-only, no C# counterpart. A held "metadata-write" job is a write still on its way.
+
+mod file_action_fakes;
+mod support {
+    pub mod main_env;
+    pub mod presenter_fakes;
+    pub mod preview_fakes;
+}
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use pr_app::coordinators::metadata::{MetadataCoordinator, MetadataFailure, MetadataWriter, SidecarMetadataWriter};
+use pr_app::coordinators::zoom_detail::{BackgroundJob, BackgroundRunner};
+use pr_app::input::review_command::ReviewCommand;
+use pr_app::localization::feature_texts::{self, FeatureText};
+use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock, UiAction};
+use pr_core::io::physical::PhysicalFileSystem;
+use pr_core::metadata::{
+    BackupStore, Flag, Label, LabelNames, Rating, SidecarWriter, TargetRefusal, XmpChange, XmpMetadata, read,
+};
+use pr_core::model::RawPairMode;
+use support::main_env::{EnvOptions, MainEnv};
+use support::preview_fakes::lock;
+
+const WRITE: &str = "metadata-write";
+
+// ---- fixture ----------------------------------------------------------------------------------------------------------------
+
+/// `ReplaceFileW` in miniature (two renames), on files of the test root only.
+struct RenameReplacer;
+
+impl FileReplacer for RenameReplacer {
+    fn is_read_only(&self, path: &Path) -> io::Result<bool> {
+        Ok(std::fs::metadata(path)?.permissions().readonly())
+    }
+
+    fn replace(&self, target: &Path, replacement: &Path, displaced: &Path) -> io::Result<()> {
+        std::fs::rename(target, displaced)?;
+        std::fs::rename(replacement, target)
+    }
+}
+
+/// The production writer, with a record of the calls and switches to fail or panic.
+struct Recorder {
+    real: SidecarMetadataWriter,
+    calls: Mutex<Vec<(String, XmpChange)>>,
+    fail: AtomicBool,
+    panic_once: AtomicBool,
+}
+
+impl Recorder {
+    fn new(backups: PathBuf) -> Arc<Self> {
+        let file_system: Arc<dyn FileSystem> = Arc::new(PhysicalFileSystem);
+        let store = BackupStore::new(Arc::clone(&file_system), backups, 16 * 1024 * 1024);
+        let writer = SidecarWriter::new(
+            Arc::clone(&file_system),
+            Arc::new(RenameReplacer),
+            Arc::new(SystemClock),
+            store,
+        );
+        Arc::new(Self {
+            real: SidecarMetadataWriter::new(file_system, writer, Box::new(LabelNames::default)),
+            calls: Mutex::new(Vec::new()),
+            fail: AtomicBool::new(false),
+            panic_once: AtomicBool::new(false),
+        })
+    }
+
+    /// `(file name, change)` of every call, in order.
+    fn calls(&self) -> Vec<(String, XmpChange)> {
+        lock(&self.calls)
+            .iter()
+            .map(|(photo, change)| (MainEnv::leaf(photo), change.clone()))
+            .collect()
+    }
+}
+
+impl MetadataWriter for Recorder {
+    fn write(&self, photo: &str, change: &XmpChange) -> Result<(), MetadataFailure> {
+        lock(&self.calls).push((photo.to_owned(), change.clone()));
+        assert!(!self.panic_once.swap(false, Ordering::SeqCst), "scripted panic");
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(MetadataFailure::Folder(io::Error::other("scripted failure")));
+        }
+        self.real.write(photo, change)
+    }
+}
+
+struct Rig {
+    env: MainEnv,
+    writer: Arc<Recorder>,
+    folder: String,
+}
+
+impl Rig {
+    /// A folder holding `files`, opened, with rating on. RAW support is off unless `raw_pairs` groups JPEG and RAW.
+    fn with(files: &[&str], options: EnvOptions) -> Self {
+        let mut env = MainEnv::with_options(options);
+        let writer = Recorder::new(env.root.join("xmp-backup"));
+        env.vm.set_metadata_writer(writer.clone(), true);
+        let (folder, _) = env.images("album", files);
+        env.open(&folder);
+        Self { env, writer, folder }
+    }
+
+    /// Three JPEGs that each have a same-name RAW on disk, so each can be rated; only the JPEGs are listed.
+    fn new() -> Self {
+        Self::with(&["1.jpg", "1.cr3", "2.jpg", "2.cr3", "3.jpg", "3.cr3"], no_raw())
+    }
+
+    fn path(&self, name: &str) -> String {
+        Path::new(&self.folder).join(name).to_string_lossy().into_owned()
+    }
+
+    fn exists(&self, name: &str) -> bool {
+        Path::new(&self.path(name)).exists()
+    }
+
+    /// What `<folder>\<name>` says, `None` when there is no such sidecar.
+    fn sidecar(&self, name: &str) -> Option<XmpMetadata> {
+        let bytes = std::fs::read(self.path(name)).ok()?;
+        Some(read(&bytes, &LabelNames::default()).unwrap())
+    }
+
+    fn stars(&self, name: &str) -> Option<u8> {
+        self.sidecar(name)?.rating.map(Rating::stars)
+    }
+
+    fn shown_stars(&self, name: &str) -> Option<u8> {
+        self.env.vm.metadata_value(&self.path(name)).rating.map(Rating::stars)
+    }
+
+    fn rate(&mut self, stars: u8) {
+        self.env.vm.apply_metadata(rating(stars), false);
+    }
+
+    fn rate_and_next(&mut self, stars: u8) {
+        self.env.vm.apply_metadata(rating(stars), true);
+    }
+
+    /// Everything but the metadata writes.
+    fn settle_holding_writes(&mut self) {
+        self.env
+            .settle_holding("everything but the writes", &[WRITE], |_| false);
+    }
+
+    /// Everything but the file operation.
+    fn settle_holding_action(&mut self) {
+        self.env
+            .settle_holding("everything but the file operation", &["FileAction"], |_| false);
+    }
+
+    fn current(&self) -> String {
+        self.env
+            .vm
+            .catalog()
+            .current()
+            .map(|entry| MainEnv::leaf(entry.path()))
+            .unwrap_or_default()
+    }
+}
+
+fn no_raw() -> EnvOptions {
+    EnvOptions {
+        settings: Box::new(|settings| settings.raw_support_enabled = false),
+        ..EnvOptions::default()
+    }
+}
+
+fn grouped_pairs() -> EnvOptions {
+    EnvOptions {
+        settings: Box::new(|settings| {
+            settings.raw_support_enabled = true;
+            settings.raw_pair_mode = RawPairMode::PreferJpeg;
+        }),
+        ..EnvOptions::default()
+    }
+}
+
+fn rating(stars: u8) -> XmpChange {
+    XmpChange::Rating(Rating::new(stars).unwrap())
+}
+
+fn flag_waiter() -> (Arc<AtomicBool>, UiAction) {
+    let ran = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&ran);
+    (ran, Box::new(move || flag.store(true, Ordering::SeqCst)))
+}
+
+// ---- keys, target, queue ----------------------------------------------------------------------------------------------------
+
+#[test]
+fn ten_fast_keys_write_only_the_last_value() {
+    let mut rig = Rig::new();
+    for stars in [1, 2, 3, 4, 5, 0, 1, 2, 4, 3] {
+        rig.rate(stars);
+    }
+    assert_eq!(rig.shown_stars("1.jpg"), Some(3), "shown before anything is written");
+    assert_eq!(rig.stars("1.xmp"), None, "nothing is written on the UI thread");
+    assert_eq!(rig.env.runner.count_of(WRITE), 1, "one worker job");
+
+    rig.env.settle();
+
+    assert_eq!(rig.writer.calls(), vec![("1.jpg".to_owned(), rating(3))]);
+    assert_eq!(rig.stars("1.xmp"), Some(3));
+    assert_eq!(rig.shown_stars("1.jpg"), Some(3));
+}
+
+#[test]
+fn one_value_waits_per_photo_and_field_in_the_order_of_the_last_key() {
+    let mut rig = Rig::new();
+    let label = XmpChange::Label(Some(Label::Green));
+    let pick = XmpChange::Flag(Flag::Picked);
+    rig.rate(1);
+    rig.env.vm.apply_metadata(label.clone(), false);
+    rig.env.vm.apply_metadata(pick.clone(), false);
+    rig.rate(5);
+
+    rig.env.settle();
+
+    let calls: Vec<XmpChange> = rig.writer.calls().into_iter().map(|(_, change)| change).collect();
+    assert_eq!(calls, vec![label, pick, rating(5)]);
+    let saved = rig.sidecar("1.xmp").unwrap();
+    assert_eq!(saved.rating, Rating::new(5));
+    assert_eq!(saved.flag, Some(Flag::Picked));
+    assert_eq!(saved.label, Some(Label::Green));
+    assert_eq!(rig.env.vm.metadata_value(&rig.path("1.jpg")), saved);
+}
+
+#[test]
+fn the_target_is_fixed_at_the_key_and_the_next_photo_shows_before_any_write() {
+    let mut rig = Rig::new();
+    let command = ReviewCommand::metadata(&rating(5), true).unwrap();
+    rig.env.vm.apply_metadata_command(command);
+
+    rig.settle_holding_writes();
+
+    assert_eq!(rig.current(), "2.jpg");
+    assert_eq!(rig.stars("1.xmp"), None);
+    rig.env.settle();
+    assert_eq!(rig.stars("1.xmp"), Some(5));
+    assert_eq!(rig.stars("2.xmp"), None);
+    assert_eq!(rig.shown_stars("2.jpg"), None);
+}
+
+#[test]
+fn a_folder_change_never_drops_an_accepted_write() {
+    let mut rig = Rig::new();
+    let (other, _) = rig.env.images("other", &["x.jpg"]);
+    rig.rate(4);
+
+    rig.env.vm.open_folder(&other, None).unwrap();
+    rig.settle_holding_writes();
+    assert_eq!(rig.current(), "x.jpg");
+    assert_eq!(rig.stars("1.xmp"), None);
+
+    rig.env.settle();
+    assert_eq!(rig.stars("1.xmp"), Some(4));
+}
+
+#[test]
+fn a_raw_and_its_jpeg_show_one_value() {
+    let mut rig = Rig::new();
+    rig.rate(2);
+    assert_eq!(rig.shown_stars("1.cr3"), Some(2));
+    rig.env.settle();
+    assert_eq!(rig.shown_stars("1.cr3"), Some(2));
+    assert_eq!(rig.shown_stars("2.cr3"), None);
+}
+
+#[test]
+fn switched_off_or_without_a_writer_a_key_does_nothing() {
+    let mut env = MainEnv::with_options(no_raw());
+    let (folder, _) = env.images("album", &["1.jpg", "1.cr3", "2.jpg"]);
+    env.open(&folder);
+    assert!(!env.vm.rating_enabled());
+    env.vm.set_rating_enabled(true);
+    assert!(!env.vm.rating_enabled(), "no writer");
+    assert!(env.vm.apply_metadata(rating(5), true).is_empty());
+
+    let writer = Recorder::new(env.root.join("xmp-backup"));
+    env.vm.set_metadata_writer(writer.clone(), false);
+    assert!(!env.vm.rating_enabled());
+    assert!(env.vm.apply_metadata(rating(5), true).is_empty());
+    env.settle();
+    assert_eq!(env.vm.current_index(), 0);
+    assert!(writer.calls().is_empty());
+
+    env.vm.set_rating_enabled(true);
+    assert!(env.vm.rating_enabled());
+    env.vm.apply_metadata(rating(5), false);
+    env.settle();
+    assert_eq!(writer.calls().len(), 1);
+}
+
+// ---- failures ---------------------------------------------------------------------------------------------------------------
+
+#[test]
+fn a_failed_write_restores_the_value_and_tells_the_user() {
+    let mut rig = Rig::new();
+    rig.rate(3);
+    rig.env.settle();
+    rig.writer.fail.store(true, Ordering::SeqCst);
+
+    rig.rate(5);
+    assert_eq!(rig.shown_stars("1.jpg"), Some(5));
+    rig.env.settle();
+
+    assert_eq!(rig.shown_stars("1.jpg"), Some(3));
+    assert_eq!(rig.stars("1.xmp"), Some(3));
+    assert_eq!(
+        rig.env.vm.status_text(),
+        "Rating of 1.jpg was not saved: scripted failure."
+    );
+    assert!(rig.env.vm.overlay_model().status_is_error);
+}
+
+#[test]
+fn a_lone_jpeg_is_refused_with_a_reason() {
+    let mut rig = Rig::with(&["1.jpg"], no_raw());
+    rig.env.format.use_language(true);
+    rig.rate(5);
+    rig.env.settle();
+
+    assert!(!rig.exists("1.xmp"));
+    assert_eq!(rig.shown_stars("1.jpg"), None);
+    let reason = feature_texts::vietnamese(FeatureText::LoneJpeg);
+    assert_eq!(
+        rig.env.vm.status_text(),
+        format!("Chưa lưu được số sao của 1.jpg: {reason}")
+    );
+}
+
+#[test]
+fn a_panicking_write_is_reported_and_the_queue_goes_on() {
+    let mut rig = Rig::new();
+    rig.writer.panic_once.store(true, Ordering::SeqCst);
+    rig.rate_and_next(5);
+    rig.settle_holding_writes();
+    rig.rate(4);
+
+    rig.env.settle();
+
+    assert_eq!(rig.stars("1.xmp"), None);
+    assert_eq!(rig.stars("2.xmp"), Some(4));
+    assert_eq!(rig.shown_stars("1.jpg"), None);
+    assert!(!rig.env.vm.defer_close_for_file_action(), "nothing left outstanding");
+}
+
+/// Runs jobs only when the test says so (the coordinator alone, so an older report can be applied after a newer key).
+#[derive(Default)]
+struct Jobs(Mutex<Vec<BackgroundJob>>);
+
+impl BackgroundRunner for Jobs {
+    fn run(&self, _name: &'static str, job: BackgroundJob) {
+        lock(&self.0).push(job);
+    }
+}
+
+#[test]
+fn an_older_failure_neither_hides_a_newer_key_nor_reports_over_it() {
+    struct Refuses;
+    impl MetadataWriter for Refuses {
+        fn write(&self, _photo: &str, _change: &XmpChange) -> Result<(), MetadataFailure> {
+            Err(MetadataFailure::Refused(TargetRefusal::ReadOnlyFormat))
+        }
+    }
+    let jobs = Arc::new(Jobs::default());
+    let reports = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&reports);
+    let mut coordinator = MetadataCoordinator::new(Arc::new(Refuses), jobs.clone(), move |event| {
+        lock(&sink).push(event);
+    });
+    let run = || {
+        let job = lock(&jobs.0).pop().expect("a drain job");
+        job();
+    };
+    coordinator.submit(r"C:\p\a.cr3", rating(1));
+    run();
+    coordinator.submit(r"C:\p\a.cr3", rating(2));
+    let older = lock(&reports).remove(0);
+
+    assert!(coordinator.complete(older).is_none(), "a newer key is on its way");
+    assert_eq!(coordinator.value(r"C:\p\a.cr3").rating, Rating::new(2));
+    assert!(coordinator.is_busy());
+
+    run();
+    let newer = lock(&reports).remove(0);
+    let not_saved = coordinator.complete(newer).expect("the last value was not saved");
+    assert_eq!(not_saved.change, rating(2));
+    assert_eq!(coordinator.value(r"C:\p\a.cr3").rating, None);
+    assert!(!coordinator.is_busy());
+}
+
+// ---- file actions -----------------------------------------------------------------------------------------------------------
+
+#[test]
+fn a_move_waits_for_the_writes_of_its_photo() {
+    let mut rig = Rig::new();
+    rig.rate(5);
+    rig.env.vm.run_action(0); // Move to Sorted
+    rig.settle_holding_writes();
+
+    assert_eq!(rig.env.runner.count_of("FileAction"), 0, "the move has not started");
+    assert!(rig.exists("1.jpg"));
+    assert!(rig.env.vm.is_file_action_in_progress());
+
+    assert!(rig.env.runner.run_tagged(WRITE));
+    rig.settle_holding_action();
+    assert_eq!(rig.stars("1.xmp"), Some(5), "written before the move starts");
+    assert_eq!(rig.env.runner.count_of("FileAction"), 1);
+
+    rig.env.settle();
+    assert!(!rig.exists("1.jpg"));
+    assert!(!rig.env.vm.is_file_action_in_progress());
+}
+
+#[test]
+fn a_waiting_action_is_not_run_on_another_photo() {
+    let mut rig = Rig::new();
+    rig.rate(5);
+    rig.env.vm.run_action(0);
+    rig.env.vm.next();
+    rig.settle_holding_writes();
+    assert_eq!(rig.current(), "2.jpg");
+
+    rig.env.settle();
+
+    assert!(rig.exists("1.jpg") && rig.exists("2.jpg"), "nothing was moved");
+    assert!(!rig.env.vm.is_file_action_in_progress());
+    assert_eq!(
+        rig.env.vm.status_text(),
+        feature_texts::english(FeatureText::ActionNotRun)
+    );
+    assert_eq!(rig.stars("1.xmp"), Some(5));
+}
+
+#[test]
+fn an_action_on_another_photo_does_not_wait() {
+    let mut rig = Rig::new();
+    rig.rate_and_next(5);
+    rig.env.vm.run_action(0);
+    rig.settle_holding_writes();
+
+    assert!(!rig.exists("2.jpg"), "moved while the write of 1.jpg is still waiting");
+    rig.env.settle();
+    assert_eq!(rig.stars("1.xmp"), Some(5));
+}
+
+#[test]
+fn a_write_accepted_during_a_copy_of_its_photo_runs_after_it() {
+    let mut rig = Rig::new();
+    rig.env.vm.run_action(1); // Copy to Backup
+    rig.settle_holding_action();
+    rig.rate(4);
+
+    assert_eq!(rig.env.runner.count_of(WRITE), 0, "held while the copy runs");
+    assert_eq!(rig.shown_stars("1.jpg"), Some(4));
+
+    rig.env.settle();
+    assert_eq!(rig.stars("1.xmp"), Some(4));
+}
+
+#[test]
+fn a_write_accepted_during_a_rename_follows_the_new_name() {
+    let mut rig = Rig::with(&["1.jpg", "1.cr3"], grouped_pairs());
+    rig.env.vm.rename_current("9");
+    rig.settle_holding_action();
+    rig.rate(4);
+
+    rig.env.settle();
+
+    assert!(rig.exists("9.jpg") && rig.exists("9.cr3"));
+    assert_eq!(rig.stars("9.xmp"), Some(4));
+    assert!(!rig.exists("1.xmp"));
+    assert_eq!(rig.shown_stars("9.jpg"), Some(4));
+}
+
+#[test]
+fn a_write_follows_a_rename_whose_folder_was_left() {
+    let mut rig = Rig::with(&["1.jpg", "1.cr3"], grouped_pairs());
+    let (other, _) = rig.env.images("other", &["x.jpg"]);
+    rig.env.vm.rename_current("9");
+    rig.settle_holding_action();
+    rig.rate(4);
+    rig.env.vm.open_folder(&other, None).unwrap();
+    rig.settle_holding_action();
+
+    rig.env.settle();
+
+    assert_eq!(rig.stars("9.xmp"), Some(4));
+}
+
+#[test]
+fn a_write_accepted_during_the_undo_of_a_rename_follows_the_restored_name() {
+    let mut rig = Rig::with(&["1.jpg", "1.cr3"], grouped_pairs());
+    rig.env.vm.rename_current("9");
+    rig.env.settle();
+    rig.env.vm.undo();
+    rig.settle_holding_action();
+    rig.rate(2);
+    assert_eq!(rig.env.runner.count_of(WRITE), 0, "held while the undo runs");
+
+    rig.env.settle();
+
+    assert!(rig.exists("1.jpg"));
+    assert_eq!(rig.stars("1.xmp"), Some(2));
+}
+
+#[test]
+fn undo_waits_for_the_writes() {
+    let mut rig = Rig::new();
+    rig.env.vm.run_action(0);
+    rig.env.settle();
+    rig.rate(5); // 2.jpg
+    rig.env.vm.undo();
+    rig.settle_holding_writes();
+
+    assert!(!rig.exists("1.jpg"), "the undo has not started");
+    assert!(rig.env.vm.is_file_action_in_progress());
+
+    rig.env.settle();
+    assert!(rig.exists("1.jpg"));
+    assert_eq!(rig.stars("2.xmp"), Some(5));
+    assert!(!rig.env.vm.is_file_action_in_progress());
+}
+
+#[test]
+fn duplicate_cleanup_waits_for_the_writes_and_holds_later_ones() {
+    let mut rig = Rig::new();
+    rig.rate(5);
+    rig.env.vm.remove_duplicates(false);
+    rig.settle_holding_writes();
+    assert_eq!(rig.env.runner.count_of("Hashing"), 0, "not started yet");
+    assert!(rig.env.vm.is_file_action_in_progress());
+
+    assert!(rig.env.runner.run_tagged(WRITE));
+    rig.env.pump();
+    assert_eq!(rig.env.runner.count_of("Hashing"), 1);
+    rig.rate(1);
+    assert_eq!(rig.env.runner.count_of(WRITE), 0, "held while the cleanup runs");
+
+    rig.env.settle();
+    assert!(!rig.env.vm.is_file_action_in_progress());
+    assert_eq!(rig.writer.calls().len(), 2);
+}
+
+#[test]
+fn a_close_waits_for_the_writes() {
+    let mut rig = Rig::new();
+    let (ran, waiter) = flag_waiter();
+    assert!(!rig.env.vm.defer_close_for_file_action());
+    rig.rate(5);
+
+    assert!(rig.env.vm.defer_close_for_file_action(), "a write is outstanding");
+    assert!(!rig.env.vm.is_idle());
+    assert!(!rig.env.vm.when_file_action_idle(waiter));
+    rig.settle_holding_writes();
+    assert!(!ran.load(Ordering::SeqCst));
+
+    rig.env.settle();
+    assert!(ran.load(Ordering::SeqCst));
+    assert!(!rig.env.vm.defer_close_for_file_action());
+    assert_eq!(rig.stars("1.xmp"), Some(5));
+
+    let (ran, waiter) = flag_waiter();
+    assert!(rig.env.vm.when_file_action_idle(waiter), "runs at once when idle");
+    assert!(ran.load(Ordering::SeqCst));
+}

@@ -2,6 +2,7 @@
 //! One key event becomes at most one `ReviewCommand`: the first match in the documented precedence order. Key names go through
 //! `services::shortcut_key_name::try_parse`. Includes the default-editor binding and step 12f.
 
+use pr_core::metadata::{Flag, Label, Rating, XmpChange};
 use pr_core::settings::shortcuts::{ReviewAction, ShortcutMappings};
 
 use crate::input::key_id::KeyId;
@@ -10,7 +11,8 @@ use crate::input::review_command::ReviewCommand;
 use crate::services::shortcut_key_name::try_parse;
 
 /// The per-event flags of C# `TryResolve`: `isFullscreen`, `hasImage`, `hasComparePair`, `isCompareVisible`,
-/// `hasCapturePair`. Built with [`RouteState::new`], which applies the C# defaults of the optional flags.
+/// `hasCapturePair`, plus the Rust-only `rating_enabled`. Built with [`RouteState::new`], which applies the C# defaults of the
+/// optional flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RouteState {
     pub is_fullscreen: bool,
@@ -18,6 +20,8 @@ pub struct RouteState {
     pub has_compare_pair: bool,
     pub is_compare_visible: bool,
     pub has_capture_pair: bool,
+    /// Rust-only (R5a): the rating, flag and label keys are on. Off: the router behaves as C#.
+    pub rating_enabled: bool,
 }
 
 impl RouteState {
@@ -30,6 +34,7 @@ impl RouteState {
             has_compare_pair: true,
             is_compare_visible: false,
             has_capture_pair: false,
+            rating_enabled: false,
         }
     }
 }
@@ -215,6 +220,12 @@ impl ShortcutRouter {
         if !state.has_image {
             return None;
         }
+        // Rust-only (R5a).
+        if state.rating_enabled
+            && let Some(command) = self.rating_command(key, modifiers)
+        {
+            return Some(command);
+        }
         if !chord && is(b.compare) {
             let nothing_to_toggle = !state.is_compare_visible && !state.has_compare_pair;
             return (!nothing_to_toggle).then_some(ReviewCommand::TOGGLE_COMPARE);
@@ -280,6 +291,49 @@ impl ShortcutRouter {
         }
         None
     }
+
+    /// Rust-only (R5a): `0`-`5` stars, `6`-`9` colour labels, `P` / `X` / `U` flag; with Shift the next photo follows.
+    /// A key the user bound to a command or an action keeps that meaning, with or without Shift; the default zoom keys
+    /// `D1`-`D4` are the only bindings the rating keys win over.
+    fn rating_command(&self, key: KeyId, modifiers: KeyModifiers) -> Option<ReviewCommand> {
+        if modifiers != KeyModifiers::NONE && modifiers != KeyModifiers::SHIFT {
+            return None;
+        }
+        let change = rating_change(key)?;
+        let mut user = self.bindings;
+        for (binding, default) in [
+            (&mut user.zoom_actual_size, KeyId::D1),
+            (&mut user.click_zoom, KeyId::D2),
+            (&mut user.custom_zoom, KeyId::D3),
+            (&mut user.fit_width2, KeyId::D4),
+        ] {
+            if *binding == Some(default) {
+                *binding = None;
+            }
+        }
+        if user.claims(key) || self.actions.iter().any(|action| action.key == key) {
+            return None;
+        }
+        ReviewCommand::metadata(&change, modifiers == KeyModifiers::SHIFT)
+    }
+}
+
+/// Rust-only (R5a): the fixed key table of the Lightroom plan (P-495).
+fn rating_change(key: KeyId) -> Option<XmpChange> {
+    const STARS: [KeyId; 6] = [KeyId::D0, KeyId::D1, KeyId::D2, KeyId::D3, KeyId::D4, KeyId::D5];
+    if let Some(stars) = (0u8..).zip(STARS).find_map(|(stars, k)| (k == key).then_some(stars)) {
+        return Rating::new(stars).map(XmpChange::Rating);
+    }
+    Some(match key {
+        KeyId::D6 => XmpChange::Label(Some(Label::Red)),
+        KeyId::D7 => XmpChange::Label(Some(Label::Yellow)),
+        KeyId::D8 => XmpChange::Label(Some(Label::Green)),
+        KeyId::D9 => XmpChange::Label(Some(Label::Blue)),
+        KeyId::P => XmpChange::Flag(Flag::Picked),
+        KeyId::X => XmpChange::Flag(Flag::Rejected),
+        KeyId::U => XmpChange::Flag(Flag::Unflagged),
+        _ => return None,
+    })
 }
 
 /// True for a letter (`A`..`Z`) or digit-row (`D0`..`D9`) key: the keys that make the standard Ctrl chords.

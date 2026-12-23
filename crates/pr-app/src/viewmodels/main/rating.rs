@@ -1,0 +1,186 @@
+//! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, R5a): the rating, flag and label commands of the view model,
+//! and what waits for their writes (file actions, Undo, duplicate cleanup, the window close).
+
+use std::sync::Arc;
+
+use pr_core::file_actions::rename::PathKeyMap;
+use pr_core::metadata::{XmpChange, XmpMetadata};
+
+use super::state::{ChangeSet, MainEvent, MainViewModel};
+use crate::coordinators::file_actions::recycle::{ExecOutcome, FileActionEvent};
+use crate::coordinators::metadata::{MetadataCoordinator, MetadataEvent, MetadataWriter};
+use crate::input::review_command::ReviewCommand;
+use crate::localization::feature_texts::{FeatureText, text_for};
+
+/// The one holder of the file-action gate that waits for writes before it starts.
+#[derive(Debug, Clone)]
+pub(super) enum AfterWrites {
+    /// A queued file command; its turn is in its record. `source` is the photo it was about to act on.
+    FileTurn { ticket: u64, source: String },
+    /// Undo; the turn is `active_gate_turn`.
+    Undo,
+    /// Duplicate cleanup; the turn is `duplicate_gate_turn`.
+    Duplicates { remove_numbered: bool },
+}
+
+impl MainViewModel {
+    /// Connect the writer of rating, flag and label changes. Once, before the first key.
+    pub fn set_metadata_writer(&mut self, writer: Arc<dyn MetadataWriter>, rating_enabled: bool) {
+        let inbox = self.inbox.clone();
+        self.metadata = Some(MetadataCoordinator::new(
+            writer,
+            Arc::clone(&self.runner),
+            move |event| inbox.send(MainEvent::Metadata(event)),
+        ));
+        self.rating_enabled = rating_enabled;
+    }
+
+    /// Switch the rating feature on or off; accepted changes are still written.
+    pub fn set_rating_enabled(&mut self, enabled: bool) {
+        self.rating_enabled = enabled;
+    }
+
+    /// True when the rating keys, badge and menu are on.
+    pub fn rating_enabled(&self) -> bool {
+        self.rating_enabled && self.metadata.is_some()
+    }
+
+    /// Rating, flag and label to show for `photo`: what this window saved and what its keys asked for since. `None` in a
+    /// field means "not set by this window" (the sidecar is not read here).
+    pub fn metadata_value(&self, photo: &str) -> XmpMetadata {
+        self.metadata
+            .as_ref()
+            .map(|metadata| metadata.value(photo))
+            .unwrap_or_default()
+    }
+
+    /// Change the photo on screen (the selected cell of Compare), fixed now; with `advance` show the next one at once.
+    /// The write happens later on a worker.
+    pub fn apply_metadata(&mut self, change: XmpChange, advance: bool) -> ChangeSet {
+        if !self.rating_enabled {
+            return ChangeSet::default();
+        }
+        let Some(photo) = self.action_source() else {
+            return ChangeSet::default();
+        };
+        let Some(metadata) = self.metadata.as_mut() else {
+            return ChangeSet::default();
+        };
+        metadata.submit(&photo, change);
+        if advance { self.next() } else { ChangeSet::default() }
+    }
+
+    /// [`apply_metadata`](Self::apply_metadata) for a routed `SetRating` / `SetFlag` / `SetLabel` command.
+    pub fn apply_metadata_command(&mut self, command: ReviewCommand) -> ChangeSet {
+        match command.metadata_change() {
+            Some((change, advance)) => self.apply_metadata(change, advance),
+            None => ChangeSet::default(),
+        }
+    }
+
+    /// The photo a file command or a rating key acts on now.
+    pub(super) fn action_source(&self) -> Option<String> {
+        self.presenter
+            .compare()
+            .selected_path()
+            .or_else(|| self.catalog.current().map(pr_core::catalog::types::CatalogEntry::path))
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned)
+    }
+
+    pub(super) fn metadata_busy(&self) -> bool {
+        self.metadata.as_ref().is_some_and(MetadataCoordinator::is_busy)
+    }
+
+    /// A worker report: tell the user about a failure, start what waited, and let a deferred close go on.
+    pub(super) fn handle_metadata_event(&mut self, event: MetadataEvent) -> ChangeSet {
+        let Some(metadata) = self.metadata.as_mut() else {
+            return ChangeSet::default();
+        };
+        let mut result = ChangeSet::default();
+        if let Some(not_saved) = metadata.complete(event) {
+            let text = self.with_ctx(|ctx| not_saved.message(ctx.texts.code()));
+            self.log.error(&text, None);
+            result.merge(self.set_failure_status(&text));
+        }
+        result.merge(self.resume_after_writes());
+        if let Some(metadata) = self.metadata.as_mut() {
+            for waiter in metadata.take_idle_waiters() {
+                self.file_action_gate.when_released(waiter);
+            }
+        }
+        result
+    }
+
+    /// Starts what waits for writes, once its writes are done.
+    fn resume_after_writes(&mut self) -> ChangeSet {
+        let Some(waiting) = self.after_writes.take() else {
+            return ChangeSet::default();
+        };
+        match waiting {
+            AfterWrites::FileTurn { ticket, source } => {
+                if self
+                    .metadata
+                    .as_ref()
+                    .is_some_and(|metadata| metadata.has_writes_for(&source))
+                {
+                    self.after_writes = Some(AfterWrites::FileTurn { ticket, source });
+                    return ChangeSet::default();
+                }
+                let same_folder = self
+                    .queued_file_commands
+                    .get(&ticket)
+                    .is_some_and(|record| record.epoch == self.folder_load_epoch);
+                // Never act on another photo than the one the command was about to act on.
+                if same_folder && self.action_source().as_deref() != Some(source.as_str()) {
+                    if let Some(turn) = self.queued_file_commands.remove(&ticket).and_then(|record| record.turn) {
+                        turn.finish();
+                    }
+                    let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::ActionNotRun));
+                    return self.set_failure_status(&text);
+                }
+                self.resume_file_turn(ticket)
+            }
+            AfterWrites::Undo => self.undo_after_writes(),
+            AfterWrites::Duplicates { remove_numbered } => self.remove_duplicates_after_writes(remove_numbered),
+        }
+    }
+
+    /// A file action is over: the writes it held back may run.
+    pub(super) fn release_metadata_hold(&mut self) {
+        if let Some(metadata) = self.metadata.as_mut() {
+            metadata.release();
+        }
+    }
+
+    /// Writes that wait for a rename follow the new names, whether or not its folder is still shown.
+    pub(super) fn retarget_metadata_for(&mut self, event: &FileActionEvent) {
+        let FileActionEvent::Renamed { outcome, .. } = event else {
+            return;
+        };
+        let mut renames = PathKeyMap::new();
+        match outcome {
+            ExecOutcome::Single(result) => {
+                let on_disk = if result.succeeded {
+                    !result.no_change
+                } else {
+                    result.source_removed
+                };
+                if on_disk && let Some(destination) = result.destination_path.as_ref() {
+                    renames.insert(result.source.clone(), destination.clone());
+                }
+            }
+            ExecOutcome::Group(result) => {
+                for member in result.members.iter().filter(|member| member.completed) {
+                    if let Some(destination) = member.member.destination.as_ref() {
+                        renames.insert(member.member.source.clone(), destination.clone());
+                    }
+                }
+            }
+            ExecOutcome::Canceled | ExecOutcome::Panicked(_) => {}
+        }
+        if let Some(metadata) = self.metadata.as_mut() {
+            metadata.retarget(&renames);
+        }
+    }
+}

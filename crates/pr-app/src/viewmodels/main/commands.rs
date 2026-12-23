@@ -23,6 +23,7 @@ use pr_core::text::dotnet_path::{get_directory_name, get_file_name};
 use pr_l10n::template::LocArg;
 
 use super::navigation::{Deferred, OpenPurpose};
+use super::rating::AfterWrites;
 use super::state::{ChangeSet, MainEvent, MainProperty, MainViewModel};
 use crate::coordinators::duplicate_cleanup::{DuplicateCleanupCx, DuplicateCleanupEvent, DuplicateCleanupStep};
 use crate::coordinators::file_action_gate::{GateTurn, QueuedOutcome};
@@ -228,11 +229,32 @@ impl MainViewModel {
     /// Runs the command body with its turn (after the second epoch check that follows the Explorer wait). Builds the controller call from
     /// `compare().selected_path()` and `catalog.current().path` read NOW (the live selection when the turn comes), a `FileActionCx` over
     /// the catalog and the sink recorder, then `handle_step`.
+    ///
+    /// Rust-only (R5a): while a rating of that photo (or of a file with its base name) is being written, the command keeps
+    /// its turn and waits (`AfterWrites::FileTurn`); once it runs, later writes of that base name wait for it.
     pub(super) fn run_queued_command(&mut self, ticket: u64, turn: GateTurn) -> ChangeSet {
+        let source = self.action_source();
+        if let Some(source) = source.as_ref()
+            && self
+                .metadata
+                .as_ref()
+                .is_some_and(|metadata| metadata.has_writes_for(source))
+            && let Some(record) = self.queued_file_commands.get_mut(&ticket)
+        {
+            record.turn = Some(turn);
+            self.after_writes = Some(AfterWrites::FileTurn {
+                ticket,
+                source: source.clone(),
+            });
+            return ChangeSet::default();
+        }
         let Some(record) = self.queued_file_commands.remove(&ticket) else {
             turn.finish();
             return ChangeSet::default();
         };
+        if let (Some(source), Some(metadata)) = (source.as_ref(), self.metadata.as_mut()) {
+            metadata.hold_for(source);
+        }
         // INV-4: the gate stays held until the controller reports `Done`, i.e. until the catalog update after the file operation.
         self.active_gate_turn = Some(turn);
         self.sink
@@ -277,6 +299,7 @@ impl MainViewModel {
 
     /// Delivers an executor / undo result: `file_action_controller.handle_event(cx, event)` then `handle_step`.
     pub(super) fn handle_file_action_event(&mut self, event: FileActionEvent) -> ChangeSet {
+        self.retarget_metadata_for(&event);
         self.sink
             .prepare_rename_keep(!self.presenter.is_compare_visible() && !self.presenter.is_present_in_flight());
         let step = {
@@ -315,6 +338,7 @@ impl MainViewModel {
     fn release_active_turn(&mut self) {
         if let Some(turn) = self.active_gate_turn.take() {
             turn.finish();
+            self.release_metadata_hold();
         }
     }
 
@@ -331,7 +355,13 @@ impl MainViewModel {
 
     /// C# `WhenFileActionIdleAsync()` (line 621): `file_action_gate.when_released(waiter)`; true when the gate was already free and the
     /// waiter ran inline. The window close waits with it (R7-7).
+    ///
+    /// Rust-only (R5a): while rating writes are outstanding the waiter is kept until they are done, then handed to the gate.
     pub fn when_file_action_idle(&self, waiter: UiAction) -> bool {
+        if let Some(metadata) = self.metadata.as_ref().filter(|metadata| metadata.is_busy()) {
+            metadata.add_idle_waiter(waiter);
+            return false;
+        }
         self.file_action_gate.when_released(waiter)
     }
 
@@ -344,29 +374,42 @@ impl MainViewModel {
         let gate = self.file_action_gate.clone();
         let mut result = ChangeSet::default();
         let started = gate.run_exclusive(|turn| {
-            self.sink
-                .prepare_rename_keep(!self.presenter.is_compare_visible() && !self.presenter.is_present_in_flight());
-            let current_folder = self.current_session.as_ref().map(|session| session.folder.clone());
-            self.undo_context = Some(UndoContext {
-                undo_epoch: self.folder_load_epoch,
-                current_folder: current_folder.clone(),
-            });
             self.active_gate_turn = Some(turn);
-            let step = {
-                let mut cx = FileActionCx {
-                    catalog: &mut self.catalog,
-                    sink: &mut self.sink,
-                };
-                self.file_action_controller
-                    .undo_last(&mut cx, current_folder.as_deref())
-            };
-            result = self.handle_step(step);
+            result = self.undo_after_writes();
         });
         if !started {
             // Rust-only: an Undo refused by the busy gate says so.
             return self.show_operation_busy();
         }
         result
+    }
+
+    /// The body of [`undo`](Self::undo) with its turn in `active_gate_turn`. Rust-only (R5a): it first waits for every
+    /// accepted rating write and holds later ones back until it is over.
+    pub(super) fn undo_after_writes(&mut self) -> ChangeSet {
+        if self.metadata_busy() {
+            self.after_writes = Some(AfterWrites::Undo);
+            return ChangeSet::default();
+        }
+        if let Some(metadata) = self.metadata.as_mut() {
+            metadata.hold_all();
+        }
+        self.sink
+            .prepare_rename_keep(!self.presenter.is_compare_visible() && !self.presenter.is_present_in_flight());
+        let current_folder = self.current_session.as_ref().map(|session| session.folder.clone());
+        self.undo_context = Some(UndoContext {
+            undo_epoch: self.folder_load_epoch,
+            current_folder: current_folder.clone(),
+        });
+        let step = {
+            let mut cx = FileActionCx {
+                catalog: &mut self.catalog,
+                sink: &mut self.sink,
+            };
+            self.file_action_controller
+                .undo_last(&mut cx, current_folder.as_deref())
+        };
+        self.handle_step(step)
     }
 
     /// Rust-only: the window close was deferred because a file action holds the gate; the status line says an operation
@@ -776,16 +819,29 @@ impl MainViewModel {
         let mut result = ChangeSet::default();
         gate.run_exclusive(|turn| {
             self.duplicate_gate_turn = Some(turn);
-            let step = {
-                let mut cx = DuplicateCleanupCx {
-                    catalog: &mut self.catalog,
-                    sink: &mut self.sink,
-                };
-                self.duplicate_controller.remove_duplicates(&mut cx, remove_numbered)
-            };
-            result = self.handle_duplicate_step(step, true);
+            result = self.remove_duplicates_after_writes(remove_numbered);
         });
         result
+    }
+
+    /// The body of [`remove_duplicates`](Self::remove_duplicates) with its turn in `duplicate_gate_turn`. Rust-only
+    /// (R5a): as [`undo_after_writes`](Self::undo_after_writes), it waits for the rating writes and holds later ones back.
+    pub(super) fn remove_duplicates_after_writes(&mut self, remove_numbered: bool) -> ChangeSet {
+        if self.metadata_busy() {
+            self.after_writes = Some(AfterWrites::Duplicates { remove_numbered });
+            return ChangeSet::default();
+        }
+        if let Some(metadata) = self.metadata.as_mut() {
+            metadata.hold_all();
+        }
+        let step = {
+            let mut cx = DuplicateCleanupCx {
+                catalog: &mut self.catalog,
+                sink: &mut self.sink,
+            };
+            self.duplicate_controller.remove_duplicates(&mut cx, remove_numbered)
+        };
+        self.handle_duplicate_step(step, true)
     }
 
     /// Delivers a hash / recycle / cache-clear result: `duplicate_controller.handle_event(cx, event)`, replay, release the gate turn on
@@ -809,6 +865,7 @@ impl MainViewModel {
         if releases_turn && step != DuplicateCleanupStep::Pending {
             if let Some(turn) = self.duplicate_gate_turn.take() {
                 turn.finish();
+                self.release_metadata_hold();
             }
         }
         result
@@ -820,10 +877,11 @@ impl MainViewModel {
     }
 
     /// C# `DeferCloseForFileAction()` (line 818): false when no file action holds the gate; else cancels a hashing duplicate check and
-    /// returns true (the window close waits with `when_file_action_idle`).
+    /// returns true (the window close waits with `when_file_action_idle`). Rust-only (R5a): also true while rating, flag or
+    /// label writes are outstanding, so a close never drops an accepted one.
     pub fn defer_close_for_file_action(&self) -> bool {
         if !self.is_file_action_in_progress() {
-            return false;
+            return self.metadata_busy();
         }
         self.cancel_duplicate_check();
         true

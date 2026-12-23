@@ -1,6 +1,7 @@
 //! Rust-only texts of the sidecar carrying (`docs/LIGHTROOM-PLAN.md` R4a): the language catalogs are synced from C# and have
-//! no keys for them. English and Vietnamese by the current UI language code, English for every other language. The plan's
-//! shared table (PR R5a) replaces this one.
+//! no keys for them. English and Vietnamese by the current UI language code, English for every other language. They stay
+//! here because `pr-core` itself writes these sentences; the texts only the app shows are in `pr-app`
+//! `localization::feature_texts` (PR R5a), with the same Vietnamese words for the same things.
 
 use super::types::CompanionReport;
 use crate::text::dotnet_path::get_file_name;
