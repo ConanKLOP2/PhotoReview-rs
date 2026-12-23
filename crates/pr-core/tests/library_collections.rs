@@ -250,3 +250,72 @@ fn a_change_that_would_make_the_file_too_large_to_read_is_refused() {
     assert_eq!(f.text(), before);
     assert_eq!(members(&store), paths(&[r"C:\1.jpg"]));
 }
+
+#[test]
+fn toggling_adds_every_file_of_a_photo_or_removes_them_all() {
+    let f = Fixture::new();
+    let store = f.store();
+    let pair = paths(&[r"C:\p\1.jpg", r"C:\p\1.cr3"]);
+
+    assert!(store.toggle("Quick Collection", &pair).expect("add"));
+    assert_eq!(members(&store), pair);
+    assert!(
+        !store
+            .toggle("quick collection", &paths(&[r"C:\P\1.CR3", r"C:\p\1.jpg"]))
+            .expect("remove")
+    );
+    assert!(members(&store).is_empty());
+
+    store.add("Quick Collection", &paths(&[r"C:\p\1.cr3"])).expect("add");
+    assert!(
+        !store
+            .toggle("Quick Collection", &pair)
+            .expect("one member is enough to remove")
+    );
+    assert!(members(&store).is_empty());
+}
+
+#[test]
+fn a_taken_name_is_neither_created_nor_renamed_to() {
+    let f = Fixture::new();
+    f.put(br#"{"version":1,"collections":[{"name":"Trip","colour":"red","members":["C:\\1.jpg"]},{"name":"Other","members":[]}]}"#);
+    let store = f.store();
+    let before = f.text();
+
+    assert!(!store.create("TRIP").expect("taken"));
+    assert!(!store.rename("Trip", "other").expect("taken"));
+    assert!(!store.rename("Gone", "New").expect("no such collection"));
+    assert!(!store.delete("Gone").expect("no such collection"));
+    assert_eq!(f.text(), before);
+
+    assert!(store.rename("trip", "TRIP").expect("case only"));
+    assert!(store.create("New").expect("create"));
+    assert!(store.delete("OTHER").expect("delete"));
+    let value: serde_json::Value = serde_json::from_str(&f.text()).expect("json");
+    assert_eq!(value["collections"][0]["name"], "TRIP");
+    assert_eq!(value["collections"][0]["colour"], "red");
+    assert_eq!(value["collections"][0]["members"], serde_json::json!([r"C:\1.jpg"]));
+    assert_eq!(value["collections"][1]["name"], "New");
+    assert_eq!(value["collections"].as_array().map(Vec::len), Some(2));
+}
+
+#[test]
+fn loading_without_a_file_creates_nothing() {
+    let f = Fixture::new();
+    assert!(f.store().load().expect("no file").is_empty());
+    assert!(!f.file.parent().expect("folder").exists());
+}
+
+#[test]
+fn a_damaged_file_refuses_every_change() {
+    let f = Fixture::new();
+    f.put(b"{");
+    let store = f.store();
+    let one = paths(&[r"C:\1.jpg"]);
+
+    assert!(matches!(store.toggle("a", &one), Err(StoreError::Damaged)));
+    assert!(matches!(store.create("a"), Err(StoreError::Damaged)));
+    assert!(matches!(store.rename("a", "b"), Err(StoreError::Damaged)));
+    assert!(matches!(store.delete("a"), Err(StoreError::Damaged)));
+    assert_eq!(f.text(), "{");
+}

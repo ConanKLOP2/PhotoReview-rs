@@ -15,6 +15,7 @@ use std::time::Duration;
 use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter};
 use pr_app::coordinators::metadata_index::{MetadataSource, PreloadGate};
 use pr_app::localization::feature_texts::{self, FeatureText};
+use pr_app::menus::collections::CollectionAction;
 use pr_app::menus::library::{self, LibraryAction};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::CollectionStore;
@@ -702,6 +703,76 @@ fn members(rig: &Rig, store: &CollectionStore) -> Vec<String> {
             member.get(folder.len()..).map_or_else(|| member.clone(), str::to_owned)
         })
         .collect()
+}
+
+#[test]
+fn showing_a_collection_keeps_only_its_photos_together_with_the_filter() {
+    let mut rig = Rig::new();
+    collect(&mut rig, &["2.jpg", "3.jpg"]);
+    // Read the list, as a folder open does.
+    rig.env.open(&rig.folder.clone());
+
+    rig.env.vm.show_collection(Some("TRIP".to_owned()));
+    rig.env.settle();
+    assert_eq!(rig.listed(), ["2.jpg", "3.jpg"]);
+    assert_eq!(rig.env.vm.library_collection(), Some("TRIP"));
+
+    rig.apply_stars(5);
+    rig.env.settle();
+    assert_eq!(rig.listed(), ["3.jpg"], "the filter and the collection");
+
+    rig.env.vm.apply_library_view(Filter::default(), None);
+    rig.env.settle();
+    assert_eq!(
+        rig.listed(),
+        ["2.jpg", "3.jpg"],
+        "the collection stays without a filter"
+    );
+
+    rig.env.vm.clear_library_view();
+    rig.env.settle();
+    assert_eq!(rig.listed().len(), 4);
+    assert_eq!(rig.env.vm.library_collection(), None);
+}
+
+#[test]
+fn a_collection_without_a_photo_here_is_dropped_and_another_folder_forgets_it() {
+    let mut rig = Rig::new();
+    let store = collect(&mut rig, &["2.jpg"]);
+    store.create("empty").expect("create");
+    rig.env.open(&rig.folder.clone());
+
+    rig.env.vm.show_collection(Some("empty".to_owned()));
+    rig.env.settle();
+    assert_eq!(rig.listed().len(), 4);
+    assert_eq!(rig.env.vm.library_collection(), None);
+    assert_eq!(rig.env.vm.status_text(), dropped_text());
+
+    rig.env.vm.show_collection(Some("trip".to_owned()));
+    rig.env.settle();
+    rig.env.open(&rig.folder.clone());
+    assert_eq!(rig.listed().len(), 4);
+    assert_eq!(rig.env.vm.library_collection(), None);
+}
+
+#[test]
+fn deleting_the_shown_collection_shows_every_photo_again() {
+    let mut rig = Rig::new();
+    collect(&mut rig, &["2.jpg"]);
+    rig.env.open(&rig.folder.clone());
+    rig.env.vm.show_collection(Some("trip".to_owned()));
+    rig.env.settle();
+    assert_eq!(rig.listed(), ["2.jpg"]);
+
+    let state = rig.env.vm.collection_menu_state().expect("menu");
+    let delete = CollectionAction::Delete("trip".to_owned());
+    rig.env
+        .vm
+        .apply_collection_action(&state.photo, state.folder_epoch, &delete);
+    rig.env.settle();
+
+    assert_eq!(rig.listed().len(), 4);
+    assert_eq!(rig.env.vm.library_collection(), None);
 }
 
 #[test]

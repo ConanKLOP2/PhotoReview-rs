@@ -1,6 +1,7 @@
 //! Menu model and builders.
 
 pub mod builder;
+pub mod collections;
 pub mod library;
 pub mod model;
 pub mod rating;

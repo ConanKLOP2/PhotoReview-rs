@@ -22,6 +22,8 @@ pub struct RouteState {
     pub has_capture_pair: bool,
     /// Rust-only (R5a): the rating, flag and label keys are on. Off: the router behaves as C#.
     pub rating_enabled: bool,
+    /// Rust-only (L8): there is a collection store, so `B` toggles the Quick Collection.
+    pub collections_enabled: bool,
 }
 
 impl RouteState {
@@ -35,6 +37,7 @@ impl RouteState {
             is_compare_visible: false,
             has_capture_pair: false,
             rating_enabled: false,
+            collections_enabled: false,
         }
     }
 }
@@ -225,6 +228,15 @@ impl ShortcutRouter {
             && let Some(command) = self.rating_command(key, modifiers)
         {
             return Some(command);
+        }
+        // Rust-only (L8): a key the user bound to a command or an action keeps that meaning.
+        if state.collections_enabled
+            && bare
+            && key == KeyId::B
+            && !self.bindings.claims(key)
+            && !self.actions.iter().any(|action| action.key == key)
+        {
+            return Some(ReviewCommand::TOGGLE_QUICK_COLLECTION);
         }
         if !chord && is(b.compare) {
             let nothing_to_toggle = !state.is_compare_visible && !state.has_compare_pair;

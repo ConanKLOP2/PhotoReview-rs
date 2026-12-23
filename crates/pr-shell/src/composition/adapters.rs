@@ -98,6 +98,10 @@ impl DialogService for SharedDialogService {
     fn prompt_rename(&self, request: &RenamePromptRequest) -> Option<String> {
         self.0.prompt_rename(request)
     }
+
+    fn prompt_text(&self, title: &str, label: &str, initial: &str) -> Option<String> {
+        self.0.prompt_text(title, label, initial)
+    }
 }
 
 /// `IClipboardService` of the shell as a `Box<dyn ClipboardService>` (`MainViewModelDeps::clipboard`). The shared `Rc` stays with `ShellServices` (the Recovery and Diagnostics

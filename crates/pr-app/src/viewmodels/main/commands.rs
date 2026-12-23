@@ -25,6 +25,7 @@ use pr_core::settings::external_editors::{ExternalEditor, ExternalEditors};
 use pr_core::text::dotnet_path::{get_directory_name, get_file_name};
 use pr_l10n::template::LocArg;
 
+use super::collections::CollectionOp;
 use super::navigation::{Deferred, OpenPurpose};
 use super::rating::AfterWrites;
 use super::state::{ChangeSet, MainEvent, MainProperty, MainViewModel};
@@ -330,7 +331,10 @@ impl MainViewModel {
             };
             self.file_action_controller.handle_event(&mut cx, event)
         };
-        self.handle_step(step)
+        let result = self.handle_step(step);
+        // Rust-only (L8): the job moved the members with the files; read them again.
+        self.queue_collection_op(CollectionOp::Load);
+        result
     }
 
     /// Applies a controller step after the sink calls were replayed: `Pending` keeps the turn in `active_gate_turn`; `Done(Finished)`
@@ -392,7 +396,12 @@ impl MainViewModel {
     /// waiter ran inline. The window close waits with it (R7-7).
     ///
     /// Rust-only (R5a): while rating writes are outstanding the waiter is kept until they are done, then handed to the gate.
+    /// The same for collection writes (L8).
     pub fn when_file_action_idle(&self, waiter: UiAction) -> bool {
+        if self.collections_outstanding() {
+            self.hold_for_collections(waiter);
+            return false;
+        }
         if let Some(metadata) = self.metadata.as_ref().filter(|_| self.metadata_outstanding()) {
             metadata.add_idle_waiter(waiter);
             return false;
@@ -963,7 +972,7 @@ impl MainViewModel {
             self.cancel_duplicate_check();
             true
         } else {
-            self.metadata_outstanding()
+            self.metadata_outstanding() || self.collections_outstanding()
         };
         self.close_deferred.set(self.close_deferred.get() || defer);
         defer
