@@ -3,8 +3,10 @@
 #![cfg(windows)]
 
 use std::collections::BTreeSet;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use pr_core::abstractions::FileSystem;
 use pr_core::io::physical::PhysicalFileSystem;
@@ -13,7 +15,7 @@ use pr_imaging::exif_parser;
 use pr_platform_win::wic::export::{ExportError, publish_export};
 use pr_platform_win::wic::export_exif::{build_export_exif, insert_exif, source_exif_block};
 use pr_test_support::raw::{self, TiffBytes, at, long, short};
-use pr_test_support::{FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan, TempRoot};
+use pr_test_support::{FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan, HookFileSystem, TempRoot};
 
 const SOURCE: &str = r"C:\photos\a.cr3";
 const TARGET: &str = r"C:\photos\Export\a.jpg";
@@ -323,6 +325,57 @@ fn existing_export_folder_is_kept_after_a_failure() {
     assert!(result.is_err());
     assert!(disk.directory_exists(Path::new(FOLDER)));
     assert_eq!(disk.all_files(), vec![PathBuf::from(SOURCE)]);
+}
+
+#[test]
+fn missing_photo_folder_is_not_created_again() {
+    let disk = Arc::new(FakeFileSystem::new());
+
+    let result = publish(disk.as_ref());
+
+    assert!(matches!(result, Err(ExportError::Io(_))), "{result:?}");
+    assert!(!disk.directory_exists(Path::new(r"C:\photos")));
+    assert!(disk.all_files().is_empty());
+}
+
+/// A disk on which another export removes the still empty `Export` folder right before the first temp file is opened.
+/// With `fail_retry` the second open fails.
+fn folder_removed_before_open(disk: &Arc<FakeFileSystem>, fail_retry: bool) -> HookFileSystem {
+    let hooked = HookFileSystem::new(Arc::clone(disk));
+    let other = Arc::clone(disk);
+    let opens = AtomicUsize::new(0);
+    hooked.set_open_append_hook(Some(Arc::new(move |_: &Path| {
+        if opens.fetch_add(1, Ordering::SeqCst) == 0 {
+            assert!(other.try_delete_empty_directory(Path::new(FOLDER)));
+            None
+        } else {
+            fail_retry.then(|| io::Error::other("disk failure"))
+        }
+    })));
+    hooked
+}
+
+#[test]
+fn export_folder_removed_before_the_temp_is_opened_is_made_again() {
+    let disk = disk();
+    disk.add_dir(FOLDER);
+
+    let written = publish(&folder_removed_before_open(&disk, false)).expect("published");
+
+    assert_eq!(written, PathBuf::from(TARGET));
+    assert_eq!(disk.file_content(TARGET), Some(jpeg()));
+    assert_eq!(disk.all_files(), vec![PathBuf::from(SOURCE), PathBuf::from(TARGET)]);
+}
+
+#[test]
+fn folder_made_again_is_removed_when_the_export_then_fails() {
+    let disk = disk();
+    disk.add_dir(FOLDER);
+
+    let result = publish(&folder_removed_before_open(&disk, true));
+
+    assert!(matches!(result, Err(ExportError::Io(_))), "{result:?}");
+    assert_only_the_source_is_left(&disk);
 }
 
 #[test]
