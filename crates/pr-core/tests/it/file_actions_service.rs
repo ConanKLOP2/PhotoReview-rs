@@ -13,7 +13,7 @@
 //! * four C# tests assert with `RecoveryFileCheck`; their ports assert the disk state instead.
 //! * `DIVERGENCE:` lines mark the C# behaviour the Rust port cannot reproduce by construction (see each test).
 
-mod common_file_actions;
+use crate::common_file_actions;
 
 use std::io;
 use std::path::Path;

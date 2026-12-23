@@ -2,8 +2,8 @@
 //! `permanently_deleted` and `skipped_missing` that the action results carry, and the photo path `find_companions`
 //! reports. Every journal fault is made by the in-memory disk; the Recycle Bin is a fake (never the real one).
 
-mod common_file_actions;
-mod undo_support;
+use crate::common_file_actions;
+use crate::undo_support;
 
 use std::io;
 use std::path::Path;

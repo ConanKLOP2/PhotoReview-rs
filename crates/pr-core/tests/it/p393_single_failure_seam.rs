@@ -2,7 +2,7 @@
 //! `permanently_deleted: run.permanent && mutation_completed` is observable. Production never raises that fault. No Recycle Bin is touched:
 //! the bin is `ScenarioBin` over the in-memory disk.
 
-mod common_file_actions;
+use crate::common_file_actions;
 
 use std::io;
 use std::sync::Arc;

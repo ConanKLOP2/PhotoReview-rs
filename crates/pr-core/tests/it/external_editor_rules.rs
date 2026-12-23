@@ -182,9 +182,12 @@ fn dump(settings: &AppSettings, known: &HashSet<String>) -> Value {
 }
 #[test]
 fn every_external_editor_rule_matches_the_csharp_golden() {
-    let inputs: Value =
-        serde_json::from_str(include_str!("../../../tests/golden-inputs/external-editor-rules.json")).unwrap();
-    let golden: Value = serde_json::from_str(include_str!("../../../tests/golden/external-editor-rules.json")).unwrap();
+    let inputs: Value = serde_json::from_str(include_str!(
+        "../../../../tests/golden-inputs/external-editor-rules.json"
+    ))
+    .unwrap();
+    let golden: Value =
+        serde_json::from_str(include_str!("../../../../tests/golden/external-editor-rules.json")).unwrap();
     let inputs = inputs["cases"].as_array().unwrap();
     let expected = golden["cases"].as_array().unwrap();
     assert_eq!(inputs.len(), 77);

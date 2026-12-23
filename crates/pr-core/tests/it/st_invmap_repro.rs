@@ -7,8 +7,7 @@
 //!
 //! This test is EXPECTED TO FAIL on master until the production code re-stats right before the delete. Fakes only
 //! (`ScriptedFs`, `ScriptedBin`): the real Recycle Bin is never touched.
-#[path = "recovery_retry_support/mod.rs"]
-mod recovery_retry_support;
+use crate::recovery_retry_support;
 
 use pr_core::file_actions::journal_line::{JournalEntry, JournalGroupMember};
 use pr_core::model::{FileOperationType, JournalState};

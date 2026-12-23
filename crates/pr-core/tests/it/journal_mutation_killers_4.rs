@@ -1,6 +1,6 @@
 //! Tests (part 4) for `recovery_retry.rs`. Scripted fakes only (no real disk, no Recycle Bin, no sleeps).
 
-mod recovery_retry_support;
+use crate::recovery_retry_support;
 
 use recovery_retry_support::*;
 

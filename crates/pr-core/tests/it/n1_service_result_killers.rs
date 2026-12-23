@@ -2,7 +2,7 @@
 //! `group_failure`, `inspect_group_member`) that no earlier test read. Each test names the mutants it kills. Hand-written, no golden file, no sleep;
 //! everything runs on the in-memory disk of the shared fixture (nothing touches the real Recycle Bin).
 
-mod common_file_actions;
+use crate::common_file_actions;
 
 use std::io;
 use std::path::Path;

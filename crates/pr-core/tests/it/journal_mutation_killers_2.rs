@@ -1,6 +1,6 @@
 //! Tests (part 2) for `recovery_retry.rs` Prepared entries. Scripted fakes only (no real disk, no Recycle Bin, no sleeps).
 
-mod recovery_retry_support;
+use crate::recovery_retry_support;
 
 use pr_core::file_actions::errors::RETRY_VERIFY_FAILED;
 use pr_core::file_actions::journal_line::{JournalDateTime, JournalEntry, JournalGroupMember};

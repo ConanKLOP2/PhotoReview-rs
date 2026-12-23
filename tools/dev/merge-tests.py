@@ -28,11 +28,19 @@ ISOLATION = [
      "ambient localizer / UI culture"),
     (r"\bAppLog::global\(\)\s*\.\s*set_|\bcaptured_log\(\)", "global AppLog"),
     (r"\berror_log::configure\b", "configured error-log path"),
-    (r"\b(?:set_active|apply_choice)\(|\bchanged_handler_count\b", "active theme"),
+    (r"\b(?:set_active|apply_choice)\(|(?<![.\w])changed_handler_count\b", "active theme"),
     (r"\bremember_page\(", "remembered settings page"),
     (r"\bCreateToolhelp32Snapshot\b|\bGetProcessHandleCount\b", "counts threads or handles of the process"),
+    (r"\bPhotoReviewPerf::log\(\)|\bPerfCsvListener::(?:try_start|start_for_test)", "process-wide perf listeners"),
+    (r"\bDiagOptions::reset_for_tests\b", "process-wide diagnostic options snapshot"),
+    (r"\bcurrent_exe\b|\bCARGO_BIN_EXE_", "spawns its own or a built executable"),
     (r"#!\[(?!cfg\(|allow\(|expect\()", "crate attribute"),
 ]
+
+# Files that need their own process for a reason no pattern can see: {(crate, stem): reason}.
+KEEP = {
+    ("pr-core", "q4_perf_timestamp_first_call"): "asserts the first timestamp call of the process",
+}
 
 
 def read(path):
@@ -85,8 +93,10 @@ def rewrite(text, stem, helpers, shared_files):
 
     # #[path = "common/x.rs"] mod y;
     def path_mod(m):
-        alias = "" if m["name"] == m["file"] else " as " + m["name"]
-        return f'{m["attrs"]}use crate::{m["dir"]}::{m["file"]}{alias};'
+        # `dir/mod.rs` is the module `dir` itself.
+        target, last = (m["dir"], m["dir"]) if m["file"] == "mod" else (f'{m["dir"]}::{m["file"]}', m["file"])
+        alias = "" if m["name"] == last else " as " + m["name"]
+        return f'{m["attrs"]}use crate::{target}{alias};'
 
     text = re.sub(
         r'(?m)^#\[path\s*=\s*"(?P<dir>' + dirs + r')/(?P<file>\w+)\.rs"\]\r?\n' + ATTRS + r"mod (?P<name>\w+);",
@@ -175,6 +185,8 @@ def main(argv=None):
             reasons.append("harness = false")
         if stem in keep:
             reasons.append("--keep")
+        if (a.crate, stem) in KEEP:
+            reasons.append(KEEP[a.crate, stem])
         if reasons:
             separate[stem] = reasons
         else:

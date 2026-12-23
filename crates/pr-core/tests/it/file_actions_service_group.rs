@@ -14,7 +14,7 @@
 //! * `DIVERGENCE:` marks the C# behaviour the Rust port reproduces differently by construction (no thread hop, no
 //!   `catch (Exception)` arm for a panic; see each test).
 
-mod common_file_actions;
+use crate::common_file_actions;
 
 use std::io;
 use std::path::Path;

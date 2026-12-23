@@ -2,7 +2,7 @@
 //! files back but could not write its Committed line says so in `UndoResult::journal_error`. In-memory disk and fake bin
 //! only (never the real Recycle Bin, AGENTS.md).
 
-mod undo_support;
+use crate::undo_support;
 
 use pr_core::file_actions::types::UndoResult;
 use pr_core::file_actions::undo::UndoService;

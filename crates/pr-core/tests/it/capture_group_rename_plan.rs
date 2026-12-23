@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 #[test]
 fn golden_capture_group_plan_matches_all_11_cases() {
     let input: Value =
-        serde_json::from_str(include_str!("../../../tests/golden-inputs/w9-r1-rename-policy.json")).unwrap();
+        serde_json::from_str(include_str!("../../../../tests/golden-inputs/w9-r1-rename-policy.json")).unwrap();
     let golden = golden::load("w9-r1-rename-policy");
     let cases = golden
         .cases

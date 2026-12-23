@@ -13,7 +13,7 @@
 //! `io::Error` of kind `AlreadyExists` with the oracle's text (an `io::Error` cannot carry both a text and a raw OS code;
 //! nothing in the service reads the code).
 
-mod common_file_actions;
+use crate::common_file_actions;
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Cursor, Write};

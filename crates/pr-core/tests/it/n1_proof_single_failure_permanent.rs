@@ -3,7 +3,7 @@
 //! permanent-delete arm of `run_single` after `run.permanent` was decided and asserts `false` for each, and `true` for the successful permanent delete.
 //! Meant to PASS with the original code and the mutant. The completeness of the exit list is a reading of `run_single`.
 
-mod common_file_actions;
+use crate::common_file_actions;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

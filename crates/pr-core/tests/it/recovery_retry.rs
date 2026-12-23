@@ -4,7 +4,7 @@
 //! NOT PORTED (see the comment at each): `Constructor_NullValidation` (parameters cannot be null in Rust) and the `...RunsMutationOffCallerThread` tests
 //! (the call is blocking; their twins assert the mutation runs on the calling thread).
 
-mod recovery_retry_support;
+use crate::recovery_retry_support;
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};

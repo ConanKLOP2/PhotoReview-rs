@@ -3,7 +3,7 @@
 //! golden row: the result (or thrown exception), the journal text byte for byte, files and bin items, logged calls, gate state and live marker.
 //! Golden files are never edited: a disagreement is a behaviour difference from C#. The six `needs_stat_seam` cases run; nothing is skipped.
 
-mod recovery_retry_support;
+use crate::recovery_retry_support;
 
 use std::io;
 use std::sync::Arc;

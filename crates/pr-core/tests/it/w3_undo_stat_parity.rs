@@ -1,6 +1,6 @@
 //! Regression tests for the three Recycle stat sites in UndoService (C# baseline 7eaee2a2).
 //! In-memory fakes only: no user files, config or real Recycle Bin.
-mod undo_support;
+use crate::undo_support;
 
 use pr_core::abstractions::{AppendStream, FileStat, FileSystem, ReadSeek};
 use pr_core::file_actions::undo::{EnglishUndoTexts, UndoService, UndoTexts};

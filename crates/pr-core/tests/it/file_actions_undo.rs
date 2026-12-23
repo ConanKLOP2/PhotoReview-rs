@@ -17,7 +17,7 @@
 //! * `DIVERGENCE`: the bin's shell error is an `io::Error` (`RecycleBin::try_restore` returns `io::Result<bool>`), so
 //!   the C# throwing-bin tests port as they are.
 
-mod undo_support;
+use crate::undo_support;
 
 use std::collections::HashSet;
 use std::io;

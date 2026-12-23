@@ -2,7 +2,7 @@
 //! and #547): undoing a single Recycle is journaled Prepared -> Committed/Failed before the bin is touched, and a retry
 //! reuses the journal Id. Fakes only (never the real Recycle Bin, AGENTS.md).
 
-mod undo_support;
+use crate::undo_support;
 
 use std::io;
 use std::sync::{Arc, Mutex};

@@ -2,7 +2,7 @@
 //! Before this change `FileActionService::end()` was `pub` and stored 0 unconditionally, so a stale or duplicate `end()`
 //! cleared the in-progress flag of a LATER action. Fakes only (in-memory disk); nothing touches the real Recycle Bin.
 
-mod common_file_actions;
+use crate::common_file_actions;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;

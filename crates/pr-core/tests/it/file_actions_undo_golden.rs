@@ -2,7 +2,7 @@
 //! C# `UndoService` + `OperationJournal` by `tools/oracle-cs/Commands/W3-05.cs` (command `undo-scenarios`). Per step it compares
 //! the undo result, bin calls and state, then the final disk listing and the journal text (guids normalized; INV-6 line format).
 
-mod undo_support;
+use crate::undo_support;
 
 use std::sync::{Arc, Mutex};
 

@@ -1,7 +1,7 @@
 //! Port of `PhotoReview.Core.Tests/FileActions/MutationRestatTests.cs`: Move and Copy
 //! re-check the preflight fingerprint of the source right before the mutation. Fakes only.
 
-mod common_file_actions;
+use crate::common_file_actions;
 
 use std::path::Path;
 use std::sync::Arc;

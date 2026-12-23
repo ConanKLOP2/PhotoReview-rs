@@ -1,7 +1,7 @@
 //! Killer tests: the re-stat that guards a Recycle between the Prepared line and the mutation must refuse a replacement
 //! that differs in EITHER the length OR the write time. No sleeps; in-memory disk and bin; nothing real is touched.
 
-mod common_file_actions;
+use crate::common_file_actions;
 
 use std::path::Path;
 use std::sync::Arc;
