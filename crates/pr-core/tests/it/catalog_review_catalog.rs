@@ -94,6 +94,31 @@ fn no_groups(c: &ReviewCatalog) -> bool {
     c.entries_snapshot().iter().all(|e| e.capture_group.is_none())
 }
 
+#[test]
+fn shared_snapshot_copies_every_entry_and_stays_after_a_change() {
+    let mut c = ReviewCatalog::new();
+    reset_entries(
+        &mut c,
+        &[
+            "C:\\photos\\a.jpg",
+            "C:\\photos\\a.cr2",
+            "C:\\photos\\b.jpg",
+            "C:\\photos\\c.jpg",
+        ],
+        RawPairMode::PreferJpeg,
+    );
+    assert!(c.update_metadata("C:\\photos\\b.jpg", 99, stamp(), Some(6000), Some(4000)));
+
+    let snapshot = c.shared_snapshot();
+
+    assert_eq!(&snapshot[..], c.entries_snapshot().as_slice());
+    assert_eq!(snapshot.len(), 3);
+    c.remove("C:\\photos\\b.jpg");
+    assert_eq!(c.count(), 2);
+    assert_eq!(snapshot.len(), 3);
+    assert_eq!(snapshot[1].length, Some(99));
+}
+
 // ReviewCatalogTests
 
 #[test]

@@ -37,6 +37,24 @@ fn normal_folder_populates_catalog_and_presents_first_image() {
     assert!(matches!(env.sink.calls[2], Call::Present { .. }));
 }
 
+// C#: `firstByPath` with `TryAdd`: every entry of one case-insensitive path is the FIRST scanned one, although the
+// ordinal tie-break sorts the other spelling first.
+#[test]
+fn a_listing_with_case_insensitive_duplicates_uses_the_first_scanned_spelling() {
+    let mut env = Env::new();
+    env.set_sort(ImageSortMode::Name);
+    env.add_dir("C:\\photos");
+    env.add("C:\\photos\\a.jpg", 4);
+    env.add("C:\\photos\\A.JPG", 4);
+
+    env.open("C:\\photos", None);
+    env.pump();
+
+    let entries = env.catalog.entries_snapshot();
+    let paths: Vec<&str> = entries.iter().map(|entry| entry.path()).collect();
+    assert_eq!(paths, ["C:\\photos\\a.jpg", "C:\\photos\\a.jpg"]);
+}
+
 // C#: FolderLoadCoordinatorTests.LoadAsync_RawPairModeGroupsImagesAndKeepsXmpOutOfExplorerAndReadabilityProbe
 #[test]
 fn raw_pair_mode_groups_images_and_keeps_xmp_out_of_explorer_and_probe() {

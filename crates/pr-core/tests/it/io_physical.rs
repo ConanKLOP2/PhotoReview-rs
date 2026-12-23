@@ -814,6 +814,26 @@ fn enumerate_files_matches_pattern_and_respects_top_directory_only(h: &Harness) 
     );
 }
 
+// The listing translates its pattern once and reuses one name buffer: every name is still matched on its own.
+#[test]
+#[ignore = "native"]
+fn enumerate_files_translates_the_pattern_for_every_listed_name() {
+    let root = TempRoot::new("physfs-pattern");
+    for name in ["noext", "a.jpg", "ab.jpg", "abc.jpg"] {
+        fs::write(root.join(name), b"x").unwrap();
+    }
+    let listed = |pattern: &str| {
+        let mut names = names_of(&phys().enumerate_files(root.path(), pattern).unwrap());
+        names.sort();
+        names
+    };
+
+    assert_eq!(listed("*."), vec!["noext"]);
+    assert_eq!(listed("a?.jpg"), vec!["a.jpg", "ab.jpg"]);
+    assert_eq!(listed("*.*"), vec!["a.jpg", "ab.jpg", "abc.jpg", "noext"]);
+    assert_eq!(listed(""), vec!["a.jpg", "ab.jpg", "abc.jpg", "noext"]);
+}
+
 // C#: FileSystemContractTests.EnumerateDirectoriesListsImmediateSubdirectories
 fn enumerate_directories_lists_immediate_subdirectories(h: &Harness) {
     let parent = h.combine(&["Parent"]);
