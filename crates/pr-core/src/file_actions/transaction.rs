@@ -194,6 +194,20 @@ impl<'a> JournalTransaction<'a> {
         self.mutation_completed = true;
     }
 
+    /// Rust-only (R4b): takes the members that did not go through out of the manifest, so that the Committed line never
+    /// claims them. Call only right before [`commit`](Self::commit): a retry's conditional appends compare with the
+    /// Prepared line as written.
+    pub(crate) fn drop_members(&mut self, sources: &[String]) {
+        if sources.is_empty() {
+            return;
+        }
+        if let Some(members) = self.prepared.group_members.as_mut() {
+            members.retain(|member| !sources.contains(&member.source));
+            let all_permanent = !members.is_empty() && members.iter().all(|member| member.permanent);
+            self.prepared.permanent = all_permanent.then_some(true);
+        }
+    }
+
     /// C# `Commit(out string? journalError)`: `committed = prepared` with `state = Committed` and `timestamp_utc =
     /// JournalDateTime::utc(clock.utc_now())` (every other field, including a retry's `error`/`error_code`, kept);
     /// `journal.append(&committed)` UNCONDITIONALLY (also for a retry). An append error does not undo the mutation: it is

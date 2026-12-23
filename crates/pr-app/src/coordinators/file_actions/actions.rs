@@ -673,6 +673,20 @@ impl FileActionController {
                 CompanionText::AlreadyThere(&there),
             ));
         }
+        if !report.not_recycled.is_empty() {
+            let kept = names(&report.not_recycled);
+            parts.push(companion_texts::text_for(
+                localizer.code(),
+                CompanionText::NotRecycled(&kept),
+            ));
+        }
+        if !report.recycle_unconfirmed.is_empty() {
+            let gone = names(&report.recycle_unconfirmed);
+            parts.push(companion_texts::text_for(
+                localizer.code(),
+                CompanionText::RecycleUnconfirmed(&gone),
+            ));
+        }
         (!parts.is_empty()).then(|| parts.join(" "))
     }
 
@@ -995,17 +1009,19 @@ impl FileActionController {
             // latched before the folder check and the success statuses, so nothing can drop or replace it.
             cx.sink.note_journal_not_saved();
         }
-        if let IoResult::Single(single) = &result {
-            if single.rollback_incomplete {
-                self.deps.log.error(
-                    &format!(
-                        "File action {operation:?} on {} failed and left files out of place: {}",
-                        flight.source,
-                        single.error.as_deref().unwrap_or_default()
-                    ),
-                    None,
-                );
-            }
+        let (incomplete, left_error) = match &result {
+            IoResult::Single(single) => (single.rollback_incomplete, single.error.as_deref()),
+            IoResult::Group(group) => (group.rollback_incomplete, group.error.as_deref()),
+        };
+        if incomplete {
+            self.deps.log.error(
+                &format!(
+                    "File action {operation:?} on {} failed and left files out of place: {}",
+                    flight.source,
+                    left_error.unwrap_or_default()
+                ),
+                None,
+            );
         }
         let source_removed = match &result {
             IoResult::Group(g) => {
@@ -1130,6 +1146,7 @@ impl FileActionController {
         match result {
             IoResult::Group(group_result) => {
                 self.with_undo(|u| u.register_group(group_result)); // also the completed members of a part-way failed Delete
+                let sidecars = self.sidecar_notice(group_result.companions.as_deref());
                 if group_result.succeeded && journal_not_saved {
                     // More important than "press Ctrl+Z": Undo may not see this action.
                     cx.sink
@@ -1138,10 +1155,11 @@ impl FileActionController {
                     let target = group_result.entry.as_ref().and_then(|e| e.destination.clone());
                     if operation == FileOperationType::Move && target.is_some() {
                         let folder = target.as_deref().and_then(get_directory_name).unwrap_or_default();
-                        cx.sink.show_late_action_status(&self.status_of(
+                        let text = self.status_of(
                             keys::STATUS_LATE_MOVE_UNDOABLE,
                             &[LocArg::new("fileName", name.clone()), LocArg::new("folder", folder)],
-                        ));
+                        );
+                        cx.sink.show_late_action_status(&with_note(text, sidecars.as_deref()));
                     } else if operation == FileOperationType::Recycle {
                         // `permanently_deleted` is true when ANY member went for good: say exactly which ones.
                         let permanent_names: Vec<String> = group_result
@@ -1170,8 +1188,13 @@ impl FileActionController {
                                 &[LocArg::new("fileName", name.clone())],
                             )
                         };
-                        cx.sink.show_late_action_status(&text);
+                        cx.sink.show_late_action_status(&with_note(text, sidecars.as_deref()));
                     }
+                }
+                if !group_result.succeeded && group_result.rollback_incomplete {
+                    // R4a: the switch of folder must not hide files left half way.
+                    let text = self.action_failed_status(&flight.action_name, group_result.error.as_deref());
+                    cx.sink.show_late_failure_status(&text);
                 }
                 let processed = group_result.members.iter().filter(|m| m.completed).count();
                 if !group_result.succeeded && operation == FileOperationType::Recycle && processed > 0 {
@@ -1583,17 +1606,14 @@ impl FileActionController {
                     cx.sink.show_late_action_status(&with_note(text, sidecars.as_deref()));
                 }
             }
-            FileOperationType::Recycle if result.permanently_deleted => {
-                cx.sink.show_late_action_status(&self.status_of(
-                    keys::STATUS_LATE_DELETED_PERMANENTLY,
-                    &[LocArg::new("fileName", file_name)],
-                ));
-            }
             FileOperationType::Recycle => {
-                cx.sink.show_late_action_status(&self.status_of(
-                    keys::STATUS_LATE_RECYCLE_UNDOABLE,
-                    &[LocArg::new("fileName", file_name)],
-                ));
+                let key = if result.permanently_deleted {
+                    keys::STATUS_LATE_DELETED_PERMANENTLY
+                } else {
+                    keys::STATUS_LATE_RECYCLE_UNDOABLE
+                };
+                let text = self.status_of(key, &[LocArg::new("fileName", file_name)]);
+                cx.sink.show_late_action_status(&with_note(text, sidecars.as_deref()));
             }
             FileOperationType::Copy => {}
         }

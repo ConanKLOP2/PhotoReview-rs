@@ -14,19 +14,23 @@ use std::sync::Arc;
 
 use crate::abstractions::{Clock, FileStat, FileSystem, RecycleBin};
 use crate::file_actions::case_only_rename::CaseOnlyRename;
+use crate::file_actions::companion_texts::{self, CompanionText};
+use crate::file_actions::companions::find_companions;
 use crate::file_actions::destination_policy::{self, ActionDestinationCheck};
 use crate::file_actions::errors;
 use crate::file_actions::journal::OperationJournal;
 use crate::file_actions::journal_line::{JournalDateTime, JournalEntry, JournalGroupMember};
 use crate::file_actions::recovery_check::{
-    RecoveryFileCheck, RecoveryGroupMemberCheck, RecoveryPathStatus, RecoveryVerdict,
+    RecoveryFileCheck, RecoveryGroupMemberCheck, RecoveryPathStatus, RecoveryVerdict, is_delete_sidecar,
+    is_stuck_sidecar, sidecars_lack_their_photo,
 };
-use crate::file_actions::service::is_inside_folder;
+use crate::file_actions::service::{CarrySidecars, is_inside_folder};
 use crate::file_actions::transaction::JournalTransaction;
 use crate::file_actions::undo::FileActionGate;
 use crate::model::{FileOperationType, JournalState};
 use crate::sync::{CancelToken, Canceled};
 use crate::text::dotnet_path::{get_directory_name, get_file_name, get_full_path};
+use crate::text::eq_ignore_case;
 
 fn is_move_or_copy(op_type: FileOperationType) -> bool {
     matches!(op_type, FileOperationType::Move | FileOperationType::Copy)
@@ -135,6 +139,22 @@ pub trait RecoveryRetryTexts: Send + Sync {
     fn core_undo_recycle_target_exists(&self, file_name: &str) -> String;
     /// `Tr.CoreUndoRecycleRestoreFailed(fileName)` (`core.undo.recycleRestoreFailed`, placeholder `{fileName}`).
     fn core_undo_recycle_restore_failed(&self, file_name: &str) -> String;
+    /// Rust-only (R4b): sidecars a retried Delete left where they are.
+    fn recovery_sidecars_not_recycled(&self, names: &str) -> String {
+        companion_texts::english(CompanionText::NotRecycled(names))
+    }
+    /// Rust-only (R4b): sidecars that are gone but may not be in the Recycle Bin.
+    fn recovery_sidecars_unconfirmed(&self, names: &str) -> String {
+        companion_texts::english(CompanionText::RecycleUnconfirmed(names))
+    }
+    /// Rust-only (R4b): sidecars a retried undo of a Delete did not bring back.
+    fn recovery_sidecars_not_returned(&self, names: &str) -> String {
+        companion_texts::english(CompanionText::NotReturned(names))
+    }
+    /// Rust-only (R4b): a retry refused because the photo of these sidecars cannot be found in the Recycle Bin.
+    fn recovery_sidecars_without_photo(&self, names: &str) -> String {
+        companion_texts::english(CompanionText::PhotoNotRecycled(names))
+    }
 }
 
 /// The built-in English catalog (`assets/languages/en.json` at d92d6aae). A test compares every text with the asset
@@ -224,6 +244,8 @@ pub struct RecoveryRetryService {
     allow_permanent_delete: Option<AllowPermanentDelete>,
     /// C# `FileActionService? fileActionGate = null` (only `TryBegin`/`End` are used): `None` = no gate (tests).
     file_action_gate: Option<Arc<dyn FileActionGate>>,
+    /// Rust-only (R4b): absent or `false` = the C# rules.
+    carry_sidecars: Option<CarrySidecars>,
     texts: Arc<dyn RecoveryRetryTexts>,
 }
 
@@ -254,6 +276,7 @@ impl RecoveryRetryService {
             recycle_bin: None,
             allow_permanent_delete: None,
             file_action_gate: None,
+            carry_sidecars: None,
             texts,
         }
     }
@@ -277,6 +300,23 @@ impl RecoveryRetryService {
     pub fn with_file_action_gate(mut self, gate: Arc<dyn FileActionGate>) -> Self {
         self.file_action_gate = Some(gate);
         self
+    }
+
+    /// Rust-only (R4b): the app's sidecar switch, read at every retry. While it answers `true`, the `.xmp`/`.acr` files of
+    /// a Delete (or of its undo) never hold up the photo, and a sidecar of a Delete only goes after its own photo.
+    pub fn with_carry_sidecars(mut self, carry: CarrySidecars) -> Self {
+        self.carry_sidecars = Some(carry);
+        self
+    }
+
+    /// Rust-only (R4b): the bin the retry asks, for the Recovery window's check.
+    pub fn recycle_bin(&self) -> Option<Arc<dyn RecycleBin>> {
+        self.recycle_bin.clone()
+    }
+
+    /// Rust-only (R4b): whether the sidecar rules apply now.
+    pub fn carries_sidecars(&self) -> bool {
+        self.carry_sidecars.as_ref().is_some_and(|carry| carry())
     }
 
     /// C# `RetryMoveOrCopyAsync(failed, confirmedFinishCancelled, ct)`. Blocking (R0003).
@@ -403,7 +443,11 @@ impl RecoveryRetryService {
             return Ok(self.already_handled());
         }
 
-        let check = RecoveryFileCheck::new(Arc::clone(&self.file_system)).check(failed);
+        // Rust-only (R4b): the switch is read once for the whole retry.
+        let carrying = self.carries_sidecars();
+        let check = RecoveryFileCheck::new(Arc::clone(&self.file_system))
+            .with_carry_sidecars(Arc::new(move || carrying))
+            .check(failed);
         let members = match (check.verdict, check.group_members.as_deref()) {
             (RecoveryVerdict::CanRetry, Some(members)) => members,
             (verdict, _) => {
@@ -418,7 +462,14 @@ impl RecoveryRetryService {
             }
         };
 
-        let pending = select_pending(failed, members);
+        let mut pending = select_pending(failed, members);
+        let mut sidecars = SidecarRetry {
+            active: carrying && is_recycle,
+            ..SidecarRetry::default()
+        };
+        if sidecars.active {
+            sidecars.set_aside_stuck(failed, members, &mut pending);
+        }
         if pending.is_empty() {
             return Ok(self.already_handled());
         }
@@ -432,8 +483,14 @@ impl RecoveryRetryService {
         }
         // Same rule as the first run (FileActionService): permanent deletion needs the setting NOW; refused before
         // anything is mutated. The setting is read once, before looking for a Permanent member.
-        if is_recycle && !is_undo && !self.allow_permanent_delete.as_ref().is_some_and(|allow| allow()) {
-            if let Some(item) = pending.iter().find(|item| item.member.permanent) {
+        if is_recycle && !is_undo {
+            sidecars.permanent_allowed = self.allow_permanent_delete.as_ref().is_some_and(|allow| allow());
+        }
+        if is_recycle && !is_undo && !sidecars.permanent_allowed {
+            if let Some(item) = pending
+                .iter()
+                .find(|item| item.member.permanent && !sidecars.owns(failed, &item.member))
+            {
                 let name = get_file_name(&item.member.source);
                 return Ok(RecoveryRetryResult::new(
                     false,
@@ -442,7 +499,18 @@ impl RecoveryRetryService {
                 ));
             }
         }
-        match self.precheck_group_members(failed, &pending) {
+        if sidecars.active && !is_undo {
+            if let Some(refusal) = self.hold_sidecars_without_photo(failed, &mut pending, &mut sidecars) {
+                return Ok(RecoveryRetryResult::new(false, refusal, None));
+            }
+        }
+        // A sidecar never refuses the retry: it is checked when its turn comes.
+        let strict: Vec<RecoveryGroupMemberCheck> = pending
+            .iter()
+            .filter(|item| !sidecars.owns(failed, &item.member))
+            .cloned()
+            .collect();
+        match self.precheck_group_members(failed, &strict) {
             Ok(None) => {}
             Ok(Some(message)) => return Ok(RecoveryRetryResult::new(false, message, None)),
             Err(err) => return Ok(RecoveryRetryResult::new(false, err.to_string(), None)),
@@ -450,7 +518,7 @@ impl RecoveryRetryService {
 
         // a volume's bin must hold its pending members TOGETHER, not just each one alone.
         if let (true, false, Some(bin)) = (is_recycle, is_undo, recycle_bin) {
-            let members: Vec<JournalGroupMember> = pending.iter().map(|item| item.member.clone()).collect();
+            let mut members: Vec<JournalGroupMember> = strict.iter().map(|item| item.member.clone()).collect();
             if let Some(overflow) = errors::first_overflow(bin, &members) {
                 let name = get_file_name(&overflow.source);
                 return Ok(RecoveryRetryResult::new(
@@ -458,6 +526,21 @@ impl RecoveryRetryService {
                     texts.core_recycle_bin_cannot_hold(name),
                     None,
                 ));
+            }
+            // A sidecar the bin cannot hold on top of the files before it stays.
+            if sidecars.active {
+                pending.retain(|item| {
+                    if !sidecars.owns(failed, &item.member) {
+                        return true;
+                    }
+                    members.push(item.member.clone());
+                    let fits = errors::first_overflow(bin, &members).is_none();
+                    if !fits {
+                        members.pop();
+                        sidecars.kept.push(item.member.source.clone());
+                    }
+                    fits
+                });
             }
         }
 
@@ -472,7 +555,97 @@ impl RecoveryRetryService {
 
         // The C# `await Task.Run(..., ct)` hand-off.
         cancel.check()?;
-        Ok(self.execute_group_retry(failed, prepared, &pending, cancel))
+        Ok(self.execute_group_retry(failed, prepared, &pending, &mut sidecars, cancel))
+    }
+
+    /// Rust-only (R4b): when [`sidecars_lack_their_photo`], every pending sidecar stays. `Some(message)` = nothing else
+    /// is pending, so the retry is refused (the Recovery check, given the same bin, does not offer it).
+    fn hold_sidecars_without_photo(
+        &self,
+        failed: &JournalEntry,
+        pending: &mut Vec<RecoveryGroupMemberCheck>,
+        sidecars: &mut SidecarRetry,
+    ) -> Option<String> {
+        if !sidecars_lack_their_photo(failed, pending, self.recycle_bin.as_deref()) {
+            return None;
+        }
+        let mut held = Vec::new();
+        pending.retain(|item| {
+            let sidecar = sidecars.owns(failed, &item.member);
+            if sidecar {
+                held.push(item.member.source.clone());
+            }
+            !sidecar
+        });
+        if pending.is_empty() {
+            return Some(self.texts.recovery_sidecars_without_photo(&file_names(&held)));
+        }
+        sidecars.kept.append(&mut held);
+        None
+    }
+
+    /// Rust-only (R4b): whether one of the line's photos still carries this sidecar, asked of the folder now (a RAW
+    /// copied in since owns `<base>.xmp`). A folder that cannot be listed answers `false`.
+    fn still_carried(&self, failed: &JournalEntry, sidecar: &str) -> bool {
+        failed
+            .group_members
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .filter(|member| !is_delete_sidecar(failed, member))
+            .any(|photo| {
+                find_companions(&*self.file_system, &photo.source).is_ok_and(|found| {
+                    found
+                        .carried()
+                        .any(|companion| eq_ignore_case(&companion.path, sidecar))
+                })
+            })
+    }
+
+    /// Rust-only (R4b): one sidecar of a retried Delete, like the first run: it only goes while it is the journaled file
+    /// and its photo's, and a failure leaves it where it is.
+    fn retry_sidecar_delete(&self, failed: &JournalEntry, member: &JournalGroupMember, sidecars: &mut SidecarRetry) {
+        let source = Path::new(&member.source);
+        let unchanged = matches!(self.stat(&member.source), Ok(Some(now))
+            if same_fingerprint(&now, member.size, &member.last_write_utc));
+        let bin = self.recycle_bin.as_deref().filter(|bin| {
+            unchanged
+                && self.still_carried(failed, &member.source)
+                && member.permanent != bin.can_recycle(source)
+                && (!member.permanent || sidecars.permanent_allowed)
+        });
+        let Some(bin) = bin else {
+            sidecars.kept.push(member.source.clone());
+            return;
+        };
+        let outcome = if member.permanent {
+            bin.delete_permanently(source)
+        } else {
+            bin.send_to_recycle_bin(source)
+        };
+        if self.file_system.file_exists(source) {
+            sidecars.kept.push(member.source.clone());
+        } else if outcome.is_err() && !member.permanent {
+            sidecars.unconfirmed.push(member.source.clone());
+        }
+    }
+
+    /// Rust-only (R4b): one sidecar of a retried undo of a Delete; one that does not come back is left in the bin.
+    fn retry_sidecar_restore(&self, member: &JournalGroupMember, sidecars: &mut SidecarRetry) {
+        let source = Path::new(&member.source);
+        let back = !member.permanent
+            && !self.file_system.file_exists(source)
+            && self
+                .recycle_bin
+                .as_deref()
+                .zip(u64::try_from(member.size).ok())
+                .is_some_and(|(bin, size)| {
+                    matches!(bin.try_restore(source, size, member.last_write_utc.value), Ok(true))
+                })
+            && self.is_restored_file(member).unwrap_or(false);
+        if !back {
+            sidecars.kept.push(member.source.clone());
+        }
     }
 
     /// The per-member pre-check loop of `RetryGroupAsync` (inside its `try`): `Ok(None)` = every pending member still
@@ -535,12 +708,21 @@ impl RecoveryRetryService {
         failed: &JournalEntry,
         prepared: JournalEntry,
         pending: &[RecoveryGroupMemberCheck],
+        sidecars: &mut SidecarRetry,
         cancel: &CancelToken,
     ) -> RecoveryRetryResult {
         let mut tx = JournalTransaction::new(&self.journal, &*self.clock, prepared, Some(failed.clone()));
-        match self.run_group_members(&mut tx, failed, pending, cancel) {
+        match self.run_group_members(&mut tx, failed, pending, sidecars, cancel) {
             Ok(false) => self.already_handled(),
-            Ok(true) => self.committed_result(&mut tx),
+            Ok(true) => {
+                // The Committed line must not claim the sidecars that stayed.
+                tx.drop_members(&sidecars.kept);
+                let mut result = self.committed_result(&mut tx);
+                for note in self.sidecar_notes(failed, sidecars) {
+                    result.message = format!("{} {note}", result.message);
+                }
+                result
+            }
             Err(err) => {
                 let (entry, fail_error) = tx.fail(&err);
                 if tx.superseded() {
@@ -560,6 +742,26 @@ impl RecoveryRetryService {
         }
     }
 
+    /// Rust-only (R4b): what to say after a successful retry about the sidecars.
+    fn sidecar_notes(&self, failed: &JournalEntry, sidecars: &SidecarRetry) -> Vec<String> {
+        let mut notes = Vec::new();
+        if !sidecars.kept.is_empty() {
+            let names = file_names(&sidecars.kept);
+            notes.push(if failed.undo == Some(true) {
+                self.texts.recovery_sidecars_not_returned(&names)
+            } else {
+                self.texts.recovery_sidecars_not_recycled(&names)
+            });
+        }
+        if !sidecars.unconfirmed.is_empty() {
+            notes.push(
+                self.texts
+                    .recovery_sidecars_unconfirmed(&file_names(&sidecars.unconfirmed)),
+            );
+        }
+        notes
+    }
+
     /// The body of the C# group `try` block (`TryBegin`, members loop, `MarkMutationCompleted`), as a `Result` so that
     /// every failure reaches the single catch arm in [`Self::execute_group_retry`]. `Ok(false)` = `TryBegin` said
     /// superseded. A `Canceled` is carried as `io::Error::other(Canceled)` so that `errors::for_journal` codes it
@@ -569,6 +771,7 @@ impl RecoveryRetryService {
         tx: &mut JournalTransaction<'_>,
         failed: &JournalEntry,
         pending: &[RecoveryGroupMemberCheck],
+        sidecars: &mut SidecarRetry,
         cancel: &CancelToken,
     ) -> io::Result<bool> {
         if !tx.try_begin()? {
@@ -585,6 +788,15 @@ impl RecoveryRetryService {
             let member = &item.member;
             let source = Path::new(&member.source);
             let name = get_file_name(&member.source);
+            if sidecars.owns(failed, member) {
+                // After the photos (they come first in the line, and a photo that fails ends the loop).
+                if is_undo {
+                    self.retry_sidecar_restore(member, sidecars);
+                } else {
+                    self.retry_sidecar_delete(failed, member, sidecars);
+                }
+                continue;
+            }
             if is_recycle {
                 let Some(bin) = self.recycle_bin.as_deref() else {
                     // Unreachable: refused before the transaction.
@@ -847,6 +1059,48 @@ impl RecoveryRetryService {
     fn plain_error(message: String) -> io::Error {
         io::Error::other(message)
     }
+}
+
+/// Rust-only (R4b): the sidecar side of one retry of a Delete line or of its undo.
+#[derive(Debug, Default)]
+struct SidecarRetry {
+    /// Carrying is on and the line is a Recycle: otherwise the C# rules apply to every member.
+    active: bool,
+    /// The permanent-delete setting, as read for this retry.
+    permanent_allowed: bool,
+    /// Sidecars that stay where they are; they leave the Committed line.
+    kept: Vec<String>,
+    /// Sidecars that are gone although the bin reported a failure.
+    unconfirmed: Vec<String>,
+}
+
+impl SidecarRetry {
+    /// Whether `member` follows the sidecar rules (it never holds up the retry).
+    fn owns(&self, failed: &JournalEntry, member: &JournalGroupMember) -> bool {
+        self.active && is_delete_sidecar(failed, member)
+    }
+
+    /// Takes the sidecars nothing can be done with out of `pending` and records them.
+    fn set_aside_stuck(
+        &mut self,
+        failed: &JournalEntry,
+        members: &[RecoveryGroupMemberCheck],
+        pending: &mut Vec<RecoveryGroupMemberCheck>,
+    ) {
+        for item in members.iter().filter(|item| is_stuck_sidecar(failed, item)) {
+            pending.retain(|other| other.member.source != item.member.source);
+            self.kept.push(item.member.source.clone());
+        }
+    }
+}
+
+/// The file names of `paths`, joined with ", ".
+fn file_names(paths: &[String]) -> String {
+    paths
+        .iter()
+        .map(|path| get_file_name(path))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The members a group retry still has to process (C# `pending` in `RetryGroupAsync`), in member order:

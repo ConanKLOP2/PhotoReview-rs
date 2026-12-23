@@ -420,15 +420,20 @@ impl SharedServices {
     /// Some(file_action_service() as the FileActionGate))` (the retry shares the app's INV-4 gate).
     pub fn recovery_retry(&self) -> Arc<RecoveryRetryService> {
         Arc::clone(self.inner.recovery_retry.get_or_init(|| {
-            Arc::new(super::factories::create_recovery_retry_service(
-                self.journal(),
-                self.file_system(),
-                self.clock(),
-                self.recycle_bin(),
-                self.settings_store(),
-                Arc::new(super::texts::LocalizedTexts),
-                Some(self.file_action_service()),
-            ))
+            let actions = self.file_action_service();
+            Arc::new(
+                super::factories::create_recovery_retry_service(
+                    self.journal(),
+                    self.file_system(),
+                    self.clock(),
+                    self.recycle_bin(),
+                    self.settings_store(),
+                    Arc::new(super::texts::LocalizedTexts),
+                    Some(self.file_action_service()),
+                )
+                // Rust-only (R4b): Recovery follows the sidecar switch of the file actions.
+                .with_carry_sidecars(Arc::new(move || actions.carries_sidecars())),
+            )
         }))
     }
 

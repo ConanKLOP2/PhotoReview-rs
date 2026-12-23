@@ -8,6 +8,7 @@ use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
+use pr_core::file_actions::companion_texts::{self, CompanionText};
 use pr_core::file_actions::errors;
 use pr_core::file_actions::journal::DismissOutcome;
 use pr_core::file_actions::journal_line::JournalEntry;
@@ -21,7 +22,8 @@ use pr_l10n::template::LocArg;
 
 use super::recovery_filter::{RecoveryFilter, RecoveryTone};
 use super::recovery_presentation::{
-    RecoveryGroupMemberView, RecoveryPathView, RecoveryTexts, allows_retry, matches, verdict_tone,
+    RecoveryGroupMemberView, RecoveryPathView, RecoveryTexts, allows_retry, is_photo_with_sidecars, matches,
+    verdict_tone,
 };
 use crate::misc::app_log::AppLog;
 
@@ -42,12 +44,18 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 pub struct RecoveryRowModel {
     entry: JournalEntry,
     check: Option<RecoveryCheckResult>,
+    /// Rust-only (R4b): the sidecar switch when the window opened.
+    carries_sidecars: bool,
 }
 
 impl RecoveryRowModel {
     /// A row with no result yet.
     pub fn new(entry: JournalEntry) -> Self {
-        Self { entry, check: None }
+        Self {
+            entry,
+            check: None,
+            carries_sidecars: false,
+        }
     }
 
     /// C# `Entry`.
@@ -179,12 +187,21 @@ pub type DismissFn = Box<dyn Fn(&[JournalEntry]) -> Result<DismissOutcome, Strin
 /// C# `RecoveryFileCheck` seam. `Err` stands for a C# exception (access denied on a share, ...). Never writes.
 pub trait RecoveryChecker: Send + Sync {
     fn check(&self, entry: &JournalEntry) -> Result<RecoveryCheckResult, String>;
+
+    /// Rust-only (R4b): whether the sidecar switch is on; the window then words a photo and its sidecars as such.
+    fn carries_sidecars(&self) -> bool {
+        false
+    }
 }
 
 /// Production checker: `RecoveryFileCheck::check` never fails, so this is always `Ok`.
 impl RecoveryChecker for RecoveryFileCheck {
     fn check(&self, entry: &JournalEntry) -> Result<RecoveryCheckResult, String> {
         Ok(RecoveryFileCheck::check(self, entry))
+    }
+
+    fn carries_sidecars(&self) -> bool {
+        RecoveryFileCheck::carries_sidecars(self)
     }
 }
 
@@ -340,8 +357,15 @@ impl fmt::Debug for RecoveryWindowPresenter {
 impl RecoveryWindowPresenter {
     /// C# constructor: one row per entry, in order.
     pub fn new(entries: Vec<JournalEntry>, options: RecoveryWindowOptions) -> Self {
+        let carries_sidecars = options.checker.carries_sidecars();
         Self {
-            rows: entries.into_iter().map(RecoveryRowModel::new).collect(),
+            rows: entries
+                .into_iter()
+                .map(|entry| RecoveryRowModel {
+                    carries_sidecars,
+                    ..RecoveryRowModel::new(entry)
+                })
+                .collect(),
             retry: options.retry,
             dismiss: options.dismiss,
             checker: options.checker,
@@ -496,10 +520,19 @@ impl RecoveryWindowPresenter {
                     })
                     .collect::<Vec<_>>(),
             );
-            heading = Some(texts.loc.format(
-                keys::RECOVERY_GROUP_MEMBERS,
-                &[LocArg::new("count", group.len() as i64)],
-            ));
+            heading = Some(
+                if entry.group_members.as_deref().is_some_and(is_photo_with_sidecars) && row.carries_sidecars {
+                    companion_texts::text_for(
+                        texts.loc.code(),
+                        CompanionText::PhotoFilesHeading(&group.len().to_string()),
+                    )
+                } else {
+                    texts.loc.format(
+                        keys::RECOVERY_GROUP_MEMBERS,
+                        &[LocArg::new("count", group.len() as i64)],
+                    )
+                },
+            );
         }
         let is_group = members.is_some();
         let (source, destination) = if is_group {
@@ -698,7 +731,7 @@ impl RecoveryWindowPresenter {
             return String::new();
         };
         let allow = self.allow_permanent_delete.as_ref().is_some_and(|f| f());
-        texts.retry_confirm_text(row.entry(), row.check(), allow)
+        texts.retry_confirm_text_for(row.entry(), row.check(), allow, row.carries_sidecars)
     }
 
     /// Step 1 of C# `ExecuteRetryAsync(entry, setBusy, rowsChanged)`, UI thread. No retry delegate => `Err("Retry is not
