@@ -6,7 +6,7 @@ Purpose: time-boxed cargo-mutants run, then a caught/missed/unviable/timeout tab
 bash tools/dev/mutants.sh pr-app crates/pr-app/src/x.rs [more.rs] --tests a,b --budget 1200 --jobs 1 [--rerun-survivors]
 ```
 
-Fixed flags: `--baseline skip --timeout 90 -j <jobs>`; only the given test binaries (`-- --test a --test b`).
+Fixed flags: `--baseline skip --timeout 90 -j <jobs>`; only the given test binaries (`-- --test a --test b`). A name that is a module of the merged binary (`tests/it/a.rs`) selects `--test it`, the whole binary.
 `CARGO_TARGET_DIR=$TEMP/mut-target-<crate>` (outside the worktree: cargo-mutants copies the source tree).
 Output under `$TEMP/mut-out-<crate>-XXXXXX` (override `MUT_OUT`): parses `mutants.out/outcomes.json` (missing file is
 reported), writes `survivors.txt`; `--rerun-survivors` reruns only those with `-F` regex filters into `<out>/rerun`.

@@ -87,7 +87,17 @@ echo "target dir: $CARGO_TARGET_DIR"; echo "output dir: $out"
 testargs=()
 if [ -n "$tests" ]; then
   IFS=',' read -r -a tl <<< "$tests"
-  for t in "${tl[@]}"; do [ -n "$t" ] && testargs+=(--test "$t"); done
+  merged=0
+  for t in "${tl[@]}"; do
+    [ -n "$t" ] || continue
+    # A file of the merged binary (tests/it/, tools/dev/merge-tests.py) is run through `--test it`, once.
+    if [ -f "$ROOT/crates/$crate/tests/it/$t.rs" ]; then
+      [ "$merged" = 1 ] || testargs+=(--test it)
+      merged=1
+    else
+      testargs+=(--test "$t")
+    fi
+  done
 fi
 testargs+=("${usertc[@]}")
 if [ "$native" = 1 ]; then testargs+=(-- --include-ignored --test-threads=1); fi

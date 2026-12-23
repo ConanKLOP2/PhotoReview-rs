@@ -32,7 +32,7 @@ fn no_map_entry_names_a_row_that_does_not_exist_or_repeats() {
     }
 }
 
-/// Every `proofs` entry `"<crate>:<stem>"` names a file `crates/<crate>/tests/<stem>.rs` (or `.../<stem>/mod.rs`) that exists; the message lists `row id -> missing file`.
+/// Every `proofs` entry `"<crate>:<stem>"` names a file `crates/<crate>/tests/<stem>.rs` (or `.../it/<stem>.rs`, the merged binary, or `.../<stem>/mod.rs`) that exists; the message lists `row id -> missing file`.
 #[test]
 fn every_named_proof_file_exists() {
     let root = pr_test_support::golden::repo_root();
@@ -41,7 +41,11 @@ fn every_named_proof_file_exists() {
         for proof in row.proofs {
             let (krate, stem) = proof.split_once(':').expect("crate:test proof");
             let tests = root.join("crates").join(krate).join("tests");
-            if !tests.join(format!("{stem}.rs")).is_file() && !tests.join(stem).join("mod.rs").is_file() {
+            let file = format!("{stem}.rs");
+            if !tests.join(&file).is_file()
+                && !tests.join("it").join(&file).is_file()
+                && !tests.join(stem).join("mod.rs").is_file()
+            {
                 missing.push(format!("{} -> {proof}", row.id));
             }
         }

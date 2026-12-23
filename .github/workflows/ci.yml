@@ -252,12 +252,11 @@ jobs:
       - name: Build release
         run: cargo build --workspace --release --locked
 
-  # `pr-app` has over a hundred integration test files, each linked as its own binary, so it dominates the test time. Its files are
-  # split round-robin over 4 shards (computed from the directory on every run, so a new test file needs no workflow edit); the groups
-  # below take the shards that balance them (measured step times: core 120 s, crates-rest 120 s, win 69 s + app-unit 12 s + shard 2
-  # 23 s, app shards 0, 1 and 3 43 + 31 + 41 s). The old crates-rest group was the critical path, so it is split into `crates-shell`
-  # (pr-shell, pr-turbojpeg and three small crates) and `crates-rest` (everything else); crates-rest is computed with --exclude, so a
-  # new workspace crate is tested there without a workflow edit.
+  # Most `pr-app` integration tests link as one binary (`crates/pr-app/tests/it`, tools/dev/merge-tests.py); the files that change
+  # process-global state stay binaries of their own. `--test '*'` runs all of them, so a new test file needs no workflow edit. The
+  # old crates-rest group was the critical path, so it is split into `crates-shell` (pr-shell, pr-turbojpeg and three small crates)
+  # and `crates-rest` (everything else); crates-rest is computed with --exclude, so a new workspace crate is tested there without a
+  # workflow edit.
   test:
     needs: changes
     if: ${{ needs.changes.outputs.rust == 'true' }}
@@ -299,16 +298,6 @@ jobs:
             cargo @args
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          # pr-app integration tests of the given shards (round-robin over 4), one cargo invocation.
-          function Invoke-AppShards([int[]]$shards) {
-            $names = @(Get-ChildItem crates/pr-app/tests -Filter *.rs -File | Sort-Object Name | ForEach-Object { $_.BaseName })
-            $targets = @()
-            for ($k = 0; $k -lt $names.Count; $k++) {
-              if ($shards -contains ($k % 4)) { $targets += '--test'; $targets += $names[$k] }
-            }
-            Write-Host "shards $($shards -join ',') run $($targets.Count / 2) of $($names.Count) pr-app test files"
-            if ($targets.Count -gt 0) { Invoke-Cargo test -p pr-app --locked @targets }
-          }
           switch ($group) {
             'core' { Invoke-Cargo test -p pr-core --locked }
             'crates-shell' { Invoke-Cargo test -p pr-shell -p pr-turbojpeg -p pr-bench-win -p pr-perf -p pr-test-support --locked }
@@ -320,9 +309,8 @@ jobs:
               Invoke-Cargo test -p pr-platform-win --locked
               Invoke-Cargo test -p pr-app --lib --bins --locked
               Invoke-Cargo test -p pr-app --doc --locked
-              Invoke-AppShards @(2)
             }
-            'app' { Invoke-AppShards @(0, 1, 3) }
+            'app' { Invoke-Cargo test -p pr-app --locked --test '*' }
           }
 
   # Gate with the name the master-ci ruleset requires. `if: always()` is needed: a skipped job would otherwise count as passing when
