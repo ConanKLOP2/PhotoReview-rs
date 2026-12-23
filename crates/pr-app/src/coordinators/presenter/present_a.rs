@@ -136,7 +136,8 @@ impl ImagePresenter {
         }
 
         // Rust-only (R7b): a re-present after a write keeps the selected cell, and keys meanwhile still act on it.
-        if self.keep_selection_at != Some(index) {
+        // Not once Compare was switched off: the hidden cell must not stay the target of the keys.
+        if self.keep_selection_at != Some(index) || !request.allow_compare || !self.compare.is_visible() {
             self.keep_selection_at = None;
         }
         if self.keep_selection_at.is_none() && !self.compare.select(None).is_empty() {

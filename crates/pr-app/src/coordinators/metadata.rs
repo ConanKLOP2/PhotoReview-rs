@@ -214,8 +214,11 @@ impl MetadataWriter for SidecarMetadataWriter {
                     .map_err(MetadataFailure::Sidecar),
             ),
             Some(Err(error)) => Some(Err(MetadataFailure::Folder(error))),
-            // A pair shown as its RAW: that RAW gets nothing, which must be said.
-            Some(Ok(Err(refusal))) if !eq_ignore_case(photo, jpeg.path) => Some(Err(MetadataFailure::Refused(refusal))),
+            // A pair shown as its RAW: that RAW gets nothing, which must be said. Not told by comparing the paths: a lone
+            // JPEG renamed while its change waited keeps its old name in `photo`.
+            Some(Ok(Err(refusal))) if !extension_in(JPEG_EXTENSIONS, get_extension(photo)) => {
+                Some(Err(MetadataFailure::Refused(refusal)))
+            }
             // The photo gets no sidecar: the JPEG is the only place.
             Some(Ok(Err(_))) | None => None,
         };
