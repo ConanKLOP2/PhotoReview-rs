@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer, photo_changed};
 use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter};
+use pr_app::input::shortcut_router::SurveyKeys;
 use pr_app::menus::edit::{EditAction, EditMenuState};
 use pr_app::viewmodels::edit::EditParam;
 use pr_app::viewmodels::main::ChangeSet;
@@ -125,6 +126,22 @@ fn exposure(env: &MainEnv) -> Option<i32> {
 
 fn saved(name: &str, exposure: i32) -> (String, i32) {
     (name.to_owned(), exposure)
+}
+
+#[test]
+fn route_state_follows_edit_mode_and_the_survey() {
+    let (mut env, _) = editing();
+    let route = env.vm.route_state();
+    assert!(route.has_image && route.is_edit_mode);
+    assert!(!route.rating_enabled && !route.is_compare_visible);
+    assert_eq!(route.survey, SurveyKeys::Closed);
+
+    env.vm.open_survey();
+    settle(&mut env);
+
+    let route = env.vm.route_state();
+    assert!(!route.is_edit_mode && route.is_compare_visible);
+    assert_eq!(route.survey, SurveyKeys::Open);
 }
 
 #[test]

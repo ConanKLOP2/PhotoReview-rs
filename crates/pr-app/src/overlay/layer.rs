@@ -7,11 +7,14 @@
 //! Measure is the max over ALL children (collapsed ones give zero); `find_at` never returns the layer itself (an empty cell is click-through),
 //! children are hit-tested topmost first (reverse order); `release_resources` recurses.
 
-use crate::input::primitives::{PointD, SizeD};
+use crate::input::primitives::{PointD, RectD, SizeD};
 use crate::services::render::DrawContext;
 
 use super::contracts::{OverlayElement, OverlayLayoutContext};
 use super::element::{ElementBase, ElementNode, net_max};
+
+/// Rust-only: the room left between two boxes that would overlap.
+const STACK_GAP: f64 = 4.0;
 
 /// C# `LayerElement`: a `Grid` cell whose children overlap. Children are kept in insertion order (later = drawn on top).
 #[derive(Debug)]
@@ -83,11 +86,41 @@ impl ElementNode for LayerElement {
         SizeD { width, height }
     }
 
-    /// C# `ArrangeChildren`: every child, including collapsed ones, is `arrange_in(self.bounds(), ctx)`.
+    /// C# `ArrangeChildren`: every child, including collapsed ones, is `arrange_in(self.bounds(), ctx)`. Then
+    /// (Rust-only) a child that overlaps a visible sibling named in its `stacks_below` is arranged again below it.
     fn arrange_children(&mut self, context: &OverlayLayoutContext<'_>) {
         let bounds = self.base.bounds();
         for child in &mut self.children {
             child.arrange_in(bounds, context);
+        }
+        for index in 0..self.children.len() {
+            let below = self.children[index].base().stacks_below;
+            let mut shift = 0.0;
+            for &id in below {
+                let Some(over) = self
+                    .children
+                    .iter()
+                    .find(|child| child.base().id() == id && child.base().is_visible)
+                    .map(|child| child.base().bounds())
+                else {
+                    continue;
+                };
+                let child = &mut self.children[index];
+                let own = child.base().bounds();
+                let overlaps = child.base().is_visible
+                    && own.x < over.right()
+                    && over.x < own.right()
+                    && own.y < over.bottom()
+                    && over.y < own.bottom();
+                if overlaps {
+                    shift += over.bottom() + STACK_GAP - own.y;
+                    let slot = RectD {
+                        y: bounds.y + shift,
+                        ..bounds
+                    };
+                    child.arrange_in(slot, context);
+                }
+            }
         }
     }
 

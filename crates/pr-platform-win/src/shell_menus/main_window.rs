@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use pr_app::input::review_command::ReviewCommand;
+use pr_app::input::shortcut_router::RouteState;
 use pr_app::menus::collections::{CollectionAction, CollectionMenuState};
 use pr_app::menus::edit::{EditAction, EditMenuState};
 use pr_app::menus::export::{ExportMenuAction, ExportMenuState};
@@ -285,6 +286,11 @@ impl ContextMenuActions for MainWindowMenuActions {
         self.services
             .with_view_model(&mut |vm| vm.apply_edit_action(photo, folder_epoch, action));
         Ok(())
+    }
+    fn route_state(&self) -> RouteState {
+        // `RouteState` has no `Default` (its C# defaults are not all `false`), so it is read through an `Option`.
+        self.read(|vm| Some(vm.route_state()))
+            .unwrap_or_else(|| RouteState::new(false, true))
     }
     fn export_menu(&self) -> Option<ExportMenuState> {
         self.read(MainViewModel::export_menu_state)

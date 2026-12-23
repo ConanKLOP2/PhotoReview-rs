@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use pr_app::input::primitives::PointD;
 use pr_app::input::review_command::ReviewCommand;
+use pr_app::input::shortcut_router::RouteState;
 use pr_app::menus::builder::{self, MenuBuildError};
 use pr_app::menus::collections::{self, CollectionAction, CollectionMenu, CollectionMenuState};
 use pr_app::menus::edit::{self, EditAction, EditMenu, EditMenuState};
@@ -123,6 +124,10 @@ pub trait ContextMenuActions {
     fn apply_edit_action(&self, _photo: &str, _folder_epoch: i64, _action: &EditAction) -> ActionResult {
         Ok(())
     }
+    /// Rust-only: `MainViewModel::route_state`; a menu names a key only where the key still does that.
+    fn route_state(&self) -> RouteState {
+        RouteState::new(false, true)
+    }
     /// Rust-only (E6): `MainViewModel::export_menu_state`; `None` adds nothing to the menu.
     fn export_menu(&self) -> Option<ExportMenuState> {
         None
@@ -218,12 +223,14 @@ impl ContextMenuController {
             is_compare_visible: self.actions.is_compare_visible(),
         };
         let mut items = builder::build(&context)?;
+        let route = self.actions.route_state();
+        rating::drop_taken_zoom_keys(&mut items, &settings, route);
         // Read before the menu shows: the one the user sees under the pointer.
         let file_target = self.actions.file_target();
         *self.file_target.borrow_mut() = file_target;
         let rating_menu = self.actions.rating_menu();
         if let Some((values, language, _)) = &rating_menu {
-            items.extend(rating::entries(values, language, &settings));
+            items.extend(rating::entries(values, language, &settings, route));
         }
         *self.rating_target.borrow_mut() = rating_menu.map(|(_, _, photo)| photo);
         let library_menu = self.actions.library_menu().map(|state| {
@@ -233,7 +240,7 @@ impl ContextMenuController {
         });
         *self.library_target.borrow_mut() = library_menu;
         let collection_menu = self.actions.collection_menu().map(|state| {
-            let menu = collections::entries(&state, &settings);
+            let menu = collections::entries(&state, &settings, route);
             items.extend(menu.items.iter().cloned());
             (state.photo, state.folder_epoch, menu)
         });
@@ -245,7 +252,7 @@ impl ContextMenuController {
         });
         *self.edit_target.borrow_mut() = edit_menu;
         if let Some(state) = self.actions.export_menu() {
-            items.extend(export::entries(&state));
+            items.extend(export::entries(&state, &settings, route));
         }
         Ok(items)
     }

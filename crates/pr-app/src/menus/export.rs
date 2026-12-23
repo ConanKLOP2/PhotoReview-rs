@@ -1,7 +1,13 @@
 //! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, E6): the "Export" submenu of the right-click menu. It is
 //! appended after the C# items and the other Rust-only submenus, so the C# menu stays as it is.
 
+use pr_core::settings::app_settings::AppSettings;
+
 use crate::coordinators::export::{ExportOptions, LONG_SIDE_CHOICES, QUALITY_CHOICES};
+use crate::input::key_id::KeyId;
+use crate::input::primitives::KeyModifiers;
+use crate::input::review_command::ReviewCommand;
+use crate::input::shortcut_router::{RouteState, ShortcutRouter};
 use crate::localization::feature_texts::{ExportText, FeatureText, text_for};
 use crate::menus::builder::separator;
 use crate::menus::model::{MenuItemKind, MenuItemModel};
@@ -45,12 +51,14 @@ fn item(id: String, kind: MenuItemKind, text: String) -> MenuItemModel {
     }
 }
 
-/// The entries to append to the right-click menu.
-pub fn entries(state: &ExportMenuState) -> Vec<MenuItemModel> {
+/// The entries to append to the right-click menu. `Ctrl+E` is named only where it exports now.
+pub fn entries(state: &ExportMenuState, settings: &AppSettings, route: RouteState) -> Vec<MenuItemModel> {
     let text = |text| text_for(&state.language, FeatureText::Export(text));
 
     let mut run = item(RUN_ID.to_owned(), MenuItemKind::Command, text(ExportText::Run));
-    run.shortcut_text = Some("Ctrl+E".to_owned());
+    let router = ShortcutRouter::from_settings(&settings.shortcuts, &settings.actions);
+    let routed = router.try_resolve(KeyId::E, KeyId::NONE, KeyModifiers::CONTROL, route);
+    run.shortcut_text = (routed == Some(ReviewCommand::EXPORT_JPEG)).then(|| "Ctrl+E".to_owned());
     run.is_enabled = !state.running;
     let mut cancel = item(CANCEL_ID.to_owned(), MenuItemKind::Command, text(ExportText::Cancel));
     cancel.is_enabled = state.running;

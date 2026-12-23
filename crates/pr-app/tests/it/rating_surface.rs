@@ -4,20 +4,35 @@
 use crate::overlay_fakes;
 
 use overlay_fakes::FakeTextRenderer;
-use pr_app::input::primitives::SizeD;
-use pr_app::menus::rating::{change_of, entries};
+use pr_app::input::primitives::{RectD, SizeD};
+use pr_app::input::shortcut_router::RouteState;
+use pr_app::menus::builder::{self, ContextMenuBuildContext};
+use pr_app::menus::model::MenuItemModel;
+use pr_app::menus::rating::{change_of, drop_taken_zoom_keys, entries};
+use pr_app::overlay::capture_badge::CapturePairBadge;
 use pr_app::overlay::contracts::{OverlayElement, OverlayLayoutContext};
+use pr_app::overlay::layer::LayerElement;
 use pr_app::overlay::metadata_badge::{MetadataBadge, badge_text};
 use pr_app::overlay::model::OverlayModel;
 use pr_app::overlay::tools_menu;
+use pr_app::overlay::zoom_indicator::ZoomIndicatorPanel;
 use pr_core::metadata::{Flag, Label, Rating, XmpChange, XmpMetadata};
 use pr_core::settings::app_settings::AppSettings;
+use pr_core::settings::context_menu::apply_hidden;
+use pr_l10n::localizer::built_in_english_localizer;
 
 fn values(stars: Option<u8>, flag: Option<Flag>, label: Option<Label>) -> XmpMetadata {
     XmpMetadata {
         rating: stars.and_then(Rating::new),
         flag,
         label,
+    }
+}
+
+fn rating_on() -> RouteState {
+    RouteState {
+        rating_enabled: true,
+        ..RouteState::new(false, true)
     }
 }
 
@@ -61,7 +76,7 @@ fn the_submenu_lists_every_change_and_checks_the_current_ones() {
     let settings = AppSettings::default();
     let current = values(Some(2), None, Some(Label::Blue));
     for (language, title) in [("en", "Rating"), ("vi", "Xếp hạng")] {
-        let [separator, submenu] = entries(&current, language, &settings);
+        let [separator, submenu] = entries(&current, language, &settings, rating_on());
         assert_eq!(separator.id, "Separator.Rating");
         assert_eq!(submenu.text, title);
         let items: Vec<_> = submenu
@@ -89,7 +104,7 @@ fn the_submenu_lists_every_change_and_checks_the_current_ones() {
 fn a_key_is_shown_only_where_it_still_rates() {
     let mut settings = AppSettings::default();
     settings.shortcuts.next = "P".to_owned();
-    let [_, submenu] = entries(&XmpMetadata::default(), "en", &settings);
+    let [_, submenu] = entries(&XmpMetadata::default(), "en", &settings, rating_on());
     let shortcut = |id: &str| {
         submenu
             .children
@@ -116,4 +131,145 @@ fn the_tools_menu_entry_is_separate_from_the_csharp_items() {
             .iter()
             .all(|item| item.id != tools_menu::TOGGLE_RATING)
     );
+}
+
+/// The C# items with nothing hidden (the zoom entries are hidden by default).
+fn csharp_items(settings: &AppSettings) -> Vec<MenuItemModel> {
+    builder::build(&ContextMenuBuildContext {
+        settings,
+        has_image: true,
+        can_undo: true,
+        is_fit: true,
+        effective_zoom: None,
+        can_open_in_external_editor: true,
+        can_copy_path: true,
+        is_compare_visible: false,
+    })
+    .expect("menu")
+}
+
+fn key_of(items: &[MenuItemModel], id: &str) -> Option<Option<String>> {
+    items.iter().find_map(|item| {
+        if item.id == id {
+            Some(item.shortcut_text.clone())
+        } else {
+            key_of(&item.children, id)
+        }
+    })
+}
+
+fn all_visible() -> AppSettings {
+    let mut settings = AppSettings::default();
+    apply_hidden(&mut settings, std::iter::empty());
+    settings
+}
+
+#[test]
+fn a_zoom_key_that_rates_is_not_named_with_rating_on() {
+    let settings = all_visible();
+    let plain = csharp_items(&settings);
+
+    let mut off = plain.clone();
+    drop_taken_zoom_keys(&mut off, &settings, RouteState::new(false, true));
+    assert_eq!(off, plain);
+
+    let mut on = plain.clone();
+    drop_taken_zoom_keys(&mut on, &settings, rating_on());
+    for id in ["ZoomToLevel", "ZoomFitWidth2"] {
+        assert!(key_of(&plain, id).expect(id).is_some(), "{id}");
+        assert_eq!(key_of(&on, id), Some(None), "{id}");
+    }
+    for id in ["ZoomFitWidth", "ZoomFitHeight", "Refresh"] {
+        assert_eq!(key_of(&on, id), key_of(&plain, id), "{id}");
+    }
+}
+
+#[test]
+fn a_rebound_zoom_key_is_still_named_with_rating_on() {
+    let mut settings = all_visible();
+    settings.shortcuts.click_zoom = "F6".to_owned();
+    let mut items = csharp_items(&settings);
+
+    drop_taken_zoom_keys(&mut items, &settings, rating_on());
+
+    assert_eq!(key_of(&items, "ZoomToLevel"), Some(Some("F6".to_owned())));
+}
+
+#[test]
+fn no_rating_key_is_named_in_edit_mode() {
+    let route = RouteState {
+        is_edit_mode: true,
+        ..rating_on()
+    };
+
+    let [_, submenu] = entries(&XmpMetadata::default(), "en", &AppSettings::default(), route);
+
+    assert!(submenu.children.iter().all(|item| item.shortcut_text.is_none()));
+}
+
+/// The boxes of the zoom indicator, the capture-pair badge and the rating badge after one layout.
+fn badge_boxes(width: f64, model: &OverlayModel) -> [RectD; 3] {
+    let renderer = FakeTextRenderer::default();
+    let context = OverlayLayoutContext::new(SizeD { width, height: 600.0 }, 1.0, &renderer);
+    let mut zoom = ZoomIndicatorPanel::new(&built_in_english_localizer());
+    zoom.apply(model);
+    let mut pair = CapturePairBadge::new();
+    pair.apply(model);
+    let mut badge = MetadataBadge::new();
+    badge.apply(model);
+    let mut layer = LayerElement::new("Layer");
+    layer.add(Box::new(zoom)).add(Box::new(pair)).add(Box::new(badge));
+
+    layer.arrange(&context);
+
+    [
+        layer.child::<ZoomIndicatorPanel>(0).expect("zoom").bounds(),
+        layer.child::<CapturePairBadge>(1).expect("pair").bounds(),
+        layer.child::<MetadataBadge>(2).expect("badge").bounds(),
+    ]
+}
+
+fn full_badges(font_size: f64) -> OverlayModel {
+    OverlayModel {
+        zoom_indicator_visible: true,
+        zoom_indicator_text: "100%".to_owned(),
+        capture_pair_visible: true,
+        capture_pair_text: "JPEG+RAW".to_owned(),
+        metadata_badge_text: "★★★★★  ⚑ Pick  ● Green".to_owned(),
+        font_size,
+        ..OverlayModel::default()
+    }
+}
+
+#[test]
+fn the_badge_moves_below_the_pair_badge_in_a_narrow_window() {
+    let [_, pair, badge] = badge_boxes(240.0, &full_badges(12.0));
+
+    assert!(badge.x < pair.right() && pair.x < badge.right(), "they share columns");
+    assert!(badge.y >= pair.bottom(), "{badge:?} {pair:?}");
+}
+
+#[test]
+fn the_badge_stays_in_its_row_when_there_is_room_or_no_pair_badge() {
+    let [_, pair, badge] = badge_boxes(3000.0, &full_badges(12.0));
+    assert_eq!(badge.y, pair.y);
+
+    let alone = OverlayModel {
+        capture_pair_visible: false,
+        ..full_badges(12.0)
+    };
+    let [_, _, narrow] = badge_boxes(240.0, &alone);
+    assert_eq!(narrow.y, badge.y);
+}
+
+#[test]
+fn the_badge_moves_below_a_tall_zoom_indicator() {
+    let model = OverlayModel {
+        capture_pair_visible: false,
+        ..full_badges(40.0)
+    };
+
+    let [zoom, _, badge] = badge_boxes(800.0, &model);
+
+    assert!(badge.y >= zoom.bottom(), "{badge:?} {zoom:?}");
 }

@@ -136,11 +136,15 @@ fn list(
     Some(submenu)
 }
 
-/// A separator and the submenu. The key is shown only where it still toggles (a key the user bound keeps its meaning).
-pub fn entries(state: &CollectionMenuState, settings: &AppSettings) -> CollectionMenu {
+/// A separator and the submenu. The key is shown only where it toggles now (a key the user bound keeps its meaning,
+/// and edit mode ignores it).
+pub fn entries(state: &CollectionMenuState, settings: &AppSettings, route: RouteState) -> CollectionMenu {
     let router = ShortcutRouter::from_settings(&settings.shortcuts, &settings.actions);
-    let mut route = RouteState::new(false, true);
-    route.collections_enabled = true;
+    // The submenu is built only with a collection store.
+    let route = RouteState {
+        collections_enabled: true,
+        ..route
+    };
     let routed = router.try_resolve(KeyId::B, KeyId::NONE, KeyModifiers::NONE, route);
     let quick_key = (routed == Some(ReviewCommand::TOGGLE_QUICK_COLLECTION)).then(|| display_key_name("B"));
 

@@ -325,6 +325,11 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - Until the edited image is ready, and after a failed render, the photo shows uncropped at its own size.
 - Undo: revert plan PR E7b; a crop in the new form is then read as none.
 
+### Key names in menus and sentences, badge rows (fix)
+
+- A right-click entry or a status sentence names a key only where the shortcut router, asked with the state of the window (`MainViewModel::route_state`), still gives that key the named command: the zoom entries on `2` and `4` with rating on, the rating keys and `B` in edit mode, `Ctrl+E` in the survey or with `E` bound to fit, zoom, undo or open folder, and `S` in the "needs two photos" sentence. The entry stays usable. With rating off the C# menu is unchanged.
+- The rating badge moves below the zoom indicator or the capture-pair badge only when their boxes overlap. Alternative rejected: a fixed second row, which would move it in wide windows too.
+
 ## Owner check (by hand, not in CI)
 
 After plan PR R6, on a real LrC with test photos: import RAW + `.xmp`; Read Metadata on an imported photo; rating, label, pick and reject in both directions; clearing each; a `.acr` file. Before R7 merges: JPEG with embedded XMP, and a RAW+JPEG pair under both LrC import options. Record the results here. If flags fail, keep them app-to-file only and say so in the UI text.
