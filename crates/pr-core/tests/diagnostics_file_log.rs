@@ -19,6 +19,7 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -404,8 +405,8 @@ fn dispose_with_blocked_writer_does_not_dispose_handles_under_the_writer() {
     log.set_drain_hook(Some(Arc::new(move || {
         hook_gate.wait(Duration::from_secs(30));
     })));
-    log.set_enabled(true); // writer starts and blocks in its first drain
-    log.info("pending");
+    log.set_enabled(true);
+    log.info("pending"); // wakes the writer, which blocks in its first drain
     log.flush(); // waits (and times out)
 
     log.dispose(); // the wait for the writer times out (~2 s) while it is still blocked
@@ -946,7 +947,7 @@ fn flush_released_when_drain_finishes() {
     }
     pause(200); // let flush start waiting on the drained event
 
-    stuck.gate.set(); // writer drains and writes the entry, then parks in the next (empty) drain's hook
+    stuck.gate.set(); // writer drains and writes the entry
 
     // Generous bound: a loaded CI runner can take more than 1 s to wake the flusher after the drain; `flush` itself
     // returns by its own 2 s budget, so this never hangs.
@@ -983,21 +984,59 @@ fn enabled_but_idle_creates_nothing_on_disk() {
     let file = log_path(&root);
     let log = new_log(&file);
     let drains = Arc::new(AtomicUsize::new(0));
-    let twice = Arc::new(Event::default());
-    {
-        let (drains, twice) = (drains, twice.clone());
-        log.set_drain_hook(Some(Arc::new(move || {
-            if drains.fetch_add(1, Ordering::SeqCst) + 1 >= 2 {
-                twice.set();
-            }
-        })));
-    }
+    let counted = drains.clone();
+    log.set_drain_hook(Some(Arc::new(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+    })));
     log.set_enabled(true);
+    // An idle writer only drains when signalled: shutdown signals it, so at least one empty drain runs.
+    log.shutdown();
+    assert!(log.wait_writer_exit(Duration::from_secs(10)), "writer did not exit");
 
-    assert!(twice.wait(Duration::from_secs(10)), "writer did not drain twice");
-
+    assert!(drains.load(Ordering::SeqCst) >= 1);
     assert!(!file.parent().expect("parent").exists());
     assert!(!file.exists());
+}
+
+/// Records every timeout the writer is about to wait with.
+fn record_waits(log: &FileLog) -> mpsc::Receiver<Option<Duration>> {
+    let (tx, rx) = mpsc::channel();
+    log.set_writer_wait_hook(Some(Arc::new(move |timeout| {
+        let _ = tx.send(timeout);
+    })));
+    rx
+}
+
+#[test]
+fn idle_writer_waits_without_a_timeout_before_and_after_an_entry() {
+    let root = TempRoot::new("filelog-idle-wait");
+    let file = log_path(&root);
+    let log = new_log(&file);
+    let waits = record_waits(&log);
+    let next = || waits.recv_timeout(Duration::from_secs(10));
+    log.set_enabled(true);
+    assert_eq!(next(), Ok(None), "new writer");
+
+    log.info("one");
+    assert_eq!(next(), Ok(None), "after the entry was written");
+    assert!(read_text(&file).contains("one"));
+    log.dispose();
+}
+
+#[test]
+fn writer_with_unwritten_entries_retries_after_a_timeout() {
+    let root = TempRoot::new("filelog-retry-wait");
+    let log = new_log(&unwritable_log_path(&root));
+    let waits = record_waits(&log);
+    let next = || waits.recv_timeout(Duration::from_secs(10));
+    log.set_enabled(true);
+    assert_eq!(next(), Ok(None), "new writer");
+
+    log.info("doomed");
+    let retry = Some(Duration::from_millis(250));
+    assert_eq!(next(), Ok(retry), "after the failed drain");
+    assert_eq!(next(), Ok(retry), "the retry needs no signal");
+    log.dispose();
 }
 
 #[test]
@@ -1387,6 +1426,10 @@ fn flush_backs_off_when_drained_is_set_while_an_entry_is_queued() {
         gate: gate.clone(),
     };
     let log = Arc::new(FileLog::with_time_source(&file, 1024 * 1024, Arc::new(time)).expect("log"));
+    let (drained_tx, drains) = mpsc::channel();
+    log.set_drain_hook(Some(Arc::new(move || {
+        let _ = drained_tx.send(());
+    })));
     log.set_enabled(true);
     log.set_before_entry_written_hook(Some(Arc::new(|_| pause(300))));
 
@@ -1398,8 +1441,15 @@ fn flush_backs_off_when_drained_is_set_while_an_entry_is_queued() {
         entered.wait(Duration::from_secs(10)),
         "producer never reached the time source"
     );
-    // The writer wakes every 250 ms and runs an empty drain, which sets `drained` while the producer is parked.
-    pause(700);
+    // An empty drain sets `drained` while the producer is parked. Disabling signals the idle writer (the parked entry
+    // is already past the enabled check); the second drain starting proves the first one finished.
+    for round in 1..=2 {
+        log.set_enabled(false);
+        assert!(
+            drains.recv_timeout(Duration::from_secs(10)).is_ok(),
+            "drain {round} never started"
+        );
+    }
     gate.set();
     assert!(producer.join().is_ok());
 
