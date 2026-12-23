@@ -7,6 +7,7 @@
 //! `JournalTransaction` in [`super::transaction`]. Several instances on one file model several PhotoReview processes: the
 //! file's share modes are the only cross-instance exclusion (as in C#).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
 use std::fs::File;
@@ -551,7 +552,8 @@ impl OperationJournal {
     }
 
     /// C# `ReadEntries(handle)`: under the gate; missing file -> `Ok(())` with no call; otherwise
-    /// `open_read_shared(path, 64 KiB)`, read every byte once, split with [`decode_stream_reader_lines`] and call `handle`
+    /// `open_read_shared(path, 64 KiB)`, read every byte once, split as [`decode_stream_reader_lines`] does (borrowing the
+    /// lines from those bytes when they are UTF-8) and call `handle`
     /// for every line `journal_line::try_parse` accepts, in file order. Open/read errors are returned. `handle` runs while
     /// the gate is held (it may call back into this journal on the same thread: the gate is reentrant).
     /// Also `ReconcileJournal::read_entries`.
@@ -564,8 +566,8 @@ impl OperationJournal {
             let mut stream = self.fs.open_read_shared(&self.path, READ_BUFFER_SIZE)?;
             read_to_end(stream.as_mut())?
         };
-        for line in decode_stream_reader_lines(&bytes) {
-            if let Some(entry) = journal_line::try_parse(&line) {
+        for line in stream_reader_lines(&decode_journal_text(&bytes)) {
+            if let Some(entry) = journal_line::try_parse(line) {
                 handle(entry);
             }
         }
@@ -954,23 +956,38 @@ fn has_compaction_suffix(file: &Path) -> bool {
 ///    terminator is returned; a terminator at the very end does not produce an empty last line; empty lines in the middle
 ///    are returned as `""`. An empty input gives no line.
 pub fn decode_stream_reader_lines(bytes: &[u8]) -> Vec<String> {
-    let text = decode_text_like_dotnet(bytes);
-    let mut lines = Vec::new();
-    let mut rest = text.as_str();
-    while !rest.is_empty() {
-        match rest.find(['\r', '\n']) {
-            Some(at) => {
-                lines.push(rest[..at].to_owned());
-                let terminator = if rest[at..].starts_with("\r\n") { 2 } else { 1 };
-                rest = &rest[at + terminator..];
-            }
-            None => {
-                lines.push(rest.to_owned());
-                rest = "";
-            }
-        }
+    stream_reader_lines(&decode_journal_text(bytes))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Rule 1 and 2 of [`decode_stream_reader_lines`]; valid UTF-8 without a byte-order mark is borrowed, not copied.
+/// Public for the test that pins the borrow.
+#[doc(hidden)]
+pub fn decode_journal_text(bytes: &[u8]) -> Cow<'_, str> {
+    match bytes.first() {
+        // The first byte of every byte-order mark `decode_text_like_dotnet` knows.
+        Some(0x00 | 0xEF | 0xFE | 0xFF) => Cow::Owned(decode_text_like_dotnet(bytes)),
+        _ => String::from_utf8_lossy(bytes),
     }
-    lines
+}
+
+/// Rule 3 of [`decode_stream_reader_lines`], as slices of `text`. Public for the test that pins the borrow.
+#[doc(hidden)]
+pub fn stream_reader_lines(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let Some(at) = rest.find(['\r', '\n']) else {
+            return Some(std::mem::take(&mut rest));
+        };
+        let line = &rest[..at];
+        let terminator = if rest[at..].starts_with("\r\n") { 2 } else { 1 };
+        rest = &rest[at + terminator..];
+        Some(line)
+    })
 }
 
 /// C# `IsSharingOrLockViolation`: HRESULT 0x80070020 / 0x80070021, i.e. raw OS error 32 (ERROR_SHARING_VIOLATION) or 33

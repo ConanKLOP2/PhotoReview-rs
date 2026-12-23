@@ -4,13 +4,16 @@
 //! The reentrant gate is private, so it is observed through the public API on worker threads; the test thread waits
 //! on a channel with a deadline, so a deadlocked gate (a mutant) fails the test instead of hanging it.
 
+use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::Duration;
 
 use pr_core::app_paths::AppPaths;
-use pr_core::file_actions::journal::{OperationJournal, REVERSE_READ_INITIAL_WINDOW, decode_stream_reader_lines};
+use pr_core::file_actions::journal::{
+    OperationJournal, REVERSE_READ_INITIAL_WINDOW, decode_journal_text, decode_stream_reader_lines, stream_reader_lines,
+};
 use pr_core::file_actions::journal_line::{JournalDateTime, JournalEntry};
 use pr_core::model::{FileOperationType, JournalState};
 use pr_core::time::DateTimeUtc;
@@ -256,4 +259,34 @@ fn decode_stream_reader_lines_advances_past_every_terminator() {
         .recv_timeout(DEADLINE)
         .expect("decode_stream_reader_lines panicked or never finished");
     assert_eq!(lines, ["", "x", "", "y", "z"]);
+}
+
+// Rust-only: the journal reader keeps one copy of the file. UTF-8 text is borrowed and every line is a slice of it.
+#[test]
+fn utf8_journal_text_and_its_lines_are_borrowed_from_the_file_bytes() {
+    let bytes = b"a\r\nb\rc\n\nd";
+    let text = decode_journal_text(bytes);
+    assert!(matches!(text, Cow::Borrowed(_)));
+    assert_eq!(text.as_ptr(), bytes.as_ptr());
+    let offsets: Vec<(usize, &str)> = stream_reader_lines(&text)
+        .map(|line| (line.as_ptr() as usize - bytes.as_ptr() as usize, line))
+        .collect();
+    assert_eq!(offsets, [(0, "a"), (3, "b"), (5, "c"), (7, ""), (8, "d")]);
+}
+
+// A byte-order mark or invalid UTF-8 needs a decoded copy; the text is what the full decoder gives.
+#[test]
+fn journal_text_with_a_bom_or_invalid_utf8_is_decoded() {
+    for (bytes, want) in [
+        (&b"\xEF\xBB\xBFa"[..], "a"),
+        (b"\xFF\xFEa\0", "a"),
+        (b"\xFE\xFF\0a", "a"),
+        (b"\xFF\xFE\0\0a\0\0\0", "a"),
+        (b"\0\0\xFE\xFF\0\0\0a", "a"),
+        (b"a\xFFb", "a\u{FFFD}b"),
+    ] {
+        let text = decode_journal_text(bytes);
+        assert!(matches!(text, Cow::Owned(_)), "{bytes:?}");
+        assert_eq!(text, want, "{bytes:?}");
+    }
 }

@@ -27,6 +27,7 @@ use pr_core::abstractions::{BatchReviewItem, DialogService, FileSystem, SkippedE
 use pr_core::catalog::generation::GenerationClock;
 use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::catalog::types::CatalogEntry;
+use pr_core::file_actions::duplicates::PREFIX_BYTES;
 use pr_core::file_actions::types::{
     CaptureGroupActionRequest, CaptureGroupActionResult, CompanionReport, FileActionRequest, FileActionResult,
 };
@@ -1908,4 +1909,63 @@ fn cleanup_recycles_the_sidecar_with_its_copy_only_while_carrying_is_on() {
         assert!(fs.file_exists(Path::new(&p("a.cr2"))) && fs.file_exists(Path::new(&p("a.xmp"))));
         assert_eq!(bin.binned_paths().len(), if carrying { 2 } else { 1 });
     }
+}
+
+// ---- Rust-only: the prefix split (ADR-D-2026-12-24-duplicate-prefix-split) ----------------------------------------------
+
+/// Loads files one byte longer than the prefix; `tag` is their first byte, so equal tags mean equal content.
+fn load_large(rig: &mut Rig, files: &[(&str, u8)]) {
+    let size = usize::try_from(PREFIX_BYTES).expect("size") + 1;
+    let entries = files
+        .iter()
+        .map(|&(name, tag)| {
+            let mut data = vec![0u8; size];
+            data[0] = tag;
+            rig.fs.add_file(p(name), &data);
+            CatalogEntry::new(p(name)).expect("path")
+        })
+        .collect();
+    rig.catalog.reset(entries, RawPairMode::PreferJpeg, None);
+}
+
+#[test]
+fn large_files_are_hashed_only_when_their_prefix_is_shared() {
+    let mut rig = Rig::new(Options::default());
+    load_large(&mut rig, &[("a.jpg", 1), ("a (1).jpg", 1), ("b (1).jpg", 2)]);
+
+    rig.run_batch(true);
+
+    assert_eq!(rig.fs.count(FsOp::OpenRead), 3, "one prefix read per file");
+    assert_eq!(*rig.hasher.calls.lock().unwrap(), vec!["a.jpg", "a (1).jpg"]);
+    assert_eq!(rig.recycled_paths(), vec![p("a (1).jpg")]);
+}
+
+#[test]
+fn large_file_whose_prefix_cannot_be_read_is_left_alone() {
+    let mut rig = Rig::new(Options::default());
+    load_large(&mut rig, &[("a.jpg", 1), ("a (1).jpg", 1), ("a (2).jpg", 1)]);
+    rig.fs
+        .fail(FsOp::OpenRead, p("a (1).jpg"), io::ErrorKind::PermissionDenied);
+
+    rig.run_batch(true);
+
+    assert_eq!(*rig.hasher.calls.lock().unwrap(), vec!["a.jpg", "a (2).jpg"]);
+    assert_eq!(rig.recycled_paths(), vec![p("a (2).jpg")]);
+}
+
+#[test]
+fn folder_changes_before_the_prefix_reads_reads_nothing() {
+    let mut rig = Rig::new(Options::default());
+    load_large(&mut rig, &[("a.jpg", 1), ("a (1).jpg", 1)]);
+
+    assert_eq!(rig.remove_duplicates(true), DuplicateCleanupStep::Pending);
+    rig.clock.next_folder();
+    assert_eq!(rig.pump(), DuplicateCleanupStep::Done);
+
+    assert_eq!(rig.fs.count(FsOp::OpenRead), 0);
+    assert_eq!(rig.hasher.calls(), 0);
+    assert_eq!(
+        rig.sink.last(),
+        Some(text("status.duplicateCheckCanceledFolderChanged").as_str())
+    );
 }

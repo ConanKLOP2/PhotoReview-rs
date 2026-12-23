@@ -1,6 +1,7 @@
 //! Port of `PhotoReview.Core/FileActions/DuplicateFinder.cs`: which files "Remove numbered duplicates" / "Remove original
-//! duplicates" would recycle. It only DECIDES; the caller recycles. Size groups first (one stat per file), then content hash,
-//! then the naming rule. Blocking per docs/adr/R0003-concurrency.md: the hash is a plain closure; the C# `fileSystem == null`
+//! duplicates" would recycle. It only DECIDES; the caller recycles. Size groups first (one stat per file), then (Rust only,
+//! docs/adr/ADR-D-2026-12-24-duplicate-prefix-split.md) a split by the first [`PREFIX_BYTES`], then content hash, then the
+//! naming rule. Blocking per docs/adr/R0003-concurrency.md: prefix and hash are plain closures; the C# `fileSystem == null`
 //! branch is not ported (pass the real `PhysicalFileSystem`).
 
 use std::collections::{HashMap, HashSet};
@@ -9,11 +10,15 @@ use std::path::Path;
 
 use crate::abstractions::FileSystem;
 use crate::catalog::natural_cmp::is_dotnet_digit;
+use crate::session::store::sha256;
 use crate::sync::{CancelToken, Canceled};
 use crate::text::dotnet_path::get_file_name_without_extension;
 use crate::text::ignore_case_key;
 
-/// Why the caller's hash function failed for one file.
+/// How much of a file the prefix closure of [`find`] reads. Files of at most this size are hashed without it.
+pub const PREFIX_BYTES: u64 = 64 * 1024;
+
+/// Why the caller's hash (or prefix) function failed for one file.
 #[derive(Debug)]
 pub enum HashFailure {
     /// The operation was canceled (C# `OperationCanceledException`, even one thrown without the token being canceled,
@@ -24,7 +29,7 @@ pub enum HashFailure {
     Unreadable(io::Error),
 }
 
-/// `DuplicateFinder.FindAsync(files, removeNumbered, hash, fileSystem, cancellationToken)`.
+/// `DuplicateFinder.FindAsync(files, removeNumbered, hash, fileSystem, cancellationToken)`, plus `prefix`.
 ///
 /// Returns the files to remove, in this order: content groups in the order their first member was hashed, members of
 /// a group in hash order (= input order within a size group). Algorithm:
@@ -35,22 +40,27 @@ pub enum HashFailure {
 ///    size `stat.length`. Group by exact size in the order sizes first appear; keep only groups with 2 or more files AND
 ///    at least one member for which `has_numbered_suffix(stem) == remove_numbered` (a group where nobody matches the
 ///    rule can never yield a removal, so none of its files is hashed).
-/// 2. For every file of every kept group (size groups in order, files in order): `cancel.check()?`, then
+/// 2. Rust only: in a kept group of files larger than [`PREFIX_BYTES`], for each file in order `cancel.check()?`, then
+///    `prefix(path, cancel)` (the first [`PREFIX_BYTES`] of the file; failures as for `hash`). Files whose prefixes differ
+///    cannot be identical, so only files that share their prefix with another file, where at least one of those matches
+///    the naming rule, go on. The prefix only rules files out: nothing is reported without step 3.
+/// 3. For every remaining file (size groups in order, files in order): `cancel.check()?`, then
 ///    `hash(path, cancel)`: `Ok(h)` => file joins the content group keyed `"{size}|{h}"` (size in invariant decimal; the key
 ///    is compared OrdinalIgnoreCase, so hash text `ABC` and `abc` are the same content); `Err(HashFailure::Canceled)` =>
 ///    return `Err(Canceled)`; `Err(HashFailure::Unreadable(_))` => skip this file.
-/// 3. For each content group with 2 or more members (in creation order): `matching` = the members whose
+/// 4. For each content group with 2 or more members (in creation order): `matching` = the members whose
 ///    `has_numbered_suffix(get_file_name_without_extension(path)) == remove_numbered`. When EVERY member matches, drop
 ///    the first one of `matching` (the first in input order survives, so a group is never removed completely). Append
 ///    `matching` to the result.
 pub fn find(
     files: &[String],
     remove_numbered: bool,
+    prefix: &mut dyn FnMut(&str, &CancelToken) -> Result<Vec<u8>, HashFailure>,
     hash: &mut dyn FnMut(&str, &CancelToken) -> Result<String, HashFailure>,
     file_system: &dyn FileSystem,
     cancel: &CancelToken,
 ) -> Result<Vec<String>, Canceled> {
-    let groups = find_groups(files, remove_numbered, hash, file_system, cancel)?;
+    let groups = find_groups(files, remove_numbered, prefix, hash, file_system, cancel)?;
     Ok(groups.into_iter().flat_map(|group| group.remove).collect())
 }
 
@@ -67,6 +77,7 @@ pub struct DuplicateGroup {
 pub fn find_groups(
     files: &[String],
     remove_numbered: bool,
+    prefix: &mut dyn FnMut(&str, &CancelToken) -> Result<Vec<u8>, HashFailure>,
     hash: &mut dyn FnMut(&str, &CancelToken) -> Result<String, HashFailure>,
     file_system: &dyn FileSystem,
     cancel: &CancelToken,
@@ -94,18 +105,21 @@ pub fn find_groups(
         });
         size_groups[idx].1.push(path);
     }
-    size_groups.retain(|(_, paths)| {
-        paths.len() > 1
-            && paths
-                .iter()
-                .any(|p| has_numbered_suffix(get_file_name_without_extension(p)) == remove_numbered)
-    });
+    size_groups.retain(|(_, paths)| paths.len() > 1 && paths.iter().any(|p| matches_rule(p, remove_numbered)));
 
-    // Step 2: hash each file of the kept groups; content groups keyed by size AND hash text (ignoring case).
+    // Steps 2 and 3: rule out by prefix, then hash what is left of the kept groups; content groups keyed by size AND hash
+    // text (ignoring case).
     let mut content_index: HashMap<String, usize> = HashMap::new();
     let mut content_groups: Vec<Vec<&str>> = Vec::new();
     for (size, paths) in &size_groups {
-        for &path in paths {
+        let split;
+        let candidates: &[&str] = if *size > PREFIX_BYTES {
+            split = sharing_a_prefix(paths, remove_numbered, prefix, cancel)?;
+            &split
+        } else {
+            paths
+        };
+        for &path in candidates {
             cancel.check()?;
             match hash(path, cancel) {
                 Ok(h) => {
@@ -122,13 +136,13 @@ pub fn find_groups(
         }
     }
 
-    // Step 3: naming rule; never remove a whole content group.
+    // Step 4: naming rule; never remove a whole content group.
     let mut result = Vec::new();
     for group in content_groups.iter().filter(|g| g.len() > 1) {
         let mut matching: Vec<&str> = group
             .iter()
             .copied()
-            .filter(|p| has_numbered_suffix(get_file_name_without_extension(p)) == remove_numbered)
+            .filter(|p| matches_rule(p, remove_numbered))
             .collect();
         if matching.len() == group.len() {
             matching.remove(0);
@@ -147,6 +161,42 @@ pub fn find_groups(
         });
     }
     Ok(result)
+}
+
+/// Whether the naming rule of this run selects `path` for removal.
+fn matches_rule(path: &str, remove_numbered: bool) -> bool {
+    has_numbered_suffix(get_file_name_without_extension(path)) == remove_numbered
+}
+
+/// Step 2 of [`find`]: the files of one size group that can still yield a removal, in input order.
+fn sharing_a_prefix<'a>(
+    paths: &[&'a str],
+    remove_numbered: bool,
+    prefix: &mut dyn FnMut(&str, &CancelToken) -> Result<Vec<u8>, HashFailure>,
+    cancel: &CancelToken,
+) -> Result<Vec<&'a str>, Canceled> {
+    let mut read = Vec::with_capacity(paths.len());
+    // Prefix digest -> (files with it, one of them matches the rule).
+    let mut groups: HashMap<[u8; 32], (usize, bool)> = HashMap::new();
+    for &path in paths {
+        cancel.check()?;
+        match prefix(path, cancel) {
+            Ok(head) => {
+                let digest = sha256(&head);
+                let group = groups.entry(digest).or_default();
+                group.0 += 1;
+                group.1 |= matches_rule(path, remove_numbered);
+                read.push((path, digest));
+            }
+            Err(HashFailure::Canceled) => return Err(Canceled),
+            Err(HashFailure::Unreadable(_)) => {}
+        }
+    }
+    Ok(read
+        .into_iter()
+        .filter(|(_, digest)| groups.get(digest).is_some_and(|&(count, any)| count > 1 && any))
+        .map(|(path, _)| path)
+        .collect())
 }
 
 /// `NumberedPattern` = ` \(\d+\)$` (unanchored at the start) applied to a file stem: the stem ends with a space, `(`, one or

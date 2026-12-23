@@ -264,6 +264,15 @@ fn note_sidecars(batch: &mut CompanionReport, file: CompanionReport) {
         .retain(|path| !members.iter().any(|member| eq_ignore_case(&member.source, path)));
 }
 
+/// The first [`duplicates::PREFIX_BYTES`] of the file, read without a buffer of its own.
+fn read_prefix(file_system: &dyn FileSystem, path: &str) -> io::Result<Vec<u8>> {
+    let mut stream = file_system.open_read_shared(Path::new(path), 1)?;
+    let mut head = Vec::with_capacity(usize::try_from(duplicates::PREFIX_BYTES).unwrap_or(0));
+    let mut limited = io::Read::take(&mut *stream, duplicates::PREFIX_BYTES);
+    io::Read::read_to_end(&mut limited, &mut head)?;
+    Ok(head)
+}
+
 /// C# `Path.GetFileName`.
 fn file_name_of(path: &str) -> String {
     Path::new(path)
@@ -349,7 +358,8 @@ impl DuplicateCleanupController {
     /// C# `RemoveDuplicatesAsync(removeNumbered)` up to the hash job: returns `Done` without any status when there is no
     /// executor, the executor is busy, or the catalog is empty. Else `pre_hash_generation = clock.current_folder()`,
     /// `candidates = catalog.paths()`, a new token replaces (and cancels) a previous one, status `DuplicateCheckRunning`, and
-    /// the hash job (`pr_core::file_actions::duplicates::find`, then `token.check()`) is submitted on `WorkerLane::Hashing`.
+    /// the hash job (`pr_core::file_actions::duplicates::find_groups` with a prefix read and the hash, then `token.check()`)
+    /// is submitted on `WorkerLane::Hashing`.
     pub fn remove_duplicates(
         &mut self,
         cx: &mut DuplicateCleanupCx<'_>,
@@ -408,6 +418,12 @@ impl DuplicateCleanupController {
                 duplicates::find_groups(
                     &candidates,
                     remove_numbered,
+                    &mut |path, _| {
+                        if !clock.is_folder_current(pre_hash_generation) {
+                            return Err(HashFailure::Canceled);
+                        }
+                        read_prefix(file_system.as_ref(), path).map_err(HashFailure::Unreadable)
+                    },
                     &mut |path, hash_token| {
                         // Minimize disk reads: once the folder changed the result is discarded anyway, so stop hashing the
                         // remaining same-size files instead of reading them all.
