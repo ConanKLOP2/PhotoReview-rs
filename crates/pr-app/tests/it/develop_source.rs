@@ -1,0 +1,204 @@
+//! Rust-only (Lightroom E3): `StoreEditSource` over a real `edits.json` under a `TempRoot`, and the CPU renderer.
+
+use std::io::Cursor;
+use std::sync::Arc;
+
+use pr_app::coordinators::develop::{CachedBytes, EditAnswer, EditSource, StoreEditSource, render_platform_image};
+use pr_core::edit::recipe::{Crop, EditRecipe};
+use pr_core::edit::store::{EditStore, identify};
+use pr_core::io::physical::PhysicalFileSystem;
+use pr_imaging::decode_types::{PlatformImage, SourceBytes};
+use pr_imaging::develop::ToneRecipe;
+use pr_imaging::pixels::{PixelBuffer, PixelLayout};
+use pr_test_support::TempRoot;
+
+const BYTES: &[u8] = b"not really a picture, but the same bytes are the same photo";
+
+fn no_cache() -> CachedBytes {
+    Box::new(|_photo: &str| None)
+}
+
+fn source(root: &TempRoot, cached: CachedBytes) -> StoreEditSource {
+    StoreEditSource::new(Arc::new(PhysicalFileSystem), root.join("edits.json"), cached)
+}
+
+fn store(root: &TempRoot) -> EditStore {
+    EditStore::new(Arc::new(PhysicalFileSystem), root.join("edits.json"))
+}
+
+fn photo(root: &TempRoot, name: &str) -> String {
+    let path = root.join(name);
+    std::fs::write(&path, BYTES).expect("write the photo");
+    path.to_string_lossy().into_owned()
+}
+
+fn save(root: &TempRoot, path: &str, recipe: EditRecipe) {
+    let identity = identify(&mut Cursor::new(BYTES)).expect("identity");
+    store(root).save(path, identity.fingerprint, &recipe).expect("save");
+}
+
+fn brighter() -> EditRecipe {
+    EditRecipe {
+        exposure: 100,
+        ..EditRecipe::default()
+    }
+}
+
+fn brighter_tone() -> EditAnswer {
+    EditAnswer::Tone(ToneRecipe {
+        exposure: 100,
+        ..ToneRecipe::default()
+    })
+}
+
+#[test]
+fn without_a_file_there_are_no_edits_and_nothing_is_created() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+
+    assert_eq!(source(&root, no_cache()).lookup(&path), EditAnswer::NoEditsAtAll);
+
+    assert!(!root.join("edits.json").exists());
+    assert!(!root.join("edits.json.lock").exists());
+}
+
+#[test]
+fn a_saved_recipe_is_found_and_another_photo_stays_unchanged() {
+    let root = TempRoot::new("develop-source");
+    let edited = photo(&root, "a.jpg");
+    let other = root.join("b.jpg");
+    std::fs::write(&other, b"another picture").expect("write");
+    save(&root, &edited, brighter());
+    let source = source(&root, no_cache());
+
+    assert_eq!(source.lookup(&edited), brighter_tone());
+    assert_eq!(source.lookup(&other.to_string_lossy()), EditAnswer::Unchanged);
+}
+
+#[test]
+fn a_copy_under_another_name_gets_its_own_entry() {
+    let root = TempRoot::new("develop-source");
+    let edited = photo(&root, "a.jpg");
+    save(&root, &edited, brighter());
+    let copy = photo(&root, "copy.jpg");
+
+    assert_eq!(source(&root, no_cache()).lookup(&copy), brighter_tone());
+
+    let book = store(&root).load().expect("load");
+    assert_eq!(book.entry(&copy).map(|entry| entry.recipe), Some(brighter()));
+}
+
+#[test]
+fn a_damaged_file_means_no_edits_and_is_left_as_it_is() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    std::fs::write(root.join("edits.json"), b"damaged").expect("write");
+
+    assert_eq!(source(&root, no_cache()).lookup(&path), EditAnswer::NoEditsAtAll);
+
+    assert_eq!(std::fs::read(root.join("edits.json")).expect("read"), b"damaged");
+}
+
+#[test]
+fn a_crop_alone_shows_the_photo_as_it_is() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    let crop = Crop {
+        left: 0,
+        top: 0,
+        width: 50_000,
+        height: 50_000,
+    };
+    save(
+        &root,
+        &path,
+        EditRecipe {
+            crop: Some(crop),
+            ..EditRecipe::default()
+        },
+    );
+
+    assert_eq!(source(&root, no_cache()).lookup(&path), EditAnswer::Unchanged);
+}
+
+#[test]
+fn the_file_is_read_again_only_after_a_reset() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    let source = source(&root, no_cache());
+    assert_eq!(source.lookup(&path), EditAnswer::NoEditsAtAll);
+
+    save(&root, &path, brighter());
+    assert_eq!(source.lookup(&path), EditAnswer::NoEditsAtAll);
+    source.reset();
+
+    assert_eq!(source.lookup(&path), brighter_tone());
+}
+
+#[test]
+fn bytes_in_ram_are_used_without_opening_the_file() {
+    let root = TempRoot::new("develop-source");
+    let missing = root.join("gone.jpg").to_string_lossy().into_owned();
+    save(&root, &missing, brighter());
+    let bytes: SourceBytes = Arc::from(BYTES);
+    let source = source(&root, Box::new(move |_photo: &str| Some(Arc::clone(&bytes))));
+
+    assert_eq!(source.lookup(&missing), brighter_tone());
+}
+
+#[test]
+fn the_renderer_builds_a_new_image_and_leaves_the_base() {
+    let mut pixels = PixelBuffer::allocate(2, 2, PixelLayout::Bgr32).expect("buffer");
+    pixels.bytes_mut().expect("bytes").fill(100);
+    let base = PlatformImage::Pixels(Arc::new(pixels));
+    let tone = ToneRecipe {
+        exposure: 100,
+        ..ToneRecipe::default()
+    };
+
+    let edited = render_platform_image(&base, &tone)
+        .expect("render")
+        .expect("a new image");
+
+    let edited = edited.as_pixels().expect("pixels").bytes().expect("bytes");
+    assert!(edited[0] > 100);
+    let base_bytes = base.as_pixels().expect("pixels").bytes().expect("bytes");
+    assert!(base_bytes.iter().all(|byte| *byte == 100));
+    assert!(
+        render_platform_image(&base, &ToneRecipe::default())
+            .expect("render")
+            .is_none()
+    );
+    let opaque = PlatformImage::Opaque(Arc::new(0_u8));
+    assert!(render_platform_image(&opaque, &tone).expect("render").is_none());
+}
+
+#[test]
+fn a_photo_that_cannot_be_opened_is_not_reported_as_unedited() {
+    let root = TempRoot::new("develop-source");
+    let missing = root.join("gone.jpg").to_string_lossy().into_owned();
+    save(&root, &missing, brighter());
+
+    assert_eq!(source(&root, no_cache()).lookup(&missing), EditAnswer::Unreadable);
+}
+
+#[cfg(windows)]
+#[test]
+fn an_edits_file_held_by_another_process_is_read_on_the_next_lookup() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    save(&root, &path, brighter());
+    let source = source(&root, no_cache());
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(root.join("edits.json"))
+        .expect("hold the file");
+
+    assert_eq!(source.lookup(&path), EditAnswer::Unreadable);
+    drop(held);
+
+    assert_eq!(source.lookup(&path), brighter_tone());
+}

@@ -5,6 +5,7 @@ use std::error::Error;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use pr_app::coordinators::develop::StoreEditSource;
 use pr_app::coordinators::metadata_index::{ExifReaders, PhotoMetadataSource};
 use pr_app::coordinators::traits::IMoveOverride;
 use pr_app::misc::file_hash::FileHashService;
@@ -28,6 +29,7 @@ use pr_core::settings::metadata_settings::MetadataSettingsFile;
 use pr_core::settings::store::SettingsStore;
 use pr_imaging::cache::source_bytes::SourceBytesCachePolicy;
 use pr_imaging::cache::thumbnails::ThumbnailCache;
+use pr_imaging::decode_types::SourceBytes;
 use pr_imaging::decoder_traits::ImageDecoderFactory;
 use pr_imaging::metadata_reader::{ExifRead, JpegHeaderExifReader, exif_from_jpeg_bytes};
 use pr_imaging::preload::scheduler::{EntriesSnapshotFn, PreloadScheduler, SnapshotVersionFn};
@@ -753,6 +755,20 @@ impl SharedServices {
                     message: error.to_string(),
                 })
         })
+    }
+
+    /// Rust-only (plan PR E3): the edits of `edits.json`, matched against the cached source bytes when there are any.
+    /// A new value per call (one per window).
+    pub fn edit_source(&self) -> Result<Arc<StoreEditSource>, RegistryError> {
+        let source_bytes = self.source_bytes_policy()?.cache().cloned();
+        let cached = Box::new(move |photo: &str| -> Option<SourceBytes> {
+            source_bytes.as_ref()?.peek_file(std::path::Path::new(photo))
+        });
+        Ok(Arc::new(StoreEditSource::new(
+            self.file_system(),
+            self.paths().edits_file(),
+            cached,
+        )))
     }
 
     /// Rust-only (plan PR L4): the source of the library metadata index. It takes EXIF from the preview cache or the
