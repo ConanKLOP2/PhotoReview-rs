@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use pr_app::coordinators::metadata::SettingsMetadataWriter;
 use pr_app::coordinators::sink_callbacks::PresentationSinkFactory;
 use pr_app::coordinators::traits::{IFolderPicker, IPreloadController};
 use pr_app::coordinators::zoom_detail::{BackgroundRunner, WakeFn};
@@ -223,11 +224,14 @@ pub fn create_main_view_model(
     let texts = Arc::new(LocalizedTexts);
     let format = Arc::new(LocalizedFormat::new());
     let inbox = CompletionInbox::new(host.wake.clone());
+    // Rust-only (L5): the scheduler is also the gate the metadata index yields to.
+    let mut index_gate = None;
     let preload = match host.preload_controller {
         Some(controller) => controller,
         None => {
             let feed = CatalogFeed::new();
             let scheduler = (services.preload_scheduler_factory())(feed.entries_fn(), feed.version_fn())?;
+            index_gate = Some(Arc::clone(&scheduler));
             Arc::new(FeedPreloadController::new(scheduler, feed)) as Arc<dyn IPreloadController>
         }
     };
@@ -351,7 +355,7 @@ pub fn create_main_view_model(
         Some(Arc::new(move || raw_settings.current().raw_support_enabled)),
         Some(Arc::new(move || webp_settings.current().webp_heic_support_enabled)),
     ));
-    Ok(MainViewModel::new(MainViewModelDeps {
+    let mut view_model = MainViewModel::new(MainViewModelDeps {
         catalog,
         clock,
         folder_coordinator,
@@ -379,5 +383,23 @@ pub fn create_main_view_model(
         inbox,
         runner: host.runner,
         log,
-    }))
+    });
+    if let Some(gate) = index_gate {
+        view_model.set_metadata_index(services.metadata_source()?, gate);
+    }
+    Ok(view_model)
+}
+
+/// Rust-only (R5b): connects rating, flag and label to `view_model`. The switch is off until `metadata-settings.json` has
+/// been read on a worker; the writer reads the same file at every use.
+pub fn connect_rating(view_model: &mut MainViewModel, services: &SharedServices) {
+    let metadata = Arc::new(SettingsMetadataWriter::new(
+        services.file_system(),
+        Arc::new(pr_platform_win::file_replacer::WindowsFileReplacer),
+        services.clock(),
+        services.paths().metadata_settings_file(),
+        services.paths().xmp_backup_dir(),
+    ));
+    view_model.set_metadata_writer(metadata.clone(), false);
+    view_model.set_rating_store(metadata);
 }

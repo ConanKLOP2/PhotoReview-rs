@@ -20,7 +20,7 @@ use pr_app::{
     services::contracts::{ClipboardService, PresentationObserver},
 };
 use pr_imaging::{cache_key::ImageCacheKey, preload::scheduler::RunHandle};
-use pr_shell::composition::main_view_model::{MainViewModelHost, create_main_view_model};
+use pr_shell::composition::main_view_model::{MainViewModelHost, connect_rating, create_main_view_model};
 use std::{cell::RefCell, path::Path, rc::Rc};
 
 #[derive(Default)]
@@ -465,4 +465,16 @@ fn catalog_feed_entries_and_version_fns_read_the_published_state() {
         ["first.jpg", "second.jpg"]
     );
     assert_eq!(observed, expected);
+}
+
+#[test]
+fn connect_rating_loads_the_switch_on_a_worker_and_stays_off_without_the_file() {
+    // Rust-only (R5b).
+    let (services, _root, _) = composition_fixture::shared_services();
+    let mut vm = create_main_view_model(&services, host(Rc::default(), Rc::default())).unwrap();
+    assert_eq!(vm.rating_switch_state(), None);
+    connect_rating(&mut vm, &services);
+    assert!(!vm.rating_enabled());
+    assert!(vm.rating_switch_state().is_some_and(|(on, _)| !on));
+    assert!(!services.paths().metadata_settings_file().exists());
 }

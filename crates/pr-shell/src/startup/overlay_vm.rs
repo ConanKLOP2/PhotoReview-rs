@@ -238,6 +238,19 @@ impl OverlayViewModel for MainWindowOverlayViewModel {
         }
     }
 
+    /// A shared borrow; `None` (no menu entry) while a modal command holds the view model.
+    fn rating_switch(&self) -> Option<(bool, String)> {
+        self.view_model.try_borrow().ok()?.rating_switch_state()
+    }
+
+    /// `window.update_view_model(|vm| vm.toggle_rating())`.
+    fn toggle_rating(&self) {
+        if let Some(window) = self.window() {
+            window.update_view_model(pr_app::viewmodels::main::MainViewModel::toggle_rating);
+            self.apply_deferred();
+        }
+    }
+
     /// `window.update_view_model(|vm| vm.remove_duplicates(numbered))`.
     fn remove_duplicates(&self, numbered: bool) {
         if let Some(window) = self.window() {

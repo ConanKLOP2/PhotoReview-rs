@@ -360,6 +360,10 @@ impl MainViewModel {
         if self.file_turn_waiting() {
             self.deferred.clear();
         }
+        // Rust-only (L5): a folder open or reload drops the filter and the values read. The photos are all shown again
+        // at once: the old list stays when the scan fails.
+        let unfiltered = self.clear_library_view();
+        self.library.reset();
         self.folder_load_epoch += 1;
         let epoch = self.folder_load_epoch;
         self.newest_loaded_request = self.newest_loaded_request.max(number);
@@ -385,7 +389,7 @@ impl MainViewModel {
             };
             self.folder_coordinator.load(&mut cx, folder, initial_path)
         };
-        let mut result = ChangeSet::default();
+        let mut result = unfiltered;
         let finished_now = match loaded {
             Ok(update) => {
                 let finished = update.step == FolderLoadStep::Finished;
@@ -779,16 +783,20 @@ impl MainViewModel {
     /// compare cell (`ShellMainWindow.Viewing.cs` `TrySelectCompareAt`). Only the compare view model changes: the returned set holds
     /// the compare bits (`selected_path` when it differs).
     pub fn select_compare_left(&mut self) -> ChangeSet {
+        let compare = self.presenter.compare_mut().select_left();
+        self.refresh_metadata_read();
         ChangeSet {
-            compare: self.presenter.compare_mut().select_left(),
+            compare,
             ..ChangeSet::default()
         }
     }
 
     /// C# `Compare.SelectRight()` (`SelectedPath = RightPath`); see [`MainViewModel::select_compare_left`].
     pub fn select_compare_right(&mut self) -> ChangeSet {
+        let compare = self.presenter.compare_mut().select_right();
+        self.refresh_metadata_read();
         ChangeSet {
-            compare: self.presenter.compare_mut().select_right(),
+            compare,
             ..ChangeSet::default()
         }
     }

@@ -2,7 +2,7 @@
 //!
 //! They live in their own file ([`AppPaths::metadata_settings_file`](crate::app_paths::AppPaths)), never in
 //! `config.json`, whose format stays the C# one. A damaged file or a newer version gives the defaults and is never
-//! overwritten; unknown fields survive a save.
+//! overwritten; unknown fields survive a save. A known field of the wrong type counts as damage too.
 //!
 //! One exception (R4c): a file that is there but cannot be understood (unreadable, not a JSON object, newer version, or
 //! a `carrySidecars` that is not a boolean) may hold "off", so it reads as `carry_sidecars: false`. A missing file or
@@ -107,7 +107,7 @@ impl MetadataSettingsFile {
         if let Some(cap) = fields.get("backupCapBytes").and_then(Value::as_u64) {
             settings.backup_cap_bytes = cap.max(MIN_BACKUP_CAP_BYTES);
         }
-        loaded.writable = true;
+        loaded.writable = fields_have_known_types(&fields);
         loaded.fields = fields;
         loaded
     }
@@ -118,7 +118,8 @@ impl MetadataSettingsFile {
         self
     }
 
-    /// False when the file on disk must be left as it is.
+    /// False when the file on disk must be left as it is. No sidecar is written either: its label names or its backup
+    /// limit may not be what the user set, and a wrong limit would delete old backups.
     pub fn is_writable(&self) -> bool {
         self.writable
     }
@@ -154,4 +155,18 @@ impl MetadataSettingsFile {
         let text = serde_json::to_string_pretty(&Value::Object(fields)).map_err(io::Error::other)?;
         file_system.write_all_text_atomic(path, &text, true)
     }
+}
+
+/// False when a field is there with a type this version does not write, so its value is lost.
+fn fields_have_known_types(fields: &Map<String, Value>) -> bool {
+    let all = |names: &[&str], known: fn(&Value) -> bool| names.iter().all(|name| fields.get(*name).is_none_or(known));
+    all(&["ratingEnabled", "carrySidecars", "jpegXmp"], Value::is_boolean)
+        && all(&["backupCapBytes"], Value::is_u64)
+        && all(&["labelNames"], |names| {
+            names.as_object().is_some_and(|names| {
+                ["red", "yellow", "green", "blue"]
+                    .iter()
+                    .all(|key| names.get(*key).is_none_or(Value::is_string))
+            })
+        })
 }

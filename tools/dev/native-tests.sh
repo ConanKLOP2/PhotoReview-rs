@@ -17,10 +17,11 @@ tdir="$ROOT/crates/$crate/tests"
 [ -d "$tdir" ] || { echo "no tests directory: crates/$crate/tests" >&2; exit 2; }
 
 names=(); counts=(); total=0
-for f in "$tdir"/*.rs; do
+for f in "$tdir"/*.rs "$tdir"/it/*.rs; do
   [ -f "$f" ] || continue
   n=$(grep -cE '#\[ignore *= *"native' "$f" 2>/dev/null); n=${n:-0}
-  if [ "$n" -gt 0 ]; then b=$(basename "$f" .rs); names+=("$b"); counts+=("$n"); total=$((total+n)); fi
+  # A file of the merged binary (tools/dev/merge-tests.py) is listed as it::<module>.
+  if [ "$n" -gt 0 ]; then b=$(basename "$f" .rs); case "$f" in "$tdir"/it/*) b="it::$b" ;; esac; names+=("$b"); counts+=("$n"); total=$((total+n)); fi
 done
 
 echo "crate: $crate: ${#names[@]} integration test files with native tests ($total native tests)"
@@ -45,8 +46,9 @@ export PHOTOREVIEW_RS_ISOLATE_CONFIG=1
 failed_bins=0; tp=0; tf=0
 for b in "${names[@]}"; do
   echo "== running $b"
-  log="$work/$b.log"
-  "$TIMEOUT_BIN" "$NATIVE_TIMEOUT" "$CARGO_BIN" test -p "$crate" --locked --test "$b" -- --include-ignored --test-threads=1 >"$log" 2>&1
+  log="$work/${b//:/_}.log"
+  sel=(--test "$b" --); case "$b" in it::*) sel=(--test it -- "${b#it::}::") ;; esac
+  "$TIMEOUT_BIN" "$NATIVE_TIMEOUT" "$CARGO_BIN" test -p "$crate" --locked "${sel[@]}" --include-ignored --test-threads=1 >"$log" 2>&1
   rc=$?
   p=$(grep -E '^test result:' "$log" | sed -E 's/.* ([0-9]+) passed.*/\1/' | awk '{s+=$1} END{print s+0}')
   f=$(grep -E '^test result:' "$log" | sed -E 's/.* ([0-9]+) failed.*/\1/' | awk '{s+=$1} END{print s+0}')
