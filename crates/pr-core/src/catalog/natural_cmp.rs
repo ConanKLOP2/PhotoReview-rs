@@ -2,6 +2,7 @@
 //! Names compare by natural key (a digit run becomes zero-padded length + digits without leading '0's + '\0'; other chars `ToLowerInvariant`), then OrdinalIgnoreCase, then Ordinal.
 //! "Digit" is .NET `char.IsDigit` on one UTF-16 unit ([`DECIMAL_DIGIT_RANGES`], BMP only); digits are not converted to values. Pinned by `tests/golden/natural-*.json`.
 use std::cmp::Ordering;
+use std::fmt::Write as _;
 
 use crate::abstractions::NaturalComparer;
 use crate::text::cmp_ignore_case;
@@ -107,25 +108,24 @@ pub fn lower_invariant(c: char) -> char {
 ///
 /// Examples: `"a2"` -> `"a00000000012\0"`; `"007.jpg"` -> `"00000000017\0.jpg"`; `"0"` -> `"0000000000\0"`.
 pub fn build_natural_key(name: &str) -> String {
-    let chars: Vec<char> = name.chars().collect();
-    let mut key = String::with_capacity(name.len() + LENGTH_PREFIX_WIDTH + 1);
-    let mut i = 0;
-    while i < chars.len() {
-        if is_dotnet_digit(chars[i]) {
-            let start = i;
-            while i < chars.len() && is_dotnet_digit(chars[i]) {
-                i += 1;
-            }
-            let run = &chars[start..i];
+    // Room for the name and two digit runs; the key is the only allocation for such a name.
+    let mut key = String::with_capacity(name.len() + 2 * (LENGTH_PREFIX_WIDTH + 1));
+    let mut rest = name;
+    while let Some(c) = rest.chars().next() {
+        if is_dotnet_digit(c) {
+            let end = rest.find(|c: char| !is_dotnet_digit(c)).unwrap_or(rest.len());
+            let (run, tail) = rest.split_at(end);
             // Strip leading ASCII '0' only; an all-zero run leaves no digits.
-            let significant = run.iter().position(|&c| c != '0').unwrap_or(run.len());
-            let digits = &run[significant..];
-            key.push_str(&format!("{:0width$}", digits.len(), width = LENGTH_PREFIX_WIDTH));
-            key.extend(digits.iter());
+            let digits = run.trim_start_matches('0');
+            // The prefix counts characters, not bytes (a non-ASCII digit is several bytes). Writing into a String
+            // cannot fail.
+            let _ = write!(key, "{:0width$}", digits.chars().count(), width = LENGTH_PREFIX_WIDTH);
+            key.push_str(digits);
             key.push('\0');
+            rest = tail;
         } else {
-            key.push(lower_invariant(chars[i]));
-            i += 1;
+            key.push(lower_invariant(c));
+            rest = &rest[c.len_utf8()..];
         }
     }
     key

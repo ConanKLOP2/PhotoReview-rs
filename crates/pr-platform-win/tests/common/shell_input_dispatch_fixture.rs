@@ -282,6 +282,10 @@ pub struct RecordingHost {
     pub compare_pannable: Cell<bool>,
     /// When set, `CanPan` is true only for a request acting through this cell.
     pub compare_pannable_side: Cell<Option<usize>>,
+    /// What `survey_cells` answers (`None`: no survey in this host).
+    pub survey_cells: Cell<Option<usize>>,
+    /// Every `select_survey_cell(index)` call in order.
+    pub survey_selections: RefCell<Vec<usize>>,
 }
 
 impl RecordingHost {
@@ -307,6 +311,8 @@ impl RecordingHost {
             compare_requests: RefCell::new(Vec::new()),
             compare_pannable: Cell::new(false),
             compare_pannable_side: Cell::new(None),
+            survey_cells: Cell::new(None),
+            survey_selections: RefCell::new(Vec::new()),
         })
     }
 
@@ -355,6 +361,12 @@ impl ShellInputHost for RecordingHost {
     }
     fn select_compare_side(&self, left: bool) {
         self.compare_selections.borrow_mut().push(left);
+    }
+    fn survey_cells(&self) -> Option<usize> {
+        self.survey_cells.get()
+    }
+    fn select_survey_cell(&self, index: usize) {
+        self.survey_selections.borrow_mut().push(index);
     }
     fn compare_gesture(&self, request: &pr_app::viewmodels::compare_view::CompareRequest) -> bool {
         if request.gesture == pr_app::viewmodels::compare_view::CompareGesture::CanPan {

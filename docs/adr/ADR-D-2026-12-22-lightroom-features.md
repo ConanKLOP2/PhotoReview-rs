@@ -180,15 +180,44 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 
 - The cell count alone picks the layout, whatever the window shape: 2 is 1x2 (the Compare rectangles, unchanged), 3 is 1x3, 4 is 2x2, in reading order. Any other count draws nothing.
 - Every cell is inset by 4 DIP, so neighbours are 8 DIP apart on both axes; a click in a gap selects nothing.
-- Compare still shows two cells; nothing in the app draws three or four yet.
+- Compare still shows two cells; only the survey draws three or four (plan PR C8).
 - Undo: revert plan PR C5.
 
+### Survey view model (plan PR C6)
+
+- The survey shows the marked photos in folder order when two or more marks are in the catalog, else the current photo and the ones after it, two to four in all. At most four photos can be marked; marks outlive a survey and are forgotten when a folder is opened or reloaded.
+- Previews load one at a time, the selected cell first: the disk is read in sequence and leaving the survey means the other files are not read. A preview that fails keeps its cell and is not tried again. Opening the survey stops the preload; leaving it starts it again.
+- Selecting a cell makes it the current photo, so leaving the survey stays on it. Anything that presents a photo (navigation, a filter, a settings change, a folder open) ends the survey; a settings change does not turn it into Compare.
+- Dropping a cell removes its mark and changes no file; with one cell left the survey closes on it. A cell whose file leaves the catalog is removed the same way; if it was the selected one the survey ends on the current photo. Marks follow a rename.
+- The survey does not open while the Explorer order, a held key or a file action is pending.
+- Keys, drawing and texts: plan PR C8; file actions on a cell: plan PR C7.
+- Undo: revert plan PR C6.
 ### Crop geometry (plan PR E7a)
 
 - The crop is five integers on the upright image (orientation applied first): ratio width and height `0..=10000` (either 0 = the image's own ratio), size `1..=1000` (thousandths of the largest rectangle of that ratio that fits), offsets `-1000..=1000` (position in the free space, 0 centred). Out-of-range values are clamped, never an error. The result is at least 1x1.
 - Values are relative, so preview, full size and export keep the same part, to within a pixel of rounding. Alternative rejected: pixel rectangles, which depend on the resolution they were set at.
 - Crop comes before tone, in one pass with one new buffer. A crop that keeps the whole image with a neutral tone makes no buffer.
 - This step is the renderer only (`pr-imaging` `develop`); the window does not crop yet.
+
+### File actions in the survey (plan PR C7)
+
+- A Move, Copy, Recycle, Move/Copy to folder or rename is for the cell selected at the key press. When its turn comes it runs on that cell only while the same survey still shows it and the catalog lists it; otherwise it is refused ("action not run", held keys dropped), never run on another photo.
+- A Move or Recycle takes the cell away before the file operation (INV-3): the remaining cells stay, the selection moves to the cell in its place, and with one cell left the survey closes on it. A Copy changes nothing on screen. The action does not wait for previews.
+- A failed action restores the file to the list (INV-5) but not to the survey; the failure is shown as usual.
+- A rename (also one that fails on disk) and Undo (also with nothing to undo) end the survey; a name that is refused before any file work does not.
+- A capture group asks before a Move or Recycle as it does in Compare. Compare is unchanged.
+- Undo: revert plan PR C7.
+
+### Survey keys (plan PR C8)
+
+- The keys are those of the key table: `S` marks (status line: how many of the four), `N` opens and closes, Left and Right select a cell, Backspace drops it, Esc closes. `N` and `S` also work in Compare; `S` marks its selected cell. Where `N` cannot open a survey the status line says why: fewer than two photos, or a file action still runs. While the Explorer order or a held key is pending it does nothing.
+- `S`, `N`, Backspace, Left and Right lose to any command or action the user bound to them. In a survey the Next and Previous keys, rebound or not (and Ctrl+Right), select a cell too; a Next or Previous that does not come from a key still leaves the survey.
+- A rating key with Shift assigns to the selected cell and selects the next one; on the last cell it stays there and the survey stays open.
+- Esc closes the survey also in full screen, and the repeats of that held Esc are swallowed, so it never reaches Close.
+- A left click selects a cell. The cells are always drawn at Fit: zoom, wheel and pan do nothing.
+- `C`, Skip, Home, End, a folder change and Undo leave the survey (the C6 and C7 rules). Undo of a rating given in a survey therefore leaves it too.
+- A marked photo has no sign on screen, only the status line.
+- Undo: revert plan PR C8.
 
 ### Rust-only JSON stores
 
@@ -198,9 +227,18 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 
 - `collections.json` sits next to `metadata-settings.json`: `{"version": 1, "collections": [{"name": "...", "members": ["<full path>"]}]}`. The lock file is `collections.json.lock`; reading takes it too. The wait is 2 s. A file over 16 MiB, one that is not strict UTF-8 JSON, has no number as `version` or has another shape counts as damaged.
 - Members follow what a Move, a Rename and their Undo really moved, in the file-action job after the files. A failed or rolled-back action changes nothing; Copy and Delete change nothing; a missing member is kept. A move onto the path of a missing member merges the two, and the Undo then takes that one entry back.
-- Nothing is created while there is no file. A store that cannot be written is logged and the file action still succeeds; that membership then stays at the old path.
+- Nothing is created while there is no file. A store that cannot be written is logged, told to the user (L8) and the file action still succeeds; that membership then stays at the old path.
 - Not followed: a Recovery retry, startup recovery, and moves made by other programs.
 
+### Collections and Quick Collection UI (plan PR L8)
+
+- `B` (bare, not rebound to a command or action) puts the photo on screen into the "Quick Collection" or takes it out; a capture pair counts as one photo and both image files are members. The badge shows `◆` and the name, also with rating off.
+- The submenu "Collections" after "Filter and sort" adds or removes the photo, shows only one collection, and makes, renames and deletes collections. The Quick Collection keeps its name in the file, is shown in the UI language and cannot be renamed or deleted. Deleting asks first and never touches a photo.
+- "Show only" is one more condition of the library view, combined with the filter and sort; it is applied, dropped and cleared like them.
+- Writes run one at a time on a worker and none starts while the file-action gate is held; a file action or Undo waits for a toggle that is already running, and a waiting toggle follows a move, a rename and their Undo. A window close waits for them.
+- Every failed write, the follow of a file action included, goes to the status line, and also to a dialog during a deferred close. A failed read is only logged.
+- The list on screen is read when a folder opens, after a file action and with each change; another window's change shows then. A toggle is decided by the file, not by that list, and makes no collection but the Quick Collection: one another window deleted or renamed stays gone and the user is told.
+- Ctrl+Z does not undo collection changes. Undo of the feature: revert plan PR L8.
 ### Edit recipes (plan PR E1)
 
 - `edits.json` sits next to `collections.json` and follows the store rules above: `{"version": 1, "edits": [{"path", "hash", "length", "exposure", "temperature", "tint", "contrast", "crop": {"left", "top", "width", "height"}, "gone"}]}`. `exposure` is in hundredths of an EV (-200..200), the three others -100..100, all integers, clamped on load. A crop is in 100 000 units per side of the oriented image; an empty or full-frame crop is none. A missing value means no change.

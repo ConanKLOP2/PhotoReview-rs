@@ -10,8 +10,10 @@
 //! | `notify_move` | 1086 to 1385: change notification, the four sink recorders and their replay, move / copy to folder, EXIF line |
 //! | `rating` | Rust-only (R5a): rating, flag and label commands and what waits for their writes |
 //! | `library` | Rust-only (L5): the filtered or sorted view and its metadata index |
+//! | `collections` | Rust-only (L8): collections and the Quick Collection |
 //! | `export` | Rust-only (E6): the JPEG export |
 
+mod collections;
 pub mod commands;
 mod export;
 mod library;
@@ -23,6 +25,7 @@ pub mod rename_prompt;
 pub mod session;
 pub mod state;
 
+pub use collections::{CollectionDone, CollectionsEvent};
 pub use commands::{ExternalEditorBug, ExternalEditorFailure, ExternalEditorLauncher, ProcessEditorLauncher};
 pub use navigation::{OpenFolderError, OpenPurpose, OwnershipRequest};
 pub use notify_move::{SinkLog, remember_move_copy_folder};

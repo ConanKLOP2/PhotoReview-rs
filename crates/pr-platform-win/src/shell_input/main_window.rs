@@ -232,6 +232,14 @@ impl ShellInputHost for MainWindowInputHost {
         self.services.compare_bottom_margin()
     }
 
+    fn survey_cells(&self) -> Option<usize> {
+        self.query(|vm| vm.survey().cells().len())
+    }
+
+    fn select_survey_cell(&self, index: usize) {
+        self.call(|vm| vm.survey_select(index));
+    }
+
     fn current_has_compare_pair(&self) -> bool {
         self.query(|vm| vm.current_has_compare_pair()).unwrap_or(false)
     }
@@ -242,6 +250,10 @@ impl ShellInputHost for MainWindowInputHost {
 
     fn rating_enabled(&self) -> bool {
         self.query(|vm| vm.rating_enabled()).unwrap_or(false)
+    }
+
+    fn collections_enabled(&self) -> bool {
+        self.query(|vm| vm.collections_enabled()).unwrap_or(false)
     }
 
     fn next(&self) {
@@ -365,6 +377,14 @@ impl ShellInputHost for MainWindowInputHost {
             ReviewCommandType::SetRating | ReviewCommandType::SetFlag | ReviewCommandType::SetLabel => {
                 self.call(|vm| vm.apply_metadata_command(command));
             }
+            // Rust-only (L8): written by a worker; the view model reports a failure itself.
+            ReviewCommandType::ToggleQuickCollection => self.call(|vm| vm.toggle_quick_collection()),
+            // Rust-only (C8).
+            ReviewCommandType::MarkForSurvey => self.call(|vm| vm.mark_for_survey()),
+            ReviewCommandType::ToggleSurvey => self.call(|vm| vm.toggle_survey()),
+            ReviewCommandType::SurveyPrevious => self.call(|vm| vm.survey_step(-1)),
+            ReviewCommandType::SurveyNext => self.call(|vm| vm.survey_step(1)),
+            ReviewCommandType::SurveyDrop => self.call(|vm| vm.survey_drop()),
             // Rust-only (E6): the view model starts a worker and reports the result itself.
             ReviewCommandType::ExportJpeg => self.call(|vm| vm.export_current()),
             // The viewport commands never arrive here: `ShellInput` handled them.

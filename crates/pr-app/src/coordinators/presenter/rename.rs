@@ -29,8 +29,8 @@ impl ImagePresenter {
     }
     /// C# `RetargetPath(renames)`: re-key the presented and shown-file paths, photo info, status line name and the zoom-detail
     /// target (via `ZoomDetailLoader::retarget_path`, effects applied) without presenting, decoding or touching zoom/pan.
-    /// Returns `(kept, changes)`: `kept` false when Compare was visible (cleared) or a present was in flight, so the caller
-    /// must present the current entry again. An empty map only re-arms the zoom detail.
+    /// Returns `(kept, changes)`: `kept` false when Compare or the survey was visible (cleared) or a present was in
+    /// flight, so the caller must present the current entry again. An empty map only re-arms the zoom detail.
     pub fn retarget_path(&mut self, renames: &PathKeyMap, format: &FormatContext<'_>) -> (bool, PresenterChanges) {
         let mut changes = PresenterChanges::NONE;
         // Rust-only (E3): the same pixels under new names, so what is known about their edits follows.
@@ -43,6 +43,12 @@ impl ImagePresenter {
         if compare_visible {
             self.compare.clear(format);
             changes |= PresenterChanges::COMPARE;
+        }
+        // Rust-only (C7): a rename ends the survey, even one that changed no name. The present that follows must not
+        // be taken for the removal of a cell. `compare_visible` is true for a survey, so the caller presents.
+        if self.survey.is_open() {
+            self.end_survey();
+            changes |= self.take_changes();
         }
         let mut shown = self.current_navigation_path.clone();
         if compare_visible || self.is_present_in_flight() {

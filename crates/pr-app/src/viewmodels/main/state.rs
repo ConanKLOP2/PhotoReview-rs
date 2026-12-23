@@ -30,6 +30,7 @@ use pr_imaging::decode_types::PlatformImage;
 use pr_imaging::service::PreviewImageService;
 use pr_l10n::template::LocArg;
 
+use super::collections::{CollectionsEvent, CollectionsState};
 use super::commands::{ExternalEditorLauncher, QueuedFileCommand, UndoContext};
 use super::export::ExportState;
 use super::library::LibraryState;
@@ -59,6 +60,7 @@ use crate::viewmodels::info_overlay::{
     FolderInfoLabels, InfoOverlayChanges, InfoOverlayRefresh, InfoOverlayViewModel, SearchOutcome,
     SiblingSearch as OverlaySiblingSearch, ViewInputs,
 };
+use crate::viewmodels::survey::{SurveyMarks, SurveyViewModel};
 use crate::viewmodels::viewer_state::{ViewerChanges, ViewerState, ViewerUpdate};
 
 // ---- Change notification ------------------------------------------------------------------------
@@ -663,6 +665,8 @@ pub enum MainEvent {
     RatingSwitch(RatingSwitchEvent),
     /// Rust-only (L5): the metadata index read one photo.
     Index(IndexEvent),
+    /// Rust-only (L8): a collection job finished, or the gate it waited for became free.
+    Collections(CollectionsEvent),
     /// Rust-only (E6): the running JPEG export moved on or ended.
     Export(ExportEvent),
 }
@@ -887,6 +891,11 @@ pub struct MainViewModel {
     pub(super) close_failures: Vec<String>,
     // ---- Rust-only (L5): filter and sort (`library`) ----
     pub(super) library: LibraryState,
+    // ---- Rust-only (L8): collections (`collections`) ----
+    pub(super) collections: CollectionsState,
+
+    // ---- Rust-only (C6): the photos marked for a survey (the survey itself lives in the presenter) ----
+    pub(super) survey_marks: SurveyMarks,
     // ---- Rust-only (E6): JPEG export (`export`) ----
     pub(super) export: ExportState,
     /// The saved edits (`set_develop`), for the export.
@@ -992,6 +1001,8 @@ impl MainViewModel {
             close_deferred: Cell::new(false),
             close_failures: Vec::new(),
             library: LibraryState::default(),
+            collections: CollectionsState::default(),
+            survey_marks: SurveyMarks::default(),
             export: ExportState::default(),
             edit_source: None,
         }
@@ -1025,7 +1036,17 @@ impl MainViewModel {
         self.presenter.compare()
     }
 
-    /// Rust-only (Lightroom plan C2): several photos are on screen (today: Compare).
+    /// Rust-only (C6): the survey view (no cells while it is closed).
+    pub fn survey(&self) -> &SurveyViewModel {
+        self.presenter.survey()
+    }
+
+    /// Rust-only (C6): the photos marked for the next survey.
+    pub fn survey_marks(&self) -> &SurveyMarks {
+        &self.survey_marks
+    }
+
+    /// Rust-only (Lightroom plan C2): several photos are on screen (Compare or the survey).
     pub fn multi_view_visible(&self) -> bool {
         self.presenter.multi_view_visible()
     }
@@ -1372,6 +1393,7 @@ impl MainViewModel {
             && !self.metadata_reading()
             && self.rating_switch.is_idle()
             && !self.library.index_busy()
+            && self.collections.idle()
             && !self.is_exporting()
             && self.settings_reloads_waiting == 0
             && self.pending_worker_jobs == 0
@@ -1405,6 +1427,8 @@ impl MainViewModel {
         // Rust-only (L5): a removal by the presenter may have emptied the view; what blocked a view may be over.
         result.merge(self.settle_dropped_view());
         result.merge(self.try_apply_view());
+        // Rust-only (L8): last, so that the status line of the action does not cover it.
+        result.merge(self.report_follow_failures());
         result
     }
 
@@ -1412,7 +1436,8 @@ impl MainViewModel {
     /// `commands::handle_file_action_event`, `Duplicate` -> `commands::handle_duplicate_event`, `SiblingFound` ->
     /// `navigation::on_sibling_found`, `OverlaySiblings` -> `on_overlay_siblings` (this file), `Ownership` ->
     /// `navigation::on_ownership_decided`, `GateTurn` -> `commands::on_gate_turn`, `GateReleased` -> `commands::on_gate_released`, `Metadata` ->
-    /// `rating::handle_metadata_event`, `Index` -> `library::handle_index_event`, `Export` -> `export::handle_export_event`.
+    /// `rating::handle_metadata_event`, `Index` -> `library::handle_index_event`, `Collections` ->
+    /// `collections::handle_collections_event`, `Export` -> `export::handle_export_event`.
     pub(super) fn dispatch(&mut self, event: MainEvent) -> ChangeSet {
         match event {
             MainEvent::FolderLoad(event) => self.handle_folder_event(event),
@@ -1426,6 +1451,7 @@ impl MainViewModel {
             MainEvent::Metadata(event) => self.handle_metadata_event(event),
             MainEvent::RatingSwitch(event) => self.handle_rating_switch(event),
             MainEvent::Index(event) => self.handle_index_event(event),
+            MainEvent::Collections(event) => self.handle_collections_event(event),
             MainEvent::Export(event) => self.handle_export_event(event),
         }
     }
@@ -1482,6 +1508,10 @@ impl MainViewModel {
         }
         if changes.contains(PresenterChanges::COMPARE) {
             result.compare = crate::viewmodels::compare::CompareChanges::all();
+            self.refresh_metadata_read();
+        }
+        // Rust-only (C6): the badge and the rating target follow the selected cell.
+        if changes.contains(PresenterChanges::SURVEY) {
             self.refresh_metadata_read();
         }
         if pending.navigation_dirty

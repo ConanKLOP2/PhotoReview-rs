@@ -124,6 +124,7 @@ impl ImagePresenter {
         let effects = self.zoom_detail.reset();
         self.apply_zoom_effects(effects);
         self.multi_detail.reset(); // and the Compare originals of the previous pair
+        self.end_survey(); // Rust-only (C6): whatever is presented replaces the survey
         self.develop.on_navigation(&path); // Rust-only (E3): and the edits of the previous photo
         self.preload.notify_navigation(index);
 

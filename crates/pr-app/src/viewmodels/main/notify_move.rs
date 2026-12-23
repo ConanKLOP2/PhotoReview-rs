@@ -363,13 +363,15 @@ impl MainViewModel {
     }
 
     /// Replays `sink.take()` in order until the log stays empty (a replayed action may call a coordinator again, which records more), then,
-    /// when `controller_present_outstanding` and the presenter is idle, tells the file-action controller `on_present_finished(cx, false)`
-    /// and replays what that records. Returns the combined changes.
+    /// when `controller_present_outstanding` and the presenter is idle (or the survey is open), tells the file-action
+    /// controller `on_present_finished(cx, false)` and replays what that records. Returns the combined changes.
     pub(super) fn apply_sink_actions(&mut self) -> ChangeSet {
         let mut result = self.replay_recorded();
         // Rust-only (L5): before `handle_step` releases the turn, so no waiting command runs on the changed view.
         result.merge(self.settle_dropped_view());
-        if self.controller_present_outstanding && self.presenter.is_idle() {
+        // Rust-only (C7): nothing is being presented while the survey is open, only previews load; waiting for them
+        // would keep the gate held.
+        if self.controller_present_outstanding && (self.presenter.survey().is_open() || self.presenter.is_idle()) {
             self.controller_present_outstanding = false;
             let step = {
                 let mut cx = FileActionCx {
@@ -521,7 +523,13 @@ impl MainViewModel {
             }
             SinkAction::ActionPresent { index } => {
                 self.controller_present_outstanding = true;
-                result.merge(self.present_request(PresentRequest::new(index)));
+                // Rust-only (C7): with the survey open only a Move or Recycle of a cell comes here (a rename and an
+                // Undo end it first): the other cells stay on screen.
+                if self.presenter.survey().is_open() {
+                    result.merge(self.keep_survey_after_removal());
+                } else {
+                    result.merge(self.present_request(PresentRequest::new(index)));
+                }
             }
             SinkAction::FilesRenamed(entries) => {
                 let mut renames = pr_core::file_actions::rename::PathKeyMap::new();
@@ -645,8 +653,16 @@ impl MainViewModel {
                 result.merge(self.set_status_text(&text));
             }
         } else if self.catalog.current_index() >= 0 {
-            // The current image stays on screen; its neighbours changed, so preload re-centres on its new index.
-            self.preload_around(self.catalog.current_index());
+            if self.presenter.survey().is_open() {
+                // Rust-only (C6): no preload beside the survey; only hand over the new list.
+                if let Some(preload) = &self.preload_controller {
+                    preload.catalog_changed(&self.catalog);
+                }
+                result.merge(self.drop_unlisted_survey_cells());
+            } else {
+                // The current image stays on screen; its neighbours changed, so preload re-centres on its new index.
+                self.preload_around(self.catalog.current_index());
+            }
         }
         result.merge(self.notify_navigation_state_changed());
         result
@@ -673,12 +689,17 @@ impl MainViewModel {
 
     /// The body of a `MoveCopy` command once its turn came (C# lambda of `MoveOrCopyToFolderAsync`, line 1326):
     /// `file_action_controller.move_or_copy_to_folder(cx, folder_picker, operation, force_picker, get_source)` where `get_source` returns the
-    /// SNAPSHOT `(multi_selected_path(), catalog.current().path)` taken just before the call (the picker's nested loop cannot change the
+    /// SNAPSHOT `(compare_selected, catalog.current().path)` (`compare_selected`: the Compare selection, or the survey cell of
+    /// the key press) taken just before the call (the picker's nested loop cannot change the
     /// state of a view model that is mutably borrowed by this call, so the C# "read again after the picker" cannot differ). An `Err(operation)`
     /// (C# `ArgumentOutOfRangeException`, impossible here) is treated as `Done(Finished { succeeded: false })`.
-    pub(super) fn begin_move_copy(&mut self, operation: FileOperationType, force_picker: bool) -> FileActionStep {
+    pub(super) fn begin_move_copy(
+        &mut self,
+        operation: FileOperationType,
+        force_picker: bool,
+        compare_selected: Option<String>,
+    ) -> FileActionStep {
         // The snapshot the controller reads (and "reads again after the picker": a view model borrowed by this call cannot change meanwhile).
-        let compare_selected = self.presenter.multi_selected_path().map(str::to_owned);
         let current = self.catalog.current().map(|entry| entry.path().to_owned());
         let get_source = move || (compare_selected.clone(), current.clone());
         let mut cx = FileActionCx {

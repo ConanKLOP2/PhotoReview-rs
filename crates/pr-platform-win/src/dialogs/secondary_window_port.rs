@@ -513,6 +513,16 @@ impl SecondaryWindowPort for Win32SecondaryWindowPort {
             .and_then(|prepared| self.run_prepared(prepared, owner))
     }
 
+    /// Rust-only (L8): disposed -> `None`; else the text box of `text_prompt` runs modally over `owner`.
+    fn prompt_text(&self, owner: Hwnd, title: &str, label: &str, initial: &str) -> Option<String> {
+        if self.state.disposed.get() {
+            return None;
+        }
+        self.dialogs
+            .text_prompt(title, label, initial)
+            .and_then(|prepared| self.run_prepared(prepared, owner))
+    }
+
     /// C# `Dispose` (lines 301-314): idempotent. `disposed = true`; snapshot of `open`; `close()` each from the LAST to the first (innermost first; a modeless
     /// dialog removes itself from `open` when it closes, hence the snapshot). After it every command answers as "cancelled".
     fn dispose(&self) {
@@ -648,6 +658,12 @@ impl SecondaryWindowPort for SecondaryWindowRouter {
     fn prompt_rename(&self, owner: Hwnd, request: &RenamePromptRequest) -> Option<String> {
         self.pick(SecondaryWindowKind::RenamePrompt)
             .and_then(|port| port.prompt_rename(owner, request))
+    }
+
+    /// Rust-only (L8): the same one-line box as the rename prompt, so it is picked with that kind.
+    fn prompt_text(&self, owner: Hwnd, title: &str, label: &str, initial: &str) -> Option<String> {
+        self.pick(SecondaryWindowKind::RenamePrompt)
+            .and_then(|port| port.prompt_text(owner, title, label, initial))
     }
 
     /// C# `Dispose() => (_native as IDisposable)?.Dispose()`.

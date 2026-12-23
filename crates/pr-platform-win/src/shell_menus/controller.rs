@@ -11,6 +11,7 @@ use std::sync::Arc;
 use pr_app::input::primitives::PointD;
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::menus::builder::{self, MenuBuildError};
+use pr_app::menus::collections::{self, CollectionAction, CollectionMenu, CollectionMenuState};
 use pr_app::menus::export::{self, ExportMenuAction, ExportMenuState};
 use pr_app::menus::library::{self, LibraryAction, LibraryMenu, LibraryMenuState};
 use pr_app::menus::model::{ContextMenuBuildContext, MenuItemModel};
@@ -105,6 +106,14 @@ pub trait ContextMenuActions {
     fn apply_library_action(&self, _folder_epoch: i64, _action: &LibraryAction) -> ActionResult {
         Ok(())
     }
+    /// Rust-only (L8): `MainViewModel::collection_menu_state`; `None` adds nothing to the menu.
+    fn collection_menu(&self) -> Option<CollectionMenuState> {
+        None
+    }
+    /// Rust-only (L8): `MainViewModel::apply_collection_action` for the photo and folder the menu was opened on.
+    fn apply_collection_action(&self, _photo: &str, _folder_epoch: i64, _action: &CollectionAction) -> ActionResult {
+        Ok(())
+    }
     /// Rust-only (E6): `MainViewModel::export_menu_state`; `None` adds nothing to the menu.
     fn export_menu(&self) -> Option<ExportMenuState> {
         None
@@ -143,6 +152,8 @@ pub struct ContextMenuController {
     rating_target: RefCell<Option<String>>,
     /// The "Filter and sort" submenu of the last built model and the folder it was made for.
     library_target: RefCell<Option<(i64, LibraryMenu)>>,
+    /// The "Collections" submenu of the last built model, and the photo and folder it was made for.
+    collection_target: RefCell<Option<(String, i64, CollectionMenu)>>,
 }
 
 impl ContextMenuController {
@@ -160,6 +171,7 @@ impl ContextMenuController {
             file_target: RefCell::new(None),
             rating_target: RefCell::new(None),
             library_target: RefCell::new(None),
+            collection_target: RefCell::new(None),
         }
     }
 
@@ -208,6 +220,12 @@ impl ContextMenuController {
             (state.folder_epoch, menu)
         });
         *self.library_target.borrow_mut() = library_menu;
+        let collection_menu = self.actions.collection_menu().map(|state| {
+            let menu = collections::entries(&state, &settings);
+            items.extend(menu.items.iter().cloned());
+            (state.photo, state.folder_epoch, menu)
+        });
+        *self.collection_target.borrow_mut() = collection_menu;
         if let Some(state) = self.actions.export_menu() {
             items.extend(export::entries(&state));
         }
@@ -272,6 +290,14 @@ impl ContextMenuController {
             .and_then(|(epoch, menu)| menu.action(id).map(|action| (*epoch, action.clone())));
         if let Some((epoch, action)) = library {
             return self.run(|| actions.apply_library_action(epoch, &action));
+        }
+        let collection = self
+            .collection_target
+            .borrow()
+            .as_ref()
+            .and_then(|(photo, epoch, menu)| menu.action(id).map(|action| (photo.clone(), *epoch, action.clone())));
+        if let Some((photo, epoch, action)) = collection {
+            return self.run(|| actions.apply_collection_action(&photo, epoch, &action));
         }
         if let Some(action) = export::action(id) {
             return match action {
