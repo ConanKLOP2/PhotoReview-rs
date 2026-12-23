@@ -677,7 +677,7 @@ fn a_write_past_the_size_limit_is_refused_and_the_file_stays() {
     let before = f.text();
     let long = "a".repeat(16 * 1024 * 1024);
     let result = f.store().save(&long, print(b"y"), &exposure(1));
-    assert!(matches!(result, Err(StoreError::Io(_))), "{result:?}");
+    assert!(matches!(result, Err(StoreError::TooLarge)), "{result:?}");
     assert_eq!(f.text(), before);
 }
 
