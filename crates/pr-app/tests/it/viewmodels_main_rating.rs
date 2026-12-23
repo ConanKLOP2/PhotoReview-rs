@@ -1311,21 +1311,28 @@ fn a_move_of_a_left_folder_keeps_the_keys_of_the_new_one() {
 }
 
 #[test]
-fn a_parked_command_of_a_left_folder_drops_only_the_keys_pressed_before_the_load() {
+fn a_parked_command_of_a_left_folder_drops_the_held_keys_but_not_a_later_one() {
     let mut rig = pending_order();
     let (other, files) = other_pairs(&rig);
     rig.env.vm.next();
     rig.env.vm.recycle();
     rig.rate(3);
     rig.env.explorer.set_order(files.clone());
+    // The new load releases the old order gate: the held keys run now, on the folder still on screen.
     rig.env.vm.open_folder(&other, Some(&files[0])).unwrap();
+    assert_eq!(rig.current(), "2.jpg", "the new folder is not shown yet");
+    assert_eq!(rig.env.vm.status_text(), not_run());
     rig.rate(4);
 
     rig.env.settle();
 
     assert!(rig.exists("2.jpg"), "the delete was for the folder that was left");
-    assert_eq!(rig.writer.calls(), vec![("y.jpg".to_owned(), rating(4))]);
-    assert_eq!(rig.env.vm.status_text(), not_run());
+    assert_eq!(
+        rig.writer.calls(),
+        vec![("2.jpg".to_owned(), rating(4))],
+        "the held key was dropped, the later one is for the photo on screen at its press"
+    );
+    assert_eq!(rig.current(), "x.jpg", "no held key moved the new folder");
 }
 
 // ---- R5b: the sidecar of the photo on screen, the badge and the switch ----------------------------------------------------
