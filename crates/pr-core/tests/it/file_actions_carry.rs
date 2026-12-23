@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use pr_core::abstractions::{Clock, FileSystem, RecycleBin};
 use pr_core::app_paths::AppPaths;
 use pr_core::catalog::types::CaptureGroup;
+use pr_core::file_actions::companion_texts::report_notice;
 use pr_core::file_actions::journal::OperationJournal;
 use pr_core::file_actions::journal_line::JournalEntry;
 use pr_core::file_actions::rename::RenameRequest;
@@ -735,12 +736,188 @@ fn execute_group_leaves_a_shared_sidecar_the_group_does_not_list_and_says_so() {
         .execute_group(&group_of(&env, FileOperationType::Move), &CancelToken::none());
 
     assert!(result.succeeded, "{:?}", result.error);
-    // The group's own `.xmp` goes as before; the `.acr` belongs to the second RAW too.
+    // The listed `.xmp` and the unlisted `.acr` belong to the second RAW too.
     assert_eq!(
         note_names(&result.companions.expect("report").left_behind),
-        ["IMG_1.acr"]
+        ["IMG_1.xmp", "IMG_1.acr"]
     );
-    assert_eq!(env.files(""), ["IMG_1.acr", "IMG_1.dng"]);
+    assert_eq!(env.files(""), ["IMG_1.acr", "IMG_1.dng", "IMG_1.xmp"]);
+}
+
+#[test]
+fn execute_group_keeps_a_listed_sidecar_shared_with_an_unopenable_raw() {
+    for operation in [FileOperationType::Move, FileOperationType::Copy] {
+        // A different file under that name at the destination does not matter: the sidecar does not go there.
+        for existing in [None, Some("something else")] {
+            let env = Env::new("group-listed-shared");
+            capture(&env);
+            env.add("IMG_1.pef", "a raw the app cannot open");
+            if let Some(content) = existing {
+                env.add(r"Sorted\IMG_1.xmp", content);
+            }
+
+            let result = env
+                .service()
+                .execute_group(&group_of(&env, operation), &CancelToken::none());
+
+            assert!(result.succeeded, "{operation:?}: {:?}", result.error);
+            assert_eq!(env.read("IMG_1.xmp").as_deref(), Some("rating 1"));
+            assert_eq!(env.read(r"Sorted\IMG_1.xmp").as_deref(), existing);
+            assert!(
+                result.members.iter().all(|m| !m.member.source.ends_with("IMG_1.xmp")),
+                "{operation:?}"
+            );
+            for entry in env.entries() {
+                assert!(!Env::manifest(&entry).iter().any(|name| name == "IMG_1.xmp"));
+            }
+            let report = result.companions.expect("report");
+            assert_eq!(note_names(&report.left_behind), ["IMG_1.xmp", "IMG_1.acr"]);
+        }
+    }
+}
+
+#[test]
+fn execute_group_with_carrying_off_takes_the_listed_sidecar_beside_another_raw() {
+    let env = Env::new("group-listed-off");
+    capture(&env);
+    env.add("IMG_1.pef", "raw 2");
+
+    let result = env
+        .plain_service()
+        .execute_group(&group_of(&env, FileOperationType::Move), &CancelToken::none());
+
+    assert!(result.succeeded, "{:?}", result.error);
+    assert!(result.companions.is_none());
+    assert_eq!(env.files("Sorted"), ["IMG_1.cr2", "IMG_1.jpg", "IMG_1.xmp"]);
+}
+
+// What a Move or Copy meets at the destination
+
+#[test]
+fn a_raw_arriving_at_a_sidecar_there_takes_it_over_and_says_so() {
+    for operation in [FileOperationType::Move, FileOperationType::Copy] {
+        for neighbour in ["IMG_1.jpg", "IMG_1.nef"] {
+            let env = Env::new("arrive-adopt");
+            env.add("IMG_1.cr2", "raw");
+            env.add(&format!(r"Sorted\{neighbour}"), "neighbour");
+            env.add(r"Sorted\IMG_1.xmp", "rating of the neighbour");
+
+            let result = env.run(&env.service(), "IMG_1.cr2", operation);
+
+            assert!(result.succeeded, "{:?}", result.error);
+            assert_eq!(env.read(r"Sorted\IMG_1.cr2").as_deref(), Some("raw"));
+            let report = result.companions.expect("report");
+            assert!(report.members.is_empty());
+            assert_eq!(note_names(&report.adopted), ["IMG_1.xmp"], "{neighbour}");
+            assert!(report.shared_there.is_empty());
+            for code in ["en", "vi"] {
+                let notice = report_notice(code, &report).expect("notice");
+                assert!(notice.contains("IMG_1.xmp"), "{notice}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_sidecar_arriving_beside_another_raw_is_said_to_be_shared() {
+    for operation in [FileOperationType::Move, FileOperationType::Copy] {
+        let env = Env::new("arrive-shared");
+        env.add("IMG_1.cr2", "raw");
+        env.add("IMG_1.xmp", "rating 1");
+        env.add(r"Sorted\IMG_1.nef", "other raw");
+
+        let result = env.run(&env.service(), "IMG_1.cr2", operation);
+
+        assert!(result.succeeded, "{:?}", result.error);
+        assert_eq!(env.read(r"Sorted\IMG_1.xmp").as_deref(), Some("rating 1"));
+        let report = result.companions.expect("report");
+        assert_eq!(note_names(&report.shared_there), ["IMG_1.xmp"]);
+        assert!(report.adopted.is_empty());
+    }
+}
+
+#[test]
+fn an_identical_sidecar_beside_another_raw_is_not_called_taken_over() {
+    let env = Env::new("arrive-identical");
+    env.add("IMG_1.cr2", "raw");
+    env.add("IMG_1.xmp", "rating 1");
+    env.add(r"Sorted\IMG_1.nef", "other raw");
+    env.add(r"Sorted\IMG_1.xmp", "rating 1");
+
+    let result = env.run(&env.service(), "IMG_1.cr2", FileOperationType::Move);
+
+    assert!(result.succeeded, "{:?}", result.error);
+    let report = result.companions.expect("report");
+    assert_eq!(note_names(&report.already_there), ["IMG_1.xmp"]);
+    assert_eq!(note_names(&report.shared_there), ["IMG_1.xmp"]);
+    assert!(report.adopted.is_empty());
+}
+
+#[test]
+fn an_arrival_that_changes_no_ownership_says_nothing() {
+    // A RAW next to its JPEG only; a JPEG next to a RAW and that RAW's sidecar.
+    for (photo, there) in [
+        ("IMG_1.cr2", &["IMG_1.jpg"][..]),
+        ("IMG_1.jpg", &["IMG_1.nef", "IMG_1.xmp"][..]),
+    ] {
+        let env = Env::new("arrive-quiet");
+        env.add(photo, "photo");
+        for name in there {
+            env.add(&format!(r"Sorted\{name}"), "there");
+        }
+
+        let result = env.run(&env.service(), photo, FileOperationType::Move);
+
+        assert!(result.succeeded, "{:?}", result.error);
+        assert!(result.companions.is_none(), "{photo}: {:?}", result.companions);
+    }
+}
+
+#[test]
+fn an_arrival_with_carrying_off_says_nothing() {
+    let env = Env::new("arrive-off");
+    env.add("IMG_1.cr2", "raw");
+    env.add(r"Sorted\IMG_1.xmp", "there");
+
+    let result = env.run(&env.plain_service(), "IMG_1.cr2", FileOperationType::Move);
+
+    assert!(result.succeeded, "{:?}", result.error);
+    assert!(result.companions.is_none());
+}
+
+#[test]
+fn a_group_arriving_beside_another_raw_names_each_base_sidecar_once() {
+    let env = Env::new("arrive-group");
+    capture(&env);
+    env.add(r"Sorted\IMG_1.nef", "other raw");
+
+    let result = env
+        .service()
+        .execute_group(&group_of(&env, FileOperationType::Move), &CancelToken::none());
+
+    assert!(result.succeeded, "{:?}", result.error);
+    let report = result.companions.expect("report");
+    let mut shared = note_names(&report.shared_there);
+    shared.sort_unstable();
+    assert_eq!(shared, ["IMG_1.acr", "IMG_1.xmp"]);
+    assert!(report.adopted.is_empty());
+}
+
+#[test]
+fn a_group_arriving_at_an_orphan_sidecar_names_it_once() {
+    let env = Env::new("arrive-group-orphan");
+    capture(&env);
+    std::fs::remove_file(env.root.join("IMG_1.acr")).expect("no .acr in the source");
+    env.add(r"Sorted\IMG_1.acr", "orphan");
+
+    let result = env
+        .service()
+        .execute_group(&group_of(&env, FileOperationType::Move), &CancelToken::none());
+
+    assert!(result.succeeded, "{:?}", result.error);
+    let report = result.companions.expect("report");
+    assert_eq!(note_names(&report.adopted), ["IMG_1.acr"]);
+    assert!(report.shared_there.is_empty());
 }
 
 #[test]
