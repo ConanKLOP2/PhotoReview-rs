@@ -9,19 +9,24 @@
 //!   then holds them back ([`MetadataCoordinator::hold_for`]), so a write accepted during the action runs after it and,
 //!   after a rename, under the new name ([`MetadataCoordinator::retarget`]);
 //! - [`MetadataCoordinator::value`] is what the last keys asked for over what is known to be saved, so a failed write
-//!   falls back to the saved value by itself.
+//!   falls back to the saved value by itself;
+//! - the sidecar of the photo on screen is read by the same worker (R5b, [`MetadataCoordinator::request_read`]): only the
+//!   newest request waits, writes go first, and a hold stops it like a write, so an answer never replaces a newer value.
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
-use std::io;
+use std::io::{self, Read};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use pr_core::abstractions::{FileSystem, UiAction};
+use pr_core::abstractions::{Clock, FileReplacer, FileSystem, UiAction};
 use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::metadata::{
-    LabelNames, SidecarError, SidecarWriter, TargetRefusal, XmpChange, XmpMetadata, metadata_key, sidecar_target,
+    BackupStore, LabelNames, MAX_XMP_BYTES, SidecarError, SidecarWriter, TargetRefusal, XmpChange, XmpMetadata,
+    metadata_key, read, sidecar_target,
 };
+use pr_core::settings::metadata_settings::{MetadataSettings, MetadataSettingsFile};
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 
@@ -33,6 +38,10 @@ use crate::localization::feature_texts::{FeatureText, ValueText, text_for};
 pub enum MetadataFailure {
     /// The photo gets no sidecar.
     Refused(TargetRefusal),
+    /// `metadata-settings.json` cannot be read, is damaged or is newer: its label names and backup limit are unknown.
+    SettingsNotUnderstood,
+    /// `metadata-settings.json` says rating is off, and this window did not switch it off itself.
+    SwitchedOff,
     Sidecar(SidecarError),
     /// The folder of the photo could not be listed.
     Folder(io::Error),
@@ -42,6 +51,13 @@ pub enum MetadataFailure {
 /// Saves one change of one photo. Called on the worker thread only.
 pub trait MetadataWriter: Send + Sync {
     fn write(&self, photo: &str, change: &XmpChange) -> Result<(), MetadataFailure>;
+
+    /// What the sidecar of `photo` says now; empty for a photo without one or with one the parser refuses, `None` when
+    /// it cannot be read just now (the values already known then stay).
+    fn read(&self, photo: &str) -> Option<XmpMetadata> {
+        let _ = photo;
+        None
+    }
 }
 
 /// The production [`MetadataWriter`]: the sidecar rules of `pr_core::metadata` over the safe writer.
@@ -82,22 +98,191 @@ impl MetadataWriter for SidecarMetadataWriter {
             .map(|_| ())
             .map_err(MetadataFailure::Sidecar)
     }
+
+    fn read(&self, photo: &str) -> Option<XmpMetadata> {
+        let Ok(target) = sidecar_target(self.file_system.as_ref(), photo).ok()? else {
+            return Some(XmpMetadata::default());
+        };
+        let stream = match self.file_system.open_read_shared(&target.sidecar, 64 * 1024) {
+            Ok(stream) => stream,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Some(XmpMetadata::default()),
+            Err(_) => return None,
+        };
+        let mut bytes = Vec::new();
+        // One byte over the limit is enough for the parser to refuse it.
+        let limit = u64::try_from(MAX_XMP_BYTES).unwrap_or(u64::MAX).saturating_add(1);
+        stream.take(limit).read_to_end(&mut bytes).ok()?;
+        // A document the parser refuses shows nothing: what it held before is not on disk any more.
+        Some(read(&bytes, &(self.label_names)()).unwrap_or_default())
+    }
 }
 
-/// What the worker reports after one write.
+/// Where the rating switch is kept. Called on worker threads only.
+pub trait RatingStore: Send + Sync {
+    /// Whether rating is on.
+    fn load_enabled(&self) -> bool;
+    /// The user switched in this window; called on the UI thread, before the save runs. Must not block on I/O.
+    fn announce(&self, enabled: bool) {
+        let _ = enabled;
+    }
+    /// Keeps the switch; `Err` when the file must be left as it is or cannot be written.
+    fn save_enabled(&self, enabled: bool) -> io::Result<()>;
+}
+
+/// What the user last chose in this window, as far as it bears on a write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum OwnChoice {
+    /// The file decides.
+    #[default]
+    None,
+    /// Switched on here and not saved yet: the file may still say off.
+    Switching,
+    /// Switched off here: what still waits was accepted before that and is written.
+    Off,
+}
+
+/// The production writer and switch over `metadata-settings.json`, which is read at every use (switch, label names,
+/// backup cap). It writes no sidecar when the file cannot be understood, or says rating is off because of another window.
+pub struct SettingsMetadataWriter {
+    file_system: Arc<dyn FileSystem>,
+    replacer: Arc<dyn FileReplacer>,
+    clock: Arc<dyn Clock>,
+    settings_file: PathBuf,
+    backup_dir: PathBuf,
+    own_choice: Mutex<OwnChoice>,
+}
+
+impl SettingsMetadataWriter {
+    pub fn new(
+        file_system: Arc<dyn FileSystem>,
+        replacer: Arc<dyn FileReplacer>,
+        clock: Arc<dyn Clock>,
+        settings_file: PathBuf,
+        backup_dir: PathBuf,
+    ) -> Self {
+        Self {
+            file_system,
+            replacer,
+            clock,
+            settings_file,
+            backup_dir,
+            own_choice: Mutex::new(OwnChoice::None),
+        }
+    }
+
+    fn load(&self) -> MetadataSettingsFile {
+        MetadataSettingsFile::load(self.file_system.as_ref(), &self.settings_file)
+    }
+
+    fn own_choice(&self) -> MutexGuard<'_, OwnChoice> {
+        self.own_choice.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn sidecars(&self, settings: MetadataSettings) -> SidecarMetadataWriter {
+        let store = BackupStore::new(
+            Arc::clone(&self.file_system),
+            self.backup_dir.clone(),
+            settings.backup_cap_bytes,
+        );
+        let writer = SidecarWriter::new(
+            Arc::clone(&self.file_system),
+            Arc::clone(&self.replacer),
+            Arc::clone(&self.clock),
+            store,
+        );
+        let names = settings.label_names;
+        SidecarMetadataWriter::new(Arc::clone(&self.file_system), writer, Box::new(move || names.clone()))
+    }
+}
+
+impl fmt::Debug for SettingsMetadataWriter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SettingsMetadataWriter").finish_non_exhaustive()
+    }
+}
+
+impl MetadataWriter for SettingsMetadataWriter {
+    fn write(&self, photo: &str, change: &XmpChange) -> Result<(), MetadataFailure> {
+        // Taken before the load: a save that ends in between has then already reached the file.
+        let choice = *self.own_choice();
+        let file = self.load();
+        if !file.is_writable() {
+            return Err(MetadataFailure::SettingsNotUnderstood);
+        }
+        if choice == OwnChoice::None && !file.settings.rating_enabled {
+            return Err(MetadataFailure::SwitchedOff);
+        }
+        self.sidecars(file.settings).write(photo, change)
+    }
+
+    fn read(&self, photo: &str) -> Option<XmpMetadata> {
+        self.sidecars(self.load().settings).read(photo)
+    }
+}
+
+impl RatingStore for SettingsMetadataWriter {
+    fn load_enabled(&self) -> bool {
+        self.load().settings.rating_enabled
+    }
+
+    fn announce(&self, enabled: bool) {
+        *self.own_choice() = if enabled { OwnChoice::Switching } else { OwnChoice::Off };
+    }
+
+    fn save_enabled(&self, enabled: bool) -> io::Result<()> {
+        let saved = self.save_switch(enabled);
+        // Saved or not, the file decides again; a newer switch off stays.
+        let mut choice = self.own_choice();
+        if enabled && *choice == OwnChoice::Switching {
+            *choice = OwnChoice::None;
+        }
+        saved
+    }
+}
+
+impl SettingsMetadataWriter {
+    fn save_switch(&self, enabled: bool) -> io::Result<()> {
+        let mut file = self.load();
+        file.settings.rating_enabled = enabled;
+        // The data folder may not exist yet on a first run.
+        if let Some(folder) = self.settings_file.parent() {
+            self.file_system.create_directory(folder)?;
+        }
+        file.save(self.file_system.as_ref(), &self.settings_file)
+    }
+}
+
+/// What the worker reports after one write or read.
 #[derive(Debug)]
-pub struct MetadataEvent {
-    seq: u64,
-    photo: String,
-    change: XmpChange,
-    result: Result<(), MetadataFailure>,
+pub struct MetadataEvent(Done);
+
+#[derive(Debug)]
+enum Done {
+    Write {
+        seq: u64,
+        photo: String,
+        change: XmpChange,
+        result: Result<(), MetadataFailure>,
+    },
+    Read {
+        seq: u64,
+        photo: String,
+        values: Option<XmpMetadata>,
+    },
 }
 
 impl MetadataEvent {
     /// The photo and change of a label that was written: its text in the file is the writer's choice.
     pub fn written_label(&self) -> Option<(String, XmpChange)> {
-        let written = self.result.is_ok() && matches!(self.change, XmpChange::Label(_));
-        written.then(|| (self.photo.clone(), self.change.clone()))
+        match &self.0 {
+            Done::Write {
+                photo,
+                change: change @ XmpChange::Label(_),
+                result: Ok(()),
+                ..
+            } => Some((photo.clone(), change.clone())),
+            _ => None,
+        }
     }
 }
 
@@ -115,6 +300,8 @@ impl NotSaved {
         let detail;
         let kept;
         let reason = match &self.failure {
+            MetadataFailure::SettingsNotUnderstood => FeatureText::SettingsNotUnderstood,
+            MetadataFailure::SwitchedOff => FeatureText::SwitchedOff,
             MetadataFailure::Refused(TargetRefusal::LoneJpeg) => FeatureText::LoneJpeg,
             MetadataFailure::Refused(TargetRefusal::ReadOnlyFormat) => FeatureText::ReadOnlyFormat,
             MetadataFailure::Refused(TargetRefusal::SidecarOfAnotherImage) => FeatureText::SidecarOfAnotherImage,
@@ -207,18 +394,28 @@ enum Hold {
 #[derive(Debug, Default)]
 struct Queue {
     waiting: VecDeque<Change>,
+    /// The one read that waits (sequence number, photo): the newest request.
+    read: Option<(u64, String)>,
     hold: Hold,
     /// A drain job is submitted and has not decided to end.
     draining: bool,
 }
 
 impl Queue {
-    fn next_runnable(&self) -> Option<usize> {
-        self.waiting.iter().position(|change| match &self.hold {
+    fn allows(&self, photo: &str) -> bool {
+        match &self.hold {
             Hold::Nothing => true,
-            Hold::BaseName(key) => base_key(&change.photo) != *key,
+            Hold::BaseName(key) => base_key(photo) != *key,
             Hold::All => false,
-        })
+        }
+    }
+
+    fn next_runnable(&self) -> Option<usize> {
+        self.waiting.iter().position(|change| self.allows(&change.photo))
+    }
+
+    fn read_runnable(&self) -> bool {
+        self.read.as_ref().is_some_and(|(_, photo)| self.allows(photo))
     }
 }
 
@@ -237,8 +434,10 @@ pub struct MetadataCoordinator {
     next_seq: u64,
     /// Accepted, not reported back and not replaced by a newer key, in key order.
     unsaved: Vec<Change>,
-    /// What this window saved, by `metadata_key`.
+    /// What the sidecars held at the last read, plus what this window saved since, by `metadata_key`.
     saved: HashMap<String, XmpMetadata>,
+    /// The newest requested read that has not reported back.
+    reading: Option<u64>,
     /// Waiters of a window close (registered through a shared borrow).
     idle_waiters: Mutex<Vec<UiAction>>,
 }
@@ -266,6 +465,7 @@ impl MetadataCoordinator {
             next_seq: 0,
             unsaved: Vec::new(),
             saved: HashMap::new(),
+            reading: None,
             idle_waiters: Mutex::new(Vec::new()),
         }
     }
@@ -291,14 +491,39 @@ impl MetadataCoordinator {
         self.start();
     }
 
+    /// Read the sidecar of `photo` on the worker. A read that still waits is replaced.
+    pub fn request_read(&mut self, photo: &str) {
+        self.next_seq = self.next_seq.wrapping_add(1);
+        self.reading = Some(self.next_seq);
+        lock(&self.queue).read = Some((self.next_seq, photo.to_owned()));
+        self.start();
+    }
+
+    /// True while a requested read has not reported back.
+    pub fn is_reading(&self) -> bool {
+        self.reading.is_some()
+    }
+
     /// Apply a worker report. `Some` when the user must be told.
     pub fn complete(&mut self, event: MetadataEvent) -> Option<NotSaved> {
-        let MetadataEvent {
-            seq,
-            photo,
-            change,
-            result,
-        } = event;
+        let (seq, photo, change, result) = match event.0 {
+            Done::Write {
+                seq,
+                photo,
+                change,
+                result,
+            } => (seq, photo, change, result),
+            Done::Read { seq, photo, values } => {
+                if self.reading == Some(seq) {
+                    self.reading = None;
+                }
+                // Changes that still wait stay on top (`value`).
+                if let Some(values) = values {
+                    self.saved.insert(metadata_key(&photo), values);
+                }
+                return None;
+            }
+        };
         self.unsaved.retain(|other| other.seq != seq);
         match result {
             Ok(()) => {
@@ -398,7 +623,7 @@ impl MetadataCoordinator {
     fn start(&self) {
         {
             let mut queue = lock(&self.queue);
-            if queue.draining || queue.next_runnable().is_none() {
+            if queue.draining || (queue.next_runnable().is_none() && !queue.read_runnable()) {
                 return;
             }
             queue.draining = true;
@@ -413,29 +638,48 @@ impl MetadataCoordinator {
     }
 }
 
-/// The worker: write until nothing is runnable.
+/// What the worker does next.
+enum Job {
+    Write(Change),
+    Read(u64, String),
+}
+
+/// The worker: write, then read, until nothing is runnable.
 fn drain(queue: &Mutex<Queue>, writer: &dyn MetadataWriter, report: &(dyn Fn(MetadataEvent) + Send + Sync)) {
     loop {
         let next = {
             let mut queue = lock(queue);
-            let next = queue.next_runnable().and_then(|index| queue.waiting.remove(index));
+            let mut next = queue
+                .next_runnable()
+                .and_then(|index| queue.waiting.remove(index))
+                .map(Job::Write);
+            if next.is_none() && queue.read_runnable() {
+                next = queue.read.take().map(|(seq, photo)| Job::Read(seq, photo));
+            }
             if next.is_none() {
                 queue.draining = false;
             }
             next
         };
-        let Some(Change { seq, photo, change }) = next else {
-            return;
+        let done = match next {
+            None => return,
+            Some(Job::Write(Change { seq, photo, change })) => {
+                let result = catch_job(
+                    || writer.write(&photo, &change),
+                    |text| Err(MetadataFailure::Panicked(text)),
+                );
+                Done::Write {
+                    seq,
+                    photo,
+                    change,
+                    result,
+                }
+            }
+            Some(Job::Read(seq, photo)) => {
+                let values = catch_job(|| writer.read(&photo), |_| None);
+                Done::Read { seq, photo, values }
+            }
         };
-        let result = catch_job(
-            || writer.write(&photo, &change),
-            |text| Err(MetadataFailure::Panicked(text)),
-        );
-        report(MetadataEvent {
-            seq,
-            photo,
-            change,
-            result,
-        });
+        report(MetadataEvent(done));
     }
 }

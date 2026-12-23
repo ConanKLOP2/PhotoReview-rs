@@ -4,7 +4,7 @@
 //!
 //! Fake file system, fake Recycle Bin, no real disk beyond a `TempRoot` path prefix.
 
-mod file_action_fakes;
+use crate::file_action_fakes;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};

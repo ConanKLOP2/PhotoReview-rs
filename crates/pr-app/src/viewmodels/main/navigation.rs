@@ -783,16 +783,20 @@ impl MainViewModel {
     /// compare cell (`ShellMainWindow.Viewing.cs` `TrySelectCompareAt`). Only the compare view model changes: the returned set holds
     /// the compare bits (`selected_path` when it differs).
     pub fn select_compare_left(&mut self) -> ChangeSet {
+        let compare = self.presenter.compare_mut().select_left();
+        self.refresh_metadata_read();
         ChangeSet {
-            compare: self.presenter.compare_mut().select_left(),
+            compare,
             ..ChangeSet::default()
         }
     }
 
     /// C# `Compare.SelectRight()` (`SelectedPath = RightPath`); see [`MainViewModel::select_compare_left`].
     pub fn select_compare_right(&mut self) -> ChangeSet {
+        let compare = self.presenter.compare_mut().select_right();
+        self.refresh_metadata_read();
         ChangeSet {
-            compare: self.presenter.compare_mut().select_right(),
+            compare,
             ..ChangeSet::default()
         }
     }
