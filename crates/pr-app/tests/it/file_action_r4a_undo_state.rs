@@ -5,7 +5,7 @@
 //! The undo result is scripted (`Env::undo_with`), as in `file_action_undo.rs`; the rename undo uses a small copy of the harness
 //! of `file_action_rename.rs` because only a controller that really renamed a photo treats the next undo as a rename undo.
 
-mod file_action_fakes;
+use crate::file_action_fakes;
 
 use std::sync::{Arc, Mutex};
 

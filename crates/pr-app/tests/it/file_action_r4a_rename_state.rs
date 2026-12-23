@@ -1,7 +1,7 @@
 //! R4a (mutation kills): what the file-action controller does with the review list after a rename and after undoing a rename.
 //! Pins the placement of the selected photo, the status text, the step returned, the re-keying of the catalog, the journal
 //! warning, the sidecar-name memory (`renamed_to`, capped at 512) and the partial undo. Fakes only: no real disk, no Recycle Bin.
-mod file_action_fakes;
+use crate::file_action_fakes;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
