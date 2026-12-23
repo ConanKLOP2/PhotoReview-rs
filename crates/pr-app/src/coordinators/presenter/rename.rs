@@ -37,7 +37,7 @@ impl ImagePresenter {
             self.presented_file_path = Some(path.clone());
         }
 
-        let compare_visible = self.compare.is_visible();
+        let compare_visible = self.multi_view_visible();
         if compare_visible {
             self.compare.clear(format);
             changes |= PresenterChanges::COMPARE;

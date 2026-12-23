@@ -509,7 +509,7 @@ impl MainWindowInner {
                 return;
             };
             let compare = view_model.compare();
-            if compare.is_visible() {
+            if view_model.multi_view_visible() {
                 let pixels = |image: Option<&Arc<DecodedImage>>| {
                     image.and_then(|image| image.platform_image().as_pixels().cloned())
                 };
@@ -571,7 +571,7 @@ impl MainWindowInner {
             Ok(view_model) => {
                 let compare = view_model.compare();
                 let snapshot = (
-                    compare.is_visible(),
+                    view_model.multi_view_visible(),
                     compare.left_image().cloned(),
                     compare.right_image().cloned(),
                     compare.is_left_selected(),
@@ -628,7 +628,7 @@ impl MainWindowInner {
         let compare = self
             .view_model
             .try_borrow()
-            .is_ok_and(|view_model| view_model.compare().is_visible());
+            .is_ok_and(|view_model| view_model.multi_view_visible());
         if !compare {
             return;
         }
@@ -658,7 +658,7 @@ impl MainWindowInner {
             || !self
                 .view_model
                 .try_borrow()
-                .is_ok_and(|view_model| view_model.compare().is_visible())
+                .is_ok_and(|view_model| view_model.multi_view_visible())
         {
             return false;
         }
