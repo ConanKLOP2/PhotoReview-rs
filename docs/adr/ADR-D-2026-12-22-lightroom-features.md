@@ -145,6 +145,16 @@ The keys and the queue are in `pr-app`; the writer is not connected to the windo
 - Nothing is created while there is no file. A store that cannot be written is logged and the file action still succeeds; that membership then stays at the old path.
 - Not followed: a Recovery retry, startup recovery, and moves made by other programs.
 
+### Edit recipes (plan PR E1)
+
+- `edits.json` sits next to `collections.json` and follows the store rules above: `{"version": 1, "edits": [{"path", "hash", "length", "exposure", "temperature", "tint", "contrast", "crop": {"left", "top", "width", "height"}, "gone"}]}`. `exposure` is in hundredths of an EV (-200..200), the three others -100..100, all integers, clamped on load. A crop is in 100 000 units per side of the oriented image; an empty or full-frame crop is none. A missing value means no change.
+- A photo is its path (OrdinalIgnoreCase) plus the SHA-256 of the first 64 KiB of its image data and, beyond the plan, the length of the image data to the end of the file, so burst frames that start alike stay apart. A JPEG's image data starts at its first DQT or SOF marker; anything else, a broken JPEG included, starts at byte 0.
+- Lookup: the same path and picture; else the entries of other paths with the same picture, where live entries win over `gone` ones and candidates with equal recipes count as one (different recipes: no edit); else, for a format other than JPEG, the live entry of the same path, reported as changed. An unrelated photo is not hashed: no entry at its path and none of its length.
+- A recipe found on another path is copied to the new one, never moved, so an offline volume keeps its edit. The old entry is marked `gone` when its file is not there, which lets a later rename follow the newer entry.
+- A save or a copy never drops the entry of another picture that was at the same path; it is marked `gone`. A reset removes the entry, except while the same picture is edited elsewhere: then a neutral entry stays, or the next lookup would copy the other recipe back.
+- A write that would pass 16 MiB fails and leaves the file (for `collections.json` too); entries are never pruned.
+- Not followed: the file-action hooks collections use; the fingerprint covers renames and copies.
+
 ### Scope
 
 - Quick edit works on an 8-bit sRGB image (exposure ±2 EV, white balance, contrast, crop), is stored by the app only and never writes `crs:` data; LrC does not see it (P-506).

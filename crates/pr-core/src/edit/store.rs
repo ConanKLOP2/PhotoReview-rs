@@ -1,0 +1,532 @@
+//! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, E1; ADR-D-2026-12-22): which recipe belongs to which
+//! photo, kept in `edits.json` (see [`json_store`](crate::library::json_store) for the sharing and damage rules).
+//!
+//! A photo is known by its path and by a fingerprint of its image data, so a recipe is found again after a rename or
+//! on a copy, and a rating written into a JPEG does not lose it. An entry is never moved to another path: a photo found
+//! elsewhere gets its own copy ([`EditStore::adopt`]).
+//!
+//! `gone` marks an entry whose picture was not at its path when last seen; a live entry wins over it.
+//!
+//! ```json
+//! {"version": 1, "edits": [{"path": "D:\\p\\1.jpg", "hash": "<64 hex>", "length": 123,
+//!   "exposure": 50, "temperature": 0, "tint": 0, "contrast": 0,
+//!   "crop": {"left": 0, "top": 0, "width": 50000, "height": 50000}, "gone": true}]}
+//! ```
+
+use std::collections::{HashMap, HashSet};
+use std::fmt::{self, Write as _};
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Map, Value};
+
+use super::recipe::{Crop, EditRecipe};
+use crate::abstractions::FileSystem;
+use crate::library::json_store::{JsonStore, StoreError};
+use crate::session::store::sha256;
+use crate::text::ignore_case_key;
+
+/// How much of the image data the fingerprint hashes.
+pub const HASHED_BYTES: u64 = 64 * 1024;
+/// A JPEG with more segments than this before its image data is not walked further.
+const MAX_SEGMENTS: usize = 4096;
+
+const VERSION: u64 = 1;
+const EDITS: &str = "edits";
+const PATH: &str = "path";
+const HASH: &str = "hash";
+const LENGTH: &str = "length";
+const EXPOSURE: &str = "exposure";
+const TEMPERATURE: &str = "temperature";
+const TINT: &str = "tint";
+const CONTRAST: &str = "contrast";
+const CROP: &str = "crop";
+const LEFT: &str = "left";
+const TOP: &str = "top";
+const WIDTH: &str = "width";
+const HEIGHT: &str = "height";
+const GONE: &str = "gone";
+
+/// What identifies the picture in a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Fingerprint {
+    /// SHA-256 of the first [`HASHED_BYTES`] of the image data.
+    pub hash: [u8; 32],
+    /// Bytes from the start of the image data to the end of the file; tells apart burst frames that start alike.
+    pub length: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PhotoIdentity {
+    pub fingerprint: Fingerprint,
+    /// The image data was found by walking the JPEG segments, so metadata before it does not count.
+    pub jpeg: bool,
+}
+
+struct ImageSpan {
+    start: u64,
+    length: u64,
+    jpeg: bool,
+}
+
+/// `None` at the end of the file.
+fn read_byte<R: Read + ?Sized>(reader: &mut R) -> io::Result<Option<u8>> {
+    let mut byte = [0];
+    match reader.read_exact(&mut byte) {
+        Ok(()) => Ok(Some(byte[0])),
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// The offset of the first DQT or SOF marker of a JPEG (the file starts with SOI and the reader is behind it).
+/// `None` for anything else than a well-formed run of segments.
+fn jpeg_image_start<R: Read + Seek + ?Sized>(reader: &mut R) -> io::Result<Option<u64>> {
+    let mut position: u64 = 2;
+    for _ in 0..MAX_SEGMENTS {
+        if read_byte(reader)? != Some(0xFF) {
+            return Ok(None);
+        }
+        position = position.saturating_add(1);
+        let marker = loop {
+            let Some(byte) = read_byte(reader)? else {
+                return Ok(None);
+            };
+            position = position.saturating_add(1);
+            if byte != 0xFF {
+                break byte;
+            }
+        };
+        match marker {
+            0xDB | 0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF => {
+                return Ok(Some(position.saturating_sub(2)));
+            }
+            // Markers without a length.
+            0x01 | 0xD0..=0xD7 => {}
+            0x00 | 0xD9 | 0xDA => return Ok(None),
+            _ => {
+                let (Some(high), Some(low)) = (read_byte(reader)?, read_byte(reader)?) else {
+                    return Ok(None);
+                };
+                let Some(body) = u16::from_be_bytes([high, low]).checked_sub(2) else {
+                    return Ok(None);
+                };
+                reader.seek(SeekFrom::Current(i64::from(body)))?;
+                position = position.saturating_add(2).saturating_add(u64::from(body));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Where the image data is. The content decides, not the extension; only headers are read.
+fn image_span<R: Read + Seek + ?Sized>(reader: &mut R) -> io::Result<ImageSpan> {
+    let end = reader.seek(SeekFrom::End(0))?;
+    reader.seek(SeekFrom::Start(0))?;
+    let mut start = None;
+    if read_byte(reader)? == Some(0xFF) && read_byte(reader)? == Some(0xD8) {
+        start = jpeg_image_start(reader)?;
+    }
+    Ok(ImageSpan {
+        start: start.unwrap_or(0),
+        length: end.saturating_sub(start.unwrap_or(0)),
+        jpeg: start.is_some(),
+    })
+}
+
+fn identity_of<R: Read + Seek + ?Sized>(reader: &mut R, span: &ImageSpan) -> io::Result<PhotoIdentity> {
+    reader.seek(SeekFrom::Start(span.start))?;
+    let mut bytes = Vec::new();
+    (&mut *reader).take(HASHED_BYTES).read_to_end(&mut bytes)?;
+    Ok(PhotoIdentity {
+        fingerprint: Fingerprint {
+            hash: sha256(&bytes),
+            length: span.length,
+        },
+        jpeg: span.jpeg,
+    })
+}
+
+/// The identity of the photo `reader` holds. Takes any seekable source, so bytes already in RAM serve as well as a
+/// file.
+pub fn identify<R: Read + Seek + ?Sized>(reader: &mut R) -> io::Result<PhotoIdentity> {
+    let span = image_span(reader)?;
+    identity_of(reader, &span)
+}
+
+/// One entry of the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditEntry {
+    pub path: String,
+    pub fingerprint: Fingerprint,
+    pub recipe: EditRecipe,
+    pub gone: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Match {
+    None,
+    /// Same path, same picture.
+    Exact(EditRecipe),
+    /// Same path, not a JPEG, other content: the recipe is kept and the change is to be reported.
+    Changed(EditRecipe),
+    /// The picture of an entry of another path; the caller persists it with [`EditStore::adopt`].
+    Cloned {
+        recipe: EditRecipe,
+        from: String,
+    },
+    /// Entries of other paths with this picture disagree: treated as no edit.
+    Ambiguous,
+}
+
+/// What [`EditBook::match_photo`] found. A recipe in it may be neutral, which means no edit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lookup {
+    /// `None` when the file did not have to be hashed.
+    pub identity: Option<PhotoIdentity>,
+    pub found: Match,
+}
+
+/// The entries of the file in memory; answers without any disk access of its own.
+#[derive(Debug, Clone, Default)]
+pub struct EditBook {
+    entries: Vec<EditEntry>,
+    by_path: HashMap<String, Vec<usize>>,
+    lengths: HashSet<u64>,
+}
+
+impl EditBook {
+    fn new(entries: Vec<EditEntry>) -> Self {
+        let mut by_path: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut lengths = HashSet::new();
+        for (index, entry) in entries.iter().enumerate() {
+            by_path.entry(ignore_case_key(&entry.path)).or_default().push(index);
+            lengths.insert(entry.fingerprint.length);
+        }
+        Self {
+            entries,
+            by_path,
+            lengths,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// The entries of one path, oldest first.
+    fn at_path(&self, path: &str) -> impl DoubleEndedIterator<Item = &EditEntry> {
+        self.by_path
+            .get(&ignore_case_key(path))
+            .into_iter()
+            .flatten()
+            .filter_map(|&index| self.entries.get(index))
+    }
+
+    /// The entry of the picture last seen at `path`.
+    pub fn entry(&self, path: &str) -> Option<&EditEntry> {
+        self.at_path(path)
+            .rfind(|entry| !entry.gone)
+            .or_else(|| self.at_path(path).next_back())
+    }
+
+    pub fn find(&self, path: &str, identity: &PhotoIdentity) -> Match {
+        let fingerprint = identity.fingerprint;
+        let same = |entry: &&EditEntry| entry.fingerprint == fingerprint;
+        let exact = self
+            .at_path(path)
+            .rfind(|entry| !entry.gone && entry.fingerprint == fingerprint)
+            .or_else(|| self.at_path(path).rfind(same));
+        if let Some(entry) = exact {
+            return Match::Exact(entry.recipe);
+        }
+        let live = self.entries.iter().filter(same).any(|entry| !entry.gone);
+        let mut pool = self.entries.iter().filter(same).filter(|entry| !(live && entry.gone));
+        if let Some(first) = pool.next() {
+            let mut from = first;
+            for entry in pool {
+                if entry.recipe != first.recipe {
+                    return Match::Ambiguous;
+                }
+                from = entry;
+            }
+            return Match::Cloned {
+                recipe: first.recipe,
+                from: from.path.clone(),
+            };
+        }
+        // Other image data in a JPEG is another picture; elsewhere it may be the same one, rewritten.
+        match self.at_path(path).rfind(|entry| !entry.gone) {
+            Some(entry) if !identity.jpeg => Match::Changed(entry.recipe),
+            _ => Match::None,
+        }
+    }
+
+    /// [`Self::find`] that reads no more than it needs: nothing with no entries, only the headers when no entry has
+    /// this path or an image of this length.
+    pub fn match_photo<R: Read + Seek + ?Sized>(&self, path: &str, reader: &mut R) -> io::Result<Lookup> {
+        let unknown = Lookup {
+            identity: None,
+            found: Match::None,
+        };
+        if self.is_empty() {
+            return Ok(unknown);
+        }
+        let span = image_span(reader)?;
+        if !self.lengths.contains(&span.length) && !self.by_path.contains_key(&ignore_case_key(path)) {
+            return Ok(unknown);
+        }
+        let identity = identity_of(reader, &span)?;
+        Ok(Lookup {
+            identity: Some(identity),
+            found: self.find(path, &identity),
+        })
+    }
+}
+
+fn hex(hash: &[u8; 32]) -> String {
+    hash.iter().fold(String::with_capacity(64), |mut text, byte| {
+        // Writing into a String cannot fail.
+        let _ = write!(text, "{byte:02x}");
+        text
+    })
+}
+
+fn unhex(text: &str) -> Option<[u8; 32]> {
+    let digits = text.as_bytes();
+    if digits.len() != 64 || !digits.iter().all(u8::is_ascii_hexdigit) {
+        return None;
+    }
+    let mut hash = [0u8; 32];
+    for (byte, pair) in hash.iter_mut().zip(digits.chunks_exact(2)) {
+        *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    Some(hash)
+}
+
+/// The integer of `key`: 0 when absent, `None` when it is something else. One too large for `i64` saturates.
+fn integer(fields: &Map<String, Value>, key: &str) -> Option<i64> {
+    match fields.get(key) {
+        None => Some(0),
+        Some(Value::Number(number)) => number.as_i64().or_else(|| number.as_u64().map(|_| i64::MAX)),
+        Some(_) => None,
+    }
+}
+
+fn slider(fields: &Map<String, Value>, key: &str) -> Option<i32> {
+    let value = integer(fields, key)?;
+    Some(i32::try_from(value).unwrap_or(if value < 0 { i32::MIN } else { i32::MAX }))
+}
+
+fn crop_side(fields: &Map<String, Value>, key: &str) -> Option<u32> {
+    Some(u32::try_from(integer(fields, key)?.max(0)).unwrap_or(u32::MAX))
+}
+
+fn parse_entry(item: &Value) -> Option<EditEntry> {
+    let fields = item.as_object()?;
+    let crop = match fields.get(CROP) {
+        None => None,
+        Some(crop) => {
+            let crop = crop.as_object()?;
+            Some(Crop {
+                left: crop_side(crop, LEFT)?,
+                top: crop_side(crop, TOP)?,
+                width: crop_side(crop, WIDTH)?,
+                height: crop_side(crop, HEIGHT)?,
+            })
+        }
+    };
+    let recipe = EditRecipe {
+        exposure: slider(fields, EXPOSURE)?,
+        temperature: slider(fields, TEMPERATURE)?,
+        tint: slider(fields, TINT)?,
+        contrast: slider(fields, CONTRAST)?,
+        crop,
+    };
+    Some(EditEntry {
+        path: fields.get(PATH)?.as_str()?.to_owned(),
+        fingerprint: Fingerprint {
+            hash: unhex(fields.get(HASH)?.as_str()?)?,
+            length: fields.get(LENGTH)?.as_u64()?,
+        },
+        recipe: recipe.clamped(),
+        gone: match fields.get(GONE) {
+            None => false,
+            Some(gone) => gone.as_bool()?,
+        },
+    })
+}
+
+/// `Damaged` for any shape this build does not write. The result is in the order of the file.
+fn parse(fields: &Map<String, Value>) -> Result<Vec<EditEntry>, StoreError> {
+    let Some(list) = fields.get(EDITS) else {
+        return Ok(Vec::new());
+    };
+    list.as_array()
+        .and_then(|list| list.iter().map(parse_entry).collect())
+        .ok_or(StoreError::Damaged)
+}
+
+fn set_gone(item: &mut Value) {
+    if let Some(fields) = item.as_object_mut() {
+        fields.insert(GONE.into(), true.into());
+    }
+}
+
+/// Writes what this build knows into an entry and keeps what it does not.
+fn fill(fields: &mut Map<String, Value>, path: &str, fingerprint: Fingerprint, recipe: &EditRecipe) {
+    fields.insert(PATH.into(), path.into());
+    fields.insert(HASH.into(), hex(&fingerprint.hash).into());
+    fields.insert(LENGTH.into(), fingerprint.length.into());
+    fields.insert(EXPOSURE.into(), recipe.exposure.into());
+    fields.insert(TEMPERATURE.into(), recipe.temperature.into());
+    fields.insert(TINT.into(), recipe.tint.into());
+    fields.insert(CONTRAST.into(), recipe.contrast.into());
+    fields.remove(GONE);
+    let Some(crop) = recipe.crop else {
+        fields.remove(CROP);
+        return;
+    };
+    let mut object = match fields.remove(CROP) {
+        Some(Value::Object(object)) => object,
+        _ => Map::new(),
+    };
+    object.insert(LEFT.into(), crop.left.into());
+    object.insert(TOP.into(), crop.top.into());
+    object.insert(WIDTH.into(), crop.width.into());
+    object.insert(HEIGHT.into(), crop.height.into());
+    fields.insert(CROP.into(), Value::Object(object));
+}
+
+pub struct EditStore {
+    store: JsonStore,
+    file_system: Arc<dyn FileSystem>,
+}
+
+impl fmt::Debug for EditStore {
+    /// `dyn FileSystem` has no `Debug`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EditStore")
+            .field("store", &self.store)
+            .finish_non_exhaustive()
+    }
+}
+
+impl EditStore {
+    pub fn new(file_system: Arc<dyn FileSystem>, path: PathBuf) -> Self {
+        Self {
+            store: JsonStore::new(Arc::clone(&file_system), path, VERSION),
+            file_system,
+        }
+    }
+
+    #[must_use]
+    pub fn with_lock_wait(mut self, wait: Duration) -> Self {
+        self.store = self.store.with_lock_wait(wait);
+        self
+    }
+
+    /// With no file this takes no lock and creates nothing.
+    pub fn load(&self) -> Result<EditBook, StoreError> {
+        if !self.store.exists() {
+            return Ok(EditBook::default());
+        }
+        Ok(EditBook::new(parse(&self.store.read()?)?))
+    }
+
+    /// The user's recipe for the picture at `path`; a neutral one is a reset. An entry of another picture that was at
+    /// this path is kept, marked `gone`. Unchanged values write nothing.
+    pub fn save(&self, path: &str, fingerprint: Fingerprint, recipe: &EditRecipe) -> Result<(), StoreError> {
+        let recipe = recipe.clamped();
+        if recipe.is_neutral() && !self.store.exists() {
+            return Ok(());
+        }
+        let key = ignore_case_key(path);
+        self.change(|entries, list| {
+            let own = |entry: &EditEntry| entry.fingerprint == fingerprint && ignore_case_key(&entry.path) == key;
+            // A reset of a picture that is also edited elsewhere stays as an entry: without it the next lookup would
+            // take the other recipe again.
+            let keep = !recipe.is_neutral()
+                || entries
+                    .iter()
+                    .any(|entry| entry.fingerprint == fingerprint && !own(entry) && !entry.recipe.is_neutral());
+            for (item, entry) in list.iter_mut().zip(&entries) {
+                if !entry.gone && entry.fingerprint != fingerprint && ignore_case_key(&entry.path) == key {
+                    set_gone(item);
+                }
+            }
+            if !keep {
+                let mut removed = entries.iter().map(own);
+                list.retain(|_| !removed.next().unwrap_or(false));
+                return;
+            }
+            let found = match entries.iter().rposition(own) {
+                Some(index) => list.get_mut(index).and_then(Value::as_object_mut),
+                None => None,
+            };
+            if let Some(fields) = found {
+                fill(fields, path, fingerprint, &recipe);
+            } else {
+                let mut fields = Map::new();
+                fill(&mut fields, path, fingerprint, &recipe);
+                list.push(Value::Object(fields));
+            }
+        })
+    }
+
+    /// Persists a [`Match::Cloned`]: the picture at `path` gets its own copy of the entry of `from`. That entry stays;
+    /// it is marked `gone` when its file is missing or its volume is offline. Call it off the UI thread: looking for
+    /// `from` can block on an unreachable share.
+    pub fn adopt(&self, path: &str, fingerprint: Fingerprint, from: &str) -> Result<(), StoreError> {
+        if !self.store.exists() {
+            return Ok(());
+        }
+        // Before the lock: other windows must not wait for an unreachable share.
+        let missing = !self.file_system.file_exists(Path::new(from));
+        let key = ignore_case_key(path);
+        let source_key = ignore_case_key(from);
+        self.change(|entries, list| {
+            let at =
+                |entry: &EditEntry, key: &str| entry.fingerprint == fingerprint && ignore_case_key(&entry.path) == key;
+            // Another window was first.
+            if entries.iter().any(|entry| at(entry, &key)) {
+                return;
+            }
+            let Some(source) = entries.iter().rposition(|entry| at(entry, &source_key)) else {
+                return;
+            };
+            let Some(Value::Object(mut copy)) = list.get(source).cloned() else {
+                return;
+            };
+            copy.insert(PATH.into(), path.into());
+            copy.remove(GONE);
+            for (item, entry) in list.iter_mut().zip(&entries) {
+                if !entry.gone && ignore_case_key(&entry.path) == key {
+                    set_gone(item);
+                }
+            }
+            if missing && let Some(item) = list.get_mut(source) {
+                set_gone(item);
+            }
+            list.push(Value::Object(copy));
+        })
+    }
+
+    /// Reloads the file and lets `change` edit the raw entries (`entries` describes them, in the same order). Nothing
+    /// is written when the entries stay the same.
+    fn change(&self, change: impl FnOnce(Vec<EditEntry>, &mut Vec<Value>)) -> Result<(), StoreError> {
+        self.store.update(|fields| {
+            let entries = parse(fields)?;
+            let list = fields
+                .entry(EDITS)
+                .or_insert_with(|| Value::Array(Vec::new()))
+                .as_array_mut()
+                .ok_or(StoreError::Damaged)?;
+            let before = list.clone();
+            change(entries, list);
+            Ok(*list != before)
+        })
+    }
+}
