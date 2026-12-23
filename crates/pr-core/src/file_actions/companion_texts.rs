@@ -18,6 +18,8 @@ pub enum CompanionText<'a> {
     RenameUnreadable(&'a str),
     /// Note after an action: sidecars that stay because another photo owns them too, or they are ambiguous.
     LeftBehind(&'a str),
+    /// Note after a rename: these sidecars keep the old name, the new one is not free for them.
+    NameTaken(&'a str),
     /// Note after an action: the destination already holds the identical file, so the source one stays.
     AlreadyThere(&'a str),
     /// Note after an undo: the photo is back, these sidecars are not.
@@ -58,11 +60,13 @@ pub fn report_notice(language_code: &str, report: &CompanionReport) -> Option<St
             .join(", ")
     };
     let left = names(&report.left_behind);
+    let taken = names(&report.name_taken);
     let there = names(&report.already_there);
     let kept = names(&report.not_recycled);
     let gone = names(&report.recycle_unconfirmed);
     let parts: Vec<String> = [
         (&left, CompanionText::LeftBehind(&left)),
+        (&taken, CompanionText::NameTaken(&taken)),
         (&there, CompanionText::AlreadyThere(&there)),
         (&kept, CompanionText::NotRecycled(&kept)),
         (&gone, CompanionText::RecycleUnconfirmed(&gone)),
@@ -101,6 +105,12 @@ pub fn english(text: CompanionText<'_>) -> String {
         }
         CompanionText::LeftBehind(names) => {
             format!("Sidecar left in place (shared with another photo or ambiguous): {names}.")
+        }
+        CompanionText::NameTaken(names) => {
+            format!(
+                "Sidecar kept under the old name (under the new name it would belong to another photo or be shared with \
+                 one): {names}."
+            )
         }
         CompanionText::AlreadyThere(names) => {
             format!("The destination already has an identical sidecar, so this one stays: {names}.")
@@ -161,6 +171,9 @@ pub fn vietnamese(text: CompanionText<'_>) -> String {
         }
         CompanionText::LeftBehind(names) => {
             format!("Giữ nguyên tệp đi kèm (dùng chung với ảnh khác hoặc không xác định được): {names}.")
+        }
+        CompanionText::NameTaken(names) => {
+            format!("Tệp đi kèm giữ tên cũ (nếu mang tên mới, nó sẽ thuộc về hoặc dùng chung với ảnh khác): {names}.")
         }
         CompanionText::AlreadyThere(names) => {
             format!("Nơi đến đã có tệp đi kèm giống hệt nên tệp này ở lại: {names}.")
@@ -227,11 +240,13 @@ mod tests {
             Some(english(CompanionText::LeftBehind("a.xmp, b.acr")))
         );
 
+        report.name_taken = vec![r"C:\f\n.xmp".to_owned()];
         report.already_there = vec![r"C:\f\c.xmp".to_owned()];
         report.not_recycled = vec![r"C:\f\d.xmp".to_owned()];
         report.recycle_unconfirmed = vec![r"C:\f\e.xmp".to_owned()];
         let expected = [
             CompanionText::LeftBehind("a.xmp, b.acr"),
+            CompanionText::NameTaken("n.xmp"),
             CompanionText::AlreadyThere("c.xmp"),
             CompanionText::NotRecycled("d.xmp"),
             CompanionText::RecycleUnconfirmed("e.xmp"),
@@ -253,6 +268,7 @@ mod tests {
             CompanionText::SidecarsHeld("x.xmp"),
             CompanionText::SidecarsHeldAction("x.xmp"),
             CompanionText::LeftBehind("x.xmp"),
+            CompanionText::NameTaken("x.xmp"),
             CompanionText::AlreadyThere("x.xmp"),
             CompanionText::NotReturned("x.xmp"),
             CompanionText::AtDestination("x.xmp"),

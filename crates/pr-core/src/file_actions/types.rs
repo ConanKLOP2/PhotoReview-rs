@@ -277,6 +277,8 @@ pub struct CompanionReport {
     pub members: Vec<JournalGroupMember>,
     /// Sidecars that stay because another photo owns them too, or their name is ambiguous.
     pub left_behind: Vec<String>,
+    /// R4c: sidecars a Rename left under the old name because under the new one they would not be the photo's alone.
+    pub name_taken: Vec<String>,
     /// Sidecars skipped because the destination already holds an identical file; the source one stays.
     pub already_there: Vec<String>,
     /// R4b: sidecars a Delete left where they are because they could not be moved to the Recycle Bin.
@@ -290,6 +292,7 @@ impl CompanionReport {
     pub fn is_empty(&self) -> bool {
         self.members.is_empty()
             && self.left_behind.is_empty()
+            && self.name_taken.is_empty()
             && self.already_there.is_empty()
             && self.not_recycled.is_empty()
             && self.recycle_unconfirmed.is_empty()
@@ -311,7 +314,8 @@ pub struct Companion {
     pub path: String,
     pub kind: CompanionKind,
     /// More than one photo of the folder owns this file (two RAWs with one base name, or two non-RAW images with one base
-    /// name and no RAW). It is not carried with either: the caller leaves it where it is and says so.
+    /// name and no RAW), or it belongs to a RAW the app cannot open. It is not carried: the caller leaves it where it is
+    /// and says so.
     pub shared: bool,
 }
 

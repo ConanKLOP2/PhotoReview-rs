@@ -999,3 +999,21 @@ fn execute_group_move_without_carried_sidecars_or_rolled_back_is_not_flagged() {
     assert!(!rolled_back.rollback_incomplete);
     assert_eq!(env.files(""), CAPTURE);
 }
+
+#[test]
+fn execute_move_and_copy_of_a_jpeg_beside_an_unopenable_raw_leave_its_sidecar_and_say_so() {
+    for operation in [FileOperationType::Move, FileOperationType::Copy] {
+        let env = Env::new("carry-foreign-raw");
+        env.add("IMGP1.PEF", "raw");
+        env.add("IMGP1.JPG", "jpg");
+        env.add("IMGP1.xmp", "rating of the PEF");
+
+        let result = env.run(&env.service(), "IMGP1.JPG", operation);
+
+        assert!(result.succeeded, "{:?}", result.error);
+        assert_eq!(env.files("Sorted"), ["IMGP1.JPG"], "{operation:?}");
+        assert_eq!(env.read("IMGP1.xmp").as_deref(), Some("rating of the PEF"));
+        let report = result.companions.expect("report");
+        assert_eq!(note_names(&report.left_behind), ["IMGP1.xmp"], "{operation:?}");
+    }
+}

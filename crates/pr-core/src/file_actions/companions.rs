@@ -4,6 +4,8 @@
 //! (`<base>.xmp`, `<base>.acr`):
 //!
 //! - a RAW owns them; a JPEG or other image with a same-name RAW in the folder never carries them;
+//! - a RAW the app cannot open (`OTHER_RAW_EXTENSIONS`) owns them just the same; when no RAW of that name can be opened,
+//!   the image reports them as left behind, as nothing on screen would explain why they stayed;
 //! - with no RAW, the images with that base name own them: one image carries them, two or more share them;
 //! - two RAWs with one base name share them.
 //!
@@ -15,11 +17,24 @@ use std::io;
 use std::path::Path;
 
 use crate::abstractions::FileSystem;
-use crate::catalog::types::{get_extension, is_raw_path, is_supported_with};
+use crate::catalog::types::{extension_in, get_extension, is_raw_path, is_supported_with};
 use crate::text::dotnet_path::{get_directory_name, get_file_name, get_file_name_without_extension};
 use crate::text::eq_ignore_case;
 
 use super::types::{Companion, CompanionKind, PhotoCompanions};
+
+/// RAW formats the app does not open (not in `RAW_EXTENSIONS`, which mirrors C#) whose settings Lightroom and other
+/// converters also write to `<base>.xmp`. Only used to decide who owns a sidecar.
+const OTHER_RAW_EXTENSIONS: &[&str] = &[
+    ".3fr", ".ari", ".arq", ".bay", ".cap", ".crw", ".cs1", ".dcr", ".dcs", ".drf", ".erf", ".fff", ".gpr", ".iiq",
+    ".k25", ".kdc", ".mdc", ".mef", ".mos", ".mrw", ".nrw", ".ori", ".pef", ".ptx", ".pxn", ".raw", ".rwl", ".rwz",
+    ".sr2", ".srf", ".srw", ".x3f",
+];
+
+/// A RAW of any known format, whether or not the app can open it.
+fn is_sidecar_owning_raw(path: &str) -> bool {
+    is_raw_path(path) || extension_in(OTHER_RAW_EXTENSIONS, get_extension(path))
+}
 
 /// Whether the path has a companion extension (`.xmp` or `.acr`, any letter case). No image has one.
 pub fn is_companion_path(path: &str) -> bool {
@@ -101,13 +116,13 @@ pub fn find_companions(fs: &dyn FileSystem, photo: &str) -> io::Result<PhotoComp
     // from a stat: `PhysicalFileSystem::try_get_file_stat` answers `Ok(None)` for a file it cannot inspect (access denied), and
     // "not there" would carry the sidecar of another photo. A listing that fails is `Err`.
     // Only `.xmp` has a `<file>.<ext>` form; `IMG_1.cr2.acr` is the `<base>.acr` of `IMG_1.cr2.jpg` and nothing else.
-    if (is_raw_path(base) || is_supported_with(base, false, true))
+    if (is_sidecar_owning_raw(base) || is_supported_with(base, false, true))
         && !fs.get_stored_file_names(&Path::new(&directory).join(base))?.is_empty()
     {
         base_xmp.clear();
     }
     if !own_seen {
-        if is_raw_path(photo) {
+        if is_sidecar_owning_raw(photo) {
             raws.push(photo.to_owned());
         } else if is_supported_with(photo, false, true) {
             images.push(photo.to_owned());
@@ -115,12 +130,15 @@ pub fn find_companions(fs: &dyn FileSystem, photo: &str) -> io::Result<PhotoComp
     }
 
     // Who owns the base-named files: every RAW of that name, else every other image of that name.
-    let (carries_base, shared) = if is_raw_path(photo) {
+    let (carries_base, shared) = if is_sidecar_owning_raw(photo) {
         (true, raws.len() > 1)
     } else if raws.is_empty() {
         (is_supported_with(photo, false, true), images.len() > 1)
-    } else {
+    } else if raws.iter().any(|raw| is_raw_path(raw)) {
         (false, false)
+    } else {
+        // Listed as shared, so never carried and always reported.
+        (true, true)
     };
 
     if carries_base {
@@ -139,12 +157,12 @@ pub fn would_own_base(fs: &dyn FileSystem, photo: &str, leaving: &[String]) -> i
     let file_name = get_file_name(photo);
     let base = get_file_name_without_extension(photo);
     // `<base>` is itself an image: `<base>.xmp` is its sidecar.
-    if (is_raw_path(base) || is_supported_with(base, false, true))
+    if (is_sidecar_owning_raw(base) || is_supported_with(base, false, true))
         && !fs.get_stored_file_names(&Path::new(&directory).join(base))?.is_empty()
     {
         return Ok(false);
     }
-    let photo_is_raw = is_raw_path(photo);
+    let photo_is_raw = is_sidecar_owning_raw(photo);
     for entry in fs.enumerate_files(Path::new(&directory), &format!("{base}.*"))? {
         let Some(path) = entry.to_str() else {
             return Ok(false);
@@ -194,7 +212,7 @@ fn classify(path: &str, base: &str, file_name: &str) -> Option<Role> {
         Some(CompanionKind::Xmp) if eq_ignore_case(stem, file_name) => Some(Role::Qualified),
         Some(_) => None,
         None if !eq_ignore_case(stem, base) => None,
-        None if is_raw_path(name) => Some(Role::Raw),
+        None if is_sidecar_owning_raw(name) => Some(Role::Raw),
         None if is_supported_with(name, false, true) => Some(Role::Image),
         None => None,
     }

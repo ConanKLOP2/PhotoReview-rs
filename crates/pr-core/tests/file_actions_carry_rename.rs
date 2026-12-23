@@ -9,6 +9,7 @@ use std::sync::Arc;
 use pr_core::abstractions::{Clock, FileSystem, RecycleBin};
 use pr_core::app_paths::AppPaths;
 use pr_core::catalog::types::CaptureGroup;
+use pr_core::file_actions::companion_texts::report_notice;
 use pr_core::file_actions::journal::OperationJournal;
 use pr_core::file_actions::journal_line::JournalEntry;
 use pr_core::file_actions::recovery_check::{RecoveryFileCheck, RecoveryVerdict};
@@ -147,6 +148,12 @@ fn names(paths: &[String]) -> Vec<&str> {
         .collect()
 }
 
+/// What the user reads about a sidecar that stays because another photo owns it too.
+const SHARED: &str = "Sidecar left in place (shared with another photo or ambiguous): IMG_1.xmp.";
+/// And about one that stays because of the chosen new name.
+const NEW_NAME: &str = "Sidecar kept under the old name (under the new name it would belong to another photo or be \
+                        shared with one): IMG_1.xmp.";
+
 const RAW_FILES: [(&str, &str); 4] = [
     ("IMG_1.cr2", "raw"),
     ("IMG_1.xmp", "rating"),
@@ -240,30 +247,50 @@ fn rename_onto_a_different_sidecar_is_refused_and_an_identical_one_is_skipped() 
 
 #[test]
 fn rename_leaves_the_base_sidecar_that_the_old_or_new_name_shares() {
-    // (the other file, renamed photo, new name, files afterwards)
-    let cases: [(&str, &str, &str, [&str; 3]); 5] = [
+    // (the other file, renamed photo, new name, files afterwards, what the user is told)
+    let cases: [(&str, &str, &str, [&str; 3], &str); 5] = [
         // Two RAWs own the sidecar together.
         (
             "IMG_1.nef",
             "IMG_1.cr2",
             "Sea.cr2",
             ["IMG_1.nef", "IMG_1.xmp", "Sea.cr2"],
+            SHARED,
         ),
         // The RAW at the new name would share it.
-        ("Sea.nef", "IMG_1.cr2", "Sea.cr2", ["IMG_1.xmp", "Sea.cr2", "Sea.nef"]),
+        (
+            "Sea.nef",
+            "IMG_1.cr2",
+            "Sea.cr2",
+            ["IMG_1.xmp", "Sea.cr2", "Sea.nef"],
+            NEW_NAME,
+        ),
         // A JPEG renamed beside a RAW would hand its sidecar to the RAW.
-        ("Sea.cr2", "IMG_1.jpg", "Sea.jpg", ["IMG_1.xmp", "Sea.cr2", "Sea.jpg"]),
+        (
+            "Sea.cr2",
+            "IMG_1.jpg",
+            "Sea.jpg",
+            ["IMG_1.xmp", "Sea.cr2", "Sea.jpg"],
+            NEW_NAME,
+        ),
         // Or share it with another image.
-        ("Sea.png", "IMG_1.jpg", "Sea.jpg", ["IMG_1.xmp", "Sea.jpg", "Sea.png"]),
+        (
+            "Sea.png",
+            "IMG_1.jpg",
+            "Sea.jpg",
+            ["IMG_1.xmp", "Sea.jpg", "Sea.png"],
+            NEW_NAME,
+        ),
         // `Sea.cr2.xmp` is the sidecar of the image `Sea.cr2`.
         (
             "Sea.cr2",
             "IMG_1.jpg",
             "Sea.cr2.jpg",
             ["IMG_1.xmp", "Sea.cr2", "Sea.cr2.jpg"],
+            NEW_NAME,
         ),
     ];
-    for (other, from, to, after) in cases {
+    for (other, from, to, after, told) in cases {
         let env = Env::new(
             "rename-shared",
             &[(from, "photo"), ("IMG_1.xmp", "x"), (other, "other")],
@@ -273,7 +300,7 @@ fn rename_leaves_the_base_sidecar_that_the_old_or_new_name_shares() {
 
         assert!(result.succeeded, "{other} {to}: {:?}", result.error);
         let report = result.companions.expect("report");
-        assert_eq!(names(&report.left_behind), ["IMG_1.xmp"], "{other} {to}");
+        assert_eq!(report_notice("en", &report).as_deref(), Some(told), "{other} {to}");
         assert_eq!(env.files(), after, "{other} {to}");
     }
 }
@@ -561,7 +588,8 @@ fn rename_group_leaves_the_base_sidecars_another_raw_at_the_new_name_would_share
     assert!(result.succeeded, "{:?}", result.error);
     let report = result.companions.expect("report");
     // `IMG_1.xmp` is listed by the group and goes, as with carrying off.
-    assert_eq!(names(&report.left_behind), ["IMG_1.acr"]);
+    let told = NEW_NAME.replace("IMG_1.xmp", "IMG_1.acr");
+    assert_eq!(report_notice("en", &report), Some(told));
     assert_eq!(
         env.files(),
         [
@@ -574,4 +602,35 @@ fn rename_group_leaves_the_base_sidecars_another_raw_at_the_new_name_would_share
             "Sea.xmp"
         ]
     );
+}
+
+#[test]
+fn rename_beside_an_unopenable_raw_never_moves_or_hands_over_the_base_sidecar() {
+    // (files beside `IMG_1.jpg` and `IMG_1.xmp`, new name, files afterwards, what the user is told)
+    let cases: [(&str, &str, [&str; 3], &str); 3] = [
+        // The sidecar is the PEF's: it stays with it.
+        ("IMG_1.pef", "Sea.jpg", ["IMG_1.pef", "IMG_1.xmp", "Sea.jpg"], SHARED),
+        // Under the new name the JPEG's sidecar would become the PEF's.
+        ("Sea.pef", "Sea.jpg", ["IMG_1.xmp", "Sea.jpg", "Sea.pef"], NEW_NAME),
+        // `Sea.pef.xmp` is the sidecar of the file `Sea.pef`.
+        (
+            "Sea.pef",
+            "Sea.pef.jpg",
+            ["IMG_1.xmp", "Sea.pef", "Sea.pef.jpg"],
+            NEW_NAME,
+        ),
+    ];
+    for (other, to, after, told) in cases {
+        let env = Env::new(
+            "rename-foreign-raw",
+            &[("IMG_1.jpg", "photo"), ("IMG_1.xmp", "x"), (other, "raw")],
+        );
+
+        let result = env.rename(&env.service(), "IMG_1.jpg", to);
+
+        assert!(result.succeeded, "{other} {to}: {:?}", result.error);
+        assert_eq!(env.files(), after, "{other} {to}");
+        let report = result.companions.expect("report");
+        assert_eq!(report_notice("en", &report).as_deref(), Some(told), "{other} {to}");
+    }
 }

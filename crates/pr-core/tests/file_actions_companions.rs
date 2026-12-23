@@ -332,3 +332,65 @@ fn request_lists_only_the_companions_that_travel() {
     assert_eq!(request.carried_paths(), [r"C:\shots\a.cr2.xmp"]);
     assert_eq!(request.companions.left_behind().count(), 1);
 }
+
+/// RAW formats the app does not open. Lightroom still writes `<base>.xmp` for them.
+const UNOPENABLE_RAW: [&str; 27] = [
+    "3fr", "ari", "arq", "bay", "cap", "crw", "cs1", "dcr", "dcs", "drf", "erf", "fff", "gpr", "iiq", "k25", "kdc",
+    "mdc", "mef", "mos", "mrw", "nrw", "ori", "pef", "ptx", "raw", "rwl", "rwz",
+];
+
+#[test]
+fn a_raw_the_app_cannot_open_owns_the_base_sidecar_which_stays_and_is_reported() {
+    let others = ["sr2", "srf", "srw", "x3f", "pxn", "PEF"];
+    for extension in UNOPENABLE_RAW.iter().chain(&others) {
+        let raw = format!(r"C:\shots\IMG_1.{extension}");
+        let fs = fs_with(&[
+            &raw,
+            r"C:\shots\IMG_1.jpg",
+            r"C:\shots\IMG_1.xmp",
+            r"C:\shots\IMG_1.acr",
+            r"C:\shots\IMG_1.jpg.xmp",
+        ]);
+        let result = found(&fs, r"C:\shots\IMG_1.jpg");
+        assert_eq!(
+            paths(&result),
+            [
+                (r"C:\shots\IMG_1.xmp", CompanionKind::Xmp, true),
+                (r"C:\shots\IMG_1.acr", CompanionKind::Acr, true),
+                (r"C:\shots\IMG_1.jpg.xmp", CompanionKind::Xmp, false),
+            ],
+            "{extension}"
+        );
+    }
+}
+
+#[test]
+fn a_raw_the_app_cannot_open_shares_the_sidecar_of_an_openable_raw() {
+    let fs = fs_with(&[r"C:\shots\IMG_1.cr2", r"C:\shots\IMG_1.pef", r"C:\shots\IMG_1.xmp"]);
+    assert_eq!(
+        paths(&found(&fs, r"C:\shots\IMG_1.cr2")),
+        [(r"C:\shots\IMG_1.xmp", CompanionKind::Xmp, true)]
+    );
+}
+
+#[test]
+fn a_jpeg_beside_an_openable_raw_reports_nothing_even_with_another_raw_there() {
+    // The openable RAW is on screen and speaks for the sidecar.
+    let fs = fs_with(&[
+        r"C:\shots\IMG_1.cr2",
+        r"C:\shots\IMG_1.pef",
+        r"C:\shots\IMG_1.jpg",
+        r"C:\shots\IMG_1.xmp",
+    ]);
+    assert!(found(&fs, r"C:\shots\IMG_1.jpg").companions.is_empty());
+}
+
+#[test]
+fn the_qualified_sidecar_of_an_unopenable_raw_is_not_the_base_sidecar_of_its_namesake() {
+    let fs = fs_with(&[
+        r"C:\shots\IMG_1.pef",
+        r"C:\shots\IMG_1.pef.xmp",
+        r"C:\shots\IMG_1.pef.jpg",
+    ]);
+    assert!(found(&fs, r"C:\shots\IMG_1.pef.jpg").companions.is_empty());
+}

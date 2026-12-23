@@ -1333,7 +1333,7 @@ impl FileActionService {
                 get_file_name_without_extension(photo),
             );
             if base_named && !would_own_base(&*self.fs, new_photo, leaving)? {
-                report.left_behind.push(companion.path.clone());
+                report.name_taken.push(companion.path.clone());
                 continue;
             }
             let stem = if base_named {
