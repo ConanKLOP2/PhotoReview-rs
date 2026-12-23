@@ -294,3 +294,76 @@ fn a_rating_goes_to_the_selected_cell() {
     assert_eq!(*lock(&writer.0), ["b.jpg"]);
     assert!(env.vm.survey().is_open());
 }
+
+#[test]
+fn a_mark_follows_its_photo_through_a_rename() {
+    let (mut env, _) = album(&NAMES);
+    mark(&mut env, 0);
+    mark(&mut env, 2);
+
+    env.vm.rename_current("e");
+    env.settle();
+    open_survey(&mut env);
+
+    let mut cells = cell_names(&env);
+    cells.sort();
+    assert_eq!(cells, ["c.jpg", "e.jpg"]);
+}
+
+/// The probe's removal of `files[gone]`, none of them the current photo.
+fn lose(env: &mut MainEnv, files: &[String], gone: &[usize]) {
+    let removed: Vec<String> = gone.iter().map(|&index| files[index].clone()).collect();
+    env.vm.catalog_mut_for_tests().remove_paths(&removed);
+    env.vm
+        .replay_sink_calls_for_tests(|sink| sink.on_unreadable_removed(&removed, false));
+    env.settle();
+}
+
+#[test]
+fn an_unreadable_file_loses_its_cell() {
+    let (mut env, files) = album(&NAMES);
+    open_survey(&mut env);
+    env.vm.survey_select(2);
+
+    lose(&mut env, &files, &[1]);
+
+    assert!(env.vm.survey().is_open());
+    assert_eq!(cell_names(&env), ["a.jpg", "c.jpg", "d.jpg"]);
+    assert_eq!(selected_name(&env).as_deref(), Some("c.jpg"));
+    assert_eq!(env.vm.current_index(), 1);
+}
+
+#[test]
+fn losing_all_but_the_selected_cell_closes_the_survey_on_it() {
+    let (mut env, files) = album(&NAMES);
+    open_survey(&mut env);
+    env.vm.survey_select(3);
+
+    lose(&mut env, &files, &[0, 1, 2]);
+
+    assert!(!env.vm.survey().is_open());
+    assert_eq!(env.vm.current_index(), 0);
+    assert!(env.vm.current_image().is_some());
+}
+
+#[test]
+fn losing_the_selected_cell_alone_ends_the_survey_on_the_current_photo() {
+    let (mut env, files) = album(&NAMES);
+    open_survey(&mut env);
+    env.vm.survey_select(1);
+    // The catalog's current photo stays another one, as when only one member of a capture is lost.
+    env.vm.catalog_mut_for_tests().set_current(2);
+
+    lose(&mut env, &files, &[1]);
+
+    assert!(!env.vm.survey().is_open());
+    assert_eq!(env.vm.current_index(), 1);
+    assert_eq!(
+        env.vm
+            .presenter()
+            .current_presented_path()
+            .map(MainEnv::leaf)
+            .as_deref(),
+        Some("c.jpg")
+    );
+}

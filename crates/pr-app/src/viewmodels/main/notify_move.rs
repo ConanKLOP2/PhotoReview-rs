@@ -645,8 +645,16 @@ impl MainViewModel {
                 result.merge(self.set_status_text(&text));
             }
         } else if self.catalog.current_index() >= 0 {
-            // The current image stays on screen; its neighbours changed, so preload re-centres on its new index.
-            self.preload_around(self.catalog.current_index());
+            if self.presenter.survey().is_open() {
+                // Rust-only (C6): no preload beside the survey; only hand over the new list.
+                if let Some(preload) = &self.preload_controller {
+                    preload.catalog_changed(&self.catalog);
+                }
+                result.merge(self.drop_unlisted_survey_cells());
+            } else {
+                // The current image stays on screen; its neighbours changed, so preload re-centres on its new index.
+                self.preload_around(self.catalog.current_index());
+            }
         }
         result.merge(self.notify_navigation_state_changed());
         result

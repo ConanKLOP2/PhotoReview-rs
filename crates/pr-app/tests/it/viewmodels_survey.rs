@@ -6,6 +6,7 @@ use std::sync::Arc;
 use pr_app::viewmodels::survey::{MarkOutcome, SurveyMarks, SurveyViewModel, survey_paths};
 use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::catalog::types::CatalogEntry;
+use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::model::RawPairMode;
 use pr_core::model::enums::DecoderBackend;
 use pr_imaging::decode_types::{DecodedImage, DecodedImageOptions, PlatformImage};
@@ -163,4 +164,27 @@ fn the_selected_cell_loads_first_and_done_cells_are_skipped() {
     assert!(survey.cells()[1].image().is_some());
     assert!(!survey.set_image(NAMES[5], image()), "no such cell");
     assert!(!survey.set_failed(NAMES[5]));
+}
+
+#[test]
+fn a_rename_moves_the_mark_and_drops_a_mark_left_on_the_new_name() {
+    // c.jpg is a mark of a file that is gone; a.jpg takes its name.
+    let mut marks = marks(&[NAMES[0], NAMES[2], NAMES[3]]);
+    let renames: PathKeyMap = [(NAMES[0].to_owned(), NAMES[2].to_owned())].into_iter().collect();
+
+    marks.retarget(&renames);
+
+    assert_eq!(marks.paths(), [NAMES[2], NAMES[3]]);
+}
+
+#[test]
+fn retaining_cells_keeps_the_selection_on_its_photo_or_reports_it_lost() {
+    let mut survey = SurveyViewModel::default();
+    let paths = NAMES[..4].iter().map(|path| (*path).to_owned()).collect();
+    assert!(survey.start(paths, NAMES[2]));
+
+    assert!(survey.retain_cells(|path| path != NAMES[0]));
+    assert_eq!(survey.selected_path(), Some(NAMES[2]));
+    assert!(!survey.retain_cells(|path| path != NAMES[2]));
+    assert_eq!(survey.cells().len(), 2);
 }

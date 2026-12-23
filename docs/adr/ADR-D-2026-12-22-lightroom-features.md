@@ -170,9 +170,9 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 ### Survey view model (plan PR C6)
 
 - The survey shows the marked photos in folder order when two or more marks are in the catalog, else the current photo and the ones after it, two to four in all. At most four photos can be marked; marks outlive a survey and are forgotten when a folder is opened or reloaded.
-- Previews load one at a time, the selected cell first: the disk is read in sequence and leaving the survey means the other files are not read. A preview that fails keeps its cell and is not tried again.
+- Previews load one at a time, the selected cell first: the disk is read in sequence and leaving the survey means the other files are not read. A preview that fails keeps its cell and is not tried again. Opening the survey stops the preload; leaving it starts it again.
 - Selecting a cell makes it the current photo, so leaving the survey stays on it. Anything that presents a photo (navigation, a filter, a settings change, a folder open) ends the survey; a settings change does not turn it into Compare.
-- Dropping a cell removes its mark and changes no file; with one cell left the survey closes on it.
+- Dropping a cell removes its mark and changes no file; with one cell left the survey closes on it. A cell whose file leaves the catalog is removed the same way; if it was the selected one the survey ends on the current photo. Marks follow a rename.
 - The survey does not open while the Explorer order, a held key or a file action is pending.
 - No keys and no drawing yet (plan PR C8); file actions on a cell are plan PR C7.
 - Undo: revert plan PR C6.

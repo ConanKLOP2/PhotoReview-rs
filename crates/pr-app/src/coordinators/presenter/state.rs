@@ -779,7 +779,7 @@ impl ImagePresenter {
             && !self.zoom_detail.pending_load()
             && self.zoom_detail.queued_events() == 0
             && !self.multi_detail.pending_load()
-            && !self.survey_load.as_ref().is_some_and(|load| load.in_flight.is_some())
+            && self.survey_load.as_ref().is_none_or(|load| load.in_flight.is_none())
     }
 
     /// Hang guard for tests: blocks until a worker completion is queued (presenter or zoom loader) or `timeout` elapsed. Never called by production code.

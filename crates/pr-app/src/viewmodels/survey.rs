@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use pr_core::catalog::review_catalog::ReviewCatalog;
+use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::text::eq_ignore_case;
 use pr_imaging::decode_types::DecodedImage;
 
@@ -104,6 +105,16 @@ impl SurveyViewModel {
         Some(removed.path)
     }
 
+    /// Keeps the cells whose path `keep` accepts. True when the selected cell is one of them; when it is not, the
+    /// selection falls on the first cell and the caller must not act on it.
+    pub fn retain_cells(&mut self, mut keep: impl FnMut(&str) -> bool) -> bool {
+        let selected = self.cells.get(self.selected).map(|cell| cell.path.clone());
+        self.cells.retain(|cell| keep(&cell.path));
+        let position = selected.and_then(|path| self.cells.iter().position(|cell| eq_ignore_case(&cell.path, &path)));
+        self.selected = position.unwrap_or(0);
+        position.is_some()
+    }
+
     /// The next cell to load: the selected one first, then in reading order. Loaded and failed cells are skipped.
     pub fn next_unloaded(&self) -> Option<&str> {
         self.cells
@@ -182,6 +193,19 @@ impl SurveyMarks {
 
     pub fn remove(&mut self, path: &str) {
         self.paths.retain(|marked| !eq_ignore_case(marked, path));
+    }
+
+    /// Follows a rename: a mark takes the new name of its file. A mark that only shares its name with a destination
+    /// belonged to a file that is gone, so it is dropped rather than passed to the renamed photo.
+    pub fn retarget(&mut self, renames: &PathKeyMap) {
+        self.paths.retain(|marked| {
+            renames.contains_key(marked) || !renames.iter().any(|(_, new)| eq_ignore_case(new, marked))
+        });
+        for path in &mut self.paths {
+            if let Some(renamed) = renames.get(path) {
+                *path = renamed.clone();
+            }
+        }
     }
 
     /// Keeps the marks `keep` accepts.

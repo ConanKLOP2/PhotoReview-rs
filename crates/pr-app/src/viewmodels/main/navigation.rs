@@ -301,6 +301,22 @@ impl MainViewModel {
         result
     }
 
+    /// The catalog lost files (not the current one) while a survey may be open: their cells go. When the selected cell
+    /// is among them the survey ends on the current photo, never on another cell; with one cell left it closes on it.
+    pub(super) fn drop_unlisted_survey_cells(&mut self) -> ChangeSet {
+        if !self.presenter.survey().is_open() {
+            return ChangeSet::default();
+        }
+        let (selected_kept, changes) = self.with_presenter(|presenter, env| presenter.survey_remove_unlisted(env));
+        let mut result = self.finish_presenter_call(changes);
+        if !selected_kept {
+            result.merge(self.present_request(PresentRequest::new(self.catalog.current_index())));
+        } else if self.presenter.survey().cells().len() < MIN_SURVEY_CELLS {
+            result.merge(self.close_survey());
+        }
+        result
+    }
+
     /// Leaves the survey and presents the selected photo (the current one when that cell is gone).
     pub fn close_survey(&mut self) -> ChangeSet {
         let survey = self.presenter.survey();

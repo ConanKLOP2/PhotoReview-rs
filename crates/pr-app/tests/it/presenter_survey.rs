@@ -245,3 +245,18 @@ fn open_refuses_bad_paths_without_any_change() {
     assert_eq!(images_shown(&f), shown);
     assert_eq!(runner.count_of(SURVEY), 0);
 }
+
+#[test]
+fn open_stops_the_preload_and_starts_none_beside_its_own_reads() {
+    let (mut f, runner) = fixture();
+    let before = f.preload.total_calls();
+
+    open(&mut f, &NAMES, 0);
+    for _ in 0..NAMES.len() {
+        load_one(&mut f, &runner);
+    }
+
+    assert_eq!(f.preload.total_calls(), before + 1, "the one call is the cancel");
+    assert!(f.preload.notified().is_empty());
+    assert!(f.preload.preload_around_calls().is_empty());
+}

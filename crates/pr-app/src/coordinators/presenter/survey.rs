@@ -1,7 +1,7 @@
 //! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, C6): the survey view of the presenter.
 //!
 //! Previews load one at a time, the selected cell first, so the disk is read in sequence and closing the survey means
-//! the other files are never read. Selecting a cell makes it the current photo without presenting it. Any present and
+//! the other files are never read; opening it stops the preload for the same reason. Selecting a cell makes it the current photo without presenting it. Any present and
 //! [`ImagePresenter::clear_presentation`] end the survey.
 
 use std::sync::Arc;
@@ -81,7 +81,8 @@ impl ImagePresenter {
         });
 
         self.show_survey_selection(env);
-        self.preload.notify_navigation(env.catalog.current_index());
+        // No preload beside the survey's own reads; the present that ends the survey starts it again.
+        self.preload.cancel();
         self.update_current_image(None, 0, 0, None);
         self.load_next_survey_cell();
         self.take_changes()
@@ -108,6 +109,21 @@ impl ImagePresenter {
             self.load_next_survey_cell();
         }
         (Some(dropped), self.take_changes())
+    }
+
+    /// Takes out the cells whose file left the catalog. False when the selected cell was one of them: the catalog's
+    /// current photo stays as it is and the caller must end the survey. May leave one cell, as a drop does.
+    pub fn survey_remove_unlisted(&mut self, env: &mut PresenterEnv<'_>) -> (bool, PresenterChanges) {
+        if !self.survey.is_open() {
+            return (true, PresenterChanges::NONE);
+        }
+        let selected_kept = self.survey.retain_cells(|path| env.catalog.index_of(path) >= 0);
+        self.changes |= PresenterChanges::SURVEY;
+        if selected_kept {
+            // The position and the count in the status line moved.
+            self.show_survey_selection(env);
+        }
+        (selected_kept, self.take_changes())
     }
 
     /// Cancels the loads and closes the survey; nothing when it is not open.
