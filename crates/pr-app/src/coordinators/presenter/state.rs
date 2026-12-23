@@ -31,6 +31,7 @@ use crate::coordinators::zoom_detail::{
 use crate::misc::file_hash::{FileHashError, FileHasher};
 use crate::viewmodels::compare::CompareViewModel;
 use crate::viewmodels::format::context::FormatContext;
+use crate::viewmodels::survey::SurveyViewModel;
 
 use crate::coordinators::develop::{DevelopLoader, Developed, EditSource, Shown, ToneRenderer};
 use crate::coordinators::multi_detail::MultiDetailLoader;
@@ -39,6 +40,7 @@ use super::compare_pair::{BusyRetryDelay, ComparePairCache, default_busy_retry_d
 use super::missing::MissingRun;
 use super::photo_info::{PhotoInfo, StatResult};
 use super::present_b::{CompareProgress, CompareStage, PresentFailure};
+use super::survey::SurveyLoad;
 
 /// A callback receiving a path (C# `Action<string>`): the presented hook and the `OriginalShown` measure hook.
 pub type PathHook = Box<dyn FnMut(&str)>;
@@ -64,6 +66,8 @@ impl PresenterChanges {
     pub const RAW_DECODE_INDICATOR: Self = Self(16);
     /// `CurrentPresentedPath`.
     pub const CURRENT_PATH: Self = Self(32);
+    /// Rust-only (C6): anything the survey view model reports (read `survey()`).
+    pub const SURVEY: Self = Self(64);
 
     /// True when every bit of `other` is set.
     pub const fn contains(self, other: Self) -> bool {
@@ -420,6 +424,12 @@ pub(super) enum PresenterEvent {
         side: CompareSide,
         result: Result<String, FileHashError>,
     },
+    /// Rust-only (C6): one survey preview; `token` is the survey's own.
+    SurveyPreview {
+        token: i64,
+        path: String,
+        result: Result<Arc<DecodedImage>, PreviewError>,
+    },
 }
 
 impl PresenterEvent {
@@ -433,7 +443,8 @@ impl PresenterEvent {
             | Self::Dimensions { token, .. }
             | Self::ComparePreview { token, .. }
             | Self::CompareSizes { token, .. }
-            | Self::CompareHash { token, .. } => *token,
+            | Self::CompareHash { token, .. }
+            | Self::SurveyPreview { token, .. } => *token,
         }
     }
 }
@@ -468,6 +479,9 @@ pub struct ImagePresenter {
     /// Rust-only (E3): shows edited photos with their edit; idle until [`ImagePresenter::set_develop`].
     pub(super) develop: DevelopLoader,
     pub(super) compare_cache: ComparePairCache,
+    /// Rust-only (C6): the survey view and its loads (`None` while it is closed).
+    pub(super) survey: SurveyViewModel,
+    pub(super) survey_load: Option<SurveyLoad>,
     /// C# `_viewerDecodeCts`: the token of the present in progress; replaced (and the old one cancelled) by every new present.
     pub(super) viewer_decode_cancel: Option<CancelToken>,
     /// The present in progress (its locals), `None` when idle or while a handler owns it.
@@ -568,6 +582,8 @@ impl ImagePresenter {
             multi_detail,
             develop,
             compare_cache: ComparePairCache::new(),
+            survey: SurveyViewModel::default(),
+            survey_load: None,
             viewer_decode_cancel: None,
             navigation: None,
             retired_waits: std::collections::HashMap::new(),
@@ -662,14 +678,15 @@ impl ImagePresenter {
         self.multi_view_visible()
     }
 
-    /// Rust-only (Lightroom plan C2): several photos are on screen (today: Compare). The only reader of its visibility.
+    /// Rust-only (Lightroom plan C2): several photos are on screen (Compare or the survey). The only reader of the
+    /// Compare visibility.
     pub fn multi_view_visible(&self) -> bool {
-        self.compare.is_visible()
+        self.compare.is_visible() || self.survey.is_open()
     }
 
     /// Rust-only (Lightroom plan C2): the selected photo of the multi-photo view; the only reader of the Compare selection.
     pub fn multi_selected_path(&self) -> Option<&str> {
-        self.compare.selected_path()
+        self.survey.selected_path().or_else(|| self.compare.selected_path())
     }
 
     /// C# `CurrentPhotoInfo`.
@@ -722,6 +739,7 @@ impl ImagePresenter {
         let effects = self.zoom_detail.reset();
         self.apply_zoom_effects(effects);
         self.multi_detail.reset();
+        self.end_survey();
         self.update_current_image(None, 0, 0, None);
         if !self.compare.clear(&env.format).is_empty() {
             self.changes |= PresenterChanges::COMPARE;
@@ -782,6 +800,7 @@ impl ImagePresenter {
             && !self.zoom_detail.pending_load()
             && self.zoom_detail.queued_events() == 0
             && !self.multi_detail.pending_load()
+            && self.survey_load.as_ref().is_none_or(|load| load.in_flight.is_none())
     }
 
     /// Hang guard for tests: blocks until a worker completion is queued (presenter or zoom loader) or `timeout` elapsed. Never called by production code.
@@ -865,6 +884,7 @@ impl ImagePresenter {
             PresenterEvent::ComparePreview { token, side, result } => self.on_compare_preview(env, token, side, result),
             PresenterEvent::CompareSizes { token, left, right } => self.on_compare_sizes(env, token, left, right),
             PresenterEvent::CompareHash { token, side, result } => self.on_compare_hash(env, token, side, result),
+            PresenterEvent::SurveyPreview { token, path, result } => self.on_survey_preview(env, token, path, result),
         }
         if !self.has_wait_for(token) {
             self.retire_child_waiters(token);
