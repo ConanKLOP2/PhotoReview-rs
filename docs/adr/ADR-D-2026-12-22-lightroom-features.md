@@ -151,6 +151,13 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - Another pair starts at Fit unless keep-zoom is on; the same pair keeps its view.
 - Cells are drawn from their previews until plan PR C4, so a zoom past the preview size looks soft. The info overlay and the "set current zoom as click level" menu item still read the single view.
 
+### Crop geometry (plan PR E7a)
+
+- The crop is five integers on the upright image (orientation applied first): ratio width and height `0..=10000` (either 0 = the image's own ratio), size `1..=1000` (thousandths of the largest rectangle of that ratio that fits), offsets `-1000..=1000` (position in the free space, 0 centred). Out-of-range values are clamped, never an error. The result is at least 1x1.
+- Values are relative, so preview, full size and export keep the same part, to within a pixel of rounding. Alternative rejected: pixel rectangles, which depend on the resolution they were set at.
+- Crop comes before tone, in one pass with one new buffer. A crop that keeps the whole image with a neutral tone makes no buffer.
+- This step is the renderer only (`pr-imaging` `develop`); the window does not crop yet.
+
 ### Rust-only JSON stores
 
 `collections.json` and `edits.json` can be open in several processes, one per folder. Every change takes a lock file (opened with `OpenOptionsExt::share_mode(0)`, retried for a bounded time on a sharing violation; closing the handle or ending the process releases it), reloads the file, applies that one change and writes it with `FileSystem::write_all_text_atomic(.., durable = true)`. A damaged file or a file of a newer version is read-only and never overwritten. Unknown fields are kept. Alternative rejected: `std::fs::File::lock`, stable only from Rust 1.89, above the declared `rust-version` 1.86.
