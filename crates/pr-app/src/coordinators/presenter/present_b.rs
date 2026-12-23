@@ -573,6 +573,7 @@ impl ImagePresenter {
             if let Some(key) = nav.current_key.as_ref() {
                 let effects = self.zoom_detail.on_preview_presented(token, &nav.path, key, image);
                 self.apply_zoom_effects(effects);
+                self.sync_crop_detail();
             }
         }
         let text = status::image_error(
@@ -591,6 +592,7 @@ impl ImagePresenter {
         }
         let text = self.compare.status_text().to_owned();
         self.update_status(text, false);
+        self.update_multi_detail(env); // keep-zoom: the new pair may already be past its previews
         if nav.perf {
             PhotoReviewPerf::log().post_end(token, "compare", perf::ms(nav.perf_compare_start));
         }
@@ -609,6 +611,7 @@ impl ImagePresenter {
         if let (Some(key), Some(image)) = (nav.current_key.as_ref(), nav.image.as_ref()) {
             let effects = self.zoom_detail.on_preview_presented(token, &nav.path, key, image);
             self.apply_zoom_effects(effects);
+            self.sync_crop_detail();
         }
 
         // Let the frame containing the new image render before the status/session bookkeeping.

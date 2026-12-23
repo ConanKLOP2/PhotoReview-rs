@@ -232,6 +232,14 @@ impl ShellInputHost for MainWindowInputHost {
         self.services.compare_bottom_margin()
     }
 
+    fn survey_cells(&self) -> Option<usize> {
+        self.query(|vm| vm.survey().cells().len())
+    }
+
+    fn select_survey_cell(&self, index: usize) {
+        self.call(|vm| vm.survey_select(index));
+    }
+
     fn current_has_compare_pair(&self) -> bool {
         self.query(|vm| vm.current_has_compare_pair()).unwrap_or(false)
     }
@@ -244,6 +252,14 @@ impl ShellInputHost for MainWindowInputHost {
         self.query(|vm| vm.rating_enabled()).unwrap_or(false)
     }
 
+    fn collections_enabled(&self) -> bool {
+        self.query(|vm| vm.collections_enabled()).unwrap_or(false)
+    }
+
+    fn is_edit_mode(&self) -> bool {
+        self.query(|vm| vm.is_edit_mode()).unwrap_or(false)
+    }
+
     fn next(&self) {
         self.call(|vm| vm.next());
     }
@@ -254,6 +270,10 @@ impl ShellInputHost for MainWindowInputHost {
 
     fn cancel_duplicate_check(&self) -> bool {
         self.query(|vm| vm.cancel_duplicate_check()).unwrap_or(false)
+    }
+
+    fn cancel_export(&self) -> bool {
+        self.query(|vm| vm.cancel_export()).unwrap_or(false)
     }
 
     /// The viewer's `ZoomModeChanged` for a change made by the input: forwards the effective zoom to the presenter (zoom detail loader). `with_view_model`
@@ -275,7 +295,13 @@ impl ShellInputHost for MainWindowInputHost {
 
     /// Rust-only (C3): the view model applies it; the input repaints when it returns true.
     fn compare_gesture(&self, request: &CompareRequest) -> bool {
-        self.query(|vm| vm.compare_gesture(request)).unwrap_or(false)
+        let mut result = false;
+        self.services.with_view_model(&mut |vm| {
+            let (moved, changes) = vm.compare_gesture_with_changes(request);
+            result = moved;
+            changes
+        });
+        result
     }
 
     fn execute(&self, command: ReviewCommand) -> Result<(), Box<dyn Error>> {
@@ -355,6 +381,21 @@ impl ShellInputHost for MainWindowInputHost {
             ReviewCommandType::SetRating | ReviewCommandType::SetFlag | ReviewCommandType::SetLabel => {
                 self.call(|vm| vm.apply_metadata_command(command));
             }
+            // Rust-only (L8): written by a worker; the view model reports a failure itself.
+            ReviewCommandType::ToggleQuickCollection => self.call(|vm| vm.toggle_quick_collection()),
+            // Rust-only (C8).
+            ReviewCommandType::MarkForSurvey => self.call(|vm| vm.mark_for_survey()),
+            ReviewCommandType::ToggleSurvey => self.call(|vm| vm.toggle_survey()),
+            ReviewCommandType::SurveyPrevious => self.call(|vm| vm.survey_step(-1)),
+            ReviewCommandType::SurveyNext => self.call(|vm| vm.survey_step(1)),
+            ReviewCommandType::SurveyDrop => self.call(|vm| vm.survey_drop()),
+            // Rust-only (E6): the view model starts a worker and reports the result itself.
+            ReviewCommandType::ExportJpeg => self.call(|vm| vm.export_current()),
+            // Rust-only (E4).
+            ReviewCommandType::ToggleEdit
+            | ReviewCommandType::EditSelect
+            | ReviewCommandType::EditAdjust
+            | ReviewCommandType::EditReset => self.call(|vm| vm.apply_edit_command(command)),
             // The viewport commands never arrive here: `ShellInput` handled them.
             ReviewCommandType::ToggleFit
             | ReviewCommandType::ZoomIn

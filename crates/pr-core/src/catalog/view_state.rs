@@ -38,6 +38,10 @@ pub(super) struct ViewState {
     removed: HashMap<String, CatalogEntry>,
     /// The view was dropped because a removal emptied the visible list; read once.
     dropped: bool,
+    /// The image paths of the entry whose removal dropped the view.
+    dropped_paths: Vec<String>,
+    /// Shown entries put back that the applied view never ordered (see [`ReviewCatalog::place_in_view`]).
+    unplaced: Vec<String>,
 }
 
 /// The entry path, then the other image members of its capture group.
@@ -121,6 +125,11 @@ impl ViewState {
                 path.clone_from(new);
             }
         }
+        for path in &mut self.unplaced {
+            if let Some(new) = renames.get(path) {
+                path.clone_from(new);
+            }
+        }
         for (from, to) in renames.iter() {
             if let Some(entry) = self.removed.remove(&ignore_case_key(from)) {
                 if let Ok(entry) = entry.with_path(to.clone()) {
@@ -152,6 +161,63 @@ impl ReviewCatalog {
     /// True once after a removal emptied the visible list and so dropped the view (the caller tells the user).
     pub fn take_view_dropped(&mut self) -> bool {
         std::mem::take(&mut self.view.dropped)
+    }
+
+    /// The image paths of the photo whose removal dropped the view last.
+    pub fn dropped_paths(&self) -> &[String] {
+        &self.view.dropped_paths
+    }
+
+    /// True while a photo put back has no place in the order of the applied view.
+    pub fn has_unplaced(&self) -> bool {
+        !self.view.unplaced.is_empty()
+    }
+
+    /// Those photos; they are not reported again.
+    pub fn take_unplaced(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.view.unplaced)
+    }
+
+    /// Moves the shown entries of `paths` to their place in `order`; the other photos stay where they are and the
+    /// current photo stays current. True when the visible list changed.
+    pub fn place_in_view(&mut self, paths: &[String], order: &[String]) -> bool {
+        self.assert_owner_thread("PlaceInView");
+        if !self.view_active() {
+            return false;
+        }
+        let current = self.current().map(|entry| entry.path().to_owned());
+        let before = self.paths();
+        let map = ranks(order);
+        let mut moved = Vec::new();
+        for path in paths {
+            let at = self
+                .entries
+                .iter()
+                .position(|entry| entry_paths(entry).any(|p| eq_ignore_case(p, path)));
+            if let Some(at) = at {
+                moved.push(self.entries.remove(at));
+            }
+        }
+        moved.sort_by_key(|entry| rank_of(&map, entry).unwrap_or(usize::MAX));
+        for entry in moved {
+            let rank = rank_of(&map, &entry).unwrap_or(usize::MAX);
+            // A later restore finds the entry in the view order.
+            if let Some(view) = self.view.view_order.as_mut() {
+                view.retain(|p| !entry_paths(&entry).any(|own| eq_ignore_case(own, p)));
+                let at = view
+                    .iter()
+                    .position(|p| map.get(&ignore_case_key(p)).is_some_and(|&other| other > rank))
+                    .unwrap_or(view.len());
+                for (offset, path) in entry_paths(&entry).enumerate() {
+                    view.insert(at + offset, path.to_owned());
+                }
+            }
+            let at = position_after(&self.entries, &map, rank);
+            self.entries.insert(at, entry);
+        }
+        self.invalidate_index();
+        self.current_index = current.map_or(-1, |path| self.index_of(&path));
+        before != self.paths()
     }
 
     /// Visible and hidden entries in unfiltered order (the planner's input).
@@ -213,6 +279,7 @@ impl ReviewCatalog {
         self.assert_owner_thread("ApplyView");
         // An unread "dropped" notice is stale once the caller applies a new view.
         self.view.dropped = false;
+        self.view.unplaced.clear();
         if self.entries.is_empty() && self.view.hidden.is_empty() {
             return ViewOutcome::Applied { shown: 0, hidden: 0 };
         }
@@ -276,6 +343,7 @@ impl ReviewCatalog {
         self.entries = self.base_entries();
         self.view.hidden.clear();
         self.view.view_order = None;
+        self.view.unplaced.clear();
         self.invalidate_index();
         let index = current.map_or(-1, |path| self.index_of(&path));
         self.current_index = if index >= 0 {
@@ -298,6 +366,7 @@ impl ReviewCatalog {
         let rank = gone.and_then(|entry| rank_of(&map, entry));
         self.clear_view();
         self.view.dropped = true;
+        self.view.dropped_paths = gone.map_or_else(Vec::new, |entry| entry_paths(entry).map(str::to_owned).collect());
         let next = rank.map_or(0, |rank| position_after(&self.entries, &map, rank));
         self.current_index = next.min(self.entries.len().saturating_sub(1)) as i32;
     }
@@ -314,6 +383,8 @@ impl ReviewCatalog {
             if let Some(rank) = rank_of(&map, entry) {
                 return position_after(&self.entries, &map, rank);
             }
+            // The view never ordered it: its place by the base order below is only right without a sort.
+            self.view.unplaced.push(entry.path().to_owned());
         }
         let map = ranks(base);
         if let Some(rank) = rank_of(&map, entry) {

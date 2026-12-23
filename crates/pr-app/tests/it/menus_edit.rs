@@ -1,0 +1,141 @@
+//! The "Quick edit" submenu (`docs/LIGHTROOM-PLAN.md`, E5). Rust-only, no C# counterpart.
+
+use pr_app::menus::edit::{self, EditAction, EditMenu, EditMenuState};
+use pr_app::menus::library::MAX_VALUES;
+use pr_app::menus::model::MenuItemModel;
+use pr_core::edit::preset::{Preset, PresetValues};
+use pr_core::settings::app_settings::AppSettings;
+
+fn preset(name: &str, exposure: i32) -> Preset {
+    Preset {
+        name: name.to_owned(),
+        values: PresetValues {
+            exposure,
+            ..PresetValues::default()
+        },
+    }
+}
+
+fn state(language: &str, editing: bool) -> EditMenuState {
+    EditMenuState {
+        language: language.to_owned(),
+        photo: "1.jpg".to_owned(),
+        folder_epoch: 1,
+        editing,
+        ready: editing,
+        can_paste: false,
+        presets_enabled: true,
+        presets: vec![preset("Warm", 20), preset("Dark", -30)],
+    }
+}
+
+fn all(items: &[MenuItemModel]) -> Vec<&MenuItemModel> {
+    items
+        .iter()
+        .flat_map(|entry| std::iter::once(entry).chain(all(&entry.children)))
+        .collect()
+}
+
+fn find<'a>(menu: &'a EditMenu, id: &str) -> Option<&'a MenuItemModel> {
+    all(&menu.items).into_iter().find(|entry| entry.id == id)
+}
+
+fn build(state: &EditMenuState) -> EditMenu {
+    edit::entries(state, &AppSettings::default())
+}
+
+#[test]
+fn outside_edit_mode_only_the_toggle_is_listed() {
+    let menu = build(&state("en", false));
+
+    let ids: Vec<&str> = all(&menu.items).iter().map(|entry| entry.id.as_str()).collect();
+    assert_eq!(ids, ["Separator.QuickEdit", "QuickEdit", "QuickEdit.Mode"]);
+    let mode = find(&menu, "QuickEdit.Mode").expect("mode");
+    assert_eq!(mode.shortcut_text.as_deref(), Some("E"));
+    assert!(!mode.is_checked);
+    assert_eq!(menu.action("QuickEdit.Mode"), Some(&EditAction::Toggle));
+    assert_eq!(menu.action("QuickEdit.Copy"), None);
+}
+
+#[test]
+fn the_entries_are_enabled_by_ready_and_can_paste() {
+    for (language, title, copy, paste, save, apply) in [
+        (
+            "en",
+            "Quick edit",
+            "Copy edit settings",
+            "Paste edit settings",
+            "Save as preset…",
+            "Apply preset",
+        ),
+        (
+            "vi",
+            "Chỉnh nhanh",
+            "Sao chép thông số chỉnh",
+            "Dán thông số chỉnh",
+            "Lưu thành mẫu…",
+            "Áp dụng mẫu",
+        ),
+    ] {
+        let menu = build(&state(language, true));
+        for (id, text, enabled) in [
+            ("QuickEdit", title, true),
+            ("QuickEdit.Copy", copy, true),
+            ("QuickEdit.Paste", paste, false),
+            ("QuickEdit.SavePreset", save, true),
+            ("QuickEdit.Apply", apply, true),
+        ] {
+            let entry = find(&menu, id).expect(id);
+            assert_eq!((entry.text.as_str(), entry.is_enabled), (text, enabled), "{id}");
+        }
+        assert!(find(&menu, "QuickEdit.Mode").expect("mode").is_checked);
+    }
+
+    let mut reading = state("en", true);
+    reading.ready = false;
+    reading.can_paste = true;
+    let menu = build(&reading);
+    assert!(!find(&menu, "QuickEdit.Copy").expect("copy").is_enabled);
+    assert!(!find(&menu, "QuickEdit.SavePreset").expect("save").is_enabled);
+    assert!(!find(&menu, "QuickEdit.Apply.0").expect("apply").is_enabled);
+    assert!(find(&menu, "QuickEdit.Paste").expect("paste").is_enabled);
+}
+
+#[test]
+fn preset_entries_carry_their_values_and_a_long_list_is_cut() {
+    let menu = build(&state("en", true));
+    assert_eq!(find(&menu, "QuickEdit.Apply.1").expect("dark").text, "Dark");
+    assert_eq!(
+        menu.action("QuickEdit.Apply.1"),
+        Some(&EditAction::ApplyPreset(preset("Dark", -30).values))
+    );
+
+    let mut none = state("en", true);
+    none.presets.clear();
+    assert_eq!(find(&build(&none), "QuickEdit.Apply"), None);
+
+    let mut without_store = state("en", true);
+    without_store.presets_enabled = false;
+    let menu = build(&without_store);
+    assert_eq!(find(&menu, "QuickEdit.SavePreset"), None);
+    assert_eq!(find(&menu, "QuickEdit.Apply"), None);
+
+    let mut many = state("en", true);
+    many.presets = (0..MAX_VALUES + 3).map(|at| preset(&format!("P{at}"), 0)).collect();
+    let menu = build(&many);
+    let apply = find(&menu, "QuickEdit.Apply").expect("apply");
+    assert_eq!(apply.children.len(), MAX_VALUES + 1);
+    let more = find(&menu, "QuickEdit.Apply.More").expect("more");
+    assert!(!more.is_enabled);
+    assert_eq!(more.text, "3 more not listed");
+}
+
+#[test]
+fn the_key_is_not_shown_when_the_user_bound_it() {
+    let mut settings = AppSettings::default();
+    settings.shortcuts.next = "E".to_owned();
+
+    let menu = edit::entries(&state("en", false), &settings);
+
+    assert_eq!(find(&menu, "QuickEdit.Mode").expect("mode").shortcut_text, None);
+}

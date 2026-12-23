@@ -8,6 +8,7 @@ mod fixture;
 mod viewing_fakes;
 
 use fixture::Rig;
+use pr_app::input::key_id::KeyId;
 use pr_app::input::primitives::PointD;
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::viewmodels::compare_view::{CompareGesture, CompareRequest};
@@ -184,4 +185,100 @@ fn a_touchpad_swipe_pans_only_when_the_cell_under_the_cursor_can() {
             assert_eq!(request.acting, Some(1));
         }
     }
+}
+
+// ---- survey (Rust-only, C8) --------------------------------------------------------------------------------------------------------------
+
+/// The survey of `cells` photos on screen.
+fn survey_rig(cells: usize) -> Rig {
+    let rig = compare_rig();
+    rig.host.survey_cells.set(Some(cells));
+    rig
+}
+
+/// The border box of the survey cell `index`.
+fn survey_cell(rig: &Rig, cells: usize, index: usize) -> pr_app::input::primitives::RectD {
+    let client = rig.window.client_size.get();
+    let size = pr_app::input::primitives::SizeD {
+        width: client.width,
+        height: client.height,
+    };
+    layout::cell_above(size, cells, index, rig.host.compare_bottom.get())
+}
+
+#[test]
+fn a_click_selects_the_survey_cell_of_three_and_of_four() {
+    for cells in [3, 4] {
+        let rig = survey_rig(cells);
+        for index in 0..cells {
+            let cell = survey_cell(&rig, cells, index);
+            let (x, y) = ((cell.x + cell.width / 2.0) as i32, (cell.y + cell.height / 2.0) as i32);
+            let (handled, _) = rig.mouse(WM_LBUTTONDOWN, x, y, MKL);
+            rig.mouse(WM_LBUTTONUP, x, y, 0);
+            assert!(!handled);
+        }
+
+        assert_eq!(*rig.host.survey_selections.borrow(), (0..cells).collect::<Vec<_>>());
+        assert!(rig.host.compare_selections.borrow().is_empty());
+        assert!(gestures(&rig).is_empty());
+        assert!(!rig.window.captured.get());
+    }
+}
+
+#[test]
+fn a_click_in_a_gap_selects_nothing() {
+    let rig = survey_rig(3);
+    let cell = survey_cell(&rig, 3, 0);
+    let (x, y) = (
+        (cell.x + cell.width + layout::CELL_MARGIN) as i32,
+        (cell.y + cell.height / 2.0) as i32,
+    );
+
+    rig.mouse(WM_LBUTTONDOWN, x, y, MKL);
+
+    assert!(rig.host.survey_selections.borrow().is_empty());
+    assert!(rig.host.compare_selections.borrow().is_empty());
+}
+
+#[test]
+fn survey_keys_reach_the_host_as_survey_commands() {
+    let rig = survey_rig(3);
+
+    for key in [KeyId::RIGHT, KeyId::LEFT, KeyId::BACK, KeyId::N] {
+        assert!(rig.key_down(key, false, false).0, "{key:?}");
+    }
+    rig.host.survey_cells.set(Some(0));
+    rig.host.is_compare_visible.set(false);
+    rig.key_down(KeyId::S, false, false);
+    rig.key_down(KeyId::S, true, false);
+
+    assert_eq!(
+        rig.host.commands_snapshot(),
+        [
+            ReviewCommand::SURVEY_NEXT,
+            ReviewCommand::SURVEY_PREVIOUS,
+            ReviewCommand::SURVEY_DROP,
+            ReviewCommand::TOGGLE_SURVEY,
+            ReviewCommand::MARK_FOR_SURVEY,
+        ]
+    );
+}
+
+#[test]
+fn a_held_escape_leaves_the_survey_and_does_not_close_the_window() {
+    let rig = survey_rig(3);
+
+    rig.key_down(KeyId::ESCAPE, false, false);
+    rig.host.survey_cells.set(Some(0));
+    rig.host.is_compare_visible.set(false);
+    assert!(rig.key_down(KeyId::ESCAPE, true, false).0);
+    assert!(rig.key_down(KeyId::ESCAPE, true, false).0);
+    assert_eq!(rig.host.commands_snapshot(), [ReviewCommand::TOGGLE_SURVEY]);
+
+    // A new press closes as before.
+    rig.key_down(KeyId::ESCAPE, false, false);
+    assert_eq!(
+        rig.host.commands_snapshot(),
+        [ReviewCommand::TOGGLE_SURVEY, ReviewCommand::CLOSE]
+    );
 }

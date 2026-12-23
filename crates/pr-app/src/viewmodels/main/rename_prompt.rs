@@ -1,4 +1,5 @@
 //! Port of `MainViewModel.PromptRenameCurrentAsync` at C# 7eaee2a2 (lines 599-627).
+use super::commands::QueuedKind;
 use super::state::{ChangeSet, MainViewModel};
 pub use crate::presenters::rename_prompt::PreparedRenamePrompt;
 use crate::presenters::rename_prompt::RenameCheck;
@@ -55,6 +56,10 @@ impl MainViewModel {
         let Some(typed) = typed else {
             return ChangeSet::default();
         };
-        self.rename_current(typed)
+        // Rust-only: the rename may wait for the gate, so it carries the photo the name was typed for.
+        self.submit_queued(QueuedKind::Rename {
+            new_name: typed.to_owned(),
+            typed_for: Some(source.to_owned()),
+        })
     }
 }

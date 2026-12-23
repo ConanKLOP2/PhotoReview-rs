@@ -580,3 +580,18 @@ fn localized_wrapper_over_source_bytes_still_exposes_the_bytes() {
     assert_eq!(error.source_bytes().map(|b| b.to_vec()), Some(vec![5, 6]));
     assert_eq!(error.describe(), "loc");
 }
+
+// Rust-only (ADR-D-2026-12-24-preload-failure-memory): the failed-read marker is transparent and survives the wrappers.
+#[test]
+fn the_transient_marker_keeps_the_type_and_is_seen_through_the_wrappers() {
+    let error = DecodeError::InvalidData { message: "m".into() }
+        .transient()
+        .with_user_text(std::sync::Arc::new(|| "shown".to_owned()));
+    assert!(error.is_transient());
+    assert!(matches!(error.kind(), DecodeError::InvalidData { .. }));
+    assert_eq!(
+        (error.message(), error.describe()),
+        ("m".to_owned(), "shown".to_owned())
+    );
+    assert!(!DecodeError::InvalidData { message: "m".into() }.is_transient());
+}

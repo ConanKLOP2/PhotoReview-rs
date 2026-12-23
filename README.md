@@ -20,6 +20,32 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
+## Lightroom-style features (Rust only)
+
+A shortcut or action you bound to one of these keys keeps its own meaning. The app never changes a photo file: ratings go to the `.xmp` next to a RAW, everything else to the app's own data.
+
+- **Rating, flags, labels** (off by default, switch at the end of the Tools menu): `0`-`5` stars, `6`-`9` red, yellow, green, blue, `P` pick, `X` reject, `U` no flag; with Shift, then the next photo. Ctrl+Z takes the last change back. A lone JPEG, DNG and other formats without a sidecar cannot be rated. While rating is on, the keys `1` to `4` set stars instead of their default zoom commands.
+- **Sidecars**: `.xmp` and `.acr` files follow move, copy, delete, rename and undo.
+- **Filter and sort**, **Collections**: in the right-click menu; `B` adds the photo to the Quick Collection or takes it out.
+- **Compare** zooms and pans both photos together.
+- **Quick edit**: `E` opens it, Up and Down choose a value (exposure, temperature, tint, contrast, crop), `[` and `]` change it (Shift: large step), Backspace resets it (Shift: all). Presets and copy/paste are in the right-click menu. Lightroom does not see these edits.
+- **Export**: Ctrl+E writes a JPEG with the edit to the `Export` folder next to the photo and never overwrites a file.
+
+## Survey view (Rust only)
+
+Two to four photos side by side. A shortcut or action you bound to one of these keys keeps its own meaning.
+
+| Key | Effect |
+|---|---|
+| `S` | mark or unmark the photo for the survey (at most four) |
+| `N` | open the survey (the marked photos, else this one and the next ones), or close it |
+| Left, Right, click | select a photo |
+| Backspace | take the selected photo out of the survey (no file changes) |
+| Esc | close the survey |
+| Rating keys (with rating on) | rate the selected photo; with Shift, then select the next one |
+
+The file actions work on the selected photo. Details: [the ADR](docs/adr/ADR-D-2026-12-22-lightroom-features.md).
+
 ## Shared assets
 
 Language catalogs and test fixtures come from the C# repo:

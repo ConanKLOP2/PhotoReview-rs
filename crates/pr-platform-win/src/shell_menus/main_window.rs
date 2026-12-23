@@ -7,12 +7,17 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use pr_app::input::review_command::ReviewCommand;
+use pr_app::input::shortcut_router::RouteState;
+use pr_app::menus::collections::{CollectionAction, CollectionMenuState};
+use pr_app::menus::edit::{EditAction, EditMenuState};
+use pr_app::menus::export::{ExportMenuAction, ExportMenuState};
+use pr_app::menus::library::{LibraryAction, LibraryMenuState};
 use pr_app::viewmodels::main::{ChangeSet, MainViewModel, SettingsSource};
 use pr_core::abstractions::Log;
 use pr_core::metadata::{XmpChange, XmpMetadata};
 use pr_core::settings::app_settings::AppSettings;
 
-use super::controller::{ActionResult, ContextMenuActions, ContextMenuController};
+use super::controller::{ActionResult, ContextMenuActions, ContextMenuController, MenuFileTarget};
 use super::message_handler::ContextMenuMessageHandler;
 use super::popup_host::NativePopupMenuHost;
 use crate::host::contracts::ShellWindowApi;
@@ -140,6 +145,12 @@ impl ContextMenuActions for MainWindowMenuActions {
     fn has_image(&self) -> bool {
         self.read(MainViewModel::has_images)
     }
+    fn file_target(&self) -> Option<MenuFileTarget> {
+        self.read(MainViewModel::menu_file_target)
+    }
+    fn report_file_command_not_run(&self) {
+        self.services.with_view_model(&mut |vm| vm.report_menu_action_not_run());
+    }
     fn can_copy_path(&self) -> bool {
         self.read(MainViewModel::can_copy_current_file_path)
     }
@@ -250,6 +261,42 @@ impl ContextMenuActions for MainWindowMenuActions {
     fn apply_metadata(&self, photo: &str, change: XmpChange) -> ActionResult {
         self.services
             .with_view_model(&mut |vm| vm.apply_metadata_from_menu(photo, change.clone()));
+        Ok(())
+    }
+    fn library_menu(&self) -> Option<LibraryMenuState> {
+        self.read(MainViewModel::library_menu_state)
+    }
+    fn apply_library_action(&self, folder_epoch: i64, action: &LibraryAction) -> ActionResult {
+        self.services
+            .with_view_model(&mut |vm| vm.apply_library_action(folder_epoch, action));
+        Ok(())
+    }
+    fn collection_menu(&self) -> Option<CollectionMenuState> {
+        self.read(MainViewModel::collection_menu_state)
+    }
+    fn apply_collection_action(&self, photo: &str, folder_epoch: i64, action: &CollectionAction) -> ActionResult {
+        self.services
+            .with_view_model(&mut |vm| vm.apply_collection_action(photo, folder_epoch, action));
+        Ok(())
+    }
+    fn edit_menu(&self) -> Option<EditMenuState> {
+        self.read(MainViewModel::edit_menu_state)
+    }
+    fn apply_edit_action(&self, photo: &str, folder_epoch: i64, action: &EditAction) -> ActionResult {
+        self.services
+            .with_view_model(&mut |vm| vm.apply_edit_action(photo, folder_epoch, action));
+        Ok(())
+    }
+    fn route_state(&self) -> RouteState {
+        // `RouteState` has no `Default` (its C# defaults are not all `false`), so it is read through an `Option`.
+        self.read(|vm| Some(vm.route_state()))
+            .unwrap_or_else(|| RouteState::new(false, true))
+    }
+    fn export_menu(&self) -> Option<ExportMenuState> {
+        self.read(MainViewModel::export_menu_state)
+    }
+    fn apply_export_action(&self, action: ExportMenuAction) -> ActionResult {
+        self.services.with_view_model(&mut |vm| vm.apply_export_action(action));
         Ok(())
     }
     fn report_action_failed(&self, action_name: &str, error: &dyn Error) {

@@ -240,13 +240,16 @@ pub struct UndoResult {
     pub rejected: bool,
     /// Group undo: the paths that were restored. Default None.
     pub restored_paths: Option<Vec<String>>,
+    /// Rust-only (L7), the undo twin of `source_removed`: original paths of a failed Move undo whose file is back
+    /// although its check failed. Not part of `restored_paths`. Default empty.
+    pub returned_unverified: Vec<String>,
     /// Rust-only (no C# twin: C# drops it): why the Committed line of a successful undo could not be
     /// written. `None` (default) means it was written, or nothing had to be written.
     pub journal_error: Option<String>,
 }
 
 impl UndoResult {
-    /// Defaults: `rejected` false, `restored_paths` None, `journal_error` None.
+    /// Defaults: `rejected` false, `restored_paths` None, `returned_unverified` empty, `journal_error` None.
     pub fn new(
         succeeded: bool,
         operation: Option<FileOperationType>,
@@ -262,6 +265,7 @@ impl UndoResult {
             error_message,
             rejected: false,
             restored_paths: None,
+            returned_unverified: Vec::new(),
             journal_error: None,
         }
     }
@@ -285,6 +289,11 @@ pub struct CompanionReport {
     pub not_recycled: Vec<String>,
     /// R4b: sidecars that are gone although the Delete reported a failure, so they may not be in the Recycle Bin.
     pub recycle_unconfirmed: Vec<String>,
+    /// Move, Copy: sidecars already at the destination that the arriving photo now shares or takes over (their paths
+    /// there).
+    pub adopted: Vec<String>,
+    /// Move, Copy: the photo's own sidecars that a RAW already at the destination shares (their source paths).
+    pub shared_there: Vec<String>,
 }
 
 impl CompanionReport {
@@ -296,6 +305,8 @@ impl CompanionReport {
             && self.already_there.is_empty()
             && self.not_recycled.is_empty()
             && self.recycle_unconfirmed.is_empty()
+            && self.adopted.is_empty()
+            && self.shared_there.is_empty()
     }
 }
 

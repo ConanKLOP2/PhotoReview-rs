@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use pr_app::presenters::import_warnings::HeldBackImport;
-use pr_app::startup::context::{ShellStartupContext, StartupTask};
+use pr_app::startup::context::StartupTask;
 use pr_app::startup::early_decode::{EarlyDecodePlan, MarkFn};
 use pr_app::startup::forwarded_open::ForwardedOpenRouter;
 use pr_app::startup::launch::ShellLaunch;
@@ -43,6 +43,10 @@ pub struct StartupState {
     /// C# `_mark`.
     pub(super) mark: MarkFn,
     /// C# `_startTimestamp` (taken at the entry of `run`).
+    #[allow(
+        dead_code,
+        reason = "C# hands it to the start-up context, which has no reader and is not built"
+    )]
     pub(super) process_start: Instant,
     /// C# `_dispatcher`.
     pub(super) dispatcher: Win32UiDispatcher,
@@ -65,15 +69,13 @@ pub struct StartupState {
     pub(super) settings: RefCell<Option<Arc<AppSettings>>>,
     /// Rust-only: what a first-run import left out until the user agrees; phase two takes it.
     pub(super) held_back_import: RefCell<Option<Arc<HeldBackImport>>>,
-    /// C# `Context` (C-16), built when the settings arrived.
-    pub(super) context: RefCell<Option<ShellStartupContext>>,
     /// C# `_instanceScope`: `None` in smoke mode and after the shutdown.
     pub(super) instance: RefCell<Option<Arc<InstanceScope>>>,
     /// C# `_coalescer`.
     pub(super) coalescer: RefCell<Option<Arc<ForwardedOpenCoalescer>>>,
     /// C# `earlyDecode` local: the preparation task (see [`EarlyDecodeSlot`]).
     pub(super) early_decode: EarlyDecodeSlot,
-    /// Shared single-use placement handle: the worker takes it for prediction, otherwise the context takes it.
+    /// Single-use placement handle: the early-decode worker takes it for prediction (the store keeps the prefetched value either way).
     pub(super) placement_load: Arc<Mutex<Option<pr_app::windowing::contracts::PrefetchHandle>>>,
     // phase two, run and shutdown
     /// C# `_main`. A SHARED slot of an `Rc<MainWindow>`: the owner closures of the dialogs, the forwarded-open target and the overlay view model hold a `Weak` of the SLOT, read "no window"
@@ -136,7 +138,6 @@ impl StartupState {
             graph: RefCell::new(None),
             settings: RefCell::new(None),
             held_back_import: RefCell::new(None),
-            context: RefCell::new(None),
             instance: RefCell::new(None),
             coalescer: RefCell::new(None),
             early_decode: Arc::new(Mutex::new(None)),

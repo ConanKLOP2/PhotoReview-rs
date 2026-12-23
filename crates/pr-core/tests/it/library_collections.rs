@@ -1,0 +1,340 @@
+//! The collection store (`docs/LIGHTROOM-PLAN.md`, L7) on real files under a `TempRoot`. Rust-only, no C# counterpart.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use pr_core::file_actions::rename::PathKeyMap;
+use pr_core::io::physical::PhysicalFileSystem;
+use pr_core::library::collections::{Collection, CollectionStore};
+use pr_core::library::json_store::StoreError;
+use pr_test_support::TempRoot;
+
+struct Fixture {
+    _root: TempRoot,
+    file: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let root = TempRoot::new("collections");
+        let file = root.path().join("data").join("collections.json");
+        Self { _root: root, file }
+    }
+
+    fn store(&self) -> CollectionStore {
+        CollectionStore::new(Arc::new(PhysicalFileSystem), self.file.clone())
+    }
+
+    fn text(&self) -> String {
+        fs::read_to_string(&self.file).expect("collections.json")
+    }
+
+    fn put(&self, content: &[u8]) {
+        fs::create_dir_all(self.file.parent().expect("folder")).expect("folder");
+        fs::write(&self.file, content).expect("write");
+    }
+}
+
+fn paths(list: &[&str]) -> Vec<String> {
+    list.iter().map(|path| (*path).to_owned()).collect()
+}
+
+fn moves(list: &[(&str, &str)]) -> PathKeyMap {
+    list.iter()
+        .map(|(old, new)| ((*old).to_owned(), (*new).to_owned()))
+        .collect()
+}
+
+fn members(store: &CollectionStore) -> Vec<String> {
+    store
+        .load()
+        .expect("load")
+        .into_iter()
+        .flat_map(|c| c.members)
+        .collect()
+}
+
+#[test]
+fn two_instances_writing_in_turn_lose_nothing() {
+    let f = Fixture::new();
+    let (first, second) = (f.store(), f.store());
+    first.add("Quick Collection", &paths(&[r"C:\p\1.jpg"])).expect("add");
+    second.add("Trip", &paths(&[r"C:\q\2.jpg"])).expect("add");
+    first
+        .add("quick collection", &paths(&[r"C:\p\3.jpg", r"c:\P\1.JPG"]))
+        .expect("add");
+    second
+        .follow(&moves(&[(r"C:\p\1.jpg", r"C:\p\Sorted\1.jpg")]))
+        .expect("follow");
+    first.remove("Trip", &paths(&[r"C:\Q\2.jpg"])).expect("remove");
+
+    assert_eq!(
+        second.load().expect("load"),
+        [
+            Collection {
+                name: "Quick Collection".to_owned(),
+                members: paths(&[r"C:\p\Sorted\1.jpg", r"C:\p\3.jpg"]),
+            },
+            Collection {
+                name: "Trip".to_owned(),
+                members: Vec::new(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn instances_writing_at_once_lose_nothing() {
+    let f = Fixture::new();
+    thread::scope(|scope| {
+        for window in 0..4 {
+            let store = f.store().with_lock_wait(Duration::from_secs(60));
+            scope.spawn(move || {
+                for photo in 0..10 {
+                    store.add("all", &[format!(r"C:\{window}\{photo}.jpg")]).expect("add");
+                }
+            });
+        }
+    });
+    assert_eq!(members(&f.store()).len(), 40);
+}
+
+#[test]
+fn a_held_lock_is_reported_and_nothing_is_written() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let f = Fixture::new();
+    f.store().add("a", &paths(&[r"C:\1.jpg"])).expect("add");
+    let before = f.text();
+    let mut lock = f.file.clone().into_os_string();
+    lock.push(".lock");
+    let held = fs::OpenOptions::new()
+        .write(true)
+        .share_mode(0)
+        .open(&lock)
+        .expect("lock");
+
+    let store = f.store().with_lock_wait(Duration::ZERO);
+    assert!(matches!(store.add("a", &paths(&[r"C:\2.jpg"])), Err(StoreError::Busy)));
+    assert!(matches!(store.load(), Err(StoreError::Busy)));
+    drop(held);
+
+    assert_eq!(f.text(), before);
+    store.add("a", &paths(&[r"C:\2.jpg"])).expect("free again");
+}
+
+#[test]
+fn a_damaged_file_is_never_overwritten() {
+    for content in [
+        &b"not json"[..],
+        b"[]",
+        b"{}",
+        br#"{"version":"1"}"#,
+        br#"{"version":1,"collections":{}}"#,
+        br#"{"version":1,"collections":[{"name":"a","members":[1]}]}"#,
+        br#"{"version":1,"collections":[{"members":[]}]}"#,
+        b"{\"version\":1,\"collections\":[{\"name\":\"a\",\"members\":[\"C:\\\\\xff.jpg\"]}]}",
+    ] {
+        let f = Fixture::new();
+        f.put(content);
+        let store = f.store();
+        assert!(matches!(store.load(), Err(StoreError::Damaged)), "{content:?}");
+        assert!(matches!(
+            store.add("a", &paths(&[r"C:\1.jpg"])),
+            Err(StoreError::Damaged)
+        ));
+        assert!(matches!(
+            store.follow(&moves(&[(r"C:\1.jpg", r"C:\2.jpg")])),
+            Err(StoreError::Damaged)
+        ));
+        assert_eq!(fs::read(&f.file).expect("read"), content);
+    }
+}
+
+#[test]
+fn a_file_of_a_newer_version_is_read_only() {
+    let f = Fixture::new();
+    let content = br#"{"version":2,"collections":[{"name":"a","members":["C:\\1.jpg"]}]}"#;
+    f.put(content);
+    let store = f.store();
+    assert!(matches!(store.load(), Err(StoreError::Newer)));
+    assert!(matches!(store.add("a", &paths(&[r"C:\2.jpg"])), Err(StoreError::Newer)));
+    assert!(matches!(
+        store.follow(&moves(&[(r"C:\1.jpg", r"C:\2.jpg")])),
+        Err(StoreError::Newer)
+    ));
+    assert_eq!(fs::read(&f.file).expect("read"), content);
+}
+
+#[test]
+fn unknown_fields_are_kept() {
+    let f = Fixture::new();
+    f.put(b"\xEF\xBB\xBF{\"version\":1,\"extra\":7,\"collections\":[{\"name\":\"a\",\"colour\":\"red\",\"members\":[\"C:\\\\1.jpg\"]}]}");
+    f.store().follow(&moves(&[(r"C:\1.jpg", r"C:\2.jpg")])).expect("follow");
+
+    let value: serde_json::Value = serde_json::from_str(&f.text()).expect("json");
+    assert_eq!(value["extra"], 7);
+    assert_eq!(value["collections"][0]["colour"], "red");
+    assert_eq!(value["collections"][0]["members"], serde_json::json!([r"C:\2.jpg"]));
+}
+
+#[test]
+fn a_failed_write_is_reported_and_the_file_stays() {
+    let f = Fixture::new();
+    f.store().add("a", &paths(&[r"C:\1.jpg"])).expect("add");
+    let before = f.text();
+    let mut permissions = fs::metadata(&f.file).expect("metadata").permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&f.file, permissions.clone()).expect("read-only");
+
+    let result = f.store().follow(&moves(&[(r"C:\1.jpg", r"C:\2.jpg")]));
+
+    assert!(matches!(result, Err(StoreError::Io(_))), "{result:?}");
+    assert_eq!(f.text(), before);
+    // Writable again so that the temp folder can be removed.
+    #[allow(clippy::permissions_set_readonly_false)] // Windows only: clears the read-only attribute set above.
+    permissions.set_readonly(false);
+    fs::set_permissions(&f.file, permissions).expect("writable");
+}
+
+#[test]
+fn following_creates_and_rewrites_nothing_without_a_member() {
+    let f = Fixture::new();
+    f.store()
+        .follow(&moves(&[(r"C:\1.jpg", r"C:\2.jpg")]))
+        .expect("no file");
+    assert!(!f.file.parent().expect("folder").exists());
+
+    f.put(br#"{"version":1,"collections":[{"name":"a","members":["C:\\9.jpg"]}]}"#);
+    let before = f.text();
+    f.store()
+        .follow(&moves(&[(r"C:\1.jpg", r"C:\2.jpg")]))
+        .expect("no member");
+    assert_eq!(f.text(), before);
+}
+
+#[test]
+fn a_member_follows_a_change_of_case_and_merges_with_a_missing_one_of_the_new_path() {
+    let f = Fixture::new();
+    let store = f.store();
+    store
+        .add("a", &paths(&[r"C:\a.jpg", r"C:\gone.jpg", r"C:\b.jpg"]))
+        .expect("add");
+
+    store.follow(&moves(&[(r"C:\A.JPG", r"C:\A.jpg")])).expect("case");
+    assert_eq!(members(&store), paths(&[r"C:\A.jpg", r"C:\gone.jpg", r"C:\b.jpg"]));
+
+    store
+        .follow(&moves(&[(r"C:\b.jpg", r"C:\gone.jpg")]))
+        .expect("onto a missing member");
+    assert_eq!(members(&store), paths(&[r"C:\A.jpg", r"C:\gone.jpg"]));
+}
+
+#[test]
+fn a_change_that_would_make_the_file_too_large_to_read_is_refused() {
+    let f = Fixture::new();
+    let store = f.store();
+    store.add("a", &paths(&[r"C:\1.jpg"])).expect("add");
+    let before = f.text();
+    // The most the store reads back is 16 MiB.
+    let long = format!(r"C:\{}.jpg", "x".repeat(16 * 1024 * 1024));
+
+    let added = store.add("a", std::slice::from_ref(&long));
+    let followed = store.follow(&moves(&[(r"C:\1.jpg", &long)]));
+
+    assert!(matches!(added, Err(StoreError::TooLarge)), "{added:?}");
+    assert!(matches!(followed, Err(StoreError::TooLarge)), "{followed:?}");
+    assert_eq!(f.text(), before);
+    assert_eq!(members(&store), paths(&[r"C:\1.jpg"]));
+}
+
+#[test]
+fn toggling_adds_every_file_of_a_photo_or_removes_them_all() {
+    let f = Fixture::new();
+    let store = f.store();
+    let pair = paths(&[r"C:\p\1.jpg", r"C:\p\1.cr3"]);
+
+    assert_eq!(store.toggle("Quick Collection", &pair).expect("add"), Some(true));
+    assert_eq!(members(&store), pair);
+    assert_eq!(
+        store
+            .toggle("quick collection", &paths(&[r"C:\P\1.CR3", r"C:\p\1.jpg"]))
+            .expect("remove"),
+        Some(false)
+    );
+    assert!(members(&store).is_empty());
+
+    store.add("Quick Collection", &paths(&[r"C:\p\1.cr3"])).expect("add");
+    assert_eq!(
+        store
+            .toggle("Quick Collection", &pair)
+            .expect("one member is enough to remove"),
+        Some(false)
+    );
+    assert!(members(&store).is_empty());
+}
+
+#[test]
+fn toggling_does_not_bring_back_a_collection_that_is_gone() {
+    let f = Fixture::new();
+    let store = f.store();
+    let one = paths(&[r"C:\1.jpg"]);
+
+    assert_eq!(store.toggle("Trip", &one).expect("no file"), None);
+    assert!(!f.file.exists());
+
+    assert!(store.create("Trip").expect("create"));
+    assert!(store.rename("Trip", "Trip 2024").expect("rename"));
+    let before = f.text();
+    assert_eq!(store.toggle("Trip", &one).expect("renamed away"), None);
+    assert_eq!(f.text(), before);
+    assert_eq!(store.toggle("trip 2024", &one).expect("there"), Some(true));
+}
+
+#[test]
+fn a_taken_name_is_neither_created_nor_renamed_to() {
+    let f = Fixture::new();
+    f.put(br#"{"version":1,"collections":[{"name":"Trip","colour":"red","members":["C:\\1.jpg"]},{"name":"Other","members":[]}]}"#);
+    let store = f.store();
+    let before = f.text();
+
+    assert!(!store.create("TRIP").expect("taken"));
+    assert!(!store.rename("Trip", "other").expect("taken"));
+    assert!(!store.rename("Gone", "New").expect("no such collection"));
+    assert!(!store.delete("Gone").expect("no such collection"));
+    assert_eq!(f.text(), before);
+
+    assert!(store.rename("trip", "TRIP").expect("case only"));
+    assert!(store.create("New").expect("create"));
+    assert!(store.delete("OTHER").expect("delete"));
+    let value: serde_json::Value = serde_json::from_str(&f.text()).expect("json");
+    assert_eq!(value["collections"][0]["name"], "TRIP");
+    assert_eq!(value["collections"][0]["colour"], "red");
+    assert_eq!(value["collections"][0]["members"], serde_json::json!([r"C:\1.jpg"]));
+    assert_eq!(value["collections"][1]["name"], "New");
+    assert_eq!(value["collections"].as_array().map(Vec::len), Some(2));
+}
+
+#[test]
+fn loading_without_a_file_creates_nothing() {
+    let f = Fixture::new();
+    assert!(f.store().load().expect("no file").is_empty());
+    assert!(!f.file.parent().expect("folder").exists());
+}
+
+#[test]
+fn a_damaged_file_refuses_every_change() {
+    let f = Fixture::new();
+    f.put(b"{");
+    let store = f.store();
+    let one = paths(&[r"C:\1.jpg"]);
+
+    assert!(matches!(store.toggle("a", &one), Err(StoreError::Damaged)));
+    assert!(matches!(store.create("a"), Err(StoreError::Damaged)));
+    assert!(matches!(store.rename("a", "b"), Err(StoreError::Damaged)));
+    assert!(matches!(store.delete("a"), Err(StoreError::Damaged)));
+    assert_eq!(f.text(), "{");
+}

@@ -3,6 +3,7 @@
 
 use pr_core::metadata::{Flag, Label, Rating, XmpChange, XmpMetadata};
 use pr_core::settings::app_settings::AppSettings;
+use pr_core::settings::context_menu::ContextMenuItemId;
 
 use crate::input::key_id::KeyId;
 use crate::input::primitives::KeyModifiers;
@@ -11,6 +12,7 @@ use crate::input::shortcut_router::{RouteState, ShortcutRouter};
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::menus::builder::{display_key_name, separator};
 use crate::menus::model::{MenuItemKind, MenuItemModel};
+use crate::services::shortcut_key_name::try_parse;
 
 /// Id of the submenu.
 pub const SUBMENU_ID: &str = "Rating";
@@ -99,11 +101,51 @@ fn is_current(change: &XmpChange, values: &XmpMetadata) -> bool {
     }
 }
 
-/// A separator and the submenu. A key is shown only where it still rates (a key the user bound keeps its meaning).
-pub fn entries(values: &XmpMetadata, language_code: &str, settings: &AppSettings) -> [MenuItemModel; 2] {
+/// With rating on the default zoom keys rate, so a zoom entry of the C# items names its key only while the key still
+/// zooms. With rating off the items are not touched.
+pub fn drop_taken_zoom_keys(items: &mut [MenuItemModel], settings: &AppSettings, route: RouteState) {
+    if !route.rating_enabled {
+        return;
+    }
     let router = ShortcutRouter::from_settings(&settings.shortcuts, &settings.actions);
-    let mut state = RouteState::new(false, true);
-    state.rating_enabled = true;
+    drop_in(items, &router, settings, route);
+}
+
+fn drop_in(items: &mut [MenuItemModel], router: &ShortcutRouter, settings: &AppSettings, route: RouteState) {
+    for item in items {
+        // The only entries whose default keys (`2`, `4`) the rating keys take.
+        let bound = if item.id == ContextMenuItemId::ZoomToLevel.name() {
+            Some((&settings.shortcuts.click_zoom, ReviewCommand::CLICK_ZOOM))
+        } else if item.id == ContextMenuItemId::ZoomFitWidth2.name() {
+            Some((&settings.shortcuts.fit_width2, ReviewCommand::FIT_WIDTH2))
+        } else {
+            None
+        };
+        if let Some((name, command)) = bound {
+            let routed = try_parse(Some(name.as_str()))
+                .and_then(|key| router.try_resolve(key, KeyId::NONE, KeyModifiers::NONE, route));
+            if routed != Some(command) {
+                item.shortcut_text = None;
+            }
+        }
+        drop_in(&mut item.children, router, settings, route);
+    }
+}
+
+/// A separator and the submenu. A key is shown only where it rates now (a key the user bound keeps its meaning, and in
+/// edit mode no key rates).
+pub fn entries(
+    values: &XmpMetadata,
+    language_code: &str,
+    settings: &AppSettings,
+    route: RouteState,
+) -> [MenuItemModel; 2] {
+    let router = ShortcutRouter::from_settings(&settings.shortcuts, &settings.actions);
+    // The submenu is built only with rating on.
+    let state = RouteState {
+        rating_enabled: true,
+        ..route
+    };
     let children = table()
         .into_iter()
         .enumerate()

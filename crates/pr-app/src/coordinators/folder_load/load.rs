@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use pr_core::abstractions::{FileSystem, SkippedEntry, SkippedKind};
@@ -107,16 +107,20 @@ pub(super) fn run_scan(input: ScanJobInput) -> Result<ScanOutput, ScanFailure> {
     let mut sidecar_paths = Vec::new();
     let mut scanned = Vec::new();
     for (path, stat) in all_scanned {
-        let lossy = path.to_string_lossy();
-        let relevant = is_xmp(&lossy) || is_supported_with(&lossy, raw_enabled, webp_heic_enabled);
         // a name with an unpaired UTF-16 surrogate cannot be a `String`; `to_string_lossy` would give it
         // the name of ANOTHER file (a sibling really named with U+FFFD) and every later Move/Copy/Recycle/Undo would
         // act on that one. C# refuses such a path (`UnrepresentablePath`) before it mutates anything. The entry is not
         // loaded and is reported as skipped, so it is never reachable by an operation.
-        let text = match path_to_journal_string(&path) {
+        // A representable path is moved into its `String`, not copied.
+        let text = match path.into_os_string().into_string() {
             Ok(text) => text,
-            Err(error) => {
-                if relevant {
+            Err(raw) => {
+                let path = PathBuf::from(raw);
+                let relevant = {
+                    let lossy = path.to_string_lossy();
+                    is_xmp(&lossy) || is_supported_with(&lossy, raw_enabled, webp_heic_enabled)
+                };
+                if relevant && let Err(error) = path_to_journal_string(&path) {
                     skipped.push(SkippedEntry {
                         path,
                         reason: error.message,
@@ -127,7 +131,9 @@ pub(super) fn run_scan(input: ScanJobInput) -> Result<ScanOutput, ScanFailure> {
             }
         };
         if is_xmp(&text) {
-            sidecar_paths.push(text.clone());
+            // `.xmp` is never a supported image.
+            sidecar_paths.push(text);
+            continue;
         }
         if !is_supported_with(&text, raw_enabled, webp_heic_enabled) {
             continue;
@@ -153,16 +159,21 @@ pub(super) fn run_scan(input: ScanJobInput) -> Result<ScanOutput, ScanFailure> {
     for (index, entry) in scanned.iter().enumerate() {
         first_by_path.entry(ignore_case_key(entry.path())).or_insert(index);
     }
-    let entries: Vec<CatalogEntry> = sorted
-        .iter()
-        .map(|entry| {
-            first_by_path
-                .get(&ignore_case_key(entry.path()))
-                .and_then(|index| scanned.get(*index))
-                .unwrap_or(entry)
-                .clone()
-        })
-        .collect();
+    // Without case-insensitive duplicates every key maps back to the sorted entry itself: no second lookup.
+    let entries: Vec<CatalogEntry> = if first_by_path.len() == scanned.len() {
+        sorted
+    } else {
+        sorted
+            .iter()
+            .map(|entry| {
+                first_by_path
+                    .get(&ignore_case_key(entry.path()))
+                    .and_then(|index| scanned.get(*index))
+                    .unwrap_or(entry)
+                    .clone()
+            })
+            .collect()
+    };
     mark(&perf, load_generation, "sorted", None);
 
     let scanned_files = scanned.iter().map(|entry| entry.path().to_owned()).collect();

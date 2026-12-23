@@ -14,7 +14,9 @@ use crate::abstractions::{Clock, CopyCreationProof, FileStat, FileSystem, Recycl
 use crate::catalog::types::get_extension;
 use crate::file_actions::case_only_rename::CaseOnlyRename;
 use crate::file_actions::companion_texts::{self, CompanionText};
-use crate::file_actions::companions::{find_companions, is_companion_path, would_own_base};
+use crate::file_actions::companions::{
+    find_companions, has_other_raw, is_companion_path, is_sidecar_owning_raw, would_own_base,
+};
 use crate::file_actions::destination_policy::{self, ActionDestinationCheck};
 use crate::file_actions::errors::{self, JournalCodedError};
 use crate::file_actions::journal::OperationJournal;
@@ -508,11 +510,14 @@ impl FileActionService {
                 }
                 // Rust-only (R4a/R4c): the photo and its sidecars go together, as ONE manifest line, or not at all.
                 if self.carries_sidecars() {
-                    let plan = if rename_file_name.is_some() {
+                    let mut plan = if rename_file_name.is_some() {
                         self.plan_renamed_companions(source, &destination_path)?
                     } else {
                         self.plan_companions(source, &destination_folder)?
                     };
+                    if rename_file_name.is_none() {
+                        self.note_arrival(source, &destination_path, &plan.sidecars, &mut plan.report);
+                    }
                     if !plan.sidecars.is_empty() {
                         let photo = JournalGroupMember {
                             source: source.to_owned(),
@@ -865,6 +870,16 @@ impl FileActionService {
                 }
                 Err(err) => return Err(err.into()),
             };
+            // Rust-only (P-498): a listed sidecar that another photo owns too stays, whatever is at the destination.
+            // A rename keeps the C# rules for the files the group lists.
+            if carrying
+                && rename_targets.is_none()
+                && is_companion_path(source)
+                && self.owned_outside_group(image_paths, source)?
+            {
+                report.left_behind.push(source.clone());
+                continue;
+            }
             let mut destination = None;
             if let Some(folder) = &destination_folder {
                 let source_folder = full_path(&get_directory_name(source).unwrap_or_default())?;
@@ -1005,6 +1020,18 @@ impl FileActionService {
                     if !listed(paths, left) {
                         report.left_behind.push(left.clone());
                     }
+                }
+            }
+        }
+        // Rust-only: what a Move or Copy meets at the destination is said, never refused.
+        if carrying && destination_folder.is_some() {
+            for image in image_paths {
+                let target = members
+                    .iter()
+                    .find(|member| eq_ignore_case(&member.source, image))
+                    .and_then(|member| member.destination.as_deref());
+                if let Some(target) = target {
+                    self.note_arrival(image, target, &members, &mut report);
                 }
             }
         }
@@ -1207,6 +1234,62 @@ impl FileActionService {
             SidecarDelete::Done
         } else {
             SidecarDelete::Unconfirmed
+        }
+    }
+
+    /// Rust-only (P-498): whether a sidecar the group lists also belongs to a photo outside the group, or its name is
+    /// ambiguous.
+    fn owned_outside_group(&self, image_paths: &[String], sidecar: &str) -> io::Result<bool> {
+        for image in image_paths {
+            let found = find_companions(&*self.fs, image)?;
+            let held = found
+                .left_behind()
+                .map(|companion| &companion.path)
+                .chain(&found.unresolved)
+                .any(|path| eq_ignore_case(path, sidecar));
+            if held {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Rust-only: notes what the sidecars meet where `photo` arrives as `target` (Move or Copy, before anything is
+    /// moved): files already there that the photo will share or take over, and its own `travelling` sidecars that a RAW
+    /// there will share. It never refuses: a folder that cannot be listed (or does not exist yet) says nothing.
+    fn note_arrival(&self, photo: &str, target: &str, travelling: &[JournalGroupMember], report: &mut CompanionReport) {
+        let (Ok(found), Ok(other_raw)) = (find_companions(&*self.fs, target), has_other_raw(&*self.fs, target)) else {
+            return;
+        };
+        let base = get_file_name_without_extension(photo);
+        let base_named = |path: &str| eq_ignore_case(get_file_name_without_extension(path), base);
+        for companion in &found.companions {
+            let path = &companion.path;
+            // Beside a RAW, a photo that is not one does not own the base-named files.
+            if other_raw && !is_sidecar_owning_raw(target) && base_named(path) {
+                continue;
+            }
+            // An identical one is already reported as staying in the source.
+            if report
+                .already_there
+                .iter()
+                .any(|own| eq_ignore_case(get_file_name(own), get_file_name(path)))
+            {
+                continue;
+            }
+            push_once(&mut report.adopted, path);
+        }
+        if other_raw {
+            let own: Vec<String> = travelling
+                .iter()
+                .map(|member| &member.source)
+                .chain(&report.already_there)
+                .filter(|path| is_companion_path(path) && base_named(path))
+                .cloned()
+                .collect();
+            for path in &own {
+                push_once(&mut report.shared_there, path);
+            }
         }
     }
 
@@ -2266,5 +2349,12 @@ impl FileActionGate for FileActionService {
     }
     fn is_busy(&self) -> bool {
         FileActionService::is_busy(self)
+    }
+}
+
+/// Rust-only: adds `path` to `list` unless it is there in another letter case.
+fn push_once(list: &mut Vec<String>, path: &str) {
+    if !list.iter().any(|other| eq_ignore_case(other, path)) {
+        list.push(path.to_owned());
     }
 }

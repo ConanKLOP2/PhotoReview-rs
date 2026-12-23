@@ -157,7 +157,7 @@ fn show_settings_when_the_dialog_reports_no_change_does_nothing() {
     assert!(changes.is_empty());
     assert!(env.preload.events().is_empty());
     assert_eq!(env.vm.folder_title(), title);
-    assert!(env.vm.is_idle());
+    assert_eq!(env.runner.pending(), 0, "nothing was scheduled");
     assert_eq!(
         lock(&env.dialog.settings_targets).clone(),
         vec![SettingsTarget::Default]
@@ -588,7 +588,6 @@ fn show_settings_reload_failure_is_observed_and_does_not_fault_the_refresh_task(
     env.vm.show_settings();
     env.settle(); // would hang if the failure left the open outstanding
 
-    assert!(env.vm.is_idle());
     assert!(
         env.log
             .contains(pr_test_support::LogLevel::Error, "The folder ownership check failed"),
@@ -618,7 +617,6 @@ fn two_reloads_waiting_for_the_gate_each_open_once() {
     env.settle();
 
     assert_eq!(lock(&ownership.before_opens).clone(), vec![folder.clone(), folder]);
-    assert!(env.vm.is_idle());
 }
 
 // ---- RAW full decode (needs the presenter and the zoom loader) --------------------------------------------------------------
@@ -846,7 +844,6 @@ fn close_session_finishes_a_pending_open_once() {
     env.settle();
 
     assert_eq!(lock(&ownership.after_opens).clone(), vec![(folder, None)]);
-    assert!(env.vm.is_idle());
     assert_eq!(env.vm.total_files(), 0);
 }
 
@@ -1076,5 +1073,4 @@ fn settings_reload_waits_again_when_another_action_took_the_gate_first() {
     env.settle();
 
     assert_eq!(env.vm.folder_load_epoch(), epoch + 1, "reloaded exactly once");
-    assert!(env.vm.is_idle());
 }

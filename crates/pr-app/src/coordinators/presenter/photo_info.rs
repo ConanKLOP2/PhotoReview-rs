@@ -14,6 +14,7 @@ use pr_core::text::dotnet_path::get_file_name;
 use pr_imaging::cache_key::ImageCacheKey;
 use pr_imaging::decode_types::DecodedImageView;
 use pr_imaging::decoder_traits::DecodeError;
+use pr_imaging::develop::CropRecipe;
 use pr_imaging::exif_summary::ExifSummary;
 use pr_imaging::service::{PreviewError, PreviewImageService};
 
@@ -257,6 +258,27 @@ impl PhotoInfo {
         PhotoInfo {
             raw_preview_width: 0,
             raw_preview_height: 0,
+            ..self.clone()
+        }
+    }
+
+    /// Rust-only (E7): the sizes `crop` keeps, of the photo and of its RAW preview. An unknown size stays.
+    #[must_use]
+    pub fn cropped(&self, crop: &CropRecipe) -> PhotoInfo {
+        let size = |width: i32, height: i32| {
+            if width <= 0 || height <= 0 {
+                return (width, height);
+            }
+            let rect = crop.rect(width, height);
+            (rect.width, rect.height)
+        };
+        let (width, height) = size(self.width, self.height);
+        let (raw_preview_width, raw_preview_height) = size(self.raw_preview_width, self.raw_preview_height);
+        PhotoInfo {
+            width,
+            height,
+            raw_preview_width,
+            raw_preview_height,
             ..self.clone()
         }
     }

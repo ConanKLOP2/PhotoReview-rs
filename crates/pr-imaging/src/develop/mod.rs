@@ -1,11 +1,13 @@
 //! Quick tone adjustment of an 8-bit sRGB image on the CPU (Rust-only: no C# counterpart, `docs/LIGHTROOM-PLAN.md` E2).
 //!
-//! [`ToneRecipe`] holds only the four numbers the renderer needs. The recipe store, the photo identity and the crop belong to E1
-//! and E7 and are not defined here; E1 converts its own recipe to a [`ToneRecipe`]. [`lut::ToneLut`] turns a recipe into one
-//! 256-entry table per channel and [`render::render_tone`] applies it to a [`crate::pixels::PixelBuffer`].
+//! [`ToneRecipe`] holds only the four numbers the tone needs. [`CropRecipe`], the five of the crop (E7), is the one the edit
+//! store keeps (`pr_core::edit::recipe`) and is re-exported here. [`lut::ToneLut`] turns a [`ToneRecipe`] into one 256-entry
+//! table per channel and [`render::render_edit`] applies crop and tone to a [`crate::pixels::PixelBuffer`].
 
 pub mod lut;
 pub mod render;
+
+pub use pr_core::edit::recipe::{CROP_OFFSET_LIMIT, CROP_RATIO_LIMIT, CROP_SIZE_FULL, CropRecipe, CropRect};
 
 /// Exposure limit in hundredths of an EV (`+-2 EV`).
 pub const EXPOSURE_LIMIT: i32 = 200;

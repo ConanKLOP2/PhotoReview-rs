@@ -25,7 +25,7 @@ use crate::RawHeaderSource;
 use pr_core::abstractions::{SourceReadPriority, SourceReader};
 use pr_core::caching::lru::BoundedLruCache;
 use pr_core::model::enums::DecoderBackend;
-use pr_imaging::cache::source_bytes::{SourceBytesCache, SourceBytesError};
+use pr_imaging::cache::source_bytes::{SOURCE_READ_BUFFER_SIZE, SourceBytesCache, SourceBytesError};
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest, DecodedImageView, ImageInfo, PlatformImage};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder, UserText};
 use pr_imaging::exif_summary::ExifSummary;
@@ -39,8 +39,10 @@ use crate::{EmbeddedPreview, EmbeddedPreviewKind, RawContainerInfo, RawHeaderErr
 /// photo (marked downscaled even when the container declares no sensor size).
 pub const MAX_THUMBNAIL_LONG_SIDE: i32 = 256;
 
-/// C# `new BoundedLruCache<RawInfoKey, CachedRaw>(256, _ => 1)`: at most this many file identities are remembered.
-pub const CONTAINER_INFO_CACHE_CAPACITY: i64 = 256;
+/// At most this many file identities are remembered (one small header record each). C# uses 256
+/// (`new BoundedLruCache<RawInfoKey, CachedRaw>(256, _ => 1)`), so a larger folder parsed its headers again on every
+/// revisit (ADR-D-2026-12-24-raw-read-size).
+pub const CONTAINER_INFO_CACHE_CAPACITY: i64 = 8192;
 
 /// C# `RawDecoder.GetContainerInfo` error text when no reader accepts the file: `"Unsupported RAW format: {ext}"`.
 pub const UNSUPPORTED_FORMAT_PREFIX: &str = "Unsupported RAW format: ";
@@ -667,9 +669,12 @@ impl RawDecoder {
         expected_length: i64,
         priority: SourceReadPriority,
     ) -> Result<Arc<[u8]>, DecodeError> {
+        // At most the C# 1 MiB, never more than the range: a read below the buffer size would pull the whole buffer.
+        // A negative `count` is refused below, after the open and the length check as before.
+        let buffer_size = usize::try_from(count).map_or(1, |n| n.clamp(1, SOURCE_READ_BUFFER_SIZE));
         let mut stream = self
             .source_reader
-            .open_source(std::path::Path::new(path), priority, 1024 * 1024)
+            .open_source(std::path::Path::new(path), priority, buffer_size)
             .map_err(DecodeError::Io)?;
         let length = stream.seek(std::io::SeekFrom::End(0)).map_err(DecodeError::Io)?;
         if i64::try_from(length).ok() != Some(expected_length) {
@@ -794,11 +799,13 @@ fn stat_file(path: &str) -> Option<(i64, i64)> {
 
 /// Maps a header-source / reader / ICC error to the decoder's error: `InvalidData { io: None }` => `DecodeError::InvalidData`
 /// with the same message; `InvalidData { io: Some(e) }` => `DecodeError::InvalidData` too (C# keeps the
-/// `InvalidDataException` type outside `GetContainerInfo`; only `get_container_info` unwraps the inner I/O error itself);
+/// `InvalidDataException` type outside `GetContainerInfo`; only `get_container_info` unwraps the inner I/O error itself),
+/// marked [`DecodeError::transient`] so preload does not remember a failed read as a corrupt file;
 /// `ArgumentOutOfRange` => `InvalidArgument` with the `Display` text; `Canceled` => `Canceled`.
 fn header_error_to_decode_error(error: RawHeaderError) -> DecodeError {
     match error {
-        RawHeaderError::InvalidData { message, .. } => DecodeError::InvalidData { message },
+        RawHeaderError::InvalidData { message, io: None } => DecodeError::InvalidData { message },
+        RawHeaderError::InvalidData { message, io: Some(_) } => DecodeError::InvalidData { message }.transient(),
         RawHeaderError::ArgumentOutOfRange { param, message } => DecodeError::InvalidArgument {
             message: format!("{message} (Parameter '{param}')"),
         },
@@ -1017,14 +1024,27 @@ mod tests {
     }
 
     #[test]
-    fn read_preview_range_opens_source_with_one_mib_buffer() {
-        // Rust-only guard for C# RawDecoder.ReadPreviewRange's default source buffer size.
+    fn read_preview_range_opens_source_with_a_buffer_of_the_range_size() {
+        // Rust-only: C# RawDecoder.ReadPreviewRange opens with 1 MiB and so reads past a smaller preview.
         let (decoder, reader) = decoder_with_memory_reader(b"preview", ReadFault::None);
         let bytes = decoder
             .read_preview_range("memory.dng", 0, 7, 7, SourceReadPriority::Viewer)
             .expect("the in-memory preview range should be read");
 
         assert_eq!(&*bytes, b"preview");
+        assert_eq!(*reader.requested_buffer_size.lock().expect("buffer mutex"), Some(7));
+    }
+
+    #[test]
+    fn read_preview_range_caps_the_source_buffer_at_one_mib() {
+        const COUNT: i32 = 1024 * 1024 + 1;
+        let source = vec![5_u8; 1024 * 1024 + 1];
+        let (decoder, reader) = decoder_with_memory_reader(&source, ReadFault::None);
+        let bytes = decoder
+            .read_preview_range("memory.dng", 0, COUNT, i64::from(COUNT), SourceReadPriority::Viewer)
+            .expect("the large range is within bounds");
+
+        assert_eq!(bytes.len(), source.len());
         assert_eq!(
             *reader.requested_buffer_size.lock().expect("buffer mutex"),
             Some(1024 * 1024)

@@ -31,7 +31,7 @@ use pr_app::input::pointer::{
 };
 use pr_app::input::primitives::{KeyModifiers, PointD, PointerButton, RectD};
 use pr_app::input::review_command::{ReviewCommand, ReviewCommandType};
-use pr_app::input::shortcut_router::{RouteState, ShortcutRouter};
+use pr_app::input::shortcut_router::{RouteState, ShortcutRouter, SurveyKeys};
 use pr_app::input::surface::ImageSurface;
 use pr_app::input::touchpad_gestures::WheelInput;
 use pr_app::misc::viewport_convergence::is_stable_viewport;
@@ -99,12 +99,25 @@ pub trait ShellInputHost {
     fn rating_enabled(&self) -> bool {
         false
     }
+    /// Rust-only (L8): the Quick Collection key is on. Default: off.
+    fn collections_enabled(&self) -> bool {
+        false
+    }
+    /// Rust-only (E4): edit mode is open. Default: no.
+    fn is_edit_mode(&self) -> bool {
+        false
+    }
     /// C# `NextAsync()`: show the next image (the view model call, applied by the host).
     fn next(&self);
     /// C# `PreviousAsync()`.
     fn previous(&self);
     /// C# `CancelDuplicateCheck()`: Esc during a duplicate check cancels it and swallows the key (Q-R25); false when none runs.
     fn cancel_duplicate_check(&self) -> bool;
+    /// Rust-only (E6): Esc during a JPEG export cancels it and swallows the key; false when none runs or it is already
+    /// cancelled. Default: no export.
+    fn cancel_export(&self) -> bool {
+        false
+    }
     /// C# `ExecuteAsync(command)`: the commands that are not viewport commands (folder navigation, file actions, fullscreen, Close, OpenFolder,
     /// CustomZoom, Refresh ...). `Err` is reported by `ShellInput` through [`ShellInputHost::report_action_failed`].
     fn execute(&self, command: ReviewCommand) -> Result<(), Box<dyn Error>>;
@@ -126,6 +139,12 @@ pub trait ShellInputHost {
     fn compare_gesture(&self, _request: &CompareRequest) -> bool {
         false
     }
+    /// Rust-only (C8): the cells of the open survey, `Some(0)` while it is closed, `None` without a survey (the default).
+    fn survey_cells(&self) -> Option<usize> {
+        None
+    }
+    /// Rust-only (C8): a left press on the cell `index` of the survey selects it. Default: nothing.
+    fn select_survey_cell(&self, _index: usize) {}
 }
 
 /// Everything `ShellInput::new` needs (the C# constructor arguments plus the services the Rust controllers take per call).
@@ -194,6 +213,9 @@ struct InputCore {
     activation_key_owned: RefCell<Option<Predicate>>,
     /// C# `EscapeInterceptor`.
     escape_interceptor: RefCell<Option<Predicate>>,
+    /// Rust-only: the Esc held down was already used (it left edit mode or the survey, or cancelled a duplicate check or an export): its repeats do
+    /// nothing, so they never go on to leave full screen or close the window.
+    escape_used: Cell<bool>,
     /// C# `PointerActivity` handlers.
     pointer_activity: RefCell<Vec<(EventHandlerId, ActivityHandler)>>,
     next_activity_id: Cell<EventHandlerId>,
@@ -478,6 +500,7 @@ impl ShellInput {
             overlay_hit_test: RefCell::new(None),
             activation_key_owned: RefCell::new(None),
             escape_interceptor: RefCell::new(None),
+            escape_used: Cell::new(false),
             pointer_activity: RefCell::new(Vec::new()),
             next_activity_id: Cell::new(1),
             last_pointer_position: Cell::new(None),
@@ -1097,8 +1120,18 @@ impl InputCore {
         let host = &self.deps.host;
         let modifiers = (self.deps.environment.modifiers)();
 
+        // Rust-only: see `escape_used`.
+        if key == KeyId::ESCAPE {
+            if is_repeat && self.escape_used.get() {
+                return true;
+            }
+            self.escape_used.set(false);
+        }
+        // Rust-only (E4): in edit mode the arrows belong to the router, also when zoomed in.
+        let editing = host.is_edit_mode();
         // An arrow the controller consumes decides about the glide itself; every other key stops it unconditionally.
         let arrow_consumed = modifiers == KeyModifiers::NONE
+            && !editing
             && !host.is_compare_visible()
             && self.run_pointer(|pointer, ctx| pointer.try_pan_by_arrow(ctx, key, is_repeat));
         if !arrow_consumed {
@@ -1118,8 +1151,10 @@ impl InputCore {
         if key == KeyId::ESCAPE && Self::call_predicate(&self.escape_interceptor) {
             return true;
         }
-        // Q-R25: Esc during a duplicate check cancels it (before leaving fullscreen or closing); the key is swallowed.
-        if key == KeyId::ESCAPE && host.cancel_duplicate_check() {
+        // Q-R25: Esc during a duplicate check cancels it (before leaving fullscreen or closing); the key is swallowed. Rust-only (E6): the same for
+        // a running export. Its repeats are swallowed too (`escape_used`).
+        if key == KeyId::ESCAPE && (host.cancel_duplicate_check() || host.cancel_export()) {
+            self.escape_used.set(true);
             return true;
         }
         // Space/Enter belong to a focused button or compare cell.
@@ -1135,6 +1170,9 @@ impl InputCore {
             is_compare_visible: host.is_compare_visible(),
             has_capture_pair: host.current_has_capture_pair(),
             rating_enabled: host.rating_enabled(),
+            collections_enabled: host.collections_enabled(),
+            survey: SurveyKeys::of(host.survey_cells()),
+            is_edit_mode: editing,
         };
         let command = self.state.borrow().router.try_resolve(
             if is_system_key { KeyId::SYSTEM } else { key },
@@ -1147,6 +1185,12 @@ impl InputCore {
         };
         // R2-F-06: a file action never repeats while the key is held; the key is still swallowed.
         if !(is_repeat && command.kind.ignores_auto_repeat()) {
+            // Rust-only: an Esc that leaves edit mode or the survey is used up.
+            if key == KeyId::ESCAPE
+                && (command.kind == ReviewCommandType::ToggleEdit || command == ReviewCommand::TOGGLE_SURVEY)
+            {
+                self.escape_used.set(true);
+            }
             self.execute_guarded(command);
         }
         true
@@ -1186,6 +1230,20 @@ impl InputCore {
 
         let point = self.client_dip(pixel_x, pixel_y);
         if self.is_over_overlay(point) {
+            return false;
+        }
+        // Rust-only (C8): the survey has its own cells, and nothing to drag.
+        if let Some(cells) = self.deps.host.survey_cells().filter(|cells| *cells > 0) {
+            if button == PointerButton::Left
+                && let Some(index) = compare_layout::hit_test_cells_above(
+                    self.deps.window.client_size_dip(),
+                    cells,
+                    point,
+                    self.deps.host.compare_bottom_margin(),
+                )
+            {
+                self.deps.host.select_survey_cell(index);
+            }
             return false;
         }
         if self.deps.host.is_compare_visible() {
