@@ -1,0 +1,258 @@
+//! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, E6): the JPEG export of the view model.
+//!
+//! - One export at a time, on its own worker. Only its `Done` event ends it, so a cancel leaves the state running until
+//!   the worker has removed its temp file.
+//! - A window close cancels the export and waits for `Done`. File commands do not wait for an export.
+
+use std::cell::RefCell;
+use std::sync::Arc;
+
+use pr_core::abstractions::UiAction;
+use pr_core::sync::CancelToken;
+use pr_core::text::dotnet_path::get_file_name;
+
+use super::state::{ChangeSet, MainEvent, MainViewModel};
+use crate::coordinators::export::{
+    EXPORT_THREAD, ExportEvent, ExportFailure, ExportOptions, ExportStage, Exported, JpegExporter, LONG_SIDE_CHOICES,
+    QUALITY_CHOICES, run_export,
+};
+use crate::coordinators::zoom_detail::catch_job;
+use crate::localization::feature_texts::{ExportText, FeatureText, text_for};
+use crate::menus::export::{ExportMenuAction, ExportMenuState};
+
+/// The export on its way.
+struct Running {
+    id: u64,
+    cancel: CancelToken,
+    source: String,
+    stage: ExportStage,
+}
+
+/// The exporter of one window and what it is doing.
+#[derive(Default)]
+pub(super) struct ExportState {
+    exporter: Option<Arc<dyn JpegExporter>>,
+    running: Option<Running>,
+    next_id: u64,
+    options: ExportOptions,
+    /// Close waiters that wait for the export to end.
+    waiters: RefCell<Vec<UiAction>>,
+}
+
+impl MainViewModel {
+    /// Connect the exporter. Without one there is no export command.
+    pub fn set_exporter(&mut self, exporter: Arc<dyn JpegExporter>) {
+        self.export.exporter = Some(exporter);
+    }
+
+    /// True from the key that starts an export until its end was applied.
+    pub fn is_exporting(&self) -> bool {
+        self.export.running.is_some()
+    }
+
+    /// Exports the current photo (in Compare: the selected one) with its saved edit.
+    pub fn export_current(&mut self) -> ChangeSet {
+        let Some(exporter) = self.export.exporter.clone() else {
+            return ChangeSet::default();
+        };
+        if self.is_closed {
+            return ChangeSet::default();
+        }
+        if self.is_exporting() {
+            let text = self.export_sentence(ExportText::Busy);
+            return self.set_status_text(&text);
+        }
+        // Keys wait to move on: the photo on screen is not certainly the one meant.
+        if !self.deferred.is_empty() {
+            return self.show_action_not_run();
+        }
+        let Some(source) = self.action_source() else {
+            return ChangeSet::default();
+        };
+        self.export.next_id = self.export.next_id.wrapping_add(1);
+        let id = self.export.next_id;
+        let cancel = CancelToken::new();
+        self.export.running = Some(Running {
+            id,
+            cancel: cancel.clone(),
+            source: source.clone(),
+            stage: ExportStage::Reading,
+        });
+        // Only a saved edit is exported. An editor that saves late (plan PR E4) has to save before this point, or hand
+        // its values to the job in place of the saved ones.
+        let edits = self.edit_source.clone();
+        let options = self.export.options;
+        let inbox = self.inbox.clone();
+        self.runner.run(
+            EXPORT_THREAD,
+            Box::new(move || {
+                let progress = inbox.clone();
+                let result = catch_job(
+                    || {
+                        run_export(
+                            exporter.as_ref(),
+                            edits.as_deref(),
+                            source,
+                            options,
+                            &cancel,
+                            &|stage| progress.send(MainEvent::Export(ExportEvent::Stage { id, stage })),
+                        )
+                    },
+                    |text| Err(ExportFailure::Process(text)),
+                );
+                inbox.send(MainEvent::Export(ExportEvent::Done { id, result }));
+            }),
+        );
+        self.show_export_progress()
+    }
+
+    /// Asks the running export to stop; true only when this call did it.
+    pub fn cancel_export(&self) -> bool {
+        match &self.export.running {
+            Some(running) if !running.cancel.is_canceled() => {
+                running.cancel.cancel();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// What the "Export" submenu shows now; `None` without an exporter or a photo.
+    pub fn export_menu_state(&self) -> Option<ExportMenuState> {
+        self.export.exporter.as_ref()?;
+        if !self.has_images() {
+            return None;
+        }
+        Some(ExportMenuState {
+            language: self.with_ctx(|ctx| ctx.texts.code().to_owned()),
+            options: self.export.options,
+            running: self.is_exporting(),
+        })
+    }
+
+    /// An entry of that submenu was chosen.
+    pub fn apply_export_action(&mut self, action: ExportMenuAction) -> ChangeSet {
+        match action {
+            ExportMenuAction::Run => return self.export_current(),
+            ExportMenuAction::Cancel => {
+                self.cancel_export();
+            }
+            ExportMenuAction::Quality(quality) => {
+                if QUALITY_CHOICES.contains(&quality) {
+                    self.export.options.quality = quality;
+                }
+            }
+            ExportMenuAction::LongestSide(side) => {
+                if LONG_SIDE_CHOICES.contains(&side) {
+                    self.export.options.longest_side = side;
+                }
+            }
+        }
+        ChangeSet::default()
+    }
+
+    pub(super) fn handle_export_event(&mut self, event: ExportEvent) -> ChangeSet {
+        match event {
+            ExportEvent::Stage { id, stage } => {
+                match self.export.running.as_mut() {
+                    Some(running) if running.id == id => running.stage = stage,
+                    _ => return ChangeSet::default(),
+                }
+                self.show_export_progress()
+            }
+            ExportEvent::Done { id, result } => {
+                let Some(running) = self.export.running.take_if(|running| running.id == id) else {
+                    return ChangeSet::default();
+                };
+                let changes = self.finish_export(&running.source, result);
+                for waiter in std::mem::take(self.export.waiters.get_mut()) {
+                    self.file_action_gate.when_released(waiter);
+                }
+                changes
+            }
+        }
+    }
+
+    /// The status line of the running export.
+    pub(super) fn export_progress_text(&self) -> Option<String> {
+        let running = self.export.running.as_ref()?;
+        let file = get_file_name(&running.source);
+        Some(self.export_sentence(match running.stage {
+            ExportStage::Reading => ExportText::Reading { file },
+            ExportStage::Processing => ExportText::Processing { file },
+            ExportStage::Writing => ExportText::Writing { file },
+        }))
+    }
+
+    /// Runs `waiter` through the file-action gate once the running export has ended.
+    pub(super) fn keep_export_waiter(&self, waiter: UiAction) {
+        self.export.waiters.borrow_mut().push(waiter);
+    }
+
+    pub(super) fn export_sentence(&self, text: ExportText<'_>) -> String {
+        self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::Export(text)))
+    }
+
+    fn show_export_progress(&mut self) -> ChangeSet {
+        match self.export_progress_text() {
+            Some(text) => self.set_status_text(&text),
+            None => ChangeSet::default(),
+        }
+    }
+
+    fn finish_export(&mut self, source: &str, result: Result<Exported, ExportFailure>) -> ChangeSet {
+        let failure = match result {
+            Ok(exported) => {
+                let name = exported
+                    .path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let size =
+                    self.with_ctx(|ctx| crate::viewmodels::format::status::format_file_size(exported.bytes, ctx));
+                let text = self.export_sentence(ExportText::Done {
+                    name: &name,
+                    width: exported.width,
+                    height: exported.height,
+                    size: &size,
+                    preview_only: exported.preview_only,
+                });
+                return self.set_status_text(&text);
+            }
+            Err(ExportFailure::Canceled) => {
+                let text = self.export_sentence(ExportText::Canceled);
+                return self.set_status_text(&text);
+            }
+            Err(failure) => failure,
+        };
+        self.log
+            .error(&format!("Export failed path={source}: {failure:?}"), None);
+        let text = self.with_ctx(|ctx| {
+            let language = ctx.texts.code();
+            let reason = failure_reason(language, &failure);
+            text_for(
+                language,
+                FeatureText::Export(ExportText::Failed {
+                    file: get_file_name(source),
+                    reason: &reason,
+                }),
+            )
+        });
+        self.set_failure_status(&text)
+    }
+}
+
+fn failure_reason(language: &str, failure: &ExportFailure) -> String {
+    let text = match failure {
+        ExportFailure::Canceled => FeatureText::Export(ExportText::Canceled),
+        ExportFailure::EditUnreadable => FeatureText::Export(ExportText::EditUnreadable),
+        ExportFailure::PhotoMissing => FeatureText::PhotoMissing,
+        ExportFailure::ReducedOnly => FeatureText::Export(ExportText::ReducedOnly),
+        ExportFailure::SourcePath => FeatureText::Export(ExportText::SourcePath),
+        ExportFailure::NoFreeName => FeatureText::Export(ExportText::NoFreeName),
+        ExportFailure::Decode(detail) => FeatureText::Export(ExportText::DecodeFailed { detail }),
+        ExportFailure::Process(detail) => FeatureText::Export(ExportText::ProcessFailed { detail }),
+        ExportFailure::Write(detail) => FeatureText::Export(ExportText::WriteFailed { detail }),
+    };
+    text_for(language, text)
+}

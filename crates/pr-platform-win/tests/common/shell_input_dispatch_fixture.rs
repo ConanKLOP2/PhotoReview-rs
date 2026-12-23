@@ -262,6 +262,7 @@ pub struct RecordingHost {
     pub current_has_capture_pair: Cell<bool>,
     pub rating_enabled: Cell<bool>,
     pub duplicate_check_running: Cell<bool>,
+    pub export_running: Cell<bool>,
     /// `"CancelDuplicateCheck"`, `"failed:{name}:{message}"`.
     pub log: RefCell<Vec<String>>,
     pub commands: RefCell<Vec<ReviewCommand>>,
@@ -298,6 +299,7 @@ impl RecordingHost {
             current_has_capture_pair: Cell::new(false),
             rating_enabled: Cell::new(false),
             duplicate_check_running: Cell::new(false),
+            export_running: Cell::new(false),
             log: RefCell::new(Vec::new()),
             commands: RefCell::new(Vec::new()),
             nexts: Cell::new(0),
@@ -382,6 +384,14 @@ impl ShellInputHost for RecordingHost {
         }
         self.duplicate_check_running.set(false);
         self.log.borrow_mut().push("CancelDuplicateCheck".to_owned());
+        true
+    }
+    fn cancel_export(&self) -> bool {
+        if !self.export_running.get() {
+            return false;
+        }
+        self.export_running.set(false);
+        self.log.borrow_mut().push("CancelExport".to_owned());
         true
     }
     fn execute(&self, command: ReviewCommand) -> Result<(), Box<dyn Error>> {

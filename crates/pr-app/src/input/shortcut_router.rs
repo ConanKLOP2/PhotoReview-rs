@@ -253,6 +253,14 @@ impl ShortcutRouter {
         if !state.has_image {
             return None;
         }
+        // Rust-only (E6): Ctrl+E is a fixed key; a binding of the user that keeps every chord still wins. Not in a survey.
+        if key == KeyId::E
+            && state.survey != SurveyKeys::Open
+            && modifiers == KeyModifiers::CONTROL
+            && !(is(b.toggle_fit) || is(b.zoom_in) || is(b.zoom_out))
+        {
+            return Some(ReviewCommand::EXPORT_JPEG);
+        }
         // Rust-only (R5a).
         if state.rating_enabled
             && let Some(command) = self.rating_command(key, modifiers)

@@ -51,6 +51,14 @@ fn survey_keys_off_resolve_as_before() {
 }
 
 #[test]
+fn ctrl_e_exports_only_outside_a_survey() {
+    let router = router(|_| {});
+    let ctrl_e = |survey| router.try_resolve(KeyId::E, KeyId::NONE, KeyModifiers::CONTROL, state(survey));
+    assert_eq!(ctrl_e(SurveyKeys::Closed), Some(ReviewCommand::EXPORT_JPEG));
+    assert_eq!(ctrl_e(SurveyKeys::Open), None);
+}
+
+#[test]
 fn a_closed_survey_marks_with_s_and_opens_with_n() {
     let router = router(|_| {});
     let closed = |key| route(&router, key, SurveyKeys::Closed);

@@ -62,13 +62,15 @@ pub enum ReviewCommandType {
     SurveyNext = 39,
     /// Rust-only (C8): takes the selected cell out of the survey (no disk change).
     SurveyDrop = 40,
+    /// Rust-only (E6): exports the current photo as a JPEG.
+    ExportJpeg = 41,
 }
 
 impl ReviewCommandType {
     /// C# `IgnoresAutoRepeat(this ReviewCommandType)` (`ReviewCommandTypeExtensions`). True for these 16 C# kinds:
     /// Recycle, RunAction, Undo, MoveToFolder, CopyToFolder, ToggleInfoOverlay, Fullscreen, ToggleCompare, ClickZoom,
     /// ToggleKeepZoom, OpenFolder, CustomZoom, ToggleCaptureMember, Refresh, OpenInDefaultEditor, RenameFile; and for the
-    /// Rust-only SetRating, SetFlag, SetLabel, ToggleQuickCollection, MarkForSurvey, ToggleSurvey, SurveyPrevious, SurveyNext, SurveyDrop. Every
+    /// Rust-only SetRating, SetFlag, SetLabel, ToggleQuickCollection, MarkForSurvey, ToggleSurvey, SurveyPrevious, SurveyNext, SurveyDrop, ExportJpeg. Every
     /// other kind is false.
     pub fn ignores_auto_repeat(self) -> bool {
         matches!(
@@ -98,6 +100,7 @@ impl ReviewCommandType {
                 | Self::SurveyPrevious
                 | Self::SurveyNext
                 | Self::SurveyDrop
+                | Self::ExportJpeg
         )
     }
 }
@@ -238,4 +241,6 @@ impl ReviewCommand {
     pub const SURVEY_PREVIOUS: Self = Self::new(ReviewCommandType::SurveyPrevious);
     pub const SURVEY_NEXT: Self = Self::new(ReviewCommandType::SurveyNext);
     pub const SURVEY_DROP: Self = Self::new(ReviewCommandType::SurveyDrop);
+    /// Rust-only (E6): Ctrl+E and the right-click menu.
+    pub const EXPORT_JPEG: Self = Self::new(ReviewCommandType::ExportJpeg);
 }

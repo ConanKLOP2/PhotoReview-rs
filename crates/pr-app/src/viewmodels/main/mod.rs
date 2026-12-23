@@ -11,9 +11,11 @@
 //! | `rating` | Rust-only (R5a): rating, flag and label commands and what waits for their writes |
 //! | `library` | Rust-only (L5): the filtered or sorted view and its metadata index |
 //! | `collections` | Rust-only (L8): collections and the Quick Collection |
+//! | `export` | Rust-only (E6): the JPEG export |
 
 mod collections;
 pub mod commands;
+mod export;
 mod library;
 pub mod navigation;
 pub mod notify_move;

@@ -32,12 +32,14 @@ use pr_l10n::template::LocArg;
 
 use super::collections::{CollectionsEvent, CollectionsState};
 use super::commands::{ExternalEditorLauncher, QueuedFileCommand, UndoContext};
+use super::export::ExportState;
 use super::library::LibraryState;
 use super::navigation::{Deferred, OwnershipRequest, PendingOpen};
 use super::notify_move::SinkLog;
 use super::rating::{AfterWrites, RatingSwitch, RatingSwitchEvent};
 use crate::coordinators::develop::{EditSource, ToneRenderer};
 use crate::coordinators::duplicate_cleanup::{DuplicateCleanupController, DuplicateCleanupEvent};
+use crate::coordinators::export::ExportEvent;
 use crate::coordinators::file_action_gate::{FileActionGate, GateTurn};
 use crate::coordinators::file_actions::recycle::{FileActionController, FileActionEvent, TextSource};
 use crate::coordinators::folder_load::state::{FolderLoadCoordinator, FolderLoadEvent};
@@ -665,6 +667,8 @@ pub enum MainEvent {
     Index(IndexEvent),
     /// Rust-only (L8): a collection job finished, or the gate it waited for became free.
     Collections(CollectionsEvent),
+    /// Rust-only (E6): the running JPEG export moved on or ended.
+    Export(ExportEvent),
 }
 
 /// Adapter the composition root uses to build the `WorkerPort<E>` of each coordinator: runs the job on a [`BackgroundRunner`]
@@ -892,6 +896,10 @@ pub struct MainViewModel {
 
     // ---- Rust-only (C6): the photos marked for a survey (the survey itself lives in the presenter) ----
     pub(super) survey_marks: SurveyMarks,
+    // ---- Rust-only (E6): JPEG export (`export`) ----
+    pub(super) export: ExportState,
+    /// The saved edits (`set_develop`), for the export.
+    pub(super) edit_source: Option<Arc<dyn EditSource>>,
 }
 
 impl fmt::Debug for MainViewModel {
@@ -995,6 +1003,8 @@ impl MainViewModel {
             library: LibraryState::default(),
             collections: CollectionsState::default(),
             survey_marks: SurveyMarks::default(),
+            export: ExportState::default(),
+            edit_source: None,
         }
     }
 
@@ -1017,6 +1027,7 @@ impl MainViewModel {
 
     /// Rust-only (E3): shows edited photos with their edit. Once, before the first photo.
     pub fn set_develop(&mut self, source: Arc<dyn EditSource>, renderer: ToneRenderer) {
+        self.edit_source = Some(Arc::clone(&source));
         self.presenter.set_develop(source, renderer);
     }
 
@@ -1383,6 +1394,7 @@ impl MainViewModel {
             && self.rating_switch.is_idle()
             && !self.library.index_busy()
             && self.collections.idle()
+            && !self.is_exporting()
             && self.settings_reloads_waiting == 0
             && self.pending_worker_jobs == 0
             && !self.controller_present_outstanding
@@ -1425,7 +1437,7 @@ impl MainViewModel {
     /// `navigation::on_sibling_found`, `OverlaySiblings` -> `on_overlay_siblings` (this file), `Ownership` ->
     /// `navigation::on_ownership_decided`, `GateTurn` -> `commands::on_gate_turn`, `GateReleased` -> `commands::on_gate_released`, `Metadata` ->
     /// `rating::handle_metadata_event`, `Index` -> `library::handle_index_event`, `Collections` ->
-    /// `collections::handle_collections_event`.
+    /// `collections::handle_collections_event`, `Export` -> `export::handle_export_event`.
     pub(super) fn dispatch(&mut self, event: MainEvent) -> ChangeSet {
         match event {
             MainEvent::FolderLoad(event) => self.handle_folder_event(event),
@@ -1440,6 +1452,7 @@ impl MainViewModel {
             MainEvent::RatingSwitch(event) => self.handle_rating_switch(event),
             MainEvent::Index(event) => self.handle_index_event(event),
             MainEvent::Collections(event) => self.handle_collections_event(event),
+            MainEvent::Export(event) => self.handle_export_event(event),
         }
     }
 
