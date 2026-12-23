@@ -440,3 +440,24 @@ fn a_command_that_throws_is_reported_not_crashed() {
     assert_eq!(vec!["failed:Recycle:boom".to_owned()], rig.host.log_snapshot());
     assert!(rig.log.contains(LogLevel::Error, "Command Recycle failed"));
 }
+
+// ---- rating keys (Rust-only, R5a) ----
+
+#[test]
+fn rating_keys_reach_the_host_only_while_it_says_rating_is_on_and_never_repeat() {
+    let rig = fitted_rig();
+    let (handled, _) = rig.key_down(KeyId::D5, false, false);
+    assert!(!handled);
+    assert!(rig.host.commands_snapshot().is_empty());
+
+    rig.host.rating_enabled.set(true);
+    let (handled, _) = rig.key_down(KeyId::D5, false, false);
+    assert!(handled);
+    let (held, _) = rig.key_down(KeyId::D5, true, false);
+
+    assert!(held, "a held key is swallowed");
+    let commands = rig.host.commands_snapshot();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].kind, ReviewCommandType::SetRating);
+    assert_eq!(commands[0].action_index, 5);
+}

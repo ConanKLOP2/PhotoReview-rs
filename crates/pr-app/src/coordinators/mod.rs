@@ -6,6 +6,7 @@ pub mod fade_gate;
 pub mod file_action_gate;
 pub mod file_actions;
 pub mod folder_load;
+pub mod metadata;
 pub mod presenter;
 pub mod rename;
 pub mod sibling_navigator;

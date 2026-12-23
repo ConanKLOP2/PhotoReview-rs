@@ -33,7 +33,7 @@ const OTHER_RAW_EXTENSIONS: &[&str] = &[
 ];
 
 /// A RAW of any known format, whether or not the app can open it.
-fn is_sidecar_owning_raw(path: &str) -> bool {
+pub(crate) fn is_sidecar_owning_raw(path: &str) -> bool {
     is_raw_path(path) || extension_in(OTHER_RAW_EXTENSIONS, get_extension(path))
 }
 

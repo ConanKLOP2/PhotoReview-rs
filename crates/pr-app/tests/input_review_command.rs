@@ -3,9 +3,10 @@
 //! Code under test: `input::review_command`.
 
 use pr_app::input::review_command::{ReviewCommand, ReviewCommandType};
+use pr_core::metadata::{Flag, Label, Rating, XmpChange};
 
-/// All 32 kinds in C# declaration order (implicit values 0..=31). Its length is part of the type.
-const ALL_KINDS: [ReviewCommandType; 32] = [
+/// All 32 kinds in C# declaration order (implicit values 0..=31), then the Rust-only ones. Its length is part of the type.
+const ALL_KINDS: [ReviewCommandType; 35] = [
     ReviewCommandType::Fullscreen,
     ReviewCommandType::ExitFullscreen,
     ReviewCommandType::Close,
@@ -38,10 +39,13 @@ const ALL_KINDS: [ReviewCommandType; 32] = [
     ReviewCommandType::Refresh,
     ReviewCommandType::OpenInDefaultEditor,
     ReviewCommandType::RenameFile,
+    ReviewCommandType::SetRating,
+    ReviewCommandType::SetFlag,
+    ReviewCommandType::SetLabel,
 ];
 
-/// The 16 kinds for which C# `IgnoresAutoRepeat` is true.
-const IGNORE_AUTO_REPEAT: [ReviewCommandType; 16] = [
+/// The 16 kinds for which C# `IgnoresAutoRepeat` is true, and the three Rust-only metadata commands.
+const IGNORE_AUTO_REPEAT: [ReviewCommandType; 19] = [
     ReviewCommandType::Recycle,
     ReviewCommandType::RunAction,
     ReviewCommandType::Undo,
@@ -58,6 +62,9 @@ const IGNORE_AUTO_REPEAT: [ReviewCommandType; 16] = [
     ReviewCommandType::Refresh,
     ReviewCommandType::OpenInDefaultEditor,
     ReviewCommandType::RenameFile,
+    ReviewCommandType::SetRating,
+    ReviewCommandType::SetFlag,
+    ReviewCommandType::SetLabel,
 ];
 
 // C#: ReviewCommandAutoRepeatTests.FileChangingCommandsIgnoreAutoRepeat (10 InlineData rows, one test here)
@@ -107,7 +114,7 @@ fn navigation_commands_keep_auto_repeat() {
 // ExitFullscreen, so every kind is checked here against the full list.
 #[test]
 fn ignore_auto_repeat_is_exactly_the_sixteen_listed_commands() {
-    assert_eq!(IGNORE_AUTO_REPEAT.len(), 16);
+    assert_eq!(IGNORE_AUTO_REPEAT.len(), 19);
     for kind in ALL_KINDS {
         let expected = IGNORE_AUTO_REPEAT.contains(&kind);
         assert_eq!(kind.ignores_auto_repeat(), expected, "{kind:?}");
@@ -126,6 +133,43 @@ fn discriminants_follow_csharp_declaration_order() {
     assert_eq!(ReviewCommandType::Refresh as u8, 29);
     assert_eq!(ReviewCommandType::OpenInDefaultEditor as u8, 30);
     assert_eq!(ReviewCommandType::RenameFile as u8, 31);
+}
+
+// new: the Rust-only metadata commands carry their value and Shift, and nothing else decodes as one.
+#[test]
+fn metadata_commands_round_trip_every_key_value() {
+    let changes = (0..=5)
+        .map(|stars| XmpChange::Rating(Rating::new(stars).unwrap()))
+        .chain([Flag::Picked, Flag::Rejected, Flag::Unflagged].map(XmpChange::Flag))
+        .chain([Label::Red, Label::Yellow, Label::Green, Label::Blue].map(|label| XmpChange::Label(Some(label))));
+    for change in changes {
+        for advance in [false, true] {
+            let command = ReviewCommand::metadata(&change, advance).unwrap();
+            assert_eq!(command.metadata_change(), Some((change.clone(), advance)), "{change:?}");
+            assert!(command.kind.ignores_auto_repeat());
+        }
+    }
+    assert_eq!(ReviewCommand::metadata(&XmpChange::Label(None), false), None);
+    assert_eq!(
+        ReviewCommand::metadata(&XmpChange::Label(Some(Label::Custom("x".into()))), false),
+        None
+    );
+    for kind in [
+        ReviewCommandType::SetRating,
+        ReviewCommandType::SetFlag,
+        ReviewCommandType::SetLabel,
+    ] {
+        for action_index in [-2, 6, 256] {
+            let command = ReviewCommand {
+                kind,
+                action_index,
+                force_picker: false,
+            };
+            assert_eq!(command.metadata_change(), None, "{kind:?} {action_index}");
+        }
+    }
+    assert_eq!(ReviewCommand::NEXT.metadata_change(), None);
+    assert_eq!(ReviewCommand::action(1).metadata_change(), None);
 }
 
 // new: `new(kind)` and the constants use ActionIndex -1, and only `action` sets a real index.

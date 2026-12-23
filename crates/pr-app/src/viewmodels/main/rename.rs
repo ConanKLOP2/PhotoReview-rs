@@ -21,6 +21,9 @@ impl MainViewModel {
     /// its recorded side effects, because the file-action controller decides whether it must present again.
     pub(super) fn apply_files_renamed(&mut self, renames: &PathKeyMap) -> (bool, ChangeSet) {
         let mut result = ChangeSet::default();
+        if let Some(metadata) = self.metadata.as_mut() {
+            metadata.retarget(renames);
+        }
         if !renames.is_empty() {
             if let Some(session) = self.current_session.as_mut() {
                 let mut changed = false;

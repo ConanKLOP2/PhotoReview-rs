@@ -1,7 +1,10 @@
 //! Port of `PhotoReview.App.Shared/Input/ReviewCommand.cs`: the command kinds and the routed command record.
 //!
 //! The `ReviewCommandType` values are the C# enum's implicit values (0..=31, declaration order). Do not reorder.
+//! Values from 32 on are Rust-only (`docs/LIGHTROOM-PLAN.md`): append, never insert.
 //! The shortcut routing that produces these commands is `input::shortcut_router`.
+
+use pr_core::metadata::{Flag, Label, Rating, XmpChange};
 
 /// C# `ReviewCommandType`. Variant order = C# declaration order = implicit values 0..=31.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -41,12 +44,19 @@ pub enum ReviewCommandType {
     OpenInDefaultEditor = 30,
     /// FEAT-RENAME: F2 or Win32 context-menu command.
     RenameFile = 31,
+    /// Rust-only (R5a): `action_index` is the number of stars.
+    SetRating = 32,
+    /// Rust-only (R5a): `action_index` is the `xmpDM:pick` value (1 pick, -1 reject, 0 no flag).
+    SetFlag = 33,
+    /// Rust-only (R5a): `action_index` is 0 red, 1 yellow, 2 green, 3 blue.
+    SetLabel = 34,
 }
 
 impl ReviewCommandType {
-    /// C# `IgnoresAutoRepeat(this ReviewCommandType)` (`ReviewCommandTypeExtensions`). True for exactly these 16 kinds:
+    /// C# `IgnoresAutoRepeat(this ReviewCommandType)` (`ReviewCommandTypeExtensions`). True for these 16 C# kinds:
     /// Recycle, RunAction, Undo, MoveToFolder, CopyToFolder, ToggleInfoOverlay, Fullscreen, ToggleCompare, ClickZoom,
-    /// ToggleKeepZoom, OpenFolder, CustomZoom, ToggleCaptureMember, Refresh, OpenInDefaultEditor, RenameFile. Every other kind is false.
+    /// ToggleKeepZoom, OpenFolder, CustomZoom, ToggleCaptureMember, Refresh, OpenInDefaultEditor, RenameFile; and for the
+    /// Rust-only SetRating, SetFlag, SetLabel. Every other kind is false.
     pub fn ignores_auto_repeat(self) -> bool {
         matches!(
             self,
@@ -66,6 +76,9 @@ impl ReviewCommandType {
                 | Self::Refresh
                 | Self::OpenInDefaultEditor
                 | Self::RenameFile
+                | Self::SetRating
+                | Self::SetFlag
+                | Self::SetLabel
         )
     }
 }
@@ -77,9 +90,10 @@ impl ReviewCommandType {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ReviewCommand {
     pub kind: ReviewCommandType,
-    /// `ActionIndex`: `-1` unless the command is `RunAction`.
+    /// `ActionIndex`: `-1` unless the command is `RunAction` (or carries the value of a Rust-only metadata command).
     pub action_index: i32,
-    /// `ForcePicker`: "Move to / Copy to" pressed with Shift (always open the folder picker).
+    /// `ForcePicker`: "Move to / Copy to" pressed with Shift (always open the folder picker). On a Rust-only metadata
+    /// command: Shift, "then show the next photo".
     pub force_picker: bool,
 }
 
@@ -116,6 +130,54 @@ impl ReviewCommand {
             force_picker,
             ..Self::new(ReviewCommandType::CopyToFolder)
         }
+    }
+
+    /// Rust-only (R5a): a rating, flag or colour-label key; `advance` = show the next photo afterwards. `None` for a
+    /// custom label, which no key sets.
+    pub fn metadata(change: &XmpChange, advance: bool) -> Option<Self> {
+        let (kind, action_index) = match change {
+            XmpChange::Rating(rating) => (ReviewCommandType::SetRating, i32::from(rating.stars())),
+            XmpChange::Flag(flag) => (
+                ReviewCommandType::SetFlag,
+                match flag {
+                    Flag::Picked => 1,
+                    Flag::Rejected => -1,
+                    Flag::Unflagged => 0,
+                },
+            ),
+            XmpChange::Label(label) => (
+                ReviewCommandType::SetLabel,
+                match label {
+                    Some(Label::Red) => 0,
+                    Some(Label::Yellow) => 1,
+                    Some(Label::Green) => 2,
+                    Some(Label::Blue) => 3,
+                    Some(Label::Custom(_)) | None => return None,
+                },
+            ),
+        };
+        Some(Self {
+            kind,
+            action_index,
+            force_picker: advance,
+        })
+    }
+
+    /// Rust-only (R5a): what a metadata command changes and whether the next photo follows; `None` for every other
+    /// command and for a value out of range.
+    pub fn metadata_change(self) -> Option<(XmpChange, bool)> {
+        let change = match (self.kind, self.action_index) {
+            (ReviewCommandType::SetRating, stars) => XmpChange::Rating(Rating::new(u8::try_from(stars).ok()?)?),
+            (ReviewCommandType::SetFlag, 1) => XmpChange::Flag(Flag::Picked),
+            (ReviewCommandType::SetFlag, -1) => XmpChange::Flag(Flag::Rejected),
+            (ReviewCommandType::SetFlag, 0) => XmpChange::Flag(Flag::Unflagged),
+            (ReviewCommandType::SetLabel, 0) => XmpChange::Label(Some(Label::Red)),
+            (ReviewCommandType::SetLabel, 1) => XmpChange::Label(Some(Label::Yellow)),
+            (ReviewCommandType::SetLabel, 2) => XmpChange::Label(Some(Label::Green)),
+            (ReviewCommandType::SetLabel, 3) => XmpChange::Label(Some(Label::Blue)),
+            _ => return None,
+        };
+        Some((change, self.force_picker))
     }
 
     // The C# static properties (`ReviewCommand.Fullscreen`, ...): each is `new(kind)`. Associated constants, not functions.

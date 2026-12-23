@@ -91,6 +91,10 @@ pub trait ShellInputHost {
     fn current_has_compare_pair(&self) -> bool;
     /// C# `CurrentHasCapturePair`.
     fn current_has_capture_pair(&self) -> bool;
+    /// Rust-only (R5a): the rating, flag and label keys are on. Default: off.
+    fn rating_enabled(&self) -> bool {
+        false
+    }
     /// C# `NextAsync()`: show the next image (the view model call, applied by the host).
     fn next(&self);
     /// C# `PreviousAsync()`.
@@ -951,6 +955,7 @@ impl InputCore {
             has_compare_pair: host.current_has_compare_pair(),
             is_compare_visible: host.is_compare_visible(),
             has_capture_pair: host.current_has_capture_pair(),
+            rating_enabled: host.rating_enabled(),
         };
         let command = self.state.borrow().router.try_resolve(
             if is_system_key { KeyId::SYSTEM } else { key },

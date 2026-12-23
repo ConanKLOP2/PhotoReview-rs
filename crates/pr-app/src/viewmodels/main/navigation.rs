@@ -19,6 +19,7 @@ use std::sync::Arc;
 use pr_core::catalog::drag_drop::parse;
 use pr_core::file_actions::journal_line::JournalDateTime;
 use pr_core::instance::ownership::{FolderOpenDecision, FolderOwnership, FolderOwnershipError};
+use pr_core::metadata::XmpChange;
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::{get_file_name, trim_ending_directory_separator};
 use pr_core::text::eq_ignore_case;
@@ -103,6 +104,12 @@ pub(super) enum Deferred {
     /// `queued_file_commands[ticket]`.
     FileTurn {
         ticket: u64,
+    },
+    /// Rust-only (R5a): a rating, flag or label key behind a waiting command; its photo is the one on screen when it
+    /// runs.
+    Metadata {
+        change: XmpChange,
+        advance: bool,
     },
 }
 
@@ -348,6 +355,11 @@ impl MainViewModel {
         purpose: OpenPurpose,
         number: u64,
     ) -> ChangeSet {
+        // Rust-only (R5a): the keys behind a file command that waits for writes are for the folder being left, where
+        // that command will not run.
+        if self.file_turn_waiting() {
+            self.deferred.clear();
+        }
         self.folder_load_epoch += 1;
         let epoch = self.folder_load_epoch;
         self.newest_loaded_request = self.newest_loaded_request.max(number);
@@ -482,21 +494,36 @@ impl MainViewModel {
         result
     }
 
-    /// Releases the Explorer-order gate effect of an update (`update.order_gate_released`): runs the parked commands in submission
-    /// order (each re-checks `pending_order()`; one that parks again stops the loop).
+    /// Releases the Explorer-order gate effect of an update (`update.order_gate_released`): [`run_parked`](Self::run_parked).
     pub(super) fn resume_deferred(&mut self, update: FolderLoadUpdate) -> ChangeSet {
-        let mut result = ChangeSet::default();
         if !update.order_gate_released {
-            return result;
+            return ChangeSet::default();
         }
-        while let Some(command) = self.deferred.pop_front() {
-            if self.folder_coordinator.pending_order() {
-                // A newer load opened a new gate: the command waits for it, at the front (submission order).
-                self.deferred.push_front(command);
+        self.run_parked()
+    }
+
+    /// Runs the parked commands in submission order. It stops, keeping the rest (new keys line up behind them), when a
+    /// newer load waits for its Explorer order or (Rust-only, R5a) a file command waits for rating writes; the report
+    /// of those writes calls this again.
+    pub(super) fn run_parked(&mut self) -> ChangeSet {
+        let mut result = ChangeSet::default();
+        while let Some((pressed_at, command)) = self.deferred.pop_front() {
+            if self.folder_coordinator.pending_order() || self.file_turn_waiting() {
+                // The command waits at the front (submission order).
+                self.deferred.push_front((pressed_at, command));
                 break;
+            }
+            // Rust-only (R5a): a file command pressed before this key still waits for the gate and would now run after
+            // it, on another photo or on a changed one. A `FileTurn` is such a command itself and holds its turn.
+            if !matches!(command, Deferred::FileTurn { .. }) && self.file_command_queued_before(pressed_at) {
+                result.merge(self.show_action_not_run());
+                continue;
             }
             result.merge(self.run_deferred(command));
         }
+        // Rust-only (R5a): a parked key that changed nothing leaves no write whose report would let a close go on.
+        self.show_close_failures();
+        self.release_idle_waiters();
         result
     }
 
@@ -505,7 +532,7 @@ impl MainViewModel {
     /// queues behind them (FIFO), even when the order was settled in between.
     pub(super) fn park_if_order_pending(&mut self, command: Deferred) -> bool {
         if self.folder_coordinator.pending_order() || !self.deferred.is_empty() {
-            self.deferred.push_back(command);
+            self.deferred.push_back((self.next_ticket, command));
             return true;
         }
         false
@@ -517,6 +544,14 @@ impl MainViewModel {
             Deferred::ToggleCaptureMember => self.toggle_capture_group_member_core(),
             Deferred::Skip => self.skip_core(),
             Deferred::FileTurn { ticket } => self.resume_file_turn(ticket),
+            Deferred::Metadata { change, advance } => {
+                if self.submit_metadata(change) && advance {
+                    // Not `next()`: it would queue behind the keys that are still parked.
+                    self.step_core(&Deferred::Next)
+                } else {
+                    ChangeSet::default()
+                }
+            }
             step => self.step_core(&step),
         }
     }
