@@ -124,6 +124,12 @@ impl<K: Eq + Hash + Clone, V: Clone> BoundedLruCache<K, V> {
         Some(slot.value.clone())
     }
 
+    /// Rust-only: like [`Self::try_get`], but the entry keeps its place in the eviction order (a background scan must
+    /// not change what is evicted next).
+    pub fn peek(&self, key: &K) -> Option<V> {
+        self.lock().items.get(key).map(|slot| slot.value.clone())
+    }
+
     /// `Set`: insert or replace.
     ///
     /// 1. `size = max(1, size_of(&value))`, computed BEFORE taking the lock (the callback never runs under the lock).
