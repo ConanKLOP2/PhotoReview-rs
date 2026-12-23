@@ -38,7 +38,8 @@ fn a_wheel_over_the_compare_view_does_not_zoom_and_does_not_tell_the_host() {
     rig.host.is_compare_visible.set(true);
     let before = rig.host.zoom_mode_changes.get();
 
-    assert!(!rig.wheel(WM_MOUSEWHEEL, 120, 500, 300, false).0);
+    // C3: the compare view takes the wheel; the single view below it stays untouched.
+    assert!(rig.wheel(WM_MOUSEWHEEL, 120, 500, 300, false).0);
     rig.drain();
 
     assert!(rig.viewer.borrow().is_fit());

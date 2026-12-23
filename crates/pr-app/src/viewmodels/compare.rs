@@ -28,6 +28,7 @@ use pr_l10n::template::LocArg;
 use crate::misc::file_hash::FileHasher;
 use crate::viewmodels::format::context::FormatContext;
 use crate::viewmodels::format::status::{self, CompareStatus};
+use crate::viewport::sync_view::SyncView;
 
 /// The properties C# raises `PropertyChanged` for, in the order `CompareViewModel.Clear()` raises them (which is also the
 /// declaration order). The derived `Ord` is this order.
@@ -372,6 +373,8 @@ pub struct CompareViewModel {
     right_size_text: String,
     hash_text: String,
     status_text: String,
+    /// Rust-only (C3): the zoom and pan both cells share.
+    view: SyncView,
 }
 
 impl CompareViewModel {
@@ -389,6 +392,25 @@ impl CompareViewModel {
             right_size_text: String::new(),
             hash_text: status::compare_hash_text(None, ctx),
             status_text: String::new(),
+            view: SyncView::fit(),
+        }
+    }
+
+    // ---- synced view (Rust-only) ----
+
+    /// The zoom and centre both cells are drawn with.
+    pub fn view(&self) -> SyncView {
+        self.view
+    }
+
+    pub(super) fn sync_view_mut(&mut self) -> &mut SyncView {
+        &mut self.view
+    }
+
+    /// Call before the paths of `pair` are set: a different pair starts at Fit unless `keep_zoom`.
+    pub fn start_pair(&mut self, pair: (&str, &str), keep_zoom: bool) {
+        if !keep_zoom && (self.left_path() != Some(pair.0) || self.right_path() != Some(pair.1)) {
+            self.view = SyncView::fit();
         }
     }
 
@@ -589,9 +611,12 @@ impl CompareViewModel {
     }
 
     /// C# `Clear()`: resets every field (`hash_text` to `status::compare_hash_text(None, ctx)`) and notifies ALL thirteen
-    /// properties unconditionally, even those already at their default: returns [`CompareChanges::all`].
+    /// properties unconditionally, even those already at their default: returns [`CompareChanges::all`]. The synced view
+    /// stays for keep-zoom; [`CompareViewModel::start_pair`] resets it otherwise.
     pub fn clear(&mut self, ctx: &FormatContext<'_>) -> CompareChanges {
+        let view = self.view;
         *self = Self::new(ctx);
+        self.view = view;
         CompareChanges::all()
     }
 
