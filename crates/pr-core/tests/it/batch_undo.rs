@@ -164,6 +164,21 @@ fn a_later_single_action_replaces_the_batch() {
 }
 
 #[test]
+fn undo_last_takes_the_newest_action_of_a_pending_batch() {
+    let f = Fixture::new();
+    let mut undo = f.undo();
+    let results = [recycled("a.jpg"), recycled("b.jpg")];
+    let items: Vec<BatchUndoItem<'_>> = results.iter().map(BatchUndoItem::Single).collect();
+    undo.register_batch(&items);
+
+    let result = undo.undo_last();
+
+    assert!(result.succeeded, "{result:?}");
+    assert_eq!(result.source, original("b.jpg"));
+    assert_eq!(undo.pending_batch(), Some(1));
+}
+
+#[test]
 fn a_batch_with_nothing_to_undo_keeps_the_old_action() {
     let f = Fixture::new();
     let mut undo = f.undo();
@@ -386,11 +401,11 @@ fn a_busy_gate_rejects_and_keeps_the_order() {
     assert_eq!(undo.undo_batch_next().map(|r| r.source), Some(original("b.jpg")));
 }
 
-/// A batch of two recycled files over a bin that offers sessions.
-fn recycled_batch(f: &Fixture) -> (Arc<FakeRecycleBin>, UndoService) {
+/// A batch of recycled files over a bin that offers sessions.
+fn recycled_batch(f: &Fixture, names: &[&str]) -> (Arc<FakeRecycleBin>, UndoService) {
     let bin = Arc::new(FakeRecycleBin::new(Arc::clone(&f.disk)));
     bin.set_restore_sessions(true);
-    let results: Vec<FileActionResult> = ["a.jpg", "b.jpg"]
+    let results: Vec<FileActionResult> = names
         .iter()
         .map(|name| {
             f.add(&original(name), SIZE, write_time());
@@ -412,10 +427,12 @@ fn recycled_batch(f: &Fixture) -> (Arc<FakeRecycleBin>, UndoService) {
 #[test]
 fn one_restore_session_serves_a_batch_and_end_batch_undo_closes_it() {
     let f = Fixture::new();
-    let (bin, mut undo) = recycled_batch(&f);
+    let (bin, mut undo) = recycled_batch(&f, &["a.jpg", "b.jpg", "c.jpg"]);
 
     assert!(undo.undo_batch_next().is_some_and(|result| result.succeeded));
     assert_eq!((bin.sessions_opened(), bin.sessions_open()), (1, 1));
+    assert!(undo.undo_batch_next().is_some_and(|result| result.succeeded));
+    assert_eq!((bin.sessions_opened(), bin.sessions_open()), (1, 1), "reused");
     undo.end_batch_undo();
     assert_eq!(bin.sessions_open(), 0);
 
@@ -427,7 +444,7 @@ fn one_restore_session_serves_a_batch_and_end_batch_undo_closes_it() {
 #[test]
 fn a_failed_restore_closes_the_session() {
     let f = Fixture::new();
-    let (bin, mut undo) = recycled_batch(&f);
+    let (bin, mut undo) = recycled_batch(&f, &["a.jpg", "b.jpg"]);
     bin.set_restore_hook(Some(Arc::new(|_| Some(std::io::Error::other("shell failed")))));
 
     assert!(undo.undo_batch_next().is_some_and(|result| !result.succeeded));
@@ -439,7 +456,7 @@ fn a_failed_restore_closes_the_session() {
 #[test]
 fn a_single_action_opens_no_restore_session() {
     let f = Fixture::new();
-    let (bin, mut undo) = recycled_batch(&f);
+    let (bin, mut undo) = recycled_batch(&f, &["a.jpg", "b.jpg"]);
     f.add(&original("c.jpg"), SIZE, write_time());
     bin.send_to_recycle_bin(Path::new(&original("c.jpg")))
         .expect("fake bin");
