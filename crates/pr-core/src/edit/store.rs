@@ -721,6 +721,8 @@ struct Draft<'a> {
     list: &'a mut Vec<Value>,
     entries: Vec<EditEntry>,
     keys: Vec<String>,
+    /// `gone` as the entries were read: an earlier copy of a batch may have marked a later one's source.
+    was_gone: Vec<bool>,
     removed: Vec<bool>,
     by_path: HashMap<String, Vec<usize>>,
     by_print: HashMap<Fingerprint, Vec<usize>>,
@@ -737,6 +739,7 @@ impl<'a> Draft<'a> {
         }
         Self {
             list,
+            was_gone: entries.iter().map(|entry| entry.gone).collect(),
             removed: vec![false; entries.len()],
             entries,
             keys,
@@ -904,7 +907,7 @@ impl<'a> Draft<'a> {
             return;
         };
         let own = of_print.iter().rev().copied().find(|&index| self.is_at(index, &key));
-        if own.is_some() && (source_entry.gone || !missing.contains(&source_key)) {
+        if own.is_some() && (self.was_gone.get(source) == Some(&true) || !missing.contains(&source_key)) {
             return;
         }
         let beside = own.is_some_and(|index| {

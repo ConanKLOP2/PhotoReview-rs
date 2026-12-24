@@ -1430,6 +1430,43 @@ fn every_photo_is_matched_against_the_file_as_it_was() {
     assert!(f.store().load().expect("load").entry(&a).expect("a").gone);
 }
 
+/// The copy made for one photo marks the source `gone`; the other, with a `gone` entry of its own, still gets it.
+#[test]
+fn an_earlier_copy_of_a_batch_does_not_change_what_a_later_one_takes() {
+    // The old entry of `b.jpg`: unreadable, and with a key this build does not know.
+    for develop in [r#"{"process":2}"#, r#"{"halo":1}"#] {
+        for b_first in [false, true] {
+            let f = Fixture::new();
+            let c = f.path("c.jpg");
+            let (a, b) = (f.photo("a.jpg", b"x"), f.photo("b.jpg", b"x"));
+            let source = entry(&c, b"x", r#","exposure":5,"develop":{"grain":7}"#);
+            let stale = entry(&b, b"x", &format!(r#","exposure":2,"develop":{develop},"gone":true"#));
+            f.put(format!(r#"{{"version":1,"edits":[{source},{stale}]}}"#).as_bytes());
+            let mut targets = [target(&a, b"x"), target(&b, b"x")];
+            if b_first {
+                targets.reverse();
+            }
+
+            let batch = f.store().update_many(&targets, &brighter).expect("update");
+
+            assert!(batch.failed.is_empty(), "{develop} {b_first}: {:?}", batch.failed);
+            assert_eq!(batch.updates.len(), 2);
+            let json = f.json();
+            assert_eq!(json["edits"][1], serde_json::from_str::<Value>(&stale).expect("json"));
+            for path in [&a, &b] {
+                assert_eq!(f.found(path, b"x"), Match::Exact(exposure(6)));
+                let copy = json["edits"]
+                    .as_array()
+                    .expect("edits")
+                    .iter()
+                    .find(|item| item["path"] == path.as_str() && item.get("gone").is_none())
+                    .expect("copy");
+                assert_eq!(copy["develop"], json!({"grain": 7}), "{develop} {b_first}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_copy_left_alone_is_not_adopted() {
     let f = Fixture::new();
