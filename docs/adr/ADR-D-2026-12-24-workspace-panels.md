@@ -86,10 +86,12 @@ Timing on one PC: 30 generated JPEG of 24 MP, window 1500x900, 100 %, release bu
 | Photo change to the presented frame, median (95 %), empty cache | 20 ms (31) | 21 ms (31) | 10 ms (19) |
 | The same, filled cache | 21 ms (32) | 21 ms (31) | 10 ms (23) |
 
-Not measured: RAW files, slow or network drives, 4K screens, scrolling a grid of thousands of photos, slider delay on 45 MP photos.
+Exposure slider dragged for 3 s on one generated 45 MP JPEG at Fit: about 100 frames per second, 9 ms between frames (95 %: 16 ms).
+
+Not measured: RAW files, slow or network drives, 4K screens, scrolling a grid of thousands of photos.
 
 Seen on screen by the author with generated photos: Library and Develop, grid, compare, crop frame, sliders, en and vi, windows from 1000x640 to 1900x1100, Classic, all at 100 %. Checklist for the owner:
 - 150 % and 200 %, a second monitor, full screen;
 - the four themes in Classic, and Classic after switching back;
-- real camera files, a folder of thousands of photos, survey, hover texts, dragging a slider on a large photo;
+- real camera files, a folder of thousands of photos, survey, hover texts;
 - file actions from the grid (a copy of a folder first).
