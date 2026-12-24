@@ -1,8 +1,8 @@
 //! Quarter turns and straighten (Rust-only).
 
 use pr_imaging::develop::geometry::straightened_size;
-use pr_imaging::develop::render::render_look;
-use pr_imaging::develop::{CropRecipe, CropRect, DevelopTone, Geometry, Look, STRAIGHTEN_LIMIT};
+use pr_imaging::develop::render::{PARALLEL_MIN_PIXELS, render_look, render_tone};
+use pr_imaging::develop::{CropRecipe, CropRect, DevelopTone, Geometry, Look, STRAIGHTEN_LIMIT, ToneRecipe};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout, apply_orientation};
 
 fn patterned(width: i32, height: i32) -> PixelBuffer {
@@ -143,4 +143,37 @@ fn a_neutral_geometry_is_skipped() {
     assert_eq!(look.size(8, 6), (8, 6));
     assert_eq!(straightened_size(8, 6, 0), (8, 6));
     assert!(render_look(&source, &look).expect("render").is_none());
+}
+
+/// One colour in a square, so a quarter turn moves no pixel and only the paint of a shaped picture is seen.
+#[test]
+fn a_turned_picture_is_toned() {
+    let side = 1025;
+    assert!(i64::from(side) * i64::from(side) > PARALLEL_MIN_PIXELS);
+    let mut source = PixelBuffer::allocate(side, side, PixelLayout::Pbgra32).expect("allocate");
+    for pixel in source.bytes_mut().expect("bytes").chunks_exact_mut(4) {
+        pixel.copy_from_slice(&[40, 70, 100, 128]);
+    }
+    let tone = ToneRecipe {
+        exposure: 50,
+        temperature: 20,
+        tint: -10,
+        contrast: 30,
+    };
+    let look = Look {
+        tone,
+        geometry: Geometry {
+            turns: 1,
+            straighten: 0,
+        },
+        ..Look::default()
+    };
+
+    let turned = render_look(&source, &look).expect("render").expect("a new picture");
+    let toned = render_tone(&source, &tone).expect("tone").expect("a new picture");
+
+    assert_ne!(toned.bytes().expect("bytes"), source.bytes().expect("bytes"));
+    assert_eq!((turned.width(), turned.height()), (side, side));
+    // Not `assert_eq!`: a failure would print megabytes.
+    assert!(turned.bytes().expect("bytes") == toned.bytes().expect("bytes"));
 }
