@@ -15,6 +15,10 @@ P-506 limited quick edits to exposure, white balance, contrast and crop. On 2026
 - Crop is stored on the unturned photo, so an older build still crops the same region.
 - History is per window session, keyed by path and picture.
 
+### Speed while dragging (measured 2026-12-24, 6 cores, release, Bgr32, median)
+
+A 45 MP photo is rendered from a copy of 2064x1376 while a slider is held (`LIVE_PIXELS`, 4 MP at most) and in full afterwards. Tone alone: about 3 ms. All stages together, straighten included: 51 ms before the sampling was rewritten, 15 to 24 ms after; at a full 4 MP 26 to 30 ms. The goal of 16 ms is missed only with straighten on. Kept at 4 MP: 2 MP (12 to 15 ms) would be visibly softer during every drag. The faster sampling differs from the first one by at most 1 level per channel, before tone and colour.
+
 ## Consequences
 
 An older build shows and exports without the new values, without a warning, and does not lose them. One rare order of steps mixes values: an older build puts a moved copy of a picture on a path whose earlier entry was marked as gone by that older build, and the new build then gives that entry's new values to the copy. Comparing the stored stamp would close this but could lose values after an ordinary reset, so it is accepted and pinned by a test. Strong lifts of an 8-bit source show noise and steps. Undo: revert the plan PRs; `edits.json` stays readable.
