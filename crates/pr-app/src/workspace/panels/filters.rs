@@ -7,7 +7,7 @@ use crate::localization::workspace_texts::WorkspaceText;
 use crate::menus::library::{self, FacetValue, LibraryAction, LibraryMenu};
 use crate::menus::model::{MenuItemKind, MenuItemModel};
 use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions};
-use crate::workspace::builder::{PanelBuilder, ROW};
+use crate::workspace::builder::{PanelBuilder, ROW, hashed_index};
 use crate::workspace::interact::Outcome;
 use crate::workspace::panels::ShellSnapshot;
 use crate::workspace::scene::ItemKind;
@@ -51,13 +51,7 @@ pub struct Action {
 /// The item index of a row, made from what it does: values are inserted in sorted order while they are read, and a
 /// press on one must never be released as another.
 pub fn value_index(action: &LibraryAction) -> u32 {
-    const OFFSET: u32 = 0x811C_9DC5;
-    const PRIME: u32 = 0x0100_0193;
-    // FNV-1a: the multiplication wraps by definition of the hash.
-    let hash = format!("{action:?}")
-        .bytes()
-        .fold(OFFSET, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(PRIME));
-    hash & (PLAIN - 1)
+    hashed_index(&format!("{action:?}"), PLAIN)
 }
 
 pub fn key(revisions: &Revisions) -> Option<Revisions> {

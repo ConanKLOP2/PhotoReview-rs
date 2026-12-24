@@ -63,6 +63,8 @@ pub struct WorkspaceInput {
     env: ShellInputEnvironment,
     /// The button of a press of ours that is down and for which we hold the capture.
     holding: Cell<Option<PointerButton>>,
+    /// A press of the right button was taken that the photo must not see the end of.
+    right_swallowed: Cell<bool>,
     /// Our own `release_pointer` is running: the `WM_CAPTURECHANGED` it causes is not a stolen capture.
     releasing: Cell<bool>,
     hover: Cell<Option<WidgetId>>,
@@ -115,6 +117,7 @@ impl WorkspaceInput {
             clicks: RefCell::new(ClickCounter::new()),
             env: ShellInputEnvironment::default(),
             holding: Cell::new(None),
+            right_swallowed: Cell::new(false),
             releasing: Cell::new(false),
             hover: Cell::new(None),
         }
@@ -314,6 +317,9 @@ impl WindowMessageHandler for WorkspaceInput {
             | WM_MBUTTONDBLCLK
                 if self.holding.get().is_some() =>
             {
+                if matches!(message.msg, WM_RBUTTONDOWN | WM_RBUTTONDBLCLK) {
+                    self.right_swallowed.set(true);
+                }
                 Some(0)
             }
             // In Classic a right click on the switch button stays the photo's.
@@ -325,8 +331,13 @@ impl WindowMessageHandler for WorkspaceInput {
             WM_RBUTTONUP if self.holding.get() == Some(PointerButton::Right) => {
                 self.up(host, message, PointerButton::Right)
             }
+            // The photo never saw the press, so its menu must not open, wherever the button is released.
+            WM_RBUTTONUP if self.right_swallowed.take() => Some(0),
             WM_RBUTTONDOWN | WM_RBUTTONDBLCLK | WM_MBUTTONDOWN | WM_MBUTTONDBLCLK => {
                 let result = self.swallow_outside(host, self.client_point(message), 0);
+                if matches!(message.msg, WM_RBUTTONDOWN | WM_RBUTTONDBLCLK) {
+                    self.right_swallowed.set(result.is_some());
+                }
                 if result.is_some() {
                     host.stop_glide();
                 }

@@ -7,6 +7,7 @@ pub mod export;
 pub mod library;
 pub mod model;
 pub mod rating;
+pub mod workspace;
 pub mod zoom_rules;
 
 pub mod external_editors;

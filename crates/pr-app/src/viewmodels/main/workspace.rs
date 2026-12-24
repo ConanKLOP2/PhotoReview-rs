@@ -29,7 +29,7 @@ use crate::input::shortcut_router::WorkspaceKeys;
 use crate::menus::edit::EditAction;
 use crate::viewmodels::survey::{MIN_SURVEY_CELLS, survey_paths};
 use crate::workspace::frame::FrameInfo;
-use crate::workspace::layout::{Chrome, WorkspaceModule, WorkspaceView};
+use crate::workspace::layout::{Chrome, Side, WorkspaceModule, WorkspaceView};
 use crate::workspace::panels::{self, PanelKind, PanelStates};
 use crate::workspace::strip::GridKey;
 
@@ -100,6 +100,10 @@ pub(super) struct WorkspaceState {
     pub(super) rating_rev: u64,
     pub(super) language_rev: u64,
     pub(super) library_rev: u64,
+    /// The side panel opened last, in the module it was opened in: it stays when only one fits. For this window only.
+    wanted_side: Option<(WorkspaceModule, Side)>,
+    /// The left and right panels are on screen.
+    sides_shown: (bool, bool),
     /// The filter bar of the grid is asked for. For this window only, not in `workspace.json`.
     filter_bar: bool,
     panels_rev: [u64; panels::ALL.len()],
@@ -136,18 +140,37 @@ impl MainViewModel {
         self.with_ctx(|ctx| ctx.texts.code().to_owned())
     }
 
+    /// The language of the workspace's entry in the right-click menu; `None` in Classic.
+    pub fn workspace_menu_language(&self) -> Option<String> {
+        self.workspace_layout_on().then(|| self.language_code())
+    }
+
     /// What decides the layout besides the window size.
     pub fn workspace_chrome(&self) -> Chrome {
         Chrome {
             settings: self.workspace.settings,
-            module: if self.is_edit_mode() {
-                WorkspaceModule::Develop
-            } else {
-                WorkspaceModule::Library
-            },
+            module: self.workspace_module(),
             view: self.workspace_view(),
             fullscreen: self.viewer.borrow().is_fullscreen(),
+            wanted_side: self
+                .workspace
+                .wanted_side
+                .filter(|(module, _)| *module == self.workspace_module())
+                .map(|(_, side)| side),
         }
+    }
+
+    fn workspace_module(&self) -> WorkspaceModule {
+        if self.is_edit_mode() {
+            WorkspaceModule::Develop
+        } else {
+            WorkspaceModule::Library
+        }
+    }
+
+    /// Which side panels are on screen: a narrow window leaves an open one out.
+    pub fn note_sides_shown(&mut self, left: bool, right: bool) {
+        self.workspace.sides_shown = (left, right);
     }
 
     fn workspace_view(&self) -> WorkspaceView {
@@ -356,6 +379,8 @@ impl MainViewModel {
         if self.is_closed {
             return ChangeSet::default();
         }
+        let module = self.workspace_module();
+        let mut wanted_side = None;
         let panels = &mut self.workspace.settings.panels;
         match which {
             PanelToggle::Sides => {
@@ -371,9 +396,21 @@ impl MainViewModel {
                 panels.film = open;
             }
             PanelToggle::Film => panels.film = !panels.film,
-            PanelToggle::Left => panels.left = !panels.left,
-            PanelToggle::Right => panels.right = !panels.right,
+            PanelToggle::Left | PanelToggle::Right => {
+                let (left_shown, right_shown) = self.workspace.sides_shown;
+                let (side, open, left_out) = if which == PanelToggle::Left {
+                    (Side::Left, &mut panels.left, !left_shown && right_shown)
+                } else {
+                    (Side::Right, &mut panels.right, !right_shown && left_shown)
+                };
+                // Open but left out, because only one side fits: it takes the place of the other one.
+                *open = !*open || left_out;
+                wanted_side = open.then_some((module, side));
+            }
             PanelToggle::Top => panels.top = !panels.top,
+        }
+        if !matches!(which, PanelToggle::Film | PanelToggle::Top) {
+            self.workspace.wanted_side = wanted_side;
         }
         self.queue_workspace_save();
         workspace_change()
@@ -480,8 +517,20 @@ impl MainViewModel {
 
     fn show_survey_view(&mut self) -> ChangeSet {
         if self.presenter.survey().is_open() {
-            self.workspace.compare_by_survey = false;
-            return ChangeSet::default();
+            if !std::mem::take(&mut self.workspace.compare_by_survey) {
+                return ChangeSet::default();
+            }
+            // The two photos of Compare may be only a part of the survey.
+            let paths = survey_paths(&self.catalog, &self.survey_marks, None);
+            let cells = self.presenter.survey().cells();
+            let same = paths.len() == cells.len()
+                && paths
+                    .iter()
+                    .zip(cells)
+                    .all(|(path, cell)| eq_ignore_case(path, cell.path()));
+            if same || paths.len() < MIN_SURVEY_CELLS {
+                return ChangeSet::default();
+            }
         }
         let paths = survey_paths(&self.catalog, &self.survey_marks, None);
         if let Some(refused) = self.survey_refusal(&paths) {
@@ -546,11 +595,18 @@ impl MainViewModel {
             self.workspace.want_develop = None;
             return workspace_change();
         }
-        let arrived = self
-            .presenter
-            .current_presented_path()
-            .is_some_and(|path| self.catalog.index_of(path) == index);
-        if !self.deferred.is_empty() || !arrived {
+        if !self.deferred.is_empty() {
+            return ChangeSet::default();
+        }
+        let is_wished = |path: Option<&str>| path.is_some_and(|path| self.catalog.index_of(path) == index);
+        // The picture on screen, not the navigation: the photo before it stays there while this one loads.
+        if !is_wished(self.presenter.presented_file_path()) {
+            let failed = self.presenter.status_is_error() && is_wished(self.presenter.current_presented_path());
+            if failed {
+                // The error stays on the status line.
+                self.workspace.want_develop = None;
+                return workspace_change();
+            }
             return ChangeSet::default();
         }
         self.workspace.want_develop = None;

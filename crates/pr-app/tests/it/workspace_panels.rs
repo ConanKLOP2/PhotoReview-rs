@@ -331,6 +331,7 @@ fn chrome(layout: LayoutChoice, module: WorkspaceModule) -> Chrome {
         module,
         view: WorkspaceView::Loupe,
         fullscreen: false,
+        wanted_side: None,
     }
 }
 

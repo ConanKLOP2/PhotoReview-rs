@@ -1,7 +1,7 @@
 //! Rust-only: workspace layout geometry (ADR-D-2026-12-24).
 
 use pr_app::input::primitives::{RectD, SizeD};
-use pr_app::workspace::layout::{Chrome, WorkspaceLayout, WorkspaceModule, WorkspaceView, compute};
+use pr_app::workspace::layout::{Chrome, Side, WorkspaceLayout, WorkspaceModule, WorkspaceView, compute};
 use pr_core::settings::workspace_settings::{LayoutChoice, PanelFlags, WorkspaceSettings};
 
 use WorkspaceModule::{Develop, Library};
@@ -16,6 +16,7 @@ fn chrome(module: WorkspaceModule, view: WorkspaceView) -> Chrome {
         module,
         view,
         fullscreen: false,
+        wanted_side: None,
     }
 }
 
@@ -86,6 +87,24 @@ fn one_panel_from_634_both_from_884() {
     let both = at(884.0, 720.0, &library());
     assert!(both.left.is_some() && both.right.is_some());
     assert_eq!(both.image_area.width, 360.0);
+}
+
+#[test]
+fn the_wanted_side_stays_when_only_one_fits() {
+    for module in [Library, Develop] {
+        for (side, left) in [(Side::Left, true), (Side::Right, false)] {
+            let mut c = chrome(module, Loupe);
+            c.wanted_side = Some(side);
+            let narrow = at(700.0, 720.0, &c);
+            assert_eq!(
+                (narrow.left.is_some(), narrow.right.is_some()),
+                (left, !left),
+                "{module:?} {side:?}"
+            );
+            let wide = at(884.0, 720.0, &c);
+            assert!(wide.left.is_some() && wide.right.is_some());
+        }
+    }
 }
 
 #[test]

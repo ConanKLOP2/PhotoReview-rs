@@ -289,7 +289,7 @@ impl EditHistory {
         self.photos.remove(&ignore_case_key(photo));
     }
 
-    /// Files were renamed: the steps follow.
+    /// Files were renamed: the steps follow. Steps kept under a new name belong to a photo that is gone.
     pub fn rename(&mut self, renames: &PathKeyMap) {
         let keys: Vec<String> = self
             .photos
@@ -299,6 +299,9 @@ impl EditHistory {
             .collect();
         // All are taken out first: a rename can take the name of another one.
         let moved: Vec<PhotoSteps> = keys.iter().filter_map(|key| self.photos.remove(key)).collect();
+        for (_, renamed) in renames.iter() {
+            self.forget(renamed);
+        }
         for mut entry in moved {
             if let Some(renamed) = renames.get(&entry.photo) {
                 entry.photo.clone_from(renamed);

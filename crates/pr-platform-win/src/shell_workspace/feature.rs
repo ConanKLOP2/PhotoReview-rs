@@ -7,6 +7,7 @@
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use pr_app::input::primitives::{PointD, RectD, SizeD};
@@ -86,7 +87,7 @@ struct ComposeKey {
 #[derive(Clone, Default)]
 struct OnScreen {
     scene: Rc<Scene>,
-    tips: Rc<Vec<(WidgetId, String)>>,
+    tips: Rc<HashMap<WidgetId, String>>,
 }
 
 pub(crate) struct WorkspaceFeature {
@@ -99,6 +100,8 @@ pub(crate) struct WorkspaceFeature {
     ui: RefCell<PanelUi>,
     composed: RefCell<Option<(ComposeKey, OnScreen)>>,
     refresh_pending: Cell<bool>,
+    /// A refresh found the view model busy (a modal command): the next change set does it, also an empty one.
+    refresh_missed: Cell<bool>,
     /// Client size and scale of the last refresh: which panels fit depends on them.
     refreshed_for: Cell<(SizeD, f64)>,
     /// Pan, wheel and scroll bars make no change set; the navigator follows the viewport's layout.
@@ -152,12 +155,14 @@ impl MainWindow {
                     module: WorkspaceModule::Library,
                     view: WorkspaceView::Loupe,
                     fullscreen: false,
+                    wanted_side: None,
                 })),
                 info: RefCell::new(None),
                 cache: RefCell::default(),
                 ui: RefCell::default(),
                 composed: RefCell::new(None),
                 refresh_pending: Cell::new(false),
+                refresh_missed: Cell::new(false),
                 refreshed_for: Cell::new((SizeD::default(), 0.0)),
                 layout_subscription: Cell::new(None),
                 followed: Cell::new(None),
@@ -231,7 +236,7 @@ impl WorkspaceFeature {
         );
         let on_screen = OnScreen {
             scene: Rc::new(composed.scene),
-            tips: Rc::new(composed.tips),
+            tips: Rc::new(composed.tips.into_iter().collect()),
         };
         *self.composed.borrow_mut() = Some((key, on_screen.clone()));
         on_screen
@@ -297,7 +302,6 @@ impl WorkspaceFeature {
             return;
         };
         let (client, scale) = (self.window.client_size_dip(), self.window.dpi_scale());
-        self.refreshed_for.set((client, scale));
         let layout =
             (info.chrome.settings.layout == LayoutChoice::Workspace).then(|| compute(client, scale, &info.chrome));
         let visible = layout
@@ -330,12 +334,22 @@ impl WorkspaceFeature {
             .unwrap_or_default();
         let changes = {
             let Ok(mut view_model) = inner.view_model().try_borrow_mut() else {
+                self.refresh_missed.set(true);
                 return;
             };
-            view_model.want_panels(&visible)
+            let side = |place: fn(&WorkspaceLayout) -> bool| layout.as_ref().is_some_and(place);
+            view_model.note_sides_shown(
+                side(|layout| layout.left.is_some()),
+                side(|layout| layout.right.is_some()),
+            );
+            view_model.want_panels(&self.ui.borrow().open_panels(&visible))
         };
+        self.refreshed_for.set((client, scale));
         if !changes.is_empty() {
+            // This refresh reads the new data below: no other one for it.
+            self.refresh_pending.set(true);
             inner.apply_changes(&changes);
+            self.refresh_pending.set(false);
         }
         let changed = {
             let Ok(view_model) = inner.view_model().try_borrow() else {
@@ -590,22 +604,23 @@ impl WorkspaceFeature {
     }
 
     /// Follows the view model: area, overlay and canvas. Does nothing when nothing the frame shows changed.
-    fn sync(&self) {
+    /// Follows the module, the view and the settings; true when one of them changed.
+    fn sync(&self) -> bool {
         let Some(inner) = self.inner.upgrade() else {
-            return;
+            return false;
         };
         if inner.is_disposed() {
-            return;
+            return false;
         }
         let next = {
             // Busy with a modal command: its own change set follows.
             let Ok(view_model) = inner.view_model().try_borrow() else {
-                return;
+                return false;
             };
             view_model.workspace_frame_info()
         };
         if self.info.borrow().as_ref() == Some(&next) {
-            return;
+            return false;
         }
         let (client, scale) = (self.window.client_size_dip(), self.window.dpi_scale());
         let area = |chrome: &Chrome| {
@@ -634,6 +649,7 @@ impl WorkspaceFeature {
         self.chrome.set(next.chrome);
         let workspace = next.chrome.settings.layout == LayoutChoice::Workspace;
         let switch_available = next.switch_available;
+        let fullscreen = next.chrome.fullscreen;
         *self.info.borrow_mut() = Some(next);
 
         if workspace != (old.settings.layout == LayoutChoice::Workspace) {
@@ -649,7 +665,7 @@ impl WorkspaceFeature {
             let overlay = overlay.overlay();
             overlay.set_workspace(workspace);
             overlay.set_workspace_grid(hidden);
-            overlay.set_toolbar_hot_zone_extra(if !workspace && switch_available {
+            overlay.set_toolbar_hot_zone_extra(if !workspace && switch_available && !fullscreen {
                 SWITCH_WIDTH + SWITCH_GAP
             } else {
                 0.0
@@ -660,6 +676,7 @@ impl WorkspaceFeature {
         } else {
             self.window.invalidate();
         }
+        true
     }
 
     fn run(&self, action: FrameAction, anchor: PointD) {
@@ -732,6 +749,8 @@ fn tooltips(on_screen: &OnScreen, info: &FrameInfo) -> Vec<OverlayTooltip> {
         .scene
         .items()
         .filter_map(|(item, clip)| {
+            // First, because a long list of folders is mostly scrolled away.
+            let bounds = visible_part(item.rect, clip)?;
             let text = frame::tooltip(item.id, info)
                 .or_else(|| {
                     let key = match frame::action(item.id)? {
@@ -742,13 +761,10 @@ fn tooltips(on_screen: &OnScreen, info: &FrameInfo) -> Vec<OverlayTooltip> {
                     };
                     Some(Localizer::current().get(key))
                 })
-                .or_else(|| {
-                    let tip = on_screen.tips.iter().find(|(id, _)| *id == item.id)?;
-                    Some(tip.1.clone())
-                })?;
+                .or_else(|| on_screen.tips.get(&item.id).cloned())?;
             Some(OverlayTooltip {
                 id: format!("workspace.{}.{}", item.id.owner, item.id.index),
-                bounds: visible_part(item.rect, clip)?,
+                bounds,
                 text,
             })
         })
@@ -896,10 +912,11 @@ impl MainWindowFeature for WorkspaceFeature {
     fn on_changes(&self, changes: &ChangeSet) {
         let was_workspace = self.chrome.get().settings.layout == LayoutChoice::Workspace;
         // Full screen arrives as a viewer change and edit mode as a main one, so every change set is looked at.
-        self.sync();
+        let frame_changed = self.sync();
+        let missed = self.refresh_missed.take();
         // Once more after leaving the workspace, so that its panels drop what they hold.
         let workspace = self.chrome.get().settings.layout == LayoutChoice::Workspace;
-        if !changes.is_empty() && (workspace || was_workspace) {
+        if (frame_changed || missed || !changes.is_empty()) && (workspace || was_workspace) {
             self.schedule_refresh();
         }
     }

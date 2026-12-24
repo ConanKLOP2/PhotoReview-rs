@@ -16,7 +16,7 @@ use pr_app::input::review_command::{PanelToggle, ReviewCommand};
 use pr_app::input::shortcut_router::WorkspaceKeys;
 use pr_app::viewmodels::edit::{EDIT_HISTORY_LIMIT, EditHistory};
 use pr_app::viewmodels::main::WorkspaceStore;
-use pr_app::workspace::layout::{WorkspaceModule, WorkspaceView};
+use pr_app::workspace::layout::{Side, WorkspaceModule, WorkspaceView};
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
 use pr_core::file_actions::rename::PathKeyMap;
@@ -353,6 +353,91 @@ fn edit_history_is_capped_follows_renames_and_ends_at_a_foreign_recipe() {
     history.push("C:\\p\\a.jpg", recipe(0), recipe(1));
     assert_eq!(history.pop("C:\\p\\a.jpg", &recipe(7)), None);
     assert_eq!(history.pop("C:\\p\\a.jpg", &recipe(1)), None, "the history ended");
+}
+
+#[test]
+fn a_photo_that_takes_the_name_of_a_gone_one_does_not_get_its_edit_history() {
+    let mut history = EditHistory::default();
+    history.push("C:\\p\\gone.jpg", recipe(0), recipe(5));
+    let mut renames = PathKeyMap::new();
+    renames.insert("C:\\p\\b.jpg".to_owned(), "C:\\p\\Gone.jpg".to_owned());
+    history.rename(&renames);
+    assert_eq!(history.pop("C:\\p\\gone.jpg", &recipe(5)), None);
+
+    // Two photos that swap their names keep their own steps.
+    history.push("C:\\p\\a.jpg", recipe(0), recipe(1));
+    history.push("C:\\p\\b.jpg", recipe(0), recipe(2));
+    let mut renames = PathKeyMap::new();
+    renames.insert("C:\\p\\a.jpg".to_owned(), "C:\\p\\b.jpg".to_owned());
+    renames.insert("C:\\p\\b.jpg".to_owned(), "C:\\p\\a.jpg".to_owned());
+    history.rename(&renames);
+    assert_eq!(history.pop("C:\\p\\b.jpg", &recipe(1)), Some(recipe(0)));
+    assert_eq!(history.pop("C:\\p\\a.jpg", &recipe(2)), Some(recipe(0)));
+}
+
+#[test]
+fn a_side_panel_left_out_of_a_narrow_window_takes_the_place_of_the_other() {
+    let mut rig = Rig::workspace();
+    let state = |rig: &Rig| {
+        let chrome = rig.env.vm.workspace_chrome();
+        let panels = chrome.settings.panels;
+        (panels.left, panels.right, chrome.wanted_side)
+    };
+
+    // Both are open and only the left one fits.
+    rig.env.vm.note_sides_shown(true, false);
+    rig.env.vm.toggle_panels(PanelToggle::Right);
+    assert_eq!(state(&rig), (true, true, Some(Side::Right)), "asked for, not closed");
+    rig.env.vm.note_sides_shown(false, true);
+    rig.env.vm.toggle_panels(PanelToggle::Left);
+    assert_eq!(state(&rig), (true, true, Some(Side::Left)));
+
+    // The one on screen closes as before.
+    rig.env.vm.note_sides_shown(true, false);
+    rig.env.vm.toggle_panels(PanelToggle::Left);
+    assert_eq!(state(&rig), (false, true, None));
+
+    // Both on screen: nothing special.
+    rig.env.vm.toggle_panels(PanelToggle::Left);
+    rig.env.vm.note_sides_shown(true, true);
+    rig.env.vm.toggle_panels(PanelToggle::Right);
+    assert_eq!(state(&rig), (true, false, None));
+}
+
+#[test]
+fn the_side_chosen_in_the_library_does_not_count_in_develop() {
+    let mut rig = Rig::workspace();
+    rig.env.vm.note_sides_shown(false, true);
+    rig.env.vm.toggle_panels(PanelToggle::Left);
+    assert_eq!(rig.env.vm.workspace_chrome().wanted_side, Some(Side::Left));
+
+    rig.run(ReviewCommand::SHOW_DEVELOP);
+    assert_eq!(rig.env.vm.workspace_chrome().wanted_side, None);
+}
+
+#[test]
+fn only_the_workspace_offers_the_way_back_to_classic_in_the_menu() {
+    let mut rig = Rig::workspace();
+    assert!(rig.env.vm.workspace_menu_language().is_some());
+    rig.env.vm.switch_layout();
+    assert_eq!(rig.env.vm.workspace_menu_language(), None);
+}
+
+#[test]
+fn the_survey_after_compare_shows_every_marked_photo() {
+    let mut rig = Rig::workspace();
+    let epoch = rig.env.vm.folder_load_epoch();
+    for file in rig.files.clone() {
+        rig.env.vm.toggle_survey_mark_of(&file, epoch);
+    }
+    rig.view(WorkspaceView::Compare);
+    assert_eq!(rig.at().1, WorkspaceView::Compare);
+    assert_eq!(rig.env.vm.survey().cells().len(), 2);
+
+    rig.view(WorkspaceView::Survey);
+
+    assert_eq!(rig.at().1, WorkspaceView::Survey);
+    assert_eq!(rig.env.vm.survey().cells().len(), 3);
 }
 
 #[test]

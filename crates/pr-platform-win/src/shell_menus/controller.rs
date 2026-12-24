@@ -17,7 +17,7 @@ use pr_app::menus::edit::{self, EditAction, EditMenu, EditMenuState};
 use pr_app::menus::export::{self, ExportMenuAction, ExportMenuState};
 use pr_app::menus::library::{self, LibraryAction, LibraryMenu, LibraryMenuState};
 use pr_app::menus::model::{ContextMenuBuildContext, MenuItemModel};
-use pr_app::menus::{rating, zoom_rules};
+use pr_app::menus::{rating, workspace, zoom_rules};
 use pr_core::abstractions::Log;
 use pr_core::metadata::{XmpChange, XmpMetadata};
 use pr_core::settings::app_settings::AppSettings;
@@ -134,6 +134,14 @@ pub trait ContextMenuActions {
     }
     /// Rust-only (E6): `MainViewModel::apply_export_action`, for every entry but the export itself.
     fn apply_export_action(&self, _action: ExportMenuAction) -> ActionResult {
+        Ok(())
+    }
+    /// Rust-only (workspace plan): `MainViewModel::workspace_menu_language`; `None` (Classic) adds nothing to the menu.
+    fn workspace_menu(&self) -> Option<String> {
+        None
+    }
+    /// Rust-only (workspace plan): `MainViewModel::switch_layout`.
+    fn switch_layout(&self) -> ActionResult {
         Ok(())
     }
     /// C# `ReportActionFailed(actionName, exception)`.
@@ -254,6 +262,9 @@ impl ContextMenuController {
         if let Some(state) = self.actions.export_menu() {
             items.extend(export::entries(&state, &settings, route));
         }
+        if let Some(language) = self.actions.workspace_menu() {
+            items.extend(workspace::entries(&language));
+        }
         Ok(items)
     }
 
@@ -355,6 +366,7 @@ impl ContextMenuController {
             "CopyFileName" => self.run(|| actions.copy_file_name()),
             "CopyFullPath" => self.run(|| actions.copy_full_pathname()),
             "Settings" => self.run(|| actions.show_settings()),
+            workspace::CLASSIC_ID => self.run(|| actions.switch_layout()),
             EXTERNAL_EDITOR_ADD_ID => self.run(|| actions.add_external_editor()),
             EXTERNAL_EDITOR_SET_DEFAULT_ID => self.run(|| actions.choose_default_external_editor()),
             _ if id.starts_with(EXTERNAL_EDITOR_OPEN_PREFIX) => self.run(|| {

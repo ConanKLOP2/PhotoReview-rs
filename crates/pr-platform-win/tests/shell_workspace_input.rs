@@ -112,6 +112,7 @@ fn info(layout: LayoutChoice) -> FrameInfo {
             module: WorkspaceModule::Library,
             view: WorkspaceView::Loupe,
             fullscreen: false,
+            wanted_side: None,
         },
         switch_available: true,
         has_images: true,
@@ -396,6 +397,39 @@ fn the_wheel_scrolls_a_group_and_ctrl_resizes_it() {
             },
         ]
     );
+}
+
+#[test]
+fn the_wheel_point_is_in_screen_pixels() {
+    let rig = panel_rig();
+    rig.window.dpi.set(1.5);
+    rig.window.screen_offset.set(PointD { x: 1000.0, y: 200.0 });
+    let on_screen = |(x, y): (i16, i16)| (x * 3 / 2 + 1000, y * 3 / 2 + 200);
+
+    assert_eq!(wheel(&rig, on_screen(IN_GROUP), 120, 0), Some(0));
+    assert_eq!(wheel(&rig, on_screen((400, 100)), 120, 0), None, "the photo");
+    assert!(matches!(
+        rig.outcomes()[..],
+        [Outcome::Scroll { group: PANEL_GROUP, .. }]
+    ));
+}
+
+#[test]
+fn a_right_press_taken_by_the_frame_ends_there_also_over_the_photo() {
+    let rig = panel_rig();
+    let over_photo = (400, 100);
+
+    assert_eq!(rig.at(WM_RBUTTONDOWN, IN_GROUP), Some(0));
+    assert_eq!(rig.at(WM_RBUTTONUP, over_photo), Some(0), "no menu of the photo");
+
+    // Pressed while a slider is dragged.
+    assert_eq!(rig.at(WM_LBUTTONDOWN, ON_SLIDER), Some(0));
+    assert_eq!(rig.at(WM_RBUTTONDOWN, over_photo), Some(0));
+    assert_eq!(rig.at(WM_LBUTTONUP, ON_SLIDER), Some(0));
+    assert_eq!(rig.at(WM_RBUTTONUP, over_photo), Some(0));
+
+    assert_eq!(rig.at(WM_RBUTTONDOWN, over_photo), None);
+    assert_eq!(rig.at(WM_RBUTTONUP, over_photo), None, "the photo's own click");
 }
 
 #[test]

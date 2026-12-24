@@ -29,6 +29,7 @@ fn info(layout: LayoutChoice) -> FrameInfo {
             module: WorkspaceModule::Library,
             view: WorkspaceView::Loupe,
             fullscreen: false,
+            wanted_side: None,
         },
         switch_available: true,
         has_images: true,

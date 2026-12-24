@@ -299,6 +299,13 @@ impl ContextMenuActions for MainWindowMenuActions {
         self.services.with_view_model(&mut |vm| vm.apply_export_action(action));
         Ok(())
     }
+    fn workspace_menu(&self) -> Option<String> {
+        self.read(MainViewModel::workspace_menu_language)
+    }
+    fn switch_layout(&self) -> ActionResult {
+        self.services.with_view_model(&mut MainViewModel::switch_layout);
+        Ok(())
+    }
     fn report_action_failed(&self, action_name: &str, error: &dyn Error) {
         self.input.input_host().report_action_failed(action_name, error);
     }
