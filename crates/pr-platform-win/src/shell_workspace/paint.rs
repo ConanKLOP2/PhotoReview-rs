@@ -69,7 +69,8 @@ pub fn paint(
             context.fill_rectangle(line, palette.canvas);
         }
     }
-    paint_items(context, scene, hover, pressed, text, false);
+    let part = if layout.is_none() { Part::Classic } else { Part::Frame };
+    paint_items(context, scene, hover, pressed, text, part);
 }
 
 /// Draws the cells of the grid, which lie under the overlay.
@@ -80,21 +81,33 @@ pub fn paint_grid(
     pressed: Option<WidgetId>,
     text: &dyn TextRenderer,
 ) {
-    paint_items(context, scene, hover, pressed, text, true);
+    paint_items(context, scene, hover, pressed, text, Part::Grid);
 }
 
-/// The items of the grid (`grid`) or all the others.
+/// Which items of the scene are painted.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    /// The switch button beside the Classic toolbar.
+    Classic,
+    /// Everything of the workspace but the cells of the grid.
+    Frame,
+    Grid,
+}
+
 fn paint_items(
     context: &mut dyn DrawContext,
     scene: &Scene,
     hover: Option<WidgetId>,
     pressed: Option<WidgetId>,
     text: &dyn TextRenderer,
-    grid: bool,
+    part: Part,
 ) {
     let palette = WorkspacePalette::default();
     let grid_owner = PanelKind::Grid.owner();
-    for (item, clip) in scene.items().filter(|(item, _)| (item.id.owner == grid_owner) == grid) {
+    for (item, clip) in scene.items() {
+        if (item.id.owner == grid_owner) != (part == Part::Grid) {
+            continue;
+        }
         if let Some(clip) = clip {
             let r = item.rect;
             if r.right() <= clip.x || r.x >= clip.right() || r.bottom() <= clip.y || r.y >= clip.bottom() {
@@ -106,7 +119,7 @@ fn paint_items(
             context,
             item,
             &palette,
-            layout.is_none(),
+            part == Part::Classic,
             hover == Some(item.id),
             pressed == Some(item.id),
             text,
