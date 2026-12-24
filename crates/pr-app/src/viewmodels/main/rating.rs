@@ -894,6 +894,7 @@ impl MainViewModel {
                 }
                 self.library.retarget(&restored);
                 self.collections.retarget(&restored);
+                self.retarget_pasted_undo(&restored);
                 return;
             }
             FileActionEvent::Executed { outcome, .. } => {
@@ -929,6 +930,8 @@ impl MainViewModel {
         }
         self.library.retarget(&renames);
         self.collections.retarget(&renames);
+        // The sink callback does not run once another folder is open.
+        self.retarget_pasted_undo(&renames);
     }
 
     /// Rust-only (L5): the files a Move or Delete took out of their folder. An Undo that brings one back reads it anew.

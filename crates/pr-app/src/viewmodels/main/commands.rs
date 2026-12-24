@@ -586,9 +586,11 @@ impl MainViewModel {
             self.after_writes = Some(AfterWrites::Undo { undo_epoch });
             return ChangeSet::default();
         }
-        // Rust-only (multi-select, D17): a newer collection batch or rating change is undone instead.
+        // Rust-only (multi-select, D17): a newer collection batch, paste or rating change is undone instead.
         match self.newest_undo() {
             Some(UndoKind::Collection) => return self.undo_collection_batch(),
+            // It keeps the turn until written.
+            Some(UndoKind::Paste) => return self.begin_edit_undo(),
             // Rust-only (R6): it is an ordinary write, so the turn ends here.
             Some(UndoKind::Metadata) => {
                 if let Some(changes) = self.undo_metadata() {

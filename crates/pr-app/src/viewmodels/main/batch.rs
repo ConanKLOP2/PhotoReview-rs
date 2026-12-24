@@ -135,12 +135,12 @@ pub(super) fn image_paths(entry: &CatalogEntry) -> Vec<String> {
 
 impl MainViewModel {
     pub(super) fn batch_running(&self) -> bool {
-        self.batch.files.is_some() || self.batch.undo.is_some()
+        self.batch.files.is_some() || self.batch.undo.is_some() || self.batch_edit_running()
     }
 
     /// Esc: the running batch or Undo stops after its current file. False when none runs.
     pub fn cancel_batch(&mut self) -> bool {
-        self.cancel_file_batch() || self.cancel_rating_batch()
+        self.cancel_file_batch() || self.cancel_rating_batch() || self.cancel_edit_batch()
     }
 
     /// What a window close stops: the file batch or its Undo. The close waits for the writes of a rating batch.
@@ -157,6 +157,7 @@ impl MainViewModel {
     /// The window is closed: no further file, and no restore session left open.
     pub(super) fn close_batch(&mut self) {
         self.cancel_file_batch();
+        self.cancel_edit_batch();
         if self.batch.undo.is_some() {
             self.end_batch_undo_session();
         }

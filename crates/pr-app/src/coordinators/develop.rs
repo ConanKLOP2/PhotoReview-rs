@@ -27,7 +27,7 @@ use std::time::Duration;
 use pr_core::abstractions::FileSystem;
 use pr_core::catalog::generation::GenerationClock;
 use pr_core::edit::recipe::EditRecipe;
-use pr_core::edit::store::{EditBook, EditStore, Fingerprint, Match, identify};
+use pr_core::edit::store::{EditBatch, EditBook, EditStore, EditTarget, Fingerprint, Match, PhotoIdentity, identify};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
 use pr_core::sync::CancelToken;
@@ -87,6 +87,19 @@ pub trait EditSource: Send + Sync {
     fn open(&self, photo: &str) -> Result<EditHandle, String>;
     /// Stores the recipe. Refused ([`photo_changed`]) when another picture is at `photo` now. Call it on a worker only.
     fn save(&self, photo: &str, handle: &EditHandle) -> Result<(), StoreError>;
+    /// The identity of the picture at `photo`, under which [`Self::update_many`] writes it. Reads the file: call it on
+    /// a worker only.
+    fn identity(&self, _photo: &str) -> io::Result<PhotoIdentity> {
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+    /// [`EditStore::update_many`]: the recipes of many photos in one write. Call it on a worker only.
+    fn update_many(
+        &self,
+        _targets: &[EditTarget],
+        _change: &dyn Fn(&EditTarget, &EditRecipe) -> Option<EditRecipe>,
+    ) -> Result<EditBatch, StoreError> {
+        Err(StoreError::Io(io::Error::from(io::ErrorKind::Unsupported)))
+    }
 }
 
 /// The reason inside a [`photo_changed`] error.
@@ -291,6 +304,21 @@ impl EditSource for StoreEditSource {
             Err(error) => return Err(error.into()),
         }
         self.store.save(photo, handle.fingerprint, &handle.recipe)
+    }
+
+    fn identity(&self, photo: &str) -> io::Result<PhotoIdentity> {
+        // From the file, as in `open`.
+        self.file_system
+            .open_read_shared(Path::new(photo), 64 * 1024)
+            .and_then(|mut stream| identify(&mut *stream))
+    }
+
+    fn update_many(
+        &self,
+        targets: &[EditTarget],
+        change: &dyn Fn(&EditTarget, &EditRecipe) -> Option<EditRecipe>,
+    ) -> Result<EditBatch, StoreError> {
+        self.store.update_many(targets, change)
     }
 }
 
@@ -979,6 +1007,28 @@ impl DevelopLoader {
         }
         self.cancel_jobs_where(|job| job.key == key && job.kind == Kind::Live);
         self.spawn(&path, key, Some(base), full, Some(look));
+    }
+
+    /// The looks of many photos were stored by one write: they count as set in this window. The image to show at once
+    /// for the photo on screen, if there is one.
+    pub(crate) fn stored_many(&mut self, looks: &[(String, EditLook)], clock: &GenerationClock) -> Option<Developed> {
+        let (source, _) = self.backend.as_ref()?;
+        source.reset();
+        self.set_dragging(false, clock);
+        let mut shown = None;
+        for (path, look) in looks {
+            let set = Override {
+                look: *look,
+                saved: true,
+                set_here: true,
+            };
+            shown = self.apply_override(ignore_case_key(path), set, clock).or(shown);
+        }
+        // Other photos of the same pictures have these recipes too.
+        if let Some((path, _)) = looks.first() {
+            self.ask_again(&ignore_case_key(path));
+        }
+        shown
     }
 
     /// The save of the look of the photo at `path` ended. When it failed, the stored edit counts again.

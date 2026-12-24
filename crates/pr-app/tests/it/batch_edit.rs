@@ -1,0 +1,762 @@
+//! Paste and presets on the selected photos, and their Undo (ADR-D-2026-12-24, multi-select). Rust-only, no C#
+//! counterpart. Temporary photos, a fake store of edits and a fake exporter; a held "PhotoReviewRs.BatchEdit" job is a
+//! batch not written yet.
+
+use crate::support;
+
+use std::collections::HashMap;
+use std::io;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use pr_app::coordinators::develop::{
+    EditAnswer, EditHandle, EditLook, EditSource, StoreEditSource, render_platform_image,
+};
+use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter};
+use pr_app::input::review_command::ReviewCommand;
+use pr_app::localization::batch_edit_texts;
+use pr_app::menus::edit::EditAction;
+use pr_app::viewmodels::main::{SelectKind, WorkspaceStore};
+use pr_app::workspace::layout::WorkspaceView;
+use pr_core::edit::preset::PresetValues;
+use pr_core::edit::recipe::{EditRecipe, Geometry};
+use pr_core::edit::store::{EditBatch, EditTarget, EditUpdate, Fingerprint, PhotoIdentity};
+use pr_core::io::physical::PhysicalFileSystem;
+use pr_core::library::collections::CollectionStore;
+use pr_core::library::json_store::StoreError;
+use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
+use pr_core::sync::CancelToken;
+use pr_test_support::TempRoot;
+use support::main_env::MainEnv;
+use support::preview_fakes::lock;
+
+const WORKER: &str = "PhotoReviewRs.BatchEdit";
+const NAMES: [&str; 4] = ["0.jpg", "1.jpg", "2.jpg", "3.jpg"];
+
+struct NoStore;
+
+impl WorkspaceStore for NoStore {
+    fn save(&self, _value: &WorkspaceSettings) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The edits in memory, by file name.
+#[derive(Default)]
+struct Edits {
+    recipes: Mutex<HashMap<String, EditRecipe>>,
+    writes: AtomicUsize,
+    /// File names whose identity cannot be read.
+    unreadable: Mutex<Vec<&'static str>>,
+    /// Every write of many fails.
+    fail_writes: AtomicBool,
+}
+
+impl Edits {
+    fn recipe(&self, name: &str) -> EditRecipe {
+        lock(&self.recipes).get(name).copied().unwrap_or_default()
+    }
+
+    fn set(&self, name: &str, recipe: EditRecipe) {
+        lock(&self.recipes).insert(name.to_owned(), recipe);
+    }
+
+    fn writes(&self) -> usize {
+        self.writes.load(Ordering::SeqCst)
+    }
+}
+
+const FINGERPRINT: Fingerprint = Fingerprint {
+    hash: [0; 32],
+    length: 1,
+};
+
+impl EditSource for Edits {
+    fn lookup(&self, photo: &str) -> EditAnswer {
+        let look = EditLook::of(&self.recipe(&MainEnv::leaf(photo)));
+        if look.is_neutral() {
+            EditAnswer::Unchanged
+        } else {
+            EditAnswer::Edit(look)
+        }
+    }
+
+    fn reset(&self) {}
+
+    fn open(&self, photo: &str) -> Result<EditHandle, String> {
+        Ok(EditHandle {
+            recipe: self.recipe(&MainEnv::leaf(photo)),
+            fingerprint: FINGERPRINT,
+        })
+    }
+
+    fn save(&self, photo: &str, handle: &EditHandle) -> Result<(), StoreError> {
+        self.set(&MainEnv::leaf(photo), handle.recipe);
+        Ok(())
+    }
+
+    fn identity(&self, photo: &str) -> io::Result<PhotoIdentity> {
+        if lock(&self.unreadable).contains(&MainEnv::leaf(photo).as_str()) {
+            return Err(io::Error::other("fake"));
+        }
+        Ok(PhotoIdentity {
+            fingerprint: FINGERPRINT,
+            jpeg: true,
+        })
+    }
+
+    fn update_many(
+        &self,
+        targets: &[EditTarget],
+        change: &dyn Fn(&EditTarget, &EditRecipe) -> Option<EditRecipe>,
+    ) -> Result<EditBatch, StoreError> {
+        self.writes.fetch_add(1, Ordering::SeqCst);
+        if self.fail_writes.load(Ordering::SeqCst) {
+            return Err(StoreError::Io(io::Error::other("fake")));
+        }
+        let mut batch = EditBatch::default();
+        for target in targets {
+            let name = MainEnv::leaf(&target.path);
+            let before = self.recipe(&name);
+            if let Some(after) = change(target, &before)
+                && after != before
+            {
+                self.set(&name, after);
+                batch.updates.push(EditUpdate {
+                    target: target.clone(),
+                    before,
+                    after,
+                });
+            }
+        }
+        Ok(batch)
+    }
+}
+
+#[derive(Default)]
+struct Exporter {
+    requests: Mutex<Vec<ExportRequest>>,
+}
+
+impl JpegExporter for Exporter {
+    fn export(
+        &self,
+        request: &ExportRequest,
+        _cancel: &CancelToken,
+        _stage: &dyn Fn(ExportStage),
+    ) -> Result<Exported, ExportFailure> {
+        lock(&self.requests).push(request.clone());
+        Ok(Exported {
+            path: PathBuf::from("Export").join(MainEnv::leaf(&request.source)),
+            width: 60,
+            height: 40,
+            bytes: 12,
+            preview_only: false,
+        })
+    }
+}
+
+/// The values copied from 0.jpg.
+fn copied() -> EditRecipe {
+    EditRecipe {
+        exposure: 50,
+        geometry: Geometry {
+            turns: 1,
+            straighten: 0,
+        },
+        ..EditRecipe::default()
+    }
+}
+
+/// 1.jpg before anything: its own contrast and turn.
+fn second() -> EditRecipe {
+    EditRecipe {
+        contrast: 10,
+        geometry: Geometry {
+            turns: 2,
+            straighten: 150,
+        },
+        ..EditRecipe::default()
+    }
+}
+
+/// `recipe` with the tone of [`copied`] and its own turn and angle.
+fn pasted(recipe: EditRecipe) -> EditRecipe {
+    PresetValues::of(&copied()).apply_to(&recipe)
+}
+
+struct Rig {
+    env: MainEnv,
+    edits: Arc<Edits>,
+    exporter: Arc<Exporter>,
+    store: Arc<CollectionStore>,
+    paths: Vec<String>,
+}
+
+impl Rig {
+    /// Four photos in the grid of the workspace, the edit of 0.jpg copied, the first three selected.
+    fn new() -> Self {
+        let mut rig = Self::uncopied();
+        rig.env.vm.toggle_edit_mode();
+        rig.env.settle();
+        rig.apply(&EditAction::Copy);
+        rig.env.vm.show_view(WorkspaceView::Grid);
+        rig.env.settle();
+        rig.select_three();
+        rig
+    }
+
+    /// Opened on 0.jpg, nothing copied and nothing selected.
+    fn uncopied() -> Self {
+        let mut env = MainEnv::new();
+        env.vm.set_workspace_store(
+            Arc::new(NoStore),
+            WorkspaceSettings {
+                layout: LayoutChoice::Workspace,
+                ..WorkspaceSettings::default()
+            },
+        );
+        let edits = Arc::new(Edits::default());
+        edits.set("0.jpg", copied());
+        edits.set("1.jpg", second());
+        env.vm.set_develop(
+            Arc::clone(&edits) as Arc<dyn EditSource>,
+            Arc::new(render_platform_image),
+        );
+        let exporter = Arc::new(Exporter::default());
+        env.vm.set_exporter(exporter.clone());
+        let file = env.root.join("data").join("collections.json");
+        let store = Arc::new(CollectionStore::new(Arc::new(PhysicalFileSystem), file));
+        env.vm.set_collection_store(Arc::clone(&store));
+        let (folder, _) = env.images("album", &NAMES);
+        env.open(&folder);
+        env.vm.show_view(WorkspaceView::Grid);
+        env.settle();
+        let paths = env.vm.catalog().paths().to_vec();
+        Self {
+            env,
+            edits,
+            exporter,
+            store,
+            paths,
+        }
+    }
+
+    fn select_three(&mut self) {
+        let epoch = self.env.vm.folder_load_epoch();
+        let third = self.paths[2].clone();
+        self.env.vm.select_photo(&third, epoch, SelectKind::Range);
+        self.env.settle();
+    }
+
+    /// An entry of the menu, chosen on the photo on screen; no job runs.
+    fn choose(&mut self, action: &EditAction) {
+        let state = self.env.vm.edit_menu_state().expect("a quick edit menu");
+        self.env.vm.apply_edit_action(&state.photo, state.folder_epoch, action);
+    }
+
+    fn apply(&mut self, action: &EditAction) {
+        self.choose(action);
+        self.env.settle();
+    }
+
+    fn undo(&mut self) {
+        self.env.vm.undo();
+        self.env.settle();
+    }
+
+    fn selected(&self) -> Vec<String> {
+        self.env
+            .vm
+            .selected_photos()
+            .iter()
+            .map(|path| MainEnv::leaf(path))
+            .collect()
+    }
+
+    fn questions(&self) -> Vec<(String, String)> {
+        lock(&self.env.dialog.confirmations).clone()
+    }
+
+    fn shown_look(&self, index: usize) -> Option<EditLook> {
+        self.env.vm.presenter().edit_of(&self.paths[index])
+    }
+
+    /// The looks an export of the selection is asked for.
+    fn exported_looks(&mut self) -> Vec<EditLook> {
+        lock(&self.exporter.requests).clear();
+        self.env.vm.export_current();
+        self.env.settle();
+        lock(&self.exporter.requests)
+            .iter()
+            .map(|request| request.edit)
+            .collect()
+    }
+}
+
+#[test]
+fn paste_asks_once_writes_once_and_keeps_the_turns_and_angles() {
+    let mut rig = Rig::new();
+
+    rig.apply(&EditAction::Paste);
+
+    assert_eq!(
+        rig.questions(),
+        [(
+            batch_edit_texts::paste_title("en"),
+            batch_edit_texts::confirm_paste("en", 3)
+        )]
+    );
+    assert_eq!(rig.edits.writes(), 1);
+    assert_eq!(rig.edits.recipe("1.jpg"), pasted(second()));
+    assert_eq!(rig.edits.recipe("2.jpg"), pasted(EditRecipe::default()));
+    assert_eq!(rig.edits.recipe("3.jpg"), EditRecipe::default(), "not selected");
+    assert_eq!(rig.env.vm.status_text(), batch_edit_texts::summary("en", 2, 1, 0));
+    assert_eq!(rig.selected(), ["0.jpg", "1.jpg", "2.jpg"]);
+    assert_eq!(rig.shown_look(2), Some(EditLook::of(&pasted(EditRecipe::default()))));
+}
+
+#[test]
+fn the_pasted_look_is_exported_and_the_old_one_after_undo() {
+    let mut rig = Rig::new();
+    let before = [copied(), second(), EditRecipe::default()];
+
+    rig.apply(&EditAction::Paste);
+    assert_eq!(rig.exported_looks(), before.map(|recipe| EditLook::of(&pasted(recipe))));
+
+    rig.undo();
+    assert_eq!(rig.edits.writes(), 2);
+    assert_eq!(rig.edits.recipe("1.jpg"), second());
+    assert_eq!(rig.edits.recipe("2.jpg"), EditRecipe::default());
+    assert_eq!(rig.env.vm.status_text(), batch_edit_texts::undo_summary("en", 2, 0, 0));
+    assert_eq!(rig.shown_look(2), None);
+    assert_eq!(rig.exported_looks(), before.map(|recipe| EditLook::of(&recipe)));
+
+    rig.undo();
+    assert_eq!(rig.edits.writes(), 2, "one level");
+}
+
+#[test]
+fn undo_leaves_a_photo_edited_since() {
+    let mut rig = Rig::new();
+    rig.apply(&EditAction::Paste);
+    let later = EditRecipe {
+        tint: 7,
+        ..EditRecipe::default()
+    };
+    rig.edits.set("2.jpg", later);
+
+    rig.undo();
+
+    assert_eq!(rig.edits.recipe("1.jpg"), second());
+    assert_eq!(rig.edits.recipe("2.jpg"), later);
+    assert_eq!(rig.env.vm.status_text(), batch_edit_texts::undo_summary("en", 1, 1, 0));
+}
+
+#[test]
+fn a_preset_needs_nothing_copied() {
+    let mut rig = Rig::uncopied();
+    rig.select_three();
+    let values = PresetValues {
+        temperature: 25,
+        ..PresetValues::default()
+    };
+
+    rig.apply(&EditAction::ApplyPreset(values));
+
+    assert_eq!(
+        rig.questions(),
+        [(
+            batch_edit_texts::preset_title("en"),
+            batch_edit_texts::confirm_preset("en", 3)
+        )]
+    );
+    assert_eq!(rig.edits.recipe("0.jpg"), values.apply_to(&copied()));
+    assert_eq!(rig.edits.recipe("1.jpg"), values.apply_to(&second()));
+}
+
+#[test]
+fn paste_without_a_copy_asks_nothing() {
+    let mut rig = Rig::uncopied();
+    rig.select_three();
+
+    rig.apply(&EditAction::Paste);
+
+    assert_eq!(rig.questions(), Vec::new());
+    assert_eq!(rig.edits.writes(), 0);
+    assert_eq!(rig.env.vm.status_text(), batch_edit_texts::nothing_copied("en"));
+}
+
+#[test]
+fn a_no_writes_nothing() {
+    let mut rig = Rig::new();
+    rig.env.dialog.confirm_answer.store(false, Ordering::SeqCst);
+
+    rig.apply(&EditAction::Paste);
+
+    assert_eq!(rig.questions().len(), 1);
+    assert_eq!(rig.edits.writes(), 0);
+    assert_eq!(rig.selected(), ["0.jpg", "1.jpg", "2.jpg"]);
+}
+
+#[test]
+fn another_folder_while_the_question_is_open_writes_nothing() {
+    let mut rig = Rig::new();
+    let clock = Arc::clone(&rig.env.clock);
+    *lock(&rig.env.dialog.on_confirm) = Some(Box::new(move || {
+        clock.next_folder();
+    }));
+
+    rig.apply(&EditAction::Paste);
+
+    assert_eq!(rig.edits.writes(), 0);
+    assert_eq!(rig.env.vm.status_text(), batch_edit_texts::list_changed("en"));
+}
+
+#[test]
+fn esc_before_the_write_changes_nothing() {
+    let mut rig = Rig::new();
+    rig.choose(&EditAction::Paste);
+    assert_eq!(rig.env.runner.count_of(WORKER), 1);
+
+    assert!(rig.env.vm.cancel_batch());
+    rig.env.settle();
+
+    assert_eq!(rig.edits.writes(), 0);
+    assert_eq!(rig.env.vm.status_text(), batch_edit_texts::stopped("en"));
+    assert!(!rig.env.vm.cancel_batch(), "nothing runs");
+}
+
+#[test]
+fn a_second_paste_is_refused_while_one_is_written() {
+    let mut rig = Rig::new();
+    rig.choose(&EditAction::Paste);
+
+    rig.choose(&EditAction::Paste);
+
+    assert_eq!(rig.questions().len(), 1);
+    assert_eq!(rig.env.runner.count_of(WORKER), 1);
+    assert!(rig.env.vm.is_file_action_in_progress(), "a close waits");
+    rig.env.settle();
+    assert!(!rig.env.vm.is_file_action_in_progress());
+    assert_eq!(rig.edits.writes(), 1);
+}
+
+#[test]
+fn unreadable_photos_are_reported_and_selected_again() {
+    let mut rig = Rig::new();
+    lock(&rig.edits.unreadable).extend(["1.jpg", "2.jpg"]);
+
+    rig.apply(&EditAction::Paste);
+
+    assert_eq!(rig.env.vm.status_text(), batch_edit_texts::summary("en", 0, 1, 2));
+    assert_eq!(rig.selected(), ["1.jpg", "2.jpg"]);
+    assert_eq!(lock(&rig.env.dialog.errors).len(), 1, "one dialog");
+    assert_eq!(rig.edits.recipe("1.jpg"), second());
+}
+
+#[test]
+fn ctrl_z_takes_a_later_delete_first_and_then_the_paste() {
+    let mut rig = Rig::new();
+    rig.apply(&EditAction::Paste);
+    rig.env.vm.apply_workspace_command(ReviewCommand::WORKSPACE_ESCAPE);
+    assert_eq!(rig.env.vm.selected_count(), 0);
+    rig.env.vm.recycle();
+    rig.env.settle();
+    assert_eq!(rig.env.names(), ["1.jpg", "2.jpg", "3.jpg"]);
+
+    rig.undo();
+    assert_eq!(rig.env.names(), NAMES, "the delete");
+    assert_eq!(rig.edits.writes(), 1);
+
+    rig.undo();
+    assert_eq!(rig.edits.writes(), 2, "the paste");
+    assert_eq!(rig.edits.recipe("2.jpg"), EditRecipe::default());
+}
+
+#[test]
+fn the_undo_of_a_paste_follows_a_renamed_photo() {
+    let mut rig = Rig::new();
+    rig.apply(&EditAction::Paste);
+    rig.env.vm.apply_workspace_command(ReviewCommand::WORKSPACE_ESCAPE);
+    rig.env.vm.next();
+    rig.env.settle();
+    rig.env.vm.rename_current("renamed");
+    rig.env.settle();
+    let renamed = rig.env.vm.catalog().paths()[1].clone();
+    assert_eq!(MainEnv::leaf(&renamed), "renamed.jpg");
+    // The real store gives the new path its own entry at the first lookup.
+    rig.edits.set("renamed.jpg", pasted(second()));
+    // A later delete takes the file Undo from the rename.
+    rig.env.vm.next();
+    rig.env.settle();
+    rig.env.vm.recycle();
+    rig.env.settle();
+    rig.undo();
+
+    rig.undo();
+
+    assert_eq!(rig.edits.recipe("renamed.jpg"), second());
+    assert_eq!(rig.env.vm.presenter().edit_of(&renamed), Some(EditLook::of(&second())));
+}
+
+/// Everything but the file operation.
+fn settle_holding_action(rig: &mut Rig) {
+    rig.env
+        .settle_holding("everything but the file operation", &["FileAction"], |_| false);
+}
+
+#[test]
+fn the_undo_of_a_paste_follows_a_rename_whose_folder_was_left() {
+    let mut rig = Rig::new();
+    let (other, _) = rig.env.images("other", &["x.jpg", "y.jpg"]);
+    rig.apply(&EditAction::Paste);
+    rig.env.vm.apply_workspace_command(ReviewCommand::WORKSPACE_ESCAPE);
+    rig.env.vm.next();
+    rig.env.settle();
+    rig.env.vm.rename_current("renamed");
+    settle_holding_action(&mut rig);
+    rig.env.vm.open_folder(&other, None).expect("open");
+    settle_holding_action(&mut rig);
+    rig.env.settle();
+    assert!(PathBuf::from(&rig.paths[1]).with_file_name("renamed.jpg").exists());
+    rig.edits.set("renamed.jpg", pasted(second()));
+    // A later delete takes the file Undo from the rename.
+    rig.env.vm.recycle();
+    rig.env.settle();
+    rig.undo();
+
+    rig.undo();
+
+    assert_eq!(rig.edits.recipe("renamed.jpg"), second());
+}
+
+#[test]
+fn the_undo_of_a_paste_follows_a_rename_undone_after_its_folder_was_left() {
+    let mut rig = Rig::new();
+    let (other, _) = rig.env.images("other", &["x.jpg"]);
+    rig.apply(&EditAction::Paste);
+    rig.env.vm.apply_workspace_command(ReviewCommand::WORKSPACE_ESCAPE);
+    rig.env.vm.next();
+    rig.env.settle();
+    rig.env.vm.rename_current("renamed");
+    rig.env.settle();
+    rig.env.vm.undo();
+    settle_holding_action(&mut rig);
+    rig.env.vm.open_folder(&other, None).expect("open");
+    settle_holding_action(&mut rig);
+    rig.env.settle();
+    assert!(PathBuf::from(&rig.paths[1]).exists(), "the rename is undone");
+
+    rig.undo();
+
+    assert_eq!(rig.edits.recipe("1.jpg"), second());
+}
+
+#[test]
+fn ctrl_z_takes_a_paste_newer_than_a_delete() {
+    let mut rig = Rig::new();
+    rig.env.vm.apply_workspace_command(ReviewCommand::WORKSPACE_ESCAPE);
+    rig.env.vm.recycle();
+    rig.env.settle();
+    rig.select_three();
+    assert_eq!(rig.selected(), ["1.jpg", "2.jpg"]);
+    rig.apply(&EditAction::Paste);
+
+    rig.undo();
+
+    assert_eq!(rig.edits.writes(), 2, "the paste");
+    assert_eq!(rig.edits.recipe("1.jpg"), second());
+    assert_eq!(rig.env.names(), ["1.jpg", "2.jpg", "3.jpg"], "still deleted");
+}
+
+fn members(store: &CollectionStore) -> usize {
+    store
+        .load()
+        .expect("load")
+        .iter()
+        .map(|collection| collection.members.len())
+        .sum()
+}
+
+#[test]
+fn ctrl_z_takes_a_paste_and_a_collection_batch_newest_first() {
+    for paste_last in [true, false] {
+        let mut rig = Rig::new();
+        for paste in [!paste_last, paste_last] {
+            if paste {
+                rig.apply(&EditAction::Paste);
+            } else {
+                rig.env.vm.toggle_quick_collection();
+                rig.env.settle();
+            }
+        }
+        assert_eq!((rig.edits.writes(), members(&rig.store)), (1, 3), "{paste_last}");
+
+        rig.undo();
+        let first = if paste_last { (2, 3) } else { (1, 0) };
+        assert_eq!((rig.edits.writes(), members(&rig.store)), first, "{paste_last}");
+
+        rig.undo();
+        assert_eq!((rig.edits.writes(), members(&rig.store)), (2, 0), "{paste_last}");
+        assert_eq!(rig.edits.recipe("1.jpg"), second());
+    }
+}
+
+#[test]
+fn a_later_single_toggle_ends_the_undo_of_a_paste() {
+    let mut rig = Rig::new();
+    rig.apply(&EditAction::Paste);
+    rig.env.vm.apply_workspace_command(ReviewCommand::WORKSPACE_ESCAPE);
+    rig.env.vm.toggle_quick_collection();
+    rig.env.settle();
+    assert_eq!(members(&rig.store), 1);
+
+    rig.undo();
+
+    assert_eq!(rig.edits.writes(), 1, "no second write of many");
+    assert_eq!(rig.edits.recipe("1.jpg"), pasted(second()));
+}
+
+#[test]
+fn a_later_single_edit_ends_the_undo_of_a_paste() {
+    let mut rig = Rig::new();
+    rig.apply(&EditAction::Paste);
+    rig.env.vm.apply_workspace_command(ReviewCommand::WORKSPACE_ESCAPE);
+    rig.env.vm.toggle_edit_mode();
+    rig.env.settle();
+    rig.env.vm.edit_adjust(1, false);
+    rig.env.vm.toggle_edit_mode();
+    rig.env.settle();
+
+    rig.undo();
+
+    assert_eq!(rig.edits.writes(), 1, "no second write of many");
+    assert_eq!(rig.edits.recipe("1.jpg"), pasted(second()));
+}
+
+#[test]
+fn an_edit_key_is_refused_while_a_paste_is_written() {
+    let mut rig = Rig::new();
+    rig.choose(&EditAction::Paste);
+    rig.env.vm.toggle_edit_mode();
+    rig.env.settle_holding("the recipe", &[WORKER], |_| false);
+    let before = rig.env.vm.edit_recipe();
+    assert_eq!(before, Some(copied()));
+
+    rig.env.vm.edit_adjust(1, false);
+
+    assert_eq!(rig.env.vm.edit_recipe(), before);
+    assert_eq!(rig.env.runner.count_of(WORKER), 1, "still held");
+}
+
+#[test]
+fn a_stopped_undo_stays_on_offer() {
+    let mut rig = Rig::new();
+    rig.apply(&EditAction::Paste);
+    rig.env.vm.undo();
+    assert!(rig.env.vm.cancel_batch());
+    rig.env.settle();
+    assert_eq!(rig.edits.writes(), 1);
+
+    rig.undo();
+
+    assert_eq!(rig.edits.recipe("1.jpg"), second());
+}
+
+#[test]
+fn an_undo_answered_no_stays_on_offer() {
+    let mut rig = Rig::new();
+    rig.apply(&EditAction::Paste);
+    rig.env.dialog.confirm_answer.store(false, Ordering::SeqCst);
+    rig.undo();
+    assert_eq!(rig.edits.writes(), 1);
+    assert!(!rig.env.vm.is_file_action_in_progress());
+    rig.env.dialog.confirm_answer.store(true, Ordering::SeqCst);
+
+    rig.undo();
+
+    assert_eq!(rig.edits.recipe("1.jpg"), second());
+}
+
+#[test]
+fn undo_is_refused_during_an_export() {
+    let mut rig = Rig::new();
+    rig.apply(&EditAction::Paste);
+    rig.env.vm.export_current();
+    assert!(rig.env.vm.is_exporting());
+
+    rig.env.vm.undo();
+
+    assert_eq!(rig.questions().len(), 1, "only the paste");
+    assert_eq!(rig.env.runner.count_of(WORKER), 0);
+    assert!(!rig.env.vm.is_file_action_in_progress());
+    rig.env.settle();
+    rig.undo();
+    assert_eq!(rig.edits.recipe("1.jpg"), second());
+}
+
+/// The dialogs up when the deferred close goes on.
+fn close_during_paste(rig: &mut Rig) -> usize {
+    rig.choose(&EditAction::Paste);
+    assert!(rig.env.vm.defer_close_for_file_action());
+    rig.env.vm.show_close_deferred_status();
+    let dialog = Arc::clone(&rig.env.dialog);
+    let seen = Arc::new(AtomicUsize::new(usize::MAX));
+    let at_close = Arc::clone(&seen);
+    assert!(!rig.env.vm.when_file_action_idle(Box::new(move || {
+        at_close.store(lock(&dialog.errors).len(), Ordering::SeqCst);
+    })));
+    rig.env.settle();
+    seen.load(Ordering::SeqCst)
+}
+
+#[test]
+fn a_failed_write_is_shown_before_a_deferred_close() {
+    let mut rig = Rig::new();
+    rig.edits.fail_writes.store(true, Ordering::SeqCst);
+
+    assert_eq!(close_during_paste(&mut rig), 1);
+}
+
+#[test]
+fn photos_not_changed_are_shown_before_a_deferred_close() {
+    let mut rig = Rig::new();
+    lock(&rig.edits.unreadable).push("1.jpg");
+
+    assert_eq!(close_during_paste(&mut rig), 1);
+
+    let errors = lock(&rig.env.dialog.errors);
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].1.contains("1.jpg"));
+}
+
+#[test]
+fn the_real_source_identifies_and_writes_many_in_one_go() {
+    let root = TempRoot::new("batch-edit-source");
+    let photo = root.join("a.jpg");
+    std::fs::write(&photo, [0xFF, 0xD8, 0xFF, 0xD9]).expect("photo");
+    let photo = photo.to_string_lossy().into_owned();
+    let source = StoreEditSource::new(
+        Arc::new(PhysicalFileSystem),
+        root.join("edits.json"),
+        Box::new(|_: &str| None),
+    );
+    let target = EditTarget {
+        identity: source.identity(&photo).expect("identity"),
+        path: photo.clone(),
+    };
+
+    let batch = source
+        .update_many(&[target], &|_, before| {
+            Some(EditRecipe {
+                exposure: 20,
+                ..*before
+            })
+        })
+        .expect("write");
+
+    assert_eq!(batch.updates.len(), 1);
+    assert_eq!(source.open(&photo).expect("open").recipe.exposure, 20);
+}

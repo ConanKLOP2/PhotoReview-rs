@@ -1,7 +1,8 @@
 //! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, E5; ADR-D-2026-12-22): the "Quick edit" submenu of the
 //! right-click menu. It is appended after the C# items and the other Rust submenus, so the C# menu stays as it is.
 //!
-//! Presets and copy/paste are offered here only, in edit mode: they have no key.
+//! Presets and copy/paste are offered here only, in edit mode: they have no key. With photos selected, paste and the
+//! presets are offered for all of them.
 
 use pr_core::edit::preset::{Preset, PresetValues};
 use pr_core::settings::app_settings::AppSettings;
@@ -28,7 +29,7 @@ pub struct EditMenuState {
     pub folder_epoch: i64,
     /// Edit mode is open.
     pub editing: bool,
-    /// The recipe of the photo is read and can be changed.
+    /// The recipe of the photo is read and can be changed; outside edit mode: photos are selected.
     pub ready: bool,
     /// The recipe can be changed and something was copied.
     pub can_paste: bool,
@@ -194,6 +195,20 @@ pub fn entries(state: &EditMenuState, settings: &AppSettings, route: RouteState)
                 state.ready,
                 EditAction::SavePreset,
             ));
+            children.extend(apply_menu(&mut menu, state));
+        }
+    } else if state.ready {
+        // A selection: what acts on all of it.
+        children.push(separator(format!("Separator.{SUBMENU_ID}.Values")));
+        children.push(command(
+            &mut menu,
+            "Paste",
+            MenuItemKind::Command,
+            text(FeatureText::PasteEdit),
+            state.can_paste,
+            EditAction::Paste,
+        ));
+        if state.presets_enabled {
             children.extend(apply_menu(&mut menu, state));
         }
     }

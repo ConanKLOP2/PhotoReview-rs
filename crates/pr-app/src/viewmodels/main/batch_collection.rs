@@ -23,6 +23,7 @@ use crate::menus::collections::display_name;
 pub(super) enum UndoKind {
     File,
     Collection,
+    Paste,
     Metadata,
 }
 
@@ -117,8 +118,8 @@ impl CollectionUndo {
 }
 
 impl MainViewModel {
-    /// D17: Ctrl+Z takes the newest of the file action or batch, the collection batch and the rating. The one place of
-    /// that rule; another kind of Library Undo adds its offer here.
+    /// D17: Ctrl+Z takes the newest of the file action or batch, the collection batch, the paste and the rating. The one
+    /// place of that rule.
     pub(super) fn newest_undo(&self) -> Option<UndoKind> {
         let file = self.file_undo_ticket.filter(|_| {
             self.undo_service
@@ -134,13 +135,16 @@ impl MainViewModel {
         newest(&[
             (UndoKind::File, file),
             (UndoKind::Collection, self.collections.undo.stamp()),
+            // Before the rating: one pressed just before the paste carries the same number.
+            (UndoKind::Paste, self.pasted_undo_stamp()),
             (UndoKind::Metadata, metadata),
         ])
     }
 
     /// A change of one photo that Ctrl+Z cannot take back in the Library: the batch before it is not reached either.
-    pub(super) fn drop_collection_undo(&mut self) {
+    pub(super) fn drop_batch_undos(&mut self) {
         self.collections.undo.void(self.next_ticket);
+        self.forget_pasted_undo();
     }
 
     /// `B` or a collection of the panel or menu with photos selected: every file of them goes into `name`.

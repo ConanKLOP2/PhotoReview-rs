@@ -283,7 +283,7 @@ impl MainViewModel {
             return refused;
         }
         if let Some(photo) = self.action_source() {
-            self.drop_collection_undo();
+            self.drop_batch_undos();
             let paths = self.photo_paths(&photo);
             self.queue_collection_op(CollectionOp::Toggle {
                 name: name.to_owned(),

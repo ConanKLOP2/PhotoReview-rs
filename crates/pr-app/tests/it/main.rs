@@ -27,6 +27,7 @@ mod a_w8_lane_a_file_hash_killers;
 mod action_list_json;
 mod action_profiles;
 mod batch_collection;
+mod batch_edit;
 mod batch_export;
 mod batch_move_copy;
 mod batch_rating;

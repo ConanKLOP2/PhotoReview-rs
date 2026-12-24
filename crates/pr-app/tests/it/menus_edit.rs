@@ -46,6 +46,21 @@ fn build(state: &EditMenuState) -> EditMenu {
 }
 
 #[test]
+fn with_photos_selected_paste_and_the_presets_are_offered_outside_edit_mode() {
+    let menu = build(&EditMenuState {
+        ready: true,
+        can_paste: true,
+        ..state("en", false)
+    });
+
+    assert_eq!(menu.action("QuickEdit.Paste"), Some(&EditAction::Paste));
+    assert!(find(&menu, "QuickEdit.Apply.1").expect("preset").is_enabled);
+    for id in ["QuickEdit.Copy", "QuickEdit.SavePreset", "QuickEdit.RotateLeft"] {
+        assert_eq!(menu.action(id), None, "{id}");
+    }
+}
+
+#[test]
 fn outside_edit_mode_only_the_toggle_is_listed() {
     let menu = build(&state("en", false));
 

@@ -23,7 +23,6 @@ use pr_app::workspace::layout::WorkspaceView;
 use pr_app::workspace::panels::grid;
 use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot};
 use pr_app::workspace::scene::WidgetId;
-use pr_core::edit::preset::PresetValues;
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
 use pr_core::io::physical::PhysicalFileSystem;
@@ -260,13 +259,10 @@ fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
         K::RenameFile => {
             vm.prompt_rename_current();
         }
-        K::PasteEdits => {
-            vm.apply_workspace_command(ReviewCommand::PASTE_EDITS);
-        }
         // Delete, Move, Copy and the configured actions (`batch_recycle.rs`, `batch_move_copy.rs`), rating, flag and
-        // label (`batch_rating.rs`), the Quick Collection (`batch_collection.rs`) and the export (`batch_export.rs`) take
-        // the whole selection. The survey mark and the RAW/JPEG toggle stay single; the rest is not about one photo, or
-        // is only routed in Develop, Compare or the survey, where there is no selection.
+        // label (`batch_rating.rs`), the Quick Collection (`batch_collection.rs`), the export (`batch_export.rs`) and
+        // paste (`batch_edit.rs`) take the whole selection. The survey mark and the RAW/JPEG toggle stay single; the rest
+        // is not about one photo, or is only routed in Develop, Compare or the survey, where there is no selection.
         K::Recycle
         | K::RunAction
         | K::MoveToFolder
@@ -325,6 +321,7 @@ fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
         | K::ToggleBeforeAfter
         | K::ToggleCrop
         | K::CopyEdits
+        | K::PasteEdits
         | K::EditUndo
         | K::EditRedo
         | K::SelectAll => return false,
@@ -437,14 +434,8 @@ fn every_menu_panel_and_toolbar_action_on_a_photo_is_refused_with_a_selection() 
     let current = rig.paths[0].clone();
     let epoch = rig.env.vm.folder_load_epoch();
 
-    rig.refused("paste", |vm| {
-        vm.apply_edit_action(&current, epoch, &EditAction::Paste);
-    });
     rig.refused("rotate", |vm| {
         vm.apply_edit_action(&current, epoch, &EditAction::Turn(1));
-    });
-    rig.refused("preset", |vm| {
-        vm.apply_edit_action(&current, epoch, &EditAction::ApplyPreset(PresetValues::default()));
     });
     rig.refused("editor menu", |vm| {
         vm.open_in_external_editor_by_id(EDITOR_ID).expect("no bug");

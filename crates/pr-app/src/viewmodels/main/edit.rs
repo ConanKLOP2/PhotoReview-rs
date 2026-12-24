@@ -274,7 +274,8 @@ impl MainViewModel {
             return None;
         }
         let photo = self.presenter.current_presented_path()?.to_owned();
-        let ready = self.deferred.is_empty() && self.edit_recipe().is_some();
+        // Rust-only (multi-select): paste and presets also act on a selection, outside edit mode.
+        let ready = self.deferred.is_empty() && (self.selected_count() > 0 || self.edit_recipe().is_some());
         Some(EditMenuState {
             language: self.with_ctx(|ctx| ctx.texts.code().to_owned()),
             photo,
@@ -303,7 +304,7 @@ impl MainViewModel {
         if matches!(
             action,
             EditAction::Paste | EditAction::ApplyPreset(_) | EditAction::Turn(_)
-        ) && let Some(refused) = self.route_photo_command(super::selection::PhotoCommand::Edit)
+        ) && let Some(refused) = self.route_photo_command(super::selection::PhotoCommand::Edit(action.clone()))
         {
             return refused;
         }
@@ -337,6 +338,25 @@ impl MainViewModel {
                 Some(recipe) => self.save_preset_as(PresetValues::of(&recipe)),
                 None => ChangeSet::default(),
             },
+        }
+    }
+
+    /// What Paste would give now: the copied values; `None` when nothing was copied.
+    pub(super) fn copied_values(&self) -> Option<PresetValues> {
+        let pasted = self.edit.clipboard.paste(&EditRecipe::default())?;
+        Some(PresetValues::of(&pasted))
+    }
+
+    /// Reads the preset file again, on a worker.
+    pub(super) fn load_presets(&mut self) {
+        self.queue_preset_job(PresetJob::Load);
+    }
+
+    /// The recipe of `photo` is written outside its session: the steps end, and a session without a change of its own
+    /// reads it again.
+    pub(super) fn edit_written_elsewhere(&mut self, photo: &str) {
+        if self.unsaved_edit(photo).is_none() {
+            self.reread_edit(photo);
         }
     }
 
@@ -909,6 +929,10 @@ impl MainViewModel {
         if !self.deferred.is_empty() || self.edit_recipe().is_none() {
             return ChangeSet::default();
         }
+        // Rust-only (multi-select): the running write of many photos must not be overtaken.
+        if self.batch_edit_running() {
+            return self.show_operation_busy();
+        }
         let mut result = match gesture {
             Gesture::Step => self.interrupt_drag(),
             Gesture::Drag => {
@@ -1099,7 +1123,7 @@ impl MainViewModel {
         let dragging = session.drag.is_some();
         let photo = session.photo.clone();
         // Rust-only (multi-select, D17): an edit has no Library Undo.
-        self.drop_collection_undo();
+        self.drop_batch_undos();
         self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
         // A change is shown: Before/After ends. The crop frame lies on the whole photo.
         let screen = self.crop_look(&recipe);

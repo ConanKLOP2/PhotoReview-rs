@@ -820,6 +820,16 @@ impl ImagePresenter {
         self.take_changes()
     }
 
+    /// Rust-only (multi-select): one write stored these looks; shows the one of the photo on screen.
+    pub fn edits_stored(&mut self, looks: &[(String, EditLook)]) -> PresenterChanges {
+        if let Some(developed) = self.develop.stored_many(looks, &self.clock)
+            && !self.multi_view_visible()
+        {
+            self.apply_developed(developed);
+        }
+        self.take_changes()
+    }
+
     /// Rust-only (W10): shows the photo on screen with `look` instead of its own, or (`None`) with its own again. Only the
     /// screen: `window_look`, the save and the export do not see it. A change of the photo drops it.
     pub fn set_display_look(&mut self, look: Option<EditLook>) -> PresenterChanges {

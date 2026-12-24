@@ -15,12 +15,14 @@
 //! | `edit` | Rust-only (E4): edit mode and its delayed saves |
 //! | `batch` | Rust-only (multi-select): the Delete of the selected photos and its Undo |
 //! | `batch_export` | Rust-only (multi-select): the export of the selected photos |
+//! | `batch_edit` | Rust-only (multi-select): paste and presets on the selected photos, and their Undo |
 //! | `selection` | Rust-only (multi-select): the selected photos of the workspace layout |
 //! | `workspace` | Rust-only (W4): the workspace layout's module, view, panels and `workspace.json` |
 //! | `thumbnails` | Rust-only (W7): the thumbnails and badges of the workspace cells |
 
 mod batch;
 mod batch_collection;
+mod batch_edit;
 mod batch_export;
 mod batch_rating;
 mod collections;
@@ -39,6 +41,7 @@ pub mod state;
 mod thumbnails;
 mod workspace;
 
+pub use batch_edit::BatchEditEvent;
 pub use collections::{CollectionDone, CollectionsEvent};
 pub use commands::{ExternalEditorBug, ExternalEditorFailure, ExternalEditorLauncher, ProcessEditorLauncher};
 pub use edit::EditEvent;
